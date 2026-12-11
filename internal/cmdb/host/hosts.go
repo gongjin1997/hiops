@@ -10,11 +10,12 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
+	"hiops/internal/cmdb/catalog"
 )
 
-func (s service) hostList(w http.ResponseWriter, r *http.Request) {
-	var input doc
-	if err := decodeJSON(w, r, &input); err != nil || input == nil {
+func (s service) HostList(w http.ResponseWriter, r *http.Request) {
+	var input catalog.Doc
+	if err := catalog.DecodeJSON(w, r, &input); err != nil || input == nil {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
@@ -30,36 +31,36 @@ func (s service) hostList(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
-		writeJSON(w, r, failure(err))
+		catalog.WriteJSON(w, r, catalog.Failure(err))
 		return
 	}
 	defer tx.Rollback()
-	rows, err := readHosts(ctx, tx, requestApp(r), input, &page)
+	rows, err := ReadHosts(ctx, tx, catalog.RequestApp(r), input, &page)
 	if err == nil {
 		err = projectObservedHostAgents(ctx, tx, r.PathValue("project"), rows)
 	}
 	if err != nil {
-		writeJSON(w, r, failure(err))
+		catalog.WriteJSON(w, r, catalog.Failure(err))
 		return
 	}
-	out := success(rows)
+	out := catalog.Success(rows)
 	out.PageInfo = &page
-	writeJSON(w, r, out)
+	catalog.WriteJSON(w, r, out)
 }
 
-func hostPage(input doc) (pageInfo, bool) {
-	page := pageInfo{PageNumber: 1, PageSize: 10}
+func hostPage(input catalog.Doc) (catalog.PageInfo, bool) {
+	page := catalog.PageInfo{PageNumber: 1, PageSize: 10}
 	for _, field := range []struct {
 		name string
 		dst  *int
 	}{{"pageNumber", &page.PageNumber}, {"pageSize", &page.PageSize}} {
 		raw, ok := input[field.name].(json.Number)
 		if !ok {
-			return pageInfo{}, false
+			return catalog.PageInfo{}, false
 		}
 		value, err := strconv.ParseInt(raw.String(), 10, 32)
 		if err != nil {
-			return pageInfo{}, false
+			return catalog.PageInfo{}, false
 		}
 		if value > 0 {
 			*field.dst = int(value)
@@ -69,11 +70,11 @@ func hostPage(input doc) (pageInfo, bool) {
 	return page, true
 }
 
-func readHosts(ctx context.Context, q reader, app string, input doc, pg *pageInfo) ([]doc, error) {
-	p := where(hostKind)
+func ReadHosts(ctx context.Context, q catalog.Reader, app string, input catalog.Doc, pg *catalog.PageInfo) ([]catalog.Doc, error) {
+	p := catalog.Where(catalog.HostKind)
 	p.Match("appid", app)
 	mode := input.Str("type")
-	keyword := javaValue(input["keyword"])
+	keyword := catalog.JavaValue(input["keyword"])
 	if mode == "1" {
 		return systemUserHosts(ctx, q, app, input, p, keyword)
 	}
@@ -87,7 +88,7 @@ func readHosts(ctx context.Context, q reader, app string, input doc, pg *pageInf
 	case "2", "4":
 		// Mode 4 retains the trusted project binding.
 	case "3":
-		if hasText(javaValue(input["service_group_id"])) {
+		if catalog.HasText(catalog.JavaValue(input["service_group_id"])) {
 			p.Add(nestedHostGroupSQL("group_item->>'appid'=?"), app)
 		}
 	default:
@@ -96,14 +97,14 @@ func readHosts(ctx context.Context, q reader, app string, input doc, pg *pageInf
 		}
 	}
 
-	total, err := countRows(ctx, q, p)
+	total, err := catalog.Count(ctx, q, p)
 	if err != nil {
 		return nil, err
 	}
 	pg.TotalSize = total
 	offset := int64(pg.PageNumber-1) * int64(pg.PageSize)
 	if offset+int64(pg.PageSize) > 10000 {
-		return nil, invalid("Result window is too large, from + size must be less than or equal to: [10000].")
+		return nil, catalog.Invalid("Result window is too large, from + size must be less than or equal to: [10000].")
 	}
 	sort := "seq"
 	if mode != "3" {
@@ -113,7 +114,7 @@ func readHosts(ctx context.Context, q reader, app string, input doc, pg *pageInf
 			return nil, err
 		}
 	}
-	rows, err := many(ctx, q, p, sort, pg.PageSize, int(offset))
+	rows, err := catalog.Many(ctx, q, p, sort, pg.PageSize, int(offset))
 	if err != nil {
 		return nil, err
 	}
@@ -123,22 +124,22 @@ func readHosts(ctx context.Context, q reader, app string, input doc, pg *pageInf
 	return rows, nil
 }
 
-func hostFieldExpression(p *predicate, field string) string {
+func hostFieldExpression(p *catalog.Predicate, field string) string {
 	p.Args = append(p.Args, pq.Array(strings.Split(field, ".")))
 	return fmt.Sprintf("(payload#>>$%d::text[])", len(p.Args))
 }
 
-func hostSort(p *predicate, raw any) (string, error) {
+func hostSort(p *catalog.Predicate, raw any) (string, error) {
 	if raw == nil {
 		return "(payload->>'last_updated_date') COLLATE \"C\" DESC NULLS LAST,seq", nil
 	}
 	sort, ok := raw.(map[string]any)
 	if !ok {
-		return "", invalid("sort must be an object")
+		return "", catalog.Invalid("sort must be an object")
 	}
 	field, ok := sort["field"].(string)
 	if !ok || field == "" {
-		return "", invalid("sort field is required")
+		return "", catalog.Invalid("sort field is required")
 	}
 	direction := " DESC NULLS LAST,seq"
 	if sort["order"] == "ascend" {
@@ -147,23 +148,23 @@ func hostSort(p *predicate, raw any) (string, error) {
 	return hostFieldExpression(p, field) + " COLLATE \"C\"" + direction, nil
 }
 
-func addHostConditions(p *predicate, source any) error {
+func addHostConditions(p *catalog.Predicate, source any) error {
 	if source == nil {
 		return nil
 	}
 	conditions, ok := source.([]any)
 	if !ok {
-		return invalid("conditions must be an array")
+		return catalog.Invalid("conditions must be an array")
 	}
 	for _, item := range conditions {
 		condition, ok := item.(map[string]any)
 		if !ok {
-			return invalid("condition must be an object")
+			return catalog.Invalid("condition must be an object")
 		}
 		column, columnOK := condition["column"].(string)
 		value, valueOK := condition["value"].(string)
 		if !columnOK || !valueOK {
-			return invalid("value cannot be null")
+			return catalog.Invalid("value cannot be null")
 		}
 		op, _ := condition["operation"].(string)
 		field := hostFieldExpression(p, column)
@@ -226,8 +227,8 @@ func dynamicHostPattern(value string) string {
 	return out.String()
 }
 
-func addHostKeyword(p *predicate, keyword string, analyzed bool) {
-	if !hasText(keyword) {
+func addHostKeyword(p *catalog.Predicate, keyword string, analyzed bool) {
+	if !catalog.HasText(keyword) {
 		return
 	}
 	parts := strings.Split(keyword, ",")
@@ -247,12 +248,12 @@ func addHostKeyword(p *predicate, keyword string, analyzed bool) {
 	}
 }
 
-func mapHostFields(ctx context.Context, q reader, app string, hosts []doc) error {
-	p := where(columns)
+func mapHostFields(ctx context.Context, q catalog.Reader, app string, hosts []catalog.Doc) error {
+	p := catalog.Where(catalog.ColumnsKind)
 	p.Match("uniqueId", "m_host")
 	p.Add("strpos(payload->>'source',?)>0", "01")
 	p.Add("payload->>'appid' IN ('cmdb_system',?)", app)
-	definitions, err := many(ctx, q, p, "CASE WHEN jsonb_typeof(payload->'order')='number' THEN (payload->>'order')::numeric END ASC NULLS LAST,seq", searchLimit, 0)
+	definitions, err := catalog.Many(ctx, q, p, "CASE WHEN jsonb_typeof(payload->'order')='number' THEN (payload->>'order')::numeric END ASC NULLS LAST,seq", catalog.SearchLimit, 0)
 	if err != nil {
 		return err
 	}
@@ -263,8 +264,8 @@ func mapHostFields(ctx context.Context, q reader, app string, hosts []doc) error
 		}
 		field := definition.Str("propertyId")
 		for _, host := range hosts {
-			value := javaValue(host[field])
-			if mapped, ok := mapping[value]; ok && hasText(value) {
+			value := catalog.JavaValue(host[field])
+			if mapped, ok := mapping[value]; ok && catalog.HasText(value) {
 				host[field] = mapped
 			}
 		}
@@ -276,7 +277,7 @@ func mapHostFields(ctx context.Context, q reader, app string, hosts []doc) error
 // unambiguous identity with an authenticated Go heartbeat overrides legacy
 // observations. Project the current state into the response without editing
 // imported equipment records or treating a pending enrollment as installed.
-func projectObservedHostAgents(ctx context.Context, q reader, project string, hosts []doc) error {
+func projectObservedHostAgents(ctx context.Context, q catalog.Reader, project string, hosts []catalog.Doc) error {
 	if project == "" || len(hosts) == 0 {
 		return nil
 	}
@@ -315,11 +316,11 @@ func projectObservedHostAgents(ctx context.Context, q reader, project string, ho
 		}
 		equipment, _ := host["ap_agent_equipment"].([]any)
 		if len(equipment) == 0 {
-			equipment = []any{doc{}}
+			equipment = []any{catalog.Doc{}}
 		}
 		agent, ok := equipment[0].(map[string]any)
 		if !ok {
-			agent = doc{}
+			agent = catalog.Doc{}
 			equipment[0] = agent
 		}
 		agent["run_state"] = online

@@ -17,6 +17,7 @@ import (
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 
+	"hiops/internal/cmdb/catalog"
 	"hiops/internal/iam/perm"
 	"hiops/internal/store"
 )
@@ -36,8 +37,8 @@ const HostAggregationEnvSchema = `
 DROP TABLE IF EXISTS legacy_cmdb_push;
 `
 
-func hostRevision(host doc) int {
-	rev := int(hostInt64(host["revision"]))
+func hostRevision(host catalog.Doc) int {
+	rev := int(catalog.HostInt64(host["revision"]))
 	if rev < 1 {
 		return 1
 	}
@@ -52,14 +53,14 @@ func SyncHostAgentChannelTx(ctx context.Context, envTx *sql.Tx, app, hostID, nod
 	}
 	var raw []byte
 	err := envTx.QueryRowContext(ctx, `SELECT payload FROM cmdb_instances WHERE kind=$1 AND payload->>'appid'=$2 AND id=$3 FOR UPDATE`,
-		hostKind, app, hostID).Scan(&raw)
+		catalog.HostKind, app, hostID).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	var host doc
+	var host catalog.Doc
 	if err = json.Unmarshal(raw, &host); err != nil {
 		return err
 	}
@@ -67,14 +68,14 @@ func SyncHostAgentChannelTx(ctx context.Context, envTx *sql.Tx, app, hostID, nod
 	if nodeEnv != "" {
 		host["go_node_environment"] = nodeEnv
 	}
-	host["channel_type"] = computeHostChannelType(host)
+	host["channel_type"] = catalog.ComputeHostChannelType(host)
 	if host.Str("lifecycle_status") == "" {
-		host["lifecycle_status"] = HostLifecycleActive
+		host["lifecycle_status"] = catalog.HostLifecycleActive
 	}
 	if actor != "" {
-		assetChanges(host, actor, false)
+		catalog.AssetChanges(host, actor, false)
 	}
-	return persist(ctx, envTx, hostKind, host, true)
+	return catalog.Persist(ctx, envTx, catalog.HostKind, host, true)
 }
 
 // SyncHostSaltChannelTx updates a CMDB host document's Salt execution channel fields
@@ -85,14 +86,14 @@ func SyncHostSaltChannelTx(ctx context.Context, envTx *sql.Tx, app, hostID strin
 	}
 	var raw []byte
 	err := envTx.QueryRowContext(ctx, `SELECT payload FROM cmdb_instances WHERE kind=$1 AND payload->>'appid'=$2 AND id=$3 FOR UPDATE`,
-		hostKind, app, hostID).Scan(&raw)
+		catalog.HostKind, app, hostID).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	var host doc
+	var host catalog.Doc
 	if err = json.Unmarshal(raw, &host); err != nil {
 		return err
 	}
@@ -103,21 +104,21 @@ func SyncHostSaltChannelTx(ctx context.Context, envTx *sql.Tx, app, hostID strin
 		delete(host, "salt_master_id")
 		delete(host, "salt_minion_id")
 	}
-	host["channel_type"] = computeHostChannelType(host)
+	host["channel_type"] = catalog.ComputeHostChannelType(host)
 	if host.Str("lifecycle_status") == "" {
-		host["lifecycle_status"] = HostLifecycleActive
+		host["lifecycle_status"] = catalog.HostLifecycleActive
 	}
 	if actor != "" {
-		assetChanges(host, actor, false)
+		catalog.AssetChanges(host, actor, false)
 	}
-	return persist(ctx, envTx, hostKind, host, true)
+	return catalog.Persist(ctx, envTx, catalog.HostKind, host, true)
 }
 
 // CheckHostRetirableTx enforces 方案 6.1 retirement guards: a host with pending or
 // assigned resource requests or in-flight release/ops/salt/node tasks cannot be retired.
-func CheckHostRetirableTx(ctx context.Context, controlQ, envQ reader, project, app string, host doc) (string, error) {
+func CheckHostRetirableTx(ctx context.Context, controlQ, envQ catalog.Reader, project, app string, host catalog.Doc) (string, error) {
 	if host == nil {
-		return "", invalid("主机资产不存在")
+		return "", catalog.Invalid("主机资产不存在")
 	}
 	hostID := host.Str("id")
 	nativeAssetID := host.Str("native_asset_id")
@@ -182,7 +183,7 @@ func CheckHostRetirableTx(ctx context.Context, controlQ, envQ reader, project, a
 	// 3. Check in-flight basic ops jobs and Salt jobs in env DB.
 	if envQ != nil {
 		basicTable := "ops_basic_targets"
-		if tableExistsIn(ctx, envQ, basicTable) {
+		if catalog.TableExistsIn(ctx, envQ, basicTable) {
 			var busyBasic bool
 			err := envQ.QueryRowContext(ctx, `SELECT EXISTS(
 				SELECT 1 FROM `+basicTable+`
@@ -206,7 +207,7 @@ func CheckHostRetirableTx(ctx context.Context, controlQ, envQ reader, project, a
 			{"node_salt_op_targets", []string{"ready", "submitting", "accepted"}},
 			{"node_salt_file_targets", []string{"ready", "submitting", "accepted", "checking"}},
 		} {
-			if !tableExistsIn(ctx, envQ, saltCheck.table) {
+			if !catalog.TableExistsIn(ctx, envQ, saltCheck.table) {
 				continue
 			}
 			var busySalt bool
@@ -227,29 +228,29 @@ func CheckHostRetirableTx(ctx context.Context, controlQ, envQ reader, project, a
 
 // TransitionHostLifecycleTx transitions a CMDB host asset's lifecycle state and enforces
 // retirement guards & cross-table synchronization with nodes and legacy inventory_assets.
-func TransitionHostLifecycleTx(ctx context.Context, controlTx, envTx *sql.Tx, project, app, actor, hostID, nextStatus, reason string) (doc, error) {
-	status := NormalizeHostLifecycle(nextStatus)
+func TransitionHostLifecycleTx(ctx context.Context, controlTx, envTx *sql.Tx, project, app, actor, hostID, nextStatus, reason string) (catalog.Doc, error) {
+	status := catalog.NormalizeHostLifecycle(nextStatus)
 	if status == "" {
 		return nil, &httpx.ReleaseError{Status: 422, Message: "无效的主机生命周期状态，可选 planned、active、maintenance 或 retired"}
 	}
 	var raw []byte
 	err := envTx.QueryRowContext(ctx, `SELECT payload FROM cmdb_instances WHERE kind=$1 AND payload->>'appid'=$2 AND id=$3 FOR UPDATE`,
-		hostKind, app, hostID).Scan(&raw)
+		catalog.HostKind, app, hostID).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, &httpx.ReleaseError{Status: 404, Message: "主机资产不存在"}
 	}
 	if err != nil {
 		return nil, err
 	}
-	var host doc
+	var host catalog.Doc
 	if err = json.Unmarshal(raw, &host); err != nil {
 		return nil, err
 	}
-	current := NormalizeHostLifecycle(host.Str("lifecycle_status"))
-	if IsHostDocRetired(host) {
+	current := catalog.NormalizeHostLifecycle(host.Str("lifecycle_status"))
+	if catalog.IsHostDocRetired(host) {
 		return nil, httpx.ReleaseConflict("已退役主机不可恢复或再次变更生命周期")
 	}
-	if status == HostLifecycleRetired {
+	if status == catalog.HostLifecycleRetired {
 		reason = strings.TrimSpace(reason)
 		if !httpx.ChangeReason(reason) {
 			return nil, &httpx.ReleaseError{Status: 422, Message: "主机退役必须填写原因"}
@@ -262,13 +263,13 @@ func TransitionHostLifecycleTx(ctx context.Context, controlTx, envTx *sql.Tx, pr
 			return nil, httpx.ReleaseConflict(blockReason)
 		}
 		now := time.Now().UTC()
-		host["lifecycle_status"] = HostLifecycleRetired
+		host["lifecycle_status"] = catalog.HostLifecycleRetired
 		host["retired_at"] = now.Format(time.RFC3339)
 		host["retired_by"] = actor
 		host["retire_reason"] = reason
 		host["revision"] = hostRevision(host) + 1
-		assetChanges(host, actor, false)
-		if err = persist(ctx, envTx, hostKind, host, true); err != nil {
+		catalog.AssetChanges(host, actor, false)
+		if err = catalog.Persist(ctx, envTx, catalog.HostKind, host, true); err != nil {
 			return nil, err
 		}
 		// Mark any linked Go Agent node as retired so releases, exec, and enrollment immediately block it.
@@ -300,8 +301,8 @@ func TransitionHostLifecycleTx(ctx context.Context, controlTx, envTx *sql.Tx, pr
 	}
 	host["lifecycle_status"] = status
 	host["revision"] = hostRevision(host) + 1
-	assetChanges(host, actor, false)
-	if err = persist(ctx, envTx, hostKind, host, true); err != nil {
+	catalog.AssetChanges(host, actor, false)
+	if err = catalog.Persist(ctx, envTx, catalog.HostKind, host, true); err != nil {
 		return nil, err
 	}
 	if err = audit.Record(ctx, controlTx, project, actor, "cmdb.host.lifecycle."+status, hostID); err != nil {
@@ -316,19 +317,19 @@ func BackfillHostExecutionChannelsTx(ctx context.Context, controlTx, envTx *sql.
 	if actor == "" {
 		actor = "system-migration"
 	}
-	p := where(hostKind)
+	p := catalog.Where(catalog.HostKind)
 	p.Match("appid", app)
-	hosts, err := many(ctx, envTx, p, "seq", searchLimit, 0)
+	hosts, err := catalog.Many(ctx, envTx, p, "seq", catalog.SearchLimit, 0)
 	if err != nil {
 		return 0, 0, err
 	}
-	byID := make(map[string]doc, len(hosts))
-	byNodeID := make(map[string]doc, len(hosts))
-	byNameIP := make(map[[2]string][]doc, len(hosts))
-	byName := make(map[string][]doc, len(hosts))
+	byID := make(map[string]catalog.Doc, len(hosts))
+	byNodeID := make(map[string]catalog.Doc, len(hosts))
+	byNameIP := make(map[[2]string][]catalog.Doc, len(hosts))
+	byName := make(map[string][]catalog.Doc, len(hosts))
 	dirty := make(map[string]bool, len(hosts))
 
-	registerHost := func(h doc) {
+	registerHost := func(h catalog.Doc) {
 		id := h.Str("id")
 		byID[id] = h
 		if nid := h.Str("go_node_id"); nid != "" {
@@ -340,7 +341,7 @@ func BackfillHostExecutionChannelsTx(ctx context.Context, controlTx, envTx *sql.
 	}
 	for _, h := range hosts {
 		if h.Str("lifecycle_status") == "" {
-			h["lifecycle_status"] = HostLifecycleActive
+			h["lifecycle_status"] = catalog.HostLifecycleActive
 			dirty[h.Str("id")] = true
 		}
 		registerHost(h)
@@ -348,7 +349,7 @@ func BackfillHostExecutionChannelsTx(ctx context.Context, controlTx, envTx *sql.
 
 	// Load latest enrollment asset binding per node_id.
 	enrollAssetByNode := map[string]string{}
-	if tableExistsIn(ctx, controlTx, "node_enrollments") {
+	if catalog.TableExistsIn(ctx, controlTx, "node_enrollments") {
 		rows, err := controlTx.QueryContext(ctx, `SELECT DISTINCT ON (node_id) node_id, cmdb_asset
 			FROM node_enrollments
 			WHERE project_id=$1 AND cmdb_asset<>''
@@ -397,7 +398,7 @@ func BackfillHostExecutionChannelsTx(ctx context.Context, controlTx, envTx *sql.
 	nodeRows.Close()
 
 	for _, nr := range allNodes {
-		var host doc
+		var host catalog.Doc
 		if nr.hostAssetID != "" {
 			host = byID[nr.hostAssetID]
 		}
@@ -426,15 +427,15 @@ func BackfillHostExecutionChannelsTx(ctx context.Context, controlTx, envTx *sql.
 		if host.Str("go_node_id") != nr.id || host.Str("go_node_environment") != nr.env {
 			host["go_node_id"] = nr.id
 			host["go_node_environment"] = nr.env
-			host["channel_type"] = computeHostChannelType(host)
+			host["channel_type"] = catalog.ComputeHostChannelType(host)
 			dirty[hostID] = true
 			linkedGo++
 		}
-		if nr.retiredAt.Valid && !IsHostDocRetired(host) {
-			host["lifecycle_status"] = HostLifecycleRetired
+		if nr.retiredAt.Valid && !catalog.IsHostDocRetired(host) {
+			host["lifecycle_status"] = catalog.HostLifecycleRetired
 			host["retired_at"] = nr.retiredAt.Time.UTC().Format(time.RFC3339)
 			dirty[hostID] = true
-		} else if IsHostDocRetired(host) && !nr.retiredAt.Valid {
+		} else if catalog.IsHostDocRetired(host) && !nr.retiredAt.Valid {
 			if _, err = controlTx.ExecContext(ctx, `UPDATE node_agents SET retired_at=now() WHERE id=$1`, nr.id); err != nil {
 				return 0, 0, err
 			}
@@ -448,7 +449,7 @@ func BackfillHostExecutionChannelsTx(ctx context.Context, controlTx, envTx *sql.
 
 	// 2. Write Salt minion bindings onto CMDB host execution channel fields.
 	saltTable := "node_salt_minion_bindings"
-	if tableExistsIn(ctx, envTx, saltTable) {
+	if catalog.TableExistsIn(ctx, envTx, saltTable) {
 		sRows, err := envTx.QueryContext(ctx, `SELECT asset_id, master_id, minion_id FROM `+saltTable+` WHERE app_id=$1 ORDER BY asset_id`, app)
 		if err != nil {
 			return 0, 0, err
@@ -477,10 +478,10 @@ func BackfillHostExecutionChannelsTx(ctx context.Context, controlTx, envTx *sql.
 			if host == nil {
 				continue
 			}
-			if hostInt64(host["salt_master_id"]) != sr.masterID || host.Str("salt_minion_id") != sr.minionID {
+			if catalog.HostInt64(host["salt_master_id"]) != sr.masterID || host.Str("salt_minion_id") != sr.minionID {
 				host["salt_master_id"] = sr.masterID
 				host["salt_minion_id"] = sr.minionID
-				host["channel_type"] = computeHostChannelType(host)
+				host["channel_type"] = catalog.ComputeHostChannelType(host)
 				dirty[host.Str("id")] = true
 				linkedSalt++
 			}
@@ -489,14 +490,14 @@ func BackfillHostExecutionChannelsTx(ctx context.Context, controlTx, envTx *sql.
 
 	// Ensure every host has normalized channel_type and persist modified rows.
 	for _, h := range hosts {
-		wantCh := computeHostChannelType(h)
+		wantCh := catalog.ComputeHostChannelType(h)
 		if h.Str("channel_type") != wantCh {
 			h["channel_type"] = wantCh
 			dirty[h.Str("id")] = true
 		}
 		if dirty[h.Str("id")] {
-			assetChanges(h, actor, false)
-			if err = persist(ctx, envTx, hostKind, h, true); err != nil {
+			catalog.AssetChanges(h, actor, false)
+			if err = catalog.Persist(ctx, envTx, catalog.HostKind, h, true); err != nil {
 				return 0, 0, err
 			}
 		}
@@ -555,7 +556,7 @@ func MigrateNativeInventoryToCMDBTx(ctx context.Context, controlTx, envTx *sql.T
 		app = project
 	}
 	report := &NativeInventoryMigrationReport{ProjectID: project, AppID: app}
-	now := stamp()
+	now := catalog.Stamp()
 
 	// 1. Migrate inventory_models -> CMDB models + modelcolumns (preserving required + type).
 	modelUniqueByNativeID := map[string]string{}
@@ -566,7 +567,7 @@ func MigrateNativeInventoryToCMDBTx(ctx context.Context, controlTx, envTx *sql.T
 	}
 	type nativeModelRow struct {
 		id, name string
-		fields   []invField
+		fields   []catalog.InvField
 	}
 	var nativeModels []nativeModelRow
 	for mRows.Next() {
@@ -590,16 +591,16 @@ func MigrateNativeInventoryToCMDBTx(ctx context.Context, controlTx, envTx *sql.T
 		uid := nativeModelUniqueID(mr.id)
 		modelUniqueByNativeID[mr.id] = uid
 
-		p := where(models)
+		p := catalog.Where(catalog.ModelsKind)
 		p.Match("appid", app)
 		p.Match("uniqueId", uid)
-		existing, err := first(ctx, envTx, p)
+		existing, err := catalog.First(ctx, envTx, p)
 		if err != nil {
 			return nil, err
 		}
 		if existing == nil {
-			modelDoc := doc{
-				"id":              newID(false),
+			modelDoc := catalog.Doc{
+				"id":              catalog.NewID(false),
 				"uniqueId":        uid,
 				"modelName":       mr.name,
 				"appid":           app,
@@ -613,7 +614,7 @@ func MigrateNativeInventoryToCMDBTx(ctx context.Context, controlTx, envTx *sql.T
 				"createdDate":     now,
 				"lastUpdatedDate": now,
 			}
-			if err = persist(ctx, envTx, models, modelDoc, true); err != nil {
+			if err = catalog.Persist(ctx, envTx, catalog.ModelsKind, modelDoc, true); err != nil {
 				return nil, err
 			}
 			report.MigratedModels++
@@ -628,17 +629,17 @@ func MigrateNativeInventoryToCMDBTx(ctx context.Context, controlTx, envTx *sql.T
 			default:
 				ft = 0
 			}
-			cp := where(columns)
+			cp := catalog.Where(catalog.ColumnsKind)
 			cp.Match("appid", app)
 			cp.Match("uniqueId", uid)
 			cp.Match("propertyId", f.Key)
-			existingCol, err := first(ctx, envTx, cp)
+			existingCol, err := catalog.First(ctx, envTx, cp)
 			if err != nil {
 				return nil, err
 			}
 			if existingCol == nil {
-				colDoc := doc{
-					"id":              newID(false),
+				colDoc := catalog.Doc{
+					"id":              catalog.NewID(false),
 					"uniqueId":        uid,
 					"propertyId":      f.Key,
 					"propertyName":    f.Key,
@@ -656,7 +657,7 @@ func MigrateNativeInventoryToCMDBTx(ctx context.Context, controlTx, envTx *sql.T
 					"createdDate":     now,
 					"lastUpdatedDate": now,
 				}
-				if err = persist(ctx, envTx, columns, colDoc, true); err != nil {
+				if err = catalog.Persist(ctx, envTx, catalog.ColumnsKind, colDoc, true); err != nil {
 					return nil, err
 				}
 				report.MigratedColumns++
@@ -724,20 +725,20 @@ func MigrateNativeInventoryToCMDBTx(ctx context.Context, controlTx, envTx *sql.T
 			} else if depth >= 2 {
 				bizModel = "m_module"
 			}
-			bp := where(instanceKind(bizModel))
+			bp := catalog.Where(catalog.InstanceKind(bizModel))
 			bp.Match("appid", app)
 			bp.Match("inst_id", g.id)
-			existing, err := first(ctx, envTx, bp)
+			existing, err := catalog.First(ctx, envTx, bp)
 			if err != nil {
 				return nil, err
 			}
 			if existing == nil {
-				nodeDoc := doc{
+				nodeDoc := catalog.Doc{
 					"id":                g.id,
 					"inst_id":           g.id,
 					"model_id":          bizModel,
 					"obj_id":            bizModel,
-					"inst_name":         builtinInstanceNames[bizModel],
+					"inst_name":         catalog.BuiltinInstanceNames[bizModel],
 					"obj_name":          g.name,
 					"account_id":        g.id,
 					"appid":             app,
@@ -754,18 +755,18 @@ func MigrateNativeInventoryToCMDBTx(ctx context.Context, controlTx, envTx *sql.T
 						nodeDoc["belong_name"] = parent.name
 					}
 				}
-				if err = persist(ctx, envTx, instanceKind(bizModel), nodeDoc, true); err != nil {
+				if err = catalog.Persist(ctx, envTx, catalog.InstanceKind(bizModel), nodeDoc, true); err != nil {
 					return nil, err
 				}
 				report.MigratedBizNodes++
 			}
 			if depth == 0 {
-				cp := where(bizCatalog)
+				cp := catalog.Where(catalog.BizCatalog)
 				cp.Match("appid", app)
 				cp.Match("instId", g.id)
-				if ex, err := first(ctx, envTx, cp); err == nil && ex == nil {
-					_ = persist(ctx, envTx, bizCatalog, doc{
-						"id":              newID(true),
+				if ex, err := catalog.First(ctx, envTx, cp); err == nil && ex == nil {
+					_ = catalog.Persist(ctx, envTx, catalog.BizCatalog, catalog.Doc{
+						"id":              catalog.NewID(true),
 						"instId":          g.id,
 						"instName":        g.name,
 						"objId":           "m_biz",
@@ -780,7 +781,7 @@ func MigrateNativeInventoryToCMDBTx(ctx context.Context, controlTx, envTx *sql.T
 					}, true)
 				}
 			}
-		} else if g.tree == "resource" && masterDataTableExists(ctx, envTx) {
+		} else if g.tree == "resource" && catalog.MasterDataTableExists(ctx, envTx) {
 			sourceType := "enterprise"
 			parentID := "default"
 			grandID := ""
@@ -800,7 +801,7 @@ func MigrateNativeInventoryToCMDBTx(ctx context.Context, controlTx, envTx *sql.T
 				return nil, err
 			}
 			if !exists {
-				metaDoc := doc{
+				metaDoc := catalog.Doc{
 					"sourceId":         g.id,
 					"sourceName":       g.name,
 					"appId":            app,
@@ -811,7 +812,7 @@ func MigrateNativeInventoryToCMDBTx(ctx context.Context, controlTx, envTx *sql.T
 					"sourceParentCode": "",
 					"sourceGrandId":    grandID,
 					"sourceGrandCode":  "",
-					"sourceObj":        doc{"data": g.id, "nativeGroupId": g.id},
+					"sourceObj":        catalog.Doc{"data": g.id, "nativeGroupId": g.id},
 					"type":             "0",
 					"createBy":         actor,
 					"createDate":       now,
@@ -875,16 +876,16 @@ func MigrateNativeInventoryToCMDBTx(ctx context.Context, controlTx, envTx *sql.T
 			return nil, err
 		}
 
-		lifecycle := HostLifecycleActive
+		lifecycle := catalog.HostLifecycleActive
 		retiredAtStr := ""
 		if ar.retiredAt.Valid {
-			lifecycle = HostLifecycleRetired
+			lifecycle = catalog.HostLifecycleRetired
 			retiredAtStr = ar.retiredAt.Time.UTC().Format(time.RFC3339)
 		}
 
-		attrIP := strings.TrimSpace(javaValue(ar.attrs["host_innerip"]))
+		attrIP := strings.TrimSpace(catalog.JavaValue(ar.attrs["host_innerip"]))
 		if attrIP == "" {
-			attrIP = strings.TrimSpace(javaValue(ar.attrs["ip"]))
+			attrIP = strings.TrimSpace(catalog.JavaValue(ar.attrs["ip"]))
 		}
 		isHost := ar.nodeID != "" || attrIP != "" || isHostLikeNativeModel(ar.modelID, modelNameByNativeID[ar.modelID])
 
@@ -898,25 +899,25 @@ func MigrateNativeInventoryToCMDBTx(ctx context.Context, controlTx, envTx *sql.T
 				hostIP = attrIP
 			}
 			// Try matching an existing CMDB host to avoid duplicates.
-			var existing doc
-			pByNative := where(hostKind)
+			var existing catalog.Doc
+			pByNative := catalog.Where(catalog.HostKind)
 			pByNative.Match("appid", app)
 			pByNative.Add("(id=? OR payload->>'native_asset_id'=?)", ar.id)
-			existing, err = first(ctx, envTx, pByNative)
+			existing, err = catalog.First(ctx, envTx, pByNative)
 			if err != nil {
 				return nil, err
 			}
 			if existing == nil && ar.nodeID != "" {
-				pByNode := where(hostKind)
+				pByNode := catalog.Where(catalog.HostKind)
 				pByNode.Match("appid", app)
 				pByNode.Match("go_node_id", ar.nodeID)
-				existing, err = first(ctx, envTx, pByNode)
+				existing, err = catalog.First(ctx, envTx, pByNode)
 				if err != nil {
 					return nil, err
 				}
 			}
 			if existing == nil && (hostName != "" || hostIP != "") {
-				existing, err = findHostMatch(ctx, envTx, app, hostName, hostIP)
+				existing, err = FindHostMatch(ctx, envTx, app, hostName, hostIP)
 				if err != nil {
 					return nil, err
 				}
@@ -924,7 +925,7 @@ func MigrateNativeInventoryToCMDBTx(ctx context.Context, controlTx, envTx *sql.T
 			created := existing == nil
 			hostDoc := existing
 			if created {
-				hostDoc = doc{
+				hostDoc = catalog.Doc{
 					"id":           ar.id,
 					"appid":        app,
 					"host_name":    hostName,
@@ -940,7 +941,7 @@ func MigrateNativeInventoryToCMDBTx(ctx context.Context, controlTx, envTx *sql.T
 			if hostDoc.Str("group_id") == "" && ar.resGroup != "" {
 				hostDoc["group_id"] = ar.resGroup
 			}
-			if hostDoc.Str("lifecycle_status") == "" || lifecycle == HostLifecycleRetired {
+			if hostDoc.Str("lifecycle_status") == "" || lifecycle == catalog.HostLifecycleRetired {
 				hostDoc["lifecycle_status"] = lifecycle
 			}
 			if retiredAtStr != "" {
@@ -960,7 +961,7 @@ func MigrateNativeInventoryToCMDBTx(ctx context.Context, controlTx, envTx *sql.T
 					return nil, err
 				}
 			}
-			hostDoc["channel_type"] = computeHostChannelType(hostDoc)
+			hostDoc["channel_type"] = catalog.ComputeHostChannelType(hostDoc)
 			if len(ar.attrs) > 0 {
 				hostDoc["native_attrs"] = ar.attrs
 				for k, v := range ar.attrs {
@@ -969,9 +970,9 @@ func MigrateNativeInventoryToCMDBTx(ctx context.Context, controlTx, envTx *sql.T
 					}
 				}
 			}
-			_ = normalizeHostMasterDataRefs(ctx, envTx, app, hostDoc)
-			assetChanges(hostDoc, actor, created)
-			if err = persist(ctx, envTx, hostKind, hostDoc, true); err != nil {
+			_ = catalog.NormalizeHostMasterDataRefs(ctx, envTx, app, hostDoc)
+			catalog.AssetChanges(hostDoc, actor, created)
+			if err = catalog.Persist(ctx, envTx, catalog.HostKind, hostDoc, true); err != nil {
 				return nil, err
 			}
 			if created {
@@ -982,15 +983,15 @@ func MigrateNativeInventoryToCMDBTx(ctx context.Context, controlTx, envTx *sql.T
 			if uid == "" {
 				uid = nativeModelUniqueID(ar.modelID)
 			}
-			kind := instanceKind(uid)
-			existing, err := byID(ctx, envTx, kind, ar.id)
+			kind := catalog.InstanceKind(uid)
+			existing, err := catalog.ByID(ctx, envTx, kind, ar.id)
 			if err != nil {
 				return nil, err
 			}
 			created := existing == nil
 			instDoc := existing
 			if created {
-				instDoc = doc{
+				instDoc = catalog.Doc{
 					"id":      ar.id,
 					"inst_id": ar.id,
 				}
@@ -1015,8 +1016,8 @@ func MigrateNativeInventoryToCMDBTx(ctx context.Context, controlTx, envTx *sql.T
 					instDoc[k] = v
 				}
 			}
-			assetChanges(instDoc, actor, created)
-			if err = persist(ctx, envTx, kind, instDoc, true); err != nil {
+			catalog.AssetChanges(instDoc, actor, created)
+			if err = catalog.Persist(ctx, envTx, kind, instDoc, true); err != nil {
 				return nil, err
 			}
 			if created {
@@ -1157,7 +1158,7 @@ func (s *NativeService) registerHostAssetRoutes(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/{hostId}/requests", Permission: perm.PermCMDBRequestCreate, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "hostId"}, s.handleCreateHostRequest)
 }
 
-func (s *NativeService) buildHostAssetViews(ctx context.Context, project, app string, envQ reader, hosts []doc) ([]HostAssetView, error) {
+func (s *NativeService) buildHostAssetViews(ctx context.Context, project, app string, envQ catalog.Reader, hosts []catalog.Doc) ([]HostAssetView, error) {
 	if len(hosts) == 0 {
 		return []HostAssetView{}, nil
 	}
@@ -1194,7 +1195,7 @@ func (s *NativeService) buildHostAssetViews(ctx context.Context, project, app st
 	}
 	saltByAsset := map[string]saltLive{}
 	saltTable := "node_salt_minion_bindings"
-	if tableExistsIn(ctx, envQ, saltTable) {
+	if catalog.TableExistsIn(ctx, envQ, saltTable) {
 		if rows, err := envQ.QueryContext(ctx, `SELECT asset_id, master_id, minion_id FROM `+saltTable+` WHERE app_id=$1`, app); err == nil {
 			for rows.Next() {
 				var aid, mid string
@@ -1208,8 +1209,8 @@ func (s *NativeService) buildHostAssetViews(ctx context.Context, project, app st
 	}
 
 	// Load master data lookup map.
-	masterByID := map[string]MasterDataNode{}
-	if nodes, err := readMasterDataNodes(ctx, envQ, app); err == nil {
+	masterByID := map[string]catalog.MasterDataNode{}
+	if nodes, err := catalog.ReadMasterDataNodes(ctx, envQ, app); err == nil {
 		for _, n := range nodes {
 			masterByID[n.SourceID] = n
 		}
@@ -1242,13 +1243,13 @@ func (s *NativeService) buildHostAssetViews(ctx context.Context, project, app st
 			ID:                id,
 			HostName:          h.Str("host_name"),
 			Address:           h.Str("host_innerip"),
-			LifecycleStatus:   NormalizeHostLifecycle(h.Str("lifecycle_status")),
+			LifecycleStatus:   catalog.NormalizeHostLifecycle(h.Str("lifecycle_status")),
 			RetiredAt:         h.Str("retired_at"),
 			RetireReason:      h.Str("retire_reason"),
 			Revision:          hostRevision(h),
 			GoNodeID:          h.Str("go_node_id"),
 			GoNodeEnvironment: h.Str("go_node_environment"),
-			SaltMasterID:      hostInt64(h["salt_master_id"]),
+			SaltMasterID:      catalog.HostInt64(h["salt_master_id"]),
 			SaltMinionID:      h.Str("salt_minion_id"),
 			EnterpriseID:      h.Str("enterprise_id"),
 			RegionID:          h.Str("region_id"),
@@ -1260,8 +1261,8 @@ func (s *NativeService) buildHostAssetViews(ctx context.Context, project, app st
 			TopologyNode:      h.Str("topology_node"),
 			OSInfo:            h.Str("os_info"),
 			Arch:              h.Str("uname"),
-			CPU:               hostInt64(h["cpu"]),
-			MemoryBytes:       hostInt64(h["memory_size"]),
+			CPU:               catalog.HostInt64(h["cpu"]),
+			MemoryBytes:       catalog.HostInt64(h["memory_size"]),
 			NativeAssetID:     h.Str("native_asset_id"),
 		}
 		if v.SecurityZoneID == "" {
@@ -1270,7 +1271,7 @@ func (s *NativeService) buildHostAssetViews(ctx context.Context, project, app st
 		if v.SecurityZoneID == "" {
 			v.SecurityZoneID = h.Str("security_area")
 		}
-		if src, ok := h[fieldSourcesKey].(map[string]any); ok {
+		if src, ok := h[catalog.FieldSourcesKey].(map[string]any); ok {
 			v.FieldSources = src
 		}
 		// Enrich Go node live state.
@@ -1290,7 +1291,7 @@ func (s *NativeService) buildHostAssetViews(ctx context.Context, project, app st
 			v.GoNodeEnvironment = nl.env
 			v.GoNodeOnline = nl.online
 			if nl.retired {
-				v.LifecycleStatus = HostLifecycleRetired
+				v.LifecycleStatus = catalog.HostLifecycleRetired
 			}
 		}
 		// Enrich Salt live state.
@@ -1300,11 +1301,11 @@ func (s *NativeService) buildHostAssetViews(ctx context.Context, project, app st
 		}
 		switch {
 		case v.GoNodeID != "":
-			v.ChannelType = HostChannelAgent
+			v.ChannelType = catalog.HostChannelAgent
 		case v.SaltMasterID > 0 && v.SaltMinionID != "":
-			v.ChannelType = HostChannelSalt
+			v.ChannelType = catalog.HostChannelSalt
 		default:
-			v.ChannelType = HostChannelNone
+			v.ChannelType = catalog.HostChannelNone
 		}
 		// Enrich master-data labels.
 		if zn, ok := masterByID[v.SecurityZoneID]; ok {
@@ -1345,9 +1346,9 @@ func (s *NativeService) handleListHosts(w http.ResponseWriter, r *http.Request) 
 		httpx.InternalError(w, err)
 		return
 	}
-	p := where(hostKind)
+	p := catalog.Where(catalog.HostKind)
 	p.Match("appid", appID)
-	hosts, err := many(ctx, hostDB, p, "(payload->>'last_updated_date') DESC NULLS LAST, seq", searchLimit, 0)
+	hosts, err := catalog.Many(ctx, hostDB, p, "(payload->>'last_updated_date') DESC NULLS LAST, seq", catalog.SearchLimit, 0)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -1395,7 +1396,7 @@ func (s *NativeService) handleGetHost(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	host, err := hostRecord(ctx, hostDB, appID, hostID)
+	host, err := HostRecord(ctx, hostDB, appID, hostID)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -1404,7 +1405,7 @@ func (s *NativeService) handleGetHost(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, 404, "主机资产不存在")
 		return
 	}
-	views, err := s.buildHostAssetViews(ctx, project, appID, hostDB, []doc{host})
+	views, err := s.buildHostAssetViews(ctx, project, appID, hostDB, []catalog.Doc{host})
 	if err != nil || len(views) == 0 {
 		httpx.InternalError(w, err)
 		return
@@ -1432,8 +1433,8 @@ func (s *NativeService) handleCreateHost(w http.ResponseWriter, r *http.Request)
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
-	lifecycle := NormalizeHostLifecycle(in.LifecycleStatus)
-	if lifecycle == "" || lifecycle == HostLifecycleRetired {
+	lifecycle := catalog.NormalizeHostLifecycle(in.LifecycleStatus)
+	if lifecycle == "" || lifecycle == catalog.HostLifecycleRetired {
 		httpx.Fail(w, 422, "新建主机的生命周期状态只能为 planned、active 或 maintenance")
 		return
 	}
@@ -1449,19 +1450,19 @@ func (s *NativeService) handleCreateHost(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	defer tx.Rollback()
-	if err = catalogLock(ctx, tx, appID); err != nil {
+	if err = catalog.CatalogLock(ctx, tx, appID); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	payload := doc{
+	payload := catalog.Doc{
 		"host_name":        strings.TrimSpace(in.HostName),
 		"host_innerip":     strings.TrimSpace(in.Address),
 		"lifecycle_status": lifecycle,
-		"channel_type":     HostChannelNone,
+		"channel_type":     catalog.HostChannelNone,
 		"revision":         1,
 	}
 	if in.RegionID != "" {
-		node, err := resolveMasterDataNode(ctx, tx, appID, "m_region", in.RegionID)
+		node, err := catalog.ResolveMasterDataNode(ctx, tx, appID, "m_region", in.RegionID)
 		if err != nil {
 			httpx.InternalError(w, err)
 			return
@@ -1474,7 +1475,7 @@ func (s *NativeService) handleCreateHost(w http.ResponseWriter, r *http.Request)
 				payload["enterprise_id"] = node.EnterpriseID
 			}
 		} else {
-			hasRegions, _ := hasMasterDataLevel(ctx, tx, appID, "m_region")
+			hasRegions, _ := catalog.HasMasterDataLevel(ctx, tx, appID, "m_region")
 			if hasRegions {
 				httpx.Fail(w, 422, "区域在基础数据中不存在")
 				return
@@ -1483,7 +1484,7 @@ func (s *NativeService) handleCreateHost(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	if in.SecurityZoneID != "" {
-		node, err := resolveMasterDataNode(ctx, tx, appID, "m_security_area", in.SecurityZoneID)
+		node, err := catalog.ResolveMasterDataNode(ctx, tx, appID, "m_security_area", in.SecurityZoneID)
 		if err != nil {
 			httpx.InternalError(w, err)
 			return
@@ -1495,7 +1496,7 @@ func (s *NativeService) handleCreateHost(w http.ResponseWriter, r *http.Request)
 			payload["group_id"] = node.SourceID
 			payload["group_name"] = node.SourceName
 			if node.RegionID != "" && payload["region_id"] == nil {
-				if reg, _ := resolveMasterDataNode(ctx, tx, appID, "m_region", node.RegionID); reg != nil {
+				if reg, _ := catalog.ResolveMasterDataNode(ctx, tx, appID, "m_region", node.RegionID); reg != nil {
 					payload["region_id"] = reg.SourceID
 					payload["region_code"] = reg.Code
 					payload["region_name"] = reg.SourceName
@@ -1505,7 +1506,7 @@ func (s *NativeService) handleCreateHost(w http.ResponseWriter, r *http.Request)
 				payload["enterprise_id"] = node.EnterpriseID
 			}
 		} else {
-			hasAreas, _ := hasMasterDataLevel(ctx, tx, appID, "m_security_area")
+			hasAreas, _ := catalog.HasMasterDataLevel(ctx, tx, appID, "m_security_area")
 			if hasAreas {
 				httpx.Fail(w, 422, "安全域在基础数据中不存在")
 				return
@@ -1527,9 +1528,9 @@ func (s *NativeService) handleCreateHost(w http.ResponseWriter, r *http.Request)
 		}
 		payload["labels"] = lbls
 	}
-	created, err := saveManagedHostWithSource(ctx, tx, project, appID, actor.ID, payload, FieldSourceManual)
+	created, err := SaveManagedHostWithSource(ctx, tx, project, appID, actor.ID, payload, catalog.FieldSourceManual)
 	if err != nil {
-		if IsBusinessError(err) {
+		if catalog.IsBusinessError(err) {
 			httpx.Fail(w, 422, err.Error())
 			return
 		}
@@ -1544,7 +1545,7 @@ func (s *NativeService) handleCreateHost(w http.ResponseWriter, r *http.Request)
 		_ = audit.Record(ctx, aTx, project, actor.ID, "cmdb.host.create", created.Str("id"))
 		_ = aTx.Commit()
 	}
-	views, err := s.buildHostAssetViews(ctx, project, appID, hostDB, []doc{created})
+	views, err := s.buildHostAssetViews(ctx, project, appID, hostDB, []catalog.Doc{created})
 	if err != nil || len(views) == 0 {
 		httpx.InternalError(w, err)
 		return
@@ -1588,7 +1589,7 @@ func (s *NativeService) handleHostLifecycle(w http.ResponseWriter, r *http.Reque
 		}
 		defer envTx.Rollback()
 	}
-	if err = catalogLock(ctx, envTx, appID); err != nil {
+	if err = catalog.CatalogLock(ctx, envTx, appID); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
@@ -1607,7 +1608,7 @@ func (s *NativeService) handleHostLifecycle(w http.ResponseWriter, r *http.Reque
 		httpx.InternalError(w, err)
 		return
 	}
-	views, err := s.buildHostAssetViews(ctx, project, appID, hostDB, []doc{updated})
+	views, err := s.buildHostAssetViews(ctx, project, appID, hostDB, []catalog.Doc{updated})
 	if err != nil || len(views) == 0 {
 		httpx.InternalError(w, err)
 		return
@@ -1625,7 +1626,7 @@ func (s *NativeService) handleListHostRequests(w http.ResponseWriter, r *http.Re
 		httpx.InternalError(w, err)
 		return
 	}
-	host, err := hostRecord(ctx, hostDB, appID, hostID)
+	host, err := HostRecord(ctx, hostDB, appID, hostID)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -1693,7 +1694,7 @@ func (s *NativeService) handleCreateHostRequest(w http.ResponseWriter, r *http.R
 		httpx.InternalError(w, err)
 		return
 	}
-	host, err := hostRecord(ctx, hostDB, appID, hostID)
+	host, err := HostRecord(ctx, hostDB, appID, hostID)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -1702,7 +1703,7 @@ func (s *NativeService) handleCreateHostRequest(w http.ResponseWriter, r *http.R
 		httpx.Fail(w, 404, "主机资产不存在")
 		return
 	}
-	if IsHostDocRetired(host) {
+	if catalog.IsHostDocRetired(host) {
 		httpx.Fail(w, 409, "已退役主机不能提交资源申请")
 		return
 	}
@@ -1723,7 +1724,7 @@ func (s *NativeService) handleCreateHostRequest(w http.ResponseWriter, r *http.R
 		RETURNING id, asset_id, asset_name, requester, purpose, state, revision, reason, created_at, updated_at`, project, reqID, hostID, host.Str("host_name"), actor.ID, purpose).Scan(
 		&rv.ID, &rv.AssetID, &rv.AssetName, &rv.Requester, &rv.Purpose, &rv.State, &rv.Revision, &rv.Reason, &rv.CreatedAt, &rv.UpdatedAt)
 	if err != nil {
-		inventoryError(w, err)
+		catalog.InventoryError(w, err)
 		return
 	}
 	if err = audit.RecordEnv(ctx, tx, audit.Event{

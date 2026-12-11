@@ -9,9 +9,11 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+	"hiops/internal/cmdb/catalog"
+	"hiops/internal/cmdb/collect"
 )
 
-func (s service) transferHosts(w http.ResponseWriter, r *http.Request) {
+func (s service) TransferHosts(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		AppIDs []string `json:"appids"`
 		Hosts  []struct {
@@ -19,48 +21,48 @@ func (s service) transferHosts(w http.ResponseWriter, r *http.Request) {
 			Address string `json:"hostInnerip"`
 		} `json:"hosts"`
 	}
-	if err := decodeJSON(w, r, &in); err != nil {
+	if err := catalog.DecodeJSON(w, r, &in); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
 	if len(in.AppIDs) == 0 || len(in.AppIDs) > 32 || len(in.Hosts) == 0 || len(in.Hosts) > 1000 {
-		writeJSON(w, r, failure(invalid("主机或目标应用列表无效")))
+		catalog.WriteJSON(w, r, catalog.Failure(catalog.Invalid("主机或目标应用列表无效")))
 		return
 	}
 	if s.TransferTarget == nil {
-		writeJSON(w, r, failure(invalid("未配置目标环境授权")))
+		catalog.WriteJSON(w, r, catalog.Failure(catalog.Invalid("未配置目标环境授权")))
 		return
 	}
-	sourceApp := requestApp(r)
-	if sourceApp == "" || !hasText(r.Header.Get("userid")) {
-		writeJSON(w, r, failure(invalid("缺少当前应用或已认证用户")))
+	sourceApp := catalog.RequestApp(r)
+	if sourceApp == "" || !catalog.HasText(r.Header.Get("userid")) {
+		catalog.WriteJSON(w, r, catalog.Failure(catalog.Invalid("缺少当前应用或已认证用户")))
 		return
 	}
 	ctx := r.Context()
-	hosts := make([]doc, 0, len(in.Hosts))
+	hosts := make([]catalog.Doc, 0, len(in.Hosts))
 	for _, candidate := range in.Hosts {
 		candidate.Name, candidate.Address = strings.TrimSpace(candidate.Name), strings.TrimSpace(candidate.Address)
-		if !hasText(candidate.Name) || !hasText(candidate.Address) {
-			writeJSON(w, r, failure(invalid("转移需要登记主机名和内网地址")))
+		if !catalog.HasText(candidate.Name) || !catalog.HasText(candidate.Address) {
+			catalog.WriteJSON(w, r, catalog.Failure(catalog.Invalid("转移需要登记主机名和内网地址")))
 			return
 		}
-		p := where(hostKind)
+		p := catalog.Where(catalog.HostKind)
 		p.Match("appid", sourceApp)
 		p.Match("host_name", candidate.Name)
 		p.Match("host_innerip", candidate.Address)
-		host, err := first(ctx, s.DB, p)
+		host, err := catalog.First(ctx, s.DB, p)
 		if err != nil {
-			writeJSON(w, r, failure(err))
+			catalog.WriteJSON(w, r, catalog.Failure(err))
 			return
 		}
 		if host == nil {
-			writeJSON(w, r, failure(invalid("当前应用内未找到主机: "+candidate.Name)))
+			catalog.WriteJSON(w, r, catalog.Failure(catalog.Invalid("当前应用内未找到主机: "+candidate.Name)))
 			return
 		}
-		hosts = append(hosts, doc{"host_name": host["host_name"], "host_innerip": host["host_innerip"]})
+		hosts = append(hosts, catalog.Doc{"host_name": host["host_name"], "host_innerip": host["host_innerip"]})
 	}
 	var problems []string
-	var saltBatches []transferredAssetBatch
+	var saltBatches []collect.TransferredAssetBatch
 	seen := map[string]bool{}
 	actor := r.Header.Get("userid")
 	for _, requested := range in.AppIDs {
@@ -74,11 +76,11 @@ func (s service) transferHosts(w http.ResponseWriter, r *http.Request) {
 		}
 		seen[requested] = true
 		var duplicates []string
-		var saved []doc
+		var saved []catalog.Doc
 		var targetEnv, targetApp string
 		err := s.TransferTarget(ctx, r, requested, func(tx *sql.Tx, targetProject, app string) error {
 			targetEnv, targetApp = targetProject, app
-			if err := catalogLock(ctx, tx, targetApp); err != nil {
+			if err := catalog.CatalogLock(ctx, tx, targetApp); err != nil {
 				return err
 			}
 			if err := lockTransferredNodes(ctx, tx, targetProject, hosts); err != nil {
@@ -86,20 +88,20 @@ func (s service) transferHosts(w http.ResponseWriter, r *http.Request) {
 			}
 			names := make([]string, 0, len(hosts))
 			for i, host := range hosts {
-				copy := doc{"host_name": host["host_name"], "host_innerip": host["host_innerip"]}
-				row, err := saveManagedHostWithSource(ctx, tx, targetProject, targetApp, actor, copy, FieldSourceImported)
+				copy := catalog.Doc{"host_name": host["host_name"], "host_innerip": host["host_innerip"]}
+				row, err := SaveManagedHostWithSource(ctx, tx, targetProject, targetApp, actor, copy, catalog.FieldSourceImported)
 				if err == nil {
 					saved = append(saved, row)
 					names = append(names, host.Str("host_name"))
 					continue
 				}
-				if !IsBusinessError(err) {
+				if !catalog.IsBusinessError(err) {
 					return err
 				}
 				duplicates = append(duplicates, fmt.Sprintf("第%d行 %s: %s", i+1, host.Str("host_name"), err))
 			}
 			if len(names) != 0 {
-				_, err := refreshAssetHosts(ctx, tx, targetProject, targetApp, actor, names)
+				_, err := collect.RefreshAssetHosts(ctx, tx, targetProject, targetApp, actor, names)
 				return err
 			}
 			return nil
@@ -108,7 +110,7 @@ func (s service) transferHosts(w http.ResponseWriter, r *http.Request) {
 			problems = append(problems, requested+": 目标环境拒绝转移或写入失败")
 		} else {
 			if len(saved) > 0 && s.Collector.SaltScanner != nil {
-				saltBatches = append(saltBatches, transferredAssetBatch{Destination: requested, TargetProject: targetEnv, App: targetApp, Hosts: saved})
+				saltBatches = append(saltBatches, collect.TransferredAssetBatch{Destination: requested, TargetProject: targetEnv, App: targetApp, Hosts: saved})
 			}
 			if len(duplicates) > 0 {
 				problems = append(problems, requested+": "+strings.Join(duplicates, ", "))
@@ -123,19 +125,19 @@ func (s service) transferHosts(w http.ResponseWriter, r *http.Request) {
 			if saltCtx.Err() != nil {
 				break
 			}
-			s.refreshTransferredSaltHosts(r.WithContext(saltCtx), sourceProject, sourceApp, batch)
+			s.Collector.RefreshTransferredSaltHosts(r.WithContext(saltCtx), sourceProject, sourceApp, batch)
 		}
 	}
 	if len(problems) > 0 {
-		writeJSON(w, r, failure(invalid(strings.Join(problems, "\n"))))
+		catalog.WriteJSON(w, r, catalog.Failure(catalog.Invalid(strings.Join(problems, "\n"))))
 		return
 	}
-	writeJSON(w, r, success(nil))
+	catalog.WriteJSON(w, r, catalog.Success(nil))
 }
 
 // A heartbeat and a transfer serialize on the registered node. Whichever
 // commits second can see both durable records and apply the observation.
-func lockTransferredNodes(ctx context.Context, tx *sql.Tx, project string, hosts []doc) error {
+func lockTransferredNodes(ctx context.Context, tx *sql.Tx, project string, hosts []catalog.Doc) error {
 	names, addresses := make([]string, 0, len(hosts)), make([]string, 0, len(hosts))
 	for _, host := range hosts {
 		names = append(names, host.Str("host_name"))

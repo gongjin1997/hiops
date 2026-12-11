@@ -6,32 +6,33 @@ import (
 	"net/http"
 
 	"github.com/lib/pq"
+	"hiops/internal/cmdb/catalog"
 )
 
-func sourceScope(kind, app string) predicate {
-	p := where(instanceKind(kind))
+func sourceScope(kind, app string) catalog.Predicate {
+	p := catalog.Where(catalog.InstanceKind(kind))
 	p.Add("payload->>'appid' IN ('cmdb_system',?)", app)
 	return p
 }
 
-func (s service) sourceManager(w http.ResponseWriter, r *http.Request) {
+func (s service) SourceManager(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
-		writeJSON(w, r, failure(err))
+		catalog.WriteJSON(w, r, catalog.Failure(err))
 		return
 	}
 	defer tx.Rollback()
-	tree, err := sourceTree(ctx, tx, requestApp(r))
+	tree, err := sourceTree(ctx, tx, catalog.RequestApp(r))
 	if err != nil {
-		writeJSON(w, r, failure(err))
+		catalog.WriteJSON(w, r, catalog.Failure(err))
 		return
 	}
-	writeJSON(w, r, success(tree))
+	catalog.WriteJSON(w, r, catalog.Success(tree))
 }
 
-func sourceTree(ctx context.Context, q reader, app string) ([]doc, error) {
-	levels, err := readMasterDataLevels(ctx, q, app)
+func sourceTree(ctx context.Context, q catalog.Reader, app string) ([]catalog.Doc, error) {
+	levels, err := catalog.ReadMasterDataLevels(ctx, q, app)
 	if err != nil {
 		return nil, err
 	}
@@ -43,15 +44,15 @@ func sourceTree(ctx context.Context, q reader, app string) ([]doc, error) {
 	return tenants, nil
 }
 
-func attachSourceChildren(parents, children []doc) {
-	grouped := make(map[string][]doc, len(parents))
+func attachSourceChildren(parents, children []catalog.Doc) {
+	grouped := make(map[string][]catalog.Doc, len(parents))
 	for _, child := range children {
 		grouped[child.Str("belong")] = append(grouped[child.Str("belong")], child)
 	}
 	for _, parent := range parents {
 		children := grouped[parent.Str("inst_id")]
 		if children == nil {
-			children = []doc{}
+			children = []catalog.Doc{}
 		}
 		parent["child"] = children
 	}
@@ -66,15 +67,15 @@ func nestedHostGroupSQL(condition string) string {
 	) AS service_groups(group_item) WHERE ` + condition + ")"
 }
 
-func addDynamicHostGroup(ctx context.Context, q reader, p *predicate, app string, input doc) error {
-	instID := javaValue(input["instId"])
-	if !hasText(instID) {
+func addDynamicHostGroup(ctx context.Context, q catalog.Reader, p *catalog.Predicate, app string, input catalog.Doc) error {
+	instID := catalog.JavaValue(input["instId"])
+	if !catalog.HasText(instID) {
 		return nil
 	}
 	if input["modelType"] == nil {
-		return invalid("")
+		return catalog.Invalid("")
 	}
-	group, model := input.Str("groupType"), javaValue(input["modelType"])
+	group, model := input.Str("groupType"), catalog.JavaValue(input["modelType"])
 	switch group {
 	case "2":
 		// The legacy should-list includes an exists clause, which also
@@ -97,9 +98,9 @@ func addDynamicHostGroup(ctx context.Context, q reader, p *predicate, app string
 	return nil
 }
 
-func hostGroupIDs(ctx context.Context, q reader, app, id, model string, service bool) ([]string, error) {
-	if !service && isMasterDataModel(model) {
-		return masterDataDescendantIDs(ctx, q, app, id, model)
+func hostGroupIDs(ctx context.Context, q catalog.Reader, app, id, model string, service bool) ([]string, error) {
+	if !service && catalog.IsMasterDataModel(model) {
+		return catalog.MasterDataDescendantIDs(ctx, q, app, id, model)
 	}
 	var levels []string
 	switch {
@@ -110,7 +111,7 @@ func hostGroupIDs(ctx context.Context, q reader, app, id, model string, service 
 	for _, level := range levels {
 		p := sourceScope(level, app)
 		p.Add("payload->>'belong'=ANY(?::text[])", pq.Array(ids))
-		descendants, err := many(ctx, q, p, "seq", searchLimit, 0)
+		descendants, err := catalog.Many(ctx, q, p, "seq", catalog.SearchLimit, 0)
 		if err != nil {
 			return nil, err
 		}
@@ -122,29 +123,29 @@ func hostGroupIDs(ctx context.Context, q reader, app, id, model string, service 
 	return ids, nil
 }
 
-func systemUserHosts(ctx context.Context, q reader, app string, input doc, p predicate, keyword string) ([]doc, error) {
+func systemUserHosts(ctx context.Context, q catalog.Reader, app string, input catalog.Doc, p catalog.Predicate, keyword string) ([]catalog.Doc, error) {
 	if input["userName"] == nil {
-		return nil, invalid("")
+		return nil, catalog.Invalid("")
 	}
-	users := where(systemUser)
+	users := catalog.Where(catalog.SystemUserKind)
 	users.Match("appid", app)
-	users.Match("name", javaValue(input["userName"]))
-	user, err := first(ctx, q, users)
+	users.Match("name", catalog.JavaValue(input["userName"]))
+	user, err := catalog.First(ctx, q, users)
 	if err != nil {
 		return nil, err
 	}
 	if user == nil {
-		return nil, invalid("find system user error, user not exist")
+		return nil, catalog.Invalid("find system user error, user not exist")
 	}
-	links := where(systemUserHost)
+	links := catalog.Where(catalog.SystemUserHost)
 	links.Match("appid", app)
 	links.Match("system_user_oid", user.Str("system_user_oid"))
-	records, err := many(ctx, q, links, "seq", searchLimit, 0)
+	records, err := catalog.Many(ctx, q, links, "seq", catalog.SearchLimit, 0)
 	if err != nil {
 		return nil, err
 	}
 	if len(records) == 0 {
-		return nil, invalid("find system user error")
+		return nil, catalog.Invalid("find system user error")
 	}
 	names := make(map[string]bool, len(records))
 	for _, row := range records {
@@ -155,7 +156,7 @@ func systemUserHosts(ctx context.Context, q reader, app string, input doc, p pre
 		if val := input[key]; val != nil {
 			filter, ok := val.(map[string]any)
 			if !ok {
-				return nil, invalid(key + " must be an object")
+				return nil, catalog.Invalid(key + " must be an object")
 			}
 			if err := addOperationHostGroup(ctx, q, &p, app, filter, key == "service"); err != nil {
 				return nil, err
@@ -166,11 +167,11 @@ func systemUserHosts(ctx context.Context, q reader, app string, input doc, p pre
 	if err != nil {
 		return nil, err
 	}
-	hosts, err := many(ctx, q, p, sort, searchLimit, 0)
+	hosts, err := catalog.Many(ctx, q, p, sort, catalog.SearchLimit, 0)
 	if err != nil {
 		return nil, err
 	}
-	filtered := make([]doc, 0)
+	filtered := make([]catalog.Doc, 0)
 	for _, host := range hosts {
 		if names[host.Str("host_name")] {
 			filtered = append(filtered, host)
@@ -179,7 +180,7 @@ func systemUserHosts(ctx context.Context, q reader, app string, input doc, p pre
 	return filtered, nil
 }
 
-func addOperationHostGroup(ctx context.Context, q reader, p *predicate, app string, filter doc, service bool) error {
+func addOperationHostGroup(ctx context.Context, q catalog.Reader, p *catalog.Predicate, app string, filter catalog.Doc, service bool) error {
 	if filter.Str("groupType") == "1" {
 		condition := "payload->>'group_id' IS NOT NULL"
 		if service {
@@ -190,7 +191,7 @@ func addOperationHostGroup(ctx context.Context, q reader, p *predicate, app stri
 	}
 	regions, ok := filter["regions"].([]any)
 	if !ok && filter["regions"] != nil {
-		return invalid("regions must be an array")
+		return catalog.Invalid("regions must be an array")
 	}
 	ids := make([]string, 0)
 	if len(regions) == 0 {
@@ -207,7 +208,7 @@ func addOperationHostGroup(ctx context.Context, q reader, p *predicate, app stri
 	for _, region := range regions {
 		row, ok := region.(map[string]any)
 		if !ok {
-			return invalid("region must be an object")
+			return catalog.Invalid("region must be an object")
 		}
 		if areas, exists := row["securityAreas"]; exists && !service {
 			if areas == nil {
@@ -215,14 +216,14 @@ func addOperationHostGroup(ctx context.Context, q reader, p *predicate, app stri
 			}
 			values, ok := areas.([]any)
 			if !ok {
-				return invalid("securityAreas must be an array")
+				return catalog.Invalid("securityAreas must be an array")
 			}
 			for _, item := range values {
-				ids = append(ids, javaValue(item))
+				ids = append(ids, catalog.JavaValue(item))
 			}
 			continue
 		}
-		descendants, err := hostGroupIDs(ctx, q, app, javaValue(row["regionId"]), "m_region", service)
+		descendants, err := hostGroupIDs(ctx, q, app, catalog.JavaValue(row["regionId"]), "m_region", service)
 		if err != nil {
 			return err
 		}

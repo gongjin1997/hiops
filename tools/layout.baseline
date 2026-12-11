@@ -60,9 +60,6 @@ alias internal/agent/software 9
 alias internal/app 103
 alias internal/approval 3
 alias internal/cmdb 1
-alias internal/cmdb/collect 28
-alias internal/cmdb/host 57
-alias internal/cmdb/migration 8
 alias internal/configcenter 1
 alias internal/delivery 50
 alias internal/delivery/engineering 7
@@ -99,9 +96,8 @@ forwarder internal/approval 1
 forwarder internal/audit 2
 forwarder internal/cmdb 1
 forwarder internal/cmdb/catalog 60
-forwarder internal/cmdb/collect 32
-forwarder internal/cmdb/host 84
-forwarder internal/cmdb/migration 28
+forwarder internal/cmdb/collect 2
+forwarder internal/cmdb/host 3
 forwarder internal/configcenter 5
 forwarder internal/delivery 27
 forwarder internal/delivery/artifact 1

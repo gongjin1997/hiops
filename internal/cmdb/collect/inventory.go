@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/cmdb/catalog"
 )
 
 const nodeAssetInventory = "node_asset_inventory"
@@ -39,30 +40,30 @@ CREATE INDEX IF NOT EXISTS legacy_cmdb_host_lookup_idx
 `
 
 func RecordNodeInventory(ctx context.Context, tx *sql.Tx, scope, id, name, address string, snapshot agentproto.InventorySnapshot) error {
-	if scope == "" || id == "" || !inventoryText(snapshot.Hostname, 253) ||
-		!inventoryText(snapshot.OS, 32) || !inventoryText(snapshot.Arch, 32) ||
+	if scope == "" || id == "" || !InventoryText(snapshot.Hostname, 253) ||
+		!InventoryText(snapshot.OS, 32) || !InventoryText(snapshot.Arch, 32) ||
 		snapshot.CPUCount < 1 || snapshot.CPUCount > 65536 || snapshot.MemoryBytes < 0 ||
 		snapshot.DiskBytes < 0 || len(snapshot.Disks) > 256 || len(snapshot.Interfaces) > 128 ||
 		len(snapshot.Processes) > agentproto.MaxInventoryEntries || len(snapshot.Accounts) > agentproto.MaxInventoryEntries {
 		return ErrInvalidInventory
 	}
 	for _, d := range snapshot.Disks {
-		if !inventoryText(d.MountPoint, 512) || d.TotalBytes < 0 || d.FreeBytes < 0 {
+		if !InventoryText(d.MountPoint, 512) || d.TotalBytes < 0 || d.FreeBytes < 0 {
 			return ErrInvalidInventory
 		}
 	}
 	for _, iface := range snapshot.Interfaces {
-		if !inventoryText(iface.Name, 64) || len(iface.Addresses) > 64 {
+		if !InventoryText(iface.Name, 64) || len(iface.Addresses) > 64 {
 			return ErrInvalidInventory
 		}
 	}
 	for _, process := range snapshot.Processes {
-		if !inventoryText(process, 256) {
+		if !InventoryText(process, 256) {
 			return ErrInvalidInventory
 		}
 	}
 	for _, account := range snapshot.Accounts {
-		if !inventoryText(account.Name, 64) || account.UID < 0 || account.GID < 0 ||
+		if !InventoryText(account.Name, 64) || account.UID < 0 || account.GID < 0 ||
 			len(account.Home) > 512 || strings.ContainsAny(account.Home, "\x00\r\n") || !utf8.ValidString(account.Home) {
 			return ErrInvalidInventory
 		}
@@ -73,7 +74,7 @@ func RecordNodeInventory(ctx context.Context, tx *sql.Tx, scope, id, name, addre
 	seen := map[[2]string]bool{}
 	for _, files := range snapshot.ManagedFiles {
 		key := [2]string{files.Application, files.Environment}
-		if seen[key] || !inventoryText(files.Application, 128) || !inventoryText(files.Environment, 80) ||
+		if seen[key] || !InventoryText(files.Application, 128) || !InventoryText(files.Environment, 80) ||
 			files.Status != "present" && files.Status != "absent" && files.Status != "unavailable" ||
 			files.ArtifactBytes < 0 || files.ConfigurationBytes < 0 ||
 			files.Status == "present" && files.ArtifactBytes == 0 {
@@ -111,7 +112,7 @@ SET payload = jsonb_set(payload, '{observedAt}', to_jsonb($3::text), true)
 WHERE kind=$1 AND id=$2`, nodeAssetInventory, id, nowStr)
 		return err
 	}
-	if err := persist(ctx, tx, nodeAssetInventory, doc{
+	if err := catalog.Persist(ctx, tx, nodeAssetInventory, catalog.Doc{
 		"id": id, "appid": scope, "registeredName": name, "registeredAddress": address,
 		"observedAt": nowStr, "snapshotDigest": digest, "snapshot": json.RawMessage(snapshotJSON),
 	}, true); err != nil {
@@ -142,18 +143,18 @@ func ProjectNodeInventory(ctx context.Context, tx *sql.Tx, project, scope, id, n
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT payload FROM cmdb_instances
  WHERE kind=$1 AND payload->>'appid'=$2 AND payload->>'host_name'=$3 AND payload->>'host_innerip'=$4
- ORDER BY id FOR UPDATE`, hostKind, scope, name, address)
+ ORDER BY id FOR UPDATE`, catalog.HostKind, scope, name, address)
 	if err != nil {
 		return err
 	}
-	var hosts []doc
+	var hosts []catalog.Doc
 	for rows.Next() {
 		var raw []byte
 		if err = rows.Scan(&raw); err != nil {
 			rows.Close()
 			return err
 		}
-		var h doc
+		var h catalog.Doc
 		if err = json.Unmarshal(raw, &h); err != nil {
 			rows.Close()
 			return err
@@ -180,24 +181,24 @@ func ProjectNodeInventory(ctx context.Context, tx *sql.Tx, project, scope, id, n
 			host["go_node_id"] = id
 			changed = true
 		}
-		if wantCh := computeHostChannelType(host); host.Str("channel_type") != wantCh {
+		if wantCh := catalog.ComputeHostChannelType(host); host.Str("channel_type") != wantCh {
 			host["channel_type"] = wantCh
 			changed = true
 		}
 		if host.Str("lifecycle_status") == "" {
-			host["lifecycle_status"] = HostLifecycleActive
+			host["lifecycle_status"] = catalog.HostLifecycleActive
 			changed = true
 		}
-		if merged, _ := MergeCollectedHostFields(host, collected, now); merged {
+		if merged, _ := catalog.MergeCollectedHostFields(host, collected, now); merged {
 			changed = true
 		}
-		if _, ruleChanged, _, err := ApplyRegionRulesToHostTx(ctx, tx, project, host, now); err != nil {
+		if _, ruleChanged, _, err := catalog.ApplyRegionRulesToHostTx(ctx, tx, project, host, now); err != nil {
 			return err
 		} else if ruleChanged {
 			changed = true
 		}
 		if changed {
-			if err := persist(ctx, tx, hostKind, host, true); err != nil {
+			if err := catalog.Persist(ctx, tx, catalog.HostKind, host, true); err != nil {
 				return err
 			}
 		}
@@ -242,7 +243,7 @@ func collectedHostFieldsFromSnapshot(snapshot agentproto.InventorySnapshot) map[
 
 var ErrInvalidInventory = errors.New("节点资产数据无效")
 
-func inventoryText(value string, maximum int) bool {
+func InventoryText(value string, maximum int) bool {
 	return strings.TrimSpace(value) != "" && len(value) <= maximum &&
 		utf8.ValidString(value) && !strings.ContainsAny(value, "\x00\r\n")
 }

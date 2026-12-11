@@ -3,6 +3,7 @@ package host
 import (
 	"context"
 	"database/sql"
+	"hiops/internal/cmdb/catalog"
 )
 
 func restoreLegacyAssetAccounts(ctx context.Context, tx *sql.Tx, app string) error {
@@ -29,13 +30,13 @@ func restoreLegacyAssetAccounts(ctx context.Context, tx *sql.Tx, app string) err
 	accountIDs := make(map[string]string, len(users))
 	for _, user := range users {
 		name, sourceID := user.Str("name"), user.Str("system_user_oid")
-		if !hasText(name) {
+		if !catalog.HasText(name) {
 			continue
 		}
-		key := where(systemUser)
+		key := catalog.Where(catalog.SystemUserKind)
 		key.Match("appid", app)
 		key.Match("name", name)
-		existing, err := first(ctx, tx, key)
+		existing, err := catalog.First(ctx, tx, key)
 		if err != nil {
 			return err
 		}
@@ -47,12 +48,12 @@ func restoreLegacyAssetAccounts(ctx context.Context, tx *sql.Tx, app string) err
 		}
 		targetID := sourceID
 		if targetID == "" {
-			targetID = newID(false)
+			targetID = catalog.NewID(false)
 		} else {
 			accountIDs[sourceID] = targetID
 		}
-		user["id"], user["system_user_oid"] = newID(true), targetID
-		if err := persist(ctx, tx, systemUser, user, true); err != nil {
+		user["id"], user["system_user_oid"] = catalog.NewID(true), targetID
+		if err := catalog.Persist(ctx, tx, catalog.SystemUserKind, user, true); err != nil {
 			return err
 		}
 	}
@@ -73,11 +74,11 @@ func restoreLegacyAssetAccounts(ctx context.Context, tx *sql.Tx, app string) err
 		if owner == "" || name == "" {
 			continue
 		}
-		key := where(systemUserHost)
+		key := catalog.Where(catalog.SystemUserHost)
 		key.Match("appid", app)
 		key.Match("system_user_oid", owner)
 		key.Match("host_name", name)
-		existing, err := first(ctx, tx, key)
+		existing, err := catalog.First(ctx, tx, key)
 		if err != nil {
 			return err
 		}
@@ -86,29 +87,29 @@ func restoreLegacyAssetAccounts(ctx context.Context, tx *sql.Tx, app string) err
 		}
 		id := host.Str("id")
 		if id == "" {
-			id = newID(true)
-		} else if existing, err := byID(ctx, tx, systemUserHost, id); err != nil {
+			id = catalog.NewID(true)
+		} else if existing, err := catalog.ByID(ctx, tx, catalog.SystemUserHost, id); err != nil {
 			return err
 		} else if existing != nil {
-			id = newID(true)
+			id = catalog.NewID(true)
 		}
 		host["id"], host["system_user_oid"] = id, owner
-		if err := persist(ctx, tx, systemUserHost, host, true); err != nil {
+		if err := catalog.Persist(ctx, tx, catalog.SystemUserHost, host, true); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func legacyAssetAccountRows(ctx context.Context, tx *sql.Tx, query, app string) ([]doc, error) {
+func legacyAssetAccountRows(ctx context.Context, tx *sql.Tx, query, app string) ([]catalog.Doc, error) {
 	rows, err := tx.QueryContext(ctx, query, app)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var records []doc
+	var records []catalog.Doc
 	for rows.Next() {
-		row, err := scanDocument(rows)
+		row, err := catalog.ScanDocument(rows)
 		if err != nil {
 			return nil, err
 		}

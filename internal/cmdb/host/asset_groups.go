@@ -8,13 +8,14 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
+	"hiops/internal/cmdb/catalog"
 )
 
 var groupFields = strings.Fields("instId instName objId objName accountId type child sourceType groupType propertyName visible location")
 var dynamicFields = strings.Fields("groupName modelId businessId groupType columns conditions type")
 
-func groupPayload(in doc, fields []string) doc {
-	out := doc{}
+func groupPayload(in catalog.Doc, fields []string) catalog.Doc {
+	out := catalog.Doc{}
 	for _, field := range fields {
 		if value, ok := in[field]; ok {
 			out[field] = value
@@ -23,41 +24,41 @@ func groupPayload(in doc, fields []string) doc {
 	return out
 }
 
-func assignBizChildIDs(tree doc, depth int) error {
+func assignBizChildIDs(tree catalog.Doc, depth int) error {
 	if depth > 24 {
-		return invalid("业务分组层级过深")
+		return catalog.Invalid("业务分组层级过深")
 	}
-	if !hasText(tree.Str("instId")) {
-		tree["instId"] = newID(false)
+	if !catalog.HasText(tree.Str("instId")) {
+		tree["instId"] = catalog.NewID(false)
 	}
 	if tree["child"] == nil {
 		return nil
 	}
 	children, ok := tree["child"].([]any)
 	if !ok {
-		return invalid("child must be an array")
+		return catalog.Invalid("child must be an array")
 	}
 	for _, node := range children {
 		child, ok := node.(map[string]any)
 		if !ok {
-			return invalid("child must contain business objects")
+			return catalog.Invalid("child must contain business objects")
 		}
-		if err := assignBizChildIDs(doc(child), depth+1); err != nil {
+		if err := assignBizChildIDs(catalog.Doc(child), depth+1); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s service) bizGroup(w http.ResponseWriter, r *http.Request) {
-	assetHandler(s, w, r, func(in doc) (result, error) {
+func (s service) BizGroup(w http.ResponseWriter, r *http.Request) {
+	catalog.AssetHandler(w, r, func(in catalog.Doc) (catalog.Result, error) {
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {
-			p := where(bizCatalog)
-			p.Add("payload->>'appid' IN ('cmdb_system',?)", requestApp(r))
+			p := catalog.Where(catalog.BizCatalog)
+			p.Add("payload->>'appid' IN ('cmdb_system',?)", catalog.RequestApp(r))
 			for _, key := range []string{"instId", "objId", "instName", "objName"} {
 				p.Optional(key, in.Str(key))
 			}
-			if id := in.Str("id"); hasText(id) {
+			if id := in.Str("id"); catalog.HasText(id) {
 				p.Add("id=?", id)
 			}
 			switch in.Str("groupType") {
@@ -66,25 +67,25 @@ func (s service) bizGroup(w http.ResponseWriter, r *http.Request) {
 			case "1":
 				p.Match("groupType", "1")
 			}
-			return assetList(r.Context(), s.DB, p, "seq", nil)
+			return catalog.AssetList(r.Context(), s.DB, p, "seq", nil)
 		}
-		return assetWrite(s, r, func(ctx context.Context, tx *sql.Tx, app, actor string) (result, error) {
+		return catalog.AssetWriteDB(s.DB, r, func(ctx context.Context, tx *sql.Tx, app, actor string) (catalog.Result, error) {
 			creating := r.Method == http.MethodPost
-			row := doc{}
+			row := catalog.Doc{}
 			if !creating {
 				id := in.Str("id")
-				if !hasText(id) {
-					return result{}, invalid("required params id is blank.")
+				if !catalog.HasText(id) {
+					return catalog.Result{}, catalog.Invalid("required params id is blank.")
 				}
-				stored, err := catalogRow(ctx, tx, businessAssets, app, id)
+				stored, err := catalog.CatalogRow(ctx, tx, catalog.BusinessAssets, app, id)
 				if err != nil {
-					return result{}, err
+					return catalog.Result{}, err
 				}
 				if stored == nil {
-					return result{}, invalid("invalid params, BizGroup is not exists.")
+					return catalog.Result{}, catalog.Invalid("invalid params, BizGroup is not exists.")
 				}
 				if r.Method == http.MethodDelete {
-					return success(nil), remove(ctx, tx, bizCatalog, id)
+					return catalog.Success(nil), catalog.Remove(ctx, tx, catalog.BizCatalog, id)
 				}
 				row = stored
 			}
@@ -93,68 +94,68 @@ func (s service) bizGroup(w http.ResponseWriter, r *http.Request) {
 			}
 			if creating {
 				for _, k := range []string{"instName", "objId", "objName"} {
-					if !hasText(row.Str(k)) {
-						return result{}, NewRejected(400, "required params "+k+" is blank.")
+					if !catalog.HasText(row.Str(k)) {
+						return catalog.Result{}, catalog.NewRejected(400, "required params "+k+" is blank.")
 					}
 				}
-				p := where(bizCatalog)
+				p := catalog.Where(catalog.BizCatalog)
 				p.Add("payload->>'appid' IN ('cmdb_system',?)", app)
 				p.Match("objName", row.Str("objName"))
-				existing, err := first(ctx, tx, p)
+				existing, err := catalog.First(ctx, tx, p)
 				if err != nil {
-					return result{}, err
+					return catalog.Result{}, err
 				}
 				if existing != nil {
-					return result{}, NewRejected(400, "节点业务名称已存在:"+row.Str("objName"))
+					return catalog.Result{}, catalog.NewRejected(400, "节点业务名称已存在:"+row.Str("objName"))
 				}
-				row["id"], row["appid"] = newID(true), app
-				row["createdDate"], row["createdBy"] = stamp(), actor
+				row["id"], row["appid"] = catalog.NewID(true), app
+				row["createdDate"], row["createdBy"] = catalog.Stamp(), actor
 			}
 			if err := assignBizChildIDs(row, 0); err != nil {
-				return result{}, err
+				return catalog.Result{}, err
 			}
-			row["lastUpdatedDate"], row["lastUpdatedBy"] = stamp(), actor
-			return success(row), persist(ctx, tx, bizCatalog, row, true)
+			row["lastUpdatedDate"], row["lastUpdatedBy"] = catalog.Stamp(), actor
+			return catalog.Success(row), catalog.Persist(ctx, tx, catalog.BizCatalog, row, true)
 		})
 	})
 }
 
-func sourceByInstance(ctx context.Context, q reader, model, app, id string) (doc, error) {
-	if isMasterDataModel(model) {
-		return findMasterDataNode(ctx, q, model, app, id, "")
+func sourceByInstance(ctx context.Context, q catalog.Reader, model, app, id string) (catalog.Doc, error) {
+	if catalog.IsMasterDataModel(model) {
+		return catalog.FindMasterDataNode(ctx, q, model, app, id, "")
 	}
 	p := sourceScope(model, app)
 	p.Match("inst_id", id)
-	return first(ctx, q, p)
+	return catalog.First(ctx, q, p)
 }
 
-func (s service) dynamicGroup(w http.ResponseWriter, r *http.Request) {
-	assetHandler(s, w, r, func(in doc) (result, error) {
+func (s service) DynamicGroup(w http.ResponseWriter, r *http.Request) {
+	catalog.AssetHandler(w, r, func(in catalog.Doc) (catalog.Result, error) {
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {
-			p := assetPredicate(dynamicAssets, requestApp(r), doc{"id": in["id"], "businessId": in["businessId"], "type": in["type"]})
-			if name := in.Str("groupName"); hasText(name) {
+			p := catalog.AssetPredicate(dynamicAssets, catalog.RequestApp(r), catalog.Doc{"id": in["id"], "businessId": in["businessId"], "type": in["type"]})
+			if name := in.Str("groupName"); catalog.HasText(name) {
 				p.Add("position(? in coalesce(payload->>'groupName',''))>0", name)
 			}
-			page := assetPage(r, in)
-			return assetList(r.Context(), s.DB, p, "(payload->>'lastUpdatedDate') DESC NULLS LAST,seq", &page)
+			page := catalog.AssetPage(r, in)
+			return catalog.AssetList(r.Context(), s.DB, p, "(payload->>'lastUpdatedDate') DESC NULLS LAST,seq", &page)
 		}
-		return assetWrite(s, r, func(ctx context.Context, tx *sql.Tx, app, actor string) (result, error) {
+		return catalog.AssetWriteDB(s.DB, r, func(ctx context.Context, tx *sql.Tx, app, actor string) (catalog.Result, error) {
 			creating := r.Method == http.MethodPost
-			row := doc{}
+			row := catalog.Doc{}
 			if !creating {
 				id := in.Str("id")
-				if !hasText(id) {
-					return result{}, invalid("invalid params, id should be not null")
+				if !catalog.HasText(id) {
+					return catalog.Result{}, catalog.Invalid("invalid params, id should be not null")
 				}
-				existing, err := catalogRow(ctx, tx, dynamicAssets, app, id)
+				existing, err := catalog.CatalogRow(ctx, tx, dynamicAssets, app, id)
 				if err != nil {
-					return result{}, err
+					return catalog.Result{}, err
 				}
 				if existing == nil {
-					return result{}, invalid("invalid params, DynamicGroup is not exists")
+					return catalog.Result{}, catalog.Invalid("invalid params, DynamicGroup is not exists")
 				}
 				if r.Method == http.MethodDelete {
-					return success(nil), remove(ctx, tx, dynamicGroupCatalog, id)
+					return catalog.Success(nil), catalog.Remove(ctx, tx, dynamicGroupCatalog, id)
 				}
 				row = existing
 			}
@@ -163,114 +164,114 @@ func (s service) dynamicGroup(w http.ResponseWriter, r *http.Request) {
 			}
 			if creating {
 				for _, k := range []string{"modelId", "businessId"} {
-					if !hasText(row.Str(k)) {
-						return result{}, NewRejected(400, "required params "+k+" is blank")
+					if !catalog.HasText(row.Str(k)) {
+						return catalog.Result{}, catalog.NewRejected(400, "required params "+k+" is blank")
 					}
 				}
-				if javaValue(row["type"]) == "0" {
+				if catalog.JavaValue(row["type"]) == "0" {
 					for _, k := range []string{"columns", "groupName"} {
-						if !hasText(row.Str(k)) {
-							return result{}, NewRejected(400, "required params "+k+" is blank")
+						if !catalog.HasText(row.Str(k)) {
+							return catalog.Result{}, catalog.NewRejected(400, "required params "+k+" is blank")
 						}
 					}
 				}
-				p := assetPredicate(dynamicAssets, app, doc{"businessId": row["businessId"], "groupName": row["groupName"]})
-				existing, err := first(ctx, tx, p)
+				p := catalog.AssetPredicate(dynamicAssets, app, catalog.Doc{"businessId": row["businessId"], "groupName": row["groupName"]})
+				existing, err := catalog.First(ctx, tx, p)
 				if err != nil {
-					return result{}, err
+					return catalog.Result{}, err
 				}
 				if existing != nil {
-					return result{}, NewRejected(400, "invalid params, DynamicGroup is exists.")
+					return catalog.Result{}, catalog.NewRejected(400, "invalid params, DynamicGroup is exists.")
 				}
-				row["id"], row["appId"] = newID(true), app
-				row["createdDate"], row["createdBy"] = stamp(), actor
+				row["id"], row["appId"] = catalog.NewID(true), app
+				row["createdDate"], row["createdBy"] = catalog.Stamp(), actor
 			}
 			model := "m_tenant"
-			if javaValue(row["groupType"]) == "1" {
+			if catalog.JavaValue(row["groupType"]) == "1" {
 				model = "m_biz"
 			}
 			found, err := sourceByInstance(ctx, tx, model, app, row.Str("businessId"))
 			if err != nil {
-				return result{}, err
+				return catalog.Result{}, err
 			}
 			if found == nil {
-				return result{}, invalid("invalid params, businessId is not exists.")
+				return catalog.Result{}, catalog.Invalid("invalid params, businessId is not exists.")
 			}
-			condition := where(hostKind)
+			condition := catalog.Where(catalog.HostKind)
 			if err := addHostConditions(&condition, row["conditions"]); err != nil {
-				return result{}, err
+				return catalog.Result{}, err
 			}
-			row["lastUpdatedDate"], row["lastUpdatedBy"] = stamp(), actor
-			return success(row), persist(ctx, tx, dynamicGroupCatalog, row, true)
+			row["lastUpdatedDate"], row["lastUpdatedBy"] = catalog.Stamp(), actor
+			return catalog.Success(row), catalog.Persist(ctx, tx, dynamicGroupCatalog, row, true)
 		})
 	})
 }
 
-func (s service) groupPreview(w http.ResponseWriter, r *http.Request) {
-	assetHandler(s, w, r, func(in doc) (result, error) {
-		ctx, app := r.Context(), requestApp(r)
-		model, kind := "m_tenant", hostKind
-		isBusiness := javaValue(in["groupType"]) == "1"
+func (s service) GroupPreview(w http.ResponseWriter, r *http.Request) {
+	catalog.AssetHandler(w, r, func(in catalog.Doc) (catalog.Result, error) {
+		ctx, app := r.Context(), catalog.RequestApp(r)
+		model, kind := "m_tenant", catalog.HostKind
+		isBusiness := catalog.JavaValue(in["groupType"]) == "1"
 		if isBusiness {
-			model, kind = "m_biz", processCatalog
+			model, kind = "m_biz", catalog.ProcessCatalog
 		}
 		group, err := sourceByInstance(ctx, s.DB, model, app, in.Str("businessId"))
 		if err != nil {
-			return result{}, err
+			return catalog.Result{}, err
 		}
 		if group == nil {
-			return result{}, invalid("invalid params, businessId host is not exists.")
+			return catalog.Result{}, catalog.Invalid("invalid params, businessId host is not exists.")
 		}
 		conditions := in["conditions"]
-		if isBusiness && hasText(in.Str("id")) {
-			saved, err := catalogRow(ctx, s.DB, dynamicAssets, app, in.Str("id"))
+		if isBusiness && catalog.HasText(in.Str("id")) {
+			saved, err := catalog.CatalogRow(ctx, s.DB, dynamicAssets, app, in.Str("id"))
 			if err != nil {
-				return result{}, err
+				return catalog.Result{}, err
 			}
 			if saved == nil {
-				return result{}, invalid("invalid params, DynamicGroup process is not exists")
+				return catalog.Result{}, catalog.Invalid("invalid params, DynamicGroup process is not exists")
 			}
 			conditions = saved["conditions"]
 		}
-		p := where(kind)
+		p := catalog.Where(kind)
 		p.Match("appid", app)
 		if err := addHostConditions(&p, conditions); err != nil {
-			return result{}, err
+			return catalog.Result{}, err
 		}
-		if !isBusiness && group.Str("appid") == systemApp {
+		if !isBusiness && group.Str("appid") == catalog.SystemApp {
 			p.Conditions = append(p.Conditions, "payload->>'group_id' IS NOT NULL")
 		} else {
 			ids, err := hostGroupIDs(ctx, s.DB, app, in.Str("businessId"), model, isBusiness)
 			if err != nil {
-				return result{}, err
+				return catalog.Result{}, err
 			}
 			p.Add("payload->>'group_id'=ANY(?::text[])", pq.Array(ids))
 		}
-		page := assetPage(r, nil)
-		return assetList(ctx, s.DB, p, "(payload->>'last_updated_date') DESC NULLS LAST,seq", &page)
+		page := catalog.AssetPage(r, nil)
+		return catalog.AssetList(ctx, s.DB, p, "(payload->>'last_updated_date') DESC NULLS LAST,seq", &page)
 	})
 }
 
-func (s service) machineView(w http.ResponseWriter, r *http.Request) {
-	assetHandler(s, w, r, func(_ doc) (result, error) {
-		ctx, app := r.Context(), requestApp(r)
+func (s service) MachineView(w http.ResponseWriter, r *http.Request) {
+	catalog.AssetHandler(w, r, func(_ catalog.Doc) (catalog.Result, error) {
+		ctx, app := r.Context(), catalog.RequestApp(r)
 		tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 		if err != nil {
-			return result{}, err
+			return catalog.Result{}, err
 		}
 		defer tx.Rollback()
-		levels, err := readMasterDataLevels(ctx, tx, app)
+		levels, err := catalog.ReadMasterDataLevels(ctx, tx, app)
 		if err != nil {
-			return result{}, err
+			return catalog.Result{}, err
 		}
-		p := where(hostKind)
+		p := catalog.Where(catalog.HostKind)
 		p.Match("appid", app)
-		hosts, err := many(ctx, tx, p, "seq", searchLimit, 0)
+		hosts, err := catalog.Many(ctx, tx, p, "seq", catalog.SearchLimit, 0)
 		if err != nil {
-			return result{}, err
+			return catalog.Result{}, err
 		}
 		if len(hosts) != 0 {
-			grouped := map[string][]doc{}
+			grouped := map[string][]catalog.Doc{}
 			for _, host := range hosts {
 				id := host.Str("group_id")
 				grouped[id] = append(grouped[id], host)
@@ -278,13 +279,13 @@ func (s service) machineView(w http.ResponseWriter, r *http.Request) {
 			for _, area := range levels["m_security_area"] {
 				rows := grouped[area.Str("inst_id")]
 				if rows == nil {
-					rows = []doc{}
+					rows = []catalog.Doc{}
 				}
 				area["hosts"] = rows
 			}
 			for _, tenant := range levels["m_tenant"] {
-				rows := []doc{}
-				if tenant.Str("appid") == systemApp && grouped[""] != nil {
+				rows := []catalog.Doc{}
+				if tenant.Str("appid") == catalog.SystemApp && grouped[""] != nil {
 					rows = grouped[""]
 				}
 				tenant["hosts"] = rows
@@ -293,8 +294,8 @@ func (s service) machineView(w http.ResponseWriter, r *http.Request) {
 		attachSourceChildren(levels["m_region"], levels["m_security_area"])
 		attachSourceChildren(levels["m_tenant"], levels["m_region"])
 		if err := tx.Commit(); err != nil {
-			return result{}, fmt.Errorf("read machine view: %w", err)
+			return catalog.Result{}, fmt.Errorf("read machine view: %w", err)
 		}
-		return success(levels["m_tenant"]), nil
+		return catalog.Success(levels["m_tenant"]), nil
 	})
 }

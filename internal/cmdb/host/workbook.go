@@ -15,6 +15,7 @@ import (
 
 	"github.com/jamesdrando/xlsgo"
 	"github.com/xuri/excelize/v2"
+	"hiops/internal/cmdb/catalog"
 )
 
 const headerCatalog = "cmdb_header_rows_t"
@@ -22,17 +23,17 @@ const defaultHostHeaders = "host_innerip-host_name-os_username-cpu-memory_size-d
 
 var workbookColumns = strings.Fields("host_innerip host_name os_username cpu memory_size disk_size os_info uname")
 
-func hostHeaders(ctx context.Context, q reader, app string) (doc, error) {
-	p := where(headerCatalog)
+func hostHeaders(ctx context.Context, q catalog.Reader, app string) (catalog.Doc, error) {
+	p := catalog.Where(headerCatalog)
 	p.Match("appid", app)
-	row, err := first(ctx, q, p)
+	row, err := catalog.First(ctx, q, p)
 	if err != nil || row != nil {
 		return row, err
 	}
-	if app != systemApp {
-		p = where(headerCatalog)
-		p.Match("appid", systemApp)
-		return first(ctx, q, p)
+	if app != catalog.SystemApp {
+		p = catalog.Where(headerCatalog)
+		p.Match("appid", catalog.SystemApp)
+		return catalog.First(ctx, q, p)
 	}
 	return nil, nil
 }
@@ -41,14 +42,14 @@ func headerValues(v any) ([]string, error) {
 	var out []string
 	switch x := v.(type) {
 	case string:
-		if hasText(x) {
+		if catalog.HasText(x) {
 			out = strings.FieldsFunc(x, func(r rune) bool { return r == '-' || r == ',' })
 		}
 	case []any:
 		for _, item := range x {
 			value, ok := item.(string)
 			if !ok {
-				return nil, invalid("表头字段必须为字符串")
+				return nil, catalog.Invalid("表头字段必须为字符串")
 			}
 			out = append(out, value)
 		}
@@ -65,12 +66,12 @@ func headerValues(v any) ([]string, error) {
 		}
 	}
 	if len(checked) > 256 {
-		return nil, invalid("表头字段过多")
+		return nil, catalog.Invalid("表头字段过多")
 	}
 	return checked, nil
 }
 
-func requestedHeaders(in doc) any {
+func requestedHeaders(in catalog.Doc) any {
 	for _, key := range []string{"headerRows", "header_rows", "columnNames"} {
 		if v := in[key]; v != nil {
 			return v
@@ -79,85 +80,85 @@ func requestedHeaders(in doc) any {
 	return nil
 }
 
-func (s service) hostHeaderView(w http.ResponseWriter, r *http.Request) {
+func (s service) HostHeaderView(w http.ResponseWriter, r *http.Request) {
 	if strings.HasSuffix(strings.TrimSuffix(r.URL.Path, "/"), "/fine-header-rows") {
-		row, err := hostHeaders(r.Context(), s.DB, requestApp(r))
+		row, err := hostHeaders(r.Context(), s.DB, catalog.RequestApp(r))
 		if err != nil {
-			writeJSON(w, r, failure(err))
+			catalog.WriteJSON(w, r, catalog.Failure(err))
 			return
 		}
 		headers := defaultHostHeaders
 		if row != nil {
 			values, err := headerValues(row["headerRows"])
 			if err != nil {
-				writeJSON(w, r, failure(err))
+				catalog.WriteJSON(w, r, catalog.Failure(err))
 				return
 			}
 			headers = strings.Join(values, "-")
 		}
-		writeJSON(w, r, success(headers))
+		catalog.WriteJSON(w, r, catalog.Success(headers))
 		return
 	}
-	assetHandler(s, w, r, func(in doc) (result, error) {
+	catalog.AssetHandler(w, r, func(in catalog.Doc) (catalog.Result, error) {
 		if strings.HasSuffix(strings.TrimSuffix(r.URL.Path, "/"), "/fine-template-headers") {
-			p := where(headerCatalog)
-			p.Add("payload->>'appid' IN ('cmdb_system',?)", requestApp(r))
-			if id := in.Str("id"); hasText(id) {
+			p := catalog.Where(headerCatalog)
+			p.Add("payload->>'appid' IN ('cmdb_system',?)", catalog.RequestApp(r))
+			if id := in.Str("id"); catalog.HasText(id) {
 				p.Add("id=?", id)
 			}
-			return assetList(r.Context(), s.DB, p, "seq", nil)
+			return catalog.AssetList(r.Context(), s.DB, p, "seq", nil)
 		}
-		return assetWrite(s, r, func(ctx context.Context, tx *sql.Tx, app, _ string) (result, error) {
+		return catalog.AssetWriteDB(s.DB, r, func(ctx context.Context, tx *sql.Tx, app, _ string) (catalog.Result, error) {
 			values, err := headerValues(requestedHeaders(in))
 			if err != nil {
-				return result{}, err
+				return catalog.Result{}, err
 			}
 			if len(values) == 0 {
-				return result{}, invalid("表头字段不能为空")
+				return catalog.Result{}, catalog.Invalid("表头字段不能为空")
 			}
-			p := where(headerCatalog)
+			p := catalog.Where(headerCatalog)
 			p.Match("appid", app)
-			row, err := first(ctx, tx, p)
+			row, err := catalog.First(ctx, tx, p)
 			if err != nil {
-				return result{}, err
+				return catalog.Result{}, err
 			}
-			id := newID(true)
+			id := catalog.NewID(true)
 			if row != nil {
 				id = row.Str("id")
 			}
-			return success(nil), persist(ctx, tx, headerCatalog, doc{"id": id, "appid": app, "headerRows": values, "header_rows": values}, true)
+			return catalog.Success(nil), catalog.Persist(ctx, tx, headerCatalog, catalog.Doc{"id": id, "appid": app, "headerRows": values, "header_rows": values}, true)
 		})
 	})
 }
 
-func workbookProperties(ctx context.Context, q reader, app string) ([]doc, error) {
-	p := where(columns)
+func workbookProperties(ctx context.Context, q catalog.Reader, app string) ([]catalog.Doc, error) {
+	p := catalog.Where(catalog.ColumnsKind)
 	p.Match("uniqueId", "m_host")
 	p.Add("payload->>'appid' IN ('cmdb_system',?)", app)
-	return many(ctx, q, p, "seq", searchLimit, 0)
+	return catalog.Many(ctx, q, p, "seq", catalog.SearchLimit, 0)
 }
 
-func (s service) hostWorkbook(w http.ResponseWriter, r *http.Request) {
-	ctx, app := r.Context(), requestApp(r)
-	in := assetQuery(r)
+func (s service) HostWorkbook(w http.ResponseWriter, r *http.Request) {
+	ctx, app := r.Context(), catalog.RequestApp(r)
+	in := catalog.AssetQuery(r)
 	operation := path.Base(r.URL.Path)
 	if r.Method == http.MethodPost {
-		if err := decodeJSON(w, r, &in); err != nil || in == nil {
+		if err := catalog.DecodeJSON(w, r, &in); err != nil || in == nil {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 	}
-	if operation == "download" && !hasText(in.Str("appid")) {
+	if operation == "download" && !catalog.HasText(in.Str("appid")) {
 		http.Error(w, "required param appId can't be null", http.StatusBadRequest)
 		return
 	}
-	if operation == "download" && !hasText(in.Str("columnNames")) {
+	if operation == "download" && !catalog.HasText(in.Str("columnNames")) {
 		http.Error(w, "required param columnNames can't be null", http.StatusBadRequest)
 		return
 	}
 	properties, err := workbookProperties(ctx, s.DB, app)
 	if err != nil {
-		writeJSON(w, r, failure(err))
+		catalog.WriteJSON(w, r, catalog.Failure(err))
 		return
 	}
 	labels := map[string]string{}
@@ -166,38 +167,38 @@ func (s service) hostWorkbook(w http.ResponseWriter, r *http.Request) {
 	}
 	keys, err := headerValues(requestedHeaders(in))
 	if err != nil {
-		writeJSON(w, r, failure(err))
+		catalog.WriteJSON(w, r, catalog.Failure(err))
 		return
 	}
 	if len(keys) == 0 {
 		config, err := hostHeaders(ctx, s.DB, app)
 		if err != nil {
-			writeJSON(w, r, failure(err))
+			catalog.WriteJSON(w, r, catalog.Failure(err))
 			return
 		}
 		keys = workbookColumns
 		if config != nil {
 			keys, err = headerValues(config["headerRows"])
 			if err != nil {
-				writeJSON(w, r, failure(err))
+				catalog.WriteJSON(w, r, catalog.Failure(err))
 				return
 			}
 		}
 	}
-	data := []doc{}
+	data := []catalog.Doc{}
 	switch operation {
 	case "download":
-		p := assetPredicate(managedHosts, app, in)
-		data, err = many(ctx, s.DB, p, "seq", searchLimit, 0)
+		p := catalog.AssetPredicate(managedHosts, app, in)
+		data, err = catalog.Many(ctx, s.DB, p, "seq", catalog.SearchLimit, 0)
 		if err != nil {
-			writeJSON(w, r, failure(err))
+			catalog.WriteJSON(w, r, catalog.Failure(err))
 			return
 		}
 	case "downloadDetail":
 		if rows, ok := in["detail"].([]any); ok {
 			for _, raw := range rows {
 				if value, ok := raw.(map[string]any); ok {
-					data = append(data, doc(value))
+					data = append(data, catalog.Doc(value))
 				}
 			}
 		}
@@ -211,7 +212,7 @@ func (s service) hostWorkbook(w http.ResponseWriter, r *http.Request) {
 		err = writeHostWorkbook(&encoded, keys, labels, data)
 	}
 	if err != nil {
-		writeJSON(w, r, failure(err))
+		catalog.WriteJSON(w, r, catalog.Failure(err))
 		return
 	}
 	fileName := "hostmodel"
@@ -226,13 +227,13 @@ func (s service) hostWorkbook(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func writeHostWorkbook(w io.Writer, keys []string, labels map[string]string, data []doc) error {
+func writeHostWorkbook(w io.Writer, keys []string, labels map[string]string, data []catalog.Doc) error {
 	book := xlsgo.NewWorkbook()
 	sheet := book.ActiveSheet()
 	header := make([]any, len(keys))
 	for i, key := range keys {
 		header[i] = key
-		if label := labels[key]; hasText(label) {
+		if label := labels[key]; catalog.HasText(label) {
 			header[i] = label
 		}
 	}
@@ -245,7 +246,7 @@ func writeHostWorkbook(w io.Writer, keys []string, labels map[string]string, dat
 	for _, row := range data {
 		line := make([]any, len(keys))
 		for column, key := range keys {
-			line[column] = javaValue(row[key])
+			line[column] = catalog.JavaValue(row[key])
 		}
 		if err := sheet.AppendRow(line...); err != nil {
 			return err
@@ -293,51 +294,51 @@ func readHostWorkbook(input io.Reader) ([][]string, error) {
 		}
 		line := make([]string, len(cells))
 		for col, value := range cells {
-			line[col] = javaValue(value)
+			line[col] = catalog.JavaValue(value)
 		}
 		values = append(values, line)
 	}
 	return values, nil
 }
 
-func (s service) importHostWorkbook(w http.ResponseWriter, r *http.Request) {
+func (s service) ImportHostWorkbook(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<20)
 	file, head, err := r.FormFile("file")
 	if r.MultipartForm != nil {
 		defer r.MultipartForm.RemoveAll()
 	}
 	if err != nil {
-		writeJSON(w, r, failure(invalid("required param file is blank.")))
+		catalog.WriteJSON(w, r, catalog.Failure(catalog.Invalid("required param file is blank.")))
 		return
 	}
 	defer file.Close()
 	switch strings.ToLower(path.Ext(head.Filename)) {
 	case ".xls", ".xlsx":
 	default:
-		writeJSON(w, r, failure(invalid("file must xls or xlsx")))
+		catalog.WriteJSON(w, r, catalog.Failure(catalog.Invalid("file must xls or xlsx")))
 		return
 	}
 	matrix, err := readHostWorkbook(file)
 	if err != nil {
-		writeJSON(w, r, failure(invalid("读取主机工作簿失败")))
+		catalog.WriteJSON(w, r, catalog.Failure(catalog.Invalid("读取主机工作簿失败")))
 		return
 	}
 	if len(matrix) < 2 {
-		writeJSON(w, r, success([]doc{}))
+		catalog.WriteJSON(w, r, catalog.Success([]catalog.Doc{}))
 		return
 	}
-	out, err := assetWrite(s, r, func(ctx context.Context, tx *sql.Tx, app, actor string) (result, error) {
+	out, err := catalog.AssetWriteDB(s.DB, r, func(ctx context.Context, tx *sql.Tx, app, actor string) (catalog.Result, error) {
 		properties, err := workbookProperties(ctx, tx, app)
 		if err != nil {
-			return result{}, err
+			return catalog.Result{}, err
 		}
 		labels := map[string]string{"主机名称": "host_name", "主机名": "host_name", "主机内网IP": "host_innerip", "内网IP": "host_innerip"}
 		for _, item := range properties {
 			labels[item.Str("propertyName")] = item.Str("propertyId")
 		}
-		data := []doc{}
+		data := []catalog.Doc{}
 		for _, row := range matrix[1:] {
-			in := doc{}
+			in := catalog.Doc{}
 			for i, value := range row {
 				if i >= len(matrix[0]) {
 					break
@@ -355,14 +356,14 @@ func (s service) importHostWorkbook(w http.ResponseWriter, r *http.Request) {
 			if len(in) == 0 {
 				continue
 			}
-			if !hasText(in.Str("host_name")) || !hasText(in.Str("host_innerip")) {
+			if !catalog.HasText(in.Str("host_name")) || !catalog.HasText(in.Str("host_innerip")) {
 				in["error"] = "主机名称或者ip为空!"
 				data = append(data, in)
 				continue
 			}
-			existing, err := findHostMatch(ctx, tx, app, in.Str("host_name"), in.Str("host_innerip"))
+			existing, err := FindHostMatch(ctx, tx, app, in.Str("host_name"), in.Str("host_innerip"))
 			if err != nil {
-				return result{}, err
+				return catalog.Result{}, err
 			}
 			if existing != nil {
 				in["error"] = "主机已存在!"
@@ -373,10 +374,10 @@ func (s service) importHostWorkbook(w http.ResponseWriter, r *http.Request) {
 			if project == "" {
 				project = app
 			}
-			saved, err := saveManagedHostWithSource(ctx, tx, project, app, actor, in, FieldSourceImported)
+			saved, err := SaveManagedHostWithSource(ctx, tx, project, app, actor, in, catalog.FieldSourceImported)
 			if err != nil {
-				if !IsBusinessError(err) {
-					return result{}, err
+				if !catalog.IsBusinessError(err) {
+					return catalog.Result{}, err
 				}
 				in["error"] = err.Error()
 			} else {
@@ -384,10 +385,10 @@ func (s service) importHostWorkbook(w http.ResponseWriter, r *http.Request) {
 			}
 			data = append(data, in)
 		}
-		return success(data), nil
+		return catalog.Success(data), nil
 	})
 	if err != nil {
-		out = failure(err)
+		out = catalog.Failure(err)
 	}
-	writeJSON(w, r, out)
+	catalog.WriteJSON(w, r, out)
 }

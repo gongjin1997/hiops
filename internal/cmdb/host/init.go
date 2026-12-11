@@ -5,178 +5,180 @@ import (
 	"database/sql"
 	_ "embed"
 	"encoding/json"
+	"hiops/internal/cmdb/catalog"
+	"hiops/internal/cmdb/collect"
 	"net/http"
 )
 
 const assetMigrationFlag = "cmdb_margation_flag_t"
 const assetScanJobCatalog = "cmdb_job_entity_t"
 
-func (s service) resetAssetInitialization(w http.ResponseWriter, r *http.Request) {
+func (s service) ResetAssetInitialization(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodHead {
-		writeJSON(w, r, success(nil))
+		catalog.WriteJSON(w, r, catalog.Success(nil))
 		return
 	}
-	out, err := assetWrite(s, r, func(ctx context.Context, tx *sql.Tx, app, _ string) (result, error) {
+	out, err := catalog.AssetWriteDB(s.DB, r, func(ctx context.Context, tx *sql.Tx, app, _ string) (catalog.Result, error) {
 		// Keep the published status document and its other fields so the
 		// initialization route can run again with its original identity.
 		if _, err := tx.ExecContext(ctx, `UPDATE cmdb_instances
  SET payload=CASE WHEN jsonb_exists(payload,'syncStatus')
  THEN (payload - 'lastUpdatedDate') || jsonb_build_object('syncStatus',0)
  ELSE payload END || jsonb_build_object('sync_status',0,'last_updated_date',$3::text)
- WHERE kind=$1 AND (payload->>'appid'=$2 OR NOT jsonb_exists(payload,'appid'))`, assetMigrationFlag, app, stamp()); err != nil {
-			return result{}, err
+ WHERE kind=$1 AND (payload->>'appid'=$2 OR NOT jsonb_exists(payload,'appid'))`, assetMigrationFlag, app, catalog.Stamp()); err != nil {
+			return catalog.Result{}, err
 		}
-		return success(nil), nil
+		return catalog.Success(nil), nil
 	})
 	if err != nil {
-		out = failure(err)
+		out = catalog.Failure(err)
 	}
-	writeJSON(w, r, out)
+	catalog.WriteJSON(w, r, out)
 }
 
 //go:embed asset_initial_data.json
 var assetInitialData []byte
 
-func (s service) initializeAssets(w http.ResponseWriter, r *http.Request) {
+func (s service) InitializeAssets(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodHead {
-		writeJSON(w, r, success(nil))
+		catalog.WriteJSON(w, r, catalog.Success(nil))
 		return
 	}
-	ctx, app := r.Context(), requestApp(r)
-	if !hasText(app) {
-		writeJSON(w, r, failure(invalid("required params appid is blank")))
+	ctx, app := r.Context(), catalog.RequestApp(r)
+	if !catalog.HasText(app) {
+		catalog.WriteJSON(w, r, catalog.Failure(catalog.Invalid("required params appid is blank")))
 		return
 	}
 	scope := assetInitializationScope(app)
-	existing, err := first(ctx, s.DB, scope)
+	existing, err := catalog.First(ctx, s.DB, scope)
 	if err != nil {
-		writeJSON(w, r, failure(err))
+		catalog.WriteJSON(w, r, catalog.Failure(err))
 		return
 	}
 	if assetInitialized(existing) {
-		writeJSON(w, r, success(nil))
+		catalog.WriteJSON(w, r, catalog.Success(nil))
 		return
 	}
-	var fixture map[string][]doc
+	var fixture map[string][]catalog.Doc
 	if err := json.Unmarshal(assetInitialData, &fixture); err != nil {
-		writeJSON(w, r, failure(err))
+		catalog.WriteJSON(w, r, catalog.Failure(err))
 		return
 	}
-	out, err := assetWrite(s, r, func(ctx context.Context, tx *sql.Tx, app, actor string) (result, error) {
-		if err := catalogLock(ctx, tx, "cmdb-published-fixtures"); err != nil {
-			return result{}, err
+	out, err := catalog.AssetWriteDB(s.DB, r, func(ctx context.Context, tx *sql.Tx, app, actor string) (catalog.Result, error) {
+		if err := catalog.CatalogLock(ctx, tx, "cmdb-published-fixtures"); err != nil {
+			return catalog.Result{}, err
 		}
-		previous, err := first(ctx, tx, assetInitializationScope(app))
+		previous, err := catalog.First(ctx, tx, assetInitializationScope(app))
 		if err != nil {
-			return result{}, err
+			return catalog.Result{}, err
 		}
 		if assetInitialized(previous) {
-			return success(nil), nil
+			return catalog.Success(nil), nil
 		}
 		seeds := []struct {
 			key, kind, owner, identity string
 		}{
-			{"models", models, "appid", "uniqueId"},
-			{"modelgroups", groups, "appid", "uniqueId"},
-			{"fields", columns, "appid", "propertyId"},
-			{"associationTypes", types, "appId", "asstId"},
-			{"associations", associations, "appId", "uniqueId"},
-			{"businessmodels", topology, "appId", "objId"},
+			{"models", catalog.ModelsKind, "appid", "uniqueId"},
+			{"modelgroups", catalog.GroupsKind, "appid", "uniqueId"},
+			{"fields", catalog.ColumnsKind, "appid", "propertyId"},
+			{"associationTypes", catalog.TypesKind, "appId", "asstId"},
+			{"associations", catalog.AssociationsKind, "appId", "uniqueId"},
+			{"businessmodels", catalog.TopologyKind, "appId", "objId"},
 			{"scanJobCatalog", assetScanJobCatalog, "appid", "name"},
 		}
 		for _, seed := range seeds {
 			for _, row := range fixture[seed.key] {
-				q := where(seed.kind)
-				q.Match(seed.owner, systemApp)
+				q := catalog.Where(seed.kind)
+				q.Match(seed.owner, catalog.SystemApp)
 				q.Match(seed.identity, row.Str(seed.identity))
-				if seed.kind == columns {
+				if seed.kind == catalog.ColumnsKind {
 					q.Match("uniqueId", row.Str("uniqueId"))
 				}
-				old, err := first(ctx, tx, q)
+				old, err := catalog.First(ctx, tx, q)
 				if err != nil {
-					return result{}, err
+					return catalog.Result{}, err
 				}
 				if old != nil {
 					continue
 				}
-				now := stamp()
-				row["id"], row[seed.owner] = newID(true), systemApp
+				now := catalog.Stamp()
+				row["id"], row[seed.owner] = catalog.NewID(true), catalog.SystemApp
 				row["createdBy"], row["lastUpdatedBy"], row["createdDate"], row["lastUpdatedDate"] = "system", "system", now, now
-				if err := persist(ctx, tx, seed.kind, row, true); err != nil {
-					return result{}, err
+				if err := catalog.Persist(ctx, tx, seed.kind, row, true); err != nil {
+					return catalog.Result{}, err
 				}
 			}
 		}
-		header := where(headerCatalog)
-		header.Match("appid", systemApp)
-		existing, err := first(ctx, tx, header)
+		header := catalog.Where(headerCatalog)
+		header.Match("appid", catalog.SystemApp)
+		existing, err := catalog.First(ctx, tx, header)
 		if err != nil {
-			return result{}, err
+			return catalog.Result{}, err
 		}
 		if existing == nil {
-			row := doc{"id": newID(true), "appid": systemApp, "headerRows": workbookColumns, "header_rows": workbookColumns}
-			if err := persist(ctx, tx, headerCatalog, row, true); err != nil {
-				return result{}, err
+			row := catalog.Doc{"id": catalog.NewID(true), "appid": catalog.SystemApp, "headerRows": workbookColumns, "header_rows": workbookColumns}
+			if err := catalog.Persist(ctx, tx, headerCatalog, row, true); err != nil {
+				return catalog.Result{}, err
 			}
 		}
 		if err := seedIdleAssetGroup(ctx, tx); err != nil {
-			return result{}, err
+			return catalog.Result{}, err
 		}
 		if err := assignLegacyAccountIDs(ctx, tx, app); err != nil {
-			return result{}, err
+			return catalog.Result{}, err
 		}
 		if err := restoreLegacyAssetAccounts(ctx, tx, app); err != nil {
-			return result{}, err
+			return catalog.Result{}, err
 		}
 
 		if previous == nil {
-			previous = doc{"id": newID(true), "appid": app}
+			previous = catalog.Doc{"id": catalog.NewID(true), "appid": app}
 		}
 		if project := r.PathValue("project"); project != "" {
-			observed, err := refreshAssetHosts(ctx, tx, project, app, actor, nil)
+			observed, err := collect.RefreshAssetHosts(ctx, tx, project, app, actor, nil)
 			if err != nil {
-				return result{}, err
+				return catalog.Result{}, err
 			}
 			previous["native_inventory_hosts"] = observed
-			previous["native_inventory_at"] = stamp()
+			previous["native_inventory_at"] = catalog.Stamp()
 		}
-		previous["sync_status"], previous["last_updated_date"] = 1, stamp()
-		return success(nil), persist(ctx, tx, assetMigrationFlag, previous, true)
+		previous["sync_status"], previous["last_updated_date"] = 1, catalog.Stamp()
+		return catalog.Success(nil), catalog.Persist(ctx, tx, assetMigrationFlag, previous, true)
 	})
 	if err != nil {
-		out = failure(err)
+		out = catalog.Failure(err)
 	}
-	writeJSON(w, r, out)
+	catalog.WriteJSON(w, r, out)
 }
 
 func seedIdleAssetGroup(ctx context.Context, tx *sql.Tx) error {
-	return seedIdleMasterDataGroup(ctx, tx)
+	return catalog.SeedIdleMasterDataGroup(ctx, tx)
 }
 
 func assignLegacyAccountIDs(ctx context.Context, tx *sql.Tx, app string) error {
-	p := where(systemUser)
+	p := catalog.Where(catalog.SystemUserKind)
 	p.Match("appid", app)
 	p.Conditions = append(p.Conditions, "coalesce(payload->>'system_user_oid','')=''")
-	rows, err := many(ctx, tx, p, "seq", searchLimit, 0)
+	rows, err := catalog.Many(ctx, tx, p, "seq", catalog.SearchLimit, 0)
 	if err != nil {
 		return err
 	}
 	for _, row := range rows {
-		row["system_user_oid"] = newID(false)
-		if err := persist(ctx, tx, systemUser, row, true); err != nil {
+		row["system_user_oid"] = catalog.NewID(false)
+		if err := catalog.Persist(ctx, tx, catalog.SystemUserKind, row, true); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func assetInitializationScope(app string) predicate {
-	p := where(assetMigrationFlag)
+func assetInitializationScope(app string) catalog.Predicate {
+	p := catalog.Where(assetMigrationFlag)
 	p.Add("(payload->>'appid'=? OR NOT jsonb_exists(payload,'appid'))", app)
 	return p
 }
 
-func assetInitialized(row doc) bool {
+func assetInitialized(row catalog.Doc) bool {
 	if row == nil {
 		return false
 	}
@@ -184,7 +186,7 @@ func assetInitialized(row doc) bool {
 	if value == nil {
 		value = row["syncStatus"]
 	}
-	switch javaValue(value) {
+	switch catalog.JavaValue(value) {
 	case "", "0", "false":
 		return false
 	default:

@@ -3,6 +3,7 @@ package collect
 import (
 	"context"
 	"database/sql"
+	"hiops/internal/cmdb/catalog"
 	"log"
 	"net/http"
 	"strings"
@@ -44,11 +45,11 @@ func applySaltHostObservation(ctx context.Context, tx *sql.Tx, project, app, act
 	if nativeExists {
 		return false, nil
 	}
-	p := where(hostKind)
+	p := catalog.Where(catalog.HostKind)
 	p.Match("appid", app)
 	p.Match("host_name", observation.HostName)
 	p.Match("host_innerip", observation.HostIP)
-	host, err := first(ctx, tx, p)
+	host, err := catalog.First(ctx, tx, p)
 	if err != nil || host == nil {
 		return false, err
 	}
@@ -73,8 +74,8 @@ func applySaltHostObservation(ctx context.Context, tx *sql.Tx, project, app, act
 	if observation.DiskGB > 0 {
 		host["disk_size"] = observation.DiskGB
 	}
-	assetChanges(host, actor, false)
-	if err := persist(ctx, tx, hostKind, host, true); err != nil {
+	catalog.AssetChanges(host, actor, false)
+	if err := catalog.Persist(ctx, tx, catalog.HostKind, host, true); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -93,12 +94,12 @@ func uniqueHostNames(names []string) []string {
 	return out
 }
 
-func (s service) refreshSaltHosts(r *http.Request, names []string) int {
+func (s service) RefreshSaltHosts(r *http.Request, names []string) int {
 	if s.SaltScanner == nil {
 		return 0
 	}
 	unique := uniqueHostNames(names)
-	project, app, actor := r.PathValue("project"), requestApp(r), r.Header.Get("userid")
+	project, app, actor := r.PathValue("project"), catalog.RequestApp(r), r.Header.Get("userid")
 	if len(unique) == 0 || project == "" || app == "" || actor == "" {
 		return 0
 	}
@@ -109,17 +110,17 @@ func (s service) refreshSaltHosts(r *http.Request, names []string) int {
 		return 0
 	}
 	updated := 0
-	_, err = assetWrite(s, r.WithContext(scanCtx), func(ctx context.Context, tx *sql.Tx, app, actor string) (result, error) {
+	_, err = catalog.AssetWriteDB(s.DB, r.WithContext(scanCtx), func(ctx context.Context, tx *sql.Tx, app, actor string) (catalog.Result, error) {
 		for _, observation := range observations {
 			ok, err := applySaltHostObservation(ctx, tx, project, app, actor, observation, true)
 			if err != nil {
-				return result{}, err
+				return catalog.Result{}, err
 			}
 			if ok {
 				updated++
 			}
 		}
-		return success(nil), nil
+		return catalog.Success(nil), nil
 	})
 	if err != nil {
 		log.Print("CMDB Salt 资产扫描结果未写入")
@@ -128,7 +129,7 @@ func (s service) refreshSaltHosts(r *http.Request, names []string) int {
 	return updated
 }
 
-func (s service) refreshTransferredSaltHosts(r *http.Request, sourceProject, sourceApp string, batch TransferredAssetBatch) {
+func (s service) RefreshTransferredSaltHosts(r *http.Request, sourceProject, sourceApp string, batch TransferredAssetBatch) {
 	if s.SaltScanner == nil || s.TransferTarget == nil || len(batch.Hosts) == 0 {
 		return
 	}
@@ -172,9 +173,9 @@ func (s service) refreshTransferredSaltHosts(r *http.Request, sourceProject, sou
 	}
 	if err := s.TransferTarget(scanCtx, r.WithContext(scanCtx), batch.Destination, func(tx *sql.Tx, targetProject, app string) error {
 		if app != batch.App {
-			return invalid("目标应用发生变化")
+			return catalog.Invalid("目标应用发生变化")
 		}
-		if err := catalogLock(scanCtx, tx, app); err != nil {
+		if err := catalog.CatalogLock(scanCtx, tx, app); err != nil {
 			return err
 		}
 		for _, observation := range filtered {

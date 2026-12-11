@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"hiops/internal/cmdb/catalog"
 	"net/netip"
 	"strings"
 	"time"
@@ -16,21 +17,21 @@ var ErrHostEnrollmentAsset = errors.New("当前应用的主机资产不存在、
 // These operations are called with the owning environment's CMDB tables on
 // the platform transaction search path, so the approval and write are atomic.
 func BindHostEnrollmentAsset(ctx context.Context, tx *sql.Tx, app, name, address string) (string, error) {
-	if err := catalogLock(ctx, tx, app); err != nil {
+	if err := catalog.CatalogLock(ctx, tx, app); err != nil {
 		return "", err
 	}
-	id, err := exactHostIdentity(ctx, tx, app, name, address)
+	id, err := ExactHostIdentity(ctx, tx, app, name, address)
 	if err == nil && id == "" {
 		err = ErrHostEnrollmentAsset
 	}
 	return id, err
 }
 
-func exactHostIdentity(ctx context.Context, tx *sql.Tx, app, name, address string) (string, error) {
+func ExactHostIdentity(ctx context.Context, tx *sql.Tx, app, name, address string) (string, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id,payload->>'host_name',coalesce(payload->>'host_innerip',''),coalesce(payload->>'lifecycle_status',''),coalesce(payload->>'retired_at','')
  FROM cmdb_instances WHERE kind=$1 AND payload->>'appid'=$2
  AND (lower(payload->>'host_name')=lower($3) OR payload->>'host_innerip'=$4 OR strpos(payload->>'host_innerip',':')>0)
- ORDER BY id FOR NO KEY UPDATE`, hostKind, app, name, address)
+ ORDER BY id FOR NO KEY UPDATE`, catalog.HostKind, app, name, address)
 	if err != nil {
 		return "", err
 	}
@@ -47,7 +48,7 @@ func exactHostIdentity(ctx context.Context, tx *sql.Tx, app, name, address strin
 		if !strings.EqualFold(dbName, name) && !sameIP {
 			continue
 		}
-		if strings.EqualFold(lifecycle, HostLifecycleRetired) || retiredAt != "" {
+		if strings.EqualFold(lifecycle, catalog.HostLifecycleRetired) || retiredAt != "" {
 			return "", ErrHostEnrollmentAsset
 		}
 		if matched != "" || dbName != name || !sameIP {
@@ -72,14 +73,14 @@ func MarkHostEnrollmentObservedInProject(ctx context.Context, tx *sql.Tx, projec
 func MarkHostEnrollmentObservedWithNode(ctx context.Context, tx *sql.Tx, project, app, id, nodeID, nodeEnv, actor string) error {
 	var raw []byte
 	err := tx.QueryRowContext(ctx, `SELECT payload FROM cmdb_instances WHERE kind=$1 AND payload->>'appid'=$2 AND id=$3 FOR UPDATE`,
-		hostKind, app, id).Scan(&raw)
+		catalog.HostKind, app, id).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	var host doc
+	var host catalog.Doc
 	if err = json.Unmarshal(raw, &host); err != nil {
 		return err
 	}
@@ -90,16 +91,16 @@ func MarkHostEnrollmentObservedWithNode(ctx context.Context, tx *sql.Tx, project
 	if nodeEnv != "" {
 		host["go_node_environment"] = nodeEnv
 	}
-	if host.Str("lifecycle_status") == "" || host.Str("lifecycle_status") == HostLifecyclePlanned {
-		host["lifecycle_status"] = HostLifecycleActive
+	if host.Str("lifecycle_status") == "" || host.Str("lifecycle_status") == catalog.HostLifecyclePlanned {
+		host["lifecycle_status"] = catalog.HostLifecycleActive
 	}
-	host["channel_type"] = computeHostChannelType(host)
+	host["channel_type"] = catalog.ComputeHostChannelType(host)
 	if project == "" {
 		project = app
 	}
-	if _, _, _, err = ApplyRegionRulesToHostTx(ctx, tx, project, host, time.Now().UTC()); err != nil {
+	if _, _, _, err = catalog.ApplyRegionRulesToHostTx(ctx, tx, project, host, time.Now().UTC()); err != nil {
 		return err
 	}
-	assetChanges(host, actor, false)
-	return persist(ctx, tx, hostKind, host, true)
+	catalog.AssetChanges(host, actor, false)
+	return catalog.Persist(ctx, tx, catalog.HostKind, host, true)
 }

@@ -3,19 +3,22 @@ package migration
 import (
 	"context"
 	"database/sql"
+	"hiops/internal/cmdb/catalog"
+	"hiops/internal/cmdb/collect"
+	"hiops/internal/cmdb/host"
 	"net/http"
 	"strings"
 )
 
-func pushMigratedHost(ctx context.Context, tx *sql.Tx, app, actor string, input doc) (bool, error) {
+func pushMigratedHost(ctx context.Context, tx *sql.Tx, app, actor string, input catalog.Doc) (bool, error) {
 	hostname, address := input.Str("host_name"), input.Str("host_innerip")
-	if !hasText(hostname) || !hasText(address) {
-		return false, invalid("缺少主机名、主机ip或者格式不正确!")
+	if !catalog.HasText(hostname) || !catalog.HasText(address) {
+		return false, catalog.Invalid("缺少主机名、主机ip或者格式不正确!")
 	}
 	if input.Str("appid") != "" && input.Str("appid") != app {
-		return false, invalid("主机所属应用与当前应用不匹配")
+		return false, catalog.Invalid("主机所属应用与当前应用不匹配")
 	}
-	data := doc{"host_name": hostname, "host_innerip": address, "appid": app}
+	data := catalog.Doc{"host_name": hostname, "host_innerip": address, "appid": app}
 	for key, val := range input {
 		switch key {
 		case "id", "appid", "created_by", "created_date", "last_updated_by", "last_updated_date",
@@ -29,45 +32,45 @@ func pushMigratedHost(ctx context.Context, tx *sql.Tx, app, actor string, input 
 	identity := []string{input.Str("enterprise"), input.Str("region_code"), input.Str("security_area")}
 	if identity[0] != "" || identity[1] != "" || identity[2] != "" {
 		if identity[0] == "" || identity[1] == "" || identity[2] == "" {
-			return false, invalid("缺少企业、区域、安全域或者格式不正确!")
+			return false, catalog.Invalid("缺少企业、区域、安全域或者格式不正确!")
 		}
 		area, err := migrationArea(ctx, tx, app, identity)
 		if err != nil {
 			return false, err
 		}
 		if area == nil {
-			return false, invalid("企业、区域、安全域匹配不上!")
+			return false, catalog.Invalid("企业、区域、安全域匹配不上!")
 		}
 		data["group_id"], data["group_name"] = area["inst_id"], area["obj_name"]
 	}
-	current, err := findHostMatch(ctx, tx, app, hostname, address)
+	current, err := host.FindHostMatch(ctx, tx, app, hostname, address)
 	if err != nil {
 		return false, err
 	}
 	if current == nil {
-		_, err := saveManagedHost(ctx, tx, app, actor, data)
+		_, err := host.SaveManagedHost(ctx, tx, app, actor, data)
 		return err == nil, err
 	}
 	if current.Str("host_name") != hostname || current.Str("host_innerip") != address {
-		return false, invalid("The host(host_name or host_innerip) already exists!")
+		return false, catalog.Invalid("The host(host_name or host_innerip) already exists!")
 	}
 	data["id"] = current["id"]
-	_, err = updateManagedHost(ctx, tx, app, actor, data, false)
+	_, err = host.UpdateManagedHost(ctx, tx, app, actor, data, false)
 	return false, err
 }
 
-func (s service) migrationPush(w http.ResponseWriter, r *http.Request) {
-	assetHandler(s, w, r, func(body doc) (result, error) {
+func (s service) MigrationPush(w http.ResponseWriter, r *http.Request) {
+	catalog.AssetHandler(w, r, func(body catalog.Doc) (catalog.Result, error) {
 		value, exists := body["data"]
 		if !exists {
-			return success(nil), nil
+			return catalog.Success(nil), nil
 		}
 		raw, ok := value.([]any)
 		if !ok {
-			return result{}, invalid("同步主机列表无效")
+			return catalog.Result{}, catalog.Invalid("同步主机列表无效")
 		}
 		var pushedNames []string
-		out, err := assetWrite(s, r, func(ctx context.Context, tx *sql.Tx, app, actor string) (result, error) {
+		out, err := catalog.AssetWriteDB(s.DB, r, func(ctx context.Context, tx *sql.Tx, app, actor string) (catalog.Result, error) {
 			names := make([]string, 0, len(raw))
 			for _, value := range raw {
 				input, ok := value.(map[string]any)
@@ -77,24 +80,24 @@ func (s service) migrationPush(w http.ResponseWriter, r *http.Request) {
 				_, err := pushMigratedHost(ctx, tx, app, actor, input)
 				// The released receiver continues with the next item on a
 				// validation failure. Database faults abort the batch.
-				if err != nil && !IsBusinessError(err) {
-					return result{}, err
+				if err != nil && !catalog.IsBusinessError(err) {
+					return catalog.Result{}, err
 				}
 				if err == nil {
-					name := doc(input).Str("host_name")
+					name := catalog.Doc(input).Str("host_name")
 					names = append(names, name)
 					pushedNames = append(pushedNames, name)
 				}
 			}
 			if project := r.PathValue("project"); project != "" && len(names) != 0 {
-				if _, err := refreshAssetHosts(ctx, tx, project, app, actor, names); err != nil {
-					return result{}, err
+				if _, err := collect.RefreshAssetHosts(ctx, tx, project, app, actor, names); err != nil {
+					return catalog.Result{}, err
 				}
 			}
-			return success(nil), nil
+			return catalog.Success(nil), nil
 		})
 		if err == nil {
-			s.refreshSaltHosts(r, pushedNames)
+			s.Collector.RefreshSaltHosts(r, pushedNames)
 		}
 		return out, err
 	})
