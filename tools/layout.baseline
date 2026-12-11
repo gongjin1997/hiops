@@ -5,7 +5,6 @@
 # alias <目录> <跨包别名数> [# 原因]：跨包别名（type/const/var X = pkg.Y），只能缩减，不可新增。
 # forwarder <目录> <一行转发数> [# 原因]：一行转发函数，只能缩减，不可新增。
 # 更新方式：go run ./tools/layoutcheck -write-baseline（只删除或调低条目）。规则见 docs/开发指南.md 第 5 节。
-dir ui/src 25
 test internal/app/abcd_closure_test.go
 test internal/app/access_policies_test.go
 test internal/app/basic_operations_salt_test.go
@@ -25,7 +24,6 @@ test internal/app/kitting_resolution_test.go
 test internal/app/legacy_appdeploy_nodes_test.go
 test internal/app/legacy_control_worker_test.go
 test internal/app/legacy_maintenance_test.go
-test internal/app/legacy_portal_pages_test.go
 test internal/app/legacy_routes_test.go
 test internal/app/library_access_test.go
 test internal/app/manual_packages_test.go
@@ -50,8 +48,6 @@ test internal/app/system_operation_alias_test.go
 test internal/app/testdb_test.go
 test internal/app/v535_appdeploy_test.go
 test internal/app/v535_model_system_test.go
-test internal/web/archive_test.go
-test internal/web/site_test.go
 alias internal/agent 3
 alias internal/agent/software 1
 alias internal/approval 3

@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"errors"
 	auditpkg "hiops/internal/audit"
-	"hiops/internal/businesspage"
 	"hiops/internal/configcenter"
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
@@ -123,7 +122,7 @@ func (s *Server) writePortalLogin(w http.ResponseWriter, r *http.Request, user h
 
 func (s *Server) gateOriginalDocument(w http.ResponseWriter, r *http.Request) bool {
 	p := strings.TrimSuffix(r.URL.Path, "index.html")
-	if !businesspage.IsDocument(r.URL.Path) {
+	if !environment.IsLegacyDocumentPath(r.URL.Path) {
 		return true
 	}
 	actor, err := s.IAMService().SessionActor(r)

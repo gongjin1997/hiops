@@ -20,7 +20,7 @@ SOURCE = "salt://file/restore-fixture/config.json"
 DEST = "/opt/hiops/files/restore-fixture/config.json"
 BACKUP_PATH = DEST + ".20260101020000"
 PENDING = "clock_timestamp()+interval '3 hours'"
-HISTORY = "'2026-01-01T02:00:00Z'"
+HISTORY = "clock_timestamp()-interval '1 day'"
 ACTOR = "initial-admin"
 JID = "20260101020000000001"
 # Transport, target status, durable Salt phase, child state, version state.

@@ -433,11 +433,21 @@ func Work(ctx context.Context, db *sql.DB, t *Task, handle func(context.Context,
 			case <-ticker.C:
 				renewCtx, rCancel := context.WithTimeout(workCtx, max(time.Second, t.kind.Lease/2))
 				err := t.Renew(renewCtx, db)
-				rCancel()
 				if errors.Is(err, ErrLeaseLost) {
+					// Distinguish a genuine lease takeover (attempts changed or expired)
+					// from our own handler committing done/reconcile just before close(done).
+					var curState string
+					var curAttempt int
+					qErr := db.QueryRowContext(renewCtx,
+						`SELECT state, attempts FROM scheduler_tasks WHERE id=$1`, t.ID).Scan(&curState, &curAttempt)
+					rCancel()
+					if qErr == nil && curAttempt == t.Attempt && (curState == "done" || curState == "reconcile") {
+						return
+					}
 					cancel(err)
 					return
 				}
+				rCancel()
 			}
 		}
 	}()

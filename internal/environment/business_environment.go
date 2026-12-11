@@ -8,12 +8,27 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"hiops/internal/businesspage"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 )
 
 const businessEnvironmentKey = "viewEnvironment"
+
+// IsLegacyDocumentPath reports whether p matches a retired microfrontend document path (retained until P8-01).
+func IsLegacyDocumentPath(p string) bool {
+	p = strings.TrimSuffix(p, "index.html")
+	switch p {
+	case httpx.LegacyPrefix + "/",
+		httpx.LegacyPrefix + "/cmdb/",
+		httpx.LegacyPrefix + "/appdeploy/",
+		httpx.LegacyPrefix + "/config/",
+		httpx.LegacyPrefix + "/delivery/",
+		httpx.LegacyPrefix + "/deployDelivers/",
+		httpx.LegacyPrefix + "/systemcfg/":
+		return true
+	}
+	return false
+}
 
 // A document keeps its environment across independent tabs. Browsers send the
 // explicit header for API calls. Native links and downloads carry the same
@@ -33,7 +48,7 @@ func RequestedBusinessEnvironment(r *http.Request) (string, bool) {
 		return "", false
 	}
 	ref, err := url.Parse(r.Referer())
-	if err != nil || ref.User != nil || !strings.EqualFold(ref.Host, r.Host) || ref.Scheme != "http" && ref.Scheme != "https" || r.TLS != nil && ref.Scheme != "https" || !businesspage.IsDocument(ref.Path) {
+	if err != nil || ref.User != nil || !strings.EqualFold(ref.Host, r.Host) || ref.Scheme != "http" && ref.Scheme != "https" || r.TLS != nil && ref.Scheme != "https" || !IsLegacyDocumentPath(ref.Path) {
 		return "", false
 	}
 	return pageEnvironmentInQuery(ref.RawQuery)

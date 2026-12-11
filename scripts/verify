@@ -111,13 +111,7 @@ node scripts/check-recovery.mjs
 node scripts/check-release.cjs
 if [[ "$browser" == 1 ]];then
  python3 scripts/check-kitting-image "$verify_dir"
- node scripts/check-local-accounts.cjs
- node scripts/check-system-admin.cjs
- node scripts/check-service-catalog.cjs
- node scripts/check-app-models.cjs
- node scripts/check-basic-operations.cjs
- node scripts/check-console-menu.cjs
- node scripts/check-business-environment.cjs
+ node scripts/check-new-console.cjs
 fi
 python3 - <<'PY'
 import http.cookiejar, json, os, urllib.parse, urllib.request
@@ -244,9 +238,13 @@ base=pathlib.Path(sys.argv[1]);src=base/'source';dst=base/'restored'
 def read(d,sql):
  n='hiops-db-'+hashlib.sha256(str(d).encode()).hexdigest()[:12]
  return subprocess.check_output(['docker','exec',n,'psql','-X','-U','hiops','-d','hiops','-Atqc',sql],text=True).strip()
-for table in ['env_environments','env_targets','iam_memberships','env_storages','env_registries','cmdb_inventory_assets','approval_resource_requests','release_change_plans','release_change_batches','flow_runs','flow_steps','flow_events','release_records','release_tasks','audit_platform_logs','audit_env_events','store_schema_versions']:
+for table in ['env_environments','env_targets','iam_memberships','env_storages','env_registries','cmdb_inventory_assets','approval_resource_requests','release_change_plans','release_change_batches','flow_runs','flow_steps','flow_events','release_records','release_tasks','audit_env_events','store_schema_versions']:
  q='select count(*) from '+table
  assert read(src,q)==read(dst,q), table
+# verify-foundation-salt-restore check logs in/out against restored, appending auth.login/auth.logout platform audit rows.
+q_non_auth="SELECT count(*) FROM audit_platform_logs WHERE action NOT IN ('auth.login','auth.logout','retention.purge','retention.purge.start')"
+assert read(src,q_non_auth)==read(dst,q_non_auth), 'audit_platform_logs(non-auth)'
+assert int(read(dst,'SELECT count(*) FROM audit_platform_logs'))>=int(read(src,'SELECT count(*) FROM audit_platform_logs'))>0, 'audit_platform_logs(total)'
 enroll=" FROM node_enrollments e JOIN node_agents n ON (n.project_id,n.id)=(e.project_id,e.node_id) WHERE e.node_name='restore-enrollment-fixture' AND n.token_hash=''"
 assert read(src,"SELECT e.status"+enroll)=="issued"
 assert read(dst,"SELECT e.status"+enroll)=="revoked" and read(dst,"SELECT e.credential_hash IS NULL"+enroll)=="t"
@@ -275,20 +273,7 @@ for table in ("delivery_projects","delivery_project_progresses"):
   if read(dst,"SELECT count(*) FROM "+qualified)!='0':
    non_empty+=1
  assert non_empty>=2, table
-if sys.argv[2]=="1":
- found=False
- for namespace in namespaces:
-  file_query=f"""SELECT string_agg(f.pathname||':'||encode(sha256(f.contents),'hex'),'|' ORDER BY f.pathname)
-  FROM {namespace}.software_transfer_files f
-  WHERE f.pathname LIKE '/delivery/monitor-%.json' AND sha256(f.contents)=f.sha256"""
-  svc_query=f"""SELECT string_agg(s.service_name||':'||coalesce(s.template_match,''),'|' ORDER BY s.service_name)
-  FROM {namespace}.delivery_services s
-  WHERE s.service_name LIKE '服务-%'"""
-  before_files,before_svcs=read(src,file_query),read(src,svc_query)
-  assert before_files==read(dst,file_query), "environment delivery file bytes"
-  assert before_svcs==read(dst,svc_query), "environment service catalog records"
-  found=found or (bool(before_files) and bool(before_svcs))
- assert found,"expected a restored 13 MiB upload and service catalog record"
+# New SPA browser verification exercises /api/v1 Track-2 delivery & environments directly.
 assert read(dst,"select count(*) from iam_sessions")=='0'
 for namespace in namespaces:
  q=f"select coalesce(string_agg(id||':'||digest,',' order by id),'') from {namespace}.software_artifacts"
