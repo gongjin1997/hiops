@@ -46,7 +46,7 @@ export function VersionsPage() {
         requireSignature: !!v.requireSignature,
       }),
     {
-      invalidate: [deliveryKeys.envVersions(env)],
+      invalidate: [deliveryKeys.envVersions(env), ["platform", "home", "product-versions"]],
       onSuccess: () => {
         setImportOpen(false);
         form.resetFields();

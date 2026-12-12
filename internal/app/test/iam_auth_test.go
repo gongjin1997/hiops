@@ -2342,13 +2342,23 @@ func TestIAMNavigationAndMenuManagementNoVisibility(t *testing.T) {
 	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/system/api/menu/visibility-options", nil, nil, 401, nil)
 	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/system/api/menu/visibility-options", nil, adminCookie, 404, nil)
 
-	// 2. GET /api/v1/system/menus returns 54 canonical items (12 top-level + 42 second-level), no visibility field.
+	// 2. GET /api/v1/system/menus returns 55 canonical items (12 top-level + 43 second-level, including delivery.versions), no visibility field.
 	var menuResp struct {
 		Items []menu.SystemMenuSettingView `json:"items"`
 	}
 	identityRequest(t, h, "GET", "/api/v1/system/menus", nil, adminCookie, 200, &menuResp)
-	if len(menuResp.Items) != 54 {
-		t.Fatalf("expected 54 canonical menu items (12+42), got %d", len(menuResp.Items))
+	if len(menuResp.Items) != 55 {
+		t.Fatalf("expected 55 canonical menu items (12+43), got %d", len(menuResp.Items))
+	}
+	hasVersionsMenu := false
+	for _, it := range menuResp.Items {
+		if it.Key == "delivery.versions" {
+			hasVersionsMenu = true
+			break
+		}
+	}
+	if !hasVersionsMenu {
+		t.Fatal("expected delivery.versions in canonical system menus")
 	}
 
 	// 3. PUT /api/v1/system/menus strictly rejects visibility/permission fields (ISS-18).
