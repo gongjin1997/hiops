@@ -702,6 +702,7 @@ export interface PlanItem {
   artifactDigest?: string;
   artifactRef?: string;
   attemptCount?: number;
+  attempts?: PlanItemAttempt[];
   checkDetails?: Record<string, unknown>;
   checkStatus?: string;
   dependsOn?: string[];
@@ -735,6 +736,15 @@ export interface PlanItem {
   waived?: boolean;
   waivedAt?: string;
   waivedBy?: string;
+}
+
+export interface PlanItemAttempt {
+  attemptNo?: number;
+  externalRef?: string;
+  finishedAt?: string;
+  message?: string;
+  startedAt?: string;
+  status?: string;
 }
 
 export interface PlatformUpgradeStatus {
@@ -1442,6 +1452,7 @@ export interface WorkflowPlanItem {
   artifactDigest?: string;
   artifactRef?: string;
   attemptCount?: number;
+  attempts?: WorkflowPlanItemAttempt[];
   checkDetails?: Record<string, unknown>;
   checkStatus?: string;
   dependsOn?: string[];
@@ -1475,6 +1486,15 @@ export interface WorkflowPlanItem {
   waived?: boolean;
   waivedAt?: string;
   waivedBy?: string;
+}
+
+export interface WorkflowPlanItemAttempt {
+  attemptNo?: number;
+  externalRef?: string;
+  finishedAt?: string;
+  message?: string;
+  startedAt?: string;
+  status?: string;
 }
 
 export interface WorkflowProject {

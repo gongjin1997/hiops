@@ -56,6 +56,15 @@ export interface ProjectSummary {
   acceptBlocker?: string;
 }
 
+export interface PlanItemAttempt {
+  attemptNo: number;
+  status: string;
+  externalRef?: string;
+  message?: string;
+  startedAt: string;
+  finishedAt?: string | null;
+}
+
 export interface PlanItem {
   id: string;
   projectId: string;
@@ -93,6 +102,7 @@ export interface PlanItem {
   startedAt?: string | null;
   finishedAt?: string | null;
   reason?: string;
+  attempts?: PlanItemAttempt[];
 }
 
 export interface StepWaiver {

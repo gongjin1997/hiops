@@ -110,11 +110,11 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Request: ActionRequest{}, Response: DeliveryPlan{},
 	}, s.handleGeneratePlan)
 
-	// Imperative workflow commands (plan/replan/start/next/retry/skip/waive/stop/verify/cancel/accept)
+	// Imperative workflow commands (plan/replan/start/next/retry/skip/waive/stop/reconcile/confirm-succeeded/abandon-item/verify/cancel/accept)
 	reg(httpx.RouteSpec{
 		Method: "POST", Pattern: "/environments/{project}/delivery/projects/{id}/actions/{action}",
 		Permission: perm.PermDeliveryProjectExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Idempotent: true, Tag: "delivery", OperationID: "executeDeliveryProjectAction", Summary: "执行交付工程命令（生成计划、重新规划、开始、停止执行、调测、下一步、重试、跳过、豁免、放弃、验收）",
+		Idempotent: true, Tag: "delivery", OperationID: "executeDeliveryProjectAction", Summary: "执行交付工程命令（生成计划、重新规划、开始、停止执行、核对、确认成功、放弃待核对项、调测、下一步、重试、跳过、豁免、放弃工程、验收）",
 		Request: ActionRequest{},
 	}, s.handleProjectAction)
 
@@ -411,6 +411,24 @@ func (s *Service) handleProjectAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		proj, err := s.ConfirmItemRemoved(r.Context(), envID, projectID, req.PlanItemID, req.Reason, actor.ID, actor.Username, actor.SubjectType)
+		if err != nil {
+			writeWorkflowErr(w, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, proj)
+	case "reconcile", "confirm-succeeded", "abandon-item":
+		var fe httpx.FieldErrors
+		if strings.TrimSpace(req.PlanItemID) == "" {
+			fe.Add("planItemId", "必须指定要处理的计划项")
+		}
+		if strings.TrimSpace(req.Reason) == "" {
+			fe.Add("reason", "核对、确认成功或放弃待核对项必须填写理由")
+		}
+		if fe.Any() {
+			httpx.FailFields(w, fe.List())
+			return
+		}
+		proj, err := s.ResolvePlanItem(r.Context(), envID, projectID, action, req.PlanItemID, req.Reason, actor.ID, actor.Username, actor.SubjectType)
 		if err != nil {
 			writeWorkflowErr(w, err)
 			return

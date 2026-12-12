@@ -236,14 +236,14 @@ func (s *Service) RetryRun(ctx context.Context, envID, runID string, in Resoluti
 			continue
 		}
 		exec, ok := s.Registry.Get(st.ExecutorType)
-		if !ok {
-			continue
-		}
 		for _, tgt := range st.Targets {
-			if tgt.Status != StatusFailed && tgt.Status != StatusUnconfirmed {
+			if tgt.Status == StatusUnconfirmed || tgt.Status == StatusManualIntervention {
+				return Run{}, fmt.Errorf("目标 %s 处于待核对状态，先对待核对项做核对、确认成功或放弃", tgt.TargetKey)
+			}
+			if tgt.Status != StatusFailed && tgt.Status != StatusCancelled {
 				continue
 			}
-			if tgt.ExternalRef != "" {
+			if ok && tgt.ExternalRef != "" {
 				qRes, qErr := exec.Query(ctx, QueryRequest{
 					EnvID:       envID,
 					RunID:       runID,
@@ -318,7 +318,7 @@ func (s *Service) RetryRun(ctx context.Context, envID, runID string, in Resoluti
 		}
 	}
 	for _, tid := range retryTargetIDs {
-		if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, max_attempts=attempt_count+1, error_message='', next_retry_at=NULL, finished_at=NULL, updated_at=$3 WHERE id=$1`, tid, StatusPending, now); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, max_attempts=GREATEST(max_attempts, attempt_count+1), external_ref='', error_message='', next_retry_at=NULL, finished_at=NULL, updated_at=$3 WHERE id=$1`, tid, StatusPending, now); err != nil {
 			return Run{}, err
 		}
 	}
@@ -326,7 +326,7 @@ func (s *Service) RetryRun(ctx context.Context, envID, runID string, in Resoluti
 	if _, err := tx.ExecContext(ctx, `UPDATE exec_steps SET status=$2, error_message='', finished_at=NULL, updated_at=$3 WHERE run_id=$1 AND status='cancelled'`, runID, StatusPending, now); err != nil {
 		return Run{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, error_message='', finished_at=NULL, updated_at=$3 WHERE run_id=$1 AND status='cancelled'`, runID, StatusPending, now); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, max_attempts=GREATEST(max_attempts, attempt_count+1), external_ref='', error_message='', finished_at=NULL, updated_at=$3 WHERE run_id=$1 AND status='cancelled'`, runID, StatusPending, now); err != nil {
 		return Run{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE exec_runs SET status=$2, error_count=0, error_message='', manual_reason='', finished_at=NULL, due=$3, updated_at=$3 WHERE id=$1`,
@@ -431,7 +431,7 @@ func (s *Service) ReconcileTarget(ctx context.Context, envID, runID string, in R
 			p.target.ID, st, outJSON, errMsgIfFailed(st, p.res.Message), now); err != nil {
 			return Run{}, err
 		}
-		_ = appendEventTx(ctx, tx, runID, envID, p.step.ID, p.target.ID, "target.reconciled", st, "人工核对回写终态: "+p.res.Message, map[string]any{"actor": in.ActorID})
+		_ = appendEventTx(ctx, tx, runID, envID, p.step.ID, p.target.ID, "target.reconciled", st, "人工核对回写终态: "+p.res.Message, map[string]any{"actor": in.ActorID, "rationale": strings.TrimSpace(in.Rationale)})
 		if IsTerminalStatus(st) {
 			reconciledTargets = append(reconciledTargets, p.target.ID)
 		}
@@ -457,6 +457,7 @@ func (s *Service) ReconcileTarget(ctx context.Context, envID, runID string, in R
 	}
 	s.recordAudit(ctx, envID, in.ActorID, in.ActorName, in.ActorType, "execution.reconcile", runID, map[string]any{
 		"targetId":   in.TargetID,
+		"rationale":  strings.TrimSpace(in.Rationale),
 		"reconciled": reconciled,
 	})
 	return updated, nil
@@ -485,7 +486,16 @@ func (s *Service) ConfirmSucceeded(ctx context.Context, envID, runID string, in 
 	if run.EnvID != envID {
 		return Run{}, sql.ErrNoRows
 	}
-	if run.Status != StatusUnconfirmed && run.Status != StatusManualIntervention && run.Status != StatusRunning {
+	var hasUnconfirmedTarget bool
+	for _, st := range run.Steps {
+		for _, tgt := range st.Targets {
+			if (in.TargetID == "" || tgt.ID == in.TargetID) && (tgt.Status == StatusUnconfirmed || tgt.Status == StatusManualIntervention) {
+				hasUnconfirmedTarget = true
+				break
+			}
+		}
+	}
+	if !hasUnconfirmedTarget && run.Status != StatusUnconfirmed && run.Status != StatusManualIntervention && run.Status != StatusRunning {
 		return Run{}, errors.New("仅待核对或需人工处理的执行允许确认成功")
 	}
 
@@ -585,7 +595,16 @@ func (s *Service) AbandonTarget(ctx context.Context, envID, runID string, in Res
 	if run.EnvID != envID {
 		return Run{}, sql.ErrNoRows
 	}
-	if run.Status != StatusUnconfirmed && run.Status != StatusManualIntervention && run.Status != StatusRunning {
+	var hasUnconfirmedTarget bool
+	for _, st := range run.Steps {
+		for _, tgt := range st.Targets {
+			if (in.TargetID == "" || tgt.ID == in.TargetID) && (tgt.Status == StatusUnconfirmed || tgt.Status == StatusManualIntervention) {
+				hasUnconfirmedTarget = true
+				break
+			}
+		}
+	}
+	if !hasUnconfirmedTarget && run.Status != StatusUnconfirmed && run.Status != StatusManualIntervention && run.Status != StatusRunning {
 		return Run{}, errors.New("仅待核对或需人工处理的执行允许放弃")
 	}
 

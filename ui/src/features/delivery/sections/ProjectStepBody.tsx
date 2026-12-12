@@ -10,7 +10,7 @@ import { Descriptions, KeyValueStrip } from "@/components/Info/Info";
 import { HStack, SectionTitle, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
 import { useConfirm } from "@/components/Overlay/Confirm";
-import { FormModal, ReasonModal } from "@/components/Overlay/Forms";
+import { FormDrawer, FormModal, ReasonModal } from "@/components/Overlay/Forms";
 import { SegmentBar } from "@/components/Progress/Progress";
 import { EmptyState } from "@/components/States/States";
 import { StatusDot, Tag } from "@/components/Status/Status";
@@ -552,7 +552,11 @@ function DeployRunStep({ env, project, canExec }: { env: string; project: Delive
   const [tier, setTier] = useState("ALL");
   const [view, setView] = useState<"table" | "hex">("table");
   const [hidden, setHidden] = useState<string[]>([]);
-  const [reasonModal, setReasonModal] = useState<{ action: "skip" | "waive" | "confirm-removed"; item: PlanItem } | null>(null);
+  const [reasonModal, setReasonModal] = useState<{
+    action: "skip" | "waive" | "confirm-removed" | "reconcile" | "confirm-succeeded" | "abandon-item";
+    item: PlanItem;
+  } | null>(null);
+  const [attemptsItem, setAttemptsItem] = useState<PlanItem | null>(null);
 
   const act = useAction(
     ({ action, planItemId, text }: { action: string; planItemId?: string; text?: string }) =>
@@ -680,6 +684,18 @@ function DeployRunStep({ env, project, canExec }: { env: string; project: Delive
                 <RowActions
                   actions={[
                     r.executionId ? { key: "log", label: D.run.log, onClick: () => navigate(envHref(env, `ops/runs/${enc(r.executionId ?? "")}`)) } : false,
+                    (r.attempts?.length ?? 0) > 0
+                      ? { key: "attempts", label: D.detail.attemptsAction, onClick: () => setAttemptsItem(r) }
+                      : false,
+                    canExec && !project.readOnly && (r.executionStatus === "unconfirmed" || r.executionStatus === "manual_intervention")
+                      ? { key: "reconcile", label: D.detail.actions.reconcile, onClick: () => setReasonModal({ action: "reconcile", item: r }) }
+                      : false,
+                    canExec && !project.readOnly && (r.executionStatus === "unconfirmed" || r.executionStatus === "manual_intervention")
+                      ? { key: "confirmSucceeded", label: D.detail.actions["confirm-succeeded"], onClick: () => setReasonModal({ action: "confirm-succeeded", item: r }) }
+                      : false,
+                    canExec && !project.readOnly && (r.executionStatus === "unconfirmed" || r.executionStatus === "manual_intervention")
+                      ? { key: "abandonItem", label: D.detail.actions["abandon-item"], danger: true, onClick: () => setReasonModal({ action: "abandon-item", item: r }) }
+                      : false,
                     canExec && !project.readOnly && r.action === "remove" && r.executionStatus === "pending_manual_confirm"
                       ? { key: "confirmRemoved", label: D.detail.actions["confirm-removed"], onClick: () => setReasonModal({ action: "confirm-removed", item: r }) }
                       : false,
@@ -709,18 +725,55 @@ function DeployRunStep({ env, project, canExec }: { env: string; project: Delive
               ? D.detail.skipTitle(reasonModal.item.serviceName)
               : reasonModal.action === "confirm-removed"
                 ? D.detail.confirmRemovedTitle(reasonModal.item.serviceName, reasonModal.item.targetKey)
-                : D.detail.waiveTitle(reasonModal.item.serviceName)
+                : reasonModal.action === "reconcile"
+                  ? D.detail.reconcileTitle(reasonModal.item.serviceName, reasonModal.item.targetKey)
+                  : reasonModal.action === "confirm-succeeded"
+                    ? D.detail.confirmSucceededTitle(reasonModal.item.serviceName, reasonModal.item.targetKey)
+                    : reasonModal.action === "abandon-item"
+                      ? D.detail.abandonItemTitle(reasonModal.item.serviceName, reasonModal.item.targetKey)
+                      : D.detail.waiveTitle(reasonModal.item.serviceName)
             : ""
         }
         placeholder={D.detail.reason}
         submitText={reasonModal ? D.detail.actions[reasonModal.action] : msg.common.ok}
+        danger={reasonModal?.action === "abandon-item"}
         submitting={act.isPending}
         onClose={() => setReasonModal(null)}
         onSubmit={(text) => reasonModal && act.mutateAsync({ action: reasonModal.action, planItemId: reasonModal.item.id, text })}
       >
         {reasonModal?.action === "waive" && <p>{D.detail.waiveBody}</p>}
         {reasonModal?.action === "confirm-removed" && <p>{D.detail.confirmRemovedBody}</p>}
+        {reasonModal?.action === "reconcile" && <p>{D.detail.reconcileBody}</p>}
+        {reasonModal?.action === "confirm-succeeded" && <p>{D.detail.confirmSucceededBody}</p>}
+        {reasonModal?.action === "abandon-item" && <p>{D.detail.abandonItemBody}</p>}
       </ReasonModal>
+
+      <FormDrawer
+        open={attemptsItem !== null}
+        title={attemptsItem ? D.detail.attemptsTitle(attemptsItem.serviceName, attemptsItem.targetKey) : ""}
+        onClose={() => setAttemptsItem(null)}
+        onSubmit={() => setAttemptsItem(null)}
+        readOnly
+      >
+        <DataTable
+          columns={[
+            { key: "no", title: D.detail.attemptCols.no, width: 84, render: (_, a) => D.detail.attemptNoLabel(a.attemptNo) },
+            {
+              key: "st",
+              title: D.detail.attemptCols.status,
+              width: 112,
+              render: (_, a) => <StatusDot tone={execStatusTone(a.status)}>{D.run.exec[a.status] ?? a.status}</StatusDot>,
+            },
+            { key: "start", title: D.detail.attemptCols.startedAt, width: 160, render: (_, a) => <Time value={a.startedAt} /> },
+            { key: "end", title: D.detail.attemptCols.finishedAt, width: 160, render: (_, a) => <Time value={a.finishedAt} /> },
+            { key: "msg", title: D.detail.attemptCols.message, ellipsis: true, render: (_, a) => a.message || msg.common.empty },
+          ]}
+          data={attemptsItem?.attempts ?? []}
+          rowKey={(a) => String(a.attemptNo)}
+          query={LOADED}
+          empty={{ title: msg.common.empty }}
+        />
+      </FormDrawer>
     </VStack>
   );
 }

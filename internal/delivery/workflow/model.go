@@ -204,6 +204,17 @@ type PlanItem struct {
 	StartedAt       *time.Time        `json:"startedAt,omitempty" label:"开始时间"`
 	FinishedAt      *time.Time        `json:"finishedAt,omitempty" label:"结束时间"`
 	Reason          string            `json:"reason,omitempty" label:"说明"`
+	Attempts        []PlanItemAttempt `json:"attempts,omitempty" label:"尝试历史"`
+}
+
+// PlanItemAttempt summarizes one historical kernel execution attempt for a plan item (B19).
+type PlanItemAttempt struct {
+	AttemptNo   int        `json:"attemptNo" label:"尝试次序"`
+	Status      string     `json:"status" label:"结果状态"`
+	ExternalRef string     `json:"externalRef,omitempty" label:"外部作业引用"`
+	Message     string     `json:"message,omitempty" label:"输出摘要"`
+	StartedAt   time.Time  `json:"startedAt" label:"开始时间"`
+	FinishedAt  *time.Time `json:"finishedAt,omitempty" label:"结束时间"`
 }
 
 // DeliveryPlan is the previewable & freezable plan for a Track-2 project.
