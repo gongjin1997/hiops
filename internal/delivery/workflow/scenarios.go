@@ -14,17 +14,15 @@ import (
 // starting state against this table under a FOR UPDATE row lock.
 var commandAllowedStatuses = map[string]map[string]bool{
 	"plan":   {StatusDraft: true, StatusPlanned: true},
-	"start":  {StatusPlanned: true, StatusApproved: true, StatusFailed: true, StatusPaused: true},
-	"retry":  {StatusFailed: true, StatusPaused: true, StatusPendingAcceptance: true},
-	"skip":   {StatusPlanned: true, StatusApproved: true, StatusPaused: true, StatusFailed: true, StatusPendingAcceptance: true},
-	"waive":  {StatusPlanned: true, StatusApproved: true, StatusPaused: true, StatusFailed: true, StatusVerifyFailed: true, StatusPendingAcceptance: true},
-	"verify": {StatusPlanned: true, StatusApproved: true, StatusPendingAcceptance: true, StatusVerifyFailed: true, StatusFailed: true, StatusPaused: true},
-	"pause":  {StatusRunning: true, StatusPlanned: true, StatusApproved: true, StatusFailed: true, StatusPendingAcceptance: true},
-	"resume": {StatusPaused: true},
-	"cancel": {StatusDraft: true, StatusPlanned: true, StatusApproved: true, StatusRunning: true, StatusPaused: true, StatusVerifyFailed: true, StatusPendingAcceptance: true, StatusFailed: true},
+	"start":  {StatusPlanned: true, StatusApproved: true, StatusFailed: true, StatusStopped: true},
+	"retry":  {StatusFailed: true, StatusStopped: true, StatusPendingAcceptance: true},
+	"skip":   {StatusPlanned: true, StatusApproved: true, StatusStopped: true, StatusFailed: true, StatusPendingAcceptance: true},
+	"waive":  {StatusPlanned: true, StatusApproved: true, StatusStopped: true, StatusFailed: true, StatusVerifyFailed: true, StatusPendingAcceptance: true},
+	"verify": {StatusPlanned: true, StatusApproved: true, StatusPendingAcceptance: true, StatusVerifyFailed: true, StatusFailed: true, StatusStopped: true},
+	"cancel": {StatusDraft: true, StatusPlanned: true, StatusApproved: true, StatusStopped: true, StatusVerifyFailed: true, StatusPendingAcceptance: true, StatusFailed: true},
 	"accept": {StatusPendingAcceptance: true, StatusVerifyFailed: true, StatusPlanned: true, StatusApproved: true, StatusFailed: true},
-	"replan": {StatusPlanned: true, StatusApproved: true, StatusFailed: true, StatusPaused: true},
-	"stop":   {StatusRunning: true, StatusPaused: true},
+	"replan": {StatusPlanned: true, StatusApproved: true, StatusFailed: true, StatusStopped: true},
+	"stop":   {StatusRunning: true, StatusVerifying: true},
 }
 
 var commandChineseLabel = map[string]string{
@@ -34,8 +32,6 @@ var commandChineseLabel = map[string]string{
 	"skip":   "跳过计划项",
 	"waive":  "豁免计划项",
 	"verify": "执行调测",
-	"pause":  "暂停执行",
-	"resume": "继续执行",
 	"cancel": "放弃工程",
 	"accept": "验收工程",
 	"replan": "重新规划",

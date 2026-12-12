@@ -110,11 +110,11 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Request: ActionRequest{}, Response: DeliveryPlan{},
 	}, s.handleGeneratePlan)
 
-	// Imperative workflow commands (plan/replan/start/next/retry/skip/waive/pause/resume/verify/cancel/accept)
+	// Imperative workflow commands (plan/replan/start/next/retry/skip/waive/stop/verify/cancel/accept)
 	reg(httpx.RouteSpec{
 		Method: "POST", Pattern: "/environments/{project}/delivery/projects/{id}/actions/{action}",
 		Permission: perm.PermDeliveryProjectExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Idempotent: true, Tag: "delivery", OperationID: "executeDeliveryProjectAction", Summary: "执行交付工程命令（生成计划、重新规划、开始、调测、下一步、重试、跳过、豁免、暂停、继续、取消、验收）",
+		Idempotent: true, Tag: "delivery", OperationID: "executeDeliveryProjectAction", Summary: "执行交付工程命令（生成计划、重新规划、开始、停止执行、调测、下一步、重试、跳过、豁免、放弃、验收）",
 		Request: ActionRequest{},
 	}, s.handleProjectAction)
 
@@ -416,22 +416,17 @@ func (s *Service) handleProjectAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		httpx.WriteJSON(w, http.StatusOK, proj)
-	case "pause":
-		proj, err := s.PauseOrResume(r.Context(), envID, projectID, true, actor.ID, actor.Username, actor.SubjectType)
-		if err != nil {
-			writeWorkflowErr(w, err)
-			return
-		}
-		httpx.WriteJSON(w, http.StatusOK, proj)
-	case "resume":
-		proj, err := s.PauseOrResume(r.Context(), envID, projectID, false, actor.ID, actor.Username, actor.SubjectType)
+	case "pause", "resume":
+		httpx.Fail(w, http.StatusNotFound, "接口不存在")
+	case "stop":
+		proj, err := s.StopExecution(r.Context(), envID, projectID, req.Reason, actor.ID, actor.Username, actor.SubjectType)
 		if err != nil {
 			writeWorkflowErr(w, err)
 			return
 		}
 		httpx.WriteJSON(w, http.StatusOK, proj)
 	case "cancel", "abandon":
-		proj, err := s.CancelProject(r.Context(), envID, projectID, req.Reason, req.ForceStop, actor.ID, actor.Username, actor.SubjectType)
+		proj, err := s.CancelProject(r.Context(), envID, projectID, req.Reason, actor.ID, actor.Username, actor.SubjectType)
 		if err != nil {
 			writeWorkflowErr(w, err)
 			return

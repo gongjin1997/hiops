@@ -65,7 +65,6 @@ export interface ActionRequest {
   confirmEnvironment?: string;
   failureTolerancePercent?: number;
   forceReinstallServices?: string[];
-  forceStop?: boolean;
   maxConcurrency?: number;
   overallTimeoutSeconds?: number;
   planItemId?: string;
@@ -1411,7 +1410,6 @@ export interface WorkflowActionRequest {
   confirmEnvironment?: string;
   failureTolerancePercent?: number;
   forceReinstallServices?: string[];
-  forceStop?: boolean;
   maxConcurrency?: number;
   overallTimeoutSeconds?: number;
   planItemId?: string;

@@ -272,3 +272,39 @@ BEGIN
     CHECK (status IN ('draft','planned','approved','running','paused','verifying','verify_failed','pending_acceptance','accepted','failed','abandoned'));
 END $$;
 `
+
+// StopExecutionSchema (Migration v171, B18) migrates legacy paused delivery projects
+// (running when an in-flight kernel run exists, stopped otherwise) and replaces 'paused'
+// with 'stopped' in delivery_v2_projects.status CHECK constraint.
+const StopExecutionSchema = `
+DO $$
+DECLARE
+  con_name text;
+BEGIN
+  FOR con_name IN
+    SELECT c.conname
+    FROM pg_constraint c
+    WHERE c.conrelid = 'delivery_v2_projects'::regclass
+      AND c.contype = 'c'
+      AND pg_get_constraintdef(c.oid) ILIKE '%status%'
+  LOOP
+    EXECUTE format('ALTER TABLE delivery_v2_projects DROP CONSTRAINT IF EXISTS %I', con_name);
+  END LOOP;
+
+  UPDATE delivery_v2_projects p
+  SET status = CASE
+    WHEN EXISTS (
+      SELECT 1 FROM exec_runs r
+      WHERE r.id IN (p.execution_run_id, p.verify_run_id)
+        AND r.status NOT IN ('succeeded','succeeded_with_warnings','failed','skipped','cancelled')
+    ) THEN 'running'
+    ELSE 'stopped'
+  END,
+  updated_at = now()
+  WHERE p.status = 'paused';
+
+  ALTER TABLE delivery_v2_projects
+    ADD CONSTRAINT delivery_v2_projects_status_chk
+    CHECK (status IN ('draft','planned','approved','running','stopped','verifying','verify_failed','pending_acceptance','accepted','failed','abandoned'));
+END $$;
+`

@@ -251,7 +251,6 @@ export const executeProjectAction = (
     planItemId?: string;
     stepKey?: string;
     reason?: string;
-    forceStop?: boolean;
     useLatestParams?: boolean;
     confirmEnvironment?: string;
     overallTimeoutSeconds?: number;

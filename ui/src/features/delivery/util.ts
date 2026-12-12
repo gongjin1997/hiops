@@ -22,7 +22,7 @@ export function projectStatusTone(status: string): Tone {
     case "running":
     case "verifying":
       return "processing";
-    case "paused":
+    case "stopped":
     case "pending_acceptance":
       return "warning";
     case "failed":

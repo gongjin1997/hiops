@@ -216,7 +216,7 @@ func (s *Service) GetProject(ctx context.Context, envID, projectID string) (Proj
 	if err != nil {
 		return Project{}, err
 	}
-	if (proj.Status == StatusRunning && proj.ExecutionRunID != "") || (proj.Status == StatusVerifying && proj.VerifyRunID != "") {
+	if ((proj.Status == StatusRunning || proj.Status == StatusStopped) && proj.ExecutionRunID != "") || (proj.Status == StatusVerifying && proj.VerifyRunID != "") {
 		_ = s.SyncExecution(ctx, envID, projectID)
 		if refreshed, rerr := s.loadProjectRow(ctx, envID, projectID); rerr == nil {
 			proj = refreshed
@@ -1384,7 +1384,7 @@ func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) er
 	}
 
 	// Derive project status purely from evidence (never direct client override!).
-	if proj.Status != StatusAccepted && proj.Status != StatusAbandoned && proj.Status != StatusPaused {
+	if proj.Status != StatusAccepted && proj.Status != StatusAbandoned && proj.Status != StatusStopped {
 		nextStatus := proj.Status
 		nextStep := proj.CurrentStep
 		switch run.Status {
@@ -1541,7 +1541,7 @@ func (s *Service) ApplyRunTerminalTx(ctx context.Context, tx *sql.Tx, run execut
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
  SET status=$3, current_step=$4, updated_at=now()
- WHERE env_id=$1 AND id=$2 AND status NOT IN ('accepted','abandoned','paused')`,
+ WHERE env_id=$1 AND id=$2 AND status NOT IN ('accepted','abandoned','stopped')`,
 		run.EnvID, run.SourceRef, nextStatus, nextStep); err != nil {
 		return err
 	}
@@ -2372,18 +2372,10 @@ FROM delivery_v2_plan_items WHERE id=$1 AND project_id=$2 FOR UPDATE`, planItemI
 	return s.GetProject(ctx, envID, projectID)
 }
 
-// PauseOrResume toggles project pause state under FOR UPDATE lock (B06).
-func (s *Service) PauseOrResume(ctx context.Context, envID, projectID string, pause bool, actorID, actorName, actorType string) (Project, error) {
-	cmd := "pause"
-	nextStatus := StatusPaused
-	ev := "project.paused"
-	msg := "已暂停工程后续步骤推进"
-	if !pause {
-		cmd = "resume"
-		nextStatus = StatusRunning
-		ev = "project.resumed"
-		msg = "已恢复工程执行推进"
-	}
+// StopExecution cancels the active execution/verify kernel run (with B20 semantics)
+// under a FOR UPDATE project row lock and marks the project stopped while keeping it
+// available for retry, replan, or abandon (B18).
+func (s *Service) StopExecution(ctx context.Context, envID, projectID, reason, actorID, actorName, actorType string) (Project, error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return Project{}, err
@@ -2394,17 +2386,39 @@ func (s *Service) PauseOrResume(ctx context.Context, envID, projectID string, pa
 	if err != nil {
 		return Project{}, err
 	}
-	if err := ValidateProjectCommandState(cmd, proj.Status, proj.PlanFrozen); err != nil {
+	if err := ValidateProjectCommandState("stop", proj.Status, proj.PlanFrozen); err != nil {
 		return Project{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects SET status=$3, updated_at=now() WHERE env_id=$1 AND id=$2`, envID, projectID, nextStatus); err != nil {
+	runID := proj.ExecutionRunID
+	if proj.Status == StatusVerifying && proj.VerifyRunID != "" {
+		runID = proj.VerifyRunID
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects SET status=$3, updated_at=now() WHERE env_id=$1 AND id=$2`,
+		envID, projectID, StatusStopped); err != nil {
 		return Project{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return Project{}, err
 	}
-	s.appendEvent(ctx, projectID, envID, ev, proj.CurrentStep, nextStatus, msg, actorID, nil)
-	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "delivery."+ev, projectID, nil)
+	stopReason := strings.TrimSpace(reason)
+	if stopReason == "" {
+		stopReason = "操作员停止执行"
+	}
+	if runID != "" && s.ExecutionService != nil {
+		_, _ = s.ExecutionService.CancelRun(ctx, envID, runID, execution.ResolutionInput{
+			ActorID:   actorID,
+			ActorName: actorName,
+			ActorType: actorType,
+			Rationale: stopReason,
+		})
+	}
+	_ = s.SyncExecution(ctx, envID, projectID)
+	s.appendEvent(ctx, projectID, envID, "project.stopped", proj.CurrentStep, StatusStopped,
+		"已请求停止执行："+stopReason, actorID, map[string]any{"runId": runID, "reason": stopReason})
+	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "delivery.project.stop", projectID, map[string]any{
+		"runId":  runID,
+		"reason": stopReason,
+	})
 	return s.GetProject(ctx, envID, projectID)
 }
 
@@ -2452,14 +2466,11 @@ func (s *Service) AdvanceNextStep(ctx context.Context, envID, projectID, actorID
 	return s.GetProject(ctx, envID, projectID)
 }
 
-// CancelProject abandons a Track-2 project under FOR UPDATE lock, rejecting if an execution is in-flight unless forceStop=true (Issue 39c / B06).
-func (s *Service) CancelProject(ctx context.Context, envID, projectID, reason string, forceStop bool, actorID, actorName, actorType string) (Project, error) {
-	preProj, err := s.loadProjectRow(ctx, envID, projectID)
-	if err != nil {
-		return Project{}, err
-	}
-	if err := ValidateProjectCommandState("cancel", preProj.Status, preProj.PlanFrozen); err != nil {
-		return Project{}, err
+// CancelProject abandons a Track-2 project under FOR UPDATE lock, ALWAYS rejecting
+// when any execution or verification run is still in-flight (B18: must stop first).
+func (s *Service) CancelProject(ctx context.Context, envID, projectID, reason, actorID, actorName, actorType string) (Project, error) {
+	if strings.TrimSpace(reason) == "" {
+		reason = "操作员放弃工程"
 	}
 	_ = s.SyncExecution(ctx, envID, projectID)
 
@@ -2473,24 +2484,33 @@ func (s *Service) CancelProject(ctx context.Context, envID, projectID, reason st
 	if err != nil {
 		return Project{}, err
 	}
+	if proj.Status == StatusRunning || proj.Status == StatusVerifying {
+		return Project{}, &GateError{
+			Status:  http.StatusConflict,
+			Message: "工程存在在途执行，请先停止执行",
+			Violations: []httpx.GateViolation{{
+				Code:    "execution_in_flight",
+				Message: "请先停止执行并等待节点确认后再放弃工程",
+			}},
+		}
+	}
 	if err := ValidateProjectCommandState("cancel", proj.Status, proj.PlanFrozen); err != nil {
 		return Project{}, err
 	}
-	var runToCancel string
-	if proj.ExecutionRunID != "" {
+	for _, runID := range []string{proj.ExecutionRunID, proj.VerifyRunID} {
+		if runID == "" {
+			continue
+		}
 		var runStatus string
-		if qerr := tx.QueryRowContext(ctx, `SELECT status FROM exec_runs WHERE id=$1`, proj.ExecutionRunID).Scan(&runStatus); qerr == nil && !execution.IsTerminalStatus(runStatus) {
-			if !forceStop {
-				return Project{}, &GateError{
-					Status:  http.StatusConflict,
-					Message: "工程存在在途执行，请先等待结束或显式指定强制终止（forceStop=true）",
-					Violations: []httpx.GateViolation{{
-						Code:    "execution_in_flight",
-						Message: "执行 " + proj.ExecutionRunID + " 仍在运行中，不能直接放弃工程",
-					}},
-				}
+		if qerr := tx.QueryRowContext(ctx, `SELECT status FROM exec_runs WHERE id=$1`, runID).Scan(&runStatus); qerr == nil && !execution.IsTerminalStatus(runStatus) {
+			return Project{}, &GateError{
+				Status:  http.StatusConflict,
+				Message: "工程存在在途执行，请先停止执行",
+				Violations: []httpx.GateViolation{{
+					Code:    "execution_in_flight",
+					Message: "执行 " + runID + " 尚未结束（状态：" + runStatus + "），请先停止执行或处理待核对项",
+				}},
 			}
-			runToCancel = proj.ExecutionRunID
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects SET status=$3, finished_at=now(), updated_at=now() WHERE env_id=$1 AND id=$2`,
@@ -2500,16 +2520,10 @@ func (s *Service) CancelProject(ctx context.Context, envID, projectID, reason st
 	if err := tx.Commit(); err != nil {
 		return Project{}, err
 	}
-	if runToCancel != "" && s.ExecutionService != nil {
-		_, _ = s.ExecutionService.CancelRun(ctx, envID, runToCancel, execution.ResolutionInput{
-			ActorID: actorID, ActorName: actorName, ActorType: actorType, Rationale: reason,
-		})
-	}
 	s.appendEvent(ctx, projectID, envID, "project.abandoned", proj.CurrentStep, StatusAbandoned,
-		"已放弃交付工程："+strings.TrimSpace(reason), actorID, map[string]any{"forceStop": forceStop})
+		"已放弃交付工程："+strings.TrimSpace(reason), actorID, nil)
 	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "delivery.project.abandon", projectID, map[string]any{
-		"reason":    strings.TrimSpace(reason),
-		"forceStop": forceStop,
+		"reason": strings.TrimSpace(reason),
 	})
 	return s.GetProject(ctx, envID, projectID)
 }
@@ -2797,20 +2811,20 @@ func computeAllowedActions(proj Project, sum ProjectSummary) []string {
 	if !proj.PlanFrozen {
 		actions = append(actions, "plan")
 	}
-	if proj.PlanDigest != "" && (proj.Status == StatusPlanned || proj.Status == StatusApproved || proj.Status == StatusFailed || proj.Status == StatusPaused) {
+	if proj.PlanDigest != "" && (proj.Status == StatusPlanned || proj.Status == StatusApproved || proj.Status == StatusFailed || proj.Status == StatusStopped) {
 		actions = append(actions, "replan")
 	}
 	if proj.PlanDigest != "" && proj.Status != StatusRunning && proj.Status != StatusVerifying {
 		actions = append(actions, "start", "verify")
 	}
-	if proj.Status == StatusRunning {
-		actions = append(actions, "pause")
+	if proj.Status == StatusRunning || proj.Status == StatusVerifying {
+		actions = append(actions, "stop")
 	}
-	if proj.Status == StatusPaused {
-		actions = append(actions, "resume")
+	if sum.FailedItems > 0 || sum.UnconfirmedItems > 0 || proj.Status == StatusStopped {
+		actions = append(actions, "retry")
 	}
 	if sum.FailedItems > 0 || sum.UnconfirmedItems > 0 {
-		actions = append(actions, "retry", "skip", "waive")
+		actions = append(actions, "skip", "waive")
 	}
 	if sum.ChecksFailed > 0 {
 		actions = append(actions, "waive")
@@ -2818,7 +2832,10 @@ func computeAllowedActions(proj Project, sum ProjectSummary) []string {
 	if sum.CanAccept {
 		actions = append(actions, "accept")
 	}
-	actions = append(actions, "next", "cancel")
+	actions = append(actions, "next")
+	if proj.Status != StatusRunning && proj.Status != StatusVerifying {
+		actions = append(actions, "cancel")
+	}
 	return actions
 }
 

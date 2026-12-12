@@ -22,7 +22,7 @@ const (
 	StatusPlanned           = "planned"
 	StatusApproved          = "approved"
 	StatusRunning           = "running"
-	StatusPaused            = "paused"
+	StatusStopped           = "stopped"
 	StatusVerifying         = "verifying"
 	StatusVerifyFailed      = "verify_failed"
 	StatusPendingAcceptance = "pending_acceptance"
@@ -361,7 +361,6 @@ type ActionRequest struct {
 	Reason                  string   `json:"reason,omitempty" label:"操作理由" maxLength:"500"`
 	ApprovedChangeID        string   `json:"approvedChangeId,omitempty" label:"关联变更编号"`
 	ConfirmEnvironment      string   `json:"confirmEnvironment,omitempty" label:"生产环境名称确认"`
-	ForceStop               bool     `json:"forceStop,omitempty" label:"强制停止"`
 	UseLatestParams         bool     `json:"useLatestParams,omitempty" label:"使用最新现场参数"`
 	ForceReinstall          []string `json:"forceReinstallServices,omitempty" label:"强制重装服务"`
 	OverallTimeoutSeconds   int      `json:"overallTimeoutSeconds,omitempty" label:"整体超时秒数"`

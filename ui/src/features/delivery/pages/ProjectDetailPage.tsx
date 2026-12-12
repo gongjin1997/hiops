@@ -52,7 +52,10 @@ export function ProjectDetailPage() {
   const [retryOpen, setRetryOpen] = useState(false);
   const [retryUseLatest, setRetryUseLatest] = useState(false);
 
-  const streaming = project?.status === "running" || project?.status === "verifying";
+  const streaming =
+    project?.status === "running" ||
+    project?.status === "verifying" ||
+    (project?.status === "stopped" && (project.summary?.unconfirmedItems ?? 0) > 0);
   useEffect(() => {
     if (!id || !streaming) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -64,7 +67,7 @@ export function ProjectDetailPage() {
       }, 150);
     };
     const close = openStream(envApi(env, `/delivery/projects/${enc(id)}/events`), {
-      events: ["item.updated", "execution.terminal", "execution.started", "execution.retried", "verify.started", "verify.completed", "project.accepted", "project.canceled"],
+      events: ["item.updated", "execution.terminal", "execution.started", "execution.retried", "verify.started", "verify.completed", "project.stopped", "project.accepted", "project.abandoned", "project.canceled"],
       onEvent: scheduleRefresh,
     });
     return () => {
@@ -145,14 +148,21 @@ export function ProjectDetailPage() {
           {DT.exportReport}
         </Button>
       )}
-      {canExec && allowed.has("pause") && (
-        <Button loading={act.isPending} onClick={() => void act.mutateAsync("pause")}>
-          {DT.actions.pause}
-        </Button>
-      )}
-      {canExec && allowed.has("resume") && (
-        <Button type="primary" loading={act.isPending} onClick={() => void act.mutateAsync("resume")}>
-          {DT.actions.resume}
+      {canExec && allowed.has("stop") && (
+        <Button
+          danger
+          loading={act.isPending}
+          onClick={() =>
+            void confirm({
+              title: DT.stopTitle(project.name),
+              content: DT.stopBody,
+              okText: DT.actions.stop,
+              danger: true,
+              onOk: () => act.mutateAsync("stop"),
+            })
+          }
+        >
+          {DT.actions.stop}
         </Button>
       )}
       {canWrite && allowed.has("replan") && (

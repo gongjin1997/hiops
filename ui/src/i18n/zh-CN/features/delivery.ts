@@ -12,7 +12,7 @@ export const delivery = {
     rollback: "把服务实例回到现网台账里的上一个版本",
   } as Record<string, string>,
   status: {
-    draft: "未开始", planned: "已生成计划", approved: "已生成计划", running: "执行中", paused: "已暂停",
+    draft: "未开始", planned: "已生成计划", approved: "已生成计划", running: "执行中", stopped: "已停止",
     verifying: "验证中", verify_failed: "验证失败",
     pending_acceptance: "待验收", accepted: "已验收", failed: "失败", abandoned: "已放弃",
   } as Record<string, string>,
@@ -100,12 +100,14 @@ export const delivery = {
     actions: {
       plan: "生成计划", replan: "重新规划", start: "开始执行", verify: "执行调测", next: "下一步", retry: "重试失败项", skip: "跳过", waive: "豁免",
       "confirm-removed": "确认已下线",
-      pause: "暂停", resume: "继续执行", cancel: "放弃工程", abandon: "放弃工程", accept: "验收",
+      stop: "停止执行", cancel: "放弃工程", abandon: "放弃工程", accept: "验收",
     } as Record<string, string>,
     actionDone: {
       plan: "计划已生成", replan: "已按当前现网状态重新规划", start: "已开始执行", verify: "已开始调测", next: "已进入下一步", retry: "已重试失败项", skip: "已跳过",
-      waive: "已豁免", "confirm-removed": "已确认下线并从台账移除", pause: "已暂停", resume: "已继续执行", cancel: "工程已放弃", abandon: "工程已放弃", accept: "工程已验收",
+      waive: "已豁免", "confirm-removed": "已确认下线并从台账移除", stop: "已请求停止执行", cancel: "工程已放弃", abandon: "工程已放弃", accept: "工程已验收",
     } as Record<string, string>,
+    stopTitle: (name: string) => `停止执行“${name}”？`,
+    stopBody: "未下发的计划项将立即取消；已在节点运行的脚本会收到停止信号，等待节点确认后更新状态。停止后可重试、重新规划或放弃工程。",
     replanTitle: (name: string) => `重新规划工程“${name}”？`,
     replanBody: "将保留已成功项作为历史，丢弃未成功项，并按最新现网台账与现场规划重新生成待执行计划。",
     startTitle: (name: string) => `开始执行“${name}”？`,

@@ -242,6 +242,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 168, Name: "预检记录输入摘要并支持清单数据库连接声明（B15）", DDL: site.PrecheckInputAndConnectionsSchema, PerEnvironment: false},
 		{Version: 169, Name: "交付工程支持内核异步验证状态与 verify_run_id（B17）", DDL: workflow.VerifyRunSchema, PerEnvironment: false},
 		{Version: 170, Name: "节点基础作业目标表增加取消请求时间戳 cancel_requested_at（B20）", DDL: ops.BasicTargetCancelSchema, PerEnvironment: true},
+		{Version: 171, Name: "交付工程下线暂停状态并迁移历史 paused 至 running/stopped（B18）", DDL: workflow.StopExecutionSchema, PerEnvironment: false},
 	}
 }
 
