@@ -1,0 +1,427 @@
+// 部署模板与运行组（DESIGN.md 7.4，P1）：模板导入导出、产品版本只读另存为、运行组编排与一键启动部署。
+import { useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router";
+import { App as AntdApp, Button, Form, Input, Select } from "antd";
+import { Plus, Trash2, Upload } from "lucide-react";
+import { msg } from "@/i18n";
+import { Card } from "@/components/Card/Card";
+import { DataTable, NameLink, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { Mono, Time } from "@/components/Display/Display";
+import { HStack, Label, VStack } from "@/components/Layout/Layout";
+import { FormDrawer, FormModal } from "@/components/Overlay/Forms";
+import { Tag } from "@/components/Status/Status";
+import { CardTabs } from "@/components/Tabs/Tabs";
+import { Toolbar } from "@/components/Toolbar/Toolbar";
+import { usePermissions } from "@/lib/auth";
+import { envHref, useRequiredEnvId } from "@/lib/env";
+import { useListState } from "@/lib/list";
+import { useAction } from "@/lib/query/action";
+import { enc } from "@/lib/request/client";
+import {
+  appsKeys,
+  createRunGroup,
+  executeRunGroup,
+  exportTemplate,
+  importTemplate,
+  saveAsTemplate,
+  useRunGroups,
+  useTemplates,
+  type DeployTemplate,
+  type RunGroup,
+  type RunGroupMember,
+} from "../api";
+import { hasDependencyCycle } from "../util";
+import s from "../apps.module.css";
+
+const T = msg.apps.templates;
+
+export function TemplatesPage({ tab = "basic" }: { tab?: "basic" | "run-groups" }) {
+  const env = useRequiredEnvId();
+  const navigate = useNavigate();
+  const perms = usePermissions(env);
+  const { message } = AntdApp.useApp();
+  const canWrite = perms.has("deploy.template:write");
+  const canExec = perms.has("deploy.stack:execute");
+  const list = useListState();
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const templates = useTemplates(env);
+  const runGroups = useRunGroups(env);
+
+  const [saveAsTarget, setSaveAsTarget] = useState<DeployTemplate | null>(null);
+  const [saveAsForm] = Form.useForm<{ name: string; version?: string; description?: string }>();
+
+  const [rgOpen, setRgOpen] = useState(false);
+  const [rgName, setRgName] = useState("");
+  const [rgDesc, setRgDesc] = useState("");
+  const [rgMembers, setRgMembers] = useState<RunGroupMember[]>([]);
+
+  const [execTarget, setExecTarget] = useState<RunGroup | null>(null);
+  const [execForm] = Form.useForm<{ name?: string; serviceName?: string }>();
+
+  const doSaveAs = useAction(
+    (v: { name: string; version?: string; description?: string }) => saveAsTemplate(env, saveAsTarget?.id ?? "", v),
+    {
+      invalidate: [appsKeys.templates(env)],
+      success: T.savedAs,
+      onSuccess: (created) => {
+        setSaveAsTarget(null);
+        navigate(envHref(env, `apps/templates/${enc(created.id)}/edit`));
+      },
+    },
+  );
+
+  const doImport = useAction((tpl: DeployTemplate) => importTemplate(env, tpl), {
+    invalidate: [appsKeys.templates(env)],
+    success: T.imported,
+  });
+
+  const doCreateGroup = useAction(() => createRunGroup(env, { name: rgName.trim(), description: rgDesc.trim(), members: rgMembers }), {
+    invalidate: [appsKeys.runGroups(env)],
+    success: T.groupCreated,
+    onSuccess: () => {
+      setRgOpen(false);
+      setRgName("");
+      setRgDesc("");
+      setRgMembers([]);
+    },
+  });
+
+  const doExecGroup = useAction((v: { name?: string; serviceName?: string }) => executeRunGroup(env, execTarget?.id ?? "", v), {
+    invalidate: [appsKeys.stacks(env)],
+    success: T.groupExecuted,
+    onSuccess: (stack) => {
+      setExecTarget(null);
+      navigate(envHref(env, `apps/stacks/${enc(stack.id)}`));
+    },
+  });
+
+  const handleExport = async (tpl: DeployTemplate) => {
+    const res = await exportTemplate(env, tpl.id);
+    const blob = new Blob([JSON.stringify(res, null, 2)], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${tpl.name}-${tpl.version || "v1"}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportFile = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as { template?: DeployTemplate } & Partial<DeployTemplate>;
+      const tpl = parsed.template ?? (parsed.name ? (parsed as DeployTemplate) : null);
+      if (!tpl || !tpl.name) {
+        void message.error(T.importInvalid);
+        return;
+      }
+      await doImport.mutateAsync(tpl);
+    } catch {
+      void message.error(T.importInvalid);
+    } finally {
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  };
+
+  const filteredTemplates = useMemo(() => {
+    const kw = list.q.trim().toLowerCase();
+    return (templates.data ?? []).filter(
+      (r) => !kw || r.name.toLowerCase().includes(kw) || (r.version ?? "").toLowerCase().includes(kw),
+    );
+  }, [templates.data, list.q]);
+
+  const filteredGroups = useMemo(() => {
+    const kw = list.q.trim().toLowerCase();
+    return (runGroups.data ?? []).filter((r) => !kw || r.name.toLowerCase().includes(kw));
+  }, [runGroups.data, list.q]);
+
+  const tplCols: Column<DeployTemplate>[] = [
+    {
+      key: "name",
+      title: T.cols.name,
+      render: (_, r) => <NameLink to={envHref(env, `apps/templates/${enc(r.id)}/edit`)}>{r.name}</NameLink>,
+    },
+    { key: "ver", title: T.cols.version, width: 112, render: (_, r) => <Mono>{r.version || "1.0.0"}</Mono> },
+    {
+      key: "src",
+      title: T.cols.source,
+      width: 132,
+      render: (_, r) => <Tag>{r.readOnly || r.sourceVersionId ? T.sourceVersion : T.sourceLocal}</Tag>,
+    },
+    { key: "steps", title: T.cols.steps, width: 88, align: "right", render: (_, r) => String(r.steps?.length ?? 0) },
+    { key: "params", title: T.cols.params, width: 88, align: "right", render: (_, r) => String(r.parameters?.length ?? 0) },
+    { key: "upd", title: T.cols.updatedAt, width: 176, render: (_, r) => <Time value={r.updatedAt} /> },
+    {
+      key: "ops",
+      title: T.cols.actions,
+      width: 240,
+      render: (_, r) => (
+        <RowActions
+          actions={[
+            canExec
+              ? { key: "dep", label: T.deploy, onClick: () => navigate(envHref(env, `apps/stacks/new?templateId=${enc(r.id)}`)) }
+              : false,
+            {
+              key: "edit",
+              label: r.readOnly || !canWrite ? T.view : T.edit,
+              onClick: () => navigate(envHref(env, `apps/templates/${enc(r.id)}/edit`)),
+            },
+            canWrite
+              ? {
+                  key: "saveAs",
+                  label: T.saveAs,
+                  onClick: () => {
+                    saveAsForm.setFieldsValue({ name: `${r.name}-copy`, version: r.version || "1.0.0", description: r.description ?? "" });
+                    setSaveAsTarget(r);
+                  },
+                }
+              : false,
+            { key: "exp", label: T.export, onClick: () => void handleExport(r) },
+          ]}
+        />
+      ),
+    },
+  ];
+
+  const groupCols: Column<RunGroup>[] = [
+    { key: "name", title: T.groupCols.name, dataIndex: "name" },
+    { key: "cnt", title: T.groupCols.members, width: 100, align: "right", render: (_, r) => String(r.members?.length ?? 0) },
+    { key: "desc", title: T.groupCols.description, dataIndex: "description", ellipsis: true, render: (v) => (v ? String(v) : msg.common.empty) },
+    { key: "upd", title: T.groupCols.updatedAt, width: 176, render: (_, r) => <Time value={r.updatedAt} /> },
+    {
+      key: "ops",
+      title: T.groupCols.actions,
+      width: 140,
+      render: (_, r) => (
+        <RowActions
+          actions={[
+            canExec
+              ? {
+                  key: "exec",
+                  label: T.execute,
+                  onClick: () => {
+                    execForm.resetFields();
+                    setExecTarget(r);
+                  },
+                }
+              : false,
+          ]}
+        />
+      ),
+    },
+  ];
+
+  const submitGroup = async () => {
+    if (!rgName.trim()) return;
+    if (rgMembers.length === 0 || rgMembers.some((m) => !m.templateId)) {
+      void message.error(T.groupNeedMember);
+      return;
+    }
+    if (hasDependencyCycle(rgMembers)) {
+      void message.error(T.groupCycleError);
+      return;
+    }
+    await doCreateGroup.mutateAsync();
+  };
+
+  return (
+    <Card fill>
+      <CardTabs
+        label={T.tabs.basic}
+        active={tab}
+        items={[
+          { key: "basic", label: T.tabs.basic, to: envHref(env, "apps/templates"), count: templates.data?.length },
+          { key: "run-groups", label: T.tabs.runGroups, to: envHref(env, "apps/templates/run-groups"), count: runGroups.data?.length },
+        ]}
+      />
+
+      {tab === "basic" ? (
+        <>
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".json,application/json"
+            className={s.hiddenInput}
+            onChange={(e) => void handleImportFile(e.target.files?.[0])}
+          />
+          <Toolbar
+            search={{ value: list.q, onChange: list.setQ, placeholder: T.search }}
+            filtered={list.filtered}
+            onReset={list.reset}
+            updatedAt={templates.dataUpdatedAt}
+            onRefresh={() => void templates.refetch()}
+            refreshing={templates.isFetching}
+            actions={
+              canWrite ? (
+                <HStack>
+                  <Button icon={<Upload size={15} />} loading={doImport.isPending} onClick={() => fileRef.current?.click()}>
+                    {T.import}
+                  </Button>
+                  <Button type="primary" icon={<Plus size={15} />} onClick={() => navigate(envHref(env, "apps/templates/new"))}>
+                    {T.add}
+                  </Button>
+                </HStack>
+              ) : undefined
+            }
+          />
+          <DataTable<DeployTemplate>
+            columns={tplCols}
+            data={filteredTemplates}
+            rowKey={(r) => r.id}
+            query={templates}
+            empty={list.filtered ? { title: T.noMatch } : { title: T.empty, description: T.emptyDesc }}
+          />
+        </>
+      ) : (
+        <>
+          <Toolbar
+            search={{ value: list.q, onChange: list.setQ, placeholder: T.searchGroup }}
+            filtered={list.filtered}
+            onReset={list.reset}
+            updatedAt={runGroups.dataUpdatedAt}
+            onRefresh={() => void runGroups.refetch()}
+            refreshing={runGroups.isFetching}
+            actions={
+              canWrite ? (
+                <Button
+                  type="primary"
+                  icon={<Plus size={15} />}
+                  onClick={() => {
+                    setRgName("");
+                    setRgDesc("");
+                    setRgMembers([{ key: "m1", templateId: templates.data?.[0]?.id ?? "", dependsOn: [] }]);
+                    setRgOpen(true);
+                  }}
+                >
+                  {T.addGroup}
+                </Button>
+              ) : undefined
+            }
+          />
+          <DataTable<RunGroup>
+            columns={groupCols}
+            data={filteredGroups}
+            rowKey={(r) => r.id}
+            query={runGroups}
+            empty={{ title: T.groupEmpty, description: T.groupEmptyDesc }}
+          />
+        </>
+      )}
+
+      <FormModal
+        open={saveAsTarget !== null}
+        title={saveAsTarget ? T.saveAsTitle(saveAsTarget.name) : ""}
+        submitText={T.saveAs}
+        submitting={doSaveAs.isPending}
+        onClose={() => setSaveAsTarget(null)}
+        onSubmit={async () => {
+          const v = await saveAsForm.validateFields();
+          await doSaveAs.mutateAsync(v);
+        }}
+      >
+        <Form form={saveAsForm} layout="vertical">
+          <Form.Item name="name" label={T.saveAsName} rules={[{ required: true }]}>
+            <Input />
+          </Form.Item>
+          <Form.Item name="version" label={T.saveAsVersion}>
+            <Input />
+          </Form.Item>
+          <Form.Item name="description" label={T.saveAsDesc}>
+            <Input.TextArea rows={2} />
+          </Form.Item>
+        </Form>
+      </FormModal>
+
+      <FormDrawer
+        open={rgOpen}
+        title={T.groupTitle}
+        size={720}
+        submitting={doCreateGroup.isPending}
+        onClose={() => setRgOpen(false)}
+        onSubmit={() => void submitGroup()}
+      >
+        <VStack gap={16}>
+          <VStack gap={4}>
+            <Label>{T.groupName}</Label>
+            <Input value={rgName} onChange={(e) => setRgName(e.target.value)} />
+          </VStack>
+          <VStack gap={4}>
+            <Label>{T.groupDesc}</Label>
+            <Input.TextArea rows={2} value={rgDesc} onChange={(e) => setRgDesc(e.target.value)} />
+          </VStack>
+          <HStack justify="between">
+            <Label>{T.groupMembers}</Label>
+            <Button
+              size="small"
+              icon={<Plus size={14} />}
+              onClick={() =>
+                setRgMembers((prev) => [...prev, { key: `m${prev.length + 1}`, templateId: templates.data?.[0]?.id ?? "", dependsOn: [] }])
+              }
+            >
+              {T.groupAddMember}
+            </Button>
+          </HStack>
+          {rgMembers.map((mem, idx) => (
+            <div key={idx} className={s.box}>
+              <HStack justify="between">
+                <Input
+                  className={s.selectShort}
+                  value={mem.key}
+                  placeholder={T.groupMemberKey}
+                  onChange={(e) => setRgMembers((prev) => prev.map((x, i) => (i === idx ? { ...x, key: e.target.value.trim() } : x)))}
+                />
+                <Select
+                  className={s.selectMed}
+                  value={mem.templateId || undefined}
+                  placeholder={T.groupMemberTemplate}
+                  onChange={(tid) => {
+                    const tpl = (templates.data ?? []).find((x) => x.id === tid);
+                    setRgMembers((prev) => prev.map((x, i) => (i === idx ? { ...x, templateId: tid, name: tpl?.name } : x)));
+                  }}
+                  options={(templates.data ?? []).map((t) => ({ value: t.id, label: `${t.name} (${t.version || "1.0.0"})` }))}
+                />
+                <Button
+                  size="small"
+                  type="text"
+                  danger
+                  icon={<Trash2 size={14} />}
+                  onClick={() => setRgMembers((prev) => prev.filter((_, i) => i !== idx))}
+                />
+              </HStack>
+              <Select
+                mode="multiple"
+                placeholder={T.groupMemberDepends}
+                value={mem.dependsOn ?? []}
+                onChange={(deps) => setRgMembers((prev) => prev.map((x, i) => (i === idx ? { ...x, dependsOn: deps } : x)))}
+                options={rgMembers.filter((_, i) => i !== idx).map((x) => ({ value: x.key, label: x.key }))}
+              />
+            </div>
+          ))}
+        </VStack>
+      </FormDrawer>
+
+      <FormModal
+        open={execTarget !== null}
+        title={execTarget ? T.execGroupTitle(execTarget.name) : ""}
+        submitText={T.execute}
+        submitting={doExecGroup.isPending}
+        onClose={() => setExecTarget(null)}
+        onSubmit={async () => {
+          const v = await execForm.validateFields();
+          await doExecGroup.mutateAsync(v);
+        }}
+      >
+        <Form form={execForm} layout="vertical">
+          <Form.Item name="name" label={T.execStackName}>
+            <Input />
+          </Form.Item>
+          <Form.Item name="serviceName" label={T.execServiceName}>
+            <Input />
+          </Form.Item>
+        </Form>
+      </FormModal>
+    </Card>
+  );
+}
