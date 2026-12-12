@@ -84,7 +84,7 @@ func TestHostAssetAggregationMasterDataMigrationAndRetireGuards(t *testing.T) {
 	// CMDB reads enterprise/region/security_domain directly from master data with 0 CMDB copies.
 	var srcTree map[string]any
 	identityRequest(t, h, "GET", cmdb.Prefix+"/sourcemanager", nil, admin, 200, &srcTree)
-	if srcTree["total"] != float64(1) {
+	if ownMasterDataSources(srcTree) != 1 {
 		t.Fatalf("expected sourcemanager to return 1 enterprise directly from master data, got %+v", srcTree)
 	}
 	var cmdbCopies int
@@ -826,4 +826,17 @@ func TestIncidentEpisodeAndIsolation(t *testing.T) {
 	if e = db.QueryRow("SELECT count(*) FROM observe_incidents WHERE project_id='other'").Scan(&wrong); e != nil || wrong != 0 {
 		t.Fatal("scope mix")
 	}
+}
+
+// ownMasterDataSources 统计主数据列表里非内置的条目：新环境自带资产模型初始化（K01）建的
+// “空闲分组”企业（appid 为 cmdb_system），它不是用例写入的数据。
+func ownMasterDataSources(resp map[string]any) int {
+	rows, _ := resp["data"].([]any)
+	n := 0
+	for _, row := range rows {
+		if m, ok := row.(map[string]any); ok && m["appid"] != "cmdb_system" {
+			n++
+		}
+	}
+	return n
 }

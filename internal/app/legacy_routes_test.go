@@ -100,9 +100,17 @@ func TestPublishedConfigEntryAndTrustedContext(t *testing.T) {
 	if pushRes.StatusCode != 404 {
 		t.Fatalf("expected pushCmdb to return 404, got %d", pushRes.StatusCode)
 	}
+	// 新环境自带内置的“空闲分组”企业（K01，appid 为 cmdb_system），只数本用例写入的主数据。
 	for _, k := range []string{"m_tenant", "m_region", "m_security_area"} {
 		out := request("GET", httpx.LegacyPrefix+"/cmdb/api/modelinstance/list?model_id="+k, "", 200)
-		if out["total"] != float64(1) {
+		rows, _ := out["data"].([]any)
+		own := 0
+		for _, row := range rows {
+			if m, ok := row.(map[string]any); ok && m["appid"] != "cmdb_system" {
+				own++
+			}
+		}
+		if own != 1 {
 			t.Fatalf("%s: %v", k, out)
 		}
 	}

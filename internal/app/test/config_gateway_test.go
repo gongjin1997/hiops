@@ -1446,7 +1446,7 @@ func TestNativeCMDBQueuePreservesEnvironmentAndMemberRights(t *testing.T) {
 	// CMDB reads enterprise/region/security_domain directly from the environment's master data.
 	var blueSources map[string]any
 	identityRequest(t, legacy, "GET", cmdb.Prefix+"/sourcemanager", nil, viewerCookie, 200, &blueSources)
-	if blueSources["total"] != float64(1) {
+	if ownMasterDataSources(blueSources) != 1 {
 		t.Fatalf("expected blue sourcemanager to see 1 master-data enterprise directly, got %v", blueSources)
 	}
 	identityRequest(t, legacy, "POST", metadata+"/save", map[string]any{
@@ -1455,7 +1455,7 @@ func TestNativeCMDBQueuePreservesEnvironmentAndMemberRights(t *testing.T) {
 	}, viewerCookie, 403, nil)
 	var greenSources map[string]any
 	identityRequest(t, legacy, "GET", cmdb.Prefix+"/sourcemanager", nil, admin, 200, &greenSources)
-	if greenSources["total"] != float64(0) {
+	if ownMasterDataSources(greenSources) != 0 {
 		t.Fatalf("expected green sourcemanager to be isolated from blue master data, got %v", greenSources)
 	}
 	_ = mainEnvDB(t, s)

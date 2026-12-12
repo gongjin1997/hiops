@@ -45,16 +45,10 @@ export interface Navigation {
   permissions: string[];
 }
 
-export interface SiteReadinessSummary {
-  done: number;
-  total: number;
-}
-
 export interface SiteBootstrapInfo {
   name: string;
   timezone: string;
   version: string;
-  readiness?: SiteReadinessSummary;
 }
 
 export interface BootstrapInfo {

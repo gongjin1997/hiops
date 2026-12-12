@@ -1486,10 +1486,10 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	identityRequest(t, h, "PUT", "/api/v1/environments/main/delivery/projects/exec-proj-1/services/p409-svc-mode/deploy-mode", map[string]any{
 		"deployMode": "template",
 	}, viewerCookie, 403, nil)
-	// Missing goRelease for release mode -> 400.
+	// Missing goRelease for release mode -> 422 VALIDATION_FAILED with field errors (G05).
 	identityRequest(t, h, "PUT", "/api/v1/environments/main/delivery/projects/exec-proj-1/services/p409-svc-mode/deploy-mode", map[string]any{
 		"deployMode": "release",
-	}, opCookie, 400, nil)
+	}, opCookie, 422, nil)
 	// Valid release mode -> 200, persisted with deployMode="release".
 	var modeOut map[string]any
 	identityRequest(t, h, "PUT", "/api/v1/environments/main/delivery/projects/exec-proj-1/services/p409-svc-mode/deploy-mode", map[string]any{
