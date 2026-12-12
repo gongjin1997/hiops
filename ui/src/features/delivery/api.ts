@@ -65,6 +65,7 @@ export interface PlanItem {
   targetKey: string;
   targetKind: string;
   action: string;
+  reinstall?: boolean;
   fromVersion?: string;
   toVersion?: string;
   toVersionId?: string;
@@ -147,6 +148,7 @@ export interface DeliveryProject {
   suggestedTimeoutSeconds?: number;
   rolloutPolicies?: ServiceRolloutSummary[];
   skippedRollbackDatabases?: string[];
+  reinstallItems?: string[];
   warnings?: string[];
   summary?: ProjectSummary;
 }
@@ -165,6 +167,7 @@ export interface DeliveryPlan {
   suggestedTimeoutSeconds?: number;
   rolloutPolicies?: ServiceRolloutSummary[];
   skippedRollbackDatabases?: string[];
+  reinstallItems?: string[];
   warnings?: string[];
   items: PlanItem[];
 }

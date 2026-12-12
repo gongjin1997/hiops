@@ -36,6 +36,9 @@ const (
 	ActionScaleOut = "scale_out"
 	ActionCheck    = "check"
 	ActionRollback = "rollback"
+	ActionRemove   = "remove"
+
+	ExecStatusPendingManualConfirm = "pending_manual_confirm"
 )
 
 const (
@@ -125,6 +128,7 @@ type Project struct {
 	SuggestedTimeoutSeconds  int                     `json:"suggestedTimeoutSeconds,omitempty"`
 	RolloutPolicies          []ServiceRolloutSummary `json:"rolloutPolicies,omitempty"`
 	SkippedRollbackDatabases []string                `json:"skippedRollbackDatabases,omitempty"`
+	ReinstallItems           []string                `json:"reinstallItems,omitempty"`
 	Warnings                 []string                `json:"warnings,omitempty"`
 	Summary                  *ProjectSummary         `json:"summary,omitempty"`
 }
@@ -168,6 +172,7 @@ type PlanItem struct {
 	TargetKey       string            `json:"targetKey" label:"目标标识"`
 	TargetKind      string            `json:"targetKind" label:"目标类型"`
 	Action          string            `json:"action" label:"计划动作"`
+	Reinstall       bool              `json:"reinstall,omitempty" label:"是否重装已有实例"`
 	FromVersion     string            `json:"fromVersion,omitempty" label:"当前版本"`
 	ToVersion       string            `json:"toVersion,omitempty" label:"目标版本"`
 	ToVersionID     string            `json:"toVersionId,omitempty" label:"目标版本编号"`
@@ -212,6 +217,7 @@ type DeliveryPlan struct {
 	SuggestedTimeoutSeconds  int                     `json:"suggestedTimeoutSeconds,omitempty"`
 	RolloutPolicies          []ServiceRolloutSummary `json:"rolloutPolicies,omitempty"`
 	SkippedRollbackDatabases []string                `json:"skippedRollbackDatabases,omitempty"`
+	ReinstallItems           []string                `json:"reinstallItems,omitempty"`
 	Warnings                 []string                `json:"warnings,omitempty"`
 	Items                    []PlanItem              `json:"items"`
 }

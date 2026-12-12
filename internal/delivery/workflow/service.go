@@ -276,7 +276,7 @@ func (s *Service) GetProject(ctx context.Context, envID, projectID string) (Proj
 	svcSpecs := s.loadServiceSpecsForPlan(ctx, proj, items, nil)
 	proj.SuggestedTimeoutSeconds = ComputeOverallTimeoutSeconds(proj.Scenario, items, svcSpecs, 0)
 	proj.RolloutPolicies = ComputeRolloutPolicies(proj.Scenario, items, svcSpecs, ExecutionOverrides{})
-	proj.SkippedRollbackDatabases, proj.Warnings = SummarizePlanNotices(proj.Scenario, items)
+	proj.SkippedRollbackDatabases, proj.Warnings, proj.ReinstallItems = SummarizePlanNotices(proj.Scenario, items)
 	return proj, nil
 }
 
@@ -327,11 +327,11 @@ func (s *Service) GeneratePlan(ctx context.Context, envID, projectID string, for
 		depsJSON, _ := json.Marshal(nonNilSlice(it.DependsOn))
 		specJSON, _ := json.Marshal(nonNilMap(it.Spec))
 		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_v2_plan_items(
- id, project_id, env_id, seq, service_name, target_key, target_kind, action,
+ id, project_id, env_id, seq, service_name, target_key, target_kind, action, reinstall,
  from_version, to_version, to_version_id, tier, depends_on, deploy_mode, template_ref, script_name,
  artifact_ref, artifact_digest, replicas, spec, execution_status, check_status, reason
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`,
-			it.ID, projectID, envID, it.Seq, it.ServiceName, it.TargetKey, it.TargetKind, it.Action,
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`,
+			it.ID, projectID, envID, it.Seq, it.ServiceName, it.TargetKey, it.TargetKind, it.Action, it.Reinstall,
 			it.FromVersion, it.ToVersion, it.ToVersionID, it.Tier, depsJSON, it.DeployMode, it.TemplateRef, it.ScriptName,
 			it.ArtifactRef, it.ArtifactDigest, it.Replicas, specJSON, it.ExecutionStatus, it.CheckStatus, it.Reason,
 		); err != nil {
@@ -369,7 +369,7 @@ func (s *Service) GeneratePlan(ctx context.Context, envID, projectID string, for
 		"skipped":    skipCount,
 	})
 	svcSpecs := s.loadServiceSpecsForPlan(ctx, proj, items, map[string]version.ProductVersion{pv.ID: pv})
-	skippedDBs, planWarnings := SummarizePlanNotices(proj.Scenario, items)
+	skippedDBs, planWarnings, reinstallItems := SummarizePlanNotices(proj.Scenario, items)
 	return DeliveryPlan{
 		ProjectID:                projectID,
 		EnvID:                    envID,
@@ -384,6 +384,7 @@ func (s *Service) GeneratePlan(ctx context.Context, envID, projectID string, for
 		SuggestedTimeoutSeconds:  ComputeOverallTimeoutSeconds(proj.Scenario, items, svcSpecs, 0),
 		RolloutPolicies:          ComputeRolloutPolicies(proj.Scenario, items, svcSpecs, ExecutionOverrides{}),
 		SkippedRollbackDatabases: skippedDBs,
+		ReinstallItems:           reinstallItems,
 		Warnings:                 planWarnings,
 		Items:                    items,
 	}, nil
@@ -401,7 +402,7 @@ func (s *Service) GetPlan(ctx context.Context, envID, projectID string) (Deliver
 	}
 	execCount, skipCount := countPlanActions(items)
 	svcSpecs := s.loadServiceSpecsForPlan(ctx, proj, items, nil)
-	skippedDBs, planWarnings := SummarizePlanNotices(proj.Scenario, items)
+	skippedDBs, planWarnings, reinstallItems := SummarizePlanNotices(proj.Scenario, items)
 	return DeliveryPlan{
 		ProjectID:                projectID,
 		EnvID:                    envID,
@@ -416,6 +417,7 @@ func (s *Service) GetPlan(ctx context.Context, envID, projectID string) (Deliver
 		SuggestedTimeoutSeconds:  ComputeOverallTimeoutSeconds(proj.Scenario, items, svcSpecs, 0),
 		RolloutPolicies:          ComputeRolloutPolicies(proj.Scenario, items, svcSpecs, ExecutionOverrides{}),
 		SkippedRollbackDatabases: skippedDBs,
+		ReinstallItems:           reinstallItems,
 		Warnings:                 planWarnings,
 		Items:                    items,
 	}, nil
@@ -501,11 +503,11 @@ func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, fo
 		depsJSON, _ := json.Marshal(nonNilSlice(fresh.DependsOn))
 		specJSON, _ := json.Marshal(nonNilMap(fresh.Spec))
 		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_v2_plan_items(
- id, project_id, env_id, seq, service_name, target_key, target_kind, action,
+ id, project_id, env_id, seq, service_name, target_key, target_kind, action, reinstall,
  from_version, to_version, to_version_id, tier, depends_on, deploy_mode, template_ref, script_name,
  artifact_ref, artifact_digest, replicas, spec, execution_status, check_status, reason
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`,
-			fresh.ID, projectID, envID, fresh.Seq, fresh.ServiceName, fresh.TargetKey, fresh.TargetKind, fresh.Action,
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`,
+			fresh.ID, projectID, envID, fresh.Seq, fresh.ServiceName, fresh.TargetKey, fresh.TargetKind, fresh.Action, fresh.Reinstall,
 			fresh.FromVersion, fresh.ToVersion, fresh.ToVersionID, fresh.Tier, depsJSON, fresh.DeployMode, fresh.TemplateRef, fresh.ScriptName,
 			fresh.ArtifactRef, fresh.ArtifactDigest, fresh.Replicas, specJSON, fresh.ExecutionStatus, fresh.CheckStatus, fresh.Reason,
 		); err != nil {
@@ -547,7 +549,7 @@ func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, fo
 		"skipped":       skipCount,
 	})
 	svcSpecs := s.loadServiceSpecsForPlan(ctx, lockedProj, allItems, map[string]version.ProductVersion{pv.ID: pv})
-	skippedDBs, planWarnings := SummarizePlanNotices(lockedProj.Scenario, allItems)
+	skippedDBs, planWarnings, reinstallItems := SummarizePlanNotices(lockedProj.Scenario, allItems)
 	return DeliveryPlan{
 		ProjectID:                projectID,
 		EnvID:                    envID,
@@ -562,6 +564,7 @@ func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, fo
 		SuggestedTimeoutSeconds:  ComputeOverallTimeoutSeconds(lockedProj.Scenario, allItems, svcSpecs, 0),
 		RolloutPolicies:          ComputeRolloutPolicies(lockedProj.Scenario, allItems, svcSpecs, ExecutionOverrides{}),
 		SkippedRollbackDatabases: skippedDBs,
+		ReinstallItems:           reinstallItems,
 		Warnings:                 planWarnings,
 		Items:                    allItems,
 	}, nil
@@ -765,13 +768,48 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID
 		return s.GetProject(ctx, envID, projectID)
 	}
 
-	run, overallTimeout, err := s.dispatchKernelRunTx(ctx, tx, proj, execItems, pvCache, snap.ID, actorID, ov)
-	if err != nil {
-		return Project{}, err
+	var kernelItems, manualRemoveItems []PlanItem
+	for _, it := range execItems {
+		if it.Action == ActionRemove {
+			verID := it.ToVersionID
+			if verID == "" {
+				verID = proj.TargetVersionID
+			}
+			pv := pvCache[verID]
+			if version.SelectScriptForAction(pv.Scripts, it.ServiceName, ActionRemove) != nil {
+				kernelItems = append(kernelItems, it)
+			} else {
+				manualRemoveItems = append(manualRemoveItems, it)
+			}
+			continue
+		}
+		kernelItems = append(kernelItems, it)
 	}
-	if s.BeforeStartCommitTx != nil {
-		if hookErr := s.BeforeStartCommitTx(ctx, tx, proj.ID, run.ID); hookErr != nil {
-			return Project{}, hookErr
+	for _, m := range manualRemoveItems {
+		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
+ SET execution_status=$2, reason=$3 WHERE id=$1`,
+			m.ID, ExecStatusPendingManualConfirm, "版本未提供卸载脚本，请在主机手工处理后点击“确认已下线”"); err != nil {
+			return Project{}, err
+		}
+	}
+
+	var run execution.Run
+	var overallTimeout int
+	if len(kernelItems) == 0 && len(manualRemoveItems) > 0 {
+		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
+ SET status=$3, plan_digest=$4, plan_frozen=true, current_step='deploy_run', param_snapshot_id=$5, updated_at=now()
+ WHERE env_id=$1 AND id=$2`, proj.EnvID, proj.ID, StatusRunning, proj.PlanDigest, snap.ID); err != nil {
+			return Project{}, err
+		}
+	} else {
+		run, overallTimeout, err = s.dispatchKernelRunTx(ctx, tx, proj, kernelItems, pvCache, snap.ID, actorID, ov)
+		if err != nil {
+			return Project{}, err
+		}
+		if s.BeforeStartCommitTx != nil {
+			if hookErr := s.BeforeStartCommitTx(ctx, tx, proj.ID, run.ID); hookErr != nil {
+				return Project{}, hookErr
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -1335,8 +1373,15 @@ func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) er
 			nextStatus = StatusRunning
 			nextStep = "deploy_run"
 		case execution.StatusSucceeded, execution.StatusSucceededWithWarnings:
-			nextStatus = StatusPendingAcceptance
-			nextStep = "verify"
+			var hasManualConfirm bool
+			_ = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM delivery_v2_plan_items WHERE project_id=$1 AND execution_status=$2)`, projectID, ExecStatusPendingManualConfirm).Scan(&hasManualConfirm)
+			if hasManualConfirm {
+				nextStatus = StatusRunning
+				nextStep = "deploy_run"
+			} else {
+				nextStatus = StatusPendingAcceptance
+				nextStep = "verify"
+			}
 		case execution.StatusFailed, execution.StatusUnconfirmed, execution.StatusManualIntervention, execution.StatusCancelled:
 			nextStatus = StatusFailed
 			nextStep = "deploy_run"
@@ -1454,8 +1499,15 @@ func (s *Service) ApplyRunTerminalTx(ctx context.Context, tx *sql.Tx, run execut
 	var nextStatus, nextStep string
 	switch run.Status {
 	case execution.StatusSucceeded, execution.StatusSucceededWithWarnings:
-		nextStatus = StatusPendingAcceptance
-		nextStep = "verify"
+		var hasManualConfirm bool
+		_ = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM delivery_v2_plan_items WHERE project_id=$1 AND execution_status=$2)`, run.SourceRef, ExecStatusPendingManualConfirm).Scan(&hasManualConfirm)
+		if hasManualConfirm {
+			nextStatus = StatusRunning
+			nextStep = "deploy_run"
+		} else {
+			nextStatus = StatusPendingAcceptance
+			nextStep = "verify"
+		}
 	case execution.StatusFailed, execution.StatusUnconfirmed, execution.StatusManualIntervention, execution.StatusCancelled:
 		nextStatus = StatusFailed
 		nextStep = "deploy_run"
@@ -1476,6 +1528,9 @@ func (s *Service) ApplyRunTerminalTx(ctx context.Context, tx *sql.Tx, run execut
 func (s *Service) recordPlanItemInventoryTx(ctx context.Context, tx *sql.Tx, proj Project, runID string, it PlanItem, targets []execution.Target) error {
 	if s.SiteService == nil {
 		return nil
+	}
+	if it.Action == ActionRemove {
+		return s.SiteService.DeleteLiveInventoryWithAuditTx(ctx, tx, proj.EnvID, it.ServiceName, it.TargetKey, runID, "卸载脚本执行成功并下线实例", "system")
 	}
 	var paramHash string
 	if proj.ParamSnapshotID != "" {
@@ -1853,6 +1908,94 @@ func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode, p
 	return s.GetProject(ctx, envID, projectID)
 }
 
+// ConfirmItemRemoved completes a manual scale-in removal item (pending_manual_confirm),
+// archives the removed instance into delivery_live_inventory_events (source_kind='delivery_remove'),
+// deletes it from delivery_live_inventory, and advances the project if all items are finished (B13).
+func (s *Service) ConfirmItemRemoved(ctx context.Context, envID, projectID, planItemID, reason, actorID, actorName, actorType string) (Project, error) {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return Project{}, &GateError{
+			Status:  http.StatusUnprocessableEntity,
+			Message: "确认已下线必须填写理由（reason）",
+			Violations: []httpx.GateViolation{{
+				Code:    "reason_required",
+				Message: "reason 不能为空",
+			}},
+		}
+	}
+	if strings.TrimSpace(planItemID) == "" {
+		return Project{}, errors.New("planItemId 不能为空")
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return Project{}, err
+	}
+	defer tx.Rollback()
+
+	proj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
+	if err != nil {
+		return Project{}, err
+	}
+	if proj.Status == StatusAccepted || proj.Status == StatusAbandoned {
+		return Project{}, &GateError{Status: http.StatusConflict, Message: "工程已结束，不能确认下线"}
+	}
+
+	var svcName, targetKey, action, execStatus string
+	if err := tx.QueryRowContext(ctx, `SELECT service_name, target_key, action, execution_status
+FROM delivery_v2_plan_items WHERE id=$1 AND project_id=$2 FOR UPDATE`, planItemID, projectID).Scan(&svcName, &targetKey, &action, &execStatus); err != nil {
+		return Project{}, err
+	}
+	if action != ActionRemove || execStatus != ExecStatusPendingManualConfirm {
+		return Project{}, &GateError{
+			Status:  http.StatusConflict,
+			Message: "只有处于“待人工确认”状态的下线计划项才能确认已下线",
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
+ SET execution_status='succeeded', check_status='passed', waive_reason=$3, waived_by=$4, waived_at=now(), finished_at=now()
+ WHERE id=$1 AND project_id=$2`, planItemID, projectID, reason, actorID); err != nil {
+		return Project{}, err
+	}
+	who := strings.TrimSpace(actorName)
+	if who == "" {
+		who = actorID
+	}
+	if s.SiteService != nil {
+		if err := s.SiteService.DeleteLiveInventoryWithAuditTx(ctx, tx, envID, svcName, targetKey, proj.ExecutionRunID, "人工确认已下线："+reason, who); err != nil {
+			return Project{}, err
+		}
+	}
+
+	var unfinished int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM delivery_v2_plan_items
+ WHERE project_id=$1 AND action NOT IN ('skip','check') AND waived=false
+   AND execution_status NOT IN ('succeeded','succeeded_with_warnings','skipped')`, projectID).Scan(&unfinished); err != nil {
+		return Project{}, err
+	}
+	if unfinished == 0 {
+		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects SET status=$3, current_step='verify', updated_at=now()
+ WHERE env_id=$1 AND id=$2 AND status NOT IN ('accepted','abandoned')`, envID, projectID, StatusPendingAcceptance); err != nil {
+			return Project{}, err
+		}
+	}
+	if err := s.appendEventTx(ctx, tx, projectID, envID, "item.removed_confirmed", "deploy_run", "succeeded",
+		fmt.Sprintf("已人工确认下线 %s [%s]，理由：%s", svcName, targetKey, reason), actorID,
+		map[string]any{"planItemId": planItemID, "serviceName": svcName, "targetKey": targetKey, "reason": reason}); err != nil {
+		return Project{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Project{}, err
+	}
+	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "delivery.item.confirm_removed", planItemID, map[string]any{
+		"projectId":   projectID,
+		"serviceName": svcName,
+		"targetKey":   targetKey,
+		"reason":      reason,
+	})
+	return s.GetProject(ctx, envID, projectID)
+}
+
 // PauseOrResume toggles project pause state under FOR UPDATE lock (B06).
 func (s *Service) PauseOrResume(ctx context.Context, envID, projectID string, pause bool, actorID, actorName, actorType string) (Project, error) {
 	cmd := "pause"
@@ -2224,7 +2367,7 @@ func computeProjectSummary(proj Project, items []PlanItem) ProjectSummary {
 					sum.SucceededItems++
 				case execution.StatusRunning:
 					sum.RunningItems++
-				case execution.StatusUnconfirmed, execution.StatusManualIntervention:
+				case execution.StatusUnconfirmed, execution.StatusManualIntervention, ExecStatusPendingManualConfirm:
 					sum.UnconfirmedItems++
 				case execution.StatusFailed, execution.StatusCancelled:
 					sum.FailedItems++
@@ -2362,7 +2505,7 @@ type queryRunner interface {
 }
 
 func loadPlanItemsWith(ctx context.Context, q queryRunner, projectID string) ([]PlanItem, error) {
-	rows, err := q.QueryContext(ctx, `SELECT id, project_id, env_id, seq, service_name, target_key, target_kind, action,
+	rows, err := q.QueryContext(ctx, `SELECT id, project_id, env_id, seq, service_name, target_key, target_kind, action, coalesce(reinstall,false),
  from_version, to_version, to_version_id, tier, depends_on, deploy_mode, template_ref, coalesce(script_name,''), artifact_ref, artifact_digest,
  replicas, spec, execution_status, check_status, check_details, execution_id, execution_step_id, attempt_count,
  waived, waive_reason, waived_by, waived_at, last_error, duration_ms, reason, started_at, finished_at
@@ -2377,7 +2520,7 @@ FROM delivery_v2_plan_items WHERE project_id=$1 ORDER BY seq ASC, id ASC`, proje
 		var depsRaw, specRaw []byte
 		var wAt, sAt, fAt sql.NullTime
 		if err := rows.Scan(
-			&it.ID, &it.ProjectID, &it.EnvID, &it.Seq, &it.ServiceName, &it.TargetKey, &it.TargetKind, &it.Action,
+			&it.ID, &it.ProjectID, &it.EnvID, &it.Seq, &it.ServiceName, &it.TargetKey, &it.TargetKind, &it.Action, &it.Reinstall,
 			&it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.Tier, &depsRaw, &it.DeployMode, &it.TemplateRef, &it.ScriptName,
 			&it.ArtifactRef, &it.ArtifactDigest, &it.Replicas, &specRaw, &it.ExecutionStatus, &it.CheckStatus,
 			&it.CheckDetails, &it.ExecutionID, &it.ExecutionStepID, &it.AttemptCount,

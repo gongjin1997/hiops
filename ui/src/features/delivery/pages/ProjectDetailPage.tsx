@@ -292,6 +292,9 @@ export function ProjectDetailPage() {
       >
         <VStack gap={12}>
           <p>{DT.startBody(project.summary?.executableItems ?? project.planItems?.length ?? 0)}</p>
+          {(project.reinstallItems ?? []).length > 0 && (
+            <Notice type="warning">{DT.reinstallNotice((project.reinstallItems ?? []).length, project.reinstallItems ?? [])}</Notice>
+          )}
           <Form layout="vertical">
             <Form.Item
               label={DT.overallTimeoutLabel}

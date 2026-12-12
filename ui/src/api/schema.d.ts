@@ -313,6 +313,7 @@ export interface DeliveryPlan {
   planDigest?: string;
   product?: string;
   projectId?: string;
+  reinstallItems?: string[];
   rolloutPolicies?: ServiceRolloutSummary[];
   scenario?: string;
   skippedCount?: number;
@@ -708,6 +709,7 @@ export interface PlanItem {
   lastError?: string;
   projectId?: string;
   reason?: string;
+  reinstall?: boolean;
   replicas?: number;
   scriptName?: string;
   seq?: number;
@@ -814,6 +816,7 @@ export interface Project {
   precheckRunId?: string;
   product?: string;
   readOnly?: boolean;
+  reinstallItems?: string[];
   rolloutPolicies?: ServiceRolloutSummary[];
   scenario?: string;
   scenarioLabel?: string;
@@ -1392,6 +1395,7 @@ export interface WorkflowDeliveryPlan {
   planDigest?: string;
   product?: string;
   projectId?: string;
+  reinstallItems?: string[];
   rolloutPolicies?: ServiceRolloutSummary[];
   scenario?: string;
   skippedCount?: number;
@@ -1422,6 +1426,7 @@ export interface WorkflowPlanItem {
   lastError?: string;
   projectId?: string;
   reason?: string;
+  reinstall?: boolean;
   replicas?: number;
   scriptName?: string;
   seq?: number;
@@ -1464,6 +1469,7 @@ export interface WorkflowProject {
   precheckRunId?: string;
   product?: string;
   readOnly?: boolean;
+  reinstallItems?: string[];
   rolloutPolicies?: WorkflowServiceRolloutSummary[];
   scenario?: string;
   scenarioLabel?: string;

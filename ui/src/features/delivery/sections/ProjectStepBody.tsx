@@ -421,6 +421,9 @@ function PrecheckStep({
       {(project.skippedRollbackDatabases ?? []).length > 0 && (
         <Notice type="error">{D.precheck.rollbackSkippedDBs(project.skippedRollbackDatabases ?? [])}</Notice>
       )}
+      {(project.reinstallItems ?? []).length > 0 && (
+        <Notice type="warning">{D.detail.reinstallNotice((project.reinstallItems ?? []).length, project.reinstallItems ?? [])}</Notice>
+      )}
       {(project.warnings ?? []).map((w, idx) => (
         <Notice key={idx} type="warning">
           {w}
@@ -555,7 +558,7 @@ function DeployRunStep({ env, project, canExec }: { env: string; project: Delive
   const [tier, setTier] = useState("ALL");
   const [view, setView] = useState<"table" | "hex">("table");
   const [hidden, setHidden] = useState<string[]>([]);
-  const [reasonModal, setReasonModal] = useState<{ action: "skip" | "waive"; item: PlanItem } | null>(null);
+  const [reasonModal, setReasonModal] = useState<{ action: "skip" | "waive" | "confirm-removed"; item: PlanItem } | null>(null);
   const [reason, setReason] = useState("");
 
   const act = useAction(
@@ -687,6 +690,9 @@ function DeployRunStep({ env, project, canExec }: { env: string; project: Delive
                 <RowActions
                   actions={[
                     r.executionId ? { key: "log", label: D.run.log, onClick: () => navigate(envHref(env, `ops/runs/${enc(r.executionId ?? "")}`)) } : false,
+                    canExec && !project.readOnly && r.action === "remove" && r.executionStatus === "pending_manual_confirm"
+                      ? { key: "confirmRemoved", label: D.detail.actions["confirm-removed"], onClick: () => setReasonModal({ action: "confirm-removed", item: r }) }
+                      : false,
                     canExec && !project.readOnly && r.executionStatus === "failed"
                       ? { key: "skip", label: D.detail.actions.skip, onClick: () => setReasonModal({ action: "skip", item: r }) }
                       : false,
@@ -707,7 +713,15 @@ function DeployRunStep({ env, project, canExec }: { env: string; project: Delive
 
       <FormModal
         open={reasonModal !== null}
-        title={reasonModal ? (reasonModal.action === "skip" ? D.detail.skipTitle(reasonModal.item.serviceName) : D.detail.waiveTitle(reasonModal.item.serviceName)) : ""}
+        title={
+          reasonModal
+            ? reasonModal.action === "skip"
+              ? D.detail.skipTitle(reasonModal.item.serviceName)
+              : reasonModal.action === "confirm-removed"
+                ? D.detail.confirmRemovedTitle(reasonModal.item.serviceName, reasonModal.item.targetKey)
+                : D.detail.waiveTitle(reasonModal.item.serviceName)
+            : ""
+        }
         submitText={reasonModal ? D.detail.actions[reasonModal.action] : msg.common.ok}
         submitting={act.isPending}
         onClose={() => {
@@ -721,6 +735,7 @@ function DeployRunStep({ env, project, canExec }: { env: string; project: Delive
       >
         <VStack gap={8}>
           {reasonModal?.action === "waive" && <p>{D.detail.waiveBody}</p>}
+          {reasonModal?.action === "confirm-removed" && <p>{D.detail.confirmRemovedBody}</p>}
           <Input.TextArea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder={D.detail.reason} />
         </VStack>
       </FormModal>

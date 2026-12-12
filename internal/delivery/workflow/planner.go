@@ -338,7 +338,16 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 				item.Action = ActionInstall
 				item.ToVersion = targetPV.Version
 				item.ToVersionID = targetPV.ID
-				item.Reason = "全量部署安装服务实例"
+				if hasLive {
+					item.Reinstall = true
+					if live.VersionID == targetPV.ID || (live.Version != "" && live.Version == targetPV.Version) {
+						item.Reason = "重装已在运行的同版本实例"
+					} else {
+						item.Reason = fmt.Sprintf("覆盖安装（当前 %s → 目标 %s）", live.Version, targetPV.Version)
+					}
+				} else {
+					item.Reason = "全量部署安装服务实例"
+				}
 			case ScenarioUpgrade:
 				item.ToVersion = targetPV.Version
 				item.ToVersionID = targetPV.ID
@@ -497,6 +506,70 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 			}
 			items = append(items, item)
 		}
+
+		// B13: Scale-in diff (live inventory - planned targets) for host services.
+		if svc.DeployMode != "none" && svc.DeployMode != "container" && svc.ContainerManifest == "" && svc.SQLFile == "" &&
+			(proj.Scenario == ScenarioDeploy || proj.Scenario == ScenarioUpgrade || proj.Scenario == ScenarioScaleOut) {
+			plannedKeys := make(map[string]bool, len(targets))
+			for _, t := range targets {
+				plannedKeys[t.key] = true
+			}
+			for _, le := range liveBySvc[svc.Name] {
+				if le.TargetKind != "host" || le.TargetKey == "" || plannedKeys[le.TargetKey] {
+					continue
+				}
+				seq++
+				if proj.Scenario == ScenarioScaleOut {
+					items = append(items, PlanItem{
+						ID:              store.UID(),
+						ProjectID:       proj.ID,
+						EnvID:           proj.EnvID,
+						Seq:             seq,
+						ServiceName:     svc.Name,
+						TargetKey:       le.TargetKey,
+						TargetKind:      "host",
+						Action:          ActionSkip,
+						FromVersion:     le.Version,
+						ToVersion:       targetPV.Version,
+						ToVersionID:     targetPV.ID,
+						Tier:            normalizeTier(svc.Tier),
+						DeployMode:      svc.DeployMode,
+						Replicas:        replicas,
+						Spec:            spec,
+						ExecutionStatus: "skipped",
+						CheckStatus:     "passed",
+						Reason:          fmt.Sprintf("警告：规划中已移除的实例（%s@%s），请用全量部署或单独下线", svc.Name, le.TargetKey),
+					})
+					continue
+				}
+				remItem := PlanItem{
+					ID:              store.UID(),
+					ProjectID:       proj.ID,
+					EnvID:           proj.EnvID,
+					Seq:             seq,
+					ServiceName:     svc.Name,
+					TargetKey:       le.TargetKey,
+					TargetKind:      "host",
+					Action:          ActionRemove,
+					FromVersion:     le.Version,
+					ToVersion:       targetPV.Version,
+					ToVersionID:     targetPV.ID,
+					Tier:            normalizeTier(svc.Tier),
+					DeployMode:      svc.DeployMode,
+					Replicas:        replicas,
+					Spec:            spec,
+					ExecutionStatus: "pending",
+					CheckStatus:     "pending",
+				}
+				if sc := version.SelectScriptForAction(targetPV.Scripts, svc.Name, ActionRemove); sc != nil {
+					remItem.ScriptName = sc.Name
+					remItem.Reason = "规划中已移除该主机，执行卸载脚本下线"
+				} else {
+					remItem.Reason = "规划中已移除该主机：版本未提供卸载脚本，需人工处理后确认已下线"
+				}
+				items = append(items, remItem)
+			}
+		}
 	}
 
 	if len(items) == 0 {
@@ -509,7 +582,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 	seenBadSvc := map[string]bool{}
 	for i := range items {
 		it := &items[i]
-		if it.Action == ActionSkip || it.Action == ActionCheck {
+		if it.Action == ActionSkip || it.Action == ActionCheck || it.Action == ActionRemove {
 			continue
 		}
 		itemPV := targetPV
@@ -851,15 +924,23 @@ func (s *Service) wasInstanceDeployedAtVersion(ctx context.Context, envID, servi
 	return exists
 }
 
-// SummarizePlanNotices extracts UI-visible plan warnings and databases skipped during rollback (B12).
-func SummarizePlanNotices(scenario string, items []PlanItem) (skippedDBs []string, warnings []string) {
+// SummarizePlanNotices extracts UI-visible plan warnings, reinstall targets, and databases skipped during rollback (B12/B13).
+func SummarizePlanNotices(scenario string, items []PlanItem) (skippedDBs []string, warnings []string, reinstallItems []string) {
 	seenDB := map[string]bool{}
 	seenWarn := map[string]bool{}
+	seenReinst := map[string]bool{}
 	for _, it := range items {
 		if scenario == ScenarioRollback && it.TargetKind == "database" && it.Action == ActionSkip &&
 			strings.Contains(it.Reason, "数据库不自动回退") && !seenDB[it.ServiceName] {
 			seenDB[it.ServiceName] = true
 			skippedDBs = append(skippedDBs, it.ServiceName)
+		}
+		if it.Reinstall {
+			label := fmt.Sprintf("%s@%s", it.ServiceName, it.TargetKey)
+			if !seenReinst[label] {
+				seenReinst[label] = true
+				reinstallItems = append(reinstallItems, label)
+			}
 		}
 		if strings.HasPrefix(it.Reason, "警告：") {
 			w := fmt.Sprintf("%s [%s]：%s", it.ServiceName, it.TargetKey, strings.TrimPrefix(it.Reason, "警告："))
@@ -869,7 +950,7 @@ func SummarizePlanNotices(scenario string, items []PlanItem) (skippedDBs []strin
 			}
 		}
 	}
-	return skippedDBs, warnings
+	return skippedDBs, warnings, reinstallItems
 }
 
 func specMatchesPlanned(liveSpec, planned map[string]string) bool {

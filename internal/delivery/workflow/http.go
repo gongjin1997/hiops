@@ -401,6 +401,17 @@ func (s *Service) handleProjectAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		httpx.WriteJSON(w, http.StatusOK, proj)
+	case "confirm-removed":
+		if strings.TrimSpace(req.Reason) == "" {
+			httpx.FailField(w, "reason", "确认已下线必须填写理由")
+			return
+		}
+		proj, err := s.ConfirmItemRemoved(r.Context(), envID, projectID, req.PlanItemID, req.Reason, actor.ID, actor.Username, actor.SubjectType)
+		if err != nil {
+			writeWorkflowErr(w, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, proj)
 	case "pause":
 		proj, err := s.PauseOrResume(r.Context(), envID, projectID, true, actor.ID, actor.Username, actor.SubjectType)
 		if err != nil {

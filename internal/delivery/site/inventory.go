@@ -195,7 +195,7 @@ func (s *Service) RecordExternalChangeIfTrackedTx(ctx context.Context, tx *sql.T
 		return nil
 	}
 	switch sourceKind {
-	case "release", "deploy_stack", "ops_job", "stack_ops":
+	case "release", "deploy_stack", "ops_job", "stack_ops", "delivery_remove":
 	default:
 		sourceKind = "ops_job"
 	}
@@ -209,6 +209,46 @@ func (s *Service) RecordExternalChangeIfTrackedTx(ctx context.Context, tx *sql.T
 	_, err := tx.ExecContext(ctx, `INSERT INTO delivery_live_inventory_events(id, env_id, target_key, source_kind, run_id, summary, actor, at)
 VALUES($1,$2,$3,$4,$5,$6,$7,now())`,
 		store.UID(), envID, targetKey, sourceKind, strings.TrimSpace(runID), strings.TrimSpace(summary), strings.TrimSpace(actor))
+	return err
+}
+
+// DeleteLiveInventoryWithAuditTx archives a removed service instance into delivery_live_inventory_events
+// with source_kind='delivery_remove' (pre-acknowledged as a planned removal) and deletes it from
+// delivery_live_inventory inside the same transaction (B13).
+func (s *Service) DeleteLiveInventoryWithAuditTx(ctx context.Context, tx *sql.Tx, envID, serviceName, targetKey, runID, summary, actor string) error {
+	envID = strings.TrimSpace(envID)
+	serviceName = strings.TrimSpace(serviceName)
+	targetKey = strings.TrimSpace(targetKey)
+	if envID == "" || serviceName == "" || targetKey == "" {
+		return nil
+	}
+	var prevVer, prevKind string
+	err := tx.QueryRowContext(ctx, `SELECT coalesce(version,''), coalesce(target_kind,'host')
+FROM delivery_live_inventory WHERE env_id=$1 AND service_name=$2 AND target_key=$3`, envID, serviceName, targetKey).Scan(&prevVer, &prevKind)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	msg := strings.TrimSpace(summary)
+	if msg == "" {
+		msg = fmt.Sprintf("下线移除服务实例 %s（原版本 %s，形态 %s）", serviceName, prevVer, prevKind)
+	} else {
+		msg = fmt.Sprintf("%s（服务 %s，原版本 %s）", msg, serviceName, prevVer)
+	}
+	who := strings.TrimSpace(actor)
+	if who == "" {
+		who = "system"
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_live_inventory_events(
+ id, env_id, target_key, source_kind, run_id, summary, actor, at, acknowledged_by, acknowledged_at
+) VALUES($1,$2,$3,'delivery_remove',$4,$5,$6,now(),$6,now())`,
+		store.UID(), envID, targetKey, strings.TrimSpace(runID), msg, who); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `DELETE FROM delivery_live_inventory WHERE env_id=$1 AND service_name=$2 AND target_key=$3`,
+		envID, serviceName, targetKey)
 	return err
 }
 

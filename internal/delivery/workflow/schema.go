@@ -196,3 +196,47 @@ WHERE jsonb_typeof(input_json) = 'object'
 const DropReturnPackagesSchema = `
 DROP TABLE IF EXISTS delivery_return_packages;
 `
+
+// ReinstallAndRemoveSchema (Migration v165, B13) adds the reinstall marker column onto
+// delivery_v2_plan_items, extends plan item action CHECK to include 'remove', and extends
+// delivery_live_inventory_events.source_kind CHECK to include 'delivery_remove'.
+const ReinstallAndRemoveSchema = `
+ALTER TABLE delivery_v2_plan_items
+  ADD COLUMN IF NOT EXISTS reinstall boolean NOT NULL DEFAULT false;
+
+DO $$
+DECLARE
+  con_name text;
+BEGIN
+  FOR con_name IN
+    SELECT c.conname
+    FROM pg_constraint c
+    WHERE c.conrelid = 'delivery_v2_plan_items'::regclass
+      AND c.contype = 'c'
+      AND pg_get_constraintdef(c.oid) ILIKE '%action%'
+  LOOP
+    EXECUTE format('ALTER TABLE delivery_v2_plan_items DROP CONSTRAINT IF EXISTS %I', con_name);
+  END LOOP;
+  ALTER TABLE delivery_v2_plan_items
+    ADD CONSTRAINT delivery_v2_plan_items_action_chk
+    CHECK (action IN ('install','upgrade','skip','scale_out','check','rollback','remove'));
+END $$;
+
+DO $$
+DECLARE
+  con_name text;
+BEGIN
+  FOR con_name IN
+    SELECT c.conname
+    FROM pg_constraint c
+    WHERE c.conrelid = 'delivery_live_inventory_events'::regclass
+      AND c.contype = 'c'
+      AND pg_get_constraintdef(c.oid) ILIKE '%source_kind%'
+  LOOP
+    EXECUTE format('ALTER TABLE delivery_live_inventory_events DROP CONSTRAINT IF EXISTS %I', con_name);
+  END LOOP;
+  ALTER TABLE delivery_live_inventory_events
+    ADD CONSTRAINT delivery_live_inventory_events_source_kind_chk
+    CHECK (source_kind IN ('release','deploy_stack','ops_job','stack_ops','delivery_remove'));
+END $$;
+`

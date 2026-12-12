@@ -186,3 +186,209 @@ func TestB12PerInstanceRollbackAndDatabaseRollbackScriptPostgres(t *testing.T) {
 		t.Fatalf("B12 live inventory mismatch: got %+v", invVer)
 	}
 }
+
+// TestB13FullDeployReinstallAndScaleInRemovePostgres verifies all B13 requirements:
+// 1) Re-running full deploy on 3 deployed hosts marks all 3 items reinstall=true & populates reinstallItems;
+// 2) Removing 1 host from site plan:
+//   - scaleOut emits a warning without removing it;
+//   - full deploy generates 1 ActionRemove item; without uninstall script it enters pending_manual_confirm,
+//     confirm-removed with mandatory reason archives a delivery_remove event, deletes from delivery_live_inventory
+//     (count 3 -> 2), and advances the project to pending_acceptance;
+//
+// 3) Removing another host with an uninstall script runs uninstall automatically and deletes from live inventory (2 -> 1).
+func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
+	ctx := context.Background()
+	h := sampleproduct.NewClusterHarness(t, 3)
+	hosts := h.AgentNames()
+
+	artBody := "b13-payload\n"
+	scInst := "#!/bin/sh\nset -eu\necho b13-install\n"
+	scUninst := "#!/bin/sh\nset -eu\necho b13-uninstall\n"
+
+	// Version 1.0.0 WITHOUT uninstall script.
+	rel100 := writeManifestFixture(t, h.KitRoot, "b13/1.0.0", map[string]any{
+		"formatVersion": 2,
+		"product":       "b13-prod",
+		"name":          "重装与缩容测试产品",
+		"version":       "1.0.0",
+		"artifactory": []map[string]any{{
+			"id": "a1", "type": "package", "name": "app.conf", "service_name": "web-svc", "version": "1.0.0",
+			"path": "/app.conf", "checksum_sha256": sha256Hex(artBody), "size": len(artBody),
+		}},
+		"services": []map[string]any{{
+			"name": "web-svc", "app": "b13-prod", "tier": "M3", "deployMode": "release",
+			"artifactRefs": []string{"a1"}, "defaultReplicas": 3, "deployTimeoutSeconds": 120,
+		}},
+		"scripts": []map[string]any{{
+			"name": "b13-inst-100", "service": "web-svc", "action": "install", "type": "shell",
+			"path": "/inst.sh", "sha256": sha256Hex(scInst),
+		}},
+	}, map[string]string{"/app.conf": artBody, "/inst.sh": scInst})
+
+	// Version 1.1.0 WITH uninstall script.
+	rel110 := writeManifestFixture(t, h.KitRoot, "b13/1.1.0", map[string]any{
+		"formatVersion": 2,
+		"product":       "b13-prod",
+		"name":          "重装与缩容测试产品",
+		"version":       "1.1.0",
+		"artifactory": []map[string]any{{
+			"id": "a1", "type": "package", "name": "app.conf", "service_name": "web-svc", "version": "1.1.0",
+			"path": "/app.conf", "checksum_sha256": sha256Hex(artBody), "size": len(artBody),
+		}},
+		"services": []map[string]any{{
+			"name": "web-svc", "app": "b13-prod", "tier": "M3", "deployMode": "release",
+			"artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120,
+		}},
+		"scripts": []map[string]any{
+			{"name": "b13-inst-110", "service": "web-svc", "action": "install", "type": "shell", "path": "/inst.sh", "sha256": sha256Hex(scInst)},
+			{"name": "b13-uninst-110", "service": "web-svc", "action": "uninstall", "type": "shell", "path": "/uninst.sh", "sha256": sha256Hex(scUninst)},
+		},
+	}, map[string]string{"/app.conf": artBody, "/inst.sh": scInst, "/uninst.sh": scUninst})
+
+	var v100, v110 version.ProductVersion
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel100}, http.StatusCreated, &v100)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel110}, http.StatusCreated, &v110)
+
+	// Initial deploy on all 3 hosts.
+	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
+		"product": "b13-prod", "versionId": v100.ID,
+		"bindings": []map[string]any{{"serviceName": "web-svc", "targetEnvironment": "staging", "hosts": hosts, "replicas": 3}},
+	}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v100.ID}, http.StatusCreated, nil)
+
+	var pInit workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
+		"name": "b13-init-3", "product": "b13-prod", "scenario": workflow.ScenarioDeploy, "targetVersionId": v100.ID,
+	}, http.StatusCreated, &pInit)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pInit.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pInit.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
+	if s := waitProjectSettled(t, h, pInit.ID, 30*time.Second); s.Status != workflow.StatusPendingAcceptance {
+		t.Fatalf("init deploy failed: %+v", s.PlanItems)
+	}
+
+	// Case 1: Full deploy again on the same 3 hosts -> all 3 marked reinstall=true!
+	var pReinst workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
+		"name": "b13-reinstall-check", "product": "b13-prod", "scenario": workflow.ScenarioDeploy, "targetVersionId": v100.ID,
+	}, http.StatusCreated, &pReinst)
+	var planReinst workflow.DeliveryPlan
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pReinst.ID+"/actions/plan", map[string]any{}, http.StatusOK, &planReinst)
+	if len(planReinst.ReinstallItems) != 3 {
+		t.Fatalf("B13 Case 1: expected 3 reinstallItems, got %+v", planReinst.ReinstallItems)
+	}
+	for _, it := range planReinst.Items {
+		if !it.Reinstall {
+			t.Fatalf("B13 Case 1: expected item %s marked reinstall=true, got %+v", it.TargetKey, it)
+		}
+	}
+
+	// Case 2: Remove hosts[2] from site plan -> scaleOut warns, full deploy generates manual-confirm remove!
+	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
+		"product": "b13-prod", "versionId": v100.ID,
+		"bindings": []map[string]any{{"serviceName": "web-svc", "targetEnvironment": "staging", "hosts": hosts[:2], "replicas": 2}},
+	}, http.StatusOK, nil)
+
+	var pScaleOutWarn workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
+		"name": "b13-scaleout-warn", "product": "b13-prod", "scenario": workflow.ScenarioScaleOut, "targetVersionId": v100.ID,
+	}, http.StatusCreated, &pScaleOutWarn)
+	var planSOWarn workflow.DeliveryPlan
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pScaleOutWarn.ID+"/actions/plan", map[string]any{}, http.StatusOK, &planSOWarn)
+	if len(planSOWarn.Warnings) != 1 || !strings.Contains(planSOWarn.Warnings[0], "规划中已移除的实例") {
+		t.Fatalf("B13 Case 2: expected scaleOut warning about removed host, got %+v", planSOWarn.Warnings)
+	}
+
+	// Full deploy with hosts[:2] -> 2 reinstall + 1 remove (hosts[2]) without uninstall script!
+	var pRemoveManual workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
+		"name": "b13-remove-manual", "product": "b13-prod", "scenario": workflow.ScenarioDeploy, "targetVersionId": v100.ID,
+	}, http.StatusCreated, &pRemoveManual)
+	var planRM workflow.DeliveryPlan
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRemoveManual.ID+"/actions/plan", map[string]any{}, http.StatusOK, &planRM)
+	var remItemID string
+	for _, it := range planRM.Items {
+		if it.Action == workflow.ActionRemove && it.TargetKey == hosts[2] {
+			remItemID = it.ID
+		}
+	}
+	if remItemID == "" {
+		t.Fatalf("B13 Case 2: expected ActionRemove item for %s, got %+v", hosts[2], planRM.Items)
+	}
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRemoveManual.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
+	// Advance kernel until the 2 installs finish -> project stays running waiting on manual confirm of hosts[2]!
+	deadline := time.Now().Add(30 * time.Second)
+	var midRM workflow.Project
+	for time.Now().Before(deadline) {
+		_, _ = h.Server.ExecutionService().AdvanceWithBurst(ctx, h.EnvID)
+		h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRemoveManual.ID, nil, http.StatusOK, &midRM)
+		if midRM.Summary != nil && midRM.Summary.SucceededItems == 2 {
+			break
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	if midRM.Status != workflow.StatusRunning {
+		t.Fatalf("B13 Case 2: expected project to stay running while manual remove unconfirmed, got %s", midRM.Status)
+	}
+	var manualStatus string
+	for _, it := range midRM.PlanItems {
+		if it.ID == remItemID {
+			manualStatus = it.ExecutionStatus
+		}
+	}
+	if manualStatus != workflow.ExecStatusPendingManualConfirm {
+		t.Fatalf("B13 Case 2: expected remove item status=pending_manual_confirm, got %q", manualStatus)
+	}
+
+	// Empty reason MUST fail 422!
+	badConfirm := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRemoveManual.ID+"/actions/confirm-removed", map[string]any{
+		"planItemId": remItemID, "reason": "",
+	}, nil)
+	_ = badConfirm.Body.Close()
+	if badConfirm.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("B13 Case 2: expected 422 for empty confirm-removed reason, got %d", badConfirm.StatusCode)
+	}
+
+	// Confirm removed with reason -> inventory drops 3 -> 2, delivery_remove event archived, project -> pending_acceptance!
+	var afterConfirm workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRemoveManual.ID+"/actions/confirm-removed", map[string]any{
+		"planItemId": remItemID, "reason": "已在节点停止进程并清理目录",
+	}, http.StatusOK, &afterConfirm)
+	if afterConfirm.Status != workflow.StatusPendingAcceptance {
+		t.Fatalf("B13 Case 2: expected pending_acceptance after confirming removal, got %s", afterConfirm.Status)
+	}
+	var invAfter2 struct {
+		Items []site.LiveInventoryEntry `json:"items"`
+	}
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/site/inventory?product=b13-prod", nil, http.StatusOK, &invAfter2)
+	if len(invAfter2.Items) != 2 {
+		t.Fatalf("B13 Case 2: expected 2 live inventory entries after manual removal, got %d (%+v)", len(invAfter2.Items), invAfter2.Items)
+	}
+	var rmEvtCnt int
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_live_inventory_events WHERE env_id=$1 AND target_key=$2 AND source_kind='delivery_remove'`,
+		h.EnvID, hosts[2]).Scan(&rmEvtCnt); err != nil || rmEvtCnt != 1 {
+		t.Fatalf("B13 Case 2: expected 1 delivery_remove history event for %s, got %d err=%v", hosts[2], rmEvtCnt, err)
+	}
+
+	// Case 3: Remove hosts[1] using version 1.1.0 WITH uninstall script -> automated removal drops inventory 2 -> 1!
+	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
+		"product": "b13-prod", "versionId": v110.ID,
+		"bindings": []map[string]any{{"serviceName": "web-svc", "targetEnvironment": "staging", "hosts": hosts[:1], "replicas": 1}},
+	}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v110.ID}, http.StatusCreated, nil)
+	var pAutoRM workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
+		"name": "b13-remove-auto", "product": "b13-prod", "scenario": workflow.ScenarioDeploy, "targetVersionId": v110.ID,
+	}, http.StatusCreated, &pAutoRM)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pAutoRM.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pAutoRM.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
+	if s := waitProjectSettled(t, h, pAutoRM.ID, 30*time.Second); s.Status != workflow.StatusPendingAcceptance {
+		t.Fatalf("B13 Case 3: auto uninstall remove failed: %+v", s.PlanItems)
+	}
+	var invAfter1 struct {
+		Items []site.LiveInventoryEntry `json:"items"`
+	}
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/site/inventory?product=b13-prod", nil, http.StatusOK, &invAfter1)
+	if len(invAfter1.Items) != 1 || invAfter1.Items[0].TargetKey != hosts[0] {
+		t.Fatalf("B13 Case 3: expected only %s left in live inventory, got %+v", hosts[0], invAfter1.Items)
+	}
+}

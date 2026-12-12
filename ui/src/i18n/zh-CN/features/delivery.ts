@@ -83,11 +83,12 @@ export const delivery = {
     stepProgress: (done: number, total: number) => `${done} / ${total}`,
     actions: {
       plan: "生成计划", replan: "重新规划", start: "开始执行", verify: "执行调测", next: "下一步", retry: "重试失败项", skip: "跳过", waive: "豁免",
+      "confirm-removed": "确认已下线",
       pause: "暂停", resume: "继续执行", cancel: "放弃工程", abandon: "放弃工程", accept: "验收",
     } as Record<string, string>,
     actionDone: {
       plan: "计划已生成", replan: "已按当前现网状态重新规划", start: "已开始执行", verify: "已开始调测", next: "已进入下一步", retry: "已重试失败项", skip: "已跳过",
-      waive: "已豁免", pause: "已暂停", resume: "已继续执行", cancel: "工程已放弃", abandon: "工程已放弃", accept: "工程已验收",
+      waive: "已豁免", "confirm-removed": "已确认下线并从台账移除", pause: "已暂停", resume: "已继续执行", cancel: "工程已放弃", abandon: "工程已放弃", accept: "工程已验收",
     } as Record<string, string>,
     replanTitle: (name: string) => `重新规划工程“${name}”？`,
     replanBody: "将保留已成功项作为历史，丢弃未成功项，并按最新现网台账与现场规划重新生成待执行计划。",
@@ -107,6 +108,9 @@ export const delivery = {
     reasonRequired: "请写明理由",
     skipTitle: (svc: string) => `跳过服务“${svc}”？`,
     waiveTitle: (svc: string) => `豁免服务“${svc}”？`,
+    confirmRemovedTitle: (svc: string, host: string) => `确认 ${svc}（${host}）已在主机手工下线？`,
+    confirmRemovedBody: "确认后将从现网台账中移除该实例，操作理由写入台账历史与审计记录。",
+    reinstallNotice: (n: number, list: string[]) => `将重装 ${n} 个已在运行的实例：${list.join("、")}`,
     waiveBody: "豁免后这一项按通过计入验收，理由记入审计和验收报告。",
   },
   scene: {
@@ -188,10 +192,10 @@ export const delivery = {
     parallel: "并行",
     exec: {
       pending: "未开始", queued: "排队中", running: "执行中", succeeded: "成功", success: "成功", failed: "失败", skipped: "已跳过",
-      cancelled: "已取消", canceled: "已取消", held: "等待继续", waived: "已豁免", unconfirmed: "待核对", dependency_failed: "因依赖失败跳过",
+      cancelled: "已取消", canceled: "已取消", held: "等待继续", waived: "已豁免", unconfirmed: "待核对", pending_manual_confirm: "待人工确认", dependency_failed: "因依赖失败跳过",
     } as Record<string, string>,
     check: { pending: "未调测", passed: "通过", failed: "不通过", running: "调测中", unconfigured: "待配置", skipped: "未调测", warning: "警告" } as Record<string, string>,
-    action: { install: "安装", upgrade: "升级", skip: "不变", scale_out: "扩容", check: "检查", rollback: "回滚" } as Record<string, string>,
+    action: { install: "安装", upgrade: "升级", skip: "不变", scale_out: "扩容", check: "检查", rollback: "回滚", remove: "下线" } as Record<string, string>,
     log: "日志",
     retry: "重试",
     legend: { ok: "成功", fail: "失败", run: "执行中", cancel: "已取消", pending: "未开始" },
