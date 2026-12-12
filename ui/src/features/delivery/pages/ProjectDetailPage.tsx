@@ -1,7 +1,7 @@
 // 交付工程步骤工作台（DESIGN.md 7.3，P4）：左栏对象面板 + 后端驱动步骤树；右栏当前步骤操作与上一步/下一步导航。
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { Button, Skeleton } from "antd";
+import { Button, Checkbox, Skeleton } from "antd";
 import { msg } from "@/i18n";
 import { CardBody, CardFoot, CardHead, Pane, SplitCard } from "@/components/Card/Card";
 import { Mono, Person, Time } from "@/components/Display/Display";
@@ -9,6 +9,7 @@ import { ObjectPanel } from "@/components/Info/Info";
 import { HStack, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
 import { useConfirm } from "@/components/Overlay/Confirm";
+import { FormModal } from "@/components/Overlay/Forms";
 import { ErrorState } from "@/components/States/States";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { StepTree } from "@/components/StepTree/StepTree";
@@ -37,10 +38,22 @@ export function ProjectDetailPage() {
 
   const query = useProject(env, id);
   const project = query.data;
+  const [retryOpen, setRetryOpen] = useState(false);
+  const [retryUseLatest, setRetryUseLatest] = useState(false);
 
-  const act = useAction((action: string) => executeProjectAction(env, id ?? "", action), {
-    invalidate: [deliveryKeys.project(env, id ?? ""), deliveryKeys.projects(env)],
-  });
+  const act = useAction(
+    (payload: string | { action: string; useLatestParams?: boolean }) =>
+      typeof payload === "string"
+        ? executeProjectAction(env, id ?? "", payload)
+        : executeProjectAction(env, id ?? "", payload.action, { useLatestParams: payload.useLatestParams }),
+    {
+      invalidate: [deliveryKeys.project(env, id ?? ""), deliveryKeys.projects(env)],
+      onSuccess: () => {
+        setRetryOpen(false);
+        setRetryUseLatest(false);
+      },
+    },
+  );
 
   const treeNodes = useMemo(() => project?.stepTree ?? [], [project?.stepTree]);
   const leaves = useMemo(() => leafStepKeys(treeNodes), [treeNodes]);
@@ -91,14 +104,10 @@ export function ProjectDetailPage() {
         <Button
           type="primary"
           loading={act.isPending}
-          onClick={() =>
-            void confirm({
-              title: DT.retryTitle,
-              content: DT.retryBody(project.summary?.failedItems ?? 0),
-              okText: DT.actions.retry,
-              onOk: () => act.mutateAsync("retry"),
-            })
-          }
+          onClick={() => {
+            setRetryUseLatest(false);
+            setRetryOpen(true);
+          }}
         >
           {DT.actions.retry}
         </Button>
@@ -136,6 +145,7 @@ export function ProjectDetailPage() {
           facts={[
             { label: DT.facts.product, value: project.product },
             { label: DT.facts.version, value: project.targetVersion ? <Mono>{project.targetVersion}</Mono> : msg.common.empty },
+            ...(project.paramSnapshotId ? [{ label: DT.facts.paramSnapshot, value: <Tag>{DT.paramSnapshotFrozen}</Tag> }] : []),
             { label: DT.facts.creator, value: <Person name={project.createdBy} /> },
             { label: DT.facts.createdAt, value: <Time value={project.createdAt} /> },
           ]}
@@ -179,6 +189,26 @@ export function ProjectDetailPage() {
           </Button>
         </CardFoot>
       </Pane>
+
+      <FormModal
+        open={retryOpen}
+        title={DT.retryTitle}
+        submitText={DT.actions.retry}
+        submitting={act.isPending}
+        onClose={() => {
+          setRetryOpen(false);
+          setRetryUseLatest(false);
+        }}
+        onSubmit={() => void act.mutateAsync({ action: "retry", useLatestParams: retryUseLatest })}
+      >
+        <VStack gap={12}>
+          <p>{DT.retryBody(project.summary?.failedItems ?? 0)}</p>
+          <Checkbox checked={retryUseLatest} onChange={(e) => setRetryUseLatest(e.target.checked)}>
+            {DT.retryUseLatestParams}
+          </Checkbox>
+          <span className={s.muted}>{DT.retryUseLatestParamsHelp}</span>
+        </VStack>
+      </FormModal>
     </SplitCard>
   );
 }

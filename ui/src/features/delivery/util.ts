@@ -269,3 +269,28 @@ export function parseVariableNames(raw: unknown): string[] {
   }
   return [...new Set(out)];
 }
+
+/** 判定预检失败项是否允许豁免：deploy_mode 或后端标记 details.waivable === false 均不可豁免（B02）。 */
+export function isPrecheckWaivable(item: { category?: string; details?: unknown }): boolean {
+  if (item.category === "deploy_mode") return false;
+  if (item.details && typeof item.details === "object") {
+    const rec = item.details as Record<string, unknown>;
+    if (rec.waivable === false) return false;
+  }
+  return true;
+}
+
+/** 直接取后端返回的计划项错误、跳过原因或豁免理由，页面不自行推断（B01/B02/B05）。 */
+export function planItemRemark(item: { lastError?: string; reason?: string; waiveReason?: string }): string {
+  return (item.lastError || item.reason || item.waiveReason || "").trim();
+}
+
+/** 从后端 summary 直接计算调测通过率（仅计入有检查项的项，避免将未配置或无需部署项计入分母）。 */
+export function verifyPassRate(
+  summary?: { checksPassed: number; checksFailed: number; checksPending: number; checksUnconfigured: number },
+): string | null {
+  if (!summary) return null;
+  const totalChecked = summary.checksPassed + summary.checksFailed + summary.checksPending;
+  if (totalChecked <= 0) return null;
+  return `${Math.round((summary.checksPassed / totalChecked) * 100)}%`;
+}

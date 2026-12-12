@@ -41,7 +41,7 @@ import {
   type PrecheckItem,
   type VersionScriptStatus,
 } from "../api";
-import { checkStatusTone, execStatusTone, precheckStatusTone, tierOrder } from "../util";
+import { checkStatusTone, execStatusTone, isPrecheckWaivable, planItemRemark, precheckStatusTone, tierOrder, verifyPassRate } from "../util";
 import s from "../delivery.module.css";
 
 const D = msg.delivery;
@@ -420,6 +420,7 @@ function PrecheckStep({
           { key: "act", title: D.precheck.planCols.action, width: 92, render: (_, r) => <Tag>{D.run.action[r.action] ?? r.action}</Tag> },
           { key: "from", title: D.precheck.planCols.from, width: 108, render: (_, r) => (r.fromVersion ? <Mono>{r.fromVersion}</Mono> : msg.common.empty) },
           { key: "to", title: D.precheck.planCols.to, width: 108, render: (_, r) => (r.toVersion ? <Mono>{r.toVersion}</Mono> : msg.common.empty) },
+          { key: "reason", title: D.precheck.planCols.reason, ellipsis: true, render: (_, r) => planItemRemark(r) || msg.common.empty },
         ]}
         data={project.planItems ?? []}
         rowKey={(r) => r.id}
@@ -487,15 +488,18 @@ function PrecheckStep({
               key: "ops",
               title: D.precheck.cols.actions,
               width: 100,
-              render: (_, r) => (
-                <RowActions
-                  actions={[
-                    canExec && r.status === "failed" && !project.readOnly
-                      ? { key: "waive", label: D.precheck.waive, onClick: () => setWaiveItem(r) }
-                      : false,
-                  ]}
-                />
-              ),
+              render: (_, r) =>
+                r.status === "failed" && !isPrecheckWaivable(r) ? (
+                  <span className={s.muted}>{D.precheck.nonWaivable}</span>
+                ) : (
+                  <RowActions
+                    actions={[
+                      canExec && r.status === "failed" && !project.readOnly && isPrecheckWaivable(r)
+                        ? { key: "waive", label: D.precheck.waive, onClick: () => setWaiveItem(r) }
+                        : false,
+                    ]}
+                  />
+                ),
             },
           ]}
           data={items}
@@ -569,7 +573,7 @@ function DeployRunStep({ env, project, canExec }: { env: string; project: Delive
               : it.executionStatus === "skipped" || it.executionStatus === "cancelled" || it.executionStatus === "canceled"
                 ? "skip"
                 : "wait";
-      g.items.push({ id: it.id, state: st, name: it.serviceName, ip: it.targetKey, why: it.lastError || undefined });
+      g.items.push({ id: it.id, state: st, name: it.serviceName, ip: it.targetKey, why: planItemRemark(it) || undefined });
       map.set(k, g);
     }
     return [...map.values()].sort((a, b) => tierOrder(a.key) - tierOrder(b.key));
@@ -658,6 +662,7 @@ function DeployRunStep({ env, project, canExec }: { env: string; project: Delive
               render: (_, r) => <StatusDot tone={checkStatusTone(r.checkStatus)}>{D.run.check[r.checkStatus] ?? r.checkStatus}</StatusDot>,
             },
             { key: "dur", title: D.run.cols.duration, width: 96, render: (_, r) => <Duration seconds={r.durationMs ? Math.round(r.durationMs / 1000) : null} /> },
+            { key: "remark", title: D.run.cols.remark, ellipsis: true, render: (_, r) => planItemRemark(r) || msg.common.empty },
             {
               key: "ops",
               title: D.run.cols.actions,
@@ -716,8 +721,7 @@ function VerifyStep({ env, project, canExec }: { env: string; project: DeliveryP
   });
 
   const items = useMemo(() => project.planItems ?? [], [project.planItems]);
-  const passed = items.filter((i) => i.checkStatus === "passed").length;
-  const rate = items.length > 0 ? `${Math.round((passed / items.length) * 100)}%` : msg.common.empty;
+  const rate = verifyPassRate(project.summary) ?? msg.common.empty;
 
   return (
     <VStack gap={16}>
@@ -740,7 +744,7 @@ function VerifyStep({ env, project, canExec }: { env: string; project: DeliveryP
       <KeyValueStrip
         items={[
           { label: D.verify.passRate, value: rate },
-          { label: D.accept.summary.checksPassed, value: String(project.summary?.checksPassed ?? passed) },
+          { label: D.accept.summary.checksPassed, value: String(project.summary?.checksPassed ?? 0) },
           { label: D.accept.summary.checksFailed, value: String(project.summary?.checksFailed ?? 0) },
           { label: D.accept.summary.checksUnconfigured, value: String(project.summary?.checksUnconfigured ?? 0) },
         ]}
@@ -756,7 +760,7 @@ function VerifyStep({ env, project, canExec }: { env: string; project: DeliveryP
             width: 130,
             render: (_, r) => <StatusDot tone={checkStatusTone(r.checkStatus)}>{D.run.check[r.checkStatus] ?? r.checkStatus}</StatusDot>,
           },
-          { key: "err", title: D.run.lastError, dataIndex: "lastError", ellipsis: true, render: (v) => (v ? String(v) : msg.common.empty) },
+          { key: "err", title: D.run.cols.remark, ellipsis: true, render: (_, r) => planItemRemark(r) || msg.common.empty },
         ]}
         data={items}
         rowKey={(r) => r.id}

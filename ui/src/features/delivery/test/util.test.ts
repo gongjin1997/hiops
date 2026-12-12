@@ -4,13 +4,16 @@ import {
   extractRulePlaceholders,
   flattenStepTree,
   formatSpecQuantity,
+  isPrecheckWaivable,
   leafStepKeys,
   neighborSteps,
   parseSpecQuantity,
   parseVariableNames,
+  planItemRemark,
   projectStageProgress,
   tierOrder,
   unresolvedRuleVariables,
+  verifyPassRate,
   type RawStepNode,
 } from "../util";
 
@@ -67,5 +70,22 @@ describe("delivery/util", () => {
     expect(extractRulePlaceholders("/releases/${product}/{{ version }}/pkg.tar.gz")).toEqual(["product", "version"]);
     expect(unresolvedRuleVariables("/a/${product}/${version}", "reg/${env}/img", ["product", "version"])).toEqual(["env"]);
     expect(parseVariableNames(["version", { name: "product" }, { key: "env" }, "version"])).toEqual(["version", "product", "env"]);
+  });
+
+  it("enforces non-waivable precheck rules, displays backend item remarks verbatim, and derives verify pass rate from backend summary", () => {
+    expect(isPrecheckWaivable({ category: "deploy_mode" })).toBe(false);
+    expect(isPrecheckWaivable({ category: "port_check", details: { waivable: false } })).toBe(false);
+    expect(isPrecheckWaivable({ category: "port_check", details: { waivable: true } })).toBe(true);
+    expect(isPrecheckWaivable({ category: "node_online" })).toBe(true);
+
+    expect(planItemRemark({ lastError: "缺少参数 DB_PASSWORD", reason: "版本声明无需部署" })).toBe("缺少参数 DB_PASSWORD");
+    expect(planItemRemark({ reason: "版本声明无需部署" })).toBe("版本声明无需部署");
+    expect(planItemRemark({ waiveReason: "已人工核对" })).toBe("已人工核对");
+    expect(planItemRemark({})).toBe("");
+
+    expect(verifyPassRate(undefined)).toBeNull();
+    expect(verifyPassRate({ checksPassed: 0, checksFailed: 0, checksPending: 0, checksUnconfigured: 3 })).toBeNull();
+    expect(verifyPassRate({ checksPassed: 2, checksFailed: 1, checksPending: 1, checksUnconfigured: 5 })).toBe("50%");
+    expect(verifyPassRate({ checksPassed: 3, checksFailed: 0, checksPending: 0, checksUnconfigured: 2 })).toBe("100%");
   });
 });

@@ -117,6 +117,7 @@ export interface DeliveryProject {
   planFrozen: boolean;
   precheckRunId?: string;
   executionRunId?: string;
+  paramSnapshotId?: string;
   description?: string;
   readOnly: boolean;
   createdBy: string;
@@ -222,7 +223,7 @@ export const executeProjectAction = (
   env: string,
   id: string,
   action: string,
-  body: { planItemId?: string; stepKey?: string; reason?: string; forceStop?: boolean } = {},
+  body: { planItemId?: string; stepKey?: string; reason?: string; forceStop?: boolean; useLatestParams?: boolean } = {},
 ) => api.post<DeliveryProject | AcceptanceReport>(envApi(env, `/delivery/projects/${enc(id)}/actions/${enc(action)}`), body, { idempotencyKey: newIdempotencyKey() });
 
 export const useAcceptanceReport = (env: string, id: string | undefined, enabled: boolean) =>
@@ -470,6 +471,7 @@ export interface PrecheckItem {
   checkName: string;
   status: string;
   message: string;
+  details?: Record<string, unknown> | null;
   waivedBy?: string;
   waiveReason?: string;
   checkedAt: string;
