@@ -26,7 +26,13 @@
       c. 首末列外侧内边距 24（与卡片内边距对齐），嵌在表单或面板里的表格是 16：Table 只能统一设单元格内边距。
       hi-table-card、hi-table-inset 是 DataTable 加在外层的钩子类。
       空态行（ant-table-placeholder）只有一个单元格，既是首列也是末列；组件库按默认内边距给它算宽度，
-      再加 24 就多出横向滚动条，所以空态行不加。 */
+      再加 24 就多出横向滚动条，所以空态行不加。
+      空态行的高度由 DataTable 按表格外壳的高度算好（减去表头），单元格再带上下内边距和底线，
+      每个空表格就多出约 21px，出现一个不该有的竖向滚动条；所以空态单元格不留上下内边距和底线。 */
+.ant-table-wrapper .ant-table-tbody > tr.ant-table-placeholder > td {
+  padding-block: 0;
+  border-bottom: 0;
+}
 .ant-table-wrapper .ant-table-thead > tr > th,
 .ant-table-wrapper .ant-table-thead > tr > td {
   font-size: var(--hi-font-size-label);
