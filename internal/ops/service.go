@@ -3,6 +3,7 @@ package ops
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"time"
@@ -63,15 +64,16 @@ func (a BasicNodeIdentity) Name() string    { return a.name }
 func (a BasicNodeIdentity) Address() string { return a.address }
 func (a BasicNodeIdentity) Hash() string    { return a.hash }
 
-func (c BasicClaim) ID() string          { return c.id }
-func (c BasicClaim) Job() string         { return c.job }
-func (c BasicClaim) Task() string        { return c.task }
-func (c BasicClaim) Kind() string        { return c.kind }
-func (c BasicClaim) Status() string      { return c.status }
-func (c BasicClaim) Fingerprint() string { return c.fingerprint }
-func (c BasicClaim) Digest() string      { return c.digest }
-func (c BasicClaim) Size() int64         { return c.size }
-func (c BasicClaim) Deadline() time.Time { return c.deadline }
+func (c BasicClaim) ID() string                  { return c.id }
+func (c BasicClaim) Job() string                 { return c.job }
+func (c BasicClaim) Task() string                { return c.task }
+func (c BasicClaim) Kind() string                { return c.kind }
+func (c BasicClaim) Status() string              { return c.status }
+func (c BasicClaim) Fingerprint() string         { return c.fingerprint }
+func (c BasicClaim) Digest() string              { return c.digest }
+func (c BasicClaim) Size() int64                 { return c.size }
+func (c BasicClaim) Deadline() time.Time         { return c.deadline }
+func (c BasicClaim) Parameters() json.RawMessage { return c.parameters }
 
 func (w FoundationSaltWork) ID() string    { return w.id }
 func (w FoundationSaltWork) Job() string   { return w.job }
@@ -100,6 +102,7 @@ type Service struct {
 	AllowModelFileHandoff  func(ctx context.Context, tx *sql.Tx, a BasicNodeIdentity, job, fingerprint, kind, target string, report bool) (contract.ModelFileOrder, bool, bool, error)
 	AllowStackStatus       func(ctx context.Context, tx *sql.Tx, a BasicNodeIdentity, job, fingerprint string, meta *agentproto.StackStatusWork) (bool, error)
 	SendModelFile          func(w http.ResponseWriter, r *http.Request, tx *sql.Tx, a BasicNodeIdentity, c BasicClaim)
+	SendStageArtifact      func(w http.ResponseWriter, r *http.Request, tx *sql.Tx, a BasicNodeIdentity, c BasicClaim) bool
 	ModelFileCredentialKey func(project string) string
 }
 

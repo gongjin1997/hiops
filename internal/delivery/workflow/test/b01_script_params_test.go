@@ -119,7 +119,7 @@ func TestB01SiteParamsReachHostScriptsPostgres(t *testing.T) {
 	if err := h.DB.QueryRowContext(ctx, `SELECT coalesce(t.output_json::text, '') || ' ' || coalesce(t.error_message, '')
 FROM exec_targets t
 JOIN exec_steps s ON s.id = t.step_id
-WHERE t.run_id = $1 AND s.name LIKE 'order-api%' LIMIT 1`, settled1.ExecutionRunID).Scan(&orderOut); err != nil {
+WHERE t.run_id = $1 AND s.executor_type = 'script' AND s.name LIKE 'order-api%' LIMIT 1`, settled1.ExecutionRunID).Scan(&orderOut); err != nil {
 		t.Fatalf("Case 1: query order-api target output: %v", err)
 	}
 	if !strings.Contains(orderOut, "rate_limit=250") {
@@ -182,7 +182,7 @@ WHERE t.run_id = $1 AND s.name LIKE 'order-api%' LIMIT 1`, settled1.ExecutionRun
 		t.Fatalf("Case 2: v1.0.0 deploy failed: %+v", sU1.Summary)
 	}
 	var outU1 string
-	if err := h.DB.QueryRowContext(ctx, `SELECT coalesce(output_json::text,'') FROM exec_targets WHERE run_id=$1 LIMIT 1`, sU1.ExecutionRunID).Scan(&outU1); err != nil {
+	if err := h.DB.QueryRowContext(ctx, `SELECT coalesce(t.output_json::text,'') FROM exec_targets t JOIN exec_steps s ON s.id=t.step_id WHERE t.run_id=$1 AND s.executor_type='script' LIMIT 1`, sU1.ExecutionRunID).Scan(&outU1); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(outU1, "site=["+chineseVal+"]") {
@@ -244,7 +244,7 @@ WHERE t.run_id = $1 AND s.name LIKE 'order-api%' LIMIT 1`, settled1.ExecutionRun
 		t.Fatalf("Case 4: v1.1.0 upgrade with same script digest + new param failed: %+v", sU2.Summary)
 	}
 	var outU2 string
-	if err := h.DB.QueryRowContext(ctx, `SELECT coalesce(output_json::text,'') FROM exec_targets WHERE run_id=$1 LIMIT 1`, sU2.ExecutionRunID).Scan(&outU2); err != nil {
+	if err := h.DB.QueryRowContext(ctx, `SELECT coalesce(t.output_json::text,'') FROM exec_targets t JOIN exec_steps s ON s.id=t.step_id WHERE t.run_id=$1 AND s.executor_type='script' LIMIT 1`, sU2.ExecutionRunID).Scan(&outU2); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(outU2, "extra=[新增参数-2026]") || !strings.Contains(outU2, "act=[upgrade]") {

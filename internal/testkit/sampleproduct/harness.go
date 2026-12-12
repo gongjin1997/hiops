@@ -205,12 +205,14 @@ func NewClusterHarness(t testing.TB, agentCount int) *ClusterHarness {
 
 	// Create a randomized environment per Audit Section 8.4 to prevent advisory lock collisions.
 	h.EnvName = "sample-env-" + suffix
+	stageRoot := filepath.Join(t.TempDir(), "artifact-stage")
 	var envResp struct {
 		ID string `json:"id"`
 	}
 	h.API("POST", "/api/v1/system/environments", map[string]any{
-		"name":  h.EnvName,
-		"class": "staging",
+		"name":      h.EnvName,
+		"class":     "staging",
+		"stageRoot": stageRoot,
 	}, http.StatusCreated, &envResp)
 	h.EnvID = envResp.ID
 

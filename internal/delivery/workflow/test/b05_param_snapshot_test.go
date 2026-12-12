@@ -129,7 +129,7 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 		stepCount++
-		if !strings.Contains(inputText, "paramSnapshotId") {
+		if exType != "sendArtifact" && !strings.Contains(inputText, "paramSnapshotId") {
 			rows.Close()
 			t.Fatalf("Case 3: step (%s) input_json missing paramSnapshotId: %s", exType, inputText)
 		}

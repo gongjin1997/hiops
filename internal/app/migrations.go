@@ -232,6 +232,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 158, Name: "移除脚本修改重置草稿触发器（保存即登记为可执行并保留摘要约束）", DDL: ops.DropScriptResetApprovalTriggerSchema, PerEnvironment: true},
 		{Version: 159, Name: "新增工程参数统一历史表并登记孤儿全局参数至升级遗留（G04/K02）", DDL: parameter.ParamHistoryAndOrphanCheckSchema, PerEnvironment: false},
 		{Version: 160, Name: "按决策 D2 删除跨现场交付回传包表", DDL: workflow.DropReturnPackagesSchema, PerEnvironment: false},
+		{Version: 161, Name: "环境表增加制品暂存根目录列 stage_root（B02 第 2 步）", DDL: environment.StageRootSchema, PerEnvironment: false},
 	}
 }
 

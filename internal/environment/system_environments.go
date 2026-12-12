@@ -60,6 +60,15 @@ type environmentView struct {
 	Selected       bool   `json:"selected"`
 }
 
+const DefaultStageRoot = "/var/lib/hiops/stage"
+
+// StageRootSchema (Migration v161, B02 Step 2) adds the per-environment artifact
+// staging root directory (HIOPS_STAGE_ROOT) on env_environments.
+const StageRootSchema = `
+ALTER TABLE env_environments
+ ADD COLUMN IF NOT EXISTS stage_root text NOT NULL DEFAULT '/var/lib/hiops/stage';
+`
+
 type systemEnvironmentView struct {
 	environmentView
 	LocalDeploymentParameters bool   `json:"localDeploymentParameters"`
@@ -67,6 +76,7 @@ type systemEnvironmentView struct {
 	MaintenanceReadOnly       bool   `json:"maintenanceReadOnly"`
 	ChangeApprovalRequired    bool   `json:"changeApprovalRequired"`
 	Description               string `json:"description"`
+	StageRoot                 string `json:"stageRoot"`
 	Revision                  int    `json:"revision"`
 }
 
@@ -79,6 +89,7 @@ type systemEnvironmentInput struct {
 	Name                      *string `json:"name"`
 	Class                     *string `json:"class"`
 	Description               *string `json:"description"`
+	StageRoot                 *string `json:"stageRoot"`
 	Revision                  *int    `json:"revision"`
 }
 
@@ -106,7 +117,7 @@ const accessibleEnvironments = `SELECT ` + environmentColumns + `,CASE WHEN u.is
  WHERE u.is_admin OR m.user_id IS NOT NULL
  ORDER BY (p.id=current_session.environment_id) DESC NULLS LAST, (p.id=$3) DESC, p.name,p.id`
 
-const systemEnvironmentColumns = environmentColumns + `,COALESCE(m.role,''),p.environment_description,p.default_target_protected,p.maintenance_readonly,p.change_approval_required,p.environment_revision,p.local_deployment_parameters`
+const systemEnvironmentColumns = environmentColumns + `,COALESCE(m.role,''),p.environment_description,p.default_target_protected,p.maintenance_readonly,p.change_approval_required,p.environment_revision,p.local_deployment_parameters,COALESCE(NULLIF(p.stage_root,''),'` + DefaultStageRoot + `')`
 
 const grantableLocalAccount = `(` + iam.ActiveLocalAccount + ` OR
  (u.account_status='pending' AND u.id<>'demo-user' AND u.password_hash IN ('pending-activation','pending-reset')))`
@@ -152,7 +163,10 @@ func (s *Service) scanEnvironment(row interface{ Scan(...any) error }) (environm
 
 func (s *Service) scanSystemEnvironment(row interface{ Scan(...any) error }) (systemEnvironmentView, error) {
 	var v systemEnvironmentView
-	err := row.Scan(&v.ID, &v.Name, &v.Class, &v.DefaultTarget, &v.Role, &v.Description, &v.Protected, &v.MaintenanceReadOnly, &v.ChangeApprovalRequired, &v.Revision, &v.LocalDeploymentParameters)
+	err := row.Scan(&v.ID, &v.Name, &v.Class, &v.DefaultTarget, &v.Role, &v.Description, &v.Protected, &v.MaintenanceReadOnly, &v.ChangeApprovalRequired, &v.Revision, &v.LocalDeploymentParameters, &v.StageRoot)
+	if strings.TrimSpace(v.StageRoot) == "" {
+		v.StageRoot = DefaultStageRoot
+	}
 	v.LegacyDelivery = s.publishedDeliveryAvailable(v.ID)
 	v.AppID = v.ID
 	if v.ID == s.LegacyProject() {
@@ -351,6 +365,24 @@ func (in systemEnvironmentInput) apply(v *systemEnvironmentView) error {
 	if in.Description != nil {
 		v.Description = strings.TrimSpace(*in.Description)
 	}
+	if in.StageRoot != nil {
+		sr := strings.TrimSpace(*in.StageRoot)
+		if sr == "" {
+			sr = DefaultStageRoot
+		} else {
+			if !strings.HasPrefix(sr, "/") || strings.Contains(sr, "..") || strings.ContainsAny(sr, "\\\x00") || len(sr) > 256 {
+				return &httpx.ReleaseError{Status: 422, Message: "制品暂存根目录必须为合法的绝对路径"}
+			}
+			sr = strings.TrimRight(sr, "/")
+			if sr == "" {
+				return &httpx.ReleaseError{Status: 422, Message: "制品暂存根目录不能为系统根目录 /"}
+			}
+		}
+		v.StageRoot = sr
+	}
+	if strings.TrimSpace(v.StageRoot) == "" {
+		v.StageRoot = DefaultStageRoot
+	}
 	if !httpx.ValidLabel(v.Name) || strings.ContainsRune(v.Name, 0) {
 		return &httpx.ReleaseError{Status: 422, Message: "请填写有效的环境名称"}
 	}
@@ -413,8 +445,8 @@ func (s *Service) createSystemEnvironment(w http.ResponseWriter, r *http.Request
 		return
 	}
 	defer tx.Rollback()
-	_, err = tx.ExecContext(ctx, `INSERT INTO env_environments(id,name,environment_class,environment_description,default_target_protected,maintenance_readonly,change_approval_required,environment_default_target,local_deployment_parameters)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, v.ID, v.Name, v.Class, v.Description, v.Protected, v.MaintenanceReadOnly, v.ChangeApprovalRequired, v.DefaultTarget, v.LocalDeploymentParameters)
+	_, err = tx.ExecContext(ctx, `INSERT INTO env_environments(id,name,environment_class,environment_description,default_target_protected,maintenance_readonly,change_approval_required,environment_default_target,local_deployment_parameters,stage_root)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, v.ID, v.Name, v.Class, v.Description, v.Protected, v.MaintenanceReadOnly, v.ChangeApprovalRequired, v.DefaultTarget, v.LocalDeploymentParameters, v.StageRoot)
 	if err == nil && v.Protected {
 		_, err = tx.ExecContext(ctx, `UPDATE env_targets SET protected=true WHERE project_id=$1 AND slug=$2`, v.ID, v.DefaultTarget)
 	}
@@ -456,7 +488,7 @@ func (s *Service) updateSystemEnvironment(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if in.Name == nil && in.Class == nil && in.Description == nil && in.LocalDeploymentParameters == nil &&
-		in.Protected == nil && in.MaintenanceReadOnly == nil && in.ChangeApprovalRequired == nil && in.DefaultTarget == nil {
+		in.Protected == nil && in.MaintenanceReadOnly == nil && in.ChangeApprovalRequired == nil && in.DefaultTarget == nil && in.StageRoot == nil {
 		httpx.Fail(w, 422, "缺少环境变更字段")
 		return
 	}
@@ -498,7 +530,8 @@ func (s *Service) updateSystemEnvironment(w http.ResponseWriter, r *http.Request
 	}
 	err = tx.QueryRowContext(ctx, `UPDATE env_environments SET name=$2,environment_class=$3,environment_description=$4,
  default_target_protected=$5,maintenance_readonly=$6,change_approval_required=$7,environment_default_target=$8,
- local_deployment_parameters=$9,environment_revision=environment_revision+1 WHERE id=$1 RETURNING environment_revision`, id, v.Name, v.Class, v.Description, v.Protected, v.MaintenanceReadOnly, v.ChangeApprovalRequired, v.DefaultTarget, v.LocalDeploymentParameters).Scan(&v.Revision)
+ local_deployment_parameters=$9,stage_root=$10,
+ environment_revision=environment_revision+1 WHERE id=$1 RETURNING environment_revision`, id, v.Name, v.Class, v.Description, v.Protected, v.MaintenanceReadOnly, v.ChangeApprovalRequired, v.DefaultTarget, v.LocalDeploymentParameters, v.StageRoot).Scan(&v.Revision)
 	if err == nil && ((v.Class == "production" && previousClass != v.Class) || (v.Protected && !previousProtected)) {
 		_, err = tx.ExecContext(ctx, `UPDATE env_targets SET protected=true,revision=revision+1
  WHERE project_id=$1 AND slug=$2 AND NOT protected`, id, v.DefaultTarget)

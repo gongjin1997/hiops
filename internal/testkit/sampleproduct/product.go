@@ -259,7 +259,7 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 	dbSQLContent := "CREATE TABLE IF NOT EXISTS sample_erp_orders (id text PRIMARY KEY, version text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());\nINSERT INTO sample_erp_orders(id, version) VALUES ('seed-1.0.0', '1.0.0') ON CONFLICT (id) DO NOTHING;\n"
 	cfgScriptBody := "#!/bin/sh\nset -eu\necho \"cfg-core-ready v1.0.0\"\n"
 	authScriptBody := "#!/bin/sh\nset -eu\necho \"auth-svc-ready\"\n"
-	reportScriptBody := "#!/bin/sh\nset -eu\necho \"report-worker-ready v1.0.0\"\n"
+	reportScriptBody := "#!/bin/sh\nset -eu\ntest -s \"${HIOPS_ARTIFACT_DIR}/report-worker.bin\"\necho \"report-worker-ready v1.0.0 artifact=${HIOPS_ARTIFACT_DIR}/report-worker.bin\"\n"
 
 	artifacts := make([]ArtifactEntry, 0, 12)
 	addTextArtifact := func(id, typ, name, svc, ver, relPath, tag, content string) error {

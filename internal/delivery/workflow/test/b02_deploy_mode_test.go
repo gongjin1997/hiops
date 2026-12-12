@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
@@ -220,5 +221,125 @@ func TestB02Step1NoStartStepAndDeployModeNonePostgres(t *testing.T) {
 	_ = planResp.Body.Close()
 	if planResp.StatusCode != http.StatusUnprocessableEntity {
 		t.Fatalf("expected GeneratePlan to fail with 422 when host service lacks deploy script, got %d", planResp.StatusCode)
+	}
+}
+
+// TestB02Step2SendArtifactDeliveryTamperAndIdempotentRetryPostgres verifies B02 Step 2:
+// 3) report-worker script checks ${HIOPS_ARTIFACT_DIR}/report-worker.tar.gz exists and reads it -> succeeds;
+// 4) tampering 1 byte in stored version artifact causes sendArtifact to fail with digest mismatch ("摘要不符");
+// 5) retrying / re-deploying when the artifact is already staged with matching SHA-256 skips HTTP download (0 downloads).
+func TestB02Step2SendArtifactDeliveryTamperAndIdempotentRetryPostgres(t *testing.T) {
+	ctx := context.Background()
+	h := sampleproduct.NewClusterHarness(t, 1)
+	nodeName := h.Agents[0].Name
+
+	tarPayload := "REPORT-WORKER-TAR-PAYLOAD-V1\n"
+	tarSHA := sha256Hex(tarPayload)
+	scriptBody := "#!/bin/sh\nset -eu\ntest -s \"${HIOPS_ARTIFACT_DIR}/report-worker.tar.gz\"\ncat \"${HIOPS_ARTIFACT_DIR}/report-worker.tar.gz\"\n"
+	scriptSHA := sha256Hex(scriptBody)
+
+	relPath := writeManifestFixture(t, h.KitRoot, "b02-stage/1.0.0", map[string]any{
+		"formatVersion": 2,
+		"product":       "b02-stage-prod",
+		"name":          "制品流式下发测试产品",
+		"version":       "1.0.0",
+		"artifactory": []map[string]any{{
+			"id": "art-rw-tar", "type": "package", "name": "report-worker.tar.gz",
+			"service_name": "report-worker", "version": "1.0.0",
+			"path": "/report-worker/1.0.0/report-worker.tar.gz", "checksum_sha256": tarSHA, "size": len(tarPayload),
+		}},
+		"services": []map[string]any{{
+			"name": "report-worker", "app": "b02-stage-prod", "tier": "M3",
+			"deployMode": "release", "artifactRefs": []string{"art-rw-tar"},
+			"defaultReplicas": 1, "deployTimeoutSeconds": 120,
+			"failurePolicy": map[string]any{"retryCount": 0},
+		}},
+		"scripts": []map[string]any{{
+			"name": "report-worker-deploy", "service": "report-worker", "type": "shell",
+			"path": "/scripts/report-worker-deploy.sh", "sha256": scriptSHA,
+		}},
+	}, map[string]string{
+		"/report-worker/1.0.0/report-worker.tar.gz": tarPayload,
+		"/scripts/report-worker-deploy.sh":          scriptBody,
+	})
+
+	var ver version.ProductVersion
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
+		"manifestRelPath": relPath,
+	}, http.StatusCreated, &ver)
+
+	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
+		"product":   "b02-stage-prod",
+		"versionId": ver.ID,
+		"bindings": []map[string]any{{
+			"serviceName": "report-worker", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1,
+		}},
+	}, http.StatusOK, nil)
+	var pre site.PrecheckRun
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": ver.ID}, http.StatusCreated, &pre)
+	if !pre.GateSatisfied {
+		t.Fatalf("expected precheck satisfied, got %+v", pre)
+	}
+
+	// Test 4 FIRST (before file is staged on host): flip 1 byte in the version store file -> must fail with "摘要不符"!
+	var storageLoc string
+	if err := h.DB.QueryRowContext(ctx, `SELECT storage_location FROM delivery_version_artifacts WHERE version_id=$1 AND artifact_id='art-rw-tar'`, ver.ID).Scan(&storageLoc); err != nil {
+		t.Fatal(err)
+	}
+	origBytes, err := os.ReadFile(storageLoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tampered := append([]byte(nil), origBytes...)
+	tampered[0] ^= 0x01
+	if err := os.WriteFile(storageLoc, tampered, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var projTamper workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
+		"name":            "b02-tamper-proj",
+		"product":         "b02-stage-prod",
+		"scenario":        workflow.ScenarioDeploy,
+		"targetVersionId": ver.ID,
+	}, http.StatusCreated, &projTamper)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projTamper.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projTamper.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
+	finalTamper := waitProjectSettled(t, h, projTamper.ID, 45*time.Second)
+	if finalTamper.Status != workflow.StatusFailed || len(finalTamper.PlanItems) != 1 || !strings.Contains(finalTamper.PlanItems[0].LastError, "摘要不符") {
+		t.Fatalf("expected tampered artifact failure containing '摘要不符', got status=%s items=%+v", finalTamper.Status, finalTamper.PlanItems)
+	}
+
+	// Restore valid artifact bytes -> retry succeeds and script sees ${HIOPS_ARTIFACT_DIR}/report-worker.tar.gz!
+	if err := os.WriteFile(storageLoc, origBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.Server.ResetStageArtifactDownloadCount()
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projTamper.ID+"/actions/retry", map[string]any{}, http.StatusAccepted, nil)
+	finalOK := waitProjectSettled(t, h, projTamper.ID, 45*time.Second)
+	if finalOK.Status != workflow.StatusPendingAcceptance || len(finalOK.PlanItems) != 1 || finalOK.PlanItems[0].ExecutionStatus != "succeeded" {
+		t.Fatalf("expected restored artifact deploy succeeded, got status=%s items=%+v", finalOK.Status, finalOK.PlanItems)
+	}
+	if dl := h.Server.StageArtifactDownloadCount(); dl != 1 {
+		t.Fatalf("expected exactly 1 HTTP artifact download on initial staging, got %d", dl)
+	}
+
+	// Test 5: Re-deploy same version onto same host -> Agent already has file with matching SHA-256 -> 0 HTTP downloads!
+	h.Server.ResetStageArtifactDownloadCount()
+	var projReuse workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
+		"name":            "b02-idempotent-proj",
+		"product":         "b02-stage-prod",
+		"scenario":        workflow.ScenarioDeploy,
+		"targetVersionId": ver.ID,
+	}, http.StatusCreated, &projReuse)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projReuse.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projReuse.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
+	finalReuse := waitProjectSettled(t, h, projReuse.ID, 45*time.Second)
+	if finalReuse.Status != workflow.StatusPendingAcceptance || len(finalReuse.PlanItems) != 1 || finalReuse.PlanItems[0].ExecutionStatus != "succeeded" {
+		t.Fatalf("expected idempotent re-deploy succeeded, got status=%s items=%+v", finalReuse.Status, finalReuse.PlanItems)
+	}
+	if dl := h.Server.StageArtifactDownloadCount(); dl != 0 {
+		t.Fatalf("expected 0 HTTP artifact downloads on idempotent retry/redeploy, got %d", dl)
 	}
 }

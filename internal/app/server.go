@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"hiops/internal/approval"
@@ -111,6 +112,24 @@ type Server struct {
 	wfSvc                  *workflow.Service
 	routes                 *httpx.RouteRegistry
 	approvalWebhookHTTP    *approval.WebhookHTTPConfig
+	stageArtifactDownloads atomic.Int64
+}
+
+// StageArtifactDownloadCount returns the total number of product-version stage artifact
+// downloads served to Go Agents (used for B02 idempotent retry verification).
+func (s *Server) StageArtifactDownloadCount() int64 {
+	if s == nil {
+		return 0
+	}
+	return s.platformServer().stageArtifactDownloads.Load()
+}
+
+// ResetStageArtifactDownloadCount resets the stage artifact download counter.
+func (s *Server) ResetStageArtifactDownloadCount() {
+	if s == nil {
+		return
+	}
+	s.platformServer().stageArtifactDownloads.Store(0)
 }
 
 const (
@@ -482,6 +501,7 @@ func (s *Server) OpsService() *ops.Service {
 		AllowModelFileHandoff: tr.AllowModelFileHandoff,
 		AllowStackStatus:      s.StackOpsService().AllowStackStatus,
 		SendModelFile:         tr.SendModelFile,
+		SendStageArtifact:     root.sendKernelStageArtifact,
 		ModelFileCredentialKey: func(project string) string {
 			if project == s.LegacyProject() {
 				return s.options.Delivery.CredentialKey

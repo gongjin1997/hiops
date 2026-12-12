@@ -362,6 +362,7 @@ type basicClaim struct {
 	id, job, task, kind, status, digest, owner, pathname string
 	size                                                 int64
 	receipt                                              []byte
+	parameters                                           json.RawMessage
 	requiresOwner                                        bool
 	fileUser, fileMode                                   string
 	nativeScript                                         bool
@@ -378,9 +379,9 @@ func LoadBasicClaim(r *http.Request, tx *sql.Tx, a basicNodeIdentity) (basicClai
 	}
 	var hash string
 	var timely bool
-	e := tx.QueryRowContext(r.Context(), `SELECT t.job,t.task,j.kind,t.status,coalesce(t.lease_hash,''),j.deadline>clock_timestamp(),coalesce(j.digest,''),coalesce(j.size_bytes,0),j.requester,coalesce(j.parameters->>'path',''),t.receipt,coalesce(j.parameters->>'ownerPrimaryGroup','false')='true',coalesce(j.parameters->>'user',''),coalesce(j.parameters->>'mode','0'),jsonb_exists(j.parameters,'iacScript'),coalesce(j.parameters->>'scriptDigest',''),j.fingerprint,j.deadline
+	e := tx.QueryRowContext(r.Context(), `SELECT t.job,t.task,j.kind,t.status,coalesce(t.lease_hash,''),j.deadline>clock_timestamp(),coalesce(j.digest,''),coalesce(j.size_bytes,0),j.requester,coalesce(j.parameters->>'path',''),t.receipt,coalesce(j.parameters,'{}'::jsonb),coalesce(j.parameters->>'ownerPrimaryGroup','false')='true',coalesce(j.parameters->>'user',''),coalesce(j.parameters->>'mode','0'),jsonb_exists(j.parameters,'iacScript'),coalesce(j.parameters->>'scriptDigest',''),j.fingerprint,j.deadline
  FROM ops_basic_targets t JOIN ops_basic_jobs j ON j.job=t.job
- WHERE t.transport='agent' AND t.id=$1 AND t.node_id=$2 AND t.environment=$3 AND t.node_name=$4 AND t.address=$5 AND t.credential_hash=$6 FOR UPDATE OF j`, c.id, a.id, a.env, a.name, a.address, a.hash).Scan(&c.job, &c.task, &c.kind, &c.status, &hash, &timely, &c.digest, &c.size, &c.owner, &c.pathname, &c.receipt, &c.requiresOwner, &c.fileUser, &c.fileMode, &c.nativeScript, &c.scriptDigest, &c.fingerprint, &c.deadline)
+ WHERE t.transport='agent' AND t.id=$1 AND t.node_id=$2 AND t.environment=$3 AND t.node_name=$4 AND t.address=$5 AND t.credential_hash=$6 FOR UPDATE OF j`, c.id, a.id, a.env, a.name, a.address, a.hash).Scan(&c.job, &c.task, &c.kind, &c.status, &hash, &timely, &c.digest, &c.size, &c.owner, &c.pathname, &c.receipt, &c.parameters, &c.requiresOwner, &c.fileUser, &c.fileMode, &c.nativeScript, &c.scriptDigest, &c.fingerprint, &c.deadline)
 	if errors.Is(e, sql.ErrNoRows) {
 		return c, &httpx.ReleaseError{Status: 404, Message: "该节点没有此作业"}
 	}
@@ -416,6 +417,9 @@ func (s *Service) basicOperationFile(w http.ResponseWriter, r *http.Request) {
 		}
 		if IsModelFileTransport(c.job, c.fingerprint) {
 			s.SendModelFile(w, r, tx, a, c)
+			return
+		}
+		if s.SendStageArtifact != nil && s.SendStageArtifact(w, r, tx, a, c) {
 			return
 		}
 		if c.requiresOwner {

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path"
 	"strings"
 	"time"
 
@@ -782,7 +783,13 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 	// sequential M1/M2 fail-fast, parallel M3 with intra-tier dependency skipping only.
 	d4StepDeps, d4CancelOthers := BuildStepDAGDeps(execItems, proj.Scenario == ScenarioRollback)
 
-	steps := make([]execution.StepSpec, 0, len(execItems))
+	stageRoot := "/var/lib/hiops/stage"
+	var envStageRoot string
+	if tx.QueryRowContext(ctx, `SELECT coalesce(nullif(stage_root,''),'') FROM env_environments WHERE id=$1`, proj.EnvID).Scan(&envStageRoot) == nil && strings.TrimSpace(envStageRoot) != "" {
+		stageRoot = strings.TrimRight(strings.TrimSpace(envStageRoot), "/")
+	}
+
+	steps := make([]execution.StepSpec, 0, len(execItems)*2)
 	stepKeyToItemID := make(map[string]string, len(execItems))
 
 	for _, it := range execItems {
@@ -816,13 +823,68 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 				}},
 			}
 		}
-		rawInput, _ := json.Marshal(inputObj)
 
 		timeoutSec := svcSpec.DeployTimeoutSeconds
 		if timeoutSec <= 0 {
 			timeoutSec = 300
 		}
 		cancelOthers := d4CancelOthers[stepKey]
+
+		// B02 Step 2: For host script steps, stage every declared service artifact onto the target host
+		// before running the script, and inject HIOPS_ARTIFACT_DIR (artifactDir).
+		stepDeps := deps
+		if stepType == "script" {
+			artifactDir := path.Join(stageRoot, proj.Product, pv.Version, it.ServiceName)
+			inputObj["artifactDir"] = artifactDir
+
+			artByID := make(map[string]version.ArtifactEntry, len(pv.Artifacts))
+			for _, a := range pv.Artifacts {
+				artByID[a.ID] = a
+			}
+			var artStepKeys []string
+			for _, artRef := range svcSpec.ArtifactRefs {
+				art, ok := artByID[artRef]
+				if !ok || strings.TrimSpace(art.ID) == "" {
+					continue
+				}
+				artStepKey := "art:" + it.ID + ":" + art.ID
+				filename := path.Base(strings.TrimSpace(art.Path))
+				if filename == "" || filename == "." || filename == "/" {
+					filename = strings.TrimSpace(art.Name)
+				}
+				artInput, _ := json.Marshal(map[string]any{
+					"versionId":   pv.ID,
+					"artifactId":  art.ID,
+					"filename":    filename,
+					"product":     proj.Product,
+					"version":     pv.Version,
+					"serviceName": it.ServiceName,
+					"stageRoot":   stageRoot,
+					"hosts":       []string{it.TargetKey},
+					"timeout":     timeoutSec,
+				})
+				artCancel := true
+				steps = append(steps, execution.StepSpec{
+					Key:          artStepKey,
+					Name:         fmt.Sprintf("%s [%s] 下发制品 %s", it.ServiceName, it.TargetKey, filename),
+					ExecutorType: "sendArtifact",
+					DependsOn:    deps,
+					Input:        artInput,
+					Policy: execution.StepPolicy{
+						RetryCount:            svcSpec.FailurePolicy.RetryCount,
+						RetryIntervalSeconds:  svcSpec.FailurePolicy.RetryIntervalSeconds,
+						CancelOthersOnFailure: &artCancel,
+						TimeoutSeconds:        timeoutSec + 60,
+					},
+				})
+				artStepKeys = append(artStepKeys, artStepKey)
+			}
+			if len(artStepKeys) > 0 {
+				stepDeps = artStepKeys
+			}
+		}
+
+		rawInput, _ := json.Marshal(inputObj)
 		pol := execution.StepPolicy{
 			RetryCount:              svcSpec.FailurePolicy.RetryCount,
 			RetryIntervalSeconds:    svcSpec.FailurePolicy.RetryIntervalSeconds,
@@ -837,7 +899,7 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 			Key:          stepKey,
 			Name:         fmt.Sprintf("%s [%s] (%s)", it.ServiceName, it.TargetKey, it.Action),
 			ExecutorType: stepType,
-			DependsOn:    deps,
+			DependsOn:    stepDeps,
 			Input:        rawInput,
 			Policy:       pol,
 		})
@@ -960,8 +1022,16 @@ func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) er
 	}
 
 	stepByID := make(map[string]execution.Step, len(run.Steps))
+	artStepsByItem := make(map[string][]execution.Step)
 	for _, st := range run.Steps {
 		stepByID[st.ID] = st
+		if strings.HasPrefix(st.StepKey, "art:") {
+			rest := strings.TrimPrefix(st.StepKey, "art:")
+			if idx := strings.IndexByte(rest, ':'); idx > 0 {
+				itemID := rest[:idx]
+				artStepsByItem[itemID] = append(artStepsByItem[itemID], st)
+			}
+		}
 	}
 	items, err := loadPlanItemsWith(ctx, s.DB, projectID)
 	if err != nil {
@@ -985,6 +1055,7 @@ func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) er
 		}
 		wasDone := it.ExecutionStatus == execution.StatusSucceeded || it.ExecutionStatus == execution.StatusSucceededWithWarnings
 		isNowDone := st.Status == execution.StatusSucceeded || st.Status == execution.StatusSucceededWithWarnings
+		effectiveStatus := st.Status
 		var durMS int64
 		if st.StartedAt != nil && st.FinishedAt != nil {
 			durMS = st.FinishedAt.Sub(*st.StartedAt).Milliseconds()
@@ -998,13 +1069,36 @@ func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) er
 				}
 			}
 		}
+		// B02 Step 2: If an owning sendArtifact step failed (causing script step to cancel),
+		// surface the artifact failure status and exact error message on the plan item.
+		for _, ast := range artStepsByItem[it.ID] {
+			if ast.Status == execution.StatusFailed || ast.Status == execution.StatusUnconfirmed {
+				effectiveStatus = ast.Status
+				artErr := ast.ErrorMessage
+				if artErr == "" {
+					for _, t := range ast.Targets {
+						if t.ErrorMessage != "" {
+							artErr = t.ErrorMessage
+							break
+						}
+					}
+				}
+				if artErr != "" {
+					errMsg = artErr
+				}
+				break
+			}
+			if effectiveStatus == execution.StatusPending && ast.Status == execution.StatusRunning {
+				effectiveStatus = execution.StatusRunning
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
  SET execution_status=$2, last_error=$3, duration_ms=$4, started_at=coalesce($5,started_at), finished_at=$6
- WHERE id=$1`, it.ID, st.Status, errMsg, durMS, st.StartedAt, st.FinishedAt); err != nil {
+ WHERE id=$1`, it.ID, effectiveStatus, errMsg, durMS, st.StartedAt, st.FinishedAt); err != nil {
 			return err
 		}
 		if !wasDone && isNowDone && it.Action != ActionSkip && it.Action != ActionCheck {
-			it.ExecutionStatus = st.Status
+			it.ExecutionStatus = effectiveStatus
 			newlySucceeded = append(newlySucceeded, it)
 		}
 	}

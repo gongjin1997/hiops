@@ -257,41 +257,50 @@ func (r *IACScriptResult) ValidFor(digest, user string, names []string, success 
 	return total <= MaxIACScriptOutputBytes
 }
 
+type StageArtifactWork struct {
+	StageRoot  string `json:"stageRoot,omitempty"`
+	RelPath    string `json:"relPath"`
+	VersionID  string `json:"versionId,omitempty"`
+	ArtifactID string `json:"artifactId,omitempty"`
+}
+
 type OperationWork struct {
-	ModelFile         *ModelFileWork    `json:"modelFile,omitempty"`
-	ID                string            `json:"id"`
-	Lease             string            `json:"lease"`
-	Kind              string            `json:"kind"`
-	Application       string            `json:"application"`
-	Environment       string            `json:"environment"`
-	Path              string            `json:"path,omitempty"`
-	Size              int64             `json:"size,omitempty"`
-	SHA256            string            `json:"sha256,omitempty"`
-	Mode              uint32            `json:"mode,omitempty"`
-	Backup            bool              `json:"backup,omitempty"`
-	User              string            `json:"user,omitempty"`
-	OwnerPrimaryGroup bool              `json:"ownerPrimaryGroup,omitempty"`
-	Group             string            `json:"group,omitempty"`
-	Check             string            `json:"check,omitempty"`
-	ScriptDigest      string            `json:"scriptDigest,omitempty"`
-	ScriptType        string            `json:"scriptType,omitempty"`
-	IACScript         *IACScriptWork    `json:"iacScript,omitempty"`
-	StackStatus       *StackStatusWork  `json:"stackStatus,omitempty"`
-	ServiceCheck      *ServiceCheckWork `json:"serviceCheck,omitempty"`
-	Parameters        map[string]string `json:"parameters,omitempty"`
-	Timeout           int               `json:"timeout"`
+	ModelFile         *ModelFileWork     `json:"modelFile,omitempty"`
+	StageArtifact     *StageArtifactWork `json:"stageArtifact,omitempty"`
+	ID                string             `json:"id"`
+	Lease             string             `json:"lease"`
+	Kind              string             `json:"kind"`
+	Application       string             `json:"application"`
+	Environment       string             `json:"environment"`
+	Path              string             `json:"path,omitempty"`
+	Size              int64              `json:"size,omitempty"`
+	SHA256            string             `json:"sha256,omitempty"`
+	Mode              uint32             `json:"mode,omitempty"`
+	Backup            bool               `json:"backup,omitempty"`
+	User              string             `json:"user,omitempty"`
+	OwnerPrimaryGroup bool               `json:"ownerPrimaryGroup,omitempty"`
+	Group             string             `json:"group,omitempty"`
+	Check             string             `json:"check,omitempty"`
+	ScriptDigest      string             `json:"scriptDigest,omitempty"`
+	ScriptType        string             `json:"scriptType,omitempty"`
+	IACScript         *IACScriptWork     `json:"iacScript,omitempty"`
+	StackStatus       *StackStatusWork   `json:"stackStatus,omitempty"`
+	ServiceCheck      *ServiceCheckWork  `json:"serviceCheck,omitempty"`
+	Parameters        map[string]string  `json:"parameters,omitempty"`
+	Timeout           int                `json:"timeout"`
 }
 
 type OperationResult struct {
-	Success           bool                `json:"success"`
-	FileMode          string              `json:"fileMode,omitempty"`
-	FileUser          string              `json:"fileUser,omitempty"`
-	OwnerPrimaryGroup bool                `json:"ownerPrimaryGroup,omitempty"`
-	Message           string              `json:"message"`
-	SHA256            string              `json:"sha256,omitempty"`
-	IACScript         *IACScriptResult    `json:"iacScript,omitempty"`
-	StackStatus       *StackStatusResult  `json:"stackStatus,omitempty"`
-	ServiceCheck      *ServiceCheckResult `json:"serviceCheck,omitempty"`
+	Success              bool                `json:"success"`
+	FileMode             string              `json:"fileMode,omitempty"`
+	FileUser             string              `json:"fileUser,omitempty"`
+	OwnerPrimaryGroup    bool                `json:"ownerPrimaryGroup,omitempty"`
+	StageArtifactSkipped bool                `json:"stageArtifactSkipped,omitempty"`
+	Message              string              `json:"message"`
+	SHA256               string              `json:"sha256,omitempty"`
+	IACScript            *IACScriptResult    `json:"iacScript,omitempty"`
+	StackStatus          *StackStatusResult  `json:"stackStatus,omitempty"`
+	ServiceCheck         *ServiceCheckResult `json:"serviceCheck,omitempty"`
 }
 
 func (r OperationResult) Equal(other OperationResult) bool {

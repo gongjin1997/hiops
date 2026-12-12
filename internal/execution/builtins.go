@@ -49,6 +49,7 @@ var BuiltinStepTypes = []BuiltinDescriptor{
 	{Type: "common", DisplayName: "通用编排步骤", Category: "control", Description: "通用模板子步骤（已停用）", TargetsHosts: false, Deprecated: true},
 	{Type: "app", DisplayName: "嵌套子模板", Category: "control", Description: "引用并执行嵌套部署模板", TargetsHosts: false},
 	{Type: "releaseInstall", DisplayName: "软件包发布安装", Category: "release", Description: "流式拉取统一制品并安装到目标节点", TargetsHosts: true, InternalOnly: true},
+	{Type: "sendArtifact", DisplayName: "下发制品", Category: "delivery", Description: "流式下发产品版本制品至目标主机暂存目录并校验摘要", TargetsHosts: true, InternalOnly: true},
 	{Type: "serviceCheck", DisplayName: "服务健康检查", Category: "observe", Description: "执行平台侧或节点侧服务健康检查", TargetsHosts: false, InternalOnly: true},
 }
 

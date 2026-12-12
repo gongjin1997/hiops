@@ -12,7 +12,9 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,6 +24,7 @@ import (
 	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/environment"
 	"hiops/internal/execution"
+	"hiops/internal/ops"
 	"hiops/internal/outbound"
 	"hiops/internal/store"
 
@@ -37,6 +40,7 @@ func (s *Server) buildExecutionAdapter() execution.TemplateStepAdapter {
 		"sqlTool":      true,
 		"script":       true,
 		"sendFile":     true,
+		"sendArtifact": true,
 		"serviceCheck": true,
 	}
 	return execution.TemplateStepAdapter{
@@ -51,6 +55,8 @@ func (s *Server) buildExecutionAdapter() execution.TemplateStepAdapter {
 				return root.dispatchKernelHostScript(ctx, req)
 			case "sendFile":
 				return root.dispatchKernelSendFile(ctx, req)
+			case "sendArtifact":
+				return root.dispatchKernelSendArtifact(ctx, req)
 			case "serviceCheck":
 				return root.dispatchKernelServiceCheck(ctx, req)
 			default:
@@ -478,6 +484,157 @@ FROM node_agents WHERE project_id=$1 AND name=$2 AND disabled_at IS NULL AND ret
 		ExternalRef: "basic:" + req.EnvID + ":" + targetID,
 		Message:     fmt.Sprintf("已下发文件到 %s:%s", nodeName, in.Path),
 	}, nil
+}
+
+// dispatchKernelSendArtifact queues a streaming stage-artifact download work order on Go Agent (B02 Step 2).
+func (s *Server) dispatchKernelSendArtifact(ctx context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {
+	var in struct {
+		VersionID   string `json:"versionId"`
+		ArtifactID  string `json:"artifactId"`
+		Filename    string `json:"filename"`
+		Product     string `json:"product"`
+		Version     string `json:"version"`
+		ServiceName string `json:"serviceName"`
+		StageRoot   string `json:"stageRoot"`
+		Timeout     int    `json:"timeout"`
+	}
+	if err := json.Unmarshal(req.StepInput, &in); err != nil {
+		return execution.DispatchResult{}, fmt.Errorf("sendArtifact 输入解析失败: %w", err)
+	}
+	host := strings.TrimSpace(req.TargetKey)
+	if host == "" || strings.TrimSpace(in.VersionID) == "" || strings.TrimSpace(in.ArtifactID) == "" {
+		return execution.DispatchResult{}, errors.New("sendArtifact 步骤缺少目标主机、版本编号或制品编号")
+	}
+	var storageLoc, artSHA, artPath, artName string
+	var artSize int64
+	if err := s.DB.QueryRowContext(ctx, `SELECT coalesce(storage_location,''), lower(coalesce(sha256,'')), coalesce(size_bytes,0), coalesce(rel_path,''), coalesce(name,'')
+FROM delivery_version_artifacts WHERE version_id=$1 AND artifact_id=$2 LIMIT 1`, in.VersionID, in.ArtifactID).Scan(
+		&storageLoc, &artSHA, &artSize, &artPath, &artName,
+	); err != nil {
+		return execution.DispatchResult{}, fmt.Errorf("版本制品 %s 不存在: %w", in.ArtifactID, err)
+	}
+	if strings.TrimSpace(storageLoc) == "" || len(artSHA) != 64 {
+		return execution.DispatchResult{}, fmt.Errorf("制品 %s 缺少有效存储位置或 SHA-256 摘要", in.ArtifactID)
+	}
+	if _, err := os.Stat(storageLoc); err != nil {
+		return execution.DispatchResult{}, fmt.Errorf("制品 %s 存储文件不可访问: %w", in.ArtifactID, err)
+	}
+
+	var nodeID, nodeEnv, nodeName, nodeAddr, tokenHash string
+	if err := s.DB.QueryRowContext(ctx, `SELECT id, environment, name, coalesce(address,''), token_hash
+FROM node_agents WHERE project_id=$1 AND name=$2 AND disabled_at IS NULL AND retired_at IS NULL ORDER BY id LIMIT 1`, req.EnvID, host).Scan(
+		&nodeID, &nodeEnv, &nodeName, &nodeAddr, &tokenHash,
+	); err != nil {
+		return execution.DispatchResult{}, fmt.Errorf("目标主机 %s 未在线注册: %w", host, err)
+	}
+	target, err := s.OpenEnvironment(ctx, req.EnvID)
+	if err != nil {
+		return execution.DispatchResult{}, err
+	}
+
+	stageRoot := strings.TrimSpace(in.StageRoot)
+	if stageRoot == "" {
+		stageRoot = environment.DefaultStageRoot
+	}
+	filename := strings.TrimSpace(in.Filename)
+	if filename == "" {
+		filename = filepath.Base(filepath.FromSlash(artPath))
+	}
+	if filename == "" || filename == "." || filename == "/" {
+		filename = artName
+	}
+	relPath := path.Join(strings.TrimSpace(in.Product), strings.TrimSpace(in.Version), strings.TrimSpace(in.ServiceName), filename)
+	timeout := in.Timeout
+	if timeout <= 0 {
+		timeout = 600
+	}
+	work := agentproto.OperationWork{
+		Timeout: timeout,
+		StageArtifact: &agentproto.StageArtifactWork{
+			StageRoot:  stageRoot,
+			RelPath:    relPath,
+			VersionID:  in.VersionID,
+			ArtifactID: in.ArtifactID,
+		},
+	}
+	paramsJSON, _ := json.Marshal(work)
+	jobID, taskID, targetID := store.UID(), store.UID(), store.UID()
+	fpSum := sha256.Sum256([]byte("stage-artifact:" + req.RunID + ":" + req.StepID + ":" + host + ":" + in.ArtifactID + ":" + req.IdempotencyKey))
+	fp := hex.EncodeToString(fpSum[:])
+
+	tx, err := target.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return execution.DispatchResult{}, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
+ VALUES($1,$2,$3,'sendfile','running',$4,$5,1,$6,'execution-kernel','execution-kernel',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
+		jobID, "kernel:sendArtifact:"+filename, target.LegacyAppID(), string(paramsJSON), timeout, req.RunID); err != nil {
+		return execution.DispatchResult{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_jobs(job,kind,parameters,payload,size_bytes,digest,requester,request_key,fingerprint,deadline)
+ VALUES($1,'sendfile',$2,NULL,$3,$4,'execution-kernel',NULL,$5,clock_timestamp()+make_interval(secs=>$6))`,
+		jobID, string(paramsJSON), artSize, artSHA, fp, timeout); err != nil {
+		return execution.DispatchResult{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,timeout_second,created_date)
+ VALUES($1,$2,'new','sendfile',1,$3,clock_timestamp())`, taskID, jobID, timeout); err != nil {
+		return execution.DispatchResult{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_task_hosts(task_oid,host_name) VALUES($1,$2)`, taskID, nodeName); err != nil {
+		return execution.DispatchResult{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,transport)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,1,'queued','agent')`,
+		targetID, jobID, taskID, nodeID, nodeName, nodeAddr, nodeEnv, tokenHash); err != nil {
+		return execution.DispatchResult{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return execution.DispatchResult{}, err
+	}
+	return execution.DispatchResult{
+		Done:        false,
+		Status:      execution.StatusRunning,
+		ExternalRef: "basic:" + req.EnvID + ":" + targetID,
+		Message:     fmt.Sprintf("已下发制品 %s 到 %s:%s/%s", filename, nodeName, stageRoot, relPath),
+	}, nil
+}
+
+// sendKernelStageArtifact streams a product-version artifact directly from local storage to Go Agent
+// in O(1) memory when handling GET /operations/{id}/file for sendArtifact work orders (B02 Step 2).
+func (s *Server) sendKernelStageArtifact(w http.ResponseWriter, r *http.Request, _ *sql.Tx, _ ops.BasicNodeIdentity, c ops.BasicClaim) bool {
+	if len(c.Parameters()) == 0 {
+		return false
+	}
+	var work agentproto.OperationWork
+	if err := json.Unmarshal(c.Parameters(), &work); err != nil || work.StageArtifact == nil {
+		return false
+	}
+	var storageLoc string
+	if err := s.DB.QueryRowContext(r.Context(), `SELECT coalesce(storage_location,'')
+FROM delivery_version_artifacts WHERE version_id=$1 AND artifact_id=$2 LIMIT 1`,
+		work.StageArtifact.VersionID, work.StageArtifact.ArtifactID).Scan(&storageLoc); err != nil || strings.TrimSpace(storageLoc) == "" {
+		http.Error(w, "版本制品存储路径不存在", http.StatusNotFound)
+		return true
+	}
+	f, err := os.Open(storageLoc)
+	if err != nil {
+		http.Error(w, "读取版本制品失败", http.StatusNotFound)
+		return true
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		http.Error(w, "版本制品不是有效常规文件", http.StatusNotFound)
+		return true
+	}
+	s.platformServer().stageArtifactDownloads.Add(1)
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
+	w.Header().Set("Cache-Control", "no-store")
+	buf := make([]byte, 256<<10)
+	_, _ = io.CopyBuffer(w, f, buf)
+	return true
 }
 
 func (s *Server) queryKernelBasicTarget(ctx context.Context, extRef string) (execution.QueryResult, error) {

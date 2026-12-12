@@ -120,6 +120,9 @@ func (a *agent) ApplyBasicOperation(ctx context.Context, w *agentproto.Operation
 	if w.IACScript != nil {
 		return a.RunIACScriptOperation(ctx, w), false
 	}
+	if w.Kind == "sendfile" && w.StageArtifact != nil {
+		return a.receiveStageArtifact(ctx, w), false
+	}
 	var out agentproto.OperationResult
 	var err error
 	if w.Kind == "runscript" && w.ScriptDigest == "" {
@@ -436,4 +439,126 @@ func basicCheck(ctx context.Context, name string) (string, error) {
 		return "", basicFileError("节点检查未成功退出")
 	}
 	return strings.TrimSpace(string(data)), nil
+}
+
+// receiveStageArtifact handles B02 Step 2 delivery artifact staging:
+// - Validates relative destination inside StageRoot (default /var/lib/hiops/stage);
+// - Skips HTTP download completely if target file already exists with matching SHA-256 (idempotent);
+// - Otherwise streams from GET /operations/{id}/file in O(1) RAM, verifies SHA-256, and atomically renames.
+func (a *agent) receiveStageArtifact(ctx context.Context, w *agentproto.OperationWork) agentproto.OperationResult {
+	var out agentproto.OperationResult
+	if w.StageArtifact == nil || len(w.SHA256) != 64 || w.Size < 0 || w.Size > (1<<30)-1 {
+		out.Message = "制品下发元数据无效"
+		return out
+	}
+	stageRoot := strings.TrimSpace(w.StageArtifact.StageRoot)
+	if stageRoot == "" {
+		stageRoot = "/var/lib/hiops/stage"
+	}
+	if !filepath.IsAbs(stageRoot) || strings.Contains(stageRoot, "..") || strings.ContainsAny(stageRoot, "\x00") {
+		out.Message = "制品暂存根目录无效"
+		return out
+	}
+	rawRel := strings.TrimSpace(w.StageArtifact.RelPath)
+	if rawRel == "" || strings.HasPrefix(rawRel, "/") || strings.ContainsAny(rawRel, "\\\x00") {
+		out.Message = "制品相对路径无效"
+		return out
+	}
+	cleanRel := filepath.Clean(filepath.FromSlash(rawRel))
+	if cleanRel == "." || cleanRel == ".." || strings.HasPrefix(cleanRel, ".."+string(filepath.Separator)) || filepath.IsAbs(cleanRel) {
+		out.Message = "制品相对路径越界"
+		return out
+	}
+	if err := os.MkdirAll(stageRoot, 0o755); err != nil {
+		out.Message = "创建制品暂存目录失败"
+		return out
+	}
+	root, err := os.OpenRoot(stageRoot)
+	if err != nil {
+		out.Message = "打开制品暂存目录失败"
+		return out
+	}
+	defer root.Close()
+
+	// 1. Idempotency check BEFORE opening any HTTP download stream.
+	if existing, openErr := root.Open(cleanRel); openErr == nil {
+		info, statErr := existing.Stat()
+		if statErr == nil && info.Mode().IsRegular() && info.Size() == w.Size {
+			h := sha256.New()
+			buf := make([]byte, 256<<10)
+			_, copyErr := io.CopyBuffer(h, existing, buf)
+			_ = existing.Close()
+			if copyErr == nil && strings.EqualFold(hex.EncodeToString(h.Sum(nil)), w.SHA256) {
+				return agentproto.OperationResult{
+					Success:              true,
+					SHA256:               w.SHA256,
+					StageArtifactSkipped: true,
+					Message:              "制品已存在且摘要一致，跳过下载",
+				}
+			}
+		} else {
+			_ = existing.Close()
+		}
+	}
+
+	// 2. Stream artifact from platform using lease-authenticated GET /operations/{id}/file.
+	res, err := a.Request(ctx, "GET", agentproto.OperationPrefix+w.ID+"/file", w.Lease, nil)
+	if err != nil {
+		out.Message = "无法从平台下载制品"
+		return out
+	}
+	defer res.Body.Close()
+
+	dir := filepath.Dir(cleanRel)
+	if dir != "" && dir != "." {
+		if err := root.MkdirAll(dir, 0o755); err != nil {
+			out.Message = "创建制品服务目录失败"
+			return out
+		}
+	}
+	tmp := filepath.Join(dir, ".hiops-stage-"+rand.Text())
+	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		out.Message = "创建制品临时文件失败"
+		return out
+	}
+	defer root.Remove(tmp)
+
+	h := sha256.New()
+	buf := make([]byte, 256<<10)
+	n, copyErr := io.CopyBuffer(io.MultiWriter(f, h), io.LimitReader(res.Body, w.Size+1), buf)
+	gotSHA := hex.EncodeToString(h.Sum(nil))
+	if copyErr != nil {
+		_ = f.Close()
+		out.Message = "下载制品传输中断"
+		return out
+	}
+	if n != w.Size || !strings.EqualFold(gotSHA, w.SHA256) {
+		_ = f.Close()
+		out.Message = fmt.Sprintf("制品下载摘要不符（期望 %s，实际 %s）", w.SHA256, gotSHA)
+		return out
+	}
+	if err := f.Chmod(0o644); err != nil {
+		_ = f.Close()
+		out.Message = "设置制品文件权限失败"
+		return out
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		out.Message = "刷新制品文件落盘失败"
+		return out
+	}
+	if err := f.Close(); err != nil {
+		out.Message = "关闭制品临时文件失败"
+		return out
+	}
+	if err := root.Rename(tmp, cleanRel); err != nil {
+		out.Message = "原子落盘制品文件失败"
+		return out
+	}
+	return agentproto.OperationResult{
+		Success: true,
+		SHA256:  w.SHA256,
+		Message: filepath.Join(stageRoot, cleanRel),
+	}
 }
