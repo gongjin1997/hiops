@@ -372,11 +372,24 @@ func VerifyManifestSignature(m ManifestV2, pub ed25519.PublicKey) bool {
 	return ed25519.Verify(pub, payload, sig)
 }
 
+func tierRankForDAG(tier string) int {
+	switch strings.ToUpper(strings.TrimSpace(tier)) {
+	case "1", "M1":
+		return 1
+	case "2", "M2":
+		return 2
+	default:
+		return 3
+	}
+}
+
 func validateServiceDAG(services []ServiceSpec) error {
 	inDeg := make(map[string]int, len(services))
 	adj := make(map[string][]string, len(services))
+	tierByName := make(map[string]string, len(services))
 	for _, s := range services {
 		inDeg[s.Name] = 0
+		tierByName[s.Name] = s.Tier
 	}
 	for _, s := range services {
 		seen := map[string]bool{}
@@ -388,8 +401,13 @@ func validateServiceDAG(services []ServiceSpec) error {
 			if dep == s.Name {
 				return fmt.Errorf("服务 %s 不能依赖自身", s.Name)
 			}
-			if _, ok := inDeg[dep]; !ok {
+			depTier, ok := tierByName[dep]
+			if !ok {
 				return fmt.Errorf("服务 %s 依赖不存在的服务 %s", s.Name, dep)
+			}
+			// Decision D4: tier is the outer barrier (M1 -> M2 -> M3); dependsOn may NOT point to a later tier.
+			if tierRankForDAG(depTier) > tierRankForDAG(s.Tier) {
+				return fmt.Errorf("服务 %s（%s）不能依赖更晚层级的服务 %s（%s）", s.Name, s.Tier, dep, depTier)
 			}
 			seen[dep] = true
 			adj[dep] = append(adj[dep], s.Name)
@@ -415,7 +433,13 @@ func validateServiceDAG(services []ServiceSpec) error {
 		}
 	}
 	if visited != len(services) {
-		return errors.New("清单中服务依赖关系（dependsOn）存在循环依赖")
+		var cyclic []string
+		for _, s := range services {
+			if inDeg[s.Name] > 0 {
+				cyclic = append(cyclic, s.Name)
+			}
+		}
+		return fmt.Errorf("清单中服务依赖关系（dependsOn）存在循环依赖：%s", strings.Join(cyclic, "、"))
 	}
 	return nil
 }

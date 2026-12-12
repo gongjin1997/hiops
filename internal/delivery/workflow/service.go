@@ -778,25 +778,12 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		return pv, nil
 	}
 
-	// Build step key map by service so DAG dependencies wire step-to-step cleanly.
-	itemStepKeysBySvc := map[string][]string{}
-	for _, it := range execItems {
-		itemStepKeysBySvc[it.ServiceName] = append(itemStepKeysBySvc[it.ServiceName], "item:"+it.ID)
-	}
-
-	// Track previous sequential M1/M2 step keys when no explicit DependsOn is declared (Decision D4).
-	hasAnyExplicitDeps := false
-	for _, it := range execItems {
-		if len(it.DependsOn) > 0 {
-			hasAnyExplicitDeps = true
-			break
-		}
-	}
+	// Decision D4 (P5-20): strict outer tier barriers (M1->M2->M3 forward, M3->M2->M1 rollback),
+	// sequential M1/M2 fail-fast, parallel M3 with intra-tier dependency skipping only.
+	d4StepDeps, d4CancelOthers := BuildStepDAGDeps(execItems, proj.Scenario == ScenarioRollback)
 
 	steps := make([]execution.StepSpec, 0, len(execItems))
 	stepKeyToItemID := make(map[string]string, len(execItems))
-	var prevSeqStepKey string
-	var prevM1Keys, prevM2Keys []string
 
 	for _, it := range execItems {
 		stepKey := "item:" + it.ID
@@ -814,44 +801,7 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 			}
 		}
 
-		// Compute step-level DependsOn.
-		var deps []string
-		depSeen := map[string]bool{}
-		addDep := func(k string) {
-			if k != "" && k != stepKey && !depSeen[k] {
-				depSeen[k] = true
-				deps = append(deps, k)
-			}
-		}
-		if hasAnyExplicitDeps {
-			for _, depSvc := range it.DependsOn {
-				for _, dk := range itemStepKeysBySvc[depSvc] {
-					addDep(dk)
-				}
-			}
-		} else {
-			// Decision D4 tier fallback: M1 sequential, M2 sequential after M1, M3 parallel after M1/M2.
-			switch normalizeTier(it.Tier) {
-			case "M1":
-				addDep(prevSeqStepKey)
-				prevSeqStepKey = stepKey
-				prevM1Keys = append(prevM1Keys, stepKey)
-			case "M2":
-				addDep(prevSeqStepKey)
-				for _, k := range prevM1Keys {
-					addDep(k)
-				}
-				prevSeqStepKey = stepKey
-				prevM2Keys = append(prevM2Keys, stepKey)
-			default: // M3 parallel
-				for _, k := range prevM1Keys {
-					addDep(k)
-				}
-				for _, k := range prevM2Keys {
-					addDep(k)
-				}
-			}
-		}
+		deps := d4StepDeps[stepKey]
 
 		stepType, inputObj, stepErr := buildStepSpecForItem(proj, it, pv, svcSpec, paramSnapshotID)
 		if stepErr != nil {
@@ -872,7 +822,7 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		if timeoutSec <= 0 {
 			timeoutSec = 300
 		}
-		cancelOthers := normalizeTier(it.Tier) != "M3"
+		cancelOthers := d4CancelOthers[stepKey]
 		pol := execution.StepPolicy{
 			RetryCount:              svcSpec.FailurePolicy.RetryCount,
 			RetryIntervalSeconds:    svcSpec.FailurePolicy.RetryIntervalSeconds,

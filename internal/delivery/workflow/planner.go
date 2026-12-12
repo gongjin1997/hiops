@@ -17,10 +17,12 @@ import (
 	"hiops/internal/store"
 )
 
-// ComputePlanDigest computes the canonical immutable SHA-256 digest of a delivery plan
-// used to bind Change approval (方案 6.14 / 问题 38 / P5-03).
+// ComputePlanDigest computes the canonical immutable SHA-256 digest of a delivery plan,
+// including execution order (Seq & Tier per Decision D4).
 func ComputePlanDigest(product, scenario, targetVersionID string, items []PlanItem) string {
 	type canonicalItem struct {
+		Seq            int               `json:"seq"`
+		Tier           string            `json:"tier"`
 		ServiceName    string            `json:"serviceName"`
 		TargetKey      string            `json:"targetKey"`
 		TargetKind     string            `json:"targetKind"`
@@ -35,8 +37,14 @@ func ComputePlanDigest(product, scenario, targetVersionID string, items []PlanIt
 		Spec           map[string]string `json:"spec"`
 	}
 	canon := make([]canonicalItem, 0, len(items))
-	for _, it := range items {
+	for i, it := range items {
+		seq := it.Seq
+		if seq <= 0 {
+			seq = i + 1
+		}
 		canon = append(canon, canonicalItem{
+			Seq:            seq,
+			Tier:           normalizeTier(it.Tier),
 			ServiceName:    it.ServiceName,
 			TargetKey:      it.TargetKey,
 			TargetKind:     it.TargetKind,
@@ -52,6 +60,9 @@ func ComputePlanDigest(product, scenario, targetVersionID string, items []PlanIt
 		})
 	}
 	slices.SortFunc(canon, func(a, b canonicalItem) int {
+		if a.Seq != b.Seq {
+			return a.Seq - b.Seq
+		}
 		if c := strings.Compare(a.ServiceName, b.ServiceName); c != 0 {
 			return c
 		}
@@ -125,7 +136,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 
 	// Index artifacts & scripts of target version by service for digest calculation.
 	serviceArtifactDigest := computeVersionServiceDigests(targetPV)
-	orderedServices := orderServicesByDAGOrTier(targetPV.Services)
+	orderedServices := OrderServicesByTierAndDAG(targetPV.Services, proj.Scenario == ScenarioRollback)
 
 	// Precompute version diff sets for upgrade scenario (from liveVersionID -> changed services).
 	changedBySourceVer := map[string]map[string]bool{}
@@ -471,51 +482,63 @@ func computeVersionServiceDigests(pv version.ProductVersion) map[string]string {
 	return out
 }
 
-// orderServicesByDAGOrTier implements User Decision D4:
-// if any service declares explicit DependsOn, topologically sort respecting DependsOn (tie-breaking by tier/name);
-// otherwise derive implicit M1 -> M2 -> M3 sequential/parallel order.
-func orderServicesByDAGOrTier(services []version.ServiceSpec) []version.ServiceSpec {
+// OrderServicesByTierAndDAG implements Decision D4 (P5-20):
+// - Tier is always the outer barrier: M1 -> M2 -> M3 (or M3 -> M2 -> M1 when reverse=true for rollback).
+// - Service dependsOn orders ONLY within the same tier (reversed during rollback so dependents roll back first).
+func OrderServicesByTierAndDAG(services []version.ServiceSpec, reverse bool) []version.ServiceSpec {
 	if len(services) <= 1 {
 		return append([]version.ServiceSpec(nil), services...)
 	}
-	hasExplicit := false
+	buckets := map[string][]version.ServiceSpec{
+		"M1": {},
+		"M2": {},
+		"M3": {},
+	}
+	for _, s := range services {
+		t := normalizeTier(s.Tier)
+		buckets[t] = append(buckets[t], s)
+	}
+	tierOrder := []string{"M1", "M2", "M3"}
+	if reverse {
+		tierOrder = []string{"M3", "M2", "M1"}
+	}
+	out := make([]version.ServiceSpec, 0, len(services))
+	for _, t := range tierOrder {
+		out = append(out, topoSortWithinTier(buckets[t], reverse)...)
+	}
+	return out
+}
+
+func topoSortWithinTier(services []version.ServiceSpec, reverse bool) []version.ServiceSpec {
+	if len(services) <= 1 {
+		return append([]version.ServiceSpec(nil), services...)
+	}
 	byName := make(map[string]version.ServiceSpec, len(services))
+	inDeg := make(map[string]int, len(services))
+	adj := make(map[string][]string, len(services))
 	for _, s := range services {
 		byName[s.Name] = s
-		if len(s.DependsOn) > 0 {
-			hasExplicit = true
-		}
-	}
-	tierRank := func(t string) int {
-		switch normalizeTier(t) {
-		case "M1":
-			return 1
-		case "M2":
-			return 2
-		default:
-			return 3
-		}
-	}
-	if !hasExplicit {
-		out := append([]version.ServiceSpec(nil), services...)
-		slices.SortFunc(out, func(a, b version.ServiceSpec) int {
-			if ra, rb := tierRank(a.Tier), tierRank(b.Tier); ra != rb {
-				return ra - rb
-			}
-			return strings.Compare(a.Name, b.Name)
-		})
-		return out
-	}
-	inDeg := make(map[string]int, len(services))
-	dependents := make(map[string][]string, len(services))
-	for _, s := range services {
 		inDeg[s.Name] = 0
 	}
 	for _, s := range services {
+		seen := map[string]bool{}
 		for _, dep := range s.DependsOn {
-			if _, ok := byName[dep]; ok {
+			dep = strings.TrimSpace(dep)
+			if dep == "" || dep == s.Name || seen[dep] {
+				continue
+			}
+			if _, inSameTier := byName[dep]; !inSameTier {
+				continue
+			}
+			seen[dep] = true
+			if !reverse {
+				// Forward: dep must run before s.
+				adj[dep] = append(adj[dep], s.Name)
 				inDeg[s.Name]++
-				dependents[dep] = append(dependents[dep], s.Name)
+			} else {
+				// Rollback: dependent s rolls back before dep.
+				adj[s.Name] = append(adj[s.Name], dep)
+				inDeg[dep]++
 			}
 		}
 	}
@@ -525,40 +548,125 @@ func orderServicesByDAGOrTier(services []version.ServiceSpec) []version.ServiceS
 			ready = append(ready, name)
 		}
 	}
-	sortReady := func() {
-		slices.SortFunc(ready, func(a, b string) int {
-			if ra, rb := tierRank(byName[a].Tier), tierRank(byName[b].Tier); ra != rb {
-				return ra - rb
-			}
-			return strings.Compare(a, b)
-		})
-	}
 	var out []version.ServiceSpec
 	for len(ready) > 0 {
-		sortReady()
+		slices.Sort(ready)
 		cur := ready[0]
 		ready = ready[1:]
 		out = append(out, byName[cur])
-		for _, next := range dependents[cur] {
-			inDeg[next]--
-			if inDeg[next] == 0 {
-				ready = append(ready, next)
+		for _, nxt := range adj[cur] {
+			inDeg[nxt]--
+			if inDeg[nxt] == 0 {
+				ready = append(ready, nxt)
 			}
 		}
 	}
-	// Fallback append if malformed cycle ever slipped past validation.
 	if len(out) < len(services) {
 		placed := map[string]bool{}
 		for _, s := range out {
 			placed[s.Name] = true
 		}
+		var rem []version.ServiceSpec
 		for _, s := range services {
 			if !placed[s.Name] {
-				out = append(out, s)
+				rem = append(rem, s)
 			}
 		}
+		slices.SortFunc(rem, func(a, b version.ServiceSpec) int { return strings.Compare(a.Name, b.Name) })
+		out = append(out, rem...)
 	}
 	return out
+}
+
+// BuildStepDAGDeps computes per-step DependsOn keys and CancelOthersOnFailure flags
+// under Decision D4 (P5-20):
+//   - Outer barrier: M1 -> M2 -> M3 (forward) or M3 -> M2 -> M1 (rollback). Every step in a later
+//     tier depends on ALL steps in strictly earlier tiers.
+//   - Within M1 and M2: sequential execution in planned topological order, fail-fast (cancelOthers=true).
+//   - Within M3: parallel execution respecting intra-tier dependsOn only (reversed on rollback),
+//     failure skips ONLY dependent M3 services (cancelOthers=false).
+func BuildStepDAGDeps(items []PlanItem, reverse bool) (map[string][]string, map[string]bool) {
+	stepDeps := make(map[string][]string, len(items))
+	cancelOthers := make(map[string]bool, len(items))
+
+	tierOrder := []string{"M1", "M2", "M3"}
+	if reverse {
+		tierOrder = []string{"M3", "M2", "M1"}
+	}
+
+	itemsByTier := map[string][]PlanItem{"M1": {}, "M2": {}, "M3": {}}
+	for _, it := range items {
+		t := normalizeTier(it.Tier)
+		itemsByTier[t] = append(itemsByTier[t], it)
+	}
+
+	var prevTierStepKeys []string
+	for _, t := range tierOrder {
+		tierItems := itemsByTier[t]
+		if len(tierItems) == 0 {
+			continue
+		}
+		tierKeysBySvc := make(map[string][]string)
+		for _, it := range tierItems {
+			tierKeysBySvc[it.ServiceName] = append(tierKeysBySvc[it.ServiceName], "item:"+it.ID)
+		}
+		// Reverse intra-tier lookup for rollback: service -> services in the same tier that depend on it.
+		revIntraDeps := make(map[string][]string)
+		if reverse {
+			for _, it := range tierItems {
+				for _, dep := range it.DependsOn {
+					if _, inTier := tierKeysBySvc[dep]; inTier && dep != it.ServiceName {
+						revIntraDeps[dep] = append(revIntraDeps[dep], it.ServiceName)
+					}
+				}
+			}
+		}
+
+		var prevSeqInTier string
+		var thisTierKeys []string
+		for _, it := range tierItems {
+			stepKey := "item:" + it.ID
+			thisTierKeys = append(thisTierKeys, stepKey)
+			var deps []string
+			seen := map[string]bool{}
+			addDep := func(k string) {
+				if k != "" && k != stepKey && !seen[k] {
+					seen[k] = true
+					deps = append(deps, k)
+				}
+			}
+			// 1. Strict outer tier barrier: wait for ALL steps in all previous tiers.
+			for _, pk := range prevTierStepKeys {
+				addDep(pk)
+			}
+			// 2. Intra-tier ordering.
+			if t == "M1" || t == "M2" {
+				// Sequential within M1 / M2; failure stops remaining steps in tier and later tiers.
+				addDep(prevSeqInTier)
+				prevSeqInTier = stepKey
+				cancelOthers[stepKey] = true
+			} else {
+				// M3 parallel: only depend on intra-tier dependsOn (or dependents on rollback).
+				if !reverse {
+					for _, depSvc := range it.DependsOn {
+						for _, dk := range tierKeysBySvc[depSvc] {
+							addDep(dk)
+						}
+					}
+				} else {
+					for _, dependentSvc := range revIntraDeps[it.ServiceName] {
+						for _, dk := range tierKeysBySvc[dependentSvc] {
+							addDep(dk)
+						}
+					}
+				}
+				cancelOthers[stepKey] = false
+			}
+			stepDeps[stepKey] = deps
+		}
+		prevTierStepKeys = append(prevTierStepKeys, thisTierKeys...)
+	}
+	return stepDeps, cancelOthers
 }
 
 func normalizeTier(t string) string {

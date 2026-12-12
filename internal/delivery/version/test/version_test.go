@@ -349,3 +349,54 @@ func TestVersionArtifactDirectReleaseOnRealAgentPostgres(t *testing.T) {
 	}
 	t.Fatal("timed out waiting for real hiops-agent to stream and install kitted product version artifact")
 }
+
+func TestD4ManifestRejectsLaterTierDependencyAndCycle(t *testing.T) {
+	sha := strings.Repeat("a", 64)
+	mkManifest := func(servicesJSON string) []byte {
+		return []byte(`{
+			"formatVersion": 2,
+			"product": "d4-erp",
+			"version": "1.0.0",
+			"artifactory": [{"id":"a1","type":"file","name":"pkg.tgz","service":"s1","version":"1.0.0","path":"/pkg.tgz","checksum_sha256":"` + sha + `"}],
+			"services": ` + servicesJSON + `
+		}`)
+	}
+
+	// 1. M1 depending on M2 must be rejected and name both services.
+	raw1 := mkManifest(`[
+		{"name":"db","tier":"M1","dependsOn":["auth"],"deployMode":"none"},
+		{"name":"auth","tier":"M2","deployMode":"none"}
+	]`)
+	if _, _, _, err := version.ParseAndValidateManifestV2(raw1, nil, false); err == nil || !strings.Contains(err.Error(), "db") || !strings.Contains(err.Error(), "auth") {
+		t.Fatalf("expected M1->M2 dependency rejection naming db and auth, got err=%v", err)
+	}
+
+	// 2. M2 depending on M3 must be rejected and name both services.
+	raw2 := mkManifest(`[
+		{"name":"auth","tier":"M2","dependsOn":["api"],"deployMode":"none"},
+		{"name":"api","tier":"M3","deployMode":"none"}
+	]`)
+	if _, _, _, err := version.ParseAndValidateManifestV2(raw2, nil, false); err == nil || !strings.Contains(err.Error(), "auth") || !strings.Contains(err.Error(), "api") {
+		t.Fatalf("expected M2->M3 dependency rejection naming auth and api, got err=%v", err)
+	}
+
+	// 3. Cycle must be rejected and list the cyclic services.
+	raw3 := mkManifest(`[
+		{"name":"svc-a","tier":"M3","dependsOn":["svc-b"],"deployMode":"none"},
+		{"name":"svc-b","tier":"M3","dependsOn":["svc-a"],"deployMode":"none"}
+	]`)
+	if _, _, _, err := version.ParseAndValidateManifestV2(raw3, nil, false); err == nil || !strings.Contains(err.Error(), "svc-a") || !strings.Contains(err.Error(), "svc-b") {
+		t.Fatalf("expected cycle rejection naming svc-a and svc-b, got err=%v", err)
+	}
+
+	// 4. Earlier-tier dependency + intra-tier DAG must be accepted.
+	raw4 := mkManifest(`[
+		{"name":"db","tier":"M1","deployMode":"none"},
+		{"name":"auth","tier":"M2","dependsOn":["db"],"deployMode":"none"},
+		{"name":"order","tier":"M3","dependsOn":["auth"],"deployMode":"none"},
+		{"name":"gateway","tier":"M3","dependsOn":["order"],"deployMode":"none"}
+	]`)
+	if _, _, _, err := version.ParseAndValidateManifestV2(raw4, nil, false); err != nil {
+		t.Fatalf("expected valid D4 manifest to pass, got err=%v", err)
+	}
+}
