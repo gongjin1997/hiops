@@ -13,6 +13,7 @@ import (
 
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
+	"hiops/internal/httpx"
 	"hiops/internal/store"
 )
 
@@ -227,6 +228,17 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 				item.FromVersion = live.Version
 			}
 
+			if svc.DeployMode == "none" {
+				item.Action = ActionSkip
+				item.ExecutionStatus = "skipped"
+				item.CheckStatus = "passed"
+				item.ToVersion = targetPV.Version
+				item.ToVersionID = targetPV.ID
+				item.Reason = "版本声明无需部署"
+				items = append(items, item)
+				continue
+			}
+
 			switch proj.Scenario {
 			case ScenarioDeploy:
 				item.Action = ActionInstall
@@ -342,6 +354,52 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 	if len(items) == 0 {
 		return nil, targetPV, errors.New("未生成任何计划项，请检查目标版本服务与现场部署规划")
 	}
+
+	// B02 第 1 步: Validate every executable plan item has a real deploy mechanism (no silent startStep!).
+	var violations []httpx.GateViolation
+	seenBadSvc := map[string]bool{}
+	for _, it := range items {
+		if it.Action == ActionSkip || it.Action == ActionCheck {
+			continue
+		}
+		itemPV := targetPV
+		if it.ToVersionID != "" && it.ToVersionID != targetPV.ID {
+			if loaded, ok := prevVersionCache[it.ToVersionID]; ok {
+				itemPV = loaded
+			} else if loaded, gerr := s.VersionService.GetVersion(ctx, it.ToVersionID); gerr == nil {
+				itemPV = loaded
+			}
+		}
+		var svcSpec version.ServiceSpec
+		for _, sv := range itemPV.Services {
+			if sv.Name == it.ServiceName {
+				svcSpec = sv
+				break
+			}
+		}
+		if derr := version.ValidateServiceDeployability(svcSpec, itemPV.Scripts); derr != nil {
+			if !seenBadSvc[it.ServiceName] {
+				seenBadSvc[it.ServiceName] = true
+				violations = append(violations, httpx.GateViolation{
+					Gate:    "deploy_mode",
+					Code:    "DEPLOY_MODE_UNSUPPORTED",
+					Message: derr.Error(),
+					Target:  it.ServiceName,
+				})
+			}
+		}
+	}
+	if len(violations) > 0 {
+		msgs := make([]string, 0, len(violations))
+		for _, v := range violations {
+			msgs = append(msgs, v.Message)
+		}
+		return nil, targetPV, &GateError{
+			Status:     422,
+			Message:    "计划包含缺少可执行部署方式的服务：" + strings.Join(msgs, "；"),
+			Violations: violations,
+		}
+	}
 	return items, targetPV, nil
 }
 
@@ -351,6 +409,9 @@ type plannedTarget struct {
 }
 
 func resolvePlannedTargets(svc version.ServiceSpec, binding site.ServiceBinding, live []site.LiveInventoryEntry, scenario string) []plannedTarget {
+	if svc.DeployMode == "none" {
+		return []plannedTarget{{kind: "external", key: "none:" + svc.Name}}
+	}
 	if svc.DeployMode == "container" || svc.ContainerManifest != "" {
 		return []plannedTarget{{kind: "container", key: "container:" + svc.Name}}
 	}

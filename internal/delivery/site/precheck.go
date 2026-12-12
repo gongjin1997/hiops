@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"hiops/internal/delivery/version"
 	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
@@ -83,11 +84,29 @@ func (s *Service) RunPrecheck(ctx context.Context, envID, versionID, actorID, ac
 		}
 	}
 
+	// 2b. Deploy mode check (B02 第 1 步, non-waivable): every service must have a concrete deploy mechanism or deployMode="none".
+	deployModeFailed := 0
+	for _, sv := range pv.Services {
+		if derr := version.ValidateServiceDeployability(sv, pv.Scripts); derr != nil {
+			deployModeFailed++
+			addItem("deploy_mode", "", sv.Name, "部署方式检查", PrecheckFailed, derr.Error(), map[string]any{
+				"deployMode": sv.DeployMode,
+				"waivable":   false,
+			})
+		}
+	}
+	if deployModeFailed == 0 {
+		addItem("deploy_mode", "", "", "部署方式检查", PrecheckPassed, "版本内全部服务均具备可执行部署方式或已声明无需部署", nil)
+	}
+
 	// 3. Collect unique hosts from service bindings and inspect live node_agents state per host,
 	// plus verify platform-controlled K8s cluster integration when container services are present (P5-19).
 	hasContainerServices := false
 	hasHostServices := false
 	for _, sv := range pv.Services {
+		if sv.DeployMode == "none" {
+			continue
+		}
 		if sv.DeployMode == "container" || sv.ContainerManifest != "" {
 			hasContainerServices = true
 		} else if sv.SQLFile == "" {
@@ -293,6 +312,16 @@ func (s *Service) WaivePrecheckItem(ctx context.Context, envID, runID, itemID, r
 	}
 	if ownerEnv != envID {
 		return PrecheckRun{}, sql.ErrNoRows
+	}
+	var itemCategory string
+	if err := tx.QueryRowContext(ctx, `SELECT category FROM delivery_precheck_items WHERE id=$1 AND run_id=$2 AND status='failed'`, itemID, runID).Scan(&itemCategory); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return PrecheckRun{}, errors.New("未找到可豁免的失败预检项")
+		}
+		return PrecheckRun{}, err
+	}
+	if itemCategory == "deploy_mode" {
+		return PrecheckRun{}, errors.New("部署方式检查不可豁免，请修复产品版本或补充部署脚本")
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE delivery_precheck_items SET status='waived', waived_by=$3, waive_reason=$4, waived_at=now()
  WHERE id=$1 AND run_id=$2 AND status='failed'`, itemID, runID, actorID, reason)

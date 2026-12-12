@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS delivery_version_services (
   app text NOT NULL DEFAULT '',
   tier text NOT NULL DEFAULT 'M3' CHECK (tier IN ('M1', 'M2', 'M3')),
   depends_on jsonb NOT NULL DEFAULT '[]'::jsonb,
-  deploy_mode text NOT NULL DEFAULT 'template' CHECK (deploy_mode IN ('template', 'release', 'container')),
+  deploy_mode text NOT NULL DEFAULT 'template' CHECK (deploy_mode IN ('template', 'release', 'container', 'none')),
   template_ref text NOT NULL DEFAULT '',
   template_doc jsonb NOT NULL DEFAULT '{}'::jsonb,
   artifact_refs jsonb NOT NULL DEFAULT '[]'::jsonb,
@@ -113,4 +113,26 @@ CREATE TABLE IF NOT EXISTS delivery_version_script_approvals (
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (env_id, version_id, script_name)
 );
+`
+
+// DeployModeNoneSchema (Migration v153, B02 第 1 步) extends delivery_version_services.deploy_mode
+// to allow explicit 'none' declarations for registration-only services that require no deployment.
+const DeployModeNoneSchema = `
+DO $$
+DECLARE
+  con_name text;
+BEGIN
+  FOR con_name IN
+    SELECT c.conname
+    FROM pg_constraint c
+    WHERE c.conrelid = 'delivery_version_services'::regclass
+      AND c.contype = 'c'
+      AND pg_get_constraintdef(c.oid) ILIKE '%deploy_mode%'
+  LOOP
+    EXECUTE format('ALTER TABLE delivery_version_services DROP CONSTRAINT IF EXISTS %I', con_name);
+  END LOOP;
+  ALTER TABLE delivery_version_services
+    ADD CONSTRAINT delivery_version_services_deploy_mode_chk
+    CHECK (deploy_mode IN ('template', 'release', 'container', 'none'));
+END $$;
 `

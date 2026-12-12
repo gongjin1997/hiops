@@ -707,7 +707,19 @@ func (s *Service) dispatchKernelRun(ctx context.Context, proj Project, execItems
 			}
 		}
 
-		stepType, inputObj := buildStepSpecForItem(proj, it, pv, svcSpec, plainParams)
+		stepType, inputObj, stepErr := buildStepSpecForItem(proj, it, pv, svcSpec, plainParams)
+		if stepErr != nil {
+			return &GateError{
+				Status:  http.StatusUnprocessableEntity,
+				Message: stepErr.Error(),
+				Violations: []httpx.GateViolation{{
+					Gate:    "deploy_mode",
+					Code:    "DEPLOY_MODE_UNSUPPORTED",
+					Message: stepErr.Error(),
+					Target:  it.ServiceName,
+				}},
+			}
+		}
 		rawInput, _ := json.Marshal(inputObj)
 
 		timeoutSec := svcSpec.DeployTimeoutSeconds
@@ -782,8 +794,8 @@ func (s *Service) dispatchKernelRun(ctx context.Context, proj Project, execItems
 	return nil
 }
 
-func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, svcSpec version.ServiceSpec, plainParams map[string]string) (string, map[string]any) {
-	// Resolve plain params cleanly (strip "environment::" / "service:<svc>:" prefixes into simple map).
+func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, svcSpec version.ServiceSpec, plainParams map[string]string) (string, map[string]any, error) {
+	// Resolve plain params cleanly (strip "environment||" / "service|<svc>|" prefixes into simple map).
 	flatParams := map[string]string{}
 	for k, v := range plainParams {
 		if after, ok := strings.CutPrefix(k, "environment||"); ok {
@@ -804,6 +816,9 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 	}
 
 	if it.TargetKind == "container" || svcSpec.DeployMode == "container" || svcSpec.ContainerManifest != "" {
+		if strings.TrimSpace(svcSpec.ContainerManifest) == "" {
+			return "", nil, fmt.Errorf("服务 %s 没有可执行的部署方式：容器服务缺少容器清单", it.ServiceName)
+		}
 		return "containerDeploy", map[string]any{
 			"envId":             proj.EnvID,
 			"product":           proj.Product,
@@ -817,7 +832,7 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 			"spec":              it.Spec,
 			"params":            flatParams,
 			"managedByWorkflow": true,
-		}
+		}, nil
 	}
 	if it.TargetKind == "database" || svcSpec.SQLFile != "" {
 		sqlVer := svcSpec.SQLVersion
@@ -833,7 +848,7 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 			"connectionUrl": interp("${DB_JDBC_URL}"),
 			"username":      interp("${DB_USERNAME}"),
 			"password":      interp("${DB_PASSWORD}"),
-		}
+		}, nil
 	}
 	// Find matching script from product version for this service.
 	var matchedScript *version.ScriptEntry
@@ -855,13 +870,9 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 			"scriptContent": matchedScript.Content,
 			"hosts":         []string{it.TargetKey},
 			"params":        flatParams,
-		}
+		}, nil
 	}
-	// Default control completion when service has neither SQL nor script (e.g. metadata-only service).
-	return "startStep", map[string]any{
-		"serviceName": it.ServiceName,
-		"targetKey":   it.TargetKey,
-	}
+	return "", nil, fmt.Errorf("服务 %s 没有可执行的部署方式：版本里没有该服务的部署脚本、SQL 或容器清单", it.ServiceName)
 }
 
 // SyncExecution advances and reconciles the active kernel run into delivery_v2_plan_items

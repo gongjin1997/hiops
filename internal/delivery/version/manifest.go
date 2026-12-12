@@ -123,7 +123,7 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		if s.DeployMode == "" {
 			s.DeployMode = "template"
 		}
-		if s.DeployMode != "template" && s.DeployMode != "release" && s.DeployMode != "container" {
+		if s.DeployMode != "template" && s.DeployMode != "release" && s.DeployMode != "container" && s.DeployMode != "none" {
 			return ManifestV2{}, "", false, fmt.Errorf("服务 %s 的部署方式 %q 无效", s.Name, s.DeployMode)
 		}
 		if s.DefaultReplicas <= 0 {
@@ -160,6 +160,17 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		}
 	}
 
+	// B02 第 1 步: Host services with deployMode template/release must ship an executable deployment script.
+	var undeployable []string
+	for _, svc := range m.Services {
+		if err := ValidateServiceDeployability(svc, m.Scripts); err != nil {
+			undeployable = append(undeployable, err.Error())
+		}
+	}
+	if len(undeployable) > 0 {
+		return ManifestV2{}, "", false, errors.New(strings.Join(undeployable, "；"))
+	}
+
 	// Optional Ed25519 signature check (Decision D3: not mandatory by default).
 	signedVerified := false
 	if m.Signature != "" || requireSig {
@@ -180,6 +191,34 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 
 	sum := sha256.Sum256(raw)
 	return m, hex.EncodeToString(sum[:]), signedVerified, nil
+}
+
+// ValidateServiceDeployability verifies that a service in a product version has a real
+// executable deployment mechanism (script, SQL file, container manifest, or explicit deployMode="none").
+// Prevents silent no-op success (B02 第 1 步).
+func ValidateServiceDeployability(svc ServiceSpec, scripts []ScriptEntry) error {
+	mode := strings.TrimSpace(svc.DeployMode)
+	if mode == "none" {
+		return nil
+	}
+	if mode == "container" || strings.TrimSpace(svc.ContainerManifest) != "" {
+		if strings.TrimSpace(svc.ContainerManifest) == "" {
+			return fmt.Errorf("服务 %s 没有可执行的部署方式：容器服务缺少容器清单（containerManifest）", svc.Name)
+		}
+		return nil
+	}
+	if strings.TrimSpace(svc.SQLFile) != "" {
+		return nil
+	}
+	for _, sc := range scripts {
+		if strings.TrimSpace(sc.Service) == strings.TrimSpace(svc.Name) {
+			return nil
+		}
+	}
+	if mode == "template" {
+		return fmt.Errorf("服务 %s 按模板部署在交付主线暂不支持，请提供部署脚本", svc.Name)
+	}
+	return fmt.Errorf("服务 %s 没有可执行的部署方式：版本里没有该服务的部署脚本、SQL 或容器清单", svc.Name)
 }
 
 // VerifyManifestSignature verifies the Ed25519 signature over canonical ManifestV2 JSON.

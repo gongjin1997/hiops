@@ -224,6 +224,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 150, Name: "变更计划摘要审批外壳与发布并发下载安装上限", DDL: release.PlanApprovalSchema, PerEnvironment: false},
 		{Version: 151, Name: "运维作业执行账号表（凭据加密只写不读）", DDL: jobsapi.Schema, PerEnvironment: false},
 		{Version: 152, Name: "集成配置扩展支持平台直控 Kubernetes 集群（k8s_cluster）", DDL: k8s.Schema, PerEnvironment: false},
+		{Version: 153, Name: "产品版本服务部署方式支持显式声明无需部署（none）", DDL: version.DeployModeNoneSchema, PerEnvironment: false},
 	}
 }
 
