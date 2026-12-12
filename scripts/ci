@@ -60,13 +60,34 @@ begin_step "openapi & ts schema check"
 go run ./tools/genapitypes -check
 end_step "openapi & ts schema check"
 
-# 3. 前端 lint / test / build
+# 3. 前端 lint / test / build 与产物一致性检查（W11 / W14）
 begin_step "frontend lint & build"
 npm run lint --prefix ui
 if node -e 'const p = require("./ui/package.json"); process.exit(p.scripts && p.scripts.test ? 0 : 1)'; then
   npm test --prefix ui
 fi
+dist_before="$(mktemp)"
+dist_after="$(mktemp)"
+if [[ -d internal/web/dist ]]; then
+  (cd internal/web/dist && find . -type f | LC_ALL=C sort | xargs -r sha256sum) > "$dist_before"
+fi
 npm run build --prefix ui
+(cd internal/web/dist && find . -type f | LC_ALL=C sort | xargs -r sha256sum) > "$dist_after"
+if ! diff -u "$dist_before" "$dist_after"; then
+  rm -f "$dist_before" "$dist_after"
+  echo "FAIL: internal/web/dist 与当前前端源码构建产物不一致，请先执行 npm run build --prefix ui 并提交产物（W11/W14）" >&2
+  exit 1
+fi
+rm -f "$dist_before" "$dist_after"
+if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  if [[ -z "$(git status --porcelain -- ui/)" ]]; then
+    if ! git diff --exit-code -- internal/web/dist >/dev/null || [[ -n "$(git ls-files --others --exclude-standard -- internal/web/dist)" ]]; then
+      echo "FAIL: internal/web/dist 相对 HEAD 存在未提交差异（W11/W14）" >&2
+      git status --short -- internal/web/dist >&2
+      exit 1
+    fi
+  fi
+fi
 end_step "frontend lint & build"
 
 # 4. Go 编译、vet 与静态检查（全仓 gofmt + 静态分析门禁：unused / rowserrcheck / staticcheck SA* 全仓清零）

@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "lint": "eslint src && node scripts/check-styles.mjs && node scripts/check-glyphs.mjs && node scripts/check-rules.mjs",
+    "lint": "eslint src && node scripts/check-styles.mjs && node scripts/check-glyphs.mjs && node scripts/check-rules.mjs && node scripts/check-contract.mjs",
     "test": "vitest run",
     "check:nav": "vitest run src/app/test/routes.test.ts",
     "build": "npm run typecheck && npm run check:nav && vite build --outDir ../internal/web/dist --emptyOutDir",
