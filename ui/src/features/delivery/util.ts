@@ -270,9 +270,12 @@ export function parseVariableNames(raw: unknown): string[] {
   return [...new Set(out)];
 }
 
-/** 判定预检失败项是否允许豁免：deploy_mode 或后端标记 details.waivable === false 均不可豁免（B02）。 */
+/** 判定预检失败项是否允许豁免（B15）：仅 certificate_expiry、connectivity_db、port_check 三类可豁免。 */
 export function isPrecheckWaivable(item: { category?: string; details?: unknown }): boolean {
-  if (item.category === "deploy_mode") return false;
+  const cat = (item.category ?? "").trim();
+  if (cat !== "certificate_expiry" && cat !== "connectivity_db" && cat !== "port_check") {
+    return false;
+  }
   if (item.details && typeof item.details === "object") {
     const rec = item.details as Record<string, unknown>;
     if (rec.waivable === false) return false;

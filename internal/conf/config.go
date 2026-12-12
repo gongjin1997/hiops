@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -79,7 +80,8 @@ type AgentConfig struct {
 }
 
 type DeliveryConfig struct {
-	KitRoot string `yaml:"kit_root"`
+	KitRoot        string `yaml:"kit_root"`
+	PrecheckMaxAge string `yaml:"precheck_max_age"`
 }
 
 type SoftwareConfig struct {
@@ -299,7 +301,8 @@ var knownEnvVars = map[string]bool{
 	"HIOPS_AGENT_TOKEN_FILE":           true,
 
 	// delivery
-	"HIOPS_DELIVERY_KIT_ROOT": true,
+	"HIOPS_DELIVERY_KIT_ROOT":         true,
+	"HIOPS_DELIVERY_PRECHECK_MAX_AGE": true,
 
 	// software
 	"HIOPS_SOFTWARE_PACKAGE_ROOT": true,
@@ -357,6 +360,9 @@ func Default() Config {
 		},
 		Agent: AgentConfig{
 			ReportInventory: true,
+		},
+		Delivery: DeliveryConfig{
+			PrecheckMaxAge: "24h",
 		},
 	}
 }
@@ -580,6 +586,7 @@ func applyEnvOverrides(cfg *Config, env map[string]string) error {
 
 	// delivery
 	setString("HIOPS_DELIVERY_KIT_ROOT", &cfg.Delivery.KitRoot)
+	setString("HIOPS_DELIVERY_PRECHECK_MAX_AGE", &cfg.Delivery.PrecheckMaxAge)
 
 	// software
 	setString("HIOPS_SOFTWARE_PACKAGE_ROOT", &cfg.Software.PackageRoot)
@@ -775,6 +782,12 @@ func Validate(cfg Config, s Secrets) error {
 			return errors.New("HIOPS_UPGRADE_DIGEST 必须为 64 位十六进制 SHA-256 摘要")
 		}
 	}
+	if age := strings.TrimSpace(cfg.Delivery.PrecheckMaxAge); age != "" {
+		d, err := time.ParseDuration(age)
+		if err != nil || d <= 0 {
+			return errors.New("delivery.precheck_max_age（HIOPS_DELIVERY_PRECHECK_MAX_AGE）必须为正时间间隔，例如 24h")
+		}
+	}
 	if state := strings.TrimSpace(cfg.Upgrade.StateDir); state != "" && !filepath.IsAbs(state) {
 		return errors.New("HIOPS_UPGRADE_STATE_DIR 必须为绝对路径")
 	}
@@ -857,7 +870,7 @@ func (c Config) Summary(s Secrets) string {
 		fileStatus(c.Security.ConfigEnvWorkKeysFile, s.ConfigEnvWorkKeys),
 		fileStatus(c.Security.SM4WorkKeyFile, s.SM4WorkKey),
 		fileStatus(c.Security.InitialAdminPasswordFile, s.InitialAdminPassword))
-	fmt.Fprintf(&b, "  delivery.kit_root=%s\n", textOrUnset(c.Delivery.KitRoot))
+	fmt.Fprintf(&b, "  delivery.kit_root=%s delivery.precheck_max_age=%s\n", textOrUnset(c.Delivery.KitRoot), textOrUnset(c.Delivery.PrecheckMaxAge))
 	fmt.Fprintf(&b, "  software.package_root=%s software.stage_dir=%s\n",
 		textOrUnset(c.Software.PackageRoot), textOrUnset(c.Software.StageDir))
 	fmt.Fprintf(&b, "  audit.hmac_key=%s audit.gm_hmac_enabled=%t audit.gm_hmac_key=%s\n",

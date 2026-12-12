@@ -135,3 +135,17 @@ CREATE INDEX IF NOT EXISTS delivery_live_inventory_events_unack_idx
   ON delivery_live_inventory_events(env_id, target_key, at DESC)
   WHERE acknowledged_at IS NULL;
 `
+
+// PrecheckInputAndConnectionsSchema (Migration v168, B15) adds input_digest onto
+// delivery_precheck_runs for staleness binding and adds manifest-declared connections
+// onto delivery_product_versions and connection_name onto delivery_version_services.
+const PrecheckInputAndConnectionsSchema = `
+ALTER TABLE delivery_precheck_runs
+  ADD COLUMN IF NOT EXISTS input_digest text NOT NULL DEFAULT '';
+
+ALTER TABLE delivery_product_versions
+  ADD COLUMN IF NOT EXISTS connections jsonb NOT NULL DEFAULT '[]'::jsonb;
+
+ALTER TABLE delivery_version_services
+  ADD COLUMN IF NOT EXISTS connection_name text NOT NULL DEFAULT '';
+`

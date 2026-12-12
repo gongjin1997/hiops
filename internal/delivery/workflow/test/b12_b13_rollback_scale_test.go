@@ -287,6 +287,7 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 		"product": "b13-prod", "versionId": v100.ID,
 		"bindings": []map[string]any{{"serviceName": "web-svc", "targetEnvironment": "staging", "hosts": hosts[:2], "replicas": 2}},
 	}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v100.ID}, http.StatusCreated, nil)
 
 	var pScaleOutWarn workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{

@@ -278,13 +278,37 @@ func TestK8sClusterIntegrationAndContainerDeliveryE2EPostgres(t *testing.T) {
 	envID := h.EnvID
 	jdbcURL, dbUser, dbPass, _ := h.PGTargetSchema()
 
-	// Build sample-erp 1.0.0 and 1.1.0 WITH container service gateway-k8s into h.KitRoot!
-	if _, err := sampleproduct.BuildVersion(h.KitRoot, "1.0.0", sampleproduct.BuildOptions{IncludeContainer: true}); err != nil {
+	// Build sample-erp 1.0.0 and 1.1.0 WITH container service gateway-k8s into h.KitRoot,
+	// keeping only container & database services in this zero-agent K8s-only test so B15 non-waivable
+	// planning_hosts does not require host agents!
+	stripHostServices := func(built *sampleproduct.BuiltVersion) {
+		var keepSvcs []sampleproduct.ServiceSpec
+		for _, sv := range built.ManifestV2.Services {
+			if sv.DeployMode == "container" || sv.SQLFile != "" {
+				sv.DependsOn = nil
+				keepSvcs = append(keepSvcs, sv)
+			}
+		}
+		built.ManifestV2.Services = keepSvcs
+		built.ManifestV2.Scripts = nil
+		raw, err := json.MarshalIndent(built.ManifestV2, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(built.ManifestV2Path, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b100, err := sampleproduct.BuildVersion(h.KitRoot, "1.0.0", sampleproduct.BuildOptions{IncludeContainer: true})
+	if err != nil {
 		t.Fatalf("build 1.0.0 with container: %v", err)
 	}
-	if _, err := sampleproduct.BuildVersion(h.KitRoot, "1.1.0", sampleproduct.BuildOptions{IncludeContainer: true}); err != nil {
+	stripHostServices(b100)
+	b110, err := sampleproduct.BuildVersion(h.KitRoot, "1.1.0", sampleproduct.BuildOptions{IncludeContainer: true})
+	if err != nil {
 		t.Fatalf("build 1.1.0 with container: %v", err)
 	}
+	stripHostServices(b110)
 
 	// 1. Outbound guard test: unallowlisted metadata address must be rejected!
 	resp, body := doJSON(t, h, http.MethodPut, fmt.Sprintf("/api/v1/environments/%s/integrations/k8s_cluster", envID), map[string]any{
@@ -412,7 +436,7 @@ users:
 		t.Fatalf("save site plan failed (%d): %s", resp.StatusCode, body)
 	}
 
-	// Run precheck for 1.0.0 (k8s_cluster must pass; waive planning_hosts since we intentionally have 0 host agents in this K8s-only test).
+	// Run precheck for container-only version (k8s_cluster must pass with 0 node agents!).
 	runAndPassPrecheck := func(verID string) {
 		r, b := doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/site/prechecks", envID), map[string]any{
 			"versionId": verID,
@@ -435,19 +459,12 @@ users:
 			if it.Category == "k8s_cluster" && it.Status == "passed" {
 				k8sPassed = true
 			}
-			if it.Status == "failed" && it.Category == "planning_hosts" {
-				wr, wb := doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/site/prechecks/%s/items/%s/waive", envID, pc.ID, it.ID), map[string]any{
-					"reason": "本次仅部署容器服务 gateway-k8s",
-				})
-				if wr.StatusCode != http.StatusOK {
-					t.Fatalf("waive planning_hosts failed (%d): %s", wr.StatusCode, wb)
-				}
-			} else if it.Status == "failed" {
+			if it.Status == "failed" {
 				t.Fatalf("unexpected precheck failure: category=%s body=%s", it.Category, b)
 			}
 		}
-		if !k8sPassed {
-			t.Fatalf("expected k8s_cluster precheck item passed, got: %s", b)
+		if !k8sPassed || !pc.GateSatisfied {
+			t.Fatalf("expected k8s_cluster precheck passed & gateSatisfied, got: %s", b)
 		}
 	}
 	runAndPassPrecheck(v100ID)
@@ -527,6 +544,8 @@ users:
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("update site plan for scaleOut failed (%d): %s", resp.StatusCode, body)
 	}
+	// B15: Changing site plan invalidates previous precheck input_digest -> re-run precheck before scaleOut!
+	runAndPassPrecheck(v100ID)
 	runContainerWorkflow("k8s-scaleout-4", "scaleOut", v100ID)
 
 	resp, body = doJSON(t, h, http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/site/inventory/running-specs?product=sample-erp", envID), nil)

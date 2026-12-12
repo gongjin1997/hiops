@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"hiops/internal/objectstore"
 )
@@ -30,6 +31,7 @@ type Options struct {
 	OpenLibraryRead                  func(http.ResponseWriter, *http.Request, bool) (*sql.Tx, bool)
 	VersionSourceDir                 string
 	VersionSourceBucket              string
+	PrecheckMaxAge                   time.Duration
 	ParameterImport                  ParameterImportScope
 	ParameterImportSourceID          string // Optional deployment-provided source identity or revision.
 	AuthorizeKittingPublish          func(*http.Request, *sql.Tx) (bool, error)

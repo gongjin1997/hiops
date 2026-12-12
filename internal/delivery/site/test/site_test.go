@@ -226,39 +226,57 @@ func TestPrecheckGateWaiverAndLiveInventoryDriftDetectionPostgres(t *testing.T) 
 
 	var failedRun site.PrecheckRun
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": pv.ID}, http.StatusCreated, &failedRun)
-	if failedRun.GateSatisfied || failedRun.FailedCount < 2 {
-		t.Fatalf("expected precheck to fail on ghost host + unapproved scripts, got %+v", failedRun)
+	if failedRun.GateSatisfied || failedRun.FailedCount < 1 {
+		t.Fatalf("expected precheck to fail on ghost host, got %+v", failedRun)
 	}
 	okGate, violations := h.Server.SiteService().CheckPrecheckGate(ctx, h.EnvID, pv.ID)
-	if okGate || len(violations) < 2 {
+	if okGate || len(violations) < 1 {
 		t.Fatalf("expected CheckPrecheckGate to block deployment, got ok=%v violations=%+v", okGate, violations)
 	}
 
-	// Waiving every failed item with rationale flips gate to satisfied (empty reason rejected!).
-	toWaive := append([]site.PrecheckItem(nil), failedRun.Items...)
-	for _, it := range toWaive {
-		if it.Status != site.PrecheckFailed {
-			continue
+	// B15: Fake host_resources & exec_channel must be gone; waiving node_online MUST return 422 "该项不能豁免"!
+	for _, it := range failedRun.Items {
+		if it.Category == "scripts_approved" || it.Category == "host_resources" || it.Category == "exec_channel" {
+			t.Fatalf("B15/Z5: precheck must not include removed category %q: %+v", it.Category, it)
 		}
-		badWaive := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks/"+failedRun.ID+"/items/"+it.ID+"/waive", map[string]any{"reason": ""}, nil)
-		_ = badWaive.Body.Close()
-		if badWaive.StatusCode == http.StatusOK {
-			t.Fatal("expected waive without rationale to be rejected")
+		if it.Status == site.PrecheckFailed && it.Category == "node_online" {
+			wResp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks/"+failedRun.ID+"/items/"+it.ID+"/waive",
+				map[string]any{"reason": "尝试豁免离线节点"}, nil)
+			_ = wResp.Body.Close()
+			if wResp.StatusCode != http.StatusUnprocessableEntity {
+				t.Fatalf("B15: waiving node_online must return 422, got %d", wResp.StatusCode)
+			}
 		}
-		var updated site.PrecheckRun
-		h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks/"+failedRun.ID+"/items/"+it.ID+"/waive",
-			map[string]any{"reason": "测试环境临时豁免此预检项"}, http.StatusOK, &updated)
-		failedRun = updated
-	}
-	if !failedRun.GateSatisfied || failedRun.Status != site.PrecheckWaived {
-		t.Fatalf("expected waived precheck run to satisfy gate, got %+v", failedRun)
 	}
 
-	// Z5: Precheck must NOT include any scripts_approved item; binding real 3 online hiops-agent hosts makes precheck PASS!
-	for _, it := range failedRun.Items {
-		if it.Category == "scripts_approved" {
-			t.Fatalf("Z5: precheck must not include legacy scripts_approved item, got %+v", it)
+	// Verify waivable category (port_check) CAN be waived with rationale (empty reason rejected!).
+	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
+		"product":   sampleproduct.ProductCode,
+		"versionId": pv.ID,
+		"bindings": []map[string]any{
+			{"serviceName": "cfg-core", "targetEnvironment": "staging", "hosts": []string{h.Agents[0].Name}, "port": 18081, "replicas": 1},
+			{"serviceName": "auth-svc", "targetEnvironment": "staging", "hosts": []string{h.Agents[0].Name}, "port": 18081, "replicas": 1},
+		},
+	}, http.StatusOK, nil)
+	var portConflictRun site.PrecheckRun
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": pv.ID}, http.StatusCreated, &portConflictRun)
+	waivedPort := false
+	for _, it := range portConflictRun.Items {
+		if it.Status == site.PrecheckFailed && it.Category == "port_check" {
+			badWaive := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks/"+portConflictRun.ID+"/items/"+it.ID+"/waive", map[string]any{"reason": ""}, nil)
+			_ = badWaive.Body.Close()
+			if badWaive.StatusCode == http.StatusOK {
+				t.Fatal("expected waive without rationale to be rejected")
+			}
+			var updated site.PrecheckRun
+			h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks/"+portConflictRun.ID+"/items/"+it.ID+"/waive",
+				map[string]any{"reason": "测试环境共享端口豁免"}, http.StatusOK, &updated)
+			portConflictRun = updated
+			waivedPort = true
 		}
+	}
+	if !waivedPort || !portConflictRun.GateSatisfied || portConflictRun.Status != site.PrecheckWaived {
+		t.Fatalf("expected waived port_check run to satisfy gate, got waivedPort=%v run=%+v", waivedPort, portConflictRun)
 	}
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   sampleproduct.ProductCode,

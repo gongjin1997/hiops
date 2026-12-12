@@ -80,17 +80,20 @@ func (s *Server) buildExecutionAdapter() execution.TemplateStepAdapter {
 
 func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {
 	var in struct {
-		VersionID           string `json:"versionId"`
-		ServiceName         string `json:"serviceName"`
-		ParamSnapshotID     string `json:"paramSnapshotId"`
-		ConnectionURL       string `json:"connectionUrl"`
-		Username            string `json:"username"`
-		Password            string `json:"password"`
-		SQLFile             string `json:"sqlFile"`
-		SQLContent          string `json:"sqlContent"`
-		SQLVersion          string `json:"sqlVersion"`
-		IsRollback          bool   `json:"isRollback"`
-		RollbackFromVersion string `json:"rollbackFromSqlVersion"`
+		VersionID               string `json:"versionId"`
+		ServiceName             string `json:"serviceName"`
+		ParamSnapshotID         string `json:"paramSnapshotId"`
+		ConnectionURL           string `json:"connectionUrl"`
+		Username                string `json:"username"`
+		Password                string `json:"password"`
+		ConnectionURLParam      string `json:"connectionUrlParam"`
+		ConnectionUserParam     string `json:"connectionUserParam"`
+		ConnectionPasswordParam string `json:"connectionPasswordParam"`
+		SQLFile                 string `json:"sqlFile"`
+		SQLContent              string `json:"sqlContent"`
+		SQLVersion              string `json:"sqlVersion"`
+		IsRollback              bool   `json:"isRollback"`
+		RollbackFromVersion     string `json:"rollbackFromSqlVersion"`
 	}
 	if err := json.Unmarshal(req.StepInput, &in); err != nil {
 		return execution.DispatchResult{}, fmt.Errorf("sqlTool 输入解析失败: %w", err)
@@ -105,14 +108,26 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 			return execution.DispatchResult{}, fmt.Errorf("加载 sqlTool 参数快照失败: %w", err)
 		}
 		flat := workflow.FlattenSnapshotParams(snap.Plain, in.ServiceName)
+		urlKey := strings.TrimSpace(in.ConnectionURLParam)
+		if urlKey == "" {
+			urlKey = "DB_JDBC_URL"
+		}
+		userKey := strings.TrimSpace(in.ConnectionUserParam)
+		if userKey == "" && strings.TrimSpace(in.ConnectionURLParam) == "" {
+			userKey = "DB_USERNAME"
+		}
+		passKey := strings.TrimSpace(in.ConnectionPasswordParam)
+		if passKey == "" && strings.TrimSpace(in.ConnectionURLParam) == "" {
+			passKey = "DB_PASSWORD"
+		}
 		if strings.TrimSpace(in.ConnectionURL) == "" {
-			in.ConnectionURL = strings.TrimSpace(flat["DB_JDBC_URL"])
+			in.ConnectionURL = strings.TrimSpace(flat[urlKey])
 		}
-		if strings.TrimSpace(in.Username) == "" {
-			in.Username = strings.TrimSpace(flat["DB_USERNAME"])
+		if strings.TrimSpace(in.Username) == "" && userKey != "" {
+			in.Username = strings.TrimSpace(flat[userKey])
 		}
-		if in.Password == "" {
-			in.Password = flat["DB_PASSWORD"]
+		if in.Password == "" && passKey != "" {
+			in.Password = flat[passKey]
 		}
 	}
 	if strings.TrimSpace(in.ConnectionURL) == "" {
@@ -740,7 +755,15 @@ func (s *Server) executeWorkflowServiceCheck(ctx context.Context, envID, targetK
 	switch strings.ToLower(strings.TrimSpace(spec.Kind)) {
 	case "tcp":
 		if strings.HasPrefix(target, "jdbc:") || strings.HasPrefix(target, "postgres://") {
-			dsn, _, err := sqlstep.TargetDSN(target, params["DB_USERNAME"], params["DB_PASSWORD"], "")
+			userKey := strings.TrimSpace(params["__HIOPS_CONN_USER_PARAM"])
+			if userKey == "" {
+				userKey = "DB_USERNAME"
+			}
+			passKey := strings.TrimSpace(params["__HIOPS_CONN_PASS_PARAM"])
+			if passKey == "" {
+				passKey = "DB_PASSWORD"
+			}
+			dsn, _, err := sqlstep.TargetDSN(target, params[userKey], params[passKey], "")
 			if err != nil {
 				out.Message = err.Error()
 				out.LatencyMS = time.Since(start).Milliseconds()

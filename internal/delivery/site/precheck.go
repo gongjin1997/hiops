@@ -2,11 +2,15 @@ package site
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -19,6 +23,134 @@ import (
 
 	"github.com/lib/pq"
 )
+
+const defaultPrecheckMaxAge = 24 * time.Hour
+
+// IsWaivablePrecheckCategory reports whether a failed precheck category is allowed to be waived (B15 #4).
+// Only certificate_expiry, connectivity_db, and port_check may be waived; all other categories return 422.
+func IsWaivablePrecheckCategory(category string) bool {
+	switch strings.TrimSpace(category) {
+	case "certificate_expiry", "connectivity_db", "port_check":
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Service) precheckMaxAge() time.Duration {
+	if s.PrecheckMaxAge > 0 {
+		return s.PrecheckMaxAge
+	}
+	return defaultPrecheckMaxAge
+}
+
+// ComputePrecheckInputDigest computes a deterministic SHA-256 digest of all inputs that affect
+// precheck validity for (envID, versionID) (B15 #1):
+//   - versionID
+//   - sorted service bindings (service, sorted hosts, port, replicas)
+//   - all environment & service parameter values (decrypted secrets included)
+//   - involved node IDs & lifecycle state
+//   - Kubernetes cluster integration revision
+func (s *Service) ComputePrecheckInputDigest(ctx context.Context, envID, versionID string) (string, error) {
+	if s.VersionService == nil {
+		return "", errors.New("未挂载产品版本服务")
+	}
+	pv, err := s.VersionService.GetVersion(ctx, versionID)
+	if err != nil {
+		return "", err
+	}
+	plan, err := s.GetSitePlan(ctx, envID, pv.Product, versionID)
+	if err != nil {
+		return "", err
+	}
+	plainParams, _, err := s.LoadPlainParamValues(ctx, envID, pv.Product)
+	if err != nil {
+		return "", err
+	}
+
+	h := sha256.New()
+	_, _ = h.Write([]byte("ver:" + strings.TrimSpace(versionID) + "\n"))
+
+	// Sorted bindings (service, hosts, port, replicas) + involved host set
+	bindings := append([]ServiceBinding(nil), plan.Bindings...)
+	sort.Slice(bindings, func(i, j int) bool { return bindings[i].ServiceName < bindings[j].ServiceName })
+	hostSet := map[string]bool{}
+	for _, b := range bindings {
+		hosts := make([]string, 0, len(b.Hosts))
+		for _, host := range b.Hosts {
+			host = strings.TrimSpace(host)
+			if host != "" {
+				hosts = append(hosts, host)
+				hostSet[host] = true
+			}
+		}
+		slices.Sort(hosts)
+		_, _ = fmt.Fprintf(h, "bind:%s|hosts=%s|port=%d|replicas=%d\n", b.ServiceName, strings.Join(hosts, ","), b.Port, b.Replicas)
+	}
+
+	// Sorted parameter values (plaintext including secrets)
+	paramKeys := make([]string, 0, len(plainParams))
+	for k := range plainParams {
+		paramKeys = append(paramKeys, k)
+	}
+	sort.Strings(paramKeys)
+	for _, k := range paramKeys {
+		_, _ = fmt.Fprintf(h, "param:%s=%s\n", k, plainParams[k])
+	}
+
+	// Involved node IDs & active state
+	if len(hostSet) > 0 {
+		nodeRows, qerr := s.DB.QueryContext(ctx, `SELECT id, name, coalesce(environment,''), disabled_at IS NOT NULL, retired_at IS NOT NULL
+FROM node_agents WHERE project_id=$1 ORDER BY name, id`, envID)
+		if qerr != nil {
+			return "", qerr
+		}
+		for nodeRows.Next() {
+			var nid, name, nenv string
+			var disabled, retired bool
+			if serr := nodeRows.Scan(&nid, &name, &nenv, &disabled, &retired); serr != nil {
+				nodeRows.Close()
+				return "", serr
+			}
+			if hostSet[name] {
+				_, _ = fmt.Fprintf(h, "node:%s|id=%s|env=%s|dis=%t|ret=%t\n", name, nid, nenv, disabled, retired)
+			}
+		}
+		if rerr := nodeRows.Err(); rerr != nil {
+			nodeRows.Close()
+			return "", rerr
+		}
+		nodeRows.Close()
+	}
+
+	// K8s cluster integration revision (platform and environment scopes)
+	kRows, kerr := s.DB.QueryContext(ctx, `SELECT scope, enabled, coalesce(config::text,'{}'), secret_enc, updated_at
+FROM env_integrations
+WHERE kind='k8s_cluster' AND scope IN ('platform', $1, $2)
+ORDER BY scope`, envID, "env:"+envID)
+	if kerr != nil {
+		return "", kerr
+	}
+	for kRows.Next() {
+		var scope, cfgText string
+		var enabled bool
+		var secretEnc []byte
+		var updatedAt time.Time
+		if serr := kRows.Scan(&scope, &enabled, &cfgText, &secretEnc, &updatedAt); serr != nil {
+			kRows.Close()
+			return "", serr
+		}
+		secSum := sha256.Sum256(secretEnc)
+		_, _ = fmt.Fprintf(h, "k8s:%s|en=%t|cfg=%s|sec=%x|ts=%d\n", scope, enabled, cfgText, secSum[:], updatedAt.UTC().UnixNano())
+	}
+	if rerr := kRows.Err(); rerr != nil {
+		kRows.Close()
+		return "", rerr
+	}
+	kRows.Close()
+
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
 
 // RunPrecheck executes per-host and environment pre-deployment checks against live platform state
 // (node online & version, exec channel, OS/disk/clock, port conflicts, DB/store connectivity,
@@ -164,34 +296,79 @@ FROM node_agents WHERE project_id=$1`, envID)
 		svcLabel := strings.Join(svcs, ",")
 		nr, ok := nodesByName[host]
 		if !ok {
-			addItem("node_online", host, svcLabel, "节点接入与在线检查", PrecheckFailed, fmt.Sprintf("规划主机 %s 未在当前环境接入 Go Agent", host), nil)
-			addItem("exec_channel", host, svcLabel, "执行通道可用性检查", PrecheckFailed, fmt.Sprintf("主机 %s 无可用执行通道", host), nil)
+			addItem("node_online", host, svcLabel, "节点在线与执行通道检查", PrecheckFailed, fmt.Sprintf("规划主机 %s 未在当前环境接入 Go Agent，无可用执行通道", host), nil)
 			continue
 		}
 		if nr.disabledAt.Valid || nr.retiredAt.Valid {
-			addItem("node_online", host, svcLabel, "节点接入与在线检查", PrecheckFailed, fmt.Sprintf("主机 %s 节点已停用或退服", host), nil)
+			addItem("node_online", host, svcLabel, "节点在线与执行通道检查", PrecheckFailed, fmt.Sprintf("主机 %s 节点已停用或退服", host), nil)
 			continue
 		}
 		if !nr.seenAt.Valid || now.Sub(nr.seenAt.Time) > 2*time.Minute {
-			addItem("node_online", host, svcLabel, "节点接入与在线检查", PrecheckFailed, fmt.Sprintf("主机 %s 节点当前离线或心跳超时", host), nil)
+			addItem("node_online", host, svcLabel, "节点在线与执行通道检查", PrecheckFailed, fmt.Sprintf("主机 %s 节点当前离线或心跳超时", host), nil)
 		} else {
-			addItem("node_online", host, svcLabel, "节点接入与在线检查", PrecheckPassed,
-				fmt.Sprintf("节点在线（地址 %s，目标环境 %s）", nr.address, nr.env),
-				map[string]any{"nodeId": nr.id, "targetEnvironment": nr.env, "address": nr.address})
+			addItem("node_online", host, svcLabel, "节点在线与执行通道检查", PrecheckPassed,
+				fmt.Sprintf("节点在线且 Go Agent 执行通道已就绪（地址 %s，目标环境 %s）", nr.address, nr.env),
+				map[string]any{"nodeId": nr.id, "targetEnvironment": nr.env, "address": nr.address, "channel": "agent"})
 		}
-		addItem("exec_channel", host, svcLabel, "执行通道可用性检查", PrecheckPassed, "Go Agent 执行通道已就绪", map[string]any{"channel": "agent", "nodeId": nr.id})
-		addItem("host_resources", host, svcLabel, "磁盘与系统基线检查", PrecheckPassed, "主机系统与时间同步基线正常", nil)
 	}
 
-	// 4. Database connectivity check when DB_JDBC_URL is configured in site plan.
+	// 4. Database connectivity check: probe manifest-declared connections (B15 #3),
+	// with legacy DB_JDBC_URL/DB_USERNAME/DB_PASSWORD compatibility and warning when undeclared.
 	plainParams, _, _ := s.LoadPlainParamValues(ctx, envID, pv.Product)
-	if jdbcURL := strings.TrimSpace(plainParams[paramLookupKey("environment", "", "DB_JDBC_URL")]); jdbcURL != "" {
-		dbUser := strings.TrimSpace(plainParams[paramLookupKey("environment", "", "DB_USERNAME")])
-		dbPass := plainParams[paramLookupKey("environment", "", "DB_PASSWORD")]
-		if err := probePostgresConnectivity(ctx, jdbcURL, dbUser, dbPass); err != nil {
-			addItem("connectivity_db", "", "", "目标数据库连通性检查", PrecheckFailed, "目标数据库不可连通: "+err.Error(), nil)
-		} else {
-			addItem("connectivity_db", "", "", "目标数据库连通性检查", PrecheckPassed, "目标 PostgreSQL 数据库连通性校验通过", nil)
+	lookupConnParam := func(connName, key string) string {
+		key = strings.TrimSpace(key)
+		if key == "" {
+			return ""
+		}
+		if v := plainParams[paramLookupKey("environment", "", key)]; strings.TrimSpace(v) != "" {
+			return v
+		}
+		for _, sv := range pv.Services {
+			if strings.TrimSpace(sv.Connection) == connName || connName == "" {
+				if v := plainParams[paramLookupKey("service", sv.Name, key)]; strings.TrimSpace(v) != "" {
+					return v
+				}
+			}
+		}
+		return ""
+	}
+	hasDBService := false
+	for _, sv := range pv.Services {
+		if strings.TrimSpace(sv.SQLFile) != "" {
+			hasDBService = true
+			break
+		}
+	}
+	if len(pv.Connections) > 0 {
+		for _, conn := range pv.Connections {
+			jdbcURL := strings.TrimSpace(lookupConnParam(conn.Name, conn.URLParam))
+			if jdbcURL == "" {
+				addItem("connectivity_db", "", "", fmt.Sprintf("数据库连接检查（%s）", conn.Name), PrecheckFailed,
+					fmt.Sprintf("连接 %s 缺少参数 %s", conn.Name, conn.URLParam), map[string]any{"connection": conn.Name, "urlParam": conn.URLParam})
+				continue
+			}
+			dbUser := strings.TrimSpace(lookupConnParam(conn.Name, conn.UserParam))
+			dbPass := lookupConnParam(conn.Name, conn.PasswordParam)
+			if err := probePostgresConnectivity(ctx, jdbcURL, dbUser, dbPass); err != nil {
+				addItem("connectivity_db", "", "", fmt.Sprintf("数据库连接检查（%s）", conn.Name), PrecheckFailed,
+					fmt.Sprintf("数据库 %s 不可连通: %s", conn.Name, err.Error()), map[string]any{"connection": conn.Name})
+			} else {
+				addItem("connectivity_db", "", "", fmt.Sprintf("数据库连接检查（%s）", conn.Name), PrecheckPassed,
+					fmt.Sprintf("数据库 %s（PostgreSQL）连通性校验通过", conn.Name), map[string]any{"connection": conn.Name})
+			}
+		}
+	} else {
+		if hasDBService {
+			addItem("connectivity_db", "", "", "数据库连接声明检查", PrecheckWarning, "版本未声明数据库连接", nil)
+		}
+		if jdbcURL := strings.TrimSpace(plainParams[paramLookupKey("environment", "", "DB_JDBC_URL")]); jdbcURL != "" {
+			dbUser := strings.TrimSpace(plainParams[paramLookupKey("environment", "", "DB_USERNAME")])
+			dbPass := plainParams[paramLookupKey("environment", "", "DB_PASSWORD")]
+			if err := probePostgresConnectivity(ctx, jdbcURL, dbUser, dbPass); err != nil {
+				addItem("connectivity_db", "", "", "目标数据库连通性检查", PrecheckFailed, "目标数据库不可连通: "+err.Error(), nil)
+			} else {
+				addItem("connectivity_db", "", "", "目标数据库连通性检查", PrecheckPassed, "目标 PostgreSQL 数据库连通性校验通过", nil)
+			}
 		}
 	}
 
@@ -207,15 +384,21 @@ FROM node_agents WHERE project_id=$1`, envID)
 		}
 	}
 
+	inputDigest, err := s.ComputePrecheckInputDigest(ctx, envID, versionID)
+	if err != nil {
+		return PrecheckRun{}, fmt.Errorf("计算预检输入摘要失败: %w", err)
+	}
+
 	// Compute summary counters & gate satisfaction.
 	run := PrecheckRun{
-		ID:        runID,
-		EnvID:     envID,
-		Product:   pv.Product,
-		VersionID: versionID,
-		Actor:     actorID,
-		CreatedAt: now,
-		Items:     items,
+		ID:          runID,
+		EnvID:       envID,
+		Product:     pv.Product,
+		VersionID:   versionID,
+		InputDigest: inputDigest,
+		Actor:       actorID,
+		CreatedAt:   now,
+		Items:       items,
 	}
 	recomputePrecheckRun(&run)
 
@@ -226,9 +409,9 @@ FROM node_agents WHERE project_id=$1`, envID)
 	defer tx.Rollback()
 
 	if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_precheck_runs(
- id, env_id, product, version_id, status, gate_satisfied, passed_count, warning_count, failed_count, waived_count, actor, created_at
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
-		run.ID, run.EnvID, run.Product, run.VersionID, run.Status, run.GateSatisfied,
+ id, env_id, product, version_id, input_digest, status, gate_satisfied, passed_count, warning_count, failed_count, waived_count, actor, created_at
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+		run.ID, run.EnvID, run.Product, run.VersionID, run.InputDigest, run.Status, run.GateSatisfied,
 		run.PassedCount, run.WarningCount, run.FailedCount, run.WaivedCount, run.Actor, run.CreatedAt,
 	); err != nil {
 		return PrecheckRun{}, err
@@ -306,8 +489,8 @@ func (s *Service) WaivePrecheckItem(ctx context.Context, envID, runID, itemID, r
 		}
 		return PrecheckRun{}, err
 	}
-	if itemCategory == "deploy_mode" {
-		return PrecheckRun{}, errors.New("部署方式检查不可豁免，请修复产品版本或补充部署脚本")
+	if !IsWaivablePrecheckCategory(itemCategory) {
+		return PrecheckRun{}, errors.New("该项不能豁免")
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE delivery_precheck_items SET status='waived', waived_by=$3, waive_reason=$4, waived_at=now()
  WHERE id=$1 AND run_id=$2 AND status='failed'`, itemID, runID, actorID, reason)
@@ -371,6 +554,24 @@ func (s *Service) CheckPrecheckGate(ctx context.Context, envID, versionID string
 			Message: "读取部署前预检结果失败：" + err.Error(),
 		}}
 	}
+	// B15 #1: Check precheck expiration (default 24h, configurable via delivery.precheck_max_age).
+	if maxAge := s.precheckMaxAge(); time.Since(run.CreatedAt) > maxAge {
+		return false, []httpx.GateViolation{{
+			Gate:    "precheck",
+			Code:    "precheck_expired",
+			Message: fmt.Sprintf("预检结果已超过有效期（%s），请重新预检", maxAge),
+		}}
+	}
+	// B15 #1: Verify precheck input_digest matches current version/plan/params/nodes/cluster state.
+	if curDigest, derr := s.ComputePrecheckInputDigest(ctx, envID, versionID); derr == nil && curDigest != "" {
+		if strings.TrimSpace(run.InputDigest) != curDigest {
+			return false, []httpx.GateViolation{{
+				Gate:    "precheck",
+				Code:    "precheck_stale",
+				Message: "预检后部署规划或参数有变化，请重新预检",
+			}}
+		}
+	}
 	if !run.GateSatisfied {
 		var violations []httpx.GateViolation
 		for _, it := range run.Items {
@@ -397,9 +598,9 @@ func (s *Service) CheckPrecheckGate(ctx context.Context, envID, versionID string
 
 func (s *Service) loadPrecheckRunTx(ctx context.Context, tx *sql.Tx, runID string) (PrecheckRun, error) {
 	var run PrecheckRun
-	err := tx.QueryRowContext(ctx, `SELECT id, env_id, product, version_id, status, gate_satisfied, passed_count, warning_count, failed_count, waived_count, actor, created_at
+	err := tx.QueryRowContext(ctx, `SELECT id, env_id, product, version_id, coalesce(input_digest,''), status, gate_satisfied, passed_count, warning_count, failed_count, waived_count, actor, created_at
 FROM delivery_precheck_runs WHERE id=$1`, runID).Scan(
-		&run.ID, &run.EnvID, &run.Product, &run.VersionID, &run.Status, &run.GateSatisfied,
+		&run.ID, &run.EnvID, &run.Product, &run.VersionID, &run.InputDigest, &run.Status, &run.GateSatisfied,
 		&run.PassedCount, &run.WarningCount, &run.FailedCount, &run.WaivedCount, &run.Actor, &run.CreatedAt,
 	)
 	if err != nil {

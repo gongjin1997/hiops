@@ -282,6 +282,15 @@ export interface ConfirmInferredRequest {
   targetKey: string;
 }
 
+export interface ConnectionSpec {
+  name?: string;
+  /** @writeOnly */
+  passwordParam?: string;
+  type?: string;
+  urlParam?: string;
+  userParam?: string;
+}
+
 export interface CreateProjectRequest {
   description?: string;
   forceReinstallServices?: string[];
@@ -762,6 +771,7 @@ export interface PrecheckRun {
   failedCount?: number;
   gateSatisfied?: boolean;
   id?: string;
+  inputDigest?: string;
   items?: PrecheckItem[];
   passedCount?: number;
   product?: string;
@@ -773,6 +783,7 @@ export interface PrecheckRun {
 
 export interface ProductVersion {
   artifacts?: VersionArtifactEntry[];
+  connections?: VersionConnectionSpec[];
   createdAt?: string;
   createdBy?: string;
   description?: string;
@@ -1011,6 +1022,7 @@ export interface ServiceSpec {
   app?: string;
   artifactRefs?: string[];
   checks?: CheckSpec[];
+  connection?: string;
   containerManifest?: string;
   defaultReplicas?: number;
   defaultSpec?: Record<string, unknown>;
@@ -1073,6 +1085,7 @@ export interface SitePrecheckRun {
   failedCount?: number;
   gateSatisfied?: boolean;
   id?: string;
+  inputDigest?: string;
   items?: PrecheckItem[];
   passedCount?: number;
   product?: string;
@@ -1252,6 +1265,15 @@ export interface VersionCheckSpec {
   timeoutSeconds?: number;
 }
 
+export interface VersionConnectionSpec {
+  name?: string;
+  /** @writeOnly */
+  passwordParam?: string;
+  type?: string;
+  urlParam?: string;
+  userParam?: string;
+}
+
 export interface VersionDiff {
   fromVersion?: string;
   fromVersionId: string;
@@ -1302,6 +1324,7 @@ export interface VersionParamDefinition {
 
 export interface VersionProductVersion {
   artifacts?: ArtifactEntry[];
+  connections?: ConnectionSpec[];
   createdAt?: string;
   createdBy?: string;
   description?: string;
@@ -1365,6 +1388,7 @@ export interface VersionServiceSpec {
   app?: string;
   artifactRefs?: string[];
   checks?: VersionCheckSpec[];
+  connection?: string;
   containerManifest?: string;
   defaultReplicas?: number;
   defaultSpec?: Record<string, unknown>;

@@ -150,7 +150,7 @@ type InventoryExternalEvent struct {
 type PrecheckItem struct {
 	ID          string          `json:"id"`
 	RunID       string          `json:"runId"`
-	Category    string          `json:"category"` // node_online, exec_channel, host_resources, port_check, connectivity_db, connectivity_store, deploy_mode, params_valid
+	Category    string          `json:"category"` // node_online, port_check, connectivity_db, connectivity_store, deploy_mode, params_valid, k8s_cluster, planning_hosts, certificate_expiry
 	TargetHost  string          `json:"targetHost,omitempty"`
 	ServiceName string          `json:"serviceName,omitempty"`
 	CheckName   string          `json:"checkName"`
@@ -169,6 +169,7 @@ type PrecheckRun struct {
 	EnvID         string         `json:"envId"`
 	Product       string         `json:"product"`
 	VersionID     string         `json:"versionId"`
+	InputDigest   string         `json:"inputDigest,omitempty"`
 	Status        string         `json:"status"` // passed, failed, waived
 	GateSatisfied bool           `json:"gateSatisfied"`
 	PassedCount   int            `json:"passedCount"`

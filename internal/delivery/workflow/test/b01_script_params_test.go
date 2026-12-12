@@ -264,6 +264,7 @@ WHERE t.run_id = $1 AND s.executor_type = 'script' AND s.name LIKE 'order-api%' 
 			{"key": "EXTRA_TAG", "scope": "service", "service": "echo-svc", "value": "ok"},
 		},
 	}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": upgV2.ID}, http.StatusCreated, nil)
 	var projLong workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 		"name": "b01-long-param", "product": "b01-upg", "scenario": workflow.ScenarioDeploy, "targetVersionId": upgV2.ID,

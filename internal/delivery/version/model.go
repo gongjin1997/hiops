@@ -78,13 +78,24 @@ type ArtifactEntry struct {
 	Transferred     bool   `json:"transferred,omitempty"`
 }
 
+// ConnectionSpec declares a named external/database connection in Manifest v2 (B15).
+// Services reference it by name via ServiceSpec.Connection so precheck, sqlTool, and
+// service checks resolve parameter keys dynamically instead of hardcoding DB_*.
+type ConnectionSpec struct {
+	Name          string `json:"name"`
+	Type          string `json:"type"` // e.g. "postgres"
+	URLParam      string `json:"urlParam"`
+	UserParam     string `json:"userParam,omitempty"`
+	PasswordParam string `json:"passwordParam,omitempty"`
+}
+
 // ServiceSpec describes one service in a product version.
 type ServiceSpec struct {
 	Name                 string            `json:"name"`
 	App                  string            `json:"app"`
 	Tier                 string            `json:"tier"` // M1, M2, M3
 	DependsOn            []string          `json:"dependsOn,omitempty"`
-	DeployMode           string            `json:"deployMode"` // "template", "release", "container"
+	DeployMode           string            `json:"deployMode"` // "template", "release", "container", "none"
 	TemplateRef          string            `json:"templateRef"`
 	TemplateDoc          json.RawMessage   `json:"templateDoc,omitempty"`
 	ArtifactRefs         []string          `json:"artifactRefs,omitempty"`
@@ -93,6 +104,7 @@ type ServiceSpec struct {
 	DeployTimeoutSeconds int               `json:"deployTimeoutSeconds"`
 	FailurePolicy        FailurePolicySpec `json:"failurePolicy,omitempty"`
 	Checks               []CheckSpec       `json:"checks,omitempty"`
+	Connection           string            `json:"connection,omitempty"`
 	SQLFile              string            `json:"sqlFile,omitempty"`
 	SQLRollbackFile      string            `json:"sqlRollbackFile,omitempty"`
 	SQLVersion           string            `json:"sqlVersion,omitempty"`
@@ -107,6 +119,7 @@ type ManifestV2 struct {
 	Version       string            `json:"version"`
 	Description   string            `json:"description,omitempty"`
 	UpgradeFrom   []string          `json:"upgradeFrom,omitempty"`
+	Connections   []ConnectionSpec  `json:"connections,omitempty"`
 	Artifactory   []ArtifactEntry   `json:"artifactory"`
 	Services      []ServiceSpec     `json:"services"`
 	Parameters    []ParamDefinition `json:"parameters,omitempty"`
@@ -145,6 +158,7 @@ type ProductVersion struct {
 	SourceDir      string            `json:"sourceDir,omitempty"`
 	CreatedBy      string            `json:"createdBy"`
 	CreatedAt      time.Time         `json:"createdAt"`
+	Connections    []ConnectionSpec  `json:"connections,omitempty"`
 	Services       []ServiceSpec     `json:"services,omitempty"`
 	Parameters     []ParamDefinition `json:"parameters,omitempty"`
 	Scripts        []ScriptEntry     `json:"scripts,omitempty"`

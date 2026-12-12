@@ -1152,6 +1152,7 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 		}, nil
 	}
 	if it.TargetKind == "database" || svcSpec.SQLFile != "" {
+		conn, _ := version.ResolveServiceConnection(pv, svcSpec)
 		if it.Action == ActionRollback {
 			rbFile := ""
 			rbSourceVerID := pv.ID
@@ -1165,6 +1166,9 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 						if strings.TrimSpace(fsv.SQLRollbackFile) != "" {
 							rbFile = strings.TrimSpace(fsv.SQLRollbackFile)
 							rbSourceVerID = fromPV.ID
+							if c, ok := version.ResolveServiceConnection(*fromPV, fsv); ok {
+								conn = c
+							}
 						}
 						break
 					}
@@ -1178,14 +1182,17 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 				return "", nil, fmt.Errorf("数据库服务 %s 不自动回退：版本未提供回退脚本", it.ServiceName)
 			}
 			return "sqlTool", map[string]any{
-				"envId":                  proj.EnvID,
-				"serviceName":            it.ServiceName,
-				"versionId":              rbSourceVerID,
-				"sqlFile":                rbFile,
-				"sqlVersion":             it.ToVersion,
-				"isRollback":             true,
-				"rollbackFromSqlVersion": fromSQLVer,
-				"paramSnapshotId":        paramSnapshotID,
+				"envId":                   proj.EnvID,
+				"serviceName":             it.ServiceName,
+				"versionId":               rbSourceVerID,
+				"sqlFile":                 rbFile,
+				"sqlVersion":              it.ToVersion,
+				"isRollback":              true,
+				"rollbackFromSqlVersion":  fromSQLVer,
+				"paramSnapshotId":         paramSnapshotID,
+				"connectionUrlParam":      conn.URLParam,
+				"connectionUserParam":     conn.UserParam,
+				"connectionPasswordParam": conn.PasswordParam,
 			}, nil
 		}
 		sqlVer := svcSpec.SQLVersion
@@ -1193,12 +1200,15 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 			sqlVer = it.ToVersion
 		}
 		return "sqlTool", map[string]any{
-			"envId":           proj.EnvID,
-			"serviceName":     it.ServiceName,
-			"versionId":       pv.ID,
-			"sqlFile":         svcSpec.SQLFile,
-			"sqlVersion":      sqlVer,
-			"paramSnapshotId": paramSnapshotID,
+			"envId":                   proj.EnvID,
+			"serviceName":             it.ServiceName,
+			"versionId":               pv.ID,
+			"sqlFile":                 svcSpec.SQLFile,
+			"sqlVersion":              sqlVer,
+			"paramSnapshotId":         paramSnapshotID,
+			"connectionUrlParam":      conn.URLParam,
+			"connectionUserParam":     conn.UserParam,
+			"connectionPasswordParam": conn.PasswordParam,
 		}, nil
 	}
 	// B03: Select action-specific script from product version (install/upgrade/rollback/uninstall with fallback).
@@ -1606,7 +1616,6 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, 
 		}
 		plainParams = p
 	}
-	flatParams := FlattenSnapshotParams(plainParams, "")
 
 	pvCache := map[string]version.ProductVersion{}
 	getPV := func(verID string) (version.ProductVersion, bool) {
@@ -1632,10 +1641,15 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, 
 			continue
 		}
 		var checks []version.CheckSpec
+		svcFlatParams := FlattenSnapshotParams(plainParams, it.ServiceName)
 		if pv, ok := getPV(it.ToVersionID); ok {
 			for _, sv := range pv.Services {
 				if sv.Name == it.ServiceName {
 					checks = sv.Checks
+					if conn, declared := version.ResolveServiceConnection(pv, sv); declared {
+						svcFlatParams["__HIOPS_CONN_USER_PARAM"] = conn.UserParam
+						svcFlatParams["__HIOPS_CONN_PASS_PARAM"] = conn.PasswordParam
+					}
 					break
 				}
 			}
@@ -1650,7 +1664,7 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, 
 		for _, ck := range checks {
 			var out CheckOutcome
 			if s.ExecuteServiceCheck != nil {
-				out = s.ExecuteServiceCheck(ctx, envID, it.TargetKey, ck, flatParams)
+				out = s.ExecuteServiceCheck(ctx, envID, it.TargetKey, ck, svcFlatParams)
 			} else {
 				out = CheckOutcome{
 					Name:      ck.Name,

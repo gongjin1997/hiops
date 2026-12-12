@@ -214,6 +214,10 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	if len(manifest.UpgradeFrom) == 0 {
 		upgradeFromJSON = []byte("[]")
 	}
+	connectionsJSON, _ := json.Marshal(manifest.Connections)
+	if len(manifest.Connections) == 0 {
+		connectionsJSON = []byte("[]")
+	}
 	tx1, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return ProductVersion{}, err
@@ -221,10 +225,10 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	defer tx1.Rollback()
 	if _, err := tx1.ExecContext(ctx, `INSERT INTO delivery_product_versions(
  id, product, name, version, format_version, scope, env_id, status, description,
- manifest_sha256, manifest_json, upgrade_from, signature, signature_alg, signed_verified, source_dir, created_by
-) VALUES($1,$2,$3,$4,2,$5,'','importing',$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+ manifest_sha256, manifest_json, upgrade_from, connections, signature, signature_alg, signed_verified, source_dir, created_by
+) VALUES($1,$2,$3,$4,2,$5,'','importing',$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
 		verID, manifest.Product, manifest.Name, manifest.Version, ScopePlatform, manifest.Description,
-		manifestDigest, rawManifest, upgradeFromJSON, manifest.Signature, manifest.SignatureAlg, signedVerified, prodRelDir, actorID,
+		manifestDigest, rawManifest, upgradeFromJSON, connectionsJSON, manifest.Signature, manifest.SignatureAlg, signedVerified, prodRelDir, actorID,
 	); err != nil {
 		var pqErr *pq.Error
 		if errors.As(err, &pqErr) && pqErr.Code == "23505" {
@@ -354,11 +358,11 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_version_services(
  id, version_id, service_name, app, tier, depends_on, deploy_mode, template_ref, template_doc,
  artifact_refs, default_replicas, default_spec, deploy_timeout_seconds, failure_policy, checks,
- sql_file, sql_rollback_file, sql_version, container_manifest, position
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+ connection_name, sql_file, sql_rollback_file, sql_version, container_manifest, position
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
 			store.UID(), verID, svc.Name, svc.App, svc.Tier, depsJSON, svc.DeployMode, svc.TemplateRef, tplDoc,
 			artRefsJSON, svc.DefaultReplicas, specJSON, svc.DeployTimeoutSeconds, polJSON, checksJSON,
-			svc.SQLFile, svc.SQLRollbackFile, svc.SQLVersion, svc.ContainerManifest, pos,
+			svc.Connection, svc.SQLFile, svc.SQLRollbackFile, svc.SQLVersion, svc.ContainerManifest, pos,
 		); err != nil {
 			return ProductVersion{}, err
 		}
@@ -595,23 +599,24 @@ FROM delivery_services ORDER BY service_level, service_name`)
 // GetVersion loads a complete ProductVersion including services, parameters, scripts, and artifacts.
 func (s *Service) GetVersion(ctx context.Context, versionID string) (ProductVersion, error) {
 	var pv ProductVersion
-	var upRaw []byte
+	var upRaw, connRaw []byte
 	err := s.DB.QueryRowContext(ctx, `SELECT
  id, product, name, version, format_version, scope, env_id, description,
- manifest_sha256, upgrade_from, signed_verified, signature_alg, source_dir, created_by, created_at
+ manifest_sha256, upgrade_from, coalesce(connections,'[]'::jsonb), signed_verified, signature_alg, source_dir, created_by, created_at
 FROM delivery_product_versions WHERE id=$1`, versionID).Scan(
 		&pv.ID, &pv.Product, &pv.Name, &pv.Version, &pv.FormatVersion, &pv.Scope, &pv.EnvID, &pv.Description,
-		&pv.ManifestSHA256, &upRaw, &pv.SignedVerified, &pv.SignatureAlg, &pv.SourceDir, &pv.CreatedBy, &pv.CreatedAt,
+		&pv.ManifestSHA256, &upRaw, &connRaw, &pv.SignedVerified, &pv.SignatureAlg, &pv.SourceDir, &pv.CreatedBy, &pv.CreatedAt,
 	)
 	if err != nil {
 		return ProductVersion{}, err
 	}
 	_ = json.Unmarshal(upRaw, &pv.UpgradeFrom)
+	_ = json.Unmarshal(connRaw, &pv.Connections)
 
 	sRows, err := s.DB.QueryContext(ctx, `SELECT
  service_name, app, tier, depends_on, deploy_mode, template_ref, template_doc,
  artifact_refs, default_replicas, default_spec, deploy_timeout_seconds, failure_policy, checks,
- sql_file, sql_rollback_file, sql_version, container_manifest
+ coalesce(connection_name,''), sql_file, sql_rollback_file, sql_version, container_manifest
 FROM delivery_version_services WHERE version_id=$1 ORDER BY position ASC, service_name ASC`, versionID)
 	if err != nil {
 		return ProductVersion{}, err
@@ -621,7 +626,7 @@ FROM delivery_version_services WHERE version_id=$1 ORDER BY position ASC, servic
 		var depsRaw, tplRaw, artRaw, specRaw, polRaw, chkRaw []byte
 		if err := sRows.Scan(&sv.Name, &sv.App, &sv.Tier, &depsRaw, &sv.DeployMode, &sv.TemplateRef, &tplRaw,
 			&artRaw, &sv.DefaultReplicas, &specRaw, &sv.DeployTimeoutSeconds, &polRaw, &chkRaw,
-			&sv.SQLFile, &sv.SQLRollbackFile, &sv.SQLVersion, &sv.ContainerManifest); err != nil {
+			&sv.Connection, &sv.SQLFile, &sv.SQLRollbackFile, &sv.SQLVersion, &sv.ContainerManifest); err != nil {
 			sRows.Close()
 			return ProductVersion{}, err
 		}

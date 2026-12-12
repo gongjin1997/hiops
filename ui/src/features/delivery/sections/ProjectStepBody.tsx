@@ -533,6 +533,7 @@ function PrecheckStep({
           empty={{ title: D.precheck.noRun }}
         />
       )}
+      <span className={s.muted}>{D.precheck.notCheckedNote}</span>
 
       <FormModal
         open={waiveItem !== null}

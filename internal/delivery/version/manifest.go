@@ -207,11 +207,39 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		artByID[a.ID] = *a
 	}
 
+	// B15: Validate manifest-declared connections (unique names, valid type & urlParam).
+	connByName := make(map[string]ConnectionSpec, len(m.Connections))
+	for i := range m.Connections {
+		c := &m.Connections[i]
+		c.Name = strings.TrimSpace(c.Name)
+		c.Type = strings.ToLower(strings.TrimSpace(c.Type))
+		if c.Type == "" {
+			c.Type = "postgres"
+		}
+		c.URLParam = strings.TrimSpace(c.URLParam)
+		c.UserParam = strings.TrimSpace(c.UserParam)
+		c.PasswordParam = strings.TrimSpace(c.PasswordParam)
+		if c.Name == "" {
+			return ManifestV2{}, "", false, fmt.Errorf("connections[%d] 缺少连接名称 name", i)
+		}
+		if _, dup := connByName[c.Name]; dup {
+			return ManifestV2{}, "", false, fmt.Errorf("connections 存在重复连接名称: %s", c.Name)
+		}
+		if c.Type != "postgres" {
+			return ManifestV2{}, "", false, fmt.Errorf("连接 %s 的类型 %q 暂不支持（当前支持 postgres）", c.Name, c.Type)
+		}
+		if c.URLParam == "" {
+			return ManifestV2{}, "", false, fmt.Errorf("连接 %s 缺少 urlParam 参数名声明", c.Name)
+		}
+		connByName[c.Name] = *c
+	}
+
 	// Validate services and DAG dependencies (Decision D4).
 	svcNames := make(map[string]bool, len(m.Services))
 	for i := range m.Services {
 		s := &m.Services[i]
 		s.Name = strings.TrimSpace(s.Name)
+		s.Connection = strings.TrimSpace(s.Connection)
 		if s.Name == "" {
 			return ManifestV2{}, "", false, fmt.Errorf("services[%d] 缺少服务名", i)
 		}
@@ -219,6 +247,11 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 			return ManifestV2{}, "", false, fmt.Errorf("服务名重复: %s", s.Name)
 		}
 		svcNames[s.Name] = true
+		if s.Connection != "" {
+			if _, ok := connByName[s.Connection]; !ok {
+				return ManifestV2{}, "", false, fmt.Errorf("服务 %s 引用了未在 connections 中声明的连接 %q", s.Name, s.Connection)
+			}
+		}
 		if s.Tier == "" {
 			s.Tier = "M3"
 		}
@@ -415,6 +448,30 @@ func ValidateServiceDeployability(svc ServiceSpec, scripts []ScriptEntry) error 
 		return fmt.Errorf("服务 %s 按模板部署在交付主线暂不支持，请提供部署脚本", svc.Name)
 	}
 	return fmt.Errorf("服务 %s 没有可执行的部署方式：版本里没有该服务的部署脚本、SQL 或容器清单", svc.Name)
+}
+
+// ResolveServiceConnection returns the manifest-declared ConnectionSpec for svc.
+// When the manifest declares connections and svc names one (or there is a single postgres connection),
+// declared is true. Otherwise it returns the legacy DB_JDBC_URL / DB_USERNAME / DB_PASSWORD fallback with declared=false (B15).
+func ResolveServiceConnection(pv ProductVersion, svc ServiceSpec) (ConnectionSpec, bool) {
+	connName := strings.TrimSpace(svc.Connection)
+	if connName != "" {
+		for _, c := range pv.Connections {
+			if strings.TrimSpace(c.Name) == connName {
+				return c, true
+			}
+		}
+	}
+	if len(pv.Connections) == 1 {
+		return pv.Connections[0], true
+	}
+	return ConnectionSpec{
+		Name:          "default",
+		Type:          "postgres",
+		URLParam:      "DB_JDBC_URL",
+		UserParam:     "DB_USERNAME",
+		PasswordParam: "DB_PASSWORD",
+	}, false
 }
 
 // VerifyManifestSignature verifies the Ed25519 signature over canonical ManifestV2 JSON.

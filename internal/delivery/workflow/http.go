@@ -590,6 +590,12 @@ func writeWorkflowErr(w http.ResponseWriter, err error) {
 			status = http.StatusUnprocessableEntity
 		}
 		if len(ge.Violations) > 0 {
+			if len(ge.Violations) == 1 && (ge.Violations[0].Code == "precheck_stale" || ge.Violations[0].Code == "precheck_expired") {
+				httpx.FailCode(w, status, ge.Violations[0].Code, ge.Violations[0].Message, map[string]any{
+					"violations": ge.Violations,
+				})
+				return
+			}
 			httpx.FailGate(w, status, ge.Message, ge.Violations)
 			return
 		}

@@ -1125,6 +1125,7 @@ func (s *Server) SiteService() *site.Service {
 			DB:                root.DB,
 			CredentialKey:     root.options.Delivery.CredentialKey,
 			VersionService:    verSvc,
+			PrecheckMaxAge:    root.options.Delivery.PrecheckMaxAge,
 			Routes:            root.routes,
 			LegacyAPIV1Prefix: legacyAPIV1Prefix,
 			ProjectAuth:       iamSvc.Project,

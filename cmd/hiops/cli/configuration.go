@@ -2,6 +2,7 @@ package cli
 
 import (
 	"strings"
+	"time"
 
 	"hiops/internal/app"
 	"hiops/internal/audit"
@@ -44,6 +45,7 @@ func configuredPlatform(cfg conf.Config, sec conf.Secrets) (app.Options, error) 
 		Delivery: wire.Options{
 			CredentialKey:    sec.CredentialKey,
 			VersionSourceDir: cfg.Delivery.KitRoot,
+			PrecheckMaxAge:   parseDurationDefault(cfg.Delivery.PrecheckMaxAge, 24*time.Hour),
 		},
 		ConfigCenter:  configcenter.Options{WorkKey: sec.ConfigWorkKey},
 		SM4WorkKey:    sm4WorkKey,
@@ -59,4 +61,11 @@ func configuredPlatform(cfg conf.Config, sec conf.Secrets) (app.Options, error) 
 		return app.Options{}, err
 	}
 	return options, nil
+}
+
+func parseDurationDefault(raw string, def time.Duration) time.Duration {
+	if d, err := time.ParseDuration(strings.TrimSpace(raw)); err == nil && d > 0 {
+		return d
+	}
+	return def
 }

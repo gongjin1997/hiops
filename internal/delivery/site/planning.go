@@ -27,6 +27,7 @@ type Options struct {
 	DB                *sql.DB
 	CredentialKey     string
 	VersionService    *version.Service
+	PrecheckMaxAge    time.Duration
 	Routes            *httpx.RouteRegistry
 	LegacyAPIV1Prefix string
 	ProjectAuth       func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
@@ -40,6 +41,7 @@ type Service struct {
 	DB                        *sql.DB
 	CredentialKey             string
 	VersionService            *version.Service
+	PrecheckMaxAge            time.Duration
 	Routes                    *httpx.RouteRegistry
 	LegacyAPIV1Prefix         string
 	ProjectAuth               func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
@@ -54,6 +56,7 @@ func NewService(opts Options) *Service {
 		DB:                opts.DB,
 		CredentialKey:     opts.CredentialKey,
 		VersionService:    opts.VersionService,
+		PrecheckMaxAge:    opts.PrecheckMaxAge,
 		Routes:            opts.Routes,
 		LegacyAPIV1Prefix: opts.LegacyAPIV1Prefix,
 		ProjectAuth:       opts.ProjectAuth,
