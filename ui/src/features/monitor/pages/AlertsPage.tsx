@@ -173,7 +173,7 @@ function IncidentActionModal({ env, item, action, onClose }: { env: string; item
       error={submit.error ? errorText(submit.error) : undefined}
       dirty={dirty}
     >
-      <Form form={form} layout="vertical" requiredMark onFinish={(v) => submit.mutate(v)} onValuesChange={() => setDirty(true)}>
+      <Form form={form} layout="vertical" onFinish={(v) => submit.mutate(v)} onValuesChange={() => setDirty(true)}>
         <Form.Item name="reason" label={A.reasonLabel} rules={[{ required: true, whitespace: true, message: A.reasonRequired }]}>
           <Input.TextArea autoSize={{ minRows: 3, maxRows: 6 }} maxLength={500} placeholder={A.reasonPlaceholder} autoFocus />
         </Form.Item>

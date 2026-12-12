@@ -73,6 +73,9 @@ a.hi-link:hover, .hi-prose a:hover { text-decoration-color: currentColor; }
 .hi-muted { color: var(--hi-color-text-secondary); }
 .hi-hint { color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
 .hi-strong { font-weight: 600; }
+/* 表单必填与可选（5.7）：必填星号在标签前、右侧 4px；可选写在标签后，辅助色、常规字重 */
+.hi-form-req { color: var(--hi-color-error); margin-inline-end: 4px; }
+.hi-form-optional { margin-inline-start: 4px; color: var(--hi-color-text-tertiary); font-weight: 400; }
 .hi-visually-hidden {
   position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
   clip: rect(0 0 0 0); white-space: nowrap; border: 0;

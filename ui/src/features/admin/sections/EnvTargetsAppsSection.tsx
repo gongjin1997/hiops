@@ -118,7 +118,7 @@ function TargetDrawer({
       onClose={onClose}
       onSubmit={() => void form.validateFields().then((v) => save.mutate(v))}
     >
-      <Form form={form} layout="vertical" requiredMark="optional">
+      <Form form={form} layout="vertical">
         {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
         <Form.Item name="slug" label={T.slugLabel} rules={[{ required: true, message: T.slugRequired }]}>
           <Input placeholder={T.slugPlaceholder} disabled={!!editing} maxLength={64} />
@@ -275,7 +275,7 @@ function AppDrawer({
       onClose={onClose}
       onSubmit={() => void form.validateFields().then((v) => save.mutate(v))}
     >
-      <Form form={form} layout="vertical" requiredMark="optional">
+      <Form form={form} layout="vertical">
         {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
         <Form.Item name="slug" label={AP.slugLabel} rules={[{ required: true, message: AP.slugRequired }]}>
           <Input placeholder={AP.slugPlaceholder} disabled={!!editing} maxLength={64} />

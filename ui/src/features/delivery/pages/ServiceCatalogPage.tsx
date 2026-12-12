@@ -1,7 +1,7 @@
 // 服务目录（DESIGN.md 7.10，P2/P3）：按产品版本展示分层服务清单（M1/M2/M3）、检查项配置及现网实例台账（支持推断、确认、漂移检查）。
 // 左栏是侧栏列表（版本下拉 + 搜索 + 按层级分组）；没有版本或服务时只在右栏放一个空态，带下一步。
 import { useMemo, useState } from "react";
-import { Link } from "react-router";
+import { useNavigate } from "react-router";
 import { App as AntdApp, Button, Select } from "antd";
 import { msg } from "@/i18n";
 import { CardBody, CardHead, Pane, SplitCard } from "@/components/Card/Card";
@@ -37,6 +37,7 @@ const V = msg.delivery.versions;
 
 export function ServiceCatalogPage() {
   const env = useRequiredEnvId();
+  const navigate = useNavigate();
   const perms = usePermissions(env);
   const canWrite = perms.has("delivery.project:write");
   const canExec = perms.has("delivery.project:execute");
@@ -181,7 +182,7 @@ export function ServiceCatalogPage() {
               <EmptyState
                 title={C.noVersionShort}
                 description={C.noVersion}
-                action={<Link to={envHref(env, "delivery/versions")}><Button type="primary">{C.goVersions}</Button></Link>}
+                action={<Button type="primary" onClick={() => navigate(envHref(env, "delivery/versions"))}>{C.goVersions}</Button>}
               />
             ) : (
               <EmptyState title={q ? C.noMatch : C.empty} description={q ? undefined : C.emptyDesc} />

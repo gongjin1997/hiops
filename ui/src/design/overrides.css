@@ -56,8 +56,9 @@
 /* 6. 页签选中项字重 600：组件库的选中只换颜色，没有字重变量（5.11） */
 .ant-tabs .ant-tabs-tab.ant-tabs-tab-active .ant-tabs-tab-btn { font-weight: 600; }
 
-/* 7. 开关型表单项不标“（可选）”（W08、DESIGN.md 5.7） */
-.ant-form-item:has(.ant-switch) .ant-form-item-optional { display: none; }
+/* 7. 开关型表单项不标“（可选）”（W08、DESIGN.md 5.7）。“（可选）”由全局 requiredMark 渲染成 .hi-form-optional；
+   原来按组件库的 .ant-form-item-optional 隐藏，被组件库更具体的选择器盖住，开关上照样显示“（可选）”。 */
+.ant-form-item:has(.ant-switch) .hi-form-optional { display: none; }
 
 /* 8. 浮层提示（5.25）：深色底上的字用象牙白、图标用深色表面上的状态色（4.1）。
    组件库 6 把提示文字放进单独的标题元素，Message 的 colorText 管不到它，结果是深色底上的深色字。 */

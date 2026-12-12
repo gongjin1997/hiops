@@ -488,7 +488,7 @@ function AddHostDrawer({
       onClose={onClose}
       onSubmit={() => void form.validateFields().then((v) => save.mutate(v))}
     >
-      <Form form={form} layout="vertical" requiredMark="optional" initialValues={{ lifecycleStatus: "active" }}>
+      <Form form={form} layout="vertical" initialValues={{ lifecycleStatus: "active" }}>
         {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
         <Form.Item name="hostName" label={H.form.hostName} extra={H.form.hostNameHelp} rules={[{ required: true, message: H.form.required(H.form.hostName) }]}>
           <Input maxLength={64} />

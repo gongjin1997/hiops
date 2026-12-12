@@ -308,7 +308,6 @@ function RuleDrawer({ env, rule, onClose }: { env: string; rule?: GatewayRule; o
       <Form
         form={form}
         layout="vertical"
-        requiredMark
         initialValues={{
           name: rule?.name ?? "",
           appId: rule?.appId || undefined,

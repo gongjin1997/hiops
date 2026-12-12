@@ -186,7 +186,7 @@ function ApiCallRuleDrawer({
       onClose={onClose}
       onSubmit={() => void form.validateFields().then((v) => save.mutate(v))}
     >
-      <Form form={form} layout="vertical" requiredMark="optional">
+      <Form form={form} layout="vertical">
         {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
         <Form.Item name="name" label={A.nameLabel} rules={[{ required: true, message: A.nameRequired }]}>
           <Input maxLength={64} />
@@ -345,7 +345,6 @@ export function EnvK8sSection({ envId }: { envId: string }) {
       <Form
         form={form}
         layout="vertical"
-        requiredMark="optional"
         disabled={!canWrite}
         className={s.formCard}
         onFinish={(v) => save.mutate(v)}

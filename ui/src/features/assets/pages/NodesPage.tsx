@@ -298,7 +298,7 @@ function MaintainModal({ env, node, onClose }: { env: string; node: AgentNode; o
       onClose={onClose}
       onSubmit={() => void form.validateFields().then((v) => submit.mutate(v))}
     >
-      <Form form={form} layout="vertical" requiredMark="optional" initialValues={{ action: "upgrade", version: "" }}>
+      <Form form={form} layout="vertical" initialValues={{ action: "upgrade", version: "" }}>
         {!!submit.error && <Notice type="error">{errorText(submit.error)}</Notice>}
         <Form.Item name="action" label={M.action}>
           <Select options={Object.entries(M.actions).map(([value, label]) => ({ value, label }))} />

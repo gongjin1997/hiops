@@ -7,7 +7,7 @@ export interface OverviewDay {
   day: string;
   total: number;
   done: number;
-  failed: number;
+  failed?: number;
 }
 
 export interface EnvOverview {
@@ -82,10 +82,6 @@ export interface HomeHost {
   regionName?: string;
 }
 
-export interface PlatformReadinessSignals {
-  integrations?: Record<string, { configured: boolean; enabled: boolean }>;
-}
-
 export const homeKeys = {
   overview: (env: string) => [env, "home", "overview"] as const,
   business: (env: string) => [env, "home", "business"] as const,
@@ -93,8 +89,6 @@ export const homeKeys = {
   incidents: (env: string) => [env, "home", "incidents"] as const,
   executions: (env: string) => [env, "home", "executions"] as const,
   hosts: (env: string) => [env, "home", "hosts"] as const,
-  integStatus: ["platform", "home", "integrations-status"] as const,
-  versions: ["platform", "home", "product-versions"] as const,
 };
 
 export function useHomeOverview(env: string, enabled: boolean) {
@@ -155,24 +149,5 @@ export function useHomeHosts(env: string, enabled: boolean) {
     select: (d) => itemsOf(d),
     enabled,
     staleTime: 20_000,
-  });
-}
-
-export function usePlatformIntegrationSignals(enabled: boolean) {
-  return useQuery({
-    queryKey: homeKeys.integStatus,
-    queryFn: () => api.get<PlatformReadinessSignals>("/system/integrations/status"),
-    enabled,
-    staleTime: 60_000,
-  });
-}
-
-export function useProductVersionsCount(enabled: boolean) {
-  return useQuery({
-    queryKey: homeKeys.versions,
-    queryFn: () => api.get<{ items: { id: string }[] }>("/system/product-versions", { query: { limit: 5 } }),
-    select: (d) => itemsOf(d).length,
-    enabled,
-    staleTime: 60_000,
   });
 }

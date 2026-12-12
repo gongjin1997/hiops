@@ -52,6 +52,12 @@ a.stat:hover .statGo { color: var(--hi-color-text-secondary); }
 .subnavOn:hover { background: var(--hi-color-fill-selected); }
 .subnavCount { margin-left: auto; font-size: var(--hi-font-size-sm); font-weight: 400; color: var(--hi-color-text-tertiary); font-variant-numeric: tabular-nums; }
 .subnavOn .subnavCount { color: var(--hi-color-text-secondary); }
+.subnavStatus { margin-left: auto; width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--hi-color-neutral-icon); }
+.subnavCount + .subnavStatus { margin-left: var(--hi-space-8); }
+.subnavSuccess { background: var(--hi-color-success-icon); }
+.subnavWarning { background: var(--hi-color-warning-icon); border-radius: 1px; transform: rotate(45deg) scale(0.9); }
+.subnavError { background: var(--hi-color-error); border-radius: 1px; }
+.subnavProcessing { background: var(--hi-color-info-icon); }
 
 .listRow { display: flex; align-items: center; gap: var(--hi-space-12); min-height: 56px; padding: var(--hi-space-8) var(--hi-space-24); border-top: 1px solid var(--hi-color-split); }
 .listRow:first-child { border-top: 0; }

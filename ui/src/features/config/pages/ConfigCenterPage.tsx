@@ -293,7 +293,7 @@ function CreateLabelModal({ env, onClose }: { env: string; onClose: () => void }
   return (
     <FormModal open title={T.groups.formTitle} onClose={onClose} onSubmit={() => form.submit()}
       submitting={create.isPending} submitText={T.itemForm.create} error={create.error ? errorText(create.error) : undefined} dirty={dirty}>
-      <Form form={form} layout="vertical" requiredMark onFinish={(v) => create.mutate(v)} onValuesChange={() => setDirty(true)}>
+      <Form form={form} layout="vertical" onFinish={(v) => create.mutate(v)} onValuesChange={() => setDirty(true)}>
         <Form.Item name="name" label={T.groups.name} rules={[{ required: true, whitespace: true, message: T.groups.nameRequired }]}>
           <Input maxLength={128} autoFocus />
         </Form.Item>
@@ -372,7 +372,6 @@ function ItemDrawer({
       <Form
         form={form}
         layout="vertical"
-        requiredMark
         initialValues={{
           labelId: item ? (item.labelId && item.labelId !== DEFAULT_LABEL ? item.labelId : undefined) : (defaultLabelId || undefined),
           key: item?.key ?? "",

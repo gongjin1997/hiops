@@ -119,6 +119,21 @@ VALUES('proj-ov-1',$1,'首页交付记录','sample-erp','deploy','1.1.0','runnin
 	if !strings.Contains(string(raw), `"business"`) || !strings.Contains(string(raw), `"首页交付记录"`) || !strings.Contains(string(raw), `"versionDistribution"`) {
 		t.Fatalf("overview missing expected business/recentDeliveries sections: %s", raw)
 	}
+	// 首页“近 7 天失败作业”按天读 failed，每天都要带上这个字段（没有失败也写 0）。
+	var ov struct {
+		Days []map[string]any `json:"days"`
+	}
+	if err := json.Unmarshal(raw, &ov); err != nil {
+		t.Fatalf("decode overview: %v", err)
+	}
+	if len(ov.Days) == 0 {
+		t.Fatalf("overview days empty: %s", raw)
+	}
+	for _, d := range ov.Days {
+		if _, ok := d["failed"]; !ok {
+			t.Fatalf("overview day missing failed: %v", d)
+		}
+	}
 
 	// 4. Smoke-check sibling P5-12 endpoints (telemetry, check-metrics, incidents, env audit logs).
 	for _, ep := range []string{

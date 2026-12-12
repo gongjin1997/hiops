@@ -1,18 +1,14 @@
-// 集成配置 · 状态总览、对象存储、镜像仓库与交付存储分区（DESIGN.md 7.10、R1）。
+// 集成配置 · 对象存储、镜像仓库与交付存储分区（DESIGN.md 7.10、R1）。
 import { useEffect, useState } from "react";
 import { Button, Collapse, Form, Input, InputNumber, Select, Switch } from "antd";
 import { msg } from "@/i18n";
-import { DataTable, type Column } from "@/components/DataTable/DataTable";
-import { Time } from "@/components/Display/Display";
-import { Descriptions } from "@/components/Info/Info";
 import { Notice } from "@/components/Notice/Notice";
-import { StatusDot, Tag } from "@/components/Status/Status";
+import { StatusDot } from "@/components/Status/Status";
 import { usePermissions } from "@/lib/auth";
 import { errorText, useAction } from "@/lib/query/action";
 import {
   adminApi,
   adminKeys,
-  useIntegrationsStatus,
   usePlatformIntegrations,
   type IntegrationTestResult,
   type IntegrationView,
@@ -25,93 +21,8 @@ const ST = msg.admin.env.storage;
 const R = msg.admin.env.registry;
 const C = msg.admin.common;
 
-interface OverviewRow {
-  key: string;
-  name: string;
-  status: string;
-  statusLabel: string;
-  hasCredentials?: boolean;
-  lastTestedAt?: string | null;
-  lastTestMessage?: string;
-}
-
-export function IntegrationsOverviewSection() {
-  const status = useIntegrationsStatus();
-  const data = status.data;
-  const rows: OverviewRow[] = data
-    ? Object.values(data.integrations).map((it) => ({
-        key: it.key,
-        name: it.name,
-        status: it.status,
-        statusLabel: it.statusLabel,
-        hasCredentials: it.hasCredentials,
-        lastTestedAt: it.lastTestedAt,
-        lastTestMessage: it.lastTestMessage,
-      }))
-    : [];
-
-  const columns: Column<OverviewRow>[] = [
-    { key: "name", title: I.overview.cols.name, render: (_, r) => <span className={s.strong}>{r.name}</span> },
-    {
-      key: "status",
-      title: I.overview.cols.status,
-      width: 176,
-      render: (_, r) => <StatusDot tone={integrationTone(r.status)}>{C.statusLabels[r.status] ?? r.statusLabel}</StatusDot>,
-    },
-    {
-      key: "creds",
-      title: I.overview.cols.creds,
-      width: 100,
-      render: (_, r) => (r.hasCredentials ? <Tag>{C.configured}</Tag> : msg.common.empty),
-    },
-    { key: "tested", title: I.overview.cols.lastTest, width: 176, render: (_, r) => <Time value={r.lastTestedAt} /> },
-    { key: "msg", title: I.overview.cols.message, render: (_, r) => r.lastTestMessage || msg.common.empty },
-  ];
-
-  return (
-    <div className={s.section}>
-      <div className={s.sectionHead}>
-        <h3 className={s.sectionTitle}>{I.tabs.overview}</h3>
-        <Button loading={status.isFetching} onClick={() => void status.refetch()}>
-          {C.refresh}
-        </Button>
-      </div>
-      {data && (
-        <Descriptions
-          columns={2}
-          items={[
-            { label: I.overview.schemaVersion, value: `V${data.schemaVersion}` },
-            {
-              label: I.overview.outboundMode,
-              value: data.outboundSecurity.strictMode ? I.overview.strictOn : I.overview.strictOff,
-            },
-            {
-              label: I.overview.securityPosture,
-              span: 2,
-              value: (
-                <div className={s.inlineRow}>
-                  {data.securityPosture.sshPasswordExecDisabled && <Tag>{I.overview.sshDisabled}</Tag>}
-                  {data.securityPosture.operationLogParamsRedacted && <Tag>{I.overview.logRedacted}</Tag>}
-                  <Tag>{data.securityPosture.operationLogAESGCMEnabled ? I.overview.aesEnabled : I.overview.aesMissing}</Tag>
-                  <Tag outline>{I.overview.allowlistCount(data.outboundSecurity.allowlist.length)}</Tag>
-                </div>
-              ),
-            },
-          ]}
-        />
-      )}
-      <DataTable<OverviewRow>
-        inset
-        noFoot
-        rowKey={(r) => r.key}
-        columns={columns}
-        data={rows}
-        query={status}
-        empty={{ title: I.tabs.overview }}
-      />
-    </div>
-  );
-}
+/** 启用后才必填：关着的连接什么都可以不填，打开后连接地址、桶名这些缺一个都连不上。 */
+const requiredWhen = (on: boolean, label: string) => [{ required: on, message: msg.common.fieldRequired(label) }];
 
 interface StorageFormVals {
   enabled: boolean;
@@ -166,6 +77,7 @@ function ObjectStoreEditor({
   const perms = usePermissions(undefined);
   const canWrite = perms.has("system.integration:write");
   const [form] = Form.useForm<StorageFormVals>();
+  const enabled = !!Form.useWatch("enabled", form);
   const [testRes, setTestRes] = useState<IntegrationTestResult | null>(null);
 
   useEffect(() => {
@@ -229,15 +141,15 @@ function ObjectStoreEditor({
         </Notice>
       )}
       {!!test.error && <Notice type="error">{errorText(test.error)}</Notice>}
-      <Form form={form} layout="vertical" requiredMark="optional" disabled={!canWrite} onFinish={(v) => save.mutate(v)}>
+      <Form form={form} layout="vertical" disabled={!canWrite} onFinish={(v) => save.mutate(v)}>
         {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
         <Form.Item name="enabled" label={C.enabled} valuePropName="checked">
           <Switch />
         </Form.Item>
-        <Form.Item name="endpoint" label={ST.endpoint}>
+        <Form.Item name="endpoint" label={ST.endpoint} rules={requiredWhen(enabled, ST.endpoint)}>
           <Input placeholder={ST.endpointPlaceholder} />
         </Form.Item>
-        <Form.Item name="bucket" label={ST.bucket}>
+        <Form.Item name="bucket" label={ST.bucket} rules={requiredWhen(enabled, ST.bucket)}>
           <Input placeholder={ST.bucketPlaceholder} />
         </Form.Item>
         <Form.Item name="region" label={ST.region}>
@@ -248,10 +160,10 @@ function ObjectStoreEditor({
             <Input.TextArea rows={2} />
           </Form.Item>
         )}
-        <Form.Item name="accessKey" label={ST.accessKey} extra={item?.hasCredentials ? C.secretHint : undefined}>
+        <Form.Item name="accessKey" label={ST.accessKey} extra={item?.hasCredentials ? C.secretHint : undefined} rules={requiredWhen(enabled && !item?.hasCredentials, ST.accessKey)}>
           <Input autoComplete="off" />
         </Form.Item>
-        <Form.Item name="secretKey" label={ST.secretKey} extra={item?.hasCredentials ? C.secretHint : undefined}>
+        <Form.Item name="secretKey" label={ST.secretKey} extra={item?.hasCredentials ? C.secretHint : undefined} rules={requiredWhen(enabled && !item?.hasCredentials, ST.secretKey)}>
           <Input.Password autoComplete="new-password" />
         </Form.Item>
         <Collapse
@@ -309,6 +221,7 @@ export function IntegrationsRegistrySection() {
   const list = usePlatformIntegrations();
   const item = list.data?.items.find((x) => x.kind === "oci_registry");
   const [form] = Form.useForm<RegistryFormVals>();
+  const enabled = !!Form.useWatch("enabled", form);
   const mode = Form.useWatch("mode", form) ?? "anonymous";
   const [testRes, setTestRes] = useState<IntegrationTestResult | null>(null);
 
@@ -379,12 +292,12 @@ export function IntegrationsRegistrySection() {
           </Notice>
         )}
         {!!test.error && <Notice type="error">{errorText(test.error)}</Notice>}
-        <Form form={form} layout="vertical" requiredMark="optional" disabled={!canWrite} onFinish={(v) => save.mutate(v)}>
+        <Form form={form} layout="vertical" disabled={!canWrite} onFinish={(v) => save.mutate(v)}>
           {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
           <Form.Item name="enabled" label={C.enabled} valuePropName="checked">
             <Switch />
           </Form.Item>
-          <Form.Item name="url" label={R.url}>
+          <Form.Item name="url" label={R.url} rules={requiredWhen(enabled, R.url)}>
             <Input placeholder={R.urlPlaceholder} />
           </Form.Item>
           <Form.Item name="namespace" label={R.namespace}>
@@ -451,6 +364,7 @@ export function IntegrationsDeliverySection() {
   const list = usePlatformIntegrations();
   const item = list.data?.items.find((x) => x.kind === "delivery_storage");
   const [form] = Form.useForm<DeliveryFormVals>();
+  const enabled = !!Form.useWatch("enabled", form);
   const [testRes, setTestRes] = useState<IntegrationTestResult | null>(null);
 
   useEffect(() => {
@@ -508,12 +422,12 @@ export function IntegrationsDeliverySection() {
           </Notice>
         )}
         {!!test.error && <Notice type="error">{errorText(test.error)}</Notice>}
-        <Form form={form} layout="vertical" requiredMark="optional" disabled={!canWrite} onFinish={(v) => save.mutate(v)}>
+        <Form form={form} layout="vertical" disabled={!canWrite} onFinish={(v) => save.mutate(v)}>
           {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
           <Form.Item name="enabled" label={C.enabled} valuePropName="checked">
             <Switch />
           </Form.Item>
-          <Form.Item name="sourceBucket" label={I.delivery.sourceBucket}>
+          <Form.Item name="sourceBucket" label={I.delivery.sourceBucket} rules={requiredWhen(enabled, I.delivery.sourceBucket)}>
             <Input />
           </Form.Item>
           <Form.Item name="templateTargetBucket" label={I.delivery.templateTargetBucket}>

@@ -97,7 +97,6 @@ export function EnvRegistrySection({ envId }: { envId: string }) {
       <Form
         form={form}
         layout="vertical"
-        requiredMark="optional"
         disabled={!canWrite}
         className={s.formCard}
         onFinish={(v) => save.mutate(v)}
@@ -250,7 +249,6 @@ export function EnvStorageSection({ envId }: { envId: string }) {
       <Form
         form={form}
         layout="vertical"
-        requiredMark="optional"
         disabled={!canWrite}
         className={s.formCard}
         onFinish={(v) => save.mutate(v)}

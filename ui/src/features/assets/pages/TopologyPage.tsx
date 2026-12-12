@@ -203,7 +203,7 @@ function BusinessTreeTab({ env }: { env: string }) {
         onClose={() => setAddParent(undefined)}
         onSubmit={() => void form.validateFields().then((v) => create.mutate(v))}
       >
-        <Form form={form} layout="vertical" requiredMark="optional" initialValues={{ level: addParent ? "module" : "business", description: "" }}>
+        <Form form={form} layout="vertical" initialValues={{ level: addParent ? "module" : "business", description: "" }}>
           {!!create.error && <Notice type="error">{errorText(create.error)}</Notice>}
           <Form.Item name="name" label={B.name} rules={[{ required: true }]}>
             <Input maxLength={64} />
@@ -469,7 +469,7 @@ function RuleDrawer({
 
   return (
     <FormDrawer open={open} size={480} title={editing ? R.editTitle : R.addTitle} submitText={msg.common.save} submitting={save.isPending} onClose={onClose} onSubmit={() => void form.validateFields().then((v) => save.mutate(v))}>
-      <Form form={form} layout="vertical" requiredMark="optional">
+      <Form form={form} layout="vertical">
         {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
         <Form.Item name="name" label={R.name} rules={[{ required: true }]}>
           <Input maxLength={64} />

@@ -231,7 +231,6 @@ function CheckDrawer({ env, item, onClose }: { env: string; item?: CheckDefiniti
       <Form
         form={form}
         layout="vertical"
-        requiredMark
         initialValues={{
           name: item?.name ?? "",
           checkType: (item?.checkType as CheckFormValues["checkType"]) ?? "http",

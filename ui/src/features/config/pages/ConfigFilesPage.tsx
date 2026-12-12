@@ -234,7 +234,7 @@ function CreateFileDrawer({ env, open, targets, onClose, onCreated }: { env: str
       error={create.error ? errorText(create.error) : undefined}
       dirty={dirty}
     >
-      <Form form={form} layout="vertical" requiredMark initialValues={{ content: "" }} onFinish={(v) => create.mutate(v)} onValuesChange={() => setDirty(true)}>
+      <Form form={form} layout="vertical" initialValues={{ content: "" }} onFinish={(v) => create.mutate(v)} onValuesChange={() => setDirty(true)}>
         <Form.Item name="name" label={F.name} extra={F.nameRule}
           rules={[{ required: true, whitespace: true, message: F.nameRequired }, { pattern: NAME_RULE, message: F.nameRule }]}>
           <Input placeholder={F.namePlaceholder} maxLength={128} autoFocus spellCheck={false} />

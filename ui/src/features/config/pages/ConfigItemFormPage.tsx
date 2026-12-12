@@ -101,7 +101,7 @@ function ItemForm({ env, id, initial }: { env: string; id?: string; initial?: { 
             </>
           }
         >
-          <Form form={form} layout="vertical" requiredMark onFinish={(v) => save.mutate(v)} onValuesChange={() => setDirty(true)}>
+          <Form form={form} layout="vertical" onFinish={(v) => save.mutate(v)} onValuesChange={() => setDirty(true)}>
             <Form.Item name="labelId" label={T.itemForm.group} extra={T.itemForm.groupHint}>
               <Select allowClear showSearch optionFilterProp="label" loading={labels.isLoading}
                 options={(labels.data?.items ?? []).map((l) => ({ value: l.id, label: l.name }))} placeholder={T.items.defaultGroup} />

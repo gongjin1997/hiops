@@ -27,6 +27,9 @@ import s from "../admin.module.css";
 const I = msg.admin.integrations;
 const C = msg.admin.common;
 
+/** 启用后才必填（同对象存储）。 */
+const requiredWhen = (on: boolean, label: string) => [{ required: on, message: msg.common.fieldRequired(label) }];
+
 export function IntegrationsSaltSection() {
   const perms = usePermissions(undefined);
   const canWrite = perms.has("system.integration:write");
@@ -212,7 +215,7 @@ function UpstreamDrawer({
       onClose={onClose}
       onSubmit={() => void form.validateFields().then((v) => onSave({ ...v, alias: v.alias.trim(), baseUrl: v.baseUrl.trim() }))}
     >
-      <Form form={form} layout="vertical" requiredMark="optional">
+      <Form form={form} layout="vertical">
         {!!error && <Notice type="error">{errorText(error)}</Notice>}
         <Form.Item name="alias" label={I.upstreams.aliasLabel} rules={[{ required: true, message: I.upstreams.aliasRequired }]}>
           <Input placeholder={I.upstreams.aliasPlaceholder} disabled={!!editing} maxLength={64} />
@@ -275,6 +278,7 @@ interface OIDCFormVals {
 
 function OIDCForm({ item, canWrite }: { item?: SSOProviderView; canWrite: boolean }) {
   const [form] = Form.useForm<OIDCFormVals>();
+  const enabled = !!Form.useWatch("enabled", form);
   useEffect(() => {
     if (!item) return;
     const c = item.config ?? {};
@@ -321,7 +325,7 @@ function OIDCForm({ item, canWrite }: { item?: SSOProviderView; canWrite: boolea
   return (
     <div className={s.formCard}>
       <h4 className={s.sectionTitle}>{I.sso.oidc}</h4>
-      <Form form={form} layout="vertical" requiredMark="optional" disabled={!canWrite} onFinish={(v) => save.mutate(v)}>
+      <Form form={form} layout="vertical" disabled={!canWrite} onFinish={(v) => save.mutate(v)}>
         {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
         <Form.Item name="enabled" label={I.sso.enabled} valuePropName="checked">
           <Switch />
@@ -332,10 +336,10 @@ function OIDCForm({ item, canWrite }: { item?: SSOProviderView; canWrite: boolea
         <Form.Item name="autoProvision" label={I.sso.autoProvision} valuePropName="checked">
           <Switch />
         </Form.Item>
-        <Form.Item name="issuer" label={I.sso.issuer}>
+        <Form.Item name="issuer" label={I.sso.issuer} rules={requiredWhen(enabled, I.sso.issuer)}>
           <Input />
         </Form.Item>
-        <Form.Item name="clientId" label={I.sso.clientId}>
+        <Form.Item name="clientId" label={I.sso.clientId} rules={requiredWhen(enabled, I.sso.clientId)}>
           <Input />
         </Form.Item>
         <Form.Item name="redirectUri" label={I.sso.redirectUri}>
@@ -380,6 +384,7 @@ interface LDAPFormVals {
 
 function LDAPForm({ item, canWrite }: { item?: SSOProviderView; canWrite: boolean }) {
   const [form] = Form.useForm<LDAPFormVals>();
+  const enabled = !!Form.useWatch("enabled", form);
   useEffect(() => {
     if (!item) return;
     const c = item.config ?? {};
@@ -422,7 +427,7 @@ function LDAPForm({ item, canWrite }: { item?: SSOProviderView; canWrite: boolea
   return (
     <div className={s.formCard}>
       <h4 className={s.sectionTitle}>{I.sso.ldap}</h4>
-      <Form form={form} layout="vertical" requiredMark="optional" disabled={!canWrite} onFinish={(v) => save.mutate(v)}>
+      <Form form={form} layout="vertical" disabled={!canWrite} onFinish={(v) => save.mutate(v)}>
         {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
         <Form.Item name="enabled" label={I.sso.enabled} valuePropName="checked">
           <Switch />
@@ -433,10 +438,10 @@ function LDAPForm({ item, canWrite }: { item?: SSOProviderView; canWrite: boolea
         <Form.Item name="autoProvision" label={I.sso.autoProvision} valuePropName="checked">
           <Switch />
         </Form.Item>
-        <Form.Item name="url" label={I.sso.ldapUrl}>
+        <Form.Item name="url" label={I.sso.ldapUrl} rules={requiredWhen(enabled, I.sso.ldapUrl)}>
           <Input placeholder={I.sso.ldapUrlPlaceholder} />
         </Form.Item>
-        <Form.Item name="baseDn" label={I.sso.baseDn}>
+        <Form.Item name="baseDn" label={I.sso.baseDn} rules={requiredWhen(enabled, I.sso.baseDn)}>
           <Input />
         </Form.Item>
         <Form.Item name="userDnTemplate" label={I.sso.userDnTemplate}>

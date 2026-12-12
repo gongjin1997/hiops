@@ -129,7 +129,7 @@ export function EnrollDrawer({
       <div className={s.stack}>
         <Steps size="small" current={issued ? 1 : 0} items={[{ title: E.step1 }, { title: E.step2 }]} />
         {!issued ? (
-          <Form form={form} layout="vertical" requiredMark="optional">
+          <Form form={form} layout="vertical">
             {!!issue.error && <Notice type="error">{errorText(issue.error)}</Notice>}
             <Form.Item name="name" label={E.name} rules={[{ required: true, message: E.invalid }]}>
               <Input maxLength={64} />

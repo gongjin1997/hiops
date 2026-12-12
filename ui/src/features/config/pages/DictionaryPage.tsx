@@ -187,7 +187,7 @@ function CategoryModal({ env, space, onClose, onCreated }: { env: string; space:
   return (
     <FormModal open title={D.formCategory} onClose={onClose} onSubmit={() => form.submit()} submitting={save.isPending} submitText={msg.config.itemForm.create}
       error={save.error ? errorText(save.error) : undefined} dirty={dirty}>
-      <Form form={form} layout="vertical" requiredMark onFinish={(v) => save.mutate(v)} onValuesChange={() => setDirty(true)}>
+      <Form form={form} layout="vertical" onFinish={(v) => save.mutate(v)} onValuesChange={() => setDirty(true)}>
         <Form.Item name="code" label={D.code} rules={[{ required: true, whitespace: true, message: D.codeRequired }]}>
           <Input maxLength={128} autoFocus spellCheck={false} />
         </Form.Item>
@@ -240,7 +240,7 @@ function ItemDrawer({ env, space, category, item, risk, onClose }: { env: string
     <FormDrawer open title={item ? D.formEdit(item.code) : D.formItem} onClose={onClose} onSubmit={() => form.submit()} submitting={save.isPending}
       error={save.error ? errorText(save.error) : undefined} dirty={dirty}>
       {risk && <Notice type="warning">{D.riskNotice}</Notice>}
-      <Form form={form} layout="vertical" requiredMark onFinish={(v) => save.mutate(v)} onValuesChange={() => setDirty(true)}
+      <Form form={form} layout="vertical" onFinish={(v) => save.mutate(v)} onValuesChange={() => setDirty(true)}
         initialValues={item ? { code: item.code, name: item.name, value: item.value, description: item.description, orderNum: item.orderNum, extValue2: item.extValue2, extValue3: item.extValue3, extValue4: item.extValue4 } : {}}>
         <Grid cols={2}>
           <Form.Item name="code" label={D.code} rules={[{ required: true, whitespace: true, message: D.codeRequired }]}>

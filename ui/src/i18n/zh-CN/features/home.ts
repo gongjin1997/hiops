@@ -1,19 +1,5 @@
 // 运维总览文案（DESIGN.md 7.2、A02）。
 export const home = {
-  readiness: {
-    title: "现场准备进度",
-    sub: (done: number, total: number) => `已完成 ${done} / ${total} 项基础准备，全部完成后自动收起`,
-    storage: "对象存储连接",
-    registry: "容器镜像仓库",
-    hosts: "纳管主机与执行通道",
-    versions: "产品版本库",
-    goConfig: "去配置",
-    goHosts: "去接入",
-    goVersions: "去引入",
-    ready: "已就绪",
-    pending: "待准备",
-    collapse: "暂不提醒",
-  },
   stats: {
     runningProjects: "进行中的工程",
     projectsSub: (total: number) => `本环境共 ${total} 个交付工程`,

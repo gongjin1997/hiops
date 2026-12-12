@@ -462,7 +462,6 @@ export const admin = {
   },
   integrations: {
     tabs: {
-      overview: "状态总览",
       storage: "对象存储",
       registry: "镜像仓库",
       delivery: "交付存储",
@@ -471,20 +470,6 @@ export const admin = {
       sso: "单点登录",
       security: "安全策略",
       runtime: "运行与保留",
-    },
-    overview: {
-      schemaVersion: "数据库结构版本",
-      outboundMode: "出站防穿透模式",
-      strictOn: "严格模式（仅放行白名单与已登记服务）",
-      strictOff: "标准模式（拦截云元数据与未授权地址）",
-      allowlistCount: (n: number) => `${n} 条白名单`,
-      auditRetention: (d: number) => `审计日志保留 ${d} 天`,
-      securityPosture: "平台安全基线",
-      sshDisabled: "SSH 密码直连已禁用",
-      logRedacted: "操作日志敏感字段自动脱敏",
-      aesEnabled: "凭据加密密钥已就绪",
-      aesMissing: "凭据加密密钥未配置",
-      cols: { name: "集成项", status: "当前状态", creds: "凭据", lastTest: "最近测试", message: "测试说明" },
     },
     storage: {
       defaultTitle: "平台默认对象存储",
@@ -558,6 +543,12 @@ export const admin = {
       saved: "单点登录配置已保存",
     },
     security: {
+      baseline: "平台安全基线",
+      baselineDesc: "下面几项由平台内置，不能在这里关闭。",
+      sshDisabled: "SSH 密码直连已禁用",
+      logRedacted: "操作日志敏感字段自动脱敏",
+      aesEnabled: "凭据加密密钥已就绪",
+      aesMissing: "凭据加密密钥未配置",
       outboundTitle: "出站安全与日志脱敏",
       outboundStrict: "启用严格出站模式",
       outboundStrictHelp: "开启后，除已登记集成和下方白名单外的内网与外网目标一律拦截。",

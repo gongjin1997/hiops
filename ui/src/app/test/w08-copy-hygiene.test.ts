@@ -51,7 +51,12 @@ describe("W08 界面文案洁净度与表单可选标注规范", () => {
   });
 
   it("开关类表单项不显示“（可选）”标注", () => {
+    // 必填/可选标记由全局 formRequiredMark 统一画（DESIGN.md 5.7），开关项靠样式隐藏“（可选）”。
     const overrides = readFileSync(resolve(process.cwd(), "src/design/overrides.css"), "utf8");
-    expect(overrides).toContain(".ant-form-item:has(.ant-switch) .ant-form-item-optional");
+    expect(overrides).toContain(".ant-form-item:has(.ant-switch) .hi-form-optional");
+    const forms = readFileSync(resolve(process.cwd(), "src/components/Overlay/Forms.tsx"), "utf8");
+    expect(forms).toContain('className="hi-form-optional"');
+    const app = readFileSync(resolve(process.cwd(), "src/app/App.tsx"), "utf8");
+    expect(app).toContain("requiredMark: formRequiredMark");
   });
 });

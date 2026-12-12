@@ -355,7 +355,7 @@ function UserFormDrawer({
       onClose={onClose}
       onSubmit={() => void onSubmit()}
     >
-      <Form form={form} layout="vertical" requiredMark="optional">
+      <Form form={form} layout="vertical">
         {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
         <Form.Item
           name="username"

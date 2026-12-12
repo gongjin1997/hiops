@@ -9,6 +9,24 @@ import { Notice } from "@/components/Notice/Notice";
 import { useConfirm } from "./Confirm";
 import s from "./overlay.module.css";
 
+/** 必填与可选（DESIGN.md 5.7），全局配在 ConfigProvider 上：必填在标签前加红色星号，可选在标签后加“（可选）”。
+ *  开关型表单项不标“（可选）”（overrides.css 第 7 条）。各表单不要再自己设 requiredMark。 */
+export function formRequiredMark(label: ReactNode, { required }: { required: boolean }) {
+  return required ? (
+    <>
+      <span className="hi-form-req" aria-hidden>
+        *
+      </span>
+      {label}
+    </>
+  ) : (
+    <>
+      {label}
+      <span className="hi-form-optional">{msg.common.optional}</span>
+    </>
+  );
+}
+
 /** 有未保存的修改时，离开（点导航、浏览器后退、刷新）要确认。 */
 export function useUnsavedGuard(dirty: boolean) {
   const confirm = useConfirm();
@@ -224,7 +242,7 @@ export function ReasonModal({
   return (
     <FormModal open={open} title={title} submitText={submitText ?? msg.common.ok} submitting={submitting} danger={danger} onClose={onClose} onSubmit={submit}>
       {children}
-      <Form form={form} layout="vertical" requiredMark onFinish={submit}>
+      <Form form={form} layout="vertical" onFinish={submit}>
         <Form.Item
           name="reason"
           label={label ?? msg.common.reason}
