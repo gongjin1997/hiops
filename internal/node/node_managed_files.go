@@ -13,7 +13,7 @@ import (
 )
 
 func (s *Service) readManagedNodeFiles(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.IAM.Project(w, r, "admin"); !ok {
+	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
 		return
 	}
 	project, node := r.PathValue("project"), r.PathValue("node")

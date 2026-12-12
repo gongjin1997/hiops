@@ -43,21 +43,10 @@ func TestOriginalSystemOperationLogProjectsAnnotatedAdds(t *testing.T) {
 	call("POST", configcenter.DictionaryPath, dict, false)
 	call("PUT", configcenter.DictionaryPath, httpx.PortalInput{"dicId": created["dicId"], "dicCode": "audit-shared", "dicName": "Edited-audit", "dicExtValue1": secret}, true)
 	call("DELETE", configcenter.DictionaryPath, httpx.PortalInput{"id": created["dicId"]}, true)
-	role := call("POST", root+"rolesmanager", httpx.PortalInput{"roleCode": "auditRole", "roleName": "Audit role", "description": secret}, true)["id"]
-	call("POST", root+"rolesmanager", httpx.PortalInput{"roleCode": "auditRole", "roleName": "Duplicate"}, false)
-	permission := call("POST", root+"permmanager", httpx.PortalInput{"permCode": "auditPermission", "permName": "Audit permission", "description": secret}, true)["id"]
-	call("DELETE", root+"permmanager", httpx.PortalInput{"id": permission}, true)
-	other := grantProjectionUser(t, handler, admin, "main", "main-audit-viewer", "viewer")
-	group := call("POST", root+"userrolemanager", httpx.PortalInput{"userId": other.ID, "roleId": role, "description": secret}, true)["id"]
-	call("DELETE", root+"userrolemanager", httpx.PortalInput{"userRoleId": group}, true)
-	call("DELETE", root+"rolesmanager", httpx.PortalInput{"roleId": role}, true)
-	link := func(suffix, source string) any {
-		return call("POST", root+"projectAuth"+suffix, httpx.PortalInput{"enterprise": source, "enterpriseName": secret, "project": "main"}, true)["id"]
+	// Z7: legacy policy write routes (rolesmanager, permmanager, userrolemanager, projectAuth) are retired (404).
+	for _, retired := range []string{"rolesmanager", "permmanager", "userrolemanager", "projectAuth"} {
+		identityRequest(t, handler, "POST", root+retired, httpx.PortalInput{}, admin, 404, nil)
 	}
-	linkID := link("", "auditSource")
-	saveID := link("/save", "directDaoSource")
-	call("DELETE", root+"projectAuth", httpx.PortalInput{"id": linkID}, true)
-	call("DELETE", root+"projectAuth/"+fmt.Sprint(saveID), nil, true)
 	call("POST", menu.MenuPrefix, httpx.PortalInput{"menuItem": httpx.PortalInput{"name": "Audit menu", "url": "/audit-menu", "urlType": "block", "enabled": 1, "description": secret}}, true)
 
 	// One administrator can see the global operation log, while every write
@@ -97,11 +86,10 @@ INSERT INTO audit_env_events(project_id,occurred_at,actor_id,actor_name,action,r
 		return out
 	}
 	want := []string{"old.add", methodName("DictServiceImpl"), methodName("DictServiceImpl"), methodName("DictServiceImpl"),
-		methodName("MenuItemServiceImpl"), methodName("PermManagerServiceImpl"), methodName("ProjectAuthServiceImpl"),
-		methodName("RoleServiceImpl"), methodName("UserRoleServiceImpl")}
+		methodName("MenuItemServiceImpl")}
 	var methods []string
 	ids := map[float64]bool{}
-	for number := range 5 {
+	for number := range 3 {
 		out := read("operation=add&pageNum=" + strconv.Itoa(number+1) + "&pageSize=2")
 		if out["total"] != float64(len(want)) || out["pageNum"] != float64(number+1) {
 			t.Fatal(out)
@@ -121,7 +109,7 @@ INSERT INTO audit_env_events(project_id,occurred_at,actor_id,actor_name,action,r
 	if strings.Join(methods, "|") != strings.Join(want, "|") {
 		t.Fatalf("original add methods %v, want %v", methods, want)
 	}
-	if page := read("operation=add&pageNum=6&pageSize=2"); page["total"] != float64(len(want)) || len(page["list"].([]any)) != 0 {
+	if page := read("operation=add&pageNum=4&pageSize=2"); page["total"] != float64(len(want)) || len(page["list"].([]any)) != 0 {
 		t.Fatal(page)
 	}
 	if old := read("operation=add&startTime=2020-01-02&endTime=2020-01-03"); old["total"] != float64(2) {
@@ -138,9 +126,6 @@ INSERT INTO audit_env_events(project_id,occurred_at,actor_id,actor_name,action,r
 				t.Fatal(row)
 			}
 		}
-	}
-	if native := read("operation=system.policy.DELETE"); native["total"] != float64(5) {
-		t.Fatal(native)
 	}
 	if raw := read("pageNum=1&pageSize=2"); raw["total"].(float64) <= float64(len(want)) {
 		t.Fatal(raw)

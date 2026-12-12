@@ -9,6 +9,7 @@ import (
 	"hiops/internal/agentproto"
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/httpx"
+	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/release"
 	"hiops/internal/store"
@@ -52,7 +53,7 @@ func (s *Service) QueueAgentProvisionByHost(r *http.Request, action, version, ho
 	}
 	defer tx.Rollback()
 	project, actor := r.PathValue("project"), r.Header.Get("userid")
-	if _, err = riskProjectSession(r, tx, actor, project, "admin"); err != nil {
+	if _, err = iam.LockProjectSession(r, tx, actor, project, "admin"); err != nil {
 		return "", true, err
 	}
 	var node string
@@ -88,7 +89,7 @@ func (s *Service) queueNodeProvision(r *http.Request, project, actor, node, acti
 		return "", err
 	}
 	defer tx.Rollback()
-	if _, err = riskProjectSession(r, tx, actor, project, "admin"); err != nil {
+	if _, err = iam.LockProjectSession(r, tx, actor, project, "admin"); err != nil {
 		return "", err
 	}
 	if err = store.LockReleaseProject(ctx, tx, project); err != nil {
@@ -155,7 +156,7 @@ func (s *Service) QueueProvisionTx(ctx context.Context, tx *sql.Tx, project, act
 }
 
 func (s *Service) readNodeProvision(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.IAM.Project(w, r, "admin"); !ok {
+	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
 		return
 	}
 	ctx, id, project, node := r.Context(), r.PathValue("id"), r.PathValue("project"), r.PathValue("node")
@@ -218,9 +219,12 @@ func (s *Service) receiveNodeAgentCandidate(w http.ResponseWriter, r *http.Reque
 }
 
 const validProvisionTarget = `
- EXISTS(SELECT 1 FROM node_agents n JOIN iam_memberships m ON m.project_id=n.project_id AND m.user_id=q.actor AND m.role='admin'
+ EXISTS(SELECT 1 FROM node_agents n
+  JOIN iam_users u ON u.id=q.actor AND u.account_status='active'
+  LEFT JOIN iam_memberships m ON m.project_id=n.project_id AND m.user_id=u.id
  WHERE n.id=q.node_id AND n.project_id=q.project_id AND n.disabled_at IS NULL AND n.name=q.node_name
- AND coalesce(n.address,'')=q.node_address AND n.environment=q.node_environment AND n.token_hash=q.node_token_hash)`
+ AND coalesce(n.address,'')=q.node_address AND n.environment=q.node_environment AND n.token_hash=q.node_token_hash
+ AND (u.is_admin OR m.role='admin'))`
 
 const provisionInFlight = `status='leased' AND lease_until>=clock_timestamp()`
 

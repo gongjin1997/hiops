@@ -225,46 +225,33 @@ func TestProductVersionImportDiffSigningTamperAndBatchScriptApprovalPostgres(t *
 		t.Fatalf("diff added params = %v, want [ORDER_RATE_LIMIT]", addedParams)
 	}
 
-	// 5. Batch script approval & SHA-256 reuse across upgrade (问题 36):
-	// Initially v1.0.0 has 4 pending scripts (import succeeded without approval, deploy gate inspects AllApproved!).
-	var sc100Before version.VersionScriptsView
-	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/product-versions/"+v100.ID+"/scripts", nil, http.StatusOK, &sc100Before)
-	if sc100Before.AllApproved || sc100Before.PendingCount != 4 {
-		t.Fatalf("expected v1.0.0 to have 4 pending scripts before approval, got %+v", sc100Before)
+	// 5. Z5: Version scripts auto-register on import with SHA-256 + B01 param_rules and audit script.register.from_version!
+	// Both v1.0.0 and v1.1.0 scripts are already registered automatically upon import (zero approval action).
+	var sc100 version.VersionScriptsView
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/product-versions/"+v100.ID+"/scripts", nil, http.StatusOK, &sc100)
+	if !sc100.AllApproved || sc100.ApprovedCount != 4 || sc100.PendingCount != 0 {
+		t.Fatalf("Z5: expected all 4 v1.0.0 scripts auto-registered on import, got %+v", sc100)
 	}
-	// One-click approve v1.0.0 scripts!
-	execUser := sampleproduct.CurrentOSUser(t)
-	var sc100After version.VersionScriptsView
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/product-versions/"+v100.ID+"/scripts/approve", map[string]any{
-		"executeUser": execUser,
-		"comment":     "批量批准 1.0.0 脚本",
-	}, http.StatusOK, &sc100After)
-	if !sc100After.AllApproved || sc100After.ApprovedCount != 4 {
-		t.Fatalf("expected all 4 v1.0.0 scripts approved, got %+v", sc100After)
+	var sc110 version.VersionScriptsView
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/product-versions/"+v110.ID+"/scripts", nil, http.StatusOK, &sc110)
+	if !sc110.AllApproved || sc110.ApprovedCount != 4 || sc110.PendingCount != 0 {
+		t.Fatalf("Z5: expected all 4 v1.1.0 scripts auto-registered on import (3 reused + 1 new), got %+v", sc110)
 	}
-
-	// Now check v1.1.0 in the SAME environment: 3 unchanged scripts MUST auto-reuse, ONLY 1 changed script pending!
-	var sc110Before version.VersionScriptsView
-	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/product-versions/"+v110.ID+"/scripts", nil, http.StatusOK, &sc110Before)
-	if sc110Before.AllApproved || sc110Before.ReusedCount != 3 || sc110Before.PendingCount != 1 {
-		t.Fatalf("expected v1.1.0 to reuse 3 unchanged scripts and have ONLY 1 pending, got %+v", sc110Before)
+	// Verify script.register.from_version audit recorded for the environment.
+	var regAuditCount int
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action='script.register.from_version'`, h.EnvID).Scan(&regAuditCount); err != nil || regAuditCount < 2 {
+		t.Fatalf("Z5: expected >=2 script.register.from_version audit records, got count=%d err=%v", regAuditCount, err)
 	}
-	// Verify selective rejection works, then approve the 1 changed script -> AllApproved=true!
-	var sc110Rej version.VersionScriptsView
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/product-versions/"+v110.ID+"/scripts/approve", map[string]any{
-		"rejectNames": []string{"order-api-deploy"},
-		"comment":     "需确认限流参数脚本",
-	}, http.StatusOK, &sc110Rej)
-	if sc110Rej.AllApproved || sc110Rej.RejectedCount != 1 {
-		t.Fatalf("expected selective reject of order-api-deploy, got %+v", sc110Rej)
+	// Legacy /scripts/approve endpoint must be removed (404); /scripts/register is idempotent.
+	oldApprove := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/product-versions/"+v110.ID+"/scripts/approve", map[string]any{}, nil)
+	_ = oldApprove.Body.Close()
+	if oldApprove.StatusCode != http.StatusNotFound {
+		t.Fatalf("Z5: expected retired /scripts/approve to return 404, got %d", oldApprove.StatusCode)
 	}
-	var sc110Final version.VersionScriptsView
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/product-versions/"+v110.ID+"/scripts/approve", map[string]any{
-		"executeUser": execUser,
-		"comment":     "复核通过 1.1.0 变更脚本",
-	}, http.StatusOK, &sc110Final)
-	if !sc110Final.AllApproved || sc110Final.ApprovedCount != 4 {
-		t.Fatalf("expected all 4 v1.1.0 scripts approved after approving the 1 changed script, got %+v", sc110Final)
+	var sc110Reg version.VersionScriptsView
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/product-versions/"+v110.ID+"/scripts/register", map[string]any{}, http.StatusOK, &sc110Reg)
+	if !sc110Reg.AllApproved || sc110Reg.ApprovedCount != 4 {
+		t.Fatalf("Z5: expected idempotent /scripts/register to return 4 registered scripts, got %+v", sc110Reg)
 	}
 
 	// 6. Manifest v1 (package.json) + env delivery_services imports as read-only env_local version!

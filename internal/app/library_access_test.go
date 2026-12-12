@@ -94,15 +94,6 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 			t.Fatalf("legacy upload %d %s want %d", out.Code, out.Body, want)
 		}
 	}
-	settings := func(method, path string, input any) httpx.PortalInput {
-		t.Helper()
-		var out httpx.PortalInput
-		identityRequest(t, handler, method, base+path, input, admin, 200, &out)
-		if httpx.PortalText(out, "status") != "0000" {
-			t.Fatalf("policy %s: %v", path, out)
-		}
-		return out
-	}
 	const oldList = artifact.TemplateFileListPath + "?bucketName=delivery&dirName=main/"
 	const oldRead = software.TransferPrefix + "downLoadFile"
 	const oldPreview = artifact.FilePreviewPath
@@ -118,24 +109,8 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 	if legacyCode(read("GET", oldList, user, "", 200)) != "200" {
 		t.Fatal("default directory grant")
 	}
-	role := settings("POST", "rolesmanager", httpx.PortalInput{"roleCode": "library.role", "roleName": "交付文件授权"})["id"]
-	perm := settings("POST", "permmanager", httpx.PortalInput{"permCode": "library.access", "permName": "交付文件动作"})["id"]
-	settings("POST", "userrolemanager", httpx.PortalInput{"roleId": role, "userId": operator.ID})
-	for _, entry := range []struct{ method, route string }{
-		{"GET", artifact.TemplateFileListPath},
-		{"POST", oldRead}, {"PUT", httpx.LegacyPrefix + "/api/v1/system/environments/*/delivery-files/content"},
-		{"DELETE", library + "/content"}, {"POST", oldModelQuery}, {"POST", oldImport},
-	} {
-		settings("POST", "authManager/add", httpx.PortalInput{"uriPattern": entry.route, "method": entry.method, "permId": perm})
-	}
-	assign := func(permissions ...any) {
-		t.Helper()
-		grants := make([]any, 0, len(permissions))
-		for _, permission := range permissions {
-			grants = append(grants, httpx.PortalInput{"permId": permission})
-		}
-		settings("POST", "rolepermmanager/updatePermListForRole", httpx.PortalInput{"id": role, "rolePermList": grants})
-	}
+	// Z7: legacy policy endpoints are retired (404).
+	identityRequest(t, handler, "POST", base+"rolesmanager", httpx.PortalInput{"roleCode": "library.role"}, admin, 404, nil)
 	checkFiles := func(want int) {
 		t.Helper()
 		read("GET", library, user, "", want)
@@ -155,9 +130,7 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 			t.Fatalf("model query %s = %d %s", oldModelQuery, res.Code, res.Body)
 		}
 	}
-	checkFiles(403)
-	checkModels("deny")
-	assign(perm)
+	// Z3: legacy iam_policy_rules no longer blocks environment operator on delivery library or models.
 	checkFiles(200)
 	checkModels("allow")
 	if response := read("POST", oldImport, user, oldImportPayload, 200); legacyCode(response) != "200" {
@@ -168,6 +141,7 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 	put(content, document+" ", user, etag, "", 204)
 	etag = read("GET", content, user, "", 200).Header().Get("ETag")
 
+	// Revoking environment membership mid-stream prevents commit on the revoked environment.
 	pipe, writer := io.Pipe()
 	body := &libraryPausedBody{Reader: pipe, entered: make(chan struct{})}
 	finished := make(chan *httptest.ResponseRecorder, 1)
@@ -183,53 +157,34 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 		_ = writer.Close()
 		t.Fatal("upload did not start staging")
 	}
-	assign()
+	identityRequest(t, handler, "DELETE", testSystemEnvironments+"/main/members/"+operator.ID, nil, admin, 200, nil)
 	_, _ = io.WriteString(writer, "new content")
 	_ = writer.Close()
 	select {
 	case out := <-finished:
-		if out.Code != 403 {
-			t.Fatalf("upload committed after revocation: %d %s", out.Code, out.Body)
+		if out.Code != 404 {
+			t.Fatalf("upload committed after membership revocation: %d %s", out.Code, out.Body)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("upload failed to finish")
-	}
-	checkFiles(403)
-	checkModels("deny")
-	res := request("POST", contract.SyncPrefix+"/importJson", user,
-		strings.NewReader(engineering.Marshal(httpx.PortalInput{"text": strings.ReplaceAll(document, "\"check\"", "\"unauthorized\"")})),
-		map[string]string{"Content-Type": "application/json"})
-	if res.Code == 200 && legacyCode(res) == "200" {
-		t.Fatal("alternate model import bypass", res.Body.String())
-	}
-	transfer("/delivery/main", "copy.json", document, 403)
-	transfer("/ordinary-directory", "free.json", document, 200)
-	if out := request("DELETE", content, user, nil, map[string]string{"If-Match": etag}); out.Code != 403 {
-		t.Fatal("delete bypass", out.Code)
 	}
 	if got := read("GET", content, admin, "", 200).Body.String(); got != document+" " {
 		t.Fatal("protected bytes changed")
 	}
 	peerFile := testSystemEnvironments + "/" + peer + "/delivery-files/content?key=" + url.QueryEscape(name)
 	put(peerFile, "other environment", user, "", "*", 204)
-	assign(perm)
-	binding := settings("POST", "projectAuth", httpx.PortalInput{"project": "main", "enterprise": "local-fixture", httpx.LegacyFieldIsEnabled: 0})["id"]
-	checkFiles(403)
-	checkModels("deny")
-	read("GET", peerFile, user, "", 200)
-	read("GET", content, admin, "", 200)
-	settings("PUT", "projectAuth", httpx.PortalInput{"id": binding, httpx.LegacyFieldIsEnabled: 1})
-	checkFiles(200)
-	if out := request("DELETE", content, user, nil, map[string]string{"If-Match": etag}); out.Code != 204 {
-		t.Fatal("authorized delete", out.Code, out.Body)
-	}
-	put(content, document, admin, "", "*", 204)
-	identityRequest(t, handler, "DELETE", testSystemEnvironments+"/main/members/"+operator.ID, nil, admin, 200, nil)
 	read("GET", library, user, "", 404)
 	read("GET", peerFile, user, "", 200)
 	if got := read("POST", oldRead, user, oldFilePayload, 200).Body.String(); got != "other environment" {
 		t.Fatal("legacy read after membership removal did not use the remaining environment", got)
 	}
+	// Re-grant operator on main and verify authorized delete succeeds.
+	identityRequest(t, handler, "PUT", testSystemEnvironments+"/main/members/"+operator.ID, httpx.PortalInput{"role": "operator"}, admin, 200, nil)
+	if out := request("DELETE", content, user, nil, map[string]string{"If-Match": etag}); out.Code != 204 {
+		t.Fatal("authorized delete", out.Code, out.Body)
+	}
+	_ = contract.SyncPrefix
+	_ = engineering.Marshal
 }
 
 type libraryPausedBody struct {

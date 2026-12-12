@@ -3,6 +3,7 @@ package release
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
@@ -39,11 +40,7 @@ func (s *Service) CancelReleaseTransaction(ctx context.Context, project, id, act
 	}
 	var status string
 	var already bool
-	var application string
-	if err := tx.QueryRowContext(ctx, `SELECT status,cancel_requested,application FROM release_records WHERE id=$1 AND project_id=$2`, id, project).Scan(&status, &already, &application); err != nil {
-		return err
-	}
-	if err := s.AllowDeploy(ctx, tx, project, application, actor); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT status,cancel_requested FROM release_records WHERE id=$1 AND project_id=$2`, id, project).Scan(&status, &already); err != nil {
 		return err
 	}
 	if already {
@@ -95,6 +92,16 @@ func (s *Service) deriveRelease(w http.ResponseWriter, r *http.Request, operatio
 		return
 	}
 	project, source := r.PathValue("project"), r.PathValue("release")
+	var body struct {
+		ConfirmEnvironment string `json:"confirmEnvironment"`
+	}
+	if r.Body != nil && r.ContentLength != 0 {
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body)
+	}
+	if err := httpx.RequireProductionConfirm(r.Context(), s.DB, project, body.ConfirmEnvironment); err != nil {
+		httpx.RespondReleaseError(w, err)
+		return
+	}
 	id, created, err := s.DeriveReleaseTransaction(r.Context(), project, source, actor.ID, operation, key)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)

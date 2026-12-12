@@ -57,8 +57,10 @@ func deliveryMemberRole(ctx context.Context, db interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, env, user, lock string) (string, error) {
 	var role string
-	err := db.QueryRowContext(ctx, `SELECT m.role FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id
- WHERE m.project_id=$1 AND m.user_id=$2 AND u.account_status='active'`+lock, env, user).Scan(&role)
+	err := db.QueryRowContext(ctx, `SELECT CASE WHEN u.is_admin THEN 'admin' ELSE m.role END
+ FROM iam_users u
+ LEFT JOIN iam_memberships m ON m.project_id=$1 AND m.user_id=u.id
+ WHERE u.id=$2 AND u.account_status='active' AND (u.is_admin OR m.user_id IS NOT NULL)`+lock, env, user).Scan(&role)
 	return role, err
 }
 
@@ -85,7 +87,7 @@ func (s *Service) deliveryFileLocation(w http.ResponseWriter, r *http.Request, a
 	scope.db, scope.app = s.DB, s.LegacyAppID()
 	if s.EnvironmentDSN == "" {
 		if env != s.LegacyProject() {
-			return scope, iam.CheckBusinessPolicy(w, ctx, s.DB, env, role, actor.ID, s.deliveryPathAliases(env, r.Method, strings.HasSuffix(r.URL.Path, "/content")), true)
+			return scope, true
 		}
 	} else {
 		scopedDB, scopedApp, scopedOpts, err := s.OpenScopedDelivery(ctx, env)
@@ -96,13 +98,6 @@ func (s *Service) deliveryFileLocation(w http.ResponseWriter, r *http.Request, a
 		scope.db, scope.app, options = scopedDB, scopedApp, scopedOpts
 	}
 	scope.store = options.Storage
-	routes := s.deliveryPathAliases(env, r.Method, strings.HasSuffix(r.URL.Path, "/content"))
-	if scope.store.IsNative() {
-		routes = s.deliveryLibraryRoutes(env, r.Method, strings.HasSuffix(r.URL.Path, "/content"))
-	}
-	if !iam.CheckBusinessPolicy(w, ctx, s.DB, env, role, actor.ID, routes, true) {
-		return scope, false
-	}
 	if scope.store.IsNative() {
 		scope.mode, scope.source = "native", objectstore.NativeBucket
 		return scope, true
@@ -186,7 +181,7 @@ func (s *Service) listDeliveryFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	role, ok := recheckDeliveryReader(w, ctx, tx, library.env, actor.ID)
-	if !ok || !iam.CheckBusinessPolicy(w, ctx, tx, library.env, role, actor.ID, s.deliveryLibraryRoutes(library.env, r.Method, false), true) {
+	if !ok {
 		return
 	}
 	items, err := library.store.WithTx(tx).ListDirectory(ctx, "", prefix)
@@ -259,8 +254,7 @@ func (s *Service) downloadDeliveryFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	role, ok := recheckDeliveryReader(w, ctx, tx, library.env, actor.ID)
-	if !ok || !iam.CheckBusinessPolicy(w, ctx, tx, library.env, role, actor.ID, s.deliveryLibraryRoutes(library.env, r.Method, true), true) {
+	if _, ok := recheckDeliveryReader(w, ctx, tx, library.env, actor.ID); !ok {
 		return
 	}
 	var digest string
@@ -375,9 +369,6 @@ func (s *Service) writeDeliveryFile(w http.ResponseWriter, r *http.Request) {
 	}
 	if !deliveryFileCanWrite(role) {
 		httpx.Fail(w, http.StatusForbidden, "当前环境角色无权修改交付文件")
-		return
-	}
-	if !iam.CheckBusinessPolicy(w, ctx, tx, library.env, role, actor.ID, s.deliveryLibraryRoutes(library.env, r.Method, true), true) {
 		return
 	}
 	filename := deliveryFileRoot + key

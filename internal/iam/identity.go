@@ -167,30 +167,55 @@ func LockLocalSession(r *http.Request, tx *sql.Tx, actorID string, write bool) (
 	return hash, admin, nil
 }
 
+// LockProjectSession verifies and locks the local session and checks actor's environment level in tx (Z3/Z4).
+func LockProjectSession(r *http.Request, tx *sql.Tx, actor, project, minRole string) (string, error) {
+	_, isAdmin, err := LockLocalSession(r, tx, actor, false)
+	if err != nil {
+		return "", err
+	}
+	if isAdmin {
+		var envExists bool
+		if err := tx.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM env_environments WHERE id=$1)`, project).Scan(&envExists); err != nil {
+			return "", err
+		}
+		if !envExists {
+			return "", &httpx.ReleaseError{Status: 404, Message: "环境不存在"}
+		}
+		return "admin", nil
+	}
+	lv, hasMember, err := UserEnvLevel(r.Context(), tx, project, actor)
+	if err != nil {
+		return "", err
+	}
+	if !hasMember {
+		return "", &httpx.ReleaseError{Status: 404, Message: "环境不存在"}
+	}
+	role := perm.LevelToLegacyRole(lv)
+	if ranks[role] < ranks[minRole] {
+		return "", &httpx.ReleaseError{Status: 403, Message: "当前成员级别无此操作权限"}
+	}
+	return role, nil
+}
+
 func (s *Service) Project(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool) {
 	project := r.PathValue("project")
 	if ac, ok := authorizedFromContext(r.Context()); ok && ac.decision.Allowed && (ac.envID == project || ac.scope == httpx.ScopePlatform) {
 		a := ac.actor
-		// Keep internal role ranking consistent when a multi-action handler checks a stricter role
-		// (e.g. changesAct / inventoryCommand checking "admin" vs "operator" per body action).
-		if a.Role == "" {
+		if a.IsAdmin {
+			a.Role = "admin"
+		} else if a.Role == "" {
 			a.Role = EffectiveRoleLabel(ac.decision.MatchedRoleCode, ac.decision.IsEnvAdmin)
 		}
 		if project != "" {
 			httpx.ObserveProject(r, project)
 		}
-		if minRole != "" && ranks[minRole] > 0 && ranks[a.Role] > 0 && ranks[a.Role] < ranks[minRole] {
-			// If the route itself declared an exact single permission that was already authorized
-			// for a custom role, allow; for built-in roles (viewer/auditor/operator) respect stricter handler checks.
-			if _, isBuiltin := perm.BuiltinRoleByCode(ac.decision.MatchedRoleCode); isBuiltin {
-				httpx.Fail(w, 403, "当前角色无此操作权限")
-				return a, false
-			}
+		if !a.IsAdmin && minRole != "" && ranks[minRole] > 0 && ranks[a.Role] > 0 && ranks[a.Role] < ranks[minRole] {
+			httpx.Fail(w, 403, "当前成员级别无此操作权限")
+			return a, false
 		}
 		return a, true
 	}
 	var a httpx.Actor
-	subjectType := perm.SubjectUser
 	if _, ok := token.IsIAMBearerToken(r.Header.Get("Authorization")); ok {
 		bt, err := s.tokenService().AuthenticateBearerToken(r)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -201,10 +226,11 @@ func (s *Service) Project(w http.ResponseWriter, r *http.Request, minRole string
 			httpx.InternalError(w, err)
 			return httpx.Actor{}, false
 		}
-		a = bt.Actor
-		if bt.OwnerType != "" {
-			subjectType = bt.OwnerType
+		if bt.OwnerType != perm.SubjectUser {
+			httpx.Fail(w, 401, "服务账号访问令牌已停用")
+			return httpx.Actor{}, false
 		}
+		a = bt.Actor
 	} else {
 		var ok bool
 		a, ok = s.Actor(w, r)
@@ -212,45 +238,33 @@ func (s *Service) Project(w http.ResponseWriter, r *http.Request, minRole string
 			return a, false
 		}
 	}
-	var err error
-	if subjectType == perm.SubjectUser {
-		err = s.DB.QueryRowContext(r.Context(), "SELECT role FROM iam_memberships WHERE project_id=$1 AND user_id=$2", project, a.ID).Scan(&a.Role)
-	} else {
-		err = sql.ErrNoRows
-	}
-	if errors.Is(err, sql.ErrNoRows) {
-		// Fall back to IAM bindings (direct or group) for custom roles or service accounts.
-		var groups []string
-		var gErr error
-		if subjectType == perm.SubjectUser {
-			groups, gErr = subjectGroups(r.Context(), s.DB, perm.SubjectUser, a.ID)
+	if a.IsAdmin {
+		var envExists bool
+		if err := s.DB.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM env_environments WHERE id=$1)`, project).Scan(&envExists); err != nil {
+			httpx.InternalError(w, err)
+			return a, false
 		}
-		if gErr == nil {
-			envCodes, bErr := loadEnvScopeRoles(r.Context(), s.DB, subjectType, a.ID, groups, project)
-			if bErr == nil && len(envCodes) > 0 {
-				a.Role = EffectiveRoleLabel(highestRoleCode(envCodes), envCodes[perm.RoleEnvAdmin])
-				err = nil
-			} else if bErr == nil {
-				if hasAny, hErr := subjectHasAnyEnvBinding(r.Context(), s.DB, subjectType, a.ID, groups, project); hErr == nil && hasAny {
-					// Application-only or resource-only bindings grant base entry as viewer;
-					// application/resource handlers verify exact target scope.
-					a.Role = "viewer"
-					err = nil
-				}
-			}
+		if !envExists {
+			httpx.Fail(w, 404, "环境不存在")
+			return a, false
 		}
+		a.Role = "admin"
+		httpx.ObserveProject(r, project)
+		return a, true
 	}
-	if errors.Is(err, sql.ErrNoRows) {
-		httpx.Fail(w, 404, "环境不存在")
-		return a, false
-	}
+	lv, hasMember, err := UserEnvLevel(r.Context(), s.DB, project, a.ID)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return a, false
 	}
+	if !hasMember {
+		httpx.Fail(w, 404, "环境不存在")
+		return a, false
+	}
+	a.Role = perm.LevelToLegacyRole(lv)
 	httpx.ObserveProject(r, project)
 	if ranks[a.Role] < ranks[minRole] {
-		httpx.Fail(w, 403, "当前角色无此操作权限")
+		httpx.Fail(w, 403, "当前成员级别无此操作权限")
 		return a, false
 	}
 	return a, true
@@ -548,7 +562,7 @@ func LockMembershipAdmin(r *http.Request, tx *sql.Tx, p, actorID string) (bool, 
 	if err := store.LockReleaseProject(ctx, tx, p); err != nil {
 		return false, err
 	}
-	var id, role string
+	var id string
 	if err := tx.QueryRowContext(ctx, "SELECT id FROM env_environments WHERE id=$1 FOR UPDATE", p).Scan(&id); err != nil {
 		return false, err
 	}
@@ -556,27 +570,17 @@ func LockMembershipAdmin(r *http.Request, tx *sql.Tx, p, actorID string) (bool, 
 	if err != nil {
 		return false, err
 	}
-	err = tx.QueryRowContext(ctx, "SELECT role FROM iam_memberships WHERE project_id=$1 AND user_id=$2", p, actorID).Scan(&role)
-	if errors.Is(err, sql.ErrNoRows) {
-		var hasEnvAdmin bool
-		if bErr := tx.QueryRowContext(ctx, `
-SELECT EXISTS(
- SELECT 1 FROM iam_bindings b JOIN iam_roles r ON r.id=b.role_id
- WHERE b.scope_env_id=$1 AND b.scope_type='environment' AND r.code=$2
-   AND ((b.subject_type='user' AND b.subject_id=$3)
-     OR (b.subject_type='group' AND b.subject_id IN (SELECT group_id FROM iam_group_members WHERE user_id=$3)))
-)`, p, perm.RoleEnvAdmin, actorID).Scan(&hasEnvAdmin); bErr != nil {
-			return false, bErr
-		}
-		if hasEnvAdmin {
-			role = "admin"
-			err = nil
-		}
+	if admin {
+		return true, nil
 	}
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && role != "admin") {
-		return false, &httpx.ReleaseError{Status: 403, Message: "需要环境管理员权限"}
+	lv, hasMember, err := UserEnvLevel(ctx, tx, p, actorID)
+	if err != nil {
+		return false, err
 	}
-	return admin, err
+	if !hasMember || lv < perm.LevelManage {
+		return false, &httpx.ReleaseError{Status: 403, Message: "需要环境管理级别权限"}
+	}
+	return false, nil
 }
 func (s *Service) listAudit(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.Project(w, r, "viewer"); !ok {

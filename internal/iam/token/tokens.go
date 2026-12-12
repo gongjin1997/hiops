@@ -9,7 +9,6 @@ import (
 	"errors"
 	"net"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 
@@ -19,10 +18,7 @@ import (
 	"hiops/internal/store"
 )
 
-type (
-	Actor        = httpx.Actor
-	releaseError = httpx.ReleaseError
-)
+type Actor = httpx.Actor
 
 type Service struct {
 	DB                   *sql.DB
@@ -48,8 +44,6 @@ func internalError(w http.ResponseWriter, err error)   { httpx.InternalError(w, 
 func decodeLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
 	return httpx.DecodeLimit(w, r, v, limit)
 }
-func changeHTTP(w http.ResponseWriter, err error)     { httpx.ChangeHTTP(w, err) }
-func inventoryError(w http.ResponseWriter, err error) { httpx.InventoryError(w, err) }
 func audit(ctx context.Context, tx *sql.Tx, project, actor, action, target string) error {
 	return auditpkg.Record(ctx, tx, project, actor, action, target)
 }
@@ -210,15 +204,8 @@ WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at > clock_timestamp()`, 
 			return nil, sql.ErrNoRows
 		}
 	case perm.SubjectServiceAccount:
-		var saName string
-		err = s.DB.QueryRowContext(ctx, `SELECT id, name FROM iam_service_accounts WHERE id=$1 AND enabled=true`, ownerID).
-			Scan(&actor.ID, &saName)
-		if err != nil {
-			return nil, sql.ErrNoRows
-		}
-		actor.Name = saName
-		actor.Username = "sa:" + saName
-		actor.IsAdmin = false
+		// 任务书 2.2 / Z3：服务账号本轮停用隐藏，其令牌不再放行。
+		return nil, sql.ErrNoRows
 	default:
 		return nil, sql.ErrNoRows
 	}
@@ -244,25 +231,16 @@ WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at > clock_timestamp()`, 
 	}, nil
 }
 
-// RegisterTokens mounts PAT and Service Account management endpoints (方案 7.4/7.9).
+// RegisterTokens mounts PAT and platform token administration endpoints (Z7: service accounts hidden / 404).
 func (s Service) RegisterTokens(m *http.ServeMux) {
 	// Personal access tokens (PAT)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/me/tokens", Scope: httpx.ScopeAuthenticated}, s.handleListMyTokens)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/me/tokens", Scope: httpx.ScopeAuthenticated}, s.handleCreateMyToken)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/me/tokens/{token}", Scope: httpx.ScopeAuthenticated}, s.handleRevokeMyToken)
 
-	// Service accounts
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/service-accounts", Permission: perm.PermSystemUserRead, AnyOf: []string{perm.PermSystemServiceAcctWrite}, Scope: httpx.ScopePlatform}, s.handleListServiceAccounts)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/system/service-accounts", Permission: perm.PermSystemServiceAcctWrite, Scope: httpx.ScopePlatform}, s.handleCreateServiceAccount)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PATCH", Pattern: "/system/service-accounts/{account}", Permission: perm.PermSystemServiceAcctWrite, Scope: httpx.ScopePlatform}, s.handleUpdateServiceAccount)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/system/service-accounts/{account}", Permission: perm.PermSystemServiceAcctWrite, Scope: httpx.ScopePlatform}, s.handleDeleteServiceAccount)
-
-	// Service account tokens & platform token administration
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/service-accounts/{account}/tokens", Permission: perm.PermSystemUserRead, AnyOf: []string{perm.PermSystemServiceAcctWrite}, Scope: httpx.ScopePlatform}, s.handleListServiceAccountTokens)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/system/service-accounts/{account}/tokens", Permission: perm.PermSystemServiceAcctWrite, Scope: httpx.ScopePlatform}, s.handleCreateServiceAccountToken)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/system/service-accounts/{account}/tokens/{token}", Permission: perm.PermSystemServiceAcctWrite, Scope: httpx.ScopePlatform}, s.handleRevokeServiceAccountToken)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/tokens", Permission: perm.PermSystemUserRead, AnyOf: []string{perm.PermSystemServiceAcctWrite}, Scope: httpx.ScopePlatform}, s.handleListAllTokens)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/system/tokens/{token}", Permission: perm.PermSystemServiceAcctWrite, Scope: httpx.ScopePlatform}, s.handleAdminRevokeToken)
+	// Platform token administration
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/tokens", Permission: perm.PermSystemUserRead, Scope: httpx.ScopePlatform}, s.handleListAllTokens)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/system/tokens/{token}", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform}, s.handleAdminRevokeToken)
 }
 
 type tokenCreateInput struct {
@@ -295,32 +273,6 @@ func parseTokenExpiry(in tokenCreateInput, now time.Time) (time.Time, string) {
 		return time.Time{}, "令牌有效期最长不能超过 1 年（365 天）"
 	}
 	return now.Add(time.Duration(in.ExpiresInDays) * 24 * time.Hour), ""
-}
-
-func normalizeTokenScopes(envs, perms []string) ([]string, []string, string) {
-	cleanEnvs := []string{}
-	for _, e := range envs {
-		e = strings.TrimSpace(e)
-		if e != "" && !slices.Contains(cleanEnvs, e) {
-			cleanEnvs = append(cleanEnvs, e)
-		}
-	}
-	cleanPerms := []string{}
-	for _, p := range perms {
-		p = strings.TrimSpace(p)
-		if p == "" {
-			continue
-		}
-		if !perm.ValidPermission(p) {
-			return nil, nil, "包含未定义的权限项: " + p
-		}
-		if !slices.Contains(cleanPerms, p) {
-			cleanPerms = append(cleanPerms, p)
-		}
-	}
-	slices.Sort(cleanEnvs)
-	slices.Sort(cleanPerms)
-	return cleanEnvs, cleanPerms, ""
 }
 
 func (s Service) handleListMyTokens(w http.ResponseWriter, r *http.Request) {
@@ -358,93 +310,13 @@ func (s Service) handleCreateMyToken(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusUnprocessableEntity, errMsg)
 		return
 	}
-	cleanEnvs, cleanPerms, scopeErr := normalizeTokenScopes(in.ScopeEnvs, in.ScopePermissions)
-	if scopeErr != "" {
-		fail(w, http.StatusUnprocessableEntity, scopeErr)
-		return
-	}
-	// Verify PAT requested permissions do not exceed the owner's current effective permissions (方案 7.4).
-	if len(cleanPerms) > 0 {
-		if err := s.validatePATPermissionsWithinOwner(r.Context(), actor.ID, cleanEnvs, cleanPerms); err != nil {
-			changeHTTP(w, err)
-			return
-		}
-	}
-	resp, err := s.insertToken(r.Context(), actor.ID, perm.SubjectUser, actor.ID, PATTokenPrefix, in.Name, cleanEnvs, cleanPerms, expiresAt)
+	// 任务书 2.2 / Z3：个人令牌继承本人权限，不再单独收窄环境或权限范围。
+	resp, err := s.insertToken(r.Context(), actor.ID, perm.SubjectUser, actor.ID, PATTokenPrefix, in.Name, []string{}, []string{}, expiresAt)
 	if err != nil {
 		internalError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, resp)
-}
-
-func (s Service) validatePATPermissionsWithinOwner(ctx context.Context, userID string, envs, perms []string) error {
-	pPerms, _, err := s.EffectivePermissions(ctx, userID, "")
-	if err != nil {
-		return err
-	}
-	pSet := map[string]bool{}
-	for _, p := range pPerms {
-		pSet[p] = true
-	}
-	// Build union of owner's effective environment permissions across target envs (or all bound envs if envs is empty).
-	envPool := envs
-	if len(envPool) == 0 {
-		rows, err := s.DB.QueryContext(ctx, `
-SELECT DISTINCT env_id FROM (
- SELECT project_id AS env_id FROM iam_memberships WHERE user_id=$1
- UNION
- SELECT scope_env_id AS env_id FROM iam_bindings
- WHERE scope_env_id<>'' AND ((subject_type='user' AND subject_id=$1)
-   OR (subject_type='group' AND subject_id IN (SELECT group_id FROM iam_group_members WHERE user_id=$1)))
-) t`, userID)
-		if err != nil {
-			return err
-		}
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return err
-			}
-			if id != "" {
-				envPool = append(envPool, id)
-			}
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return err
-		}
-		if err := rows.Close(); err != nil {
-			return err
-		}
-	}
-	eSet := map[string]bool{}
-	for _, envID := range envPool {
-		_, ep, err := s.EffectivePermissions(ctx, userID, envID)
-		if err != nil {
-			return err
-		}
-		for _, p := range ep {
-			eSet[p] = true
-		}
-	}
-	for _, want := range perms {
-		def, ok := perm.LookupPermission(want)
-		if !ok {
-			return &releaseError{Status: http.StatusUnprocessableEntity, Message: "未知权限项: " + want}
-		}
-		if def.ScopeType == perm.ScopePlatform {
-			if !pSet[want] {
-				return &releaseError{Status: http.StatusForbidden, Message: "个人访问令牌权限不能超过本人权限: " + want}
-			}
-		} else {
-			if !eSet[want] {
-				return &releaseError{Status: http.StatusForbidden, Message: "个人访问令牌权限不能超过本人权限: " + want}
-			}
-		}
-	}
-	return nil
 }
 
 func (s Service) handleRevokeMyToken(w http.ResponseWriter, r *http.Request) {
@@ -454,244 +326,6 @@ func (s Service) handleRevokeMyToken(w http.ResponseWriter, r *http.Request) {
 	}
 	tokID := strings.TrimSpace(r.PathValue("token"))
 	s.revokeToken(w, r, actor.ID, tokID, perm.SubjectUser, actor.ID)
-}
-
-func (s Service) handleListServiceAccounts(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.DB.QueryContext(r.Context(), `
-SELECT id, name, description, enabled, created_by, created_at, updated_at
-FROM iam_service_accounts ORDER BY name`)
-	if err != nil {
-		internalError(w, err)
-		return
-	}
-	defer rows.Close()
-	out := []ServiceAccountView{}
-	for rows.Next() {
-		var v ServiceAccountView
-		if err := rows.Scan(&v.ID, &v.Name, &v.Description, &v.Enabled, &v.CreatedBy, &v.CreatedAt, &v.UpdatedAt); err != nil {
-			internalError(w, err)
-			return
-		}
-		out = append(out, v)
-	}
-	if err := rows.Err(); err != nil {
-		internalError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": out})
-}
-
-func (s Service) handleCreateServiceAccount(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
-	if !ok {
-		return
-	}
-	var in struct {
-		Name        string `json:"name"`
-		Description string `json:"description"`
-	}
-	if !decodeLimit(w, r, &in, 16<<10) {
-		return
-	}
-	in.Name = strings.TrimSpace(in.Name)
-	if !validLabel(in.Name) {
-		fail(w, http.StatusUnprocessableEntity, "服务账号名称无效")
-		return
-	}
-	tx, err := s.DB.BeginTx(r.Context(), nil)
-	if err != nil {
-		internalError(w, err)
-		return
-	}
-	defer tx.Rollback()
-	id := "sa-" + uid()[:16]
-	var createdAt, updatedAt time.Time
-	err = tx.QueryRowContext(r.Context(), `
-INSERT INTO iam_service_accounts(id,name,description,enabled,created_by,updated_by)
-VALUES($1,$2,$3,true,$4,$4) RETURNING created_at, updated_at`,
-		id, in.Name, strings.TrimSpace(in.Description), actor.ID).Scan(&createdAt, &updatedAt)
-	if err != nil {
-		inventoryError(w, err)
-		return
-	}
-	if err := audit(r.Context(), tx, s.LegacyProject(), actor.ID, "iam.service_account.create", id+":"+in.Name); err != nil {
-		internalError(w, err)
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		internalError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, ServiceAccountView{
-		ID: id, Name: in.Name, Description: strings.TrimSpace(in.Description),
-		Enabled: true, CreatedBy: actor.ID, CreatedAt: createdAt, UpdatedAt: updatedAt,
-	})
-}
-
-func (s Service) handleUpdateServiceAccount(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
-	if !ok {
-		return
-	}
-	saID := strings.TrimSpace(r.PathValue("account"))
-	var in struct {
-		Name        *string `json:"name"`
-		Description *string `json:"description"`
-		Enabled     *bool   `json:"enabled"`
-	}
-	if !decodeLimit(w, r, &in, 16<<10) {
-		return
-	}
-	tx, err := s.DB.BeginTx(r.Context(), nil)
-	if err != nil {
-		internalError(w, err)
-		return
-	}
-	defer tx.Rollback()
-	var cur ServiceAccountView
-	err = tx.QueryRowContext(r.Context(), `
-SELECT id,name,description,enabled,created_by,created_at,updated_at
-FROM iam_service_accounts WHERE id=$1 FOR NO KEY UPDATE`, saID).
-		Scan(&cur.ID, &cur.Name, &cur.Description, &cur.Enabled, &cur.CreatedBy, &cur.CreatedAt, &cur.UpdatedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		fail(w, http.StatusNotFound, "服务账号不存在")
-		return
-	}
-	if err != nil {
-		internalError(w, err)
-		return
-	}
-	if in.Name != nil {
-		n := strings.TrimSpace(*in.Name)
-		if !validLabel(n) {
-			fail(w, http.StatusUnprocessableEntity, "服务账号名称无效")
-			return
-		}
-		cur.Name = n
-	}
-	if in.Description != nil {
-		cur.Description = strings.TrimSpace(*in.Description)
-	}
-	if in.Enabled != nil {
-		cur.Enabled = *in.Enabled
-	}
-	if err := tx.QueryRowContext(r.Context(), `
-UPDATE iam_service_accounts SET name=$2, description=$3, enabled=$4, updated_by=$5, updated_at=now()
-WHERE id=$1 RETURNING updated_at`, cur.ID, cur.Name, cur.Description, cur.Enabled, actor.ID).Scan(&cur.UpdatedAt); err != nil {
-		inventoryError(w, err)
-		return
-	}
-	if err := audit(r.Context(), tx, s.LegacyProject(), actor.ID, "iam.service_account.update", cur.ID); err != nil {
-		internalError(w, err)
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		internalError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, cur)
-}
-
-func (s Service) handleDeleteServiceAccount(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
-	if !ok {
-		return
-	}
-	saID := strings.TrimSpace(r.PathValue("account"))
-	tx, err := s.DB.BeginTx(r.Context(), nil)
-	if err != nil {
-		internalError(w, err)
-		return
-	}
-	defer tx.Rollback()
-	res, err := tx.ExecContext(r.Context(), `DELETE FROM iam_service_accounts WHERE id=$1`, saID)
-	if err != nil {
-		internalError(w, err)
-		return
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		fail(w, http.StatusNotFound, "服务账号不存在")
-		return
-	}
-	if _, err := tx.ExecContext(r.Context(), `DELETE FROM iam_tokens WHERE owner_type='service_account' AND owner_id=$1`, saID); err != nil {
-		internalError(w, err)
-		return
-	}
-	if _, err := tx.ExecContext(r.Context(), `DELETE FROM iam_bindings WHERE subject_type='service_account' AND subject_id=$1`, saID); err != nil {
-		internalError(w, err)
-		return
-	}
-	if err := audit(r.Context(), tx, s.LegacyProject(), actor.ID, "iam.service_account.delete", saID); err != nil {
-		internalError(w, err)
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		internalError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
-}
-
-func (s Service) handleListServiceAccountTokens(w http.ResponseWriter, r *http.Request) {
-	saID := strings.TrimSpace(r.PathValue("account"))
-	s.writeTokenList(w, r, perm.SubjectServiceAccount, saID)
-}
-
-func (s Service) handleCreateServiceAccountToken(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
-	if !ok {
-		return
-	}
-	saID := strings.TrimSpace(r.PathValue("account"))
-	var enabled bool
-	err := s.DB.QueryRowContext(r.Context(), `SELECT enabled FROM iam_service_accounts WHERE id=$1`, saID).Scan(&enabled)
-	if errors.Is(err, sql.ErrNoRows) {
-		fail(w, http.StatusNotFound, "服务账号不存在")
-		return
-	}
-	if err != nil {
-		internalError(w, err)
-		return
-	}
-	if !enabled {
-		fail(w, http.StatusConflict, "已停用的服务账号不能签发令牌")
-		return
-	}
-	var in tokenCreateInput
-	if !decodeLimit(w, r, &in, 32<<10) {
-		return
-	}
-	in.Name = strings.TrimSpace(in.Name)
-	if !validLabel(in.Name) {
-		fail(w, http.StatusUnprocessableEntity, "令牌名称无效")
-		return
-	}
-	expiresAt, errMsg := parseTokenExpiry(in, time.Now())
-	if errMsg != "" {
-		fail(w, http.StatusUnprocessableEntity, errMsg)
-		return
-	}
-	cleanEnvs, cleanPerms, scopeErr := normalizeTokenScopes(in.ScopeEnvs, in.ScopePermissions)
-	if scopeErr != "" {
-		fail(w, http.StatusUnprocessableEntity, scopeErr)
-		return
-	}
-	resp, err := s.insertToken(r.Context(), actor.ID, perm.SubjectServiceAccount, saID, ServiceAccountTokenPrefix, in.Name, cleanEnvs, cleanPerms, expiresAt)
-	if err != nil {
-		internalError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, resp)
-}
-
-func (s Service) handleRevokeServiceAccountToken(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
-	if !ok {
-		return
-	}
-	saID := strings.TrimSpace(r.PathValue("account"))
-	tokID := strings.TrimSpace(r.PathValue("token"))
-	s.revokeToken(w, r, actor.ID, tokID, perm.SubjectServiceAccount, saID)
 }
 
 func (s Service) handleListAllTokens(w http.ResponseWriter, r *http.Request) {

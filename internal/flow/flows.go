@@ -6,11 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hiops/internal/approval"
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 
 	"hiops/internal/iam/perm"
+	"hiops/internal/node"
 	"hiops/internal/release"
 	"hiops/internal/store"
 	"net/http"
@@ -139,7 +139,7 @@ func (s *Service) RegisterFlows(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/templates", Permission: perm.PermFlowWorkflowWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.saveFlow)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/runs", Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.startFlow)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/runs/{run}", Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.readFlow)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/runs/{run}/actions", AnyOf: []string{perm.PermFlowWorkflowExecute, perm.PermApprovalRequestDecide}, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.flowAction)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/runs/{run}/actions", Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.flowAction)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
 		Method: "POST", Pattern: p + "/runs/{run}/actions/retry",
 		Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project",
@@ -216,7 +216,7 @@ func (s *Service) saveFlow(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, n := range in.Spec.Steps {
 		if n.Release != nil {
-			if _, _, er := approval.EnforceProtectedTargetHosts(ctx, tx, p, n.Release.Environment, "", n.Release.NodeIDs, false); er != nil {
+			if er := node.RequireHostsInEnvironment(ctx, tx, p, n.Release.NodeIDs); er != nil {
 				httpx.InventoryError(w, er)
 				return
 			}
@@ -270,19 +270,25 @@ func (s *Service) startFlow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Template string
-		Revision int
-		Changes  map[string]string
+		Template           string
+		Revision           int
+		Changes            map[string]string
+		ConfirmEnvironment string `json:"confirmEnvironment"`
 	}
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
+	ctx, p := r.Context(), r.PathValue("project")
+	if err := httpx.RequireProductionConfirm(ctx, s.DB, p, in.ConfirmEnvironment); err != nil {
+		httpx.RespondReleaseError(w, err)
+		return
+	}
+	in.ConfirmEnvironment = ""
 	key, e := release.ChangeKey(r)
 	if e != nil {
 		httpx.ChangeHTTP(w, e)
 		return
 	}
-	ctx, p := r.Context(), r.PathValue("project")
 	tx, e := s.DB.BeginTx(ctx, nil)
 	if e != nil {
 		httpx.InventoryError(w, e)
@@ -368,30 +374,35 @@ func (s *Service) readFlow(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, 200, map[string]any{"run": run[0], "steps": steps, "events": events})
 }
 func (s *Service) flowAction(w http.ResponseWriter, r *http.Request) {
-	var in struct{ Action, Key, Reason string }
+	var in struct {
+		Action             string
+		Key                string
+		Reason             string
+		ConfirmEnvironment string `json:"confirmEnvironment"`
+	}
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
-	s.executeFlowAction(w, r, in.Action, in.Key, in.Reason)
+	s.executeFlowAction(w, r, in.Action, in.Key, in.Reason, in.ConfirmEnvironment)
 }
 
 func (s *Service) flowNamedAction(w http.ResponseWriter, r *http.Request, action string) {
 	var in struct {
-		Key    string `json:"key"`
-		Reason string `json:"reason"`
+		Key                string `json:"key"`
+		Reason             string `json:"reason"`
+		ConfirmEnvironment string `json:"confirmEnvironment"`
 	}
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
-	s.executeFlowAction(w, r, action, in.Key, in.Reason)
+	s.executeFlowAction(w, r, action, in.Key, in.Reason, in.ConfirmEnvironment)
 }
 
-func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, action, stepKey, reason string) {
+func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, action, stepKey, reason, confirmEnvironment string) {
 	in := struct{ Action, Key, Reason string }{Action: action, Key: stepKey, Reason: reason}
-	role := "admin"
-	if in.Action == "cancel" || in.Action == "retry" || in.Action == "resume" {
-		role = "operator"
-	} else if in.Action != "approve" && in.Action != "reject" {
+	switch in.Action {
+	case "cancel", "retry", "resume", "approve", "reject":
+	default:
 		httpx.Fail(w, 422, "未知操作")
 		return
 	}
@@ -399,11 +410,18 @@ func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, acti
 		httpx.Fail(w, 422, "需要操作依据")
 		return
 	}
-	a, ok := s.ProjectAuth(w, r, role)
+	// Z4 #5.1: workflow checkpoints and actions all run at operator (实施) level.
+	a, ok := s.ProjectAuth(w, r, "operator")
 	if !ok {
 		return
 	}
 	ctx, p, id := r.Context(), r.PathValue("project"), r.PathValue("run")
+	if in.Action == "retry" || in.Action == "resume" {
+		if err := httpx.RequireProductionConfirm(ctx, s.DB, p, confirmEnvironment); err != nil {
+			httpx.RespondReleaseError(w, err)
+			return
+		}
+	}
 	tx, e := s.DB.BeginTx(ctx, nil)
 	if e != nil {
 		httpx.InventoryError(w, e)
@@ -411,11 +429,11 @@ func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, acti
 	}
 	defer tx.Rollback()
 	if e = store.LockReleaseProject(ctx, tx, p); e == nil {
-		e = release.AuthorizeChange(ctx, tx, p, a.ID, role)
+		e = release.AuthorizeChange(ctx, tx, p, a.ID, "operator")
 	}
-	var state, owner string
+	var state string
 	if e == nil {
-		e = tx.QueryRowContext(ctx, "SELECT state,owner_id FROM flow_runs WHERE project_id=$1 AND id=$2 FOR UPDATE", p, id).Scan(&state, &owner)
+		e = tx.QueryRowContext(ctx, "SELECT state FROM flow_runs WHERE project_id=$1 AND id=$2 FOR UPDATE", p, id).Scan(&state)
 	}
 	if e != nil {
 		httpx.InventoryError(w, e)
@@ -457,10 +475,6 @@ func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, acti
 		if in.Action == "cancel" {
 			_, e = tx.ExecContext(ctx, "UPDATE flow_runs SET state='cancelling' WHERE project_id=$1 AND id=$2", p, id)
 		} else {
-			if a.ID == owner {
-				httpx.Fail(w, 403, "检查点需要独立的环境管理员")
-				return
-			}
 			next := "succeeded"
 			if in.Action == "reject" {
 				next = "failed"
@@ -468,7 +482,7 @@ func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, acti
 			var key string
 			e = tx.QueryRowContext(ctx, "UPDATE flow_steps SET state=$4,reason=$5 WHERE project_id=$1 AND run_id=$2 AND key=$3 AND state='waiting' AND kind='checkpoint' RETURNING key", p, id, in.Key, next, in.Reason).Scan(&key)
 			if errors.Is(e, sql.ErrNoRows) {
-				e = httpx.ReleaseConflict("步骤未在等待独立复核")
+				e = httpx.ReleaseConflict("步骤未在等待确认")
 			}
 		}
 	}
@@ -642,7 +656,7 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 			continue
 		}
 		input := *n.Release
-		if _, _, err := approval.EnforceProtectedTargetHosts(ctx, tx, p, input.Environment, "", input.NodeIDs, false); err != nil {
+		if err := node.RequireHostsInEnvironment(ctx, tx, p, input.NodeIDs); err != nil {
 			var business *httpx.ReleaseError
 			if !errors.As(err, &business) {
 				return err

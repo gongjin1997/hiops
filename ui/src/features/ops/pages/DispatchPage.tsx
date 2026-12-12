@@ -13,7 +13,7 @@ import { Grid, HStack, Label, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
 import { useConfirm } from "@/components/Overlay/Confirm";
 import { AsideSection, FormColumns } from "@/components/Overlay/Forms";
-import { envHref, normalizeEnvClass, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
+import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
 import { dispatchOpsFile, useExecutionAccounts } from "../api";
@@ -25,7 +25,7 @@ const D = msg.ops.dispatch;
 export function DispatchPage() {
   const env = useRequiredEnvId();
   const { env: envObj } = useCurrentEnvironment();
-  const isProd = normalizeEnvClass(envObj?.class) === "production";
+  const prod = productionConfirmMeta(envObj, env);
   const navigate = useNavigate();
   const confirm = useConfirm();
   const { message } = AntdApp.useApp();
@@ -42,7 +42,7 @@ export function DispatchPage() {
   const accounts = useExecutionAccounts(env);
 
   const submit = useAction(
-    () =>
+    (confirmEnvironment?: string) =>
       dispatchOpsFile(env, {
         name: name.trim() || undefined,
         hosts,
@@ -51,6 +51,7 @@ export function DispatchPage() {
         executeUser: executeUser || undefined,
         group: group.trim() || undefined,
         mode: parseOctalMode(mode),
+        confirmEnvironment,
       }),
     {
       success: D.submitted,
@@ -74,19 +75,17 @@ export function DispatchPage() {
       void message.error(D.needPath);
       return;
     }
-    if (isProd) {
+    if (prod.isProd) {
       await confirm({
         title: D.prodConfirmTitle(path.trim()),
         content: D.prodConfirmBody,
         okText: D.submit,
-        danger: true,
-        typeToConfirm: envObj?.name || env,
-        productionLabel: envObj?.name || env,
-        onOk: () => submit.mutateAsync(),
+        ...prod.confirmProps,
+        onOk: () => submit.mutateAsync(prod.confirmEnvironment),
       });
       return;
     }
-    await submit.mutateAsync();
+    await submit.mutateAsync(undefined);
   };
 
   return (

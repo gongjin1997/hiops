@@ -101,6 +101,7 @@ export interface ReleaseInput {
   nodeIds: string[];
   maxConcurrentDownloads?: number;
   maxConcurrentInstalls?: number;
+  confirmEnvironment?: string;
 }
 
 export interface ReleaseNodeTask {
@@ -167,8 +168,8 @@ export const useRelease = (env: string, id: string | undefined) =>
 export const createRelease = (env: string, body: ReleaseInput) =>
   api.post<ReleaseRecord>(envApi(env, "/releases"), body, { idempotencyKey: newIdempotencyKey() });
 
-export const releaseAction = (env: string, id: string, action: "cancel" | "retry" | "rollback") =>
-  api.post<ReleaseRecord>(envApi(env, `/releases/${enc(id)}/${action}`), {}, { idempotencyKey: newIdempotencyKey() });
+export const releaseAction = (env: string, id: string, action: "cancel" | "retry" | "rollback", body: { confirmEnvironment?: string } = {}) =>
+  api.post<ReleaseRecord>(envApi(env, `/releases/${enc(id)}/${action}`), body, { idempotencyKey: newIdempotencyKey() });
 
 // ───────────── 分批变更管理 ─────────────
 
@@ -231,15 +232,6 @@ export const useChange = (env: string, id: string | undefined) =>
     enabled: !!id,
     refetchInterval: (q) => (q.state.data?.plan.state === "running" ? 3_000 : false),
   });
-
-export const createChange = (env: string, body: ChangeSpec) =>
-  api.post<{ id: string }>(envApi(env, "/changes"), body, { idempotencyKey: newIdempotencyKey() });
-
-export const executeChangeAction = (env: string, id: string, body: { action: string; revision: number; reason: string }) =>
-  api.post<unknown>(envApi(env, `/changes/${enc(id)}/actions`), body, { idempotencyKey: newIdempotencyKey() });
-
-export const executeChangeNamedAction = (env: string, id: string, action: "retry-batch" | "abandon-remaining", body: { revision: number; reason: string }) =>
-  api.post<unknown>(envApi(env, `/changes/${enc(id)}/actions/${action}`), body, { idempotencyKey: newIdempotencyKey() });
 
 // ───────────── 编排流程 ─────────────
 
@@ -316,10 +308,10 @@ export const useWorkflowRun = (env: string, id: string | undefined) =>
 export const saveWorkflowTemplate = (env: string, body: { id?: string; expectedRevision: number; spec: FlowSpec }) =>
   api.post<{ id: string; revision: number }>(envApi(env, "/workflows/templates"), body);
 
-export const startWorkflowRun = (env: string, body: { template: string; revision: number; changes?: Record<string, string> }) =>
+export const startWorkflowRun = (env: string, body: { template: string; revision: number; changes?: Record<string, string>; confirmEnvironment?: string }) =>
   api.post<{ id: string }>(envApi(env, "/workflows/runs"), body, { idempotencyKey: newIdempotencyKey() });
 
-export const workflowRunAction = (env: string, id: string, action: "cancel" | "retry" | "resume", body: { key?: string; reason: string }) =>
+export const workflowRunAction = (env: string, id: string, action: "cancel" | "retry" | "resume", body: { key?: string; reason: string; confirmEnvironment?: string }) =>
   action === "cancel"
     ? api.post<unknown>(envApi(env, `/workflows/runs/${enc(id)}/actions`), { action: "cancel", key: body.key ?? "", reason: body.reason })
     : api.post<unknown>(envApi(env, `/workflows/runs/${enc(id)}/actions/${action}`), body, { idempotencyKey: newIdempotencyKey() });

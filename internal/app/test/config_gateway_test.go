@@ -599,8 +599,9 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 		"changeApprovalRequired":    true,
 		"localDeploymentParameters": true,
 	}, admin, 201, &envView)
-	if !envView.Protected || !envView.MaintenanceReadOnly || !envView.ChangeApprovalRequired || !envView.LocalDeploymentParameters {
-		t.Fatalf("explicit environment settings not persisted: %+v", envView)
+	// Z7: changeApprovalRequired switch is retired and always stays false.
+	if !envView.Protected || !envView.MaintenanceReadOnly || envView.ChangeApprovalRequired || !envView.LocalDeploymentParameters {
+		t.Fatalf("explicit environment settings mismatch (changeApprovalRequired must stay false under Z7): %+v", envView)
 	}
 	identityRequest(t, h, "PATCH", testSystemEnvironments+"/"+envView.ID, map[string]any{
 		"settings": map[string]any{"forbidden": true},
@@ -1125,38 +1126,24 @@ CREATE TEMP TABLE legacy_runtime_rate (app_id text NOT NULL, api_id text NOT NUL
 		t.Fatalf("expected 429 on 3rd call exceeding perMinute=2, got %d: %s", recNat3.Code, recNat3.Body.String())
 	}
 
-	// 4. Verify external API authorization for service accounts ONLY governs external APIs,
-	//    NEVER platform internal business authorization (方案 6.9 / 7.3 / ISS-31).
-	createSA := func(name, roleCode string) (string, string) {
-		t.Helper()
-		var sa struct {
-			ID string `json:"id"`
-		}
-		identityRequest(t, h, "POST", testNativeAPI+"/system/service-accounts", map[string]any{
-			"name": name, "description": "gateway auth test",
-		}, admin, 201, &sa)
-		identityRequest(t, h, "POST", testNativeAPI+"/environments/main/bindings", map[string]any{
-			"subjectType": "service_account", "subjectId": sa.ID,
-			"role": roleCode, "scopeType": "environment",
-		}, admin, 201, nil)
-		var tok struct {
-			Token string `json:"token"`
-		}
-		identityRequest(t, h, "POST", testNativeAPI+"/system/service-accounts/"+sa.ID+"/tokens", map[string]any{
-			"name": "gw-tok", "expiresInDays": 7,
-		}, admin, 201, &tok)
-		return sa.ID, tok.Token
-	}
+	// 4. Verify retired service-account & binding routes return 404 (Z7), while user PATs
+	//    via POST /me/tokens govern external API caller auth without elevating platform permissions.
+	identityRequest(t, h, "GET", testNativeAPI+"/system/service-accounts", nil, admin, 404, nil)
+	identityRequest(t, h, "POST", testNativeAPI+"/system/service-accounts", map[string]any{
+		"name": "sa-ext-retired", "description": "gateway auth test",
+	}, admin, 404, nil)
+	identityRequest(t, h, "POST", testNativeAPI+"/system/service-accounts/sa-ext-retired/tokens", map[string]any{
+		"name": "gw-tok", "expiresInDays": 7,
+	}, admin, 404, nil)
+	identityRequest(t, h, "POST", testNativeAPI+"/environments/main/bindings", map[string]any{
+		"subjectType": "service_account", "subjectId": "sa-ext-retired",
+		"role": "env_operator", "scopeType": "environment",
+	}, admin, 404, nil)
 
-	saAllowedID, saAllowedTok := createSA("sa-ext-allowed", "env_operator")
-	_, saDeniedTok := createSA("sa-ext-denied", "env_operator")
-	saViewerID, saViewerTok := createSA("sa-ext-viewer", "env_viewer")
-
-	// Authorize ONLY saAllowedID & saViewerID on nativeRuleID (which has perMinute=10).
+	// Configure external API authorization metadata on nativeRuleID (which has perMinute=10).
 	identityRequest(t, h, "PUT", gwBase+"/rules/"+nativeRuleID+"/auth", map[string]any{
-		"needAuthorize":       true,
-		"authAppIds":          []string{"partner-app"},
-		"authServiceAccounts": []string{saAllowedID, saViewerID},
+		"needAuthorize": true,
+		"authAppIds":    []string{"partner-app"},
 	}, admin, 200, nil)
 
 	bearerCall := func(method, path, token, body string) *httptest.ResponseRecorder {
@@ -1175,31 +1162,38 @@ CREATE TEMP TABLE legacy_runtime_rate (app_id text NOT NULL, api_id text NOT NUL
 		return rec
 	}
 
-	// Authorized service account succeeds on external API.
-	if rec := bearerCall("GET", gwBase+"/invoke/"+nativeRuleID+"?env=sa", saAllowedTok, ""); rec.Code != 200 {
-		t.Fatalf("authorized service account should invoke external API (got %d: %s)", rec.Code, rec.Body.String())
+	// Under Z3/Z7, service-account Bearer tokens are rejected (401), while user PATs inherit
+	// the user's simplified environment membership level without narrowing.
+	if rec := bearerCall("GET", gwBase+"/invoke/"+nativeRuleID+"?env=sa", "hiops_sa_retired_0123456789abcdef0123456789abcdef", ""); rec.Code != 401 {
+		t.Fatalf("Z7: retired service account token must be rejected with 401 (got %d: %s)", rec.Code, rec.Body.String())
 	}
-	// Unauthorized service account is denied (403) on external API...
-	if rec := bearerCall("GET", gwBase+"/invoke/"+nativeRuleID+"?env=sa", saDeniedTok, ""); rec.Code != 403 {
-		t.Fatalf("unauthorized service account should get 403 on external API (got %d: %s)", rec.Code, rec.Body.String())
+	// Issue a real user PAT for an operator and a viewer to verify external API caller auth & isolation.
+	opUser := grantProjectionUser(t, h, admin, "main", "gw-pat-op", "operator")
+	opCookie := loginProjectionUser(t, h, opUser.Username)
+	var opPAT struct {
+		Token string `json:"token"`
 	}
-	// ...yet saDenied STILL retains full IAM platform business permissions (gateway.rule:read, cmdb.asset:read)!
-	if rec := bearerCall("GET", gwBase+"/rules", saDeniedTok, ""); rec.Code != 200 {
-		t.Fatalf("external API denial must NOT block platform IAM business access (got %d: %s)", rec.Code, rec.Body.String())
+	identityRequest(t, h, "POST", testNativeAPI+"/me/tokens", map[string]any{"name": "gw-op-pat", "expiresInDays": 7}, opCookie, 201, &opPAT)
+	vwUser := grantProjectionUser(t, h, admin, "main", "gw-pat-vw", "viewer")
+	vwCookie := loginProjectionUser(t, h, vwUser.Username)
+	var vwPAT struct {
+		Token string `json:"token"`
 	}
-	if rec := bearerCall("GET", testNativeAPI+"/environments/main/hosts", saDeniedTok, ""); rec.Code != 200 {
-		t.Fatalf("external API denial must NOT block platform hosts read (got %d: %s)", rec.Code, rec.Body.String())
+	identityRequest(t, h, "POST", testNativeAPI+"/me/tokens", map[string]any{"name": "gw-vw-pat", "expiresInDays": 7}, vwCookie, 201, &vwPAT)
+
+	// Operator PAT succeeds on external API owned by env=main.
+	if rec := bearerCall("GET", gwBase+"/invoke/"+nativeRuleID+"?env=pat", opPAT.Token, ""); rec.Code != 200 {
+		t.Fatalf("operator PAT should invoke external API (got %d: %s)", rec.Code, rec.Body.String())
 	}
-	// Conversely, saViewer authorized on the external API can invoke GET external API...
-	if rec := bearerCall("GET", gwBase+"/invoke/"+nativeRuleID+"?env=viewer", saViewerTok, ""); rec.Code != 200 {
-		t.Fatalf("viewer service account authorized on external API should invoke GET (got %d: %s)", rec.Code, rec.Body.String())
+	// Viewer PAT retains read access (external API GET + platform reads), but NEVER platform writes!
+	if rec := bearerCall("GET", gwBase+"/invoke/"+nativeRuleID+"?env=viewer", vwPAT.Token, ""); rec.Code != 200 {
+		t.Fatalf("viewer PAT should invoke GET external API (got %d: %s)", rec.Code, rec.Body.String())
 	}
-	// ...but external API authorization NEVER grants platform internal write permissions (gateway.upstream:write / gateway.rule:write)!
-	if rec := bearerCall("POST", gwBase+"/upstreams", saViewerTok, `{"alias":"sneaky","name":"Sneaky","baseUrl":"https://example.invalid"}`); rec.Code != 403 {
-		t.Fatalf("external API auth must NOT grant platform upstream write (got %d: %s)", rec.Code, rec.Body.String())
+	if rec := bearerCall("POST", gwBase+"/upstreams", vwPAT.Token, `{"alias":"sneaky","name":"Sneaky","baseUrl":"https://example.invalid"}`); rec.Code != 403 {
+		t.Fatalf("viewer PAT must NOT grant platform upstream write (got %d: %s)", rec.Code, rec.Body.String())
 	}
-	if rec := bearerCall("DELETE", gwBase+"/rules/"+nativeRuleID, saViewerTok, ""); rec.Code != 403 {
-		t.Fatalf("external API auth must NOT grant platform rule delete (got %d: %s)", rec.Code, rec.Body.String())
+	if rec := bearerCall("DELETE", gwBase+"/rules/"+nativeRuleID, vwPAT.Token, ""); rec.Code != 403 {
+		t.Fatalf("viewer PAT must NOT grant platform rule delete (got %d: %s)", rec.Code, rec.Body.String())
 	}
 
 	// 5. Verify unified call log returns calls from BOTH native invoke and legacy dispatch.
@@ -1211,17 +1205,17 @@ CREATE TEMP TABLE legacy_runtime_rate (app_id text NOT NULL, api_id text NOT NUL
 	if callsPage.Total < 5 || len(callsPage.Items) < 5 {
 		t.Fatalf("expected unified call log to include native & legacy calls, got total=%d len=%d", callsPage.Total, len(callsPage.Items))
 	}
-	foundServiceAcctCall := false
+	foundUserCall := false
 	for _, c := range callsPage.Items {
-		if c.CallerType == "service_account" && c.CallerID == saAllowedID {
-			foundServiceAcctCall = true
+		if c.CallerType == "user" && c.CallerID != "" {
+			foundUserCall = true
 		}
-		if strings.Contains(c.RequestPath, "hiops_sa_") {
-			t.Fatalf("service account token leaked into gateway_calls: %+v", c)
+		if strings.Contains(c.RequestPath, "hiops_sa_") || strings.Contains(c.RequestPath, "hiops_pat_") {
+			t.Fatalf("bearer token leaked into gateway_calls: %+v", c)
 		}
 	}
-	if !foundServiceAcctCall {
-		t.Fatalf("expected service account call in unified gateway_calls, items=%+v", callsPage.Items)
+	if !foundUserCall {
+		t.Fatalf("expected user call in unified gateway_calls, items=%+v", callsPage.Items)
 	}
 
 	// 6. Verify per-environment isolation: sibling environment can register same upstream alias "orders" pointing to backend B.
@@ -1497,28 +1491,41 @@ func TestGatewayExternalCallerAuthAndLegacyParityPostgres(t *testing.T) {
 		"alias": "billing-svc", "name": "计费上游", "baseUrl": upstream.URL,
 	}, admin, 201, nil)
 
-	createSA := func(name string) (string, string) {
-		t.Helper()
-		var sa struct {
+	// Z7: service-account & binding routes are retired (404); external caller auth uses user PATs via POST /me/tokens.
+	identityRequest(t, h, "GET", testNativeAPI+"/system/service-accounts", nil, admin, 404, nil)
+	identityRequest(t, h, "POST", testNativeAPI+"/system/service-accounts", map[string]any{
+		"name": "gw-parity-retired", "description": "issue 18 parity",
+	}, admin, 404, nil)
+	identityRequest(t, h, "POST", testNativeAPI+"/system/service-accounts/sa-retired/tokens", map[string]any{
+		"name": "tok", "expiresInDays": 7,
+	}, admin, 404, nil)
+	identityRequest(t, h, "POST", testNativeAPI+"/environments/main/bindings", map[string]any{
+		"subjectType": "service_account", "subjectId": "sa-retired",
+		"role": "env_operator", "scopeType": "environment",
+	}, admin, 404, nil)
+
+	opUser := grantProjectionUser(t, h, admin, "main", "gw-parity-op", "operator")
+	opCookie := loginProjectionUser(t, h, opUser.Username)
+	var opPAT struct {
+		Token string `json:"token"`
+		Item  struct {
 			ID string `json:"id"`
-		}
-		identityRequest(t, h, "POST", testNativeAPI+"/system/service-accounts", map[string]any{
-			"name": name, "description": "issue 18 parity",
-		}, admin, 201, &sa)
-		identityRequest(t, h, "POST", testNativeAPI+"/environments/main/bindings", map[string]any{
-			"subjectType": "service_account", "subjectId": sa.ID,
-			"role": "env_operator", "scopeType": "environment",
-		}, admin, 201, nil)
-		var tok struct {
-			Token string `json:"token"`
-		}
-		identityRequest(t, h, "POST", testNativeAPI+"/system/service-accounts/"+sa.ID+"/tokens", map[string]any{
-			"name": "tok", "expiresInDays": 7,
-		}, admin, 201, &tok)
-		return sa.ID, tok.Token
+		} `json:"item"`
 	}
-	saAllowedID, saAllowedTok := createSA("gw-parity-allowed")
-	_, saDeniedTok := createSA("gw-parity-denied")
+	identityRequest(t, h, "POST", testNativeAPI+"/me/tokens", map[string]any{
+		"name": "gw-parity-pat", "expiresInDays": 7,
+	}, opCookie, 201, &opPAT)
+	var revokedPAT struct {
+		Token string `json:"token"`
+		Item  struct {
+			ID string `json:"id"`
+		} `json:"item"`
+	}
+	identityRequest(t, h, "POST", testNativeAPI+"/me/tokens", map[string]any{
+		"name": "gw-parity-revoked", "expiresInDays": 7,
+	}, opCookie, 201, &revokedPAT)
+	identityRequest(t, h, "DELETE", testNativeAPI+"/me/tokens/"+revokedPAT.Item.ID, nil, opCookie, 200, nil)
+	const saRetiredTok = "hiops_sa_retired_0123456789abcdef0123456789abcdef"
 
 	saveRule := func(id, appKey, ownerApp string, needAuth bool, authApps, authSAs []string) {
 		t.Helper()
@@ -1539,12 +1546,12 @@ INSERT INTO gateway_rules(
 		}
 	}
 
-	// 5 rules covering open, owner-app match, foreign owner-app without/with authApp/authSA.
+	// 5 rules covering open, owner-app match, foreign owner-app without/with authApp/legacy authSA.
 	saveRule("r-open", "k-open", "billing", false, nil, nil)
 	saveRule("r-main-owner", "k-main-owner", "main", true, nil, nil)
 	saveRule("r-billing-only", "k-billing-only", "billing", true, []string{"partner"}, nil)
 	saveRule("r-billing-auth-main", "k-billing-auth-main", "billing", true, []string{"main"}, nil)
-	saveRule("r-billing-auth-sa", "k-billing-auth-sa", "billing", true, []string{"partner"}, []string{saAllowedID})
+	saveRule("r-billing-auth-sa", "k-billing-auth-sa", "billing", true, []string{"partner"}, []string{"sa-retired"})
 
 	invokeNative := func(ruleID string, cookie *http.Cookie, token, callerHeader string) int {
 		req := httptest.NewRequest("GET", gwBase+"/invoke/"+ruleID, nil)
@@ -1588,39 +1595,45 @@ INSERT INTO gateway_rules(
 		wantStatus   int
 	}
 	cases := []testCase{
-		// 1. Open rule (needAuthorize=false): allowed without spoofed header, rejected if header mismatches platform app.
+		// 1. Open rule (needAuthorize=false): cookie & user PAT allowed without spoofed header, rejected if header mismatches platform app.
 		{"open/user/no-header", "r-open", "k-open", admin, "", "", 200},
 		{"open/user/matching-header", "r-open", "k-open", admin, "", "main", 200},
 		{"open/user/spoofed-header", "r-open", "k-open", admin, "", "billing", 403},
-		{"open/sa-allowed/no-header", "r-open", "k-open", nil, saAllowedTok, "", 200},
-		{"open/sa-denied/no-header", "r-open", "k-open", nil, saDeniedTok, "", 200},
-		{"open/sa-denied/spoofed-header", "r-open", "k-open", nil, saDeniedTok, "billing", 403},
+		{"open/pat/no-header", "r-open", "k-open", nil, opPAT.Token, "", 200},
+		{"open/pat/matching-header", "r-open", "k-open", nil, opPAT.Token, "main", 200},
+		{"open/pat/spoofed-header", "r-open", "k-open", nil, opPAT.Token, "billing", 403},
+		// Revoked PAT and retired SA Bearer tokens are rejected (401) identically across native & legacy routes.
+		{"open/pat-revoked/no-header", "r-open", "k-open", nil, revokedPAT.Token, "", 401},
+		{"open/sa-retired/no-header", "r-open", "k-open", nil, saRetiredTok, "", 401},
+		{"open/sa-retired/spoofed-header", "r-open", "k-open", nil, saRetiredTok, "billing", 401},
 
-		// 2. needAuthorize=true, owner=main, no SA list: user allowed, SA denied even with X-Caller-App: main!
+		// 2. needAuthorize=true, owner=main: user cookie & PAT allowed, spoofed header denied (403), retired SA rejected (401).
 		{"main-owner/user/no-header", "r-main-owner", "k-main-owner", admin, "", "", 200},
-		{"main-owner/sa-denied/no-header", "r-main-owner", "k-main-owner", nil, saDeniedTok, "", 403},
-		{"main-owner/sa-denied/spoof-main", "r-main-owner", "k-main-owner", nil, saDeniedTok, "main", 403},
-		{"main-owner/sa-allowed/no-header", "r-main-owner", "k-main-owner", nil, saAllowedTok, "", 403},
+		{"main-owner/pat/no-header", "r-main-owner", "k-main-owner", nil, opPAT.Token, "", 200},
+		{"main-owner/pat/spoof-billing", "r-main-owner", "k-main-owner", nil, opPAT.Token, "billing", 403},
+		{"main-owner/sa-retired/no-header", "r-main-owner", "k-main-owner", nil, saRetiredTok, "", 401},
+		{"main-owner/sa-retired/spoof-main", "r-main-owner", "k-main-owner", nil, saRetiredTok, "main", 401},
 
-		// 3. needAuthorize=true, owner=billing, authApps=[partner]: user in env=main MUST be rejected even with no header or spoofed billing!
+		// 3. needAuthorize=true, owner=billing, authApps=[partner]: user & PAT in env=main MUST be rejected even with spoofed headers!
 		{"billing-only/user/no-header", "r-billing-only", "k-billing-only", admin, "", "", 403},
 		{"billing-only/user/spoof-billing", "r-billing-only", "k-billing-only", admin, "", "billing", 403},
 		{"billing-only/user/spoof-partner", "r-billing-only", "k-billing-only", admin, "", "partner", 403},
-		{"billing-only/sa-denied/spoof-billing", "r-billing-only", "k-billing-only", nil, saDeniedTok, "billing", 403},
-		{"billing-only/sa-allowed/spoof-partner", "r-billing-only", "k-billing-only", nil, saAllowedTok, "partner", 403},
+		{"billing-only/pat/no-header", "r-billing-only", "k-billing-only", nil, opPAT.Token, "", 403},
+		{"billing-only/pat/spoof-partner", "r-billing-only", "k-billing-only", nil, opPAT.Token, "partner", 403},
+		{"billing-only/sa-retired/spoof-partner", "r-billing-only", "k-billing-only", nil, saRetiredTok, "partner", 401},
 
-		// 4. needAuthorize=true, owner=billing, authApps=[main]: user in env=main allowed with no header, SA still denied!
+		// 4. needAuthorize=true, owner=billing, authApps=[main]: user cookie & PAT in env=main allowed with no header, spoofed header denied!
 		{"billing-auth-main/user/no-header", "r-billing-auth-main", "k-billing-auth-main", admin, "", "", 200},
 		{"billing-auth-main/user/spoof-billing", "r-billing-auth-main", "k-billing-auth-main", admin, "", "billing", 403},
-		{"billing-auth-main/sa-denied/no-header", "r-billing-auth-main", "k-billing-auth-main", nil, saDeniedTok, "", 403},
-		{"billing-auth-main/sa-denied/spoof-main", "r-billing-auth-main", "k-billing-auth-main", nil, saDeniedTok, "main", 403},
+		{"billing-auth-main/pat/no-header", "r-billing-auth-main", "k-billing-auth-main", nil, opPAT.Token, "", 200},
+		{"billing-auth-main/pat/spoof-billing", "r-billing-auth-main", "k-billing-auth-main", nil, opPAT.Token, "billing", 403},
+		{"billing-auth-main/sa-retired/no-header", "r-billing-auth-main", "k-billing-auth-main", nil, saRetiredTok, "", 401},
 
-		// 5. needAuthorize=true, owner=billing, authSAs=[saAllowed]: saAllowed allowed with no header, saDenied and user denied!
-		{"billing-auth-sa/sa-allowed/no-header", "r-billing-auth-sa", "k-billing-auth-sa", nil, saAllowedTok, "", 200},
-		{"billing-auth-sa/sa-allowed/spoof-billing", "r-billing-auth-sa", "k-billing-auth-sa", nil, saAllowedTok, "billing", 403},
-		{"billing-auth-sa/sa-denied/no-header", "r-billing-auth-sa", "k-billing-auth-sa", nil, saDeniedTok, "", 403},
-		{"billing-auth-sa/sa-denied/spoof-partner", "r-billing-auth-sa", "k-billing-auth-sa", nil, saDeniedTok, "partner", 403},
+		// 5. needAuthorize=true, owner=billing, authSAs=[sa-retired]: user & PAT denied (403), retired SA token rejected (401).
 		{"billing-auth-sa/user/no-header", "r-billing-auth-sa", "k-billing-auth-sa", admin, "", "", 403},
+		{"billing-auth-sa/pat/no-header", "r-billing-auth-sa", "k-billing-auth-sa", nil, opPAT.Token, "", 403},
+		{"billing-auth-sa/sa-retired/no-header", "r-billing-auth-sa", "k-billing-auth-sa", nil, saRetiredTok, "", 401},
+		{"billing-auth-sa/sa-retired/spoof-billing", "r-billing-auth-sa", "k-billing-auth-sa", nil, saRetiredTok, "billing", 401},
 	}
 
 	for _, tc := range cases {
@@ -1638,13 +1651,16 @@ INSERT INTO gateway_rules(
 	}
 
 	// Verify gateway_calls records platform-determined app_id & caller_type (never spoofed header values).
-	var userApp, saApp string
-	var userCalls, saCalls, badAppCalls int
-	if err := envDB.QueryRow(`SELECT count(*), coalesce(min(app_id),'') FROM gateway_calls WHERE rule_id='r-billing-auth-main' AND caller_type='user'`).Scan(&userCalls, &userApp); err != nil || userCalls != 2 || userApp != "main" {
-		t.Fatalf("expected 2 user calls with app_id='main', got count=%d app=%q err=%v", userCalls, userApp, err)
+	var userApp string
+	var userCalls, patCalls, saCalls, badAppCalls int
+	if err := envDB.QueryRow(`SELECT count(*), coalesce(min(app_id),'') FROM gateway_calls WHERE rule_id='r-billing-auth-main' AND caller_type='user'`).Scan(&userCalls, &userApp); err != nil || userCalls != 4 || userApp != "main" {
+		t.Fatalf("expected 4 user calls (cookie+PAT across native+legacy) with app_id='main', got count=%d app=%q err=%v", userCalls, userApp, err)
 	}
-	if err := envDB.QueryRow(`SELECT count(*), coalesce(min(app_id),'') FROM gateway_calls WHERE rule_id='r-billing-auth-sa' AND caller_type='service_account' AND caller_id=$1`, saAllowedID).Scan(&saCalls, &saApp); err != nil || saCalls != 2 || saApp != "" {
-		t.Fatalf("expected 2 service_account calls with app_id='', got count=%d app=%q err=%v", saCalls, saApp, err)
+	if err := envDB.QueryRow(`SELECT count(*) FROM gateway_calls WHERE rule_id='r-billing-auth-main' AND caller_type='user' AND caller_id=$1`, opUser.ID).Scan(&patCalls); err != nil || patCalls != 2 {
+		t.Fatalf("expected 2 PAT user calls recorded for %s, got count=%d err=%v", opUser.ID, patCalls, err)
+	}
+	if err := envDB.QueryRow(`SELECT count(*) FROM gateway_calls WHERE caller_type='service_account'`).Scan(&saCalls); err != nil || saCalls != 0 {
+		t.Fatalf("expected 0 service_account calls under Z7, got count=%d err=%v", saCalls, err)
 	}
 	if err := envDB.QueryRow(`SELECT count(*) FROM gateway_calls WHERE app_id IN ('billing','partner')`).Scan(&badAppCalls); err != nil || badAppCalls != 0 {
 		t.Fatalf("spoofed X-Caller-App leaked into gateway_calls: count=%d err=%v", badAppCalls, err)

@@ -360,13 +360,14 @@ type UpdateProjectConfigRequest struct {
 
 // ActionRequest carries optional parameters for imperative project commands.
 type ActionRequest struct {
-	PlanItemID       string   `json:"planItemId,omitempty"`
-	StepKey          string   `json:"stepKey,omitempty"`
-	Reason           string   `json:"reason,omitempty"`
-	ApprovedChangeID string   `json:"approvedChangeId,omitempty"`
-	ForceStop        bool     `json:"forceStop,omitempty"`
-	UseLatestParams  bool     `json:"useLatestParams,omitempty"`
-	ForceReinstall   []string `json:"forceReinstallServices,omitempty"`
+	PlanItemID         string   `json:"planItemId,omitempty"`
+	StepKey            string   `json:"stepKey,omitempty"`
+	Reason             string   `json:"reason,omitempty"`
+	ApprovedChangeID   string   `json:"approvedChangeId,omitempty"`
+	ConfirmEnvironment string   `json:"confirmEnvironment,omitempty"`
+	ForceStop          bool     `json:"forceStop,omitempty"`
+	UseLatestParams    bool     `json:"useLatestParams,omitempty"`
+	ForceReinstall     []string `json:"forceReinstallServices,omitempty"`
 }
 
 // SignoffRequest records customer sign-off on an immutable acceptance report.

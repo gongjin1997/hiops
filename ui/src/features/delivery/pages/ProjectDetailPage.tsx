@@ -14,7 +14,7 @@ import { ErrorState } from "@/components/States/States";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { StepTree } from "@/components/StepTree/StepTree";
 import { usePermissions } from "@/lib/auth";
-import { envHref, useRequiredEnvId } from "@/lib/env";
+import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
 import { acceptanceReportUrl, deliveryKeys, executeProjectAction, useProject } from "../api";
@@ -27,6 +27,8 @@ const DT = D.detail;
 
 export function ProjectDetailPage() {
   const env = useRequiredEnvId();
+  const { env: envObj } = useCurrentEnvironment();
+  const prod = productionConfirmMeta(envObj, env);
   const { id, step } = useParams<{ id: string; step?: string }>();
   const navigate = useNavigate();
   const perms = usePermissions(env);
@@ -34,7 +36,7 @@ export function ProjectDetailPage() {
 
   const canWrite = perms.has("delivery.project:write");
   const canExec = perms.has("delivery.project:execute");
-  const canApproveScript = perms.has("ops.script:approve");
+  const canRegisterScript = perms.has("ops.script:write");
 
   const query = useProject(env, id);
   const project = query.data;
@@ -42,10 +44,13 @@ export function ProjectDetailPage() {
   const [retryUseLatest, setRetryUseLatest] = useState(false);
 
   const act = useAction(
-    (payload: string | { action: string; useLatestParams?: boolean }) =>
+    (payload: string | { action: string; useLatestParams?: boolean; confirmEnvironment?: string }) =>
       typeof payload === "string"
         ? executeProjectAction(env, id ?? "", payload)
-        : executeProjectAction(env, id ?? "", payload.action, { useLatestParams: payload.useLatestParams }),
+        : executeProjectAction(env, id ?? "", payload.action, {
+            useLatestParams: payload.useLatestParams,
+            confirmEnvironment: payload.confirmEnvironment,
+          }),
     {
       invalidate: [deliveryKeys.project(env, id ?? ""), deliveryKeys.projects(env)],
       onSuccess: () => {
@@ -100,6 +105,22 @@ export function ProjectDetailPage() {
           {DT.actions.resume}
         </Button>
       )}
+      {canWrite && allowed.has("replan") && (
+        <Button
+          loading={act.isPending}
+          onClick={() =>
+            void confirm({
+              title: DT.replanTitle(project.name),
+              content: DT.replanBody,
+              okText: DT.actions.replan,
+              warning: true,
+              onOk: () => act.mutateAsync("replan"),
+            })
+          }
+        >
+          {DT.actions.replan}
+        </Button>
+      )}
       {canExec && allowed.has("retry") && (
         <Button
           type="primary"
@@ -121,7 +142,8 @@ export function ProjectDetailPage() {
               title: DT.startTitle(project.name),
               content: DT.startBody(project.summary?.executableItems ?? project.planItems?.length ?? 0),
               okText: DT.actions.start,
-              onOk: () => act.mutateAsync("start"),
+              ...prod.confirmProps,
+              onOk: () => act.mutateAsync({ action: "start", confirmEnvironment: prod.confirmEnvironment }),
             })
           }
         >
@@ -169,7 +191,7 @@ export function ProjectDetailPage() {
               stepKey={activeKey}
               canWrite={canWrite}
               canExec={canExec}
-              canApproveScript={canApproveScript}
+              canRegisterScript={canRegisterScript}
             />
           </VStack>
         </CardBody>
@@ -199,7 +221,19 @@ export function ProjectDetailPage() {
           setRetryOpen(false);
           setRetryUseLatest(false);
         }}
-        onSubmit={() => void act.mutateAsync({ action: "retry", useLatestParams: retryUseLatest })}
+        onSubmit={() => {
+          if (prod.isProd) {
+            void confirm({
+              title: DT.retryTitle,
+              content: DT.retryBody(project.summary?.failedItems ?? 0),
+              okText: DT.actions.retry,
+              ...prod.confirmProps,
+              onOk: () => act.mutateAsync({ action: "retry", useLatestParams: retryUseLatest, confirmEnvironment: prod.confirmEnvironment }),
+            });
+            return;
+          }
+          void act.mutateAsync({ action: "retry", useLatestParams: retryUseLatest });
+        }}
       >
         <VStack gap={12}>
           <p>{DT.retryBody(project.summary?.failedItems ?? 0)}</p>

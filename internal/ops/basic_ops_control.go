@@ -16,7 +16,6 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/approval"
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/exec"
@@ -205,9 +204,12 @@ func (s *Service) startBasicJob(r *http.Request, kind string, in basicJobInput) 
 	if e = store.LockReleaseProject(ctx, tx, project); e != nil {
 		return "", e
 	}
+	var isAdmin bool
 	var role string
-	e = tx.QueryRowContext(ctx, "SELECT role FROM iam_memberships WHERE project_id=$1 AND user_id=$2", project, actor).Scan(&role)
-	if errors.Is(e, sql.ErrNoRows) || e == nil && store.RoleRanks[role] < store.RoleRanks["operator"] {
+	e = tx.QueryRowContext(ctx, `SELECT u.is_admin, coalesce(m.role,'')
+ FROM iam_users u LEFT JOIN iam_memberships m ON m.project_id=$1 AND m.user_id=u.id
+ WHERE u.id=$2 AND u.account_status='active'`, project, actor).Scan(&isAdmin, &role)
+	if errors.Is(e, sql.ErrNoRows) || e == nil && !isAdmin && store.RoleRanks[role] < store.RoleRanks["operator"] {
 		return "", &httpx.ReleaseError{Status: 403, Message: "需要当前环境的操作权限"}
 	}
 	if e != nil {
@@ -227,10 +229,6 @@ func (s *Service) startBasicJob(r *http.Request, kind string, in basicJobInput) 
 		if !errors.Is(e, sql.ErrNoRows) {
 			return "", e
 		}
-	}
-	operation := map[string]string{"sendfile": approval.RiskSendFile, "pushfile": approval.RiskPushFile, "runscript": approval.RiskRunScript}[kind]
-	if e = approval.CheckOperationRisk(r, tx, actor, project, operation, app); e != nil {
-		return "", e
 	}
 	id := store.UID()
 	if _, e = tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
@@ -276,7 +274,7 @@ func (s *Service) startBasicJob(r *http.Request, kind string, in basicJobInput) 
  VALUES($1,$1,jsonb_build_array(jsonb_build_object('taskType','start','message','作业已登记','time',to_char(clock_timestamp(),'YYYY-MM-DD HH24:MI:SS')))::text,clock_timestamp(),$2)`, id, actor); e != nil {
 		return "", e
 	}
-	if e = auditpkg.Record(ctx, tx, project, actor, operation, id); e != nil {
+	if e = auditpkg.Record(ctx, tx, project, actor, "basicom."+kind, id); e != nil {
 		return "", e
 	}
 	return id, tx.Commit()
@@ -314,7 +312,7 @@ func (s *Service) basicWorkParameters(ctx context.Context, tx *sql.Tx, app, user
 			return "", e
 		}
 		if st := NormalizeScriptStatus(rawStatus.String); st != ScriptStatusApproved {
-			return "", BasicInvalid("脚本「" + scriptName + "」当前状态为「" + ScriptStatusLabel(st) + "」，尚未批准，请前往「运维作业 › 脚本仓库」提交并完成批准后再试")
+			return "", BasicInvalid("脚本「" + scriptName + "」当前状态为「" + ScriptStatusLabel(st) + "」，尚未登记为可执行，请前往「运维作业 › 脚本仓库」保存登记后再试")
 		}
 		scriptDigest := release.ReleaseHash([]byte(p.Script))
 		if !strings.EqualFold(strings.TrimSpace(storedSha), scriptDigest) {

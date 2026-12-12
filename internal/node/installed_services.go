@@ -186,7 +186,7 @@ func (s *Service) listInstalledServiceOperations(w http.ResponseWriter, r *http.
 }
 
 func (s *Service) submitInstalledServiceOperation(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.IAM.Project(w, r, "admin")
+	actor, ok := s.IAM.Project(w, r, "operator")
 	if !ok {
 		return
 	}
@@ -214,22 +214,18 @@ func (s *Service) submitInstalledServiceOperation(w http.ResponseWriter, r *http
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]string{"id": id})
 }
 
-// Bind admission to the local account and grant that were active at submission.
-// A later grant cannot revive work from a withdrawn grant.
+// Bind admission to the local account and active environment level at submission.
+// A later grant cannot revive work from a withdrawn or downgraded grant.
 func readInstalledServiceAuthority(ctx context.Context, tx *sql.Tx, project, actor string) (string, error) {
 	var version string
-	err := tx.QueryRowContext(ctx, `SELECT b.id || ':' || b.xmin::text || ':' || u.xmin::text
+	err := tx.QueryRowContext(ctx, `SELECT CASE
+ WHEN u.is_admin THEN 'platform:' || u.xmin::text
+ ELSE m.project_id || ':' || m.level || ':' || m.xmin::text || ':' || u.xmin::text
+ END
  FROM iam_users u
- JOIN iam_bindings b ON b.scope_type='environment' AND b.scope_env_id=$1
-   AND (
-     (b.subject_type='user' AND b.subject_id=u.id)
-     OR (b.subject_type='group' AND EXISTS(SELECT 1 FROM iam_group_members gm WHERE gm.group_id=b.subject_id AND gm.user_id=u.id))
-   )
- JOIN iam_roles r ON r.id=b.role_id AND r.code='env_admin'
- WHERE u.id=$2 AND `+iam.ActiveLocalAccount+`
- ORDER BY b.id
- LIMIT 1
- FOR SHARE OF u,b`, project, actor).Scan(&version)
+ LEFT JOIN iam_memberships m ON m.project_id=$1 AND m.user_id=u.id AND m.level IN ('manage','operate')
+ WHERE u.id=$2 AND `+iam.ActiveLocalAccount+` AND (u.is_admin OR m.user_id IS NOT NULL)
+ FOR SHARE OF u`, project, actor).Scan(&version)
 	return version, err
 }
 

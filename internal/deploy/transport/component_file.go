@@ -132,10 +132,5 @@ func (s *Service) AuthorizeIACComponent(ctx context.Context, tx *sql.Tx, actor s
 }
 
 func (s *Service) AuthorizeIACRoute(ctx context.Context, tx *sql.Tx, actor, route string) (bool, error) {
-	allowed, err := s.AuthorizeDeploymentAction(ctx, tx, actor, route, true)
-	if err != nil || !allowed {
-		return false, err
-	}
-	err = tx.QueryRowContext(ctx, "SELECT NOT EXISTS(SELECT 1 FROM iam_policy_env_bindings WHERE env=$1 AND NOT enabled)", s.LegacyProject()).Scan(&allowed)
-	return allowed, err
+	return s.AuthorizeDeploymentAction(ctx, tx, actor, route, true)
 }

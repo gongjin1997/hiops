@@ -196,36 +196,42 @@ func TestTrack2Scenarios1235RealMultiAgentEndToEndAndReportsPostgres(t *testing.
 		t.Fatalf("expected 6 executable items (db-init + cfg-core + auth-svc + 2x order-api + report-worker), got %+v", plan1)
 	}
 
-	// Backend gate proof: start BEFORE scripts approved & precheck passed MUST be rejected (422)!
+	// Backend gate proof: start BEFORE precheck passed MUST be rejected (422)!
 	blockedStart := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID+"/actions/start", map[string]any{}, nil)
 	_ = blockedStart.Body.Close()
 	if blockedStart.StatusCode != http.StatusUnprocessableEntity {
-		t.Fatalf("expected start before script approval + precheck to be blocked (422), got %d", blockedStart.StatusCode)
+		t.Fatalf("expected start before precheck to be blocked (422), got %d", blockedStart.StatusCode)
 	}
 
-	// Approve 1.0.0 version scripts in 1 click & run real precheck!
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/product-versions/"+v100.ID+"/scripts/approve", map[string]any{
-		"executeUser": sampleproduct.CurrentOSUser(t),
-	}, http.StatusOK, nil)
+	// Z5: 1.0.0 version scripts auto-registered on import (zero approval action); run real precheck!
 	var pre1 site.PrecheckRun
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v100.ID}, http.StatusCreated, &pre1)
 	if !pre1.GateSatisfied {
 		t.Fatalf("expected real 3-agent precheck to pass, got %+v", pre1)
 	}
+	for _, it := range pre1.Items {
+		if it.Category == "scripts_approved" {
+			t.Fatalf("Z5: precheck must not contain scripts_approved check, got %+v", it)
+		}
+	}
 
-	// Approve (freeze) plan; modifying config after freeze MUST be rejected (409)!
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID+"/actions/approve", map[string]any{}, http.StatusOK, &proj1)
+	// Z5: /actions/approve is removed (returns 400); plan freezes atomically on StartExecution!
+	badApprove := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID+"/actions/approve", map[string]any{}, nil)
+	_ = badApprove.Body.Close()
+	if badApprove.StatusCode != http.StatusBadRequest {
+		t.Fatalf("Z5: expected removed /actions/approve to return 400, got %d", badApprove.StatusCode)
+	}
+
+	// Start execution on P5-15 Execution Kernel -> real PG SQL + 3 real hiops-agents (plan freezes atomically)!
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &proj1)
 	if !proj1.PlanFrozen {
-		t.Fatalf("expected planFrozen=true after approve")
+		t.Fatalf("Z5: expected planFrozen=true immediately after StartExecution")
 	}
 	frozenMut := h.DoRaw(http.MethodPatch, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID, map[string]any{"description": "tamper"}, nil)
 	_ = frozenMut.Body.Close()
 	if frozenMut.StatusCode != http.StatusConflict {
 		t.Fatalf("expected editing frozen project to return 409, got %d", frozenMut.StatusCode)
 	}
-
-	// Start execution on P5-15 Execution Kernel -> real PG SQL + 3 real hiops-agents!
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &proj1)
 	proj1 = waitProjectSettled(t, h, proj1.ID, 30*time.Second)
 	if proj1.Status != workflow.StatusPendingAcceptance || proj1.Summary == nil || proj1.Summary.SucceededItems != 6 {
 		t.Fatalf("expected all 6 services to succeed on real agents+PG, got status=%s summary=%+v items=%+v", proj1.Status, proj1.Summary, proj1.PlanItems)
@@ -344,18 +350,11 @@ func TestTrack2Scenarios1235RealMultiAgentEndToEndAndReportsPostgres(t *testing.
 		"manifestRelPath": "1.1.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &v110)
 
-	// Before approving 1.1.0, exact 3 unchanged scripts are auto-reused and ONLY 1 changed script is pending!
-	var sc110Before version.VersionScriptsView
-	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/product-versions/"+v110.ID+"/scripts", nil, http.StatusOK, &sc110Before)
-	if sc110Before.AllApproved || sc110Before.ReusedCount != 3 || sc110Before.PendingCount != 1 {
-		t.Fatalf("expected 3 reused + 1 pending script on 1.1.0 before approve, got %+v", sc110Before)
-	}
+	// Z5: 1.1.0 scripts auto-registered on import (3 unchanged reused + 1 changed registered, zero approval step)!
 	var sc110 version.VersionScriptsView
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/product-versions/"+v110.ID+"/scripts/approve", map[string]any{
-		"executeUser": sampleproduct.CurrentOSUser(t),
-	}, http.StatusOK, &sc110)
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/product-versions/"+v110.ID+"/scripts", nil, http.StatusOK, &sc110)
 	if !sc110.AllApproved || sc110.ApprovedCount != 4 {
-		t.Fatalf("expected all 4 scripts approved after 1-click approve, got %+v", sc110)
+		t.Fatalf("Z5: expected all 4 1.1.0 scripts auto-registered on import, got %+v", sc110)
 	}
 	// Fill new required param ORDER_RATE_LIMIT for 1.1.0 and run precheck.
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{

@@ -228,60 +228,42 @@ func (s opsService) mutateScript(w http.ResponseWriter, r *http.Request, v httpx
 		if err != nil {
 			return nil, err
 		}
+		if err := CheckBasicScriptRules(ctx, tx, row.Content); err != nil {
+			return httpx.Failed(err.Error()), nil
+		}
 		digest := agentproto.ScriptContentDigest(row.Content)
 		if r.Method == "POST" {
-			// Legacy script creation enters the same draft approval workflow (never approved).
+			// Z5: saving a script immediately registers it as executable (approved + SHA-256 + bumped revision).
 			var id [16]byte
 			if _, err = rand.Read(id[:]); err != nil {
 				return nil, err
 			}
 			row.ID = hex.EncodeToString(id[:])
 			data = row.ID
-			rev, rerr := currentScriptRegistryRevisionTx(ctx, tx, v.App)
+			rev, rerr := bumpScriptRegistryRevisionTx(ctx, tx, v.App)
 			if rerr != nil {
 				return nil, rerr
 			}
-			_, err = tx.ExecContext(ctx, `INSERT INTO ops_scripts(id,appid,script_name,script_desc,type,content,sha256,parameters,grade,script_status,registry_revision,created_by,created_date,last_updated_by,last_updated_date)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now(),$12,now())`, row.ID, v.App, row.Name, row.Description, row.Type, row.Content, digest, string(params), row.Grade, ScriptStatusDraft, rev, v.ID)
+			_, err = tx.ExecContext(ctx, `INSERT INTO ops_scripts(id,appid,script_name,script_desc,type,content,sha256,parameters,grade,script_status,approved_by,approved_at,registry_revision,created_by,created_date,last_updated_by,last_updated_date)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::text,now(),$12,$11::text,now(),$11::text,now())`, row.ID, v.App, row.Name, row.Description, row.Type, row.Content, digest, string(params), row.Grade, ScriptStatusApproved, v.ID, rev)
 		} else {
-			// Legacy script edits go through the same approval reset guard as the /api/v1 draft flow:
-			// modifying content, type, or parameters resets an approved/pending/revoked/unconfirmed
-			// script back to draft, clears approval metadata, and bumps registry_revision.
-			var oldType, oldContent, oldParams, oldDigest string
-			var oldStatus sql.NullString
-			var oldRev int64
-			err = tx.QueryRowContext(ctx, `SELECT coalesce(type,''), coalesce(content,''), coalesce(parameters,''), coalesce(sha256,''), script_status, coalesce(registry_revision,1)
- FROM ops_scripts WHERE id=$1 AND appid=$2`, row.ID, v.App).Scan(&oldType, &oldContent, &oldParams, &oldDigest, &oldStatus, &oldRev)
+			// Z5: updating a script directly re-registers its updated digest as executable and bumps revision.
+			var existingID string
+			err = tx.QueryRowContext(ctx, `SELECT id FROM ops_scripts WHERE id=$1 AND appid=$2`, row.ID, v.App).Scan(&existingID)
 			if errors.Is(err, sql.ErrNoRows) {
 				return httpx.Failed("脚本不存在"), nil
 			}
 			if err != nil {
 				return nil, err
 			}
-			curStatus := NormalizeScriptStatus(oldStatus.String)
-			securityChanged := oldContent != row.Content || !strings.EqualFold(oldType, row.Type) || oldParams != string(params) || !strings.EqualFold(strings.TrimSpace(oldDigest), digest)
-			nextStatus := curStatus
-			nextRev := oldRev
-			clearApproval := false
-			if securityChanged && (curStatus == ScriptStatusApproved || curStatus == ScriptStatusPendingApproval || curStatus == ScriptStatusRevoked || curStatus == ScriptStatusUnconfirmed) {
-				nextStatus = ScriptStatusDraft
-				clearApproval = true
-				nextRev, err = bumpScriptRegistryRevisionTx(ctx, tx, v.App)
-				if err != nil {
-					return nil, err
-				}
+			nextRev, rerr := bumpScriptRegistryRevisionTx(ctx, tx, v.App)
+			if rerr != nil {
+				return nil, rerr
 			}
-			if clearApproval {
-				_, err = tx.ExecContext(ctx, `UPDATE ops_scripts
+			_, err = tx.ExecContext(ctx, `UPDATE ops_scripts
  SET script_name=$3,script_desc=coalesce($4,script_desc),type=$5,content=$6,sha256=$7,parameters=$8,grade=$9,
-     script_status=$10,approved_by='',approved_at=NULL,registry_revision=$11,last_updated_by=$12,last_updated_date=now()
- WHERE id=$1 AND appid=$2`, row.ID, v.App, row.Name, row.Description, row.Type, row.Content, digest, string(params), row.Grade, nextStatus, nextRev, v.ID)
-			} else {
-				_, err = tx.ExecContext(ctx, `UPDATE ops_scripts
- SET script_name=$3,script_desc=coalesce($4,script_desc),type=$5,content=$6,sha256=$7,parameters=$8,grade=$9,
-     script_status=$10,registry_revision=$11,last_updated_by=$12,last_updated_date=now()
- WHERE id=$1 AND appid=$2`, row.ID, v.App, row.Name, row.Description, row.Type, row.Content, digest, string(params), row.Grade, nextStatus, nextRev, v.ID)
-			}
+     script_status=$10,approved_by=$12::text,approved_at=now(),revoked_by='',revoked_at=NULL,registry_revision=$11,last_updated_by=$12::text,last_updated_date=now()
+ WHERE id=$1 AND appid=$2`, row.ID, v.App, row.Name, row.Description, row.Type, row.Content, digest, string(params), row.Grade, ScriptStatusApproved, nextRev, v.ID)
 		}
 		if err != nil {
 			return nil, err

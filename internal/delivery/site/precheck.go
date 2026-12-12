@@ -69,22 +69,8 @@ func (s *Service) RunPrecheck(ctx context.Context, envID, versionID, actorID, ac
 		addItem("params_valid", "", "", "参数定义与取值校验", PrecheckPassed, "全部必填参数已填写且类型符合版本定义", nil)
 	}
 
-	// 2. Version script approval gate (问题 36).
-	if len(pv.Scripts) > 0 {
-		scView, serr := s.VersionService.GetVersionScriptsForEnv(ctx, envID, versionID)
-		if serr != nil {
-			addItem("scripts_approved", "", "", "版本脚本审批检查", PrecheckFailed, "检查版本脚本状态失败: "+serr.Error(), nil)
-		} else if !scView.AllApproved {
-			addItem("scripts_approved", "", "", "版本脚本审批检查", PrecheckFailed,
-				fmt.Sprintf("仍有 %d 个待审批脚本与 %d 个已驳回脚本未通过，请先按版本批准", scView.PendingCount, scView.RejectedCount),
-				map[string]any{"pending": scView.PendingCount, "rejected": scView.RejectedCount, "reused": scView.ReusedCount})
-		} else {
-			addItem("scripts_approved", "", "", "版本脚本审批检查", PrecheckPassed,
-				fmt.Sprintf("版本全部 %d 个脚本已批准（其中自动沿用 %d 个）", scView.ApprovedCount, scView.ReusedCount), nil)
-		}
-	}
-
-	// 2b. Deploy mode check (B02 第 1 步, non-waivable): every service must have a concrete deploy mechanism or deployMode="none".
+	// 2. Deploy mode check (B02 第 1 步, non-waivable; Z5 removed legacy version script approval check):
+	// every service must have a concrete deploy mechanism or deployMode="none".
 	deployModeFailed := 0
 	for _, sv := range pv.Services {
 		if derr := version.ValidateServiceDeployability(sv, pv.Scripts); derr != nil {

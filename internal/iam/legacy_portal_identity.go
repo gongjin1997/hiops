@@ -80,8 +80,11 @@ func (s *Service) LegacyPortalCurrentUser(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	cookie, _ := r.Cookie(httpx.SessionCookieName)
-	user := legacyPortalUserView(actor, cookie.Value)
+	sessionToken := ""
+	if cookie, err := r.Cookie(httpx.SessionCookieName); err == nil && cookie != nil {
+		sessionToken = cookie.Value
+	}
+	user := legacyPortalUserView(actor, sessionToken)
 	httpx.WriteJSON(w, 200, user)
 }
 
@@ -92,16 +95,20 @@ func (s *Service) LegacyPortalApps(w http.ResponseWriter, r *http.Request) {
 	}
 	const query = `
 WITH apps AS (
-	SELECT p.id, p.name, m.role, i.app_oid, CASE WHEN p.id=$2 THEN $3 ELSE p.id END AS app_id
-	FROM iam_memberships m JOIN env_environments p ON p.id=m.project_id
+	SELECT p.id, p.name,
+	       CASE WHEN $5 THEN 'admin' ELSE m.role END AS role,
+	       i.app_oid,
+	       CASE WHEN p.id=$2 THEN $3 ELSE p.id END AS app_id
+	FROM env_environments p
 	JOIN env_portal_app_oids i ON i.project_id=p.id
-	WHERE m.user_id=$1
+	LEFT JOIN iam_memberships m ON m.project_id=p.id AND m.user_id=$1
+	WHERE $5 OR m.user_id IS NOT NULL
 )
 SELECT id, name, app_id, role, app_oid FROM apps
 WHERE ($4='' OR app_id ILIKE '%' || $4 || '%')
 ORDER BY name, id`
 	binding := s.LegacyProject()
-	rows, err := s.DB.QueryContext(r.Context(), query, actor.ID, binding, s.LegacyAppID(), r.URL.Query().Get("appKey"))
+	rows, err := s.DB.QueryContext(r.Context(), query, actor.ID, binding, s.LegacyAppID(), r.URL.Query().Get("appKey"), actor.IsAdmin)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return

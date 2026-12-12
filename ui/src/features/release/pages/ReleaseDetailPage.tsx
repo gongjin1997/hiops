@@ -14,7 +14,7 @@ import { SegmentBar } from "@/components/Progress/Progress";
 import { EmptyState, ErrorState } from "@/components/States/States";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { usePermissions } from "@/lib/auth";
-import { envHref, useRequiredEnvId } from "@/lib/env";
+import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
 import { releaseAction, releaseKeys, useRelease, type ReleaseNodeTask } from "../api";
@@ -27,6 +27,8 @@ const ST = msg.release.status;
 
 export function ReleaseDetailPage() {
   const env = useRequiredEnvId();
+  const { env: envObj } = useCurrentEnvironment();
+  const prod = productionConfirmMeta(envObj, env);
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const perms = usePermissions(env);
@@ -38,12 +40,19 @@ export function ReleaseDetailPage() {
   const query = useRelease(env, id);
   const rel = query.data;
 
-  const act = useAction((action: "cancel" | "retry" | "rollback") => releaseAction(env, id ?? "", action), {
-    invalidate: [releaseKeys.release(env, id ?? ""), releaseKeys.releases(env)],
-    onSuccess: (res, action) => {
-      if (action !== "cancel" && res?.id && res.id !== id) navigate(envHref(env, `release/releases/${enc(res.id)}`));
+  const act = useAction(
+    (payload: "cancel" | "retry" | "rollback" | { action: "cancel" | "retry" | "rollback"; confirmEnvironment?: string }) =>
+      typeof payload === "string"
+        ? releaseAction(env, id ?? "", payload)
+        : releaseAction(env, id ?? "", payload.action, { confirmEnvironment: payload.confirmEnvironment }),
+    {
+      invalidate: [releaseKeys.release(env, id ?? ""), releaseKeys.releases(env)],
+      onSuccess: (res, vars) => {
+        const action = typeof vars === "string" ? vars : vars.action;
+        if (action !== "cancel" && res?.id && res.id !== id) navigate(envHref(env, `release/releases/${enc(res.id)}`));
+      },
     },
-  });
+  );
 
   const logLines = useMemo(() => releaseEventsToLogLines(rel?.events ?? []), [rel?.events]);
   const nodes = useMemo(() => rel?.nodes ?? [], [rel?.nodes]);
@@ -125,7 +134,23 @@ export function ReleaseDetailPage() {
                 </Button>
               )}
               {canExec && (rel.status === "failed" || rel.status === "cancelled") && (
-                <Button type="primary" loading={act.isPending} onClick={() => void act.mutateAsync("retry")}>
+                <Button
+                  type="primary"
+                  loading={act.isPending}
+                  onClick={() => {
+                    if (prod.isProd) {
+                      void confirm({
+                        title: R.prodRetryTitle(rel.name),
+                        content: R.prodRetryBody,
+                        okText: R.retry,
+                        ...prod.confirmProps,
+                        onOk: () => act.mutateAsync({ action: "retry", confirmEnvironment: prod.confirmEnvironment }),
+                      });
+                      return;
+                    }
+                    void act.mutateAsync("retry");
+                  }}
+                >
                   {R.retry}
                 </Button>
               )}
@@ -135,11 +160,12 @@ export function ReleaseDetailPage() {
                   loading={act.isPending}
                   onClick={() =>
                     void confirm({
-                      title: R.rollbackTitle(rel.name),
-                      content: R.rollbackBody,
+                      title: prod.isProd ? R.prodRollbackTitle(rel.name) : R.rollbackTitle(rel.name),
+                      content: prod.isProd ? R.prodRollbackBody : R.rollbackBody,
                       okText: R.rollback,
                       danger: true,
-                      onOk: () => act.mutateAsync("rollback"),
+                      ...prod.confirmProps,
+                      onOk: () => act.mutateAsync({ action: "rollback", confirmEnvironment: prod.confirmEnvironment }),
                     })
                   }
                 >

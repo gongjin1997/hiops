@@ -23,7 +23,6 @@ import (
 	"hiops/internal/environment"
 	"hiops/internal/execution"
 	"hiops/internal/outbound"
-	"hiops/internal/release"
 	"hiops/internal/store"
 
 	"github.com/lib/pq"
@@ -265,20 +264,17 @@ FROM node_agents WHERE project_id=$1 AND name=$2 ORDER BY id LIMIT 1`, req.EnvID
 	}
 	appID := target.LegacyAppID()
 
-	// Verify script is approved in ops_scripts (latest revision wins) and read its registered param_rules (B01).
+	// Verify script is registered in ops_scripts (latest revision wins) and read its registered param_rules (B01/Z5).
 	var execUser, scriptType string
 	var rawParamRules []byte
 	if err := target.DB.QueryRowContext(ctx, `SELECT coalesce(execute_user,''), coalesce(type,'shell'), coalesce(param_rules,'{}'::jsonb)
 FROM ops_scripts WHERE appid=$1 AND lower(sha256)=$2 AND script_status='approved'
 ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`,
 		appID, digest).Scan(&execUser, &scriptType, &rawParamRules); err != nil {
-		return execution.DispatchResult{}, fmt.Errorf("脚本 %s（摘要 %s）在当前环境尚未批准，拒绝下发", in.ScriptName, digest[:min(12, len(digest))])
+		return execution.DispatchResult{}, fmt.Errorf("脚本 %s（摘要 %s）在当前环境尚未登记，拒绝下发", in.ScriptName, digest[:min(12, len(digest))])
 	}
 	if strings.TrimSpace(execUser) == "" {
 		execUser = strings.TrimSpace(in.ExecuteUser)
-	}
-	if execUser == "" {
-		execUser = "root"
 	}
 	scriptType = agentproto.CanonicalScriptType(scriptType)
 	if scriptType == "" {
@@ -667,29 +663,6 @@ func nonEmptyJSON(s string) string {
 		return "{}"
 	}
 	return s
-}
-
-// verifyProtectedDeliveryPlan enforces Issue 38: when any target host in a Track-2 delivery plan
-// belongs to a protected deployment target (or the environment requires change approval), execution
-// requires an approved Change whose frozen approved_digest matches planDigest AND plan_ref matches projectID.
-func (s *Server) verifyProtectedDeliveryPlan(ctx context.Context, envID, projectID, changeID, planDigest string, hosts []string) error {
-	needsApproval := false
-	var envRequiresChange bool
-	if err := s.DB.QueryRowContext(ctx, `SELECT coalesce(change_approval_required,false) FROM env_environments WHERE id=$1`, envID).Scan(&envRequiresChange); err == nil && envRequiresChange {
-		needsApproval = true
-	}
-	if !needsApproval && len(hosts) > 0 {
-		var protectedHits int
-		if err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM node_agents n
- JOIN env_targets t ON t.project_id=n.project_id AND t.slug=n.environment
- WHERE n.project_id=$1 AND n.name=ANY($2) AND t.protected=true`, envID, pq.Array(hosts)).Scan(&protectedHits); err == nil && protectedHits > 0 {
-			needsApproval = true
-		}
-	}
-	if !needsApproval && strings.TrimSpace(changeID) == "" {
-		return nil
-	}
-	return release.VerifyPlanApproval(ctx, s.DB, envID, changeID, "delivery_plan", projectID, planDigest)
 }
 
 // openObjectStoreArtifact opens a streaming reader from the environment's configured object store

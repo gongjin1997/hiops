@@ -46,10 +46,6 @@ func TestHostAssetAggregationMasterDataMigrationAndRetireGuards(t *testing.T) {
 	})
 	admin := loginProjectionUser(t, h, "admin")
 
-	// Provision a second admin for separation-of-duties resource request approval.
-	secondAdmin := grantProjectionUser(t, h, admin, "main", "approver-p404", "admin")
-	approverCookie := loginProjectionUser(t, h, secondAdmin.Username)
-
 	// =========================================================================
 	// 1. Single Master Data Source & Deletion Protection (方案 6.13)
 	// =========================================================================
@@ -313,52 +309,27 @@ INSERT INTO inventory_history(project_id,object_id,actor,action,reason,revision)
 		}
 	}
 
-	// Submit a resource request on core-app-01 -> appears in Approval Center -> blocks retirement!
+	// Z4: Register host usage directly on core-app-01 -> state is immediately 'assigned' (no approval step) -> blocks retirement!
 	var reqView host.HostReqView
 	identityRequest(t, h, "POST", "/api/v1/environments/main/hosts/"+hostView.ID+"/requests", map[string]any{
 		"purpose": "承载支付清算核心实例",
 	}, admin, 201, &reqView)
-	if reqView.ID == "" || reqView.State != "requested" {
-		t.Fatalf("unexpected host request: %+v", reqView)
+	if reqView.ID == "" || reqView.State != "assigned" {
+		t.Fatalf("expected direct host usage registration state=assigned, got %+v", reqView)
 	}
 
-	// Verify resource request appears in Approval Center with host name.
-	var apprList struct {
-		Items []struct {
-			ID    string `json:"id"`
-			Type  string `json:"type"`
-			Title string `json:"title"`
-		} `json:"items"`
-	}
-	identityRequest(t, h, "GET", "/api/v1/environments/main/approvals?type=resource_request", nil, approverCookie, 200, &apprList)
-	foundInApproval := false
-	for _, it := range apprList.Items {
-		if it.ID == reqView.ID && containsAll(it.Title, "core-app-01") {
-			foundInApproval = true
-		}
-	}
-	if !foundInApproval {
-		t.Fatalf("expected host resource request %s in Approval Center with host name, got %+v", reqView.ID, apprList.Items)
-	}
-
-	// Guard 1: Cannot retire while resource request is 'requested'.
+	// Guard 1: Cannot retire while host usage record is 'assigned'.
 	identityRequest(t, h, "PUT", "/api/v1/environments/main/hosts/"+hostView.ID+"/lifecycle", map[string]any{
-		"status": "retired", "reason": "尝试在申请审批中退役",
+		"status": "retired", "reason": "尝试在已登记使用中退役",
 	}, admin, 409, nil)
 
-	// Approve request via Approval Center -> state becomes 'assigned'.
-	identityRequest(t, h, "POST", "/api/v1/environments/main/approvals/resource_request/"+reqView.ID+"/decision", map[string]any{
-		"action": "approve", "reason": "审批通过分配主机",
-	}, approverCookie, 200, nil)
-
-	// Guard 2: Cannot retire while resource request is 'assigned'.
-	identityRequest(t, h, "PUT", "/api/v1/environments/main/hosts/"+hostView.ID+"/lifecycle", map[string]any{
-		"status": "retired", "reason": "尝试在已分配时退役",
-	}, admin, 409, nil)
-
-	// Return the resource request so no active request remains.
-	if _, err := db.Exec(`UPDATE approval_resource_requests SET state='returned', revision=revision+1 WHERE id=$1`, reqView.ID); err != nil {
-		t.Fatal(err)
+	// Return host usage via API -> state becomes 'returned'.
+	var returnedView host.HostReqView
+	identityRequest(t, h, "POST", "/api/v1/environments/main/hosts/"+hostView.ID+"/requests/"+reqView.ID+"/return", map[string]any{
+		"reason": "使用完毕归还主机",
+	}, admin, 200, &returnedView)
+	if returnedView.State != "returned" {
+		t.Fatalf("expected host usage state=returned after return, got %+v", returnedView)
 	}
 
 	// Guard 3: Cannot retire while an in-flight release task exists on its Go node.
@@ -427,7 +398,7 @@ INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,
 	// =========================================================================
 	// 4. Retired Hosts Rejected as Release, Ops Job, Exec & Deploy Targets
 	// =========================================================================
-	// 4a. Release targeting retired Go Agent node -> rejected (400).
+	// 4a. Release targeting retired Go Agent node -> rejected (422 via Z4 host-scope check).
 	var relErr struct {
 		Error httpx.ErrorBody `json:"error"`
 	}
@@ -438,8 +409,8 @@ INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,
 		"artifactId":      "art-p404",
 		"configVersionId": "cfgv-p404",
 		"nodeIds":         []string{"node-p404-host"},
-	}, admin, 400, &relErr)
-	if relErr.Error.Code != httpx.ErrCodeBadRequest || !containsAll(relErr.Error.Message, "所选节点") {
+	}, admin, 422, &relErr)
+	if relErr.Error.Code != httpx.ErrCodeValidationFailed || !containsAll(relErr.Error.Message, "已退服") {
 		t.Fatalf("expected retired node release rejection, got %+v", relErr)
 	}
 

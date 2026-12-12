@@ -13,7 +13,7 @@ import { FormDrawer } from "@/components/Overlay/Forms";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { usePermissions } from "@/lib/auth";
-import { envHref, normalizeEnvClass, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
+import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
@@ -49,7 +49,7 @@ interface ReleaseFormValues {
 export function ReleasesPage() {
   const env = useRequiredEnvId();
   const { env: envObj } = useCurrentEnvironment();
-  const isProd = normalizeEnvClass(envObj?.class) === "production";
+  const prod = productionConfirmMeta(envObj, env);
   const navigate = useNavigate();
   const perms = usePermissions(env);
   const confirm = useConfirm();
@@ -79,7 +79,8 @@ export function ReleasesPage() {
   });
 
   const act = useAction(
-    ({ id, action }: { id: string; action: "cancel" | "retry" | "rollback" }) => releaseAction(env, id, action),
+    ({ id, action, confirmEnvironment }: { id: string; action: "cancel" | "retry" | "rollback"; confirmEnvironment?: string }) =>
+      releaseAction(env, id, action, { confirmEnvironment }),
     {
       invalidate: [releaseKeys.releases(env)],
       onSuccess: (res, vars) => {
@@ -114,15 +115,13 @@ export function ReleasesPage() {
       maxConcurrentDownloads: v.maxConcurrentDownloads || undefined,
       maxConcurrentInstalls: v.maxConcurrentInstalls || undefined,
     };
-    if (isProd) {
+    if (prod.isProd) {
       await confirm({
         title: R.prodConfirmTitle(payload.name),
         content: R.prodConfirmBody,
         okText: R.submit,
-        danger: true,
-        typeToConfirm: envObj?.name || env,
-        productionLabel: envObj?.name || env,
-        onOk: () => submitRelease.mutateAsync(payload),
+        ...prod.confirmProps,
+        onOk: () => submitRelease.mutateAsync({ ...payload, confirmEnvironment: prod.confirmEnvironment }),
       });
       return;
     }
@@ -179,7 +178,23 @@ export function ReleasesPage() {
                 }
               : false,
             canExec && (r.status === "failed" || r.status === "cancelled")
-              ? { key: "retry", label: R.retry, onClick: () => void act.mutateAsync({ id: r.id, action: "retry" }) }
+              ? {
+                  key: "retry",
+                  label: R.retry,
+                  onClick: () => {
+                    if (prod.isProd) {
+                      void confirm({
+                        title: R.prodRetryTitle(r.name),
+                        content: R.prodRetryBody,
+                        okText: R.retry,
+                        ...prod.confirmProps,
+                        onOk: () => act.mutateAsync({ id: r.id, action: "retry", confirmEnvironment: prod.confirmEnvironment }),
+                      });
+                      return;
+                    }
+                    void act.mutateAsync({ id: r.id, action: "retry" });
+                  },
+                }
               : false,
             canRollback && r.status === "succeeded"
               ? {
@@ -188,11 +203,12 @@ export function ReleasesPage() {
                   danger: true,
                   onClick: () =>
                     void confirm({
-                      title: R.rollbackTitle(r.name),
-                      content: R.rollbackBody,
+                      title: prod.isProd ? R.prodRollbackTitle(r.name) : R.rollbackTitle(r.name),
+                      content: prod.isProd ? R.prodRollbackBody : R.rollbackBody,
                       okText: R.rollback,
                       danger: true,
-                      onOk: () => act.mutateAsync({ id: r.id, action: "rollback" }),
+                      ...prod.confirmProps,
+                      onOk: () => act.mutateAsync({ id: r.id, action: "rollback", confirmEnvironment: prod.confirmEnvironment }),
                     }),
                 }
               : false,

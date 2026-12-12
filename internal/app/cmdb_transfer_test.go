@@ -64,8 +64,8 @@ CREATE TABLE iam_memberships (project_id text NOT NULL,user_id text NOT NULL,rol
  PRIMARY KEY(project_id,user_id));
 INSERT INTO iam_memberships VALUES ('destination','transfer-admin','admin'),('destination','transfer-viewer','viewer'),
  ('destination','transfer-disabled','admin');
-CREATE TABLE iam_users (id text PRIMARY KEY,account_status text NOT NULL);
-INSERT INTO iam_users VALUES ('transfer-admin','active'),('transfer-viewer','active'),('transfer-disabled','disabled');
+CREATE TABLE iam_users (id text PRIMARY KEY,account_status text NOT NULL,is_admin boolean NOT NULL DEFAULT false);
+INSERT INTO iam_users VALUES ('transfer-admin','active',false),('transfer-viewer','active',false),('transfer-disabled','disabled',false);
 CREATE TABLE node_agents (id text PRIMARY KEY,project_id text NOT NULL,name text NOT NULL,address text,environment text NOT NULL,
  token_hash text NOT NULL,disabled_at timestamptz,last_seen timestamptz);
 INSERT INTO cmdb_instances(kind,id,payload)
@@ -154,6 +154,9 @@ INSERT INTO cmdb_instances(kind,id,payload)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	agentState := t.TempDir()
+	if err := os.Chmod(agentState, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	go func() {
 		done <- agent.Run(ctx, agent.Options{ServerURL: server.URL, NodeID: "target-node",
 			Token: "fixture-target-secret", Root: agentState, PollInterval: 100 * time.Millisecond})

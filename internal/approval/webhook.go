@@ -3,26 +3,20 @@ package approval
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
 	"hiops/internal/httpx"
-	"hiops/internal/iam"
-	"hiops/internal/iam/perm"
 	"hiops/internal/keyring"
 	"hiops/internal/outbound"
 	"hiops/internal/scheduler"
-	"hiops/internal/store"
 )
 
 const (
@@ -34,8 +28,7 @@ const (
 	// KindApprovalWebhook is the unified scheduler kind for approval webhook deliveries (P4-16).
 	KindApprovalWebhook = "approval.webhook"
 
-	defaultWebhookMaxAttempts = 5
-	defaultWebhookTimeout     = 5 * time.Second
+	defaultWebhookTimeout = 5 * time.Second
 )
 
 // WebhookReconcileSchema extends approval_webhook_deliveries.status to allow 'reconcile'
@@ -135,48 +128,8 @@ func effectiveApprovalCredentialKey(configured string) (string, error) {
 	return key, nil
 }
 
-// maskWebhookTargetURL strips query parameters, fragments, and userinfo from webhook URLs
-// so read-only roles cannot extract embedded webhook tokens (Audit §4.1b).
-func maskWebhookTargetURL(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return ""
-	}
-	u, err := url.Parse(trimmed)
-	if err != nil || u.Scheme == "" || u.Host == "" {
-		return trimmed
-	}
-	u.User = nil
-	u.RawQuery = ""
-	u.ForceQuery = false
-	u.Fragment = ""
-	return u.String()
-}
-
-func (s *Service) canReadUnmaskedWebhookTarget(r *http.Request, project string, actor httpx.Actor) bool {
-	if actor.Role == "admin" {
-		return true
-	}
-	dec, err := iam.Evaluate(r.Context(), s.DB, iam.AuthzRequest{
-		SubjectType: iam.RequestSubjectType(r.Context()),
-		SubjectID:   actor.ID,
-		Permission:  perm.PermEnvPolicyWrite,
-		ScopeType:   perm.ScopeEnvironment,
-		EnvID:       project,
-	})
-	return err == nil && dec.Allowed
-}
-
 func webhookChannelSecretOwner(channelID string) string {
 	return "approval-webhook-channel:" + channelID
-}
-
-func generateWebhookSecret() (string, error) {
-	var buf [32]byte
-	if _, err := rand.Read(buf[:]); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(buf[:]), nil
 }
 
 var approvalWebhookPurpose = outbound.Purpose{
@@ -212,74 +165,6 @@ func webhookRetryBackoff(attempts int) time.Duration {
 	default:
 		return 30 * time.Minute
 	}
-}
-
-// enqueueWebhookDeliveriesTx records pending webhook deliveries inside the same
-// database transaction as the approval action so HTTP requests never block on
-// external targets and failures are durably tracked and retried asynchronously.
-func (s *Service) enqueueWebhookDeliveriesTx(ctx context.Context, tx *sql.Tx, project, aType, aID, event, title, message string) error {
-	rows, err := tx.QueryContext(ctx, `
-SELECT id, target, secret_enc
-FROM approval_notification_channels
-WHERE project_id=$1 AND kind='webhook' AND enabled=true AND target<>''`, project)
-	if err != nil {
-		return err
-	}
-	type targetRow struct {
-		id        string
-		target    string
-		secretEnc []byte
-	}
-	var targets []targetRow
-	for rows.Next() {
-		var row targetRow
-		if err := rows.Scan(&row.id, &row.target, &row.secretEnc); err != nil {
-			rows.Close()
-			return err
-		}
-		targets = append(targets, row)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
-	if len(targets) == 0 {
-		return nil
-	}
-
-	payload, err := json.Marshal(map[string]any{
-		"project":      project,
-		"approvalType": aType,
-		"approvalId":   aID,
-		"event":        event,
-		"title":        title,
-		"message":      message,
-		"at":           time.Now().UTC().Truncate(time.Second).Format(time.RFC3339),
-	})
-	if err != nil {
-		return err
-	}
-	for _, t := range targets {
-		deliveryID := "awhd-" + store.UID()[:16]
-		if _, err := tx.ExecContext(ctx, `
-INSERT INTO approval_webhook_deliveries
- (id, project_id, channel_id, approval_type, approval_id, event, target_url, secret_enc, payload, status, attempts, max_attempts, next_attempt_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,0,$11,clock_timestamp())`,
-			deliveryID, project, t.id, aType, aID, event, t.target, t.secretEnc, string(payload),
-			WebhookDeliveryPending, defaultWebhookMaxAttempts); err != nil {
-			return err
-		}
-		if _, _, err := scheduler.Enqueue(ctx, tx, scheduler.EnqueueInput{
-			Kind:      KindApprovalWebhook,
-			Env:       project,
-			DedupeKey: deliveryID,
-			Payload:   webhookTaskPayload{DeliveryID: deliveryID},
-		}); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // ProducePendingWebhookDeliveries scans due pending webhook rows and ensures
@@ -558,51 +443,4 @@ func (s *Service) RunWebhookDeliveries(ctx context.Context) {
 		}
 		timer.Reset(time.Second)
 	}
-}
-
-func (s *Service) handleListWebhookDeliveries(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "viewer")
-	if !ok {
-		return
-	}
-	project := r.PathValue("project")
-	unmasked := s.canReadUnmaskedWebhookTarget(r, project, actor)
-	statusFilter := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("status")))
-	rows, err := s.DB.QueryContext(r.Context(), `
-SELECT id, channel_id, approval_type, approval_id, event, target_url, status,
-       attempts, max_attempts, next_attempt_at, last_status_code, last_error,
-       created_at, updated_at, delivered_at
-FROM approval_webhook_deliveries
-WHERE project_id=$1 AND ($2='' OR status=$2)
-ORDER BY created_at DESC, id
-LIMIT 100`, project, statusFilter)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer rows.Close()
-	out := []WebhookDeliveryView{}
-	for rows.Next() {
-		var v WebhookDeliveryView
-		var deliveredAt sql.NullTime
-		if err := rows.Scan(&v.ID, &v.ChannelID, &v.ApprovalType, &v.ApprovalID, &v.Event,
-			&v.TargetURL, &v.Status, &v.Attempts, &v.MaxAttempts, &v.NextAttemptAt,
-			&v.LastStatusCode, &v.LastError, &v.CreatedAt, &v.UpdatedAt, &deliveredAt); err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		if !unmasked {
-			v.TargetURL = maskWebhookTargetURL(v.TargetURL)
-		}
-		if deliveredAt.Valid {
-			t := deliveredAt.Time
-			v.DeliveredAt = &t
-		}
-		out = append(out, v)
-	}
-	if err := rows.Err(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": out})
 }

@@ -2,6 +2,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, apiUrl, enc, newIdempotencyKey, type Query } from "@/lib/request/client";
 import { rangeToQuery } from "@/components/Toolbar/TimeRange";
+import { envRoleToLevel, normalizeEnvRole } from "./util";
 
 /** 统一审计记录（internal/audit UnifiedAuditEntry）。操作日志与环境审计共用。 */
 export interface AuditEntry {
@@ -63,6 +64,7 @@ export interface EnvironmentMember {
   username: string;
   name: string;
   role?: string;
+  level?: string;
   status: string;
 }
 
@@ -626,8 +628,13 @@ export const adminApi = {
     api.patch<SystemEnvironment>(`/system/environments/${enc(id)}`, body),
   lookupEnvMember: (envId: string, username: string) =>
     api.get<EnvironmentMember>(`/system/environments/${enc(envId)}/members/lookup`, { query: { username } }),
-  setEnvMember: (envId: string, userId: string, role: string) =>
-    api.put<EnvironmentMember>(`/system/environments/${enc(envId)}/members/${enc(userId)}`, { role }),
+  setEnvMember: (envId: string, userId: string, role: string) => {
+    const normalized = normalizeEnvRole(role);
+    return api.put<EnvironmentMember>(`/system/environments/${enc(envId)}/members/${enc(userId)}`, {
+      role: normalized,
+      level: envRoleToLevel(normalized),
+    });
+  },
   removeEnvMember: (envId: string, userId: string) =>
     api.delete<unknown>(`/system/environments/${enc(envId)}/members/${enc(userId)}`),
   settingsCommand: (

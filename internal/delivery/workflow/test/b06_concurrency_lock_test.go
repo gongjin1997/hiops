@@ -31,19 +31,18 @@ func TestB06StateMachineTransitionTable(t *testing.T) {
 		workflow.StatusAbandoned,
 	}
 	expectedAllowed := map[string]map[string]bool{
-		"plan":    {workflow.StatusDraft: true, workflow.StatusPlanned: true},
-		"approve": {workflow.StatusPlanned: true, workflow.StatusApproved: true},
-		"start":   {workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusFailed: true, workflow.StatusPaused: true},
-		"retry":   {workflow.StatusFailed: true, workflow.StatusPaused: true, workflow.StatusPendingAcceptance: true},
-		"skip":    {workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusPaused: true, workflow.StatusFailed: true, workflow.StatusPendingAcceptance: true},
-		"waive":   {workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusPaused: true, workflow.StatusFailed: true, workflow.StatusPendingAcceptance: true},
-		"verify":  {workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusPendingAcceptance: true, workflow.StatusFailed: true, workflow.StatusPaused: true},
-		"pause":   {workflow.StatusRunning: true, workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusFailed: true, workflow.StatusPendingAcceptance: true},
-		"resume":  {workflow.StatusPaused: true},
-		"cancel":  {workflow.StatusDraft: true, workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusRunning: true, workflow.StatusPaused: true, workflow.StatusPendingAcceptance: true, workflow.StatusFailed: true},
-		"accept":  {workflow.StatusPendingAcceptance: true, workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusFailed: true},
-		"replan":  {workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusFailed: true, workflow.StatusPaused: true},
-		"stop":    {workflow.StatusRunning: true, workflow.StatusPaused: true},
+		"plan":   {workflow.StatusDraft: true, workflow.StatusPlanned: true},
+		"start":  {workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusFailed: true, workflow.StatusPaused: true},
+		"retry":  {workflow.StatusFailed: true, workflow.StatusPaused: true, workflow.StatusPendingAcceptance: true},
+		"skip":   {workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusPaused: true, workflow.StatusFailed: true, workflow.StatusPendingAcceptance: true},
+		"waive":  {workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusPaused: true, workflow.StatusFailed: true, workflow.StatusPendingAcceptance: true},
+		"verify": {workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusPendingAcceptance: true, workflow.StatusFailed: true, workflow.StatusPaused: true},
+		"pause":  {workflow.StatusRunning: true, workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusFailed: true, workflow.StatusPendingAcceptance: true},
+		"resume": {workflow.StatusPaused: true},
+		"cancel": {workflow.StatusDraft: true, workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusRunning: true, workflow.StatusPaused: true, workflow.StatusPendingAcceptance: true, workflow.StatusFailed: true},
+		"accept": {workflow.StatusPendingAcceptance: true, workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusFailed: true},
+		"replan": {workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusFailed: true, workflow.StatusPaused: true},
+		"stop":   {workflow.StatusRunning: true, workflow.StatusPaused: true},
 	}
 
 	for cmd, allowSet := range expectedAllowed {
@@ -69,11 +68,15 @@ func TestB06StateMachineTransitionTable(t *testing.T) {
 	if err := workflow.ValidateProjectCommandState("plan", workflow.StatusPlanned, true); err == nil {
 		t.Error("command=plan with planFrozen=true must be rejected")
 	}
+	// Z5: retired "approve" command must be rejected as unknown (400).
+	if err := workflow.ValidateProjectCommandState("approve", workflow.StatusPlanned, false); err == nil {
+		t.Error("Z5: command=approve must be rejected")
+	}
 }
 
 // TestB06RowLockConcurrencyAndTransactionalRunPostgres verifies all 4 B06 integration cases:
 // 1) 20 goroutines concurrently call StartExecution -> exactly 1 succeeds (202), 19 get 409, 1 exec_runs row;
-// 2) While running: GeneratePlan, AcceptProject, Skip running item, and ApprovePlan all return 409;
+// 2) While running: GeneratePlan, AcceptProject, Skip running item, and ReplanProject all return 409;
 // 3) Fault injected after CreateRunTx before commit -> 0 orphan exec_runs rows;
 // 4) Concurrent AcceptProject -> exactly 1 acceptance report row.
 func TestB06RowLockConcurrencyAndTransactionalRunPostgres(t *testing.T) {
@@ -88,10 +91,7 @@ func TestB06RowLockConcurrencyAndTransactionalRunPostgres(t *testing.T) {
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
 		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &v100)
-
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/product-versions/"+v100.ID+"/scripts/approve", map[string]any{
-		"executeUser": sampleproduct.CurrentOSUser(t),
-	}, http.StatusOK, nil)
+	// Z5: version scripts auto-register on import.
 
 	jdbcURL, pgUser, pgPass, _ := h.PGTargetSchema()
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
@@ -190,7 +190,7 @@ func TestB06RowLockConcurrencyAndTransactionalRunPostgres(t *testing.T) {
 		{"plan", "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + projRun.ID + "/plan", map[string]any{}},
 		{"accept", "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + projRun.ID + "/actions/accept", map[string]any{}},
 		{"skip_running", "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + projRun.ID + "/actions/skip", map[string]any{"planItemId": planRun.Items[0].ID, "reason": "尝试跳过运行中项"}},
-		{"approve", "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + projRun.ID + "/actions/approve", map[string]any{}},
+		{"replan", "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + projRun.ID + "/actions/replan", map[string]any{}},
 	} {
 		resp := h.DoRaw(http.MethodPost, tc.path, tc.body, nil)
 		_ = resp.Body.Close()

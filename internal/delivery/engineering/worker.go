@@ -10,9 +10,8 @@ import (
 	"log"
 	"strings"
 
-	"hiops/internal/approval"
 	"hiops/internal/deploy"
-	"hiops/internal/iam"
+	"hiops/internal/node"
 	"hiops/internal/release"
 	"hiops/internal/store"
 )
@@ -264,13 +263,6 @@ func (s *Service) executeEngineeringItem(ctx context.Context, tx *sql.Tx, item e
 		}
 		return true, tx.Commit()
 	}
-	if err = iam.AllowDeploy(ctx, tx, s.LegacyProject(), httpx.PortalText(item.config, "app"), item.actor); err != nil {
-		err = s.completeEngineering(ctx, tx, item, "fail", "提交人的应用部署权限已经撤销", nil)
-		if err != nil {
-			return false, err
-		}
-		return true, tx.Commit()
-	}
 	if item.stage != "deploy" {
 		return s.checkEngineering(ctx, tx, item)
 	}
@@ -343,7 +335,13 @@ func (s *Service) executeEngineeringItem(ctx context.Context, tx *sql.Tx, item e
 		runtime.ChangePlanID = changePlanID
 		runtime.DeployTimeoutSeconds = engineeringDeployTimeoutSeconds(item.config)
 		runtime.AuthorizeProtectedTarget = func(callCtx context.Context, _ *sql.Tx, declaredTarget, cid string, hosts []string, allowEmptyHosts, hasDynamicHosts bool) (string, string, error) {
-			return approval.EnforceProtectedTargetHosts(callCtx, s.controlDB(), s.LegacyProject(), declaredTarget, cid, hosts, allowEmptyHosts, hasDynamicHosts)
+			if !allowEmptyHosts && len(hosts) == 0 && !hasDynamicHosts {
+				return "", "", &httpx.ReleaseError{Status: 422, Message: "没有解析出要部署的主机"}
+			}
+			if err := node.RequireHostsInEnvironment(callCtx, s.controlDB(), s.LegacyProject(), hosts, s.DB); err != nil {
+				return "", "", err
+			}
+			return declaredTarget, cid, nil
 		}
 		if runtime.Action != "" {
 			runtime.ModelFileApproval, err = s.openEngineeringFileApproval(ctx, tx, item)

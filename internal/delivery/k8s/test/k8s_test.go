@@ -385,13 +385,7 @@ users:
 		if out.ID == "" {
 			t.Fatalf("missing version id in %s", b)
 		}
-		// Batch approve scripts for env
-		r2, b2 := doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/product-versions/%s/scripts/approve", envID, out.ID), map[string]any{
-			"executeUser": sampleproduct.CurrentOSUser(t),
-		})
-		if r2.StatusCode != http.StatusOK {
-			t.Fatalf("batch approve scripts for %s failed (%d): %s", ver, r2.StatusCode, b2)
-		}
+		// Z5: version scripts auto-register on import; no /scripts/approve step required.
 		return out.ID
 	}
 	v100ID := importVersion("1.0.0")

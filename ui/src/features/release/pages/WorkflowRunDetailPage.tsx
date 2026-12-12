@@ -9,11 +9,12 @@ import { Mono, Person, Time } from "@/components/Display/Display";
 import { ObjectPanel } from "@/components/Info/Info";
 import { HStack, SectionTitle, VStack } from "@/components/Layout/Layout";
 import { LogViewer } from "@/components/Log/LogViewer";
+import { useConfirm } from "@/components/Overlay/Confirm";
 import { ReasonModal } from "@/components/Overlay/Forms";
 import { EmptyState, ErrorState } from "@/components/States/States";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { usePermissions } from "@/lib/auth";
-import { envHref, useRequiredEnvId } from "@/lib/env";
+import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
 import { releaseKeys, useWorkflowRun, workflowRunAction, type FlowStepRow } from "../api";
@@ -26,15 +27,19 @@ const ST = msg.release.status;
 
 export function WorkflowRunDetailPage() {
   const env = useRequiredEnvId();
+  const { env: envObj } = useCurrentEnvironment();
+  const prod = productionConfirmMeta(envObj, env);
   const { id } = useParams<{ id: string }>();
   const perms = usePermissions(env);
+  const confirm = useConfirm();
   const canExec = perms.has("flow.workflow:execute");
 
   const query = useWorkflowRun(env, id);
   const [modal, setModal] = useState<{ action: "cancel" | "retry" | "resume"; label: string } | null>(null);
 
   const act = useAction(
-    ({ action, text }: { action: "cancel" | "retry" | "resume"; text: string }) => workflowRunAction(env, id ?? "", action, { reason: text }),
+    ({ action, text, confirmEnvironment }: { action: "cancel" | "retry" | "resume"; text: string; confirmEnvironment?: string }) =>
+      workflowRunAction(env, id ?? "", action, { reason: text, confirmEnvironment }),
     {
       invalidate: [releaseKeys.workflowRun(env, id ?? ""), releaseKeys.workflows(env)],
       success: D.actionDone,
@@ -139,7 +144,19 @@ export function WorkflowRunDetailPage() {
         danger={modal?.action === "cancel"}
         submitting={act.isPending}
         onClose={() => setModal(null)}
-        onSubmit={(text) => modal && act.mutateAsync({ action: modal.action, text })}
+        onSubmit={(text) => {
+          if (!modal) return;
+          if (prod.isProd && modal.action !== "cancel") {
+            return confirm({
+              title: D.prodActionTitle(modal.label, run.spec?.name || run.id),
+              content: D.prodActionBody,
+              okText: modal.label,
+              ...prod.confirmProps,
+              onOk: () => act.mutateAsync({ action: modal.action, text, confirmEnvironment: prod.confirmEnvironment }),
+            });
+          }
+          return act.mutateAsync({ action: modal.action, text });
+        }}
       />
     </SplitCard>
   );

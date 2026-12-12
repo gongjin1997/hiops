@@ -406,6 +406,12 @@ func TestServiceInstanceTargetLockAcrossDifferentTemplatesPostgres(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, hSpec := range [][2]string{{"host-lock-1", "10.99.0.1"}, {"host-lock-2", "10.99.0.2"}} {
+		if _, err := th.db.ExecContext(ctx, `INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES($1,$2,$3,'staging',$4,$5)`,
+			"node-"+hSpec[0], th.envID, hSpec[0], hSpec[1], "0000000000000000000000000000000000000000000000000000000000000000"); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	saveTpl := func(name string) string {
 		var out map[string]any

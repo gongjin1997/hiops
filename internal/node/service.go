@@ -6,7 +6,6 @@ import (
 	"net/http"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/approval"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/node/enroll"
@@ -158,8 +157,4 @@ func (s *Service) RunSaltRemoteCopyTask(ctx context.Context, task *scheduler.Tas
 }
 func (s *Service) NewOriginalAgentAPI() OriginalAgentAPI {
 	return originalAgentAPI{server: s, API: s.saltJobService().NewAPI()}
-}
-
-func riskProjectSession(r *http.Request, tx *sql.Tx, actor, project, minRole string) (string, error) {
-	return approval.RiskProjectSession(r, tx, iam.LockLocalSession, actor, project, minRole)
 }

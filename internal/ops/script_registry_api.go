@@ -29,12 +29,10 @@ func (a ScriptRegistryAPI) RegisterRoutes(m *http.ServeMux) {
 	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts", Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.createOpsScript)
 	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{project}/ops/scripts/{scriptId}", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.getOpsScript)
 	reg(httpx.RouteSpec{Method: http.MethodPut, Pattern: "/environments/{project}/ops/scripts/{scriptId}", Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.updateOpsScript)
-	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/{scriptId}/actions/submit", Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.submitOpsScript)
-	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/{scriptId}/actions/approve", Permission: perm.PermOpsScriptApprove, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.approveOpsScript)
-	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/{scriptId}/actions/revoke", Permission: perm.PermOpsScriptApprove, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.revokeOpsScript)
+	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/{scriptId}/actions/revoke", Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.revokeOpsScript)
 	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/precheck", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.precheckOpsScript)
-	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/import-legacy", Permission: perm.PermOpsScriptApprove, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.importLegacyOpsScripts)
-	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/nodes/{nodeId}/rotate-key", Permission: perm.PermOpsScriptApprove, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.rotateNodeScriptSigningKey)
+	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/import-legacy", Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.importLegacyOpsScripts)
+	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/nodes/{nodeId}/rotate-key", Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.rotateNodeScriptSigningKey)
 }
 
 func (a ScriptRegistryAPI) listOpsScripts(w http.ResponseWriter, r *http.Request) {
@@ -167,54 +165,8 @@ func (a ScriptRegistryAPI) updateOpsScript(w http.ResponseWriter, r *http.Reques
 	httpx.WriteJSON(w, http.StatusOK, rec)
 }
 
-func (a ScriptRegistryAPI) submitOpsScript(w http.ResponseWriter, r *http.Request) {
-	a.runOpsScriptTransition(w, r, "operator", "ops.script.submit", SubmitScriptTx)
-}
-
-func (a ScriptRegistryAPI) approveOpsScript(w http.ResponseWriter, r *http.Request) {
-	actor, ok := a.ProjectAuth(w, r, "admin")
-	if !ok {
-		return
-	}
-	project := r.PathValue("project")
-	scriptID := strings.TrimSpace(r.PathValue("scriptId"))
-	var body struct {
-		Comment string `json:"comment"`
-		Digest  string `json:"sha256"`
-	}
-	if r.Body != nil {
-		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body)
-	}
-	db, appID, cleanup, err := a.OpenEnvScope(r.Context(), project)
-	if err != nil {
-		httpx.RespondReleaseError(w, err)
-		return
-	}
-	defer cleanup()
-	tx, err := db.BeginTx(r.Context(), nil)
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "脚本状态变更失败")
-		return
-	}
-	defer tx.Rollback()
-	rec, err := ApproveScriptWithDigestTx(r.Context(), tx, appID, scriptID, actor.ID, body.Comment, body.Digest)
-	if err != nil {
-		httpx.RespondReleaseError(w, err)
-		return
-	}
-	if err := audit.RecordEnvSimple(r.Context(), tx, project, actor.ID, "ops.script.approve", rec.ID); err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "记录脚本批准审计失败")
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "提交脚本状态变更失败")
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, rec)
-}
-
 func (a ScriptRegistryAPI) revokeOpsScript(w http.ResponseWriter, r *http.Request) {
-	a.runOpsScriptTransition(w, r, "admin", "ops.script.revoke", RevokeScriptTx)
+	a.runOpsScriptTransition(w, r, "operator", "ops.script.revoke", RevokeScriptTx)
 }
 
 func (a ScriptRegistryAPI) runOpsScriptTransition(
@@ -299,7 +251,7 @@ func (a ScriptRegistryAPI) precheckOpsScript(w http.ResponseWriter, r *http.Requ
 }
 
 func (a ScriptRegistryAPI) importLegacyOpsScripts(w http.ResponseWriter, r *http.Request) {
-	actor, ok := a.ProjectAuth(w, r, "admin")
+	actor, ok := a.ProjectAuth(w, r, "operator")
 	if !ok {
 		return
 	}

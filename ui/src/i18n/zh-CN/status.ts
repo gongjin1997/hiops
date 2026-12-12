@@ -4,7 +4,7 @@ export const status = {
   /** 交付工程：原接口（第 1 轨）与新接口（第 2 轨）两套取值 */
   project: {
     create: "未开始", preparation: "准备中", deploy: "部署中", check: "调测中", sucess: "成功", success: "成功", fail: "失败",
-    draft: "未开始", planned: "已计划", approved: "已批准", running: "执行中", paused: "已暂停",
+    draft: "未开始", planned: "已计划", approved: "已计划", running: "执行中", paused: "已暂停",
     pending_acceptance: "待验收", accepted: "已验收", failed: "失败", abandoned: "已放弃",
   },
   /** 工程的步骤（后端判定） */
@@ -33,10 +33,10 @@ export const status = {
   opsJob: { running: "执行中", success: "成功", fail: "失败", queued: "排队中", canceled: "已取消", cancelled: "已取消" },
   /** 发布与节点任务 */
   release: { queued: "排队中", running: "执行中", succeeded: "成功", failed: "失败", cancelled: "已取消", uncertain: "结果待确认" },
-  /** 变更与批次 */
+  /** 变更与批次（历史只读记录） */
   change: {
-    submitted: "待审批", approved: "已批准", paused: "等待下一批", review: "待验收", running: "执行中", accepted: "已验收",
-    rejected: "已驳回", failed: "失败", cancelled: "已取消", ready: "待执行", pending: "未开始", succeeded: "成功",
+    submitted: "已提交", approved: "已就绪", paused: "批次暂停", review: "待核验", running: "执行中", accepted: "已验收",
+    rejected: "已退回", failed: "失败", cancelled: "已取消", ready: "待执行", pending: "未开始", succeeded: "成功",
   },
   /** 编排运行与步骤 */
   workflowRun: { running: "执行中", cancelling: "终止中", succeeded: "成功", failed: "失败", cancelled: "已取消" },
@@ -52,8 +52,8 @@ export const status = {
   agent: { registered: "已登记未上报", online: "在线", offline: "离线", disabled: "已停用", maintenance: "维护中" },
   /** 平台升级 */
   upgrade: { pending: "等待确认", queued: "排队", installing: "安装中", running: "安装中", succeeded: "成功", success: "成功", failed: "失败" },
-  /** 资源申请 */
-  resourceRequest: { requested: "待审批", assigned: "已分配", returned: "已归还", withdrawn: "已撤回", rejected: "已驳回" },
+  /** 主机使用登记 */
+  resourceRequest: { requested: "已提交", assigned: "使用中", returned: "已归还", withdrawn: "已撤回", rejected: "已关闭" },
   /** 账号 */
   account: { active: "正常", must_change: "须改密", pending: "须改密", locked: "已锁定", disabled: "已停用" },
   /** 证书 */

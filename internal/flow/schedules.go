@@ -329,9 +329,12 @@ func lockSchedule(ctx context.Context, tx *sql.Tx, project, id string) (Schedule
 }
 
 func authorizeScheduleManager(ctx context.Context, tx *sql.Tx, schedule ScheduleRecord, actor string) error {
+	var isAdmin bool
 	var role string
-	err := tx.QueryRowContext(ctx, `SELECT role FROM iam_memberships WHERE project_id=$1 AND user_id=$2`, schedule.ProjectID, actor).Scan(&role)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && (store.RoleRanks[role] < store.RoleRanks["operator"] || actor != schedule.OwnerID && role != "admin") {
+	err := tx.QueryRowContext(ctx, `SELECT u.is_admin, coalesce(m.role,'')
+ FROM iam_users u LEFT JOIN iam_memberships m ON m.project_id=$1 AND m.user_id=u.id
+ WHERE u.id=$2 AND u.account_status='active'`, schedule.ProjectID, actor).Scan(&isAdmin, &role)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !isAdmin && (store.RoleRanks[role] < store.RoleRanks["operator"] || actor != schedule.OwnerID && role != "admin") {
 		return &httpx.ReleaseError{Status: 403, Message: "需要计划所有人或环境管理员权限"}
 	}
 	return err

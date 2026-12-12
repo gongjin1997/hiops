@@ -8,8 +8,6 @@ import (
 
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
-	"hiops/internal/iam"
-	"hiops/internal/iam/perm"
 	"hiops/internal/store"
 )
 
@@ -32,10 +30,7 @@ func DecideCheckpointTx(ctx context.Context, tx *sql.Tx, project, runID, stepKey
 		return "", "", err
 	}
 	if runState != "running" {
-		return "", "", &httpx.ReleaseError{Status: http.StatusConflict, Message: "编排当前状态不允许审批检查点"}
-	}
-	if err := iam.EnforceSeparationOfDuties(perm.PermApprovalRequestDecide, actorID, owner); err != nil {
-		return "", "", err
+		return "", "", &httpx.ReleaseError{Status: http.StatusConflict, Message: "编排当前状态不允许决定检查点"}
 	}
 	nextStepState := "succeeded"
 	if action == "reject" {

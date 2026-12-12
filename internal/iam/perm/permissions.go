@@ -45,10 +45,6 @@ const (
 	PermEnvMemberWrite   = "env.member:write"
 	PermEnvPolicyWrite   = "env.policy:write"
 
-	// Approval permissions (2)
-	PermApprovalRequestCreate = "approval.request:create"
-	PermApprovalRequestDecide = "approval.request:decide"
-
 	// Delivery permissions (8)
 	PermDeliveryProjectRead    = "delivery.project:read"
 	PermDeliveryProjectWrite   = "delivery.project:write"
@@ -59,13 +55,12 @@ const (
 	PermDeliveryCatalogWrite   = "delivery.catalog:write"
 	PermDeliveryRuleWrite      = "delivery.rule:write"
 
-	// Release & Flow permissions (10)
+	// Release & Flow permissions (9)
 	PermReleaseRead         = "release.release:read"
 	PermReleaseExecute      = "release.release:execute"
 	PermReleaseRollback     = "release.release:rollback"
 	PermReleaseChangeCreate = "release.change:create"
 	PermReleaseChangeExec   = "release.change:execute"
-	PermReleaseChangeAccept = "release.change:accept"
 	PermFlowWorkflowRead    = "flow.workflow:read"
 	PermFlowWorkflowWrite   = "flow.workflow:write"
 	PermFlowWorkflowExecute = "flow.workflow:execute"
@@ -95,13 +90,12 @@ const (
 	PermConfigMasterdataWrite = "config.masterdata:write"
 	PermConfigDictionaryWrite = "config.dictionary:write"
 
-	// Ops permissions (8)
+	// Ops permissions (7)
 	PermOpsDispatchExecute = "ops.dispatch:execute"
 	PermOpsCollectExecute  = "ops.collect:execute"
 	PermOpsCommandExecute  = "ops.command:execute"
 	PermOpsRecordRead      = "ops.record:read"
 	PermOpsScriptWrite     = "ops.script:write"
-	PermOpsScriptApprove   = "ops.script:approve"
 	PermOpsSoftwareWrite   = "ops.software:write"
 	PermOpsAccountWrite    = "ops.account:write"
 
@@ -167,9 +161,6 @@ var permissionCatalog = []PermissionDefinition{
 	{PermEnvMemberRead, "环境", "查看环境成员", ScopeEnvironment},
 	{PermEnvMemberWrite, "环境", "管理环境成员与绑定", ScopeEnvironment},
 	{PermEnvPolicyWrite, "环境", "管理收窄与高危策略", ScopeEnvironment},
-	// 审批
-	{PermApprovalRequestCreate, "审批", "提交审批申请", ScopeEnvironment},
-	{PermApprovalRequestDecide, "审批", "审批决定（须非申请人）", ScopeEnvironment},
 	// 交付
 	{PermDeliveryProjectRead, "交付", "查看交付工程与目录", ScopeEnvironment},
 	{PermDeliveryProjectWrite, "交付", "维护交付工程", ScopeEnvironment},
@@ -185,7 +176,6 @@ var permissionCatalog = []PermissionDefinition{
 	{PermReleaseRollback, "发布", "回滚发布", ScopeEnvironment},
 	{PermReleaseChangeCreate, "发布", "发起变更申请", ScopeEnvironment},
 	{PermReleaseChangeExec, "发布", "放行变更批次", ScopeEnvironment},
-	{PermReleaseChangeAccept, "发布", "验收变更（须非申请人）", ScopeEnvironment},
 	{PermFlowWorkflowRead, "发布", "查看编排与定时任务", ScopeEnvironment},
 	{PermFlowWorkflowWrite, "发布", "维护编排模板", ScopeEnvironment},
 	{PermFlowWorkflowExecute, "发布", "运行编排流程", ScopeEnvironment},
@@ -216,8 +206,7 @@ var permissionCatalog = []PermissionDefinition{
 	{PermOpsCollectExecute, "运维作业", "执行文件收集", ScopeEnvironment},
 	{PermOpsCommandExecute, "运维作业", "执行命令与脚本作业", ScopeEnvironment},
 	{PermOpsRecordRead, "运维作业", "查看作业记录与仓库", ScopeEnvironment},
-	{PermOpsScriptWrite, "运维作业", "编辑与提交脚本", ScopeEnvironment},
-	{PermOpsScriptApprove, "运维作业", "批准与撤销脚本", ScopeEnvironment},
+	{PermOpsScriptWrite, "运维作业", "编辑与登记脚本", ScopeEnvironment},
 	{PermOpsSoftwareWrite, "运维作业", "维护软件仓库制品", ScopeEnvironment},
 	{PermOpsAccountWrite, "运维作业", "维护执行账号", ScopeEnvironment},
 	// 节点
@@ -277,16 +266,13 @@ func BuiltinRoles() []BuiltinRoleDefinition {
 	envOperator := make([]string, 0, 55)
 
 	operatorExcluded := map[string]bool{
-		PermEnvSettingsWrite:      true,
-		PermEnvMemberWrite:        true,
-		PermEnvPolicyWrite:        true,
-		PermApprovalRequestDecide: true,
-		PermDeliveryParamReveal:   true,
-		PermReleaseChangeAccept:   true,
-		PermConfigItemReveal:      true,
-		PermOpsScriptApprove:      true,
-		PermNodeAgentWrite:        true,
-		PermAuditLogRead:          true,
+		PermEnvSettingsWrite:    true,
+		PermEnvMemberWrite:      true,
+		PermEnvPolicyWrite:      true,
+		PermDeliveryParamReveal: true,
+		PermConfigItemReveal:    true,
+		PermNodeAgentWrite:      true,
+		PermAuditLogRead:        true,
 	}
 
 	for _, p := range permissionCatalog {

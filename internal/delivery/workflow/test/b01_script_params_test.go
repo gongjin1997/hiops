@@ -73,10 +73,7 @@ func TestB01SiteParamsReachHostScriptsPostgres(t *testing.T) {
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
 		"manifestRelPath": "1.1.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &v110)
-
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/product-versions/"+v110.ID+"/scripts/approve", map[string]any{
-		"executeUser": sampleproduct.CurrentOSUser(t),
-	}, http.StatusOK, nil)
+	// Z5: version scripts auto-register on import with B01 param_rules.
 
 	jdbcURL, pgUser, pgPass, _ := h.PGTargetSchema()
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
@@ -160,9 +157,6 @@ WHERE t.run_id = $1 AND s.name LIKE 'order-api%' LIMIT 1`, settled1.ExecutionRun
 
 	var upgV1 version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relUpg1}, http.StatusCreated, &upgV1)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/product-versions/"+upgV1.ID+"/scripts/approve", map[string]any{
-		"executeUser": sampleproduct.CurrentOSUser(t),
-	}, http.StatusOK, nil)
 
 	chineseVal := "华东 生产 集群-01"
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
@@ -225,9 +219,6 @@ WHERE t.run_id = $1 AND s.name LIKE 'order-api%' LIMIT 1`, settled1.ExecutionRun
 
 	var upgV2 version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relUpg2}, http.StatusCreated, &upgV2)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/product-versions/"+upgV2.ID+"/scripts/approve", map[string]any{
-		"executeUser": sampleproduct.CurrentOSUser(t),
-	}, http.StatusOK, nil)
 
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   "b01-upg",

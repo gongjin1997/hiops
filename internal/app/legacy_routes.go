@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 
-	"hiops/internal/approval"
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/cmdb"
 	"hiops/internal/configcenter"
@@ -19,6 +18,7 @@ import (
 	"hiops/internal/environment"
 	"hiops/internal/gateway"
 	"hiops/internal/httpx"
+	"hiops/internal/node"
 
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/delivery/artifact"
@@ -26,7 +26,6 @@ import (
 	"hiops/internal/delivery/parameter"
 	"hiops/internal/delivery/specification"
 	"hiops/internal/deploy/contract"
-	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/software"
 	"hiops/internal/store"
@@ -82,20 +81,8 @@ func (s *Server) legacyAccess(next http.Handler) http.Handler {
 			return
 		}
 		if store.RoleRanks[a.Role] < store.RoleRanks["operator"] && !legacyRead(r) {
-			if isCMDBResourceWrite(r) {
-				allowed, err := s.platformServer().IAMService().HasResourceScopePermission(r.Context(), a.ID, project, perm.PermCMDBAssetWrite)
-				if err != nil {
-					httpx.InternalError(w, err)
-					return
-				}
-				if !allowed {
-					httpx.Fail(w, 403, "当前角色无此操作权限")
-					return
-				}
-			} else {
-				httpx.Fail(w, 403, "当前角色无此操作权限")
-				return
-			}
+			httpx.Fail(w, 403, "当前成员级别无此操作权限")
+			return
 		}
 		if strings.HasPrefix(r.URL.Path, parameter.CertPrefix) && a.Role != "admin" && (r.Method != "GET" && r.Method != "HEAD" || strings.HasSuffix(r.URL.Path, "/export/all")) {
 			httpx.Fail(w, 403, "管理证书或导出内容需要环境管理员权限")
@@ -156,7 +143,6 @@ func (s *Server) registerLegacyRoutes(mux *http.ServeMux) {
 	engSvc := s.EngineeringService()
 	envSvc := s.EnvironmentService()
 	stackSvc := s.StackOpsService()
-	iamSvc := s.IAMService()
 
 	nodeSvc.RegisterOriginalAgentAPI(mux)
 	engSvc.RegisterEngineeringTemplates(mux)
@@ -184,10 +170,18 @@ func (s *Server) registerLegacyRoutes(mux *http.ServeMux) {
 		AuthorizeWork:       s.legacyAppDeployActorAllowed, AuthorizeRuntimeWrite: s.authorizeRuntimeGlobalWrite,
 		ParameterEnvironment: s.LegacyProject(), ParameterApp: s.LegacyAppID(), AuthorizeParameterDefaults: s.authorizeParameterDefaults,
 		AuthorizeDeploymentDictionary:       s.authorizeDeploymentDictionary,
-		AuthorizeProtectedParameterDefaults: s.authorizeProtectedParameterDefaults, AuthorizeStackDeploy: iamSvc.AuthorizeDeploymentAction,
-		AuthorizeLibraryModel: envSvc.AuthorizeLibraryModel, AuthorizeLibraryRead: envSvc.AuthorizeLibraryObjectRead,
+		AuthorizeProtectedParameterDefaults: s.authorizeProtectedParameterDefaults, AuthorizeStackDeploy: s.authorizeDeploymentAction,
+		AuthorizeLibraryModel: envSvc.AuthorizeLegacyAccess, AuthorizeLibraryRead: func(r *http.Request, tx *sql.Tx) (bool, error) {
+			return envSvc.AuthorizeLegacyAccess(r, tx, false)
+		},
 		AuthorizeProtectedTarget: func(ctx context.Context, _ *sql.Tx, declaredTarget, changePlanID string, hosts []string, allowEmptyHosts, hasDynamicHosts bool) (string, string, error) {
-			return approval.EnforceProtectedTargetHosts(ctx, s.platformServer().DB, s.LegacyProject(), declaredTarget, changePlanID, hosts, allowEmptyHosts, hasDynamicHosts)
+			if !allowEmptyHosts && len(hosts) == 0 && !hasDynamicHosts {
+				return "", "", &httpx.ReleaseError{Status: http.StatusUnprocessableEntity, Message: "没有解析出要部署的主机"}
+			}
+			if err := node.RequireHostsInEnvironment(ctx, s.platformServer().DB, s.LegacyProject(), hosts, s.DB); err != nil {
+				return "", "", err
+			}
+			return declaredTarget, changePlanID, nil
 		},
 	}
 	deploy.RegisterWithStorageSources(mux, s.DB, s.legacyAccess, modelAudit, s.options.AppDeploy, modelSources)
@@ -205,9 +199,8 @@ func (s *Server) registerLegacyRoutes(mux *http.ServeMux) {
 	})
 	software.RegisterTransfer(mux, s.DB, s.legacyAccess, envSvc.AuthorizeLibraryTransfer)
 	cmdbOptions := s.options.CMDB
-	cmdbOptions.AuthorizeResource = func(ctx context.Context, r *http.Request, resourceID, _ string) (bool, error) {
-		return s.platformServer().IAMService().AuthorizeResourceScope(ctx, r, s.LegacyProject(), resourceID, perm.PermCMDBAssetWrite)
-	}
+	cmdbOptions.RetireLegacyRoles = true
+	cmdbOptions.DisableInstancePermissions = true
 	cmdbOptions.TransferTarget = s.cmdbTransferTarget
 	cmdbOptions.SaltScanner = s.scanCMDBSaltHosts
 	cmdbOptions.EnrollAgent = nodeSvc.IssueLegacyNodeEnrollment
@@ -225,7 +218,7 @@ func (s *Server) registerLegacyRoutes(mux *http.ServeMux) {
 	deliveryOpts.ParameterImport = s.parameterImportScope()
 	deliveryOpts.OpenLibraryRead = envSvc.OpenLegacyLibraryRead
 	deliveryOpts.AuthorizeKittingPublish = func(r *http.Request, tx *sql.Tx) (bool, error) {
-		return envSvc.AuthorizeLegacyRoutes(r, tx, true, []iam.BusinessRoute{{Method: r.Method, Path: r.URL.Path}})
+		return envSvc.AuthorizeLegacyAccess(r, tx, true)
 	}
 	delivery.Register(mux, s.DB, s.legacyAccess, deliveryOpts)
 	opts := s.options.ConfigCenter
@@ -243,14 +236,6 @@ func (s *Server) registerLegacyRoutes(mux *http.ServeMux) {
 		s.recordLegacyAudit(r, "legacy.runtime."+operation, strconv.Itoa(status))
 	}, AuditExport: func(r *http.Request, n int) { s.recordLegacyAudit(r, "legacy.runtime.export", strconv.Itoa(n)) }})
 }
-func isCMDBResourceWrite(r *http.Request) bool {
-	if r.Method != http.MethodPost && r.Method != http.MethodPut && r.Method != http.MethodDelete {
-		return false
-	}
-	p := strings.TrimSuffix(r.URL.Path, "/")
-	return p == cmdb.Prefix+"/modelinstance" || strings.HasPrefix(p, cmdb.Prefix+"/dynamicmenu/")
-}
-
 func (s *Server) recordLegacyAudit(r *http.Request, operation, target string) {
 	if err := auditpkg.RecordEnvSimple(r.Context(), s.DB, s.LegacyProject(), r.Header.Get("userid"), operation, target); err != nil {
 		log.Printf("hiops audit: %v", err)

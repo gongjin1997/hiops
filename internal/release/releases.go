@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"hiops/internal/agentproto"
-	"hiops/internal/approval"
 	"hiops/internal/audit"
 	"hiops/internal/configcenter"
 	"hiops/internal/httpx"
@@ -40,8 +39,8 @@ type Service struct {
 	WithEnvTables           func(ctx context.Context, tx *sql.Tx, project string, createIfMissing bool, fn func() error) error
 	ProjectAuth             func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
 	RecordAgentInventory    func(http.ResponseWriter, *http.Request)
-	AllowDeploy             func(context.Context, *sql.Tx, string, string, string) error
 	NodeBusyCheck           func(context.Context, *sql.Tx, string) (bool, error)
+	RequireHosts            func(ctx context.Context, tx *sql.Tx, envID string, hosts []string) error
 	OpenObjectStoreArtifact func(ctx context.Context, envID, location string) (io.ReadCloser, error)
 	downloads               downloadConcurrencyTracker
 }
@@ -156,6 +155,7 @@ type ReleaseInput struct {
 	NodeIDs                []string `json:"nodeIds"`
 	MaxConcurrentDownloads int      `json:"maxConcurrentDownloads,omitempty"`
 	MaxConcurrentInstalls  int      `json:"maxConcurrentInstalls,omitempty"`
+	ConfirmEnvironment     string   `json:"confirmEnvironment,omitempty"`
 }
 
 type ReleaseRecord struct {
@@ -569,9 +569,6 @@ func ReadReleaseTargets(ctx context.Context, tx *sql.Tx, project, environment st
 }
 
 func (s *Service) InsertRelease(ctx context.Context, tx *sql.Tx, project, actor, key, fingerprint, operation, source string, input ReleaseInput, payload ReleasePayload, targets []ReleaseTarget) (string, error) {
-	if err := s.AllowDeploy(ctx, tx, project, input.Application, actor); err != nil {
-		return "", err
-	}
 	if err := httpx.BindApplication(ctx, tx, project, input.Application); err != nil {
 		return "", err
 	}
@@ -611,6 +608,12 @@ func (s *Service) createRelease(w http.ResponseWriter, r *http.Request) {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
+	ctx, project := r.Context(), r.PathValue("project")
+	if err := httpx.RequireProductionConfirm(ctx, s.DB, project, input.ConfirmEnvironment); err != nil {
+		httpx.RespondReleaseError(w, err)
+		return
+	}
+	input.ConfirmEnvironment = ""
 	key, err := ReleaseRequestKey(r)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
@@ -621,7 +624,6 @@ func (s *Service) createRelease(w http.ResponseWriter, r *http.Request) {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	ctx, project := r.Context(), r.PathValue("project")
 	id, created, err := s.CreateReleaseTransaction(ctx, project, actor.ID, key, ReleaseHash(canonical), input)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
@@ -658,12 +660,13 @@ func (s *Service) reserveRelease(ctx context.Context, tx *sql.Tx, project, actor
 	if existing, err := findReleaseRequest(ctx, tx, project, actor, key, fingerprint); err != nil || existing != "" {
 		return existing, false, err
 	}
-	if _, _, err := approval.EnforceProtectedTargetHosts(ctx, tx, project, input.Environment, "", input.NodeIDs, false); err != nil {
-		var relErr *httpx.ReleaseError
-		if errors.As(err, &relErr) && relErr.Status == http.StatusForbidden {
-			return "", false, httpx.ReleaseConflict(relErr.Message)
+	if len(input.NodeIDs) == 0 {
+		return "", false, &httpx.ReleaseError{Status: http.StatusUnprocessableEntity, Message: "请选择至少一台属于当前环境的主机"}
+	}
+	if s.RequireHosts != nil {
+		if err := s.RequireHosts(ctx, tx, project, input.NodeIDs); err != nil {
+			return "", false, err
 		}
-		return "", false, err
 	}
 	payload, err := ReadReleasePayloadWithKey(ctx, tx, project, input, s.CredentialKey)
 	if err != nil {

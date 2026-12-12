@@ -55,9 +55,11 @@ func (s Scanner) ScanHosts(ctx context.Context, project, app, actor string, name
 	if s.CredentialKey == "" {
 		return nil, nil
 	}
+	var isAdmin bool
 	var role string
-	if err := s.RootDB.QueryRowContext(ctx, `SELECT m.role FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id
- WHERE m.project_id=$1 AND m.user_id=$2 AND u.account_status='active'`, project, actor).Scan(&role); err != nil || store.RoleRanks[role] < store.RoleRanks["operator"] {
+	if err := s.RootDB.QueryRowContext(ctx, `SELECT u.is_admin, coalesce(m.role,'')
+ FROM iam_users u LEFT JOIN iam_memberships m ON m.project_id=$1 AND m.user_id=u.id
+ WHERE u.id=$2 AND u.account_status='active'`, project, actor).Scan(&isAdmin, &role); err != nil || (!isAdmin && store.RoleRanks[role] < store.RoleRanks["operator"]) {
 		return nil, nil
 	}
 	scope, err := s.OpenTargetScope(ctx, project)

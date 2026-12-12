@@ -112,9 +112,6 @@ func (s *Server) serveLegacyEnvironment(w http.ResponseWriter, r *http.Request, 
 		httpx.InternalError(w, err)
 		return
 	}
-	if !s.IAMService().EnforceBusinessPolicy(w, r, env.ID, env.Role, a.ID) {
-		return
-	}
 	environment.RemovePageSelector(r)
 	// Administrative routes still re-check the member's current rights in their handler.
 	scope, err := s.legacyEnvironment(r.Context(), env.ID)
@@ -422,6 +419,13 @@ func (s *Server) withEnvTablesTx(ctx context.Context, tx *sql.Tx, project string
 	err := tx.QueryRowContext(ctx, "SELECT namespace FROM env_storages WHERE environment_id=$1", project).Scan(&namespace)
 	if errors.Is(err, sql.ErrNoRows) {
 		if !createIfMissing {
+			var hasTables bool
+			if qErr := tx.QueryRowContext(ctx, `SELECT to_regclass('config_files') IS NOT NULL`).Scan(&hasTables); qErr != nil {
+				return qErr
+			}
+			if !hasTables {
+				return nil
+			}
 			return fn()
 		}
 		_, namespace, err = prepareEnvironmentStorage(ctx, tx, project)
@@ -444,10 +448,12 @@ func (s *Server) cmdbTransferTarget(ctx context.Context, r *http.Request, reques
 	if requested == root.LegacyProject() || requested == root.LegacyAppID() {
 		environment, app = root.LegacyProject(), root.LegacyAppID()
 	}
-	// Require destination membership before opening or provisioning its data namespace.
+	// Require destination membership (or platform admin) before opening or provisioning its data namespace.
+	var isAdmin bool
 	var role string
-	if err := root.DB.QueryRowContext(ctx, `SELECT m.role FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id
-WHERE m.project_id=$1 AND m.user_id=$2 AND u.account_status='active'`, environment, actor).Scan(&role); err != nil || role != "admin" {
+	if err := root.DB.QueryRowContext(ctx, `SELECT u.is_admin, coalesce(m.role,'')
+ FROM iam_users u LEFT JOIN iam_memberships m ON m.project_id=$1 AND m.user_id=u.id
+ WHERE u.id=$2 AND u.account_status='active'`, environment, actor).Scan(&isAdmin, &role); err != nil || (!isAdmin && role != "admin") {
 		return errors.New("当前账号无权写入目标环境")
 	}
 	scope, err := root.legacyEnvironment(ctx, environment)
@@ -460,8 +466,9 @@ WHERE m.project_id=$1 AND m.user_id=$2 AND u.account_status='active'`, environme
 		return err
 	}
 	defer tx.Rollback()
-	if err := tx.QueryRowContext(ctx, `SELECT m.role FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id
-WHERE m.project_id=$1 AND m.user_id=$2 AND u.account_status='active' FOR SHARE OF u`, environment, actor).Scan(&role); err != nil || role != "admin" {
+	if err := tx.QueryRowContext(ctx, `SELECT u.is_admin, coalesce(m.role,'')
+ FROM iam_users u LEFT JOIN iam_memberships m ON m.project_id=$1 AND m.user_id=u.id
+ WHERE u.id=$2 AND u.account_status='active' FOR SHARE OF u`, environment, actor).Scan(&isAdmin, &role); err != nil || (!isAdmin && role != "admin") {
 		return errors.New("当前账号无权写入目标环境")
 	}
 	if err := copyHosts(tx, environment, app); err != nil {

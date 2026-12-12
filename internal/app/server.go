@@ -329,9 +329,6 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 			return nil, fmt.Errorf("prepare installed environment storage: %w", err)
 		}
 		if err = store.WithEnvironmentScope(ctx, tx, instNS, func() error {
-			if _, err := iam.MigrateCMDBRolesToResourceBindingsTx(ctx, tx, installed, "system"); err != nil {
-				return fmt.Errorf("migrate cmdb roles to iam bindings: %w", err)
-			}
 			if _, err := observe.MigrateLegacyServiceChecksTx(ctx, tx, installed, "system"); err != nil {
 				return fmt.Errorf("migrate legacy service checks: %w", err)
 			}
@@ -669,7 +666,7 @@ func (s *Server) EngineeringService() *engineering.Service {
 		QueueIACBasicJob:                    transport.QueueIACBasicJob,
 		TryStackStatusWriteLock:             ops.TryStackStatusWriteLock,
 		ReserveRelease:                      s.ReleaseService().ReserveRelease,
-		AuthorizeDeploymentAction:           iamSvc.AuthorizeDeploymentAction,
+		AuthorizeDeploymentAction:           s.authorizeDeploymentAction,
 		AuthorizeRuntimeGlobalWrite:         s.authorizeRuntimeGlobalWrite,
 		AuthorizeParameterDefaults:          s.authorizeParameterDefaults,
 		AuthorizeDeploymentDictionary:       s.authorizeDeploymentDictionary,
@@ -739,7 +736,6 @@ func (s *Server) DeployTransport() *transport.Service {
 	for _, r := range root.options.IACScriptRules {
 		scriptRules = append(scriptRules, r)
 	}
-	iamSvc := s.IAMService()
 	return &transport.Service{
 		DB:                s.DB,
 		CredentialKey:     s.options.Delivery.CredentialKey,
@@ -762,7 +758,7 @@ func (s *Server) DeployTransport() *transport.Service {
 			}
 			return (&Server{DB: s.DB, options: s.environmentOptions(env), legacyRoot: root}).DeployTransport()
 		},
-		AuthorizeDeploymentAction:           iamSvc.AuthorizeDeploymentAction,
+		AuthorizeDeploymentAction:           s.authorizeDeploymentAction,
 		AuthorizeParameterDefaults:          s.authorizeParameterDefaults,
 		AuthorizeDeploymentDictionary:       s.authorizeDeploymentDictionary,
 		AuthorizeProtectedParameterDefaults: s.authorizeProtectedParameterDefaults,
@@ -870,13 +866,15 @@ func (s *Server) ReleaseService() *release.Service {
 		RecordAgentInventory: func(w http.ResponseWriter, r *http.Request) {
 			s.NodeService().RecordReleaseAgentInventory(w, r)
 		},
-		AllowDeploy: iam.AllowDeploy,
 		NodeBusyCheck: func(ctx context.Context, tx *sql.Tx, nodeID string) (bool, error) {
 			inFlight, err := node.NodeLifecycleInFlight(ctx, tx, nodeID)
 			if err != nil || inFlight {
 				return inFlight, err
 			}
 			return enroll.ProvisionInFlight(ctx, tx, nodeID)
+		},
+		RequireHosts: func(ctx context.Context, tx *sql.Tx, envID string, hosts []string) error {
+			return node.RequireHostsInEnvironment(ctx, tx, envID, hosts)
 		},
 		OpenObjectStoreArtifact: s.platformServer().openObjectStoreArtifact,
 	}
@@ -1044,17 +1042,24 @@ func (s *Server) WorkflowService() *workflow.Service {
 	if root.wfSvc == nil {
 		iamSvc := root.IAMService()
 		root.wfSvc = workflow.NewService(workflow.Options{
-			DB:                     root.DB,
-			CredentialKey:          root.options.Delivery.CredentialKey,
-			VersionService:         verSvc,
-			SiteService:            siteSvc,
-			ExecutionService:       execSvc,
-			Routes:                 root.routes,
-			LegacyAPIV1Prefix:      legacyAPIV1Prefix,
-			ProjectAuth:            iamSvc.Project,
-			ActorAuth:              iamSvc.Actor,
-			VerifyProtectedTargets: root.verifyProtectedDeliveryPlan,
-			ExecuteServiceCheck:    root.executeWorkflowServiceCheck,
+			DB:                root.DB,
+			CredentialKey:     root.options.Delivery.CredentialKey,
+			VersionService:    verSvc,
+			SiteService:       siteSvc,
+			ExecutionService:  execSvc,
+			Routes:            root.routes,
+			LegacyAPIV1Prefix: legacyAPIV1Prefix,
+			ProjectAuth:       iamSvc.Project,
+			ActorAuth:         iamSvc.Actor,
+			VerifyProtectedTargets: func(ctx context.Context, envID, _, _, _ string, hosts []string) error {
+				scoped, cleanup, err := root.openStackOpsScope(ctx, envID)
+				if err == nil && scoped != nil && scoped.DB != nil {
+					defer cleanup()
+					return node.RequireHostsInEnvironment(ctx, root.DB, envID, hosts, scoped.DB)
+				}
+				return node.RequireHostsInEnvironment(ctx, root.DB, envID, hosts)
+			},
+			ExecuteServiceCheck: root.executeWorkflowServiceCheck,
 		})
 	}
 	return root.wfSvc
@@ -1080,10 +1085,7 @@ func (s *Server) UpgradeService() *upgrade.Service {
 		Source:           s.options.Upgrade,
 		AccountAdmin:     s.IAMService().AccountAdmin,
 		LockLocalSession: iam.LockLocalSession,
-		CheckClearRisk: func(r *http.Request, tx *sql.Tx, actor, target string) error {
-			return approval.CheckOperationRisk(r, tx, actor, s.LegacyProject(), approval.RiskClearInstallation, target)
-		},
-		AccountEvent: iam.AccountEvent,
+		AccountEvent:     iam.AccountEvent,
 	}
 }
 
@@ -1123,9 +1125,6 @@ func MigrateSchema(ctx context.Context, db *sql.DB, installedEnv string) error {
 			return fmt.Errorf("prepare installed environment storage: %w", err)
 		}
 		if err = store.WithEnvironmentScope(ctx, tx, instNS, func() error {
-			if _, err := iam.MigrateCMDBRolesToResourceBindingsTx(ctx, tx, installedEnv, "system"); err != nil {
-				return fmt.Errorf("migrate cmdb roles to iam bindings: %w", err)
-			}
 			if _, err := observe.MigrateLegacyServiceChecksTx(ctx, tx, installedEnv, "system"); err != nil {
 				return fmt.Errorf("migrate legacy service checks: %w", err)
 			}
@@ -1221,11 +1220,9 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 	iamSvc.RegisterRBAC(m)
 	iamSvc.RegisterAuthSecurity(m)
 	iamSvc.RegisterTokens(m)
-	s.ApprovalService().RegisterRoutes(m)
 	iamSvc.RegisterNativeAccounts(m)
 	envSvc := s.EnvironmentService()
 	envSvc.RegisterSystemEnvironments(m)
-	iamSvc.RegisterAccessPolicies(m, true)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/ui/header/user", Scope: httpx.ScopeAuthenticated}, iamSvc.LegacyPortalCurrentUser)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/ui/header/apps", Scope: httpx.ScopeAuthenticated}, iamSvc.LegacyPortalApps)
 	legacyRoutes := s.newLegacyRoutes()
@@ -1309,8 +1306,6 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 	}
 	cmdbSvc.RegisterNativeRoutes(m)
 	envSvc.RegisterEnvironment(m)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/environments/{project}/apps/{app}/access", Permission: perm.PermEnvSettingsRead, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, iamSvc.AppPolicy)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/environments/{project}/apps/{app}/access", Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, iamSvc.AppPolicy)
 	flowSvc := s.FlowService()
 	flowSvc.RegisterFlows(m)
 	flowSvc.RegisterSchedules(m)

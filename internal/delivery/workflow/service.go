@@ -348,6 +348,11 @@ func (s *Service) GeneratePlan(ctx context.Context, envID, projectID string, for
 	if err := tx.Commit(); err != nil {
 		return DeliveryPlan{}, err
 	}
+	// Z5: auto-register version scripts into the environment when a delivery plan is generated
+	// so Go Agents sync the signed script registry before StartExecution runs.
+	if s.VersionService != nil && targetVerID != "" {
+		_, _ = s.VersionService.RegisterVersionScriptsForEnv(ctx, envID, targetVerID, version.RegisterVersionScriptsRequest{}, actorID, actorName, actorType)
+	}
 	execCount, skipCount := countPlanActions(items)
 	s.appendEvent(ctx, projectID, envID, "plan.generated", "scene_confirm", StatusPlanned,
 		fmt.Sprintf("已生成交付计划（待执行 %d 项，跳过 %d 项，摘要 %s）", execCount, skipCount, shortDigest(digest)), actorID,
@@ -399,79 +404,150 @@ func (s *Service) GetPlan(ctx context.Context, envID, projectID string) (Deliver
 	}, nil
 }
 
-// ApprovePlan freezes the delivery plan digest and optionally binds an approved change ID.
-func (s *Service) ApprovePlan(ctx context.Context, envID, projectID, changeID, actorID, actorName, actorType string) (Project, error) {
+// ReplanProject discards non-succeeded plan items while preserving already-succeeded items as
+// historical evidence, regenerates remaining items from live inventory and site planning, and
+// unfreezes the plan back to "planned" status under a FOR UPDATE row lock (任务书 Z5 第 2 条).
+func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, forceReinstall []string, actorID, actorName, actorType string) (DeliveryPlan, error) {
 	preProj, err := s.loadProjectRow(ctx, envID, projectID)
 	if err != nil {
-		return Project{}, err
+		return DeliveryPlan{}, err
 	}
-	if err := ValidateProjectCommandState("approve", preProj.Status, preProj.PlanFrozen); err != nil {
-		return Project{}, err
+	if err := ValidateProjectCommandState("replan", preProj.Status, preProj.PlanFrozen); err != nil {
+		return DeliveryPlan{}, err
 	}
-	preItems, err := loadPlanItemsWith(ctx, s.DB, projectID)
+	if len(forceReinstall) > 0 {
+		preProj.ForceReinstall = forceReinstall
+	}
+	freshItems, pv, err := s.buildPlanItems(ctx, preProj)
 	if err != nil {
-		return Project{}, err
+		return DeliveryPlan{}, err
 	}
-	if len(preItems) == 0 || preProj.PlanDigest == "" {
-		return Project{}, &GateError{
-			Status:  http.StatusUnprocessableEntity,
-			Message: "尚未生成交付计划，无法批准",
-			Violations: []httpx.GateViolation{{
-				Code:    "plan_missing",
-				Message: "请先生成并预览交付计划",
-			}},
-		}
-	}
-	if s.VerifyProtectedTargets != nil && changeID != "" {
-		hosts := extractPlanHosts(preItems)
-		if verr := s.VerifyProtectedTargets(ctx, envID, projectID, changeID, preProj.PlanDigest, hosts); verr != nil {
-			return Project{}, &GateError{
-				Status:  http.StatusForbidden,
-				Message: verr.Error(),
-				Violations: []httpx.GateViolation{{
-					Code:    "change_approval_mismatch",
-					Message: verr.Error(),
-				}},
-			}
-		}
+	targetVerID := preProj.TargetVersionID
+	targetVer := preProj.TargetVersion
+	if targetVerID == "" && pv.ID != "" {
+		targetVerID = pv.ID
+		targetVer = pv.Version
 	}
 
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return Project{}, err
+		return DeliveryPlan{}, err
 	}
 	defer tx.Rollback()
 
-	proj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
+	lockedProj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
 	if err != nil {
-		return Project{}, err
+		return DeliveryPlan{}, err
 	}
-	if err := ValidateProjectCommandState("approve", proj.Status, proj.PlanFrozen); err != nil {
-		return Project{}, err
+	if err := ValidateProjectCommandState("replan", lockedProj.Status, lockedProj.PlanFrozen); err != nil {
+		return DeliveryPlan{}, err
+	}
+	existingItems, err := loadPlanItemsWith(ctx, tx, projectID)
+	if err != nil {
+		return DeliveryPlan{}, err
+	}
+
+	// Preserve already-succeeded items as immutable history; discard pending/failed/unconfirmed items.
+	var keptItems []PlanItem
+	succeededKey := map[string]bool{}
+	for _, it := range existingItems {
+		if it.ExecutionStatus == execution.StatusSucceeded || it.ExecutionStatus == execution.StatusSucceededWithWarnings {
+			keptItems = append(keptItems, it)
+			succeededKey[it.ServiceName+"|"+it.TargetKey] = true
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM delivery_v2_plan_items
+ WHERE project_id=$1 AND execution_status NOT IN ('succeeded','succeeded_with_warnings')`, projectID); err != nil {
+		return DeliveryPlan{}, err
+	}
+
+	// Re-number kept items sequentially (1..len(keptItems)) and append fresh items for non-succeeded targets.
+	seq := 0
+	allItems := make([]PlanItem, 0, len(keptItems)+len(freshItems))
+	for _, kept := range keptItems {
+		seq++
+		kept.Seq = seq
+		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items SET seq=$2 WHERE id=$1`, kept.ID, seq); err != nil {
+			return DeliveryPlan{}, err
+		}
+		allItems = append(allItems, kept)
+	}
+	for _, fresh := range freshItems {
+		if succeededKey[fresh.ServiceName+"|"+fresh.TargetKey] {
+			continue
+		}
+		seq++
+		fresh.Seq = seq
+		if fresh.ID == "" {
+			fresh.ID = store.UID()
+		}
+		depsJSON, _ := json.Marshal(nonNilSlice(fresh.DependsOn))
+		specJSON, _ := json.Marshal(nonNilMap(fresh.Spec))
+		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_v2_plan_items(
+ id, project_id, env_id, seq, service_name, target_key, target_kind, action,
+ from_version, to_version, to_version_id, tier, depends_on, deploy_mode, template_ref,
+ artifact_ref, artifact_digest, replicas, spec, execution_status, check_status, reason
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`,
+			fresh.ID, projectID, envID, fresh.Seq, fresh.ServiceName, fresh.TargetKey, fresh.TargetKind, fresh.Action,
+			fresh.FromVersion, fresh.ToVersion, fresh.ToVersionID, fresh.Tier, depsJSON, fresh.DeployMode, fresh.TemplateRef,
+			fresh.ArtifactRef, fresh.ArtifactDigest, fresh.Replicas, specJSON, fresh.ExecutionStatus, fresh.CheckStatus, fresh.Reason,
+		); err != nil {
+			return DeliveryPlan{}, err
+		}
+		allItems = append(allItems, fresh)
+	}
+
+	digest := ComputePlanDigest(lockedProj.Product, lockedProj.Scenario, targetVerID, allItems)
+	planJSON, _ := json.Marshal(allItems)
+	forceJSON, _ := json.Marshal(nonNilSlice(preProj.ForceReinstall))
+	nextStep := "prepare"
+	if lockedProj.Scenario == ScenarioDialingTest {
+		nextStep = "execute"
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
- SET status=$3, plan_frozen=true, approved_change_id=$4, approved_by=$5, approved_at=now(), updated_at=now()
+ SET status=$3, plan_frozen=false, current_step=$4, target_version_id=$5, target_version=$6,
+     plan_digest=$7, plan_json=$8, force_reinstall_services=$9, execution_run_id='', updated_at=now()
  WHERE env_id=$1 AND id=$2`,
-		envID, projectID, StatusApproved, strings.TrimSpace(changeID), actorID,
+		envID, projectID, StatusPlanned, nextStep, targetVerID, targetVer, digest, planJSON, forceJSON,
 	); err != nil {
-		return Project{}, err
+		return DeliveryPlan{}, err
 	}
 	if err := tx.Commit(); err != nil {
-		return Project{}, err
+		return DeliveryPlan{}, err
 	}
-	s.appendEvent(ctx, projectID, envID, "plan.approved", proj.CurrentStep, StatusApproved,
-		fmt.Sprintf("交付计划已冻结批准（摘要 %s）", shortDigest(proj.PlanDigest)), actorID,
-		map[string]any{"planDigest": proj.PlanDigest, "approvedChangeId": changeID})
-	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "delivery.plan.approve", projectID, map[string]any{
-		"planDigest":       proj.PlanDigest,
-		"approvedChangeId": changeID,
+
+	if s.VersionService != nil && targetVerID != "" {
+		_, _ = s.VersionService.RegisterVersionScriptsForEnv(ctx, envID, targetVerID, version.RegisterVersionScriptsRequest{}, actorID, actorName, actorType)
+	}
+	execCount, skipCount := countPlanActions(allItems)
+	s.appendEvent(ctx, projectID, envID, "plan.replanned", nextStep, StatusPlanned,
+		fmt.Sprintf("已重新规划交付计划（保留已完成 %d 项，当前待执行 %d 项，摘要 %s）", len(keptItems), execCount, shortDigest(digest)), actorID,
+		map[string]any{"planDigest": digest, "keptSucceeded": len(keptItems), "executable": execCount, "skipped": skipCount})
+	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "delivery.plan.replan", projectID, map[string]any{
+		"planDigest":    digest,
+		"keptSucceeded": len(keptItems),
+		"executable":    execCount,
+		"skipped":       skipCount,
 	})
-	return s.GetProject(ctx, envID, projectID)
+	return DeliveryPlan{
+		ProjectID:       projectID,
+		EnvID:           envID,
+		Product:         lockedProj.Product,
+		Scenario:        lockedProj.Scenario,
+		TargetVersionID: targetVerID,
+		TargetVersion:   targetVer,
+		PlanDigest:      digest,
+		Frozen:          false,
+		ExecutableCount: execCount,
+		SkippedCount:    skipCount,
+		Items:           allItems,
+	}, nil
 }
 
-// StartExecution enforces ALL backend gates (row-locked state transition, script approval,
-// precheck gate, protected target approval, B05 parameter snapshot) and atomically creates the
-// P5-15 Execution Kernel run inside the SAME transaction (B06).
+// StartExecution enforces ALL backend gates (row-locked state transition, precheck gate,
+// host-in-environment check, B05 parameter snapshot), auto-registers version scripts into ops_scripts,
+// atomically freezes plan_digest & plan_frozen=true, and creates the P5-15 Execution Kernel run
+// inside the SAME transaction (B06 / Z5).
 func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID, actorID, actorName, actorType string) (Project, error) {
 	// Pre-load read-only context (immutable product versions & gate checks) outside FOR UPDATE tx
 	// so concurrent callers never exhaust the connection pool while waiting on row locks.
@@ -531,15 +607,11 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID
 			verIDsToCheck[preProj.TargetVersionID] = true
 		}
 		if s.VersionService != nil {
+			// Z5: automatically register version scripts into env ops_scripts (with SHA-256 + B01 param_rules)
+			// instead of blocking on manual script approval.
 			for vid := range verIDsToCheck {
-				sv, serr := s.VersionService.GetVersionScriptsForEnv(ctx, envID, vid)
-				if serr != nil {
-					violations = append(violations, httpx.GateViolation{Code: "scripts_check_error", Message: serr.Error()})
-				} else if !sv.AllApproved {
-					violations = append(violations, httpx.GateViolation{
-						Code:    "scripts_not_approved",
-						Message: fmt.Sprintf("产品版本仍有 %d 个待审批脚本与 %d 个已驳回脚本未通过，请先按版本批量批准", sv.PendingCount, sv.RejectedCount),
-					})
+				if _, rerr := s.VersionService.RegisterVersionScriptsForEnv(ctx, envID, vid, version.RegisterVersionScriptsRequest{}, actorID, actorName, actorType); rerr != nil {
+					violations = append(violations, httpx.GateViolation{Code: "scripts_register_error", Message: rerr.Error()})
 				}
 			}
 		}
@@ -615,13 +687,14 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID
 			Message: "交付计划内容与已冻结摘要不一致，拒绝执行",
 			Violations: []httpx.GateViolation{{
 				Code:    "plan_digest_mismatch",
-				Message: "计划在批准后发生变更，必须重新生成并批准计划",
+				Message: "计划冻结后发生变更，请执行“重新规划”后再启动执行",
 			}},
 		}
 	}
+	proj.PlanDigest = liveDigest
 
 	if proj.Scenario == ScenarioDialingTest {
-		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects SET plan_frozen=true, current_step='execute', updated_at=now() WHERE env_id=$1 AND id=$2`, envID, projectID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects SET plan_digest=$3, plan_frozen=true, current_step='execute', updated_at=now() WHERE env_id=$1 AND id=$2`, envID, projectID, liveDigest); err != nil {
 			return Project{}, err
 		}
 		if err := tx.Commit(); err != nil {
@@ -646,8 +719,8 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID
 
 	if len(execItems) == 0 {
 		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
- SET status=$3, plan_frozen=true, param_snapshot_id=$4, current_step='verify', updated_at=now() WHERE env_id=$1 AND id=$2`,
-			envID, projectID, StatusPendingAcceptance, snap.ID); err != nil {
+ SET status=$3, plan_digest=$4, plan_frozen=true, param_snapshot_id=$5, current_step='verify', updated_at=now() WHERE env_id=$1 AND id=$2`,
+			envID, projectID, StatusPendingAcceptance, liveDigest, snap.ID); err != nil {
 			return Project{}, err
 		}
 		if err := tx.Commit(); err != nil {
@@ -840,8 +913,8 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		stepIDByKey[st.StepKey] = st.ID
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
- SET status=$3, plan_frozen=true, current_step='deploy_run', execution_run_id=$4, param_snapshot_id=$5, updated_at=now()
- WHERE env_id=$1 AND id=$2`, proj.EnvID, proj.ID, StatusRunning, run.ID, paramSnapshotID); err != nil {
+ SET status=$3, plan_digest=$4, plan_frozen=true, current_step='deploy_run', execution_run_id=$5, param_snapshot_id=$6, updated_at=now()
+ WHERE env_id=$1 AND id=$2`, proj.EnvID, proj.ID, StatusRunning, proj.PlanDigest, run.ID, paramSnapshotID); err != nil {
 		return execution.Run{}, err
 	}
 	for stepKey, itemID := range stepKeyToItemID {
@@ -1824,8 +1897,8 @@ func computeAllowedActions(proj Project, sum ProjectSummary) []string {
 	if !proj.PlanFrozen {
 		actions = append(actions, "plan")
 	}
-	if proj.PlanDigest != "" && !proj.PlanFrozen {
-		actions = append(actions, "approve")
+	if proj.PlanDigest != "" && (proj.Status == StatusPlanned || proj.Status == StatusApproved || proj.Status == StatusFailed || proj.Status == StatusPaused) {
+		actions = append(actions, "replan")
 	}
 	if proj.PlanDigest != "" && proj.Status != StatusRunning {
 		actions = append(actions, "start", "verify")

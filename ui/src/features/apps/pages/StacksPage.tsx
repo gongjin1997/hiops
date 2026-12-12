@@ -12,7 +12,7 @@ import { StatusDot } from "@/components/Status/Status";
 import { CardTabs } from "@/components/Tabs/Tabs";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { usePermissions } from "@/lib/auth";
-import { envHref, useRequiredEnvId } from "@/lib/env";
+import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
@@ -24,6 +24,8 @@ const ST = msg.apps.status;
 
 export function StacksPage({ tab = "app" }: { tab?: "app" | "run-groups" }) {
   const env = useRequiredEnvId();
+  const { env: envObj } = useCurrentEnvironment();
+  const prod = productionConfirmMeta(envObj, env);
   const navigate = useNavigate();
   const perms = usePermissions(env);
   const confirm = useConfirm();
@@ -38,7 +40,8 @@ export function StacksPage({ tab = "app" }: { tab?: "app" | "run-groups" }) {
   const rgNameMap = useMemo(() => new Map((runGroups.data ?? []).map((g) => [g.id, g.name])), [runGroups.data]);
 
   const act = useAction(
-    ({ id, action }: { id: string; action: "cancel" | "retry" | "resume" }) => executeStackAction(env, id, action),
+    ({ id, action, confirmEnvironment }: { id: string; action: "cancel" | "retry" | "resume"; confirmEnvironment?: string }) =>
+      executeStackAction(env, id, action, { confirmEnvironment }),
     {
       invalidate: [appsKeys.stacks(env)],
     },
@@ -94,7 +97,23 @@ export function StacksPage({ tab = "app" }: { tab?: "app" | "run-groups" }) {
               ? { key: "again", label: S.deployAgain, onClick: () => navigate(envHref(env, `apps/stacks/new?templateId=${enc(r.templateId ?? "")}`)) }
               : false,
             canExec && (r.status === "failed" || r.status === "cancelled")
-              ? { key: "retry", label: S.retry, onClick: () => void act.mutateAsync({ id: r.id, action: "retry" }) }
+              ? {
+                  key: "retry",
+                  label: S.retry,
+                  onClick: () => {
+                    if (prod.isProd) {
+                      void confirm({
+                        title: S.prodRetryTitle(r.name),
+                        content: S.prodRetryBody,
+                        okText: S.retry,
+                        ...prod.confirmProps,
+                        onOk: () => act.mutateAsync({ id: r.id, action: "retry", confirmEnvironment: prod.confirmEnvironment }),
+                      });
+                      return;
+                    }
+                    void act.mutateAsync({ id: r.id, action: "retry" });
+                  },
+                }
               : false,
             canExec && (r.status === "running" || r.status === "pending")
               ? {

@@ -86,6 +86,7 @@ type environmentMember struct {
 	Username string `json:"username"`
 	Name     string `json:"name"`
 	Role     string `json:"role,omitempty"`
+	Level    string `json:"level,omitempty"`
 	Status   string `json:"status"`
 }
 
@@ -95,31 +96,13 @@ const environmentColumns = `p.id,p.name,p.environment_class,
  COALESCE(p.environment_default_target,(SELECT e.slug FROM env_targets e WHERE e.project_id=p.id
  ORDER BY CASE e.slug WHEN 'staging' THEN 0 WHEN 'development' THEN 1 WHEN 'production' THEN 3 ELSE 2 END,e.slug LIMIT 1),'')`
 
-const accessibleEnvironments = `WITH subject_env_roles AS (
- SELECT b.scope_env_id AS project_id,
-  CASE WHEN b.scope_type='environment' THEN
-   CASE r.code WHEN 'env_admin' THEN 'admin' WHEN 'env_operator' THEN 'operator' WHEN 'env_auditor' THEN 'auditor' ELSE 'viewer' END
-  ELSE 'viewer' END AS role
- FROM iam_bindings b
- JOIN iam_roles r ON r.id=b.role_id
- WHERE b.scope_type IN ('environment','application','resource') AND b.scope_env_id<>''
-   AND (
-     (EXISTS(SELECT 1 FROM iam_users u WHERE u.id=$1 AND ` + iam.ActiveLocalAccount + `)
-       AND ((b.subject_type='user' AND b.subject_id=$1)
-         OR (b.subject_type='group' AND b.subject_id IN (SELECT group_id FROM iam_group_members WHERE user_id=$1))))
-     OR (EXISTS(SELECT 1 FROM iam_service_accounts sa WHERE sa.id=$1 AND sa.enabled=true)
-       AND b.subject_type='service_account' AND b.subject_id=$1)
-   )
-),
-effective_envs AS (
- SELECT DISTINCT ON (project_id) project_id, role
- FROM subject_env_roles
- ORDER BY project_id, CASE role WHEN 'admin' THEN 3 WHEN 'operator' THEN 2 WHEN 'auditor' THEN 1 ELSE 0 END DESC
-)
-SELECT ` + environmentColumns + `,m.role
- FROM effective_envs m JOIN env_environments p ON p.id=m.project_id
+const accessibleEnvironments = `SELECT ` + environmentColumns + `,CASE WHEN u.is_admin THEN 'admin' ELSE m.role END AS role
+ FROM env_environments p
+ JOIN iam_users u ON u.id=$1 AND ` + iam.ActiveLocalAccount + `
+ LEFT JOIN iam_memberships m ON m.project_id=p.id AND m.user_id=u.id
  LEFT JOIN iam_sessions current_session ON current_session.token_hash=$2
  AND current_session.user_id=$1 AND current_session.expires_at>clock_timestamp()
+ WHERE u.is_admin OR m.user_id IS NOT NULL
  ORDER BY (p.id=current_session.environment_id) DESC NULLS LAST, (p.id=$3) DESC, p.name,p.id`
 
 const systemEnvironmentColumns = environmentColumns + `,COALESCE(m.role,''),p.environment_description,p.default_target_protected,p.maintenance_readonly,p.change_approval_required,p.environment_revision,p.local_deployment_parameters`
@@ -240,23 +223,11 @@ func (s *Service) selectEnvironment(w http.ResponseWriter, r *http.Request) {
 		httpx.ChangeHTTP(w, err)
 		return
 	}
-	row := tx.QueryRowContext(ctx, `WITH user_env_roles AS (
- SELECT project_id, role FROM iam_memberships WHERE project_id=$1 AND user_id=$2
- UNION ALL
- SELECT b.scope_env_id AS project_id,
-  CASE WHEN b.scope_type='environment' THEN
-   CASE r.code WHEN 'env_admin' THEN 'admin' WHEN 'env_operator' THEN 'operator' WHEN 'env_auditor' THEN 'auditor' ELSE 'viewer' END
-  ELSE 'viewer' END AS role
- FROM iam_bindings b
- JOIN iam_roles r ON r.id=b.role_id
- WHERE b.scope_env_id=$1 AND b.scope_type IN ('environment','application','resource')
-   AND ((b.subject_type='user' AND b.subject_id=$2)
-     OR (b.subject_type='group' AND b.subject_id IN (SELECT group_id FROM iam_group_members WHERE user_id=$2)))
-)
-SELECT `+environmentColumns+`,m.role FROM (
- SELECT project_id, role FROM user_env_roles
- ORDER BY CASE role WHEN 'admin' THEN 3 WHEN 'operator' THEN 2 WHEN 'auditor' THEN 1 ELSE 0 END DESC LIMIT 1
-) m JOIN env_environments p ON p.id=m.project_id`, in.EnvironmentID, actor.ID)
+	row := tx.QueryRowContext(ctx, `SELECT `+environmentColumns+`,CASE WHEN u.is_admin THEN 'admin' ELSE m.role END AS role
+ FROM env_environments p
+ JOIN iam_users u ON u.id=$2 AND `+iam.ActiveLocalAccount+`
+ LEFT JOIN iam_memberships m ON m.project_id=p.id AND m.user_id=u.id
+ WHERE p.id=$1 AND (u.is_admin OR m.user_id IS NOT NULL)`, in.EnvironmentID, actor.ID)
 	v, err := s.scanEnvironment(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, 404, "环境不存在或尚未授权")
@@ -303,10 +274,7 @@ func (s *Service) readSystemEnvironments(w http.ResponseWriter, r *http.Request)
 	}
 	rows, err := s.DB.QueryContext(r.Context(), `SELECT `+systemEnvironmentColumns+` FROM env_environments p
  LEFT JOIN iam_memberships m ON m.project_id=p.id AND m.user_id=$1
- WHERE ($2 OR m.role='admin' OR EXISTS(
-  SELECT 1 FROM iam_bindings b JOIN iam_roles r ON r.id=b.role_id
-  WHERE b.scope_env_id=p.id AND b.scope_type='environment' AND b.subject_type='user' AND b.subject_id=$1 AND r.code=$4
- )) AND ($3='' OR p.id=$3) ORDER BY p.name,p.id`, actor.ID, canReadAll, id, perm.RoleEnvAdmin)
+ WHERE ($2 OR m.level='manage') AND ($3='' OR p.id=$3) ORDER BY p.name,p.id`, actor.ID, canReadAll, id)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -362,9 +330,8 @@ func (in systemEnvironmentInput) apply(v *systemEnvironmentView) error {
 	if in.MaintenanceReadOnly != nil {
 		v.MaintenanceReadOnly = *in.MaintenanceReadOnly
 	}
-	if in.ChangeApprovalRequired != nil {
-		v.ChangeApprovalRequired = *in.ChangeApprovalRequired
-	}
+	// Z7 第 1 条：变更审批开关已下线，始终关闭。
+	v.ChangeApprovalRequired = false
 	if in.Name != nil {
 		v.Name = strings.TrimSpace(*in.Name)
 	}
@@ -563,7 +530,7 @@ func (s *Service) readSystemEnvironmentMembers(w http.ResponseWriter, r *http.Re
 	if !s.readEnvironmentAdministrator(w, r) {
 		return
 	}
-	rows, err := s.DB.QueryContext(r.Context(), `SELECT u.id,u.username,u.name,m.role,u.account_status
+	rows, err := s.DB.QueryContext(r.Context(), `SELECT u.id,u.username,u.name,m.role,m.level,u.account_status
  FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id WHERE m.project_id=$1 ORDER BY u.username`, r.PathValue("env"))
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -573,7 +540,7 @@ func (s *Service) readSystemEnvironmentMembers(w http.ResponseWriter, r *http.Re
 	out := []environmentMember{}
 	for rows.Next() {
 		var member environmentMember
-		if err = rows.Scan(&member.ID, &member.Username, &member.Name, &member.Role, &member.Status); err != nil {
+		if err = rows.Scan(&member.ID, &member.Username, &member.Name, &member.Role, &member.Level, &member.Status); err != nil {
 			httpx.InternalError(w, err)
 			return
 		}
@@ -615,16 +582,28 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return
 	}
-	var in struct{ Role string }
+	var in struct {
+		Role  string `json:"role"`
+		Level string `json:"level"`
+	}
+	var targetLevel perm.Level
 	remove := r.Method == http.MethodDelete
 	if !remove {
 		if !httpx.DecodeLimit(w, r, &in, 4<<10) {
 			return
 		}
-		if store.RoleRanks[in.Role] == 0 {
-			httpx.Fail(w, 422, "环境角色无效")
+		rawLevel := strings.TrimSpace(in.Level)
+		if rawLevel == "" {
+			rawLevel = strings.TrimSpace(in.Role)
+		}
+		var valid bool
+		targetLevel, valid = perm.LegacyRoleToLevel(rawLevel)
+		if !valid {
+			httpx.Fail(w, 422, "环境成员级别无效（仅支持 manage/operate/read）")
 			return
 		}
+		in.Role = perm.LevelToLegacyRole(targetLevel)
+		in.Level = targetLevel.String()
 	}
 	environment, target := r.PathValue("env"), r.PathValue("user")
 	ctx := r.Context()
@@ -666,10 +645,10 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 	}
 	var member environmentMember
 	var grantable bool
-	err = tx.QueryRowContext(ctx, `SELECT u.id,u.username,u.name,COALESCE(m.role,''),u.account_status,`+grantableLocalAccount+`
+	err = tx.QueryRowContext(ctx, `SELECT u.id,u.username,u.name,COALESCE(m.role,''),COALESCE(m.level,''),u.account_status,`+grantableLocalAccount+`
  FROM iam_users u LEFT JOIN iam_memberships m ON m.user_id=u.id AND m.project_id=$1
  WHERE u.id=$2 AND u.id<>'demo-user' FOR SHARE OF u`, environment, target).
-		Scan(&member.ID, &member.Username, &member.Name, &member.Role, &member.Status, &grantable)
+		Scan(&member.ID, &member.Username, &member.Name, &member.Role, &member.Level, &member.Status, &grantable)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, 404, "本地账号不存在")
 		return
@@ -696,11 +675,9 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 	if member.Role == "admin" && in.Role != "admin" {
 		var another bool
 		err = tx.QueryRowContext(ctx, `SELECT EXISTS(
- SELECT 1 FROM iam_bindings b
- JOIN iam_roles r ON r.id=b.role_id
- JOIN iam_users u ON u.id=b.subject_id
- WHERE b.subject_type='user' AND b.scope_type='environment' AND b.scope_env_id=$1
-   AND r.code='env_admin' AND u.id<>$2 AND `+iam.ActiveLocalAccount+`)`, environment, target).Scan(&another)
+ SELECT 1 FROM iam_memberships m
+ JOIN iam_users u ON u.id=m.user_id
+ WHERE m.project_id=$1 AND m.level='manage' AND u.id<>$2 AND `+iam.ActiveLocalAccount+`)`, environment, target).Scan(&another)
 		if err != nil {
 			httpx.InternalError(w, err)
 			return
@@ -731,16 +708,17 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 			}
 			err = auditpkg.Record(ctx, tx, environment, actor.ID, "environment.member.remove", summary)
 		}
-	} else if member.Role != in.Role {
+	} else if member.Role != in.Role || member.Level != in.Level {
 		prevRole := member.Role
-		err = iam.SyncLegacyMembershipBindingTx(ctx, tx, environment, target, in.Role, actor.ID)
+		err = iam.SetUserEnvLevelTx(ctx, tx, environment, target, targetLevel, actor.ID)
 		if err == nil && prevRole != "" {
 			err = iam.RevokeOtherSessionsTx(ctx, tx, target, "")
 		}
 		if err == nil {
-			err = auditpkg.Record(ctx, tx, environment, actor.ID, "environment.member.set", member.Username+" / "+in.Role)
+			err = auditpkg.Record(ctx, tx, environment, actor.ID, "environment.member.set", member.Username+" / "+in.Level)
 		}
 		member.Role = in.Role
+		member.Level = in.Level
 	}
 	if err == nil {
 		err = tx.Commit()

@@ -16,7 +16,6 @@ import (
 	"hiops/internal/deploy/contract"
 	execpkg "hiops/internal/exec"
 	"hiops/internal/httpx"
-	"hiops/internal/iam"
 	"hiops/internal/observe"
 	"hiops/internal/ops"
 	"hiops/internal/release"
@@ -1170,9 +1169,6 @@ func (s *Service) runEngineeringScriptCheck(ctx context.Context, tx *sql.Tx, i e
 	}
 	if err := release.AuthorizeChange(ctx, tx, s.LegacyProject(), i.actor, "operator"); err != nil {
 		return s.completeEngineering(ctx, tx, i, "fail", "提交人的环境权限已撤销", receipt)
-	}
-	if err := iam.AllowDeploy(ctx, tx, s.LegacyProject(), serviceApp, i.actor); err != nil {
-		return s.completeEngineering(ctx, tx, i, "fail", "提交人的应用部署权限已撤销", receipt)
 	}
 	if _, err := tx.ExecContext(ctx, "SAVEPOINT run_test_model"); err != nil {
 		return err

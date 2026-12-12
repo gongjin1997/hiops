@@ -1,7 +1,6 @@
 package iam
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"net/http"
@@ -21,64 +20,12 @@ CREATE TABLE app_deploy_grants(project_id text NOT NULL,application text NOT NUL
  FOREIGN KEY(project_id,user_id) REFERENCES memberships(project_id,user_id) ON DELETE CASCADE);
 `
 
-func AllowDeploy(ctx context.Context, tx *sql.Tx, project, application, actor string) error {
-	var restricted bool
-	_ = tx.QueryRowContext(ctx, `SELECT restricted FROM env_apps WHERE project_id=$1 AND slug=$2`, project, application).Scan(&restricted)
-	dec, err := Evaluate(ctx, tx, AuthzRequest{
-		SubjectType: perm.SubjectUser,
-		SubjectID:   actor,
-		AnyOf:       []string{perm.PermReleaseExecute, perm.PermDeployStackExecute, perm.PermDeliveryProjectExecute},
-		ScopeType:   perm.ScopeApplication,
-		EnvID:       project,
-		AppID:       application,
-	})
-	if err != nil {
-		return err
-	}
-	if dec.DeniedByPolicy != "" {
-		return &httpx.ReleaseError{Status: 403, Message: dec.Reason}
-	}
-	if !dec.Allowed {
-		return &httpx.ReleaseError{Status: 403, Message: "当前环境成员没有此应用的发布权限"}
-	}
-	if dec.IsEnvAdmin || !restricted {
-		return nil
-	}
-	// Restricted application: require explicit application-scope binding.
-	groups, gErr := subjectGroups(ctx, tx, perm.SubjectUser, actor)
-	if gErr != nil {
-		return gErr
-	}
-	var explicit bool
-	if len(groups) > 0 {
-		err = tx.QueryRowContext(ctx, `
-SELECT EXISTS(
- SELECT 1 FROM iam_bindings b JOIN iam_role_permissions rp ON rp.role_id=b.role_id
- WHERE b.scope_env_id=$1 AND b.scope_type='application' AND b.scope_id=$2
-   AND rp.permission IN ($3,$4,$5)
-   AND ((b.subject_type='user' AND b.subject_id=$6) OR (b.subject_type='group' AND b.subject_id=ANY($7)))
-)`,
-			project, application, perm.PermReleaseExecute, perm.PermDeployStackExecute, perm.PermDeliveryProjectExecute, actor, pq.Array(groups)).Scan(&explicit)
-	} else {
-		err = tx.QueryRowContext(ctx, `
-SELECT EXISTS(
- SELECT 1 FROM iam_bindings b JOIN iam_role_permissions rp ON rp.role_id=b.role_id
- WHERE b.scope_env_id=$1 AND b.scope_type='application' AND b.scope_id=$2
-   AND rp.permission IN ($3,$4,$5)
-   AND b.subject_type='user' AND b.subject_id=$6
-)`,
-			project, application, perm.PermReleaseExecute, perm.PermDeployStackExecute, perm.PermDeliveryProjectExecute, actor).Scan(&explicit)
-	}
-	if err != nil {
-		return err
-	}
-	if !explicit {
-		return &httpx.ReleaseError{Status: 403, Message: "当前环境成员没有此应用的发布权限"}
-	}
-	return nil
-}
 func (s *Service) AppPolicy(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.Project(w, r, "admin")
+	minRole := "admin"
+	if r.Method == http.MethodGet {
+		minRole = "viewer"
+	}
+	a, ok := s.Project(w, r, minRole)
 	if !ok {
 		return
 	}
@@ -189,36 +136,4 @@ ON CONFLICT(subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id) DO
 		return
 	}
 	httpx.WriteJSON(w, 200, map[string]any{"revision": rev})
-}
-
-// Stable checks share the same fence as application and policy writers until a handoff commits.
-func (s *Service) AuthorizeDeploymentAction(ctx context.Context, tx *sql.Tx, actor, action string, stable bool) (bool, error) {
-	environment, app := s.LegacyProject(), s.LegacyAppID()
-	query := `SELECT m.role FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id
- WHERE m.project_id=$1 AND m.user_id=$2 AND m.role IN ('admin','operator') AND ` + activeLocalAccount
-	if stable {
-		// Environment policy, membership and app-grant writers use this same
-		// transaction lock. The account row covers disable/reset independently.
-		if err := store.LockReleaseProject(ctx, tx, environment); err != nil {
-			return false, err
-		}
-		query += " FOR SHARE OF u"
-	}
-	var role string
-	err := tx.QueryRowContext(ctx, query, environment, actor).Scan(&role)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if err = AllowDeploy(ctx, tx, environment, app, actor); err != nil {
-		var denied *httpx.ReleaseError
-		if errors.As(err, &denied) && denied.Status == http.StatusForbidden {
-			return false, nil
-		}
-		return false, err
-	}
-	routes := []businessRoute{{Method: http.MethodPost, Path: action}}
-	return EvaluateBusinessPolicy(ctx, tx, environment, role, actor, routes, true)
 }

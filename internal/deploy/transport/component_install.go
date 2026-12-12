@@ -61,18 +61,13 @@ func (s *Service) authorizeIACInstallActor(ctx context.Context, tx *sql.Tx, orde
 	if order.Project == "" || order.App != s.iacInstallApp(order.Project) || order.Actor == "" {
 		return false, nil
 	}
-	routes := []iam.BusinessRoute{}
-	if order.Action != "" {
-		if !ValidModelIACInstallAction(order.Action) {
-			return false, nil
-		}
-		routes = append(routes, iam.BusinessRoute{Method: http.MethodPost, Path: order.Action})
-	} else {
-		routes = append(routes, iam.BusinessRoute{Method: http.MethodPost, Path: deploy.DeployPrefix + "/deployApp"})
+	if order.Action != "" && !ValidModelIACInstallAction(order.Action) {
+		return false, nil
 	}
-	query := `SELECT m.role FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id
- WHERE m.project_id=$1 AND m.user_id=$2 AND m.role='admin' AND ` + iam.ActiveLocalAccount + `
- AND NOT EXISTS(SELECT 1 FROM iam_policy_env_bindings WHERE env=$1 AND NOT enabled)`
+	query := `SELECT CASE WHEN u.is_admin THEN 'admin' ELSE m.role END
+ FROM iam_users u
+ LEFT JOIN iam_memberships m ON m.project_id=$1 AND m.user_id=u.id
+ WHERE u.id=$2 AND ` + iam.ActiveLocalAccount + ` AND (u.is_admin OR m.level='manage')`
 	if stable {
 		query += " FOR SHARE OF u"
 	}
@@ -84,14 +79,7 @@ func (s *Service) authorizeIACInstallActor(ctx context.Context, tx *sql.Tx, orde
 	if err != nil {
 		return false, err
 	}
-	if err = iam.AllowDeploy(ctx, tx, order.Project, order.App, order.Actor); err != nil {
-		var denied *httpx.ReleaseError
-		if errors.As(err, &denied) && denied.Status == http.StatusForbidden {
-			return false, nil
-		}
-		return false, err
-	}
-	return iam.EvaluateBusinessPolicy(ctx, tx, order.Project, role, order.Actor, routes, true)
+	return role == "admin", nil
 }
 
 func (s *Service) AdmitIACInstallMinion(r *http.Request, tx *sql.Tx, order deploy.IACInstallOrder,
@@ -107,7 +95,7 @@ func (s *Service) AdmitIACInstallMinion(r *http.Request, tx *sql.Tx, order deplo
 	if err := store.LockReleaseProject(ctx, tx, order.Project); err != nil {
 		return binding, err
 	}
-	if _, err := riskProjectSession(r, tx, order.Actor, order.Project, "admin"); err != nil {
+	if _, err := iam.LockProjectSession(r, tx, order.Actor, order.Project, "admin"); err != nil {
 		var denied *httpx.ReleaseError
 		if errors.As(err, &denied) {
 			return binding, installMinionDenied

@@ -31,7 +31,8 @@ func TestSystemUpgradesAndMeEndpointsP502Postgres(t *testing.T) {
 		t.Fatalf("expected 404 when no candidate upgrade package exists, got %d", r.StatusCode)
 	}
 
-	// 3. Verify core P5-02 /me and /system endpoints return 200 with canonical envelopes.
+	// 3. Verify core P5-02 /me and /system endpoints return 200 with canonical envelopes,
+	// while Z7 retired routes return 404.
 	for _, ep := range []string{
 		"/api/v1/me",
 		"/api/v1/me/navigation",
@@ -39,9 +40,6 @@ func TestSystemUpgradesAndMeEndpointsP502Postgres(t *testing.T) {
 		"/api/v1/me/tokens",
 		"/api/v1/system/environments",
 		"/api/v1/system/roles",
-		"/api/v1/system/groups",
-		"/api/v1/system/bindings",
-		"/api/v1/system/service-accounts",
 		"/api/v1/system/menus",
 		"/api/v1/system/integrations",
 		"/api/v1/system/integrations/status",
@@ -55,8 +53,19 @@ func TestSystemUpgradesAndMeEndpointsP502Postgres(t *testing.T) {
 			t.Fatalf("GET %s returned nil body", ep)
 		}
 	}
+	for _, retired := range []string{
+		"/api/v1/system/groups",
+		"/api/v1/system/bindings",
+		"/api/v1/system/service-accounts",
+	} {
+		resp := h.DoRaw(http.MethodGet, retired, nil, nil)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("Z7 retired route GET %s returned %d, want 404", retired, resp.StatusCode)
+		}
+	}
 
-	// 4. /me/navigation exposes the 12 top-level menus defined in DESIGN.md.
+	// 4. /me/navigation exposes the 11 top-level menus defined in DESIGN.md §2.3 (Z7).
 	var nav struct {
 		Menus []any `json:"menus"`
 		Items []any `json:"items"`

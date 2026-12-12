@@ -13,35 +13,33 @@ import (
 // Track-2 delivery workflow commands (B06). Every mutating command validates its
 // starting state against this table under a FOR UPDATE row lock.
 var commandAllowedStatuses = map[string]map[string]bool{
-	"plan":    {StatusDraft: true, StatusPlanned: true},
-	"approve": {StatusPlanned: true, StatusApproved: true},
-	"start":   {StatusPlanned: true, StatusApproved: true, StatusFailed: true, StatusPaused: true},
-	"retry":   {StatusFailed: true, StatusPaused: true, StatusPendingAcceptance: true},
-	"skip":    {StatusPlanned: true, StatusApproved: true, StatusPaused: true, StatusFailed: true, StatusPendingAcceptance: true},
-	"waive":   {StatusPlanned: true, StatusApproved: true, StatusPaused: true, StatusFailed: true, StatusPendingAcceptance: true},
-	"verify":  {StatusPlanned: true, StatusApproved: true, StatusPendingAcceptance: true, StatusFailed: true, StatusPaused: true},
-	"pause":   {StatusRunning: true, StatusPlanned: true, StatusApproved: true, StatusFailed: true, StatusPendingAcceptance: true},
-	"resume":  {StatusPaused: true},
-	"cancel":  {StatusDraft: true, StatusPlanned: true, StatusApproved: true, StatusRunning: true, StatusPaused: true, StatusPendingAcceptance: true, StatusFailed: true},
-	"accept":  {StatusPendingAcceptance: true, StatusPlanned: true, StatusApproved: true, StatusFailed: true},
-	"replan":  {StatusPlanned: true, StatusApproved: true, StatusFailed: true, StatusPaused: true},
-	"stop":    {StatusRunning: true, StatusPaused: true},
+	"plan":   {StatusDraft: true, StatusPlanned: true},
+	"start":  {StatusPlanned: true, StatusApproved: true, StatusFailed: true, StatusPaused: true},
+	"retry":  {StatusFailed: true, StatusPaused: true, StatusPendingAcceptance: true},
+	"skip":   {StatusPlanned: true, StatusApproved: true, StatusPaused: true, StatusFailed: true, StatusPendingAcceptance: true},
+	"waive":  {StatusPlanned: true, StatusApproved: true, StatusPaused: true, StatusFailed: true, StatusPendingAcceptance: true},
+	"verify": {StatusPlanned: true, StatusApproved: true, StatusPendingAcceptance: true, StatusFailed: true, StatusPaused: true},
+	"pause":  {StatusRunning: true, StatusPlanned: true, StatusApproved: true, StatusFailed: true, StatusPendingAcceptance: true},
+	"resume": {StatusPaused: true},
+	"cancel": {StatusDraft: true, StatusPlanned: true, StatusApproved: true, StatusRunning: true, StatusPaused: true, StatusPendingAcceptance: true, StatusFailed: true},
+	"accept": {StatusPendingAcceptance: true, StatusPlanned: true, StatusApproved: true, StatusFailed: true},
+	"replan": {StatusPlanned: true, StatusApproved: true, StatusFailed: true, StatusPaused: true},
+	"stop":   {StatusRunning: true, StatusPaused: true},
 }
 
 var commandChineseLabel = map[string]string{
-	"plan":    "生成计划",
-	"approve": "批准计划",
-	"start":   "开始执行",
-	"retry":   "重试失败项",
-	"skip":    "跳过计划项",
-	"waive":   "豁免计划项",
-	"verify":  "执行调测",
-	"pause":   "暂停执行",
-	"resume":  "继续执行",
-	"cancel":  "放弃工程",
-	"accept":  "验收工程",
-	"replan":  "重新规划",
-	"stop":    "停止执行",
+	"plan":   "生成计划",
+	"start":  "开始执行",
+	"retry":  "重试失败项",
+	"skip":   "跳过计划项",
+	"waive":  "豁免计划项",
+	"verify": "执行调测",
+	"pause":  "暂停执行",
+	"resume": "继续执行",
+	"cancel": "放弃工程",
+	"accept": "验收工程",
+	"replan": "重新规划",
+	"stop":   "停止执行",
 }
 
 // ValidateProjectCommandState checks whether command is allowed in the project's
@@ -109,11 +107,11 @@ var scenarioRegistry = []ScenarioDefinition{
 				Key:         "prepare",
 				Label:       "部署前准备",
 				Stage:       "部署前准备",
-				Description: "核对版本制品、版本脚本批量审批、工程参数取值与现场预检结果",
-				DataSource:  "平台产品版本库、环境脚本审批与现场预检结果",
-				ActionHint:  "批准版本脚本、补齐参数并执行部署前预检，全部通过或带理由豁免后进入下一步",
+				Description: "核对版本制品与自动登记脚本、工程参数取值与现场预检结果",
+				DataSource:  "平台产品版本库、脚本登记与现场预检结果",
+				ActionHint:  "核对版本制品与参数取值并执行部署前预检，全部通过或带理由豁免后进入下一步",
 				Children: []StepTemplate{
-					{Key: "version_scripts", Label: "脚本审批与制品核对", Stage: "部署前准备", Description: "确认版本脚本已按版本批准且制品摘要校验通过", DataSource: "产品版本库与脚本仓库", ActionHint: "查看待批脚本并一键批准"},
+					{Key: "version_scripts", Label: "脚本登记与制品核对", Stage: "部署前准备", Description: "版本脚本在引入与规划时自动登记并同步至节点，核对制品摘要与脚本清单", DataSource: "产品版本库与脚本仓库", ActionHint: "核对版本脚本登记状态与制品摘要"},
 					{Key: "site_plan_params", Label: "现场规划与参数确认", Stage: "部署前准备", Description: "核对服务到主机映射、实例规格与必填参数取值", DataSource: "现场部署规划与参数库", ActionHint: "核对目标主机和参数值"},
 					{Key: "precheck", Label: "部署前检查", Stage: "部署前准备", Description: "逐主机检查节点在线、执行通道、端口冲突、数据库连通性与证书有效期", DataSource: "现场预检结果", ActionHint: "执行预检，修复失败项或逐项豁免并填写理由"},
 				},
@@ -151,11 +149,11 @@ var scenarioRegistry = []ScenarioDefinition{
 				Key:         "prepare",
 				Label:       "升级前准备",
 				Stage:       "升级前准备",
-				Description: "批准版本新增/变更脚本（未变脚本自动沿用），补齐新增参数并执行升级前预检",
-				DataSource:  "版本差异、脚本审批与现场预检",
-				ActionHint:  "仅需审批变更脚本并完成预检后进入下一步",
+				Description: "核对版本新增/变更脚本自动登记结果，补齐新增参数并执行升级前预检",
+				DataSource:  "版本差异、脚本登记与现场预检",
+				ActionHint:  "核对变更脚本与新增参数并完成预检后进入下一步",
 				Children: []StepTemplate{
-					{Key: "version_scripts", Label: "增量脚本审批", Stage: "升级前准备", Description: "摘要不变的脚本自动沿用，仅审批变更脚本", DataSource: "版本脚本审批表", ActionHint: "批准发生变化的脚本"},
+					{Key: "version_scripts", Label: "增量脚本登记", Stage: "升级前准备", Description: "摘要不变的脚本自动沿用，新增或变更脚本随版本自动登记", DataSource: "版本脚本登记表", ActionHint: "查看发生变化的脚本清单"},
 					{Key: "site_plan_params", Label: "新增参数确认", Stage: "升级前准备", Description: "补齐目标版本新增必填参数并核对运行中规格", DataSource: "现场部署规划与现网台账", ActionHint: "填写新增参数并保存"},
 					{Key: "precheck", Label: "升级前检查", Stage: "升级前准备", Description: "核验升级目标主机在线、连通性与版本差异", DataSource: "现场预检与现网台账", ActionHint: "执行升级前预检"},
 				},
@@ -227,7 +225,7 @@ var scenarioRegistry = []ScenarioDefinition{
 		StageCount:  4,
 		Steps: []StepTemplate{
 			{Key: "scene_confirm", Label: "场景确认", Stage: "场景确认", Description: "从现网台账读取每个服务实例当前版本与上一版本，生成回滚计划", DataSource: "现网台账 previous_version", ActionHint: "核对每个服务的当前版本与回滚目标版本"},
-			{Key: "prepare", Label: "回滚前检查", Stage: "回滚前检查", Description: "验证上一版本脚本审批状态与目标节点在线可用性", DataSource: "上一产品版本与现场预检", ActionHint: "确认预检通过后执行回滚"},
+			{Key: "prepare", Label: "回滚前检查", Stage: "回滚前检查", Description: "验证上一版本脚本登记与目标节点在线可用性", DataSource: "上一产品版本与现场预检", ActionHint: "确认预检通过后执行回滚"},
 			{
 				Key:         "execute",
 				Label:       "回滚与调测",
@@ -309,7 +307,8 @@ func evalStepTemplates(tpls []StepTemplate, ec EvalContext) []StepNode {
 
 func applyStepEvaluation(node *StepNode, ec EvalContext) {
 	hasPlan := len(ec.PlanItems) > 0 && ec.Project.PlanDigest != ""
-	scriptsOK := ec.Project.Scenario == ScenarioDialingTest || ec.ScriptsView == nil || ec.ScriptsView.AllApproved
+	// Z5: version scripts are auto-registered without approval gating.
+	scriptsOK := true
 	precheckOK := ec.Project.Scenario == ScenarioDialingTest || (ec.Precheck != nil && ec.Precheck.GateSatisfied)
 	execDone := ec.Summary.RunningItems == 0 && ec.Summary.FailedItems == 0 && ec.Summary.UnconfirmedItems == 0 &&
 		(ec.Summary.ExecutableItems == 0 || ec.Summary.SucceededItems+ec.Summary.WaivedItems >= ec.Summary.ExecutableItems)
@@ -326,14 +325,8 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 			node.GateReason = "请先生成并预览交付计划"
 		}
 	case "version_scripts":
-		if scriptsOK {
-			node.Status = StepStatusDone
-			node.GateSatisfied = true
-		} else {
-			node.Status = StepStatusBlocked
-			node.GateSatisfied = false
-			node.GateReason = fmt.Sprintf("仍有 %d 个待审批脚本与 %d 个已驳回脚本未通过", ec.ScriptsView.PendingCount, ec.ScriptsView.RejectedCount)
-		}
+		node.Status = StepStatusDone
+		node.GateSatisfied = true
 	case "site_plan_params":
 		if ec.ParamsValid {
 			node.Status = StepStatusDone
@@ -368,8 +361,6 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 			node.Status = StepStatusActive
 			node.GateSatisfied = false
 			switch {
-			case !scriptsOK:
-				node.GateReason = "产品版本脚本尚未全部批准"
 			case !ec.ParamsValid:
 				node.GateReason = "现场参数校验未通过"
 			default:

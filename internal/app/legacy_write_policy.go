@@ -140,8 +140,8 @@ func buildLegacyWriteRouteSpecs() []httpx.RouteSpec {
 		envWriteSpec("DELETE", salt.SaltMinionFilesPath, perm.PermNodeSaltWrite),
 
 		// 4. Legacy node/Salt compat and basic operations
-		envWriteSpec("POST", saltjob.OriginalSaltAPI+"/login", perm.PermNodeSaltWrite),
-		envWriteSpec("POST", saltjob.OriginalSaltAPI, perm.PermNodeSaltWrite),
+		envWriteSpec("POST", saltjob.OriginalSaltAPI+"/login", perm.PermNodeInspectExecute),
+		envWriteSpec("POST", saltjob.OriginalSaltAPI, perm.PermNodeInspectExecute),
 		envWriteSpec("POST", legacyFileCommandPath, perm.PermOpsDispatchExecute),
 		envWriteSpec("POST", legacyConnCheckPath, perm.PermNodeAgentRead),
 		envWriteSpec("POST", legacyBasicOpsPrefix+"/script", perm.PermOpsScriptWrite),

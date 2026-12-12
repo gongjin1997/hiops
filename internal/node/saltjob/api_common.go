@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"hiops/internal/httpx"
+	"hiops/internal/iam"
 	"hiops/internal/node/salt"
 	"hiops/internal/store"
 )
@@ -190,7 +191,7 @@ func (a originalAgentAPI) OriginalAgentTx(r *http.Request) (*sql.Tx, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err = riskProjectSession(r, tx, r.Header.Get("userid"), r.PathValue("project"), "operator"); err != nil {
+	if _, err = iam.LockProjectSession(r, tx, r.Header.Get("userid"), r.PathValue("project"), "operator"); err != nil {
 		tx.Rollback()
 		return nil, err
 	}

@@ -13,7 +13,6 @@ import (
 
 	"github.com/lib/pq"
 	"hiops/internal/httpx"
-	"hiops/internal/iam"
 	"hiops/internal/ops"
 	"hiops/internal/release"
 	"hiops/internal/store"
@@ -412,22 +411,16 @@ func (s *Service) ProcessEngineeringTemplates(ctx context.Context) (bool, error)
 	return s.FinishEngineeringTemplate(ctx, job, state, out)
 }
 
-func (s *Service) templateWorkerAllowed(ctx context.Context, actor, operation string) (bool, error) {
+func (s *Service) templateWorkerAllowed(ctx context.Context, actor, _ string) (bool, error) {
 	db, env := s.controlDB(), s.LegacyProject()
-	var role string
-	err := db.QueryRowContext(ctx, `SELECT m.role FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id
- WHERE m.project_id=$1 AND m.user_id=$2 AND m.role IN ('admin','operator') AND u.account_status='active'`, env, actor).Scan(&role)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	path := engineeringTemplatePrefix + "/validate/async"
-	if operation == "import" {
-		path = engineeringTemplatePrefix + "/import/" + httpx.LegacyStoreType + "/async"
-	}
-	return iam.EvaluateBusinessPolicy(ctx, db, env, role, actor, []iam.BusinessRoute{{Method: http.MethodPost, Path: path}}, false)
+	var ok bool
+	err := db.QueryRowContext(ctx, `
+SELECT EXISTS(
+ SELECT 1 FROM iam_users u
+ LEFT JOIN iam_memberships m ON m.project_id=$1 AND m.user_id=u.id
+ WHERE u.id=$2 AND u.account_status='active' AND (u.is_admin OR m.level IN ('operate','manage'))
+)`, env, actor).Scan(&ok)
+	return ok, err
 }
 
 func (s *Service) FinishEngineeringTemplate(ctx context.Context, job engineeringTemplateWork, state string, out httpx.PortalInput) (bool, error) {

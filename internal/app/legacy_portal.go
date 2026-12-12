@@ -9,6 +9,7 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/menu"
+	"hiops/internal/iam/perm"
 	"hiops/internal/node/salt"
 	"hiops/internal/ops"
 	"io"
@@ -29,34 +30,26 @@ func (s *Server) portalAccess(w http.ResponseWriter, r *http.Request, admin bool
 	} else {
 		a, ok = iamSvc.Actor(w, r)
 		if ok {
-			if iamRole, hasIAM := iam.AuthorizedEnvRole(r.Context(), s.LegacyProject()); hasIAM {
+			// 任务书 Z3 第 6 条：平台管理员一律 admin；环境成员按级别映射 manage→admin、operate→operator、read→viewer。
+			if a.IsAdmin {
+				a.Role = "admin"
+			} else if iamRole, hasIAM := iam.AuthorizedEnvRole(r.Context(), s.LegacyProject()); hasIAM {
 				a.Role = iamRole
 			} else {
-				var role string
-				err := s.DB.QueryRowContext(r.Context(), "SELECT role FROM iam_memberships WHERE project_id=$1 AND user_id=$2", s.LegacyProject(), a.ID).Scan(&role)
-				if err == nil {
-					a.Role = role
-				} else if errors.Is(err, sql.ErrNoRows) && a.IsAdmin && strings.HasPrefix(r.URL.Path, menu.MenuPrefix) {
-					a.Role = "admin"
-				} else if errors.Is(err, sql.ErrNoRows) {
-					httpx.Fail(w, 403, "没有该环境的访问权限")
-					ok = false
-				} else {
+				lv, hasMember, err := iam.UserEnvLevel(r.Context(), s.DB, s.LegacyProject(), a.ID)
+				if err != nil {
 					httpx.InternalError(w, err)
+					ok = false
+				} else if hasMember {
+					a.Role = perm.LevelToLegacyRole(lv)
+				} else {
+					httpx.Fail(w, 403, "没有该环境的访问权限")
 					ok = false
 				}
 			}
 		}
 	}
 	v := httpx.PortalViewer{ID: a.ID, Username: a.Username, Name: a.Name, Role: a.Role, App: s.LegacyAppID(), Environment: s.LegacyProject()}
-	if ok && !admin && (r.URL.Path == menu.MenuPrefix+"/root" || r.URL.Path == originalSystem+"/login") {
-		codes, err := iamSvc.EffectiveMenuPermissions(r, a.ID)
-		if err != nil {
-			httpx.InternalError(w, err)
-			return v, false
-		}
-		v.Permissions = codes
-	}
 	return v, ok
 }
 func (s *Server) registerOriginalPortal(mux *http.ServeMux) {
@@ -73,7 +66,6 @@ func (s *Server) registerOriginalPortal(mux *http.ServeMux) {
 	salt.RegisterSalt(mux, s.DB, s.portalAccess, cipherOpts.ConfigKey)
 	iamSvc.RegisterAccountDirectory(mux)
 	s.UpgradeService().RegisterRoutes(mux)
-	iamSvc.RegisterAccessPolicies(mux, false)
 	for _, method := range []string{"GET", "PUT", "DELETE"} {
 		mux.HandleFunc(method+" "+originalSystem+"/login", s.portalLogin)
 	}

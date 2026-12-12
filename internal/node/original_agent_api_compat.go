@@ -9,6 +9,7 @@ import (
 	"hiops/internal/node/saltjob"
 
 	"hiops/internal/httpx"
+	"hiops/internal/iam"
 	"net"
 	"net/http"
 	"net/url"
@@ -44,7 +45,7 @@ func (a originalAgentAPI) fileCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if _, err = riskProjectSession(r, tx, r.Header.Get("userid"), r.PathValue("project"), "admin"); err != nil {
+	if _, err = iam.LockProjectSession(r, tx, r.Header.Get("userid"), r.PathValue("project"), "admin"); err != nil {
 		saltjob.OriginalAgentFailure(w, err)
 		return
 	}
@@ -160,7 +161,7 @@ func (a originalAgentAPI) checkConnectionPairs(w http.ResponseWriter, r *http.Re
 		return
 	}
 	defer tx.Rollback()
-	if _, err = riskProjectSession(r, tx, r.Header.Get("userid"), r.PathValue("project"), "admin"); err != nil {
+	if _, err = iam.LockProjectSession(r, tx, r.Header.Get("userid"), r.PathValue("project"), "admin"); err != nil {
 		saltjob.OriginalAgentFailure(w, err)
 		return
 	}

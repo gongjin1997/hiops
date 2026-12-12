@@ -15,7 +15,7 @@ import { EmptyState, ErrorState } from "@/components/States/States";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { LocalTabs } from "@/components/Tabs/Tabs";
 import { usePermissions } from "@/lib/auth";
-import { envHref, normalizeEnvClass, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
+import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
 import {
@@ -38,7 +38,7 @@ const ST = msg.apps.status;
 export function StackDetailPage() {
   const env = useRequiredEnvId();
   const { env: envObj } = useCurrentEnvironment();
-  const isProd = normalizeEnvClass(envObj?.class) === "production";
+  const prod = productionConfirmMeta(envObj, env);
   const { id } = useParams<{ id: string }>();
   const perms = usePermissions(env);
   const confirm = useConfirm();
@@ -56,18 +56,28 @@ export function StackDetailPage() {
   const logsQuery = useStackLogs(env, id, running);
   const opsQuery = useStackOps(env, id, tab === "ops" && !stack?.runGroupId);
 
-  const act = useAction((action: "cancel" | "retry" | "resume") => executeStackAction(env, id ?? "", action), {
-    invalidate: [appsKeys.stack(env, id ?? ""), appsKeys.stackLogs(env, id ?? ""), appsKeys.stacks(env)],
-  });
+  const act = useAction(
+    (payload: "cancel" | "retry" | "resume" | { action: "cancel" | "retry" | "resume"; confirmEnvironment?: string }) =>
+      typeof payload === "string"
+        ? executeStackAction(env, id ?? "", payload)
+        : executeStackAction(env, id ?? "", payload.action, { confirmEnvironment: payload.confirmEnvironment }),
+    {
+      invalidate: [appsKeys.stack(env, id ?? ""), appsKeys.stackLogs(env, id ?? ""), appsKeys.stacks(env)],
+    },
+  );
 
   const triggerCheck = useAction(() => triggerStackOpsStatusCheck(env, id ?? ""), {
     invalidate: [appsKeys.stackOps(env, id ?? "")],
     success: D.opsChecked,
   });
 
-  const runCmd = useAction((commandName: string) => runStackOpsCommand(env, id ?? "", commandName), {
-    onSuccess: (_, commandName) => void message.success(D.opsCmdSubmitted(commandName)),
-  });
+  const runCmd = useAction(
+    ({ commandName, confirmEnvironment }: { commandName: string; confirmEnvironment?: string }) =>
+      runStackOpsCommand(env, id ?? "", commandName, { confirmEnvironment }),
+    {
+      onSuccess: (_, vars) => void message.success(D.opsCmdSubmitted(vars.commandName)),
+    },
+  );
 
   const steps = useMemo(() => stack?.run?.steps ?? [], [stack?.run?.steps]);
   const activeStep = steps.find((st) => st.id === selectedStepId) ?? steps[0];
@@ -103,10 +113,8 @@ export function StackDetailPage() {
     void confirm({
       title: D.opsCmdConfirm(commandName),
       okText: D.opsRunCmd(commandName),
-      danger: isProd,
-      typeToConfirm: isProd ? envObj?.name || env : undefined,
-      productionLabel: isProd ? envObj?.name || env : undefined,
-      onOk: () => runCmd.mutateAsync(commandName),
+      ...prod.confirmProps,
+      onOk: () => runCmd.mutateAsync({ commandName, confirmEnvironment: prod.confirmEnvironment }),
     });
   };
 
@@ -149,7 +157,23 @@ export function StackDetailPage() {
           extra={
             <HStack>
               {canExec && (stack.status === "failed" || stack.status === "cancelled") && (
-                <Button type="primary" loading={act.isPending} onClick={() => void act.mutateAsync("retry")}>
+                <Button
+                  type="primary"
+                  loading={act.isPending}
+                  onClick={() => {
+                    if (prod.isProd) {
+                      void confirm({
+                        title: S.prodRetryTitle(stack.name),
+                        content: S.prodRetryBody,
+                        okText: S.retry,
+                        ...prod.confirmProps,
+                        onOk: () => act.mutateAsync({ action: "retry", confirmEnvironment: prod.confirmEnvironment }),
+                      });
+                      return;
+                    }
+                    void act.mutateAsync("retry");
+                  }}
+                >
                   {S.retry}
                 </Button>
               )}

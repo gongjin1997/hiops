@@ -25,7 +25,6 @@ const (
 	SSOSchema                  = ssoSchema
 	IdentityDirectorySchema    = identityDirectorySchema
 	AccountDirectorySchema     = accountDirectorySchema
-	StackConfigSourceRead      = stackConfigSourceRead
 )
 
 func AccessPoliciesSchema() string {
@@ -33,8 +32,6 @@ func AccessPoliciesSchema() string {
 }
 
 type (
-	BusinessRoute     = businessRoute
-	BusinessPolicyDB  = businessPolicyQuery
 	NativeAccount     = nativeAccount
 	AccountCredential = accountCredential
 	AccountUpdate     = accountUpdate
@@ -118,13 +115,8 @@ func (s *Service) totpService() totp.Service {
 		ActorAuth:  s.Actor,
 		SealSecret: s.sealSecret,
 		OpenSecret: s.openSecret,
-		IsAdminMFARequired: func(ctx context.Context, userID string) bool {
-			cfg := s.loadAuthSettings(ctx, s.DB)
-			if !cfg.EnforceAdminMFA {
-				return false
-			}
-			isPA, err := s.isPlatformAdminUser(ctx, userID)
-			return err == nil && isPA
+		IsAdminMFARequired: func(_ context.Context, _ string) bool {
+			return false
 		},
 	}
 }
@@ -164,10 +156,6 @@ func (s *Service) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h htt
 
 func (s *Service) RegisterTokens(m *http.ServeMux) {
 	s.tokenService().RegisterTokens(m)
-}
-
-func NewBusinessRoute(method, path string) BusinessRoute {
-	return businessRoute{Method: method, Path: path}
 }
 
 func authorizeChange(ctx context.Context, tx *sql.Tx, project, id, requested string) error {

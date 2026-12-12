@@ -6,9 +6,7 @@ import (
 	"net/http"
 	"strings"
 
-	"hiops/internal/approval"
 	deploy "hiops/internal/deploy/contract"
-	"hiops/internal/iam"
 	"hiops/internal/ops"
 )
 
@@ -37,10 +35,6 @@ type Service struct {
 	StackConfigClaimAllowed  func(ctx context.Context, tx *sql.Tx, order deploy.ModelFileOrder, host, target, credentialKey string) (bool, bool, error)
 	ModelFileClaimAllowed    func(ctx context.Context, tx *sql.Tx, env string, order deploy.ModelFileOrder, host, target, credentialKey string, observation bool) (bool, bool, error)
 	ModelInstallClaimAllowed func(ctx context.Context, tx *sql.Tx, project, app, actor, action, modelJob, modelTask, targetID string) (bool, bool, error)
-}
-
-func riskProjectSession(r *http.Request, tx *sql.Tx, actor, project, minRole string) (string, error) {
-	return approval.RiskProjectSession(r, tx, iam.LockLocalSession, actor, project, minRole)
 }
 
 func hasModelFileFingerprint(fp string) bool {

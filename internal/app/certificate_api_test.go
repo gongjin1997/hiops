@@ -120,6 +120,7 @@ func TestCertificateValidityWorkbookAndParameterSync(t *testing.T) {
 	if list := ok(call("GET", cert+"?pageNum=1&pageSize=10", nil, 200)).(map[string]any)["list"].([]any); len(list) != 2 {
 		t.Fatal("import multiplied records")
 	}
+	setTestPlatformAdmin(t, db, "initial-admin", false)
 	setTestEnvRole(t, db, "main", "initial-admin", "viewer")
 	if data := ok(call("GET", cert+"/expire", nil, 200)).([]any); data[0].(map[string]any)["certValue"] != "********" {
 		t.Fatal("certificate contents exposed")

@@ -129,8 +129,8 @@ func TestFlowP506BranchIsolationRetryResumeProtectedTargetAndDeliveryPlanPostgre
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/configs", map[string]any{"name": "c-canary", "environment": "canary", "content": "X=1\n"}, http.StatusCreated, &cfgCanary)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/configs", map[string]any{"name": "c-prod", "environment": "production", "content": "X=1\n"}, http.StatusCreated, &cfgProd)
 
-	// Protected custom target "canary" MUST be blocked from direct deploy step!
-	canaryResp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/workflows/templates", map[string]any{
+	// Z4: protected target "canary" executes directly without change approval when hosts belong to this environment.
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/workflows/templates", map[string]any{
 		"expectedRevision": 0,
 		"spec": map[string]any{
 			"name": "protected-canary-flow",
@@ -141,10 +141,23 @@ func TestFlowP506BranchIsolationRetryResumeProtectedTargetAndDeliveryPlanPostgre
 				}},
 			},
 		},
+	}, http.StatusCreated, nil)
+	// Z4: foreign / nonexistent host MUST be rejected with 422 (node.RequireHostsInEnvironment).
+	foreignResp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/workflows/templates", map[string]any{
+		"expectedRevision": 0,
+		"spec": map[string]any{
+			"name": "foreign-host-flow",
+			"steps": []map[string]any{
+				{"key": "d1", "kind": "deploy", "after": []string{}, "release": map[string]any{
+					"name": "foreign-deploy", "application": "flow-svc", "environment": "canary",
+					"artifactId": artID, "configVersionId": cfgCanary.VersionID, "nodeIds": []string{"nonexistent-foreign-node"},
+				}},
+			},
+		},
 	}, nil)
-	_ = canaryResp.Body.Close()
-	if canaryResp.StatusCode == http.StatusCreated {
-		t.Fatal("expected protected target 'canary' to be rejected in direct workflow deploy step")
+	_ = foreignResp.Body.Close()
+	if foreignResp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("expected foreign host to be rejected with 422, got %d", foreignResp.StatusCode)
 	}
 	// Non-protected target named "production" MUST succeed (no hardcoded string check)!
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/workflows/templates", map[string]any{

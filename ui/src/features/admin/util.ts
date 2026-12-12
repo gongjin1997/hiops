@@ -1,13 +1,21 @@
 // 系统管理分组纯辅助函数：级别映射、强临时密码生成、文件大小格式化与文本行解析。
 import type { Tone } from "@/lib/status";
 
-/** 将后端环境角色（admin/operator/viewer/auditor）归入三档环境级别（DESIGN.md 8.7）。 */
+/** 将后端环境角色/级别（admin/manage、operator/operate、viewer/read）归入三档环境级别（DESIGN.md 8.7）。 */
 export type EnvLevelRole = "admin" | "operator" | "viewer";
+export type EnvLevelCode = "manage" | "operate" | "read";
 
-export function normalizeEnvRole(role?: string): EnvLevelRole {
-  if (role === "admin") return "admin";
-  if (role === "operator") return "operator";
+export function normalizeEnvRole(role?: string, level?: string): EnvLevelRole {
+  const v = (level || role || "").trim().toLowerCase();
+  if (v === "admin" || v === "manage") return "admin";
+  if (v === "operator" || v === "operate") return "operator";
   return "viewer";
+}
+
+export function envRoleToLevel(role: EnvLevelRole): EnvLevelCode {
+  if (role === "admin") return "manage";
+  if (role === "operator") return "operate";
+  return "read";
 }
 
 /** 集成健康状态 -> 视觉色板。 */
