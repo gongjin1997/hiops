@@ -251,6 +251,10 @@ func (s *Service) handleCreateTemplate(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "模板名称不能为空")
 		return
 	}
+	if err := s.validateTemplateSteps(req.Steps, false); err != nil {
+		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
 	if req.Version == "" {
 		req.Version = "1.0.0"
 	}
@@ -331,6 +335,10 @@ func (s *Service) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.TrimSpace(req.Version) == "" {
 		req.Version = existing.Version
+	}
+	if err := s.validateTemplateSteps(req.Steps, false); err != nil {
+		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
+		return
 	}
 	req.ID = tplID
 	req.ReadOnly = false
@@ -429,6 +437,10 @@ func (s *Service) handleImportTemplate(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(r.Body).Decode(&env); err != nil || strings.TrimSpace(env.Template.Name) == "" {
 		httpx.Fail(w, http.StatusBadRequest, "导入模板 JSON 格式无效或缺少模板名称")
+		return
+	}
+	if err := s.validateTemplateSteps(env.Template.Steps, false); err != nil {
+		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
 	envID := r.PathValue("project")
@@ -531,6 +543,10 @@ func (s *Service) handleCreateComponent(w http.ResponseWriter, r *http.Request) 
 	var req ComponentRecord
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "组件名称不能为空")
+		return
+	}
+	if err := s.validateTemplateSteps(req.Steps, false); err != nil {
+		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
 	envID := r.PathValue("project")
@@ -705,6 +721,10 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 			httpx.Fail(w, http.StatusUnprocessableEntity, fmt.Sprintf("运行组成员模板 %s 不存在", mem.TemplateID))
 			return
 		}
+		if err := s.validateTemplateSteps(tpl.Steps, true); err != nil {
+			httpx.Fail(w, http.StatusUnprocessableEntity, fmt.Sprintf("运行组成员模板 %s：%s", tpl.Name, err.Error()))
+			return
+		}
 		var baseDeps []string
 		for _, dep := range mem.DependsOn {
 			if last, ok := memberLastStep[dep]; ok {
@@ -728,10 +748,7 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 				deps = append(deps, baseDeps...)
 			}
 			inp, _ := json.Marshal(st.Config)
-			stType := st.Type
-			if stType == "" {
-				stType = "startStep"
-			}
+			stType := strings.TrimSpace(st.Type)
 			steps = append(steps, execution.StepSpec{
 				Key:          sk,
 				Name:         tpl.Name + "/" + st.Name,
@@ -860,6 +877,10 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if err := s.validateTemplateSteps(tpl.Steps, true); err != nil {
+		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
 	steps := make([]execution.StepSpec, 0, len(tpl.Steps))
 	prev := ""
 	for i, st := range tpl.Steps {
@@ -871,10 +892,7 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 		if len(deps) == 0 && prev != "" {
 			deps = []string{prev}
 		}
-		stType := st.Type
-		if stType == "" {
-			stType = "startStep"
-		}
+		stType := strings.TrimSpace(st.Type)
 		inp, _ := json.Marshal(st.Config)
 		steps = append(steps, execution.StepSpec{
 			Key:          sk,
@@ -885,9 +903,6 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 			Policy:       st.Policy,
 		})
 		prev = sk
-	}
-	if len(steps) == 0 {
-		steps = []execution.StepSpec{{Key: "start", Name: "完成", ExecutorType: "startStep"}}
 	}
 	stackName := strings.TrimSpace(in.Name)
 	if stackName == "" {
@@ -1035,6 +1050,29 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 	st.Run = &run
 	s.recordEnvAudit(r.Context(), envID, actor, "deploy.stack."+action, id, map[string]any{"executionRunId": run.ID})
 	httpx.WriteJSON(w, http.StatusOK, st)
+}
+
+func (s *Service) validateTemplateSteps(steps []TemplateStep, requireNonEmpty bool) error {
+	if requireNonEmpty && len(steps) == 0 {
+		return errors.New("模板未包含任何步骤，不能创建部署堆栈")
+	}
+	for i, st := range steps {
+		label := fmt.Sprintf("第 %d 步", i+1)
+		if name := strings.TrimSpace(st.Name); name != "" {
+			label = fmt.Sprintf("第 %d 步（%s）", i+1, name)
+		}
+		t := strings.TrimSpace(st.Type)
+		if t == "" {
+			return fmt.Errorf("%s 缺少步骤类型（如为旧格式模板请先按统一步骤格式适配），无法执行", label)
+		}
+		if s.ExecutionService == nil || s.ExecutionService.Registry == nil {
+			return fmt.Errorf("%s 无法校验步骤类型 %q：执行内核未初始化", label, t)
+		}
+		if _, ok := s.ExecutionService.Registry.Get(t); !ok {
+			return fmt.Errorf("%s 的步骤类型 %q 不存在或尚未支持", label, t)
+		}
+	}
+	return nil
 }
 
 func loadTemplateByID(ctx context.Context, envDB *sql.DB, id string) (TemplateRecord, error) {
