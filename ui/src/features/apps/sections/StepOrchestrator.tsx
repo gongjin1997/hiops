@@ -1,12 +1,15 @@
 // 共享步骤编排器（DESIGN.md 5.15、7.4、R1）：供部署模板与组件模板共用；按后端已注册步骤类型渲染结构化属性表单，禁止原始 JSON。
+// 本环境暂不满足条件的步骤类型（没有在线执行节点、没有已登记脚本、没有容器集群）照样可以加：
+// 模板先于节点上线编排是常态。步骤卡片和属性面板标出缺的条件和“去配置”，部署时由预检和执行器拦下。
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
-import { App as AntdApp, Button, Dropdown, Input, InputNumber, Select, Tooltip } from "antd";
-import { ArrowDown, ArrowUp, Boxes, Plus, Trash2 } from "lucide-react";
+import { App as AntdApp, Button, Dropdown, Input, InputNumber, Select } from "antd";
+import { ArrowDown, ArrowUp, Boxes, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { msg } from "@/i18n";
 import { Mono } from "@/components/Display/Display";
 import { HostPicker } from "@/components/HostPicker/HostPicker";
 import { Grid, HStack, Label, SectionTitle, VStack } from "@/components/Layout/Layout";
+import { Notice } from "@/components/Notice/Notice";
 import { FormDrawer } from "@/components/Overlay/Forms";
 import { EmptyState } from "@/components/States/States";
 import { Tag } from "@/components/Status/Status";
@@ -36,6 +39,12 @@ export function StepOrchestrator({ env, steps, onChange, readOnly, allowInsertCo
   const typeLabelMap = useMemo(() => {
     const m = new Map<string, string>();
     for (const d of stepTypes.data ?? []) m.set(d.type, d.displayName || d.type);
+    return m;
+  }, [stepTypes.data]);
+  // 本环境暂不满足条件的类型：原因和去配置的地址
+  const unmet = useMemo(() => {
+    const m = new Map<string, { reason: string; fixPath?: string }>();
+    for (const d of stepTypes.data ?? []) if (d.available === false) m.set(d.type, { reason: d.unavailableReason || S.unmetDefault, fixPath: d.fixPath });
     return m;
   }, [stepTypes.data]);
 
@@ -97,6 +106,8 @@ export function StepOrchestrator({ env, steps, onChange, readOnly, allowInsertCo
   };
 
   const libraryMenuItems = useMemo(() => {
+    if (stepTypes.isLoading) return [{ key: "_loading", label: msg.common.loading, disabled: true }];
+    if (stepTypes.isError) return [{ key: "_error", label: S.libraryError, onClick: () => void stepTypes.refetch() }];
     const list = (stepTypes.data ?? []).filter((d) => !d.deprecated);
     if (list.length === 0) {
       return [{ key: "_empty", label: S.libraryEmpty, disabled: true }];
@@ -113,40 +124,29 @@ export function StepOrchestrator({ env, steps, onChange, readOnly, allowInsertCo
       key: cat,
       label: S.categories[cat] ?? cat,
       children: items.map((d) => {
+        const name = d.displayName || d.type;
         const available = d.available !== false;
-        if (available) {
-          return {
-            key: d.type,
-            label: d.displayName || d.type,
-            onClick: () => addStep(d.type, d.displayName || d.type),
-          };
-        }
         return {
           key: d.type,
-          label: (
-            <Tooltip title={d.unavailableReason}>
-              <div className={s.libItemDisabled}>
-                <div>
-                  <div>{d.displayName || d.type}</div>
-                  {d.unavailableReason && <div className={s.libItemReason}>{d.unavailableReason}</div>}
-                </div>
-                {d.fixPath && (
-                  <Link
-                    to={d.fixPath}
-                    className={s.libFixLink}
-                    onClick={(ev) => ev.stopPropagation()}
-                  >
-                    {S.goConfig}
-                  </Link>
-                )}
+          onClick: () => addStep(d.type, name),
+          label: available ? name : (
+            <div className={s.libItem}>
+              <div>
+                <div>{name}</div>
+                <div className={s.libItemReason}>{S.unmetHint(d.unavailableReason || S.unmetDefault)}</div>
               </div>
-            </Tooltip>
+              {d.fixPath && (
+                <Link to={d.fixPath} className={s.libFixLink} onClick={(ev) => ev.stopPropagation()}>
+                  {S.goConfig}
+                </Link>
+              )}
+            </div>
           ),
         };
       }),
     }));
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stepTypes.data, steps]);
+  }, [stepTypes.data, stepTypes.isLoading, stepTypes.isError, steps]);
 
   const approvedScripts = useMemo(
     () => (scripts.data ?? []).filter((sc) => (sc.scriptStatus || sc.status) === "approved" || !sc.scriptStatus),
@@ -197,9 +197,15 @@ export function StepOrchestrator({ env, steps, onChange, readOnly, allowInsertCo
               >
                 <HStack gap={8} nowrap>
                   <span className={s.stepIdx}>{idx + 1}</span>
-                  <div>
+                  <div className={s.stepText}>
                     <div className={s.strong}>{st.name}</div>
                     <div className={s.muted}>{typeLabelMap.get(st.type) ?? st.type}</div>
+                    {unmet.has(st.type) && (
+                      <div className={s.stepWarn}>
+                        <TriangleAlert size={12} aria-hidden />
+                        <span>{unmet.get(st.type)?.reason}</span>
+                      </div>
+                    )}
                   </div>
                 </HStack>
                 {!readOnly && (
@@ -252,6 +258,15 @@ export function StepOrchestrator({ env, steps, onChange, readOnly, allowInsertCo
           ) : (
             <div className={s.stepPanel}>
               <SectionTitle extra={<Tag>{typeLabelMap.get(activeStep.type) ?? activeStep.type}</Tag>}>{activeStep.name}</SectionTitle>
+              {unmet.has(activeStep.type) && (
+                <Notice
+                  type="warning"
+                  title={unmet.get(activeStep.type)?.reason}
+                  action={unmet.get(activeStep.type)?.fixPath ? <Link to={unmet.get(activeStep.type)!.fixPath!}>{S.goConfig}</Link> : undefined}
+                >
+                  {S.unmetBody}
+                </Notice>
+              )}
               <Grid cols={2}>
                 <VStack gap={4}>
                   <Label>{S.name}</Label>

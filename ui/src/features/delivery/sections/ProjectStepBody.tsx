@@ -3,14 +3,14 @@ import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { Button, Checkbox, Form, Input, Segmented } from "antd";
 import { msg } from "@/i18n";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, LOADED, RowActions, type Column } from "@/components/DataTable/DataTable";
 import { CopyText, Duration, Mono, Person, Time } from "@/components/Display/Display";
 import { HexGrid, HexLegend, hexSizeFor, type HexGroup } from "@/components/Hex/HexGrid";
 import { Descriptions, KeyValueStrip } from "@/components/Info/Info";
 import { HStack, SectionTitle, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
 import { useConfirm } from "@/components/Overlay/Confirm";
-import { FormModal } from "@/components/Overlay/Forms";
+import { FormModal, ReasonModal } from "@/components/Overlay/Forms";
 import { SegmentBar } from "@/components/Progress/Progress";
 import { EmptyState } from "@/components/States/States";
 import { StatusDot, Tag } from "@/components/Status/Status";
@@ -45,7 +45,6 @@ import { checkStatusTone, execStatusTone, isPrecheckWaivable, planItemRemark, pr
 import s from "../delivery.module.css";
 
 const D = msg.delivery;
-const READY_QUERY = { isLoading: false, isFetching: false, error: null, refetch: () => undefined };
 
 function countHexStates(groups: HexGroup[]): Record<string, number> {
   const counts: Record<string, number> = {};
@@ -351,7 +350,6 @@ function PrecheckStep({
   const [view, setView] = useState<"table" | "hex">("table");
   const [hidden, setHidden] = useState<string[]>([]);
   const [waiveItem, setWaiveItem] = useState<PrecheckItem | null>(null);
-  const [waiveReason, setWaiveReason] = useState("");
 
   const genPlan = useAction(() => generateProjectPlan(env, project.id), {
     invalidate: [deliveryKeys.project(env, project.id)],
@@ -366,10 +364,7 @@ function PrecheckStep({
     {
       invalidate: [deliveryKeys.precheck(env, project.targetVersionId), deliveryKeys.project(env, project.id)],
       success: D.precheck.waived,
-      onSuccess: () => {
-        setWaiveItem(null);
-        setWaiveReason("");
-      },
+      onSuccess: () => setWaiveItem(null),
     },
   );
 
@@ -424,7 +419,7 @@ function PrecheckStep({
         ]}
         data={project.planItems ?? []}
         rowKey={(r) => r.id}
-        query={READY_QUERY}
+        query={LOADED}
         empty={{ title: D.precheck.planEmpty, description: D.precheck.planEmptyDesc }}
       />
 
@@ -509,25 +504,17 @@ function PrecheckStep({
         />
       )}
 
-      <FormModal
+      <ReasonModal
         open={waiveItem !== null}
         title={waiveItem ? D.precheck.waiveTitle(waiveItem.checkName) : ""}
+        placeholder={D.detail.reason}
         submitText={D.precheck.waive}
         submitting={doWaive.isPending}
-        onClose={() => {
-          setWaiveItem(null);
-          setWaiveReason("");
-        }}
-        onSubmit={() => {
-          if (!waiveItem || !precheck.data || !waiveReason.trim()) return;
-          void doWaive.mutateAsync({ runId: precheck.data.id, itemId: waiveItem.id, reason: waiveReason.trim() });
-        }}
+        onClose={() => setWaiveItem(null)}
+        onSubmit={(reason) => waiveItem && precheck.data && doWaive.mutateAsync({ runId: precheck.data.id, itemId: waiveItem.id, reason })}
       >
-        <VStack gap={8}>
-          <p>{D.detail.waiveBody}</p>
-          <Input.TextArea rows={3} value={waiveReason} onChange={(e) => setWaiveReason(e.target.value)} placeholder={D.detail.reason} />
-        </VStack>
-      </FormModal>
+        <p>{D.detail.waiveBody}</p>
+      </ReasonModal>
     </VStack>
   );
 }
@@ -540,17 +527,13 @@ function DeployRunStep({ env, project, canExec }: { env: string; project: Delive
   const [view, setView] = useState<"table" | "hex">("table");
   const [hidden, setHidden] = useState<string[]>([]);
   const [reasonModal, setReasonModal] = useState<{ action: "skip" | "waive"; item: PlanItem } | null>(null);
-  const [reason, setReason] = useState("");
 
   const act = useAction(
     ({ action, planItemId, text }: { action: string; planItemId?: string; text?: string }) =>
       executeProjectAction(env, project.id, action, { planItemId, reason: text }),
     {
       invalidate: [deliveryKeys.project(env, project.id)],
-      onSuccess: () => {
-        setReasonModal(null);
-        setReason("");
-      },
+      onSuccess: () => setReasonModal(null),
     },
   );
 
@@ -684,30 +667,22 @@ function DeployRunStep({ env, project, canExec }: { env: string; project: Delive
           ]}
           data={filtered}
           rowKey={(r) => r.id}
-          query={READY_QUERY}
+          query={LOADED}
           empty={{ title: D.run.empty, description: D.run.emptyDesc }}
         />
       )}
 
-      <FormModal
+      <ReasonModal
         open={reasonModal !== null}
         title={reasonModal ? (reasonModal.action === "skip" ? D.detail.skipTitle(reasonModal.item.serviceName) : D.detail.waiveTitle(reasonModal.item.serviceName)) : ""}
+        placeholder={D.detail.reason}
         submitText={reasonModal ? D.detail.actions[reasonModal.action] : msg.common.ok}
         submitting={act.isPending}
-        onClose={() => {
-          setReasonModal(null);
-          setReason("");
-        }}
-        onSubmit={() => {
-          if (!reasonModal || !reason.trim()) return;
-          void act.mutateAsync({ action: reasonModal.action, planItemId: reasonModal.item.id, text: reason.trim() });
-        }}
+        onClose={() => setReasonModal(null)}
+        onSubmit={(text) => reasonModal && act.mutateAsync({ action: reasonModal.action, planItemId: reasonModal.item.id, text })}
       >
-        <VStack gap={8}>
-          {reasonModal?.action === "waive" && <p>{D.detail.waiveBody}</p>}
-          <Input.TextArea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder={D.detail.reason} />
-        </VStack>
-      </FormModal>
+        {reasonModal?.action === "waive" && <p>{D.detail.waiveBody}</p>}
+      </ReasonModal>
     </VStack>
   );
 }
@@ -764,7 +739,7 @@ function VerifyStep({ env, project, canExec }: { env: string; project: DeliveryP
         ]}
         data={items}
         rowKey={(r) => r.id}
-        query={READY_QUERY}
+        query={LOADED}
         empty={{ title: D.run.empty }}
       />
     </VStack>
@@ -890,7 +865,7 @@ function AcceptStep({ env, project, canExec }: { env: string; project: DeliveryP
             ]}
             data={project.waivers ?? []}
             rowKey={(r) => r.id}
-            query={READY_QUERY}
+            query={LOADED}
             empty={{ title: msg.common.empty }}
           />
         </>

@@ -1,15 +1,15 @@
 // 编排运行详情（DESIGN.md 7.14，P7）：展示各步骤状态、关联发布/变更链接与事件日志，支持重试失败步骤、续跑与终止。
 import { useMemo, useState } from "react";
 import { Link, useParams } from "react-router";
-import { Button, Input, Skeleton } from "antd";
+import { Button, Skeleton } from "antd";
 import { msg } from "@/i18n";
 import { CardBody, CardHead, Pane, SplitCard } from "@/components/Card/Card";
-import { DataTable, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, LOADED, type Column } from "@/components/DataTable/DataTable";
 import { Mono, Person, Time } from "@/components/Display/Display";
 import { ObjectPanel } from "@/components/Info/Info";
 import { HStack, SectionTitle, VStack } from "@/components/Layout/Layout";
 import { LogViewer } from "@/components/Log/LogViewer";
-import { FormModal } from "@/components/Overlay/Forms";
+import { ReasonModal } from "@/components/Overlay/Forms";
 import { EmptyState, ErrorState } from "@/components/States/States";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { usePermissions } from "@/lib/auth";
@@ -23,7 +23,6 @@ import s from "../release.module.css";
 const W = msg.release.workflows;
 const D = W.detailPage;
 const ST = msg.release.status;
-const READY_QUERY = { isLoading: false, isFetching: false, error: null, refetch: () => undefined };
 
 export function WorkflowRunDetailPage() {
   const env = useRequiredEnvId();
@@ -33,17 +32,13 @@ export function WorkflowRunDetailPage() {
 
   const query = useWorkflowRun(env, id);
   const [modal, setModal] = useState<{ action: "cancel" | "retry" | "resume"; label: string } | null>(null);
-  const [reason, setReason] = useState("");
 
   const act = useAction(
     ({ action, text }: { action: "cancel" | "retry" | "resume"; text: string }) => workflowRunAction(env, id ?? "", action, { reason: text }),
     {
       invalidate: [releaseKeys.workflowRun(env, id ?? ""), releaseKeys.workflows(env)],
       success: D.actionDone,
-      onSuccess: () => {
-        setModal(null);
-        setReason("");
-      },
+      onSuccess: () => setModal(null),
     },
   );
 
@@ -124,7 +119,7 @@ export function WorkflowRunDetailPage() {
         <CardBody scroll>
           <VStack gap={16}>
             <SectionTitle>{D.stepsTitle}</SectionTitle>
-            <DataTable<FlowStepRow> columns={stepCols} data={steps} rowKey={(r) => r.key} query={READY_QUERY} empty={{ title: msg.common.empty }} />
+            <DataTable<FlowStepRow> columns={stepCols} data={steps} rowKey={(r) => r.key} query={LOADED} empty={{ title: msg.common.empty }} />
 
             <SectionTitle>{D.eventsTitle}</SectionTitle>
             {logLines.length === 0 ? (
@@ -136,22 +131,16 @@ export function WorkflowRunDetailPage() {
         </CardBody>
       </Pane>
 
-      <FormModal
+      <ReasonModal
         open={modal !== null}
         title={modal?.label ?? ""}
+        placeholder={D.reasonLabel}
         submitText={modal?.label ?? msg.common.ok}
+        danger={modal?.action === "cancel"}
         submitting={act.isPending}
-        onClose={() => {
-          setModal(null);
-          setReason("");
-        }}
-        onSubmit={() => {
-          if (!modal || reason.trim().length < 2) return;
-          void act.mutateAsync({ action: modal.action, text: reason.trim() });
-        }}
-      >
-        <Input.TextArea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder={D.reasonLabel} />
-      </FormModal>
+        onClose={() => setModal(null)}
+        onSubmit={(text) => modal && act.mutateAsync({ action: modal.action, text })}
+      />
     </SplitCard>
   );
 }

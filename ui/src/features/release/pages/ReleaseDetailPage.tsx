@@ -4,7 +4,7 @@ import { useNavigate, useParams } from "react-router";
 import { Button, Progress, Skeleton } from "antd";
 import { msg } from "@/i18n";
 import { CardBody, CardHead, Pane, SplitCard } from "@/components/Card/Card";
-import { DataTable, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, LOADED, type Column } from "@/components/DataTable/DataTable";
 import { Mono, Time } from "@/components/Display/Display";
 import { ObjectPanel } from "@/components/Info/Info";
 import { HStack, SectionTitle, VStack } from "@/components/Layout/Layout";
@@ -24,7 +24,6 @@ import s from "../release.module.css";
 const R = msg.release.releases;
 const D = R.detailPage;
 const ST = msg.release.status;
-const READY_QUERY = { isLoading: false, isFetching: false, error: null, refetch: () => undefined };
 
 export function ReleaseDetailPage() {
   const env = useRequiredEnvId();
@@ -163,7 +162,7 @@ export function ReleaseDetailPage() {
               ]}
             />
             <SectionTitle>{D.nodesTitle}</SectionTitle>
-            <DataTable<ReleaseNodeTask> columns={nodeCols} data={nodes} rowKey={(r) => r.id} query={READY_QUERY} empty={{ title: msg.common.empty }} />
+            <DataTable<ReleaseNodeTask> columns={nodeCols} data={nodes} rowKey={(r) => r.id} query={LOADED} empty={{ title: msg.common.empty }} />
 
             <SectionTitle>{D.logsTitle}</SectionTitle>
             {logLines.length === 0 ? (

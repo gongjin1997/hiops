@@ -92,6 +92,10 @@ export const apps = {
     steps: {
       library: "添加步骤",
       libraryEmpty: "当前环境暂无可用步骤类型",
+      libraryError: "步骤类型读取失败，点此重试",
+      unmetDefault: "本环境暂不满足这个步骤的执行条件",
+      unmetHint: (reason: string) => `${reason}，可以先编排`,
+      unmetBody: "可以先编排、保存模板；部署前要补齐，否则部署预检和执行会在这一步拦下。",
       goConfig: "去配置",
       fromComponent: "从组件插入",
       componentTitle: "选择要插入的组件",

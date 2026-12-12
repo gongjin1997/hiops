@@ -3,7 +3,7 @@
 // 抽屉、对话框：页脚靠右，“取消、保存”。服务端返回的非字段错误显示在操作行上方的错误提示条里。
 import { useEffect, type ReactNode } from "react";
 import { useBlocker } from "react-router";
-import { Button, Drawer, Modal } from "antd";
+import { Button, Drawer, Form, Input, Modal } from "antd";
 import { msg } from "@/i18n";
 import { Notice } from "@/components/Notice/Notice";
 import { useConfirm } from "./Confirm";
@@ -141,5 +141,61 @@ export function FormModal({ open, title, onClose, onSubmit, submitting, submitTe
         </div>
       )}
     </Modal>
+  );
+}
+
+/**
+ * 填写理由的对话框（终止、跳过、豁免、立即执行、回放……）：理由必填，至少 min 个字，
+ * 没填够时在输入框下面直接说明，不再出现“点了确定没反应”（2026-12-12）。
+ * 成功后由调用方的动作关掉对话框（onSuccess 里把打开状态清掉）。
+ */
+export function ReasonModal({
+  open, title, label, placeholder, submitText, danger, min = 2, submitting, onClose, onSubmit, children,
+}: {
+  open: boolean;
+  title: ReactNode;
+  label?: string;
+  placeholder?: string;
+  submitText?: ReactNode;
+  danger?: boolean;
+  min?: number;
+  submitting?: boolean;
+  onClose: () => void;
+  onSubmit: (reason: string) => unknown;
+  /** 理由上方的说明（影响范围等） */
+  children?: ReactNode;
+}) {
+  const [form] = Form.useForm<{ reason: string }>();
+  useEffect(() => {
+    if (open) form.resetFields();
+  }, [open, form]);
+  const submit = () =>
+    void form
+      .validateFields()
+      .then((v) => onSubmit(v.reason.trim()))
+      .catch(() => undefined);
+  return (
+    <FormModal open={open} title={title} submitText={submitText ?? msg.common.ok} submitting={submitting} danger={danger} onClose={onClose} onSubmit={submit}>
+      {children}
+      <Form form={form} layout="vertical" requiredMark onFinish={submit}>
+        <Form.Item
+          name="reason"
+          label={label ?? msg.common.reason}
+          rules={[
+            {
+              validator: (_, v: string | undefined) => {
+                const n = (v ?? "").trim().length;
+                if (n === 0) return Promise.reject(new Error(msg.common.reasonRequired));
+                if (n < min) return Promise.reject(new Error(msg.common.reasonMin(min)));
+                return Promise.resolve();
+              },
+            },
+          ]}
+          required
+        >
+          <Input.TextArea rows={3} placeholder={placeholder ?? msg.common.reasonPlaceholder} showCount maxLength={500} autoFocus />
+        </Form.Item>
+      </Form>
+    </FormModal>
   );
 }

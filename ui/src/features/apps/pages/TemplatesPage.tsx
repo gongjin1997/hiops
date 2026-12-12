@@ -7,7 +7,7 @@ import { msg } from "@/i18n";
 import { Card } from "@/components/Card/Card";
 import { DataTable, NameLink, RowActions, type Column } from "@/components/DataTable/DataTable";
 import { Mono, Time } from "@/components/Display/Display";
-import { HStack, Label, VStack } from "@/components/Layout/Layout";
+import { Field, HStack, Label, VStack } from "@/components/Layout/Layout";
 import { FormDrawer, FormModal } from "@/components/Overlay/Forms";
 import { Tag } from "@/components/Status/Status";
 import { CardTabs } from "@/components/Tabs/Tabs";
@@ -53,6 +53,7 @@ export function TemplatesPage({ tab = "basic" }: { tab?: "basic" | "run-groups" 
 
   const [rgOpen, setRgOpen] = useState(false);
   const [rgName, setRgName] = useState("");
+  const [rgTried, setRgTried] = useState(false);
   const [rgDesc, setRgDesc] = useState("");
   const [rgMembers, setRgMembers] = useState<RunGroupMember[]>([]);
 
@@ -214,7 +215,10 @@ export function TemplatesPage({ tab = "basic" }: { tab?: "basic" | "run-groups" 
   ];
 
   const submitGroup = async () => {
-    if (!rgName.trim()) return;
+    if (!rgName.trim()) {
+      setRgTried(true);
+      return;
+    }
     if (rgMembers.length === 0 || rgMembers.some((m) => !m.templateId)) {
       void message.error(T.groupNeedMember);
       return;
@@ -290,6 +294,7 @@ export function TemplatesPage({ tab = "basic" }: { tab?: "basic" | "run-groups" 
                   icon={<Plus size={15} />}
                   onClick={() => {
                     setRgName("");
+                    setRgTried(false);
                     setRgDesc("");
                     setRgMembers([{ key: "m1", templateId: templates.data?.[0]?.id ?? "", dependsOn: [] }]);
                     setRgOpen(true);
@@ -343,10 +348,9 @@ export function TemplatesPage({ tab = "basic" }: { tab?: "basic" | "run-groups" 
         onSubmit={() => void submitGroup()}
       >
         <VStack gap={16}>
-          <VStack gap={4}>
-            <Label>{T.groupName}</Label>
-            <Input value={rgName} onChange={(e) => setRgName(e.target.value)} />
-          </VStack>
+          <Field label={T.groupName} required error={rgTried && !rgName.trim() ? msg.common.fieldRequired(T.groupName) : undefined}>
+            <Input value={rgName} status={rgTried && !rgName.trim() ? "error" : undefined} onChange={(e) => setRgName(e.target.value)} />
+          </Field>
           <VStack gap={4}>
             <Label>{T.groupDesc}</Label>
             <Input.TextArea rows={2} value={rgDesc} onChange={(e) => setRgDesc(e.target.value)} />

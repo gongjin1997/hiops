@@ -11,6 +11,9 @@
 .end { justify-content: flex-end; }
 .section { font-size: var(--hi-font-size-lg); line-height: var(--hi-line-height-lg); font-weight: 600; }
 .label { font-weight: 600; }
+.req { margin-right: var(--hi-space-4); color: var(--hi-color-error); font-weight: 400; }
+.field { display: flex; flex-direction: column; gap: var(--hi-space-4); min-width: 0; }
+.fieldError { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-error); }
 .sub { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text-tertiary); }
 .push { margin-left: auto; }
 .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--hi-space-16) var(--hi-space-24); }

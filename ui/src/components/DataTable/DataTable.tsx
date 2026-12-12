@@ -30,6 +30,9 @@ export interface QueryLike {
   refetch: () => unknown;
 }
 
+/** 表格数据已经由上层查询读好（详情里的子表）时传这个：不显示加载、刷新和重试。 */
+export const LOADED: QueryLike = { isLoading: false, isFetching: false, error: null, refetch: () => undefined };
+
 export interface DataTableProps<T> {
   columns: Column<T>[];
   rowKey: (row: T) => string;

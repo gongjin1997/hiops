@@ -1,14 +1,14 @@
 // 分批变更详情（DESIGN.md 7.12，P3）：查看每个批次关联发布状态、操作历史时间线，执行放行下一批、重试失败批次、放弃剩余批次、验收与取消。
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { Button, Input, Skeleton } from "antd";
+import { Button, Skeleton } from "antd";
 import { msg } from "@/i18n";
 import { CardBody, CardHead, Pane, SplitCard } from "@/components/Card/Card";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, LOADED, RowActions, type Column } from "@/components/DataTable/DataTable";
 import { Mono, Person, Time } from "@/components/Display/Display";
 import { ObjectPanel, Timeline } from "@/components/Info/Info";
 import { HStack, SectionTitle, VStack } from "@/components/Layout/Layout";
-import { FormModal } from "@/components/Overlay/Forms";
+import { ReasonModal } from "@/components/Overlay/Forms";
 import { EmptyState, ErrorState } from "@/components/States/States";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { usePermissions } from "@/lib/auth";
@@ -29,7 +29,6 @@ const C = msg.release.changes;
 const D = C.detailPage;
 const ST = msg.release.changeState;
 const RST = msg.release.status;
-const READY_QUERY = { isLoading: false, isFetching: false, error: null, refetch: () => undefined };
 
 type ActionKind = "release" | "retry-batch" | "abandon-remaining" | "accept" | "cancel";
 
@@ -44,7 +43,6 @@ export function ChangeDetailPage() {
 
   const query = useChange(env, id);
   const [modal, setModal] = useState<{ kind: ActionKind; label: string } | null>(null);
-  const [reason, setReason] = useState("");
 
   const act = useAction(
     ({ kind, text, revision }: { kind: ActionKind; text: string; revision: number }) =>
@@ -54,10 +52,7 @@ export function ChangeDetailPage() {
     {
       invalidate: [releaseKeys.change(env, id ?? ""), releaseKeys.changes(env)],
       success: D.actionDone,
-      onSuccess: () => {
-        setModal(null);
-        setReason("");
-      },
+      onSuccess: () => setModal(null),
     },
   );
 
@@ -155,7 +150,7 @@ export function ChangeDetailPage() {
         <CardBody scroll>
           <VStack gap={20}>
             <SectionTitle>{D.batchesTitle}</SectionTitle>
-            <DataTable<ChangeBatch> columns={batchCols} data={batches} rowKey={(r) => `${r.index}:${r.releaseId}`} query={READY_QUERY} empty={{ title: D.noBatches }} />
+            <DataTable<ChangeBatch> columns={batchCols} data={batches} rowKey={(r) => `${r.index}:${r.releaseId}`} query={LOADED} empty={{ title: D.noBatches }} />
 
             <SectionTitle>{D.historyTitle}</SectionTitle>
             {history.length === 0 ? (
@@ -174,24 +169,15 @@ export function ChangeDetailPage() {
         </CardBody>
       </Pane>
 
-      <FormModal
+      <ReasonModal
         open={modal !== null}
         title={modal ? D.reasonTitle(modal.label) : ""}
+        placeholder={D.reasonLabel}
         submitText={modal?.label ?? msg.common.ok}
         submitting={act.isPending}
-        onClose={() => {
-          setModal(null);
-          setReason("");
-        }}
-        onSubmit={() => {
-          if (!modal || reason.trim().length < 2) return;
-          void act.mutateAsync({ kind: modal.kind, text: reason.trim(), revision: plan.revision });
-        }}
-      >
-        <VStack gap={8}>
-          <Input.TextArea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder={D.reasonLabel} />
-        </VStack>
-      </FormModal>
+        onClose={() => setModal(null)}
+        onSubmit={(text) => modal && act.mutateAsync({ kind: modal.kind, text, revision: plan.revision })}
+      />
     </SplitCard>
   );
 }

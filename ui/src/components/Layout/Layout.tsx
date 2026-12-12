@@ -38,7 +38,23 @@ export function SectionTitle({ children, extra }: { children: ReactNode; extra?:
 }
 
 /** 字段名样式的短标签（600）。 */
-export const Label = ({ children }: { children: ReactNode }) => <span className={s.label}>{children}</span>;
+export const Label = ({ children, required }: { children: ReactNode; required?: boolean }) => (
+  <span className={s.label}>
+    {required && <span className={s.req} aria-hidden>*</span>}
+    {children}
+  </span>
+);
+
+/** 不走 antd Form 的表单项：标签（必填带星号）、控件、错误说明。提交时缺项就在这里写出来，不再静默不提交。 */
+export function Field({ label, required, error, children }: { label: ReactNode; required?: boolean; error?: ReactNode; children: ReactNode }) {
+  return (
+    <div className={s.field}>
+      <Label required={required}>{label}</Label>
+      {children}
+      {error && <span className={s.fieldError} role="alert">{error}</span>}
+    </div>
+  );
+}
 /** 辅助说明（12/20 辅助色）。 */
 export const Sub = ({ children }: { children: ReactNode }) => <span className={s.sub}>{children}</span>;
 /** 把后面的元素推到右侧。 */

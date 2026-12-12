@@ -6,7 +6,7 @@ import { msg } from "@/i18n";
 import { Card } from "@/components/Card/Card";
 import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
 import { Time } from "@/components/Display/Display";
-import { Grid, Label, VStack } from "@/components/Layout/Layout";
+import { Field, Grid, Label, VStack } from "@/components/Layout/Layout";
 import { useConfirm } from "@/components/Overlay/Confirm";
 import { FormDrawer } from "@/components/Overlay/Forms";
 import { Tag } from "@/components/Status/Status";
@@ -32,6 +32,7 @@ export function ComponentsPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [viewing, setViewing] = useState<ComponentTemplate | null>(null);
   const [name, setName] = useState("");
+  const [tried, setTried] = useState(false);
   const [category, setCategory] = useState("");
   const [description, setDescription] = useState("");
   const [steps, setSteps] = useState<TemplateStep[]>([]);
@@ -111,6 +112,7 @@ export function ComponentsPage() {
               icon={<Plus size={15} />}
               onClick={() => {
                 setName("");
+                setTried(false);
                 setCategory("");
                 setDescription("");
                 setSteps([]);
@@ -137,7 +139,10 @@ export function ComponentsPage() {
         submitting={save.isPending}
         onClose={() => setCreateOpen(false)}
         onSubmit={() => {
-          if (!name.trim()) return;
+          if (!name.trim()) {
+            setTried(true);
+            return;
+          }
           if (steps.length === 0) {
             void message.error(C.needStep);
             return;
@@ -147,10 +152,9 @@ export function ComponentsPage() {
       >
         <VStack gap={16}>
           <Grid cols={2}>
-            <VStack gap={4}>
-              <Label>{C.name}</Label>
-              <Input value={name} onChange={(e) => setName(e.target.value)} />
-            </VStack>
+            <Field label={C.name} required error={tried && !name.trim() ? msg.common.fieldRequired(C.name) : undefined}>
+              <Input value={name} status={tried && !name.trim() ? "error" : undefined} onChange={(e) => setName(e.target.value)} />
+            </Field>
             <VStack gap={4}>
               <Label>{C.category}</Label>
               <Input value={category} onChange={(e) => setCategory(e.target.value)} />

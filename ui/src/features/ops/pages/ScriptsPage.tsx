@@ -8,7 +8,7 @@ import { Card } from "@/components/Card/Card";
 import { CodeEditor } from "@/components/Code/Code";
 import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
 import { CopyText, Mono, Time } from "@/components/Display/Display";
-import { Grid, Label, VStack } from "@/components/Layout/Layout";
+import { Field, Grid, Label, VStack } from "@/components/Layout/Layout";
 import { useConfirm } from "@/components/Overlay/Confirm";
 import { FormDrawer } from "@/components/Overlay/Forms";
 import { StatusDot, Tag } from "@/components/Status/Status";
@@ -48,6 +48,7 @@ export function ScriptsPage() {
   const accounts = useExecutionAccounts(env);
 
   const [editing, setEditing] = useState<OpsScript | "new" | null>(null);
+  const [tried, setTried] = useState(false);
   const [name, setName] = useState("");
   const [desc, setDesc] = useState("");
   const [type, setType] = useState("shell");
@@ -101,6 +102,7 @@ export function ScriptsPage() {
     setType("shell");
     setExecUser("");
     setContent("#!/usr/bin/env bash\nset -euo pipefail\n");
+    setTried(false);
     setEditing("new");
   };
 
@@ -110,6 +112,7 @@ export function ScriptsPage() {
     setType(r.type || "shell");
     setExecUser(r.executeUser ?? "");
     setContent(r.content ?? "");
+    setTried(false);
     setEditing(r);
   };
 
@@ -214,16 +217,18 @@ export function ScriptsPage() {
         submitting={save.isPending}
         onClose={() => setEditing(null)}
         onSubmit={() => {
-          if (!name.trim() || !content.trim()) return;
+          if (!name.trim() || !content.trim()) {
+            setTried(true);
+            return;
+          }
           void save.mutateAsync();
         }}
       >
         <VStack gap={16}>
           <Grid cols={2}>
-            <VStack gap={4}>
-              <Label>{S.name}</Label>
-              <Input value={name} onChange={(e) => setName(e.target.value)} />
-            </VStack>
+            <Field label={S.name} required error={tried && !name.trim() ? msg.common.fieldRequired(S.name) : undefined}>
+              <Input value={name} status={tried && !name.trim() ? "error" : undefined} onChange={(e) => setName(e.target.value)} />
+            </Field>
             <VStack gap={4}>
               <Label>{S.type}</Label>
               <Select
@@ -250,8 +255,7 @@ export function ScriptsPage() {
               <Input value={desc} onChange={(e) => setDesc(e.target.value)} />
             </VStack>
           </Grid>
-          <VStack gap={4}>
-            <Label>{S.content}</Label>
+          <Field label={S.content} required error={tried && !content.trim() ? msg.common.fieldRequired(S.content) : undefined}>
             <CodeEditor
               value={content}
               onChange={setContent}
@@ -259,7 +263,7 @@ export function ScriptsPage() {
               ariaLabel={S.content}
               minHeight={320}
             />
-          </VStack>
+          </Field>
         </VStack>
       </FormDrawer>
     </Card>

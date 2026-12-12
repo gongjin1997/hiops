@@ -4,7 +4,7 @@ import { Link, useParams } from "react-router";
 import { App as AntdApp, Button, Skeleton } from "antd";
 import { msg } from "@/i18n";
 import { CardBody, CardHead, Pane, SplitCard } from "@/components/Card/Card";
-import { DataTable, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, LOADED, type Column } from "@/components/DataTable/DataTable";
 import { CopyText, Mono, Person, Time } from "@/components/Display/Display";
 import { Descriptions, ObjectPanel } from "@/components/Info/Info";
 import { HStack, SectionTitle, VStack } from "@/components/Layout/Layout";
@@ -34,7 +34,6 @@ import s from "../apps.module.css";
 const S = msg.apps.stacks;
 const D = S.detailPage;
 const ST = msg.apps.status;
-const READY_QUERY = { isLoading: false, isFetching: false, error: null, refetch: () => undefined };
 
 export function StackDetailPage() {
   const env = useRequiredEnvId();
@@ -197,7 +196,7 @@ export function StackDetailPage() {
                     columns={targetCols}
                     data={activeStep.targets ?? []}
                     rowKey={(r) => r.id}
-                    query={READY_QUERY}
+                    query={LOADED}
                     empty={{ title: msg.common.empty }}
                   />
                 </>
@@ -286,7 +285,7 @@ export function StackDetailPage() {
               ]}
               data={paramEntries}
               rowKey={(r) => r.key}
-              query={READY_QUERY}
+              query={LOADED}
               empty={{ title: D.noParams }}
             />
           )}

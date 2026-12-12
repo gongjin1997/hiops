@@ -156,6 +156,7 @@ export const admin = {
       prodHint: "此环境类型为“生产”，执行发布、部署与高风险运维动作时需输入环境名称确认。",
     },
     members: {
+      selfBlocked: "不能调整或移除自己，请让本环境的另一位管理员处理",
       search: "搜索姓名或登录名",
       add: "添加成员",
       addTitle: "添加环境成员",

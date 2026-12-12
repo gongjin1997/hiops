@@ -79,11 +79,11 @@ export function EnvMembersSection({ envId }: { envId: string }) {
         const isSelf = me.data?.user.id === r.id;
         return (
           <div className={s.inlineRow}>
-            <RowAction disabled={isSelf} onClick={() => setEditing(r)}>
+            <RowAction disabled={isSelf} disabledReason={isSelf ? M.selfBlocked : undefined} onClick={() => setEditing(r)}>
               {M.adjustLevel}
             </RowAction>
             {isSelf ? (
-              <RowAction disabled danger>{C.remove}</RowAction>
+              <RowAction disabled disabledReason={M.selfBlocked} danger>{C.remove}</RowAction>
             ) : (
               <Popconfirm
                 title={M.removeTitle(r.name)}
