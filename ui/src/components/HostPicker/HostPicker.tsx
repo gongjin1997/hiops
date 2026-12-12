@@ -1,0 +1,278 @@
+// 主机选择（DESIGN.md 5.3“大量对象不用下拉”、7.10 文件分发、8.1 选择主机）：字段显示已选主机的标签和“选择主机”链接按钮；
+// 点开选择抽屉（宽 720）：顶部筛选，中间可分页、可多选的表格，底部“已选 12 台”和“取消、确定”；支持粘贴 IP 列表批量选中，
+// 每台主机显示执行通道。已退役的主机不能选（7.6）。
+// 数据来自 GET /api/v1/environments/{env}/hosts（主机资产，平台里唯一的主机身份）。
+import { useMemo, useState } from "react";
+import { Button, Checkbox, Input } from "antd";
+import { useQuery } from "@tanstack/react-query";
+import { ClipboardList, X } from "lucide-react";
+import { msg } from "@/i18n";
+import { api, itemsOf } from "@/lib/request/client";
+import { envApi } from "@/lib/env";
+import { DataTable, type Column } from "@/components/DataTable/DataTable";
+import { FormDrawer } from "@/components/Overlay/Forms";
+import { LinkButton } from "@/components/IconButton/IconButton";
+import { FilterSelect, SearchInput } from "@/components/Toolbar/Toolbar";
+import { Notice } from "@/components/Notice/Notice";
+import { Tag } from "@/components/Status/Status";
+import { Mono } from "@/components/Display/Display";
+import s from "./hostPicker.module.css";
+
+const T = msg.assets.hostPicker;
+
+/** 选择器需要的主机字段（与主机资产接口一致的子集）。 */
+export interface PickerHost {
+  id: string;
+  hostName: string;
+  address: string;
+  channelType: string;
+  goNodeOnline: boolean;
+  goNodeId?: string;
+  saltMinionId?: string;
+  lifecycleStatus: string;
+}
+
+/** 执行通道标签：每条通道一个小标签，带状态点（在线、离线、状态未知）；都没有时写“未接入”。 */
+export function ChannelTags({ host }: { host: Pick<PickerHost, "channelType" | "goNodeOnline" | "goNodeId" | "saltMinionId"> }) {
+  const agent = !!host.goNodeId || host.channelType === "agent";
+  const salt = !!host.saltMinionId || host.channelType === "salt";
+  if (!agent && !salt) return <span className={s.none}>{T.channelNone}</span>;
+  return (
+    <span className={s.tags}>
+      {agent && (
+        <span title={host.goNodeOnline ? T.agentOnline : T.agentOffline}>
+          <Tag icon={<i className={[s.dot, host.goNodeOnline ? s.on : s.off].join(" ")} aria-hidden />}>{T.agent}</Tag>
+        </span>
+      )}
+      {salt && (
+        <span title={T.saltUnknown}>
+          <Tag icon={<i className={s.dot} aria-hidden />}>{T.salt}</Tag>
+        </span>
+      )}
+    </span>
+  );
+}
+
+const hostsKey = (env: string) => [env, "assets", "hosts"] as const;
+
+/** 本环境的主机资产（与资产管理的主机列表共用缓存）。 */
+function useEnvHosts(env: string, enabled: boolean) {
+  return useQuery({
+    queryKey: hostsKey(env),
+    queryFn: () => api.get<{ items: PickerHost[]; total: number }>(envApi(env, "/hosts")),
+    select: (d) => itemsOf(d),
+    enabled: enabled && !!env,
+    staleTime: 15_000,
+  });
+}
+
+/** 把粘贴的文本拆成主机名或 IP 列表（空白、逗号、分号分隔）。 */
+export function splitHostList(text: string): string[] {
+  return [...new Set(text.split(/[\s,;，；]+/).map((t) => t.trim()).filter(Boolean))];
+}
+
+export interface HostPickerProps {
+  env: string;
+  /** 已选主机：按 valueKey 取主机的编号或主机名 */
+  value: string[];
+  onChange: (value: string[]) => void;
+  /** 值用主机编号（默认）还是主机名（执行通道按节点名称寻址的作业用主机名） */
+  valueKey?: "id" | "hostName";
+  /** 只能选有 Go Agent 通道的主机（运维作业经 Go Agent 执行） */
+  requireAgent?: boolean;
+  disabled?: boolean;
+  /** 表单校验失败时的状态 */
+  status?: "error";
+  id?: string;
+}
+
+const VISIBLE_TAGS = 8;
+
+export function HostPicker({ env, value, onChange, valueKey = "id", requireAgent, disabled, status, id }: HostPickerProps) {
+  const [open, setOpen] = useState(false);
+  const hosts = useEnvHosts(env, true);
+  const byKey = useMemo(() => new Map((hosts.data ?? []).map((h) => [valueKey === "id" ? h.id : h.hostName, h])), [hosts.data, valueKey]);
+  const shown = value.slice(0, VISIBLE_TAGS);
+  const rest = value.length - shown.length;
+
+  return (
+    <div className={[s.field, status === "error" ? s.fieldError : ""].join(" ")} id={id}>
+      {value.length > 0 && (
+        <span className={s.chips}>
+          {shown.map((v) => {
+            const h = byKey.get(v);
+            return (
+              <span key={v} className={s.chip}>
+                <span className={s.chipName}>{h?.hostName ?? v}</span>
+                {h?.address && <Mono>{h.address}</Mono>}
+                {!disabled && (
+                  <button type="button" className={s.chipX} aria-label={T.removeOne(h?.hostName ?? v)} onClick={() => onChange(value.filter((x) => x !== v))}>
+                    <X size={12} aria-hidden />
+                  </button>
+                )}
+              </span>
+            );
+          })}
+          {rest > 0 && <span className={s.more}>{T.moreCount(rest)}</span>}
+        </span>
+      )}
+      <span className={s.actions}>
+        <LinkButton onClick={() => setOpen(true)} disabled={disabled}>{value.length ? T.change : T.choose}</LinkButton>
+        {value.length > 1 && !disabled && <LinkButton onClick={() => onChange([])}>{T.clearAll}</LinkButton>}
+      </span>
+      {open && (
+        <PickerDrawer
+          hosts={hosts.data ?? []}
+          query={hosts}
+          initial={value}
+          valueKey={valueKey}
+          requireAgent={requireAgent}
+          onCancel={() => setOpen(false)}
+          onConfirm={(v) => {
+            onChange(v);
+            setOpen(false);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function PickerDrawer({ hosts, query, initial, valueKey, requireAgent, onCancel, onConfirm }: {
+  hosts: PickerHost[];
+  query: { isLoading: boolean; isFetching: boolean; error: unknown; refetch: () => unknown };
+  initial: string[];
+  valueKey: "id" | "hostName";
+  requireAgent?: boolean;
+  onCancel: () => void;
+  onConfirm: (v: string[]) => void;
+}) {
+  const keyOf = (h: PickerHost) => (valueKey === "id" ? h.id : h.hostName);
+  const [selected, setSelected] = useState<string[]>(initial);
+  const [q, setQ] = useState("");
+  const [channel, setChannel] = useState<string | undefined>();
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [paste, setPaste] = useState("");
+  const [pasteResult, setPasteResult] = useState<{ matched: number; missing: string[] } | null>(null);
+
+  const unusable = (h: PickerHost) => h.lifecycleStatus === "retired" || (!!requireAgent && !(h.goNodeId || h.channelType === "agent"));
+
+  const filtered = useMemo(() => {
+    const terms = splitHostList(q.toLowerCase());
+    return hosts.filter((h) => {
+      if (channel && h.channelType !== channel) return false;
+      if (!terms.length) return true;
+      const name = h.hostName.toLowerCase();
+      return terms.some((t) => name.includes(t) || h.address.includes(t));
+    });
+  }, [hosts, q, channel]);
+  const pageRows = filtered.slice((page - 1) * pageSize, page * pageSize);
+
+  const applyPaste = () => {
+    const list = splitHostList(paste);
+    const add: string[] = [];
+    const missing: string[] = [];
+    for (const t of list) {
+      const h = hosts.find((x) => x.address === t || x.hostName === t);
+      if (h && !unusable(h)) add.push(keyOf(h));
+      else missing.push(t);
+    }
+    setSelected((cur) => [...new Set([...cur, ...add])]);
+    setPasteResult({ matched: add.length, missing });
+  };
+
+  // 勾选列自己画：选择跨页保留，也不需要表格的批量操作条
+  const picked = new Set(selected);
+  const usableOnPage = pageRows.filter((h) => !unusable(h)).map(keyOf);
+  const allOnPage = usableOnPage.length > 0 && usableOnPage.every((k) => picked.has(k));
+  const someOnPage = usableOnPage.some((k) => picked.has(k));
+  const toggle = (k: string, on: boolean) => setSelected((cur) => (on ? [...new Set([...cur, k])] : cur.filter((x) => x !== k)));
+  const togglePage = (on: boolean) =>
+    setSelected((cur) => (on ? [...new Set([...cur, ...usableOnPage])] : cur.filter((x) => !usableOnPage.includes(x))));
+
+  const columns: Column<PickerHost>[] = [
+    {
+      key: "pick",
+      width: 48,
+      title: (
+        <Checkbox checked={allOnPage} indeterminate={!allOnPage && someOnPage} disabled={!usableOnPage.length}
+          onChange={(e) => togglePage(e.target.checked)} aria-label={T.selectPage} />
+      ),
+      render: (_, h) => (
+        <Checkbox checked={picked.has(keyOf(h))} disabled={unusable(h)} onChange={(e) => toggle(keyOf(h), e.target.checked)}
+          aria-label={T.selectOne(h.hostName)} />
+      ),
+    },
+    { key: "name", title: T.cols.name, render: (_, h) => <span className={s.rowName}>{h.hostName}</span> },
+    { key: "ip", title: T.cols.ip, render: (_, h) => <Mono>{h.address}</Mono> },
+    { key: "channel", title: T.cols.channel, render: (_, h) => <ChannelTags host={h} /> },
+    {
+      key: "note", title: T.cols.note,
+      render: (_, h) => (h.lifecycleStatus === "retired" ? T.retired : unusable(h) ? T.noAgent : msg.common.empty),
+    },
+  ];
+
+  return (
+    <FormDrawer
+      open
+      title={T.title}
+      onClose={onCancel}
+      onSubmit={() => onConfirm(selected)}
+      submitText={msg.common.ok}
+      dirty={false}
+      extraFooter={<span className={s.footCount}>{T.selectedCount(selected.length)}</span>}
+    >
+      <div className={s.drawerBody}>
+        <div className={s.bar}>
+          <SearchInput value={q} onChange={(v) => { setQ(v); setPage(1); }} placeholder={T.search} width={240} />
+          <FilterSelect
+            label={T.channel}
+            value={channel}
+            onChange={(v) => { setChannel(v); setPage(1); }}
+            options={[{ value: "agent", label: T.agent }, { value: "salt", label: T.salt }, { value: "none", label: T.channelNone }]}
+          />
+          <span className={s.grow} />
+          <Button icon={<ClipboardList size={16} aria-hidden />} onClick={() => setPasteOpen((v) => !v)}>{T.paste}</Button>
+        </div>
+        {pasteOpen && (
+          <div className={s.paste}>
+            <Input.TextArea
+              value={paste}
+              onChange={(e) => setPaste(e.target.value)}
+              placeholder={T.pastePlaceholder}
+              autoSize={{ minRows: 3, maxRows: 6 }}
+              aria-label={T.paste}
+            />
+            <div className={s.pasteBar}>
+              <Button onClick={applyPaste} disabled={!paste.trim()}>{T.pasteApply}</Button>
+              {pasteResult && (
+                <span className={s.pasteNote}>
+                  {T.pasteMatched(pasteResult.matched)}
+                  {pasteResult.missing.length > 0 && T.pasteMissing(pasteResult.missing.length, pasteResult.missing.slice(0, 5).join(msg.common.listSep))}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+        {requireAgent && <Notice type="info">{T.agentOnlyNote}</Notice>}
+        <DataTable<PickerHost>
+          columns={columns}
+          rowKey={keyOf}
+          data={pageRows}
+          query={query}
+          total={filtered.length}
+          page={page}
+          pageSize={pageSize}
+          onPageChange={(p, ps) => { setPage(p); setPageSize(ps); }}
+          inset
+          density="compact"
+          empty={{ title: T.empty, description: T.emptyDesc }}
+          noMatch={(q || channel) ? { title: T.noMatch, onClear: () => { setQ(""); setChannel(undefined); } } : false}
+          ariaLabel={T.title}
+        />
+      </div>
+    </FormDrawer>
+  );
+}

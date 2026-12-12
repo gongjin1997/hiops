@@ -1,0 +1,624 @@
+// 资产管理分组的接口（只调用 /api/v1；类型对照 Go 处理函数手写，OpenAPI 里没有结构）。
+// 主机资产 internal/cmdb/host/lifecycle.go；业务拓扑、进程、动态分组、资产模型 internal/cmdb/catalog/api_v1.go；
+// 区域规则 internal/cmdb/catalog/region_rules.go；基础数据 internal/configcenter/api_v1.go；
+// Go Agent 节点 internal/release/catalog.go；接入凭证 internal/node/enroll；Salt internal/node/saltapi；
+// 已安装服务 internal/node/installed_services.go；本地服务与 Agent 维护 internal/node/node_lifecycle.go、enroll/agent_install.go。
+import { useQuery } from "@tanstack/react-query";
+import { api, apiUrl, enc, itemsOf, newIdempotencyKey } from "@/lib/request/client";
+import { envApi } from "@/lib/env";
+import { isApiError } from "@/lib/request/errors";
+
+// ───────────── 主机资产 ─────────────
+
+export type HostLifecycle = "planned" | "active" | "maintenance" | "retired";
+export type HostChannel = "agent" | "salt" | "none";
+
+/** 资源申请（approval_resource_requests）：2026-12-11 起改为“登记使用、归还”（D24）。 */
+export interface HostRequest {
+  id: string;
+  assetId: string;
+  assetName: string;
+  requester: string;
+  requesterName: string;
+  purpose: string;
+  state: "requested" | "assigned" | "rejected" | "returned" | "withdrawn" | string;
+  revision: number;
+  reason: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Host {
+  id: string;
+  hostName: string;
+  address: string;
+  lifecycleStatus: HostLifecycle | string;
+  retiredAt?: string;
+  retireReason?: string;
+  revision: number;
+  channelType: HostChannel | string;
+  goNodeId?: string;
+  goNodeEnvironment?: string;
+  goNodeOnline: boolean;
+  saltMasterId?: number;
+  saltMinionId?: string;
+  enterpriseId?: string;
+  regionId?: string;
+  regionCode?: string;
+  regionName?: string;
+  securityZoneId?: string;
+  securityZoneName?: string;
+  businessGroup?: string;
+  topologyNode?: string;
+  osInfo?: string;
+  arch?: string;
+  cpu?: number;
+  memoryBytes?: number;
+  nativeAssetId?: string;
+  activeRequest?: HostRequest;
+  /** 字段来源：采集、手工、规则（键是字段名） */
+  fieldSources?: Record<string, unknown>;
+}
+
+export interface HostInput {
+  hostName: string;
+  address: string;
+  lifecycleStatus?: string;
+  regionId?: string;
+  securityZoneId?: string;
+  businessGroup?: string;
+  description?: string;
+}
+
+export interface HistoryEntry {
+  seq: number;
+  action: string;
+  reason: string;
+  revision: number;
+  at: string;
+  actor: string;
+}
+
+export const assetKeys = {
+  hosts: (env: string) => [env, "assets", "hosts"] as const,
+  host: (env: string, id: string) => [env, "assets", "hosts", id] as const,
+  hostRequests: (env: string, id: string) => [env, "assets", "hosts", id, "requests"] as const,
+  history: (env: string, id: string) => [env, "assets", "history", id] as const,
+  topology: (env: string) => [env, "assets", "topology"] as const,
+  masterData: (env: string) => [env, "assets", "master-data"] as const,
+  regionRules: (env: string) => [env, "assets", "region-rules"] as const,
+  processes: (env: string) => [env, "assets", "processes"] as const,
+  groups: (env: string) => [env, "assets", "dynamic-groups"] as const,
+  models: (env: string) => [env, "assets", "models"] as const,
+  nodes: (env: string) => [env, "assets", "nodes"] as const,
+  enrollments: (env: string) => [env, "assets", "enrollments"] as const,
+  incidents: (env: string) => [env, "assets", "incidents"] as const,
+  saltMasters: (env: string) => [env, "assets", "salt", "masters"] as const,
+  saltBindings: (env: string) => [env, "assets", "salt", "bindings"] as const,
+  saltFiles: (env: string) => [env, "assets", "salt", "files"] as const,
+  hostServices: (env: string) => [env, "assets", "host-services"] as const,
+  serviceOps: (env: string, node: string, app: string) => [env, "assets", "host-services", node, app] as const,
+  managedFiles: (env: string, node: string) => [env, "assets", "nodes", node, "managed-files"] as const,
+  executions: (env: string, object: string) => [env, "assets", "executions", object] as const,
+};
+
+export const useHosts = (env: string) =>
+  useQuery({
+    queryKey: assetKeys.hosts(env),
+    queryFn: () => api.get<{ items: Host[]; total: number }>(envApi(env, "/hosts")),
+    select: (d) => itemsOf(d),
+    staleTime: 15_000,
+  });
+
+export const useHost = (env: string, id: string | undefined) =>
+  useQuery({
+    queryKey: assetKeys.host(env, id ?? ""),
+    queryFn: () => api.get<Host>(envApi(env, `/hosts/${enc(id ?? "")}`)),
+    enabled: !!id,
+  });
+
+export const createHost = (env: string, body: HostInput) => api.post<Host>(envApi(env, "/hosts"), body);
+
+export const setHostLifecycle = (env: string, id: string, status: string, reason: string) =>
+  api.put<Host>(envApi(env, `/hosts/${enc(id)}/lifecycle`), { status, reason });
+
+export const useHostRequests = (env: string, id: string) =>
+  useQuery({
+    queryKey: assetKeys.hostRequests(env, id),
+    queryFn: () => api.get<{ items: HostRequest[] }>(envApi(env, `/hosts/${enc(id)}/requests`)),
+    select: (d) => itemsOf(d),
+  });
+
+/** 登记使用：填写用途（D24 起直接生效；后端还在按申请处理时状态显示为待处理）。 */
+export const registerHostUse = (env: string, id: string, purpose: string) =>
+  api.post<HostRequest>(envApi(env, `/hosts/${enc(id)}/requests`), { purpose, reason: purpose }, { idempotencyKey: newIdempotencyKey() });
+
+/** 归还（或撤回未生效的登记）：资产命令 request.return / request.withdraw。 */
+export const closeHostUse = (env: string, req: HostRequest, reason: string) =>
+  api.post<{ id: string }>(
+    envApi(env, "/inventory/commands"),
+    { action: req.state === "requested" ? "request.withdraw" : "request.return", id: req.id, revision: req.revision, reason },
+    { idempotencyKey: newIdempotencyKey() },
+  );
+
+/** 资产属性的修改历史（来自审计）；没有历史时服务端返回 404，这里当作空列表。 */
+export const useObjectHistory = (env: string, id: string) =>
+  useQuery({
+    queryKey: assetKeys.history(env, id),
+    queryFn: async () => {
+      try {
+        return await api.get<HistoryEntry[]>(envApi(env, `/inventory/${enc(id)}/history`));
+      } catch (e) {
+        if (isApiError(e) && e.status === 404) return [];
+        throw e;
+      }
+    },
+  });
+
+// ───────────── 业务拓扑、基础数据、区域规则 ─────────────
+
+export interface TopologyNode {
+  id: string;
+  name: string;
+  parentId?: string;
+  level?: string;
+  hostIds?: string[];
+  description?: string;
+}
+
+export const useTopology = (env: string) =>
+  useQuery({
+    queryKey: assetKeys.topology(env),
+    queryFn: () => api.get<{ items: TopologyNode[] }>(envApi(env, "/cmdb/topology")),
+    select: (d) => itemsOf(d),
+    staleTime: 60_000,
+  });
+
+export const createTopologyNode = (env: string, body: { name: string; parentId?: string; level?: string; hostIds?: string[]; description?: string }) =>
+  api.post<TopologyNode>(envApi(env, "/cmdb/topology"), body);
+
+export const deleteTopologyNode = (env: string, id: string) => api.delete<unknown>(envApi(env, `/cmdb/topology/${enc(id)}`));
+
+/** 基础数据（企业、区域、安全域）：config_master_data 的 payload。 */
+export interface MasterDataItem {
+  id: string;
+  sourceId?: string;
+  sourceType?: string;
+  sourceName?: string;
+  sourceParentId?: string;
+  code?: string;
+  description?: string;
+}
+
+export type MasterLevel = "enterprise" | "region" | "zone" | "other";
+
+export function masterLevel(t: string | undefined): MasterLevel {
+  switch ((t ?? "").toLowerCase()) {
+    case "enterprise":
+    case "tenant":
+    case "company":
+      return "enterprise";
+    case "region":
+      return "region";
+    case "security_domain":
+    case "security_area":
+    case "security_zone":
+      return "zone";
+    default:
+      return "other";
+  }
+}
+
+export const useMasterData = (env: string) =>
+  useQuery({
+    queryKey: assetKeys.masterData(env),
+    queryFn: () => api.get<{ items: MasterDataItem[] }>(envApi(env, "/master-data")),
+    select: (d) => itemsOf(d),
+    staleTime: 60_000,
+    retry: false,
+  });
+
+export interface RegionRule {
+  id: string;
+  name: string;
+  priority: number;
+  enabled?: boolean;
+  cidrs?: string[];
+  hostnamePatterns?: string[];
+  labels?: Record<string, string>;
+  targetRegion?: string;
+  targetSecurityZone?: string;
+  targetTopologyNode?: string;
+  description?: string;
+  updatedBy?: string;
+  updatedAt?: string;
+}
+
+export type RegionRuleInput = Pick<RegionRule, "name" | "priority" | "enabled" | "cidrs" | "hostnamePatterns" | "targetRegion" | "targetSecurityZone" | "targetTopologyNode" | "description">;
+
+export interface ReclassifyItem {
+  hostId: string;
+  hostName: string;
+  address: string;
+  matchedRuleId?: string;
+  matchedRuleName?: string;
+  before: Record<string, string>;
+  after: Record<string, string>;
+  changedFields?: string[];
+  skippedManualFields?: string[];
+  willChange: boolean;
+}
+
+export interface ReclassifyReport {
+  preview: boolean;
+  totalHosts: number;
+  matchedHosts: number;
+  updatedHosts: number;
+  items: ReclassifyItem[];
+}
+
+export const useRegionRules = (env: string) =>
+  useQuery({
+    queryKey: assetKeys.regionRules(env),
+    queryFn: () => api.get<{ items: RegionRule[] }>(envApi(env, "/region-rules")),
+    select: (d) => itemsOf(d),
+  });
+
+export const saveRegionRule = (env: string, id: string | undefined, body: RegionRuleInput) =>
+  id ? api.put<RegionRule>(envApi(env, `/region-rules/${enc(id)}`), body) : api.post<RegionRule>(envApi(env, "/region-rules"), body);
+
+export const deleteRegionRule = (env: string, id: string) => api.delete<unknown>(envApi(env, `/region-rules/${enc(id)}`));
+
+export const reclassify = (env: string, apply: boolean, hostIds: string[] = []) =>
+  api.post<ReclassifyReport>(envApi(env, `/region-rules/reclassify/${apply ? "apply" : "preview"}`), { hostIds, includeManual: false });
+
+// ───────────── 进程、动态分组、资产模型 ─────────────
+
+export interface ProcessDef {
+  id: string;
+  name: string;
+  processName?: string;
+  port?: number;
+  workDir?: string;
+  hostNames?: string[];
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export type ProcessInput = { name: string; processName: string; port: number; workDir: string; hostNames: string[] };
+
+export const useProcesses = (env: string) =>
+  useQuery({
+    queryKey: assetKeys.processes(env),
+    queryFn: () => api.get<{ items: ProcessDef[] }>(envApi(env, "/cmdb/processes")),
+    select: (d) => itemsOf(d),
+  });
+
+export const saveProcess = (env: string, id: string | undefined, body: ProcessInput) =>
+  id ? api.put<ProcessDef>(envApi(env, `/cmdb/processes/${enc(id)}`), body) : api.post<ProcessDef>(envApi(env, "/cmdb/processes"), body);
+
+export const deleteProcess = (env: string, id: string) => api.delete<unknown>(envApi(env, `/cmdb/processes/${enc(id)}`));
+
+export interface DynamicGroup {
+  id: string;
+  name: string;
+  matchField?: string;
+  matchPattern?: string;
+  description?: string;
+  /** 服务端按 Go Agent 节点名称预览命中的主机 */
+  matchedHosts?: string[];
+}
+
+export type DynamicGroupInput = { name: string; matchField: string; matchPattern: string; description: string };
+
+export const useDynamicGroups = (env: string) =>
+  useQuery({
+    queryKey: assetKeys.groups(env),
+    queryFn: () => api.get<{ items: DynamicGroup[] }>(envApi(env, "/cmdb/dynamic-groups")),
+    select: (d) => itemsOf(d),
+  });
+
+export const saveDynamicGroup = (env: string, id: string | undefined, body: DynamicGroupInput) =>
+  id ? api.put<DynamicGroup>(envApi(env, `/cmdb/dynamic-groups/${enc(id)}`), body) : api.post<DynamicGroup>(envApi(env, "/cmdb/dynamic-groups"), body);
+
+export const deleteDynamicGroup = (env: string, id: string) => api.delete<unknown>(envApi(env, `/cmdb/dynamic-groups/${enc(id)}`));
+
+export interface AssetModel {
+  id: string;
+  code: string;
+  name: string;
+  groupName?: string;
+  description?: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export type AssetModelInput = { code: string; name: string; groupName: string; description: string };
+
+export const useModels = (env: string) =>
+  useQuery({
+    queryKey: assetKeys.models(env),
+    queryFn: () => api.get<{ items: AssetModel[] }>(envApi(env, "/cmdb/models"), { query: { pageSize: 200 } }),
+    select: (d) => itemsOf(d),
+  });
+
+export const saveModel = (env: string, id: string | undefined, body: AssetModelInput) =>
+  id ? api.put<AssetModel>(envApi(env, `/cmdb/models/${enc(id)}`), body) : api.post<AssetModel>(envApi(env, "/cmdb/models"), body);
+
+export const deleteModel = (env: string, id: string) => api.delete<unknown>(envApi(env, `/cmdb/models/${enc(id)}`));
+
+// ───────────── 执行节点：Go Agent ─────────────
+
+export interface AgentNode {
+  id: string;
+  projectId: string;
+  name: string;
+  /** 部署目标（如 staging、production） */
+  environment: string;
+  address: string;
+  status: "registered" | "online" | "offline" | string;
+  lastSeen?: string | null;
+  disabledAt?: string | null;
+}
+
+export const useAgentNodes = (env: string, enabled = true) =>
+  useQuery({
+    queryKey: assetKeys.nodes(env),
+    queryFn: () => api.get<{ items: AgentNode[] }>(envApi(env, "/nodes")),
+    select: (d) => itemsOf(d),
+    enabled,
+    retry: false,
+  });
+
+/** 节点状态：已停用的节点后端也报 offline，这里按 disabledAt 区分。 */
+export const agentStatus = (n: AgentNode): string => (n.disabledAt ? "disabled" : n.status);
+
+export const rotateNode = (env: string, id: string) => api.post<AgentNode & { token: string }>(envApi(env, `/nodes/${enc(id)}/rotate`), {});
+
+export const disableNode = (env: string, id: string) => api.post<AgentNode>(envApi(env, `/nodes/${enc(id)}/offline`), {});
+
+export const provisionNode = (env: string, id: string, action: "install" | "upgrade" | "uninstall", version: string) =>
+  api.post<{ id: string; status: string }>(envApi(env, `/nodes/${enc(id)}/provision`), { action, version });
+
+export const readProvision = (env: string, node: string, id: string) =>
+  api.get<{ action: string; status: string; version: string; sha256?: string; observedSha256?: string }>(envApi(env, `/nodes/${enc(node)}/provision/${enc(id)}`));
+
+export interface ManagedNodeFile {
+  path?: string;
+  destination?: string;
+  sha256?: string;
+  [k: string]: unknown;
+}
+
+export const useManagedNodeFiles = (env: string, node: string | undefined) =>
+  useQuery({
+    queryKey: assetKeys.managedFiles(env, node ?? ""),
+    queryFn: () => api.get<unknown>(envApi(env, `/nodes/${enc(node ?? "")}/managed-files`)),
+    enabled: !!node,
+  });
+
+// ───────────── 主机接入 ─────────────
+
+export interface Enrollment {
+  id: string;
+  nodeId: string;
+  name: string;
+  address: string;
+  environment: string;
+  status: "issued" | "claimed" | "online" | "revoked" | "expired" | string;
+  expiresAt: string;
+  /** 只在签发时返回一次 */
+  token?: string;
+}
+
+export const useEnrollments = (env: string, enabled = true) =>
+  useQuery({
+    queryKey: assetKeys.enrollments(env),
+    queryFn: () => api.get<{ items: Enrollment[] } | Enrollment[]>(envApi(env, "/node-enrollments")),
+    select: (d) => itemsOf(d),
+    enabled,
+    refetchInterval: 5_000,
+  });
+
+export const issueEnrollment = (env: string, body: { name: string; address: string; environment: string; nodeId?: string; replaceCredential?: boolean }) =>
+  api.post<Enrollment>(envApi(env, "/node-enrollments"), body);
+
+export const revokeEnrollment = (env: string, id: string) => api.post<Enrollment>(envApi(env, `/node-enrollments/${enc(id)}/revoke`), {});
+
+/** Go Agent 发行文件的下载地址（需要登录会话，浏览器直接下载）。 */
+export const agentDownloadUrl = (env: string) => apiUrl(envApi(env, "/node-enrollments/agent"));
+
+// ───────────── 告警（节点健康的“告警”档） ─────────────
+
+export interface Incident {
+  id: number;
+  kind: string;
+  sourceId: string;
+  name: string;
+  state: string;
+  sourceResolvedAt?: string | null;
+}
+
+/** 未恢复的告警事件；没有查看权限时当作没有。 */
+export const useOpenIncidents = (env: string) =>
+  useQuery({
+    queryKey: assetKeys.incidents(env),
+    queryFn: async () => {
+      try {
+        return await api.get<Incident[]>(envApi(env, "/incidents"));
+      } catch (e) {
+        if (isApiError(e) && (e.status === 403 || e.status === 404)) return [];
+        throw e;
+      }
+    },
+    select: (d) => (Array.isArray(d) ? d : []).filter((i) => !i.sourceResolvedAt && i.state !== "closed" && i.state !== "resolved"),
+    staleTime: 30_000,
+    retry: false,
+  });
+
+// ───────────── Salt ─────────────
+
+export interface SaltMaster {
+  id: number;
+  endpoint: string;
+  address: string;
+  username: string;
+  hasPassword: boolean;
+  status: string;
+  running: string;
+  revision: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SaltBinding {
+  assetId: string;
+  hostName: string;
+  hostIp: string;
+  masterId: number;
+  masterIp: string;
+  minionId: string;
+  bindingVersion: string;
+  updatedAt: string;
+}
+
+export interface SaltFileRule {
+  assetId: string;
+  source: string;
+  destination: string;
+  sha256: string;
+  bindingVersion: string;
+  masterRevision: number;
+  ruleVersion: string;
+}
+
+export const useSaltMasters = (env: string) =>
+  useQuery({
+    queryKey: assetKeys.saltMasters(env),
+    queryFn: () => api.get<{ items: SaltMaster[] }>(envApi(env, "/salt/masters")),
+    select: (d) => itemsOf(d),
+  });
+
+export const createSaltMaster = (env: string, body: { endpoint: string; address: string; username: string; password: string }) =>
+  api.post<SaltMaster>(envApi(env, "/salt/masters"), body);
+
+export const deleteSaltMaster = (env: string, id: number) => api.delete<unknown>(envApi(env, `/salt/masters/${id}`));
+
+export const useSaltBindings = (env: string) =>
+  useQuery({
+    queryKey: assetKeys.saltBindings(env),
+    queryFn: () => api.get<{ items: SaltBinding[] }>(envApi(env, "/salt/bindings")),
+    select: (d) => itemsOf(d),
+  });
+
+export const saveSaltBinding = (env: string, body: { assetId: string; hostName: string; hostIp: string; masterId: number; minionId: string }) =>
+  api.put<unknown>(envApi(env, "/salt/bindings"), body);
+
+export const deleteSaltBinding = (env: string, assetId: string) => api.delete<unknown>(envApi(env, "/salt/bindings"), { query: { assetId } });
+
+export const useSaltFiles = (env: string) =>
+  useQuery({
+    queryKey: assetKeys.saltFiles(env),
+    queryFn: () => api.get<{ items: SaltFileRule[] }>(envApi(env, "/salt/managed-files")),
+    select: (d) => itemsOf(d),
+  });
+
+export const saveSaltFile = (env: string, body: { assetId: string; source: string; destination: string; sha256: string }) =>
+  api.put<unknown>(envApi(env, "/salt/managed-files"), body);
+
+export const deleteSaltFile = (env: string, assetId: string, ruleVersion: string) =>
+  api.delete<unknown>(envApi(env, "/salt/managed-files"), { query: { assetId, ruleVersion } });
+
+/** 巡检（只读）：Go Agent 节点的心跳和 Salt 主控的登记状态。 */
+export interface InspectReport {
+  envId: string;
+  totalNodes: number;
+  onlineNodes: number;
+  saltMasters: number;
+  saltBindings: number;
+  managedFiles: number;
+  inspectedAt: string;
+  nodeFindings: { nodeId: string; name: string; address: string; targetEnvironment: string; status: string; detail: string }[];
+  masterFindings: { id: number; endpoint: string; address: string; status: string; running: string; detail?: string }[];
+}
+
+export const runInspection = (env: string) => api.post<InspectReport>(envApi(env, "/salt/inspect"), {});
+
+// ───────────── 已安装服务、本地服务动作 ─────────────
+
+export interface InstalledService {
+  nodeId: string;
+  nodeName: string;
+  application: string;
+  environment: string;
+  releaseId: string;
+  taskId: string;
+  packageFormat: string;
+  version: string;
+}
+
+export interface ServiceOperation {
+  id: string;
+  nodeId: string;
+  application: string;
+  releaseId: string;
+  taskId: string;
+  action: string;
+  status: string;
+  state: string;
+  health: string;
+  reason: string;
+  createdAt: string;
+  finishedAt?: string | null;
+}
+
+export const useHostServices = (env: string, enabled = true) =>
+  useQuery({
+    queryKey: assetKeys.hostServices(env),
+    queryFn: () => api.get<{ items: InstalledService[] }>(envApi(env, "/host-services")),
+    select: (d) => itemsOf(d),
+    enabled,
+    retry: false,
+  });
+
+export const useServiceOperations = (env: string, node: string, app: string, enabled: boolean) =>
+  useQuery({
+    queryKey: assetKeys.serviceOps(env, node, app),
+    queryFn: () => api.get<{ items: ServiceOperation[] }>(envApi(env, `/host-services/${enc(node)}/operations`), { query: { application: app } }),
+    select: (d) => itemsOf(d),
+    enabled,
+    refetchInterval: (q) => ((q.state.data?.items ?? []).some((o) => o.status === "queued" || o.status === "leased") ? 3_000 : false),
+  });
+
+export const submitServiceOperation = (env: string, s: InstalledService, action: "start" | "stop" | "restart" | "status") =>
+  api.post<{ id: string }>(
+    envApi(env, `/host-services/${enc(s.nodeId)}/operations`),
+    { application: s.application, releaseId: s.releaseId, taskId: s.taskId, action },
+    { idempotencyKey: newIdempotencyKey() },
+  );
+
+// ───────────── 执行记录（主机详情的“执行记录”页签） ─────────────
+
+export interface ExecutionRecord {
+  id: string;
+  type: string;
+  typeLabel: string;
+  name: string;
+  object: string;
+  status: string;
+  rawStatus: string;
+  actor: string;
+  summary?: string;
+  detailPath: string;
+  startedAt: string;
+  finishedAt?: string | null;
+}
+
+export const useExecutionsFor = (env: string, object: string, enabled: boolean) =>
+  useQuery({
+    queryKey: assetKeys.executions(env, object),
+    queryFn: () => api.get<{ items: ExecutionRecord[]; total: number }>(envApi(env, "/executions"), { query: { object, limit: 20 } }),
+    select: (d) => itemsOf(d),
+    enabled,
+    retry: false,
+  });
