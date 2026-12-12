@@ -314,6 +314,10 @@ func (s *Service) handleProjectAction(w http.ResponseWriter, r *http.Request) {
 		}
 		httpx.WriteJSON(w, http.StatusOK, plan)
 	case "start":
+		if err := httpx.RequireProductionConfirm(r.Context(), s.DB, envID, req.ConfirmEnvironment); err != nil {
+			httpx.RespondReleaseError(w, err)
+			return
+		}
 		proj, err := s.StartExecution(r.Context(), envID, projectID, req.ApprovedChangeID, actor.ID, actor.Username, actor.SubjectType)
 		if err != nil {
 			writeWorkflowErr(w, err)
@@ -335,6 +339,10 @@ func (s *Service) handleProjectAction(w http.ResponseWriter, r *http.Request) {
 		}
 		httpx.WriteJSON(w, http.StatusOK, proj)
 	case "retry":
+		if err := httpx.RequireProductionConfirm(r.Context(), s.DB, envID, req.ConfirmEnvironment); err != nil {
+			httpx.RespondReleaseError(w, err)
+			return
+		}
 		proj, err := s.RetryFailed(r.Context(), envID, projectID, req.UseLatestParams, actor.ID, actor.Username, actor.SubjectType)
 		if err != nil {
 			writeWorkflowErr(w, err)

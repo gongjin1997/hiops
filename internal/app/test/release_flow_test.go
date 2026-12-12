@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	delivwire "hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 
 	"net/http"
@@ -409,5 +410,181 @@ func TestSimultaneousReleaseAndConfigWriters(t *testing.T) {
 	var versions, taskCount int
 	if e = envDB.QueryRow("SELECT (SELECT count(*) FROM config_file_revisions WHERE file_id='cfg'),(SELECT count(*) FROM release_tasks)").Scan(&versions, &taskCount); e != nil || versions != 2 || taskCount != 1 {
 		t.Fatalf("versions=%d tasks=%d: %v", versions, taskCount, e)
+	}
+}
+
+// TestZ6ProductionConfirmAcrossAllExecutionEndpointsPostgres verifies 任务书 Z6 across ALL 2.2
+// execution endpoints: in a production environment, omitting or mismatching confirmEnvironment
+// returns HTTP 422 with code="production_confirm_required"; matching confirmEnvironment == env.Name
+// passes the guard; non-production environments do not require confirmEnvironment.
+func TestZ6ProductionConfirmAcrossAllExecutionEndpointsPostgres(t *testing.T) {
+	s, h := projectionServer(t, Options{
+		Delivery: delivwire.Options{CredentialKey: strings.Repeat("66", 32)},
+	})
+	admin := loginProjectionUser(t, h, "admin")
+
+	createEnv := func(name, class string) string {
+		var env struct {
+			ID string `json:"id"`
+		}
+		identityRequest(t, h, http.MethodPost, "/api/v1/system/environments", map[string]any{
+			"name":  name,
+			"class": class,
+		}, admin, http.StatusCreated, &env)
+		if env.ID == "" {
+			t.Fatalf("failed to create env %s", name)
+		}
+		return env.ID
+	}
+	const prodName = "核心生产环境"
+	const stgName = "预发演练环境"
+	prodID := createEnv(prodName, "production")
+	stgID := createEnv(stgName, "staging")
+
+	// Seed minimal stack records in both env schemas so handleStackAction reaches the Z6 check cleanly.
+	for _, eid := range []string{prodID, stgID} {
+		envDB, err := s.OpenEnvironmentDB(t.Context(), eid)
+		if err != nil {
+			t.Fatalf("open env %s: %v", eid, err)
+		}
+		if _, err := envDB.Exec(`INSERT INTO deploy_stacks(family,id,payload) VALUES('dp_stack_v1','stk-z6','{"id":"stk-z6","executionRunId":"run-z6"}')`); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	type endpointCase struct {
+		name      string
+		pathFn    func(envID string) string
+		baseBody  map[string]any
+		headersFn func() map[string]string
+	}
+	endpoints := []endpointCase{
+		{
+			name:     "delivery.start",
+			pathFn:   func(e string) string { return "/api/v1/environments/" + e + "/delivery/projects/proj-z6/actions/start" },
+			baseBody: map[string]any{},
+		},
+		{
+			name:     "delivery.retry",
+			pathFn:   func(e string) string { return "/api/v1/environments/" + e + "/delivery/projects/proj-z6/actions/retry" },
+			baseBody: map[string]any{},
+		},
+		{
+			name:   "ops.commands",
+			pathFn: func(e string) string { return "/api/v1/environments/" + e + "/ops/commands" },
+			baseBody: map[string]any{
+				"name": "z6-cmd", "hosts": []string{"h1"}, "scriptDigest": strings.Repeat("a", 64), "scriptType": "shell",
+			},
+		},
+		{
+			name:   "ops.file-dispatch",
+			pathFn: func(e string) string { return "/api/v1/environments/" + e + "/ops/file-dispatch" },
+			baseBody: map[string]any{
+				"name": "z6-file", "hosts": []string{"h1"}, "path": "/tmp/z6.txt", "content": "ok",
+			},
+		},
+		{
+			name:     "deploy.stacks.create",
+			pathFn:   func(e string) string { return "/api/v1/environments/" + e + "/deploy/stacks" },
+			baseBody: map[string]any{"name": "z6-stack", "templateId": "tpl-z6"},
+		},
+		{
+			name:     "deploy.stacks.retry",
+			pathFn:   func(e string) string { return "/api/v1/environments/" + e + "/deploy/stacks/stk-z6/actions/retry" },
+			baseBody: map[string]any{"rationale": "z6-retry"},
+		},
+		{
+			name: "deploy.stackops.run",
+			pathFn: func(e string) string {
+				return "/api/v1/environments/" + e + "/deploy/stacks/stk-z6/ops/commands/restart/run"
+			},
+			baseBody: map[string]any{},
+		},
+		{
+			name:   "release.create",
+			pathFn: func(e string) string { return "/api/v1/environments/" + e + "/releases" },
+			baseBody: map[string]any{
+				"name": "z6-rel", "application": "pay-svc", "environment": "production",
+				"artifactId": "art-z6", "configVersionId": "cfg-z6", "nodeIds": []string{"node-z6"},
+			},
+		},
+		{
+			name:     "release.retry",
+			pathFn:   func(e string) string { return "/api/v1/environments/" + e + "/releases/rel-z6/retry" },
+			baseBody: map[string]any{},
+		},
+		{
+			name:     "release.rollback",
+			pathFn:   func(e string) string { return "/api/v1/environments/" + e + "/releases/rel-z6/rollback" },
+			baseBody: map[string]any{},
+		},
+		{
+			name:      "flow.runs.create",
+			pathFn:    func(e string) string { return "/api/v1/environments/" + e + "/workflows/runs" },
+			baseBody:  map[string]any{"template": "ft-z6", "revision": 1},
+			headersFn: func() map[string]string { return map[string]string{"Idempotency-Key": "z6-flow-key"} },
+		},
+		{
+			name:     "flow.runs.retry",
+			pathFn:   func(e string) string { return "/api/v1/environments/" + e + "/workflows/runs/run-z6/actions/retry" },
+			baseBody: map[string]any{"key": "step1", "reason": "生产确认校验测试"},
+		},
+	}
+
+	call := func(path string, body map[string]any, headers map[string]string) (int, string, string) {
+		raw, _ := json.Marshal(body)
+		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(admin)
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		var parsed struct {
+			Error httpx.ErrorBody `json:"error"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &parsed)
+		return rec.Code, parsed.Error.Code, parsed.Error.Message
+	}
+
+	cloneWith := func(base map[string]any, confirm string) map[string]any {
+		cp := make(map[string]any, len(base)+1)
+		for k, v := range base {
+			cp[k] = v
+		}
+		if confirm != "" {
+			cp["confirmEnvironment"] = confirm
+		}
+		return cp
+	}
+
+	for _, ep := range endpoints {
+		t.Run(ep.name, func(t *testing.T) {
+			var hdrs map[string]string
+			if ep.headersFn != nil {
+				hdrs = ep.headersFn()
+			}
+			// 1. Production + missing confirmEnvironment -> 422 production_confirm_required
+			code, errCode, msg := call(ep.pathFn(prodID), cloneWith(ep.baseBody, ""), hdrs)
+			if code != http.StatusUnprocessableEntity || errCode != httpx.ErrCodeProductionConfirmRequired || !strings.Contains(msg, prodName) {
+				t.Fatalf("prod missing confirm: got HTTP %d code=%q msg=%q", code, errCode, msg)
+			}
+			// 2. Production + wrong confirmEnvironment -> 422 production_confirm_required
+			code, errCode, msg = call(ep.pathFn(prodID), cloneWith(ep.baseBody, "错误的环境名"), hdrs)
+			if code != http.StatusUnprocessableEntity || errCode != httpx.ErrCodeProductionConfirmRequired {
+				t.Fatalf("prod wrong confirm: got HTTP %d code=%q msg=%q", code, errCode, msg)
+			}
+			// 3. Production + exact confirmEnvironment -> passes Z6 guard (NOT production_confirm_required!)
+			code, errCode, msg = call(ep.pathFn(prodID), cloneWith(ep.baseBody, prodName), hdrs)
+			if errCode == httpx.ErrCodeProductionConfirmRequired {
+				t.Fatalf("prod exact confirm should pass Z6 guard, still got %d %q %q", code, errCode, msg)
+			}
+			// 4. Staging + missing confirmEnvironment -> passes Z6 guard without confirmation!
+			code, errCode, msg = call(ep.pathFn(stgID), cloneWith(ep.baseBody, ""), hdrs)
+			if errCode == httpx.ErrCodeProductionConfirmRequired {
+				t.Fatalf("staging without confirm should pass Z6 guard, got %d %q %q", code, errCode, msg)
+			}
+		})
 	}
 }

@@ -119,20 +119,25 @@ func (s *Service) handleFileDispatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Name        string               `json:"name"`
-		Hosts       []string             `json:"hosts"`
-		Path        string               `json:"path"`
-		Content     string               `json:"content"`
-		ExecuteUser string               `json:"executeUser"`
-		Group       string               `json:"group"`
-		Mode        int                  `json:"mode"`
-		Policy      execution.StepPolicy `json:"policy"`
+		Name               string               `json:"name"`
+		Hosts              []string             `json:"hosts"`
+		Path               string               `json:"path"`
+		Content            string               `json:"content"`
+		ExecuteUser        string               `json:"executeUser"`
+		Group              string               `json:"group"`
+		Mode               int                  `json:"mode"`
+		Policy             execution.StepPolicy `json:"policy"`
+		ConfirmEnvironment string               `json:"confirmEnvironment"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Hosts) == 0 || strings.TrimSpace(req.Path) == "" {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "目标主机（hosts）与目标路径（path）必填")
 		return
 	}
 	envID := r.PathValue("project")
+	if err := httpx.RequireProductionConfirm(r.Context(), s.ControlDB, envID, req.ConfirmEnvironment); err != nil {
+		httpx.RespondReleaseError(w, err)
+		return
+	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
 		name = "文件分发:" + req.Path
@@ -175,20 +180,25 @@ func (s *Service) handleExecuteCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Name         string               `json:"name"`
-		Hosts        []string             `json:"hosts"`
-		ScriptName   string               `json:"scriptName"`
-		ScriptDigest string               `json:"scriptDigest"`
-		ScriptType   string               `json:"scriptType"`
-		ExecuteUser  string               `json:"executeUser"`
-		Timeout      int                  `json:"timeout"`
-		Policy       execution.StepPolicy `json:"policy"`
+		Name               string               `json:"name"`
+		Hosts              []string             `json:"hosts"`
+		ScriptName         string               `json:"scriptName"`
+		ScriptDigest       string               `json:"scriptDigest"`
+		ScriptType         string               `json:"scriptType"`
+		ExecuteUser        string               `json:"executeUser"`
+		Timeout            int                  `json:"timeout"`
+		Policy             execution.StepPolicy `json:"policy"`
+		ConfirmEnvironment string               `json:"confirmEnvironment"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Hosts) == 0 || strings.TrimSpace(req.ScriptDigest) == "" {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "目标主机（hosts）与已批准脚本摘要（scriptDigest）必填")
+		httpx.Fail(w, http.StatusUnprocessableEntity, "目标主机（hosts）与已登记脚本摘要（scriptDigest）必填")
 		return
 	}
 	envID := r.PathValue("project")
+	if err := httpx.RequireProductionConfirm(r.Context(), s.ControlDB, envID, req.ConfirmEnvironment); err != nil {
+		httpx.RespondReleaseError(w, err)
+		return
+	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
 		name = "命令执行:" + req.ScriptName

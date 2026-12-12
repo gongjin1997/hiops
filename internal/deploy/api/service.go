@@ -911,16 +911,21 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Name        string            `json:"name"`
-		TemplateID  string            `json:"templateId"`
-		ServiceName string            `json:"serviceName"`
-		Parameters  map[string]string `json:"parameters"`
+		Name               string            `json:"name"`
+		TemplateID         string            `json:"templateId"`
+		ServiceName        string            `json:"serviceName"`
+		Parameters         map[string]string `json:"parameters"`
+		ConfirmEnvironment string            `json:"confirmEnvironment"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || strings.TrimSpace(in.TemplateID) == "" {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "templateId 必填")
 		return
 	}
 	envID := r.PathValue("project")
+	if err := httpx.RequireProductionConfirm(r.Context(), s.ControlDB, envID, in.ConfirmEnvironment); err != nil {
+		httpx.RespondReleaseError(w, err)
+		return
+	}
 	envDB, _, err := s.OpenEnvDB(r.Context(), envID)
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, err.Error())
@@ -1075,10 +1080,17 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 	var st StackRecord
 	_ = json.Unmarshal(raw, &st)
 	var body struct {
-		StepID    string `json:"stepId"`
-		Rationale string `json:"rationale"`
+		StepID             string `json:"stepId"`
+		Rationale          string `json:"rationale"`
+		ConfirmEnvironment string `json:"confirmEnvironment"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
+	if action == "retry" || action == "resume" {
+		if err := httpx.RequireProductionConfirm(r.Context(), s.ControlDB, envID, body.ConfirmEnvironment); err != nil {
+			httpx.RespondReleaseError(w, err)
+			return
+		}
+	}
 	in := execution.ResolutionInput{
 		StepID:    body.StepID,
 		Rationale: body.Rationale,

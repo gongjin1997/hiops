@@ -155,6 +155,7 @@ type ReleaseInput struct {
 	NodeIDs                []string `json:"nodeIds"`
 	MaxConcurrentDownloads int      `json:"maxConcurrentDownloads,omitempty"`
 	MaxConcurrentInstalls  int      `json:"maxConcurrentInstalls,omitempty"`
+	ConfirmEnvironment     string   `json:"confirmEnvironment,omitempty"`
 }
 
 type ReleaseRecord struct {
@@ -607,6 +608,12 @@ func (s *Service) createRelease(w http.ResponseWriter, r *http.Request) {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
+	ctx, project := r.Context(), r.PathValue("project")
+	if err := httpx.RequireProductionConfirm(ctx, s.DB, project, input.ConfirmEnvironment); err != nil {
+		httpx.RespondReleaseError(w, err)
+		return
+	}
+	input.ConfirmEnvironment = ""
 	key, err := ReleaseRequestKey(r)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
@@ -617,7 +624,6 @@ func (s *Service) createRelease(w http.ResponseWriter, r *http.Request) {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	ctx, project := r.Context(), r.PathValue("project")
 	id, created, err := s.CreateReleaseTransaction(ctx, project, actor.ID, key, ReleaseHash(canonical), input)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)

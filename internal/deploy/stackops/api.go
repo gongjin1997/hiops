@@ -162,6 +162,16 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "堆栈编号与命令名不能为空")
 		return
 	}
+	var body struct {
+		ConfirmEnvironment string `json:"confirmEnvironment"`
+	}
+	if r.Body != nil && r.ContentLength != 0 {
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body)
+	}
+	if err := httpx.RequireProductionConfirm(r.Context(), s.controlDB(), project, body.ConfirmEnvironment); err != nil {
+		httpx.RespondReleaseError(w, err)
+		return
+	}
 	scoped, cleanup, err := s.OpenEnvScope(r.Context(), project)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
@@ -193,7 +203,7 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if chosen.ScriptStatus != "approved" {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本未处于已批准状态("+chosen.ScriptStatus+")，无法执行")
+		httpx.Fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本未处于已登记状态("+chosen.ScriptStatus+")，无法执行")
 		return
 	}
 	var scriptType, scriptContent, scriptStatus, storedDigest string
@@ -208,7 +218,7 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if ops.NormalizeScriptStatus(scriptStatus) != ops.ScriptStatusApproved {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本尚未批准，无法执行")
+		httpx.Fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本尚未登记，无法执行")
 		return
 	}
 	actualDigest := release.ReleaseHash([]byte(scriptContent))

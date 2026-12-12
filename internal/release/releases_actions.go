@@ -3,6 +3,7 @@ package release
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
@@ -91,6 +92,16 @@ func (s *Service) deriveRelease(w http.ResponseWriter, r *http.Request, operatio
 		return
 	}
 	project, source := r.PathValue("project"), r.PathValue("release")
+	var body struct {
+		ConfirmEnvironment string `json:"confirmEnvironment"`
+	}
+	if r.Body != nil && r.ContentLength != 0 {
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body)
+	}
+	if err := httpx.RequireProductionConfirm(r.Context(), s.DB, project, body.ConfirmEnvironment); err != nil {
+		httpx.RespondReleaseError(w, err)
+		return
+	}
 	id, created, err := s.DeriveReleaseTransaction(r.Context(), project, source, actor.ID, operation, key)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
