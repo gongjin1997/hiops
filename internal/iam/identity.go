@@ -42,7 +42,12 @@ func (s *Service) RegisterIdentity(m *http.ServeMux) {
 			httpx.InternalError(w, err)
 			return
 		}
-		httpx.WriteJSON(w, 200, map[string]any{"user": current})
+		ver, builtAt := httpx.RuntimeBuildInfo()
+		httpx.WriteJSON(w, 200, map[string]any{
+			"user":      current,
+			"version":   ver,
+			"buildTime": builtAt,
+		})
 	})
 	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/login", Scope: httpx.ScopePublic}, s.login)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/logout", Scope: httpx.ScopePublic}, s.logout)

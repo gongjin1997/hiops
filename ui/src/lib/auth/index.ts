@@ -45,7 +45,14 @@ export interface Navigation {
   permissions: string[];
 }
 
+export interface BootstrapInfo {
+  user: Actor | null;
+  version?: string;
+  buildTime?: string;
+}
+
 export const authKeys = {
+  bootstrap: ["auth", "bootstrap"] as const,
   me: ["auth", "me"] as const,
   permissions: (env: string) => ["auth", "permissions", env] as const,
   navigation: (env: string) => ["auth", "navigation", env] as const,
@@ -61,7 +68,7 @@ export const authApi = {
   logout: () => api.post<void>("/logout", {}, { skipAuthRedirect: true }),
   changePassword: (body: { current: string; new: string }) =>
     api.post<void>("/me/password", body, { skipAuthRedirect: true }),
-  bootstrap: () => api.get<{ user: Actor | null }>("/bootstrap", { skipAuthRedirect: true }),
+  bootstrap: () => api.get<BootstrapInfo>("/bootstrap", { skipAuthRedirect: true }),
   ssoProvider: () => api.get<SsoProvider>("/sso/providers", { skipAuthRedirect: true }),
   ldapLogin: (body: { username: string; password: string }) =>
     api.post<Actor & SecurityStatus>("/sso/ldap/login", body, { skipAuthRedirect: true }),
@@ -73,6 +80,10 @@ export interface SsoProvider {
   kind: "" | "oidc" | "ldap";
   name: string;
   loginUrl?: string;
+}
+
+export function useBootstrapInfo(enabled = true) {
+  return useQuery({ queryKey: authKeys.bootstrap, queryFn: authApi.bootstrap, enabled, staleTime: Infinity });
 }
 
 export function useMe() {

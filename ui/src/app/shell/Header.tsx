@@ -7,7 +7,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { msg } from "@/i18n";
 import { Logo } from "@/components/Logo/Logo";
 import { IconButton, Kbd } from "@/components/IconButton/IconButton";
-import { authApi, type Actor } from "@/lib/auth";
+import { authApi, useBootstrapInfo, type Actor } from "@/lib/auth";
+import { formatTime, orEmpty } from "@/lib/format";
 import { EnvSwitcher } from "./EnvSwitcher";
 import type { Crumb } from "@/lib/page/meta";
 import { NAV } from "../nav";
@@ -142,13 +143,16 @@ export function Header({ crumbs, homeHref, env, platform, production, user, canM
 }
 
 function AboutDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const boot = useBootstrapInfo(open);
+  const version = orEmpty(boot.data?.version);
+  const buildTime = boot.data?.buildTime ? formatTime(boot.data.buildTime) : orEmpty("");
   return (
     <Modal open={open} title={msg.shell.about.title} footer={null} onCancel={onClose} width={440}>
       <dl className={s.aboutList}>
         <dt>{msg.shell.about.version}</dt>
-        <dd className="hi-mono">{__HIOPS_VERSION__}</dd>
+        <dd className="hi-mono">{version}</dd>
         <dt>{msg.shell.about.buildTime}</dt>
-        <dd className="hi-mono">{__HIOPS_BUILD_TIME__}</dd>
+        <dd className="hi-mono">{buildTime}</dd>
       </dl>
     </Modal>
   );

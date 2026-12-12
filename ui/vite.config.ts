@@ -29,17 +29,10 @@ function precompress(): Plugin {
 }
 
 const backend = process.env.HIOPS_DEV_BACKEND ?? "http://127.0.0.1:18090";
-// 版本号由打包脚本通过 HIOPS_VERSION 传入；本地构建显示 dev
-const version = process.env.HIOPS_VERSION ?? "dev";
-const buildTime = new Date().toISOString().replace("T", " ").slice(0, 19);
 
 export default defineConfig({
   base: "/",
   plugins: [react(), precompress()],
-  define: {
-    __HIOPS_VERSION__: JSON.stringify(version),
-    __HIOPS_BUILD_TIME__: JSON.stringify(buildTime),
-  },
   resolve: {
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
   },

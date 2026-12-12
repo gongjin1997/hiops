@@ -349,6 +349,12 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 	if bootstrap["user"] != nil {
 		t.Fatalf("unexpected anonymous bootstrap: %v", bootstrap)
 	}
+	if ver, _ := bootstrap["version"].(string); ver == "" {
+		t.Fatalf("GET /api/v1/bootstrap missing version: %v", bootstrap)
+	}
+	if _, ok := bootstrap["buildTime"]; !ok {
+		t.Fatalf("GET /api/v1/bootstrap missing buildTime key: %v", bootstrap)
+	}
 
 	loginRes := identityRequest(t, h, http.MethodPost, "/api/v1/login", map[string]string{"username": "admin", "password": password}, nil, http.StatusOK, nil)
 	if len(loginRes.Result().Cookies()) == 0 {
