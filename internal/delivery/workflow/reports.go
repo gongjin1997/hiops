@@ -3,16 +3,12 @@ package workflow
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
-
-	"hiops/internal/store"
 
 	"github.com/xuri/excelize/v2"
 )
@@ -230,26 +226,20 @@ func asciiSafe(s string) string {
 	return b.String()
 }
 
-// ListDeliveryLedger returns delivery history across local accepted projects AND imported
-// cross-site D2 delivery return packages, filterable by envID, product, version, scenario.
+// ListDeliveryLedger returns delivery history across local accepted projects
+// in this platform instance (D2: no cross-site return package aggregation),
+// filterable by envID, product, version, scenario.
 func (s *Service) ListDeliveryLedger(ctx context.Context, envID, product, ver, scenario string, limit int) ([]LedgerEntry, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT r.id, 'local', r.env_id, r.project_id, coalesce(p.name,''),
+	rows, err := s.DB.QueryContext(ctx, `SELECT r.id, r.env_id, r.project_id, coalesce(p.name,''),
  r.product, r.version, r.scenario, coalesce(p.status,'accepted'), r.plan_digest, r.report_digest,
- r.accepted_by, r.accepted_at, r.signed_by, r.signed_at, false
+ r.accepted_by, r.accepted_at, r.signed_by, r.signed_at
 FROM delivery_acceptance_reports r
 LEFT JOIN delivery_v2_projects p ON p.id=r.project_id
 WHERE ($1='' OR r.env_id=$1) AND ($2='' OR r.product=$2) AND ($3='' OR r.version=$3) AND ($4='' OR r.scenario=$4)
-UNION ALL
-SELECT rp.id, rp.source_site, rp.env_id, rp.project_id, coalesce(rp.payload_json->>'projectName',''),
- rp.product, rp.version, rp.scenario, 'accepted', coalesce(rp.payload_json->'report'->>'planDigest',''),
- rp.package_digest, coalesce(rp.payload_json->'report'->>'acceptedBy',''), rp.created_at,
- coalesce(rp.payload_json->'report'->>'signedBy',''), NULL, true
-FROM delivery_return_packages rp
-WHERE rp.direction='imported' AND ($1='' OR rp.env_id=$1) AND ($2='' OR rp.product=$2) AND ($3='' OR rp.version=$3) AND ($4='' OR rp.scenario=$4)
-ORDER BY 13 DESC NULLS LAST, 1 DESC
+ORDER BY r.accepted_at DESC NULLS LAST, r.id DESC
 LIMIT $5`, strings.TrimSpace(envID), strings.TrimSpace(product), strings.TrimSpace(ver), strings.TrimSpace(scenario), limit)
 	if err != nil {
 		return nil, err
@@ -259,9 +249,9 @@ LIMIT $5`, strings.TrimSpace(envID), strings.TrimSpace(product), strings.TrimSpa
 	for rows.Next() {
 		var e LedgerEntry
 		var accAt, sigAt sql.NullTime
-		if err := rows.Scan(&e.ID, &e.SourceSite, &e.EnvID, &e.ProjectID, &e.ProjectName,
+		if err := rows.Scan(&e.ID, &e.EnvID, &e.ProjectID, &e.ProjectName,
 			&e.Product, &e.Version, &e.Scenario, &e.Status, &e.PlanDigest, &e.ReportDigest,
-			&e.AcceptedBy, &accAt, &e.SignedBy, &sigAt, &e.ImportedFromReturn); err != nil {
+			&e.AcceptedBy, &accAt, &e.SignedBy, &sigAt); err != nil {
 			return nil, err
 		}
 		if accAt.Valid {
@@ -273,143 +263,6 @@ LIMIT $5`, strings.TrimSpace(envID), strings.TrimSpace(product), strings.TrimSpa
 			e.SignedAt = &t
 		}
 		out = append(out, e)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-// ComputeReturnPackageDigest computes the tamper-evident SHA-256 digest of a ReturnPackage.
-func ComputeReturnPackageDigest(pkg ReturnPackage) (string, error) {
-	pkg.PackageDigest = ""
-	raw, err := json.Marshal(pkg)
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:]), nil
-}
-
-// ExportReturnPackage exports an accepted project's immutable report as a D2 Delivery Return Package.
-func (s *Service) ExportReturnPackage(ctx context.Context, envID, projectID, sourceSite, actorID, actorName, actorType string) (ReturnPackage, error) {
-	report, err := s.GetAcceptanceReport(ctx, envID, projectID)
-	if err != nil {
-		return ReturnPackage{}, fmt.Errorf("未找到已验收项目的验收报告，无法导出回传包: %w", err)
-	}
-	if strings.TrimSpace(sourceSite) == "" {
-		sourceSite = "site-" + envID
-	}
-	pkg := ReturnPackage{
-		FormatVersion: 1,
-		PackageID:     store.UID(),
-		SourceSite:    strings.TrimSpace(sourceSite),
-		ExportedAt:    time.Now().UTC(),
-		ExportedBy:    actorID,
-		EnvID:         envID,
-		ProjectID:     projectID,
-		ProjectName:   report.Snapshot.ProjectName,
-		Product:       report.Product,
-		Version:       report.Version,
-		Scenario:      report.Scenario,
-		Report:        report,
-	}
-	digest, err := ComputeReturnPackageDigest(pkg)
-	if err != nil {
-		return ReturnPackage{}, err
-	}
-	pkg.PackageDigest = digest
-	raw, err := json.Marshal(pkg)
-	if err != nil {
-		return ReturnPackage{}, err
-	}
-	if _, err := s.DB.ExecContext(ctx, `INSERT INTO delivery_return_packages(
- id, source_site, env_id, project_id, product, version, scenario, package_digest, payload_json, direction, actor_id
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'exported',$10)`,
-		pkg.PackageID, pkg.SourceSite, envID, projectID, pkg.Product, pkg.Version, pkg.Scenario, pkg.PackageDigest, raw, actorID,
-	); err != nil {
-		return ReturnPackage{}, err
-	}
-	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "delivery.return_package.export", pkg.PackageID, map[string]any{
-		"projectId":     projectID,
-		"sourceSite":    pkg.SourceSite,
-		"packageDigest": pkg.PackageDigest,
-	})
-	return pkg, nil
-}
-
-// ImportReturnPackage verifies SHA-256 integrity of a D2 Delivery Return Package from another site
-// and imports it into the platform delivery ledger (rejects tampered packages!).
-func (s *Service) ImportReturnPackage(ctx context.Context, pkg ReturnPackage, actorID, actorName, actorType string) (ReturnPackageRecord, error) {
-	if pkg.FormatVersion != 1 || strings.TrimSpace(pkg.SourceSite) == "" || strings.TrimSpace(pkg.Product) == "" || strings.TrimSpace(pkg.PackageDigest) == "" {
-		return ReturnPackageRecord{}, errors.New("回传包格式无效或缺少必填摘要字段")
-	}
-	expected, err := ComputeReturnPackageDigest(pkg)
-	if err != nil {
-		return ReturnPackageRecord{}, err
-	}
-	if !strings.EqualFold(expected, strings.TrimSpace(pkg.PackageDigest)) {
-		return ReturnPackageRecord{}, errors.New("交付回传包 SHA-256 摘要校验失败（内容已被篡改）")
-	}
-	// Also verify inner report snapshot digest matches report.ReportDigest!
-	snapBytes, err := json.Marshal(pkg.Report.Snapshot)
-	if err != nil {
-		return ReturnPackageRecord{}, err
-	}
-	snapSum := sha256.Sum256(snapBytes)
-	if pkg.Report.ReportDigest != "" && !strings.EqualFold(hex.EncodeToString(snapSum[:]), pkg.Report.ReportDigest) {
-		return ReturnPackageRecord{}, errors.New("回传包内验收报告快照摘要不一致")
-	}
-	recID := store.UID()
-	raw, _ := json.Marshal(pkg)
-	if _, err := s.DB.ExecContext(ctx, `INSERT INTO delivery_return_packages(
- id, source_site, env_id, project_id, product, version, scenario, package_digest, payload_json, direction, actor_id
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'imported',$10)`,
-		recID, pkg.SourceSite, pkg.EnvID, pkg.ProjectID, pkg.Product, pkg.Version, pkg.Scenario, pkg.PackageDigest, raw, actorID,
-	); err != nil {
-		return ReturnPackageRecord{}, err
-	}
-	s.recordPlatformAudit(ctx, actorID, actorName, actorType, "delivery.return_package.import", recID, map[string]any{
-		"sourceSite":    pkg.SourceSite,
-		"product":       pkg.Product,
-		"version":       pkg.Version,
-		"packageDigest": pkg.PackageDigest,
-	})
-	return ReturnPackageRecord{
-		ID:            recID,
-		SourceSite:    pkg.SourceSite,
-		EnvID:         pkg.EnvID,
-		ProjectID:     pkg.ProjectID,
-		Product:       pkg.Product,
-		Version:       pkg.Version,
-		Scenario:      pkg.Scenario,
-		PackageDigest: pkg.PackageDigest,
-		Direction:     "imported",
-		ActorID:       actorID,
-		CreatedAt:     time.Now().UTC(),
-	}, nil
-}
-
-// ListReturnPackages lists exported and imported D2 Delivery Return Packages.
-func (s *Service) ListReturnPackages(ctx context.Context, direction string, limit int) ([]ReturnPackageRecord, error) {
-	if limit <= 0 || limit > 200 {
-		limit = 50
-	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, source_site, env_id, project_id, product, version, scenario, package_digest, direction, actor_id, created_at
-FROM delivery_return_packages
-WHERE ($1='' OR direction=$1)
-ORDER BY created_at DESC, id DESC LIMIT $2`, strings.TrimSpace(direction), limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]ReturnPackageRecord, 0)
-	for rows.Next() {
-		var r ReturnPackageRecord
-		if err := rows.Scan(&r.ID, &r.SourceSite, &r.EnvID, &r.ProjectID, &r.Product, &r.Version, &r.Scenario, &r.PackageDigest, &r.Direction, &r.ActorID, &r.CreatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

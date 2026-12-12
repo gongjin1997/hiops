@@ -51,24 +51,12 @@ func init() {
 					"signedBy":       map[string]any{"type": "string"},
 				},
 			},
-			"DeliveryReturnPackage": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"formatVersion": map[string]any{"type": "integer"},
-					"packageId":     map[string]any{"type": "string"},
-					"sourceSite":    map[string]any{"type": "string"},
-					"product":       map[string]any{"type": "string"},
-					"version":       map[string]any{"type": "string"},
-					"scenario":      map[string]any{"type": "string"},
-					"packageDigest": map[string]any{"type": "string"},
-				},
-			},
 		},
 	})
 }
 
 // RegisterRoutes registers all Track-2 Delivery Workflow (P5-03) and Acceptance Report /
-// Ledger / D2 Return Package (P5-18) /api/v1 routes.
+// Ledger (P5-18 / D2) /api/v1 routes.
 func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	if s.Routes == nil {
 		return
@@ -150,34 +138,17 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Request: SignoffRequest{}, Response: AcceptanceReport{},
 	}, s.handleSignoffAcceptanceReport)
 
-	// P5-18 Delivery history ledger (env + platform) & Decision D2 Delivery Return Packages
+	// P5-18 Delivery history ledger (env + platform, local instance only per D2)
 	reg(httpx.RouteSpec{
 		Method: "GET", Pattern: "/environments/{project}/delivery/ledger",
 		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 		Tag: "delivery", OperationID: "listEnvDeliveryLedger", Summary: "查询环境交付历史台账",
 	}, s.handleEnvLedger)
 	reg(httpx.RouteSpec{
-		Method: "POST", Pattern: "/environments/{project}/delivery/projects/{id}/return-package",
-		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Idempotent: true, Tag: "delivery", OperationID: "exportDeliveryReturnPackage", Summary: "导出交付回传包（决策 D2 跨现场汇总）",
-		Request: ExportReturnPackageRequest{}, Response: ReturnPackage{},
-	}, s.handleExportReturnPackage)
-	reg(httpx.RouteSpec{
 		Method: "GET", Pattern: "/system/delivery/ledger",
 		Permission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopePlatform,
-		Tag: "delivery", OperationID: "listPlatformDeliveryLedger", Summary: "查询平台级跨环境与回传交付历史台账",
+		Tag: "delivery", OperationID: "listPlatformDeliveryLedger", Summary: "查询平台级本实例交付历史台账",
 	}, s.handlePlatformLedger)
-	reg(httpx.RouteSpec{
-		Method: "GET", Pattern: "/system/delivery/return-packages",
-		Permission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopePlatform,
-		Tag: "delivery", OperationID: "listDeliveryReturnPackages", Summary: "查询交付回传包导入导出记录",
-	}, s.handleListReturnPackages)
-	reg(httpx.RouteSpec{
-		Method: "POST", Pattern: "/system/delivery/return-packages/import",
-		Permission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopePlatform,
-		Idempotent: true, Tag: "delivery", OperationID: "importDeliveryReturnPackage", Summary: "导入并校验其他现场的交付回传包",
-		Request: ReturnPackage{}, Response: ReturnPackageRecord{},
-	}, s.handleImportReturnPackage)
 }
 
 func (s *Service) handleListScenarios(w http.ResponseWriter, r *http.Request) {
@@ -547,52 +518,6 @@ func (s *Service) handlePlatformLedger(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
-}
-
-func (s *Service) handleExportReturnPackage(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "viewer")
-	if !ok {
-		return
-	}
-	var req ExportReturnPackageRequest
-	_ = json.NewDecoder(r.Body).Decode(&req)
-	pkg, err := s.ExportReturnPackage(r.Context(), r.PathValue("project"), r.PathValue("id"), req.SourceSite, actor.ID, actor.Username, actor.SubjectType)
-	if err != nil {
-		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, pkg)
-}
-
-func (s *Service) handleListReturnPackages(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ActorAuth(w, r); !ok {
-		return
-	}
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	items, err := s.ListReturnPackages(r.Context(), r.URL.Query().Get("direction"), limit)
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
-}
-
-func (s *Service) handleImportReturnPackage(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ActorAuth(w, r)
-	if !ok {
-		return
-	}
-	var pkg ReturnPackage
-	if err := json.NewDecoder(r.Body).Decode(&pkg); err != nil {
-		httpx.Fail(w, http.StatusBadRequest, "回传包 JSON 格式无效")
-		return
-	}
-	rec, err := s.ImportReturnPackage(r.Context(), pkg, actor.ID, actor.Username, actor.SubjectType)
-	if err != nil {
-		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
-		return
-	}
-	httpx.WriteJSON(w, http.StatusCreated, rec)
 }
 
 func writeWorkflowErr(w http.ResponseWriter, err error) {

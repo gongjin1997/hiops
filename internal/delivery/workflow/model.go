@@ -286,61 +286,22 @@ type AcceptanceReport struct {
 	SignoffNote    string             `json:"signoffNote,omitempty" label:"签收备注"`
 }
 
-// LedgerEntry is one row in the environment or platform delivery history ledger (P5-18).
+// LedgerEntry is one row in the environment or platform delivery history ledger (P5-18 / D2).
 type LedgerEntry struct {
-	ID                 string     `json:"id"`
-	SourceSite         string     `json:"sourceSite"`
-	EnvID              string     `json:"envId"`
-	ProjectID          string     `json:"projectId"`
-	ProjectName        string     `json:"projectName"`
-	Product            string     `json:"product"`
-	Version            string     `json:"version"`
-	Scenario           string     `json:"scenario"`
-	Status             string     `json:"status"`
-	PlanDigest         string     `json:"planDigest,omitempty"`
-	ReportDigest       string     `json:"reportDigest,omitempty"`
-	AcceptedBy         string     `json:"acceptedBy,omitempty"`
-	AcceptedAt         *time.Time `json:"acceptedAt,omitempty"`
-	SignedBy           string     `json:"signedBy,omitempty"`
-	SignedAt           *time.Time `json:"signedAt,omitempty"`
-	ImportedFromReturn bool       `json:"importedFromReturn"`
-}
-
-// ReturnPackage is a cross-site Delivery Return Package per Decision D2 (export/import without instance peering).
-type ReturnPackage struct {
-	FormatVersion int              `json:"formatVersion" label:"格式版本"`
-	PackageID     string           `json:"packageId" label:"回传包编号"`
-	SourceSite    string           `json:"sourceSite" label:"来源现场"`
-	ExportedAt    time.Time        `json:"exportedAt" label:"导出时间"`
-	ExportedBy    string           `json:"exportedBy" label:"导出人"`
-	EnvID         string           `json:"envId" label:"环境编号"`
-	ProjectID     string           `json:"projectId" label:"工程编号"`
-	ProjectName   string           `json:"projectName" label:"工程名称"`
-	Product       string           `json:"product" label:"产品名称"`
-	Version       string           `json:"version" label:"版本号"`
-	Scenario      string           `json:"scenario" label:"交付场景"`
-	Report        AcceptanceReport `json:"report" label:"验收报告"`
-	PackageDigest string           `json:"packageDigest" label:"包摘要"`
-}
-
-// ExportReturnPackageRequest carries optional source site metadata for exporting a return package.
-type ExportReturnPackageRequest struct {
-	SourceSite string `json:"sourceSite,omitempty" label:"来源现场" maxLength:"128"`
-}
-
-// ReturnPackageRecord is the persisted audit/history record of an exported or imported return package.
-type ReturnPackageRecord struct {
-	ID            string    `json:"id" label:"记录编号"`
-	SourceSite    string    `json:"sourceSite" label:"来源现场"`
-	EnvID         string    `json:"envId" label:"环境编号"`
-	ProjectID     string    `json:"projectId" label:"工程编号"`
-	Product       string    `json:"product" label:"产品名称"`
-	Version       string    `json:"version" label:"版本号"`
-	Scenario      string    `json:"scenario" label:"交付场景"`
-	PackageDigest string    `json:"packageDigest" label:"包摘要"`
-	Direction     string    `json:"direction" label:"方向"`
-	ActorID       string    `json:"actorId" label:"操作人"`
-	CreatedAt     time.Time `json:"createdAt" label:"创建时间"`
+	ID           string     `json:"id"`
+	EnvID        string     `json:"envId"`
+	ProjectID    string     `json:"projectId"`
+	ProjectName  string     `json:"projectName"`
+	Product      string     `json:"product"`
+	Version      string     `json:"version"`
+	Scenario     string     `json:"scenario"`
+	Status       string     `json:"status"`
+	PlanDigest   string     `json:"planDigest,omitempty"`
+	ReportDigest string     `json:"reportDigest,omitempty"`
+	AcceptedBy   string     `json:"acceptedBy,omitempty"`
+	AcceptedAt   *time.Time `json:"acceptedAt,omitempty"`
+	SignedBy     string     `json:"signedBy,omitempty"`
+	SignedAt     *time.Time `json:"signedAt,omitempty"`
 }
 
 // CreateProjectRequest creates a Track-2 delivery workflow project.

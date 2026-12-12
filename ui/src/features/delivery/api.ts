@@ -172,7 +172,6 @@ export interface AcceptanceReport {
 
 export interface LedgerEntry {
   id: string;
-  sourceSite: string;
   envId: string;
   projectId: string;
   projectName: string;
@@ -186,7 +185,6 @@ export interface LedgerEntry {
   acceptedAt?: string | null;
   signedBy?: string;
   signedAt?: string | null;
-  importedFromReturn: boolean;
 }
 
 export const useScenarios = (env: string) =>
@@ -243,9 +241,6 @@ export const acceptanceReportUrl = (env: string, id: string, format: "json" | "x
 
 export const signoffAcceptanceReport = (env: string, id: string, body: { signedBy: string; note?: string }) =>
   api.post<AcceptanceReport>(envApi(env, `/delivery/projects/${enc(id)}/acceptance-report/signoff`), body, { idempotencyKey: newIdempotencyKey() });
-
-export const exportReturnPackage = (env: string, id: string, sourceSite?: string) =>
-  api.post<Record<string, unknown>>(envApi(env, `/delivery/projects/${enc(id)}/return-package`), { sourceSite }, { idempotencyKey: newIdempotencyKey() });
 
 export const useEnvLedger = (env: string, enabled = true) =>
   useQuery({

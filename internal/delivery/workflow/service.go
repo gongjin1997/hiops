@@ -2086,31 +2086,6 @@ func (s *Service) recordEnvAudit(ctx context.Context, envID, actorID, actorName,
 	})
 }
 
-func (s *Service) recordPlatformAudit(ctx context.Context, actorID, actorName, actorType, action, resourceID string, detail map[string]any) {
-	if s.DB == nil {
-		return
-	}
-	if actorType == "" || actorType == store.SubjectTypePersonalToken {
-		if actorType == store.SubjectTypePersonalToken {
-			if detail == nil {
-				detail = map[string]any{}
-			}
-			detail["authSubjectType"] = store.SubjectTypePersonalToken
-		}
-		actorType = "user"
-	}
-	_ = audit.RecordPlatform(ctx, s.DB, audit.Event{
-		ActorType:    actorType,
-		ActorID:      actorID,
-		ActorName:    actorName,
-		Action:       action,
-		ResourceType: "delivery_return_package",
-		ResourceID:   resourceID,
-		Outcome:      "success",
-		Detail:       detail,
-	})
-}
-
 func scenarioLabel(code string) string {
 	if def, ok := GetScenarioDefinition(code); ok {
 		return def.Label

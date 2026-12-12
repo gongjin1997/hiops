@@ -231,6 +231,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 157, Name: "移除生产发布强制变更单触发器（改为显式环境名称确认）", DDL: release.DropProductionChangeTriggerSchema, PerEnvironment: false},
 		{Version: 158, Name: "移除脚本修改重置草稿触发器（保存即登记为可执行并保留摘要约束）", DDL: ops.DropScriptResetApprovalTriggerSchema, PerEnvironment: true},
 		{Version: 159, Name: "新增工程参数统一历史表并登记孤儿全局参数至升级遗留（G04/K02）", DDL: parameter.ParamHistoryAndOrphanCheckSchema, PerEnvironment: false},
+		{Version: 160, Name: "按决策 D2 删除跨现场交付回传包表", DDL: workflow.DropReturnPackagesSchema, PerEnvironment: false},
 	}
 }
 

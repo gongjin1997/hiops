@@ -42,10 +42,17 @@ func waitProjectSettled(t *testing.T, h *sampleproduct.ClusterHarness, projectID
 func TestMigrationV149ThreeWayAndImmutabilityTriggerPostgres(t *testing.T) {
 	ctx := context.Background()
 
-	// 1) Fresh install + idempotent replay.
+	// 1) Fresh install + idempotent replay (v160 drops delivery_return_packages per D2).
 	h := sampleproduct.NewClusterHarness(t, 0)
+	var rpExistsBefore bool
+	if err := h.DB.QueryRowContext(ctx, `SELECT to_regclass('delivery_return_packages') IS NOT NULL`).Scan(&rpExistsBefore); err != nil || rpExistsBefore {
+		t.Fatalf("expected delivery_return_packages dropped after v160 migration (exists=%v err=%v)", rpExistsBefore, err)
+	}
 	if _, err := h.DB.ExecContext(ctx, workflow.Schema); err != nil {
 		t.Fatalf("replay v149 workflow.Schema: %v", err)
+	}
+	if _, err := h.DB.ExecContext(ctx, workflow.DropReturnPackagesSchema); err != nil {
+		t.Fatalf("replay v160 workflow.DropReturnPackagesSchema: %v", err)
 	}
 	for _, tbl := range []string{
 		"delivery_v2_projects",
@@ -53,12 +60,15 @@ func TestMigrationV149ThreeWayAndImmutabilityTriggerPostgres(t *testing.T) {
 		"delivery_v2_step_waivers",
 		"delivery_v2_events",
 		"delivery_acceptance_reports",
-		"delivery_return_packages",
 	} {
 		var exists bool
 		if err := h.DB.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, tbl).Scan(&exists); err != nil || !exists {
-			t.Fatalf("expected table %s after v149 migration (exists=%v err=%v)", tbl, exists, err)
+			t.Fatalf("expected table %s after migration (exists=%v err=%v)", tbl, exists, err)
 		}
+	}
+	var rpExistsAfter bool
+	if err := h.DB.QueryRowContext(ctx, `SELECT to_regclass('delivery_return_packages') IS NOT NULL`).Scan(&rpExistsAfter); err != nil || rpExistsAfter {
+		t.Fatalf("expected delivery_return_packages dropped after v160 replay (exists=%v err=%v)", rpExistsAfter, err)
 	}
 
 	// Verify DB-level immutability trigger on delivery_acceptance_reports.
@@ -311,28 +321,25 @@ func TestTrack2Scenarios1235RealMultiAgentEndToEndAndReportsPostgres(t *testing.
 		t.Fatalf("expected SSE events stream with project.accepted, status=%d body=%s", sseResp.StatusCode, string(sseBody))
 	}
 
-	// Verify Decision D2 Delivery Return Package export + tamper rejection + authentic import!
-	var retPkg workflow.ReturnPackage
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID+"/return-package", map[string]any{
-		"sourceSite": "shanghai-dc-01",
-	}, http.StatusOK, &retPkg)
-	if retPkg.PackageDigest == "" || retPkg.SourceSite != "shanghai-dc-01" {
-		t.Fatalf("unexpected exported return package: %+v", retPkg)
+	// Verify Decision D2: cross-site return package endpoints are retired (404),
+	// and platform delivery ledger returns local accepted projects only.
+	for _, retired := range []struct{ method, path string }{
+		{http.MethodPost, "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + proj1.ID + "/return-package"},
+		{http.MethodGet, "/api/v1/system/delivery/return-packages"},
+		{http.MethodPost, "/api/v1/system/delivery/return-packages/import"},
+	} {
+		resp := h.DoRaw(retired.method, retired.path, nil, nil)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("expected retired D2 route %s %s to return 404, got %d", retired.method, retired.path, resp.StatusCode)
+		}
 	}
-	tampered := retPkg
-	tampered.Version = "9.9.9"
-	tamperedResp := h.DoRaw(http.MethodPost, "/api/v1/system/delivery/return-packages/import", tampered, nil)
-	_ = tamperedResp.Body.Close()
-	if tamperedResp.StatusCode == http.StatusCreated {
-		t.Fatal("expected tampered return package to be rejected on import")
-	}
-	h.API(http.MethodPost, "/api/v1/system/delivery/return-packages/import", retPkg, http.StatusCreated, nil)
 	var ledgerResp struct {
 		Items []workflow.LedgerEntry `json:"items"`
 	}
 	h.API(http.MethodGet, "/api/v1/system/delivery/ledger?product="+sampleproduct.ProductCode, nil, http.StatusOK, &ledgerResp)
-	if len(ledgerResp.Items) < 2 {
-		t.Fatalf("expected platform ledger to include local + imported cross-site return entries, got %d", len(ledgerResp.Items))
+	if len(ledgerResp.Items) != 1 || ledgerResp.Items[0].ProjectID != proj1.ID {
+		t.Fatalf("expected platform ledger to contain 1 local accepted project, got %+v", ledgerResp.Items)
 	}
 
 	// Verify live inventory matches deployed 1.0.0 state (6 service instances)!

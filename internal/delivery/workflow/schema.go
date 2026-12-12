@@ -190,3 +190,9 @@ SET input_json = (input_json - 'params' - 'password')
 WHERE jsonb_typeof(input_json) = 'object'
   AND (input_json ? 'params' OR input_json ? 'password');
 `
+
+// DropReturnPackagesSchema (Migration v160, P5-20 D2) removes the cross-site
+// delivery return package table; cross-site reporting uses acceptance report exports.
+const DropReturnPackagesSchema = `
+DROP TABLE IF EXISTS delivery_return_packages;
+`

@@ -22,7 +22,6 @@ import {
   acceptanceReportUrl,
   deliveryKeys,
   executeProjectAction,
-  exportReturnPackage,
   generateProjectPlan,
   registerVersionArtifacts,
   registerVersionScripts,
@@ -788,18 +787,6 @@ function AcceptStep({ env, project, canExec }: { env: string; project: DeliveryP
     success: D.accept.signed,
     onSuccess: () => setSignOpen(false),
   });
-  const retPkg = useAction(() => exportReturnPackage(env, project.id), {
-    success: D.accept.returnPackageDone,
-    onSuccess: (pkg) => {
-      const blob = new Blob([JSON.stringify(pkg, null, 2)], { type: "application/json;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `return-package-${project.id}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
-    },
-  });
 
   const sum = project.summary;
   const canAccept = !!sum?.canAccept && canExec && !project.readOnly && project.status !== "accepted";
@@ -852,9 +839,6 @@ function AcceptStep({ env, project, canExec }: { env: string; project: DeliveryP
                 </Button>
                 <Button size="small" onClick={() => window.open(acceptanceReportUrl(env, project.id, "pdf"), "_blank", "noopener,noreferrer")}>
                   {D.accept.exportPdf}
-                </Button>
-                <Button size="small" loading={retPkg.isPending} onClick={() => void retPkg.mutateAsync()}>
-                  {D.accept.returnPackage}
                 </Button>
                 {canExec && !report.data.signedBy && (
                   <Button size="small" type="primary" onClick={() => setSignOpen(true)}>

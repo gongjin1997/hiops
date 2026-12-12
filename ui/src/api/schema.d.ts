@@ -328,16 +328,6 @@ export interface DeliveryProjectV2 {
   targetVersionId?: string;
 }
 
-export interface DeliveryReturnPackage {
-  formatVersion?: number;
-  packageDigest?: string;
-  packageId?: string;
-  product?: string;
-  scenario?: string;
-  sourceSite?: string;
-  version?: string;
-}
-
 export interface DeployStack {
   createdAt?: string;
   executionRunId?: string;
@@ -421,10 +411,6 @@ export interface ExecutorDescriptor {
   displayName: string;
   targetsHosts: boolean;
   type: string;
-}
-
-export interface ExportReturnPackageRequest {
-  sourceSite?: string;
 }
 
 export interface FailurePolicySpec {
@@ -890,36 +876,6 @@ export interface ReportArtifact {
   version?: string;
 }
 
-export interface ReturnPackage {
-  envId?: string;
-  exportedAt?: string;
-  exportedBy?: string;
-  formatVersion?: number;
-  packageDigest?: string;
-  packageId?: string;
-  product?: string;
-  projectId?: string;
-  projectName?: string;
-  report?: WorkflowAcceptanceReport;
-  scenario?: string;
-  sourceSite?: string;
-  version?: string;
-}
-
-export interface ReturnPackageRecord {
-  actorId?: string;
-  createdAt?: string;
-  direction?: string;
-  envId?: string;
-  id?: string;
-  packageDigest?: string;
-  product?: string;
-  projectId?: string;
-  scenario?: string;
-  sourceSite?: string;
-  version?: string;
-}
-
 export interface RevealParamRequest {
   reason?: string;
 }
@@ -1381,49 +1337,6 @@ export interface WaivePrecheckRequest {
   reason: string;
 }
 
-export interface WorkflowAcceptanceReport {
-  acceptedAt?: string;
-  acceptedBy?: string;
-  approver?: string;
-  envId?: string;
-  executor?: string;
-  id?: string;
-  manifestDigest?: string;
-  planDigest?: string;
-  product?: string;
-  projectId?: string;
-  reportDigest?: string;
-  scenario?: string;
-  signedAt?: string;
-  signedBy?: string;
-  signoffNote?: string;
-  snapshot?: WorkflowAcceptanceSnapshot;
-  version?: string;
-  versionId?: string;
-}
-
-export interface WorkflowAcceptanceSnapshot {
-  acceptedAt?: string;
-  acceptedBy?: string;
-  approvedChangeId?: string;
-  approver?: string;
-  artifacts?: WorkflowReportArtifact[];
-  envId?: string;
-  executor?: string;
-  items?: PlanItem[];
-  manifestDigest?: string;
-  planDigest?: string;
-  product?: string;
-  projectId?: string;
-  projectName?: string;
-  redactedParams?: WorkflowRedactedParamEntry[];
-  scenario?: string;
-  scenarioLabel?: string;
-  version?: string;
-  versionId?: string;
-  waivers?: StepWaiver[];
-}
-
 export interface WorkflowActionRequest {
   approvedChangeId?: string;
   confirmEnvironment?: string;
@@ -1538,38 +1451,6 @@ export interface WorkflowProjectSummary {
   totalItems?: number;
   unconfirmedItems?: number;
   waivedItems?: number;
-}
-
-export interface WorkflowRedactedParamEntry {
-  key?: string;
-  scope?: string;
-  sensitive?: boolean;
-  serviceName?: string;
-  value?: string;
-}
-
-export interface WorkflowReportArtifact {
-  name?: string;
-  serviceName?: string;
-  sha256?: string;
-  size?: number;
-  version?: string;
-}
-
-export interface WorkflowReturnPackage {
-  envId?: string;
-  exportedAt?: string;
-  exportedBy?: string;
-  formatVersion?: number;
-  packageDigest?: string;
-  packageId?: string;
-  product?: string;
-  projectId?: string;
-  projectName?: string;
-  report?: AcceptanceReport;
-  scenario?: string;
-  sourceSite?: string;
-  version?: string;
 }
 
 export interface WorkflowStepNode {
@@ -1840,9 +1721,6 @@ export interface APIPaths {
   "/environments/{project}/delivery/projects/{id}/plan": {
     get: { operationId: "getDeliveryPlan"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "generateDeliveryPlan"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/delivery/projects/{id}/return-package": {
-    post: { operationId: "exportDeliveryReturnPackage"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/delivery/projects/{projectId}/services/{serviceId}/deploy-mode": {
     put: { operationId: "putEnvironmentsProjectDeliveryProjectsProjectIdServicesServiceIdDeployMode"; scope: "environment"; error: ErrorEnvelope };
@@ -2380,12 +2258,6 @@ export interface APIPaths {
   };
   "/system/delivery/ledger": {
     get: { operationId: "listPlatformDeliveryLedger"; scope: "platform"; error: ErrorEnvelope };
-  };
-  "/system/delivery/return-packages": {
-    get: { operationId: "listDeliveryReturnPackages"; scope: "platform"; error: ErrorEnvelope };
-  };
-  "/system/delivery/return-packages/import": {
-    post: { operationId: "importDeliveryReturnPackage"; scope: "platform"; error: ErrorEnvelope };
   };
   "/system/environments": {
     get: { operationId: "getSystemEnvironments"; scope: "platform"; error: ErrorEnvelope };

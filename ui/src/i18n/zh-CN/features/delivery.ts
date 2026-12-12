@@ -220,8 +220,6 @@ export const delivery = {
     exportJson: "导出 JSON",
     exportXlsx: "导出工作簿",
     exportPdf: "导出 PDF",
-    returnPackage: "导出回传包",
-    returnPackageDone: "已导出交付回传包",
     waivers: "豁免记录",
     waiverCols: { step: "步骤", item: "计划项", reason: "理由", actor: "操作人", at: "时间" },
   },
