@@ -1,6 +1,7 @@
 // 交付工程步骤工作台（DESIGN.md 7.3，P4）：左栏对象面板 + 后端驱动步骤树；右栏当前步骤操作与上一步/下一步导航。
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router";
+import { useQueryClient } from "@tanstack/react-query";
 import { Button, Checkbox, Skeleton } from "antd";
 import { msg } from "@/i18n";
 import { CardBody, CardFoot, CardHead, Pane, SplitCard } from "@/components/Card/Card";
@@ -14,9 +15,10 @@ import { ErrorState } from "@/components/States/States";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { StepTree } from "@/components/StepTree/StepTree";
 import { usePermissions } from "@/lib/auth";
-import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
+import { envApi, envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
+import { openStream } from "@/lib/request/stream";
 import { acceptanceReportUrl, deliveryKeys, executeProjectAction, useProject } from "../api";
 import { ProjectStepBody } from "../sections/ProjectStepBody";
 import { findStepNode, flattenStepTree, leafStepKeys, neighborSteps, projectStatusTone } from "../util";
@@ -40,8 +42,30 @@ export function ProjectDetailPage() {
 
   const query = useProject(env, id);
   const project = query.data;
+  const qc = useQueryClient();
   const [retryOpen, setRetryOpen] = useState(false);
   const [retryUseLatest, setRetryUseLatest] = useState(false);
+
+  const streaming = project?.status === "running" || project?.status === "verifying";
+  useEffect(() => {
+    if (!id || !streaming) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleRefresh = () => {
+      if (timer) return;
+      timer = setTimeout(() => {
+        timer = null;
+        void qc.invalidateQueries({ queryKey: deliveryKeys.project(env, id) });
+      }, 150);
+    };
+    const close = openStream(envApi(env, `/delivery/projects/${enc(id)}/events`), {
+      events: ["item.updated", "execution.terminal", "execution.started", "execution.retried", "project.accepted", "project.canceled"],
+      onEvent: scheduleRefresh,
+    });
+    return () => {
+      if (timer) clearTimeout(timer);
+      close();
+    };
+  }, [env, id, streaming, qc]);
 
   const act = useAction(
     (payload: string | { action: string; useLatestParams?: boolean; confirmEnvironment?: string }) =>

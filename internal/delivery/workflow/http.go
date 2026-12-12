@@ -409,6 +409,9 @@ func (s *Service) handleStreamEvents(w http.ResponseWriter, r *http.Request) {
 	if hdr := strings.TrimSpace(r.Header.Get("Last-Event-ID")); hdr != "" {
 		lastSeq, _ = strconv.ParseInt(hdr, 10, 64)
 	}
+	if q := strings.TrimSpace(r.URL.Query().Get("lastEventId")); q != "" && lastSeq == 0 {
+		lastSeq, _ = strconv.ParseInt(q, 10, 64)
+	}
 	if q := strings.TrimSpace(r.URL.Query().Get("after")); q != "" && lastSeq == 0 {
 		lastSeq, _ = strconv.ParseInt(q, 10, 64)
 	}

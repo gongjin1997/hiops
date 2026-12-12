@@ -23,6 +23,7 @@ func waitProjectSettled(t *testing.T, h *sampleproduct.ClusterHarness, projectID
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
+		_, _ = h.Server.ExecutionService().AdvanceWithBurst(t.Context(), h.EnvID)
 		var p workflow.Project
 		h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projectID, nil, http.StatusOK, &p)
 		if p.Status != workflow.StatusRunning {

@@ -477,13 +477,19 @@ users:
 			t.Fatalf("plan %s failed (%d): %s", name, r.StatusCode, b)
 		}
 		r, b = doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s/actions/start", envID, proj.ID), map[string]any{})
-		if r.StatusCode != http.StatusOK && r.StatusCode != http.StatusAccepted {
+		if r.StatusCode != http.StatusAccepted {
 			t.Fatalf("start %s failed (%d): %s", name, r.StatusCode, b)
+		}
+		// B07: StartExecution returns 202 asynchronously; advance kernel to drive K8s deploy.
+		_, _ = h.Server.ExecutionService().AdvanceWithBurst(context.Background(), envID)
+		r, b = doJSON(t, h, http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s", envID, proj.ID), nil)
+		if r.StatusCode != http.StatusOK {
+			t.Fatalf("get project %s failed (%d): %s", name, r.StatusCode, b)
 		}
 		var out map[string]any
 		_ = json.Unmarshal(b, &out)
 		if out["status"] != "pending_acceptance" {
-			t.Fatalf("expected project %s status=pending_acceptance after sync K8s deploy, got %v: %s", name, out["status"], b)
+			t.Fatalf("expected project %s status=pending_acceptance after async K8s deploy, got %v: %s", name, out["status"], b)
 		}
 		return out
 	}

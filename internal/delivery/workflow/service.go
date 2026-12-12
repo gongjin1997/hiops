@@ -743,10 +743,9 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID
 		return Project{}, err
 	}
 
-	// Post-commit kernel advance & event logging (never inside the admission lock!).
-	_, _ = s.ExecutionService.AdvanceRun(ctx, run.ID)
-	_ = s.SyncExecution(ctx, proj.EnvID, proj.ID)
-
+	// B07: StartExecution commits and returns HTTP 202 immediately without running AdvanceRun
+	// synchronously inside the HTTP handler. Background execution.advance + delivery.sync drive
+	// execution and progress events.
 	s.appendEvent(ctx, projectID, envID, "execution.started", "deploy_run", StatusRunning,
 		fmt.Sprintf("已通过统一执行内核启动 %d 个服务实例的%s执行（参数快照 %s）", len(execItems), scenarioLabel(proj.Scenario), shortDigest(snap.Digest)), actorID,
 		map[string]any{"itemCount": len(execItems), "planDigest": proj.PlanDigest, "paramSnapshotId": snap.ID, "paramSnapshotDigest": snap.Digest})
@@ -1008,8 +1007,8 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 	return "", nil, fmt.Errorf("服务 %s 没有可执行的部署方式：版本里没有该服务的部署脚本、SQL 或容器清单", it.ServiceName)
 }
 
-// SyncExecution advances and reconciles the active kernel run into delivery_v2_plan_items
-// and updates delivery_live_inventory ONLY for succeeded service instances (P5-03 / P5-17).
+// SyncExecution reconciles the active kernel run's persisted state into delivery_v2_plan_items
+// and delivery_v2_projects without synchronously advancing the execution kernel (B07 / B08).
 func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) error {
 	if s.ExecutionService == nil {
 		return nil
@@ -1018,17 +1017,9 @@ func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) er
 	if err != nil || proj.ExecutionRunID == "" {
 		return err
 	}
-	// Advance kernel run if still active (drives async agent polling deterministically).
 	run, err := s.ExecutionService.GetRun(ctx, envID, proj.ExecutionRunID)
 	if err != nil {
 		return err
-	}
-	if !execution.IsTerminalStatus(run.Status) {
-		if _, aerr := s.ExecutionService.AdvanceRun(ctx, run.ID); aerr == nil {
-			if refreshed, gerr := s.ExecutionService.GetRun(ctx, envID, run.ID); gerr == nil {
-				run = refreshed
-			}
-		}
 	}
 
 	stepByID := make(map[string]execution.Step, len(run.Steps))
@@ -1213,11 +1204,19 @@ FROM delivery_v2_projects WHERE id=$1`, it.ProjectID).Scan(
 			return err
 		}
 	}
-	return nil
+	return s.appendEventTx(ctx, tx, it.ProjectID, it.EnvID, "item.updated", "deploy_run", target.Status,
+		fmt.Sprintf("%s [%s] 执行状态更新为 %s", it.ServiceName, it.TargetKey, target.Status), "",
+		map[string]any{
+			"planItemId":  it.ID,
+			"serviceName": it.ServiceName,
+			"targetKey":   it.TargetKey,
+			"status":      target.Status,
+			"error":       target.ErrorMessage,
+		})
 }
 
 // ApplyRunTerminalTx atomically updates the owning delivery project's status when its
-// kernel run reaches a terminal status (B08).
+// kernel run reaches a terminal status (B08) and emits an SSE terminal event (B07).
 func (s *Service) ApplyRunTerminalTx(ctx context.Context, tx *sql.Tx, run execution.Run) error {
 	if run.Kind != execution.KindDeliveryPlan || strings.TrimSpace(run.SourceRef) == "" {
 		return nil
@@ -1233,11 +1232,15 @@ func (s *Service) ApplyRunTerminalTx(ctx context.Context, tx *sql.Tx, run execut
 	default:
 		return nil
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
+	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
  SET status=$3, current_step=$4, updated_at=now()
  WHERE env_id=$1 AND id=$2 AND status NOT IN ('accepted','abandoned','paused')`,
-		run.EnvID, run.SourceRef, nextStatus, nextStep)
-	return err
+		run.EnvID, run.SourceRef, nextStatus, nextStep); err != nil {
+		return err
+	}
+	return s.appendEventTx(ctx, tx, run.SourceRef, run.EnvID, "execution.terminal", nextStep, nextStatus,
+		fmt.Sprintf("交付执行已结束（内核状态 %s）", run.Status), "",
+		map[string]any{"runId": run.ID, "runStatus": run.Status, "projectStatus": nextStatus})
 }
 
 func (s *Service) recordPlanItemInventoryTx(ctx context.Context, tx *sql.Tx, proj Project, runID string, it PlanItem, targets []execution.Target) error {
@@ -1501,16 +1504,12 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 		}
 	}
 
-	run, err := s.dispatchKernelRunTx(ctx, tx, proj, toRetry, pvCache, snapID, actorID)
-	if err != nil {
+	if _, err := s.dispatchKernelRunTx(ctx, tx, proj, toRetry, pvCache, snapID, actorID); err != nil {
 		return Project{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return Project{}, err
 	}
-
-	_, _ = s.ExecutionService.AdvanceRun(ctx, run.ID)
-	_ = s.SyncExecution(ctx, proj.EnvID, proj.ID)
 
 	if useLatestParams && newDigest != "" {
 		s.appendEvent(ctx, projectID, envID, "params.snapshot_refreshed", "deploy_run", StatusRunning,
@@ -2202,6 +2201,18 @@ func (s *Service) appendEvent(ctx context.Context, projectID, envID, eventType, 
 	}
 	_, _ = s.DB.ExecContext(ctx, `INSERT INTO delivery_v2_events(project_id, env_id, event_type, step_key, status, message, payload, actor_id)
 VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, projectID, envID, eventType, stepKey, status, message, raw, actorID)
+}
+
+func (s *Service) appendEventTx(ctx context.Context, tx *sql.Tx, projectID, envID, eventType, stepKey, status, message, actorID string, payload any) error {
+	raw := []byte("{}")
+	if payload != nil {
+		if b, err := json.Marshal(payload); err == nil {
+			raw = b
+		}
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO delivery_v2_events(project_id, env_id, event_type, step_key, status, message, payload, actor_id)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, projectID, envID, eventType, stepKey, status, message, raw, actorID)
+	return err
 }
 
 func (s *Service) recordEnvAudit(ctx context.Context, envID, actorID, actorName, actorType, action, resourceID string, detail map[string]any) {

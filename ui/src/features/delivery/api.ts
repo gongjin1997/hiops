@@ -208,7 +208,6 @@ export const useProject = (env: string, id: string | undefined) =>
     queryKey: deliveryKeys.project(env, id ?? ""),
     queryFn: () => api.get<DeliveryProject>(envApi(env, `/delivery/projects/${enc(id ?? "")}`)),
     enabled: !!id,
-    refetchInterval: (q) => (q.state.data?.status === "running" ? 3_000 : false),
   });
 
 export const createProject = (

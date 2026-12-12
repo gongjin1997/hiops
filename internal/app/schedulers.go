@@ -254,6 +254,7 @@ func (s *Server) SchedulerRunnerWithOwner(owner string) *scheduler.Runner {
 	}))
 	logReg("software", software.RegisterScheduledTasks(r, s.DB))
 	logReg("execution", s.ExecutionService().RegisterScheduledTasks(r))
+	logReg("delivery", s.WorkflowService().RegisterScheduledTasks(r))
 
 	return r
 }
