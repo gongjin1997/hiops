@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/delivery/kitting"
@@ -45,6 +46,8 @@ type Options struct {
 	OnBeforeCopyArtifact func(index int, a ArtifactEntry) error
 	// OnVersionImported is an optional hook invoked after a Manifest v2 product version finishes importing (P5-20 #4).
 	OnVersionImported func(ctx context.Context, pv ProductVersion, actorID string) error
+	// StaleImportingTTL controls when an interrupted status='importing' record is eligible for automatic cleanup (default 1h, B16).
+	StaleImportingTTL time.Duration
 }
 
 // Service manages immutable Product Versions (platform-scoped Manifest v2 & env-local v1),
@@ -67,6 +70,8 @@ type Service struct {
 	OnBeforeCopyArtifact func(index int, a ArtifactEntry) error
 	// OnVersionImported is an optional hook invoked after a Manifest v2 product version finishes importing (P5-20 #4).
 	OnVersionImported func(ctx context.Context, pv ProductVersion, actorID string) error
+	// StaleImportingTTL controls when an interrupted status='importing' record is eligible for automatic cleanup (default 1h, B16).
+	StaleImportingTTL time.Duration
 }
 
 // NewService constructs a Product Version Service.
@@ -85,7 +90,92 @@ func NewService(opts Options) *Service {
 		OpenEnvDB:            opts.OpenEnvDB,
 		OnBeforeCopyArtifact: opts.OnBeforeCopyArtifact,
 		OnVersionImported:    opts.OnVersionImported,
+		StaleImportingTTL:    opts.StaleImportingTTL,
 	}
+}
+
+func (s *Service) staleImportingTTL() time.Duration {
+	if s != nil && s.StaleImportingTTL > 0 {
+		return s.StaleImportingTTL
+	}
+	return time.Hour
+}
+
+// CleanupStaleImports removes interrupted status='importing' rows older than StaleImportingTTL
+// (default 1 hour) along with their staging and target directories (B16).
+func (s *Service) CleanupStaleImports(ctx context.Context) (int, error) {
+	if s == nil || s.DB == nil {
+		return 0, nil
+	}
+	cutoff := time.Now().Add(-s.staleImportingTTL())
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, product, version
+FROM delivery_product_versions
+WHERE status='importing' AND created_at < $1
+ORDER BY created_at ASC`, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	type staleRow struct{ id, product, version string }
+	var stale []staleRow
+	for rows.Next() {
+		var r staleRow
+		if serr := rows.Scan(&r.id, &r.product, &r.version); serr != nil {
+			rows.Close()
+			return 0, serr
+		}
+		stale = append(stale, r)
+	}
+	if rerr := rows.Err(); rerr != nil {
+		rows.Close()
+		return 0, rerr
+	}
+	rows.Close()
+
+	storeBase := strings.TrimSpace(s.ArtifactStoreRoot)
+	cleaned := 0
+	for _, r := range stale {
+		if storeBase != "" {
+			_ = os.RemoveAll(filepath.Join(storeBase, "versions", ".staging", r.id))
+			_ = os.RemoveAll(filepath.Join(storeBase, "versions", r.product, r.version))
+		}
+		res, derr := s.DB.ExecContext(ctx, `DELETE FROM delivery_product_versions WHERE id=$1 AND status='importing'`, r.id)
+		if derr != nil {
+			return cleaned, derr
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			cleaned++
+		}
+	}
+	return cleaned, nil
+}
+
+func (s *Service) cleanupStaleImportForVersion(ctx context.Context, storeBase, product, ver string) (bool, error) {
+	if s == nil || s.DB == nil {
+		return false, nil
+	}
+	var existingID string
+	var createdAt time.Time
+	err := s.DB.QueryRowContext(ctx, `SELECT id, created_at
+FROM delivery_product_versions
+WHERE scope=$1 AND env_id='' AND product=$2 AND version=$3 AND status='importing'
+LIMIT 1`, ScopePlatform, product, ver).Scan(&existingID, &createdAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if time.Since(createdAt) < s.staleImportingTTL() {
+		return false, fmt.Errorf("产品版本 %s@%s 正在引入中，请勿重复提交", product, ver)
+	}
+	if storeBase != "" {
+		_ = os.RemoveAll(filepath.Join(storeBase, "versions", ".staging", existingID))
+		_ = os.RemoveAll(filepath.Join(storeBase, "versions", product, ver))
+	}
+	if _, derr := s.DB.ExecContext(ctx, `DELETE FROM delivery_product_versions WHERE id=$1 AND status='importing'`, existingID); derr != nil {
+		return false, derr
+	}
+	return true, nil
 }
 
 // ImportManifestV2 imports an immutable platform-level Product Version from KitRoot:
@@ -210,6 +300,13 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 			}
 			versionFiles = append(versionFiles, vf)
 		}
+	}
+
+	// B16 audit: Clean up any stale (>1h) interrupted status='importing' row and its leftover
+	// staging/target directories for this (product, version) before reserving the new import.
+	cleanedStale, cerr := s.cleanupStaleImportForVersion(ctx, storeBase, manifest.Product, manifest.Version)
+	if cerr != nil {
+		return ProductVersion{}, cerr
 	}
 
 	// B16 #1: Phase 1 — Reserve unique version row in DB with status='importing' FIRST
@@ -462,6 +559,9 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	imported, err := s.GetVersion(ctx, verID)
 	if err != nil {
 		return ProductVersion{}, err
+	}
+	if cleanedStale {
+		imported.Notice = "上次引入未完成，已清理"
 	}
 	if s.OnVersionImported != nil {
 		_ = s.OnVersionImported(ctx, imported, actorID)

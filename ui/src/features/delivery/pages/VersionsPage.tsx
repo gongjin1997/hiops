@@ -1,6 +1,6 @@
 // 产品版本（DESIGN.md 7.10，P1）：不可变产品版本库，支持从交付对象存储引入清单第 2 版。
 import { useMemo, useState } from "react";
-import { Button, Checkbox, Form, Input, Radio } from "antd";
+import { Button, Checkbox, Form, Input, Radio, message } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { Card } from "@/components/Card/Card";
@@ -48,9 +48,12 @@ export function VersionsPage() {
     {
       invalidate: [deliveryKeys.envVersions(env)],
       form,
-      onSuccess: () => {
+      onSuccess: (pv) => {
         setImportOpen(false);
         form.resetFields();
+        if (pv?.notice) {
+          void message.info(pv.notice);
+        }
       },
     },
   );

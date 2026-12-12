@@ -370,6 +370,11 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 		return nil, fmt.Errorf("initialize audit partitions: %w", err)
 	}
 	environment.SyncRuntimeSettingsFromDB(ctx, db)
+	if cleaned, cerr := s.ProductVersionService().CleanupStaleImports(ctx); cerr != nil {
+		slog.Warn("cleanup stale product version imports failed", "error", cerr)
+	} else if cleaned > 0 {
+		slog.Info("cleaned up stale importing product versions on startup", "count", cleaned)
+	}
 	return s, nil
 }
 

@@ -864,6 +864,7 @@ export interface ProductVersion {
   id?: string;
   manifestSha256?: string;
   name?: string;
+  notice?: string;
   parameters?: VersionParamDefinition[];
   product?: string;
   scope?: string;
@@ -1397,6 +1398,7 @@ export interface VersionProductVersion {
   id?: string;
   manifestSha256?: string;
   name?: string;
+  notice?: string;
   parameters?: ParamDefinition[];
   product?: string;
   scope?: string;

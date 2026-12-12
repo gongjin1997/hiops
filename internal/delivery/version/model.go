@@ -164,6 +164,7 @@ type ProductVersion struct {
 	Scripts        []ScriptEntry     `json:"scripts,omitempty"`
 	Artifacts      []ArtifactEntry   `json:"artifacts,omitempty"`
 	Files          []VersionFile     `json:"files,omitempty"`
+	Notice         string            `json:"notice,omitempty"`
 }
 
 // ImportRequest submits a Manifest v2 directory (relative to KitRoot) or explicit manifest path for import.

@@ -393,6 +393,7 @@ export interface ProductVersion {
   scripts?: ScriptEntry[];
   artifacts?: ArtifactEntry[];
   files?: VersionFile[];
+  notice?: string;
 }
 
 export interface VersionScriptStatus {

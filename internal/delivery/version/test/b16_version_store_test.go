@@ -275,3 +275,131 @@ func TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T)
 		t.Fatal("expected missing template artifact to fail import")
 	}
 }
+
+// TestB16AuditStaleImportingCleanupOnStartupAndReimportPostgres verifies the B16 audit fix:
+//  1. A stale status='importing' row (>1h old) plus leftover staging/target dirs is cleaned up on
+//     re-import of the same (product, version), allowing import to succeed with notice "上次引入未完成，已清理";
+//  2. A fresh status='importing' row (<1h old) still rejects concurrent re-import;
+//  3. CleanupStaleImports (invoked on startup) removes >1h stale importing rows and their dirs while keeping fresh ones.
+func TestB16AuditStaleImportingCleanupOnStartupAndReimportPostgres(t *testing.T) {
+	ctx := context.Background()
+	h := sampleproduct.NewClusterHarness(t, 0)
+	storeRoot := t.TempDir()
+	svc := version.NewService(version.Options{
+		DB:                h.DB,
+		KitRoot:           h.KitRoot,
+		ArtifactStoreRoot: storeRoot,
+	})
+
+	art := "b16-recovery-artifact-1.0.0\n"
+	sc := "#!/bin/sh\nset -eu\necho ok\n"
+	rel := writeB16Fixture(t, h.KitRoot, "b16-recover/1.0.0", map[string]any{
+		"formatVersion": 2,
+		"product":       "b16-recover-prod",
+		"name":          "中断恢复测试",
+		"version":       "1.0.0",
+		"artifactory": []map[string]any{
+			{"id": "art-1", "type": "package", "name": "app.bin", "service_name": "app-svc", "version": "1.0.0", "path": "/app.bin", "checksum_sha256": sha256Hex(art), "size": len(art)},
+		},
+		"services": []map[string]any{
+			{"name": "app-svc", "app": "b16-recover-prod", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"art-1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+		},
+		"scripts": []map[string]any{
+			{"name": "app-inst", "service": "app-svc", "action": "install", "type": "shell", "path": "/install.sh", "sha256": sha256Hex(sc)},
+		},
+	}, map[string]string{
+		"/app.bin":    art,
+		"/install.sh": sc,
+	})
+
+	// 1. Simulate a crashed import from 2 hours ago leaving status='importing', staging dir, and target dir.
+	staleID := "stale-importing-row-1"
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_product_versions(
+ id, product, name, version, format_version, scope, env_id, status, manifest_sha256, manifest_json, created_by, created_at
+) VALUES($1,'b16-recover-prod','中断恢复测试','1.0.0',2,'platform','','importing','deadbeef','{}','u1', now() - interval '2 hours')`, staleID); err != nil {
+		t.Fatalf("seed stale importing row: %v", err)
+	}
+	staleStageDir := filepath.Join(storeRoot, "versions", ".staging", staleID)
+	staleFinalDir := filepath.Join(storeRoot, "versions", "b16-recover-prod", "1.0.0")
+	if err := os.MkdirAll(staleStageDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staleStageDir, "partial.bin"), []byte("half"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(staleFinalDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staleFinalDir, "stale.bin"), []byte("stale"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	pv, err := svc.ImportManifestV2(ctx, version.ImportRequest{ManifestRelPath: rel}, "u1", "admin", "user")
+	if err != nil {
+		t.Fatalf("B16 audit: expected re-import after >1h stale importing row to succeed, got err=%v", err)
+	}
+	if !strings.Contains(pv.Notice, "上次引入未完成，已清理") {
+		t.Fatalf("B16 audit: expected Notice containing '上次引入未完成，已清理', got %q", pv.Notice)
+	}
+	if _, err := os.Stat(staleStageDir); !os.IsNotExist(err) {
+		t.Fatalf("B16 audit: expected stale staging dir to be cleaned up, stat err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(staleFinalDir, "stale.bin")); !os.IsNotExist(err) {
+		t.Fatalf("B16 audit: expected stale target file to be cleaned up before re-import")
+	}
+
+	// 2. Fresh status='importing' row (<1h) MUST still reject re-import (do not clobber active import!).
+	rel2 := writeB16Fixture(t, h.KitRoot, "b16-recover/2.0.0", map[string]any{
+		"formatVersion": 2,
+		"product":       "b16-recover-prod",
+		"name":          "正在引入测试",
+		"version":       "2.0.0",
+		"services": []map[string]any{
+			{"name": "app-svc", "app": "b16-recover-prod", "tier": "M2", "deployMode": "none", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+		},
+	}, map[string]string{})
+	freshID := "fresh-importing-row-2"
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_product_versions(
+ id, product, name, version, format_version, scope, env_id, status, manifest_sha256, manifest_json, created_by, created_at
+) VALUES($1,'b16-recover-prod','正在引入测试','2.0.0',2,'platform','','importing','feedbeef','{}','u1', now() - interval '5 minutes')`, freshID); err != nil {
+		t.Fatalf("seed fresh importing row: %v", err)
+	}
+	if _, err := svc.ImportManifestV2(ctx, version.ImportRequest{ManifestRelPath: rel2}, "u1", "admin", "user"); err == nil {
+		t.Fatalf("B16 audit: expected fresh (<1h) importing row to reject concurrent re-import")
+	}
+
+	// 3. Startup cleanup (CleanupStaleImports) deletes >1h importing row + dirs and leaves fresh (<1h) row intact.
+	staleID3 := "stale-importing-row-3"
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_product_versions(
+ id, product, name, version, format_version, scope, env_id, status, manifest_sha256, manifest_json, created_by, created_at
+) VALUES($1,'b16-startup-prod','启动清理测试','3.0.0',2,'platform','','importing','cafebabe','{}','u1', now() - interval '3 hours')`, staleID3); err != nil {
+		t.Fatalf("seed stale startup row: %v", err)
+	}
+	staleStage3 := filepath.Join(storeRoot, "versions", ".staging", staleID3)
+	staleFinal3 := filepath.Join(storeRoot, "versions", "b16-startup-prod", "3.0.0")
+	if err := os.MkdirAll(staleStage3, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(staleFinal3, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cleaned, err := svc.CleanupStaleImports(ctx)
+	if err != nil {
+		t.Fatalf("CleanupStaleImports: %v", err)
+	}
+	if cleaned != 1 {
+		t.Fatalf("expected CleanupStaleImports to clean 1 stale row, got %d", cleaned)
+	}
+	var cntStale, cntFresh int
+	_ = h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_product_versions WHERE id=$1`, staleID3).Scan(&cntStale)
+	_ = h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_product_versions WHERE id=$1`, freshID).Scan(&cntFresh)
+	if cntStale != 0 || cntFresh != 1 {
+		t.Fatalf("expected stale=0 fresh=1 after startup cleanup, got stale=%d fresh=%d", cntStale, cntFresh)
+	}
+	if _, err := os.Stat(staleStage3); !os.IsNotExist(err) {
+		t.Fatalf("expected staleStage3 removed, err=%v", err)
+	}
+	if _, err := os.Stat(staleFinal3); !os.IsNotExist(err) {
+		t.Fatalf("expected staleFinal3 removed, err=%v", err)
+	}
+}
