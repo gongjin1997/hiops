@@ -871,6 +871,11 @@ RETURNING id, created_at`,
 				httpx.InternalError(w, err)
 				return
 			}
+		} else if in.ScopeType == perm.ScopeEnvironment {
+			if err := RecomputeUserEnvMembershipFromBindingsTx(r.Context(), tx, in.ScopeEnvID, in.SubjectID); err != nil {
+				httpx.InternalError(w, err)
+				return
+			}
 		}
 		if err := RevokeOtherSessionsTx(r.Context(), tx, in.SubjectID, ""); err != nil {
 			httpx.InternalError(w, err)
@@ -935,6 +940,11 @@ func (s *Service) deleteBindingScoped(w http.ResponseWriter, r *http.Request, fo
 	if deletedSubType == perm.SubjectUser {
 		if deletedScopeType == perm.ScopePlatform {
 			if err := syncUserIsAdminFromBindingsTx(r.Context(), tx, deletedSubID); err != nil {
+				httpx.InternalError(w, err)
+				return
+			}
+		} else if deletedScopeType == perm.ScopeEnvironment {
+			if err := RecomputeUserEnvMembershipFromBindingsTx(r.Context(), tx, deletedEnvID, deletedSubID); err != nil {
 				httpx.InternalError(w, err)
 				return
 			}

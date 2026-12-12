@@ -227,6 +227,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 153, Name: "产品版本服务部署方式支持显式声明无需部署（none）", DDL: version.DeployModeNoneSchema, PerEnvironment: false},
 		{Version: 154, Name: "交付工程参数冻结快照表与历史步骤明文参数清理", DDL: workflow.ParamSnapshotSchema, PerEnvironment: false},
 		{Version: 155, Name: "产品版本脚本增加参数键声明列（params）", DDL: version.ScriptParamsSchema, PerEnvironment: false},
+		{Version: 156, Name: "环境成员权限简化为三级（manage/operate/read）并迁移历史绑定与审计丢弃记录", DDL: iam.SimplifyMembershipsSchema, PerEnvironment: false},
 	}
 }
 

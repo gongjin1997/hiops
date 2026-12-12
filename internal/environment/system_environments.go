@@ -86,6 +86,7 @@ type environmentMember struct {
 	Username string `json:"username"`
 	Name     string `json:"name"`
 	Role     string `json:"role,omitempty"`
+	Level    string `json:"level,omitempty"`
 	Status   string `json:"status"`
 }
 
@@ -563,7 +564,7 @@ func (s *Service) readSystemEnvironmentMembers(w http.ResponseWriter, r *http.Re
 	if !s.readEnvironmentAdministrator(w, r) {
 		return
 	}
-	rows, err := s.DB.QueryContext(r.Context(), `SELECT u.id,u.username,u.name,m.role,u.account_status
+	rows, err := s.DB.QueryContext(r.Context(), `SELECT u.id,u.username,u.name,m.role,m.level,u.account_status
  FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id WHERE m.project_id=$1 ORDER BY u.username`, r.PathValue("env"))
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -573,7 +574,7 @@ func (s *Service) readSystemEnvironmentMembers(w http.ResponseWriter, r *http.Re
 	out := []environmentMember{}
 	for rows.Next() {
 		var member environmentMember
-		if err = rows.Scan(&member.ID, &member.Username, &member.Name, &member.Role, &member.Status); err != nil {
+		if err = rows.Scan(&member.ID, &member.Username, &member.Name, &member.Role, &member.Level, &member.Status); err != nil {
 			httpx.InternalError(w, err)
 			return
 		}
@@ -615,16 +616,28 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return
 	}
-	var in struct{ Role string }
+	var in struct {
+		Role  string `json:"role"`
+		Level string `json:"level"`
+	}
+	var targetLevel perm.Level
 	remove := r.Method == http.MethodDelete
 	if !remove {
 		if !httpx.DecodeLimit(w, r, &in, 4<<10) {
 			return
 		}
-		if store.RoleRanks[in.Role] == 0 {
-			httpx.Fail(w, 422, "环境角色无效")
+		rawLevel := strings.TrimSpace(in.Level)
+		if rawLevel == "" {
+			rawLevel = strings.TrimSpace(in.Role)
+		}
+		var valid bool
+		targetLevel, valid = perm.LegacyRoleToLevel(rawLevel)
+		if !valid {
+			httpx.Fail(w, 422, "环境成员级别无效（仅支持 manage/operate/read）")
 			return
 		}
+		in.Role = perm.LevelToLegacyRole(targetLevel)
+		in.Level = targetLevel.String()
 	}
 	environment, target := r.PathValue("env"), r.PathValue("user")
 	ctx := r.Context()
@@ -666,10 +679,10 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 	}
 	var member environmentMember
 	var grantable bool
-	err = tx.QueryRowContext(ctx, `SELECT u.id,u.username,u.name,COALESCE(m.role,''),u.account_status,`+grantableLocalAccount+`
+	err = tx.QueryRowContext(ctx, `SELECT u.id,u.username,u.name,COALESCE(m.role,''),COALESCE(m.level,''),u.account_status,`+grantableLocalAccount+`
  FROM iam_users u LEFT JOIN iam_memberships m ON m.user_id=u.id AND m.project_id=$1
  WHERE u.id=$2 AND u.id<>'demo-user' FOR SHARE OF u`, environment, target).
-		Scan(&member.ID, &member.Username, &member.Name, &member.Role, &member.Status, &grantable)
+		Scan(&member.ID, &member.Username, &member.Name, &member.Role, &member.Level, &member.Status, &grantable)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, 404, "本地账号不存在")
 		return
@@ -696,11 +709,9 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 	if member.Role == "admin" && in.Role != "admin" {
 		var another bool
 		err = tx.QueryRowContext(ctx, `SELECT EXISTS(
- SELECT 1 FROM iam_bindings b
- JOIN iam_roles r ON r.id=b.role_id
- JOIN iam_users u ON u.id=b.subject_id
- WHERE b.subject_type='user' AND b.scope_type='environment' AND b.scope_env_id=$1
-   AND r.code='env_admin' AND u.id<>$2 AND `+iam.ActiveLocalAccount+`)`, environment, target).Scan(&another)
+ SELECT 1 FROM iam_memberships m
+ JOIN iam_users u ON u.id=m.user_id
+ WHERE m.project_id=$1 AND m.level='manage' AND u.id<>$2 AND `+iam.ActiveLocalAccount+`)`, environment, target).Scan(&another)
 		if err != nil {
 			httpx.InternalError(w, err)
 			return
@@ -731,16 +742,17 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 			}
 			err = auditpkg.Record(ctx, tx, environment, actor.ID, "environment.member.remove", summary)
 		}
-	} else if member.Role != in.Role {
+	} else if member.Role != in.Role || member.Level != in.Level {
 		prevRole := member.Role
-		err = iam.SyncLegacyMembershipBindingTx(ctx, tx, environment, target, in.Role, actor.ID)
+		err = iam.SetUserEnvLevelTx(ctx, tx, environment, target, targetLevel, actor.ID)
 		if err == nil && prevRole != "" {
 			err = iam.RevokeOtherSessionsTx(ctx, tx, target, "")
 		}
 		if err == nil {
-			err = auditpkg.Record(ctx, tx, environment, actor.ID, "environment.member.set", member.Username+" / "+in.Role)
+			err = auditpkg.Record(ctx, tx, environment, actor.ID, "environment.member.set", member.Username+" / "+in.Level)
 		}
 		member.Role = in.Role
+		member.Level = in.Level
 	}
 	if err == nil {
 		err = tx.Commit()

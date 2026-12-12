@@ -282,12 +282,12 @@ ON CONFLICT(code) DO UPDATE SET
 	}
 
 	// Backfill legacy platform/environment bindings ONLY when running on a pre-v143 database
-	// where iam_memberships is still a base table (relkind='r'). After v143 iam_bindings is
-	// the sole source of truth and revoking bindings must not be undone on restart.
+	// where iam_memberships is a base table WITHOUT the v156 level column.
 	var isLegacyTable bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
  SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
  WHERE n.nspname=current_schema() AND c.relname='iam_memberships' AND c.relkind='r'
+   AND NOT EXISTS(SELECT 1 FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attname='level' AND NOT a.attisdropped)
 )`).Scan(&isLegacyTable); err != nil {
 		return fmt.Errorf("check iam_memberships relkind: %w", err)
 	}
@@ -322,6 +322,400 @@ ON CONFLICT(subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id) DO
 	}
 
 	return nil
+}
+
+// SimplifyMembershipsSchema (Migration v156, 任务书 Z2) converts environment memberships to
+// the simplified 3-level model (manage / operate / read) stored directly on base table
+// iam_memberships(project_id, user_id, role, level):
+//  1. Expands built-in, custom-role (highest permission level), and user-group environment
+//     bindings plus existing iam_memberships rows into one highest level per (env, user).
+//  2. Leaves deny policies (iam_policies) and resource/application-scope bindings unmigrated,
+//     listing their counts and summaries in platform audit action 'iam.simplify.migrate'.
+//  3. Strictly idempotent across fresh install, upgrade from v143-v155, and repeated replays.
+const SimplifyMembershipsSchema = `
+DO $$
+DECLARE
+  mem_oid oid;
+  mem_kind char;
+  has_level boolean := false;
+  already_audited boolean := false;
+  migrated_cnt int := 0;
+  conversions_json jsonb := '[]'::jsonb;
+  dropped_deny jsonb := '[]'::jsonb;
+  dropped_res jsonb := '[]'::jsonb;
+  dropped_app jsonb := '[]'::jsonb;
+  dropped_deny_cnt int := 0;
+  dropped_res_cnt int := 0;
+  dropped_app_cnt int := 0;
+  dropped_items jsonb := '[]'::jsonb;
+BEGIN
+  SELECT c.oid, c.relkind INTO mem_oid, mem_kind
+  FROM pg_class c
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = current_schema() AND c.relname = 'iam_memberships';
+
+  IF mem_oid IS NOT NULL AND mem_kind = 'r' THEN
+    SELECT EXISTS(
+      SELECT 1 FROM pg_attribute a
+      WHERE a.attrelid = mem_oid AND a.attname = 'level' AND NOT a.attisdropped
+    ) INTO has_level;
+    IF has_level THEN
+      RETURN;
+    END IF;
+  END IF;
+
+  IF to_regclass('audit_platform_logs') IS NOT NULL THEN
+    SELECT EXISTS(
+      SELECT 1 FROM audit_platform_logs
+      WHERE action = 'iam.simplify.migrate'
+        AND legacy_ref = 'migration:v156:iam.simplify.migrate'
+    ) INTO already_audited;
+  END IF;
+
+  CREATE TEMP TABLE _v156_candidates (
+    project_id text NOT NULL,
+    user_id text NOT NULL,
+    source text NOT NULL,
+    lv_rank int NOT NULL
+  ) ON COMMIT DROP;
+
+  -- 1. Existing iam_memberships rows (from v143 view or legacy table)
+  IF mem_oid IS NOT NULL THEN
+    INSERT INTO _v156_candidates(project_id, user_id, source, lv_rank)
+    SELECT m.project_id, m.user_id, 'membership:' || m.role,
+      CASE lower(m.role)
+        WHEN 'admin' THEN 3
+        WHEN 'operator' THEN 2
+        ELSE 1
+      END
+    FROM iam_memberships m
+    WHERE m.user_id <> 'demo-user';
+  END IF;
+
+  -- 2. Direct user environment bindings (built-in + custom roles)
+  IF to_regclass('iam_bindings') IS NOT NULL AND to_regclass('iam_roles') IS NOT NULL THEN
+    INSERT INTO _v156_candidates(project_id, user_id, source, lv_rank)
+    SELECT b.scope_env_id, b.subject_id, 'binding:role:' || r.code,
+      CASE
+        WHEN r.builtin THEN
+          CASE r.code
+            WHEN 'env_admin' THEN 3
+            WHEN 'env_operator' THEN 2
+            ELSE 1
+          END
+        ELSE COALESCE((
+          SELECT MAX(
+            CASE
+              WHEN rp.permission IN (
+                'env.settings:write','env.member:write','env.policy:write',
+                'delivery.param:reveal','config.item:reveal','ops.account:write',
+                'node.agent:write','node.salt:write','gateway.upstream:write',
+                'cmdb.model:write','cmdb.region:write','audit.log:read',
+                'approval.request:decide','ops.script:approve','release.change:accept'
+              ) THEN 3
+              WHEN rp.permission NOT LIKE 'system.%' AND rp.permission NOT LIKE '%:read' THEN 2
+              WHEN rp.permission NOT LIKE 'system.%' THEN 1
+              ELSE 0
+            END
+          )
+          FROM iam_role_permissions rp
+          WHERE rp.role_id = r.id
+        ), 0)
+      END
+    FROM iam_bindings b
+    JOIN iam_roles r ON r.id = b.role_id
+    WHERE b.subject_type = 'user'
+      AND b.scope_type = 'environment'
+      AND b.scope_env_id <> ''
+      AND b.subject_id <> 'demo-user';
+
+    -- 3. Group environment bindings expanded to each user in the group
+    IF to_regclass('iam_group_members') IS NOT NULL THEN
+      INSERT INTO _v156_candidates(project_id, user_id, source, lv_rank)
+      SELECT b.scope_env_id, gm.user_id, 'group:' || COALESCE(g.name, b.subject_id) || ':role:' || r.code,
+        CASE
+          WHEN r.builtin THEN
+            CASE r.code
+              WHEN 'env_admin' THEN 3
+              WHEN 'env_operator' THEN 2
+              ELSE 1
+            END
+          ELSE COALESCE((
+            SELECT MAX(
+              CASE
+                WHEN rp.permission IN (
+                  'env.settings:write','env.member:write','env.policy:write',
+                  'delivery.param:reveal','config.item:reveal','ops.account:write',
+                  'node.agent:write','node.salt:write','gateway.upstream:write',
+                  'cmdb.model:write','cmdb.region:write','audit.log:read',
+                  'approval.request:decide','ops.script:approve','release.change:accept'
+                ) THEN 3
+                WHEN rp.permission NOT LIKE 'system.%' AND rp.permission NOT LIKE '%:read' THEN 2
+                WHEN rp.permission NOT LIKE 'system.%' THEN 1
+                ELSE 0
+              END
+            )
+            FROM iam_role_permissions rp
+            WHERE rp.role_id = r.id
+          ), 0)
+        END
+      FROM iam_bindings b
+      JOIN iam_roles r ON r.id = b.role_id
+      JOIN iam_group_members gm ON gm.group_id = b.subject_id
+      LEFT JOIN iam_groups g ON g.id = b.subject_id
+      WHERE b.subject_type = 'group'
+        AND b.scope_type = 'environment'
+        AND b.scope_env_id <> ''
+        AND gm.user_id <> 'demo-user';
+    END IF;
+
+    -- Sync platform_admin bindings into iam_users.is_admin so Z3 can rely on is_admin directly.
+    UPDATE iam_users SET is_admin = true
+    WHERE id IN (
+      SELECT b.subject_id FROM iam_bindings b
+      JOIN iam_roles r ON r.id = b.role_id
+      WHERE b.subject_type = 'user' AND b.scope_type = 'platform' AND r.code = 'platform_admin'
+    ) AND id <> 'demo-user';
+
+    -- Collect dropped resource-scope and application-scope bindings for audit summary (not migrated).
+    SELECT COALESCE(jsonb_agg(jsonb_build_object(
+      'type', 'resource_binding',
+      'id', b.id,
+      'envId', b.scope_env_id,
+      'subjectType', b.subject_type,
+      'subjectId', b.subject_id,
+      'roleCode', COALESCE(r.code, b.role_id),
+      'resourceId', b.scope_id
+    ) ORDER BY b.scope_env_id, b.id), '[]'::jsonb), COUNT(*)
+    INTO dropped_res, dropped_res_cnt
+    FROM iam_bindings b
+    LEFT JOIN iam_roles r ON r.id = b.role_id
+    WHERE b.scope_type = 'resource';
+
+    SELECT COALESCE(jsonb_agg(jsonb_build_object(
+      'type', 'application_binding',
+      'id', b.id,
+      'envId', b.scope_env_id,
+      'subjectType', b.subject_type,
+      'subjectId', b.subject_id,
+      'roleCode', COALESCE(r.code, b.role_id),
+      'appId', b.scope_id
+    ) ORDER BY b.scope_env_id, b.id), '[]'::jsonb), COUNT(*)
+    INTO dropped_app, dropped_app_cnt
+    FROM iam_bindings b
+    LEFT JOIN iam_roles r ON r.id = b.role_id
+    WHERE b.scope_type = 'application';
+  END IF;
+
+  -- Collect dropped deny/narrowing policies for audit summary (not migrated).
+  IF to_regclass('iam_policies') IS NOT NULL THEN
+    SELECT COALESCE(jsonb_agg(jsonb_build_object(
+      'type', 'deny_policy',
+      'id', p.id,
+      'envId', p.scope_env_id,
+      'name', p.name,
+      'subjectType', p.subject_type,
+      'subjectId', p.subject_id,
+      'denyPermissions', p.deny_permissions
+    ) ORDER BY p.scope_env_id, p.id), '[]'::jsonb), COUNT(*)
+    INTO dropped_deny, dropped_deny_cnt
+    FROM iam_policies p;
+  END IF;
+
+  dropped_items := dropped_deny || dropped_res || dropped_app;
+
+  -- Aggregate highest level per valid (project_id, user_id)
+  CREATE TEMP TABLE _v156_final ON COMMIT DROP AS
+  SELECT
+    c.project_id,
+    c.user_id,
+    CASE MAX(c.lv_rank)
+      WHEN 3 THEN 'manage'
+      WHEN 2 THEN 'operate'
+      ELSE 'read'
+    END AS level,
+    CASE MAX(c.lv_rank)
+      WHEN 3 THEN 'admin'
+      WHEN 2 THEN 'operator'
+      ELSE 'viewer'
+    END AS role,
+    array_agg(DISTINCT c.source ORDER BY c.source) AS sources
+  FROM _v156_candidates c
+  JOIN env_environments e ON e.id = c.project_id
+  JOIN iam_users u ON u.id = c.user_id
+  WHERE c.lv_rank > 0 AND c.user_id <> 'demo-user'
+  GROUP BY c.project_id, c.user_id;
+
+  SELECT COALESCE(jsonb_agg(jsonb_build_object(
+    'envId', f.project_id,
+    'userId', f.user_id,
+    'sources', to_jsonb(f.sources),
+    'level', f.level
+  ) ORDER BY f.project_id, f.user_id), '[]'::jsonb), COUNT(*)
+  INTO conversions_json, migrated_cnt
+  FROM _v156_final f;
+
+  -- Replace iam_memberships with the 3-level base table
+  IF mem_kind = 'v' THEN
+    DROP VIEW iam_memberships CASCADE;
+  ELSIF mem_kind = 'r' THEN
+    DROP TABLE iam_memberships CASCADE;
+  END IF;
+
+  CREATE TABLE iam_memberships (
+    project_id text NOT NULL REFERENCES env_environments(id) ON DELETE CASCADE,
+    user_id text NOT NULL REFERENCES iam_users(id) ON DELETE CASCADE,
+    role text NOT NULL CHECK (role IN ('admin','operator','viewer')),
+    level text NOT NULL CHECK (level IN ('manage','operate','read')),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (project_id, user_id)
+  );
+  CREATE INDEX iam_memberships_by_user ON iam_memberships(user_id, project_id);
+
+  INSERT INTO iam_memberships(project_id, user_id, role, level)
+  SELECT project_id, user_id, role, level FROM _v156_final
+  ON CONFLICT (project_id, user_id) DO UPDATE SET
+    role = EXCLUDED.role,
+    level = EXCLUDED.level,
+    updated_at = now();
+
+  -- Record platform audit entry iam.simplify.migrate once
+  IF to_regclass('audit_platform_logs') IS NOT NULL AND NOT already_audited THEN
+    IF to_regprocedure('hiops_ensure_audit_month_partition(text,timestamp with time zone)') IS NOT NULL THEN
+      PERFORM hiops_ensure_audit_month_partition('audit_platform_logs', now());
+    END IF;
+    INSERT INTO audit_platform_logs(
+      actor_type, actor_id, actor_name, action, resource_type, resource_id, outcome, detail, legacy_ref
+    ) VALUES (
+      'system',
+      'system',
+      '系统迁移',
+      'iam.simplify.migrate',
+      'iam_memberships',
+      'v156',
+      'success',
+      jsonb_build_object(
+        'migratedCount', migrated_cnt,
+        'conversions', conversions_json,
+        'droppedCount', dropped_deny_cnt + dropped_res_cnt + dropped_app_cnt,
+        'droppedDenyPolicyCount', dropped_deny_cnt,
+        'droppedResourceBindingCount', dropped_res_cnt,
+        'droppedApplicationBindingCount', dropped_app_cnt,
+        'droppedItems', dropped_items
+      ),
+      'migration:v156:iam.simplify.migrate'
+    );
+  END IF;
+END $$;
+`
+
+func hasSimplifiedMembershipsTableTx(ctx context.Context, tx *sql.Tx) (bool, error) {
+	var ok bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM pg_class c
+ JOIN pg_namespace n ON n.oid=c.relnamespace
+ JOIN pg_attribute a ON a.attrelid=c.oid
+ WHERE n.nspname=current_schema() AND c.relname='iam_memberships' AND c.relkind='r'
+   AND a.attname='level' AND NOT a.attisdropped
+)`).Scan(&ok)
+	return ok, err
+}
+
+// SetUserEnvLevelTx upserts one user's simplified environment membership level (manage/operate/read)
+// in iam_memberships and mirrors the built-in binding while transitional tables exist.
+func SetUserEnvLevelTx(ctx context.Context, tx *sql.Tx, envID, userID string, lv iamperm.Level, actor string) error {
+	if lv == iamperm.LevelNone || lv == iamperm.LevelPlatform {
+		return RemoveUserEnvLevelTx(ctx, tx, envID, userID)
+	}
+	legacyRole := iamperm.LevelToLegacyRole(lv)
+	if simplified, err := hasSimplifiedMembershipsTableTx(ctx, tx); err != nil {
+		return err
+	} else if simplified {
+		if _, err := tx.ExecContext(ctx, `
+INSERT INTO iam_memberships(project_id, user_id, role, level, updated_at)
+VALUES($1, $2, $3, $4, now())
+ON CONFLICT(project_id, user_id) DO UPDATE SET
+  role = EXCLUDED.role,
+  level = EXCLUDED.level,
+  updated_at = now()`, envID, userID, legacyRole, lv.String()); err != nil {
+			return err
+		}
+	}
+	return syncLegacyBindingOnlyTx(ctx, tx, envID, userID, legacyRole, actor)
+}
+
+// RemoveUserEnvLevelTx removes a user's membership from iam_memberships and clears transitional bindings.
+func RemoveUserEnvLevelTx(ctx context.Context, tx *sql.Tx, envID, userID string) error {
+	if simplified, err := hasSimplifiedMembershipsTableTx(ctx, tx); err != nil {
+		return err
+	} else if simplified {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM iam_memberships WHERE project_id=$1 AND user_id=$2`, envID, userID); err != nil {
+			return err
+		}
+	}
+	_, err := RemoveAllUserEnvBindingsTx(ctx, tx, envID, userID)
+	return err
+}
+
+// RecomputeUserEnvMembershipFromBindingsTx synchronizes iam_memberships for (envID, userID)
+// when transitional iam_bindings routes add or delete bindings before Z7 removes those routes.
+func RecomputeUserEnvMembershipFromBindingsTx(ctx context.Context, tx *sql.Tx, envID, userID string) error {
+	if envID == "" || userID == "" || userID == "demo-user" {
+		return nil
+	}
+	simplified, err := hasSimplifiedMembershipsTableTx(ctx, tx)
+	if err != nil || !simplified {
+		return err
+	}
+	var maxRank int
+	err = tx.QueryRowContext(ctx, `
+SELECT COALESCE(MAX(rank), 0) FROM (
+  SELECT CASE
+    WHEN r.builtin THEN CASE r.code WHEN 'env_admin' THEN 3 WHEN 'env_operator' THEN 2 ELSE 1 END
+    ELSE COALESCE((
+      SELECT MAX(CASE
+        WHEN rp.permission IN (
+          'env.settings:write','env.member:write','env.policy:write',
+          'delivery.param:reveal','config.item:reveal','ops.account:write',
+          'node.agent:write','node.salt:write','gateway.upstream:write',
+          'cmdb.model:write','cmdb.region:write','audit.log:read',
+          'approval.request:decide','ops.script:approve','release.change:accept'
+        ) THEN 3
+        WHEN rp.permission NOT LIKE 'system.%' AND rp.permission NOT LIKE '%:read' THEN 2
+        WHEN rp.permission NOT LIKE 'system.%' THEN 1
+        ELSE 0 END)
+      FROM iam_role_permissions rp WHERE rp.role_id = r.id
+    ), 0)
+  END AS rank
+  FROM iam_bindings b
+  JOIN iam_roles r ON r.id = b.role_id
+  WHERE b.scope_env_id = $1 AND b.scope_type = 'environment'
+    AND ((b.subject_type = 'user' AND b.subject_id = $2)
+      OR (b.subject_type = 'group' AND b.subject_id IN (SELECT group_id FROM iam_group_members WHERE user_id = $2)))
+) t`, envID, userID).Scan(&maxRank)
+	if err != nil {
+		return err
+	}
+	if maxRank <= 0 {
+		_, err = tx.ExecContext(ctx, `DELETE FROM iam_memberships WHERE project_id=$1 AND user_id=$2`, envID, userID)
+		return err
+	}
+	lv := iamperm.LevelRead
+	if maxRank >= 3 {
+		lv = iamperm.LevelManage
+	} else if maxRank == 2 {
+		lv = iamperm.LevelOperate
+	}
+	_, err = tx.ExecContext(ctx, `
+INSERT INTO iam_memberships(project_id, user_id, role, level, updated_at)
+SELECT $1, $2, $3, $4, now()
+WHERE EXISTS(SELECT 1 FROM env_environments WHERE id=$1)
+  AND EXISTS(SELECT 1 FROM iam_users WHERE id=$2)
+ON CONFLICT(project_id, user_id) DO UPDATE SET
+  role = EXCLUDED.role,
+  level = EXCLUDED.level,
+  updated_at = now()`, envID, userID, iamperm.LevelToLegacyRole(lv), lv.String())
+	return err
 }
 
 func syncUserIsAdminFromBindingsTx(ctx context.Context, tx *sql.Tx, userID string) error {
@@ -370,6 +764,13 @@ ORDER BY d.scope_type, d.id`, userID, envID)
 		return nil, err
 	}
 	rows.Close()
+	if simplified, sErr := hasSimplifiedMembershipsTableTx(ctx, tx); sErr != nil {
+		return nil, sErr
+	} else if simplified {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM iam_memberships WHERE project_id=$1 AND user_id=$2`, envID, userID); err != nil {
+			return nil, err
+		}
+	}
 	if err := cleanupRevokedUserEnvPointersTx(ctx, tx, envID, userID); err != nil {
 		return nil, err
 	}
@@ -410,9 +811,23 @@ WHERE env=$1 AND user_id=$2 AND `+hasRemainingBindingSQL, envID, userID); err !=
 	return nil
 }
 
-// SyncLegacyMembershipBindingTx keeps iam_bindings in sync when legacy environment
-// member write endpoints update or delete a user's membership in an environment.
+// SyncLegacyMembershipBindingTx updates iam_memberships (when v156 base table exists)
+// and keeps transitional iam_bindings in sync for environment member writes.
 func SyncLegacyMembershipBindingTx(ctx context.Context, tx *sql.Tx, envID, userID, legacyRole, actor string) error {
+	if lv, ok := iamperm.LegacyRoleToLevel(legacyRole); ok {
+		return SetUserEnvLevelTx(ctx, tx, envID, userID, lv, actor)
+	}
+	if simplified, err := hasSimplifiedMembershipsTableTx(ctx, tx); err != nil {
+		return err
+	} else if simplified {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM iam_memberships WHERE project_id=$1 AND user_id=$2`, envID, userID); err != nil {
+			return err
+		}
+	}
+	return syncLegacyBindingOnlyTx(ctx, tx, envID, userID, legacyRole, actor)
+}
+
+func syncLegacyBindingOnlyTx(ctx context.Context, tx *sql.Tx, envID, userID, legacyRole, actor string) error {
 	var hasTables bool
 	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('iam_bindings') IS NOT NULL AND to_regclass('iam_roles') IS NOT NULL`).Scan(&hasTables); err != nil || !hasTables {
 		return err

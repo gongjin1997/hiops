@@ -2696,13 +2696,19 @@ FOR EACH ROW EXECUTE FUNCTION fail_login_attempt_insert();`); err != nil {
 }
 
 func TestMigrationV143SingleSourceAuthzThreeWayPostgres(t *testing.T) {
-	// 1. Fresh install: iam_memberships must be a read-only view, upgrade_leftovers must exist.
+	// 1. Fresh install up to v143: iam_memberships must be a read-only view, upgrade_leftovers must exist.
 	freshDB := openTestDB(t)
+	var upTo143 []schemaMigration
+	for _, m := range schemaMigrations() {
+		if m.Version <= 143 {
+			upTo143 = append(upTo143, m)
+		}
+	}
 	txFresh, err := freshDB.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := applySchema(t.Context(), txFresh); err != nil {
+	if err := store.ApplyMigrations(t.Context(), txFresh, upTo143); err != nil {
 		txFresh.Rollback()
 		t.Fatal(err)
 	}
@@ -2766,7 +2772,7 @@ INSERT INTO iam_bindings(id,subject_type,subject_id,role_id,scope_type,scope_env
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := applySchema(t.Context(), txUp); err != nil {
+	if err := store.ApplyMigrations(t.Context(), txUp, upTo143); err != nil {
 		txUp.Rollback()
 		t.Fatalf("upgrade v142 -> v143 failed: %v", err)
 	}
@@ -3150,5 +3156,186 @@ ORDER BY id DESC LIMIT 1`, saRes.ID).Scan(&saAuditActorType, &saAuditAction); er
 				}
 			}
 		}
+	}
+}
+
+func TestZ2SimplifyMembershipsMigrationPostgres(t *testing.T) {
+	db := openTestDB(t)
+	var pre156 []schemaMigration
+	for _, m := range schemaMigrations() {
+		if m.Version <= 155 {
+			pre156 = append(pre156, m)
+		}
+	}
+	txPre, err := db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ApplyMigrations(t.Context(), txPre, pre156); err != nil {
+		txPre.Rollback()
+		t.Fatal(err)
+	}
+	if err := iam.SeedBuiltinRolesTx(t.Context(), txPre); err != nil {
+		txPre.Rollback()
+		t.Fatal(err)
+	}
+	if _, err := txPre.Exec(`
+INSERT INTO env_environments(id, name) VALUES('env-z2', '迁移测试环境') ON CONFLICT DO NOTHING;
+INSERT INTO iam_users(id, username, name, password_hash, is_admin, account_status) VALUES
+  ('u-admin', 'u-admin', '旧管理员', 'x', false, 'active'),
+  ('u-op', 'u-op', '旧操作员', 'x', false, 'active'),
+  ('u-aud', 'u-aud', '旧审计员', 'x', false, 'active'),
+  ('u-view', 'u-view', '旧只读', 'x', false, 'active'),
+  ('u-custom-mgr', 'u-custom-mgr', '自定义管理', 'x', false, 'active'),
+  ('u-custom-op', 'u-custom-op', '自定义实施', 'x', false, 'active'),
+  ('u-custom-rd', 'u-custom-rd', '自定义只读', 'x', false, 'active'),
+  ('u-grp-only', 'u-grp-only', '仅组绑定', 'x', false, 'active'),
+  ('u-multi', 'u-multi', '多重绑定', 'x', false, 'active'),
+  ('u-res-only', 'u-res-only', '仅资源绑定', 'x', false, 'active'),
+  ('u-app-only', 'u-app-only', '仅应用绑定', 'x', false, 'active');
+
+INSERT INTO iam_roles(id, code, name, scope_type, builtin, description) VALUES
+  ('role-c-mgr', 'custom_mgr', '自定义审计查看', 'environment', false, '含审计日志读取'),
+  ('role-c-op', 'custom_op', '自定义交付写', 'environment', false, '含交付写'),
+  ('role-c-rd', 'custom_rd', '自定义资产只读', 'environment', false, '仅资产只读');
+INSERT INTO iam_role_permissions(role_id, permission) VALUES
+  ('role-c-mgr', 'delivery.project:read'),
+  ('role-c-mgr', 'audit.log:read'),
+  ('role-c-op', 'delivery.project:read'),
+  ('role-c-op', 'delivery.project:write'),
+  ('role-c-rd', 'cmdb.asset:read');
+
+INSERT INTO iam_groups(id, name, description) VALUES('grp-ops', '实施组', '测试用户组');
+INSERT INTO iam_group_members(group_id, user_id, created_by) VALUES
+  ('grp-ops', 'u-grp-only', 'test'),
+  ('grp-ops', 'u-multi', 'test');
+
+INSERT INTO iam_bindings(id, subject_type, subject_id, role_id, scope_type, scope_env_id, scope_id, created_by)
+SELECT 'b-admin', 'user', 'u-admin', id, 'environment', 'env-z2', '', 'test' FROM iam_roles WHERE code='env_admin'
+UNION ALL
+SELECT 'b-op', 'user', 'u-op', id, 'environment', 'env-z2', '', 'test' FROM iam_roles WHERE code='env_operator'
+UNION ALL
+SELECT 'b-aud', 'user', 'u-aud', id, 'environment', 'env-z2', '', 'test' FROM iam_roles WHERE code='env_auditor'
+UNION ALL
+SELECT 'b-view', 'user', 'u-view', id, 'environment', 'env-z2', '', 'test' FROM iam_roles WHERE code='env_viewer'
+UNION ALL
+SELECT 'b-multi-v', 'user', 'u-multi', id, 'environment', 'env-z2', '', 'test' FROM iam_roles WHERE code='env_viewer'
+UNION ALL
+SELECT 'b-grp-op', 'group', 'grp-ops', id, 'environment', 'env-z2', '', 'test' FROM iam_roles WHERE code='env_operator'
+UNION ALL
+SELECT 'b-res', 'user', 'u-res-only', id, 'resource', 'env-z2', 'host-1', 'test' FROM iam_roles WHERE code='env_operator'
+UNION ALL
+SELECT 'b-app', 'user', 'u-app-only', id, 'application', 'env-z2', 'app-1', 'test' FROM iam_roles WHERE code='env_operator';
+
+INSERT INTO iam_bindings(id, subject_type, subject_id, role_id, scope_type, scope_env_id, scope_id, created_by) VALUES
+  ('b-cmgr', 'user', 'u-custom-mgr', 'role-c-mgr', 'environment', 'env-z2', '', 'test'),
+  ('b-cop', 'user', 'u-custom-op', 'role-c-op', 'environment', 'env-z2', '', 'test'),
+  ('b-crd', 'user', 'u-custom-rd', 'role-c-rd', 'environment', 'env-z2', '', 'test');
+
+INSERT INTO iam_policies(id, name, scope_env_id, subject_type, subject_id, deny_permissions, enabled, description) VALUES
+  ('pol-deny-1', '拒绝策略样本', 'env-z2', 'user', 'u-op', '["delivery.project:execute"]'::jsonb, true, '测试拒绝策略');
+`); err != nil {
+		txPre.Rollback()
+		t.Fatal(err)
+	}
+	if err := txPre.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Apply v156 via full applySchema.
+	txUp, err := db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applySchema(t.Context(), txUp); err != nil {
+		txUp.Rollback()
+		t.Fatalf("applySchema v156 failed: %v", err)
+	}
+	if err := txUp.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. iam_memberships must now be a base table with non-null level.
+	var relKind string
+	if err := db.QueryRow(`SELECT c.relkind::text FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relname='iam_memberships'`).Scan(&relKind); err != nil || relKind != "r" {
+		t.Fatalf("expected iam_memberships to be base table (r) after v156, got %q (err=%v)", relKind, err)
+	}
+
+	// 2. Assert exact migrated levels per user.
+	wantLevels := map[string]string{
+		"u-admin":      "manage",
+		"u-op":         "operate",
+		"u-aud":        "read",
+		"u-view":       "read",
+		"u-custom-mgr": "manage",
+		"u-custom-op":  "operate",
+		"u-custom-rd":  "read",
+		"u-grp-only":   "operate",
+		"u-multi":      "operate",
+	}
+	gotLevels := map[string]string{}
+	rows, err := db.Query(`SELECT user_id, level FROM iam_memberships WHERE project_id='env-z2'`)
+	if err != nil {
+		t.Fatalf("query iam_memberships.level failed: %v", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var uid, lv string
+		if err := rows.Scan(&uid, &lv); err != nil {
+			t.Fatal(err)
+		}
+		gotLevels[uid] = lv
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(gotLevels) != len(wantLevels) {
+		t.Fatalf("migrated memberships mismatch: got=%v want=%v", gotLevels, wantLevels)
+	}
+	for uid, wantLv := range wantLevels {
+		if gotLevels[uid] != wantLv {
+			t.Fatalf("user %s level = %q, want %q", uid, gotLevels[uid], wantLv)
+		}
+	}
+
+	// 3. Assert platform audit iam.simplify.migrate records conversions and dropped items.
+	var auditCount int
+	var detailRaw []byte
+	if err := db.QueryRow(`SELECT count(*), COALESCE(max(detail::text), '')::bytea FROM audit_platform_logs WHERE action='iam.simplify.migrate'`).Scan(&auditCount, &detailRaw); err != nil {
+		t.Fatalf("query audit_platform_logs failed: %v", err)
+	}
+	if auditCount != 1 {
+		t.Fatalf("expected exactly 1 iam.simplify.migrate audit entry, got %d", auditCount)
+	}
+	var detail struct {
+		MigratedCount                  int              `json:"migratedCount"`
+		DroppedCount                   int              `json:"droppedCount"`
+		DroppedDenyPolicyCount         int              `json:"droppedDenyPolicyCount"`
+		DroppedResourceBindingCount    int              `json:"droppedResourceBindingCount"`
+		DroppedApplicationBindingCount int              `json:"droppedApplicationBindingCount"`
+		Conversions                    []map[string]any `json:"conversions"`
+		DroppedItems                   []map[string]any `json:"droppedItems"`
+	}
+	if err := json.Unmarshal(detailRaw, &detail); err != nil {
+		t.Fatalf("unmarshal audit detail failed: %v raw=%s", err, string(detailRaw))
+	}
+	if detail.MigratedCount != len(wantLevels) || len(detail.Conversions) != len(wantLevels) {
+		t.Fatalf("unexpected migration conversion count: %+v", detail)
+	}
+	if detail.DroppedCount != 3 || detail.DroppedDenyPolicyCount != 1 || detail.DroppedResourceBindingCount != 1 || detail.DroppedApplicationBindingCount != 1 || len(detail.DroppedItems) != 3 {
+		t.Fatalf("expected 3 dropped items (1 deny + 1 resource + 1 application), got %+v", detail)
+	}
+
+	// 4. Replaying SimplifyMembershipsSchema a second time must be strictly idempotent.
+	if _, err := db.Exec(iam.SimplifyMembershipsSchema); err != nil {
+		t.Fatalf("second run of SimplifyMembershipsSchema failed: %v", err)
+	}
+	var auditCount2 int
+	if err := db.QueryRow(`SELECT count(*) FROM audit_platform_logs WHERE action='iam.simplify.migrate'`).Scan(&auditCount2); err != nil || auditCount2 != 1 {
+		t.Fatalf("expected idempotent replay to keep 1 audit entry, got %d (err=%v)", auditCount2, err)
+	}
+	var rowCount2 int
+	if err := db.QueryRow(`SELECT count(*) FROM iam_memberships WHERE project_id='env-z2'`).Scan(&rowCount2); err != nil || rowCount2 != len(wantLevels) {
+		t.Fatalf("expected idempotent replay to keep %d memberships, got %d (err=%v)", len(wantLevels), rowCount2, err)
 	}
 }
