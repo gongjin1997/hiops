@@ -326,12 +326,13 @@ func (s *Service) GeneratePlan(ctx context.Context, envID, projectID string, for
 	for _, it := range items {
 		depsJSON, _ := json.Marshal(nonNilSlice(it.DependsOn))
 		specJSON, _ := json.Marshal(nonNilMap(it.Spec))
+		diffCatsJSON, _ := json.Marshal(nonNilSlice(it.DiffCategories))
 		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_v2_plan_items(
- id, project_id, env_id, seq, service_name, target_key, target_kind, action, reinstall,
+ id, project_id, env_id, seq, service_name, target_key, target_kind, action, reinstall, diff_categories,
  from_version, to_version, to_version_id, tier, depends_on, deploy_mode, template_ref, script_name,
  artifact_ref, artifact_digest, replicas, spec, execution_status, check_status, reason
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`,
-			it.ID, projectID, envID, it.Seq, it.ServiceName, it.TargetKey, it.TargetKind, it.Action, it.Reinstall,
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)`,
+			it.ID, projectID, envID, it.Seq, it.ServiceName, it.TargetKey, it.TargetKind, it.Action, it.Reinstall, diffCatsJSON,
 			it.FromVersion, it.ToVersion, it.ToVersionID, it.Tier, depsJSON, it.DeployMode, it.TemplateRef, it.ScriptName,
 			it.ArtifactRef, it.ArtifactDigest, it.Replicas, specJSON, it.ExecutionStatus, it.CheckStatus, it.Reason,
 		); err != nil {
@@ -502,12 +503,13 @@ func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, fo
 		}
 		depsJSON, _ := json.Marshal(nonNilSlice(fresh.DependsOn))
 		specJSON, _ := json.Marshal(nonNilMap(fresh.Spec))
+		diffCatsJSON, _ := json.Marshal(nonNilSlice(fresh.DiffCategories))
 		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_v2_plan_items(
- id, project_id, env_id, seq, service_name, target_key, target_kind, action, reinstall,
+ id, project_id, env_id, seq, service_name, target_key, target_kind, action, reinstall, diff_categories,
  from_version, to_version, to_version_id, tier, depends_on, deploy_mode, template_ref, script_name,
  artifact_ref, artifact_digest, replicas, spec, execution_status, check_status, reason
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`,
-			fresh.ID, projectID, envID, fresh.Seq, fresh.ServiceName, fresh.TargetKey, fresh.TargetKind, fresh.Action, fresh.Reinstall,
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)`,
+			fresh.ID, projectID, envID, fresh.Seq, fresh.ServiceName, fresh.TargetKey, fresh.TargetKind, fresh.Action, fresh.Reinstall, diffCatsJSON,
 			fresh.FromVersion, fresh.ToVersion, fresh.ToVersionID, fresh.Tier, depsJSON, fresh.DeployMode, fresh.TemplateRef, fresh.ScriptName,
 			fresh.ArtifactRef, fresh.ArtifactDigest, fresh.Replicas, specJSON, fresh.ExecutionStatus, fresh.CheckStatus, fresh.Reason,
 		); err != nil {
@@ -2505,7 +2507,7 @@ type queryRunner interface {
 }
 
 func loadPlanItemsWith(ctx context.Context, q queryRunner, projectID string) ([]PlanItem, error) {
-	rows, err := q.QueryContext(ctx, `SELECT id, project_id, env_id, seq, service_name, target_key, target_kind, action, coalesce(reinstall,false),
+	rows, err := q.QueryContext(ctx, `SELECT id, project_id, env_id, seq, service_name, target_key, target_kind, action, coalesce(reinstall,false), coalesce(diff_categories,'[]'::jsonb),
  from_version, to_version, to_version_id, tier, depends_on, deploy_mode, template_ref, coalesce(script_name,''), artifact_ref, artifact_digest,
  replicas, spec, execution_status, check_status, check_details, execution_id, execution_step_id, attempt_count,
  waived, waive_reason, waived_by, waived_at, last_error, duration_ms, reason, started_at, finished_at
@@ -2517,10 +2519,10 @@ FROM delivery_v2_plan_items WHERE project_id=$1 ORDER BY seq ASC, id ASC`, proje
 	out := make([]PlanItem, 0)
 	for rows.Next() {
 		var it PlanItem
-		var depsRaw, specRaw []byte
+		var diffCatsRaw, depsRaw, specRaw []byte
 		var wAt, sAt, fAt sql.NullTime
 		if err := rows.Scan(
-			&it.ID, &it.ProjectID, &it.EnvID, &it.Seq, &it.ServiceName, &it.TargetKey, &it.TargetKind, &it.Action, &it.Reinstall,
+			&it.ID, &it.ProjectID, &it.EnvID, &it.Seq, &it.ServiceName, &it.TargetKey, &it.TargetKind, &it.Action, &it.Reinstall, &diffCatsRaw,
 			&it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.Tier, &depsRaw, &it.DeployMode, &it.TemplateRef, &it.ScriptName,
 			&it.ArtifactRef, &it.ArtifactDigest, &it.Replicas, &specRaw, &it.ExecutionStatus, &it.CheckStatus,
 			&it.CheckDetails, &it.ExecutionID, &it.ExecutionStepID, &it.AttemptCount,
@@ -2528,6 +2530,7 @@ FROM delivery_v2_plan_items WHERE project_id=$1 ORDER BY seq ASC, id ASC`, proje
 		); err != nil {
 			return nil, err
 		}
+		_ = json.Unmarshal(diffCatsRaw, &it.DiffCategories)
 		_ = json.Unmarshal(depsRaw, &it.DependsOn)
 		_ = json.Unmarshal(specRaw, &it.Spec)
 		if wAt.Valid {

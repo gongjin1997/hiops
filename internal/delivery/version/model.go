@@ -218,13 +218,37 @@ type VersionDiff struct {
 	Parameters    []NamedDiffItem   `json:"parameters"`
 }
 
+// ServiceFieldDiff describes one changed category of a service between two versions (B14).
+type ServiceFieldDiff struct {
+	Category   string `json:"category"` // e.g. "SQL 内容", "SQL 回退脚本", "容器清单", "制品", "脚本", "检查项", "默认规格", "部署方式", "模板"
+	FromDigest string `json:"fromDigest,omitempty"`
+	ToDigest   string `json:"toDigest,omitempty"`
+	Detail     string `json:"detail,omitempty"`
+}
+
+// ServiceComponentDigests holds per-component SHA-256 digests of one service within a product version (B14).
+type ServiceComponentDigests struct {
+	DeployMode              string
+	TemplateDigest          string
+	SQLDigest               string
+	SQLRollbackDigest       string
+	ContainerManifestDigest string
+	ArtifactsDigest         string
+	ScriptsDigest           string
+	ChecksDigest            string
+	DefaultSpecDigest       string
+	Combined                string
+}
+
 // ServiceDiffItem describes how one service differs between two versions.
 type ServiceDiffItem struct {
-	ServiceName     string   `json:"serviceName"`
-	Action          string   `json:"action"` // "added", "removed", "changed", "unchanged"
-	Reasons         []string `json:"reasons,omitempty"`
-	FromTemplateRef string   `json:"fromTemplateRef,omitempty"`
-	ToTemplateRef   string   `json:"toTemplateRef,omitempty"`
+	ServiceName     string             `json:"serviceName"`
+	Action          string             `json:"action"` // "added", "removed", "changed", "unchanged"
+	Categories      []string           `json:"categories,omitempty"`
+	Changes         []ServiceFieldDiff `json:"changes,omitempty"`
+	Reasons         []string           `json:"reasons,omitempty"`
+	FromTemplateRef string             `json:"fromTemplateRef,omitempty"`
+	ToTemplateRef   string             `json:"toTemplateRef,omitempty"`
 }
 
 // NamedDiffItem describes an added/removed/changed/unchanged artifact, script, or param.

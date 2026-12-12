@@ -240,3 +240,10 @@ BEGIN
     CHECK (source_kind IN ('release','deploy_stack','ops_job','stack_ops','delivery_remove'));
 END $$;
 `
+
+// DiffCategoriesSchema (Migration v167, B14) persists version diff change categories
+// (e.g. ["SQL 内容", "制品"]) on delivery_v2_plan_items for plan preview display.
+const DiffCategoriesSchema = `
+ALTER TABLE delivery_v2_plan_items
+  ADD COLUMN IF NOT EXISTS diff_categories jsonb NOT NULL DEFAULT '[]'::jsonb;
+`

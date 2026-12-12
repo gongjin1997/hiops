@@ -66,6 +66,7 @@ export interface PlanItem {
   targetKind: string;
   action: string;
   reinstall?: boolean;
+  diffCategories?: string[];
   fromVersion?: string;
   toVersion?: string;
   toVersionId?: string;
@@ -411,7 +412,15 @@ export interface VersionDiff {
   fromVersion: string;
   toVersionId: string;
   toVersion: string;
-  services: { serviceName: string; action: string; reasons?: string[]; fromTemplateRef?: string; toTemplateRef?: string }[];
+  services: {
+    serviceName: string;
+    action: string;
+    categories?: string[];
+    changes?: { category: string; fromDigest?: string; toDigest?: string; detail?: string }[];
+    reasons?: string[];
+    fromTemplateRef?: string;
+    toTemplateRef?: string;
+  }[];
   artifacts: { key: string; service?: string; action: string; detail?: string }[];
   scripts: { key: string; service?: string; action: string; detail?: string }[];
   parameters: { key: string; service?: string; action: string; detail?: string }[];

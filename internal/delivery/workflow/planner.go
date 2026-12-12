@@ -201,8 +201,9 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 	serviceArtifactDigest := computeVersionServiceDigests(targetPV)
 	orderedServices := OrderServicesByTierAndDAG(candidateServices, proj.Scenario == ScenarioRollback)
 
-	// Precompute version diff sets for upgrade scenario (from liveVersionID -> changed services).
+	// Precompute version diff sets & diff categories for upgrade scenario (from liveVersionID -> changed services, B14).
 	changedBySourceVer := map[string]map[string]bool{}
+	diffCatsBySourceVer := map[string]map[string][]string{}
 	if proj.Scenario == ScenarioUpgrade && targetPV.ID != "" {
 		sourceIDs := map[string]bool{}
 		for _, e := range liveEntries {
@@ -213,12 +214,17 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		for srcID := range sourceIDs {
 			if diff, derr := s.VersionService.DiffVersions(ctx, srcID, targetPV.ID); derr == nil {
 				ch := map[string]bool{}
+				cats := map[string][]string{}
 				for _, sc := range diff.Services {
 					if sc.Action != "unchanged" {
 						ch[sc.ServiceName] = true
+						if len(sc.Categories) > 0 {
+							cats[sc.ServiceName] = append([]string(nil), sc.Categories...)
+						}
 					}
 				}
 				changedBySourceVer[srcID] = ch
+				diffCatsBySourceVer[srcID] = cats
 			}
 		}
 	}
@@ -352,6 +358,12 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 				item.ToVersion = targetPV.Version
 				item.ToVersionID = targetPV.ID
 				changed := false
+				var cats []string
+				if live.VersionID != "" {
+					if cm, ok := diffCatsBySourceVer[live.VersionID]; ok {
+						cats = append([]string(nil), cm[svc.Name]...)
+					}
+				}
 				switch {
 				case forceSet[svc.Name]:
 					changed = true
@@ -374,14 +386,19 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 				if item.Action == "" {
 					if changed {
 						item.Action = ActionUpgrade
+						item.DiffCategories = cats
 						if item.Reason == "" {
-							item.Reason = fmt.Sprintf("服务由 %s 升级至 %s（制品/模板/脚本存在差异）", live.Version, targetPV.Version)
+							if len(cats) > 0 {
+								item.Reason = fmt.Sprintf("服务由 %s 升级至 %s（差异：%s）", live.Version, targetPV.Version, strings.Join(cats, "、"))
+							} else {
+								item.Reason = fmt.Sprintf("服务由 %s 升级至 %s（内容摘要存在差异）", live.Version, targetPV.Version)
+							}
 						}
 					} else {
 						item.Action = ActionSkip
 						item.ExecutionStatus = "skipped"
 						item.CheckStatus = "passed"
-						item.Reason = "版本制品、模板及脚本无变化，跳过升级"
+						item.Reason = "版本制品、脚本、SQL 及清单内容均无变化，跳过升级"
 					}
 				}
 			case ScenarioScaleOut:
@@ -673,29 +690,10 @@ func resolvePlannedTargets(svc version.ServiceSpec, binding site.ServiceBinding,
 }
 
 func computeVersionServiceDigests(pv version.ProductVersion) map[string]string {
-	artByID := make(map[string]version.ArtifactEntry, len(pv.Artifacts))
-	for _, a := range pv.Artifacts {
-		artByID[a.ID] = a
-	}
-	scriptsBySvc := map[string][]string{}
-	for _, sc := range pv.Scripts {
-		scriptsBySvc[sc.Service] = append(scriptsBySvc[sc.Service], sc.Name+":"+sc.SHA256)
-	}
-	out := make(map[string]string, len(pv.Services))
-	for _, svc := range pv.Services {
-		h := sha256.New()
-		_, _ = h.Write([]byte(svc.Name + "|" + svc.TemplateRef + "|" + svc.SQLFile + "|" + svc.ContainerManifest + "\n"))
-		for _, ref := range svc.ArtifactRefs {
-			if a, ok := artByID[ref]; ok {
-				_, _ = h.Write([]byte("art:" + a.ID + ":" + a.ChecksumSHA256 + "\n"))
-			}
-		}
-		scs := scriptsBySvc[svc.Name]
-		slices.Sort(scs)
-		for _, sc := range scs {
-			_, _ = h.Write([]byte("script:" + sc + "\n"))
-		}
-		out[svc.Name] = hex.EncodeToString(h.Sum(nil))
+	comp := version.ComputeServiceComponentDigests(pv)
+	out := make(map[string]string, len(comp))
+	for name, d := range comp {
+		out[name] = d.Combined
 	}
 	return out
 }

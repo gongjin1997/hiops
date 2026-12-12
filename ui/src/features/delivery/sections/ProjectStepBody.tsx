@@ -436,6 +436,12 @@ function PrecheckStep({
           { key: "svc", title: D.precheck.planCols.service, dataIndex: "serviceName" },
           { key: "tgt", title: D.precheck.planCols.target, render: (_, r) => <Mono>{r.targetKey}</Mono> },
           { key: "act", title: D.precheck.planCols.action, width: 92, render: (_, r) => <Tag>{D.run.action[r.action] ?? r.action}</Tag> },
+          {
+            key: "diff",
+            title: D.precheck.planCols.diff,
+            width: 148,
+            render: (_, r) => ((r.diffCategories ?? []).length > 0 ? (r.diffCategories ?? []).join(msg.common.listSep) : msg.common.empty),
+          },
           { key: "script", title: D.precheck.planCols.script, width: 150, render: (_, r) => (r.scriptName ? <Mono>{r.scriptName}</Mono> : msg.common.empty) },
           { key: "from", title: D.precheck.planCols.from, width: 108, render: (_, r) => (r.fromVersion ? <Mono>{r.fromVersion}</Mono> : msg.common.empty) },
           { key: "to", title: D.precheck.planCols.to, width: 108, render: (_, r) => (r.toVersion ? <Mono>{r.toVersion}</Mono> : msg.common.empty) },

@@ -698,6 +698,7 @@ export interface PlanItem {
   checkStatus?: string;
   dependsOn?: string[];
   deployMode?: string;
+  diffCategories?: string[];
   durationMs?: number;
   envId?: string;
   executionId?: string;
@@ -1437,6 +1438,7 @@ export interface WorkflowPlanItem {
   checkStatus?: string;
   dependsOn?: string[];
   deployMode?: string;
+  diffCategories?: string[];
   durationMs?: number;
   envId?: string;
   executionId?: string;

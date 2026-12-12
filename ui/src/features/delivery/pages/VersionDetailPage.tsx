@@ -219,6 +219,12 @@ export function VersionDetailPage() {
                         width: 110,
                         render: (_, r) => <StatusDot tone={diffActionTone(r.action)}>{V.diffAction[r.action] ?? r.action}</StatusDot>,
                       },
+                      {
+                        key: "c",
+                        title: V.diffCols.category,
+                        width: 160,
+                        render: (_, r) => (r.categories ?? []).join(msg.common.listSep) || msg.common.empty,
+                      },
                       { key: "d", title: V.diffCols.detail, render: (_, r) => (r.reasons ?? []).join(msg.common.listSep) || msg.common.empty },
                     ]}
                     data={diff.data.services.filter((x) => x.action !== "unchanged")}

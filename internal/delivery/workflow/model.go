@@ -173,6 +173,7 @@ type PlanItem struct {
 	TargetKind      string            `json:"targetKind" label:"目标类型"`
 	Action          string            `json:"action" label:"计划动作"`
 	Reinstall       bool              `json:"reinstall,omitempty" label:"是否重装已有实例"`
+	DiffCategories  []string          `json:"diffCategories,omitempty" label:"版本差异类别"`
 	FromVersion     string            `json:"fromVersion,omitempty" label:"当前版本"`
 	ToVersion       string            `json:"toVersion,omitempty" label:"目标版本"`
 	ToVersionID     string            `json:"toVersionId,omitempty" label:"目标版本编号"`
