@@ -47,6 +47,7 @@ type Service struct {
 	UpdateStackCheckResultTx func(ctx context.Context, tx *sql.Tx, app, stackID, verdict string, results []observe.CheckResult) error
 	ReadStackStatusTarget    func(ctx context.Context, tx *sql.Tx, app, id string) (deploy.StackStatusRequest, error)
 	IsStackStatusRejection   func(err error) bool
+	RecordExternalChange     func(ctx context.Context, envID, targetKey, sourceKind, runID, summary, actor string) error
 }
 
 func (s *Service) controlDB() *sql.DB {

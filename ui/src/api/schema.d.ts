@@ -55,6 +55,10 @@ export interface AcceptanceSnapshot {
   waivers?: StepWaiver[];
 }
 
+export interface AcknowledgeExternalEventsRequest {
+  targetKey: string;
+}
+
 export interface ActionRequest {
   approvedChangeId?: string;
   confirmEnvironment?: string;
@@ -501,6 +505,7 @@ export interface IntegrationView {
 
 export interface LiveInventoryEntry {
   envId: string;
+  externalChanges?: number;
   previousVersion?: string;
   runningReplicas?: number;
   serviceName: string;
@@ -2128,6 +2133,9 @@ export interface APIPaths {
   };
   "/environments/{project}/site/inventory": {
     get: { operationId: "getEnvironmentsProjectSiteInventory"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/site/inventory/acknowledge": {
+    post: { operationId: "postEnvironmentsProjectSiteInventoryAcknowledge"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/site/inventory/bootstrap-inferred": {
     post: { operationId: "postEnvironmentsProjectSiteInventoryBootstrapInferred"; scope: "environment"; error: ErrorEnvelope };

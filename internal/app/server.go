@@ -919,6 +919,7 @@ func (s *Server) StackOpsService() *stackops.Service {
 		UpdateStackCheckResultTx: depstack.UpdateStackCheckResultTx,
 		ReadStackStatusTarget:    depstack.ReadStackStatusTarget,
 		IsStackStatusRejection:   depstack.IsStackStatusRejection,
+		RecordExternalChange:     root.SiteService().RecordExternalChangeIfTracked,
 	}
 }
 
@@ -1054,6 +1055,24 @@ func (s *Server) ExecutionService() *execution.Service {
 			OnTargetTerminal: func(ctx context.Context, tx *sql.Tx, run execution.Run, step execution.Step, target execution.Target) error {
 				if run.Kind == execution.KindDeliveryPlan {
 					return root.WorkflowService().ApplyTargetResultTx(ctx, tx, run, step, target)
+				}
+				// B09: Record out-of-band host changes (deploy_stack / ops_job / release) against hosts tracked in delivery_live_inventory.
+				if run.Kind != execution.KindServiceCheck && target.TargetKind == execution.TargetHost &&
+					target.Status != execution.StatusSkipped && target.Status != execution.StatusCancelled {
+					sourceKind := "ops_job"
+					switch run.Kind {
+					case execution.KindTemplate:
+						sourceKind = "deploy_stack"
+					case execution.KindRelease:
+						sourceKind = "release"
+					case execution.KindOpsJob:
+						sourceKind = "ops_job"
+					}
+					summary := strings.TrimSpace(run.Name)
+					if summary == "" {
+						summary = strings.TrimSpace(step.Name)
+					}
+					return siteSvc.RecordExternalChangeIfTrackedTx(ctx, tx, run.EnvID, target.TargetKey, sourceKind, run.ID, summary, run.Actor)
 				}
 				return nil
 			},

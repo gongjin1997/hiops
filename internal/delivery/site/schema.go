@@ -115,3 +115,23 @@ CREATE TABLE IF NOT EXISTS delivery_live_inventory (
 CREATE INDEX IF NOT EXISTS delivery_live_inventory_env_prod_idx
   ON delivery_live_inventory(env_id, product, service_name);
 `
+
+// ExternalEventsSchema defines Migration v163 for tracking non-delivery changes
+// (releases, deploy stacks, ops jobs, stack ops) on hosts present in delivery_live_inventory (B09).
+const ExternalEventsSchema = `
+CREATE TABLE IF NOT EXISTS delivery_live_inventory_events (
+  id text PRIMARY KEY,
+  env_id text NOT NULL,
+  target_key text NOT NULL,
+  source_kind text NOT NULL CHECK (source_kind IN ('release', 'deploy_stack', 'ops_job', 'stack_ops')),
+  run_id text NOT NULL DEFAULT '',
+  summary text NOT NULL DEFAULT '',
+  actor text NOT NULL DEFAULT '',
+  at timestamptz NOT NULL DEFAULT now(),
+  acknowledged_by text NOT NULL DEFAULT '',
+  acknowledged_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS delivery_live_inventory_events_unack_idx
+  ON delivery_live_inventory_events(env_id, target_key, at DESC)
+  WHERE acknowledged_at IS NULL;
+`

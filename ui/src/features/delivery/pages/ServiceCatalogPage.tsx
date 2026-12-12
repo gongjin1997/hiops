@@ -1,6 +1,6 @@
 // 服务目录（DESIGN.md 7.10，P2/P3）：按产品版本展示分层服务清单（M1/M2/M3）、检查项配置及现网实例台账（支持推断、确认、漂移检查）。
 import { useMemo, useState } from "react";
-import { App as AntdApp, Button, Select } from "antd";
+import { App as AntdApp, Button, Select, Tooltip } from "antd";
 import { msg } from "@/i18n";
 import { CardBody, CardHead, Pane, SplitCard } from "@/components/Card/Card";
 import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
@@ -9,13 +9,15 @@ import { Descriptions } from "@/components/Info/Info";
 import { HStack, VStack } from "@/components/Layout/Layout";
 import { useConfirm } from "@/components/Overlay/Confirm";
 import { EmptyState } from "@/components/States/States";
-import { StatusDot, Tag } from "@/components/Status/Status";
+import { StatusDot, StatusTag, Tag } from "@/components/Status/Status";
 import { LocalTabs } from "@/components/Tabs/Tabs";
 import { SearchInput } from "@/components/Toolbar/Toolbar";
 import { usePermissions } from "@/lib/auth";
 import { useRequiredEnvId } from "@/lib/env";
+import { formatTime } from "@/lib/format";
 import { useAction } from "@/lib/query/action";
 import {
+  acknowledgeInventoryExternalEvents,
   bootstrapInferredInventory,
   confirmInferredInventory,
   deliveryKeys,
@@ -74,6 +76,10 @@ export function ServiceCatalogPage() {
     invalidate: [deliveryKeys.inventory(env, product, "")],
     success: C.confirmed,
   });
+  const ackExternal = useAction((targetKey: string) => acknowledgeInventoryExternalEvents(env, targetKey), {
+    invalidate: [deliveryKeys.inventory(env, product, "")],
+    success: C.acknowledgedExternal,
+  });
   const drift = useAction(() => runInventoryDriftCheck(env), {
     invalidate: [deliveryKeys.inventory(env, product, "")],
     onSuccess: (res) => void message.info(C.driftResult(res.checkedCount, res.driftedCount)),
@@ -113,13 +119,34 @@ export function ServiceCatalogPage() {
     {
       key: "src",
       title: C.instanceCols.source,
-      width: 96,
-      render: (_, r) => <StatusDot tone={r.sourceStatus === "verified" ? "success" : "warning"}>{C.source[r.sourceStatus] ?? r.sourceStatus}</StatusDot>,
+      width: 170,
+      render: (_, r) => (
+        <HStack gap={8}>
+          <StatusDot tone={r.sourceStatus === "verified" ? "success" : "warning"}>{C.source[r.sourceStatus] ?? r.sourceStatus}</StatusDot>
+          {(r.externalChanges ?? 0) > 0 && (
+            <Tooltip
+              title={
+                <VStack gap={4}>
+                  {(r.recentExternalEvents ?? []).slice(0, 3).map((ev) => (
+                    <span key={ev.id}>
+                      {C.externalEventLine(C.externalSource[ev.sourceKind] ?? ev.sourceKind, formatTime(ev.at), ev.actor || msg.common.empty)}
+                    </span>
+                  ))}
+                </VStack>
+              }
+            >
+              <span>
+                <StatusTag tone="warning">{C.externalChangesBadge}</StatusTag>
+              </span>
+            </Tooltip>
+          )}
+        </HStack>
+      ),
     },
     {
       key: "ops",
       title: C.instanceCols.actions,
-      width: 100,
+      width: 132,
       render: (_, r) => (
         <RowActions
           actions={[
@@ -132,6 +159,18 @@ export function ServiceCatalogPage() {
                       title: C.confirmTitle(r.serviceName, r.targetKey),
                       okText: C.confirm,
                       onOk: () => confirmEntry.mutateAsync({ serviceName: r.serviceName, targetKey: r.targetKey }),
+                    }),
+                }
+              : false,
+            canExec && (r.externalChanges ?? 0) > 0
+              ? {
+                  key: "ackExternal",
+                  label: C.acknowledgeExternal,
+                  onClick: () =>
+                    void confirm({
+                      title: C.acknowledgeExternalTitle(r.targetKey),
+                      okText: C.acknowledgeExternal,
+                      onOk: () => ackExternal.mutateAsync(r.targetKey),
                     }),
                 }
               : false,

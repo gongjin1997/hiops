@@ -428,6 +428,22 @@ WHERE release_installations.queue_seq <= EXCLUDED.queue_seq`, agent.ID, applicat
 		if _, err := tx.ExecContext(ctx, `INSERT INTO release_receipts(task_id,attempt,receipt_hash) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, task, attempt, fingerprint); err != nil {
 			return result, err
 		}
+		// B09: Record external change event in the SAME transaction if this node is tracked in delivery_live_inventory.
+		if next != "cancelled" {
+			var hostName, releaseActor string
+			_ = tx.QueryRowContext(ctx, `SELECT coalesce(name,'') FROM node_agents WHERE id=$1`, agent.ID).Scan(&hostName)
+			_ = tx.QueryRowContext(ctx, `SELECT coalesce(created_by,'') FROM release_records WHERE id=$1`, release).Scan(&releaseActor)
+			if strings.TrimSpace(hostName) != "" {
+				var tracked bool
+				if tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM delivery_live_inventory WHERE env_id=$1 AND target_key=$2)`, agent.Project, hostName).Scan(&tracked) == nil && tracked {
+					summary := "发布 " + application + " (" + next + ")"
+					if _, ierr := tx.ExecContext(ctx, `INSERT INTO delivery_live_inventory_events(id, env_id, target_key, source_kind, run_id, summary, actor, at)
+VALUES($1,$2,$3,'release',$4,$5,$6,now())`, store.UID(), agent.Project, hostName, release, summary, releaseActor); ierr != nil {
+						return result, ierr
+					}
+				}
+			}
+		}
 	}
 	if next != "running" || report.Progress > progress || report.Message != currentMessage && progress == 0 {
 		if err := addReleaseEvent(ctx, tx, release, task, agent.ID, "task."+next, next, report.Progress, report.Message); err != nil {

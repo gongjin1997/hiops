@@ -16,6 +16,7 @@ import (
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	delivwire "hiops/internal/delivery/wire"
+	"hiops/internal/execution"
 	"hiops/internal/store"
 	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
@@ -355,5 +356,93 @@ func TestPrecheckGateWaiverAndLiveInventoryDriftDetectionPostgres(t *testing.T) 
 	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/site/inventory?serviceName=legacy-svc", nil, http.StatusOK, &inv)
 	if len(inv.Items) != 1 || inv.Items[0].SourceStatus != site.LedgerSourceReconciled || inv.Items[0].ConfirmedBy == "" {
 		t.Fatalf("expected confirmed inferred entry -> reconciled, got %+v", inv.Items)
+	}
+}
+
+// TestB09ExternalOpsJobMarksLiveInventoryAndAcknowledgePostgres verifies B09:
+//   - Executing a real command ops job on a host present in delivery_live_inventory records
+//     an unacknowledged event in delivery_live_inventory_events;
+//   - GET /site/inventory returns externalChanges=1 and recentExternalEvents with sourceKind=ops_job;
+//   - POST /site/inventory/acknowledge marks events acknowledged and returns externalChanges=0.
+func TestB09ExternalOpsJobMarksLiveInventoryAndAcknowledgePostgres(t *testing.T) {
+	ctx := context.Background()
+	h := sampleproduct.NewClusterHarness(t, 1)
+	nodeName := h.Agents[0].Name
+	execUser := sampleproduct.CurrentOSUser(t)
+
+	// Record a live inventory entry on nodeName.
+	if err := h.Server.SiteService().RecordExecutionSuccess(ctx, site.LiveInventoryEntry{
+		EnvID:           h.EnvID,
+		ServiceName:     "auth-svc",
+		TargetKey:       nodeName,
+		TargetKind:      "host",
+		Product:         sampleproduct.ProductCode,
+		Version:         "1.0.0",
+		LastExecutionID: "delivery-exec-1",
+	}); err != nil {
+		t.Fatalf("RecordExecutionSuccess: %v", err)
+	}
+
+	// Register a shell script and run a real command job via POST /ops/commands on the Execution Kernel.
+	scriptBody := "#!/bin/sh\nset -eu\necho b09-ops-change\n"
+	sum := sha256.Sum256([]byte(scriptBody))
+	digest := hex.EncodeToString(sum[:])
+	h.RegisterApproveAndSyncScripts([]sampleproduct.ScriptEntry{
+		{Name: "b09-hotfix-cmd", Service: "ops", Type: "shell", Content: scriptBody, SHA256: digest},
+	}, execUser)
+
+	var cmdRun execution.Run
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/ops/commands", map[string]any{
+		"name":         "B09 应急命令作业",
+		"hosts":        []string{nodeName},
+		"scriptName":   "b09-hotfix-cmd",
+		"scriptDigest": digest,
+		"scriptType":   "shell",
+		"executeUser":  execUser,
+	}, http.StatusAccepted, &cmdRun)
+
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		_, _ = h.Server.ExecutionService().AdvanceRun(ctx, cmdRun.ID)
+		r, err := h.Server.ExecutionService().GetRun(ctx, h.EnvID, cmdRun.ID)
+		if err == nil && execution.IsTerminalStatus(r.Status) {
+			cmdRun = r
+			break
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	if cmdRun.Status != execution.StatusSucceeded {
+		t.Fatalf("expected ops command job to succeed, got %+v", cmdRun)
+	}
+
+	// GET /site/inventory MUST report externalChanges=1 with ops_job recent event!
+	var invBefore struct {
+		Items []site.LiveInventoryEntry `json:"items"`
+	}
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/site/inventory?serviceName=auth-svc", nil, http.StatusOK, &invBefore)
+	if len(invBefore.Items) != 1 || invBefore.Items[0].ExternalChanges != 1 {
+		t.Fatalf("B09: expected externalChanges=1 after ops job, got %+v", invBefore.Items)
+	}
+	if len(invBefore.Items[0].RecentExternalEvents) != 1 || invBefore.Items[0].RecentExternalEvents[0].SourceKind != "ops_job" {
+		t.Fatalf("B09: expected recent external event sourceKind=ops_job, got %+v", invBefore.Items[0].RecentExternalEvents)
+	}
+
+	// Acknowledge external changes -> externalChanges MUST become 0!
+	var ackResp struct {
+		Acknowledged int64 `json:"acknowledged"`
+	}
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/inventory/acknowledge", map[string]any{
+		"targetKey": nodeName,
+	}, http.StatusOK, &ackResp)
+	if ackResp.Acknowledged != 1 {
+		t.Fatalf("B09: expected acknowledged=1, got %+v", ackResp)
+	}
+
+	var invAfter struct {
+		Items []site.LiveInventoryEntry `json:"items"`
+	}
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/site/inventory?serviceName=auth-svc", nil, http.StatusOK, &invAfter)
+	if len(invAfter.Items) != 1 || invAfter.Items[0].ExternalChanges != 0 || len(invAfter.Items[0].RecentExternalEvents) != 0 {
+		t.Fatalf("B09: expected externalChanges=0 after acknowledge, got %+v", invAfter.Items)
 	}
 }

@@ -492,6 +492,19 @@ export interface PrecheckRun {
   items?: PrecheckItem[];
 }
 
+export interface InventoryExternalEvent {
+  id: string;
+  envId: string;
+  targetKey: string;
+  sourceKind: string;
+  runId?: string;
+  summary?: string;
+  actor?: string;
+  at: string;
+  acknowledgedBy?: string;
+  acknowledgedAt?: string | null;
+}
+
 export interface LiveInventoryEntry {
   envId: string;
   serviceName: string;
@@ -511,6 +524,8 @@ export interface LiveInventoryEntry {
   lastCheckAt?: string | null;
   sourceStatus: string;
   updatedAt: string;
+  externalChanges?: number;
+  recentExternalEvents?: InventoryExternalEvent[];
 }
 
 export interface RunningSpecItem {
@@ -696,6 +711,9 @@ export const bootstrapInferredInventory = (env: string) =>
 
 export const confirmInferredInventory = (env: string, serviceName: string, targetKey: string) =>
   api.post<unknown>(envApi(env, "/site/inventory/confirm"), { serviceName, targetKey }, { idempotencyKey: newIdempotencyKey() });
+
+export const acknowledgeInventoryExternalEvents = (env: string, targetKey: string) =>
+  api.post<{ acknowledged: number }>(envApi(env, "/site/inventory/acknowledge"), { targetKey }, { idempotencyKey: newIdempotencyKey() });
 
 export const runInventoryDriftCheck = (env: string) =>
   api.post<DriftCheckReport>(envApi(env, "/site/inventory/drift-check"), {}, { idempotencyKey: newIdempotencyKey() });

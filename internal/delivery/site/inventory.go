@@ -12,6 +12,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"hiops/internal/store"
 )
 
 // RecordExecutionSuccessTx updates delivery_live_inventory ONLY when an execution or
@@ -147,7 +149,107 @@ ORDER BY service_name ASC, target_key ASC`, envID, strings.TrimSpace(product), s
 		}
 		out = append(out, e)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(out) > 0 {
+		evRows, err := s.DB.QueryContext(ctx, `SELECT id, env_id, target_key, source_kind, run_id, summary, actor, at
+FROM delivery_live_inventory_events
+WHERE env_id=$1 AND acknowledged_at IS NULL
+ORDER BY at DESC, id DESC`, envID)
+		if err != nil {
+			return nil, err
+		}
+		defer evRows.Close()
+		byTarget := map[string][]InventoryExternalEvent{}
+		for evRows.Next() {
+			var ev InventoryExternalEvent
+			if err := evRows.Scan(&ev.ID, &ev.EnvID, &ev.TargetKey, &ev.SourceKind, &ev.RunID, &ev.Summary, &ev.Actor, &ev.At); err != nil {
+				return nil, err
+			}
+			byTarget[ev.TargetKey] = append(byTarget[ev.TargetKey], ev)
+		}
+		if err := evRows.Err(); err != nil {
+			return nil, err
+		}
+		for i := range out {
+			if evs := byTarget[out[i].TargetKey]; len(evs) > 0 {
+				out[i].ExternalChanges = len(evs)
+				if len(evs) > 3 {
+					out[i].RecentExternalEvents = evs[:3]
+				} else {
+					out[i].RecentExternalEvents = evs
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+// RecordExternalChangeIfTrackedTx inserts an external change event inside tx when targetKey
+// has at least one tracked service instance in delivery_live_inventory (B09).
+func (s *Service) RecordExternalChangeIfTrackedTx(ctx context.Context, tx *sql.Tx, envID, targetKey, sourceKind, runID, summary, actor string) error {
+	envID = strings.TrimSpace(envID)
+	targetKey = strings.TrimSpace(targetKey)
+	if envID == "" || targetKey == "" {
+		return nil
+	}
+	switch sourceKind {
+	case "release", "deploy_stack", "ops_job", "stack_ops":
+	default:
+		sourceKind = "ops_job"
+	}
+	var tracked bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM delivery_live_inventory WHERE env_id=$1 AND target_key=$2)`, envID, targetKey).Scan(&tracked); err != nil {
+		return err
+	}
+	if !tracked {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO delivery_live_inventory_events(id, env_id, target_key, source_kind, run_id, summary, actor, at)
+VALUES($1,$2,$3,$4,$5,$6,$7,now())`,
+		store.UID(), envID, targetKey, sourceKind, strings.TrimSpace(runID), strings.TrimSpace(summary), strings.TrimSpace(actor))
+	return err
+}
+
+// RecordExternalChangeIfTracked opens a transaction and records an external change event if tracked (B09).
+func (s *Service) RecordExternalChangeIfTracked(ctx context.Context, envID, targetKey, sourceKind, runID, summary, actor string) error {
+	if s == nil || s.DB == nil {
+		return nil
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := s.RecordExternalChangeIfTrackedTx(ctx, tx, envID, targetKey, sourceKind, runID, summary, actor); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// AcknowledgeExternalEvents marks all unacknowledged external change events for targetKey in envID as reviewed (B09).
+func (s *Service) AcknowledgeExternalEvents(ctx context.Context, envID, targetKey, actorID, actorName, actorType string) (int64, error) {
+	targetKey = strings.TrimSpace(targetKey)
+	if targetKey == "" {
+		return 0, errors.New("目标主机不能为空")
+	}
+	who := strings.TrimSpace(actorName)
+	if who == "" {
+		who = strings.TrimSpace(actorID)
+	}
+	res, err := s.DB.ExecContext(ctx, `UPDATE delivery_live_inventory_events
+SET acknowledged_by=$3, acknowledged_at=now()
+WHERE env_id=$1 AND target_key=$2 AND acknowledged_at IS NULL`, envID, targetKey, who)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "site.inventory.acknowledge_external", targetKey, map[string]any{
+		"targetKey":         targetKey,
+		"acknowledgedCount": n,
+	})
+	return n, nil
 }
 
 // GetRunningSpecs summarizes running replica count & resource specs per service directly

@@ -268,6 +268,13 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusInternalServerError, "提交堆栈运维作业失败")
 		return
 	}
+	if s.RecordExternalChange != nil && strings.TrimSpace(hostName) != "" {
+		actorLabel := strings.TrimSpace(actor.Name)
+		if actorLabel == "" {
+			actorLabel = actor.ID
+		}
+		_ = s.RecordExternalChange(r.Context(), project, hostName, "stack_ops", jobID, "堆栈命令 "+commandName, actorLabel)
+	}
 	_ = s.AuditPlatformEvent(r.Context(), project, actor.ID, "deploy.stack.command.run", stackID+":"+commandName)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"jobId":       jobID,

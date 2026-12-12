@@ -126,6 +126,26 @@ type DriftCheckRequest struct {
 	Product string `json:"product,omitempty" label:"产品名称" maxLength:"128"`
 }
 
+// AcknowledgeExternalEventsRequest marks all unacknowledged external change events on a tracked host as reviewed (B09).
+type AcknowledgeExternalEventsRequest struct {
+	TargetKey string `json:"targetKey" label:"目标主机" required:"true"`
+}
+
+// InventoryExternalEvent records one out-of-band change (release, deploy_stack, ops_job, stack_ops)
+// executed against a host tracked in delivery_live_inventory (B09).
+type InventoryExternalEvent struct {
+	ID             string     `json:"id"`
+	EnvID          string     `json:"envId"`
+	TargetKey      string     `json:"targetKey"`
+	SourceKind     string     `json:"sourceKind"` // release, deploy_stack, ops_job, stack_ops
+	RunID          string     `json:"runId,omitempty"`
+	Summary        string     `json:"summary,omitempty"`
+	Actor          string     `json:"actor,omitempty"`
+	At             time.Time  `json:"at"`
+	AcknowledgedBy string     `json:"acknowledgedBy,omitempty"`
+	AcknowledgedAt *time.Time `json:"acknowledgedAt,omitempty"`
+}
+
 // PrecheckItem represents one host-level or environment-level precheck result.
 type PrecheckItem struct {
 	ID          string          `json:"id"`
@@ -162,30 +182,32 @@ type PrecheckRun struct {
 
 // LiveInventoryEntry represents one live service instance in delivery_live_inventory.
 type LiveInventoryEntry struct {
-	EnvID               string            `json:"envId"`
-	ServiceName         string            `json:"serviceName"`
-	TargetKey           string            `json:"targetKey"`
-	TargetKind          string            `json:"targetKind"` // host or container
-	Product             string            `json:"product"`
-	Version             string            `json:"version"`
-	VersionID           string            `json:"versionId,omitempty"`
-	PreviousVersion     string            `json:"previousVersion,omitempty"`
-	PreviousVersionID   string            `json:"previousVersionId,omitempty"`
-	TemplateRef         string            `json:"templateRef,omitempty"`
-	TemplateVersion     string            `json:"templateVersion,omitempty"`
-	ArtifactDigest      string            `json:"artifactDigest,omitempty"`
-	ParamSnapshotDigest string            `json:"paramSnapshotDigest,omitempty"`
-	RunningReplicas     int               `json:"runningReplicas"`
-	RunningSpec         map[string]string `json:"runningSpec,omitempty"`
-	ManagedFiles        map[string]string `json:"managedFiles,omitempty"` // path -> expected sha256
-	ExpectedProcess     string            `json:"expectedProcess,omitempty"`
-	LastExecutionID     string            `json:"lastExecutionId,omitempty"`
-	LastCheckStatus     string            `json:"lastCheckStatus,omitempty"`
-	LastCheckAt         *time.Time        `json:"lastCheckAt,omitempty"`
-	SourceStatus        string            `json:"sourceStatus"` // verified, inferred, reconciled
-	ConfirmedBy         string            `json:"confirmedBy,omitempty"`
-	ConfirmedAt         *time.Time        `json:"confirmedAt,omitempty"`
-	UpdatedAt           time.Time         `json:"updatedAt"`
+	EnvID                string                   `json:"envId"`
+	ServiceName          string                   `json:"serviceName"`
+	TargetKey            string                   `json:"targetKey"`
+	TargetKind           string                   `json:"targetKind"` // host or container
+	Product              string                   `json:"product"`
+	Version              string                   `json:"version"`
+	VersionID            string                   `json:"versionId,omitempty"`
+	PreviousVersion      string                   `json:"previousVersion,omitempty"`
+	PreviousVersionID    string                   `json:"previousVersionId,omitempty"`
+	TemplateRef          string                   `json:"templateRef,omitempty"`
+	TemplateVersion      string                   `json:"templateVersion,omitempty"`
+	ArtifactDigest       string                   `json:"artifactDigest,omitempty"`
+	ParamSnapshotDigest  string                   `json:"paramSnapshotDigest,omitempty"`
+	RunningReplicas      int                      `json:"runningReplicas"`
+	RunningSpec          map[string]string        `json:"runningSpec,omitempty"`
+	ManagedFiles         map[string]string        `json:"managedFiles,omitempty"` // path -> expected sha256
+	ExpectedProcess      string                   `json:"expectedProcess,omitempty"`
+	LastExecutionID      string                   `json:"lastExecutionId,omitempty"`
+	LastCheckStatus      string                   `json:"lastCheckStatus,omitempty"`
+	LastCheckAt          *time.Time               `json:"lastCheckAt,omitempty"`
+	SourceStatus         string                   `json:"sourceStatus"` // verified, inferred, reconciled
+	ConfirmedBy          string                   `json:"confirmedBy,omitempty"`
+	ConfirmedAt          *time.Time               `json:"confirmedAt,omitempty"`
+	UpdatedAt            time.Time                `json:"updatedAt"`
+	ExternalChanges      int                      `json:"externalChanges"`
+	RecentExternalEvents []InventoryExternalEvent `json:"recentExternalEvents,omitempty"`
 }
 
 // DriftFinding reports one detected discrepancy between a node's actual files/processes and the ledger.

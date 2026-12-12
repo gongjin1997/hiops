@@ -49,6 +49,7 @@ func init() {
 					"previousVersion": map[string]any{"type": "string"},
 					"runningReplicas": map[string]any{"type": "integer"},
 					"sourceStatus":    map[string]any{"type": "string", "enum": []string{LedgerSourceVerified, LedgerSourceInferred, LedgerSourceReconciled}},
+					"externalChanges": map[string]any{"type": "integer"},
 				},
 				"required": []string{"envId", "serviceName", "targetKey", "version", "sourceStatus"},
 			},
@@ -177,6 +178,17 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Summary:    "人工核对确认推断的现网台账记录",
 		Request:    ConfirmInferredRequest{},
 	}, s.handleConfirmInferred)
+
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:     http.MethodPost,
+		Pattern:    "/environments/{project}/site/inventory/acknowledge",
+		Permission: perm.PermDeliveryProjectExecute,
+		Scope:      httpx.ScopeEnvironment,
+		EnvParam:   "project",
+		Idempotent: true,
+		Summary:    "确认已核对主机的台账外操作记录（B09）",
+		Request:    AcknowledgeExternalEventsRequest{},
+	}, s.handleAcknowledgeExternalEvents)
 
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
 		Method:     http.MethodPost,
@@ -401,6 +413,27 @@ func (s *Service) handleConfirmInferred(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"confirmed": true})
+}
+
+func (s *Service) handleAcknowledgeExternalEvents(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	var req AcknowledgeExternalEventsRequest
+	if !httpx.DecodeLimit(w, r, &req, 64<<10) {
+		return
+	}
+	if strings.TrimSpace(req.TargetKey) == "" {
+		httpx.FailField(w, "targetKey", "目标主机不能为空")
+		return
+	}
+	n, err := s.AcknowledgeExternalEvents(r.Context(), r.PathValue("project"), req.TargetKey, actor.ID, actor.Name, actorSubj(r))
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"acknowledged": n})
 }
 
 func (s *Service) handleRunDriftCheck(w http.ResponseWriter, r *http.Request) {

@@ -234,6 +234,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 160, Name: "按决策 D2 删除跨现场交付回传包表", DDL: workflow.DropReturnPackagesSchema, PerEnvironment: false},
 		{Version: 161, Name: "环境表增加制品暂存根目录列 stage_root（B02 第 2 步）", DDL: environment.StageRootSchema, PerEnvironment: false},
 		{Version: 162, Name: "版本脚本增加动作分类 action 且计划项记录选定脚本 script_name（B03）", DDL: version.ScriptActionSchema, PerEnvironment: false},
+		{Version: 163, Name: "现网台账外部操作留痕表 delivery_live_inventory_events（B09）", DDL: site.ExternalEventsSchema, PerEnvironment: false},
 	}
 }
 
