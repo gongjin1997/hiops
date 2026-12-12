@@ -217,13 +217,19 @@ func (d *kernelPQDialer) DialTimeout(network, address string, timeout time.Durat
 
 func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {
 	var in struct {
-		ScriptName    string            `json:"scriptName"`
-		ScriptType    string            `json:"scriptType"`
-		ScriptDigest  string            `json:"scriptDigest"`
-		ScriptContent string            `json:"scriptContent"`
-		ExecuteUser   string            `json:"executeUser"`
-		Timeout       int               `json:"timeout"`
-		Params        map[string]string `json:"params"`
+		ServiceName     string            `json:"serviceName"`
+		Version         string            `json:"version"`
+		FromVersion     string            `json:"fromVersion"`
+		Action          string            `json:"action"`
+		ArtifactDir     string            `json:"artifactDir"`
+		ParamSnapshotID string            `json:"paramSnapshotId"`
+		ScriptName      string            `json:"scriptName"`
+		ScriptType      string            `json:"scriptType"`
+		ScriptDigest    string            `json:"scriptDigest"`
+		ScriptContent   string            `json:"scriptContent"`
+		ExecuteUser     string            `json:"executeUser"`
+		Timeout         int               `json:"timeout"`
+		Params          map[string]string `json:"params"`
 	}
 	if err := json.Unmarshal(req.StepInput, &in); err != nil {
 		return execution.DispatchResult{}, fmt.Errorf("script 输入解析失败: %w", err)
@@ -259,11 +265,13 @@ FROM node_agents WHERE project_id=$1 AND name=$2 ORDER BY id LIMIT 1`, req.EnvID
 	}
 	appID := target.LegacyAppID()
 
-	// Verify script is approved in ops_scripts (no unsigned script bypass!).
+	// Verify script is approved in ops_scripts (latest revision wins) and read its registered param_rules (B01).
 	var execUser, scriptType string
-	if err := target.DB.QueryRowContext(ctx, `SELECT coalesce(execute_user,''), coalesce(type,'shell')
-FROM ops_scripts WHERE appid=$1 AND lower(sha256)=$2 AND script_status='approved' ORDER BY registry_revision DESC LIMIT 1`,
-		appID, digest).Scan(&execUser, &scriptType); err != nil {
+	var rawParamRules []byte
+	if err := target.DB.QueryRowContext(ctx, `SELECT coalesce(execute_user,''), coalesce(type,'shell'), coalesce(param_rules,'{}'::jsonb)
+FROM ops_scripts WHERE appid=$1 AND lower(sha256)=$2 AND script_status='approved'
+ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`,
+		appID, digest).Scan(&execUser, &scriptType, &rawParamRules); err != nil {
 		return execution.DispatchResult{}, fmt.Errorf("脚本 %s（摘要 %s）在当前环境尚未批准，拒绝下发", in.ScriptName, digest[:min(12, len(digest))])
 	}
 	if strings.TrimSpace(execUser) == "" {
@@ -281,6 +289,57 @@ FROM ops_scripts WHERE appid=$1 AND lower(sha256)=$2 AND script_status='approved
 		timeout = 120
 	}
 
+	// B01 + B05: Populate OperationWork.Parameters from frozen parameter snapshot + 6 fixed platform vars
+	// strictly matching the registered param_rules keys. Reject values > 2048 bytes with file-delivery hint.
+	paramRules := map[string]string{}
+	if len(rawParamRules) > 0 {
+		_ = json.Unmarshal(rawParamRules, &paramRules)
+	}
+	flatParams := map[string]string{}
+	if strings.TrimSpace(in.ParamSnapshotID) != "" {
+		credKey := s.options.Delivery.CredentialKey
+		if credKey == "" && s.siteSvc != nil {
+			credKey = s.siteSvc.CredentialKey
+		}
+		snap, serr := workflow.LoadParamSnapshotByID(ctx, s.DB, credKey, in.ParamSnapshotID)
+		if serr != nil {
+			return execution.DispatchResult{}, fmt.Errorf("加载脚本参数快照失败: %w", serr)
+		}
+		flatParams = workflow.FlattenSnapshotParams(snap.Plain, in.ServiceName)
+	}
+	for k, v := range in.Params {
+		if _, exists := flatParams[k]; !exists {
+			flatParams[k] = v
+		}
+	}
+	normAction := strings.ToLower(strings.TrimSpace(in.Action))
+	switch normAction {
+	case "upgrade", "rollback", "uninstall":
+	default:
+		normAction = "install"
+	}
+	fixedVars := map[string]string{
+		"HIOPS_ACTION":       normAction,
+		"HIOPS_SERVICE":      strings.TrimSpace(in.ServiceName),
+		"HIOPS_VERSION":      strings.TrimSpace(in.Version),
+		"HIOPS_FROM_VERSION": strings.TrimSpace(in.FromVersion),
+		"HIOPS_HOST":         nodeName,
+		"HIOPS_ARTIFACT_DIR": strings.TrimSpace(in.ArtifactDir),
+	}
+	workParams := make(map[string]string, len(paramRules))
+	for key := range paramRules {
+		var val string
+		if fv, isFixed := fixedVars[key]; isFixed {
+			val = fv
+		} else {
+			val = flatParams[key]
+		}
+		if len(val) > 2048 {
+			return execution.DispatchResult{}, fmt.Errorf("参数 %s 长度（%d 字节）超过环境变量 2048 字节上限，请改用文件型制品下发", key, len(val))
+		}
+		workParams[key] = val
+	}
+
 	jobID := store.UID()
 	taskID := store.UID()
 	targetID := store.UID()
@@ -289,7 +348,7 @@ FROM ops_scripts WHERE appid=$1 AND lower(sha256)=$2 AND script_status='approved
 		Timeout:      timeout,
 		ScriptType:   scriptType,
 		ScriptDigest: digest,
-		Parameters:   map[string]string{},
+		Parameters:   workParams,
 	}
 	paramsJSON, _ := json.Marshal(work)
 	fpSum := sha256.Sum256([]byte("kernel:" + req.RunID + ":" + req.StepID + ":" + host + ":" + req.IdempotencyKey))

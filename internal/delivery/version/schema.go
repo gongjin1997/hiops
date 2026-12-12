@@ -77,6 +77,7 @@ CREATE TABLE IF NOT EXISTS delivery_version_scripts (
   script_path text NOT NULL DEFAULT '',
   content text NOT NULL DEFAULT '',
   sha256 text NOT NULL,
+  params jsonb NOT NULL DEFAULT '[]'::jsonb,
   UNIQUE(version_id, script_name)
 );
 
@@ -135,4 +136,11 @@ BEGIN
     ADD CONSTRAINT delivery_version_services_deploy_mode_chk
     CHECK (deploy_mode IN ('template', 'release', 'container', 'none'));
 END $$;
+`
+
+// ScriptParamsSchema (Migration v155, B01) stores optional manifest-declared parameter keys
+// per version script so platform registration computes accurate Agent param_rules.
+const ScriptParamsSchema = `
+ALTER TABLE delivery_version_scripts
+  ADD COLUMN IF NOT EXISTS params jsonb NOT NULL DEFAULT '[]'::jsonb;
 `

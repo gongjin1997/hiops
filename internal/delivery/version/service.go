@@ -264,10 +264,14 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	}
 
 	for _, sc := range manifest.Scripts {
+		paramsJSON, _ := json.Marshal(sc.Params)
+		if len(sc.Params) == 0 {
+			paramsJSON = []byte("[]")
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_version_scripts(
- id, version_id, script_name, service_name, script_type, script_path, content, sha256
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
-			store.UID(), verID, sc.Name, sc.Service, sc.Type, sc.Path, sc.Content, sc.SHA256,
+ id, version_id, script_name, service_name, script_type, script_path, content, sha256, params
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+			store.UID(), verID, sc.Name, sc.Service, sc.Type, sc.Path, sc.Content, sc.SHA256, paramsJSON,
 		); err != nil {
 			return ProductVersion{}, err
 		}
@@ -505,17 +509,19 @@ FROM delivery_version_params WHERE version_id=$1 ORDER BY scope, service_name, p
 		return ProductVersion{}, err
 	}
 
-	scRows, err := s.DB.QueryContext(ctx, `SELECT script_name, service_name, script_type, script_path, content, sha256
+	scRows, err := s.DB.QueryContext(ctx, `SELECT script_name, service_name, script_type, script_path, content, sha256, coalesce(params,'[]'::jsonb)
 FROM delivery_version_scripts WHERE version_id=$1 ORDER BY service_name, script_name`, versionID)
 	if err != nil {
 		return ProductVersion{}, err
 	}
 	for scRows.Next() {
 		var sc ScriptEntry
-		if err := scRows.Scan(&sc.Name, &sc.Service, &sc.Type, &sc.Path, &sc.Content, &sc.SHA256); err != nil {
+		var paramsRaw []byte
+		if err := scRows.Scan(&sc.Name, &sc.Service, &sc.Type, &sc.Path, &sc.Content, &sc.SHA256, &paramsRaw); err != nil {
 			scRows.Close()
 			return ProductVersion{}, err
 		}
+		_ = json.Unmarshal(paramsRaw, &sc.Params)
 		pv.Scripts = append(pv.Scripts, sc)
 	}
 	if err := scRows.Close(); err != nil {
@@ -741,16 +747,28 @@ func (s *Service) GetVersionScriptsForEnv(ctx context.Context, envID, versionID 
 		Items:     make([]VersionScriptStatus, 0, len(pv.Scripts)),
 	}
 
-	// Inspect already-approved scripts in env's ops_scripts by (lower(type), lower(sha256)).
-	approvedBySHA := map[string]string{} // sha256 -> ops_scripts.id
+	// Inspect already-approved scripts in env's ops_scripts by lower(sha256) (latest revision wins),
+	// recording their canonical param_rules so same-SHA scripts with new parameters create a new revision (B01).
+	type approvedOpsRow struct {
+		id         string
+		paramRules map[string]string
+	}
+	approvedBySHA := map[string]approvedOpsRow{}
 	if s.OpenEnvDB != nil {
 		if envDB, appID, oerr := s.OpenEnvDB(ctx, envID); oerr == nil {
-			rows, qerr := envDB.QueryContext(ctx, `SELECT id, lower(coalesce(sha256,'')) FROM ops_scripts WHERE appid=$1 AND lower(coalesce(script_status,''))='approved'`, appID)
+			rows, qerr := envDB.QueryContext(ctx, `SELECT id, lower(coalesce(sha256,'')), coalesce(param_rules,'{}'::jsonb)
+FROM ops_scripts WHERE appid=$1 AND lower(coalesce(script_status,''))='approved'
+ORDER BY registry_revision DESC, created_date DESC, id DESC`, appID)
 			if qerr == nil {
 				for rows.Next() {
 					var id, dig string
-					if rows.Scan(&id, &dig) == nil && dig != "" {
-						approvedBySHA[dig] = id
+					var rawRules []byte
+					if rows.Scan(&id, &dig, &rawRules) == nil && dig != "" {
+						if _, already := approvedBySHA[dig]; !already {
+							rules := map[string]string{}
+							_ = json.Unmarshal(rawRules, &rules)
+							approvedBySHA[dig] = approvedOpsRow{id: id, paramRules: rules}
+						}
 					}
 				}
 				_ = rows.Err()
@@ -814,19 +832,22 @@ FROM delivery_version_script_approvals WHERE env_id=$1 AND version_id=$2`, envID
 			item.ChangedFromPrev = true
 		}
 
+		wantRules := ComputeScriptParamRules(sc, pv.Parameters)
+		approvedMatch, hasApproved := approvedBySHA[strings.ToLower(sc.SHA256)]
+		sameRules := hasApproved && paramRulesEqual(approvedMatch.paramRules, wantRules)
 		if rec, ok := existing[sc.Name]; ok && rec.status == "rejected" {
 			item.Status = "rejected"
 			item.ApprovalSource = rec.source
 			view.RejectedCount++
 			allApproved = false
-		} else if opsID, ok := approvedBySHA[strings.ToLower(sc.SHA256)]; ok {
+		} else if sameRules {
 			item.Status = "approved"
 			item.ReusedExisting = true
-			item.OpsScriptID = opsID
+			item.OpsScriptID = approvedMatch.id
 			item.ApprovalSource = "reused_sha256"
 			view.ApprovedCount++
 			view.ReusedCount++
-		} else if rec, ok := existing[sc.Name]; ok && rec.status == "approved" {
+		} else if rec, ok := existing[sc.Name]; ok && rec.status == "approved" && (!hasApproved || sameRules) {
 			item.Status = "approved"
 			item.ReusedExisting = rec.reused
 			item.OpsScriptID = rec.opsID
@@ -923,9 +944,10 @@ ON CONFLICT(env_id, version_id, script_name) DO UPDATE SET
 			if source == "" {
 				source = "version_batch:" + pv.Product + "@" + pv.Version
 			}
-			// Register & approve directly in env ops_scripts so Go Agents auto-sync the signed cache!
+			// Register & approve directly in env ops_scripts with B01 param_rules so Go Agents auto-sync the signed cache!
 			if envDB != nil {
-				opsID, err = upsertApprovedOpsScript(ctx, envDB, envAppID, sc, execUser, actorID, source, comment)
+				wantRules := ComputeScriptParamRules(sc, pv.Parameters)
+				opsID, err = upsertApprovedOpsScript(ctx, envDB, envAppID, sc, wantRules, execUser, actorID, source, comment)
 				if err != nil {
 					return VersionScriptsView{}, err
 				}
@@ -957,24 +979,65 @@ ON CONFLICT(env_id, version_id, script_name) DO UPDATE SET
 	return s.GetVersionScriptsForEnv(ctx, envID, versionID)
 }
 
-func upsertApprovedOpsScript(ctx context.Context, envDB *sql.DB, appID string, sc ScriptEntry, execUser, actorID, source, comment string) (string, error) {
+func paramRulesEqual(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if bv, ok := b[k]; !ok || bv != v {
+			return false
+		}
+	}
+	return true
+}
+
+func upsertApprovedOpsScript(ctx context.Context, envDB *sql.DB, appID string, sc ScriptEntry, paramRules map[string]string, execUser, actorID, source, comment string) (string, error) {
 	tx, err := envDB.BeginTx(ctx, nil)
 	if err != nil {
 		return "", err
 	}
 	defer tx.Rollback()
 
-	// Check if exact approved SHA-256 already exists in ops_scripts.
-	var existingID string
-	if err := tx.QueryRowContext(ctx, `SELECT id FROM ops_scripts WHERE appid=$1 AND lower(coalesce(sha256,''))=$2 AND lower(coalesce(script_status,''))='approved' LIMIT 1`,
-		appID, strings.ToLower(sc.SHA256)).Scan(&existingID); err == nil && existingID != "" {
-		return existingID, tx.Commit()
+	if paramRules == nil {
+		paramRules = map[string]string{}
 	}
 
+	// Check if exact approved SHA-256 with IDENTICAL param_rules already exists in ops_scripts (B01).
+	// If SHA-256 matches but param_rules differ (e.g., new version added a parameter), register a new revision!
+	var existingID string
+	var existingRulesRaw []byte
+	if err := tx.QueryRowContext(ctx, `SELECT id, coalesce(param_rules,'{}'::jsonb)
+FROM ops_scripts WHERE appid=$1 AND lower(coalesce(sha256,''))=$2 AND lower(coalesce(script_status,''))='approved'
+ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`,
+		appID, strings.ToLower(sc.SHA256)).Scan(&existingID, &existingRulesRaw); err == nil && existingID != "" {
+		existingRules := map[string]string{}
+		_ = json.Unmarshal(existingRulesRaw, &existingRules)
+		if paramRulesEqual(existingRules, paramRules) {
+			return existingID, tx.Commit()
+		}
+	}
+
+	// Bump ops_script_registry_meta revision atomically so synced Go Agents see the new revision immediately.
 	var nextRev int64
-	_ = tx.QueryRowContext(ctx, `SELECT coalesce(max(registry_revision),0)+1 FROM ops_scripts WHERE appid=$1`, appID).Scan(&nextRev)
+	if err := tx.QueryRowContext(ctx, `INSERT INTO ops_script_registry_meta(app_id, revision, updated_at)
+ VALUES($1, 2, now())
+ ON CONFLICT(app_id) DO UPDATE SET revision = ops_script_registry_meta.revision + 1, updated_at = now()
+ RETURNING revision`, appID).Scan(&nextRev); err != nil {
+		_ = tx.QueryRowContext(ctx, `SELECT coalesce(max(registry_revision),0)+1 FROM ops_scripts WHERE appid=$1`, appID).Scan(&nextRev)
+	}
 	if nextRev < 1 {
 		nextRev = 1
+	}
+	var maxRowRev int64
+	_ = tx.QueryRowContext(ctx, `SELECT coalesce(max(registry_revision),0) FROM ops_scripts WHERE appid=$1`, appID).Scan(&maxRowRev)
+	if nextRev <= maxRowRev {
+		nextRev = maxRowRev + 1
+		_, _ = tx.ExecContext(ctx, `UPDATE ops_script_registry_meta SET revision=$2, updated_at=now() WHERE app_id=$1`, appID, nextRev)
+	}
+
+	rulesJSON, err := json.Marshal(paramRules)
+	if err != nil {
+		return "", err
 	}
 	id := store.UID()
 	desc := fmt.Sprintf("产品版本脚本 [%s] (%s)", source, sc.Service)
@@ -985,9 +1048,9 @@ func upsertApprovedOpsScript(ctx context.Context, envDB *sql.DB, appID string, s
 	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_scripts(
  id, appid, script_name, script_desc, type, content, sha256, execute_user, parameters, param_rules, outputs, grade,
  script_status, approved_by, approved_at, approval_comment, registry_revision, created_by, created_date, last_updated_by, last_updated_date
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'[]','{}'::jsonb,'[]'::jsonb,'ordinary',$9,$10,now(),$11,$12,$13,now(),$14,now())`,
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'[]',$9::jsonb,'[]'::jsonb,'ordinary',$10,$11,now(),$12,$13,$14,now(),$15,now())`,
 		id, appID, sc.Name+"-"+id[:6], desc, scriptType, sc.Content, strings.ToLower(sc.SHA256), execUser,
-		ops.ScriptStatusApproved, actorID, comment, nextRev, actorID, actorID,
+		string(rulesJSON), ops.ScriptStatusApproved, actorID, comment, nextRev, actorID, actorID,
 	); err != nil {
 		return "", err
 	}

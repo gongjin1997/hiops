@@ -67,12 +67,13 @@ type FailurePolicySpec struct {
 
 // ScriptEntry describes a script shipped in the product version along with its SHA-256 digest.
 type ScriptEntry struct {
-	Name    string `json:"name"`
-	Service string `json:"service"`
-	Type    string `json:"type"` // "shell" or "sql"
-	Path    string `json:"path"`
-	Content string `json:"-"`
-	SHA256  string `json:"sha256"`
+	Name    string   `json:"name"`
+	Service string   `json:"service"`
+	Type    string   `json:"type"` // "shell" or "sql"
+	Path    string   `json:"path"`
+	Content string   `json:"-"`
+	SHA256  string   `json:"sha256"`
+	Params  []string `json:"params,omitempty"`
 }
 
 // ArtifactEntry describes an artifact inside both Manifest v1 (artifactory[]) and Manifest v2.
@@ -252,7 +253,7 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 	if version == "1.1.0" {
 		authVer = "1.1.0"
 		orderVer = "1.1.0"
-		orderScriptBody = "#!/bin/sh\nset -eu\necho \"order-api-ready v1.1.0 rate_limit=${ORDER_RATE_LIMIT:-100}\"\n"
+		orderScriptBody = "#!/bin/sh\nset -eu\necho \"order-api-ready v1.1.0 rate_limit=${ORDER_RATE_LIMIT}\"\n"
 	}
 
 	dbSQLContent := "CREATE TABLE IF NOT EXISTS sample_erp_orders (id text PRIMARY KEY, version text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());\nINSERT INTO sample_erp_orders(id, version) VALUES ('seed-1.0.0', '1.0.0') ON CONFLICT (id) DO NOTHING;\n"

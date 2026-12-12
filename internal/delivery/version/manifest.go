@@ -19,7 +19,112 @@ var (
 	sha256HexPattern  = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	versionStrPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 	templateVarRegex  = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
+	envParamKeyRegex  = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]{0,63}$`)
 )
+
+// PlatformScriptEnvKeys lists the 6 fixed platform environment variables passed to every
+// registered product-version host script (B01).
+var PlatformScriptEnvKeys = []string{
+	"HIOPS_ACTION",
+	"HIOPS_SERVICE",
+	"HIOPS_VERSION",
+	"HIOPS_FROM_VERSION",
+	"HIOPS_HOST",
+	"HIOPS_ARTIFACT_DIR",
+}
+
+// IsReservedEnvKey mirrors internal/agent/operation.reservedEnvKey so manifest import rejects
+// parameter keys that the Agent would refuse at execution time (B01).
+func IsReservedEnvKey(key string) bool {
+	switch key {
+	case "PATH", "IFS", "ENV", "BASH_ENV", "SHELLOPTS", "BASHOPTS", "CDPATH", "GCONV_PATH", "LC_ALL", "LANG", "LOCPATH", "NLSPATH", "TMPDIR":
+		return true
+	}
+	return strings.HasPrefix(key, "LD_") || strings.HasPrefix(key, "PYTHON")
+}
+
+// ValidScriptParamKey reports whether key can safely be passed as a shell/python environment variable to Agent.
+func ValidScriptParamKey(key string) bool {
+	return envParamKeyRegex.MatchString(key) && !IsReservedEnvKey(key)
+}
+
+// ParamRuleRegex returns a Go-RE2-compatible validation regex for a Manifest v2 parameter definition (B01).
+// Note: Go regexp rejects repeat bounds > 1000; Agent enforces len(value) <= 2048 in code.
+func ParamRuleRegex(paramType string, required bool) string {
+	var base string
+	switch strings.ToLower(strings.TrimSpace(paramType)) {
+	case "int", "integer":
+		base = `-?[0-9]{1,18}`
+	case "bool", "boolean":
+		base = `true|false`
+	case "port":
+		base = `[0-9]{1,5}`
+	case "host_list":
+		if required {
+			return `[A-Za-z0-9.:,_-]+`
+		}
+		return `[A-Za-z0-9.:,_-]*`
+	default:
+		if required {
+			return `[^\x00]+`
+		}
+		return `[^\x00]*`
+	}
+	if !required {
+		return `(?:` + base + `)?`
+	}
+	return base
+}
+
+// ComputeScriptParamRules computes the Agent param_rules map for one product-version script:
+// - If sc.Params is non-empty, includes those declared keys;
+// - Otherwise includes all environment-scoped parameters plus service-scoped parameters for sc.Service;
+// - Always adds the 6 platform fixed environment variables (B01).
+func ComputeScriptParamRules(sc ScriptEntry, params []ParamDefinition) map[string]string {
+	rules := map[string]string{
+		"HIOPS_ACTION":       `install|upgrade|rollback|uninstall`,
+		"HIOPS_SERVICE":      `[^\x00]*`,
+		"HIOPS_VERSION":      `[^\x00]*`,
+		"HIOPS_FROM_VERSION": `[^\x00]*`,
+		"HIOPS_HOST":         `[^\x00]*`,
+		"HIOPS_ARTIFACT_DIR": `[^\x00]*`,
+	}
+	// Index parameter definitions visible to sc.Service (service scope overrides env scope if same key).
+	visible := map[string]ParamDefinition{}
+	for _, p := range params {
+		if p.Scope != "service" {
+			visible[p.Key] = p
+		}
+	}
+	for _, p := range params {
+		if p.Scope == "service" && strings.TrimSpace(p.Service) == strings.TrimSpace(sc.Service) {
+			visible[p.Key] = p
+		}
+	}
+
+	if len(sc.Params) > 0 {
+		for _, k := range sc.Params {
+			k = strings.TrimSpace(k)
+			if k == "" || !ValidScriptParamKey(k) {
+				continue
+			}
+			if def, ok := visible[k]; ok {
+				rules[k] = ParamRuleRegex(def.Type, def.Required)
+			} else {
+				rules[k] = `[^\x00]*`
+			}
+		}
+		return rules
+	}
+
+	for k, def := range visible {
+		if !ValidScriptParamKey(k) {
+			continue
+		}
+		rules[k] = ParamRuleRegex(def.Type, def.Required)
+	}
+	return rules
+}
 
 // BuiltinPlanningParams are auto-generated from site planning / runtime context
 // and therefore do not require manual parameter declarations in Manifest v2.
@@ -158,6 +263,33 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		if sc.Path == "" || strings.Contains(sc.Path, "..") || strings.ContainsAny(sc.Path, "\x00\\") {
 			return ManifestV2{}, "", false, fmt.Errorf("脚本 %s 路径无效: %q", sc.Name, sc.Path)
 		}
+	}
+
+	// B01: Validate parameter keys (both manifest parameters and script.params) are legal non-reserved env vars.
+	var badParamKeys []string
+	seenBadKey := map[string]bool{}
+	recordBadKey := func(k string) {
+		if !seenBadKey[k] {
+			seenBadKey[k] = true
+			badParamKeys = append(badParamKeys, k)
+		}
+	}
+	for i := range m.Parameters {
+		m.Parameters[i].Key = strings.TrimSpace(m.Parameters[i].Key)
+		if !ValidScriptParamKey(m.Parameters[i].Key) {
+			recordBadKey(m.Parameters[i].Key)
+		}
+	}
+	for i := range m.Scripts {
+		for j := range m.Scripts[i].Params {
+			m.Scripts[i].Params[j] = strings.TrimSpace(m.Scripts[i].Params[j])
+			if !ValidScriptParamKey(m.Scripts[i].Params[j]) {
+				recordBadKey(m.Scripts[i].Params[j])
+			}
+		}
+	}
+	if len(badParamKeys) > 0 {
+		return ManifestV2{}, "", false, fmt.Errorf("清单参数键不能作为环境变量名或属于保留键: %s", strings.Join(badParamKeys, ", "))
 	}
 
 	// B02 第 1 步: Host services with deployMode template/release must ship an executable deployment script.

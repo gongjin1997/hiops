@@ -92,6 +92,21 @@ func (a *agent) RunRegisteredOperation(ctx context.Context, w *agentproto.Operat
 		return "", e
 	}
 	if signed != nil {
+		// B01: If a newer product version bumped param_rules on the same script SHA-256,
+		// refresh the signed script registry once before rejecting on parameter-key mismatch.
+		if !paramKeysMatch(w.Parameters, signed.Parameters) && a.Base != "" && a.HTTP != nil && a.signedScriptCachePath() != "" {
+			if syncErr := a.SyncScriptRegistry(ctx); syncErr == nil && a.HasSignedScriptCache() {
+				if reg, lerr := a.loadSignedScriptRegistry(); lerr == nil {
+					if slices.Contains(reg.RevokedDigests, w.ScriptDigest) {
+						return "", basicFileError("该脚本已在平台撤销，节点拒绝执行")
+					}
+					if refreshed, refreshedSrc, ferr := findSignedScriptInBundle(reg, w.Application, w.Environment, w.User, w.ScriptType, w.ScriptDigest); ferr == nil && refreshed != nil {
+						signed = refreshed
+						signedSrc = refreshedSrc
+					}
+				}
+			}
+		}
 		execUser = signed.ExecuteUser
 		if execUser == "" {
 			execUser = w.User
@@ -219,6 +234,18 @@ func registeredOperationCommand(ctx context.Context, file string, source []byte,
 	}
 	cmd.WaitDelay = 2 * time.Second
 	return cmd
+}
+
+func paramKeysMatch(got map[string]string, rules map[string]string) bool {
+	if len(got) != len(rules) {
+		return false
+	}
+	for k := range rules {
+		if _, ok := got[k]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func reservedEnvKey(key string) bool {

@@ -52,12 +52,13 @@ type FailurePolicySpec struct {
 
 // ScriptEntry describes a script shipped in Manifest v2 with its SHA-256 digest.
 type ScriptEntry struct {
-	Name    string `json:"name"`
-	Service string `json:"service"`
-	Type    string `json:"type"` // "shell", "sh", "python", "sql"
-	Path    string `json:"path"`
-	Content string `json:"content,omitempty"`
-	SHA256  string `json:"sha256"`
+	Name    string   `json:"name"`
+	Service string   `json:"service"`
+	Type    string   `json:"type"` // "shell", "sh", "python", "sql"
+	Path    string   `json:"path"`
+	Content string   `json:"content,omitempty"`
+	SHA256  string   `json:"sha256"`
+	Params  []string `json:"params,omitempty"`
 }
 
 // ArtifactEntry describes one artifact in Manifest v1 or v2.
