@@ -1,0 +1,28 @@
+/* 配置管理分组的少量样式：只用令牌（DESIGN.md 4.8）。 */
+.muted { color: var(--hi-color-text-tertiary); }
+.strong { font-weight: 600; }
+.preview { display: inline-block; max-width: 48ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.side { display: flex; flex-direction: column; gap: var(--hi-space-16); padding: var(--hi-space-24); overflow: auto; }
+.sideTitle { font-weight: 600; }
+.fileList { flex: 1 1 0; min-height: 0; overflow: auto; padding: var(--hi-space-8); }
+.fileGroup { padding: var(--hi-space-12) var(--hi-space-12) var(--hi-space-4); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm);
+  color: var(--hi-color-text-tertiary); }
+.fileItem { display: flex; align-items: center; gap: var(--hi-space-8); width: 100%; min-height: var(--hi-size-control); padding: 0 var(--hi-space-12);
+  border: 0; border-radius: var(--hi-radius); background: transparent; color: var(--hi-color-text); text-align: left; cursor: pointer; }
+.fileItem:hover { background: var(--hi-color-fill-2); }
+.fileItemOn { background: var(--hi-color-fill-selected); font-weight: 600; }
+.fileName { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fileVer { flex: none; font-size: var(--hi-font-size-sm); color: var(--hi-color-text-tertiary); }
+.paneHead { display: flex; align-items: center; gap: var(--hi-space-12); min-height: calc(var(--hi-space-48) + var(--hi-space-8)); padding: 0 var(--hi-space-24); border-bottom: 1px solid var(--hi-color-border); flex: none; }
+.paneTitle { font-weight: 600; font-size: var(--hi-font-size-lg); line-height: var(--hi-line-height-lg); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.paneTools { margin-left: auto; display: flex; align-items: center; gap: var(--hi-space-8); flex: none; }
+.paneBody { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: var(--hi-space-16); padding: var(--hi-space-20) var(--hi-space-24); overflow: auto; }
+.editorFill { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+.revList { flex: none; max-height: 40%; overflow: auto; border-top: 1px solid var(--hi-color-border); }
+.revRow { display: flex; align-items: center; gap: var(--hi-space-12); min-height: var(--hi-size-row); padding: 0 var(--hi-space-24); border-bottom: 1px solid var(--hi-color-split); }
+.revRow:last-child { border-bottom: 0; }
+.revName { font-family: var(--hi-font-family-code); font-weight: 600; min-width: 6ch; }
+.revOn { background: var(--hi-color-fill-selected); }
+.revActions { margin-left: auto; display: flex; gap: var(--hi-space-12); }
+.listHead { padding: var(--hi-space-12) var(--hi-space-12) var(--hi-space-8); flex: none; }
+.dictCount { margin-left: auto; font-size: var(--hi-font-size-sm); color: var(--hi-color-text-tertiary); }

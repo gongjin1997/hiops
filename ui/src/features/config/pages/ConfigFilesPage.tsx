@@ -1,0 +1,261 @@
+// 配置文件（DESIGN.md 7.10，P2、P3）：左栏按部署目标分组的文件列表；右栏是选中文件的内容和修订。
+// 第一次保存是 V1，内容变化生成下一修订；保存前显示“当前修改差异”；可以选回旧修订（另存为新修订）。
+// 地址：config/files、config/files/{id}；查看旧修订用 ?rev=。
+import { useEffect, useMemo, useState } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router";
+import { App, Button, Form, Input, Select } from "antd";
+import { FileText, Pencil, Plus } from "lucide-react";
+import { msg } from "@/i18n";
+import { Pane, SplitCard } from "@/components/Card/Card";
+import { CodeEditor, CodeViewer, DiffViewer } from "@/components/Code/Code";
+import { SearchInput } from "@/components/Toolbar/Toolbar";
+import { LinkButton } from "@/components/IconButton/IconButton";
+import { HStack } from "@/components/Layout/Layout";
+import { Notice } from "@/components/Notice/Notice";
+import { useConfirm } from "@/components/Overlay/Confirm";
+import { FormDrawer, FormModal, useUnsavedGuard } from "@/components/Overlay/Forms";
+import { BlockState, EmptyState, ErrorState } from "@/components/States/States";
+import { Tag } from "@/components/Status/Status";
+import { envHref } from "@/lib/env";
+import { usePageCrumbs } from "@/lib/page/meta";
+import { useAction, errorText } from "@/lib/query/action";
+import { isApiError } from "@/lib/request/errors";
+import { configKeys, fileApi, useConfigFiles, useConfigFileVersions, useDeployTargets, type ConfigFile } from "../api";
+import { languageOf, useEnvAccess } from "../util";
+import s from "../config.module.css";
+
+const F = msg.config.files;
+const NAME_RULE = /\.(properties|ya?ml)$/i;
+
+export function ConfigFilesPage() {
+  const { id } = useParams();
+  const { env, can } = useEnvAccess();
+  const navigate = useNavigate();
+  const files = useConfigFiles(env);
+  const targets = useDeployTargets(env);
+  const [q, setQ] = useState("");
+  const [creating, setCreating] = useState(false);
+  const canWrite = can("config.file:write");
+  const all = useMemo(() => files.data?.items ?? [], [files.data]);
+  const selected = all.find((f) => f.id === id);
+  usePageCrumbs([selected && { label: selected.name }]);
+
+  const targetName = (slug: string) => targets.data?.environments.find((t) => t.slug === slug)?.name ?? slug;
+  const groups = useMemo(() => {
+    const kw = q.trim().toLowerCase();
+    const m = new Map<string, ConfigFile[]>();
+    for (const f of all) {
+      if (kw && !f.name.toLowerCase().includes(kw)) continue;
+      const list = m.get(f.environment) ?? [];
+      list.push(f);
+      m.set(f.environment, list);
+    }
+    return [...m.entries()].sort(([a], [b]) => a.localeCompare(b));
+  }, [all, q]);
+
+  const open = (f: ConfigFile) => navigate(envHref(env, `config/files/${encodeURIComponent(f.id)}`));
+
+  let right;
+  if (files.error) right = <ErrorState error={files.error} onRetry={() => void files.refetch()} />;
+  else if (files.isLoading) right = null;
+  else if (!all.length) {
+    right = <EmptyState title={F.emptyTitle} description={F.emptyDesc} action={canWrite ? <Button type="primary" onClick={() => setCreating(true)}>{F.create}</Button> : undefined} />;
+  } else if (!selected) {
+    right = id ? <BlockState icon={<FileText size={40} strokeWidth={1.2} aria-hidden />} title={msg.shell.states.objectGone(F.listLabel)} /> : <BlockState icon={<FileText size={40} strokeWidth={1.2} aria-hidden />} title={F.pick} />;
+  } else {
+    right = <FileDetail key={selected.id} env={env} file={selected} targetName={targetName(selected.environment)} canWrite={canWrite} />;
+  }
+
+  return (
+    <SplitCard>
+      <Pane width="side">
+        <div className={s.listHead}>
+          <HStack gap={8} nowrap>
+            <SearchInput value={q} onChange={setQ} placeholder={F.search} width={canWrite ? 176 : 240} />
+            {canWrite && <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setCreating(true)} aria-label={F.create} title={F.create} />}
+          </HStack>
+        </div>
+        <div className={s.fileList} role="listbox" aria-label={F.listLabel}>
+          {groups.map(([target, list]) => (
+            <div key={target} role="group" aria-label={targetName(target)}>
+              <div className={s.fileGroup}>{targetName(target)}</div>
+              {list.map((f) => (
+                <button key={f.id} type="button" role="option" aria-selected={f.id === id}
+                  className={[s.fileItem, f.id === id ? s.fileItemOn : ""].join(" ")} onClick={() => open(f)}>
+                  <span className={s.fileName}>{f.name}</span>
+                  <span className={s.fileVer}>{F.revision(f.version)}</span>
+                </button>
+              ))}
+            </div>
+          ))}
+          {!files.isLoading && all.length > 0 && groups.length === 0 && <div className={s.fileGroup}>{F.noMatch}</div>}
+        </div>
+      </Pane>
+      <Pane>{right}</Pane>
+      {canWrite && (
+        <CreateFileDrawer
+          env={env}
+          open={creating}
+          targets={targets.data?.environments ?? []}
+          onClose={() => setCreating(false)}
+          onCreated={(f) => { setCreating(false); open(f); }}
+        />
+      )}
+    </SplitCard>
+  );
+}
+
+function FileDetail({ env, file, targetName, canWrite }: { env: string; file: ConfigFile; targetName: string; canWrite: boolean }) {
+  const [sp, setSp] = useSearchParams();
+  const versions = useConfigFileVersions(env, file.id);
+  const { message } = App.useApp();
+  const confirm = useConfirm();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(file.content);
+  const [reviewing, setReviewing] = useState(false);
+  const [compare, setCompare] = useState<ConfigFile | null>(null);
+  const dirty = editing && draft !== file.content;
+  useUnsavedGuard(dirty);
+  useEffect(() => {
+    if (!editing) setDraft(file.content);
+  }, [file.content, editing]);
+
+  const revParam = Number(sp.get("rev")) || 0;
+  const viewing = revParam && revParam !== file.version ? versions.data?.items.find((v) => v.version === revParam) : undefined;
+  const lang = languageOf(file.name);
+
+  const save = useAction((content: string) => fileApi.update(env, file.id, { expectedVersion: file.version, content }), {
+    invalidate: [configKeys.files(env), configKeys.fileHistory(env, file.id)],
+    errorToast: false,
+    onSuccess: (r) => {
+      void message.success(F.saved(r.version));
+      setEditing(false);
+      setReviewing(false);
+      setSp((p) => { p.delete("rev"); return p; }, { replace: true });
+    },
+  });
+  const conflict = isApiError(save.error) && save.error.status === 409;
+  useEffect(() => {
+    if (conflict) void versions.refetch();
+  }, [conflict, versions]);
+
+  const restore = (v: ConfigFile) =>
+    void confirm({
+      title: F.restoreTitle(v.version),
+      content: F.restoreBody,
+      okText: F.restore,
+      onOk: () => save.mutateAsync(v.content),
+    });
+
+  return (
+    <>
+      <div className={s.paneHead}>
+        <span className={s.paneTitle}>{file.name}</span>
+        <Tag outline>{targetName}</Tag>
+        <Tag>{F.revision(file.version)}</Tag>
+        <div className={s.paneTools}>
+          {canWrite && !editing && !viewing && (
+            <Button icon={<Pencil size={16} aria-hidden />} onClick={() => { setDraft(file.content); setEditing(true); save.reset(); }}>{F.edit}</Button>
+          )}
+          {editing && (
+            <>
+              <Button onClick={() => { setEditing(false); setDraft(file.content); save.reset(); }} disabled={save.isPending}>{F.cancelEdit}</Button>
+              <Button type="primary" disabled={!dirty} onClick={() => setReviewing(true)}>{F.save}</Button>
+            </>
+          )}
+        </div>
+      </div>
+      <div className={s.paneBody}>
+        {viewing && (
+          <Notice type="info" action={<LinkButton onClick={() => setSp((p) => { p.delete("rev"); return p; }, { replace: true })}>{F.backCurrent}</LinkButton>}>
+            {F.viewing(viewing.version)}
+          </Notice>
+        )}
+        {conflict && <Notice type="warning">{F.conflict}</Notice>}
+        <div className={s.editorFill}>
+          {editing
+            ? <CodeEditor value={draft} onChange={setDraft} language={lang} ariaLabel={file.name} fill onSave={() => dirty && setReviewing(true)} />
+            : <CodeViewer value={viewing ? viewing.content : file.content} language={lang} ariaLabel={file.name} fill />}
+        </div>
+      </div>
+      <div className={s.revList} aria-label={F.revisions}>
+        {(versions.data?.items ?? []).map((v) => {
+          const isCurrent = v.version === file.version;
+          const on = viewing ? viewing.version === v.version : isCurrent;
+          return (
+            <div key={v.versionId} className={[s.revRow, on ? s.revOn : ""].join(" ")}>
+              <span className={s.revName}>{F.revision(v.version)}</span>
+              {isCurrent && <Tag>{F.current}</Tag>}
+              {!isCurrent && (
+                <span className={s.revActions}>
+                  <LinkButton onClick={() => setSp((p) => { p.set("rev", String(v.version)); return p; }, { replace: true })}>{F.viewRevision}</LinkButton>
+                  <LinkButton onClick={() => setCompare(v)}>{F.compare}</LinkButton>
+                  {canWrite && !editing && <LinkButton onClick={() => restore(v)}>{F.restore}</LinkButton>}
+                </span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <FormModal
+        open={reviewing}
+        title={F.diffTitle}
+        width={800}
+        onClose={() => setReviewing(false)}
+        onSubmit={() => save.mutate(draft)}
+        submitting={save.isPending}
+        submitText={F.save}
+        error={save.error && !conflict ? errorText(save.error) : undefined}
+      >
+        <Notice type="info">{F.diffBody}</Notice>
+        <DiffViewer before={file.content} after={draft} language={lang} />
+      </FormModal>
+      <FormModal open={!!compare} title={compare ? `${F.revision(compare.version)} · ${F.revision(file.version)}` : ""} width={800} onClose={() => setCompare(null)} onSubmit={() => setCompare(null)} readOnly>
+        {compare && <DiffViewer before={compare.content} after={file.content} language={lang} />}
+      </FormModal>
+    </>
+  );
+}
+
+interface NewFile {
+  name: string;
+  environment: string;
+  content: string;
+}
+
+function CreateFileDrawer({ env, open, targets, onClose, onCreated }: { env: string; open: boolean; targets: { slug: string; name: string }[]; onClose: () => void; onCreated: (f: ConfigFile) => void }) {
+  const [form] = Form.useForm<NewFile>();
+  const [dirty, setDirty] = useState(false);
+  const name = (Form.useWatch("name", form) as string | undefined) ?? "";
+  const create = useAction((v: NewFile) => fileApi.create(env, { name: v.name.trim(), environment: v.environment, content: v.content }), {
+    success: F.created,
+    invalidate: [configKeys.files(env)],
+    errorToast: false,
+    onSuccess: (f) => { form.resetFields(); setDirty(false); onCreated(f); },
+  });
+  return (
+    <FormDrawer
+      open={open}
+      title={F.formTitle}
+      onClose={() => { form.resetFields(); setDirty(false); create.reset(); onClose(); }}
+      onSubmit={() => form.submit()}
+      submitting={create.isPending}
+      submitText={msg.config.itemForm.create}
+      error={create.error ? errorText(create.error) : undefined}
+      dirty={dirty}
+    >
+      <Form form={form} layout="vertical" requiredMark initialValues={{ content: "" }} onFinish={(v) => create.mutate(v)} onValuesChange={() => setDirty(true)}>
+        <Form.Item name="name" label={F.name} extra={F.nameRule}
+          rules={[{ required: true, whitespace: true, message: F.nameRequired }, { pattern: NAME_RULE, message: F.nameRule }]}>
+          <Input placeholder={F.namePlaceholder} maxLength={128} autoFocus spellCheck={false} />
+        </Form.Item>
+        <Form.Item name="environment" label={F.target} rules={[{ required: true, message: F.targetRequired }]}>
+          <Select options={targets.map((t) => ({ value: t.slug, label: t.name || t.slug }))} />
+        </Form.Item>
+        <Form.Item name="content" label={F.content} extra={F.sizeLimit} rules={[{ required: true, message: F.contentRequired }]}>
+          <CodeEditor value="" language={languageOf(name)} ariaLabel={F.content} minHeight={320} />
+        </Form.Item>
+      </Form>
+    </FormDrawer>
+  );
+}
