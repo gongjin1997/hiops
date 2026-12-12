@@ -147,7 +147,16 @@ func Run(args []string, stdout io.Writer) error {
 		return errors.New("用法: hiops [serve|api|worker|migrate|admin] [--config <配置文件>]")
 	}
 
-	cfg, sec, err := conf.LoadDefault(configPath)
+	var (
+		cfg conf.Config
+		sec conf.Secrets
+		err error
+	)
+	if mode == "migrate" {
+		cfg, sec, err = conf.LoadForInit(configPath)
+	} else {
+		cfg, sec, err = conf.LoadDefault(configPath)
+	}
 	if err != nil {
 		return err
 	}
