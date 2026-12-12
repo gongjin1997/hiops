@@ -709,3 +709,70 @@ func specMatchesPlanned(liveSpec, planned map[string]string) bool {
 	}
 	return true
 }
+
+const (
+	MinOverallTimeoutSeconds = 3600
+	MaxOverallTimeoutSeconds = 86400
+)
+
+// EffectiveBatchSize resolves the rolling batch size for a service step (B10/B11):
+// override > manifest failurePolicy.batchSize > rolling default (1 for upgrade/rollback with >=2 instances) > 0 (parallel).
+func EffectiveBatchSize(scenario string, instanceCount, manifestBatchSize, overrideBatchSize int) int {
+	if overrideBatchSize > 0 {
+		return overrideBatchSize
+	}
+	if manifestBatchSize > 0 {
+		return manifestBatchSize
+	}
+	if (scenario == ScenarioUpgrade || scenario == ScenarioRollback) && instanceCount >= 2 {
+		return 1
+	}
+	return 0
+}
+
+// ComputeOverallTimeoutSeconds calculates the plan-driven overall timeout in seconds (B10):
+// for each tier (M1/M2/M3), take the longest service wait budget (deployTimeoutSeconds * batchCount),
+// sum across all active tiers, multiply by 1.5, and clamp to [3600, 86400].
+func ComputeOverallTimeoutSeconds(scenario string, items []PlanItem, svcSpecs map[string]version.ServiceSpec, batchSizeOverride int) int {
+	type tierSvcKey struct {
+		tier string
+		svc  string
+	}
+	instCount := map[tierSvcKey]int{}
+	for _, it := range items {
+		if it.Action == ActionSkip || it.Action == ActionCheck {
+			continue
+		}
+		k := tierSvcKey{tier: normalizeTier(it.Tier), svc: it.ServiceName}
+		instCount[k]++
+	}
+	tierMax := map[string]int{}
+	for k, count := range instCount {
+		spec := svcSpecs[k.svc]
+		svcTimeout := spec.DeployTimeoutSeconds
+		if svcTimeout <= 0 {
+			svcTimeout = 300
+		}
+		batchSize := EffectiveBatchSize(scenario, count, spec.FailurePolicy.BatchSize, batchSizeOverride)
+		batches := 1
+		if batchSize > 0 && batchSize < count {
+			batches = (count + batchSize - 1) / batchSize
+		}
+		budget := svcTimeout * batches
+		if budget > tierMax[k.tier] {
+			tierMax[k.tier] = budget
+		}
+	}
+	sum := 0
+	for _, v := range tierMax {
+		sum += v
+	}
+	total := (sum*3 + 1) / 2 // ceil(sum * 1.5)
+	if total < MinOverallTimeoutSeconds {
+		return MinOverallTimeoutSeconds
+	}
+	if total > MaxOverallTimeoutSeconds {
+		return MaxOverallTimeoutSeconds
+	}
+	return total
+}

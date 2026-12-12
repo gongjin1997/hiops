@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { Button, Checkbox, Skeleton } from "antd";
+import { Button, Checkbox, Form, InputNumber, Skeleton } from "antd";
 import { msg } from "@/i18n";
 import { CardBody, CardFoot, CardHead, Pane, SplitCard } from "@/components/Card/Card";
 import { Mono, Person, Time } from "@/components/Display/Display";
@@ -16,6 +16,7 @@ import { StatusDot, Tag } from "@/components/Status/Status";
 import { StepTree } from "@/components/StepTree/StepTree";
 import { usePermissions } from "@/lib/auth";
 import { envApi, envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
+import { formatDuration } from "@/lib/format";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
 import { openStream } from "@/lib/request/stream";
@@ -43,6 +44,8 @@ export function ProjectDetailPage() {
   const query = useProject(env, id);
   const project = query.data;
   const qc = useQueryClient();
+  const [startOpen, setStartOpen] = useState(false);
+  const [startTimeoutSec, setStartTimeoutSec] = useState<number>(3600);
   const [retryOpen, setRetryOpen] = useState(false);
   const [retryUseLatest, setRetryUseLatest] = useState(false);
 
@@ -68,16 +71,18 @@ export function ProjectDetailPage() {
   }, [env, id, streaming, qc]);
 
   const act = useAction(
-    (payload: string | { action: string; useLatestParams?: boolean; confirmEnvironment?: string }) =>
+    (payload: string | { action: string; useLatestParams?: boolean; confirmEnvironment?: string; overallTimeoutSeconds?: number }) =>
       typeof payload === "string"
         ? executeProjectAction(env, id ?? "", payload)
         : executeProjectAction(env, id ?? "", payload.action, {
             useLatestParams: payload.useLatestParams,
             confirmEnvironment: payload.confirmEnvironment,
+            overallTimeoutSeconds: payload.overallTimeoutSeconds,
           }),
     {
       invalidate: [deliveryKeys.project(env, id ?? ""), deliveryKeys.projects(env)],
       onSuccess: () => {
+        setStartOpen(false);
         setRetryOpen(false);
         setRetryUseLatest(false);
       },
@@ -161,15 +166,10 @@ export function ProjectDetailPage() {
         <Button
           type="primary"
           loading={act.isPending}
-          onClick={() =>
-            void confirm({
-              title: DT.startTitle(project.name),
-              content: DT.startBody(project.summary?.executableItems ?? project.planItems?.length ?? 0),
-              okText: DT.actions.start,
-              ...prod.confirmProps,
-              onOk: () => act.mutateAsync({ action: "start", confirmEnvironment: prod.confirmEnvironment }),
-            })
-          }
+          onClick={() => {
+            setStartTimeoutSec(project.suggestedTimeoutSeconds ?? 3600);
+            setStartOpen(true);
+          }}
         >
           {DT.actions.start}
         </Button>
@@ -235,6 +235,52 @@ export function ProjectDetailPage() {
           </Button>
         </CardFoot>
       </Pane>
+
+      <FormModal
+        open={startOpen}
+        title={DT.startTitle(project.name)}
+        submitText={DT.actions.start}
+        submitting={act.isPending}
+        onClose={() => setStartOpen(false)}
+        onSubmit={() => {
+          const suggested = project.suggestedTimeoutSeconds ?? 3600;
+          const chosen = Number.isFinite(startTimeoutSec) && startTimeoutSec >= 60 ? Math.round(startTimeoutSec) : suggested;
+          const payload = {
+            action: "start",
+            overallTimeoutSeconds: chosen,
+            confirmEnvironment: prod.confirmEnvironment,
+          };
+          if (prod.isProd) {
+            void confirm({
+              title: DT.startTitle(project.name),
+              content: DT.startBody(project.summary?.executableItems ?? project.planItems?.length ?? 0),
+              okText: DT.actions.start,
+              ...prod.confirmProps,
+              onOk: () => act.mutateAsync(payload),
+            });
+            return;
+          }
+          void act.mutateAsync(payload);
+        }}
+      >
+        <VStack gap={12}>
+          <p>{DT.startBody(project.summary?.executableItems ?? project.planItems?.length ?? 0)}</p>
+          <Form layout="vertical">
+            <Form.Item
+              label={DT.overallTimeoutLabel}
+              extra={DT.overallTimeoutHelp(project.suggestedTimeoutSeconds ?? 3600, formatDuration(project.suggestedTimeoutSeconds ?? 3600))}
+            >
+              <InputNumber
+                min={60}
+                max={86400}
+                step={300}
+                value={startTimeoutSec}
+                onChange={(v) => setStartTimeoutSec(typeof v === "number" ? v : project.suggestedTimeoutSeconds ?? 3600)}
+              />
+            </Form.Item>
+          </Form>
+        </VStack>
+      </FormModal>
 
       <FormModal
         open={retryOpen}

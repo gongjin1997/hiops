@@ -315,7 +315,13 @@ func (s *Service) handleProjectAction(w http.ResponseWriter, r *http.Request) {
 			httpx.RespondReleaseError(w, err)
 			return
 		}
-		proj, err := s.StartExecution(r.Context(), envID, projectID, req.ApprovedChangeID, actor.ID, actor.Username, actor.SubjectType)
+		if req.OverallTimeoutSeconds != 0 && (req.OverallTimeoutSeconds < 60 || req.OverallTimeoutSeconds > MaxOverallTimeoutSeconds) {
+			httpx.FailField(w, "overallTimeoutSeconds", "整体超时秒数必须在 60 到 86400 之间")
+			return
+		}
+		proj, err := s.StartExecution(r.Context(), envID, projectID, req.ApprovedChangeID, actor.ID, actor.Username, actor.SubjectType, ExecutionOverrides{
+			OverallTimeoutSeconds: req.OverallTimeoutSeconds,
+		})
 		if err != nil {
 			writeWorkflowErr(w, err)
 			return
@@ -340,7 +346,13 @@ func (s *Service) handleProjectAction(w http.ResponseWriter, r *http.Request) {
 			httpx.RespondReleaseError(w, err)
 			return
 		}
-		proj, err := s.RetryFailed(r.Context(), envID, projectID, req.UseLatestParams, actor.ID, actor.Username, actor.SubjectType)
+		if req.OverallTimeoutSeconds != 0 && (req.OverallTimeoutSeconds < 60 || req.OverallTimeoutSeconds > MaxOverallTimeoutSeconds) {
+			httpx.FailField(w, "overallTimeoutSeconds", "整体超时秒数必须在 60 到 86400 之间")
+			return
+		}
+		proj, err := s.RetryFailed(r.Context(), envID, projectID, req.UseLatestParams, actor.ID, actor.Username, actor.SubjectType, ExecutionOverrides{
+			OverallTimeoutSeconds: req.OverallTimeoutSeconds,
+		})
 		if err != nil {
 			writeWorkflowErr(w, err)
 			return

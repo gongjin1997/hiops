@@ -89,40 +89,41 @@ type StepNode struct {
 
 // Project represents one Track-2 delivery workflow project.
 type Project struct {
-	ID                 string          `json:"id"`
-	EnvID              string          `json:"envId"`
-	Name               string          `json:"name"`
-	Product            string          `json:"product"`
-	Scenario           string          `json:"scenario"`
-	ScenarioLabel      string          `json:"scenarioLabel"`
-	StageCount         int             `json:"stageCount"`
-	TargetVersionID    string          `json:"targetVersionId"`
-	TargetVersion      string          `json:"targetVersion"`
-	Status             string          `json:"status"`
-	CurrentStep        string          `json:"currentStep"`
-	SelectedServices   []string        `json:"selectedServices"`
-	ForceReinstall     []string        `json:"forceReinstallServices"`
-	PauseAfterServices []string        `json:"pauseAfterServices"`
-	PlanDigest         string          `json:"planDigest,omitempty"`
-	PlanFrozen         bool            `json:"planFrozen"`
-	ApprovedChangeID   string          `json:"approvedChangeId,omitempty"`
-	ApprovedBy         string          `json:"approvedBy,omitempty"`
-	ApprovedAt         *time.Time      `json:"approvedAt,omitempty"`
-	PrecheckRunID      string          `json:"precheckRunId,omitempty"`
-	ExecutionRunID     string          `json:"executionRunId,omitempty"`
-	ParamSnapshotID    string          `json:"paramSnapshotId,omitempty"`
-	Description        string          `json:"description,omitempty"`
-	ReadOnly           bool            `json:"readOnly"`
-	CreatedBy          string          `json:"createdBy"`
-	CreatedAt          time.Time       `json:"createdAt"`
-	UpdatedAt          time.Time       `json:"updatedAt"`
-	FinishedAt         *time.Time      `json:"finishedAt,omitempty"`
-	StepTree           []StepNode      `json:"stepTree,omitempty"`
-	PlanItems          []PlanItem      `json:"planItems,omitempty"`
-	Waivers            []StepWaiver    `json:"waivers,omitempty"`
-	AllowedActions     []string        `json:"allowedActions,omitempty"`
-	AcceptanceReportID string          `json:"acceptanceReportId,omitempty"`
-	Summary            *ProjectSummary `json:"summary,omitempty"`
+	ID                      string          `json:"id"`
+	EnvID                   string          `json:"envId"`
+	Name                    string          `json:"name"`
+	Product                 string          `json:"product"`
+	Scenario                string          `json:"scenario"`
+	ScenarioLabel           string          `json:"scenarioLabel"`
+	StageCount              int             `json:"stageCount"`
+	TargetVersionID         string          `json:"targetVersionId"`
+	TargetVersion           string          `json:"targetVersion"`
+	Status                  string          `json:"status"`
+	CurrentStep             string          `json:"currentStep"`
+	SelectedServices        []string        `json:"selectedServices"`
+	ForceReinstall          []string        `json:"forceReinstallServices"`
+	PauseAfterServices      []string        `json:"pauseAfterServices"`
+	PlanDigest              string          `json:"planDigest,omitempty"`
+	PlanFrozen              bool            `json:"planFrozen"`
+	ApprovedChangeID        string          `json:"approvedChangeId,omitempty"`
+	ApprovedBy              string          `json:"approvedBy,omitempty"`
+	ApprovedAt              *time.Time      `json:"approvedAt,omitempty"`
+	PrecheckRunID           string          `json:"precheckRunId,omitempty"`
+	ExecutionRunID          string          `json:"executionRunId,omitempty"`
+	ParamSnapshotID         string          `json:"paramSnapshotId,omitempty"`
+	Description             string          `json:"description,omitempty"`
+	ReadOnly                bool            `json:"readOnly"`
+	CreatedBy               string          `json:"createdBy"`
+	CreatedAt               time.Time       `json:"createdAt"`
+	UpdatedAt               time.Time       `json:"updatedAt"`
+	FinishedAt              *time.Time      `json:"finishedAt,omitempty"`
+	StepTree                []StepNode      `json:"stepTree,omitempty"`
+	PlanItems               []PlanItem      `json:"planItems,omitempty"`
+	Waivers                 []StepWaiver    `json:"waivers,omitempty"`
+	AllowedActions          []string        `json:"allowedActions,omitempty"`
+	AcceptanceReportID      string          `json:"acceptanceReportId,omitempty"`
+	SuggestedTimeoutSeconds int             `json:"suggestedTimeoutSeconds,omitempty"`
+	Summary                 *ProjectSummary `json:"summary,omitempty"`
 }
 
 // ProjectSummary summarizes plan execution & check progress derived purely from evidence.
@@ -184,17 +185,18 @@ type PlanItem struct {
 
 // DeliveryPlan is the previewable & freezable plan for a Track-2 project.
 type DeliveryPlan struct {
-	ProjectID       string     `json:"projectId"`
-	EnvID           string     `json:"envId"`
-	Product         string     `json:"product"`
-	Scenario        string     `json:"scenario"`
-	TargetVersionID string     `json:"targetVersionId"`
-	TargetVersion   string     `json:"targetVersion"`
-	PlanDigest      string     `json:"planDigest"`
-	Frozen          bool       `json:"frozen"`
-	ExecutableCount int        `json:"executableCount"`
-	SkippedCount    int        `json:"skippedCount"`
-	Items           []PlanItem `json:"items"`
+	ProjectID               string     `json:"projectId"`
+	EnvID                   string     `json:"envId"`
+	Product                 string     `json:"product"`
+	Scenario                string     `json:"scenario"`
+	TargetVersionID         string     `json:"targetVersionId"`
+	TargetVersion           string     `json:"targetVersion"`
+	PlanDigest              string     `json:"planDigest"`
+	Frozen                  bool       `json:"frozen"`
+	ExecutableCount         int        `json:"executableCount"`
+	SkippedCount            int        `json:"skippedCount"`
+	SuggestedTimeoutSeconds int        `json:"suggestedTimeoutSeconds,omitempty"`
+	Items                   []PlanItem `json:"items"`
 }
 
 // StepWaiver records an audited waiver or skip rationale.
@@ -327,14 +329,20 @@ type UpdateProjectConfigRequest struct {
 
 // ActionRequest carries optional parameters for imperative project commands.
 type ActionRequest struct {
-	PlanItemID         string   `json:"planItemId,omitempty" label:"计划项编号"`
-	StepKey            string   `json:"stepKey,omitempty" label:"步骤键"`
-	Reason             string   `json:"reason,omitempty" label:"操作理由" maxLength:"500"`
-	ApprovedChangeID   string   `json:"approvedChangeId,omitempty" label:"关联变更编号"`
-	ConfirmEnvironment string   `json:"confirmEnvironment,omitempty" label:"生产环境名称确认"`
-	ForceStop          bool     `json:"forceStop,omitempty" label:"强制停止"`
-	UseLatestParams    bool     `json:"useLatestParams,omitempty" label:"使用最新现场参数"`
-	ForceReinstall     []string `json:"forceReinstallServices,omitempty" label:"强制重装服务"`
+	PlanItemID            string   `json:"planItemId,omitempty" label:"计划项编号"`
+	StepKey               string   `json:"stepKey,omitempty" label:"步骤键"`
+	Reason                string   `json:"reason,omitempty" label:"操作理由" maxLength:"500"`
+	ApprovedChangeID      string   `json:"approvedChangeId,omitempty" label:"关联变更编号"`
+	ConfirmEnvironment    string   `json:"confirmEnvironment,omitempty" label:"生产环境名称确认"`
+	ForceStop             bool     `json:"forceStop,omitempty" label:"强制停止"`
+	UseLatestParams       bool     `json:"useLatestParams,omitempty" label:"使用最新现场参数"`
+	ForceReinstall        []string `json:"forceReinstallServices,omitempty" label:"强制重装服务"`
+	OverallTimeoutSeconds int      `json:"overallTimeoutSeconds,omitempty" label:"整体超时秒数"`
+}
+
+// ExecutionOverrides holds optional operator overrides passed at execution start/retry (B10/B11).
+type ExecutionOverrides struct {
+	OverallTimeoutSeconds int
 }
 
 // SignoffRequest records customer sign-off on an immutable acceptance report.

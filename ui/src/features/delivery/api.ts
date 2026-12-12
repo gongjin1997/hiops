@@ -134,6 +134,7 @@ export interface DeliveryProject {
   waivers?: StepWaiver[];
   allowedActions?: string[];
   acceptanceReportId?: string;
+  suggestedTimeoutSeconds?: number;
   summary?: ProjectSummary;
 }
 
@@ -148,6 +149,7 @@ export interface DeliveryPlan {
   frozen: boolean;
   executableCount: number;
   skippedCount: number;
+  suggestedTimeoutSeconds?: number;
   items: PlanItem[];
 }
 
@@ -225,7 +227,15 @@ export const executeProjectAction = (
   env: string,
   id: string,
   action: string,
-  body: { planItemId?: string; stepKey?: string; reason?: string; forceStop?: boolean; useLatestParams?: boolean; confirmEnvironment?: string } = {},
+  body: {
+    planItemId?: string;
+    stepKey?: string;
+    reason?: string;
+    forceStop?: boolean;
+    useLatestParams?: boolean;
+    confirmEnvironment?: string;
+    overallTimeoutSeconds?: number;
+  } = {},
 ) => api.post<DeliveryProject | AcceptanceReport>(envApi(env, `/delivery/projects/${enc(id)}/actions/${enc(action)}`), body, { idempotencyKey: newIdempotencyKey() });
 
 export const useAcceptanceReport = (env: string, id: string | undefined, enabled: boolean) =>

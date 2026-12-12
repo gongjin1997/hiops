@@ -273,6 +273,7 @@ func (s *Service) GetProject(ctx context.Context, envID, projectID string) (Proj
 	if s.DB.QueryRowContext(ctx, `SELECT id FROM delivery_acceptance_reports WHERE project_id=$1`, projectID).Scan(&repID) == nil {
 		proj.AcceptanceReportID = repID
 	}
+	proj.SuggestedTimeoutSeconds = s.computeSuggestedTimeout(ctx, proj, items, nil)
 	return proj, nil
 }
 
@@ -365,17 +366,18 @@ func (s *Service) GeneratePlan(ctx context.Context, envID, projectID string, for
 		"skipped":    skipCount,
 	})
 	return DeliveryPlan{
-		ProjectID:       projectID,
-		EnvID:           envID,
-		Product:         proj.Product,
-		Scenario:        proj.Scenario,
-		TargetVersionID: targetVerID,
-		TargetVersion:   targetVer,
-		PlanDigest:      digest,
-		Frozen:          false,
-		ExecutableCount: execCount,
-		SkippedCount:    skipCount,
-		Items:           items,
+		ProjectID:               projectID,
+		EnvID:                   envID,
+		Product:                 proj.Product,
+		Scenario:                proj.Scenario,
+		TargetVersionID:         targetVerID,
+		TargetVersion:           targetVer,
+		PlanDigest:              digest,
+		Frozen:                  false,
+		ExecutableCount:         execCount,
+		SkippedCount:            skipCount,
+		SuggestedTimeoutSeconds: s.computeSuggestedTimeout(ctx, proj, items, map[string]version.ProductVersion{pv.ID: pv}),
+		Items:                   items,
 	}, nil
 }
 
@@ -391,17 +393,18 @@ func (s *Service) GetPlan(ctx context.Context, envID, projectID string) (Deliver
 	}
 	execCount, skipCount := countPlanActions(items)
 	return DeliveryPlan{
-		ProjectID:       projectID,
-		EnvID:           envID,
-		Product:         proj.Product,
-		Scenario:        proj.Scenario,
-		TargetVersionID: proj.TargetVersionID,
-		TargetVersion:   proj.TargetVersion,
-		PlanDigest:      proj.PlanDigest,
-		Frozen:          proj.PlanFrozen,
-		ExecutableCount: execCount,
-		SkippedCount:    skipCount,
-		Items:           items,
+		ProjectID:               projectID,
+		EnvID:                   envID,
+		Product:                 proj.Product,
+		Scenario:                proj.Scenario,
+		TargetVersionID:         proj.TargetVersionID,
+		TargetVersion:           proj.TargetVersion,
+		PlanDigest:              proj.PlanDigest,
+		Frozen:                  proj.PlanFrozen,
+		ExecutableCount:         execCount,
+		SkippedCount:            skipCount,
+		SuggestedTimeoutSeconds: s.computeSuggestedTimeout(ctx, proj, items, nil),
+		Items:                   items,
 	}, nil
 }
 
@@ -531,17 +534,18 @@ func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, fo
 		"skipped":       skipCount,
 	})
 	return DeliveryPlan{
-		ProjectID:       projectID,
-		EnvID:           envID,
-		Product:         lockedProj.Product,
-		Scenario:        lockedProj.Scenario,
-		TargetVersionID: targetVerID,
-		TargetVersion:   targetVer,
-		PlanDigest:      digest,
-		Frozen:          false,
-		ExecutableCount: execCount,
-		SkippedCount:    skipCount,
-		Items:           allItems,
+		ProjectID:               projectID,
+		EnvID:                   envID,
+		Product:                 lockedProj.Product,
+		Scenario:                lockedProj.Scenario,
+		TargetVersionID:         targetVerID,
+		TargetVersion:           targetVer,
+		PlanDigest:              digest,
+		Frozen:                  false,
+		ExecutableCount:         execCount,
+		SkippedCount:            skipCount,
+		SuggestedTimeoutSeconds: s.computeSuggestedTimeout(ctx, lockedProj, allItems, map[string]version.ProductVersion{pv.ID: pv}),
+		Items:                   allItems,
 	}, nil
 }
 
@@ -549,7 +553,11 @@ func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, fo
 // host-in-environment check, B05 parameter snapshot), auto-registers version scripts into ops_scripts,
 // atomically freezes plan_digest & plan_frozen=true, and creates the P5-15 Execution Kernel run
 // inside the SAME transaction (B06 / Z5).
-func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID, actorID, actorName, actorType string) (Project, error) {
+func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID, actorID, actorName, actorType string, opts ...ExecutionOverrides) (Project, error) {
+	var ov ExecutionOverrides
+	if len(opts) > 0 {
+		ov = opts[0]
+	}
 	// Pre-load read-only context (immutable product versions & gate checks) outside FOR UPDATE tx
 	// so concurrent callers never exhaust the connection pool while waiting on row locks.
 	preProj, err := s.loadProjectRow(ctx, envID, projectID)
@@ -730,7 +738,7 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID
 		return s.GetProject(ctx, envID, projectID)
 	}
 
-	run, err := s.dispatchKernelRunTx(ctx, tx, proj, execItems, pvCache, snap.ID, actorID)
+	run, overallTimeout, err := s.dispatchKernelRunTx(ctx, tx, proj, execItems, pvCache, snap.ID, actorID, ov)
 	if err != nil {
 		return Project{}, err
 	}
@@ -747,18 +755,60 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID
 	// synchronously inside the HTTP handler. Background execution.advance + delivery.sync drive
 	// execution and progress events.
 	s.appendEvent(ctx, projectID, envID, "execution.started", "deploy_run", StatusRunning,
-		fmt.Sprintf("已通过统一执行内核启动 %d 个服务实例的%s执行（参数快照 %s）", len(execItems), scenarioLabel(proj.Scenario), shortDigest(snap.Digest)), actorID,
-		map[string]any{"itemCount": len(execItems), "planDigest": proj.PlanDigest, "paramSnapshotId": snap.ID, "paramSnapshotDigest": snap.Digest})
+		fmt.Sprintf("已通过统一执行内核启动 %d 个服务实例的%s执行（参数快照 %s，整体超时 %d 秒）", len(execItems), scenarioLabel(proj.Scenario), shortDigest(snap.Digest), overallTimeout), actorID,
+		map[string]any{
+			"itemCount":                len(execItems),
+			"planDigest":               proj.PlanDigest,
+			"paramSnapshotId":          snap.ID,
+			"paramSnapshotDigest":      snap.Digest,
+			"overallTimeoutSeconds":    overallTimeout,
+			"overallTimeoutOverridden": ov.OverallTimeoutSeconds > 0,
+		})
 	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "delivery.project.start", projectID, map[string]any{
-		"itemCount":  len(execItems),
-		"planDigest": proj.PlanDigest,
+		"itemCount":             len(execItems),
+		"planDigest":            proj.PlanDigest,
+		"overallTimeoutSeconds": overallTimeout,
 	})
 	return s.GetProject(ctx, envID, projectID)
 }
 
-func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Project, execItems []PlanItem, pvCache map[string]version.ProductVersion, paramSnapshotID, actorID string) (execution.Run, error) {
+func (s *Service) computeSuggestedTimeout(ctx context.Context, proj Project, items []PlanItem, pvCache map[string]version.ProductVersion) int {
+	specs := map[string]version.ServiceSpec{}
+	seenVer := map[string]bool{}
+	loadVer := func(verID string) {
+		if verID == "" || seenVer[verID] {
+			return
+		}
+		seenVer[verID] = true
+		var pv version.ProductVersion
+		var ok bool
+		if pvCache != nil {
+			pv, ok = pvCache[verID]
+		}
+		if !ok && s.VersionService != nil {
+			if loaded, err := s.VersionService.GetVersion(ctx, verID); err == nil {
+				pv = loaded
+				ok = true
+			}
+		}
+		if ok {
+			for _, sv := range pv.Services {
+				if _, exists := specs[sv.Name]; !exists {
+					specs[sv.Name] = sv
+				}
+			}
+		}
+	}
+	for _, it := range items {
+		loadVer(it.ToVersionID)
+	}
+	loadVer(proj.TargetVersionID)
+	return ComputeOverallTimeoutSeconds(proj.Scenario, items, specs, 0)
+}
+
+func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Project, execItems []PlanItem, pvCache map[string]version.ProductVersion, paramSnapshotID, actorID string, ov ExecutionOverrides) (execution.Run, int, error) {
 	if s.ExecutionService == nil {
-		return execution.Run{}, errors.New("未挂载统一执行内核服务")
+		return execution.Run{}, 0, errors.New("未挂载统一执行内核服务")
 	}
 	if pvCache == nil {
 		pvCache = map[string]version.ProductVersion{}
@@ -797,7 +847,7 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 
 		pv, err := getPV(it.ToVersionID)
 		if err != nil {
-			return execution.Run{}, err
+			return execution.Run{}, 0, err
 		}
 		var svcSpec version.ServiceSpec
 		for _, sv := range pv.Services {
@@ -811,7 +861,7 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 
 		stepType, inputObj, stepErr := buildStepSpecForItem(proj, it, pv, svcSpec, paramSnapshotID)
 		if stepErr != nil {
-			return execution.Run{}, &GateError{
+			return execution.Run{}, 0, &GateError{
 				Status:  http.StatusUnprocessableEntity,
 				Message: stepErr.Error(),
 				Violations: []httpx.GateViolation{{
@@ -908,6 +958,18 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		})
 	}
 
+	overallTimeout := ov.OverallTimeoutSeconds
+	if overallTimeout <= 0 {
+		svcSpecs := map[string]version.ServiceSpec{}
+		for _, pv := range pvCache {
+			for _, sv := range pv.Services {
+				if _, exists := svcSpecs[sv.Name]; !exists {
+					svcSpecs[sv.Name] = sv
+				}
+			}
+		}
+		overallTimeout = ComputeOverallTimeoutSeconds(proj.Scenario, execItems, svcSpecs, 0)
+	}
 	run, err := s.ExecutionService.CreateRunTx(ctx, tx, execution.CreateRunRequest{
 		EnvID:       proj.EnvID,
 		Kind:        execution.KindDeliveryPlan,
@@ -916,10 +978,10 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		ServiceName: proj.Product,
 		Actor:       actorID,
 		Steps:       steps,
-		Policy:      execution.RunPolicy{OverallTimeoutSeconds: 3600},
+		Policy:      execution.RunPolicy{OverallTimeoutSeconds: overallTimeout},
 	})
 	if err != nil {
-		return execution.Run{}, err
+		return execution.Run{}, 0, err
 	}
 
 	// Bind execution run & step IDs onto project and plan items inside the SAME tx (B06).
@@ -930,16 +992,16 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
  SET status=$3, plan_digest=$4, plan_frozen=true, current_step='deploy_run', execution_run_id=$5, param_snapshot_id=$6, updated_at=now()
  WHERE env_id=$1 AND id=$2`, proj.EnvID, proj.ID, StatusRunning, proj.PlanDigest, run.ID, paramSnapshotID); err != nil {
-		return execution.Run{}, err
+		return execution.Run{}, 0, err
 	}
 	for stepKey, itemID := range stepKeyToItemID {
 		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
  SET execution_id=$2, execution_step_id=$3, execution_status='running', attempt_count=attempt_count+1, started_at=coalesce(started_at,now()), last_error=''
  WHERE id=$1`, itemID, run.ID, stepIDByKey[stepKey]); err != nil {
-			return execution.Run{}, err
+			return execution.Run{}, 0, err
 		}
 	}
-	return run, nil
+	return run, overallTimeout, nil
 }
 
 func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, svcSpec version.ServiceSpec, paramSnapshotID string) (string, map[string]any, error) {
@@ -1417,7 +1479,11 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, 
 
 // RetryFailed re-dispatches ONLY failed/cancelled/unconfirmed items onto the execution kernel
 // under a FOR UPDATE project row lock inside a single transaction with CreateRunTx (B05/B06).
-func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useLatestParams bool, actorID, actorName, actorType string) (Project, error) {
+func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useLatestParams bool, actorID, actorName, actorType string, opts ...ExecutionOverrides) (Project, error) {
+	var ov ExecutionOverrides
+	if len(opts) > 0 {
+		ov = opts[0]
+	}
 	preProj, err := s.loadProjectRow(ctx, envID, projectID)
 	if err != nil {
 		return Project{}, err
@@ -1504,7 +1570,8 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 		}
 	}
 
-	if _, err := s.dispatchKernelRunTx(ctx, tx, proj, toRetry, pvCache, snapID, actorID); err != nil {
+	_, overallTimeout, err := s.dispatchKernelRunTx(ctx, tx, proj, toRetry, pvCache, snapID, actorID, ov)
+	if err != nil {
 		return Project{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -1522,10 +1589,11 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 			})
 	}
 	s.appendEvent(ctx, projectID, envID, "execution.retried", "deploy_run", StatusRunning,
-		fmt.Sprintf("已对 %d 个失败/未完成项发起重试", len(toRetry)), actorID, map[string]any{
-			"retryCount":      len(toRetry),
-			"useLatestParams": useLatestParams,
-			"paramSnapshotId": snapID,
+		fmt.Sprintf("已对 %d 个失败/未完成项发起重试（整体超时 %d 秒）", len(toRetry), overallTimeout), actorID, map[string]any{
+			"retryCount":            len(toRetry),
+			"useLatestParams":       useLatestParams,
+			"paramSnapshotId":       snapID,
+			"overallTimeoutSeconds": overallTimeout,
 		})
 	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "delivery.project.retry", projectID, map[string]any{
 		"retryCount":      len(toRetry),

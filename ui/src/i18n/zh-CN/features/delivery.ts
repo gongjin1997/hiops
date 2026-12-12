@@ -93,6 +93,8 @@ export const delivery = {
     replanBody: "将保留已成功项作为历史，丢弃未成功项，并按最新现网台账与现场规划重新生成待执行计划。",
     startTitle: (name: string) => `开始执行“${name}”？`,
     startBody: (n: number) => `将按计划执行 ${n} 个服务。执行开始后计划冻结，同一服务同时只有一次执行。`,
+    overallTimeoutLabel: "整体超时上限（秒）",
+    overallTimeoutHelp: (suggested: number, pretty: string) => `按当前计划层级与分批自动估算为 ${suggested} 秒（约 ${pretty}），允许调整（60 至 86400 秒），调整后的值会记入执行事件。`,
     retryTitle: "重试失败项？",
     retryBody: (n: number) => `将重新执行 ${n} 个失败的服务。`,
     retryUseLatestParams: "使用最新现场参数重新生成快照",

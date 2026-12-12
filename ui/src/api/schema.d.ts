@@ -64,6 +64,7 @@ export interface ActionRequest {
   confirmEnvironment?: string;
   forceReinstallServices?: string[];
   forceStop?: boolean;
+  overallTimeoutSeconds?: number;
   planItemId?: string;
   reason?: string;
   stepKey?: string;
@@ -311,6 +312,7 @@ export interface DeliveryPlan {
   projectId?: string;
   scenario?: string;
   skippedCount?: number;
+  suggestedTimeoutSeconds?: number;
   targetVersion?: string;
   targetVersionId?: string;
 }
@@ -812,6 +814,7 @@ export interface Project {
   stageCount?: number;
   status?: string;
   stepTree?: StepNode[];
+  suggestedTimeoutSeconds?: number;
   summary?: ProjectSummary;
   targetVersion?: string;
   targetVersionId?: string;
@@ -1350,6 +1353,7 @@ export interface WorkflowActionRequest {
   confirmEnvironment?: string;
   forceReinstallServices?: string[];
   forceStop?: boolean;
+  overallTimeoutSeconds?: number;
   planItemId?: string;
   reason?: string;
   stepKey?: string;
@@ -1366,6 +1370,7 @@ export interface WorkflowDeliveryPlan {
   projectId?: string;
   scenario?: string;
   skippedCount?: number;
+  suggestedTimeoutSeconds?: number;
   targetVersion?: string;
   targetVersionId?: string;
 }
@@ -1438,6 +1443,7 @@ export interface WorkflowProject {
   stageCount?: number;
   status?: string;
   stepTree?: WorkflowStepNode[];
+  suggestedTimeoutSeconds?: number;
   summary?: WorkflowProjectSummary;
   targetVersion?: string;
   targetVersionId?: string;
