@@ -1,5 +1,6 @@
 /* 按 4.7 显示数据：时间、ID 与哈希、时长、字节 */
 .mono { font-family: var(--hi-font-family-code); font-size: var(--hi-font-size-label); }
+.path { font-family: var(--hi-font-family-code); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); overflow-wrap: anywhere; }
 .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .copy { display: inline-flex; align-items: center; gap: var(--hi-space-4); max-width: 100%; vertical-align: middle; }
 .copyText { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

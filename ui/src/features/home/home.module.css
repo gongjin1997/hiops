@@ -4,16 +4,8 @@
 .link:hover { text-decoration: underline; }
 .grid { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: var(--hi-space-16); flex: 1 1 0; min-height: 0; }
 .col { display: flex; flex-direction: column; gap: var(--hi-space-16); min-width: 0; min-height: 0; }
-.readinessRow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--hi-space-12); }
-.readinessItem {
-  display: flex; align-items: center; justify-content: space-between; gap: var(--hi-space-8);
-  padding: var(--hi-space-12) var(--hi-space-16); border: 1px solid var(--hi-color-border);
-  border-radius: var(--hi-radius-md); background: var(--hi-color-bg-subtle);
-}
-.readinessLeft { display: flex; flex-direction: column; gap: var(--hi-space-4); min-width: 0; }
 .hexWrap { display: flex; flex-direction: column; gap: var(--hi-space-12); min-height: 0; }
 .listWrap { padding: 0 var(--hi-space-24) var(--hi-space-12); }
 @media (max-width: 64rem) {
   .grid { grid-template-columns: 1fr; }
-  .readinessRow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

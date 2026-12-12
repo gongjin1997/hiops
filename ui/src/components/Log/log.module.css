@@ -1,7 +1,10 @@
 /* 日志（DESIGN.md 5.29）：fill-1 底，13/20 等宽，行号辅助色；不用深色主题 */
 .box { position: relative; display: flex; flex-direction: column; min-height: 0; flex: 1 1 0; background: var(--hi-color-fill-1); }
-.bordered { border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius); overflow: hidden; }
-.full { position: fixed; inset: 16px; z-index: var(--hi-z-overlay); border-radius: var(--hi-radius-lg); box-shadow: var(--hi-shadow-modal); }
+/* 嵌在详情页分节里（bordered）：高度跟内容走，最高 min(60vh, 560px)，超出在框里滚动。
+   不沿用填满模式的 flex 1 1 0，否则在普通纵向堆叠里会塌成一条边框线。 */
+.bordered { border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius); overflow: hidden; flex: none; max-height: min(60vh, 560px); }
+.bordered .scroll { flex: 1 1 auto; }
+.full { position: fixed; inset: 16px; z-index: var(--hi-z-overlay); border-radius: var(--hi-radius-lg); box-shadow: var(--hi-shadow-modal); max-height: none; }
 .bar { display: flex; align-items: center; gap: var(--hi-space-12); height: 48px; padding: 0 var(--hi-space-12) 0 var(--hi-space-16); flex: none;
   border-bottom: 1px solid var(--hi-color-border); background: var(--hi-color-bg-container); }
 .count { min-width: 44px; font-size: var(--hi-font-size-sm); color: var(--hi-color-text-tertiary); font-variant-numeric: tabular-nums; }

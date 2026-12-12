@@ -147,7 +147,7 @@ function RouterDrawer({ env, item, onClose }: { env: string; item?: GatewayRoute
   return (
     <FormDrawer open title={item ? RT.routers.edit(item.name) : RT.routers.create} onClose={onClose} onSubmit={() => form.submit()}
       submitting={save.isPending} submitText={item ? A.common.save : A.common.create} error={save.error ? errorText(save.error) : undefined} dirty={dirty}>
-      <Form form={form} layout="vertical" requiredMark
+      <Form form={form} layout="vertical"
         initialValues={{ name: item?.name ?? "", urlType: item?.urlType ?? "https", domainName: item?.domainName ?? "", isDefault: item?.isDefault ?? false }}
         onFinish={(v) => save.mutate(v)} onValuesChange={() => setDirty(true)}>
         <Form.Item name="name" label={RT.routers.name} rules={[{ required: true, whitespace: true, message: RT.routers.nameRequired }]}>
@@ -289,7 +289,7 @@ function UpstreamDrawer({ env, item, onClose }: { env: string; item?: GatewayUps
   return (
     <FormDrawer open title={item ? RT.upstreams.edit(item.name) : RT.upstreams.create} onClose={onClose} onSubmit={() => form.submit()}
       submitting={save.isPending} submitText={item ? A.common.save : A.common.create} error={save.error ? errorText(save.error) : undefined} dirty={dirty}>
-      <Form form={form} layout="vertical" requiredMark
+      <Form form={form} layout="vertical"
         initialValues={{
           alias: item?.alias ?? "",
           name: item?.name ?? "",

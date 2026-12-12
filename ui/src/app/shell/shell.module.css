@@ -97,7 +97,7 @@
 .drawerNav .sidebar { position: static; width: auto; padding: 0; }
 
 /* 账号菜单第一行、帮助菜单里的对话框 */
-.whoLine { padding: 2px 0; color: var(--hi-color-text); cursor: default; }
+.whoLine { padding: 2px 0; color: var(--hi-color-text); }
 .accountName { max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
 .shortcutTable { width: 100%; border-collapse: collapse; }
 .shortcutTable td { padding: var(--hi-space-8) 0; border-bottom: 1px solid var(--hi-color-split); }

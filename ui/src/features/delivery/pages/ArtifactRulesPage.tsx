@@ -1,17 +1,19 @@
-// 制品规则（DESIGN.md 7.10，P2）：左栏统一制品规则组，右栏对象存储与镜像仓库路径规则及变量替换校验。
+// 制品规则（DESIGN.md 7.10，P2 主从页）：左栏规则组（侧栏列表，组的编辑、删除在组的“更多”菜单里），
+// 右栏一行工具栏（搜索、刷新、新建规则）和规则表；路径列等宽换行显示全文，不截断。
 import { useMemo, useState } from "react";
 import { Button, Form, Input } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
-import { CardHead, Pane, SplitCard } from "@/components/Card/Card";
+import { Pane, SplitCard } from "@/components/Card/Card";
 import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
-import { Mono } from "@/components/Display/Display";
+import { PathText } from "@/components/Display/Display";
 import { HStack } from "@/components/Layout/Layout";
 import { useConfirm } from "@/components/Overlay/Confirm";
 import { FormDrawer } from "@/components/Overlay/Forms";
+import { SideList } from "@/components/SideList/SideList";
 import { EmptyState } from "@/components/States/States";
 import { StatusDot, Tag } from "@/components/Status/Status";
-import { SearchInput, Toolbar } from "@/components/Toolbar/Toolbar";
+import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { usePermissions } from "@/lib/auth";
 import { useRequiredEnvId } from "@/lib/env";
 import { useAction } from "@/lib/query/action";
@@ -38,6 +40,7 @@ export function ArtifactRulesPage() {
   const confirm = useConfirm();
 
   const [setQ, setSetQ] = useState("");
+  const [ruleQ, setRuleQ] = useState("");
   const [selectedId, setSelectedId] = useState<string>("");
   const [editSet, setEditSet] = useState<ArtifactRuleset | "new" | null>(null);
   const [editRule, setEditRule] = useState<ArtifactRule | "new" | null>(null);
@@ -53,6 +56,13 @@ export function ArtifactRulesPage() {
   const activeSetId = selectedId || filteredSets[0]?.id || "";
   const activeSet = (sets.data ?? []).find((x) => x.id === activeSetId);
   const rules = useArtifactRules(env, activeSetId || undefined);
+  const shownRules = useMemo(() => {
+    const kw = ruleQ.trim().toLowerCase();
+    if (!kw) return rules.data ?? [];
+    return (rules.data ?? []).filter((r) =>
+      [r.name, r.nameCn, r.storageRule, r.registryRule].some((v) => (v ?? "").toLowerCase().includes(kw)),
+    );
+  }, [rules.data, ruleQ]);
 
   const saveSet = useAction(
     (v: { name: string; description: string }) => saveArtifactRuleset(env, editSet && editSet !== "new" ? editSet.id : undefined, v),
@@ -117,13 +127,29 @@ export function ArtifactRulesPage() {
   };
 
   const cols: Column<ArtifactRule>[] = [
-    { key: "cn", title: R.ruleCols.name, render: (_, r) => <div><div className={s.strong}>{r.nameCn}</div><Mono>{r.name}</Mono></div> },
-    { key: "st", title: R.ruleCols.storePath, render: (_, r) => <Mono>{r.storageRule}</Mono> },
-    { key: "rg", title: R.ruleCols.registryPath, render: (_, r) => (r.registryRule ? <Mono>{r.registryRule}</Mono> : msg.common.empty) },
+    {
+      key: "cn",
+      title: R.ruleCols.name,
+      width: 200,
+      render: (_, r) => (
+        <div className={s.cellStack}>
+          <span className={s.strong}>{r.nameCn || r.name}</span>
+          {r.nameCn && <span className={s.muted}>{r.name}</span>}
+        </div>
+      ),
+    },
+    { key: "st", title: R.ruleCols.storePath, ellipsis: false, render: (_, r) => <PathText value={r.storageRule} /> },
+    {
+      key: "rg",
+      title: R.ruleCols.registryPath,
+      ellipsis: false,
+      render: (_, r) => <PathText value={r.registryRule} />,
+    },
     {
       key: "vars",
       title: R.ruleCols.replace,
-      width: 190,
+      width: 150,
+      ellipsis: false,
       render: (_, r) => {
         const declared = parseVariableNames(r.variables);
         const missing = unresolvedRuleVariables(r.storageRule, r.registryRule, declared);
@@ -166,78 +192,61 @@ export function ArtifactRulesPage() {
     },
   ];
 
+  const deleteSet = (rs: ArtifactRuleset) =>
+    void confirm({
+      title: R.deleteSetTitle(rs.name),
+      content: R.deleteBody,
+      okText: msg.common.delete,
+      danger: true,
+      onOk: () => delSet.mutateAsync(rs.id),
+    });
+
   return (
     <SplitCard>
       <Pane width="side">
-        <div className={s.sidePad}>
-          <HStack justify="between">
-            <SearchInput value={setQ} onChange={setSetQ} placeholder={R.search} width={170} />
-            {canWrite && (
-              <Button size="small" type="primary" icon={<Plus size={14} />} onClick={openNewSet}>
-                {R.newSet}
-              </Button>
-            )}
-          </HStack>
-          <div className={`${s.scroll} ${s.listBox}`}>
-            {filteredSets.length === 0 ? (
-              <EmptyState title={R.empty} description={R.emptyDesc} />
-            ) : (
-              filteredSets.map((rs) => (
-                <button
-                  key={rs.id}
-                  type="button"
-                  className={[s.listBtn, rs.id === activeSetId ? s.listBtnActive : ""].join(" ")}
-                  onClick={() => setSelectedId(rs.id)}
-                >
-                  <span>{rs.name}</span>
-                </button>
-              ))
-            )}
-          </div>
-        </div>
+        <SideList
+          label={R.setsLabel}
+          search={{ value: setQ, onChange: setSetQ, placeholder: R.search }}
+          groups={[{
+            items: filteredSets.map((rs) => ({
+              key: rs.id,
+              label: rs.name,
+              hint: rs.description || undefined,
+              title: rs.description ? msg.common.withNote(rs.name, rs.description) : rs.name,
+              menu: canWrite
+                ? [
+                    { key: "edit", label: R.editSet, onClick: () => openEditSet(rs) },
+                    { key: "delete", label: msg.common.delete, danger: true, onClick: () => deleteSet(rs) },
+                  ]
+                : undefined,
+            })),
+          }]}
+          selected={activeSetId}
+          onSelect={setSelectedId}
+          empty={setQ ? R.noSetMatch : R.noSet}
+          create={canWrite ? { label: R.newSet, onClick: openNewSet } : undefined}
+        />
       </Pane>
 
       <Pane>
         {!activeSet ? (
           <div className={s.pad}>
-            <EmptyState title={R.selectSet} description={R.emptyDesc} />
+            <EmptyState
+              title={R.empty}
+              description={R.emptyDesc}
+              action={canWrite ? <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={openNewSet}>{R.newSet}</Button> : undefined}
+            />
           </div>
         ) : (
           <>
-            <CardHead
-              title={activeSet.name}
-              sub={activeSet.description}
-              line
-              extra={
-                canWrite ? (
-                  <HStack>
-                    <Button size="small" onClick={() => openEditSet(activeSet)}>{R.editSet}</Button>
-                    <Button
-                      size="small"
-                      danger
-                      onClick={() =>
-                        void confirm({
-                          title: R.deleteSetTitle(activeSet.name),
-                          content: R.deleteBody,
-                          okText: msg.common.delete,
-                          danger: true,
-                          onOk: () => delSet.mutateAsync(activeSet.id),
-                        })
-                      }
-                    >
-                      {msg.common.delete}
-                    </Button>
-                  </HStack>
-                ) : undefined
-              }
-            />
             <Toolbar
+              search={{ value: ruleQ, onChange: setRuleQ, placeholder: R.ruleSearch }}
               updatedAt={rules.dataUpdatedAt}
               onRefresh={() => void rules.refetch()}
               refreshing={rules.isFetching}
               actions={
                 canWrite ? (
-                  <Button type="primary" icon={<Plus size={15} />} onClick={openNewRule}>
+                  <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={openNewRule}>
                     {R.newRule}
                   </Button>
                 ) : undefined
@@ -245,10 +254,15 @@ export function ArtifactRulesPage() {
             />
             <DataTable<ArtifactRule>
               columns={cols}
-              data={rules.data ?? []}
+              data={shownRules}
               rowKey={(r) => r.id}
               query={rules}
-              empty={{ title: R.rulesEmpty }}
+              empty={{
+                title: R.rulesEmpty,
+                description: activeSet.description || R.emptyDesc,
+                action: canWrite ? <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={openNewRule}>{R.newRule}</Button> : undefined,
+              }}
+              noMatch={ruleQ ? { title: R.noRuleMatch, onClear: () => setRuleQ("") } : false}
             />
           </>
         )}

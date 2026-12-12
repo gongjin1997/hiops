@@ -1,7 +1,7 @@
 // 数据表格（DESIGN.md 5.8、5.10、5.27）：表格、分页、批量操作条、四种状态。业务页面只给列和数据。
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Key, type ReactNode } from "react";
 import { Link } from "react-router";
-import { Button, Dropdown, Pagination, Table, type TableProps } from "antd";
+import { Button, Dropdown, Pagination, Table, type MenuProps, type TableProps } from "antd";
 import type { ColumnType, SorterResult } from "antd/es/table/interface";
 import { ChevronDown, ChevronLeft, ChevronRight, X } from "lucide-react";
 import { msg } from "@/i18n";
@@ -9,6 +9,7 @@ import { formatNumber } from "@/lib/format";
 import { EmptyState, ErrorState, ForbiddenState, NoMatchState } from "@/components/States/States";
 import { RowAction } from "@/components/IconButton/IconButton";
 import { isApiError } from "@/lib/request/errors";
+import { ACTION_KEYS, fitColumns } from "./fitColumns";
 import s from "./dataTable.module.css";
 
 export interface Column<T> extends Omit<ColumnType<T>, "sorter" | "sortOrder" | "key" | "title"> {
@@ -18,6 +19,8 @@ export interface Column<T> extends Omit<ColumnType<T>, "sorter" | "sortOrder" | 
   sortKey?: string;
   /** 表格设置里能否隐藏（名称列和操作列不能） */
   hideable?: boolean;
+  /** 卡片放不下时的去留：1 始终显示；3 最先收起；不写是 2（从右往左收起）。名称列、操作列始终显示 */
+  priority?: 1 | 2 | 3;
 }
 
 export interface QueryLike {
@@ -26,6 +29,9 @@ export interface QueryLike {
   error: unknown;
   refetch: () => unknown;
 }
+
+/** 表格数据已经由上层查询读好（详情里的子表）时传这个：不显示加载、刷新和重试。 */
+export const LOADED: QueryLike = { isLoading: false, isFetching: false, error: null, refetch: () => undefined };
 
 export interface DataTableProps<T> {
   columns: Column<T>[];
@@ -87,10 +93,17 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
     density = "standard", expandable, inset, noFoot, footExtra, rowClassName, onRow, ariaLabel } = props;
   const wrapRef = useRef<HTMLDivElement>(null);
   const [wrapH, setWrapH] = useState(0);
+  const [wrapW, setWrapW] = useState(0);
   useLayoutEffect(() => {
     const el = wrapRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => setWrapH(el.clientHeight));
+    if (!el) return;
+    const measure = () => {
+      setWrapH(el.clientHeight);
+      setWrapW(el.clientWidth);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
@@ -100,11 +113,21 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   const refreshing = query.isFetching && !firstLoad;
   const rows = data ?? [];
 
+  // 16:9 屏幕上不出现横向滚动条：按卡片宽度压缩列宽、收起次要列（fitColumns）
+  const extraWidth = (selection && !firstLoad ? 48 : 0) + (expandable ? 48 : 0);
+  const fit = useMemo(
+    () => fitColumns(columns.map((c) => ({ key: c.key, width: c.width as number | string | undefined, priority: c.priority })), wrapW, extraWidth),
+    [columns, wrapW, extraWidth],
+  );
+
   const antColumns = useMemo(
     () =>
-      columns.map((c) => {
-        const { sortKey, hideable: _h, ...rest } = c;
+      columns.filter((c) => fit.visible.includes(c.key)).map((c) => {
+        const { sortKey, hideable: _h, priority: _p, ...rest } = c;
         const col: ColumnType<T> = { ...rest, key: c.key, title: c.title };
+        if (fit.widths[c.key] !== undefined) col.width = fit.widths[c.key];
+        // 单行显示，放不下用省略号；操作列不省略
+        if (col.ellipsis === undefined && !ACTION_KEYS.has(c.key)) col.ellipsis = true;
         if (sortKey && onSortChange) {
           col.sorter = true;
           col.sortOrder = toAntSort(sort, sortKey);
@@ -114,7 +137,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
         if (showSkeleton && firstLoad) col.render = () => <span className={s.skeleton} style={{ width: `${40 + ((c.key.length * 13) % 45)}%` }} />;
         return col;
       }),
-    [columns, sort, onSortChange, showSkeleton, firstLoad],
+    [columns, fit, sort, onSortChange, showSkeleton, firstLoad],
   );
 
   // 空、筛选无结果、出错、无权限：表头照常显示，状态在表体中央（5.8、5.27）
@@ -146,7 +169,8 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
       pagination={false}
       size={density === "compact" ? "small" : undefined}
       sticky={inset ? undefined : { getContainer: () => wrapRef.current ?? window }}
-      scroll={{ x: "max-content" }}
+      tableLayout="fixed"
+      scroll={fit.scrollX ? { x: fit.scrollX } : undefined}
       onChange={onChange}
       expandable={expandable}
       rowClassName={rowClassName}
@@ -240,13 +264,27 @@ export function NameLink({ to, children }: { to: string; children: ReactNode }) 
   return <Link to={to} className={s.name}>{children}</Link>;
 }
 
-export interface RowActionDef {
+/** 行内操作。禁用时必须写原因（disabledReason）：可见的按钮悬停显示，“更多”菜单里直接写在名称下面。 */
+export type RowActionDef = {
   key: string;
   label: ReactNode;
   onClick: () => void;
   danger?: boolean;
-  disabled?: boolean;
-  disabledReason?: string;
+} & ({ disabled?: false; disabledReason?: undefined } | { disabled: boolean; disabledReason: string });
+
+/** 把操作转成下拉菜单项（行内“更多”、侧栏列表项的“更多”共用）：危险操作前加分割线；禁用项在名称下面写原因。 */
+export function actionMenuItems(actions: (RowActionDef | false | null | undefined)[]): NonNullable<MenuProps["items"]> {
+  const list = actions.filter(Boolean) as RowActionDef[];
+  return list.flatMap((a, i) => {
+    const label = a.disabled ? (
+      <span className={s.moreItem}>
+        <span>{a.label}</span>
+        <span className={s.moreReason}>{a.disabledReason}</span>
+      </span>
+    ) : a.label;
+    const item = { key: a.key, label, danger: a.danger, disabled: a.disabled, onClick: a.onClick };
+    return a.danger && i > 0 && !list[i - 1]?.danger ? [{ type: "divider" as const, key: `d-${a.key}` }, item] : [item];
+  });
 }
 
 /** 行内操作：最常用的在前，最多 3 个可见，其余收进“更多 ▾”；危险操作在“更多”里的最后。 */
@@ -265,12 +303,7 @@ export function RowActions({ actions, max = 3 }: { actions: (RowActionDef | fals
       {hidden.length > 0 && (
         <Dropdown
           trigger={["click"]}
-          menu={{
-            items: hidden.flatMap((a, i) => {
-              const item = { key: a.key, label: a.label, danger: a.danger, disabled: a.disabled, onClick: a.onClick, title: a.disabled ? a.disabledReason : undefined };
-              return a.danger && i > 0 && !hidden[i - 1]?.danger ? [{ type: "divider" as const, key: `d-${a.key}` }, item] : [item];
-            }),
-          }}
+          menu={{ items: actionMenuItems(hidden) }}
         >
           <RowAction className={s.moreBtn}>
             {msg.common.more}

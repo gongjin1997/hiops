@@ -4,13 +4,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { App, Button, Form, Input, Select } from "antd";
-import { FileText, Pencil, Plus } from "lucide-react";
+import { FileText, Pencil } from "lucide-react";
 import { msg } from "@/i18n";
 import { Pane, SplitCard } from "@/components/Card/Card";
+import { SideList } from "@/components/SideList/SideList";
 import { CodeEditor, CodeViewer, DiffViewer } from "@/components/Code/Code";
-import { SearchInput } from "@/components/Toolbar/Toolbar";
 import { LinkButton } from "@/components/IconButton/IconButton";
-import { HStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
 import { useConfirm } from "@/components/Overlay/Confirm";
 import { FormDrawer, FormModal, useUnsavedGuard } from "@/components/Overlay/Forms";
@@ -69,27 +68,18 @@ export function ConfigFilesPage() {
   return (
     <SplitCard>
       <Pane width="side">
-        <div className={s.listHead}>
-          <HStack gap={8} nowrap>
-            <SearchInput value={q} onChange={setQ} placeholder={F.search} width={canWrite ? 176 : 240} />
-            {canWrite && <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setCreating(true)} aria-label={F.create} title={F.create} />}
-          </HStack>
-        </div>
-        <div className={s.fileList} role="listbox" aria-label={F.listLabel}>
-          {groups.map(([target, list]) => (
-            <div key={target} role="group" aria-label={targetName(target)}>
-              <div className={s.fileGroup}>{targetName(target)}</div>
-              {list.map((f) => (
-                <button key={f.id} type="button" role="option" aria-selected={f.id === id}
-                  className={[s.fileItem, f.id === id ? s.fileItemOn : ""].join(" ")} onClick={() => open(f)}>
-                  <span className={s.fileName}>{f.name}</span>
-                  <span className={s.fileVer}>{F.revision(f.version)}</span>
-                </button>
-              ))}
-            </div>
-          ))}
-          {!files.isLoading && all.length > 0 && groups.length === 0 && <div className={s.fileGroup}>{F.noMatch}</div>}
-        </div>
+        <SideList
+          label={F.listLabel}
+          search={{ value: q, onChange: setQ, placeholder: F.search }}
+          groups={groups.map(([target, list]) => ({
+            label: targetName(target),
+            items: list.map((f) => ({ key: f.id, label: f.name, count: F.revision(f.version), title: f.name })),
+          }))}
+          selected={id}
+          onSelect={(fid) => { const f = all.find((x) => x.id === fid); if (f) open(f); }}
+          empty={files.isLoading ? undefined : all.length > 0 ? F.noMatch : F.emptyTitle}
+          create={canWrite ? { label: F.create, onClick: () => setCreating(true) } : undefined}
+        />
       </Pane>
       <Pane>{right}</Pane>
       {canWrite && (
@@ -244,7 +234,7 @@ function CreateFileDrawer({ env, open, targets, onClose, onCreated }: { env: str
       error={create.error ? errorText(create.error) : undefined}
       dirty={dirty}
     >
-      <Form form={form} layout="vertical" requiredMark initialValues={{ content: "" }} onFinish={(v) => create.mutate(v)} onValuesChange={() => setDirty(true)}>
+      <Form form={form} layout="vertical" initialValues={{ content: "" }} onFinish={(v) => create.mutate(v)} onValuesChange={() => setDirty(true)}>
         <Form.Item name="name" label={F.name} extra={F.nameRule}
           rules={[{ required: true, whitespace: true, message: F.nameRequired }, { pattern: NAME_RULE, message: F.nameRule }]}>
           <Input placeholder={F.namePlaceholder} maxLength={128} autoFocus spellCheck={false} />

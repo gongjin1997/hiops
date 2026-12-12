@@ -41,7 +41,7 @@ export function CardScroll({ className, ...rest }: DivProps) {
   return <div className={cx(s.scroll, className)} {...rest} />;
 }
 
-/** 卡片脚：分页、上一步和下一步。永远贴着卡片底边。 */
+/** 卡片脚：整页表单的操作行（“取消、创建”）、上一步和下一步。靠右排，主按钮在最右；永远贴着卡片底边（5.7）。 */
 export function CardFoot({ className, ...rest }: DivProps) {
   return <div className={cx(s.foot, className)} {...rest} />;
 }

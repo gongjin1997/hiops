@@ -15,7 +15,7 @@ import { StatusDot, StatusTag, Tag } from "@/components/Status/Status";
 import { Time, Mono, CopyText } from "@/components/Display/Display";
 import { Notice } from "@/components/Notice/Notice";
 import { RowAction } from "@/components/IconButton/IconButton";
-import { FormModal } from "@/components/Overlay/Forms";
+import { FormActions, FormModal } from "@/components/Overlay/Forms";
 import { OneTimeSecret } from "@/components/Overlay/OneTimeSecret";
 import { useConfirm } from "@/components/Overlay/Confirm";
 import { PasswordRules, passwordValid } from "@/components/Password/PasswordRules";
@@ -146,7 +146,9 @@ function PasswordBlock({ username }: { username: string }) {
           rules={[({ getFieldValue }) => ({ validator: (_, v: string) => (v && v === getFieldValue("next") ? Promise.resolve() : Promise.reject(new Error(msg.auth.confirmMismatch))) })]}>
           <Input.Password autoComplete="new-password" />
         </Form.Item>
-        <Button type="primary" htmlType="submit" loading={change.isPending}>{T.savePassword}</Button>
+        <FormActions>
+          <Button type="primary" htmlType="submit" loading={change.isPending}>{T.savePassword}</Button>
+        </FormActions>
       </Form>
     </section>
   );

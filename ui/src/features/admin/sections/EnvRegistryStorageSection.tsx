@@ -6,6 +6,7 @@ import { Time } from "@/components/Display/Display";
 import { Descriptions } from "@/components/Info/Info";
 import { Notice } from "@/components/Notice/Notice";
 import { useConfirm } from "@/components/Overlay/Confirm";
+import { FormActions } from "@/components/Overlay/Forms";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { usePermissions } from "@/lib/auth";
 import { errorText, useAction } from "@/lib/query/action";
@@ -94,15 +95,14 @@ export function EnvRegistrySection({ envId }: { envId: string }) {
           </div>
         )}
       </div>
+      {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
       <Form
         form={form}
         layout="vertical"
-        requiredMark="optional"
         disabled={!canWrite}
-        className={s.formCard}
+        className={s.formNarrow}
         onFinish={(v) => save.mutate(v)}
       >
-        {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
         <Form.Item name="url" label={R.url} rules={[{ required: true, message: R.urlRequired }]}>
           <Input placeholder={R.urlPlaceholder} />
         </Form.Item>
@@ -137,11 +137,11 @@ export function EnvRegistrySection({ envId }: { envId: string }) {
           <Switch />
         </Form.Item>
         {canWrite && (
-          <div className={s.inlineRow}>
+          <FormActions>
             <Button type="primary" htmlType="submit" loading={save.isPending}>
               {C.save}
             </Button>
-          </div>
+          </FormActions>
         )}
       </Form>
     </div>
@@ -247,15 +247,14 @@ export function EnvStorageSection({ envId }: { envId: string }) {
         </Notice>
       )}
       {!!test.error && <Notice type="error">{errorText(test.error)}</Notice>}
+      {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
       <Form
         form={form}
         layout="vertical"
-        requiredMark="optional"
         disabled={!canWrite}
-        className={s.formCard}
+        className={s.formNarrow}
         onFinish={(v) => save.mutate(v)}
       >
-        {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
         <Form.Item name="enabled" label={C.enabled} valuePropName="checked">
           <Switch />
         </Form.Item>
@@ -294,15 +293,9 @@ export function EnvStorageSection({ envId }: { envId: string }) {
           ]}
         />
         {canWrite && (
-          <div className={s.inlineRow}>
-            <Button type="primary" htmlType="submit" loading={save.isPending}>
-              {C.save}
-            </Button>
+          <FormActions>
             {data?.source === "environment" && (
               <>
-                <Button loading={test.isPending} onClick={() => test.mutate()}>
-                  {C.test}
-                </Button>
                 <Button
                   danger
                   loading={reset.isPending}
@@ -318,9 +311,15 @@ export function EnvStorageSection({ envId }: { envId: string }) {
                 >
                   {C.resetOverride}
                 </Button>
+                <Button loading={test.isPending} onClick={() => test.mutate()}>
+                  {C.test}
+                </Button>
               </>
             )}
-          </div>
+            <Button type="primary" htmlType="submit" loading={save.isPending}>
+              {C.save}
+            </Button>
+          </FormActions>
         )}
       </Form>
     </div>

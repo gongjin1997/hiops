@@ -128,7 +128,7 @@ export function PackagesPage() {
             <Input />
           </Form.Item>
           <VStack gap={8}>
-            <Label>{P.file}</Label>
+            <Label required>{P.file}</Label>
             <input ref={fileRef} type="file" className={s.hiddenInput} onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
             <HStack>
               <Button icon={<Upload size={14} />} onClick={() => fileRef.current?.click()}>

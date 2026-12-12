@@ -135,7 +135,7 @@ function SaltMastersTab({ env }: { env: string }) {
       />
       <DataTable<SaltMaster> inset rowKey={(r) => String(r.id)} columns={cols} data={masters.data ?? []} query={masters} empty={{ title: M.empty, description: M.emptyDesc }} />
       <FormDrawer open={open} size={480} title={M.addTitle} submitText={M.add} submitting={add.isPending} onClose={() => setOpen(false)} onSubmit={() => void form.validateFields().then((v) => add.mutate(v))}>
-        <Form form={form} layout="vertical" requiredMark="optional">
+        <Form form={form} layout="vertical">
           {!!add.error && <Notice type="error">{errorText(add.error)}</Notice>}
           <Form.Item name="endpoint" label={M.endpoint} extra={M.endpointHelp} rules={[{ required: true }]}>
             <Input />
@@ -249,7 +249,7 @@ function SaltBindingsTab({ env }: { env: string }) {
       />
       <DataTable<SaltBinding> inset rowKey={(r) => r.assetId} columns={cols} data={bindings.data ?? []} query={bindings} empty={{ title: B.empty, description: B.emptyDesc }} />
       <FormDrawer open={open} size={480} title={editing ? B.editTitle : B.addTitle} submitText={msg.common.save} submitting={save.isPending} onClose={() => { setOpen(false); setEditing(null); }} onSubmit={() => void form.validateFields().then((v) => save.mutate(v))}>
-        <Form form={form} layout="vertical" requiredMark="optional">
+        <Form form={form} layout="vertical">
           {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
           <Form.Item name="assetId" label={B.host} rules={[{ required: true }]}>
             <Select showSearch optionFilterProp="label" disabled={!!editing} options={(hosts.data ?? []).filter((h) => h.lifecycleStatus !== "retired").map((h) => ({ value: h.id, label: `${h.hostName} (${h.address})` }))} />
@@ -342,7 +342,7 @@ function SaltFilesTab({ env }: { env: string }) {
       />
       <DataTable<SaltFileRule> inset rowKey={(r) => `${r.assetId}:${r.ruleVersion}`} columns={cols} data={files.data ?? []} query={files} empty={{ title: F.empty }} />
       <FormDrawer open={open} size={480} title={F.addTitle} submitText={msg.common.save} submitting={save.isPending} onClose={() => setOpen(false)} onSubmit={() => void form.validateFields().then((v) => save.mutate(v))}>
-        <Form form={form} layout="vertical" requiredMark="optional">
+        <Form form={form} layout="vertical">
           {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
           <Form.Item name="assetId" label={F.host} extra={F.hostHelp} rules={[{ required: true }]}>
             <Select showSearch optionFilterProp="label" options={(bindings.data ?? []).map((b) => ({ value: b.assetId, label: `${b.hostName} (${b.minionId})` }))} />

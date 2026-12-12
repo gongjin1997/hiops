@@ -26,3 +26,11 @@
 .on { background: var(--hi-color-success-icon); }
 .off { background: var(--hi-color-error); border-radius: 1px; }
 .none { color: var(--hi-color-text-tertiary); }
+
+/* 摘要栏里的目标主机清单 */
+.targetList { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.targetRow { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--hi-font-size-sm); }
+.targetName { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.targetTags { margin-left: auto; flex: none; }
+.targetOk { font-size: var(--hi-font-size-sm); color: var(--hi-color-text-secondary); }
+.targetWarn { font-size: var(--hi-font-size-sm); color: var(--hi-color-warning); }

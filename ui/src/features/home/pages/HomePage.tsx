@@ -13,7 +13,7 @@ import { ListRow, StatRow, StatTile, Trend } from "@/components/Info/Info";
 import { StageBar } from "@/components/Progress/Progress";
 import { EmptyState } from "@/components/States/States";
 import { StatusDot, StatusTag } from "@/components/Status/Status";
-import { useMe, usePermissions } from "@/lib/auth";
+import { usePermissions } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { formatNumber } from "@/lib/format";
 import { enc } from "@/lib/request/client";
@@ -25,7 +25,6 @@ import {
   useHomeIncidents,
   useHomeOverview,
   useHomeProjects,
-  useSystemReadiness,
   type HomeProject,
 } from "../api";
 import s from "../home.module.css";
@@ -63,12 +62,9 @@ function projectStageDone(p: HomeProject): { done: number; failed: boolean; allO
 export function HomePage() {
   const env = useRequiredEnvId();
   const navigate = useNavigate();
-  const me = useMe();
   const perms = usePermissions(env);
-  const [hideReadiness, setHideReadiness] = useState(false);
   const [hiddenStates, setHiddenStates] = useState<string[]>([]);
 
-  const isAdmin = !!me.data?.user.isAdmin;
   const canObserve = perms.has("observe.metric:read");
   const canDelivery = perms.has("delivery.project:read");
   const canDeliveryWrite = perms.has("delivery.project:write");
@@ -83,18 +79,6 @@ export function HomePage() {
   const incidents = useHomeIncidents(env, canObserve);
   const executions = useHomeAttentionExecutions(env, canExecRead);
   const hosts = useHomeHosts(env, canHosts);
-  const readiness = useSystemReadiness(isAdmin && perms.has("system.integration:read"));
-
-  // 现场准备进度（仅平台管理员可见；全部就绪后自动收起，A02 / G06）
-  const readinessItems = useMemo(() => readiness.data?.items ?? [], [readiness.data]);
-  const readinessDone = readiness.data?.done ?? 0;
-  const readinessTotal = readiness.data?.total ?? readinessItems.length;
-  const showReadiness =
-    isAdmin &&
-    !hideReadiness &&
-    !readiness.isLoading &&
-    readinessTotal > 0 &&
-    !readiness.data?.ready;
 
   // 节点健康蜂窝图与统计
   const alertNodeIds = useMemo(() => {
@@ -144,14 +128,17 @@ export function HomePage() {
     const days = overview.data?.days ?? [];
     const total14 = days.reduce((a, d) => a + d.total, 0);
     const done14 = days.reduce((a, d) => a + d.done, 0);
-    const last7Failed = days.slice(-7).reduce((a, d) => a + d.failed, 0);
-    const prev7Failed = days.slice(0, Math.max(0, days.length - 7)).reduce((a, d) => a + d.failed, 0);
+    // 后端每天都带 failed；旧版本没有这个字段时不算对比，免得显示“—”又写“持平”。
+    const hasFailed = days.length > 0 && days.every((d) => typeof d.failed === "number");
+    const last7Failed = days.slice(-7).reduce((a, d) => a + (d.failed ?? 0), 0);
+    const prev7Failed = days.slice(0, Math.max(0, days.length - 7)).reduce((a, d) => a + (d.failed ?? 0), 0);
     return {
       values: days.map((d) => d.total),
       startLabel: days[0]?.day.slice(5),
       endLabel: days[days.length - 1]?.day.slice(5),
       total14,
       done14,
+      hasFailed,
       last7Failed,
       failedDelta: last7Failed - prev7Failed,
     };
@@ -253,45 +240,6 @@ export function HomePage() {
 
   return (
     <Stack>
-      {showReadiness && (
-        <Card>
-          <CardHead
-            title={H.readiness.title}
-            sub={H.readiness.sub(readinessDone, readinessTotal)}
-            extra={
-              <Button size="small" type="text" onClick={() => setHideReadiness(true)}>
-                {H.readiness.collapse}
-              </Button>
-            }
-          />
-          <CardBody>
-            <div className={s.readinessRow}>
-              {readinessItems.map((it) => {
-                const isDone = it.state === "done";
-                const tone: Tone = it.state === "done" ? "success" : it.state === "error" ? "error" : "warning";
-                const stateLabel = it.state === "done" ? H.readiness.ready : it.state === "error" ? H.readiness.error : H.readiness.pending;
-                return (
-                  <div key={it.key} className={s.readinessItem}>
-                    <div className={s.readinessLeft}>
-                      <span className={s.strong}>{it.name}</span>
-                      <StatusDot tone={tone} small>
-                        {stateLabel}
-                      </StatusDot>
-                      {it.detail && <span className={s.muted}>{it.detail}</span>}
-                    </div>
-                    {!isDone && it.fixPath && (
-                      <Link to={it.fixPath} className={s.link}>
-                        {H.readiness.goFix}
-                      </Link>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </CardBody>
-        </Card>
-      )}
-
       <StatRow>
         <StatTile
           label={H.stats.runningProjects}
@@ -322,10 +270,10 @@ export function HomePage() {
         />
         <StatTile
           label={H.stats.failed7d}
-          value={overview.data ? formatNumber(trendStats.last7Failed) : msg.common.empty}
+          value={trendStats.hasFailed ? formatNumber(trendStats.last7Failed) : msg.common.empty}
           unit={H.stats.unitCount}
           sub={
-            overview.data ? (
+            trendStats.hasFailed ? (
               <Trend bad={trendStats.failedDelta > 0}>{H.stats.failedCompare(trendStats.failedDelta)}</Trend>
             ) : (
               msg.common.empty
@@ -442,7 +390,7 @@ export function HomePage() {
               }
             />
             <CardBody>
-              {trendStats.values.length > 0 ? (
+              {trendStats.total14 > 0 ? (
                 <MiniBars
                   values={trendStats.values}
                   label={H.trend.aria}

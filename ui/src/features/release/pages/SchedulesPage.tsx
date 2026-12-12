@@ -9,7 +9,7 @@ import { Card } from "@/components/Card/Card";
 import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
 import { Mono, Time } from "@/components/Display/Display";
 import { Grid } from "@/components/Layout/Layout";
-import { FormDrawer, FormModal } from "@/components/Overlay/Forms";
+import { FormDrawer, ReasonModal } from "@/components/Overlay/Forms";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { usePermissions, useSiteTimezone } from "@/lib/auth";
@@ -67,7 +67,6 @@ export function SchedulesPage() {
   const detailQuery = useScheduleDetail(env, historyTarget?.id);
 
   const [runTarget, setRunTarget] = useState<{ schedule: ScheduleRecord; occId?: string } | null>(null);
-  const [runReason, setRunReason] = useState("");
 
   const latestTemplates = useMemo(() => {
     const map = new Map<string, FlowTemplateRow>();
@@ -116,10 +115,7 @@ export function SchedulesPage() {
     {
       invalidate: [releaseKeys.schedules(env), ...(historyTarget ? [releaseKeys.schedule(env, historyTarget.id)] : [])],
       success: S.triggered,
-      onSuccess: () => {
-        setRunTarget(null);
-        setRunReason("");
-      },
+      onSuccess: () => setRunTarget(null),
     },
   );
 
@@ -288,22 +284,15 @@ export function SchedulesPage() {
         />
       </FormDrawer>
 
-      <FormModal
+      <ReasonModal
         open={runTarget !== null}
         title={runTarget ? (runTarget.occId ? S.replay : `${S.runNow} · ${runTarget.schedule.name}`) : ""}
+        placeholder={S.triggerReason}
         submitText={runTarget?.occId ? S.replay : S.runNow}
         submitting={trigger.isPending}
-        onClose={() => {
-          setRunTarget(null);
-          setRunReason("");
-        }}
-        onSubmit={() => {
-          if (!runTarget || runReason.trim().length < 2) return;
-          void trigger.mutateAsync({ scheduleId: runTarget.schedule.id, occId: runTarget.occId, reason: runReason.trim() });
-        }}
-      >
-        <Input.TextArea rows={3} value={runReason} onChange={(e) => setRunReason(e.target.value)} placeholder={S.triggerReason} />
-      </FormModal>
+        onClose={() => setRunTarget(null)}
+        onSubmit={(reason) => runTarget && trigger.mutateAsync({ scheduleId: runTarget.schedule.id, occId: runTarget.occId, reason })}
+      />
     </Card>
   );
 }

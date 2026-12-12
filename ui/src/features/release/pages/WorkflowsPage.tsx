@@ -7,7 +7,7 @@ import { msg } from "@/i18n";
 import { Card } from "@/components/Card/Card";
 import { DataTable, NameLink, RowActions, type Column } from "@/components/DataTable/DataTable";
 import { Mono, Person, Time } from "@/components/Display/Display";
-import { Grid, HStack, Label, VStack } from "@/components/Layout/Layout";
+import { Field, Grid, HStack, Label, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
 import { useConfirm } from "@/components/Overlay/Confirm";
 import { FormDrawer } from "@/components/Overlay/Forms";
@@ -53,6 +53,7 @@ export function WorkflowsPage({ tab = "runs" }: { tab?: "runs" | "templates" }) 
 
   const [drawer, setDrawer] = useState<{ id?: string; expectedRevision: number } | null>(null);
   const [tplName, setTplName] = useState("");
+  const [tried, setTried] = useState(false);
   const [steps, setSteps] = useState<FlowNode[]>([]);
 
   const saveTpl = useAction(
@@ -99,23 +100,32 @@ export function WorkflowsPage({ tab = "runs" }: { tab?: "runs" | "templates" }) 
   const openNew = () => {
     setTplName("");
     setSteps([{ key: "step-1", kind: "checkpoint", after: [] }]);
+    setTried(false);
     setDrawer({ expectedRevision: 0 });
   };
 
   const openNewRevision = (tpl: FlowTemplateRow) => {
     setTplName(tpl.name);
     setSteps((tpl.spec?.steps ?? []).map((st) => ({ ...st, after: [...(st.after ?? [])] })));
+    setTried(false);
     setDrawer({ id: tpl.id, expectedRevision: tpl.revision });
   };
 
   const submitTemplate = async () => {
-    if (!tplName.trim()) return;
+    if (!tplName.trim()) {
+      setTried(true);
+      return;
+    }
     if (steps.length === 0) {
       void message.error(W.needStep);
       return;
     }
     if (steps.some((st) => !isValidSlug(st.key))) {
       void message.error(msg.release.releases.invalidSlug);
+      return;
+    }
+    if (steps.some((st) => st.kind === "delivery_plan" && !st.deliveryProjectId)) {
+      void message.error(W.needDeliveryProject);
       return;
     }
     if (hasCycle) {
@@ -238,12 +248,11 @@ export function WorkflowsPage({ tab = "runs" }: { tab?: "runs" | "templates" }) 
       >
         <VStack gap={16}>
           {hasCycle && <Notice type="error">{W.cycleError}</Notice>}
-          <VStack gap={4}>
-            <Label>{W.name}</Label>
-            <Input disabled={!!drawer?.id} value={tplName} onChange={(e) => setTplName(e.target.value)} />
-          </VStack>
+          <Field label={W.name} required error={tried && !tplName.trim() ? msg.common.fieldRequired(W.name) : undefined}>
+            <Input disabled={!!drawer?.id} value={tplName} status={tried && !tplName.trim() ? "error" : undefined} onChange={(e) => setTplName(e.target.value)} />
+          </Field>
           <HStack justify="between">
-            <Label>{W.steps}</Label>
+            <Label required>{W.steps}</Label>
             <Button
               size="small"
               icon={<Plus size={14} />}
@@ -256,14 +265,14 @@ export function WorkflowsPage({ tab = "runs" }: { tab?: "runs" | "templates" }) 
             <div key={idx} className={s.box}>
               <Grid cols={2}>
                 <VStack gap={4}>
-                  <Label>{W.stepKey}</Label>
+                  <Label required>{W.stepKey}</Label>
                   <Input
                     value={st.key}
                     onChange={(e) => setSteps((prev) => prev.map((x, i) => (i === idx ? { ...x, key: e.target.value.trim() } : x)))}
                   />
                 </VStack>
                 <VStack gap={4}>
-                  <Label>{W.stepKind}</Label>
+                  <Label required>{W.stepKind}</Label>
                   <HStack>
                     <Select
                       className={s.selectMed}
@@ -279,7 +288,7 @@ export function WorkflowsPage({ tab = "runs" }: { tab?: "runs" | "templates" }) 
               </Grid>
               {st.kind === "delivery_plan" && (
                 <VStack gap={4}>
-                  <Label>{W.deliveryProject}</Label>
+                  <Label required>{W.deliveryProject}</Label>
                   <Select
                     showSearch
                     optionFilterProp="label"
@@ -290,7 +299,7 @@ export function WorkflowsPage({ tab = "runs" }: { tab?: "runs" | "templates" }) 
                 </VStack>
               )}
               <VStack gap={4}>
-                <Label>{W.stepAfter}</Label>
+                <Label optional>{W.stepAfter}</Label>
                 <Select
                   mode="multiple"
                   value={st.after ?? []}

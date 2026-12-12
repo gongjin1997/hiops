@@ -4,9 +4,10 @@
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { Button, Form, Input, Select, Switch } from "antd";
-import { ClipboardPaste, Eye, EyeOff, Plus, Trash2 } from "lucide-react";
+import { ClipboardPaste, Eye, EyeOff, Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { Pane, SplitCard } from "@/components/Card/Card";
+import { SideList } from "@/components/SideList/SideList";
 import { DiffViewer } from "@/components/Code/Code";
 import { DataTable, NameLink, RowActions, type Column } from "@/components/DataTable/DataTable";
 import { Mono, Person, Time } from "@/components/Display/Display";
@@ -180,50 +181,41 @@ export function ConfigCenterPage({ tab }: { tab?: "items" | "groups" }) {
   return (
     <SplitCard>
       <Pane width="side">
-        <div className={s.fileList} role="listbox" aria-label={T.items.group}>
-          <div className={s.fileGroup}>{T.items.group}</div>
-          <button
-            type="button"
-            role="option"
-            aria-selected={selectedLabel === ALL_LABEL}
-            className={[s.fileItem, selectedLabel === ALL_LABEL ? s.fileItemOn : ""].join(" ")}
-            onClick={() => list.setFilter("label", undefined)}
-          >
-            <span className={s.fileName}>{T.items.allGroups}</span>
-            <span className={s.fileVer}>{allItems.length}</span>
-          </button>
-          <button
-            type="button"
-            role="option"
-            aria-selected={selectedLabel === DEFAULT_LABEL}
-            className={[s.fileItem, selectedLabel === DEFAULT_LABEL ? s.fileItemOn : ""].join(" ")}
-            onClick={() => list.setFilter("label", DEFAULT_LABEL)}
-          >
-            <span className={s.fileName}>{T.items.defaultGroup}</span>
-            <span className={s.fileVer}>{countByLabel.get(DEFAULT_LABEL) ?? 0}</span>
-          </button>
-          {labelList.map((l) => (
-            <button
-              key={l.id}
-              type="button"
-              role="option"
-              aria-selected={selectedLabel === l.id}
-              className={[s.fileItem, selectedLabel === l.id ? s.fileItemOn : ""].join(" ")}
-              onClick={() => list.setFilter("label", l.id)}
-              title={l.description || l.name}
-            >
-              <span className={s.fileName}>{l.name}</span>
-              <span className={s.fileVer}>{countByLabel.get(l.id) ?? 0}</span>
-            </button>
-          ))}
-        </div>
-        {canWrite && (
-          <div className={s.listHead}>
-            <Button block icon={<Plus size={16} aria-hidden />} onClick={() => setLabelModal(true)}>
-              {T.groups.create}
-            </Button>
-          </div>
-        )}
+        <SideList
+          label={T.items.group}
+          groups={[
+            {
+              label: T.items.group,
+              items: [
+                { key: ALL_LABEL, label: T.items.allGroups, count: allItems.length },
+                { key: DEFAULT_LABEL, label: T.items.defaultGroup, count: countByLabel.get(DEFAULT_LABEL) ?? 0 },
+                ...labelList.map((l) => ({
+                  key: l.id,
+                  label: l.name,
+                  count: countByLabel.get(l.id) ?? 0,
+                  title: l.description || l.name,
+                  menu: canWrite
+                    ? [{
+                        key: "delete",
+                        label: T.groups.deleteLabel,
+                        danger: true,
+                        onClick: () => void confirmDelete({
+                          title: T.groups.deleteTitle(l.name),
+                          content: T.groups.deleteBody,
+                          name: l.name,
+                          okText: T.common.delete,
+                          onOk: () => removeLabel.mutateAsync(l.id),
+                        }),
+                      }]
+                    : undefined,
+                })),
+              ],
+            },
+          ]}
+          selected={selectedLabel}
+          onSelect={(k) => list.setFilter("label", k === ALL_LABEL ? undefined : k)}
+          create={canWrite ? { label: T.groups.create, onClick: () => setLabelModal(true) } : undefined}
+        />
       </Pane>
 
       <Pane>
@@ -234,32 +226,15 @@ export function ConfigCenterPage({ tab }: { tab?: "items" | "groups" }) {
           updatedAt={items.dataUpdatedAt}
           onRefresh={() => { void items.refetch(); void labels.refetch(); }}
           refreshing={items.isFetching}
-          tools={canWrite && (
-            <HStack gap={8}>
-              {activeLabelObj && (
-                <Button
-                  danger
-                  icon={<Trash2 size={16} aria-hidden />}
-                  onClick={() => void confirmDelete({
-                    title: T.groups.deleteTitle(activeLabelObj.name),
-                    content: T.groups.deleteBody,
-                    name: activeLabelObj.name,
-                    okText: T.common.delete,
-                    onOk: () => removeLabel.mutateAsync(activeLabelObj.id),
-                  })}
-                >
-                  {T.groups.deleteLabel}
-                </Button>
-              )}
+          actions={canWrite && (
+            <HStack gap={8} nowrap>
               <Button icon={<ClipboardPaste size={16} aria-hidden />} onClick={() => setPasteOpen(true)}>
                 {T.paste.action}
               </Button>
+              <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setItemDrawer({})}>
+                {T.items.create}
+              </Button>
             </HStack>
-          )}
-          actions={canWrite && (
-            <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setItemDrawer({})}>
-              {T.items.create}
-            </Button>
           )}
         />
         <DataTable<ConfigItem>
@@ -318,7 +293,7 @@ function CreateLabelModal({ env, onClose }: { env: string; onClose: () => void }
   return (
     <FormModal open title={T.groups.formTitle} onClose={onClose} onSubmit={() => form.submit()}
       submitting={create.isPending} submitText={T.itemForm.create} error={create.error ? errorText(create.error) : undefined} dirty={dirty}>
-      <Form form={form} layout="vertical" requiredMark onFinish={(v) => create.mutate(v)} onValuesChange={() => setDirty(true)}>
+      <Form form={form} layout="vertical" onFinish={(v) => create.mutate(v)} onValuesChange={() => setDirty(true)}>
         <Form.Item name="name" label={T.groups.name} rules={[{ required: true, whitespace: true, message: T.groups.nameRequired }]}>
           <Input maxLength={128} autoFocus />
         </Form.Item>
@@ -397,7 +372,6 @@ function ItemDrawer({
       <Form
         form={form}
         layout="vertical"
-        requiredMark
         initialValues={{
           labelId: item ? (item.labelId && item.labelId !== DEFAULT_LABEL ? item.labelId : undefined) : (defaultLabelId || undefined),
           key: item?.key ?? "",

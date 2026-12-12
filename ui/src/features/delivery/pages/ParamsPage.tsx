@@ -1,7 +1,7 @@
 // 工程参数（DESIGN.md 7.10，P1）：部署规划（使用共享 HostPicker）、环境参数、服务参数、结构化规格参数（D26）、证书到期、参数历史。
 import { useMemo, useState } from "react";
-import { useParams } from "react-router";
-import { App, Button, DatePicker, Form, Input, InputNumber, Select, Switch } from "antd";
+import { useNavigate, useParams } from "react-router";
+import { App, Button, DatePicker, Form, Input, InputNumber, Select, Skeleton, Switch } from "antd";
 import type { Dayjs } from "dayjs";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
@@ -55,6 +55,7 @@ const V = msg.delivery.versions;
 export function ParamsPage() {
   const env = useRequiredEnvId();
   const { tab = "plan" } = useParams<{ tab?: string }>();
+  const navigate = useNavigate();
   const perms = usePermissions(env);
   const canWrite = perms.has("delivery.param:write");
   const confirm = useConfirm();
@@ -623,7 +624,19 @@ export function ParamsPage() {
         </>
       ) : !activeVersionId ? (
         <CardBody>
-          <EmptyState title={P.versionPick} description={P.noVersion} />
+          {versions.isLoading ? (
+            <Skeleton active paragraph={{ rows: 6 }} />
+          ) : (
+            <EmptyState
+              title={P.noVersionTitle}
+              description={P.noVersionDesc}
+              action={
+                <Button type="primary" onClick={() => navigate(envHref(env, "delivery/versions"))}>
+                  {P.goVersions}
+                </Button>
+              }
+            />
+          )}
         </CardBody>
       ) : (
         <>

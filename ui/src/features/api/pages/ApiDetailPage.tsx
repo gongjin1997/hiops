@@ -13,6 +13,7 @@ import { ObjectGone } from "@/components/Guard/Guard";
 import { Descriptions, ObjectPanel, StatRow, StatTile } from "@/components/Info/Info";
 import { HStack, SectionTitle, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
+import { FormActions } from "@/components/Overlay/Forms";
 import { PageState } from "@/components/States/States";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { CardTabs } from "@/components/Tabs/Tabs";
@@ -186,7 +187,9 @@ function AuthTab({ env, rule, canWrite }: { env: string; rule: GatewayRule; canW
           </Form.Item>
         )}
         {canWrite && (
-          <Button type="primary" htmlType="submit" loading={save.isPending}>{D.auth.save}</Button>
+          <FormActions>
+            <Button type="primary" htmlType="submit" loading={save.isPending}>{D.auth.save}</Button>
+          </FormActions>
         )}
       </Form>
     </VStack>
@@ -278,7 +281,7 @@ function TestTab({ env, rule }: { env: string; rule: GatewayRule }) {
             <Button type="text" danger icon={<Trash2 size={14} aria-hidden />} onClick={() => setFields((prev) => prev.filter((_, i) => i !== idx))} aria-label={A.common.delete} />
           </div>
         ))}
-        <HStack gap={8}>
+        <HStack gap={8} justify="between">
           <Button size="small" icon={<Plus size={14} aria-hidden />} onClick={() => setFields((prev) => [...prev, { key: "", value: "", type: "string" }])}>
             {D.test.addField}
           </Button>

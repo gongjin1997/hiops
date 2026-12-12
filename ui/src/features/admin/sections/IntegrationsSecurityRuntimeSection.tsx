@@ -3,12 +3,15 @@ import { useEffect } from "react";
 import { Button, Form, Input, InputNumber, Select, Switch } from "antd";
 import { msg } from "@/i18n";
 import { Notice } from "@/components/Notice/Notice";
+import { FormActions } from "@/components/Overlay/Forms";
+import { Tag } from "@/components/Status/Status";
 import { authKeys, usePermissions } from "@/lib/auth";
 import { errorText, useAction } from "@/lib/query/action";
 import {
   adminApi,
   adminKeys,
   useAuthPolicySettings,
+  useIntegrationsStatus,
   useSystemSettingsAll,
   type AuthPolicySettings,
   type RetentionPolicy,
@@ -31,6 +34,7 @@ interface SecurityFormVals {
 }
 
 export function IntegrationsSecuritySection() {
+  const posture = useIntegrationsStatus().data?.securityPosture;
   const perms = usePermissions(undefined);
   const canWriteSec = perms.has("system.integration:write");
   const canReadAuth = perms.has("system.user:read");
@@ -80,9 +84,20 @@ export function IntegrationsSecuritySection() {
 
   return (
     <div className={s.section}>
+      {posture && (
+        <div className={s.formCard}>
+          <h3 className={s.sectionTitle}>{I.security.baseline}</h3>
+          <span className={s.muted}>{I.security.baselineDesc}</span>
+          <div className={s.inlineRow}>
+            {posture.sshPasswordExecDisabled && <Tag>{I.security.sshDisabled}</Tag>}
+            {posture.operationLogParamsRedacted && <Tag>{I.security.logRedacted}</Tag>}
+            <Tag>{posture.operationLogAESGCMEnabled ? I.security.aesEnabled : I.security.aesMissing}</Tag>
+          </div>
+        </div>
+      )}
       <div className={s.formCard}>
         <h3 className={s.sectionTitle}>{I.security.outboundTitle}</h3>
-        <Form form={secForm} layout="vertical" requiredMark="optional" disabled={!canWriteSec} onFinish={(v) => saveSec.mutate(v)}>
+        <Form form={secForm} layout="vertical" disabled={!canWriteSec} onFinish={(v) => saveSec.mutate(v)}>
           {!!saveSec.error && <Notice type="error">{errorText(saveSec.error)}</Notice>}
           <Form.Item name="outboundStrict" label={I.security.outboundStrict} valuePropName="checked" extra={I.security.outboundStrictHelp}>
             <Switch />
@@ -97,9 +112,11 @@ export function IntegrationsSecuritySection() {
             <InputNumber min={180} max={36500} style={{ width: "100%" }} />
           </Form.Item>
           {canWriteSec && (
-            <Button type="primary" htmlType="submit" loading={saveSec.isPending}>
-              {C.save}
-            </Button>
+            <FormActions>
+              <Button type="primary" htmlType="submit" loading={saveSec.isPending}>
+                {C.save}
+              </Button>
+            </FormActions>
           )}
         </Form>
       </div>
@@ -109,7 +126,7 @@ export function IntegrationsSecuritySection() {
           <div className={s.divider} />
           <div className={s.formCard}>
             <h3 className={s.sectionTitle}>{I.security.authTitle}</h3>
-            <Form form={authForm} layout="vertical" requiredMark="optional" disabled={!canWriteAuth} onFinish={(v) => saveAuth.mutate(v)}>
+            <Form form={authForm} layout="vertical" disabled={!canWriteAuth} onFinish={(v) => saveAuth.mutate(v)}>
               {!!saveAuth.error && <Notice type="error">{errorText(saveAuth.error)}</Notice>}
               <Form.Item name="enforceAdminMfa" label={I.security.enforceMfa} valuePropName="checked">
                 <Switch />
@@ -130,9 +147,11 @@ export function IntegrationsSecuritySection() {
                 <InputNumber min={1} max={168} style={{ width: "100%" }} />
               </Form.Item>
               {canWriteAuth && (
-                <Button type="primary" htmlType="submit" loading={saveAuth.isPending}>
-                  {C.save}
-                </Button>
+                <FormActions>
+                  <Button type="primary" htmlType="submit" loading={saveAuth.isPending}>
+                    {C.save}
+                  </Button>
+                </FormActions>
               )}
             </Form>
           </div>
@@ -168,7 +187,7 @@ export function IntegrationsRuntimeSection() {
         timezone: v.timezone || "Asia/Shanghai",
       }),
     {
-      invalidate: [adminKeys.settingsAll, authKeys.bootstrap, ["platform", "system", "readiness"]],
+      invalidate: [adminKeys.settingsAll, authKeys.bootstrap],
       success: C.saved,
       form: siteForm,
       errorToast: false,
@@ -201,7 +220,7 @@ export function IntegrationsRuntimeSection() {
     <div className={s.section}>
       <div className={s.formCard}>
         <h3 className={s.sectionTitle}>{I.runtime.siteTitle}</h3>
-        <Form form={siteForm} layout="vertical" requiredMark="optional" disabled={!canWrite} onFinish={(v) => saveSite.mutate(v)}>
+        <Form form={siteForm} layout="vertical" disabled={!canWrite} onFinish={(v) => saveSite.mutate(v)}>
           {!!saveSite.error && <Notice type="error">{errorText(saveSite.error)}</Notice>}
           <Form.Item name="name" label={I.runtime.siteName} rules={[{ required: true }]}>
             <Input placeholder={I.runtime.siteNamePlaceholder} />
@@ -210,9 +229,11 @@ export function IntegrationsRuntimeSection() {
             <Select showSearch options={TIMEZONE_OPTIONS.map((tz) => ({ value: tz, label: tzLabel(tz) }))} />
           </Form.Item>
           {canWrite && (
-            <Button type="primary" htmlType="submit" loading={saveSite.isPending}>
-              {C.save}
-            </Button>
+            <FormActions>
+              <Button type="primary" htmlType="submit" loading={saveSite.isPending}>
+                {C.save}
+              </Button>
+            </FormActions>
           )}
         </Form>
       </div>
@@ -221,7 +242,7 @@ export function IntegrationsRuntimeSection() {
 
       <div className={s.formCard}>
         <h3 className={s.sectionTitle}>{I.runtime.runtimeTitle}</h3>
-        <Form form={rtForm} layout="vertical" requiredMark="optional" disabled={!canWrite} onFinish={(v) => saveRt.mutate(v)}>
+        <Form form={rtForm} layout="vertical" disabled={!canWrite} onFinish={(v) => saveRt.mutate(v)}>
           {!!saveRt.error && <Notice type="error">{errorText(saveRt.error)}</Notice>}
           <Form.Item name="externalUrl" label={I.runtime.externalUrl}>
             <Input placeholder={I.runtime.externalUrlPlaceholder} />
@@ -239,9 +260,11 @@ export function IntegrationsRuntimeSection() {
             <InputNumber min={0} max={36500} style={{ width: "100%" }} />
           </Form.Item>
           {canWrite && (
-            <Button type="primary" htmlType="submit" loading={saveRt.isPending}>
-              {C.save}
-            </Button>
+            <FormActions>
+              <Button type="primary" htmlType="submit" loading={saveRt.isPending}>
+                {C.save}
+              </Button>
+            </FormActions>
           )}
         </Form>
       </div>
@@ -250,7 +273,7 @@ export function IntegrationsRuntimeSection() {
 
       <div className={s.formCard}>
         <h3 className={s.sectionTitle}>{I.runtime.retentionTitle}</h3>
-        <Form form={retForm} layout="vertical" requiredMark="optional" disabled={!canWrite} onFinish={(v) => saveRet.mutate(v)}>
+        <Form form={retForm} layout="vertical" disabled={!canWrite} onFinish={(v) => saveRet.mutate(v)}>
           {!!saveRet.error && <Notice type="error">{errorText(saveRet.error)}</Notice>}
           <Form.Item name="auditRetentionDays" label={I.runtime.auditDays}>
             <InputNumber min={180} max={36500} style={{ width: "100%" }} />
@@ -277,9 +300,11 @@ export function IntegrationsRuntimeSection() {
             <InputNumber min={1} max={8760} style={{ width: "100%" }} />
           </Form.Item>
           {canWrite && (
-            <Button type="primary" htmlType="submit" loading={saveRet.isPending}>
-              {C.save}
-            </Button>
+            <FormActions>
+              <Button type="primary" htmlType="submit" loading={saveRet.isPending}>
+                {C.save}
+              </Button>
+            </FormActions>
           )}
         </Form>
       </div>

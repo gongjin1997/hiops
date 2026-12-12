@@ -84,7 +84,7 @@ export function EnvEditDrawer({
       onClose={onClose}
       onSubmit={() => void onSubmit()}
     >
-      <Form form={form} layout="vertical" requiredMark="optional">
+      <Form form={form} layout="vertical">
         {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
         <Form.Item name="name" label={E.form.name} rules={[{ required: true, message: E.form.nameRequired }]}>
           <Input placeholder={E.form.namePlaceholder} maxLength={64} />

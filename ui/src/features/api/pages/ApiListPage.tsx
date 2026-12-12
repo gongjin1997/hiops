@@ -4,6 +4,7 @@ import { Button, Form, Input, InputNumber, Select, Switch } from "antd";
 import { Plus, Trash2 } from "lucide-react";
 import { msg } from "@/i18n";
 import { Pane, SplitCard } from "@/components/Card/Card";
+import { SideList } from "@/components/SideList/SideList";
 import { DataTable, NameLink, RowActions, type Column } from "@/components/DataTable/DataTable";
 import { Mono, Time } from "@/components/Display/Display";
 import { Grid, SectionTitle, VStack } from "@/components/Layout/Layout";
@@ -154,32 +155,18 @@ export function ApiListPage() {
   return (
     <SplitCard>
       <Pane width="side">
-        <div className={s.list} role="listbox" aria-label={R.groupsLabel}>
-          <div className={s.groupHead}>{R.groupsLabel}</div>
-          <button
-            type="button"
-            role="option"
-            aria-selected={selectedGroup === ALL_GROUP}
-            className={[s.groupItem, selectedGroup === ALL_GROUP ? s.groupItemOn : ""].join(" ")}
-            onClick={() => list.setFilter("group", undefined)}
-          >
-            <span className={s.groupName}>{R.allGroups}</span>
-            <span className={s.groupCount}>{all.length}</span>
-          </button>
-          {groupEntries.map(([key, count]) => (
-            <button
-              key={key}
-              type="button"
-              role="option"
-              aria-selected={selectedGroup === key}
-              className={[s.groupItem, selectedGroup === key ? s.groupItemOn : ""].join(" ")}
-              onClick={() => list.setFilter("group", key)}
-            >
-              <span className={s.groupName}>{key === UNGROUPED ? R.ungrouped : (upstreamMap.get(key) ?? key)}</span>
-              <span className={s.groupCount}>{count}</span>
-            </button>
-          ))}
-        </div>
+        <SideList
+          label={R.groupsLabel}
+          groups={[{
+            label: R.groupsLabel,
+            items: [
+              { key: ALL_GROUP, label: R.allGroups, count: all.length },
+              ...groupEntries.map(([key, count]) => ({ key, label: key === UNGROUPED ? R.ungrouped : (upstreamMap.get(key) ?? key), count })),
+            ],
+          }]}
+          selected={selectedGroup}
+          onSelect={(k) => list.setFilter("group", k === ALL_GROUP ? undefined : k)}
+        />
       </Pane>
 
       <Pane>
@@ -321,7 +308,6 @@ function RuleDrawer({ env, rule, onClose }: { env: string; rule?: GatewayRule; o
       <Form
         form={form}
         layout="vertical"
-        requiredMark
         initialValues={{
           name: rule?.name ?? "",
           appId: rule?.appId || undefined,

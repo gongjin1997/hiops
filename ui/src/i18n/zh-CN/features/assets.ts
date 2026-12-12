@@ -13,6 +13,10 @@ export const assets = {
     agent: "Go Agent",
     salt: "Salt",
     channelNone: "未接入",
+    noTarget: "还没有选择目标主机",
+    unknownHost: "主机资产里找不到",
+    targetSummary: (n: number, online: number) => (online === n ? `共 ${n} 台，Go Agent 都在线` : `共 ${n} 台，${online} 台 Go Agent 在线`),
+    moreHosts: (n: number) => `还有 ${n} 台`,
     agentOnline: "Go Agent 在线（2 分钟内有心跳）",
     agentOffline: "Go Agent 离线",
     saltUnknown: "已登记 Salt Minion；是否应答以巡检结果为准",
@@ -353,6 +357,7 @@ export const assets = {
     tabs: { business: "业务树", resource: "资源分组", rules: "区域规则" },
     business: {
       search: "搜索业务、集群或模块",
+      noMatch: "没有匹配的节点",
       add: "新建节点",
       addChild: "新建子节点",
       addTitle: "新建业务节点",
@@ -377,6 +382,7 @@ export const assets = {
     },
     resource: {
       search: "搜索企业、区域或安全域",
+      noMatch: "没有匹配的分组",
       empty: "还没有基础数据",
       emptyDesc: "企业、区域、安全域在“配置管理 › 基础数据”维护。",
       select: "选择左侧的节点查看其下的主机",

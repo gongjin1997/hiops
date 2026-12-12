@@ -12,10 +12,9 @@
 .typeLabel b { font-weight: 600; }
 .confirmError { margin-top: var(--hi-space-12); }
 
-.formPage { flex: 1 1 0; min-height: 0; overflow: auto; padding: var(--hi-space-24); }
-.formInner { max-width: 640px; }
-.formWide { max-width: 960px; }
-.formActions { display: flex; gap: var(--hi-space-8); margin-top: var(--hi-space-32); }
+/* 表单操作行（5.7）：靠右，主按钮在最右。上边距 32 与最后一个字段自带的 24 合并，离字段正好 32；
+   前面是“高级设置”折叠面板（没有下边距）时也是 32。只用在普通排布的表单里，不放进弹性布局 */
+.formActions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--hi-space-8); margin-top: var(--hi-space-32); }
 .formError { margin-top: var(--hi-space-24); }
 .section { margin: var(--hi-space-32) 0 var(--hi-space-16); font-size: var(--hi-font-size-lg); line-height: var(--hi-line-height-lg); font-weight: 600; }
 .section:first-child { margin-top: 0; }
@@ -28,3 +27,28 @@
 .secretExpired { color: var(--hi-color-text-tertiary); }
 .countdown { flex: none; margin: 0 var(--hi-space-8); font-size: var(--hi-font-size-sm); color: var(--hi-color-text-tertiary); font-variant-numeric: tabular-nums; }
 .cmd { margin-top: var(--hi-space-16); }
+
+/* 整页表单两栏（P5、D25）：左表单 ≤ 640，右摘要栏 ≥ 360 并占满余下宽度；卡片内容不足 1032 时摘要栏排到下面 */
+.formHost { container: formcols / inline-size; }
+.formCols { display: grid; grid-template-columns: minmax(0, 640px) minmax(360px, 1fr); gap: var(--hi-space-32); align-items: start; }
+.formMain { min-width: 0; display: flex; flex-direction: column; gap: var(--hi-space-16); }
+.formAside {
+  position: sticky; top: 0; min-width: 0; display: flex; flex-direction: column; gap: var(--hi-space-24);
+  padding: var(--hi-space-20) var(--hi-space-24); border-radius: var(--hi-radius-lg); background: var(--hi-color-fill-1);
+}
+.asideSection { display: flex; flex-direction: column; gap: var(--hi-space-8); min-width: 0; max-width: 720px; }
+.asideHead { display: flex; align-items: center; justify-content: space-between; gap: var(--hi-space-8); min-height: 22px; }
+.asideTitle { margin: 0; font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); font-weight: 600; color: var(--hi-color-text-secondary); }
+.steps { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--hi-space-12); }
+.step { display: flex; gap: var(--hi-space-12); align-items: flex-start; }
+.stepIdx {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%;
+  background: var(--hi-color-bg-container); border: 1px solid var(--hi-color-border); font-size: var(--hi-font-size-xs); color: var(--hi-color-text-secondary);
+}
+.stepText { display: flex; flex-direction: column; gap: var(--hi-space-2); min-width: 0; }
+.stepTitle { font-weight: 600; overflow-wrap: anywhere; }
+.stepDetail { font-size: var(--hi-font-size-sm); color: var(--hi-color-text-tertiary); overflow-wrap: anywhere; }
+@container formcols (max-width: 1031px) {
+  .formCols { grid-template-columns: minmax(0, 1fr); }
+  .formAside { position: static; }
+}

@@ -7,6 +7,7 @@ import { Button, Form, Input, InputNumber, Segmented } from "antd";
 import { FolderTree, Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { Pane, SplitCard } from "@/components/Card/Card";
+import { SideList } from "@/components/SideList/SideList";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
 import { Mono } from "@/components/Display/Display";
@@ -92,37 +93,49 @@ export function DictionaryPage() {
   ]);
 
   const risk = category?.code === RISK_CATEGORY;
-  const catCount = category ? countOf(category) : 0;
 
   return (
     <SplitCard>
       <Pane width="side">
-        <div className={s.listHead}>
-          <Segmented
-            block
-            value={space}
-            onChange={(v) => setParam("space", v === "delivery" ? "delivery" : undefined)}
-            options={(["platform", "delivery"] as const).map((k) => ({ value: k, label: D.spaces[k] }))}
-            aria-label={D.spaceLabel}
-          />
-        </div>
-        <div className={s.fileList} role="listbox" aria-label={D.categories}>
-          <div className={s.fileGroup}>{D.categories}</div>
-          {categories.map((c) => (
-            <button key={c.id} type="button" role="option" aria-selected={c.id === category?.id}
-              className={[s.fileItem, c.id === category?.id ? s.fileItemOn : ""].join(" ")} onClick={() => setParam("category", c.id)}
-              title={c.code}>
-              <span className={s.fileName}>{c.name || c.code}</span>
-              <span className={s.fileVer}>{countOf(c)}</span>
-            </button>
-          ))}
-          {!dict.isLoading && categories.length === 0 && <div className={s.fileGroup}>{D.categoryEmpty}</div>}
-        </div>
-        {canWrite && (
-          <div className={s.listHead}>
-            <Button block icon={<Plus size={16} aria-hidden />} onClick={() => setCatModal(true)}>{D.createCategory}</Button>
-          </div>
-        )}
+        <SideList
+          label={D.categories}
+          head={
+            <Segmented
+              block
+              value={space}
+              onChange={(v) => setParam("space", v === "delivery" ? "delivery" : undefined)}
+              options={(["platform", "delivery"] as const).map((k) => ({ value: k, label: D.spaces[k] }))}
+              aria-label={D.spaceLabel}
+            />
+          }
+          groups={[{
+            label: D.categories,
+            items: categories.map((c) => {
+              const n = countOf(c);
+              return {
+                key: c.id,
+                label: c.name || c.code,
+                hint: c.name ? c.code : undefined,
+                count: n,
+                title: c.code,
+                menu: canWrite
+                  ? [{
+                      key: "delete",
+                      label: D.deleteCategory,
+                      danger: true,
+                      disabled: n > 0,
+                      disabledReason: D.deleteCategoryBlocked(n),
+                      onClick: () => void confirmDelete({ title: D.deleteCategoryTitle(c.code), content: D.deleteCategoryBody, name: c.code, okText: msg.common.delete, onOk: () => remove.mutateAsync(c.id).then(() => setParam("category", undefined)) }),
+                    }]
+                  : undefined,
+              };
+            }),
+          }]}
+          selected={category?.id}
+          onSelect={(k) => setParam("category", k)}
+          empty={dict.isLoading ? undefined : D.categoryEmpty}
+          create={canWrite ? { label: D.createCategory, onClick: () => setCatModal(true) } : undefined}
+        />
       </Pane>
       <Pane>
         {category ? (
@@ -134,16 +147,6 @@ export function DictionaryPage() {
               updatedAt={dict.dataUpdatedAt}
               onRefresh={() => void dict.refetch()}
               refreshing={dict.isFetching}
-              tools={canWrite && (
-                <Button
-                  danger
-                  disabled={catCount > 0}
-                  title={catCount > 0 ? D.deleteCategoryBody : undefined}
-                  onClick={() => void confirmDelete({ title: D.deleteCategoryTitle(category.code), content: D.deleteCategoryBody, name: category.code, okText: msg.common.delete, onOk: () => remove.mutateAsync(category.id).then(() => setParam("category", undefined)) })}
-                >
-                  {msg.common.delete}
-                </Button>
-              )}
               actions={canWrite && <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setItemDrawer({})}>{D.createItem}</Button>}
             />
             {risk && <div className={s.listHead}><Notice type="warning">{D.riskNotice}</Notice></div>}
@@ -184,7 +187,7 @@ function CategoryModal({ env, space, onClose, onCreated }: { env: string; space:
   return (
     <FormModal open title={D.formCategory} onClose={onClose} onSubmit={() => form.submit()} submitting={save.isPending} submitText={msg.config.itemForm.create}
       error={save.error ? errorText(save.error) : undefined} dirty={dirty}>
-      <Form form={form} layout="vertical" requiredMark onFinish={(v) => save.mutate(v)} onValuesChange={() => setDirty(true)}>
+      <Form form={form} layout="vertical" onFinish={(v) => save.mutate(v)} onValuesChange={() => setDirty(true)}>
         <Form.Item name="code" label={D.code} rules={[{ required: true, whitespace: true, message: D.codeRequired }]}>
           <Input maxLength={128} autoFocus spellCheck={false} />
         </Form.Item>
@@ -237,7 +240,7 @@ function ItemDrawer({ env, space, category, item, risk, onClose }: { env: string
     <FormDrawer open title={item ? D.formEdit(item.code) : D.formItem} onClose={onClose} onSubmit={() => form.submit()} submitting={save.isPending}
       error={save.error ? errorText(save.error) : undefined} dirty={dirty}>
       {risk && <Notice type="warning">{D.riskNotice}</Notice>}
-      <Form form={form} layout="vertical" requiredMark onFinish={(v) => save.mutate(v)} onValuesChange={() => setDirty(true)}
+      <Form form={form} layout="vertical" onFinish={(v) => save.mutate(v)} onValuesChange={() => setDirty(true)}
         initialValues={item ? { code: item.code, name: item.name, value: item.value, description: item.description, orderNum: item.orderNum, extValue2: item.extValue2, extValue3: item.extValue3, extValue4: item.extValue4 } : {}}>
         <Grid cols={2}>
           <Form.Item name="code" label={D.code} rules={[{ required: true, whitespace: true, message: D.codeRequired }]}>

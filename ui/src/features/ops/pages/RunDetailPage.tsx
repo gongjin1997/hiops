@@ -1,15 +1,15 @@
 // 执行记录详情（DESIGN.md 7.10，P7）：展示统一执行内核的步骤与目标主机状态，支持终止、重试与待核对目标的人工确认/放弃。
 import { useState } from "react";
 import { useParams } from "react-router";
-import { Button, Input, Skeleton } from "antd";
+import { Button, Skeleton } from "antd";
 import { msg } from "@/i18n";
 import { CardBody, CardHead, Pane, SplitCard } from "@/components/Card/Card";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, LOADED, RowActions, type Column } from "@/components/DataTable/DataTable";
 import { Mono, Person, Time } from "@/components/Display/Display";
 import { ObjectPanel } from "@/components/Info/Info";
 import { HStack, SectionTitle, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
-import { FormModal } from "@/components/Overlay/Forms";
+import { ReasonModal } from "@/components/Overlay/Forms";
 import { ErrorState } from "@/components/States/States";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { usePermissions } from "@/lib/auth";
@@ -21,7 +21,6 @@ import s from "../ops.module.css";
 
 const D = msg.ops.runs.detailPage;
 const ST = msg.ops.execStatus;
-const READY_QUERY = { isLoading: false, isFetching: false, error: null, refetch: () => undefined };
 
 type KernelAction = "cancel" | "retry" | "reconcile" | "confirm-succeeded" | "abandon";
 
@@ -35,7 +34,6 @@ export function RunDetailPage() {
   const run = query.data;
 
   const [modal, setModal] = useState<{ action: KernelAction; label: string; targetId?: string; stepId?: string } | null>(null);
-  const [rationale, setRationale] = useState("");
 
   const act = useAction(
     ({ action, targetId, stepId, text }: { action: KernelAction; targetId?: string; stepId?: string; text?: string }) =>
@@ -43,10 +41,7 @@ export function RunDetailPage() {
     {
       invalidate: [opsKeys.execution(env, id ?? "")],
       success: D.actionDone,
-      onSuccess: () => {
-        setModal(null);
-        setRationale("");
-      },
+      onSuccess: () => setModal(null),
     },
   );
 
@@ -159,7 +154,7 @@ export function RunDetailPage() {
                     columns={targetCols}
                     data={st.targets ?? []}
                     rowKey={(r) => r.id}
-                    query={READY_QUERY}
+                    query={LOADED}
                     empty={{ title: msg.common.empty }}
                   />
                 </VStack>
@@ -169,22 +164,17 @@ export function RunDetailPage() {
         </CardBody>
       </Pane>
 
-      <FormModal
+      <ReasonModal
         open={modal !== null}
         title={modal ? D.rationaleTitle(modal.label) : ""}
+        label={D.rationaleLabel}
         submitText={modal?.label ?? msg.common.ok}
+        danger={modal?.action === "cancel" || modal?.action === "abandon"}
+        min={1}
         submitting={act.isPending}
-        onClose={() => {
-          setModal(null);
-          setRationale("");
-        }}
-        onSubmit={() => {
-          if (!modal || !rationale.trim()) return;
-          void act.mutateAsync({ action: modal.action, targetId: modal.targetId, stepId: modal.stepId, text: rationale.trim() });
-        }}
-      >
-        <Input.TextArea rows={3} value={rationale} onChange={(e) => setRationale(e.target.value)} placeholder={D.rationaleLabel} />
-      </FormModal>
+        onClose={() => setModal(null)}
+        onSubmit={(text) => modal && act.mutateAsync({ action: modal.action, targetId: modal.targetId, stepId: modal.stepId, text })}
+      />
     </SplitCard>
   );
 }

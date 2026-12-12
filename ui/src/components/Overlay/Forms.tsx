@@ -3,11 +3,29 @@
 // 抽屉、对话框：页脚靠右，“取消、保存”。服务端返回的非字段错误显示在操作行上方的错误提示条里。
 import { useEffect, type ReactNode } from "react";
 import { useBlocker } from "react-router";
-import { Button, Drawer, Modal } from "antd";
+import { Button, Drawer, Form, Input, Modal } from "antd";
 import { msg } from "@/i18n";
 import { Notice } from "@/components/Notice/Notice";
 import { useConfirm } from "./Confirm";
 import s from "./overlay.module.css";
+
+/** 必填与可选（DESIGN.md 5.7），全局配在 ConfigProvider 上：必填在标签前加红色星号，可选在标签后加“（可选）”。
+ *  开关型表单项不标“（可选）”（overrides.css 第 7 条）。各表单不要再自己设 requiredMark。 */
+export function formRequiredMark(label: ReactNode, { required }: { required: boolean }) {
+  return required ? (
+    <>
+      <span className="hi-form-req" aria-hidden>
+        *
+      </span>
+      {label}
+    </>
+  ) : (
+    <>
+      {label}
+      <span className="hi-form-optional">{msg.common.optional}</span>
+    </>
+  );
+}
 
 /** 有未保存的修改时，离开（点导航、浏览器后退、刷新）要确认。 */
 export function useUnsavedGuard(dirty: boolean) {
@@ -39,20 +57,59 @@ export function useCloseGuard(dirty: boolean, onClose: () => void) {
   };
 }
 
-/** 页面表单（P5）：主卡片撑满，表单在卡片里滚动；最宽 640，表格式输入可以放宽到 960。 */
-export function FormPage({ children, actions, error, wide }: { children: ReactNode; actions: ReactNode; error?: ReactNode; wide?: boolean }) {
+/**
+ * 表单操作行（5.7）：跟在卡片里内联表单的最后一个字段后面，离字段 32，靠右，与字段的右边对齐；
+ * 主按钮在最右（“测试连接、保存”），危险的次要操作放在这一组的最左。
+ * 整页表单的操作行在卡片脚（CardFoot），抽屉和对话框在页脚，排法相同。
+ */
+export function FormActions({ children }: { children: ReactNode }) {
+  return <div className={s.formActions}>{children}</div>;
+}
+
+/**
+ * 整页表单的两栏（P5、D25）：左边表单最宽 640；右边是摘要栏，至少 360，余下的宽度都给它，
+ * 写“将要做什么”（对象、关键参数、目标主机和在线情况、预检结果、流程预览），随表单滚动时吸顶。
+ * 卡片内容不到 1032 宽时摘要栏排到表单下面。不让卡片右侧空着。
+ */
+export function FormColumns({ children, aside }: { children: ReactNode; aside: ReactNode }) {
   return (
-    <div className={s.formPage}>
-      <div className={wide ? s.formWide : s.formInner}>
-        {children}
-        {error && (
-          <div className={s.formError}>
-            <Notice type="error">{error}</Notice>
-          </div>
-        )}
-        <div className={s.formActions}>{actions}</div>
+    <div className={s.formHost}>
+      <div className={s.formCols}>
+        <div className={s.formMain}>{children}</div>
+        <aside className={s.formAside}>{aside}</aside>
       </div>
     </div>
+  );
+}
+
+/** 摘要栏里的一节：小标题（右侧可带计数或链接）和内容。 */
+export function AsideSection({ title, extra, children }: { title: ReactNode; extra?: ReactNode; children: ReactNode }) {
+  return (
+    <section className={s.asideSection}>
+      <div className={s.asideHead}>
+        <h3 className={s.asideTitle}>{title}</h3>
+        {extra}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/** 摘要栏里的编号步骤：序号、名称、一行说明，可再带一行提示（如缺执行条件）。 */
+export function NumberedSteps({ items }: { items: { key: string; title: ReactNode; detail?: ReactNode; extra?: ReactNode }[] }) {
+  return (
+    <ol className={s.steps}>
+      {items.map((it, i) => (
+        <li key={it.key} className={s.step}>
+          <span className={s.stepIdx}>{i + 1}</span>
+          <span className={s.stepText}>
+            <span className={s.stepTitle}>{it.title}</span>
+            {it.detail && <span className={s.stepDetail}>{it.detail}</span>}
+            {it.extra}
+          </span>
+        </li>
+      ))}
+    </ol>
   );
 }
 
@@ -141,5 +198,61 @@ export function FormModal({ open, title, onClose, onSubmit, submitting, submitTe
         </div>
       )}
     </Modal>
+  );
+}
+
+/**
+ * 填写理由的对话框（终止、跳过、豁免、立即执行、回放……）：理由必填，至少 min 个字，
+ * 没填够时在输入框下面直接说明，不再出现“点了确定没反应”（2026-12-12）。
+ * 成功后由调用方的动作关掉对话框（onSuccess 里把打开状态清掉）。
+ */
+export function ReasonModal({
+  open, title, label, placeholder, submitText, danger, min = 2, submitting, onClose, onSubmit, children,
+}: {
+  open: boolean;
+  title: ReactNode;
+  label?: string;
+  placeholder?: string;
+  submitText?: ReactNode;
+  danger?: boolean;
+  min?: number;
+  submitting?: boolean;
+  onClose: () => void;
+  onSubmit: (reason: string) => unknown;
+  /** 理由上方的说明（影响范围等） */
+  children?: ReactNode;
+}) {
+  const [form] = Form.useForm<{ reason: string }>();
+  useEffect(() => {
+    if (open) form.resetFields();
+  }, [open, form]);
+  const submit = () =>
+    void form
+      .validateFields()
+      .then((v) => onSubmit(v.reason.trim()))
+      .catch(() => undefined);
+  return (
+    <FormModal open={open} title={title} submitText={submitText ?? msg.common.ok} submitting={submitting} danger={danger} onClose={onClose} onSubmit={submit}>
+      {children}
+      <Form form={form} layout="vertical" onFinish={submit}>
+        <Form.Item
+          name="reason"
+          label={label ?? msg.common.reason}
+          rules={[
+            {
+              validator: (_, v: string | undefined) => {
+                const n = (v ?? "").trim().length;
+                if (n === 0) return Promise.reject(new Error(msg.common.reasonRequired));
+                if (n < min) return Promise.reject(new Error(msg.common.reasonMin(min)));
+                return Promise.resolve();
+              },
+            },
+          ]}
+          required
+        >
+          <Input.TextArea rows={3} placeholder={placeholder ?? msg.common.reasonPlaceholder} showCount maxLength={500} autoFocus />
+        </Form.Item>
+      </Form>
+    </FormModal>
   );
 }

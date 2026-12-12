@@ -143,6 +143,9 @@ export const shell = {
     manage: "管理环境",
     empty: "你还没有可访问的环境",
     noMatch: "未找到匹配的环境",
+    onlyOne: "目前只有这一个环境。",
+    create: "新建环境",
+    rememberFailed: "已切换，但没能记住这次的选择，下次登录仍进入原来的环境",
   },
   searchPanel: {
     placeholder: "搜索页面，也可以输入旧菜单名",

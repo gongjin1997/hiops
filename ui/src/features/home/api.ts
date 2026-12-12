@@ -7,7 +7,7 @@ export interface OverviewDay {
   day: string;
   total: number;
   done: number;
-  failed: number;
+  failed?: number;
 }
 
 export interface EnvOverview {
@@ -82,21 +82,6 @@ export interface HomeHost {
   regionName?: string;
 }
 
-export interface SystemReadinessItem {
-  key: string;
-  name: string;
-  state: "done" | "todo" | "error";
-  detail: string;
-  fixPath: string;
-}
-
-export interface SystemReadinessReport {
-  done: number;
-  total: number;
-  ready: boolean;
-  items: SystemReadinessItem[];
-}
-
 export const homeKeys = {
   overview: (env: string) => [env, "home", "overview"] as const,
   business: (env: string) => [env, "home", "business"] as const,
@@ -104,7 +89,6 @@ export const homeKeys = {
   incidents: (env: string) => [env, "home", "incidents"] as const,
   executions: (env: string) => [env, "home", "executions"] as const,
   hosts: (env: string) => [env, "home", "hosts"] as const,
-  readiness: ["platform", "system", "readiness"] as const,
 };
 
 export function useHomeOverview(env: string, enabled: boolean) {
@@ -165,14 +149,5 @@ export function useHomeHosts(env: string, enabled: boolean) {
     select: (d) => itemsOf(d),
     enabled,
     staleTime: 20_000,
-  });
-}
-
-export function useSystemReadiness(enabled: boolean) {
-  return useQuery({
-    queryKey: homeKeys.readiness,
-    queryFn: () => api.get<SystemReadinessReport>("/system/readiness"),
-    enabled,
-    staleTime: 30_000,
   });
 }

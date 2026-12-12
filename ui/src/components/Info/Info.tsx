@@ -96,7 +96,11 @@ export interface SectionNavItem {
   label: ReactNode;
   to: string;
   count?: number;
+  /** 分区的状态（如集成配置的“未配置 / 已配置并测试通过”）：右侧一个状态点，文字给读屏和悬停提示。 */
+  status?: { tone: Tone; label: string };
 }
+
+const SUBNAV_TONE: Partial<Record<Tone, string>> = { success: s.subnavSuccess, warning: s.subnavWarning, error: s.subnavError, processing: s.subnavProcessing };
 
 /** 分区导航：分区超过 6 个或需要分组时用左栏的竖排导航（12 号稿）。选中项带 aria-current。 */
 export function SectionNav({ groups, active, label }: { groups: { title?: ReactNode; items: SectionNavItem[] }[]; active: string; label: string }) {
@@ -109,6 +113,11 @@ export function SectionNav({ groups, active, label }: { groups: { title?: ReactN
             <Link key={it.key} to={it.to} className={[s.subnavItem, it.key === active ? s.subnavOn : ""].join(" ")} aria-current={it.key === active ? "page" : undefined}>
               {it.label}
               {it.count !== undefined && <span className={s.subnavCount}>{it.count}</span>}
+              {it.status && (
+                <span className={[s.subnavStatus, SUBNAV_TONE[it.status.tone] ?? ""].join(" ")} title={it.status.label}>
+                  <span className="hi-visually-hidden">{it.status.label}</span>
+                </span>
+              )}
             </Link>
           ))}
         </div>

@@ -200,7 +200,7 @@ function NodeModal({ env, editing, nodes, onClose }: { env: string; editing: Edi
   return (
     <FormModal open title={title} onClose={onClose} onSubmit={() => form.submit()} submitting={save.isPending}
       error={save.error ? errorText(save.error) : undefined} dirty={dirty}>
-      <Form form={form} layout="vertical" requiredMark initialValues={initial} onFinish={(v) => save.mutate(v)} onValuesChange={() => setDirty(true)}>
+      <Form form={form} layout="vertical" initialValues={initial} onFinish={(v) => save.mutate(v)} onValuesChange={() => setDirty(true)}>
         <Form.Item name="sourceType" label={M.cols.type} rules={[{ required: true }]}>
           <Select disabled={mode === "child" || mode === "edit"} options={LEVELS.map((l) => ({ value: l, label: M.types[l] }))} />
         </Form.Item>

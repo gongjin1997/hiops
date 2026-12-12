@@ -156,6 +156,7 @@ export const admin = {
       prodHint: "此环境类型为“生产”，执行发布、部署与高风险运维动作时需输入环境名称确认。",
     },
     members: {
+      selfBlocked: "不能调整或移除自己，请让本环境的另一位管理员处理",
       search: "搜索姓名或登录名",
       add: "添加成员",
       addTitle: "添加环境成员",
@@ -358,6 +359,8 @@ export const admin = {
     enable: "启用",
     revokeSessions: "吊销会话",
     resetMfa: "重置双因素",
+    selfBlocked: "不能对自己的账号做这项操作，请让另一位平台管理员处理",
+    resetDisabledBlocked: "账号已停用，先启用再重设密码",
     form: {
       username: "登录名",
       usernamePlaceholder: "3–32 位字母、数字、下划线或短横线",
@@ -459,7 +462,6 @@ export const admin = {
   },
   integrations: {
     tabs: {
-      overview: "状态总览",
       storage: "对象存储",
       registry: "镜像仓库",
       delivery: "交付存储",
@@ -468,20 +470,6 @@ export const admin = {
       sso: "单点登录",
       security: "安全策略",
       runtime: "运行与保留",
-    },
-    overview: {
-      schemaVersion: "数据库结构版本",
-      outboundMode: "出站防穿透模式",
-      strictOn: "严格模式（仅放行白名单与已登记服务）",
-      strictOff: "标准模式（拦截云元数据与未授权地址）",
-      allowlistCount: (n: number) => `${n} 条白名单`,
-      auditRetention: (d: number) => `审计日志保留 ${d} 天`,
-      securityPosture: "平台安全基线",
-      sshDisabled: "SSH 密码直连已禁用",
-      logRedacted: "操作日志敏感字段自动脱敏",
-      aesEnabled: "凭据加密密钥已就绪",
-      aesMissing: "凭据加密密钥未配置",
-      cols: { name: "集成项", status: "当前状态", creds: "凭据", lastTest: "最近测试", message: "测试说明" },
     },
     storage: {
       defaultTitle: "平台默认对象存储",
@@ -555,6 +543,12 @@ export const admin = {
       saved: "单点登录配置已保存",
     },
     security: {
+      baseline: "平台安全基线",
+      baselineDesc: "下面几项由平台内置，不能在这里关闭。",
+      sshDisabled: "SSH 密码直连已禁用",
+      logRedacted: "操作日志敏感字段自动脱敏",
+      aesEnabled: "凭据加密密钥已就绪",
+      aesMissing: "凭据加密密钥未配置",
       outboundTitle: "出站安全与日志脱敏",
       outboundStrict: "启用严格出站模式",
       outboundStrictHelp: "开启后，除已登记集成和下方白名单外的内网与外网目标一律拦截。",

@@ -3,7 +3,7 @@ import { useNavigate, useParams } from "react-router";
 import { Skeleton } from "antd";
 import { msg } from "@/i18n";
 import { CardBody, CardHead, Pane, SplitCard } from "@/components/Card/Card";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, LOADED, RowActions, type Column } from "@/components/DataTable/DataTable";
 import { Mono, Person, Time } from "@/components/Display/Display";
 import { ObjectPanel, Timeline } from "@/components/Info/Info";
 import { SectionTitle, VStack } from "@/components/Layout/Layout";
@@ -20,7 +20,6 @@ const C = msg.release.changes;
 const D = C.detailPage;
 const ST = msg.release.changeState;
 const RST = msg.release.status;
-const READY_QUERY = { isLoading: false, isFetching: false, error: null, refetch: () => undefined };
 
 export function ChangeDetailPage() {
   const env = useRequiredEnvId();
@@ -83,7 +82,7 @@ export function ChangeDetailPage() {
           <VStack gap={20}>
             <Notice type="info">{D.readOnlyNote}</Notice>
             <SectionTitle>{D.batchesTitle}</SectionTitle>
-            <DataTable<ChangeBatch> columns={batchCols} data={batches} rowKey={(r) => `${r.index}:${r.releaseId}`} query={READY_QUERY} empty={{ title: D.noBatches }} />
+            <DataTable<ChangeBatch> columns={batchCols} data={batches} rowKey={(r) => `${r.index}:${r.releaseId}`} query={LOADED} empty={{ title: D.noBatches }} />
 
             <SectionTitle>{D.historyTitle}</SectionTitle>
             {history.length === 0 ? (
