@@ -776,6 +776,7 @@ export interface ProductVersion {
   createdBy?: string;
   description?: string;
   envId?: string;
+  files?: VersionVersionFile[];
   formatVersion?: number;
   id?: string;
   manifestSha256?: string;
@@ -1277,6 +1278,16 @@ export interface VersionFailurePolicySpec {
   retryIntervalSeconds?: number;
 }
 
+export interface VersionFile {
+  id?: string;
+  kind?: string;
+  relPath?: string;
+  serviceName?: string;
+  sha256?: string;
+  sizeBytes?: number;
+  versionId?: string;
+}
+
 export interface VersionParamDefinition {
   defaultValue?: string;
   description?: string;
@@ -1294,6 +1305,7 @@ export interface VersionProductVersion {
   createdBy?: string;
   description?: string;
   envId?: string;
+  files?: VersionFile[];
   formatVersion?: number;
   id?: string;
   manifestSha256?: string;
@@ -1366,6 +1378,16 @@ export interface VersionServiceSpec {
   templateDoc?: Record<string, unknown>;
   templateRef?: string;
   tier?: string;
+}
+
+export interface VersionVersionFile {
+  id?: string;
+  kind?: string;
+  relPath?: string;
+  serviceName?: string;
+  sha256?: string;
+  sizeBytes?: number;
+  versionId?: string;
 }
 
 export interface WaivePrecheckRequest {

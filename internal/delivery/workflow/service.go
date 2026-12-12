@@ -1152,7 +1152,7 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 	if it.TargetKind == "database" || svcSpec.SQLFile != "" {
 		if it.Action == ActionRollback {
 			rbFile := ""
-			rbSourceDir := pv.SourceDir
+			rbSourceVerID := pv.ID
 			fromSQLVer := it.FromVersion
 			if fromPV != nil {
 				for _, fsv := range fromPV.Services {
@@ -1162,7 +1162,7 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 						}
 						if strings.TrimSpace(fsv.SQLRollbackFile) != "" {
 							rbFile = strings.TrimSpace(fsv.SQLRollbackFile)
-							rbSourceDir = fromPV.SourceDir
+							rbSourceVerID = fromPV.ID
 						}
 						break
 					}
@@ -1170,7 +1170,7 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 			}
 			if rbFile == "" && strings.TrimSpace(svcSpec.SQLRollbackFile) != "" {
 				rbFile = strings.TrimSpace(svcSpec.SQLRollbackFile)
-				rbSourceDir = pv.SourceDir
+				rbSourceVerID = pv.ID
 			}
 			if rbFile == "" {
 				return "", nil, fmt.Errorf("数据库服务 %s 不自动回退：版本未提供回退脚本", it.ServiceName)
@@ -1178,7 +1178,7 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 			return "sqlTool", map[string]any{
 				"envId":                  proj.EnvID,
 				"serviceName":            it.ServiceName,
-				"sourceDir":              rbSourceDir,
+				"versionId":              rbSourceVerID,
 				"sqlFile":                rbFile,
 				"sqlVersion":             it.ToVersion,
 				"isRollback":             true,
@@ -1193,7 +1193,7 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 		return "sqlTool", map[string]any{
 			"envId":           proj.EnvID,
 			"serviceName":     it.ServiceName,
-			"sourceDir":       pv.SourceDir,
+			"versionId":       pv.ID,
 			"sqlFile":         svcSpec.SQLFile,
 			"sqlVersion":      sqlVer,
 			"paramSnapshotId": paramSnapshotID,

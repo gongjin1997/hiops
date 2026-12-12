@@ -8,12 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"hiops/internal/delivery/site"
+	"hiops/internal/delivery/version"
 	"hiops/internal/environment"
 	"hiops/internal/execution"
 )
@@ -122,23 +121,15 @@ func (e *ContainerDeployExecutor) Dispatch(ctx context.Context, req execution.Di
 	} else if strings.Contains(in.ContainerManifest, "\n") || strings.Contains(in.ContainerManifest, "apiVersion:") {
 		manifestBytes = []byte(in.ContainerManifest)
 	} else {
-		kitRoot := strings.TrimSpace(e.KitRoot)
-		if kitRoot == "" {
-			return execution.DispatchResult{}, errors.New("未配置产品版本根目录，无法读取容器清单文件")
+		// B16 #5: Read container manifest exclusively from immutable delivery_version_files and verify SHA-256 (never kit dir!).
+		if strings.TrimSpace(in.VersionID) == "" || strings.TrimSpace(in.ServiceName) == "" {
+			return execution.DispatchResult{}, errors.New("containerDeploy 缺少 versionId 或 serviceName，无法从版本库读取容器清单")
 		}
-		absRoot, err := filepath.Abs(kitRoot)
-		if err != nil {
-			return execution.DispatchResult{}, err
+		_, content, _, ferr := version.LoadVersionFileContent(ctx, e.DB, in.VersionID, in.ServiceName, "container_manifest")
+		if ferr != nil {
+			return execution.DispatchResult{}, ferr
 		}
-		rel := filepath.Clean(filepath.Join(filepath.FromSlash(strings.TrimPrefix(in.SourceDir, "/")), filepath.FromSlash(strings.TrimPrefix(in.ContainerManifest, "/"))))
-		full := filepath.Join(absRoot, rel)
-		if !strings.HasPrefix(full, absRoot+string(filepath.Separator)) && full != absRoot {
-			return execution.DispatchResult{}, errors.New("containerManifest 路径越界")
-		}
-		manifestBytes, err = os.ReadFile(full)
-		if err != nil {
-			return execution.DispatchResult{}, fmt.Errorf("读取容器清单文件失败: %w", err)
-		}
+		manifestBytes = []byte(content)
 	}
 
 	opts := ApplyOptions{

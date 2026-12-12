@@ -237,6 +237,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 163, Name: "现网台账外部操作留痕表 delivery_live_inventory_events（B09）", DDL: site.ExternalEventsSchema, PerEnvironment: false},
 		{Version: 164, Name: "产品版本数据库服务增加回退脚本列 sql_rollback_file（B12）", DDL: version.SQLRollbackSchema, PerEnvironment: false},
 		{Version: 165, Name: "交付计划项支持重装标记与下线动作并扩展台账下线历史事件（B13）", DDL: workflow.ReinstallAndRemoveSchema, PerEnvironment: false},
+		{Version: 166, Name: "产品版本两段原子引入状态与版本库文件表 delivery_version_files（B16）", DDL: version.TwoPhaseAndFilesSchema, PerEnvironment: false},
 	}
 }
 

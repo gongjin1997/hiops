@@ -21,7 +21,11 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/ops"
 	"hiops/internal/store"
+
+	"github.com/lib/pq"
 )
+
+const maxVersionFileBytes = 8 << 20 // 8 MiB cap per SQL / rollback SQL / container manifest file (B16)
 
 // Options configures the Product Version service (P5-16).
 type Options struct {
@@ -36,6 +40,9 @@ type Options struct {
 	ActorAuth         func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
 	ProjectAuth       func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
 	OpenEnvDB         func(ctx context.Context, envID string) (*sql.DB, string, error)
+
+	// OnBeforeCopyArtifact is an optional test hook invoked before copying each artifact in ImportManifestV2 (B16).
+	OnBeforeCopyArtifact func(index int, a ArtifactEntry) error
 }
 
 // Service manages immutable Product Versions (platform-scoped Manifest v2 & env-local v1),
@@ -53,22 +60,26 @@ type Service struct {
 	ActorAuth         func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
 	ProjectAuth       func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
 	OpenEnvDB         func(ctx context.Context, envID string) (*sql.DB, string, error)
+
+	// OnBeforeCopyArtifact is an optional test hook invoked before copying each artifact in ImportManifestV2 (B16).
+	OnBeforeCopyArtifact func(index int, a ArtifactEntry) error
 }
 
 // NewService constructs a Product Version Service.
 func NewService(opts Options) *Service {
 	return &Service{
-		DB:                opts.DB,
-		KitRoot:           opts.KitRoot,
-		ArtifactStoreRoot: opts.ArtifactStoreRoot,
-		DefaultPublicKey:  opts.DefaultPublicKey,
-		RequireSignature:  opts.RequireSignature,
-		Routes:            opts.Routes,
-		LegacyAPIV1Prefix: opts.LegacyAPIV1Prefix,
-		AccountAdmin:      opts.AccountAdmin,
-		ActorAuth:         opts.ActorAuth,
-		ProjectAuth:       opts.ProjectAuth,
-		OpenEnvDB:         opts.OpenEnvDB,
+		DB:                   opts.DB,
+		KitRoot:              opts.KitRoot,
+		ArtifactStoreRoot:    opts.ArtifactStoreRoot,
+		DefaultPublicKey:     opts.DefaultPublicKey,
+		RequireSignature:     opts.RequireSignature,
+		Routes:               opts.Routes,
+		LegacyAPIV1Prefix:    opts.LegacyAPIV1Prefix,
+		AccountAdmin:         opts.AccountAdmin,
+		ActorAuth:            opts.ActorAuth,
+		ProjectAuth:          opts.ProjectAuth,
+		OpenEnvDB:            opts.OpenEnvDB,
+		OnBeforeCopyArtifact: opts.OnBeforeCopyArtifact,
 	}
 }
 
@@ -80,6 +91,10 @@ func NewService(opts Options) *Service {
 func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actorID, actorName, actorType string) (ProductVersion, error) {
 	if strings.TrimSpace(s.KitRoot) == "" {
 		return ProductVersion{}, errors.New("平台尚未配置交付齐套源目录（delivery.kit_root）")
+	}
+	storeBase := strings.TrimSpace(s.ArtifactStoreRoot)
+	if storeBase == "" {
+		return ProductVersion{}, errors.New("未配置版本制品库目录（software.package_root）")
 	}
 	relManifest := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(req.ManifestRelPath)), "/")
 	if relManifest == "" || strings.Contains(relManifest, "..") || strings.ContainsAny(relManifest, "\x00\\") {
@@ -120,28 +135,8 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	}
 	defer prodRoot.Close()
 
-	maxBytes := kitting.MaxArtifactTransferBytes()
-	storeBase := s.ArtifactStoreRoot
-	if storeBase == "" {
-		storeBase = filepath.Join(os.TempDir(), "hiops-version-store")
-	}
-
-	// 1. Stream-verify & transfer all artifacts (O(1) RAM, resumable, rejects 1-byte tamper!).
-	artByID := make(map[string]ArtifactEntry, len(manifest.Artifactory))
-	for i := range manifest.Artifactory {
-		a := &manifest.Artifactory[i]
-		dstPath := filepath.Join(storeBase, "versions", manifest.Product, manifest.Version, a.ID+"-"+filepath.Base(a.Path))
-		sz, verr := StreamVerifyAndCopyFile(prodRoot, a.Path, dstPath, a.ChecksumSHA256, maxBytes)
-		if verr != nil {
-			return ProductVersion{}, verr
-		}
-		a.Size = sz
-		a.StorageLocation = dstPath
-		a.Transferred = true
-		artByID[a.ID] = *a
-	}
-
-	// 2. Load and SHA-256 verify all scripts declared in manifest.
+	// Pre-validate scripts and service files (SQL, rollback SQL, container manifest <= 8 MiB)
+	// BEFORE reserving DB row or touching disk (B16 #4).
 	for i := range manifest.Scripts {
 		sc := &manifest.Scripts[i]
 		rel := strings.TrimPrefix(filepath.ToSlash(sc.Path), "/")
@@ -157,59 +152,182 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 		sc.Content = string(data)
 	}
 
-	// 3. Load read-only version templates & validate every ${PARAM} reference has a param definition.
+	readVersionFile := func(svcName, kind, relPath string) (VersionFile, error) {
+		rel := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(relPath)), "/")
+		if rel == "" || strings.Contains(rel, "..") || strings.ContainsAny(rel, "\x00\\") {
+			return VersionFile{}, fmt.Errorf("服务 %s 的 %s 文件路径无效: %q", svcName, kind, relPath)
+		}
+		info, serr := prodRoot.Stat(filepath.FromSlash(rel))
+		if serr != nil {
+			return VersionFile{}, fmt.Errorf("读取服务 %s 的 %s 文件 %s 失败: %w", svcName, kind, relPath, serr)
+		}
+		if info.IsDir() {
+			return VersionFile{}, fmt.Errorf("服务 %s 的 %s 路径 %s 是目录而非文件", svcName, kind, relPath)
+		}
+		if info.Size() > maxVersionFileBytes {
+			return VersionFile{}, fmt.Errorf("服务 %s 的 %s 文件 %s 超过 8 MiB 上限", svcName, kind, relPath)
+		}
+		data, rerr := prodRoot.ReadFile(filepath.FromSlash(rel))
+		if rerr != nil {
+			return VersionFile{}, fmt.Errorf("读取服务 %s 的 %s 文件 %s 失败: %w", svcName, kind, relPath, rerr)
+		}
+		sum := sha256.Sum256(data)
+		return VersionFile{
+			ID:          store.UID(),
+			ServiceName: svcName,
+			Kind:        kind,
+			RelPath:     relPath,
+			SHA256:      hex.EncodeToString(sum[:]),
+			SizeBytes:   len(data),
+			Content:     string(data),
+		}, nil
+	}
+	var versionFiles []VersionFile
+	for _, svc := range manifest.Services {
+		if strings.TrimSpace(svc.SQLFile) != "" {
+			vf, ferr := readVersionFile(svc.Name, "sql", svc.SQLFile)
+			if ferr != nil {
+				return ProductVersion{}, ferr
+			}
+			versionFiles = append(versionFiles, vf)
+		}
+		if strings.TrimSpace(svc.SQLRollbackFile) != "" {
+			vf, ferr := readVersionFile(svc.Name, "sql_rollback", svc.SQLRollbackFile)
+			if ferr != nil {
+				return ProductVersion{}, ferr
+			}
+			versionFiles = append(versionFiles, vf)
+		}
+		if strings.TrimSpace(svc.ContainerManifest) != "" && !strings.Contains(svc.ContainerManifest, "\n") && !strings.Contains(svc.ContainerManifest, "apiVersion:") {
+			vf, ferr := readVersionFile(svc.Name, "container_manifest", svc.ContainerManifest)
+			if ferr != nil {
+				return ProductVersion{}, ferr
+			}
+			versionFiles = append(versionFiles, vf)
+		}
+	}
+
+	// B16 #1: Phase 1 — Reserve unique version row in DB with status='importing' FIRST
+	// so duplicate versions fail BEFORE copying any file on disk!
+	verID := store.UID()
+	upgradeFromJSON, _ := json.Marshal(manifest.UpgradeFrom)
+	if len(manifest.UpgradeFrom) == 0 {
+		upgradeFromJSON = []byte("[]")
+	}
+	tx1, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return ProductVersion{}, err
+	}
+	defer tx1.Rollback()
+	if _, err := tx1.ExecContext(ctx, `INSERT INTO delivery_product_versions(
+ id, product, name, version, format_version, scope, env_id, status, description,
+ manifest_sha256, manifest_json, upgrade_from, signature, signature_alg, signed_verified, source_dir, created_by
+) VALUES($1,$2,$3,$4,2,$5,'','importing',$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+		verID, manifest.Product, manifest.Name, manifest.Version, ScopePlatform, manifest.Description,
+		manifestDigest, rawManifest, upgradeFromJSON, manifest.Signature, manifest.SignatureAlg, signedVerified, prodRelDir, actorID,
+	); err != nil {
+		var pqErr *pq.Error
+		if errors.As(err, &pqErr) && pqErr.Code == "23505" {
+			return ProductVersion{}, fmt.Errorf("产品版本 %s@%s 已存在（版本不可变，禁止覆盖）", manifest.Product, manifest.Version)
+		}
+		return ProductVersion{}, err
+	}
+	if err := tx1.Commit(); err != nil {
+		return ProductVersion{}, err
+	}
+
+	stagingDir := filepath.Join(storeBase, "versions", ".staging", verID)
+	finalDir := filepath.Join(storeBase, "versions", manifest.Product, manifest.Version)
+	renamedFinal := false
+	committedReady := false
+	defer func() {
+		if !committedReady {
+			_ = os.RemoveAll(stagingDir)
+			if renamedFinal {
+				_ = os.RemoveAll(finalDir)
+			}
+			_, _ = s.DB.ExecContext(context.Background(), `DELETE FROM delivery_product_versions WHERE id=$1 AND status='importing'`, verID)
+		}
+	}()
+
+	// B16 #1.5: Refuse if target directory already exists on disk (e.g. leftover from a crash).
+	if _, serr := os.Stat(finalDir); serr == nil {
+		return ProductVersion{}, fmt.Errorf("版本目标目录已存在，请管理员检查后处理，禁止覆盖：%s", finalDir)
+	}
+
+	// B16 #1.2: Stream-verify & copy all artifacts into stagingDir (O(1) RAM, rejects 1-byte tamper!).
+	maxBytes := kitting.MaxArtifactTransferBytes()
+	artByID := make(map[string]ArtifactEntry, len(manifest.Artifactory))
+	for i := range manifest.Artifactory {
+		a := &manifest.Artifactory[i]
+		if s.OnBeforeCopyArtifact != nil {
+			if hookErr := s.OnBeforeCopyArtifact(i, *a); hookErr != nil {
+				return ProductVersion{}, hookErr
+			}
+		}
+		stagedPath := filepath.Join(stagingDir, a.ID+"-"+filepath.Base(a.Path))
+		sz, verr := StreamVerifyAndCopyFile(prodRoot, a.Path, stagedPath, a.ChecksumSHA256, maxBytes)
+		if verr != nil {
+			return ProductVersion{}, verr
+		}
+		a.Size = sz
+		a.StorageLocation = stagedPath
+		a.Transferred = true
+		artByID[a.ID] = *a
+	}
+
+	// B16 #3: Load read-only version templates & validate every ${PARAM} reference.
+	// Missing template artifact for deployMode='template' with templateRef fails import (no silent skip!).
 	definedParams := make(map[string]bool, len(manifest.Parameters))
 	for _, p := range manifest.Parameters {
 		definedParams[p.Key] = true
 	}
 	for i := range manifest.Services {
 		svc := &manifest.Services[i]
-		if svc.DeployMode == "template" && svc.TemplateRef != "" {
+		if svc.DeployMode == "template" && strings.TrimSpace(svc.TemplateRef) != "" {
 			tplArtID := "art-" + svc.TemplateRef
-			if art, ok := artByID[tplArtID]; ok && art.StorageLocation != "" {
-				rawTpl, rerr := os.ReadFile(art.StorageLocation)
-				if rerr != nil {
-					return ProductVersion{}, fmt.Errorf("读取服务 %s 模板 %s 失败: %w", svc.Name, svc.TemplateRef, rerr)
-				}
-				if err := ValidateTemplateParamRefs(rawTpl, definedParams); err != nil {
-					return ProductVersion{}, fmt.Errorf("服务 %s %w", svc.Name, err)
-				}
-				svc.TemplateDoc = rawTpl
+			art, ok := artByID[tplArtID]
+			if !ok || art.StorageLocation == "" {
+				return ProductVersion{}, fmt.Errorf("服务 %s 按模板部署但缺少模板制品 %s", svc.Name, tplArtID)
 			}
+			rawTpl, rerr := os.ReadFile(art.StorageLocation)
+			if rerr != nil {
+				return ProductVersion{}, fmt.Errorf("读取服务 %s 模板 %s 失败: %w", svc.Name, svc.TemplateRef, rerr)
+			}
+			if err := ValidateTemplateParamRefs(rawTpl, definedParams); err != nil {
+				return ProductVersion{}, fmt.Errorf("服务 %s %w", svc.Name, err)
+			}
+			svc.TemplateDoc = rawTpl
 		}
 	}
 
-	// 4. Persist immutable product version atomically in DB.
+	// B16 #1.3: Atomically rename stagingDir -> finalDir on the same filesystem!
+	if err := os.MkdirAll(filepath.Dir(finalDir), 0o755); err != nil {
+		return ProductVersion{}, fmt.Errorf("创建版本库目录失败: %w", err)
+	}
+	if _, serr := os.Stat(finalDir); serr == nil {
+		return ProductVersion{}, fmt.Errorf("版本目标目录已存在，请管理员检查后处理，禁止覆盖：%s", finalDir)
+	}
+	if _, serr := os.Stat(stagingDir); os.IsNotExist(serr) {
+		if err := os.MkdirAll(stagingDir, 0o755); err != nil {
+			return ProductVersion{}, fmt.Errorf("创建版本暂存目录失败: %w", err)
+		}
+	}
+	if err := os.Rename(stagingDir, finalDir); err != nil {
+		return ProductVersion{}, fmt.Errorf("原子提交版本目录失败: %w", err)
+	}
+	renamedFinal = true
+	for i := range manifest.Artifactory {
+		a := &manifest.Artifactory[i]
+		a.StorageLocation = filepath.Join(finalDir, a.ID+"-"+filepath.Base(a.Path))
+	}
+
+	// Phase 2 DB tx: insert child tables + delivery_version_files and flip status -> 'ready'.
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return ProductVersion{}, err
 	}
 	defer tx.Rollback()
-
-	var existingID string
-	err = tx.QueryRowContext(ctx, `SELECT id FROM delivery_product_versions WHERE product=$1 AND version=$2 AND scope=$3 AND env_id=''`,
-		manifest.Product, manifest.Version, ScopePlatform).Scan(&existingID)
-	if err == nil && existingID != "" {
-		return ProductVersion{}, fmt.Errorf("产品版本 %s@%s 已存在（版本不可变，禁止覆盖）", manifest.Product, manifest.Version)
-	}
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return ProductVersion{}, err
-	}
-
-	verID := store.UID()
-	upgradeFromJSON, _ := json.Marshal(manifest.UpgradeFrom)
-	if len(manifest.UpgradeFrom) == 0 {
-		upgradeFromJSON = []byte("[]")
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_product_versions(
- id, product, name, version, format_version, scope, env_id, description,
- manifest_sha256, manifest_json, upgrade_from, signature, signature_alg, signed_verified, source_dir, created_by
-) VALUES($1,$2,$3,$4,2,$5,'',$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
-		verID, manifest.Product, manifest.Name, manifest.Version, ScopePlatform, manifest.Description,
-		manifestDigest, rawManifest, upgradeFromJSON, manifest.Signature, manifest.SignatureAlg, signedVerified, prodRelDir, actorID,
-	); err != nil {
-		return ProductVersion{}, err
-	}
 
 	for pos, svc := range manifest.Services {
 		depsJSON, _ := json.Marshal(svc.DependsOn)
@@ -288,9 +406,24 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 		}
 	}
 
+	for _, vf := range versionFiles {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_version_files(
+ id, version_id, service_name, kind, rel_path, sha256, content
+) VALUES($1,$2,$3,$4,$5,$6,$7)`,
+			vf.ID, verID, vf.ServiceName, vf.Kind, vf.RelPath, vf.SHA256, vf.Content,
+		); err != nil {
+			return ProductVersion{}, err
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx, `UPDATE delivery_product_versions SET status='ready' WHERE id=$1`, verID); err != nil {
+		return ProductVersion{}, err
+	}
+
 	if err := tx.Commit(); err != nil {
 		return ProductVersion{}, err
 	}
+	committedReady = true
 	s.recordPlatformAudit(ctx, actorID, actorName, actorType, "product_version.import", verID, map[string]any{
 		"product":        manifest.Product,
 		"version":        manifest.Version,
@@ -565,7 +698,55 @@ FROM delivery_version_artifacts WHERE version_id=$1 ORDER BY service_name, artif
 	if err := aRows.Close(); err != nil {
 		return ProductVersion{}, err
 	}
-	return pv, aRows.Err()
+	if err := aRows.Err(); err != nil {
+		return ProductVersion{}, err
+	}
+
+	fRows, err := s.DB.QueryContext(ctx, `SELECT id, version_id, service_name, kind, rel_path, sha256, octet_length(content)
+FROM delivery_version_files WHERE version_id=$1 ORDER BY service_name, kind`, versionID)
+	if err != nil {
+		return ProductVersion{}, err
+	}
+	for fRows.Next() {
+		var vf VersionFile
+		if err := fRows.Scan(&vf.ID, &vf.VersionID, &vf.ServiceName, &vf.Kind, &vf.RelPath, &vf.SHA256, &vf.SizeBytes); err != nil {
+			fRows.Close()
+			return ProductVersion{}, err
+		}
+		pv.Files = append(pv.Files, vf)
+	}
+	if err := fRows.Close(); err != nil {
+		return ProductVersion{}, err
+	}
+	return pv, fRows.Err()
+}
+
+// LoadVersionFileContent reads one immutable file (sql / sql_rollback / container_manifest)
+// from delivery_version_files and re-verifies its SHA-256 integrity (B16 #5).
+func LoadVersionFileContent(ctx context.Context, db *sql.DB, versionID, serviceName, kind string) (relPath, content, digest string, err error) {
+	if db == nil {
+		return "", "", "", errors.New("版本库数据库连接不可用")
+	}
+	versionID = strings.TrimSpace(versionID)
+	serviceName = strings.TrimSpace(serviceName)
+	kind = strings.TrimSpace(kind)
+	if versionID == "" || serviceName == "" || kind == "" {
+		return "", "", "", errors.New("读取版本库文件缺少 versionId / serviceName / kind")
+	}
+	if err := db.QueryRowContext(ctx, `SELECT rel_path, content, sha256
+FROM delivery_version_files
+WHERE version_id=$1 AND service_name=$2 AND kind=$3`, versionID, serviceName, kind).Scan(&relPath, &content, &digest); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", "", "", fmt.Errorf("版本库中缺少服务 %s 的 %s 文件（versionId=%s）", serviceName, kind, versionID)
+		}
+		return "", "", "", err
+	}
+	sum := sha256.Sum256([]byte(content))
+	got := hex.EncodeToString(sum[:])
+	if !strings.EqualFold(got, strings.TrimSpace(digest)) {
+		return "", "", "", fmt.Errorf("版本库文件 %s（%s）摘要校验失败（期望 %s，实际 %s）", relPath, kind, digest, got)
+	}
+	return relPath, content, got, nil
 }
 
 // ListVersions returns product versions visible at platform level (envID=="") or to a specific environment.
@@ -579,10 +760,10 @@ func (s *Service) ListVersions(ctx context.Context, envID, product string, limit
 	)
 	if envID == "" {
 		rows, err = s.DB.QueryContext(ctx, `SELECT id, product, name, version, format_version, scope, env_id, description, manifest_sha256, upgrade_from, signed_verified, signature_alg, created_by, created_at
-FROM delivery_product_versions WHERE scope='platform' AND ($1='' OR product=$1) ORDER BY created_at DESC, id DESC LIMIT $2`, strings.TrimSpace(product), limit)
+FROM delivery_product_versions WHERE scope='platform' AND coalesce(status,'ready')='ready' AND ($1='' OR product=$1) ORDER BY created_at DESC, id DESC LIMIT $2`, strings.TrimSpace(product), limit)
 	} else {
 		rows, err = s.DB.QueryContext(ctx, `SELECT id, product, name, version, format_version, scope, env_id, description, manifest_sha256, upgrade_from, signed_verified, signature_alg, created_by, created_at
-FROM delivery_product_versions WHERE (scope='platform' OR env_id=$1) AND ($2='' OR product=$2) ORDER BY created_at DESC, id DESC LIMIT $3`, envID, strings.TrimSpace(product), limit)
+FROM delivery_product_versions WHERE (scope='platform' OR env_id=$1) AND coalesce(status,'ready')='ready' AND ($2='' OR product=$2) ORDER BY created_at DESC, id DESC LIMIT $3`, envID, strings.TrimSpace(product), limit)
 	}
 	if err != nil {
 		return nil, err

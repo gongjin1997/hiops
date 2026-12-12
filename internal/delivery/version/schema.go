@@ -163,3 +163,25 @@ const SQLRollbackSchema = `
 ALTER TABLE delivery_version_services
   ADD COLUMN IF NOT EXISTS sql_rollback_file text NOT NULL DEFAULT '';
 `
+
+// TwoPhaseAndFilesSchema (Migration v166, B16) adds two-phase import status onto
+// delivery_product_versions and creates delivery_version_files storing verified SQL,
+// rollback SQL, and container manifests inside the version library database.
+const TwoPhaseAndFilesSchema = `
+ALTER TABLE delivery_product_versions
+  ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'ready'
+  CHECK (status IN ('importing', 'ready'));
+
+CREATE TABLE IF NOT EXISTS delivery_version_files (
+  id text PRIMARY KEY,
+  version_id text NOT NULL REFERENCES delivery_product_versions(id) ON DELETE CASCADE,
+  service_name text NOT NULL,
+  kind text NOT NULL CHECK (kind IN ('sql', 'sql_rollback', 'container_manifest')),
+  rel_path text NOT NULL,
+  sha256 text NOT NULL,
+  content text NOT NULL,
+  UNIQUE(version_id, service_name, kind)
+);
+CREATE INDEX IF NOT EXISTS delivery_version_files_ver_idx
+  ON delivery_version_files(version_id, service_name);
+`

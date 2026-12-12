@@ -317,6 +317,8 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 	}
 
 	// Optional Ed25519 signature check (Decision D3: not mandatory by default).
+	// Unmarshal a clean copy from raw so field normalization (e.g. default script action/tier)
+	// never alters the signed canonical manifest bytes.
 	signedVerified := false
 	if m.Signature != "" || requireSig {
 		if m.Signature == "" {
@@ -327,7 +329,8 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 				return ManifestV2{}, "", false, errors.New("未配置用于验签的 Ed25519 公钥")
 			}
 		} else {
-			if !VerifyManifestSignature(m, pubKey) {
+			var rawM ManifestV2
+			if err := json.Unmarshal(raw, &rawM); err != nil || !VerifyManifestSignature(rawM, pubKey) {
 				return ManifestV2{}, "", false, errors.New("产品版本清单签名校验失败（清单可能已被篡改）")
 			}
 			signedVerified = true

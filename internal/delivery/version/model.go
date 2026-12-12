@@ -115,6 +115,19 @@ type ManifestV2 struct {
 	SignatureAlg  string            `json:"signatureAlgorithm,omitempty"`
 }
 
+// VersionFile stores an immutable SQL script, rollback SQL script, or container manifest
+// verified and persisted inside the version library database (B16).
+type VersionFile struct {
+	ID          string `json:"id"`
+	VersionID   string `json:"versionId,omitempty"`
+	ServiceName string `json:"serviceName"`
+	Kind        string `json:"kind"` // "sql", "sql_rollback", "container_manifest"
+	RelPath     string `json:"relPath"`
+	SHA256      string `json:"sha256"`
+	SizeBytes   int    `json:"sizeBytes"`
+	Content     string `json:"-"`
+}
+
 // ProductVersion represents one immutable imported product version record.
 type ProductVersion struct {
 	ID             string            `json:"id"`
@@ -136,6 +149,7 @@ type ProductVersion struct {
 	Parameters     []ParamDefinition `json:"parameters,omitempty"`
 	Scripts        []ScriptEntry     `json:"scripts,omitempty"`
 	Artifacts      []ArtifactEntry   `json:"artifacts,omitempty"`
+	Files          []VersionFile     `json:"files,omitempty"`
 }
 
 // ImportRequest submits a Manifest v2 directory (relative to KitRoot) or explicit manifest path for import.

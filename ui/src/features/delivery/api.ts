@@ -352,6 +352,16 @@ export interface ServiceSpec {
   checks?: CheckSpec[];
 }
 
+export interface VersionFile {
+  id: string;
+  versionId?: string;
+  serviceName: string;
+  kind: "sql" | "sql_rollback" | "container_manifest" | string;
+  relPath: string;
+  sha256: string;
+  sizeBytes?: number;
+}
+
 export interface ProductVersion {
   id: string;
   product: string;
@@ -371,6 +381,7 @@ export interface ProductVersion {
   parameters?: ParamDefinition[];
   scripts?: ScriptEntry[];
   artifacts?: ArtifactEntry[];
+  files?: VersionFile[];
 }
 
 export interface VersionScriptStatus {

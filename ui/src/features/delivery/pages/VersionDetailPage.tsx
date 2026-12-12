@@ -27,6 +27,7 @@ import {
   type ParamDefinition,
   type ScriptEntry,
   type ServiceSpec,
+  type VersionFile,
 } from "../api";
 import { diffActionTone } from "../util";
 import s from "../delivery.module.css";
@@ -116,6 +117,14 @@ export function VersionDetailPage() {
     { key: "tr", title: V.artifactCols.transferred, width: 88, render: (_, r) => (r.transferred ? msg.common.yes : msg.common.no) },
   ];
 
+  const fileCols: Column<VersionFile>[] = [
+    { key: "svc", title: V.fileCols.service, dataIndex: "serviceName", width: 160 },
+    { key: "kind", title: V.fileCols.kind, width: 120, render: (_, r) => <Tag>{V.fileKind[r.kind] ?? r.kind}</Tag> },
+    { key: "path", title: V.fileCols.path, render: (_, r) => <Mono>{r.relPath}</Mono> },
+    { key: "sha", title: V.fileCols.digest, width: 180, render: (_, r) => <CopyText value={r.sha256} /> },
+    { key: "sz", title: V.fileCols.size, width: 108, align: "right", render: (_, r) => <Bytes value={r.sizeBytes} /> },
+  ];
+
   const otherVersions = (allVersions.data ?? []).filter((x) => x.id !== pv.id);
 
   return (
@@ -174,7 +183,11 @@ export function VersionDetailPage() {
             </VStack>
           )}
           {tab === "artifacts" && (
-            <DataTable<ArtifactEntry> columns={artifactCols} data={pv.artifacts ?? []} rowKey={(r) => r.id || `${r.service_name}:${r.name}`} query={ver} empty={{ title: msg.common.empty }} />
+            <VStack gap={16}>
+              <DataTable<ArtifactEntry> columns={artifactCols} data={pv.artifacts ?? []} rowKey={(r) => r.id || `${r.service_name}:${r.name}`} query={ver} empty={{ title: msg.common.empty }} />
+              <SectionTitle>{V.filesTitle}</SectionTitle>
+              <DataTable<VersionFile> columns={fileCols} data={pv.files ?? []} rowKey={(r) => r.id || `${r.serviceName}:${r.kind}`} query={ver} empty={{ title: V.filesEmpty }} />
+            </VStack>
           )}
           {tab === "diff" && (
             <VStack gap={16}>

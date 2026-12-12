@@ -876,6 +876,9 @@ func (c Config) Warnings(s Secrets) []string {
 	if strings.TrimSpace(s.AuditHMACKey) == "" && (!c.Audit.GMHMACEnabled || strings.TrimSpace(s.AuditGMHMACKey) == "") {
 		warnings = append(warnings, "未配置 audit.hmac_key_file（或国密 HMAC 密钥），新写入的审计记录将标记为“未签名”")
 	}
+	if strings.TrimSpace(c.Software.PackageRoot) == "" {
+		warnings = append(warnings, "未配置版本制品库目录（software.package_root / HIOPS_SOFTWARE_PACKAGE_ROOT），将无法引入产品版本")
+	}
 	return warnings
 }
 

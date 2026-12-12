@@ -80,12 +80,12 @@ func (s *Server) buildExecutionAdapter() execution.TemplateStepAdapter {
 
 func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {
 	var in struct {
+		VersionID           string `json:"versionId"`
 		ServiceName         string `json:"serviceName"`
 		ParamSnapshotID     string `json:"paramSnapshotId"`
 		ConnectionURL       string `json:"connectionUrl"`
 		Username            string `json:"username"`
 		Password            string `json:"password"`
-		SourceDir           string `json:"sourceDir"`
 		SQLFile             string `json:"sqlFile"`
 		SQLContent          string `json:"sqlContent"`
 		SQLVersion          string `json:"sqlVersion"`
@@ -120,27 +120,22 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 	}
 	sqlText := strings.TrimSpace(in.SQLContent)
 	if sqlText == "" {
-		if strings.TrimSpace(in.SQLFile) == "" {
-			return execution.DispatchResult{}, errors.New("sqlTool 缺少 sqlFile 或 sqlContent")
+		// B16 #5: Read SQL / rollback SQL exclusively from immutable delivery_version_files and verify SHA-256.
+		if strings.TrimSpace(in.VersionID) == "" || strings.TrimSpace(in.ServiceName) == "" {
+			return execution.DispatchResult{}, errors.New("sqlTool 缺少 sqlContent 或版本库引用（versionId / serviceName）")
 		}
-		kitRoot := strings.TrimSpace(s.options.Delivery.VersionSourceDir)
-		if kitRoot == "" {
-			return execution.DispatchResult{}, errors.New("未配置交付版本根目录，无法读取 SQL 文件")
+		kind := "sql"
+		if in.IsRollback {
+			kind = "sql_rollback"
 		}
-		absRoot, err := filepath.Abs(kitRoot)
-		if err != nil {
-			return execution.DispatchResult{}, err
+		_, content, _, ferr := version.LoadVersionFileContent(ctx, s.DB, in.VersionID, in.ServiceName, kind)
+		if ferr != nil {
+			return execution.DispatchResult{}, ferr
 		}
-		rel := filepath.Clean(filepath.Join(filepath.FromSlash(strings.TrimPrefix(in.SourceDir, "/")), filepath.FromSlash(strings.TrimPrefix(in.SQLFile, "/"))))
-		full := filepath.Join(absRoot, rel)
-		if !strings.HasPrefix(full, absRoot+string(filepath.Separator)) && full != absRoot {
-			return execution.DispatchResult{}, errors.New("sqlFile 路径越界")
+		sqlText = strings.TrimSpace(content)
+		if sqlText == "" {
+			return execution.DispatchResult{}, fmt.Errorf("版本库中服务 %s 的 %s 文件内容为空", in.ServiceName, kind)
 		}
-		b, err := os.ReadFile(full)
-		if err != nil {
-			return execution.DispatchResult{}, fmt.Errorf("读取 SQL 文件失败: %w", err)
-		}
-		sqlText = string(b)
 	}
 
 	dsn, _, err := sqlstep.TargetDSN(in.ConnectionURL, in.Username, in.Password, "")
