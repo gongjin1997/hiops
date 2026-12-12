@@ -217,6 +217,12 @@ ON CONFLICT(env_id, product, service_name) DO UPDATE SET
 			p.Service = strings.TrimSpace(p.Service)
 		}
 		isSens := p.Sensitive || sensitiveByKey[paramLookupKey(scope, p.Service, p.Key)]
+		var priorRaw string
+		var priorSens bool
+		priorErr := tx.QueryRowContext(ctx, `SELECT value_text, sensitive FROM delivery_site_param_values
+ WHERE env_id=$1 AND product=$2 AND scope=$3 AND service_name=$4 AND param_key=$5`,
+			envID, req.Product, scope, p.Service, p.Key).Scan(&priorRaw, &priorSens)
+		existed := priorErr == nil
 		storedVal := p.Value
 		if isSens && storedVal != "" {
 			enc, eerr := s.encryptSecret(envID+":"+req.Product+":"+p.Key, storedVal)
@@ -233,6 +239,32 @@ ON CONFLICT(env_id, product, scope, service_name, param_key) DO UPDATE SET
 			store.UID(), envID, req.Product, scope, p.Service, p.Key, storedVal, isSens, actorID,
 		); err != nil {
 			return SitePlanView{}, err
+		}
+		// Record into unified delivery_param_history when available (P5-24 G04).
+		var hasHistTable bool
+		if err := tx.QueryRowContext(ctx, `SELECT to_regclass('delivery_param_history') IS NOT NULL`).Scan(&hasHistTable); err == nil && hasHistTable {
+			histAction := "create"
+			if existed {
+				histAction = "update"
+			}
+			oldDisp := priorRaw
+			if (priorSens || isSens) && oldDisp != "" {
+				oldDisp = "已设置"
+			}
+			newDisp := p.Value
+			if isSens && newDisp != "" {
+				newDisp = "已设置"
+			}
+			histActor := strings.TrimSpace(actorName)
+			if histActor == "" {
+				histActor = actorID
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_param_history(
+ id, env_id, category, scope, service_name, param_key, action, old_value, new_value, sensitive, description, actor_id, actor_name, created_at
+) VALUES($1,$2,'site_plan',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now())`,
+				store.UID(), envID, scope, p.Service, p.Key, histAction, oldDisp, newDisp, isSens, req.Product, actorID, histActor); err != nil {
+				return SitePlanView{}, err
+			}
 		}
 	}
 

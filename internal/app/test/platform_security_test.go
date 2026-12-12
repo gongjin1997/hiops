@@ -1923,3 +1923,116 @@ func TestDeliveryDomainFieldErrorsPostgres(t *testing.T) {
 	assertFieldErr("POST", "/api/v1/environments/main/artifact-rulesets", map[string]any{"name": ""}, "name")
 	assertFieldErr("POST", "/api/v1/environments/main/artifact-rules", map[string]any{"rulesetId": "", "name": "", "nameCn": "", "storageRule": ""}, "rulesetId")
 }
+
+// TestDeliveryParamsG04AndK02Postgres verifies P5-24 G04 & K02 end-to-end:
+// - global/service/spec param CRUD, batch import, secret masking, audited reveal;
+// - K02 rejects foreign appid with 422 VALIDATION_FAILED (details.fields.appid);
+// - unified parameter history records mutations from both /delivery/params/* and /site/plan with secrets redacted.
+func TestDeliveryParamsG04AndK02Postgres(t *testing.T) {
+	_, h := projectionServer(t, Options{})
+	admin := loginProjectionUser(t, h, "admin")
+
+	// 1. K02: foreign appid rejected with 422 + field error on appid.
+	var k02Err struct {
+		Error struct {
+			Code    string `json:"code"`
+			Details struct {
+				Fields []httpx.FieldError `json:"fields"`
+			} `json:"details"`
+		} `json:"error"`
+	}
+	identityRequest(t, h, "POST", "/api/v1/environments/main/delivery/params/global", map[string]any{
+		"appid": "wrong-env", "key": "APP_PORT", "value": "8080",
+	}, admin, http.StatusUnprocessableEntity, &k02Err)
+	if k02Err.Error.Code != httpx.ErrCodeValidationFailed || len(k02Err.Error.Details.Fields) == 0 || k02Err.Error.Details.Fields[0].Field != "appid" {
+		t.Fatalf("expected K02 field error on appid, got %+v", k02Err)
+	}
+
+	// 2. Create sensitive global param (main) + shared ALL param; list masks secret; reveal returns plaintext & writes audit.
+	var createdGlobal struct {
+		ID        string `json:"id"`
+		AppID     string `json:"appid"`
+		Sensitive bool   `json:"sensitive"`
+		HasValue  bool   `json:"hasValue"`
+		Value     string `json:"value"`
+	}
+	identityRequest(t, h, "POST", "/api/v1/environments/main/delivery/params/global", map[string]any{
+		"appid": "main", "key": "DB_SECRET", "value": "TopSecret!99", "sensitive": true, "description": "库口令",
+	}, admin, http.StatusCreated, &createdGlobal)
+	if createdGlobal.ID == "" || !createdGlobal.Sensitive || !createdGlobal.HasValue || createdGlobal.Value != "" {
+		t.Fatalf("unexpected created global secret view: %+v", createdGlobal)
+	}
+	identityRequest(t, h, "POST", "/api/v1/environments/main/delivery/params/global/import", map[string]any{
+		"items": []map[string]any{{"appid": "ALL", "key": "REGION", "value": "cn-east"}},
+	}, admin, http.StatusOK, nil)
+
+	var revealed struct {
+		Value string `json:"value"`
+	}
+	identityRequest(t, h, "POST", "/api/v1/environments/main/delivery/params/global/"+createdGlobal.ID+"/reveal", map[string]any{
+		"reason": "现场排查核对",
+	}, admin, http.StatusOK, &revealed)
+	if revealed.Value != "TopSecret!99" {
+		t.Fatalf("expected revealed secret, got %q", revealed.Value)
+	}
+
+	// 3. Service param create + update + reveal.
+	var createdSvc struct {
+		ID string `json:"id"`
+	}
+	identityRequest(t, h, "POST", "/api/v1/environments/main/delivery/params/services", map[string]any{
+		"appid": "main", "mapping": "order-api", "key": "RATE_LIMIT", "value": "200", "description": "限流阈值",
+	}, admin, http.StatusCreated, &createdSvc)
+	identityRequest(t, h, "PUT", "/api/v1/environments/main/delivery/params/services/"+createdSvc.ID, map[string]any{
+		"appid": "main", "mapping": "order-api", "key": "RATE_LIMIT", "value": "350", "description": "扩容调大",
+	}, admin, http.StatusOK, nil)
+
+	// 4. Spec param create + invalid unit rejected with 422 field error.
+	identityRequest(t, h, "POST", "/api/v1/environments/main/delivery/params/specs", map[string]any{
+		"serviceName": "order-api", "appId": "main", "templateMatch": "order-api", "parameterName": "default",
+		"cpuApply": "bad-cpu", "cpuLimit": "1", "memoryApply": "512Mi", "memoryLimit": "1Gi", "nodeApply": 2,
+	}, admin, http.StatusUnprocessableEntity, nil)
+	var createdSpec struct {
+		ID string `json:"id"`
+	}
+	identityRequest(t, h, "POST", "/api/v1/environments/main/delivery/params/specs", map[string]any{
+		"serviceName": "order-api", "appId": "main", "templateMatch": "order-api", "parameterName": "default",
+		"cpuApply": "500m", "cpuLimit": "2", "memoryApply": "512Mi", "memoryLimit": "2Gi", "nodeApply": 2,
+	}, admin, http.StatusCreated, &createdSpec)
+
+	// 5. Site plan parameter save also writes to unified delivery_param_history.
+	identityRequest(t, h, "PUT", "/api/v1/environments/main/site/plan", map[string]any{
+		"product": "sample-erp",
+		"parameters": []map[string]any{
+			{"key": "ORDER_PORT", "scope": "service", "service": "order-api", "value": "18080"},
+		},
+	}, admin, http.StatusOK, nil)
+
+	// 6. History contains all categories and never exposes raw secret value!
+	var hist struct {
+		Items []struct {
+			Category  string `json:"category"`
+			ParamKey  string `json:"paramKey"`
+			Action    string `json:"action"`
+			OldValue  string `json:"oldValue"`
+			NewValue  string `json:"newValue"`
+			Sensitive bool   `json:"sensitive"`
+		} `json:"items"`
+	}
+	identityRequest(t, h, "GET", "/api/v1/environments/main/delivery/params/history?limit=50", nil, admin, http.StatusOK, &hist)
+	if len(hist.Items) < 5 {
+		t.Fatalf("expected >=5 parameter history entries, got %d: %+v", len(hist.Items), hist.Items)
+	}
+	cats := map[string]bool{}
+	for _, it := range hist.Items {
+		cats[it.Category] = true
+		if it.ParamKey == "DB_SECRET" && (strings.Contains(it.NewValue, "TopSecret") || it.NewValue != "已设置") {
+			t.Fatalf("secret leaked or unredacted in param history: %+v", it)
+		}
+	}
+	for _, wantCat := range []string{"global", "service", "spec", "site_plan"} {
+		if !cats[wantCat] {
+			t.Fatalf("expected history category %q in %+v", wantCat, cats)
+		}
+	}
+}

@@ -1362,6 +1362,14 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 	s.ProductVersionService().RegisterRoutes(m)
 	siteSvc := s.SiteService()
 	siteSvc.RegisterRoutes(m)
+	parameter.API{
+		ControlDB:         s.DB,
+		CredentialKey:     s.options.Delivery.CredentialKey,
+		Routes:            s.routes,
+		LegacyAPIV1Prefix: legacyAPIV1Prefix,
+		EnvDB:             envDBOpener,
+		ProjectAuth:       iamSvc.Project,
+	}.RegisterRoutes(m)
 	k8s.API{
 		DB:                s.DB,
 		CredentialKey:     s.options.Delivery.CredentialKey,

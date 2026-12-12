@@ -52,6 +52,14 @@ func RegisterGlobalParameters(mux *http.ServeMux, base wire.Service, wrap func(h
 				wire.Write(w, r, wire.Bad("请求体格式错误"))
 				return
 			}
+			if method == http.MethodPut || method == http.MethodDelete {
+				normApp, ok := ValidateAppScope(r.PathValue("project"), r.Header.Get("ops-appid"), wire.Str(in["appid"]))
+				if !ok {
+					httpx.FailField(w, "appid", "应用不属于本环境")
+					return
+				}
+				in["appid"] = normApp
+			}
 			preparation.WriteTx(base, w, r, func(tx *sql.Tx) (wire.Result, error) {
 				if method == "GET" {
 					return s.readGlobalParameters(tx, r, in, opts)
@@ -109,6 +117,11 @@ func (s service) readGlobalParameters(tx *sql.Tx, r *http.Request, in wire.Objec
 }
 
 func (s service) writeGlobalParameter(tx *sql.Tx, r *http.Request, in wire.Object, opts wire.Options) (wire.Result, error) {
+	if normApp, ok := ValidateAppScope(r.PathValue("project"), r.Header.Get("ops-appid"), wire.Str(in["appid"])); !ok {
+		return wire.Bad("应用不属于本环境"), nil
+	} else {
+		in["appid"] = normApp
+	}
 	return mutateGlobalParameter(r.Context(), tx, r.Method, r.PathValue("project"), wire.Actor(r), in, opts, false)
 }
 
@@ -139,6 +152,14 @@ func mutateGlobalParameter(ctx context.Context, tx *sql.Tx, method, env, user st
 	key, app := wire.Str(in["key"]), wire.Str(in["appid"])
 	if !wire.RuleVariable.MatchString(key) || !wire.RuleVariable.MatchString(app) {
 		return wire.Bad("appid和key须为1到64位英文、数字、点、下划线或短横线"), nil
+	}
+	if strings.EqualFold(app, "ALL") {
+		app = "ALL"
+	} else if !deploymentInput && strings.TrimSpace(env) != "" && app != strings.TrimSpace(env) {
+		// Allow legacy single-app alias when set explicitly via deploymentInput; interactive mutations enforce K02.
+		if _, ok := ValidateAppScope(env, "", app); !ok {
+			return wire.Bad("应用不属于本环境"), nil
+		}
 	}
 	if err := preparation.Lock(ctx, tx, "parameters"); err != nil {
 		return wire.Result{}, err

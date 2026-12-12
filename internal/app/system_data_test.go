@@ -124,11 +124,13 @@ func TestEnvironmentParametersSnapshotAndPermissions(t *testing.T) {
 	if hit("GET", param, nil, 200)["code"] == "200" {
 		t.Fatal("missing application filter")
 	}
-	entry := map[string]any{"key": "env.port", "appid": "svc", "value": "8080", "description": "端口"}
+	// K02: foreign appid not belonging to the active environment or ALL must be rejected with 422.
+	hit("PUT", param, map[string]any{"key": "env.orphan", "appid": "foreign-svc", "value": "x"}, 422)
+	entry := map[string]any{"key": "env.port", "appid": "main", "value": "8080", "description": "端口"}
 	if hit("PUT", param, entry, 200)["code"] != "200" {
 		t.Fatal("save")
 	}
-	secret := map[string]any{"key": "env.token", "appid": "svc", "encrypt": true, "value": "synthetic-parameter-secret"}
+	secret := map[string]any{"key": "env.token", "appid": "main", "encrypt": true, "value": "synthetic-parameter-secret"}
 	if hit("PUT", param, secret, 200)["code"] != "200" {
 		t.Fatal("encrypt")
 	}
@@ -136,17 +138,17 @@ func TestEnvironmentParametersSnapshotAndPermissions(t *testing.T) {
 	if len(values) != 2 {
 		t.Fatal(values)
 	}
-	if hit("GET", param+"?extAppids=svc&key=env.token", nil, 200)["data"].([]any)[0].(map[string]any)["value"] != "********" {
+	if hit("GET", param+"?extAppids=main&key=env.token", nil, 200)["data"].([]any)[0].(map[string]any)["value"] != "********" {
 		t.Fatal("unmasked read")
 	}
 	create := hit("POST", wire.Prefix, map[string]string{"name": "参数验收", "type": "deploy", "version": "1.0"}, 200)
 	if create["code"] != "200" {
 		t.Fatal(create)
 	}
-	if _, err = envDB.Exec("INSERT INTO delivery_services(id,service_name,template_match,app_id,deploy_type,test_type) VALUES('param-template','服务','service','svc','iac','0')"); err != nil {
+	if _, err = envDB.Exec("INSERT INTO delivery_services(id,service_name,template_match,app_id,deploy_type,test_type) VALUES('param-template','服务','service','main','iac','0')"); err != nil {
 		t.Fatal(err)
 	}
-	step := map[string]any{"templateList": []map[string]string{{"id": "install", "name": "服务", "appid": "svc", "deployType": "iac", "serviceName": "服务", "mapping": "service"}}}
+	step := map[string]any{"templateList": []map[string]string{{"id": "install", "name": "服务", "appid": "main", "deployType": "iac", "serviceName": "服务", "mapping": "service"}}}
 	hit("POST", wire.Prefix+"/progress/preparation", map[string]any{"id": create["data"], "stage": "9", "stageStatus": "ok", "stageProperties": step}, 200)
 	if prepared := hit("POST", delivery.ServicePrefix+"/init?projectId="+create["data"].(string), nil, 200); prepared["code"] != "200" {
 		t.Fatal(prepared)
@@ -157,12 +159,12 @@ func TestEnvironmentParametersSnapshotAndPermissions(t *testing.T) {
 	}
 	secret["value"] = "********"
 	hit("PUT", param, secret, 200)
-	if v := hit("GET", param+"?extAppids=svc&key=env.token&decrypt=true", nil, 200)["data"].([]any)[0].(map[string]any)["value"]; v != "synthetic-parameter-secret" {
+	if v := hit("GET", param+"?extAppids=main&key=env.token&decrypt=true", nil, 200)["data"].([]any)[0].(map[string]any)["value"]; v != "synthetic-parameter-secret" {
 		t.Fatal("decrypt after masked edit")
 	}
 	setTestPlatformAdmin(t, db, "initial-admin", false)
 	setTestEnvRole(t, db, "main", "initial-admin", "viewer")
-	hit("GET", param+"?extAppids=svc&decrypt=true", nil, 403)
+	hit("GET", param+"?extAppids=main&decrypt=true", nil, 403)
 	hit("PUT", param, entry, 403)
 	setTestPlatformAdmin(t, db, "initial-admin", true)
 	setTestEnvRole(t, db, "main", "initial-admin", "admin")

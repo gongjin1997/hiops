@@ -18,6 +18,10 @@ export const deliveryKeys = {
   versionDiff: (fromId: string, toId: string) => ["platform", "delivery", "version-diff", fromId, toId] as const,
   sitePlan: (env: string, product: string, versionId: string) => [env, "delivery", "site-plan", product, versionId] as const,
   certs: (env: string) => [env, "delivery", "certs"] as const,
+  globalParams: (env: string) => [env, "delivery", "global-params"] as const,
+  serviceParams: (env: string) => [env, "delivery", "service-params"] as const,
+  specParams: (env: string) => [env, "delivery", "spec-params"] as const,
+  paramHistory: (env: string, category: string, q: string) => [env, "delivery", "param-history", category, q] as const,
   precheck: (env: string, versionId: string) => [env, "delivery", "precheck", versionId] as const,
   inventory: (env: string, product: string, serviceName: string) => [env, "delivery", "inventory", product, serviceName] as const,
   runningSpecs: (env: string, product: string) => [env, "delivery", "running-specs", product] as const,
@@ -557,6 +561,104 @@ export const useSiteCerts = (env: string, enabled = true) =>
 
 export const upsertSiteCert = (env: string, body: { name: string; serviceName?: string; subject?: string; expiresAt: string }) =>
   api.post<SiteCertificate>(envApi(env, "/site/certificates"), body, { idempotencyKey: newIdempotencyKey() });
+
+// ───────────── 工程参数新接口与参数历史（G04 / K02） ─────────────
+
+export interface GlobalParamItem {
+  id: string;
+  appid: string;
+  key: string;
+  value?: string;
+  sensitive: boolean;
+  hasValue: boolean;
+  description?: string;
+  updatedBy?: string;
+  updatedAt: string;
+}
+
+export interface ServiceParamItem {
+  id: string;
+  appid: string;
+  mapping: string;
+  key: string;
+  value?: string;
+  sensitive: boolean;
+  hasValue: boolean;
+  description?: string;
+  updatedBy?: string;
+  updatedAt: string;
+}
+
+export interface ParamHistoryEntry {
+  id: string;
+  envId: string;
+  category: string;
+  scope: string;
+  serviceName?: string;
+  paramKey: string;
+  action: string;
+  oldValue?: string;
+  newValue?: string;
+  sensitive: boolean;
+  description?: string;
+  actorId?: string;
+  actorName?: string;
+  createdAt: string;
+}
+
+export const useDeliveryGlobalParams = (env: string, enabled = true) =>
+  useQuery({
+    queryKey: deliveryKeys.globalParams(env),
+    queryFn: () => api.get<{ items: GlobalParamItem[] }>(envApi(env, "/delivery/params/global")),
+    select: (d) => itemsOf(d),
+    enabled: enabled && !!env,
+  });
+
+export const saveDeliveryGlobalParam = (
+  env: string,
+  id: string | undefined,
+  body: { appid: string; key: string; value: string; description?: string; sensitive?: boolean },
+) =>
+  id
+    ? api.put<GlobalParamItem>(envApi(env, `/delivery/params/global/${enc(id)}`), body)
+    : api.post<GlobalParamItem>(envApi(env, "/delivery/params/global"), body, { idempotencyKey: newIdempotencyKey() });
+
+export const deleteDeliveryGlobalParam = (env: string, id: string) =>
+  api.delete<unknown>(envApi(env, `/delivery/params/global/${enc(id)}`));
+
+export const revealDeliveryGlobalParam = (env: string, id: string, reason = "") =>
+  api.post<{ id: string; key: string; value: string }>(envApi(env, `/delivery/params/global/${enc(id)}/reveal`), { reason });
+
+export const useDeliveryServiceParams = (env: string, enabled = true) =>
+  useQuery({
+    queryKey: deliveryKeys.serviceParams(env),
+    queryFn: () => api.get<{ items: ServiceParamItem[] }>(envApi(env, "/delivery/params/services")),
+    select: (d) => itemsOf(d),
+    enabled: enabled && !!env,
+  });
+
+export const saveDeliveryServiceParam = (
+  env: string,
+  id: string | undefined,
+  body: { appid: string; mapping: string; key: string; value: string; description?: string; sensitive?: boolean },
+) =>
+  id
+    ? api.put<ServiceParamItem>(envApi(env, `/delivery/params/services/${enc(id)}`), body)
+    : api.post<ServiceParamItem>(envApi(env, "/delivery/params/services"), body, { idempotencyKey: newIdempotencyKey() });
+
+export const deleteDeliveryServiceParam = (env: string, id: string) =>
+  api.delete<unknown>(envApi(env, `/delivery/params/services/${enc(id)}`));
+
+export const revealDeliveryServiceParam = (env: string, id: string, reason = "") =>
+  api.post<{ id: string; key: string; value: string }>(envApi(env, `/delivery/params/services/${enc(id)}/reveal`), { reason });
+
+export const useDeliveryParamHistory = (env: string, category: string, q: string, enabled = true) =>
+  useQuery({
+    queryKey: deliveryKeys.paramHistory(env, category, q),
+    queryFn: () => api.get<{ items: ParamHistoryEntry[] }>(envApi(env, "/delivery/params/history"), { query: { category: category || undefined, q: q || undefined, limit: 100 } }),
+    select: (d) => itemsOf(d),
+    enabled: enabled && !!env,
+  });
 
 export const useLatestPrecheck = (env: string, versionId: string | undefined, enabled = true) =>
   useQuery({

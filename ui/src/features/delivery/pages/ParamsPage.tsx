@@ -1,12 +1,14 @@
 // 工程参数（DESIGN.md 7.10，P1）：部署规划（使用共享 HostPicker）、环境参数、服务参数、结构化规格参数（D26）、证书到期、参数历史。
 import { useMemo, useState } from "react";
 import { useParams } from "react-router";
-import { Button, Form, Input, InputNumber, Select } from "antd";
+import { App, Button, DatePicker, Form, Input, InputNumber, Select, Switch } from "antd";
+import type { Dayjs } from "dayjs";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { Card, CardBody } from "@/components/Card/Card";
+import { useConfirm } from "@/components/Overlay/Confirm";
 import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
-import { Mono, Time } from "@/components/Display/Display";
+import { CopyText, Mono, Time } from "@/components/Display/Display";
 import { HostPicker } from "@/components/HostPicker/HostPicker";
 import { HStack, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
@@ -19,17 +21,29 @@ import { usePermissions } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { useAction } from "@/lib/query/action";
 import {
+  deleteDeliveryGlobalParam,
+  deleteDeliveryServiceParam,
   deliveryKeys,
+  revealDeliveryGlobalParam,
+  revealDeliveryServiceParam,
+  saveDeliveryGlobalParam,
+  saveDeliveryServiceParam,
   saveSitePlan,
   upsertSiteCert,
+  useDeliveryGlobalParams,
+  useDeliveryParamHistory,
+  useDeliveryServiceParams,
   useDynamicGroupOptions,
   useEnvVersions,
   useProductVersion,
   useRunningSpecs,
   useSiteCerts,
   useSitePlan,
+  type GlobalParamItem,
+  type ParamHistoryEntry,
   type ParamValueView,
   type ServiceBinding,
+  type ServiceParamItem,
   type SiteCertificate,
 } from "../api";
 import { certStatusTone, formatSpecQuantity, parseSpecQuantity } from "../util";
@@ -43,6 +57,8 @@ export function ParamsPage() {
   const { tab = "plan" } = useParams<{ tab?: string }>();
   const perms = usePermissions(env);
   const canWrite = perms.has("delivery.param:write");
+  const confirm = useConfirm();
+  const { modal } = App.useApp();
 
   const versions = useEnvVersions(env);
   const [selectedVersionId, setSelectedVersionId] = useState<string>("");
@@ -54,9 +70,29 @@ export function ParamsPage() {
   const certs = useSiteCerts(env, tab === "certs");
   const runningSpecs = useRunningSpecs(env, product, tab === "spec" && !!product);
   const dynamicGroups = useDynamicGroupOptions(env);
+  const globalParams = useDeliveryGlobalParams(env, tab === "environment");
+  const serviceParams = useDeliveryServiceParams(env, tab === "service");
 
   const [search, setSearch] = useState("");
   const [svcFilter, setSvcFilter] = useState<string | undefined>(undefined);
+  const [histCat, setHistCat] = useState<string>("");
+  const [histQ, setHistQ] = useState("");
+  const paramHistory = useDeliveryParamHistory(env, histCat, histQ, tab === "history");
+
+  const [editCustom, setEditCustom] = useState<{
+    kind: "global" | "service";
+    id?: string;
+    key?: string;
+    sensitive?: boolean;
+  } | null>(null);
+  const [customForm] = Form.useForm<{
+    appid: string;
+    mapping?: string;
+    key: string;
+    value: string;
+    description?: string;
+    sensitive?: boolean;
+  }>();
   const [editBinding, setEditBinding] = useState<{ serviceName: string; current?: ServiceBinding } | null>(null);
   const [bindingHosts, setBindingHosts] = useState<string[]>([]);
   const [bindingForm] = Form.useForm<{ targetEnvironment: string; dynamicGroupId?: string; replicas: number; port?: number; workPath?: string }>();
@@ -77,12 +113,12 @@ export function ParamsPage() {
   }>();
 
   const [certOpen, setCertOpen] = useState(false);
-  const [certForm] = Form.useForm<{ name: string; serviceName?: string; subject?: string; expiresAt: string }>();
+  const [certForm] = Form.useForm<{ name: string; serviceName?: string; subject?: string; expiresAt?: Dayjs }>();
 
   const savePlan = useAction(
     (payload: Parameters<typeof saveSitePlan>[1]) => saveSitePlan(env, payload),
     {
-      invalidate: [deliveryKeys.sitePlan(env, product, activeVersionId)],
+      invalidate: [deliveryKeys.sitePlan(env, product, activeVersionId), [env, "delivery", "param-history"]],
       success: P.saved,
       onSuccess: () => {
         setEditBinding(null);
@@ -104,6 +140,69 @@ export function ParamsPage() {
       },
     },
   );
+
+  const saveCustomGlobal = useAction(
+    (v: { id?: string; appid: string; key: string; value: string; description?: string; sensitive?: boolean }) =>
+      saveDeliveryGlobalParam(env, v.id, {
+        appid: v.appid,
+        key: v.key,
+        value: v.value,
+        description: v.description,
+        sensitive: v.sensitive,
+      }),
+    {
+      invalidate: [deliveryKeys.globalParams(env), [env, "delivery", "param-history"]],
+      success: P.saved,
+      form: customForm,
+      onSuccess: () => {
+        setEditCustom(null);
+        customForm.resetFields();
+      },
+    },
+  );
+
+  const saveCustomService = useAction(
+    (v: { id?: string; appid: string; mapping: string; key: string; value: string; description?: string; sensitive?: boolean }) =>
+      saveDeliveryServiceParam(env, v.id, {
+        appid: v.appid,
+        mapping: v.mapping,
+        key: v.key,
+        value: v.value,
+        description: v.description,
+        sensitive: v.sensitive,
+      }),
+    {
+      invalidate: [deliveryKeys.serviceParams(env), [env, "delivery", "param-history"]],
+      success: P.saved,
+      form: customForm,
+      onSuccess: () => {
+        setEditCustom(null);
+        customForm.resetFields();
+      },
+    },
+  );
+
+  const delGlobal = useAction((id: string) => deleteDeliveryGlobalParam(env, id), {
+    invalidate: [deliveryKeys.globalParams(env), [env, "delivery", "param-history"]],
+    success: P.deleted,
+  });
+
+  const delService = useAction((id: string) => deleteDeliveryServiceParam(env, id), {
+    invalidate: [deliveryKeys.serviceParams(env), [env, "delivery", "param-history"]],
+    success: P.deleted,
+  });
+
+  const revealGlobal = useAction((id: string) => revealDeliveryGlobalParam(env, id), {
+    onSuccess: (res) => {
+      modal.info({ title: P.revealTitle(res.key), content: <CopyText value={res.value} /> });
+    },
+  });
+
+  const revealService = useAction((id: string) => revealDeliveryServiceParam(env, id), {
+    onSuccess: (res) => {
+      modal.info({ title: P.revealTitle(res.key), content: <CopyText value={res.value} /> });
+    },
+  });
 
   const bindingBySvc = useMemo(() => new Map((plan.data?.bindings ?? []).map((b) => [b.serviceName, b])), [plan.data]);
   const runningBySvc = useMemo(() => new Map((runningSpecs.data ?? []).map((r) => [r.serviceName, r])), [runningSpecs.data]);
@@ -269,6 +368,174 @@ export function ParamsPage() {
     },
   ];
 
+  const openNewCustomParam = (kind: "global" | "service") => {
+    customForm.resetFields();
+    customForm.setFieldsValue({ appid: env, mapping: svcFilter || services[0]?.name || "", sensitive: false });
+    setEditCustom({ kind });
+  };
+
+  const openEditGlobalParam = (item: GlobalParamItem) => {
+    customForm.setFieldsValue({
+      appid: item.appid === "ALL" ? "ALL" : env,
+      key: item.key,
+      value: item.sensitive ? "" : item.value ?? "",
+      description: item.description ?? "",
+      sensitive: item.sensitive,
+    });
+    setEditCustom({ kind: "global", id: item.id, key: item.key, sensitive: item.sensitive });
+  };
+
+  const openEditServiceParam = (item: ServiceParamItem) => {
+    customForm.setFieldsValue({
+      appid: item.appid === "ALL" ? "ALL" : env,
+      mapping: item.mapping,
+      key: item.key,
+      value: item.sensitive ? "" : item.value ?? "",
+      description: item.description ?? "",
+      sensitive: item.sensitive,
+    });
+    setEditCustom({ kind: "service", id: item.id, key: item.key, sensitive: item.sensitive });
+  };
+
+  const filteredGlobalParams = useMemo(() => {
+    const kw = search.trim().toLowerCase();
+    return (globalParams.data ?? []).filter(
+      (r) => !kw || r.key.toLowerCase().includes(kw) || (r.description ?? "").toLowerCase().includes(kw),
+    );
+  }, [globalParams.data, search]);
+
+  const filteredServiceParams = useMemo(() => {
+    const kw = search.trim().toLowerCase();
+    return (serviceParams.data ?? []).filter((r) => {
+      if (svcFilter && r.mapping !== svcFilter) return false;
+      if (!kw) return true;
+      return r.key.toLowerCase().includes(kw) || r.mapping.toLowerCase().includes(kw);
+    });
+  }, [serviceParams.data, search, svcFilter]);
+
+  const globalCols: Column<GlobalParamItem>[] = [
+    { key: "k", title: P.paramCols.key, render: (_, r) => <Mono>{r.key}</Mono> },
+    {
+      key: "app",
+      title: P.paramScopeApp,
+      width: 112,
+      render: (_, r) => <Tag>{r.appid === "ALL" ? P.scopeAllEnvs : P.scopeCurrentEnv}</Tag>,
+    },
+    {
+      key: "val",
+      title: P.paramCols.value,
+      render: (_, r) =>
+        r.sensitive ? (
+          <StatusDot tone={r.hasValue ? "success" : "neutral"}>{r.hasValue ? P.sensitive : P.notSet}</StatusDot>
+        ) : r.value ? (
+          <Mono>{r.value}</Mono>
+        ) : (
+          <span className={s.muted}>{P.notSet}</span>
+        ),
+    },
+    { key: "desc", title: P.paramDesc, ellipsis: true, render: (_, r) => r.description || msg.common.empty },
+    { key: "upd", title: P.paramCols.updatedAt, width: 170, render: (_, r) => <Time value={r.updatedAt} /> },
+    {
+      key: "ops",
+      title: P.paramCols.actions,
+      width: 196,
+      render: (_, r) => (
+        <RowActions
+          actions={[
+            canWrite && r.sensitive && r.hasValue
+              ? { key: "rev", label: P.reveal, onClick: () => void revealGlobal.mutateAsync(r.id) }
+              : false,
+            canWrite ? { key: "ed", label: P.edit, onClick: () => openEditGlobalParam(r) } : false,
+            canWrite
+              ? {
+                  key: "del",
+                  label: msg.common.delete,
+                  danger: true,
+                  onClick: () =>
+                    void confirm({
+                      title: P.deleteParamTitle(r.key),
+                      content: P.deleteParamBody,
+                      danger: true,
+                      okText: msg.common.delete,
+                      onOk: async () => {
+                        await delGlobal.mutateAsync(r.id);
+                      },
+                    }),
+                }
+              : false,
+          ]}
+        />
+      ),
+    },
+  ];
+
+  const serviceParamCols: Column<ServiceParamItem>[] = [
+    { key: "k", title: P.paramCols.key, render: (_, r) => <Mono>{r.key}</Mono> },
+    { key: "map", title: P.paramMapping, width: 150, dataIndex: "mapping" },
+    {
+      key: "val",
+      title: P.paramCols.value,
+      render: (_, r) =>
+        r.sensitive ? (
+          <StatusDot tone={r.hasValue ? "success" : "neutral"}>{r.hasValue ? P.sensitive : P.notSet}</StatusDot>
+        ) : r.value ? (
+          <Mono>{r.value}</Mono>
+        ) : (
+          <span className={s.muted}>{P.notSet}</span>
+        ),
+    },
+    { key: "desc", title: P.paramDesc, ellipsis: true, render: (_, r) => r.description || msg.common.empty },
+    { key: "upd", title: P.paramCols.updatedAt, width: 170, render: (_, r) => <Time value={r.updatedAt} /> },
+    {
+      key: "ops",
+      title: P.paramCols.actions,
+      width: 196,
+      render: (_, r) => (
+        <RowActions
+          actions={[
+            canWrite && r.sensitive && r.hasValue
+              ? { key: "rev", label: P.reveal, onClick: () => void revealService.mutateAsync(r.id) }
+              : false,
+            canWrite ? { key: "ed", label: P.edit, onClick: () => openEditServiceParam(r) } : false,
+            canWrite
+              ? {
+                  key: "del",
+                  label: msg.common.delete,
+                  danger: true,
+                  onClick: () =>
+                    void confirm({
+                      title: P.deleteParamTitle(r.key),
+                      content: P.deleteParamBody,
+                      danger: true,
+                      okText: msg.common.delete,
+                      onOk: async () => {
+                        await delService.mutateAsync(r.id);
+                      },
+                    }),
+                }
+              : false,
+          ]}
+        />
+      ),
+    },
+  ];
+
+  const historyCols: Column<ParamHistoryEntry>[] = [
+    { key: "at", title: P.historyCols.at, width: 170, render: (_, r) => <Time value={r.createdAt} /> },
+    { key: "cat", title: P.historyCols.category, width: 96, render: (_, r) => <Tag>{P.historyCategory[r.category] ?? r.category}</Tag> },
+    {
+      key: "sc",
+      title: P.historyCols.scope,
+      width: 140,
+      render: (_, r) => r.serviceName || (r.scope === "ALL" ? P.scopeAllEnvs : r.scope === env ? P.scopeCurrentEnv : r.scope || msg.common.empty),
+    },
+    { key: "k", title: P.historyCols.key, render: (_, r) => <Mono>{r.paramKey}</Mono> },
+    { key: "act", title: P.historyCols.action, width: 84, render: (_, r) => <Tag>{P.historyAction[r.action] ?? r.action}</Tag> },
+    { key: "old", title: P.historyCols.oldValue, ellipsis: true, render: (_, r) => (r.oldValue ? <Mono>{r.oldValue}</Mono> : msg.common.empty) },
+    { key: "new", title: P.historyCols.newValue, ellipsis: true, render: (_, r) => (r.newValue ? <Mono>{r.newValue}</Mono> : msg.common.empty) },
+    { key: "actor", title: P.historyCols.actor, width: 120, render: (_, r) => r.actorName || r.actorId || msg.common.empty },
+  ];
+
   const certCols: Column<SiteCertificate>[] = [
     { key: "n", title: P.certCols.name, dataIndex: "name" },
     { key: "svc", title: P.certCols.service, width: 140, render: (_, r) => r.serviceName || msg.common.empty },
@@ -304,10 +571,41 @@ export function ParamsPage() {
           { key: "service", label: P.tabs.service, to: `${base}/service` },
           { key: "spec", label: P.tabs.spec, to: `${base}/spec` },
           { key: "certs", label: P.tabs.certs, to: `${base}/certs`, count: certs.data?.length },
+          { key: "history", label: P.tabs.history, to: `${base}/history` },
         ]}
       />
 
-      {tab === "certs" ? (
+      {tab === "history" ? (
+        <>
+          <Toolbar
+            search={{ value: histQ, onChange: setHistQ, placeholder: P.search }}
+            filters={[
+              {
+                key: "cat",
+                label: P.historyCols.category,
+                value: histCat || undefined,
+                onChange: (v) => setHistCat(v ?? ""),
+                options: [
+                  { value: "site_plan", label: P.historyCategory.site_plan },
+                  { value: "global", label: P.historyCategory.global },
+                  { value: "service", label: P.historyCategory.service },
+                  { value: "spec", label: P.historyCategory.spec },
+                ],
+              },
+            ]}
+            updatedAt={paramHistory.dataUpdatedAt}
+            onRefresh={() => void paramHistory.refetch()}
+            refreshing={paramHistory.isFetching}
+          />
+          <DataTable<ParamHistoryEntry>
+            columns={historyCols}
+            data={paramHistory.data ?? []}
+            rowKey={(r) => r.id}
+            query={paramHistory}
+            empty={{ title: P.historyEmpty, description: P.historyEmptyDesc }}
+          />
+        </>
+      ) : tab === "certs" ? (
         <>
           <Toolbar
             updatedAt={certs.dataUpdatedAt}
@@ -345,9 +643,24 @@ export function ParamsPage() {
                 : undefined
             }
             updatedAt={plan.dataUpdatedAt}
-            onRefresh={() => void plan.refetch()}
-            refreshing={plan.isFetching}
+            onRefresh={() => {
+              void plan.refetch();
+              if (tab === "environment") void globalParams.refetch();
+              if (tab === "service") void serviceParams.refetch();
+            }}
+            refreshing={plan.isFetching || globalParams.isFetching || serviceParams.isFetching}
             tools={versionPicker}
+            actions={
+              canWrite && (tab === "environment" || tab === "service") ? (
+                <Button
+                  type="primary"
+                  icon={<Plus size={15} />}
+                  onClick={() => openNewCustomParam(tab === "environment" ? "global" : "service")}
+                >
+                  {P.addParam}
+                </Button>
+              ) : undefined
+            }
           />
 
           {(plan.data?.validationErrors ?? []).length > 0 && (
@@ -413,13 +726,33 @@ export function ParamsPage() {
           )}
 
           {(tab === "environment" || tab === "service") && (
-            <DataTable<ParamValueView>
-              columns={paramCols}
-              data={mergedParams}
-              rowKey={(r) => `${r.scope}:${r.service ?? ""}:${r.key}`}
-              query={plan}
-              empty={{ title: P.empty }}
-            />
+            <>
+              <DataTable<ParamValueView>
+                columns={paramCols}
+                data={mergedParams}
+                rowKey={(r) => `${r.scope}:${r.service ?? ""}:${r.key}`}
+                query={plan}
+                empty={{ title: P.empty }}
+              />
+              {tab === "environment" && filteredGlobalParams.length > 0 && (
+                <DataTable<GlobalParamItem>
+                  columns={globalCols}
+                  data={filteredGlobalParams}
+                  rowKey={(r) => r.id}
+                  query={globalParams}
+                  empty={{ title: msg.common.empty }}
+                />
+              )}
+              {tab === "service" && filteredServiceParams.length > 0 && (
+                <DataTable<ServiceParamItem>
+                  columns={serviceParamCols}
+                  data={filteredServiceParams}
+                  rowKey={(r) => r.id}
+                  query={serviceParams}
+                  empty={{ title: msg.common.empty }}
+                />
+              )}
+            </>
           )}
 
           {tab === "spec" && (
@@ -552,6 +885,76 @@ export function ParamsPage() {
       </FormDrawer>
 
       <FormDrawer
+        open={editCustom !== null}
+        title={
+          editCustom
+            ? editCustom.id
+              ? editCustom.kind === "global"
+                ? P.editGlobalTitle(editCustom.key ?? "")
+                : P.editServiceTitle(editCustom.key ?? "")
+              : editCustom.kind === "global"
+                ? P.addGlobalTitle
+                : P.addServiceTitle
+            : ""
+        }
+        size={480}
+        submitting={saveCustomGlobal.isPending || saveCustomService.isPending}
+        onClose={() => setEditCustom(null)}
+        onSubmit={async () => {
+          if (!editCustom) return;
+          const v = await customForm.validateFields();
+          if (editCustom.kind === "global") {
+            await saveCustomGlobal.mutateAsync({
+              id: editCustom.id,
+              appid: v.appid || env,
+              key: v.key.trim(),
+              value: v.value ?? "",
+              description: (v.description ?? "").trim(),
+              sensitive: !!v.sensitive,
+            });
+          } else {
+            await saveCustomService.mutateAsync({
+              id: editCustom.id,
+              appid: v.appid || env,
+              mapping: (v.mapping ?? "").trim(),
+              key: v.key.trim(),
+              value: v.value ?? "",
+              description: (v.description ?? "").trim(),
+              sensitive: !!v.sensitive,
+            });
+          }
+        }}
+      >
+        <Form form={customForm} layout="vertical">
+          <Form.Item name="appid" label={P.paramScopeApp} rules={[{ required: true }]}>
+            <Select
+              options={[
+                { value: env, label: P.scopeCurrentEnv },
+                { value: "ALL", label: P.scopeAllEnvs },
+              ]}
+            />
+          </Form.Item>
+          {editCustom?.kind === "service" && (
+            <Form.Item name="mapping" label={P.paramMapping} rules={[{ required: true }]}>
+              <Input />
+            </Form.Item>
+          )}
+          <Form.Item name="key" label={P.paramKey} rules={[{ required: true }]}>
+            <Input disabled={!!editCustom?.id} />
+          </Form.Item>
+          <Form.Item name="sensitive" label={P.paramSensitive} valuePropName="checked">
+            <Switch />
+          </Form.Item>
+          <Form.Item name="value" label={P.value} extra={editCustom?.sensitive ? P.sensitiveHelp : undefined}>
+            {editCustom?.sensitive ? <Input.Password /> : <Input />}
+          </Form.Item>
+          <Form.Item name="description" label={P.paramDesc}>
+            <Input />
+          </Form.Item>
+        </Form>
+      </FormDrawer>
+
+      <FormDrawer
         open={certOpen}
         title={P.addCert}
         size={480}
@@ -559,7 +962,12 @@ export function ParamsPage() {
         onClose={() => setCertOpen(false)}
         onSubmit={async () => {
           const v = await certForm.validateFields();
-          await saveCert.mutateAsync(v);
+          await saveCert.mutateAsync({
+            name: v.name,
+            serviceName: v.serviceName,
+            subject: v.subject,
+            expiresAt: v.expiresAt ? v.expiresAt.format("YYYY-MM-DDTHH:mm:ssZ") : "",
+          });
         }}
       >
         <Form form={certForm} layout="vertical">
@@ -572,8 +980,8 @@ export function ParamsPage() {
           <Form.Item name="subject" label={P.certSubject}>
             <Input />
           </Form.Item>
-          <Form.Item name="expiresAt" label={P.certExpires} rules={[{ required: true }]} extra="YYYY-MM-DDT00:00:00Z">
-            <Input placeholder="2028-12-31T00:00:00Z" />
+          <Form.Item name="expiresAt" label={P.certExpires} rules={[{ required: true }]}>
+            <DatePicker showTime format="YYYY-MM-DD HH:mm:ss" placeholder={P.certExpiresPick} />
           </Form.Item>
         </Form>
       </FormDrawer>

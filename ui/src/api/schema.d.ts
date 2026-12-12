@@ -441,6 +441,30 @@ export interface GateViolation {
   target?: string;
 }
 
+export interface GlobalParamImportRequest {
+  items: ParameterGlobalParamInput[];
+}
+
+export interface GlobalParamInput {
+  appid?: string;
+  description?: string;
+  key: string;
+  sensitive?: boolean;
+  value?: string;
+}
+
+export interface GlobalParamView {
+  appid?: string;
+  description?: string;
+  hasValue?: boolean;
+  id?: string;
+  key?: string;
+  sensitive?: boolean;
+  updatedAt?: string;
+  updatedBy?: string;
+  value?: string;
+}
+
 export interface ImportRequest {
   manifestRelPath: string;
   publicKeyBase64?: string;
@@ -567,6 +591,87 @@ export interface ParamValueView {
   service?: string;
   updatedAt?: string;
   value?: string;
+}
+
+export interface ParameterGlobalParamInput {
+  appid?: string;
+  description?: string;
+  key: string;
+  sensitive?: boolean;
+  value?: string;
+}
+
+export interface ParameterGlobalParamView {
+  appid?: string;
+  description?: string;
+  hasValue?: boolean;
+  id?: string;
+  key?: string;
+  sensitive?: boolean;
+  updatedAt?: string;
+  updatedBy?: string;
+  value?: string;
+}
+
+export interface ParameterRevealParamRequest {
+  reason?: string;
+}
+
+export interface ParameterRevealParamResponse {
+  id?: string;
+  key?: string;
+  value?: string;
+}
+
+export interface ParameterServiceParamInput {
+  appid?: string;
+  description?: string;
+  key: string;
+  mapping: string;
+  sensitive?: boolean;
+  value?: string;
+}
+
+export interface ParameterServiceParamView {
+  appid?: string;
+  description?: string;
+  hasValue?: boolean;
+  id?: string;
+  key?: string;
+  mapping?: string;
+  sensitive?: boolean;
+  updatedAt?: string;
+  updatedBy?: string;
+  value?: string;
+}
+
+export interface ParameterSpecParamInput {
+  appId?: string;
+  cpuApply: string;
+  cpuLimit: string;
+  description?: string;
+  memoryApply: string;
+  memoryLimit: string;
+  nodeApply: number;
+  parameterName: string;
+  serviceName: string;
+  templateMatch: string;
+}
+
+export interface ParameterSpecParamView {
+  appId?: string;
+  cpuApply?: string;
+  cpuLimit?: string;
+  description?: string;
+  id?: string;
+  memoryApply?: string;
+  memoryLimit?: string;
+  nodeApply?: number;
+  parameterName?: string;
+  serviceName?: string;
+  templateMatch?: string;
+  updatedAt?: string;
+  updatedBy?: string;
 }
 
 export interface PasswordChangeRequest {
@@ -792,6 +897,16 @@ export interface ReturnPackageRecord {
   version?: string;
 }
 
+export interface RevealParamRequest {
+  reason?: string;
+}
+
+export interface RevealParamResponse {
+  id?: string;
+  key?: string;
+  value?: string;
+}
+
 export interface RunPrecheckRequest {
   versionId: string;
 }
@@ -851,6 +966,32 @@ export interface ServiceBinding {
   updatedAt?: string;
   updatedBy?: string;
   workPath?: string;
+}
+
+export interface ServiceParamImportRequest {
+  items: ParameterServiceParamInput[];
+}
+
+export interface ServiceParamInput {
+  appid?: string;
+  description?: string;
+  key: string;
+  mapping: string;
+  sensitive?: boolean;
+  value?: string;
+}
+
+export interface ServiceParamView {
+  appid?: string;
+  description?: string;
+  hasValue?: boolean;
+  id?: string;
+  key?: string;
+  mapping?: string;
+  sensitive?: boolean;
+  updatedAt?: string;
+  updatedBy?: string;
+  value?: string;
 }
 
 export interface ServiceSpec {
@@ -965,6 +1106,35 @@ export interface SiteSitePlanView {
   product?: string;
   validationErrors?: string[];
   versionId?: string;
+}
+
+export interface SpecParamInput {
+  appId?: string;
+  cpuApply: string;
+  cpuLimit: string;
+  description?: string;
+  memoryApply: string;
+  memoryLimit: string;
+  nodeApply: number;
+  parameterName: string;
+  serviceName: string;
+  templateMatch: string;
+}
+
+export interface SpecParamView {
+  appId?: string;
+  cpuApply?: string;
+  cpuLimit?: string;
+  description?: string;
+  id?: string;
+  memoryApply?: string;
+  memoryLimit?: string;
+  nodeApply?: number;
+  parameterName?: string;
+  serviceName?: string;
+  templateMatch?: string;
+  updatedAt?: string;
+  updatedBy?: string;
 }
 
 export interface StepNode {
@@ -1571,6 +1741,45 @@ export interface APIPaths {
   };
   "/environments/{project}/delivery/ledger": {
     get: { operationId: "listEnvDeliveryLedger"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/delivery/params/global": {
+    get: { operationId: "listDeliveryGlobalParams"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "createDeliveryGlobalParam"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/delivery/params/global/import": {
+    post: { operationId: "importDeliveryGlobalParams"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/delivery/params/global/{id}": {
+    delete: { operationId: "deleteDeliveryGlobalParam"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "updateDeliveryGlobalParam"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/delivery/params/global/{id}/reveal": {
+    post: { operationId: "revealDeliveryGlobalParam"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/delivery/params/history": {
+    get: { operationId: "listDeliveryParamHistory"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/delivery/params/services": {
+    get: { operationId: "listDeliveryServiceParams"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "createDeliveryServiceParam"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/delivery/params/services/import": {
+    post: { operationId: "importDeliveryServiceParams"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/delivery/params/services/{id}": {
+    delete: { operationId: "deleteDeliveryServiceParam"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "updateDeliveryServiceParam"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/delivery/params/services/{id}/reveal": {
+    post: { operationId: "revealDeliveryServiceParam"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/delivery/params/specs": {
+    get: { operationId: "listDeliverySpecParams"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "createDeliverySpecParam"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/delivery/params/specs/{id}": {
+    delete: { operationId: "deleteDeliverySpecParam"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "updateDeliverySpecParam"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/delivery/projects": {
     get: { operationId: "listDeliveryProjectsV2"; scope: "environment"; error: ErrorEnvelope };
