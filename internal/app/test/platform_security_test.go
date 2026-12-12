@@ -37,6 +37,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -321,12 +322,25 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 	h := s.Handler(web.Handler())
 
 	// 1. Canonical page and static asset prefixes.
-	for _, p := range []string{"/login", "/activate", "/account", "/console", "/console/overview", "/assets/login-illustration.png"} {
+	var consoleHTML string
+	for _, p := range []string{"/login", "/activate", "/account", "/console", "/console/overview"} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET %s: status=%d want=200", p, rec.Code)
 		}
+		if p == "/console" {
+			consoleHTML = rec.Body.String()
+		}
+	}
+	assetPath := regexp.MustCompile(`/assets/[A-Za-z0-9._-]+`).FindString(consoleHTML)
+	if assetPath == "" {
+		t.Fatalf("GET /console HTML missing /assets/ static bundle reference")
+	}
+	assetRec := httptest.NewRecorder()
+	h.ServeHTTP(assetRec, httptest.NewRequest(http.MethodGet, assetPath, nil))
+	if assetRec.Code != http.StatusOK {
+		t.Fatalf("GET %s: status=%d want=200", assetPath, assetRec.Code)
 	}
 
 	// 2. Canonical /api/v1/ authentication & core route table.
