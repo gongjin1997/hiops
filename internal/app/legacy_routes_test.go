@@ -118,7 +118,10 @@ func TestPublishedConfigEntryAndTrustedContext(t *testing.T) {
 	if e := envDB.QueryRow("SELECT to_regclass('legacy_cmdb_push') IS NOT NULL").Scan(&pushTableExists); e != nil || pushTableExists {
 		t.Fatalf("expected legacy_cmdb_push to be dropped in P4-04, exists=%v err=%v", pushTableExists, e)
 	}
-	provisionEnvironmentMember(t, request, "main", "old-viewer", "只读", "Legacy-Viewer-01", "viewer")
+	firstLogin := func(username, temporary, password string) {
+		setFirstPassword(t, s.Handler(nil), username, temporary, password)
+	}
+	provisionEnvironmentMember(t, request, firstLogin, "main", "old-viewer", "只读", "Legacy-Viewer-01", "viewer")
 	request("POST", httpx.LegacyPrefix+"/api/v1/login", `{"username":"old-viewer","password":"Legacy-Viewer-01"}`, 200)
 	request("POST", mon, `{"apiId":"fixture"}`, 200)
 	request("GET", httpx.LegacyPrefix+"/model/api/deploy/project?pageNum=1&pageSize=5", "", 200)

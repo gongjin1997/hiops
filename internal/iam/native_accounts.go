@@ -62,10 +62,12 @@ type accountUpdate struct {
 	IsAdmin *bool   `json:"isAdmin"`
 	Enabled *bool   `json:"enabled"`
 }
+
+// accountCredential is returned once when a temporary password is issued (DESIGN.md 5.32、7.17).
 type accountCredential struct {
-	Account   nativeAccount `json:"account"`
-	Code      string        `json:"code"`
-	ExpiresAt time.Time     `json:"expiresAt"`
+	Account           nativeAccount `json:"account"`
+	TemporaryPassword string        `json:"temporaryPassword"`
+	ExpiresAt         time.Time     `json:"expiresAt"`
 }
 
 func readAccount(row interface{ Scan(...any) error }) (v nativeAccount, err error) {
@@ -78,7 +80,6 @@ func (s *Service) RegisterNativeAccounts(m *http.ServeMux) {
 	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/accounts", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform}, s.createNativeAccount)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "PATCH", Pattern: "/accounts/{account}", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform}, s.patchNativeAccount)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/accounts/{account}/credential", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform}, s.resetNativeAccount)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/account/activate", Scope: httpx.ScopePublic}, s.activateNativeAccount)
 }
 func (s *Service) AccountAdmin(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool) {
 	if ac, ok := authorizedFromContext(r.Context()); ok && ac.decision.Allowed && ac.scope == httpx.ScopePlatform {
@@ -95,15 +96,15 @@ func (s *Service) listNativeAccounts(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.AccountAdmin(w, r); !ok {
 		return
 	}
-	rows, err := s.DB.QueryContext(r.Context(), "SELECT "+accountColumns+" FROM iam_users WHERE id<>'demo-user' ORDER BY username")
+	rows, err := s.DB.QueryContext(r.Context(), accountListQuery)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
 	defer rows.Close()
-	out := []nativeAccount{}
+	out := []accountListView{}
 	for rows.Next() {
-		a, e := readAccount(rows)
+		a, e := scanAccountListView(rows)
 		if e != nil {
 			httpx.InternalError(w, e)
 			return
@@ -152,35 +153,25 @@ func (s *Service) AccountTransaction(r *http.Request, actor httpx.Actor) (*sql.T
 func AccountEvent(ctx context.Context, tx *sql.Tx, actor, subject, action string) error {
 	return auditpkg.RecordAccountEvent(ctx, tx, actor, subject, action)
 }
-func IssueAccountCode(ctx context.Context, tx *sql.Tx, a nativeAccount, purpose string) (accountCredential, error) {
-	code := store.UID() + store.UID()
-	validity := "24 hours"
-	if purpose == "reset" {
-		validity = "1 hour"
-	}
-	result := accountCredential{Account: a, Code: code}
-	err := tx.QueryRowContext(ctx, `INSERT INTO iam_account_credentials(user_id,digest,purpose,expires_at) VALUES($1,$2,$3,clock_timestamp()+$4::interval)
-	ON CONFLICT(user_id) DO UPDATE SET digest=EXCLUDED.digest,purpose=EXCLUDED.purpose,expires_at=EXCLUDED.expires_at RETURNING expires_at`, a.ID, store.TokenDigest(code), purpose, validity).Scan(&result.ExpiresAt)
-	return result, err
-}
+
+// createNativeAccount creates a local user with a platform-generated temporary password
+// (shown once, valid 24 hours, must be changed at first login; DESIGN.md 7.17, 决策 D22).
 func (s *Service) createNativeAccount(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.AccountAdmin(w, r)
 	if !ok {
 		return
 	}
 	var in struct {
-		Username           string `json:"username"`
-		Name               string `json:"name"`
-		Email              string `json:"email"`
-		IsAdmin            bool   `json:"isAdmin"`
-		InitialPassword    string `json:"initialPassword"`
-		MustChangePassword *bool  `json:"mustChangePassword"`
+		Username string `json:"username"`
+		Name     string `json:"name"`
+		Email    string `json:"email"`
+		IsAdmin  bool   `json:"isAdmin"`
 	}
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
-	if in.InitialPassword != "" && !iampassword.ValidPolicy(in.InitialPassword) {
-		httpx.Fail(w, 422, "初始密码须至少 12 位且包含至少三类字符")
+	if len(strings.TrimSpace(in.Email)) > 254 {
+		httpx.Fail(w, 422, "邮箱过长")
 		return
 	}
 	tx, err := s.AccountTransaction(r, actor)
@@ -189,44 +180,37 @@ func (s *Service) createNativeAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	ctx := r.Context()
-	var result any
-	if in.InitialPassword != "" {
-		mustChange := true
-		if in.MustChangePassword != nil {
-			mustChange = *in.MustChangePassword
-		}
-		result, err = provisionLocalAccountWithPassword(ctx, tx, actor.ID, in.Username, in.Name, in.Email, in.InitialPassword, in.IsAdmin, mustChange)
-	} else {
-		result, err = ProvisionLocalAccount(ctx, tx, actor.ID, in.Username, in.Name, in.IsAdmin)
+	result, err := ProvisionLocalAccount(r.Context(), tx, actor.ID, in.Username, in.Name, in.IsAdmin)
+	if err == nil && strings.TrimSpace(in.Email) != "" {
+		_, err = tx.ExecContext(r.Context(), `UPDATE iam_users SET email=$2 WHERE id=$1`, result.Account.ID, strings.TrimSpace(in.Email))
 	}
 	if err != nil {
 		httpx.ChangeHTTP(w, err)
 		return
 	}
-	if err == nil {
-		err = tx.Commit()
-	}
-	if err != nil {
+	if err = tx.Commit(); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
 	httpx.WriteJSON(w, 201, result)
 }
+
+// ProvisionLocalAccount inserts a local account and issues its first temporary password.
 func ProvisionLocalAccount(ctx context.Context, tx *sql.Tx, actor, username, name string, isAdmin bool) (accountCredential, error) {
 	username = strings.ToLower(strings.TrimSpace(username))
 	name = strings.TrimSpace(name)
 	if !usernamePattern.MatchString(username) || !validLabel(name) || username == "demo" {
 		return accountCredential{}, &httpx.ReleaseError{Status: 422, Message: "请输入有效的本地账号和姓名"}
 	}
-	a, err := readAccount(tx.QueryRowContext(ctx, `INSERT INTO iam_users(id,username,name,password_hash,is_admin,account_status) VALUES ($1,$2,$3,'pending-activation',$4,'pending') ON CONFLICT(username) DO NOTHING RETURNING `+accountColumns, store.UID(), username, name, isAdmin))
+	a, err := readAccount(tx.QueryRowContext(ctx, `INSERT INTO iam_users(id,username,name,password_hash,is_admin,account_status,must_change_password)
+VALUES ($1,$2,$3,'pending-reset',$4,'active',true) ON CONFLICT(username) DO NOTHING RETURNING `+accountColumns, store.UID(), username, name, isAdmin))
 	if errors.Is(err, sql.ErrNoRows) {
 		return accountCredential{}, &httpx.ReleaseError{Status: 409, Message: "登录名已存在"}
 	}
 	if err != nil {
 		return accountCredential{}, err
 	}
-	issued, err := IssueAccountCode(ctx, tx, a, "activate")
+	issued, err := issueTemporaryPassword(ctx, tx, actor, a)
 	if err == nil && isAdmin {
 		err = SyncLegacyPlatformAdminBindingTx(ctx, tx, a.ID, true, actor)
 	}
@@ -236,37 +220,6 @@ func ProvisionLocalAccount(ctx context.Context, tx *sql.Tx, actor, username, nam
 	return issued, err
 }
 
-func provisionLocalAccountWithPassword(ctx context.Context, tx *sql.Tx, actor, username, name, email, password string, isAdmin, mustChange bool) (accountCredential, error) {
-	username = strings.ToLower(strings.TrimSpace(username))
-	name = strings.TrimSpace(name)
-	email = strings.TrimSpace(email)
-	if !usernamePattern.MatchString(username) || !validLabel(name) || username == "demo" {
-		return accountCredential{}, &httpx.ReleaseError{Status: 422, Message: "请输入有效的本地账号和姓名"}
-	}
-	hash, err := iampassword.Hash(password)
-	if err != nil {
-		return accountCredential{}, err
-	}
-	a, err := readAccount(tx.QueryRowContext(ctx, `
-INSERT INTO iam_users(id,username,name,email,password_hash,is_admin,account_status,password_updated_at,must_change_password)
-VALUES ($1,$2,$3,$4,$5,$6,'active',clock_timestamp(),$7)
-ON CONFLICT(username) DO NOTHING RETURNING `+accountColumns, store.UID(), username, name, email, hash, isAdmin, mustChange))
-	if errors.Is(err, sql.ErrNoRows) {
-		return accountCredential{}, &httpx.ReleaseError{Status: 409, Message: "登录名已存在"}
-	}
-	if err != nil {
-		return accountCredential{}, err
-	}
-	if isAdmin {
-		if err = SyncLegacyPlatformAdminBindingTx(ctx, tx, a.ID, true, actor); err != nil {
-			return accountCredential{}, err
-		}
-	}
-	if err = AccountEvent(ctx, tx, actor, a.ID, "account.create"); err != nil {
-		return accountCredential{}, err
-	}
-	return accountCredential{Account: a}, nil
-}
 func retainAccountAdmin(ctx context.Context, tx *sql.Tx, actor string, a nativeAccount) error {
 	if actor == a.ID {
 		return &httpx.ReleaseError{Status: 409, Message: "请由另一名平台管理员处理自己的管理资格或凭据"}
@@ -313,30 +266,8 @@ func (s *Service) modifyNativeAccount(w http.ResponseWriter, r *http.Request, up
 			httpx.ChangeHTTP(w, err)
 			return
 		}
-		var current string
-		err = tx.QueryRowContext(ctx, "SELECT password_hash FROM iam_users WHERE id=$1", a.ID).Scan(&current)
-		if err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		purpose, marker := "reset", "pending-reset"
-		if current == "pending-activation" {
-			purpose, marker = "activate", "pending-activation"
-		} else {
-			if err = recordPasswordHistoryTx(ctx, tx, a.ID, current); err != nil {
-				httpx.InternalError(w, err)
-				return
-			}
-		}
-		a.Status = "pending"
-		_, err = tx.ExecContext(ctx, "UPDATE iam_users SET password_hash=$2,account_status='pending',must_change_password=false,locked_until=NULL WHERE id=$1", a.ID, marker)
-		if err == nil {
-			_, err = tx.ExecContext(ctx, "DELETE FROM iam_sessions WHERE user_id=$1", a.ID)
-		}
-		if err == nil {
-			result, err = IssueAccountCode(ctx, tx, a, purpose)
-		}
-		action = "credential." + purpose
+		result, err = issueTemporaryPassword(ctx, tx, actor.ID, a)
+		action = "credential.reset"
 	} else {
 		a, action, err = updateLocalAccount(ctx, tx, actor.ID, a, update)
 		if err != nil {
@@ -411,85 +342,6 @@ func (s *Service) patchNativeAccount(w http.ResponseWriter, r *http.Request) {
 func (s *Service) resetNativeAccount(w http.ResponseWriter, r *http.Request) {
 	s.modifyNativeAccount(w, r, nil)
 }
-func (s *Service) activateNativeAccount(w http.ResponseWriter, r *http.Request) {
-	var in struct{ Code, Password string }
-	if !httpx.DecodeLimit(w, r, &in, 16<<10) {
-		return
-	}
-	if !s.allowPasswordAttempt(r) {
-		httpx.Fail(w, 429, "请求过多，请稍后再试")
-		return
-	}
-	if !iampassword.ValidPolicy(in.Password) {
-		httpx.Fail(w, 422, "密码须至少 12 位且包含至少三类字符")
-		return
-	}
-	invalid := func() { httpx.Fail(w, 422, "激活码无效或已过期") }
-	if len(in.Code) != 64 {
-		invalid()
-		return
-	}
-	ctx := r.Context()
-	digest := store.TokenDigest(in.Code)
-	var id string
-	err := s.DB.QueryRowContext(ctx, "SELECT user_id FROM iam_account_credentials WHERE digest=$1 AND expires_at>now()", digest).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		invalid()
-		return
-	}
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	hash, err := iampassword.Hash(in.Password)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer tx.Rollback()
-	var status string
-	err = tx.QueryRowContext(ctx, "SELECT account_status FROM iam_users WHERE id=$1 FOR NO KEY UPDATE", id).Scan(&status)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if status != "pending" {
-		invalid()
-		return
-	}
-	var purpose string
-	err = tx.QueryRowContext(ctx, "DELETE FROM iam_account_credentials WHERE user_id=$1 AND digest=$2 AND expires_at>clock_timestamp() RETURNING purpose", id, digest).Scan(&purpose)
-	if errors.Is(err, sql.ErrNoRows) {
-		invalid()
-		return
-	}
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if err = checkPasswordHistoryTx(ctx, tx, id, "", in.Password); err != nil {
-		httpx.ChangeHTTP(w, err)
-		return
-	}
-	_, err = tx.ExecContext(ctx, "UPDATE iam_users SET password_hash=$2,account_status='active',password_updated_at=clock_timestamp(),must_change_password=false,locked_until=NULL WHERE id=$1", id, hash)
-	if err == nil {
-		err = AccountEvent(ctx, tx, id, id, "credential.consume."+purpose)
-	}
-	if err == nil {
-		err = tx.Commit()
-	}
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, 200, map[string]bool{"ok": true})
-}
-
 func (s *Service) revokeSessions(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.Actor(w, r)
 	if !ok {
@@ -581,7 +433,7 @@ func (s *Service) changePassword(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	_, err = tx.ExecContext(ctx, "UPDATE iam_users SET password_hash=$2, password_updated_at=clock_timestamp(), must_change_password=false WHERE id=$1", actor.ID, next)
+	_, err = tx.ExecContext(ctx, "UPDATE iam_users SET password_hash=$2, password_updated_at=clock_timestamp(), must_change_password=false, temp_password_expires_at=NULL WHERE id=$1", actor.ID, next)
 	if err == nil {
 		_, err = tx.ExecContext(ctx, "DELETE FROM iam_sessions WHERE user_id=$1", actor.ID)
 	}

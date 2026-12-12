@@ -138,13 +138,13 @@ func TestSystemEnvironmentsSelectAndManage(t *testing.T) {
 	var lookup environmentMember
 	request("GET", productionPath+"/members/lookup?username=release", nil, admin, 404, nil)
 	request("GET", productionPath+"/members/lookup?username=release-operator", nil, admin, 200, &lookup)
-	if lookup.ID != account.Account.ID || lookup.Status != "pending" {
-		t.Fatalf("pending local account lookup: %+v", lookup)
+	if lookup.ID != account.Account.ID || lookup.Status != "active" {
+		t.Fatalf("new local account lookup: %+v", lookup)
 	}
 	memberPath := productionPath + "/members/" + account.Account.ID
 	request("PUT", memberPath, map[string]string{"role": "operator"}, admin, 200, nil)
 	request("PUT", productionPath+"/members/initial-admin", map[string]string{"role": "viewer"}, admin, 409, nil)
-	request("POST", testNativeAPI+"/account/activate", map[string]string{"code": account.Code, "password": testEnvironmentPassword}, nil, 200, nil)
+	setFirstPassword(t, handler, account.Account.Username, account.TemporaryPassword, testEnvironmentPassword)
 	operator := login(account.Account.Username)
 	otherSession := login(account.Account.Username)
 	var accessible []environmentView
@@ -213,7 +213,7 @@ func TestConcurrentEnvironmentDemotionsKeepOneAdministrator(t *testing.T) {
 	admin := login("admin")
 	var account accountCredential
 	identityRequest(t, handler, "POST", testNativeAPI+"/accounts", map[string]string{"username": "environment-admin", "name": "环境管理员"}, admin, 201, &account)
-	identityRequest(t, handler, "POST", testNativeAPI+"/account/activate", map[string]string{"code": account.Code, "password": testEnvironmentPassword}, nil, 200, nil)
+	setFirstPassword(t, handler, account.Account.Username, account.TemporaryPassword, testEnvironmentPassword)
 	const grants = testSystemEnvironments + "/main/members/"
 	identityRequest(t, handler, "PUT", grants+account.Account.ID, map[string]string{"role": "admin"}, admin, 200, nil)
 	envAdmin := login(account.Account.Username)

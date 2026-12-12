@@ -56,37 +56,6 @@ export function tokenHealthTone(health: TokenHealth): Tone {
   }
 }
 
-/** 生成符合密码策略（>=12 位且含大写、小写、数字、符号四类字符）的随机临时密码。 */
-export function generateTempPassword(length = 16): string {
-  const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
-  const lower = "abcdefghijkmnopqrstuvwxyz";
-  const digits = "23456789";
-  const symbols = "!@#$%^&*-_=+";
-  const all = upper + lower + digits + symbols;
-  const pick = (charset: string) => {
-    const buf = new Uint32Array(1);
-    if (typeof crypto !== "undefined" && crypto.getRandomValues) {
-      crypto.getRandomValues(buf);
-      return charset[buf[0] % charset.length];
-    }
-    return charset[Math.floor(Math.random() * charset.length)];
-  };
-  const chars = [pick(upper), pick(lower), pick(digits), pick(symbols)];
-  while (chars.length < Math.max(12, length)) {
-    chars.push(pick(all));
-  }
-  for (let i = chars.length - 1; i > 0; i -= 1) {
-    const buf = new Uint32Array(1);
-    const j = typeof crypto !== "undefined" && crypto.getRandomValues
-      ? (crypto.getRandomValues(buf), buf[0] % (i + 1))
-      : Math.floor(Math.random() * (i + 1));
-    const tmp = chars[i];
-    chars[i] = chars[j];
-    chars[j] = tmp;
-  }
-  return chars.join("");
-}
-
 /** 把多行/逗号分隔文本拆成去重非空词条列表。 */
 export function parseLineList(raw: string): string[] {
   const seen = new Set<string>();

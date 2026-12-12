@@ -75,12 +75,14 @@ try {
       class: "production",
     }),
     p = "/environments/" + environment.id;
-  const { account, code } = await admin("/accounts", "POST", {
+  const { account, temporaryPassword } = await admin("/accounts", "POST", {
     name: "发布人员",
     username: "roll-" + tag,
   });
-  await admin("/account/activate", "POST", { code, password });
   await admin("/system" + p + "/members/" + account.id, "PUT", { role: "operator" });
+  // 首次登录用临时密码，先设置新密码（DESIGN.md 7.9），再用新密码登录
+  await op("/login", "POST", { username: "roll-" + tag, password: temporaryPassword });
+  await op("/me/password", "POST", { current: temporaryPassword, new: password });
   await op("/login", "POST", { username: "roll-" + tag, password });
   const nodes = [];
   for (const name of ["canary", "general"]) {

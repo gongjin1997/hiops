@@ -241,6 +241,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 167, Name: "交付计划项记录版本差异类别列 diff_categories（B14）", DDL: workflow.DiffCategoriesSchema, PerEnvironment: false},
 		{Version: 168, Name: "预检记录输入摘要并支持清单数据库连接声明（B15）", DDL: site.PrecheckInputAndConnectionsSchema, PerEnvironment: false},
 		{Version: 169, Name: "交付工程支持内核异步验证状态与 verify_run_id（B17）", DDL: workflow.VerifyRunSchema, PerEnvironment: false},
+		{Version: 172, Name: "账号改用临时密码：去掉激活码，待激活账号列入升级遗留（P5-20 第 2 项）", DDL: iam.TempPasswordSchema, PerEnvironment: false},
 	}
 }
 

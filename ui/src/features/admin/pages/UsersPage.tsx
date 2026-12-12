@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { Button, Form, Input, Modal, Switch } from "antd";
-import { Plus, RefreshCw } from "lucide-react";
+import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { PageCard } from "@/components/Card/Card";
 import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
@@ -11,7 +11,6 @@ import { Notice } from "@/components/Notice/Notice";
 import { useConfirm } from "@/components/Overlay/Confirm";
 import { FormDrawer } from "@/components/Overlay/Forms";
 import { OneTimeSecret } from "@/components/Overlay/OneTimeSecret";
-import { PasswordRules, passwordValid } from "@/components/Password/PasswordRules";
 import { StatusDot, StatusTag, Tag } from "@/components/Status/Status";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { useMe, usePermissions } from "@/lib/auth";
@@ -19,15 +18,29 @@ import { useListState } from "@/lib/list";
 import { errorText, useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
 import type { Tone } from "@/lib/status";
+import { formatTime } from "@/lib/format";
 import { adminApi, adminKeys, useAdminAccounts, type AccountCredentialResult, type AdminAccount } from "../api";
-import { generateTempPassword } from "../util";
 import s from "../admin.module.css";
 
 const U = msg.admin.users;
 const C = msg.admin.common;
 
 const statusTone = (st: string): Tone =>
-  st === "active" ? "success" : st === "pending" ? "warning" : "neutral";
+  st === "active" ? "success" : st === "pending" || st === "locked" ? "warning" : "neutral";
+
+/** 显示用的状态：锁定期内显示“已锁定”（DESIGN.md 7.17：正常、已锁定、已停用）。 */
+const displayStatus = (a: AdminAccount, now: number): string =>
+  a.status !== "disabled" && a.lockedUntil && Date.parse(a.lockedUntil) > now ? "locked" : a.status;
+
+/** 临时密码已过期：还没改掉、到期时间已过。 */
+const tempExpired = (a: AdminAccount, now: number): boolean =>
+  !!a.mustChangePassword && !!a.tempPasswordExpiresAt && Date.parse(a.tempPasswordExpiresAt) <= now;
+
+interface IssuedSecret {
+  name: string;
+  secret: string;
+  expiresAt: string;
+}
 
 export function UsersPage() {
   const navigate = useNavigate();
@@ -39,21 +52,21 @@ export function UsersPage() {
   const accounts = useAdminAccounts();
 
   const [drawer, setDrawer] = useState<{ open: boolean; editing: AdminAccount | null }>({ open: false, editing: null });
-  const [issuedSecret, setIssuedSecret] = useState<{ name: string; secret: string; expiresAt?: number } | null>(null);
-  const [resetPendingName, setResetPendingName] = useState<string | null>(null);
+  const [issuedSecret, setIssuedSecret] = useState<IssuedSecret | null>(null);
+  const [now] = useState(() => Date.now());
 
   const rows = useMemo(() => {
     const kw = list.q.toLowerCase();
     const st = list.filters.status;
     const role = list.filters.role;
     return (accounts.data ?? []).filter((a) => {
-      if (st && a.status !== st) return false;
+      if (st && displayStatus(a, now) !== st) return false;
       if (role === "admin" && !a.isAdmin) return false;
       if (role === "member" && a.isAdmin) return false;
       if (!kw) return true;
       return a.name.toLowerCase().includes(kw) || a.username.toLowerCase().includes(kw);
     });
-  }, [accounts.data, list.q, list.filters.status, list.filters.role]);
+  }, [accounts.data, list.q, list.filters.status, list.filters.role, now]);
 
   const toggleStatus = useAction(
     (a: AdminAccount) => adminApi.updateAccount(a.id, { enabled: a.status === "disabled" }),
@@ -72,18 +85,12 @@ export function UsersPage() {
     success: U.sessionsRevoked,
   });
 
+  // 重设密码（DESIGN.md 7.17）：平台生成新的临时密码，只显示一次；原密码立即失效、全部会话退出
   const resetCred = useAction((a: AdminAccount) => adminApi.resetAccountCredential(a.id), {
     invalidate: [adminKeys.accounts],
+    errorToast: false,
     onSuccess: (res: AccountCredentialResult, a: AdminAccount) => {
-      if (res.temporaryPassword) {
-        setIssuedSecret({
-          name: a.name,
-          secret: res.temporaryPassword,
-          expiresAt: res.expiresAt ? Date.parse(res.expiresAt) : undefined,
-        });
-      } else {
-        setResetPendingName(a.name);
-      }
+      setIssuedSecret({ name: a.name, secret: res.temporaryPassword, expiresAt: res.expiresAt });
     },
   });
 
@@ -102,16 +109,19 @@ export function UsersPage() {
       key: "status",
       title: U.cols.status,
       width: 176,
-      render: (_, r) => (
-        <div className={s.inlineRow}>
-          <StatusDot tone={statusTone(r.status)}>{U.statuses[r.status] ?? r.status}</StatusDot>
-          {r.status === "pending" && (
-            <StatusTag tone="warning" icon={false}>
-              {U.mustChangeTag}
-            </StatusTag>
-          )}
-        </div>
-      ),
+      render: (_, r) => {
+        const st = displayStatus(r, now);
+        return (
+          <div className={s.inlineRow}>
+            <StatusDot tone={statusTone(st)}>{U.statuses[st] ?? st}</StatusDot>
+            {tempExpired(r, now) ? (
+              <StatusTag tone="error" icon={false}>{U.tempExpiredTag}</StatusTag>
+            ) : (r.mustChangePassword || r.status === "pending") && r.status !== "disabled" ? (
+              <StatusTag tone="warning" icon={false}>{U.mustChangeTag}</StatusTag>
+            ) : null}
+          </div>
+        );
+      },
     },
     {
       key: "source",
@@ -141,7 +151,14 @@ export function UsersPage() {
                 label: U.resetPwd,
                 disabled: isSelf || r.status === "disabled",
                 disabledReason: isSelf ? U.selfBlocked : U.resetDisabledBlocked,
-                onClick: () => resetCred.mutate(r),
+                onClick: () =>
+                  void confirm({
+                    title: U.resetTitle(r.name),
+                    content: U.resetBody,
+                    okText: U.resetOk,
+                    warning: true,
+                    onOk: () => resetCred.mutateAsync(r),
+                  }),
               },
               canWrite && { key: "unlock", label: U.unlock, onClick: () => unlock.mutate(r.id) },
               canWrite && {
@@ -233,31 +250,19 @@ export function UsersPage() {
         editing={drawer.editing}
         isSelf={!!drawer.editing && me.data?.user.id === drawer.editing.id}
         onClose={() => setDrawer({ open: false, editing: null })}
-        onCreated={(name, secret, expiresAt) => setIssuedSecret({ name, secret, expiresAt })}
+        onCreated={(issued) => setIssuedSecret(issued)}
       />
       <Modal
         open={!!issuedSecret}
         title={issuedSecret ? U.tempSecretTitle(issuedSecret.name) : ""}
         onCancel={() => setIssuedSecret(null)}
-        footer={<Button type="primary" onClick={() => setIssuedSecret(null)}>{C.close}</Button>}
+        mask={{ closable: false }}
+        footer={<Button type="primary" onClick={() => setIssuedSecret(null)}>{U.tempSecretDone}</Button>}
         width={520}
       >
         {issuedSecret && (
-          <OneTimeSecret
-            secret={issuedSecret.secret}
-            warning={U.tempSecretWarning}
-            expiresAt={issuedSecret.expiresAt}
-          />
+          <OneTimeSecret secret={issuedSecret.secret} warning={U.tempSecretWarning(formatTime(issuedSecret.expiresAt))} />
         )}
-      </Modal>
-      <Modal
-        open={!!resetPendingName}
-        title={U.resetPendingTitle}
-        onCancel={() => setResetPendingName(null)}
-        footer={<Button type="primary" onClick={() => setResetPendingName(null)}>{C.close}</Button>}
-        width={520}
-      >
-        <Notice type="warning">{U.resetPendingNotice}</Notice>
       </Modal>
     </PageCard>
   );
@@ -268,7 +273,6 @@ interface UserFormVals {
   name: string;
   email: string;
   isAdmin: boolean;
-  initialPassword: string;
 }
 
 function UserFormDrawer({
@@ -282,10 +286,9 @@ function UserFormDrawer({
   editing: AdminAccount | null;
   isSelf: boolean;
   onClose: () => void;
-  onCreated: (name: string, tempPassword: string, expiresAt?: number) => void;
+  onCreated: (issued: IssuedSecret) => void;
 }) {
   const [form] = Form.useForm<UserFormVals>();
-  const pwd = Form.useWatch("initialPassword", form) ?? "";
 
   useEffect(() => {
     if (!open) return;
@@ -293,9 +296,8 @@ function UserFormDrawer({
       form.setFieldsValue({
         username: editing.username,
         name: editing.name,
-        email: "",
+        email: editing.email ?? "",
         isAdmin: editing.isAdmin,
-        initialPassword: "",
       });
     } else {
       form.setFieldsValue({
@@ -303,7 +305,6 @@ function UserFormDrawer({
         name: "",
         email: "",
         isAdmin: false,
-        initialPassword: generateTempPassword(),
       });
     }
   }, [open, editing, form]);
@@ -321,10 +322,8 @@ function UserFormDrawer({
         name: vals.name.trim(),
         email: vals.email.trim() || undefined,
         isAdmin: vals.isAdmin,
-        initialPassword: vals.initialPassword,
-        mustChangePassword: true,
       });
-      return { res, tempPassword: res.temporaryPassword || vals.initialPassword, name: vals.name.trim() };
+      return { name: vals.name.trim(), secret: res.temporaryPassword, expiresAt: res.expiresAt };
     },
     {
       invalidate: [adminKeys.accounts],
@@ -332,16 +331,13 @@ function UserFormDrawer({
       errorToast: false,
       onSuccess: (out) => {
         onClose();
-        if (!editing && out && typeof out === "object" && "tempPassword" in out) {
-          onCreated(out.name, out.tempPassword, Date.now() + 24 * 3600 * 1000);
-        }
+        if (!editing && out && typeof out === "object" && "secret" in out) onCreated(out);
       },
     },
   );
 
   const onSubmit = async () => {
     const vals = await form.validateFields();
-    if (!editing && !passwordValid(vals.initialPassword)) return;
     save.mutate(vals);
   };
 
@@ -375,31 +371,7 @@ function UserFormDrawer({
         <Form.Item name="isAdmin" label={U.form.isAdmin} valuePropName="checked" extra={U.form.isAdminHelp}>
           <Switch disabled={isSelf} />
         </Form.Item>
-        {!editing && (
-          <>
-            <Form.Item
-              name="initialPassword"
-              label={U.form.initialPwd}
-              extra={U.form.initialPwdHelp}
-              rules={[{ required: true, validator: (_, v: string) => (passwordValid(v ?? "") ? Promise.resolve() : Promise.reject(new Error(U.form.initialPwdHelp))) }]}
-            >
-              <Input.Password
-                autoComplete="new-password"
-                addonAfter={
-                  <Button
-                    type="text"
-                    size="small"
-                    icon={<RefreshCw size={14} aria-hidden />}
-                    onClick={() => form.setFieldValue("initialPassword", generateTempPassword())}
-                  >
-                    {U.form.regenerate}
-                  </Button>
-                }
-              />
-            </Form.Item>
-            <PasswordRules value={pwd} />
-          </>
-        )}
+        {!editing && <Notice type="info">{U.form.tempNotice}</Notice>}
       </Form>
     </FormDrawer>
   );

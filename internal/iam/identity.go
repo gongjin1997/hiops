@@ -390,6 +390,22 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 		httpx.ChangeHTTP(w, err)
 		return
 	}
+	// A forced-change account signing in with an expired temporary password is refused
+	// (DESIGN.md 7.9: 临时密码 24 小时内有效，过期后不能登录，请管理员重设).
+	if err := s.checkTemporaryPassword(r.Context(), id); err != nil {
+		_ = auditpkg.RecordPlatform(r.Context(), s.DB, auditpkg.Event{
+			ActorID:      id,
+			ActorName:    normUser,
+			Action:       "auth.login",
+			ResourceType: "auth",
+			ResourceID:   id,
+			Outcome:      "failure",
+			SourceIP:     ip,
+			Detail:       map[string]any{"reason": "temporary_password_expired"},
+		})
+		httpx.ChangeHTTP(w, err)
+		return
+	}
 	// Verify TOTP / recovery code when MFA is enabled on this account (方案 7.2).
 	mfaEnabled, mfaOK, mfaErr := s.totpService().VerifyUserMFA(r.Context(), id, in.TOTPCode, in.RecoveryCode)
 	if mfaErr != nil {

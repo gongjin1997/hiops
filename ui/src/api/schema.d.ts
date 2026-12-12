@@ -1590,9 +1590,6 @@ export interface WorkflowStepWaiver {
 }
 
 export interface APIPaths {
-  "/account/activate": {
-    post: { operationId: "postAccountActivate"; scope: "public"; error: ErrorEnvelope };
-  };
   "/account/password": {
     post: { operationId: "postAccountPassword"; scope: "authenticated"; error: ErrorEnvelope };
   };

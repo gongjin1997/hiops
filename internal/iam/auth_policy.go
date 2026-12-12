@@ -343,7 +343,7 @@ func isCSRFExemptPath(p string) bool {
 	}
 	trimmed := strings.TrimPrefix(p, httpx.LegacyPrefix)
 	switch trimmed {
-	case "/api/v1/login", "/api/v1/account/activate", "/api/v1/sso/ldap/login":
+	case "/api/v1/login", "/api/v1/sso/ldap/login":
 		return true
 	}
 	return strings.HasPrefix(trimmed, "/api/v1/sso/")

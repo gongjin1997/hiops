@@ -69,20 +69,25 @@ func (s *spaSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		s.assets.ServeHTTP(w, r)
 		return
-	case p == "/login" || p == "/activate" || p == "/account" || strings.HasPrefix(p, "/account/") ||
+	case p == "/login" || p == "/account" || strings.HasPrefix(p, "/account/") ||
 		p == "/console" || strings.HasPrefix(p, "/console/"):
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Security-Policy", spaCSP)
 		http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(s.indexHTML))
 		return
-	case p == "/login/" || p == "/activate/":
+	case p == "/login/":
 		target := strings.TrimSuffix(p, "/")
 		if r.URL.RawQuery != "" {
 			target += "?" + r.URL.RawQuery
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		http.Redirect(w, r, target, http.StatusSeeOther)
+		return
+	case p == "/activate" || p == "/activate/":
+		// 激活页已删除（DESIGN.md 7.9）：旧链接打开登录页；不带原查询串，旧的激活码不再往下传
+		w.Header().Set("Cache-Control", "no-store")
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
 
@@ -115,7 +120,7 @@ func legacyRedirectTarget(p, rawQuery string) (string, bool) {
 	case "/login":
 		return withQuery("/login", rawQuery), true
 	case "/activate":
-		return withQuery("/activate", rawQuery), true
+		return "/login", true
 	case "/account":
 		return withQuery("/account", rawQuery), true
 	}

@@ -162,7 +162,7 @@ func (s *Service) changeDirectoryAccount(tx *sql.Tx, r *http.Request, actor http
 			return nil, err
 		}
 		id = issued.Account.ID
-		out["activationCode"] = issued.Code
+		out["temporaryPassword"] = issued.TemporaryPassword
 		out["expiresAt"] = issued.ExpiresAt
 	} else {
 		field, key := accountDirectoryKey(in)

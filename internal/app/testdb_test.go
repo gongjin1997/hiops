@@ -3,8 +3,10 @@ package app
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -132,6 +134,53 @@ func identityRequest(t *testing.T, h http.Handler, method, path string, body any
 	return w
 }
 
+// setFirstPassword finishes a new account's first sign-in over HTTP (DESIGN.md 7.9): log in with
+// the temporary password the administrator was given, then set the final password. The server
+// ends every session of the account afterwards, so callers log in again with the final password.
+// A per-account client address keeps this setup out of the per-address login limit the rest of
+// the test relies on.
+func setFirstPassword(t *testing.T, h http.Handler, username, temporary, password string) {
+	t.Helper()
+	if temporary == "" {
+		t.Fatalf("account %s was created without a temporary password", username)
+	}
+	sum := sha256.Sum256([]byte(username))
+	addr := fmt.Sprintf("198.51.100.%d:%d", int(sum[0])%250+1, 40000+int(sum[1]))
+	send := func(path string, body any, cookies []*http.Cookie) *httptest.ResponseRecorder {
+		t.Helper()
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest("POST", "https:/"+httpx.LegacyPrefix+".invalid"+testNativeAPI+path, bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		req.RemoteAddr = addr
+		for _, c := range cookies {
+			req.AddCookie(c)
+			if c.Name == httpx.CSRFCookieName {
+				req.Header.Set("X-CSRF-Token", c.Value)
+			}
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w
+	}
+	login := send("/login", map[string]string{"username": username, "password": temporary}, nil)
+	if login.Code != http.StatusOK {
+		t.Fatalf("first login of %s got HTTP %d: %s", username, login.Code, login.Body.String())
+	}
+	var status struct {
+		MustChangePassword bool `json:"mustChangePassword"`
+	}
+	if err := json.Unmarshal(login.Body.Bytes(), &status); err != nil || !status.MustChangePassword {
+		t.Fatalf("first login of %s did not require a new password: %s", username, login.Body.String())
+	}
+	changed := send("/me/password", map[string]string{"current": temporary, "new": password}, login.Result().Cookies())
+	if changed.Code != http.StatusOK {
+		t.Fatalf("setting the first password of %s got HTTP %d: %s", username, changed.Code, changed.Body.String())
+	}
+}
+
 func loginProjectionUser(t *testing.T, h http.Handler, user string) *http.Cookie {
 	t.Helper()
 	login := identityRequest(t, h, "POST", testNativeAPI+"/login",
@@ -150,7 +199,7 @@ func grantProjectionUser(t *testing.T, h http.Handler, admin *http.Cookie, envir
 	t.Helper()
 	var credential iam.AccountCredential
 	identityRequest(t, h, "POST", testNativeAPI+"/accounts", map[string]string{"username": user, "name": user}, admin, 201, &credential)
-	identityRequest(t, h, "POST", testNativeAPI+"/account/activate", map[string]string{"code": credential.Code, "password": testEnvironmentPassword}, nil, 200, nil)
+	setFirstPassword(t, h, user, credential.TemporaryPassword, testEnvironmentPassword)
 	identityRequest(t, h, "PUT", testSystemEnvironments+"/"+environment+"/members/"+credential.Account.ID, map[string]string{"role": role}, admin, 200, nil)
 	return credential.Account
 }
@@ -164,7 +213,9 @@ func projectionSchema(t *testing.T, s *Server, environment string) string {
 	return pq.QuoteIdentifier(namespace)
 }
 
-func provisionEnvironmentMember(t *testing.T, request testJSONRequest, environment, username, name, password, role string) string {
+// provisionEnvironmentMember creates a local account through the administrator's requester,
+// lets firstLogin complete the account's first sign-in with its own client, and grants the role.
+func provisionEnvironmentMember(t *testing.T, request testJSONRequest, firstLogin func(username, temporary, password string), environment, username, name, password, role string) string {
 	t.Helper()
 	post := func(method, path string, body map[string]string, status int) map[string]any {
 		t.Helper()
@@ -177,11 +228,11 @@ func provisionEnvironmentMember(t *testing.T, request testJSONRequest, environme
 	credential := post("POST", "/accounts", map[string]string{"username": username, "name": name}, 201)
 	account, _ := credential["account"].(map[string]any)
 	id, _ := account["id"].(string)
-	code, _ := credential["code"].(string)
-	if id == "" || len(code) != 64 {
-		t.Fatal("account provisioning did not return an ID and activation code")
+	temporary, _ := credential["temporaryPassword"].(string)
+	if id == "" || temporary == "" {
+		t.Fatal("account provisioning did not return an ID and a temporary password")
 	}
-	post("POST", "/account/activate", map[string]string{"code": code, "password": password}, 200)
+	firstLogin(username, temporary, password)
 	post("PUT", "/system/environments/"+environment+"/members/"+id, map[string]string{"role": role}, 200)
 	return id
 }

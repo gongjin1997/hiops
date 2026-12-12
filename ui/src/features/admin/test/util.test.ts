@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import {
   computeTokenHealth,
   formatBytes,
-  generateTempPassword,
   integrationTone,
   normalizeEnvRole,
   parseLineList,
@@ -35,15 +34,6 @@ describe("系统管理辅助函数", () => {
     expect(computeTokenHealth("2027-06-01T00:00:00Z", null, now)).toBe("active");
     expect(tokenHealthTone("expiring")).toBe("warning");
     expect(tokenHealthTone("expired")).toBe("error");
-  });
-
-  it("生成的临时密码满足 12-128 位且包含大写、小写、数字、符号四类字符", () => {
-    const pwd = generateTempPassword(16);
-    expect(pwd.length).toBe(16);
-    expect(/[A-Z]/.test(pwd)).toBe(true);
-    expect(/[a-z]/.test(pwd)).toBe(true);
-    expect(/[0-9]/.test(pwd)).toBe(true);
-    expect(/[^A-Za-z0-9]/.test(pwd)).toBe(true);
   });
 
   it("多行列表解析自动去空白与去重", () => {

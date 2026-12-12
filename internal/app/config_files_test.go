@@ -153,7 +153,7 @@ func TestPublishedAccountDirectoryUsesLocalLifecycle(t *testing.T) {
 	if created["status"] != "0000" {
 		t.Fatal(created["message"])
 	}
-	code := created["activationCode"].(string)
+	temporary, _ := created["temporaryPassword"].(string)
 	record := created["data"].(map[string]any)
 	number := record["userInfoId"]
 	id := record["userId"].(string)
@@ -175,7 +175,7 @@ func TestPublishedAccountDirectoryUsesLocalLifecycle(t *testing.T) {
 	if hit["total"] != float64(1) || hit["list"].([]any)[0].(map[string]any)["description"] != "轮值" {
 		t.Fatal(hit)
 	}
-	call("POST", testNativeAPI+"/account/activate", map[string]string{"code": code, "password": testEnvironmentPassword}, 200)
+	setFirstPassword(t, h, "new-operator", temporary, testEnvironmentPassword)
 	member := identityRequest(t, h, "POST", testNativeAPI+"/login", map[string]string{"username": "new-operator", "password": testEnvironmentPassword}, nil, 200, nil).Result().Cookies()[0]
 	identityRequest(t, h, "GET", path, nil, member, 403, nil)
 	if call("DELETE", path, map[string]any{"userRoleId": number}, 200)["status"] != "0000" {
