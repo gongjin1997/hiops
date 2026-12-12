@@ -315,7 +315,17 @@ func (s *Service) ReconcileTarget(ctx context.Context, envID, runID string, in R
 		}
 		st := p.res.Status
 		if !ValidStatus(st) {
-			st = StatusSucceeded
+			rawStatus := strings.TrimSpace(st)
+			if rawStatus == "" {
+				rawStatus = "<空>"
+			}
+			msg := "核对结果不可识别：" + rawStatus
+			if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, error_message=$3, updated_at=$4 WHERE id=$1`,
+				p.target.ID, StatusUnconfirmed, msg, now); err != nil {
+				return Run{}, err
+			}
+			_ = appendEventTx(ctx, tx, runID, envID, p.step.ID, p.target.ID, "target.reconcile_unrecognized", StatusUnconfirmed, msg, map[string]any{"actor": in.ActorID, "rawStatus": st})
+			continue
 		}
 		outJSON := defaultJSON(p.res.Output, "{}")
 		if err := finishAttemptTx(ctx, tx, p.target.ID, p.target.AttemptCount, st, p.target.ExternalRef, p.res.Message, outJSON, now); err != nil {

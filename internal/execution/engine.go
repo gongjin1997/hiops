@@ -959,7 +959,17 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 		}
 		st := o.res.Status
 		if !ValidStatus(st) {
-			st = StatusSucceeded
+			rawStatus := strings.TrimSpace(st)
+			if rawStatus == "" {
+				rawStatus = "<空>"
+			}
+			msg := "核对结果不可识别：" + rawStatus
+			if _, err := tx2.ExecContext(ctx, `UPDATE exec_targets SET status=$2, external_ref=$3, receipt_json=$4, output_json=$5, error_message=$6, updated_at=$7 WHERE id=$1`,
+				o.work.target.ID, StatusUnconfirmed, o.res.ExternalRef, recJSON, outJSON, msg, now2); err != nil {
+				return true, err
+			}
+			_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, "target.unrecognized_status", StatusUnconfirmed, msg, map[string]any{"rawStatus": st})
+			continue
 		}
 		if st == StatusFailed && isRetryableFailure(o.work.target, o.work.step.Policy) {
 			nextAt := now2.Add(o.work.step.Policy.EffectiveRetryInterval())
@@ -996,7 +1006,17 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 		}
 		st := o.res.Status
 		if !ValidStatus(st) {
-			st = StatusSucceeded
+			rawStatus := strings.TrimSpace(st)
+			if rawStatus == "" {
+				rawStatus = "<空>"
+			}
+			msg := "核对结果不可识别：" + rawStatus
+			if _, err := tx2.ExecContext(ctx, `UPDATE exec_targets SET status=$2, error_message=$3, updated_at=$4 WHERE id=$1`,
+				o.work.target.ID, StatusUnconfirmed, msg, now2); err != nil {
+				return true, err
+			}
+			_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, "target.unrecognized_status", StatusUnconfirmed, msg, map[string]any{"rawStatus": st})
+			continue
 		}
 		outJSON := defaultJSON(o.res.Output, "{}")
 		if st == StatusFailed && o.work.target.Status != StatusUnconfirmed && isRetryableFailure(o.work.target, o.work.step.Policy) {
