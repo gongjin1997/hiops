@@ -25,7 +25,6 @@ CREATE TABLE IF NOT EXISTS delivery_v2_projects (
  approved_at timestamptz,
  precheck_run_id text NOT NULL DEFAULT '',
  execution_run_id text NOT NULL DEFAULT '',
- param_snapshot_id text NOT NULL DEFAULT '',
  description text NOT NULL DEFAULT '',
  created_by text NOT NULL DEFAULT '',
  created_at timestamptz NOT NULL DEFAULT now(),

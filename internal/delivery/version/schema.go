@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS delivery_version_services (
   app text NOT NULL DEFAULT '',
   tier text NOT NULL DEFAULT 'M3' CHECK (tier IN ('M1', 'M2', 'M3')),
   depends_on jsonb NOT NULL DEFAULT '[]'::jsonb,
-  deploy_mode text NOT NULL DEFAULT 'template' CHECK (deploy_mode IN ('template', 'release', 'container', 'none')),
+  deploy_mode text NOT NULL DEFAULT 'template' CHECK (deploy_mode IN ('template', 'release', 'container')),
   template_ref text NOT NULL DEFAULT '',
   template_doc jsonb NOT NULL DEFAULT '{}'::jsonb,
   artifact_refs jsonb NOT NULL DEFAULT '[]'::jsonb,
@@ -77,7 +77,6 @@ CREATE TABLE IF NOT EXISTS delivery_version_scripts (
   script_path text NOT NULL DEFAULT '',
   content text NOT NULL DEFAULT '',
   sha256 text NOT NULL,
-  params jsonb NOT NULL DEFAULT '[]'::jsonb,
   UNIQUE(version_id, script_name)
 );
 

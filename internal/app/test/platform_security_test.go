@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -9,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"hiops/internal/app"
 	auditpkg "hiops/internal/audit"
 
@@ -1764,5 +1766,69 @@ ON CONFLICT(scope,kind) DO UPDATE SET enabled=true, config=excluded.config, secr
 	}, "alice", "pass")
 	if !errors.Is(ldapErr, outbound.ErrDenied) {
 		t.Fatalf("expected unregistered loopback LDAP dial to be denied in strict mode, got: %v", ldapErr)
+	}
+}
+
+// 已经发布的迁移不能再改：启动时按 DDL 原文的摘要核对已执行的记录，
+// 改了一个字，已经装好的现场就会报“数据库迁移 N 的校验值与已应用记录不符”而无法启动。
+// 要改表结构，只能追加新的迁移（ALTER TABLE ... ADD COLUMN IF NOT EXISTS 之类）。
+//
+// testdata/migration_digests.txt 记录每个迁移的摘要。新增迁移后执行
+//
+//	HIOPS_APPEND_MIGRATION_DIGESTS=1 go test ./internal/app/test -run TestMigrationDigestsFrozen
+//
+// 只会追加新版本的行，不会改写已有的行。
+func TestMigrationDigestsFrozen(t *testing.T) {
+	const path = "testdata/migration_digests.txt"
+	frozen := map[int]string{}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatalf("读取 %s：%v", path, err)
+	}
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		parts := strings.Fields(line)
+		if len(parts) != 2 {
+			t.Fatalf("%s 格式不对：%q", path, line)
+		}
+		v, err := strconv.Atoi(parts[0])
+		if err != nil {
+			t.Fatalf("%s 版本号不对：%q", path, line)
+		}
+		frozen[v] = parts[1]
+	}
+	_ = f.Close()
+
+	var missing []string
+	for _, m := range app.SchemaMigrations() {
+		sum := store.TokenDigest(m.DDL)
+		want, ok := frozen[m.Version]
+		if !ok {
+			missing = append(missing, fmt.Sprintf("%d %s", m.Version, sum))
+			continue
+		}
+		if want != sum {
+			t.Errorf("迁移 %d（%s）的内容被改了：已经发布的迁移不能修改，请恢复原文，把改动写成新的迁移", m.Version, m.Name)
+		}
+	}
+	if len(missing) == 0 {
+		return
+	}
+	if os.Getenv("HIOPS_APPEND_MIGRATION_DIGESTS") != "1" {
+		t.Fatalf("新增的迁移还没有登记摘要：%s。确认无误后执行 HIOPS_APPEND_MIGRATION_DIGESTS=1 go test ./internal/app/test -run TestMigrationDigestsFrozen", strings.Join(missing, "；"))
+	}
+	out, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatalf("追加 %s：%v", path, err)
+	}
+	defer out.Close()
+	for _, line := range missing {
+		if _, err := fmt.Fprintln(out, line); err != nil {
+			t.Fatalf("追加 %s：%v", path, err)
+		}
 	}
 }
