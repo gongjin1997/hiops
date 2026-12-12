@@ -113,13 +113,20 @@ type StepExecutor interface {
 	IdempotencyKey(req DispatchRequest) string
 }
 
-// ExecutorDescriptor exposes step-type capability metadata for step-library UI & OpenAPI (P5-04).
+// ExecutorDescriptor exposes step-type capability metadata for step-library UI & OpenAPI (P5-04 / G02 / W05).
 type ExecutorDescriptor struct {
-	Type         string `json:"type"`
-	DisplayName  string `json:"displayName"`
-	Category     string `json:"category"`
-	TargetsHosts bool   `json:"targetsHosts"`
-	Description  string `json:"description,omitempty"`
+	Type              string   `json:"type"`
+	DisplayName       string   `json:"displayName"`
+	Category          string   `json:"category"`
+	TargetsHosts      bool     `json:"targetsHosts"`
+	Description       string   `json:"description,omitempty"`
+	Available         bool     `json:"available"`
+	UnavailableReason string   `json:"unavailableReason,omitempty"`
+	FixPath           string   `json:"fixPath,omitempty"`
+	Deprecated        bool     `json:"deprecated,omitempty"`
+	Requires          []string `json:"requires,omitempty"`
+	Implemented       bool     `json:"-"`
+	InternalOnly      bool     `json:"-"`
 }
 
 // DescribedExecutor is an optional extension interface allowing a StepExecutor to expose
@@ -199,6 +206,8 @@ func (r *Registry) List() []ExecutorDescriptor {
 			DisplayName:  typ,
 			Category:     "custom",
 			TargetsHosts: exec.TargetsHosts(),
+			Available:    true,
+			Implemented:  true,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Type < out[j].Type })

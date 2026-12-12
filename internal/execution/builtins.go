@@ -16,6 +16,9 @@ type TemplateStepAdapter struct {
 	Query    func(ctx context.Context, stepType string, req QueryRequest) (QueryResult, error)
 	Cancel   func(ctx context.Context, stepType string, req CancelRequest) error
 	Cleanup  func(ctx context.Context, stepType string, req CancelRequest) error
+	// Supports reports whether Dispatch implements a given stepType (W05 / G02).
+	// When nil, all non-control delegated types are considered implemented if Dispatch != nil.
+	Supports func(stepType string) bool
 }
 
 // BuiltinDescriptor describes one built-in template/platform step type.
@@ -25,6 +28,8 @@ type BuiltinDescriptor struct {
 	Category     string
 	Description  string
 	TargetsHosts bool
+	Deprecated   bool
+	InternalOnly bool
 }
 
 // BuiltinStepTypes enumerates every standard template and execution step type migrated
@@ -41,10 +46,10 @@ var BuiltinStepTypes = []BuiltinDescriptor{
 	{Type: "sqlTool", DisplayName: "数据库脚本", Category: "database", Description: "在目标 PostgreSQL 单事务幂等执行 SQL 脚本", TargetsHosts: false},
 	{Type: "createStack", DisplayName: "服务进程纳管", Category: "host", Description: "登记并纳管目标主机服务进程与堆栈运维项", TargetsHosts: true},
 	{Type: "installMinion", DisplayName: "节点通道部署", Category: "host", Description: "部署或纳管目标主机执行通道", TargetsHosts: true},
-	{Type: "common", DisplayName: "通用编排步骤", Category: "control", Description: "通用模板子步骤", TargetsHosts: false},
+	{Type: "common", DisplayName: "通用编排步骤", Category: "control", Description: "通用模板子步骤（已停用）", TargetsHosts: false, Deprecated: true},
 	{Type: "app", DisplayName: "嵌套子模板", Category: "control", Description: "引用并执行嵌套部署模板", TargetsHosts: false},
-	{Type: "releaseInstall", DisplayName: "软件包发布安装", Category: "release", Description: "流式拉取统一制品并安装到目标节点", TargetsHosts: true},
-	{Type: "serviceCheck", DisplayName: "服务健康检查", Category: "observe", Description: "执行平台侧或节点侧服务健康检查", TargetsHosts: false},
+	{Type: "releaseInstall", DisplayName: "软件包发布安装", Category: "release", Description: "流式拉取统一制品并安装到目标节点", TargetsHosts: true, InternalOnly: true},
+	{Type: "serviceCheck", DisplayName: "服务健康检查", Category: "observe", Description: "执行平台侧或节点侧服务健康检查", TargetsHosts: false, InternalOnly: true},
 }
 
 // RegisterBuiltins registers all standard platform step types into reg.
@@ -55,7 +60,18 @@ func RegisterBuiltins(reg *Registry, adapter TemplateStepAdapter) {
 		return
 	}
 	for _, d := range BuiltinStepTypes {
-		base := baseBuiltinExecutor{desc: d}
+		implemented := false
+		switch d.Type {
+		case "startStep", "sleepStep":
+			implemented = true
+		default:
+			if adapter.Supports != nil {
+				implemented = adapter.Supports(d.Type)
+			} else if adapter.Dispatch != nil || d.Category == "control" {
+				implemented = true
+			}
+		}
+		base := baseBuiltinExecutor{desc: d, implemented: implemented}
 		switch d.Type {
 		case "startStep":
 			reg.MustRegister(startStepExecutor{baseBuiltinExecutor: base})
@@ -111,7 +127,8 @@ func extractHostsFromInput(raw json.RawMessage) []string {
 }
 
 type baseBuiltinExecutor struct {
-	desc BuiltinDescriptor
+	desc        BuiltinDescriptor
+	implemented bool
 }
 
 func (b baseBuiltinExecutor) Type() string       { return b.desc.Type }
@@ -129,6 +146,10 @@ func (b baseBuiltinExecutor) Descriptor() ExecutorDescriptor {
 		Category:     b.desc.Category,
 		TargetsHosts: b.desc.TargetsHosts,
 		Description:  b.desc.Description,
+		Available:    b.implemented && !b.desc.Deprecated,
+		Deprecated:   b.desc.Deprecated,
+		Implemented:  b.implemented,
+		InternalOnly: b.desc.InternalOnly,
 	}
 }
 

@@ -194,9 +194,67 @@ func (s *Service) handleStepTypes(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	var items []execution.ExecutorDescriptor
+	envID := r.PathValue("project")
+	var raw []execution.ExecutorDescriptor
 	if s.ExecutionService != nil && s.ExecutionService.Registry != nil {
-		items = s.ExecutionService.Registry.List()
+		raw = s.ExecutionService.Registry.List()
+	}
+
+	// 实时计算本环境条件（G02 / W05 第 1 步）：在线执行节点/Salt、已登记脚本、容器集群
+	hasOnlineAgent, hasSaltMaster, hasScript, hasK8s := false, false, false, false
+	if s.ControlDB != nil {
+		_ = s.ControlDB.QueryRowContext(r.Context(),
+			`SELECT EXISTS(SELECT 1 FROM node_agents WHERE project_id=$1 AND disabled_at IS NULL AND retired_at IS NULL AND last_seen >= now() - interval '2 minutes')`,
+			envID,
+		).Scan(&hasOnlineAgent)
+		_ = s.ControlDB.QueryRowContext(r.Context(),
+			`SELECT EXISTS(SELECT 1 FROM env_integrations WHERE scope=$1 AND kind='k8s_cluster' AND enabled=true)`,
+			envID,
+		).Scan(&hasK8s)
+	}
+	if envDB, appID, err := s.OpenEnvDB(r.Context(), envID); err == nil && envDB != nil {
+		_ = envDB.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM node_salt_masters)`).Scan(&hasSaltMaster)
+		_ = envDB.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM ops_scripts WHERE appid=$1 AND script_status='approved')`, appID).Scan(&hasScript)
+	}
+	hasHostChannel := hasOnlineAgent || hasSaltMaster
+
+	items := make([]execution.ExecutorDescriptor, 0, len(raw))
+	for _, d := range raw {
+		// 没有后端执行实现的类型、已停用（common）以及内部专用步骤不进模板步骤库（DESIGN.md 5.15 / W05）
+		if !d.Implemented || d.Deprecated || d.InternalOnly {
+			continue
+		}
+		d.Available = true
+		d.UnavailableReason = ""
+		d.FixPath = ""
+		switch d.Type {
+		case "sendFile":
+			d.Requires = []string{"host_channel"}
+			if !hasHostChannel {
+				d.Available = false
+				d.UnavailableReason = "本环境还没有在线的执行节点或 Salt 主控"
+				d.FixPath = "/console/env/" + envID + "/assets/nodes"
+			}
+		case "script":
+			d.Requires = []string{"host_channel", "registered_script"}
+			if !hasHostChannel {
+				d.Available = false
+				d.UnavailableReason = "本环境还没有在线的执行节点或 Salt 主控"
+				d.FixPath = "/console/env/" + envID + "/assets/nodes"
+			} else if !hasScript {
+				d.Available = false
+				d.UnavailableReason = "本环境还没有可用的已登记脚本"
+				d.FixPath = "/console/env/" + envID + "/ops/scripts"
+			}
+		case "containerDeploy":
+			d.Requires = []string{"k8s_cluster"}
+			if !hasK8s {
+				d.Available = false
+				d.UnavailableReason = "本环境尚未登记容器集群"
+				d.FixPath = "/console/admin/environments/" + envID + "/k8s"
+			}
+		}
+		items = append(items, d)
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 }

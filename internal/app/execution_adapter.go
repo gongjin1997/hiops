@@ -34,7 +34,16 @@ import (
 // P5-15 unified Execution Kernel.
 func (s *Server) buildExecutionAdapter() execution.TemplateStepAdapter {
 	root := s.platformServer()
+	supported := map[string]bool{
+		"sqlTool":      true,
+		"script":       true,
+		"sendFile":     true,
+		"serviceCheck": true,
+	}
 	return execution.TemplateStepAdapter{
+		Supports: func(stepType string) bool {
+			return supported[stepType]
+		},
 		Dispatch: func(ctx context.Context, stepType string, req execution.DispatchRequest) (execution.DispatchResult, error) {
 			switch stepType {
 			case "sqlTool":

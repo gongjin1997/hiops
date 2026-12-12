@@ -1,6 +1,7 @@
 // 共享步骤编排器（DESIGN.md 5.15、7.4、R1）：供部署模板与组件模板共用；按后端已注册步骤类型渲染结构化属性表单，禁止原始 JSON。
 import { useMemo, useState } from "react";
-import { App as AntdApp, Button, Dropdown, Input, InputNumber, Select } from "antd";
+import { Link } from "react-router";
+import { App as AntdApp, Button, Dropdown, Input, InputNumber, Select, Tooltip } from "antd";
 import { ArrowDown, ArrowUp, Boxes, Plus, Trash2 } from "lucide-react";
 import { msg } from "@/i18n";
 import { Mono } from "@/components/Display/Display";
@@ -96,13 +97,9 @@ export function StepOrchestrator({ env, steps, onChange, readOnly, allowInsertCo
   };
 
   const libraryMenuItems = useMemo(() => {
-    const list = stepTypes.data ?? [];
+    const list = (stepTypes.data ?? []).filter((d) => !d.deprecated);
     if (list.length === 0) {
-      return [
-        { key: "startStep", label: S.categories.deploy, onClick: () => addStep("startStep", S.categories.deploy) },
-        { key: "runScript", label: S.categories.script, onClick: () => addStep("runScript", S.categories.script) },
-        { key: "dispatchFile", label: S.categories.file, onClick: () => addStep("dispatchFile", S.categories.file) },
-      ];
+      return [{ key: "_empty", label: S.libraryEmpty, disabled: true }];
     }
     const groups = new Map<string, typeof list>();
     for (const d of list) {
@@ -115,11 +112,38 @@ export function StepOrchestrator({ env, steps, onChange, readOnly, allowInsertCo
       type: "group" as const,
       key: cat,
       label: S.categories[cat] ?? cat,
-      children: items.map((d) => ({
-        key: d.type,
-        label: d.displayName || d.type,
-        onClick: () => addStep(d.type, d.displayName || d.type),
-      })),
+      children: items.map((d) => {
+        const available = d.available !== false;
+        if (available) {
+          return {
+            key: d.type,
+            label: d.displayName || d.type,
+            onClick: () => addStep(d.type, d.displayName || d.type),
+          };
+        }
+        return {
+          key: d.type,
+          label: (
+            <Tooltip title={d.unavailableReason}>
+              <div className={s.libItemDisabled}>
+                <div>
+                  <div>{d.displayName || d.type}</div>
+                  {d.unavailableReason && <div className={s.libItemReason}>{d.unavailableReason}</div>}
+                </div>
+                {d.fixPath && (
+                  <Link
+                    to={d.fixPath}
+                    className={s.libFixLink}
+                    onClick={(ev) => ev.stopPropagation()}
+                  >
+                    {S.goConfig}
+                  </Link>
+                )}
+              </div>
+            </Tooltip>
+          ),
+        };
+      }),
     }));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stepTypes.data, steps]);

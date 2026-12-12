@@ -26,6 +26,11 @@ export interface StepTypeDescriptor {
   category: string;
   targetsHosts: boolean;
   description?: string;
+  available?: boolean;
+  unavailableReason?: string;
+  fixPath?: string;
+  deprecated?: boolean;
+  requires?: string[];
 }
 
 export interface StepPolicy {

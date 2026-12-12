@@ -33,10 +33,13 @@ func (e *ContainerDeployExecutor) TargetsHosts() bool { return false }
 func (e *ContainerDeployExecutor) Descriptor() execution.ExecutorDescriptor {
 	return execution.ExecutorDescriptor{
 		Type:         "containerDeploy",
-		DisplayName:  "容器服务部署（平台直控 K8s）",
+		DisplayName:  "容器服务部署",
 		Category:     "container",
 		TargetsHosts: false,
-		Description:  "平台服务端直接调用 Kubernetes API 应用清单/Helm 渲染包、改写镜像仓库地址、等待滚动并回写现网台账",
+		Description:  "平台服务端直接调用 Kubernetes API 应用清单、改写镜像仓库地址、等待滚动并回写现网台账",
+		Available:    true,
+		Implemented:  true,
+		Requires:     []string{"k8s_cluster"},
 	}
 }
 

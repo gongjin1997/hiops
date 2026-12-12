@@ -20,13 +20,13 @@ func TestDeployAPIV1TemplatesReadOnlySaveAsRunGroupAndStacksPostgres(t *testing.
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 0)
 
-	// 1) Capability-driven step types from Execution Kernel registry.
+	// 1) Capability-driven step types from Execution Kernel registry (only implemented non-deprecated template step types).
 	var stepTypes struct {
 		Items []execution.ExecutorDescriptor `json:"items"`
 	}
 	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/deploy/step-types", nil, http.StatusOK, &stepTypes)
-	if len(stepTypes.Items) < 15 {
-		t.Fatalf("expected >=15 registered kernel step types, got %d", len(stepTypes.Items))
+	if len(stepTypes.Items) < 5 {
+		t.Fatalf("expected >=5 implemented template step types, got %d", len(stepTypes.Items))
 	}
 
 	// 2) Seed a version-owned read-only template -> PUT MUST be rejected (409), save-as creates editable copy!
