@@ -1,0 +1,219 @@
+// 监控告警分组接口（只调用 /api/v1；对照 internal/observe/{telemetry,business_metrics,checks,check_store}.go）。
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { api, enc } from "@/lib/request/client";
+import { envApi } from "@/lib/env";
+
+export interface Incident {
+  id: number;
+  kind: string;
+  sourceId: string;
+  name: string;
+  state: "open" | "acknowledged" | "closed" | "resolved" | string;
+  firstSeen: string;
+  lastSeen: string;
+  sourceResolvedAt?: string | null;
+  revision: number;
+}
+
+export interface IncidentHistoryItem {
+  revision: number;
+  action: string;
+  reason: string;
+  at: string;
+  actor: string;
+}
+
+export interface TelemetryRoute {
+  route: string;
+  calls: number;
+  clientErrors: number;
+  serverErrors: number;
+  averageMs: number;
+  maxMs: number;
+}
+
+export interface TelemetryPoint {
+  hour: string;
+  calls: number;
+  errors: number;
+}
+
+export interface TelemetryReport {
+  hours: number;
+  routes: TelemetryRoute[];
+  timeline: TelemetryPoint[];
+}
+
+export interface VersionDistributionItem {
+  envId: string;
+  product: string;
+  serviceName: string;
+  version: string;
+  targetKind: string;
+  instanceCount: number;
+  totalReplicas: number;
+}
+
+export interface BusinessMetricsReport {
+  envId?: string;
+  pendingExecutions: number;
+  runningExecutions: number;
+  avgPendingWaitSeconds: number;
+  maxPendingWaitSeconds: number;
+  unconfirmedCount: number;
+  manualInterventionCount: number;
+  failedPrecheckCount: number;
+  openIncidentsCount: number;
+  versionDistribution?: VersionDistributionItem[];
+  collectedAt: string;
+}
+
+export interface OverviewReport {
+  nodes: number;
+  online: number;
+  artifacts: number;
+  configs: number;
+  days?: { day: string; total: number; done: number; failed: number }[];
+}
+
+export interface CheckConfig {
+  method?: string;
+  url?: string;
+  expectStatusMin?: number;
+  expectStatusMax?: number;
+  expectBodyContains?: string;
+  host?: string;
+  port?: number;
+  processName?: string;
+  processPattern?: string;
+  minInstances?: number;
+  scriptName?: string;
+  executeUser?: string;
+}
+
+export interface CheckDefinition {
+  id: string;
+  projectId?: string;
+  scopeType: string;
+  scopeId?: string;
+  stage?: string;
+  name: string;
+  checkType: "http" | "tcp" | "process" | "script" | string;
+  executor: "platform" | "node" | string;
+  status: string;
+  config: CheckConfig;
+  startupDelaySeconds: number;
+  attempts: number;
+  intervalSeconds: number;
+  timeoutSeconds: number;
+  passThresholdPercent: number;
+  periodSeconds: number;
+  alertAfterFailures: number;
+  consecutiveFailures: number;
+  lastVerdict?: string;
+  lastRunAt?: string | null;
+  updatedAt?: string;
+}
+
+export interface CheckInput {
+  scopeType: string;
+  name: string;
+  checkType: string;
+  executor: string;
+  status: string;
+  config: CheckConfig;
+  startupDelaySeconds: number;
+  attempts: number;
+  intervalSeconds: number;
+  timeoutSeconds: number;
+  passThresholdPercent: number;
+  periodSeconds: number;
+  alertAfterFailures: number;
+}
+
+export interface CheckRun {
+  id: string;
+  checkId?: string;
+  triggerType: string;
+  status: string;
+  totalItems: number;
+  passedItems: number;
+  passRate: number;
+  summary: string;
+  startedBy?: string;
+  startedAt: string;
+  finishedAt?: string | null;
+}
+
+export const monitorKeys = {
+  incidents: (env: string) => [env, "monitor", "incidents"] as const,
+  incident: (env: string, id: number) => [env, "monitor", "incidents", id] as const,
+  telemetry: (env: string, hours: number) => [env, "monitor", "telemetry", hours] as const,
+  business: (env: string) => [env, "monitor", "business"] as const,
+  overview: (env: string) => [env, "monitor", "overview"] as const,
+  checks: (env: string) => [env, "monitor", "checks"] as const,
+  checkRuns: (env: string, checkId: string) => [env, "monitor", "check-runs", checkId] as const,
+};
+
+export function useIncidents(env: string) {
+  return useQuery({
+    queryKey: monitorKeys.incidents(env),
+    queryFn: () => api.get<Incident[]>(envApi(env, "/incidents")),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useIncidentDetail(env: string, id: number | null) {
+  return useQuery({
+    queryKey: monitorKeys.incident(env, id ?? 0),
+    queryFn: () => api.get<{ incident: Incident; history: IncidentHistoryItem[] }>(envApi(env, `/incidents/${id}`)),
+    enabled: id !== null && id > 0,
+  });
+}
+
+export function useTelemetry(env: string, hours: number) {
+  return useQuery({
+    queryKey: monitorKeys.telemetry(env, hours),
+    queryFn: () => api.get<TelemetryReport>(envApi(env, "/telemetry"), { query: { hours } }),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useBusinessMetrics(env: string) {
+  return useQuery({
+    queryKey: monitorKeys.business(env),
+    queryFn: () => api.get<BusinessMetricsReport>(envApi(env, "/metrics/business")),
+  });
+}
+
+export function useEnvOverview(env: string) {
+  return useQuery({
+    queryKey: monitorKeys.overview(env),
+    queryFn: () => api.get<OverviewReport>(envApi(env, "/overview"), { query: { days: 14 } }),
+  });
+}
+
+export function useChecks(env: string) {
+  return useQuery({
+    queryKey: monitorKeys.checks(env),
+    queryFn: () => api.get<{ items: CheckDefinition[] }>(envApi(env, "/checks")),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useCheckRuns(env: string, checkId: string | null) {
+  return useQuery({
+    queryKey: monitorKeys.checkRuns(env, checkId ?? ""),
+    queryFn: () => api.get<{ items: CheckRun[] }>(envApi(env, "/check-runs"), { query: { checkId: checkId ?? "", limit: 30 } }),
+    enabled: !!checkId,
+  });
+}
+
+export const monitorApi = {
+  actIncident: (env: string, id: number, body: { action: "ack" | "close"; reason: string; revision: number }) =>
+    api.post<{ id: number; state: string; revision: number }>(envApi(env, `/incidents/${id}/actions`), body),
+  createCheck: (env: string, body: CheckInput) => api.post<CheckDefinition>(envApi(env, "/checks"), body),
+  updateCheck: (env: string, id: string, body: CheckInput) => api.put<CheckDefinition>(envApi(env, `/checks/${enc(id)}`), body),
+  deleteCheck: (env: string, id: string) => api.delete<unknown>(envApi(env, `/checks/${enc(id)}`)),
+  runCheck: (env: string, id: string) => api.post<CheckRun>(envApi(env, `/checks/${enc(id)}/run`), {}),
+};

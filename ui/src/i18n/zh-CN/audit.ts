@@ -1,2 +1,27 @@
-// audit 分组的文案（DESIGN.md 8.9）。
-export const audit = {};
+// 审计日志分组的文案（DESIGN.md 7.10、7.16：环境内全部业务写操作审计，游标翻页、只读）。
+export const audit = {
+  search: "搜索操作人、动作或对象",
+  outcome: "结果",
+  actionPlaceholder: "按动作筛选",
+  outcomes: { success: "成功", failure: "失败", denied: "拒绝" } as Record<string, string>,
+  actorType: { user: "用户", personal_token: "访问令牌", service_account: "外部应用", system: "系统" } as Record<string, string>,
+  signStatus: { verified: "已验签", unsigned: "未签名", invalid: "签名无效" } as Record<string, string>,
+  cols: {
+    time: "时间",
+    actor: "主体",
+    action: "动作",
+    object: "对象",
+    outcome: "结果",
+    source: "来源地址",
+    actions: "操作",
+  },
+  detail: "详情",
+  drawerTitle: (action: string) => `审计记录 · ${action}`,
+  requestId: "请求编号",
+  sign: "签名校验",
+  data: "操作数据",
+  redactedNote: "敏感字段已在服务端脱敏；审计日志为只读记录，不可修改或删除。",
+  emptyTitle: "当前环境还没有审计记录",
+  emptyDesc: "环境内的交付、部署、发布、资产、配置与运维写操作都会按时间记录在此。",
+  noMatch: "未找到匹配的审计记录",
+};

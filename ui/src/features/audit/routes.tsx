@@ -1,6 +1,13 @@
-// 分组路由（临时）：页面完成后替换为真实页面。
-import { Placeholder } from "@/components/Placeholder/Placeholder";
+// 审计日志分组路由（DESIGN.md 2.3、7.10、7.16）：/console/env/{env}/audit
+import { Route, Routes } from "react-router";
+import { NotFound, RequirePerm } from "@/components/Guard/Guard";
+import { AuditPage } from "./pages/AuditPage";
 
 export function Component() {
-  return <Placeholder />;
+  return (
+    <Routes>
+      <Route index element={<RequirePerm any={["audit.log:read"]}><AuditPage /></RequirePerm>} />
+      <Route path="*" element={<NotFound />} />
+    </Routes>
+  );
 }

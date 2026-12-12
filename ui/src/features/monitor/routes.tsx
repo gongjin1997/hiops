@@ -1,6 +1,20 @@
-// 分组路由（临时）：页面完成后替换为真实页面。
-import { Placeholder } from "@/components/Placeholder/Placeholder";
+// 监控告警分组路由（DESIGN.md 2.3、7.16）：/console/env/{env}/monitor/…
+import { Navigate, Route, Routes } from "react-router";
+import { NotFound, RequirePerm } from "@/components/Guard/Guard";
+import { AlertsPage } from "./pages/AlertsPage";
+import { MetricsPage } from "./pages/MetricsPage";
+import { ChecksPage } from "./pages/ChecksPage";
+
+const READ = ["observe.metric:read"];
 
 export function Component() {
-  return <Placeholder />;
+  return (
+    <Routes>
+      <Route path="alerts" element={<RequirePerm any={READ}><AlertsPage /></RequirePerm>} />
+      <Route path="metrics" element={<RequirePerm any={READ}><MetricsPage /></RequirePerm>} />
+      <Route path="checks" element={<RequirePerm any={READ}><ChecksPage /></RequirePerm>} />
+      <Route index element={<Navigate to="alerts" replace />} />
+      <Route path="*" element={<NotFound />} />
+    </Routes>
+  );
 }
