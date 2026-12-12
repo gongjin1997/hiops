@@ -1,0 +1,658 @@
+// 交付管理接口与 React Query 封装（全部直连后端 /api/v1，不编造路径）。
+import { useQuery } from "@tanstack/react-query";
+import { api, apiUrl, enc, itemsOf, newIdempotencyKey } from "@/lib/request/client";
+import { envApi } from "@/lib/env";
+import type { RawStepNode } from "./util";
+
+export const deliveryKeys = {
+  scenarios: (env: string) => [env, "delivery", "scenarios"] as const,
+  projects: (env: string) => [env, "delivery", "projects"] as const,
+  project: (env: string, id: string) => [env, "delivery", "project", id] as const,
+  plan: (env: string, id: string) => [env, "delivery", "plan", id] as const,
+  report: (env: string, id: string) => [env, "delivery", "report", id] as const,
+  envLedger: (env: string) => [env, "delivery", "ledger"] as const,
+  platformLedger: () => ["platform", "delivery", "ledger"] as const,
+  envVersions: (env: string) => [env, "delivery", "versions"] as const,
+  version: (id: string) => ["platform", "delivery", "version", id] as const,
+  versionScripts: (env: string, id: string) => [env, "delivery", "version-scripts", id] as const,
+  versionDiff: (fromId: string, toId: string) => ["platform", "delivery", "version-diff", fromId, toId] as const,
+  sitePlan: (env: string, product: string, versionId: string) => [env, "delivery", "site-plan", product, versionId] as const,
+  certs: (env: string) => [env, "delivery", "certs"] as const,
+  precheck: (env: string, versionId: string) => [env, "delivery", "precheck", versionId] as const,
+  inventory: (env: string, product: string, serviceName: string) => [env, "delivery", "inventory", product, serviceName] as const,
+  runningSpecs: (env: string, product: string) => [env, "delivery", "running-specs", product] as const,
+  rulesets: (env: string) => [env, "delivery", "rulesets"] as const,
+  rules: (env: string, rulesetId: string) => [env, "delivery", "rules", rulesetId] as const,
+  dynamicGroups: (env: string) => [env, "assets", "groups"] as const,
+};
+
+// ───────────── 场景与交付工程 ─────────────
+
+export interface ScenarioDef {
+  code: string;
+  label: string;
+  description: string;
+  stageCount: number;
+}
+
+export interface ProjectSummary {
+  totalItems: number;
+  executableItems: number;
+  skippedItems: number;
+  succeededItems: number;
+  failedItems: number;
+  runningItems: number;
+  unconfirmedItems: number;
+  waivedItems: number;
+  checksPassed: number;
+  checksFailed: number;
+  checksPending: number;
+  checksUnconfigured: number;
+  canAccept: boolean;
+  acceptBlocker?: string;
+}
+
+export interface PlanItem {
+  id: string;
+  projectId: string;
+  envId: string;
+  seq: number;
+  serviceName: string;
+  targetKey: string;
+  targetKind: string;
+  action: string;
+  fromVersion?: string;
+  toVersion?: string;
+  toVersionId?: string;
+  tier: string;
+  dependsOn?: string[];
+  deployMode: string;
+  templateRef?: string;
+  artifactRef?: string;
+  artifactDigest?: string;
+  replicas: number;
+  spec?: Record<string, string>;
+  executionStatus: string;
+  checkStatus: string;
+  checkDetails?: unknown;
+  executionId?: string;
+  attemptCount: number;
+  waived: boolean;
+  waiveReason?: string;
+  waivedBy?: string;
+  waivedAt?: string | null;
+  lastError?: string;
+  durationMs: number;
+  startedAt?: string | null;
+  finishedAt?: string | null;
+  reason?: string;
+}
+
+export interface StepWaiver {
+  id: string;
+  stepKey: string;
+  planItemId?: string;
+  reason: string;
+  actorId: string;
+  actorName?: string;
+  createdAt: string;
+}
+
+export interface DeliveryProject {
+  id: string;
+  envId: string;
+  name: string;
+  product: string;
+  scenario: string;
+  scenarioLabel: string;
+  stageCount: number;
+  targetVersionId: string;
+  targetVersion: string;
+  status: string;
+  currentStep: string;
+  selectedServices?: string[];
+  forceReinstallServices?: string[];
+  pauseAfterServices?: string[];
+  planDigest?: string;
+  planFrozen: boolean;
+  precheckRunId?: string;
+  executionRunId?: string;
+  description?: string;
+  readOnly: boolean;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  finishedAt?: string | null;
+  stepTree?: RawStepNode[];
+  planItems?: PlanItem[];
+  waivers?: StepWaiver[];
+  allowedActions?: string[];
+  acceptanceReportId?: string;
+  summary?: ProjectSummary;
+}
+
+export interface DeliveryPlan {
+  projectId: string;
+  envId: string;
+  product: string;
+  scenario: string;
+  targetVersionId: string;
+  targetVersion: string;
+  planDigest: string;
+  frozen: boolean;
+  executableCount: number;
+  skippedCount: number;
+  items: PlanItem[];
+}
+
+export interface AcceptanceReport {
+  id: string;
+  projectId: string;
+  envId: string;
+  product: string;
+  scenario: string;
+  versionId: string;
+  version: string;
+  manifestDigest: string;
+  planDigest: string;
+  reportDigest: string;
+  executor: string;
+  approver?: string;
+  acceptedBy: string;
+  acceptedAt: string;
+  signedBy?: string;
+  signedAt?: string | null;
+  signoffNote?: string;
+}
+
+export interface LedgerEntry {
+  id: string;
+  sourceSite: string;
+  envId: string;
+  projectId: string;
+  projectName: string;
+  product: string;
+  version: string;
+  scenario: string;
+  status: string;
+  planDigest?: string;
+  reportDigest?: string;
+  acceptedBy?: string;
+  acceptedAt?: string | null;
+  signedBy?: string;
+  signedAt?: string | null;
+  importedFromReturn: boolean;
+}
+
+export const useScenarios = (env: string) =>
+  useQuery({
+    queryKey: deliveryKeys.scenarios(env),
+    queryFn: () => api.get<{ items: ScenarioDef[] }>(envApi(env, "/delivery/scenarios")),
+    select: (d) => itemsOf(d),
+    staleTime: 60_000,
+  });
+
+export const useProjects = (env: string) =>
+  useQuery({
+    queryKey: deliveryKeys.projects(env),
+    queryFn: () => api.get<{ items: DeliveryProject[] }>(envApi(env, "/delivery/projects"), { query: { limit: 200 } }),
+    select: (d) => itemsOf(d),
+  });
+
+export const useProject = (env: string, id: string | undefined) =>
+  useQuery({
+    queryKey: deliveryKeys.project(env, id ?? ""),
+    queryFn: () => api.get<DeliveryProject>(envApi(env, `/delivery/projects/${enc(id ?? "")}`)),
+    enabled: !!id,
+    refetchInterval: (q) => (q.state.data?.status === "running" ? 3_000 : false),
+  });
+
+export const createProject = (
+  env: string,
+  body: { name: string; product: string; scenario: string; targetVersionId?: string; description?: string; selectedServices?: string[] },
+) => api.post<DeliveryProject>(envApi(env, "/delivery/projects"), body, { idempotencyKey: newIdempotencyKey() });
+
+export const updateProjectConfig = (env: string, id: string, body: { selectedServices?: string[]; forceReinstallServices?: string[]; pauseAfterServices?: string[] }) =>
+  api.patch<DeliveryProject>(envApi(env, `/delivery/projects/${enc(id)}`), body);
+
+export const generateProjectPlan = (env: string, id: string, forceReinstall?: string[]) =>
+  api.post<DeliveryPlan>(envApi(env, `/delivery/projects/${enc(id)}/plan`), { forceReinstall }, { idempotencyKey: newIdempotencyKey() });
+
+export const executeProjectAction = (
+  env: string,
+  id: string,
+  action: string,
+  body: { planItemId?: string; stepKey?: string; reason?: string; forceStop?: boolean } = {},
+) => api.post<DeliveryProject | AcceptanceReport>(envApi(env, `/delivery/projects/${enc(id)}/actions/${enc(action)}`), body, { idempotencyKey: newIdempotencyKey() });
+
+export const useAcceptanceReport = (env: string, id: string | undefined, enabled: boolean) =>
+  useQuery({
+    queryKey: deliveryKeys.report(env, id ?? ""),
+    queryFn: () => api.get<AcceptanceReport>(envApi(env, `/delivery/projects/${enc(id ?? "")}/acceptance-report`)),
+    enabled: enabled && !!id,
+    retry: false,
+  });
+
+export const acceptanceReportUrl = (env: string, id: string, format: "json" | "xlsx" | "pdf") =>
+  apiUrl(envApi(env, `/delivery/projects/${enc(id)}/acceptance-report`), { format });
+
+export const signoffAcceptanceReport = (env: string, id: string, body: { signedBy: string; note?: string }) =>
+  api.post<AcceptanceReport>(envApi(env, `/delivery/projects/${enc(id)}/acceptance-report/signoff`), body, { idempotencyKey: newIdempotencyKey() });
+
+export const exportReturnPackage = (env: string, id: string, sourceSite?: string) =>
+  api.post<Record<string, unknown>>(envApi(env, `/delivery/projects/${enc(id)}/return-package`), { sourceSite }, { idempotencyKey: newIdempotencyKey() });
+
+export const useEnvLedger = (env: string, enabled = true) =>
+  useQuery({
+    queryKey: deliveryKeys.envLedger(env),
+    queryFn: () => api.get<{ items: LedgerEntry[] }>(envApi(env, "/delivery/ledger"), { query: { limit: 200 } }),
+    select: (d) => itemsOf(d),
+    enabled,
+  });
+
+export const usePlatformLedger = (enabled = true) =>
+  useQuery({
+    queryKey: deliveryKeys.platformLedger(),
+    queryFn: () => api.get<{ items: LedgerEntry[] }>("/system/delivery/ledger", { query: { limit: 200 } }),
+    select: (d) => itemsOf(d),
+    enabled,
+    retry: false,
+  });
+
+// ───────────── 产品版本库 ─────────────
+
+export interface ParamDefinition {
+  key: string;
+  scope: "environment" | "service" | string;
+  service?: string;
+  type: string;
+  required: boolean;
+  defaultValue?: string;
+  sensitive?: boolean;
+  description?: string;
+}
+
+export interface CheckSpec {
+  name: string;
+  kind: string;
+  execution: string;
+  target: string;
+  expectedCode?: number;
+  expectedContent?: string;
+  timeoutSeconds?: number;
+  retries?: number;
+  intervalSeconds?: number;
+  startupWaitSeconds?: number;
+}
+
+export interface ScriptEntry {
+  name: string;
+  service: string;
+  type: string;
+  path: string;
+  sha256: string;
+}
+
+export interface ArtifactEntry {
+  id: string;
+  type: string;
+  name: string;
+  service_name: string;
+  version: string;
+  path: string;
+  checksum_sha256: string;
+  size?: number;
+  transferred?: boolean;
+}
+
+export interface ServiceSpec {
+  name: string;
+  app: string;
+  tier: string;
+  dependsOn?: string[];
+  deployMode: string;
+  templateRef: string;
+  artifactRefs?: string[];
+  defaultReplicas: number;
+  defaultSpec?: Record<string, string>;
+  deployTimeoutSeconds: number;
+  failurePolicy?: { onFailure?: string; retryCount?: number };
+  checks?: CheckSpec[];
+}
+
+export interface ProductVersion {
+  id: string;
+  product: string;
+  name: string;
+  version: string;
+  formatVersion: number;
+  scope: "platform" | "env_local" | string;
+  envId?: string;
+  description?: string;
+  manifestSha256: string;
+  upgradeFrom?: string[];
+  signedVerified: boolean;
+  signatureAlgorithm?: string;
+  createdBy: string;
+  createdAt: string;
+  services?: ServiceSpec[];
+  parameters?: ParamDefinition[];
+  scripts?: ScriptEntry[];
+  artifacts?: ArtifactEntry[];
+}
+
+export interface VersionScriptStatus {
+  scriptName: string;
+  service: string;
+  type: string;
+  sha256: string;
+  status: string;
+  reusedExisting: boolean;
+  changedFromPrev: boolean;
+}
+
+export interface VersionScriptsView {
+  versionId: string;
+  product: string;
+  version: string;
+  allApproved: boolean;
+  approvedCount: number;
+  reusedCount: number;
+  pendingCount: number;
+  rejectedCount: number;
+  items: VersionScriptStatus[];
+}
+
+export interface VersionDiff {
+  fromVersionId: string;
+  fromVersion: string;
+  toVersionId: string;
+  toVersion: string;
+  services: { serviceName: string; action: string; reasons?: string[]; fromTemplateRef?: string; toTemplateRef?: string }[];
+  artifacts: { key: string; service?: string; action: string; detail?: string }[];
+  scripts: { key: string; service?: string; action: string; detail?: string }[];
+  parameters: { key: string; service?: string; action: string; detail?: string }[];
+}
+
+export const useEnvVersions = (env: string) =>
+  useQuery({
+    queryKey: deliveryKeys.envVersions(env),
+    queryFn: () => api.get<{ items: ProductVersion[]; total: number }>(envApi(env, "/product-versions"), { query: { limit: 200 } }),
+    select: (d) => itemsOf(d),
+  });
+
+export const useProductVersion = (id: string | undefined) =>
+  useQuery({
+    queryKey: deliveryKeys.version(id ?? ""),
+    queryFn: () => api.get<ProductVersion>(`/system/product-versions/${enc(id ?? "")}`),
+    enabled: !!id,
+  });
+
+export const importPlatformVersion = (body: { manifestRelPath: string; publicKeyBase64?: string; requireSignature?: boolean }) =>
+  api.post<ProductVersion>("/system/product-versions/import", body, { idempotencyKey: newIdempotencyKey() });
+
+export const useVersionScripts = (env: string, versionId: string | undefined, enabled = true) =>
+  useQuery({
+    queryKey: deliveryKeys.versionScripts(env, versionId ?? ""),
+    queryFn: () => api.get<VersionScriptsView>(envApi(env, `/product-versions/${enc(versionId ?? "")}/scripts`)),
+    enabled: enabled && !!versionId,
+    retry: false,
+  });
+
+export const approveVersionScripts = (env: string, versionId: string) =>
+  api.post<VersionScriptsView>(envApi(env, `/product-versions/${enc(versionId)}/scripts/approve`), {}, { idempotencyKey: newIdempotencyKey() });
+
+export const registerVersionArtifacts = (env: string, versionId: string) =>
+  api.post<Record<string, unknown>>(envApi(env, `/product-versions/${enc(versionId)}/register-artifacts`), {}, { idempotencyKey: newIdempotencyKey() });
+
+export const useVersionDiff = (fromId: string | undefined, toId: string | undefined) =>
+  useQuery({
+    queryKey: deliveryKeys.versionDiff(fromId ?? "", toId ?? ""),
+    queryFn: () => api.get<VersionDiff>("/system/product-versions/diff", { query: { from: fromId, to: toId } }),
+    enabled: !!fromId && !!toId && fromId !== toId,
+  });
+
+// ───────────── 现场部署规划、工程参数、证书、预检、现网台账 ─────────────
+
+export interface ServiceBinding {
+  id?: string;
+  envId?: string;
+  product: string;
+  serviceName: string;
+  targetEnvironment: string;
+  hosts: string[];
+  dynamicGroupId?: string;
+  replicas: number;
+  spec?: Record<string, string>;
+  port?: number;
+  workPath?: string;
+  updatedAt?: string;
+}
+
+export interface ParamValueView {
+  key: string;
+  scope: string;
+  service?: string;
+  value?: string;
+  sensitive: boolean;
+  hasValue: boolean;
+  generated?: boolean;
+  updatedAt?: string;
+}
+
+export interface SiteCertificate {
+  id: string;
+  name: string;
+  serviceName?: string;
+  subject?: string;
+  expiresAt: string;
+  daysRemaining: number;
+  expiryStatus: string;
+  updatedAt: string;
+}
+
+export interface SitePlanView {
+  envId: string;
+  product: string;
+  versionId?: string;
+  bindings: ServiceBinding[];
+  parameters: ParamValueView[];
+  certificates: SiteCertificate[];
+  validationErrors?: string[];
+}
+
+export interface PrecheckItem {
+  id: string;
+  runId: string;
+  category: string;
+  targetHost?: string;
+  serviceName?: string;
+  checkName: string;
+  status: string;
+  message: string;
+  waivedBy?: string;
+  waiveReason?: string;
+  checkedAt: string;
+}
+
+export interface PrecheckRun {
+  id: string;
+  envId: string;
+  product: string;
+  versionId: string;
+  status: string;
+  gateSatisfied: boolean;
+  passedCount: number;
+  warningCount: number;
+  failedCount: number;
+  waivedCount: number;
+  actor: string;
+  createdAt: string;
+  items?: PrecheckItem[];
+}
+
+export interface LiveInventoryEntry {
+  envId: string;
+  serviceName: string;
+  targetKey: string;
+  targetKind: string;
+  product: string;
+  version: string;
+  versionId?: string;
+  previousVersion?: string;
+  templateRef?: string;
+  templateVersion?: string;
+  artifactDigest?: string;
+  paramSnapshotDigest?: string;
+  runningReplicas: number;
+  runningSpec?: Record<string, string>;
+  lastCheckStatus?: string;
+  lastCheckAt?: string | null;
+  sourceStatus: string;
+  updatedAt: string;
+}
+
+export interface RunningSpecItem {
+  serviceName: string;
+  targetKey: string;
+  version: string;
+  runningReplicas: number;
+  runningSpec?: Record<string, string>;
+}
+
+export interface DriftCheckReport {
+  envId: string;
+  checkedCount: number;
+  driftedCount: number;
+  drifted: boolean;
+  checkedAt: string;
+}
+
+export const useSitePlan = (env: string, product: string, versionId: string, enabled = true) =>
+  useQuery({
+    queryKey: deliveryKeys.sitePlan(env, product, versionId),
+    queryFn: () => api.get<SitePlanView>(envApi(env, "/site/plan"), { query: { product, versionId } }),
+    enabled: enabled && !!env && (!!product || !!versionId),
+  });
+
+export const saveSitePlan = (
+  env: string,
+  body: {
+    product: string;
+    versionId?: string;
+    bindings?: ServiceBinding[];
+    parameters?: { key: string; scope: string; service?: string; value: string; sensitive?: boolean }[];
+  },
+) => api.put<SitePlanView>(envApi(env, "/site/plan"), body, { idempotencyKey: newIdempotencyKey() });
+
+export const useSiteCerts = (env: string, enabled = true) =>
+  useQuery({
+    queryKey: deliveryKeys.certs(env),
+    queryFn: () => api.get<{ items: SiteCertificate[] }>(envApi(env, "/site/certificates")),
+    select: (d) => itemsOf(d),
+    enabled,
+  });
+
+export const upsertSiteCert = (env: string, body: { name: string; serviceName?: string; subject?: string; expiresAt: string }) =>
+  api.post<SiteCertificate>(envApi(env, "/site/certificates"), body, { idempotencyKey: newIdempotencyKey() });
+
+export const useLatestPrecheck = (env: string, versionId: string | undefined, enabled = true) =>
+  useQuery({
+    queryKey: deliveryKeys.precheck(env, versionId ?? ""),
+    queryFn: async () => {
+      try {
+        return await api.get<PrecheckRun>(envApi(env, "/site/prechecks/latest"), { query: { versionId } });
+      } catch {
+        return null;
+      }
+    },
+    enabled: enabled && !!versionId,
+    retry: false,
+  });
+
+export const runSitePrecheck = (env: string, versionId: string) =>
+  api.post<PrecheckRun>(envApi(env, "/site/prechecks"), { versionId }, { idempotencyKey: newIdempotencyKey() });
+
+export const waivePrecheckItem = (env: string, runId: string, itemId: string, reason: string) =>
+  api.post<PrecheckRun>(envApi(env, `/site/prechecks/${enc(runId)}/items/${enc(itemId)}/waive`), { reason }, { idempotencyKey: newIdempotencyKey() });
+
+export const useLiveInventory = (env: string, product = "", serviceName = "", enabled = true) =>
+  useQuery({
+    queryKey: deliveryKeys.inventory(env, product, serviceName),
+    queryFn: () => api.get<{ items: LiveInventoryEntry[] }>(envApi(env, "/site/inventory"), { query: { product, serviceName } }),
+    select: (d) => itemsOf(d),
+    enabled,
+  });
+
+export const useRunningSpecs = (env: string, product: string, enabled = true) =>
+  useQuery({
+    queryKey: deliveryKeys.runningSpecs(env, product),
+    queryFn: () => api.get<{ items: RunningSpecItem[] }>(envApi(env, "/site/inventory/running-specs"), { query: { product } }),
+    select: (d) => itemsOf(d),
+    enabled: enabled && !!product,
+  });
+
+export const bootstrapInferredInventory = (env: string) =>
+  api.post<{ inserted: number }>(envApi(env, "/site/inventory/bootstrap-inferred"), {}, { idempotencyKey: newIdempotencyKey() });
+
+export const confirmInferredInventory = (env: string, serviceName: string, targetKey: string) =>
+  api.post<unknown>(envApi(env, "/site/inventory/confirm"), { serviceName, targetKey }, { idempotencyKey: newIdempotencyKey() });
+
+export const runInventoryDriftCheck = (env: string) =>
+  api.post<DriftCheckReport>(envApi(env, "/site/inventory/drift-check"), {}, { idempotencyKey: newIdempotencyKey() });
+
+export const useDynamicGroupOptions = (env: string) =>
+  useQuery({
+    queryKey: deliveryKeys.dynamicGroups(env),
+    queryFn: () => api.get<{ items: { id: string; name: string }[] }>(envApi(env, "/cmdb/dynamic-groups")),
+    select: (d) => itemsOf(d),
+    retry: false,
+  });
+
+// ───────────── 统一制品规则 ─────────────
+
+export interface ArtifactRuleset {
+  id: string;
+  name: string;
+  description: string;
+  updatedAt: string;
+}
+
+export interface ArtifactRule {
+  id: string;
+  rulesetId: string;
+  name: string;
+  nameCn: string;
+  storageRule: string;
+  registryRule: string;
+  variables?: unknown;
+  updatedAt: string;
+}
+
+export const useArtifactRulesets = (env: string) =>
+  useQuery({
+    queryKey: deliveryKeys.rulesets(env),
+    queryFn: () => api.get<{ items: ArtifactRuleset[] }>(envApi(env, "/artifact-rulesets")),
+    select: (d) => itemsOf(d),
+  });
+
+export const saveArtifactRuleset = (env: string, id: string | undefined, body: { name: string; description: string }) =>
+  id ? api.put<ArtifactRuleset>(envApi(env, `/artifact-rulesets/${enc(id)}`), body) : api.post<ArtifactRuleset>(envApi(env, "/artifact-rulesets"), body);
+
+export const deleteArtifactRuleset = (env: string, id: string) => api.delete<unknown>(envApi(env, `/artifact-rulesets/${enc(id)}`));
+
+export const useArtifactRules = (env: string, rulesetId: string | undefined) =>
+  useQuery({
+    queryKey: deliveryKeys.rules(env, rulesetId ?? ""),
+    queryFn: () => api.get<{ items: ArtifactRule[] }>(envApi(env, "/artifact-rules"), { query: { rulesetId } }),
+    select: (d) => itemsOf(d),
+    enabled: !!rulesetId,
+  });
+
+export const saveArtifactRule = (
+  env: string,
+  id: string | undefined,
+  body: { rulesetId: string; name: string; nameCn: string; storageRule: string; registryRule: string; variables: string[] },
+) => (id ? api.put<ArtifactRule>(envApi(env, `/artifact-rules/${enc(id)}`), body) : api.post<ArtifactRule>(envApi(env, "/artifact-rules"), body));
+
+export const deleteArtifactRule = (env: string, id: string) => api.delete<unknown>(envApi(env, `/artifact-rules/${enc(id)}`));

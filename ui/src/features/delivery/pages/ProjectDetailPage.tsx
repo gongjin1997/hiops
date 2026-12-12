@@ -1,0 +1,184 @@
+// 交付工程步骤工作台（DESIGN.md 7.3，P4）：左栏对象面板 + 后端驱动步骤树；右栏当前步骤操作与上一步/下一步导航。
+import { useMemo } from "react";
+import { useNavigate, useParams } from "react-router";
+import { Button, Skeleton } from "antd";
+import { msg } from "@/i18n";
+import { CardBody, CardFoot, CardHead, Pane, SplitCard } from "@/components/Card/Card";
+import { Mono, Person, Time } from "@/components/Display/Display";
+import { ObjectPanel } from "@/components/Info/Info";
+import { HStack, VStack } from "@/components/Layout/Layout";
+import { Notice } from "@/components/Notice/Notice";
+import { useConfirm } from "@/components/Overlay/Confirm";
+import { ErrorState } from "@/components/States/States";
+import { StatusDot, Tag } from "@/components/Status/Status";
+import { StepTree } from "@/components/StepTree/StepTree";
+import { usePermissions } from "@/lib/auth";
+import { envHref, useRequiredEnvId } from "@/lib/env";
+import { useAction } from "@/lib/query/action";
+import { enc } from "@/lib/request/client";
+import { acceptanceReportUrl, deliveryKeys, executeProjectAction, useProject } from "../api";
+import { ProjectStepBody } from "../sections/ProjectStepBody";
+import { findStepNode, flattenStepTree, leafStepKeys, neighborSteps, projectStatusTone } from "../util";
+import s from "../delivery.module.css";
+
+const D = msg.delivery;
+const DT = D.detail;
+
+export function ProjectDetailPage() {
+  const env = useRequiredEnvId();
+  const { id, step } = useParams<{ id: string; step?: string }>();
+  const navigate = useNavigate();
+  const perms = usePermissions(env);
+  const confirm = useConfirm();
+
+  const canWrite = perms.has("delivery.project:write");
+  const canExec = perms.has("delivery.project:execute");
+  const canApproveScript = perms.has("ops.script:approve");
+
+  const query = useProject(env, id);
+  const project = query.data;
+
+  const act = useAction((action: string) => executeProjectAction(env, id ?? "", action), {
+    invalidate: [deliveryKeys.project(env, id ?? ""), deliveryKeys.projects(env)],
+  });
+
+  const treeNodes = useMemo(() => project?.stepTree ?? [], [project?.stepTree]);
+  const leaves = useMemo(() => leafStepKeys(treeNodes), [treeNodes]);
+  const activeKey = useMemo(() => {
+    if (step && findStepNode(treeNodes, step)) return step;
+    if (project?.currentStep && findStepNode(treeNodes, project.currentStep)) return project.currentStep;
+    return leaves[0] ?? "scene_confirm";
+  }, [step, treeNodes, project?.currentStep, leaves]);
+
+  const activeNode = useMemo(() => findStepNode(treeNodes, activeKey), [treeNodes, activeKey]);
+  const neighbors = useMemo(() => neighborSteps(treeNodes, activeKey), [treeNodes, activeKey]);
+  const treeItems = useMemo(
+    () => flattenStepTree(treeNodes, (k) => envHref(env, `delivery/projects/${enc(id ?? "")}/${enc(k)}`)),
+    [treeNodes, env, id],
+  );
+
+  if (query.isLoading) {
+    return (
+      <SplitCard>
+        <Pane width="side"><div className={s.pad}><Skeleton active /></div></Pane>
+        <Pane><div className={s.pad}><Skeleton active paragraph={{ rows: 8 }} /></div></Pane>
+      </SplitCard>
+    );
+  }
+  if (query.error || !project) {
+    return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
+  }
+
+  const allowed = new Set(project.allowedActions ?? []);
+  const primaryActions = (
+    <HStack>
+      {project.acceptanceReportId && (
+        <Button onClick={() => window.open(acceptanceReportUrl(env, project.id, "pdf"), "_blank", "noopener,noreferrer")}>
+          {DT.exportReport}
+        </Button>
+      )}
+      {canExec && allowed.has("pause") && (
+        <Button loading={act.isPending} onClick={() => void act.mutateAsync("pause")}>
+          {DT.actions.pause}
+        </Button>
+      )}
+      {canExec && allowed.has("resume") && (
+        <Button type="primary" loading={act.isPending} onClick={() => void act.mutateAsync("resume")}>
+          {DT.actions.resume}
+        </Button>
+      )}
+      {canExec && allowed.has("retry") && (
+        <Button
+          type="primary"
+          loading={act.isPending}
+          onClick={() =>
+            void confirm({
+              title: DT.retryTitle,
+              content: DT.retryBody(project.summary?.failedItems ?? 0),
+              okText: DT.actions.retry,
+              onOk: () => act.mutateAsync("retry"),
+            })
+          }
+        >
+          {DT.actions.retry}
+        </Button>
+      )}
+      {canExec && allowed.has("start") && (
+        <Button
+          type="primary"
+          loading={act.isPending}
+          onClick={() =>
+            void confirm({
+              title: DT.startTitle(project.name),
+              content: DT.startBody(project.summary?.executableItems ?? project.planItems?.length ?? 0),
+              okText: DT.actions.start,
+              onOk: () => act.mutateAsync("start"),
+            })
+          }
+        >
+          {DT.actions.start}
+        </Button>
+      )}
+    </HStack>
+  );
+
+  return (
+    <SplitCard>
+      <Pane width="side">
+        <ObjectPanel
+          name={project.name}
+          meta={
+            <HStack gap={4}>
+              <Tag>{D.scenario[project.scenario] ?? project.scenarioLabel}</Tag>
+              <StatusDot tone={projectStatusTone(project.status)}>{D.status[project.status] ?? project.status}</StatusDot>
+            </HStack>
+          }
+          facts={[
+            { label: DT.facts.product, value: project.product },
+            { label: DT.facts.version, value: project.targetVersion ? <Mono>{project.targetVersion}</Mono> : msg.common.empty },
+            { label: DT.facts.creator, value: <Person name={project.createdBy} /> },
+            { label: DT.facts.createdAt, value: <Time value={project.createdAt} /> },
+          ]}
+        />
+        <div className={s.scroll}>
+          <StepTree items={treeItems} active={activeKey} label={DT.stepsLabel} />
+        </div>
+      </Pane>
+
+      <Pane>
+        <CardHead title={activeNode?.label ?? project.name} sub={activeNode?.description} extra={primaryActions} line />
+        <CardBody scroll>
+          <VStack gap={16}>
+            {project.readOnly && <Notice type="info">{DT.readOnlyNote}</Notice>}
+            {activeNode?.gateReason && !activeNode.gateSatisfied && !project.readOnly && (
+              <Notice type="warning">{DT.gate(activeNode.gateReason)}</Notice>
+            )}
+            <ProjectStepBody
+              env={env}
+              project={project}
+              stepKey={activeKey}
+              canWrite={canWrite}
+              canExec={canExec}
+              canApproveScript={canApproveScript}
+            />
+          </VStack>
+        </CardBody>
+        <CardFoot>
+          <Button
+            disabled={!neighbors.prev}
+            onClick={() => neighbors.prev && navigate(envHref(env, `delivery/projects/${enc(project.id)}/${enc(neighbors.prev)}`))}
+          >
+            {DT.prev}
+          </Button>
+          <Button
+            type="primary"
+            disabled={!neighbors.next}
+            onClick={() => neighbors.next && navigate(envHref(env, `delivery/projects/${enc(project.id)}/${enc(neighbors.next)}`))}
+          >
+            {DT.next}
+          </Button>
+        </CardFoot>
+      </Pane>
+    </SplitCard>
+  );
+}

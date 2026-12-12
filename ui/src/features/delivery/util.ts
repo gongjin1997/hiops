@@ -1,0 +1,271 @@
+// 交付管理纯辅助函数：状态色板、步骤树转换与导航、层级排序、规格数值单位解析、规则变量校验（零 UI 依赖）。
+import type { StepState, StepTreeItem } from "@/components/StepTree/StepTree";
+import type { Tone } from "@/lib/status";
+
+export interface RawStepNode {
+  key: string;
+  label: string;
+  stage: string;
+  description: string;
+  dataSource: string;
+  actionHint: string;
+  status: string;
+  gateSatisfied: boolean;
+  gateReason?: string;
+  children?: RawStepNode[];
+}
+
+export function projectStatusTone(status: string): Tone {
+  switch (status) {
+    case "accepted":
+      return "success";
+    case "running":
+      return "processing";
+    case "paused":
+    case "pending_acceptance":
+      return "warning";
+    case "failed":
+      return "error";
+    default:
+      return "neutral";
+  }
+}
+
+export function execStatusTone(status: string): Tone {
+  switch (status) {
+    case "succeeded":
+    case "success":
+    case "waived":
+      return "success";
+    case "running":
+    case "queued":
+      return "processing";
+    case "held":
+    case "unconfirmed":
+      return "warning";
+    case "failed":
+    case "dependency_failed":
+      return "error";
+    default:
+      return "neutral";
+  }
+}
+
+export function checkStatusTone(status: string): Tone {
+  switch (status) {
+    case "passed":
+      return "success";
+    case "running":
+      return "processing";
+    case "warning":
+    case "unconfigured":
+      return "warning";
+    case "failed":
+      return "error";
+    default:
+      return "neutral";
+  }
+}
+
+export function precheckStatusTone(status: string): Tone {
+  switch (status) {
+    case "passed":
+    case "waived":
+      return "success";
+    case "warning":
+      return "warning";
+    case "failed":
+      return "error";
+    default:
+      return "neutral";
+  }
+}
+
+export function certStatusTone(status: string): Tone {
+  switch (status) {
+    case "ok":
+      return "success";
+    case "expiring_soon":
+      return "warning";
+    case "expired":
+      return "error";
+    default:
+      return "neutral";
+  }
+}
+
+export function diffActionTone(action: string): Tone {
+  switch (action) {
+    case "added":
+      return "success";
+    case "changed":
+      return "warning";
+    case "removed":
+      return "error";
+    default:
+      return "neutral";
+  }
+}
+
+export function mapStepState(status: string): StepState {
+  switch (status) {
+    case "done":
+    case "skipped":
+      return "done";
+    case "active":
+      return "running";
+    case "failed":
+      return "failed";
+    case "blocked":
+      return "todo";
+    default:
+      return "todo";
+  }
+}
+
+/** 把后端返回的嵌套步骤树展平为 StepTree 渲染项（保持 1/2/3 级结构）。 */
+export function flattenStepTree(nodes: RawStepNode[], toFor: (key: string) => string): StepTreeItem[] {
+  const out: StepTreeItem[] = [];
+  const walk = (list: RawStepNode[], level: 1 | 2 | 3) => {
+    for (const n of list) {
+      const children = n.children ?? [];
+      let meta: string | undefined;
+      if (children.length > 0) {
+        const done = children.filter((c) => c.status === "done" || c.status === "skipped").length;
+        meta = `${done} / ${children.length}`;
+      }
+      const state = mapStepState(n.status);
+      out.push({
+        key: n.key,
+        label: n.label,
+        level,
+        state,
+        meta,
+        to: toFor(n.key),
+        reason: n.gateReason || undefined,
+      });
+      if (children.length > 0) {
+        walk(children, level === 1 ? 2 : 3);
+      }
+    }
+  };
+  walk(nodes, 1);
+  return out;
+}
+
+/** 收集步骤树中所有可点击的叶子步骤键（无子项时取自身）。 */
+export function leafStepKeys(nodes: RawStepNode[]): string[] {
+  const out: string[] = [];
+  const walk = (list: RawStepNode[]) => {
+    for (const n of list) {
+      if (n.children && n.children.length > 0) walk(n.children);
+      else out.push(n.key);
+    }
+  };
+  walk(nodes);
+  return out;
+}
+
+export function findStepNode(nodes: RawStepNode[], key: string): RawStepNode | undefined {
+  for (const n of nodes) {
+    if (n.key === key) return n;
+    if (n.children?.length) {
+      const hit = findStepNode(n.children, key);
+      if (hit) return hit;
+    }
+  }
+  return undefined;
+}
+
+export function neighborSteps(nodes: RawStepNode[], activeKey: string): { prev?: string; next?: string } {
+  const leaves = leafStepKeys(nodes);
+  const idx = leaves.indexOf(activeKey);
+  if (idx < 0) return {};
+  return {
+    prev: idx > 0 ? leaves[idx - 1] : undefined,
+    next: idx + 1 < leaves.length ? leaves[idx + 1] : undefined,
+  };
+}
+
+/** 计算工程列表阶段条的完成段数、失败状态与标签。 */
+export function projectStageProgress(
+  stageCount: number,
+  status: string,
+  currentStep: string,
+  stepTree?: RawStepNode[],
+): { total: number; done: number; failed: boolean; allOk: boolean } {
+  const total = Math.max(1, stageCount || stepTree?.length || 4);
+  if (status === "accepted") return { total, done: total, failed: false, allOk: true };
+  if (stepTree && stepTree.length > 0) {
+    const done = stepTree.filter((n) => n.status === "done" || n.status === "skipped").length;
+    const failed = status === "failed" || stepTree.some((n) => n.status === "failed");
+    return { total: stepTree.length, done, failed, allOk: false };
+  }
+  const map: Record<string, number> = {
+    scene_confirm: 0,
+    prepare: 1,
+    version_scripts: 1,
+    site_plan_params: 1,
+    precheck: 1,
+    execute: 2,
+    deploy_run: 2,
+    verify: 2,
+    accept: Math.max(0, total - 1),
+  };
+  const done = Math.min(total - 1, map[currentStep] ?? 0);
+  return { total, done, failed: status === "failed", allOk: false };
+}
+
+export function tierOrder(tier?: string): number {
+  const t = (tier ?? "").toUpperCase();
+  if (t === "M1") return 1;
+  if (t === "M2") return 2;
+  if (t === "M3") return 3;
+  return 9;
+}
+
+/** 解析 CPU / 内存规格值（如 500m、2、4Gi、512Mi），供结构化数值+单位表单使用（D26）。 */
+export function parseSpecQuantity(raw: string | undefined, defaultUnit: string): { amount: number | null; unit: string } {
+  const s = (raw ?? "").trim();
+  if (!s) return { amount: null, unit: defaultUnit };
+  const m = /^(\d+(?:\.\d+)?)\s*([A-Za-z]*)$/.exec(s);
+  if (!m) return { amount: null, unit: defaultUnit };
+  return { amount: Number(m[1]), unit: m[2] || defaultUnit };
+}
+
+export function formatSpecQuantity(amount: number | null | undefined, unit: string): string {
+  if (amount === null || amount === undefined || Number.isNaN(amount) || amount <= 0) return "";
+  return unit === "core" ? String(amount) : `${amount}${unit}`;
+}
+
+/** 提取路径规则里的占位变量（如 ${var} 或 {{var}}），校验是否存在未声明变量。 */
+export function extractRulePlaceholders(pattern: string): string[] {
+  const found = new Set<string>();
+  const re = /\$\{([A-Za-z0-9_.-]+)\}|\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(pattern)) !== null) {
+    const name = m[1] || m[2];
+    if (name) found.add(name);
+  }
+  return [...found];
+}
+
+export function unresolvedRuleVariables(storageRule: string, registryRule: string, declared: string[]): string[] {
+  const known = new Set(declared.map((x) => x.trim()).filter(Boolean));
+  const used = new Set([...extractRulePlaceholders(storageRule), ...extractRulePlaceholders(registryRule)]);
+  return [...used].filter((v) => !known.has(v));
+}
+
+export function parseVariableNames(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item === "string" && item.trim()) out.push(item.trim());
+    else if (item && typeof item === "object") {
+      const rec = item as Record<string, unknown>;
+      const k = rec.name ?? rec.key ?? rec.variable;
+      if (typeof k === "string" && k.trim()) out.push(k.trim());
+    }
+  }
+  return [...new Set(out)];
+}

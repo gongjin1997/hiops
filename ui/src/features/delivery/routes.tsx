@@ -1,6 +1,37 @@
-// 分组路由（临时）：页面完成后替换为真实页面。
-import { Placeholder } from "@/components/Placeholder/Placeholder";
+// 交付管理分组路由（DESIGN.md 2.3、7.3、7.10）：/console/env/{env}/delivery/…
+import { Navigate, Route, Routes } from "react-router";
+import { NotFound, RequirePerm } from "@/components/Guard/Guard";
+import { ProjectsPage } from "./pages/ProjectsPage";
+import { ProjectCreatePage } from "./pages/ProjectCreatePage";
+import { ProjectDetailPage } from "./pages/ProjectDetailPage";
+import { VersionsPage } from "./pages/VersionsPage";
+import { VersionDetailPage } from "./pages/VersionDetailPage";
+import { ParamsPage } from "./pages/ParamsPage";
+import { ArtifactRulesPage } from "./pages/ArtifactRulesPage";
+import { ServiceCatalogPage } from "./pages/ServiceCatalogPage";
+
+const READ_PROJECT = ["delivery.project:read"];
+const WRITE_PROJECT = ["delivery.project:write"];
+const READ_VERSION = ["delivery.version:read"];
+const READ_PARAM = ["delivery.param:read"];
 
 export function Component() {
-  return <Placeholder />;
+  return (
+    <Routes>
+      <Route path="projects" element={<RequirePerm any={READ_PROJECT}><ProjectsPage tab="projects" /></RequirePerm>} />
+      <Route path="projects/new" element={<RequirePerm any={WRITE_PROJECT}><ProjectCreatePage /></RequirePerm>} />
+      <Route path="projects/:id" element={<RequirePerm any={READ_PROJECT}><ProjectDetailPage /></RequirePerm>} />
+      <Route path="projects/:id/:step" element={<RequirePerm any={READ_PROJECT}><ProjectDetailPage /></RequirePerm>} />
+      <Route path="ledger" element={<RequirePerm any={READ_PROJECT}><ProjectsPage tab="ledger" /></RequirePerm>} />
+      <Route path="versions" element={<RequirePerm any={READ_VERSION}><VersionsPage /></RequirePerm>} />
+      <Route path="versions/:id" element={<RequirePerm any={READ_VERSION}><VersionDetailPage /></RequirePerm>} />
+      <Route path="versions/:id/:tab" element={<RequirePerm any={READ_VERSION}><VersionDetailPage /></RequirePerm>} />
+      <Route path="params" element={<RequirePerm any={READ_PARAM}><ParamsPage /></RequirePerm>} />
+      <Route path="params/:tab" element={<RequirePerm any={READ_PARAM}><ParamsPage /></RequirePerm>} />
+      <Route path="artifact-rules" element={<RequirePerm any={READ_PROJECT}><ArtifactRulesPage /></RequirePerm>} />
+      <Route path="service-catalog" element={<RequirePerm any={READ_PROJECT}><ServiceCatalogPage /></RequirePerm>} />
+      <Route index element={<Navigate to="projects" replace />} />
+      <Route path="*" element={<NotFound />} />
+    </Routes>
+  );
 }
