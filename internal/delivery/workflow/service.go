@@ -49,6 +49,9 @@ type Options struct {
 	VerifyProtectedTargets func(ctx context.Context, envID, projectID, changeID, planDigest string, hosts []string) error
 	// ExecuteServiceCheck runs one configured service check (platform or node side).
 	ExecuteServiceCheck func(ctx context.Context, envID, host string, spec version.CheckSpec, params map[string]string) CheckOutcome
+	// BeforeStartCommitTx is an optional hook invoked inside the StartExecution transaction
+	// right after CreateRunTx and before Commit (used by B06 transactional rollback tests).
+	BeforeStartCommitTx func(ctx context.Context, tx *sql.Tx, projectID, runID string) error
 }
 
 // Service manages Track-2 backend-authoritative delivery projects and P5-18 acceptance reports.
@@ -219,11 +222,11 @@ func (s *Service) GetProject(ctx context.Context, envID, projectID string) (Proj
 	}
 	decorateProjectMeta(&proj)
 
-	items, err := s.loadPlanItems(ctx, projectID)
+	items, err := loadPlanItemsWith(ctx, s.DB, projectID)
 	if err != nil {
 		return Project{}, err
 	}
-	waivers, err := s.loadWaivers(ctx, projectID)
+	waivers, err := loadWaiversWith(ctx, s.DB, projectID)
 	if err != nil {
 		return Project{}, err
 	}
@@ -278,15 +281,8 @@ func (s *Service) GeneratePlan(ctx context.Context, envID, projectID string, for
 	if err != nil {
 		return DeliveryPlan{}, err
 	}
-	if proj.PlanFrozen || proj.Status == StatusRunning || proj.Status == StatusAccepted || proj.Status == StatusAbandoned {
-		return DeliveryPlan{}, &GateError{
-			Status:  http.StatusConflict,
-			Message: "交付计划已冻结或工程已启动/结束，不能重新生成计划",
-			Violations: []httpx.GateViolation{{
-				Code:    "plan_frozen",
-				Message: "已批准或已启动执行的交付计划不可修改",
-			}},
-		}
+	if err := ValidateProjectCommandState("plan", proj.Status, proj.PlanFrozen); err != nil {
+		return DeliveryPlan{}, err
 	}
 	if len(forceReinstall) > 0 {
 		proj.ForceReinstall = forceReinstall
@@ -310,6 +306,14 @@ func (s *Service) GeneratePlan(ctx context.Context, envID, projectID string, for
 		return DeliveryPlan{}, err
 	}
 	defer tx.Rollback()
+
+	lockedProj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
+	if err != nil {
+		return DeliveryPlan{}, err
+	}
+	if err := ValidateProjectCommandState("plan", lockedProj.Status, lockedProj.PlanFrozen); err != nil {
+		return DeliveryPlan{}, err
+	}
 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM delivery_v2_plan_items WHERE project_id=$1`, projectID); err != nil {
 		return DeliveryPlan{}, err
@@ -375,7 +379,7 @@ func (s *Service) GetPlan(ctx context.Context, envID, projectID string) (Deliver
 	if err != nil {
 		return DeliveryPlan{}, err
 	}
-	items, err := s.loadPlanItems(ctx, projectID)
+	items, err := loadPlanItemsWith(ctx, s.DB, projectID)
 	if err != nil {
 		return DeliveryPlan{}, err
 	}
@@ -397,18 +401,18 @@ func (s *Service) GetPlan(ctx context.Context, envID, projectID string) (Deliver
 
 // ApprovePlan freezes the delivery plan digest and optionally binds an approved change ID.
 func (s *Service) ApprovePlan(ctx context.Context, envID, projectID, changeID, actorID, actorName, actorType string) (Project, error) {
-	proj, err := s.loadProjectRow(ctx, envID, projectID)
+	preProj, err := s.loadProjectRow(ctx, envID, projectID)
 	if err != nil {
 		return Project{}, err
 	}
-	if proj.Status == StatusAccepted || proj.Status == StatusAbandoned {
-		return Project{}, &GateError{Status: http.StatusConflict, Message: "工程已结束，不可批准"}
+	if err := ValidateProjectCommandState("approve", preProj.Status, preProj.PlanFrozen); err != nil {
+		return Project{}, err
 	}
-	items, err := s.loadPlanItems(ctx, projectID)
+	preItems, err := loadPlanItemsWith(ctx, s.DB, projectID)
 	if err != nil {
 		return Project{}, err
 	}
-	if len(items) == 0 || proj.PlanDigest == "" {
+	if len(preItems) == 0 || preProj.PlanDigest == "" {
 		return Project{}, &GateError{
 			Status:  http.StatusUnprocessableEntity,
 			Message: "尚未生成交付计划，无法批准",
@@ -419,8 +423,8 @@ func (s *Service) ApprovePlan(ctx context.Context, envID, projectID, changeID, a
 		}
 	}
 	if s.VerifyProtectedTargets != nil && changeID != "" {
-		hosts := extractPlanHosts(items)
-		if verr := s.VerifyProtectedTargets(ctx, envID, projectID, changeID, proj.PlanDigest, hosts); verr != nil {
+		hosts := extractPlanHosts(preItems)
+		if verr := s.VerifyProtectedTargets(ctx, envID, projectID, changeID, preProj.PlanDigest, hosts); verr != nil {
 			return Project{}, &GateError{
 				Status:  http.StatusForbidden,
 				Message: verr.Error(),
@@ -431,11 +435,28 @@ func (s *Service) ApprovePlan(ctx context.Context, envID, projectID, changeID, a
 			}
 		}
 	}
-	if _, err := s.DB.ExecContext(ctx, `UPDATE delivery_v2_projects
+
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return Project{}, err
+	}
+	defer tx.Rollback()
+
+	proj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
+	if err != nil {
+		return Project{}, err
+	}
+	if err := ValidateProjectCommandState("approve", proj.Status, proj.PlanFrozen); err != nil {
+		return Project{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
  SET status=$3, plan_frozen=true, approved_change_id=$4, approved_by=$5, approved_at=now(), updated_at=now()
  WHERE env_id=$1 AND id=$2`,
 		envID, projectID, StatusApproved, strings.TrimSpace(changeID), actorID,
 	); err != nil {
+		return Project{}, err
+	}
+	if err := tx.Commit(); err != nil {
 		return Project{}, err
 	}
 	s.appendEvent(ctx, projectID, envID, "plan.approved", proj.CurrentStep, StatusApproved,
@@ -448,35 +469,132 @@ func (s *Service) ApprovePlan(ctx context.Context, envID, projectID, changeID, a
 	return s.GetProject(ctx, envID, projectID)
 }
 
-// StartExecution enforces ALL backend gates (finished check, in-flight check, script approval,
-// precheck gate, protected target approval) and dispatches the plan onto the P5-15 Execution Kernel.
+// StartExecution enforces ALL backend gates (row-locked state transition, script approval,
+// precheck gate, protected target approval, B05 parameter snapshot) and atomically creates the
+// P5-15 Execution Kernel run inside the SAME transaction (B06).
 func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID, actorID, actorName, actorType string) (Project, error) {
-	proj, err := s.loadProjectRow(ctx, envID, projectID)
+	// Pre-load read-only context (immutable product versions & gate checks) outside FOR UPDATE tx
+	// so concurrent callers never exhaust the connection pool while waiting on row locks.
+	preProj, err := s.loadProjectRow(ctx, envID, projectID)
 	if err != nil {
 		return Project{}, err
 	}
-	if proj.Status == StatusAccepted || proj.Status == StatusAbandoned {
-		return Project{}, &GateError{
-			Status:  http.StatusConflict,
-			Message: "已结束的交付工程不能再次发起执行",
-			Violations: []httpx.GateViolation{{
-				Code:    "project_finished",
-				Message: "该交付工程已结束（只读），如需继续变更请新建工程",
-			}},
-		}
+	if err := ValidateProjectCommandState("start", preProj.Status, preProj.PlanFrozen); err != nil {
+		return Project{}, err
 	}
-	if proj.Status == StatusRunning {
+	preItems, err := loadPlanItemsWith(ctx, s.DB, projectID)
+	if err != nil {
+		return Project{}, err
+	}
+	if len(preItems) == 0 || preProj.PlanDigest == "" {
 		return Project{}, &GateError{
-			Status:  http.StatusConflict,
-			Message: "当前工程已有在途执行，请等待完成或先暂停/终止",
+			Status:  http.StatusUnprocessableEntity,
+			Message: "请先生成交付计划后再启动执行",
 			Violations: []httpx.GateViolation{{
-				Code:    "execution_in_flight",
-				Message: "同一工程不能同时并发多次执行",
+				Code:    "plan_missing",
+				Message: "尚未生成交付计划",
 			}},
 		}
 	}
 
-	items, err := s.loadPlanItems(ctx, projectID)
+	// Pre-load immutable product versions referenced by plan items.
+	pvCache := map[string]version.ProductVersion{}
+	if s.VersionService != nil {
+		verIDs := map[string]bool{}
+		if preProj.TargetVersionID != "" {
+			verIDs[preProj.TargetVersionID] = true
+		}
+		for _, it := range preItems {
+			if it.ToVersionID != "" {
+				verIDs[it.ToVersionID] = true
+			}
+		}
+		for vid := range verIDs {
+			pv, verr := s.VersionService.GetVersion(ctx, vid)
+			if verr != nil {
+				return Project{}, verr
+			}
+			pvCache[vid] = pv
+		}
+	}
+
+	// Read-only backend gate enforcement for deploy / upgrade / scaleOut / rollback:
+	if preProj.Scenario != ScenarioDialingTest {
+		var violations []httpx.GateViolation
+		verIDsToCheck := map[string]bool{}
+		for _, it := range preItems {
+			if it.Action != ActionSkip && it.Action != ActionCheck && it.ToVersionID != "" {
+				verIDsToCheck[it.ToVersionID] = true
+			}
+		}
+		if len(verIDsToCheck) == 0 && preProj.TargetVersionID != "" {
+			verIDsToCheck[preProj.TargetVersionID] = true
+		}
+		if s.VersionService != nil {
+			for vid := range verIDsToCheck {
+				sv, serr := s.VersionService.GetVersionScriptsForEnv(ctx, envID, vid)
+				if serr != nil {
+					violations = append(violations, httpx.GateViolation{Code: "scripts_check_error", Message: serr.Error()})
+				} else if !sv.AllApproved {
+					violations = append(violations, httpx.GateViolation{
+						Code:    "scripts_not_approved",
+						Message: fmt.Sprintf("产品版本仍有 %d 个待审批脚本与 %d 个已驳回脚本未通过，请先按版本批量批准", sv.PendingCount, sv.RejectedCount),
+					})
+				}
+			}
+		}
+		if s.SiteService != nil {
+			checkVerID := preProj.TargetVersionID
+			if checkVerID == "" {
+				for vid := range verIDsToCheck {
+					checkVerID = vid
+					break
+				}
+			}
+			if checkVerID != "" {
+				if okGate, pvViolations := s.SiteService.CheckPrecheckGate(ctx, envID, checkVerID); !okGate {
+					violations = append(violations, pvViolations...)
+				}
+			}
+		}
+		effectiveChangeID := strings.TrimSpace(changeID)
+		if effectiveChangeID == "" {
+			effectiveChangeID = preProj.ApprovedChangeID
+		}
+		if s.VerifyProtectedTargets != nil {
+			hosts := extractPlanHosts(preItems)
+			if verr := s.VerifyProtectedTargets(ctx, envID, projectID, effectiveChangeID, preProj.PlanDigest, hosts); verr != nil {
+				violations = append(violations, httpx.GateViolation{
+					Code:    "protected_target_approval_required",
+					Message: verr.Error(),
+				})
+			}
+		}
+		if len(violations) > 0 {
+			return Project{}, &GateError{
+				Status:     http.StatusUnprocessableEntity,
+				Message:    "启动执行前门控校验未通过",
+				Violations: violations,
+			}
+		}
+	}
+
+	// Single atomic admission transaction: Level 0 FOR UPDATE project row -> state check ->
+	// B05 parameter snapshot -> Level 1/2 CreateRunTx -> update project & plan items -> commit (B06).
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return Project{}, err
+	}
+	defer tx.Rollback()
+
+	proj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
+	if err != nil {
+		return Project{}, err
+	}
+	if err := ValidateProjectCommandState("start", proj.Status, proj.PlanFrozen); err != nil {
+		return Project{}, err
+	}
+	items, err := loadPlanItemsWith(ctx, tx, projectID)
 	if err != nil {
 		return Project{}, err
 	}
@@ -490,8 +608,6 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID
 			}},
 		}
 	}
-
-	// Verify live plan digest matches frozen plan digest (tamper protection / Issue 38).
 	liveDigest := ComputePlanDigest(proj.Product, proj.Scenario, proj.TargetVersionID, items)
 	if proj.PlanFrozen && liveDigest != proj.PlanDigest {
 		return Project{}, &GateError{
@@ -504,77 +620,16 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID
 		}
 	}
 
-	// Dialing test executes checks directly without deployment precheck/script gates.
 	if proj.Scenario == ScenarioDialingTest {
-		if _, err := s.DB.ExecContext(ctx, `UPDATE delivery_v2_projects SET plan_frozen=true, current_step='execute', updated_at=now() WHERE env_id=$1 AND id=$2`, envID, projectID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects SET plan_frozen=true, current_step='execute', updated_at=now() WHERE env_id=$1 AND id=$2`, envID, projectID); err != nil {
+			return Project{}, err
+		}
+		if err := tx.Commit(); err != nil {
 			return Project{}, err
 		}
 		return s.VerifyProject(ctx, envID, projectID, actorID, actorName, actorType)
 	}
 
-	// Backend gate enforcement for deploy / upgrade / scaleOut / rollback:
-	var violations []httpx.GateViolation
-	// 1) Collect distinct target version IDs referenced by executable items and verify script approvals.
-	verIDsToCheck := map[string]bool{}
-	for _, it := range items {
-		if it.Action != ActionSkip && it.Action != ActionCheck && it.ToVersionID != "" {
-			verIDsToCheck[it.ToVersionID] = true
-		}
-	}
-	if len(verIDsToCheck) == 0 && proj.TargetVersionID != "" {
-		verIDsToCheck[proj.TargetVersionID] = true
-	}
-	if s.VersionService != nil {
-		for vid := range verIDsToCheck {
-			sv, serr := s.VersionService.GetVersionScriptsForEnv(ctx, envID, vid)
-			if serr != nil {
-				violations = append(violations, httpx.GateViolation{Code: "scripts_check_error", Message: serr.Error()})
-			} else if !sv.AllApproved {
-				violations = append(violations, httpx.GateViolation{
-					Code:    "scripts_not_approved",
-					Message: fmt.Sprintf("产品版本仍有 %d 个待审批脚本与 %d 个已驳回脚本未通过，请先按版本批量批准", sv.PendingCount, sv.RejectedCount),
-				})
-			}
-		}
-	}
-	// 2) Precheck gate (P5-17) for target version.
-	if s.SiteService != nil {
-		checkVerID := proj.TargetVersionID
-		if checkVerID == "" {
-			for vid := range verIDsToCheck {
-				checkVerID = vid
-				break
-			}
-		}
-		if checkVerID != "" {
-			if okGate, pvViolations := s.SiteService.CheckPrecheckGate(ctx, envID, checkVerID); !okGate {
-				violations = append(violations, pvViolations...)
-			}
-		}
-	}
-	// 3) Protected target change-approval verification bound to planDigest (Issue 38).
-	effectiveChangeID := strings.TrimSpace(changeID)
-	if effectiveChangeID == "" {
-		effectiveChangeID = proj.ApprovedChangeID
-	}
-	if s.VerifyProtectedTargets != nil {
-		hosts := extractPlanHosts(items)
-		if verr := s.VerifyProtectedTargets(ctx, envID, projectID, effectiveChangeID, proj.PlanDigest, hosts); verr != nil {
-			violations = append(violations, httpx.GateViolation{
-				Code:    "protected_target_approval_required",
-				Message: verr.Error(),
-			})
-		}
-	}
-	if len(violations) > 0 {
-		return Project{}, &GateError{
-			Status:     http.StatusUnprocessableEntity,
-			Message:    "启动执行前门控校验未通过",
-			Violations: violations,
-		}
-	}
-
-	// Collect executable items.
 	var execItems []PlanItem
 	for _, it := range items {
 		if it.Action == ActionSkip || it.Action == ActionCheck || it.ExecutionStatus == execution.StatusSucceeded || it.ExecutionStatus == execution.StatusSucceededWithWarnings || it.Waived {
@@ -582,27 +637,42 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID
 		}
 		execItems = append(execItems, it)
 	}
-	// B05: Freeze encrypted parameter snapshot before starting execution.
-	// On load/decrypt error, reject with 422 params_unavailable and create ZERO kernel runs.
-	snap, err := s.createParamSnapshot(ctx, proj)
+
+	snap, err := s.createParamSnapshotTx(ctx, tx, proj)
 	if err != nil {
 		return Project{}, err
 	}
 	proj.ParamSnapshotID = snap.ID
 
 	if len(execItems) == 0 {
-		// Nothing needs execution (all skipped/succeeded) -> transition directly to verify/pending_acceptance!
-		if _, err := s.DB.ExecContext(ctx, `UPDATE delivery_v2_projects
+		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
  SET status=$3, plan_frozen=true, param_snapshot_id=$4, current_step='verify', updated_at=now() WHERE env_id=$1 AND id=$2`,
 			envID, projectID, StatusPendingAcceptance, snap.ID); err != nil {
+			return Project{}, err
+		}
+		if err := tx.Commit(); err != nil {
 			return Project{}, err
 		}
 		return s.GetProject(ctx, envID, projectID)
 	}
 
-	if err := s.dispatchKernelRun(ctx, proj, execItems, snap.ID, actorID); err != nil {
+	run, err := s.dispatchKernelRunTx(ctx, tx, proj, execItems, pvCache, snap.ID, actorID)
+	if err != nil {
 		return Project{}, err
 	}
+	if s.BeforeStartCommitTx != nil {
+		if hookErr := s.BeforeStartCommitTx(ctx, tx, proj.ID, run.ID); hookErr != nil {
+			return Project{}, hookErr
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return Project{}, err
+	}
+
+	// Post-commit kernel advance & event logging (never inside the admission lock!).
+	_, _ = s.ExecutionService.AdvanceRun(ctx, run.ID)
+	_ = s.SyncExecution(ctx, proj.EnvID, proj.ID)
+
 	s.appendEvent(ctx, projectID, envID, "execution.started", "deploy_run", StatusRunning,
 		fmt.Sprintf("已通过统一执行内核启动 %d 个服务实例的%s执行（参数快照 %s）", len(execItems), scenarioLabel(proj.Scenario), shortDigest(snap.Digest)), actorID,
 		map[string]any{"itemCount": len(execItems), "planDigest": proj.PlanDigest, "paramSnapshotId": snap.ID, "paramSnapshotDigest": snap.Digest})
@@ -613,12 +683,13 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID
 	return s.GetProject(ctx, envID, projectID)
 }
 
-func (s *Service) dispatchKernelRun(ctx context.Context, proj Project, execItems []PlanItem, paramSnapshotID, actorID string) error {
+func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Project, execItems []PlanItem, pvCache map[string]version.ProductVersion, paramSnapshotID, actorID string) (execution.Run, error) {
 	if s.ExecutionService == nil {
-		return errors.New("未挂载统一执行内核服务")
+		return execution.Run{}, errors.New("未挂载统一执行内核服务")
 	}
-	// Load product versions referenced by execItems.
-	pvCache := map[string]version.ProductVersion{}
+	if pvCache == nil {
+		pvCache = map[string]version.ProductVersion{}
+	}
 	getPV := func(verID string) (version.ProductVersion, error) {
 		if verID == "" {
 			verID = proj.TargetVersionID
@@ -660,7 +731,7 @@ func (s *Service) dispatchKernelRun(ctx context.Context, proj Project, execItems
 
 		pv, err := getPV(it.ToVersionID)
 		if err != nil {
-			return err
+			return execution.Run{}, err
 		}
 		var svcSpec version.ServiceSpec
 		for _, sv := range pv.Services {
@@ -711,7 +782,7 @@ func (s *Service) dispatchKernelRun(ctx context.Context, proj Project, execItems
 
 		stepType, inputObj, stepErr := buildStepSpecForItem(proj, it, pv, svcSpec, paramSnapshotID)
 		if stepErr != nil {
-			return &GateError{
+			return execution.Run{}, &GateError{
 				Status:  http.StatusUnprocessableEntity,
 				Message: stepErr.Error(),
 				Violations: []httpx.GateViolation{{
@@ -749,7 +820,7 @@ func (s *Service) dispatchKernelRun(ctx context.Context, proj Project, execItems
 		})
 	}
 
-	run, err := s.ExecutionService.CreateRun(ctx, execution.CreateRunRequest{
+	run, err := s.ExecutionService.CreateRunTx(ctx, tx, execution.CreateRunRequest{
 		EnvID:       proj.EnvID,
 		Kind:        execution.KindDeliveryPlan,
 		SourceRef:   proj.ID,
@@ -760,40 +831,27 @@ func (s *Service) dispatchKernelRun(ctx context.Context, proj Project, execItems
 		Policy:      execution.RunPolicy{OverallTimeoutSeconds: 3600},
 	})
 	if err != nil {
-		return err
+		return execution.Run{}, err
 	}
 
-	// Bind execution run & step IDs onto project and plan items.
+	// Bind execution run & step IDs onto project and plan items inside the SAME tx (B06).
 	stepIDByKey := make(map[string]string, len(run.Steps))
 	for _, st := range run.Steps {
 		stepIDByKey[st.StepKey] = st.ID
 	}
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
  SET status=$3, plan_frozen=true, current_step='deploy_run', execution_run_id=$4, param_snapshot_id=$5, updated_at=now()
  WHERE env_id=$1 AND id=$2`, proj.EnvID, proj.ID, StatusRunning, run.ID, paramSnapshotID); err != nil {
-		return err
+		return execution.Run{}, err
 	}
 	for stepKey, itemID := range stepKeyToItemID {
 		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
  SET execution_id=$2, execution_step_id=$3, execution_status='running', attempt_count=attempt_count+1, started_at=coalesce(started_at,now()), last_error=''
  WHERE id=$1`, itemID, run.ID, stepIDByKey[stepKey]); err != nil {
-			return err
+			return execution.Run{}, err
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-
-	// Immediately advance the kernel run once so synchronous steps (e.g. sqlTool) finish right away
-	// and async steps (e.g. Go Agent scripts) are dispatched into ops_basic_targets without waiting.
-	_, _ = s.ExecutionService.AdvanceRun(ctx, run.ID)
-	_ = s.SyncExecution(ctx, proj.EnvID, proj.ID)
-	return nil
+	return run, nil
 }
 
 func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, svcSpec version.ServiceSpec, paramSnapshotID string) (string, map[string]any, error) {
@@ -882,7 +940,7 @@ func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) er
 	for _, st := range run.Steps {
 		stepByID[st.ID] = st
 	}
-	items, err := s.loadPlanItems(ctx, projectID)
+	items, err := loadPlanItemsWith(ctx, s.DB, projectID)
 	if err != nil {
 		return err
 	}
@@ -1023,7 +1081,7 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, 
 		return Project{}, &GateError{Status: http.StatusConflict, Message: "工程已结束，不可重新调测"}
 	}
 	_ = s.SyncExecution(ctx, envID, projectID)
-	items, err := s.loadPlanItems(ctx, projectID)
+	items, err := loadPlanItemsWith(ctx, s.DB, projectID)
 	if err != nil {
 		return Project{}, err
 	}
@@ -1137,22 +1195,55 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, 
 	return s.GetProject(ctx, envID, projectID)
 }
 
-// RetryFailed re-dispatches ONLY failed/cancelled/unconfirmed items onto the execution kernel.
-// By default reuses the project's frozen parameter snapshot; when useLatestParams is true,
-// generates a fresh snapshot and logs both old and new digests in project events (B05).
+// RetryFailed re-dispatches ONLY failed/cancelled/unconfirmed items onto the execution kernel
+// under a FOR UPDATE project row lock inside a single transaction with CreateRunTx (B05/B06).
 func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useLatestParams bool, actorID, actorName, actorType string) (Project, error) {
-	proj, err := s.loadProjectRow(ctx, envID, projectID)
+	preProj, err := s.loadProjectRow(ctx, envID, projectID)
 	if err != nil {
 		return Project{}, err
 	}
-	if proj.Status == StatusAccepted || proj.Status == StatusAbandoned {
-		return Project{}, &GateError{Status: http.StatusConflict, Message: "工程已结束，不能重试"}
-	}
-	if proj.Status == StatusRunning {
-		return Project{}, &GateError{Status: http.StatusConflict, Message: "当前工程仍有在途执行，不能发起重试"}
+	if err := ValidateProjectCommandState("retry", preProj.Status, preProj.PlanFrozen); err != nil {
+		return Project{}, err
 	}
 	_ = s.SyncExecution(ctx, envID, projectID)
-	items, err := s.loadPlanItems(ctx, projectID)
+	preItems, err := loadPlanItemsWith(ctx, s.DB, projectID)
+	if err != nil {
+		return Project{}, err
+	}
+	pvCache := map[string]version.ProductVersion{}
+	if s.VersionService != nil {
+		verIDs := map[string]bool{}
+		if preProj.TargetVersionID != "" {
+			verIDs[preProj.TargetVersionID] = true
+		}
+		for _, it := range preItems {
+			if it.ToVersionID != "" {
+				verIDs[it.ToVersionID] = true
+			}
+		}
+		for vid := range verIDs {
+			pv, verr := s.VersionService.GetVersion(ctx, vid)
+			if verr != nil {
+				return Project{}, verr
+			}
+			pvCache[vid] = pv
+		}
+	}
+
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return Project{}, err
+	}
+	defer tx.Rollback()
+
+	proj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
+	if err != nil {
+		return Project{}, err
+	}
+	if err := ValidateProjectCommandState("retry", proj.Status, proj.PlanFrozen); err != nil {
+		return Project{}, err
+	}
+	items, err := loadPlanItemsWith(ctx, tx, projectID)
 	if err != nil {
 		return Project{}, err
 	}
@@ -1174,9 +1265,9 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 	if useLatestParams || snapID == "" {
 		oldSnapID = proj.ParamSnapshotID
 		if oldSnapID != "" {
-			oldDigest, _, _ = s.loadSnapshotMeta(ctx, oldSnapID)
+			_ = tx.QueryRowContext(ctx, `SELECT digest FROM delivery_v2_param_snapshots WHERE id=$1`, oldSnapID).Scan(&oldDigest)
 		}
-		snap, serr := s.createParamSnapshot(ctx, proj)
+		snap, serr := s.createParamSnapshotTx(ctx, tx, proj)
 		if serr != nil {
 			return Project{}, serr
 		}
@@ -1184,14 +1275,26 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 		newDigest = snap.Digest
 		proj.ParamSnapshotID = snapID
 	} else {
-		if _, serr := LoadParamSnapshotByID(ctx, s.DB, s.effectiveCredentialKey(), snapID); serr != nil {
-			return Project{}, paramsUnavailableError(serr)
+		var valuesEnc string
+		if qerr := tx.QueryRowContext(ctx, `SELECT values_enc FROM delivery_v2_param_snapshots WHERE id=$1`, snapID).Scan(&valuesEnc); qerr != nil {
+			return Project{}, paramsUnavailableError(qerr)
+		}
+		if _, oerr := openSnapshotValues(s.effectiveCredentialKey(), snapID, valuesEnc); oerr != nil {
+			return Project{}, paramsUnavailableError(oerr)
 		}
 	}
 
-	if err := s.dispatchKernelRun(ctx, proj, toRetry, snapID, actorID); err != nil {
+	run, err := s.dispatchKernelRunTx(ctx, tx, proj, toRetry, pvCache, snapID, actorID)
+	if err != nil {
 		return Project{}, err
 	}
+	if err := tx.Commit(); err != nil {
+		return Project{}, err
+	}
+
+	_, _ = s.ExecutionService.AdvanceRun(ctx, run.ID)
+	_ = s.SyncExecution(ctx, proj.EnvID, proj.ID)
+
 	if useLatestParams && newDigest != "" {
 		s.appendEvent(ctx, projectID, envID, "params.snapshot_refreshed", "deploy_run", StatusRunning,
 			fmt.Sprintf("重试已切换为最新参数快照（旧摘要 %s → 新摘要 %s）", shortDigest(oldDigest), shortDigest(newDigest)), actorID,
@@ -1216,7 +1319,7 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 	return s.GetProject(ctx, envID, projectID)
 }
 
-// SkipOrWaiveItem records an audited skip or waiver with mandatory rationale.
+// SkipOrWaiveItem records an audited skip or waiver with mandatory rationale under FOR UPDATE lock (B06).
 func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode, planItemID, stepKey, reason, actorID, actorName, actorType string) (Project, error) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
@@ -1229,13 +1332,6 @@ func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode, p
 			}},
 		}
 	}
-	proj, err := s.loadProjectRow(ctx, envID, projectID)
-	if err != nil {
-		return Project{}, err
-	}
-	if proj.Status == StatusAccepted || proj.Status == StatusAbandoned {
-		return Project{}, &GateError{Status: http.StatusConflict, Message: "工程已结束，不可豁免或跳过"}
-	}
 	if strings.TrimSpace(planItemID) == "" {
 		return Project{}, errors.New("planItemId 不能为空")
 	}
@@ -1245,26 +1341,41 @@ func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode, p
 	}
 	defer tx.Rollback()
 
-	if mode == "skip" {
-		res, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
- SET execution_status='skipped', check_status='waived', waived=true, waive_reason=$3, waived_by=$4, waived_at=now()
- WHERE id=$1 AND project_id=$2`, planItemID, projectID, reason, actorID)
-		if err != nil {
-			return Project{}, err
+	proj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
+	if err != nil {
+		return Project{}, err
+	}
+	if err := ValidateProjectCommandState(mode, proj.Status, proj.PlanFrozen); err != nil {
+		return Project{}, err
+	}
+
+	var itemExecStatus string
+	if err := tx.QueryRowContext(ctx, `SELECT execution_status FROM delivery_v2_plan_items WHERE id=$1 AND project_id=$2 FOR UPDATE`, planItemID, projectID).Scan(&itemExecStatus); err != nil {
+		return Project{}, err
+	}
+	if itemExecStatus == execution.StatusRunning {
+		return Project{}, &GateError{
+			Status:  http.StatusConflict,
+			Message: "该计划项正在执行中，不能跳过或豁免",
+			Violations: []httpx.GateViolation{{
+				Code:    "item_running",
+				Message: "请等待执行结束或先停止执行后再操作",
+			}},
 		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return Project{}, sql.ErrNoRows
+	}
+
+	if mode == "skip" {
+		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
+ SET execution_status='skipped', check_status='waived', waived=true, waive_reason=$3, waived_by=$4, waived_at=now()
+ WHERE id=$1 AND project_id=$2`, planItemID, projectID, reason, actorID); err != nil {
+			return Project{}, err
 		}
 	} else {
-		res, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
+		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
  SET waived=true, waive_reason=$3, waived_by=$4, waived_at=now(),
   check_status=CASE WHEN check_status='failed' THEN 'waived' ELSE check_status END
- WHERE id=$1 AND project_id=$2`, planItemID, projectID, reason, actorID)
-		if err != nil {
+ WHERE id=$1 AND project_id=$2`, planItemID, projectID, reason, actorID); err != nil {
 			return Project{}, err
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return Project{}, sql.ErrNoRows
 		}
 	}
 	if stepKey == "" {
@@ -1290,24 +1401,35 @@ func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode, p
 	return s.GetProject(ctx, envID, projectID)
 }
 
-// PauseOrResume toggles project pause state.
+// PauseOrResume toggles project pause state under FOR UPDATE lock (B06).
 func (s *Service) PauseOrResume(ctx context.Context, envID, projectID string, pause bool, actorID, actorName, actorType string) (Project, error) {
-	proj, err := s.loadProjectRow(ctx, envID, projectID)
-	if err != nil {
-		return Project{}, err
-	}
-	if proj.Status == StatusAccepted || proj.Status == StatusAbandoned {
-		return Project{}, &GateError{Status: http.StatusConflict, Message: "工程已结束"}
-	}
+	cmd := "pause"
 	nextStatus := StatusPaused
 	ev := "project.paused"
 	msg := "已暂停工程后续步骤推进"
 	if !pause {
+		cmd = "resume"
 		nextStatus = StatusRunning
 		ev = "project.resumed"
 		msg = "已恢复工程执行推进"
 	}
-	if _, err := s.DB.ExecContext(ctx, `UPDATE delivery_v2_projects SET status=$3, updated_at=now() WHERE env_id=$1 AND id=$2`, envID, projectID, nextStatus); err != nil {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return Project{}, err
+	}
+	defer tx.Rollback()
+
+	proj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
+	if err != nil {
+		return Project{}, err
+	}
+	if err := ValidateProjectCommandState(cmd, proj.Status, proj.PlanFrozen); err != nil {
+		return Project{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects SET status=$3, updated_at=now() WHERE env_id=$1 AND id=$2`, envID, projectID, nextStatus); err != nil {
+		return Project{}, err
+	}
+	if err := tx.Commit(); err != nil {
 		return Project{}, err
 	}
 	s.appendEvent(ctx, projectID, envID, ev, proj.CurrentStep, nextStatus, msg, actorID, nil)
@@ -1359,39 +1481,58 @@ func (s *Service) AdvanceNextStep(ctx context.Context, envID, projectID, actorID
 	return s.GetProject(ctx, envID, projectID)
 }
 
-// CancelProject abandons a Track-2 project, rejecting if an execution is in-flight unless forceStop=true (Issue 39c).
+// CancelProject abandons a Track-2 project under FOR UPDATE lock, rejecting if an execution is in-flight unless forceStop=true (Issue 39c / B06).
 func (s *Service) CancelProject(ctx context.Context, envID, projectID, reason string, forceStop bool, actorID, actorName, actorType string) (Project, error) {
-	proj, err := s.loadProjectRow(ctx, envID, projectID)
+	preProj, err := s.loadProjectRow(ctx, envID, projectID)
 	if err != nil {
 		return Project{}, err
 	}
-	if proj.Status == StatusAccepted || proj.Status == StatusAbandoned {
-		return Project{}, &GateError{Status: http.StatusConflict, Message: "工程已结束"}
+	if err := ValidateProjectCommandState("cancel", preProj.Status, preProj.PlanFrozen); err != nil {
+		return Project{}, err
 	}
 	_ = s.SyncExecution(ctx, envID, projectID)
-	if refreshed, rerr := s.loadProjectRow(ctx, envID, projectID); rerr == nil {
-		proj = refreshed
+
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return Project{}, err
 	}
-	if proj.ExecutionRunID != "" && s.ExecutionService != nil {
-		if run, rerr := s.ExecutionService.GetRun(ctx, envID, proj.ExecutionRunID); rerr == nil && !execution.IsTerminalStatus(run.Status) {
+	defer tx.Rollback()
+
+	proj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
+	if err != nil {
+		return Project{}, err
+	}
+	if err := ValidateProjectCommandState("cancel", proj.Status, proj.PlanFrozen); err != nil {
+		return Project{}, err
+	}
+	var runToCancel string
+	if proj.ExecutionRunID != "" {
+		var runStatus string
+		if qerr := tx.QueryRowContext(ctx, `SELECT status FROM exec_runs WHERE id=$1`, proj.ExecutionRunID).Scan(&runStatus); qerr == nil && !execution.IsTerminalStatus(runStatus) {
 			if !forceStop {
 				return Project{}, &GateError{
 					Status:  http.StatusConflict,
 					Message: "工程存在在途执行，请先等待结束或显式指定强制终止（forceStop=true）",
 					Violations: []httpx.GateViolation{{
 						Code:    "execution_in_flight",
-						Message: "执行 " + run.ID + " 仍在运行中，不能直接放弃工程",
+						Message: "执行 " + proj.ExecutionRunID + " 仍在运行中，不能直接放弃工程",
 					}},
 				}
 			}
-			_, _ = s.ExecutionService.CancelRun(ctx, envID, run.ID, execution.ResolutionInput{
-				ActorID: actorID, ActorName: actorName, ActorType: actorType, Rationale: reason,
-			})
+			runToCancel = proj.ExecutionRunID
 		}
 	}
-	if _, err := s.DB.ExecContext(ctx, `UPDATE delivery_v2_projects SET status=$3, finished_at=now(), updated_at=now() WHERE env_id=$1 AND id=$2`,
+	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects SET status=$3, finished_at=now(), updated_at=now() WHERE env_id=$1 AND id=$2`,
 		envID, projectID, StatusAbandoned); err != nil {
 		return Project{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Project{}, err
+	}
+	if runToCancel != "" && s.ExecutionService != nil {
+		_, _ = s.ExecutionService.CancelRun(ctx, envID, runToCancel, execution.ResolutionInput{
+			ActorID: actorID, ActorName: actorName, ActorType: actorType, Rationale: reason,
+		})
 	}
 	s.appendEvent(ctx, projectID, envID, "project.abandoned", proj.CurrentStep, StatusAbandoned,
 		"已放弃交付工程："+strings.TrimSpace(reason), actorID, map[string]any{"forceStop": forceStop})
@@ -1402,53 +1543,26 @@ func (s *Service) CancelProject(ctx context.Context, envID, projectID, reason st
 	return s.GetProject(ctx, envID, projectID)
 }
 
-// AcceptProject verifies ALL evidence gates and atomically seals the project as accepted
-// while generating an immutable AcceptanceReport snapshot (P5-03 / P5-18).
+// AcceptProject verifies ALL evidence gates under a FOR UPDATE project row lock and atomically seals
+// the project as accepted while generating a single immutable AcceptanceReport snapshot (P5-03 / P5-18 / B06).
 func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, actorName, actorType string) (AcceptanceReport, error) {
 	_ = s.SyncExecution(ctx, envID, projectID)
-	proj, err := s.GetProject(ctx, envID, projectID)
+	preProj, err := s.loadProjectRow(ctx, envID, projectID)
 	if err != nil {
 		return AcceptanceReport{}, err
 	}
-	if proj.Status == StatusAccepted {
+	if preProj.Status == StatusAccepted {
 		return s.GetAcceptanceReport(ctx, envID, projectID)
 	}
-	if proj.Status == StatusAbandoned {
-		return AcceptanceReport{}, &GateError{Status: http.StatusConflict, Message: "已放弃的工程不能验收"}
-	}
-	// Reject if kernel execution is still running (Issue 39c).
-	if proj.ExecutionRunID != "" && s.ExecutionService != nil {
-		if run, rerr := s.ExecutionService.GetRun(ctx, envID, proj.ExecutionRunID); rerr == nil && !execution.IsTerminalStatus(run.Status) {
-			return AcceptanceReport{}, &GateError{
-				Status:  http.StatusConflict,
-				Message: "工程仍有在途执行尚未结束，不能验收",
-				Violations: []httpx.GateViolation{{
-					Code:    "execution_in_flight",
-					Message: "请等待执行 " + run.ID + " 完成后再验收",
-				}},
-			}
-		}
-	}
-	if proj.Summary == nil || !proj.Summary.CanAccept {
-		blocker := "计划项或服务检查尚未全部通过"
-		if proj.Summary != nil && proj.Summary.AcceptBlocker != "" {
-			blocker = proj.Summary.AcceptBlocker
-		}
-		return AcceptanceReport{}, &GateError{
-			Status:  http.StatusUnprocessableEntity,
-			Message: "验收门控未通过：" + blocker,
-			Violations: []httpx.GateViolation{{
-				Code:    "acceptance_gate_failed",
-				Message: blocker,
-			}},
-		}
+	if err := ValidateProjectCommandState("accept", preProj.Status, preProj.PlanFrozen); err != nil {
+		return AcceptanceReport{}, err
 	}
 
-	// Build immutable AcceptanceSnapshot with redacted secrets & artifact digests!
+	// Pre-load immutable product version artifacts and fallback redacted params outside FOR UPDATE tx.
 	var manifestDigest string
 	var artifacts []ReportArtifact
-	if s.VersionService != nil && proj.TargetVersionID != "" {
-		if pv, gerr := s.VersionService.GetVersion(ctx, proj.TargetVersionID); gerr == nil {
+	if s.VersionService != nil && preProj.TargetVersionID != "" {
+		if pv, gerr := s.VersionService.GetVersion(ctx, preProj.TargetVersionID); gerr == nil {
 			manifestDigest = pv.ManifestSHA256
 			for _, a := range pv.Artifacts {
 				artifacts = append(artifacts, ReportArtifact{
@@ -1461,26 +1575,90 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 			}
 		}
 	}
-	var redactedParams []RedactedParamEntry
-	if proj.ParamSnapshotID != "" {
-		if _, red, rerr := s.loadSnapshotMeta(ctx, proj.ParamSnapshotID); rerr == nil {
-			redactedParams = red
-		}
-	}
-	if len(redactedParams) == 0 && proj.ParamSnapshotID == "" && s.SiteService != nil {
-		if sp, perr := s.SiteService.GetSitePlan(ctx, envID, proj.Product, proj.TargetVersionID); perr == nil {
+	var fallbackRedacted []RedactedParamEntry
+	if preProj.ParamSnapshotID == "" && s.SiteService != nil {
+		if sp, perr := s.SiteService.GetSitePlan(ctx, envID, preProj.Product, preProj.TargetVersionID); perr == nil {
 			for _, p := range sp.Parameters {
 				val := p.Value
 				if p.Sensitive {
 					val = "已设置"
 				}
-				redactedParams = append(redactedParams, RedactedParamEntry{
+				fallbackRedacted = append(fallbackRedacted, RedactedParamEntry{
 					Scope:       p.Scope,
 					ServiceName: p.Service,
 					Key:         p.Key,
 					Value:       val,
 					Sensitive:   p.Sensitive,
 				})
+			}
+		}
+	}
+
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return AcceptanceReport{}, err
+	}
+	defer tx.Rollback()
+
+	proj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
+	if err != nil {
+		return AcceptanceReport{}, err
+	}
+	if proj.Status == StatusAccepted {
+		_ = tx.Rollback()
+		return s.GetAcceptanceReport(ctx, envID, projectID)
+	}
+	if err := ValidateProjectCommandState("accept", proj.Status, proj.PlanFrozen); err != nil {
+		return AcceptanceReport{}, err
+	}
+	decorateProjectMeta(&proj)
+
+	// Reject if kernel execution is still running (Issue 39c).
+	if proj.ExecutionRunID != "" {
+		var runStatus string
+		if qerr := tx.QueryRowContext(ctx, `SELECT status FROM exec_runs WHERE id=$1`, proj.ExecutionRunID).Scan(&runStatus); qerr == nil && !execution.IsTerminalStatus(runStatus) {
+			return AcceptanceReport{}, &GateError{
+				Status:  http.StatusConflict,
+				Message: "工程仍有在途执行尚未结束，不能验收",
+				Violations: []httpx.GateViolation{{
+					Code:    "execution_in_flight",
+					Message: "请等待执行 " + proj.ExecutionRunID + " 完成后再验收",
+				}},
+			}
+		}
+	}
+
+	items, err := loadPlanItemsWith(ctx, tx, projectID)
+	if err != nil {
+		return AcceptanceReport{}, err
+	}
+	waivers, err := loadWaiversWith(ctx, tx, projectID)
+	if err != nil {
+		return AcceptanceReport{}, err
+	}
+	summary := computeProjectSummary(proj, items)
+	if !summary.CanAccept {
+		blocker := "计划项或服务检查尚未全部通过"
+		if summary.AcceptBlocker != "" {
+			blocker = summary.AcceptBlocker
+		}
+		return AcceptanceReport{}, &GateError{
+			Status:  http.StatusUnprocessableEntity,
+			Message: "验收门控未通过：" + blocker,
+			Violations: []httpx.GateViolation{{
+				Code:    "acceptance_gate_failed",
+				Message: blocker,
+			}},
+		}
+	}
+
+	redactedParams := fallbackRedacted
+	if proj.ParamSnapshotID != "" {
+		var redRaw []byte
+		if qerr := tx.QueryRowContext(ctx, `SELECT redacted_json FROM delivery_v2_param_snapshots WHERE id=$1`, proj.ParamSnapshotID).Scan(&redRaw); qerr == nil {
+			var fromSnap []RedactedParamEntry
+			if json.Unmarshal(redRaw, &fromSnap) == nil {
+				redactedParams = fromSnap
 			}
 		}
 	}
@@ -1497,8 +1675,8 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 		Version:        proj.TargetVersion,
 		ManifestDigest: manifestDigest,
 		PlanDigest:     proj.PlanDigest,
-		Items:          proj.PlanItems,
-		Waivers:        proj.Waivers,
+		Items:          items,
+		Waivers:        waivers,
 		RedactedParams: redactedParams,
 		Artifacts:      artifacts,
 		Executor:       proj.CreatedBy,
@@ -1515,12 +1693,16 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 	reportDigest := hex.EncodeToString(sum[:])
 	reportID := store.UID()
 
-	tx, err := s.DB.BeginTx(ctx, nil)
+	res, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
+ SET status=$3, current_step='accept', finished_at=$4, updated_at=$4
+ WHERE env_id=$1 AND id=$2 AND status <> 'accepted'`, envID, proj.ID, StatusAccepted, acceptedAt)
 	if err != nil {
 		return AcceptanceReport{}, err
 	}
-	defer tx.Rollback()
-
+	if n, _ := res.RowsAffected(); n == 0 {
+		_ = tx.Rollback()
+		return s.GetAcceptanceReport(ctx, envID, projectID)
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_acceptance_reports(
  id, project_id, env_id, product, scenario, version_id, version,
  manifest_digest, plan_digest, report_digest, snapshot_json,
@@ -1530,11 +1712,6 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 		manifestDigest, proj.PlanDigest, reportDigest, snapBytes,
 		proj.CreatedBy, proj.ApprovedBy, actorID, acceptedAt,
 	); err != nil {
-		return AcceptanceReport{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
- SET status=$3, current_step='accept', finished_at=$4, updated_at=$4
- WHERE env_id=$1 AND id=$2`, envID, proj.ID, StatusAccepted, acceptedAt); err != nil {
 		return AcceptanceReport{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -1672,6 +1849,15 @@ func computeAllowedActions(proj Project, sum ProjectSummary) []string {
 	return actions
 }
 
+func (s *Service) lockProjectRowTx(ctx context.Context, tx *sql.Tx, envID, projectID string) (Project, error) {
+	row := tx.QueryRowContext(ctx, `SELECT id, env_id, name, product, scenario, target_version_id, target_version,
+ status, current_step, selected_services, force_reinstall_services, pause_after_services,
+ plan_digest, plan_frozen, approved_change_id, approved_by, approved_at, precheck_run_id, execution_run_id, param_snapshot_id,
+ description, created_by, created_at, updated_at, finished_at
+FROM delivery_v2_projects WHERE env_id=$1 AND id=$2 FOR UPDATE`, envID, projectID)
+	return scanProjectRow(row)
+}
+
 func (s *Service) loadProjectRow(ctx context.Context, envID, projectID string) (Project, error) {
 	row := s.DB.QueryRowContext(ctx, `SELECT id, env_id, name, product, scenario, target_version_id, target_version,
  status, current_step, selected_services, force_reinstall_services, pause_after_services,
@@ -1719,8 +1905,12 @@ func decorateProjectMeta(p *Project) {
 	p.ReadOnly = p.Status == StatusAccepted || p.Status == StatusAbandoned
 }
 
-func (s *Service) loadPlanItems(ctx context.Context, projectID string) ([]PlanItem, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, project_id, env_id, seq, service_name, target_key, target_kind, action,
+type queryRunner interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+func loadPlanItemsWith(ctx context.Context, q queryRunner, projectID string) ([]PlanItem, error) {
+	rows, err := q.QueryContext(ctx, `SELECT id, project_id, env_id, seq, service_name, target_key, target_kind, action,
  from_version, to_version, to_version_id, tier, depends_on, deploy_mode, template_ref, artifact_ref, artifact_digest,
  replicas, spec, execution_status, check_status, check_details, execution_id, execution_step_id, attempt_count,
  waived, waive_reason, waived_by, waived_at, last_error, duration_ms, reason, started_at, finished_at
@@ -1765,8 +1955,8 @@ FROM delivery_v2_plan_items WHERE project_id=$1 ORDER BY seq ASC, id ASC`, proje
 	return out, nil
 }
 
-func (s *Service) loadWaivers(ctx context.Context, projectID string) ([]StepWaiver, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, project_id, env_id, step_key, plan_item_id, reason, actor_id, actor_name, created_at
+func loadWaiversWith(ctx context.Context, q queryRunner, projectID string) ([]StepWaiver, error) {
+	rows, err := q.QueryContext(ctx, `SELECT id, project_id, env_id, step_key, plan_item_id, reason, actor_id, actor_name, created_at
 FROM delivery_v2_step_waivers WHERE project_id=$1 ORDER BY created_at ASC`, projectID)
 	if err != nil {
 		return nil, err

@@ -2,10 +2,90 @@ package workflow
 
 import (
 	"fmt"
+	"net/http"
 
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
+	"hiops/internal/httpx"
 )
+
+// commandAllowedStatuses is the SINGLE centralized state-transition table for all
+// Track-2 delivery workflow commands (B06). Every mutating command validates its
+// starting state against this table under a FOR UPDATE row lock.
+var commandAllowedStatuses = map[string]map[string]bool{
+	"plan":    {StatusDraft: true, StatusPlanned: true},
+	"approve": {StatusPlanned: true, StatusApproved: true},
+	"start":   {StatusPlanned: true, StatusApproved: true, StatusFailed: true, StatusPaused: true},
+	"retry":   {StatusFailed: true, StatusPaused: true, StatusPendingAcceptance: true},
+	"skip":    {StatusPlanned: true, StatusApproved: true, StatusPaused: true, StatusFailed: true, StatusPendingAcceptance: true},
+	"waive":   {StatusPlanned: true, StatusApproved: true, StatusPaused: true, StatusFailed: true, StatusPendingAcceptance: true},
+	"verify":  {StatusPlanned: true, StatusApproved: true, StatusPendingAcceptance: true, StatusFailed: true, StatusPaused: true},
+	"pause":   {StatusRunning: true, StatusPlanned: true, StatusApproved: true, StatusFailed: true, StatusPendingAcceptance: true},
+	"resume":  {StatusPaused: true},
+	"cancel":  {StatusDraft: true, StatusPlanned: true, StatusApproved: true, StatusRunning: true, StatusPaused: true, StatusPendingAcceptance: true, StatusFailed: true},
+	"accept":  {StatusPendingAcceptance: true, StatusPlanned: true, StatusApproved: true, StatusFailed: true},
+	"replan":  {StatusPlanned: true, StatusApproved: true, StatusFailed: true, StatusPaused: true},
+	"stop":    {StatusRunning: true, StatusPaused: true},
+}
+
+var commandChineseLabel = map[string]string{
+	"plan":    "生成计划",
+	"approve": "批准计划",
+	"start":   "开始执行",
+	"retry":   "重试失败项",
+	"skip":    "跳过计划项",
+	"waive":   "豁免计划项",
+	"verify":  "执行调测",
+	"pause":   "暂停执行",
+	"resume":  "继续执行",
+	"cancel":  "放弃工程",
+	"accept":  "验收工程",
+	"replan":  "重新规划",
+	"stop":    "停止执行",
+}
+
+// ValidateProjectCommandState checks whether command is allowed in the project's
+// current status and freeze state, returning a 409 GateError when disallowed (B06).
+func ValidateProjectCommandState(command, status string, planFrozen bool) error {
+	if command == "plan" && planFrozen {
+		return &GateError{
+			Status:  http.StatusConflict,
+			Message: "交付计划已冻结，不能重新生成计划",
+			Violations: []httpx.GateViolation{{
+				Code:    "plan_frozen",
+				Message: "计划已冻结或已启动执行，请使用重新规划或新建工程",
+			}},
+		}
+	}
+	allowed, ok := commandAllowedStatuses[command]
+	if !ok {
+		return &GateError{
+			Status:  http.StatusBadRequest,
+			Message: fmt.Sprintf("未知交付工程命令: %s", command),
+		}
+	}
+	if !allowed[status] {
+		label := commandChineseLabel[command]
+		if label == "" {
+			label = command
+		}
+		code := "invalid_project_state"
+		if status == StatusRunning {
+			code = "execution_in_flight"
+		} else if status == StatusAccepted || status == StatusAbandoned {
+			code = "project_finished"
+		}
+		return &GateError{
+			Status:  http.StatusConflict,
+			Message: fmt.Sprintf("工程当前处于“%s”状态，不允许执行“%s”", status, label),
+			Violations: []httpx.GateViolation{{
+				Code:    code,
+				Message: fmt.Sprintf("当前状态（%s）不支持%s操作", status, label),
+			}},
+		}
+	}
+	return nil
+}
 
 // scenarioRegistry is the SINGLE backend source of truth for all delivery scenarios,
 // step trees, descriptions, data sources, and action hints (DESIGN.md 5.13 & 7.3 / P5-03).

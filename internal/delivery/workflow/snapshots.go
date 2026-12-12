@@ -209,19 +209,3 @@ func (s *Service) createParamSnapshotTx(ctx context.Context, tx *sql.Tx, proj Pr
 		Redacted:  redacted,
 	}, nil
 }
-
-func (s *Service) createParamSnapshot(ctx context.Context, proj Project) (ParamSnapshot, error) {
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return ParamSnapshot{}, err
-	}
-	defer tx.Rollback()
-	snap, err := s.createParamSnapshotTx(ctx, tx, proj)
-	if err != nil {
-		return ParamSnapshot{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return ParamSnapshot{}, err
-	}
-	return snap, nil
-}

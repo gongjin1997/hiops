@@ -16,6 +16,7 @@ import (
 // EVERY execution-kernel database transaction MUST acquire locks strictly in this
 // single canonical order — step executors MUST NOT acquire locks directly:
 //
+//   Level 0: Delivery project row (delivery_v2_projects row FOR UPDATE, when invoked by delivery workflow)
 //   Level 1: Execution run lock (per-execution advisory lock / exec_runs row FOR UPDATE)
 //   Level 2: Service-instance target locks (exec_target_locks rows sorted by (env_id, service_name, target_key))
 //   Level 3: Node agent rows (node_agents rows sorted by id via FOR SHARE)
