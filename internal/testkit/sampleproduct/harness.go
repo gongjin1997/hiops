@@ -519,12 +519,10 @@ func (h *ClusterHarness) RegisterApproveAndSyncScripts(scripts []ScriptEntry, ex
 			"executeUser": execUser,
 			"grade":       "ordinary",
 		}, http.StatusCreated, &created)
-		h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/ops/scripts/%s/actions/submit", h.EnvID, created.ID), map[string]any{
-			"comment": "样例产品提请审批",
-		}, http.StatusOK, nil)
-		h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/ops/scripts/%s/actions/approve", h.EnvID, created.ID), map[string]any{
-			"comment": "样例产品审批通过",
-		}, http.StatusOK, nil)
+		// Z5: saving a script immediately registers it as executable (approved), no submit/approve step.
+		if created.Status != ops.ScriptStatusApproved {
+			h.T.Fatalf("expected created script %s to be immediately registered (approved), got %+v", sc.Name, created)
+		}
 		ids[sc.Name] = created.ID
 	}
 	deadline := time.Now().Add(20 * time.Second)

@@ -312,7 +312,7 @@ func (s *Service) basicWorkParameters(ctx context.Context, tx *sql.Tx, app, user
 			return "", e
 		}
 		if st := NormalizeScriptStatus(rawStatus.String); st != ScriptStatusApproved {
-			return "", BasicInvalid("脚本「" + scriptName + "」当前状态为「" + ScriptStatusLabel(st) + "」，尚未批准，请前往「运维作业 › 脚本仓库」提交并完成批准后再试")
+			return "", BasicInvalid("脚本「" + scriptName + "」当前状态为「" + ScriptStatusLabel(st) + "」，尚未登记为可执行，请前往「运维作业 › 脚本仓库」保存登记后再试")
 		}
 		scriptDigest := release.ReleaseHash([]byte(p.Script))
 		if !strings.EqualFold(strings.TrimSpace(storedSha), scriptDigest) {

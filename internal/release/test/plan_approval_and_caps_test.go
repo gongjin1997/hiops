@@ -182,9 +182,7 @@ func TestIssue38PlanDigestApprovalTamperAndCrossPlanReuseRejectionPostgres(t *te
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
 		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &pv)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/product-versions/"+pv.ID+"/scripts/approve", map[string]any{
-		"executeUser": sampleproduct.CurrentOSUser(t),
-	}, http.StatusOK, nil)
+	// Z5: version scripts auto-register on import; no /scripts/approve call needed.
 
 	jdbcURL, pgUser, pgPass, _ := h.PGTargetSchema()
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{

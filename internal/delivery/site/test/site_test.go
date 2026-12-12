@@ -253,10 +253,12 @@ func TestPrecheckGateWaiverAndLiveInventoryDriftDetectionPostgres(t *testing.T) 
 		t.Fatalf("expected waived precheck run to satisfy gate, got %+v", failedRun)
 	}
 
-	// Now approve version scripts & bind real 3 online hiops-agent hosts -> native precheck PASSES!
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/product-versions/"+pv.ID+"/scripts/approve", map[string]any{
-		"executeUser": sampleproduct.CurrentOSUser(t),
-	}, http.StatusOK, nil)
+	// Z5: Precheck must NOT include any scripts_approved item; binding real 3 online hiops-agent hosts makes precheck PASS!
+	for _, it := range failedRun.Items {
+		if it.Category == "scripts_approved" {
+			t.Fatalf("Z5: precheck must not include legacy scripts_approved item, got %+v", it)
+		}
+	}
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   sampleproduct.ProductCode,
 		"versionId": pv.ID,

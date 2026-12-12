@@ -91,7 +91,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Summary: "查看不可变产品版本详情",
 	}, s.handleGetVersion)
 
-	// Environment-level version views, v1 local import, batch script approval, and artifact registration.
+	// Environment-level version views, v1 local import, script registration, and artifact registration.
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
 		Method:     http.MethodGet,
 		Pattern:    "/environments/{project}/product-versions",
@@ -117,18 +117,18 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Permission: perm.PermOpsRecordRead,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
-		Summary:    "查看产品版本在本环境的脚本批准状态、沿用与差异",
+		Summary:    "查看产品版本在本环境的脚本登记状态、沿用与差异",
 	}, s.handleGetEnvVersionScripts)
 
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
 		Method:     http.MethodPost,
-		Pattern:    "/environments/{project}/product-versions/{id}/scripts/approve",
-		Permission: perm.PermOpsScriptApprove,
+		Pattern:    "/environments/{project}/product-versions/{id}/scripts/register",
+		Permission: perm.PermOpsScriptWrite,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
 		Idempotent: true,
-		Summary:    "按版本一键批量批准本环境脚本（支持逐项驳回）",
-	}, s.handleApproveEnvVersionScripts)
+		Summary:    "按版本一键登记本环境脚本（写入摘要与参数规则供节点同步）",
+	}, s.handleRegisterEnvVersionScripts)
 
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
 		Method:     http.MethodPost,
@@ -276,18 +276,18 @@ func (s *Service) handleGetEnvVersionScripts(w http.ResponseWriter, r *http.Requ
 	httpx.WriteJSON(w, http.StatusOK, view)
 }
 
-func (s *Service) handleApproveEnvVersionScripts(w http.ResponseWriter, r *http.Request) {
+func (s *Service) handleRegisterEnvVersionScripts(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.ProjectAuth(w, r, "operator")
 	if !ok {
 		return
 	}
-	var req BatchApproveScriptsRequest
+	var req RegisterVersionScriptsRequest
 	if r.Body != nil && r.ContentLength != 0 {
 		if !httpx.DecodeLimit(w, r, &req, 256<<10) {
 			return
 		}
 	}
-	view, err := s.BatchApproveVersionScripts(r.Context(), r.PathValue("project"), r.PathValue("id"), req, actor.ID, actor.Name, actorSubjectType(r))
+	view, err := s.RegisterVersionScriptsForEnv(r.Context(), r.PathValue("project"), r.PathValue("id"), req, actor.ID, actor.Name, actorSubjectType(r))
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "产品版本不存在", nil)
 		return

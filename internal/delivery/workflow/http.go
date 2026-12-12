@@ -117,11 +117,11 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Idempotent: true, Tag: "delivery", OperationID: "generateDeliveryPlan", Summary: "按场景 × 版本 × 现网台账 × 规划生成交付计划",
 	}, s.handleGeneratePlan)
 
-	// Imperative workflow commands (start/next/retry/skip/waive/pause/resume/approve/verify/cancel/accept)
+	// Imperative workflow commands (plan/replan/start/next/retry/skip/waive/pause/resume/verify/cancel/accept)
 	reg(httpx.RouteSpec{
 		Method: "POST", Pattern: "/environments/{project}/delivery/projects/{id}/actions/{action}",
 		Permission: perm.PermDeliveryProjectExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Idempotent: true, Tag: "delivery", OperationID: "executeDeliveryProjectAction", Summary: "执行交付工程命令（批准、开始、调测、下一步、重试、跳过、豁免、暂停、继续、取消、验收）",
+		Idempotent: true, Tag: "delivery", OperationID: "executeDeliveryProjectAction", Summary: "执行交付工程命令（生成计划、重新规划、开始、调测、下一步、重试、跳过、豁免、暂停、继续、取消、验收）",
 	}, s.handleProjectAction)
 
 	// Append-only SSE event stream with Last-Event-ID resume
@@ -306,13 +306,13 @@ func (s *Service) handleProjectAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		httpx.WriteJSON(w, http.StatusOK, plan)
-	case "approve":
-		proj, err := s.ApprovePlan(r.Context(), envID, projectID, req.ApprovedChangeID, actor.ID, actor.Username, actor.SubjectType)
+	case "replan":
+		plan, err := s.ReplanProject(r.Context(), envID, projectID, req.ForceReinstall, actor.ID, actor.Username, actor.SubjectType)
 		if err != nil {
 			writeWorkflowErr(w, err)
 			return
 		}
-		httpx.WriteJSON(w, http.StatusOK, proj)
+		httpx.WriteJSON(w, http.StatusOK, plan)
 	case "start":
 		proj, err := s.StartExecution(r.Context(), envID, projectID, req.ApprovedChangeID, actor.ID, actor.Username, actor.SubjectType)
 		if err != nil {

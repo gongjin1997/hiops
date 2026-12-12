@@ -1132,7 +1132,6 @@ INSERT INTO ops_project_category_t(projectcode,name,` + store.LegacyColSourceSto
 		"hiops_deny_config_revision_update",
 		"hiops_engineering_keep_active",
 		"hiops_refresh_parameter_import_heads",
-		"ops_script_reset_approval",
 	}
 	assertControlClean := func(label string, targetDB *sql.DB) {
 		t.Helper()

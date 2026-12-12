@@ -971,14 +971,8 @@ export interface APIPaths {
     get: { operationId: "getEnvironmentsProjectOpsScriptsScriptId"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "putEnvironmentsProjectOpsScriptsScriptId"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/ops/scripts/{scriptId}/actions/approve": {
-    post: { operationId: "postEnvironmentsProjectOpsScriptsScriptIdActionsApprove"; scope: "environment"; error: ErrorEnvelope };
-  };
   "/environments/{project}/ops/scripts/{scriptId}/actions/revoke": {
     post: { operationId: "postEnvironmentsProjectOpsScriptsScriptIdActionsRevoke"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/ops/scripts/{scriptId}/actions/submit": {
-    post: { operationId: "postEnvironmentsProjectOpsScriptsScriptIdActionsSubmit"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/overview": {
     get: { operationId: "getEnvironmentsProjectOverview"; scope: "environment"; error: ErrorEnvelope };
@@ -1006,8 +1000,8 @@ export interface APIPaths {
   "/environments/{project}/product-versions/{id}/scripts": {
     get: { operationId: "getEnvironmentsProjectProductVersionsIdScripts"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/product-versions/{id}/scripts/approve": {
-    post: { operationId: "postEnvironmentsProjectProductVersionsIdScriptsApprove"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{project}/product-versions/{id}/scripts/register": {
+    post: { operationId: "postEnvironmentsProjectProductVersionsIdScriptsRegister"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/region-rules": {
     get: { operationId: "getEnvironmentsProjectRegionRules"; scope: "environment"; error: ErrorEnvelope };

@@ -229,6 +229,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 155, Name: "产品版本脚本增加参数键声明列（params）", DDL: version.ScriptParamsSchema, PerEnvironment: false},
 		{Version: 156, Name: "环境成员权限简化为三级（manage/operate/read）并迁移历史绑定与审计丢弃记录", DDL: iam.SimplifyMembershipsSchema, PerEnvironment: false},
 		{Version: 157, Name: "移除生产发布强制变更单触发器（改为显式环境名称确认）", DDL: release.DropProductionChangeTriggerSchema, PerEnvironment: false},
+		{Version: 158, Name: "移除脚本修改重置草稿触发器（保存即登记为可执行并保留摘要约束）", DDL: ops.DropScriptResetApprovalTriggerSchema, PerEnvironment: true},
 	}
 }
 

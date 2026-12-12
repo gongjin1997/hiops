@@ -264,20 +264,17 @@ FROM node_agents WHERE project_id=$1 AND name=$2 ORDER BY id LIMIT 1`, req.EnvID
 	}
 	appID := target.LegacyAppID()
 
-	// Verify script is approved in ops_scripts (latest revision wins) and read its registered param_rules (B01).
+	// Verify script is registered in ops_scripts (latest revision wins) and read its registered param_rules (B01/Z5).
 	var execUser, scriptType string
 	var rawParamRules []byte
 	if err := target.DB.QueryRowContext(ctx, `SELECT coalesce(execute_user,''), coalesce(type,'shell'), coalesce(param_rules,'{}'::jsonb)
 FROM ops_scripts WHERE appid=$1 AND lower(sha256)=$2 AND script_status='approved'
 ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`,
 		appID, digest).Scan(&execUser, &scriptType, &rawParamRules); err != nil {
-		return execution.DispatchResult{}, fmt.Errorf("脚本 %s（摘要 %s）在当前环境尚未批准，拒绝下发", in.ScriptName, digest[:min(12, len(digest))])
+		return execution.DispatchResult{}, fmt.Errorf("脚本 %s（摘要 %s）在当前环境尚未登记，拒绝下发", in.ScriptName, digest[:min(12, len(digest))])
 	}
 	if strings.TrimSpace(execUser) == "" {
 		execUser = strings.TrimSpace(in.ExecuteUser)
-	}
-	if execUser == "" {
-		execUser = "root"
 	}
 	scriptType = agentproto.CanonicalScriptType(scriptType)
 	if scriptType == "" {

@@ -150,13 +150,13 @@ type ImportV1Request struct {
 	Product         string `json:"product,omitempty"`
 }
 
-// VersionScriptStatus describes approval state for one script in an environment.
+// VersionScriptStatus describes environment script registration state for one script in a version.
 type VersionScriptStatus struct {
 	ScriptName        string `json:"scriptName"`
 	Service           string `json:"service"`
 	Type              string `json:"type"`
 	SHA256            string `json:"sha256"`
-	Status            string `json:"status"` // "approved", "pending_approval", "rejected"
+	Status            string `json:"status"` // "approved" (已登记), "unregistered" (待登记)
 	ReusedExisting    bool   `json:"reusedExisting"`
 	ChangedFromPrev   bool   `json:"changedFromPrev"`
 	PreviousSHA256    string `json:"previousSha256,omitempty"`
@@ -179,11 +179,10 @@ type VersionScriptsView struct {
 	Items         []VersionScriptStatus `json:"items"`
 }
 
-// BatchApproveScriptsRequest approves version scripts in one click while allowing selective rejections.
-type BatchApproveScriptsRequest struct {
-	RejectNames []string `json:"rejectNames,omitempty"`
-	Comment     string   `json:"comment,omitempty"`
-	ExecuteUser string   `json:"executeUser,omitempty"`
+// RegisterVersionScriptsRequest registers all scripts of a version into an environment's script library (Z5).
+type RegisterVersionScriptsRequest struct {
+	Comment     string `json:"comment,omitempty"`
+	ExecuteUser string `json:"executeUser,omitempty"`
 }
 
 // VersionDiff compares two ProductVersions across services, artifacts, templates, scripts, and parameters.
