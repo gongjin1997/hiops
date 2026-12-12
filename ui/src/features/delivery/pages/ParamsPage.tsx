@@ -1,6 +1,6 @@
 // 工程参数（DESIGN.md 7.10，P1）：部署规划（使用共享 HostPicker）、环境参数、服务参数、结构化规格参数（D26）、证书到期、参数历史。
 import { useMemo, useState } from "react";
-import { Link, useParams } from "react-router";
+import { useParams } from "react-router";
 import { Button, Form, Input, InputNumber, Select } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
@@ -303,19 +303,10 @@ export function ParamsPage() {
           { key: "service", label: P.tabs.service, to: `${base}/service` },
           { key: "spec", label: P.tabs.spec, to: `${base}/spec` },
           { key: "certs", label: P.tabs.certs, to: `${base}/certs`, count: certs.data?.length },
-          { key: "history", label: P.tabs.history, to: `${base}/history` },
         ]}
       />
 
-      {tab === "history" ? (
-        <CardBody>
-          <EmptyState
-            title={P.historyUnavailable}
-            description={P.historyUnavailableDesc}
-            action={<Link to={envHref(env, "audit")}>{P.openAudit}</Link>}
-          />
-        </CardBody>
-      ) : tab === "certs" ? (
+      {tab === "certs" ? (
         <>
           <Toolbar
             updatedAt={certs.dataUpdatedAt}

@@ -17,7 +17,7 @@ import { useSystemEnvironment, type SystemEnvironment } from "../api";
 import { EnvApiCallSection, EnvDeliveryFilesSection, EnvK8sSection } from "../sections/EnvApiK8sFilesSection";
 import { EnvEditDrawer } from "../sections/EnvEditDrawer";
 import { EnvMembersSection } from "../sections/EnvMembersSection";
-import { EnvDatabaseSection, EnvRegistrySection, EnvStorageSection } from "../sections/EnvRegistryStorageSection";
+import { EnvRegistrySection, EnvStorageSection } from "../sections/EnvRegistryStorageSection";
 import { EnvAppsSection, EnvTargetsSection } from "../sections/EnvTargetsAppsSection";
 import { normalizeEnvRole } from "../util";
 import s from "../admin.module.css";
@@ -32,7 +32,6 @@ const SECTIONS = [
   "apps",
   "registry",
   "storage",
-  "database",
   "apicall",
   "k8s",
   "files",
@@ -92,7 +91,6 @@ export function EnvironmentDetailPage() {
               items: [
                 { key: "registry", label: E.sections.registry, to: `${base}/registry` },
                 { key: "storage", label: E.sections.storage, to: `${base}/storage` },
-                { key: "database", label: E.sections.database, to: `${base}/database` },
                 { key: "apicall", label: E.sections.apicall, to: `${base}/apicall` },
                 { key: "k8s", label: E.sections.k8s, to: `${base}/k8s` },
                 { key: "files", label: E.sections.files, to: `${base}/files` },
@@ -108,7 +106,6 @@ export function EnvironmentDetailPage() {
         {sec === "apps" && <EnvAppsSection envId={env.id} />}
         {sec === "registry" && <EnvRegistrySection envId={env.id} />}
         {sec === "storage" && <EnvStorageSection envId={env.id} />}
-        {sec === "database" && <EnvDatabaseSection />}
         {sec === "apicall" && <EnvApiCallSection envId={env.id} />}
         {sec === "k8s" && <EnvK8sSection envId={env.id} />}
         {sec === "files" && <EnvDeliveryFilesSection envId={env.id} />}

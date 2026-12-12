@@ -53,3 +53,6 @@
 
 /* 6. 页签选中项字重 600：组件库的选中只换颜色，没有字重变量（5.11） */
 .ant-tabs .ant-tabs-tab.ant-tabs-tab-active .ant-tabs-tab-btn { font-weight: 600; }
+
+/* 7. 开关型表单项不标“（可选）”（W08、DESIGN.md 5.7） */
+.ant-form-item:has(.ant-switch) .ant-form-item-optional { display: none; }

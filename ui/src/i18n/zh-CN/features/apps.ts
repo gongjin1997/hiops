@@ -71,8 +71,8 @@ export const apps = {
     groupCreated: "运行组已创建",
     groupExecuted: "运行组已启动执行",
     execGroupTitle: (name: string) => `启动运行组“${name}”`,
-    execStackName: "堆栈名称（可选）",
-    execServiceName: "服务名称（可选）",
+    execStackName: "堆栈名称",
+    execServiceName: "服务名称",
   },
 
   editor: {
@@ -167,7 +167,7 @@ export const apps = {
       addCommand: "添加命令",
       commandName: "命令名称",
       script: "绑定已登记脚本",
-      execUser: "执行账号（可选）",
+      execUser: "执行账号",
       timeout: "超时（秒）",
       checksTitle: "状态检查项",
       addCheck: "添加检查项",
@@ -233,7 +233,7 @@ export const apps = {
       regenerate: "重新生成",
       template: "部署模板",
       templatePlaceholder: "选择要部署的模板",
-      serviceName: "关联服务名称（可选）",
+      serviceName: "关联服务名称",
       paramsTitle: "模板参数",
       paramsEmpty: "所选模板没有声明必填参数，可直接启动部署。",
       missingParams: (n: number) => `${n} 个必填参数尚未填写`,

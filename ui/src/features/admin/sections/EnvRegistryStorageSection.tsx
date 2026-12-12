@@ -6,7 +6,6 @@ import { Time } from "@/components/Display/Display";
 import { Descriptions } from "@/components/Info/Info";
 import { Notice } from "@/components/Notice/Notice";
 import { useConfirm } from "@/components/Overlay/Confirm";
-import { EmptyState } from "@/components/States/States";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { usePermissions } from "@/lib/auth";
 import { errorText, useAction } from "@/lib/query/action";
@@ -23,7 +22,6 @@ import s from "../admin.module.css";
 
 const R = msg.admin.env.registry;
 const ST = msg.admin.env.storage;
-const DB = msg.admin.env.database;
 const C = msg.admin.common;
 
 interface RegistryFormVals {
@@ -325,15 +323,6 @@ export function EnvStorageSection({ envId }: { envId: string }) {
           </div>
         )}
       </Form>
-    </div>
-  );
-}
-
-export function EnvDatabaseSection() {
-  return (
-    <div className={s.section}>
-      <h3 className={s.sectionTitle}>{DB.title}</h3>
-      <EmptyState title={DB.pendingTitle} description={DB.pendingDesc} />
     </div>
   );
 }
