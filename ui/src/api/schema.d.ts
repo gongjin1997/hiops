@@ -12,6 +12,60 @@ export interface CursorResponse<T> {
   next?: string;
 }
 
+export interface AcceptanceReport {
+  acceptedAt?: string;
+  acceptedBy?: string;
+  approver?: string;
+  envId?: string;
+  executor?: string;
+  id?: string;
+  manifestDigest?: string;
+  planDigest?: string;
+  product?: string;
+  projectId?: string;
+  reportDigest?: string;
+  scenario?: string;
+  signedAt?: string;
+  signedBy?: string;
+  signoffNote?: string;
+  snapshot?: AcceptanceSnapshot;
+  version?: string;
+  versionId?: string;
+}
+
+export interface AcceptanceSnapshot {
+  acceptedAt?: string;
+  acceptedBy?: string;
+  approvedChangeId?: string;
+  approver?: string;
+  artifacts?: ReportArtifact[];
+  envId?: string;
+  executor?: string;
+  items?: PlanItem[];
+  manifestDigest?: string;
+  planDigest?: string;
+  product?: string;
+  projectId?: string;
+  projectName?: string;
+  redactedParams?: RedactedParamEntry[];
+  scenario?: string;
+  scenarioLabel?: string;
+  version?: string;
+  versionId?: string;
+  waivers?: StepWaiver[];
+}
+
+export interface ActionRequest {
+  approvedChangeId?: string;
+  confirmEnvironment?: string;
+  forceReinstallServices?: string[];
+  forceStop?: boolean;
+  planItemId?: string;
+  reason?: string;
+  stepKey?: string;
+  useLatestParams?: boolean;
+}
+
 export interface Actor {
   id: string;
   isAdmin: boolean;
@@ -19,6 +73,97 @@ export interface Actor {
   role?: string;
   subjectType?: "user" | "personal_token" | "service_account";
   username: string;
+}
+
+export interface ArtifactArtifactRuleInput {
+  name: string;
+  nameCn: string;
+  registryRule?: string;
+  rulesetId: string;
+  storageRule: string;
+  variables?: Record<string, unknown>;
+}
+
+export interface ArtifactArtifactRuleRecord {
+  createdAt?: string;
+  createdBy?: string;
+  id?: string;
+  name?: string;
+  nameCn?: string;
+  registryRule?: string;
+  rulesetId?: string;
+  storageRule?: string;
+  updatedAt?: string;
+  updatedBy?: string;
+  variables?: Record<string, unknown>;
+}
+
+export interface ArtifactArtifactRulesetInput {
+  description?: string;
+  name: string;
+}
+
+export interface ArtifactArtifactRulesetRecord {
+  createdAt?: string;
+  createdBy?: string;
+  description?: string;
+  id?: string;
+  name?: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export interface ArtifactEntry {
+  checksum_sha256?: string;
+  id?: string;
+  name?: string;
+  path?: string;
+  pathname?: string;
+  service_name?: string;
+  size?: number;
+  storageLocation?: string;
+  tag_info?: string;
+  transferred?: boolean;
+  type?: string;
+  version?: string;
+}
+
+export interface ArtifactRuleInput {
+  name: string;
+  nameCn: string;
+  registryRule?: string;
+  rulesetId: string;
+  storageRule: string;
+  variables?: Record<string, unknown>;
+}
+
+export interface ArtifactRuleRecord {
+  createdAt?: string;
+  createdBy?: string;
+  id?: string;
+  name?: string;
+  nameCn?: string;
+  registryRule?: string;
+  rulesetId?: string;
+  storageRule?: string;
+  updatedAt?: string;
+  updatedBy?: string;
+  variables?: Record<string, unknown>;
+}
+
+export interface ArtifactRulesetInput {
+  description?: string;
+  name: string;
+}
+
+export interface ArtifactRulesetRecord {
+  createdAt?: string;
+  createdBy?: string;
+  description?: string;
+  id?: string;
+  name?: string;
+  updatedAt?: string;
+  updatedBy?: string;
 }
 
 export interface AuditEntry {
@@ -35,6 +180,10 @@ export interface AuditEntry {
   resourceId?: string;
   resourceType?: string;
   sourceIp?: string;
+}
+
+export interface BootstrapInferredRequest {
+  product?: string;
 }
 
 export interface BusinessMetricsReport {
@@ -87,6 +236,19 @@ export interface ChangePlanEnvelope {
   state?: string;
 }
 
+export interface CheckSpec {
+  execution?: string;
+  expectedCode?: number;
+  expectedContent?: string;
+  intervalSeconds?: number;
+  kind?: string;
+  name?: string;
+  retries?: number;
+  startupWaitSeconds?: number;
+  target?: string;
+  timeoutSeconds?: number;
+}
+
 export interface CommandResult {
   action: string;
   details?: Record<string, unknown>;
@@ -107,6 +269,22 @@ export interface ConfigCenterItem {
   value?: string;
 }
 
+export interface ConfirmInferredRequest {
+  serviceName: string;
+  targetKey: string;
+}
+
+export interface CreateProjectRequest {
+  description?: string;
+  forceReinstallServices?: string[];
+  name: string;
+  pauseAfterServices?: string[];
+  product?: string;
+  scenario: "deploy" | "upgrade" | "scaleOut" | "dialingTest" | "rollback";
+  selectedServices?: string[];
+  targetVersionId?: string;
+}
+
 export interface DeliveryAcceptanceReport {
   acceptedBy?: string;
   id?: string;
@@ -117,6 +295,20 @@ export interface DeliveryAcceptanceReport {
   reportDigest?: string;
   signedBy?: string;
   version?: string;
+}
+
+export interface DeliveryPlan {
+  envId?: string;
+  executableCount?: number;
+  frozen?: boolean;
+  items?: PlanItem[];
+  planDigest?: string;
+  product?: string;
+  projectId?: string;
+  scenario?: string;
+  skippedCount?: number;
+  targetVersion?: string;
+  targetVersionId?: string;
 }
 
 export interface DeliveryProjectV2 {
@@ -165,6 +357,29 @@ export interface DeployTemplate {
   version?: string;
 }
 
+export interface DriftCheckReport {
+  checkedAt?: string;
+  checkedCount?: number;
+  drifted?: boolean;
+  driftedCount?: number;
+  envId?: string;
+  findings?: DriftFinding[];
+}
+
+export interface DriftCheckRequest {
+  product?: string;
+}
+
+export interface DriftFinding {
+  actualDigest?: string;
+  expectedDigest?: string;
+  kind?: string;
+  message?: string;
+  pathOrProcess?: string;
+  serviceName?: string;
+  targetKey?: string;
+}
+
 export interface ErrorBody {
   code: string;
   details?: Record<string, unknown>;
@@ -200,11 +415,41 @@ export interface ExecutorDescriptor {
   type: string;
 }
 
+export interface ExportReturnPackageRequest {
+  sourceSite?: string;
+}
+
+export interface FailurePolicySpec {
+  batchSize?: number;
+  cancelOthersOnFailure?: boolean;
+  failureTolerancePercent?: number;
+  maxConcurrency?: number;
+  onFailure?: string;
+  retryCount?: number;
+  retryIntervalSeconds?: number;
+}
+
+export interface FieldError {
+  field: string;
+  message: string;
+}
+
 export interface GateViolation {
   code?: string;
   gate: string;
   message: string;
   target?: string;
+}
+
+export interface ImportRequest {
+  manifestRelPath: string;
+  publicKeyBase64?: string;
+  requireSignature?: boolean;
+}
+
+export interface ImportV1Request {
+  manifestRelPath: string;
+  product?: string;
 }
 
 export interface IntegrationCredentialInput {
@@ -294,11 +539,78 @@ export interface OpsExecutionAccount {
   username?: string;
 }
 
+export interface ParamDefinition {
+  defaultValue?: string;
+  description?: string;
+  key?: string;
+  required?: boolean;
+  scope?: string;
+  sensitive?: boolean;
+  service?: string;
+  type?: string;
+}
+
+export interface ParamValueInput {
+  key: string;
+  scope?: "environment" | "service";
+  sensitive?: boolean;
+  service?: string;
+  value?: string;
+}
+
+export interface ParamValueView {
+  generated?: boolean;
+  hasValue?: boolean;
+  key?: string;
+  scope?: string;
+  sensitive?: boolean;
+  service?: string;
+  updatedAt?: string;
+  value?: string;
+}
+
 export interface PasswordChangeRequest {
   /** @writeOnly */
   currentPassword: string;
   /** @writeOnly */
   newPassword: string;
+}
+
+export interface PlanItem {
+  action?: string;
+  artifactDigest?: string;
+  artifactRef?: string;
+  attemptCount?: number;
+  checkDetails?: Record<string, unknown>;
+  checkStatus?: string;
+  dependsOn?: string[];
+  deployMode?: string;
+  durationMs?: number;
+  envId?: string;
+  executionId?: string;
+  executionStatus?: string;
+  executionStepId?: string;
+  finishedAt?: string;
+  fromVersion?: string;
+  id?: string;
+  lastError?: string;
+  projectId?: string;
+  reason?: string;
+  replicas?: number;
+  seq?: number;
+  serviceName?: string;
+  spec?: Record<string, unknown>;
+  startedAt?: string;
+  targetKey?: string;
+  targetKind?: string;
+  templateRef?: string;
+  tier?: string;
+  toVersion?: string;
+  toVersionId?: string;
+  waiveReason?: string;
+  waived?: boolean;
+  waivedAt?: string;
+  waivedBy?: string;
 }
 
 export interface PlatformUpgradeStatus {
@@ -311,29 +623,177 @@ export interface PlatformUpgradeStatus {
   unresolvedLeftovers?: number;
 }
 
+export interface PrecheckItem {
+  category?: string;
+  checkName?: string;
+  checkedAt?: string;
+  details?: Record<string, unknown>;
+  id?: string;
+  message?: string;
+  runId?: string;
+  serviceName?: string;
+  status?: string;
+  targetHost?: string;
+  waiveReason?: string;
+  waivedAt?: string;
+  waivedBy?: string;
+}
+
 export interface PrecheckRun {
-  envId: string;
+  actor?: string;
+  createdAt?: string;
+  envId?: string;
   failedCount?: number;
-  gateSatisfied: boolean;
-  id: string;
+  gateSatisfied?: boolean;
+  id?: string;
+  items?: PrecheckItem[];
   passedCount?: number;
-  status: "passed" | "failed" | "waived";
+  product?: string;
+  status?: string;
   versionId?: string;
   waivedCount?: number;
+  warningCount?: number;
 }
 
 export interface ProductVersion {
-  createdAt: string;
+  artifacts?: VersionArtifactEntry[];
+  createdAt?: string;
   createdBy?: string;
+  description?: string;
   envId?: string;
-  formatVersion: number;
-  id: string;
-  manifestSha256: string;
+  formatVersion?: number;
+  id?: string;
+  manifestSha256?: string;
   name?: string;
-  product: string;
-  scope: "platform" | "env_local";
+  parameters?: VersionParamDefinition[];
+  product?: string;
+  scope?: string;
+  scripts?: VersionScriptEntry[];
+  services?: VersionServiceSpec[];
+  signatureAlgorithm?: string;
   signedVerified?: boolean;
-  version: string;
+  sourceDir?: string;
+  upgradeFrom?: string[];
+  version?: string;
+}
+
+export interface Project {
+  acceptanceReportId?: string;
+  allowedActions?: string[];
+  approvedAt?: string;
+  approvedBy?: string;
+  approvedChangeId?: string;
+  createdAt?: string;
+  createdBy?: string;
+  currentStep?: string;
+  description?: string;
+  envId?: string;
+  executionRunId?: string;
+  finishedAt?: string;
+  forceReinstallServices?: string[];
+  id?: string;
+  name?: string;
+  paramSnapshotId?: string;
+  pauseAfterServices?: string[];
+  planDigest?: string;
+  planFrozen?: boolean;
+  planItems?: PlanItem[];
+  precheckRunId?: string;
+  product?: string;
+  readOnly?: boolean;
+  scenario?: string;
+  scenarioLabel?: string;
+  selectedServices?: string[];
+  stageCount?: number;
+  status?: string;
+  stepTree?: StepNode[];
+  summary?: ProjectSummary;
+  targetVersion?: string;
+  targetVersionId?: string;
+  updatedAt?: string;
+  waivers?: StepWaiver[];
+}
+
+export interface ProjectSummary {
+  acceptBlocker?: string;
+  canAccept?: boolean;
+  checksFailed?: number;
+  checksPassed?: number;
+  checksPending?: number;
+  checksUnconfigured?: number;
+  executableItems?: number;
+  failedItems?: number;
+  runningItems?: number;
+  skippedItems?: number;
+  succeededItems?: number;
+  totalItems?: number;
+  unconfirmedItems?: number;
+  waivedItems?: number;
+}
+
+export interface ReconcileServiceRequest {
+  abandon?: boolean;
+  action?: "check" | "abandon";
+  reason?: string;
+}
+
+export interface RedactedParamEntry {
+  key?: string;
+  scope?: string;
+  sensitive?: boolean;
+  serviceName?: string;
+  value?: string;
+}
+
+export interface RegisterArtifactsRequest {
+  comment?: string;
+}
+
+export interface RegisterVersionScriptsRequest {
+  comment?: string;
+  executeUser?: string;
+}
+
+export interface ReportArtifact {
+  name?: string;
+  serviceName?: string;
+  sha256?: string;
+  size?: number;
+  version?: string;
+}
+
+export interface ReturnPackage {
+  envId?: string;
+  exportedAt?: string;
+  exportedBy?: string;
+  formatVersion?: number;
+  packageDigest?: string;
+  packageId?: string;
+  product?: string;
+  projectId?: string;
+  projectName?: string;
+  report?: WorkflowAcceptanceReport;
+  scenario?: string;
+  sourceSite?: string;
+  version?: string;
+}
+
+export interface ReturnPackageRecord {
+  actorId?: string;
+  createdAt?: string;
+  direction?: string;
+  envId?: string;
+  id?: string;
+  packageDigest?: string;
+  product?: string;
+  projectId?: string;
+  scenario?: string;
+  sourceSite?: string;
+  version?: string;
+}
+
+export interface RunPrecheckRequest {
+  versionId: string;
 }
 
 export interface SaltInspectionReport {
@@ -360,9 +820,190 @@ export interface SaltMasterView {
   username?: string;
 }
 
+export interface SavePlanRequest {
+  bindings?: SiteServiceBinding[];
+  parameters?: ParamValueInput[];
+  product?: string;
+  versionId?: string;
+}
+
+export interface ScriptEntry {
+  content?: string;
+  name?: string;
+  params?: string[];
+  path?: string;
+  service?: string;
+  sha256?: string;
+  type?: string;
+}
+
+export interface ServiceBinding {
+  dynamicGroupId?: string;
+  envId?: string;
+  hosts?: string[];
+  id?: string;
+  port?: number;
+  product?: string;
+  replicas?: number;
+  serviceName: string;
+  spec?: Record<string, unknown>;
+  targetEnvironment?: string;
+  updatedAt?: string;
+  updatedBy?: string;
+  workPath?: string;
+}
+
+export interface ServiceSpec {
+  app?: string;
+  artifactRefs?: string[];
+  checks?: CheckSpec[];
+  containerManifest?: string;
+  defaultReplicas?: number;
+  defaultSpec?: Record<string, unknown>;
+  dependsOn?: string[];
+  deployMode?: string;
+  deployTimeoutSeconds?: number;
+  failurePolicy?: FailurePolicySpec;
+  name?: string;
+  sqlFile?: string;
+  sqlVersion?: string;
+  templateDoc?: Record<string, unknown>;
+  templateRef?: string;
+  tier?: string;
+}
+
+export interface SignoffRequest {
+  signedBy: string;
+  signoffNote?: string;
+}
+
+export interface SiteCertificate {
+  daysRemaining?: number;
+  envId?: string;
+  expiresAt?: string;
+  expiryStatus?: string;
+  id?: string;
+  name?: string;
+  serviceName?: string;
+  subject?: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
 export interface SitePlanView {
   envId: string;
   product: string;
+}
+
+export interface SitePrecheckItem {
+  category?: string;
+  checkName?: string;
+  checkedAt?: string;
+  details?: Record<string, unknown>;
+  id?: string;
+  message?: string;
+  runId?: string;
+  serviceName?: string;
+  status?: string;
+  targetHost?: string;
+  waiveReason?: string;
+  waivedAt?: string;
+  waivedBy?: string;
+}
+
+export interface SitePrecheckRun {
+  actor?: string;
+  createdAt?: string;
+  envId?: string;
+  failedCount?: number;
+  gateSatisfied?: boolean;
+  id?: string;
+  items?: PrecheckItem[];
+  passedCount?: number;
+  product?: string;
+  status?: string;
+  versionId?: string;
+  waivedCount?: number;
+  warningCount?: number;
+}
+
+export interface SiteServiceBinding {
+  dynamicGroupId?: string;
+  envId?: string;
+  hosts?: string[];
+  id?: string;
+  port?: number;
+  product?: string;
+  replicas?: number;
+  serviceName: string;
+  spec?: Record<string, unknown>;
+  targetEnvironment?: string;
+  updatedAt?: string;
+  updatedBy?: string;
+  workPath?: string;
+}
+
+export interface SiteSiteCertificate {
+  daysRemaining?: number;
+  envId?: string;
+  expiresAt?: string;
+  expiryStatus?: string;
+  id?: string;
+  name?: string;
+  serviceName?: string;
+  subject?: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export interface SiteSitePlanView {
+  bindings?: ServiceBinding[];
+  certificates?: SiteSiteCertificate[];
+  envId?: string;
+  generatedHostParams?: Record<string, unknown>;
+  parameters?: ParamValueView[];
+  product?: string;
+  validationErrors?: string[];
+  versionId?: string;
+}
+
+export interface StepNode {
+  actionHint?: string;
+  children?: StepNode[];
+  dataSource?: string;
+  description?: string;
+  gateReason?: string;
+  gateSatisfied?: boolean;
+  key?: string;
+  label?: string;
+  stage?: string;
+  status?: string;
+}
+
+export interface StepWaiver {
+  actorId?: string;
+  actorName?: string;
+  createdAt?: string;
+  envId?: string;
+  id?: string;
+  planItemId?: string;
+  projectId?: string;
+  reason?: string;
+  stepKey?: string;
+}
+
+export interface UpdateProjectConfigRequest {
+  description?: string;
+  forceReinstallServices?: string[];
+  pauseAfterServices?: string[];
+  selectedServices?: string[];
+}
+
+export interface UpdateServiceDeployModeRequest {
+  changePlanId?: string;
+  deployMode: "template" | "release";
+  goRelease?: Record<string, unknown>;
+  targetEnvironment?: string;
 }
 
 export interface UpgradeLeftoverItem {
@@ -376,6 +1017,42 @@ export interface UpgradeLeftoverItem {
   resolutionNote?: string;
   resolvedBy?: string;
   source: string;
+}
+
+export interface UpsertCertificateRequest {
+  expiresAt: string;
+  id?: string;
+  name: string;
+  serviceName?: string;
+  subject?: string;
+}
+
+export interface VersionArtifactEntry {
+  checksum_sha256?: string;
+  id?: string;
+  name?: string;
+  path?: string;
+  pathname?: string;
+  service_name?: string;
+  size?: number;
+  storageLocation?: string;
+  tag_info?: string;
+  transferred?: boolean;
+  type?: string;
+  version?: string;
+}
+
+export interface VersionCheckSpec {
+  execution?: string;
+  expectedCode?: number;
+  expectedContent?: string;
+  intervalSeconds?: number;
+  kind?: string;
+  name?: string;
+  retries?: number;
+  startupWaitSeconds?: number;
+  target?: string;
+  timeoutSeconds?: number;
 }
 
 export interface VersionDiff {
@@ -393,6 +1070,325 @@ export interface VersionDistributionItem {
   targetKind?: string;
   totalReplicas?: number;
   version?: string;
+}
+
+export interface VersionFailurePolicySpec {
+  batchSize?: number;
+  cancelOthersOnFailure?: boolean;
+  failureTolerancePercent?: number;
+  maxConcurrency?: number;
+  onFailure?: string;
+  retryCount?: number;
+  retryIntervalSeconds?: number;
+}
+
+export interface VersionParamDefinition {
+  defaultValue?: string;
+  description?: string;
+  key?: string;
+  required?: boolean;
+  scope?: string;
+  sensitive?: boolean;
+  service?: string;
+  type?: string;
+}
+
+export interface VersionProductVersion {
+  artifacts?: ArtifactEntry[];
+  createdAt?: string;
+  createdBy?: string;
+  description?: string;
+  envId?: string;
+  formatVersion?: number;
+  id?: string;
+  manifestSha256?: string;
+  name?: string;
+  parameters?: ParamDefinition[];
+  product?: string;
+  scope?: string;
+  scripts?: ScriptEntry[];
+  services?: ServiceSpec[];
+  signatureAlgorithm?: string;
+  signedVerified?: boolean;
+  sourceDir?: string;
+  upgradeFrom?: string[];
+  version?: string;
+}
+
+export interface VersionScriptEntry {
+  content?: string;
+  name?: string;
+  params?: string[];
+  path?: string;
+  service?: string;
+  sha256?: string;
+  type?: string;
+}
+
+export interface VersionScriptStatus {
+  approvalSource?: string;
+  changedFromPrev?: boolean;
+  contentPreview?: string;
+  opsScriptId?: string;
+  prevContentSample?: string;
+  previousSha256?: string;
+  reusedExisting?: boolean;
+  scriptName?: string;
+  service?: string;
+  sha256?: string;
+  status?: string;
+  type?: string;
+}
+
+export interface VersionScriptsView {
+  allApproved?: boolean;
+  approvedCount?: number;
+  items?: VersionScriptStatus[];
+  pendingCount?: number;
+  product?: string;
+  rejectedCount?: number;
+  reusedCount?: number;
+  version?: string;
+  versionId?: string;
+}
+
+export interface VersionServiceSpec {
+  app?: string;
+  artifactRefs?: string[];
+  checks?: VersionCheckSpec[];
+  containerManifest?: string;
+  defaultReplicas?: number;
+  defaultSpec?: Record<string, unknown>;
+  dependsOn?: string[];
+  deployMode?: string;
+  deployTimeoutSeconds?: number;
+  failurePolicy?: VersionFailurePolicySpec;
+  name?: string;
+  sqlFile?: string;
+  sqlVersion?: string;
+  templateDoc?: Record<string, unknown>;
+  templateRef?: string;
+  tier?: string;
+}
+
+export interface WaivePrecheckRequest {
+  reason: string;
+}
+
+export interface WorkflowAcceptanceReport {
+  acceptedAt?: string;
+  acceptedBy?: string;
+  approver?: string;
+  envId?: string;
+  executor?: string;
+  id?: string;
+  manifestDigest?: string;
+  planDigest?: string;
+  product?: string;
+  projectId?: string;
+  reportDigest?: string;
+  scenario?: string;
+  signedAt?: string;
+  signedBy?: string;
+  signoffNote?: string;
+  snapshot?: WorkflowAcceptanceSnapshot;
+  version?: string;
+  versionId?: string;
+}
+
+export interface WorkflowAcceptanceSnapshot {
+  acceptedAt?: string;
+  acceptedBy?: string;
+  approvedChangeId?: string;
+  approver?: string;
+  artifacts?: WorkflowReportArtifact[];
+  envId?: string;
+  executor?: string;
+  items?: PlanItem[];
+  manifestDigest?: string;
+  planDigest?: string;
+  product?: string;
+  projectId?: string;
+  projectName?: string;
+  redactedParams?: WorkflowRedactedParamEntry[];
+  scenario?: string;
+  scenarioLabel?: string;
+  version?: string;
+  versionId?: string;
+  waivers?: StepWaiver[];
+}
+
+export interface WorkflowActionRequest {
+  approvedChangeId?: string;
+  confirmEnvironment?: string;
+  forceReinstallServices?: string[];
+  forceStop?: boolean;
+  planItemId?: string;
+  reason?: string;
+  stepKey?: string;
+  useLatestParams?: boolean;
+}
+
+export interface WorkflowDeliveryPlan {
+  envId?: string;
+  executableCount?: number;
+  frozen?: boolean;
+  items?: PlanItem[];
+  planDigest?: string;
+  product?: string;
+  projectId?: string;
+  scenario?: string;
+  skippedCount?: number;
+  targetVersion?: string;
+  targetVersionId?: string;
+}
+
+export interface WorkflowPlanItem {
+  action?: string;
+  artifactDigest?: string;
+  artifactRef?: string;
+  attemptCount?: number;
+  checkDetails?: Record<string, unknown>;
+  checkStatus?: string;
+  dependsOn?: string[];
+  deployMode?: string;
+  durationMs?: number;
+  envId?: string;
+  executionId?: string;
+  executionStatus?: string;
+  executionStepId?: string;
+  finishedAt?: string;
+  fromVersion?: string;
+  id?: string;
+  lastError?: string;
+  projectId?: string;
+  reason?: string;
+  replicas?: number;
+  seq?: number;
+  serviceName?: string;
+  spec?: Record<string, unknown>;
+  startedAt?: string;
+  targetKey?: string;
+  targetKind?: string;
+  templateRef?: string;
+  tier?: string;
+  toVersion?: string;
+  toVersionId?: string;
+  waiveReason?: string;
+  waived?: boolean;
+  waivedAt?: string;
+  waivedBy?: string;
+}
+
+export interface WorkflowProject {
+  acceptanceReportId?: string;
+  allowedActions?: string[];
+  approvedAt?: string;
+  approvedBy?: string;
+  approvedChangeId?: string;
+  createdAt?: string;
+  createdBy?: string;
+  currentStep?: string;
+  description?: string;
+  envId?: string;
+  executionRunId?: string;
+  finishedAt?: string;
+  forceReinstallServices?: string[];
+  id?: string;
+  name?: string;
+  paramSnapshotId?: string;
+  pauseAfterServices?: string[];
+  planDigest?: string;
+  planFrozen?: boolean;
+  planItems?: WorkflowPlanItem[];
+  precheckRunId?: string;
+  product?: string;
+  readOnly?: boolean;
+  scenario?: string;
+  scenarioLabel?: string;
+  selectedServices?: string[];
+  stageCount?: number;
+  status?: string;
+  stepTree?: WorkflowStepNode[];
+  summary?: WorkflowProjectSummary;
+  targetVersion?: string;
+  targetVersionId?: string;
+  updatedAt?: string;
+  waivers?: WorkflowStepWaiver[];
+}
+
+export interface WorkflowProjectSummary {
+  acceptBlocker?: string;
+  canAccept?: boolean;
+  checksFailed?: number;
+  checksPassed?: number;
+  checksPending?: number;
+  checksUnconfigured?: number;
+  executableItems?: number;
+  failedItems?: number;
+  runningItems?: number;
+  skippedItems?: number;
+  succeededItems?: number;
+  totalItems?: number;
+  unconfirmedItems?: number;
+  waivedItems?: number;
+}
+
+export interface WorkflowRedactedParamEntry {
+  key?: string;
+  scope?: string;
+  sensitive?: boolean;
+  serviceName?: string;
+  value?: string;
+}
+
+export interface WorkflowReportArtifact {
+  name?: string;
+  serviceName?: string;
+  sha256?: string;
+  size?: number;
+  version?: string;
+}
+
+export interface WorkflowReturnPackage {
+  envId?: string;
+  exportedAt?: string;
+  exportedBy?: string;
+  formatVersion?: number;
+  packageDigest?: string;
+  packageId?: string;
+  product?: string;
+  projectId?: string;
+  projectName?: string;
+  report?: AcceptanceReport;
+  scenario?: string;
+  sourceSite?: string;
+  version?: string;
+}
+
+export interface WorkflowStepNode {
+  actionHint?: string;
+  children?: WorkflowStepNode[];
+  dataSource?: string;
+  description?: string;
+  gateReason?: string;
+  gateSatisfied?: boolean;
+  key?: string;
+  label?: string;
+  stage?: string;
+  status?: string;
+}
+
+export interface WorkflowStepWaiver {
+  actorId?: string;
+  actorName?: string;
+  createdAt?: string;
+  envId?: string;
+  id?: string;
+  planItemId?: string;
+  projectId?: string;
+  reason?: string;
+  stepKey?: string;
 }
 
 export interface APIPaths {

@@ -93,16 +93,19 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Method: "POST", Pattern: "/environments/{project}/delivery/projects",
 		Permission: perm.PermDeliveryProjectWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 		Idempotent: true, Tag: "delivery", OperationID: "createDeliveryProjectV2", Summary: "新建第 2 轨交付工程",
+		Request: CreateProjectRequest{}, Response: Project{},
 	}, s.handleCreateProject)
 	reg(httpx.RouteSpec{
 		Method: "GET", Pattern: "/environments/{project}/delivery/projects/{id}",
 		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 		Tag: "delivery", OperationID: "getDeliveryProjectV2", Summary: "获取交付工程详情、步骤树、计划与门控状态",
+		Response: Project{},
 	}, s.handleGetProject)
 	reg(httpx.RouteSpec{
 		Method: "PATCH", Pattern: "/environments/{project}/delivery/projects/{id}",
 		Permission: perm.PermDeliveryProjectWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 		Tag: "delivery", OperationID: "updateDeliveryProjectConfigV2", Summary: "修改未冻结草稿交付工程的服务选择与暂停点",
+		Request: UpdateProjectConfigRequest{}, Response: Project{},
 	}, s.handleUpdateProjectConfig)
 
 	// Plan preview & generation
@@ -110,11 +113,13 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Method: "GET", Pattern: "/environments/{project}/delivery/projects/{id}/plan",
 		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 		Tag: "delivery", OperationID: "getDeliveryPlan", Summary: "预览交付计划与计划摘要",
+		Response: DeliveryPlan{},
 	}, s.handleGetPlan)
 	reg(httpx.RouteSpec{
 		Method: "POST", Pattern: "/environments/{project}/delivery/projects/{id}/plan",
 		Permission: perm.PermDeliveryProjectWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 		Idempotent: true, Tag: "delivery", OperationID: "generateDeliveryPlan", Summary: "按场景 × 版本 × 现网台账 × 规划生成交付计划",
+		Request: ActionRequest{}, Response: DeliveryPlan{},
 	}, s.handleGeneratePlan)
 
 	// Imperative workflow commands (plan/replan/start/next/retry/skip/waive/pause/resume/verify/cancel/accept)
@@ -122,6 +127,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Method: "POST", Pattern: "/environments/{project}/delivery/projects/{id}/actions/{action}",
 		Permission: perm.PermDeliveryProjectExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 		Idempotent: true, Tag: "delivery", OperationID: "executeDeliveryProjectAction", Summary: "执行交付工程命令（生成计划、重新规划、开始、调测、下一步、重试、跳过、豁免、暂停、继续、取消、验收）",
+		Request: ActionRequest{},
 	}, s.handleProjectAction)
 
 	// Append-only SSE event stream with Last-Event-ID resume
@@ -141,6 +147,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Method: "POST", Pattern: "/environments/{project}/delivery/projects/{id}/acceptance-report/signoff",
 		Permission: perm.PermDeliveryProjectExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 		Idempotent: true, Tag: "delivery", OperationID: "signoffDeliveryAcceptanceReport", Summary: "记录交付验收报告客户签收",
+		Request: SignoffRequest{}, Response: AcceptanceReport{},
 	}, s.handleSignoffAcceptanceReport)
 
 	// P5-18 Delivery history ledger (env + platform) & Decision D2 Delivery Return Packages
@@ -153,6 +160,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Method: "POST", Pattern: "/environments/{project}/delivery/projects/{id}/return-package",
 		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 		Idempotent: true, Tag: "delivery", OperationID: "exportDeliveryReturnPackage", Summary: "导出交付回传包（决策 D2 跨现场汇总）",
+		Request: ExportReturnPackageRequest{}, Response: ReturnPackage{},
 	}, s.handleExportReturnPackage)
 	reg(httpx.RouteSpec{
 		Method: "GET", Pattern: "/system/delivery/ledger",
@@ -168,6 +176,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Method: "POST", Pattern: "/system/delivery/return-packages/import",
 		Permission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopePlatform,
 		Idempotent: true, Tag: "delivery", OperationID: "importDeliveryReturnPackage", Summary: "导入并校验其他现场的交付回传包",
+		Request: ReturnPackage{}, Response: ReturnPackageRecord{},
 	}, s.handleImportReturnPackage)
 }
 
@@ -202,8 +211,25 @@ func (s *Service) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "请求体 JSON 格式无效")
 		return
 	}
+	var fe httpx.FieldErrors
+	if strings.TrimSpace(req.Name) == "" {
+		fe.Add("name", "工程名称不能为空")
+	}
+	if strings.TrimSpace(req.Scenario) == "" {
+		fe.Add("scenario", "请选择交付场景")
+	} else if !ValidScenario(strings.TrimSpace(req.Scenario)) {
+		fe.Add("scenario", "不支持的交付场景")
+	}
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
+		return
+	}
 	proj, err := s.CreateProject(r.Context(), r.PathValue("project"), req, actor.ID, actor.Username, actor.SubjectType)
 	if err != nil {
+		if fErr, ok := httpx.AsFieldErrors(err); ok {
+			httpx.FailFields(w, fErr.List())
+			return
+		}
 		if isUniqueViolation(err) {
 			httpx.Fail(w, http.StatusConflict, err.Error())
 			return
@@ -350,6 +376,10 @@ func (s *Service) handleProjectAction(w http.ResponseWriter, r *http.Request) {
 		}
 		httpx.WriteJSON(w, http.StatusAccepted, proj)
 	case "skip", "waive":
+		if strings.TrimSpace(req.Reason) == "" {
+			httpx.FailField(w, "reason", "跳过或豁免必须填写理由")
+			return
+		}
 		proj, err := s.SkipOrWaiveItem(r.Context(), envID, projectID, action, req.PlanItemID, req.StepKey, req.Reason, actor.ID, actor.Username, actor.SubjectType)
 		if err != nil {
 			writeWorkflowErr(w, err)
@@ -479,6 +509,10 @@ func (s *Service) handleSignoffAcceptanceReport(w http.ResponseWriter, r *http.R
 		httpx.Fail(w, http.StatusBadRequest, "请求体 JSON 格式无效")
 		return
 	}
+	if strings.TrimSpace(req.SignedBy) == "" {
+		httpx.FailField(w, "signedBy", "签收人不能为空")
+		return
+	}
 	report, err := s.RecordReportSignoff(r.Context(), r.PathValue("project"), r.PathValue("id"), req, actor.ID, actor.Username, actor.SubjectType)
 	if err != nil {
 		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
@@ -520,9 +554,7 @@ func (s *Service) handleExportReturnPackage(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	var req struct {
-		SourceSite string `json:"sourceSite"`
-	}
+	var req ExportReturnPackageRequest
 	_ = json.NewDecoder(r.Body).Decode(&req)
 	pkg, err := s.ExportReturnPackage(r.Context(), r.PathValue("project"), r.PathValue("id"), req.SourceSite, actor.ID, actor.Username, actor.SubjectType)
 	if err != nil {
@@ -564,6 +596,10 @@ func (s *Service) handleImportReturnPackage(w http.ResponseWriter, r *http.Reque
 }
 
 func writeWorkflowErr(w http.ResponseWriter, err error) {
+	if fe, ok := httpx.AsFieldErrors(err); ok {
+		httpx.FailFields(w, fe.List())
+		return
+	}
 	var ge *GateError
 	if errors.As(err, &ge) {
 		status := ge.Status

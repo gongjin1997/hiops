@@ -97,6 +97,7 @@ export function ParamsPage() {
     {
       invalidate: [deliveryKeys.certs(env), deliveryKeys.sitePlan(env, product, activeVersionId)],
       success: P.certSaved,
+      form: certForm,
       onSuccess: () => {
         setCertOpen(false);
         certForm.resetFields();

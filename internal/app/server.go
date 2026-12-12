@@ -1183,9 +1183,15 @@ func (s *Server) OpenAPIDocument() openapi.Document {
 // CollectOpenAPIDocument constructs an offline route table with no DB dependency so build-time
 // generators (tools/genapitypes) can emit TypeScript types deterministically.
 func CollectOpenAPIDocument() openapi.Document {
+	doc, _ := CollectOpenAPIWithSpecs()
+	return doc
+}
+
+// CollectOpenAPIWithSpecs assembles the OpenAPI document together with registered /api/v1 RouteSpecs without a DB.
+func CollectOpenAPIWithSpecs() (openapi.Document, []httpx.RouteSpec) {
 	srv := &Server{}
 	_ = srv.Handler(nil)
-	return srv.OpenAPIDocument()
+	return srv.OpenAPIDocument(), srv.routes.Specs()
 }
 
 func (s *Server) Handler(site http.Handler) http.Handler {
@@ -1252,14 +1258,14 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 		EnvDB:       envDBOpener,
 		ProjectAuth: iamSvc.Project,
 	}
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/artifact-rulesets", Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, ruleSvc.ListRulesets)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/artifact-rulesets", Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, ruleSvc.CreateRuleset)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{project}/artifact-rulesets/{id}", Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, ruleSvc.UpdateRuleset)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/artifact-rulesets/{id}", Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, ruleSvc.DeleteRuleset)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/artifact-rules", Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, ruleSvc.ListRules)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/artifact-rules", Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, ruleSvc.CreateRule)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{project}/artifact-rules/{id}", Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, ruleSvc.UpdateRule)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/artifact-rules/{id}", Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, ruleSvc.DeleteRule)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/artifact-rulesets", Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery", Summary: "查询制品规则集列表"}, ruleSvc.ListRulesets)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/artifact-rulesets", Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery", Summary: "新建制品规则集", Request: artifact.ArtifactRulesetInput{}, Response: artifact.ArtifactRulesetRecord{}}, ruleSvc.CreateRuleset)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{project}/artifact-rulesets/{id}", Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery", Summary: "修改制品规则集", Request: artifact.ArtifactRulesetInput{}, Response: artifact.ArtifactRulesetRecord{}}, ruleSvc.UpdateRuleset)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/artifact-rulesets/{id}", Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery", Summary: "删除制品规则集"}, ruleSvc.DeleteRuleset)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/artifact-rules", Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery", Summary: "查询制品路径规则列表"}, ruleSvc.ListRules)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/artifact-rules", Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery", Summary: "新建制品路径规则", Request: artifact.ArtifactRuleInput{}, Response: artifact.ArtifactRuleRecord{}}, ruleSvc.CreateRule)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{project}/artifact-rules/{id}", Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery", Summary: "修改制品路径规则", Request: artifact.ArtifactRuleInput{}, Response: artifact.ArtifactRuleRecord{}}, ruleSvc.UpdateRule)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/artifact-rules/{id}", Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery", Summary: "删除制品路径规则"}, ruleSvc.DeleteRule)
 	softArtSvc := software.UnifiedArtifactService{
 		ControlDB: s.DB,
 		EnvDB:     envDBOpener,

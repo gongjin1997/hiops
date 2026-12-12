@@ -145,40 +145,40 @@ type ProjectSummary struct {
 
 // PlanItem describes one planned service-instance action derived from scenario x version x inventory x site plan.
 type PlanItem struct {
-	ID              string            `json:"id"`
-	ProjectID       string            `json:"projectId"`
-	EnvID           string            `json:"envId"`
-	Seq             int               `json:"seq"`
-	ServiceName     string            `json:"serviceName"`
-	TargetKey       string            `json:"targetKey"`
-	TargetKind      string            `json:"targetKind"`
-	Action          string            `json:"action"`
-	FromVersion     string            `json:"fromVersion,omitempty"`
-	ToVersion       string            `json:"toVersion,omitempty"`
-	ToVersionID     string            `json:"toVersionId,omitempty"`
-	Tier            string            `json:"tier"`
-	DependsOn       []string          `json:"dependsOn,omitempty"`
-	DeployMode      string            `json:"deployMode"`
-	TemplateRef     string            `json:"templateRef,omitempty"`
-	ArtifactRef     string            `json:"artifactRef,omitempty"`
-	ArtifactDigest  string            `json:"artifactDigest,omitempty"`
-	Replicas        int               `json:"replicas"`
-	Spec            map[string]string `json:"spec,omitempty"`
-	ExecutionStatus string            `json:"executionStatus"`
-	CheckStatus     string            `json:"checkStatus"`
-	CheckDetails    json.RawMessage   `json:"checkDetails,omitempty"`
-	ExecutionID     string            `json:"executionId,omitempty"`
-	ExecutionStepID string            `json:"executionStepId,omitempty"`
-	AttemptCount    int               `json:"attemptCount"`
-	Waived          bool              `json:"waived"`
-	WaiveReason     string            `json:"waiveReason,omitempty"`
-	WaivedBy        string            `json:"waivedBy,omitempty"`
-	WaivedAt        *time.Time        `json:"waivedAt,omitempty"`
-	LastError       string            `json:"lastError,omitempty"`
-	DurationMS      int64             `json:"durationMs"`
-	StartedAt       *time.Time        `json:"startedAt,omitempty"`
-	FinishedAt      *time.Time        `json:"finishedAt,omitempty"`
-	Reason          string            `json:"reason,omitempty"`
+	ID              string            `json:"id" label:"计划项编号"`
+	ProjectID       string            `json:"projectId" label:"工程编号"`
+	EnvID           string            `json:"envId" label:"环境编号"`
+	Seq             int               `json:"seq" label:"执行序号"`
+	ServiceName     string            `json:"serviceName" label:"服务名称"`
+	TargetKey       string            `json:"targetKey" label:"目标标识"`
+	TargetKind      string            `json:"targetKind" label:"目标类型"`
+	Action          string            `json:"action" label:"计划动作"`
+	FromVersion     string            `json:"fromVersion,omitempty" label:"当前版本"`
+	ToVersion       string            `json:"toVersion,omitempty" label:"目标版本"`
+	ToVersionID     string            `json:"toVersionId,omitempty" label:"目标版本编号"`
+	Tier            string            `json:"tier" label:"部署层级"`
+	DependsOn       []string          `json:"dependsOn,omitempty" label:"依赖服务"`
+	DeployMode      string            `json:"deployMode" label:"部署方式"`
+	TemplateRef     string            `json:"templateRef,omitempty" label:"模板引用"`
+	ArtifactRef     string            `json:"artifactRef,omitempty" label:"制品引用"`
+	ArtifactDigest  string            `json:"artifactDigest,omitempty" label:"制品摘要"`
+	Replicas        int               `json:"replicas" label:"期望副本数"`
+	Spec            map[string]string `json:"spec,omitempty" label:"资源规格"`
+	ExecutionStatus string            `json:"executionStatus" label:"执行状态"`
+	CheckStatus     string            `json:"checkStatus" label:"检查状态"`
+	CheckDetails    json.RawMessage   `json:"checkDetails,omitempty" label:"检查明细"`
+	ExecutionID     string            `json:"executionId,omitempty" label:"内核执行编号"`
+	ExecutionStepID string            `json:"executionStepId,omitempty" label:"内核步骤编号"`
+	AttemptCount    int               `json:"attemptCount" label:"尝试次数"`
+	Waived          bool              `json:"waived" label:"是否豁免"`
+	WaiveReason     string            `json:"waiveReason,omitempty" label:"豁免理由"`
+	WaivedBy        string            `json:"waivedBy,omitempty" label:"豁免人"`
+	WaivedAt        *time.Time        `json:"waivedAt,omitempty" label:"豁免时间"`
+	LastError       string            `json:"lastError,omitempty" label:"最近错误"`
+	DurationMS      int64             `json:"durationMs" label:"耗时毫秒"`
+	StartedAt       *time.Time        `json:"startedAt,omitempty" label:"开始时间"`
+	FinishedAt      *time.Time        `json:"finishedAt,omitempty" label:"结束时间"`
+	Reason          string            `json:"reason,omitempty" label:"说明"`
 }
 
 // DeliveryPlan is the previewable & freezable plan for a Track-2 project.
@@ -198,15 +198,15 @@ type DeliveryPlan struct {
 
 // StepWaiver records an audited waiver or skip rationale.
 type StepWaiver struct {
-	ID         string    `json:"id"`
-	ProjectID  string    `json:"projectId"`
-	EnvID      string    `json:"envId"`
-	StepKey    string    `json:"stepKey"`
-	PlanItemID string    `json:"planItemId,omitempty"`
-	Reason     string    `json:"reason"`
-	ActorID    string    `json:"actorId"`
-	ActorName  string    `json:"actorName,omitempty"`
-	CreatedAt  time.Time `json:"createdAt"`
+	ID         string    `json:"id" label:"豁免记录编号"`
+	ProjectID  string    `json:"projectId" label:"工程编号"`
+	EnvID      string    `json:"envId" label:"环境编号"`
+	StepKey    string    `json:"stepKey" label:"步骤键"`
+	PlanItemID string    `json:"planItemId,omitempty" label:"计划项编号"`
+	Reason     string    `json:"reason" label:"理由"`
+	ActorID    string    `json:"actorId" label:"操作人编号"`
+	ActorName  string    `json:"actorName,omitempty" label:"操作人姓名"`
+	CreatedAt  time.Time `json:"createdAt" label:"创建时间"`
 }
 
 // ProjectEvent is one append-only SSE event for a Track-2 project.
@@ -225,65 +225,65 @@ type ProjectEvent struct {
 
 // AcceptanceSnapshot is the immutable JSON content sealed inside delivery_acceptance_reports.
 type AcceptanceSnapshot struct {
-	ProjectID      string               `json:"projectId"`
-	ProjectName    string               `json:"projectName"`
-	EnvID          string               `json:"envId"`
-	Product        string               `json:"product"`
-	Scenario       string               `json:"scenario"`
-	ScenarioLabel  string               `json:"scenarioLabel"`
-	VersionID      string               `json:"versionId"`
-	Version        string               `json:"version"`
-	ManifestDigest string               `json:"manifestDigest"`
-	PlanDigest     string               `json:"planDigest"`
-	Items          []PlanItem           `json:"items"`
-	Waivers        []StepWaiver         `json:"waivers"`
-	RedactedParams []RedactedParamEntry `json:"redactedParams"`
-	Artifacts      []ReportArtifact     `json:"artifacts"`
-	Executor       string               `json:"executor"`
-	Approver       string               `json:"approver,omitempty"`
-	ApprovedChange string               `json:"approvedChangeId,omitempty"`
-	AcceptedBy     string               `json:"acceptedBy"`
-	AcceptedAt     time.Time            `json:"acceptedAt"`
+	ProjectID      string               `json:"projectId" label:"工程编号"`
+	ProjectName    string               `json:"projectName" label:"工程名称"`
+	EnvID          string               `json:"envId" label:"环境编号"`
+	Product        string               `json:"product" label:"产品名称"`
+	Scenario       string               `json:"scenario" label:"交付场景"`
+	ScenarioLabel  string               `json:"scenarioLabel" label:"场景名称"`
+	VersionID      string               `json:"versionId" label:"版本编号"`
+	Version        string               `json:"version" label:"版本号"`
+	ManifestDigest string               `json:"manifestDigest" label:"清单摘要"`
+	PlanDigest     string               `json:"planDigest" label:"计划摘要"`
+	Items          []PlanItem           `json:"items" label:"计划项列表"`
+	Waivers        []StepWaiver         `json:"waivers" label:"豁免记录"`
+	RedactedParams []RedactedParamEntry `json:"redactedParams" label:"脱敏参数列表"`
+	Artifacts      []ReportArtifact     `json:"artifacts" label:"制品摘要列表"`
+	Executor       string               `json:"executor" label:"执行人"`
+	Approver       string               `json:"approver,omitempty" label:"复核人"`
+	ApprovedChange string               `json:"approvedChangeId,omitempty" label:"关联变更编号"`
+	AcceptedBy     string               `json:"acceptedBy" label:"验收人"`
+	AcceptedAt     time.Time            `json:"acceptedAt" label:"验收时间"`
 }
 
 // RedactedParamEntry captures a parameter snapshot entry with secrets redacted as "已设置".
 type RedactedParamEntry struct {
-	Scope       string `json:"scope"`
-	ServiceName string `json:"serviceName,omitempty"`
-	Key         string `json:"key"`
-	Value       string `json:"value"`
-	Sensitive   bool   `json:"sensitive"`
+	Scope       string `json:"scope" label:"作用域"`
+	ServiceName string `json:"serviceName,omitempty" label:"服务名称"`
+	Key         string `json:"key" label:"参数名"`
+	Value       string `json:"value" label:"参数值"`
+	Sensitive   bool   `json:"sensitive" label:"是否敏感"`
 }
 
 // ReportArtifact records one delivered artifact digest in the immutable acceptance report.
 type ReportArtifact struct {
-	ServiceName string `json:"serviceName"`
-	Name        string `json:"name"`
-	Version     string `json:"version"`
-	SHA256      string `json:"sha256"`
-	Size        int64  `json:"size"`
+	ServiceName string `json:"serviceName" label:"服务名称"`
+	Name        string `json:"name" label:"制品名称"`
+	Version     string `json:"version" label:"制品版本"`
+	SHA256      string `json:"sha256" label:"文件摘要"`
+	Size        int64  `json:"size" label:"文件大小"`
 }
 
 // AcceptanceReport wraps the immutable snapshot together with optional customer sign-off metadata.
 type AcceptanceReport struct {
-	ID             string             `json:"id"`
-	ProjectID      string             `json:"projectId"`
-	EnvID          string             `json:"envId"`
-	Product        string             `json:"product"`
-	Scenario       string             `json:"scenario"`
-	VersionID      string             `json:"versionId"`
-	Version        string             `json:"version"`
-	ManifestDigest string             `json:"manifestDigest"`
-	PlanDigest     string             `json:"planDigest"`
-	ReportDigest   string             `json:"reportDigest"`
-	Snapshot       AcceptanceSnapshot `json:"snapshot"`
-	Executor       string             `json:"executor"`
-	Approver       string             `json:"approver,omitempty"`
-	AcceptedBy     string             `json:"acceptedBy"`
-	AcceptedAt     time.Time          `json:"acceptedAt"`
-	SignedBy       string             `json:"signedBy,omitempty"`
-	SignedAt       *time.Time         `json:"signedAt,omitempty"`
-	SignoffNote    string             `json:"signoffNote,omitempty"`
+	ID             string             `json:"id" label:"报告编号"`
+	ProjectID      string             `json:"projectId" label:"工程编号"`
+	EnvID          string             `json:"envId" label:"环境编号"`
+	Product        string             `json:"product" label:"产品名称"`
+	Scenario       string             `json:"scenario" label:"交付场景"`
+	VersionID      string             `json:"versionId" label:"版本编号"`
+	Version        string             `json:"version" label:"版本号"`
+	ManifestDigest string             `json:"manifestDigest" label:"清单摘要"`
+	PlanDigest     string             `json:"planDigest" label:"计划摘要"`
+	ReportDigest   string             `json:"reportDigest" label:"报告摘要"`
+	Snapshot       AcceptanceSnapshot `json:"snapshot" label:"验收快照"`
+	Executor       string             `json:"executor" label:"执行人"`
+	Approver       string             `json:"approver,omitempty" label:"复核人"`
+	AcceptedBy     string             `json:"acceptedBy" label:"验收人"`
+	AcceptedAt     time.Time          `json:"acceptedAt" label:"验收时间"`
+	SignedBy       string             `json:"signedBy,omitempty" label:"签收人"`
+	SignedAt       *time.Time         `json:"signedAt,omitempty" label:"签收时间"`
+	SignoffNote    string             `json:"signoffNote,omitempty" label:"签收备注"`
 }
 
 // LedgerEntry is one row in the environment or platform delivery history ledger (P5-18).
@@ -308,70 +308,75 @@ type LedgerEntry struct {
 
 // ReturnPackage is a cross-site Delivery Return Package per Decision D2 (export/import without instance peering).
 type ReturnPackage struct {
-	FormatVersion int              `json:"formatVersion"`
-	PackageID     string           `json:"packageId"`
-	SourceSite    string           `json:"sourceSite"`
-	ExportedAt    time.Time        `json:"exportedAt"`
-	ExportedBy    string           `json:"exportedBy"`
-	EnvID         string           `json:"envId"`
-	ProjectID     string           `json:"projectId"`
-	ProjectName   string           `json:"projectName"`
-	Product       string           `json:"product"`
-	Version       string           `json:"version"`
-	Scenario      string           `json:"scenario"`
-	Report        AcceptanceReport `json:"report"`
-	PackageDigest string           `json:"packageDigest"`
+	FormatVersion int              `json:"formatVersion" label:"格式版本"`
+	PackageID     string           `json:"packageId" label:"回传包编号"`
+	SourceSite    string           `json:"sourceSite" label:"来源现场"`
+	ExportedAt    time.Time        `json:"exportedAt" label:"导出时间"`
+	ExportedBy    string           `json:"exportedBy" label:"导出人"`
+	EnvID         string           `json:"envId" label:"环境编号"`
+	ProjectID     string           `json:"projectId" label:"工程编号"`
+	ProjectName   string           `json:"projectName" label:"工程名称"`
+	Product       string           `json:"product" label:"产品名称"`
+	Version       string           `json:"version" label:"版本号"`
+	Scenario      string           `json:"scenario" label:"交付场景"`
+	Report        AcceptanceReport `json:"report" label:"验收报告"`
+	PackageDigest string           `json:"packageDigest" label:"包摘要"`
+}
+
+// ExportReturnPackageRequest carries optional source site metadata for exporting a return package.
+type ExportReturnPackageRequest struct {
+	SourceSite string `json:"sourceSite,omitempty" label:"来源现场" maxLength:"128"`
 }
 
 // ReturnPackageRecord is the persisted audit/history record of an exported or imported return package.
 type ReturnPackageRecord struct {
-	ID            string    `json:"id"`
-	SourceSite    string    `json:"sourceSite"`
-	EnvID         string    `json:"envId"`
-	ProjectID     string    `json:"projectId"`
-	Product       string    `json:"product"`
-	Version       string    `json:"version"`
-	Scenario      string    `json:"scenario"`
-	PackageDigest string    `json:"packageDigest"`
-	Direction     string    `json:"direction"`
-	ActorID       string    `json:"actorId"`
-	CreatedAt     time.Time `json:"createdAt"`
+	ID            string    `json:"id" label:"记录编号"`
+	SourceSite    string    `json:"sourceSite" label:"来源现场"`
+	EnvID         string    `json:"envId" label:"环境编号"`
+	ProjectID     string    `json:"projectId" label:"工程编号"`
+	Product       string    `json:"product" label:"产品名称"`
+	Version       string    `json:"version" label:"版本号"`
+	Scenario      string    `json:"scenario" label:"交付场景"`
+	PackageDigest string    `json:"packageDigest" label:"包摘要"`
+	Direction     string    `json:"direction" label:"方向"`
+	ActorID       string    `json:"actorId" label:"操作人"`
+	CreatedAt     time.Time `json:"createdAt" label:"创建时间"`
 }
 
 // CreateProjectRequest creates a Track-2 delivery workflow project.
 type CreateProjectRequest struct {
-	Name                   string   `json:"name"`
-	Product                string   `json:"product"`
-	Scenario               string   `json:"scenario"`
-	TargetVersionID        string   `json:"targetVersionId"`
-	Description            string   `json:"description,omitempty"`
-	SelectedServices       []string `json:"selectedServices,omitempty"`
-	ForceReinstallServices []string `json:"forceReinstallServices,omitempty"`
-	PauseAfterServices     []string `json:"pauseAfterServices,omitempty"`
+	Name                   string   `json:"name" label:"工程名称" required:"true" minLength:"1" maxLength:"128"`
+	Product                string   `json:"product" label:"产品名称" maxLength:"128"`
+	Scenario               string   `json:"scenario" label:"交付场景" required:"true" enum:"deploy,upgrade,scaleOut,dialingTest,rollback"`
+	TargetVersionID        string   `json:"targetVersionId" label:"目标产品版本"`
+	Description            string   `json:"description,omitempty" label:"说明" maxLength:"500"`
+	SelectedServices       []string `json:"selectedServices,omitempty" label:"选择的服务"`
+	ForceReinstallServices []string `json:"forceReinstallServices,omitempty" label:"强制重装服务"`
+	PauseAfterServices     []string `json:"pauseAfterServices,omitempty" label:"暂停点服务"`
 }
 
 // UpdateProjectConfigRequest updates editable configuration ONLY while draft and unfrozen.
 type UpdateProjectConfigRequest struct {
-	Description            *string  `json:"description,omitempty"`
-	SelectedServices       []string `json:"selectedServices,omitempty"`
-	ForceReinstallServices []string `json:"forceReinstallServices,omitempty"`
-	PauseAfterServices     []string `json:"pauseAfterServices,omitempty"`
+	Description            *string  `json:"description,omitempty" label:"说明" maxLength:"500"`
+	SelectedServices       []string `json:"selectedServices,omitempty" label:"选择的服务"`
+	ForceReinstallServices []string `json:"forceReinstallServices,omitempty" label:"强制重装服务"`
+	PauseAfterServices     []string `json:"pauseAfterServices,omitempty" label:"暂停点服务"`
 }
 
 // ActionRequest carries optional parameters for imperative project commands.
 type ActionRequest struct {
-	PlanItemID         string   `json:"planItemId,omitempty"`
-	StepKey            string   `json:"stepKey,omitempty"`
-	Reason             string   `json:"reason,omitempty"`
-	ApprovedChangeID   string   `json:"approvedChangeId,omitempty"`
-	ConfirmEnvironment string   `json:"confirmEnvironment,omitempty"`
-	ForceStop          bool     `json:"forceStop,omitempty"`
-	UseLatestParams    bool     `json:"useLatestParams,omitempty"`
-	ForceReinstall     []string `json:"forceReinstallServices,omitempty"`
+	PlanItemID         string   `json:"planItemId,omitempty" label:"计划项编号"`
+	StepKey            string   `json:"stepKey,omitempty" label:"步骤键"`
+	Reason             string   `json:"reason,omitempty" label:"操作理由" maxLength:"500"`
+	ApprovedChangeID   string   `json:"approvedChangeId,omitempty" label:"关联变更编号"`
+	ConfirmEnvironment string   `json:"confirmEnvironment,omitempty" label:"生产环境名称确认"`
+	ForceStop          bool     `json:"forceStop,omitempty" label:"强制停止"`
+	UseLatestParams    bool     `json:"useLatestParams,omitempty" label:"使用最新现场参数"`
+	ForceReinstall     []string `json:"forceReinstallServices,omitempty" label:"强制重装服务"`
 }
 
 // SignoffRequest records customer sign-off on an immutable acceptance report.
 type SignoffRequest struct {
-	SignedBy    string `json:"signedBy"`
-	SignoffNote string `json:"signoffNote,omitempty"`
+	SignedBy    string `json:"signedBy" label:"签收人" required:"true" minLength:"1" maxLength:"128"`
+	SignoffNote string `json:"signoffNote,omitempty" label:"签收备注" maxLength:"500"`
 }

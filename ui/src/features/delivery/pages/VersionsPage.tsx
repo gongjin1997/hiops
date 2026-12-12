@@ -47,6 +47,7 @@ export function VersionsPage() {
       }),
     {
       invalidate: [deliveryKeys.envVersions(env), ["platform", "home", "product-versions"]],
+      form,
       onSuccess: () => {
         setImportOpen(false);
         form.resetFields();

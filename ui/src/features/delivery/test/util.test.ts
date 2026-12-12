@@ -1,5 +1,6 @@
 // 交付管理纯辅助函数单元测试。
 import { describe, expect, it } from "vitest";
+import { ApiError, applyFormFieldErrors } from "@/lib/request/errors";
 import {
   extractRulePlaceholders,
   flattenStepTree,
@@ -87,5 +88,23 @@ describe("delivery/util", () => {
     expect(verifyPassRate({ checksPassed: 0, checksFailed: 0, checksPending: 0, checksUnconfigured: 3 })).toBeNull();
     expect(verifyPassRate({ checksPassed: 2, checksFailed: 1, checksPending: 1, checksUnconfigured: 5 })).toBe("50%");
     expect(verifyPassRate({ checksPassed: 3, checksFailed: 0, checksPending: 0, checksUnconfigured: 2 })).toBe("100%");
+  });
+
+  it("maps backend 422 details.fields paths (including indexed paths) into form fields", () => {
+    const err = new ApiError(422, "校验失败", "VALIDATION_FAILED", {
+      fields: [
+        { field: "name", message: "工程名称不能为空" },
+        { field: "steps[2].timeout", message: "超时时间必须在 1 到 86400 秒之间" },
+      ],
+    });
+    let captured: Array<{ name: (string | number)[]; errors: string[] }> = [];
+    const res = applyFormFieldErrors((fields) => {
+      captured = fields;
+    }, err);
+    expect(res.applied).toBe(2);
+    expect(captured).toEqual([
+      { name: ["name"], errors: ["工程名称不能为空"] },
+      { name: ["steps", 2, "timeout"], errors: ["超时时间必须在 1 到 86400 秒之间"] },
+    ]);
   });
 });

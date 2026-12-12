@@ -47,6 +47,14 @@ func baseSchemas() map[string]any {
 				"error": map[string]any{"$ref": "#/components/schemas/ErrorBody"},
 			},
 		},
+		"FieldError": map[string]any{
+			"type":     "object",
+			"required": []string{"field", "message"},
+			"properties": map[string]any{
+				"field":   map[string]any{"type": "string", "title": "字段路径"},
+				"message": map[string]any{"type": "string", "title": "错误说明"},
+			},
+		},
 		"GateViolation": map[string]any{
 			"type":     "object",
 			"required": []string{"gate", "message"},

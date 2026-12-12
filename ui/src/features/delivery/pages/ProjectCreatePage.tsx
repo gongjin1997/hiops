@@ -91,6 +91,7 @@ export function ProjectCreatePage() {
     {
       invalidate: [deliveryKeys.projects(env)],
       success: C.created,
+      form,
       onSuccess: (proj) => navigate(envHref(env, `delivery/projects/${enc(proj.id)}`)),
     },
   );

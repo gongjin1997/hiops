@@ -39,6 +39,8 @@ type RouteSpec struct {
 	Idempotent         bool      // True when execution-creating POST supports/requires Idempotency-Key
 	AsyncAccepted      bool      // True when handler returns 202 Accepted for background scheduler execution
 	StreamSSE          bool      // True when handler streams text/event-stream events with Last-Event-ID
+	Request            any       // Optional Go struct zero-value for OpenAPI requestBody schema reflection (G01)
+	Response           any       // Optional Go struct zero-value for OpenAPI response schema reflection (G01)
 }
 
 // EffectivePermissions returns all permission codes declared on the route.

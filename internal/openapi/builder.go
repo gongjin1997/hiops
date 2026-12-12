@@ -200,6 +200,10 @@ func Build(specs []httpx.RouteSpec, extraFragments ...Fragment) Document {
 			respSchema := map[string]any{"type": "object"}
 			if ov.ResponseSchema != "" {
 				respSchema = map[string]any{"$ref": "#/components/schemas/" + ov.ResponseSchema}
+			} else if spec.Response != nil {
+				if reflected := ReflectSchema(spec.Response, schemas); len(reflected) > 0 {
+					respSchema = reflected
+				}
 			}
 			successResp = map[string]any{
 				"description": "成功",
@@ -252,11 +256,18 @@ func Build(specs []httpx.RouteSpec, extraFragments ...Fragment) Document {
 		}
 		if spec.Method == "POST" || spec.Method == "PUT" || spec.Method == "PATCH" {
 			reqSchema := map[string]any{"type": "object"}
+			reqRequired := false
 			if ov.RequestSchema != "" {
 				reqSchema = map[string]any{"$ref": "#/components/schemas/" + ov.RequestSchema}
+				reqRequired = true
+			} else if spec.Request != nil {
+				if reflected := ReflectSchema(spec.Request, schemas); len(reflected) > 0 {
+					reqSchema = reflected
+					reqRequired = true
+				}
 			}
 			op["requestBody"] = map[string]any{
-				"required": false,
+				"required": reqRequired,
 				"content": map[string]any{
 					"application/json": map[string]any{
 						"schema": reqSchema,
@@ -270,6 +281,10 @@ func Build(specs []httpx.RouteSpec, extraFragments ...Fragment) Document {
 		}
 		paths[spec.Pattern][methodLower] = op
 	}
+
+	// Enforce writeOnly: true on every secret/credential property across all schemas
+	// (including schemas reflected from RouteSpec.Request / RouteSpec.Response, G01).
+	enforceWriteOnlySecrets(schemas)
 
 	tagNames := make([]string, 0, len(usedTags))
 	for name := range usedTags {

@@ -1,8 +1,11 @@
 package httpx
 
 import (
+	"errors"
+	"fmt"
 	"log"
 	"net/http"
+	"strings"
 )
 
 // Canonical /api/v1 error codes (方案 3.4, P5-01).
@@ -45,6 +48,73 @@ type GateViolation struct {
 	Code    string `json:"code,omitempty"`
 	Message string `json:"message"`
 	Target  string `json:"target,omitempty"`
+}
+
+// FieldError describes one request field validation error (P5-24 G05).
+type FieldError struct {
+	Field   string `json:"field"`
+	Message string `json:"message"`
+}
+
+// FieldErrors collects multiple request field validation errors before replying with 422.
+type FieldErrors struct {
+	items []FieldError
+}
+
+// Add appends a field validation error if message is non-empty.
+func (f *FieldErrors) Add(field, message string) {
+	if f == nil {
+		return
+	}
+	field = strings.TrimSpace(field)
+	message = strings.TrimSpace(message)
+	if message == "" {
+		return
+	}
+	f.items = append(f.items, FieldError{Field: field, Message: message})
+}
+
+// Any reports whether at least one field error has been recorded.
+func (f *FieldErrors) Any() bool {
+	return f != nil && len(f.items) > 0
+}
+
+// List returns a copy of all collected field errors.
+func (f *FieldErrors) List() []FieldError {
+	if f == nil || len(f.items) == 0 {
+		return nil
+	}
+	out := make([]FieldError, len(f.items))
+	copy(out, f.items)
+	return out
+}
+
+// Err returns f as an error when non-empty, or nil otherwise.
+func (f *FieldErrors) Err() error {
+	if !f.Any() {
+		return nil
+	}
+	return f
+}
+
+// Error summarizes collected field errors for logging and error interfaces.
+func (f *FieldErrors) Error() string {
+	if f == nil || len(f.items) == 0 {
+		return ""
+	}
+	if len(f.items) == 1 {
+		return f.items[0].Message
+	}
+	return fmt.Sprintf("%s（共 %d 项校验失败）", f.items[0].Message, len(f.items))
+}
+
+// AsFieldErrors unwraps err into *FieldErrors when present.
+func AsFieldErrors(err error) (*FieldErrors, bool) {
+	var fe *FieldErrors
+	if errors.As(err, &fe) && fe != nil && fe.Any() {
+		return fe, true
+	}
+	return nil, false
 }
 
 // CommandResult is the canonical response payload for imperative state-transition commands.
@@ -110,6 +180,37 @@ func FailCode(w http.ResponseWriter, status int, code, message string, details m
 			Details: details,
 		},
 	})
+}
+
+// FailFields writes a 422 VALIDATION_FAILED response with structured details.fields (P5-24 G05).
+func FailFields(w http.ResponseWriter, fields []FieldError) {
+	clean := make([]FieldError, 0, len(fields))
+	for _, f := range fields {
+		msg := strings.TrimSpace(f.Message)
+		if msg == "" {
+			continue
+		}
+		clean = append(clean, FieldError{
+			Field:   strings.TrimSpace(f.Field),
+			Message: msg,
+		})
+	}
+	if len(clean) == 0 {
+		FailCode(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, "请求参数校验未通过", nil)
+		return
+	}
+	summary := clean[0].Message
+	if len(clean) > 1 {
+		summary = fmt.Sprintf("%s（共 %d 项校验失败）", clean[0].Message, len(clean))
+	}
+	FailCode(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, summary, map[string]any{
+		"fields": clean,
+	})
+}
+
+// FailField writes a 422 VALIDATION_FAILED response targeting a single field path.
+func FailField(w http.ResponseWriter, field, message string) {
+	FailFields(w, []FieldError{{Field: field, Message: message}})
 }
 
 // FailGate writes a structured backend gate rejection error with unsatisfied gate reasons.

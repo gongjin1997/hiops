@@ -138,16 +138,16 @@ type ProductVersion struct {
 
 // ImportRequest submits a Manifest v2 directory (relative to KitRoot) or explicit manifest path for import.
 type ImportRequest struct {
-	ManifestRelPath  string `json:"manifestRelPath,omitempty"` // Relative to KitRoot, e.g. "1.0.0/sample-erp/manifest-v2.json"
-	PublicKeyBase64  string `json:"publicKeyBase64,omitempty"` // Optional Ed25519 public key (Decision D3)
-	RequireSignature bool   `json:"requireSignature,omitempty"`
+	ManifestRelPath  string `json:"manifestRelPath,omitempty" label:"清单相对路径" required:"true" maxLength:"512"` // Relative to KitRoot, e.g. "1.0.0/sample-erp/manifest-v2.json"
+	PublicKeyBase64  string `json:"publicKeyBase64,omitempty" label:"签名公钥" maxLength:"256"`                   // Optional Ed25519 public key (Decision D3)
+	RequireSignature bool   `json:"requireSignature,omitempty" label:"强制校验签名"`
 }
 
 // ImportV1Request imports a Manifest v1 (package.json) combined with an environment's delivery_services
 // as a read-only environment-local version ("环境本地版本").
 type ImportV1Request struct {
-	ManifestRelPath string `json:"manifestRelPath"`
-	Product         string `json:"product,omitempty"`
+	ManifestRelPath string `json:"manifestRelPath" label:"清单相对路径" required:"true" maxLength:"512"`
+	Product         string `json:"product,omitempty" label:"产品名称" maxLength:"128"`
 }
 
 // VersionScriptStatus describes environment script registration state for one script in a version.
@@ -181,8 +181,13 @@ type VersionScriptsView struct {
 
 // RegisterVersionScriptsRequest registers all scripts of a version into an environment's script library (Z5).
 type RegisterVersionScriptsRequest struct {
-	Comment     string `json:"comment,omitempty"`
-	ExecuteUser string `json:"executeUser,omitempty"`
+	Comment     string `json:"comment,omitempty" label:"登记备注" maxLength:"256"`
+	ExecuteUser string `json:"executeUser,omitempty" label:"默认执行账号" maxLength:"64"`
+}
+
+// RegisterArtifactsRequest registers a product version's transferred artifacts into an environment's software repository.
+type RegisterArtifactsRequest struct {
+	Comment string `json:"comment,omitempty" label:"登记备注" maxLength:"256"`
 }
 
 // VersionDiff compares two ProductVersions across services, artifacts, templates, scripts, and parameters.

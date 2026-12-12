@@ -328,6 +328,22 @@ type ArtifactRuleRecord struct {
 	UpdatedAt    time.Time       `json:"updatedAt"`
 }
 
+// ArtifactRulesetInput creates or updates an artifact path ruleset (G01/G05).
+type ArtifactRulesetInput struct {
+	Name        string `json:"name" label:"规则集名称" required:"true" minLength:"1" maxLength:"64"`
+	Description string `json:"description,omitempty" label:"描述" maxLength:"256"`
+}
+
+// ArtifactRuleInput creates or updates an artifact path matching rule (G01/G05).
+type ArtifactRuleInput struct {
+	RulesetID    string `json:"rulesetId" label:"所属规则集" required:"true"`
+	Name         string `json:"name" label:"规则编码" required:"true" minLength:"1" maxLength:"64"`
+	NameCN       string `json:"nameCn" label:"规则名称" required:"true" minLength:"1" maxLength:"64"`
+	StorageRule  string `json:"storageRule" label:"对象存储路径规则" required:"true" maxLength:"512"`
+	RegistryRule string `json:"registryRule,omitempty" label:"镜像仓库路径规则" maxLength:"512"`
+	Variables    any    `json:"variables,omitempty" label:"规则变量"`
+}
+
 // UnifiedArtifactRulesService serves /api/v1/environments/{project}/artifact-rulesets* and artifact-rules*.
 type UnifiedArtifactRulesService struct {
 	ControlDB   *sql.DB
@@ -398,17 +414,21 @@ func (s UnifiedArtifactRulesService) CreateRuleset(w http.ResponseWriter, r *htt
 	if !ok {
 		return
 	}
-	var in struct {
-		Name        string `json:"name"`
-		Description string `json:"description"`
-	}
+	var in ArtifactRulesetInput
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
 	in.Name = strings.TrimSpace(in.Name)
 	in.Description = strings.TrimSpace(in.Description)
-	if !ruleChinese.MatchString(in.Name) || utf8.RuneCountInString(in.Description) > 256 {
-		httpx.Fail(w, http.StatusBadRequest, "规则集名称或描述无效")
+	var fe httpx.FieldErrors
+	if !ruleChinese.MatchString(in.Name) {
+		fe.Add("name", "规则集名称不能为空且须符合命名规则")
+	}
+	if utf8.RuneCountInString(in.Description) > 256 {
+		fe.Add("description", "描述长度不能超过 256 个字符")
+	}
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	project := r.PathValue("project")
@@ -449,17 +469,21 @@ func (s UnifiedArtifactRulesService) UpdateRuleset(w http.ResponseWriter, r *htt
 		return
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
-	var in struct {
-		Name        string `json:"name"`
-		Description string `json:"description"`
-	}
+	var in ArtifactRulesetInput
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
 	in.Name = strings.TrimSpace(in.Name)
 	in.Description = strings.TrimSpace(in.Description)
-	if !ruleChinese.MatchString(in.Name) || utf8.RuneCountInString(in.Description) > 256 {
-		httpx.Fail(w, http.StatusBadRequest, "规则集名称或描述无效")
+	var fe httpx.FieldErrors
+	if !ruleChinese.MatchString(in.Name) {
+		fe.Add("name", "规则集名称不能为空且须符合命名规则")
+	}
+	if utf8.RuneCountInString(in.Description) > 256 {
+		fe.Add("description", "描述长度不能超过 256 个字符")
+	}
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	project := r.PathValue("project")
@@ -590,14 +614,7 @@ func (s UnifiedArtifactRulesService) CreateRule(w http.ResponseWriter, r *http.R
 	if !ok {
 		return
 	}
-	var in struct {
-		RulesetID    string `json:"rulesetId"`
-		Name         string `json:"name"`
-		NameCN       string `json:"nameCn"`
-		StorageRule  string `json:"storageRule"`
-		RegistryRule string `json:"registryRule"`
-		Variables    any    `json:"variables"`
-	}
+	var in ArtifactRuleInput
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
@@ -606,21 +623,28 @@ func (s UnifiedArtifactRulesService) CreateRule(w http.ResponseWriter, r *http.R
 	in.NameCN = strings.TrimSpace(in.NameCN)
 	in.StorageRule = strings.TrimSpace(in.StorageRule)
 	in.RegistryRule = strings.TrimSpace(in.RegistryRule)
-	if in.RulesetID == "" || !ruleEnglish.MatchString(in.Name) || !ruleChinese.MatchString(in.NameCN) {
-		httpx.Fail(w, http.StatusBadRequest, "规则所属规则集、英文名称和中文名称不能为空且须符合命名规则")
-		return
+	var fe httpx.FieldErrors
+	if in.RulesetID == "" {
+		fe.Add("rulesetId", "请选择所属规则集")
+	}
+	if !ruleEnglish.MatchString(in.Name) {
+		fe.Add("name", "规则编码不能为空且须由英文、数字、下划线或短横线组成")
+	}
+	if !ruleChinese.MatchString(in.NameCN) {
+		fe.Add("nameCn", "规则中文名称不能为空且须符合命名规则")
 	}
 	if !rulePattern.MatchString(in.StorageRule) {
-		httpx.Fail(w, http.StatusBadRequest, "对象存储规则格式错误")
-		return
+		fe.Add("storageRule", "对象存储规则格式错误")
 	}
 	if in.RegistryRule != "" && !rulePattern.MatchString(in.RegistryRule) {
-		httpx.Fail(w, http.StatusBadRequest, "镜像仓库规则格式错误")
-		return
+		fe.Add("registryRule", "镜像仓库规则格式错误")
 	}
 	varsJSON, err := ruleVariables(in.Variables)
 	if err != nil {
-		httpx.Fail(w, http.StatusBadRequest, err.Error())
+		fe.Add("variables", err.Error())
+	}
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	project := r.PathValue("project")
@@ -668,14 +692,7 @@ func (s UnifiedArtifactRulesService) UpdateRule(w http.ResponseWriter, r *http.R
 		return
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
-	var in struct {
-		RulesetID    string `json:"rulesetId"`
-		Name         string `json:"name"`
-		NameCN       string `json:"nameCn"`
-		StorageRule  string `json:"storageRule"`
-		RegistryRule string `json:"registryRule"`
-		Variables    any    `json:"variables"`
-	}
+	var in ArtifactRuleInput
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
@@ -684,21 +701,28 @@ func (s UnifiedArtifactRulesService) UpdateRule(w http.ResponseWriter, r *http.R
 	in.NameCN = strings.TrimSpace(in.NameCN)
 	in.StorageRule = strings.TrimSpace(in.StorageRule)
 	in.RegistryRule = strings.TrimSpace(in.RegistryRule)
-	if in.RulesetID == "" || !ruleEnglish.MatchString(in.Name) || !ruleChinese.MatchString(in.NameCN) {
-		httpx.Fail(w, http.StatusBadRequest, "规则所属规则集、英文名称和中文名称不能为空且须符合命名规则")
-		return
+	var fe httpx.FieldErrors
+	if in.RulesetID == "" {
+		fe.Add("rulesetId", "请选择所属规则集")
+	}
+	if !ruleEnglish.MatchString(in.Name) {
+		fe.Add("name", "规则编码不能为空且须由英文、数字、下划线或短横线组成")
+	}
+	if !ruleChinese.MatchString(in.NameCN) {
+		fe.Add("nameCn", "规则中文名称不能为空且须符合命名规则")
 	}
 	if !rulePattern.MatchString(in.StorageRule) {
-		httpx.Fail(w, http.StatusBadRequest, "对象存储规则格式错误")
-		return
+		fe.Add("storageRule", "对象存储规则格式错误")
 	}
 	if in.RegistryRule != "" && !rulePattern.MatchString(in.RegistryRule) {
-		httpx.Fail(w, http.StatusBadRequest, "镜像仓库规则格式错误")
-		return
+		fe.Add("registryRule", "镜像仓库规则格式错误")
 	}
 	varsJSON, err := ruleVariables(in.Variables)
 	if err != nil {
-		httpx.Fail(w, http.StatusBadRequest, err.Error())
+		fe.Add("variables", err.Error())
+	}
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	project := r.PathValue("project")

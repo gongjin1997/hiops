@@ -76,6 +76,8 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		EnvParam:   "project",
 		Idempotent: true,
 		Summary:    "保存现场部署规划与参数取值（按版本参数定义强校验）",
+		Request:    SavePlanRequest{},
+		Response:   SitePlanView{},
 	}, s.handleSaveSitePlan)
 
 	// Certificates
@@ -96,6 +98,8 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		EnvParam:   "project",
 		Idempotent: true,
 		Summary:    "登记或更新现场证书到期信息",
+		Request:    UpsertCertificateRequest{},
+		Response:   SiteCertificate{},
 	}, s.handleUpsertCertificate)
 
 	// Prechecks
@@ -107,6 +111,8 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		EnvParam:   "project",
 		Idempotent: true,
 		Summary:    "执行部署前预检（逐主机、脚本、参数、连通性与证书检查）",
+		Request:    RunPrecheckRequest{},
+		Response:   PrecheckRun{},
 	}, s.handleRunPrecheck)
 
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
@@ -116,6 +122,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
 		Summary:    "获取当前环境最近一次部署前预检结果",
+		Response:   PrecheckRun{},
 	}, s.handleGetLatestPrecheck)
 
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
@@ -126,6 +133,8 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		EnvParam:   "project",
 		Idempotent: true,
 		Summary:    "豁免单项失败的部署前预检项（必填理由并记审计）",
+		Request:    WaivePrecheckRequest{},
+		Response:   PrecheckRun{},
 	}, s.handleWaivePrecheckItem)
 
 	// Live Inventory Ledger + Running Specs + Inferred Bootstrap + Drift Check
@@ -155,6 +164,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		EnvParam:   "project",
 		Idempotent: true,
 		Summary:    "从历史成功工程和堆栈记录推断生成存量台账（标为推断待确认）",
+		Request:    BootstrapInferredRequest{},
 	}, s.handleBootstrapInferred)
 
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
@@ -165,6 +175,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		EnvParam:   "project",
 		Idempotent: true,
 		Summary:    "人工核对确认推断的现网台账记录",
+		Request:    ConfirmInferredRequest{},
 	}, s.handleConfirmInferred)
 
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
@@ -175,6 +186,8 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		EnvParam:   "project",
 		Idempotent: true,
 		Summary:    "执行现网台账漂移检查（比对主机文件摘要与进程）",
+		Request:    DriftCheckRequest{},
+		Response:   DriftCheckReport{},
 	}, s.handleRunDriftCheck)
 }
 
@@ -231,13 +244,30 @@ func (s *Service) handleUpsertCertificate(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	var in SiteCertificate
+	var in UpsertCertificateRequest
 	if !httpx.DecodeLimit(w, r, &in, 128<<10) {
 		return
 	}
-	cert, err := s.UpsertCertificate(r.Context(), r.PathValue("project"), in, actor.ID, actor.Name, actorSubj(r))
+	var fe httpx.FieldErrors
+	if strings.TrimSpace(in.Name) == "" {
+		fe.Add("name", "证书名称不能为空")
+	}
+	if in.ExpiresAt.IsZero() {
+		fe.Add("expiresAt", "证书过期时间不能为空")
+	}
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
+		return
+	}
+	cert, err := s.UpsertCertificate(r.Context(), r.PathValue("project"), SiteCertificate{
+		ID:          in.ID,
+		Name:        in.Name,
+		ServiceName: in.ServiceName,
+		Subject:     in.Subject,
+		ExpiresAt:   in.ExpiresAt,
+	}, actor.ID, actor.Name, actorSubj(r))
 	if err != nil {
-		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeValidationFailed, err.Error(), nil)
+		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, err.Error(), nil)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusCreated, cert)
@@ -248,15 +278,17 @@ func (s *Service) handleRunPrecheck(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var req struct {
-		VersionID string `json:"versionId"`
-	}
+	var req RunPrecheckRequest
 	if !httpx.DecodeLimit(w, r, &req, 64<<10) {
+		return
+	}
+	if strings.TrimSpace(req.VersionID) == "" {
+		httpx.FailField(w, "versionId", "请选择要预检的产品版本")
 		return
 	}
 	run, err := s.RunPrecheck(r.Context(), r.PathValue("project"), strings.TrimSpace(req.VersionID), actor.ID, actor.Name, actorSubj(r))
 	if err != nil {
-		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeValidationFailed, err.Error(), nil)
+		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, err.Error(), nil)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusCreated, run)
@@ -283,10 +315,12 @@ func (s *Service) handleWaivePrecheckItem(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	var req struct {
-		Reason string `json:"reason"`
-	}
+	var req WaivePrecheckRequest
 	if !httpx.DecodeLimit(w, r, &req, 64<<10) {
+		return
+	}
+	if strings.TrimSpace(req.Reason) == "" {
+		httpx.FailField(w, "reason", "豁免预检项必须填写理由")
 		return
 	}
 	run, err := s.WaivePrecheckItem(r.Context(), r.PathValue("project"), r.PathValue("runId"), r.PathValue("itemId"), req.Reason, actor.ID, actor.Name, actorSubj(r))
@@ -295,7 +329,7 @@ func (s *Service) handleWaivePrecheckItem(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if err != nil {
-		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeValidationFailed, err.Error(), nil)
+		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, err.Error(), nil)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, run)
@@ -343,11 +377,19 @@ func (s *Service) handleConfirmInferred(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	var req struct {
-		ServiceName string `json:"serviceName"`
-		TargetKey   string `json:"targetKey"`
-	}
+	var req ConfirmInferredRequest
 	if !httpx.DecodeLimit(w, r, &req, 64<<10) {
+		return
+	}
+	var fe httpx.FieldErrors
+	if strings.TrimSpace(req.ServiceName) == "" {
+		fe.Add("serviceName", "服务名称不能为空")
+	}
+	if strings.TrimSpace(req.TargetKey) == "" {
+		fe.Add("targetKey", "目标标识不能为空")
+	}
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	if err := s.ConfirmInferredEntry(r.Context(), r.PathValue("project"), strings.TrimSpace(req.ServiceName), strings.TrimSpace(req.TargetKey), actor.ID, actor.Name, actorSubj(r)); err != nil {
@@ -366,9 +408,7 @@ func (s *Service) handleRunDriftCheck(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var req struct {
-		Product string `json:"product"`
-	}
+	var req DriftCheckRequest
 	if r.Body != nil && r.ContentLength != 0 {
 		_ = httpx.DecodeLimit(w, r, &req, 64<<10)
 	}

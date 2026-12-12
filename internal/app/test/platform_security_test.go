@@ -26,6 +26,7 @@ import (
 	"hiops/internal/node/salt"
 	"hiops/internal/objectstore"
 	"hiops/internal/observe"
+	"hiops/internal/openapi"
 	"hiops/internal/outbound"
 	"hiops/internal/retention"
 	"hiops/internal/software"
@@ -1852,4 +1853,73 @@ func TestMigrationDigestsFrozen(t *testing.T) {
 			t.Fatalf("追加 %s：%v", path, err)
 		}
 	}
+}
+
+// TestDeliveryDomainOpenAPIContracts verifies P5-24 G01 for the delivery domain:
+// every write route under delivery/site/product-versions/artifact-rules declares a typed Request schema,
+// a Chinese summary, and Chinese title (label tag) on every field.
+func TestDeliveryDomainOpenAPIContracts(t *testing.T) {
+	doc, specs := app.CollectOpenAPIWithSpecs()
+	isDeliveryWrite := func(spec httpx.RouteSpec) bool {
+		p := spec.Pattern
+		return strings.Contains(p, "/delivery/") ||
+			strings.Contains(p, "/site/") ||
+			strings.Contains(p, "/product-versions") ||
+			strings.Contains(p, "/artifact-rules")
+	}
+	var matched int
+	for _, s := range specs {
+		if isDeliveryWrite(s) && (s.Method == "POST" || s.Method == "PUT" || s.Method == "PATCH") {
+			matched++
+		}
+	}
+	if matched < 15 {
+		t.Fatalf("expected >=15 delivery write routes, got %d", matched)
+	}
+	if problems := openapi.ValidateDomainWriteContracts(specs, doc, isDeliveryWrite); len(problems) > 0 {
+		t.Fatalf("delivery OpenAPI contract violations:\n%s", strings.Join(problems, "\n"))
+	}
+}
+
+// TestDeliveryDomainFieldErrorsPostgres verifies P5-24 G05 on real delivery HTTP routes:
+// invalid payloads return 422 VALIDATION_FAILED with details.fields identifying exact JSON field paths.
+func TestDeliveryDomainFieldErrorsPostgres(t *testing.T) {
+	_, h := projectionServer(t, Options{})
+	admin := loginProjectionUser(t, h, "admin")
+
+	assertFieldErr := func(method, path string, body any, wantField string) {
+		t.Helper()
+		var out struct {
+			Error struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+				Details struct {
+					Fields []httpx.FieldError `json:"fields"`
+				} `json:"details"`
+			} `json:"error"`
+		}
+		identityRequest(t, h, method, path, body, admin, http.StatusUnprocessableEntity, &out)
+		if out.Error.Code != httpx.ErrCodeValidationFailed {
+			t.Fatalf("%s %s: expected code %q, got %q (%+v)", method, path, httpx.ErrCodeValidationFailed, out.Error.Code, out)
+		}
+		found := false
+		for _, f := range out.Error.Details.Fields {
+			if f.Field == wantField && strings.TrimSpace(f.Message) != "" {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("%s %s: expected field %q in details.fields, got %+v", method, path, wantField, out.Error.Details.Fields)
+		}
+	}
+
+	assertFieldErr("POST", "/api/v1/environments/main/delivery/projects", map[string]any{"name": "", "scenario": "invalid"}, "name")
+	assertFieldErr("POST", "/api/v1/environments/main/delivery/projects", map[string]any{"name": "", "scenario": "invalid"}, "scenario")
+	assertFieldErr("POST", "/api/v1/environments/main/site/certificates", map[string]any{"name": ""}, "name")
+	assertFieldErr("POST", "/api/v1/environments/main/site/prechecks", map[string]any{"versionId": ""}, "versionId")
+	assertFieldErr("POST", "/api/v1/environments/main/site/inventory/confirm", map[string]any{"serviceName": ""}, "serviceName")
+	assertFieldErr("POST", "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": ""}, "manifestRelPath")
+	assertFieldErr("POST", "/api/v1/environments/main/artifact-rulesets", map[string]any{"name": ""}, "name")
+	assertFieldErr("POST", "/api/v1/environments/main/artifact-rules", map[string]any{"rulesetId": "", "name": "", "nameCn": "", "storageRule": ""}, "rulesetId")
 }

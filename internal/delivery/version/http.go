@@ -75,6 +75,8 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Scope:      httpx.ScopePlatform,
 		Idempotent: true,
 		Summary:    "引入清单第 2 版产品版本到平台版本库",
+		Request:    ImportRequest{},
+		Response:   ProductVersion{},
 	}, s.handleImportPlatformVersion)
 
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
@@ -109,6 +111,8 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		EnvParam:   "project",
 		Idempotent: true,
 		Summary:    "按清单第 1 版与本环境服务目录生成只读环境本地版本",
+		Request:    ImportV1Request{},
+		Response:   ProductVersion{},
 	}, s.handleImportEnvV1)
 
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
@@ -128,6 +132,8 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		EnvParam:   "project",
 		Idempotent: true,
 		Summary:    "按版本一键登记本环境脚本（写入摘要与参数规则供节点同步）",
+		Request:    RegisterVersionScriptsRequest{},
+		Response:   VersionScriptsView{},
 	}, s.handleRegisterEnvVersionScripts)
 
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
@@ -138,6 +144,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		EnvParam:   "project",
 		Idempotent: true,
 		Summary:    "将版本搬运的制品登记到环境统一软件仓库以供发布直接部署",
+		Request:    RegisterArtifactsRequest{},
 	}, s.handleRegisterEnvArtifacts)
 }
 
@@ -182,6 +189,10 @@ func (s *Service) handleImportPlatformVersion(w http.ResponseWriter, r *http.Req
 	}
 	var req ImportRequest
 	if !httpx.DecodeLimit(w, r, &req, 1<<20) {
+		return
+	}
+	if strings.TrimSpace(req.ManifestRelPath) == "" {
+		httpx.FailField(w, "manifestRelPath", "请填写产品版本清单相对路径")
 		return
 	}
 	pv, err := s.ImportManifestV2(r.Context(), req, actor.ID, actor.Name, actorSubjectType(r))
@@ -250,6 +261,10 @@ func (s *Service) handleImportEnvV1(w http.ResponseWriter, r *http.Request) {
 	}
 	var req ImportV1Request
 	if !httpx.DecodeLimit(w, r, &req, 1<<20) {
+		return
+	}
+	if strings.TrimSpace(req.ManifestRelPath) == "" {
+		httpx.FailField(w, "manifestRelPath", "请填写产品版本清单相对路径")
 		return
 	}
 	pv, err := s.ImportEnvLocalV1(r.Context(), r.PathValue("project"), req, actor.ID, actor.Name, actorSubjectType(r))

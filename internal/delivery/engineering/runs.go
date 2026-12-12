@@ -543,6 +543,21 @@ func historicalText(row httpx.PortalInput, keys ...string) string {
 	return ""
 }
 
+// UpdateServiceDeployModeRequest updates a delivery engineering service's deploy mode (G01/G05).
+type UpdateServiceDeployModeRequest struct {
+	DeployMode        string         `json:"deployMode" label:"部署方式" required:"true" enum:"template,release"`
+	GoRelease         map[string]any `json:"goRelease,omitempty" label:"发布配置"`
+	TargetEnvironment string         `json:"targetEnvironment,omitempty" label:"部署目标"`
+	ChangePlanID      string         `json:"changePlanId,omitempty" label:"关联变更编号"`
+}
+
+// ReconcileServiceRequest reconciles or abandons an in-flight delivery engineering service execution (G01/G05).
+type ReconcileServiceRequest struct {
+	Action  string `json:"action,omitempty" label:"核对动作" enum:"check,abandon"`
+	Abandon bool   `json:"abandon,omitempty" label:"放弃当前运行"`
+	Reason  string `json:"reason,omitempty" label:"核对理由" maxLength:"500"`
+}
+
 func (s *Service) RegisterDeliveryServiceDeployModeRoute(m *http.ServeMux) {
 	s.registerDeclared(m, httpx.RouteSpec{
 		Method:     http.MethodPut,
@@ -550,6 +565,9 @@ func (s *Service) RegisterDeliveryServiceDeployModeRoute(m *http.ServeMux) {
 		Permission: perm.PermDeliveryProjectWrite,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
+		Tag:        "delivery",
+		Summary:    "设置交付工程服务的部署方式",
+		Request:    UpdateServiceDeployModeRequest{},
 	}, s.updateDeliveryServiceDeployMode)
 	s.registerDeclared(m, httpx.RouteSpec{
 		Method:     http.MethodPost,
@@ -557,6 +575,9 @@ func (s *Service) RegisterDeliveryServiceDeployModeRoute(m *http.ServeMux) {
 		Permission: perm.PermDeliveryProjectExecute,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
+		Tag:        "delivery",
+		Summary:    "核对或放弃交付工程服务的在途执行",
+		Request:    ReconcileServiceRequest{},
 	}, s.reconcileDeliveryService)
 }
 
@@ -651,12 +672,7 @@ func (s *Service) updateDeliveryServiceDeployMode(w http.ResponseWriter, r *http
 	project := r.PathValue("project")
 	deliveryProjectID := strings.TrimSpace(r.PathValue("projectId"))
 	serviceID := strings.TrimSpace(r.PathValue("serviceId"))
-	var in struct {
-		DeployMode        string         `json:"deployMode"`
-		GoRelease         map[string]any `json:"goRelease,omitempty"`
-		TargetEnvironment string         `json:"targetEnvironment,omitempty"`
-		ChangePlanID      string         `json:"changePlanId,omitempty"`
-	}
+	var in UpdateServiceDeployModeRequest
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
@@ -667,7 +683,7 @@ func (s *Service) updateDeliveryServiceDeployMode(w http.ResponseWriter, r *http
 	case "release", "按发布部署":
 		mode = "release"
 	default:
-		httpx.Fail(w, http.StatusBadRequest, "服务部署方式仅支持 template（按模板部署）或 release（按发布部署）")
+		httpx.FailField(w, "deployMode", "服务部署方式仅支持 template（按模板部署）或 release（按发布部署）")
 		return
 	}
 	if mode == "release" {
@@ -675,11 +691,11 @@ func (s *Service) updateDeliveryServiceDeployMode(w http.ResponseWriter, r *http
 			strings.TrimSpace(httpx.PortalText(in.GoRelease, "artifactId")) == "" ||
 			strings.TrimSpace(httpx.PortalText(in.GoRelease, "configVersionId")) == "" ||
 			strings.TrimSpace(httpx.PortalText(in.GoRelease, "environment")) == "" {
-			httpx.Fail(w, http.StatusBadRequest, "按发布部署必须提供有效的 goRelease（artifactId、configVersionId、environment 与 nodeIds）")
+			httpx.FailField(w, "goRelease", "按发布部署必须提供有效的发布配置（制品、配置版本、部署目标与目标节点）")
 			return
 		}
 		if nodes, ok := in.GoRelease["nodeIds"].([]any); !ok || len(nodes) == 0 {
-			httpx.Fail(w, http.StatusBadRequest, "按发布部署必须提供至少一个目标节点 nodeIds")
+			httpx.FailField(w, "goRelease.nodeIds", "按发布部署必须提供至少一个目标节点")
 			return
 		}
 	}
@@ -782,11 +798,7 @@ func (s *Service) reconcileDeliveryService(w http.ResponseWriter, r *http.Reques
 	project := r.PathValue("project")
 	deliveryProjectID := strings.TrimSpace(r.PathValue("projectId"))
 	serviceID := strings.TrimSpace(r.PathValue("serviceId"))
-	var in struct {
-		Action  string `json:"action"`
-		Abandon bool   `json:"abandon"`
-		Reason  string `json:"reason"`
-	}
+	var in ReconcileServiceRequest
 	if r.Body != nil && r.ContentLength != 0 {
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 		dec.DisallowUnknownFields()
@@ -803,7 +815,7 @@ func (s *Service) reconcileDeliveryService(w http.ResponseWriter, r *http.Reques
 		action = "check"
 	}
 	if action != "check" && action != "abandon" {
-		httpx.Fail(w, http.StatusBadRequest, "核对动作仅支持 check 或 abandon")
+		httpx.FailField(w, "action", "核对动作仅支持 check 或 abandon")
 		return
 	}
 

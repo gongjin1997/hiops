@@ -59,6 +59,7 @@ export function ArtifactRulesPage() {
     {
       invalidate: [deliveryKeys.rulesets(env)],
       success: R.saved,
+      form: setForm,
       onSuccess: (created) => {
         setEditSet(null);
         if (created?.id) setSelectedId(created.id);
@@ -83,6 +84,7 @@ export function ArtifactRulesPage() {
     {
       invalidate: [deliveryKeys.rules(env, activeSetId)],
       success: R.saved,
+      form: ruleForm,
       onSuccess: () => setEditRule(null),
     },
   );

@@ -21,28 +21,28 @@ const (
 // ServiceBinding maps one service in an environment to hosts (or a dynamic CMDB group),
 // replica count, resource specs, and deployment target.
 type ServiceBinding struct {
-	ID                string            `json:"id"`
-	EnvID             string            `json:"envId"`
-	Product           string            `json:"product"`
-	ServiceName       string            `json:"serviceName"`
-	TargetEnvironment string            `json:"targetEnvironment"` // staging / production
-	Hosts             []string          `json:"hosts"`
-	DynamicGroupID    string            `json:"dynamicGroupId,omitempty"`
-	Replicas          int               `json:"replicas"`
-	Spec              map[string]string `json:"spec,omitempty"`
-	Port              int               `json:"port,omitempty"`
-	WorkPath          string            `json:"workPath,omitempty"`
-	UpdatedBy         string            `json:"updatedBy,omitempty"`
-	UpdatedAt         time.Time         `json:"updatedAt"`
+	ID                string            `json:"id" label:"绑定编号"`
+	EnvID             string            `json:"envId" label:"环境编号"`
+	Product           string            `json:"product" label:"产品名称"`
+	ServiceName       string            `json:"serviceName" label:"服务名称" required:"true"`
+	TargetEnvironment string            `json:"targetEnvironment" label:"部署目标"` // staging / production
+	Hosts             []string          `json:"hosts" label:"目标主机"`
+	DynamicGroupID    string            `json:"dynamicGroupId,omitempty" label:"动态分组"`
+	Replicas          int               `json:"replicas" label:"期望副本数"`
+	Spec              map[string]string `json:"spec,omitempty" label:"资源规格"`
+	Port              int               `json:"port,omitempty" label:"服务端口"`
+	WorkPath          string            `json:"workPath,omitempty" label:"工作目录"`
+	UpdatedBy         string            `json:"updatedBy,omitempty" label:"更新人"`
+	UpdatedAt         time.Time         `json:"updatedAt" label:"更新时间"`
 }
 
 // ParamValueInput is submitted when saving environment or service parameter values.
 type ParamValueInput struct {
-	Key       string `json:"key"`
-	Scope     string `json:"scope"` // "environment" or "service"
-	Service   string `json:"service,omitempty"`
-	Value     string `json:"value"`
-	Sensitive bool   `json:"sensitive,omitempty"`
+	Key       string `json:"key" label:"参数名" required:"true"`
+	Scope     string `json:"scope" label:"作用域" enum:"environment,service"` // "environment" or "service"
+	Service   string `json:"service,omitempty" label:"服务名称"`
+	Value     string `json:"value" label:"参数值"`
+	Sensitive bool   `json:"sensitive,omitempty" label:"是否敏感"`
 }
 
 // ParamValueView is returned in API responses; sensitive values are writeOnly (redacted!).
@@ -85,10 +85,45 @@ type SitePlanView struct {
 
 // SavePlanRequest updates service bindings and/or parameter values against a ProductVersion.
 type SavePlanRequest struct {
-	Product    string            `json:"product"`
-	VersionID  string            `json:"versionId,omitempty"`
-	Bindings   []ServiceBinding  `json:"bindings,omitempty"`
-	Parameters []ParamValueInput `json:"parameters,omitempty"`
+	Product    string            `json:"product" label:"产品名称" maxLength:"128"`
+	VersionID  string            `json:"versionId,omitempty" label:"产品版本编号"`
+	Bindings   []ServiceBinding  `json:"bindings,omitempty" label:"服务部署绑定"`
+	Parameters []ParamValueInput `json:"parameters,omitempty" label:"参数取值列表"`
+}
+
+// UpsertCertificateRequest registers or updates one TLS/service certificate expiration record.
+type UpsertCertificateRequest struct {
+	ID          string    `json:"id,omitempty" label:"证书编号"`
+	Name        string    `json:"name" label:"证书名称" required:"true" minLength:"1" maxLength:"128"`
+	ServiceName string    `json:"serviceName,omitempty" label:"关联服务" maxLength:"128"`
+	Subject     string    `json:"subject,omitempty" label:"证书主题" maxLength:"256"`
+	ExpiresAt   time.Time `json:"expiresAt" label:"过期时间" required:"true"`
+}
+
+// RunPrecheckRequest initiates a pre-deployment site precheck against a product version.
+type RunPrecheckRequest struct {
+	VersionID string `json:"versionId" label:"目标产品版本" required:"true"`
+}
+
+// WaivePrecheckRequest records a rationale for waiving a single failed precheck item.
+type WaivePrecheckRequest struct {
+	Reason string `json:"reason" label:"豁免理由" required:"true" minLength:"1" maxLength:"500"`
+}
+
+// BootstrapInferredRequest triggers best-effort live inventory bootstrapping from historical runs.
+type BootstrapInferredRequest struct {
+	Product string `json:"product,omitempty" label:"产品名称" maxLength:"128"`
+}
+
+// ConfirmInferredRequest confirms an inferred live inventory entry as verified.
+type ConfirmInferredRequest struct {
+	ServiceName string `json:"serviceName" label:"服务名称" required:"true"`
+	TargetKey   string `json:"targetKey" label:"目标标识" required:"true"`
+}
+
+// DriftCheckRequest requests a drift check scoped to an optional product name.
+type DriftCheckRequest struct {
+	Product string `json:"product,omitempty" label:"产品名称" maxLength:"128"`
 }
 
 // PrecheckItem represents one host-level or environment-level precheck result.

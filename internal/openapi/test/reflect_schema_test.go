@@ -1,0 +1,83 @@
+package openapi_test
+
+import (
+	"testing"
+
+	"hiops/internal/httpx"
+	"hiops/internal/openapi"
+)
+
+type sampleCreateReq struct {
+	Name        string   `json:"name" label:"工程名称" required:"true" minLength:"1" maxLength:"128"`
+	Scenario    string   `json:"scenario" label:"交付场景" required:"true" enum:"deploy,upgrade,scaleOut,dialingTest,rollback"`
+	PatternCode string   `json:"patternCode,omitempty" label:"标识编码" pattern:"^[a-z0-9-]+$"`
+	Password    string   `json:"password,omitempty" label:"访问口令" writeOnly:"true"`
+	Targets     []string `json:"targets,omitempty" label:"目标主机"`
+}
+
+type sampleCreateResp struct {
+	ID   string `json:"id" label:"工程编号"`
+	Name string `json:"name" label:"工程名称"`
+}
+
+func TestReflectRequestAndResponseSchemas(t *testing.T) {
+	specs := []httpx.RouteSpec{
+		{
+			Method:   "POST",
+			Pattern:  "/environments/{project}/delivery/sample",
+			Scope:    httpx.ScopeEnvironment,
+			Summary:  "创建交付样例",
+			Request:  sampleCreateReq{},
+			Response: sampleCreateResp{},
+		},
+	}
+	doc := openapi.Build(specs)
+
+	if problems := openapi.ValidateDomainWriteContracts(specs, doc, func(httpx.RouteSpec) bool { return true }); len(problems) > 0 {
+		t.Fatalf("expected valid contract, got problems: %v", problems)
+	}
+
+	op := doc.Paths["/environments/{project}/delivery/sample"]["post"].(map[string]any)
+	rb := op["requestBody"].(map[string]any)
+	content := rb["content"].(map[string]any)
+	appJSON := content["application/json"].(map[string]any)
+	schemaRef := appJSON["schema"].(map[string]any)
+	ref, _ := schemaRef["$ref"].(string)
+	if ref == "" {
+		t.Fatalf("expected $ref for request schema, got %+v", schemaRef)
+	}
+	schemaName := ref[len("#/components/schemas/"):]
+	sch, ok := doc.Components.Schemas[schemaName].(map[string]any)
+	if !ok {
+		t.Fatalf("schema %s missing from components.schemas", schemaName)
+	}
+	props := sch["properties"].(map[string]any)
+	nameProp := props["name"].(map[string]any)
+	if nameProp["title"] != "工程名称" {
+		t.Fatalf("expected title 工程名称, got %v", nameProp["title"])
+	}
+	if nameProp["maxLength"] != 128 {
+		t.Fatalf("expected maxLength 128, got %v", nameProp["maxLength"])
+	}
+	scenProp := props["scenario"].(map[string]any)
+	if enums, _ := scenProp["enum"].([]string); len(enums) != 5 {
+		t.Fatalf("expected 5 scenario enum values, got %v", scenProp["enum"])
+	}
+	pwProp := props["password"].(map[string]any)
+	if wo, _ := pwProp["writeOnly"].(bool); !wo {
+		t.Fatalf("expected password writeOnly=true")
+	}
+
+	// Negative test: missing Request and English/missing summary must fail validation.
+	badSpecs := []httpx.RouteSpec{
+		{
+			Method:  "POST",
+			Pattern: "/environments/{project}/delivery/missing",
+			Scope:   httpx.ScopeEnvironment,
+		},
+	}
+	badDoc := openapi.Build(badSpecs)
+	if problems := openapi.ValidateDomainWriteContracts(badSpecs, badDoc, func(httpx.RouteSpec) bool { return true }); len(problems) < 2 {
+		t.Fatalf("expected >=2 contract problems for missing Request and Summary, got %v", problems)
+	}
+}
