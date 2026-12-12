@@ -1,4 +1,4 @@
-// 脚本仓库（DESIGN.md 7.10，P1）：管理 Shell/Python 运维脚本（使用 CodeEditor，R1 允许范围），支持提交登记、确认登记、停用与跳转执行。
+// 脚本仓库（DESIGN.md 7.10，P1）：管理 Shell/Python 运维脚本（使用 CodeEditor，R1 允许范围），保存即按摘要登记并支持停用与跳转执行。
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { Button, Input, Select } from "antd";
@@ -19,11 +19,9 @@ import { useListState } from "@/lib/list";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
 import {
-  approveOpsScript,
   opsKeys,
   revokeOpsScript,
   saveOpsScript,
-  submitOpsScript,
   useExecutionAccounts,
   useOpsScripts,
   type OpsScript,
@@ -41,7 +39,6 @@ export function ScriptsPage() {
   const list = useListState({ filterKeys: ["status"] });
 
   const canWrite = perms.has("ops.script:write");
-  const canApprove = perms.has("ops.script:approve");
   const canExec = perms.has("ops.command:execute");
 
   const query = useOpsScripts(env);
@@ -73,14 +70,6 @@ export function ScriptsPage() {
     },
   );
 
-  const submit = useAction((id: string) => submitOpsScript(env, id), {
-    invalidate: [opsKeys.scripts(env)],
-    success: S.submitted,
-  });
-  const approve = useAction(({ id, sha256 }: { id: string; sha256: string }) => approveOpsScript(env, id, sha256), {
-    invalidate: [opsKeys.scripts(env)],
-    success: S.approved,
-  });
   const revoke = useAction((id: string) => revokeOpsScript(env, id), {
     invalidate: [opsKeys.scripts(env)],
     success: S.revoked,
@@ -136,23 +125,7 @@ export function ScriptsPage() {
               ? { key: "run", label: S.run, onClick: () => navigate(envHref(env, `ops/commands?scriptId=${enc(r.id)}`)) }
               : false,
             canWrite ? { key: "edit", label: S.edit, onClick: () => openEdit(r) } : false,
-            canWrite && (r.status === "draft" || r.status === "unconfirmed")
-              ? { key: "sub", label: S.submit, onClick: () => void submit.mutateAsync(r.id) }
-              : false,
-            canApprove && r.status !== "approved"
-              ? {
-                  key: "app",
-                  label: S.approve,
-                  onClick: () =>
-                    void confirm({
-                      title: S.approveTitle(r.scriptName),
-                      content: S.approveBody,
-                      okText: S.approve,
-                      onOk: () => approve.mutateAsync({ id: r.id, sha256: r.sha256 }),
-                    }),
-                }
-              : false,
-            canApprove && r.status === "approved"
+            canWrite && r.status === "approved"
               ? {
                   key: "rev",
                   label: S.revoke,

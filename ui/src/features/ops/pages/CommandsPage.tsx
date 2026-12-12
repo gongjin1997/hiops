@@ -8,7 +8,7 @@ import { HostPicker } from "@/components/HostPicker/HostPicker";
 import { Grid, HStack, Label, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
 import { useConfirm } from "@/components/Overlay/Confirm";
-import { envHref, normalizeEnvClass, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
+import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
 import { executeOpsCommand, precheckOpsScript, useExecutionAccounts, useOpsScripts } from "../api";
@@ -19,7 +19,7 @@ const M = msg.ops.commands;
 export function CommandsPage() {
   const env = useRequiredEnvId();
   const { env: envObj } = useCurrentEnvironment();
-  const isProd = normalizeEnvClass(envObj?.class) === "production";
+  const prod = productionConfirmMeta(envObj, env);
   const navigate = useNavigate();
   const [sp] = useSearchParams();
   const confirm = useConfirm();
@@ -49,7 +49,7 @@ export function CommandsPage() {
   });
 
   const submit = useAction(
-    () => {
+    (confirmEnvironment?: string) => {
       if (!selectedScript) return Promise.reject(new Error(M.needScript));
       return executeOpsCommand(env, {
         name: name.trim() || undefined,
@@ -59,6 +59,7 @@ export function CommandsPage() {
         scriptType: selectedScript.type || "shell",
         executeUser: executeUser || selectedScript.executeUser || undefined,
         timeout,
+        confirmEnvironment,
       });
     },
     {
@@ -76,19 +77,17 @@ export function CommandsPage() {
       void message.error(M.needHosts);
       return;
     }
-    if (isProd) {
+    if (prod.isProd) {
       await confirm({
         title: M.prodConfirmTitle(selectedScript.scriptName),
         content: M.prodConfirmBody,
         okText: M.submit,
-        danger: true,
-        typeToConfirm: envObj?.name || env,
-        productionLabel: envObj?.name || env,
-        onOk: () => submit.mutateAsync(),
+        ...prod.confirmProps,
+        onOk: () => submit.mutateAsync(prod.confirmEnvironment),
       });
       return;
     }
-    await submit.mutateAsync();
+    await submit.mutateAsync(undefined);
   };
 
   return (

@@ -1,27 +1,18 @@
-// 分批变更详情（DESIGN.md 7.12，P3）：查看每个批次关联发布状态、操作历史时间线，执行放行下一批、重试失败批次、放弃剩余批次、验收与取消。
-import { useState } from "react";
+// 分批变更详情（DESIGN.md 7.12，P3 / W06）：只读查看历史变更的批次关联发布状态与操作历史时间线。
 import { useNavigate, useParams } from "react-router";
-import { Button, Input, Skeleton } from "antd";
+import { Skeleton } from "antd";
 import { msg } from "@/i18n";
 import { CardBody, CardHead, Pane, SplitCard } from "@/components/Card/Card";
 import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
 import { Mono, Person, Time } from "@/components/Display/Display";
 import { ObjectPanel, Timeline } from "@/components/Info/Info";
-import { HStack, SectionTitle, VStack } from "@/components/Layout/Layout";
-import { FormModal } from "@/components/Overlay/Forms";
+import { SectionTitle, VStack } from "@/components/Layout/Layout";
+import { Notice } from "@/components/Notice/Notice";
 import { EmptyState, ErrorState } from "@/components/States/States";
 import { StatusDot, Tag } from "@/components/Status/Status";
-import { usePermissions } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
-import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
-import {
-  executeChangeAction,
-  executeChangeNamedAction,
-  releaseKeys,
-  useChange,
-  type ChangeBatch,
-} from "../api";
+import { useChange, type ChangeBatch } from "../api";
 import { changeStateTone, releaseStatusTone } from "../util";
 import s from "../release.module.css";
 
@@ -31,35 +22,11 @@ const ST = msg.release.changeState;
 const RST = msg.release.status;
 const READY_QUERY = { isLoading: false, isFetching: false, error: null, refetch: () => undefined };
 
-type ActionKind = "release" | "retry-batch" | "abandon-remaining" | "accept" | "cancel";
-
 export function ChangeDetailPage() {
   const env = useRequiredEnvId();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const perms = usePermissions(env);
-
-  const canExec = perms.has("release.change:execute");
-  const canAccept = perms.has("release.change:accept") || canExec;
-
   const query = useChange(env, id);
-  const [modal, setModal] = useState<{ kind: ActionKind; label: string } | null>(null);
-  const [reason, setReason] = useState("");
-
-  const act = useAction(
-    ({ kind, text, revision }: { kind: ActionKind; text: string; revision: number }) =>
-      kind === "retry-batch" || kind === "abandon-remaining"
-        ? executeChangeNamedAction(env, id ?? "", kind, { revision, reason: text })
-        : executeChangeAction(env, id ?? "", { action: kind, revision, reason: text }),
-    {
-      invalidate: [releaseKeys.change(env, id ?? ""), releaseKeys.changes(env)],
-      success: D.actionDone,
-      onSuccess: () => {
-        setModal(null);
-        setReason("");
-      },
-    },
-  );
 
   if (query.isLoading) {
     return (
@@ -74,7 +41,6 @@ export function ChangeDetailPage() {
   }
 
   const { plan, batches, history } = query.data;
-  const totalBatches = (plan.spec?.batches ?? []).length;
 
   const batchCols: Column<ChangeBatch>[] = [
     { key: "idx", title: D.batchCols.index, width: 96, render: (_, r) => C.batchLabel(r.index) },
@@ -95,12 +61,6 @@ export function ChangeDetailPage() {
     },
   ];
 
-  const canReleaseNext = canExec && (plan.state === "approved" || plan.state === "paused") && plan.nextBatch < totalBatches;
-  const canRetryBatch = canExec && (plan.state === "failed" || plan.state === "paused");
-  const canAbandonRem = canExec && (plan.state === "paused" || plan.state === "failed") && plan.nextBatch < totalBatches;
-  const canAcceptNow = canAccept && plan.state === "review";
-  const canCancelNow = canExec && !["accepted", "rejected", "cancelled"].includes(plan.state);
-
   return (
     <SplitCard>
       <Pane width="side">
@@ -118,42 +78,10 @@ export function ChangeDetailPage() {
       </Pane>
 
       <Pane>
-        <CardHead
-          title={plan.spec?.name || plan.id}
-          line
-          extra={
-            <HStack>
-              {canReleaseNext && (
-                <Button type="primary" onClick={() => setModal({ kind: "release", label: D.actions.release })}>
-                  {D.actions.release}
-                </Button>
-              )}
-              {canRetryBatch && (
-                <Button onClick={() => setModal({ kind: "retry-batch", label: D.actions.retryBatch })}>
-                  {D.actions.retryBatch}
-                </Button>
-              )}
-              {canAbandonRem && (
-                <Button onClick={() => setModal({ kind: "abandon-remaining", label: D.actions.abandonRemaining })}>
-                  {D.actions.abandonRemaining}
-                </Button>
-              )}
-              {canAcceptNow && (
-                <Button type="primary" onClick={() => setModal({ kind: "accept", label: D.actions.accept })}>
-                  {D.actions.accept}
-                </Button>
-              )}
-              {canCancelNow && (
-                <Button danger onClick={() => setModal({ kind: "cancel", label: D.actions.cancel })}>
-                  {D.actions.cancel}
-                </Button>
-              )}
-            </HStack>
-          }
-        />
-
+        <CardHead title={plan.spec?.name || plan.id} line />
         <CardBody scroll>
           <VStack gap={20}>
+            <Notice type="info">{D.readOnlyNote}</Notice>
             <SectionTitle>{D.batchesTitle}</SectionTitle>
             <DataTable<ChangeBatch> columns={batchCols} data={batches} rowKey={(r) => `${r.index}:${r.releaseId}`} query={READY_QUERY} empty={{ title: D.noBatches }} />
 
@@ -173,25 +101,6 @@ export function ChangeDetailPage() {
           </VStack>
         </CardBody>
       </Pane>
-
-      <FormModal
-        open={modal !== null}
-        title={modal ? D.reasonTitle(modal.label) : ""}
-        submitText={modal?.label ?? msg.common.ok}
-        submitting={act.isPending}
-        onClose={() => {
-          setModal(null);
-          setReason("");
-        }}
-        onSubmit={() => {
-          if (!modal || reason.trim().length < 2) return;
-          void act.mutateAsync({ kind: modal.kind, text: reason.trim(), revision: plan.revision });
-        }}
-      >
-        <VStack gap={8}>
-          <Input.TextArea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder={D.reasonLabel} />
-        </VStack>
-      </FormModal>
     </SplitCard>
   );
 }

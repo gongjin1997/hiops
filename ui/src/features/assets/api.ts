@@ -133,13 +133,19 @@ export const useHostRequests = (env: string, id: string) =>
 export const registerHostUse = (env: string, id: string, purpose: string) =>
   api.post<HostRequest>(envApi(env, `/hosts/${enc(id)}/requests`), { purpose, reason: purpose }, { idempotencyKey: newIdempotencyKey() });
 
-/** 归还（或撤回未生效的登记）：资产命令 request.return / request.withdraw。 */
-export const closeHostUse = (env: string, req: HostRequest, reason: string) =>
-  api.post<{ id: string }>(
-    envApi(env, "/inventory/commands"),
-    { action: req.state === "requested" ? "request.withdraw" : "request.return", id: req.id, revision: req.revision, reason },
-    { idempotencyKey: newIdempotencyKey() },
-  );
+/** 归还（已生效登记走直接归还接口；历史待处理登记走撤回命令）。 */
+export const closeHostUse = (env: string, hostId: string, req: HostRequest, reason: string) =>
+  req.state === "requested"
+    ? api.post<{ id: string }>(
+        envApi(env, "/inventory/commands"),
+        { action: "request.withdraw", id: req.id, revision: req.revision, reason },
+        { idempotencyKey: newIdempotencyKey() },
+      )
+    : api.post<HostRequest>(
+        envApi(env, `/hosts/${enc(hostId)}/requests/${enc(req.id)}/return`),
+        { reason },
+        { idempotencyKey: newIdempotencyKey() },
+      );
 
 /** 资产属性的修改历史（来自审计）；没有历史时服务端返回 404，这里当作空列表。 */
 export const useObjectHistory = (env: string, id: string) =>

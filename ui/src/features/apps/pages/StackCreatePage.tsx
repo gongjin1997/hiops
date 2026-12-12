@@ -9,7 +9,7 @@ import { HostPicker } from "@/components/HostPicker/HostPicker";
 import { Grid, HStack, Label, SectionTitle, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
 import { useConfirm } from "@/components/Overlay/Confirm";
-import { envHref, normalizeEnvClass, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
+import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
 import { appsKeys, createStack, useTemplate, useTemplates } from "../api";
@@ -21,7 +21,7 @@ const C = msg.apps.stacks.createPage;
 export function StackCreatePage() {
   const env = useRequiredEnvId();
   const { env: envObj } = useCurrentEnvironment();
-  const isProd = normalizeEnvClass(envObj?.class) === "production";
+  const prod = productionConfirmMeta(envObj, env);
   const navigate = useNavigate();
   const [sp] = useSearchParams();
   const confirm = useConfirm();
@@ -51,12 +51,13 @@ export function StackCreatePage() {
   }, [templateDetail.data, paramValues]);
 
   const submitMutation = useAction(
-    () =>
+    (confirmEnvironment?: string) =>
       createStack(env, {
         name: name.trim() || generateStackName(),
         templateId,
         serviceName: serviceName.trim() || undefined,
         parameters: paramValues,
+        confirmEnvironment,
       }),
     {
       invalidate: [appsKeys.stacks(env)],
@@ -74,19 +75,17 @@ export function StackCreatePage() {
       void message.error(C.missingParams(missingRequired.length));
       return;
     }
-    if (isProd) {
+    if (prod.isProd) {
       await confirm({
         title: C.prodConfirmTitle(name.trim() || templateId),
         content: C.prodConfirmBody,
         okText: C.submit,
-        danger: true,
-        typeToConfirm: envObj?.name || env,
-        productionLabel: envObj?.name || env,
-        onOk: () => submitMutation.mutateAsync(),
+        ...prod.confirmProps,
+        onOk: () => submitMutation.mutateAsync(prod.confirmEnvironment),
       });
       return;
     }
-    await submitMutation.mutateAsync();
+    await submitMutation.mutateAsync(undefined);
   };
 
   return (

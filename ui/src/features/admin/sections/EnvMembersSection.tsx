@@ -62,7 +62,7 @@ export function EnvMembersSection({ envId }: { envId: string }) {
       key: "level",
       title: M.cols.level,
       width: 120,
-      render: (_, r) => <Tag outline>{C.levels[normalizeEnvRole(r.role)] ?? r.role}</Tag>,
+      render: (_, r) => <Tag outline>{C.levels[normalizeEnvRole(r.role, r.level)] ?? r.role}</Tag>,
     },
     {
       key: "status",
@@ -251,7 +251,7 @@ function AdjustLevelModal({
   member: EnvironmentMember;
   onClose: () => void;
 }) {
-  const [role, setRole] = useState<EnvLevelRole>(normalizeEnvRole(member.role));
+  const [role, setRole] = useState<EnvLevelRole>(normalizeEnvRole(member.role, member.level));
   const save = useAction(() => adminApi.setEnvMember(envId, member.id, role), {
     invalidate: [adminKeys.envMembers(envId)],
     success: M.levelUpdated,

@@ -20,12 +20,12 @@ import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
 import {
   acceptanceReportUrl,
-  approveVersionScripts,
   deliveryKeys,
   executeProjectAction,
   exportReturnPackage,
   generateProjectPlan,
   registerVersionArtifacts,
+  registerVersionScripts,
   runSitePrecheck,
   signoffAcceptanceReport,
   updateProjectConfig,
@@ -61,15 +61,15 @@ interface StepBodyProps {
   stepKey: string;
   canWrite: boolean;
   canExec: boolean;
-  canApproveScript: boolean;
+  canRegisterScript: boolean;
 }
 
-export function ProjectStepBody({ env, project, stepKey, canWrite, canExec, canApproveScript }: StepBodyProps) {
+export function ProjectStepBody({ env, project, stepKey, canWrite, canExec, canRegisterScript }: StepBodyProps) {
   if (stepKey === "scene_confirm") {
     return <SceneConfirmStep env={env} project={project} canWrite={canWrite} />;
   }
   if (stepKey === "version_scripts") {
-    return <VersionScriptsStep env={env} project={project} canApprove={canApproveScript} canWrite={canWrite} />;
+    return <VersionScriptsStep env={env} project={project} canRegister={canRegisterScript} canWrite={canWrite} />;
   }
   if (stepKey === "site_plan_params") {
     return <SitePlanVerifyStep env={env} project={project} />;
@@ -219,19 +219,19 @@ function SceneConfirmStep({ env, project, canWrite }: { env: string; project: De
 function VersionScriptsStep({
   env,
   project,
-  canApprove,
+  canRegister,
   canWrite,
 }: {
   env: string;
   project: DeliveryProject;
-  canApprove: boolean;
+  canRegister: boolean;
   canWrite: boolean;
 }) {
   const scripts = useVersionScripts(env, project.targetVersionId || undefined, !!project.targetVersionId);
 
-  const approveAll = useAction(() => approveVersionScripts(env, project.targetVersionId), {
+  const registerAll = useAction(() => registerVersionScripts(env, project.targetVersionId), {
     invalidate: [deliveryKeys.versionScripts(env, project.targetVersionId), deliveryKeys.project(env, project.id)],
-    success: D.scripts.approvedAll,
+    success: D.scripts.registeredAll,
   });
   const regArtifacts = useAction(() => registerVersionArtifacts(env, project.targetVersionId), {
     success: D.scripts.registeredArtifacts,
@@ -269,9 +269,9 @@ function VersionScriptsStep({
                 {D.scripts.registerArtifacts}
               </Button>
             )}
-            {canApprove && project.targetVersionId && !scripts.data?.allApproved && (
-              <Button size="small" type="primary" loading={approveAll.isPending} onClick={() => void approveAll.mutateAsync()}>
-                {D.scripts.approveAll}
+            {canRegister && project.targetVersionId && !scripts.data?.allApproved && (
+              <Button size="small" type="primary" loading={registerAll.isPending} onClick={() => void registerAll.mutateAsync()}>
+                {D.scripts.registerAll}
               </Button>
             )}
           </HStack>

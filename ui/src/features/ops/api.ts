@@ -51,7 +51,7 @@ export interface KernelRun {
 
 export const dispatchOpsFile = (
   env: string,
-  body: { name?: string; hosts: string[]; path: string; content: string; executeUser?: string; group?: string; mode?: number },
+  body: { name?: string; hosts: string[]; path: string; content: string; executeUser?: string; group?: string; mode?: number; confirmEnvironment?: string },
 ) => api.post<KernelRun>(envApi(env, "/ops/file-dispatch"), body, { idempotencyKey: newIdempotencyKey() });
 
 export const collectOpsFile = (env: string, body: { name?: string; hosts: string[]; path: string }) =>
@@ -59,7 +59,7 @@ export const collectOpsFile = (env: string, body: { name?: string; hosts: string
 
 export const executeOpsCommand = (
   env: string,
-  body: { name?: string; hosts: string[]; scriptName: string; scriptDigest: string; scriptType: string; executeUser?: string; timeout?: number },
+  body: { name?: string; hosts: string[]; scriptName: string; scriptDigest: string; scriptType: string; executeUser?: string; timeout?: number; confirmEnvironment?: string },
 ) => api.post<KernelRun>(envApi(env, "/ops/commands"), body, { idempotencyKey: newIdempotencyKey() });
 
 // ───────────── 统一执行记录与内核控制 ─────────────
@@ -150,11 +150,6 @@ export const useOpsScripts = (env: string) =>
 
 export const saveOpsScript = (env: string, id: string | undefined, body: OpsScriptInput) =>
   id ? api.put<OpsScript>(envApi(env, `/ops/scripts/${enc(id)}`), body) : api.post<OpsScript>(envApi(env, "/ops/scripts"), body);
-
-export const submitOpsScript = (env: string, id: string) => api.post<OpsScript>(envApi(env, `/ops/scripts/${enc(id)}/actions/submit`), {});
-
-export const approveOpsScript = (env: string, id: string, sha256: string) =>
-  api.post<OpsScript>(envApi(env, `/ops/scripts/${enc(id)}/actions/approve`), { sha256 });
 
 export const revokeOpsScript = (env: string, id: string, comment = "") =>
   api.post<OpsScript>(envApi(env, `/ops/scripts/${enc(id)}/actions/revoke`), { comment });

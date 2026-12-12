@@ -406,7 +406,7 @@ function UsageTab({ env, host }: { env: string; host: Host }) {
     },
   });
 
-  const giveBack = useAction((req: HostRequest) => closeHostUse(env, req, U.giveBackReason), {
+  const giveBack = useAction((req: HostRequest) => closeHostUse(env, host.id, req, U.giveBackReason), {
     invalidate: [assetKeys.hostRequests(env, host.id), assetKeys.host(env, host.id), assetKeys.hosts(env)],
     success: U.returned,
   });
@@ -414,7 +414,12 @@ function UsageTab({ env, host }: { env: string; host: Host }) {
   const cols: Column<HostRequest>[] = [
     { key: "user", title: U.cols.user, width: 140, render: (_, r) => r.requesterName || r.requester },
     { key: "purpose", title: U.cols.purpose, render: (_, r) => r.purpose || msg.common.empty },
-    { key: "state", title: U.cols.state, width: 112, render: (_, r) => <Tag outline>{r.state}</Tag> },
+    {
+      key: "state",
+      title: U.cols.state,
+      width: 112,
+      render: (_, r) => <Tag outline>{(msg.status.resourceRequest as Record<string, string>)[r.state] ?? r.state}</Tag>,
+    },
     { key: "updated", title: U.cols.updated, width: 176, render: (_, r) => <Time value={r.updatedAt} /> },
   ];
 

@@ -223,7 +223,7 @@ export const executeProjectAction = (
   env: string,
   id: string,
   action: string,
-  body: { planItemId?: string; stepKey?: string; reason?: string; forceStop?: boolean; useLatestParams?: boolean } = {},
+  body: { planItemId?: string; stepKey?: string; reason?: string; forceStop?: boolean; useLatestParams?: boolean; confirmEnvironment?: string } = {},
 ) => api.post<DeliveryProject | AcceptanceReport>(envApi(env, `/delivery/projects/${enc(id)}/actions/${enc(action)}`), body, { idempotencyKey: newIdempotencyKey() });
 
 export const useAcceptanceReport = (env: string, id: string | undefined, enabled: boolean) =>
@@ -400,8 +400,8 @@ export const useVersionScripts = (env: string, versionId: string | undefined, en
     retry: false,
   });
 
-export const approveVersionScripts = (env: string, versionId: string) =>
-  api.post<VersionScriptsView>(envApi(env, `/product-versions/${enc(versionId)}/scripts/approve`), {}, { idempotencyKey: newIdempotencyKey() });
+export const registerVersionScripts = (env: string, versionId: string) =>
+  api.post<VersionScriptsView>(envApi(env, `/product-versions/${enc(versionId)}/scripts/register`), {}, { idempotencyKey: newIdempotencyKey() });
 
 export const registerVersionArtifacts = (env: string, versionId: string) =>
   api.post<Record<string, unknown>>(envApi(env, `/product-versions/${enc(versionId)}/register-artifacts`), {}, { idempotencyKey: newIdempotencyKey() });

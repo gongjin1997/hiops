@@ -27,6 +27,9 @@ walk(root);
 const forbiddenPaths = [
   "/account/activate",
   "/approvals",
+  "/actions/approve",
+  "/scripts/approve",
+  "/actions/submit",
   "/system/roles",
   "/system/groups",
   "/system/service-accounts",

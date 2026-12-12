@@ -310,11 +310,15 @@ export const useStackLogs = (env: string, id: string | undefined, running: boole
     refetchInterval: running ? 3_000 : false,
   });
 
-export const createStack = (env: string, body: { name?: string; templateId: string; serviceName?: string; parameters?: Record<string, string> }) =>
+export const createStack = (env: string, body: { name?: string; templateId: string; serviceName?: string; parameters?: Record<string, string>; confirmEnvironment?: string }) =>
   api.post<DeployStack>(envApi(env, "/deploy/stacks"), body, { idempotencyKey: newIdempotencyKey() });
 
-export const executeStackAction = (env: string, id: string, action: "cancel" | "retry" | "resume", body: { stepId?: string; rationale?: string } = {}) =>
-  api.post<DeployStack>(envApi(env, `/deploy/stacks/${enc(id)}/actions/${action}`), body, { idempotencyKey: newIdempotencyKey() });
+export const executeStackAction = (
+  env: string,
+  id: string,
+  action: "cancel" | "retry" | "resume",
+  body: { stepId?: string; rationale?: string; confirmEnvironment?: string } = {},
+) => api.post<DeployStack>(envApi(env, `/deploy/stacks/${enc(id)}/actions/${action}`), body, { idempotencyKey: newIdempotencyKey() });
 
 export const useStackOps = (env: string, stackId: string | undefined, enabled: boolean) =>
   useQuery({
@@ -324,8 +328,8 @@ export const useStackOps = (env: string, stackId: string | undefined, enabled: b
     retry: false,
   });
 
-export const runStackOpsCommand = (env: string, stackId: string, commandName: string) =>
-  api.post<Record<string, unknown>>(envApi(env, `/deploy/stacks/${enc(stackId)}/ops/commands/${enc(commandName)}/run`), {});
+export const runStackOpsCommand = (env: string, stackId: string, commandName: string, body: { confirmEnvironment?: string } = {}) =>
+  api.post<Record<string, unknown>>(envApi(env, `/deploy/stacks/${enc(stackId)}/ops/commands/${enc(commandName)}/run`), body);
 
 export const triggerStackOpsStatusCheck = (env: string, stackId: string) =>
   api.post<Record<string, unknown>>(envApi(env, `/deploy/stacks/${enc(stackId)}/ops/status/check`), {});

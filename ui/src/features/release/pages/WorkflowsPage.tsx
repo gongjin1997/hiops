@@ -15,7 +15,7 @@ import { StatusDot, Tag } from "@/components/Status/Status";
 import { CardTabs } from "@/components/Tabs/Tabs";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { usePermissions } from "@/lib/auth";
-import { envHref, useRequiredEnvId } from "@/lib/env";
+import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
@@ -37,6 +37,8 @@ const ST = msg.release.status;
 
 export function WorkflowsPage({ tab = "runs" }: { tab?: "runs" | "templates" }) {
   const env = useRequiredEnvId();
+  const { env: envObj } = useCurrentEnvironment();
+  const prod = productionConfirmMeta(envObj, env);
   const navigate = useNavigate();
   const perms = usePermissions(env);
   const confirm = useConfirm();
@@ -63,7 +65,8 @@ export function WorkflowsPage({ tab = "runs" }: { tab?: "runs" | "templates" }) 
   );
 
   const startRun = useAction(
-    ({ template, revision }: { template: string; revision: number }) => startWorkflowRun(env, { template, revision }),
+    ({ template, revision, confirmEnvironment }: { template: string; revision: number; confirmEnvironment?: string }) =>
+      startWorkflowRun(env, { template, revision, confirmEnvironment }),
     {
       invalidate: [releaseKeys.workflows(env)],
       success: W.started,
@@ -167,8 +170,10 @@ export function WorkflowsPage({ tab = "runs" }: { tab?: "runs" | "templates" }) 
                   onClick: () =>
                     void confirm({
                       title: W.startTitle(r.name, r.revision),
+                      content: prod.isProd ? W.prodStartBody : undefined,
                       okText: W.startConfirm,
-                      onOk: () => startRun.mutateAsync({ template: r.id, revision: r.revision }),
+                      ...prod.confirmProps,
+                      onOk: () => startRun.mutateAsync({ template: r.id, revision: r.revision, confirmEnvironment: prod.confirmEnvironment }),
                     }),
                 }
               : false,
@@ -264,7 +269,7 @@ export function WorkflowsPage({ tab = "runs" }: { tab?: "runs" | "templates" }) 
                       className={s.selectMed}
                       value={st.kind}
                       onChange={(kind) => setSteps((prev) => prev.map((x, i) => (i === idx ? { ...x, kind, deliveryProjectId: undefined } : x)))}
-                      options={["checkpoint", "delivery_plan", "change"].map((k) => ({ value: k, label: W.stepKinds[k] }))}
+                      options={["checkpoint", "delivery_plan"].map((k) => ({ value: k, label: W.stepKinds[k] }))}
                     />
                     {steps.length > 1 && (
                       <Button size="small" type="text" danger icon={<Trash2 size={14} />} onClick={() => setSteps((prev) => prev.filter((_, i) => i !== idx))} />

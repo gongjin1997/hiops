@@ -17,8 +17,8 @@ import { envHref, useRequiredEnvId } from "@/lib/env";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
 import {
-  approveVersionScripts,
   deliveryKeys,
+  registerVersionScripts,
   useEnvVersions,
   useProductVersion,
   useVersionDiff,
@@ -38,7 +38,7 @@ export function VersionDetailPage() {
   const env = useRequiredEnvId();
   const { id, tab = "services" } = useParams<{ id: string; tab?: string }>();
   const perms = usePermissions(env);
-  const canApprove = perms.has("ops.script:approve");
+  const canRegister = perms.has("ops.script:write");
   const [compareId, setCompareId] = useState<string | undefined>(undefined);
 
   const ver = useProductVersion(id);
@@ -46,9 +46,9 @@ export function VersionDetailPage() {
   const envScripts = useVersionScripts(env, id, tab === "scripts");
   const diff = useVersionDiff(compareId, id);
 
-  const approveAll = useAction(() => approveVersionScripts(env, id ?? ""), {
+  const registerAll = useAction(() => registerVersionScripts(env, id ?? ""), {
     invalidate: [deliveryKeys.versionScripts(env, id ?? "")],
-    success: D.scripts.approvedAll,
+    success: D.scripts.registeredAll,
   });
 
   if (ver.isLoading) {
@@ -163,10 +163,10 @@ export function VersionDetailPage() {
           )}
           {tab === "scripts" && (
             <VStack gap={16}>
-              {canApprove && envScripts.data && !envScripts.data.allApproved && (
+              {canRegister && envScripts.data && !envScripts.data.allApproved && (
                 <HStack>
-                  <Button type="primary" loading={approveAll.isPending} onClick={() => void approveAll.mutateAsync()}>
-                    {D.scripts.approveAll}
+                  <Button type="primary" loading={registerAll.isPending} onClick={() => void registerAll.mutateAsync()}>
+                    {D.scripts.registerAll}
                   </Button>
                 </HStack>
               )}

@@ -2,6 +2,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useParams } from "react-router";
 import { api, enc } from "@/lib/request/client";
+import { msg } from "@/i18n";
 import type { Tone } from "@/lib/status";
 
 export type EnvClass = "production" | "staging" | "development" | "custom";
@@ -67,6 +68,32 @@ export const ENV_CLASS_TONE: Record<EnvClass, Tone> = {
 
 export const normalizeEnvClass = (c: string | undefined): EnvClass =>
   c === "production" || c === "staging" || c === "development" ? c : "custom";
+
+/** 生产环境 L3 二次确认参数（DESIGN.md 8.3 & Z6）：非生产环境返回空字段，生产环境要求输入环境名称确认。 */
+export function productionConfirmMeta(envObj: Environment | undefined, fallbackEnvId: string): {
+  isProd: boolean;
+  confirmEnvironment?: string;
+  confirmProps: {
+    danger?: boolean;
+    typeToConfirm?: string;
+    typeKind?: "environment";
+    productionLabel?: string;
+  };
+} {
+  const isProd = normalizeEnvClass(envObj?.class) === "production";
+  if (!isProd) return { isProd: false, confirmEnvironment: undefined, confirmProps: {} };
+  const name = envObj?.name || fallbackEnvId;
+  return {
+    isProd: true,
+    confirmEnvironment: name,
+    confirmProps: {
+      danger: true,
+      typeToConfirm: name,
+      typeKind: "environment",
+      productionLabel: msg.common.productionTarget(name),
+    },
+  };
+}
 
 /** 环境面板的排序：生产、预发布、开发、自定义，同类按名称。 */
 export function sortEnvironments(list: Environment[]): Environment[] {
