@@ -252,7 +252,7 @@ function UserSessionsSection({ user }: { user: AdminAccount }) {
 function UserTokensSection({ user }: { user: AdminAccount }) {
   const perms = usePermissions(undefined);
   const confirm = useConfirm();
-  const canRevoke = perms.has("system.service_account:write") || perms.has("system.user:write");
+  const canRevoke = perms.has("system.user:write");
   const tokens = useAdminTokens(user.id);
 
   const revoke = useAction((id: string) => adminApi.revokeToken(id), {

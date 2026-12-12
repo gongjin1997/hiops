@@ -41,7 +41,7 @@ export function Component() {
       />
       <Route
         path="tokens"
-        element={<RequirePerm any={["system.user:read", "system.service_account:write"]}><TokensPage /></RequirePerm>}
+        element={<RequirePerm any={["system.user:read"]}><TokensPage /></RequirePerm>}
       />
       <Route
         path="navigation"

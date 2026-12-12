@@ -22,7 +22,7 @@ const TK = msg.admin.tokens;
 export function TokensPage() {
   const perms = usePermissions(undefined);
   const confirm = useConfirm();
-  const canRevoke = perms.has("system.service_account:write") || perms.has("system.user:write");
+  const canRevoke = perms.has("system.user:write");
   const list = useListState({ filterKeys: ["status"] });
 
   const tokens = useAdminTokens();

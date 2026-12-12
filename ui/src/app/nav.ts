@@ -53,7 +53,7 @@ export const NAV: NavGroup[] = [
     key: "delivery", backendKey: "delivery", label: N.delivery, icon: Box, scope: "env",
     children: [
       leaf("delivery.projects", "delivery.projects", "delivery/projects", ["delivery.project:read"], ["delivery/ledger"]),
-      leaf("delivery.versions", "delivery.versions", "delivery/versions", ["delivery.version:read"]),
+      leaf("delivery.versions", "delivery.versions", "delivery/versions", ["delivery.project:read"]),
       leaf("delivery.params", "delivery.params", "delivery/params", ["delivery.param:read"]),
       leaf("delivery.rules", "delivery.rules", "delivery/artifact-rules", ["delivery.project:read"]),
       leaf("delivery.catalog", "delivery.catalog", "delivery/service-catalog", ["delivery.project:read"]),

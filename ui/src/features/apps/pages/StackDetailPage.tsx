@@ -46,7 +46,7 @@ export function StackDetailPage() {
   const { message } = AntdApp.useApp();
 
   const canExec = perms.has("deploy.stack:execute");
-  const canOps = perms.has("deploy.stack-ops:execute") || canExec;
+  const canOps = perms.has("deploy.stackops:execute") || canExec;
 
   const [tab, setTab] = useState("execution");
   const [selectedStepId, setSelectedStepId] = useState("");

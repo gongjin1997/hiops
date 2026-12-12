@@ -85,7 +85,7 @@ export function HomePage() {
   const executions = useHomeAttentionExecutions(env, canExecRead);
   const hosts = useHomeHosts(env, canHosts);
   const integSignals = usePlatformIntegrationSignals(isAdmin && perms.has("system.integration:read"));
-  const versionCount = useProductVersionsCount(isAdmin && perms.has("delivery.version:read"));
+  const versionCount = useProductVersionsCount(isAdmin);
 
   // 现场准备进度（仅平台管理员可见；全部就绪后自动收起）
   const readinessItems = useMemo(() => {

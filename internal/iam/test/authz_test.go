@@ -167,8 +167,8 @@ func TestCanonicalNavigationAndPermissionComputation(t *testing.T) {
 			childCount++
 		}
 	}
-	if topCount != 12 || childCount != 42 {
-		t.Fatalf("expected 12 top-level and 42 second-level menus, got %d and %d", topCount, childCount)
+	if topCount != 12 || childCount != 43 {
+		t.Fatalf("expected 12 top-level and 43 second-level menus, got %d and %d", topCount, childCount)
 	}
 
 	keySet := func(nodes []menu.NavigationNode) map[string]bool {
@@ -202,7 +202,7 @@ func TestCanonicalNavigationAndPermissionComputation(t *testing.T) {
 	// 3. env_viewer sees env read menus, NOT audit, NOT approvals, NOT ops execute items, NOT system.
 	evDef, _ := perm.BuiltinRoleByCode(perm.RoleEnvViewer)
 	evNav := keySet(menu.ComputeNavigation(nil, evDef.Permissions, "main", nil))
-	if !evNav["overview"] || !evNav["delivery.projects"] || !evNav["ops.records"] {
+	if !evNav["overview"] || !evNav["delivery.projects"] || !evNav["delivery.versions"] || !evNav["ops.records"] {
 		t.Fatalf("env_viewer missing read menus: %v", evNav)
 	}
 	if evNav["audit"] || evNav["approvals"] || evNav["ops.command"] || evNav["system"] {

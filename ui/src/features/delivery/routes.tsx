@@ -12,7 +12,7 @@ import { ServiceCatalogPage } from "./pages/ServiceCatalogPage";
 
 const READ_PROJECT = ["delivery.project:read"];
 const WRITE_PROJECT = ["delivery.project:write"];
-const READ_VERSION = ["delivery.version:read"];
+const READ_VERSION = ["delivery.project:read"];
 const READ_PARAM = ["delivery.param:read"];
 
 export function Component() {

@@ -76,8 +76,9 @@ func CanonicalNavigationDefs() []NavigationItemDef {
 		{Key: "audit", DefaultName: "审计日志", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/audit", RequiredAnyOf: []string{perm.PermAuditLogRead}, DefaultOrder: 110},
 		{Key: "system", DefaultName: "系统管理", Scope: perm.ScopePlatform, Path: "/console/admin", DefaultOrder: 120},
 
-		// 交付管理 (4)
+		// 交付管理 (5)
 		{Key: "delivery.projects", ParentKey: "delivery", DefaultName: "交付工程", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/delivery/projects", RequiredAnyOf: []string{perm.PermDeliveryProjectRead}, DefaultOrder: 10},
+		{Key: "delivery.versions", ParentKey: "delivery", DefaultName: "产品版本", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/delivery/versions", RequiredAnyOf: []string{perm.PermDeliveryProjectRead}, DefaultOrder: 15},
 		{Key: "delivery.params", ParentKey: "delivery", DefaultName: "工程参数", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/delivery/params", RequiredAnyOf: []string{perm.PermDeliveryParamRead}, DefaultOrder: 20},
 		{Key: "delivery.rules", ParentKey: "delivery", DefaultName: "制品规则", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/delivery/rules", RequiredAnyOf: []string{perm.PermDeliveryProjectRead}, DefaultOrder: 30},
 		{Key: "delivery.catalog", ParentKey: "delivery", DefaultName: "服务目录", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/delivery/catalog", RequiredAnyOf: []string{perm.PermDeliveryProjectRead}, DefaultOrder: 40},
