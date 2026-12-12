@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Button, Collapse, Form, Input, InputNumber, Select, Switch } from "antd";
 import { msg } from "@/i18n";
 import { Notice } from "@/components/Notice/Notice";
+import { FormActions } from "@/components/Overlay/Forms";
 import { StatusDot } from "@/components/Status/Status";
 import { usePermissions } from "@/lib/auth";
 import { errorText, useAction } from "@/lib/query/action";
@@ -186,16 +187,16 @@ function ObjectStoreEditor({
           ]}
         />
         {canWrite && (
-          <div className={s.inlineRow}>
-            <Button type="primary" htmlType="submit" loading={save.isPending}>
-              {C.save}
-            </Button>
+          <FormActions>
             {item?.configured && (
               <Button loading={test.isPending} onClick={() => test.mutate()}>
                 {C.test}
               </Button>
             )}
-          </div>
+            <Button type="primary" htmlType="submit" loading={save.isPending}>
+              {C.save}
+            </Button>
+          </FormActions>
         )}
       </Form>
     </div>
@@ -331,16 +332,16 @@ export function IntegrationsRegistrySection() {
             <Switch />
           </Form.Item>
           {canWrite && (
-            <div className={s.inlineRow}>
-              <Button type="primary" htmlType="submit" loading={save.isPending}>
-                {C.save}
-              </Button>
+            <FormActions>
               {item?.configured && (
                 <Button loading={test.isPending} onClick={() => test.mutate()}>
                   {C.test}
                 </Button>
               )}
-            </div>
+              <Button type="primary" htmlType="submit" loading={save.isPending}>
+                {C.save}
+              </Button>
+            </FormActions>
           )}
         </Form>
       </div>
@@ -446,16 +447,16 @@ export function IntegrationsDeliverySection() {
             <InputNumber min={0} max={3650} style={{ width: "100%" }} />
           </Form.Item>
           {canWrite && (
-            <div className={s.inlineRow}>
-              <Button type="primary" htmlType="submit" loading={save.isPending}>
-                {C.save}
-              </Button>
+            <FormActions>
               {item?.configured && (
                 <Button loading={test.isPending} onClick={() => test.mutate()}>
                   {C.test}
                 </Button>
               )}
-            </div>
+              <Button type="primary" htmlType="submit" loading={save.isPending}>
+                {C.save}
+              </Button>
+            </FormActions>
           )}
         </Form>
       </div>

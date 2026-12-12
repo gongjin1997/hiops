@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { Button, Form, Input, InputNumber, Select, Switch } from "antd";
 import { msg } from "@/i18n";
 import { Notice } from "@/components/Notice/Notice";
+import { FormActions } from "@/components/Overlay/Forms";
 import { Tag } from "@/components/Status/Status";
 import { usePermissions } from "@/lib/auth";
 import { errorText, useAction } from "@/lib/query/action";
@@ -108,9 +109,11 @@ export function IntegrationsSecuritySection() {
             <InputNumber min={180} max={36500} style={{ width: "100%" }} />
           </Form.Item>
           {canWriteSec && (
-            <Button type="primary" htmlType="submit" loading={saveSec.isPending}>
-              {C.save}
-            </Button>
+            <FormActions>
+              <Button type="primary" htmlType="submit" loading={saveSec.isPending}>
+                {C.save}
+              </Button>
+            </FormActions>
           )}
         </Form>
       </div>
@@ -141,9 +144,11 @@ export function IntegrationsSecuritySection() {
                 <InputNumber min={1} max={168} style={{ width: "100%" }} />
               </Form.Item>
               {canWriteAuth && (
-                <Button type="primary" htmlType="submit" loading={saveAuth.isPending}>
-                  {C.save}
-                </Button>
+                <FormActions>
+                  <Button type="primary" htmlType="submit" loading={saveAuth.isPending}>
+                    {C.save}
+                  </Button>
+                </FormActions>
               )}
             </Form>
           </div>
@@ -209,9 +214,11 @@ export function IntegrationsRuntimeSection() {
             <InputNumber min={0} max={36500} style={{ width: "100%" }} />
           </Form.Item>
           {canWrite && (
-            <Button type="primary" htmlType="submit" loading={saveRt.isPending}>
-              {C.save}
-            </Button>
+            <FormActions>
+              <Button type="primary" htmlType="submit" loading={saveRt.isPending}>
+                {C.save}
+              </Button>
+            </FormActions>
           )}
         </Form>
       </div>
@@ -247,9 +254,11 @@ export function IntegrationsRuntimeSection() {
             <InputNumber min={1} max={8760} style={{ width: "100%" }} />
           </Form.Item>
           {canWrite && (
-            <Button type="primary" htmlType="submit" loading={saveRet.isPending}>
-              {C.save}
-            </Button>
+            <FormActions>
+              <Button type="primary" htmlType="submit" loading={saveRet.isPending}>
+                {C.save}
+              </Button>
+            </FormActions>
           )}
         </Form>
       </div>

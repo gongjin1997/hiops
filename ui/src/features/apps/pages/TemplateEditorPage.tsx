@@ -467,7 +467,7 @@ export function TemplateEditorPage() {
                 )}
 
                 {!readOnly && (
-                  <HStack>
+                  <HStack justify="end">
                     <Button type="primary" loading={saveOps.isPending} onClick={() => void saveOps.mutateAsync()}>
                       {E.ops.saveOps}
                     </Button>

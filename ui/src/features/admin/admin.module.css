@@ -5,6 +5,8 @@
 .sectionHead { display: flex; align-items: center; justify-content: space-between; gap: var(--hi-space-12); flex-wrap: wrap; }
 .sectionTitle { font-size: var(--hi-font-size-lg); font-weight: 600; margin: 0; }
 .formCard { max-width: 46rem; display: flex; flex-direction: column; gap: var(--hi-space-16); }
+/* 直接写在表单上的限宽：表单保持普通排布，字段间距只由字段自己的 24 决定（5.7） */
+.formNarrow { max-width: 46rem; }
 .inlineRow { display: flex; align-items: center; gap: var(--hi-space-8); flex-wrap: wrap; }
 .nameCell { display: flex; flex-direction: column; gap: var(--hi-space-2); }
 .subText { color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-xs); }

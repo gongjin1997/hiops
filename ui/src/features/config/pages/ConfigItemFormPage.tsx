@@ -4,10 +4,10 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { Button, Form, Input, Select, Switch } from "antd";
 import { msg } from "@/i18n";
-import { Pane, SplitCard } from "@/components/Card/Card";
+import { Card, CardBody, CardFoot, CardHead } from "@/components/Card/Card";
 import { Descriptions } from "@/components/Info/Info";
 import { Notice } from "@/components/Notice/Notice";
-import { FormPage, useUnsavedGuard } from "@/components/Overlay/Forms";
+import { AsideSection, FormColumns, useUnsavedGuard } from "@/components/Overlay/Forms";
 import { ObjectGone } from "@/components/Guard/Guard";
 import { PageState } from "@/components/States/States";
 import { Mono } from "@/components/Display/Display";
@@ -16,7 +16,6 @@ import { usePageCrumbs } from "@/lib/page/meta";
 import { useAction, errorText } from "@/lib/query/action";
 import { configApi, configKeys, useConfigItemHistory, useConfigItems, useConfigLabels, type ConfigItemInput } from "../api";
 import { useEnvAccess } from "../util";
-import s from "../config.module.css";
 
 const T = msg.config;
 
@@ -90,15 +89,23 @@ function ItemForm({ env, id, initial }: { env: string; id?: string; initial?: { 
   const nextRev = (history.data?.items[0]?.revision ?? 0) + 1;
 
   return (
-    <SplitCard>
-      <Pane>
-        <FormPage
-          error={save.error ? errorText(save.error) : undefined}
-          actions={
-            <>
-              <Button type="primary" loading={save.isPending} onClick={() => form.submit()}>{editing ? T.itemForm.save : T.itemForm.create}</Button>
-              <Button onClick={() => navigate(-1)} disabled={save.isPending}>{msg.common.cancel}</Button>
-            </>
+    <Card fill>
+      <CardHead title={editing ? T.itemForm.editTitle(initial?.key ?? "") : T.itemForm.newTitle} line />
+      <CardBody form scroll>
+        <FormColumns
+          aside={
+            <AsideSection title={T.itemForm.summary}>
+              <Descriptions
+                columns={1}
+                items={[
+                  { label: T.itemForm.key, value: keyText ? <Mono>{keyText}</Mono> : msg.common.empty },
+                  { label: T.itemForm.group, value: labelName },
+                  { label: T.items.cols.attrs, value: sensitive ? T.items.encrypted : T.items.plain },
+                  editing && { label: T.itemDetail.revisions, value: T.itemDetail.revision(nextRev) },
+                ]}
+              />
+              <Notice type="info">{editing ? T.itemForm.revisionNext : T.itemForm.summaryHint}</Notice>
+            </AsideSection>
           }
         >
           <Form form={form} layout="vertical" onFinish={(v) => save.mutate(v)} onValuesChange={() => setDirty(true)}>
@@ -123,23 +130,13 @@ function ItemForm({ env, id, initial }: { env: string; id?: string; initial?: { 
               <Input.TextArea autoSize={{ minRows: 2, maxRows: 5 }} maxLength={1024} />
             </Form.Item>
           </Form>
-        </FormPage>
-      </Pane>
-      <Pane width="side">
-        <div className={s.side}>
-          <div className={s.sideTitle}>{T.itemForm.summary}</div>
-          <Descriptions
-            columns={1}
-            items={[
-              { label: T.itemForm.key, value: keyText ? <Mono>{keyText}</Mono> : msg.common.empty },
-              { label: T.itemForm.group, value: labelName },
-              { label: T.items.cols.attrs, value: sensitive ? T.items.encrypted : T.items.plain },
-              editing && { label: T.itemDetail.revisions, value: T.itemDetail.revision(nextRev) },
-            ]}
-          />
-          <Notice type="info">{editing ? T.itemForm.revisionNext : T.itemForm.summaryHint}</Notice>
-        </div>
-      </Pane>
-    </SplitCard>
+          {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
+        </FormColumns>
+      </CardBody>
+      <CardFoot>
+        <Button onClick={() => navigate(-1)} disabled={save.isPending}>{msg.common.cancel}</Button>
+        <Button type="primary" loading={save.isPending} onClick={() => form.submit()}>{editing ? T.itemForm.save : T.itemForm.create}</Button>
+      </CardFoot>
+    </Card>
   );
 }

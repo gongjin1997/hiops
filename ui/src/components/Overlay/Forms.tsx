@@ -57,21 +57,13 @@ export function useCloseGuard(dirty: boolean, onClose: () => void) {
   };
 }
 
-/** 页面表单（P5）：主卡片撑满，表单在卡片里滚动；最宽 640，表格式输入可以放宽到 960。 */
-export function FormPage({ children, actions, error, wide }: { children: ReactNode; actions: ReactNode; error?: ReactNode; wide?: boolean }) {
-  return (
-    <div className={s.formPage}>
-      <div className={wide ? s.formWide : s.formInner}>
-        {children}
-        {error && (
-          <div className={s.formError}>
-            <Notice type="error">{error}</Notice>
-          </div>
-        )}
-        <div className={s.formActions}>{actions}</div>
-      </div>
-    </div>
-  );
+/**
+ * 表单操作行（5.7）：跟在卡片里内联表单的最后一个字段后面，离字段 32，靠右，与字段的右边对齐；
+ * 主按钮在最右（“测试连接、保存”），危险的次要操作放在这一组的最左。
+ * 整页表单的操作行在卡片脚（CardFoot），抽屉和对话框在页脚，排法相同。
+ */
+export function FormActions({ children }: { children: ReactNode }) {
+  return <div className={s.formActions}>{children}</div>;
 }
 
 /**

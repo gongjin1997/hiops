@@ -7,7 +7,7 @@ import { DataTable, RowActions, type Column } from "@/components/DataTable/DataT
 import { Mono } from "@/components/Display/Display";
 import { Notice } from "@/components/Notice/Notice";
 import { useConfirm } from "@/components/Overlay/Confirm";
-import { FormDrawer } from "@/components/Overlay/Forms";
+import { FormActions, FormDrawer } from "@/components/Overlay/Forms";
 import { StatusDot } from "@/components/Status/Status";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { usePermissions } from "@/lib/auth";
@@ -63,9 +63,11 @@ export function IntegrationsSaltSection() {
             />
           </Form.Item>
           {canWrite && (
-            <Button type="primary" loading={save.isPending} onClick={() => save.mutate()}>
-              {C.save}
-            </Button>
+            <FormActions>
+              <Button type="primary" loading={save.isPending} onClick={() => save.mutate()}>
+                {C.save}
+              </Button>
+            </FormActions>
           )}
         </Form>
       </div>
@@ -361,9 +363,11 @@ function OIDCForm({ item, canWrite }: { item?: SSOProviderView; canWrite: boolea
           <Input.Password autoComplete="new-password" />
         </Form.Item>
         {canWrite && (
-          <Button type="primary" htmlType="submit" loading={save.isPending}>
-            {C.save}
-          </Button>
+          <FormActions>
+            <Button type="primary" htmlType="submit" loading={save.isPending}>
+              {C.save}
+            </Button>
+          </FormActions>
         )}
       </Form>
     </div>
@@ -457,9 +461,11 @@ function LDAPForm({ item, canWrite }: { item?: SSOProviderView; canWrite: boolea
           <Input />
         </Form.Item>
         {canWrite && (
-          <Button type="primary" htmlType="submit" loading={save.isPending}>
-            {C.save}
-          </Button>
+          <FormActions>
+            <Button type="primary" htmlType="submit" loading={save.isPending}>
+              {C.save}
+            </Button>
+          </FormActions>
         )}
       </Form>
     </div>

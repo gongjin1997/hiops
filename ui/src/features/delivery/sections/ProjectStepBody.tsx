@@ -141,7 +141,7 @@ function SceneConfirmStep({ env, project, canWrite }: { env: string; project: De
           empty={{ title: D.scene.rollbackNone }}
         />
         {canWrite && !project.readOnly && (
-          <HStack>
+          <HStack justify="end">
             <Button type="primary" loading={genPlan.isPending} onClick={() => void genPlan.mutateAsync()}>
               {D.detail.actions.plan}
             </Button>
@@ -796,7 +796,7 @@ function AcceptStep({ env, project, canExec }: { env: string; project: DeliveryP
       )}
 
       {canAccept && (
-        <HStack>
+        <HStack justify="end">
           <Button
             type="primary"
             loading={accept.isPending}

@@ -9,7 +9,7 @@ import { RowAction } from "@/components/IconButton/IconButton";
 import { Descriptions } from "@/components/Info/Info";
 import { Notice } from "@/components/Notice/Notice";
 import { useConfirm } from "@/components/Overlay/Confirm";
-import { FormDrawer, FormModal } from "@/components/Overlay/Forms";
+import { FormActions, FormDrawer, FormModal } from "@/components/Overlay/Forms";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { usePermissions } from "@/lib/auth";
@@ -342,14 +342,14 @@ export function EnvK8sSection({ envId }: { envId: string }) {
         </Notice>
       )}
       {!!test.error && <Notice type="error">{errorText(test.error)}</Notice>}
+      {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
       <Form
         form={form}
         layout="vertical"
         disabled={!canWrite}
-        className={s.formCard}
+        className={s.formNarrow}
         onFinish={(v) => save.mutate(v)}
       >
-        {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
         <Form.Item name="enabled" label={C.enabled} valuePropName="checked">
           <Switch />
         </Form.Item>
@@ -380,7 +380,7 @@ export function EnvK8sSection({ envId }: { envId: string }) {
           </>
         )}
         {inputMode === "kubeconfig" && canWrite && (
-          <div className={s.inlineRow}>
+          <Form.Item>
             <label>
               <input
                 type="file"
@@ -391,7 +391,7 @@ export function EnvK8sSection({ envId }: { envId: string }) {
                 {K.uploadKubeconfig}
               </Button>
             </label>
-          </div>
+          </Form.Item>
         )}
         <Form.Item name="namespace" label={K.namespace}>
           <Input placeholder={K.namespacePlaceholder} />
@@ -403,15 +403,9 @@ export function EnvK8sSection({ envId }: { envId: string }) {
           <InputNumber min={30} max={7200} style={{ width: "100%" }} />
         </Form.Item>
         {canWrite && (
-          <div className={s.inlineRow}>
-            <Button type="primary" htmlType="submit" loading={save.isPending}>
-              {C.save}
-            </Button>
+          <FormActions>
             {data?.source === "environment" && (
               <>
-                <Button loading={test.isPending} onClick={() => test.mutate()}>
-                  {C.test}
-                </Button>
                 <Button
                   danger
                   loading={remove.isPending}
@@ -427,9 +421,15 @@ export function EnvK8sSection({ envId }: { envId: string }) {
                 >
                   {C.remove}
                 </Button>
+                <Button loading={test.isPending} onClick={() => test.mutate()}>
+                  {C.test}
+                </Button>
               </>
             )}
-          </div>
+            <Button type="primary" htmlType="submit" loading={save.isPending}>
+              {C.save}
+            </Button>
+          </FormActions>
         )}
       </Form>
     </div>

@@ -12,7 +12,8 @@
 .body { padding: var(--hi-space-20) var(--hi-space-24); }
 .bodyForm { padding: var(--hi-space-24); }
 .scroll { flex: 1 1 0; min-height: 0; overflow: auto; }
-.foot { display: flex; align-items: center; gap: var(--hi-space-8); min-height: 56px; padding: 0 var(--hi-space-24); flex: none;
+/* 卡片脚放整页表单的操作行、上一步和下一步：靠右，主按钮在最右（5.7） */
+.foot { display: flex; align-items: center; justify-content: flex-end; gap: var(--hi-space-8); min-height: 56px; padding: 0 var(--hi-space-24); flex: none;
   border-top: 1px solid var(--hi-color-border); }
 
 /* 分栏卡片：用 1px 竖线分成几栏，栏间没有间隙 */
