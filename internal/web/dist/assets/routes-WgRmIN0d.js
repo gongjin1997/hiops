@@ -1,0 +1,1 @@
+import{t as e}from"./Placeholder-c181aVhB.js";import{h as t}from"./react-BGEwgllp.js";var n=t();function r(){return(0,n.jsx)(e,{})}export{r as Component};

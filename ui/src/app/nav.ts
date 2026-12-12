@@ -17,6 +17,8 @@ export interface NavLeaf {
   path: string;
   perms: string[];
   aliases: string[];
+  /** 同属这个导航项的其他地址前缀（如交付工程的“交付台账”页签 delivery/ledger） */
+  also?: string[];
 }
 
 export interface NavGroup {
@@ -35,13 +37,14 @@ export interface NavGroup {
 const N = msg.shell.nav;
 const A = msg.shell.aliases;
 
-const leaf = (key: keyof typeof N, backendKey: string, path: string, perms: string[]): NavLeaf => ({
+const leaf = (key: keyof typeof N, backendKey: string, path: string, perms: string[], also?: string[]): NavLeaf => ({
   key,
   backendKey,
   label: N[key],
   path,
   perms,
   aliases: A[key] ?? [],
+  also,
 });
 
 export const NAV: NavGroup[] = [
@@ -49,7 +52,7 @@ export const NAV: NavGroup[] = [
   {
     key: "delivery", backendKey: "delivery", label: N.delivery, icon: Box, scope: "env",
     children: [
-      leaf("delivery.projects", "delivery.projects", "delivery/projects", ["delivery.project:read"]),
+      leaf("delivery.projects", "delivery.projects", "delivery/projects", ["delivery.project:read"], ["delivery/ledger"]),
       leaf("delivery.versions", "delivery.versions", "delivery/versions", ["delivery.version:read"]),
       leaf("delivery.params", "delivery.params", "delivery/params", ["delivery.param:read"]),
       leaf("delivery.rules", "delivery.rules", "delivery/artifact-rules", ["delivery.project:read"]),
@@ -183,8 +186,10 @@ export function findNav(pathname: string): { group: NavGroup; item: NavLeaf | nu
       if (!best || g.path.length > best.len) best = { group: g, item: null, len: g.path.length };
     }
     for (const c of g.children ?? []) {
-      if (rest === c.path || rest.startsWith(`${c.path}/`)) {
-        if (!best || c.path.length > best.len) best = { group: g, item: c, len: c.path.length };
+      for (const p of [c.path, ...(c.also ?? [])]) {
+        if (rest === p || rest.startsWith(`${p}/`)) {
+          if (!best || p.length > best.len) best = { group: g, item: c, len: p.length };
+        }
       }
     }
   }

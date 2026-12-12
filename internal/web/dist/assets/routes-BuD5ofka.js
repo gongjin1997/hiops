@@ -1,1 +1,0 @@
-import{t as e}from"./Placeholder-BAGO4RG9.js";import{d as t}from"./react-COpyBMPD.js";var n=t();function r(){return(0,n.jsx)(e,{})}export{r as Component};

@@ -28,48 +28,12 @@ import {
   type ConfigItemInput,
   type ConfigLabel,
 } from "../api";
-import { compact, useDeleteConfirm, useEnvAccess } from "../util";
+import { compact, parseKeyValueLines, useDeleteConfirm, useEnvAccess, type ParsedKV } from "../util";
 import s from "../config.module.css";
 
 const T = msg.config;
 const ALL_LABEL = "__all__";
 const DEFAULT_LABEL = "default";
-
-interface ParsedKV {
-  key: string;
-  value: string;
-}
-
-/** 解析批量粘贴的每行 键=值（跳过空行与 # 注释行）。 */
-function parseKeyValueLines(raw: string): { entries: ParsedKV[]; badLines: number[] } {
-  const entries: ParsedKV[] = [];
-  const badLines: number[] = [];
-  const seen = new Map<string, number>();
-  const lines = raw.split(/\r?\n/);
-  lines.forEach((line, idx) => {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#")) return;
-    const eq = trimmed.indexOf("=");
-    if (eq <= 0) {
-      badLines.push(idx + 1);
-      return;
-    }
-    const key = trimmed.slice(0, eq).trim();
-    const value = trimmed.slice(eq + 1).trim();
-    if (!key) {
-      badLines.push(idx + 1);
-      return;
-    }
-    const prevIdx = seen.get(key);
-    if (prevIdx !== undefined) {
-      entries[prevIdx] = { key, value };
-    } else {
-      seen.set(key, entries.length);
-      entries.push({ key, value });
-    }
-  });
-  return { entries, badLines };
-}
 
 export function ConfigCenterPage({ tab }: { tab?: "items" | "groups" }) {
   const { env, can } = useEnvAccess();

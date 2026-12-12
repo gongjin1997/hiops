@@ -1,0 +1,62 @@
+// @vitest-environment node
+// 构建时的导航校验（DESIGN.md 2.10 第 2 条、9.9 导航校验）：校验失败则构建失败。
+import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { allPages, NAV } from "../nav";
+
+const routerSource = readFileSync(fileURLToPath(new URL("../router.tsx", import.meta.url)), "utf8");
+
+describe("导航清单", () => {
+  it("11 个一级菜单、42 个二级菜单，名称都是四个字", () => {
+    expect(NAV).toHaveLength(11);
+    const leaves = NAV.flatMap((g) => g.children ?? []);
+    expect(leaves).toHaveLength(42);
+    for (const g of NAV) expect([...g.label], g.label).toHaveLength(4);
+    for (const l of leaves) expect([...l.label], l.label).toHaveLength(4);
+  });
+
+  it("键、路径、后端菜单键不重复", () => {
+    const pages = allPages();
+    const keys = pages.map((p) => p.key);
+    expect(new Set(keys).size).toBe(keys.length);
+    const paths = pages.map((p) => `${p.group.scope}:${p.item?.path ?? p.group.path}`);
+    expect(new Set(paths).size).toBe(paths.length);
+    const backend = NAV.flatMap((g) => [g.backendKey, ...(g.children ?? []).map((c) => c.backendKey)]);
+    expect(new Set(backend).size).toBe(backend.length);
+  });
+
+  it("旧名别名不重复，且不和现名冲突", () => {
+    const seen = new Map<string, string>();
+    const names = new Set(allPages().map((p) => p.label));
+    for (const p of allPages()) {
+      for (const a of p.aliases) {
+        expect(seen.has(a), `别名“${a}”同时属于 ${seen.get(a)} 和 ${p.key}`).toBe(false);
+        expect(names.has(a), `别名“${a}”和现名重复`).toBe(false);
+        seen.set(a, p.key);
+      }
+    }
+  });
+
+  it("每个导航项都解析到路由表里的一个分组，没有死链", () => {
+    for (const p of allPages()) {
+      const first = (p.item?.path ?? p.group.path ?? "").split("/")[0] ?? "";
+      if (p.group.scope === "platform") {
+        expect(routerSource).toContain('path: "/console/admin"');
+      } else {
+        expect(routerSource, `${p.key} 的分组 ${first} 没有路由`).toContain(`group("${first}/*"`);
+      }
+    }
+  });
+
+  it("系统管理下只放平台级页面，环境内的业务页面不放在 admin 下", () => {
+    for (const g of NAV) {
+      if (g.scope === "platform") expect(g.key).toBe("admin");
+      else for (const c of g.children ?? []) expect(c.path.startsWith("admin")).toBe(false);
+    }
+  });
+
+  it("每个二级菜单都声明了进入所需的权限项", () => {
+    for (const l of NAV.flatMap((g) => g.children ?? [])) expect(l.perms.length, l.key).toBeGreaterThan(0);
+  });
+});

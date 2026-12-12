@@ -6,9 +6,9 @@
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "lint": "eslint src && node scripts/check-styles.mjs && node scripts/check-glyphs.mjs",
+    "lint": "eslint src && node scripts/check-styles.mjs && node scripts/check-glyphs.mjs && node scripts/check-rules.mjs",
     "test": "vitest run",
-    "check:nav": "vitest run src/app/routes.test.ts",
+    "check:nav": "vitest run src/app/test/routes.test.ts",
     "build": "npm run typecheck && npm run check:nav && vite build --outDir ../internal/web/dist --emptyOutDir",
     "fonts:subset": "python3 scripts/subset-fonts.py"
   },

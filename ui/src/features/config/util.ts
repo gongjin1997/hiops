@@ -3,7 +3,8 @@ import { useCallback, type ReactNode } from "react";
 import { useConfirm } from "@/components/Overlay/Confirm";
 import { usePermissions } from "@/lib/auth";
 import { normalizeEnvClass, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
-import type { CodeLanguage } from "@/components/Code/Code";
+
+export { compact, languageOf, parseKeyValueLines, type ParsedKV } from "./kv";
 
 /** 当前环境与本人在其中的权限项。 */
 export function useEnvAccess() {
@@ -26,17 +27,3 @@ export function useDeleteConfirm() {
     [confirm, production],
   );
 }
-
-/** 按文件名（或数据 ID）的后缀选高亮语言。 */
-export function languageOf(name: string): CodeLanguage {
-  const n = name.toLowerCase();
-  if (n.endsWith(".yaml") || n.endsWith(".yml")) return "yaml";
-  if (n.endsWith(".json")) return "json";
-  if (n.endsWith(".sh")) return "shell";
-  if (n.endsWith(".py")) return "python";
-  if (n.endsWith(".sql")) return "sql";
-  return "text";
-}
-
-/** 去掉按条件不出现的项（列、操作）：compact<Column<Row>>([..., canWrite && {...}])。 */
-export const compact = <T>(xs: (T | false | null | undefined)[]): T[] => xs.filter(Boolean) as T[];
