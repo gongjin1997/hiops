@@ -189,15 +189,23 @@ func (a *agent) RunRegisteredOperation(ctx context.Context, w *agentproto.Operat
 		}
 		env = append(env, key+"="+value)
 	}
-	cmd := registeredOperationCommand(ctx, workDirFile, source, env, interpreter, arguments...)
+	cmd, waitDone := registeredOperationCommandWithGrace(ctx, workDirFile, source, env, interpreter, arguments...)
 	var output basicOutput
 	cmd.Stdout = &output
 	cmd.Stderr = &output
-	if e := cmd.Run(); e != nil {
+	runErr := cmd.Run()
+	close(waitDone)
+	if runErr != nil {
+		message := strings.TrimSpace(strings.ToValidUTF8(output.data.String(), ""))
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return "", basicFileError(fmt.Sprintf("脚本执行超时（%d 秒）", w.Timeout))
 		}
-		message := strings.TrimSpace(strings.ToValidUTF8(output.data.String(), ""))
+		if errors.Is(ctx.Err(), context.Canceled) {
+			if message != "" {
+				return "节点作业已取消：" + message, errBasicOperationCanceled
+			}
+			return "节点作业已取消", errBasicOperationCanceled
+		}
 		if message != "" {
 			return "", basicFileError("节点运维脚本失败 " + message)
 		}
@@ -219,6 +227,15 @@ func verifiedOperationSource(entry *registeredOperation, limit int64, trusted bo
 }
 
 func registeredOperationCommand(ctx context.Context, file string, source []byte, env []string, interpreter string, arguments ...string) *exec.Cmd {
+	cmd, _ := registeredOperationCommandWithGrace(ctx, file, source, env, interpreter, arguments...)
+	return cmd
+}
+
+// registeredOperationCommandWithGrace launches the script in its own process group and,
+// on context cancellation/timeout, sends SIGTERM to the entire process group first and
+// escalates to SIGKILL after 10 seconds if any process in the group survives (B20).
+func registeredOperationCommandWithGrace(ctx context.Context, file string, source []byte, env []string, interpreter string, arguments ...string) (*exec.Cmd, chan struct{}) {
+	done := make(chan struct{})
 	cmd := exec.CommandContext(ctx, interpreter, arguments...)
 	// Only the verified local file is interpreted. Request values are separate
 	// environment entries and are never appended to the script or its command line.
@@ -230,14 +247,24 @@ func registeredOperationCommand(ctx context.Context, file string, source []byte,
 		if cmd.Process == nil {
 			return os.ErrProcessDone
 		}
-		e := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		pid := cmd.Process.Pid
+		e := syscall.Kill(-pid, syscall.SIGTERM)
 		if errors.Is(e, syscall.ESRCH) {
 			return os.ErrProcessDone
 		}
+		go func() {
+			timer := time.NewTimer(10 * time.Second)
+			defer timer.Stop()
+			select {
+			case <-done:
+			case <-timer.C:
+				_ = syscall.Kill(-pid, syscall.SIGKILL)
+			}
+		}()
 		return e
 	}
-	cmd.WaitDelay = 2 * time.Second
-	return cmd
+	cmd.WaitDelay = 12 * time.Second
+	return cmd, done
 }
 
 func paramKeysMatch(got map[string]string, rules map[string]string) bool {

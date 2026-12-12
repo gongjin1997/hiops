@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -76,7 +77,46 @@ func (a *agent) ServeBasicOperation(ctx context.Context) error {
 	}
 	run, stop := context.WithTimeout(ctx, time.Duration(w.Timeout)*time.Second)
 	defer stop()
+	var canceledByServer atomic.Bool
+	hbDone := make(chan struct{})
+	if a.Base != "" && a.HTTP != nil {
+		go func() {
+			ticker := time.NewTicker(5 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-hbDone:
+					return
+				case <-run.Done():
+					return
+				case <-ticker.C:
+					hbCtx, hbCancel := context.WithTimeout(ctx, 4*time.Second)
+					hresp, herr := a.Request(hbCtx, "POST", agentproto.OperationPrefix+w.ID+"/heartbeat", w.Lease, nil)
+					if herr == nil {
+						var hb agentproto.OperationHeartbeatResponse
+						_ = json.NewDecoder(io.LimitReader(hresp.Body, 4<<10)).Decode(&hb)
+						hresp.Body.Close()
+						hbCancel()
+						if hb.Status == "canceled" {
+							canceledByServer.Store(true)
+							stop()
+							return
+						}
+					} else {
+						hbCancel()
+					}
+				}
+			}
+		}()
+	}
 	out, uploaded := a.ApplyBasicOperation(run, w)
+	close(hbDone)
+	if !out.Success && canceledByServer.Load() {
+		out.Canceled = true
+		if strings.TrimSpace(out.Message) == "" || out.Message == "节点未完成作业" {
+			out.Message = "节点作业已取消"
+		}
+	}
 	if uploaded {
 		return nil
 	}
@@ -169,6 +209,13 @@ func (a *agent) ApplyBasicOperation(ctx context.Context, w *agentproto.Operation
 		}
 	}
 	if err != nil {
+		if errors.Is(err, errBasicOperationCanceled) {
+			out.Canceled = true
+			if strings.TrimSpace(out.Message) == "" {
+				out.Message = "节点作业已取消"
+			}
+			return out, false
+		}
 		// File-system errors can contain the private local installation root.
 		out.Message = "节点未完成作业"
 		var rejected basicFileError
@@ -186,6 +233,7 @@ type basicFileError string
 func (e basicFileError) Error() string { return string(e) }
 
 var errBasicReceiptUnknown = errors.New("服务器的文件接收结果未知")
+var errBasicOperationCanceled = errors.New("节点作业已取消")
 
 func checkBasicFileIdentity(account, group string) error {
 	if account != "" {

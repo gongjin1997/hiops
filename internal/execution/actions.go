@@ -55,26 +55,137 @@ func (s *Service) CancelRun(ctx context.Context, envID, runID string, in Resolut
 	if reason == "" {
 		reason = "人工取消执行"
 	}
+	const stopWaitingMsg = "已请求停止，等待节点确认"
+
 	var cancelTerminalTargets []string
+	var inFlightTargetIDs []string
+	inFlightStepIDs := map[string]bool{}
+	inFlightLockKeys := map[string]bool{}
 	for _, st := range run.Steps {
 		if IsTerminalStatus(st.Status) {
 			continue
 		}
 		exec, ok := s.Registry.Get(st.ExecutorType)
 		for _, tgt := range st.Targets {
-			if !IsTerminalStatus(tgt.Status) {
-				cancelTerminalTargets = append(cancelTerminalTargets, tgt.ID)
+			if IsTerminalStatus(tgt.Status) {
+				continue
 			}
-			if (tgt.Status == StatusRunning || tgt.Status == StatusUnconfirmed) && ok && tgt.ExternalRef != "" {
-				toCancel = append(toCancel, cancelTarget{exec: exec, step: st, target: tgt})
+			// B20 #1: Dispatched in-flight targets (external_ref != "") transition to unconfirmed
+			// ("已请求停止，等待节点确认") until external cancellation/receipt is confirmed.
+			if (tgt.Status == StatusRunning || tgt.Status == StatusUnconfirmed) && tgt.ExternalRef != "" {
+				inFlightTargetIDs = append(inFlightTargetIDs, tgt.ID)
+				inFlightStepIDs[st.ID] = true
+				svc := tgt.ServiceName
+				if svc == "" {
+					svc = run.ServiceName
+				}
+				if svc != "" {
+					inFlightLockKeys[svc+"\x00"+tgt.TargetKey] = true
+				}
+				if ok {
+					toCancel = append(toCancel, cancelTarget{exec: exec, step: st, target: tgt})
+				}
+				continue
 			}
+			cancelTerminalTargets = append(cancelTerminalTargets, tgt.ID)
 		}
 	}
 
-	if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, error_message=$3, finished_at=$4, updated_at=$4
- WHERE run_id=$1 AND status NOT IN ('succeeded','succeeded_with_warnings','failed','skipped','cancelled')`, runID, StatusCancelled, reason, now); err != nil {
-		return Run{}, err
+	// Mark undispatched non-terminal targets as cancelled immediately.
+	for _, tid := range cancelTerminalTargets {
+		if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, error_message=$3, next_retry_at=NULL, finished_at=$4, updated_at=$4 WHERE id=$1`,
+			tid, StatusCancelled, reason, now); err != nil {
+			return Run{}, err
+		}
 	}
+	// Mark dispatched in-flight targets as unconfirmed awaiting node confirmation.
+	for _, tid := range inFlightTargetIDs {
+		if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, error_message=$3, next_retry_at=NULL, updated_at=$4 WHERE id=$1`,
+			tid, StatusUnconfirmed, stopWaitingMsg, now); err != nil {
+			return Run{}, err
+		}
+	}
+
+	if len(inFlightTargetIDs) > 0 {
+		for _, st := range run.Steps {
+			if IsTerminalStatus(st.Status) {
+				continue
+			}
+			if inFlightStepIDs[st.ID] {
+				if _, err := tx.ExecContext(ctx, `UPDATE exec_steps SET status=$2, error_message=$3, updated_at=$4 WHERE id=$1`,
+					st.ID, StatusUnconfirmed, stopWaitingMsg, now); err != nil {
+					return Run{}, err
+				}
+			} else {
+				if _, err := tx.ExecContext(ctx, `UPDATE exec_steps SET status=$2, error_message=$3, finished_at=$4, updated_at=$4 WHERE id=$1`,
+					st.ID, StatusCancelled, reason, now); err != nil {
+					return Run{}, err
+				}
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE exec_runs SET status=$2, error_message=$3, due=$4, updated_at=$5 WHERE id=$1`,
+			runID, StatusUnconfirmed, stopWaitingMsg, now.Add(500*time.Millisecond), now); err != nil {
+			return Run{}, err
+		}
+		// Keep target locks for in-flight unconfirmed targets; release locks for all already-settled targets.
+		rows, lerr := tx.QueryContext(ctx, `SELECT env_id, service_name, target_key FROM exec_target_locks WHERE run_id=$1`, runID)
+		if lerr != nil {
+			return Run{}, lerr
+		}
+		type lk struct{ envID, svc, key string }
+		var release []lk
+		for rows.Next() {
+			var item lk
+			if err := rows.Scan(&item.envID, &item.svc, &item.key); err != nil {
+				rows.Close()
+				return Run{}, err
+			}
+			if !inFlightLockKeys[item.svc+"\x00"+item.key] {
+				release = append(release, item)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return Run{}, err
+		}
+		rows.Close()
+		for _, item := range release {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM exec_target_locks WHERE run_id=$1 AND env_id=$2 AND service_name=$3 AND target_key=$4`,
+				runID, item.envID, item.svc, item.key); err != nil {
+				return Run{}, err
+			}
+		}
+		if err := appendEventTx(ctx, tx, runID, envID, "", "", "run.cancel_requested", StatusUnconfirmed, stopWaitingMsg, map[string]any{"actor": in.ActorID, "rationale": reason}); err != nil {
+			return Run{}, err
+		}
+		if err := s.notifyTargetsTerminalTx(ctx, tx, runID, cancelTerminalTargets); err != nil {
+			return Run{}, err
+		}
+		updated, err := s.loadRunTx(ctx, tx, runID, true)
+		if err != nil {
+			return Run{}, err
+		}
+		if err := tx.Commit(); err != nil {
+			return Run{}, err
+		}
+		// Invoke StepExecutor.Cancel outside DB lock so agents receive cancel signal on heartbeat.
+		for _, tc := range toCancel {
+			_ = tc.exec.Cancel(ctx, CancelRequest{
+				EnvID:       envID,
+				RunID:       runID,
+				StepID:      tc.step.ID,
+				TargetID:    tc.target.ID,
+				TargetKey:   tc.target.TargetKey,
+				Actor:       in.ActorID,
+				ExternalRef: tc.target.ExternalRef,
+				Receipt:     tc.target.Receipt,
+				Reason:      reason,
+			})
+		}
+		s.recordAudit(ctx, envID, in.ActorID, in.ActorName, in.ActorType, "execution.cancel", runID, map[string]any{"rationale": reason, "inFlightTargets": len(inFlightTargetIDs)})
+		return updated, nil
+	}
+
 	if _, err := tx.ExecContext(ctx, `UPDATE exec_steps SET status=$2, error_message=$3, finished_at=$4, updated_at=$4
  WHERE run_id=$1 AND status NOT IN ('succeeded','succeeded_with_warnings','failed','skipped','cancelled')`, runID, StatusCancelled, reason, now); err != nil {
 		return Run{}, err
@@ -103,21 +214,6 @@ func (s *Service) CancelRun(ctx context.Context, envID, runID string, in Resolut
 	}
 	if err := tx.Commit(); err != nil {
 		return Run{}, err
-	}
-
-	// Best-effort cancel calls outside DB transaction.
-	for _, tc := range toCancel {
-		_ = tc.exec.Cancel(ctx, CancelRequest{
-			EnvID:       envID,
-			RunID:       runID,
-			StepID:      tc.step.ID,
-			TargetID:    tc.target.ID,
-			TargetKey:   tc.target.TargetKey,
-			Actor:       in.ActorID,
-			ExternalRef: tc.target.ExternalRef,
-			Receipt:     tc.target.Receipt,
-			Reason:      reason,
-		})
 	}
 	s.recordAudit(ctx, envID, in.ActorID, in.ActorName, in.ActorType, "execution.cancel", runID, map[string]any{"rationale": reason})
 	return updated, nil

@@ -715,7 +715,10 @@ func (s *Server) queryKernelBasicTarget(ctx context.Context, extRef string) (exe
 		}
 		return execution.QueryResult{Done: true, Status: execution.StatusFailed, Output: outputRaw, Message: msg}, nil
 	case "canceled":
-		return execution.QueryResult{Done: true, Status: execution.StatusCancelled, Message: "节点作业已取消"}, nil
+		if msg == "" {
+			msg = "节点作业已取消"
+		}
+		return execution.QueryResult{Done: true, Status: execution.StatusCancelled, Output: outputRaw, Message: msg}, nil
 	default:
 		return execution.QueryResult{Done: false, Status: execution.StatusRunning, Message: "节点正在执行"}, nil
 	}
@@ -730,7 +733,17 @@ func (s *Server) cancelKernelBasicTarget(ctx context.Context, extRef string) err
 	if err != nil {
 		return err
 	}
-	_, err = target.DB.ExecContext(ctx, `UPDATE ops_basic_targets SET status='canceled' WHERE id=$1 AND status IN ('queued','running')`, parts[2])
+	// Queued targets not yet claimed by Agent can be canceled immediately.
+	res, err := target.DB.ExecContext(ctx, `UPDATE ops_basic_targets SET status='canceled', finished_at=clock_timestamp() WHERE id=$1 AND status='queued'`, parts[2])
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		return nil
+	}
+	// Running targets already claimed by Agent receive cancel_requested_at so the Agent's
+	// 5s heartbeat picks up "canceled", kills the process group, and reports the true final receipt (B20).
+	_, err = target.DB.ExecContext(ctx, `UPDATE ops_basic_targets SET cancel_requested_at=COALESCE(cancel_requested_at, clock_timestamp()) WHERE id=$1 AND status='running'`, parts[2])
 	return err
 }
 

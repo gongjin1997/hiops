@@ -28,6 +28,7 @@ func (s *Service) RegisterBasicAgent(m *http.ServeMux) {
 	s.handleAgentRoute(m, "POST", agentproto.OperationPrefix+"claim", s.claimBasicOperation)
 	s.handleAgentRoute(m, "GET", agentproto.OperationPrefix+"{target}/file", s.basicOperationFile)
 	s.handleAgentRoute(m, "PUT", agentproto.OperationPrefix+"{target}/file", s.basicOperationFile)
+	s.handleAgentRoute(m, "POST", agentproto.OperationPrefix+"{target}/heartbeat", s.heartbeatBasicOperation)
 	s.handleAgentRoute(m, "POST", agentproto.OperationPrefix+"{target}/result", s.reportBasicOperation)
 	s.handleAgentRoute(m, "GET", agentproto.ScriptRegistryPath, s.fetchSignedScriptRegistry)
 	s.handleAgentRoute(m, "POST", agentproto.ScriptRegistryKeyPath, s.claimSignedScriptRegistryKey)
@@ -391,7 +392,7 @@ func LoadBasicClaim(r *http.Request, tx *sql.Tx, a basicNodeIdentity) (basicClai
 	if subtle.ConstantTimeCompare([]byte(hash), []byte(store.TokenDigest(lease))) != 1 {
 		return c, &httpx.ReleaseError{Status: 403, Message: "作业领取凭据无效"}
 	}
-	if c.status != "success" && c.status != "fail" && (c.status != "running" || !timely) {
+	if c.status != "success" && c.status != "fail" && c.status != "canceled" && (c.status != "running" || !timely) {
 		return c, httpx.ReleaseConflict("本次执行已经超时或取消")
 	}
 	return c, nil
@@ -484,6 +485,47 @@ func (s *Service) basicOperationFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, 200, out)
+}
+
+// heartbeatBasicOperation handles periodic 5s Agent heartbeats during long-running
+// operation execution, returning {"status":"canceled"} as soon as cancel_requested_at
+// is set or the target was canceled (B20).
+func (s *Service) heartbeatBasicOperation(w http.ResponseWriter, r *http.Request) {
+	tx, a, e := s.BasicAgentTx(r)
+	if e != nil {
+		httpx.RespondReleaseError(w, e)
+		return
+	}
+	defer tx.Rollback()
+	targetID := r.PathValue("target")
+	lease := r.Header.Get("X-Lease-Token")
+	if len(lease) != 64 {
+		httpx.Fail(w, 403, "作业领取凭据无效")
+		return
+	}
+	var status, hash string
+	var cancelReq sql.NullTime
+	e = tx.QueryRowContext(r.Context(), `SELECT t.status, coalesce(t.lease_hash,''), t.cancel_requested_at
+ FROM ops_basic_targets t
+ WHERE t.transport='agent' AND t.id=$1 AND t.node_id=$2 AND t.environment=$3 AND t.node_name=$4 AND t.address=$5 AND t.credential_hash=$6`,
+		targetID, a.id, a.env, a.name, a.address, a.hash).Scan(&status, &hash, &cancelReq)
+	if errors.Is(e, sql.ErrNoRows) {
+		httpx.Fail(w, 404, "该节点没有此作业")
+		return
+	}
+	if e != nil {
+		httpx.InternalError(w, e)
+		return
+	}
+	if subtle.ConstantTimeCompare([]byte(hash), []byte(store.TokenDigest(lease))) != 1 {
+		httpx.Fail(w, 403, "作业领取凭据无效")
+		return
+	}
+	effStatus := status
+	if status == "running" && cancelReq.Valid {
+		effStatus = "canceled"
+	}
+	httpx.WriteJSON(w, http.StatusOK, agentproto.OperationHeartbeatResponse{Status: effStatus})
 }
 
 func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
@@ -672,6 +714,8 @@ func completeBasicTargetFrom(ctx context.Context, tx *sql.Tx, c basicClaim, host
 	state := "fail"
 	if out.Success {
 		state = "success"
+	} else if out.Canceled {
+		state = "canceled"
 	}
 	raw, e := json.Marshal(out)
 	if e != nil {

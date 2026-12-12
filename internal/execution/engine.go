@@ -1234,7 +1234,7 @@ func (s *Service) recomputeStepAndRunStatusTx(ctx context.Context, tx *sql.Tx, r
 				failPct = (nFailExhausted * 100) / total
 			}
 			withinTolerance := nFailExhausted > 0 && st.Policy.FailureTolerancePercent > 0 && failPct <= st.Policy.FailureTolerancePercent
-			if withinTolerance || st.Policy.EffectiveOnFailure() == OnFailureContinue {
+			if withinTolerance || (nFailExhausted > 0 && st.Policy.EffectiveOnFailure() == OnFailureContinue) {
 				derived = StatusSucceededWithWarnings
 			} else if nFailExhausted > 0 {
 				derived = StatusFailed
@@ -1340,7 +1340,7 @@ func (s *Service) recomputeStepAndRunStatusTx(ctx context.Context, tx *sql.Tx, r
 		finalRunStatus = StatusFailed
 	case rWarn > 0:
 		finalRunStatus = StatusSucceededWithWarnings
-	case rSucc == 0 && rCancel > 0:
+	case rCancel > 0:
 		finalRunStatus = StatusCancelled
 	case rSucc == 0 && rSkip == len(run.Steps):
 		finalRunStatus = StatusSkipped

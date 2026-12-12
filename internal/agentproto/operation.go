@@ -290,8 +290,13 @@ type OperationWork struct {
 	Timeout           int                `json:"timeout"`
 }
 
+type OperationHeartbeatResponse struct {
+	Status string `json:"status"`
+}
+
 type OperationResult struct {
 	Success              bool                `json:"success"`
+	Canceled             bool                `json:"canceled,omitempty"`
 	FileMode             string              `json:"fileMode,omitempty"`
 	FileUser             string              `json:"fileUser,omitempty"`
 	OwnerPrimaryGroup    bool                `json:"ownerPrimaryGroup,omitempty"`
