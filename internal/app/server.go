@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -340,6 +341,9 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 			return nil, err
 		}
 	}
+	if err = s.backfillEnvironmentAssetCatalogsTx(ctx, tx); err != nil {
+		return nil, fmt.Errorf("seed environment asset catalogs: %w", err)
+	}
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
@@ -610,7 +614,60 @@ func (s *Server) EnvironmentService() *environment.Service {
 			return scoped.server.DB, scoped.server.LegacyAppID(), scoped.server.options.Delivery, nil
 		},
 		WithEnvTables: s.withEnvTablesTx,
+		OnCreated: []func(ctx context.Context, tx *sql.Tx, envID string) error{
+			func(ctx context.Context, tx *sql.Tx, envID string) error {
+				_, err := root.seedEnvironmentAssetCatalogTx(ctx, tx, envID)
+				return err
+			},
+		},
 	}
+}
+
+func (s *Server) seedEnvironmentAssetCatalogTx(ctx context.Context, tx *sql.Tx, envID string) (bool, error) {
+	root := s.platformServer()
+	appID := envID
+	if envID == root.LegacyProject() {
+		appID = root.LegacyAppID()
+	}
+	var seeded bool
+	err := root.withEnvTablesTx(ctx, tx, envID, true, func() error {
+		var seedErr error
+		seeded, seedErr = cmdb.SeedAssetCatalog(ctx, tx, envID, appID, "system")
+		return seedErr
+	})
+	return seeded, err
+}
+
+func (s *Server) backfillEnvironmentAssetCatalogsTx(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM env_environments ORDER BY id`)
+	if err != nil {
+		return err
+	}
+	var envIDs []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		envIDs = append(envIDs, id)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, envID := range envIDs {
+		seeded, err := s.seedEnvironmentAssetCatalogTx(ctx, tx, envID)
+		if err != nil {
+			return fmt.Errorf("env %s: %w", envID, err)
+		}
+		if seeded {
+			slog.Info("initialized environment asset catalog", "environment", envID)
+		}
+	}
+	return nil
 }
 
 func (s *Server) IAMService() *iam.Service {

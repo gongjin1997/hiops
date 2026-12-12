@@ -3,6 +3,7 @@ package environment
 import (
 	"database/sql"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -422,6 +423,18 @@ func (s *Service) createSystemEnvironment(w http.ResponseWriter, r *http.Request
 	}
 	if err == nil {
 		err = auditpkg.Record(ctx, tx, v.ID, actor.ID, "environment.create", v.Name)
+	}
+	if err == nil {
+		for _, hook := range s.OnCreated {
+			if hook == nil {
+				continue
+			}
+			if hookErr := hook(ctx, tx, v.ID); hookErr != nil {
+				slog.Error("environment creation hook failed", "environment", v.ID, "error", hookErr)
+				httpx.FailCode(w, http.StatusInternalServerError, httpx.ErrCodeInternal, "初始化环境资产模型失败，请稍后重试", nil)
+				return
+			}
+		}
 	}
 	if err == nil {
 		err = tx.Commit()

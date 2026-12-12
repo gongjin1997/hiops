@@ -60,7 +60,9 @@ func IsRead(r *http.Request) bool {
 func RequiresAdmin(r *http.Request) bool {
 	path := strings.TrimSuffix(r.URL.Path, "/")
 	switch path {
-	case Prefix + "/init", Prefix + "/init/resetsyncstatus", Prefix + "/process/scan", Prefix + "/systemuserhost/scan":
+	case Prefix + "/init":
+		return r.Method == http.MethodPost || r.Method == http.MethodGet || r.Method == http.MethodHead
+	case Prefix + "/init/resetsyncstatus", Prefix + "/process/scan", Prefix + "/systemuserhost/scan":
 		return r.Method == http.MethodGet || r.Method == http.MethodHead
 	case Prefix + "/log":
 		return r.Method == http.MethodDelete
@@ -200,7 +202,7 @@ func Register(mux *http.ServeMux, db *sql.DB, wrap func(http.Handler) http.Handl
 	register("/migrationhost/regionSync", "POST,OPTIONS", migSvc.SyncMigratedHostRegions)
 	register("/transferhost", "POST,OPTIONS", hostSvc.TransferHosts)
 	register("/init/resetsyncstatus", "GET,HEAD,OPTIONS", hostSvc.ResetAssetInitialization)
-	register("/init", "GET,HEAD,OPTIONS", hostSvc.InitializeAssets)
+	register("/init", "POST,GET,HEAD,OPTIONS", hostSvc.InitializeAssets)
 	register("/host/batchDelete", "POST,OPTIONS", hostSvc.BatchManagedHosts)
 	register("/host/batchUpdate", "POST,OPTIONS", hostSvc.BatchManagedHosts)
 	register("/host/serviceBind", "POST,OPTIONS", hostSvc.BatchManagedHosts)
@@ -237,4 +239,17 @@ func Register(mux *http.ServeMux, db *sql.DB, wrap func(http.Handler) http.Handl
 	register("/process", "GET,HEAD,POST,PUT,DELETE,OPTIONS", func(w http.ResponseWriter, r *http.Request) { catSvc.NamedAsset(catalog.ProcessAssets, w, r) })
 	register("/systemuser", "GET,HEAD,POST,PUT,DELETE,OPTIONS", func(w http.ResponseWriter, r *http.Request) { catSvc.NamedAsset(catalog.UserAssets, w, r) })
 	register("/systemuserhost", "GET,HEAD,POST,PUT,DELETE,OPTIONS", catSvc.UserHost)
+}
+
+// SeedAssetCatalog idempotently seeds built-in CMDB asset models, columns,
+// groups, associations, topology, table headers, and idle group for an
+// environment inside the caller's transaction (K01).
+func SeedAssetCatalog(ctx context.Context, tx *sql.Tx, envID, appID, actor string) (bool, error) {
+	if strings.TrimSpace(appID) == "" {
+		appID = envID
+	}
+	if strings.TrimSpace(actor) == "" {
+		actor = "system"
+	}
+	return host.SeedAssetCatalog(ctx, tx, envID, appID, actor)
 }

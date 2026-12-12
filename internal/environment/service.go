@@ -48,6 +48,8 @@ type Service struct {
 	RootDeliveryOptions func() wire.Options
 	OpenScopedDelivery  func(ctx context.Context, env string) (db *sql.DB, appID string, opts wire.Options, err error)
 	WithEnvTables       func(ctx context.Context, tx *sql.Tx, project string, createIfMissing bool, fn func() error) error
+	// OnCreated hooks run inside the createSystemEnvironment transaction right before commit (K01).
+	OnCreated []func(ctx context.Context, tx *sql.Tx, envID string) error
 }
 
 func (s *Service) controlDB() *sql.DB {

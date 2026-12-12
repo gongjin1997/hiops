@@ -322,6 +322,7 @@ func buildLegacyWriteRouteSpecs() []httpx.RouteSpec {
 		{Method: "DELETE", Pattern: catalog.RolePath, Scope: httpx.ScopeAuthenticated},
 		{Method: "PUT", Pattern: catalog.RolePath + "/updatePerm", Scope: httpx.ScopeAuthenticated},
 		envWriteSpec("POST", cmdb.Prefix+"/modelcolumns/update/order", perm.PermCMDBModelWrite),
+		envWriteSpec("POST", cmdb.Prefix+"/init", perm.PermCMDBModelWrite),
 		envWriteSpec("POST", cmdb.Prefix+"/host/save-header-rows", perm.PermCMDBModelWrite),
 		envWriteSpec("POST", cmdb.Prefix+"/host/upload", perm.PermCMDBAssetWrite),
 		envWriteSpec("POST", cmdb.Prefix+"/host", perm.PermCMDBAssetWrite),

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"hiops/internal/app"
 	auditpkg "hiops/internal/audit"
+	"hiops/internal/cmdb"
 
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/environment"
@@ -2162,5 +2163,55 @@ func TestSiteSettingsBootstrapAndReadinessG06A02Postgres(t *testing.T) {
 	}
 	if !hasReg {
 		t.Fatalf("expected image_registry in readiness items when k8s_cluster enabled, got %+v", readiness.Items)
+	}
+}
+
+// TestNewEnvironmentSeedsAssetCatalogK01Postgres verifies P5-24 K01:
+// - default environment 'main' has its asset catalog seeded automatically on boot;
+// - creating a new environment seeds its asset catalog in the same transaction;
+// - POST .../cmdb/api/init is idempotent and creates no duplicate records.
+func TestNewEnvironmentSeedsAssetCatalogK01Postgres(t *testing.T) {
+	_, h := projectionServer(t, Options{})
+	admin := loginProjectionUser(t, h, "admin")
+
+	type modelList struct {
+		Items []struct {
+			ID   string `json:"id"`
+			Code string `json:"code"`
+			Name string `json:"name"`
+		} `json:"items"`
+	}
+
+	// 1. Default environment 'main' already has seeded asset models right after startup.
+	var mainModels modelList
+	identityRequest(t, h, "GET", "/api/v1/environments/main/cmdb/models", nil, admin, http.StatusOK, &mainModels)
+	if len(mainModels.Items) < 8 {
+		t.Fatalf("expected default env 'main' to have >= 8 seeded asset models without manual init, got %d", len(mainModels.Items))
+	}
+
+	// 2. Creating a brand-new environment immediately initializes its asset catalog in the same transaction.
+	newEnvID := createProjectionEnvironment(t, h, admin, "自动初始化验收环境")
+	var newModels modelList
+	identityRequest(t, h, "GET", "/api/v1/environments/"+newEnvID+"/cmdb/models", nil, admin, http.StatusOK, &newModels)
+	if len(newModels.Items) != len(mainModels.Items) {
+		t.Fatalf("expected new env %s to have %d seeded models (same as main), got %d", newEnvID, len(mainModels.Items), len(newModels.Items))
+	}
+
+	// 3. POST .../cmdb/api/init succeeds idempotently and leaves model count unchanged.
+	req, err := http.NewRequest(http.MethodPost, cmdb.Prefix+"/init?appid=main", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("appid", "main")
+	req.AddCookie(admin)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST %s/init failed: %d %s", cmdb.Prefix, rec.Code, rec.Body.String())
+	}
+	var afterModels modelList
+	identityRequest(t, h, "GET", "/api/v1/environments/main/cmdb/models", nil, admin, http.StatusOK, &afterModels)
+	if len(afterModels.Items) != len(mainModels.Items) {
+		t.Fatalf("idempotent POST /cmdb/api/init changed model count: %d -> %d", len(mainModels.Items), len(afterModels.Items))
 	}
 }
