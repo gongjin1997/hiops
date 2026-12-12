@@ -243,6 +243,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 169, Name: "交付工程支持内核异步验证状态与 verify_run_id（B17）", DDL: workflow.VerifyRunSchema, PerEnvironment: false},
 		{Version: 170, Name: "节点基础作业目标表增加取消请求时间戳 cancel_requested_at（B20）", DDL: ops.BasicTargetCancelSchema, PerEnvironment: true},
 		{Version: 171, Name: "交付工程下线暂停状态并迁移历史 paused 至 running/stopped（B18）", DDL: workflow.StopExecutionSchema, PerEnvironment: false},
+		{Version: 172, Name: "账号改用临时密码：去掉激活码，待激活账号列入升级遗留（P5-20 第 2 项）", DDL: iam.TempPasswordSchema, PerEnvironment: false},
 		{Version: 173, Name: "容器服务按环境清单修订、渲染快照与计划绑定摘要（P5-20 第 4 项 / B24）", DDL: k8s.ManifestRevisionsSchema, PerEnvironment: false},
 	}
 }

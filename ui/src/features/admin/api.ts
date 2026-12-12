@@ -198,13 +198,21 @@ export interface AdminAccount {
   isAdmin: boolean;
   status: "active" | "pending" | "disabled" | string;
   credentialType: string;
+  email?: string;
+  /** 还在用临时密码或密码已过期（DESIGN.md 7.17“须改密”） */
+  mustChangePassword?: boolean;
+  /** 临时密码的到期时间；改掉临时密码后没有 */
+  tempPasswordExpiresAt?: string;
+  lockedUntil?: string;
+  lastLoginAt?: string;
+  createdAt?: string;
 }
 
+/** 新建用户和重设密码的结果：平台生成的临时密码只在这一次返回（DESIGN.md 5.32、7.17）。 */
 export interface AccountCredentialResult {
   account: AdminAccount;
-  code?: string;
-  temporaryPassword?: string;
-  expiresAt?: string;
+  temporaryPassword: string;
+  expiresAt: string;
 }
 
 export interface AdminSessionView {
@@ -682,14 +690,8 @@ export const adminApi = {
       query: { key },
       ifMatch: `"${sha256}"`,
     }),
-  createAccount: (body: {
-    username: string;
-    name: string;
-    email?: string;
-    isAdmin: boolean;
-    initialPassword?: string;
-    mustChangePassword?: boolean;
-  }) => api.post<AccountCredentialResult>("/accounts", body),
+  createAccount: (body: { username: string; name: string; email?: string; isAdmin: boolean }) =>
+    api.post<AccountCredentialResult>("/accounts", body),
   updateAccount: (id: string, body: { name?: string; isAdmin?: boolean; enabled?: boolean }) =>
     api.patch<AdminAccount>(`/accounts/${enc(id)}`, body),
   resetAccountCredential: (id: string) =>

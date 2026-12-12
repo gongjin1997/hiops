@@ -65,9 +65,11 @@ for (const [c, r, suffix] of [
   [peer, "admin", "ad"],
 ]) {
   const username = "verify-" + tag + "-" + suffix;
-  const { account, code } = await manager("/accounts", "POST", { username, name: username }, null, 201);
-  await manager("/account/activate", "POST", { code, password: userpass });
+  const { account, temporaryPassword } = await manager("/accounts", "POST", { username, name: username }, null, 201);
   await manager("/system" + p + "/members/" + account.id, "PUT", { role: r });
+  // 首次登录用临时密码，先设置新密码（DESIGN.md 7.9），再用新密码登录
+  await c("/login", "POST", { username, password: temporaryPassword });
+  await c("/me/password", "POST", { current: temporaryPassword, new: userpass });
   await c("/login", "POST", { username, password: userpass });
 }
 const f = new FormData();

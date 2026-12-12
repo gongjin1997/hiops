@@ -77,11 +77,13 @@ func TestApprovalCenterAllFourTypesSoDPoliciesAndNotifications(t *testing.T) {
 
 	provision := func(user, level string) (string, *http.Cookie) {
 		var created struct {
-			Account struct{ ID string }
+			Account           struct{ ID string }
+			TemporaryPassword string
 		}
 		identityRequest(t, h, "POST", "/api/v1/accounts", map[string]any{
-			"username": user, "name": user, "initialPassword": "ApprUser!2026", "mustChangePassword": false,
+			"username": user, "name": user,
 		}, admin1, 201, &created)
+		setFirstPassword(t, h, user, created.TemporaryPassword, "ApprUser!2026")
 		// Z7: retired environment bindings route returns 404; membership is granted via 3-level PUT /members/{user}.
 		identityRequest(t, h, "POST", "/api/v1/environments/main/bindings", map[string]any{
 			"subjectType": "user", "subjectId": created.Account.ID, "role": "env_operator", "scopeType": "environment",

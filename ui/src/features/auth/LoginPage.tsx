@@ -44,6 +44,8 @@ function loginError(e: unknown): string {
   if (!isApiError(e)) return msg.common.errors.network;
   if (e.status === 423) return T.locked;
   if (e.status === 429) return T.rateLimited;
+  // 临时密码已过期（24 小时内有效）：用服务端的说明，请管理员重设（DESIGN.md 7.9）
+  if (e.code === "temporary_password_expired") return T.tempExpired;
   if (e.status === 401) {
     const left = Number(e.body.remainingAttempts ?? e.details.remainingAttempts);
     return Number.isFinite(left) && left > 0 ? T.badCredentialsLeft(left) : T.badCredentials;

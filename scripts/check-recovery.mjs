@@ -171,14 +171,16 @@ try {
     },
   });
   const operatorPassword = randomUUID() + "Aa1!";
-  const { account, code } = await req("/accounts", "POST", {
+  const { account, temporaryPassword } = await req("/accounts", "POST", {
     username: "recover-" + tag,
     name: "恢复验收操作员",
   });
-  await req("/account/activate", "POST", { code, password: operatorPassword });
   await req("/system" + p + "/members/" + account.id, "PUT", {
     role: "operator",
   });
+  // 首次登录用平台生成的临时密码，先设置新密码（DESIGN.md 7.9），改密后全部会话结束，再用新密码登录
+  await req("/login", "POST", { username: account.username, password: temporaryPassword });
+  await req("/me/password", "POST", { current: temporaryPassword, new: operatorPassword });
   await req("/login", "POST", {
     username: account.username,
     password: operatorPassword,

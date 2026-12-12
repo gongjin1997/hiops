@@ -27,7 +27,6 @@ func TestNewSPAServesCanonicalRoutesAssetsAndLegacyRedirects(t *testing.T) {
 	// 2. Canonical SPA routes return index.html with strict script-src CSP
 	for _, p := range []string{
 		"/login",
-		"/activate",
 		"/account",
 		"/account/security",
 		"/console",
@@ -68,7 +67,9 @@ func TestNewSPAServesCanonicalRoutesAssetsAndLegacyRedirects(t *testing.T) {
 		wantPrefix string
 	}{
 		{httpx.LegacyPrefix + "/login", "/login"},
-		{httpx.LegacyPrefix + "/activate", "/activate"},
+		{httpx.LegacyPrefix + "/activate", "/login"},
+		{"/activate", "/login"},
+		{"/activate/?code=abc", "/login"},
 		{httpx.LegacyPrefix + "/account", "/account"},
 		{httpx.LegacyPrefix + "/delivery/", "/console/env/main/delivery/projects"},
 		{httpx.LegacyPrefix + "/appdeploy/", "/console/env/main/apps/templates"},

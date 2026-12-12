@@ -244,31 +244,35 @@ async function main() {
     await page.goto(`${base}/console/env/${envId}/nonexistent-route`);
     await page.getByText("页面不存在").first().waitFor();
 
-    // 12. 本地账号开通、一次性码激活、零默认环境权限与退出登录
+    // 12. 新建用户得到平台生成的临时密码（只显示一次），本人首次登录先设置新密码，零默认环境权限（DESIGN.md 7.9、7.17）
     const newUsername = `ui-e2e-${randomUUID().slice(0, 6)}`;
     const newPassword = `HiOps-E2E-Pass-${randomUUID()}!`;
     await page.goto(`${base}/console/admin/users`);
-    await page.getByRole("button", { name: "开通账号" }).click();
-    await page.locator(".modal input").nth(0).fill(newUsername);
-    await page.locator(".modal input").nth(1).fill("前端验收用户");
-    await page.locator(".modal").getByRole("button", { name: "开通" }).click();
-    const activationCode = (await page.locator(".secret-box code").first().innerText()).trim();
-    assert.equal(activationCode.length, 64, "activation code must be 64 hex chars");
+    await page.getByRole("button", { name: "新建用户" }).click();
+    const drawer = page.getByRole("dialog");
+    await drawer.getByLabel("登录名").fill(newUsername);
+    await drawer.getByLabel("姓名").fill("前端验收用户");
+    await drawer.getByRole("button", { name: "新建" }).click();
+    const temporaryPassword = (await page.getByLabel("一次性凭证").innerText()).trim();
+    assert.ok(temporaryPassword.length >= 12, "temporary password must be shown once after creating a user");
+    await page.getByRole("button", { name: "已交给本人，关闭" }).click();
+    assert.equal((await context.request.post(`${base}/api/v1/account/activate`, { data: { code: "x".repeat(64), password: newPassword } })).status(), 404, "activation endpoint must be gone");
 
     const userCtx = await browser.newContext({ locale: "zh-CN", viewport: { width: 390, height: 844 } });
     const userPage = await userCtx.newPage();
     userPage.on("pageerror", (err) => pageErrors.push(`userPage: ${err.message}`));
     await userPage.goto(`${base}/activate`);
-    await userPage.getByPlaceholder("请输入一次性码").fill(activationCode);
-    await userPage.getByPlaceholder("至少 15 个字符").fill(newPassword);
-    await userPage.getByPlaceholder("再次输入新密码").fill(newPassword);
-    await userPage.getByRole("button", { name: "保存密码" }).click();
     await userPage.waitForURL((u) => u.pathname === "/login");
-
-    await userPage.getByPlaceholder("请输入登录名").fill(newUsername);
-    await userPage.getByPlaceholder("请输入密码").fill(newPassword);
+    await userPage.getByLabel("登录名").fill(newUsername);
+    await userPage.getByLabel("密码", { exact: true }).fill(temporaryPassword);
     await userPage.getByRole("button", { name: "登录", exact: true }).click();
-    await userPage.waitForURL((u) => u.pathname.startsWith("/account"));
+    await userPage.getByRole("heading", { name: "设置新密码" }).waitFor();
+    await userPage.getByLabel("新密码", { exact: true }).fill(newPassword);
+    await userPage.getByLabel("确认新密码").fill(newPassword);
+    await userPage.getByRole("button", { name: "保存新密码" }).click();
+    await userPage.getByText("密码已更新，请用新密码登录").waitFor();
+    await userPage.getByLabel("密码", { exact: true }).fill(newPassword);
+    await userPage.getByRole("button", { name: "登录", exact: true }).click();
     await userPage.getByText("尚未分配环境").waitFor();
     await userCtx.close();
 
@@ -282,7 +286,7 @@ async function main() {
     assert.deepEqual(badRequests, [], `unexpected 5xx responses: ${badRequests.join("; ")}`);
     assert.deepEqual(nonV1ApiCalls, [], `new SPA must ONLY call /api/v1/*, saw: ${nonV1ApiCalls.join(", ")}`);
 
-    console.log("PASS P6 new console SPA E2E (12+42 menus, 1440x900 & 1280x720 layout invariants, Ctrl+K aliases, Track-2 delivery, prod red line, activation, zero legacy APIs)");
+    console.log("PASS P6 new console SPA E2E (12+42 menus, 1440x900 & 1280x720 layout invariants, Ctrl+K aliases, Track-2 delivery, prod red line, temporary password first login, zero legacy APIs)");
     await context.close();
   } finally {
     await browser.close();

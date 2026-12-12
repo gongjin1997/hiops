@@ -145,7 +145,12 @@ func TestScenario1FullDeployBaselinePostgres(t *testing.T) {
 	}
 
 	execUser := sampleproduct.CurrentOSUser(t)
-	h.RegisterApproveAndSyncScripts(built.ManifestV2.Scripts, execUser)
+	// 报表作业的版本脚本读 ${HIOPS_ARTIFACT_DIR} 下的制品（B02 第 2 步，只有交付主线下发制品并设这个变量）。
+	// 第 1 轨的部署堆栈把 ${…} 当平台参数解析，也不下发制品，这里另登记一段不依赖制品目录的脚本给它用。
+	track1ReportScript := "#!/bin/sh\nset -eu\necho \"report-worker-ready v1.0.0\"\n"
+	scripts := append([]sampleproduct.ScriptEntry(nil), built.ManifestV2.Scripts...)
+	scripts = append(scripts, sampleproduct.ScriptEntry{Name: "report-worker-track1", Service: "report-worker", Type: "shell", Content: track1ReportScript})
+	h.RegisterApproveAndSyncScripts(scripts, execUser)
 
 	jdbcURL, pgUser, pgPass, targetSchema := h.PGTargetSchema()
 	envDB := h.EnvDB()
@@ -202,7 +207,9 @@ func TestScenario1FullDeployBaselinePostgres(t *testing.T) {
 	cfgModelID := saveModel("sample-cfg-core", []map[string]any{scriptStep("cfg-core-deploy", []string{h.Agents[0].Name})})
 	authModelID := saveModel("sample-auth-svc", []map[string]any{scriptStep("auth-svc-deploy", []string{h.Agents[1].Name})})
 	orderModelID := saveModel("sample-order-api", []map[string]any{scriptStep("order-api-deploy", []string{h.Agents[1].Name, h.Agents[2].Name})})
-	reportModelID := saveModel("sample-report-worker", []map[string]any{scriptStep("report-worker-deploy", []string{h.Agents[2].Name})})
+	reportStep := scriptStep("report-worker-deploy", []string{h.Agents[2].Name})
+	reportStep["stepName"], reportStep["script"] = "部署脚本 report-worker-track1", track1ReportScript
+	reportModelID := saveModel("sample-report-worker", []map[string]any{reportStep})
 
 	// 2. Create Track-1 delivery project and seed services across M1/M2/M3.
 	projectAPI := httpx.LegacyPrefix + "/model/api/deploy/project"

@@ -122,10 +122,20 @@ func TestOriginalDAOStorageAtStartup(t *testing.T) {
 	}
 	freshMainDB := mainEnvDB(t, servers[0])
 	for _, table := range []string{"config_labels", "config_items", "config_label_groups", "config_master_data", "config_monitor_views", "gateway_upstreams", "gateway_rules", "gateway_calls", "gateway_rate_counters", "config_files"} {
+		query := "SELECT count(*) FROM " + table
+		if table == "config_master_data" {
+			// 资产模型初始化（K01）内置的“空闲分组”不算业务数据。
+			query += " WHERE coalesce(payload->>'appId','') <> 'cmdb_system'"
+		}
 		var count int
-		if err := freshMainDB.QueryRow("SELECT count(*) FROM " + table).Scan(&count); err != nil || count != 0 {
+		if err := freshMainDB.QueryRow(query).Scan(&count); err != nil || count != 0 {
 			t.Fatalf("startup of %s created %d business rows: %v", table, count, err)
 		}
+	}
+	// 启动时为每个环境初始化资产模型（K01）：默认环境已有且只有一个内置“空闲分组”。
+	var idleGroups int
+	if err := freshMainDB.QueryRow("SELECT count(*) FROM config_master_data WHERE payload->>'appId'='cmdb_system' AND payload->'sourceObj'->>'data'='free_group'").Scan(&idleGroups); err != nil || idleGroups != 1 {
+		t.Fatalf("startup seeded %d idle groups in main environment: %v", idleGroups, err)
 	}
 
 	// Build a genuine v72 root + sibling environment database (with legacy-prefixed env schema)

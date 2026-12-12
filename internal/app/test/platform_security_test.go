@@ -327,7 +327,7 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 
 	// 1. Canonical page and static asset prefixes.
 	var consoleHTML string
-	for _, p := range []string{"/login", "/activate", "/account", "/console", "/console/overview"} {
+	for _, p := range []string{"/login", "/account", "/console", "/console/overview"} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
 		if rec.Code != http.StatusOK {
@@ -336,6 +336,12 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 		if p == "/console" {
 			consoleHTML = rec.Body.String()
 		}
+	}
+	// The activation page is gone (DESIGN.md 7.9): old links land on the login page.
+	activate := httptest.NewRecorder()
+	h.ServeHTTP(activate, httptest.NewRequest(http.MethodGet, "/activate?code=old", nil))
+	if activate.Code != http.StatusSeeOther || activate.Header().Get("Location") != "/login" {
+		t.Fatalf("GET /activate: status=%d location=%q, want 303 /login", activate.Code, activate.Header().Get("Location"))
 	}
 	assetPath := regexp.MustCompile(`/assets/[A-Za-z0-9._-]+`).FindString(consoleHTML)
 	if assetPath == "" {

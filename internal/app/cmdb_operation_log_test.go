@@ -35,7 +35,8 @@ func TestCMDBOperationLogPostgres(t *testing.T) {
 	}
 	original := cmdbLogFixture{t: t, h: h}
 	selectScope(admin, "main")
-	readerID := provisionEnvironmentMember(t, original.bind(admin), "main", "audit-fixture-reader", "日志只读验收", testEnvironmentPassword, "viewer")
+	firstLogin := func(username, temporary, password string) { setFirstPassword(t, h, username, temporary, password) }
+	readerID := provisionEnvironmentMember(t, original.bind(admin), firstLogin, "main", "audit-fixture-reader", "日志只读验收", testEnvironmentPassword, "viewer")
 	reader := loginProjectionUser(t, h, "audit-fixture-reader")
 	selectScope(reader, "main")
 

@@ -75,21 +75,29 @@ func TestAuthArgon2idRehashAndPasswordPolicy(t *testing.T) {
 		t.Fatalf("expected transparent rehash to argon2id on login, got %q", upgradedHash)
 	}
 
-	// 2. First-login mustChangePassword account: admin creates with initialPassword -> blocked on business APIs until changed.
+	// 2. First login with a platform-issued temporary password (DESIGN.md 7.9, 7.17; P5-20 item 2):
+	// the administrator never chooses the password, the temporary one is returned once and is valid
+	// for 24 hours, and business APIs stay blocked until it is changed. Activation codes are gone.
+	identityRequest(t, h, "POST", "/api/v1/account/activate", map[string]string{
+		"code": strings.Repeat("a", 64), "password": "Whatever-Pass!2026",
+	}, nil, 404, nil)
 	identityRequest(t, h, "POST", "/api/v1/accounts", map[string]any{
-		"username":        "weak-user",
-		"name":            "弱口令测试",
-		"initialPassword": "weakpassword", // 1 class -> rejected
-	}, adminCookie, 422, nil)
-
+		"username": "first-user", "name": "首次改密用户", "initialPassword": "FirstPass!2026",
+	}, adminCookie, 400, nil)
 	var firstUser struct {
-		Account struct{ ID string }
+		Account           struct{ ID string }
+		TemporaryPassword string
+		ExpiresAt         time.Time
 	}
 	identityRequest(t, h, "POST", "/api/v1/accounts", map[string]any{
-		"username":        "first-user",
-		"name":            "首次改密用户",
-		"initialPassword": "FirstPass!2026",
+		"username": "first-user", "name": "首次改密用户",
 	}, adminCookie, 201, &firstUser)
+	if !iam.ValidPasswordPolicy(firstUser.TemporaryPassword) {
+		t.Fatalf("temporary password does not satisfy the password policy: %d chars", len(firstUser.TemporaryPassword))
+	}
+	if left := time.Until(firstUser.ExpiresAt); left < 23*time.Hour || left > 25*time.Hour {
+		t.Fatalf("temporary password should be valid for 24 hours, got %s", left)
+	}
 	identityRequest(t, h, "PUT", "/api/v1/system/environments/main/members/"+firstUser.Account.ID, map[string]any{
 		"level": "read",
 	}, adminCookie, 200, nil)
@@ -98,18 +106,58 @@ func TestAuthArgon2idRehashAndPasswordPolicy(t *testing.T) {
 		MustChangePassword bool `json:"mustChangePassword"`
 	}
 	firstRec := identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
-		"username": "first-user", "password": "FirstPass!2026",
+		"username": "first-user", "password": firstUser.TemporaryPassword,
 	}, nil, 200, &firstLogin)
 	if !firstLogin.MustChangePassword {
-		t.Fatal("expected mustChangePassword=true on initialPassword account")
+		t.Fatal("expected mustChangePassword=true after signing in with a temporary password")
 	}
 	firstCookie := identityCookie(firstRec)
 	// Business route blocked until password changed!
 	identityRequest(t, h, "GET", "/api/v1/environments/main/overview", nil, firstCookie, 403, nil)
 
+	// An expired temporary password cannot be used to sign in; the administrator issues a new one.
+	var expiredUser struct {
+		Account           struct{ ID string }
+		TemporaryPassword string
+	}
+	identityRequest(t, h, "POST", "/api/v1/accounts", map[string]any{
+		"username": "expired-user", "name": "临时密码过期",
+	}, adminCookie, 201, &expiredUser)
+	if _, err := db.Exec(`UPDATE iam_users SET temp_password_expires_at=now()-interval '1 minute' WHERE id=$1`, expiredUser.Account.ID); err != nil {
+		t.Fatal(err)
+	}
+	// These sign-ins come from their own address so they do not use up the per-address login
+	// limit that the password-history steps below rely on.
+	loginFrom := func(user, pass string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		raw, _ := json.Marshal(map[string]string{"username": user, "password": pass})
+		req := httptest.NewRequest("POST", "/api/v1/login", bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		req.RemoteAddr = "198.51.100.251:41000"
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("login %s got HTTP %d, want %d: %s", user, w.Code, want, w.Body.String())
+		}
+		return w
+	}
+	var expired struct {
+		Error struct{ Code string } `json:"error"`
+	}
+	if err := json.Unmarshal(loginFrom("expired-user", expiredUser.TemporaryPassword, 401).Body.Bytes(), &expired); err != nil || expired.Error.Code != "temporary_password_expired" {
+		t.Fatalf("expired temporary password: error code %q (%v)", expired.Error.Code, err)
+	}
+	var reissued struct{ TemporaryPassword string }
+	identityRequest(t, h, "POST", "/api/v1/accounts/"+expiredUser.Account.ID+"/credential", nil, adminCookie, 200, &reissued)
+	if reissued.TemporaryPassword == "" || reissued.TemporaryPassword == expiredUser.TemporaryPassword {
+		t.Fatal("reset must issue a new temporary password")
+	}
+	loginFrom("expired-user", expiredUser.TemporaryPassword, 401)
+	loginFrom("expired-user", reissued.TemporaryPassword, 200)
+
 	// 3. Password history (last 5 rejected, 6th allowed).
 	passwords := []string{
-		"FirstPass!2026",
+		firstUser.TemporaryPassword,
 		"SecondPass!2026",
 		"ThirdPass!2026",
 		"FourthPass!2026",
@@ -184,11 +232,13 @@ func TestAuthFailureLockoutAndUnlock(t *testing.T) {
 		"username": "admin", "password": "LockAdmin-Pass!2026",
 	}, nil, 200, nil))
 	var created struct {
-		Account struct{ ID string }
+		Account           struct{ ID string }
+		TemporaryPassword string
 	}
 	identityRequest(t, h, "POST", "/api/v1/accounts", map[string]any{
-		"username": "lock-target", "name": "锁定目标", "initialPassword": "LockTarget!2026", "mustChangePassword": false,
+		"username": "lock-target", "name": "锁定目标",
 	}, adminCookie, 201, &created)
+	setFirstPassword(t, h, "lock-target", created.TemporaryPassword, "LockTarget!2026")
 
 	sendLoginFrom := func(ip, user, pass string) int {
 		raw, _ := json.Marshal(map[string]string{"username": user, "password": pass})
@@ -247,10 +297,14 @@ func TestAuthTOTPMFAAndAdminEnforcement(t *testing.T) {
 		"username": "admin", "password": "MFAAdmin-Pass!2026",
 	}, nil, 200, nil))
 
-	var u struct{ Account struct{ ID string } }
+	var u struct {
+		Account           struct{ ID string }
+		TemporaryPassword string
+	}
 	identityRequest(t, h, "POST", "/api/v1/accounts", map[string]any{
-		"username": "mfa-user", "name": "双因素用户", "initialPassword": "MFAUserPass!2026", "mustChangePassword": false,
+		"username": "mfa-user", "name": "双因素用户",
 	}, adminCookie, 201, &u)
+	setFirstPassword(t, h, "mfa-user", u.TemporaryPassword, "MFAUserPass!2026")
 	userCookie := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
 		"username": "mfa-user", "password": "MFAUserPass!2026",
 	}, nil, 200, nil))
@@ -351,10 +405,14 @@ func TestAuthTOTPMFAAndAdminEnforcement(t *testing.T) {
 	}
 
 	// MFA failures count toward account lockout (5 consecutive wrong TOTP codes -> 423 Locked!).
-	var lockTarget struct{ Account struct{ ID string } }
+	var lockTarget struct {
+		Account           struct{ ID string }
+		TemporaryPassword string
+	}
 	identityRequest(t, h, "POST", "/api/v1/accounts", map[string]any{
-		"username": "mfa-lock-user", "name": "双因素锁定用户", "initialPassword": "MFALockPass!2026", "mustChangePassword": false,
+		"username": "mfa-lock-user", "name": "双因素锁定用户",
 	}, adminCookie, 201, &lockTarget)
+	setFirstPassword(t, h, "mfa-lock-user", lockTarget.TemporaryPassword, "MFALockPass!2026")
 	lockUserCookie := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
 		"username": "mfa-lock-user", "password": "MFALockPass!2026",
 	}, nil, 200, nil))
@@ -489,7 +547,7 @@ func TestAuthSessionPolicyAndStrictCSRF(t *testing.T) {
 	}
 
 	// 2. Max 5 concurrent sessions: create 6 sessions -> 1st evicted (401), 2nd..6th valid (200)!
-	createUserReq, _ := http.NewRequest("POST", srv.URL+"/api/v1/accounts", strings.NewReader(`{"username":"sess-user","name":"会话用户","initialPassword":"SessUserPass!2026","mustChangePassword":false}`))
+	createUserReq, _ := http.NewRequest("POST", srv.URL+"/api/v1/accounts", strings.NewReader(`{"username":"sess-user","name":"会话用户"}`))
 	createUserReq.Header.Set("Content-Type", "application/json")
 	createUserReq.Header.Set("X-CSRF-Token", adminCSRF.Value)
 	createUserReq.AddCookie(adminSess)
@@ -498,9 +556,13 @@ func TestAuthSessionPolicyAndStrictCSRF(t *testing.T) {
 	if err != nil || cResp.StatusCode != 201 {
 		t.Fatalf("create sess-user failed: err=%v status=%v", err, cResp.StatusCode)
 	}
-	var createdUser struct{ Account struct{ ID string } }
+	var createdUser struct {
+		Account           struct{ ID string }
+		TemporaryPassword string
+	}
 	_ = json.NewDecoder(cResp.Body).Decode(&createdUser)
 	cResp.Body.Close()
+	setFirstPassword(t, s.Handler(nil), "sess-user", createdUser.TemporaryPassword, "SessUserPass!2026")
 
 	sessions := make([]*http.Cookie, 6)
 	csrfs := make([]*http.Cookie, 6)
@@ -1168,11 +1230,11 @@ func TestLegacyIdentityMigration(t *testing.T) {
 	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/api/v1/session", nil, &http.Cookie{Name: "relay_session", Value: admin.Value}, 401, nil)
 	var credential accountCredential
 	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/api/v1/accounts/external-actor/credential", nil, admin, 200, &credential)
-	if credential.Account.ID != "external-actor" || credential.Account.CredentialType != "local" || credential.Account.Status != "pending" {
+	if credential.Account.ID != "external-actor" || credential.Account.CredentialType != "local" || credential.Account.Status != "active" || credential.TemporaryPassword == "" {
 		t.Fatalf("unexpected recovery account: %+v", credential.Account)
 	}
 	const password = "Former-External-Actor-01"
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/api/v1/account/activate", map[string]string{"code": credential.Code, "password": password}, nil, 200, nil)
+	setFirstPassword(t, h, "sso-old-account", credential.TemporaryPassword, password)
 	local := login("sso-old-account", password)
 	var projects []environmentView
 	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/api/v1/environments", nil, local, 200, &projects)
@@ -1244,6 +1306,10 @@ func TestProjectMembershipAndSessions(t *testing.T) {
 	newP := do(a, "POST", "/system/environments", map[string]string{"name": "environment2", "class": "staging"}, 201)["id"].(string)
 	readerID := provisionEnvironmentMember(t, func(method, path, raw string, status int) map[string]any {
 		return do(a, method, strings.TrimPrefix(path, testNativeAPI), json.RawMessage(raw), status)
+	}, func(username, temporary, password string) {
+		first := client()
+		do(first, "POST", "/login", map[string]string{"username": username, "password": temporary}, 200)
+		do(first, "POST", "/me/password", map[string]string{"current": temporary, "new": password}, 200)
 	}, "main", "reader", "Reader", "reader-test-1298374", "viewer")
 	readerRolePath := "/system/environments/main/members/" + readerID
 	do(b, "POST", "/login", map[string]string{"username": "reader", "password": "reader-test-1298374"}, 200)
@@ -1357,34 +1423,47 @@ func TestNativeAccountLifecycle(t *testing.T) {
 	if profile["userId"] != "initial-admin" {
 		t.Fatal(profile["userId"])
 	}
-	type codeResult struct {
-		Account nativeAccount
-		Code    string
+	type credentialResult struct {
+		Account           nativeAccount
+		TemporaryPassword string
+		ExpiresAt         time.Time
 	}
-	var first, next codeResult
+	var first, next credentialResult
 	read(do("POST", httpx.LegacyPrefix+"/api/v1/accounts", map[string]any{"name": "部署人员", "username": "deployer"}, admin), 201, &first)
 	path := httpx.LegacyPrefix + "/api/v1/accounts/" + first.Account.ID
 	read(do("POST", path+"/credential", nil, admin), 200, &next)
-	if next.Code == first.Code || len(next.Code) != 64 {
+	if next.TemporaryPassword == "" || next.TemporaryPassword == first.TemporaryPassword || !iam.ValidPasswordPolicy(next.TemporaryPassword) {
 		t.Fatal("new credential")
 	}
-	var stored string
-	if e := db.QueryRow("SELECT digest FROM iam_account_credentials WHERE user_id=$1", first.Account.ID).Scan(&stored); e != nil || stored != tokenDigest(next.Code) {
-		t.Fatal("stored verifier")
+	// Activation codes are gone (P5-20 item 2): nothing is kept besides the password hash.
+	var codes int
+	if e := db.QueryRow("SELECT count(*) FROM iam_account_credentials WHERE user_id=$1", first.Account.ID).Scan(&codes); e != nil || codes != 0 {
+		t.Fatal("activation code stored", codes, e)
 	}
+	read(do("POST", httpx.LegacyPrefix+"/api/v1/account/activate", map[string]string{"code": strings.Repeat("a", 64), "password": "DeployEnv-91!" + strings.Repeat("部署环境", 19)}, nil), 404, nil)
+	read(login("deployer", first.TemporaryPassword), 401, nil)
 	password := "DeployEnv-92!" + strings.Repeat("部署环境", 19)
-	activateWith := func(code, pass string) *httptest.ResponseRecorder {
-		return do("POST", httpx.LegacyPrefix+"/api/v1/account/activate", map[string]string{"code": code, "password": pass}, nil)
+	// Two first sign-ins with the same temporary password race to set the new one: exactly one wins.
+	firstSessions := []*http.Cookie{}
+	for i := 0; i < 2; i++ {
+		l := login("deployer", next.TemporaryPassword)
+		var st struct {
+			MustChangePassword bool `json:"mustChangePassword"`
+		}
+		read(l, 200, &st)
+		if !st.MustChangePassword {
+			t.Fatal("temporary password must force a change")
+		}
+		firstSessions = append(firstSessions, cookieOf(l))
 	}
-	activate := func(code string) *httptest.ResponseRecorder {
-		return activateWith(code, password)
-	}
-	read(activate(first.Code), 422, nil)
 	var wg sync.WaitGroup
 	ch := make(chan int, 2)
-	for i := 0; i < 2; i++ {
+	for _, c := range firstSessions {
 		wg.Add(1)
-		go func() { defer wg.Done(); ch <- activate(next.Code).Code }()
+		go func(c *http.Cookie) {
+			defer wg.Done()
+			ch <- do("POST", httpx.LegacyPrefix+"/api/v1/me/password", map[string]string{"current": next.TemporaryPassword, "new": password}, c).Code
+		}(c)
 	}
 	wg.Wait()
 	close(ch)
@@ -1392,7 +1471,7 @@ func TestNativeAccountLifecycle(t *testing.T) {
 	for v := range ch {
 		counts[v]++
 	}
-	if counts[200] != 1 || counts[422] != 1 {
+	if counts[200] != 1 || counts[401]+counts[403] != 1 {
 		t.Fatal(counts)
 	}
 	l := login("deployer", password)
@@ -1411,11 +1490,13 @@ func TestNativeAccountLifecycle(t *testing.T) {
 	read(do("PATCH", path, map[string]bool{"enabled": true}, admin), 200, nil)
 	l = login("deployer", password)
 	read(l, 200, nil)
-	var reset codeResult
+	var reset credentialResult
 	read(do("POST", path+"/credential", nil, admin), 200, &reset)
 	read(do("GET", httpx.LegacyPrefix+"/api/v1/session", nil, cookieOf(l)), 401, nil)
 	read(login("deployer", password), 401, nil)
-	read(activateWith(reset.Code, "DeployEnv-93!"+strings.Repeat("部署环境", 19)), 200, nil)
+	l = login("deployer", reset.TemporaryPassword)
+	read(l, 200, nil)
+	read(do("POST", httpx.LegacyPrefix+"/api/v1/me/password", map[string]string{"current": reset.TemporaryPassword, "new": "DeployEnv-93!" + strings.Repeat("部署环境", 19)}, cookieOf(l)), 200, nil)
 	read(do("PATCH", httpx.LegacyPrefix+"/api/v1/accounts/initial-admin", map[string]bool{"enabled": false}, admin), 409, nil)
 	read(do("PATCH", httpx.LegacyPrefix+"/api/v1/accounts/initial-admin", map[string]bool{"isAdmin": false}, admin), 409, nil)
 	var events int
@@ -1510,10 +1591,14 @@ func TestPersonalAccessTokenLifecycleAndCapping(t *testing.T) {
 	callCookie("POST", "/api/v1/system/environments", map[string]any{"name": "令牌隔离环境", "class": "staging"}, adminSess, adminCSRF, 201, &env2)
 
 	// Provision operator user in main & env2.
-	var opUser struct{ Account struct{ ID string } }
+	var opUser struct {
+		Account           struct{ ID string }
+		TemporaryPassword string
+	}
 	callCookie("POST", "/api/v1/accounts", map[string]any{
-		"username": "pat-op", "name": "令牌操作员", "initialPassword": "PatOpPass!2026", "mustChangePassword": false,
+		"username": "pat-op", "name": "令牌操作员",
 	}, adminSess, adminCSRF, 201, &opUser)
+	setFirstPassword(t, h, "pat-op", opUser.TemporaryPassword, "PatOpPass!2026")
 	callCookie("PUT", "/api/v1/system/environments/main/members/"+opUser.Account.ID, map[string]string{"role": "operator"}, adminSess, adminCSRF, 200, nil)
 	callCookie("PUT", "/api/v1/system/environments/"+env2.ID+"/members/"+opUser.Account.ID, map[string]string{"role": "operator"}, adminSess, adminCSRF, 200, nil)
 	opSess, opCSRF := loginWithCSRF("pat-op", "PatOpPass!2026")
@@ -1847,16 +1932,14 @@ func TestIAMRoutePermissionMatrix(t *testing.T) {
 
 	provisionLevel := func(username string, isAdmin bool, envLevel perm.Level) matrixActor {
 		var created struct {
-			Account struct{ ID string }
-			Code    string
+			Account           struct{ ID string }
+			TemporaryPassword string
 		}
 		identityRequest(t, h, "POST", "/api/v1/accounts", map[string]any{
 			"username": username, "name": username, "isAdmin": isAdmin,
 		}, bootstrapCookie, 201, &created)
 		pass := "MatrixPass!" + username
-		identityRequest(t, h, "POST", "/api/v1/account/activate", map[string]string{
-			"code": created.Code, "password": pass,
-		}, nil, 200, nil)
+		setFirstPassword(t, h, username, created.TemporaryPassword, pass)
 		hasMember := false
 		if envLevel != perm.LevelNone && envLevel != perm.LevelPlatform {
 			identityRequest(t, h, "PUT", "/api/v1/system/environments/main/members/"+created.Account.ID, map[string]any{
@@ -2090,16 +2173,14 @@ func TestZ3SimplifiedLevelAuthzAndPortalMappingPostgres(t *testing.T) {
 
 	provision := func(username string, isAdmin bool, envLevel string) (string, *http.Cookie) {
 		var created struct {
-			Account struct{ ID string }
-			Code    string
+			Account           struct{ ID string }
+			TemporaryPassword string
 		}
 		identityRequest(t, h, "POST", "/api/v1/accounts", map[string]any{
 			"username": username, "name": username, "isAdmin": isAdmin,
 		}, adminCookie, 201, &created)
 		pass := "Z3UserPass!1" + username
-		identityRequest(t, h, "POST", "/api/v1/account/activate", map[string]string{
-			"code": created.Code, "password": pass,
-		}, nil, 200, nil)
+		setFirstPassword(t, h, username, created.TemporaryPassword, pass)
 		if envLevel != "" {
 			identityRequest(t, h, "PUT", "/api/v1/system/environments/main/members/"+created.Account.ID, map[string]any{
 				"level": envLevel,
@@ -2249,16 +2330,14 @@ func TestIAMNavigationAndMenuManagementNoVisibility(t *testing.T) {
 	// 5. Provision read and manage members: read must NOT see audit/system menus, manage MUST see audit menu.
 	provisionLevel := func(username, level string) *http.Cookie {
 		var created struct {
-			Account struct{ ID string }
-			Code    string
+			Account           struct{ ID string }
+			TemporaryPassword string
 		}
 		identityRequest(t, h, "POST", "/api/v1/accounts", map[string]any{
 			"username": username, "name": username, "isAdmin": false,
 		}, adminCookie, 201, &created)
 		pass := "NavPass123!" + username
-		identityRequest(t, h, "POST", "/api/v1/account/activate", map[string]string{
-			"code": created.Code, "password": pass,
-		}, nil, 200, nil)
+		setFirstPassword(t, h, username, created.TemporaryPassword, pass)
 		identityRequest(t, h, "PUT", "/api/v1/system/environments/main/members/"+created.Account.ID, map[string]any{
 			"level": level,
 		}, adminCookie, 200, nil)
@@ -2324,16 +2403,14 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 
 	provisionUser := func(username string, isAdmin bool) (string, string) {
 		var created struct {
-			Account struct{ ID string }
-			Code    string
+			Account           struct{ ID string }
+			TemporaryPassword string
 		}
 		identityRequest(t, h, "POST", "/api/v1/accounts", map[string]any{
 			"username": username, "name": username, "isAdmin": isAdmin,
 		}, adminCookie, 201, &created)
 		pass := "UserPass!2026-" + username
-		identityRequest(t, h, "POST", "/api/v1/account/activate", map[string]string{
-			"code": created.Code, "password": pass,
-		}, nil, 200, nil)
+		setFirstPassword(t, h, username, created.TemporaryPassword, pass)
 		return created.Account.ID, pass
 	}
 	loginAs := func(username, pass string) *http.Cookie {
@@ -2778,16 +2855,14 @@ func TestLegacyWriteRouteGuardAndMultiSubjectTypeMatrixPostgres(t *testing.T) {
 	// Provision a read user and an operate user (with personal token) via /members; verify retired SA/bindings return 404.
 	provisionUser := func(username, level string) (string, *http.Cookie) {
 		var created struct {
-			Account struct{ ID string }
-			Code    string
+			Account           struct{ ID string }
+			TemporaryPassword string
 		}
 		identityRequest(t, h, "POST", "/api/v1/accounts", map[string]any{
 			"username": username, "name": username, "isAdmin": false,
 		}, adminCookie, 201, &created)
 		pass := "SubjPass!" + username
-		identityRequest(t, h, "POST", "/api/v1/account/activate", map[string]string{
-			"code": created.Code, "password": pass,
-		}, nil, 200, nil)
+		setFirstPassword(t, h, username, created.TemporaryPassword, pass)
 		identityRequest(t, h, "PUT", "/api/v1/system/environments/main/members/"+created.Account.ID, map[string]any{
 			"level": level,
 		}, adminCookie, 200, nil)
@@ -3271,4 +3346,48 @@ func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
 	if topCount != 11 || childCount != 42 {
 		t.Errorf("Z7: expected 11 top-level + 42 second-level menus, got %d + %d", topCount, childCount)
 	}
+}
+
+// TestTemporaryPasswordMigrationListsPendingAccounts covers migration 172 (P5-20 item 2): accounts
+// still waiting for activation before the upgrade have no usable password, so they must change it
+// and are listed as upgrade leftovers until an administrator issues a temporary password.
+func TestTemporaryPasswordMigrationListsPendingAccounts(t *testing.T) {
+	db := openTestDB(t)
+	s, err := New(context.Background(), db, Options{AdminPassword: "TempMigAdmin-Pass!2026"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := s.Handler(nil)
+	if _, err := db.Exec(`INSERT INTO iam_users(id,username,name,password_hash,is_admin,account_status,must_change_password)
+VALUES ('legacy-pending','legacy-pending','待激活历史账号','pending-activation',false,'pending',false)`); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ { // the migration is idempotent
+		if _, err := db.Exec(iam.TempPasswordSchema); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var mustChange bool
+	var leftovers int
+	if err := db.QueryRow(`SELECT must_change_password,
+ (SELECT count(*) FROM upgrade_leftovers WHERE category='pending_account' AND item_key=u.id AND resolved_at IS NULL)
+ FROM iam_users u WHERE id='legacy-pending'`).Scan(&mustChange, &leftovers); err != nil {
+		t.Fatal(err)
+	}
+	if !mustChange || leftovers != 1 {
+		t.Fatalf("pending account after migration: mustChange=%v leftovers=%d", mustChange, leftovers)
+	}
+	admin := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
+		"username": "admin", "password": "TempMigAdmin-Pass!2026",
+	}, nil, 200, nil))
+	var issued struct{ TemporaryPassword string }
+	identityRequest(t, h, "POST", "/api/v1/accounts/legacy-pending/credential", nil, admin, 200, &issued)
+	var resolved bool
+	if err := db.QueryRow(`SELECT resolved_at IS NOT NULL FROM upgrade_leftovers WHERE category='pending_account' AND item_key='legacy-pending'`).Scan(&resolved); err != nil || !resolved {
+		t.Fatalf("issuing a temporary password must resolve the leftover: %v %v", resolved, err)
+	}
+	setFirstPassword(t, h, "legacy-pending", issued.TemporaryPassword, "LegacyPending-Pass!2026")
+	identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
+		"username": "legacy-pending", "password": "LegacyPending-Pass!2026",
+	}, nil, 200, nil)
 }
