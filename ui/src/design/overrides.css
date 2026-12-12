@@ -24,7 +24,9 @@
       a. 表头 13/20、600，高 40：Table 只有一个 cellFontSize，表头和表体不能分开设；
       b. 表头下方是深一档的 color-border 线，行线是更浅的 color-split：Table 只有一个 borderColor；
       c. 首末列外侧内边距 24（与卡片内边距对齐），嵌在表单或面板里的表格是 16：Table 只能统一设单元格内边距。
-      hi-table-card、hi-table-inset 是 DataTable 加在外层的钩子类。 */
+      hi-table-card、hi-table-inset 是 DataTable 加在外层的钩子类。
+      空态行（ant-table-placeholder）只有一个单元格，既是首列也是末列；组件库按默认内边距给它算宽度，
+      再加 24 就多出横向滚动条，所以空态行不加。 */
 .ant-table-wrapper .ant-table-thead > tr > th,
 .ant-table-wrapper .ant-table-thead > tr > td {
   font-size: var(--hi-font-size-label);
@@ -36,13 +38,13 @@
 }
 /* 紧凑密度（size=small）的内边距规则选择器更长，所以这里用 !important */
 .hi-table-card .ant-table-thead > tr > :first-child,
-.hi-table-card .ant-table-tbody > tr > :first-child { padding-inline-start: 24px !important; }
+.hi-table-card .ant-table-tbody > tr:not(.ant-table-placeholder) > :first-child { padding-inline-start: 24px !important; }
 .hi-table-card .ant-table-thead > tr > :last-child,
-.hi-table-card .ant-table-tbody > tr > :last-child { padding-inline-end: 24px !important; }
+.hi-table-card .ant-table-tbody > tr:not(.ant-table-placeholder) > :last-child { padding-inline-end: 24px !important; }
 .hi-table-inset .ant-table-thead > tr > :first-child,
-.hi-table-inset .ant-table-tbody > tr > :first-child { padding-inline-start: 16px !important; }
+.hi-table-inset .ant-table-tbody > tr:not(.ant-table-placeholder) > :first-child { padding-inline-start: 16px !important; }
 .hi-table-inset .ant-table-thead > tr > :last-child,
-.hi-table-inset .ant-table-tbody > tr > :last-child { padding-inline-end: 16px !important; }
+.hi-table-inset .ant-table-tbody > tr:not(.ant-table-placeholder) > :last-child { padding-inline-end: 16px !important; }
 
 /* 4. 主按钮、危险按钮字重 600：Button 的 fontWeight 对所有按钮生效，默认按钮要 400（5.1）；禁用时回到 400 */
 .ant-btn.ant-btn-variant-solid { font-weight: 600; }

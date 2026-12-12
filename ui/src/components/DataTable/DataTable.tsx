@@ -9,6 +9,7 @@ import { formatNumber } from "@/lib/format";
 import { EmptyState, ErrorState, ForbiddenState, NoMatchState } from "@/components/States/States";
 import { RowAction } from "@/components/IconButton/IconButton";
 import { isApiError } from "@/lib/request/errors";
+import { ACTION_KEYS, fitColumns } from "./fitColumns";
 import s from "./dataTable.module.css";
 
 export interface Column<T> extends Omit<ColumnType<T>, "sorter" | "sortOrder" | "key" | "title"> {
@@ -18,6 +19,8 @@ export interface Column<T> extends Omit<ColumnType<T>, "sorter" | "sortOrder" | 
   sortKey?: string;
   /** 表格设置里能否隐藏（名称列和操作列不能） */
   hideable?: boolean;
+  /** 卡片放不下时的去留：1 始终显示；3 最先收起；不写是 2（从右往左收起）。名称列、操作列始终显示 */
+  priority?: 1 | 2 | 3;
 }
 
 export interface QueryLike {
@@ -87,10 +90,17 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
     density = "standard", expandable, inset, noFoot, footExtra, rowClassName, onRow, ariaLabel } = props;
   const wrapRef = useRef<HTMLDivElement>(null);
   const [wrapH, setWrapH] = useState(0);
+  const [wrapW, setWrapW] = useState(0);
   useLayoutEffect(() => {
     const el = wrapRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => setWrapH(el.clientHeight));
+    if (!el) return;
+    const measure = () => {
+      setWrapH(el.clientHeight);
+      setWrapW(el.clientWidth);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
@@ -100,11 +110,21 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   const refreshing = query.isFetching && !firstLoad;
   const rows = data ?? [];
 
+  // 16:9 屏幕上不出现横向滚动条：按卡片宽度压缩列宽、收起次要列（fitColumns）
+  const extraWidth = (selection && !firstLoad ? 48 : 0) + (expandable ? 48 : 0);
+  const fit = useMemo(
+    () => fitColumns(columns.map((c) => ({ key: c.key, width: c.width as number | string | undefined, priority: c.priority })), wrapW, extraWidth),
+    [columns, wrapW, extraWidth],
+  );
+
   const antColumns = useMemo(
     () =>
-      columns.map((c) => {
-        const { sortKey, hideable: _h, ...rest } = c;
+      columns.filter((c) => fit.visible.includes(c.key)).map((c) => {
+        const { sortKey, hideable: _h, priority: _p, ...rest } = c;
         const col: ColumnType<T> = { ...rest, key: c.key, title: c.title };
+        if (fit.widths[c.key] !== undefined) col.width = fit.widths[c.key];
+        // 单行显示，放不下用省略号；操作列不省略
+        if (col.ellipsis === undefined && !ACTION_KEYS.has(c.key)) col.ellipsis = true;
         if (sortKey && onSortChange) {
           col.sorter = true;
           col.sortOrder = toAntSort(sort, sortKey);
@@ -114,7 +134,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
         if (showSkeleton && firstLoad) col.render = () => <span className={s.skeleton} style={{ width: `${40 + ((c.key.length * 13) % 45)}%` }} />;
         return col;
       }),
-    [columns, sort, onSortChange, showSkeleton, firstLoad],
+    [columns, fit, sort, onSortChange, showSkeleton, firstLoad],
   );
 
   // 空、筛选无结果、出错、无权限：表头照常显示，状态在表体中央（5.8、5.27）
@@ -146,7 +166,8 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
       pagination={false}
       size={density === "compact" ? "small" : undefined}
       sticky={inset ? undefined : { getContainer: () => wrapRef.current ?? window }}
-      scroll={{ x: "max-content" }}
+      tableLayout="fixed"
+      scroll={fit.scrollX ? { x: fit.scrollX } : undefined}
       onChange={onChange}
       expandable={expandable}
       rowClassName={rowClassName}
