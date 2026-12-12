@@ -64,6 +64,8 @@ export const common = {
   noMatch: "未找到匹配的选项",
   typeToConfirmBefore: "输入",
   typeToConfirmAfter: "以确认",
+  typeEnvToConfirmBefore: "输入环境名称",
+  productionTarget: (env: string) => `生产 · ${env}`,
   oneTimeSecret: "一次性凭证",
   expired: "已过期",
   confirmSavedTitle: "确认已保存凭证？",

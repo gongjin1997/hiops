@@ -20,6 +20,8 @@ export interface ConfirmOptions {
   warning?: boolean;
   /** L3：输入这个名称以确认，完全一致之前危险按钮禁用 */
   typeToConfirm?: string;
+  /** 要输入的是什么：对象名称（默认）或环境名称（生产环境执行，8.3） */
+  typeKind?: "name" | "environment";
   /** 对生产环境执行：标题上方的红色环境标签文字，如“生产 · 华东生产” */
   productionLabel?: string;
   /** 点确认后执行；抛错时错误留在对话框里，不关闭 */
@@ -113,7 +115,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
             {p.typeToConfirm && (
               <>
                 <label className={s.typeLabel} htmlFor="hi-type-confirm">
-                  {msg.common.typeToConfirmBefore} <b>{p.typeToConfirm}</b> {msg.common.typeToConfirmAfter}
+                  {p.typeKind === "environment" ? msg.common.typeEnvToConfirmBefore : msg.common.typeToConfirmBefore} <b>{p.typeToConfirm}</b> {msg.common.typeToConfirmAfter}
                 </label>
                 <Input id="hi-type-confirm" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" autoFocus
                   onPressEnter={() => !blocked && void confirmOk()} />
