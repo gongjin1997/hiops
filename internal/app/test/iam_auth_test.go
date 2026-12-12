@@ -998,8 +998,11 @@ func TestSampleProjectRequiresLocalAccount(t *testing.T) {
 	h := s.Handler(http.NotFoundHandler())
 	var bootstrap map[string]any
 	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/api/v1/bootstrap", nil, nil, 200, &bootstrap)
-	if len(bootstrap) != 1 || bootstrap["user"] != nil {
+	if bootstrap["user"] != nil || bootstrap["version"] == "" {
 		t.Fatalf("unexpected anonymous bootstrap: %v", bootstrap)
+	}
+	if _, ok := bootstrap["buildTime"]; !ok {
+		t.Fatalf("anonymous bootstrap missing buildTime: %v", bootstrap)
 	}
 	for _, retired := range []struct {
 		method, path string
