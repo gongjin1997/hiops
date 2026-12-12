@@ -68,7 +68,7 @@ func (s *Service) registerSystemSettings(m *http.ServeMux) {
 	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/settings/runtime", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform}, s.updateRuntimeSettings)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings/retention", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.readRetentionSettings)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/settings/retention", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform}, s.updateRetentionSettings)
-	s.registerSiteAndReadinessRoutes(m)
+	s.registerSiteSettingsRoutes(m)
 }
 
 // OutboundPolicyCache caches the last successfully read DB outbound SSRF policy with a

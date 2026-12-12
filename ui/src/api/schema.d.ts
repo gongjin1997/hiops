@@ -865,21 +865,6 @@ export interface ProjectSummary {
   waivedItems?: number;
 }
 
-export interface ReadinessItem {
-  detail?: string;
-  fixPath?: string;
-  key?: string;
-  name?: string;
-  state?: "done" | "todo" | "error";
-}
-
-export interface ReadinessReport {
-  done?: number;
-  items?: ReadinessItem[];
-  ready?: boolean;
-  total?: number;
-}
-
 export interface ReconcileServiceRequest {
   abandon?: boolean;
   action?: "check" | "abandon";
@@ -2438,9 +2423,6 @@ export interface APIPaths {
   };
   "/system/product-versions/{id}": {
     get: { operationId: "getSystemProductVersionsId"; scope: "authenticated"; error: ErrorEnvelope };
-  };
-  "/system/readiness": {
-    get: { operationId: "getSystemReadiness"; scope: "platform"; error: ErrorEnvelope };
   };
   "/system/roles": {
     get: { operationId: "getSystemRoles"; scope: "platform"; error: ErrorEnvelope };
