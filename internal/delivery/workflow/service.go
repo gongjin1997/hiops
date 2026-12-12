@@ -324,11 +324,11 @@ func (s *Service) GeneratePlan(ctx context.Context, envID, projectID string, for
 		specJSON, _ := json.Marshal(nonNilMap(it.Spec))
 		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_v2_plan_items(
  id, project_id, env_id, seq, service_name, target_key, target_kind, action,
- from_version, to_version, to_version_id, tier, depends_on, deploy_mode, template_ref,
+ from_version, to_version, to_version_id, tier, depends_on, deploy_mode, template_ref, script_name,
  artifact_ref, artifact_digest, replicas, spec, execution_status, check_status, reason
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`,
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`,
 			it.ID, projectID, envID, it.Seq, it.ServiceName, it.TargetKey, it.TargetKind, it.Action,
-			it.FromVersion, it.ToVersion, it.ToVersionID, it.Tier, depsJSON, it.DeployMode, it.TemplateRef,
+			it.FromVersion, it.ToVersion, it.ToVersionID, it.Tier, depsJSON, it.DeployMode, it.TemplateRef, it.ScriptName,
 			it.ArtifactRef, it.ArtifactDigest, it.Replicas, specJSON, it.ExecutionStatus, it.CheckStatus, it.Reason,
 		); err != nil {
 			return DeliveryPlan{}, err
@@ -486,11 +486,11 @@ func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, fo
 		specJSON, _ := json.Marshal(nonNilMap(fresh.Spec))
 		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_v2_plan_items(
  id, project_id, env_id, seq, service_name, target_key, target_kind, action,
- from_version, to_version, to_version_id, tier, depends_on, deploy_mode, template_ref,
+ from_version, to_version, to_version_id, tier, depends_on, deploy_mode, template_ref, script_name,
  artifact_ref, artifact_digest, replicas, spec, execution_status, check_status, reason
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`,
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`,
 			fresh.ID, projectID, envID, fresh.Seq, fresh.ServiceName, fresh.TargetKey, fresh.TargetKind, fresh.Action,
-			fresh.FromVersion, fresh.ToVersion, fresh.ToVersionID, fresh.Tier, depsJSON, fresh.DeployMode, fresh.TemplateRef,
+			fresh.FromVersion, fresh.ToVersion, fresh.ToVersionID, fresh.Tier, depsJSON, fresh.DeployMode, fresh.TemplateRef, fresh.ScriptName,
 			fresh.ArtifactRef, fresh.ArtifactDigest, fresh.Replicas, specJSON, fresh.ExecutionStatus, fresh.CheckStatus, fresh.Reason,
 		); err != nil {
 			return DeliveryPlan{}, err
@@ -973,21 +973,22 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 			"paramSnapshotId": paramSnapshotID,
 		}, nil
 	}
-	// Find matching script from product version for this service.
-	var matchedScript *version.ScriptEntry
-	for i := range pv.Scripts {
-		if pv.Scripts[i].Service == it.ServiceName {
-			matchedScript = &pv.Scripts[i]
-			break
-		}
-	}
+	// B03: Select action-specific script from product version (install/upgrade/rollback/uninstall with fallback).
+	matchedScript := version.SelectScriptForAction(pv.Scripts, it.ServiceName, it.Action)
 	if matchedScript != nil {
+		scriptAction := it.Action
+		switch scriptAction {
+		case ActionScaleOut:
+			scriptAction = "install"
+		case "remove":
+			scriptAction = "uninstall"
+		}
 		return "script", map[string]any{
 			"envId":           proj.EnvID,
 			"serviceName":     it.ServiceName,
 			"version":         it.ToVersion,
 			"fromVersion":     it.FromVersion,
-			"action":          it.Action,
+			"action":          scriptAction,
 			"scriptName":      matchedScript.Name,
 			"scriptType":      matchedScript.Type,
 			"scriptDigest":    matchedScript.SHA256,
@@ -2028,7 +2029,7 @@ type queryRunner interface {
 
 func loadPlanItemsWith(ctx context.Context, q queryRunner, projectID string) ([]PlanItem, error) {
 	rows, err := q.QueryContext(ctx, `SELECT id, project_id, env_id, seq, service_name, target_key, target_kind, action,
- from_version, to_version, to_version_id, tier, depends_on, deploy_mode, template_ref, artifact_ref, artifact_digest,
+ from_version, to_version, to_version_id, tier, depends_on, deploy_mode, template_ref, coalesce(script_name,''), artifact_ref, artifact_digest,
  replicas, spec, execution_status, check_status, check_details, execution_id, execution_step_id, attempt_count,
  waived, waive_reason, waived_by, waived_at, last_error, duration_ms, reason, started_at, finished_at
 FROM delivery_v2_plan_items WHERE project_id=$1 ORDER BY seq ASC, id ASC`, projectID)
@@ -2043,7 +2044,7 @@ FROM delivery_v2_plan_items WHERE project_id=$1 ORDER BY seq ASC, id ASC`, proje
 		var wAt, sAt, fAt sql.NullTime
 		if err := rows.Scan(
 			&it.ID, &it.ProjectID, &it.EnvID, &it.Seq, &it.ServiceName, &it.TargetKey, &it.TargetKind, &it.Action,
-			&it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.Tier, &depsRaw, &it.DeployMode, &it.TemplateRef,
+			&it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.Tier, &depsRaw, &it.DeployMode, &it.TemplateRef, &it.ScriptName,
 			&it.ArtifactRef, &it.ArtifactDigest, &it.Replicas, &specRaw, &it.ExecutionStatus, &it.CheckStatus,
 			&it.CheckDetails, &it.ExecutionID, &it.ExecutionStepID, &it.AttemptCount,
 			&it.Waived, &it.WaiveReason, &it.WaivedBy, &wAt, &it.LastError, &it.DurationMS, &it.Reason, &sAt, &fAt,

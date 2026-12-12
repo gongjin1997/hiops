@@ -696,6 +696,7 @@ export interface PlanItem {
   projectId?: string;
   reason?: string;
   replicas?: number;
+  scriptName?: string;
   seq?: number;
   serviceName?: string;
   spec?: Record<string, unknown>;
@@ -922,6 +923,7 @@ export interface SavePlanRequest {
 }
 
 export interface ScriptEntry {
+  action?: string;
   content?: string;
   name?: string;
   params?: string[];
@@ -1278,6 +1280,7 @@ export interface VersionProductVersion {
 }
 
 export interface VersionScriptEntry {
+  action?: string;
   content?: string;
   name?: string;
   params?: string[];
@@ -1383,6 +1386,7 @@ export interface WorkflowPlanItem {
   projectId?: string;
   reason?: string;
   replicas?: number;
+  scriptName?: string;
   seq?: number;
   serviceName?: string;
   spec?: Record<string, unknown>;

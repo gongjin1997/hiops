@@ -160,7 +160,7 @@ export const delivery = {
     nonWaivable: "不可豁免",
     waiveTitle: (name: string) => `豁免检查项“${name}”？`,
     waived: "已豁免",
-    planCols: { seq: "顺序", tier: "层级", service: "服务", depends: "层内依赖", target: "目标", action: "动作", template: "模板", artifact: "制品摘要", from: "现网版本", to: "目标版本", reason: "说明" },
+    planCols: { seq: "顺序", tier: "层级", service: "服务", depends: "层内依赖", target: "目标", action: "动作", script: "执行脚本", template: "模板", artifact: "制品摘要", from: "现网版本", to: "目标版本", reason: "说明" },
     planEmpty: "还没有生成计划",
     planEmptyDesc: "执行检查前先生成计划：按场景、目标版本、现网台账和部署规划算出每个服务的动作。",
     digest: "计划摘要",

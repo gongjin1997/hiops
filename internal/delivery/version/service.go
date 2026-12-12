@@ -265,10 +265,14 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 		if len(sc.Params) == 0 {
 			paramsJSON = []byte("[]")
 		}
+		scAction := NormalizeScriptAction(sc.Action)
+		if scAction == "" {
+			scAction = "install"
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_version_scripts(
- id, version_id, script_name, service_name, script_type, script_path, content, sha256, params
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-			store.UID(), verID, sc.Name, sc.Service, sc.Type, sc.Path, sc.Content, sc.SHA256, paramsJSON,
+ id, version_id, script_name, service_name, action, script_type, script_path, content, sha256, params
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+			store.UID(), verID, sc.Name, sc.Service, scAction, sc.Type, sc.Path, sc.Content, sc.SHA256, paramsJSON,
 		); err != nil {
 			return ProductVersion{}, err
 		}
@@ -523,7 +527,7 @@ FROM delivery_version_params WHERE version_id=$1 ORDER BY scope, service_name, p
 		return ProductVersion{}, err
 	}
 
-	scRows, err := s.DB.QueryContext(ctx, `SELECT script_name, service_name, script_type, script_path, content, sha256, coalesce(params,'[]'::jsonb)
+	scRows, err := s.DB.QueryContext(ctx, `SELECT script_name, service_name, coalesce(action,'install'), script_type, script_path, content, sha256, coalesce(params,'[]'::jsonb)
 FROM delivery_version_scripts WHERE version_id=$1 ORDER BY service_name, script_name`, versionID)
 	if err != nil {
 		return ProductVersion{}, err
@@ -531,7 +535,7 @@ FROM delivery_version_scripts WHERE version_id=$1 ORDER BY service_name, script_
 	for scRows.Next() {
 		var sc ScriptEntry
 		var paramsRaw []byte
-		if err := scRows.Scan(&sc.Name, &sc.Service, &sc.Type, &sc.Path, &sc.Content, &sc.SHA256, &paramsRaw); err != nil {
+		if err := scRows.Scan(&sc.Name, &sc.Service, &sc.Action, &sc.Type, &sc.Path, &sc.Content, &sc.SHA256, &paramsRaw); err != nil {
 			scRows.Close()
 			return ProductVersion{}, err
 		}

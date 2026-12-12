@@ -143,3 +143,15 @@ const ScriptParamsSchema = `
 ALTER TABLE delivery_version_scripts
   ADD COLUMN IF NOT EXISTS params jsonb NOT NULL DEFAULT '[]'::jsonb;
 `
+
+// ScriptActionSchema (Migration v162, B03) adds explicit action classification
+// (install/upgrade/rollback/uninstall) to delivery_version_scripts and records
+// the selected script_name on delivery_v2_plan_items for plan preview visibility.
+const ScriptActionSchema = `
+ALTER TABLE delivery_version_scripts
+  ADD COLUMN IF NOT EXISTS action text NOT NULL DEFAULT 'install'
+  CHECK (action IN ('install','upgrade','rollback','uninstall'));
+
+ALTER TABLE delivery_v2_plan_items
+  ADD COLUMN IF NOT EXISTS script_name text NOT NULL DEFAULT '';
+`

@@ -72,6 +72,7 @@ export interface PlanItem {
   dependsOn?: string[];
   deployMode: string;
   templateRef?: string;
+  scriptName?: string;
   artifactRef?: string;
   artifactDigest?: string;
   replicas: number;

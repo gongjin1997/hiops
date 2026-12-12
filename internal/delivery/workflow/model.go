@@ -160,6 +160,7 @@ type PlanItem struct {
 	DependsOn       []string          `json:"dependsOn,omitempty" label:"依赖服务"`
 	DeployMode      string            `json:"deployMode" label:"部署方式"`
 	TemplateRef     string            `json:"templateRef,omitempty" label:"模板引用"`
+	ScriptName      string            `json:"scriptName,omitempty" label:"执行脚本"`
 	ArtifactRef     string            `json:"artifactRef,omitempty" label:"制品引用"`
 	ArtifactDigest  string            `json:"artifactDigest,omitempty" label:"制品摘要"`
 	Replicas        int               `json:"replicas" label:"期望副本数"`

@@ -400,3 +400,45 @@ func TestD4ManifestRejectsLaterTierDependencyAndCycle(t *testing.T) {
 		t.Fatalf("expected valid D4 manifest to pass, got err=%v", err)
 	}
 }
+
+func TestB03ScriptActionValidationAndSelection(t *testing.T) {
+	sha := strings.Repeat("b", 64)
+	// Duplicate install scripts for the same service must be rejected.
+	dupRaw := []byte(`{
+		"formatVersion": 2,
+		"product": "b03-dup",
+		"version": "1.0.0",
+		"artifactory": [{"id":"a1","type":"file","name":"pkg.tgz","service":"auth-svc","version":"1.0.0","path":"/pkg.tgz","checksum_sha256":"` + sha + `"}],
+		"services": [{"name":"auth-svc","tier":"M2","deployMode":"release","artifactRefs":["a1"]}],
+		"scripts": [
+			{"name":"auth-install-1","service":"auth-svc","action":"install","type":"shell","path":"/s1.sh","sha256":"` + sha + `"},
+			{"name":"auth-install-2","service":"auth-svc","type":"shell","path":"/s2.sh","sha256":"` + sha + `"}
+		]
+	}`)
+	if _, _, _, err := version.ParseAndValidateManifestV2(dupRaw, nil, false); err == nil || !strings.Contains(err.Error(), "最多一个脚本") {
+		t.Fatalf("expected duplicate (service, action) script rejection, got err=%v", err)
+	}
+
+	// Verify action selection fallback table.
+	scripts := []version.ScriptEntry{
+		{Name: "s-install", Service: "auth-svc", Action: "install"},
+		{Name: "s-upgrade", Service: "auth-svc", Action: "upgrade"},
+	}
+	if got := version.SelectScriptForAction(scripts, "auth-svc", "install"); got == nil || got.Name != "s-install" {
+		t.Fatalf("install -> %+v", got)
+	}
+	if got := version.SelectScriptForAction(scripts, "auth-svc", "scale_out"); got == nil || got.Name != "s-install" {
+		t.Fatalf("scale_out -> %+v", got)
+	}
+	if got := version.SelectScriptForAction(scripts, "auth-svc", "upgrade"); got == nil || got.Name != "s-upgrade" {
+		t.Fatalf("upgrade -> %+v", got)
+	}
+	// Rollback falls back to install when rollback script is absent.
+	if got := version.SelectScriptForAction(scripts, "auth-svc", "rollback"); got == nil || got.Name != "s-install" {
+		t.Fatalf("rollback fallback -> %+v", got)
+	}
+	// Remove/uninstall does NOT fall back to install.
+	if got := version.SelectScriptForAction(scripts, "auth-svc", "remove"); got != nil {
+		t.Fatalf("remove without uninstall script must be nil, got %+v", got)
+	}
+}

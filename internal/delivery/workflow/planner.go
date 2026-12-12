@@ -366,10 +366,12 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		return nil, targetPV, errors.New("未生成任何计划项，请检查目标版本服务与现场部署规划")
 	}
 
-	// B02 第 1 步: Validate every executable plan item has a real deploy mechanism (no silent startStep!).
+	// B02 第 1 步 + B03: Validate every executable plan item has a real deploy mechanism
+	// and resolve the exact action-specific script name onto PlanItem for preview visibility.
 	var violations []httpx.GateViolation
 	seenBadSvc := map[string]bool{}
-	for _, it := range items {
+	for i := range items {
+		it := &items[i]
 		if it.Action == ActionSkip || it.Action == ActionCheck {
 			continue
 		}
@@ -397,6 +399,12 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 					Message: derr.Error(),
 					Target:  it.ServiceName,
 				})
+			}
+			continue
+		}
+		if it.TargetKind != "container" && it.TargetKind != "database" && strings.TrimSpace(svcSpec.SQLFile) == "" && strings.TrimSpace(svcSpec.ContainerManifest) == "" {
+			if sc := version.SelectScriptForAction(itemPV.Scripts, it.ServiceName, it.Action); sc != nil {
+				it.ScriptName = sc.Name
 			}
 		}
 	}

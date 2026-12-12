@@ -54,7 +54,8 @@ type FailurePolicySpec struct {
 type ScriptEntry struct {
 	Name    string   `json:"name"`
 	Service string   `json:"service"`
-	Type    string   `json:"type"` // "shell", "sh", "python", "sql"
+	Action  string   `json:"action,omitempty"` // "install" (default), "upgrade", "rollback", "uninstall"
+	Type    string   `json:"type"`             // "shell", "sh", "python", "sql"
 	Path    string   `json:"path"`
 	Content string   `json:"content,omitempty"`
 	SHA256  string   `json:"sha256"`
