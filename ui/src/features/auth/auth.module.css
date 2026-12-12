@@ -1,0 +1,29 @@
+/* 登录与首次改密（DESIGN.md 7.9，P9）：没有外壳，画布上居中一列，宽 400；不到 480 宽时卡片去掉边框和阴影。 */
+.canvas {
+  min-height: 100vh; display: flex; justify-content: center; background: var(--hi-color-bg-layout);
+  padding: var(--hi-space-48) var(--hi-space-16);
+}
+.column { width: 100%; max-width: calc(var(--hi-space-48) * 8 + var(--hi-space-16)); display: flex; flex-direction: column; align-items: center; }
+.brand { display: flex; flex-direction: column; align-items: center; margin-top: var(--hi-space-48); text-align: center; }
+.product { margin: var(--hi-space-12) 0 0; font-size: var(--hi-font-size-stat); line-height: var(--hi-line-height-stat); font-weight: 600; color: var(--hi-color-text); }
+.subtitle { margin: var(--hi-space-4) 0 0; color: var(--hi-color-text-secondary); }
+.card {
+  width: 100%; margin-top: var(--hi-space-32); padding: var(--hi-space-32); background: var(--hi-color-bg-container);
+  border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius-xl); box-shadow: var(--hi-shadow-raised);
+}
+.cardTitle { margin: 0; font-size: var(--hi-font-size-xl); line-height: var(--hi-line-height-xl); font-weight: 600; color: var(--hi-color-text); }
+.cardDesc { margin: var(--hi-space-4) 0 var(--hi-space-24); color: var(--hi-color-text-secondary); }
+.cardDesc b { color: var(--hi-color-text); font-weight: 600; }
+.notice { margin-bottom: var(--hi-space-24); }
+.submit { margin-top: var(--hi-space-8); }
+.divider { display: flex; align-items: center; gap: var(--hi-space-16); margin: var(--hi-space-16) 0;
+  color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
+.divider::before, .divider::after { content: ""; flex: 1; border-top: 1px solid var(--hi-color-split); }
+.links { display: flex; justify-content: space-between; align-items: center; margin-top: var(--hi-space-16); }
+.help { margin: var(--hi-space-24) 0 0; text-align: center; color: var(--hi-color-text-secondary); }
+.help p { margin: 0; }
+.checking { display: flex; justify-content: center; padding: var(--hi-space-24) 0; }
+@media (max-width: 29.99em) {
+  .card { border: 0; box-shadow: none; background: transparent; padding: var(--hi-space-16) 0; }
+  .brand { margin-top: var(--hi-space-16); }
+}

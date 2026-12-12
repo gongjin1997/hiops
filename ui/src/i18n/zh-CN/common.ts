@@ -137,6 +137,16 @@ export const common = {
     dh: (d: number, h: number) => `${d} 天 ${h} 小时`,
     d: (d: number) => `${d} 天`,
   },
+  password: {
+    ruleLength: (n: number) => `12–128 个字符（已输入 ${n} 个）`,
+    ruleClasses: "至少包含大写字母、小写字母、数字、符号中的三类",
+    ruleHistory: "不能与最近 5 次用过的密码相同（保存时检查）",
+    met: "，已满足",
+    notMet: "，未满足",
+    checkedOnSave: "，保存时检查",
+    show: "显示密码",
+    hide: "隐藏密码",
+  },
   errors: {
     operationFailed: (status: number) => `操作未完成（${status}），请稍后重试`,
     network: "网络连接失败，请检查网络后重试",

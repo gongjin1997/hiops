@@ -1,6 +1,12 @@
-// 分组路由（临时）：页面完成后替换为真实页面。
-import { Placeholder } from "@/components/Placeholder/Placeholder";
+// 个人账号（DESIGN.md 7.10）：/account/{profile|security|sessions|tokens}，从页头的账号菜单进入。
+import { Navigate, Route, Routes } from "react-router";
+import { AccountPage } from "./AccountPage";
 
 export function Component() {
-  return <Placeholder />;
+  return (
+    <Routes>
+      <Route index element={<Navigate to="profile" replace />} />
+      <Route path=":section" element={<AccountPage />} />
+    </Routes>
+  );
 }

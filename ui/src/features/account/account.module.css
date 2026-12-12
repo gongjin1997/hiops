@@ -1,0 +1,10 @@
+/* 个人账号（DESIGN.md 7.10，P3）：右栏的分区内容。 */
+.section { padding: var(--hi-space-24); display: flex; flex-direction: column; gap: var(--hi-space-32); overflow: auto; flex: 1 1 0; min-height: 0; }
+.block { display: flex; flex-direction: column; gap: var(--hi-space-16); max-width: calc(var(--hi-space-48) * 12); }
+.blockHead { display: flex; align-items: center; gap: var(--hi-space-12); }
+.blockTitle { margin: 0; font-size: var(--hi-font-size-lg); line-height: var(--hi-line-height-lg); font-weight: 600; }
+.form { max-width: calc(var(--hi-space-48) * 8 + var(--hi-space-16)); }
+.envList { display: flex; flex-wrap: wrap; gap: var(--hi-space-8); }
+.codes { display: grid; grid-template-columns: repeat(2, max-content); gap: var(--hi-space-8) var(--hi-space-32); margin: var(--hi-space-16) 0 0;
+  font-family: var(--hi-font-family-code); font-size: var(--hi-font-size-label); line-height: var(--hi-line-height-label); }
+.uri { word-break: break-all; }

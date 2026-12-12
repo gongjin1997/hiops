@@ -55,7 +55,6 @@ export function AdminIndex() {
   const order: [string, string][] = [
     ["system.environment:read", "environments"],
     ["system.user:read", "users"],
-    ["system.role:read", "roles"],
     ["system.menu:write", "navigation"],
     ["system.integration:read", "integrations"],
     ["system.oplog:read", "operation-log"],
