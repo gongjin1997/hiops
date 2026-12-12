@@ -118,23 +118,23 @@ export function DispatchPage() {
             <Notice type="info">{D.intro}</Notice>
 
             <VStack gap={4}>
-              <Label>{D.name}</Label>
+              <Label optional>{D.name}</Label>
               <Input value={name} onChange={(e) => setName(e.target.value)} />
             </VStack>
 
             <VStack gap={4}>
-              <Label>{D.hosts}</Label>
+              <Label required>{D.hosts}</Label>
               <HostPicker env={env} value={hosts} onChange={setHosts} valueKey="hostName" requireAgent />
             </VStack>
 
             <Grid cols={2}>
               <VStack gap={4}>
-                <Label>{D.path}</Label>
+                <Label required>{D.path}</Label>
                 <Input value={path} onChange={(e) => setPath(e.target.value)} placeholder="/etc/app/config.ini" />
                 <span className={s.muted}>{D.pathHelp}</span>
               </VStack>
               <VStack gap={4}>
-                <Label>{D.mode}</Label>
+                <Label required>{D.mode}</Label>
                 <Select
                   className={s.selectShort}
                   value={mode}
@@ -146,7 +146,7 @@ export function DispatchPage() {
 
             <Grid cols={2}>
               <VStack gap={4}>
-                <Label>{D.account}</Label>
+                <Label optional>{D.account}</Label>
                 <Select
                   allowClear
                   showSearch
@@ -157,14 +157,14 @@ export function DispatchPage() {
                 />
               </VStack>
               <VStack gap={4}>
-                <Label>{D.group}</Label>
+                <Label optional>{D.group}</Label>
                 <Input value={group} onChange={(e) => setGroup(e.target.value)} />
               </VStack>
             </Grid>
 
             <VStack gap={8}>
               <HStack justify="between">
-                <Label>{D.content}</Label>
+                <Label optional>{D.content}</Label>
                 <input ref={fileRef} type="file" className={s.hiddenInput} onChange={(e) => void handleLoadFile(e.target.files?.[0])} />
                 <Button size="small" icon={<Upload size={14} />} onClick={() => fileRef.current?.click()}>
                   {D.loadFile}

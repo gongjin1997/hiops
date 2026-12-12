@@ -352,11 +352,11 @@ export function TemplatesPage({ tab = "basic" }: { tab?: "basic" | "run-groups" 
             <Input value={rgName} status={rgTried && !rgName.trim() ? "error" : undefined} onChange={(e) => setRgName(e.target.value)} />
           </Field>
           <VStack gap={4}>
-            <Label>{T.groupDesc}</Label>
+            <Label optional>{T.groupDesc}</Label>
             <Input.TextArea rows={2} value={rgDesc} onChange={(e) => setRgDesc(e.target.value)} />
           </VStack>
           <HStack justify="between">
-            <Label>{T.groupMembers}</Label>
+            <Label required>{T.groupMembers}</Label>
             <Button
               size="small"
               icon={<Plus size={14} />}

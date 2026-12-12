@@ -203,7 +203,7 @@ export function ScriptsPage() {
               <Input value={name} status={tried && !name.trim() ? "error" : undefined} onChange={(e) => setName(e.target.value)} />
             </Field>
             <VStack gap={4}>
-              <Label>{S.type}</Label>
+              <Label required>{S.type}</Label>
               <Select
                 value={type}
                 onChange={setType}
@@ -213,7 +213,7 @@ export function ScriptsPage() {
           </Grid>
           <Grid cols={2}>
             <VStack gap={4}>
-              <Label>{S.execUser}</Label>
+              <Label optional>{S.execUser}</Label>
               <Select
                 allowClear
                 showSearch
@@ -224,7 +224,7 @@ export function ScriptsPage() {
               />
             </VStack>
             <VStack gap={4}>
-              <Label>{S.description}</Label>
+              <Label optional>{S.description}</Label>
               <Input value={desc} onChange={(e) => setDesc(e.target.value)} />
             </VStack>
           </Grid>

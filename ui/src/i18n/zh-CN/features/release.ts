@@ -149,6 +149,7 @@ export const release = {
     deliveryProject: "交付工程",
     cycleError: "步骤依赖存在循环，请修正后再保存",
     needStep: "编排模板至少需要一个步骤",
+    needDeliveryProject: "“交付工程计划”步骤要选择交付工程",
     saved: "编排模板已保存",
     started: "编排运行已启动",
     startTitle: (name: string, rev: number) => `启动编排“${name}” (v${rev})`,

@@ -156,15 +156,15 @@ export function ComponentsPage() {
               <Input value={name} status={tried && !name.trim() ? "error" : undefined} onChange={(e) => setName(e.target.value)} />
             </Field>
             <VStack gap={4}>
-              <Label>{C.category}</Label>
+              <Label optional>{C.category}</Label>
               <Input value={category} onChange={(e) => setCategory(e.target.value)} />
             </VStack>
           </Grid>
           <VStack gap={4}>
-            <Label>{C.description}</Label>
+            <Label optional>{C.description}</Label>
             <Input.TextArea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
           </VStack>
-          <Label>{C.steps}</Label>
+          <Label required>{C.steps}</Label>
           <StepOrchestrator env={env} steps={steps} onChange={setSteps} allowInsertComponent={false} />
         </VStack>
       </FormDrawer>

@@ -242,12 +242,12 @@ export function TemplateEditorPage() {
                   <Input disabled={readOnly} value={name} onChange={(e) => setName(e.target.value)} />
                 </VStack>
                 <VStack gap={4}>
-                  <Label>{E.version}</Label>
+                  <Label optional={!readOnly}>{E.version}</Label>
                   <Input disabled={readOnly} value={version} onChange={(e) => setVersion(e.target.value)} />
                 </VStack>
               </Grid>
               <VStack gap={4}>
-                <Label>{E.description}</Label>
+                <Label optional={!readOnly}>{E.description}</Label>
                 <Input.TextArea disabled={readOnly} rows={4} value={description} onChange={(e) => setDescription(e.target.value)} />
               </VStack>
             </FormColumns>

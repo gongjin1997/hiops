@@ -87,15 +87,15 @@ export function CollectPage() {
           <VStack gap={16}>
             <Notice type="info">{C.intro}</Notice>
             <VStack gap={4}>
-              <Label>{C.name}</Label>
+              <Label optional>{C.name}</Label>
               <Input value={name} onChange={(e) => setName(e.target.value)} />
             </VStack>
             <VStack gap={4}>
-              <Label>{C.hosts}</Label>
+              <Label required>{C.hosts}</Label>
               <HostPicker env={env} value={hosts} onChange={setHosts} valueKey="hostName" requireAgent />
             </VStack>
             <VStack gap={4}>
-              <Label>{C.path}</Label>
+              <Label required>{C.path}</Label>
               <Input value={path} onChange={(e) => setPath(e.target.value)} placeholder="/var/log/app/error.log" />
               <span className={s.muted}>{C.pathHelp}</span>
             </VStack>

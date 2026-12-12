@@ -174,20 +174,20 @@ export function StackCreatePage() {
         <VStack gap={20}>
           <Grid cols={2}>
             <VStack gap={4}>
-              <Label>{C.name}</Label>
+              <Label optional>{C.name}</Label>
               <HStack nowrap>
                 <Input value={name} onChange={(e) => setName(e.target.value)} />
                 <Button icon={<RefreshCw size={14} />} aria-label={C.regenerate} onClick={() => setName(generateStackName())} />
               </HStack>
             </VStack>
             <VStack gap={4}>
-              <Label>{C.serviceName}</Label>
+              <Label optional>{C.serviceName}</Label>
               <Input value={serviceName} onChange={(e) => setServiceName(e.target.value)} />
             </VStack>
           </Grid>
 
           <VStack gap={4}>
-            <Label>{C.template}</Label>
+            <Label required>{C.template}</Label>
             <Select
               showSearch
               optionFilterProp="label"

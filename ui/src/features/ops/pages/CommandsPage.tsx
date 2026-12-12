@@ -168,12 +168,12 @@ export function CommandsPage() {
             </Notice>
 
             <VStack gap={4}>
-              <Label>{M.name}</Label>
+              <Label optional>{M.name}</Label>
               <Input value={name} onChange={(e) => setName(e.target.value)} />
             </VStack>
 
             <VStack gap={4}>
-              <Label>{M.script}</Label>
+              <Label required>{M.script}</Label>
               <Select
                 showSearch
                 optionFilterProp="label"
@@ -187,13 +187,13 @@ export function CommandsPage() {
             </VStack>
 
             <VStack gap={4}>
-              <Label>{M.hosts}</Label>
+              <Label required>{M.hosts}</Label>
               <HostPicker env={env} value={hosts} onChange={setHosts} valueKey="hostName" requireAgent />
             </VStack>
 
             <Grid cols={2}>
               <VStack gap={4}>
-                <Label>{M.account}</Label>
+                <Label optional>{M.account}</Label>
                 <Select
                   allowClear
                   showSearch
@@ -204,7 +204,7 @@ export function CommandsPage() {
                 />
               </VStack>
               <VStack gap={4}>
-                <Label>{M.timeout}</Label>
+                <Label required>{M.timeout}</Label>
                 <InputNumber min={5} max={7200} value={timeout} onChange={(v) => setTimeoutVal(Number(v ?? 300))} />
               </VStack>
             </Grid>

@@ -1,5 +1,6 @@
 // 布局积木（DESIGN.md 3.6）：页面用它们排版，间距只取令牌档位，不在业务代码里写像素。
 import type { HTMLAttributes, ReactNode } from "react";
+import { msg } from "@/i18n";
 import s from "./layout.module.css";
 
 type Gap = 2 | 4 | 8 | 12 | 16 | 20 | 24 | 32;
@@ -37,19 +38,23 @@ export function SectionTitle({ children, extra }: { children: ReactNode; extra?:
   );
 }
 
-/** 字段名样式的短标签（600）。 */
-export const Label = ({ children, required }: { children: ReactNode; required?: boolean }) => (
+/**
+ * 字段名样式的短标签（600）。必填和可选的标记与 antd 表单的全局 requiredMark 一致（DESIGN.md 5.7）：
+ * required 在前面加红色星号；optional 在后面加“（可选）”；两个都不写的只用于不是输入项的小标题。
+ */
+export const Label = ({ children, required, optional }: { children: ReactNode; required?: boolean; optional?: boolean }) => (
   <span className={s.label}>
     {required && <span className={s.req} aria-hidden>*</span>}
     {children}
+    {optional && !required && <span className="hi-form-optional">{msg.common.optional}</span>}
   </span>
 );
 
 /** 不走 antd Form 的表单项：标签（必填带星号）、控件、错误说明。提交时缺项就在这里写出来，不再静默不提交。 */
-export function Field({ label, required, error, children }: { label: ReactNode; required?: boolean; error?: ReactNode; children: ReactNode }) {
+export function Field({ label, required, optional, error, children }: { label: ReactNode; required?: boolean; optional?: boolean; error?: ReactNode; children: ReactNode }) {
   return (
     <div className={s.field}>
-      <Label required={required}>{label}</Label>
+      <Label required={required} optional={optional}>{label}</Label>
       {children}
       {error && <span className={s.fieldError} role="alert">{error}</span>}
     </div>
