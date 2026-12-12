@@ -55,12 +55,16 @@ func (s *Service) CancelRun(ctx context.Context, envID, runID string, in Resolut
 	if reason == "" {
 		reason = "人工取消执行"
 	}
+	var cancelTerminalTargets []string
 	for _, st := range run.Steps {
 		if IsTerminalStatus(st.Status) {
 			continue
 		}
 		exec, ok := s.Registry.Get(st.ExecutorType)
 		for _, tgt := range st.Targets {
+			if !IsTerminalStatus(tgt.Status) {
+				cancelTerminalTargets = append(cancelTerminalTargets, tgt.ID)
+			}
 			if (tgt.Status == StatusRunning || tgt.Status == StatusUnconfirmed) && ok && tgt.ExternalRef != "" {
 				toCancel = append(toCancel, cancelTarget{exec: exec, step: st, target: tgt})
 			}
@@ -85,9 +89,17 @@ func (s *Service) CancelRun(ctx context.Context, envID, runID string, in Resolut
 	if err := appendEventTx(ctx, tx, runID, envID, "", "", "run.cancelled", StatusCancelled, reason, map[string]any{"actor": in.ActorID}); err != nil {
 		return Run{}, err
 	}
+	if err := s.notifyTargetsTerminalTx(ctx, tx, runID, cancelTerminalTargets); err != nil {
+		return Run{}, err
+	}
 	updated, err := s.loadRunTx(ctx, tx, runID, true)
 	if err != nil {
 		return Run{}, err
+	}
+	if s.OnRunTerminal != nil {
+		if err := s.OnRunTerminal(ctx, tx, updated); err != nil {
+			return Run{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return Run{}, err
@@ -296,6 +308,7 @@ func (s *Service) ReconcileTarget(ctx context.Context, envID, runID string, in R
 	}
 	now := time.Now().UTC()
 	reconciled := 0
+	var reconciledTargets []string
 	for _, p := range probes {
 		if !p.ok || !p.res.Done {
 			continue
@@ -313,12 +326,18 @@ func (s *Service) ReconcileTarget(ctx context.Context, envID, runID string, in R
 			return Run{}, err
 		}
 		_ = appendEventTx(ctx, tx, runID, envID, p.step.ID, p.target.ID, "target.reconciled", st, "人工核对回写终态: "+p.res.Message, map[string]any{"actor": in.ActorID})
+		if IsTerminalStatus(st) {
+			reconciledTargets = append(reconciledTargets, p.target.ID)
+		}
 		reconciled++
 	}
 	if run.Status == StatusManualIntervention && reconciled > 0 {
 		if _, err := tx.ExecContext(ctx, `UPDATE exec_runs SET status=$2, error_count=0, manual_reason='', updated_at=$3 WHERE id=$1`, runID, StatusRunning, now); err != nil {
 			return Run{}, err
 		}
+	}
+	if err := s.notifyTargetsTerminalTx(ctx, tx, runID, reconciledTargets); err != nil {
+		return Run{}, err
 	}
 	if err := s.recomputeStepAndRunStatusTx(ctx, tx, runID, now); err != nil {
 		return Run{}, err
@@ -366,6 +385,7 @@ func (s *Service) ConfirmSucceeded(ctx context.Context, envID, runID string, in 
 
 	now := time.Now().UTC()
 	confirmed := 0
+	var confirmedTargets []string
 	for _, st := range run.Steps {
 		if in.StepID != "" && st.ID != in.StepID && st.StepKey != in.StepID {
 			continue
@@ -379,6 +399,7 @@ func (s *Service) ConfirmSucceeded(ctx context.Context, envID, runID string, in 
 					return Run{}, err
 				}
 				_ = appendEventTx(ctx, tx, runID, envID, st.ID, tgt.ID, "target.confirm_succeeded", StatusSucceeded, "人工确认成功："+rationale, map[string]any{"actor": in.ActorID, "rationale": rationale})
+				confirmedTargets = append(confirmedTargets, tgt.ID)
 				confirmed++
 			}
 		}
@@ -396,6 +417,13 @@ func (s *Service) ConfirmSucceeded(ctx context.Context, envID, runID string, in 
 			return Run{}, err
 		}
 		if confirmed == 0 {
+			for _, st := range run.Steps {
+				for _, tgt := range st.Targets {
+					if tgt.Status == StatusPending || tgt.Status == StatusRunning || tgt.Status == StatusUnconfirmed || tgt.Status == StatusManualIntervention {
+						confirmedTargets = append(confirmedTargets, tgt.ID)
+					}
+				}
+			}
 			// Run-level manual_intervention (e.g. bad executor/internal error) confirmed succeeded.
 			if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, error_message='', finished_at=$3, updated_at=$3 WHERE run_id=$1 AND status IN ('pending','running','unconfirmed','manual_intervention')`, runID, StatusSucceeded, now); err != nil {
 				return Run{}, err
@@ -405,6 +433,9 @@ func (s *Service) ConfirmSucceeded(ctx context.Context, envID, runID string, in 
 			}
 		}
 		_ = appendEventTx(ctx, tx, runID, envID, "", "", "run.confirm_succeeded", StatusSucceeded, "人工确认成功："+rationale, map[string]any{"actor": in.ActorID, "rationale": rationale})
+	}
+	if err := s.notifyTargetsTerminalTx(ctx, tx, runID, confirmedTargets); err != nil {
+		return Run{}, err
 	}
 	if err := s.recomputeStepAndRunStatusTx(ctx, tx, runID, now); err != nil {
 		return Run{}, err
@@ -454,6 +485,7 @@ func (s *Service) AbandonTarget(ctx context.Context, envID, runID string, in Res
 
 	now := time.Now().UTC()
 	abandoned := 0
+	var abandonedTargets []string
 	for _, st := range run.Steps {
 		if in.StepID != "" && st.ID != in.StepID && st.StepKey != in.StepID {
 			continue
@@ -468,6 +500,7 @@ func (s *Service) AbandonTarget(ctx context.Context, envID, runID string, in Res
 					return Run{}, err
 				}
 				_ = appendEventTx(ctx, tx, runID, envID, st.ID, tgt.ID, "target.abandoned", StatusFailed, "人工放弃："+rationale, map[string]any{"actor": in.ActorID, "rationale": rationale})
+				abandonedTargets = append(abandonedTargets, tgt.ID)
 				abandoned++
 			}
 		}
@@ -476,6 +509,13 @@ func (s *Service) AbandonTarget(ctx context.Context, envID, runID string, in Res
 		return Run{}, errors.New("未找到待核对或需人工处理的目标")
 	}
 	if run.Status == StatusManualIntervention {
+		for _, st := range run.Steps {
+			for _, tgt := range st.Targets {
+				if tgt.Status == StatusPending || tgt.Status == StatusRunning || tgt.Status == StatusUnconfirmed || tgt.Status == StatusManualIntervention {
+					abandonedTargets = append(abandonedTargets, tgt.ID)
+				}
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, max_attempts=attempt_count, error_message=$3, finished_at=$4, updated_at=$4 WHERE run_id=$1 AND status IN ('pending','running','unconfirmed','manual_intervention')`,
 			runID, StatusFailed, "人工放弃："+rationale, now); err != nil {
 			return Run{}, err
@@ -492,7 +532,13 @@ func (s *Service) AbandonTarget(ctx context.Context, envID, runID string, in Res
 			return Run{}, err
 		}
 		_ = appendEventTx(ctx, tx, runID, envID, "", "", "run.abandoned", StatusFailed, "人工放弃："+rationale, map[string]any{"actor": in.ActorID, "rationale": rationale})
+		if err := s.notifyTargetsTerminalTx(ctx, tx, runID, abandonedTargets); err != nil {
+			return Run{}, err
+		}
 	} else {
+		if err := s.notifyTargetsTerminalTx(ctx, tx, runID, abandonedTargets); err != nil {
+			return Run{}, err
+		}
 		if err := s.recomputeStepAndRunStatusTx(ctx, tx, runID, now); err != nil {
 			return Run{}, err
 		}
@@ -500,6 +546,11 @@ func (s *Service) AbandonTarget(ctx context.Context, envID, runID string, in Res
 	updated, err := s.loadRunTx(ctx, tx, runID, true)
 	if err != nil {
 		return Run{}, err
+	}
+	if run.Status == StatusManualIntervention && s.OnRunTerminal != nil {
+		if err := s.OnRunTerminal(ctx, tx, updated); err != nil {
+			return Run{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return Run{}, err

@@ -37,14 +37,15 @@ type Options struct {
 
 // Service owns environment deployment planning, prechecks, certificates, and live inventory ledger.
 type Service struct {
-	DB                *sql.DB
-	CredentialKey     string
-	VersionService    *version.Service
-	Routes            *httpx.RouteRegistry
-	LegacyAPIV1Prefix string
-	ProjectAuth       func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
-	OpenEnvDB         func(ctx context.Context, envID string) (*sql.DB, string, error)
-	InspectHostFiles  func(ctx context.Context, envID, targetKey string, paths []string) (map[string]string, []string, error)
+	DB                        *sql.DB
+	CredentialKey             string
+	VersionService            *version.Service
+	Routes                    *httpx.RouteRegistry
+	LegacyAPIV1Prefix         string
+	ProjectAuth               func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	OpenEnvDB                 func(ctx context.Context, envID string) (*sql.DB, string, error)
+	InspectHostFiles          func(ctx context.Context, envID, targetKey string, paths []string) (map[string]string, []string, error)
+	OnBeforeRecordInventoryTx func(ctx context.Context, tx *sql.Tx, entry LiveInventoryEntry) error
 }
 
 // NewService creates a Site Service instance.

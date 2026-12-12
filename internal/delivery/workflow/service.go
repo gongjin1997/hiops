@@ -1048,7 +1048,6 @@ func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) er
 		return err
 	}
 
-	var newlySucceeded []PlanItem
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -1063,8 +1062,11 @@ func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) er
 		if !ok {
 			continue
 		}
-		wasDone := it.ExecutionStatus == execution.StatusSucceeded || it.ExecutionStatus == execution.StatusSucceededWithWarnings
-		isNowDone := st.Status == execution.StatusSucceeded || st.Status == execution.StatusSucceededWithWarnings
+		// Terminal target transitions are written atomically inside OnTargetTerminal (ApplyTargetResultTx, B08).
+		// SyncExecution only reconciles in-flight progress (running) and acts as a transactional safety net.
+		if execution.IsTerminalStatus(it.ExecutionStatus) {
+			continue
+		}
 		effectiveStatus := st.Status
 		var durMS int64
 		if st.StartedAt != nil && st.FinishedAt != nil {
@@ -1079,8 +1081,6 @@ func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) er
 				}
 			}
 		}
-		// B02 Step 2: If an owning sendArtifact step failed (causing script step to cancel),
-		// surface the artifact failure status and exact error message on the plan item.
 		for _, ast := range artStepsByItem[it.ID] {
 			if ast.Status == execution.StatusFailed || ast.Status == execution.StatusUnconfirmed {
 				effectiveStatus = ast.Status
@@ -1102,14 +1102,18 @@ func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) er
 				effectiveStatus = execution.StatusRunning
 			}
 		}
+		if effectiveStatus == it.ExecutionStatus && errMsg == it.LastError {
+			continue
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
  SET execution_status=$2, last_error=$3, duration_ms=$4, started_at=coalesce($5,started_at), finished_at=$6
  WHERE id=$1`, it.ID, effectiveStatus, errMsg, durMS, st.StartedAt, st.FinishedAt); err != nil {
 			return err
 		}
-		if !wasDone && isNowDone && it.Action != ActionSkip && it.Action != ActionCheck {
-			it.ExecutionStatus = effectiveStatus
-			newlySucceeded = append(newlySucceeded, it)
+		if execution.IsSuccessLikeStatus(effectiveStatus) && it.Action != ActionSkip && it.Action != ActionCheck {
+			if err := s.recordPlanItemInventoryTx(ctx, tx, proj, run.ID, it, st.Targets); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -1128,74 +1132,160 @@ func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) er
 			nextStatus = StatusFailed
 			nextStep = "deploy_run"
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects SET status=$3, current_step=$4, updated_at=now() WHERE env_id=$1 AND id=$2`,
+		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects SET status=$3, current_step=$4, updated_at=now() WHERE env_id=$1 AND id=$2 AND status NOT IN ('accepted','abandoned','paused')`,
 			envID, projectID, nextStatus, nextStep); err != nil {
 			return err
 		}
 	}
-	if err := tx.Commit(); err != nil {
+	return tx.Commit()
+}
+
+// ApplyTargetResultTx is invoked by the execution kernel's OnTargetTerminal callback inside
+// the kernel's own commit transaction (B08). It atomically updates delivery_v2_plan_items
+// and records delivery_live_inventory via SiteService.RecordExecutionSuccessTx in the SAME tx.
+// Returning an error rolls back the entire kernel target transition cleanly.
+func (s *Service) ApplyTargetResultTx(ctx context.Context, tx *sql.Tx, run execution.Run, step execution.Step, target execution.Target) error {
+	if run.Kind != execution.KindDeliveryPlan {
+		return nil
+	}
+	// Artifact staging step ("art:<planItemID>:<artifactID>"): surface artifact failure onto owning plan item.
+	if strings.HasPrefix(step.StepKey, "art:") {
+		rest := strings.TrimPrefix(step.StepKey, "art:")
+		idx := strings.IndexByte(rest, ':')
+		if idx <= 0 {
+			return nil
+		}
+		itemID := rest[:idx]
+		if target.Status == execution.StatusFailed || target.Status == execution.StatusUnconfirmed {
+			_, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
+ SET execution_status=$2, last_error=$3, finished_at=$4
+ WHERE id=$1`, itemID, target.Status, target.ErrorMessage, target.FinishedAt)
+			return err
+		}
+		return nil
+	}
+
+	// Match the owning plan item by (execution_step_id, target_key), falling back to single-target step binding.
+	var it PlanItem
+	var specRaw []byte
+	row := tx.QueryRowContext(ctx, `SELECT id, project_id, env_id, service_name, target_key, target_kind, action,
+ to_version, to_version_id, template_ref, artifact_digest, replicas, spec, execution_status, last_error
+FROM delivery_v2_plan_items
+WHERE execution_step_id=$1 AND (target_key=$2 OR $3)
+ORDER BY CASE WHEN target_key=$2 THEN 0 ELSE 1 END, seq ASC LIMIT 1`,
+		step.ID, target.TargetKey, len(step.Targets) <= 1)
+	if err := row.Scan(
+		&it.ID, &it.ProjectID, &it.EnvID, &it.ServiceName, &it.TargetKey, &it.TargetKind, &it.Action,
+		&it.ToVersion, &it.ToVersionID, &it.TemplateRef, &it.ArtifactDigest, &it.Replicas, &specRaw,
+		&it.ExecutionStatus, &it.LastError,
+	); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	_ = json.Unmarshal(specRaw, &it.Spec)
+
+	// If an owning sendArtifact step already recorded failure, keep that failure message when script step is cancelled.
+	if target.Status == execution.StatusCancelled && it.ExecutionStatus == execution.StatusFailed && strings.TrimSpace(it.LastError) != "" {
+		return nil
+	}
+
+	var durMS int64
+	if target.StartedAt != nil && target.FinishedAt != nil {
+		durMS = target.FinishedAt.Sub(*target.StartedAt).Milliseconds()
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
+ SET execution_status=$2, last_error=$3, duration_ms=$4, started_at=coalesce($5,started_at), finished_at=$6
+ WHERE id=$1`, it.ID, target.Status, target.ErrorMessage, durMS, target.StartedAt, target.FinishedAt); err != nil {
 		return err
 	}
 
-	// Update delivery_live_inventory ONLY for newly succeeded service instances!
-	if s.SiteService != nil {
-		var paramHash string
-		if proj.ParamSnapshotID != "" {
-			if dig, _, derr := s.loadSnapshotMeta(ctx, proj.ParamSnapshotID); derr == nil {
-				paramHash = dig
-			}
+	if execution.IsSuccessLikeStatus(target.Status) && it.Action != ActionSkip && it.Action != ActionCheck {
+		var proj Project
+		if err := tx.QueryRowContext(ctx, `SELECT id, env_id, product, target_version_id, coalesce(param_snapshot_id,'')
+FROM delivery_v2_projects WHERE id=$1`, it.ProjectID).Scan(
+			&proj.ID, &proj.EnvID, &proj.Product, &proj.TargetVersionID, &proj.ParamSnapshotID,
+		); err != nil {
+			return err
 		}
-		if paramHash == "" {
-			if sp, perr := s.SiteService.GetSitePlan(ctx, envID, proj.Product, proj.TargetVersionID); perr == nil {
-				raw, _ := json.Marshal(sp.Parameters)
-				sum := sha256.Sum256(raw)
-				paramHash = hex.EncodeToString(sum[:])
-			}
-		}
-		for _, it := range newlySucceeded {
-			runningReplicas := it.Replicas
-			runningSpec := it.Spec
-			if it.TargetKind == "container" {
-				if st, ok := stepByID[it.ExecutionStepID]; ok {
-					for _, t := range st.Targets {
-						if len(t.Output) == 0 {
-							continue
-						}
-						var parsed struct {
-							LiveWorkload *struct {
-								ReadyReplicas int               `json:"readyReplicas"`
-								RunningSpec   map[string]string `json:"runningSpec"`
-							} `json:"liveWorkload"`
-						}
-						if json.Unmarshal(t.Output, &parsed) == nil && parsed.LiveWorkload != nil {
-							if parsed.LiveWorkload.ReadyReplicas > 0 {
-								runningReplicas = parsed.LiveWorkload.ReadyReplicas
-							}
-							if len(parsed.LiveWorkload.RunningSpec) > 0 {
-								runningSpec = parsed.LiveWorkload.RunningSpec
-							}
-						}
-					}
-				}
-			}
-			_ = s.SiteService.RecordExecutionSuccess(ctx, site.LiveInventoryEntry{
-				EnvID:               envID,
-				ServiceName:         it.ServiceName,
-				TargetKey:           it.TargetKey,
-				TargetKind:          it.TargetKind,
-				Product:             proj.Product,
-				Version:             it.ToVersion,
-				VersionID:           it.ToVersionID,
-				TemplateRef:         it.TemplateRef,
-				ArtifactDigest:      it.ArtifactDigest,
-				ParamSnapshotDigest: paramHash,
-				RunningReplicas:     runningReplicas,
-				RunningSpec:         runningSpec,
-				LastExecutionID:     run.ID,
-			})
+		if err := s.recordPlanItemInventoryTx(ctx, tx, proj, run.ID, it, []execution.Target{target}); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// ApplyRunTerminalTx atomically updates the owning delivery project's status when its
+// kernel run reaches a terminal status (B08).
+func (s *Service) ApplyRunTerminalTx(ctx context.Context, tx *sql.Tx, run execution.Run) error {
+	if run.Kind != execution.KindDeliveryPlan || strings.TrimSpace(run.SourceRef) == "" {
+		return nil
+	}
+	var nextStatus, nextStep string
+	switch run.Status {
+	case execution.StatusSucceeded, execution.StatusSucceededWithWarnings:
+		nextStatus = StatusPendingAcceptance
+		nextStep = "verify"
+	case execution.StatusFailed, execution.StatusUnconfirmed, execution.StatusManualIntervention, execution.StatusCancelled:
+		nextStatus = StatusFailed
+		nextStep = "deploy_run"
+	default:
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
+ SET status=$3, current_step=$4, updated_at=now()
+ WHERE env_id=$1 AND id=$2 AND status NOT IN ('accepted','abandoned','paused')`,
+		run.EnvID, run.SourceRef, nextStatus, nextStep)
+	return err
+}
+
+func (s *Service) recordPlanItemInventoryTx(ctx context.Context, tx *sql.Tx, proj Project, runID string, it PlanItem, targets []execution.Target) error {
+	if s.SiteService == nil {
+		return nil
+	}
+	var paramHash string
+	if proj.ParamSnapshotID != "" {
+		_ = tx.QueryRowContext(ctx, `SELECT coalesce(digest,'') FROM delivery_v2_param_snapshots WHERE id=$1`, proj.ParamSnapshotID).Scan(&paramHash)
+	}
+	runningReplicas := it.Replicas
+	runningSpec := it.Spec
+	if it.TargetKind == "container" {
+		for _, t := range targets {
+			if len(t.Output) == 0 {
+				continue
+			}
+			var parsed struct {
+				LiveWorkload *struct {
+					ReadyReplicas int               `json:"readyReplicas"`
+					RunningSpec   map[string]string `json:"runningSpec"`
+				} `json:"liveWorkload"`
+			}
+			if json.Unmarshal(t.Output, &parsed) == nil && parsed.LiveWorkload != nil {
+				if parsed.LiveWorkload.ReadyReplicas > 0 {
+					runningReplicas = parsed.LiveWorkload.ReadyReplicas
+				}
+				if len(parsed.LiveWorkload.RunningSpec) > 0 {
+					runningSpec = parsed.LiveWorkload.RunningSpec
+				}
+			}
+		}
+	}
+	return s.SiteService.RecordExecutionSuccessTx(ctx, tx, site.LiveInventoryEntry{
+		EnvID:               proj.EnvID,
+		ServiceName:         it.ServiceName,
+		TargetKey:           it.TargetKey,
+		TargetKind:          it.TargetKind,
+		Product:             proj.Product,
+		Version:             it.ToVersion,
+		VersionID:           it.ToVersionID,
+		TemplateRef:         it.TemplateRef,
+		ArtifactDigest:      it.ArtifactDigest,
+		ParamSnapshotDigest: paramHash,
+		RunningReplicas:     runningReplicas,
+		RunningSpec:         runningSpec,
+		LastExecutionID:     runID,
+	})
 }
 
 // VerifyProject executes configured service health checks for all active plan items (P5-18).

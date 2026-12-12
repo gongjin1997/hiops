@@ -26,6 +26,7 @@ type Options struct {
 	LegacyAPIV1Prefix string
 	ProjectAuth       func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
 	Advance           AdvanceConfig
+	OnTargetTerminal  func(ctx context.Context, tx *sql.Tx, run Run, step Step, target Target) error
 	OnRunTerminal     func(ctx context.Context, tx *sql.Tx, run Run) error
 }
 
@@ -39,6 +40,7 @@ type Service struct {
 	ProjectAuth       func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
 	AdvanceCfg        AdvanceConfig
 	Metrics           *KernelMetrics
+	OnTargetTerminal  func(ctx context.Context, tx *sql.Tx, run Run, step Step, target Target) error
 	OnRunTerminal     func(ctx context.Context, tx *sql.Tx, run Run) error
 }
 
@@ -57,8 +59,40 @@ func NewService(opts Options) *Service {
 		ProjectAuth:       opts.ProjectAuth,
 		AdvanceCfg:        opts.Advance.Normalized(),
 		Metrics:           &KernelMetrics{},
+		OnTargetTerminal:  opts.OnTargetTerminal,
 		OnRunTerminal:     opts.OnRunTerminal,
 	}
+}
+
+// notifyTargetsTerminalTx invokes OnTargetTerminal for each target ID that is now in a terminal
+// status inside the caller's transaction (B08). Any error rolls back the entire transaction.
+func (s *Service) notifyTargetsTerminalTx(ctx context.Context, tx *sql.Tx, runID string, targetIDs []string) error {
+	if s.OnTargetTerminal == nil || len(targetIDs) == 0 {
+		return nil
+	}
+	want := make(map[string]bool, len(targetIDs))
+	for _, id := range targetIDs {
+		if id != "" {
+			want[id] = true
+		}
+	}
+	if len(want) == 0 {
+		return nil
+	}
+	run, err := s.loadRunTx(ctx, tx, runID, true)
+	if err != nil {
+		return err
+	}
+	for _, st := range run.Steps {
+		for _, tgt := range st.Targets {
+			if want[tgt.ID] && IsTerminalStatus(tgt.Status) {
+				if err := s.OnTargetTerminal(ctx, tx, run, st, tgt); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func validateDAG(steps []StepSpec) error {
@@ -525,6 +559,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 
 	// Overall run deadline check: transition running targets to unconfirmed (never auto-cancel siblings silently).
 	overallExpired := run.Deadline != nil && !now.Before(*run.Deadline)
+	var phase1TerminalTargets []string
 
 	for i := range run.Steps {
 		st := &run.Steps[i]
@@ -548,6 +583,12 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 			}
 		}
 		if depBlocked {
+			for ti := range st.Targets {
+				if st.Targets[ti].Status == StatusPending {
+					phase1TerminalTargets = append(phase1TerminalTargets, st.Targets[ti].ID)
+					st.Targets[ti].Status = StatusCancelled
+				}
+			}
 			if _, err := tx.ExecContext(ctx, `UPDATE exec_steps SET status=$2, error_message='前置依赖步骤未成功，已取消', finished_at=$3, updated_at=$3 WHERE id=$1`, st.ID, StatusCancelled, now); err != nil {
 				return false, err
 			}
@@ -634,6 +675,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 				for ti := range st.Targets {
 					if st.Targets[ti].Status == StatusPending {
 						st.Targets[ti].Status = StatusCancelled
+						phase1TerminalTargets = append(phase1TerminalTargets, st.Targets[ti].ID)
 					}
 				}
 			}
@@ -774,6 +816,9 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 		}
 	}
 
+	if err := s.notifyTargetsTerminalTx(ctx, tx, runID, phase1TerminalTargets); err != nil {
+		return false, err
+	}
 	if err := s.recomputeStepAndRunStatusTx(ctx, tx, runID, now); err != nil {
 		return false, err
 	}
@@ -851,6 +896,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 	}
 	now2 := time.Now().UTC()
 	var internalErr error
+	var phase3TerminalTargets []string
 
 	for _, o := range dOutcomes {
 		if o.err != nil {
@@ -874,6 +920,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 					return true, err
 				}
 				_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, "target.failed", StatusFailed, o.err.Error(), nil)
+				phase3TerminalTargets = append(phase3TerminalTargets, o.work.target.ID)
 			}
 			continue
 		}
@@ -915,6 +962,9 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 			return true, err
 		}
 		_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, "target."+st, st, o.res.Message, nil)
+		if IsTerminalStatus(st) {
+			phase3TerminalTargets = append(phase3TerminalTargets, o.work.target.ID)
+		}
 	}
 
 	for _, o := range qOutcomes {
@@ -954,6 +1004,13 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 			evt = "target.late_writeback"
 		}
 		_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, evt, st, o.res.Message, nil)
+		if IsTerminalStatus(st) {
+			phase3TerminalTargets = append(phase3TerminalTargets, o.work.target.ID)
+		}
+	}
+
+	if err := s.notifyTargetsTerminalTx(ctx, tx2, runID, phase3TerminalTargets); err != nil {
+		return true, err
 	}
 
 	if internalErr != nil {

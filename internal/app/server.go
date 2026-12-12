@@ -1051,6 +1051,18 @@ func (s *Server) ExecutionService() *execution.Service {
 			Routes:            root.routes,
 			LegacyAPIV1Prefix: legacyAPIV1Prefix,
 			ProjectAuth:       root.IAMService().Project,
+			OnTargetTerminal: func(ctx context.Context, tx *sql.Tx, run execution.Run, step execution.Step, target execution.Target) error {
+				if run.Kind == execution.KindDeliveryPlan {
+					return root.WorkflowService().ApplyTargetResultTx(ctx, tx, run, step, target)
+				}
+				return nil
+			},
+			OnRunTerminal: func(ctx context.Context, tx *sql.Tx, run execution.Run) error {
+				if run.Kind == execution.KindDeliveryPlan {
+					return root.WorkflowService().ApplyRunTerminalTx(ctx, tx, run)
+				}
+				return nil
+			},
 		})
 	}
 	return root.execSvc

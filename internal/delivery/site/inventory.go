@@ -18,6 +18,11 @@ import (
 // confirmed reconciliation succeeds (方案 6.14 / P5-17). Previous version is preserved
 // automatically so Scenario ⑤ rollback always knows the exact prior version!
 func (s *Service) RecordExecutionSuccessTx(ctx context.Context, tx *sql.Tx, entry LiveInventoryEntry) error {
+	if s.OnBeforeRecordInventoryTx != nil {
+		if err := s.OnBeforeRecordInventoryTx(ctx, tx, entry); err != nil {
+			return err
+		}
+	}
 	if strings.TrimSpace(entry.EnvID) == "" || strings.TrimSpace(entry.ServiceName) == "" || strings.TrimSpace(entry.TargetKey) == "" {
 		return errors.New("现网台账记录缺少 envId / serviceName / targetKey")
 	}

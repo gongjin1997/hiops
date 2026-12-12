@@ -149,22 +149,6 @@ FROM delivery_v2_param_snapshots WHERE id=$1`, snapshotID).Scan(
 	return snap, nil
 }
 
-func (s *Service) loadSnapshotMeta(ctx context.Context, snapshotID string) (digest string, redacted []RedactedParamEntry, err error) {
-	snapshotID = strings.TrimSpace(snapshotID)
-	if snapshotID == "" {
-		return "", nil, sql.ErrNoRows
-	}
-	var redRaw []byte
-	if err := s.DB.QueryRowContext(ctx, `SELECT digest, redacted_json FROM delivery_v2_param_snapshots WHERE id=$1`, snapshotID).Scan(&digest, &redRaw); err != nil {
-		return "", nil, err
-	}
-	_ = json.Unmarshal(redRaw, &redacted)
-	if redacted == nil {
-		redacted = []RedactedParamEntry{}
-	}
-	return digest, redacted, nil
-}
-
 func (s *Service) createParamSnapshotTx(ctx context.Context, tx *sql.Tx, proj Project) (ParamSnapshot, error) {
 	if s.SiteService == nil {
 		return ParamSnapshot{}, paramsUnavailableError(errors.New("未挂载现场参数服务"))
