@@ -288,7 +288,7 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`,
 	}
 	timeout := in.Timeout
 	if timeout <= 0 {
-		timeout = 120
+		timeout = 300
 	}
 
 	// B01 + B05: Populate OperationWork.Parameters from frozen parameter snapshot + 6 fixed platform vars
@@ -368,9 +368,11 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`,
 	); err != nil {
 		return execution.DispatchResult{}, err
 	}
+	// Give ops_basic_jobs.deadline a +30s grace window beyond work.Timeout so the Agent's
+	// timeout receipt ("脚本执行超时（N 秒）") is always accepted cleanly before server expiry (B04).
 	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_jobs(job,kind,parameters,requester,request_key,fingerprint,deadline)
  VALUES($1,'runscript',$2,'execution-kernel',NULL,$3,clock_timestamp()+make_interval(secs=>$4))`,
-		jobID, string(paramsJSON), fp, timeout,
+		jobID, string(paramsJSON), fp, timeout+30,
 	); err != nil {
 		return execution.DispatchResult{}, err
 	}
@@ -430,7 +432,7 @@ FROM node_agents WHERE project_id=$1 AND name=$2 AND disabled_at IS NULL AND ret
 	digest := hex.EncodeToString(sum[:])
 	timeout := in.Timeout
 	if timeout <= 0 {
-		timeout = 120
+		timeout = 300
 	}
 	mode := in.Mode
 	if mode <= 0 {

@@ -116,3 +116,106 @@ func TestB03ActionSpecificScriptSelectionPostgres(t *testing.T) {
 		t.Fatalf("expected upgrade script output, got: %s", out2)
 	}
 }
+
+// TestB04ScriptTimeoutRespectsDeployTimeoutSecondsPostgres verifies B04:
+// - Host script step passes deployTimeoutSeconds as input.timeout and deployTimeoutSeconds+60 as kernel step timeout;
+// - A script completing within deployTimeoutSeconds succeeds;
+// - A script exceeding deployTimeoutSeconds fails cleanly with "脚本执行超时（N 秒）" (NOT unconfirmed).
+func TestB04ScriptTimeoutRespectsDeployTimeoutSecondsPostgres(t *testing.T) {
+	ctx := context.Background()
+	h := sampleproduct.NewClusterHarness(t, 1)
+	nodeName := h.Agents[0].Name
+
+	artBody := "b04-payload\n"
+	okScript := "#!/bin/sh\nset -eu\nsleep 1\necho b04-ok\n"
+	slowScript := "#!/bin/sh\nset -eu\nsleep 15\necho b04-never\n"
+
+	// 1. Service with deployTimeoutSeconds=200 (verifies >120s is passed verbatim & kernel gets 260s).
+	rel200 := writeManifestFixture(t, h.KitRoot, "b04-200/1.0.0", map[string]any{
+		"formatVersion": 2,
+		"product":       "b04-200",
+		"name":          "超时透传测试产品",
+		"version":       "1.0.0",
+		"artifactory": []map[string]any{{
+			"id": "a1", "type": "package", "name": "svc.conf", "service_name": "svc-200", "version": "1.0.0",
+			"path": "/svc.conf", "checksum_sha256": sha256Hex(artBody), "size": len(artBody),
+		}},
+		"services": []map[string]any{{
+			"name": "svc-200", "app": "b04-200", "tier": "M3", "deployMode": "release",
+			"artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 200,
+			"failurePolicy": map[string]any{"retryCount": 0},
+		}},
+		"scripts": []map[string]any{{
+			"name": "svc-200-install", "service": "svc-200", "action": "install", "type": "shell",
+			"path": "/install.sh", "sha256": sha256Hex(okScript),
+		}},
+	}, map[string]string{"/svc.conf": artBody, "/install.sh": okScript})
+
+	var v200 version.ProductVersion
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel200}, http.StatusCreated, &v200)
+	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
+		"product": "b04-200", "versionId": v200.ID,
+		"bindings": []map[string]any{{"serviceName": "svc-200", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1}},
+	}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v200.ID}, http.StatusCreated, nil)
+	var p200 workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
+		"name": "b04-200-proj", "product": "b04-200", "scenario": workflow.ScenarioDeploy, "targetVersionId": v200.ID,
+	}, http.StatusCreated, &p200)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+p200.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+p200.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
+	s200 := waitProjectSettled(t, h, p200.ID, 45*time.Second)
+	if s200.Status != workflow.StatusPendingAcceptance {
+		t.Fatalf("expected 200s-timeout script to succeed, got %s (%+v)", s200.Status, s200.Summary)
+	}
+	var inputTimeout, stepTimeout int
+	if err := h.DB.QueryRowContext(ctx, `SELECT coalesce((input_json->>'timeout')::int,0), coalesce((policy_json->>'timeoutSeconds')::int,0)
+FROM exec_steps WHERE run_id=$1 AND executor_type='script' LIMIT 1`, s200.ExecutionRunID).Scan(&inputTimeout, &stepTimeout); err != nil {
+		t.Fatal(err)
+	}
+	if inputTimeout != 200 || stepTimeout != 260 {
+		t.Fatalf("expected script input.timeout=200 and kernel policy.timeoutSeconds=260, got input=%d step=%d", inputTimeout, stepTimeout)
+	}
+
+	// 2. Service with deployTimeoutSeconds=2 and script sleeping 15s -> must fail cleanly with "脚本执行超时（2 秒）" (NOT unconfirmed!).
+	relSlow := writeManifestFixture(t, h.KitRoot, "b04-slow/1.0.0", map[string]any{
+		"formatVersion": 2,
+		"product":       "b04-slow",
+		"name":          "脚本超时测试产品",
+		"version":       "1.0.0",
+		"artifactory": []map[string]any{{
+			"id": "a1", "type": "package", "name": "svc.conf", "service_name": "svc-slow", "version": "1.0.0",
+			"path": "/svc.conf", "checksum_sha256": sha256Hex(artBody), "size": len(artBody),
+		}},
+		"services": []map[string]any{{
+			"name": "svc-slow", "app": "b04-slow", "tier": "M3", "deployMode": "release",
+			"artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 2,
+			"failurePolicy": map[string]any{"retryCount": 0},
+		}},
+		"scripts": []map[string]any{{
+			"name": "svc-slow-install", "service": "svc-slow", "action": "install", "type": "shell",
+			"path": "/install.sh", "sha256": sha256Hex(slowScript),
+		}},
+	}, map[string]string{"/svc.conf": artBody, "/install.sh": slowScript})
+
+	var vSlow version.ProductVersion
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relSlow}, http.StatusCreated, &vSlow)
+	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
+		"product": "b04-slow", "versionId": vSlow.ID,
+		"bindings": []map[string]any{{"serviceName": "svc-slow", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1}},
+	}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": vSlow.ID}, http.StatusCreated, nil)
+	var pSlow workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
+		"name": "b04-slow-proj", "product": "b04-slow", "scenario": workflow.ScenarioDeploy, "targetVersionId": vSlow.ID,
+	}, http.StatusCreated, &pSlow)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pSlow.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pSlow.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
+	sSlow := waitProjectSettled(t, h, pSlow.ID, 45*time.Second)
+	if sSlow.Status != workflow.StatusFailed || len(sSlow.PlanItems) != 1 || sSlow.PlanItems[0].ExecutionStatus != "failed" {
+		t.Fatalf("expected script timeout to end as failed (not unconfirmed), got status=%s items=%+v", sSlow.Status, sSlow.PlanItems)
+	}
+	if !strings.Contains(sSlow.PlanItems[0].LastError, "脚本执行超时（2 秒）") {
+		t.Fatalf("expected LastError to contain '脚本执行超时（2 秒）', got: %q", sSlow.PlanItems[0].LastError)
+	}
+}

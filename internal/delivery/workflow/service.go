@@ -885,6 +885,10 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		}
 
 		rawInput, _ := json.Marshal(inputObj)
+		stepTimeout := timeoutSec
+		if stepType == "script" {
+			stepTimeout = timeoutSec + 60
+		}
 		pol := execution.StepPolicy{
 			RetryCount:              svcSpec.FailurePolicy.RetryCount,
 			RetryIntervalSeconds:    svcSpec.FailurePolicy.RetryIntervalSeconds,
@@ -893,7 +897,7 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 			MaxConcurrency:          svcSpec.FailurePolicy.MaxConcurrency,
 			FailureTolerancePercent: svcSpec.FailurePolicy.FailureTolerancePercent,
 			CancelOthersOnFailure:   &cancelOthers,
-			TimeoutSeconds:          timeoutSec,
+			TimeoutSeconds:          stepTimeout,
 		}
 		steps = append(steps, execution.StepSpec{
 			Key:          stepKey,
@@ -983,6 +987,10 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 		case "remove":
 			scriptAction = "uninstall"
 		}
+		timeoutSec := svcSpec.DeployTimeoutSeconds
+		if timeoutSec <= 0 {
+			timeoutSec = 300
+		}
 		return "script", map[string]any{
 			"envId":           proj.EnvID,
 			"serviceName":     it.ServiceName,
@@ -992,6 +1000,7 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 			"scriptName":      matchedScript.Name,
 			"scriptType":      matchedScript.Type,
 			"scriptDigest":    matchedScript.SHA256,
+			"timeout":         timeoutSec,
 			"hosts":           []string{it.TargetKey},
 			"paramSnapshotId": paramSnapshotID,
 		}, nil

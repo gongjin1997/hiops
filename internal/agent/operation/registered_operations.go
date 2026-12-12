@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -193,6 +194,9 @@ func (a *agent) RunRegisteredOperation(ctx context.Context, w *agentproto.Operat
 	cmd.Stdout = &output
 	cmd.Stderr = &output
 	if e := cmd.Run(); e != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return "", basicFileError(fmt.Sprintf("脚本执行超时（%d 秒）", w.Timeout))
+		}
 		message := strings.TrimSpace(strings.ToValidUTF8(output.data.String(), ""))
 		if message != "" {
 			return "", basicFileError("节点运维脚本失败 " + message)
