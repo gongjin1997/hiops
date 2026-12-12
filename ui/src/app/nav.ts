@@ -2,7 +2,7 @@
 // 地址以 DESIGN.md 第 7 章为准；backendKey 对应 /api/v1/me/navigation 的菜单键（可见性和菜单管理改过的显示名称来自服务端）。
 import type { LucideIcon } from "lucide-react";
 import {
-  Activity, Box, House, Layers, Link, Rocket, Server, Settings, ShieldCheck, SlidersHorizontal, SquareCheckBig, SquareTerminal,
+  Activity, Box, House, Layers, Link, Rocket, Server, Settings, ShieldCheck, SlidersHorizontal, SquareTerminal,
 } from "lucide-react";
 import { msg } from "@/i18n";
 
@@ -25,7 +25,7 @@ export interface NavGroup {
   label: string;
   icon: LucideIcon;
   scope: NavScope;
-  /** 没有子项的一级菜单（运维总览、审批中心、审计日志）直接是页面 */
+  /** 没有子项的一级菜单（运维总览、审计日志）直接是页面 */
   path?: string;
   perms?: string[];
   children?: NavLeaf[];
@@ -47,14 +47,10 @@ const leaf = (key: keyof typeof N, backendKey: string, path: string, perms: stri
 export const NAV: NavGroup[] = [
   { key: "home", backendKey: "overview", label: N.home, icon: House, scope: "env", path: "home", perms: [], aliases: A.home },
   {
-    key: "approvals", backendKey: "approvals", label: N.approvals, icon: SquareCheckBig, scope: "env", path: "approvals",
-    perms: ["approval.request:create", "approval.request:decide"], aliases: [],
-  },
-  {
     key: "delivery", backendKey: "delivery", label: N.delivery, icon: Box, scope: "env",
     children: [
       leaf("delivery.projects", "delivery.projects", "delivery/projects", ["delivery.project:read"]),
-      leaf("delivery.versions", "delivery.versions", "delivery/versions", ["delivery.project:read"]),
+      leaf("delivery.versions", "delivery.versions", "delivery/versions", ["delivery.version:read"]),
       leaf("delivery.params", "delivery.params", "delivery/params", ["delivery.param:read"]),
       leaf("delivery.rules", "delivery.rules", "delivery/artifact-rules", ["delivery.project:read"]),
       leaf("delivery.catalog", "delivery.catalog", "delivery/service-catalog", ["delivery.project:read"]),
@@ -131,7 +127,6 @@ export const NAV: NavGroup[] = [
     children: [
       leaf("admin.environments", "system.environments", "environments", ["system.environment:read"]),
       leaf("admin.users", "system.users", "users", ["system.user:read"]),
-      leaf("admin.roles", "system.roles", "roles", ["system.role:read"]),
       leaf("admin.tokens", "system.tokens", "tokens", ["system.user:read"]),
       leaf("admin.navigation", "system.menus", "navigation", ["system.menu:write"]),
       leaf("admin.integrations", "system.integrations", "integrations", ["system.integration:read"]),

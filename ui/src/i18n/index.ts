@@ -5,7 +5,6 @@ import { shell } from "./zh-CN/shell";
 import { showcase } from "./zh-CN/showcase";
 import { status } from "./zh-CN/status";
 import { home } from "./zh-CN/home";
-import { approvals } from "./zh-CN/approvals";
 import { delivery } from "./zh-CN/delivery";
 import { release } from "./zh-CN/release";
 import { apps } from "./zh-CN/apps";
@@ -25,7 +24,6 @@ export const msg = {
   shell,
   showcase,
   home: home,
-  approvals: approvals,
   delivery: delivery,
   release: release,
   apps: apps,

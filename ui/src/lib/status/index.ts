@@ -41,11 +41,6 @@ const tones: { [D in StatusDomain]: Partial<Record<keyof Labels[D], Tone>> } = {
     submitted: W, approved: W, paused: W, review: W, running: P, accepted: S, rejected: E, failed: E, cancelled: N,
     ready: W, pending: N, succeeded: S,
   },
-  risk: { pending: W, approved: S, used: N, rejected: E, revoked: N, expired: N },
-  approval: {
-    pending: W, approved: S, used: N, rejected: E, revoked: N, expired: N, submitted: W, review: W, accepted: S,
-    waiting: W, succeeded: S, failed: E, requested: W, assigned: S, returned: N, withdrawn: N, cancelled: N,
-  },
   workflowRun: { running: P, cancelling: P, succeeded: S, failed: E, cancelled: N },
   workflowStep: { pending: N, skipped: N, running: P, waiting: W, succeeded: S, failed: E },
   nodeJob: { queued: P, leased: P, succeeded: S, failed: E, unknown: W, expired: N, rolled_back: N },

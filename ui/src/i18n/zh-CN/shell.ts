@@ -2,7 +2,6 @@
 export const shell = {
   nav: {
     home: "运维总览",
-    approvals: "审批中心",
     delivery: "交付管理",
     "delivery.projects": "交付工程",
     "delivery.versions": "产品版本",
@@ -50,7 +49,6 @@ export const shell = {
     admin: "系统管理",
     "admin.environments": "环境管理",
     "admin.users": "用户管理",
-    "admin.roles": "角色权限",
     "admin.tokens": "访问令牌",
     "admin.navigation": "菜单管理",
     "admin.integrations": "集成配置",
@@ -97,9 +95,8 @@ export const shell = {
     "monitor.alerts": ["告警"],
     "monitor.checks": ["拨测"],
     audit: ["操作审计"],
-    "admin.environments": ["环境设置", "环境权限", "应用权限", "集成与存储配置"],
+    "admin.environments": ["环境设置", "环境权限", "应用权限", "集成与存储配置", "角色管理", "权限管理", "成员管理"],
     "admin.users": ["用户组", "服务账号"],
-    "admin.roles": ["角色管理", "权限管理"],
     "admin.navigation": ["栏目管理", "导航菜单"],
     "admin.integrations": ["集成状态", "单点登录"],
     "admin.operationLog": ["操作日志管理"],
@@ -124,7 +121,6 @@ export const shell = {
     accountCenter: "个人账号",
     logout: "退出登录",
     mainNav: "主导航",
-    approvalsCount: (n: number) => `审批，${n} 项待处理`,
   },
   envClass: {
     production: "生产",

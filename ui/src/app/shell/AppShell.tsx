@@ -2,13 +2,12 @@
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { Navigate, Outlet, useLocation, useNavigate, useNavigation as useRouterNavigation } from "react-router";
 import { Button, Drawer } from "antd";
-import { useQuery } from "@tanstack/react-query";
 import { msg } from "@/i18n";
 import { PageState } from "@/components/States/States";
 import { loginUrl, useMe, useNavigation } from "@/lib/auth";
 import { normalizeEnvClass, useEnvId, useEnvironments } from "@/lib/env";
 import { readPref, writePref } from "@/lib/prefs";
-import { api, enc, setUnauthenticatedHandler } from "@/lib/request/client";
+import { enc, setUnauthenticatedHandler } from "@/lib/request/client";
 import { allPages, findNav, navHref } from "../nav";
 import { Header } from "./Header";
 import { PageMetaProvider, usePageMeta, type Crumb } from "@/lib/page/meta";
@@ -88,12 +87,6 @@ function ShellInner({ scope }: { scope: ShellScope }) {
   }, []);
 
   const permissions = useMemo(() => new Set(navigation.data?.permissions ?? []), [navigation.data]);
-  const approvals = useQuery({
-    queryKey: [navEnv ?? "", "approvals", "summary"],
-    queryFn: () => api.get<{ pendingForMe: number }>(`/environments/${enc(navEnv ?? "")}/approvals/summary`),
-    enabled: !!navEnv && (permissions.has("approval.request:decide") || permissions.has("approval.request:create")),
-    refetchInterval: 60_000,
-  });
 
   // 面包屑：分组 / 页面 / 对象 / 子页
   const current = findNav(location.pathname);
@@ -155,7 +148,6 @@ function ShellInner({ scope }: { scope: ShellScope }) {
       collapsed={collapsed}
       navItems={navigation.data?.items}
       permissions={permissions}
-      approvalsCount={approvals.data?.pendingForMe ?? 0}
       onNavigate={() => setDrawerOpen(false)}
     />
   );

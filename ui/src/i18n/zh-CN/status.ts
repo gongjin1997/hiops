@@ -38,14 +38,6 @@ export const status = {
     submitted: "待审批", approved: "已批准", paused: "等待下一批", review: "待验收", running: "执行中", accepted: "已验收",
     rejected: "已驳回", failed: "失败", cancelled: "已取消", ready: "待执行", pending: "未开始", succeeded: "成功",
   },
-  /** 高危操作审批 */
-  risk: { pending: "待审批", approved: "已批准", used: "已使用", rejected: "已驳回", revoked: "已撤销", expired: "已过期" },
-  /** 审批中心的统一状态 */
-  approval: {
-    pending: "待审批", approved: "已批准", used: "已使用", rejected: "已驳回", revoked: "已撤销", expired: "已过期",
-    submitted: "待审批", review: "待验收", accepted: "已验收", waiting: "待通过", succeeded: "已通过", failed: "已拒绝",
-    requested: "待审批", assigned: "已分配", returned: "已归还", withdrawn: "已撤回", cancelled: "已取消",
-  },
   /** 编排运行与步骤 */
   workflowRun: { running: "执行中", cancelling: "终止中", succeeded: "成功", failed: "失败", cancelled: "已取消" },
   workflowStep: { pending: "未开始", skipped: "已跳过", running: "执行中", waiting: "待通过", succeeded: "成功", failed: "失败" },

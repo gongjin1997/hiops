@@ -13,7 +13,6 @@ export interface SidebarProps {
   collapsed: boolean;
   navItems: NavNode[] | undefined;
   permissions: Set<string>;
-  approvalsCount?: number;
   onNavigate?: () => void;
 }
 
@@ -61,7 +60,7 @@ export function visibleNav(navItems: NavNode[] | undefined, permissions: Set<str
   return out.sort((a, b) => a.order - b.order);
 }
 
-export function Sidebar({ env, collapsed, navItems, permissions, approvalsCount = 0, onNavigate }: SidebarProps) {
+export function Sidebar({ env, collapsed, navItems, permissions, onNavigate }: SidebarProps) {
   const { pathname } = useLocation();
   const current = findNav(pathname);
   const knownKeys = useMemo(() => new Set(flatten(navItems).keys()), [navItems]);
@@ -96,19 +95,16 @@ export function Sidebar({ env, collapsed, navItems, permissions, approvalsCount 
     const isCurrentGroup = current?.group.key === g.group.key;
     if (!g.group.children) {
       const isActive = isCurrentGroup;
-      const count = g.group.key === "approvals" && approvalsCount > 0 ? approvalsCount : 0;
       const link = (
         <Link
           key={g.group.key}
           to={navHref(g.group, null, env)}
           className={[s.navItem, isActive ? s.active : ""].join(" ")}
           aria-current={isActive ? "page" : undefined}
-          aria-label={count ? msg.shell.header.approvalsCount(count) : undefined}
           onClick={onNavigate}
         >
           <Icon aria-hidden />
           <span className={s.navLabel}>{g.label}</span>
-          {count > 0 && <span className={s.count} aria-hidden>{count > 99 ? "99+" : count}</span>}
         </Link>
       );
       return collapsed ? (
@@ -127,7 +123,7 @@ export function Sidebar({ env, collapsed, navItems, permissions, approvalsCount 
         aria-expanded={collapsed ? undefined : isOpen}
         onClick={() => setOpen(isOpen ? null : g.group.key)}
       >
-        <Icon aria-hidden className={collapsed && isCurrentGroup ? undefined : undefined} />
+        <Icon aria-hidden />
         <span className={s.navLabel}>{g.label}</span>
         <ChevronRight aria-hidden className={s.chev} />
       </button>

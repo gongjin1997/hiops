@@ -8,10 +8,10 @@ import { allPages, NAV } from "./nav";
 const routerSource = readFileSync(fileURLToPath(new URL("./router.tsx", import.meta.url)), "utf8");
 
 describe("导航清单", () => {
-  it("12 个一级菜单、43 个二级菜单，名称都是四个字", () => {
-    expect(NAV).toHaveLength(12);
+  it("11 个一级菜单、42 个二级菜单，名称都是四个字", () => {
+    expect(NAV).toHaveLength(11);
     const leaves = NAV.flatMap((g) => g.children ?? []);
-    expect(leaves).toHaveLength(43);
+    expect(leaves).toHaveLength(42);
     for (const g of NAV) expect([...g.label], g.label).toHaveLength(4);
     for (const l of leaves) expect([...l.label], l.label).toHaveLength(4);
   });

@@ -44,7 +44,6 @@ export const router = createBrowserRouter([
         children: [
           { index: true, element: <Navigate to="home" replace /> },
           group("home/*", () => import("@/features/home/routes")),
-          group("approvals/*", () => import("@/features/approvals/routes")),
           group("delivery/*", () => import("@/features/delivery/routes")),
           group("release/*", () => import("@/features/release/routes")),
           group("apps/*", () => import("@/features/apps/routes")),
