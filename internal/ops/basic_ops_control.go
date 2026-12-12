@@ -205,9 +205,12 @@ func (s *Service) startBasicJob(r *http.Request, kind string, in basicJobInput) 
 	if e = store.LockReleaseProject(ctx, tx, project); e != nil {
 		return "", e
 	}
+	var isAdmin bool
 	var role string
-	e = tx.QueryRowContext(ctx, "SELECT role FROM iam_memberships WHERE project_id=$1 AND user_id=$2", project, actor).Scan(&role)
-	if errors.Is(e, sql.ErrNoRows) || e == nil && store.RoleRanks[role] < store.RoleRanks["operator"] {
+	e = tx.QueryRowContext(ctx, `SELECT u.is_admin, coalesce(m.role,'')
+ FROM iam_users u LEFT JOIN iam_memberships m ON m.project_id=$1 AND m.user_id=u.id
+ WHERE u.id=$2 AND u.account_status='active'`, project, actor).Scan(&isAdmin, &role)
+	if errors.Is(e, sql.ErrNoRows) || e == nil && !isAdmin && store.RoleRanks[role] < store.RoleRanks["operator"] {
 		return "", &httpx.ReleaseError{Status: 403, Message: "需要当前环境的操作权限"}
 	}
 	if e != nil {

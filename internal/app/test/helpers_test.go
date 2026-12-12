@@ -219,6 +219,24 @@ func setTestEnvRole(t *testing.T, db *sql.DB, envID, userID, role string) {
 	}
 }
 
+func setTestPlatformAdmin(t *testing.T, db *sql.DB, userID string, isAdmin bool) {
+	t.Helper()
+	tx, err := db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(t.Context(), `UPDATE iam_users SET is_admin=$1 WHERE id=$2`, isAdmin, userID); err != nil {
+		t.Fatal(err)
+	}
+	if err := iam.SyncLegacyPlatformAdminBindingTx(t.Context(), tx, userID, isAdmin, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func freshIntegrationDB(t *testing.T, dsn string) *sql.DB {
 	t.Helper()
 	return testkit.FreshDB(t, dsn)

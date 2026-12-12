@@ -363,7 +363,7 @@ type unifiedDictInput struct {
 }
 
 func (s UnifiedDictionaryService) Create(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "admin")
+	actor, ok := s.ProjectAuth(w, r, "operator")
 	if !ok {
 		return
 	}
@@ -494,7 +494,7 @@ RETURNING `+unifiedDictSelectCols,
 }
 
 func (s UnifiedDictionaryService) Update(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "admin")
+	actor, ok := s.ProjectAuth(w, r, "operator")
 	if !ok {
 		return
 	}
@@ -613,7 +613,7 @@ RETURNING `+unifiedDictSelectCols,
 }
 
 func (s UnifiedDictionaryService) Delete(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "admin")
+	actor, ok := s.ProjectAuth(w, r, "operator")
 	if !ok {
 		return
 	}

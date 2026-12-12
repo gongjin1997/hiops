@@ -251,9 +251,7 @@ func (s *Service) refreshEngineeringServiceMode(ctx context.Context, id, actor s
 	if err = release.AuthorizeChange(ctx, tx, s.LegacyProject(), actor, "operator"); err != nil {
 		return nil, err
 	}
-	if err = iam.AllowDeploy(ctx, tx, s.LegacyProject(), app, actor); err != nil {
-		return nil, err
-	}
+	_ = app
 	var item engineeringItem
 	var raw, inputs []byte
 	err = tx.QueryRowContext(ctx, `SELECT r.id,r.project,r.stage,r.level,r.actor,r.state,i.service,i.state,i.stop_after,i.receipt,i.inputs
@@ -321,9 +319,7 @@ func (s *Service) reconcilePreviousDeployBeforeRetry(ctx context.Context, id, us
 	if err = release.AuthorizeChange(ctx, tx, s.LegacyProject(), user, "operator"); err != nil {
 		return false, err
 	}
-	if err = iam.AllowDeploy(ctx, tx, s.LegacyProject(), app, user); err != nil {
-		return false, err
-	}
+	_ = app
 
 	var item engineeringItem
 	var rawInputs, rawReceipt []byte

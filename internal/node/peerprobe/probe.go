@@ -88,7 +88,7 @@ func (s *Service) changePeerProbePermit(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Service) readPeerProbe(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.IAM.Project(w, r, "admin"); !ok {
+	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
 		return
 	}
 	var result struct {
@@ -116,11 +116,13 @@ func (s *Service) readPeerProbe(w http.ResponseWriter, r *http.Request) {
 const validPeerProbeTargets = `
  EXISTS(SELECT 1 FROM node_agents src JOIN node_agents dst ON dst.project_id=src.project_id
  JOIN node_peer_permits p ON p.project_id=src.project_id AND p.source_node=src.id AND p.target_node=dst.id
- JOIN iam_memberships m ON m.project_id=src.project_id AND m.user_id=q.actor AND m.role='admin'
+ JOIN iam_users u ON u.id=q.actor AND u.account_status='active'
+ LEFT JOIN iam_memberships m ON m.project_id=src.project_id AND m.user_id=u.id
  WHERE src.id=q.source_node AND dst.id=q.target_node AND src.project_id=q.project_id
  AND src.disabled_at IS NULL AND dst.disabled_at IS NULL
  AND src.token_hash=q.source_token_hash AND src.address=host(q.source_address) AND src.environment=q.source_environment
- AND dst.address=host(q.target_address) AND p.target_address=q.target_address AND p.target_port=q.target_port)`
+ AND dst.address=host(q.target_address) AND p.target_address=q.target_address AND p.target_port=q.target_port
+ AND (u.is_admin OR m.role='admin'))`
 
 func (s *Service) claimPeerProbe(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()

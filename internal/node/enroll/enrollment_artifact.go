@@ -57,7 +57,7 @@ func (s *Service) enrollmentAgentDigest() (string, error) {
 	return enrollmentExecutableDigest(file, size)
 }
 func (s *Service) downloadEnrollmentAgent(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.IAM.Project(w, r, "admin"); !ok {
+	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
 		return
 	}
 	file, size, err := s.openEnrollmentAgent()

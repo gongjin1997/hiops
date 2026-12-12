@@ -19,10 +19,7 @@ import (
 	"hiops/internal/store"
 )
 
-type (
-	Actor        = httpx.Actor
-	releaseError = httpx.ReleaseError
-)
+type Actor = httpx.Actor
 
 type Service struct {
 	DB                   *sql.DB
@@ -48,7 +45,6 @@ func internalError(w http.ResponseWriter, err error)   { httpx.InternalError(w, 
 func decodeLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
 	return httpx.DecodeLimit(w, r, v, limit)
 }
-func changeHTTP(w http.ResponseWriter, err error)     { httpx.ChangeHTTP(w, err) }
 func inventoryError(w http.ResponseWriter, err error) { httpx.InventoryError(w, err) }
 func audit(ctx context.Context, tx *sql.Tx, project, actor, action, target string) error {
 	return auditpkg.Record(ctx, tx, project, actor, action, target)
@@ -210,15 +206,8 @@ WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at > clock_timestamp()`, 
 			return nil, sql.ErrNoRows
 		}
 	case perm.SubjectServiceAccount:
-		var saName string
-		err = s.DB.QueryRowContext(ctx, `SELECT id, name FROM iam_service_accounts WHERE id=$1 AND enabled=true`, ownerID).
-			Scan(&actor.ID, &saName)
-		if err != nil {
-			return nil, sql.ErrNoRows
-		}
-		actor.Name = saName
-		actor.Username = "sa:" + saName
-		actor.IsAdmin = false
+		// 任务书 2.2 / Z3：服务账号本轮停用隐藏，其令牌不再放行。
+		return nil, sql.ErrNoRows
 	default:
 		return nil, sql.ErrNoRows
 	}
@@ -358,93 +347,13 @@ func (s Service) handleCreateMyToken(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusUnprocessableEntity, errMsg)
 		return
 	}
-	cleanEnvs, cleanPerms, scopeErr := normalizeTokenScopes(in.ScopeEnvs, in.ScopePermissions)
-	if scopeErr != "" {
-		fail(w, http.StatusUnprocessableEntity, scopeErr)
-		return
-	}
-	// Verify PAT requested permissions do not exceed the owner's current effective permissions (方案 7.4).
-	if len(cleanPerms) > 0 {
-		if err := s.validatePATPermissionsWithinOwner(r.Context(), actor.ID, cleanEnvs, cleanPerms); err != nil {
-			changeHTTP(w, err)
-			return
-		}
-	}
-	resp, err := s.insertToken(r.Context(), actor.ID, perm.SubjectUser, actor.ID, PATTokenPrefix, in.Name, cleanEnvs, cleanPerms, expiresAt)
+	// 任务书 2.2 / Z3：个人令牌继承本人权限，不再单独收窄环境或权限范围。
+	resp, err := s.insertToken(r.Context(), actor.ID, perm.SubjectUser, actor.ID, PATTokenPrefix, in.Name, []string{}, []string{}, expiresAt)
 	if err != nil {
 		internalError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, resp)
-}
-
-func (s Service) validatePATPermissionsWithinOwner(ctx context.Context, userID string, envs, perms []string) error {
-	pPerms, _, err := s.EffectivePermissions(ctx, userID, "")
-	if err != nil {
-		return err
-	}
-	pSet := map[string]bool{}
-	for _, p := range pPerms {
-		pSet[p] = true
-	}
-	// Build union of owner's effective environment permissions across target envs (or all bound envs if envs is empty).
-	envPool := envs
-	if len(envPool) == 0 {
-		rows, err := s.DB.QueryContext(ctx, `
-SELECT DISTINCT env_id FROM (
- SELECT project_id AS env_id FROM iam_memberships WHERE user_id=$1
- UNION
- SELECT scope_env_id AS env_id FROM iam_bindings
- WHERE scope_env_id<>'' AND ((subject_type='user' AND subject_id=$1)
-   OR (subject_type='group' AND subject_id IN (SELECT group_id FROM iam_group_members WHERE user_id=$1)))
-) t`, userID)
-		if err != nil {
-			return err
-		}
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return err
-			}
-			if id != "" {
-				envPool = append(envPool, id)
-			}
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return err
-		}
-		if err := rows.Close(); err != nil {
-			return err
-		}
-	}
-	eSet := map[string]bool{}
-	for _, envID := range envPool {
-		_, ep, err := s.EffectivePermissions(ctx, userID, envID)
-		if err != nil {
-			return err
-		}
-		for _, p := range ep {
-			eSet[p] = true
-		}
-	}
-	for _, want := range perms {
-		def, ok := perm.LookupPermission(want)
-		if !ok {
-			return &releaseError{Status: http.StatusUnprocessableEntity, Message: "未知权限项: " + want}
-		}
-		if def.ScopeType == perm.ScopePlatform {
-			if !pSet[want] {
-				return &releaseError{Status: http.StatusForbidden, Message: "个人访问令牌权限不能超过本人权限: " + want}
-			}
-		} else {
-			if !eSet[want] {
-				return &releaseError{Status: http.StatusForbidden, Message: "个人访问令牌权限不能超过本人权限: " + want}
-			}
-		}
-	}
-	return nil
 }
 
 func (s Service) handleRevokeMyToken(w http.ResponseWriter, r *http.Request) {

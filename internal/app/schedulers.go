@@ -449,5 +449,5 @@ func (s *Server) parameterImportScope() wire.ParameterImportScope {
 }
 
 func (s *Server) authorizeParameterImport(ctx context.Context, tx *sql.Tx, actor string, stable bool) (bool, error) {
-	return s.IAMService().AuthorizeDeploymentAction(ctx, tx, actor, parameter.ServiceParameterImportPath, stable)
+	return s.authorizeDeploymentAction(ctx, tx, actor, parameter.ServiceParameterImportPath, stable)
 }

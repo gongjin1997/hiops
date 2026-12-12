@@ -40,7 +40,6 @@ type Service struct {
 	WithEnvTables           func(ctx context.Context, tx *sql.Tx, project string, createIfMissing bool, fn func() error) error
 	ProjectAuth             func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
 	RecordAgentInventory    func(http.ResponseWriter, *http.Request)
-	AllowDeploy             func(context.Context, *sql.Tx, string, string, string) error
 	NodeBusyCheck           func(context.Context, *sql.Tx, string) (bool, error)
 	OpenObjectStoreArtifact func(ctx context.Context, envID, location string) (io.ReadCloser, error)
 	downloads               downloadConcurrencyTracker
@@ -569,9 +568,6 @@ func ReadReleaseTargets(ctx context.Context, tx *sql.Tx, project, environment st
 }
 
 func (s *Service) InsertRelease(ctx context.Context, tx *sql.Tx, project, actor, key, fingerprint, operation, source string, input ReleaseInput, payload ReleasePayload, targets []ReleaseTarget) (string, error) {
-	if err := s.AllowDeploy(ctx, tx, project, input.Application, actor); err != nil {
-		return "", err
-	}
 	if err := httpx.BindApplication(ctx, tx, project, input.Application); err != nil {
 		return "", err
 	}

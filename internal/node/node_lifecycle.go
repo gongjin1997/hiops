@@ -105,10 +105,12 @@ func (s *Service) QueueCorrelatedNodeAction(r *http.Request, action, hostname, a
 	if len(targets) != 1 || !targets[0].enabled {
 		return "", true, errors.New("已登记节点停用或主机绑定不唯一")
 	}
+	var isAdmin bool
 	var role string
-	err = tx.QueryRowContext(ctx, `SELECT m.role FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id
-WHERE m.project_id=$1 AND m.user_id=$2 AND u.account_status='active' FOR SHARE OF u`, project, actor).Scan(&role)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && role != "admin" {
+	err = tx.QueryRowContext(ctx, `SELECT u.is_admin, coalesce(m.role,'')
+ FROM iam_users u LEFT JOIN iam_memberships m ON m.project_id=$1 AND m.user_id=u.id
+ WHERE u.id=$2 AND u.account_status='active' FOR SHARE OF u`, project, actor).Scan(&isAdmin, &role)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !isAdmin && role != "admin" {
 		return "", true, errNodeLifecycleAuthority
 	}
 	if err != nil {
@@ -206,13 +208,13 @@ func (s *Service) claimNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 	var request agentproto.LifecycleWork
 	err = tx.QueryRowContext(ctx, `UPDATE node_service_operations d
  SET status='leased',lease_hash=$3,lease_until=clock_timestamp()+interval '45 seconds'
- FROM node_agents n,iam_memberships m,iam_users u
+ FROM node_agents n,iam_users u
  WHERE d.node_id=$1 AND d.project_id=$2 AND d.status='queued' AND d.installed_task_id IS NULL
    AND n.id=d.node_id AND n.project_id=d.project_id AND n.disabled_at IS NULL
    AND n.name=d.target_name AND coalesce(n.address,'')=d.target_address
    AND n.environment=d.environment AND n.token_hash=d.target_token_hash
-   AND m.project_id=d.project_id AND m.user_id=d.actor AND m.role='admin'
-   AND u.id=m.user_id AND u.account_status='active'
+   AND u.id=d.actor AND u.account_status='active'
+   AND (u.is_admin OR EXISTS(SELECT 1 FROM iam_memberships m WHERE m.project_id=d.project_id AND m.user_id=d.actor AND m.role='admin'))
    AND NOT EXISTS(SELECT 1 FROM release_tasks t WHERE t.node_id=n.id AND t.status='running')
    AND NOT EXISTS(SELECT 1 FROM node_agent_installs q WHERE q.node_id=n.id AND `+enroll.ProvisionInFlightClause+`)
  RETURNING d.id,d.action,d.application,d.environment`, agent.ID, agent.Project, release.ReleaseHash([]byte(lease))).
@@ -312,7 +314,7 @@ func (s *Service) reportNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) submitNodeLifecycle(w http.ResponseWriter, r *http.Request) {
-	member, ok := s.IAM.Project(w, r, "admin")
+	member, ok := s.IAM.Project(w, r, "operator")
 	if !ok {
 		return
 	}
@@ -349,7 +351,7 @@ func (s *Service) submitNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) readNodeLifecycle(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.IAM.Project(w, r, "admin"); !ok {
+	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
 		return
 	}
 	var action, status, node, app string

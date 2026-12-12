@@ -329,9 +329,6 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 			return nil, fmt.Errorf("prepare installed environment storage: %w", err)
 		}
 		if err = store.WithEnvironmentScope(ctx, tx, instNS, func() error {
-			if _, err := iam.MigrateCMDBRolesToResourceBindingsTx(ctx, tx, installed, "system"); err != nil {
-				return fmt.Errorf("migrate cmdb roles to iam bindings: %w", err)
-			}
 			if _, err := observe.MigrateLegacyServiceChecksTx(ctx, tx, installed, "system"); err != nil {
 				return fmt.Errorf("migrate legacy service checks: %w", err)
 			}
@@ -669,7 +666,7 @@ func (s *Server) EngineeringService() *engineering.Service {
 		QueueIACBasicJob:                    transport.QueueIACBasicJob,
 		TryStackStatusWriteLock:             ops.TryStackStatusWriteLock,
 		ReserveRelease:                      s.ReleaseService().ReserveRelease,
-		AuthorizeDeploymentAction:           iamSvc.AuthorizeDeploymentAction,
+		AuthorizeDeploymentAction:           s.authorizeDeploymentAction,
 		AuthorizeRuntimeGlobalWrite:         s.authorizeRuntimeGlobalWrite,
 		AuthorizeParameterDefaults:          s.authorizeParameterDefaults,
 		AuthorizeDeploymentDictionary:       s.authorizeDeploymentDictionary,
@@ -739,7 +736,6 @@ func (s *Server) DeployTransport() *transport.Service {
 	for _, r := range root.options.IACScriptRules {
 		scriptRules = append(scriptRules, r)
 	}
-	iamSvc := s.IAMService()
 	return &transport.Service{
 		DB:                s.DB,
 		CredentialKey:     s.options.Delivery.CredentialKey,
@@ -762,7 +758,7 @@ func (s *Server) DeployTransport() *transport.Service {
 			}
 			return (&Server{DB: s.DB, options: s.environmentOptions(env), legacyRoot: root}).DeployTransport()
 		},
-		AuthorizeDeploymentAction:           iamSvc.AuthorizeDeploymentAction,
+		AuthorizeDeploymentAction:           s.authorizeDeploymentAction,
 		AuthorizeParameterDefaults:          s.authorizeParameterDefaults,
 		AuthorizeDeploymentDictionary:       s.authorizeDeploymentDictionary,
 		AuthorizeProtectedParameterDefaults: s.authorizeProtectedParameterDefaults,
@@ -870,7 +866,6 @@ func (s *Server) ReleaseService() *release.Service {
 		RecordAgentInventory: func(w http.ResponseWriter, r *http.Request) {
 			s.NodeService().RecordReleaseAgentInventory(w, r)
 		},
-		AllowDeploy: iam.AllowDeploy,
 		NodeBusyCheck: func(ctx context.Context, tx *sql.Tx, nodeID string) (bool, error) {
 			inFlight, err := node.NodeLifecycleInFlight(ctx, tx, nodeID)
 			if err != nil || inFlight {
@@ -1123,9 +1118,6 @@ func MigrateSchema(ctx context.Context, db *sql.DB, installedEnv string) error {
 			return fmt.Errorf("prepare installed environment storage: %w", err)
 		}
 		if err = store.WithEnvironmentScope(ctx, tx, instNS, func() error {
-			if _, err := iam.MigrateCMDBRolesToResourceBindingsTx(ctx, tx, installedEnv, "system"); err != nil {
-				return fmt.Errorf("migrate cmdb roles to iam bindings: %w", err)
-			}
 			if _, err := observe.MigrateLegacyServiceChecksTx(ctx, tx, installedEnv, "system"); err != nil {
 				return fmt.Errorf("migrate legacy service checks: %w", err)
 			}

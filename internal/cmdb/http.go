@@ -20,6 +20,7 @@ const Prefix = catalog.Prefix
 type service struct {
 	db                *sql.DB
 	permissions       bool
+	retireLegacyRoles bool
 	authorizeResource func(ctx context.Context, r *http.Request, resourceID, action string) (bool, error)
 	transferTarget    collect.HostTransferTarget
 	provisionAgent    collect.HostAgentProvision
@@ -29,6 +30,9 @@ type service struct {
 
 type Options struct {
 	DisableInstancePermissions bool
+	// RetireLegacyRoles disables mounting the legacy /authority/role API (returns 404)
+	// even when AuthorizeResource is nil under the simplified 3-level authz model (Z3).
+	RetireLegacyRoles bool
 	// AuthorizeResource replaces the retired CMDB instance role check (ISS-17) with
 	// IAM resource-scope evaluation. When set, the legacy /authority/role API is not mounted.
 	AuthorizeResource func(ctx context.Context, r *http.Request, resourceID, action string) (bool, error)
@@ -74,6 +78,7 @@ func RequiresAdmin(r *http.Request) bool {
 func Register(mux *http.ServeMux, db *sql.DB, wrap func(http.Handler) http.Handler, options ...Options) {
 	s := service{db: db, permissions: len(options) == 0 || !options[0].DisableInstancePermissions}
 	if len(options) > 0 {
+		s.retireLegacyRoles = options[0].RetireLegacyRoles
 		s.authorizeResource = options[0].AuthorizeResource
 		s.transferTarget = options[0].TransferTarget
 		s.provisionAgent = options[0].ProvisionAgent
@@ -136,11 +141,11 @@ func Register(mux *http.ServeMux, db *sql.DB, wrap func(http.Handler) http.Handl
 			return h
 		}
 	}
-	if s.authorizeResource == nil {
+	if s.authorizeResource == nil && !s.retireLegacyRoles {
 		catSvc.RegisterRoles(mux, wrap)
 	} else {
 		retiredRole := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			httpx.Fail(w, http.StatusNotFound, "资产实例权限角色接口已下线，请改用 IAM 资源作用域绑定")
+			httpx.Fail(w, http.StatusNotFound, "资产实例权限角色接口已下线")
 		})
 		mux.Handle(catalog.RolePath, retiredRole)
 		mux.Handle(catalog.RolePath+"/{$}", retiredRole)

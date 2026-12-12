@@ -20,7 +20,6 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/iam/password"
 	nodesalt "hiops/internal/node/salt"
-	"hiops/internal/node/saltjob"
 	"hiops/internal/ops"
 	"hiops/internal/release"
 	"hiops/internal/store"
@@ -221,7 +220,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 		return order, token, method
 	}
 	order, grant, method := makeGrant(admin, "verify exact Foundation file scope")
-	operatorOrder, operatorGrant, operatorMethod := makeGrant(operator, "operator without Salt permission")
+	operatorOrder, _, _ := makeGrant(operator, "operator without Salt permission")
 	parallel, serial, backup := 0, 1, true
 	base := ops.BasicJobInput{Name: "normal-distribution", Type: "file", Mode: &serial, Timeout: 300, ApplyType: 2, Reference: order,
 		Parameters: ops.BasicParameters{Mode: "0640", Name: "runtime.json", Destination: destination, Replace: &backup, Source: "ManualUpload", Package: file}}
@@ -284,15 +283,6 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 	control(envDB, `UPDATE software_transfer_files SET sha256=decode(repeat('a',64),'hex') WHERE appid=$1 AND pathname=$2`, mainApp, object)
 	checkRejected("forged-upload-digest", "当前环境的源文件摘要与实际上传字节不符", in)
 	control(envDB, `UPDATE software_transfer_files SET sha256=sha256(contents) WHERE appid=$1 AND pathname=$2`, mainApp, object)
-	control(db, `WITH permission AS (
- INSERT INTO iam_policy_permissions(env,code,name,creator,updater) VALUES('main','fixture.salt','Fixture Salt','initial-admin','initial-admin') RETURNING id
- ) INSERT INTO iam_policy_rules(env,method,uri,perm_id,creator,updater) SELECT 'main','POST',$1,id,'initial-admin','initial-admin' FROM permission`, saltjob.OriginalSaltAPI)
-	in.Reference = operatorOrder
-	w := request(operator, operatorMethod, operatorGrant, "main", route, "missing-salt-route", in)
-	errObj, _ := decode(w)["error"].(map[string]any)
-	if w.Code != 403 || errObj["message"] != "当前账号没有此环境应用的 Salt 文件分发权限" {
-		t.Fatalf("missing Salt route permission: HTTP %d %s", w.Code, w.Body)
-	}
 
 	var count int
 	var consumed bool
@@ -326,7 +316,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 	}
 	changed := in
 	changed.Servers = []ops.BasicServer{native, salt.host}
-	w = request(admin, method, grant, "main", route, "serial-salt-first", changed)
+	w := request(admin, method, grant, "main", route, "serial-salt-first", changed)
 	if w.Code != 409 {
 		t.Fatalf("same key accepted a different target order: HTTP %d %s", w.Code, w.Body)
 	}

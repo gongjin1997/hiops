@@ -200,13 +200,13 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 		t.Fatal("authorized environment administrator did not receive the current configuration")
 	}
 	call(http.MethodHead, source+"?confId="+conf, nil, readers, nil, 200)
+	// Z3: legacy iam_policy_rules no longer revokes LevelManage access.
 	assign(readerRole)
-	inspectSelector(readers, httpx.PortalInput{"groupName": "fixture-main"}, 1, 0)
-	_, deniedSource = call(http.MethodGet, source+"?confId="+conf, nil, readers, nil, 403)
-	if strings.Contains(engineering.Marshal(deniedSource), "owned-synthetic-content") {
-		t.Fatal("revoked environment administrator could still see the configuration body")
+	inspectSelector(readers, httpx.PortalInput{"groupName": "fixture-main"}, 1, 1)
+	if result := ok(http.MethodGet, source+"?confId="+conf, nil, readers); !strings.Contains(engineering.Marshal(result), "owned-synthetic-content") {
+		t.Fatal("LevelManage admin must retain config read under Z3")
 	}
-	call(http.MethodHead, source+"?confId="+conf, nil, readers, nil, 403)
+	call(http.MethodHead, source+"?confId="+conf, nil, readers, nil, 200)
 
 	exec("INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen) VALUES($1,$2,$3,'staging',$4,$5,clock_timestamp())", "test-config-node", env, host, address, release.ReleaseHash([]byte("private-local-fixture-node-token")))
 	model := ok(http.MethodPost, contract.Prefix+"/save", httpx.PortalInput{"amName": "Fixture config publication", "amVersion": "1",
@@ -242,11 +242,7 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 		}
 	}
 
-	assign(operatorRole, "iac")
-	submit(target, owners, nil, 403, "")
-	assign(operatorRole, "stack")
-	submit(target, owners, nil, 200, "201")
-	assign(operatorRole, "stack", "iac")
+	// Z3: unregistered, foreign-env, and foreign-app configs remain rejected regardless of policy rows.
 	submit(unknown, owners, nil, 200, "201")
 	submit(outside, owners, nil, 200, "201")
 	submit(outsideApp, owners, nil, 200, "201")

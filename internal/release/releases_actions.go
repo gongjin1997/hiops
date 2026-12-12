@@ -39,11 +39,7 @@ func (s *Service) CancelReleaseTransaction(ctx context.Context, project, id, act
 	}
 	var status string
 	var already bool
-	var application string
-	if err := tx.QueryRowContext(ctx, `SELECT status,cancel_requested,application FROM release_records WHERE id=$1 AND project_id=$2`, id, project).Scan(&status, &already, &application); err != nil {
-		return err
-	}
-	if err := s.AllowDeploy(ctx, tx, project, application, actor); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT status,cancel_requested FROM release_records WHERE id=$1 AND project_id=$2`, id, project).Scan(&status, &already); err != nil {
 		return err
 	}
 	if already {

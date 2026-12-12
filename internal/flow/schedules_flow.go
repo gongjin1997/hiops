@@ -108,9 +108,6 @@ func (s *Service) validateScheduledTarget(ctx context.Context, tx *sql.Tx, proje
 		if _, _, err := approval.EnforceProtectedTargetHosts(ctx, tx, project, input.Environment, "", input.NodeIDs, false); err != nil {
 			return err
 		}
-		if err := s.Releases.AllowDeploy(ctx, tx, project, input.Application, actor); err != nil {
-			return err
-		}
 		var archived bool
 		err := tx.QueryRowContext(ctx, `SELECT archived FROM env_apps WHERE project_id=$1 AND slug=$2`, project, input.Application).Scan(&archived)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {

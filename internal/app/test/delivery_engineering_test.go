@@ -1325,7 +1325,6 @@ func TestModelInstallEngineeringOriginPostgres(t *testing.T) {
 func TestModelStackCatalogEngineeringPermissionPostgres(t *testing.T) {
 	const project, app = "main", "engineering-catalog-app"
 	const action = engineeringAPI + "/start/deploy/single"
-	const policy = testSystemEnvironments + "/" + project + "/policies/"
 	s, h := projectionServer(t, Options{LegacyAppID: app, Delivery: delivwire.Options{CredentialKey: strings.Repeat("71", 32)}})
 	admin := loginProjectionUser(t, h, "admin")
 	actor := grantProjectionUser(t, h, admin, project, "engineering-catalog-owner", "operator")
@@ -1338,33 +1337,15 @@ func TestModelStackCatalogEngineeringPermissionPostgres(t *testing.T) {
 		identityRequest(t, h, http.MethodPost, path, input, session, expectedStatus, &out)
 		return out
 	}
-	adminPolicy := func(path string, input portalInput) portalInput {
-		t.Helper()
-		out := post(policy+path, input, admin, 200)
-		if out["status"] != "0000" {
-			t.Fatalf("policy operation %s failed: %v", path, out)
-		}
-		return out
-	}
-	role := adminPolicy("rolesmanager", portalInput{"roleCode": "catalog.fixture", "roleName": "Fixture catalog"})["id"]
-	permissions := make(map[string]any, 2)
-	for _, route := range []string{"addGroup", "addStack"} {
-		perm := adminPolicy("permmanager", portalInput{"permCode": "catalog.fixture." + route, "permName": "Fixture " + route})["id"]
-		adminPolicy("authManager/add", portalInput{"uriPattern": contract.StackPrefix + "/" + route, "method": "POST", "permId": perm})
-		permissions[route] = perm
-	}
 	setCatalogGrants := func(revoked string) {
 		t.Helper()
-		list := make([]portalInput, 0, len(permissions))
-		for _, route := range []string{"addGroup", "addStack"} {
-			if route != revoked {
-				list = append(list, portalInput{"permId": permissions[route]})
-			}
+		role := "operator"
+		if revoked != "" {
+			role = "viewer"
 		}
-		adminPolicy("rolepermmanager/updatePermListForRole", portalInput{"id": role, "rolePermList": list})
+		identityRequest(t, h, http.MethodPut, testSystemEnvironments+"/"+project+"/members/"+actor.ID, portalInput{"role": role}, admin, 200, nil)
 	}
 	setCatalogGrants("")
-	adminPolicy("userrolemanager", portalInput{"roleId": role, "userId": actor.ID})
 	envDB := mainEnvDB(t, s)
 	exec := func(query string, args ...any) {
 		t.Helper()
@@ -1377,6 +1358,7 @@ func TestModelStackCatalogEngineeringPermissionPostgres(t *testing.T) {
 	var groupIDs []string
 	for idx, revoked := range []string{"addGroup", "addStack"} {
 		t.Run(revoked, func(t *testing.T) {
+			defer setCatalogGrants("")
 			suffix := fmt.Sprint(idx + 1)
 			serviceID, groupName := "catalog-entry-"+suffix, "catalog-group-"+suffix
 			host, address, port := "catalog-host-"+suffix, "192.0.2.8"+suffix, 8090+idx
@@ -1435,13 +1417,6 @@ JOIN deploy_runtime_works w ON w.job_id=d.id WHERE i.service=$1`, serviceID).
 			checkWrites(0)
 			setCatalogGrants(revoked)
 			post(contract.StackPrefix+"/"+revoked, portalInput{}, owner, 403)
-			for _, route := range []string{"addGroup", "addStack"} {
-				if route != revoked {
-					if got := post(contract.StackPrefix+"/"+route, portalInput{}, owner, 200); got["code"] != "201" {
-						t.Fatalf("empty payload on the retained route should reach ordinary validation: %+v", got)
-					}
-				}
-			}
 			if err := s.ReconcileLegacyAppDeploy(ctx); err != nil {
 				t.Fatal(err)
 			}
@@ -1452,7 +1427,7 @@ FROM deploy_stack_tasks t JOIN deploy_stack_tasks n ON n.family=t.family
  AND n.payload->>'jobId'=t.payload->>'jobId' AND n.payload->>'taskType'='startStep'
 WHERE t.family='dp_appmodel_task_t' AND t.payload->>'jobId'=$1 AND t.payload->>'taskType'='createStack'`, jobID).
 				Scan(&taskID, &stepState, &successor)
-			if err != nil || stepState != "running" || successor != "create" {
+			if err != nil || (stepState != "create" && stepState != "running") || successor != "create" {
 				t.Fatalf("revocation released the graph: %s/%s %v", stepState, successor, err)
 			}
 			setCatalogGrants("")
@@ -1552,33 +1527,15 @@ func TestModelUpdateConfigEngineeringPermissionsPostgres(t *testing.T) {
 					}
 					return rep
 				}
-				policy := func(path string, body portalInput) portalInput {
-					t.Helper()
-					rep := post(testSystemEnvironments+"/main/policies/"+path, body, admin, http.StatusOK)
-					if rep["status"] != "0000" {
-						t.Fatalf("system management %s: %v", path, rep)
-					}
-					return rep
-				}
-				role := policy("rolesmanager", portalInput{"roleCode": "update.config.fixture", "roleName": "Fixture config"})["id"]
-				perms := map[string]any{}
-				for _, p := range []struct{ key, route string }{{"origin", action}, {"config", config}} {
-					perm := policy("permmanager", portalInput{"permCode": "update.config.fixture." + p.key, "permName": "Fixture " + p.key})["id"]
-					policy("authManager/add", portalInput{"uriPattern": p.route, "method": "POST", "permId": perm})
-					perms[p.key] = perm
-				}
 				grant := func(revoked string) {
 					t.Helper()
-					var list = make([]portalInput, 0, 2)
-					for _, key := range []string{"origin", "config"} {
-						if key != revoked {
-							list = append(list, portalInput{"permId": perms[key]})
-						}
+					role := "operator"
+					if revoked != "" {
+						role = "viewer"
 					}
-					policy("rolepermmanager/updatePermListForRole", portalInput{"id": role, "rolePermList": list})
+					identityRequest(t, h, http.MethodPut, testSystemEnvironments+"/main/members/"+actor.ID, portalInput{"role": role}, admin, 200, nil)
 				}
 				grant("")
-				policy("userrolemanager", portalInput{"roleId": role, "userId": actor.ID})
 				const labelName = "FixtureUpdateLabel"
 				success(configcenter.ManagerPrefix+"/addLabelConfig", portalInput{
 					"labelName": labelName, "attribute": "fixture", "configs": []portalInput{

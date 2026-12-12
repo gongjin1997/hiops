@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
-	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/store"
 	"net/http"
@@ -321,10 +320,6 @@ func (s *Service) changesCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !isExternalPlan {
-		if e = s.AllowDeploy(ctx, tx, project, c.Application, a.ID); e != nil {
-			httpx.ChangeHTTP(w, e)
-			return
-		}
 		if e = httpx.BindApplication(ctx, tx, project, c.Application); e != nil {
 			httpx.ChangeHTTP(w, e)
 			return
@@ -439,10 +434,6 @@ func (s *Service) executeChangeAction(w http.ResponseWriter, r *http.Request, ac
 	case "approve", "reject":
 		if p.State != "submitted" {
 			conflict()
-			return
-		}
-		if err := iam.EnforceSeparationOfDuties(perm.PermApprovalRequestDecide, a.ID, p.Requester); err != nil {
-			httpx.ChangeHTTP(w, err)
 			return
 		}
 		p.State = "approved"
@@ -582,10 +573,6 @@ func (s *Service) executeChangeAction(w http.ResponseWriter, r *http.Request, ac
 	case "accept":
 		if p.State != "review" {
 			conflict()
-			return
-		}
-		if err := iam.EnforceSeparationOfDuties(perm.PermReleaseChangeAccept, a.ID, p.Requester); err != nil {
-			httpx.ChangeHTTP(w, err)
 			return
 		}
 		p.State = "accepted"

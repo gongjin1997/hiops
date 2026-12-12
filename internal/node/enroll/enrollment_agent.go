@@ -33,7 +33,7 @@ func scanEnrollmentRecord(row release.CatalogScanner) (agentproto.EnrollRecord, 
 }
 
 func (s *Service) listNodeEnrollments(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.IAM.Project(w, r, "admin"); !ok {
+	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
 		return
 	}
 	rows, err := s.DB.QueryContext(r.Context(), `SELECT `+enrollmentRecordColumns+` FROM node_enrollments
@@ -60,7 +60,7 @@ func (s *Service) listNodeEnrollments(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) getNodeEnrollment(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.IAM.Project(w, r, "admin"); !ok {
+	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
 		return
 	}
 	record, err := scanEnrollmentRecord(s.DB.QueryRowContext(r.Context(), `SELECT `+enrollmentRecordColumns+`

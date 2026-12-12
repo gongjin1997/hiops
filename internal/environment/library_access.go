@@ -6,55 +6,19 @@ import (
 	"net/http"
 	"strings"
 
-	"hiops/internal/delivery/artifact"
-
-	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
-	"hiops/internal/software"
 	"hiops/internal/store"
 )
-
-func (s *Service) deliveryPathAliases(env, method string, content bool) []iam.BusinessRoute {
-	suffix := "/system/environments/" + env + "/delivery-files"
-	if content {
-		suffix += "/content"
-	}
-	routes := []iam.BusinessRoute{{Method: method, Path: "/api/v1" + suffix}}
-	if s.LegacyAPIV1Prefix != "" {
-		routes = append(routes, iam.BusinessRoute{Method: method, Path: s.LegacyAPIV1Prefix + suffix})
-	}
-	return routes
-}
-
-func (s *Service) deliveryLibraryRoutes(env, method string, content bool) []iam.BusinessRoute {
-	routes := s.deliveryPathAliases(env, method, content)
-	switch {
-	case (method == http.MethodGet || method == http.MethodHead) && !content:
-		routes = append(routes, iam.BusinessRoute{Method: "GET", Path: artifact.TemplateFileListPath})
-	case (method == http.MethodGet || method == http.MethodHead) && content:
-		routes = append(routes,
-			iam.BusinessRoute{Method: "GET", Path: httpx.LegacyPrefix + "/model/api/deploy/file/download/" + httpx.LegacyStoreType},
-			iam.BusinessRoute{Method: "POST", Path: artifact.FilePreviewPath},
-			iam.BusinessRoute{Method: "POST", Path: software.TransferPrefix + "downLoadFile"})
-	case method == http.MethodPut && content:
-		routes = append(routes, iam.BusinessRoute{Method: "POST", Path: software.TransferPrefix + "upLoadFile"})
-	}
-	return routes
-}
 
 func (s *Service) AuthorizeLibraryTransfer(r *http.Request, tx *sql.Tx, filename string, write bool) (bool, error) {
 	if !s.Delivery.Storage.IsNative() || !strings.HasPrefix(filename, deliveryFileRoot) {
 		return true, nil
 	}
-	method := http.MethodGet
-	if write {
-		method = http.MethodPut
-	}
-	return s.AuthorizeLegacyRoutes(r, tx, write, s.deliveryLibraryRoutes(s.LegacyProject(), method, true))
+	return s.AuthorizeLegacyAccess(r, tx, write)
 }
 
-func (s *Service) AuthorizeLegacyRoutes(r *http.Request, tx *sql.Tx, write bool, routes []iam.BusinessRoute) (bool, error) {
+func (s *Service) AuthorizeLegacyAccess(r *http.Request, tx *sql.Tx, write bool) (bool, error) {
 	ctx, env, actor := r.Context(), s.LegacyProject(), r.Header.Get("userid")
 	lock := ""
 	if write {
@@ -77,32 +41,16 @@ func (s *Service) AuthorizeLegacyRoutes(r *http.Request, tx *sql.Tx, write bool,
 	if err != nil || write && !deliveryFileCanWrite(role) {
 		return false, err
 	}
-	return iam.EvaluateBusinessPolicy(ctx, tx, env, role, actor, routes, true)
+	return true, nil
 }
 
-func libraryModelRoutes(write bool) []iam.BusinessRoute {
-	if write {
-		return []iam.BusinessRoute{
-			{Method: http.MethodPost, Path: contract.FilePrefix + "/upLoadAppModel/json"},
-			{Method: http.MethodPost, Path: contract.SyncPrefix + "/importJson"},
-		}
-	}
-	return []iam.BusinessRoute{
-		{Method: http.MethodPost, Path: contract.Prefix + "/query"},
-	}
-}
-
-func (s *Service) AuthorizeLibraryModel(r *http.Request, tx *sql.Tx, write bool) (bool, error) {
-	return s.AuthorizeLegacyRoutes(r, tx, write, libraryModelRoutes(write))
-}
-
-func (s *Service) OpenLegacyLibraryRead(w http.ResponseWriter, r *http.Request, content bool) (*sql.Tx, bool) {
+func (s *Service) OpenLegacyLibraryRead(w http.ResponseWriter, r *http.Request, _ bool) (*sql.Tx, bool) {
 	tx, err := s.DB.BeginTx(r.Context(), &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		httpx.InternalError(w, err)
 		return nil, false
 	}
-	ok, err := s.AuthorizeLegacyRoutes(r, tx, false, s.deliveryLibraryRoutes(s.LegacyProject(), http.MethodGet, content))
+	ok, err := s.AuthorizeLegacyAccess(r, tx, false)
 	if ok && err == nil {
 		return tx, true
 	}
@@ -110,17 +58,11 @@ func (s *Service) OpenLegacyLibraryRead(w http.ResponseWriter, r *http.Request, 
 	if err != nil {
 		httpx.InternalError(w, err)
 	} else {
-		httpx.Fail(w, http.StatusForbidden, "当前环境尚未授予此业务接口权限")
+		httpx.Fail(w, http.StatusForbidden, "当前成员级别无此操作权限")
 	}
 	return nil, false
 }
 
-func (s *Service) AuthorizeLibraryObjectRead(r *http.Request, tx *sql.Tx) (bool, error) {
-	return s.AuthorizeLegacyRoutes(r, tx, false, s.deliveryLibraryRoutes(s.LegacyProject(), http.MethodGet, true))
-}
-
-// The stack editor may list file metadata under its own read route. Returning
-// configuration contents also honors the original system configuration GET.
 func (s *Service) CanReadStackConfigText(r *http.Request, tx *sql.Tx) (bool, error) {
 	ctx, env, actor := r.Context(), s.LegacyProject(), r.Header.Get("userid")
 	role, err := deliveryMemberRole(ctx, tx, env, actor, "")
@@ -130,5 +72,5 @@ func (s *Service) CanReadStackConfigText(r *http.Request, tx *sql.Tx) (bool, err
 	if err != nil || role != "admin" {
 		return false, err
 	}
-	return iam.EvaluateBusinessPolicy(ctx, tx, env, role, actor, []iam.BusinessRoute{{Method: http.MethodGet, Path: iam.StackConfigSourceRead}}, true)
+	return true, nil
 }

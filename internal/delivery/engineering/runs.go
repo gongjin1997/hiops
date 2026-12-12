@@ -232,9 +232,6 @@ func (s *Service) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in enginee
 		if in.scheduled && (status != "inplan" || currentStage != in.stage) {
 			return "", iam.PolicyError("服务调度状态已经变化")
 		}
-		if err = iam.AllowDeploy(ctx, tx, s.LegacyProject(), app, actor); err != nil {
-			return "", err
-		}
 		var snapshot httpx.PortalInput
 		if err = json.Unmarshal(inputs, &snapshot); err != nil {
 			return "", err

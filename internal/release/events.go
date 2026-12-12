@@ -21,7 +21,12 @@ func (s *Service) ReleaseFeed(ctx context.Context, project, release, session str
 	}
 	defer tx.Rollback()
 	var view bool
-	e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM iam_sessions t JOIN iam_memberships m ON m.user_id=t.user_id WHERE t.token_hash=$1 AND t.expires_at>now() AND m.project_id=$2)", session, project).Scan(&view)
+	e = tx.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM iam_sessions t
+ JOIN iam_users u ON u.id=t.user_id AND u.account_status='active'
+ LEFT JOIN iam_memberships m ON m.user_id=t.user_id AND m.project_id=$2
+ WHERE t.token_hash=$1 AND t.expires_at>now() AND (u.is_admin OR m.project_id IS NOT NULL)
+)`, session, project).Scan(&view)
 	if e != nil {
 		return nil, 0, e
 	}

@@ -86,7 +86,7 @@ func ValidPasswordPolicy(v string) bool {
 	return password.ValidPolicy(v)
 }
 
-func (s *Service) loadAuthSettings(ctx context.Context, q authzQueryer) AuthSettings {
+func (s *Service) loadAuthSettings(ctx context.Context, q AuthzQueryer) AuthSettings {
 	cfg := defaultAuthSettings()
 	var enf bool
 	var expDays, noticeDays, maxSess, idleMin, absHrs int
@@ -277,25 +277,9 @@ func (s *Service) passwordStatus(ctx context.Context, userID string) (PasswordSt
 	if err := s.DB.QueryRowContext(ctx, `SELECT enabled FROM iam_mfa WHERE user_id=$1`, userID).Scan(&mfaEnabled); err == nil {
 		st.MFAEnabled = mfaEnabled
 	}
-	if cfg.EnforceAdminMFA && !st.MFAEnabled {
-		if isPA, err := s.isPlatformAdminUser(ctx, userID); err == nil && isPA {
-			st.MFAEnrollmentRequired = true
-		}
-	}
+	// 任务书 2.2 / Z3：双因素由用户自选开启，平台不再强制拦截。
+	st.MFAEnrollmentRequired = false
 	return st, nil
-}
-
-func (s *Service) isPlatformAdminUser(ctx context.Context, userID string) (bool, error) {
-	var ok bool
-	err := s.DB.QueryRowContext(ctx, `
-SELECT COALESCE((SELECT is_admin FROM iam_users WHERE id=$1), false)
- OR EXISTS(
-  SELECT 1 FROM iam_bindings b JOIN iam_roles r ON r.id=b.role_id
-  WHERE b.scope_type='platform' AND r.code=$2
-    AND ((b.subject_type='user' AND b.subject_id=$1)
-      OR (b.subject_type='group' AND b.subject_id IN (SELECT group_id FROM iam_group_members WHERE user_id=$1)))
- )`, userID, perm.RolePlatformAdmin).Scan(&ok)
-	return ok, err
 }
 
 // EnforceCSRF verifies that mutating cookie-authenticated requests carry X-CSRF-Token (or X-HiOPS-CSRF)

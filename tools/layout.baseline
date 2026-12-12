@@ -63,7 +63,7 @@ alias internal/httpx 2
 alias internal/iam/ldap 1
 alias internal/iam/menu 1
 alias internal/iam/sso 3
-alias internal/iam/token 2
+alias internal/iam/token 1
 alias internal/node 10
 alias internal/objectstore 1
 alias internal/store 1
@@ -99,7 +99,7 @@ forwarder internal/httpx 5
 forwarder internal/iam 4
 forwarder internal/iam/ldap 5
 forwarder internal/iam/sso 17
-forwarder internal/iam/token 13
+forwarder internal/iam/token 12
 forwarder internal/iam/totp 3
 forwarder internal/migrate/previous 1
 forwarder internal/node 26

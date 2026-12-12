@@ -704,7 +704,7 @@ func (s *NativeService) getRule(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *NativeService) gatewaySave(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.ProjectAuth(w, r, "admin")
+	a, ok := s.ProjectAuth(w, r, "operator")
 	if !ok {
 		return
 	}

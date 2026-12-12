@@ -12,7 +12,6 @@ import (
 
 	"hiops/internal/approval"
 	"hiops/internal/deploy"
-	"hiops/internal/iam"
 	"hiops/internal/release"
 	"hiops/internal/store"
 )
@@ -259,13 +258,6 @@ func (s *Service) executeEngineeringItem(ctx context.Context, tx *sql.Tx, item e
 	}
 	if e := release.AuthorizeChange(ctx, tx, s.LegacyProject(), item.actor, "operator"); e != nil {
 		err = s.completeEngineering(ctx, tx, item, "fail", "提交人的环境权限已经撤销", nil)
-		if err != nil {
-			return false, err
-		}
-		return true, tx.Commit()
-	}
-	if err = iam.AllowDeploy(ctx, tx, s.LegacyProject(), httpx.PortalText(item.config, "app"), item.actor); err != nil {
-		err = s.completeEngineering(ctx, tx, item, "fail", "提交人的应用部署权限已经撤销", nil)
 		if err != nil {
 			return false, err
 		}

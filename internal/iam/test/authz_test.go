@@ -6,7 +6,6 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"hiops/internal/iam"
 	"hiops/internal/iam/menu"
 	"hiops/internal/iam/perm"
 )
@@ -133,24 +132,6 @@ func TestPermissionCatalogAndBuiltinRoles(t *testing.T) {
 	}
 	if perm.RoleCodeHasPermission(perm.RoleEnvAuditor, perm.PermReleaseExecute) || perm.RoleCodeHasPermission(perm.RoleEnvViewer, perm.PermOpsDispatchExecute) {
 		t.Fatal("viewer/auditor roles must not hold write/execute permissions")
-	}
-}
-
-func TestEnforceSeparationOfDuties(t *testing.T) {
-	if err := iam.EnforceSeparationOfDuties(perm.PermApprovalRequestDecide, "user-1", "user-1"); err == nil {
-		t.Fatal("expected separation of duties error for identical applicant and actor on approval decide")
-	}
-	if err := iam.EnforceSeparationOfDuties(perm.PermReleaseChangeAccept, " user-1 ", "user-1"); err == nil {
-		t.Fatal("expected separation of duties error after trimming whitespace on change accept")
-	}
-	if err := iam.EnforceSeparationOfDuties(perm.PermApprovalRequestDecide, "user-2", "user-1"); err != nil {
-		t.Fatalf("expected distinct reviewer to succeed, got %v", err)
-	}
-	if err := iam.EnforceSeparationOfDuties(perm.PermReleaseChangeAccept, "user-2", ""); err != nil {
-		t.Fatalf("empty applicant should not block, got %v", err)
-	}
-	if err := iam.EnforceSeparationOfDuties(perm.PermReleaseExecute, "user-1", "user-1"); err != nil {
-		t.Fatalf("non-SoD permission should not be blocked, got %v", err)
 	}
 }
 

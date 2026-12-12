@@ -186,7 +186,7 @@ func (s *Service) listInstalledServiceOperations(w http.ResponseWriter, r *http.
 }
 
 func (s *Service) submitInstalledServiceOperation(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.IAM.Project(w, r, "admin")
+	actor, ok := s.IAM.Project(w, r, "operator")
 	if !ok {
 		return
 	}

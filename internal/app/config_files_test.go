@@ -127,6 +127,7 @@ func TestLocalConfigRevisionsAndOneTimeFetch(t *testing.T) {
 	if err = envDB.QueryRow("SELECT count(*) FROM config_file_revisions").Scan(&count); err != nil || count != 0 {
 		t.Fatal("orphan revision", count, err)
 	}
+	setTestPlatformAdmin(t, db, "initial-admin", false)
 	setTestEnvRole(t, db, "main", "initial-admin", "viewer")
 	call("GET", cfg+"queryAppConfig", nil, 403)
 	call("POST", configcenter.CreditPath, input, 403)

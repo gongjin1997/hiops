@@ -925,7 +925,11 @@ func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {
 	if err := db.QueryRow("SELECT id FROM iam_users WHERE username='admin'").Scan(&adminUID); err != nil {
 		t.Fatal(err)
 	}
+	// Z3: platform admin bypasses iam_memberships (200 even after membership removal);
+	// revoking platform admin without membership yields 404.
 	setTestEnvRole(t, db, second, adminUID, "")
+	expect("GET", secondPath, admin, nil, "", "", 200)
+	setTestPlatformAdmin(t, db, adminUID, false)
 	expect("GET", secondPath, admin, nil, "", "", 404)
 }
 

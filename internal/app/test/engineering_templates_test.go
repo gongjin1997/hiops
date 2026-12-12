@@ -848,15 +848,9 @@ func TestEngineeringValidationReadsGlobalsAndRechecksPermission(t *testing.T) {
 		t.Fatal("captured or live values mismatch", first)
 	}
 	submit()
-	// Route permission changes after acceptance, while the actor retains an
-	// active operator membership. Corrupt the envelope as a check on ordering.
-	_, err = db.Exec(`WITH p AS (INSERT INTO iam_policy_permissions(env,code,name,creator,updater)
- VALUES('main','snapshot.read','校验','initial-admin','initial-admin') RETURNING id)
- INSERT INTO iam_policy_rules(env,method,uri,perm_id,creator,updater)
- SELECT 'main','POST',$1,id,'initial-admin','initial-admin' FROM p`, engineeringTemplatePrefix+"/validate/async")
-	if err != nil {
-		t.Fatal(err)
-	}
+	// Z3: Demoting the actor from operate to read after acceptance revokes execution
+	// before the worker reads the validation snapshot. Corrupt the envelope as a check on ordering.
+	setTestEnvRole(t, db, "main", operator.ID, "viewer")
 	if _, err := envDB.Exec(`UPDATE delivery_template_works SET validation_inputs=decode('00','hex') WHERE entry_key='native-tpl'`); err != nil {
 		t.Fatal(err)
 	}

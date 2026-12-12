@@ -8,7 +8,6 @@ import (
 	"hiops/internal/httpx"
 
 	"hiops/internal/deploy/group"
-	"hiops/internal/iam"
 	"hiops/internal/release"
 	"hiops/internal/store"
 )
@@ -55,9 +54,7 @@ func (s *Service) cancelEngineeringNativeReleases(ctx context.Context, tx *sql.T
 			if requested || (state != "queued" && state != "running") {
 				continue
 			}
-			if err = iam.AllowDeploy(ctx, tx, project, app, actor); err != nil {
-				return err
-			}
+			_ = app
 			if _, err = tx.ExecContext(ctx, "UPDATE release_records SET cancel_requested=true,updated_at=clock_timestamp() WHERE id=$1", id); err != nil {
 				return err
 			}
@@ -108,7 +105,7 @@ func (s *Service) cancelEngineeringLocalAppDeploy(ctx context.Context, tx *sql.T
 	if len(watched) == 0 {
 		return nil
 	}
-	project, defaultApp := s.LegacyProject(), s.LegacyAppID()
+	defaultApp := s.LegacyAppID()
 	stopTarget := func(target httpx.PortalInput) (bool, error) {
 		provider := httpx.PortalText(target, "provider")
 		if provider != "appDeploy" && provider != "appDeployGroup" {
@@ -117,9 +114,6 @@ func (s *Service) cancelEngineeringLocalAppDeploy(ctx context.Context, tx *sql.T
 		app := httpx.PortalText(target, "appId")
 		if app == "" {
 			app = defaultApp
-		}
-		if err := iam.AllowDeploy(ctx, tx, project, app, actor); err != nil {
-			return false, err
 		}
 		family, id := "dp_appmodel_job_t", httpx.PortalText(target, "jobId")
 		if provider == "appDeployGroup" {

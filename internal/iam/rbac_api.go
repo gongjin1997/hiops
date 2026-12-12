@@ -169,7 +169,7 @@ func (s *Service) handleMeProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	envID := strings.TrimSpace(r.URL.Query().Get("environment"))
-	platformPerms, envPerms, err := s.EffectivePermissions(r.Context(), actor.ID, envID)
+	isPA, envLevel, platformPerms, envPerms, err := s.EffectiveLevelAndPermissions(r.Context(), actor.ID, envID)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -177,6 +177,8 @@ func (s *Service) handleMeProfile(w http.ResponseWriter, r *http.Request) {
 	st, _ := s.passwordStatus(r.Context(), actor.ID)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"user":                actor,
+		"isPlatformAdmin":     isPA,
+		"level":               envLevel,
 		"platformPermissions": platformPerms,
 		"envPermissions":      envPerms,
 		"security":            st,
@@ -189,13 +191,15 @@ func (s *Service) handleMePermissions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	envID := strings.TrimSpace(r.URL.Query().Get("environment"))
-	platformPerms, envPerms, err := s.EffectivePermissions(r.Context(), actor.ID, envID)
+	isPA, envLevel, platformPerms, envPerms, err := s.EffectiveLevelAndPermissions(r.Context(), actor.ID, envID)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"environment":         envID,
+		"isPlatformAdmin":     isPA,
+		"level":               envLevel,
 		"platformPermissions": platformPerms,
 		"envPermissions":      envPerms,
 	})

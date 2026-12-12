@@ -959,9 +959,6 @@ WHERE project_id=$1 AND id=$2 FOR UPDATE`, project, id).Scan(&requester, &curSta
 	var targetStatus string
 	switch action {
 	case "approve", "reject":
-		if err := iam.EnforceSeparationOfDuties(perm.PermApprovalRequestDecide, actorID, requester); err != nil {
-			return "", "", err
-		}
 		if curStatus != "pending" {
 			return "", "", &httpx.ReleaseError{Status: http.StatusConflict, Message: "当前状态不允许审批"}
 		}
@@ -1010,13 +1007,12 @@ FROM release_change_plans WHERE project_id=$1 AND id=$2 FOR UPDATE`, project, id
 	if expectedRev > 0 && expectedRev != rev {
 		return "", "", &httpx.ReleaseError{Status: http.StatusConflict, Message: "变更单已被其他操作者修改，请刷新"}
 	}
-	var nextState, sodPerm string
+	var nextState string
 	switch action {
 	case "approve", "reject":
 		if state != "submitted" {
 			return "", "", &httpx.ReleaseError{Status: http.StatusConflict, Message: "仅已提交状态的变更单可以批准或驳回"}
 		}
-		sodPerm = perm.PermApprovalRequestDecide
 		nextState = "approved"
 		if action == "reject" {
 			nextState = "rejected"
@@ -1025,13 +1021,9 @@ FROM release_change_plans WHERE project_id=$1 AND id=$2 FOR UPDATE`, project, id
 		if state != "review" {
 			return "", "", &httpx.ReleaseError{Status: http.StatusConflict, Message: "仅待验收状态的变更单可以验收"}
 		}
-		sodPerm = perm.PermReleaseChangeAccept
 		nextState = "accepted"
 	default:
 		return "", "", &httpx.ReleaseError{Status: http.StatusUnprocessableEntity, Message: "变更单不支持此决定动作"}
-	}
-	if err := iam.EnforceSeparationOfDuties(sodPerm, actorID, requester); err != nil {
-		return "", "", err
 	}
 	nextApprovedDigest := approvedDigest
 	if action == "approve" && planDigest != "" {
@@ -1151,9 +1143,6 @@ func (s *Service) decideResourceRequestInTx(ctx context.Context, tx *sql.Tx, pro
 	case "approve", "reject":
 		if oldState != "requested" {
 			return "", "", &httpx.ReleaseError{Status: http.StatusConflict, Message: "仅待审批的资源申请可以批准或驳回"}
-		}
-		if err := iam.EnforceSeparationOfDuties(perm.PermApprovalRequestDecide, actorID, requester); err != nil {
-			return "", "", err
 		}
 		if action == "approve" {
 			nextState = "assigned"

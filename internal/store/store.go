@@ -62,12 +62,7 @@ func TokenDigest(v string) string {
 // RoleRanks defines the ordered RBAC precedence for environment roles.
 const EnvironmentAdministrationQuery = `SELECT EXISTS(SELECT 1 FROM env_environments p
  LEFT JOIN iam_memberships m ON m.project_id=p.id AND m.user_id=$2
- WHERE p.id=$1 AND ($3 OR m.role='admin' OR EXISTS(
-  SELECT 1 FROM iam_bindings b JOIN iam_roles r ON r.id=b.role_id
-  WHERE b.scope_env_id=p.id AND b.scope_type='environment' AND r.code='env_admin'
-    AND ((b.subject_type='user' AND b.subject_id=$2)
-      OR (b.subject_type='group' AND b.subject_id IN (SELECT group_id FROM iam_group_members WHERE user_id=$2)))
- )))`
+ WHERE p.id=$1 AND ($3 OR m.level='manage'))`
 
 var RoleRanks = map[string]int{"viewer": 1, "auditor": 1, "operator": 2, "admin": 3}
 
@@ -165,58 +160,15 @@ func AuthorizeChange(ctx context.Context, tx *sql.Tx, project, id, requested str
 	if err := tx.QueryRowContext(ctx, "SELECT id FROM env_environments WHERE id=$1 FOR KEY SHARE", project).Scan(&scope); err != nil {
 		return err
 	}
-	var query string
-	switch SubjectTypeFromContext(ctx) {
-	case SubjectTypeServiceAccount:
-		query = `
-SELECT CASE WHEN b.scope_type='environment' THEN
-  CASE r.code WHEN 'env_admin' THEN 'admin' WHEN 'env_operator' THEN 'operator' WHEN 'env_auditor' THEN 'auditor' ELSE 'viewer' END
- ELSE 'viewer' END AS role
-FROM iam_bindings b
-JOIN iam_roles r ON r.id=b.role_id
-WHERE b.scope_env_id=$1 AND b.scope_type IN ('environment','application','resource')
-  AND b.subject_type='service_account' AND b.subject_id=$2
-  AND EXISTS(SELECT 1 FROM iam_service_accounts sa WHERE sa.id=$2 AND sa.enabled=true)
-ORDER BY CASE WHEN b.scope_type='environment' THEN
-  CASE r.code WHEN 'env_admin' THEN 3 WHEN 'env_operator' THEN 2 WHEN 'env_auditor' THEN 1 ELSE 0 END
- ELSE 0 END DESC LIMIT 1`
-	case SubjectTypeUser, SubjectTypePersonalToken:
-		query = `
-SELECT CASE WHEN b.scope_type='environment' THEN
-  CASE r.code WHEN 'env_admin' THEN 'admin' WHEN 'env_operator' THEN 'operator' WHEN 'env_auditor' THEN 'auditor' ELSE 'viewer' END
- ELSE 'viewer' END AS role
-FROM iam_bindings b
-JOIN iam_roles r ON r.id=b.role_id
-WHERE b.scope_env_id=$1 AND b.scope_type IN ('environment','application','resource')
-  AND EXISTS(SELECT 1 FROM iam_users u WHERE u.id=$2 AND u.account_status='active')
-  AND ((b.subject_type='user' AND b.subject_id=$2)
-    OR (b.subject_type='group' AND b.subject_id IN (SELECT group_id FROM iam_group_members WHERE user_id=$2)))
-ORDER BY CASE WHEN b.scope_type='environment' THEN
-  CASE r.code WHEN 'env_admin' THEN 3 WHEN 'env_operator' THEN 2 WHEN 'env_auditor' THEN 1 ELSE 0 END
- ELSE 0 END DESC LIMIT 1`
-	default:
-		// Background worker execution outside an HTTP request: still prevent user/SA cross-matching
-		// by verifying the subject exists and is active in its own principal table.
-		query = `
-SELECT CASE WHEN b.scope_type='environment' THEN
-  CASE r.code WHEN 'env_admin' THEN 'admin' WHEN 'env_operator' THEN 'operator' WHEN 'env_auditor' THEN 'auditor' ELSE 'viewer' END
- ELSE 'viewer' END AS role
-FROM iam_bindings b
-JOIN iam_roles r ON r.id=b.role_id
-WHERE b.scope_env_id=$1 AND b.scope_type IN ('environment','application','resource')
-  AND (
-    (EXISTS(SELECT 1 FROM iam_users u WHERE u.id=$2 AND u.account_status='active')
-      AND ((b.subject_type='user' AND b.subject_id=$2)
-        OR (b.subject_type='group' AND b.subject_id IN (SELECT group_id FROM iam_group_members WHERE user_id=$2))))
-    OR (EXISTS(SELECT 1 FROM iam_service_accounts sa WHERE sa.id=$2 AND sa.enabled=true)
-      AND b.subject_type='service_account' AND b.subject_id=$2)
-  )
-ORDER BY CASE WHEN b.scope_type='environment' THEN
-  CASE r.code WHEN 'env_admin' THEN 3 WHEN 'env_operator' THEN 2 WHEN 'env_auditor' THEN 1 ELSE 0 END
- ELSE 0 END DESC LIMIT 1`
+	if SubjectTypeFromContext(ctx) == SubjectTypeServiceAccount {
+		return denied
 	}
 	var role string
-	err := tx.QueryRowContext(ctx, query, project, id).Scan(&role)
+	err := tx.QueryRowContext(ctx, `
+SELECT CASE WHEN u.is_admin THEN 'admin' ELSE m.role END AS role
+FROM iam_users u
+LEFT JOIN iam_memberships m ON m.project_id=$1 AND m.user_id=u.id
+WHERE u.id=$2 AND u.account_status='active' AND (u.is_admin OR m.user_id IS NOT NULL)`, project, id).Scan(&role)
 	if err != nil {
 		return err
 	}
