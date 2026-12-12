@@ -1,0 +1,697 @@
+// 环境详情 · 接口调用规则、容器集群与交付文件分区（DESIGN.md 7.7、D1、R1、R2）。
+import { useEffect, useState } from "react";
+import { Button, Form, Input, InputNumber, Radio, Select, Switch } from "antd";
+import { Folder, Plus, Upload } from "lucide-react";
+import { msg } from "@/i18n";
+import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { Mono, Time } from "@/components/Display/Display";
+import { RowAction } from "@/components/IconButton/IconButton";
+import { Descriptions } from "@/components/Info/Info";
+import { Notice } from "@/components/Notice/Notice";
+import { useConfirm } from "@/components/Overlay/Confirm";
+import { FormDrawer, FormModal } from "@/components/Overlay/Forms";
+import { StatusDot, Tag } from "@/components/Status/Status";
+import { Toolbar } from "@/components/Toolbar/Toolbar";
+import { usePermissions } from "@/lib/auth";
+import { errorText, useAction } from "@/lib/query/action";
+import {
+  adminApi,
+  adminKeys,
+  deliveryFileDownloadUrl,
+  useEnvApiCallRules,
+  useEnvDeliveryFiles,
+  useEnvIntegration,
+  type APICallRule,
+  type APICallRuleInput,
+  type DeliveryFileEntry,
+  type IntegrationTestResult,
+} from "../api";
+import { formatBytes, integrationTone } from "../util";
+import s from "../admin.module.css";
+
+const A = msg.admin.env.apicall;
+const K = msg.admin.env.k8s;
+const F = msg.admin.env.files;
+const C = msg.admin.common;
+
+export function EnvApiCallSection({ envId }: { envId: string }) {
+  const perms = usePermissions(envId);
+  const confirm = useConfirm();
+  const canWrite = perms.has("env.settings:write") || perms.has("system.environment:write");
+  const rules = useEnvApiCallRules(envId);
+  const [drawer, setDrawer] = useState<{ open: boolean; editing: APICallRule | null }>({ open: false, editing: null });
+
+  const del = useAction((id: string) => adminApi.deleteApiCallRule(envId, id), {
+    invalidate: [adminKeys.envApiCallRules(envId)],
+    success: C.deleted,
+  });
+
+  const columns: Column<APICallRule>[] = [
+    { key: "name", title: A.cols.name, render: (_, r) => <span className={s.strong}>{r.name}</span> },
+    { key: "prefix", title: A.cols.prefix, render: (_, r) => <Mono>{r.httpsPrefix}</Mono> },
+    { key: "auth", title: A.cols.auth, width: 148, render: (_, r) => <Tag outline>{A.authTypes[r.authType] ?? r.authType}</Tag> },
+    {
+      key: "creds",
+      title: A.cols.creds,
+      width: 96,
+      render: (_, r) => (r.authType === "none" ? msg.common.empty : r.hasCredentials ? C.configured : C.unconfigured),
+    },
+    { key: "updated", title: A.cols.updated, width: 176, render: (_, r) => <Time value={r.updatedAt} /> },
+    {
+      key: "ops",
+      title: A.cols.actions,
+      width: 132,
+      render: (_, r) =>
+        canWrite ? (
+          <RowActions
+            actions={[
+              { key: "edit", label: C.edit, onClick: () => setDrawer({ open: true, editing: r }) },
+              {
+                key: "del",
+                label: C.delete,
+                danger: true,
+                onClick: () =>
+                  void confirm({
+                    title: A.deleteTitle(r.name),
+                    content: A.deleteBody,
+                    okText: C.delete,
+                    danger: true,
+                    onOk: () => del.mutateAsync(r.id),
+                  }),
+              },
+            ]}
+          />
+        ) : null,
+    },
+  ];
+
+  return (
+    <>
+      <Toolbar
+        updatedAt={rules.dataUpdatedAt || undefined}
+        onRefresh={() => void rules.refetch()}
+        refreshing={rules.isFetching}
+        actions={
+          canWrite && (
+            <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setDrawer({ open: true, editing: null })}>
+              {A.add}
+            </Button>
+          )
+        }
+      />
+      <div className={s.noticePad}>
+        <Notice type="info">{A.desc}</Notice>
+      </div>
+      <DataTable<APICallRule>
+        inset
+        rowKey={(r) => r.id}
+        columns={columns}
+        data={rules.data?.items ?? []}
+        query={rules}
+        empty={{ title: A.emptyTitle, description: A.emptyDesc }}
+      />
+      <ApiCallRuleDrawer
+        envId={envId}
+        open={drawer.open}
+        editing={drawer.editing}
+        onClose={() => setDrawer({ open: false, editing: null })}
+      />
+    </>
+  );
+}
+
+interface ApiRuleFormVals {
+  name: string;
+  httpsPrefix: string;
+  authType: string;
+  token?: string;
+  username?: string;
+  password?: string;
+  secret?: string;
+}
+
+function ApiCallRuleDrawer({
+  envId,
+  open,
+  editing,
+  onClose,
+}: {
+  envId: string;
+  open: boolean;
+  editing: APICallRule | null;
+  onClose: () => void;
+}) {
+  const [form] = Form.useForm<ApiRuleFormVals>();
+  const authType = Form.useWatch("authType", form) ?? "none";
+
+  useEffect(() => {
+    if (!open) return;
+    form.setFieldsValue(
+      editing
+        ? { name: editing.name, httpsPrefix: editing.httpsPrefix, authType: editing.authType, token: "", username: "", password: "", secret: "" }
+        : { name: "", httpsPrefix: "", authType: "none", token: "", username: "", password: "", secret: "" },
+    );
+  }, [open, editing, form]);
+
+  const save = useAction(
+    (vals: ApiRuleFormVals) => {
+      const payload: APICallRuleInput = {
+        name: vals.name.trim(),
+        httpsPrefix: vals.httpsPrefix.trim(),
+        authType: vals.authType,
+        credentials: {
+          token: vals.token?.trim() || undefined,
+          username: vals.username?.trim() || undefined,
+          password: vals.password || undefined,
+          secret: vals.secret || undefined,
+        },
+      };
+      return editing ? adminApi.updateApiCallRule(envId, editing.id, payload) : adminApi.createApiCallRule(envId, payload);
+    },
+    {
+      invalidate: [adminKeys.envApiCallRules(envId)],
+      success: A.saved,
+      errorToast: false,
+      onSuccess: onClose,
+    },
+  );
+
+  return (
+    <FormDrawer
+      open={open}
+      size={480}
+      title={editing ? A.editTitle(editing.name) : A.add}
+      submitText={C.save}
+      submitting={save.isPending}
+      onClose={onClose}
+      onSubmit={() => void form.validateFields().then((v) => save.mutate(v))}
+    >
+      <Form form={form} layout="vertical" requiredMark="optional">
+        {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
+        <Form.Item name="name" label={A.nameLabel} rules={[{ required: true, message: A.nameRequired }]}>
+          <Input maxLength={64} />
+        </Form.Item>
+        <Form.Item name="httpsPrefix" label={A.prefixLabel} rules={[{ required: true, message: A.prefixRequired }]}>
+          <Input placeholder={A.prefixPlaceholder} />
+        </Form.Item>
+        <Form.Item name="authType" label={A.authLabel}>
+          <Select options={Object.entries(A.authTypes).map(([value, label]) => ({ value, label }))} />
+        </Form.Item>
+        {authType === "bearer" && (
+          <Form.Item name="token" label={A.tokenLabel} extra={editing?.hasCredentials ? C.secretHint : undefined}>
+            <Input.Password autoComplete="new-password" />
+          </Form.Item>
+        )}
+        {authType === "basic" && (
+          <>
+            <Form.Item name="username" label={A.usernameLabel} extra={editing?.hasCredentials ? C.secretHint : undefined}>
+              <Input autoComplete="off" />
+            </Form.Item>
+            <Form.Item name="password" label={A.passwordLabel} extra={editing?.hasCredentials ? C.secretHint : undefined}>
+              <Input.Password autoComplete="new-password" />
+            </Form.Item>
+          </>
+        )}
+        {authType === "hmac_sha256" && (
+          <Form.Item name="secret" label={A.secretLabel} extra={editing?.hasCredentials ? C.secretHint : undefined}>
+            <Input.Password autoComplete="new-password" />
+          </Form.Item>
+        )}
+      </Form>
+    </FormDrawer>
+  );
+}
+
+interface K8sFormVals {
+  enabled: boolean;
+  apiServer: string;
+  namespace: string;
+  imageRegistryHost: string;
+  rolloutTimeoutSeconds: number;
+  allowInsecureTls: boolean;
+  caCertPem: string;
+  bearerToken: string;
+  kubeconfig: string;
+}
+
+export function EnvK8sSection({ envId }: { envId: string }) {
+  const perms = usePermissions(envId);
+  const confirm = useConfirm();
+  const canWrite = perms.has("env.settings:write") || perms.has("system.environment:write");
+  const integ = useEnvIntegration(envId, "k8s_cluster");
+  const [form] = Form.useForm<K8sFormVals>();
+  const [inputMode, setInputMode] = useState<"kubeconfig" | "manual">("kubeconfig");
+  const [testRes, setTestRes] = useState<IntegrationTestResult | null>(null);
+
+  useEffect(() => {
+    if (!integ.data) return;
+    const cfg = integ.data.config ?? {};
+    form.setFieldsValue({
+      enabled: integ.data.enabled || integ.data.source !== "environment",
+      apiServer: String(cfg.apiServer ?? ""),
+      namespace: String(cfg.namespace ?? "default"),
+      imageRegistryHost: String(cfg.imageRegistryHost ?? ""),
+      rolloutTimeoutSeconds: Number(cfg.rolloutTimeoutSeconds ?? 600) || 600,
+      allowInsecureTls: Boolean(cfg.allowInsecureTls),
+      caCertPem: String(cfg.caCertPem ?? ""),
+      bearerToken: "",
+      kubeconfig: "",
+    });
+  }, [integ.data, form]);
+
+  const save = useAction(
+    (vals: K8sFormVals) => {
+      const creds: Record<string, unknown> = {};
+      if (inputMode === "kubeconfig" && vals.kubeconfig.trim()) {
+        creds.kubeconfig = vals.kubeconfig.trim();
+      } else if (vals.bearerToken.trim()) {
+        creds.bearerToken = vals.bearerToken.trim();
+      }
+      return adminApi.saveEnvIntegration(envId, "k8s_cluster", {
+        enabled: vals.enabled,
+        config: {
+          apiServer: vals.apiServer.trim(),
+          namespace: vals.namespace.trim(),
+          imageRegistryHost: vals.imageRegistryHost.trim(),
+          rolloutTimeoutSeconds: vals.rolloutTimeoutSeconds || 600,
+          allowInsecureTls: !!vals.allowInsecureTls,
+          caCertPem: vals.caCertPem.trim(),
+        },
+        credentials: Object.keys(creds).length > 0 ? creds : undefined,
+      });
+    },
+    {
+      invalidate: [adminKeys.envIntegration(envId, "k8s_cluster")],
+      success: K.saved,
+      errorToast: false,
+      onSuccess: () => {
+        setTestRes(null);
+        form.setFieldsValue({ kubeconfig: "", bearerToken: "" });
+      },
+    },
+  );
+
+  const test = useAction(() => adminApi.testEnvIntegration(envId, "k8s_cluster"), {
+    invalidate: [adminKeys.envIntegration(envId, "k8s_cluster")],
+    errorToast: false,
+    onSuccess: (res) => setTestRes(res),
+  });
+
+  const remove = useAction(() => adminApi.deleteEnvIntegration(envId, "k8s_cluster"), {
+    invalidate: [adminKeys.envIntegration(envId, "k8s_cluster")],
+    success: C.deleted,
+    onSuccess: () => setTestRes(null),
+  });
+
+  const onReadKubeconfigFile = (file: File | undefined) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") form.setFieldValue("kubeconfig", reader.result);
+    };
+    reader.readAsText(file);
+  };
+
+  const data = integ.data;
+
+  return (
+    <div className={s.section}>
+      <div className={s.sectionHead}>
+        <h3 className={s.sectionTitle}>{K.title}</h3>
+        {data && (
+          <div className={s.inlineRow}>
+            <StatusDot tone={integrationTone(data.status)}>{C.statusLabels[data.status] ?? data.statusLabel}</StatusDot>
+            {data.hasCredentials && <Tag>{C.configured}</Tag>}
+          </div>
+        )}
+      </div>
+      <Notice type="info">{K.desc}</Notice>
+      {data && data.source === "environment" && (
+        <Descriptions
+          columns={3}
+          items={[
+            { label: C.lastTestedAt, value: <Time value={data.lastTestedAt} /> },
+            { label: C.lastTestMessage, value: data.lastTestMessage },
+            { label: C.updatedAt, value: <Time value={data.updatedAt} /> },
+          ]}
+        />
+      )}
+      {testRes && (
+        <Notice type={testRes.ok ? "success" : "error"}>
+          {C.testResultLine(testRes.ok, testRes.message, testRes.latencyMs)}
+        </Notice>
+      )}
+      {!!test.error && <Notice type="error">{errorText(test.error)}</Notice>}
+      <Form
+        form={form}
+        layout="vertical"
+        requiredMark="optional"
+        disabled={!canWrite}
+        className={s.formCard}
+        onFinish={(v) => save.mutate(v)}
+      >
+        {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
+        <Form.Item name="enabled" label={C.enabled} valuePropName="checked">
+          <Switch />
+        </Form.Item>
+        <Form.Item label={K.inputMode}>
+          <Radio.Group value={inputMode} onChange={(e) => setInputMode(e.target.value as "kubeconfig" | "manual")}>
+            <Radio.Button value="kubeconfig">{K.modeKubeconfig}</Radio.Button>
+            <Radio.Button value="manual">{K.modeManual}</Radio.Button>
+          </Radio.Group>
+        </Form.Item>
+        {inputMode === "kubeconfig" ? (
+          <Form.Item name="kubeconfig" label={K.kubeconfigLabel} extra={data?.hasCredentials ? C.secretHint : undefined}>
+            <Input.TextArea rows={6} placeholder={K.kubeconfigPlaceholder} />
+          </Form.Item>
+        ) : (
+          <>
+            <Form.Item name="apiServer" label={K.apiServer}>
+              <Input placeholder={K.apiServerPlaceholder} />
+            </Form.Item>
+            <Form.Item name="bearerToken" label={K.bearerToken} extra={data?.hasCredentials ? C.secretHint : undefined}>
+              <Input.Password autoComplete="new-password" />
+            </Form.Item>
+            <Form.Item name="caCertPem" label={K.caCert}>
+              <Input.TextArea rows={3} />
+            </Form.Item>
+            <Form.Item name="allowInsecureTls" label={K.allowInsecure} valuePropName="checked">
+              <Switch />
+            </Form.Item>
+          </>
+        )}
+        {inputMode === "kubeconfig" && canWrite && (
+          <div className={s.inlineRow}>
+            <label>
+              <input
+                type="file"
+                style={{ display: "none" }}
+                onChange={(e) => onReadKubeconfigFile(e.target.files?.[0])}
+              />
+              <Button icon={<Upload size={14} aria-hidden />} onClick={(e) => (e.currentTarget.previousElementSibling as HTMLInputElement)?.click()}>
+                {K.uploadKubeconfig}
+              </Button>
+            </label>
+          </div>
+        )}
+        <Form.Item name="namespace" label={K.namespace}>
+          <Input placeholder={K.namespacePlaceholder} />
+        </Form.Item>
+        <Form.Item name="imageRegistryHost" label={K.imageRegistryHost}>
+          <Input placeholder={K.imageRegistryHostPlaceholder} />
+        </Form.Item>
+        <Form.Item name="rolloutTimeoutSeconds" label={K.rolloutTimeout}>
+          <InputNumber min={30} max={7200} style={{ width: "100%" }} />
+        </Form.Item>
+        {canWrite && (
+          <div className={s.inlineRow}>
+            <Button type="primary" htmlType="submit" loading={save.isPending}>
+              {C.save}
+            </Button>
+            {data?.source === "environment" && (
+              <>
+                <Button loading={test.isPending} onClick={() => test.mutate()}>
+                  {C.test}
+                </Button>
+                <Button
+                  danger
+                  loading={remove.isPending}
+                  onClick={() =>
+                    void confirm({
+                      title: K.removeTitle,
+                      content: K.removeBody,
+                      okText: C.remove,
+                      danger: true,
+                      onOk: () => remove.mutateAsync(),
+                    })
+                  }
+                >
+                  {C.remove}
+                </Button>
+              </>
+            )}
+          </div>
+        )}
+      </Form>
+    </div>
+  );
+}
+
+export function EnvDeliveryFilesSection({ envId }: { envId: string }) {
+  const confirm = useConfirm();
+  const [prefix, setPrefix] = useState("");
+  const [page, setPage] = useState(1);
+  const [uploading, setUploading] = useState(false);
+  const [replacing, setReplacing] = useState<DeliveryFileEntry | null>(null);
+  const files = useEnvDeliveryFiles(envId, prefix, page);
+
+  const del = useAction((entry: DeliveryFileEntry) => adminApi.deleteDeliveryFile(envId, entry.key, entry.sha256 ?? ""), {
+    invalidate: [adminKeys.envFiles(envId, prefix, page)],
+    success: F.deleted,
+  });
+
+  const data = files.data;
+  if (data && data.mode !== "native") {
+    return (
+      <div className={s.section}>
+        <h3 className={s.sectionTitle}>{F.title}</h3>
+        <Notice type="info">{data.mode === "external" ? F.externalMode(data.source) : F.unavailableMode}</Notice>
+      </div>
+    );
+  }
+
+  const segments = prefix ? prefix.replace(/\/$/, "").split("/") : [];
+  const entries = data?.entries ?? [];
+
+  const columns: Column<DeliveryFileEntry>[] = [
+    {
+      key: "key",
+      title: F.cols.name,
+      render: (_, r) => {
+        const display = r.key.startsWith(prefix) ? r.key.slice(prefix.length) : r.key;
+        if (r.folder) {
+          return (
+            <button type="button" className={s.crumbBtn} onClick={() => { setPrefix(r.key); setPage(1); }}>
+              <Folder size={14} aria-hidden /> {display}
+            </button>
+          );
+        }
+        return <Mono>{display}</Mono>;
+      },
+    },
+    { key: "size", title: F.cols.size, width: 112, align: "right", render: (_, r) => (r.folder ? msg.common.empty : formatBytes(r.size)) },
+    { key: "mod", title: F.cols.modified, width: 176, render: (_, r) => <Time value={r.modified} /> },
+    {
+      key: "sha",
+      title: F.cols.sha,
+      width: 120,
+      render: (_, r) => (r.sha256 ? <Mono>{r.sha256.slice(0, 12)}</Mono> : msg.common.empty),
+    },
+    {
+      key: "ops",
+      title: F.cols.actions,
+      width: 176,
+      render: (_, r) =>
+        r.folder ? null : (
+          <div className={s.inlineRow}>
+            <a href={deliveryFileDownloadUrl(envId, r.key)} download>
+              <RowAction>{F.download}</RowAction>
+            </a>
+            {data?.canWrite && (
+              <RowActions
+                actions={[
+                  { key: "replace", label: F.replace, onClick: () => setReplacing(r) },
+                  {
+                    key: "del",
+                    label: C.delete,
+                    danger: true,
+                    onClick: () =>
+                      void confirm({
+                        title: F.deleteTitle(r.key),
+                        content: F.deleteBody,
+                        okText: C.delete,
+                        danger: true,
+                        typeToConfirm: r.key.split("/").pop() || r.key,
+                        onOk: () => del.mutateAsync(r),
+                      }),
+                  },
+                ]}
+              />
+            )}
+          </div>
+        ),
+    },
+  ];
+
+  return (
+    <>
+      <Toolbar
+        updatedAt={files.dataUpdatedAt || undefined}
+        onRefresh={() => void files.refetch()}
+        refreshing={files.isFetching}
+        actions={
+          data?.canWrite && (
+            <Button type="primary" icon={<Upload size={16} aria-hidden />} onClick={() => setUploading(true)}>
+              {F.upload}
+            </Button>
+          )
+        }
+      >
+        <div className={s.breadcrumb}>
+          <button type="button" className={s.crumbBtn} onClick={() => { setPrefix(""); setPage(1); }}>
+            {F.rootDir}
+          </button>
+          {segments.map((seg, i) => {
+            const target = `${segments.slice(0, i + 1).join("/")}/`;
+            return (
+              <span key={target}>
+                {" / "}
+                <button type="button" className={s.crumbBtn} onClick={() => { setPrefix(target); setPage(1); }}>
+                  {seg}
+                </button>
+              </span>
+            );
+          })}
+          {data?.maxBytes ? <span className={s.muted}>{F.maxSize(formatBytes(data.maxBytes))}</span> : null}
+        </div>
+      </Toolbar>
+      <DataTable<DeliveryFileEntry>
+        inset
+        rowKey={(r) => r.key}
+        columns={columns}
+        data={entries}
+        query={files}
+        empty={{ title: F.emptyTitle, description: F.emptyDesc }}
+      />
+      {uploading && (
+        <UploadFileModal envId={envId} prefix={prefix} page={page} onClose={() => setUploading(false)} />
+      )}
+      {replacing && (
+        <ReplaceFileModal envId={envId} entry={replacing} prefix={prefix} page={page} onClose={() => setReplacing(null)} />
+      )}
+    </>
+  );
+}
+
+function UploadFileModal({
+  envId,
+  prefix,
+  page,
+  onClose,
+}: {
+  envId: string;
+  prefix: string;
+  page: number;
+  onClose: () => void;
+}) {
+  const [keyPath, setKeyPath] = useState(prefix);
+  const [file, setFile] = useState<File | null>(null);
+  const upload = useAction(
+    async () => {
+      if (!file) throw new Error(F.fileRequired);
+      const cleanKey = keyPath.trim().replace(/^\/+/, "");
+      if (!cleanKey) throw new Error(F.pathRequired);
+      return adminApi.uploadDeliveryFile(envId, cleanKey, file);
+    },
+    {
+      invalidate: [adminKeys.envFiles(envId, prefix, page)],
+      success: F.uploaded,
+      errorToast: false,
+      onSuccess: onClose,
+    },
+  );
+
+  return (
+    <FormModal
+      open
+      width={480}
+      title={F.uploadTitle}
+      submitText={F.upload}
+      submitting={upload.isPending}
+      onClose={onClose}
+      onSubmit={() => upload.mutate()}
+    >
+      <Form layout="vertical">
+        {!!upload.error && <Notice type="error">{errorText(upload.error)}</Notice>}
+        <Form.Item label={F.fileLabel} required>
+          <input
+            type="file"
+            onChange={(e) => {
+              const f = e.target.files?.[0] ?? null;
+              setFile(f);
+              if (f && (!keyPath || keyPath === prefix)) setKeyPath(`${prefix}${f.name}`);
+            }}
+          />
+        </Form.Item>
+        <Form.Item label={F.pathLabel} required>
+          <Input value={keyPath} onChange={(e) => setKeyPath(e.target.value)} placeholder={F.pathPlaceholder} />
+        </Form.Item>
+      </Form>
+    </FormModal>
+  );
+}
+
+function ReplaceFileModal({
+  envId,
+  entry,
+  prefix,
+  page,
+  onClose,
+}: {
+  envId: string;
+  entry: DeliveryFileEntry;
+  prefix: string;
+  page: number;
+  onClose: () => void;
+}) {
+  const confirm = useConfirm();
+  const [file, setFile] = useState<File | null>(null);
+  const replace = useAction(
+    async () => {
+      if (!file) throw new Error(F.fileRequired);
+      return adminApi.replaceDeliveryFile(envId, entry.key, entry.sha256 ?? "", file);
+    },
+    {
+      invalidate: [adminKeys.envFiles(envId, prefix, page)],
+      success: F.replaced,
+      errorToast: false,
+      onSuccess: onClose,
+    },
+  );
+
+  const fileName = entry.key.split("/").pop() || entry.key;
+
+  const onSubmit = () => {
+    if (!file) {
+      replace.mutate();
+      return;
+    }
+    void confirm({
+      title: F.replaceTitle(entry.key),
+      content: F.deleteBody,
+      okText: F.replace,
+      warning: true,
+      typeToConfirm: fileName,
+      onOk: () => replace.mutateAsync(),
+    });
+  };
+
+  return (
+    <FormModal
+      open
+      width={480}
+      title={F.replaceTitle(entry.key)}
+      submitText={F.replace}
+      submitting={replace.isPending}
+      onClose={onClose}
+      onSubmit={onSubmit}
+    >
+      <Form layout="vertical">
+        {!!replace.error && <Notice type="error">{errorText(replace.error)}</Notice>}
+        <Form.Item label={F.fileLabel} required>
+          <input type="file" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+        </Form.Item>
+      </Form>
+    </FormModal>
+  );
+}

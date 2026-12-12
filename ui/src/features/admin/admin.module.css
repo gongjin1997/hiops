@@ -1,0 +1,21 @@
+/* 系统管理分组样式：仅用令牌（DESIGN.md 4.8）。 */
+.strong { font-weight: 600; }
+.muted { color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-sm); }
+.section { display: flex; flex-direction: column; gap: var(--hi-space-20); padding: var(--hi-space-24); }
+.sectionHead { display: flex; align-items: center; justify-content: space-between; gap: var(--hi-space-12); flex-wrap: wrap; }
+.sectionTitle { font-size: var(--hi-font-size-lg); font-weight: 600; margin: 0; }
+.formCard { max-width: 46rem; display: flex; flex-direction: column; gap: var(--hi-space-16); }
+.inlineRow { display: flex; align-items: center; gap: var(--hi-space-8); flex-wrap: wrap; }
+.nameCell { display: flex; flex-direction: column; gap: var(--hi-space-2); }
+.subText { color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-xs); }
+.breadcrumb { display: flex; align-items: center; gap: var(--hi-space-4); flex-wrap: wrap; font-size: var(--hi-font-size-sm); }
+.crumbBtn { background: none; border: 0; padding: 0; color: var(--hi-color-brand-600); cursor: pointer; font: inherit; }
+.crumbBtn:hover { text-decoration: underline; }
+.tabBody { padding: var(--hi-space-24); display: flex; flex-direction: column; gap: var(--hi-space-20); }
+.divider { height: 1px; background: var(--hi-color-border); margin: var(--hi-space-8) 0; }
+.orderBtns { display: inline-flex; align-items: center; gap: var(--hi-space-4); }
+.logItem { display: flex; flex-direction: column; gap: var(--hi-space-4); padding: var(--hi-space-12) 0; border-bottom: 1px solid var(--hi-color-border); }
+.logItem:last-child { border-bottom: 0; }
+.logMeta { display: flex; align-items: center; gap: var(--hi-space-8); font-size: var(--hi-font-size-xs); color: var(--hi-color-text-tertiary); }
+.noticePad { padding: 0 var(--hi-space-24) var(--hi-space-12); }
+.radioItem { margin-bottom: var(--hi-space-8); }

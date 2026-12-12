@@ -1,6 +1,6 @@
-// 系统管理分组的接口（只调用 /api/v1；类型对照 Go 处理函数手写，OpenAPI 里没有结构）。
+// 系统管理分组的接口（只调用 /api/v1；类型逐项对照后端 Go 处理函数编写）。
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { api, type Query } from "@/lib/request/client";
+import { api, apiUrl, enc, newIdempotencyKey, type Query } from "@/lib/request/client";
 import { rangeToQuery } from "@/components/Toolbar/TimeRange";
 
 /** 统一审计记录（internal/audit UnifiedAuditEntry）。操作日志与环境审计共用。 */
@@ -32,14 +32,411 @@ export interface AuditPage {
   totalCapped?: boolean;
 }
 
+/** 系统环境视图（internal/environment/system_environments.go）。 */
+export interface SystemEnvironment {
+  id: string;
+  appId: string;
+  name: string;
+  role: string;
+  class: "production" | "staging" | "development" | "custom" | string;
+  defaultTarget: string;
+  legacyDelivery: boolean;
+  selected: boolean;
+  localDeploymentParameters: boolean;
+  protected: boolean;
+  maintenanceReadOnly: boolean;
+  changeApprovalRequired: boolean;
+  description: string;
+  revision: number;
+}
+
+export interface SystemEnvironmentInput {
+  name?: string;
+  class?: string;
+  description?: string;
+  localDeploymentParameters?: boolean;
+  revision?: number;
+}
+
+export interface EnvironmentMember {
+  id: string;
+  username: string;
+  name: string;
+  role?: string;
+  status: string;
+}
+
+export interface EnvTarget {
+  slug: string;
+  name: string;
+  protected: boolean;
+  revision: number;
+}
+
+export interface EnvApp {
+  slug: string;
+  name: string;
+  description: string;
+  archived: boolean;
+  restricted?: boolean;
+  revision: number;
+}
+
+export interface EnvSettingsView {
+  environments: EnvTarget[];
+  applications: EnvApp[];
+}
+
+export interface RegistrySettingsView {
+  url: string;
+  namespace: string;
+  tokenRealm: string;
+  mode: "anonymous" | "basic" | "bearer" | string;
+  caCertPem?: string;
+  allowInsecureHttp?: boolean;
+  revision: number;
+  hasCredentials: boolean;
+  source: string;
+}
+
+export interface RegistrySettingsInput {
+  url: string;
+  namespace: string;
+  tokenRealm: string;
+  mode: string;
+  caCertPem?: string;
+  allowInsecureHttp?: boolean;
+  revision: number;
+  credentials?: {
+    username?: string;
+    password?: string;
+    token?: string;
+  };
+}
+
+export interface IntegrationView {
+  scope: string;
+  kind: string;
+  name: string;
+  configured: boolean;
+  enabled: boolean;
+  status: string;
+  statusLabel: string;
+  source: string;
+  config: Record<string, unknown>;
+  hasCredentials: boolean;
+  lastTestStatus: string;
+  lastTestMessage?: string;
+  lastTestedAt?: string | null;
+  updatedBy?: string;
+  updatedAt?: string | null;
+}
+
+export interface IntegrationTestResult {
+  ok: boolean;
+  scope: string;
+  kind: string;
+  status: string;
+  statusLabel: string;
+  testStatus: string;
+  message: string;
+  testedAt: string;
+  latencyMs: number;
+}
+
+export interface APICallRule {
+  id: string;
+  appId: string;
+  name: string;
+  httpsPrefix: string;
+  authType: "none" | "bearer" | "basic" | "hmac_sha256" | string;
+  hasCredentials: boolean;
+  createdBy?: string;
+  createdAt?: string;
+  updatedBy?: string;
+  updatedAt?: string;
+}
+
+export interface APICallRuleInput {
+  name: string;
+  httpsPrefix: string;
+  authType: string;
+  credentials: {
+    token?: string;
+    username?: string;
+    password?: string;
+    secret?: string;
+  };
+}
+
+export interface DeliveryFileEntry {
+  key: string;
+  folder: boolean;
+  modified?: string;
+  size: number;
+  sha256?: string;
+}
+
+export interface DeliveryFilesView {
+  mode: "native" | "external" | "unavailable" | string;
+  source: string;
+  canWrite: boolean;
+  prefix?: string;
+  entries?: DeliveryFileEntry[];
+  page?: number;
+  hasMore?: boolean;
+  maxBytes?: number;
+}
+
+/** 平台用户账号（internal/iam/native_accounts.go）。 */
+export interface AdminAccount {
+  id: string;
+  username: string;
+  name: string;
+  isAdmin: boolean;
+  status: "active" | "pending" | "disabled" | string;
+  credentialType: string;
+}
+
+export interface AccountCredentialResult {
+  account: AdminAccount;
+  code?: string;
+  temporaryPassword?: string;
+  expiresAt?: string;
+}
+
+export interface AdminSessionView {
+  id: string;
+  createdAt: string;
+  lastSeenAt: string;
+  expiresAt: string;
+  ipAddress: string;
+  userAgent: string;
+  current: boolean;
+}
+
+export interface AdminTokenView {
+  id: string;
+  name: string;
+  ownerType: string;
+  ownerId: string;
+  tokenPrefix: string;
+  scopeEnvs: string[];
+  scopePermissions: string[];
+  expiresAt: string;
+  lastUsedAt?: string | null;
+  lastUsedIp?: string;
+  revokedAt?: string | null;
+  revokedBy?: string;
+  createdBy?: string;
+  createdAt: string;
+}
+
+export interface SystemMenuSetting {
+  key: string;
+  parentKey?: string;
+  defaultName: string;
+  displayName: string;
+  scope: "environment" | "platform" | string;
+  path: string;
+  enabled: boolean;
+  showOrder: number;
+}
+
+export interface IntegrationStatusOverview {
+  schemaVersion: number;
+  integrations: Record<
+    string,
+    {
+      key: string;
+      name: string;
+      category: string;
+      configured: boolean;
+      enabled: boolean;
+      status: string;
+      statusLabel: string;
+      hasCredentials?: boolean;
+      lastTestStatus?: string;
+      lastTestMessage?: string;
+      lastTestedAt?: string | null;
+    }
+  >;
+  outboundSecurity: {
+    strictMode: boolean;
+    allowlist: string[];
+    metadataBlocked: boolean;
+  };
+  securityPosture: {
+    sshPasswordExecDisabled: boolean;
+    operationLogParamsRedacted: boolean;
+    operationLogAESGCMEnabled: boolean;
+  };
+}
+
+export interface SecuritySettings {
+  outboundStrict: boolean;
+  outboundAllowlist: string[];
+  sensitiveWords: string[];
+  auditRetentionDays: number;
+  updatedBy?: string;
+  updatedAt?: string | null;
+}
+
+export interface SaltSettings {
+  errorKeywords: string[];
+  updatedBy?: string;
+  updatedAt?: string | null;
+}
+
+export interface RuntimeSettings {
+  externalUrl: string;
+  parameterArchiveMonths: number;
+  manualUpload: boolean;
+  maintenanceTimezone: string;
+  operationLogDays: number;
+  updatedBy?: string;
+  updatedAt?: string | null;
+}
+
+export interface RetentionPolicy {
+  auditRetentionDays: number;
+  executionLogDays: number;
+  gatewayCallDays: number;
+  checkRunDays: number;
+  webhookDeliveryDays: number;
+  inventorySnapshotDays: number;
+  manualUploadTimeoutHours: number;
+  notificationDays: number;
+  updatedBy?: string;
+  updatedAt?: string | null;
+}
+
+export interface AuthPolicySettings {
+  enforceAdminMfa: boolean;
+  passwordExpiryDays: number;
+  passwordNoticeDays: number;
+  maxConcurrentSessions: number;
+  idleTimeoutMinutes: number;
+  absoluteTimeoutHours: number;
+}
+
+export interface UpstreamDefaultItem {
+  alias: string;
+  name?: string;
+  baseUrl: string;
+  timeoutMs?: number;
+  healthCheckPath?: string;
+  description?: string;
+  enabled: boolean;
+}
+
+export interface SSOProviderView {
+  id: string;
+  kind: "oidc" | "ldap" | string;
+  name: string;
+  enabled: boolean;
+  autoProvision: boolean;
+  config: Record<string, unknown>;
+  hasSecret: boolean;
+  groupMapping: Record<string, string>;
+  updatedAt?: string | null;
+}
+
+export interface UpgradeHistoryItem {
+  id: string;
+  version: string;
+  status: string;
+  stage: string;
+  schemaVersion: number;
+  binaryDigest: string;
+  message: string;
+  createdAt?: string;
+  finishedAt?: string;
+}
+
+export interface UpgradeListResponse {
+  schemaVersion: number;
+  currentBuild: string;
+  currentDigest: string;
+  candidateAvailable: boolean;
+  candidateVersion: string;
+  candidateMessage: string;
+  unresolvedLeftovers: number;
+  history: UpgradeHistoryItem[];
+}
+
+export interface UpgradeDetailResponse {
+  info: {
+    id: string;
+    version: string;
+    status: string;
+    executionStatus?: string;
+    stage: string;
+    description?: string;
+    schemaVersion?: number;
+    binarySha256?: string;
+    beginTime?: string;
+    endTime?: string;
+  };
+  logs: {
+    id: number;
+    stage: string;
+    status: string;
+    logText: string;
+    userid?: string;
+    createTime?: string;
+  }[];
+}
+
+export interface UpgradeLeftoverItem {
+  id: number;
+  migration: number;
+  category: string;
+  environmentId?: string;
+  source: string;
+  itemKey: string;
+  reason: string;
+  recordedAt: string;
+  resolvedAt?: string | null;
+  resolvedBy?: string;
+  resolutionNote?: string;
+}
+
+export interface UpgradeLeftoverListResponse {
+  items: UpgradeLeftoverItem[];
+  nextCursor?: number;
+  hasMore: boolean;
+  unresolvedCount: number;
+  categoryCounts: Record<string, number>;
+}
+
 export const adminKeys = {
   opLogs: (q: Query) => ["platform", "audit-logs", q] as const,
+  envs: ["platform", "environments"] as const,
+  env: (id: string) => ["platform", "environments", id] as const,
+  envMembers: (id: string) => ["platform", "environments", id, "members"] as const,
+  envSettings: (id: string) => ["platform", "environments", id, "settings"] as const,
+  envRegistry: (id: string) => ["platform", "environments", id, "registry"] as const,
+  envIntegration: (id: string, kind: string) => ["platform", "environments", id, "integrations", kind] as const,
+  envApiCallRules: (id: string) => ["platform", "environments", id, "api-call-rules"] as const,
+  envFiles: (id: string, prefix: string, page: number) => ["platform", "environments", id, "delivery-files", prefix, page] as const,
+  accounts: ["platform", "accounts"] as const,
+  accountSessions: (id: string) => ["platform", "accounts", id, "sessions"] as const,
+  tokens: (ownerId?: string) => ["platform", "tokens", ownerId ?? "all"] as const,
+  menus: ["platform", "menus"] as const,
+  integrationsStatus: ["platform", "integrations", "status"] as const,
+  integrationsList: ["platform", "integrations", "list"] as const,
+  integration: (kind: string) => ["platform", "integrations", kind] as const,
+  settingsAll: ["platform", "settings", "all"] as const,
+  authSettings: ["platform", "auth", "settings"] as const,
+  sso: ["platform", "sso"] as const,
+  upgrades: ["platform", "upgrades"] as const,
+  upgradeDetail: (id: string) => ["platform", "upgrades", id] as const,
+  leftovers: (includeResolved: boolean) => ["platform", "upgrade-leftovers", includeResolved] as const,
 };
 
 /**
  * GET /api/v1/system/audit-logs：游标翻页（before = 上一页最后一条的 id）。
- * 时间范围在查询键里只放档位（range、from、to 原样），起止时间在发请求时才换算——
- * 否则“近 7 天”的起点每次渲染都在变，查询键随之变化，会形成请求死循环。
  */
 export function useOperationLogs(query: Query & { range?: string; from?: string; to?: string }) {
   return useQuery({
@@ -51,3 +448,283 @@ export function useOperationLogs(query: Query & { range?: string; from?: string;
     placeholderData: keepPreviousData,
   });
 }
+
+export function useSystemEnvironments() {
+  return useQuery({
+    queryKey: adminKeys.envs,
+    queryFn: () => api.get<SystemEnvironment[]>("/system/environments"),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useSystemEnvironment(id: string) {
+  return useQuery({
+    queryKey: adminKeys.env(id),
+    queryFn: () => api.get<SystemEnvironment>(`/system/environments/${enc(id)}`),
+    enabled: !!id,
+  });
+}
+
+export function useEnvMembers(id: string) {
+  return useQuery({
+    queryKey: adminKeys.envMembers(id),
+    queryFn: () => api.get<EnvironmentMember[]>(`/system/environments/${enc(id)}/members`),
+    enabled: !!id,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useEnvSettings(id: string) {
+  return useQuery({
+    queryKey: adminKeys.envSettings(id),
+    queryFn: () => api.get<EnvSettingsView>(`/environments/${enc(id)}/settings`),
+    enabled: !!id,
+  });
+}
+
+export function useEnvRegistry(id: string) {
+  return useQuery({
+    queryKey: adminKeys.envRegistry(id),
+    queryFn: () => api.get<RegistrySettingsView>(`/system/environments/${enc(id)}/registry`),
+    enabled: !!id,
+  });
+}
+
+export function useEnvIntegration(id: string, kind: string) {
+  return useQuery({
+    queryKey: adminKeys.envIntegration(id, kind),
+    queryFn: () => api.get<IntegrationView>(`/environments/${enc(id)}/integrations/${enc(kind)}`),
+    enabled: !!id && !!kind,
+  });
+}
+
+export function useEnvApiCallRules(id: string) {
+  return useQuery({
+    queryKey: adminKeys.envApiCallRules(id),
+    queryFn: () => api.get<{ items: APICallRule[] }>(`/environments/${enc(id)}/api-call-rules`),
+    enabled: !!id,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useEnvDeliveryFiles(id: string, prefix: string, page = 1) {
+  return useQuery({
+    queryKey: adminKeys.envFiles(id, prefix, page),
+    queryFn: () => api.get<DeliveryFilesView>(`/system/environments/${enc(id)}/delivery-files`, { query: { prefix, page } }),
+    enabled: !!id,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useAdminAccounts(enabled = true) {
+  return useQuery({
+    queryKey: adminKeys.accounts,
+    queryFn: () => api.get<AdminAccount[]>("/accounts"),
+    enabled,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useAccountSessions(id: string) {
+  return useQuery({
+    queryKey: adminKeys.accountSessions(id),
+    queryFn: () => api.get<{ items: AdminSessionView[] }>(`/accounts/${enc(id)}/sessions`),
+    enabled: !!id,
+  });
+}
+
+export function useAdminTokens(ownerId?: string) {
+  return useQuery({
+    queryKey: adminKeys.tokens(ownerId),
+    queryFn: () => api.get<{ items: AdminTokenView[] }>("/system/tokens", { query: ownerId ? { ownerId } : undefined }),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useSystemMenus() {
+  return useQuery({
+    queryKey: adminKeys.menus,
+    queryFn: () => api.get<{ items: SystemMenuSetting[] }>("/system/menus"),
+  });
+}
+
+export function useIntegrationsStatus() {
+  return useQuery({
+    queryKey: adminKeys.integrationsStatus,
+    queryFn: () => api.get<IntegrationStatusOverview>("/system/integrations/status"),
+  });
+}
+
+export function usePlatformIntegrations() {
+  return useQuery({
+    queryKey: adminKeys.integrationsList,
+    queryFn: () => api.get<{ scope: string; items: IntegrationView[] }>("/system/integrations"),
+  });
+}
+
+export function useSystemSettingsAll() {
+  return useQuery({
+    queryKey: adminKeys.settingsAll,
+    queryFn: () =>
+      api.get<{
+        security: SecuritySettings;
+        salt: SaltSettings;
+        runtime: RuntimeSettings;
+        retention: RetentionPolicy;
+      }>("/system/settings"),
+  });
+}
+
+export function useAuthPolicySettings(enabled = true) {
+  return useQuery({
+    queryKey: adminKeys.authSettings,
+    queryFn: () => api.get<AuthPolicySettings>("/system/auth/settings"),
+    enabled,
+  });
+}
+
+export function useSSOProviders(enabled = true) {
+  return useQuery({
+    queryKey: adminKeys.sso,
+    queryFn: () => api.get<{ items: SSOProviderView[] }>("/system/sso"),
+    enabled,
+  });
+}
+
+export function usePlatformUpgrades() {
+  return useQuery({
+    queryKey: adminKeys.upgrades,
+    queryFn: () => api.get<UpgradeListResponse>("/system/upgrades"),
+  });
+}
+
+export function useUpgradeDetail(id: string | null) {
+  return useQuery({
+    queryKey: adminKeys.upgradeDetail(id ?? ""),
+    queryFn: () => api.get<UpgradeDetailResponse>(`/system/upgrades/${enc(id ?? "")}`),
+    enabled: !!id,
+  });
+}
+
+export function useUpgradeLeftovers(includeResolved: boolean) {
+  return useQuery({
+    queryKey: adminKeys.leftovers(includeResolved),
+    queryFn: () =>
+      api.get<UpgradeLeftoverListResponse>("/system/upgrade-leftovers", {
+        query: { includeResolved: includeResolved ? "true" : "false", limit: 100 },
+      }),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export const deliveryFileDownloadUrl = (envId: string, key: string) =>
+  apiUrl(`/system/environments/${enc(envId)}/delivery-files/content`, { key });
+
+export const adminApi = {
+  createEnvironment: (body: SystemEnvironmentInput) => api.post<SystemEnvironment>("/system/environments", body),
+  updateEnvironment: (id: string, body: SystemEnvironmentInput) =>
+    api.patch<SystemEnvironment>(`/system/environments/${enc(id)}`, body),
+  lookupEnvMember: (envId: string, username: string) =>
+    api.get<EnvironmentMember>(`/system/environments/${enc(envId)}/members/lookup`, { query: { username } }),
+  setEnvMember: (envId: string, userId: string, role: string) =>
+    api.put<EnvironmentMember>(`/system/environments/${enc(envId)}/members/${enc(userId)}`, { role }),
+  removeEnvMember: (envId: string, userId: string) =>
+    api.delete<unknown>(`/system/environments/${enc(envId)}/members/${enc(userId)}`),
+  settingsCommand: (
+    envId: string,
+    body: { action: "environment" | "app"; slug: string; name: string; description?: string; archived?: boolean; protected?: boolean; revision: number },
+  ) =>
+    api.post<{ id: string }>(`/environments/${enc(envId)}/settings/commands`, body, { idempotencyKey: newIdempotencyKey() }),
+  saveEnvRegistry: (envId: string, body: RegistrySettingsInput) =>
+    api.put<RegistrySettingsView>(`/system/environments/${enc(envId)}/registry`, body),
+  saveEnvIntegration: (envId: string, kind: string, body: { enabled: boolean; config: Record<string, unknown>; credentials?: Record<string, unknown> }) =>
+    api.put<IntegrationView>(`/environments/${enc(envId)}/integrations/${enc(kind)}`, body),
+  deleteEnvIntegration: (envId: string, kind: string) =>
+    api.delete<unknown>(`/environments/${enc(envId)}/integrations/${enc(kind)}`),
+  testEnvIntegration: (envId: string, kind: string) =>
+    api.post<IntegrationTestResult>(`/environments/${enc(envId)}/integrations/${enc(kind)}/test`, {}),
+  createApiCallRule: (envId: string, body: APICallRuleInput) =>
+    api.post<APICallRule>(`/environments/${enc(envId)}/api-call-rules`, body),
+  updateApiCallRule: (envId: string, ruleId: string, body: APICallRuleInput) =>
+    api.put<APICallRule>(`/environments/${enc(envId)}/api-call-rules/${enc(ruleId)}`, body),
+  deleteApiCallRule: (envId: string, ruleId: string) =>
+    api.delete<unknown>(`/environments/${enc(envId)}/api-call-rules/${enc(ruleId)}`),
+  uploadDeliveryFile: (envId: string, key: string, file: File) =>
+    api.put<void>(`/system/environments/${enc(envId)}/delivery-files/content`, file, {
+      query: { key },
+      ifNoneMatch: "*",
+      headers: { "X-File-Size": String(file.size) },
+    }),
+  replaceDeliveryFile: (envId: string, key: string, sha256: string, file: File) =>
+    api.put<void>(`/system/environments/${enc(envId)}/delivery-files/content`, file, {
+      query: { key },
+      ifMatch: `"${sha256}"`,
+      headers: { "X-File-Size": String(file.size) },
+    }),
+  deleteDeliveryFile: (envId: string, key: string, sha256: string) =>
+    api.delete<void>(`/system/environments/${enc(envId)}/delivery-files/content`, {
+      query: { key },
+      ifMatch: `"${sha256}"`,
+    }),
+  createAccount: (body: {
+    username: string;
+    name: string;
+    email?: string;
+    isAdmin: boolean;
+    initialPassword?: string;
+    mustChangePassword?: boolean;
+  }) => api.post<AccountCredentialResult>("/accounts", body),
+  updateAccount: (id: string, body: { name?: string; isAdmin?: boolean; enabled?: boolean }) =>
+    api.patch<AdminAccount>(`/accounts/${enc(id)}`, body),
+  resetAccountCredential: (id: string) =>
+    api.post<AccountCredentialResult>(`/accounts/${enc(id)}/credential`, {}),
+  unlockAccount: (id: string) => api.post<{ unlocked: boolean }>(`/accounts/${enc(id)}/unlock`, {}),
+  revokeAllSessions: (id: string) => api.delete<unknown>(`/accounts/${enc(id)}/sessions`),
+  revokeSession: (id: string, sessionId: string) => api.delete<unknown>(`/accounts/${enc(id)}/sessions/${enc(sessionId)}`),
+  resetAccountMfa: (id: string) => api.post<unknown>(`/accounts/${enc(id)}/mfa/reset`, {}),
+  revokeToken: (tokenId: string) => api.delete<unknown>(`/system/tokens/${enc(tokenId)}`),
+  saveSystemMenus: (items: { key: string; displayName: string; enabled: boolean; showOrder: number }[]) =>
+    api.put<{ items: SystemMenuSetting[] }>("/system/menus", { items }),
+  savePlatformIntegration: (kind: string, body: { enabled: boolean; config: Record<string, unknown>; credentials?: Record<string, unknown> }) =>
+    api.put<IntegrationView>(`/system/integrations/${enc(kind)}`, body),
+  deletePlatformIntegration: (kind: string) => api.delete<unknown>(`/system/integrations/${enc(kind)}`),
+  testPlatformIntegration: (kind: string) => api.post<IntegrationTestResult>(`/system/integrations/${enc(kind)}/test`, {}),
+  saveSecuritySettings: (body: {
+    outboundStrict: boolean;
+    outboundAllowlist: string[];
+    sensitiveWords: string[];
+    auditRetentionDays: number;
+  }) => api.put<SecuritySettings>("/system/settings/security", body),
+  saveSaltSettings: (body: { errorKeywords: string[] }) => api.put<SaltSettings>("/system/settings/salt", body),
+  saveRuntimeSettings: (body: {
+    externalUrl: string;
+    parameterArchiveMonths: number;
+    manualUpload: boolean;
+    maintenanceTimezone: string;
+    operationLogDays: number;
+  }) => api.put<RuntimeSettings>("/system/settings/runtime", body),
+  saveRetentionPolicy: (body: Partial<RetentionPolicy>) => api.put<RetentionPolicy>("/system/settings/retention", body),
+  saveAuthPolicy: (body: AuthPolicySettings) => api.put<AuthPolicySettings>("/system/auth/settings", body),
+  saveSSOProvider: (
+    kind: "oidc" | "ldap",
+    body: {
+      name: string;
+      enabled: boolean;
+      autoProvision: boolean;
+      config: Record<string, unknown>;
+      secret?: string;
+      groupMapping: Record<string, string>;
+    },
+  ) => api.put<SSOProviderView>(`/system/sso/${enc(kind)}`, body),
+  startUpgrade: () =>
+    api.post<{ id: string; version: string; status: string; stage: string }>("/system/upgrades/actions/start", {}, {
+      idempotencyKey: newIdempotencyKey(),
+    }),
+  confirmUpgrade: (id: string) =>
+    api.post<{ id: string; stage: string; status: string }>(`/system/upgrades/${enc(id)}/actions/confirm`, {}, {
+      idempotencyKey: newIdempotencyKey(),
+    }),
+  clearUpgrade: (id: string) => api.delete<unknown>(`/system/upgrades/${enc(id)}`),
+  resolveLeftover: (id: number, note: string) =>
+    api.post<UpgradeLeftoverItem>(`/system/upgrade-leftovers/${id}/resolve`, { note }),
+};
