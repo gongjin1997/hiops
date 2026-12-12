@@ -2,17 +2,12 @@ package release
 
 import (
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"net/http"
 	"slices"
 	"strings"
 	"sync"
 
-	"hiops/internal/httpx"
-	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
 )
 
@@ -136,63 +131,4 @@ func (t *downloadConcurrencyTracker) release(releaseID string, limit int) {
 	} else {
 		delete(t.active, releaseID)
 	}
-}
-
-func (s *Service) registerChangeExtensionRoutes(m *http.ServeMux) {
-	p := "/environments/{project}/changes"
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
-		Method: "PATCH", Pattern: p + "/{change}",
-		Permission: perm.PermReleaseChangeCreate, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Tag: "release", OperationID: "patchChangePlan", Summary: "修改未批准变更单（已批准变更单禁止修改计划摘要）",
-	}, s.changesPatch)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
-		Method: "POST", Pattern: p + "/{change}/actions/retry-batch",
-		Permission: perm.PermReleaseChangeExec, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Idempotent: true, Tag: "release", OperationID: "retryChangeBatch", Summary: "重试当前失败变更批次（问题 30a）",
-	}, func(w http.ResponseWriter, r *http.Request) {
-		s.changesNamedAction(w, r, "retry-batch")
-	})
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
-		Method: "POST", Pattern: p + "/{change}/actions/abandon-remaining",
-		Permission: perm.PermReleaseChangeExec, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Idempotent: true, Tag: "release", OperationID: "abandonRemainingChangeBatches", Summary: "放弃变更单剩余未执行批次（问题 30a）",
-	}, func(w http.ResponseWriter, r *http.Request) {
-		s.changesNamedAction(w, r, "abandon-remaining")
-	})
-}
-
-func (s *Service) changesPatch(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "operator"); !ok {
-		return
-	}
-	var state string
-	err := s.DB.QueryRowContext(r.Context(), `SELECT state FROM release_change_plans WHERE project_id=$1 AND id=$2`,
-		r.PathValue("project"), r.PathValue("change")).Scan(&state)
-	if errors.Is(err, sql.ErrNoRows) {
-		httpx.Fail(w, http.StatusNotFound, "变更单不存在")
-		return
-	}
-	if err != nil {
-		httpx.ChangeHTTP(w, err)
-		return
-	}
-	if state != "submitted" {
-		httpx.FailGate(w, http.StatusConflict, "变更单已批准或已进入执行，计划内容与摘要不可修改，请新建变更重新审批", []httpx.GateViolation{{
-			Code:    "approved_change_immutable",
-			Message: "批准后的变更计划摘要不可修改（问题 38）",
-		}})
-		return
-	}
-	httpx.Fail(w, http.StatusConflict, "请撤销并重新提交变更单以变更计划内容")
-}
-
-func (s *Service) changesNamedAction(w http.ResponseWriter, r *http.Request, action string) {
-	var body struct {
-		Reason   string `json:"reason"`
-		Revision int    `json:"revision"`
-	}
-	if !httpx.Decode(w, r, &body) {
-		return
-	}
-	s.executeChangeAction(w, r, action, body.Reason, body.Revision)
 }

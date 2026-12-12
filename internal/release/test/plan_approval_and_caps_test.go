@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"hiops/internal/app"
 	"hiops/internal/delivery/site"
@@ -21,100 +20,6 @@ import (
 	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
-
-type adminAuth struct {
-	cookie string
-	csrf   string
-}
-
-func createSecondAdminToken(t *testing.T, h *sampleproduct.ClusterHarness, username string) adminAuth {
-	t.Helper()
-	mustChange := false
-	h.API(http.MethodPost, "/api/v1/accounts", map[string]any{
-		"username":           username,
-		"name":               "审批管理员-" + username,
-		"email":              username + "@example.com",
-		"initialPassword":    "Approver#2026Strong!",
-		"mustChangePassword": mustChange,
-	}, http.StatusCreated, nil)
-	var userID string
-	if err := h.DB.QueryRow(`SELECT id FROM iam_users WHERE username=$1 LIMIT 1`, username).Scan(&userID); err != nil || userID == "" {
-		t.Fatalf("lookup created user %s: %v", username, err)
-	}
-	h.API(http.MethodPost, "/api/v1/system/bindings", map[string]any{
-		"subjectType": "user",
-		"subjectId":   userID,
-		"role":        "env_admin",
-		"scopeType":   "environment",
-		"scopeEnvId":  h.EnvID,
-	}, http.StatusCreated, nil)
-	loginBody, _ := json.Marshal(map[string]any{
-		"username": username,
-		"password": "Approver#2026Strong!",
-	})
-	req, err := http.NewRequest(http.MethodPost, h.HTTP.URL+"/api/v1/login", strings.NewReader(string(loginBody)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := h.HTTP.Client().Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(resp.Body)
-		t.Fatalf("login %s failed (%d): %s", username, resp.StatusCode, string(b))
-	}
-	var cookies []string
-	var csrf string
-	for _, c := range resp.Cookies() {
-		cookies = append(cookies, c.Name+"="+c.Value)
-		if strings.Contains(c.Name, "csrf") {
-			csrf = c.Value
-		}
-	}
-	return adminAuth{cookie: strings.Join(cookies, "; "), csrf: csrf}
-}
-
-func doWithCookie(t *testing.T, h *sampleproduct.ClusterHarness, method, path string, auth adminAuth, idemKey string, body any, wantStatus int, out any) {
-	t.Helper()
-	var rdr io.Reader
-	if body != nil {
-		b, _ := json.Marshal(body)
-		rdr = strings.NewReader(string(b))
-	}
-	req, err := http.NewRequest(method, h.HTTP.URL+path, rdr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if auth.cookie != "" {
-		req.Header.Set("Cookie", auth.cookie)
-	}
-	if auth.csrf != "" {
-		req.Header.Set("X-CSRF-Token", auth.csrf)
-	}
-	if idemKey != "" {
-		req.Header.Set("Idempotency-Key", idemKey)
-	}
-	resp, err := h.HTTP.Client().Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(resp.Body)
-	if wantStatus > 0 && resp.StatusCode != wantStatus {
-		t.Fatalf("%s %s: got HTTP %d want %d: %s", method, path, resp.StatusCode, wantStatus, string(raw))
-	}
-	if out != nil && len(raw) > 0 {
-		if err := json.Unmarshal(raw, out); err != nil {
-			t.Fatalf("decode %s: %v (%s)", path, err, string(raw))
-		}
-	}
-}
 
 // TestMigrationV150ThreeWayAndApprovedImmutabilityPostgres verifies v150 fresh install,
 // idempotent replay, step upgrade from v149, and PostgreSQL trigger immutability on approved changes.
@@ -169,11 +74,10 @@ func TestIssue38PlanDigestApprovalTamperAndCrossPlanReuseRejectionPostgres(t *te
 	h := sampleproduct.NewClusterHarness(t, 2)
 	h.AllowLocalOutbound()
 
-	// Enable mandatory change approval on this environment!
+	// Enable legacy change_approval_required column in DB to prove Z4 ignores it!
 	if _, err := h.DB.Exec(`UPDATE env_environments SET change_approval_required=true WHERE id=$1`, h.EnvID); err != nil {
 		t.Fatal(err)
 	}
-	approverCookie := createSecondAdminToken(t, h, "change-approver")
 
 	if _, err := sampleproduct.BuildVersion(h.KitRoot, "1.0.0", sampleproduct.BuildOptions{}); err != nil {
 		t.Fatal(err)
@@ -216,7 +120,6 @@ func TestIssue38PlanDigestApprovalTamperAndCrossPlanReuseRejectionPostgres(t *te
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projA.ID+"/plan", map[string]any{}, http.StatusOK, &planA)
 
 	// Z4: Plan A starts directly WITHOUT any change approval even when legacy change_approval_required=true!
-	_ = approverCookie
 	_ = planA
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projA.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 
@@ -254,7 +157,6 @@ func TestIssue38PlanDigestApprovalTamperAndCrossPlanReuseRejectionPostgres(t *te
 func TestIssue28bConcurrencyCapsAndIssue30aRetryBatchAbandonRemainingPostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 0)
-	approverCookie := createSecondAdminToken(t, h, "batch-approver")
 
 	// Register 3 logical nodes in staging (no running agent loop so we drive claim/report deterministically!).
 	nodeIDs := make([]string, 3)
@@ -375,96 +277,22 @@ func TestIssue28bConcurrencyCapsAndIssue30aRetryBatchAbandonRemainingPostgres(t 
 		t.Fatalf("expected events from release event stream, status=%d body=%s", sseResp.StatusCode, string(sseRaw))
 	}
 
-	// 2) Issue 30a: 2-batch release Change -> fail batch 0 -> retry-batch -> succeed -> abandon-remaining -> accept!
-	var ch struct {
-		ID string `json:"id"`
+	// 2) Z7: change write/action endpoints are retired (404), while read-only GET /changes returns 200.
+	for _, tc := range []struct {
+		method, path string
+	}{
+		{http.MethodPost, "/api/v1/environments/" + h.EnvID + "/changes"},
+		{http.MethodPatch, "/api/v1/environments/" + h.EnvID + "/changes/chg-1"},
+		{http.MethodPost, "/api/v1/environments/" + h.EnvID + "/changes/chg-1/actions"},
+		{http.MethodPost, "/api/v1/environments/" + h.EnvID + "/changes/chg-1/actions/retry-batch"},
+		{http.MethodPost, "/api/v1/environments/" + h.EnvID + "/changes/chg-1/actions/abandon-remaining"},
+	} {
+		resp := h.DoRaw(tc.method, tc.path, map[string]any{}, nil)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("Z7 retired change write route %s %s returned %d, want 404", tc.method, tc.path, resp.StatusCode)
+		}
 	}
-	cResp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/changes", map[string]any{
-		"name":            "分批重试与放弃剩余批次变更",
-		"application":     "cap-svc",
-		"environment":     "staging",
-		"artifactId":      artID,
-		"configVersionId": cfg.VersionID,
-		"rationale":       "验证问题 30a 重试本批与放弃剩余批次",
-		"acceptance":      "第一批重试成功后放弃第二批进入验收",
-		"batches":         [][]string{{nodeIDs[0]}, {nodeIDs[1]}},
-	}, map[string]string{"Idempotency-Key": "chg-30a-" + store.UID()})
-	cRaw, _ := io.ReadAll(cResp.Body)
-	_ = cResp.Body.Close()
-	if cResp.StatusCode != http.StatusCreated {
-		t.Fatalf("create 2-batch change failed (%d): %s", cResp.StatusCode, string(cRaw))
-	}
-	_ = json.Unmarshal(cRaw, &ch)
-
-	// Approve (rev 1 -> 2)
-	doWithCookie(t, h, http.MethodPost, "/api/v1/environments/"+h.EnvID+"/changes/"+ch.ID+"/actions",
-		approverCookie, "app-"+store.UID(), map[string]any{"action": "approve", "reason": "同意放行", "revision": 1}, http.StatusOK, nil)
-	// Start batch 0 (rev 2 -> 3)
-	h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/changes/"+ch.ID+"/actions",
-		map[string]any{"action": "start", "reason": "启动第一批", "revision": 2},
-		map[string]string{"Idempotency-Key": "st0-" + store.UID()}).Body.Close()
-	// Fail batch 0 on node 0
-	b0Fail := claimFor(0)
-	if b0Fail == nil {
-		t.Fatal("expected batch 0 task on node 0")
-	}
-	reportFor(0, b0Fail.TaskID, b0Fail.LeaseToken, "failed")
-	// Check -> state=failed (rev 3 -> 4)
-	var afterFail release.ChangePlan
-	chkResp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/changes/"+ch.ID+"/actions",
-		map[string]any{"action": "check", "reason": "核对第一批结果", "revision": 3},
-		map[string]string{"Idempotency-Key": "chk0-" + store.UID()})
-	_ = json.NewDecoder(chkResp.Body).Decode(&afterFail)
-	_ = chkResp.Body.Close()
-	if afterFail.State != "failed" {
-		t.Fatalf("expected failed state after batch 0 failure, got %+v", afterFail)
-	}
-	// Retry batch 0 via dedicated command endpoint (rev 4 -> 5)!
-	var afterRetry release.ChangePlan
-	rResp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/changes/"+ch.ID+"/actions/retry-batch",
-		map[string]any{"reason": "修复问题后重试第一批", "revision": 4},
-		map[string]string{"Idempotency-Key": "ret0-" + store.UID()})
-	rRaw, _ := io.ReadAll(rResp.Body)
-	_ = rResp.Body.Close()
-	if rResp.StatusCode != http.StatusOK {
-		t.Fatalf("retry-batch failed (%d): %s", rResp.StatusCode, string(rRaw))
-	}
-	_ = json.Unmarshal(rRaw, &afterRetry)
-	if afterRetry.State != "running" {
-		t.Fatalf("expected running after retry-batch, got %+v", afterRetry)
-	}
-	// Succeed retried batch 0!
-	b0OK := claimFor(0)
-	if b0OK == nil {
-		t.Fatal("expected retried batch 0 task on node 0")
-	}
-	reportFor(0, b0OK.TaskID, b0OK.LeaseToken, "succeeded")
-	// Check -> paused (rev 5 -> 6)
-	var afterOK release.ChangePlan
-	chk2 := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/changes/"+ch.ID+"/actions",
-		map[string]any{"action": "check", "reason": "确认第一批重试成功", "revision": 5},
-		map[string]string{"Idempotency-Key": "chk1-" + store.UID()})
-	_ = json.NewDecoder(chk2.Body).Decode(&afterOK)
-	_ = chk2.Body.Close()
-	if afterOK.State != "paused" {
-		t.Fatalf("expected paused after batch 0 retry succeeded, got %+v", afterOK)
-	}
-	// Abandon remaining batch 1 -> moves straight to review (rev 6 -> 7)!
-	var afterAbandon release.ChangePlan
-	abResp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/changes/"+ch.ID+"/actions/abandon-remaining",
-		map[string]any{"reason": "变更窗口结束，放弃第二批", "revision": 6},
-		map[string]string{"Idempotency-Key": "abn-" + store.UID()})
-	abRaw, _ := io.ReadAll(abResp.Body)
-	_ = abResp.Body.Close()
-	if abResp.StatusCode != http.StatusOK {
-		t.Fatalf("abandon-remaining failed (%d): %s", abResp.StatusCode, string(abRaw))
-	}
-	_ = json.Unmarshal(abRaw, &afterAbandon)
-	if afterAbandon.State != "review" {
-		t.Fatalf("expected review state after abandoning remaining batch with 1 succeeded batch, got %+v", afterAbandon)
-	}
-	// Accept by approver (rev 7 -> 8)!
-	doWithCookie(t, h, http.MethodPost, "/api/v1/environments/"+h.EnvID+"/changes/"+ch.ID+"/actions",
-		approverCookie, "acc-"+store.UID(), map[string]any{"action": "accept", "reason": "第一批验收通过", "revision": 7}, http.StatusOK, nil)
-	_ = time.Second
+	var changes []any
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/changes", nil, http.StatusOK, &changes)
 }

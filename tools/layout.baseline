@@ -50,7 +50,7 @@ test internal/app/v535_appdeploy_test.go
 test internal/app/v535_model_system_test.go
 alias internal/agent 3
 alias internal/agent/software 1
-alias internal/approval 3
+alias internal/approval 2
 alias internal/cmdb 1
 alias internal/configcenter 1
 alias internal/delivery/engineering 1
@@ -73,7 +73,6 @@ forwarder internal/agent 1
 forwarder internal/agent/enroll 2
 forwarder internal/agentproto 8
 forwarder internal/app 2
-forwarder internal/approval 1
 forwarder internal/audit 2
 forwarder internal/cmdb 1
 forwarder internal/cmdb/catalog 2
@@ -99,7 +98,7 @@ forwarder internal/httpx 5
 forwarder internal/iam 4
 forwarder internal/iam/ldap 5
 forwarder internal/iam/sso 17
-forwarder internal/iam/token 12
+forwarder internal/iam/token 11
 forwarder internal/iam/totp 3
 forwarder internal/migrate/previous 1
 forwarder internal/node 26

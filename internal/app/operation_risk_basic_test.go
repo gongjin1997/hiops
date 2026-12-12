@@ -50,7 +50,7 @@ func TestLegacyRiskGrantProtectsOriginalBasicJob(t *testing.T) {
 	}
 	api := httpx.LegacyPrefix + "/api/v1/projects/main/operation-risk"
 	for _, kind := range []string{approval.RiskPushFile, approval.RiskSendFile, approval.RiskRunScript} {
-		request("PUT", api+"/policy/"+kind, httpx.PortalInput{"enabled": true}, 200)
+		request("PUT", api+"/policy/"+kind, httpx.PortalInput{"enabled": true}, 404)
 	}
 	mode := 0
 	basicAPI := httpx.LegacyPrefix + "/foundation/api/basicom/"

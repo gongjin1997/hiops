@@ -356,16 +356,28 @@ func TestWebhookCrashReconcileMaintenancePartitionsAndStatusAPIPostgres(t *testi
 		"username": "admin", "password": "Sched-Ops!2026",
 	}, nil, http.StatusOK, nil))
 
+	// Z7: approval-channels and approvals/operation-risk HTTP routes are retired (404).
 	identityRequest(t, h, http.MethodPut, "/api/v1/environments/main/approval-channels", map[string]any{
 		"items": []map[string]any{
 			{"id": "ch-crash", "kind": "webhook", "name": "崩溃核对通道", "target": publicURL + "/hook", "enabled": true},
 		},
-	}, admin, http.StatusOK, nil)
-
-	// Enqueue one approval webhook delivery.
+	}, admin, http.StatusNotFound, nil)
 	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/approvals/operation-risk", map[string]any{
 		"operation": "command.run", "resource": "host-crash-01", "reason": "测试进程崩溃不重发",
-	}, admin, http.StatusCreated, nil)
+	}, admin, http.StatusNotFound, nil)
+
+	// Seed one pending approval webhook delivery row directly and synchronize it into scheduler_tasks
+	// to exercise crash-reconcile behavior in ProcessPendingWebhookDelivery.
+	if _, err := db.ExecContext(ctx, `
+INSERT INTO approval_webhook_deliveries
+ (id, project_id, channel_id, approval_type, approval_id, event, target_url, payload, status, attempts, max_attempts, next_attempt_at)
+VALUES ('awhd-crash-test-01', 'main', 'ch-crash', 'operation_risk', 'ord-crash-01', 'approval.submitted', $1, '{"project":"main"}'::jsonb, 'pending', 0, 5, clock_timestamp())`,
+		publicURL+"/hook"); err != nil {
+		t.Fatal(err)
+	}
+	if err := approval.ProducePendingWebhookDeliveries(ctx, db); err != nil {
+		t.Fatal(err)
+	}
 
 	// Worker #1 claims with short lease, records StartExternal, sends HTTP request, then crashes BEFORE committing!
 	shortKind := scheduler.Kind{Name: approval.KindApprovalWebhook, PollInterval: time.Second, Lease: 250 * time.Millisecond, PerEnv: 4}
@@ -1045,6 +1057,13 @@ func TestBadJobIsolatedAndMarkedManualInterventionPostgres(t *testing.T) {
 		return jid
 	}
 
+	// Z4: register target hosts in node_agents for environment main so RequireHostsInEnvironment admits them.
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO node_agents(id,project_id,name,environment,address,token_hash)
+ VALUES ('node-h27-a','main','h27-a','staging','10.27.0.1',$1),
+        ('node-h27-b','main','h27-b','staging','10.27.0.2',$2)`,
+		store.TokenDigest("h27-a-token"), store.TokenDigest("h27-b-token")); err != nil {
+		t.Fatal(err)
+	}
 	jobA := deployOne(modelA, "bad-job-a", "h27-a", "10.27.0.1")
 	jobB := deployOne(modelB, "good-job-b", "h27-b", "10.27.0.2")
 

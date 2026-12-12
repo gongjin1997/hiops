@@ -21,21 +21,6 @@ export interface Actor {
   username: string;
 }
 
-export interface ApprovalItem {
-  approvedDigest?: string;
-  canDecide?: boolean;
-  id?: string;
-  planDigest?: string;
-  planImmutable?: boolean;
-  planKind?: string;
-  planRef?: string;
-  planSummary?: Record<string, unknown>;
-  status?: string;
-  summary?: string;
-  title?: string;
-  type?: string;
-}
-
 export interface AuditEntry {
   action: string;
   actorId: string;
@@ -457,40 +442,6 @@ export interface APIPaths {
     delete: { operationId: "deleteEnvironmentsProjectApiCallRulesRuleId"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "putEnvironmentsProjectApiCallRulesRuleId"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/approval-channels": {
-    get: { operationId: "getEnvironmentsProjectApprovalChannels"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putEnvironmentsProjectApprovalChannels"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/approval-channels/deliveries": {
-    get: { operationId: "getEnvironmentsProjectApprovalChannelsDeliveries"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/approval-policies": {
-    get: { operationId: "getEnvironmentsProjectApprovalPolicies"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/approval-policies/{operation}": {
-    put: { operationId: "putEnvironmentsProjectApprovalPoliciesOperation"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/approvals": {
-    get: { operationId: "getEnvironmentsProjectApprovals"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/approvals/notifications": {
-    get: { operationId: "getEnvironmentsProjectApprovalsNotifications"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/approvals/notifications/{id}/read": {
-    post: { operationId: "postEnvironmentsProjectApprovalsNotificationsIdRead"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/approvals/operation-risk": {
-    post: { operationId: "postEnvironmentsProjectApprovalsOperationRisk"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/approvals/summary": {
-    get: { operationId: "getEnvironmentsProjectApprovalsSummary"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/approvals/{type}/{id}": {
-    get: { operationId: "getEnvironmentsProjectApprovalsTypeId"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/approvals/{type}/{id}/decision": {
-    post: { operationId: "postEnvironmentsProjectApprovalsTypeIdDecision"; scope: "environment"; error: ErrorEnvelope };
-  };
   "/environments/{project}/artifact-rules": {
     get: { operationId: "getEnvironmentsProjectArtifactRules"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsProjectArtifactRules"; scope: "environment"; error: ErrorEnvelope };
@@ -523,29 +474,11 @@ export interface APIPaths {
   "/environments/{project}/audit/page": {
     get: { operationId: "getEnvironmentsProjectAuditPage"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/bindings": {
-    get: { operationId: "getEnvironmentsProjectBindings"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectBindings"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/bindings/{binding}": {
-    delete: { operationId: "deleteEnvironmentsProjectBindingsBinding"; scope: "environment"; error: ErrorEnvelope };
-  };
   "/environments/{project}/changes": {
     get: { operationId: "getEnvironmentsProjectChanges"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectChanges"; scope: "application"; error: ErrorEnvelope };
   };
   "/environments/{project}/changes/{change}": {
     get: { operationId: "getEnvironmentsProjectChangesChange"; scope: "environment"; error: ErrorEnvelope };
-    patch: { operationId: "patchChangePlan"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/changes/{change}/actions": {
-    post: { operationId: "postEnvironmentsProjectChangesChangeActions"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/changes/{change}/actions/abandon-remaining": {
-    post: { operationId: "abandonRemainingChangeBatches"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/changes/{change}/actions/retry-batch": {
-    post: { operationId: "retryChangeBatch"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/check-metrics": {
     get: { operationId: "getEnvironmentsProjectCheckMetrics"; scope: "environment"; error: ErrorEnvelope };
@@ -922,16 +855,6 @@ export interface APIPaths {
     delete: { operationId: "deleteEnvironmentsProjectNodesSourcePeerPermits"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "putEnvironmentsProjectNodesSourcePeerPermits"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/operation-risk": {
-    get: { operationId: "getEnvironmentsProjectOperationRisk"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectOperationRisk"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/operation-risk/policy/{operation}": {
-    put: { operationId: "putEnvironmentsProjectOperationRiskPolicyOperation"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/operation-risk/{order}/decision": {
-    post: { operationId: "postEnvironmentsProjectOperationRiskOrderDecision"; scope: "environment"; error: ErrorEnvelope };
-  };
   "/environments/{project}/operations": {
     get: { operationId: "getEnvironmentsProjectOperations"; scope: "environment"; error: ErrorEnvelope };
   };
@@ -979,14 +902,6 @@ export interface APIPaths {
   };
   "/environments/{project}/peer-probes/{id}": {
     get: { operationId: "getEnvironmentsProjectPeerProbesId"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/policies": {
-    get: { operationId: "getEnvironmentsProjectPolicies"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectPolicies"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/policies/{policy}": {
-    delete: { operationId: "deleteEnvironmentsProjectPoliciesPolicy"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putEnvironmentsProjectPoliciesPolicy"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/product-versions": {
     get: { operationId: "getEnvironmentsProjectProductVersions"; scope: "environment"; error: ErrorEnvelope };
@@ -1222,13 +1137,6 @@ export interface APIPaths {
     get: { operationId: "getSystemAuthSettings"; scope: "platform"; error: ErrorEnvelope };
     put: { operationId: "putSystemAuthSettings"; scope: "platform"; error: ErrorEnvelope };
   };
-  "/system/bindings": {
-    get: { operationId: "getSystemBindings"; scope: "platform"; error: ErrorEnvelope };
-    post: { operationId: "postSystemBindings"; scope: "platform"; error: ErrorEnvelope };
-  };
-  "/system/bindings/{binding}": {
-    delete: { operationId: "deleteSystemBindingsBinding"; scope: "platform"; error: ErrorEnvelope };
-  };
   "/system/delivery/ledger": {
     get: { operationId: "listPlatformDeliveryLedger"; scope: "platform"; error: ErrorEnvelope };
   };
@@ -1264,81 +1172,9 @@ export interface APIPaths {
     delete: { operationId: "deleteSystemEnvironmentsEnvMembersUser"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "putSystemEnvironmentsEnvMembersUser"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/system/environments/{env}/policies/authManager/add": {
-    post: { operationId: "postSystemEnvironmentsEnvPoliciesAuthManagerAdd"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/system/environments/{env}/policies/authManager/delete": {
-    delete: { operationId: "deleteSystemEnvironmentsEnvPoliciesAuthManagerDelete"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/system/environments/{env}/policies/authManager/deleteApi": {
-    delete: { operationId: "deleteSystemEnvironmentsEnvPoliciesAuthManagerDeleteApi"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/system/environments/{env}/policies/authManager/edit": {
-    post: { operationId: "postSystemEnvironmentsEnvPoliciesAuthManagerEdit"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/system/environments/{env}/policies/authManager/findAuthConditions": {
-    post: { operationId: "postSystemEnvironmentsEnvPoliciesAuthManagerFindAuthConditions"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/system/environments/{env}/policies/authManager/query": {
-    post: { operationId: "postSystemEnvironmentsEnvPoliciesAuthManagerQuery"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/system/environments/{env}/policies/permmanager": {
-    delete: { operationId: "deleteSystemEnvironmentsEnvPoliciesPermmanager"; scope: "environment"; error: ErrorEnvelope };
-    get: { operationId: "getSystemEnvironmentsEnvPoliciesPermmanager"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postSystemEnvironmentsEnvPoliciesPermmanager"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putSystemEnvironmentsEnvPoliciesPermmanager"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/system/environments/{env}/policies/projectAuth": {
-    delete: { operationId: "deleteSystemEnvironmentsEnvPoliciesProjectAuth"; scope: "environment"; error: ErrorEnvelope };
-    get: { operationId: "getSystemEnvironmentsEnvPoliciesProjectAuth"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postSystemEnvironmentsEnvPoliciesProjectAuth"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putSystemEnvironmentsEnvPoliciesProjectAuth"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/system/environments/{env}/policies/projectAuth/save": {
-    post: { operationId: "postSystemEnvironmentsEnvPoliciesProjectAuthSave"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/system/environments/{env}/policies/projectAuth/{id}": {
-    delete: { operationId: "deleteSystemEnvironmentsEnvPoliciesProjectAuthId"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/system/environments/{env}/policies/rolepermmanager/searchByRole": {
-    post: { operationId: "postSystemEnvironmentsEnvPoliciesRolepermmanagerSearchByRole"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/system/environments/{env}/policies/rolepermmanager/updatePermListForRole": {
-    post: { operationId: "postSystemEnvironmentsEnvPoliciesRolepermmanagerUpdatePermListForRole"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/system/environments/{env}/policies/rolesmanager": {
-    delete: { operationId: "deleteSystemEnvironmentsEnvPoliciesRolesmanager"; scope: "environment"; error: ErrorEnvelope };
-    get: { operationId: "getSystemEnvironmentsEnvPoliciesRolesmanager"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postSystemEnvironmentsEnvPoliciesRolesmanager"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putSystemEnvironmentsEnvPoliciesRolesmanager"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/system/environments/{env}/policies/userrolemanager": {
-    delete: { operationId: "deleteSystemEnvironmentsEnvPoliciesUserrolemanager"; scope: "environment"; error: ErrorEnvelope };
-    get: { operationId: "getSystemEnvironmentsEnvPoliciesUserrolemanager"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postSystemEnvironmentsEnvPoliciesUserrolemanager"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putSystemEnvironmentsEnvPoliciesUserrolemanager"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/system/environments/{env}/policies/userrolemanager/searchone": {
-    post: { operationId: "postSystemEnvironmentsEnvPoliciesUserrolemanagerSearchone"; scope: "environment"; error: ErrorEnvelope };
-  };
   "/system/environments/{env}/registry": {
     get: { operationId: "getSystemEnvironmentsEnvRegistry"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "putSystemEnvironmentsEnvRegistry"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/system/environments/{project}/apps/{app}/access": {
-    get: { operationId: "getSystemEnvironmentsProjectAppsAppAccess"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putSystemEnvironmentsProjectAppsAppAccess"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/system/groups": {
-    get: { operationId: "getSystemGroups"; scope: "platform"; error: ErrorEnvelope };
-    post: { operationId: "postSystemGroups"; scope: "platform"; error: ErrorEnvelope };
-  };
-  "/system/groups/{group}": {
-    delete: { operationId: "deleteSystemGroupsGroup"; scope: "platform"; error: ErrorEnvelope };
-    put: { operationId: "putSystemGroupsGroup"; scope: "platform"; error: ErrorEnvelope };
-  };
-  "/system/groups/{group}/members": {
-    put: { operationId: "putSystemGroupsGroupMembers"; scope: "platform"; error: ErrorEnvelope };
   };
   "/system/integrations": {
     get: { operationId: "getSystemIntegrations"; scope: "platform"; error: ErrorEnvelope };
@@ -1378,29 +1214,9 @@ export interface APIPaths {
   };
   "/system/roles": {
     get: { operationId: "getSystemRoles"; scope: "platform"; error: ErrorEnvelope };
-    post: { operationId: "postSystemRoles"; scope: "platform"; error: ErrorEnvelope };
-  };
-  "/system/roles/{role}": {
-    delete: { operationId: "deleteSystemRolesRole"; scope: "platform"; error: ErrorEnvelope };
-    put: { operationId: "putSystemRolesRole"; scope: "platform"; error: ErrorEnvelope };
   };
   "/system/scheduler/status": {
     get: { operationId: "getSystemSchedulerStatus"; scope: "platform"; error: ErrorEnvelope };
-  };
-  "/system/service-accounts": {
-    get: { operationId: "getSystemServiceAccounts"; scope: "platform"; error: ErrorEnvelope };
-    post: { operationId: "postSystemServiceAccounts"; scope: "platform"; error: ErrorEnvelope };
-  };
-  "/system/service-accounts/{account}": {
-    delete: { operationId: "deleteSystemServiceAccountsAccount"; scope: "platform"; error: ErrorEnvelope };
-    patch: { operationId: "patchSystemServiceAccountsAccount"; scope: "platform"; error: ErrorEnvelope };
-  };
-  "/system/service-accounts/{account}/tokens": {
-    get: { operationId: "getSystemServiceAccountsAccountTokens"; scope: "platform"; error: ErrorEnvelope };
-    post: { operationId: "postSystemServiceAccountsAccountTokens"; scope: "platform"; error: ErrorEnvelope };
-  };
-  "/system/service-accounts/{account}/tokens/{token}": {
-    delete: { operationId: "deleteSystemServiceAccountsAccountTokensToken"; scope: "platform"; error: ErrorEnvelope };
   };
   "/system/settings": {
     get: { operationId: "getSystemSettings"; scope: "platform"; error: ErrorEnvelope };

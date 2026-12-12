@@ -66,7 +66,6 @@ func (s *Server) registerOriginalPortal(mux *http.ServeMux) {
 	salt.RegisterSalt(mux, s.DB, s.portalAccess, cipherOpts.ConfigKey)
 	iamSvc.RegisterAccountDirectory(mux)
 	s.UpgradeService().RegisterRoutes(mux)
-	iamSvc.RegisterAccessPolicies(mux, false)
 	for _, method := range []string{"GET", "PUT", "DELETE"} {
 		mux.HandleFunc(method+" "+originalSystem+"/login", s.portalLogin)
 	}

@@ -168,12 +168,6 @@ var permissionLevels = map[string]Level{
 	PermGatewayRuleWrite:       LevelOperate,
 	PermObserveCheckWrite:      LevelOperate,
 	PermObserveAlertHandle:     LevelOperate,
-
-	// 过渡映射：随 Z5 / Z7 删除对应权限项后同步移除
-	PermApprovalRequestCreate: LevelOperate,
-	PermApprovalRequestDecide: LevelManage,
-	PermOpsScriptApprove:      LevelManage,
-	PermReleaseChangeAccept:   LevelManage,
 }
 
 func init() {

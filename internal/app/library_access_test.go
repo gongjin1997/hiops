@@ -94,15 +94,6 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 			t.Fatalf("legacy upload %d %s want %d", out.Code, out.Body, want)
 		}
 	}
-	settings := func(method, path string, input any) httpx.PortalInput {
-		t.Helper()
-		var out httpx.PortalInput
-		identityRequest(t, handler, method, base+path, input, admin, 200, &out)
-		if httpx.PortalText(out, "status") != "0000" {
-			t.Fatalf("policy %s: %v", path, out)
-		}
-		return out
-	}
 	const oldList = artifact.TemplateFileListPath + "?bucketName=delivery&dirName=main/"
 	const oldRead = software.TransferPrefix + "downLoadFile"
 	const oldPreview = artifact.FilePreviewPath
@@ -118,24 +109,8 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 	if legacyCode(read("GET", oldList, user, "", 200)) != "200" {
 		t.Fatal("default directory grant")
 	}
-	role := settings("POST", "rolesmanager", httpx.PortalInput{"roleCode": "library.role", "roleName": "交付文件授权"})["id"]
-	perm := settings("POST", "permmanager", httpx.PortalInput{"permCode": "library.access", "permName": "交付文件动作"})["id"]
-	settings("POST", "userrolemanager", httpx.PortalInput{"roleId": role, "userId": operator.ID})
-	for _, entry := range []struct{ method, route string }{
-		{"GET", artifact.TemplateFileListPath},
-		{"POST", oldRead}, {"PUT", httpx.LegacyPrefix + "/api/v1/system/environments/*/delivery-files/content"},
-		{"DELETE", library + "/content"}, {"POST", oldModelQuery}, {"POST", oldImport},
-	} {
-		settings("POST", "authManager/add", httpx.PortalInput{"uriPattern": entry.route, "method": entry.method, "permId": perm})
-	}
-	assign := func(permissions ...any) {
-		t.Helper()
-		grants := make([]any, 0, len(permissions))
-		for _, permission := range permissions {
-			grants = append(grants, httpx.PortalInput{"permId": permission})
-		}
-		settings("POST", "rolepermmanager/updatePermListForRole", httpx.PortalInput{"id": role, "rolePermList": grants})
-	}
+	// Z7: legacy policy endpoints are retired (404).
+	identityRequest(t, handler, "POST", base+"rolesmanager", httpx.PortalInput{"roleCode": "library.role"}, admin, 404, nil)
 	checkFiles := func(want int) {
 		t.Helper()
 		read("GET", library, user, "", want)
@@ -208,7 +183,6 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 	if out := request("DELETE", content, user, nil, map[string]string{"If-Match": etag}); out.Code != 204 {
 		t.Fatal("authorized delete", out.Code, out.Body)
 	}
-	_ = assign
 	_ = contract.SyncPrefix
 	_ = engineering.Marshal
 }

@@ -12,8 +12,8 @@ import (
 
 func TestPermissionCatalogAndBuiltinRoles(t *testing.T) {
 	perms := perm.AllPermissions()
-	if len(perms) != 77 {
-		t.Fatalf("expected 77 code-defined permissions (方案 7.3), got %d", len(perms))
+	if len(perms) != 73 {
+		t.Fatalf("expected 73 code-defined permissions (Z7), got %d", len(perms))
 	}
 
 	seen := map[string]bool{}
@@ -38,8 +38,8 @@ func TestPermissionCatalogAndBuiltinRoles(t *testing.T) {
 			t.Fatalf("unexpected scope type %q for permission %s", p.ScopeType, p.Code)
 		}
 	}
-	if platformCount != 12 || envCount != 65 {
-		t.Fatalf("expected 12 platform + 65 environment permissions, got %d + %d", platformCount, envCount)
+	if platformCount != 12 || envCount != 61 {
+		t.Fatalf("expected 12 platform + 61 environment permissions, got %d + %d", platformCount, envCount)
 	}
 	if perm.ValidPermission("custom.fake:write") {
 		t.Fatal("unknown permission must not validate")
@@ -75,9 +75,9 @@ func TestPermissionCatalogAndBuiltinRoles(t *testing.T) {
 		t.Fatalf("unexpected platform_auditor permissions: %v", paud.Permissions)
 	}
 
-	// env_admin: all 65 environment permissions, ZERO platform permissions
+	// env_admin: all 61 environment permissions, ZERO platform permissions
 	ea, ok := perm.BuiltinRoleByCode(perm.RoleEnvAdmin)
-	if !ok || ea.ScopeType != perm.ScopeEnvironment || len(ea.Permissions) != 65 {
+	if !ok || ea.ScopeType != perm.ScopeEnvironment || len(ea.Permissions) != 61 {
 		t.Fatalf("unexpected env_admin definition: %+v", ea)
 	}
 	for _, p := range ea.Permissions {
@@ -95,11 +95,8 @@ func TestPermissionCatalogAndBuiltinRoles(t *testing.T) {
 		perm.PermEnvSettingsWrite,
 		perm.PermEnvMemberWrite,
 		perm.PermEnvPolicyWrite,
-		perm.PermApprovalRequestDecide,
 		perm.PermDeliveryParamReveal,
-		perm.PermReleaseChangeAccept,
 		perm.PermConfigItemReveal,
-		perm.PermOpsScriptApprove,
 		perm.PermNodeAgentWrite,
 		perm.PermAuditLogRead,
 	}
@@ -109,7 +106,6 @@ func TestPermissionCatalogAndBuiltinRoles(t *testing.T) {
 		}
 	}
 	for _, inc := range []string{
-		perm.PermApprovalRequestCreate,
 		perm.PermReleaseExecute,
 		perm.PermOpsDispatchExecute,
 		perm.PermOpsScriptWrite,
@@ -148,8 +144,8 @@ func TestCanonicalNavigationAndPermissionComputation(t *testing.T) {
 			childCount++
 		}
 	}
-	if topCount != 12 || childCount != 43 {
-		t.Fatalf("expected 12 top-level and 43 second-level menus, got %d and %d", topCount, childCount)
+	if topCount != 11 || childCount != 42 {
+		t.Fatalf("expected 11 top-level and 42 second-level menus, got %d and %d", topCount, childCount)
 	}
 
 	keySet := func(nodes []menu.NavigationNode) map[string]bool {
@@ -197,18 +193,18 @@ func TestCanonicalNavigationAndPermissionComputation(t *testing.T) {
 		t.Fatalf("unexpected env_auditor nav: %v", eaudNav)
 	}
 
-	// 5. env_operator sees approvals and ops execute items, still NOT audit or system.
+	// 5. env_operator sees ops execute items, still NOT approvals, audit or system.
 	eoDef, _ := perm.BuiltinRoleByCode(perm.RoleEnvOperator)
 	eoNav := keySet(menu.ComputeNavigation(nil, eoDef.Permissions, "main", nil))
-	if !eoNav["approvals"] || !eoNav["ops.dispatch"] || !eoNav["ops.command"] || eoNav["audit"] || eoNav["system"] {
+	if eoNav["approvals"] || !eoNav["ops.dispatch"] || !eoNav["ops.command"] || eoNav["audit"] || eoNav["system"] {
 		t.Fatalf("unexpected env_operator nav: %v", eoNav)
 	}
 
-	// 6. env_admin sees all 11 env menus including approvals & audit, still NOT system.
+	// 6. env_admin sees all 10 env menus including audit, still NOT approvals or system.
 	eaDef, _ := perm.BuiltinRoleByCode(perm.RoleEnvAdmin)
 	eaTree := menu.ComputeNavigation(nil, eaDef.Permissions, "main", nil)
-	if len(eaTree) != 11 {
-		t.Fatalf("expected 11 env top-level menus for env_admin, got %d", len(eaTree))
+	if len(eaTree) != 10 {
+		t.Fatalf("expected 10 env top-level menus for env_admin, got %d", len(eaTree))
 	}
 
 	// 7. Overrides control displayName, enabled, showOrder only.
@@ -216,7 +212,7 @@ func TestCanonicalNavigationAndPermissionComputation(t *testing.T) {
 		"audit":    {DisplayName: "安全审计", Enabled: true, ShowOrder: 1},
 		"overview": {DisplayName: "总览", Enabled: false, ShowOrder: 10},
 	})
-	if len(overridden) != 10 {
+	if len(overridden) != 9 {
 		t.Fatalf("expected disabled overview to be hidden, got %d groups", len(overridden))
 	}
 	if overridden[0].Key != "audit" || overridden[0].Name != "安全审计" {

@@ -88,7 +88,6 @@ type (
 	Server                    = app.Server
 	portalInput               = httpx.PortalInput
 	releaseError              = httpx.ReleaseError
-	riskOrderInput            = approval.RiskOrderInput
 	environmentView           = environment.EnvironmentView
 	systemEnvironmentView     = environment.SystemEnvironmentView
 	environmentMember         = environment.EnvironmentMember

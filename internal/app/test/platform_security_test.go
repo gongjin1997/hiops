@@ -724,34 +724,47 @@ func TestNativeEnvironmentOperationAliases(t *testing.T) {
 	reader := grantProjectionUser(t, h, admin, "main", "env-alias-reader", "viewer")
 	viewer := loginProjectionUser(t, h, reader.Username)
 	other := createProjectionEnvironment(t, h, admin, "独立验收环境")
-	operations := []struct{ method, path string }{
+	writeOperations := []struct{ method, path string }{
+		{"POST", "/node-lifecycle"},
+		{"POST", "/nodes/node/provision"},
+		{"PUT", "/nodes/node/peer-permits"},
+		{"DELETE", "/nodes/node/peer-permits"},
+	}
+	readOperations := []struct{ method, path string }{
+		{"GET", "/node-lifecycle/request"},
+		{"GET", "/nodes/node/managed-files"},
+		{"GET", "/nodes/node/provision/request"},
+		{"GET", "/peer-probes/request"},
+	}
+	retiredOperations := []struct{ method, path string }{
 		{"GET", "/operation-risk"}, {"POST", "/operation-risk"},
 		{"PUT", "/operation-risk/policy/basicom.sendfile"}, {"POST", "/operation-risk/order/decision"},
-		{"POST", "/node-lifecycle"}, {"GET", "/node-lifecycle/request"},
-		{"GET", "/nodes/node/managed-files"}, {"POST", "/nodes/node/provision"},
-		{"GET", "/nodes/node/provision/request"}, {"PUT", "/nodes/node/peer-permits"},
-		{"DELETE", "/nodes/node/peer-permits"}, {"GET", "/peer-probes/request"},
 	}
 	for _, scope := range []string{"environments", "projects"} {
 		prefix := testNativeAPI + "/" + scope + "/"
-		for _, op := range operations {
+		for _, op := range writeOperations {
 			identityRequest(t, h, op.method, prefix+"main"+op.path, nil, nil, 401, nil)
 			identityRequest(t, h, op.method, prefix+"main"+op.path, nil, viewer, 403, nil)
 			identityRequest(t, h, op.method, prefix+other+op.path, nil, viewer, 404, nil)
 		}
+		// Z1/Z3: read operations require node.agent:read (LevelRead); viewer reaches handler (404 on missing fixture)
+		// in own env, gets 404 on foreign env, and unauthenticated gets 401.
+		for _, op := range readOperations {
+			identityRequest(t, h, op.method, prefix+"main"+op.path, nil, nil, 401, nil)
+			identityRequest(t, h, op.method, prefix+"main"+op.path, nil, viewer, 404, nil)
+			identityRequest(t, h, op.method, prefix+other+op.path, nil, viewer, 404, nil)
+		}
+		// Z7: all /operation-risk routes are retired and return 404.
+		for _, op := range retiredOperations {
+			identityRequest(t, h, op.method, prefix+"main"+op.path, nil, admin, 404, nil)
+		}
 	}
-	request := riskOrderInput{Operation: riskSendFile, Resource: "alias-artifact", Reason: "测试审批单归属"}
-	var receipt struct{ ProcessNumber string }
-	identityRequest(t, h, "POST", testNativeAPI+"/environments/main/operation-risk", request, admin, 201, &receipt)
-	if receipt.ProcessNumber == "" {
-		t.Fatal("missing order id")
-	}
-	var list struct {
-		Orders []struct{ ProcessNumber string }
-	}
-	identityRequest(t, h, "GET", testNativeAPI+"/projects/main/operation-risk", nil, admin, 200, &list)
-	if len(list.Orders) != 1 || list.Orders[0].ProcessNumber != receipt.ProcessNumber {
-		t.Fatal("expected the same environment order through the historical URL", list)
+	// Verify active environment alias parity between /environments/{id} and /projects/{id}.
+	var envServices, projServices catalogItems[installedService]
+	identityRequest(t, h, "GET", testNativeAPI+"/environments/main/host-services", nil, admin, 200, &envServices)
+	identityRequest(t, h, "GET", testNativeAPI+"/projects/main/host-services", nil, admin, 200, &projServices)
+	if len(envServices.Items) != len(projServices.Items) {
+		t.Fatalf("environment and legacy project aliases diverged: env=%d proj=%d", len(envServices.Items), len(projServices.Items))
 	}
 }
 
@@ -1632,17 +1645,21 @@ ON CONFLICT(scope,kind) DO UPDATE SET enabled=true, config=excluded.config, secr
 	}
 	identityRequest(t, h, "DELETE", testNativeAPI+"/environments/main/integrations/object_store", nil, envAdmin, 200, nil)
 
-	// Acceptance 2: Env operator registering http://127.0.0.1 upstream MUST return 422 (even in non-strict mode);
+	// Acceptance 2: gateway.upstream:write is LevelManage (Z1/Z3 -> envOp 403).
+	// Env admin registering http://127.0.0.1 upstream MUST return 422 (even in non-strict mode);
 	// registering private https upstream in strict mode is rejected on save AND on dial until platform admin allowlists it!
 	gwBase := testNativeAPI + "/environments/main/gateway"
 	identityRequest(t, h, "POST", gwBase+"/upstreams", map[string]any{
+		"alias": "op-denied", "name": "操作员无权新增上游", "baseUrl": gwTLS.URL,
+	}, envOp, 403, nil)
+	identityRequest(t, h, "POST", gwBase+"/upstreams", map[string]any{
 		"alias": "bad-http-loop", "name": "非法回环HTTP", "baseUrl": s3Srv.URL,
-	}, envOp, 422, nil)
+	}, envAdmin, 422, nil)
 	identityRequest(t, h, "POST", gwBase+"/upstreams", map[string]any{
 		"alias": "tls-priv", "name": "内网HTTPS上游", "baseUrl": gwTLS.URL,
-	}, envOp, 422, nil)
+	}, envAdmin, 422, nil)
 
-	// Temporarily turn off strict mode so env operator can save https://127.0.0.1, then re-enable strict mode
+	// Temporarily turn off strict mode so env admin can save https://127.0.0.1, then re-enable strict mode
 	// to verify forwarding is rejected at dial time, and succeeds once platform admin adds 127.0.0.1/32 to allowlist!
 	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/security", map[string]any{
 		"outboundStrict": false, "outboundAllowlist": []string{}, "auditRetentionDays": 180,
@@ -1650,10 +1667,10 @@ ON CONFLICT(scope,kind) DO UPDATE SET enabled=true, config=excluded.config, secr
 	// Even in non-strict mode, env http://127.0.0.1 MUST still return 422!
 	identityRequest(t, h, "POST", gwBase+"/upstreams", map[string]any{
 		"alias": "bad-http-loop-lax", "name": "宽松模式下也拒HTTP回环", "baseUrl": s3Srv.URL,
-	}, envOp, 422, nil)
+	}, envAdmin, 422, nil)
 	identityRequest(t, h, "POST", gwBase+"/upstreams", map[string]any{
 		"alias": "tls-priv", "name": "内网HTTPS上游", "baseUrl": gwTLS.URL,
-	}, envOp, 201, nil)
+	}, envAdmin, 201, nil)
 	var ruleResp map[string]any
 	identityRequest(t, h, "POST", gwBase+"/rules", map[string]any{
 		"name": "i24-rule", "service": "tls-priv", "method": "GET", "path": "/v1/ping", "perMinute": 10, "enabled": true,

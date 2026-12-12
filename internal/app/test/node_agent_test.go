@@ -604,7 +604,16 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 	expectEnrollmentCode(t, request(foreignPath+"/"+host+"/operations", "foreign", input, admin), 404)
 	expectEnrollmentCode(t, request(servicePath, "unauthorized", input, nil), 401)
 	expectEnrollmentCode(t, request(servicePath, "viewer", input, viewer), 403)
-	expectEnrollmentCode(t, request(servicePath, "operator", input, operator), 403)
+	// Z1/Z3: node.service:control is LevelOperate, so operator can submit installed-service operations (tested on spare/elf).
+	opResp := request(testInstalledServices+"/"+spare+"/operations", "operator-elf", installedServiceInput{
+		Application: "elf", ReleaseID: elf.ID, TaskID: elf.Nodes[0].ID, Action: "status",
+	}, operator)
+	expectEnrollmentCode(t, opResp, 202)
+	if opWork := claim(spare, agentproto.InstalledServicesClaimPath); opWork == nil {
+		t.Fatal("expected spare node to claim operator-submitted service operation")
+	} else {
+		report(spare, opWork, agentproto.LifecycleResult{Success: true, State: "active", Health: "healthy"}, 200)
+	}
 	expectEnrollmentCode(t, request(servicePath, "", input, admin), 400)
 
 	queued := make(chan *httptest.ResponseRecorder, 2)
@@ -833,7 +842,10 @@ func TestExistingHostNativeEnrollmentPostgres(t *testing.T) {
 		strings.Contains(list.Body.String(), record.Token) {
 		t.Fatal("list lost the reservation or exposed the bearer")
 	}
-	identityRequest(t, h, "GET", enrollmentTestPath+"/"+record.ID, nil, operator, 403, nil)
+	// Z1/Z3: GET /node-enrollments/{id} requires node.agent:read (LevelRead -> operator 200),
+	// while write/revoke requires node.agent:write (LevelManage -> operator 403).
+	identityRequest(t, h, "GET", enrollmentTestPath+"/"+record.ID, nil, operator, 200, nil)
+	identityRequest(t, h, "POST", enrollmentTestPath+"/"+record.ID+"/revoke", nil, operator, 403, nil)
 	secret := "random-fixture-token-from-the-target-machine"
 	in := enrollmentClaim(record, digest, secret)
 	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", "wrong-token", in), 401)

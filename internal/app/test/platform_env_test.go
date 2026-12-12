@@ -95,11 +95,11 @@ func TestSystemEnvironmentsSelectAndManage(t *testing.T) {
 	}
 	admin := login("admin")
 	var production systemEnvironmentView
-	input := map[string]any{"name": "东京生产", "class": "production", "description": "东京机房", "maintenanceReadOnly": true}
+	input := map[string]any{"name": "东京生产", "class": "production", "description": "东京机房", "maintenanceReadOnly": true, "changeApprovalRequired": true}
 	request("POST", testSystemEnvironments, input, admin, 201, &production)
 	request("POST", testSystemEnvironments, input, admin, 409, nil)
 	request("POST", testSystemEnvironments, map[string]any{"name": "错误设置", "settings": map[string]any{"readOnlyWindow": true}}, admin, 400, nil)
-	if production.Role != "admin" || production.Class != "production" || production.DefaultTarget != "production" || !production.Protected || !production.MaintenanceReadOnly || production.Revision != 1 || !production.LegacyDelivery {
+	if production.Role != "admin" || production.Class != "production" || production.DefaultTarget != "production" || !production.Protected || !production.MaintenanceReadOnly || production.ChangeApprovalRequired || production.Revision != 1 || !production.LegacyDelivery {
 		t.Fatalf("unexpected new environment: %+v", production)
 	}
 	var targets int
@@ -111,11 +111,11 @@ func TestSystemEnvironmentsSelectAndManage(t *testing.T) {
 	}
 	productionPath := testSystemEnvironments + "/" + production.ID
 	var updated systemEnvironmentView
-	request("PATCH", productionPath, map[string]any{"description": "东京生产", "revision": 1}, admin, 200, &updated)
+	request("PATCH", productionPath, map[string]any{"description": "东京生产", "changeApprovalRequired": true, "revision": 1}, admin, 200, &updated)
 	request("PATCH", productionPath, map[string]any{"name": "覆盖更新", "revision": 1}, admin, 409, nil)
 	request("GET", productionPath, nil, admin, 200, &updated)
-	if updated.Revision != 2 || updated.Description != "东京生产" || !updated.MaintenanceReadOnly || !updated.Protected {
-		t.Fatalf("environment update lost metadata: %+v", updated)
+	if updated.Revision != 2 || updated.Description != "东京生产" || !updated.MaintenanceReadOnly || !updated.Protected || updated.ChangeApprovalRequired {
+		t.Fatalf("environment update lost metadata or enabled retired changeApprovalRequired: %+v", updated)
 	}
 	var selection environmentView
 	request("POST", testNativeAPI+"/session/environment", map[string]string{"environmentId": production.ID}, admin, 200, &selection)
@@ -1199,36 +1199,24 @@ func TestParameterImportRechecksApplicationGrantAndRoute(t *testing.T) {
 	if accepted["data"] != "成功导入1个文件" {
 		t.Fatal("fixture was not accepted before app restriction")
 	}
-	app := testSystemEnvironments + "/main/apps/bound-app/access"
-	var current portalInput
-	identityRequest(t, handler, "GET", app, nil, admin, 200, &current)
-	identityRequest(t, handler, "PUT", app, portalInput{"revision": current["revision"], "restricted": true, "users": []string{}}, admin, 200, nil)
+	// Z7: app-access and runtime policy management endpoints are retired (404);
+	// parameter import rechecks the actor's active environment membership level.
+	appAccess := testSystemEnvironments + "/main/apps/bound-app/access"
+	identityRequest(t, handler, "GET", appAccess, nil, admin, 404, nil)
+	identityRequest(t, handler, "PUT", appAccess, portalInput{"revision": 1, "restricted": true, "users": []string{}}, admin, 404, nil)
+	identityRequest(t, handler, "GET", testSystemEnvironments+"/main/policies/rolesmanager", nil, admin, 404, nil)
+
+	memberPath := testSystemEnvironments + "/main/members/" + operator.ID
+	identityRequest(t, handler, "PUT", memberPath, map[string]string{"level": "read"}, admin, 200, nil)
 	if did, err := s.ProcessParameterImports(t.Context()); !did || err != nil || calls.Load() != 0 {
-		t.Fatal("application grant change allowed an object read", did, err, calls.Load())
+		t.Fatal("downgraded membership level allowed an object read", did, err, calls.Load())
 	}
-	identityRequest(t, handler, "POST", path, file, user, 200, &accepted)
-	if accepted["code"] != "5000" {
-		t.Fatal("restricted application accepted an ungranted actor")
-	}
-	identityRequest(t, handler, "GET", app, nil, admin, 200, &current)
-	identityRequest(t, handler, "PUT", app, portalInput{"revision": current["revision"], "restricted": true, "users": []string{operator.ID}}, admin, 200, nil)
+	identityRequest(t, handler, "POST", path, file, user, 403, nil)
+
+	identityRequest(t, handler, "PUT", memberPath, map[string]string{"level": "operate"}, admin, 200, nil)
 	identityRequest(t, handler, "POST", path, file, user, 200, &accepted)
 	if accepted["data"] != "成功导入1个文件" {
-		t.Fatal("restored application grant did not admit")
-	}
-	if _, err := s.DB.Exec(`INSERT INTO iam_policy_env_bindings(env,source,source_name,name,enabled,creator,updater)
- VALUES('main','protected-test','fixture','fixture',false,'initial-admin','initial-admin')`); err != nil {
-		t.Fatal(err)
-	}
-	if did, err := s.ProcessParameterImports(t.Context()); !did || err != nil || calls.Load() != 0 {
-		t.Fatal("disabled runtime route policy allowed an object read", did, err, calls.Load())
-	}
-	if _, err := s.DB.Exec(`UPDATE iam_policy_env_bindings SET enabled=true WHERE env='main' AND source='protected-test'`); err != nil {
-		t.Fatal(err)
-	}
-	identityRequest(t, handler, "POST", path, file, user, 200, &accepted)
-	if accepted["data"] != "成功导入1个文件" {
-		t.Fatal("restored route policy did not admit")
+		t.Fatal("restored operate membership did not admit import")
 	}
 	if did, err := s.ProcessParameterImports(t.Context()); !did || err != nil || calls.Load() != 1 {
 		t.Fatal("permitted object read did not complete exactly once", did, err, calls.Load())

@@ -1398,7 +1398,7 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	}
 
 	// =========================================================================
-	// 2. Protected Target Change Policy Across ALL 3 Deploy Paths (方案 6.7)
+	// 2. Direct Deploy Paths & Retired Change-Plan Write Endpoints (Z4 / Z7)
 	// =========================================================================
 	execSQL(`INSERT INTO env_targets(project_id,slug,name,protected) VALUES('main','production','生产',true)
  ON CONFLICT(project_id,slug) DO UPDATE SET protected=true`)
@@ -1406,16 +1406,42 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
   ('p409-prod-node','main','prod-host-01','production','10.49.0.10',$1,now()),
   ('p409-stg-node','main','stg-host-01','staging','10.49.0.20',$2,now())`, releaseHash([]byte("tok-prod-p409")), releaseHash([]byte("tok-stg-p409")))
 
-	// Path 1 (Release): direct release to protected target "production" is rejected.
-	relDeny := doJSON("POST", "/api/v1/environments/main/releases", map[string]any{
-		"name": "direct-prod-release", "application": "billing-svc", "environment": "production",
-		"artifactId": "exec-art-1", "configVersionId": "exec-cfgv-prod", "nodeIds": []string{"p409-prod-node"},
-	}, opCookie, nil)
-	if relDeny.Code != 403 && relDeny.Code != 409 && relDeny.Code != 400 {
-		t.Fatalf("expected direct release to protected target to be denied, got HTTP %d: %s", relDeny.Code, relDeny.Body.String())
+	// Z7: change-plan write endpoints are retired (404); read-only GET /changes remains (200).
+	chgCreateRec := doJSON("POST", "/api/v1/environments/main/changes", changeSpec{
+		Name:            "生产保护目标变更单",
+		Application:     "billing-svc",
+		Environment:     "production",
+		ArtifactID:      "exec-art-1",
+		ConfigVersionID: "exec-cfgv-prod",
+		Rationale:       "P4-09 受保护目标变更验收",
+		Acceptance:      "部署完成且运行正常",
+		Batches:         [][]string{{"p409-prod-node"}},
+	}, opCookie, map[string]string{"Idempotency-Key": "p409-chg-1"})
+	if chgCreateRec.Code != 404 {
+		t.Fatalf("Z7: expected POST /changes to return 404, got HTTP %d %s", chgCreateRec.Code, chgCreateRec.Body.String())
+	}
+	if rec := doJSON("PATCH", "/api/v1/environments/main/changes/c-retired", map[string]any{"rationale": "retired"}, opCookie, nil); rec.Code != 404 {
+		t.Fatalf("Z7: expected PATCH /changes/{id} to return 404, got HTTP %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := doJSON("POST", "/api/v1/environments/main/changes/c-retired/actions", map[string]any{
+		"action": "approve", "reason": "retired", "revision": 1,
+	}, admin, map[string]string{"Idempotency-Key": "p409-chg-approve"}); rec.Code != 404 {
+		t.Fatalf("Z7: expected POST /changes/{id}/actions to return 404, got HTTP %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := doJSON("GET", "/api/v1/environments/main/changes", nil, viewerCookie, nil); rec.Code != 200 {
+		t.Fatalf("Z7: expected read-only GET /changes to return 200, got HTTP %d %s", rec.Code, rec.Body.String())
 	}
 
-	// Create a simple deploy template + a pending change plan for "production".
+	// Path 1 (Release): direct release targeting "production" succeeds without a change plan.
+	relOK := doJSON("POST", "/api/v1/environments/main/releases", map[string]any{
+		"name": "direct-prod-release", "application": "billing-svc", "environment": "production",
+		"artifactId": "exec-art-1", "configVersionId": "exec-cfgv-prod", "nodeIds": []string{"p409-prod-node"},
+	}, opCookie, map[string]string{"Idempotency-Key": "p409-prod-direct-rel"})
+	if relOK.Code != 201 {
+		t.Fatalf("expected direct release targeting production to succeed (201) under Z4/Z7, got HTTP %d: %s", relOK.Code, relOK.Body.String())
+	}
+
+	// Path 2 (Deploy Stack): create a simple deploy template and deploy directly to "production" without changePlanId.
 	saveTplRec := doJSON("POST", contract.Prefix+"/save", map[string]any{
 		"amName": "protected-tpl", "amVersion": "1.0", "amType": "app", "share": "N",
 		"steps": []map[string]any{{"stepType": "startStep", "stepName": "继续部署"}},
@@ -1427,79 +1453,26 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	}
 	tplID := saveTplOut["data"].(string)
 
-	// Create a change plan for production (still submitted/unapproved first).
-	var createdChange struct {
-		ID string `json:"id"`
-	}
-	chgRec := doJSON("POST", "/api/v1/environments/main/changes", changeSpec{
-		Name:            "生产保护目标变更单",
-		Application:     "billing-svc",
-		Environment:     "production",
-		ArtifactID:      "exec-art-1",
-		ConfigVersionID: "exec-cfgv-prod",
-		Rationale:       "P4-09 受保护目标变更验收",
-		Acceptance:      "部署完成且运行正常",
-		Batches:         [][]string{{"p409-prod-node"}},
-	}, opCookie, map[string]string{"Idempotency-Key": "p409-chg-1"})
-	if chgRec.Code != 201 {
-		t.Fatalf("create change plan failed: HTTP %d %s", chgRec.Code, chgRec.Body.String())
-	}
-	_ = json.Unmarshal(chgRec.Body.Bytes(), &createdChange)
-
-	// Path 2 (Deploy Stack): targeting protected "production" without changePlanId -> rejected; with unapproved changePlanId -> rejected!
-	stackDenyNoChange := doJSON("POST", contract.DeployPrefix+"/deployApp", map[string]any{
-		"jobName": "prod-stack-no-change", "amId": tplID, "regions": "global", "timeOut": "60",
-		"targetEnvironment": "production",
-	}, admin, nil)
-	var stackDenyOut map[string]any
-	_ = json.Unmarshal(stackDenyNoChange.Body.Bytes(), &stackDenyOut)
-	if stackDenyOut["code"] == "200" {
-		t.Fatalf("expected deployApp on protected target without change plan to fail: %+v", stackDenyOut)
-	}
-
-	stackDenyPending := doJSON("POST", contract.DeployPrefix+"/deployApp", map[string]any{
-		"jobName": "prod-stack-pending-change", "amId": tplID, "regions": "global", "timeOut": "60",
-		"targetEnvironment": "production", "changePlanId": createdChange.ID,
-	}, admin, nil)
-	_ = json.Unmarshal(stackDenyPending.Body.Bytes(), &stackDenyOut)
-	if stackDenyOut["code"] == "200" {
-		t.Fatalf("expected deployApp with unapproved change plan to fail: %+v", stackDenyOut)
-	}
-
-	// Independent approver (admin) approves the change plan -> deployApp now succeeds!
-	approveRec := doJSON("POST", "/api/v1/environments/main/changes/"+createdChange.ID+"/actions", map[string]any{
-		"action": "approve", "reason": "生产变更审批通过", "revision": 1,
-	}, admin, map[string]string{"Idempotency-Key": "p409-chg-approve"})
-	if approveRec.Code != 200 {
-		t.Fatalf("approve change plan failed: HTTP %d %s", approveRec.Code, approveRec.Body.String())
-	}
-
 	stackOK := doJSON("POST", contract.DeployPrefix+"/deployApp", map[string]any{
-		"jobName": "prod-stack-approved", "amId": tplID, "regions": "global", "timeOut": "60",
-		"targetEnvironment": "production", "changePlanId": createdChange.ID,
+		"jobName": "prod-stack-direct", "amId": tplID, "regions": "global", "timeOut": "60",
+		"targetEnvironment": "production",
 	}, admin, nil)
 	var stackOKOut map[string]any
 	_ = json.Unmarshal(stackOK.Body.Bytes(), &stackOKOut)
 	if stackOKOut["code"] != "200" {
-		t.Fatalf("expected deployApp with approved change plan to succeed, got: %s", stackOK.Body.String())
+		t.Fatalf("expected deployApp targeting production without change plan to succeed under Z4/Z7, got: %s", stackOK.Body.String())
 	}
 
-	// Path 3 (Delivery Engineering Service Deploy): template deploy targeting protected "production".
+	// Path 3 (Delivery Engineering Service Deploy): template deploy targeting "production" succeeds directly without changePlanId.
 	if _, err := envDB.Exec(`INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
  VALUES('p409-svc-prod','exec-proj-1',$1,'prod-svc','protected-tpl','main','appDeploy','M1',1,'suspend',$2)`, tplID, `{"id":"`+tplID+`","appid":"main","deployMode":"template","targetEnvironment":"production"}`); err != nil {
 		t.Fatal(err)
 	}
-	engDeny := doJSON("POST", engineeringAPI+"/start/deploy/single?projectId=exec-proj-1&deployLevel=M1&id=p409-svc-prod", nil, admin, nil)
-	var engDenyOut map[string]any
-	_ = json.Unmarshal(engDeny.Body.Bytes(), &engDenyOut)
-	if engDenyOut["code"] == "200" {
-		t.Fatalf("expected engineering template deploy to protected target without changePlanId to be denied: %+v", engDenyOut)
-	}
-	engOK := doJSON("POST", engineeringAPI+"/start/deploy/single?projectId=exec-proj-1&deployLevel=M1&id=p409-svc-prod&changePlanId="+createdChange.ID, nil, admin, nil)
+	engOK := doJSON("POST", engineeringAPI+"/start/deploy/single?projectId=exec-proj-1&deployLevel=M1&id=p409-svc-prod", nil, admin, nil)
 	var engOKOut map[string]any
 	_ = json.Unmarshal(engOK.Body.Bytes(), &engOKOut)
 	if engOKOut["code"] != "200" {
-		t.Fatalf("expected engineering template deploy with approved changePlanId to succeed: %s", engOK.Body.String())
+		t.Fatalf("expected engineering template deploy targeting production without change plan to succeed under Z4/Z7: %s", engOK.Body.String())
 	}
 
 	// =========================================================================
@@ -1572,27 +1545,20 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	}
 
 	// =========================================================================
-	// 4. Unified High-Risk Approval Policies Across ALL 6 Paths (方案 6.7 / 7.3)
+	// 4. Retired Approval Policies (404) & Direct Execution Across All 5 Ops Paths (Z4 / Z7)
 	// =========================================================================
-	setPolicy := func(op string, enabled bool) {
-		t.Helper()
+	identityRequest(t, h, "GET", "/api/v1/environments/main/approval-policies", nil, admin, 404, nil)
+	for _, op := range []string{"file.dispatch", "file.collect", "command.run", "template.script", "stack.command"} {
 		identityRequest(t, h, "PUT", "/api/v1/environments/main/approval-policies/"+op, map[string]any{
-			"enabled": enabled, "ttlHours": 24,
-		}, admin, 200, nil)
+			"enabled": true, "ttlHours": 24,
+		}, admin, 404, nil)
 	}
-	requestAndApproveRisk := func(op, resource string) string {
-		t.Helper()
-		var created map[string]any
-		identityRequest(t, h, "POST", "/api/v1/environments/main/approvals/operation-risk", map[string]any{
-			"operation": op, "resource": resource, "reason": "P4-09 验收测试审批",
-		}, opCookie, 201, &created)
-		orderID := created["id"].(string)
-		// Independent approver (admin) approves opUser's request.
-		identityRequest(t, h, "POST", "/api/v1/environments/main/approvals/operation_risk/"+orderID+"/decision", map[string]any{
-			"action": "approve", "reason": "核验无误，同意放行",
-		}, admin, 200, nil)
-		return orderID
-	}
+	identityRequest(t, h, "POST", "/api/v1/environments/main/approvals/operation-risk", map[string]any{
+		"operation": "command.run", "resource": "stg-host-01", "reason": "retired",
+	}, opCookie, 404, nil)
+	identityRequest(t, h, "POST", "/api/v1/environments/main/approvals/operation_risk/ord-1/decision", map[string]any{
+		"action": "approve", "reason": "retired",
+	}, admin, 404, nil)
 
 	// Seed approved script + file in unified software_artifacts + transfer_file + stack for ops/deploy tests.
 	const approvedScript = "echo p409-approved-ok"
@@ -1606,10 +1572,8 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	execSQL(`INSERT INTO ops_node_script_sync(node_id,project_id,node_name,synced_revision,synced_digests)
  SELECT id, project_id, name, 1, jsonb_build_array($1::text) FROM node_agents WHERE project_id='main'`, approvedDigest)
 
-	// Path 4a-4e (Z4): sendfile, pushfile, runscript, template.script, and stack.command all execute
-	// directly WITHOUT any X-Approval-Order-Id even when legacy risk policies are enabled!
-	_ = requestAndApproveRisk
-	setPolicy("file.dispatch", true)
+	// Path 4a-4e (Z4/Z7): sendfile, pushfile, runscript, template.script, and stack.command all execute
+	// directly WITHOUT any X-Approval-Order-Id or approval policy!
 	backupFalse := false
 	jobMode := 0
 	sendPayload := basicJobInput{
@@ -1621,36 +1585,30 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 		},
 	}
 	if rec := doJSON("POST", httpx.LegacyPrefix+"/foundation/api/basicom/sendfile/start", sendPayload, opCookie, nil); rec.Code != 200 {
-		t.Fatalf("expected sendfile without approval order to succeed under Z4, got HTTP %d: %s", rec.Code, rec.Body.String())
+		t.Fatalf("expected sendfile without approval order to succeed under Z4/Z7, got HTTP %d: %s", rec.Code, rec.Body.String())
 	}
-	setPolicy("file.dispatch", false)
 
 	// Path 4b: file.collect (pushfile)
-	setPolicy("file.collect", true)
 	collectPayload := basicJobInput{
 		Name: "p409-collect", Type: "file", Mode: &jobMode, User: "root", Timeout: 300, AgentTag: 0,
 		Servers:    []basicServer{{HostName: "stg-host-01", Address: "10.49.0.20"}},
 		Parameters: basicParameters{Path: "/var/log/demo.log"},
 	}
 	if rec := doJSON("POST", httpx.LegacyPrefix+"/foundation/api/basicom/pushfile/start", collectPayload, opCookie, nil); rec.Code != 200 {
-		t.Fatalf("expected pushfile without approval order to succeed under Z4, got HTTP %d: %s", rec.Code, rec.Body.String())
+		t.Fatalf("expected pushfile without approval order to succeed under Z4/Z7, got HTTP %d: %s", rec.Code, rec.Body.String())
 	}
-	setPolicy("file.collect", false)
 
 	// Path 4c: command.run (runscript)
-	setPolicy("command.run", true)
 	cmdPayload := basicJobInput{
 		Name: "p409-cmd", Type: "script", Mode: &jobMode, User: "root", Timeout: 300, AgentTag: 0,
 		Servers:    []basicServer{{HostName: "stg-host-01", Address: "10.49.0.20"}},
 		Parameters: basicParameters{ScriptType: "shell", Script: approvedScript},
 	}
 	if rec := doJSON("POST", httpx.LegacyPrefix+"/foundation/api/basicom/runscript/start", cmdPayload, opCookie, nil); rec.Code != 200 {
-		t.Fatalf("expected runscript without approval order to succeed under Z4, got HTTP %d: %s", rec.Code, rec.Body.String())
+		t.Fatalf("expected runscript without approval order to succeed under Z4/Z7, got HTTP %d: %s", rec.Code, rec.Body.String())
 	}
-	setPolicy("command.run", false)
 
 	// Path 4d: template.script
-	setPolicy("template.script", true)
 	scriptTplRec := doJSON("POST", contract.Prefix+"/save", map[string]any{
 		"amName": "p409-script-tpl", "amVersion": "1.0", "amType": "app", "share": "N",
 		"steps": []map[string]any{{
@@ -1670,12 +1628,10 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	}, opCookie, nil)
 	_ = json.Unmarshal(tplScriptOK.Body.Bytes(), &tplScriptOut)
 	if tplScriptOut["code"] != "200" {
-		t.Fatalf("expected template script step without approval order to succeed under Z4: %s", tplScriptOK.Body.String())
+		t.Fatalf("expected template script step without approval order to succeed under Z4/Z7: %s", tplScriptOK.Body.String())
 	}
-	setPolicy("template.script", false)
 
 	// Path 4e: stack.command
-	setPolicy("stack.command", true)
 	identityRequest(t, h, "PUT", "/api/v1/environments/main/deploy/templates/"+scriptTplID+"/stack-ops", map[string]any{
 		"commands": []map[string]any{{
 			"commandName": "reload-svc", "scriptId": "p409-script-1", "execUser": "root", "timeoutSeconds": 60,
@@ -1693,9 +1649,8 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	}, admin2Cookie, nil)
 	_ = json.Unmarshal(stackCmdOK.Body.Bytes(), &stackCmdOut)
 	if stackCmdOut["code"] != "200" {
-		t.Fatalf("expected stack command without approval order to succeed under Z4: %s", stackCmdOK.Body.String())
+		t.Fatalf("expected stack command without approval order to succeed under Z4/Z7: %s", stackCmdOK.Body.String())
 	}
-	setPolicy("stack.command", false)
 }
 
 func TestProtectedTargetActualHostEnforcementAcrossAllDeployPaths(t *testing.T) {

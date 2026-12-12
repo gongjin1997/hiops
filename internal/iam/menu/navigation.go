@@ -59,12 +59,11 @@ type SystemMenuSettingView struct {
 	ShowOrder   int    `json:"showOrder"`
 }
 
-// CanonicalNavigationDefs returns the exact 12 top-level and 42 second-level menus from DESIGN.md §2.3.
+// CanonicalNavigationDefs returns the exact 11 top-level and 42 second-level menus from DESIGN.md §2.3.
 func CanonicalNavigationDefs() []NavigationItemDef {
 	return []NavigationItemDef{
-		// 12 top-level menus (all 4 Chinese chars, paths per DESIGN.md §2.8)
+		// 11 top-level menus (all 4 Chinese chars, paths per DESIGN.md §2.8)
 		{Key: "overview", DefaultName: "运维总览", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/home", AnyEnvRead: true, DefaultOrder: 10},
-		{Key: "approvals", DefaultName: "审批中心", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/approvals", RequiredAnyOf: []string{perm.PermApprovalRequestCreate, perm.PermApprovalRequestDecide}, DefaultOrder: 20},
 		{Key: "delivery", DefaultName: "交付管理", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/delivery", DefaultOrder: 30},
 		{Key: "release", DefaultName: "发布管理", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/release", DefaultOrder: 40},
 		{Key: "deploy", DefaultName: "应用部署", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/apps", DefaultOrder: 50},
@@ -127,10 +126,9 @@ func CanonicalNavigationDefs() []NavigationItemDef {
 		{Key: "observe.metrics", ParentKey: "observe", DefaultName: "运行指标", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/monitor/metrics", RequiredAnyOf: []string{perm.PermObserveMetricRead}, DefaultOrder: 20},
 		{Key: "observe.checks", ParentKey: "observe", DefaultName: "服务检查", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/monitor/checks", RequiredAnyOf: []string{perm.PermObserveMetricRead}, DefaultOrder: 30},
 
-		// 系统管理 (8)
+		// 系统管理 (7)
 		{Key: "system.environments", ParentKey: "system", DefaultName: "环境管理", Scope: perm.ScopePlatform, Path: "/console/admin/environments", RequiredAnyOf: []string{perm.PermSystemEnvironmentRead}, DefaultOrder: 10},
 		{Key: "system.users", ParentKey: "system", DefaultName: "用户管理", Scope: perm.ScopePlatform, Path: "/console/admin/users", RequiredAnyOf: []string{perm.PermSystemUserRead}, DefaultOrder: 20},
-		{Key: "system.roles", ParentKey: "system", DefaultName: "角色权限", Scope: perm.ScopePlatform, Path: "/console/admin/roles", RequiredAnyOf: []string{perm.PermSystemRoleRead}, DefaultOrder: 30},
 		{Key: "system.tokens", ParentKey: "system", DefaultName: "访问令牌", Scope: perm.ScopePlatform, Path: "/console/admin/tokens", RequiredAnyOf: []string{perm.PermSystemUserRead}, DefaultOrder: 40},
 		{Key: "system.menus", ParentKey: "system", DefaultName: "菜单管理", Scope: perm.ScopePlatform, Path: "/console/admin/menus", RequiredAnyOf: []string{perm.PermSystemMenuWrite}, DefaultOrder: 50},
 		{Key: "system.integrations", ParentKey: "system", DefaultName: "集成配置", Scope: perm.ScopePlatform, Path: "/console/admin/integrations", RequiredAnyOf: []string{perm.PermSystemIntegrationRead}, DefaultOrder: 60},

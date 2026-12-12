@@ -33,8 +33,6 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 	})
 	envDB := mainEnvDB(t, server)
 	admin := loginProjectionUser(t, handler, "admin")
-	approver := loginProjectionUser(t, handler, grantProjectionUser(t, handler, admin, "main", "foundation-approver", "admin").Username)
-	operator := loginProjectionUser(t, handler, grantProjectionUser(t, handler, admin, "main", "foundation-operator", "operator").Username)
 	child := createProjectionEnvironment(t, handler, admin, "Foundation 另一环境")
 	sibling, err := server.legacyEnvironment(t.Context(), child)
 	if err != nil {
@@ -180,48 +178,11 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 	// child environment's Salt target.
 	addNode("main", foreign.host)
 
+	// Z7: operation-risk approval policy route is retired (404); sendfile executes directly without risk grants.
 	endpoint := testNativeAPI + "/environments/main/operation-risk"
-	call(admin, "PUT", endpoint+"/policy/"+approval.RiskSendFile, "main", httpx.PortalInput{"enabled": true}, 200)
-	makeGrant := func(cookie *http.Cookie, reason string) (string, string, *http.Cookie) {
-		t.Helper()
-		input := approval.RiskOrderInput{Operation: approval.RiskSendFile, Resource: mainApp, RuleID: 2, Reason: reason}
-		out := decode(call(cookie, "POST", endpoint, "main", input, 201))
-		order := out["processNumber"].(string)
-		call(approver, "POST", endpoint+"/"+order+"/decision", "main", approval.RiskDecision{Status: "approved", Reason: "reviewed fixture"}, 200)
-		init := call(cookie, "POST", approval.LegacyRiskAPI+"/initialization", "main",
-			httpx.PortalInput{"data": httpx.PortalInput{"attributes": httpx.PortalInput{"invokingMethod": approval.RiskLegacyFileMethod, "objectList": []string{mainApp}, "projectId": mainApp}}}, 200)
-		var method *http.Cookie
-		for _, c := range init.Result().Cookies() {
-			if c.Name == httpx.LegacyRiskAPICodeCookie {
-				method = c
-			}
-		}
-		if method == nil {
-			t.Fatal("risk method cookie missing")
-		}
-		payload, err := json.Marshal(httpx.PortalInput{"data": httpx.PortalInput{"attributes": httpx.PortalInput{
-			"processNumber": order, "resourcesObjects": []string{mainApp}, "rulesId": "2",
-		}}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		r := httptest.NewRequest("POST", approval.LegacyRiskAPI+"/"+httpx.LegacyRiskCheckSegment, bytes.NewReader(payload))
-		r.Header.Set("Content-Type", "application/json")
-		r.Header.Set("X-HiOPS-Environment", "main")
-		r.AddCookie(cookie)
-		r.AddCookie(method)
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, r)
-		token := w.Header().Get(httpx.LegacyRiskTokenHeader)
-		if w.Code != 200 || token == "" || decode(w)["data"] != "Success" {
-			t.Fatalf("risk credential not issued: %s", w.Body)
-		}
-		return order, token, method
-	}
-	order, grant, method := makeGrant(admin, "verify exact Foundation file scope")
-	operatorOrder, _, _ := makeGrant(operator, "operator without Salt permission")
+	call(admin, "PUT", endpoint+"/policy/"+approval.RiskSendFile, "main", httpx.PortalInput{"enabled": true}, 404)
 	parallel, serial, backup := 0, 1, true
-	base := ops.BasicJobInput{Name: "normal-distribution", Type: "file", Mode: &serial, Timeout: 300, ApplyType: 2, Reference: order,
+	base := ops.BasicJobInput{Name: "normal-distribution", Type: "file", Mode: &serial, Timeout: 300, ApplyType: 2, Reference: "0",
 		Parameters: ops.BasicParameters{Mode: "0640", Name: "runtime.json", Destination: destination, Replace: &backup, Source: "ManualUpload", Package: file}}
 	request := func(cookie, method *http.Cookie, token, environment, route, key string, input ops.BasicJobInput) *httptest.ResponseRecorder {
 		payload, _ := json.Marshal(input)
@@ -242,7 +203,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 	}
 	checkRejected := func(label, wantMessage string, in ops.BasicJobInput) {
 		t.Helper()
-		w := request(admin, method, grant, "main", route, label, in)
+		w := request(admin, nil, "", "main", route, label, in)
 		out := decode(w)
 		if w.Code != 200 || out["code"] != "201" || out["message"] != wantMessage || out["data"] != nil {
 			t.Fatalf("%s: HTTP %d %s", label, w.Code, w.Body)
@@ -284,13 +245,11 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 	control(envDB, `UPDATE software_transfer_files SET sha256=sha256(contents) WHERE appid=$1 AND pathname=$2`, mainApp, object)
 
 	var count int
-	var consumed bool
 	err = envDB.QueryRow(`SELECT (SELECT count(*) FROM ops_jobs) + (SELECT count(*) FROM ops_basic_targets) +
- (SELECT count(*) FROM node_basic_salt_targets) + (SELECT count(*) FROM audit_env_events WHERE action='basicom.sendfile'),
- EXISTS(SELECT 1 FROM approval_risk_orders WHERE id IN ($1,$2) AND consumed_at IS NOT NULL)`, order, operatorOrder).
-		Scan(&count, &consumed)
-	if err != nil || count != 0 || consumed {
-		t.Fatalf("failed all-target admission left business records or consumed approval: %d %t %v", count, consumed, err)
+ (SELECT count(*) FROM node_basic_salt_targets) + (SELECT count(*) FROM audit_env_events WHERE action='basicom.sendfile')`).
+		Scan(&count)
+	if err != nil || count != 0 {
+		t.Fatalf("failed all-target admission left business records: %d %v", count, err)
 	}
 
 	in = base
@@ -298,7 +257,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 	var attempts [2]*httptest.ResponseRecorder
 	var wg sync.WaitGroup
 	for i := range attempts {
-		wg.Go(func() { attempts[i] = request(admin, method, grant, "main", route, "serial-salt-first", in) })
+		wg.Go(func() { attempts[i] = request(admin, nil, "", "main", route, "serial-salt-first", in) })
 	}
 	wg.Wait()
 	var job string
@@ -315,7 +274,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 	}
 	changed := in
 	changed.Servers = []ops.BasicServer{native, salt.host}
-	w := request(admin, method, grant, "main", route, "serial-salt-first", changed)
+	w := request(admin, nil, "", "main", route, "serial-salt-first", changed)
 	if w.Code != 409 {
 		t.Fatalf("same key accepted a different target order: HTTP %d %s", w.Code, w.Body)
 	}
@@ -383,7 +342,6 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 		t.Fatalf("child target was not stored independently: %d %v", count, err)
 	}
 
-	call(admin, "PUT", endpoint+"/policy/"+approval.RiskSendFile, "main", httpx.PortalInput{"enabled": false}, 200)
 	in.Reference = "0"
 	in.Parameters = base.Parameters
 	in.Servers = []ops.BasicServer{native, salt.host}

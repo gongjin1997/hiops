@@ -26,7 +26,6 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 	const dir, name = "/opt/hiops/files/access-fixture", "settings.yml"
 	const selector = contract.StackPrefix + "/querAppConfig"
 	const deploy = contract.StackStatusDeployPath
-	const iac = contract.DeployPrefix + "/deployApp"
 	const source = configcenter.ConfigPrefix + "queryAppConfig"
 	const writeSource = configcenter.ConfigPrefix + "manAppConfig"
 	const original = "fixture: owned-synthetic-content\n"
@@ -72,14 +71,6 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 		_, result := call(method, route, body, cookies, nil, 200)
 		if result["code"] != "200" {
 			t.Fatalf("%s %s rejected: %v", method, route, result["code"])
-		}
-		return result
-	}
-	policy := func(path string, body httpx.PortalInput) httpx.PortalInput {
-		t.Helper()
-		_, result := call(http.MethodPost, testSystemEnvironments+"/main/policies/"+path, body, root, nil, 200)
-		if result["status"] != "0000" {
-			t.Fatalf("system policy %s failed: %v", path, result["status"])
 		}
 		return result
 	}
@@ -136,29 +127,8 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 		registered[id] = rule
 	}
 
-	type grant struct{ id any }
-	operatorRole := policy("rolesmanager", httpx.PortalInput{"roleCode": "fixture.stack.config.write", "roleName": "Fixture publication"})["id"]
-	readerRole := policy("rolesmanager", httpx.PortalInput{"roleCode": "fixture.stack.config.read", "roleName": "Fixture source read"})["id"]
-	perms := map[string]grant{}
-	for _, route := range []struct{ key, method, path string }{
-		{"stack", http.MethodPost, deploy}, {"iac", http.MethodPost, iac}, {"source", http.MethodGet, source},
-	} {
-		id := policy("permmanager", httpx.PortalInput{"permCode": "fixture.stack.config." + route.key, "permName": "Fixture " + route.key})["id"]
-		policy("authManager/add", httpx.PortalInput{"uriPattern": route.path, "method": route.method, "permId": id})
-		perms[route.key] = grant{id}
-	}
-	assign := func(role any, keys ...string) {
-		t.Helper()
-		entries := make([]httpx.PortalInput, 0, len(keys))
-		for _, key := range keys {
-			entries = append(entries, httpx.PortalInput{"permId": perms[key].id})
-		}
-		policy("rolepermmanager/updatePermListForRole", httpx.PortalInput{"id": role, "rolePermList": entries})
-	}
-	policy("userrolemanager", httpx.PortalInput{"roleId": operatorRole, "userId": operator.ID})
-	policy("userrolemanager", httpx.PortalInput{"roleId": readerRole, "userId": reader.ID})
-	assign(operatorRole, "stack", "iac", "source")
-	assign(readerRole, "source")
+	// Z7: legacy business policy endpoints are retired (404).
+	call(http.MethodPost, testSystemEnvironments+"/main/policies/rolesmanager", httpx.PortalInput{"roleCode": "fixture.stack.config.write"}, root, nil, 404)
 
 	inspectSelector := func(cookies []*http.Cookie, filter httpx.PortalInput, n, expectedContent int) {
 		t.Helper()
@@ -200,8 +170,7 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 		t.Fatal("authorized environment administrator did not receive the current configuration")
 	}
 	call(http.MethodHead, source+"?confId="+conf, nil, readers, nil, 200)
-	// Z3: legacy iam_policy_rules no longer revokes LevelManage access.
-	assign(readerRole)
+	// Z3: LevelManage admin retains config read directly.
 	inspectSelector(readers, httpx.PortalInput{"groupName": "fixture-main"}, 1, 1)
 	if result := ok(http.MethodGet, source+"?confId="+conf, nil, readers); !strings.Contains(engineering.Marshal(result), "owned-synthetic-content") {
 		t.Fatal("LevelManage admin must retain config read under Z3")
@@ -248,10 +217,10 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 	submit(outsideApp, owners, nil, 200, "201")
 	assertJobs(0)
 
-	// Z4: even when legacy risk policy is enabled, stack config delivery executes directly without approval order,
+	// Z7: operation-risk policy endpoint is retired (404); stack config delivery executes directly without approval order,
 	// and rolls back atomically if persisting the work row fails.
 	const riskAPI = httpx.LegacyPrefix + "/api/v1/projects/main/operation-risk"
-	call(http.MethodPut, riskAPI+"/policy/"+approval.RiskSendFile, httpx.PortalInput{"enabled": true}, root, nil, 200)
+	call(http.MethodPut, riskAPI+"/policy/"+approval.RiskSendFile, httpx.PortalInput{"enabled": true}, root, nil, 404)
 	execEnv(`CREATE FUNCTION fixture_reject_stack_work() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN RAISE EXCEPTION 'fixture work row rejection'; END $$;
  CREATE TRIGGER fixture_reject_stack_work BEFORE INSERT ON deploy_stack_config_works FOR EACH ROW EXECUTE FUNCTION fixture_reject_stack_work()`)

@@ -55,8 +55,8 @@ func TestLegacyRiskApprovalProtectsInstallationHistory(t *testing.T) {
 		}
 		return out
 	}
-	// Even if legacy risk policy row is enabled, Z4 removes high-risk approval blocking.
-	request("PUT", api+"/policy/"+approval.RiskClearInstallation, httpx.PortalInput{"enabled": true}, []*http.Cookie{admin}, 200)
+	// Z7: high-risk operation-risk policy endpoint is retired (404).
+	request("PUT", api+"/policy/"+approval.RiskClearInstallation, httpx.PortalInput{"enabled": true}, []*http.Cookie{admin}, 404)
 	clear := upgrade.InstallationAPI + "/clear/" + install
 	request("DELETE", clear, nil, []*http.Cookie{envAdmin}, 403)
 	res := request("DELETE", clear, nil, []*http.Cookie{admin}, 200)

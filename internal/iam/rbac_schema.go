@@ -719,20 +719,6 @@ ON CONFLICT(project_id, user_id) DO UPDATE SET
 	return err
 }
 
-func syncUserIsAdminFromBindingsTx(ctx context.Context, tx *sql.Tx, userID string) error {
-	if userID == "" {
-		return nil
-	}
-	_, err := tx.ExecContext(ctx, `
-UPDATE iam_users SET is_admin = EXISTS(
-  SELECT 1 FROM iam_bindings b
-  JOIN iam_roles r ON r.id=b.role_id
-  WHERE b.subject_type='user' AND b.subject_id=$1
-    AND b.scope_type='platform' AND r.code=$2
-) WHERE id=$1`, userID, iamperm.RolePlatformAdmin)
-	return err
-}
-
 // RemoveAllUserEnvBindingsTx removes EVERY direct iam_bindings row (both built-in
 // and custom roles across environment, application, and resource scopes) for userID
 // in envID, cleans up dependent session/policy-member pointers, and returns the

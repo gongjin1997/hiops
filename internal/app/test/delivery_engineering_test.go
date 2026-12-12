@@ -516,12 +516,12 @@ func TestEngineeringModelFileApprovalPostgres(t *testing.T) {
 					t.Fatalf("%s: %v, want %s", service, v, want)
 				}
 			}
-			setRisk := func(enabled bool) {
-				call("PUT", risk+"/policy/"+riskSendFile, portalInput{"enabled": enabled}, admins, nil, 200)
-			}
-			// Z4: high-risk approval is removed, so even when legacy risk policy is enabled, submitting without
-			// an approval order succeeds directly for hosts in the environment while stripping forged fields.
-			setRisk(true)
+			// Z7: /operation-risk endpoints are retired (404), and model file delivery executes directly
+			// without high-risk approval for hosts in the environment while stripping forged fields.
+			call("PUT", risk+"/policy/"+riskSendFile, portalInput{"enabled": true}, admins, nil, 404)
+			call("GET", testNativeAPI+"/environments/main/operation-risk/policies", nil, admins, nil, 404)
+			call("PUT", testNativeAPI+"/environments/main/operation-risk/policy/"+riskSendFile, portalInput{"enabled": true}, admins, nil, 404)
+			call("POST", testNativeAPI+"/environments/main/operation-risk/orders", portalInput{"operation": riskSendFile, "resource": target}, owners, nil, 404)
 			submit("foreign", nil, "5000")
 			submit("approved", nil, "200")
 			var run, snapshot string
@@ -540,7 +540,6 @@ func TestEngineeringModelFileApprovalPostgres(t *testing.T) {
 				_ = envDB.QueryRowContext(ctx, "SELECT detail FROM delivery_engineering_items WHERE run_id=$1 AND service='approved'", run).Scan(&detail)
 				t.Fatalf("engineering worker lost its app model's origin: %s %s %v", state, detail, err)
 			}
-			setRisk(false)
 			submit("no-risk", nil, "200")
 			var hasProof bool
 			err = envDB.QueryRowContext(ctx, "SELECT jsonb_exists(inputs,'sealedModelFileApproval') FROM delivery_engineering_items WHERE service='no-risk'").Scan(&hasProof)

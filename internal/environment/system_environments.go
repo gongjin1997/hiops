@@ -330,9 +330,8 @@ func (in systemEnvironmentInput) apply(v *systemEnvironmentView) error {
 	if in.MaintenanceReadOnly != nil {
 		v.MaintenanceReadOnly = *in.MaintenanceReadOnly
 	}
-	if in.ChangeApprovalRequired != nil {
-		v.ChangeApprovalRequired = *in.ChangeApprovalRequired
-	}
+	// Z7 第 1 条：变更审批开关已下线，始终关闭。
+	v.ChangeApprovalRequired = false
 	if in.Name != nil {
 		v.Name = strings.TrimSpace(*in.Name)
 	}
