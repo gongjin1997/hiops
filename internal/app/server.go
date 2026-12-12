@@ -1061,8 +1061,10 @@ func (s *Server) WorkflowService() *workflow.Service {
 
 func (s *Server) ObserveService() *observe.Service {
 	iamSvc := s.IAMService()
+	root := s.platformServer()
 	return &observe.Service{
 		DB:                s.DB,
+		OpenEnvDB:         root.OpenEnvironmentDB,
 		LegacyAPIV1Prefix: legacyAPIV1Prefix,
 		Routes:            s.routes,
 		ProjectAuth:       iamSvc.Project,

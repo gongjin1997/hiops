@@ -361,15 +361,33 @@ func Default() Config {
 	}
 }
 
+// LoadOptions controls optional secret-file tolerance during special CLI flows (such as admin init).
+type LoadOptions struct {
+	// AllowMissingInitialAdminPasswordFile skips os.ErrNotExist when reading
+	// security.initial_admin_password_file so `hiops admin init` can create it at that path (W12).
+	AllowMissingInitialAdminPasswordFile bool
+}
+
 // LoadDefault loads configuration from configPath (or HIOPS_CONFIG_FILE / DefaultConfigPath)
 // and applies overrides from os.Environ().
 func LoadDefault(configPath string) (Config, Secrets, error) {
 	return Load(configPath, os.Environ())
 }
 
+// LoadForInit loads configuration for `hiops admin init`, allowing the configured
+// initial admin password file to not exist yet because init will create it.
+func LoadForInit(configPath string) (Config, Secrets, error) {
+	return LoadWithOptions(configPath, os.Environ(), LoadOptions{AllowMissingInitialAdminPasswordFile: true})
+}
+
 // Load reads YAML configuration, applies HIOPS_* environment overrides,
 // reads *_FILE secrets, and validates all fields.
 func Load(configPath string, environ []string) (Config, Secrets, error) {
+	return LoadWithOptions(configPath, environ, LoadOptions{})
+}
+
+// LoadWithOptions reads YAML configuration, applies HIOPS_* overrides, reads *_FILE secrets, and validates all fields.
+func LoadWithOptions(configPath string, environ []string, opts LoadOptions) (Config, Secrets, error) {
 	envMap, err := parseEnv(environ)
 	if err != nil {
 		return Config{}, Secrets{}, err
@@ -394,7 +412,7 @@ func Load(configPath string, environ []string) (Config, Secrets, error) {
 		return Config{}, Secrets{}, err
 	}
 
-	secrets, err := loadSecrets(cfg)
+	secrets, err := loadSecrets(cfg, opts)
 	if err != nil {
 		return Config{}, Secrets{}, err
 	}
@@ -606,7 +624,7 @@ func ReadSecretFile(label, path string) (string, error) {
 	return strings.TrimRight(string(raw), "\r\n"), nil
 }
 
-func loadSecrets(cfg Config) (Secrets, error) {
+func loadSecrets(cfg Config, opts LoadOptions) (Secrets, error) {
 	var s Secrets
 	var err error
 	s.DatabaseURL = strings.TrimSpace(cfg.Database.URL)
@@ -617,24 +635,29 @@ func loadSecrets(cfg Config) (Secrets, error) {
 	}
 	var credPrev, auditPrev, auditGMPrev string
 	for _, item := range []struct {
-		label string
-		path  string
-		dest  *string
+		label        string
+		path         string
+		dest         *string
+		allowMissing bool
 	}{
-		{"security.initial_admin_password_file", cfg.Security.InitialAdminPasswordFile, &s.InitialAdminPassword},
-		{"security.credential_key_file", cfg.Security.CredentialKeyFile, &s.CredentialKey},
-		{"security.credential_key_previous_file", cfg.Security.CredentialKeyPreviousFile, &credPrev},
-		{"security.config_work_key_file", cfg.Security.ConfigWorkKeyFile, &s.ConfigWorkKey},
-		{"security.config_env_work_keys_file", cfg.Security.ConfigEnvWorkKeysFile, &s.ConfigEnvWorkKeys},
-		{"security.sm4_work_key_file", cfg.Security.SM4WorkKeyFile, &s.SM4WorkKey},
-		{"audit.hmac_key_file", cfg.Audit.HMACKeyFile, &s.AuditHMACKey},
-		{"audit.hmac_key_previous_file", cfg.Audit.HMACKeyPreviousFile, &auditPrev},
-		{"audit.gm_hmac_key_file", cfg.Audit.GMHMACKeyFile, &s.AuditGMHMACKey},
-		{"audit.gm_hmac_key_previous_file", cfg.Audit.GMHMACKeyPreviousFile, &auditGMPrev},
-		{"agent.token_file", cfg.Agent.TokenFile, &s.AgentToken},
+		{"security.initial_admin_password_file", cfg.Security.InitialAdminPasswordFile, &s.InitialAdminPassword, opts.AllowMissingInitialAdminPasswordFile},
+		{"security.credential_key_file", cfg.Security.CredentialKeyFile, &s.CredentialKey, false},
+		{"security.credential_key_previous_file", cfg.Security.CredentialKeyPreviousFile, &credPrev, false},
+		{"security.config_work_key_file", cfg.Security.ConfigWorkKeyFile, &s.ConfigWorkKey, false},
+		{"security.config_env_work_keys_file", cfg.Security.ConfigEnvWorkKeysFile, &s.ConfigEnvWorkKeys, false},
+		{"security.sm4_work_key_file", cfg.Security.SM4WorkKeyFile, &s.SM4WorkKey, false},
+		{"audit.hmac_key_file", cfg.Audit.HMACKeyFile, &s.AuditHMACKey, false},
+		{"audit.hmac_key_previous_file", cfg.Audit.HMACKeyPreviousFile, &auditPrev, false},
+		{"audit.gm_hmac_key_file", cfg.Audit.GMHMACKeyFile, &s.AuditGMHMACKey, false},
+		{"audit.gm_hmac_key_previous_file", cfg.Audit.GMHMACKeyPreviousFile, &auditGMPrev, false},
+		{"agent.token_file", cfg.Agent.TokenFile, &s.AgentToken, false},
 	} {
 		val, err := ReadSecretFile(item.label, item.path)
 		if err != nil {
+			if item.allowMissing && errors.Is(err, os.ErrNotExist) {
+				*item.dest = ""
+				continue
+			}
 			return Secrets{}, err
 		}
 		*item.dest = val

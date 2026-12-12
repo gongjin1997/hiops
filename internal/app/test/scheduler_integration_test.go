@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1177,5 +1178,41 @@ VALUES('run-27-bad','svc-27-bad',0,'waiting','"not-an-object"'::jsonb,'{}'::json
 	}
 	if badState != "unconfirmed" || badSvcStatus != "unconfirmed" || badCount != 5 || !strings.Contains(badDetail, "svc-27-bad") {
 		t.Fatalf("expected svc-27-bad parked in unconfirmed after 5 errors, got state=%q svc=%q count=%d detail=%q", badState, badSvcStatus, badCount, badDetail)
+	}
+}
+
+// TestW12S03AllRegisteredSchedulersOnFreshDBPostgres verifies S03 / W12:
+// On a freshly migrated empty database, every registered scheduler task (including
+// observe.incidents which cleans per-environment gateway_rate_counters) must run
+// without any "relation does not exist" or SQL error.
+func TestW12S03AllRegisteredSchedulersOnFreshDBPostgres(t *testing.T) {
+	dsn := strings.TrimSpace(os.Getenv("HIOPS_TEST_DATABASE_URL"))
+	if dsn == "" {
+		t.Skip("set HIOPS_TEST_DATABASE_URL to run PostgreSQL integration")
+	}
+	ctx := context.Background()
+	db := freshIntegrationDB(t, dsn)
+	srv, err := New(ctx, db, Options{
+		AdminPassword:  "hiops-s03-test-password-123!",
+		EnvironmentDSN: dsn,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer srv.Close()
+
+	if err := srv.ObserveService().SweepIncidents(ctx); err != nil {
+		t.Fatalf("ObserveService.SweepIncidents failed on fresh DB: %v", err)
+	}
+
+	runner := srv.SchedulerRunner()
+	kinds := runner.Kinds()
+	if len(kinds) == 0 {
+		t.Fatal("expected registered scheduler kinds")
+	}
+	for _, k := range kinds {
+		if _, err := runner.ProcessKindOnce(ctx, k.Name); err != nil {
+			t.Errorf("scheduler kind %q failed on fresh DB: %v", k.Name, err)
+		}
 	}
 }

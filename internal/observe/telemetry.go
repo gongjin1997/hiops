@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS incident_history(
 // Service owns telemetry, incident tracking, service checks, and environment overview handlers.
 type Service struct {
 	DB                *sql.DB
+	OpenEnvDB         func(ctx context.Context, envID string) (*sql.DB, error)
 	Routes            *httpx.RouteRegistry
 	LegacyAPIV1Prefix string
 	ProjectAuth       func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
@@ -210,10 +211,34 @@ func (s *Service) sweepIncidents(ctx context.Context) error {
 		if e = s.SyncIncidents(ctx, p); e != nil {
 			return e
 		}
+		if s.OpenEnvDB != nil {
+			envDB, err := s.OpenEnvDB(ctx, p)
+			if err != nil {
+				return err
+			}
+			if envDB != nil {
+				var hasCounters bool
+				if err := envDB.QueryRowContext(ctx, `SELECT to_regclass('gateway_rate_counters') IS NOT NULL`).Scan(&hasCounters); err != nil {
+					return err
+				}
+				if hasCounters {
+					if _, err := envDB.ExecContext(ctx, "DELETE FROM gateway_rate_counters WHERE updated_at<now()-interval '2 days'"); err != nil {
+						return err
+					}
+				}
+			}
+		}
 	}
-	_, e = s.DB.ExecContext(ctx, "DELETE FROM gateway_rate_counters WHERE updated_at<now()-interval '2 days'")
-	if e != nil {
-		return e
+	if s.OpenEnvDB == nil {
+		var hasCounters bool
+		if e = s.DB.QueryRowContext(ctx, `SELECT to_regclass('gateway_rate_counters') IS NOT NULL`).Scan(&hasCounters); e != nil {
+			return e
+		}
+		if hasCounters {
+			if _, e = s.DB.ExecContext(ctx, "DELETE FROM gateway_rate_counters WHERE updated_at<now()-interval '2 days'"); e != nil {
+				return e
+			}
+		}
 	}
 	_, e = s.DB.ExecContext(ctx, "DELETE FROM observe_api_minute_stats WHERE minute<now()-interval '8 days'")
 	return e

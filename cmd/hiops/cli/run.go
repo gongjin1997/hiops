@@ -20,12 +20,88 @@ import (
 	_ "github.com/lib/pq"
 	"hiops/internal/app"
 	"hiops/internal/conf"
+	"hiops/internal/httpx"
 	"hiops/internal/migrate/previous"
 	"hiops/internal/software"
 	"hiops/internal/web"
 )
 
+func isHelpArg(arg string) bool {
+	return arg == "-h" || arg == "--help" || arg == "help"
+}
+
+func writeRootHelp(w io.Writer) error {
+	_, err := io.WriteString(w, `Hand Infra OPS（汉得基础架构运维平台）命令行工具
+
+用法:
+  hiops <子命令> [参数]
+
+子命令:
+  serve     启动一体化服务（HTTP 接口 + 新控制台 + 后台调度器，默认）
+  api       仅启动 HTTP 接口与控制台（不运行后台调度器）
+  worker    仅启动后台调度与任务执行进程
+  migrate   执行数据库架构迁移或从旧版升级迁移
+  admin     平台管理命令（配置检查、初始化管理员、重置口令、密钥轮换、数据校验）
+  version   显示产品版本、构建时间与数据库结构版本
+  help      显示本帮助信息
+
+首次安装常用示例:
+  1. 数据库迁移:   hiops migrate --config /etc/hiops/hiops.yaml
+  2. 初始化管理员: hiops admin init --config /etc/hiops/hiops.yaml --password-file /etc/hiops/initial-admin.pass
+  3. 启动服务:     hiops serve --config /etc/hiops/hiops.yaml
+
+查看子命令参数说明:
+  hiops <子命令> --help
+  hiops admin <子命令> --help
+`)
+	return err
+}
+
+func writeSubcommandHelp(w io.Writer, usage, desc string, fs *flag.FlagSet, examples string) error {
+	if _, err := fmt.Fprintf(w, "%s\n\n用法:\n  %s\n", desc, usage); err != nil {
+		return err
+	}
+	hasFlags := false
+	fs.VisitAll(func(*flag.Flag) { hasFlags = true })
+	if hasFlags {
+		if _, err := io.WriteString(w, "\n参数:\n"); err != nil {
+			return err
+		}
+		fs.VisitAll(func(f *flag.Flag) {
+			def := ""
+			if f.DefValue != "" && f.DefValue != "false" {
+				def = fmt.Sprintf("（默认 %s）", f.DefValue)
+			}
+			_, _ = fmt.Fprintf(w, "  --%-24s %s%s\n", f.Name, f.Usage, def)
+		})
+	}
+	if strings.TrimSpace(examples) != "" {
+		_, _ = fmt.Fprintf(w, "\n示例:\n%s\n", examples)
+	}
+	return nil
+}
+
+func writeVersionInfo(w io.Writer) error {
+	ver, builtAt := httpx.RuntimeBuildInfo()
+	if builtAt == "" {
+		builtAt = "未记录"
+	}
+	migs := app.SchemaMigrations()
+	schemaHead := 0
+	if len(migs) > 0 {
+		schemaHead = migs[len(migs)-1].Version
+	}
+	_, err := fmt.Fprintf(w, "Hand Infra OPS\n产品版本: %s\n构建时间: %s\n数据库结构版本: v%d\n", ver, builtAt, schemaHead)
+	return err
+}
+
 func Run(args []string, stdout io.Writer) error {
+	if len(args) > 0 && isHelpArg(args[0]) {
+		return writeRootHelp(stdout)
+	}
+	if len(args) > 0 && (args[0] == "version" || args[0] == "--version") {
+		return writeVersionInfo(stdout)
+	}
 	mode := "serve"
 	rest := args
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -36,7 +112,7 @@ func Run(args []string, stdout io.Writer) error {
 		return runAdmin(rest, stdout)
 	}
 	if mode != "serve" && mode != "api" && mode != "worker" && mode != "migrate" {
-		return errors.New("用法: hiops [serve|api|worker|migrate|admin] [--config <配置文件>]")
+		return errors.New("用法: hiops [serve|api|worker|migrate|admin|version|help] [--config <配置文件>]")
 	}
 
 	fs := flag.NewFlagSet("hiops "+mode, flag.ContinueOnError)
@@ -56,6 +132,15 @@ func Run(args []string, stdout io.Writer) error {
 		fs.StringVar(&runID, "run-id", "", "指定升级任务编号（用于断点续跑）")
 	}
 	if err := fs.Parse(rest); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			descMap := map[string]string{
+				"serve":   "启动一体化服务（HTTP 接口、新控制台与后台调度器）",
+				"api":     "仅启动 HTTP 接口与控制台进程",
+				"worker":  "仅启动后台调度与异步任务执行进程",
+				"migrate": "执行平台数据库结构迁移或旧版本升级迁移",
+			}
+			return writeSubcommandHelp(stdout, "hiops "+mode+" [参数]", descMap[mode], fs, "")
+		}
 		return err
 	}
 	if fs.NArg() != 0 {

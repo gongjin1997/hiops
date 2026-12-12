@@ -24,9 +24,31 @@ import (
 
 const adminUsage = "用法: hiops admin <config check|init|reset-password|key rotate|verify> [--config <配置文件>]"
 
+func writeAdminHelp(w io.Writer) error {
+	_, err := io.WriteString(w, `平台管理命令（hiops admin）
+
+用法:
+  hiops admin <子命令> [参数]
+
+子命令:
+  config check    校验配置文件、环境变量与密钥文件并输出脱敏摘要
+  init            初始化数据库架构与首个平台管理员账号，并写出 0600 初始口令文件
+  reset-password  离线重置指定本地账号口令并吊销全部活跃会话
+  key rotate      使用新主密钥全库重加密所有密文凭据
+  verify          校验全库凭据密文与审计日志签名完整性
+
+查看各子命令详细参数:
+  hiops admin <子命令> --help
+`)
+	return err
+}
+
 func runAdmin(args []string, stdout io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(adminUsage)
+	}
+	if isHelpArg(args[0]) {
+		return writeAdminHelp(stdout)
 	}
 	switch {
 	case len(args) >= 2 && args[0] == "config" && args[1] == "check":
@@ -50,6 +72,9 @@ func runAdminConfigCheck(args []string, stdout io.Writer) error {
 	var configPath string
 	fs.StringVar(&configPath, "config", "", "hiops.yaml 配置文件路径")
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return writeSubcommandHelp(stdout, "hiops admin config check [--config <配置文件>]", "校验配置项与密钥文件合法性并打印脱敏摘要", fs, "")
+		}
 		return err
 	}
 	if fs.NArg() != 0 {
@@ -158,12 +183,15 @@ func runAdminInit(args []string, stdout io.Writer) error {
 	fs.StringVar(&displayName, "name", "平台管理员", "初始平台管理员显示名称")
 	fs.StringVar(&passwordFile, "password-file", "", "受保护的初始口令输出文件路径（权限 0600）")
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return writeSubcommandHelp(stdout, "hiops admin init [--config <配置文件>] [--username admin] [--name 平台管理员] [--password-file <路径>]", "初始化数据库并创建首个平台管理员账号（未传 --password-file 时写入配置中的 initial_admin_password_file）", fs, "  hiops admin init --config /etc/hiops/hiops.yaml --password-file /etc/hiops/initial-admin.pass")
+		}
 		return err
 	}
 	if fs.NArg() != 0 {
 		return errors.New("用法: hiops admin init [--config <配置文件>] [--username admin] [--name 平台管理员] --password-file <路径>")
 	}
-	cfg, sec, err := conf.LoadDefault(configPath)
+	cfg, sec, err := conf.LoadForInit(configPath)
 	if err != nil {
 		return err
 	}
@@ -216,6 +244,9 @@ func runAdminResetPassword(args []string, stdout io.Writer) error {
 	fs.StringVar(&username, "username", "", "要重置口令的本地账号用户名")
 	fs.StringVar(&passwordFile, "password-file", "", "受保护的新口令输出文件路径（权限 0600）")
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return writeSubcommandHelp(stdout, "hiops admin reset-password --username <用户名> --password-file <路径> [--config <配置文件>]", "离线重置本地用户口令并吊销所有活跃会话", fs, "")
+		}
 		return err
 	}
 	if fs.NArg() != 0 || strings.TrimSpace(username) == "" || strings.TrimSpace(passwordFile) == "" {
@@ -268,6 +299,9 @@ func runAdminKeyRotate(args []string, stdout io.Writer) error {
 	fs.StringVar(&configPath, "config", "", "hiops.yaml 配置文件路径")
 	fs.IntVar(&batchSize, "batch", rotate.DefaultBatchSize, "每事务批次大小（1-10000）")
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return writeSubcommandHelp(stdout, "hiops admin key rotate [--config <配置文件>] [--batch 100]", "将全库加密凭据批量轮换至当前主密钥", fs, "")
+		}
 		return err
 	}
 	if fs.NArg() != 0 {
@@ -356,6 +390,9 @@ func runAdminVerify(args []string, stdout io.Writer) error {
 	var configPath string
 	fs.StringVar(&configPath, "config", "", "hiops.yaml 配置文件路径")
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return writeSubcommandHelp(stdout, "hiops admin verify [--config <配置文件>]", "校验全库密文凭据与审计日志 HMAC 签名完整性", fs, "")
+		}
 		return err
 	}
 	if fs.NArg() != 0 {
