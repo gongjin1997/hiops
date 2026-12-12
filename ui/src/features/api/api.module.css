@@ -1,0 +1,13 @@
+/* 接口管理分组样式：仅用令牌（DESIGN.md 4.8）。 */
+.strong { font-weight: 600; }
+.muted { color: var(--hi-color-text-tertiary); }
+.list { flex: 1 1 0; min-height: 0; overflow: auto; padding: var(--hi-space-8); }
+.groupHead { padding: var(--hi-space-12) var(--hi-space-12) var(--hi-space-4); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text-tertiary); }
+.groupItem { display: flex; align-items: center; gap: var(--hi-space-8); width: 100%; min-height: var(--hi-size-control); padding: 0 var(--hi-space-12); border: 0; border-radius: var(--hi-radius); background: transparent; color: var(--hi-color-text); text-align: left; cursor: pointer; }
+.groupItem:hover { background: var(--hi-color-fill-2); }
+.groupItemOn { background: var(--hi-color-fill-selected); font-weight: 600; }
+.groupName { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.groupCount { flex: none; font-size: var(--hi-font-size-sm); color: var(--hi-color-text-tertiary); }
+.section { display: flex; flex-direction: column; gap: var(--hi-space-12); }
+.kvRow { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: var(--hi-space-8); align-items: center; }
+.sidePad { padding: var(--hi-space-16) var(--hi-space-24); }
