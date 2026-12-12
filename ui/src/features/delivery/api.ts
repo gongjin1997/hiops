@@ -160,6 +160,7 @@ export interface DeliveryProject {
   rolloutPolicies?: ServiceRolloutSummary[];
   skippedRollbackDatabases?: string[];
   reinstallItems?: string[];
+  affectedDownstreamServices?: string[];
   warnings?: string[];
   summary?: ProjectSummary;
 }

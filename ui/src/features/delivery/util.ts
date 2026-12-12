@@ -299,3 +299,32 @@ export function verifyPassRate(
   if (totalChecked <= 0) return null;
   return `${Math.round((summary.checksPassed / totalChecked) * 100)}%`;
 }
+
+/** 计算跳过某服务后直接与间接依赖它的全部下游服务名称（B21，按计划项顺序去重）。 */
+export function findDownstreamServices(
+  items: { serviceName: string; dependsOn?: string[] }[],
+  serviceName: string,
+): string[] {
+  const skipped = new Set<string>([serviceName]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const it of items) {
+      if (skipped.has(it.serviceName)) continue;
+      if ((it.dependsOn ?? []).some((dep) => skipped.has(dep))) {
+        skipped.add(it.serviceName);
+        changed = true;
+      }
+    }
+  }
+  skipped.delete(serviceName);
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const it of items) {
+    if (skipped.has(it.serviceName) && !seen.has(it.serviceName)) {
+      seen.add(it.serviceName);
+      out.push(it.serviceName);
+    }
+  }
+  return out;
+}

@@ -372,3 +372,167 @@ func TestB19RetryGuardsUnconfirmedReconcileAndReuseRunPostgres(t *testing.T) {
 		t.Fatalf("B19 Case 3: expected exactly 2 total script runs (1 initial + 1 retry), got %d", lines)
 	}
 }
+
+// TestB21SkipWaiveStateGuardsAndDownstreamWarningPostgres verifies all B21 requirements:
+//  1. Waiving a pending/non-failed item returns HTTP 409;
+//  2. Skipping while the project is running (or on a succeeded item) returns HTTP 409;
+//  3. Skipping a pending/failed/cancelled depended-on service returns affectedDownstreamServices
+//     (direct + transitive) and annotates downstream plan items with "依赖的服务已跳过".
+func TestB21SkipWaiveStateGuardsAndDownstreamWarningPostgres(t *testing.T) {
+	ctx := context.Background()
+	h := sampleproduct.NewClusterHarness(t, 1)
+	nodeName := h.Agents[0].Name
+	execSvc := h.Server.ExecutionService()
+
+	pidFile := filepath.Join(t.TempDir(), "b21.pid")
+	doneFlag := filepath.Join(t.TempDir(), "b21.done")
+	b21ScriptA := fmt.Sprintf("#!/bin/sh\nset -eu\necho $$ > %q\nwhile [ ! -f %q ]; do sleep 0.1; done\necho a-ok\n", pidFile, doneFlag)
+	b21ScriptBFail := "#!/bin/sh\necho b-fail >&2\nexit 1\n"
+	b21ScriptCOK := "#!/bin/sh\necho c-ok\n"
+
+	art := "b21-art\n"
+	rel := writeManifestFixture(t, h.KitRoot, "b21/1.0.0", map[string]any{
+		"formatVersion": 2,
+		"product":       "b21-prod",
+		"name":          "B21 跳过与豁免守卫测试",
+		"version":       "1.0.0",
+		"artifactory": []map[string]any{
+			{"id": "a1", "type": "package", "name": "app.conf", "service_name": "svc-a", "version": "1.0.0", "path": "/app.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
+		},
+		"services": []map[string]any{
+			{"name": "svc-a", "app": "b21-prod", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a1"}, "defaultReplicas": 1},
+			{"name": "svc-b", "app": "b21-prod", "tier": "M2", "deployMode": "release", "dependsOn": []string{"svc-a"}, "defaultReplicas": 1},
+			{"name": "svc-c", "app": "b21-prod", "tier": "M2", "deployMode": "release", "dependsOn": []string{"svc-b"}, "defaultReplicas": 1},
+		},
+		"scripts": []map[string]any{
+			{"name": "a-deploy", "service": "svc-a", "action": "install", "type": "shell", "path": "/a.sh", "sha256": sha256Hex(b21ScriptA)},
+			{"name": "b-deploy", "service": "svc-b", "action": "install", "type": "shell", "path": "/b.sh", "sha256": sha256Hex(b21ScriptBFail)},
+			{"name": "c-deploy", "service": "svc-c", "action": "install", "type": "shell", "path": "/c.sh", "sha256": sha256Hex(b21ScriptCOK)},
+		},
+	}, map[string]string{"/app.conf": art, "/a.sh": b21ScriptA, "/b.sh": b21ScriptBFail, "/c.sh": b21ScriptCOK})
+	var ver version.ProductVersion
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &ver)
+	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
+		"product":   "b21-prod",
+		"versionId": ver.ID,
+		"bindings": []map[string]any{
+			{"serviceName": "svc-a", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1},
+			{"serviceName": "svc-b", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1},
+			{"serviceName": "svc-c", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1},
+		},
+	}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": ver.ID}, http.StatusCreated, nil)
+
+	// ---- Project 1: Planned state -> waive pending fails 409; skip svc-a marks svc-b & svc-c downstream warnings ----
+	var proj1 workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
+		"name": "B21 计划态跳过与依赖警告", "product": "b21-prod", "scenario": workflow.ScenarioDeploy, "targetVersionId": ver.ID,
+	}, http.StatusCreated, &proj1)
+	var planned1 workflow.DeliveryPlan
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID+"/actions/plan", map[string]any{}, http.StatusOK, &planned1)
+	itemBySvc := func(items []workflow.PlanItem, name string) workflow.PlanItem {
+		for _, it := range items {
+			if it.ServiceName == name {
+				return it
+			}
+		}
+		t.Fatalf("missing service %q in plan items", name)
+		return workflow.PlanItem{}
+	}
+	itemA1 := itemBySvc(planned1.Items, "svc-a")
+
+	// Waiving a pending item MUST fail with 409!
+	waivePending := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID+"/actions/waive", map[string]any{
+		"planItemId": itemA1.ID,
+		"reason":     "尝试豁免待执行项",
+	}, nil)
+	waivePendingBody, _ := io.ReadAll(waivePending.Body)
+	_ = waivePending.Body.Close()
+	if waivePending.StatusCode != http.StatusConflict {
+		t.Fatalf("B21: expected 409 when waiving pending item, got %d: %s", waivePending.StatusCode, string(waivePendingBody))
+	}
+
+	// Skipping pending svc-a MUST succeed with affectedDownstreamServices = [svc-b, svc-c] and warning in Reason!
+	var skipResp struct {
+		workflow.Project
+		AffectedDownstreamServices []string `json:"affectedDownstreamServices"`
+	}
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID+"/actions/skip", map[string]any{
+		"planItemId": itemA1.ID,
+		"reason":     "本批暂不部署 A",
+	}, http.StatusOK, &skipResp)
+	if len(skipResp.AffectedDownstreamServices) != 2 ||
+		!strings.Contains(strings.Join(skipResp.AffectedDownstreamServices, ","), "svc-b") ||
+		!strings.Contains(strings.Join(skipResp.AffectedDownstreamServices, ","), "svc-c") {
+		t.Fatalf("B21: expected affectedDownstreamServices [svc-b, svc-c], got %+v", skipResp.AffectedDownstreamServices)
+	}
+	itemB1 := itemBySvc(skipResp.PlanItems, "svc-b")
+	itemC1 := itemBySvc(skipResp.PlanItems, "svc-c")
+	if !strings.Contains(itemB1.Reason, "依赖的服务已跳过") || !strings.Contains(itemC1.Reason, "依赖的服务已跳过") {
+		t.Fatalf("B21: expected downstream items marked with '依赖的服务已跳过', got svc-b=%q svc-c=%q", itemB1.Reason, itemC1.Reason)
+	}
+
+	// ---- Project 2: Running state blocks skip (409); succeeded item blocks skip (409); failed item allows waive ----
+	var proj2 workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
+		"name": "B21 执行中与终态校验", "product": "b21-prod", "scenario": workflow.ScenarioDeploy, "targetVersionId": ver.ID,
+	}, http.StatusCreated, &proj2)
+	var planned2 workflow.DeliveryPlan
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj2.ID+"/actions/plan", map[string]any{}, http.StatusOK, &planned2)
+	itemA2 := itemBySvc(planned2.Items, "svc-a")
+	itemB2 := itemBySvc(planned2.Items, "svc-b")
+
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj2.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
+	go func() {
+		for range 40 {
+			_, _ = execSvc.AdvanceWithBurst(ctx, h.EnvID)
+			if _, err := os.Stat(pidFile); err == nil {
+				return
+			}
+			time.Sleep(150 * time.Millisecond)
+		}
+	}()
+	pid := waitFileInt(t, pidFile, 15*time.Second)
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+
+	// While running: skipping running svc-a OR pending svc-b MUST return 409!
+	for _, id := range []string{itemA2.ID, itemB2.ID} {
+		resp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj2.ID+"/actions/skip", map[string]any{
+			"planItemId": id,
+			"reason":     "执行中尝试跳过",
+		}, nil)
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusConflict {
+			t.Fatalf("B21: expected 409 skipping item %s while project is running, got %d: %s", id, resp.StatusCode, string(body))
+		}
+	}
+
+	// Let svc-a finish (succeeds) and svc-b fail!
+	if err := os.WriteFile(doneFlag, []byte("go"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	settled2 := waitProjectSettled(t, h, proj2.ID, 30*time.Second)
+	if settled2.Status != workflow.StatusFailed {
+		t.Fatalf("B21: expected project 2 failed after svc-b failure, got %q", settled2.Status)
+	}
+	// Skipping succeeded svc-a MUST return 409!
+	skipSucc := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj2.ID+"/actions/skip", map[string]any{
+		"planItemId": itemA2.ID,
+		"reason":     "尝试跳过已成功项",
+	}, nil)
+	skipSuccBody, _ := io.ReadAll(skipSucc.Body)
+	_ = skipSucc.Body.Close()
+	if skipSucc.StatusCode != http.StatusConflict {
+		t.Fatalf("B21: expected 409 skipping succeeded item, got %d: %s", skipSucc.StatusCode, string(skipSuccBody))
+	}
+	// Waiving failed svc-b MUST succeed (200)!
+	var waived2 workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj2.ID+"/actions/waive", map[string]any{
+		"planItemId": itemB2.ID,
+		"reason":     "手工修复后豁免",
+	}, http.StatusOK, &waived2)
+	if !itemBySvc(waived2.PlanItems, "svc-b").Waived {
+		t.Fatalf("B21: expected svc-b waived=true after waiving failed item")
+	}
+}

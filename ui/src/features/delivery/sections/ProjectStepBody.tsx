@@ -40,7 +40,7 @@ import {
   type PrecheckItem,
   type VersionScriptStatus,
 } from "../api";
-import { checkStatusTone, execStatusTone, isPrecheckWaivable, planItemRemark, precheckStatusTone, tierOrder, verifyPassRate } from "../util";
+import { checkStatusTone, execStatusTone, findDownstreamServices, isPrecheckWaivable, planItemRemark, precheckStatusTone, tierOrder, verifyPassRate } from "../util";
 import s from "../delivery.module.css";
 
 const D = msg.delivery;
@@ -699,10 +699,10 @@ function DeployRunStep({ env, project, canExec }: { env: string; project: Delive
                     canExec && !project.readOnly && r.action === "remove" && r.executionStatus === "pending_manual_confirm"
                       ? { key: "confirmRemoved", label: D.detail.actions["confirm-removed"], onClick: () => setReasonModal({ action: "confirm-removed", item: r }) }
                       : false,
-                    canExec && !project.readOnly && r.executionStatus === "failed"
+                    canExec && !project.readOnly && project.status !== "running" && project.status !== "verifying" && r.action !== "skip" && (r.executionStatus === "pending" || r.executionStatus === "failed" || r.executionStatus === "cancelled" || r.executionStatus === "canceled")
                       ? { key: "skip", label: D.detail.actions.skip, onClick: () => setReasonModal({ action: "skip", item: r }) }
                       : false,
-                    canExec && !project.readOnly && (r.executionStatus === "failed" || r.checkStatus === "failed")
+                    canExec && !project.readOnly && !r.waived && (r.executionStatus === "failed" || r.checkStatus === "failed")
                       ? { key: "waive", label: D.detail.actions.waive, onClick: () => setReasonModal({ action: "waive", item: r }) }
                       : false,
                   ]}
@@ -741,6 +741,17 @@ function DeployRunStep({ env, project, canExec }: { env: string; project: Delive
         onClose={() => setReasonModal(null)}
         onSubmit={(text) => reasonModal && act.mutateAsync({ action: reasonModal.action, planItemId: reasonModal.item.id, text })}
       >
+        {reasonModal?.action === "skip" && (() => {
+          const downstream = findDownstreamServices(items, reasonModal.item.serviceName);
+          return (
+            <VStack gap={8}>
+              <p>{D.detail.skipBody}</p>
+              {downstream.length > 0 && (
+                <Notice type="warning">{D.detail.skipDownstreamWarn(downstream)}</Notice>
+              )}
+            </VStack>
+          );
+        })()}
         {reasonModal?.action === "waive" && <p>{D.detail.waiveBody}</p>}
         {reasonModal?.action === "confirm-removed" && <p>{D.detail.confirmRemovedBody}</p>}
         {reasonModal?.action === "reconcile" && <p>{D.detail.reconcileBody}</p>}

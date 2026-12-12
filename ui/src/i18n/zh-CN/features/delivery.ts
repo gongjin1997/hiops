@@ -138,6 +138,8 @@ export const delivery = {
     reason: "理由",
     reasonRequired: "请写明理由",
     skipTitle: (svc: string) => `跳过服务“${svc}”？`,
+    skipBody: "跳过后该计划项不再执行，理由记入审计记录。",
+    skipDownstreamWarn: (svcs: string[]) => `以下下游服务依赖该服务，跳过后将被标记警告“依赖的服务已跳过”：${svcs.join("、")}`,
     waiveTitle: (svc: string) => `豁免服务“${svc}”？`,
     confirmRemovedTitle: (svc: string, host: string) => `确认 ${svc}（${host}）已在主机手工下线？`,
     confirmRemovedBody: "确认后将从现网台账中移除该实例，操作理由写入台账历史与审计记录。",

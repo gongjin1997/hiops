@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { ApiError, applyFormFieldErrors } from "@/lib/request/errors";
 import {
   extractRulePlaceholders,
+  findDownstreamServices,
   flattenStepTree,
   formatSpecQuantity,
   isPrecheckWaivable,
@@ -111,5 +112,18 @@ describe("delivery/util", () => {
       { name: ["name"], errors: ["工程名称不能为空"] },
       { name: ["steps", 2, "timeout"], errors: ["超时时间必须在 1 到 86400 秒之间"] },
     ]);
+  });
+
+  it("finds direct and transitive downstream services when skipping a service (B21)", () => {
+    const items = [
+      { serviceName: "svc-a", dependsOn: [] },
+      { serviceName: "svc-b", dependsOn: ["svc-a"] },
+      { serviceName: "svc-b", dependsOn: ["svc-a"] },
+      { serviceName: "svc-c", dependsOn: ["svc-b"] },
+      { serviceName: "svc-d", dependsOn: [] },
+    ];
+    expect(findDownstreamServices(items, "svc-a")).toEqual(["svc-b", "svc-c"]);
+    expect(findDownstreamServices(items, "svc-b")).toEqual(["svc-c"]);
+    expect(findDownstreamServices(items, "svc-d")).toEqual([]);
   });
 });

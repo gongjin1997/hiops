@@ -816,6 +816,7 @@ export interface ProductVersion {
 
 export interface Project {
   acceptanceReportId?: string;
+  affectedDownstreamServices?: string[];
   allowedActions?: string[];
   approvedAt?: string;
   approvedBy?: string;
@@ -1499,6 +1500,7 @@ export interface WorkflowPlanItemAttempt {
 
 export interface WorkflowProject {
   acceptanceReportId?: string;
+  affectedDownstreamServices?: string[];
   allowedActions?: string[];
   approvedAt?: string;
   approvedBy?: string;
