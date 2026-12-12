@@ -571,6 +571,11 @@ export const admin = {
       absTimeout: "会话绝对有效期（小时）",
     },
     runtime: {
+      siteTitle: "现场信息",
+      siteName: "现场名称",
+      siteNamePlaceholder: "如 华东生产现场",
+      siteTimezone: "现场时区",
+      siteTimezoneHelp: "定时任务默认按现场时区计算执行时间",
       runtimeTitle: "平台运行设置",
       externalUrl: "平台对外访问地址",
       externalUrlPlaceholder: "如 https://ops.example.com",

@@ -380,6 +380,14 @@ export interface DriftFinding {
   targetKey?: string;
 }
 
+export interface EnvironmentSiteSettingsView {
+  configured?: boolean;
+  name?: string;
+  timezone?: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
 export interface ErrorBody {
   code: string;
   details?: Record<string, unknown>;
@@ -836,6 +844,21 @@ export interface ProjectSummary {
   waivedItems?: number;
 }
 
+export interface ReadinessItem {
+  detail?: string;
+  fixPath?: string;
+  key?: string;
+  name?: string;
+  state?: "done" | "todo" | "error";
+}
+
+export interface ReadinessReport {
+  done?: number;
+  items?: ReadinessItem[];
+  ready?: boolean;
+  total?: number;
+}
+
 export interface ReconcileServiceRequest {
   abandon?: boolean;
   action?: "check" | "abandon";
@@ -1082,6 +1105,19 @@ export interface SiteServiceBinding {
   updatedAt?: string;
   updatedBy?: string;
   workPath?: string;
+}
+
+export interface SiteSettingsInput {
+  name: string;
+  timezone: string;
+}
+
+export interface SiteSettingsView {
+  configured?: boolean;
+  name?: string;
+  timezone?: string;
+  updatedAt?: string;
+  updatedBy?: string;
 }
 
 export interface SiteSiteCertificate {
@@ -2417,6 +2453,9 @@ export interface APIPaths {
   "/system/product-versions/{id}": {
     get: { operationId: "getSystemProductVersionsId"; scope: "authenticated"; error: ErrorEnvelope };
   };
+  "/system/readiness": {
+    get: { operationId: "getSystemReadiness"; scope: "platform"; error: ErrorEnvelope };
+  };
   "/system/roles": {
     get: { operationId: "getSystemRoles"; scope: "platform"; error: ErrorEnvelope };
   };
@@ -2441,6 +2480,10 @@ export interface APIPaths {
   "/system/settings/security": {
     get: { operationId: "getSystemSettingsSecurity"; scope: "platform"; error: ErrorEnvelope };
     put: { operationId: "putSystemSettingsSecurity"; scope: "platform"; error: ErrorEnvelope };
+  };
+  "/system/settings/site": {
+    get: { operationId: "getSystemSettingsSite"; scope: "platform"; error: ErrorEnvelope };
+    put: { operationId: "putSystemSettingsSite"; scope: "platform"; error: ErrorEnvelope };
   };
   "/system/sso": {
     get: { operationId: "getSystemSso"; scope: "platform"; error: ErrorEnvelope };

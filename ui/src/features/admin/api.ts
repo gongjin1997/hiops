@@ -564,11 +564,20 @@ export function usePlatformIntegrations() {
   });
 }
 
+export interface SiteSettings {
+  name: string;
+  timezone: string;
+  configured: boolean;
+  updatedBy?: string;
+  updatedAt?: string;
+}
+
 export function useSystemSettingsAll() {
   return useQuery({
     queryKey: adminKeys.settingsAll,
     queryFn: () =>
       api.get<{
+        site?: SiteSettings;
         security: SecuritySettings;
         salt: SaltSettings;
         runtime: RuntimeSettings;
@@ -696,6 +705,7 @@ export const adminApi = {
     api.put<IntegrationView>(`/system/integrations/${enc(kind)}`, body),
   deletePlatformIntegration: (kind: string) => api.delete<unknown>(`/system/integrations/${enc(kind)}`),
   testPlatformIntegration: (kind: string) => api.post<IntegrationTestResult>(`/system/integrations/${enc(kind)}/test`, {}),
+  saveSiteSettings: (body: { name: string; timezone: string }) => api.put<SiteSettings>("/system/settings/site", body),
   saveSecuritySettings: (body: {
     outboundStrict: boolean;
     outboundAllowlist: string[];

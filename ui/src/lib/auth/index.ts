@@ -45,10 +45,23 @@ export interface Navigation {
   permissions: string[];
 }
 
+export interface SiteReadinessSummary {
+  done: number;
+  total: number;
+}
+
+export interface SiteBootstrapInfo {
+  name: string;
+  timezone: string;
+  version: string;
+  readiness?: SiteReadinessSummary;
+}
+
 export interface BootstrapInfo {
   user: Actor | null;
   version?: string;
   buildTime?: string;
+  site?: SiteBootstrapInfo;
 }
 
 export const authKeys = {
@@ -83,7 +96,12 @@ export interface SsoProvider {
 }
 
 export function useBootstrapInfo(enabled = true) {
-  return useQuery({ queryKey: authKeys.bootstrap, queryFn: authApi.bootstrap, enabled, staleTime: Infinity });
+  return useQuery({ queryKey: authKeys.bootstrap, queryFn: authApi.bootstrap, enabled, staleTime: 60_000 });
+}
+
+export function useSiteTimezone(): string {
+  const b = useBootstrapInfo();
+  return b.data?.site?.timezone || "Asia/Shanghai";
 }
 
 export function useMe() {

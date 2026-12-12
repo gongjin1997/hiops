@@ -3,7 +3,7 @@ import { useEffect } from "react";
 import { Button, Form, Input, InputNumber, Select, Switch } from "antd";
 import { msg } from "@/i18n";
 import { Notice } from "@/components/Notice/Notice";
-import { usePermissions } from "@/lib/auth";
+import { authKeys, usePermissions } from "@/lib/auth";
 import { errorText, useAction } from "@/lib/query/action";
 import {
   adminApi,
@@ -13,9 +13,12 @@ import {
   type AuthPolicySettings,
   type RetentionPolicy,
   type RuntimeSettings,
+  type SiteSettings,
 } from "../api";
 import { parseLineList, TIMEZONE_OPTIONS } from "../util";
 import s from "../admin.module.css";
+
+const tzLabel = (tz: string) => msg.release.schedules.timezones[tz] ?? tz;
 
 const I = msg.admin.integrations;
 const C = msg.admin.common;
@@ -143,13 +146,34 @@ export function IntegrationsRuntimeSection() {
   const perms = usePermissions(undefined);
   const canWrite = perms.has("system.integration:write");
   const all = useSystemSettingsAll();
+  const [siteForm] = Form.useForm<Pick<SiteSettings, "name" | "timezone">>();
   const [rtForm] = Form.useForm<RuntimeSettings>();
   const [retForm] = Form.useForm<RetentionPolicy>();
 
   useEffect(() => {
+    if (all.data?.site) {
+      siteForm.setFieldsValue({
+        name: all.data.site.name ?? "",
+        timezone: all.data.site.timezone || "Asia/Shanghai",
+      });
+    }
     if (all.data?.runtime) rtForm.setFieldsValue(all.data.runtime);
     if (all.data?.retention) retForm.setFieldsValue(all.data.retention);
-  }, [all.data, rtForm, retForm]);
+  }, [all.data, siteForm, rtForm, retForm]);
+
+  const saveSite = useAction(
+    (v: Pick<SiteSettings, "name" | "timezone">) =>
+      adminApi.saveSiteSettings({
+        name: (v.name ?? "").trim(),
+        timezone: v.timezone || "Asia/Shanghai",
+      }),
+    {
+      invalidate: [adminKeys.settingsAll, authKeys.bootstrap, ["platform", "system", "readiness"]],
+      success: C.saved,
+      form: siteForm,
+      errorToast: false,
+    },
+  );
 
   const saveRt = useAction(
     (v: RuntimeSettings) =>
@@ -176,6 +200,26 @@ export function IntegrationsRuntimeSection() {
   return (
     <div className={s.section}>
       <div className={s.formCard}>
+        <h3 className={s.sectionTitle}>{I.runtime.siteTitle}</h3>
+        <Form form={siteForm} layout="vertical" requiredMark="optional" disabled={!canWrite} onFinish={(v) => saveSite.mutate(v)}>
+          {!!saveSite.error && <Notice type="error">{errorText(saveSite.error)}</Notice>}
+          <Form.Item name="name" label={I.runtime.siteName} rules={[{ required: true }]}>
+            <Input placeholder={I.runtime.siteNamePlaceholder} />
+          </Form.Item>
+          <Form.Item name="timezone" label={I.runtime.siteTimezone} extra={I.runtime.siteTimezoneHelp} rules={[{ required: true }]}>
+            <Select showSearch options={TIMEZONE_OPTIONS.map((tz) => ({ value: tz, label: tzLabel(tz) }))} />
+          </Form.Item>
+          {canWrite && (
+            <Button type="primary" htmlType="submit" loading={saveSite.isPending}>
+              {C.save}
+            </Button>
+          )}
+        </Form>
+      </div>
+
+      <div className={s.divider} />
+
+      <div className={s.formCard}>
         <h3 className={s.sectionTitle}>{I.runtime.runtimeTitle}</h3>
         <Form form={rtForm} layout="vertical" requiredMark="optional" disabled={!canWrite} onFinish={(v) => saveRt.mutate(v)}>
           {!!saveRt.error && <Notice type="error">{errorText(saveRt.error)}</Notice>}
@@ -189,7 +233,7 @@ export function IntegrationsRuntimeSection() {
             <InputNumber min={0} max={1200} style={{ width: "100%" }} />
           </Form.Item>
           <Form.Item name="maintenanceTimezone" label={I.runtime.timezone}>
-            <Select showSearch options={TIMEZONE_OPTIONS.map((tz) => ({ value: tz, label: tz }))} />
+            <Select showSearch options={TIMEZONE_OPTIONS.map((tz) => ({ value: tz, label: tzLabel(tz) }))} />
           </Form.Item>
           <Form.Item name="operationLogDays" label={I.runtime.opLogDays}>
             <InputNumber min={0} max={36500} style={{ width: "100%" }} />

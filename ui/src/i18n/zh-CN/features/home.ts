@@ -10,8 +10,10 @@ export const home = {
     goConfig: "去配置",
     goHosts: "去接入",
     goVersions: "去引入",
+    goFix: "去配置",
     ready: "已就绪",
     pending: "待准备",
+    error: "异常",
     collapse: "暂不提醒",
   },
   stats: {

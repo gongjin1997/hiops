@@ -54,6 +54,7 @@ type Service struct {
 	LegacyProject        func() string
 	LegacyAppID          func() string
 	ActiveEnvironment    func(*http.Request, string) (string, error)
+	SiteBootstrap        func(ctx context.Context, version string, isAdmin bool) any
 	Routes               *httpx.RouteRegistry
 	limiter              *loginLimiter
 }

@@ -82,8 +82,19 @@ export interface HomeHost {
   regionName?: string;
 }
 
-export interface PlatformReadinessSignals {
-  integrations?: Record<string, { configured: boolean; enabled: boolean }>;
+export interface SystemReadinessItem {
+  key: string;
+  name: string;
+  state: "done" | "todo" | "error";
+  detail: string;
+  fixPath: string;
+}
+
+export interface SystemReadinessReport {
+  done: number;
+  total: number;
+  ready: boolean;
+  items: SystemReadinessItem[];
 }
 
 export const homeKeys = {
@@ -93,8 +104,7 @@ export const homeKeys = {
   incidents: (env: string) => [env, "home", "incidents"] as const,
   executions: (env: string) => [env, "home", "executions"] as const,
   hosts: (env: string) => [env, "home", "hosts"] as const,
-  integStatus: ["platform", "home", "integrations-status"] as const,
-  versions: ["platform", "home", "product-versions"] as const,
+  readiness: ["platform", "system", "readiness"] as const,
 };
 
 export function useHomeOverview(env: string, enabled: boolean) {
@@ -158,21 +168,11 @@ export function useHomeHosts(env: string, enabled: boolean) {
   });
 }
 
-export function usePlatformIntegrationSignals(enabled: boolean) {
+export function useSystemReadiness(enabled: boolean) {
   return useQuery({
-    queryKey: homeKeys.integStatus,
-    queryFn: () => api.get<PlatformReadinessSignals>("/system/integrations/status"),
+    queryKey: homeKeys.readiness,
+    queryFn: () => api.get<SystemReadinessReport>("/system/readiness"),
     enabled,
-    staleTime: 60_000,
-  });
-}
-
-export function useProductVersionsCount(enabled: boolean) {
-  return useQuery({
-    queryKey: homeKeys.versions,
-    queryFn: () => api.get<{ items: { id: string }[] }>("/system/product-versions", { query: { limit: 5 } }),
-    select: (d) => itemsOf(d).length,
-    enabled,
-    staleTime: 60_000,
+    staleTime: 30_000,
   });
 }

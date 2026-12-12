@@ -2036,3 +2036,131 @@ func TestDeliveryParamsG04AndK02Postgres(t *testing.T) {
 		}
 	}
 }
+
+// TestSiteSettingsBootstrapAndReadinessG06A02Postgres verifies P5-24 G06 & A02:
+// - /bootstrap exposes site name, default timezone Asia/Shanghai, version, and readiness summary ONLY to platform admins;
+// - /system/settings/site validates timezone with 422 field error, persists site name/timezone, and updates readiness;
+// - /system/readiness omits image_registry when no K8s cluster is enabled and includes it once a K8s cluster is registered.
+func TestSiteSettingsBootstrapAndReadinessG06A02Postgres(t *testing.T) {
+	s, h := projectionServer(t, Options{})
+	admin := loginProjectionUser(t, h, "admin")
+
+	// 1. Unauthenticated /bootstrap returns default timezone without readiness.
+	var unauthBoot struct {
+		Site struct {
+			Name      string `json:"name"`
+			Timezone  string `json:"timezone"`
+			Version   string `json:"version"`
+			Readiness *struct {
+				Done  int `json:"done"`
+				Total int `json:"total"`
+			} `json:"readiness"`
+		} `json:"site"`
+	}
+	identityRequest(t, h, "GET", "/api/v1/bootstrap", nil, nil, http.StatusOK, &unauthBoot)
+	if unauthBoot.Site.Timezone != "Asia/Shanghai" || unauthBoot.Site.Version == "" || unauthBoot.Site.Readiness != nil {
+		t.Fatalf("unexpected unauth bootstrap site: %+v", unauthBoot.Site)
+	}
+
+	// 2. Admin /bootstrap includes readiness summary (7 items without K8s cluster).
+	var adminBoot struct {
+		Site struct {
+			Name      string `json:"name"`
+			Timezone  string `json:"timezone"`
+			Version   string `json:"version"`
+			Readiness *struct {
+				Done  int `json:"done"`
+				Total int `json:"total"`
+			} `json:"readiness"`
+		} `json:"site"`
+	}
+	identityRequest(t, h, "GET", "/api/v1/bootstrap", nil, admin, http.StatusOK, &adminBoot)
+	if adminBoot.Site.Readiness == nil || adminBoot.Site.Readiness.Total != 7 {
+		t.Fatalf("expected 7 readiness items without K8s cluster, got %+v", adminBoot.Site)
+	}
+
+	// 3. Invalid timezone rejected with 422 VALIDATION_FAILED + details.fields.timezone.
+	var badTZ struct {
+		Error struct {
+			Code    string `json:"code"`
+			Details struct {
+				Fields []httpx.FieldError `json:"fields"`
+			} `json:"details"`
+		} `json:"error"`
+	}
+	identityRequest(t, h, "PUT", "/api/v1/system/settings/site", map[string]any{
+		"name": "华东生产现场", "timezone": "Mars/Olympus",
+	}, admin, http.StatusUnprocessableEntity, &badTZ)
+	if badTZ.Error.Code != httpx.ErrCodeValidationFailed || len(badTZ.Error.Details.Fields) == 0 || badTZ.Error.Details.Fields[0].Field != "timezone" {
+		t.Fatalf("expected timezone field error, got %+v", badTZ)
+	}
+
+	// 4. Valid site settings update reflects in /bootstrap and turns site_info readiness to done.
+	identityRequest(t, h, "PUT", "/api/v1/system/settings/site", map[string]any{
+		"name": "华东生产现场", "timezone": "Asia/Tokyo",
+	}, admin, http.StatusOK, nil)
+
+	var readiness struct {
+		Done  int  `json:"done"`
+		Total int  `json:"total"`
+		Ready bool `json:"ready"`
+		Items []struct {
+			Key     string `json:"key"`
+			Name    string `json:"name"`
+			State   string `json:"state"`
+			Detail  string `json:"detail"`
+			FixPath string `json:"fixPath"`
+		} `json:"items"`
+	}
+	identityRequest(t, h, "GET", "/api/v1/system/readiness", nil, admin, http.StatusOK, &readiness)
+	if readiness.Total != 7 {
+		t.Fatalf("expected 7 readiness items before K8s cluster, got %d: %+v", readiness.Total, readiness.Items)
+	}
+	if readiness.Items[0].Key != "site_info" || readiness.Items[0].State != "done" {
+		t.Fatalf("expected site_info done, got %+v", readiness.Items[0])
+	}
+	if readiness.Items[1].Key != "environment" || readiness.Items[1].State != "done" {
+		t.Fatalf("expected environment done, got %+v", readiness.Items[1])
+	}
+	if readiness.Items[2].Key != "members" || readiness.Items[2].State != "done" {
+		t.Fatalf("expected members done, got %+v", readiness.Items[2])
+	}
+	// Non-admin user must NOT receive readiness summary in /bootstrap and gets 403 on /system/readiness.
+	viewerAccount := grantProjectionUser(t, h, admin, "main", "readiness-viewer", "viewer")
+	viewer := loginProjectionUser(t, h, viewerAccount.Username)
+	var viewerBoot struct {
+		Site struct {
+			Name      string `json:"name"`
+			Timezone  string `json:"timezone"`
+			Readiness *struct {
+				Done  int `json:"done"`
+				Total int `json:"total"`
+			} `json:"readiness"`
+		} `json:"site"`
+	}
+	identityRequest(t, h, "GET", "/api/v1/bootstrap", nil, viewer, http.StatusOK, &viewerBoot)
+	if viewerBoot.Site.Name != "华东生产现场" || viewerBoot.Site.Timezone != "Asia/Tokyo" || viewerBoot.Site.Readiness != nil {
+		t.Fatalf("unexpected non-admin bootstrap site: %+v", viewerBoot.Site)
+	}
+	identityRequest(t, h, "GET", "/api/v1/system/readiness", nil, viewer, http.StatusForbidden, nil)
+
+	// 5. Registering an enabled K8s cluster makes image_registry appear as the 8th readiness item.
+	if _, err := s.DB.ExecContext(t.Context(), `INSERT INTO env_integrations(scope, kind, enabled, config, updated_by)
+ VALUES('env:main', 'k8s_cluster', true, '{"apiServer":"https://k8s.example.com"}'::jsonb, 'admin')
+ ON CONFLICT(scope, kind) DO UPDATE SET enabled=true`); err != nil {
+		t.Fatal(err)
+	}
+	identityRequest(t, h, "GET", "/api/v1/system/readiness", nil, admin, http.StatusOK, &readiness)
+	if readiness.Total != 8 {
+		t.Fatalf("expected 8 readiness items after enabling K8s cluster, got %d: %+v", readiness.Total, readiness.Items)
+	}
+	hasReg := false
+	for _, it := range readiness.Items {
+		if it.Key == "image_registry" {
+			hasReg = true
+		}
+	}
+	if !hasReg {
+		t.Fatalf("expected image_registry in readiness items when k8s_cluster enabled, got %+v", readiness.Items)
+	}
+}

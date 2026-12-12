@@ -25,8 +25,7 @@ import {
   useHomeIncidents,
   useHomeOverview,
   useHomeProjects,
-  usePlatformIntegrationSignals,
-  useProductVersionsCount,
+  useSystemReadiness,
   type HomeProject,
 } from "../api";
 import s from "../home.module.css";
@@ -84,32 +83,18 @@ export function HomePage() {
   const incidents = useHomeIncidents(env, canObserve);
   const executions = useHomeAttentionExecutions(env, canExecRead);
   const hosts = useHomeHosts(env, canHosts);
-  const integSignals = usePlatformIntegrationSignals(isAdmin && perms.has("system.integration:read"));
-  const versionCount = useProductVersionsCount(isAdmin);
+  const readiness = useSystemReadiness(isAdmin && perms.has("system.integration:read"));
 
-  // 现场准备进度（仅平台管理员可见；全部就绪后自动收起）
-  const readinessItems = useMemo(() => {
-    if (!isAdmin) return [];
-    const integ = integSignals.data?.integrations;
-    const storageReady = !!(integ?.storage?.configured && integ?.storage?.enabled);
-    const registryReady = !!(integ?.registry?.configured && integ?.registry?.enabled);
-    const hostsReady = (hosts.data?.length ?? 0) > 0;
-    const versionsReady = (versionCount.data ?? 0) > 0;
-    return [
-      { key: "storage", label: H.readiness.storage, ready: storageReady, to: "/console/admin/integrations/storage", cta: H.readiness.goConfig },
-      { key: "registry", label: H.readiness.registry, ready: registryReady, to: "/console/admin/integrations/registry", cta: H.readiness.goConfig },
-      { key: "hosts", label: H.readiness.hosts, ready: hostsReady, to: envHref(env, "assets/hosts"), cta: H.readiness.goHosts },
-      { key: "versions", label: H.readiness.versions, ready: versionsReady, to: envHref(env, "delivery/versions"), cta: H.readiness.goVersions },
-    ];
-  }, [isAdmin, integSignals.data, hosts.data, versionCount.data, env]);
-
-  const readinessDone = readinessItems.filter((x) => x.ready).length;
+  // 现场准备进度（仅平台管理员可见；全部就绪后自动收起，A02 / G06）
+  const readinessItems = useMemo(() => readiness.data?.items ?? [], [readiness.data]);
+  const readinessDone = readiness.data?.done ?? 0;
+  const readinessTotal = readiness.data?.total ?? readinessItems.length;
   const showReadiness =
     isAdmin &&
     !hideReadiness &&
-    !integSignals.isLoading &&
-    readinessItems.length > 0 &&
-    readinessDone < readinessItems.length;
+    !readiness.isLoading &&
+    readinessTotal > 0 &&
+    !readiness.data?.ready;
 
   // 节点健康蜂窝图与统计
   const alertNodeIds = useMemo(() => {
@@ -272,7 +257,7 @@ export function HomePage() {
         <Card>
           <CardHead
             title={H.readiness.title}
-            sub={H.readiness.sub(readinessDone, readinessItems.length)}
+            sub={H.readiness.sub(readinessDone, readinessTotal)}
             extra={
               <Button size="small" type="text" onClick={() => setHideReadiness(true)}>
                 {H.readiness.collapse}
@@ -281,21 +266,27 @@ export function HomePage() {
           />
           <CardBody>
             <div className={s.readinessRow}>
-              {readinessItems.map((it) => (
-                <div key={it.key} className={s.readinessItem}>
-                  <div className={s.readinessLeft}>
-                    <span className={s.strong}>{it.label}</span>
-                    <StatusDot tone={it.ready ? "success" : "warning"} small>
-                      {it.ready ? H.readiness.ready : H.readiness.pending}
-                    </StatusDot>
+              {readinessItems.map((it) => {
+                const isDone = it.state === "done";
+                const tone: Tone = it.state === "done" ? "success" : it.state === "error" ? "error" : "warning";
+                const stateLabel = it.state === "done" ? H.readiness.ready : it.state === "error" ? H.readiness.error : H.readiness.pending;
+                return (
+                  <div key={it.key} className={s.readinessItem}>
+                    <div className={s.readinessLeft}>
+                      <span className={s.strong}>{it.name}</span>
+                      <StatusDot tone={tone} small>
+                        {stateLabel}
+                      </StatusDot>
+                      {it.detail && <span className={s.muted}>{it.detail}</span>}
+                    </div>
+                    {!isDone && it.fixPath && (
+                      <Link to={it.fixPath} className={s.link}>
+                        {H.readiness.goFix}
+                      </Link>
+                    )}
                   </div>
-                  {!it.ready && (
-                    <Link to={it.to} className={s.link}>
-                      {it.cta}
-                    </Link>
-                  )}
-                </div>
-              ))}
+                );
+              })}
             </div>
           </CardBody>
         </Card>

@@ -43,11 +43,21 @@ func (s *Service) RegisterIdentity(m *http.ServeMux) {
 			return
 		}
 		ver, builtAt := httpx.RuntimeBuildInfo()
-		httpx.WriteJSON(w, 200, map[string]any{
+		resp := map[string]any{
 			"user":      current,
 			"version":   ver,
 			"buildTime": builtAt,
-		})
+		}
+		if s.SiteBootstrap != nil {
+			resp["site"] = s.SiteBootstrap(r.Context(), ver, current != nil && current.IsAdmin)
+		} else {
+			resp["site"] = map[string]any{
+				"name":     "",
+				"timezone": "Asia/Shanghai",
+				"version":  ver,
+			}
+		}
+		httpx.WriteJSON(w, 200, resp)
 	})
 	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/login", Scope: httpx.ScopePublic}, s.login)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/logout", Scope: httpx.ScopePublic}, s.logout)

@@ -1212,6 +1212,9 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 		}
 		return env.ID, nil
 	}
+	iamSvc.SiteBootstrap = func(ctx context.Context, version string, isAdmin bool) any {
+		return environment.BuildBootstrapSiteInfo(ctx, s.DB, version, isAdmin)
+	}
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { httpx.WriteJSON(w, 200, map[string]bool{"ok": true}) })
 	m.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)

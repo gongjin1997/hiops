@@ -12,7 +12,7 @@ import { Grid } from "@/components/Layout/Layout";
 import { FormDrawer, FormModal } from "@/components/Overlay/Forms";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
-import { usePermissions } from "@/lib/auth";
+import { usePermissions, useSiteTimezone } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
 import { useAction } from "@/lib/query/action";
@@ -52,6 +52,7 @@ interface ScheduleFormValues {
 export function SchedulesPage() {
   const env = useRequiredEnvId();
   const perms = usePermissions(env);
+  const siteTimezone = useSiteTimezone();
   const list = useListState();
   const canWrite = perms.has("flow.schedule:write");
   const canExec = perms.has("flow.workflow:execute");
@@ -205,7 +206,7 @@ export function SchedulesPage() {
               icon={<Plus size={15} />}
               onClick={() => {
                 form.resetFields();
-                form.setFieldsValue({ kind: "daily", timezone: "Asia/Shanghai", localStart: dayjs().add(30, "minute").second(0), missedPolicy: "skip" });
+                form.setFieldsValue({ kind: "daily", timezone: siteTimezone, localStart: dayjs().add(30, "minute").second(0), missedPolicy: "skip" });
                 setCreateOpen(true);
               }}
             >
