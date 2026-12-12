@@ -36,6 +36,7 @@ type CheckOutcome struct {
 // Options configures the Track-2 delivery workflow service.
 type Options struct {
 	DB                *sql.DB
+	CredentialKey     string
 	VersionService    *version.Service
 	SiteService       *site.Service
 	ExecutionService  *execution.Service
@@ -176,7 +177,7 @@ func (s *Service) ListProjects(ctx context.Context, envID, query, scenario, stat
 	q := strings.TrimSpace(query)
 	rows, err := s.DB.QueryContext(ctx, `SELECT id, env_id, name, product, scenario, target_version_id, target_version,
  status, current_step, selected_services, force_reinstall_services, pause_after_services,
- plan_digest, plan_frozen, approved_change_id, approved_by, approved_at, precheck_run_id, execution_run_id,
+ plan_digest, plan_frozen, approved_change_id, approved_by, approved_at, precheck_run_id, execution_run_id, param_snapshot_id,
  description, created_by, created_at, updated_at, finished_at
 FROM delivery_v2_projects
 WHERE env_id=$1
@@ -581,22 +582,30 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID
 		}
 		execItems = append(execItems, it)
 	}
+	// B05: Freeze encrypted parameter snapshot before starting execution.
+	// On load/decrypt error, reject with 422 params_unavailable and create ZERO kernel runs.
+	snap, err := s.createParamSnapshot(ctx, proj)
+	if err != nil {
+		return Project{}, err
+	}
+	proj.ParamSnapshotID = snap.ID
+
 	if len(execItems) == 0 {
 		// Nothing needs execution (all skipped/succeeded) -> transition directly to verify/pending_acceptance!
 		if _, err := s.DB.ExecContext(ctx, `UPDATE delivery_v2_projects
- SET status=$3, plan_frozen=true, current_step='verify', updated_at=now() WHERE env_id=$1 AND id=$2`,
-			envID, projectID, StatusPendingAcceptance); err != nil {
+ SET status=$3, plan_frozen=true, param_snapshot_id=$4, current_step='verify', updated_at=now() WHERE env_id=$1 AND id=$2`,
+			envID, projectID, StatusPendingAcceptance, snap.ID); err != nil {
 			return Project{}, err
 		}
 		return s.GetProject(ctx, envID, projectID)
 	}
 
-	if err := s.dispatchKernelRun(ctx, proj, execItems, actorID); err != nil {
+	if err := s.dispatchKernelRun(ctx, proj, execItems, snap.ID, actorID); err != nil {
 		return Project{}, err
 	}
 	s.appendEvent(ctx, projectID, envID, "execution.started", "deploy_run", StatusRunning,
-		fmt.Sprintf("已通过统一执行内核启动 %d 个服务实例的%s执行", len(execItems), scenarioLabel(proj.Scenario)), actorID,
-		map[string]any{"itemCount": len(execItems), "planDigest": proj.PlanDigest})
+		fmt.Sprintf("已通过统一执行内核启动 %d 个服务实例的%s执行（参数快照 %s）", len(execItems), scenarioLabel(proj.Scenario), shortDigest(snap.Digest)), actorID,
+		map[string]any{"itemCount": len(execItems), "planDigest": proj.PlanDigest, "paramSnapshotId": snap.ID, "paramSnapshotDigest": snap.Digest})
 	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "delivery.project.start", projectID, map[string]any{
 		"itemCount":  len(execItems),
 		"planDigest": proj.PlanDigest,
@@ -604,16 +613,9 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID
 	return s.GetProject(ctx, envID, projectID)
 }
 
-func (s *Service) dispatchKernelRun(ctx context.Context, proj Project, execItems []PlanItem, actorID string) error {
+func (s *Service) dispatchKernelRun(ctx context.Context, proj Project, execItems []PlanItem, paramSnapshotID, actorID string) error {
 	if s.ExecutionService == nil {
 		return errors.New("未挂载统一执行内核服务")
-	}
-	// Load plain environment & service parameters once for step inputs.
-	plainParams := map[string]string{}
-	if s.SiteService != nil {
-		if p, _, perr := s.SiteService.LoadPlainParamValues(ctx, proj.EnvID, proj.Product); perr == nil {
-			plainParams = p
-		}
 	}
 	// Load product versions referenced by execItems.
 	pvCache := map[string]version.ProductVersion{}
@@ -707,7 +709,7 @@ func (s *Service) dispatchKernelRun(ctx context.Context, proj Project, execItems
 			}
 		}
 
-		stepType, inputObj, stepErr := buildStepSpecForItem(proj, it, pv, svcSpec, plainParams)
+		stepType, inputObj, stepErr := buildStepSpecForItem(proj, it, pv, svcSpec, paramSnapshotID)
 		if stepErr != nil {
 			return &GateError{
 				Status:  http.StatusUnprocessableEntity,
@@ -772,8 +774,8 @@ func (s *Service) dispatchKernelRun(ctx context.Context, proj Project, execItems
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
- SET status=$3, plan_frozen=true, current_step='deploy_run', execution_run_id=$4, updated_at=now()
- WHERE env_id=$1 AND id=$2`, proj.EnvID, proj.ID, StatusRunning, run.ID); err != nil {
+ SET status=$3, plan_frozen=true, current_step='deploy_run', execution_run_id=$4, param_snapshot_id=$5, updated_at=now()
+ WHERE env_id=$1 AND id=$2`, proj.EnvID, proj.ID, StatusRunning, run.ID, paramSnapshotID); err != nil {
 		return err
 	}
 	for stepKey, itemID := range stepKeyToItemID {
@@ -794,27 +796,7 @@ func (s *Service) dispatchKernelRun(ctx context.Context, proj Project, execItems
 	return nil
 }
 
-func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, svcSpec version.ServiceSpec, plainParams map[string]string) (string, map[string]any, error) {
-	// Resolve plain params cleanly (strip "environment||" / "service|<svc>|" prefixes into simple map).
-	flatParams := map[string]string{}
-	for k, v := range plainParams {
-		if after, ok := strings.CutPrefix(k, "environment||"); ok {
-			flatParams[after] = v
-		}
-	}
-	svcPrefix := "service|" + it.ServiceName + "|"
-	for k, v := range plainParams {
-		if after, ok := strings.CutPrefix(k, svcPrefix); ok {
-			flatParams[after] = v
-		}
-	}
-	interp := func(s string) string {
-		for k, v := range flatParams {
-			s = strings.ReplaceAll(s, "${"+k+"}", v)
-		}
-		return s
-	}
-
+func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, svcSpec version.ServiceSpec, paramSnapshotID string) (string, map[string]any, error) {
 	if it.TargetKind == "container" || svcSpec.DeployMode == "container" || svcSpec.ContainerManifest != "" {
 		if strings.TrimSpace(svcSpec.ContainerManifest) == "" {
 			return "", nil, fmt.Errorf("服务 %s 没有可执行的部署方式：容器服务缺少容器清单", it.ServiceName)
@@ -830,7 +812,7 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 			"containerManifest": svcSpec.ContainerManifest,
 			"replicas":          it.Replicas,
 			"spec":              it.Spec,
-			"params":            flatParams,
+			"paramSnapshotId":   paramSnapshotID,
 			"managedByWorkflow": true,
 		}, nil
 	}
@@ -840,14 +822,12 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 			sqlVer = it.ToVersion
 		}
 		return "sqlTool", map[string]any{
-			"envId":         proj.EnvID,
-			"serviceName":   it.ServiceName,
-			"sourceDir":     pv.SourceDir,
-			"sqlFile":       svcSpec.SQLFile,
-			"sqlVersion":    sqlVer,
-			"connectionUrl": interp("${DB_JDBC_URL}"),
-			"username":      interp("${DB_USERNAME}"),
-			"password":      interp("${DB_PASSWORD}"),
+			"envId":           proj.EnvID,
+			"serviceName":     it.ServiceName,
+			"sourceDir":       pv.SourceDir,
+			"sqlFile":         svcSpec.SQLFile,
+			"sqlVersion":      sqlVer,
+			"paramSnapshotId": paramSnapshotID,
 		}, nil
 	}
 	// Find matching script from product version for this service.
@@ -860,16 +840,16 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 	}
 	if matchedScript != nil {
 		return "script", map[string]any{
-			"envId":         proj.EnvID,
-			"serviceName":   it.ServiceName,
-			"version":       it.ToVersion,
-			"action":        it.Action,
-			"scriptName":    matchedScript.Name,
-			"scriptType":    matchedScript.Type,
-			"scriptDigest":  matchedScript.SHA256,
-			"scriptContent": matchedScript.Content,
-			"hosts":         []string{it.TargetKey},
-			"params":        flatParams,
+			"envId":           proj.EnvID,
+			"serviceName":     it.ServiceName,
+			"version":         it.ToVersion,
+			"fromVersion":     it.FromVersion,
+			"action":          it.Action,
+			"scriptName":      matchedScript.Name,
+			"scriptType":      matchedScript.Type,
+			"scriptDigest":    matchedScript.SHA256,
+			"hosts":           []string{it.TargetKey},
+			"paramSnapshotId": paramSnapshotID,
 		}, nil
 	}
 	return "", nil, fmt.Errorf("服务 %s 没有可执行的部署方式：版本里没有该服务的部署脚本、SQL 或容器清单", it.ServiceName)
@@ -975,10 +955,17 @@ func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) er
 	// Update delivery_live_inventory ONLY for newly succeeded service instances!
 	if s.SiteService != nil {
 		var paramHash string
-		if sp, perr := s.SiteService.GetSitePlan(ctx, envID, proj.Product, proj.TargetVersionID); perr == nil {
-			raw, _ := json.Marshal(sp.Parameters)
-			sum := sha256.Sum256(raw)
-			paramHash = hex.EncodeToString(sum[:])
+		if proj.ParamSnapshotID != "" {
+			if dig, _, derr := s.loadSnapshotMeta(ctx, proj.ParamSnapshotID); derr == nil {
+				paramHash = dig
+			}
+		}
+		if paramHash == "" {
+			if sp, perr := s.SiteService.GetSitePlan(ctx, envID, proj.Product, proj.TargetVersionID); perr == nil {
+				raw, _ := json.Marshal(sp.Parameters)
+				sum := sha256.Sum256(raw)
+				paramHash = hex.EncodeToString(sum[:])
+			}
 		}
 		for _, it := range newlySucceeded {
 			runningReplicas := it.Replicas
@@ -1041,17 +1028,20 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, 
 		return Project{}, err
 	}
 	plainParams := map[string]string{}
-	if s.SiteService != nil {
-		if p, _, perr := s.SiteService.LoadPlainParamValues(ctx, envID, proj.Product); perr == nil {
-			plainParams = p
+	if proj.ParamSnapshotID != "" {
+		snap, serr := LoadParamSnapshotByID(ctx, s.DB, s.effectiveCredentialKey(), proj.ParamSnapshotID)
+		if serr != nil {
+			return Project{}, paramsUnavailableError(serr)
 		}
-	}
-	flatParams := map[string]string{}
-	for k, v := range plainParams {
-		if after, ok := strings.CutPrefix(k, "environment||"); ok {
-			flatParams[after] = v
+		plainParams = snap.Plain
+	} else if s.SiteService != nil {
+		p, _, perr := s.SiteService.LoadPlainParamValues(ctx, envID, proj.Product)
+		if perr != nil {
+			return Project{}, paramsUnavailableError(perr)
 		}
+		plainParams = p
 	}
+	flatParams := FlattenSnapshotParams(plainParams, "")
 
 	pvCache := map[string]version.ProductVersion{}
 	getPV := func(verID string) (version.ProductVersion, bool) {
@@ -1148,7 +1138,9 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, 
 }
 
 // RetryFailed re-dispatches ONLY failed/cancelled/unconfirmed items onto the execution kernel.
-func (s *Service) RetryFailed(ctx context.Context, envID, projectID, actorID, actorName, actorType string) (Project, error) {
+// By default reuses the project's frozen parameter snapshot; when useLatestParams is true,
+// generates a fresh snapshot and logs both old and new digests in project events (B05).
+func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useLatestParams bool, actorID, actorName, actorType string) (Project, error) {
 	proj, err := s.loadProjectRow(ctx, envID, projectID)
 	if err != nil {
 		return Project{}, err
@@ -1176,13 +1168,50 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID, actorID, ac
 	if len(toRetry) == 0 {
 		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "当前没有可重试的失败或未完成计划项"}
 	}
-	if err := s.dispatchKernelRun(ctx, proj, toRetry, actorID); err != nil {
+
+	snapID := proj.ParamSnapshotID
+	var oldSnapID, oldDigest, newDigest string
+	if useLatestParams || snapID == "" {
+		oldSnapID = proj.ParamSnapshotID
+		if oldSnapID != "" {
+			oldDigest, _, _ = s.loadSnapshotMeta(ctx, oldSnapID)
+		}
+		snap, serr := s.createParamSnapshot(ctx, proj)
+		if serr != nil {
+			return Project{}, serr
+		}
+		snapID = snap.ID
+		newDigest = snap.Digest
+		proj.ParamSnapshotID = snapID
+	} else {
+		if _, serr := LoadParamSnapshotByID(ctx, s.DB, s.effectiveCredentialKey(), snapID); serr != nil {
+			return Project{}, paramsUnavailableError(serr)
+		}
+	}
+
+	if err := s.dispatchKernelRun(ctx, proj, toRetry, snapID, actorID); err != nil {
 		return Project{}, err
 	}
+	if useLatestParams && newDigest != "" {
+		s.appendEvent(ctx, projectID, envID, "params.snapshot_refreshed", "deploy_run", StatusRunning,
+			fmt.Sprintf("重试已切换为最新参数快照（旧摘要 %s → 新摘要 %s）", shortDigest(oldDigest), shortDigest(newDigest)), actorID,
+			map[string]any{
+				"oldSnapshotId": oldSnapID,
+				"oldDigest":     oldDigest,
+				"newSnapshotId": snapID,
+				"newDigest":     newDigest,
+			})
+	}
 	s.appendEvent(ctx, projectID, envID, "execution.retried", "deploy_run", StatusRunning,
-		fmt.Sprintf("已对 %d 个失败/未完成项发起重试", len(toRetry)), actorID, nil)
+		fmt.Sprintf("已对 %d 个失败/未完成项发起重试", len(toRetry)), actorID, map[string]any{
+			"retryCount":      len(toRetry),
+			"useLatestParams": useLatestParams,
+			"paramSnapshotId": snapID,
+		})
 	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "delivery.project.retry", projectID, map[string]any{
-		"retryCount": len(toRetry),
+		"retryCount":      len(toRetry),
+		"useLatestParams": useLatestParams,
+		"paramSnapshotId": snapID,
 	})
 	return s.GetProject(ctx, envID, projectID)
 }
@@ -1433,7 +1462,12 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 		}
 	}
 	var redactedParams []RedactedParamEntry
-	if s.SiteService != nil {
+	if proj.ParamSnapshotID != "" {
+		if _, red, rerr := s.loadSnapshotMeta(ctx, proj.ParamSnapshotID); rerr == nil {
+			redactedParams = red
+		}
+	}
+	if len(redactedParams) == 0 && proj.ParamSnapshotID == "" && s.SiteService != nil {
 		if sp, perr := s.SiteService.GetSitePlan(ctx, envID, proj.Product, proj.TargetVersionID); perr == nil {
 			for _, p := range sp.Parameters {
 				val := p.Value
@@ -1641,7 +1675,7 @@ func computeAllowedActions(proj Project, sum ProjectSummary) []string {
 func (s *Service) loadProjectRow(ctx context.Context, envID, projectID string) (Project, error) {
 	row := s.DB.QueryRowContext(ctx, `SELECT id, env_id, name, product, scenario, target_version_id, target_version,
  status, current_step, selected_services, force_reinstall_services, pause_after_services,
- plan_digest, plan_frozen, approved_change_id, approved_by, approved_at, precheck_run_id, execution_run_id,
+ plan_digest, plan_frozen, approved_change_id, approved_by, approved_at, precheck_run_id, execution_run_id, param_snapshot_id,
  description, created_by, created_at, updated_at, finished_at
 FROM delivery_v2_projects WHERE env_id=$1 AND id=$2`, envID, projectID)
 	return scanProjectRow(row)
@@ -1659,7 +1693,7 @@ func scanProjectRow(r rowScanner) (Project, error) {
 		&p.ID, &p.EnvID, &p.Name, &p.Product, &p.Scenario, &p.TargetVersionID, &p.TargetVersion,
 		&p.Status, &p.CurrentStep, &selRaw, &forceRaw, &pauseRaw,
 		&p.PlanDigest, &p.PlanFrozen, &p.ApprovedChangeID, &p.ApprovedBy, &appAt,
-		&p.PrecheckRunID, &p.ExecutionRunID, &p.Description, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt, &finAt,
+		&p.PrecheckRunID, &p.ExecutionRunID, &p.ParamSnapshotID, &p.Description, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt, &finAt,
 	); err != nil {
 		return Project{}, err
 	}

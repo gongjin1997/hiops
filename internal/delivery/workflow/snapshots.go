@@ -1,0 +1,227 @@
+package workflow
+
+import (
+	"context"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"hiops/internal/httpx"
+	"hiops/internal/keyring"
+	"hiops/internal/store"
+)
+
+const sealedSnapshotPrefix = "sealed:"
+
+// ParamSnapshot represents a frozen encrypted snapshot of site parameter values
+// bound to a delivery project execution (B05).
+type ParamSnapshot struct {
+	ID        string
+	ProjectID string
+	CreatedAt time.Time
+	Digest    string
+	Plain     map[string]string
+	Redacted  []RedactedParamEntry
+}
+
+func (s *Service) effectiveCredentialKey() string {
+	if strings.TrimSpace(s.CredentialKey) != "" {
+		return strings.TrimSpace(s.CredentialKey)
+	}
+	if s.SiteService != nil && strings.TrimSpace(s.SiteService.CredentialKey) != "" {
+		return strings.TrimSpace(s.SiteService.CredentialKey)
+	}
+	return ""
+}
+
+func paramsUnavailableError(err error) error {
+	return &GateError{
+		Status:  http.StatusUnprocessableEntity,
+		Message: "无法加载执行参数：" + err.Error(),
+		Violations: []httpx.GateViolation{{
+			Gate:    "params",
+			Code:    "params_unavailable",
+			Message: err.Error(),
+		}},
+	}
+}
+
+func sealSnapshotValues(credKey, snapshotID string, plain map[string]string) (string, error) {
+	if plain == nil {
+		plain = map[string]string{}
+	}
+	raw, err := json.Marshal(plain)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(credKey) == "" {
+		return "", errors.New("未配置凭据密钥，无法加密保存参数快照")
+	}
+	sealed, err := keyring.SealCredential(credKey, "delivery_param_snapshot:"+snapshotID, string(raw))
+	if err != nil {
+		return "", fmt.Errorf("加密参数快照失败: %w", err)
+	}
+	return sealedSnapshotPrefix + base64.StdEncoding.EncodeToString(sealed), nil
+}
+
+func openSnapshotValues(credKey, snapshotID, valuesEnc string) (map[string]string, error) {
+	if valuesEnc == "" {
+		return map[string]string{}, nil
+	}
+	var raw []byte
+	if strings.HasPrefix(valuesEnc, sealedSnapshotPrefix) {
+		if strings.TrimSpace(credKey) == "" {
+			return nil, errors.New("未配置凭据密钥，无法解密参数快照")
+		}
+		decoded, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(valuesEnc, sealedSnapshotPrefix))
+		if err != nil {
+			return nil, fmt.Errorf("参数快照密文格式无效: %w", err)
+		}
+		plainStr, err := keyring.OpenCredential(credKey, "delivery_param_snapshot:"+snapshotID, decoded)
+		if err != nil {
+			return nil, fmt.Errorf("解密参数快照失败: %w", err)
+		}
+		raw = []byte(plainStr)
+	} else {
+		raw = []byte(valuesEnc)
+	}
+	var out map[string]string
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("解析参数快照失败: %w", err)
+	}
+	if out == nil {
+		out = map[string]string{}
+	}
+	return out, nil
+}
+
+// FlattenSnapshotParams resolves environment-level and service-specific parameter keys
+// (stored as "environment||KEY" and "service|<svc>|KEY") into a flat map for one service.
+func FlattenSnapshotParams(plain map[string]string, serviceName string) map[string]string {
+	flat := make(map[string]string, len(plain))
+	for k, v := range plain {
+		if after, ok := strings.CutPrefix(k, "environment||"); ok {
+			flat[after] = v
+		}
+	}
+	if svc := strings.TrimSpace(serviceName); svc != "" {
+		svcPrefix := "service|" + svc + "|"
+		for k, v := range plain {
+			if after, ok := strings.CutPrefix(k, svcPrefix); ok {
+				flat[after] = v
+			}
+		}
+	}
+	return flat
+}
+
+// LoadParamSnapshotByID loads and decrypts a delivery parameter snapshot by ID.
+// Used by execution adapters (sqlTool, script) at dispatch time so plaintext secrets never live in exec_steps.input_json.
+func LoadParamSnapshotByID(ctx context.Context, db *sql.DB, credKey, snapshotID string) (ParamSnapshot, error) {
+	snapshotID = strings.TrimSpace(snapshotID)
+	if snapshotID == "" {
+		return ParamSnapshot{}, errors.New("缺少参数快照编号（paramSnapshotId）")
+	}
+	var snap ParamSnapshot
+	var valuesEnc string
+	var redRaw []byte
+	err := db.QueryRowContext(ctx, `SELECT id, project_id, created_at, digest, values_enc, redacted_json
+FROM delivery_v2_param_snapshots WHERE id=$1`, snapshotID).Scan(
+		&snap.ID, &snap.ProjectID, &snap.CreatedAt, &snap.Digest, &valuesEnc, &redRaw,
+	)
+	if err != nil {
+		return ParamSnapshot{}, fmt.Errorf("读取参数快照 %s 失败: %w", snapshotID, err)
+	}
+	plain, err := openSnapshotValues(credKey, snap.ID, valuesEnc)
+	if err != nil {
+		return ParamSnapshot{}, err
+	}
+	snap.Plain = plain
+	_ = json.Unmarshal(redRaw, &snap.Redacted)
+	if snap.Redacted == nil {
+		snap.Redacted = []RedactedParamEntry{}
+	}
+	return snap, nil
+}
+
+func (s *Service) loadSnapshotMeta(ctx context.Context, snapshotID string) (digest string, redacted []RedactedParamEntry, err error) {
+	snapshotID = strings.TrimSpace(snapshotID)
+	if snapshotID == "" {
+		return "", nil, sql.ErrNoRows
+	}
+	var redRaw []byte
+	if err := s.DB.QueryRowContext(ctx, `SELECT digest, redacted_json FROM delivery_v2_param_snapshots WHERE id=$1`, snapshotID).Scan(&digest, &redRaw); err != nil {
+		return "", nil, err
+	}
+	_ = json.Unmarshal(redRaw, &redacted)
+	if redacted == nil {
+		redacted = []RedactedParamEntry{}
+	}
+	return digest, redacted, nil
+}
+
+func (s *Service) createParamSnapshotTx(ctx context.Context, tx *sql.Tx, proj Project) (ParamSnapshot, error) {
+	if s.SiteService == nil {
+		return ParamSnapshot{}, paramsUnavailableError(errors.New("未挂载现场参数服务"))
+	}
+	plain, siteRedacted, digest, err := s.SiteService.LoadParamSnapshotDataTx(ctx, tx, proj.EnvID, proj.Product)
+	if err != nil {
+		return ParamSnapshot{}, paramsUnavailableError(err)
+	}
+	redacted := make([]RedactedParamEntry, 0, len(siteRedacted))
+	for _, r := range siteRedacted {
+		redacted = append(redacted, RedactedParamEntry{
+			Scope:       r.Scope,
+			ServiceName: r.ServiceName,
+			Key:         r.Key,
+			Value:       r.Value,
+			Sensitive:   r.Sensitive,
+		})
+	}
+	snapID := store.UID()
+	now := time.Now().UTC()
+	valuesEnc, err := sealSnapshotValues(s.effectiveCredentialKey(), snapID, plain)
+	if err != nil {
+		return ParamSnapshot{}, paramsUnavailableError(err)
+	}
+	redJSON, err := json.Marshal(redacted)
+	if err != nil {
+		return ParamSnapshot{}, paramsUnavailableError(err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_v2_param_snapshots(
+ id, project_id, created_at, digest, values_enc, redacted_json
+) VALUES($1,$2,$3,$4,$5,$6)`,
+		snapID, proj.ID, now, digest, valuesEnc, redJSON,
+	); err != nil {
+		return ParamSnapshot{}, fmt.Errorf("保存参数快照失败: %w", err)
+	}
+	return ParamSnapshot{
+		ID:        snapID,
+		ProjectID: proj.ID,
+		CreatedAt: now,
+		Digest:    digest,
+		Plain:     plain,
+		Redacted:  redacted,
+	}, nil
+}
+
+func (s *Service) createParamSnapshot(ctx context.Context, proj Project) (ParamSnapshot, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return ParamSnapshot{}, err
+	}
+	defer tx.Rollback()
+	snap, err := s.createParamSnapshotTx(ctx, tx, proj)
+	if err != nil {
+		return ParamSnapshot{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return ParamSnapshot{}, err
+	}
+	return snap, nil
+}

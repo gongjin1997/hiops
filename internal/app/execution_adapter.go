@@ -75,16 +75,38 @@ func (s *Server) buildExecutionAdapter() execution.TemplateStepAdapter {
 
 func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {
 	var in struct {
-		ConnectionURL string `json:"connectionUrl"`
-		Username      string `json:"username"`
-		Password      string `json:"password"`
-		SourceDir     string `json:"sourceDir"`
-		SQLFile       string `json:"sqlFile"`
-		SQLContent    string `json:"sqlContent"`
-		SQLVersion    string `json:"sqlVersion"`
+		ServiceName     string `json:"serviceName"`
+		ParamSnapshotID string `json:"paramSnapshotId"`
+		ConnectionURL   string `json:"connectionUrl"`
+		Username        string `json:"username"`
+		Password        string `json:"password"`
+		SourceDir       string `json:"sourceDir"`
+		SQLFile         string `json:"sqlFile"`
+		SQLContent      string `json:"sqlContent"`
+		SQLVersion      string `json:"sqlVersion"`
 	}
 	if err := json.Unmarshal(req.StepInput, &in); err != nil {
 		return execution.DispatchResult{}, fmt.Errorf("sqlTool 输入解析失败: %w", err)
+	}
+	if strings.TrimSpace(in.ParamSnapshotID) != "" {
+		credKey := s.options.Delivery.CredentialKey
+		if credKey == "" && s.siteSvc != nil {
+			credKey = s.siteSvc.CredentialKey
+		}
+		snap, err := workflow.LoadParamSnapshotByID(ctx, s.DB, credKey, in.ParamSnapshotID)
+		if err != nil {
+			return execution.DispatchResult{}, fmt.Errorf("加载 sqlTool 参数快照失败: %w", err)
+		}
+		flat := workflow.FlattenSnapshotParams(snap.Plain, in.ServiceName)
+		if strings.TrimSpace(in.ConnectionURL) == "" {
+			in.ConnectionURL = strings.TrimSpace(flat["DB_JDBC_URL"])
+		}
+		if strings.TrimSpace(in.Username) == "" {
+			in.Username = strings.TrimSpace(flat["DB_USERNAME"])
+		}
+		if in.Password == "" {
+			in.Password = flat["DB_PASSWORD"]
+		}
 	}
 	if strings.TrimSpace(in.ConnectionURL) == "" {
 		return execution.DispatchResult{}, errors.New("sqlTool 缺少目标数据库连接串（connectionUrl）")

@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS delivery_v2_projects (
  approved_at timestamptz,
  precheck_run_id text NOT NULL DEFAULT '',
  execution_run_id text NOT NULL DEFAULT '',
+ param_snapshot_id text NOT NULL DEFAULT '',
  description text NOT NULL DEFAULT '',
  created_by text NOT NULL DEFAULT '',
  created_at timestamptz NOT NULL DEFAULT now(),
@@ -166,4 +167,27 @@ CREATE TABLE IF NOT EXISTS delivery_return_packages (
  created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS delivery_return_packages_dir_idx ON delivery_return_packages(direction, created_at DESC, id);
+`
+
+// ParamSnapshotSchema (Migration v154, B05) adds frozen encrypted delivery parameter snapshots,
+// binds delivery_v2_projects.param_snapshot_id, and scrubs legacy plaintext params/password from exec_steps.input_json.
+const ParamSnapshotSchema = `
+CREATE TABLE IF NOT EXISTS delivery_v2_param_snapshots (
+ id text PRIMARY KEY,
+ project_id text NOT NULL REFERENCES delivery_v2_projects(id) ON DELETE CASCADE,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ digest text NOT NULL,
+ values_enc text NOT NULL,
+ redacted_json jsonb NOT NULL DEFAULT '[]'::jsonb
+);
+CREATE INDEX IF NOT EXISTS delivery_v2_param_snapshots_project_idx
+ ON delivery_v2_param_snapshots(project_id, created_at DESC, id);
+
+ALTER TABLE delivery_v2_projects
+ ADD COLUMN IF NOT EXISTS param_snapshot_id text NOT NULL DEFAULT '';
+
+UPDATE exec_steps
+SET input_json = (input_json - 'params' - 'password')
+WHERE jsonb_typeof(input_json) = 'object'
+  AND (input_json ? 'params' OR input_json ? 'password');
 `

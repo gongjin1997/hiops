@@ -1045,6 +1045,7 @@ func (s *Server) WorkflowService() *workflow.Service {
 		iamSvc := root.IAMService()
 		root.wfSvc = workflow.NewService(workflow.Options{
 			DB:                     root.DB,
+			CredentialKey:          root.options.Delivery.CredentialKey,
 			VersionService:         verSvc,
 			SiteService:            siteSvc,
 			ExecutionService:       execSvc,

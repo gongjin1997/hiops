@@ -110,6 +110,7 @@ type Project struct {
 	ApprovedAt         *time.Time      `json:"approvedAt,omitempty"`
 	PrecheckRunID      string          `json:"precheckRunId,omitempty"`
 	ExecutionRunID     string          `json:"executionRunId,omitempty"`
+	ParamSnapshotID    string          `json:"paramSnapshotId,omitempty"`
 	Description        string          `json:"description,omitempty"`
 	ReadOnly           bool            `json:"readOnly"`
 	CreatedBy          string          `json:"createdBy"`
@@ -364,6 +365,7 @@ type ActionRequest struct {
 	Reason           string   `json:"reason,omitempty"`
 	ApprovedChangeID string   `json:"approvedChangeId,omitempty"`
 	ForceStop        bool     `json:"forceStop,omitempty"`
+	UseLatestParams  bool     `json:"useLatestParams,omitempty"`
 	ForceReinstall   []string `json:"forceReinstallServices,omitempty"`
 }
 

@@ -120,8 +120,11 @@ func (s *Service) encryptSecret(owner, plain string) (string, error) {
 }
 
 func (s *Service) decryptSecret(owner, raw string) (string, error) {
-	if raw == "" || strings.TrimSpace(s.CredentialKey) == "" || !strings.HasPrefix(raw, sealedParamPrefix) {
+	if raw == "" || !strings.HasPrefix(raw, sealedParamPrefix) {
 		return raw, nil
+	}
+	if strings.TrimSpace(s.CredentialKey) == "" {
+		return "", errors.New("未配置凭据密钥，无法解密敏感参数")
 	}
 	decoded, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(raw, sealedParamPrefix))
 	if err != nil {
@@ -235,7 +238,7 @@ ON CONFLICT(env_id, product, scope, service_name, param_key) DO UPDATE SET
 
 	// Validate combined stored parameters against Manifest v2 parameter definitions inside tx so invalid values roll back cleanly!
 	if pv != nil {
-		plainMap, perr := s.loadPlainParamMapTx(ctx, tx, envID, req.Product)
+		plainMap, _, perr := s.loadPlainParamMapTx(ctx, tx, envID, req.Product)
 		if perr != nil {
 			return SitePlanView{}, perr
 		}
@@ -256,42 +259,58 @@ ON CONFLICT(env_id, product, scope, service_name, param_key) DO UPDATE SET
 	return s.GetSitePlan(ctx, envID, req.Product, req.VersionID)
 }
 
-func (s *Service) loadPlainParamMapTx(ctx context.Context, tx *sql.Tx, envID, product string) (map[string]string, error) {
+// ParamSnapshotEntry describes one redacted parameter entry captured in a delivery parameter snapshot (B05).
+type ParamSnapshotEntry struct {
+	Scope       string `json:"scope"`
+	ServiceName string `json:"serviceName,omitempty"`
+	Key         string `json:"key"`
+	Value       string `json:"value"`
+	Sensitive   bool   `json:"sensitive"`
+}
+
+func (s *Service) loadPlainParamMapTx(ctx context.Context, tx *sql.Tx, envID, product string) (map[string]string, []ParamSnapshotEntry, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT scope, service_name, param_key, value_text, sensitive
-FROM delivery_site_param_values WHERE env_id=$1 AND product=$2`, envID, product)
+FROM delivery_site_param_values WHERE env_id=$1 AND product=$2 ORDER BY scope, service_name, param_key`, envID, product)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 	out := map[string]string{}
+	redacted := make([]ParamSnapshotEntry, 0)
 	for rows.Next() {
 		var sc, svc, key, val string
 		var sens bool
 		if err := rows.Scan(&sc, &svc, &key, &val, &sens); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
+		plainVal := val
 		if sens && val != "" {
-			if dec, derr := s.decryptSecret(envID+":"+product+":"+key, val); derr == nil {
-				val = dec
+			dec, derr := s.decryptSecret(envID+":"+product+":"+key, val)
+			if derr != nil {
+				return nil, nil, fmt.Errorf("解密敏感参数 %s 失败: %w", key, derr)
 			}
+			plainVal = dec
 		}
-		out[paramLookupKey(sc, svc, key)] = val
+		out[paramLookupKey(sc, svc, key)] = plainVal
+		redVal := plainVal
+		if sens {
+			redVal = "已设置"
+		}
+		redacted = append(redacted, ParamSnapshotEntry{
+			Scope:       sc,
+			ServiceName: svc,
+			Key:         key,
+			Value:       redVal,
+			Sensitive:   sens,
+		})
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	return out, redacted, nil
 }
 
-// LoadPlainParamValues loads decrypted parameter values (for execution/precheck only, never serialized directly to HTTP).
-func (s *Service) LoadPlainParamValues(ctx context.Context, envID, product string) (map[string]string, string, error) {
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, "", err
-	}
-	defer tx.Rollback()
-	vals, err := s.loadPlainParamMapTx(ctx, tx, envID, product)
-	if err != nil {
-		return nil, "", err
-	}
-	// Deterministic snapshot digest (SHA-256 over sorted key=value pairs).
+func computeParamDigest(vals map[string]string) string {
 	keys := make([]string, 0, len(vals))
 	for k := range vals {
 		keys = append(keys, k)
@@ -301,7 +320,37 @@ func (s *Service) LoadPlainParamValues(ctx context.Context, envID, product strin
 	for _, k := range keys {
 		_, _ = h.Write([]byte(k + "=" + vals[k] + "\n"))
 	}
-	return vals, hex.EncodeToString(h.Sum(nil)), nil
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// LoadPlainParamValues loads decrypted parameter values (for execution/precheck only, never serialized directly to HTTP).
+func (s *Service) LoadPlainParamValues(ctx context.Context, envID, product string) (map[string]string, string, error) {
+	vals, _, digest, err := s.LoadParamSnapshotData(ctx, envID, product)
+	return vals, digest, err
+}
+
+// LoadParamSnapshotData loads decrypted parameter values, redacted entries, and SHA-256 digest
+// over all plaintext values (including secrets) for B05 frozen parameter snapshots.
+func (s *Service) LoadParamSnapshotData(ctx context.Context, envID, product string) (map[string]string, []ParamSnapshotEntry, string, error) {
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, nil, "", err
+	}
+	defer tx.Rollback()
+	vals, redacted, err := s.loadPlainParamMapTx(ctx, tx, envID, product)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	return vals, redacted, computeParamDigest(vals), nil
+}
+
+// LoadParamSnapshotDataTx runs inside an existing transaction (e.g., B06 StartExecution tx).
+func (s *Service) LoadParamSnapshotDataTx(ctx context.Context, tx *sql.Tx, envID, product string) (map[string]string, []ParamSnapshotEntry, string, error) {
+	vals, redacted, err := s.loadPlainParamMapTx(ctx, tx, envID, product)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	return vals, redacted, computeParamDigest(vals), nil
 }
 
 // GetSitePlan reads the current deployment plan (bindings, redacted parameters, auto-generated host params, certificates).
@@ -353,6 +402,7 @@ FROM delivery_site_param_values WHERE env_id=$1 AND ($2='' OR product=$2) ORDER 
 		return SitePlanView{}, err
 	}
 	plainForVal := map[string]string{}
+	var decryptErrs []string
 	for pRows.Next() {
 		var sc, svc, key, val string
 		var sens bool
@@ -376,7 +426,7 @@ FROM delivery_site_param_values WHERE env_id=$1 AND ($2='' OR product=$2) ORDER 
 			if dec, derr := s.decryptSecret(envID+":"+product+":"+key, val); derr == nil {
 				plainForVal[paramLookupKey(sc, svc, key)] = dec
 			} else {
-				plainForVal[paramLookupKey(sc, svc, key)] = val
+				decryptErrs = append(decryptErrs, fmt.Sprintf("敏感参数 %s 无法解密，请检查凭据密钥或重新填写", key))
 			}
 		}
 		view.Parameters = append(view.Parameters, pvItem)
@@ -392,6 +442,9 @@ FROM delivery_site_param_values WHERE env_id=$1 AND ($2='' OR product=$2) ORDER 
 		if pv, err := s.VersionService.GetVersion(ctx, versionID); err == nil {
 			view.ValidationErrors = ValidateParamValues(pv.Parameters, plainForVal)
 		}
+	}
+	if len(decryptErrs) > 0 {
+		view.ValidationErrors = append(view.ValidationErrors, decryptErrs...)
 	}
 
 	certs, err := s.ListCertificates(ctx, envID)

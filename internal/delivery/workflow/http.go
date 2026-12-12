@@ -335,7 +335,7 @@ func (s *Service) handleProjectAction(w http.ResponseWriter, r *http.Request) {
 		}
 		httpx.WriteJSON(w, http.StatusOK, proj)
 	case "retry":
-		proj, err := s.RetryFailed(r.Context(), envID, projectID, actor.ID, actor.Username, actor.SubjectType)
+		proj, err := s.RetryFailed(r.Context(), envID, projectID, req.UseLatestParams, actor.ID, actor.Username, actor.SubjectType)
 		if err != nil {
 			writeWorkflowErr(w, err)
 			return
