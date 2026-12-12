@@ -31,6 +31,7 @@ const (
 const (
 	KindTemplate        = "template"
 	KindDeliveryPlan    = "delivery_plan"
+	KindDeliveryVerify  = "delivery_verify"
 	KindRelease         = "release"
 	KindWorkflow        = "workflow"
 	KindOpsJob          = "ops_job"
@@ -88,7 +89,8 @@ func ValidStatus(st string) bool {
 type StepPolicy struct {
 	RetryCount              int    `json:"retryCount,omitempty"`
 	RetryIntervalSeconds    int    `json:"retryIntervalSeconds,omitempty"`
-	OnFailure               string `json:"onFailure,omitempty"` // "fail" (default) or "continue"
+	StartAfterSeconds       int    `json:"startAfterSeconds,omitempty"` // B17: delay dispatch after step becomes runnable
+	OnFailure               string `json:"onFailure,omitempty"`         // "fail" (default) or "continue"
 	TimeoutSeconds          int    `json:"timeoutSeconds,omitempty"`
 	BatchSize               int    `json:"batchSize,omitempty"`
 	MaxConcurrency          int    `json:"maxConcurrency,omitempty"`

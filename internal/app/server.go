@@ -1053,7 +1053,7 @@ func (s *Server) ExecutionService() *execution.Service {
 			LegacyAPIV1Prefix: legacyAPIV1Prefix,
 			ProjectAuth:       root.IAMService().Project,
 			OnTargetTerminal: func(ctx context.Context, tx *sql.Tx, run execution.Run, step execution.Step, target execution.Target) error {
-				if run.Kind == execution.KindDeliveryPlan {
+				if run.Kind == execution.KindDeliveryPlan || run.Kind == execution.KindDeliveryVerify {
 					return root.WorkflowService().ApplyTargetResultTx(ctx, tx, run, step, target)
 				}
 				// B09: Record out-of-band host changes (deploy_stack / ops_job / release) against hosts tracked in delivery_live_inventory.
@@ -1077,7 +1077,7 @@ func (s *Server) ExecutionService() *execution.Service {
 				return nil
 			},
 			OnRunTerminal: func(ctx context.Context, tx *sql.Tx, run execution.Run) error {
-				if run.Kind == execution.KindDeliveryPlan {
+				if run.Kind == execution.KindDeliveryPlan || run.Kind == execution.KindDeliveryVerify {
 					return root.WorkflowService().ApplyRunTerminalTx(ctx, tx, run)
 				}
 				return nil

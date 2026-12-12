@@ -64,7 +64,7 @@ export function ProjectDetailPage() {
       }, 150);
     };
     const close = openStream(envApi(env, `/delivery/projects/${enc(id)}/events`), {
-      events: ["item.updated", "execution.terminal", "execution.started", "execution.retried", "project.accepted", "project.canceled"],
+      events: ["item.updated", "execution.terminal", "execution.started", "execution.retried", "verify.started", "verify.completed", "project.accepted", "project.canceled"],
       onEvent: scheduleRefresh,
     });
     return () => {

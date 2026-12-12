@@ -843,6 +843,7 @@ export interface Project {
   targetVersion?: string;
   targetVersionId?: string;
   updatedAt?: string;
+  verifyRunId?: string;
   waivers?: StepWaiver[];
   warnings?: string[];
 }
@@ -1531,6 +1532,7 @@ export interface WorkflowProject {
   targetVersion?: string;
   targetVersionId?: string;
   updatedAt?: string;
+  verifyRunId?: string;
   waivers?: WorkflowStepWaiver[];
   warnings?: string[];
 }

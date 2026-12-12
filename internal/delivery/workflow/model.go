@@ -23,6 +23,8 @@ const (
 	StatusApproved          = "approved"
 	StatusRunning           = "running"
 	StatusPaused            = "paused"
+	StatusVerifying         = "verifying"
+	StatusVerifyFailed      = "verify_failed"
 	StatusPendingAcceptance = "pending_acceptance"
 	StatusAccepted          = "accepted"
 	StatusFailed            = "failed"
@@ -113,6 +115,7 @@ type Project struct {
 	ApprovedAt               *time.Time              `json:"approvedAt,omitempty"`
 	PrecheckRunID            string                  `json:"precheckRunId,omitempty"`
 	ExecutionRunID           string                  `json:"executionRunId,omitempty"`
+	VerifyRunID              string                  `json:"verifyRunId,omitempty"`
 	ParamSnapshotID          string                  `json:"paramSnapshotId,omitempty"`
 	Description              string                  `json:"description,omitempty"`
 	ReadOnly                 bool                    `json:"readOnly"`

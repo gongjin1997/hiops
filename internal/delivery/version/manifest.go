@@ -82,7 +82,7 @@ func ParamRuleRegex(paramType string, required bool) string {
 // - Always adds the 6 platform fixed environment variables (B01).
 func ComputeScriptParamRules(sc ScriptEntry, params []ParamDefinition) map[string]string {
 	rules := map[string]string{
-		"HIOPS_ACTION":       `install|upgrade|rollback|uninstall`,
+		"HIOPS_ACTION":       `install|upgrade|rollback|uninstall|check`,
 		"HIOPS_SERVICE":      `[^\x00]*`,
 		"HIOPS_VERSION":      `[^\x00]*`,
 		"HIOPS_FROM_VERSION": `[^\x00]*`,

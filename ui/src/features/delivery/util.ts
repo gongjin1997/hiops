@@ -20,11 +20,13 @@ export function projectStatusTone(status: string): Tone {
     case "accepted":
       return "success";
     case "running":
+    case "verifying":
       return "processing";
     case "paused":
     case "pending_acceptance":
       return "warning";
     case "failed":
+    case "verify_failed":
       return "error";
     default:
       return "neutral";

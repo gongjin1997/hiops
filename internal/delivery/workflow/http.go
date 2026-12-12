@@ -349,6 +349,10 @@ func (s *Service) handleProjectAction(w http.ResponseWriter, r *http.Request) {
 			writeWorkflowErr(w, err)
 			return
 		}
+		if proj.Status == StatusVerifying {
+			httpx.WriteJSON(w, http.StatusAccepted, proj)
+			return
+		}
 		httpx.WriteJSON(w, http.StatusOK, proj)
 	case "next":
 		proj, err := s.AdvanceNextStep(r.Context(), envID, projectID, actor.ID)

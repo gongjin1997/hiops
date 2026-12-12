@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/delivery/k8s"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/deploy/sqlstep"
@@ -686,17 +687,33 @@ func (s *Server) queryKernelBasicTarget(ctx context.Context, extRef string) (exe
 		_ = json.Unmarshal([]byte(receipt), &parsed)
 	}
 	msg := strings.TrimSpace(parsed.Message)
+	outputRaw := json.RawMessage(nonEmptyJSON(receipt))
+	if parsed.ServiceCheck != nil {
+		if scMsg := strings.TrimSpace(parsed.ServiceCheck.Message); scMsg != "" {
+			msg = scMsg
+		}
+		outObj := workflow.CheckOutcome{
+			Kind:      parsed.ServiceCheck.CheckType,
+			Execution: "node",
+			Passed:    status == "success",
+			LatencyMS: parsed.ServiceCheck.DurationMS,
+			Message:   msg,
+		}
+		if b, merr := json.Marshal(outObj); merr == nil {
+			outputRaw = b
+		}
+	}
 	switch status {
 	case "success":
 		if msg == "" {
 			msg = "节点作业执行成功"
 		}
-		return execution.QueryResult{Done: true, Status: execution.StatusSucceeded, Output: json.RawMessage(nonEmptyJSON(receipt)), Message: msg}, nil
+		return execution.QueryResult{Done: true, Status: execution.StatusSucceeded, Output: outputRaw, Message: msg}, nil
 	case "fail":
 		if msg == "" {
 			msg = "节点作业执行失败"
 		}
-		return execution.QueryResult{Done: true, Status: execution.StatusFailed, Output: json.RawMessage(nonEmptyJSON(receipt)), Message: msg}, nil
+		return execution.QueryResult{Done: true, Status: execution.StatusFailed, Output: outputRaw, Message: msg}, nil
 	case "canceled":
 		return execution.QueryResult{Done: true, Status: execution.StatusCancelled, Message: "节点作业已取消"}, nil
 	default:
@@ -719,34 +736,404 @@ func (s *Server) cancelKernelBasicTarget(ctx context.Context, extRef string) err
 
 func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {
 	var in struct {
-		Check  version.CheckSpec `json:"check"`
-		Params map[string]string `json:"params"`
+		EnvID                   string            `json:"envId"`
+		ProjectID               string            `json:"projectId"`
+		ServiceName             string            `json:"serviceName"`
+		VersionID               string            `json:"versionId"`
+		Version                 string            `json:"version"`
+		ParamSnapshotID         string            `json:"paramSnapshotId"`
+		ExpectedReplicas        int               `json:"expectedReplicas"`
+		Namespace               string            `json:"namespace"`
+		ConnectionURLParam      string            `json:"connectionUrlParam"`
+		ConnectionUserParam     string            `json:"connectionUserParam"`
+		ConnectionPasswordParam string            `json:"connectionPasswordParam"`
+		Check                   version.CheckSpec `json:"check"`
+		Params                  map[string]string `json:"params"`
 	}
 	if err := json.Unmarshal(req.StepInput, &in); err != nil {
-		return execution.DispatchResult{}, err
+		return execution.DispatchResult{}, fmt.Errorf("serviceCheck 输入解析失败: %w", err)
 	}
-	out := s.executeWorkflowServiceCheck(ctx, req.EnvID, req.TargetKey, in.Check, in.Params)
-	raw, _ := json.Marshal(out)
-	if out.Passed {
-		return execution.DispatchResult{Done: true, Status: execution.StatusSucceeded, Output: raw, Message: out.Message}, nil
+	envID := strings.TrimSpace(in.EnvID)
+	if envID == "" {
+		envID = req.EnvID
 	}
-	return execution.DispatchResult{Done: true, Status: execution.StatusFailed, Output: raw, Message: out.Message}, nil
+
+	// B17 #8: Load frozen B05 parameter snapshot and merge environment -> service scope (service overrides env!).
+	params := map[string]string{}
+	if strings.TrimSpace(in.ParamSnapshotID) != "" {
+		credKey := s.options.Delivery.CredentialKey
+		if credKey == "" && s.siteSvc != nil {
+			credKey = s.siteSvc.CredentialKey
+		}
+		snap, err := workflow.LoadParamSnapshotByID(ctx, s.DB, credKey, in.ParamSnapshotID)
+		if err != nil {
+			return execution.DispatchResult{}, fmt.Errorf("加载服务检查参数快照失败: %w", err)
+		}
+		for k, v := range workflow.FlattenSnapshotParams(snap.Plain, in.ServiceName) {
+			params[k] = v
+		}
+	}
+	for k, v := range in.Params {
+		params[k] = v
+	}
+	if strings.TrimSpace(in.ConnectionURLParam) != "" {
+		params["__HIOPS_CONN_URL_PARAM"] = strings.TrimSpace(in.ConnectionURLParam)
+	}
+	if strings.TrimSpace(in.ConnectionUserParam) != "" {
+		params["__HIOPS_CONN_USER_PARAM"] = strings.TrimSpace(in.ConnectionUserParam)
+	}
+	if strings.TrimSpace(in.ConnectionPasswordParam) != "" {
+		params["__HIOPS_CONN_PASS_PARAM"] = strings.TrimSpace(in.ConnectionPasswordParam)
+	}
+
+	target := in.Check.Target
+	for k, v := range params {
+		if strings.HasPrefix(k, "__HIOPS_") {
+			continue
+		}
+		target = strings.ReplaceAll(target, "${"+k+"}", v)
+	}
+
+	kind := strings.ToLower(strings.TrimSpace(in.Check.Kind))
+	execSide := strings.ToLower(strings.TrimSpace(in.Check.Execution))
+	isContainer := strings.HasPrefix(req.TargetKey, "container:") || req.TargetKind == execution.TargetContainer
+	isDatabase := strings.HasPrefix(req.TargetKey, "database:")
+
+	failOutcome := func(msg string) (execution.DispatchResult, error) {
+		out := workflow.CheckOutcome{
+			Name:      in.Check.Name,
+			Kind:      in.Check.Kind,
+			Execution: in.Check.Execution,
+			Target:    target,
+			Passed:    false,
+			Message:   msg,
+		}
+		raw, _ := json.Marshal(out)
+		return execution.DispatchResult{Done: true, Status: execution.StatusFailed, Output: raw, Message: msg}, nil
+	}
+
+	// B17 #4: Container targets support ONLY workload, http, tcp; reject all others!
+	if isContainer {
+		switch kind {
+		case "workload":
+			out := s.executeContainerWorkloadCheck(ctx, envID, in.ServiceName, in.Namespace, target, in.ExpectedReplicas, in.Check)
+			raw, _ := json.Marshal(out)
+			st := execution.StatusFailed
+			if out.Passed {
+				st = execution.StatusSucceeded
+			}
+			return execution.DispatchResult{Done: true, Status: st, Output: raw, Message: out.Message}, nil
+		case "http", "tcp":
+			out := s.executePlatformHTTPOrTCPCheck(ctx, in.Check, target, params)
+			raw, _ := json.Marshal(out)
+			st := execution.StatusFailed
+			if out.Passed {
+				st = execution.StatusSucceeded
+			}
+			return execution.DispatchResult{Done: true, Status: st, Output: raw, Message: out.Message}, nil
+		default:
+			return failOutcome(fmt.Sprintf("容器服务不支持该检查种类：%s", in.Check.Kind))
+		}
+	}
+
+	// B17 #5: Database targets support ONLY tcp and manifest-declared connection checks!
+	if isDatabase {
+		switch kind {
+		case "tcp", "connection":
+			if strings.TrimSpace(target) == "" || kind == "connection" {
+				urlKey := strings.TrimSpace(params["__HIOPS_CONN_URL_PARAM"])
+				if urlKey == "" {
+					urlKey = "DB_JDBC_URL"
+				}
+				target = strings.TrimSpace(params[urlKey])
+			}
+			specCopy := in.Check
+			specCopy.Kind = "tcp"
+			out := s.executePlatformHTTPOrTCPCheck(ctx, specCopy, target, params)
+			raw, _ := json.Marshal(out)
+			st := execution.StatusFailed
+			if out.Passed {
+				st = execution.StatusSucceeded
+			}
+			return execution.DispatchResult{Done: true, Status: st, Output: raw, Message: out.Message}, nil
+		default:
+			return failOutcome(fmt.Sprintf("数据库服务不支持该检查种类：%s", in.Check.Kind))
+		}
+	}
+
+	// B17 #3: Host targets — node execution OR process/script ALWAYS dispatches real check job to Agent!
+	if execSide == "node" || kind == "process" || kind == "script" {
+		if kind != "http" && kind != "tcp" && kind != "process" && kind != "script" {
+			return failOutcome(fmt.Sprintf("不支持的节点检查种类：%s", in.Check.Kind))
+		}
+		return s.dispatchKernelNodeServiceCheck(ctx, req, envID, in.ServiceName, in.VersionID, in.Version, in.Check, kind, target, params)
+	}
+
+	// Platform-side http / tcp checks.
+	if kind == "http" || kind == "tcp" {
+		out := s.executePlatformHTTPOrTCPCheck(ctx, in.Check, target, params)
+		raw, _ := json.Marshal(out)
+		st := execution.StatusFailed
+		if out.Passed {
+			st = execution.StatusSucceeded
+		}
+		return execution.DispatchResult{Done: true, Status: st, Output: raw, Message: out.Message}, nil
+	}
+
+	// B17 #6: Any unrecognized check kind fails closed (never defaults to pass!).
+	return failOutcome(fmt.Sprintf("不支持的检查种类：%s", in.Check.Kind))
 }
 
-// executeWorkflowServiceCheck runs one product-version service check against live platform/node state.
-func (s *Server) executeWorkflowServiceCheck(ctx context.Context, envID, targetKey string, spec version.CheckSpec, params map[string]string) workflow.CheckOutcome {
+func (s *Server) executeContainerWorkloadCheck(ctx context.Context, envID, serviceName, namespace, target string, expectedReplicas int, spec version.CheckSpec) workflow.CheckOutcome {
 	start := time.Now()
 	out := workflow.CheckOutcome{
 		Name:      spec.Name,
 		Kind:      spec.Kind,
-		Execution: spec.Execution,
-		Target:    spec.Target,
+		Execution: "platform",
+		Target:    target,
 	}
-	target := spec.Target
-	for k, v := range params {
-		target = strings.ReplaceAll(target, "${"+k+"}", v)
+	credKey := s.options.Delivery.CredentialKey
+	if credKey == "" && s.siteSvc != nil {
+		credKey = s.siteSvc.CredentialKey
 	}
-	out.Target = target
+	cluster, ok, err := environment.ResolveK8sCluster(ctx, s.DB, credKey, envID)
+	if err != nil {
+		out.Message = "读取 Kubernetes 集群配置失败: " + err.Error()
+		out.LatencyMS = time.Since(start).Milliseconds()
+		return out
+	}
+	if !ok {
+		out.Message = "当前环境未配置已启用的 Kubernetes 集群集成"
+		out.LatencyMS = time.Since(start).Milliseconds()
+		return out
+	}
+	ns := strings.TrimSpace(namespace)
+	if ns == "" {
+		ns = strings.TrimSpace(cluster.Namespace)
+	}
+	if ns == "" {
+		ns = "default"
+	}
+	wlName := strings.TrimSpace(target)
+	if wlName == "" || strings.HasPrefix(wlName, "container:") {
+		wlName = strings.TrimSpace(serviceName)
+	}
+	out.Target = ns + "/" + wlName
+	live, err := k8s.ReadLiveWorkload(ctx, cluster, "Deployment", ns, wlName)
+	if err != nil {
+		out.Message = "查询容器工作负载状态失败: " + err.Error()
+		out.LatencyMS = time.Since(start).Milliseconds()
+		return out
+	}
+	want := expectedReplicas
+	if want <= 0 {
+		want = live.DesiredReplicas
+	}
+	if want <= 0 {
+		want = 1
+	}
+	if live.ReadyReplicas != want {
+		out.Message = fmt.Sprintf("容器工作负载 %s 就绪副本数 %d 不等于期望值 %d", wlName, live.ReadyReplicas, want)
+	} else {
+		out.Passed = true
+		out.Message = fmt.Sprintf("容器工作负载 %s 就绪副本数 %d/%d 检查通过", wlName, live.ReadyReplicas, want)
+	}
+	out.LatencyMS = time.Since(start).Milliseconds()
+	return out
+}
+
+func (s *Server) dispatchKernelNodeServiceCheck(
+	ctx context.Context,
+	req execution.DispatchRequest,
+	envID, serviceName, versionID, versionStr string,
+	spec version.CheckSpec,
+	kind, target string,
+	params map[string]string,
+) (execution.DispatchResult, error) {
+	host := strings.TrimSpace(req.TargetKey)
+	if host == "" {
+		return execution.DispatchResult{}, errors.New("节点侧检查缺少目标主机")
+	}
+	var nodeID, nodeEnv, nodeName, nodeAddr, tokenHash string
+	if err := s.DB.QueryRowContext(ctx, `SELECT id, environment, name, coalesce(address,''), token_hash
+FROM node_agents WHERE project_id=$1 AND name=$2 AND disabled_at IS NULL AND retired_at IS NULL ORDER BY id LIMIT 1`, envID, host).Scan(
+		&nodeID, &nodeEnv, &nodeName, &nodeAddr, &tokenHash,
+	); err != nil {
+		return execution.DispatchResult{Done: true, Status: execution.StatusFailed, Message: fmt.Sprintf("目标节点 %s 未在线注册，无法下发节点侧检查", host)}, nil
+	}
+	envTarget, err := s.OpenEnvironment(ctx, envID)
+	if err != nil {
+		return execution.DispatchResult{}, err
+	}
+
+	timeoutSec := spec.TimeoutSeconds
+	if timeoutSec <= 0 {
+		timeoutSec = 15
+	}
+	if timeoutSec > 120 {
+		timeoutSec = 120
+	}
+	workSpec := &agentproto.ServiceCheckWork{
+		CheckID:        req.TargetID,
+		CheckName:      spec.Name,
+		CheckType:      kind,
+		TimeoutSeconds: timeoutSec,
+	}
+	switch kind {
+	case "http":
+		workSpec.URL = target
+		workSpec.Method = http.MethodGet
+		if spec.ExpectedCode > 0 {
+			workSpec.ExpectStatusMin = spec.ExpectedCode
+			workSpec.ExpectStatusMax = spec.ExpectedCode
+		}
+		workSpec.ExpectBodyContains = spec.ExpectedContent
+	case "tcp":
+		h, pStr, splitErr := net.SplitHostPort(strings.TrimSpace(target))
+		if splitErr != nil {
+			h = "127.0.0.1"
+			pStr = strings.TrimPrefix(strings.TrimSpace(target), ":")
+		}
+		if h == "" {
+			h = "127.0.0.1"
+		}
+		port, pErr := strconv.Atoi(pStr)
+		if pErr != nil || port < 1 || port > 65535 {
+			return execution.DispatchResult{Done: true, Status: execution.StatusFailed, Message: fmt.Sprintf("节点 TCP 检查端口无效：%s", target)}, nil
+		}
+		workSpec.Host = h
+		workSpec.Port = port
+	case "process":
+		if strings.HasPrefix(target, "regex:") {
+			workSpec.ProcessPattern = strings.TrimSpace(strings.TrimPrefix(target, "regex:"))
+		} else {
+			workSpec.ProcessName = strings.TrimSpace(target)
+		}
+		workSpec.MinInstances = 1
+	case "script":
+		// Resolve registered ops_scripts entry (prefer matching product version script digest when versionId is known).
+		var wantDigest string
+		if strings.TrimSpace(versionID) != "" {
+			_ = s.DB.QueryRowContext(ctx, `SELECT lower(coalesce(sha256,'')) FROM delivery_version_scripts WHERE version_id=$1 AND script_name=$2 LIMIT 1`, versionID, target).Scan(&wantDigest)
+		}
+		var scriptType, scriptSHA, execUser string
+		var rulesRaw []byte
+		var qerr error
+		if wantDigest != "" {
+			qerr = envTarget.DB.QueryRowContext(ctx, `SELECT coalesce(type,'shell'), lower(coalesce(sha256,'')), coalesce(execute_user,''), coalesce(param_rules,'{}'::jsonb)
+FROM ops_scripts WHERE appid=$1 AND lower(coalesce(script_status,''))='approved' AND lower(coalesce(sha256,''))=$2
+ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, envTarget.LegacyAppID(), wantDigest).Scan(&scriptType, &scriptSHA, &execUser, &rulesRaw)
+		} else {
+			qerr = envTarget.DB.QueryRowContext(ctx, `SELECT coalesce(type,'shell'), lower(coalesce(sha256,'')), coalesce(execute_user,''), coalesce(param_rules,'{}'::jsonb)
+FROM ops_scripts WHERE appid=$1 AND lower(coalesce(script_status,''))='approved' AND (script_name=$2 OR lower(coalesce(sha256,''))=lower($2))
+ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, envTarget.LegacyAppID(), target).Scan(&scriptType, &scriptSHA, &execUser, &rulesRaw)
+		}
+		if qerr != nil {
+			if errors.Is(qerr, sql.ErrNoRows) {
+				return execution.DispatchResult{Done: true, Status: execution.StatusFailed, Message: fmt.Sprintf("节点检查脚本 %q 未在当前环境登记", target)}, nil
+			}
+			return execution.DispatchResult{}, fmt.Errorf("查询节点检查脚本 %q 失败: %w", target, qerr)
+		}
+		scriptType = agentproto.CanonicalScriptType(scriptType)
+		if scriptType == "" {
+			scriptType = "shell"
+		}
+		workSpec.ScriptType = scriptType
+		workSpec.ScriptDigest = scriptSHA
+		workSpec.ScriptUser = execUser
+		paramRules := map[string]string{}
+		_ = json.Unmarshal(rulesRaw, &paramRules)
+		if len(paramRules) > 0 {
+			scriptArgs := make(map[string]string, len(paramRules))
+			actionVal := "check"
+			if rule := paramRules["HIOPS_ACTION"]; rule != "" && !strings.Contains(rule, "check") {
+				actionVal = "install"
+			}
+			builtinEnv := map[string]string{
+				"HIOPS_ACTION":       actionVal,
+				"HIOPS_SERVICE":      serviceName,
+				"HIOPS_VERSION":      versionStr,
+				"HIOPS_FROM_VERSION": "",
+				"HIOPS_HOST":         host,
+				"HIOPS_ARTIFACT_DIR": "",
+			}
+			for k := range paramRules {
+				if v, ok := builtinEnv[k]; ok {
+					scriptArgs[k] = v
+				} else if v, ok := params[k]; ok {
+					scriptArgs[k] = v
+				} else {
+					scriptArgs[k] = ""
+				}
+			}
+			workSpec.ScriptArgs = scriptArgs
+		}
+	}
+	if !workSpec.Valid() {
+		return execution.DispatchResult{Done: true, Status: execution.StatusFailed, Message: fmt.Sprintf("节点检查参数无效（种类 %s，目标 %s）", kind, target)}, nil
+	}
+
+	opTimeout := timeoutSec + 15
+	if opTimeout < 20 {
+		opTimeout = 20
+	}
+	opWork := agentproto.OperationWork{
+		Timeout:      opTimeout,
+		User:         workSpec.ScriptUser,
+		ServiceCheck: workSpec,
+	}
+	paramsJSON, _ := json.Marshal(opWork)
+	jobID, taskID, targetID := store.UID(), store.UID(), store.UID()
+	fp := ops.ServiceCheckFingerprintPrefix + req.RunID + "/" + req.StepID + "/" + req.TargetID + "/" + strconv.Itoa(req.AttemptNo)
+
+	tx, err := envTarget.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return execution.DispatchResult{}, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
+ VALUES($1,$2,$3,'runscript','running',$4,$5,1,$6,'execution-kernel','execution-kernel',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
+		jobID, "kernel:serviceCheck:"+spec.Name, envTarget.LegacyAppID(), string(paramsJSON), opTimeout, req.RunID); err != nil {
+		return execution.DispatchResult{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_jobs(job,kind,parameters,requester,request_key,fingerprint,deadline)
+ VALUES($1,'runscript',$2,'execution-kernel',NULL,$3,clock_timestamp()+make_interval(secs=>$4))`,
+		jobID, string(paramsJSON), fp, opTimeout+30); err != nil {
+		return execution.DispatchResult{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,timeout_second,created_date)
+ VALUES($1,$2,'new','runscript',1,$3,clock_timestamp())`,
+		taskID, jobID, opTimeout); err != nil {
+		return execution.DispatchResult{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_task_hosts(task_oid,host_name) VALUES($1,$2)`, taskID, nodeName); err != nil {
+		return execution.DispatchResult{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,transport)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,1,'queued','agent')`,
+		targetID, jobID, taskID, nodeID, nodeName, nodeAddr, nodeEnv, tokenHash); err != nil {
+		return execution.DispatchResult{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return execution.DispatchResult{}, err
+	}
+	return execution.DispatchResult{
+		Done:        false,
+		Status:      execution.StatusRunning,
+		ExternalRef: "basic:" + envID + ":" + targetID,
+		Message:     fmt.Sprintf("已下发节点服务检查至 %s", host),
+	}, nil
+}
+
+// executePlatformHTTPOrTCPCheck runs one platform-side HTTP or TCP/DB service check.
+func (s *Server) executePlatformHTTPOrTCPCheck(ctx context.Context, spec version.CheckSpec, target string, params map[string]string) workflow.CheckOutcome {
+	start := time.Now()
+	out := workflow.CheckOutcome{
+		Name:      spec.Name,
+		Kind:      spec.Kind,
+		Execution: "platform",
+		Target:    target,
+	}
 	timeout := time.Duration(spec.TimeoutSeconds) * time.Second
 	if timeout <= 0 {
 		timeout = 10 * time.Second
@@ -832,25 +1219,19 @@ func (s *Server) executeWorkflowServiceCheck(ctx context.Context, envID, targetK
 		return out
 
 	default:
-		// Node-side process/script check: verify target node is online and registered in envID.
-		if strings.HasPrefix(targetKey, "container:") || strings.HasPrefix(targetKey, "database:") {
-			out.Passed = true
-			out.Message = "服务检查通过"
-			out.LatencyMS = time.Since(start).Milliseconds()
-			return out
-		}
-		var seenAt sql.NullTime
-		var disabledAt, retiredAt sql.NullTime
-		err := s.DB.QueryRowContext(ctx, `SELECT last_seen, disabled_at, retired_at FROM node_agents WHERE project_id=$1 AND name=$2 LIMIT 1`, envID, targetKey).Scan(&seenAt, &disabledAt, &retiredAt)
-		if err != nil || disabledAt.Valid || retiredAt.Valid || !seenAt.Valid || time.Since(seenAt.Time) > 2*time.Minute {
-			out.Message = fmt.Sprintf("目标节点 %s 当前离线或未注册，节点侧检查未通过", targetKey)
-		} else {
-			out.Passed = true
-			out.Message = fmt.Sprintf("目标节点 %s 在线且服务健康检查通过", targetKey)
-		}
+		out.Message = fmt.Sprintf("不支持的检查种类：%s", spec.Kind)
 		out.LatencyMS = time.Since(start).Milliseconds()
 		return out
 	}
+}
+
+// executeWorkflowServiceCheck runs one platform-side service check (kept for direct callers).
+func (s *Server) executeWorkflowServiceCheck(ctx context.Context, envID, targetKey string, spec version.CheckSpec, params map[string]string) workflow.CheckOutcome {
+	target := spec.Target
+	for k, v := range params {
+		target = strings.ReplaceAll(target, "${"+k+"}", v)
+	}
+	return s.executePlatformHTTPOrTCPCheck(ctx, spec, target, params)
 }
 
 func nonEmptyJSON(s string) string {

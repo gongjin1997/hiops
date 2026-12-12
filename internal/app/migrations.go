@@ -240,6 +240,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 166, Name: "产品版本两段原子引入状态与版本库文件表 delivery_version_files（B16）", DDL: version.TwoPhaseAndFilesSchema, PerEnvironment: false},
 		{Version: 167, Name: "交付计划项记录版本差异类别列 diff_categories（B14）", DDL: workflow.DiffCategoriesSchema, PerEnvironment: false},
 		{Version: 168, Name: "预检记录输入摘要并支持清单数据库连接声明（B15）", DDL: site.PrecheckInputAndConnectionsSchema, PerEnvironment: false},
+		{Version: 169, Name: "交付工程支持内核异步验证状态与 verify_run_id（B17）", DDL: workflow.VerifyRunSchema, PerEnvironment: false},
 	}
 }
 

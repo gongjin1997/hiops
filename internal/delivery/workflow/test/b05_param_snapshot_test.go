@@ -169,7 +169,7 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 	}
 
 	// Verify & Accept -> acceptance report must record OLD frozen value (18080), not mutated 29999, and DB_PASSWORD redacted!
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/verify", map[string]any{}, http.StatusOK, nil)
+	verifyAndWaitSettled(t, h, proj.ID, 30*time.Second)
 	var report workflow.AcceptanceReport
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/accept", map[string]any{}, http.StatusOK, &report)
 

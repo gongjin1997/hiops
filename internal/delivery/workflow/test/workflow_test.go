@@ -26,7 +26,7 @@ func waitProjectSettled(t *testing.T, h *sampleproduct.ClusterHarness, projectID
 		_, _ = h.Server.ExecutionService().AdvanceWithBurst(t.Context(), h.EnvID)
 		var p workflow.Project
 		h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projectID, nil, http.StatusOK, &p)
-		if p.Status != workflow.StatusRunning {
+		if p.Status != workflow.StatusRunning && p.Status != workflow.StatusVerifying {
 			return p
 		}
 		time.Sleep(150 * time.Millisecond)
@@ -35,6 +35,17 @@ func waitProjectSettled(t *testing.T, h *sampleproduct.ClusterHarness, projectID
 	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projectID, nil, http.StatusOK, &last)
 	t.Fatalf("delivery project %s did not settle within %s; last=%+v", projectID, timeout, last)
 	return last
+}
+
+func verifyAndWaitSettled(t *testing.T, h *sampleproduct.ClusterHarness, projectID string, timeout time.Duration) workflow.Project {
+	t.Helper()
+	resp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projectID+"/actions/verify", map[string]any{}, nil)
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted && resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST .../actions/verify: got HTTP %d, want 200 or 202: %s", resp.StatusCode, string(body))
+	}
+	return waitProjectSettled(t, h, projectID, timeout)
 }
 
 // TestMigrationV149ThreeWayAndImmutabilityTriggerPostgres verifies v149 fresh install,
@@ -261,8 +272,8 @@ func TestTrack2Scenarios1235RealMultiAgentEndToEndAndReportsPostgres(t *testing.
 		t.Fatalf("expected accept before service checks to be rejected (422), got %d", blockedAccept.StatusCode)
 	}
 
-	// Run service checks (P5-18) then accept -> seals immutable AcceptanceReport!
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID+"/actions/verify", map[string]any{}, http.StatusOK, &proj1)
+	// Run service checks asynchronously via kernel (B17) then accept -> seals immutable AcceptanceReport!
+	proj1 = verifyAndWaitSettled(t, h, proj1.ID, 30*time.Second)
 	if proj1.Summary == nil || !proj1.Summary.CanAccept {
 		t.Fatalf("expected CanAccept=true after verify, got summary=%+v", proj1.Summary)
 	}
@@ -405,7 +416,7 @@ func TestTrack2Scenarios1235RealMultiAgentEndToEndAndReportsPostgres(t *testing.
 	if proj2.Status != workflow.StatusPendingAcceptance {
 		t.Fatalf("expected Scenario 2 upgrade to succeed, got %+v", proj2)
 	}
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj2.ID+"/actions/verify", map[string]any{}, http.StatusOK, &proj2)
+	proj2 = verifyAndWaitSettled(t, h, proj2.ID, 30*time.Second)
 	var report2 workflow.AcceptanceReport
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj2.ID+"/actions/accept", map[string]any{}, http.StatusOK, &report2)
 
@@ -450,7 +461,7 @@ func TestTrack2Scenarios1235RealMultiAgentEndToEndAndReportsPostgres(t *testing.
 	}
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj3.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &proj3)
 	proj3 = waitProjectSettled(t, h, proj3.ID, 30*time.Second)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj3.ID+"/actions/verify", map[string]any{}, http.StatusOK, &proj3)
+	proj3 = verifyAndWaitSettled(t, h, proj3.ID, 30*time.Second)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj3.ID+"/actions/accept", map[string]any{}, http.StatusOK, nil)
 
 	// ==================== SCENARIO ⑤: ROLLBACK 1.1.0 -> 1.0.0 ====================
@@ -479,7 +490,7 @@ func TestTrack2Scenarios1235RealMultiAgentEndToEndAndReportsPostgres(t *testing.
 	}
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj5.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &proj5)
 	proj5 = waitProjectSettled(t, h, proj5.ID, 30*time.Second)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj5.ID+"/actions/verify", map[string]any{}, http.StatusOK, &proj5)
+	proj5 = verifyAndWaitSettled(t, h, proj5.ID, 30*time.Second)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj5.ID+"/actions/accept", map[string]any{}, http.StatusOK, nil)
 
 	// Confirm live inventory for auth-svc@node-2 is back at 1.0.0!
@@ -501,6 +512,7 @@ func TestTrack2Scenarios1235RealMultiAgentEndToEndAndReportsPostgres(t *testing.
 	}, http.StatusCreated, &projDT)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projDT.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projDT.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &projDT)
+	projDT = waitProjectSettled(t, h, projDT.ID, 30*time.Second)
 	if projDT.Summary == nil || !projDT.Summary.CanAccept {
 		t.Fatalf("expected dialingTest to complete checks cleanly, got %+v", projDT.Summary)
 	}

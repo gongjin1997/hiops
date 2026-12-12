@@ -1,0 +1,267 @@
+package workflow_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"hiops/internal/delivery/version"
+	"hiops/internal/delivery/workflow"
+	"hiops/internal/execution"
+	"hiops/internal/testkit/sampleproduct"
+)
+
+// TestB17KernelAsyncVerifyAgentProcessContainerRejectionRetryAndServiceParamsPostgres verifies all 5 B17 requirements:
+//  1. Calling /actions/verify when execution has a failed item returns HTTP 409 "执行未完成或有失败项，先处理执行结果";
+//  2. Host process check for a nonexistent process dispatches a real Agent check job (service-check-v1/),
+//     fails with real Agent message ("进程实例数不足"), and sets project status to verify_failed;
+//  3. Container service configured with kind="process" fails closed with "容器服务不支持该检查种类";
+//  4. Delayed service becoming available on the 3rd attempt (with retries + intervalSeconds + startupWaitSeconds)
+//     waits StartAfterSeconds, retries automatically in the kernel, and passes;
+//  5. Check URL referencing service-scope parameter ${ORDER_PORT} overrides env-scope ORDER_PORT and passes.
+func TestB17KernelAsyncVerifyAgentProcessContainerRejectionRetryAndServiceParamsPostgres(t *testing.T) {
+	ctx := context.Background()
+	h := sampleproduct.NewClusterHarness(t, 1)
+	h.AllowLocalOutbound()
+	nodeName := h.Agents[0].Name
+
+	// Prepare a local HTTP test server whose first 2 requests return 503 and 3rd+ return 200 "healthy-ok"
+	// to test kernel retries + intervalSeconds + startupWaitSeconds + service-scope ${ORDER_PORT} substitution!
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := hits.Add(1)
+		if n < 3 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("booting"))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("healthy-ok"))
+	}))
+	defer srv.Close()
+	_, orderPortStr, err := net.SplitHostPort(strings.TrimPrefix(srv.URL, "http://"))
+	if err != nil {
+		t.Fatalf("split test server port: %v", err)
+	}
+	if _, err := strconv.Atoi(orderPortStr); err != nil {
+		t.Fatal(err)
+	}
+
+	art := "b17-art\n"
+	okSc := "#!/bin/sh\nset -eu\necho ok\n"
+	failSc := "#!/bin/sh\nset -eu\necho boom >&2\nexit 1\n"
+
+	// ---- Case 1: Execution has failed item -> VerifyProject returns HTTP 409 ----
+	relFail := writeManifestFixture(t, h.KitRoot, "b17/fail-1.0.0", map[string]any{
+		"formatVersion": 2,
+		"product":       "b17-fail",
+		"name":          "验证前置检查测试",
+		"version":       "1.0.0",
+		"artifactory": []map[string]any{
+			{"id": "a1", "type": "package", "name": "app.conf", "service_name": "bad-svc", "version": "1.0.0", "path": "/app.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
+		},
+		"services": []map[string]any{
+			{"name": "bad-svc", "app": "b17-fail", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 60},
+		},
+		"scripts": []map[string]any{
+			{"name": "b17-bad-inst", "service": "bad-svc", "action": "install", "type": "shell", "path": "/fail.sh", "sha256": sha256Hex(failSc)},
+		},
+	}, map[string]string{"/app.conf": art, "/fail.sh": failSc})
+	var vFail version.ProductVersion
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relFail}, http.StatusCreated, &vFail)
+	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
+		"product": "b17-fail", "versionId": vFail.ID,
+		"bindings": []map[string]any{{"serviceName": "bad-svc", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1}},
+	}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": vFail.ID}, http.StatusCreated, nil)
+	var pFail workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
+		"name": "b17-fail-proj", "product": "b17-fail", "scenario": workflow.ScenarioDeploy, "targetVersionId": vFail.ID,
+	}, http.StatusCreated, &pFail)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pFail.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pFail.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
+	if s := waitProjectSettled(t, h, pFail.ID, 30*time.Second); s.Status != workflow.StatusFailed {
+		t.Fatalf("Case 1: expected failed deploy, got %s", s.Status)
+	}
+	v409 := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pFail.ID+"/actions/verify", map[string]any{}, nil)
+	v409Body, _ := io.ReadAll(v409.Body)
+	_ = v409.Body.Close()
+	if v409.StatusCode != http.StatusConflict || !strings.Contains(string(v409Body), "执行未完成或有失败项") {
+		t.Fatalf("B17 Case 1: expected 409 '执行未完成或有失败项', got %d: %s", v409.StatusCode, string(v409Body))
+	}
+
+	// ---- Case 2: Real Agent process check for nonexistent process fails with real Agent message ----
+	relProc := writeManifestFixture(t, h.KitRoot, "b17/proc-1.0.0", map[string]any{
+		"formatVersion": 2,
+		"product":       "b17-proc",
+		"name":          "节点进程检查测试",
+		"version":       "1.0.0",
+		"artifactory": []map[string]any{
+			{"id": "a1", "type": "package", "name": "app.conf", "service_name": "proc-svc", "version": "1.0.0", "path": "/app.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
+		},
+		"services": []map[string]any{
+			{
+				"name": "proc-svc", "app": "b17-proc", "tier": "M2", "deployMode": "release",
+				"artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 60,
+				"checks": []map[string]any{
+					{"name": "ghost-proc-check", "kind": "process", "execution": "node", "target": "hiops-nonexistent-ghost-daemon-99999", "timeoutSeconds": 10},
+				},
+			},
+		},
+		"scripts": []map[string]any{
+			{"name": "b17-proc-inst", "service": "proc-svc", "action": "install", "type": "shell", "path": "/ok.sh", "sha256": sha256Hex(okSc)},
+		},
+	}, map[string]string{"/app.conf": art, "/ok.sh": okSc})
+	var vProc version.ProductVersion
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relProc}, http.StatusCreated, &vProc)
+	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
+		"product": "b17-proc", "versionId": vProc.ID,
+		"bindings": []map[string]any{{"serviceName": "proc-svc", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1}},
+	}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": vProc.ID}, http.StatusCreated, nil)
+	var pProc workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
+		"name": "b17-proc-proj", "product": "b17-proc", "scenario": workflow.ScenarioDeploy, "targetVersionId": vProc.ID,
+	}, http.StatusCreated, &pProc)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pProc.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pProc.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
+	if s := waitProjectSettled(t, h, pProc.ID, 30*time.Second); s.Status != workflow.StatusPendingAcceptance {
+		t.Fatalf("Case 2 deploy failed: %s", s.Status)
+	}
+	vProcRes := verifyAndWaitSettled(t, h, pProc.ID, 30*time.Second)
+	if vProcRes.Status != workflow.StatusVerifyFailed || vProcRes.VerifyRunID == "" {
+		t.Fatalf("B17 Case 2: expected verify_failed with verifyRunId, got status=%s run=%q items=%+v", vProcRes.Status, vProcRes.VerifyRunID, vProcRes.PlanItems)
+	}
+	if len(vProcRes.PlanItems) != 1 || vProcRes.PlanItems[0].CheckStatus != "failed" || !strings.Contains(string(vProcRes.PlanItems[0].CheckDetails), "进程实例数不足") {
+		t.Fatalf("B17 Case 2: expected real Agent failure message '进程实例数不足', got status=%s details=%s",
+			vProcRes.PlanItems[0].CheckStatus, string(vProcRes.PlanItems[0].CheckDetails))
+	}
+	// Verify kernel run was KindDeliveryVerify!
+	var verifyKind string
+	if err := h.DB.QueryRowContext(ctx, `SELECT kind FROM exec_runs WHERE id=$1`, vProcRes.VerifyRunID).Scan(&verifyKind); err != nil || verifyKind != execution.KindDeliveryVerify {
+		t.Fatalf("B17 Case 2: expected exec_runs.kind=%s, got %q err=%v", execution.KindDeliveryVerify, verifyKind, err)
+	}
+
+	// ---- Case 3: Container service with process check fails "容器服务不支持该检查种类" ----
+	k8sYAML := "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web-k8s\n"
+	relK8s := writeManifestFixture(t, h.KitRoot, "b17/k8s-1.0.0", map[string]any{
+		"formatVersion": 2,
+		"product":       "b17-k8s",
+		"name":          "容器不支持检查种类测试",
+		"version":       "1.0.0",
+		"artifactory": []map[string]any{
+			{"id": "a-dummy", "type": "package", "name": "dummy.conf", "service_name": "web-k8s", "version": "1.0.0", "path": "/dummy.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
+		},
+		"services": []map[string]any{
+			{
+				"name": "web-k8s", "app": "b17-k8s", "tier": "M3", "deployMode": "container",
+				"containerManifest": "/web.yaml", "defaultReplicas": 1, "deployTimeoutSeconds": 60,
+				"checks": []map[string]any{
+					{"name": "bad-container-proc", "kind": "process", "execution": "node", "target": "nginx", "timeoutSeconds": 10},
+				},
+			},
+		},
+	}, map[string]string{"/dummy.conf": art, "/web.yaml": k8sYAML})
+	var vK8s version.ProductVersion
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relK8s}, http.StatusCreated, &vK8s)
+	var pK8s workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
+		"name": "b17-k8s-dial", "product": "b17-k8s", "scenario": workflow.ScenarioDialingTest, "targetVersionId": vK8s.ID,
+	}, http.StatusCreated, &pK8s)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pK8s.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	vK8sRes := verifyAndWaitSettled(t, h, pK8s.ID, 20*time.Second)
+	if vK8sRes.Status != workflow.StatusVerifyFailed || len(vK8sRes.PlanItems) != 1 ||
+		!strings.Contains(string(vK8sRes.PlanItems[0].CheckDetails), "不支持该检查种类") {
+		t.Fatalf("B17 Case 3: expected container process check to fail with '不支持该检查种类', got status=%s details=%s",
+			vK8sRes.Status, string(vK8sRes.PlanItems[0].CheckDetails))
+	}
+
+	// ---- Cases 4 & 5: Service-scope ${ORDER_PORT} overrides env-scope AND delayed service passes on 3rd retry after StartAfterSeconds ----
+	relRetry := writeManifestFixture(t, h.KitRoot, "b17/retry-1.0.0", map[string]any{
+		"formatVersion": 2,
+		"product":       "b17-retry",
+		"name":          "延迟重试与服务参数检查测试",
+		"version":       "1.0.0",
+		"artifactory": []map[string]any{
+			{"id": "a1", "type": "package", "name": "order.conf", "service_name": "order-svc", "version": "1.0.0", "path": "/order.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
+		},
+		"parameters": []map[string]any{
+			{"key": "ORDER_PORT", "scope": "environment", "type": "int", "required": false, "defaultValue": "1"},
+			{"key": "ORDER_PORT", "scope": "service", "service": "order-svc", "type": "int", "required": true},
+		},
+		"services": []map[string]any{
+			{
+				"name": "order-svc", "app": "b17-retry", "tier": "M3", "deployMode": "release",
+				"artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 60,
+				"checks": []map[string]any{
+					{
+						"name":               "order-http-health",
+						"kind":               "http",
+						"execution":          "platform",
+						"target":             "http://127.0.0.1:${ORDER_PORT}/healthz",
+						"expectedCode":       200,
+						"expectedContent":    "healthy-ok",
+						"timeoutSeconds":     5,
+						"retries":            4,
+						"intervalSeconds":    1,
+						"startupWaitSeconds": 2,
+					},
+				},
+			},
+		},
+		"scripts": []map[string]any{
+			{"name": "b17-order-inst", "service": "order-svc", "action": "install", "type": "shell", "path": "/ok.sh", "sha256": sha256Hex(okSc)},
+		},
+	}, map[string]string{"/order.conf": art, "/ok.sh": okSc})
+	var vRetry version.ProductVersion
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relRetry}, http.StatusCreated, &vRetry)
+	// Env-scope ORDER_PORT points to invalid port 1, while service-scope ORDER_PORT points to the real httptest server!
+	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
+		"product": "b17-retry", "versionId": vRetry.ID,
+		"bindings": []map[string]any{{"serviceName": "order-svc", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1}},
+		"parameters": []map[string]any{
+			{"key": "ORDER_PORT", "scope": "environment", "value": "1"},
+			{"key": "ORDER_PORT", "scope": "service", "service": "order-svc", "value": orderPortStr},
+		},
+	}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": vRetry.ID}, http.StatusCreated, nil)
+	var pRetry workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
+		"name": "b17-retry-proj", "product": "b17-retry", "scenario": workflow.ScenarioDeploy, "targetVersionId": vRetry.ID,
+	}, http.StatusCreated, &pRetry)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRetry.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRetry.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
+	if s := waitProjectSettled(t, h, pRetry.ID, 30*time.Second); s.Status != workflow.StatusPendingAcceptance {
+		t.Fatalf("Cases 4/5 deploy failed: %s", s.Status)
+	}
+
+	verifyStart := time.Now()
+	vRetryRes := verifyAndWaitSettled(t, h, pRetry.ID, 30*time.Second)
+	elapsed := time.Since(verifyStart)
+	if vRetryRes.Status != workflow.StatusPendingAcceptance {
+		t.Fatalf("B17 Cases 4/5: expected verify to pass after retries with service-scope ORDER_PORT=%s, got status=%s details=%s",
+			orderPortStr, vRetryRes.Status, string(vRetryRes.PlanItems[0].CheckDetails))
+	}
+	if hits.Load() != 3 {
+		t.Fatalf("B17 Case 4: expected exactly 3 HTTP attempts (2 failed + 1 succeeded), got %d", hits.Load())
+	}
+	if elapsed < 3*time.Second {
+		t.Fatalf("B17 Case 4: expected StartAfterSeconds(2s) + retry intervals (>=3s total), got %s", elapsed)
+	}
+	var parsedDetails struct {
+		Checks []workflow.CheckOutcome `json:"checks"`
+	}
+	_ = json.Unmarshal(vRetryRes.PlanItems[0].CheckDetails, &parsedDetails)
+	if len(parsedDetails.Checks) != 1 || !parsedDetails.Checks[0].Passed || !strings.Contains(parsedDetails.Checks[0].Target, fmt.Sprintf(":%s/healthz", orderPortStr)) {
+		t.Fatalf("B17 Case 5: expected resolved target with service-scope port %s, got %+v", orderPortStr, parsedDetails.Checks)
+	}
+}

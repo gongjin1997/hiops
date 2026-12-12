@@ -24,7 +24,7 @@ func (s *Service) RegisterScheduledTasks(r *scheduler.Runner) error {
 		Lease:        30 * time.Second,
 		ListEnvs: func(ctx context.Context) []string {
 			rows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT env_id FROM delivery_v2_projects
- WHERE status IN ('running','verifying') AND execution_run_id <> ''
+ WHERE status IN ('running','verifying') AND (execution_run_id <> '' OR coalesce(verify_run_id,'') <> '')
  ORDER BY env_id LIMIT 128`)
 			if err != nil {
 				return nil
@@ -44,7 +44,7 @@ func (s *Service) RegisterScheduledTasks(r *scheduler.Runner) error {
 		},
 		HasWork: func(ctx context.Context, envID string) bool {
 			return scheduler.QueryExists(ctx, s.DB,
-				`SELECT 1 FROM delivery_v2_projects WHERE env_id=$1 AND status IN ('running','verifying') AND execution_run_id <> ''`,
+				`SELECT 1 FROM delivery_v2_projects WHERE env_id=$1 AND status IN ('running','verifying') AND (execution_run_id <> '' OR coalesce(verify_run_id,'') <> '')`,
 				envID)
 		},
 		Run: func(ctx context.Context, envID string) (bool, error) {
@@ -57,7 +57,7 @@ func (s *Service) RegisterScheduledTasks(r *scheduler.Runner) error {
 // blocking HTTP handlers. Returns true if at least one project was synced.
 func (s *Service) SyncActiveProjects(ctx context.Context, envID string) (bool, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT id FROM delivery_v2_projects
- WHERE env_id=$1 AND status IN ('running','verifying') AND execution_run_id <> ''
+ WHERE env_id=$1 AND status IN ('running','verifying') AND (execution_run_id <> '' OR coalesce(verify_run_id,'') <> '')
  ORDER BY updated_at ASC LIMIT 64`, envID)
 	if err != nil {
 		return false, err

@@ -620,8 +620,20 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 				return false, err
 			}
 			st.Status = StatusRunning
+			if st.StartedAt == nil {
+				startedCopy := now
+				st.StartedAt = &startedCopy
+			}
 			stateChanged = true
 			_ = appendEventTx(ctx, tx, runID, run.EnvID, st.ID, "", "step.started", StatusRunning, "步骤开始执行: "+st.Name, nil)
+		}
+
+		// B17 #7: StartAfterSeconds delays target dispatch until step.StartedAt + StartAfterSeconds.
+		if st.Policy.StartAfterSeconds > 0 && st.StartedAt != nil {
+			readyAt := st.StartedAt.Add(time.Duration(st.Policy.StartAfterSeconds) * time.Second)
+			if now.Before(readyAt) {
+				continue
+			}
 		}
 
 		// Determine active batch & target states within this step.
@@ -1149,7 +1161,16 @@ func (s *Service) recomputeStepAndRunStatusTx(ctx context.Context, tx *sql.Tx, r
 
 		// Step still has active/retryable work.
 		if nPending > 0 || nRunning > 0 || nFailRetry > 0 {
-			if nPending > 0 || nRunning > 0 {
+			if nRunning > 0 {
+				considerDue(now)
+			} else if nPending > 0 {
+				if st.Policy.StartAfterSeconds > 0 && st.StartedAt != nil {
+					readyAt := st.StartedAt.Add(time.Duration(st.Policy.StartAfterSeconds) * time.Second)
+					if now.Before(readyAt) {
+						considerDue(readyAt)
+						continue
+					}
+				}
 				considerDue(now)
 			}
 			continue

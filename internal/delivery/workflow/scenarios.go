@@ -17,12 +17,12 @@ var commandAllowedStatuses = map[string]map[string]bool{
 	"start":  {StatusPlanned: true, StatusApproved: true, StatusFailed: true, StatusPaused: true},
 	"retry":  {StatusFailed: true, StatusPaused: true, StatusPendingAcceptance: true},
 	"skip":   {StatusPlanned: true, StatusApproved: true, StatusPaused: true, StatusFailed: true, StatusPendingAcceptance: true},
-	"waive":  {StatusPlanned: true, StatusApproved: true, StatusPaused: true, StatusFailed: true, StatusPendingAcceptance: true},
-	"verify": {StatusPlanned: true, StatusApproved: true, StatusPendingAcceptance: true, StatusFailed: true, StatusPaused: true},
+	"waive":  {StatusPlanned: true, StatusApproved: true, StatusPaused: true, StatusFailed: true, StatusVerifyFailed: true, StatusPendingAcceptance: true},
+	"verify": {StatusPlanned: true, StatusApproved: true, StatusPendingAcceptance: true, StatusVerifyFailed: true, StatusFailed: true, StatusPaused: true},
 	"pause":  {StatusRunning: true, StatusPlanned: true, StatusApproved: true, StatusFailed: true, StatusPendingAcceptance: true},
 	"resume": {StatusPaused: true},
-	"cancel": {StatusDraft: true, StatusPlanned: true, StatusApproved: true, StatusRunning: true, StatusPaused: true, StatusPendingAcceptance: true, StatusFailed: true},
-	"accept": {StatusPendingAcceptance: true, StatusPlanned: true, StatusApproved: true, StatusFailed: true},
+	"cancel": {StatusDraft: true, StatusPlanned: true, StatusApproved: true, StatusRunning: true, StatusPaused: true, StatusVerifyFailed: true, StatusPendingAcceptance: true, StatusFailed: true},
+	"accept": {StatusPendingAcceptance: true, StatusVerifyFailed: true, StatusPlanned: true, StatusApproved: true, StatusFailed: true},
 	"replan": {StatusPlanned: true, StatusApproved: true, StatusFailed: true, StatusPaused: true},
 	"stop":   {StatusRunning: true, StatusPaused: true},
 }
@@ -387,7 +387,10 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 		}
 	case "verify":
 		switch {
-		case ec.Summary.ChecksFailed > 0:
+		case ec.Project.Status == StatusVerifying:
+			node.Status = StepStatusActive
+			node.GateReason = "服务健康检查正在内核中异步执行"
+		case ec.Summary.ChecksFailed > 0 || ec.Project.Status == StatusVerifyFailed:
 			node.Status = StepStatusFailed
 			node.GateReason = fmt.Sprintf("存在 %d 项服务检查失败", ec.Summary.ChecksFailed)
 		case checksDone && hasPlan && (ec.Summary.ChecksPassed > 0 || ec.Summary.ChecksUnconfig > 0):
@@ -400,7 +403,10 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 	case "execute":
 		if ec.Project.Scenario == ScenarioDialingTest {
 			switch {
-			case ec.Summary.ChecksFailed > 0:
+			case ec.Project.Status == StatusVerifying:
+				node.Status = StepStatusActive
+				node.GateReason = "服务调测正在内核中执行"
+			case ec.Summary.ChecksFailed > 0 || ec.Project.Status == StatusVerifyFailed:
 				node.Status = StepStatusFailed
 				node.GateReason = fmt.Sprintf("存在 %d 项调测失败", ec.Summary.ChecksFailed)
 			case checksDone && hasPlan && (ec.Summary.ChecksPassed > 0 || ec.Summary.ChecksUnconfig > 0):
@@ -410,6 +416,9 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 				node.Status = StepStatusPending
 				node.GateReason = "尚未执行服务调测"
 			}
+		} else if ec.Project.Status == StatusVerifying {
+			node.Status = StepStatusActive
+			node.GateReason = "服务验证进行中"
 		} else if execDone && checksDone && hasPlan {
 			node.Status = StepStatusDone
 			node.GateSatisfied = true

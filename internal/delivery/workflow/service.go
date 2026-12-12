@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -181,7 +182,7 @@ func (s *Service) ListProjects(ctx context.Context, envID, query, scenario, stat
 	q := strings.TrimSpace(query)
 	rows, err := s.DB.QueryContext(ctx, `SELECT id, env_id, name, product, scenario, target_version_id, target_version,
  status, current_step, selected_services, force_reinstall_services, pause_after_services,
- plan_digest, plan_frozen, approved_change_id, approved_by, approved_at, precheck_run_id, execution_run_id, param_snapshot_id,
+ plan_digest, plan_frozen, approved_change_id, approved_by, approved_at, precheck_run_id, execution_run_id, coalesce(verify_run_id,''), param_snapshot_id,
  description, created_by, created_at, updated_at, finished_at
 FROM delivery_v2_projects
 WHERE env_id=$1
@@ -215,7 +216,7 @@ func (s *Service) GetProject(ctx context.Context, envID, projectID string) (Proj
 	if err != nil {
 		return Project{}, err
 	}
-	if proj.ExecutionRunID != "" && proj.Status != StatusAccepted && proj.Status != StatusAbandoned {
+	if (proj.Status == StatusRunning && proj.ExecutionRunID != "") || (proj.Status == StatusVerifying && proj.VerifyRunID != "") {
 		_ = s.SyncExecution(ctx, envID, projectID)
 		if refreshed, rerr := s.loadProjectRow(ctx, envID, projectID); rerr == nil {
 			proj = refreshed
@@ -1249,8 +1250,14 @@ func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) er
 		return nil
 	}
 	proj, err := s.loadProjectRow(ctx, envID, projectID)
-	if err != nil || proj.ExecutionRunID == "" {
+	if err != nil {
 		return err
+	}
+	if proj.Status == StatusVerifying && proj.VerifyRunID != "" {
+		return s.syncVerifyRun(ctx, envID, proj)
+	}
+	if proj.ExecutionRunID == "" {
+		return nil
 	}
 	run, err := s.ExecutionService.GetRun(ctx, envID, proj.ExecutionRunID)
 	if err != nil {
@@ -1398,7 +1405,7 @@ func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) er
 			nextStatus = StatusFailed
 			nextStep = "deploy_run"
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects SET status=$3, current_step=$4, updated_at=now() WHERE env_id=$1 AND id=$2 AND status NOT IN ('accepted','abandoned','paused')`,
+		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects SET status=$3, current_step=$4, updated_at=now() WHERE env_id=$1 AND id=$2 AND status='running'`,
 			envID, projectID, nextStatus, nextStep); err != nil {
 			return err
 		}
@@ -1411,6 +1418,9 @@ func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) er
 // and records delivery_live_inventory via SiteService.RecordExecutionSuccessTx in the SAME tx.
 // Returning an error rolls back the entire kernel target transition cleanly.
 func (s *Service) ApplyTargetResultTx(ctx context.Context, tx *sql.Tx, run execution.Run, step execution.Step, target execution.Target) error {
+	if run.Kind == execution.KindDeliveryVerify {
+		return s.applyVerifyTargetResultTx(ctx, tx, run, step, target)
+	}
 	if run.Kind != execution.KindDeliveryPlan {
 		return nil
 	}
@@ -1505,6 +1515,9 @@ FROM delivery_v2_projects WHERE id=$1`, it.ProjectID).Scan(
 // ApplyRunTerminalTx atomically updates the owning delivery project's status when its
 // kernel run reaches a terminal status (B08) and emits an SSE terminal event (B07).
 func (s *Service) ApplyRunTerminalTx(ctx context.Context, tx *sql.Tx, run execution.Run) error {
+	if run.Kind == execution.KindDeliveryVerify && strings.TrimSpace(run.SourceRef) != "" {
+		return s.applyVerifyRunTerminalTx(ctx, tx, run)
+	}
 	if run.Kind != execution.KindDeliveryPlan || strings.TrimSpace(run.SourceRef) == "" {
 		return nil
 	}
@@ -1588,33 +1601,285 @@ func (s *Service) recordPlanItemInventoryTx(ctx context.Context, tx *sql.Tx, pro
 	})
 }
 
-// VerifyProject executes configured service health checks for all active plan items (P5-18).
+type verifyStepInputMeta struct {
+	ServiceName string            `json:"serviceName"`
+	Check       version.CheckSpec `json:"check"`
+	CheckIndex  int               `json:"checkIndex"`
+	TotalChecks int               `json:"totalChecks"`
+}
+
+func (s *Service) applyVerifyTargetResultTx(ctx context.Context, tx *sql.Tx, run execution.Run, step execution.Step, target execution.Target) error {
+	projectID := strings.TrimSpace(run.SourceRef)
+	if projectID == "" {
+		return nil
+	}
+	var meta verifyStepInputMeta
+	_ = json.Unmarshal(step.Input, &meta)
+	svcName := strings.TrimSpace(meta.ServiceName)
+	if svcName == "" {
+		svcName = strings.TrimSpace(target.ServiceName)
+	}
+	if svcName == "" {
+		return nil
+	}
+	if meta.TotalChecks <= 0 {
+		meta.TotalChecks = 1
+	}
+
+	var itemID string
+	var existingRaw []byte
+	if err := tx.QueryRowContext(ctx, `SELECT id, coalesce(check_details,'{}'::jsonb)
+FROM delivery_v2_plan_items
+WHERE project_id=$1 AND service_name=$2 AND target_key=$3
+ORDER BY seq ASC LIMIT 1 FOR UPDATE`, projectID, svcName, target.TargetKey).Scan(&itemID, &existingRaw); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+
+	var out CheckOutcome
+	if len(target.Output) > 0 {
+		_ = json.Unmarshal(target.Output, &out)
+	}
+	if strings.TrimSpace(out.Name) == "" {
+		out.Name = meta.Check.Name
+	}
+	if strings.TrimSpace(out.Kind) == "" {
+		out.Kind = meta.Check.Kind
+	}
+	if strings.TrimSpace(out.Execution) == "" {
+		out.Execution = meta.Check.Execution
+	}
+	if strings.TrimSpace(out.Target) == "" {
+		out.Target = meta.Check.Target
+	}
+	out.Passed = execution.IsSuccessLikeStatus(target.Status)
+	if strings.TrimSpace(out.Message) == "" {
+		if strings.TrimSpace(target.ErrorMessage) != "" {
+			out.Message = target.ErrorMessage
+		} else if out.Passed {
+			out.Message = "服务检查通过"
+		} else {
+			out.Message = "服务检查失败"
+		}
+	}
+	if out.LatencyMS == 0 && target.StartedAt != nil && target.FinishedAt != nil {
+		out.LatencyMS = target.FinishedAt.Sub(*target.StartedAt).Milliseconds()
+	}
+
+	var stored struct {
+		Checks    []CheckOutcome `json:"checks"`
+		CheckedAt time.Time      `json:"checkedAt"`
+	}
+	_ = json.Unmarshal(existingRaw, &stored)
+	replaced := false
+	for i := range stored.Checks {
+		if stored.Checks[i].Name == out.Name && stored.Checks[i].Kind == out.Kind {
+			stored.Checks[i] = out
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		stored.Checks = append(stored.Checks, out)
+	}
+	stored.CheckedAt = time.Now().UTC()
+
+	anyFailed := false
+	for _, c := range stored.Checks {
+		if !c.Passed {
+			anyFailed = true
+			break
+		}
+	}
+	checkStatus := "running"
+	if anyFailed {
+		checkStatus = "failed"
+	} else if len(stored.Checks) >= meta.TotalChecks {
+		checkStatus = "passed"
+	}
+	rawDetails, _ := json.Marshal(stored)
+	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items SET check_status=$2, check_details=$3 WHERE id=$1`, itemID, checkStatus, rawDetails); err != nil {
+		return err
+	}
+	if checkStatus == "passed" || checkStatus == "failed" {
+		_, _ = tx.ExecContext(ctx, `UPDATE delivery_live_inventory
+ SET last_check_status=$3, last_check_at=now()
+ WHERE env_id=$1 AND service_name=$2 AND target_key=$4`, run.EnvID, svcName, checkStatus, target.TargetKey)
+	}
+	return s.appendEventTx(ctx, tx, projectID, run.EnvID, "item.updated", "verify", checkStatus,
+		fmt.Sprintf("%s [%s] 检查 %s：%s", svcName, target.TargetKey, out.Name, out.Message), "",
+		map[string]any{
+			"planItemId":  itemID,
+			"serviceName": svcName,
+			"targetKey":   target.TargetKey,
+			"checkStatus": checkStatus,
+			"checkName":   out.Name,
+			"message":     out.Message,
+		})
+}
+
+func (s *Service) applyVerifyRunTerminalTx(ctx context.Context, tx *sql.Tx, run execution.Run) error {
+	projectID := strings.TrimSpace(run.SourceRef)
+	if projectID == "" {
+		return nil
+	}
+	var failedChecks, passedChecks, unconfigChecks int
+	rows, err := tx.QueryContext(ctx, `SELECT check_status, waived, action FROM delivery_v2_plan_items WHERE project_id=$1`, projectID)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var cs, act string
+		var waived bool
+		if err := rows.Scan(&cs, &waived, &act); err != nil {
+			rows.Close()
+			return err
+		}
+		if act == ActionSkip {
+			continue
+		}
+		switch cs {
+		case "passed", "waived":
+			passedChecks++
+		case "unconfigured":
+			unconfigChecks++
+		case "failed":
+			if !waived {
+				failedChecks++
+			} else {
+				passedChecks++
+			}
+		default:
+			if !execution.IsSuccessLikeStatus(run.Status) {
+				failedChecks++
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+
+	nextStatus := StatusPendingAcceptance
+	nextStep := "accept"
+	if failedChecks > 0 || !execution.IsSuccessLikeStatus(run.Status) {
+		nextStatus = StatusVerifyFailed
+		nextStep = "verify"
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
+ SET status=$3, current_step=$4, updated_at=now()
+ WHERE env_id=$1 AND id=$2 AND status NOT IN ('accepted','abandoned')`,
+		run.EnvID, projectID, nextStatus, nextStep); err != nil {
+		return err
+	}
+	return s.appendEventTx(ctx, tx, projectID, run.EnvID, "verify.completed", nextStep, nextStatus,
+		fmt.Sprintf("服务调测完成：通过 %d，失败 %d，待配置 %d", passedChecks, failedChecks, unconfigChecks), "",
+		map[string]any{
+			"runId":         run.ID,
+			"runStatus":     run.Status,
+			"projectStatus": nextStatus,
+			"passed":        passedChecks,
+			"failed":        failedChecks,
+			"unconfigured":  unconfigChecks,
+		})
+}
+
+func (s *Service) syncVerifyRun(ctx context.Context, envID string, proj Project) error {
+	if s.ExecutionService == nil || proj.VerifyRunID == "" {
+		return nil
+	}
+	run, err := s.ExecutionService.GetRun(ctx, envID, proj.VerifyRunID)
+	if err != nil {
+		return err
+	}
+	if !execution.IsTerminalStatus(run.Status) && run.Status != execution.StatusManualIntervention {
+		return nil
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, st := range run.Steps {
+		for _, tgt := range st.Targets {
+			if execution.IsTerminalStatus(tgt.Status) {
+				if err := s.applyVerifyTargetResultTx(ctx, tx, run, st, tgt); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if err := s.applyVerifyRunTerminalTx(ctx, tx, run); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// VerifyProject executes configured service health checks asynchronously on the unified execution
+// kernel (kind=delivery_verify), enforcing execution preconditions and per-check retry/startup policies (B17).
 func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, actorName, actorType string) (Project, error) {
-	proj, err := s.loadProjectRow(ctx, envID, projectID)
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return Project{}, err
+	}
+	defer tx.Rollback()
+
+	proj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
 	if err != nil {
 		return Project{}, err
 	}
 	if proj.Status == StatusAccepted || proj.Status == StatusAbandoned {
 		return Project{}, &GateError{Status: http.StatusConflict, Message: "工程已结束，不可重新调测"}
 	}
-	_ = s.SyncExecution(ctx, envID, projectID)
-	items, err := loadPlanItemsWith(ctx, s.DB, projectID)
+	if proj.Status == StatusRunning || proj.Status == StatusVerifying {
+		return Project{}, &GateError{Status: http.StatusConflict, Message: "执行未完成或有失败项，先处理执行结果"}
+	}
+	items, err := loadPlanItemsWith(ctx, tx, projectID)
 	if err != nil {
 		return Project{}, err
 	}
-	plainParams := map[string]string{}
-	if proj.ParamSnapshotID != "" {
-		snap, serr := LoadParamSnapshotByID(ctx, s.DB, s.effectiveCredentialKey(), proj.ParamSnapshotID)
+	if len(items) == 0 {
+		return Project{}, &GateError{Status: http.StatusConflict, Message: "尚未生成交付计划，无法执行验证"}
+	}
+
+	// B17 #1: Precondition — execution must have ended AND every executable item must be succeeded or waived!
+	if proj.Scenario != ScenarioDialingTest {
+		for _, it := range items {
+			if it.Action == ActionSkip {
+				continue
+			}
+			if it.Waived {
+				continue
+			}
+			if it.ExecutionStatus != execution.StatusSucceeded && it.ExecutionStatus != execution.StatusSucceededWithWarnings {
+				return Project{}, &GateError{
+					Status:  http.StatusConflict,
+					Message: "执行未完成或有失败项，先处理执行结果",
+					Violations: []httpx.GateViolation{{
+						Gate:    "verify_precondition",
+						Code:    "EXECUTION_NOT_READY",
+						Message: fmt.Sprintf("服务 %s（%s）执行状态为 %s，未成功且未豁免", it.ServiceName, it.TargetKey, it.ExecutionStatus),
+						Target:  it.TargetKey,
+					}},
+				}
+			}
+		}
+	}
+
+	// B17 #8: Reuse frozen B05 parameter snapshot (or capture one for dialingTest) so secrets never enter exec_steps.
+	snapshotID := strings.TrimSpace(proj.ParamSnapshotID)
+	if snapshotID == "" && s.SiteService != nil {
+		snap, serr := s.createParamSnapshotTx(ctx, tx, proj)
 		if serr != nil {
-			return Project{}, paramsUnavailableError(serr)
+			return Project{}, serr
 		}
-		plainParams = snap.Plain
-	} else if s.SiteService != nil {
-		p, _, perr := s.SiteService.LoadPlainParamValues(ctx, envID, proj.Product)
-		if perr != nil {
-			return Project{}, paramsUnavailableError(perr)
+		snapshotID = snap.ID
+		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects SET param_snapshot_id=$3 WHERE env_id=$1 AND id=$2`, envID, projectID, snapshotID); err != nil {
+			return Project{}, err
 		}
-		plainParams = p
 	}
 
 	pvCache := map[string]version.ProductVersion{}
@@ -1635,83 +1900,178 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, 
 		return version.ProductVersion{}, false
 	}
 
-	passedCount, failedCount, unconfigCount := 0, 0, 0
+	// Group active items by service in deterministic plan order.
+	type svcVerifyGroup struct {
+		serviceName string
+		versionID   string
+		versionStr  string
+		replicas    int
+		items       []PlanItem
+		targets     []string
+	}
+	var groups []*svcVerifyGroup
+	groupIdx := map[string]*svcVerifyGroup{}
 	for _, it := range items {
 		if it.Action == ActionSkip {
 			continue
 		}
-		var checks []version.CheckSpec
-		svcFlatParams := FlattenSnapshotParams(plainParams, it.ServiceName)
-		if pv, ok := getPV(it.ToVersionID); ok {
-			for _, sv := range pv.Services {
-				if sv.Name == it.ServiceName {
-					checks = sv.Checks
-					if conn, declared := version.ResolveServiceConnection(pv, sv); declared {
-						svcFlatParams["__HIOPS_CONN_USER_PARAM"] = conn.UserParam
-						svcFlatParams["__HIOPS_CONN_PASS_PARAM"] = conn.PasswordParam
-					}
+		if it.Action == ActionRemove {
+			if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items SET check_status='passed', check_details='{"message":"已下线实例无需健康检查"}'::jsonb WHERE id=$1`, it.ID); err != nil {
+				return Project{}, err
+			}
+			continue
+		}
+		g, ok := groupIdx[it.ServiceName]
+		if !ok {
+			g = &svcVerifyGroup{
+				serviceName: it.ServiceName,
+				versionID:   it.ToVersionID,
+				versionStr:  it.ToVersion,
+				replicas:    it.Replicas,
+			}
+			groupIdx[it.ServiceName] = g
+			groups = append(groups, g)
+		}
+		g.items = append(g.items, it)
+		if !slices.Contains(g.targets, it.TargetKey) {
+			g.targets = append(g.targets, it.TargetKey)
+		}
+	}
+
+	cancelFalse := false
+	var verifySteps []execution.StepSpec
+	unconfigCount := 0
+	for _, g := range groups {
+		var sv version.ServiceSpec
+		var pv version.ProductVersion
+		if loadedPV, ok := getPV(g.versionID); ok {
+			pv = loadedPV
+			for _, cand := range pv.Services {
+				if cand.Name == g.serviceName {
+					sv = cand
 					break
 				}
 			}
 		}
-		if len(checks) == 0 {
-			unconfigCount++
-			_, _ = s.DB.ExecContext(ctx, `UPDATE delivery_v2_plan_items SET check_status='unconfigured', check_details='{"message":"服务未配置检查项，按规则不判失败"}'::jsonb WHERE id=$1`, it.ID)
-			continue
-		}
-		outcomes := make([]CheckOutcome, 0, len(checks))
-		allPassed := true
-		for _, ck := range checks {
-			var out CheckOutcome
-			if s.ExecuteServiceCheck != nil {
-				out = s.ExecuteServiceCheck(ctx, envID, it.TargetKey, ck, svcFlatParams)
-			} else {
-				out = CheckOutcome{
-					Name:      ck.Name,
-					Kind:      ck.Kind,
-					Execution: ck.Execution,
-					Target:    ck.Target,
-					Passed:    true,
-					LatencyMS: 1,
-					Message:   "服务检查通过",
+		if len(sv.Checks) == 0 {
+			for _, it := range g.items {
+				unconfigCount++
+				if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items SET check_status='unconfigured', check_details='{"message":"服务未配置检查项，按规则不判失败"}'::jsonb WHERE id=$1`, it.ID); err != nil {
+					return Project{}, err
 				}
 			}
-			outcomes = append(outcomes, out)
-			if !out.Passed {
-				allPassed = false
+			continue
+		}
+
+		for _, it := range g.items {
+			if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items SET check_status='running', check_details='{"checks":[]}'::jsonb WHERE id=$1`, it.ID); err != nil {
+				return Project{}, err
 			}
 		}
-		checkStatus := "passed"
-		if !allPassed {
-			checkStatus = "failed"
-			failedCount++
-		} else {
-			passedCount++
-		}
-		rawDetails, _ := json.Marshal(map[string]any{"checks": outcomes, "checkedAt": time.Now().UTC()})
-		_, _ = s.DB.ExecContext(ctx, `UPDATE delivery_v2_plan_items SET check_status=$2, check_details=$3 WHERE id=$1`, it.ID, checkStatus, rawDetails)
-		if s.SiteService != nil {
-			_ = s.SiteService.UpdateCheckStatus(ctx, envID, it.ServiceName, checkStatus)
+
+		conn, declaredConn := version.ResolveServiceConnection(pv, sv)
+		for ckIdx, ck := range sv.Checks {
+			stepKey := "verify:" + g.serviceName
+			if len(sv.Checks) > 1 {
+				stepKey = fmt.Sprintf("verify:%s:%d", g.serviceName, ckIdx)
+			}
+			inputObj := map[string]any{
+				"envId":            envID,
+				"projectId":        projectID,
+				"serviceName":      g.serviceName,
+				"versionId":        pv.ID,
+				"version":          g.versionStr,
+				"paramSnapshotId":  snapshotID,
+				"targets":          g.targets,
+				"check":            ck,
+				"checkIndex":       ckIdx,
+				"totalChecks":      len(sv.Checks),
+				"expectedReplicas": g.replicas,
+			}
+			if declaredConn {
+				inputObj["connectionUrlParam"] = conn.URLParam
+				inputObj["connectionUserParam"] = conn.UserParam
+				inputObj["connectionPasswordParam"] = conn.PasswordParam
+			}
+			rawIn, _ := json.Marshal(inputObj)
+			stepTimeout := ck.TimeoutSeconds + 30
+			if stepTimeout < 30 {
+				stepTimeout = 30
+			}
+			verifySteps = append(verifySteps, execution.StepSpec{
+				Key:          stepKey,
+				Name:         fmt.Sprintf("验证 %s · %s", g.serviceName, ck.Name),
+				ExecutorType: "serviceCheck",
+				Input:        rawIn,
+				Policy: execution.StepPolicy{
+					RetryCount:              ck.Retries,
+					RetryIntervalSeconds:    ck.IntervalSeconds,
+					StartAfterSeconds:       ck.StartupWaitSec,
+					TimeoutSeconds:          stepTimeout,
+					OnFailure:               execution.OnFailureContinue,
+					FailureTolerancePercent: 100,
+					CancelOthersOnFailure:   &cancelFalse,
+				},
+			})
 		}
 	}
 
-	nextStatus := StatusPendingAcceptance
-	nextStep := "accept"
-	if failedCount > 0 {
-		nextStatus = StatusFailed
-		nextStep = "verify"
+	// If no services had configured checks, complete immediately.
+	if len(verifySteps) == 0 {
+		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects SET status=$3, current_step='accept', updated_at=now() WHERE env_id=$1 AND id=$2`,
+			envID, projectID, StatusPendingAcceptance); err != nil {
+			return Project{}, err
+		}
+		if err := s.appendEventTx(ctx, tx, projectID, envID, "verify.completed", "accept", StatusPendingAcceptance,
+			fmt.Sprintf("服务调测完成：待配置 %d（无可执行的检查项）", unconfigCount), actorID,
+			map[string]any{"passed": 0, "failed": 0, "unconfigured": unconfigCount}); err != nil {
+			return Project{}, err
+		}
+		if err := tx.Commit(); err != nil {
+			return Project{}, err
+		}
+		s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "delivery.project.verify", projectID, map[string]any{
+			"passed": 0, "failed": 0, "unconfigured": unconfigCount,
+		})
+		return s.GetProject(ctx, envID, projectID)
 	}
-	if _, err := s.DB.ExecContext(ctx, `UPDATE delivery_v2_projects SET status=$3, current_step=$4, updated_at=now() WHERE env_id=$1 AND id=$2`,
-		envID, projectID, nextStatus, nextStep); err != nil {
+
+	if s.ExecutionService == nil {
+		return Project{}, errors.New("未挂载统一执行内核，无法执行异步服务验证")
+	}
+	run, err := s.ExecutionService.CreateRunTx(ctx, tx, execution.CreateRunRequest{
+		EnvID:       envID,
+		Kind:        execution.KindDeliveryVerify,
+		Name:        fmt.Sprintf("服务验证 · %s", proj.Name),
+		ServiceName: proj.Product,
+		SourceRef:   projectID,
+		Actor:       actorID,
+		ActorType:   actorType,
+		Steps:       verifySteps,
+		Policy: execution.RunPolicy{
+			OverallTimeoutSeconds: 1800,
+		},
+	})
+	if err != nil {
+		return Project{}, fmt.Errorf("创建验证内核执行失败: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
+ SET status=$3, current_step='verify', verify_run_id=$4, updated_at=now()
+ WHERE env_id=$1 AND id=$2`,
+		envID, projectID, StatusVerifying, run.ID); err != nil {
 		return Project{}, err
 	}
-	s.appendEvent(ctx, projectID, envID, "verify.completed", "verify", nextStatus,
-		fmt.Sprintf("服务调测完成：通过 %d，失败 %d，待配置 %d", passedCount, failedCount, unconfigCount), actorID,
-		map[string]any{"passed": passedCount, "failed": failedCount, "unconfigured": unconfigCount})
+	if err := s.appendEventTx(ctx, tx, projectID, envID, "verify.started", "verify", StatusVerifying,
+		fmt.Sprintf("已启动内核异步服务验证（%d 个检查步骤）", len(verifySteps)), actorID,
+		map[string]any{"verifyRunId": run.ID, "stepCount": len(verifySteps)}); err != nil {
+		return Project{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Project{}, err
+	}
 	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "delivery.project.verify", projectID, map[string]any{
-		"passed":       passedCount,
-		"failed":       failedCount,
-		"unconfigured": unconfigCount,
+		"verifyRunId": run.ID,
+		"stepCount":   len(verifySteps),
 	})
 	return s.GetProject(ctx, envID, projectID)
 }
@@ -2409,6 +2769,8 @@ func computeProjectSummary(proj Project, items []PlanItem) ProjectSummary {
 	switch {
 	case len(items) == 0 || proj.PlanDigest == "":
 		sum.AcceptBlocker = "尚未生成交付计划"
+	case proj.Status == StatusVerifying:
+		sum.AcceptBlocker = "服务验证正在内核中执行"
 	case sum.RunningItems > 0:
 		sum.AcceptBlocker = fmt.Sprintf("仍有 %d 项服务在执行中", sum.RunningItems)
 	case sum.UnconfirmedItems > 0:
@@ -2438,7 +2800,7 @@ func computeAllowedActions(proj Project, sum ProjectSummary) []string {
 	if proj.PlanDigest != "" && (proj.Status == StatusPlanned || proj.Status == StatusApproved || proj.Status == StatusFailed || proj.Status == StatusPaused) {
 		actions = append(actions, "replan")
 	}
-	if proj.PlanDigest != "" && proj.Status != StatusRunning {
+	if proj.PlanDigest != "" && proj.Status != StatusRunning && proj.Status != StatusVerifying {
 		actions = append(actions, "start", "verify")
 	}
 	if proj.Status == StatusRunning {
@@ -2463,7 +2825,7 @@ func computeAllowedActions(proj Project, sum ProjectSummary) []string {
 func (s *Service) lockProjectRowTx(ctx context.Context, tx *sql.Tx, envID, projectID string) (Project, error) {
 	row := tx.QueryRowContext(ctx, `SELECT id, env_id, name, product, scenario, target_version_id, target_version,
  status, current_step, selected_services, force_reinstall_services, pause_after_services,
- plan_digest, plan_frozen, approved_change_id, approved_by, approved_at, precheck_run_id, execution_run_id, param_snapshot_id,
+ plan_digest, plan_frozen, approved_change_id, approved_by, approved_at, precheck_run_id, execution_run_id, coalesce(verify_run_id,''), param_snapshot_id,
  description, created_by, created_at, updated_at, finished_at
 FROM delivery_v2_projects WHERE env_id=$1 AND id=$2 FOR UPDATE`, envID, projectID)
 	return scanProjectRow(row)
@@ -2472,7 +2834,7 @@ FROM delivery_v2_projects WHERE env_id=$1 AND id=$2 FOR UPDATE`, envID, projectI
 func (s *Service) loadProjectRow(ctx context.Context, envID, projectID string) (Project, error) {
 	row := s.DB.QueryRowContext(ctx, `SELECT id, env_id, name, product, scenario, target_version_id, target_version,
  status, current_step, selected_services, force_reinstall_services, pause_after_services,
- plan_digest, plan_frozen, approved_change_id, approved_by, approved_at, precheck_run_id, execution_run_id, param_snapshot_id,
+ plan_digest, plan_frozen, approved_change_id, approved_by, approved_at, precheck_run_id, execution_run_id, coalesce(verify_run_id,''), param_snapshot_id,
  description, created_by, created_at, updated_at, finished_at
 FROM delivery_v2_projects WHERE env_id=$1 AND id=$2`, envID, projectID)
 	return scanProjectRow(row)
@@ -2490,7 +2852,7 @@ func scanProjectRow(r rowScanner) (Project, error) {
 		&p.ID, &p.EnvID, &p.Name, &p.Product, &p.Scenario, &p.TargetVersionID, &p.TargetVersion,
 		&p.Status, &p.CurrentStep, &selRaw, &forceRaw, &pauseRaw,
 		&p.PlanDigest, &p.PlanFrozen, &p.ApprovedChangeID, &p.ApprovedBy, &appAt,
-		&p.PrecheckRunID, &p.ExecutionRunID, &p.ParamSnapshotID, &p.Description, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt, &finAt,
+		&p.PrecheckRunID, &p.ExecutionRunID, &p.VerifyRunID, &p.ParamSnapshotID, &p.Description, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt, &finAt,
 	); err != nil {
 		return Project{}, err
 	}

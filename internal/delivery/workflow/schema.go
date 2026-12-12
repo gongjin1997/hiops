@@ -247,3 +247,28 @@ const DiffCategoriesSchema = `
 ALTER TABLE delivery_v2_plan_items
   ADD COLUMN IF NOT EXISTS diff_categories jsonb NOT NULL DEFAULT '[]'::jsonb;
 `
+
+// VerifyRunSchema (Migration v169, B17) adds verify_run_id onto delivery_v2_projects and extends
+// delivery_v2_projects.status CHECK to include 'verifying' and 'verify_failed' for async kernel verification.
+const VerifyRunSchema = `
+ALTER TABLE delivery_v2_projects
+  ADD COLUMN IF NOT EXISTS verify_run_id text NOT NULL DEFAULT '';
+
+DO $$
+DECLARE
+  con_name text;
+BEGIN
+  FOR con_name IN
+    SELECT c.conname
+    FROM pg_constraint c
+    WHERE c.conrelid = 'delivery_v2_projects'::regclass
+      AND c.contype = 'c'
+      AND pg_get_constraintdef(c.oid) ILIKE '%status%'
+  LOOP
+    EXECUTE format('ALTER TABLE delivery_v2_projects DROP CONSTRAINT IF EXISTS %I', con_name);
+  END LOOP;
+  ALTER TABLE delivery_v2_projects
+    ADD CONSTRAINT delivery_v2_projects_status_chk
+    CHECK (status IN ('draft','planned','approved','running','paused','verifying','verify_failed','pending_acceptance','accepted','failed','abandoned'));
+END $$;
+`

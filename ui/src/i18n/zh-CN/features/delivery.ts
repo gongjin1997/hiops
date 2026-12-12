@@ -13,6 +13,7 @@ export const delivery = {
   } as Record<string, string>,
   status: {
     draft: "未开始", planned: "已生成计划", approved: "已生成计划", running: "执行中", paused: "已暂停",
+    verifying: "验证中", verify_failed: "验证失败",
     pending_acceptance: "待验收", accepted: "已验收", failed: "失败", abandoned: "已放弃",
   } as Record<string, string>,
   list: {

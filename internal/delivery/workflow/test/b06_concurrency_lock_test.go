@@ -25,6 +25,8 @@ func TestB06StateMachineTransitionTable(t *testing.T) {
 		workflow.StatusApproved,
 		workflow.StatusRunning,
 		workflow.StatusPaused,
+		workflow.StatusVerifying,
+		workflow.StatusVerifyFailed,
 		workflow.StatusPendingAcceptance,
 		workflow.StatusAccepted,
 		workflow.StatusFailed,
@@ -35,12 +37,12 @@ func TestB06StateMachineTransitionTable(t *testing.T) {
 		"start":  {workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusFailed: true, workflow.StatusPaused: true},
 		"retry":  {workflow.StatusFailed: true, workflow.StatusPaused: true, workflow.StatusPendingAcceptance: true},
 		"skip":   {workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusPaused: true, workflow.StatusFailed: true, workflow.StatusPendingAcceptance: true},
-		"waive":  {workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusPaused: true, workflow.StatusFailed: true, workflow.StatusPendingAcceptance: true},
-		"verify": {workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusPendingAcceptance: true, workflow.StatusFailed: true, workflow.StatusPaused: true},
+		"waive":  {workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusPaused: true, workflow.StatusFailed: true, workflow.StatusVerifyFailed: true, workflow.StatusPendingAcceptance: true},
+		"verify": {workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusPendingAcceptance: true, workflow.StatusVerifyFailed: true, workflow.StatusFailed: true, workflow.StatusPaused: true},
 		"pause":  {workflow.StatusRunning: true, workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusFailed: true, workflow.StatusPendingAcceptance: true},
 		"resume": {workflow.StatusPaused: true},
-		"cancel": {workflow.StatusDraft: true, workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusRunning: true, workflow.StatusPaused: true, workflow.StatusPendingAcceptance: true, workflow.StatusFailed: true},
-		"accept": {workflow.StatusPendingAcceptance: true, workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusFailed: true},
+		"cancel": {workflow.StatusDraft: true, workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusRunning: true, workflow.StatusPaused: true, workflow.StatusVerifyFailed: true, workflow.StatusPendingAcceptance: true, workflow.StatusFailed: true},
+		"accept": {workflow.StatusPendingAcceptance: true, workflow.StatusVerifyFailed: true, workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusFailed: true},
 		"replan": {workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusFailed: true, workflow.StatusPaused: true},
 		"stop":   {workflow.StatusRunning: true, workflow.StatusPaused: true},
 	}
@@ -235,7 +237,7 @@ func TestB06RowLockConcurrencyAndTransactionalRunPostgres(t *testing.T) {
 	}
 
 	// ---- Case 4: Concurrent AcceptProject -> exactly 1 acceptance report ----
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID+"/actions/verify", map[string]any{}, http.StatusOK, nil)
+	verifyAndWaitSettled(t, h, proj1.ID, 30*time.Second)
 	acceptBarrier := make(chan struct{})
 	var acceptWG sync.WaitGroup
 	var accept5xx atomic.Int32

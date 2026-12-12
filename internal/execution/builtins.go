@@ -242,6 +242,34 @@ func (e delegatedStepExecutor) Validate(_ context.Context, raw json.RawMessage) 
 	return nil
 }
 func (e delegatedStepExecutor) ExpandTargets(_ context.Context, req ExpandRequest) ([]TargetSpec, error) {
+	if e.desc.Type == "serviceCheck" {
+		targets := extractHostsFromInput(req.StepInput)
+		svcName := req.ServiceName
+		var obj map[string]any
+		if json.Unmarshal(req.StepInput, &obj) == nil {
+			if s, ok := obj["serviceName"].(string); ok && strings.TrimSpace(s) != "" {
+				svcName = strings.TrimSpace(s)
+			}
+		}
+		if len(targets) > 0 {
+			out := make([]TargetSpec, 0, len(targets))
+			seen := make(map[string]struct{}, len(targets))
+			for _, t := range targets {
+				if _, ok := seen[t]; ok {
+					continue
+				}
+				seen[t] = struct{}{}
+				kind := TargetHost
+				if strings.HasPrefix(t, "container:") {
+					kind = TargetContainer
+				} else if strings.HasPrefix(t, "database:") || strings.HasPrefix(t, "none:") {
+					kind = TargetExternal
+				}
+				out = append(out, TargetSpec{Kind: kind, Key: t, ServiceName: svcName})
+			}
+			return out, nil
+		}
+	}
 	hosts := extractHostsFromInput(req.StepInput)
 	if len(hosts) == 0 {
 		hosts = extractHostsFromInput(req.RunInputs)
