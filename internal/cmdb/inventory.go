@@ -132,7 +132,7 @@ func inventoryValues(fields []catalog.InvField, v map[string]any) error {
 func (s *NativeService) RegisterNativeRoutes(m *http.ServeMux) {
 	const p = "/environments/{project}/inventory"
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeResource, EnvParam: "project"}, s.inventoryRead)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/commands", AnyOf: []string{perm.PermCMDBAssetWrite, perm.PermCMDBModelWrite, perm.PermCMDBRequestCreate, perm.PermApprovalRequestDecide}, Scope: httpx.ScopeResource, EnvParam: "project"}, s.inventoryCommand)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/commands", AnyOf: []string{perm.PermCMDBAssetWrite, perm.PermCMDBModelWrite, perm.PermCMDBRequestCreate}, Scope: httpx.ScopeResource, EnvParam: "project"}, s.inventoryCommand)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/{object}/history", Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "object"}, s.inventoryHistory)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/operations", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.operationsRead)
 	cfg := &catalog.NativeConfig{
@@ -385,7 +385,8 @@ func (s *NativeService) inventoryCommand(w http.ResponseWriter, r *http.Request)
 			e = httpx.ChangeBad("资产不可申请")
 			break
 		}
-		_, e = tx.ExecContext(ctx, `INSERT INTO approval_resource_requests(project_id,id,asset_id,requester,purpose,state,actor,reason) VALUES($1,$2,$3,$4,$5,'requested',$4,$5)`, p, id, c.Asset, a.ID, c.Reason)
+		// 任务书 Z4 第 5.2 条：去掉申请—批准，直接登记为使用中（assigned）。
+		_, e = tx.ExecContext(ctx, `INSERT INTO approval_resource_requests(project_id,id,asset_id,requester,purpose,state,actor,reason) VALUES($1,$2,$3,$4,$5,'assigned',$4,$5)`, p, id, c.Asset, a.ID, c.Reason)
 	default:
 		id = c.ID
 		var old, requester string
@@ -402,21 +403,17 @@ func (s *NativeService) inventoryCommand(w http.ResponseWriter, r *http.Request)
 		switch c.Action {
 		case "request.assign", "request.reject":
 			if old == "requested" {
-				if a.ID == requester {
-					e = &httpx.ReleaseError{Status: 403, Message: "资源审批须由另一名管理员处理"}
-					break
-				}
 				next = "assigned"
 				if c.Action == "request.reject" {
 					next = "rejected"
 				}
 			}
 		case "request.withdraw", "request.return":
-			if a.ID != requester && a.Role != "admin" {
-				e = &httpx.ReleaseError{Status: 403, Message: "仅申请人或管理员可以关闭申请"}
-				break
-			}
 			if old == "requested" && c.Action == "request.withdraw" {
+				if a.ID != requester && a.Role != "admin" {
+					e = &httpx.ReleaseError{Status: 403, Message: "仅申请人或管理员可以撤回申请"}
+					break
+				}
 				next = "withdrawn"
 			}
 			if old == "assigned" && c.Action == "request.return" {

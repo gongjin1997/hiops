@@ -270,12 +270,10 @@ INSERT INTO flow_steps(project_id,run_id,key,kind,state,reason) VALUES
  ('main','run-2','gate1','checkpoint','waiting','等待人工放行');`); err != nil {
 		t.Fatal(err)
 	}
+	// Z4 #5.1: workflow checkpoints no longer require separate approval; initiator confirms directly.
 	identityRequest(t, h, "POST", "/api/v1/environments/main/approvals/checkpoint/run-1:gate1/decision", map[string]any{
-		"action": "approve", "reason": "自批检查点",
-	}, admin1, 403, nil)
-	identityRequest(t, h, "POST", "/api/v1/environments/main/approvals/checkpoint/run-1:gate1/decision", map[string]any{
-		"action": "approve", "reason": "灰度正常，放行检查点",
-	}, admin2, 200, nil)
+		"action": "approve", "reason": "发起人确认检查点放行",
+	}, admin1, 200, nil)
 	identityRequest(t, h, "POST", "/api/v1/environments/main/approvals/checkpoint/run-2:gate1/decision", map[string]any{
 		"action": "reject", "reason": "告警未恢复，驳回放行",
 	}, admin2, 200, nil)

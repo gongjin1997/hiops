@@ -298,12 +298,6 @@ func (s *Service) handleV1UpgradeClear(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if s.CheckClearRisk != nil {
-		if err = s.CheckClearRisk(r, tx, actor.ID, id); err != nil {
-			httpx.ChangeHTTP(w, err)
-			return
-		}
-	}
 	if err = clearUpgradeHistory(tx, r, id, actor.ID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			httpx.Fail(w, http.StatusNotFound, "可清理的已完成升级记录不存在")

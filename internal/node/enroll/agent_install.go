@@ -9,6 +9,7 @@ import (
 	"hiops/internal/agentproto"
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/httpx"
+	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/release"
 	"hiops/internal/store"
@@ -52,7 +53,7 @@ func (s *Service) QueueAgentProvisionByHost(r *http.Request, action, version, ho
 	}
 	defer tx.Rollback()
 	project, actor := r.PathValue("project"), r.Header.Get("userid")
-	if _, err = riskProjectSession(r, tx, actor, project, "admin"); err != nil {
+	if _, err = iam.LockProjectSession(r, tx, actor, project, "admin"); err != nil {
 		return "", true, err
 	}
 	var node string
@@ -88,7 +89,7 @@ func (s *Service) queueNodeProvision(r *http.Request, project, actor, node, acti
 		return "", err
 	}
 	defer tx.Rollback()
-	if _, err = riskProjectSession(r, tx, actor, project, "admin"); err != nil {
+	if _, err = iam.LockProjectSession(r, tx, actor, project, "admin"); err != nil {
 		return "", err
 	}
 	if err = store.LockReleaseProject(ctx, tx, project); err != nil {

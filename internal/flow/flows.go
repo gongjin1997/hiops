@@ -6,11 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hiops/internal/approval"
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 
 	"hiops/internal/iam/perm"
+	"hiops/internal/node"
 	"hiops/internal/release"
 	"hiops/internal/store"
 	"net/http"
@@ -139,7 +139,7 @@ func (s *Service) RegisterFlows(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/templates", Permission: perm.PermFlowWorkflowWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.saveFlow)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/runs", Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.startFlow)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/runs/{run}", Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.readFlow)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/runs/{run}/actions", AnyOf: []string{perm.PermFlowWorkflowExecute, perm.PermApprovalRequestDecide}, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.flowAction)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/runs/{run}/actions", Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.flowAction)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
 		Method: "POST", Pattern: p + "/runs/{run}/actions/retry",
 		Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project",
@@ -216,7 +216,7 @@ func (s *Service) saveFlow(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, n := range in.Spec.Steps {
 		if n.Release != nil {
-			if _, _, er := approval.EnforceProtectedTargetHosts(ctx, tx, p, n.Release.Environment, "", n.Release.NodeIDs, false); er != nil {
+			if er := node.RequireHostsInEnvironment(ctx, tx, p, n.Release.NodeIDs); er != nil {
 				httpx.InventoryError(w, er)
 				return
 			}
@@ -642,7 +642,7 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 			continue
 		}
 		input := *n.Release
-		if _, _, err := approval.EnforceProtectedTargetHosts(ctx, tx, p, input.Environment, "", input.NodeIDs, false); err != nil {
+		if err := node.RequireHostsInEnvironment(ctx, tx, p, input.NodeIDs); err != nil {
 			var business *httpx.ReleaseError
 			if !errors.As(err, &business) {
 				return err

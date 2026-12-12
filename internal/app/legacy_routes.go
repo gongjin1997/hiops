@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 
-	"hiops/internal/approval"
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/cmdb"
 	"hiops/internal/configcenter"
@@ -19,6 +18,7 @@ import (
 	"hiops/internal/environment"
 	"hiops/internal/gateway"
 	"hiops/internal/httpx"
+	"hiops/internal/node"
 
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/delivery/artifact"
@@ -175,7 +175,13 @@ func (s *Server) registerLegacyRoutes(mux *http.ServeMux) {
 			return envSvc.AuthorizeLegacyAccess(r, tx, false)
 		},
 		AuthorizeProtectedTarget: func(ctx context.Context, _ *sql.Tx, declaredTarget, changePlanID string, hosts []string, allowEmptyHosts, hasDynamicHosts bool) (string, string, error) {
-			return approval.EnforceProtectedTargetHosts(ctx, s.platformServer().DB, s.LegacyProject(), declaredTarget, changePlanID, hosts, allowEmptyHosts, hasDynamicHosts)
+			if !allowEmptyHosts && len(hosts) == 0 && !hasDynamicHosts {
+				return "", "", &httpx.ReleaseError{Status: http.StatusUnprocessableEntity, Message: "没有解析出要部署的主机"}
+			}
+			if err := node.RequireHostsInEnvironment(ctx, s.platformServer().DB, s.LegacyProject(), hosts, s.DB); err != nil {
+				return "", "", err
+			}
+			return declaredTarget, changePlanID, nil
 		},
 	}
 	deploy.RegisterWithStorageSources(mux, s.DB, s.legacyAccess, modelAudit, s.options.AppDeploy, modelSources)

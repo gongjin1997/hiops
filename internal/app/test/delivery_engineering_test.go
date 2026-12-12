@@ -298,6 +298,9 @@ func TestEngineeringSchedulerInstallsBoundArtifactOnNode(t *testing.T) {
 	api := httptest.NewServer(h)
 	defer api.Close()
 	root := t.TempDir()
+	if err := os.Chmod(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	agentCtx, stop := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() {
@@ -478,6 +481,9 @@ func TestEngineeringModelFileApprovalPostgres(t *testing.T) {
 			if template == "" {
 				t.Fatal("model or group ID missing")
 			}
+			if _, err := s.DB.ExecContext(ctx, `INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES('node-eng-fixture','main','fixture','staging','192.0.2.67',$1)`, releaseHash([]byte("eng-fixture-tok"))); err != nil {
+				t.Fatal(err)
+			}
 			for _, service := range []string{"approved", "copy", "no-risk"} {
 				exec("INSERT INTO delivery_projects(id,name,version) VALUES($1,'Fixture','1')", "engineering-file-"+service)
 				params := portalInput{"id": template, "appid": "main", "modelFileApproval": forged, engineeringFileApprovalField: forged,
@@ -487,6 +493,15 @@ func TestEngineeringModelFileApprovalPostgres(t *testing.T) {
 				}
 				exec("INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter) VALUES($1,$2,$3,$1,$1,'main','appDeploy','M3',1,'suspend',$4)", service, "engineering-file-"+service, template, marshalEngineering(params))
 			}
+			// Also seed one service targeting an unregistered host to verify Z4 host-scope enforcement.
+			exec("INSERT INTO delivery_projects(id,name,version) VALUES('engineering-file-foreign','Fixture','1')")
+			foreignParams := portalInput{"id": template, "appid": "main",
+				"serviceConfig": []portalInput{{"key": "targets", "type": "hosts", "value": []portalInput{{"hostName": "unregistered-host", "ip": "192.0.2.99"}}}}}
+			if kind == "batch" {
+				foreignParams["templateType"] = "groupModel"
+			}
+			exec("INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter) VALUES('foreign','engineering-file-foreign',$1,'foreign','foreign','main','appDeploy','M3',1,'suspend',$2)", template, marshalEngineering(foreignParams))
+
 			submit := func(service string, headers map[string]string, want string) {
 				t.Helper()
 				query := "?projectId=engineering-file-" + service + "&deployLevel=M3"
@@ -504,49 +519,18 @@ func TestEngineeringModelFileApprovalPostgres(t *testing.T) {
 			setRisk := func(enabled bool) {
 				call("PUT", risk+"/policy/"+riskSendFile, portalInput{"enabled": enabled}, admins, nil, 200)
 			}
+			// Z4: high-risk approval is removed, so even when legacy risk policy is enabled, submitting without
+			// an approval order succeeds directly for hosts in the environment while stripping forged fields.
 			setRisk(true)
-			submit("approved", nil, "5000")
-			_, order := call("POST", risk, riskOrderInput{Operation: riskSendFile, Resource: "main", RuleID: 2, Reason: "Fixture approval"}, owners, nil, 201)
-			number := portalText(order, "processNumber")
-			call("POST", risk+"/"+number+"/decision", riskDecision{Status: "approved", Reason: "Independent review"}, admins, nil, 200)
-			envelope := func(v portalInput) portalInput { return portalInput{"data": portalInput{"attributes": v}} }
-			init, _ := call("POST", legacyRiskAPI+"/initialization", envelope(portalInput{"invokingMethod": riskLegacyFileMethod, "objectList": []string{"main"}, "projectId": "main"}), owners, nil, 200)
-			for _, cookie := range init.Result().Cookies() {
-				if cookie.Name == httpx.LegacyRiskAPICodeCookie {
-					owners = append(owners, cookie)
-				}
-			}
-			grant, reply := call("POST", legacyRiskAPI+"/"+httpx.LegacyRiskCheckSegment, envelope(portalInput{"processNumber": number, "resourcesObjects": []string{"main"}, "rulesId": "2"}), owners, nil, 200)
-			headers := map[string]string{"fourNum": number, "fourNumType": "2", httpx.LegacyRiskTokenHeader: grant.Header().Get(httpx.LegacyRiskTokenHeader)}
-			if reply["data"] != "Success" || headers[httpx.LegacyRiskTokenHeader] == "" {
-				t.Fatal("legacy risk grant not created")
-			}
-			submit("approved", headers, "200")
+			submit("foreign", nil, "5000")
+			submit("approved", nil, "200")
 			var run, snapshot string
-			var consumed bool
-			err = envDB.QueryRowContext(ctx, "SELECT i.run_id,i.inputs,o.consumed_at IS NOT NULL FROM delivery_engineering_items i JOIN approval_risk_orders o ON o.id=$1 WHERE i.service='approved'", number).
-				Scan(&run, &snapshot, &consumed)
-			if err != nil || !consumed || strings.Contains(snapshot, forged) || strings.Contains(snapshot, number) || strings.Contains(snapshot, headers[httpx.LegacyRiskTokenHeader]) {
-				t.Fatalf("approval was not consumed and sealed: %v", err)
+			err = envDB.QueryRowContext(ctx, "SELECT run_id,inputs FROM delivery_engineering_items WHERE service='approved'").Scan(&run, &snapshot)
+			if err != nil || strings.Contains(snapshot, forged) {
+				t.Fatalf("forged approval field was not stripped: %v", err)
 			}
-			for _, service := range []string{"approved", "copy"} {
-				var config portalInput
-				if err := json.Unmarshal([]byte(snapshot), &config); err != nil {
-					t.Fatal(err)
-				}
-				tx, err := envDB.BeginTx(ctx, nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-				value, err := mainSrv.EngineeringService().OpenEngineeringFileApproval(ctx, tx, run, service, actor.ID, config)
-				_ = tx.Rollback()
-				if service == "approved" && (err != nil || value != number) || service == "copy" && (err == nil || value != "") {
-					t.Fatalf("approval's work binding was lost: %s %v", service, err)
-				}
-			}
-			submit("copy", headers, "5000")
 			if ok, err := s.ProcessEngineering(ctx); !ok || err != nil {
-				t.Fatalf("engineering worker did not admit its own approved work: %v", err)
+				t.Fatalf("engineering worker did not admit work: %v", err)
 			}
 			var state, savedAction, savedActor, app string
 			err = envDB.QueryRowContext(ctx, "SELECT i.state,w.action,w.actor,w.app_id FROM delivery_engineering_items i JOIN deploy_runtime_works w ON w.job_id=i.receipt->>'jobId' OR EXISTS(SELECT 1 FROM deploy_stacks d WHERE d.family='dp_appmodel_job_t' AND d.id=w.job_id AND d.payload->>'groupId'=i.receipt->>'id') WHERE i.run_id=$1 AND i.service='approved'", run).
@@ -561,7 +545,7 @@ func TestEngineeringModelFileApprovalPostgres(t *testing.T) {
 			var hasProof bool
 			err = envDB.QueryRowContext(ctx, "SELECT jsonb_exists(inputs,'sealedModelFileApproval') FROM delivery_engineering_items WHERE service='no-risk'").Scan(&hasProof)
 			if err != nil || hasProof {
-				t.Fatalf("disabled risk left an unexpected claim: %v", err)
+				t.Fatalf("unexpected sealedModelFileApproval claim: %v", err)
 			}
 		})
 	}
@@ -1362,6 +1346,9 @@ func TestModelStackCatalogEngineeringPermissionPostgres(t *testing.T) {
 			suffix := fmt.Sprint(idx + 1)
 			serviceID, groupName := "catalog-entry-"+suffix, "catalog-group-"+suffix
 			host, address, port := "catalog-host-"+suffix, "192.0.2.8"+suffix, 8090+idx
+			if _, err := s.DB.ExecContext(ctx, `INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES($1,$2,$3,'staging',$4,$5)`, "node-"+host, project, host, address, releaseHash([]byte("tok-"+host))); err != nil {
+				t.Fatal(err)
+			}
 			model := post(contract.Prefix+"/save", portalInput{
 				"amName": "Engineering catalog " + suffix, "amVersion": "1", "amType": "app", "share": "N",
 				"steps": []portalInput{
@@ -2343,6 +2330,17 @@ func TestEngineeringDeployTimeoutUnconfirmedAndLateWritebackPostgres(t *testing.
 		return id
 	}
 
+	// Seed target hosts in main environment (Z4 host-scope check).
+	for _, hSpec := range [][2]string{
+		{"h25-a", "10.25.0.1"}, {"h25-b", "10.25.0.2"},
+		{"h25-f1", "10.25.0.11"}, {"h25-f2", "10.25.0.12"},
+		{"h25-a1", "10.25.0.21"}, {"h25-a2", "10.25.0.22"},
+	} {
+		if _, err := s.DB.ExecContext(ctx, `INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES($1,'main',$2,'staging',$3,$4)`, "node-"+hSpec[0], hSpec[0], hSpec[1], releaseHash([]byte("tok-"+hSpec[0]))); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	// --- Scenario 1: Service catalog deployTimeout=5400 -> watch expiry -> unconfirmed -> late success advances svc-2 ---
 	exec(`INSERT INTO delivery_projects(id,name,version) VALUES('proj-25-ok','Project 25 OK','1')`)
 	catResp := post(preparation.CatalogPrefix, portalInput{
@@ -2593,6 +2591,15 @@ func TestTemplateSameTargetMutualExclusionPostgres(t *testing.T) {
 	modelID := portalText(saveRes, "data")
 	if !recSuccess(saveRes) || modelID == "" {
 		t.Fatalf("save mutex template failed: %+v", saveRes)
+	}
+
+	// Seed target hosts in main environment (Z4 host-scope check).
+	for _, hSpec := range [][2]string{
+		{"host-alpha", "10.26.0.1"}, {"host-beta", "10.26.0.2"}, {"host-gamma", "10.26.0.3"},
+	} {
+		if _, err := s.DB.ExecContext(ctx, `INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES($1,'main',$2,'staging',$3,$4)`, "node-"+hSpec[0], hSpec[0], hSpec[1], releaseHash([]byte("tok-"+hSpec[0]))); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	deployHosts := func(jobName string, hosts []portalInput) portalInput {

@@ -5,9 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"hiops/internal/approval"
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
+	nodepkg "hiops/internal/node"
 	"hiops/internal/release"
 	"hiops/internal/store"
 )
@@ -105,7 +105,7 @@ func (s *Service) validateScheduledTarget(ctx context.Context, tx *sql.Tx, proje
 			continue
 		}
 		input := *node.Release
-		if _, _, err := approval.EnforceProtectedTargetHosts(ctx, tx, project, input.Environment, "", input.NodeIDs, false); err != nil {
+		if err := nodepkg.RequireHostsInEnvironment(ctx, tx, project, input.NodeIDs); err != nil {
 			return err
 		}
 		var archived bool

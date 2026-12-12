@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"hiops/internal/httpx"
+	"hiops/internal/iam"
 	"hiops/internal/node/saltjob"
 )
 
@@ -247,7 +248,7 @@ func (a originalAgentAPI) saltService(w http.ResponseWriter, r *http.Request, ta
 		return
 	}
 	defer tx.Rollback()
-	if _, err = riskProjectSession(r, tx, r.Header.Get("userid"), r.PathValue("project"), "admin"); err != nil {
+	if _, err = iam.LockProjectSession(r, tx, r.Header.Get("userid"), r.PathValue("project"), "admin"); err != nil {
 		saltjob.OriginalAgentFailure(w, err)
 		return
 	}

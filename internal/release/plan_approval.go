@@ -1,13 +1,11 @@
 package release
 
 import (
-	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -104,42 +102,6 @@ func ComputeReleaseChangeDigest(spec changeSpec) string {
 	})
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
-}
-
-// VerifyPlanApproval enforces Issue 38: execution may proceed ONLY if changeID is approved in
-// projectID, matches expectedPlanKind & expectedPlanRef (preventing cross-plan reuse), and its
-// frozen approved_digest equals livePlanDigest (preventing post-approval plan modification).
-func VerifyPlanApproval(ctx context.Context, db *sql.DB, projectID, changeID, expectedPlanKind, expectedPlanRef, livePlanDigest string) error {
-	changeID = strings.TrimSpace(changeID)
-	livePlanDigest = strings.ToLower(strings.TrimSpace(livePlanDigest))
-	if changeID == "" {
-		return errors.New("目标涉及受保护部署目标，必须提供已批准且绑定当前计划摘要的变更单（approvedChangeId）")
-	}
-	if livePlanDigest == "" {
-		return errors.New("当前计划缺少有效摘要，无法核对变更审批")
-	}
-	var state, kind, ref, approvedDigest string
-	err := db.QueryRowContext(ctx, `SELECT state, plan_kind, plan_ref, approved_digest
-FROM release_change_plans WHERE project_id=$1 AND id=$2`, projectID, changeID).Scan(&state, &kind, &ref, &approvedDigest)
-	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("变更单 %s 不存在或不属于当前环境", changeID)
-	}
-	if err != nil {
-		return err
-	}
-	if state != "approved" && state != "paused" && state != "running" {
-		return fmt.Errorf("变更单 %s 当前状态为 %s，未处于已批准放行状态", changeID, state)
-	}
-	if expectedPlanKind != "" && kind != expectedPlanKind {
-		return fmt.Errorf("变更单 %s 绑定的计划类型为 %s，不能用于放行 %s 计划", changeID, kind, expectedPlanKind)
-	}
-	if expectedPlanRef != "" && ref != "" && ref != expectedPlanRef {
-		return fmt.Errorf("变更单 %s 绑定对象为 %s，不能用于放行另一份计划 %s", changeID, ref, expectedPlanRef)
-	}
-	if strings.TrimSpace(approvedDigest) == "" || !strings.EqualFold(approvedDigest, livePlanDigest) {
-		return fmt.Errorf("变更单 %s 批准的计划摘要与当前待执行计划不一致（批准后计划被修改或试图跨计划复用），必须重新审批", changeID)
-	}
-	return nil
 }
 
 type downloadConcurrencyTracker struct {

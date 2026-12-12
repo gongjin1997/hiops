@@ -23,7 +23,6 @@ import (
 	"hiops/internal/environment"
 	"hiops/internal/execution"
 	"hiops/internal/outbound"
-	"hiops/internal/release"
 	"hiops/internal/store"
 
 	"github.com/lib/pq"
@@ -667,29 +666,6 @@ func nonEmptyJSON(s string) string {
 		return "{}"
 	}
 	return s
-}
-
-// verifyProtectedDeliveryPlan enforces Issue 38: when any target host in a Track-2 delivery plan
-// belongs to a protected deployment target (or the environment requires change approval), execution
-// requires an approved Change whose frozen approved_digest matches planDigest AND plan_ref matches projectID.
-func (s *Server) verifyProtectedDeliveryPlan(ctx context.Context, envID, projectID, changeID, planDigest string, hosts []string) error {
-	needsApproval := false
-	var envRequiresChange bool
-	if err := s.DB.QueryRowContext(ctx, `SELECT coalesce(change_approval_required,false) FROM env_environments WHERE id=$1`, envID).Scan(&envRequiresChange); err == nil && envRequiresChange {
-		needsApproval = true
-	}
-	if !needsApproval && len(hosts) > 0 {
-		var protectedHits int
-		if err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM node_agents n
- JOIN env_targets t ON t.project_id=n.project_id AND t.slug=n.environment
- WHERE n.project_id=$1 AND n.name=ANY($2) AND t.protected=true`, envID, pq.Array(hosts)).Scan(&protectedHits); err == nil && protectedHits > 0 {
-			needsApproval = true
-		}
-	}
-	if !needsApproval && strings.TrimSpace(changeID) == "" {
-		return nil
-	}
-	return release.VerifyPlanApproval(ctx, s.DB, envID, changeID, "delivery_plan", projectID, planDigest)
 }
 
 // openObjectStoreArtifact opens a streaming reader from the environment's configured object store

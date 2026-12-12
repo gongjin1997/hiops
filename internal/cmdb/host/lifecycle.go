@@ -1168,6 +1168,7 @@ func (s *NativeService) registerHostAssetRoutes(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/{hostId}/lifecycle", Permission: perm.PermCMDBAssetWrite, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "hostId"}, s.handleHostLifecycle)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/{hostId}/requests", Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "hostId"}, s.handleListHostRequests)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/{hostId}/requests", Permission: perm.PermCMDBRequestCreate, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "hostId"}, s.handleCreateHostRequest)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/{hostId}/requests/{requestId}/return", Permission: perm.PermCMDBRequestCreate, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "hostId"}, s.handleReturnHostRequest)
 }
 
 func (s *NativeService) buildHostAssetViews(ctx context.Context, project, app string, envQ catalog.Reader, hosts []catalog.Doc) ([]HostAssetView, error) {
@@ -1682,8 +1683,10 @@ func (s *NativeService) handleListHostRequests(w http.ResponseWriter, r *http.Re
 }
 
 type createHostRequestInput struct {
-	Purpose string `json:"purpose"`
-	Reason  string `json:"reason"`
+	User      string `json:"user"`
+	Purpose   string `json:"purpose"`
+	ExpiresAt string `json:"expiresAt"`
+	Reason    string `json:"reason"`
 }
 
 func (s *NativeService) handleCreateHostRequest(w http.ResponseWriter, r *http.Request) {
@@ -1700,8 +1703,15 @@ func (s *NativeService) handleCreateHostRequest(w http.ResponseWriter, r *http.R
 		purpose = strings.TrimSpace(in.Reason)
 	}
 	if !httpx.ChangeReason(purpose) {
-		httpx.Fail(w, 422, "请填写资源申请用途或依据")
+		httpx.Fail(w, 422, "请填写主机使用用途或依据")
 		return
+	}
+	usageReason := purpose
+	if u := strings.TrimSpace(in.User); u != "" {
+		usageReason = "使用人：" + u + "；用途：" + usageReason
+	}
+	if exp := strings.TrimSpace(in.ExpiresAt); exp != "" {
+		usageReason += "；到期时间：" + exp
 	}
 	ctx, project, hostID := r.Context(), r.PathValue("project"), r.PathValue("hostId")
 	hostDB, appID, err := s.ResolveHostDB(ctx, project)
@@ -1719,7 +1729,7 @@ func (s *NativeService) handleCreateHostRequest(w http.ResponseWriter, r *http.R
 		return
 	}
 	if catalog.IsHostDocRetired(host) {
-		httpx.Fail(w, 409, "已退役主机不能提交资源申请")
+		httpx.Fail(w, 409, "已退役主机不能登记使用")
 		return
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
@@ -1734,9 +1744,10 @@ func (s *NativeService) handleCreateHostRequest(w http.ResponseWriter, r *http.R
 	}
 	reqID := store.UID()
 	var rv HostReqView
+	// 任务书 Z4 第 5.2 条：直接登记为使用中（assigned），不再产生待批准记录。
 	err = tx.QueryRowContext(ctx, `INSERT INTO approval_resource_requests(project_id, id, asset_id, asset_name, requester, purpose, state, actor, reason)
-		VALUES($1,$2,$3,$4,$5,$6,'requested',$5,$6)
-		RETURNING id, asset_id, asset_name, requester, purpose, state, revision, reason, created_at, updated_at`, project, reqID, hostID, host.Str("host_name"), actor.ID, purpose).Scan(
+		VALUES($1,$2,$3,$4,$5,$6,'assigned',$5,$7)
+		RETURNING id, asset_id, asset_name, requester, purpose, state, revision, reason, created_at, updated_at`, project, reqID, hostID, host.Str("host_name"), actor.ID, purpose, usageReason).Scan(
 		&rv.ID, &rv.AssetID, &rv.AssetName, &rv.Requester, &rv.Purpose, &rv.State, &rv.Revision, &rv.Reason, &rv.CreatedAt, &rv.UpdatedAt)
 	if err != nil {
 		catalog.InventoryError(w, err)
@@ -1746,11 +1757,11 @@ func (s *NativeService) handleCreateHostRequest(w http.ResponseWriter, r *http.R
 		ProjectID:    project,
 		ActorID:      actor.ID,
 		ActorName:    actor.Name,
-		Action:       "cmdb.host.request.create",
-		ResourceType: "approval",
+		Action:       "cmdb.host.usage.register",
+		ResourceType: "host",
 		ResourceID:   reqID,
 		Outcome:      "success",
-		Detail:       map[string]any{"reason": purpose, "revision": 1, "action": "request.create"},
+		Detail:       map[string]any{"hostId": hostID, "user": strings.TrimSpace(in.User), "purpose": purpose, "expiresAt": strings.TrimSpace(in.ExpiresAt), "revision": 1},
 	}); err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -1761,4 +1772,66 @@ func (s *NativeService) handleCreateHostRequest(w http.ResponseWriter, r *http.R
 	}
 	rv.RequesterName = actor.Name
 	httpx.WriteJSON(w, 201, rv)
+}
+
+func (s *NativeService) handleReturnHostRequest(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	var in struct {
+		Reason string `json:"reason"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&in)
+	}
+	reason := strings.TrimSpace(in.Reason)
+	if reason == "" {
+		reason = "归还主机使用登记"
+	}
+	ctx, project, hostID, reqID := r.Context(), r.PathValue("project"), r.PathValue("hostId"), r.PathValue("requestId")
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	defer tx.Rollback()
+	if err = store.LockReleaseProject(ctx, tx, project); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	var rv HostReqView
+	err = tx.QueryRowContext(ctx, `UPDATE approval_resource_requests
+		SET state='returned', actor=$3, reason=$4, revision=revision+1, updated_at=now()
+		WHERE project_id=$1 AND id=$2 AND state='assigned'
+		RETURNING id, asset_id, asset_name, requester, purpose, state, revision, reason, created_at, updated_at`,
+		project, reqID, actor.ID, reason).Scan(
+		&rv.ID, &rv.AssetID, &rv.AssetName, &rv.Requester, &rv.Purpose, &rv.State, &rv.Revision, &rv.Reason, &rv.CreatedAt, &rv.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		httpx.Fail(w, 409, "主机使用记录不存在或已归还")
+		return
+	}
+	if err != nil {
+		catalog.InventoryError(w, err)
+		return
+	}
+	if err = audit.RecordEnv(ctx, tx, audit.Event{
+		ProjectID:    project,
+		ActorID:      actor.ID,
+		ActorName:    actor.Name,
+		Action:       "cmdb.host.usage.return",
+		ResourceType: "host",
+		ResourceID:   reqID,
+		Outcome:      "success",
+		Detail:       map[string]any{"hostId": hostID, "reason": reason, "revision": rv.Revision},
+	}); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	if err = tx.Commit(); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	rv.RequesterName = actor.Name
+	httpx.WriteJSON(w, 200, rv)
 }

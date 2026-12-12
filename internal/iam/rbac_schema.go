@@ -579,8 +579,9 @@ BEGIN
     level = EXCLUDED.level,
     updated_at = now();
 
-  -- Record platform audit entry iam.simplify.migrate once
-  IF to_regclass('audit_platform_logs') IS NOT NULL AND NOT already_audited THEN
+  -- Record platform audit entry iam.simplify.migrate once when real memberships or dropped items existed
+  IF to_regclass('audit_platform_logs') IS NOT NULL AND NOT already_audited
+     AND (migrated_cnt > 0 OR dropped_deny_cnt + dropped_res_cnt + dropped_app_cnt > 0) THEN
     IF to_regprocedure('hiops_ensure_audit_month_partition(text,timestamp with time zone)') IS NOT NULL THEN
       PERFORM hiops_ensure_audit_month_partition('audit_platform_logs', now());
     END IF;

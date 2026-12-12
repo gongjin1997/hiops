@@ -167,6 +167,36 @@ func LockLocalSession(r *http.Request, tx *sql.Tx, actorID string, write bool) (
 	return hash, admin, nil
 }
 
+// LockProjectSession verifies and locks the local session and checks actor's environment level in tx (Z3/Z4).
+func LockProjectSession(r *http.Request, tx *sql.Tx, actor, project, minRole string) (string, error) {
+	_, isAdmin, err := LockLocalSession(r, tx, actor, false)
+	if err != nil {
+		return "", err
+	}
+	if isAdmin {
+		var envExists bool
+		if err := tx.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM env_environments WHERE id=$1)`, project).Scan(&envExists); err != nil {
+			return "", err
+		}
+		if !envExists {
+			return "", &httpx.ReleaseError{Status: 404, Message: "环境不存在"}
+		}
+		return "admin", nil
+	}
+	lv, hasMember, err := UserEnvLevel(r.Context(), tx, project, actor)
+	if err != nil {
+		return "", err
+	}
+	if !hasMember {
+		return "", &httpx.ReleaseError{Status: 404, Message: "环境不存在"}
+	}
+	role := perm.LevelToLegacyRole(lv)
+	if ranks[role] < ranks[minRole] {
+		return "", &httpx.ReleaseError{Status: 403, Message: "当前成员级别无此操作权限"}
+	}
+	return role, nil
+}
+
 func (s *Service) Project(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool) {
 	project := r.PathValue("project")
 	if ac, ok := authorizedFromContext(r.Context()); ok && ac.decision.Allowed && (ac.envID == project || ac.scope == httpx.ScopePlatform) {

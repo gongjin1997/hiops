@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/approval"
 	deploy "hiops/internal/deploy/contract"
 	"hiops/internal/exec"
 	"hiops/internal/httpx"
@@ -340,48 +339,6 @@ func (s *Service) queueStackCommandTx(ctx context.Context, tx *sql.Tx, req deplo
 		return exec.Receipt{}, deploy.IACScriptRejection(err.Error())
 	}
 	env := s.LegacyProject()
-	if req.Request != nil {
-		// Enforce high-risk policy for stack.command (primary) or command.run (fallback) on the control DB.
-		consumeStackRisk := func(ctrlTx *sql.Tx) error {
-			requiredOp := ""
-			if enabled, err := approval.ReadRiskPolicy(ctx, ctrlTx, env, approval.RiskStackCommand); err != nil {
-				return err
-			} else if enabled {
-				requiredOp = approval.RiskStackCommand
-			} else if enabled, err := approval.ReadRiskPolicy(ctx, ctrlTx, env, approval.RiskRunScript); err != nil {
-				return err
-			} else if enabled {
-				requiredOp = approval.RiskRunScript
-			}
-			if requiredOp == "" {
-				return nil
-			}
-			_, err := approval.ConsumeOperationRisk(req.Request, ctrlTx, req.Actor, env, requiredOp, req.App)
-			return err
-		}
-		var riskErr error
-		if s.RootDB == nil || s.DB == s.controlDB() {
-			riskErr = consumeStackRisk(tx)
-		} else {
-			ctrlTx, beginErr := s.controlDB().BeginTx(ctx, nil)
-			if beginErr != nil {
-				return exec.Receipt{}, beginErr
-			}
-			riskErr = consumeStackRisk(ctrlTx)
-			if riskErr == nil {
-				riskErr = ctrlTx.Commit()
-			} else {
-				_ = ctrlTx.Rollback()
-			}
-		}
-		if riskErr != nil {
-			var denied *httpx.ReleaseError
-			if errors.As(riskErr, &denied) {
-				return exec.Receipt{}, deploy.IACScriptRejection(denied.Message)
-			}
-			return exec.Receipt{}, riskErr
-		}
-	}
 	timeout := req.TimeoutSec
 	if timeout <= 0 {
 		timeout = 300

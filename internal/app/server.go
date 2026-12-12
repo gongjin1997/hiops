@@ -873,6 +873,9 @@ func (s *Server) ReleaseService() *release.Service {
 			}
 			return enroll.ProvisionInFlight(ctx, tx, nodeID)
 		},
+		RequireHosts: func(ctx context.Context, tx *sql.Tx, envID string, hosts []string) error {
+			return node.RequireHostsInEnvironment(ctx, tx, envID, hosts)
+		},
 		OpenObjectStoreArtifact: s.platformServer().openObjectStoreArtifact,
 	}
 }
@@ -1039,17 +1042,24 @@ func (s *Server) WorkflowService() *workflow.Service {
 	if root.wfSvc == nil {
 		iamSvc := root.IAMService()
 		root.wfSvc = workflow.NewService(workflow.Options{
-			DB:                     root.DB,
-			CredentialKey:          root.options.Delivery.CredentialKey,
-			VersionService:         verSvc,
-			SiteService:            siteSvc,
-			ExecutionService:       execSvc,
-			Routes:                 root.routes,
-			LegacyAPIV1Prefix:      legacyAPIV1Prefix,
-			ProjectAuth:            iamSvc.Project,
-			ActorAuth:              iamSvc.Actor,
-			VerifyProtectedTargets: root.verifyProtectedDeliveryPlan,
-			ExecuteServiceCheck:    root.executeWorkflowServiceCheck,
+			DB:                root.DB,
+			CredentialKey:     root.options.Delivery.CredentialKey,
+			VersionService:    verSvc,
+			SiteService:       siteSvc,
+			ExecutionService:  execSvc,
+			Routes:            root.routes,
+			LegacyAPIV1Prefix: legacyAPIV1Prefix,
+			ProjectAuth:       iamSvc.Project,
+			ActorAuth:         iamSvc.Actor,
+			VerifyProtectedTargets: func(ctx context.Context, envID, _, _, _ string, hosts []string) error {
+				scoped, cleanup, err := root.openStackOpsScope(ctx, envID)
+				if err == nil && scoped != nil && scoped.DB != nil {
+					defer cleanup()
+					return node.RequireHostsInEnvironment(ctx, root.DB, envID, hosts, scoped.DB)
+				}
+				return node.RequireHostsInEnvironment(ctx, root.DB, envID, hosts)
+			},
+			ExecuteServiceCheck: root.executeWorkflowServiceCheck,
 		})
 	}
 	return root.wfSvc
@@ -1075,10 +1085,7 @@ func (s *Server) UpgradeService() *upgrade.Service {
 		Source:           s.options.Upgrade,
 		AccountAdmin:     s.IAMService().AccountAdmin,
 		LockLocalSession: iam.LockLocalSession,
-		CheckClearRisk: func(r *http.Request, tx *sql.Tx, actor, target string) error {
-			return approval.CheckOperationRisk(r, tx, actor, s.LegacyProject(), approval.RiskClearInstallation, target)
-		},
-		AccountEvent: iam.AccountEvent,
+		AccountEvent:     iam.AccountEvent,
 	}
 }
 

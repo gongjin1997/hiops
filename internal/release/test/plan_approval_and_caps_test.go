@@ -217,98 +217,36 @@ func TestIssue38PlanDigestApprovalTamperAndCrossPlanReuseRejectionPostgres(t *te
 	var planA workflow.DeliveryPlan
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projA.ID+"/plan", map[string]any{}, http.StatusOK, &planA)
 
-	// 1) Starting WITHOUT an approved change MUST be rejected (422)!
-	noChangeResp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projA.ID+"/actions/start", map[string]any{}, nil)
-	_ = noChangeResp.Body.Close()
-	if noChangeResp.StatusCode != http.StatusUnprocessableEntity {
-		t.Fatalf("expected protected plan without change approval to fail (422), got %d", noChangeResp.StatusCode)
-	}
+	// Z4: Plan A starts directly WITHOUT any change approval even when legacy change_approval_required=true!
+	_ = approverCookie
+	_ = planA
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projA.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 
-	// 2) Submit Change bound to Plan A's digest & approve via second admin (SoD).
-	var createdChange struct {
-		ID string `json:"id"`
+	// Z4: Plan B targeting a disabled host in the environment MUST be rejected with 422 (node.RequireHostsInEnvironment)!
+	if _, err := h.DB.Exec(`UPDATE node_agents SET disabled_at=now() WHERE project_id=$1 AND name=$2`, h.EnvID, h.Agents[1].Name); err != nil {
+		t.Fatal(err)
 	}
-	chResp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/changes", map[string]any{
-		"name":        "计划A上线变更",
-		"planKind":    "delivery_plan",
-		"planRef":     projA.ID,
-		"planDigest":  planA.PlanDigest,
-		"planSummary": map[string]any{"project": projA.Name, "items": planA.ExecutableCount},
-		"rationale":   "新现场首装上线",
-		"acceptance":  "所有服务检查通过并生成验收报告",
-	}, map[string]string{"Idempotency-Key": "chg-plan-a-" + store.UID()})
-	rawCh, _ := io.ReadAll(chResp.Body)
-	_ = chResp.Body.Close()
-	if chResp.StatusCode != http.StatusCreated {
-		t.Fatalf("create delivery_plan change failed (%d): %s", chResp.StatusCode, string(rawCh))
-	}
-	_ = json.Unmarshal(rawCh, &createdChange)
-
-	doWithCookie(t, h, http.MethodPost, "/api/v1/environments/"+h.EnvID+"/changes/"+createdChange.ID+"/actions",
-		approverCookie, "approve-"+store.UID(), map[string]any{
-			"action":   "approve",
-			"reason":   "核对计划摘要无误，批准执行",
-			"revision": 1,
-		}, http.StatusOK, nil)
-
-	// 3) PATCHing approved change MUST return 409!
-	patchResp := h.DoRaw(http.MethodPatch, "/api/v1/environments/"+h.EnvID+"/changes/"+createdChange.ID, map[string]any{"name": "mutated"}, nil)
-	_ = patchResp.Body.Close()
-	if patchResp.StatusCode != http.StatusConflict {
-		t.Fatalf("expected PATCH on approved change to return 409, got %d", patchResp.StatusCode)
-	}
-
-	// 4) Cross-plan reuse: create Plan B (even with identical services!) -> reusing Change A MUST be rejected!
+	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
+		"product":   sampleproduct.ProductCode,
+		"versionId": pv.ID,
+		"bindings": []map[string]any{
+			{"serviceName": "cfg-core", "targetEnvironment": "staging", "hosts": []string{h.Agents[1].Name}, "replicas": 1},
+		},
+	}, http.StatusOK, nil)
 	var projB workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
-		"name":             "受保护计划B",
+		"name":             "停用主机计划B",
 		"product":          sampleproduct.ProductCode,
 		"scenario":         workflow.ScenarioDeploy,
 		"targetVersionId":  pv.ID,
 		"selectedServices": []string{"cfg-core"},
 	}, http.StatusCreated, &projB)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projB.ID+"/plan", map[string]any{}, http.StatusOK, nil)
-	reuseResp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projB.ID+"/actions/start", map[string]any{
-		"approvedChangeId": createdChange.ID,
-	}, nil)
-	_ = reuseResp.Body.Close()
-	if reuseResp.StatusCode != http.StatusUnprocessableEntity {
-		t.Fatalf("expected cross-plan change reuse to be rejected (422), got %d", reuseResp.StatusCode)
+	badHostResp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projB.ID+"/actions/start", map[string]any{}, nil)
+	_ = badHostResp.Body.Close()
+	if badHostResp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("expected plan targeting disabled host to fail (422), got %d", badHostResp.StatusCode)
 	}
-
-	// 5) Post-approval plan modification: add 1 host (node-2) to cfg-core and regenerate Plan A -> old Change MUST be rejected!
-	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
-		"product":   sampleproduct.ProductCode,
-		"versionId": pv.ID,
-		"bindings": []map[string]any{
-			{"serviceName": "cfg-core", "targetEnvironment": "staging", "hosts": []string{h.Agents[0].Name, h.Agents[1].Name}, "replicas": 2},
-		},
-	}, http.StatusOK, nil)
-	var planAModified workflow.DeliveryPlan
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projA.ID+"/plan", map[string]any{}, http.StatusOK, &planAModified)
-	if planAModified.PlanDigest == planA.PlanDigest {
-		t.Fatalf("expected adding 1 host to change plan digest")
-	}
-	tamperStart := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projA.ID+"/actions/start", map[string]any{
-		"approvedChangeId": createdChange.ID,
-	}, nil)
-	_ = tamperStart.Body.Close()
-	if tamperStart.StatusCode != http.StatusUnprocessableEntity {
-		t.Fatalf("expected starting modified plan with stale change approval to be rejected (422), got %d", tamperStart.StatusCode)
-	}
-
-	// 6) Restore Plan A to exact approved digest -> starting WITH Change A SUCCEEDS!
-	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
-		"product":   sampleproduct.ProductCode,
-		"versionId": pv.ID,
-		"bindings": []map[string]any{
-			{"serviceName": "cfg-core", "targetEnvironment": "staging", "hosts": []string{h.Agents[0].Name}, "replicas": 1},
-		},
-	}, http.StatusOK, nil)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projA.ID+"/plan", map[string]any{}, http.StatusOK, nil)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projA.ID+"/actions/start", map[string]any{
-		"approvedChangeId": createdChange.ID,
-	}, http.StatusAccepted, nil)
 }
 
 // TestIssue28bConcurrencyCapsAndIssue30aRetryBatchAbandonRemainingPostgres verifies:

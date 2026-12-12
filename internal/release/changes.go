@@ -53,6 +53,25 @@ DROP TRIGGER IF EXISTS relay_production_change ON relay_releases;
 CREATE TRIGGER relay_production_change BEFORE INSERT ON relay_releases FOR EACH ROW EXECUTE FUNCTION relay_enforce_production_plan();
 `
 
+// DropProductionChangeTriggerSchema (Migration v157, Z4) removes the legacy database trigger
+// that forced production releases to go through an approved change plan; production safety
+// is now enforced via explicit environment-name confirmation (Z6).
+const DropProductionChangeTriggerSchema = `
+DO $$
+BEGIN
+  IF to_regclass('release_records') IS NOT NULL THEN
+    EXECUTE 'DROP TRIGGER IF EXISTS hiops_production_change ON release_records';
+    EXECUTE 'DROP TRIGGER IF EXISTS relay_production_change ON release_records';
+  END IF;
+  IF to_regclass('relay_releases') IS NOT NULL THEN
+    EXECUTE 'DROP TRIGGER IF EXISTS hiops_production_change ON relay_releases';
+    EXECUTE 'DROP TRIGGER IF EXISTS relay_production_change ON relay_releases';
+  END IF;
+END $$;
+DROP FUNCTION IF EXISTS hiops_enforce_production_plan();
+DROP FUNCTION IF EXISTS relay_enforce_production_plan();
+`
+
 type changeSpec struct {
 	PackageFormat   string          `json:"packageFormat,omitempty"`
 	Name            string          `json:"name"`

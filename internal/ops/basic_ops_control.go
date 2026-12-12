@@ -16,7 +16,6 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/approval"
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/exec"
@@ -231,10 +230,6 @@ func (s *Service) startBasicJob(r *http.Request, kind string, in basicJobInput) 
 			return "", e
 		}
 	}
-	operation := map[string]string{"sendfile": approval.RiskSendFile, "pushfile": approval.RiskPushFile, "runscript": approval.RiskRunScript}[kind]
-	if e = approval.CheckOperationRisk(r, tx, actor, project, operation, app); e != nil {
-		return "", e
-	}
 	id := store.UID()
 	if _, e = tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
  VALUES($1,$2,$3,$4,'running',$5,$6,$7,$8,$9,$9,clock_timestamp(),clock_timestamp(),clock_timestamp())`, id, in.Name, app, in.Type, string(payload), in.Timeout, in.ApplyType, in.Reference, actor); e != nil {
@@ -279,7 +274,7 @@ func (s *Service) startBasicJob(r *http.Request, kind string, in basicJobInput) 
  VALUES($1,$1,jsonb_build_array(jsonb_build_object('taskType','start','message','作业已登记','time',to_char(clock_timestamp(),'YYYY-MM-DD HH24:MI:SS')))::text,clock_timestamp(),$2)`, id, actor); e != nil {
 		return "", e
 	}
-	if e = auditpkg.Record(ctx, tx, project, actor, operation, id); e != nil {
+	if e = auditpkg.Record(ctx, tx, project, actor, "basicom."+kind, id); e != nil {
 		return "", e
 	}
 	return id, tx.Commit()

@@ -89,7 +89,6 @@ type (
 	portalInput               = httpx.PortalInput
 	releaseError              = httpx.ReleaseError
 	riskOrderInput            = approval.RiskOrderInput
-	riskDecision              = approval.RiskDecision
 	environmentView           = environment.EnvironmentView
 	systemEnvironmentView     = environment.SystemEnvironmentView
 	environmentMember         = environment.EnvironmentMember

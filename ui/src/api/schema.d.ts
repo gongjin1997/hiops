@@ -831,6 +831,9 @@ export interface APIPaths {
     get: { operationId: "getEnvironmentsProjectHostsHostIdRequests"; scope: "resource"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsProjectHostsHostIdRequests"; scope: "resource"; error: ErrorEnvelope };
   };
+  "/environments/{project}/hosts/{hostId}/requests/{requestId}/return": {
+    post: { operationId: "postEnvironmentsProjectHostsHostIdRequestsRequestIdReturn"; scope: "resource"; error: ErrorEnvelope };
+  };
   "/environments/{project}/incidents": {
     get: { operationId: "getEnvironmentsProjectIncidents"; scope: "environment"; error: ErrorEnvelope };
   };

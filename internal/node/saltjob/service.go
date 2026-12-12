@@ -6,8 +6,6 @@ import (
 	"net/http"
 	"sync"
 
-	"hiops/internal/approval"
-	"hiops/internal/iam"
 	"hiops/internal/node/salt"
 )
 
@@ -97,7 +95,3 @@ func (s *Service) NewAPI() API {
 }
 
 func (a *API) SetKey(key [32]byte) { a.key = key }
-
-func riskProjectSession(r *http.Request, tx *sql.Tx, actor, project, minRole string) (string, error) {
-	return approval.RiskProjectSession(r, tx, iam.LockLocalSession, actor, project, minRole)
-}

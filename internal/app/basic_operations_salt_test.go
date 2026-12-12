@@ -31,7 +31,6 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 		LegacyAppID: mainApp,
 		Delivery:    wire.Options{CredentialKey: strings.Repeat("38", 32)},
 	})
-	db := server.DB
 	envDB := mainEnvDB(t, server)
 	admin := loginProjectionUser(t, handler, "admin")
 	approver := loginProjectionUser(t, handler, grantProjectionUser(t, handler, admin, "main", "foundation-approver", "admin").Username)
@@ -367,9 +366,6 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 	}
 	if got := agentRequest("POST", saltTargetID+"/result"); got.Code != 404 {
 		t.Fatalf("native Agent reported a Salt target: HTTP %d %s", got.Code, got.Body)
-	}
-	if err = db.QueryRow("SELECT consumed_at IS NOT NULL FROM approval_risk_orders WHERE id=$1", order).Scan(&consumed); err != nil || !consumed {
-		t.Fatalf("accepted job did not consume the one approval: %v", err)
 	}
 
 	in = base

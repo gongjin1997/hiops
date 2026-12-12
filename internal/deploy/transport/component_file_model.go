@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/approval"
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery/engineering"
 	deploy "hiops/internal/deploy/contract"
@@ -124,41 +123,18 @@ func (s *Service) resolveModelFileNodes(ctx context.Context, tx *sql.Tx, env, ap
 	return native, salt, merged, nil
 }
 
-func (s *Service) ApproveModelFile(r *http.Request, tx *sql.Tx, env, app, actor string) (string, error) {
+func (s *Service) ApproveModelFile(r *http.Request, _ *sql.Tx, env, app, actor string) (string, error) {
 	if env != s.LegacyProject() || app != s.LegacyAppID() || actor == "" {
-		return "", deploy.IACScriptRejection("原请求与模型文件审批范围不符")
+		return "", deploy.IACScriptRejection("原请求与模型文件分发范围不符")
 	}
-	if r == nil {
-		enabled, err := approval.ReadRiskPolicy(context.Background(), tx, env, approval.RiskSendFile)
-		if err != nil || !enabled {
-			return "", err
-		}
-		return "", deploy.IACScriptRejection("模型文件分发需要原请求中的风控批准")
+	if r != nil && (r.Header.Get("userid") != actor || r.PathValue("project") != env) {
+		return "", deploy.IACScriptRejection("原请求与模型文件分发范围不符")
 	}
-	if r.Header.Get("userid") != actor || r.PathValue("project") != env {
-		return "", deploy.IACScriptRejection("原请求与模型文件审批范围不符")
-	}
-	id, err := approval.ConsumeOperationRisk(r, tx, actor, env, approval.RiskSendFile, app)
-	var denied *httpx.ReleaseError
-	if errors.As(err, &denied) {
-		return "", deploy.IACScriptRejection(denied.Message)
-	}
-	return id, err
+	return "", nil
 }
 
-func ModelFileRiskAllowed(ctx context.Context, tx *sql.Tx, order deploy.ModelFileOrder) (bool, error) {
-	enabled, err := approval.ReadRiskPolicy(ctx, tx, order.Environment, approval.RiskSendFile)
-	if err != nil || !enabled {
-		return !enabled, err
-	}
-	if order.RiskApproval == "" {
-		return false, nil
-	}
-	var matched bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM approval_risk_orders
- WHERE id=$1 AND project_id=$2 AND requester=$3 AND operation IN ($4, 'file.dispatch') AND ($5='' OR resource=$5) AND status='approved'
- AND consumed_at IS NOT NULL AND consumed_at<expires_at)`, order.RiskApproval, order.Environment, order.Actor, approval.RiskSendFile, order.App).Scan(&matched)
-	return matched, err
+func ModelFileRiskAllowed(_ context.Context, _ *sql.Tx, _ deploy.ModelFileOrder) (bool, error) {
+	return true, nil
 }
 
 func ValidModelFileOrder(order deploy.ModelFileOrder) bool {

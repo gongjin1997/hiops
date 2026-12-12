@@ -14,13 +14,13 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
-	"hiops/internal/approval"
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/deploy"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
+	"hiops/internal/node"
 	"hiops/internal/release"
 	"hiops/internal/store"
 )
@@ -273,9 +273,13 @@ func (s *Service) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in enginee
 						}
 					}
 				}
-				if _, _, err := approval.EnforceProtectedTargetHosts(ctx, s.controlDB(), s.LegacyProject(), declaredTarget, "", nodeIDs, false); err != nil {
+				if len(nodeIDs) == 0 {
+					return "", &httpx.ReleaseError{Status: http.StatusUnprocessableEntity, Message: "没有解析出要部署的主机"}
+				}
+				if err := node.RequireHostsInEnvironment(ctx, s.controlDB(), s.LegacyProject(), nodeIDs, s.DB); err != nil {
 					return "", err
 				}
+				_ = declaredTarget
 			} else {
 				targetEnv := strings.TrimSpace(httpx.PortalText(params, "targetEnvironment"))
 				if targetEnv == "" {
@@ -317,16 +321,16 @@ func (s *Service) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in enginee
 						hosts, hasHostSteps, hasDynamicHosts = h, hasSteps, dynHosts
 					}
 				}
-				resolvedTarget, verifiedChange, err := approval.EnforceProtectedTargetHosts(ctx, s.controlDB(), s.LegacyProject(), targetEnv, changePlanID, hosts, !hasHostSteps, hasDynamicHosts)
-				if err != nil {
+				if hasHostSteps && len(hosts) == 0 && !hasDynamicHosts {
+					return "", &httpx.ReleaseError{Status: http.StatusUnprocessableEntity, Message: "没有解析出要部署的主机"}
+				}
+				if err := node.RequireHostsInEnvironment(ctx, s.controlDB(), s.LegacyProject(), hosts, s.DB); err != nil {
 					return "", err
 				}
-				if resolvedTarget != "" {
-					params["targetEnvironment"] = resolvedTarget
+				if targetEnv != "" {
+					params["targetEnvironment"] = targetEnv
 				}
-				if verifiedChange != "" {
-					params["changePlanId"] = verifiedChange
-				}
+				_ = changePlanID
 				deployTimeoutSec := s.resolveEngineeringDeployTimeoutTx(ctx, tx, app, snapshot, params)
 				snapshot["deploy"] = httpx.PortalInput{"timeout": deployTimeoutSec}
 			}

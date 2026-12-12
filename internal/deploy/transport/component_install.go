@@ -95,7 +95,7 @@ func (s *Service) AdmitIACInstallMinion(r *http.Request, tx *sql.Tx, order deplo
 	if err := store.LockReleaseProject(ctx, tx, order.Project); err != nil {
 		return binding, err
 	}
-	if _, err := riskProjectSession(r, tx, order.Actor, order.Project, "admin"); err != nil {
+	if _, err := iam.LockProjectSession(r, tx, order.Actor, order.Project, "admin"); err != nil {
 		var denied *httpx.ReleaseError
 		if errors.As(err, &denied) {
 			return binding, installMinionDenied

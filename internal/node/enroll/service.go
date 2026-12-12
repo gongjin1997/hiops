@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 
-	"hiops/internal/approval"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/release"
@@ -83,8 +82,4 @@ func (s *Service) registerEnvironmentAlias(m *http.ServeMux, method, suffix, per
 
 func (s *Service) isIACInstallProvision(id string) bool {
 	return s.IsIACInstallProvision != nil && s.IsIACInstallProvision(id)
-}
-
-func riskProjectSession(r *http.Request, tx *sql.Tx, actor, project, minRole string) (string, error) {
-	return approval.RiskProjectSession(r, tx, iam.LockLocalSession, actor, project, minRole)
 }

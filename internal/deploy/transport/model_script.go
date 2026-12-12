@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/approval"
 	deploy "hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
 	"hiops/internal/ops"
@@ -42,60 +41,18 @@ func (s *Service) bindModelScriptNodes(ctx context.Context, tx *sql.Tx, env, app
 	return merged, err
 }
 
-func (s *Service) approveModelScript(r *http.Request, tx *sql.Tx, env, app, actor string) (string, error) {
+func (s *Service) approveModelScript(r *http.Request, _ *sql.Tx, env, app, actor string) (string, error) {
 	if env != s.LegacyProject() || app != s.LegacyAppID() || actor == "" {
-		return "", deploy.IACScriptRejection("原请求与模型脚本审批范围不符")
+		return "", deploy.IACScriptRejection("原请求与模型脚本执行范围不符")
 	}
-	// Check both template.script (primary policy for template script steps) and command.run (legacy fallback).
-	requiredOp := ""
-	if enabled, err := approval.ReadRiskPolicy(context.Background(), tx, env, approval.RiskTemplateScript); err != nil {
-		return "", err
-	} else if enabled {
-		requiredOp = approval.RiskTemplateScript
-	} else if enabled, err := approval.ReadRiskPolicy(context.Background(), tx, env, approval.RiskRunScript); err != nil {
-		return "", err
-	} else if enabled {
-		requiredOp = approval.RiskRunScript
+	if r != nil && (r.Header.Get("userid") != actor || r.PathValue("project") != env) {
+		return "", deploy.IACScriptRejection("原请求与模型脚本执行范围不符")
 	}
-	if requiredOp == "" {
-		return "", nil
-	}
-	if r == nil {
-		return "", deploy.IACScriptRejection("模型脚本执行需要原请求中的高危操作审批")
-	}
-	if r.Header.Get("userid") != actor || r.PathValue("project") != env {
-		return "", deploy.IACScriptRejection("原请求与模型脚本审批范围不符")
-	}
-	id, err := approval.ConsumeOperationRisk(r, tx, actor, env, requiredOp, app)
-	var denied *httpx.ReleaseError
-	if errors.As(err, &denied) {
-		return "", deploy.IACScriptRejection(denied.Message)
-	}
-	return id, err
+	return "", nil
 }
 
-func modelScriptRiskAllowed(ctx context.Context, tx *sql.Tx, order deploy.ModelScriptOrder) (bool, error) {
-	tplEnabled, err := approval.ReadRiskPolicy(ctx, tx, order.Environment, approval.RiskTemplateScript)
-	if err != nil {
-		return false, err
-	}
-	cmdEnabled, err := approval.ReadRiskPolicy(ctx, tx, order.Environment, approval.RiskRunScript)
-	if err != nil {
-		return false, err
-	}
-	if !tplEnabled && !cmdEnabled {
-		return true, nil
-	}
-	if order.RiskApproval == "" {
-		return false, nil
-	}
-	var matched bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM approval_risk_orders
- WHERE id=$1 AND project_id=$2 AND requester=$3
-   AND operation IN ($4, 'command.run', $5)
-   AND ($6='' OR resource=$6) AND status='approved'
-   AND consumed_at IS NOT NULL AND consumed_at<expires_at)`, order.RiskApproval, order.Environment, order.Actor, approval.RiskTemplateScript, approval.RiskRunScript, order.App).Scan(&matched)
-	return matched, err
+func modelScriptRiskAllowed(_ context.Context, _ *sql.Tx, _ deploy.ModelScriptOrder) (bool, error) {
+	return true, nil
 }
 
 func validModelScriptOrder(order deploy.ModelScriptOrder) bool {

@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"hiops/internal/agentproto"
-	"hiops/internal/approval"
 	"hiops/internal/audit"
 	"hiops/internal/configcenter"
 	"hiops/internal/httpx"
@@ -41,6 +40,7 @@ type Service struct {
 	ProjectAuth             func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
 	RecordAgentInventory    func(http.ResponseWriter, *http.Request)
 	NodeBusyCheck           func(context.Context, *sql.Tx, string) (bool, error)
+	RequireHosts            func(ctx context.Context, tx *sql.Tx, envID string, hosts []string) error
 	OpenObjectStoreArtifact func(ctx context.Context, envID, location string) (io.ReadCloser, error)
 	downloads               downloadConcurrencyTracker
 }
@@ -654,12 +654,13 @@ func (s *Service) reserveRelease(ctx context.Context, tx *sql.Tx, project, actor
 	if existing, err := findReleaseRequest(ctx, tx, project, actor, key, fingerprint); err != nil || existing != "" {
 		return existing, false, err
 	}
-	if _, _, err := approval.EnforceProtectedTargetHosts(ctx, tx, project, input.Environment, "", input.NodeIDs, false); err != nil {
-		var relErr *httpx.ReleaseError
-		if errors.As(err, &relErr) && relErr.Status == http.StatusForbidden {
-			return "", false, httpx.ReleaseConflict(relErr.Message)
+	if len(input.NodeIDs) == 0 {
+		return "", false, &httpx.ReleaseError{Status: http.StatusUnprocessableEntity, Message: "请选择至少一台属于当前环境的主机"}
+	}
+	if s.RequireHosts != nil {
+		if err := s.RequireHosts(ctx, tx, project, input.NodeIDs); err != nil {
+			return "", false, err
 		}
-		return "", false, err
 	}
 	payload, err := ReadReleasePayloadWithKey(ctx, tx, project, input, s.CredentialKey)
 	if err != nil {

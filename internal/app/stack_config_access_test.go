@@ -248,62 +248,24 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 	submit(outsideApp, owners, nil, 200, "201")
 	assertJobs(0)
 
+	// Z4: even when legacy risk policy is enabled, stack config delivery executes directly without approval order,
+	// and rolls back atomically if persisting the work row fails.
 	const riskAPI = httpx.LegacyPrefix + "/api/v1/projects/main/operation-risk"
 	call(http.MethodPut, riskAPI+"/policy/"+approval.RiskSendFile, httpx.PortalInput{"enabled": true}, root, nil, 200)
-	submit(target, owners, nil, 200, "201")
-	_, order := call(http.MethodPost, riskAPI, approval.RiskOrderInput{Operation: approval.RiskSendFile, Resource: app, RuleID: 2,
-		Reason: "Fixture positive approval"}, owners, nil, 201)
-	number := httpx.PortalText(order, "processNumber")
-	call(http.MethodPost, riskAPI+"/"+number+"/decision", approval.RiskDecision{Status: "approved", Reason: "Independent review"}, root, nil, 200)
-	wire := func(body httpx.PortalInput) httpx.PortalInput {
-		return httpx.PortalInput{"data": httpx.PortalInput{"attributes": body}}
-	}
-	init, _ := call(http.MethodPost, approval.LegacyRiskAPI+"/initialization", wire(httpx.PortalInput{"invokingMethod": approval.RiskLegacyFileMethod,
-		"objectList": []string{app}, "projectId": app}), owners, nil, 200)
-	var methodCookie *http.Cookie
-	for _, cookie := range init.Result().Cookies() {
-		if cookie.Name == httpx.LegacyRiskAPICodeCookie {
-			methodCookie = cookie
-		}
-	}
-	if number == "" || methodCookie == nil {
-		t.Fatal("legacy risk approval could not be initialized for the fixture")
-	}
-	authenticated := append(owners, methodCookie)
-	validation, approved := call(http.MethodPost, approval.LegacyRiskAPI+"/"+httpx.LegacyRiskCheckSegment, wire(httpx.PortalInput{
-		"processNumber": number, "resourcesObjects": []string{app}, "rulesId": "2",
-	}), authenticated, nil, 200)
-	token := validation.Header().Get(httpx.LegacyRiskTokenHeader)
-	if approved["data"] != "Success" || token == "" {
-		t.Fatal("originating session did not obtain the approved risk permit")
-	}
-	headers := map[string]string{"fourNum": number, "fourNumType": "2", httpx.LegacyRiskTokenHeader: token}
-	submit(target, []*http.Cookie{loginProjectionUser(t, handler, operator.Username), methodCookie}, headers, 200, "201")
-	submit(target, []*http.Cookie{admin, methodCookie}, headers, 200, "201")
-	assertJobs(0)
-	assertConsumed := func(expected bool) {
-		t.Helper()
-		var used bool
-		if err := s.DB.QueryRowContext(ctx, "SELECT consumed_at IS NOT NULL FROM approval_risk_orders WHERE id=$1", number).Scan(&used); err != nil || used != expected {
-			t.Fatalf("unexpected one-time permit state: %t %v", used, err)
-		}
-	}
-	// Fail after consuming the request grant and inserting its native queue,
-	// but before persisting the private work row. All changes must roll back.
 	execEnv(`CREATE FUNCTION fixture_reject_stack_work() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN RAISE EXCEPTION 'fixture work row rejection'; END $$;
  CREATE TRIGGER fixture_reject_stack_work BEFORE INSERT ON deploy_stack_config_works FOR EACH ROW EXECUTE FUNCTION fixture_reject_stack_work()`)
-	submit(target, authenticated, headers, 200, "201")
+	submit(target, owners, nil, 200, "201")
 	assertJobs(0)
-	assertConsumed(false)
 	execEnv("DROP TRIGGER fixture_reject_stack_work ON deploy_stack_config_works")
-	id := httpx.PortalText(submit(target, authenticated, headers, 200, "200"), "jobId")
+	id := httpx.PortalText(submit(target, owners, nil, 200, "200"), "jobId")
 	if id == "" {
-		t.Fatal("original approved request did not return a stack log identifier")
+		t.Fatal("stack config delivery without approval order did not return a stack log identifier")
 	}
 	assertJobs(1)
-	assertConsumed(true)
-	// Another ready stack cannot reuse it. It has no pending job to mask this.
-	submit(duplicate, authenticated, headers, 200, "201")
-	assertJobs(1)
+	id2 := httpx.PortalText(submit(duplicate, owners, nil, 200, "200"), "jobId")
+	if id2 == "" {
+		t.Fatal("second stack config delivery without approval order did not succeed")
+	}
+	assertJobs(2)
 }

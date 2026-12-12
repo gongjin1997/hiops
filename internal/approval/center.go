@@ -959,6 +959,9 @@ WHERE project_id=$1 AND id=$2 FOR UPDATE`, project, id).Scan(&requester, &curSta
 	var targetStatus string
 	switch action {
 	case "approve", "reject":
+		if actorID == requester {
+			return "", "", &httpx.ReleaseError{Status: http.StatusForbidden, Message: "申请人与审批人不能为同一人"}
+		}
 		if curStatus != "pending" {
 			return "", "", &httpx.ReleaseError{Status: http.StatusConflict, Message: "当前状态不允许审批"}
 		}
@@ -1010,6 +1013,9 @@ FROM release_change_plans WHERE project_id=$1 AND id=$2 FOR UPDATE`, project, id
 	var nextState string
 	switch action {
 	case "approve", "reject":
+		if actorID == requester {
+			return "", "", &httpx.ReleaseError{Status: http.StatusForbidden, Message: "申请人与审批人不能为同一人"}
+		}
 		if state != "submitted" {
 			return "", "", &httpx.ReleaseError{Status: http.StatusConflict, Message: "仅已提交状态的变更单可以批准或驳回"}
 		}
@@ -1018,6 +1024,9 @@ FROM release_change_plans WHERE project_id=$1 AND id=$2 FOR UPDATE`, project, id
 			nextState = "rejected"
 		}
 	case "accept":
+		if actorID == requester {
+			return "", "", &httpx.ReleaseError{Status: http.StatusForbidden, Message: "申请人与验收人不能为同一人"}
+		}
 		if state != "review" {
 			return "", "", &httpx.ReleaseError{Status: http.StatusConflict, Message: "仅待验收状态的变更单可以验收"}
 		}
@@ -1141,6 +1150,9 @@ func (s *Service) decideResourceRequestInTx(ctx context.Context, tx *sql.Tx, pro
 	var nextState, histAction string
 	switch action {
 	case "approve", "reject":
+		if actorID == requester {
+			return "", "", &httpx.ReleaseError{Status: http.StatusForbidden, Message: "申请人与审批人不能为同一人"}
+		}
 		if oldState != "requested" {
 			return "", "", &httpx.ReleaseError{Status: http.StatusConflict, Message: "仅待审批的资源申请可以批准或驳回"}
 		}

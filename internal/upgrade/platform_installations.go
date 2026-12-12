@@ -23,7 +23,6 @@ type Service struct {
 	Source           Source
 	AccountAdmin     func(http.ResponseWriter, *http.Request) (httpx.Actor, bool)
 	LockLocalSession func(*http.Request, *sql.Tx, string, bool) (string, bool, error)
-	CheckClearRisk   func(*http.Request, *sql.Tx, string, string) error
 	AccountEvent     func(context.Context, *sql.Tx, string, string, string) error
 }
 
@@ -112,15 +111,6 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 				if !admin {
 					httpx.Fail(w, 403, "平台管理权限已变更")
 					return
-				}
-				if e = s.CheckClearRisk(r, tx, a.ID, r.PathValue("projectId")); e != nil {
-					var denied *httpx.ReleaseError
-					if errors.As(e, &denied) {
-						httpx.Fail(w, denied.Status, denied.Message)
-						return
-					}
-					err = e
-					break
 				}
 				res, e := tx.ExecContext(r.Context(), "UPDATE upgrade_platform_installs SET hidden=true WHERE id=$1 AND NOT hidden", r.PathValue("projectId"))
 				if e != nil {

@@ -228,6 +228,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 154, Name: "交付工程参数冻结快照表与历史步骤明文参数清理", DDL: workflow.ParamSnapshotSchema, PerEnvironment: false},
 		{Version: 155, Name: "产品版本脚本增加参数键声明列（params）", DDL: version.ScriptParamsSchema, PerEnvironment: false},
 		{Version: 156, Name: "环境成员权限简化为三级（manage/operate/read）并迁移历史绑定与审计丢弃记录", DDL: iam.SimplifyMembershipsSchema, PerEnvironment: false},
+		{Version: 157, Name: "移除生产发布强制变更单触发器（改为显式环境名称确认）", DDL: release.DropProductionChangeTriggerSchema, PerEnvironment: false},
 	}
 }
 
