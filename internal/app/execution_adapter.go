@@ -95,6 +95,7 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 		SQLVersion              string `json:"sqlVersion"`
 		IsRollback              bool   `json:"isRollback"`
 		RollbackFromVersion     string `json:"rollbackFromSqlVersion"`
+		TimeoutSeconds          int    `json:"timeoutSeconds"`
 	}
 	if err := json.Unmarshal(req.StepInput, &in); err != nil {
 		return execution.DispatchResult{}, fmt.Errorf("sqlTool 输入解析失败: %w", err)
@@ -166,13 +167,26 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 	db := sql.OpenDB(connector)
 	defer db.Close()
 
-	runCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	// B23 #1: Timeout comes from service deployTimeoutSeconds (default 300s, never hardcoded 60s).
+	timeoutSec := in.TimeoutSeconds
+	if timeoutSec <= 0 {
+		timeoutSec = 300
+	}
+	if timeoutSec > 86400 {
+		timeoutSec = 86400
+	}
+	runCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSec)*time.Second)
 	defer cancel()
 	tx, err := db.BeginTx(runCtx, nil)
 	if err != nil {
 		return execution.DispatchResult{}, fmt.Errorf("连接目标 PostgreSQL 失败: %w", err)
 	}
 	defer tx.Rollback()
+
+	// B23 #3: Serialize concurrent SQL executions targeting the same database using a transaction-scoped advisory lock.
+	if _, err := tx.ExecContext(runCtx, `SELECT pg_advisory_xact_lock(hashtext('hiops_sql_versions'))`); err != nil {
+		return execution.DispatchResult{}, fmt.Errorf("获取目标库 SQL 版本互斥锁失败: %w", err)
+	}
 
 	sum := sha256.Sum256([]byte(sqlText))
 	digest := hex.EncodeToString(sum[:])
@@ -185,18 +199,37 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 			return execution.DispatchResult{}, err
 		}
 		var prevSum string
-		if tx.QueryRowContext(runCtx, `SELECT shasum FROM hiops_sql_versions WHERE sql_version=$1`, in.SQLVersion).Scan(&prevSum) == nil {
+		qErr := tx.QueryRowContext(runCtx, `SELECT shasum FROM hiops_sql_versions WHERE sql_version=$1`, in.SQLVersion).Scan(&prevSum)
+		if qErr == nil {
 			if prevSum == digest {
 				_ = tx.Commit()
-				out, _ := json.Marshal(map[string]any{"sqlVersion": in.SQLVersion, "sha256": digest, "skippedIdempotent": true})
-				return execution.DispatchResult{Done: true, Status: execution.StatusSucceeded, Output: out, Message: "SQL 版本已执行且摘要一致（幂等跳过）"}, nil
+				summary := "SQL 版本已执行且摘要一致（幂等跳过，耗时 0 ms，影响 0 行）"
+				out, _ := json.Marshal(map[string]any{
+					"sqlVersion":        in.SQLVersion,
+					"sha256":            digest,
+					"skippedIdempotent": true,
+					"durationMs":        int64(0),
+					"rowsAffected":      int64(0),
+					"summary":           summary,
+				})
+				return execution.DispatchResult{Done: true, Status: execution.StatusSucceeded, Output: out, Message: summary}, nil
 			}
+			// B23 #2: Fail closed when the same sqlVersion has already executed with a different digest.
+			return execution.DispatchResult{}, fmt.Errorf("SQL 版本 %s 已执行过且内容不同：已执行摘要 %s，本次摘要 %s", in.SQLVersion, prevSum, digest)
+		} else if !errors.Is(qErr, sql.ErrNoRows) {
+			return execution.DispatchResult{}, qErr
 		}
 	}
 
-	if _, err := tx.ExecContext(runCtx, sqlText); err != nil {
+	// B23 #4: Capture SQL execution duration and affected row count.
+	sqlStart := time.Now()
+	res, err := tx.ExecContext(runCtx, sqlText)
+	if err != nil {
 		return execution.DispatchResult{}, fmt.Errorf("执行 SQL 脚本失败: %w", err)
 	}
+	durMS := time.Since(sqlStart).Milliseconds()
+	rowsAffected, _ := res.RowsAffected()
+
 	if in.IsRollback {
 		if strings.TrimSpace(in.RollbackFromVersion) != "" {
 			if _, err := tx.ExecContext(runCtx, `CREATE TABLE IF NOT EXISTS hiops_sql_versions (
@@ -211,7 +244,7 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 		}
 	} else if strings.TrimSpace(in.SQLVersion) != "" {
 		if _, err := tx.ExecContext(runCtx, `INSERT INTO hiops_sql_versions(sql_version, file_name, shasum, execute_type, execute_date)
- VALUES($1,$2,$3,'delivery',$4) ON CONFLICT(sql_version) DO UPDATE SET shasum=EXCLUDED.shasum, execute_date=EXCLUDED.execute_date`,
+ VALUES($1,$2,$3,'delivery',$4)`,
 			in.SQLVersion, filepath.Base(in.SQLFile), digest, time.Now().UTC().Format(time.RFC3339),
 		); err != nil {
 			return execution.DispatchResult{}, err
@@ -220,12 +253,19 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 	if err := tx.Commit(); err != nil {
 		return execution.DispatchResult{}, err
 	}
-	msg := "SQL 脚本在单事务内执行成功"
+	summary := fmt.Sprintf("SQL 脚本在单事务内执行成功（耗时 %d ms，影响 %d 行）", durMS, rowsAffected)
 	if in.IsRollback {
-		msg = "SQL 回退脚本在单事务内执行成功"
+		summary = fmt.Sprintf("SQL 回退脚本在单事务内执行成功（耗时 %d ms，影响 %d 行）", durMS, rowsAffected)
 	}
-	out, _ := json.Marshal(map[string]any{"sqlVersion": in.SQLVersion, "sha256": digest, "isRollback": in.IsRollback})
-	return execution.DispatchResult{Done: true, Status: execution.StatusSucceeded, Output: out, Message: msg}, nil
+	out, _ := json.Marshal(map[string]any{
+		"sqlVersion":   in.SQLVersion,
+		"sha256":       digest,
+		"isRollback":   in.IsRollback,
+		"durationMs":   durMS,
+		"rowsAffected": rowsAffected,
+		"summary":      summary,
+	})
+	return execution.DispatchResult{Done: true, Status: execution.StatusSucceeded, Output: out, Message: summary}, nil
 }
 
 type kernelPQDialer struct{ ctx context.Context }

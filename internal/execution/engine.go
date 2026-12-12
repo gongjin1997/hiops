@@ -33,15 +33,16 @@ type Options struct {
 // Service owns the execution kernel state machine, scheduler advancement, manual
 // resolution actions, and HTTP/SSE API surface.
 type Service struct {
-	DB                *sql.DB
-	Registry          *Registry
-	Routes            *httpx.RouteRegistry
-	LegacyAPIV1Prefix string
-	ProjectAuth       func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
-	AdvanceCfg        AdvanceConfig
-	Metrics           *KernelMetrics
-	OnTargetTerminal  func(ctx context.Context, tx *sql.Tx, run Run, step Step, target Target) error
-	OnRunTerminal     func(ctx context.Context, tx *sql.Tx, run Run) error
+	DB                 *sql.DB
+	Registry           *Registry
+	Routes             *httpx.RouteRegistry
+	LegacyAPIV1Prefix  string
+	ProjectAuth        func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	AdvanceCfg         AdvanceConfig
+	Metrics            *KernelMetrics
+	OnTargetTerminal   func(ctx context.Context, tx *sql.Tx, run Run, step Step, target Target) error
+	OnRunTerminal      func(ctx context.Context, tx *sql.Tx, run Run) error
+	inflightDispatches sync.Map
 }
 
 // NewService constructs a configured execution kernel Service.
@@ -712,6 +713,9 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 			tgt := &st.Targets[ti]
 			switch tgt.Status {
 			case StatusRunning:
+				if _, dispatching := s.inflightDispatches.Load(tgt.ID); dispatching {
+					continue
+				}
 				// Timeout check -> transition to unconfirmed (Issue 25: do NOT cancel siblings!).
 				if overallExpired || (tgt.Deadline != nil && !now.Before(*tgt.Deadline)) {
 					if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, error_message='等待执行结果超时，已转待核对', updated_at=$3 WHERE id=$1`, tgt.ID, StatusUnconfirmed, now); err != nil {
@@ -841,6 +845,14 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 	if err := s.recomputeStepAndRunStatusTx(ctx, tx, runID, now); err != nil {
 		return false, err
 	}
+	for _, d := range dispatches {
+		s.inflightDispatches.Store(d.target.ID, struct{}{})
+	}
+	defer func() {
+		for _, d := range dispatches {
+			s.inflightDispatches.Delete(d.target.ID)
+		}
+	}()
 	if err := tx.Commit(); err != nil {
 		return false, err
 	}

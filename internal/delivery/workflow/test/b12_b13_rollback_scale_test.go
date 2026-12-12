@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -391,5 +392,210 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/site/inventory?product=b13-prod", nil, http.StatusOK, &invAfter1)
 	if len(invAfter1.Items) != 1 || invAfter1.Items[0].TargetKey != hosts[0] {
 		t.Fatalf("B13 Case 3: expected only %s left in live inventory, got %+v", hosts[0], invAfter1.Items)
+	}
+}
+
+// TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres verifies all 4 B23 requirements:
+//  1. SQL execution timeout honors the service's deployTimeoutSeconds (not hardcoded 60s);
+//  2. Re-executing the same sqlVersion with modified SQL fails closed ("SQL 版本 X 已执行过且内容不同：已执行摘要 A，本次摘要 B")
+//     and leaves the target database untouched;
+//  3. Concurrent SQL projects targeting the same database serialize via pg_advisory_xact_lock without error;
+//  4. Execution duration and rowsAffected are recorded in plan item detail / attempts.
+func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) {
+	ctx := context.Background()
+	h := sampleproduct.NewClusterHarness(t, 1)
+	h.AllowLocalOutbound()
+	jdbcURL, pgUser, pgPass, pgSchema := h.PGTargetSchema()
+
+	// Helper to import a single-DB-service version.
+	importDBVer := func(product, verStr, svcName, sqlVer, sqlBody string, timeoutSec int) version.ProductVersion {
+		t.Helper()
+		rel := writeManifestFixture(t, h.KitRoot, product+"/"+verStr, map[string]any{
+			"formatVersion": 2,
+			"product":       product,
+			"name":          "B23 SQL 专项测试 " + product,
+			"version":       verStr,
+			"artifactory": []map[string]any{{
+				"id": "sql1", "type": "sql", "name": "mig.sql", "service_name": svcName,
+				"version": verStr, "path": "/mig.sql", "checksum_sha256": sha256Hex(sqlBody), "size": len(sqlBody),
+			}},
+			"services": []map[string]any{{
+				"name": svcName, "app": product, "tier": "M1", "deployMode": "template",
+				"artifactRefs": []string{"sql1"}, "sqlFile": "/mig.sql", "sqlVersion": sqlVer,
+				"defaultReplicas": 1, "deployTimeoutSeconds": timeoutSec,
+			}},
+			"parameters": []map[string]any{
+				{"key": "DB_JDBC_URL", "scope": "environment", "type": "jdbc", "required": true},
+				{"key": "DB_USERNAME", "scope": "environment", "type": "string", "required": true},
+				{"key": "DB_PASSWORD", "scope": "environment", "type": "secret", "required": true},
+			},
+		}, map[string]string{"/mig.sql": sqlBody})
+		var pv version.ProductVersion
+		h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &pv)
+		return pv
+	}
+
+	// ---- Case 1 & 4: Initial SQL succeeds and records duration + rowsAffected; same sqlVersion + modified content FAILS CLOSED ----
+	sqlV1 := "CREATE TABLE IF NOT EXISTS b23_items (id int PRIMARY KEY, tag text NOT NULL);\nINSERT INTO b23_items(id, tag) VALUES (1, 'orig'), (2, 'orig2');\n"
+	v1 := importDBVer("b23-digest", "1.0.0", "db-main", "V1_INIT", sqlV1, 60)
+
+	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
+		"product": "b23-digest", "versionId": v1.ID,
+		"bindings": []map[string]any{{"serviceName": "db-main", "targetEnvironment": "staging", "replicas": 1}},
+		"parameters": []map[string]any{
+			{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbcURL},
+			{"key": "DB_USERNAME", "scope": "environment", "value": pgUser},
+			{"key": "DB_PASSWORD", "scope": "environment", "value": pgPass, "sensitive": true},
+		},
+	}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v1.ID}, http.StatusCreated, nil)
+
+	var p1 workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
+		"name": "b23-v1", "product": "b23-digest", "scenario": workflow.ScenarioDeploy, "targetVersionId": v1.ID,
+	}, http.StatusCreated, &p1)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+p1.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+p1.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
+	s1 := waitProjectSettled(t, h, p1.ID, 20*time.Second)
+	if s1.Status != workflow.StatusPendingAcceptance {
+		t.Fatalf("B23 Case 1: initial SQL deploy failed: %+v", s1.PlanItems)
+	}
+	if len(s1.PlanItems) != 1 || !strings.Contains(s1.PlanItems[0].Reason, "影响 2 行") || !strings.Contains(s1.PlanItems[0].Reason, "耗时") {
+		t.Fatalf("B23 Case 4: expected duration & rowsAffected ('影响 2 行') in PlanItem.Reason, got %q (attempts=%+v)", s1.PlanItems[0].Reason, s1.PlanItems[0].Attempts)
+	}
+
+	// Now import v1.0.1 with SAME sqlVersion="V1_INIT" but DIFFERENT SQL body!
+	sqlTampered := "INSERT INTO b23_items(id, tag) VALUES (99, 'tampered');\n"
+	v1Tampered := importDBVer("b23-digest", "1.0.1", "db-main", "V1_INIT", sqlTampered, 60)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v1Tampered.ID}, http.StatusCreated, nil)
+
+	var pConflict workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
+		"name": "b23-conflict", "product": "b23-digest", "scenario": workflow.ScenarioDeploy, "targetVersionId": v1Tampered.ID,
+	}, http.StatusCreated, &pConflict)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pConflict.ID+"/actions/plan", map[string]any{"forceReinstallServices": []string{"db-main"}}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pConflict.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
+	sConflict := waitProjectSettled(t, h, pConflict.ID, 20*time.Second)
+	if sConflict.Status != workflow.StatusFailed {
+		t.Fatalf("B23 Case 2: expected digest conflict to FAIL project, got status=%q items=%+v", sConflict.Status, sConflict.PlanItems)
+	}
+	if !strings.Contains(sConflict.PlanItems[0].LastError, "SQL 版本 V1_INIT 已执行过且内容不同") ||
+		!strings.Contains(sConflict.PlanItems[0].LastError, sha256Hex(strings.TrimSpace(sqlV1))) ||
+		!strings.Contains(sConflict.PlanItems[0].LastError, sha256Hex(strings.TrimSpace(sqlTampered))) {
+		t.Fatalf("B23 Case 2: expected digest mismatch error mentioning old & new digests, got %q", sConflict.PlanItems[0].LastError)
+	}
+	var cnt int
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM "`+pgSchema+`".b23_items`).Scan(&cnt); err != nil || cnt != 2 {
+		t.Fatalf("B23 Case 2: expected target DB untouched (2 rows), got cnt=%d err=%v", cnt, err)
+	}
+
+	dbParams := []map[string]any{
+		{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbcURL},
+		{"key": "DB_USERNAME", "scope": "environment", "value": pgUser},
+		{"key": "DB_PASSWORD", "scope": "environment", "value": pgPass, "sensitive": true},
+	}
+
+	// ---- Case 1: Service deployTimeoutSeconds=2 actually aborts a 5-second SQL statement ----
+	sqlSlow := "SELECT pg_sleep(5);\n"
+	vSlow := importDBVer("b23-timeout", "1.0.0", "db-slow", "V_SLOW_1", sqlSlow, 2)
+	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
+		"product": "b23-timeout", "versionId": vSlow.ID,
+		"bindings":   []map[string]any{{"serviceName": "db-slow", "targetEnvironment": "staging", "replicas": 1}},
+		"parameters": dbParams,
+	}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": vSlow.ID}, http.StatusCreated, nil)
+	var pSlow workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
+		"name": "b23-timeout", "product": "b23-timeout", "scenario": workflow.ScenarioDeploy, "targetVersionId": vSlow.ID,
+	}, http.StatusCreated, &pSlow)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pSlow.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	t0 := time.Now()
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pSlow.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
+	sSlow := waitProjectSettled(t, h, pSlow.ID, 15*time.Second)
+	elapsed := time.Since(t0)
+	if sSlow.Status != workflow.StatusFailed {
+		t.Fatalf("B23 Case 1: expected 5s SQL with 2s deployTimeoutSeconds to fail, got %q", sSlow.Status)
+	}
+	if elapsed > 10*time.Second {
+		t.Fatalf("B23 Case 1: expected timeout around 2s (not 60s), took %s", elapsed)
+	}
+
+	// ---- Case 3: Two concurrent projects on the SAME database serialize cleanly via pg_advisory_xact_lock ----
+	if _, err := h.DB.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS "`+pgSchema+`".b23_conc_log (seq serial PRIMARY KEY, who text NOT NULL, phase text NOT NULL, at timestamptz NOT NULL DEFAULT clock_timestamp())`); err != nil {
+		t.Fatal(err)
+	}
+	sqlConcA := "INSERT INTO b23_conc_log(who, phase) VALUES('A', 'start'); SELECT pg_sleep(1.0); INSERT INTO b23_conc_log(who, phase) VALUES('A', 'end');\n"
+	sqlConcB := "INSERT INTO b23_conc_log(who, phase) VALUES('B', 'start'); SELECT pg_sleep(0.5); INSERT INTO b23_conc_log(who, phase) VALUES('B', 'end');\n"
+	vConcA := importDBVer("b23-conc-a", "1.0.0", "db-conc-a", "V_CONC_A", sqlConcA, 30)
+	vConcB := importDBVer("b23-conc-b", "1.0.0", "db-conc-b", "V_CONC_B", sqlConcB, 30)
+	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
+		"product": "b23-conc-a", "versionId": vConcA.ID,
+		"bindings":   []map[string]any{{"serviceName": "db-conc-a", "targetEnvironment": "staging", "replicas": 1}},
+		"parameters": dbParams,
+	}, http.StatusOK, nil)
+	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
+		"product": "b23-conc-b", "versionId": vConcB.ID,
+		"bindings":   []map[string]any{{"serviceName": "db-conc-b", "targetEnvironment": "staging", "replicas": 1}},
+		"parameters": dbParams,
+	}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": vConcA.ID}, http.StatusCreated, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": vConcB.ID}, http.StatusCreated, nil)
+
+	var pConcA, pConcB workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
+		"name": "b23-conc-a", "product": "b23-conc-a", "scenario": workflow.ScenarioDeploy, "targetVersionId": vConcA.ID,
+	}, http.StatusCreated, &pConcA)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
+		"name": "b23-conc-b", "product": "b23-conc-b", "scenario": workflow.ScenarioDeploy, "targetVersionId": vConcB.ID,
+	}, http.StatusCreated, &pConcB)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pConcA.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pConcB.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pConcA.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pConcB.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
+
+	// Drive kernel concurrently in 2 goroutines so both SQL runs dispatch simultaneously!
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for range 30 {
+			_, _ = h.Server.ExecutionService().AdvanceWithBurst(ctx, h.EnvID)
+			time.Sleep(100 * time.Millisecond)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range 30 {
+			_, _ = h.Server.ExecutionService().AdvanceWithBurst(ctx, h.EnvID)
+			time.Sleep(100 * time.Millisecond)
+		}
+	}()
+	sConcA := waitProjectSettled(t, h, pConcA.ID, 20*time.Second)
+	sConcB := waitProjectSettled(t, h, pConcB.ID, 20*time.Second)
+	wg.Wait()
+	if sConcA.Status != workflow.StatusPendingAcceptance || sConcB.Status != workflow.StatusPendingAcceptance {
+		t.Fatalf("B23 Case 3: expected both concurrent SQL projects to succeed, got A=%q(%s) B=%q(%s)",
+			sConcA.Status, sConcA.PlanItems[0].LastError, sConcB.Status, sConcB.PlanItems[0].LastError)
+	}
+	// Verify strict serialization: events must be (X start, X end, Y start, Y end) — NEVER interleaved!
+	rows, err := h.DB.QueryContext(ctx, `SELECT who, phase FROM "`+pgSchema+`".b23_conc_log ORDER BY at ASC, seq ASC`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var order []string
+	for rows.Next() {
+		var who, phase string
+		if err := rows.Scan(&who, &phase); err != nil {
+			t.Fatal(err)
+		}
+		order = append(order, who+":"+phase)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	seqStr := strings.Join(order, ",")
+	if seqStr != "A:start,A:end,B:start,B:end" && seqStr != "B:start,B:end,A:start,A:end" {
+		t.Fatalf("B23 Case 3: concurrent SQL executions interleaved instead of serializing via advisory lock: %s", seqStr)
 	}
 }

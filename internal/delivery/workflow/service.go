@@ -1155,6 +1155,10 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 	}
 	if it.TargetKind == "database" || svcSpec.SQLFile != "" {
 		conn, _ := version.ResolveServiceConnection(pv, svcSpec)
+		timeoutSec := svcSpec.DeployTimeoutSeconds
+		if timeoutSec <= 0 {
+			timeoutSec = 300
+		}
 		if it.Action == ActionRollback {
 			rbFile := ""
 			rbSourceVerID := pv.ID
@@ -1191,6 +1195,7 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 				"sqlVersion":              it.ToVersion,
 				"isRollback":              true,
 				"rollbackFromSqlVersion":  fromSQLVer,
+				"timeoutSeconds":          timeoutSec,
 				"paramSnapshotId":         paramSnapshotID,
 				"connectionUrlParam":      conn.URLParam,
 				"connectionUserParam":     conn.UserParam,
@@ -1207,6 +1212,7 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 			"versionId":               pv.ID,
 			"sqlFile":                 svcSpec.SQLFile,
 			"sqlVersion":              sqlVer,
+			"timeoutSeconds":          timeoutSec,
 			"paramSnapshotId":         paramSnapshotID,
 			"connectionUrlParam":      conn.URLParam,
 			"connectionUserParam":     conn.UserParam,
@@ -1484,10 +1490,33 @@ ORDER BY CASE WHEN target_key=$2 THEN 0 ELSE 1 END, seq ASC LIMIT 1`,
 	if target.StartedAt != nil && target.FinishedAt != nil {
 		durMS = target.FinishedAt.Sub(*target.StartedAt).Milliseconds()
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
+	var sqlSummary string
+	if step.ExecutorType == "sqlTool" && execution.IsSuccessLikeStatus(target.Status) && len(target.Output) > 0 {
+		var sqlOut struct {
+			Summary    string `json:"summary"`
+			DurationMS int64  `json:"durationMs"`
+		}
+		if json.Unmarshal(target.Output, &sqlOut) == nil {
+			if strings.TrimSpace(sqlOut.Summary) != "" {
+				sqlSummary = strings.TrimSpace(sqlOut.Summary)
+			}
+			if sqlOut.DurationMS > 0 {
+				durMS = sqlOut.DurationMS
+			}
+		}
+	}
+	if sqlSummary != "" {
+		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
+ SET execution_status=$2, last_error=$3, duration_ms=$4, started_at=coalesce($5,started_at), finished_at=$6, reason=$7
+ WHERE id=$1`, it.ID, target.Status, target.ErrorMessage, durMS, target.StartedAt, target.FinishedAt, sqlSummary); err != nil {
+			return err
+		}
+	} else {
+		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
  SET execution_status=$2, last_error=$3, duration_ms=$4, started_at=coalesce($5,started_at), finished_at=$6
  WHERE id=$1`, it.ID, target.Status, target.ErrorMessage, durMS, target.StartedAt, target.FinishedAt); err != nil {
-		return err
+			return err
+		}
 	}
 
 	if execution.IsSuccessLikeStatus(target.Status) && it.Action != ActionSkip && it.Action != ActionCheck {
