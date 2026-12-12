@@ -1,6 +1,13 @@
-// 分组路由（临时）：页面完成后替换为真实页面。
-import { Placeholder } from "@/components/Placeholder/Placeholder";
+// 运维总览分组路由（DESIGN.md 2.8、7.2）。
+import { Route, Routes } from "react-router";
+import { NotFound } from "@/components/Guard/Guard";
+import { HomePage } from "./pages/HomePage";
 
 export function Component() {
-  return <Placeholder />;
+  return (
+    <Routes>
+      <Route index element={<HomePage />} />
+      <Route path="*" element={<NotFound />} />
+    </Routes>
+  );
 }
