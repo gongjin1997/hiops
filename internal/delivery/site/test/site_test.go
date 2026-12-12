@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -330,21 +331,13 @@ func TestPrecheckGateWaiverAndLiveInventoryDriftDetectionPostgres(t *testing.T) 
 		t.Fatalf("unexpected running specs from ledger: %+v", specs)
 	}
 
-	// Drift check BEFORE manual tamper -> Drifted=false!
-	var driftClean site.DriftCheckReport
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/inventory/drift-check", map[string]any{"product": sampleproduct.ProductCode}, http.StatusOK, &driftClean)
-	if driftClean.Drifted || driftClean.CheckedCount != 1 {
-		t.Fatalf("expected zero drift before manual edit, got %+v", driftClean)
-	}
-
-	// Manually tamper with the file on the node -> drift check MUST catch it!
-	if err := os.WriteFile(cfgFile, []byte("CFG_CORE_VERSION=1.0.0\n# manual hotfix\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	var driftFound site.DriftCheckReport
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/inventory/drift-check", map[string]any{"product": sampleproduct.ProductCode}, http.StatusOK, &driftFound)
-	if !driftFound.Drifted || len(driftFound.Findings) != 1 || driftFound.Findings[0].Kind != "file_modified" {
-		t.Fatalf("expected drift check to detect manual file edit, got %+v", driftFound)
+	// B25: Host drift check is disabled until Agent-side managed-file hashing (Y07) is implemented;
+	// endpoint MUST return HTTP 409 "漂移检查尚未启用" instead of a misleading 0-drift report.
+	driftResp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/inventory/drift-check", map[string]any{"product": sampleproduct.ProductCode}, nil)
+	driftBody, _ := io.ReadAll(driftResp.Body)
+	_ = driftResp.Body.Close()
+	if driftResp.StatusCode != http.StatusConflict || !strings.Contains(string(driftBody), "漂移检查尚未启用") {
+		t.Fatalf("B25: expected 409 '漂移检查尚未启用' on host drift-check, got %d: %s", driftResp.StatusCode, string(driftBody))
 	}
 
 	// Bootstrap inferred ledger from historical succeeded delivery_service_logs + confirm!

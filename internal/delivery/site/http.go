@@ -197,7 +197,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
 		Idempotent: true,
-		Summary:    "执行现网台账漂移检查（比对主机文件摘要与进程）",
+		Summary:    "现网台账主机漂移检查（尚未启用，返回 409）",
 		Request:    DriftCheckRequest{},
 		Response:   DriftCheckReport{},
 	}, s.handleRunDriftCheck)
@@ -447,6 +447,10 @@ func (s *Service) handleRunDriftCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	report, err := s.RunDriftCheck(r.Context(), r.PathValue("project"), strings.TrimSpace(req.Product), actor.ID, actor.Name, actorSubj(r))
 	if err != nil {
+		if errors.Is(err, ErrDriftCheckDisabled) {
+			httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeConflict, err.Error(), nil)
+			return
+		}
 		httpx.InternalError(w, err)
 		return
 	}

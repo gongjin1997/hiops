@@ -23,7 +23,6 @@ import {
   bootstrapInferredInventory,
   confirmInferredInventory,
   deliveryKeys,
-  runInventoryDriftCheck,
   useEnvVersions,
   useLiveInventory,
   useProductVersion,
@@ -90,10 +89,6 @@ export function ServiceCatalogPage() {
   const ackExternal = useAction((targetKey: string) => acknowledgeInventoryExternalEvents(env, targetKey), {
     invalidate: [deliveryKeys.inventory(env, product, "")],
     success: C.acknowledgedExternal,
-  });
-  const drift = useAction(() => runInventoryDriftCheck(env), {
-    invalidate: [deliveryKeys.inventory(env, product, "")],
-    onSuccess: (res) => void message.info(C.driftResult(res.checkedCount, res.driftedCount)),
   });
 
   const checkCols: Column<CheckSpec>[] = [
@@ -266,18 +261,11 @@ export function ServiceCatalogPage() {
                   empty={{ title: C.checksEmpty }}
                 />
               )}
-              {detailTab === "instances" && (canWrite || canExec) && (
+              {detailTab === "instances" && canWrite && (
                 <HStack justify="end" className={s.tabTools}>
-                  {canWrite && (
-                    <Button loading={bootstrap.isPending} onClick={() => void bootstrap.mutateAsync()}>
-                      {C.bootstrap}
-                    </Button>
-                  )}
-                  {canExec && (
-                    <Button loading={drift.isPending} onClick={() => void drift.mutateAsync()}>
-                      {C.driftCheck}
-                    </Button>
-                  )}
+                  <Button loading={bootstrap.isPending} onClick={() => void bootstrap.mutateAsync()}>
+                    {C.bootstrap}
+                  </Button>
                 </HStack>
               )}
               {detailTab === "instances" && (

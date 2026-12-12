@@ -2,19 +2,18 @@ package site
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"os"
 	"strings"
-	"time"
 
 	"hiops/internal/store"
 )
+
+// ErrDriftCheckDisabled indicates host-level managed-file drift check is disabled until
+// Agent-side file hashing (Y07) is implemented (B25).
+var ErrDriftCheckDisabled = errors.New("漂移检查尚未启用")
 
 // RecordExecutionSuccessTx updates delivery_live_inventory ONLY when an execution or
 // confirmed reconciliation succeeds (方案 6.14 / P5-17). Previous version is preserved
@@ -435,119 +434,8 @@ func (s *Service) ConfirmInferredEntry(ctx context.Context, envID, serviceName, 
 	return nil
 }
 
-// RunDriftCheck compares every live inventory entry's managed_files SHA-256 digests and
-// expected_process against actual host files/processes (via InspectHostFiles hook or local
-// file/node_managed_files verification) so manual on-node tampering is immediately detected (P5-17).
-func (s *Service) RunDriftCheck(ctx context.Context, envID, product, actorID, actorName, actorType string) (DriftCheckReport, error) {
-	items, err := s.ListLiveInventory(ctx, envID, product, "")
-	if err != nil {
-		return DriftCheckReport{}, err
-	}
-	report := DriftCheckReport{
-		EnvID:     envID,
-		Findings:  []DriftFinding{},
-		CheckedAt: time.Now().UTC(),
-	}
-
-	for _, it := range items {
-		report.CheckedCount++
-		if len(it.ManagedFiles) == 0 && it.ExpectedProcess == "" {
-			continue
-		}
-		paths := make([]string, 0, len(it.ManagedFiles))
-		for p := range it.ManagedFiles {
-			paths = append(paths, p)
-		}
-
-		var actualDigests map[string]string
-		var runningProcs []string
-		if s.InspectHostFiles != nil {
-			actualDigests, runningProcs, err = s.InspectHostFiles(ctx, envID, it.TargetKey, paths)
-			if err != nil {
-				report.Findings = append(report.Findings, DriftFinding{
-					ServiceName:   it.ServiceName,
-					TargetKey:     it.TargetKey,
-					Kind:          "inspect_error",
-					PathOrProcess: it.TargetKey,
-					Message:       "读取主机文件/进程快照失败：" + err.Error(),
-				})
-				continue
-			}
-		} else {
-			// Fallback: inspect locally accessible paths on disk (for co-located / real local agent roots)
-			// or node_managed_files records.
-			actualDigests = make(map[string]string, len(paths))
-			for _, p := range paths {
-				if sum, ok := hashLocalFileIfExists(p); ok {
-					actualDigests[p] = sum
-				}
-			}
-		}
-
-		for pathStr, expectedSHA := range it.ManagedFiles {
-			actualSHA, exists := actualDigests[pathStr]
-			if !exists {
-				report.Findings = append(report.Findings, DriftFinding{
-					ServiceName:    it.ServiceName,
-					TargetKey:      it.TargetKey,
-					Kind:           "file_missing",
-					PathOrProcess:  pathStr,
-					ExpectedDigest: expectedSHA,
-					Message:        fmt.Sprintf("受管文件 %s 在目标 %s 上缺失", pathStr, it.TargetKey),
-				})
-				continue
-			}
-			if !strings.EqualFold(strings.TrimSpace(actualSHA), strings.TrimSpace(expectedSHA)) {
-				report.Findings = append(report.Findings, DriftFinding{
-					ServiceName:    it.ServiceName,
-					TargetKey:      it.TargetKey,
-					Kind:           "file_modified",
-					PathOrProcess:  pathStr,
-					ExpectedDigest: expectedSHA,
-					ActualDigest:   actualSHA,
-					Message:        fmt.Sprintf("受管文件 %s 在目标 %s 上已被手工篡改（期望摘要 %s，实际 %s）", pathStr, it.TargetKey, expectedSHA, actualSHA),
-				})
-			}
-		}
-
-		if it.ExpectedProcess != "" && len(runningProcs) > 0 {
-			found := false
-			for _, proc := range runningProcs {
-				if strings.Contains(proc, it.ExpectedProcess) {
-					found = true
-					break
-				}
-			}
-			if !found {
-				report.Findings = append(report.Findings, DriftFinding{
-					ServiceName:   it.ServiceName,
-					TargetKey:     it.TargetKey,
-					Kind:          "process_missing",
-					PathOrProcess: it.ExpectedProcess,
-					Message:       fmt.Sprintf("预期进程 %s 未在目标 %s 上运行", it.ExpectedProcess, it.TargetKey),
-				})
-			}
-		}
-	}
-
-	report.DriftedCount = len(report.Findings)
-	report.Drifted = report.DriftedCount > 0
-	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "site.inventory.drift_check", envID, map[string]any{
-		"checkedCount": report.CheckedCount,
-		"driftedCount": report.DriftedCount,
-	})
-	return report, nil
-}
-
-func hashLocalFileIfExists(path string) (string, bool) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", false
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, io.LimitReader(f, 64<<20)); err != nil {
-		return "", false
-	}
-	return hex.EncodeToString(h.Sum(nil)), true
+// RunDriftCheck is disabled for host targets until Agent-side managed-file verification (Y07)
+// is implemented, avoiding misleading 0-drift reports (B25).
+func (s *Service) RunDriftCheck(_ context.Context, _, _, _, _, _ string) (DriftCheckReport, error) {
+	return DriftCheckReport{}, ErrDriftCheckDisabled
 }
