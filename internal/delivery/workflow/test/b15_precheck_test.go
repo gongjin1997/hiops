@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -224,5 +225,107 @@ func TestB15PrecheckStaleExpiredStrictWaiveAndManifestConnectionsPostgres(t *tes
 	}
 	if !foundDBPassed {
 		t.Fatalf("B15 Case 4: expected orders-db-svc checkStatus=passed, got %+v", verified.PlanItems)
+	}
+}
+
+// TestB15AuditTestConnectionPreservesPrecheckAndDigestErrorFailsClosedPostgres verifies the two B15 audit findings:
+//  1. Running TestConnection on k8s_cluster does NOT change updated_at/updated_by and does NOT make a passing precheck stale;
+//  2. When ComputePrecheckInputDigest fails (e.g. cancelled ctx / broken lookup), CheckPrecheckGate rejects instead of passing.
+func TestB15AuditTestConnectionPreservesPrecheckAndDigestErrorFailsClosedPostgres(t *testing.T) {
+	ctx := context.Background()
+	h := sampleproduct.NewClusterHarness(t, 1)
+	h.AllowLocalOutbound()
+	nodeName := h.Agents[0].Name
+
+	// Fake K8s healthz server so k8s_cluster TestConnection succeeds.
+	fakeK8s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"major":"1","minor":"30"}`))
+	}))
+	defer fakeK8s.Close()
+
+	// Configure environment-scoped k8s_cluster integration.
+	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/integrations/k8s_cluster", map[string]any{
+		"enabled": true,
+		"config": map[string]any{
+			"apiServer": fakeK8s.URL,
+			"namespace": "default",
+		},
+		"credentials": map[string]any{
+			"bearerToken": "test-token",
+		},
+	}, http.StatusOK, nil)
+
+	var beforeUpdatedAt time.Time
+	var beforeUpdatedBy string
+	if err := h.DB.QueryRowContext(ctx, `SELECT updated_at, updated_by FROM env_integrations WHERE scope=$1 AND kind='k8s_cluster'`, h.EnvID).Scan(&beforeUpdatedAt, &beforeUpdatedBy); err != nil {
+		t.Fatalf("read before updated_at: %v", err)
+	}
+
+	// Import simple host product version & run precheck.
+	sc := "#!/bin/sh\nset -eu\necho ok\n"
+	art := "b15-audit-app\n"
+	manifest := map[string]any{
+		"formatVersion": 2,
+		"product":       "b15-audit-prod",
+		"version":       "1.0.0",
+		"name":          "B15 审计测试",
+		"services": []map[string]any{
+			{"name": "app-svc", "app": "b15-audit-prod", "tier": "M3", "deployMode": "release", "artifactRefs": []string{"art-app"}, "defaultReplicas": 1},
+		},
+		"scripts": []map[string]any{
+			{"name": "app-install", "service": "app-svc", "action": "install", "type": "shell", "path": "scripts/install.sh", "sha256": sha256Hex(sc)},
+		},
+		"artifactory": []map[string]any{
+			{"id": "art-app", "type": "package", "name": "app.bin", "service_name": "app-svc", "version": "1.0.0", "path": "artifacts/app.bin", "checksum_sha256": sha256Hex(art), "size": len(art)},
+		},
+	}
+	rel := writeManifestFixture(t, h.KitRoot, "b15-audit-1.0.0", manifest, map[string]string{
+		"scripts/install.sh": sc,
+		"artifacts/app.bin":  art,
+	})
+	var pv version.ProductVersion
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &pv)
+	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
+		"product": "b15-audit-prod", "versionId": pv.ID,
+		"bindings": []map[string]any{
+			{"serviceName": "app-svc", "hosts": []string{nodeName}, "replicas": 1},
+		},
+	}, http.StatusOK, nil)
+
+	var run site.PrecheckRun
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": pv.ID}, http.StatusCreated, &run)
+	if !run.GateSatisfied {
+		t.Fatalf("expected precheck pass, got %+v", run)
+	}
+
+	// Sleep briefly so now() advances, then invoke TestConnection on k8s_cluster!
+	time.Sleep(25 * time.Millisecond)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/integrations/k8s_cluster/test", map[string]any{}, http.StatusOK, nil)
+
+	var afterUpdatedAt time.Time
+	var afterUpdatedBy string
+	if err := h.DB.QueryRowContext(ctx, `SELECT updated_at, updated_by FROM env_integrations WHERE scope=$1 AND kind='k8s_cluster'`, h.EnvID).Scan(&afterUpdatedAt, &afterUpdatedBy); err != nil {
+		t.Fatalf("read after updated_at: %v", err)
+	}
+	if !afterUpdatedAt.Equal(beforeUpdatedAt) || afterUpdatedBy != beforeUpdatedBy {
+		t.Fatalf("B15 audit: TestConnection must NOT alter updated_at/updated_by: before=(%s,%q) after=(%s,%q)",
+			beforeUpdatedAt.Format(time.RFC3339Nano), beforeUpdatedBy, afterUpdatedAt.Format(time.RFC3339Nano), afterUpdatedBy)
+	}
+
+	// Precheck MUST still be valid (NOT stale)!
+	if ok, viols := h.Server.SiteService().CheckPrecheckGate(ctx, h.EnvID, pv.ID); !ok {
+		t.Fatalf("B15 audit: TestConnection caused precheck_stale! violations=%+v", viols)
+	}
+
+	// 2. Digest calculation error MUST fail closed (NOT pass)!
+	brokenSite := &site.Service{
+		DB:             h.DB,
+		VersionService: nil, // causes ComputePrecheckInputDigest to return error
+	}
+	if ok, viols := brokenSite.CheckPrecheckGate(ctx, h.EnvID, pv.ID); ok {
+		t.Fatalf("B15 audit: expected CheckPrecheckGate to fail closed when ComputePrecheckInputDigest errors, got ok=true")
+	} else if len(viols) == 0 || viols[0].Code != "PRECHECK_DIGEST_ERROR" {
+		t.Fatalf("B15 audit: expected PRECHECK_DIGEST_ERROR violation, got %+v", viols)
 	}
 }

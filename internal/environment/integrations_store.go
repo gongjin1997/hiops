@@ -642,9 +642,9 @@ func (s *Service) serveIntegrationTest(w http.ResponseWriter, r *http.Request, a
 	defer tx.Rollback()
 	var testedAt time.Time
 	if err := tx.QueryRowContext(ctx, `UPDATE env_integrations
-SET last_test_status=$3, last_test_message=$4, last_tested_at=now(), updated_by=$5, updated_at=now()
+SET last_test_status=$3, last_test_message=$4, last_tested_at=now()
 WHERE scope=$1 AND kind=$2
-RETURNING last_tested_at`, scope, kind, testStatus, testMsg, actor.ID).Scan(&testedAt); err != nil {
+RETURNING last_tested_at`, scope, kind, testStatus, testMsg).Scan(&testedAt); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}

@@ -123,8 +123,9 @@ FROM node_agents WHERE project_id=$1 ORDER BY name, id`, envID)
 		nodeRows.Close()
 	}
 
-	// K8s cluster integration revision (environment scope only per Decision D1 / P5-20 #4)
-	kRows, kerr := s.DB.QueryContext(ctx, `SELECT scope, enabled, coalesce(config::text,'{}'), secret_enc, updated_at
+	// K8s cluster integration revision (environment scope only per Decision D1 / P5-20 #4).
+	// Hash enabled/config/credentials only — never timestamps — so TestConnection does not invalidate prechecks (B15).
+	kRows, kerr := s.DB.QueryContext(ctx, `SELECT scope, enabled, coalesce(config::text,'{}'), secret_enc
 FROM env_integrations
 WHERE kind='k8s_cluster' AND scope IN ($1, $2)
 ORDER BY scope`, envID, "env:"+envID)
@@ -135,13 +136,12 @@ ORDER BY scope`, envID, "env:"+envID)
 		var scope, cfgText string
 		var enabled bool
 		var secretEnc []byte
-		var updatedAt time.Time
-		if serr := kRows.Scan(&scope, &enabled, &cfgText, &secretEnc, &updatedAt); serr != nil {
+		if serr := kRows.Scan(&scope, &enabled, &cfgText, &secretEnc); serr != nil {
 			kRows.Close()
 			return "", serr
 		}
 		secSum := sha256.Sum256(secretEnc)
-		_, _ = fmt.Fprintf(h, "k8s:%s|en=%t|cfg=%s|sec=%x|ts=%d\n", scope, enabled, cfgText, secSum[:], updatedAt.UTC().UnixNano())
+		_, _ = fmt.Fprintf(h, "k8s:%s|en=%t|cfg=%s|sec=%x\n", scope, enabled, cfgText, secSum[:])
 	}
 	if rerr := kRows.Err(); rerr != nil {
 		kRows.Close()
@@ -603,14 +603,25 @@ func (s *Service) CheckPrecheckGate(ctx context.Context, envID, versionID string
 		}}
 	}
 	// B15 #1: Verify precheck input_digest matches current version/plan/params/nodes/cluster state.
-	if curDigest, derr := s.ComputePrecheckInputDigest(ctx, envID, versionID); derr == nil && curDigest != "" {
-		if strings.TrimSpace(run.InputDigest) != curDigest {
-			return false, []httpx.GateViolation{{
-				Gate:    "precheck",
-				Code:    "precheck_stale",
-				Message: "预检后部署规划或参数有变化，请重新预检",
-			}}
+	// Fail closed if the current digest cannot be computed.
+	curDigest, derr := s.ComputePrecheckInputDigest(ctx, envID, versionID)
+	if derr != nil || curDigest == "" {
+		msg := "无法计算预检输入摘要，禁止开始执行"
+		if derr != nil {
+			msg += "：" + derr.Error()
 		}
+		return false, []httpx.GateViolation{{
+			Gate:    "precheck",
+			Code:    "PRECHECK_DIGEST_ERROR",
+			Message: msg,
+		}}
+	}
+	if strings.TrimSpace(run.InputDigest) != curDigest {
+		return false, []httpx.GateViolation{{
+			Gate:    "precheck",
+			Code:    "precheck_stale",
+			Message: "预检后部署规划或参数有变化，请重新预检",
+		}}
 	}
 	if !run.GateSatisfied {
 		var violations []httpx.GateViolation
