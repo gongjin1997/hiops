@@ -146,6 +146,8 @@ export interface DeliveryProject {
   acceptanceReportId?: string;
   suggestedTimeoutSeconds?: number;
   rolloutPolicies?: ServiceRolloutSummary[];
+  skippedRollbackDatabases?: string[];
+  warnings?: string[];
   summary?: ProjectSummary;
 }
 
@@ -162,6 +164,8 @@ export interface DeliveryPlan {
   skippedCount: number;
   suggestedTimeoutSeconds?: number;
   rolloutPolicies?: ServiceRolloutSummary[];
+  skippedRollbackDatabases?: string[];
+  warnings?: string[];
   items: PlanItem[];
 }
 

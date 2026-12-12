@@ -89,9 +89,10 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 	}
 
 	// Load target version when specified (optional for rollback/dialingTest).
+	explicitTarget := strings.TrimSpace(proj.TargetVersionID) != ""
 	var targetPV version.ProductVersion
 	var err error
-	if proj.TargetVersionID != "" {
+	if explicitTarget {
 		targetPV, err = s.VersionService.GetVersion(ctx, proj.TargetVersionID)
 		if err != nil {
 			return nil, version.ProductVersion{}, fmt.Errorf("目标产品版本不存在: %w", err)
@@ -110,16 +111,29 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		liveBySvc[e.ServiceName] = append(liveBySvc[e.ServiceName], e)
 	}
 
-	// If dialingTest or rollback without explicit targetVersionID, infer from live inventory.
-	if targetPV.ID == "" {
-		for _, e := range liveEntries {
-			if e.VersionID != "" {
-				if pv, gerr := s.VersionService.GetVersion(ctx, e.VersionID); gerr == nil {
-					targetPV = pv
-					break
-				}
-			}
+	// Cache all distinct versions referenced by live inventory entries so rollback & dialingTest
+	// resolve every instance against its OWN live/previous version instead of picking liveEntries[0] (B12).
+	verCache := map[string]version.ProductVersion{}
+	if targetPV.ID != "" {
+		verCache[targetPV.ID] = targetPV
+	}
+	loadVersionCached := func(verID string) (version.ProductVersion, bool) {
+		if verID == "" {
+			return version.ProductVersion{}, false
 		}
+		if pv, ok := verCache[verID]; ok {
+			return pv, true
+		}
+		pv, gerr := s.VersionService.GetVersion(ctx, verID)
+		if gerr != nil {
+			return version.ProductVersion{}, false
+		}
+		verCache[verID] = pv
+		return pv, true
+	}
+	for _, e := range liveEntries {
+		_, _ = loadVersionCached(e.VersionID)
+		_, _ = loadVersionCached(e.PreviousVersionID)
 	}
 
 	sitePlan, err := s.SiteService.GetSitePlan(ctx, proj.EnvID, proj.Product, targetPV.ID)
@@ -134,9 +148,58 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 	selectedSet := toStringSet(proj.SelectedServices)
 	forceSet := toStringSet(proj.ForceReinstall)
 
+	// Determine the candidate service specs according to scenario (B12):
+	// - rollback without explicit target / dialingTest: build from each live instance's OWN version;
+	// - rollback with explicit target: union of targetPV services and live inventory services;
+	// - deploy / upgrade / scaleOut: targetPV services.
+	var candidateServices []version.ServiceSpec
+	if proj.Scenario == ScenarioRollback || proj.Scenario == ScenarioDialingTest {
+		seenSvc := map[string]bool{}
+		if explicitTarget && proj.Scenario == ScenarioRollback {
+			for _, sv := range targetPV.Services {
+				if !seenSvc[sv.Name] {
+					seenSvc[sv.Name] = true
+					candidateServices = append(candidateServices, sv)
+				}
+			}
+		}
+		for _, e := range liveEntries {
+			if seenSvc[e.ServiceName] {
+				continue
+			}
+			var found version.ServiceSpec
+			if pv, ok := loadVersionCached(e.VersionID); ok {
+				for _, sv := range pv.Services {
+					if sv.Name == e.ServiceName {
+						found = sv
+						break
+					}
+				}
+			}
+			if found.Name == "" {
+				found = version.ServiceSpec{
+					Name:       e.ServiceName,
+					App:        proj.Product,
+					Tier:       "M3",
+					DeployMode: "release",
+				}
+				if e.TargetKind == "container" {
+					found.DeployMode = "container"
+				}
+			}
+			seenSvc[e.ServiceName] = true
+			candidateServices = append(candidateServices, found)
+		}
+		if len(candidateServices) == 0 && explicitTarget {
+			candidateServices = append(candidateServices, targetPV.Services...)
+		}
+	} else {
+		candidateServices = targetPV.Services
+	}
+
 	// Index artifacts & scripts of target version by service for digest calculation.
 	serviceArtifactDigest := computeVersionServiceDigests(targetPV)
-	orderedServices := OrderServicesByTierAndDAG(targetPV.Services, proj.Scenario == ScenarioRollback)
+	orderedServices := OrderServicesByTierAndDAG(candidateServices, proj.Scenario == ScenarioRollback)
 
 	// Precompute version diff sets for upgrade scenario (from liveVersionID -> changed services).
 	changedBySourceVer := map[string]map[string]bool{}
@@ -161,24 +224,17 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 	}
 
 	// Cache previous versions for rollback scenario.
-	prevVersionCache := map[string]version.ProductVersion{}
+	prevVersionCache := verCache
 	loadPrevVersion := func(verID, verStr string) (version.ProductVersion, bool) {
-		if verID != "" {
-			if pv, ok := prevVersionCache[verID]; ok {
-				return pv, true
-			}
-			if pv, gerr := s.VersionService.GetVersion(ctx, verID); gerr == nil {
-				prevVersionCache[verID] = pv
-				return pv, true
-			}
+		if pv, ok := loadVersionCached(verID); ok {
+			return pv, true
 		}
 		if verStr != "" {
 			list, lerr := s.VersionService.ListVersions(ctx, proj.EnvID, proj.Product, 200)
 			if lerr == nil {
 				for _, v := range list {
 					if v.Version == verStr {
-						if pv, gerr := s.VersionService.GetVersion(ctx, v.ID); gerr == nil {
-							prevVersionCache[pv.ID] = pv
+						if pv, ok := loadVersionCached(v.ID); ok {
 							return pv, true
 						}
 					}
@@ -186,6 +242,33 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 			}
 		}
 		return version.ProductVersion{}, false
+	}
+	resolveRollbackSQL := func(curVerID, tgtVerID, svcName string) string {
+		for _, vid := range []string{curVerID, tgtVerID} {
+			if pv, ok := loadVersionCached(vid); ok {
+				for _, sv := range pv.Services {
+					if sv.Name == svcName && strings.TrimSpace(sv.SQLRollbackFile) != "" {
+						return strings.TrimSpace(sv.SQLRollbackFile)
+					}
+				}
+			}
+		}
+		return ""
+	}
+	isDatabaseSvc := func(svc version.ServiceSpec, kind string, curVerID, tgtVerID string) bool {
+		if kind == "database" || strings.TrimSpace(svc.SQLFile) != "" {
+			return true
+		}
+		for _, vid := range []string{curVerID, tgtVerID} {
+			if pv, ok := loadVersionCached(vid); ok {
+				for _, sv := range pv.Services {
+					if sv.Name == svc.Name && strings.TrimSpace(sv.SQLFile) != "" {
+						return true
+					}
+				}
+			}
+		}
+		return false
 	}
 
 	var items []PlanItem
@@ -329,33 +412,87 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 				}
 				item.Reason = "服务调测（仅执行健康检查）"
 			case ScenarioRollback:
-				if !hasLive || (live.PreviousVersionID == "" && live.PreviousVersion == "") {
-					item.Action = ActionSkip
-					item.ExecutionStatus = "skipped"
-					item.CheckStatus = "passed"
-					item.ToVersion = live.Version
-					item.ToVersionID = live.VersionID
-					item.Reason = "现网台账无上一版本记录，无需回滚"
+				var rbTargetPV version.ProductVersion
+				var rbWarnPrefix string
+				if explicitTarget {
+					if !hasLive {
+						item.Action = ActionSkip
+						item.ExecutionStatus = "skipped"
+						item.CheckStatus = "passed"
+						item.ToVersion = targetPV.Version
+						item.ToVersionID = targetPV.ID
+						item.Reason = "现网台账无该实例，无需回滚"
+						break
+					}
+					if live.VersionID == targetPV.ID || (live.Version != "" && live.Version == targetPV.Version) {
+						item.Action = ActionSkip
+						item.ExecutionStatus = "skipped"
+						item.CheckStatus = "passed"
+						item.ToVersion = live.Version
+						item.ToVersionID = live.VersionID
+						item.Reason = "当前已是目标版本，无需回滚"
+						break
+					}
+					rbTargetPV = targetPV
+					everDeployed := (live.PreviousVersionID != "" && live.PreviousVersionID == targetPV.ID) ||
+						(live.PreviousVersion != "" && live.PreviousVersion == targetPV.Version) ||
+						s.wasInstanceDeployedAtVersion(ctx, proj.EnvID, svc.Name, tgt.key, targetPV.ID, targetPV.Version)
+					if !everDeployed {
+						rbWarnPrefix = fmt.Sprintf("警告：该实例历史上从未部署过版本 %s；", targetPV.Version)
+					}
 				} else {
+					if !hasLive || (live.PreviousVersionID == "" && live.PreviousVersion == "") {
+						item.Action = ActionSkip
+						item.ExecutionStatus = "skipped"
+						item.CheckStatus = "passed"
+						item.ToVersion = live.Version
+						item.ToVersionID = live.VersionID
+						item.Reason = "无可回滚的版本"
+						break
+					}
 					prevPV, ok := loadPrevVersion(live.PreviousVersionID, live.PreviousVersion)
 					if !ok {
 						return nil, version.ProductVersion{}, fmt.Errorf("服务 %s 的上一版本 %s（%s）在版本库中不存在，无法生成回滚计划", svc.Name, live.PreviousVersion, live.PreviousVersionID)
 					}
-					prevDigests := computeVersionServiceDigests(prevPV)
-					item.Action = ActionRollback
-					item.ToVersion = prevPV.Version
-					item.ToVersionID = prevPV.ID
-					item.ArtifactDigest = prevDigests[svc.Name]
-					for _, ps := range prevPV.Services {
-						if ps.Name == svc.Name {
-							item.TemplateRef = ps.TemplateRef
-							if len(ps.ArtifactRefs) > 0 {
-								item.ArtifactRef = ps.ArtifactRefs[0]
-							}
-							break
-						}
+					rbTargetPV = prevPV
+				}
+
+				if isDatabaseSvc(svc, tgt.kind, live.VersionID, rbTargetPV.ID) {
+					item.TargetKind = "database"
+					rbSQL := resolveRollbackSQL(live.VersionID, rbTargetPV.ID, svc.Name)
+					item.ToVersion = rbTargetPV.Version
+					item.ToVersionID = rbTargetPV.ID
+					if rbSQL == "" {
+						item.Action = ActionSkip
+						item.ExecutionStatus = "skipped"
+						item.CheckStatus = "passed"
+						item.Reason = "数据库不自动回退：版本未提供回退脚本"
+						break
 					}
-					item.Reason = fmt.Sprintf("由当前版本 %s 回滚至现网台账上一版本 %s", live.Version, prevPV.Version)
+					item.Action = ActionRollback
+					item.ScriptName = rbSQL
+					item.Reason = rbWarnPrefix + fmt.Sprintf("将执行数据库回退脚本 %s，由 %s 回滚至 %s", rbSQL, live.Version, rbTargetPV.Version)
+					break
+				}
+
+				prevDigests := computeVersionServiceDigests(rbTargetPV)
+				item.Action = ActionRollback
+				item.ToVersion = rbTargetPV.Version
+				item.ToVersionID = rbTargetPV.ID
+				item.ArtifactDigest = prevDigests[svc.Name]
+				for _, ps := range rbTargetPV.Services {
+					if ps.Name == svc.Name {
+						item.TemplateRef = ps.TemplateRef
+						if len(ps.ArtifactRefs) > 0 {
+							item.ArtifactRef = ps.ArtifactRefs[0]
+						}
+						break
+					}
+				}
+				if explicitTarget {
+					item.Reason = rbWarnPrefix + fmt.Sprintf("由当前版本 %s 回滚至指定目标版本 %s", live.Version, rbTargetPV.Version)
+				} else {
+					item.Reason = fmt.Sprintf("由当前版本 %s 回滚至现网台账上一版本 %s", live.Version, rbTargetPV.Version)
 				}
 			}
 			items = append(items, item)
@@ -696,6 +833,43 @@ func toStringSet(in []string) map[string]bool {
 		}
 	}
 	return out
+}
+
+func (s *Service) wasInstanceDeployedAtVersion(ctx context.Context, envID, serviceName, targetKey, versionID, versionStr string) bool {
+	if s.DB == nil {
+		return false
+	}
+	var exists bool
+	if err := s.DB.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM delivery_v2_plan_items
+ WHERE env_id=$1 AND service_name=$2 AND target_key=$3
+   AND execution_status IN ('succeeded','succeeded_with_warnings')
+   AND ((to_version_id<>'' AND to_version_id=$4) OR (to_version<>'' AND to_version=$5))
+)`, envID, serviceName, targetKey, versionID, versionStr).Scan(&exists); err != nil {
+		return false
+	}
+	return exists
+}
+
+// SummarizePlanNotices extracts UI-visible plan warnings and databases skipped during rollback (B12).
+func SummarizePlanNotices(scenario string, items []PlanItem) (skippedDBs []string, warnings []string) {
+	seenDB := map[string]bool{}
+	seenWarn := map[string]bool{}
+	for _, it := range items {
+		if scenario == ScenarioRollback && it.TargetKind == "database" && it.Action == ActionSkip &&
+			strings.Contains(it.Reason, "数据库不自动回退") && !seenDB[it.ServiceName] {
+			seenDB[it.ServiceName] = true
+			skippedDBs = append(skippedDBs, it.ServiceName)
+		}
+		if strings.HasPrefix(it.Reason, "警告：") {
+			w := fmt.Sprintf("%s [%s]：%s", it.ServiceName, it.TargetKey, strings.TrimPrefix(it.Reason, "警告："))
+			if !seenWarn[w] {
+				seenWarn[w] = true
+				warnings = append(warnings, w)
+			}
+		}
+	}
+	return skippedDBs, warnings
 }
 
 func specMatchesPlanned(liveSpec, planned map[string]string) bool {

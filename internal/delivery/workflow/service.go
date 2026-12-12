@@ -276,6 +276,7 @@ func (s *Service) GetProject(ctx context.Context, envID, projectID string) (Proj
 	svcSpecs := s.loadServiceSpecsForPlan(ctx, proj, items, nil)
 	proj.SuggestedTimeoutSeconds = ComputeOverallTimeoutSeconds(proj.Scenario, items, svcSpecs, 0)
 	proj.RolloutPolicies = ComputeRolloutPolicies(proj.Scenario, items, svcSpecs, ExecutionOverrides{})
+	proj.SkippedRollbackDatabases, proj.Warnings = SummarizePlanNotices(proj.Scenario, items)
 	return proj, nil
 }
 
@@ -297,7 +298,7 @@ func (s *Service) GeneratePlan(ctx context.Context, envID, projectID string, for
 	}
 	targetVerID := proj.TargetVersionID
 	targetVer := proj.TargetVersion
-	if targetVerID == "" && pv.ID != "" {
+	if targetVerID == "" && pv.ID != "" && proj.Scenario != ScenarioRollback && proj.Scenario != ScenarioDialingTest {
 		targetVerID = pv.ID
 		targetVer = pv.Version
 	}
@@ -368,20 +369,23 @@ func (s *Service) GeneratePlan(ctx context.Context, envID, projectID string, for
 		"skipped":    skipCount,
 	})
 	svcSpecs := s.loadServiceSpecsForPlan(ctx, proj, items, map[string]version.ProductVersion{pv.ID: pv})
+	skippedDBs, planWarnings := SummarizePlanNotices(proj.Scenario, items)
 	return DeliveryPlan{
-		ProjectID:               projectID,
-		EnvID:                   envID,
-		Product:                 proj.Product,
-		Scenario:                proj.Scenario,
-		TargetVersionID:         targetVerID,
-		TargetVersion:           targetVer,
-		PlanDigest:              digest,
-		Frozen:                  false,
-		ExecutableCount:         execCount,
-		SkippedCount:            skipCount,
-		SuggestedTimeoutSeconds: ComputeOverallTimeoutSeconds(proj.Scenario, items, svcSpecs, 0),
-		RolloutPolicies:         ComputeRolloutPolicies(proj.Scenario, items, svcSpecs, ExecutionOverrides{}),
-		Items:                   items,
+		ProjectID:                projectID,
+		EnvID:                    envID,
+		Product:                  proj.Product,
+		Scenario:                 proj.Scenario,
+		TargetVersionID:          targetVerID,
+		TargetVersion:            targetVer,
+		PlanDigest:               digest,
+		Frozen:                   false,
+		ExecutableCount:          execCount,
+		SkippedCount:             skipCount,
+		SuggestedTimeoutSeconds:  ComputeOverallTimeoutSeconds(proj.Scenario, items, svcSpecs, 0),
+		RolloutPolicies:          ComputeRolloutPolicies(proj.Scenario, items, svcSpecs, ExecutionOverrides{}),
+		SkippedRollbackDatabases: skippedDBs,
+		Warnings:                 planWarnings,
+		Items:                    items,
 	}, nil
 }
 
@@ -397,20 +401,23 @@ func (s *Service) GetPlan(ctx context.Context, envID, projectID string) (Deliver
 	}
 	execCount, skipCount := countPlanActions(items)
 	svcSpecs := s.loadServiceSpecsForPlan(ctx, proj, items, nil)
+	skippedDBs, planWarnings := SummarizePlanNotices(proj.Scenario, items)
 	return DeliveryPlan{
-		ProjectID:               projectID,
-		EnvID:                   envID,
-		Product:                 proj.Product,
-		Scenario:                proj.Scenario,
-		TargetVersionID:         proj.TargetVersionID,
-		TargetVersion:           proj.TargetVersion,
-		PlanDigest:              proj.PlanDigest,
-		Frozen:                  proj.PlanFrozen,
-		ExecutableCount:         execCount,
-		SkippedCount:            skipCount,
-		SuggestedTimeoutSeconds: ComputeOverallTimeoutSeconds(proj.Scenario, items, svcSpecs, 0),
-		RolloutPolicies:         ComputeRolloutPolicies(proj.Scenario, items, svcSpecs, ExecutionOverrides{}),
-		Items:                   items,
+		ProjectID:                projectID,
+		EnvID:                    envID,
+		Product:                  proj.Product,
+		Scenario:                 proj.Scenario,
+		TargetVersionID:          proj.TargetVersionID,
+		TargetVersion:            proj.TargetVersion,
+		PlanDigest:               proj.PlanDigest,
+		Frozen:                   proj.PlanFrozen,
+		ExecutableCount:          execCount,
+		SkippedCount:             skipCount,
+		SuggestedTimeoutSeconds:  ComputeOverallTimeoutSeconds(proj.Scenario, items, svcSpecs, 0),
+		RolloutPolicies:          ComputeRolloutPolicies(proj.Scenario, items, svcSpecs, ExecutionOverrides{}),
+		SkippedRollbackDatabases: skippedDBs,
+		Warnings:                 planWarnings,
+		Items:                    items,
 	}, nil
 }
 
@@ -434,7 +441,7 @@ func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, fo
 	}
 	targetVerID := preProj.TargetVersionID
 	targetVer := preProj.TargetVersion
-	if targetVerID == "" && pv.ID != "" {
+	if targetVerID == "" && pv.ID != "" && preProj.Scenario != ScenarioRollback && preProj.Scenario != ScenarioDialingTest {
 		targetVerID = pv.ID
 		targetVer = pv.Version
 	}
@@ -540,20 +547,23 @@ func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, fo
 		"skipped":       skipCount,
 	})
 	svcSpecs := s.loadServiceSpecsForPlan(ctx, lockedProj, allItems, map[string]version.ProductVersion{pv.ID: pv})
+	skippedDBs, planWarnings := SummarizePlanNotices(lockedProj.Scenario, allItems)
 	return DeliveryPlan{
-		ProjectID:               projectID,
-		EnvID:                   envID,
-		Product:                 lockedProj.Product,
-		Scenario:                lockedProj.Scenario,
-		TargetVersionID:         targetVerID,
-		TargetVersion:           targetVer,
-		PlanDigest:              digest,
-		Frozen:                  false,
-		ExecutableCount:         execCount,
-		SkippedCount:            skipCount,
-		SuggestedTimeoutSeconds: ComputeOverallTimeoutSeconds(lockedProj.Scenario, allItems, svcSpecs, 0),
-		RolloutPolicies:         ComputeRolloutPolicies(lockedProj.Scenario, allItems, svcSpecs, ExecutionOverrides{}),
-		Items:                   allItems,
+		ProjectID:                projectID,
+		EnvID:                    envID,
+		Product:                  lockedProj.Product,
+		Scenario:                 lockedProj.Scenario,
+		TargetVersionID:          targetVerID,
+		TargetVersion:            targetVer,
+		PlanDigest:               digest,
+		Frozen:                   false,
+		ExecutableCount:          execCount,
+		SkippedCount:             skipCount,
+		SuggestedTimeoutSeconds:  ComputeOverallTimeoutSeconds(lockedProj.Scenario, allItems, svcSpecs, 0),
+		RolloutPolicies:          ComputeRolloutPolicies(lockedProj.Scenario, allItems, svcSpecs, ExecutionOverrides{}),
+		SkippedRollbackDatabases: skippedDBs,
+		Warnings:                 planWarnings,
+		Items:                    allItems,
 	}, nil
 }
 
@@ -590,7 +600,7 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID
 		}
 	}
 
-	// Pre-load immutable product versions referenced by plan items.
+	// Pre-load immutable product versions referenced by plan items (plus live versions on rollback for sqlRollbackFile).
 	pvCache := map[string]version.ProductVersion{}
 	if s.VersionService != nil {
 		verIDs := map[string]bool{}
@@ -600,6 +610,15 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID
 		for _, it := range preItems {
 			if it.ToVersionID != "" {
 				verIDs[it.ToVersionID] = true
+			}
+		}
+		if preProj.Scenario == ScenarioRollback && s.SiteService != nil {
+			if liveList, lerr := s.SiteService.ListLiveInventory(ctx, envID, preProj.Product, ""); lerr == nil {
+				for _, le := range liveList {
+					if le.VersionID != "" {
+						verIDs[le.VersionID] = true
+					}
+				}
 			}
 		}
 		for vid := range verIDs {
@@ -885,7 +904,17 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 
 		deps := d4StepDeps[g.StepKey]
 
-		stepType, inputObj, stepErr := buildStepSpecForItem(proj, first, pv, svcSpec, paramSnapshotID)
+		var fromPV *version.ProductVersion
+		if first.Action == ActionRollback && strings.TrimSpace(first.FromVersion) != "" {
+			for _, candidate := range pvCache {
+				if candidate.Version == first.FromVersion {
+					cp := candidate
+					fromPV = &cp
+					break
+				}
+			}
+		}
+		stepType, inputObj, stepErr := buildStepSpecForItem(proj, first, pv, svcSpec, fromPV, paramSnapshotID)
 		if stepErr != nil {
 			return execution.Run{}, 0, &GateError{
 				Status:  http.StatusUnprocessableEntity,
@@ -1062,7 +1091,7 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 	return run, overallTimeout, nil
 }
 
-func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, svcSpec version.ServiceSpec, paramSnapshotID string) (string, map[string]any, error) {
+func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, svcSpec version.ServiceSpec, fromPV *version.ProductVersion, paramSnapshotID string) (string, map[string]any, error) {
 	if it.TargetKind == "container" || svcSpec.DeployMode == "container" || svcSpec.ContainerManifest != "" {
 		if strings.TrimSpace(svcSpec.ContainerManifest) == "" {
 			return "", nil, fmt.Errorf("服务 %s 没有可执行的部署方式：容器服务缺少容器清单", it.ServiceName)
@@ -1083,6 +1112,42 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 		}, nil
 	}
 	if it.TargetKind == "database" || svcSpec.SQLFile != "" {
+		if it.Action == ActionRollback {
+			rbFile := ""
+			rbSourceDir := pv.SourceDir
+			fromSQLVer := it.FromVersion
+			if fromPV != nil {
+				for _, fsv := range fromPV.Services {
+					if fsv.Name == it.ServiceName {
+						if strings.TrimSpace(fsv.SQLVersion) != "" {
+							fromSQLVer = strings.TrimSpace(fsv.SQLVersion)
+						}
+						if strings.TrimSpace(fsv.SQLRollbackFile) != "" {
+							rbFile = strings.TrimSpace(fsv.SQLRollbackFile)
+							rbSourceDir = fromPV.SourceDir
+						}
+						break
+					}
+				}
+			}
+			if rbFile == "" && strings.TrimSpace(svcSpec.SQLRollbackFile) != "" {
+				rbFile = strings.TrimSpace(svcSpec.SQLRollbackFile)
+				rbSourceDir = pv.SourceDir
+			}
+			if rbFile == "" {
+				return "", nil, fmt.Errorf("数据库服务 %s 不自动回退：版本未提供回退脚本", it.ServiceName)
+			}
+			return "sqlTool", map[string]any{
+				"envId":                  proj.EnvID,
+				"serviceName":            it.ServiceName,
+				"sourceDir":              rbSourceDir,
+				"sqlFile":                rbFile,
+				"sqlVersion":             it.ToVersion,
+				"isRollback":             true,
+				"rollbackFromSqlVersion": fromSQLVer,
+				"paramSnapshotId":        paramSnapshotID,
+			}, nil
+		}
 		sqlVer := svcSpec.SQLVersion
 		if sqlVer == "" {
 			sqlVer = it.ToVersion

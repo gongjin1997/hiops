@@ -80,15 +80,17 @@ func (s *Server) buildExecutionAdapter() execution.TemplateStepAdapter {
 
 func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {
 	var in struct {
-		ServiceName     string `json:"serviceName"`
-		ParamSnapshotID string `json:"paramSnapshotId"`
-		ConnectionURL   string `json:"connectionUrl"`
-		Username        string `json:"username"`
-		Password        string `json:"password"`
-		SourceDir       string `json:"sourceDir"`
-		SQLFile         string `json:"sqlFile"`
-		SQLContent      string `json:"sqlContent"`
-		SQLVersion      string `json:"sqlVersion"`
+		ServiceName         string `json:"serviceName"`
+		ParamSnapshotID     string `json:"paramSnapshotId"`
+		ConnectionURL       string `json:"connectionUrl"`
+		Username            string `json:"username"`
+		Password            string `json:"password"`
+		SourceDir           string `json:"sourceDir"`
+		SQLFile             string `json:"sqlFile"`
+		SQLContent          string `json:"sqlContent"`
+		SQLVersion          string `json:"sqlVersion"`
+		IsRollback          bool   `json:"isRollback"`
+		RollbackFromVersion string `json:"rollbackFromSqlVersion"`
 	}
 	if err := json.Unmarshal(req.StepInput, &in); err != nil {
 		return execution.DispatchResult{}, fmt.Errorf("sqlTool 输入解析失败: %w", err)
@@ -164,7 +166,7 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 	sum := sha256.Sum256([]byte(sqlText))
 	digest := hex.EncodeToString(sum[:])
 
-	if strings.TrimSpace(in.SQLVersion) != "" {
+	if strings.TrimSpace(in.SQLVersion) != "" && !in.IsRollback {
 		if _, err := tx.ExecContext(runCtx, `CREATE TABLE IF NOT EXISTS hiops_sql_versions (
  sql_version text PRIMARY KEY, file_name text NOT NULL DEFAULT '', shasum text NOT NULL DEFAULT '',
  execute_type text NOT NULL DEFAULT 'delivery', execute_date text NOT NULL DEFAULT ''
@@ -184,7 +186,19 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 	if _, err := tx.ExecContext(runCtx, sqlText); err != nil {
 		return execution.DispatchResult{}, fmt.Errorf("执行 SQL 脚本失败: %w", err)
 	}
-	if strings.TrimSpace(in.SQLVersion) != "" {
+	if in.IsRollback {
+		if strings.TrimSpace(in.RollbackFromVersion) != "" {
+			if _, err := tx.ExecContext(runCtx, `CREATE TABLE IF NOT EXISTS hiops_sql_versions (
+ sql_version text PRIMARY KEY, file_name text NOT NULL DEFAULT '', shasum text NOT NULL DEFAULT '',
+ execute_type text NOT NULL DEFAULT 'delivery', execute_date text NOT NULL DEFAULT ''
+)`); err != nil {
+				return execution.DispatchResult{}, err
+			}
+			if _, err := tx.ExecContext(runCtx, `DELETE FROM hiops_sql_versions WHERE sql_version=$1`, strings.TrimSpace(in.RollbackFromVersion)); err != nil {
+				return execution.DispatchResult{}, err
+			}
+		}
+	} else if strings.TrimSpace(in.SQLVersion) != "" {
 		if _, err := tx.ExecContext(runCtx, `INSERT INTO hiops_sql_versions(sql_version, file_name, shasum, execute_type, execute_date)
  VALUES($1,$2,$3,'delivery',$4) ON CONFLICT(sql_version) DO UPDATE SET shasum=EXCLUDED.shasum, execute_date=EXCLUDED.execute_date`,
 			in.SQLVersion, filepath.Base(in.SQLFile), digest, time.Now().UTC().Format(time.RFC3339),
@@ -195,8 +209,12 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 	if err := tx.Commit(); err != nil {
 		return execution.DispatchResult{}, err
 	}
-	out, _ := json.Marshal(map[string]any{"sqlVersion": in.SQLVersion, "sha256": digest})
-	return execution.DispatchResult{Done: true, Status: execution.StatusSucceeded, Output: out, Message: "SQL 脚本在单事务内执行成功"}, nil
+	msg := "SQL 脚本在单事务内执行成功"
+	if in.IsRollback {
+		msg = "SQL 回退脚本在单事务内执行成功"
+	}
+	out, _ := json.Marshal(map[string]any{"sqlVersion": in.SQLVersion, "sha256": digest, "isRollback": in.IsRollback})
+	return execution.DispatchResult{Done: true, Status: execution.StatusSucceeded, Output: out, Message: msg}, nil
 }
 
 type kernelPQDialer struct{ ctx context.Context }

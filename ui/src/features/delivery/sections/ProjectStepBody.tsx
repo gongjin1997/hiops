@@ -418,6 +418,14 @@ function PrecheckStep({
           }))}
         />
       )}
+      {(project.skippedRollbackDatabases ?? []).length > 0 && (
+        <Notice type="error">{D.precheck.rollbackSkippedDBs(project.skippedRollbackDatabases ?? [])}</Notice>
+      )}
+      {(project.warnings ?? []).map((w, idx) => (
+        <Notice key={idx} type="warning">
+          {w}
+        </Notice>
+      ))}
       <DataTable<PlanItem>
         columns={[
           { key: "seq", title: D.precheck.planCols.seq, width: 64, dataIndex: "seq" },

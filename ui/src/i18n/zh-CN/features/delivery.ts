@@ -149,6 +149,7 @@ export const delivery = {
     ran: "检查已完成",
     planPreview: "计划预览",
     rolloutTitle: "服务滚动分批策略",
+    rollbackSkippedDBs: (dbs: string[]) => `回滚不会回退以下数据库：${dbs.join("、")}`,
     results: "检查结果",
     viewTable: "表格",
     viewHex: "蜂窝",

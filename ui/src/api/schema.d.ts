@@ -316,9 +316,11 @@ export interface DeliveryPlan {
   rolloutPolicies?: ServiceRolloutSummary[];
   scenario?: string;
   skippedCount?: number;
+  skippedRollbackDatabases?: string[];
   suggestedTimeoutSeconds?: number;
   targetVersion?: string;
   targetVersionId?: string;
+  warnings?: string[];
 }
 
 export interface DeliveryProjectV2 {
@@ -816,6 +818,7 @@ export interface Project {
   scenario?: string;
   scenarioLabel?: string;
   selectedServices?: string[];
+  skippedRollbackDatabases?: string[];
   stageCount?: number;
   status?: string;
   stepTree?: StepNode[];
@@ -825,6 +828,7 @@ export interface Project {
   targetVersionId?: string;
   updatedAt?: string;
   waivers?: StepWaiver[];
+  warnings?: string[];
 }
 
 export interface ProjectSummary {
@@ -1011,6 +1015,7 @@ export interface ServiceSpec {
   failurePolicy?: FailurePolicySpec;
   name?: string;
   sqlFile?: string;
+  sqlRollbackFile?: string;
   sqlVersion?: string;
   templateDoc?: Record<string, unknown>;
   templateRef?: string;
@@ -1353,6 +1358,7 @@ export interface VersionServiceSpec {
   failurePolicy?: VersionFailurePolicySpec;
   name?: string;
   sqlFile?: string;
+  sqlRollbackFile?: string;
   sqlVersion?: string;
   templateDoc?: Record<string, unknown>;
   templateRef?: string;
@@ -1389,9 +1395,11 @@ export interface WorkflowDeliveryPlan {
   rolloutPolicies?: ServiceRolloutSummary[];
   scenario?: string;
   skippedCount?: number;
+  skippedRollbackDatabases?: string[];
   suggestedTimeoutSeconds?: number;
   targetVersion?: string;
   targetVersionId?: string;
+  warnings?: string[];
 }
 
 export interface WorkflowPlanItem {
@@ -1460,6 +1468,7 @@ export interface WorkflowProject {
   scenario?: string;
   scenarioLabel?: string;
   selectedServices?: string[];
+  skippedRollbackDatabases?: string[];
   stageCount?: number;
   status?: string;
   stepTree?: WorkflowStepNode[];
@@ -1469,6 +1478,7 @@ export interface WorkflowProject {
   targetVersionId?: string;
   updatedAt?: string;
   waivers?: WorkflowStepWaiver[];
+  warnings?: string[];
 }
 
 export interface WorkflowProjectSummary {

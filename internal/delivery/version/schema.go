@@ -155,3 +155,11 @@ ALTER TABLE delivery_version_scripts
 ALTER TABLE delivery_v2_plan_items
   ADD COLUMN IF NOT EXISTS script_name text NOT NULL DEFAULT '';
 `
+
+// SQLRollbackSchema (Migration v164, B12) adds optional sql_rollback_file declaration
+// for database services so rollbacks execute an explicit rollback SQL script instead of
+// falsely idempotent-skipping the old forward SQL.
+const SQLRollbackSchema = `
+ALTER TABLE delivery_version_services
+  ADD COLUMN IF NOT EXISTS sql_rollback_file text NOT NULL DEFAULT '';
+`

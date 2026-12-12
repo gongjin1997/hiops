@@ -236,11 +236,11 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_version_services(
  id, version_id, service_name, app, tier, depends_on, deploy_mode, template_ref, template_doc,
  artifact_refs, default_replicas, default_spec, deploy_timeout_seconds, failure_policy, checks,
- sql_file, sql_version, container_manifest, position
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
+ sql_file, sql_rollback_file, sql_version, container_manifest, position
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
 			store.UID(), verID, svc.Name, svc.App, svc.Tier, depsJSON, svc.DeployMode, svc.TemplateRef, tplDoc,
 			artRefsJSON, svc.DefaultReplicas, specJSON, svc.DeployTimeoutSeconds, polJSON, checksJSON,
-			svc.SQLFile, svc.SQLVersion, svc.ContainerManifest, pos,
+			svc.SQLFile, svc.SQLRollbackFile, svc.SQLVersion, svc.ContainerManifest, pos,
 		); err != nil {
 			return ProductVersion{}, err
 		}
@@ -478,7 +478,7 @@ FROM delivery_product_versions WHERE id=$1`, versionID).Scan(
 	sRows, err := s.DB.QueryContext(ctx, `SELECT
  service_name, app, tier, depends_on, deploy_mode, template_ref, template_doc,
  artifact_refs, default_replicas, default_spec, deploy_timeout_seconds, failure_policy, checks,
- sql_file, sql_version, container_manifest
+ sql_file, sql_rollback_file, sql_version, container_manifest
 FROM delivery_version_services WHERE version_id=$1 ORDER BY position ASC, service_name ASC`, versionID)
 	if err != nil {
 		return ProductVersion{}, err
@@ -488,7 +488,7 @@ FROM delivery_version_services WHERE version_id=$1 ORDER BY position ASC, servic
 		var depsRaw, tplRaw, artRaw, specRaw, polRaw, chkRaw []byte
 		if err := sRows.Scan(&sv.Name, &sv.App, &sv.Tier, &depsRaw, &sv.DeployMode, &sv.TemplateRef, &tplRaw,
 			&artRaw, &sv.DefaultReplicas, &specRaw, &sv.DeployTimeoutSeconds, &polRaw, &chkRaw,
-			&sv.SQLFile, &sv.SQLVersion, &sv.ContainerManifest); err != nil {
+			&sv.SQLFile, &sv.SQLRollbackFile, &sv.SQLVersion, &sv.ContainerManifest); err != nil {
 			sRows.Close()
 			return ProductVersion{}, err
 		}

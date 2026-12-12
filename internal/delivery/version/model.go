@@ -94,6 +94,7 @@ type ServiceSpec struct {
 	FailurePolicy        FailurePolicySpec `json:"failurePolicy,omitempty"`
 	Checks               []CheckSpec       `json:"checks,omitempty"`
 	SQLFile              string            `json:"sqlFile,omitempty"`
+	SQLRollbackFile      string            `json:"sqlRollbackFile,omitempty"`
 	SQLVersion           string            `json:"sqlVersion,omitempty"`
 	ContainerManifest    string            `json:"containerManifest,omitempty"`
 }
