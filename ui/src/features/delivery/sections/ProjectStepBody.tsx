@@ -410,6 +410,14 @@ function PrecheckStep({
           ]}
         />
       )}
+      {(project.rolloutPolicies ?? []).length > 0 && (
+        <KeyValueStrip
+          items={(project.rolloutPolicies ?? []).map((rp) => ({
+            label: `${rp.serviceName} (${rp.tier})`,
+            value: rp.summary,
+          }))}
+        />
+      )}
       <DataTable<PlanItem>
         columns={[
           { key: "seq", title: D.precheck.planCols.seq, width: 64, dataIndex: "seq" },

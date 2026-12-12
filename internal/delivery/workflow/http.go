@@ -315,12 +315,28 @@ func (s *Service) handleProjectAction(w http.ResponseWriter, r *http.Request) {
 			httpx.RespondReleaseError(w, err)
 			return
 		}
+		var fe httpx.FieldErrors
 		if req.OverallTimeoutSeconds != 0 && (req.OverallTimeoutSeconds < 60 || req.OverallTimeoutSeconds > MaxOverallTimeoutSeconds) {
-			httpx.FailField(w, "overallTimeoutSeconds", "整体超时秒数必须在 60 到 86400 之间")
+			fe.Add("overallTimeoutSeconds", "整体超时秒数必须在 60 到 86400 之间")
+		}
+		if req.BatchSize != nil && *req.BatchSize < 0 {
+			fe.Add("batchSize", "每批主机数不能小于 0")
+		}
+		if req.MaxConcurrency != nil && *req.MaxConcurrency < 0 {
+			fe.Add("maxConcurrency", "最大并发数不能小于 0")
+		}
+		if req.FailureTolerancePercent != nil && (*req.FailureTolerancePercent < 0 || *req.FailureTolerancePercent > 100) {
+			fe.Add("failureTolerancePercent", "失败容错百分比必须在 0 到 100 之间")
+		}
+		if fe.Any() {
+			httpx.FailFields(w, fe.List())
 			return
 		}
 		proj, err := s.StartExecution(r.Context(), envID, projectID, req.ApprovedChangeID, actor.ID, actor.Username, actor.SubjectType, ExecutionOverrides{
-			OverallTimeoutSeconds: req.OverallTimeoutSeconds,
+			OverallTimeoutSeconds:   req.OverallTimeoutSeconds,
+			BatchSize:               req.BatchSize,
+			MaxConcurrency:          req.MaxConcurrency,
+			FailureTolerancePercent: req.FailureTolerancePercent,
 		})
 		if err != nil {
 			writeWorkflowErr(w, err)
@@ -346,12 +362,28 @@ func (s *Service) handleProjectAction(w http.ResponseWriter, r *http.Request) {
 			httpx.RespondReleaseError(w, err)
 			return
 		}
+		var fe httpx.FieldErrors
 		if req.OverallTimeoutSeconds != 0 && (req.OverallTimeoutSeconds < 60 || req.OverallTimeoutSeconds > MaxOverallTimeoutSeconds) {
-			httpx.FailField(w, "overallTimeoutSeconds", "整体超时秒数必须在 60 到 86400 之间")
+			fe.Add("overallTimeoutSeconds", "整体超时秒数必须在 60 到 86400 之间")
+		}
+		if req.BatchSize != nil && *req.BatchSize < 0 {
+			fe.Add("batchSize", "每批主机数不能小于 0")
+		}
+		if req.MaxConcurrency != nil && *req.MaxConcurrency < 0 {
+			fe.Add("maxConcurrency", "最大并发数不能小于 0")
+		}
+		if req.FailureTolerancePercent != nil && (*req.FailureTolerancePercent < 0 || *req.FailureTolerancePercent > 100) {
+			fe.Add("failureTolerancePercent", "失败容错百分比必须在 0 到 100 之间")
+		}
+		if fe.Any() {
+			httpx.FailFields(w, fe.List())
 			return
 		}
 		proj, err := s.RetryFailed(r.Context(), envID, projectID, req.UseLatestParams, actor.ID, actor.Username, actor.SubjectType, ExecutionOverrides{
-			OverallTimeoutSeconds: req.OverallTimeoutSeconds,
+			OverallTimeoutSeconds:   req.OverallTimeoutSeconds,
+			BatchSize:               req.BatchSize,
+			MaxConcurrency:          req.MaxConcurrency,
+			FailureTolerancePercent: req.FailureTolerancePercent,
 		})
 		if err != nil {
 			writeWorkflowErr(w, err)

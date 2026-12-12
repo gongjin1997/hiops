@@ -665,8 +665,12 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 		}
 		if toleranceExceeded && st.Policy.EffectiveCancelOthers() {
 			// Cancel remaining pending targets in this step when fail-fast tolerance exceeded.
-			res, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, error_message='同步骤失败数超过容错阈值，取消后续目标', finished_at=$3, updated_at=$3
- WHERE step_id=$1 AND status='pending'`, st.ID, StatusCancelled, now)
+			cancelReason := "同步骤失败数超过容错阈值，取消后续目标"
+			if st.Policy.BatchSize > 0 {
+				cancelReason = "因前批失败未执行"
+			}
+			res, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, error_message=$4, finished_at=$3, updated_at=$3
+ WHERE step_id=$1 AND status='pending'`, st.ID, StatusCancelled, now, cancelReason)
 			if err != nil {
 				return false, err
 			}
@@ -675,6 +679,9 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 				for ti := range st.Targets {
 					if st.Targets[ti].Status == StatusPending {
 						st.Targets[ti].Status = StatusCancelled
+						st.Targets[ti].ErrorMessage = cancelReason
+						finished := now
+						st.Targets[ti].FinishedAt = &finished
 						phase1TerminalTargets = append(phase1TerminalTargets, st.Targets[ti].ID)
 					}
 				}

@@ -3,7 +3,11 @@ package workflow_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -165,4 +169,258 @@ func TestB10DynamicOverallTimeoutAndOverridePostgres(t *testing.T) {
 		t.Fatalf("B10: expected event payload to record 9900 & overridden=true, got %s", evPayload)
 	}
 	_ = waitProjectSettled(t, h, p2.ID, 30*time.Second)
+}
+
+// TestB11RollingBatchesFailStopAndBatchSize2Postgres verifies all 3 B11 requirements:
+//  1. Upgrading a 4-host service merges into ONE sendArtifact step (parallel) + ONE rolling script step
+//     (default batchSize=1), showing "共 4 台，每批 1 台，失败超过 0% 停止" and running hosts strictly one-by-one;
+//  2. When host 2 fails, hosts 3 and 4 do NOT run and receive status=cancelled + error="因前批失败未执行";
+//  3. Manifest batchSize=2 runs 2 hosts per batch (batch_index 0,0,1,1).
+func TestB11RollingBatchesFailStopAndBatchSize2Postgres(t *testing.T) {
+	ctx := context.Background()
+	h := sampleproduct.NewClusterHarness(t, 4)
+	hosts := h.AgentNames()
+	markerDir := t.TempDir()
+
+	// Base 1.0.0 deploy (parallel across 4 hosts).
+	art100 := "order-api-1.0.0\n"
+	sc100 := "#!/bin/sh\nset -eu\necho install-1.0.0\n"
+	rel100 := writeManifestFixture(t, h.KitRoot, "b11/1.0.0", map[string]any{
+		"formatVersion": 2,
+		"product":       "b11-prod",
+		"name":          "滚动分批测试产品",
+		"version":       "1.0.0",
+		"artifactory": []map[string]any{{
+			"id": "a1", "type": "package", "name": "order-api.conf", "service_name": "order-api", "version": "1.0.0",
+			"path": "/order-api.conf", "checksum_sha256": sha256Hex(art100), "size": len(art100),
+		}},
+		"services": []map[string]any{{
+			"name": "order-api", "app": "b11-prod", "tier": "M3", "deployMode": "release",
+			"artifactRefs": []string{"a1"}, "defaultReplicas": 4, "deployTimeoutSeconds": 120,
+			"failurePolicy": map[string]any{"retryCount": 0},
+		}},
+		"scripts": []map[string]any{{
+			"name": "b11-order-install", "service": "order-api", "action": "install", "type": "shell",
+			"path": "/install.sh", "sha256": sha256Hex(sc100),
+		}},
+	}, map[string]string{"/order-api.conf": art100, "/install.sh": sc100})
+
+	var v100 version.ProductVersion
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel100}, http.StatusCreated, &v100)
+	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
+		"product": "b11-prod", "versionId": v100.ID,
+		"bindings": []map[string]any{{
+			"serviceName": "order-api", "targetEnvironment": "staging", "hosts": hosts, "replicas": 4,
+		}},
+	}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v100.ID}, http.StatusCreated, nil)
+
+	var pInit workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
+		"name": "b11-init-1.0.0", "product": "b11-prod", "scenario": workflow.ScenarioDeploy, "targetVersionId": v100.ID,
+	}, http.StatusCreated, &pInit)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pInit.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pInit.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
+	if sInit := waitProjectSettled(t, h, pInit.ID, 45*time.Second); sInit.Status != workflow.StatusPendingAcceptance {
+		t.Fatalf("B11 init deploy failed: status=%s items=%+v", sInit.Status, sInit.PlanItems)
+	}
+
+	// ---- Case 1: 4-host rolling upgrade (default batchSize=1) runs strictly one-by-one ----
+	art110 := "order-api-1.1.0\n"
+	sc110 := fmt.Sprintf("#!/bin/sh\nset -eu\nS=$(date +%%s%%3N)\nsleep 0.35\nE=$(date +%%s%%3N)\nprintf '%%s %%s %%s\\n' \"$HIOPS_HOST\" \"$S\" \"$E\" >> %s/roll1.log\n", markerDir)
+	rel110 := writeManifestFixture(t, h.KitRoot, "b11/1.1.0", map[string]any{
+		"formatVersion": 2,
+		"product":       "b11-prod",
+		"name":          "滚动分批测试产品",
+		"version":       "1.1.0",
+		"artifactory": []map[string]any{{
+			"id": "a1", "type": "package", "name": "order-api.conf", "service_name": "order-api", "version": "1.1.0",
+			"path": "/order-api.conf", "checksum_sha256": sha256Hex(art110), "size": len(art110),
+		}},
+		"services": []map[string]any{{
+			"name": "order-api", "app": "b11-prod", "tier": "M3", "deployMode": "release",
+			"artifactRefs": []string{"a1"}, "defaultReplicas": 4, "deployTimeoutSeconds": 120,
+			"failurePolicy": map[string]any{"retryCount": 0},
+		}},
+		"scripts": []map[string]any{
+			{"name": "b11-order-inst-110", "service": "order-api", "action": "install", "type": "shell", "path": "/install.sh", "sha256": sha256Hex(sc100)},
+			{"name": "b11-order-upg-110", "service": "order-api", "action": "upgrade", "type": "shell", "path": "/upgrade.sh", "sha256": sha256Hex(sc110)},
+		},
+	}, map[string]string{"/order-api.conf": art110, "/install.sh": sc100, "/upgrade.sh": sc110})
+
+	var v110 version.ProductVersion
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel110}, http.StatusCreated, &v110)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v110.ID}, http.StatusCreated, nil)
+
+	var pRoll workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
+		"name": "b11-roll-1.1.0", "product": "b11-prod", "scenario": workflow.ScenarioUpgrade, "targetVersionId": v110.ID,
+	}, http.StatusCreated, &pRoll)
+	var planRoll workflow.DeliveryPlan
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRoll.ID+"/actions/plan", map[string]any{}, http.StatusOK, &planRoll)
+	if len(planRoll.RolloutPolicies) != 1 || planRoll.RolloutPolicies[0].Summary != "共 4 台，每批 1 台，失败超过 0% 停止" {
+		t.Fatalf("B11 Case 1: unexpected rollout summary: %+v", planRoll.RolloutPolicies)
+	}
+	var startedRoll workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRoll.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &startedRoll)
+
+	// Assert merged steps: 1 sendArtifact (batchSize=0) + 1 script (batchSize=1) across 4 targets!
+	var stepCount, artStepCount int
+	_ = h.DB.QueryRowContext(ctx, `SELECT count(*) FROM exec_steps WHERE run_id=$1 AND executor_type='script'`, startedRoll.ExecutionRunID).Scan(&stepCount)
+	_ = h.DB.QueryRowContext(ctx, `SELECT count(*) FROM exec_steps WHERE run_id=$1 AND executor_type='sendArtifact'`, startedRoll.ExecutionRunID).Scan(&artStepCount)
+	if stepCount != 1 || artStepCount != 1 {
+		t.Fatalf("B11 Case 1: expected 1 merged script step + 1 merged sendArtifact step, got script=%d sendArtifact=%d", stepCount, artStepCount)
+	}
+	settledRoll := waitProjectSettled(t, h, pRoll.ID, 60*time.Second)
+	if settledRoll.Status != workflow.StatusPendingAcceptance {
+		t.Fatalf("B11 Case 1: rolling upgrade failed: %+v", settledRoll.PlanItems)
+	}
+	// Verify sequential non-overlapping target start/finish times across the 4 hosts!
+	rows, err := h.DB.QueryContext(ctx, `SELECT t.ordinal, t.batch_index, t.started_at, t.finished_at
+FROM exec_targets t JOIN exec_steps s ON s.id=t.step_id
+WHERE s.run_id=$1 AND s.executor_type='script' ORDER BY t.ordinal ASC`, startedRoll.ExecutionRunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var prevFinish time.Time
+	var count int
+	for rows.Next() {
+		var ord, bIdx int
+		var st, fn time.Time
+		if err := rows.Scan(&ord, &bIdx, &st, &fn); err != nil {
+			t.Fatal(err)
+		}
+		if bIdx != ord {
+			t.Fatalf("B11 Case 1: expected batch_index=%d for ordinal=%d (batchSize=1), got %d", ord, ord, bIdx)
+		}
+		if count > 0 && st.Before(prevFinish) {
+			t.Fatalf("B11 Case 1: host ordinal %d started (%s) BEFORE previous host finished (%s)!", ord, st, prevFinish)
+		}
+		prevFinish = fn
+		count++
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if count != 4 {
+		t.Fatalf("B11 Case 1: expected 4 targets, got %d", count)
+	}
+
+	// ---- Case 2: Host 2 fails -> hosts 3 & 4 never run & status=cancelled + "因前批失败未执行" ----
+	failHost := hosts[1]
+	art120 := "order-api-1.2.0\n"
+	sc120 := fmt.Sprintf("#!/bin/sh\nset -eu\ntouch %s/ran-$HIOPS_HOST\nif [ \"$HIOPS_HOST\" = \"%s\" ]; then echo boom >&2; exit 1; fi\necho ok-$HIOPS_HOST\n", markerDir, failHost)
+	rel120 := writeManifestFixture(t, h.KitRoot, "b11/1.2.0", map[string]any{
+		"formatVersion": 2,
+		"product":       "b11-prod",
+		"name":          "滚动分批测试产品",
+		"version":       "1.2.0",
+		"artifactory": []map[string]any{{
+			"id": "a1", "type": "package", "name": "order-api.conf", "service_name": "order-api", "version": "1.2.0",
+			"path": "/order-api.conf", "checksum_sha256": sha256Hex(art120), "size": len(art120),
+		}},
+		"services": []map[string]any{{
+			"name": "order-api", "app": "b11-prod", "tier": "M3", "deployMode": "release",
+			"artifactRefs": []string{"a1"}, "defaultReplicas": 4, "deployTimeoutSeconds": 120,
+			"failurePolicy": map[string]any{"retryCount": 0, "failureTolerancePercent": 0},
+		}},
+		"scripts": []map[string]any{
+			{"name": "b11-order-inst-120", "service": "order-api", "action": "install", "type": "shell", "path": "/install.sh", "sha256": sha256Hex(sc100)},
+			{"name": "b11-order-upg-120", "service": "order-api", "action": "upgrade", "type": "shell", "path": "/upgrade.sh", "sha256": sha256Hex(sc120)},
+		},
+	}, map[string]string{"/order-api.conf": art120, "/install.sh": sc100, "/upgrade.sh": sc120})
+
+	var v120 version.ProductVersion
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel120}, http.StatusCreated, &v120)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v120.ID}, http.StatusCreated, nil)
+
+	var pFail workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
+		"name": "b11-fail-stop-1.2.0", "product": "b11-prod", "scenario": workflow.ScenarioUpgrade, "targetVersionId": v120.ID,
+	}, http.StatusCreated, &pFail)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pFail.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pFail.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
+	settledFail := waitProjectSettled(t, h, pFail.ID, 60*time.Second)
+	if settledFail.Status != workflow.StatusFailed {
+		t.Fatalf("B11 Case 2: expected failed project, got %s", settledFail.Status)
+	}
+	byHost := map[string]workflow.PlanItem{}
+	for _, it := range settledFail.PlanItems {
+		byHost[it.TargetKey] = it
+	}
+	if byHost[hosts[0]].ExecutionStatus != "succeeded" || byHost[hosts[1]].ExecutionStatus != "failed" {
+		t.Fatalf("B11 Case 2: expected host0=succeeded, host1=failed; got h0=%s h1=%s", byHost[hosts[0]].ExecutionStatus, byHost[hosts[1]].ExecutionStatus)
+	}
+	for _, hSkipped := range []string{hosts[2], hosts[3]} {
+		it := byHost[hSkipped]
+		if it.ExecutionStatus != "cancelled" || !strings.Contains(it.LastError, "因前批失败未执行") {
+			t.Fatalf("B11 Case 2: expected %s cancelled with '因前批失败未执行', got status=%q err=%q", hSkipped, it.ExecutionStatus, it.LastError)
+		}
+		if _, err := os.Stat(filepath.Join(markerDir, "ran-"+hSkipped)); err == nil {
+			t.Fatalf("B11 Case 2: host %s MUST NOT have executed after batch 2 failed!", hSkipped)
+		}
+	}
+
+	// ---- Case 3: Manifest batchSize=2 runs 2 hosts per batch (batch_index 0,0,1,1) ----
+	art130 := "order-api-1.3.0\n"
+	sc130 := "#!/bin/sh\nset -eu\necho ok-1.3.0\n"
+	rel130 := writeManifestFixture(t, h.KitRoot, "b11/1.3.0", map[string]any{
+		"formatVersion": 2,
+		"product":       "b11-prod",
+		"name":          "滚动分批测试产品",
+		"version":       "1.3.0",
+		"artifactory": []map[string]any{{
+			"id": "a1", "type": "package", "name": "order-api.conf", "service_name": "order-api", "version": "1.3.0",
+			"path": "/order-api.conf", "checksum_sha256": sha256Hex(art130), "size": len(art130),
+		}},
+		"services": []map[string]any{{
+			"name": "order-api", "app": "b11-prod", "tier": "M3", "deployMode": "release",
+			"artifactRefs": []string{"a1"}, "defaultReplicas": 4, "deployTimeoutSeconds": 120,
+			"failurePolicy": map[string]any{"retryCount": 0, "batchSize": 2},
+		}},
+		"scripts": []map[string]any{
+			{"name": "b11-order-inst-130", "service": "order-api", "action": "install", "type": "shell", "path": "/install.sh", "sha256": sha256Hex(sc100)},
+			{"name": "b11-order-upg-130", "service": "order-api", "action": "upgrade", "type": "shell", "path": "/upgrade.sh", "sha256": sha256Hex(sc130)},
+		},
+	}, map[string]string{"/order-api.conf": art130, "/install.sh": sc100, "/upgrade.sh": sc130})
+
+	var v130 version.ProductVersion
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel130}, http.StatusCreated, &v130)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v130.ID}, http.StatusCreated, nil)
+
+	var pB2 workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
+		"name": "b11-batch2-1.3.0", "product": "b11-prod", "scenario": workflow.ScenarioUpgrade, "targetVersionId": v130.ID,
+	}, http.StatusCreated, &pB2)
+	var planB2 workflow.DeliveryPlan
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pB2.ID+"/actions/plan", map[string]any{}, http.StatusOK, &planB2)
+	if len(planB2.RolloutPolicies) != 1 || planB2.RolloutPolicies[0].Summary != "共 4 台，每批 2 台，失败超过 0% 停止" {
+		t.Fatalf("B11 Case 3: unexpected batchSize=2 summary: %+v", planB2.RolloutPolicies)
+	}
+	var startedB2 workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pB2.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &startedB2)
+	settledB2 := waitProjectSettled(t, h, pB2.ID, 45*time.Second)
+	if settledB2.Status != workflow.StatusPendingAcceptance {
+		t.Fatalf("B11 Case 3: batchSize=2 upgrade failed: %+v", settledB2.PlanItems)
+	}
+	bRows, err := h.DB.QueryContext(ctx, `SELECT batch_index FROM exec_targets t JOIN exec_steps s ON s.id=t.step_id
+WHERE s.run_id=$1 AND s.executor_type='script' ORDER BY ordinal ASC`, startedB2.ExecutionRunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bRows.Close()
+	var batches []int
+	for bRows.Next() {
+		var b int
+		_ = bRows.Scan(&b)
+		batches = append(batches, b)
+	}
+	if err := bRows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	wantBatches := []int{0, 0, 1, 1}
+	if len(batches) != 4 || batches[0] != wantBatches[0] || batches[1] != wantBatches[1] || batches[2] != wantBatches[2] || batches[3] != wantBatches[3] {
+		t.Fatalf("B11 Case 3: expected batch_index=%v, got %v", wantBatches, batches)
+	}
 }

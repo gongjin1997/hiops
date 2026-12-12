@@ -46,6 +46,9 @@ export function ProjectDetailPage() {
   const qc = useQueryClient();
   const [startOpen, setStartOpen] = useState(false);
   const [startTimeoutSec, setStartTimeoutSec] = useState<number>(3600);
+  const [startBatchSize, setStartBatchSize] = useState<number | undefined>(undefined);
+  const [startMaxConc, setStartMaxConc] = useState<number | undefined>(undefined);
+  const [startFailTol, setStartFailTol] = useState<number | undefined>(undefined);
   const [retryOpen, setRetryOpen] = useState(false);
   const [retryUseLatest, setRetryUseLatest] = useState(false);
 
@@ -71,18 +74,36 @@ export function ProjectDetailPage() {
   }, [env, id, streaming, qc]);
 
   const act = useAction(
-    (payload: string | { action: string; useLatestParams?: boolean; confirmEnvironment?: string; overallTimeoutSeconds?: number }) =>
+    (
+      payload:
+        | string
+        | {
+            action: string;
+            useLatestParams?: boolean;
+            confirmEnvironment?: string;
+            overallTimeoutSeconds?: number;
+            batchSize?: number;
+            maxConcurrency?: number;
+            failureTolerancePercent?: number;
+          },
+    ) =>
       typeof payload === "string"
         ? executeProjectAction(env, id ?? "", payload)
         : executeProjectAction(env, id ?? "", payload.action, {
             useLatestParams: payload.useLatestParams,
             confirmEnvironment: payload.confirmEnvironment,
             overallTimeoutSeconds: payload.overallTimeoutSeconds,
+            batchSize: payload.batchSize,
+            maxConcurrency: payload.maxConcurrency,
+            failureTolerancePercent: payload.failureTolerancePercent,
           }),
     {
       invalidate: [deliveryKeys.project(env, id ?? ""), deliveryKeys.projects(env)],
       onSuccess: () => {
         setStartOpen(false);
+        setStartBatchSize(undefined);
+        setStartMaxConc(undefined);
+        setStartFailTol(undefined);
         setRetryOpen(false);
         setRetryUseLatest(false);
       },
@@ -168,6 +189,9 @@ export function ProjectDetailPage() {
           loading={act.isPending}
           onClick={() => {
             setStartTimeoutSec(project.suggestedTimeoutSeconds ?? 3600);
+            setStartBatchSize(undefined);
+            setStartMaxConc(undefined);
+            setStartFailTol(undefined);
             setStartOpen(true);
           }}
         >
@@ -248,6 +272,9 @@ export function ProjectDetailPage() {
           const payload = {
             action: "start",
             overallTimeoutSeconds: chosen,
+            batchSize: startBatchSize,
+            maxConcurrency: startMaxConc,
+            failureTolerancePercent: startFailTol,
             confirmEnvironment: prod.confirmEnvironment,
           };
           if (prod.isProd) {
@@ -277,6 +304,15 @@ export function ProjectDetailPage() {
                 value={startTimeoutSec}
                 onChange={(v) => setStartTimeoutSec(typeof v === "number" ? v : project.suggestedTimeoutSeconds ?? 3600)}
               />
+            </Form.Item>
+            <Form.Item label={DT.batchSizeLabel}>
+              <InputNumber min={1} max={1000} value={startBatchSize} onChange={(v) => setStartBatchSize(typeof v === "number" ? v : undefined)} />
+            </Form.Item>
+            <Form.Item label={DT.maxConcurrencyLabel}>
+              <InputNumber min={1} max={1000} value={startMaxConc} onChange={(v) => setStartMaxConc(typeof v === "number" ? v : undefined)} />
+            </Form.Item>
+            <Form.Item label={DT.failureToleranceLabel}>
+              <InputNumber min={0} max={100} value={startFailTol} onChange={(v) => setStartFailTol(typeof v === "number" ? v : undefined)} />
             </Form.Item>
           </Form>
         </VStack>

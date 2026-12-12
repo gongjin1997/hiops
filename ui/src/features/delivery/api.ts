@@ -103,6 +103,16 @@ export interface StepWaiver {
   createdAt: string;
 }
 
+export interface ServiceRolloutSummary {
+  serviceName: string;
+  tier: string;
+  instanceCount: number;
+  batchSize: number;
+  maxConcurrency: number;
+  failureTolerancePercent: number;
+  summary: string;
+}
+
 export interface DeliveryProject {
   id: string;
   envId: string;
@@ -135,6 +145,7 @@ export interface DeliveryProject {
   allowedActions?: string[];
   acceptanceReportId?: string;
   suggestedTimeoutSeconds?: number;
+  rolloutPolicies?: ServiceRolloutSummary[];
   summary?: ProjectSummary;
 }
 
@@ -150,6 +161,7 @@ export interface DeliveryPlan {
   executableCount: number;
   skippedCount: number;
   suggestedTimeoutSeconds?: number;
+  rolloutPolicies?: ServiceRolloutSummary[];
   items: PlanItem[];
 }
 
@@ -235,6 +247,9 @@ export const executeProjectAction = (
     useLatestParams?: boolean;
     confirmEnvironment?: string;
     overallTimeoutSeconds?: number;
+    batchSize?: number;
+    maxConcurrency?: number;
+    failureTolerancePercent?: number;
   } = {},
 ) => api.post<DeliveryProject | AcceptanceReport>(envApi(env, `/delivery/projects/${enc(id)}/actions/${enc(action)}`), body, { idempotencyKey: newIdempotencyKey() });
 

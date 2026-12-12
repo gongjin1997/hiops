@@ -273,7 +273,9 @@ func (s *Service) GetProject(ctx context.Context, envID, projectID string) (Proj
 	if s.DB.QueryRowContext(ctx, `SELECT id FROM delivery_acceptance_reports WHERE project_id=$1`, projectID).Scan(&repID) == nil {
 		proj.AcceptanceReportID = repID
 	}
-	proj.SuggestedTimeoutSeconds = s.computeSuggestedTimeout(ctx, proj, items, nil)
+	svcSpecs := s.loadServiceSpecsForPlan(ctx, proj, items, nil)
+	proj.SuggestedTimeoutSeconds = ComputeOverallTimeoutSeconds(proj.Scenario, items, svcSpecs, 0)
+	proj.RolloutPolicies = ComputeRolloutPolicies(proj.Scenario, items, svcSpecs, ExecutionOverrides{})
 	return proj, nil
 }
 
@@ -365,6 +367,7 @@ func (s *Service) GeneratePlan(ctx context.Context, envID, projectID string, for
 		"executable": execCount,
 		"skipped":    skipCount,
 	})
+	svcSpecs := s.loadServiceSpecsForPlan(ctx, proj, items, map[string]version.ProductVersion{pv.ID: pv})
 	return DeliveryPlan{
 		ProjectID:               projectID,
 		EnvID:                   envID,
@@ -376,7 +379,8 @@ func (s *Service) GeneratePlan(ctx context.Context, envID, projectID string, for
 		Frozen:                  false,
 		ExecutableCount:         execCount,
 		SkippedCount:            skipCount,
-		SuggestedTimeoutSeconds: s.computeSuggestedTimeout(ctx, proj, items, map[string]version.ProductVersion{pv.ID: pv}),
+		SuggestedTimeoutSeconds: ComputeOverallTimeoutSeconds(proj.Scenario, items, svcSpecs, 0),
+		RolloutPolicies:         ComputeRolloutPolicies(proj.Scenario, items, svcSpecs, ExecutionOverrides{}),
 		Items:                   items,
 	}, nil
 }
@@ -392,6 +396,7 @@ func (s *Service) GetPlan(ctx context.Context, envID, projectID string) (Deliver
 		return DeliveryPlan{}, err
 	}
 	execCount, skipCount := countPlanActions(items)
+	svcSpecs := s.loadServiceSpecsForPlan(ctx, proj, items, nil)
 	return DeliveryPlan{
 		ProjectID:               projectID,
 		EnvID:                   envID,
@@ -403,7 +408,8 @@ func (s *Service) GetPlan(ctx context.Context, envID, projectID string) (Deliver
 		Frozen:                  proj.PlanFrozen,
 		ExecutableCount:         execCount,
 		SkippedCount:            skipCount,
-		SuggestedTimeoutSeconds: s.computeSuggestedTimeout(ctx, proj, items, nil),
+		SuggestedTimeoutSeconds: ComputeOverallTimeoutSeconds(proj.Scenario, items, svcSpecs, 0),
+		RolloutPolicies:         ComputeRolloutPolicies(proj.Scenario, items, svcSpecs, ExecutionOverrides{}),
 		Items:                   items,
 	}, nil
 }
@@ -533,6 +539,7 @@ func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, fo
 		"executable":    execCount,
 		"skipped":       skipCount,
 	})
+	svcSpecs := s.loadServiceSpecsForPlan(ctx, lockedProj, allItems, map[string]version.ProductVersion{pv.ID: pv})
 	return DeliveryPlan{
 		ProjectID:               projectID,
 		EnvID:                   envID,
@@ -544,7 +551,8 @@ func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, fo
 		Frozen:                  false,
 		ExecutableCount:         execCount,
 		SkippedCount:            skipCount,
-		SuggestedTimeoutSeconds: s.computeSuggestedTimeout(ctx, lockedProj, allItems, map[string]version.ProductVersion{pv.ID: pv}),
+		SuggestedTimeoutSeconds: ComputeOverallTimeoutSeconds(lockedProj.Scenario, allItems, svcSpecs, 0),
+		RolloutPolicies:         ComputeRolloutPolicies(lockedProj.Scenario, allItems, svcSpecs, ExecutionOverrides{}),
 		Items:                   allItems,
 	}, nil
 }
@@ -754,16 +762,26 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID
 	// B07: StartExecution commits and returns HTTP 202 immediately without running AdvanceRun
 	// synchronously inside the HTTP handler. Background execution.advance + delivery.sync drive
 	// execution and progress events.
+	startPayload := map[string]any{
+		"itemCount":                len(execItems),
+		"planDigest":               proj.PlanDigest,
+		"paramSnapshotId":          snap.ID,
+		"paramSnapshotDigest":      snap.Digest,
+		"overallTimeoutSeconds":    overallTimeout,
+		"overallTimeoutOverridden": ov.OverallTimeoutSeconds > 0,
+	}
+	if ov.BatchSize != nil {
+		startPayload["batchSizeOverride"] = *ov.BatchSize
+	}
+	if ov.MaxConcurrency != nil {
+		startPayload["maxConcurrencyOverride"] = *ov.MaxConcurrency
+	}
+	if ov.FailureTolerancePercent != nil {
+		startPayload["failureTolerancePercentOverride"] = *ov.FailureTolerancePercent
+	}
 	s.appendEvent(ctx, projectID, envID, "execution.started", "deploy_run", StatusRunning,
 		fmt.Sprintf("已通过统一执行内核启动 %d 个服务实例的%s执行（参数快照 %s，整体超时 %d 秒）", len(execItems), scenarioLabel(proj.Scenario), shortDigest(snap.Digest), overallTimeout), actorID,
-		map[string]any{
-			"itemCount":                len(execItems),
-			"planDigest":               proj.PlanDigest,
-			"paramSnapshotId":          snap.ID,
-			"paramSnapshotDigest":      snap.Digest,
-			"overallTimeoutSeconds":    overallTimeout,
-			"overallTimeoutOverridden": ov.OverallTimeoutSeconds > 0,
-		})
+		startPayload)
 	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "delivery.project.start", projectID, map[string]any{
 		"itemCount":             len(execItems),
 		"planDigest":            proj.PlanDigest,
@@ -772,7 +790,7 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID
 	return s.GetProject(ctx, envID, projectID)
 }
 
-func (s *Service) computeSuggestedTimeout(ctx context.Context, proj Project, items []PlanItem, pvCache map[string]version.ProductVersion) int {
+func (s *Service) loadServiceSpecsForPlan(ctx context.Context, proj Project, items []PlanItem, pvCache map[string]version.ProductVersion) map[string]version.ServiceSpec {
 	specs := map[string]version.ServiceSpec{}
 	seenVer := map[string]bool{}
 	loadVer := func(verID string) {
@@ -803,7 +821,7 @@ func (s *Service) computeSuggestedTimeout(ctx context.Context, proj Project, ite
 		loadVer(it.ToVersionID)
 	}
 	loadVer(proj.TargetVersionID)
-	return ComputeOverallTimeoutSeconds(proj.Scenario, items, specs, 0)
+	return specs
 }
 
 func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Project, execItems []PlanItem, pvCache map[string]version.ProductVersion, paramSnapshotID, actorID string, ov ExecutionOverrides) (execution.Run, int, error) {
@@ -828,9 +846,12 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		return pv, nil
 	}
 
+	// B11: Group executable items sharing (serviceName, action, toVersionID) into ONE kernel step
+	// so failurePolicy (batchSize / maxConcurrency / failureTolerancePercent) governs rolling batches!
+	groups := GroupPlanItemsForExecution(execItems)
 	// Decision D4 (P5-20): strict outer tier barriers (M1->M2->M3 forward, M3->M2->M1 rollback),
 	// sequential M1/M2 fail-fast, parallel M3 with intra-tier dependency skipping only.
-	d4StepDeps, d4CancelOthers := BuildStepDAGDeps(execItems, proj.Scenario == ScenarioRollback)
+	d4StepDeps := BuildMergedStepDAGDeps(groups, proj.Scenario == ScenarioRollback)
 
 	stageRoot := "/var/lib/hiops/stage"
 	var envStageRoot string
@@ -838,28 +859,33 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		stageRoot = strings.TrimRight(strings.TrimSpace(envStageRoot), "/")
 	}
 
-	steps := make([]execution.StepSpec, 0, len(execItems)*2)
-	stepKeyToItemID := make(map[string]string, len(execItems))
+	ovBatch := 0
+	if ov.BatchSize != nil && *ov.BatchSize > 0 {
+		ovBatch = *ov.BatchSize
+	}
 
-	for _, it := range execItems {
-		stepKey := "item:" + it.ID
-		stepKeyToItemID[stepKey] = it.ID
+	steps := make([]execution.StepSpec, 0, len(groups)*2)
+	stepKeyToItems := make(map[string][]PlanItem, len(groups))
 
-		pv, err := getPV(it.ToVersionID)
+	for _, g := range groups {
+		first := g.Items[0]
+		stepKeyToItems[g.StepKey] = g.Items
+
+		pv, err := getPV(g.ToVersionID)
 		if err != nil {
 			return execution.Run{}, 0, err
 		}
 		var svcSpec version.ServiceSpec
 		for _, sv := range pv.Services {
-			if sv.Name == it.ServiceName {
+			if sv.Name == g.ServiceName {
 				svcSpec = sv
 				break
 			}
 		}
 
-		deps := d4StepDeps[stepKey]
+		deps := d4StepDeps[g.StepKey]
 
-		stepType, inputObj, stepErr := buildStepSpecForItem(proj, it, pv, svcSpec, paramSnapshotID)
+		stepType, inputObj, stepErr := buildStepSpecForItem(proj, first, pv, svcSpec, paramSnapshotID)
 		if stepErr != nil {
 			return execution.Run{}, 0, &GateError{
 				Status:  http.StatusUnprocessableEntity,
@@ -868,7 +894,7 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 					Gate:    "deploy_mode",
 					Code:    "DEPLOY_MODE_UNSUPPORTED",
 					Message: stepErr.Error(),
-					Target:  it.ServiceName,
+					Target:  g.ServiceName,
 				}},
 			}
 		}
@@ -877,13 +903,23 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		if timeoutSec <= 0 {
 			timeoutSec = 300
 		}
-		cancelOthers := d4CancelOthers[stepKey]
 
-		// B02 Step 2: For host script steps, stage every declared service artifact onto the target host
-		// before running the script, and inject HIOPS_ARTIFACT_DIR (artifactDir).
+		// Collect all unique target hosts in deterministic plan order for merged host steps (B11).
+		groupHosts := make([]string, 0, len(g.Items))
+		seenHost := make(map[string]bool, len(g.Items))
+		for _, it := range g.Items {
+			if !seenHost[it.TargetKey] {
+				seenHost[it.TargetKey] = true
+				groupHosts = append(groupHosts, it.TargetKey)
+			}
+		}
+
+		// B02 Step 2 + B11 #5: For host script steps, stage each service artifact across ALL hosts
+		// in ONE merged parallel sendArtifact step (BatchSize=0), then run the merged rolling script step.
 		stepDeps := deps
 		if stepType == "script" {
-			artifactDir := path.Join(stageRoot, proj.Product, pv.Version, it.ServiceName)
+			inputObj["hosts"] = groupHosts
+			artifactDir := path.Join(stageRoot, proj.Product, pv.Version, g.ServiceName)
 			inputObj["artifactDir"] = artifactDir
 
 			artByID := make(map[string]version.ArtifactEntry, len(pv.Artifacts))
@@ -896,7 +932,7 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 				if !ok || strings.TrimSpace(art.ID) == "" {
 					continue
 				}
-				artStepKey := "art:" + it.ID + ":" + art.ID
+				artStepKey := "artsvc:" + g.StepKey + ":" + art.ID
 				filename := path.Base(strings.TrimSpace(art.Path))
 				if filename == "" || filename == "." || filename == "/" {
 					filename = strings.TrimSpace(art.Name)
@@ -907,21 +943,22 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 					"filename":    filename,
 					"product":     proj.Product,
 					"version":     pv.Version,
-					"serviceName": it.ServiceName,
+					"serviceName": g.ServiceName,
 					"stageRoot":   stageRoot,
-					"hosts":       []string{it.TargetKey},
+					"hosts":       groupHosts,
 					"timeout":     timeoutSec,
 				})
 				artCancel := true
 				steps = append(steps, execution.StepSpec{
 					Key:          artStepKey,
-					Name:         fmt.Sprintf("%s [%s] 下发制品 %s", it.ServiceName, it.TargetKey, filename),
+					Name:         fmt.Sprintf("%s（%d 台）下发制品 %s", g.ServiceName, len(groupHosts), filename),
 					ExecutorType: "sendArtifact",
 					DependsOn:    deps,
 					Input:        artInput,
 					Policy: execution.StepPolicy{
 						RetryCount:            svcSpec.FailurePolicy.RetryCount,
 						RetryIntervalSeconds:  svcSpec.FailurePolicy.RetryIntervalSeconds,
+						BatchSize:             0, // B11 #5: artifact staging runs in parallel across all hosts
 						CancelOthersOnFailure: &artCancel,
 						TimeoutSeconds:        timeoutSec + 60,
 					},
@@ -938,19 +975,37 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		if stepType == "script" {
 			stepTimeout = timeoutSec + 60
 		}
+		batchSize := EffectiveBatchSize(proj.Scenario, len(groupHosts), svcSpec.FailurePolicy.BatchSize, ovBatch)
+		maxConc := svcSpec.FailurePolicy.MaxConcurrency
+		if ov.MaxConcurrency != nil && *ov.MaxConcurrency > 0 {
+			maxConc = *ov.MaxConcurrency
+		}
+		failTol := svcSpec.FailurePolicy.FailureTolerancePercent
+		if ov.FailureTolerancePercent != nil && *ov.FailureTolerancePercent >= 0 {
+			failTol = *ov.FailureTolerancePercent
+		}
+		// Within a single merged step, exceeding failure tolerance stops subsequent batches by default (B11).
+		cancelOthers := true
+		if svcSpec.FailurePolicy.CancelOthersOnFailure != nil {
+			cancelOthers = *svcSpec.FailurePolicy.CancelOthersOnFailure
+		}
 		pol := execution.StepPolicy{
 			RetryCount:              svcSpec.FailurePolicy.RetryCount,
 			RetryIntervalSeconds:    svcSpec.FailurePolicy.RetryIntervalSeconds,
 			OnFailure:               svcSpec.FailurePolicy.OnFailure,
-			BatchSize:               svcSpec.FailurePolicy.BatchSize,
-			MaxConcurrency:          svcSpec.FailurePolicy.MaxConcurrency,
-			FailureTolerancePercent: svcSpec.FailurePolicy.FailureTolerancePercent,
+			BatchSize:               batchSize,
+			MaxConcurrency:          maxConc,
+			FailureTolerancePercent: failTol,
 			CancelOthersOnFailure:   &cancelOthers,
 			TimeoutSeconds:          stepTimeout,
 		}
+		stepTitle := fmt.Sprintf("%s [%s] (%s)", g.ServiceName, first.TargetKey, g.Action)
+		if len(groupHosts) > 1 {
+			stepTitle = fmt.Sprintf("%s（%d 台，%s）", g.ServiceName, len(groupHosts), g.Action)
+		}
 		steps = append(steps, execution.StepSpec{
-			Key:          stepKey,
-			Name:         fmt.Sprintf("%s [%s] (%s)", it.ServiceName, it.TargetKey, it.Action),
+			Key:          g.StepKey,
+			Name:         stepTitle,
 			ExecutorType: stepType,
 			DependsOn:    stepDeps,
 			Input:        rawInput,
@@ -968,7 +1023,7 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 				}
 			}
 		}
-		overallTimeout = ComputeOverallTimeoutSeconds(proj.Scenario, execItems, svcSpecs, 0)
+		overallTimeout = ComputeOverallTimeoutSeconds(proj.Scenario, execItems, svcSpecs, ovBatch)
 	}
 	run, err := s.ExecutionService.CreateRunTx(ctx, tx, execution.CreateRunRequest{
 		EnvID:       proj.EnvID,
@@ -984,7 +1039,7 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		return execution.Run{}, 0, err
 	}
 
-	// Bind execution run & step IDs onto project and plan items inside the SAME tx (B06).
+	// Bind execution run & step IDs onto project and ALL plan items in each merged group inside the SAME tx (B06 / B11).
 	stepIDByKey := make(map[string]string, len(run.Steps))
 	for _, st := range run.Steps {
 		stepIDByKey[st.StepKey] = st.ID
@@ -994,11 +1049,14 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
  WHERE env_id=$1 AND id=$2`, proj.EnvID, proj.ID, StatusRunning, proj.PlanDigest, run.ID, paramSnapshotID); err != nil {
 		return execution.Run{}, 0, err
 	}
-	for stepKey, itemID := range stepKeyToItemID {
-		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
- SET execution_id=$2, execution_step_id=$3, execution_status='running', attempt_count=attempt_count+1, started_at=coalesce(started_at,now()), last_error=''
- WHERE id=$1`, itemID, run.ID, stepIDByKey[stepKey]); err != nil {
-			return execution.Run{}, 0, err
+	for stepKey, groupItems := range stepKeyToItems {
+		stepID := stepIDByKey[stepKey]
+		for _, it := range groupItems {
+			if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
+ SET execution_id=$2, execution_step_id=$3, execution_status='pending', attempt_count=attempt_count+1, started_at=NULL, finished_at=NULL, last_error=''
+ WHERE id=$1`, it.ID, run.ID, stepID); err != nil {
+				return execution.Run{}, 0, err
+			}
 		}
 	}
 	return run, overallTimeout, nil
@@ -1086,9 +1144,15 @@ func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) er
 
 	stepByID := make(map[string]execution.Step, len(run.Steps))
 	artStepsByItem := make(map[string][]execution.Step)
+	artStepsBySvc := make(map[string][]execution.Step)
 	for _, st := range run.Steps {
 		stepByID[st.ID] = st
-		if strings.HasPrefix(st.StepKey, "art:") {
+		if strings.HasPrefix(st.StepKey, "artsvc:") {
+			svcName := parseMergedArtServiceName(st.StepKey)
+			if svcName != "" {
+				artStepsBySvc[svcName] = append(artStepsBySvc[svcName], st)
+			}
+		} else if strings.HasPrefix(st.StepKey, "art:") {
 			rest := strings.TrimPrefix(st.StepKey, "art:")
 			if idx := strings.IndexByte(rest, ':'); idx > 0 {
 				itemID := rest[:idx]
@@ -1116,42 +1180,63 @@ func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) er
 			continue
 		}
 		// Terminal target transitions are written atomically inside OnTargetTerminal (ApplyTargetResultTx, B08).
-		// SyncExecution only reconciles in-flight progress (running) and acts as a transactional safety net.
+		// SyncExecution reconciles each plan item from its OWN target (execution_step_id, target_key) (B11).
 		if execution.IsTerminalStatus(it.ExecutionStatus) {
 			continue
 		}
-		effectiveStatus := st.Status
-		var durMS int64
-		if st.StartedAt != nil && st.FinishedAt != nil {
-			durMS = st.FinishedAt.Sub(*st.StartedAt).Milliseconds()
+		var matched *execution.Target
+		for ti := range st.Targets {
+			if st.Targets[ti].TargetKey == it.TargetKey {
+				matched = &st.Targets[ti]
+				break
+			}
 		}
+		if matched == nil && len(st.Targets) == 1 {
+			matched = &st.Targets[0]
+		}
+		effectiveStatus := st.Status
+		var startedAt, finishedAt *time.Time = st.StartedAt, st.FinishedAt
 		errMsg := st.ErrorMessage
-		if errMsg == "" {
-			for _, t := range st.Targets {
-				if t.ErrorMessage != "" {
-					errMsg = t.ErrorMessage
+		if matched != nil {
+			effectiveStatus = matched.Status
+			startedAt = matched.StartedAt
+			finishedAt = matched.FinishedAt
+			errMsg = matched.ErrorMessage
+		}
+		var durMS int64
+		if startedAt != nil && finishedAt != nil {
+			durMS = finishedAt.Sub(*startedAt).Milliseconds()
+		}
+		// Surface artifact staging progress/failure for this host from merged artsvc: or legacy art: steps.
+		checkArtSteps := append([]execution.Step(nil), artStepsByItem[it.ID]...)
+		checkArtSteps = append(checkArtSteps, artStepsBySvc[it.ServiceName]...)
+		for _, ast := range checkArtSteps {
+			var aTgt *execution.Target
+			for ti := range ast.Targets {
+				if ast.Targets[ti].TargetKey == it.TargetKey {
+					aTgt = &ast.Targets[ti]
 					break
 				}
 			}
-		}
-		for _, ast := range artStepsByItem[it.ID] {
-			if ast.Status == execution.StatusFailed || ast.Status == execution.StatusUnconfirmed {
-				effectiveStatus = ast.Status
-				artErr := ast.ErrorMessage
-				if artErr == "" {
-					for _, t := range ast.Targets {
-						if t.ErrorMessage != "" {
-							artErr = t.ErrorMessage
-							break
-						}
-					}
+			if aTgt == nil && len(ast.Targets) == 1 {
+				aTgt = &ast.Targets[0]
+			}
+			aStatus := ast.Status
+			aErr := ast.ErrorMessage
+			if aTgt != nil {
+				aStatus = aTgt.Status
+				if aTgt.ErrorMessage != "" {
+					aErr = aTgt.ErrorMessage
 				}
-				if artErr != "" {
-					errMsg = artErr
+			}
+			if aStatus == execution.StatusFailed || aStatus == execution.StatusUnconfirmed {
+				effectiveStatus = aStatus
+				if aErr != "" {
+					errMsg = aErr
 				}
 				break
 			}
-			if effectiveStatus == execution.StatusPending && ast.Status == execution.StatusRunning {
+			if effectiveStatus == execution.StatusPending && aStatus == execution.StatusRunning {
 				effectiveStatus = execution.StatusRunning
 			}
 		}
@@ -1160,11 +1245,17 @@ func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) er
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
  SET execution_status=$2, last_error=$3, duration_ms=$4, started_at=coalesce($5,started_at), finished_at=$6
- WHERE id=$1`, it.ID, effectiveStatus, errMsg, durMS, st.StartedAt, st.FinishedAt); err != nil {
+ WHERE id=$1`, it.ID, effectiveStatus, errMsg, durMS, startedAt, finishedAt); err != nil {
 			return err
 		}
 		if execution.IsSuccessLikeStatus(effectiveStatus) && it.Action != ActionSkip && it.Action != ActionCheck {
-			if err := s.recordPlanItemInventoryTx(ctx, tx, proj, run.ID, it, st.Targets); err != nil {
+			var targets []execution.Target
+			if matched != nil {
+				targets = []execution.Target{*matched}
+			} else {
+				targets = st.Targets
+			}
+			if err := s.recordPlanItemInventoryTx(ctx, tx, proj, run.ID, it, targets); err != nil {
 				return err
 			}
 		}
@@ -1201,7 +1292,19 @@ func (s *Service) ApplyTargetResultTx(ctx context.Context, tx *sql.Tx, run execu
 	if run.Kind != execution.KindDeliveryPlan {
 		return nil
 	}
-	// Artifact staging step ("art:<planItemID>:<artifactID>"): surface artifact failure onto owning plan item.
+	// Merged artifact staging step ("artsvc:svc:<service>:<action>:<verID>:<artifactID>") (B11 #5).
+	if strings.HasPrefix(step.StepKey, "artsvc:") {
+		svcName := parseMergedArtServiceName(step.StepKey)
+		if svcName != "" && (target.Status == execution.StatusFailed || target.Status == execution.StatusUnconfirmed) {
+			_, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
+ SET execution_status=$3, last_error=$4, finished_at=$5
+ WHERE project_id=$1 AND service_name=$2 AND target_key=$6`,
+				run.SourceRef, svcName, target.Status, target.ErrorMessage, target.FinishedAt, target.TargetKey)
+			return err
+		}
+		return nil
+	}
+	// Legacy per-item artifact staging step ("art:<planItemID>:<artifactID>"): surface artifact failure onto owning plan item.
 	if strings.HasPrefix(step.StepKey, "art:") {
 		rest := strings.TrimPrefix(step.StepKey, "art:")
 		idx := strings.IndexByte(rest, ':')
@@ -2321,6 +2424,19 @@ func shortDigest(d string) string {
 		return d[:12]
 	}
 	return d
+}
+
+// parseMergedArtServiceName extracts serviceName from "artsvc:svc:<service>:<action>:<verID>:<artID>".
+func parseMergedArtServiceName(stepKey string) string {
+	if !strings.HasPrefix(stepKey, "artsvc:svc:") {
+		return ""
+	}
+	rest := strings.TrimPrefix(stepKey, "artsvc:svc:")
+	idx := strings.IndexByte(rest, ':')
+	if idx <= 0 {
+		return ""
+	}
+	return rest[:idx]
 }
 
 func countPlanActions(items []PlanItem) (execCount, skipCount int) {

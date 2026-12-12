@@ -61,9 +61,12 @@ export interface AcknowledgeExternalEventsRequest {
 
 export interface ActionRequest {
   approvedChangeId?: string;
+  batchSize?: number;
   confirmEnvironment?: string;
+  failureTolerancePercent?: number;
   forceReinstallServices?: string[];
   forceStop?: boolean;
+  maxConcurrency?: number;
   overallTimeoutSeconds?: number;
   planItemId?: string;
   reason?: string;
@@ -310,6 +313,7 @@ export interface DeliveryPlan {
   planDigest?: string;
   product?: string;
   projectId?: string;
+  rolloutPolicies?: ServiceRolloutSummary[];
   scenario?: string;
   skippedCount?: number;
   suggestedTimeoutSeconds?: number;
@@ -808,6 +812,7 @@ export interface Project {
   precheckRunId?: string;
   product?: string;
   readOnly?: boolean;
+  rolloutPolicies?: ServiceRolloutSummary[];
   scenario?: string;
   scenarioLabel?: string;
   selectedServices?: string[];
@@ -981,6 +986,16 @@ export interface ServiceParamView {
   updatedAt?: string;
   updatedBy?: string;
   value?: string;
+}
+
+export interface ServiceRolloutSummary {
+  batchSize?: number;
+  failureTolerancePercent?: number;
+  instanceCount?: number;
+  maxConcurrency?: number;
+  serviceName?: string;
+  summary?: string;
+  tier?: string;
 }
 
 export interface ServiceSpec {
@@ -1350,9 +1365,12 @@ export interface WaivePrecheckRequest {
 
 export interface WorkflowActionRequest {
   approvedChangeId?: string;
+  batchSize?: number;
   confirmEnvironment?: string;
+  failureTolerancePercent?: number;
   forceReinstallServices?: string[];
   forceStop?: boolean;
+  maxConcurrency?: number;
   overallTimeoutSeconds?: number;
   planItemId?: string;
   reason?: string;
@@ -1368,6 +1386,7 @@ export interface WorkflowDeliveryPlan {
   planDigest?: string;
   product?: string;
   projectId?: string;
+  rolloutPolicies?: ServiceRolloutSummary[];
   scenario?: string;
   skippedCount?: number;
   suggestedTimeoutSeconds?: number;
@@ -1437,6 +1456,7 @@ export interface WorkflowProject {
   precheckRunId?: string;
   product?: string;
   readOnly?: boolean;
+  rolloutPolicies?: WorkflowServiceRolloutSummary[];
   scenario?: string;
   scenarioLabel?: string;
   selectedServices?: string[];
@@ -1466,6 +1486,16 @@ export interface WorkflowProjectSummary {
   totalItems?: number;
   unconfirmedItems?: number;
   waivedItems?: number;
+}
+
+export interface WorkflowServiceRolloutSummary {
+  batchSize?: number;
+  failureTolerancePercent?: number;
+  instanceCount?: number;
+  maxConcurrency?: number;
+  serviceName?: string;
+  summary?: string;
+  tier?: string;
 }
 
 export interface WorkflowStepNode {

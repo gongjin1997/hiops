@@ -776,3 +776,175 @@ func ComputeOverallTimeoutSeconds(scenario string, items []PlanItem, svcSpecs ma
 	}
 	return total
 }
+
+// ServiceStepGroup represents one merged execution kernel step grouping all plan items
+// sharing the same (serviceName, action, toVersionID) (B11).
+type ServiceStepGroup struct {
+	StepKey     string
+	ServiceName string
+	Tier        string
+	Action      string
+	ToVersionID string
+	DependsOn   []string
+	Items       []PlanItem
+}
+
+// GroupPlanItemsForExecution merges executable plan items sharing (serviceName, action, toVersionID)
+// into a single kernel step per service group, preserving deterministic first-appearance order (B11).
+func GroupPlanItemsForExecution(items []PlanItem) []ServiceStepGroup {
+	order := make([]string, 0, len(items))
+	byKey := make(map[string]*ServiceStepGroup, len(items))
+	for _, it := range items {
+		stepKey := fmt.Sprintf("svc:%s:%s:%s", it.ServiceName, it.Action, it.ToVersionID)
+		g, ok := byKey[stepKey]
+		if !ok {
+			g = &ServiceStepGroup{
+				StepKey:     stepKey,
+				ServiceName: it.ServiceName,
+				Tier:        normalizeTier(it.Tier),
+				Action:      it.Action,
+				ToVersionID: it.ToVersionID,
+				DependsOn:   append([]string(nil), it.DependsOn...),
+			}
+			byKey[stepKey] = g
+			order = append(order, stepKey)
+		}
+		g.Items = append(g.Items, it)
+	}
+	out := make([]ServiceStepGroup, 0, len(order))
+	for _, k := range order {
+		out = append(out, *byKey[k])
+	}
+	return out
+}
+
+// BuildMergedStepDAGDeps enforces Decision D4 (strict outer tier barriers M1->M2->M3 forward
+// and M3->M2->M1 rollback, sequential M1/M2, parallel M3 with intra-tier dependency edges only)
+// across B11 merged service steps.
+func BuildMergedStepDAGDeps(groups []ServiceStepGroup, reverse bool) map[string][]string {
+	tierOrder := []string{"M1", "M2", "M3"}
+	if reverse {
+		tierOrder = []string{"M3", "M2", "M1"}
+	}
+	byTier := map[string][]ServiceStepGroup{}
+	for _, g := range groups {
+		t := normalizeTier(g.Tier)
+		byTier[t] = append(byTier[t], g)
+	}
+	stepDeps := make(map[string][]string, len(groups))
+	var prevTierKeys []string
+
+	for _, tier := range tierOrder {
+		tierGroups := byTier[tier]
+		if len(tierGroups) == 0 {
+			continue
+		}
+		keysBySvc := map[string][]string{}
+		for _, g := range tierGroups {
+			keysBySvc[g.ServiceName] = append(keysBySvc[g.ServiceName], g.StepKey)
+		}
+		revIntraDeps := map[string][]string{}
+		if reverse && tier == "M3" {
+			for _, g := range tierGroups {
+				for _, dep := range g.DependsOn {
+					if _, inTier := keysBySvc[dep]; inTier && dep != g.ServiceName {
+						revIntraDeps[dep] = append(revIntraDeps[dep], g.ServiceName)
+					}
+				}
+			}
+		}
+
+		thisTierKeys := make([]string, 0, len(tierGroups))
+		for idx, g := range tierGroups {
+			thisTierKeys = append(thisTierKeys, g.StepKey)
+			var deps []string
+			seen := map[string]bool{}
+			addDep := func(k string) {
+				if k == "" || k == g.StepKey || seen[k] {
+					return
+				}
+				seen[k] = true
+				deps = append(deps, k)
+			}
+			for _, pk := range prevTierKeys {
+				addDep(pk)
+			}
+			if tier == "M1" || tier == "M2" {
+				if idx > 0 {
+					addDep(tierGroups[idx-1].StepKey)
+				}
+			} else {
+				if !reverse {
+					for _, depSvc := range g.DependsOn {
+						for _, dk := range keysBySvc[depSvc] {
+							addDep(dk)
+						}
+					}
+				} else {
+					for _, dependentSvc := range revIntraDeps[g.ServiceName] {
+						for _, dk := range keysBySvc[dependentSvc] {
+							addDep(dk)
+						}
+					}
+				}
+			}
+			stepDeps[g.StepKey] = deps
+		}
+		prevTierKeys = append(prevTierKeys, thisTierKeys...)
+	}
+	return stepDeps
+}
+
+// ComputeRolloutPolicies builds per-service human-readable rollout summaries for plan preview (B11).
+func ComputeRolloutPolicies(scenario string, items []PlanItem, svcSpecs map[string]version.ServiceSpec, ov ExecutionOverrides) []ServiceRolloutSummary {
+	type svcAgg struct {
+		tier  string
+		count int
+	}
+	order := []string{}
+	bySvc := map[string]*svcAgg{}
+	for _, it := range items {
+		if it.Action == ActionSkip || it.Action == ActionCheck {
+			continue
+		}
+		a, ok := bySvc[it.ServiceName]
+		if !ok {
+			a = &svcAgg{tier: normalizeTier(it.Tier)}
+			bySvc[it.ServiceName] = a
+			order = append(order, it.ServiceName)
+		}
+		a.count++
+	}
+	ovBatch := 0
+	if ov.BatchSize != nil && *ov.BatchSize > 0 {
+		ovBatch = *ov.BatchSize
+	}
+	out := make([]ServiceRolloutSummary, 0, len(order))
+	for _, svcName := range order {
+		a := bySvc[svcName]
+		spec := svcSpecs[svcName]
+		batchSize := EffectiveBatchSize(scenario, a.count, spec.FailurePolicy.BatchSize, ovBatch)
+		displayBatch := batchSize
+		if displayBatch <= 0 || displayBatch > a.count {
+			displayBatch = a.count
+		}
+		maxConc := spec.FailurePolicy.MaxConcurrency
+		if ov.MaxConcurrency != nil && *ov.MaxConcurrency > 0 {
+			maxConc = *ov.MaxConcurrency
+		}
+		tol := spec.FailurePolicy.FailureTolerancePercent
+		if ov.FailureTolerancePercent != nil && *ov.FailureTolerancePercent >= 0 {
+			tol = *ov.FailureTolerancePercent
+		}
+		out = append(out, ServiceRolloutSummary{
+			ServiceName:             svcName,
+			Tier:                    a.tier,
+			InstanceCount:           a.count,
+			BatchSize:               displayBatch,
+			MaxConcurrency:          maxConc,
+			FailureTolerancePercent: tol,
+			Summary:                 fmt.Sprintf("共 %d 台，每批 %d 台，失败超过 %d%% 停止", a.count, displayBatch, tol),
+		})
+	}
+	return out
+}
