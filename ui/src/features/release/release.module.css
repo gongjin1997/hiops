@@ -1,0 +1,10 @@
+/* 发布与编排分组样式：仅用设计令牌（DESIGN.md 4.8）。 */
+.strong { font-weight: 600; }
+.muted { color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-sm); }
+.pad { padding: var(--hi-space-20) var(--hi-space-24); display: flex; flex-direction: column; gap: var(--hi-space-16); }
+.box {
+  border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius-md);
+  padding: var(--hi-space-12) var(--hi-space-16); display: flex; flex-direction: column; gap: var(--hi-space-12);
+}
+.selectMed { min-width: 14rem; }
+.selectShort { width: 9rem; }
