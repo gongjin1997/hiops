@@ -1,4 +1,5 @@
-// 发布与编排纯辅助函数：状态色板、标识校验、DAG 环检测、本地调度时间生成、事件转日志行（零 UI 依赖）。
+// 发布与编排纯辅助函数：状态色板、标识校验、DAG 环检测、本地调度时间生成、时区中文名、事件转日志行（零 UI 依赖）。
+import { msg } from "@/i18n";
 import type { LogLine } from "@/components/Log/LogViewer";
 import type { Tone } from "@/lib/status";
 
@@ -98,6 +99,17 @@ export function defaultLocalStart(offsetMinutes = 30, base: Date = new Date()): 
   const d = new Date(base.getTime() + offsetMinutes * 60_000);
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** 界面展示本地计划时间：去掉 ISO 的 T 分隔符（R5）。 */
+export function formatLocalStartDisplay(raw: string): string {
+  return (raw ?? "").trim().replace("T", " ");
+}
+
+/** 时区 IANA 标识转中文显示名（W07 / F08）。 */
+export function timezoneLabel(iana: string): string {
+  const tz = (iana ?? "").trim();
+  return msg.release.schedules.timezones[tz] ?? tz;
 }
 
 export function releaseEventsToLogLines(

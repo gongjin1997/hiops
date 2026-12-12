@@ -1,7 +1,8 @@
 // 定时任务（DESIGN.md 7.14，P6-07）：按时区（默认 Asia/Shanghai）与频次定时调度编排模板，支持暂停、恢复、立即执行与触发记录重放。
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
-import { Button, Form, Input, Select } from "antd";
+import { Button, DatePicker, Form, Input, Select, Tooltip } from "antd";
+import dayjs, { type Dayjs } from "dayjs";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { Card } from "@/components/Card/Card";
@@ -30,20 +31,21 @@ import {
   type ScheduleOccurrence,
   type ScheduleRecord,
 } from "../api";
-import { defaultLocalStart, scheduleStateTone } from "../util";
+import { formatLocalStartDisplay, scheduleStateTone, timezoneLabel } from "../util";
+import s from "../release.module.css";
 
 const S = msg.release.schedules;
 const ST = msg.release.scheduleState;
 const OST = msg.release.occState;
 
-const TIMEZONES = ["Asia/Shanghai", "UTC", "Asia/Tokyo", "Asia/Singapore", "Europe/London", "America/New_York"];
+const TIMEZONES = Object.keys(S.timezones);
 
 interface ScheduleFormValues {
   name: string;
   templateKey: string;
   kind: "once" | "daily";
   timezone: string;
-  localStart: string;
+  localStart: Dayjs;
   missedPolicy: "skip" | "latest";
 }
 
@@ -84,7 +86,7 @@ export function SchedulesPage() {
         revision: Number(revStr || 1),
         kind: v.kind,
         timezone: v.timezone,
-        localStart: v.localStart.trim(),
+        localStart: v.localStart.format("YYYY-MM-DDTHH:mm"),
         missedPolicy: v.missedPolicy,
         bindings: {},
       });
@@ -128,8 +130,8 @@ export function SchedulesPage() {
   const cols: Column<ScheduleRecord>[] = [
     { key: "name", title: S.cols.name, dataIndex: "name" },
     { key: "tpl", title: S.cols.template, render: (_, r) => `${r.templateName} (v${r.revision})` },
-    { key: "rule", title: S.cols.rule, width: 170, render: (_, r) => `${S.kind[r.kind] ?? r.kind} · ${r.localStart}` },
-    { key: "tz", title: S.cols.timezone, width: 136, render: (_, r) => <Mono>{r.timezone}</Mono> },
+    { key: "rule", title: S.cols.rule, width: 196, render: (_, r) => `${S.kind[r.kind] ?? r.kind} · ${formatLocalStartDisplay(r.localStart)}` },
+    { key: "tz", title: S.cols.timezone, width: 168, render: (_, r) => <Tooltip title={r.timezone}><span>{timezoneLabel(r.timezone)}</span></Tooltip> },
     { key: "next", title: S.cols.nextRun, width: 176, render: (_, r) => <Time value={r.nextRunAt} /> },
     {
       key: "st",
@@ -203,7 +205,7 @@ export function SchedulesPage() {
               icon={<Plus size={15} />}
               onClick={() => {
                 form.resetFields();
-                form.setFieldsValue({ kind: "daily", timezone: "Asia/Shanghai", localStart: defaultLocalStart(30), missedPolicy: "skip" });
+                form.setFieldsValue({ kind: "daily", timezone: "Asia/Shanghai", localStart: dayjs().add(30, "minute").second(0), missedPolicy: "skip" });
                 setCreateOpen(true);
               }}
             >
@@ -247,11 +249,20 @@ export function SchedulesPage() {
               <Select options={Object.entries(S.kind).map(([value, label]) => ({ value, label }))} />
             </Form.Item>
             <Form.Item name="timezone" label={S.timezone} rules={[{ required: true }]}>
-              <Select showSearch options={TIMEZONES.map((z) => ({ value: z, label: z }))} />
+              <Select
+                showSearch
+                optionFilterProp="label"
+                options={TIMEZONES.map((z) => ({ value: z, label: timezoneLabel(z) }))}
+              />
             </Form.Item>
           </Grid>
           <Form.Item name="localStart" label={S.localStart} extra={S.localStartHelp} rules={[{ required: true }]}>
-            <Input placeholder="2026-12-31T02:00" />
+            <DatePicker
+              showTime={{ format: "HH:mm" }}
+              format="YYYY-MM-DD HH:mm"
+              placeholder={S.localStartPlaceholder}
+              className={s.fullWidth}
+            />
           </Form.Item>
           <Form.Item name="missedPolicy" label={S.missedPolicy} rules={[{ required: true }]}>
             <Select options={Object.entries(S.missed).map(([value, label]) => ({ value, label }))} />

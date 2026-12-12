@@ -1,13 +1,17 @@
 // 发布与编排纯辅助函数单元测试。
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   changeStateTone,
   defaultLocalStart,
   flowEventsToLogLines,
+  formatLocalStartDisplay,
   hasWorkflowCycle,
   isValidSlug,
   releaseEventsToLogLines,
   releaseStatusTone,
+  timezoneLabel,
 } from "../util";
 
 describe("release/util", () => {
@@ -52,5 +56,15 @@ describe("release/util", () => {
 
     const fLines = flowEventsToLogLines([{ seq: 2, step: "s1", action: "cancel", actor: "alice", reason: "stop" }]);
     expect(fLines[0]?.level).toBe("warn");
+  });
+
+  it("W07: maps IANA timezones to Chinese display labels and formats localStart without ISO T", () => {
+    expect(timezoneLabel("Asia/Shanghai")).toContain("北京");
+    expect(timezoneLabel("Asia/Shanghai")).toContain("UTC+8");
+    expect(timezoneLabel("UTC")).toContain("协调世界时");
+    expect(formatLocalStartDisplay("2026-12-31T02:00")).toBe("2026-12-31 02:00");
+    const pageSrc = readFileSync(resolve(process.cwd(), "src/features/release/pages/SchedulesPage.tsx"), "utf8");
+    expect(pageSrc).toContain("<DatePicker");
+    expect(pageSrc).not.toContain('placeholder="2026-12-31T02:00"');
   });
 });
