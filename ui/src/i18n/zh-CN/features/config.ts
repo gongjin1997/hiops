@@ -185,6 +185,8 @@ export const config = {
     deleteBody: "引用这个编码的下拉选项会失去这一项。",
     deleteCategoryTitle: (code: string) => `删除分类 ${code}？`,
     deleteCategoryBody: "只删除分类本身；分类下的字典项需要先逐项删除。",
+    deleteCategory: "删除分类",
+    deleteCategoryBlocked: (n: number) => `分类下还有 ${n} 个字典项，先逐项删除`,
     deleted: "已删除",
     categoryCount: (n: number) => `${n} 项`,
   },

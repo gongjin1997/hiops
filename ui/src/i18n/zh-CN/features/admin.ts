@@ -358,6 +358,8 @@ export const admin = {
     enable: "启用",
     revokeSessions: "吊销会话",
     resetMfa: "重置双因素",
+    selfBlocked: "不能对自己的账号做这项操作，请让另一位平台管理员处理",
+    resetDisabledBlocked: "账号已停用，先启用再重设密码",
     form: {
       username: "登录名",
       usernamePlaceholder: "3–32 位字母、数字、下划线或短横线",

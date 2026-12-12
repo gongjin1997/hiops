@@ -39,7 +39,7 @@ export interface ToolbarProps {
 }
 
 /** 搜索框：回车或停止输入 300ms 后生效；输入法组合输入期间不触发。 */
-export function SearchInput({ value, onChange, placeholder, width = 280 }: { value: string; onChange: (v: string) => void; placeholder: string; width?: number }) {
+export function SearchInput({ value, onChange, placeholder, width = 280 }: { value: string; onChange: (v: string) => void; placeholder: string; width?: number | "100%" }) {
   const [text, setText] = useState(value);
   const composing = useRef(false);
   const timer = useRef<number | undefined>(undefined);

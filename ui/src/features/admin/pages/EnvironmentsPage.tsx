@@ -1,6 +1,6 @@
 // 环境管理列表（DESIGN.md 7.7，P1）：环境名称、类型、我的角色、参数来源、说明、操作（编辑、成员、设为默认环境）。
-import { useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { Button } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
@@ -28,6 +28,14 @@ export function EnvironmentsPage() {
   const list = useListState({ filterKeys: ["class"] });
   const envs = useSystemEnvironments();
   const [drawer, setDrawer] = useState<{ open: boolean; editing: SystemEnvironment | null }>({ open: false, editing: null });
+  // 从环境切换面板的“新建环境”进来（?create=1）：直接打开新建抽屉
+  const [sp, setSp] = useSearchParams();
+  const wantCreate = sp.get("create") === "1";
+  useEffect(() => {
+    if (!wantCreate) return;
+    if (canWrite) setDrawer({ open: true, editing: null });
+    setSp((p) => { p.delete("create"); return p; }, { replace: true });
+  }, [wantCreate, canWrite, setSp]);
 
   const setDefault = useAction((env: SystemEnvironment) => selectSessionEnvironment(env.id), {
     invalidate: [adminKeys.envs, envKeys.list],

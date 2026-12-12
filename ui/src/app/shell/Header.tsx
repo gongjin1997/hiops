@@ -16,6 +16,7 @@ import s from "./shell.module.css";
 
 const H = msg.shell.header;
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+const ACCOUNT_SECTIONS = ["profile", "security", "sessions", "tokens"] as const;
 
 export interface HeaderProps {
   crumbs: Crumb[];
@@ -49,10 +50,11 @@ export function Header({ crumbs, homeHref, env, platform, production, user, canM
     { key: "whatsNew", label: H.whatsNew, onClick: () => setDialog("whatsNew") },
     { key: "about", label: H.about, onClick: () => setDialog("about") },
   ];
+  // 账号菜单（5.31，2026-12-12 改）：姓名行可点，进基本资料；四个分区直达，不再只有一个“个人账号”
   const accountItems: MenuProps["items"] = [
     {
       key: "who",
-      disabled: true,
+      onClick: () => navigate("/account/profile"),
       label: (
         <div className={s.whoLine}>
           <div className="hi-strong">{user?.name}</div>
@@ -60,7 +62,8 @@ export function Header({ crumbs, homeHref, env, platform, production, user, canM
         </div>
       ),
     },
-    { key: "account", label: H.accountCenter, onClick: () => navigate("/account/profile") },
+    { type: "divider" },
+    ...ACCOUNT_SECTIONS.map((k) => ({ key: k, label: msg.account.sections[k], onClick: () => navigate(`/account/${k}`) })),
     { type: "divider" },
     { key: "logout", label: H.logout, onClick: () => void logout() },
   ];

@@ -19,6 +19,9 @@
 .name:hover { text-decoration: underline; text-decoration-color: var(--hi-color-link-underline); text-underline-offset: 3px; }
 .actions { display: inline-flex; align-items: center; gap: var(--hi-space-16); white-space: nowrap; vertical-align: middle; margin-block: -1px; }
 .moreBtn { display: inline-flex; align-items: center; gap: 2px; }
+/* “更多”菜单里不可用的项：名称下面一行写原因，不让人点了没反应还不知道为什么 */
+.moreItem { display: flex; flex-direction: column; gap: 2px; max-width: 240px; white-space: normal; }
+.moreReason { font-size: var(--hi-font-size-sm); color: var(--hi-color-text-tertiary); }
 
 /* 批量操作条：墨色底、象牙白字，高 44，圆角 12，水平居中，离卡片底边 72 */
 .batch { position: absolute; left: 50%; bottom: 72px; z-index: 11; transform: translateX(-50%); display: flex; align-items: center; gap: var(--hi-space-4);

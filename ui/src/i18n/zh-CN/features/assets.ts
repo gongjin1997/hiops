@@ -353,6 +353,7 @@ export const assets = {
     tabs: { business: "业务树", resource: "资源分组", rules: "区域规则" },
     business: {
       search: "搜索业务、集群或模块",
+      noMatch: "没有匹配的节点",
       add: "新建节点",
       addChild: "新建子节点",
       addTitle: "新建业务节点",
@@ -377,6 +378,7 @@ export const assets = {
     },
     resource: {
       search: "搜索企业、区域或安全域",
+      noMatch: "没有匹配的分组",
       empty: "还没有基础数据",
       emptyDesc: "企业、区域、安全域在“配置管理 › 基础数据”维护。",
       select: "选择左侧的节点查看其下的主机",

@@ -1,5 +1,7 @@
 // 服务目录（DESIGN.md 7.10，P2/P3）：按产品版本展示分层服务清单（M1/M2/M3）、检查项配置及现网实例台账（支持推断、确认、漂移检查）。
+// 左栏是侧栏列表（版本下拉 + 搜索 + 按层级分组）；没有版本或服务时只在右栏放一个空态，带下一步。
 import { useMemo, useState } from "react";
+import { Link } from "react-router";
 import { App as AntdApp, Button, Select } from "antd";
 import { msg } from "@/i18n";
 import { CardBody, CardHead, Pane, SplitCard } from "@/components/Card/Card";
@@ -11,9 +13,9 @@ import { useConfirm } from "@/components/Overlay/Confirm";
 import { EmptyState } from "@/components/States/States";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { LocalTabs } from "@/components/Tabs/Tabs";
-import { SearchInput } from "@/components/Toolbar/Toolbar";
+import { SideList, type SideGroup } from "@/components/SideList/SideList";
 import { usePermissions } from "@/lib/auth";
-import { useRequiredEnvId } from "@/lib/env";
+import { envHref, useRequiredEnvId } from "@/lib/env";
 import { useAction } from "@/lib/query/action";
 import {
   bootstrapInferredInventory,
@@ -59,6 +61,14 @@ export function ServiceCatalogPage() {
   }, [version.data, q]);
 
   const activeSpec: ServiceSpec | undefined = services.find((sv) => sv.name === selectedService) ?? services[0];
+  const tierGroups: SideGroup[] = useMemo(() => {
+    const by = new Map<string, ServiceSpec[]>();
+    for (const sv of services) by.set(sv.tier, [...(by.get(sv.tier) ?? []), sv]);
+    return [...by.entries()].map(([tier, list]) => ({
+      label: tier,
+      items: list.map((sv) => ({ key: sv.name, label: sv.name, hint: sv.app, title: msg.common.withNote(sv.name, sv.app) })),
+    }));
+  }, [services]);
   const inventory = useLiveInventory(env, product, "", !!env);
 
   const svcInstances = useMemo(
@@ -144,62 +154,42 @@ export function ServiceCatalogPage() {
   return (
     <SplitCard>
       <Pane width="side">
-        <div className={s.sidePad}>
-          <Select
-            placeholder={C.version}
-            value={activeVersionId || undefined}
-            onChange={setSelectedVersionId}
-            options={(versions.data ?? []).map((v) => ({ value: v.id, label: `${v.product} · ${v.version}` }))}
-          />
-          <SearchInput value={q} onChange={setQ} placeholder={C.search} width={236} />
-          <div className={`${s.scroll} ${s.listBox}`}>
-            {!activeVersionId ? (
-              <EmptyState title={C.version} description={C.noVersion} />
-            ) : services.length === 0 ? (
-              <EmptyState title={C.empty} />
-            ) : (
-              services.map((sv) => (
-                <button
-                  key={sv.name}
-                  type="button"
-                  className={[s.listBtn, activeSpec?.name === sv.name ? s.listBtnActive : ""].join(" ")}
-                  onClick={() => setSelectedService(sv.name)}
-                >
-                  <span>{sv.name}</span>
-                  <Tag>{sv.tier}</Tag>
-                </button>
-              ))
-            )}
-          </div>
-        </div>
+        <SideList
+          label={C.listLabel}
+          head={
+            <Select
+              placeholder={C.version}
+              aria-label={C.version}
+              value={activeVersionId || undefined}
+              onChange={(v) => { setSelectedVersionId(v); setSelectedService(""); }}
+              options={(versions.data ?? []).map((v) => ({ value: v.id, label: `${v.product} · ${v.version}` }))}
+              notFoundContent={C.noVersionShort}
+            />
+          }
+          search={{ value: q, onChange: setQ, placeholder: C.search }}
+          groups={tierGroups}
+          selected={activeSpec?.name}
+          onSelect={setSelectedService}
+          empty={!activeVersionId ? C.noVersionShort : q ? C.noMatch : C.empty}
+        />
       </Pane>
 
       <Pane>
         {!activeSpec ? (
           <div className={s.pad}>
-            <EmptyState title={C.empty} description={C.noVersion} />
+            {!activeVersionId ? (
+              <EmptyState
+                title={C.noVersionShort}
+                description={C.noVersion}
+                action={<Link to={envHref(env, "delivery/versions")}><Button type="primary">{C.goVersions}</Button></Link>}
+              />
+            ) : (
+              <EmptyState title={q ? C.noMatch : C.empty} description={q ? undefined : C.emptyDesc} />
+            )}
           </div>
         ) : (
           <>
-            <CardHead
-              title={activeSpec.name}
-              sub={activeSpec.app}
-              line
-              extra={
-                <HStack>
-                  {canWrite && (
-                    <Button size="small" loading={bootstrap.isPending} onClick={() => void bootstrap.mutateAsync()}>
-                      {C.bootstrap}
-                    </Button>
-                  )}
-                  {canExec && (
-                    <Button size="small" loading={drift.isPending} onClick={() => void drift.mutateAsync()}>
-                      {C.driftCheck}
-                    </Button>
-                  )}
-                </HStack>
-              }
-            />
+            <CardHead title={activeSpec.name} sub={activeSpec.app} line />
             <LocalTabs
               label={C.tabs.basic}
               active={detailTab}
@@ -235,6 +225,20 @@ export function ServiceCatalogPage() {
                   query={version}
                   empty={{ title: C.checksEmpty }}
                 />
+              )}
+              {detailTab === "instances" && (canWrite || canExec) && (
+                <HStack justify="end" className={s.tabTools}>
+                  {canWrite && (
+                    <Button loading={bootstrap.isPending} onClick={() => void bootstrap.mutateAsync()}>
+                      {C.bootstrap}
+                    </Button>
+                  )}
+                  {canExec && (
+                    <Button loading={drift.isPending} onClick={() => void drift.mutateAsync()}>
+                      {C.driftCheck}
+                    </Button>
+                  )}
+                </HStack>
               )}
               {detailTab === "instances" && (
                 <DataTable<LiveInventoryEntry>

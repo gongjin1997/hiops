@@ -140,6 +140,7 @@ export function UsersPage() {
                 key: "reset",
                 label: U.resetPwd,
                 disabled: isSelf || r.status === "disabled",
+                disabledReason: isSelf ? U.selfBlocked : U.resetDisabledBlocked,
                 onClick: () => resetCred.mutate(r),
               },
               canWrite && { key: "unlock", label: U.unlock, onClick: () => unlock.mutate(r.id) },
@@ -148,6 +149,7 @@ export function UsersPage() {
                 label: r.status === "disabled" ? U.enable : U.disable,
                 danger: r.status !== "disabled",
                 disabled: isSelf,
+                disabledReason: U.selfBlocked,
                 onClick: () =>
                   void confirm({
                     title: r.status === "disabled" ? U.enableTitle(r.name) : U.disableTitle(r.name),

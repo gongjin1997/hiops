@@ -1,7 +1,7 @@
 // 环境切换器与环境面板（DESIGN.md 2.9、3.2、5.31）。切换后停留在同一个页面；对象详情回到所属列表。
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
-import { Input, Popover } from "antd";
+import { App, Input, Popover } from "antd";
 import { Check, ChevronDown, Globe, Search } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { msg } from "@/i18n";
@@ -14,8 +14,10 @@ import p from "./envSwitcher.module.css";
 
 const T = msg.shell;
 
+/** 环境类型标签：只标生产、预发布、开发；“自定义”不带信息，不显示（2026-12-12 改）。 */
 export function EnvClassTag({ cls }: { cls: string }) {
   const c = normalizeEnvClass(cls);
+  if (c === "custom") return null;
   return <StatusTag tone={ENV_CLASS_TONE[c]} icon={false}>{T.envClass[c]}</StatusTag>;
 }
 
@@ -28,6 +30,7 @@ export function EnvSwitcher({ env, platform, canManage }: { env: string | undefi
   const navigate = useNavigate();
   const location = useLocation();
   const qc = useQueryClient();
+  const { message } = App.useApp();
   const current = data?.find((e) => e.id === env);
   const nav = findNav(location.pathname);
   const listPath = nav?.item?.path ?? nav?.group.path ?? null;
@@ -42,7 +45,8 @@ export function EnvSwitcher({ env, platform, canManage }: { env: string | undefi
     setOpen(false);
     setQ("");
     if (e.id === env) return;
-    void selectSessionEnvironment(e.id).catch(() => undefined);
+    // 记住“上次使用的环境”失败不影响切换（地址里已经带了环境），但要让人知道
+    void selectSessionEnvironment(e.id).catch(() => void message.warning(T.envPanel.rememberFailed));
     void qc.invalidateQueries({ queryKey: ["environments"] });
     const to = platform ? `/console/env/${encodeURIComponent(e.id)}/home` : switchEnvPath(location.pathname, location.search, e.id, listPath);
     navigate(to);
@@ -75,6 +79,16 @@ export function EnvSwitcher({ env, platform, canManage }: { env: string | undefi
       )}
       <div ref={listRef} className={p.list} role="listbox" aria-label={T.envPanel.title} tabIndex={0} aria-activedescendant={list[active] ? `env-opt-${list[active].id}` : undefined}>
         {list.length === 0 && <div className={p.empty}>{data?.length ? T.envPanel.noMatch : T.envPanel.empty}</div>}
+        {data?.length === 1 && !q && (
+          <div className={p.only}>
+            {T.envPanel.onlyOne}
+            {canManage && (
+              <a className="hi-link" href="/console/admin/environments?create=1" onClick={(ev) => { ev.preventDefault(); setOpen(false); navigate("/console/admin/environments?create=1"); }}>
+                {T.envPanel.create}
+              </a>
+            )}
+          </div>
+        )}
         {list.map((e, i) => {
           const isCurrent = e.id === env;
           return (

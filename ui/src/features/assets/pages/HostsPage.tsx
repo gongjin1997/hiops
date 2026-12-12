@@ -5,6 +5,7 @@ import { Button, Dropdown, Form, Input, Segmented, Select, Switch } from "antd";
 import { ChevronDown, Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { Pane, SplitCard } from "@/components/Card/Card";
+import { SideList } from "@/components/SideList/SideList";
 import { DataTable, NameLink, RowActions, type Column } from "@/components/DataTable/DataTable";
 import { Mono } from "@/components/Display/Display";
 import { HexGrid, HexLegend, hexSizeFor, type HexGroup, type HexItem } from "@/components/Hex/HexGrid";
@@ -279,60 +280,38 @@ export function HostsPage() {
   return (
     <SplitCard>
       <Pane width="side">
-        <div className={s.treePane}>
-          <Segmented
-            block
-            size="small"
-            value={treeKind}
-            onChange={(v) => {
-              setTreeKind(v as "business" | "resource");
-              setSelectedNode("__all__");
-            }}
-            options={[
-              { value: "business", label: H.treeBusiness },
-              { value: "resource", label: H.treeResource },
-            ]}
-          />
-          <Input
-            size="small"
-            allowClear
-            value={treeSearch}
-            onChange={(e) => setTreeSearch(e.target.value)}
-            placeholder={treeKind === "business" ? H.treeSearch : H.treeSearchResource}
-          />
-          <div className={s.treeScroll} role="navigation" aria-label={H.treeLabel}>
-            <button
-              type="button"
-              className={[s.treeNode, selectedNode === "__all__" ? s.treeNodeActive : ""].join(" ")}
-              onClick={() => setSelectedNode("__all__")}
-            >
-              <span>{H.allHosts}</span>
-              <span className={s.treeCount}>{hosts.data?.length ?? 0}</span>
-            </button>
-            <button
-              type="button"
-              className={[s.treeNode, selectedNode === "__unassigned__" ? s.treeNodeActive : ""].join(" ")}
-              onClick={() => setSelectedNode("__unassigned__")}
-            >
-              <span>{H.unassigned}</span>
-            </button>
-            {treeItems.length === 0 ? (
-              <span className={s.muted}>{treeKind === "business" ? H.treeEmpty : H.treeEmptyResource}</span>
-            ) : (
-              treeItems.map((it) => (
-                <button
-                  key={it.key}
-                  type="button"
-                  className={[s.treeNode, selectedNode === it.key ? s.treeNodeActive : ""].join(" ")}
-                  onClick={() => setSelectedNode(it.key)}
-                >
-                  <span>{it.name}</span>
-                  <span className={s.treeCount}>{it.count}</span>
-                </button>
-              ))
-            )}
-          </div>
-        </div>
+        <SideList
+          label={H.treeLabel}
+          head={
+            <Segmented
+              block
+              value={treeKind}
+              onChange={(v) => {
+                setTreeKind(v as "business" | "resource");
+                setSelectedNode("__all__");
+              }}
+              options={[
+                { value: "business", label: H.treeBusiness },
+                { value: "resource", label: H.treeResource },
+              ]}
+            />
+          }
+          search={{ value: treeSearch, onChange: setTreeSearch, placeholder: treeKind === "business" ? H.treeSearch : H.treeSearchResource }}
+          groups={[
+            {
+              items: [
+                { key: "__all__", label: H.allHosts, count: hosts.data?.length ?? 0 },
+                { key: "__unassigned__", label: H.unassigned },
+              ],
+            },
+            {
+              items: treeItems.map((it) => ({ key: it.key, label: it.name, count: it.count, title: it.name })),
+              empty: treeKind === "business" ? H.treeEmpty : H.treeEmptyResource,
+            },
+          ]}
+          selected={selectedNode}
+          onSelect={setSelectedNode}
+        />
       </Pane>
 
       <Pane>

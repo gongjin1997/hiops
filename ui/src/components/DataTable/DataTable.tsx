@@ -1,7 +1,7 @@
 // 数据表格（DESIGN.md 5.8、5.10、5.27）：表格、分页、批量操作条、四种状态。业务页面只给列和数据。
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Key, type ReactNode } from "react";
 import { Link } from "react-router";
-import { Button, Dropdown, Pagination, Table, type TableProps } from "antd";
+import { Button, Dropdown, Pagination, Table, type MenuProps, type TableProps } from "antd";
 import type { ColumnType, SorterResult } from "antd/es/table/interface";
 import { ChevronDown, ChevronLeft, ChevronRight, X } from "lucide-react";
 import { msg } from "@/i18n";
@@ -261,13 +261,27 @@ export function NameLink({ to, children }: { to: string; children: ReactNode }) 
   return <Link to={to} className={s.name}>{children}</Link>;
 }
 
-export interface RowActionDef {
+/** 行内操作。禁用时必须写原因（disabledReason）：可见的按钮悬停显示，“更多”菜单里直接写在名称下面。 */
+export type RowActionDef = {
   key: string;
   label: ReactNode;
   onClick: () => void;
   danger?: boolean;
-  disabled?: boolean;
-  disabledReason?: string;
+} & ({ disabled?: false; disabledReason?: undefined } | { disabled: boolean; disabledReason: string });
+
+/** 把操作转成下拉菜单项（行内“更多”、侧栏列表项的“更多”共用）：危险操作前加分割线；禁用项在名称下面写原因。 */
+export function actionMenuItems(actions: (RowActionDef | false | null | undefined)[]): NonNullable<MenuProps["items"]> {
+  const list = actions.filter(Boolean) as RowActionDef[];
+  return list.flatMap((a, i) => {
+    const label = a.disabled ? (
+      <span className={s.moreItem}>
+        <span>{a.label}</span>
+        <span className={s.moreReason}>{a.disabledReason}</span>
+      </span>
+    ) : a.label;
+    const item = { key: a.key, label, danger: a.danger, disabled: a.disabled, onClick: a.onClick };
+    return a.danger && i > 0 && !list[i - 1]?.danger ? [{ type: "divider" as const, key: `d-${a.key}` }, item] : [item];
+  });
 }
 
 /** 行内操作：最常用的在前，最多 3 个可见，其余收进“更多 ▾”；危险操作在“更多”里的最后。 */
@@ -286,12 +300,7 @@ export function RowActions({ actions, max = 3 }: { actions: (RowActionDef | fals
       {hidden.length > 0 && (
         <Dropdown
           trigger={["click"]}
-          menu={{
-            items: hidden.flatMap((a, i) => {
-              const item = { key: a.key, label: a.label, danger: a.danger, disabled: a.disabled, onClick: a.onClick, title: a.disabled ? a.disabledReason : undefined };
-              return a.danger && i > 0 && !hidden[i - 1]?.danger ? [{ type: "divider" as const, key: `d-${a.key}` }, item] : [item];
-            }),
-          }}
+          menu={{ items: actionMenuItems(hidden) }}
         >
           <RowAction className={s.moreBtn}>
             {msg.common.more}

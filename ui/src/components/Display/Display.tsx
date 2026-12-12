@@ -28,6 +28,22 @@ export function Bytes({ value }: { value: number | null | undefined }) {
   return <span className={s.num}>{formatBytes(value)}</span>;
 }
 
+/** 路径、地址模板：等宽，放不下时优先在“/”“:”后换行，显示全文（表格里不截断路径）。 */
+export function PathText({ value }: { value: string | null | undefined }) {
+  if (!value) return <span>{EMPTY}</span>;
+  const parts = value.split(/(?<=[/:])/);
+  return (
+    <span className={s.path}>
+      {parts.map((p, i) => (
+        <span key={i}>
+          {p}
+          {i < parts.length - 1 && <wbr />}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 /** 等宽文本：IP、路径、命令。 */
 export function Mono({ children }: { children: ReactNode }) {
   return <span className={s.mono}>{children ?? EMPTY}</span>;

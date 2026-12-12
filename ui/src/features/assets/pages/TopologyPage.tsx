@@ -13,6 +13,7 @@ import { Descriptions } from "@/components/Info/Info";
 import { Notice } from "@/components/Notice/Notice";
 import { useConfirm } from "@/components/Overlay/Confirm";
 import { FormDrawer } from "@/components/Overlay/Forms";
+import { SideList } from "@/components/SideList/SideList";
 import { EmptyState } from "@/components/States/States";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { CardTabs } from "@/components/Tabs/Tabs";
@@ -118,66 +119,57 @@ function BusinessTreeTab({ env }: { env: string }) {
     success: B.removed,
     onSuccess: () => setSelectedId(""),
   });
+  const removeNode = (n: TopologyNode) =>
+    void confirm({
+      title: B.removeTitle(n.name),
+      content: B.removeBody,
+      okText: B.remove,
+      danger: true,
+      onOk: () => remove.mutateAsync(n.id),
+    });
 
   return (
     <SplitCard>
       <Pane width="side">
-        <div className={s.treePane}>
-          <div className={s.inlineRow}>
-            <Input size="small" allowClear value={search} onChange={(e) => setSearch(e.target.value)} placeholder={B.search} />
-            {canWrite && (
-              <Button size="small" type="primary" icon={<Plus size={14} aria-hidden />} onClick={() => setAddParent(null)}>
-                {B.add}
-              </Button>
-            )}
-          </div>
-          <div className={s.treeScroll}>
-            {nodes.length === 0 ? (
-              <EmptyState title={B.empty} description={B.emptyDesc} />
-            ) : (
-              nodes.map((n) => (
-                <button
-                  key={n.id}
-                  type="button"
-                  className={[s.treeNode, selected?.id === n.id ? s.treeNodeActive : ""].join(" ")}
-                  onClick={() => setSelectedId(n.id)}
-                >
-                  <span>{n.name}</span>
-                  <span className={s.treeCount}>{B.levels[n.level ?? ""] ?? n.level ?? ""}</span>
-                </button>
-              ))
-            )}
-          </div>
-        </div>
+        <SideList
+          label={T.tabs.business}
+          search={{ value: search, onChange: setSearch, placeholder: B.search }}
+          groups={[{
+            items: nodes.map((n) => ({
+              key: n.id,
+              label: n.name,
+              count: B.levels[n.level ?? ""] ?? n.level ?? "",
+              title: n.description || n.name,
+              menu: canWrite
+                ? [
+                    { key: "child", label: B.addChild, onClick: () => setAddParent(n) },
+                    { key: "remove", label: B.remove, danger: true, onClick: () => removeNode(n) },
+                  ]
+                : undefined,
+            })),
+          }]}
+          selected={selected?.id}
+          onSelect={setSelectedId}
+          empty={search ? B.noMatch : B.empty}
+          create={canWrite ? { label: B.add, onClick: () => setAddParent(null) } : undefined}
+        />
       </Pane>
       <Pane>
         {!selected ? (
-          <div className={s.pad}><EmptyState title={B.select} /></div>
+          <div className={s.pad}>
+            {search ? (
+              <EmptyState title={B.noMatch} />
+            ) : (
+              <EmptyState
+                title={B.empty}
+                description={B.emptyDesc}
+                action={canWrite ? <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setAddParent(null)}>{B.add}</Button> : undefined}
+              />
+            )}
+          </div>
         ) : (
           <div className={s.pad}>
-            <div className={s.sectionHead}>
-              <h3 className={s.sectionTitle}>{selected.name}</h3>
-              {canWrite && (
-                <div className={s.inlineRow}>
-                  <Button size="small" onClick={() => setAddParent(selected)}>{B.addChild}</Button>
-                  <Button
-                    size="small"
-                    danger
-                    onClick={() =>
-                      void confirm({
-                        title: B.removeTitle(selected.name),
-                        content: B.removeBody,
-                        okText: B.remove,
-                        danger: true,
-                        onOk: () => remove.mutateAsync(selected.id),
-                      })
-                    }
-                  >
-                    {B.remove}
-                  </Button>
-                </div>
-              )}
-            </div>
+            <h3 className={s.sectionTitle}>{selected.name}</h3>
             <Descriptions
               columns={3}
               items={[
@@ -252,30 +244,26 @@ function ResourceTreeTab({ env }: { env: string }) {
   return (
     <SplitCard>
       <Pane width="side">
-        <div className={s.treePane}>
-          <Input size="small" allowClear value={search} onChange={(e) => setSearch(e.target.value)} placeholder={R.search} />
-          <div className={s.treeScroll}>
-            {items.length === 0 ? (
-              <EmptyState title={R.empty} description={R.emptyDesc} />
-            ) : (
-              items.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  className={[s.treeNode, selected?.id === m.id ? s.treeNodeActive : ""].join(" ")}
-                  onClick={() => setSelectedId(m.id)}
-                >
-                  <span>{m.sourceName || m.code || m.id}</span>
-                  <span className={s.treeCount}>{R.levels[masterLevel(m.sourceType)]}</span>
-                </button>
-              ))
-            )}
-          </div>
-        </div>
+        <SideList
+          label={T.tabs.resource}
+          search={{ value: search, onChange: setSearch, placeholder: R.search }}
+          groups={[{
+            items: items.map((m) => ({
+              key: m.id,
+              label: m.sourceName || m.code || m.id,
+              count: R.levels[masterLevel(m.sourceType)],
+            })),
+          }]}
+          selected={selected?.id}
+          onSelect={setSelectedId}
+          empty={search ? R.noMatch : R.empty}
+        />
       </Pane>
       <Pane>
         {!selected ? (
-          <div className={s.pad}><EmptyState title={R.select} /></div>
+          <div className={s.pad}>
+            <EmptyState title={search ? R.noMatch : R.empty} description={search ? undefined : R.emptyDesc} />
+          </div>
         ) : (
           <div className={s.pad}>
             <Descriptions
