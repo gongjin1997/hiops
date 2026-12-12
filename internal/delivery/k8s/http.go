@@ -1,10 +1,13 @@
 package k8s
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"net/http"
 	"strings"
 
+	auditpkg "hiops/internal/audit"
 	"hiops/internal/delivery/site"
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
@@ -31,7 +34,19 @@ func init() {
 	})
 }
 
-// API exposes live Kubernetes workload inspection and inventory sync routes (P5-19).
+// SaveManifestRevisionRequest is the request body for creating a new manual container manifest revision.
+type SaveManifestRevisionRequest struct {
+	Content string `json:"content" label:"容器清单 YAML 内容"`
+	Summary string `json:"summary,omitempty" label:"变更说明"`
+}
+
+// K8sDriftCheckRequest is the optional filter for Kubernetes cluster drift check.
+type K8sDriftCheckRequest struct {
+	ServiceName string `json:"serviceName,omitempty" label:"服务名称"`
+}
+
+// API exposes live Kubernetes workload inspection, per-environment container manifest
+// revisions (P5-20 #4), and K8s cluster drift check routes.
 type API struct {
 	DB                *sql.DB
 	CredentialKey     string
@@ -41,7 +56,7 @@ type API struct {
 	ProjectAuth       func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
 }
 
-// RegisterRoutes mounts environment-scoped platform-controlled K8s live workload routes.
+// RegisterRoutes mounts environment-scoped K8s manifest revision, live workload, and drift check routes.
 func (a API) RegisterRoutes(m *http.ServeMux) {
 	if a.Routes == nil {
 		return
@@ -56,6 +71,78 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 		OperationID: "getK8sLiveWorkloadSpec",
 		Summary:     "直接从环境 Kubernetes 集群读取运行中工作负载副本数与资源规格",
 	}, a.handleGetLiveWorkload)
+
+	httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:      http.MethodGet,
+		Pattern:     "/environments/{project}/k8s/manifests",
+		Permission:  perm.PermConfigFileRead,
+		Scope:       httpx.ScopeEnvironment,
+		EnvParam:    "project",
+		Tag:         "config",
+		OperationID: "listEnvK8sManifests",
+		Summary:     "查询当前环境各容器服务的清单当前修订与待确认提议",
+	}, a.handleListManifests)
+
+	httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:      http.MethodGet,
+		Pattern:     "/environments/{project}/k8s/manifests/{service}/revisions",
+		Permission:  perm.PermConfigFileRead,
+		Scope:       httpx.ScopeEnvironment,
+		EnvParam:    "project",
+		Tag:         "config",
+		OperationID: "listServiceK8sManifestRevisions",
+		Summary:     "查询指定容器服务的全部清单修订与差异基线",
+	}, a.handleListRevisions)
+
+	httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:      http.MethodPost,
+		Pattern:     "/environments/{project}/k8s/manifests/{service}/revisions",
+		Permission:  perm.PermConfigFileWrite,
+		Scope:       httpx.ScopeEnvironment,
+		EnvParam:    "project",
+		Tag:         "config",
+		OperationID: "createServiceK8sManifestRevision",
+		Summary:     "保存容器服务的新清单修订（仅允许命名空间级白名单对象）",
+		Request:     SaveManifestRevisionRequest{},
+		Response:    ManifestRevision{},
+	}, a.handleCreateRevision)
+
+	httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:      http.MethodPost,
+		Pattern:     "/environments/{project}/k8s/manifests/{service}/revisions/{id}/adopt",
+		Permission:  perm.PermConfigFileWrite,
+		Scope:       httpx.ScopeEnvironment,
+		EnvParam:    "project",
+		Tag:         "config",
+		OperationID: "adoptServiceK8sManifestRevision",
+		Summary:     "采用待确认或历史容器清单修订作为当前生效修订",
+		Response:    ManifestRevision{},
+	}, a.handleAdoptRevision)
+
+	httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:      http.MethodPost,
+		Pattern:     "/environments/{project}/k8s/manifests/{service}/revisions/{id}/ignore",
+		Permission:  perm.PermConfigFileWrite,
+		Scope:       httpx.ScopeEnvironment,
+		EnvParam:    "project",
+		Tag:         "config",
+		OperationID: "ignoreServiceK8sManifestProposal",
+		Summary:     "忽略版本引入生成的待确认容器清单提议（保留环境现行修订）",
+		Response:    ManifestRevision{},
+	}, a.handleIgnoreProposal)
+
+	httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:      http.MethodPost,
+		Pattern:     "/environments/{project}/k8s/drift-check",
+		Permission:  perm.PermDeliveryProjectExecute,
+		Scope:       httpx.ScopeEnvironment,
+		EnvParam:    "project",
+		Tag:         "delivery",
+		OperationID: "runK8sDriftCheck",
+		Summary:     "比对环境容器集群实际对象与上次成功应用渲染结果并标记漂移",
+		Request:     K8sDriftCheckRequest{},
+		Response:    K8sDriftReport{},
+	}, a.handleDriftCheck)
 }
 
 func (a API) handleGetLiveWorkload(w http.ResponseWriter, r *http.Request) {
@@ -67,11 +154,11 @@ func (a API) handleGetLiveWorkload(w http.ResponseWriter, r *http.Request) {
 	ns := strings.TrimSpace(r.URL.Query().Get("namespace"))
 	cluster, ok, err := environment.ResolveK8sCluster(r.Context(), a.DB, a.CredentialKey, envID)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		httpx.InternalError(w, err)
 		return
 	}
 	if !ok {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "当前环境与平台尚未配置 Kubernetes 集群集成（k8s_cluster）")
+		httpx.Fail(w, http.StatusUnprocessableEntity, "当前环境尚未配置已启用的 Kubernetes 集群集成（k8s_cluster）")
 		return
 	}
 	live, err := ReadLiveWorkload(r.Context(), cluster, kind, ns, name)
@@ -80,4 +167,155 @@ func (a API) handleGetLiveWorkload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, live)
+}
+
+func (a API) handleListManifests(w http.ResponseWriter, r *http.Request) {
+	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
+		return
+	}
+	items, err := ListEnvManifests(r.Context(), a.DB, r.PathValue("project"))
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+}
+
+func (a API) handleListRevisions(w http.ResponseWriter, r *http.Request) {
+	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
+		return
+	}
+	items, err := ListServiceRevisions(r.Context(), a.DB, r.PathValue("project"), strings.TrimSpace(r.PathValue("service")))
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+}
+
+func (a API) handleCreateRevision(w http.ResponseWriter, r *http.Request) {
+	actor, ok := a.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	envID := r.PathValue("project")
+	svc := strings.TrimSpace(r.PathValue("service"))
+	if svc == "" {
+		httpx.FailField(w, "service", "服务名称不能为空")
+		return
+	}
+	var req SaveManifestRevisionRequest
+	if !httpx.DecodeLimit(w, r, &req, 2<<20) {
+		return
+	}
+	if strings.TrimSpace(req.Content) == "" {
+		httpx.FailField(w, "content", "容器清单内容不能为空")
+		return
+	}
+	rev, err := CreateManualRevision(r.Context(), a.DB, envID, svc, req.Content, req.Summary, actor.ID)
+	if err != nil {
+		httpx.FailField(w, "content", err.Error())
+		return
+	}
+	a.recordAudit(r.Context(), envID, actor, "k8s.manifest.save", rev.ID, map[string]any{
+		"serviceName": svc,
+		"revision":    rev.Revision,
+		"sha256":      rev.ContentSHA256,
+	})
+	httpx.WriteJSON(w, http.StatusCreated, rev)
+}
+
+func (a API) handleAdoptRevision(w http.ResponseWriter, r *http.Request) {
+	actor, ok := a.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	envID := r.PathValue("project")
+	svc := strings.TrimSpace(r.PathValue("service"))
+	revID := strings.TrimSpace(r.PathValue("id"))
+	rev, err := AdoptRevision(r.Context(), a.DB, envID, svc, revID, actor.ID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			httpx.Fail(w, http.StatusNotFound, "容器清单修订不存在")
+			return
+		}
+		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	a.recordAudit(r.Context(), envID, actor, "k8s.manifest.adopt", rev.ID, map[string]any{
+		"serviceName":   svc,
+		"revision":      rev.Revision,
+		"sourceVersion": rev.SourceVersion,
+	})
+	httpx.WriteJSON(w, http.StatusOK, rev)
+}
+
+func (a API) handleIgnoreProposal(w http.ResponseWriter, r *http.Request) {
+	actor, ok := a.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	envID := r.PathValue("project")
+	svc := strings.TrimSpace(r.PathValue("service"))
+	revID := strings.TrimSpace(r.PathValue("id"))
+	rev, err := IgnoreProposal(r.Context(), a.DB, envID, svc, revID, actor.ID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			httpx.Fail(w, http.StatusNotFound, "容器清单修订不存在")
+			return
+		}
+		httpx.Fail(w, http.StatusConflict, err.Error())
+		return
+	}
+	a.recordAudit(r.Context(), envID, actor, "k8s.manifest.ignore", rev.ID, map[string]any{
+		"serviceName":   svc,
+		"revision":      rev.Revision,
+		"sourceVersion": rev.SourceVersion,
+	})
+	httpx.WriteJSON(w, http.StatusOK, rev)
+}
+
+func (a API) handleDriftCheck(w http.ResponseWriter, r *http.Request) {
+	actor, ok := a.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	envID := r.PathValue("project")
+	var req K8sDriftCheckRequest
+	if r.Body != nil && r.ContentLength != 0 {
+		if !httpx.DecodeLimit(w, r, &req, 64<<10) {
+			return
+		}
+	}
+	report, err := RunK8sDriftCheck(r.Context(), a.DB, a.CredentialKey, envID, strings.TrimSpace(req.ServiceName), actor.ID)
+	if err != nil {
+		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	a.recordAudit(r.Context(), envID, actor, "k8s.drift_check", envID, map[string]any{
+		"serviceName":    req.ServiceName,
+		"checkedObjects": report.CheckedObjects,
+		"driftedCount":   report.DriftedCount,
+	})
+	httpx.WriteJSON(w, http.StatusOK, report)
+}
+
+func (a API) recordAudit(ctx context.Context, envID string, actor httpx.Actor, action, target string, detail map[string]any) {
+	if a.DB == nil {
+		return
+	}
+	actorName := strings.TrimSpace(actor.Name)
+	if actorName == "" {
+		actorName = actor.Username
+	}
+	_ = auditpkg.RecordEnv(ctx, a.DB, auditpkg.Event{
+		ProjectID:    envID,
+		ActorType:    "user",
+		ActorID:      actor.ID,
+		ActorName:    actorName,
+		Action:       action,
+		ResourceType: "k8s_manifest",
+		ResourceID:   target,
+		Detail:       detail,
+	})
 }

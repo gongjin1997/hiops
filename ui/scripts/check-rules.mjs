@@ -57,6 +57,7 @@ if (existsSync(openapiPath)) {
 // R1 允许使用 CodeEditor(json/yaml) 的路径白名单（脚本、SQL、配置文件/容器清单）。
 const R1_CODE_EDITOR_ALLOW = [
   "config/pages/ConfigFilesPage.tsx",
+  "config/sections/ContainerManifestsPane.tsx",
   "ops/pages/",
 ];
 

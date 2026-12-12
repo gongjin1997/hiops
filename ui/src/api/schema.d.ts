@@ -520,6 +520,48 @@ export interface IntegrationView {
   statusLabel?: string;
 }
 
+export interface K8sDriftCheckRequest {
+  serviceName?: string;
+}
+
+export interface K8sDriftFinding {
+  driftType?: string;
+  fieldPath?: string;
+  kind?: string;
+  message?: string;
+  name?: string;
+  namespace?: string;
+  serviceName?: string;
+}
+
+export interface K8sDriftReport {
+  checkedAt?: string;
+  checkedObjects?: number;
+  checkedServices?: number;
+  drifted?: boolean;
+  driftedCount?: number;
+  envId?: string;
+  findings?: K8sDriftFinding[];
+}
+
+export interface K8sManifestRevision {
+  content?: string;
+  contentSha256?: string;
+  createdAt?: string;
+  createdBy?: string;
+  decidedAt?: string;
+  decidedBy?: string;
+  envId?: string;
+  id?: string;
+  revision?: number;
+  serviceName?: string;
+  sourceKind?: string;
+  sourceVersion?: string;
+  sourceVersionId?: string;
+  status?: string;
+  summary?: string;
+}
+
 export interface LiveInventoryEntry {
   envId: string;
   externalChanges?: number;
@@ -546,6 +588,24 @@ export interface LoginRequest {
   password: string;
   totpCode?: string;
   username: string;
+}
+
+export interface ManifestRevision {
+  content?: string;
+  contentSha256?: string;
+  createdAt?: string;
+  createdBy?: string;
+  decidedAt?: string;
+  decidedBy?: string;
+  envId?: string;
+  id?: string;
+  revision?: number;
+  serviceName?: string;
+  sourceKind?: string;
+  sourceVersion?: string;
+  sourceVersionId?: string;
+  status?: string;
+  summary?: string;
 }
 
 export interface MasterDataItem {
@@ -717,9 +777,11 @@ export interface PlanItem {
   fromVersion?: string;
   id?: string;
   lastError?: string;
+  manifestRevisionId?: string;
   projectId?: string;
   reason?: string;
   reinstall?: boolean;
+  renderDigest?: string;
   replicas?: number;
   scriptName?: string;
   seq?: number;
@@ -942,6 +1004,11 @@ export interface SaltMasterView {
   running?: string;
   status?: string;
   username?: string;
+}
+
+export interface SaveManifestRevisionRequest {
+  content?: string;
+  summary?: string;
 }
 
 export interface SavePlanRequest {
@@ -1468,9 +1535,11 @@ export interface WorkflowPlanItem {
   fromVersion?: string;
   id?: string;
   lastError?: string;
+  manifestRevisionId?: string;
   projectId?: string;
   reason?: string;
   reinstall?: boolean;
+  renderDigest?: string;
   replicas?: number;
   scriptName?: string;
   seq?: number;
@@ -2030,6 +2099,22 @@ export interface APIPaths {
   };
   "/environments/{project}/inventory/{object}/history": {
     get: { operationId: "getEnvironmentsProjectInventoryObjectHistory"; scope: "resource"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/k8s/drift-check": {
+    post: { operationId: "runK8sDriftCheck"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/k8s/manifests": {
+    get: { operationId: "listEnvK8sManifests"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/k8s/manifests/{service}/revisions": {
+    get: { operationId: "listServiceK8sManifestRevisions"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "createServiceK8sManifestRevision"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/k8s/manifests/{service}/revisions/{id}/adopt": {
+    post: { operationId: "adoptServiceK8sManifestRevision"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/k8s/manifests/{service}/revisions/{id}/ignore": {
+    post: { operationId: "ignoreServiceK8sManifestProposal"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/k8s/workloads/{name}/live-spec": {
     get: { operationId: "getK8sLiveWorkloadSpec"; scope: "environment"; error: ErrorEnvelope };

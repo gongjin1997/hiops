@@ -123,10 +123,10 @@ FROM node_agents WHERE project_id=$1 ORDER BY name, id`, envID)
 		nodeRows.Close()
 	}
 
-	// K8s cluster integration revision (platform and environment scopes)
+	// K8s cluster integration revision (environment scope only per Decision D1 / P5-20 #4)
 	kRows, kerr := s.DB.QueryContext(ctx, `SELECT scope, enabled, coalesce(config::text,'{}'), secret_enc, updated_at
 FROM env_integrations
-WHERE kind='k8s_cluster' AND scope IN ('platform', $1, $2)
+WHERE kind='k8s_cluster' AND scope IN ($1, $2)
 ORDER BY scope`, envID, "env:"+envID)
 	if kerr != nil {
 		return "", kerr
@@ -148,6 +148,22 @@ ORDER BY scope`, envID, "env:"+envID)
 		return "", rerr
 	}
 	kRows.Close()
+
+	// Container manifest revisions (active / pending proposals) affect precheck validity (P5-20 #4)
+	if mRows, merr := s.DB.QueryContext(ctx, `SELECT service_name, revision, status, content_sha256
+FROM delivery_k8s_manifest_revisions
+WHERE env_id=$1 AND status IN ('active','pending')
+ORDER BY service_name, revision`, envID); merr == nil {
+		for mRows.Next() {
+			var svcName, st, sha string
+			var rev int
+			if mRows.Scan(&svcName, &rev, &st, &sha) == nil {
+				_, _ = fmt.Fprintf(h, "k8s_manifest:%s|rev=%d|st=%s|sha=%s\n", svcName, rev, st, sha)
+			}
+		}
+		_ = mRows.Err()
+		mRows.Close()
+	}
 
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
@@ -236,11 +252,35 @@ func (s *Service) RunPrecheck(ctx context.Context, envID, versionID, actorID, ac
 		if kerr != nil {
 			addItem("k8s_cluster", "", "", "Kubernetes 集群集成检查", PrecheckFailed, "读取 Kubernetes 集群配置失败: "+kerr.Error(), nil)
 		} else if !ok {
-			addItem("k8s_cluster", "", "", "Kubernetes 集群集成检查", PrecheckFailed, "产品版本包含容器服务，但当前环境与平台尚未配置已启用的 Kubernetes 集群集成（k8s_cluster）", nil)
+			addItem("k8s_cluster", "", "", "Kubernetes 集群集成检查", PrecheckFailed, "产品版本包含容器服务，但当前环境尚未配置已启用的 Kubernetes 集群集成（k8s_cluster）", nil)
 		} else if perr := environment.ProbeK8sCluster(ctx, cluster); perr != nil {
 			addItem("k8s_cluster", "", "", "Kubernetes 集群连通性检查", PrecheckFailed, "Kubernetes API Server 不可连通: "+perr.Error(), map[string]any{"apiServer": cluster.APIServer, "namespace": cluster.Namespace})
 		} else {
 			addItem("k8s_cluster", "", "", "Kubernetes 集群连通性检查", PrecheckPassed, fmt.Sprintf("Kubernetes 集群直连探活通过（命名空间 %s）", cluster.Namespace), map[string]any{"apiServer": cluster.APIServer, "namespace": cluster.Namespace})
+		}
+
+		// P5-20 #4: Every container service MUST have an active environment manifest revision and ZERO unhandled pending proposals (non-waivable).
+		for _, sv := range pv.Services {
+			if sv.DeployMode == "none" || (sv.DeployMode != "container" && sv.ContainerManifest == "") {
+				continue
+			}
+			var pendingCnt int
+			_ = s.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_k8s_manifest_revisions WHERE env_id=$1 AND service_name=$2 AND status='pending'`, envID, sv.Name).Scan(&pendingCnt)
+			var activeRev int
+			activeErr := s.DB.QueryRowContext(ctx, `SELECT revision FROM delivery_k8s_manifest_revisions WHERE env_id=$1 AND service_name=$2 AND status='active' LIMIT 1`, envID, sv.Name).Scan(&activeRev)
+			if pendingCnt > 0 {
+				addItem("k8s_manifest", "", sv.Name, "容器清单修订检查", PrecheckFailed,
+					fmt.Sprintf("容器服务 %s 存在 %d 条待确认的容器清单修订提议，请先在配置文件中采用或忽略后再部署", sv.Name, pendingCnt),
+					map[string]any{"pendingCount": pendingCnt, "waivable": false})
+			} else if activeErr != nil {
+				addItem("k8s_manifest", "", sv.Name, "容器清单修订检查", PrecheckFailed,
+					fmt.Sprintf("容器服务 %s 尚未在当前环境建立已采用的容器清单修订", sv.Name),
+					map[string]any{"waivable": false})
+			} else {
+				addItem("k8s_manifest", "", sv.Name, "容器清单修订检查", PrecheckPassed,
+					fmt.Sprintf("容器服务 %s 已采用容器清单修订 R%d", sv.Name, activeRev),
+					map[string]any{"activeRevision": activeRev})
+			}
 		}
 	}
 

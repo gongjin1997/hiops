@@ -11,8 +11,10 @@ import (
 	"slices"
 	"strings"
 
+	"hiops/internal/delivery/k8s"
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
+	"hiops/internal/environment"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
 )
@@ -21,20 +23,22 @@ import (
 // including execution order (Seq & Tier per Decision D4).
 func ComputePlanDigest(product, scenario, targetVersionID string, items []PlanItem) string {
 	type canonicalItem struct {
-		Seq            int               `json:"seq"`
-		Tier           string            `json:"tier"`
-		ServiceName    string            `json:"serviceName"`
-		TargetKey      string            `json:"targetKey"`
-		TargetKind     string            `json:"targetKind"`
-		Action         string            `json:"action"`
-		FromVersion    string            `json:"fromVersion"`
-		ToVersion      string            `json:"toVersion"`
-		ToVersionID    string            `json:"toVersionId"`
-		DeployMode     string            `json:"deployMode"`
-		TemplateRef    string            `json:"templateRef"`
-		ArtifactDigest string            `json:"artifactDigest"`
-		Replicas       int               `json:"replicas"`
-		Spec           map[string]string `json:"spec"`
+		Seq                int               `json:"seq"`
+		Tier               string            `json:"tier"`
+		ServiceName        string            `json:"serviceName"`
+		TargetKey          string            `json:"targetKey"`
+		TargetKind         string            `json:"targetKind"`
+		Action             string            `json:"action"`
+		FromVersion        string            `json:"fromVersion"`
+		ToVersion          string            `json:"toVersion"`
+		ToVersionID        string            `json:"toVersionId"`
+		DeployMode         string            `json:"deployMode"`
+		TemplateRef        string            `json:"templateRef"`
+		ManifestRevisionID string            `json:"manifestRevisionId"`
+		RenderDigest       string            `json:"renderDigest"`
+		ArtifactDigest     string            `json:"artifactDigest"`
+		Replicas           int               `json:"replicas"`
+		Spec               map[string]string `json:"spec"`
 	}
 	canon := make([]canonicalItem, 0, len(items))
 	for i, it := range items {
@@ -43,20 +47,22 @@ func ComputePlanDigest(product, scenario, targetVersionID string, items []PlanIt
 			seq = i + 1
 		}
 		canon = append(canon, canonicalItem{
-			Seq:            seq,
-			Tier:           normalizeTier(it.Tier),
-			ServiceName:    it.ServiceName,
-			TargetKey:      it.TargetKey,
-			TargetKind:     it.TargetKind,
-			Action:         it.Action,
-			FromVersion:    it.FromVersion,
-			ToVersion:      it.ToVersion,
-			ToVersionID:    it.ToVersionID,
-			DeployMode:     it.DeployMode,
-			TemplateRef:    it.TemplateRef,
-			ArtifactDigest: it.ArtifactDigest,
-			Replicas:       it.Replicas,
-			Spec:           it.Spec,
+			Seq:                seq,
+			Tier:               normalizeTier(it.Tier),
+			ServiceName:        it.ServiceName,
+			TargetKey:          it.TargetKey,
+			TargetKind:         it.TargetKind,
+			Action:             it.Action,
+			FromVersion:        it.FromVersion,
+			ToVersion:          it.ToVersion,
+			ToVersionID:        it.ToVersionID,
+			DeployMode:         it.DeployMode,
+			TemplateRef:        it.TemplateRef,
+			ManifestRevisionID: it.ManifestRevisionID,
+			RenderDigest:       it.RenderDigest,
+			ArtifactDigest:     it.ArtifactDigest,
+			Replicas:           it.Replicas,
+			Spec:               it.Spec,
 		})
 	}
 	slices.SortFunc(canon, func(a, b canonicalItem) int {
@@ -627,6 +633,70 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 					Target:  it.ServiceName,
 				})
 			}
+			continue
+		}
+		if it.TargetKind == "container" || svcSpec.DeployMode == "container" || strings.TrimSpace(svcSpec.ContainerManifest) != "" {
+			// P5-20 #4 / B24: Container services MUST reference an adopted environment manifest revision,
+			// have zero unhandled pending proposals, and compute a deterministic renderDigest bound to the plan.
+			pendingCnt, _ := k8s.CountPendingProposals(ctx, s.DB, proj.EnvID, it.ServiceName)
+			if pendingCnt > 0 {
+				violations = append(violations, httpx.GateViolation{
+					Gate:    "k8s_manifest",
+					Code:    "K8S_MANIFEST_PROPOSAL_PENDING",
+					Message: fmt.Sprintf("容器服务 %s 存在 %d 条待确认的容器清单修订提议，请先采用或忽略后再生成计划", it.ServiceName, pendingCnt),
+					Target:  it.ServiceName,
+				})
+				continue
+			}
+			activeRev, hasActive, aerr := k8s.GetActiveRevision(ctx, s.DB, proj.EnvID, it.ServiceName)
+			if aerr != nil || !hasActive {
+				violations = append(violations, httpx.GateViolation{
+					Gate:    "k8s_manifest",
+					Code:    "K8S_MANIFEST_REVISION_MISSING",
+					Message: fmt.Sprintf("容器服务 %s 尚未在当前环境建立已采用的容器清单修订", it.ServiceName),
+					Target:  it.ServiceName,
+				})
+				continue
+			}
+			cluster, hasCluster, cerr := environment.ResolveK8sCluster(ctx, s.DB, s.CredentialKey, proj.EnvID)
+			if cerr != nil || !hasCluster {
+				violations = append(violations, httpx.GateViolation{
+					Gate:    "k8s_cluster",
+					Code:    "K8S_CLUSTER_UNCONFIGURED",
+					Message: fmt.Sprintf("容器服务 %s 所在环境尚未配置已启用的 Kubernetes 集群集成（k8s_cluster）", it.ServiceName),
+					Target:  it.ServiceName,
+				})
+				continue
+			}
+			var flatParams map[string]string
+			if s.SiteService != nil {
+				if plainMap, _, perr := s.SiteService.LoadPlainParamValues(ctx, proj.EnvID, proj.Product); perr == nil {
+					flatParams = FlattenSnapshotParams(plainMap, it.ServiceName)
+				}
+			}
+			bundle, rerr := k8s.RenderManifests([]byte(activeRev.Content), k8s.RenderOptions{
+				EnvID:            proj.EnvID,
+				ServiceName:      it.ServiceName,
+				RevisionID:       activeRev.ID,
+				Namespace:        cluster.Namespace,
+				Replicas:         it.Replicas,
+				Spec:             it.Spec,
+				RegistryHost:     cluster.ImageRegistryHost,
+				Params:           flatParams,
+				VersionArtifacts: itemPV.Artifacts,
+			})
+			if rerr != nil {
+				violations = append(violations, httpx.GateViolation{
+					Gate:    "k8s_manifest",
+					Code:    "K8S_MANIFEST_RENDER_FAILED",
+					Message: fmt.Sprintf("容器服务 %s 渲染容器清单失败：%v", it.ServiceName, rerr),
+					Target:  it.ServiceName,
+				})
+				continue
+			}
+			it.ManifestRevisionID = activeRev.ID
+			it.RenderDigest = bundle.RenderDigest
+			it.ArtifactDigest = bundle.RenderDigest
 			continue
 		}
 		if it.TargetKind != "container" && it.TargetKind != "database" && strings.TrimSpace(svcSpec.SQLFile) == "" && strings.TrimSpace(svcSpec.ContainerManifest) == "" {

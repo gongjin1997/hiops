@@ -1043,8 +1043,14 @@ func (s *Server) ExecutionService() *execution.Service {
 		reg.Register(&k8s.ContainerDeployExecutor{
 			DB:            root.DB,
 			CredentialKey: root.options.Delivery.CredentialKey,
-			KitRoot:       root.options.Delivery.VersionSourceDir,
 			SiteService:   siteSvc,
+			LoadParamSnapshot: func(ctx context.Context, snapshotID, serviceName string) (map[string]string, error) {
+				snap, err := workflow.LoadParamSnapshotByID(ctx, root.DB, root.options.Delivery.CredentialKey, snapshotID)
+				if err != nil {
+					return nil, err
+				}
+				return workflow.FlattenSnapshotParams(snap.Plain, serviceName), nil
+			},
 		})
 		root.execSvc = execution.NewService(execution.Options{
 			DB:                root.DB,
@@ -1109,6 +1115,9 @@ func (s *Server) ProductVersionService() *version.Service {
 				}
 				return target.DB, target.LegacyAppID(), nil
 			},
+			OnVersionImported: func(ctx context.Context, pv version.ProductVersion, actorID string) error {
+				return k8s.ProposeManifestsOnVersionImport(ctx, root.DB, pv, actorID)
+			},
 		})
 	}
 	return root.verSvc
@@ -1137,6 +1146,43 @@ func (s *Server) SiteService() *site.Service {
 				return target.DB, target.LegacyAppID(), nil
 			},
 		})
+		root.siteSvc.OnSitePlanSaved = func(ctx context.Context, envID, product, versionID string, bindings []site.ServiceBinding, actorID string) {
+			if len(bindings) == 0 {
+				return
+			}
+			verID := strings.TrimSpace(versionID)
+			if verID == "" && strings.TrimSpace(product) != "" {
+				_ = root.DB.QueryRowContext(ctx, `SELECT id FROM delivery_product_versions WHERE product=$1 AND status='ready' ORDER BY created_at DESC LIMIT 1`, strings.TrimSpace(product)).Scan(&verID)
+			}
+			if verID == "" {
+				return
+			}
+			pv, err := verSvc.GetVersion(ctx, verID)
+			if err != nil {
+				return
+			}
+			bound := make(map[string]bool, len(bindings))
+			for _, b := range bindings {
+				bound[strings.TrimSpace(b.ServiceName)] = true
+			}
+			for _, sv := range pv.Services {
+				if !bound[sv.Name] || (sv.DeployMode != "container" && strings.TrimSpace(sv.ContainerManifest) == "") {
+					continue
+				}
+				var existingCnt int
+				_ = root.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_k8s_manifest_revisions WHERE env_id=$1 AND service_name=$2`, envID, sv.Name).Scan(&existingCnt)
+				if existingCnt > 0 {
+					continue
+				}
+				_, content, _, ferr := version.LoadVersionFileContent(ctx, root.DB, pv.ID, sv.Name, "container_manifest")
+				if ferr != nil || strings.TrimSpace(content) == "" {
+					content = sv.ContainerManifest
+				}
+				if strings.TrimSpace(content) != "" {
+					_, _, _ = k8s.CreateVersionProposal(ctx, root.DB, envID, sv.Name, pv.ID, pv.Version, content, actorID)
+				}
+			}
+		}
 	}
 	return root.siteSvc
 }

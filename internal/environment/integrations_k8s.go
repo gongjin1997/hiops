@@ -129,6 +129,9 @@ func validateK8sClusterIntegration(
 	hasExisting bool,
 	credKey string,
 ) ([]byte, []byte, error) {
+	if strings.TrimSpace(scope) == "" || scope == IntegrationScopePlatform {
+		return nil, nil, errors.New("容器集群只按环境登记，不支持平台级配置")
+	}
 	for _, forbidden := range []string{"bearerToken", "clientKeyPem", "kubeconfig"} {
 		if v, ok := rawConfig[forbidden]; ok && strings.TrimSpace(fmt.Sprint(v)) != "" {
 			return nil, nil, fmt.Errorf("容器集群凭据字段 %s 必须通过 credentials 提交，不能写入 config", forbidden)
@@ -279,51 +282,45 @@ func resolveK8sFromRow(row integrationRow, credKey string) (ResolvedK8sCluster, 
 	return res, nil
 }
 
-// ResolveK8sCluster resolves the effective platform-controlled Kubernetes cluster integration
-// for envID (environment override taking precedence over platform default, Decision D1).
+// ResolveK8sCluster resolves the environment-scoped Kubernetes cluster integration
+// for envID. Platform-level fallback is disallowed by Decision D1 / P5-20 #4.
 func ResolveK8sCluster(ctx context.Context, db *sql.DB, credKey, envID string) (ResolvedK8sCluster, bool, error) {
-	if db == nil {
+	env := strings.TrimSpace(envID)
+	if db == nil || env == "" || env == IntegrationScopePlatform {
 		return ResolvedK8sCluster{}, false, nil
 	}
-	scopes := []string{IntegrationScopePlatform}
-	if env := strings.TrimSpace(envID); env != "" && env != IntegrationScopePlatform {
-		scopes = []string{env, IntegrationScopePlatform}
+	row, ok, err := loadIntegrationRow(ctx, db, env, IntegrationKindK8sCluster)
+	if err != nil {
+		return ResolvedK8sCluster{}, false, err
 	}
-	for _, sc := range scopes {
-		row, ok, err := loadIntegrationRow(ctx, db, sc, IntegrationKindK8sCluster)
-		if err != nil {
-			return ResolvedK8sCluster{}, false, err
+	if !ok || !row.enabled {
+		return ResolvedK8sCluster{}, false, nil
+	}
+	resolved, err := resolveK8sFromRow(row, credKey)
+	if err != nil {
+		return ResolvedK8sCluster{}, false, err
+	}
+	if resolved.APIServer == "" {
+		return ResolvedK8sCluster{}, false, nil
+	}
+	// If imageRegistryHost is unset on the cluster, fall back to env/platform OCI registry host.
+	if resolved.ImageRegistryHost == "" {
+		if regRow, rok, _ := loadIntegrationRow(ctx, db, env, IntegrationKindOCIRegistry); rok && regRow.enabled {
+			var rc registryConfiguration
+			if json.Unmarshal(regRow.configRaw, &rc) == nil && strings.TrimSpace(rc.URL) != "" {
+				resolved.ImageRegistryHost = normalizeRegistryHost(rc.URL, rc.Namespace)
+			}
 		}
-		if !ok || !row.enabled {
-			continue
-		}
-		resolved, err := resolveK8sFromRow(row, credKey)
-		if err != nil {
-			return ResolvedK8sCluster{}, false, err
-		}
-		if resolved.APIServer == "" {
-			continue
-		}
-		// If imageRegistryHost is unset on the cluster, fall back to env/platform OCI registry host!
 		if resolved.ImageRegistryHost == "" {
-			if regRow, rok, _ := loadIntegrationRow(ctx, db, envID, IntegrationKindOCIRegistry); rok && regRow.enabled {
+			if regRow, rok, _ := loadIntegrationRow(ctx, db, IntegrationScopePlatform, IntegrationKindOCIRegistry); rok && regRow.enabled {
 				var rc registryConfiguration
 				if json.Unmarshal(regRow.configRaw, &rc) == nil && strings.TrimSpace(rc.URL) != "" {
 					resolved.ImageRegistryHost = normalizeRegistryHost(rc.URL, rc.Namespace)
 				}
 			}
-			if resolved.ImageRegistryHost == "" {
-				if regRow, rok, _ := loadIntegrationRow(ctx, db, IntegrationScopePlatform, IntegrationKindOCIRegistry); rok && regRow.enabled {
-					var rc registryConfiguration
-					if json.Unmarshal(regRow.configRaw, &rc) == nil && strings.TrimSpace(rc.URL) != "" {
-						resolved.ImageRegistryHost = normalizeRegistryHost(rc.URL, rc.Namespace)
-					}
-				}
-			}
 		}
-		return resolved, true, nil
 	}
-	return ResolvedK8sCluster{}, false, nil
+	return resolved, true, nil
 }
 
 func normalizeRegistryHost(rawURL, namespace string) string {

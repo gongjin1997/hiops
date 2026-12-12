@@ -263,6 +263,10 @@ func loadIntegrationWithFallback(ctx context.Context, q IntegrationQuerier, scop
 			return row, "environment", true, nil
 		}
 	}
+	// Decision D1 / P5-20 #4: Kubernetes cluster integration is strictly environment-scoped (no platform fallback).
+	if kind == IntegrationKindK8sCluster {
+		return integrationRow{}, "unconfigured", false, nil
+	}
 	row, ok, err := loadIntegrationRow(ctx, q, IntegrationScopePlatform, kind)
 	if err != nil {
 		return integrationRow{}, "", false, err
@@ -460,6 +464,9 @@ func (s *Service) serveIntegrationList(w http.ResponseWriter, r *http.Request, s
 	ctx := r.Context()
 	items := make([]IntegrationView, 0, len(integrationKindsOrdered))
 	for _, kind := range integrationKindsOrdered {
+		if scope == IntegrationScopePlatform && kind == IntegrationKindK8sCluster {
+			continue
+		}
 		row, source, found, err := loadIntegrationWithFallback(ctx, s.DB, scope, kind)
 		if err != nil {
 			httpx.InternalError(w, err)
@@ -472,7 +479,7 @@ func (s *Service) serveIntegrationList(w http.ResponseWriter, r *http.Request, s
 
 func (s *Service) serveIntegrationGet(w http.ResponseWriter, r *http.Request, scope, kind string) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !validIntegrationKind(kind) {
+	if !validIntegrationKind(kind) || (scope == IntegrationScopePlatform && kind == IntegrationKindK8sCluster) {
 		httpx.Fail(w, 404, "不支持的集成配置类型")
 		return
 	}
@@ -488,6 +495,10 @@ func (s *Service) serveIntegrationPut(w http.ResponseWriter, r *http.Request, ac
 	w.Header().Set("Cache-Control", "no-store")
 	if !validIntegrationKind(kind) {
 		httpx.Fail(w, 404, "不支持的集成配置类型")
+		return
+	}
+	if scope == IntegrationScopePlatform && kind == IntegrationKindK8sCluster {
+		httpx.Fail(w, 422, "容器集群只按环境登记，不支持平台级配置")
 		return
 	}
 	var in integrationWriteInput
@@ -561,7 +572,7 @@ RETURNING scope, kind, enabled, config, secret_enc, last_test_status, last_test_
 
 func (s *Service) serveIntegrationDelete(w http.ResponseWriter, r *http.Request, actor httpx.Actor, scope, kind string) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !validIntegrationKind(kind) {
+	if !validIntegrationKind(kind) || (scope == IntegrationScopePlatform && kind == IntegrationKindK8sCluster) {
 		httpx.Fail(w, 404, "不支持的集成配置类型")
 		return
 	}
@@ -592,7 +603,7 @@ func (s *Service) serveIntegrationDelete(w http.ResponseWriter, r *http.Request,
 
 func (s *Service) serveIntegrationTest(w http.ResponseWriter, r *http.Request, actor httpx.Actor, scope, kind string) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !validIntegrationKind(kind) {
+	if !validIntegrationKind(kind) || (scope == IntegrationScopePlatform && kind == IntegrationKindK8sCluster) {
 		httpx.Fail(w, 404, "不支持的集成配置类型")
 		return
 	}
@@ -1346,13 +1357,7 @@ func PlatformRegisteredEndpoints(ctx context.Context, db *sql.DB, purpose string
 			}
 		}
 	case "k8s_cluster":
-		row, ok, err := loadIntegrationRow(ctx, db, IntegrationScopePlatform, IntegrationKindK8sCluster)
-		if err == nil && ok && row.enabled {
-			var cfg K8sClusterConfig
-			if json.Unmarshal(row.configRaw, &cfg) == nil && strings.TrimSpace(cfg.APIServer) != "" {
-				out = append(out, strings.TrimSpace(cfg.APIServer))
-			}
-		}
+		// Decision D1 / P5-20 #4: Kubernetes cluster integrations are strictly per-environment; no platform default.
 	case "ldap":
 		rows, err := db.QueryContext(ctx, `SELECT config_json FROM iam_sso_providers WHERE kind='ldap' AND enabled=true`)
 		if err == nil {

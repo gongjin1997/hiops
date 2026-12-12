@@ -43,6 +43,8 @@ type Options struct {
 
 	// OnBeforeCopyArtifact is an optional test hook invoked before copying each artifact in ImportManifestV2 (B16).
 	OnBeforeCopyArtifact func(index int, a ArtifactEntry) error
+	// OnVersionImported is an optional hook invoked after a Manifest v2 product version finishes importing (P5-20 #4).
+	OnVersionImported func(ctx context.Context, pv ProductVersion, actorID string) error
 }
 
 // Service manages immutable Product Versions (platform-scoped Manifest v2 & env-local v1),
@@ -63,6 +65,8 @@ type Service struct {
 
 	// OnBeforeCopyArtifact is an optional test hook invoked before copying each artifact in ImportManifestV2 (B16).
 	OnBeforeCopyArtifact func(index int, a ArtifactEntry) error
+	// OnVersionImported is an optional hook invoked after a Manifest v2 product version finishes importing (P5-20 #4).
+	OnVersionImported func(ctx context.Context, pv ProductVersion, actorID string) error
 }
 
 // NewService constructs a Product Version Service.
@@ -80,6 +84,7 @@ func NewService(opts Options) *Service {
 		ProjectAuth:          opts.ProjectAuth,
 		OpenEnvDB:            opts.OpenEnvDB,
 		OnBeforeCopyArtifact: opts.OnBeforeCopyArtifact,
+		OnVersionImported:    opts.OnVersionImported,
 	}
 }
 
@@ -454,7 +459,14 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 			}
 		}
 	}
-	return s.GetVersion(ctx, verID)
+	imported, err := s.GetVersion(ctx, verID)
+	if err != nil {
+		return ProductVersion{}, err
+	}
+	if s.OnVersionImported != nil {
+		_ = s.OnVersionImported(ctx, imported, actorID)
+	}
+	return imported, nil
 }
 
 // ImportEnvLocalV1 imports a Manifest v1 (package.json) combined with an environment's
@@ -593,7 +605,14 @@ FROM delivery_services ORDER BY service_level, service_name`)
 		"version": v1.Version,
 		"scope":   ScopeEnvLocal,
 	})
-	return s.GetVersion(ctx, verID)
+	imported, err := s.GetVersion(ctx, verID)
+	if err != nil {
+		return ProductVersion{}, err
+	}
+	if s.OnVersionImported != nil {
+		_ = s.OnVersionImported(ctx, imported, actorID)
+	}
+	return imported, nil
 }
 
 // GetVersion loads a complete ProductVersion including services, parameters, scripts, and artifacts.

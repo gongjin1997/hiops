@@ -15,11 +15,14 @@ import { useConfirm } from "@/components/Overlay/Confirm";
 import { FormDrawer, FormModal, useUnsavedGuard } from "@/components/Overlay/Forms";
 import { BlockState, EmptyState, ErrorState } from "@/components/States/States";
 import { Tag } from "@/components/Status/Status";
+import { LocalTabs } from "@/components/Tabs/Tabs";
+import { VStack } from "@/components/Layout/Layout";
 import { envHref } from "@/lib/env";
 import { usePageCrumbs } from "@/lib/page/meta";
 import { useAction, errorText } from "@/lib/query/action";
 import { isApiError } from "@/lib/request/errors";
 import { configKeys, fileApi, useConfigFiles, useConfigFileVersions, useDeployTargets, type ConfigFile } from "../api";
+import { ContainerManifestsPane } from "../sections/ContainerManifestsPane";
 import { languageOf, useEnvAccess } from "../util";
 import s from "../config.module.css";
 
@@ -28,8 +31,10 @@ const NAME_RULE = /\.(properties|ya?ml)$/i;
 
 export function ConfigFilesPage() {
   const { id } = useParams();
+  const [sp, setSp] = useSearchParams();
   const { env, can } = useEnvAccess();
   const navigate = useNavigate();
+  const activeTab = sp.get("tab") === "manifests" ? "manifests" : "files";
   const files = useConfigFiles(env);
   const targets = useDeployTargets(env);
   const [q, setQ] = useState("");
@@ -38,6 +43,14 @@ export function ConfigFilesPage() {
   const all = useMemo(() => files.data?.items ?? [], [files.data]);
   const selected = all.find((f) => f.id === id);
   usePageCrumbs([selected && { label: selected.name }]);
+
+  const switchTab = (next: string) => {
+    setSp((p) => {
+      if (next === "manifests") p.set("tab", "manifests");
+      else p.delete("tab");
+      return p;
+    }, { replace: true });
+  };
 
   const targetName = (slug: string) => targets.data?.environments.find((t) => t.slug === slug)?.name ?? slug;
   const groups = useMemo(() => {
@@ -66,32 +79,47 @@ export function ConfigFilesPage() {
   }
 
   return (
-    <SplitCard>
-      <Pane width="side">
-        <SideList
-          label={F.listLabel}
-          search={{ value: q, onChange: setQ, placeholder: F.search }}
-          groups={groups.map(([target, list]) => ({
-            label: targetName(target),
-            items: list.map((f) => ({ key: f.id, label: f.name, count: F.revision(f.version), title: f.name })),
-          }))}
-          selected={id}
-          onSelect={(fid) => { const f = all.find((x) => x.id === fid); if (f) open(f); }}
-          empty={files.isLoading ? undefined : all.length > 0 ? F.noMatch : F.emptyTitle}
-          create={canWrite ? { label: F.create, onClick: () => setCreating(true) } : undefined}
-        />
-      </Pane>
-      <Pane>{right}</Pane>
-      {canWrite && (
-        <CreateFileDrawer
-          env={env}
-          open={creating}
-          targets={targets.data?.environments ?? []}
-          onClose={() => setCreating(false)}
-          onCreated={(f) => { setCreating(false); open(f); }}
-        />
+    <VStack gap={12}>
+      <LocalTabs
+        label={F.listLabel}
+        active={activeTab}
+        onChange={switchTab}
+        items={[
+          { key: "files", label: F.tabs.files },
+          { key: "manifests", label: F.tabs.manifests },
+        ]}
+      />
+      {activeTab === "manifests" ? (
+        <ContainerManifestsPane env={env} canWrite={canWrite} />
+      ) : (
+        <SplitCard>
+          <Pane width="side">
+            <SideList
+              label={F.listLabel}
+              search={{ value: q, onChange: setQ, placeholder: F.search }}
+              groups={groups.map(([target, list]) => ({
+                label: targetName(target),
+                items: list.map((f) => ({ key: f.id, label: f.name, count: F.revision(f.version), title: f.name })),
+              }))}
+              selected={id}
+              onSelect={(fid) => { const f = all.find((x) => x.id === fid); if (f) open(f); }}
+              empty={files.isLoading ? undefined : all.length > 0 ? F.noMatch : F.emptyTitle}
+              create={canWrite ? { label: F.create, onClick: () => setCreating(true) } : undefined}
+            />
+          </Pane>
+          <Pane>{right}</Pane>
+          {canWrite && (
+            <CreateFileDrawer
+              env={env}
+              open={creating}
+              targets={targets.data?.environments ?? []}
+              onClose={() => setCreating(false)}
+              onCreated={(f) => { setCreating(false); open(f); }}
+            />
+          )}
+        </SplitCard>
       )}
-    </SplitCard>
+    </VStack>
   );
 }
 

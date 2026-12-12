@@ -48,6 +48,7 @@ type Service struct {
 	OpenEnvDB                 func(ctx context.Context, envID string) (*sql.DB, string, error)
 	InspectHostFiles          func(ctx context.Context, envID, targetKey string, paths []string) (map[string]string, []string, error)
 	OnBeforeRecordInventoryTx func(ctx context.Context, tx *sql.Tx, entry LiveInventoryEntry) error
+	OnSitePlanSaved           func(ctx context.Context, envID, product, versionID string, bindings []ServiceBinding, actorID string)
 }
 
 // NewService creates a Site Service instance.
@@ -285,6 +286,9 @@ ON CONFLICT(env_id, product, scope, service_name, param_key) DO UPDATE SET
 
 	if err := tx.Commit(); err != nil {
 		return SitePlanView{}, err
+	}
+	if s.OnSitePlanSaved != nil {
+		s.OnSitePlanSaved(ctx, envID, req.Product, req.VersionID, req.Bindings, actorID)
 	}
 	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "site.plan.save", req.Product, map[string]any{
 		"product":   req.Product,

@@ -23,6 +23,7 @@ import {
   bootstrapInferredInventory,
   confirmInferredInventory,
   deliveryKeys,
+  runK8sDriftCheck,
   useEnvVersions,
   useLiveInventory,
   useProductVersion,
@@ -89,6 +90,10 @@ export function ServiceCatalogPage() {
   const ackExternal = useAction((targetKey: string) => acknowledgeInventoryExternalEvents(env, targetKey), {
     invalidate: [deliveryKeys.inventory(env, product, "")],
     success: C.acknowledgedExternal,
+  });
+  const k8sDrift = useAction((serviceName: string) => runK8sDriftCheck(env, serviceName), {
+    invalidate: [deliveryKeys.inventory(env, product, "")],
+    onSuccess: (res) => void message.info(C.k8sDriftResult(res.checkedObjects, res.driftedCount)),
   });
 
   const checkCols: Column<CheckSpec>[] = [
@@ -261,11 +266,18 @@ export function ServiceCatalogPage() {
                   empty={{ title: C.checksEmpty }}
                 />
               )}
-              {detailTab === "instances" && canWrite && (
+              {detailTab === "instances" && (canWrite || (canExec && activeSpec?.deployMode === "container")) && (
                 <HStack justify="end" className={s.tabTools}>
-                  <Button loading={bootstrap.isPending} onClick={() => void bootstrap.mutateAsync()}>
-                    {C.bootstrap}
-                  </Button>
+                  {canWrite && (
+                    <Button loading={bootstrap.isPending} onClick={() => void bootstrap.mutateAsync()}>
+                      {C.bootstrap}
+                    </Button>
+                  )}
+                  {canExec && activeSpec?.deployMode === "container" && (
+                    <Button loading={k8sDrift.isPending} onClick={() => void k8sDrift.mutateAsync(activeSpec.name)}>
+                      {C.k8sDriftCheck}
+                    </Button>
+                  )}
                 </HStack>
               )}
               {detailTab === "instances" && (

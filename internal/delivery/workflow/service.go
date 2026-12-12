@@ -15,8 +15,10 @@ import (
 	"time"
 
 	"hiops/internal/audit"
+	"hiops/internal/delivery/k8s"
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
+	"hiops/internal/environment"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
@@ -332,11 +334,11 @@ func (s *Service) GeneratePlan(ctx context.Context, envID, projectID string, for
 		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_v2_plan_items(
  id, project_id, env_id, seq, service_name, target_key, target_kind, action, reinstall, diff_categories,
  from_version, to_version, to_version_id, tier, depends_on, deploy_mode, template_ref, script_name,
- artifact_ref, artifact_digest, replicas, spec, execution_status, check_status, reason
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)`,
+ manifest_revision_id, render_digest, artifact_ref, artifact_digest, replicas, spec, execution_status, check_status, reason
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)`,
 			it.ID, projectID, envID, it.Seq, it.ServiceName, it.TargetKey, it.TargetKind, it.Action, it.Reinstall, diffCatsJSON,
 			it.FromVersion, it.ToVersion, it.ToVersionID, it.Tier, depsJSON, it.DeployMode, it.TemplateRef, it.ScriptName,
-			it.ArtifactRef, it.ArtifactDigest, it.Replicas, specJSON, it.ExecutionStatus, it.CheckStatus, it.Reason,
+			it.ManifestRevisionID, it.RenderDigest, it.ArtifactRef, it.ArtifactDigest, it.Replicas, specJSON, it.ExecutionStatus, it.CheckStatus, it.Reason,
 		); err != nil {
 			return DeliveryPlan{}, err
 		}
@@ -509,11 +511,11 @@ func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, fo
 		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_v2_plan_items(
  id, project_id, env_id, seq, service_name, target_key, target_kind, action, reinstall, diff_categories,
  from_version, to_version, to_version_id, tier, depends_on, deploy_mode, template_ref, script_name,
- artifact_ref, artifact_digest, replicas, spec, execution_status, check_status, reason
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)`,
+ manifest_revision_id, render_digest, artifact_ref, artifact_digest, replicas, spec, execution_status, check_status, reason
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)`,
 			fresh.ID, projectID, envID, fresh.Seq, fresh.ServiceName, fresh.TargetKey, fresh.TargetKind, fresh.Action, fresh.Reinstall, diffCatsJSON,
 			fresh.FromVersion, fresh.ToVersion, fresh.ToVersionID, fresh.Tier, depsJSON, fresh.DeployMode, fresh.TemplateRef, fresh.ScriptName,
-			fresh.ArtifactRef, fresh.ArtifactDigest, fresh.Replicas, specJSON, fresh.ExecutionStatus, fresh.CheckStatus, fresh.Reason,
+			fresh.ManifestRevisionID, fresh.RenderDigest, fresh.ArtifactRef, fresh.ArtifactDigest, fresh.Replicas, specJSON, fresh.ExecutionStatus, fresh.CheckStatus, fresh.Reason,
 		); err != nil {
 			return DeliveryPlan{}, err
 		}
@@ -759,6 +761,99 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID
 		return Project{}, err
 	}
 	proj.ParamSnapshotID = snap.ID
+
+	// P5-20 #4 / B24: Re-verify every container plan item's active manifest revision & re-rendered digest
+	// against the frozen plan before dispatching (rejects post-plan manifest edits or unhandled proposals).
+	for _, it := range execItems {
+		if it.TargetKind != "container" || it.Action == ActionRemove {
+			continue
+		}
+		if strings.TrimSpace(it.ManifestRevisionID) == "" || strings.TrimSpace(it.RenderDigest) == "" {
+			return Project{}, &GateError{
+				Status:  http.StatusConflict,
+				Message: fmt.Sprintf("容器服务 %s 的计划项缺少清单修订绑定，请重新生成计划", it.ServiceName),
+				Violations: []httpx.GateViolation{{
+					Gate:    "k8s_manifest",
+					Code:    "K8S_MANIFEST_UNBOUND",
+					Message: fmt.Sprintf("服务 %s 未绑定容器清单修订摘要", it.ServiceName),
+					Target:  it.ServiceName,
+				}},
+			}
+		}
+		pendingCnt, _ := k8s.CountPendingProposals(ctx, s.DB, envID, it.ServiceName)
+		if pendingCnt > 0 {
+			return Project{}, &GateError{
+				Status:  http.StatusConflict,
+				Message: fmt.Sprintf("容器服务 %s 存在 %d 条待确认的容器清单修订提议，请先采用或忽略后再重新规划", it.ServiceName, pendingCnt),
+				Violations: []httpx.GateViolation{{
+					Gate:    "k8s_manifest",
+					Code:    "K8S_MANIFEST_PROPOSAL_PENDING",
+					Message: "存在待确认的容器清单提议",
+					Target:  it.ServiceName,
+				}},
+			}
+		}
+		activeRev, hasActive, aerr := k8s.GetActiveRevision(ctx, s.DB, envID, it.ServiceName)
+		if aerr != nil || !hasActive || activeRev.ID != it.ManifestRevisionID {
+			return Project{}, &GateError{
+				Status:  http.StatusConflict,
+				Message: fmt.Sprintf("容器服务 %s 的生效清单修订在计划生成后已变更，请重新规划后再执行", it.ServiceName),
+				Violations: []httpx.GateViolation{{
+					Gate:    "k8s_manifest",
+					Code:    "K8S_MANIFEST_REVISION_CHANGED",
+					Message: "计划绑定的容器清单修订已不是当前生效修订",
+					Target:  it.ServiceName,
+				}},
+			}
+		}
+		cluster, hasCluster, cerr := environment.ResolveK8sCluster(ctx, s.DB, s.CredentialKey, envID)
+		if cerr != nil || !hasCluster {
+			return Project{}, &GateError{
+				Status:  http.StatusUnprocessableEntity,
+				Message: "当前环境尚未配置已启用的 Kubernetes 集群集成（k8s_cluster）",
+				Violations: []httpx.GateViolation{{
+					Gate:    "k8s_cluster",
+					Code:    "K8S_CLUSTER_UNCONFIGURED",
+					Message: "当前环境尚未配置容器集群",
+					Target:  it.ServiceName,
+				}},
+			}
+		}
+		verID := it.ToVersionID
+		if verID == "" {
+			verID = proj.TargetVersionID
+		}
+		pv := pvCache[verID]
+		if pv.ID == "" && verID != "" && s.VersionService != nil {
+			if loaded, lerr := s.VersionService.GetVersion(ctx, verID); lerr == nil {
+				pv = loaded
+				pvCache[verID] = loaded
+			}
+		}
+		bundle, rerr := k8s.RenderManifests([]byte(activeRev.Content), k8s.RenderOptions{
+			EnvID:            envID,
+			ServiceName:      it.ServiceName,
+			RevisionID:       activeRev.ID,
+			Namespace:        cluster.Namespace,
+			Replicas:         it.Replicas,
+			Spec:             it.Spec,
+			RegistryHost:     cluster.ImageRegistryHost,
+			Params:           FlattenSnapshotParams(snap.Plain, it.ServiceName),
+			VersionArtifacts: pv.Artifacts,
+		})
+		if rerr != nil || !strings.EqualFold(bundle.RenderDigest, it.RenderDigest) {
+			return Project{}, &GateError{
+				Status:  http.StatusConflict,
+				Message: fmt.Sprintf("容器服务 %s 的容器清单重新渲染摘要与冻结计划不一致，请重新规划后再执行", it.ServiceName),
+				Violations: []httpx.GateViolation{{
+					Gate:    "k8s_manifest",
+					Code:    "K8S_RENDER_DIGEST_MISMATCH",
+					Message: "容器清单或参数在计划生成后已变更，拒绝执行",
+					Target:  it.ServiceName,
+				}},
+			}
+		}
+	}
 
 	if len(execItems) == 0 {
 		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
@@ -1135,22 +1230,26 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 
 func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, svcSpec version.ServiceSpec, fromPV *version.ProductVersion, paramSnapshotID string) (string, map[string]any, error) {
 	if it.TargetKind == "container" || svcSpec.DeployMode == "container" || svcSpec.ContainerManifest != "" {
-		if strings.TrimSpace(svcSpec.ContainerManifest) == "" {
-			return "", nil, fmt.Errorf("服务 %s 没有可执行的部署方式：容器服务缺少容器清单", it.ServiceName)
+		if strings.TrimSpace(it.ManifestRevisionID) == "" {
+			return "", nil, fmt.Errorf("容器服务 %s 缺少已绑定的环境容器清单修订（manifestRevisionId）", it.ServiceName)
+		}
+		timeoutSec := svcSpec.DeployTimeoutSeconds
+		if timeoutSec <= 0 {
+			timeoutSec = 180
 		}
 		return "containerDeploy", map[string]any{
-			"envId":             proj.EnvID,
-			"product":           proj.Product,
-			"serviceName":       it.ServiceName,
-			"versionId":         it.ToVersionID,
-			"version":           it.ToVersion,
-			"action":            it.Action,
-			"sourceDir":         pv.SourceDir,
-			"containerManifest": svcSpec.ContainerManifest,
-			"replicas":          it.Replicas,
-			"spec":              it.Spec,
-			"paramSnapshotId":   paramSnapshotID,
-			"managedByWorkflow": true,
+			"envId":                 proj.EnvID,
+			"product":               proj.Product,
+			"serviceName":           it.ServiceName,
+			"versionId":             it.ToVersionID,
+			"version":               it.ToVersion,
+			"manifestRevisionId":    it.ManifestRevisionID,
+			"expectedRenderDigest":  it.RenderDigest,
+			"replicas":              it.Replicas,
+			"spec":                  it.Spec,
+			"rolloutTimeoutSeconds": timeoutSec,
+			"paramSnapshotId":       paramSnapshotID,
+			"managedByWorkflow":     true,
 		}, nil
 	}
 	if it.TargetKind == "database" || svcSpec.SQLFile != "" {
@@ -1593,23 +1692,33 @@ func (s *Service) recordPlanItemInventoryTx(ctx context.Context, tx *sql.Tx, pro
 	}
 	runningReplicas := it.Replicas
 	runningSpec := it.Spec
+	artifactDigest := it.ArtifactDigest
 	if it.TargetKind == "container" {
+		if strings.TrimSpace(it.RenderDigest) != "" {
+			artifactDigest = it.RenderDigest
+		}
 		for _, t := range targets {
 			if len(t.Output) == 0 {
 				continue
 			}
 			var parsed struct {
+				RenderDigest string `json:"renderDigest"`
 				LiveWorkload *struct {
 					ReadyReplicas int               `json:"readyReplicas"`
 					RunningSpec   map[string]string `json:"runningSpec"`
 				} `json:"liveWorkload"`
 			}
-			if json.Unmarshal(t.Output, &parsed) == nil && parsed.LiveWorkload != nil {
-				if parsed.LiveWorkload.ReadyReplicas > 0 {
-					runningReplicas = parsed.LiveWorkload.ReadyReplicas
+			if json.Unmarshal(t.Output, &parsed) == nil {
+				if strings.TrimSpace(parsed.RenderDigest) != "" {
+					artifactDigest = strings.TrimSpace(parsed.RenderDigest)
 				}
-				if len(parsed.LiveWorkload.RunningSpec) > 0 {
-					runningSpec = parsed.LiveWorkload.RunningSpec
+				if parsed.LiveWorkload != nil {
+					if parsed.LiveWorkload.ReadyReplicas > 0 {
+						runningReplicas = parsed.LiveWorkload.ReadyReplicas
+					}
+					if len(parsed.LiveWorkload.RunningSpec) > 0 {
+						runningSpec = parsed.LiveWorkload.RunningSpec
+					}
 				}
 			}
 		}
@@ -1623,7 +1732,7 @@ func (s *Service) recordPlanItemInventoryTx(ctx context.Context, tx *sql.Tx, pro
 		Version:             it.ToVersion,
 		VersionID:           it.ToVersionID,
 		TemplateRef:         it.TemplateRef,
-		ArtifactDigest:      it.ArtifactDigest,
+		ArtifactDigest:      artifactDigest,
 		ParamSnapshotDigest: paramHash,
 		RunningReplicas:     runningReplicas,
 		RunningSpec:         runningSpec,
@@ -3328,7 +3437,8 @@ type queryRunner interface {
 
 func loadPlanItemsWith(ctx context.Context, q queryRunner, projectID string) ([]PlanItem, error) {
 	rows, err := q.QueryContext(ctx, `SELECT id, project_id, env_id, seq, service_name, target_key, target_kind, action, coalesce(reinstall,false), coalesce(diff_categories,'[]'::jsonb),
- from_version, to_version, to_version_id, tier, depends_on, deploy_mode, template_ref, coalesce(script_name,''), artifact_ref, artifact_digest,
+ from_version, to_version, to_version_id, tier, depends_on, deploy_mode, template_ref, coalesce(script_name,''),
+ coalesce(manifest_revision_id,''), coalesce(render_digest,''), artifact_ref, artifact_digest,
  replicas, spec, execution_status, check_status, check_details, execution_id, execution_step_id, attempt_count,
  waived, waive_reason, waived_by, waived_at, last_error, duration_ms, reason, started_at, finished_at
 FROM delivery_v2_plan_items WHERE project_id=$1 ORDER BY seq ASC, id ASC`, projectID)
@@ -3344,7 +3454,7 @@ FROM delivery_v2_plan_items WHERE project_id=$1 ORDER BY seq ASC, id ASC`, proje
 		if err := rows.Scan(
 			&it.ID, &it.ProjectID, &it.EnvID, &it.Seq, &it.ServiceName, &it.TargetKey, &it.TargetKind, &it.Action, &it.Reinstall, &diffCatsRaw,
 			&it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.Tier, &depsRaw, &it.DeployMode, &it.TemplateRef, &it.ScriptName,
-			&it.ArtifactRef, &it.ArtifactDigest, &it.Replicas, &specRaw, &it.ExecutionStatus, &it.CheckStatus,
+			&it.ManifestRevisionID, &it.RenderDigest, &it.ArtifactRef, &it.ArtifactDigest, &it.Replicas, &specRaw, &it.ExecutionStatus, &it.CheckStatus,
 			&it.CheckDetails, &it.ExecutionID, &it.ExecutionStepID, &it.AttemptCount,
 			&it.Waived, &it.WaiveReason, &it.WaivedBy, &wAt, &it.LastError, &it.DurationMS, &it.Reason, &sAt, &fAt,
 		); err != nil {

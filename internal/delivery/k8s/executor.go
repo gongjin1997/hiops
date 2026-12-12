@@ -2,9 +2,7 @@ package k8s
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,12 +16,12 @@ import (
 )
 
 // ContainerDeployExecutor implements execution.StepExecutor for platform-controlled
-// Kubernetes container service deployment (User Decision D1 / P5-19 / Issue 34).
+// asynchronous Kubernetes container service deployment (Decision D1 / P5-20 #4 / B24).
 type ContainerDeployExecutor struct {
-	DB            *sql.DB
-	CredentialKey string
-	KitRoot       string
-	SiteService   *site.Service
+	DB                *sql.DB
+	CredentialKey     string
+	SiteService       *site.Service
+	LoadParamSnapshot func(ctx context.Context, snapshotID, serviceName string) (map[string]string, error)
 }
 
 func (e *ContainerDeployExecutor) Type() string       { return "containerDeploy" }
@@ -35,7 +33,7 @@ func (e *ContainerDeployExecutor) Descriptor() execution.ExecutorDescriptor {
 		DisplayName:  "容器服务部署",
 		Category:     "container",
 		TargetsHosts: false,
-		Description:  "平台服务端直接调用 Kubernetes API 应用清单、改写镜像仓库地址、等待滚动并回写现网台账",
+		Description:  "平台服务端引用环境容器清单修订、代入参数快照渲染、服务端应用提交、异步跟踪滚动与整服务回滚",
 		Available:    true,
 		Implemented:  true,
 		Requires:     []string{"k8s_cluster"},
@@ -49,25 +47,72 @@ func (e *ContainerDeployExecutor) IdempotencyKey(req execution.DispatchRequest) 
 	return execution.DefaultIdempotencyKey(req)
 }
 
+type containerDeployStepInput struct {
+	EnvID                 string            `json:"envId"`
+	Product               string            `json:"product"`
+	ServiceName           string            `json:"serviceName"`
+	VersionID             string            `json:"versionId"`
+	Version               string            `json:"version"`
+	ManifestRevisionID    string            `json:"manifestRevisionId"`
+	ExpectedRenderDigest  string            `json:"expectedRenderDigest"`
+	ParamSnapshotID       string            `json:"paramSnapshotId"`
+	Namespace             string            `json:"namespace"`
+	Replicas              int               `json:"replicas"`
+	Spec                  map[string]string `json:"spec"`
+	RegistryHost          string            `json:"registryHost"`
+	RolloutTimeoutSeconds int               `json:"rolloutTimeoutSeconds"`
+	ManagedByWorkflow     bool              `json:"managedByWorkflow"`
+	// Disallowed legacy fields — explicitly rejected in Validate & Dispatch (P5-20 #4):
+	ManifestYAML      string         `json:"manifestYaml,omitempty"`
+	ContainerManifest string         `json:"containerManifest,omitempty"`
+	Params            map[string]any `json:"params,omitempty"`
+}
+
+// k8sRolloutReceipt is persisted in exec_targets.receipt_json so asynchronous Query/Cancel
+// survives platform restarts and allows M3 container services to roll out concurrently.
+type k8sRolloutReceipt struct {
+	EnvID             string            `json:"envId"`
+	Product           string            `json:"product,omitempty"`
+	ServiceName       string            `json:"serviceName"`
+	VersionID         string            `json:"versionId,omitempty"`
+	Version           string            `json:"version,omitempty"`
+	RevisionID        string            `json:"revisionId"`
+	RenderDigest      string            `json:"renderDigest"`
+	Namespace         string            `json:"namespace"`
+	AppliedResources  []string          `json:"appliedResources"`
+	RewrittenImages   []string          `json:"rewrittenImages"`
+	Workloads         []TrackedWorkload `json:"workloads"`
+	RenderedDocs      []map[string]any  `json:"renderedDocs"`
+	DeadlineUnixMilli int64             `json:"deadlineUnixMilli"`
+	ManagedByWorkflow bool              `json:"managedByWorkflow"`
+	RunID             string            `json:"runId"`
+	Canceled          bool              `json:"canceled,omitempty"`
+	RolledBack        bool              `json:"rolledBack,omitempty"`
+	CancelMessage     string            `json:"cancelMessage,omitempty"`
+}
+
 func (e *ContainerDeployExecutor) Validate(_ context.Context, raw json.RawMessage) error {
-	var in struct {
-		ServiceName       string `json:"serviceName"`
-		ContainerManifest string `json:"containerManifest"`
-		ManifestYAML      string `json:"manifestYaml"`
-	}
+	var in containerDeployStepInput
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return fmt.Errorf("containerDeploy 步骤参数 JSON 无效: %w", err)
 	}
-	if strings.TrimSpace(in.ContainerManifest) == "" && strings.TrimSpace(in.ManifestYAML) == "" {
-		return errors.New("containerDeploy 步骤必须提供 containerManifest 或 manifestYaml")
+	if strings.TrimSpace(in.ManifestYAML) != "" || strings.TrimSpace(in.ContainerManifest) != "" {
+		return errors.New("containerDeploy 不再接受内联 YAML（manifestYaml / containerManifest），请先保存容器清单修订并通过 manifestRevisionId 引用")
+	}
+	if len(in.Params) > 0 {
+		return errors.New("containerDeploy 不允许在步骤输入中传递明文 params，请使用参数快照（paramSnapshotId）")
+	}
+	if strings.TrimSpace(in.ServiceName) == "" {
+		return errors.New("containerDeploy 步骤必须指定 serviceName")
+	}
+	if strings.TrimSpace(in.ManifestRevisionID) == "" {
+		return errors.New("containerDeploy 步骤必须通过 manifestRevisionId 引用已保存的容器清单修订")
 	}
 	return nil
 }
 
 func (e *ContainerDeployExecutor) ExpandTargets(_ context.Context, req execution.ExpandRequest) ([]execution.TargetSpec, error) {
-	var in struct {
-		ServiceName string `json:"serviceName"`
-	}
+	var in containerDeployStepInput
 	_ = json.Unmarshal(req.StepInput, &in)
 	svc := strings.TrimSpace(in.ServiceName)
 	if svc == "" {
@@ -83,23 +128,14 @@ func (e *ContainerDeployExecutor) ExpandTargets(_ context.Context, req execution
 	}}, nil
 }
 
+// Dispatch renders the referenced container manifest revision from DB + frozen parameter
+// snapshot, verifies the frozen renderDigest, submits all objects via Server-Side Apply,
+// and returns immediately (Done: false) whenever workloads need asynchronous rollout tracking.
 func (e *ContainerDeployExecutor) Dispatch(ctx context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {
-	var in struct {
-		EnvID                 string            `json:"envId"`
-		Product               string            `json:"product"`
-		ServiceName           string            `json:"serviceName"`
-		VersionID             string            `json:"versionId"`
-		Version               string            `json:"version"`
-		SourceDir             string            `json:"sourceDir"`
-		ContainerManifest     string            `json:"containerManifest"`
-		ManifestYAML          string            `json:"manifestYaml"`
-		Namespace             string            `json:"namespace"`
-		Replicas              int               `json:"replicas"`
-		Spec                  map[string]string `json:"spec"`
-		RegistryHost          string            `json:"registryHost"`
-		RolloutTimeoutSeconds int               `json:"rolloutTimeoutSeconds"`
-		ManagedByWorkflow     bool              `json:"managedByWorkflow"`
+	if err := e.Validate(ctx, req.StepInput); err != nil {
+		return execution.DispatchResult{}, err
 	}
+	var in containerDeployStepInput
 	if err := json.Unmarshal(req.StepInput, &in); err != nil {
 		return execution.DispatchResult{}, fmt.Errorf("解析 containerDeploy 输入失败: %w", err)
 	}
@@ -112,82 +148,399 @@ func (e *ContainerDeployExecutor) Dispatch(ctx context.Context, req execution.Di
 		return execution.DispatchResult{}, err
 	}
 	if !ok {
-		return execution.DispatchResult{}, errors.New("当前环境与平台尚未配置已启用的 Kubernetes 集群集成（k8s_cluster）")
+		return execution.DispatchResult{}, errors.New("当前环境尚未配置已启用的 Kubernetes 集群集成（k8s_cluster）")
 	}
 
-	var manifestBytes []byte
-	if strings.TrimSpace(in.ManifestYAML) != "" {
-		manifestBytes = []byte(in.ManifestYAML)
-	} else if strings.Contains(in.ContainerManifest, "\n") || strings.Contains(in.ContainerManifest, "apiVersion:") {
-		manifestBytes = []byte(in.ContainerManifest)
-	} else {
-		// B16 #5: Read container manifest exclusively from immutable delivery_version_files and verify SHA-256 (never kit dir!).
-		if strings.TrimSpace(in.VersionID) == "" || strings.TrimSpace(in.ServiceName) == "" {
-			return execution.DispatchResult{}, errors.New("containerDeploy 缺少 versionId 或 serviceName，无法从版本库读取容器清单")
-		}
-		_, content, _, ferr := version.LoadVersionFileContent(ctx, e.DB, in.VersionID, in.ServiceName, "container_manifest")
-		if ferr != nil {
-			return execution.DispatchResult{}, ferr
-		}
-		manifestBytes = []byte(content)
-	}
-
-	opts := ApplyOptions{
-		Namespace:    in.Namespace,
-		Replicas:     in.Replicas,
-		Spec:         in.Spec,
-		RegistryHost: in.RegistryHost,
-	}
-	if in.RolloutTimeoutSeconds > 0 {
-		opts.RolloutTimeout = time.Duration(in.RolloutTimeoutSeconds) * time.Second
-	}
-
-	res, err := DeployManifests(ctx, cluster, manifestBytes, opts)
-	rawOut, _ := json.Marshal(res)
+	rev, err := GetRevisionByID(ctx, e.DB, envID, in.ServiceName, strings.TrimSpace(in.ManifestRevisionID))
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return execution.DispatchResult{}, fmt.Errorf("容器清单修订 %s 不存在或不属于环境 %s / 服务 %s", in.ManifestRevisionID, envID, in.ServiceName)
+		}
+		return execution.DispatchResult{}, err
+	}
+
+	// B05 / B24: Resolve parameters strictly from frozen parameter snapshot (never plaintext step params).
+	params := map[string]string{}
+	if strings.TrimSpace(in.ParamSnapshotID) != "" {
+		if e.LoadParamSnapshot == nil {
+			return execution.DispatchResult{}, errors.New("未挂载参数快照加载器，无法解密容器部署参数")
+		}
+		loaded, perr := e.LoadParamSnapshot(ctx, strings.TrimSpace(in.ParamSnapshotID), in.ServiceName)
+		if perr != nil {
+			return execution.DispatchResult{}, fmt.Errorf("加载容器部署参数快照失败: %w", perr)
+		}
+		params = loaded
+	}
+
+	// Load target version's image artifacts (if versionId specified) for versioned image rewrite.
+	var versionArts []version.ArtifactEntry
+	if strings.TrimSpace(in.VersionID) != "" && e.DB != nil {
+		arts, aerr := loadVersionArtifacts(ctx, e.DB, strings.TrimSpace(in.VersionID))
+		if aerr != nil {
+			return execution.DispatchResult{}, fmt.Errorf("读取版本制品清单失败: %w", aerr)
+		}
+		versionArts = arts
+	}
+
+	ns := strings.TrimSpace(in.Namespace)
+	if ns == "" {
+		ns = cluster.Namespace
+	}
+	if ns == "" {
+		ns = "default"
+	}
+	regHost := strings.TrimSpace(in.RegistryHost)
+	if regHost == "" {
+		regHost = cluster.ImageRegistryHost
+	}
+
+	bundle, err := RenderManifests([]byte(rev.Content), RenderOptions{
+		EnvID:            envID,
+		ServiceName:      in.ServiceName,
+		RevisionID:       rev.ID,
+		Namespace:        ns,
+		Replicas:         in.Replicas,
+		Spec:             in.Spec,
+		RegistryHost:     regHost,
+		Params:           params,
+		VersionArtifacts: versionArts,
+	})
+	if err != nil {
+		return execution.DispatchResult{}, err
+	}
+	if exp := strings.TrimSpace(in.ExpectedRenderDigest); exp != "" && !strings.EqualFold(exp, bundle.RenderDigest) {
+		return execution.DispatchResult{}, fmt.Errorf("服务 %s 容器清单重新渲染摘要（%s）与冻结计划摘要（%s）不一致，拒绝执行", in.ServiceName, bundle.RenderDigest, exp)
+	}
+
+	prevSnap, hasPrev, err := LoadAppliedSnapshot(ctx, e.DB, envID, in.ServiceName)
+	if err != nil {
+		return execution.DispatchResult{}, err
+	}
+	var prevDocs []map[string]any
+	if hasPrev {
+		prevDocs = prevSnap.RenderedDocs
+	}
+
+	appliedRes, workloads, rolledBack, applyErr := ApplyRenderedObjects(ctx, cluster, bundle.Docs, prevDocs, ns)
+	if applyErr != nil {
+		rawOut, _ := json.Marshal(ApplyResult{
+			AppliedResources: appliedRes,
+			RewrittenImages:  bundle.RewrittenImages,
+			RenderDigest:     bundle.RenderDigest,
+			RevisionID:       rev.ID,
+			RolledBack:       rolledBack,
+		})
+		msg := applyErr.Error()
+		if rolledBack {
+			msg = msg + "；已自动将整个服务回滚至上一次成功的渲染结果"
+		}
 		return execution.DispatchResult{
 			Done:    true,
 			Status:  execution.StatusFailed,
 			Output:  rawOut,
-			Message: err.Error(),
+			Message: msg,
 		}, nil
 	}
 
-	// Sync live running replicas & resource specs directly from Kubernetes API into delivery_live_inventory
-	// when invoked standalone (for Track-2 delivery workflows, SyncExecution consumes LiveWorkload once so
-	// PreviousVersion & ParamSnapshotDigest stay single-source!).
-	if !in.ManagedByWorkflow && e.SiteService != nil && res.LiveWorkload != nil && strings.TrimSpace(in.ServiceName) != "" {
-		sum := sha256.Sum256(manifestBytes)
-		_ = e.SiteService.RecordExecutionSuccess(ctx, site.LiveInventoryEntry{
-			EnvID:           envID,
-			ServiceName:     in.ServiceName,
-			TargetKey:       "container:" + in.ServiceName,
-			TargetKind:      "container",
-			Product:         in.Product,
-			Version:         in.Version,
-			VersionID:       in.VersionID,
-			ArtifactDigest:  hex.EncodeToString(sum[:]),
-			RunningReplicas: res.LiveWorkload.ReadyReplicas,
-			RunningSpec:     res.LiveWorkload.RunningSpec,
-			LastExecutionID: req.RunID,
+	// Non-workload manifests (ConfigMap/Service/Ingress only) settle immediately.
+	if len(workloads) == 0 {
+		_ = SaveAppliedSnapshot(ctx, e.DB, AppliedSnapshot{
+			EnvID:        envID,
+			ServiceName:  in.ServiceName,
+			RevisionID:   rev.ID,
+			RenderDigest: bundle.RenderDigest,
+			Namespace:    ns,
+			RenderedDocs: bundle.Docs,
+			AppliedRunID: req.RunID,
 		})
+		rawOut, _ := json.Marshal(ApplyResult{
+			AppliedResources: appliedRes,
+			RewrittenImages:  bundle.RewrittenImages,
+			RenderDigest:     bundle.RenderDigest,
+			RevisionID:       rev.ID,
+		})
+		if !in.ManagedByWorkflow && e.SiteService != nil {
+			_ = e.SiteService.RecordExecutionSuccess(ctx, site.LiveInventoryEntry{
+				EnvID:           envID,
+				ServiceName:     in.ServiceName,
+				TargetKey:       "container:" + in.ServiceName,
+				TargetKind:      "container",
+				Product:         in.Product,
+				Version:         in.Version,
+				VersionID:       in.VersionID,
+				ArtifactDigest:  bundle.RenderDigest,
+				RunningReplicas: max(1, in.Replicas),
+				RunningSpec:     in.Spec,
+				LastExecutionID: req.RunID,
+			})
+		}
+		return execution.DispatchResult{
+			Done:    true,
+			Status:  execution.StatusSucceeded,
+			Output:  rawOut,
+			Message: fmt.Sprintf("容器服务 %s 清单对象已通过服务端应用提交完成", in.ServiceName),
+		}, nil
+	}
+
+	// Truly asynchronous return: persist rollout receipt so Query polls readiness across
+	// parallel M3 services and platform restarts!
+	rolloutTimeout := time.Duration(in.RolloutTimeoutSeconds) * time.Second
+	if rolloutTimeout <= 0 {
+		rolloutTimeout = time.Duration(cluster.RolloutTimeoutSeconds) * time.Second
+	}
+	if rolloutTimeout <= 0 {
+		rolloutTimeout = 180 * time.Second
+	}
+	receipt := k8sRolloutReceipt{
+		EnvID:             envID,
+		Product:           in.Product,
+		ServiceName:       in.ServiceName,
+		VersionID:         in.VersionID,
+		Version:           in.Version,
+		RevisionID:        rev.ID,
+		RenderDigest:      bundle.RenderDigest,
+		Namespace:         ns,
+		AppliedResources:  appliedRes,
+		RewrittenImages:   bundle.RewrittenImages,
+		Workloads:         workloads,
+		RenderedDocs:      bundle.Docs,
+		DeadlineUnixMilli: time.Now().Add(rolloutTimeout).UnixMilli(),
+		ManagedByWorkflow: in.ManagedByWorkflow,
+		RunID:             req.RunID,
+	}
+	rawReceipt, _ := json.Marshal(receipt)
+	shortDigest := bundle.RenderDigest
+	if len(shortDigest) > 12 {
+		shortDigest = shortDigest[:12]
 	}
 	return execution.DispatchResult{
-		Done:    true,
-		Status:  execution.StatusSucceeded,
-		Output:  rawOut,
-		Message: fmt.Sprintf("容器服务 %s 已直接经 K8s API 滚动就绪", in.ServiceName),
+		Done:        false,
+		Status:      execution.StatusRunning,
+		ExternalRef: fmt.Sprintf("k8s:%s:%s:%s", envID, in.ServiceName, shortDigest),
+		Receipt:     rawReceipt,
+		Message:     fmt.Sprintf("已通过服务端应用提交 %d 个 Kubernetes 对象，等待工作负载滚动就绪", len(appliedRes)),
 	}, nil
 }
 
-func (e *ContainerDeployExecutor) Query(_ context.Context, _ execution.QueryRequest) (execution.QueryResult, error) {
-	return execution.QueryResult{Done: true, Status: execution.StatusSucceeded, Message: "容器部署已完成"}, nil
+// Query checks live rollout status in Kubernetes using the persisted receipt (restart-safe).
+// When rollout fails or exceeds deadline, rolls back the ENTIRE service to the last-known-good snapshot.
+func (e *ContainerDeployExecutor) Query(ctx context.Context, req execution.QueryRequest) (execution.QueryResult, error) {
+	var receipt k8sRolloutReceipt
+	if len(req.Receipt) == 0 || json.Unmarshal(req.Receipt, &receipt) != nil || receipt.ServiceName == "" {
+		return execution.QueryResult{
+			Done:    false,
+			Status:  execution.StatusUnconfirmed,
+			Message: "容器部署缺少有效滚动回执，保持待核对",
+		}, nil
+	}
+	if receipt.Canceled {
+		rawOut, _ := json.Marshal(ApplyResult{
+			AppliedResources: receipt.AppliedResources,
+			RewrittenImages:  receipt.RewrittenImages,
+			RenderDigest:     receipt.RenderDigest,
+			RevisionID:       receipt.RevisionID,
+			RolledBack:       receipt.RolledBack,
+		})
+		msg := receipt.CancelMessage
+		if strings.TrimSpace(msg) == "" {
+			msg = "容器部署已停止"
+		}
+		return execution.QueryResult{
+			Done:    true,
+			Status:  execution.StatusCancelled,
+			Output:  rawOut,
+			Message: msg,
+		}, nil
+	}
+
+	envID := strings.TrimSpace(receipt.EnvID)
+	if envID == "" {
+		envID = req.EnvID
+	}
+	cluster, ok, err := environment.ResolveK8sCluster(ctx, e.DB, e.CredentialKey, envID)
+	if err != nil {
+		return execution.QueryResult{}, err
+	}
+	if !ok {
+		return execution.QueryResult{}, errors.New("当前环境尚未配置已启用的 Kubernetes 集群集成（k8s_cluster）")
+	}
+
+	ready, failedErr, live := CheckWorkloadsReadiness(ctx, cluster, receipt.Workloads)
+	if ready {
+		_ = SaveAppliedSnapshot(ctx, e.DB, AppliedSnapshot{
+			EnvID:        envID,
+			ServiceName:  receipt.ServiceName,
+			RevisionID:   receipt.RevisionID,
+			RenderDigest: receipt.RenderDigest,
+			Namespace:    receipt.Namespace,
+			RenderedDocs: receipt.RenderedDocs,
+			AppliedRunID: receipt.RunID,
+		})
+		res := ApplyResult{
+			AppliedResources: receipt.AppliedResources,
+			RewrittenImages:  receipt.RewrittenImages,
+			RenderDigest:     receipt.RenderDigest,
+			RevisionID:       receipt.RevisionID,
+			LiveWorkload:     live,
+		}
+		rawOut, _ := json.Marshal(res)
+		if !receipt.ManagedByWorkflow && e.SiteService != nil && live != nil {
+			_ = e.SiteService.RecordExecutionSuccess(ctx, site.LiveInventoryEntry{
+				EnvID:           envID,
+				ServiceName:     receipt.ServiceName,
+				TargetKey:       "container:" + receipt.ServiceName,
+				TargetKind:      "container",
+				Product:         receipt.Product,
+				Version:         receipt.Version,
+				VersionID:       receipt.VersionID,
+				ArtifactDigest:  receipt.RenderDigest,
+				RunningReplicas: live.ReadyReplicas,
+				RunningSpec:     live.RunningSpec,
+				LastExecutionID: receipt.RunID,
+			})
+		}
+		return execution.QueryResult{
+			Done:    true,
+			Status:  execution.StatusSucceeded,
+			Output:  rawOut,
+			Message: fmt.Sprintf("容器服务 %s 已滚动就绪（%d/%d）", receipt.ServiceName, safeReady(live), safeDesired(live)),
+		}, nil
+	}
+
+	timedOut := receipt.DeadlineUnixMilli > 0 && time.Now().UnixMilli() >= receipt.DeadlineUnixMilli
+	if failedErr != nil || timedOut {
+		prevSnap, hasPrev, _ := LoadAppliedSnapshot(ctx, e.DB, envID, receipt.ServiceName)
+		var prevDocs []map[string]any
+		if hasPrev {
+			prevDocs = prevSnap.RenderedDocs
+		}
+		rolledBack, rbErr := RollbackServiceObjects(ctx, cluster, prevDocs, receipt.RenderedDocs, receipt.Namespace)
+		res := ApplyResult{
+			AppliedResources: receipt.AppliedResources,
+			RewrittenImages:  receipt.RewrittenImages,
+			RenderDigest:     receipt.RenderDigest,
+			RevisionID:       receipt.RevisionID,
+			LiveWorkload:     live,
+			RolledBack:       rolledBack,
+		}
+		rawOut, _ := json.Marshal(res)
+		var msg string
+		if failedErr != nil {
+			msg = failedErr.Error()
+		} else {
+			msg = fmt.Sprintf("容器服务 %s 滚动发布超时未就绪", receipt.ServiceName)
+		}
+		if hasPrev {
+			if rolledBack {
+				msg += "，已自动将整个服务回滚至上一次成功的渲染结果"
+			} else if rbErr != nil {
+				msg += "，整服务自动回滚失败：" + rbErr.Error()
+			}
+		} else {
+			msg += "（首次安装无上一成功快照，保留对象以便排查后重试）"
+		}
+		return execution.QueryResult{
+			Done:    true,
+			Status:  execution.StatusFailed,
+			Output:  rawOut,
+			Message: msg,
+		}, nil
+	}
+
+	return execution.QueryResult{
+		Done:    false,
+		Status:  execution.StatusRunning,
+		Message: fmt.Sprintf("等待容器服务 %s 滚动就绪（当前 %d/%d）", receipt.ServiceName, safeReady(live), safeDesired(live)),
+	}, nil
 }
 
-func (e *ContainerDeployExecutor) Cancel(_ context.Context, _ execution.CancelRequest) error {
+// Cancel stops an in-flight container rollout, rolls back the ENTIRE service to the
+// last-known-good snapshot (if any), and marks the persisted receipt canceled so the
+// next Query transitions the kernel target to StatusCancelled (P5-20 #4 / B20).
+func (e *ContainerDeployExecutor) Cancel(ctx context.Context, req execution.CancelRequest) error {
+	if e == nil {
+		return nil
+	}
+	return e.cancelRollout(ctx, req, "已终止容器服务部署")
+}
+
+func (e *ContainerDeployExecutor) RevokeCleanup(ctx context.Context, req execution.CancelRequest) error {
+	if e == nil {
+		return nil
+	}
+	return e.cancelRollout(ctx, req, "执行租约撤销，已终止容器服务部署")
+}
+
+func (e *ContainerDeployExecutor) cancelRollout(ctx context.Context, req execution.CancelRequest, baseMsg string) error {
+	var receipt k8sRolloutReceipt
+	if len(req.Receipt) == 0 || json.Unmarshal(req.Receipt, &receipt) != nil || receipt.ServiceName == "" {
+		return nil
+	}
+	envID := strings.TrimSpace(receipt.EnvID)
+	if envID == "" {
+		envID = req.EnvID
+	}
+	cluster, ok, err := environment.ResolveK8sCluster(ctx, e.DB, e.CredentialKey, envID)
+	if err != nil {
+		return err
+	}
+	var rolledBack bool
+	msg := baseMsg
+	if ok {
+		prevSnap, hasPrev, _ := LoadAppliedSnapshot(ctx, e.DB, envID, receipt.ServiceName)
+		if hasPrev && len(prevSnap.RenderedDocs) > 0 {
+			rb, rbErr := RollbackServiceObjects(ctx, cluster, prevSnap.RenderedDocs, receipt.RenderedDocs, receipt.Namespace)
+			rolledBack = rb
+			if rb {
+				msg = baseMsg + "并将整个服务回滚至上一次成功的渲染结果"
+			} else if rbErr != nil {
+				msg = baseMsg + "，但自动回滚失败：" + rbErr.Error()
+			}
+		} else {
+			msg = baseMsg + "（首次部署无上一成功快照，保留当前对象）"
+		}
+	}
+	receipt.Canceled = true
+	receipt.RolledBack = rolledBack
+	receipt.CancelMessage = msg
+	updatedReceipt, _ := json.Marshal(receipt)
+	if e.DB != nil && strings.TrimSpace(req.TargetID) != "" {
+		_, _ = e.DB.ExecContext(ctx, `UPDATE exec_targets SET receipt_json=$2, updated_at=now() WHERE id=$1`, req.TargetID, string(updatedReceipt))
+	}
 	return nil
 }
 
-func (e *ContainerDeployExecutor) RevokeCleanup(_ context.Context, _ execution.CancelRequest) error {
-	return nil
+func loadVersionArtifacts(ctx context.Context, db *sql.DB, versionID string) ([]version.ArtifactEntry, error) {
+	rows, err := db.QueryContext(ctx, `SELECT artifact_id, artifact_type, name, service_name, artifact_version, rel_path, sha256, size_bytes
+FROM delivery_version_artifacts WHERE version_id=$1 ORDER BY artifact_id ASC`, versionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []version.ArtifactEntry
+	for rows.Next() {
+		var a version.ArtifactEntry
+		if err := rows.Scan(&a.ID, &a.Type, &a.Name, &a.ServiceName, &a.Version, &a.Path, &a.ChecksumSHA256, &a.Size); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func safeReady(l *LiveWorkloadSpec) int {
+	if l == nil {
+		return 0
+	}
+	return l.ReadyReplicas
+}
+
+func safeDesired(l *LiveWorkloadSpec) int {
+	if l == nil {
+		return 0
+	}
+	return l.DesiredReplicas
 }

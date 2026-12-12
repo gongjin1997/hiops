@@ -777,6 +777,19 @@ export const confirmInferredInventory = (env: string, serviceName: string, targe
 export const acknowledgeInventoryExternalEvents = (env: string, targetKey: string) =>
   api.post<{ acknowledged: number }>(envApi(env, "/site/inventory/acknowledge"), { targetKey }, { idempotencyKey: newIdempotencyKey() });
 
+export interface K8sDriftReport {
+  envId: string;
+  checkedServices: number;
+  checkedObjects: number;
+  driftedCount: number;
+  drifted: boolean;
+  findings: { serviceName: string; kind: string; namespace: string; name: string; driftType: string; fieldPath?: string; message: string }[];
+  checkedAt: string;
+}
+
+export const runK8sDriftCheck = (env: string, serviceName?: string) =>
+  api.post<K8sDriftReport>(envApi(env, "/k8s/drift-check"), serviceName ? { serviceName } : {}, { idempotencyKey: newIdempotencyKey() });
+
 export const runInventoryDriftCheck = (env: string) =>
   api.post<DriftCheckReport>(envApi(env, "/site/inventory/drift-check"), {}, { idempotencyKey: newIdempotencyKey() });
 

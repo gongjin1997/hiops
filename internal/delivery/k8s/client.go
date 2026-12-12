@@ -39,10 +39,21 @@ type LiveWorkloadSpec struct {
 	RunningSpec     map[string]string `json:"runningSpec"`
 }
 
+// TrackedWorkload identifies one Kubernetes workload whose rollout is monitored asynchronously.
+type TrackedWorkload struct {
+	Kind               string `json:"kind"`
+	Namespace          string `json:"namespace"`
+	Name               string `json:"name"`
+	DesiredReplicas    int    `json:"desiredReplicas"`
+	ExpectedGeneration int64  `json:"expectedGeneration"`
+}
+
 // ApplyResult summarizes a direct platform-to-Kubernetes deployment run.
 type ApplyResult struct {
 	AppliedResources []string          `json:"appliedResources"`
 	RewrittenImages  []string          `json:"rewrittenImages"`
+	RenderDigest     string            `json:"renderDigest,omitempty"`
+	RevisionID       string            `json:"revisionId,omitempty"`
 	LiveWorkload     *LiveWorkloadSpec `json:"liveWorkload,omitempty"`
 	RolledBack       bool              `json:"rolledBack,omitempty"`
 }
@@ -74,7 +85,7 @@ func RewriteImageRegistry(image, targetRegistryHost string) string {
 	return target + "/" + strings.TrimPrefix(repoPath, "/")
 }
 
-// ParseMultiYAMLManifest decodes one or more YAML documents from a product version manifest or Helm rendered bundle.
+// ParseMultiYAMLManifest decodes one or more YAML documents from a container manifest.
 func ParseMultiYAMLManifest(raw []byte) ([]map[string]any, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	var docs []map[string]any
@@ -90,7 +101,7 @@ func ParseMultiYAMLManifest(raw []byte) ([]map[string]any, error) {
 		if len(obj) == 0 {
 			continue
 		}
-		// Normalize via JSON round-trip so all maps are map[string]any and ints/floats are JSON-compatible.
+		// Normalize via JSON round-trip so all maps are map[string]any and numbers are JSON-compatible.
 		jb, err := json.Marshal(obj)
 		if err != nil {
 			return nil, err
@@ -107,14 +118,195 @@ func ParseMultiYAMLManifest(raw []byte) ([]map[string]any, error) {
 	return docs, nil
 }
 
-// DeployManifests applies YAML manifests directly to the Kubernetes API Server, rewrites
-// image registries, injects Site Planning replicas & specs, waits for rollout completion,
-// automatically rolls back on timeout/failure, and reads live running specs back from K8s!
-func DeployManifests(ctx context.Context, cluster environment.ResolvedK8sCluster, rawManifest []byte, opts ApplyOptions) (ApplyResult, error) {
-	docs, err := ParseMultiYAMLManifest(rawManifest)
-	if err != nil {
-		return ApplyResult{}, err
+func docIdentity(doc map[string]any, defaultNS string) (string, string, string) {
+	kind, _ := doc["kind"].(string)
+	meta, _ := doc["metadata"].(map[string]any)
+	name, _ := meta["name"].(string)
+	ns, _ := meta["namespace"].(string)
+	if strings.TrimSpace(ns) == "" {
+		ns = strings.TrimSpace(defaultNS)
 	}
+	if ns == "" {
+		ns = "default"
+	}
+	return strings.TrimSpace(kind), strings.TrimSpace(ns), strings.TrimSpace(name)
+}
+
+func docKey(kind, ns, name string) string {
+	return kind + "/" + ns + "/" + name
+}
+
+// ApplyRenderedObjects submits every rendered Kubernetes object using Server-Side Apply
+// (fieldManager=hiops, force=true). If any object apply fails mid-way, the entire service
+// is rolled back to prevDocs (if a previous successful snapshot exists) and any newly
+// introduced objects are deleted (P5-20 #4 / B24).
+func ApplyRenderedObjects(
+	ctx context.Context,
+	cluster environment.ResolvedK8sCluster,
+	docs []map[string]any,
+	prevDocs []map[string]any,
+	defaultNS string,
+) (appliedResources []string, workloads []TrackedWorkload, rolledBack bool, applyErr error) {
+	client, err := environment.BuildK8sHTTPClient(cluster, 20*time.Second)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	var appliedSoFar []map[string]any
+	for _, doc := range docs {
+		kind, ns, name := docIdentity(doc, defaultNS)
+		applied, err := applyResourceSSA(ctx, client, cluster, kind, ns, name, doc)
+		if err != nil {
+			rb, _ := RollbackServiceObjects(ctx, cluster, prevDocs, appliedSoFar, defaultNS)
+			return appliedResources, workloads, rb, fmt.Errorf("应用 Kubernetes 资源 %s/%s 失败: %w", kind, name, err)
+		}
+		appliedSoFar = append(appliedSoFar, doc)
+		appliedResources = append(appliedResources, docKey(kind, ns, name))
+		if isRolloutTrackedKind(kind) {
+			meta, _ := applied["metadata"].(map[string]any)
+			workloads = append(workloads, TrackedWorkload{
+				Kind:               kind,
+				Namespace:          ns,
+				Name:               name,
+				DesiredReplicas:    extractDesiredReplicas(applied),
+				ExpectedGeneration: asInt64(meta["generation"]),
+			})
+		}
+	}
+	return appliedResources, workloads, false, nil
+}
+
+func isRolloutTrackedKind(kind string) bool {
+	switch kind {
+	case "Deployment", "StatefulSet", "DaemonSet", "Job":
+		return true
+	default:
+		return false
+	}
+}
+
+// CheckWorkloadsReadiness performs one non-blocking live check of every tracked workload.
+// Returns allReady=true when every workload has completed rolling out; failedErr != nil
+// if a workload (e.g. Job) has terminally failed; or allReady=false, failedErr=nil while still rolling.
+func CheckWorkloadsReadiness(ctx context.Context, cluster environment.ResolvedK8sCluster, workloads []TrackedWorkload) (allReady bool, failedErr error, primaryLive *LiveWorkloadSpec) {
+	if len(workloads) == 0 {
+		return true, nil, nil
+	}
+	client, err := environment.BuildK8sHTTPClient(cluster, 15*time.Second)
+	if err != nil {
+		return false, nil, nil
+	}
+	allReady = true
+	for _, wl := range workloads {
+		doc, exists, gerr := getResource(ctx, client, cluster, wl.Kind, wl.Namespace, wl.Name)
+		if gerr != nil {
+			return false, nil, nil
+		}
+		if !exists {
+			allReady = false
+			continue
+		}
+		live := extractLiveWorkloadSpec(wl.Kind, wl.Namespace, wl.Name, doc)
+		status, _ := doc["status"].(map[string]any)
+		observedGen := asInt64(status["observedGeneration"])
+		expectedGen := wl.ExpectedGeneration
+		if expectedGen == 0 {
+			expectedGen = live.Generation
+		}
+
+		switch wl.Kind {
+		case "Deployment", "StatefulSet":
+			updated := asInt(status["updatedReplicas"])
+			if updated == 0 && live.ReadyReplicas > 0 {
+				updated = live.ReadyReplicas
+			}
+			desired := wl.DesiredReplicas
+			if desired <= 0 {
+				desired = live.DesiredReplicas
+			}
+			ready := (expectedGen == 0 || observedGen >= expectedGen) && updated >= desired && live.ReadyReplicas >= desired
+			if !ready {
+				allReady = false
+			}
+			cp := live
+			primaryLive = &cp
+
+		case "DaemonSet":
+			desiredSched := asInt(status["desiredNumberScheduled"])
+			updatedSched := asInt(status["updatedNumberScheduled"])
+			readySched := asInt(status["numberReady"])
+			if desiredSched <= 0 {
+				desiredSched = 1
+			}
+			live.DesiredReplicas = desiredSched
+			live.ReadyReplicas = readySched
+			ready := (expectedGen == 0 || observedGen >= expectedGen) && updatedSched >= desiredSched && readySched >= desiredSched
+			if !ready {
+				allReady = false
+			}
+			cp := live
+			primaryLive = &cp
+
+		case "Job":
+			succeeded := asInt(status["succeeded"])
+			failed := asInt(status["failed"])
+			active := asInt(status["active"])
+			if failed > 0 && active == 0 && succeeded == 0 {
+				return false, fmt.Errorf("容器任务 Job/%s/%s 执行失败（failed=%d）", wl.Namespace, wl.Name, failed), &live
+			}
+			if succeeded < 1 {
+				allReady = false
+			}
+			live.ReadyReplicas = succeeded
+			live.DesiredReplicas = 1
+			cp := live
+			primaryLive = &cp
+		}
+	}
+	return allReady, nil, primaryLive
+}
+
+// RollbackServiceObjects reverts the ENTIRE service back to prevDocs via Server-Side Apply
+// and deletes any objects present in currentDocs that did not exist in prevDocs (P5-20 #4).
+// When prevDocs is empty (initial install), objects are preserved for inspection/retry (rolledBack=false).
+func RollbackServiceObjects(
+	ctx context.Context,
+	cluster environment.ResolvedK8sCluster,
+	prevDocs []map[string]any,
+	currentDocs []map[string]any,
+	defaultNS string,
+) (bool, error) {
+	if len(prevDocs) == 0 {
+		return false, nil
+	}
+	client, err := environment.BuildK8sHTTPClient(cluster, 20*time.Second)
+	if err != nil {
+		return false, err
+	}
+	prevKeys := make(map[string]bool, len(prevDocs))
+	var firstErr error
+	for _, doc := range prevDocs {
+		kind, ns, name := docIdentity(doc, defaultNS)
+		prevKeys[docKey(kind, ns, name)] = true
+		if _, err := applyResourceSSA(ctx, client, cluster, kind, ns, name, doc); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	for _, doc := range currentDocs {
+		kind, ns, name := docIdentity(doc, defaultNS)
+		if prevKeys[docKey(kind, ns, name)] {
+			continue
+		}
+		if err := deleteResource(ctx, client, cluster, kind, ns, name); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr == nil, firstErr
+}
+
+// DeployManifests applies YAML manifests synchronously (helper for direct unit tests)
+// using Server-Side Apply and full-service rollback. Execution kernel steps use the
+// non-blocking async ContainerDeployExecutor instead.
+func DeployManifests(ctx context.Context, cluster environment.ResolvedK8sCluster, rawManifest []byte, opts ApplyOptions) (ApplyResult, error) {
 	ns := strings.TrimSpace(opts.Namespace)
 	if ns == "" {
 		ns = cluster.Namespace
@@ -125,6 +317,15 @@ func DeployManifests(ctx context.Context, cluster environment.ResolvedK8sCluster
 	regHost := strings.TrimSpace(opts.RegistryHost)
 	if regHost == "" {
 		regHost = cluster.ImageRegistryHost
+	}
+	bundle, err := RenderManifests(rawManifest, RenderOptions{
+		Namespace:    ns,
+		Replicas:     opts.Replicas,
+		Spec:         opts.Spec,
+		RegistryHost: regHost,
+	})
+	if err != nil {
+		return ApplyResult{}, err
 	}
 	rolloutTimeout := opts.RolloutTimeout
 	if rolloutTimeout <= 0 {
@@ -142,82 +343,59 @@ func DeployManifests(ctx context.Context, cluster environment.ResolvedK8sCluster
 	if err != nil {
 		return ApplyResult{}, err
 	}
-
-	var result ApplyResult
-	type trackedWorkload struct {
-		kind     string
-		ns       string
-		name     string
-		desired  int
-		previous map[string]any
-	}
-	var workloads []trackedWorkload
-
-	for _, doc := range docs {
-		kind, _ := doc["kind"].(string)
-		meta, _ := doc["metadata"].(map[string]any)
-		if meta == nil {
-			return result, errors.New("Kubernetes 清单缺少 metadata")
-		}
-		name, _ := meta["name"].(string)
-		if strings.TrimSpace(name) == "" {
-			return result, fmt.Errorf("Kubernetes 资源 %s 缺少 metadata.name", kind)
-		}
-		docNS, _ := meta["namespace"].(string)
-		if strings.TrimSpace(docNS) == "" {
-			docNS = ns
-			meta["namespace"] = docNS
-		}
-
-		isWorkload := kind == "Deployment" || kind == "StatefulSet"
-		var prevDoc map[string]any
-		if isWorkload {
-			// Rewrite container images + inject Site Planning replicas & resource specs!
-			rewritten := patchWorkloadSpec(doc, opts.Replicas, opts.Spec, regHost)
-			result.RewrittenImages = append(result.RewrittenImages, rewritten...)
-			// Snapshot previous live revision before mutating so timeout/failure can auto-rollback!
-			if prev, exists, _ := getResource(ctx, client, cluster, kind, docNS, name); exists {
-				prevDoc = prev
+	// Snapshot previous live objects for synchronous caller rollback.
+	var prevDocs []map[string]any
+	for _, doc := range bundle.Docs {
+		kind, docNS, name := docIdentity(doc, ns)
+		if prev, exists, _ := getResource(ctx, client, cluster, kind, docNS, name); exists {
+			delete(prev, "status")
+			if pm, ok := prev["metadata"].(map[string]any); ok {
+				delete(pm, "resourceVersion")
+				delete(pm, "generation")
 			}
-		}
-
-		applied, err := upsertResource(ctx, client, cluster, kind, docNS, name, doc)
-		if err != nil {
-			return result, fmt.Errorf("应用 Kubernetes 资源 %s/%s 失败: %w", kind, name, err)
-		}
-		result.AppliedResources = append(result.AppliedResources, kind+"/"+docNS+"/"+name)
-
-		if isWorkload {
-			desired := extractDesiredReplicas(applied)
-			workloads = append(workloads, trackedWorkload{
-				kind:     kind,
-				ns:       docNS,
-				name:     name,
-				desired:  desired,
-				previous: prevDoc,
-			})
+			prevDocs = append(prevDocs, prev)
 		}
 	}
 
-	// Wait for every applied Deployment/StatefulSet rollout to become ready; auto-rollback on timeout!
-	for _, wl := range workloads {
-		live, werr := waitWorkloadRollout(ctx, client, cluster, wl.kind, wl.ns, wl.name, wl.desired, rolloutTimeout, pollInterval)
-		if werr != nil {
-			if wl.previous != nil {
-				delete(wl.previous, "status")
-				if pm, ok := wl.previous["metadata"].(map[string]any); ok {
-					delete(pm, "resourceVersion")
-					delete(pm, "generation")
-				}
-				_, _ = upsertResource(ctx, client, cluster, wl.kind, wl.ns, wl.name, wl.previous)
-				result.RolledBack = true
-				return result, fmt.Errorf("工作负载 %s/%s 滚动发布超时或未就绪，已自动回滚至上一修订: %w", wl.kind, wl.name, werr)
+	appliedRes, workloads, rb, err := ApplyRenderedObjects(ctx, cluster, bundle.Docs, prevDocs, ns)
+	result := ApplyResult{
+		AppliedResources: appliedRes,
+		RewrittenImages:  bundle.RewrittenImages,
+		RenderDigest:     bundle.RenderDigest,
+		RolledBack:       rb,
+	}
+	if err != nil {
+		return result, err
+	}
+	if len(workloads) == 0 {
+		return result, nil
+	}
+	deadline := time.Now().Add(rolloutTimeout)
+	for {
+		ready, ferr, live := CheckWorkloadsReadiness(ctx, cluster, workloads)
+		if ferr != nil {
+			rbOK, _ := RollbackServiceObjects(ctx, cluster, prevDocs, bundle.Docs, ns)
+			result.RolledBack = rbOK
+			return result, ferr
+		}
+		if ready {
+			result.LiveWorkload = live
+			return result, nil
+		}
+		if time.Now().After(deadline) {
+			rbOK, _ := RollbackServiceObjects(ctx, cluster, prevDocs, bundle.Docs, ns)
+			result.RolledBack = rbOK
+			if rbOK {
+				return result, fmt.Errorf("容器服务滚动发布超时（%s），已自动回滚整个服务至上一修订", rolloutTimeout)
 			}
-			return result, fmt.Errorf("工作负载 %s/%s 滚动发布失败: %w", wl.kind, wl.name, werr)
+			return result, fmt.Errorf("容器服务滚动发布超时（%s）", rolloutTimeout)
 		}
-		result.LiveWorkload = &live
+		select {
+		case <-ctx.Done():
+			return result, ctx.Err()
+		case <-time.After(pollInterval):
+		}
 	}
-	return result, nil
 }
 
 // ReadLiveWorkload directly queries the Kubernetes API Server for the actual running
@@ -246,85 +424,8 @@ func ReadLiveWorkload(ctx context.Context, cluster environment.ResolvedK8sCluste
 	return extractLiveWorkloadSpec(kind, namespace, name, doc), nil
 }
 
-func patchWorkloadSpec(doc map[string]any, replicas int, planSpec map[string]string, registryHost string) []string {
-	spec, _ := doc["spec"].(map[string]any)
-	if spec == nil {
-		spec = map[string]any{}
-		doc["spec"] = spec
-	}
-	if replicas > 0 {
-		spec["replicas"] = replicas
-	}
-	tpl, _ := spec["template"].(map[string]any)
-	podSpec, _ := tpl["spec"].(map[string]any)
-	containers, _ := podSpec["containers"].([]any)
-	var rewritten []string
-	for _, rawC := range containers {
-		c, ok := rawC.(map[string]any)
-		if !ok {
-			continue
-		}
-		if img, ok := c["image"].(string); ok && img != "" {
-			nextImg := RewriteImageRegistry(img, registryHost)
-			c["image"] = nextImg
-			rewritten = append(rewritten, nextImg)
-		}
-		if len(planSpec) > 0 {
-			res, _ := c["resources"].(map[string]any)
-			if res == nil {
-				res = map[string]any{}
-				c["resources"] = res
-			}
-			reqs, _ := res["requests"].(map[string]any)
-			if reqs == nil {
-				reqs = map[string]any{}
-				res["requests"] = reqs
-			}
-			lims, _ := res["limits"].(map[string]any)
-			if lims == nil {
-				lims = map[string]any{}
-				res["limits"] = lims
-			}
-			if cpu := strings.TrimSpace(planSpec["cpu"]); cpu != "" {
-				reqs["cpu"] = cpu
-				if lims["cpu"] == nil || strings.TrimSpace(planSpec["cpuLimit"]) == "" {
-					lims["cpu"] = cpu
-				}
-			}
-			if mem := strings.TrimSpace(planSpec["memory"]); mem != "" {
-				reqs["memory"] = mem
-				if lims["memory"] == nil || strings.TrimSpace(planSpec["memoryLimit"]) == "" {
-					lims["memory"] = mem
-				}
-			}
-			if cpuLim := strings.TrimSpace(planSpec["cpuLimit"]); cpuLim != "" {
-				lims["cpu"] = cpuLim
-			}
-			if memLim := strings.TrimSpace(planSpec["memoryLimit"]); memLim != "" {
-				lims["memory"] = memLim
-			}
-		}
-	}
-	return rewritten
-}
-
-func resourceCollectionPath(kind, ns string) (string, error) {
-	switch kind {
-	case "Deployment":
-		return fmt.Sprintf("/apis/apps/v1/namespaces/%s/deployments", ns), nil
-	case "StatefulSet":
-		return fmt.Sprintf("/apis/apps/v1/namespaces/%s/statefulsets", ns), nil
-	case "Service":
-		return fmt.Sprintf("/api/v1/namespaces/%s/services", ns), nil
-	case "ConfigMap":
-		return fmt.Sprintf("/api/v1/namespaces/%s/configmaps", ns), nil
-	default:
-		return "", fmt.Errorf("不支持的 Kubernetes 资源类型: %s", kind)
-	}
-}
-
 func getResource(ctx context.Context, client *http.Client, cluster environment.ResolvedK8sCluster, kind, ns, name string) (map[string]any, bool, error) {
-	coll, err := resourceCollectionPath(kind, ns)
+	coll, err := ResourceCollectionPath(kind, ns)
 	if err != nil {
 		return nil, false, err
 	}
@@ -354,30 +455,22 @@ func getResource(ctx context.Context, client *http.Client, cluster environment.R
 	return out, true, nil
 }
 
-func upsertResource(ctx context.Context, client *http.Client, cluster environment.ResolvedK8sCluster, kind, ns, name string, doc map[string]any) (map[string]any, error) {
-	coll, err := resourceCollectionPath(kind, ns)
+// applyResourceSSA submits doc using Kubernetes Server-Side Apply (PATCH ?fieldManager=hiops&force=true).
+func applyResourceSSA(ctx context.Context, client *http.Client, cluster environment.ResolvedK8sCluster, kind, ns, name string, doc map[string]any) (map[string]any, error) {
+	coll, err := ResourceCollectionPath(kind, ns)
 	if err != nil {
 		return nil, err
-	}
-	_, exists, err := getResource(ctx, client, cluster, kind, ns, name)
-	if err != nil {
-		return nil, err
-	}
-	method := http.MethodPost
-	targetURL := cluster.APIServer + coll
-	if exists {
-		method = http.MethodPut
-		targetURL = cluster.APIServer + coll + "/" + name
 	}
 	body, err := json.Marshal(doc)
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, method, targetURL, bytes.NewReader(body))
+	targetURL := cluster.APIServer + coll + "/" + name + "?fieldManager=hiops&force=true"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPatch, targetURL, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", "application/apply-patch+yaml")
 	if cluster.BearerToken != "" {
 		req.Header.Set("Authorization", "Bearer "+cluster.BearerToken)
 	}
@@ -388,7 +481,7 @@ func upsertResource(ctx context.Context, client *http.Client, cluster environmen
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("K8s %s %s/%s 返回 HTTP %d: %s", method, kind, name, resp.StatusCode, string(raw))
+		return nil, fmt.Errorf("K8s SSA PATCH %s/%s 返回 HTTP %d: %s", kind, name, resp.StatusCode, string(raw))
 	}
 	var out map[string]any
 	if err := json.Unmarshal(raw, &out); err != nil {
@@ -397,34 +490,31 @@ func upsertResource(ctx context.Context, client *http.Client, cluster environmen
 	return out, nil
 }
 
-func waitWorkloadRollout(ctx context.Context, client *http.Client, cluster environment.ResolvedK8sCluster, kind, ns, name string, desired int, timeout, poll time.Duration) (LiveWorkloadSpec, error) {
-	deadline := time.Now().Add(timeout)
-	for {
-		doc, exists, err := getResource(ctx, client, cluster, kind, ns, name)
-		if err != nil {
-			return LiveWorkloadSpec{}, err
-		}
-		if exists {
-			live := extractLiveWorkloadSpec(kind, ns, name, doc)
-			status, _ := doc["status"].(map[string]any)
-			observedGen := asInt64(status["observedGeneration"])
-			updated := asInt(status["updatedReplicas"])
-			if updated == 0 && live.ReadyReplicas > 0 {
-				updated = live.ReadyReplicas
-			}
-			if (live.Generation == 0 || observedGen >= live.Generation) && updated >= desired && live.ReadyReplicas >= desired {
-				return live, nil
-			}
-		}
-		if time.Now().After(deadline) {
-			return LiveWorkloadSpec{}, fmt.Errorf("等待 %s/%s 滚动就绪超时（%s）", kind, name, timeout)
-		}
-		select {
-		case <-ctx.Done():
-			return LiveWorkloadSpec{}, ctx.Err()
-		case <-time.After(poll):
-		}
+func deleteResource(ctx context.Context, client *http.Client, cluster environment.ResolvedK8sCluster, kind, ns, name string) error {
+	coll, err := ResourceCollectionPath(kind, ns)
+	if err != nil {
+		return err
 	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, cluster.APIServer+coll+"/"+name, nil)
+	if err != nil {
+		return err
+	}
+	if cluster.BearerToken != "" {
+		req.Header.Set("Authorization", "Bearer "+cluster.BearerToken)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil
+	}
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("K8s DELETE %s/%s 返回 HTTP %d: %s", kind, name, resp.StatusCode, string(raw))
+	}
+	return nil
 }
 
 func extractDesiredReplicas(doc map[string]any) int {
