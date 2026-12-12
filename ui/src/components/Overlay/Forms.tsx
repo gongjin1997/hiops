@@ -56,6 +56,53 @@ export function FormPage({ children, actions, error, wide }: { children: ReactNo
   );
 }
 
+/**
+ * 整页表单的两栏（P5、D25）：左边表单最宽 640；右边是摘要栏，至少 360，余下的宽度都给它，
+ * 写“将要做什么”（对象、关键参数、目标主机和在线情况、预检结果、流程预览），随表单滚动时吸顶。
+ * 卡片内容不到 1032 宽时摘要栏排到表单下面。不让卡片右侧空着。
+ */
+export function FormColumns({ children, aside }: { children: ReactNode; aside: ReactNode }) {
+  return (
+    <div className={s.formHost}>
+      <div className={s.formCols}>
+        <div className={s.formMain}>{children}</div>
+        <aside className={s.formAside}>{aside}</aside>
+      </div>
+    </div>
+  );
+}
+
+/** 摘要栏里的一节：小标题（右侧可带计数或链接）和内容。 */
+export function AsideSection({ title, extra, children }: { title: ReactNode; extra?: ReactNode; children: ReactNode }) {
+  return (
+    <section className={s.asideSection}>
+      <div className={s.asideHead}>
+        <h3 className={s.asideTitle}>{title}</h3>
+        {extra}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/** 摘要栏里的编号步骤：序号、名称、一行说明，可再带一行提示（如缺执行条件）。 */
+export function NumberedSteps({ items }: { items: { key: string; title: ReactNode; detail?: ReactNode; extra?: ReactNode }[] }) {
+  return (
+    <ol className={s.steps}>
+      {items.map((it, i) => (
+        <li key={it.key} className={s.step}>
+          <span className={s.stepIdx}>{i + 1}</span>
+          <span className={s.stepText}>
+            <span className={s.stepTitle}>{it.title}</span>
+            {it.detail && <span className={s.stepDetail}>{it.detail}</span>}
+            {it.extra}
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 /** 表单分组标题：16/24、600，上方 32、下方 16。 */
 export function FormSection({ children }: { children: ReactNode }) {
   return <h3 className={s.section}>{children}</h3>;

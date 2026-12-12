@@ -66,6 +66,31 @@ function useEnvHosts(env: string, enabled: boolean) {
   });
 }
 
+/**
+ * 已选目标主机的清单（整页表单的摘要栏用）：主机名、IP、执行通道和在线状态。
+ * 顶上一行写“共 N 台，M 台在线”；有离线或找不到的主机时用警示色，执行前就能看见。
+ */
+export function TargetHostList({ env, value, valueKey = "id", max = 8 }: { env: string; value: string[]; valueKey?: "id" | "hostName"; max?: number }) {
+  const hosts = useEnvHosts(env, value.length > 0);
+  const byKey = useMemo(() => new Map((hosts.data ?? []).map((h) => [valueKey === "id" ? h.id : h.hostName, h])), [hosts.data, valueKey]);
+  if (value.length === 0) return <span className={s.targetOk}>{T.noTarget}</span>;
+  const rows = value.map((v) => ({ key: v, host: byKey.get(v) }));
+  const online = rows.filter((r) => r.host?.goNodeOnline).length;
+  return (
+    <div className={s.targetList}>
+      <span className={online < rows.length ? s.targetWarn : s.targetOk}>{T.targetSummary(rows.length, online)}</span>
+      {rows.slice(0, max).map(({ key, host }) => (
+        <div key={key} className={s.targetRow}>
+          <span className={s.targetName}>{host?.hostName ?? key}</span>
+          {host?.address && <Mono>{host.address}</Mono>}
+          <span className={s.targetTags}>{host ? <ChannelTags host={host} /> : <span className={s.none}>{T.unknownHost}</span>}</span>
+        </div>
+      ))}
+      {rows.length > max && <span className={s.none}>{T.moreHosts(rows.length - max)}</span>}
+    </div>
+  );
+}
+
 /** 把粘贴的文本拆成主机名或 IP 列表（空白、逗号、分号分隔）。 */
 export function splitHostList(text: string): string[] {
   return [...new Set(text.split(/[\s,;，；]+/).map((t) => t.trim()).filter(Boolean))];

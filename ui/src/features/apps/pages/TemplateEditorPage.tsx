@@ -1,17 +1,21 @@
 // 部署模板编辑器（DESIGN.md 7.4，P6）：基础信息、步骤编排器、模板参数（含批量粘贴）、堆栈运维配置（命令 + 状态检查）。
-import { useEffect, useState } from "react";
+// 基础信息页两栏（D25）：右边是模板概况（步骤、参数、运维的数量，缺执行条件的步骤）和接下来要做的事，点一下就切到对应页签。
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { App as AntdApp, Button, Checkbox, Input, InputNumber, Select, Skeleton } from "antd";
 import { Plus, Trash2 } from "lucide-react";
 import { msg } from "@/i18n";
 import { Card, CardBody, CardFoot, CardHead } from "@/components/Card/Card";
+import { LinkButton } from "@/components/IconButton/IconButton";
+import { Descriptions } from "@/components/Info/Info";
 import { Grid, HStack, Label, SectionTitle, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
-import { FormModal } from "@/components/Overlay/Forms";
+import { AsideSection, FormColumns, FormModal, NumberedSteps } from "@/components/Overlay/Forms";
 import { EmptyState, ErrorState } from "@/components/States/States";
 import { LocalTabs } from "@/components/Tabs/Tabs";
 import { usePermissions } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
+import { formatTime } from "@/lib/format";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
 import {
@@ -20,6 +24,7 @@ import {
   saveTemplate,
   saveTemplateStackOps,
   useRegisteredScripts,
+  useStepTypes,
   useTemplate,
   useTemplateStackOps,
   type StackOpsCheck,
@@ -45,6 +50,7 @@ export function TemplateEditorPage() {
   const isNew = !id;
   const query = useTemplate(env, id);
   const scripts = useRegisteredScripts(env);
+  const stepTypes = useStepTypes(env);
 
   const [tab, setTab] = useState("basic");
   const [name, setName] = useState("");
@@ -83,6 +89,10 @@ export function TemplateEditorPage() {
   }, [stackOpsQuery.data, opsLoaded]);
 
   const readOnly = !canWrite || !!query.data?.readOnly || !!query.data?.sourceVersionId;
+  const unmetCount = useMemo(() => {
+    const unmet = new Set((stepTypes.data ?? []).filter((d) => d.available === false).map((d) => d.type));
+    return steps.filter((st) => unmet.has(st.type)).length;
+  }, [stepTypes.data, steps]);
 
   const save = useAction(
     () => saveTemplate(env, id, { name: name.trim(), version: version.trim() || "1.0.0", description: description.trim(), steps, parameters: params }),
@@ -192,24 +202,55 @@ export function TemplateEditorPage() {
           {readOnly && query.data && <Notice type="info">{E.readonlyNotice}</Notice>}
 
           {tab === "basic" && (
-            <div className={s.formWrap}>
-              <VStack gap={16}>
-                <Grid cols={2}>
-                  <VStack gap={4}>
-                    <Label>{E.name}</Label>
-                    <Input disabled={readOnly} value={name} onChange={(e) => setName(e.target.value)} />
-                  </VStack>
-                  <VStack gap={4}>
-                    <Label>{E.version}</Label>
-                    <Input disabled={readOnly} value={version} onChange={(e) => setVersion(e.target.value)} />
-                  </VStack>
-                </Grid>
+            <FormColumns
+              aside={
+                <>
+                  <AsideSection title={E.overview.title}>
+                    <Descriptions
+                      columns={2}
+                      items={[
+                        { label: E.overview.steps, value: E.overview.count(steps.length) },
+                        { label: E.overview.params, value: E.overview.count(params.length) },
+                        { label: E.overview.ops, value: E.overview.count(opsCommands.length + opsChecks.length) },
+                        { label: E.overview.source, value: query.data?.sourceVersionId ? E.overview.sourceVersion : E.overview.sourceLocal },
+                        ...(query.data?.updatedAt ? [{ label: E.overview.updatedAt, value: formatTime(query.data.updatedAt), span: "all" as const }] : []),
+                      ]}
+                    />
+                    {unmetCount > 0 && (
+                      <Notice type="warning" action={<LinkButton onClick={() => setTab("steps")}>{E.overview.goSteps}</LinkButton>}>
+                        {E.overview.unmet(unmetCount)}
+                      </Notice>
+                    )}
+                  </AsideSection>
+                  {!readOnly && (
+                    <AsideSection title={E.overview.next}>
+                      <NumberedSteps
+                        items={[
+                          { key: "steps", title: <LinkButton onClick={() => setTab("steps")}>{E.tabs.steps}</LinkButton>, detail: E.overview.nextSteps },
+                          { key: "params", title: <LinkButton onClick={() => setTab("params")}>{E.tabs.params}</LinkButton>, detail: E.overview.nextParams },
+                          { key: "ops", title: <LinkButton onClick={() => setTab("ops")}>{E.tabs.ops}</LinkButton>, detail: E.overview.nextOps },
+                        ]}
+                      />
+                    </AsideSection>
+                  )}
+                </>
+              }
+            >
+              <Grid cols={2}>
                 <VStack gap={4}>
-                  <Label>{E.description}</Label>
-                  <Input.TextArea disabled={readOnly} rows={4} value={description} onChange={(e) => setDescription(e.target.value)} />
+                  <Label required={!readOnly}>{E.name}</Label>
+                  <Input disabled={readOnly} value={name} onChange={(e) => setName(e.target.value)} />
                 </VStack>
+                <VStack gap={4}>
+                  <Label>{E.version}</Label>
+                  <Input disabled={readOnly} value={version} onChange={(e) => setVersion(e.target.value)} />
+                </VStack>
+              </Grid>
+              <VStack gap={4}>
+                <Label>{E.description}</Label>
+                <Input.TextArea disabled={readOnly} rows={4} value={description} onChange={(e) => setDescription(e.target.value)} />
               </VStack>
-            </div>
+            </FormColumns>
           )}
 
           {tab === "steps" && <StepOrchestrator env={env} steps={steps} onChange={setSteps} readOnly={readOnly} />}

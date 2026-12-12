@@ -28,3 +28,28 @@
 .secretExpired { color: var(--hi-color-text-tertiary); }
 .countdown { flex: none; margin: 0 var(--hi-space-8); font-size: var(--hi-font-size-sm); color: var(--hi-color-text-tertiary); font-variant-numeric: tabular-nums; }
 .cmd { margin-top: var(--hi-space-16); }
+
+/* 整页表单两栏（P5、D25）：左表单 ≤ 640，右摘要栏 ≥ 360 并占满余下宽度；卡片内容不足 1032 时摘要栏排到下面 */
+.formHost { container: formcols / inline-size; }
+.formCols { display: grid; grid-template-columns: minmax(0, 640px) minmax(360px, 1fr); gap: var(--hi-space-32); align-items: start; }
+.formMain { min-width: 0; display: flex; flex-direction: column; gap: var(--hi-space-16); }
+.formAside {
+  position: sticky; top: 0; min-width: 0; display: flex; flex-direction: column; gap: var(--hi-space-24);
+  padding: var(--hi-space-20) var(--hi-space-24); border-radius: var(--hi-radius-lg); background: var(--hi-color-fill-1);
+}
+.asideSection { display: flex; flex-direction: column; gap: var(--hi-space-8); min-width: 0; max-width: 720px; }
+.asideHead { display: flex; align-items: center; justify-content: space-between; gap: var(--hi-space-8); min-height: 22px; }
+.asideTitle { margin: 0; font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); font-weight: 600; color: var(--hi-color-text-secondary); }
+.steps { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--hi-space-12); }
+.step { display: flex; gap: var(--hi-space-12); align-items: flex-start; }
+.stepIdx {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%;
+  background: var(--hi-color-bg-container); border: 1px solid var(--hi-color-border); font-size: var(--hi-font-size-xs); color: var(--hi-color-text-secondary);
+}
+.stepText { display: flex; flex-direction: column; gap: var(--hi-space-2); min-width: 0; }
+.stepTitle { font-weight: 600; overflow-wrap: anywhere; }
+.stepDetail { font-size: var(--hi-font-size-sm); color: var(--hi-color-text-tertiary); overflow-wrap: anywhere; }
+@container formcols (max-width: 1031px) {
+  .formCols { grid-template-columns: minmax(0, 1fr); }
+  .formAside { position: static; }
+}

@@ -1,5 +1,6 @@
 /* 表格（DESIGN.md 5.8、5.10）：放在主卡片里，左右贴齐卡片边缘；只有横线；表头吸顶；分页贴着卡片底边。 */
-.wrap { position: relative; flex: 1 1 0; min-height: 0; overflow: auto; scroll-padding-top: 44px; scroll-padding-bottom: 72px; }
+/* 外壳 flex 基准用 auto 不用 0：在填满的卡片里照样收缩出滚动，放进普通纵向堆叠（详情页的分节）时按内容撑开，不会被压成 0 高。 */
+.wrap { position: relative; flex: 1 1 auto; min-height: 0; overflow: auto; scroll-padding-top: 44px; scroll-padding-bottom: 72px; }
 .wrapBatch { padding-bottom: 72px; }
 .progress { position: relative; height: 0; flex: none; z-index: 12; }
 .progress::after { content: ""; position: absolute; left: 0; right: 0; top: -1px; height: 2px; overflow: hidden;

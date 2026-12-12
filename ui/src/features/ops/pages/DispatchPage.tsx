@@ -1,14 +1,18 @@
 // 文件分发（DESIGN.md 7.10，P5）：向在线主机下发文本或配置文件，经统一执行内核推进并跳至执行详情。
+// 两栏（D25）：左边填写，右边摘要栏写将要写到哪里、权限和属主、内容大小、目标主机在线情况。
 import { useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { App as AntdApp, Button, Input, Select } from "antd";
 import { Upload } from "lucide-react";
 import { msg } from "@/i18n";
 import { Card, CardBody, CardFoot, CardHead } from "@/components/Card/Card";
-import { HostPicker } from "@/components/HostPicker/HostPicker";
+import { Mono } from "@/components/Display/Display";
+import { HostPicker, TargetHostList } from "@/components/HostPicker/HostPicker";
+import { Descriptions } from "@/components/Info/Info";
 import { Grid, HStack, Label, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
 import { useConfirm } from "@/components/Overlay/Confirm";
+import { AsideSection, FormColumns } from "@/components/Overlay/Forms";
 import { envHref, normalizeEnvClass, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
@@ -89,7 +93,28 @@ export function DispatchPage() {
     <Card fill>
       <CardHead title={D.title} line />
       <CardBody form scroll>
-        <div className={s.formWrap}>
+        <FormColumns
+          aside={
+            <>
+              <AsideSection title={D.asideRun}>
+                <Descriptions
+                  columns={2}
+                  items={[
+                    { label: D.path, value: path.trim() ? <Mono>{path.trim()}</Mono> : D.asideNoPath, span: "all" },
+                    { label: D.mode, value: <Mono>{mode}</Mono> },
+                    { label: D.account, value: executeUser || D.defaultAccount },
+                    { label: D.group, value: group.trim() || D.defaultGroup },
+                    { label: D.size, value: content ? D.sizeValue(content.split("\n").length, new Blob([content]).size) : D.emptyContent },
+                  ]}
+                />
+                <span className={s.muted}>{D.overwriteNote}</span>
+              </AsideSection>
+              <AsideSection title={D.hosts}>
+                <TargetHostList env={env} value={hosts} valueKey="hostName" />
+              </AsideSection>
+            </>
+          }
+        >
           <VStack gap={16}>
             <Notice type="info">{D.intro}</Notice>
 
@@ -146,10 +171,10 @@ export function DispatchPage() {
                   {D.loadFile}
                 </Button>
               </HStack>
-              <Input.TextArea rows={10} value={content} onChange={(e) => setContent(e.target.value)} />
+              <Input.TextArea rows={14} value={content} onChange={(e) => setContent(e.target.value)} className={s.mono} />
             </VStack>
           </VStack>
-        </div>
+        </FormColumns>
       </CardBody>
       <CardFoot>
         <Button onClick={() => navigate(envHref(env, "ops/runs"))}>{msg.common.cancel}</Button>

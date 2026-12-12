@@ -58,3 +58,12 @@
 
 /* 7. 开关型表单项不标“（可选）”（W08、DESIGN.md 5.7） */
 .ant-form-item:has(.ant-switch) .ant-form-item-optional { display: none; }
+
+/* 8. 浮层提示（5.25）：深色底上的字用象牙白、图标用深色表面上的状态色（4.1）。
+   组件库 6 把提示文字放进单独的标题元素，Message 的 colorText 管不到它，结果是深色底上的深色字。 */
+.ant-message .ant-message-notice-title { color: var(--hi-color-text-inverse); }
+.ant-message .ant-message-notice-icon.ant-message-notice-icon-success { color: var(--hi-color-success-on-dark); }
+.ant-message .ant-message-notice-icon.ant-message-notice-icon-info,
+.ant-message .ant-message-notice-icon.ant-message-notice-icon-loading { color: var(--hi-color-info-on-dark); }
+.ant-message .ant-message-notice-icon.ant-message-notice-icon-warning { color: var(--hi-color-warning-on-dark); }
+.ant-message .ant-message-notice-icon.ant-message-notice-icon-error { color: var(--hi-color-error-on-dark); }
