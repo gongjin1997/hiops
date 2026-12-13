@@ -1,9 +1,10 @@
-// 配置文件（DESIGN.md 7.10，P2、P3）：左栏按部署目标分组的文件列表；右栏是选中文件的内容和修订。
-// 第一次保存是 V1，内容变化生成下一修订；保存前显示“当前修改差异”；可以选回旧修订（另存为新修订）。
-// 地址：config/files、config/files/{id}；查看旧修订用 ?rev=。
-import { useEffect, useMemo, useState } from "react";
+// 配置文件（DESIGN.md 7.10，P2、P3）：左栏顶部切换“配置文件”“容器清单”。
+// 配置文件按部署目标分组，右栏是选中文件的内容和修订：第一次保存是 V1，内容变化生成下一修订；保存前显示“当前修改差异”；可以选回旧修订（另存为新修订）。
+// 容器清单按服务列出（sections/ContainerManifestsPane.tsx）。
+// 地址：config/files、config/files/{id}（查看旧修订用 ?rev=）；config/files/manifests、config/files/manifests/{服务}。
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
-import { App, Button, Form, Input, Select } from "antd";
+import { App, Button, Form, Input, Segmented, Select } from "antd";
 import { FileText, Pencil } from "lucide-react";
 import { msg } from "@/i18n";
 import { Pane, SplitCard } from "@/components/Card/Card";
@@ -15,8 +16,6 @@ import { useConfirm } from "@/components/Overlay/Confirm";
 import { FormDrawer, FormModal, useUnsavedGuard } from "@/components/Overlay/Forms";
 import { BlockState, EmptyState, ErrorState } from "@/components/States/States";
 import { Tag } from "@/components/Status/Status";
-import { LocalTabs } from "@/components/Tabs/Tabs";
-import { VStack } from "@/components/Layout/Layout";
 import { envHref } from "@/lib/env";
 import { usePageCrumbs } from "@/lib/page/meta";
 import { useAction, errorText } from "@/lib/query/action";
@@ -29,28 +28,38 @@ import s from "../config.module.css";
 const F = msg.config.files;
 const NAME_RULE = /\.(properties|ya?ml)$/i;
 
-export function ConfigFilesPage() {
-  const { id } = useParams();
-  const [sp, setSp] = useSearchParams();
+export function ConfigFilesPage({ section = "files" }: { section?: "files" | "manifests" }) {
   const { env, can } = useEnvAccess();
   const navigate = useNavigate();
-  const activeTab = sp.get("tab") === "manifests" ? "manifests" : "files";
+  const canWrite = can("config.file:write");
+  const head = (
+    <Segmented
+      block
+      value={section}
+      onChange={(v) => navigate(envHref(env, v === "manifests" ? "config/files/manifests" : "config/files"))}
+      options={[
+        { value: "files", label: F.sections.files },
+        { value: "manifests", label: F.sections.manifests },
+      ]}
+      aria-label={F.sectionLabel}
+    />
+  );
+  // 两个类别是不同的组件：切换时搜索词和新建抽屉随之重置。
+  return section === "manifests"
+    ? <ContainerManifestsPane env={env} canWrite={canWrite} head={head} />
+    : <ConfigFileList env={env} canWrite={canWrite} head={head} />;
+}
+
+function ConfigFileList({ env, canWrite, head }: { env: string; canWrite: boolean; head: ReactNode }) {
+  const { id } = useParams();
+  const navigate = useNavigate();
   const files = useConfigFiles(env);
   const targets = useDeployTargets(env);
   const [q, setQ] = useState("");
   const [creating, setCreating] = useState(false);
-  const canWrite = can("config.file:write");
   const all = useMemo(() => files.data?.items ?? [], [files.data]);
   const selected = all.find((f) => f.id === id);
   usePageCrumbs([selected && { label: selected.name }]);
-
-  const switchTab = (next: string) => {
-    setSp((p) => {
-      if (next === "manifests") p.set("tab", "manifests");
-      else p.delete("tab");
-      return p;
-    }, { replace: true });
-  };
 
   const targetName = (slug: string) => targets.data?.environments.find((t) => t.slug === slug)?.name ?? slug;
   const groups = useMemo(() => {
@@ -79,47 +88,33 @@ export function ConfigFilesPage() {
   }
 
   return (
-    <VStack gap={12}>
-      <LocalTabs
-        label={F.listLabel}
-        active={activeTab}
-        onChange={switchTab}
-        items={[
-          { key: "files", label: F.tabs.files },
-          { key: "manifests", label: F.tabs.manifests },
-        ]}
-      />
-      {activeTab === "manifests" ? (
-        <ContainerManifestsPane env={env} canWrite={canWrite} />
-      ) : (
-        <SplitCard>
-          <Pane width="side">
-            <SideList
-              label={F.listLabel}
-              search={{ value: q, onChange: setQ, placeholder: F.search }}
-              groups={groups.map(([target, list]) => ({
-                label: targetName(target),
-                items: list.map((f) => ({ key: f.id, label: f.name, count: F.revision(f.version), title: f.name })),
-              }))}
-              selected={id}
-              onSelect={(fid) => { const f = all.find((x) => x.id === fid); if (f) open(f); }}
-              empty={files.isLoading ? undefined : all.length > 0 ? F.noMatch : F.emptyTitle}
-              create={canWrite ? { label: F.create, onClick: () => setCreating(true) } : undefined}
-            />
-          </Pane>
-          <Pane>{right}</Pane>
-          {canWrite && (
-            <CreateFileDrawer
-              env={env}
-              open={creating}
-              targets={targets.data?.environments ?? []}
-              onClose={() => setCreating(false)}
-              onCreated={(f) => { setCreating(false); open(f); }}
-            />
-          )}
-        </SplitCard>
+    <SplitCard>
+      <Pane width="side">
+        <SideList
+          label={F.listLabel}
+          head={head}
+          search={{ value: q, onChange: setQ, placeholder: F.search }}
+          groups={groups.map(([target, list]) => ({
+            label: targetName(target),
+            items: list.map((f) => ({ key: f.id, label: f.name, count: F.revision(f.version), title: f.name })),
+          }))}
+          selected={id}
+          onSelect={(fid) => { const f = all.find((x) => x.id === fid); if (f) open(f); }}
+          empty={files.isLoading ? undefined : all.length > 0 ? F.noMatch : F.emptyTitle}
+          create={canWrite ? { label: F.create, onClick: () => setCreating(true) } : undefined}
+        />
+      </Pane>
+      <Pane>{right}</Pane>
+      {canWrite && (
+        <CreateFileDrawer
+          env={env}
+          open={creating}
+          targets={targets.data?.environments ?? []}
+          onClose={() => setCreating(false)}
+          onCreated={(f) => { setCreating(false); open(f); }}
+        />
       )}
-    </VStack>
+    </SplitCard>
   );
 }
 

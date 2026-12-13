@@ -23,6 +23,8 @@ export function Component() {
       <Route path="items/:id/edit" element={<RequirePerm any={WRITE_ITEM}><ConfigItemFormPage /></RequirePerm>} />
       <Route path="files" element={<RequirePerm any={READ_FILE}><ConfigFilesPage /></RequirePerm>} />
       <Route path="files/:id" element={<RequirePerm any={READ_FILE}><ConfigFilesPage /></RequirePerm>} />
+      <Route path="files/manifests" element={<RequirePerm any={READ_FILE}><ConfigFilesPage section="manifests" /></RequirePerm>} />
+      <Route path="files/manifests/:service" element={<RequirePerm any={READ_FILE}><ConfigFilesPage section="manifests" /></RequirePerm>} />
       <Route path="master-data" element={<RequirePerm any={READ_ITEM}><MasterDataPage /></RequirePerm>} />
       <Route path="dictionary" element={<RequirePerm any={READ_ITEM}><DictionaryPage /></RequirePerm>} />
       <Route index element={<Navigate to="items" replace />} />

@@ -128,7 +128,8 @@ export const config = {
     contentRequired: "请输入内容",
     sizeLimit: "内容最多 1 MiB",
     targetOption: (name: string, slug: string) => `${name}（${slug}）`,
-    tabs: { files: "普通配置文件", manifests: "容器清单" },
+    sections: { files: "配置文件", manifests: "容器清单" },
+    sectionLabel: "配置文件类别",
     manifests: {
       listLabel: "容器清单",
       search: "搜索容器服务",

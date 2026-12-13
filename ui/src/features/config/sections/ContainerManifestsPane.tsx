@@ -1,5 +1,7 @@
-// 容器清单管理分区（DESIGN.md 7.10，P5-20 第 4 项 / B24）：按环境和服务维护容器清单修订、对比版本基线提议并采用或忽略。
-import { useEffect, useMemo, useState } from "react";
+// 配置文件 › 容器清单（DESIGN.md 7.10，P5-20 第 4 项 / B24）：按环境和服务维护容器清单修订、对比版本基线提议并采用或忽略。
+// 左栏按服务列出，地址 config/files/manifests/{服务}；左栏顶部的类别切换由配置文件页传入。
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useNavigate, useParams } from "react-router";
 import { App, Button, Form, Input } from "antd";
 import { FileText, Pencil } from "lucide-react";
 import { msg } from "@/i18n";
@@ -12,6 +14,8 @@ import { FormDrawer, FormModal, useUnsavedGuard } from "@/components/Overlay/For
 import { SideList } from "@/components/SideList/SideList";
 import { BlockState, EmptyState, ErrorState } from "@/components/States/States";
 import { StatusDot, Tag } from "@/components/Status/Status";
+import { envHref } from "@/lib/env";
+import { usePageCrumbs } from "@/lib/page/meta";
 import { errorText, useAction } from "@/lib/query/action";
 import {
   configKeys,
@@ -32,10 +36,11 @@ function statusTone(st: string): "success" | "warning" | "neutral" {
   return "neutral";
 }
 
-export function ContainerManifestsPane({ env, canWrite }: { env: string; canWrite: boolean }) {
+export function ContainerManifestsPane({ env, canWrite, head }: { env: string; canWrite: boolean; head: ReactNode }) {
+  const { service } = useParams();
+  const navigate = useNavigate();
   const list = useK8sManifests(env);
   const [q, setQ] = useState("");
-  const [selectedService, setSelectedService] = useState("");
   const [creating, setCreating] = useState(false);
 
   const all = useMemo(() => list.data?.items ?? [], [list.data]);
@@ -43,7 +48,12 @@ export function ContainerManifestsPane({ env, canWrite }: { env: string; canWrit
     const kw = q.trim().toLowerCase();
     return all.filter((item) => !kw || item.serviceName.toLowerCase().includes(kw));
   }, [all, q]);
-  const active = all.find((x) => x.serviceName === selectedService) ?? filtered[0];
+  const active = all.find((x) => x.serviceName === service);
+  usePageCrumbs([
+    { label: M.listLabel, to: active ? envHref(env, "config/files/manifests") : undefined },
+    active && { label: active.serviceName },
+  ]);
+  const open = (svc: string) => navigate(envHref(env, `config/files/manifests/${encodeURIComponent(svc)}`));
 
   let right;
   if (list.error) right = <ErrorState error={list.error} onRetry={() => void list.refetch()} />;
@@ -57,7 +67,7 @@ export function ContainerManifestsPane({ env, canWrite }: { env: string; canWrit
       />
     );
   } else if (!active) {
-    right = <BlockState icon={<FileText size={40} strokeWidth={1.2} aria-hidden />} title={M.pick} />;
+    right = <BlockState icon={<FileText size={40} strokeWidth={1.2} aria-hidden />} title={service ? msg.shell.states.objectGone(M.listLabel) : M.pick} />;
   } else {
     right = <ManifestServiceDetail key={active.serviceName} env={env} summary={active} canWrite={canWrite} />;
   }
@@ -67,11 +77,11 @@ export function ContainerManifestsPane({ env, canWrite }: { env: string; canWrit
       <Pane width="side">
         <SideList
           label={M.listLabel}
+          head={head}
           search={{ value: q, onChange: setQ, placeholder: M.search }}
           groups={
             filtered.length > 0
               ? [{
-                  label: M.listLabel,
                   items: filtered.map((item) => ({
                     key: item.serviceName,
                     label: item.serviceName,
@@ -82,7 +92,7 @@ export function ContainerManifestsPane({ env, canWrite }: { env: string; canWrit
               : []
           }
           selected={active?.serviceName}
-          onSelect={setSelectedService}
+          onSelect={open}
           empty={list.isLoading ? undefined : all.length > 0 ? M.noMatch : M.emptyTitle}
           create={canWrite ? { label: M.create, onClick: () => setCreating(true) } : undefined}
         />
@@ -95,7 +105,7 @@ export function ContainerManifestsPane({ env, canWrite }: { env: string; canWrit
           onClose={() => setCreating(false)}
           onCreated={(svc) => {
             setCreating(false);
-            setSelectedService(svc);
+            open(svc);
           }}
         />
       )}
