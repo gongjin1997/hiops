@@ -67,6 +67,15 @@ type Fragment struct {
 
 var pathParamPattern = regexp.MustCompile(`\{([^}]+)\}`)
 
+func normalizeOperationKey(key string) string {
+	trimmed := strings.TrimSpace(key)
+	method, pattern, ok := strings.Cut(trimmed, " ")
+	if !ok {
+		return trimmed
+	}
+	return strings.ToUpper(strings.TrimSpace(method)) + " " + strings.TrimSpace(pattern)
+}
+
 // Build assembles a deterministic OpenAPI 3.1.0 document from registered RouteSpecs
 // and all registered domain fragments.
 func Build(specs []httpx.RouteSpec, extraFragments ...Fragment) Document {
@@ -87,7 +96,7 @@ func Build(specs []httpx.RouteSpec, extraFragments ...Fragment) Document {
 			schemas[name] = s
 		}
 		for key, ov := range f.Operations {
-			opOverrides[strings.ToUpper(strings.TrimSpace(key))] = ov
+			opOverrides[normalizeOperationKey(key)] = ov
 		}
 	}
 
@@ -113,7 +122,7 @@ func Build(specs []httpx.RouteSpec, extraFragments ...Fragment) Document {
 		if methodLower == "" || spec.Pattern == "" {
 			continue
 		}
-		key := strings.ToUpper(spec.Method) + " " + spec.Pattern
+		key := normalizeOperationKey(spec.Method + " " + spec.Pattern)
 		ov := opOverrides[key]
 
 		tag := ov.Tag
@@ -177,7 +186,7 @@ func Build(specs []httpx.RouteSpec, extraFragments ...Fragment) Document {
 		}
 		params = append(params, ov.QueryParameters...)
 
-		successStatus := ov.SuccessStatus
+		successStatus := strings.TrimSpace(ov.SuccessStatus)
 		if successStatus == "" {
 			if spec.AsyncAccepted {
 				successStatus = "202"

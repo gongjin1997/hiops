@@ -13,6 +13,25 @@ import (
 	"hiops/internal/store"
 )
 
+func versionListQueryParams() []map[string]any {
+	return []map[string]any{
+		{
+			"name":        "product",
+			"in":          "query",
+			"required":    false,
+			"description": "按产品编码精确筛选",
+			"schema":      map[string]any{"type": "string"},
+		},
+		{
+			"name":        "limit",
+			"in":          "query",
+			"required":    false,
+			"description": "返回条数上限（默认 50，最大 200）",
+			"schema":      map[string]any{"type": "integer", "minimum": 1, "maximum": 200, "default": 50},
+		},
+	}
+}
+
 func init() {
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "product_version",
@@ -46,13 +65,38 @@ func init() {
 			},
 		},
 		Operations: map[string]openapi.OperationOverride{
+			"GET /system/product-versions": {
+				QueryParameters: versionListQueryParams(),
+			},
 			"POST /system/product-versions/import": {
-				Summary:        "引入平台级产品版本（清单第 2 版：校验摘要/签名/依赖与流式搬运）",
-				ResponseSchema: "ProductVersion",
+				Summary:       "引入平台级产品版本（清单第 2 版：校验摘要/签名/依赖与流式搬运）",
+				SuccessStatus: "201",
 			},
 			"GET /system/product-versions/diff": {
 				Summary:        "对比两个产品版本的服务、制品、模板、脚本与参数差异",
 				ResponseSchema: "VersionDiff",
+				QueryParameters: []map[string]any{
+					{
+						"name":        "from",
+						"in":          "query",
+						"required":    true,
+						"description": "源产品版本编号",
+						"schema":      map[string]any{"type": "string", "minLength": 1},
+					},
+					{
+						"name":        "to",
+						"in":          "query",
+						"required":    true,
+						"description": "目标产品版本编号",
+						"schema":      map[string]any{"type": "string", "minLength": 1},
+					},
+				},
+			},
+			"GET /environments/{project}/product-versions": {
+				QueryParameters: versionListQueryParams(),
+			},
+			"POST /environments/{project}/product-versions/import-v1": {
+				SuccessStatus: "201",
 			},
 		},
 	})

@@ -99,3 +99,62 @@ func TestCheckISS24TyposDetectsLegacyMisspellings(t *testing.T) {
 		t.Fatal("expected ISS-24 typo detector to catch 'deoloy'")
 	}
 }
+
+func TestOpenAPIOperationOverrideStatusAndQueryParameters(t *testing.T) {
+	t.Parallel()
+
+	specs := []httpx.RouteSpec{
+		{
+			Method:     "POST",
+			Pattern:    "/environments/{project}/items/import",
+			Permission: "delivery.project:write",
+			Scope:      httpx.ScopeEnvironment,
+			Idempotent: true,
+			Summary:    "默认摘要",
+		},
+		{
+			Method:  "GET",
+			Pattern: "/system/items",
+			Scope:   httpx.ScopeAuthenticated,
+			Summary: "查询列表",
+		},
+	}
+
+	doc := openapi.Build(specs, openapi.Fragment{
+		Name: "test-override",
+		Operations: map[string]openapi.OperationOverride{
+			"post /environments/{project}/items/import": {
+				Summary:       "覆盖摘要",
+				SuccessStatus: "201",
+			},
+			"GET /system/items": {
+				QueryParameters: []map[string]any{
+					{
+						"name":     "product",
+						"in":       "query",
+						"required": false,
+						"schema":   map[string]any{"type": "string"},
+					},
+				},
+			},
+		},
+	})
+
+	postOp := doc.Paths["/environments/{project}/items/import"]["post"].(map[string]any)
+	if postOp["summary"] != "覆盖摘要" {
+		t.Errorf("summary = %q, want 覆盖摘要", postOp["summary"])
+	}
+	resps := postOp["responses"].(map[string]any)
+	if _, ok := resps["201"]; !ok {
+		t.Errorf("expected 201 response from OperationOverride, got keys %+v", resps)
+	}
+	if _, has200 := resps["200"]; has200 {
+		t.Errorf("expected 200 to be replaced by 201")
+	}
+
+	getOp := doc.Paths["/system/items"]["get"].(map[string]any)
+	params, _ := getOp["parameters"].([]map[string]any)
+	if len(params) != 1 || params[0]["name"] != "product" || params[0]["in"] != "query" {
+		t.Errorf("expected product query parameter, got %+v", getOp["parameters"])
+	}
+}
