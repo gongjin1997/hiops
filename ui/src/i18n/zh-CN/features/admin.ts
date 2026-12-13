@@ -354,7 +354,6 @@ export const admin = {
     },
     mustChangeTag: "须改密",
     tempExpiredTag: "临时密码已过期",
-    tempExpiredHint: "临时密码已过期，请重设密码",
     resetPwd: "重设密码",
     unlock: "解锁",
     disable: "停用",
