@@ -110,7 +110,10 @@ type Server struct {
 	verSvc                 *version.Service
 	siteSvc                *site.Service
 	wfSvc                  *workflow.Service
+	routesOnce             sync.Once
 	routes                 *httpx.RouteRegistry
+	handlerOnce            sync.Once
+	handler                http.Handler
 	approvalWebhookHTTP    *approval.WebhookHTTPConfig
 	stageArtifactDownloads atomic.Int64
 }
@@ -410,7 +413,7 @@ func (s *Server) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h http
 	httpx.RegisterAPI(m, s.routes, legacyAPIV1Prefix, spec, h)
 }
 
-// RegisteredAPIRoutes returns all declared /api/v1 routes registered on the last Handler() build.
+// RegisteredAPIRoutes returns the server's declared /api/v1 routes.
 func (s *Server) RegisteredAPIRoutes() []httpx.RouteSpec {
 	if s.routes == nil {
 		return nil
@@ -427,13 +430,20 @@ func (s *Server) RegisteredLegacyRoutes() []httpx.RouteSpec {
 }
 
 func (s *Server) legacyRouteRegistry() *httpx.RouteRegistry {
-	if s.routes != nil {
-		return s.routes
-	}
-	root := s.platformServer()
-	authSvc := root.IAMService().WithScope(root.DB, s.options.SecureCookie, s.LegacyProject, s.LegacyAppID)
-	s.routes = httpx.NewRouteRegistry(legacyAPIV1Prefix, authSvc.AuthorizeMiddleware)
+	s.routesOnce.Do(func() {
+		root := s.platformServer()
+		authSvc := root.IAMService().WithScope(root.DB, s.options.SecureCookie, s.LegacyProject, s.LegacyAppID)
+		s.routes = httpx.NewRouteRegistry(legacyAPIV1Prefix, authSvc.AuthorizeMiddleware)
+	})
 	return s.routes
+}
+
+// Startup recovery may create the version service before the HTTP mux.
+// All cached services must capture the same registry that the mux will use.
+func (s *Server) initAPIRoutes(iamSvc *iam.Service) {
+	s.routesOnce.Do(func() {
+		s.routes = httpx.NewRouteRegistry(legacyAPIV1Prefix, iamSvc.AuthorizeMiddleware)
+	})
 }
 
 func (s *Server) agentControlDB() *sql.DB { return s.platformServer().DB }
@@ -1104,6 +1114,7 @@ func (s *Server) ProductVersionService() *version.Service {
 	defer root.scopeMu.Unlock()
 	if root.verSvc == nil {
 		iamSvc := root.IAMService()
+		root.initAPIRoutes(iamSvc)
 		root.verSvc = version.NewService(version.Options{
 			DB:                root.DB,
 			KitRoot:           root.options.Delivery.VersionSourceDir,
@@ -1361,10 +1372,24 @@ func CollectOpenAPIWithSpecs() (openapi.Document, []httpx.RouteSpec) {
 	return srv.OpenAPIDocument(), srv.routes.Specs()
 }
 
+type siteHandlerKey struct{}
+
+// Handler shares the server's API registrations and stateful services. The
+// optional site belongs to this handler, not to the first caller.
 func (s *Server) Handler(site http.Handler) http.Handler {
+	s.handlerOnce.Do(func() { s.handler = s.buildHandler() })
+	if site == nil {
+		return s.handler
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.handler.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), siteHandlerKey{}, site)))
+	})
+}
+
+func (s *Server) buildHandler() http.Handler {
 	m := http.NewServeMux()
 	iamSvc := s.IAMService()
-	s.routes = httpx.NewRouteRegistry(legacyAPIV1Prefix, iamSvc.AuthorizeMiddleware)
+	s.initAPIRoutes(iamSvc)
 	s.routes.SetIdempotency(s.DB, httpx.DefaultIdempotencyTTL, func(r *http.Request) string {
 		if actor, err := iamSvc.SessionActor(r); err == nil && actor.ID != "" {
 			return actor.ID
@@ -1654,6 +1679,7 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 			s.serveLegacyEnvironment(w, r, legacyRoutes)
 			return
 		}
+		site, _ := r.Context().Value(siteHandlerKey{}).(http.Handler)
 		if site == nil {
 			http.NotFound(w, r)
 			return
