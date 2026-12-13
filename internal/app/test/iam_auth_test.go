@@ -154,6 +154,21 @@ func TestAuthArgon2idRehashAndPasswordPolicy(t *testing.T) {
 	}
 	loginFrom("expired-user", expiredUser.TemporaryPassword, 401)
 	loginFrom("expired-user", reissued.TemporaryPassword, 200)
+	// The server-side recovery command replaces a lapsed temporary password too: the
+	// password it prints must sign in even though the old expiry has passed.
+	if _, err := db.Exec(`UPDATE iam_users SET temp_password_expires_at=now()-interval '1 minute' WHERE id=$1`, expiredUser.Account.ID); err != nil {
+		t.Fatal(err)
+	}
+	cliReset, err := iam.AdminResetPassword(context.Background(), db, "expired-user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cliLogin struct {
+		MustChangePassword bool `json:"mustChangePassword"`
+	}
+	if err := json.Unmarshal(loginFrom("expired-user", cliReset.Password, 200).Body.Bytes(), &cliLogin); err != nil || !cliLogin.MustChangePassword {
+		t.Fatalf("password from hiops admin reset-password must sign in and require a change: %+v (%v)", cliLogin, err)
+	}
 
 	// 3. Password history (last 5 rejected, 6th allowed).
 	passwords := []string{

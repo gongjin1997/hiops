@@ -83,3 +83,28 @@ CREATE TABLE IF NOT EXISTS iam_user_identities(
  UNIQUE(provider_id, user_id)
 );
 `
+
+// TempPasswordSchema (migration v172) replaces account activation codes with
+// temporary passwords (DESIGN.md 7.9、7.17, 决策 D22, 开发清单 P5-20 第 2 条):
+// an administrator creating a user or resetting a password gets a platform-generated
+// temporary password, shown once and valid for 24 hours; the first login with it can
+// only change the password or sign out. Accounts still waiting for activation from
+// before the upgrade have no usable password: they become "须改密" and are listed as
+// upgrade leftovers so an administrator issues them a temporary password.
+const TempPasswordSchema = `
+ALTER TABLE iam_users ADD COLUMN IF NOT EXISTS temp_password_expires_at timestamptz;
+UPDATE iam_users SET must_change_password = true
+ WHERE password_hash IN ('pending-activation','pending-reset');
+INSERT INTO upgrade_leftovers(migration, source, item_key, reason, category, payload)
+SELECT 172, 'iam_users', u.id,
+       '账号在升级前还没有激活或正在重设密码，请在“系统管理 › 用户管理”为其重设临时密码',
+       'pending_account',
+       jsonb_build_object('username', u.username, 'name', u.name)
+  FROM iam_users u
+ WHERE u.password_hash IN ('pending-activation','pending-reset')
+   AND u.account_status <> 'disabled'
+   AND u.id <> 'demo-user'
+   AND NOT EXISTS (SELECT 1 FROM upgrade_leftovers l
+                    WHERE l.category = 'pending_account' AND l.item_key = u.id AND l.resolved_at IS NULL);
+DELETE FROM iam_account_credentials;
+`

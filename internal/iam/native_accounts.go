@@ -310,9 +310,6 @@ func updateLocalAccount(ctx context.Context, tx *sql.Tx, actor string, a nativeA
 		a.Status = "disabled"
 		action = "account.disable"
 		_, err = tx.ExecContext(ctx, "DELETE FROM iam_sessions WHERE user_id=$1", a.ID)
-		if err == nil {
-			_, err = tx.ExecContext(ctx, "DELETE FROM iam_account_credentials WHERE user_id=$1", a.ID)
-		}
 	} else if update.Enabled != nil && *update.Enabled && a.Status == "disabled" {
 		err = tx.QueryRowContext(ctx, "SELECT CASE WHEN password_hash IN ('pending-reset','pending-activation') THEN 'pending' ELSE 'active' END FROM iam_users WHERE id=$1", a.ID).Scan(&a.Status)
 		action = "account.enable"
@@ -449,4 +446,124 @@ func (s *Service) changePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	s.clearSessionCookies(w)
 	httpx.WriteJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// TemporaryPasswordValidity is how long an issued temporary password can be used to sign in.
+const TemporaryPasswordValidity = 24 * time.Hour
+
+// issueTemporaryPassword sets a fresh temporary password on the account, forces a
+// change at next login, ends every session of the account and resolves an open
+// "pending activation" upgrade leftover. The plaintext is returned exactly once.
+func issueTemporaryPassword(ctx context.Context, tx *sql.Tx, actor string, a nativeAccount) (accountCredential, error) {
+	temp, err := iampassword.Generate(16)
+	if err != nil {
+		return accountCredential{}, err
+	}
+	hash, err := iampassword.Hash(temp)
+	if err != nil {
+		return accountCredential{}, err
+	}
+	var previous string
+	if err = tx.QueryRowContext(ctx, `SELECT password_hash FROM iam_users WHERE id=$1`, a.ID).Scan(&previous); err != nil {
+		return accountCredential{}, err
+	}
+	if isRealPasswordHash(previous) {
+		if err = recordPasswordHistoryTx(ctx, tx, a.ID, previous); err != nil {
+			return accountCredential{}, err
+		}
+	}
+	var expires time.Time
+	err = tx.QueryRowContext(ctx, `
+UPDATE iam_users
+   SET password_hash = $2,
+       must_change_password = true,
+       temp_password_expires_at = clock_timestamp() + make_interval(secs => $3),
+       password_updated_at = clock_timestamp(),
+       account_status = CASE WHEN account_status = 'disabled' THEN 'disabled' ELSE 'active' END,
+       locked_until = NULL
+ WHERE id = $1
+RETURNING temp_password_expires_at`, a.ID, hash, TemporaryPasswordValidity.Seconds()).Scan(&expires)
+	if err != nil {
+		return accountCredential{}, err
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM iam_sessions WHERE user_id=$1`, a.ID); err != nil {
+		return accountCredential{}, err
+	}
+	if _, err = tx.ExecContext(ctx, `
+UPDATE upgrade_leftovers SET resolved_at = clock_timestamp(), resolved_by = $2, resolution_note = '已重设临时密码'
+ WHERE category = 'pending_account' AND item_key = $1 AND resolved_at IS NULL`, a.ID, actor); err != nil {
+		return accountCredential{}, err
+	}
+	if a.Status != "disabled" {
+		a.Status = "active"
+	}
+	return accountCredential{Account: a, TemporaryPassword: temp, ExpiresAt: expires}, nil
+}
+
+func isRealPasswordHash(h string) bool {
+	switch h {
+	case "", "pending-activation", "pending-reset", "disabled", "sso-managed", "external-only":
+		return false
+	}
+	return true
+}
+
+// errTemporaryPasswordExpired is returned at login when a forced-change account
+// still carries a temporary password whose 24-hour validity has passed.
+var errTemporaryPasswordExpired = &httpx.ReleaseError{Status: http.StatusUnauthorized, Code: "temporary_password_expired", Message: "临时密码已过期，请联系平台管理员重设"}
+
+// checkTemporaryPassword rejects sign-in with an expired temporary password.
+func (s *Service) checkTemporaryPassword(ctx context.Context, userID string) error {
+	var mustChange bool
+	var expires sql.NullTime
+	err := s.DB.QueryRowContext(ctx, `SELECT must_change_password, temp_password_expires_at FROM iam_users WHERE id=$1`, userID).Scan(&mustChange, &expires)
+	if err != nil {
+		return err
+	}
+	if mustChange && expires.Valid && time.Now().After(expires.Time) {
+		return errTemporaryPasswordExpired
+	}
+	return nil
+}
+
+// accountListView is the user-management row (DESIGN.md 7.17): the base account plus
+// the states the list shows — 须改密（临时密码未改或密码已过期）、已锁定、已停用.
+type accountListView struct {
+	nativeAccount
+	Email                 string     `json:"email"`
+	MustChangePassword    bool       `json:"mustChangePassword"`
+	TempPasswordExpiresAt *time.Time `json:"tempPasswordExpiresAt,omitempty"`
+	LockedUntil           *time.Time `json:"lockedUntil,omitempty"`
+	LastLoginAt           *time.Time `json:"lastLoginAt,omitempty"`
+	CreatedAt             *time.Time `json:"createdAt,omitempty"`
+}
+
+const accountListQuery = `
+SELECT u.id, u.username, u.name, u.is_admin, u.account_status,
+       coalesce(u.email, ''), u.must_change_password, u.temp_password_expires_at,
+       CASE WHEN u.locked_until > clock_timestamp() THEN u.locked_until END,
+       (SELECT max(s.created_at) FROM iam_sessions s WHERE s.user_id = u.id),
+       u.created_at
+  FROM iam_users u
+ WHERE u.id <> 'demo-user'
+ ORDER BY u.username`
+
+func scanAccountListView(rows *sql.Rows) (accountListView, error) {
+	var v accountListView
+	v.CredentialType = "local"
+	var temp, locked, last, created sql.NullTime
+	err := rows.Scan(&v.ID, &v.Username, &v.Name, &v.IsAdmin, &v.Status, &v.Email, &v.MustChangePassword, &temp, &locked, &last, &created)
+	if temp.Valid {
+		v.TempPasswordExpiresAt = &temp.Time
+	}
+	if locked.Valid {
+		v.LockedUntil = &locked.Time
+	}
+	if last.Valid {
+		v.LastLoginAt = &last.Time
+	}
+	if created.Valid {
+		v.CreatedAt = &created.Time
+	}
+	return v, err
 }
