@@ -388,6 +388,14 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 		t.Fatalf("seed webhook delivery: %v", err)
 	}
 
+	// Archived approval data and current webhook credentials coexist after v176.
+	notifyURL := legacySealWithAAD(t, k1, "notification-url:notify-1", []byte("https://notify.invalid/events"))
+	notifySigning := legacySealWithAAD(t, k1, "notification-signing:notify-1", []byte("fixture-signing-value"))
+	if _, err := db.Exec(`INSERT INTO notification_channels(id,name,name_key,kind,enabled,purposes,url_enc,signing_enc)
+ VALUES('notify-1','notify','notify','webhook',false,'{task}',$1,$2)`, notifyURL, notifySigning); err != nil {
+		t.Fatalf("seed notification channel: %v", err)
+	}
+
 	// 9. Salt master password
 	saltSealed := legacySealWithAAD(t, k1, "master/main/701", []byte("salt-master-pass"))
 	if _, err := envDB.Exec(`INSERT INTO node_salt_masters(id,endpoint,address,username,secret,properties,creator,updater) OVERRIDING SYSTEM VALUE
@@ -475,6 +483,33 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	currentKey, err := keyring.New("k2", map[string]string{"k2": k2}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	credentials, err := rotate.VerifyAll(t.Context(), db, currentKey, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectedStores := map[string]int64{
+		"approval_notification_channels": 1,
+		"approval_webhook_deliveries":    1,
+		"notification_channels":          2,
+	}
+	for _, store := range credentials.Stores {
+		if want, ok := expectedStores[store.Store]; ok && store.Scope == "platform" {
+			if store.Checked != want || store.Active != want || store.Legacy != 0 {
+				t.Fatalf("unexpected verification counts for %s: %+v", store.Store, store)
+			}
+			delete(expectedStores, store.Store)
+		}
+	}
+	if len(expectedStores) != 0 {
+		t.Fatalf("unverified webhook stores: %v", expectedStores)
+	}
+	if err := db.QueryRow(`SELECT url_enc,signing_enc FROM notification_channels WHERE id='notify-1' AND NOT enabled AND revision=1`).Scan(&notifyURL, &notifySigning); err != nil {
+		t.Fatal(err)
+	}
 	var akB, skB, regB, ssoB, mfaB, certB, nCurB, nPrevB, whB, awhdB, saltB, revB []byte
 	var apiRuleEnc, gpVal, spVal string
 	if err := envDB.QueryRow(`SELECT access_keyid, secret_accesskey FROM delivery_object_stores WHERE id='repo-1'`).Scan(&akB, &skB); err != nil {
@@ -541,6 +576,8 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 	assertOpen("config_rev", "config/cfg-1", revB, "secret-app-config=true")
 	assertOpen("node_key", "node-script-signing-key:node-rot-1", nCurB, strings.Repeat("9a", 32))
 	assertOpen("node_prev_key", "node-script-signing-key-prev:node-rot-1", nPrevB, strings.Repeat("8b", 32))
+	assertOpen("notification_url", "notification-url:notify-1", notifyURL, "https://notify.invalid/events")
+	assertOpen("notification_signing", "notification-signing:notify-1", notifySigning, "fixture-signing-value")
 	assertOpen("webhook_channel", "approval-webhook-channel:wh-1", whB, "webhook-hmac-secret-1")
 	assertOpen("webhook_delivery", "approval-webhook-channel:wh-1", awhdB, "webhook-hmac-secret-1")
 	assertOpen("salt_master", "master/main/701", saltB, "salt-master-pass")

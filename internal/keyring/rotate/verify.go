@@ -221,6 +221,60 @@ ORDER BY id`)
 			record("platform", "notification_channels", c, a, l, fails)
 		}
 
+		// Historical channels and queued copies retain their original credential owner.
+		if ok, err := tableExists(ctx, tx, "approval_notification_channels"); err != nil {
+			return report, err
+		} else if ok {
+			var c, a, l int64
+			var fails []VerifyFailure
+			rows, err := tx.QueryContext(ctx, `SELECT id, secret_enc FROM approval_notification_channels
+WHERE secret_enc IS NOT NULL AND octet_length(secret_enc) > 0 ORDER BY id`)
+			if err != nil {
+				return report, err
+			}
+			for rows.Next() {
+				var id string
+				var sealed []byte
+				if err := rows.Scan(&id, &sealed); err != nil {
+					rows.Close()
+					return report, err
+				}
+				checkOne("platform", "approval_notification_channels", id, "approval-webhook-channel:"+id, sealed, false, &c, &a, &l, &fails)
+			}
+			rows.Close()
+			if err := rows.Err(); err != nil {
+				return report, err
+			}
+			record("platform", "approval_notification_channels", c, a, l, fails)
+		}
+
+		// Each delivery is bound to the channel ID, even after the channel is removed.
+		if ok, err := tableExists(ctx, tx, "approval_webhook_deliveries"); err != nil {
+			return report, err
+		} else if ok {
+			var c, a, l int64
+			var fails []VerifyFailure
+			rows, err := tx.QueryContext(ctx, `SELECT id, channel_id, secret_enc FROM approval_webhook_deliveries
+WHERE secret_enc IS NOT NULL AND octet_length(secret_enc) > 0 ORDER BY id`)
+			if err != nil {
+				return report, err
+			}
+			for rows.Next() {
+				var id, channelID string
+				var sealed []byte
+				if err := rows.Scan(&id, &channelID, &sealed); err != nil {
+					rows.Close()
+					return report, err
+				}
+				checkOne("platform", "approval_webhook_deliveries", id, "approval-webhook-channel:"+channelID, sealed, false, &c, &a, &l, &fails)
+			}
+			rows.Close()
+			if err := rows.Err(); err != nil {
+				return report, err
+			}
+			record("platform", "approval_webhook_deliveries", c, a, l, fails)
+		}
+
 		// 6b. env_integrations
 		if ok, err := tableExists(ctx, tx, "env_integrations"); err != nil {
 			return report, err
