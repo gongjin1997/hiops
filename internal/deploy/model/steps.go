@@ -177,6 +177,11 @@ func ValidateStep(step contract.Document) error {
 	if kind == contract.CatalogStepType {
 		return stack.ValidateCatalogStep(step)
 	}
+	if kind == contract.SQLToolStepType {
+		if named, err := contract.ValidateSQLReference(step); named {
+			return err
+		}
+	}
 	for _, key := range rule.blank {
 		if strings.TrimSpace(step.String(key)) == "" {
 			return contract.ModelError(key + "不能为空")

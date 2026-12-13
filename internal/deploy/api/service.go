@@ -34,7 +34,24 @@ func init() {
 					"description":     map[string]any{"type": "string"},
 					"readOnly":        map[string]any{"type": "boolean"},
 					"sourceVersionId": map[string]any{"type": "string"},
-					"updatedAt":       map[string]any{"type": "string"},
+					"parameters": map[string]any{
+						"type":  "array",
+						"items": map[string]any{"$ref": "#/components/schemas/TemplateParam"},
+					},
+					"updatedAt": map[string]any{"type": "string"},
+				},
+			},
+			"TemplateParam": map[string]any{
+				"type":     "object",
+				"required": []string{"key", "type"},
+				"properties": map[string]any{
+					"key":          map[string]any{"type": "string", "title": "参数名"},
+					"label":        map[string]any{"type": "string", "title": "显示名称"},
+					"type":         map[string]any{"type": "string", "title": "参数类型", "enum": []string{ParamTypeString, ParamTypeHost, ParamTypeBool}},
+					"defaultValue": map[string]any{"type": "string", "title": "默认值", "description": "未设置默认值时省略；布尔参数显式默认值以 \"true\" 或 \"false\" 表示"},
+					"description":  map[string]any{"type": "string", "title": "说明"},
+					"required":     map[string]any{"type": "boolean", "title": "是否必填"},
+					"sensitive":    map[string]any{"type": "boolean", "title": "是否敏感"},
 				},
 			},
 			"DeployStack": map[string]any{
@@ -82,14 +99,35 @@ type TemplateStep struct {
 	Policy    execution.StepPolicy `json:"policy,omitempty"`
 }
 
-// TemplateParam represents one template input parameter.
+// TemplateParam represents one template input parameter (D26: string, host, bool).
+// DefaultValue is the single lossless wire representation: omitted when unset,
+// and "true" or "false" when explicitly set on a boolean parameter.
 type TemplateParam struct {
 	Key          string `json:"key"`
 	Label        string `json:"label,omitempty"`
 	Type         string `json:"type,omitempty"`
 	DefaultValue string `json:"defaultValue,omitempty"`
+	Description  string `json:"description,omitempty"`
 	Required     bool   `json:"required,omitempty"`
 	Sensitive    bool   `json:"sensitive,omitempty"`
+
+	rawType             json.RawMessage
+	hasRawType          bool
+	rawDefault          json.RawMessage
+	hasRawDefault       bool
+	rawDefaultBool      json.RawMessage
+	hasRawDefBool       bool
+	inputDefaultBool    *bool
+	rawKeyInvalid       bool
+	rawLabelInvalid     bool
+	rawDescInvalid      bool
+	rawTypeInvalid      bool
+	rawDefaultInvalid   bool
+	rawDefaultIsBool    bool
+	rawDefaultBoolVal   bool
+	rawDefBoolInvalid   bool
+	rawRequiredInvalid  bool
+	rawSensitiveInvalid bool
 }
 
 // TemplateRecord is the clean ISS-24-compliant /api/v1 deployment template object.
@@ -258,6 +296,15 @@ func (s *Service) handleCreateTemplate(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "模板名称不能为空")
 		return
 	}
+	normParams, paramFields := ValidateAndNormalizeTemplateParams(req.Parameters)
+	if len(paramFields) > 0 {
+		httpx.FailFields(w, paramFields)
+		return
+	}
+	req.Parameters = normParams
+	if !s.checkDatabaseScripts(w, r, req.Steps) {
+		return
+	}
 	if err := s.validateTemplateSteps(req.Steps); err != nil {
 		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
@@ -343,6 +390,15 @@ func (s *Service) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(req.Version) == "" {
 		req.Version = existing.Version
 	}
+	normParams, paramFields := ValidateAndNormalizeTemplateParams(req.Parameters)
+	if len(paramFields) > 0 {
+		httpx.FailFields(w, paramFields)
+		return
+	}
+	req.Parameters = normParams
+	if !s.checkDatabaseScripts(w, r, req.Steps) {
+		return
+	}
 	if err := s.validateTemplateSteps(req.Steps); err != nil {
 		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
@@ -372,7 +428,8 @@ func (s *Service) handleSaveAsTemplate(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	src, err := loadTemplateByID(r.Context(), envDB, tplID)
+	var raw []byte
+	err = envDB.QueryRowContext(r.Context(), `SELECT payload FROM deploy_templates WHERE family='dp_appmodel_t' AND id=$1`, tplID).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "源部署模板不存在")
 		return
@@ -381,6 +438,13 @@ func (s *Service) handleSaveAsTemplate(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	normParams, paramFields := validateRawTemplateParams(raw)
+	if len(paramFields) > 0 {
+		httpx.FailFields(w, paramFields)
+		return
+	}
+	src := decodeTemplatePayload(tplID, raw)
+	src.Parameters = normParams
 	var in struct {
 		Name        string `json:"name"`
 		Version     string `json:"version"`
@@ -404,6 +468,9 @@ func (s *Service) handleSaveAsTemplate(w http.ResponseWriter, r *http.Request) {
 	clone.SourceVersionID = ""
 	clone.CreatedBy = actor.ID
 	clone.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	if !s.checkDatabaseScripts(w, r, clone.Steps) {
+		return
+	}
 	payload := encodeTemplatePayload(appID, clone)
 	if _, err := envDB.ExecContext(r.Context(), `INSERT INTO deploy_templates(family, id, payload) VALUES('dp_appmodel_t', $1, $2)`, clone.ID, payload); err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, err.Error())
@@ -439,14 +506,46 @@ func (s *Service) handleImportTemplate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var env struct {
-		Template TemplateRecord `json:"template"`
+	var rawEnv struct {
+		Template json.RawMessage `json:"template"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&env); err != nil || strings.TrimSpace(env.Template.Name) == "" {
+	if err := json.NewDecoder(r.Body).Decode(&rawEnv); err != nil || len(rawEnv.Template) == 0 || isJSONNull(rawEnv.Template) {
 		httpx.Fail(w, http.StatusBadRequest, "导入模板 JSON 格式无效或缺少模板名称")
 		return
 	}
-	if err := s.validateTemplateSteps(env.Template.Steps); err != nil {
+	var rawMap map[string]any
+	if err := json.Unmarshal(rawEnv.Template, &rawMap); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "导入模板 JSON 格式无效或缺少模板名称")
+		return
+	}
+	var tpl TemplateRecord
+	if err := json.Unmarshal(rawEnv.Template, &tpl); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "导入模板 JSON 格式无效或缺少模板名称")
+		return
+	}
+	if strings.TrimSpace(tpl.Name) == "" {
+		tpl.Name, _ = rawMap["amName"].(string)
+	}
+	if strings.TrimSpace(tpl.Name) == "" {
+		httpx.Fail(w, http.StatusBadRequest, "导入模板 JSON 格式无效或缺少模板名称")
+		return
+	}
+	if strings.TrimSpace(tpl.Version) == "" {
+		tpl.Version, _ = rawMap["amVersion"].(string)
+	}
+	if strings.TrimSpace(tpl.Description) == "" {
+		tpl.Description, _ = rawMap["descInfo"].(string)
+	}
+	normParams, paramFields := validateRawTemplateParams(rawEnv.Template)
+	if len(paramFields) > 0 {
+		httpx.FailFields(w, paramFields)
+		return
+	}
+	tpl.Parameters = normParams
+	if !s.checkDatabaseScripts(w, r, tpl.Steps) {
+		return
+	}
+	if err := s.validateTemplateSteps(tpl.Steps); err != nil {
 		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
@@ -456,7 +555,6 @@ func (s *Service) handleImportTemplate(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	tpl := env.Template
 	tpl.ID = store.UID()
 	tpl.ReadOnly = false
 	tpl.SourceVersionID = ""
@@ -550,6 +648,9 @@ func (s *Service) handleCreateComponent(w http.ResponseWriter, r *http.Request) 
 	var req ComponentRecord
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "组件名称不能为空")
+		return
+	}
+	if !s.checkDatabaseScripts(w, r, req.Steps) {
 		return
 	}
 	if err := s.validateTemplateSteps(req.Steps); err != nil {
@@ -709,9 +810,9 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 	var rg RunGroupRecord
 	_ = json.Unmarshal(raw, &rg)
 	var in struct {
-		Name        string            `json:"name"`
-		ServiceName string            `json:"serviceName"`
-		Parameters  map[string]string `json:"parameters"`
+		Name        string                     `json:"name"`
+		ServiceName string                     `json:"serviceName"`
+		Parameters  map[string]json.RawMessage `json:"parameters"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&in)
 
@@ -724,6 +825,7 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 	var fields httpx.FieldErrors
 	// Flatten member templates into ONE composite execution kernel DAG run!
 	var steps []execution.StepSpec
+	memberTemplates := make([]TemplateRecord, 0, len(rg.Members))
 	memberLastStep := map[string]string{}
 	for mi, mem := range rg.Members {
 		mk := mem.Key
@@ -735,6 +837,7 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 			httpx.Fail(w, http.StatusUnprocessableEntity, fmt.Sprintf("运行组成员模板 %s 不存在", mem.TemplateID))
 			return
 		}
+		memberTemplates = append(memberTemplates, tpl)
 		if len(tpl.Steps) == 0 {
 			fields.Add(fmt.Sprintf("members[%d].steps", mi), fmt.Sprintf("运行组第 %d 个成员模板未包含任何步骤，不能创建部署堆栈", mi+1))
 			continue
@@ -778,6 +881,8 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 			memberLastStep[mk] = prevKey
 		}
 	}
+	mergedParams := mergeRunGroupMemberParams(&fields, memberTemplates)
+	resolvedParams := ResolveStackParameters(&fields, mergedParams, in.Parameters)
 	if fields.Any() {
 		httpx.FailFields(w, fields.List())
 		return
@@ -814,7 +919,7 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 		ServiceName:    strings.TrimSpace(in.ServiceName),
 		ExecutionRunID: run.ID,
 		Status:         run.Status,
-		Parameters:     in.Parameters,
+		Parameters:     resolvedParams,
 		CreatedBy:      actor.ID,
 		CreatedAt:      time.Now().UTC().Format(time.RFC3339),
 		Run:            &run,
@@ -872,14 +977,18 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Name               string            `json:"name"`
-		TemplateID         string            `json:"templateId"`
-		ServiceName        string            `json:"serviceName"`
-		Parameters         map[string]string `json:"parameters"`
-		ConfirmEnvironment string            `json:"confirmEnvironment"`
+		Name               string                     `json:"name"`
+		TemplateID         string                     `json:"templateId"`
+		ServiceName        string                     `json:"serviceName"`
+		Parameters         map[string]json.RawMessage `json:"parameters"`
+		ConfirmEnvironment string                     `json:"confirmEnvironment"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || strings.TrimSpace(in.TemplateID) == "" {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "templateId 必填")
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "请求体 JSON 格式无效")
+		return
+	}
+	if strings.TrimSpace(in.TemplateID) == "" {
+		httpx.FailField(w, "templateId", "templateId 必填")
 		return
 	}
 	envID := r.PathValue("project")
@@ -911,6 +1020,7 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var fields httpx.FieldErrors
+	resolvedParams := ResolveStackParameters(&fields, tpl.Parameters, in.Parameters)
 	steps := make([]execution.StepSpec, 0, len(tpl.Steps))
 	prev := ""
 	for i, st := range tpl.Steps {
@@ -967,7 +1077,7 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 		ServiceName:    strings.TrimSpace(in.ServiceName),
 		ExecutionRunID: run.ID,
 		Status:         run.Status,
-		Parameters:     in.Parameters,
+		Parameters:     resolvedParams,
 		CreatedBy:      actor.ID,
 		CreatedAt:      time.Now().UTC().Format(time.RFC3339),
 		Run:            &run,
@@ -1138,6 +1248,10 @@ func loadTemplateByID(ctx context.Context, envDB *sql.DB, id string) (TemplateRe
 }
 
 func encodeTemplatePayload(appID string, tpl TemplateRecord) []byte {
+	params := make([]TemplateParam, len(tpl.Parameters))
+	for i, p := range tpl.Parameters {
+		params[i] = normalizeTemplateParamForRead(p)
+	}
 	doc := map[string]any{
 		"appId":           appID,
 		"name":            tpl.Name,
@@ -1145,9 +1259,10 @@ func encodeTemplatePayload(appID string, tpl TemplateRecord) []byte {
 		"version":         tpl.Version,
 		"amVersion":       tpl.Version,
 		"description":     tpl.Description,
+		"descInfo":        tpl.Description,
 		"readOnly":        tpl.ReadOnly,
 		"sourceVersionId": tpl.SourceVersionID,
-		"parameters":      tpl.Parameters,
+		"parameters":      params,
 		"steps":           tpl.Steps,
 		"createdBy":       tpl.CreatedBy,
 		"updatedAt":       tpl.UpdatedAt,
@@ -1168,8 +1283,19 @@ func decodeTemplatePayload(id string, raw []byte) TemplateRecord {
 	if tpl.Version == "" {
 		tpl.Version, _ = m["amVersion"].(string)
 	}
-	if tpl.Parameters == nil {
-		tpl.Parameters = []TemplateParam{}
+	if tpl.Description == "" {
+		tpl.Description, _ = m["descInfo"].(string)
+	}
+	if _, hasParams := m["parameters"]; hasParams {
+		if tpl.Parameters == nil {
+			tpl.Parameters = []TemplateParam{}
+		} else {
+			for i, p := range tpl.Parameters {
+				tpl.Parameters[i] = normalizeTemplateParamForRead(p)
+			}
+		}
+	} else {
+		tpl.Parameters = decodeLegacyTemplateParams(m)
 	}
 	if tpl.Steps == nil {
 		tpl.Steps = []TemplateStep{}

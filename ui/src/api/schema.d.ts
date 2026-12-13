@@ -356,6 +356,95 @@ export interface CreateProjectRequest {
   targetVersionId?: string;
 }
 
+export interface DatabaseConnectionDetail {
+  dbname: string;
+  hasPassword: boolean;
+  host: string;
+  id: string;
+  lastTest?: DatabaseConnectionTest;
+  name: string;
+  port: number;
+  revision: number;
+  settings?: Setting[];
+  username: string;
+}
+
+export interface DatabaseConnectionInput {
+  dbname: string;
+  host: string;
+  name: string;
+  /** @writeOnly */
+  password?: string;
+  port: number;
+  revision?: number;
+  settings?: DbconnSetting[];
+  username: string;
+}
+
+export interface DatabaseConnectionList {
+  items: DatabaseConnectionSummary[];
+  nextCursor: string;
+}
+
+export interface DatabaseConnectionSummary {
+  dbname: string;
+  hasPassword: boolean;
+  id: string;
+  lastTest?: DatabaseConnectionTest;
+  name: string;
+  revision: number;
+}
+
+export interface DatabaseConnectionTest {
+  message: string;
+  requestId: string;
+  revision: number;
+  status: "success" | "failed";
+  time: string;
+}
+
+export interface DatabaseConnectionTestInput {
+  revision: number;
+}
+
+export interface DbconnDatabaseConnectionDetail {
+  dbname: string;
+  hasPassword: boolean;
+  host: string;
+  id: string;
+  lastTest?: DatabaseConnectionTest;
+  name: string;
+  port: number;
+  revision: number;
+  settings?: Setting[];
+  username: string;
+}
+
+export interface DbconnDatabaseConnectionInput {
+  dbname: string;
+  host: string;
+  name: string;
+  /** @writeOnly */
+  password?: string;
+  port: number;
+  revision?: number;
+  settings?: Setting[];
+  username: string;
+}
+
+export interface DbconnDatabaseConnectionTest {
+  message: string;
+  requestId: string;
+  revision: number;
+  status: "success" | "failed";
+  time: string;
+}
+
+export interface DbconnSetting {
+  key: string;
+  value: string;
+}
+
 export interface DeliveryAcceptanceReport {
   acceptedBy?: string;
   id?: string;
@@ -417,6 +506,7 @@ export interface DeployTemplate {
   description?: string;
   id?: string;
   name?: string;
+  parameters?: TemplateParam[];
   readOnly?: boolean;
   sourceVersionId?: string;
   updatedAt?: string;
@@ -1275,6 +1365,11 @@ export interface ServiceSpec {
   tier?: string;
 }
 
+export interface Setting {
+  key: string;
+  value: string;
+}
+
 export interface SignoffRequest {
   signedBy: string;
   signoffNote?: string;
@@ -1436,6 +1531,16 @@ export interface StepWaiver {
   projectId?: string;
   reason?: string;
   stepKey?: string;
+}
+
+export interface TemplateParam {
+  defaultValue?: string;
+  description?: string;
+  key: string;
+  label?: string;
+  required?: boolean;
+  sensitive?: boolean;
+  type: "string" | "host" | "bool";
 }
 
 export interface TestAccepted {
@@ -2049,6 +2154,20 @@ export interface APIPaths {
   };
   "/environments/{project}/configs/{config}/versions": {
     get: { operationId: "getEnvironmentsProjectConfigsConfigVersions"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/database-connections": {
+    get: { operationId: "listDatabaseConnections"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "createDatabaseConnection"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/database-connections/candidates": {
+    get: { operationId: "listDatabaseConnectionCandidates"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/database-connections/{id}": {
+    get: { operationId: "getDatabaseConnection"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "updateDatabaseConnection"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/database-connections/{id}/test": {
+    post: { operationId: "testDatabaseConnection"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/delivery/ledger": {
     get: { operationId: "listEnvDeliveryLedger"; scope: "environment"; error: ErrorEnvelope };

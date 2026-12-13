@@ -17,6 +17,7 @@ import (
 	"hiops/internal/delivery/version"
 	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/environment"
+	"hiops/internal/environment/dbconn"
 	"hiops/internal/httpx"
 	"hiops/internal/outbound"
 	"hiops/internal/store"
@@ -123,6 +124,19 @@ FROM node_agents WHERE project_id=$1 ORDER BY name, id`, envID)
 		nodeRows.Close()
 	}
 
+	// Only referenced registrations affect a gate. Tests update last_test
+	// without changing the revision or invalidating an otherwise fresh check.
+	for _, conn := range pv.Connections {
+		if name := conn.RegisteredName(); name != "" {
+			var id string
+			var rev int64
+			err := s.DB.QueryRowContext(ctx, "SELECT id,revision FROM env_database_connections WHERE env_id=$1 AND name=$2", envID, name).Scan(&id, &rev)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return "", err
+			}
+			_, _ = fmt.Fprintf(h, "database:%q|%s|%d\n", name, id, rev)
+		}
+	}
 	// K8s cluster integration revision (environment scope only per Decision D1 / P5-20 #4).
 	// Hash enabled/config/credentials only — never timestamps — so TestConnection does not invalidate prechecks (B15).
 	kRows, kerr := s.DB.QueryContext(ctx, `SELECT scope, enabled, coalesce(config::text,'{}'), secret_enc
@@ -387,8 +401,28 @@ FROM node_agents WHERE project_id=$1`, envID)
 			break
 		}
 	}
+	// Remember which revisions we actually tested. Never sign off an edit
+	// made between a successful ping and construction of the final digest.
+	var probed []dbconn.Connection
 	if len(pv.Connections) > 0 {
 		for _, conn := range pv.Connections {
+			if name := conn.RegisteredName(); name != "" {
+				label := fmt.Sprintf("数据库连接检查（%s）", name)
+				details := map[string]any{"connection": name}
+				c, lookupErr := dbconn.Lookup(ctx, s.DB, s.CredentialKey, envID, "", name)
+				switch {
+				case errors.Is(lookupErr, sql.ErrNoRows):
+					addItem("database_registration", "", "", label, PrecheckFailed, fmt.Sprintf("本环境未登记数据库连接「%s」", name), details)
+				case lookupErr != nil:
+					return PrecheckRun{}, dbconn.ErrUnavailable
+				case c.Ping(ctx) != nil:
+					addItem("connectivity_db", "", "", label, PrecheckFailed, "已登记的数据库连接测试失败", details)
+				default:
+					probed = append(probed, dbconn.Connection{ID: c.ID, Name: c.Name, Revision: c.Revision})
+					addItem("connectivity_db", "", "", label, PrecheckPassed, "已登记的数据库连接测试通过", details)
+				}
+				continue
+			}
 			jdbcURL := strings.TrimSpace(lookupConnParam(conn.Name, conn.URLParam))
 			if jdbcURL == "" {
 				addItem("connectivity_db", "", "", fmt.Sprintf("数据库连接检查（%s）", conn.Name), PrecheckFailed,
@@ -437,6 +471,16 @@ FROM node_agents WHERE project_id=$1`, envID)
 		return PrecheckRun{}, fmt.Errorf("计算预检输入摘要失败: %w", err)
 	}
 
+	for _, c := range probed {
+		var unchanged bool
+		err := s.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM env_database_connections WHERE env_id=$1 AND id=$2 AND revision=$3)", envID, c.ID, c.Revision).Scan(&unchanged)
+		if err != nil {
+			return PrecheckRun{}, err
+		}
+		if !unchanged {
+			return PrecheckRun{}, errors.New("数据库连接已更新，请重新执行部署前检查")
+		}
+	}
 	// Compute summary counters & gate satisfaction.
 	run := PrecheckRun{
 		ID:          runID,

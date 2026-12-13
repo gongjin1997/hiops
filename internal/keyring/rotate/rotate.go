@@ -178,6 +178,7 @@ func RotateAll(ctx context.Context, db *sql.DB, kr *keyring.Keyring, installedEn
 		{"approval_notification_channels", rotateApprovalChannels},
 		{"approval_webhook_deliveries", rotateApprovalDeliveries},
 		{"env_integrations", rotateEnvIntegrations},
+		{databaseConnectionStore, rotateDatabaseConnections},
 	}
 	for _, task := range controlTasks {
 		n, err := task.fn(ctx, db, rootSchema, kr, batchSize)

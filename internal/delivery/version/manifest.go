@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"hiops/internal/environment/dbconn"
 )
 
 var (
@@ -232,8 +234,8 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		if c.Type != "postgres" {
 			return ManifestV2{}, "", false, fmt.Errorf("连接 %s 的类型 %q 暂不支持（当前支持 postgres）", c.Name, c.Type)
 		}
-		if c.URLParam == "" {
-			return ManifestV2{}, "", false, fmt.Errorf("连接 %s 缺少 urlParam 参数名声明", c.Name)
+		if c.URLParam == "" && (!dbconn.ValidName(c.Name) || c.UserParam != "" || c.PasswordParam != "") {
+			return ManifestV2{}, "", false, fmt.Errorf("连接 %s 请使用有效登记名称，或同时声明 urlParam 参数名", c.Name)
 		}
 		connByName[c.Name] = *c
 	}
@@ -251,6 +253,13 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 			return ManifestV2{}, "", false, fmt.Errorf("服务名重复: %s", s.Name)
 		}
 		svcNames[s.Name] = true
+		if s.SQLFile != "" && s.Connection == "" && len(m.Connections) > 1 {
+			for _, conn := range m.Connections {
+				if conn.RegisteredName() != "" {
+					return ManifestV2{}, "", false, fmt.Errorf("服务 %s 需指定已声明的数据库连接名称", s.Name)
+				}
+			}
+		}
 		if s.Connection != "" {
 			if _, ok := connByName[s.Connection]; !ok {
 				return ManifestV2{}, "", false, fmt.Errorf("服务 %s 引用了未在 connections 中声明的连接 %q", s.Name, s.Connection)
@@ -452,6 +461,15 @@ func ValidateServiceDeployability(svc ServiceSpec, scripts []ScriptEntry) error 
 		return fmt.Errorf("服务 %s 按模板部署在交付主线暂不支持，请提供部署脚本", svc.Name)
 	}
 	return fmt.Errorf("服务 %s 没有可执行的部署方式：版本里没有该服务的部署脚本、SQL 或容器清单", svc.Name)
+}
+
+// RegisteredName distinguishes name-only D26 entries from existing B15
+// parameter declarations. Never silently replace a parameter-bound target.
+func (c ConnectionSpec) RegisteredName() string {
+	if c.URLParam != "" {
+		return ""
+	}
+	return c.Name
 }
 
 // ResolveServiceConnection returns the manifest-declared ConnectionSpec for svc.

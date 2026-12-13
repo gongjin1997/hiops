@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"hiops/internal/deploy/sqlstep"
+	"hiops/internal/environment/dbconn"
 	"hiops/internal/httpx"
 	"hiops/internal/outbound"
 	"maps"
@@ -61,6 +62,20 @@ func (s Service) AdmitModelResourcePlans(ctx context.Context, tx *sql.Tx, app, a
 	}
 	binding := ModelResourceBinding(s.ParameterEnvironment, app)
 	for _, p := range plans {
+		for _, st := range p.Steps {
+			if st.Point.String("stepType") != contract.SQLToolStepType || st.Point["disable"] == true {
+				continue
+			}
+			if ref := st.Point.String("connectionRef"); ref != "" {
+				var found bool
+				if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM env_database_connections WHERE env_id=$1 AND name=$2)", s.ParameterEnvironment, ref).Scan(&found); err != nil {
+					return "", err
+				}
+				if !found {
+					return "", contract.ModelError("本环境未登记所选数据库连接")
+				}
+			}
+		}
 		p.ResourceBinding = binding
 	}
 	return binding, nil
@@ -184,7 +199,13 @@ func (s Service) SendModelResourceStep(ctx context.Context, call contract.Deploy
 	defer cancel()
 	outcomeState, outcomeMsg := "fail", contract.RetiredStepTypeLabel
 	if req.Kind == contract.SQLToolStepType {
-		msg, err := executeSQLTool(netCtx, req.SQLTool)
+		var msg string
+		var err error
+		if input := req.SQLTool; input != nil && input.ConnectionRef != "" {
+			msg, err = s.executeSavedSQL(netCtx, input)
+		} else {
+			msg, err = executeSQLTool(netCtx, req.SQLTool)
+		}
 		if err != nil {
 			outcomeState, outcomeMsg = "fail", err.Error()
 		} else {
@@ -196,10 +217,31 @@ func (s Service) SendModelResourceStep(ctx context.Context, call contract.Deploy
 	return runconfig.New(s.Service).FinishModelResourceCall(saveCtx, call, outcomeState, outcomeMsg)
 }
 
+func (s Service) executeSavedSQL(ctx context.Context, in *contract.SQLToolRequest) (string, error) {
+	c, err := dbconn.Lookup(ctx, s.DB, s.CredentialKey, s.ParameterEnvironment, "", in.ConnectionRef)
+	if err != nil {
+		return "", dbconn.ErrUnavailable
+	}
+	db, err := c.Open(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer db.Close()
+	msg, _, err := applyDatabaseScript(ctx, db, in.SQLFile, in.SQLContent, DatabaseScript{
+		SQLVersion: in.SQLVersion, ForceExecute: in.ForceExecute,
+		LockTimeoutSeconds: in.LockTimeoutSeconds, StatementTimeoutSeconds: in.StatementTimeoutSeconds,
+	})
+	return msg, err
+}
+
 func validateSQLToolStep(point contract.Document) error {
-	for _, k := range []string{"username", "password", "connectionUrl"} {
-		if strings.TrimSpace(point.String(k)) == "" {
-			return contract.ModelError("sqlTool 步骤缺少必填字段 " + k)
+	if named, err := contract.ValidateSQLReference(point); err != nil {
+		return err
+	} else if !named {
+		for _, k := range []string{"username", "password", "connectionUrl"} {
+			if strings.TrimSpace(point.String(k)) == "" {
+				return contract.ModelError("sqlTool 步骤缺少必填字段 " + k)
+			}
 		}
 	}
 	sqlFile := strings.TrimSpace(point.String("sqlFile"))
@@ -323,6 +365,7 @@ func (s Service) planSQLToolStep(ctx context.Context, tx *sql.Tx, work runconfig
 		Kind:   contract.SQLToolStepType,
 		Action: "execute",
 		SQLTool: &contract.SQLToolRequest{
+			ConnectionRef:           step.Spec.String("connectionRef"),
 			ConnectionURL:           fields["connectionUrl"],
 			Username:                fields["username"],
 			Password:                plainPassword,
@@ -337,7 +380,7 @@ func (s Service) planSQLToolStep(ctx context.Context, tx *sql.Tx, work runconfig
 	})
 }
 
-func (s Service) loadSQLToolSource(ctx context.Context, tx *sql.Tx, app, sqlFile string) (string, error) {
+func (s Service) loadSQLToolSource(ctx context.Context, tx contract.AttachmentQueryer, app, sqlFile string) (string, error) {
 	if sqlstep.HasParentPathSegment(sqlFile) {
 		return "", errors.New("sqlFile 路径包含非法目录跳转")
 	}

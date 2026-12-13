@@ -278,6 +278,7 @@ func rollbackStepInput(proj Project, it PlanItem, chain []SQLRollbackStep, snaps
 		"envId": proj.EnvID, "serviceName": it.ServiceName, "versionId": first.VersionID, "sqlFile": first.SQLFile,
 		"sqlVersion": last.SQLVersion, "isRollback": true, "rollbackFromSqlVersion": first.RollbackFromSQLVersion,
 		"timeoutSeconds": rollbackTimeout(chain), "paramSnapshotId": snapshotID, "rollbackChain": chain,
+		"connectionRef":      first.Connection.RegisteredName(),
 		"connectionUrlParam": first.Connection.URLParam, "connectionUserParam": first.Connection.UserParam, "connectionPasswordParam": first.Connection.PasswordParam,
 	}
 }

@@ -130,6 +130,7 @@ type PendingModelSendAPI struct {
 }
 
 type SQLToolRequest struct {
+	ConnectionRef           string `json:"connectionRef,omitempty"`
 	ConnectionURL           string `json:"connectionUrl"`
 	Username                string `json:"username"`
 	Password                string `json:"password"`

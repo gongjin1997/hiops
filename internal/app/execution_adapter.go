@@ -79,7 +79,7 @@ func (s *Server) buildExecutionAdapter() execution.TemplateStepAdapter {
 	}
 }
 
-func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {
+func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.DispatchRequest) (result execution.DispatchResult, dispatchErr error) {
 	var in struct {
 		VersionID               string                     `json:"versionId"`
 		ServiceName             string                     `json:"serviceName"`
@@ -87,6 +87,7 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 		ConnectionURL           string                     `json:"connectionUrl"`
 		Username                string                     `json:"username"`
 		Password                string                     `json:"password"`
+		ConnectionRef           string                     `json:"connectionRef"`
 		ConnectionURLParam      string                     `json:"connectionUrlParam"`
 		ConnectionUserParam     string                     `json:"connectionUserParam"`
 		ConnectionPasswordParam string                     `json:"connectionPasswordParam"`
@@ -110,12 +111,20 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 		if first.VersionID != in.VersionID || first.SQLFile != in.SQLFile || first.RollbackFromSQLVersion != in.RollbackFromVersion ||
 			chain[len(chain)-1].SQLVersion != in.SQLVersion || in.SQLContent != "" || in.ParamSnapshotID == "" ||
 			in.ConnectionURL != "" || in.Username != "" || in.Password != "" ||
-			first.Connection.URLParam != in.ConnectionURLParam || first.Connection.UserParam != in.ConnectionUserParam || first.Connection.PasswordParam != in.ConnectionPasswordParam {
+			first.Connection.RegisteredName() != in.ConnectionRef || first.Connection.URLParam != in.ConnectionURLParam || first.Connection.UserParam != in.ConnectionUserParam || first.Connection.PasswordParam != in.ConnectionPasswordParam {
 			return execution.DispatchResult{}, errors.New("回退脚本、SQL 版本或数据库连接与计划不符")
 		}
 		in.RollbackChain = chain
 	}
-	if strings.TrimSpace(in.ParamSnapshotID) != "" {
+	if in.ConnectionRef != "" {
+		if in.ConnectionURL != "" || in.Username != "" || in.Password != "" || in.ConnectionURLParam != "" || in.ConnectionUserParam != "" || in.ConnectionPasswordParam != "" {
+			return execution.DispatchResult{}, errors.New("登记连接不能同时指定其他数据库连接信息")
+		}
+		if in.ParamSnapshotID == "" {
+			return s.dispatchDatabaseScript(ctx, req)
+		}
+	}
+	if in.ConnectionRef == "" && strings.TrimSpace(in.ParamSnapshotID) != "" {
 		credKey := s.options.Delivery.CredentialKey
 		if credKey == "" && s.siteSvc != nil {
 			credKey = s.siteSvc.CredentialKey
@@ -147,7 +156,7 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 			in.Password = flat[passKey]
 		}
 	}
-	if strings.TrimSpace(in.ConnectionURL) == "" {
+	if in.ConnectionRef == "" && strings.TrimSpace(in.ConnectionURL) == "" {
 		return execution.DispatchResult{}, errors.New("sqlTool 缺少目标数据库连接串（connectionUrl）")
 	}
 	sqlText := strings.TrimSpace(in.SQLContent)
@@ -167,16 +176,34 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 		}
 	}
 
-	dsn, _, err := sqlstep.TargetDSN(in.ConnectionURL, in.Username, in.Password, "")
-	if err != nil {
-		return execution.DispatchResult{}, err
+	var db *sql.DB
+	if in.ConnectionRef != "" {
+		c, err := s.registeredDatabase(ctx, req.EnvID, in.ConnectionRef)
+		if err != nil {
+			return execution.DispatchResult{}, err
+		}
+		db, err = c.Open(ctx)
+		if err != nil {
+			return execution.DispatchResult{}, err
+		}
+		// Never return connection metadata or driver diagnostics to run logs.
+		defer func() {
+			if dispatchErr != nil {
+				dispatchErr = errors.New("已登记数据库连接或 SQL 执行失败，请核对连接、脚本与版本记录")
+			}
+		}()
+	} else {
+		dsn, _, err := sqlstep.TargetDSN(in.ConnectionURL, in.Username, in.Password, "")
+		if err != nil {
+			return execution.DispatchResult{}, err
+		}
+		connector, err := pq.NewConnector(dsn)
+		if err != nil {
+			return execution.DispatchResult{}, err
+		}
+		connector.Dialer(&kernelPQDialer{ctx: ctx})
+		db = sql.OpenDB(connector)
 	}
-	connector, err := pq.NewConnector(dsn)
-	if err != nil {
-		return execution.DispatchResult{}, err
-	}
-	connector.Dialer(&kernelPQDialer{ctx: ctx})
-	db := sql.OpenDB(connector)
 	defer db.Close()
 
 	// B23 #1: Timeout comes from service deployTimeoutSeconds (default 300s, never hardcoded 60s).
@@ -861,6 +888,7 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 		ParamSnapshotID         string            `json:"paramSnapshotId"`
 		ExpectedReplicas        int               `json:"expectedReplicas"`
 		Namespace               string            `json:"namespace"`
+		ConnectionRef           string            `json:"connectionRef"`
 		ConnectionURLParam      string            `json:"connectionUrlParam"`
 		ConnectionUserParam     string            `json:"connectionUserParam"`
 		ConnectionPasswordParam string            `json:"connectionPasswordParam"`
@@ -957,6 +985,19 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 	if isDatabase {
 		switch kind {
 		case "tcp", "connection":
+			if in.ConnectionRef != "" && (kind == "connection" || strings.TrimSpace(target) == "") {
+				target = in.ConnectionRef
+				if envID != req.EnvID {
+					return failOutcome("数据库连接环境不匹配")
+				}
+				c, err := s.registeredDatabase(ctx, req.EnvID, in.ConnectionRef)
+				if err != nil || c.Ping(ctx) != nil {
+					return failOutcome("本环境登记的数据库连接检查失败")
+				}
+				out := workflow.CheckOutcome{Name: in.Check.Name, Kind: kind, Execution: "platform", Target: target, Passed: true, Message: "已登记的数据库连接检查通过"}
+				raw, _ := json.Marshal(out)
+				return execution.DispatchResult{Done: true, Status: execution.StatusSucceeded, Output: raw, Message: out.Message}, nil
+			}
 			if strings.TrimSpace(target) == "" || kind == "connection" {
 				urlKey := strings.TrimSpace(params["__HIOPS_CONN_URL_PARAM"])
 				if urlKey == "" {

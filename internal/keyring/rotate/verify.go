@@ -100,6 +100,32 @@ FROM `+regTable+` WHERE sealed_credentials IS NOT NULL AND octet_length(sealed_c
 			record("platform", "environment_registry", c, a, l, fails)
 		}
 
+		if ok, err := tableExists(ctx, tx, databaseConnectionStore); err != nil {
+			return report, err
+		} else if ok {
+			var c, a, l int64
+			var fails []VerifyFailure
+			err := scanDatabaseConnections(ctx, tx, " ORDER BY id", func(row databaseConnectionRow) error {
+				c++
+				// The binding contains names, so never copy it into a failure report.
+				plain, err := kr.Open(row.CredentialBinding(), row.sealed)
+				clear(plain)
+				switch {
+				case err != nil:
+					fails = append(fails, VerifyFailure{Scope: "platform", Store: databaseConnectionStore, RowID: row.ID, Error: "无法解开数据库连接凭据"})
+				case kr.HasActiveHeader(row.sealed):
+					a++
+				default:
+					l++
+				}
+				return nil
+			})
+			if err != nil {
+				return report, err
+			}
+			record("platform", databaseConnectionStore, c, a, l, fails)
+		}
+
 		// 2. iam_sso_providers
 		if ok, err := tableExists(ctx, tx, "iam_sso_providers"); err != nil {
 			return report, err

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -395,6 +396,7 @@ END $$;
 	s, h := projectionServer(t, Options{
 		LegacyAppID: app,
 		Delivery: wire.Options{
+			CredentialKey: strings.Repeat("7c", 32),
 			Storage: objectstore.ObjectStore{
 				Endpoint:         minioSrv.URL,
 				DefaultBucket:    bucket,
@@ -460,6 +462,26 @@ END $$;
 		return status, detail
 	}
 
+	// D26: resolve a name in the active environment at dispatch. Reuse
+	// the private SigV4 fixture without persisting connection details in steps.
+	if parsed.Hostname() != "127.0.0.1" {
+		t.Fatal("private loopback PostgreSQL required")
+	}
+	port, _ := strconv.Atoi(parsed.Port())
+	identityRequest(t, h, "POST", "/api/v1/environments/main/database-connections", httpx.PortalInput{
+		"name": "本地样例", "host": parsed.Hostname(), "port": port, "dbname": strings.TrimPrefix(parsed.Path, "/"), "username": pgUser, "password": pgPass,
+		"settings": []map[string]string{{"key": "sslmode", "value": "disable"}, {"key": "currentSchema", "value": currentSchema}},
+	}, admin, 201, nil)
+	named, _ := runModel("sqltool-named", "named-run", []httpx.PortalInput{{
+		"stepName": "named", "stepType": "sqlTool", "connectionRef": "本地样例",
+		"sqlFile": "s3://" + bucket + "/" + sqlKey, "sqlVersion": "d26-local",
+		"replace": []httpx.PortalInput{{"key": "${TABLE_NAME}", "value": "d26_local_named"}},
+	}})
+	var found bool
+	if named != "success" || s.DB.QueryRow("SELECT EXISTS(SELECT 1 FROM d26_local_named WHERE id=1)").Scan(&found) != nil || !found {
+		t.Fatal("name-only stored model did not execute", named)
+	}
+	t.Log("legacy name-only model resolved at dispatch and fetched signed fixture")
 	// 1. First sqlTool execution from MinIO SigV4 with placeholder replacement.
 	st, _ := runModel("sqltool-v1", "sqltool-run-1", []httpx.PortalInput{{
 		"stepName":      "apply-v1",

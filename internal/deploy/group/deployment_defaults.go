@@ -91,12 +91,26 @@ func (d *DeploymentDefaultInputs) forModel(ctx context.Context, tx *sql.Tx, mode
 	for _, requirement := range requirements {
 		key := requirement.String("name")
 		value := values[key]
-		if explicit[key] == nil && requirement.String("type") == "hosts" && value.String("type") == "string" {
-			hosts, err := deploymentDefaultHosts(value.String("value"), ",")
-			if err != nil {
-				return nil, err
+		reqType, _ := contract.NormalizeLegacyParamType(requirement.String("type"))
+		if explicit[key] == nil && value != nil && value["value"] != nil && value.String("type") == contract.ParamTypeString {
+			switch reqType {
+			case contract.ParamTypeHosts:
+				hosts, err := deploymentDefaultHosts(value.String("value"), ",")
+				if err != nil {
+					return nil, err
+				}
+				value["type"], value["value"] = contract.ParamTypeHosts, hosts
+			case contract.ParamTypeBoolean:
+				boolVal, provided, ok := contract.ParseStrictBoolValue(value["value"])
+				if !ok {
+					return nil, contract.ModelError("默认配置参数的布尔值仅支持 true 或 false")
+				}
+				if !provided {
+					delete(values, key)
+					continue
+				}
+				value["type"], value["value"] = contract.ParamTypeBoolean, boolVal
 			}
-			value["type"], value["value"] = "hosts", hosts
 		}
 	}
 	return values, nil
@@ -134,13 +148,27 @@ func (d *DeploymentDefaultInputs) GlobalInputs(ctx context.Context, tx *sql.Tx, 
 			d.protected = true
 		}
 		value := row.String("value")
-		input := contract.Document{"key": key, "type": kind, "value": value}
-		if kind == "hosts" {
+		normKind, knownKind := contract.NormalizeLegacyParamType(kind)
+		if !knownKind {
+			normKind = kind
+		}
+		input := contract.Document{"key": key, "type": normKind, "value": value}
+		switch normKind {
+		case contract.ParamTypeHosts:
 			hosts, err := deploymentDefaultHosts(value, ",; ")
 			if err != nil {
 				return nil, err
 			}
 			input["value"] = hosts
+		case contract.ParamTypeBoolean:
+			boolVal, provided, ok := contract.ParseStrictBoolValue(row["value"])
+			if !ok {
+				return nil, contract.ModelError("全局参数默认布尔值仅支持 true 或 false")
+			}
+			if !provided {
+				continue
+			}
+			input["value"] = boolVal
 		}
 		result[key] = input
 	}

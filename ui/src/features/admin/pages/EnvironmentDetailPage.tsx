@@ -7,14 +7,16 @@ import { PageCard, Pane, SplitCard } from "@/components/Card/Card";
 import { NotFound } from "@/components/Guard/Guard";
 import { Descriptions, ObjectPanel, SectionNav } from "@/components/Info/Info";
 import { Notice } from "@/components/Notice/Notice";
-import { ErrorState } from "@/components/States/States";
+import { ErrorState, ForbiddenState } from "@/components/States/States";
 import { StatusTag } from "@/components/Status/Status";
-import { usePermissions } from "@/lib/auth";
-import { ENV_CLASS_TONE, normalizeEnvClass } from "@/lib/env";
+import { useMe, useNavigation, usePermissions } from "@/lib/auth";
+import { ENV_CLASS_TONE, normalizeEnvClass, useEnvironments } from "@/lib/env";
 import { usePageCrumbs } from "@/lib/page/meta";
 import { enc } from "@/lib/request/client";
 import { useEnvIntegration, useSystemEnvironment, type SystemEnvironment } from "../api";
 import { EnvApiCallSection, EnvDeliveryFilesSection, EnvK8sSection, clusterStatus } from "../sections/EnvApiK8sFilesSection";
+import { EnvDatabaseSection, type DatabaseAccess } from "../sections/EnvDatabaseSection";
+import D from "../databaseMessages.json";
 import { EnvEditDrawer } from "../sections/EnvEditDrawer";
 import { EnvMembersSection } from "../sections/EnvMembersSection";
 import { EnvRegistrySection, EnvStorageSection } from "../sections/EnvRegistryStorageSection";
@@ -39,17 +41,44 @@ const SECTIONS = [
 
 type EnvSection = (typeof SECTIONS)[number];
 
-export function EnvironmentDetailPage() {
+// 入口权限来自目标环境。仅有环境权限的成员不读取平台环境详情或其它管理分区。
+export function EnvironmentDatabasePage() {
+  const { id = "" } = useParams();
+  const nav = useNavigation(id);
+  const me = useMe();
+  const envs = useEnvironments();
+  const perms = nav.data?.permissions ?? [];
+  const actor = me.data?.user.id;
+  const env = envs.data?.find((item) => item.id === id);
+  if (nav.isLoading || me.isLoading || envs.isLoading) return <PageCard><Skeleton active /></PageCard>;
+  const failure = [nav, me, envs].find((q) => q.error);
+  if (failure) return <PageCard><ErrorState error={failure.error} title={D.readError} onRetry={() => void failure.refetch()} /></PageCard>;
+  if (!actor || !id || nav.data?.environmentId !== id || !perms.includes("env.settings:read")) {
+    return <PageCard><ForbiddenState description={D.noPermission} /></PageCard>;
+  }
+  const access = { actor, write: perms.includes("env.settings:write") };
+  const key = JSON.stringify([actor, id, access.write]);
+  if (perms.includes("system.environment:read")) return <EnvironmentDetailPage key={key} database={access} />;
+  if (!env) return <PageCard><ForbiddenState description={D.noPermission} /></PageCard>;
+  return (
+    <PageCard>
+      <EnvDatabaseSection key={key} env={env} access={access} standalone />
+    </PageCard>
+  );
+}
+
+export function EnvironmentDetailPage({ database }: { database?: DatabaseAccess }) {
   const { id = "", section = "basic" } = useParams();
   const envQuery = useSystemEnvironment(id);
   const env = envQuery.data;
   const cluster = useEnvIntegration(env && !envQuery.error ? env.id : "", "k8s_cluster");
+  const settings = usePermissions(id);
   const known = SECTIONS.includes(section as EnvSection);
-  const sec = section as EnvSection;
+  const sec = database ? "database-connections" : section as EnvSection;
 
   usePageCrumbs([
     env && { label: env.name, to: `/console/admin/environments/${enc(env.id)}/basic` },
-    known && { label: E.sections[sec] },
+    known && { label: sec === "database-connections" ? D.title : E.sections[sec] },
   ]);
 
   if (!known) return <NotFound />;
@@ -92,6 +121,7 @@ export function EnvironmentDetailPage() {
               items: [
                 { key: "registry", label: E.sections.registry, to: `${base}/registry` },
                 { key: "storage", label: E.sections.storage, to: `${base}/storage` },
+                ...(settings.has("env.settings:read") ? [{ key: "database-connections", label: D.title, to: `${base}/database-connections` }] : []),
                 { key: "apicall", label: E.sections.apicall, to: `${base}/apicall` },
                 { key: "k8s", label: E.sections.k8s, to: `${base}/k8s`, status: clusterStatus(env.id, cluster) },
                 { key: "files", label: E.sections.files, to: `${base}/files` },
@@ -107,6 +137,7 @@ export function EnvironmentDetailPage() {
         {sec === "apps" && <EnvAppsSection envId={env.id} />}
         {sec === "registry" && <EnvRegistrySection envId={env.id} />}
         {sec === "storage" && <EnvStorageSection envId={env.id} />}
+        {database && env.id === id && <EnvDatabaseSection env={env} access={database} />}
         {sec === "apicall" && <EnvApiCallSection envId={env.id} />}
         {sec === "k8s" && <EnvK8sSection key={env.id} envId={env.id} query={cluster} />}
         {sec === "files" && <EnvDeliveryFilesSection envId={env.id} />}

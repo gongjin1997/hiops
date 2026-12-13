@@ -49,7 +49,11 @@ func applyInputDefaults(job *contract.DeploymentJob, group bool) error {
 }
 
 func prepareDeploymentInput(job *contract.DeploymentJob, requirement contract.Document, group bool) contract.Document {
-	name, requiredType := requirement.String("name"), requirement.String("type")
+	name := requirement.String("name")
+	requiredType := requirement.String("type")
+	if norm, ok := contract.NormalizeLegacyParamType(requiredType); ok {
+		requiredType = norm
+	}
 	value := job.Inputs[name]
 	if value == nil && requirement["value"] != nil {
 		value = maps.Clone(requirement)
@@ -58,7 +62,7 @@ func prepareDeploymentInput(job *contract.DeploymentJob, requirement contract.Do
 	if value["value"] == nil {
 		return value
 	}
-	if requiredType == "hosts" && value.String("type") != "hosts" {
+	if requiredType == contract.ParamTypeHosts && value.String("type") != contract.ParamTypeHosts {
 		text, isText := value["value"].(string)
 		if isText && strings.HasPrefix(strings.TrimSpace(text), "[") {
 			// The IaC entry takes a string map. Preserve supplied host
@@ -68,7 +72,7 @@ func prepareDeploymentInput(job *contract.DeploymentJob, requirement contract.Do
 				slices.ContainsFunc(hosts, func(host contract.Document) bool { return strings.TrimSpace(host.String("hostName")) == "" }) {
 				return value
 			}
-			value["type"], value["value"] = "hosts", hosts
+			value["type"], value["value"] = contract.ParamTypeHosts, hosts
 		} else if group {
 			hosts := []contract.Document{}
 			for host := range strings.SplitSeq(value.String("value"), ",") {
@@ -76,7 +80,19 @@ func prepareDeploymentInput(job *contract.DeploymentJob, requirement contract.Do
 					hosts = append(hosts, contract.Document{"hostName": host})
 				}
 			}
-			value["type"], value["value"] = "hosts", hosts
+			value["type"], value["value"] = contract.ParamTypeHosts, hosts
+		}
+	}
+	if requiredType == contract.ParamTypeBoolean {
+		rawValType := strings.TrimSpace(value.String("type"))
+		valType, valOK := contract.NormalizeLegacyParamType(rawValType)
+		if rawValType == "" || (valOK && valType == contract.ParamTypeBoolean) {
+			boolVal, provided, ok := contract.ParseStrictBoolValue(value["value"])
+			if !provided {
+				value["value"] = nil
+			} else if ok {
+				value["type"], value["value"] = contract.ParamTypeBoolean, boolVal
+			}
 		}
 	}
 	if value.String("type") == "" {

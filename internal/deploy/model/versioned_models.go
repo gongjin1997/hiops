@@ -62,6 +62,35 @@ func loadFamilyDocsForApp(ctx context.Context, tx *sql.Tx, family, app string) (
 	return out, rows.Err()
 }
 
+func strictStringVarField(m map[string]any, prefix string, candidates ...string) (val, field string, ok bool) {
+	defaultField := prefix + "." + candidates[0]
+	var (
+		foundEmpty bool
+		emptyField string
+	)
+	for _, cand := range candidates {
+		raw, exists := m[cand]
+		if !exists || raw == nil {
+			continue
+		}
+		fieldPath := prefix + "." + cand
+		s, isStr := raw.(string)
+		if !isStr {
+			return "", fieldPath, false
+		}
+		if strings.TrimSpace(s) != "" {
+			return s, fieldPath, true
+		}
+		if !foundEmpty {
+			foundEmpty, emptyField = true, fieldPath
+		}
+	}
+	if foundEmpty {
+		return "", emptyField, true
+	}
+	return "", defaultField, true
+}
+
 func validateDeclaredVars(raw any) ([]contract.Document, error) {
 	if raw == nil {
 		return nil, nil
@@ -71,27 +100,98 @@ func validateDeclaredVars(raw any) ([]contract.Document, error) {
 		return nil, contract.ModelError("declaredVars 须为数组")
 	}
 	out := make([]contract.Document, 0, len(arr))
-	for _, entry := range arr {
+	seen := make(map[string]bool, len(arr))
+	for i, entry := range arr {
+		prefix := fmt.Sprintf("declaredVars[%d]", i)
 		m, ok := entry.(map[string]any)
 		if !ok {
-			return nil, contract.ModelError("declaredVars 元素格式无效")
+			return nil, contract.ModelError(fmt.Sprintf("%s: 元素格式无效", prefix))
 		}
-		d := contract.Document(m)
-		k := strings.TrimSpace(d.String("key"))
-		v := d.String("defaultVal")
+		rawKey, keyField, keyOK := strictStringVarField(m, prefix, "key", "varName")
+		if !keyOK {
+			return nil, contract.ModelError(fmt.Sprintf("%s: 变量名须为字符串", keyField))
+		}
+		k := strings.TrimSpace(rawKey)
 		if k == "" {
-			return nil, contract.ModelError("变量名不能为空")
+			return nil, contract.ModelError(fmt.Sprintf("%s: 变量名不能为空", keyField))
 		}
 		if utf8.RuneCountInString(k) > 64 {
-			return nil, contract.ModelError("变量名长度不能超过64")
+			return nil, contract.ModelError(fmt.Sprintf("%s: 变量名长度不能超过64", keyField))
 		}
-		if strings.TrimSpace(v) == "" {
-			return nil, contract.ModelError("变量值不能为空")
+		if seen[k] {
+			return nil, contract.ModelError(fmt.Sprintf("%s: 变量名 %q 重复", keyField, k))
 		}
-		if utf8.RuneCountInString(v) > 2000 {
-			return nil, contract.ModelError("变量值长度不能超过2000")
+		seen[k] = true
+
+		rawType, typeField, typeOK := strictStringVarField(m, prefix, "varType", "type")
+		if !typeOK {
+			return nil, contract.ModelError(fmt.Sprintf("%s: 变量类型须为字符串，仅支持 string、hosts 或 boolean", typeField))
 		}
-		out = append(out, contract.Document{"key": k, "defaultVal": v})
+		rawType = strings.TrimSpace(rawType)
+		varType, validType := contract.NormalizeLegacyParamType(rawType)
+		if !validType {
+			return nil, contract.ModelError(fmt.Sprintf("%s: 不支持的变量类型 %q，仅支持 string、hosts 或 boolean", typeField, rawType))
+		}
+		rawDesc, descField, descOK := strictStringVarField(m, prefix, "desc", "description")
+		if !descOK {
+			return nil, contract.ModelError(fmt.Sprintf("%s: 变量说明须为字符串", descField))
+		}
+		desc := strings.TrimSpace(rawDesc)
+		if utf8.RuneCountInString(desc) > 2000 {
+			return nil, contract.ModelError(fmt.Sprintf("%s: 变量说明长度不能超过2000", descField))
+		}
+
+		var (
+			rawDefault any
+			defField   = prefix + ".defaultVal"
+			hasDefault bool
+		)
+		if v, exists := m["defaultVal"]; exists {
+			rawDefault, defField, hasDefault = v, prefix+".defaultVal", true
+		} else if v, exists := m["defaultValue"]; exists {
+			rawDefault, defField, hasDefault = v, prefix+".defaultValue", true
+		}
+
+		item := contract.Document{"key": k, "varType": varType}
+		if desc != "" {
+			item["desc"] = desc
+		}
+		switch varType {
+		case contract.ParamTypeBoolean:
+			if hasDefault {
+				boolVal, provided, validBool := contract.ParseStrictBoolValue(rawDefault)
+				if !validBool {
+					return nil, contract.ModelError(fmt.Sprintf("%s: 布尔变量默认值仅支持 true 或 false", defField))
+				}
+				if provided {
+					item["defaultVal"] = boolVal
+				}
+			}
+		case contract.ParamTypeHosts:
+			if hasDefault && rawDefault != nil {
+				formatted, provided, validHosts := contract.FormatHostParamValue(rawDefault)
+				if !validHosts {
+					return nil, contract.ModelError(fmt.Sprintf("%s: 主机变量默认值须为主机名字符串或主机列表", defField))
+				}
+				if provided {
+					item["defaultVal"] = formatted
+				}
+			}
+		default:
+			if hasDefault && rawDefault != nil {
+				strVal, isStr := rawDefault.(string)
+				if !isStr {
+					return nil, contract.ModelError(fmt.Sprintf("%s: 文本变量默认值须为字符串", defField))
+				}
+				if utf8.RuneCountInString(strVal) > 2000 {
+					return nil, contract.ModelError(fmt.Sprintf("%s: 变量值长度不能超过2000", defField))
+				}
+				if strVal != "" {
+					item["defaultVal"] = strVal
+				}
+			}
+		}
+		out = append(out, item)
 	}
 	return out, nil
 }
@@ -988,10 +1088,22 @@ func DeclaredVarDefaults(model contract.Document) map[string]contract.Document {
 		if rawVal == nil {
 			continue
 		}
+		rawType := contract.FirstNonEmpty(entry.String("varType"), entry.String("type"))
+		varType, known := contract.NormalizeLegacyParamType(rawType)
+		if !known {
+			varType = contract.DefaultString(rawType, contract.ParamTypeString)
+		}
+		if varType == contract.ParamTypeBoolean {
+			boolVal, provided, ok := contract.ParseStrictBoolValue(rawVal)
+			if !provided || !ok {
+				continue
+			}
+			out[key] = contract.Document{"key": key, "type": contract.ParamTypeBoolean, "value": boolVal}
+			continue
+		}
 		if s, ok := rawVal.(string); ok && s == "" {
 			continue
 		}
-		varType := contract.DefaultString(entry.String("varType"), "string")
 		out[key] = contract.Document{"key": key, "type": varType, "value": rawVal}
 	}
 	return out

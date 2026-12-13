@@ -1,0 +1,192 @@
+package environment_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"hiops/internal/app"
+	deployapi "hiops/internal/deploy/api"
+	"hiops/internal/environment/dbconn"
+	"hiops/internal/execution"
+	"hiops/internal/store"
+	"hiops/internal/testkit/sampleproduct"
+)
+
+func TestD26NamedScriptStackPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	h.AllowLocalOutbound()
+	in, schema := localConnection(t, h, "业务库")
+	path := connectionPath(h.EnvID)
+	base := "/api/v1/environments/" + h.EnvID + "/deploy"
+	other, otherSchema := localConnection(t, h, in.Name)
+	databaseRequest(t, h, "POST", connectionPath("main"), other, 201, nil)
+	config := map[string]any{"connectionRef": in.Name, "sqlContent": "CREATE TABLE IF NOT EXISTS d26_sample(n int); INSERT INTO d26_sample VALUES (NUM)", "replace": []map[string]string{{"key": "NUM", "value": "42"}}}
+	tpl := deployapi.TemplateRecord{Name: "样例", Steps: []deployapi.TemplateStep{{Key: "database", Type: "sqlTool", Config: config}}}
+	expectField := func(method, url string, body any, field string) {
+		t.Helper()
+		raw := databaseRequest(t, h, method, url, body, 422, nil)
+		if !bytes.Contains(raw, []byte(`"field":"`+field+`"`)) {
+			t.Fatal("field missing", field)
+		}
+	}
+	const ref = "steps[0].config.connectionRef"
+	expectField("POST", base+"/templates", tpl, ref)
+	var d dbconn.DatabaseConnectionDetail
+	databaseRequest(t, h, "POST", path, in, 201, &d)
+	for _, k := range []string{"envId", "host", "password", "username", "connectionUrl", "paramSnapshotId", "sslmode", "settings"} {
+		config[k] = "fixture-not-a-secret"
+		expectField("POST", base+"/templates", tpl, ref)
+		delete(config, k)
+	}
+	var saved deployapi.TemplateRecord
+	databaseRequest(t, h, "POST", base+"/templates", tpl, 201, &saved)
+	exists := func(raw []byte) {
+		t.Helper()
+		for _, k := range []string{"connectionUrl", "username", "password", "127.0.0.1", schema, "postgres://"} {
+			if bytes.Contains(raw, []byte(k)) {
+				t.Fatalf("connection attribute in template or execution")
+			}
+		}
+		if !bytes.Contains(raw, []byte(in.Name)) {
+			t.Fatal("missing saved reference")
+		}
+	}
+	exists(databaseRequest(t, h, "GET", base+"/templates/"+saved.ID+"/export", nil, 200, nil))
+	run := func(id string) deployapi.StackRecord {
+		t.Helper()
+		var st deployapi.StackRecord
+		raw := databaseRequest(t, h, "POST", base+"/stacks", map[string]string{"templateId": id}, 202, &st)
+		exists(raw)
+		if st.Status != execution.StatusSucceeded {
+			t.Fatalf("expected completed SQL stack, got %s", st.Status)
+		}
+		return st
+	}
+	st := run(saved.ID)
+	run(saved.ID)
+	var n int
+	if err := h.DB.QueryRow(`SELECT count(*) FROM "` + schema + `".d26_sample WHERE n=42`).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("direct executions count=%d error=%v", n, err)
+	}
+	var absent bool
+	if err := h.DB.QueryRow("SELECT to_regclass($1) IS NULL", otherSchema+".d26_sample").Scan(&absent); err != nil || !absent {
+		t.Fatal("wrote to other environment")
+	}
+	var persisted []byte
+	if err := h.DB.QueryRow("SELECT input_json FROM exec_steps WHERE run_id=$1", st.ExecutionRunID).Scan(&persisted); err != nil {
+		t.Fatal(err)
+	}
+	exists(persisted)
+	source := filepath.Join(h.KitRoot, "d26-sample.sql")
+	if err := os.WriteFile(source, []byte("INSERT INTO d26_sample VALUES(101);"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	tpl.Steps[0].Config = map[string]any{"connectionRef": in.Name, "kittingFile": "d26-sample.sql", "sqlVersion": "d26-v1"}
+	databaseRequest(t, h, "PUT", base+"/templates/"+saved.ID, tpl, 200, nil)
+	run(saved.ID)
+	run(saved.ID)
+	if err := h.DB.QueryRow(`SELECT count(*) FROM "` + schema + `".d26_sample WHERE n=101`).Scan(&n); err != nil || n != 1 {
+		t.Fatal("file not idempotent")
+	}
+	var g deployapi.RunGroupRecord
+	databaseRequest(t, h, "POST", base+"/run-groups", deployapi.RunGroupRecord{Name: "本地运行组", Members: []deployapi.RunGroupMember{{TemplateID: saved.ID}}}, 201, &g)
+	databaseRequest(t, h, "POST", base+"/run-groups/"+g.ID+"/execute", map[string]any{}, 202, nil)
+	in.Name = "已改名"
+	in.Revision = d.Revision
+	in.Password = ""
+	databaseRequest(t, h, "PUT", path+"/"+d.ID, in, 200, nil)
+	expectField("PUT", base+"/templates/"+saved.ID, tpl, ref)
+	expectField("POST", base+"/templates/"+saved.ID+"/save-as", map[string]any{}, ref)
+	expectField("POST", base+"/templates/import", map[string]any{"template": tpl}, ref)
+	expectField("POST", base+"/components", tpl, ref)
+	expectField("POST", base+"/stacks", map[string]string{"templateId": saved.ID}, ref)
+	expectField("POST", base+"/run-groups/"+g.ID+"/execute", nil, "members[0]."+ref)
+	// Dispatch a previously admitted step after the registration was renamed.
+	exec := h.Server.ExecutionService()
+	req := execution.CreateRunRequest{EnvID: h.EnvID, Kind: execution.KindTemplate, Name: "已改名", Actor: "initial-admin", SourceRef: saved.ID,
+		Steps: []execution.StepSpec{{Key: "sql", ExecutorType: "sqlTool", Input: persisted}}}
+	pending, err := exec.CreateRun(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = exec.AdvanceRun(t.Context(), pending.ID); err != nil {
+		t.Fatal(err)
+	}
+	checked, err := exec.GetRun(t.Context(), h.EnvID, pending.ID)
+	if err != nil || checked.Status != execution.StatusFailed {
+		t.Fatalf("invalidated execution got %s", checked.Status)
+	}
+	if err = h.DB.QueryRow(`SELECT count(*) FROM "` + schema + `".d26_sample`).Scan(&n); err != nil || n != 3 {
+		t.Fatal("stale action side effect")
+	}
+	t.Log("authenticated deployment, exact environment, inline twice, kit file once, group, five save paths, stale stack and group 422, stale dispatch failed")
+}
+
+func TestD26LegacyAndRetryPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	h.AllowLocalOutbound()
+	in, schema := localConnection(t, h, "样例连接")
+	path := connectionPath(h.EnvID)
+	base := "/api/v1/environments/" + h.EnvID + "/deploy"
+	var d dbconn.DatabaseConnectionDetail
+	databaseRequest(t, h, "POST", path, in, 201, &d)
+	var tpl deployapi.TemplateRecord
+	cfg := map[string]any{"connectionRef": in.Name, "sqlContent": "SELECT 1"}
+	databaseRequest(t, h, "POST", base+"/templates", deployapi.TemplateRecord{Name: "测试", Steps: []deployapi.TemplateStep{{Key: "a", Type: "sqlTool", Config: cfg}}}, 201, &tpl)
+	h.API("PUT", "/api/v1/system/settings/security", map[string]any{"outboundStrict": true, "outboundAllowlist": []string{}}, 200, nil)
+	var st deployapi.StackRecord
+	raw := databaseRequest(t, h, "POST", base+"/stacks", map[string]string{"templateId": tpl.ID}, 202, &st)
+	if st.Status != execution.StatusFailed || bytes.Contains(raw, []byte(in.Host)) {
+		t.Fatal("dispatch must recheck live policy and hide host")
+	}
+	h.AllowLocalOutbound()
+	in.Revision = 1
+	in.Name = "changed"
+	in.Password = ""
+	databaseRequest(t, h, "PUT", path+"/"+d.ID, in, 200, nil)
+	databaseRequest(t, h, "POST", base+"/stacks/"+st.ID+"/actions/retry", map[string]any{}, 422, nil)
+	// A pre-existing inline template retains its old dispatch path. No
+	// registration is inferred, and this is never accepted as a new write.
+	jdbc, usr, pw, legacySchema := h.PGTargetSchema()
+	old := deployapi.TemplateRecord{ID: store.UID(), Name: "旧模板", Steps: []deployapi.TemplateStep{{Key: "old", Type: "sqlTool", Config: map[string]any{"connectionUrl": jdbc, "username": usr, "password": pw, "sqlContent": "CREATE TABLE d26_legacy(n int)"}}}}
+	data, _ := json.Marshal(old)
+	if _, err := h.EnvDB().Exec(`INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t',$1,$2)`, old.ID, data); err != nil {
+		t.Fatal(err)
+	}
+	// Avoid printing or exporting the legacy payload.
+	resp := h.DoRaw("POST", base+"/stacks", map[string]any{"templateId": old.ID}, nil)
+	defer resp.Body.Close()
+	var oldStack deployapi.StackRecord
+	if resp.StatusCode != 202 || json.NewDecoder(resp.Body).Decode(&oldStack) != nil || oldStack.Status != execution.StatusSucceeded {
+		t.Fatal("legacy dispatch", resp.StatusCode, oldStack.Status)
+	}
+	var good bool
+	if err := h.DB.QueryRow("SELECT to_regclass($1) IS NOT NULL AND to_regclass($2) IS NULL", legacySchema+".d26_legacy", schema+".d26_legacy").Scan(&good); err != nil || !good {
+		t.Fatal("legacy target changed")
+	}
+	t.Log("outbound denial sanitized, retry after rename 422, stored legacy template executed on its own isolated target")
+}
+
+func TestD26OpenAPI(t *testing.T) {
+	doc := app.CollectOpenAPIDocument()
+	base := "/environments/{project}/database-connections"
+	for _, pair := range []string{"get ", "post ", "get /{id}", "put /{id}", "post /{id}/test", "get /candidates"} {
+		method, suffix, _ := strings.Cut(pair, " ")
+		op := doc.Paths[base+suffix][method]
+		if op == nil {
+			t.Fatal("missing operation", pair)
+		}
+		b, _ := json.Marshal(op)
+		if !bytes.Contains(b, []byte("environment")) {
+			t.Fatal("scope missing")
+		}
+	}
+	b, _ := json.Marshal(doc.Components.Schemas["DatabaseConnectionInput"])
+	if !bytes.Contains(b, []byte(`"writeOnly":true`)) || !bytes.Contains(b, []byte(`"host"`)) {
+		t.Fatal("incomplete schema")
+	}
+}

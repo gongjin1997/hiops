@@ -39,7 +39,7 @@ func deploymentSteps() []deployapi.TemplateStep {
 		{Key: "wait", Type: "sleepStep"},
 		{Key: "run", Type: "script", Config: map[string]any{"scriptContent": "echo ready"}},
 		{Key: "container", Type: "containerDeploy", Config: map[string]any{"serviceName": "sample", "manifestRevisionId": "r1"}},
-		{Key: "sql", Type: "sqlTool"},
+		{Key: "sql", Type: "sqlTool", Config: map[string]any{"connectionRef": "本地测试库", "sqlContent": "SELECT 1"}},
 	}
 }
 
@@ -59,6 +59,10 @@ func stepLibrary(t *testing.T, h *sampleproduct.ClusterHarness, env string, host
 	if !host {
 		registration, scriptPath = channel, nodePath
 	}
+	var hasDatabase bool
+	if err := h.DB.QueryRow("SELECT EXISTS(SELECT 1 FROM env_database_connections WHERE env_id=$1)", env).Scan(&hasDatabase); err != nil {
+		t.Fatal(err)
+	}
 	for _, want := range []struct {
 		typ             string
 		ready           bool
@@ -67,7 +71,7 @@ func stepLibrary(t *testing.T, h *sampleproduct.ClusterHarness, env string, host
 	}{
 		{"startStep", true, nil, "", ""},
 		{"sleepStep", true, nil, "", ""},
-		{"sqlTool", true, nil, "", ""},
+		{"sqlTool", hasDatabase, []string{"database_connection"}, "数据库连接", "/console/admin/environments/" + env + "/database-connections"},
 		{"sendFile", host, []string{"host_channel"}, channel, nodePath},
 		{"script", host && script, []string{"host_channel", "registered_script"}, registration, scriptPath},
 		{"containerDeploy", cluster, []string{"k8s_cluster"}, k8s, "/console/admin/environments/" + env + "/k8s"},
@@ -164,8 +168,17 @@ func rejectDeployment(t *testing.T, h *sampleproduct.ClusterHarness, db *sql.DB,
 	t.Logf("HTTP 422 %s, deployment state unchanged", raw)
 }
 
+func registerAvailabilityDatabase(t *testing.T, h *sampleproduct.ClusterHarness, env string) {
+	t.Helper()
+	h.AllowLocalOutbound()
+	h.API("POST", "/api/v1/environments/"+env+"/database-connections", map[string]any{
+		"name": "本地测试库", "host": "127.0.0.1", "port": 1, "dbname": "sample", "username": "fixture", "password": store.UID(),
+	}, 201, nil)
+}
+
 func TestU02StackUsesCurrentTemplateAndEnvironmentPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 1)
+	registerAvailabilityDatabase(t, h, h.EnvID)
 	// Keep the session on the configured environment while requesting the other one.
 	writeFixture(t, h.DB, `INSERT INTO env_integrations(scope,kind) VALUES($1,'k8s_cluster')`, h.EnvID)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/ops/scripts", map[string]string{
@@ -176,6 +189,7 @@ func TestU02StackUsesCurrentTemplateAndEnvironmentPostgres(t *testing.T) {
 	h.API(http.MethodPost, "/api/v1/system/environments", map[string]string{
 		"name": "other-" + store.UID()[:8], "class": "staging", "stageRoot": t.TempDir(),
 	}, http.StatusCreated, &other)
+	registerAvailabilityDatabase(t, h, other.ID)
 	db, err := h.Server.OpenEnvironmentDB(t.Context(), other.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -195,6 +209,7 @@ func TestU02StackUsesCurrentTemplateAndEnvironmentPostgres(t *testing.T) {
 
 func TestU02RunGroupPrechecksAllMembersPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
+	registerAvailabilityDatabase(t, h, h.EnvID)
 	base := "/api/v1/environments/" + h.EnvID + "/deploy"
 	db := h.EnvDB()
 	registerSaltMaster(t, db)
@@ -236,6 +251,7 @@ func TestU02RunGroupPrechecksAllMembersPostgres(t *testing.T) {
 
 func TestU02RetryUsesExecutionStepsAndLiveConditionsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 1)
+	registerAvailabilityDatabase(t, h, h.EnvID)
 	env := "/api/v1/environments/" + h.EnvID
 	base := env + "/deploy"
 	db := h.EnvDB()

@@ -33,8 +33,8 @@ func TestW05StepTypesAvailabilityAndLibraryFilteringPostgres(t *testing.T) {
 		}
 	}
 
-	// Implemented control & SQL steps should be present and available.
-	for _, want := range []string{"startStep", "sleepStep", "sqlTool"} {
+	// Implemented control steps should be present and available.
+	for _, want := range []string{"startStep", "sleepStep"} {
 		d, ok := byType[want]
 		if !ok {
 			t.Fatalf("expected implemented step type %q in step-types, got %+v", want, resp.Items)
@@ -48,7 +48,7 @@ func TestW05StepTypesAvailabilityAndLibraryFilteringPostgres(t *testing.T) {
 	}
 
 	// Implemented host/container steps without environment prerequisites must be listed as available=false with reason + fixPath.
-	for _, wantUnavail := range []string{"script", "sendFile", "containerDeploy"} {
+	for _, wantUnavail := range []string{"script", "sendFile", "containerDeploy", "sqlTool"} {
 		d, ok := byType[wantUnavail]
 		if !ok {
 			t.Fatalf("expected implemented step type %q in step-types, got %+v", wantUnavail, resp.Items)

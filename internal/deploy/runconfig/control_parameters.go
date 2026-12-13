@@ -393,7 +393,19 @@ func ModelParameterMatches(_, decl, value contract.Document) bool {
 	if value["value"] == nil {
 		return false
 	}
-	return decl.String("type") == value.String("type")
+	declType, declOK := contract.NormalizeLegacyParamType(decl.String("type"))
+	valType, valOK := contract.NormalizeLegacyParamType(value.String("type"))
+	if !declOK || !valOK {
+		return decl.String("type") == value.String("type")
+	}
+	if declType != valType {
+		return false
+	}
+	if declType == contract.ParamTypeBoolean {
+		_, provided, ok := contract.ParseStrictBoolValue(value["value"])
+		return provided && ok
+	}
+	return true
 }
 
 func ReadResourceExecution(task contract.Document) (contract.Document, error) {

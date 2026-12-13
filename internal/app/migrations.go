@@ -28,6 +28,7 @@ import (
 	"hiops/internal/deploy/runconfig"
 	"hiops/internal/deploy/stack"
 	"hiops/internal/environment"
+	"hiops/internal/environment/dbconn"
 	"hiops/internal/execution"
 	"hiops/internal/flow"
 	"hiops/internal/gateway"
@@ -249,6 +250,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 174, Name: "删除交付工程已停用的暂停点服务列（D29）", DDL: workflow.DropPausePointsSchema, PerEnvironment: false},
 		{Version: 175, Name: "定时任务支持每周执行", DDL: flow.WeeklyScheduleSchema, PerEnvironment: false},
 		{Version: 176, Name: "平台通知渠道、环境绑定与异步投递", DDL: notification.Schema, PerEnvironment: false},
+		{Version: 177, Name: "环境数据库连接登记与已保存版本测试", DDL: dbconn.Schema, PerEnvironment: false},
 	}
 }
 

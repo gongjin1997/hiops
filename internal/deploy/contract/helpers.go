@@ -12,6 +12,7 @@ import (
 	"unicode/utf16"
 
 	"gopkg.in/yaml.v3"
+	"hiops/internal/environment/dbconn"
 	"hiops/internal/keyring"
 )
 
@@ -20,6 +21,26 @@ const (
 	RetiredStepTypeLabel = "已停用的步骤类型"
 	SQLToolStepType      = "sqlTool"
 )
+
+// ValidateSQLReference is shared by legacy model validation and admission.
+// Absent references keep their original encrypted/inline validation.
+func ValidateSQLReference(doc Document) (bool, error) {
+	raw, ok := doc["connectionRef"]
+	if !ok {
+		return false, nil
+	}
+	ref, _ := raw.(string)
+	if !dbconn.ValidName(ref) {
+		return true, ModelError("请选择本环境已登记的数据库连接")
+	}
+	for k := range doc {
+		switch strings.ToLower(k) {
+		case "host", "port", "username", "connectionurl", "dbname", "password", "settings", "sslrootcert", "cafile", "envid", "dsn":
+			return true, ModelError("按名称选择数据库时不能另填数据库地址、账号、密码或连接参数")
+		}
+	}
+	return true, nil
+}
 
 func ValidCloudComputeID(id string) bool {
 	return len(id) <= 255 && GroupKey.MatchString(id)

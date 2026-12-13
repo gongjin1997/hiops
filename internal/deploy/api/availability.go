@@ -15,9 +15,10 @@ import (
 // A request reads the current environment once, including for all members of a
 // run group. Only types in the resulting step library can enter a deployment.
 type stepAvailability struct {
-	envID  string
-	items  []execution.ExecutorDescriptor
-	byType map[string]execution.ExecutorDescriptor
+	envID     string
+	items     []execution.ExecutorDescriptor
+	byType    map[string]execution.ExecutorDescriptor
+	databases map[string]bool
 }
 
 func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB *sql.DB, appID string) (*stepAvailability, error) {
@@ -38,9 +39,13 @@ func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB 
 		return nil, err
 	}
 
+	names, err := databaseNames(ctx, s.ControlDB, envID)
+	if err != nil {
+		return nil, err
+	}
 	raw := s.ExecutionService.Registry.List()
 	a := &stepAvailability{
-		envID:  envID,
+		envID: envID, databases: names,
 		items:  make([]execution.ExecutorDescriptor, 0, len(raw)),
 		byType: make(map[string]execution.ExecutorDescriptor, len(raw)),
 	}
@@ -61,6 +66,12 @@ func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB 
 			} else if d.Type == "script" && !script {
 				d.UnavailableReason = "本环境还没有可用的已登记脚本"
 				d.FixPath = "/console/env/" + envID + "/ops/scripts"
+			}
+		case "sqlTool":
+			d.Requires = []string{"database_connection"}
+			if len(names) == 0 {
+				d.UnavailableReason = "本环境尚未登记数据库连接"
+				d.FixPath = "/console/admin/environments/" + envID + "/database-connections"
 			}
 		case "containerDeploy":
 			d.Requires = []string{"k8s_cluster"}
@@ -91,6 +102,10 @@ func (a *stepAvailability) checkStep(fields *httpx.FieldErrors, member, index in
 		fields.Add(path+".type", label+" 缺少步骤类型，请先按统一步骤格式适配旧模板")
 	case !listed:
 		fields.Add(path+".type", label+" 的步骤类型已停用或不支持部署，请替换为步骤库中的可用类型")
+	case typ == "sqlTool":
+		if !legacyDatabaseStep(input) {
+			checkDatabaseStep(fields, path, label, input, a.databases)
+		}
 	case !d.Available:
 		fields.Add(path+".type", fmt.Sprintf("%s（%s）%s，请前往 %s 配置", label, d.DisplayName, d.UnavailableReason, d.FixPath))
 	}

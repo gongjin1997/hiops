@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
+	"hiops/internal/environment/dbconn"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -328,4 +331,100 @@ func TestB15AuditTestConnectionPreservesPrecheckAndDigestErrorFailsClosedPostgre
 	} else if len(viols) == 0 || viols[0].Code != "PRECHECK_DIGEST_ERROR" {
 		t.Fatalf("B15 audit: expected PRECHECK_DIGEST_ERROR violation, got %+v", viols)
 	}
+}
+
+func TestD26ProductNamedConnectionsPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	h.AllowLocalOutbound()
+	src := "CREATE TABLE d26_product(n int); INSERT INTO d26_product VALUES(42);"
+	rel := writeManifestFixture(t, h.KitRoot, "d26/1.0.0", map[string]any{
+		"formatVersion": 2, "product": "d26", "version": "1.0.0", "name": "名称连接",
+		"connections": []map[string]string{{"name": "业务库", "type": "postgres"}, {"name": "报表库"}},
+		"artifactory": []map[string]any{{"id": "sql1", "type": "sql", "name": "mig.sql", "service_name": "orders", "version": "1.0.0", "path": "/mig.sql", "checksum_sha256": sha256Hex(src), "size": len(src)}},
+		"services": []map[string]any{{"name": "orders", "app": "d26", "tier": "M1", "deployMode": "template", "connection": "业务库", "artifactRefs": []string{"sql1"}, "sqlFile": "/mig.sql", "sqlVersion": "d26-init",
+			"checks": []map[string]any{{"name": "业务连通", "kind": "connection", "execution": "platform", "timeoutSeconds": 5}}}},
+	}, map[string]string{"/mig.sql": src})
+	var pv version.ProductVersion
+	h.API("POST", "/api/v1/system/product-versions/import", map[string]string{"manifestRelPath": rel}, 201, &pv)
+	if len(pv.Connections) != 2 {
+		t.Fatal("missing declarations")
+	}
+	base := "/api/v1/environments/" + h.EnvID
+	h.API("PUT", base+"/site/plan", map[string]any{"product": "d26", "versionId": pv.ID, "bindings": []map[string]any{{"serviceName": "orders", "targetEnvironment": "staging", "replicas": 1}}}, 200, nil)
+	probe := func(missing int) site.PrecheckRun {
+		t.Helper()
+		var check site.PrecheckRun
+		h.API("POST", base+"/site/prechecks", map[string]any{"versionId": pv.ID}, 201, &check)
+		names := map[string]bool{}
+		for _, it := range check.Items {
+			if it.Category == "database_registration" {
+				var v struct{ Connection string }
+				if json.Unmarshal(it.Details, &v) != nil || v.Connection == "" || names[v.Connection] || it.Status != site.PrecheckFailed {
+					t.Fatal("bad missing entry")
+				}
+				names[v.Connection] = true
+			}
+			if it.Status == site.PrecheckFailed && it.Category != "database_registration" {
+				t.Errorf("unexpected failed category %s", it.Category)
+			}
+		}
+		if len(names) != missing || check.GateSatisfied != (missing == 0) {
+			t.Fatalf("missing=%v gate=%v", names, check.GateSatisfied)
+		}
+		return check
+	}
+	register := func(env, name string) (dbconn.DatabaseConnectionInput, string, string) {
+		t.Helper()
+		jdbc, user, pw, schema := h.PGTargetSchema()
+		u, err := url.Parse(strings.TrimPrefix(jdbc, "jdbc:"))
+		if err != nil || u.Hostname() != "127.0.0.1" {
+			t.Fatal("private PostgreSQL required")
+		}
+		port, _ := strconv.Atoi(u.Port())
+		in := dbconn.DatabaseConnectionInput{Name: name, DBName: strings.TrimPrefix(u.Path, "/"), Password: pw, Config: dbconn.Config{
+			Host: u.Hostname(), Port: port, Username: user, Settings: []dbconn.Setting{{Key: "sslmode", Value: "disable"}, {Key: "currentSchema", Value: schema}},
+		}}
+		var d dbconn.DatabaseConnectionDetail
+		h.API("POST", "/api/v1/environments/"+env+"/database-connections", in, 201, &d)
+		return in, d.ID, schema
+	}
+	register("main", "业务库")
+	probe(2)
+	in, id, schema := register(h.EnvID, "业务库")
+	probe(1)
+	_, _, other := register(h.EnvID, "报表库")
+	ok := probe(0)
+	single := base + "/database-connections/" + id
+	h.API("POST", single+"/test", map[string]int{"revision": 1}, 200, nil)
+	digest, err := h.Server.SiteService().ComputePrecheckInputDigest(t.Context(), h.EnvID, pv.ID)
+	if err != nil || digest != ok.InputDigest {
+		t.Fatal("test invalidated precheck", err)
+	}
+	var project workflow.Project
+	h.API("POST", base+"/delivery/projects", map[string]any{"name": "d26", "product": "d26", "scenario": "deploy", "targetVersionId": pv.ID}, 201, &project)
+	actions := base + "/delivery/projects/" + project.ID + "/actions/"
+	h.API("POST", actions+"plan", map[string]any{}, 200, nil)
+	in.Password = ""
+	in.Revision = 1
+	in.Settings = append(in.Settings, dbconn.Setting{Key: "connect_timeout", Value: "3"})
+	h.API("PUT", single, in, 200, nil)
+	var conflict struct{ Error struct{ Code string } }
+	h.API("POST", actions+"start", map[string]any{}, 422, &conflict)
+	if conflict.Error.Code != "precheck_stale" {
+		t.Fatal("unexpected code", conflict.Error.Code)
+	}
+	probe(0)
+	h.API("POST", actions+"start", map[string]any{}, 202, nil)
+	if p := waitProjectSettled(t, h, project.ID, 10*time.Second); p.Status != workflow.StatusPendingAcceptance {
+		t.Fatal("named SQL execution failed", p.Status)
+	}
+	var n int
+	if err = h.DB.QueryRow(`SELECT count(*) FROM "`+schema+`".d26_product WHERE n=42 AND to_regclass($1) IS NULL`, other+".d26_product").Scan(&n); err != nil || n != 1 {
+		t.Fatalf("SQL result %d %v", n, err)
+	}
+	verified := verifyAndWaitSettled(t, h, project.ID, 10*time.Second)
+	if verified.Status != workflow.StatusPendingAcceptance || len(verified.PlanItems) != 1 || verified.PlanItems[0].CheckStatus != "passed" {
+		t.Fatal("verification failed", verified.Status)
+	}
+	t.Log("two declarations, other environment ignored, missing 2 -> 1 -> 0; probe kept digest, edit invalidated precheck 422; fresh start 202, one row on selected schema, service check passed")
 }

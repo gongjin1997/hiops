@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"hiops/internal/configcenter"
+	"hiops/internal/environment/dbconn"
 	"hiops/internal/httpx"
 	"hiops/internal/openapi"
 
@@ -117,6 +118,7 @@ func requireEnvironment(ctx context.Context, tx *sql.Tx, p, env string) (bool, e
 	return protected, e
 }
 func (s *Service) RegisterEnvironment(m *http.ServeMux) {
+	s.registerDatabaseConnections(m)
 	p := "/environments/{project}/settings"
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermEnvSettingsRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.settingsRead)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: p + "/commands", Permission: perm.PermEnvSettingsWrite, AnyOf: []string{perm.PermConfigItemWrite}, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.settingsCommand)
@@ -624,4 +626,95 @@ func (s *Service) settingsCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, 200, map[string]string{"id": id})
+}
+
+const databasePath = "/environments/{project}/database-connections"
+
+func init() {
+	params := candidateQueryParams()
+	params[0]["description"] = "按连接名称搜索，忽略大小写"
+	openapi.RegisterFragment(openapi.Fragment{Name: "environment_database_connections", Operations: map[string]openapi.OperationOverride{
+		"GET " + databasePath:                 {QueryParameters: params},
+		"GET " + databasePath + "/candidates": {QueryParameters: params, Description: "候选 id 和 name 均为登记名称，数据库脚本用 config.connectionRef 引用。"},
+		"POST " + databasePath:                {SuccessStatus: "201"},
+	}})
+}
+
+func (s *Service) registerDatabaseConnections(m *http.ServeMux) {
+	api := dbconn.API{DB: s.controlDB(), IAM: s.IAM, Key: s.credentialKey}
+	reg := func(method, path, permission, id, summary string, in, out any, h http.HandlerFunc) {
+		s.registerDeclared(m, httpx.RouteSpec{Method: method, Pattern: databasePath + path, Permission: permission, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "environment", OperationID: id, Summary: summary, Request: in, Response: out}, h)
+	}
+	const write = perm.PermEnvSettingsWrite
+	reg("GET", "", perm.PermEnvSettingsRead, "listDatabaseConnections", "查询本环境数据库连接摘要", nil, dbconn.DatabaseConnectionList{}, s.databaseList(false))
+	reg("GET", "/candidates", perm.PermDeployTemplateRead, "listDatabaseConnectionCandidates", "按名称选择本环境数据库连接", nil, CandidateListResponse{}, s.databaseList(true))
+	reg("GET", "/{id}", write, "getDatabaseConnection", "读取本环境数据库连接配置，不返回密码", nil, dbconn.DatabaseConnectionDetail{}, api.Detail)
+	reg("POST", "", write, "createDatabaseConnection", "登记本环境数据库连接", dbconn.DatabaseConnectionInput{}, dbconn.DatabaseConnectionDetail{}, api.Save)
+	reg("PUT", "/{id}", write, "updateDatabaseConnection", "按修订编辑本环境数据库连接", dbconn.DatabaseConnectionInput{}, dbconn.DatabaseConnectionDetail{}, api.Save)
+	reg("POST", "/{id}/test", write, "testDatabaseConnection", "仅测试当前已保存的连接", dbconn.DatabaseConnectionTestInput{}, dbconn.DatabaseConnectionTest{}, api.Test)
+}
+
+func (s *Service) databaseList(candidates bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
+			return
+		}
+		env := r.PathValue("project")
+		kind := "databases:"
+		if candidates {
+			kind = "database-options:"
+		}
+		q, limit, cur, _, ok := readCandidatePagination(w, r, kind+env)
+		if !ok {
+			return
+		}
+		if len(q) > 512 || strings.ContainsRune(q+cur.Slug, 0) {
+			httpx.Fail(w, 400, "搜索词或翻页游标无效")
+			return
+		}
+		rows, err := s.controlDB().QueryContext(r.Context(), `SELECT name,id,dbname,revision,last_test FROM env_database_connections
+ WHERE env_id=$1 AND strpos(lower(name),lower($2))>0 AND ($3='' OR lower(name)>lower($3))
+ ORDER BY lower(name) LIMIT $4`, env, q, cur.Slug, limit+1)
+		if err != nil {
+			dbconn.RespondError(w, err)
+			return
+		}
+		defer rows.Close()
+		list := dbconn.DatabaseConnectionList{Items: []dbconn.DatabaseConnectionSummary{}}
+		opts := CandidateListResponse{Items: []CandidateItem{}}
+		for rows.Next() {
+			var x dbconn.DatabaseConnectionSummary
+			var last []byte
+			if err = rows.Scan(&x.Name, &x.ID, &x.DBName, &x.Revision, &last); err != nil {
+				dbconn.RespondError(w, err)
+				return
+			}
+			if len(list.Items) == limit {
+				list.NextCursor = httpx.EncodeCursor(candidateCursor{Kind: kind + env, Slug: list.Items[limit-1].Name})
+				break
+			}
+			if last != nil && !candidates {
+				if err = json.Unmarshal(last, &x.LastTest); err != nil {
+					dbconn.RespondError(w, err)
+					return
+				}
+			}
+			x.HasPassword = true
+			list.Items = append(list.Items, x)
+			if candidates {
+				opts.Items = append(opts.Items, CandidateItem{ID: x.Name, Name: x.Name})
+			}
+		}
+		if err = rows.Err(); err != nil {
+			dbconn.RespondError(w, err)
+			return
+		}
+		if candidates {
+			opts.NextCursor = list.NextCursor
+			httpx.WriteJSON(w, 200, opts)
+			return
+		}
+		httpx.WriteJSON(w, 200, list)
+	}
 }

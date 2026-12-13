@@ -1212,6 +1212,7 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 			"sqlVersion":              sqlVer,
 			"timeoutSeconds":          timeoutSec,
 			"paramSnapshotId":         paramSnapshotID,
+			"connectionRef":           conn.RegisteredName(),
 			"connectionUrlParam":      conn.URLParam,
 			"connectionUserParam":     conn.UserParam,
 			"connectionPasswordParam": conn.PasswordParam,
@@ -2056,6 +2057,7 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, 
 				"expectedReplicas": g.replicas,
 			}
 			if declaredConn {
+				inputObj["connectionRef"] = conn.RegisteredName()
 				inputObj["connectionUrlParam"] = conn.URLParam
 				inputObj["connectionUserParam"] = conn.UserParam
 				inputObj["connectionPasswordParam"] = conn.PasswordParam
