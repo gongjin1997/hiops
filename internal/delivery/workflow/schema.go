@@ -308,3 +308,9 @@ BEGIN
     CHECK (status IN ('draft','planned','approved','running','stopped','verifying','verify_failed','pending_acceptance','accepted','failed','abandoned'));
 END $$;
 `
+
+// DropPausePointsSchema (v174, D29) removes obsolete selections from the
+// shared project table. Recovering their values requires a pre-upgrade backup.
+const DropPausePointsSchema = `
+ALTER TABLE delivery_v2_projects DROP COLUMN IF EXISTS pause_after_services;
+`

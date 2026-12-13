@@ -245,6 +245,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 171, Name: "交付工程下线暂停状态并迁移历史 paused 至 running/stopped（B18）", DDL: workflow.StopExecutionSchema, PerEnvironment: false},
 		{Version: 172, Name: "账号改用临时密码：去掉激活码，待激活账号列入升级遗留（P5-20 第 2 项）", DDL: iam.TempPasswordSchema, PerEnvironment: false},
 		{Version: 173, Name: "容器服务按环境清单修订、渲染快照与计划绑定摘要（P5-20 第 4 项 / B24）", DDL: k8s.ManifestRevisionsSchema, PerEnvironment: false},
+		{Version: 174, Name: "删除交付工程已停用的暂停点服务列（D29）", DDL: workflow.DropPausePointsSchema, PerEnvironment: false},
 	}
 }
 

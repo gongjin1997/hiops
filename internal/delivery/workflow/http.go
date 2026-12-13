@@ -92,7 +92,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	reg(httpx.RouteSpec{
 		Method: "PATCH", Pattern: "/environments/{project}/delivery/projects/{id}",
 		Permission: perm.PermDeliveryProjectWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Tag: "delivery", OperationID: "updateDeliveryProjectConfigV2", Summary: "修改未冻结草稿交付工程的服务选择与暂停点",
+		Tag: "delivery", OperationID: "updateDeliveryProjectConfigV2", Summary: "修改未冻结交付工程的说明、服务选择与强制重装服务",
 		Request: UpdateProjectConfigRequest{}, Response: Project{},
 	}, s.handleUpdateProjectConfig)
 

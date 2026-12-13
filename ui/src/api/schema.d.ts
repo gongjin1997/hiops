@@ -295,7 +295,6 @@ export interface CreateProjectRequest {
   description?: string;
   forceReinstallServices?: string[];
   name: string;
-  pauseAfterServices?: string[];
   product?: string;
   scenario: "deploy" | "upgrade" | "scaleOut" | "dialingTest" | "rollback";
   selectedServices?: string[];
@@ -896,7 +895,6 @@ export interface Project {
   id?: string;
   name?: string;
   paramSnapshotId?: string;
-  pauseAfterServices?: string[];
   planDigest?: string;
   planFrozen?: boolean;
   planItems?: PlanItem[];
@@ -1287,7 +1285,6 @@ export interface StepWaiver {
 export interface UpdateProjectConfigRequest {
   description?: string;
   forceReinstallServices?: string[];
-  pauseAfterServices?: string[];
   selectedServices?: string[];
 }
 
@@ -1605,7 +1602,6 @@ export interface WorkflowProject {
   id?: string;
   name?: string;
   paramSnapshotId?: string;
-  pauseAfterServices?: string[];
   planDigest?: string;
   planFrozen?: boolean;
   planItems?: WorkflowPlanItem[];

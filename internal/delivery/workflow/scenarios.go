@@ -96,7 +96,7 @@ var scenarioRegistry = []ScenarioDefinition{
 				Key:         "scene_confirm",
 				Label:       "场景确认",
 				Stage:       "场景确认",
-				Description: "选择本次部署的服务与暂停点，生成可预览的部署计划",
+				Description: "选择本次部署的服务，生成可预览的部署计划",
 				DataSource:  "产品版本服务目录与现场部署规划",
 				ActionHint:  "勾选本次需要部署的服务并生成计划，确认无误后进入下一步",
 			},

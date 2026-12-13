@@ -108,16 +108,15 @@ func (s *Service) CreateProject(ctx context.Context, envID string, req CreatePro
 
 	selJSON, _ := json.Marshal(nonNilSlice(req.SelectedServices))
 	forceJSON, _ := json.Marshal(nonNilSlice(req.ForceReinstallServices))
-	pauseJSON, _ := json.Marshal(nonNilSlice(req.PauseAfterServices))
 
 	id := store.UID()
 	now := time.Now().UTC()
 	if _, err := s.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(
  id, env_id, name, product, scenario, target_version_id, target_version, status, current_step,
- selected_services, force_reinstall_services, pause_after_services, description, created_by, created_at, updated_at
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'scene_confirm',$9,$10,$11,$12,$13,$14,$14)`,
+ selected_services, force_reinstall_services, description, created_by, created_at, updated_at
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'scene_confirm',$9,$10,$11,$12,$13,$13)`,
 		id, envID, name, product, req.Scenario, targetVerID, targetVer, StatusDraft,
-		selJSON, forceJSON, pauseJSON, strings.TrimSpace(req.Description), actorID, now,
+		selJSON, forceJSON, strings.TrimSpace(req.Description), actorID, now,
 	); err != nil {
 		return Project{}, fmt.Errorf("创建交付工程失败（名称可能已存在）: %w", err)
 	}
@@ -132,7 +131,7 @@ func (s *Service) CreateProject(ctx context.Context, envID string, req CreatePro
 	return s.GetProject(ctx, envID, id)
 }
 
-// UpdateProjectConfig updates editable selection/pause configuration ONLY while draft & unfrozen.
+// UpdateProjectConfig updates the description and service selection of an editable project.
 func (s *Service) UpdateProjectConfig(ctx context.Context, envID, projectID string, req UpdateProjectConfigRequest, actorID, actorName, actorType string) (Project, error) {
 	proj, err := s.loadProjectRow(ctx, envID, projectID)
 	if err != nil {
@@ -157,16 +156,12 @@ func (s *Service) UpdateProjectConfig(ctx context.Context, envID, projectID stri
 	if req.ForceReinstallServices != nil {
 		proj.ForceReinstall = req.ForceReinstallServices
 	}
-	if req.PauseAfterServices != nil {
-		proj.PauseAfterServices = req.PauseAfterServices
-	}
 	selJSON, _ := json.Marshal(nonNilSlice(proj.SelectedServices))
 	forceJSON, _ := json.Marshal(nonNilSlice(proj.ForceReinstall))
-	pauseJSON, _ := json.Marshal(nonNilSlice(proj.PauseAfterServices))
 	if _, err := s.DB.ExecContext(ctx, `UPDATE delivery_v2_projects
- SET description=$3, selected_services=$4, force_reinstall_services=$5, pause_after_services=$6, updated_at=now()
+ SET description=$3, selected_services=$4, force_reinstall_services=$5, updated_at=now()
  WHERE env_id=$1 AND id=$2 AND plan_frozen=false`,
-		envID, projectID, proj.Description, selJSON, forceJSON, pauseJSON,
+		envID, projectID, proj.Description, selJSON, forceJSON,
 	); err != nil {
 		return Project{}, err
 	}
@@ -182,10 +177,7 @@ func (s *Service) ListProjects(ctx context.Context, envID, query, scenario, stat
 		limit = 50
 	}
 	q := strings.TrimSpace(query)
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, env_id, name, product, scenario, target_version_id, target_version,
- status, current_step, selected_services, force_reinstall_services, pause_after_services,
- plan_digest, plan_frozen, approved_change_id, approved_by, approved_at, precheck_run_id, execution_run_id, coalesce(verify_run_id,''), param_snapshot_id,
- description, created_by, created_at, updated_at, finished_at
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+projectColumns+`
 FROM delivery_v2_projects
 WHERE env_id=$1
  AND ($2='' OR scenario=$2)
@@ -3335,20 +3327,20 @@ func computeAllowedActions(proj Project, sum ProjectSummary, precheckOK bool) []
 	return actions
 }
 
-func (s *Service) lockProjectRowTx(ctx context.Context, tx *sql.Tx, envID, projectID string) (Project, error) {
-	row := tx.QueryRowContext(ctx, `SELECT id, env_id, name, product, scenario, target_version_id, target_version,
- status, current_step, selected_services, force_reinstall_services, pause_after_services,
+// Keep all three project queries in the same order as scanProjectRow.
+const projectColumns = `id, env_id, name, product, scenario, target_version_id, target_version,
+ status, current_step, selected_services, force_reinstall_services,
  plan_digest, plan_frozen, approved_change_id, approved_by, approved_at, precheck_run_id, execution_run_id, coalesce(verify_run_id,''), param_snapshot_id,
- description, created_by, created_at, updated_at, finished_at
+ description, created_by, created_at, updated_at, finished_at`
+
+func (s *Service) lockProjectRowTx(ctx context.Context, tx *sql.Tx, envID, projectID string) (Project, error) {
+	row := tx.QueryRowContext(ctx, `SELECT `+projectColumns+`
 FROM delivery_v2_projects WHERE env_id=$1 AND id=$2 FOR UPDATE`, envID, projectID)
 	return scanProjectRow(row)
 }
 
 func (s *Service) loadProjectRow(ctx context.Context, envID, projectID string) (Project, error) {
-	row := s.DB.QueryRowContext(ctx, `SELECT id, env_id, name, product, scenario, target_version_id, target_version,
- status, current_step, selected_services, force_reinstall_services, pause_after_services,
- plan_digest, plan_frozen, approved_change_id, approved_by, approved_at, precheck_run_id, execution_run_id, coalesce(verify_run_id,''), param_snapshot_id,
- description, created_by, created_at, updated_at, finished_at
+	row := s.DB.QueryRowContext(ctx, `SELECT `+projectColumns+`
 FROM delivery_v2_projects WHERE env_id=$1 AND id=$2`, envID, projectID)
 	return scanProjectRow(row)
 }
@@ -3359,11 +3351,11 @@ type rowScanner interface {
 
 func scanProjectRow(r rowScanner) (Project, error) {
 	var p Project
-	var selRaw, forceRaw, pauseRaw []byte
+	var selRaw, forceRaw []byte
 	var appAt, finAt sql.NullTime
 	if err := r.Scan(
 		&p.ID, &p.EnvID, &p.Name, &p.Product, &p.Scenario, &p.TargetVersionID, &p.TargetVersion,
-		&p.Status, &p.CurrentStep, &selRaw, &forceRaw, &pauseRaw,
+		&p.Status, &p.CurrentStep, &selRaw, &forceRaw,
 		&p.PlanDigest, &p.PlanFrozen, &p.ApprovedChangeID, &p.ApprovedBy, &appAt,
 		&p.PrecheckRunID, &p.ExecutionRunID, &p.VerifyRunID, &p.ParamSnapshotID, &p.Description, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt, &finAt,
 	); err != nil {
@@ -3371,7 +3363,6 @@ func scanProjectRow(r rowScanner) (Project, error) {
 	}
 	_ = json.Unmarshal(selRaw, &p.SelectedServices)
 	_ = json.Unmarshal(forceRaw, &p.ForceReinstall)
-	_ = json.Unmarshal(pauseRaw, &p.PauseAfterServices)
 	if appAt.Valid {
 		t := appAt.Time
 		p.ApprovedAt = &t

@@ -17,6 +17,7 @@ import (
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
+	"hiops/internal/httpx"
 	"hiops/internal/store"
 	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
@@ -51,6 +52,112 @@ func verifyAndWaitSettled(t *testing.T, h *sampleproduct.ClusterHarness, project
 		t.Fatalf("POST .../actions/verify: got HTTP %d, want 200 or 202: %s", resp.StatusCode, string(body))
 	}
 	return waitProjectSettled(t, h, projectID, timeout)
+}
+
+func TestD29ProjectOpenAPI(t *testing.T) {
+	doc := app.CollectOpenAPIDocument()
+	const base = "/environments/{project}/delivery/projects"
+	// Resolve the schemas referenced by the actual operations. The generator
+	// can assign different names to the Project returned by different routes.
+	check := func(method string, body any) {
+		t.Helper()
+		for _, key := range []string{"content", "application/json", "schema", "$ref"} {
+			obj, _ := body.(map[string]any)
+			body = obj[key]
+		}
+		ref, _ := body.(string)
+		schema, _ := doc.Components.Schemas[strings.TrimPrefix(ref, "#/components/schemas/")].(map[string]any)
+		props, _ := schema["properties"].(map[string]any)
+		if props["selectedServices"] == nil || props["forceReinstallServices"] == nil {
+			t.Fatalf("%s missing project service selection in %q", method, ref)
+		}
+		if _, exists := props["pauseAfterServices"]; exists {
+			t.Errorf("%s still advertises pauseAfterServices in %s", method, ref)
+		}
+	}
+	for _, method := range []string{"post", "patch", "get"} {
+		path := base
+		if method != "post" {
+			path += "/{id}"
+		}
+		op, _ := doc.Paths[path][method].(map[string]any)
+		if summary, _ := op["summary"].(string); strings.Contains(summary, "暂停点") {
+			t.Errorf("%s still advertises pause points: %s", method, summary)
+		}
+		if method != "get" {
+			check(method+" request", op["requestBody"])
+		}
+		responses, _ := op["responses"].(map[string]any)
+		success := responses["200"]
+		if responses["201"] != nil {
+			success = responses["201"]
+		}
+		check(method+" response", success)
+	}
+}
+
+func TestD29ProjectIgnoresPauseAfterServicesPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	base := "/api/v1/environments/" + h.EnvID + "/delivery/projects"
+	type response struct {
+		workflow.Project
+		Removed json.RawMessage `json:"pauseAfterServices"`
+	}
+	check := func(step string, got response, service string) {
+		t.Helper()
+		if got.Removed != nil {
+			t.Errorf("%s returned pauseAfterServices=%s, want field absent", step, got.Removed)
+		}
+		if got.ID == "" || got.EnvID != h.EnvID || got.Status != workflow.StatusDraft ||
+			got.Description != service || !slices.Equal(got.SelectedServices, []string{service}) ||
+			!slices.Equal(got.ForceReinstall, []string{service}) {
+			t.Fatalf("%s lost editable fields or draft identity", step)
+		}
+	}
+	var created, updated, detail response
+	h.API(http.MethodPost, base, map[string]any{
+		"name": "D29", "product": "sample-erp", "scenario": workflow.ScenarioDialingTest,
+		"description": "svc-a", "selectedServices": []string{"svc-a"}, "forceReinstallServices": []string{"svc-a"},
+		"pauseAfterServices": []string{"svc-a"}, "unknownField": true,
+	}, http.StatusCreated, &created)
+	check("POST", created, "svc-a")
+	path := base + "/" + created.ID
+	h.API(http.MethodPatch, path, map[string]any{
+		"description": "svc-b", "selectedServices": []string{"svc-b"}, "forceReinstallServices": []string{"svc-b"},
+		"pauseAfterServices": []string{"svc-b"}, "unknownField": true,
+	}, http.StatusOK, &updated)
+	check("PATCH", updated, "svc-b")
+	h.API(http.MethodGet, path, nil, http.StatusOK, &detail)
+	check("GET", detail, "svc-b")
+	var list struct{ Items []response }
+	h.API(http.MethodGet, base, nil, http.StatusOK, &list)
+	if len(list.Items) != 1 || list.Items[0].ID != created.ID {
+		t.Fatal("expected only the project just created in this environment")
+	}
+	check("list", list.Items[0], "svc-b")
+	for method, endpoint := range map[string]string{http.MethodPost: base, http.MethodPatch: path} {
+		var bad httpx.ErrorEnvelope
+		h.API(method, endpoint, []string{"invalid body"}, http.StatusBadRequest, &bad)
+		if bad.Error.Code != httpx.ErrCodeBadRequest || bad.Error.Message != "请求体 JSON 格式无效" {
+			t.Fatalf("%s unexpected decode error: %+v", method, bad.Error)
+		}
+	}
+	var denied httpx.ErrorEnvelope
+	h.API(http.MethodPatch, path, map[string]any{
+		"pauseAfterServices": []string{"svc-a"}, "status": "running",
+	}, http.StatusUnprocessableEntity, &denied)
+	if denied.Error.Code != httpx.ErrCodeGateUnsatisfied {
+		t.Fatalf("writing status returned %q, want gate rejection", denied.Error.Code)
+	}
+	var creates, updates int
+	err := h.DB.QueryRowContext(t.Context(), `SELECT
+ count(*) FILTER (WHERE action='delivery.project.create'),
+ count(*) FILTER (WHERE action='delivery.project.update')
+ FROM audit_env_events WHERE project_id=$1 AND resource_id=$2 AND outcome='success'`,
+		h.EnvID, created.ID).Scan(&creates, &updates)
+	if err != nil || creates != 1 || updates != 1 {
+		t.Fatalf("project audit entries: creates=%d updates=%d err=%v", creates, updates, err)
+	}
 }
 
 // TestMigrationV149ThreeWayAndImmutabilityTriggerPostgres verifies v149 fresh install,

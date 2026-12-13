@@ -107,7 +107,6 @@ type Project struct {
 	CurrentStep                string                  `json:"currentStep"`
 	SelectedServices           []string                `json:"selectedServices"`
 	ForceReinstall             []string                `json:"forceReinstallServices"`
-	PauseAfterServices         []string                `json:"pauseAfterServices"`
 	PlanDigest                 string                  `json:"planDigest,omitempty"`
 	PlanFrozen                 bool                    `json:"planFrozen"`
 	ApprovedChangeID           string                  `json:"approvedChangeId,omitempty"`
@@ -372,7 +371,6 @@ type CreateProjectRequest struct {
 	Description            string   `json:"description,omitempty" label:"说明" maxLength:"500"`
 	SelectedServices       []string `json:"selectedServices,omitempty" label:"选择的服务"`
 	ForceReinstallServices []string `json:"forceReinstallServices,omitempty" label:"强制重装服务"`
-	PauseAfterServices     []string `json:"pauseAfterServices,omitempty" label:"暂停点服务"`
 }
 
 // UpdateProjectConfigRequest updates editable configuration ONLY while draft and unfrozen.
@@ -380,7 +378,6 @@ type UpdateProjectConfigRequest struct {
 	Description            *string  `json:"description,omitempty" label:"说明" maxLength:"500"`
 	SelectedServices       []string `json:"selectedServices,omitempty" label:"选择的服务"`
 	ForceReinstallServices []string `json:"forceReinstallServices,omitempty" label:"强制重装服务"`
-	PauseAfterServices     []string `json:"pauseAfterServices,omitempty" label:"暂停点服务"`
 }
 
 // ActionRequest carries optional parameters for imperative project commands.
