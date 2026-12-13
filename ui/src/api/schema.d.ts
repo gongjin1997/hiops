@@ -234,6 +234,19 @@ export interface CMDBSystemAccount {
   username?: string;
 }
 
+export interface CandidateItem {
+  description?: string;
+  disabled: boolean;
+  disabledReason?: string;
+  id: string;
+  name: string;
+}
+
+export interface CandidateListResponse {
+  items: CandidateItem[];
+  nextCursor?: string;
+}
+
 export interface ChangePlanEnvelope {
   approvedDigest?: string;
   id?: string;
@@ -389,6 +402,19 @@ export interface DriftFinding {
   pathOrProcess?: string;
   serviceName?: string;
   targetKey?: string;
+}
+
+export interface EnvironmentCandidateItem {
+  description?: string;
+  disabled: boolean;
+  disabledReason?: string;
+  id: string;
+  name: string;
+}
+
+export interface EnvironmentCandidateListResponse {
+  items: EnvironmentCandidateItem[];
+  nextCursor?: string;
 }
 
 export interface EnvironmentSiteSettingsView {
@@ -1723,6 +1749,9 @@ export interface APIPaths {
     delete: { operationId: "deleteEnvironmentsProjectApiCallRulesRuleId"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "putEnvironmentsProjectApiCallRulesRuleId"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{project}/applications": {
+    get: { operationId: "getEnvironmentsProjectApplications"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{project}/artifact-rules": {
     get: { operationId: "getEnvironmentsProjectArtifactRules"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsProjectArtifactRules"; scope: "environment"; error: ErrorEnvelope };
@@ -1994,6 +2023,9 @@ export interface APIPaths {
   "/environments/{project}/deploy/templates/{templateId}/stack-ops": {
     get: { operationId: "getEnvironmentsProjectDeployTemplatesTemplateIdStackOps"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "putEnvironmentsProjectDeployTemplatesTemplateIdStackOps"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/deployment-targets": {
+    get: { operationId: "getEnvironmentsProjectDeploymentTargets"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/dictionaries": {
     get: { operationId: "getEnvironmentsProjectDictionaries"; scope: "environment"; error: ErrorEnvelope };

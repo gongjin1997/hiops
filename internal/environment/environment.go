@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"hiops/internal/configcenter"
 	"hiops/internal/httpx"
+	"hiops/internal/openapi"
 
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/iam/perm"
@@ -16,6 +18,76 @@ import (
 	"strconv"
 	"strings"
 )
+
+const (
+	archivedAppDisabledReason  = "应用已归档，不可选择"
+	protectedTargetDescription = "受保护目标"
+	candidateKindApplications  = "applications"
+	candidateKindTargets       = "deployment-targets"
+)
+
+// CandidateItem represents one selectable option in unified G03 dropdown candidate lists.
+type CandidateItem struct {
+	ID             string `json:"id" label:"候选标识" required:"true"`
+	Name           string `json:"name" label:"展示名称" required:"true"`
+	Description    string `json:"description" label:"说明"`
+	Disabled       bool   `json:"disabled" label:"是否禁用" required:"true"`
+	DisabledReason string `json:"disabledReason" label:"禁用原因"`
+}
+
+// CandidateListResponse is the unified G03 cursor-paginated candidate list envelope.
+type CandidateListResponse struct {
+	Items      []CandidateItem `json:"items" label:"候选项列表" required:"true"`
+	NextCursor string          `json:"nextCursor" label:"下一页游标"`
+}
+
+type candidateCursor struct {
+	Kind     string `json:"k"`
+	Archived bool   `json:"a,omitempty"`
+	Slug     string `json:"s"`
+}
+
+func candidateQueryParams() []map[string]any {
+	return []map[string]any{
+		{
+			"name":        "q",
+			"in":          "query",
+			"required":    false,
+			"description": "按标识、名称或说明关键字筛选（不区分大小写）",
+			"schema":      map[string]any{"type": "string"},
+		},
+		{
+			"name":        "limit",
+			"in":          "query",
+			"required":    false,
+			"description": "单页条数（默认 20，最大 200）",
+			"schema":      map[string]any{"type": "integer", "minimum": 1, "maximum": 200, "default": httpx.DefaultPageSize},
+		},
+		{
+			"name":        "cursor",
+			"in":          "query",
+			"required":    false,
+			"description": "上一页返回的稳定翻页游标",
+			"schema":      map[string]any{"type": "string"},
+		},
+	}
+}
+
+func init() {
+	openapi.RegisterFragment(openapi.Fragment{
+		Name: "environment_candidates",
+		Operations: map[string]openapi.OperationOverride{
+			"GET /environments/{project}/applications": {
+				Summary:         "查询本环境应用候选列表",
+				QueryParameters: candidateQueryParams(),
+			},
+			"GET /environments/{project}/deployment-targets": {
+				Summary:         "查询本环境部署目标候选列表",
+				QueryParameters: candidateQueryParams(),
+			},
+		},
+	})
+}
 
 const environmentSchema = `
 CREATE TABLE IF NOT EXISTS project_environments(project_id text NOT NULL REFERENCES projects(id),slug text NOT NULL,name text NOT NULL,
@@ -49,6 +121,217 @@ func (s *Service) RegisterEnvironment(m *http.ServeMux) {
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermEnvSettingsRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.settingsRead)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: p + "/commands", Permission: perm.PermEnvSettingsWrite, AnyOf: []string{perm.PermConfigItemWrite}, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.settingsCommand)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: p + "/parameters/{environment}/{tag}", Permission: perm.PermConfigItemRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.settingsHistory)
+	s.registerDeclared(m, httpx.RouteSpec{
+		Method:     http.MethodGet,
+		Pattern:    "/environments/{project}/applications",
+		Permission: perm.PermEnvSettingsRead,
+		Scope:      httpx.ScopeEnvironment,
+		EnvParam:   "project",
+		Tag:        "environment",
+		Summary:    "查询本环境应用候选列表",
+		Response:   CandidateListResponse{},
+	}, s.listApplicationCandidates)
+	s.registerDeclared(m, httpx.RouteSpec{
+		Method:     http.MethodGet,
+		Pattern:    "/environments/{project}/deployment-targets",
+		Permission: perm.PermEnvSettingsRead,
+		Scope:      httpx.ScopeEnvironment,
+		EnvParam:   "project",
+		Tag:        "environment",
+		Summary:    "查询本环境部署目标候选列表",
+		Response:   CandidateListResponse{},
+	}, s.listDeploymentTargetCandidates)
+}
+
+func escapeLikePattern(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return "%" + r.Replace(s) + "%"
+}
+
+func readCandidatePagination(w http.ResponseWriter, r *http.Request, kind string) (q string, limit int, cur candidateCursor, hasCur bool, ok bool) {
+	pg, valid := httpx.ReadCursorParams(w, r, httpx.DefaultPageSize, httpx.MaxPageSize)
+	if !valid {
+		return "", 0, candidateCursor{}, false, false
+	}
+	rawCursor := strings.TrimSpace(r.URL.Query().Get("cursor"))
+	if rawCursor == "" {
+		rawCursor = pg.Before
+	}
+	if rawCursor != "" {
+		if err := httpx.DecodeCursor(rawCursor, &cur); err != nil || cur.Kind != kind || strings.TrimSpace(cur.Slug) == "" {
+			httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "翻页游标无效", map[string]any{"field": "cursor"})
+			return "", 0, candidateCursor{}, false, false
+		}
+		hasCur = true
+	}
+	return pg.Query, pg.Limit, cur, hasCur, true
+}
+
+func candidateDisplayName(name, slug string) string {
+	if trimmed := strings.TrimSpace(name); trimmed != "" {
+		return trimmed
+	}
+	return slug
+}
+
+func (s *Service) listApplicationCandidates(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
+		return
+	}
+	q, limit, cur, hasCur, ok := readCandidatePagination(w, r, candidateKindApplications)
+	if !ok {
+		return
+	}
+	ctx, p := r.Context(), r.PathValue("project")
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	defer tx.Rollback()
+
+	where := "WHERE project_id=$1"
+	args := []any{p}
+	if q != "" {
+		args = append(args, escapeLikePattern(q))
+		n := len(args)
+		where += fmt.Sprintf(` AND (slug ILIKE $%d ESCAPE '\' OR name ILIKE $%d ESCAPE '\' OR description ILIKE $%d ESCAPE '\')`, n, n, n)
+	}
+	if hasCur {
+		args = append(args, cur.Archived, cur.Slug)
+		where += fmt.Sprintf(" AND (archived, slug) > ($%d, $%d)", len(args)-1, len(args))
+	}
+	args = append(args, limit+1)
+	rows, err := tx.QueryContext(ctx,
+		"SELECT slug, name, description, archived FROM env_apps "+where+fmt.Sprintf(" ORDER BY archived ASC, slug ASC LIMIT $%d", len(args)),
+		args...,
+	)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	defer rows.Close()
+
+	type appRow struct {
+		item     CandidateItem
+		archived bool
+	}
+	fetched := make([]appRow, 0, limit+1)
+	for rows.Next() {
+		var slug, name, desc string
+		var archived bool
+		if err := rows.Scan(&slug, &name, &desc, &archived); err != nil {
+			httpx.InternalError(w, err)
+			return
+		}
+		item := CandidateItem{
+			ID:          slug,
+			Name:        candidateDisplayName(name, slug),
+			Description: strings.TrimSpace(desc),
+			Disabled:    archived,
+		}
+		if archived {
+			item.DisabledReason = archivedAppDisabledReason
+		}
+		fetched = append(fetched, appRow{item: item, archived: archived})
+	}
+	if err := rows.Err(); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	nextCursor := ""
+	if len(fetched) > limit {
+		fetched = fetched[:limit]
+		last := fetched[limit-1]
+		nextCursor = httpx.EncodeCursor(candidateCursor{
+			Kind:     candidateKindApplications,
+			Archived: last.archived,
+			Slug:     last.item.ID,
+		})
+	}
+	items := make([]CandidateItem, len(fetched))
+	for i, row := range fetched {
+		items[i] = row.item
+	}
+	httpx.WriteJSON(w, http.StatusOK, CandidateListResponse{
+		Items:      items,
+		NextCursor: nextCursor,
+	})
+}
+
+func (s *Service) listDeploymentTargetCandidates(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
+		return
+	}
+	q, limit, cur, hasCur, ok := readCandidatePagination(w, r, candidateKindTargets)
+	if !ok {
+		return
+	}
+	ctx, p := r.Context(), r.PathValue("project")
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	defer tx.Rollback()
+
+	where := "WHERE project_id=$1"
+	args := []any{p}
+	if q != "" {
+		args = append(args, escapeLikePattern(q))
+		n := len(args)
+		where += fmt.Sprintf(` AND (slug ILIKE $%d ESCAPE '\' OR name ILIKE $%d ESCAPE '\')`, n, n)
+	}
+	if hasCur {
+		args = append(args, cur.Slug)
+		where += fmt.Sprintf(" AND slug > $%d", len(args))
+	}
+	args = append(args, limit+1)
+	rows, err := tx.QueryContext(ctx,
+		"SELECT slug, name, protected FROM env_targets "+where+fmt.Sprintf(" ORDER BY slug ASC LIMIT $%d", len(args)),
+		args...,
+	)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	defer rows.Close()
+
+	items := make([]CandidateItem, 0, limit+1)
+	for rows.Next() {
+		var slug, name string
+		var protected bool
+		if err := rows.Scan(&slug, &name, &protected); err != nil {
+			httpx.InternalError(w, err)
+			return
+		}
+		desc := ""
+		if protected {
+			desc = protectedTargetDescription
+		}
+		items = append(items, CandidateItem{
+			ID:          slug,
+			Name:        candidateDisplayName(name, slug),
+			Description: desc,
+			Disabled:    false,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	nextCursor := ""
+	if len(items) > limit {
+		items = items[:limit]
+		nextCursor = httpx.EncodeCursor(candidateCursor{
+			Kind: candidateKindTargets,
+			Slug: items[limit-1].ID,
+		})
+	}
+	httpx.WriteJSON(w, http.StatusOK, CandidateListResponse{
+		Items:      items,
+		NextCursor: nextCursor,
+	})
 }
 func (s *Service) settingsRead(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
