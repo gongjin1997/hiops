@@ -14,6 +14,7 @@ import { EmptyState } from "@/components/States/States";
 import { StatusDot, StatusTag, Tag } from "@/components/Status/Status";
 import { LocalTabs } from "@/components/Tabs/Tabs";
 import { SideList, type SideGroup } from "@/components/SideList/SideList";
+import { useManifestCluster } from "@/lib/env/manifestCluster";
 import { usePermissions } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { formatTime } from "@/lib/format";
@@ -46,9 +47,10 @@ export function ServiceCatalogPage() {
   const confirm = useConfirm();
   const { message } = AntdApp.useApp();
 
+  const cluster = useManifestCluster(env);
   const versions = useEnvVersions(env);
   const [selectedVersionId, setSelectedVersionId] = useState("");
-  const activeVersionId = selectedVersionId || versions.data?.[0]?.id || "";
+  const activeVersionId = versions.data?.find((v) => v.id === selectedVersionId)?.id ?? versions.data?.[0]?.id ?? "";
   const version = useProductVersion(activeVersionId || undefined);
   const product = version.data?.product ?? "";
 
@@ -64,6 +66,7 @@ export function ServiceCatalogPage() {
   }, [version.data, q]);
 
   const activeSpec: ServiceSpec | undefined = services.find((sv) => sv.name === selectedService) ?? services[0];
+  const showContainer = cluster.ready && activeSpec?.deployMode === "container";
   const tierGroups: SideGroup[] = useMemo(() => {
     const by = new Map<string, ServiceSpec[]>();
     for (const sv of services) by.set(sv.tier, [...(by.get(sv.tier) ?? []), sv]);
@@ -248,7 +251,7 @@ export function ServiceCatalogPage() {
                       { label: C.facts.name, value: activeSpec.name },
                       { label: C.facts.app, value: <Mono>{activeSpec.app}</Mono> },
                       { label: C.facts.tier, value: <Tag>{activeSpec.tier}</Tag> },
-                      { label: C.facts.mode, value: V.mode[activeSpec.deployMode] ?? activeSpec.deployMode },
+                      ...(activeSpec.deployMode !== "container" || showContainer ? [{ label: C.facts.mode, value: V.mode[activeSpec.deployMode] ?? activeSpec.deployMode }] : []),
                       { label: C.facts.template, value: activeSpec.templateRef ? <Mono>{activeSpec.templateRef}</Mono> : msg.common.empty },
                       { label: C.facts.replicas, value: String(activeSpec.defaultReplicas) },
                       { label: C.facts.timeout, value: C.seconds(activeSpec.deployTimeoutSeconds) },
@@ -266,14 +269,14 @@ export function ServiceCatalogPage() {
                   empty={{ title: C.checksEmpty }}
                 />
               )}
-              {detailTab === "instances" && (canWrite || (canExec && activeSpec?.deployMode === "container")) && (
+              {detailTab === "instances" && (canWrite || (canExec && showContainer)) && (
                 <HStack justify="end" className={s.tabTools}>
                   {canWrite && (
                     <Button loading={bootstrap.isPending} onClick={() => void bootstrap.mutateAsync()}>
                       {C.bootstrap}
                     </Button>
                   )}
-                  {canExec && activeSpec?.deployMode === "container" && (
+                  {canExec && showContainer && (
                     <Button loading={k8sDrift.isPending} onClick={() => void k8sDrift.mutateAsync(activeSpec.name)}>
                       {C.k8sDriftCheck}
                     </Button>

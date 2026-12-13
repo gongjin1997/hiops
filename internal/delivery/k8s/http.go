@@ -18,6 +18,9 @@ import (
 func init() {
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "delivery_k8s",
+		Operations: map[string]openapi.OperationOverride{
+			"POST /environments/{project}/k8s/manifests/{service}/revisions": {SuccessStatus: "201"},
+		},
 		Schemas: map[string]any{
 			"LiveWorkloadSpec": map[string]any{
 				"type": "object",
@@ -61,6 +64,18 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 	if a.Routes == nil {
 		return
 	}
+	httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:      http.MethodPost,
+		Pattern:     "/environments/{project}/k8s/manifests/{service}/preview",
+		Permission:  perm.PermConfigFileRead,
+		Scope:       httpx.ScopeEnvironment,
+		EnvParam:    "project",
+		Tag:         "config",
+		OperationID: "previewServiceK8sManifestRevision",
+		Summary:     "只读预览已保存的容器清单修订，另需本环境交付工程和工程参数读取权限",
+		Request:     ManifestPreviewRequest{},
+		Response:    ManifestPreview{},
+	}, a.handlePreview)
 	httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, httpx.RouteSpec{
 		Method:      http.MethodGet,
 		Pattern:     "/environments/{project}/k8s/workloads/{name}/live-spec",
@@ -170,6 +185,7 @@ func (a API) handleGetLiveWorkload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a API) handleListManifests(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
@@ -178,10 +194,15 @@ func (a API) handleListManifests(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
+	for i := range items {
+		maskRevision(items[i].ActiveRevision)
+		maskRevision(items[i].LatestPending)
+	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
 }
 
 func (a API) handleListRevisions(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
@@ -189,6 +210,9 @@ func (a API) handleListRevisions(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
+	}
+	for i := range items {
+		maskRevision(&items[i])
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
 }
@@ -214,7 +238,14 @@ func (a API) handleCreateRevision(w http.ResponseWriter, r *http.Request) {
 	}
 	rev, err := CreateManualRevision(r.Context(), a.DB, envID, svc, req.Content, req.Summary, actor.ID)
 	if err != nil {
-		httpx.FailField(w, "content", err.Error())
+		switch {
+		case errors.Is(err, errManifestService):
+			httpx.FailField(w, "service", errManifestService.Error())
+		case errors.Is(err, errManifestContent):
+			httpx.FailField(w, "content", errManifestContent.Error())
+		default:
+			httpx.Fail(w, http.StatusInternalServerError, "保存清单失败，请稍后重试")
+		}
 		return
 	}
 	a.recordAudit(r.Context(), envID, actor, "k8s.manifest.save", rev.ID, map[string]any{
@@ -222,7 +253,7 @@ func (a API) handleCreateRevision(w http.ResponseWriter, r *http.Request) {
 		"revision":    rev.Revision,
 		"sha256":      rev.ContentSHA256,
 	})
-	httpx.WriteJSON(w, http.StatusCreated, rev)
+	writeRevision(w, http.StatusCreated, rev)
 }
 
 func (a API) handleAdoptRevision(w http.ResponseWriter, r *http.Request) {
@@ -239,7 +270,7 @@ func (a API) handleAdoptRevision(w http.ResponseWriter, r *http.Request) {
 			httpx.Fail(w, http.StatusNotFound, "容器清单修订不存在")
 			return
 		}
-		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
+		httpx.FailField(w, "revisionId", "无法采用此清单修订，请检查清单格式和资源种类")
 		return
 	}
 	a.recordAudit(r.Context(), envID, actor, "k8s.manifest.adopt", rev.ID, map[string]any{
@@ -247,7 +278,7 @@ func (a API) handleAdoptRevision(w http.ResponseWriter, r *http.Request) {
 		"revision":      rev.Revision,
 		"sourceVersion": rev.SourceVersion,
 	})
-	httpx.WriteJSON(w, http.StatusOK, rev)
+	writeRevision(w, http.StatusOK, rev)
 }
 
 func (a API) handleIgnoreProposal(w http.ResponseWriter, r *http.Request) {
@@ -272,7 +303,7 @@ func (a API) handleIgnoreProposal(w http.ResponseWriter, r *http.Request) {
 		"revision":      rev.Revision,
 		"sourceVersion": rev.SourceVersion,
 	})
-	httpx.WriteJSON(w, http.StatusOK, rev)
+	writeRevision(w, http.StatusOK, rev)
 }
 
 func (a API) handleDriftCheck(w http.ResponseWriter, r *http.Request) {

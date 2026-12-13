@@ -658,6 +658,36 @@ export interface LoginRequest {
   username: string;
 }
 
+export interface ManifestPreview {
+  effectiveSpec: Record<string, unknown>;
+  objects: ManifestPreviewObject[];
+  redactedContent: string;
+  renderDigest: string;
+  warnings: ManifestPreviewWarning[];
+}
+
+export interface ManifestPreviewObject {
+  images: string[];
+  kind: string;
+  name: string;
+  namespace: string;
+  replicas?: number;
+}
+
+export interface ManifestPreviewRequest {
+  namespace?: string;
+  paramsRef?: string;
+  revisionId: string;
+  versionId: string;
+}
+
+export interface ManifestPreviewWarning {
+  code: string;
+  imageIndex: number;
+  message: string;
+  objectIndex: number;
+}
+
 export interface ManifestRevision {
   content?: string;
   contentSha256?: string;
@@ -2287,6 +2317,9 @@ export interface APIPaths {
   };
   "/environments/{project}/k8s/manifests": {
     get: { operationId: "listEnvK8sManifests"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/k8s/manifests/{service}/preview": {
+    post: { operationId: "previewServiceK8sManifestRevision"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/k8s/manifests/{service}/revisions": {
     get: { operationId: "listServiceK8sManifestRevisions"; scope: "environment"; error: ErrorEnvelope };

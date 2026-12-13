@@ -1,6 +1,7 @@
 // 配置管理分组的接口（只调用 /api/v1；类型对照 Go 处理函数手写，OpenAPI 里只有路径）。
 // 配置中心、基础数据：internal/configcenter/api_v1.go；配置文件：internal/release/catalog.go；
 // 数据字典：internal/configcenter/unified_dictionary.go；部署目标：internal/environment/environment.go（/settings）。
+import type { ManifestPreview, ManifestPreviewRequest } from "@/api/schema";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, enc } from "@/lib/request/client";
 import { envApi } from "@/lib/env";
@@ -194,6 +195,8 @@ export function useK8sManifestRevisions(env: string, service: string | undefined
 }
 
 export const k8sManifestApi = {
+  preview: (env: string, service: string, body: ManifestPreviewRequest, signal: AbortSignal) =>
+    api.post<ManifestPreview>(envApi(env, `/k8s/manifests/${enc(service)}/preview`), body, { signal }),
   create: (env: string, service: string, body: { content: string; summary?: string }) =>
     api.post<K8sManifestRevision>(envApi(env, `/k8s/manifests/${enc(service)}/revisions`), body),
   adopt: (env: string, service: string, id: string) =>

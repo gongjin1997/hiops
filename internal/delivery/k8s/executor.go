@@ -547,7 +547,9 @@ func (e *ContainerDeployExecutor) cancelRollout(ctx context.Context, req executi
 	return nil
 }
 
-func loadVersionArtifacts(ctx context.Context, db *sql.DB, versionID string) ([]version.ArtifactEntry, error) {
+func loadVersionArtifacts(ctx context.Context, db interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, versionID string) ([]version.ArtifactEntry, error) {
 	rows, err := db.QueryContext(ctx, `SELECT artifact_id, artifact_type, name, service_name, artifact_version, rel_path, sha256, size_bytes
 FROM delivery_version_artifacts WHERE version_id=$1 ORDER BY artifact_id ASC`, versionID)
 	if err != nil {

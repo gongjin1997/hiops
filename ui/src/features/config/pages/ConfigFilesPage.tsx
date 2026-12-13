@@ -3,11 +3,11 @@
 // 容器清单按服务列出（sections/ContainerManifestsPane.tsx）。
 // 地址：config/files、config/files/{id}（查看旧修订用 ?rev=）；config/files/manifests、config/files/manifests/{服务}。
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { App, Button, Form, Input, Segmented, Select } from "antd";
 import { FileText, Pencil } from "lucide-react";
 import { msg } from "@/i18n";
-import { Pane, SplitCard } from "@/components/Card/Card";
+import { PageCard, Pane, SplitCard } from "@/components/Card/Card";
 import { SideList } from "@/components/SideList/SideList";
 import { CodeEditor, CodeViewer, DiffViewer } from "@/components/Code/Code";
 import { LinkButton } from "@/components/IconButton/IconButton";
@@ -21,6 +21,7 @@ import { usePageCrumbs } from "@/lib/page/meta";
 import { useAction, errorText } from "@/lib/query/action";
 import { isApiError } from "@/lib/request/errors";
 import { configKeys, fileApi, useConfigFiles, useConfigFileVersions, useDeployTargets, type ConfigFile } from "../api";
+import { useManifestCluster } from "@/lib/env/manifestCluster";
 import { ContainerManifestsPane } from "../sections/ContainerManifestsPane";
 import { languageOf, useEnvAccess } from "../util";
 import s from "../config.module.css";
@@ -32,7 +33,22 @@ export function ConfigFilesPage({ section = "files" }: { section?: "files" | "ma
   const { env, can } = useEnvAccess();
   const navigate = useNavigate();
   const canWrite = can("config.file:write");
-  const head = (
+  const cluster = useManifestCluster(env);
+  const location = useLocation();
+  const M = F.manifests;
+  const files = envHref(env, "config/files");
+  if (section === "manifests" && !cluster.ready) {
+    if (cluster.loading) return <PageCard><BlockState title={M.clusterLoading} /></PageCard>;
+    if (cluster.state !== "unknown") return <Navigate replace to={files} state={{ fromManifest: env }} />;
+    return (
+      <PageCard>
+        <BlockState title={M.clusterError} action={
+          <><Button onClick={cluster.retry}>{msg.common.retry}</Button> <Link to={files}>{F.sections.files}</Link></>
+        } />
+      </PageCard>
+    );
+  }
+  const head = cluster.ready ? (
     <Segmented
       block
       value={section}
@@ -43,10 +59,18 @@ export function ConfigFilesPage({ section = "files" }: { section?: "files" | "ma
       ]}
       aria-label={F.sectionLabel}
     />
-  );
+  ) : cluster.loading ? null : cluster.state === "unknown" ? (
+    <Notice type="error" action={<LinkButton onClick={cluster.retry}>{msg.common.retry}</LinkButton>}>{M.clusterError}</Notice>
+  ) : location.state?.fromManifest === env ? (
+    <Notice action={can("system.environment:read") && <Link to={`/console/admin/environments/${encodeURIComponent(env)}/k8s`}>{M.manageCluster}</Link>}>
+      {cluster.state === "denied" ? M.clusterDenied : cluster.state === "disabled" ? M.clusterDisabled : M.clusterMissing}
+    </Notice>
+  ) : null;
   // 两个类别是不同的组件：切换时搜索词和新建抽屉随之重置。
   return section === "manifests"
-    ? <ContainerManifestsPane env={env} canWrite={canWrite} head={head} />
+    ? <ContainerManifestsPane key={env} env={env} canWrite={canWrite} head={head}
+        canReadCatalog={can("delivery.project:read")} canReadParams={can("delivery.param:read")}
+        namespace={cluster.namespace} failedTest={cluster.failedTest} />
     : <ConfigFileList env={env} canWrite={canWrite} head={head} />;
 }
 

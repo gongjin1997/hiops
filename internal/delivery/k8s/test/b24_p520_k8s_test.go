@@ -206,7 +206,15 @@ spec:
 		},
 	}, http.StatusOK, nil)
 
-	adoptLatestPendingManifest(t, h, envID, "web-a")
+	activeA := adoptLatestPendingManifest(t, h, envID, "web-a")
+	previewPath := fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/web-a/preview", envID)
+	previewRequest := k8s.ManifestPreviewRequest{RevisionID: activeA.ID, VersionID: v100.ID}
+	var initial k8s.ManifestPreview
+	h.API(http.MethodPost, previewPath, previewRequest, http.StatusOK, &initial)
+	if len(initial.RenderDigest) != 64 || len(initial.Objects) != 5 || len(initial.Warnings) != 0 ||
+		strings.Contains(initial.RedactedContent, "top-secret-k8s-key") || !strings.Contains(initial.RedactedContent, "已脱敏") {
+		t.Fatal("invalid preview projection before planning")
+	}
 	adoptLatestPendingManifest(t, h, envID, "web-b")
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/site/prechecks", envID), map[string]any{"versionId": v100.ID}, http.StatusCreated, nil)
 
@@ -290,6 +298,24 @@ spec:
 	if doneProj.Status != workflow.StatusPendingAcceptance {
 		t.Fatalf("B24 #7: expected project pending_acceptance after unstall on restarted service, got %q", doneProj.Status)
 	}
+
+	// Read the executor's persisted result, not just a second call to the renderer.
+	var planned, snapshotID string
+	if err := h.DB.QueryRowContext(ctx, `SELECT i.render_digest,p.param_snapshot_id FROM delivery_v2_plan_items i
+ JOIN delivery_v2_projects p ON p.id=i.project_id WHERE i.project_id=$1 AND i.service_name='web-a'`, pPar.ID).Scan(&planned, &snapshotID); err != nil || snapshotID == "" {
+		t.Fatalf("plan or frozen parameters missing: %v", err)
+	}
+	applied, found, err := k8s.LoadAppliedSnapshot(ctx, h.DB, envID, "web-a")
+	if err != nil || !found || applied.RevisionID != activeA.ID || applied.RenderDigest != planned || planned != initial.RenderDigest {
+		t.Fatalf("preview, plan and execution differ: %s %s %s", initial.RenderDigest, planned, applied.RenderDigest)
+	}
+	previewRequest.ParamsRef = snapshotID
+	var frozen k8s.ManifestPreview
+	h.API(http.MethodPost, previewPath, previewRequest, 200, &frozen)
+	if frozen.RenderDigest != planned || strings.Contains(frozen.RedactedContent, "top-secret-k8s-key") {
+		t.Fatal("frozen snapshot mismatch")
+	}
+	t.Logf("revision=%s project=%s digest preview=plan=applied=frozenPreview=%s", activeA.ID, pPar.ID, planned)
 
 	// Add a third-party annotation to web-a Deployment to verify SSA preserves it on subsequent apply!
 	fakeK8s.mutateObject("Deployment", "b24-ns", "web-a", func(d map[string]any) {

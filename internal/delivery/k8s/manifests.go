@@ -236,16 +236,7 @@ func patchWorkloadContainers(doc map[string]any, replicas int, planSpec map[stri
 	if replicas > 0 {
 		spec["replicas"] = replicas
 	}
-	var tpl map[string]any
-	if isCronJob {
-		jt, _ := spec["jobTemplate"].(map[string]any)
-		if jtSpec, ok := jt["spec"].(map[string]any); ok {
-			tpl, _ = jtSpec["template"].(map[string]any)
-		}
-	} else {
-		tpl, _ = spec["template"].(map[string]any)
-	}
-	podSpec, _ := tpl["spec"].(map[string]any)
+	podSpec := workloadPodSpec(spec, isCronJob)
 	if podSpec == nil {
 		return nil
 	}
@@ -271,6 +262,24 @@ func patchWorkloadContainers(doc map[string]any, replicas int, planSpec map[stri
 	return rewritten
 }
 
+func workloadPodSpec(spec map[string]any, cron bool) map[string]any {
+	if cron {
+		jt, _ := spec["jobTemplate"].(map[string]any)
+		spec, _ = jt["spec"].(map[string]any)
+	}
+	tpl, _ := spec["template"].(map[string]any)
+	pod, _ := tpl["spec"].(map[string]any)
+	return pod
+}
+
+func imageArtifactName(a version.ArtifactEntry) string {
+	name := imageBaseName(a.Name)
+	if name == "" {
+		name = imageBaseName(a.Path)
+	}
+	return name
+}
+
 func applyVersionImageArtifact(image, serviceName string, versionArts []version.ArtifactEntry) string {
 	if len(versionArts) == 0 {
 		return image
@@ -282,10 +291,7 @@ func applyVersionImageArtifact(image, serviceName string, versionArts []version.
 		if !strings.EqualFold(strings.TrimSpace(a.Type), "image") {
 			continue
 		}
-		artBase := imageBaseName(a.Name)
-		if artBase == "" {
-			artBase = imageBaseName(a.Path)
-		}
+		artBase := imageArtifactName(*a)
 		if (artBase != "" && strings.EqualFold(artBase, baseName)) ||
 			(serviceName != "" && strings.EqualFold(strings.TrimSpace(a.ServiceName), serviceName) && (artBase == "" || strings.EqualFold(artBase, serviceName))) {
 			matched = a
@@ -544,7 +550,9 @@ LIMIT 1`, envID, serviceName))
 }
 
 // GetRevisionByID loads one manifest revision by ID ensuring it belongs to envID (and optional serviceName).
-func GetRevisionByID(ctx context.Context, db *sql.DB, envID, serviceName, revisionID string) (ManifestRevision, error) {
+func GetRevisionByID(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, envID, serviceName, revisionID string) (ManifestRevision, error) {
 	q := `SELECT ` + manifestRevisionCols + ` FROM delivery_k8s_manifest_revisions WHERE id=$1 AND env_id=$2`
 	args := []any{revisionID, envID}
 	if strings.TrimSpace(serviceName) != "" {
@@ -574,8 +582,9 @@ func CreateManualRevision(ctx context.Context, db *sql.DB, envID, serviceName, c
 	if envID == "" || serviceName == "" {
 		return ManifestRevision{}, errors.New("envId 与 serviceName 不能为空")
 	}
-	if _, err := ValidateManifestYAML([]byte(content)); err != nil {
-		return ManifestRevision{}, err
+	docs, err := ValidateManifestYAML([]byte(content))
+	if err != nil || containsSecretMask(docs) {
+		return ManifestRevision{}, errManifestContent
 	}
 	digest := sha256String(content)
 	tx, err := db.BeginTx(ctx, nil)
@@ -587,8 +596,21 @@ func CreateManualRevision(ctx context.Context, db *sql.DB, envID, serviceName, c
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "k8s_manifest:"+envID+":"+serviceName); err != nil {
 		return ManifestRevision{}, err
 	}
+	// Lock the selected catalog rows until the new revision commits. A
+	// concurrent service removal must not orphan an accepted save.
+	var present int
+	err = tx.QueryRowContext(ctx, `SELECT 1 `+containerCatalog+`
+ ORDER BY v.id LIMIT 1 FOR SHARE OF v,s`, envID, serviceName).Scan(&present)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ManifestRevision{}, errManifestService
+	}
+	if err != nil {
+		return ManifestRevision{}, err
+	}
 	var maxRev int
-	_ = tx.QueryRowContext(ctx, `SELECT coalesce(max(revision), 0) FROM delivery_k8s_manifest_revisions WHERE env_id=$1 AND service_name=$2`, envID, serviceName).Scan(&maxRev)
+	if err = tx.QueryRowContext(ctx, `SELECT coalesce(max(revision), 0) FROM delivery_k8s_manifest_revisions WHERE env_id=$1 AND service_name=$2`, envID, serviceName).Scan(&maxRev); err != nil {
+		return ManifestRevision{}, err
+	}
 
 	if _, err := tx.ExecContext(ctx, `UPDATE delivery_k8s_manifest_revisions
  SET status='superseded' WHERE env_id=$1 AND service_name=$2 AND status='active'`, envID, serviceName); err != nil {
