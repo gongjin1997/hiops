@@ -688,13 +688,24 @@ VALUES ('main', 'c-ret', date_trunc('minute', now() - interval '20 days'), 1, 1,
 		t.Fatalf("seed observe_check_minute_stats: %v", err)
 	}
 
-	// 4e. Approval webhook deliveries: expired delivered & failed purged; expired pending & fresh delivered preserved.
+	// 4e. Retired approval rows must survive, only current notification history is eligible.
 	if _, err := db.ExecContext(ctx, `INSERT INTO approval_webhook_deliveries (id, project_id, approval_type, approval_id, event, target_url, status, created_at, updated_at)
 VALUES ('wh-old-del', 'main', 'change', 'ch-1', 'created', 'https://example.invalid/hook', 'delivered', now() - interval '10 days', now() - interval '10 days'),
        ('wh-old-fail', 'main', 'change', 'ch-2', 'created', 'https://example.invalid/hook', 'failed', now() - interval '10 days', now() - interval '10 days'),
        ('wh-old-pend', 'main', 'change', 'ch-3', 'created', 'https://example.invalid/hook', 'pending', now() - interval '10 days', now() - interval '10 days'),
        ('wh-fresh-del', 'main', 'change', 'ch-4', 'created', 'https://example.invalid/hook', 'delivered', now() - interval '1 day', now() - interval '1 day')`); err != nil {
 		t.Fatalf("seed approval_webhook_deliveries: %v", err)
+	}
+
+	if _, err := db.ExecContext(ctx, `INSERT INTO notification_channels(id,name,name_key,kind,enabled,purposes)
+ VALUES('retention','保留策略','保留策略','webhook',false,'{}');
+ INSERT INTO notification_deliveries(id,project_id,purpose,source_id,event,event_version,channel_id,channel_revision,status,finished_at)
+ VALUES ('past-ok','main','alert','rule','triggered','1','retention',1,'succeeded',now()-interval '10 days'),
+ ('past-error','main','alert','rule','triggered','2','retention',1,'failed',now()-interval '10 days'),
+ ('queued','main','alert','rule','triggered','3','retention',1,'pending',NULL),
+ ('fresh','main','alert','rule','triggered','4','retention',1,'succeeded',now()-interval '1 day'),
+ ('latest','','test','retention','test','5','retention',1,'succeeded',now()-interval '10 days')`); err != nil {
+		t.Fatal(err)
 	}
 
 	// 4f. Asset collection snapshots: verify content-digest dedup + latest-per-node retention + host lookup index.
@@ -811,7 +822,9 @@ VALUES ('an-old-1', 'main', 'change', 'ch-1', 'u1', 'created', 'old', now() - in
 	assertCountDB(db, `SELECT count(*) FROM observe_check_runs`, 1)
 	assertCountDB(db, `SELECT count(*) FROM observe_check_results`, 1)
 	assertCountDB(db, `SELECT count(*) FROM observe_check_minute_stats`, 1)
-	assertCountDB(db, `SELECT count(*) FROM approval_webhook_deliveries`, 2) // pending + fresh delivered
+	assertCountDB(db, `SELECT count(*) FROM approval_webhook_deliveries`, 4)
+	assertCountDB(db, `SELECT count(*) FROM notification_deliveries`, 3)
+	assertCountDB(db, `SELECT count(*) FROM notification_deliveries WHERE id IN ('queued','fresh','latest')`, 3)
 	assertCountDB(envDB, `SELECT count(*) FROM cmdb_inventory_snapshots WHERE node_id='node-a'`, 1)
 	assertCountDB(envDB, `SELECT count(*) FROM cmdb_inventory_snapshots WHERE node_id='node-b'`, 1)
 	assertCountDB(envDB, `SELECT count(*) FROM `+manualTbl, 2) // completed + active

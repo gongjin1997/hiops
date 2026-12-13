@@ -190,6 +190,12 @@ export interface AuditEntry {
   sourceIp?: string;
 }
 
+export interface BindingRequest {
+  channelIds: string[];
+  events: string[];
+  revision: number;
+}
+
 export interface BootstrapInferredRequest {
   product?: string;
 }
@@ -247,6 +253,11 @@ export interface CandidateListResponse {
   nextCursor?: string;
 }
 
+export interface Capabilities {
+  kinds: string[];
+  purposes: string[];
+}
+
 export interface ChangePlanEnvelope {
   approvedDigest?: string;
   id?: string;
@@ -255,6 +266,26 @@ export interface ChangePlanEnvelope {
   planRef?: string;
   revision?: number;
   state?: string;
+}
+
+export interface Channel {
+  enabled: boolean;
+  hasSigningSecret: boolean;
+  hasUrl: boolean;
+  id: string;
+  kind: "webhook";
+  lastTest?: TestResult;
+  name: string;
+  purposes: string[];
+  revision: number;
+  updatedAt: string;
+  urlHost: string;
+}
+
+export interface ChannelList {
+  capabilities: Capabilities;
+  items: Channel[];
+  total: number;
 }
 
 export interface CheckSpec {
@@ -302,6 +333,17 @@ export interface ConnectionSpec {
   type?: string;
   urlParam?: string;
   userParam?: string;
+}
+
+export interface CreateChannelRequest {
+  enabled?: boolean;
+  kind: "webhook";
+  name: string;
+  purposes?: string[];
+  /** @writeOnly */
+  signingSecret?: string;
+  /** @writeOnly */
+  url?: string;
 }
 
 export interface CreateProjectRequest {
@@ -652,6 +694,64 @@ export interface NavigationItem {
   name: string;
   order?: number;
   path: string;
+}
+
+export interface NotificationBinding {
+  channelIds: string[];
+  events: string[];
+  revision: number;
+}
+
+export interface NotificationBindingRequest {
+  channelIds: string[];
+  events: string[];
+  revision: number;
+}
+
+export interface NotificationChannel {
+  enabled: boolean;
+  hasSigningSecret: boolean;
+  hasUrl: boolean;
+  id: string;
+  kind: "webhook";
+  lastTest?: NotificationTestResult;
+  name: string;
+  purposes: string[];
+  revision: number;
+  updatedAt: string;
+  urlHost: string;
+}
+
+export interface NotificationNotificationBinding {
+  channelIds: string[];
+  events: string[];
+  revision: number;
+}
+
+export interface NotificationOption {
+  available: boolean;
+  enabled: boolean;
+  id: string;
+  kind: "webhook";
+  name: string;
+  testStatus: "untested" | "pending" | "succeeded" | "failed" | "unknown";
+  unavailableCode: string;
+  unavailableReason: string;
+}
+
+export interface NotificationOptions {
+  items: NotificationOption[];
+}
+
+export interface NotificationTestResult {
+  channelId: string;
+  createdAt: string;
+  finishedAt?: string;
+  message: string;
+  requestId: string;
+  revision: number;
+  status: "pending" | "succeeded" | "failed" | "unknown";
+  testId: string;
 }
 
 export interface OpsExecutionAccount {
@@ -1308,6 +1408,39 @@ export interface StepWaiver {
   stepKey?: string;
 }
 
+export interface TestAccepted {
+  testId: string;
+}
+
+export interface TestChannelRequest {
+  revision: number;
+}
+
+export interface TestResult {
+  channelId: string;
+  createdAt: string;
+  finishedAt?: string;
+  message: string;
+  requestId: string;
+  revision: number;
+  status: "pending" | "succeeded" | "failed" | "unknown";
+  testId: string;
+}
+
+export interface UpdateChannelRequest {
+  /** @writeOnly */
+  clearSigningSecret?: boolean;
+  enabled?: boolean;
+  kind?: "webhook";
+  name: string;
+  purposes?: string[];
+  revision: number;
+  /** @writeOnly */
+  signingSecret?: string;
+  /** @writeOnly */
+  url?: string;
+}
+
 export interface UpdateProjectConfigRequest {
   description?: string;
   forceReinstallServices?: string[];
@@ -1807,6 +1940,10 @@ export interface APIPaths {
     delete: { operationId: "deleteEnvironmentsProjectChecksCheckId"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "putEnvironmentsProjectChecksCheckId"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{project}/checks/{checkId}/notification-binding": {
+    get: { operationId: "readCheckNotificationBinding"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "updateCheckNotificationBinding"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{project}/checks/{checkId}/run": {
     post: { operationId: "postEnvironmentsProjectChecksCheckIdRun"; scope: "environment"; error: ErrorEnvelope };
   };
@@ -2220,6 +2357,9 @@ export interface APIPaths {
     delete: { operationId: "deleteEnvironmentsProjectNodesSourcePeerPermits"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "putEnvironmentsProjectNodesSourcePeerPermits"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{project}/notification-options": {
+    get: { operationId: "listNotificationOptions"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{project}/operations": {
     get: { operationId: "getEnvironmentsProjectOperations"; scope: "environment"; error: ErrorEnvelope };
   };
@@ -2342,6 +2482,10 @@ export interface APIPaths {
   };
   "/environments/{project}/schedules/{schedule}": {
     get: { operationId: "getEnvironmentsProjectSchedulesSchedule"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/schedules/{schedule}/notification-binding": {
+    get: { operationId: "readScheduleNotificationBinding"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "updateScheduleNotificationBinding"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/schedules/{schedule}/pause": {
     post: { operationId: "postEnvironmentsProjectSchedulesSchedulePause"; scope: "environment"; error: ErrorEnvelope };
@@ -2558,6 +2702,19 @@ export interface APIPaths {
   };
   "/system/metrics/business": {
     get: { operationId: "getPlatformBusinessMetrics"; scope: "platform"; error: ErrorEnvelope };
+  };
+  "/system/notification-channels": {
+    get: { operationId: "listNotificationChannels"; scope: "platform"; error: ErrorEnvelope };
+    post: { operationId: "createNotificationChannel"; scope: "platform"; error: ErrorEnvelope };
+  };
+  "/system/notification-channels/{id}": {
+    put: { operationId: "updateNotificationChannel"; scope: "platform"; error: ErrorEnvelope };
+  };
+  "/system/notification-channels/{id}/test": {
+    post: { operationId: "sendNotificationTest"; scope: "platform"; error: ErrorEnvelope };
+  };
+  "/system/notification-tests/{testId}": {
+    get: { operationId: "getNotificationTest"; scope: "platform"; error: ErrorEnvelope };
   };
   "/system/permissions": {
     get: { operationId: "getSystemPermissions"; scope: "platform"; error: ErrorEnvelope };

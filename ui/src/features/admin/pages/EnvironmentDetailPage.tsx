@@ -13,8 +13,8 @@ import { usePermissions } from "@/lib/auth";
 import { ENV_CLASS_TONE, normalizeEnvClass } from "@/lib/env";
 import { usePageCrumbs } from "@/lib/page/meta";
 import { enc } from "@/lib/request/client";
-import { useSystemEnvironment, type SystemEnvironment } from "../api";
-import { EnvApiCallSection, EnvDeliveryFilesSection, EnvK8sSection } from "../sections/EnvApiK8sFilesSection";
+import { useEnvIntegration, useSystemEnvironment, type SystemEnvironment } from "../api";
+import { EnvApiCallSection, EnvDeliveryFilesSection, EnvK8sSection, clusterStatus } from "../sections/EnvApiK8sFilesSection";
 import { EnvEditDrawer } from "../sections/EnvEditDrawer";
 import { EnvMembersSection } from "../sections/EnvMembersSection";
 import { EnvRegistrySection, EnvStorageSection } from "../sections/EnvRegistryStorageSection";
@@ -43,6 +43,7 @@ export function EnvironmentDetailPage() {
   const { id = "", section = "basic" } = useParams();
   const envQuery = useSystemEnvironment(id);
   const env = envQuery.data;
+  const cluster = useEnvIntegration(env && !envQuery.error ? env.id : "", "k8s_cluster");
   const known = SECTIONS.includes(section as EnvSection);
   const sec = section as EnvSection;
 
@@ -92,7 +93,7 @@ export function EnvironmentDetailPage() {
                 { key: "registry", label: E.sections.registry, to: `${base}/registry` },
                 { key: "storage", label: E.sections.storage, to: `${base}/storage` },
                 { key: "apicall", label: E.sections.apicall, to: `${base}/apicall` },
-                { key: "k8s", label: E.sections.k8s, to: `${base}/k8s` },
+                { key: "k8s", label: E.sections.k8s, to: `${base}/k8s`, status: clusterStatus(env.id, cluster) },
                 { key: "files", label: E.sections.files, to: `${base}/files` },
               ],
             },
@@ -107,7 +108,7 @@ export function EnvironmentDetailPage() {
         {sec === "registry" && <EnvRegistrySection envId={env.id} />}
         {sec === "storage" && <EnvStorageSection envId={env.id} />}
         {sec === "apicall" && <EnvApiCallSection envId={env.id} />}
-        {sec === "k8s" && <EnvK8sSection envId={env.id} />}
+        {sec === "k8s" && <EnvK8sSection key={env.id} envId={env.id} query={cluster} />}
         {sec === "files" && <EnvDeliveryFilesSection envId={env.id} />}
       </Pane>
     </SplitCard>

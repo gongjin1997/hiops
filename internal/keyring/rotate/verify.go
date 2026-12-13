@@ -190,58 +190,35 @@ ORDER BY id`)
 			record("platform", "nodes.script_signing_keys", c, a, l, fails)
 		}
 
-		// 5. approval_notification_channels
-		if ok, err := tableExists(ctx, tx, "approval_notification_channels"); err != nil {
+		// 5. Platform notification targets and optional signing credentials.
+		if ok, err := tableExists(ctx, tx, "notification_channels"); err != nil {
 			return report, err
 		} else if ok {
 			var c, a, l int64
 			var fails []VerifyFailure
-			rows, err := tx.QueryContext(ctx, `SELECT id, secret_enc FROM approval_notification_channels
-WHERE secret_enc IS NOT NULL AND octet_length(secret_enc) > 0 ORDER BY id`)
+			rows, err := tx.QueryContext(ctx, `SELECT id,url_enc,signing_enc FROM notification_channels ORDER BY id`)
 			if err != nil {
 				return report, err
 			}
 			for rows.Next() {
 				var id string
-				var sealed []byte
-				if err := rows.Scan(&id, &sealed); err != nil {
+				var target, signing []byte
+				if err := rows.Scan(&id, &target, &signing); err != nil {
 					rows.Close()
 					return report, err
 				}
-				checkOne("platform", "approval_notification_channels", id, "approval-webhook-channel:"+id, sealed, false, &c, &a, &l, &fails)
-			}
-			rows.Close()
-			if err := rows.Err(); err != nil {
-				return report, err
-			}
-			record("platform", "approval_notification_channels", c, a, l, fails)
-		}
-
-		// 6. approval_webhook_deliveries
-		if ok, err := tableExists(ctx, tx, "approval_webhook_deliveries"); err != nil {
-			return report, err
-		} else if ok {
-			var c, a, l int64
-			var fails []VerifyFailure
-			rows, err := tx.QueryContext(ctx, `SELECT id, channel_id, secret_enc FROM approval_webhook_deliveries
-WHERE secret_enc IS NOT NULL AND octet_length(secret_enc) > 0 ORDER BY id`)
-			if err != nil {
-				return report, err
-			}
-			for rows.Next() {
-				var id, channelID string
-				var sealed []byte
-				if err := rows.Scan(&id, &channelID, &sealed); err != nil {
-					rows.Close()
-					return report, err
+				if target != nil {
+					checkOne("platform", "notification_channels", id, "notification-url:"+id, target, false, &c, &a, &l, &fails)
 				}
-				checkOne("platform", "approval_webhook_deliveries", id, "approval-webhook-channel:"+channelID, sealed, false, &c, &a, &l, &fails)
+				if signing != nil {
+					checkOne("platform", "notification_channels", id, "notification-signing:"+id, signing, false, &c, &a, &l, &fails)
+				}
 			}
 			rows.Close()
-			if err := rows.Err(); err != nil {
+			if err = rows.Err(); err != nil {
 				return report, err
 			}
-			record("platform", "approval_webhook_deliveries", c, a, l, fails)
+			record("platform", "notification_channels", c, a, l, fails)
 		}
 
 		// 6b. env_integrations

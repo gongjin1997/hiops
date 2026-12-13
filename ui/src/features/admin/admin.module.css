@@ -21,3 +21,10 @@
 .logMeta { display: flex; align-items: center; gap: var(--hi-space-8); font-size: var(--hi-font-size-xs); color: var(--hi-color-text-tertiary); }
 .noticePad { padding: 0 var(--hi-space-24) var(--hi-space-12); }
 .radioItem { margin-bottom: var(--hi-space-8); }
+
+/* 通知渠道名称允许 128 个字符；回执编号和复制按钮保持在一起。 */
+.channelName { max-width: 100%; font-weight: 600; color: var(--hi-color-text); }
+.channelName > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.channelLabel { overflow-wrap: anywhere; }
+.channelNumber { white-space: nowrap; }
+.clusterSecret { -webkit-text-security: disc; }

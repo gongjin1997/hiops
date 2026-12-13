@@ -35,6 +35,7 @@ import {
 } from "../api";
 import { formatLocalStartDisplay, scheduleStateTone } from "../util";
 import { atWeekday, localFormat, localTimeAt, parseLocalStart, ruleText, scheduleInput, zoneOptions, type ScheduleFormValues } from "../schedule";
+import { useScheduleNotifications } from "../ScheduleNotifications";
 import s from "../release.module.css";
 
 const S = msg.release.schedules;
@@ -80,6 +81,8 @@ function EnvironmentSchedules({ env }: { env: string }) {
   const canExec = perms.has("flow.workflow:execute");
   const canManage = (r: ScheduleRecord) => user?.isAdmin || current.env?.role === "admin" || user?.id === r.ownerId;
   const query = useSchedules(env);
+  const notifications = useScheduleNotifications(env, !perms.error && perms.has("flow.workflow:read"), query.data,
+    (row) => canWrite && !!user?.id && canManage(row));
   const [createOpen, setCreateOpen] = useState(false);
   const [historyTarget, setHistoryTarget] = useState<ScheduleRecord | null>(null);
   const detailQuery = useScheduleDetail(env, historyTarget?.id);
@@ -149,6 +152,7 @@ function EnvironmentSchedules({ env }: { env: string }) {
             canExec && canManage(r) ? { key: "run", label: S.runNow, onClick: () => setRunTarget({ schedule: r }) } : false,
             canWrite && canManage(r) && r.state === "active" ? { key: "pause", label: S.pause, onClick: () => pause.mutate(r.id) } : false,
             canWrite && canManage(r) && r.state === "paused" ? { key: "res", label: S.resume, onClick: () => resume.mutate(r.id) } : false,
+            notifications.action(r.id),
           ]}
         />
       ),
@@ -198,7 +202,7 @@ function EnvironmentSchedules({ env }: { env: string }) {
         filtered={list.filtered}
         onReset={list.reset}
         updatedAt={query.dataUpdatedAt}
-        onRefresh={() => void query.refetch()}
+        onRefresh={() => { void query.refetch(); notifications.refresh(); }}
         refreshing={query.isFetching}
         actions={
           canWrite ? (
@@ -208,6 +212,8 @@ function EnvironmentSchedules({ env }: { env: string }) {
           ) : undefined
         }
       />
+      {notifications.feedback}
+      {notifications.dialog}
       <DataTable<ScheduleRecord>
         columns={cols}
         data={rows}

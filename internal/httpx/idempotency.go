@@ -103,11 +103,26 @@ func (rr *responseRecorder) statusCode() int {
 // - same Idempotency-Key + different request method/path/body -> returns 409 IDEMPOTENCY_CONFLICT
 // - 5xx responses are NOT cached so transient server errors can be retried with the same key.
 func IdempotencyMiddleware(db *sql.DB, ttl time.Duration, requireKey bool, actorScope func(*http.Request) string, next http.HandlerFunc) http.HandlerFunc {
+	return idempotency(db, ttl, requireKey, actorScope, next, nil)
+}
+
+// AtomicIdempotency requires a key and commits the handler's mutation, audit and
+// replay result together. Only successful responses commit. The authenticated
+// caller supplies the scope and the handler must not commit or roll back tx.
+func AtomicIdempotency(db *sql.DB, actorScope func(*http.Request) string, write func(http.ResponseWriter, *http.Request, *sql.Tx)) http.HandlerFunc {
+	return idempotency(db, DefaultIdempotencyTTL, true, actorScope, nil, write)
+}
+
+func idempotency(db *sql.DB, ttl time.Duration, requireKey bool, actorScope func(*http.Request) string, next http.HandlerFunc, write func(http.ResponseWriter, *http.Request, *sql.Tx)) http.HandlerFunc {
 	if ttl <= 0 {
 		ttl = DefaultIdempotencyTTL
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		if db == nil || (r.Method != http.MethodPost && r.Method != http.MethodPut && r.Method != http.MethodPatch && r.Method != http.MethodDelete) {
+			if write != nil {
+				Fail(w, http.StatusServiceUnavailable, "写入服务暂不可用")
+				return
+			}
 			next(w, r)
 			return
 		}
@@ -149,6 +164,16 @@ func IdempotencyMiddleware(db *sql.DB, ttl time.Duration, requireKey bool, actor
 		}
 		scopeKey := actorID + ":" + r.Method + ":" + r.URL.Path
 
+		if write != nil {
+			if actorID == "" {
+				Fail(w, http.StatusUnauthorized, "请先登录")
+				return
+			}
+			digest := sha256.Sum256([]byte(idemKey))
+			idemKey = hex.EncodeToString(digest[:])
+			scopeKey = "atomic:" + scopeKey
+			w.Header().Set("Cache-Control", "no-store")
+		}
 		ctx := r.Context()
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
@@ -174,7 +199,11 @@ WHERE scope_key=$1 AND idem_key=$2`, scopeKey, idemKey).
 			if time.Now().UTC().Before(expiresAt) {
 				_ = tx.Rollback()
 				if savedMethod != r.Method || savedPath != r.URL.Path || savedHash != reqHash {
-					FailCode(w, http.StatusConflict, ErrCodeIdempotencyConflict, "相同 Idempotency-Key 不能用于不同的请求内容", map[string]any{"idempotencyKey": idemKey})
+					var details map[string]any
+					if write == nil {
+						details = map[string]any{"idempotencyKey": idemKey}
+					}
+					FailCode(w, http.StatusConflict, ErrCodeIdempotencyConflict, "相同 Idempotency-Key 不能用于不同的请求内容", details)
 					return
 				}
 				if savedContentType == "" {
@@ -198,14 +227,18 @@ WHERE scope_key=$1 AND idem_key=$2`, scopeKey, idemKey).
 		// Execute handler under the held advisory transaction lock so concurrent identical
 		// submissions serialize cleanly instead of double-executing.
 		rec := newResponseRecorder()
-		next(rec, r)
+		if write != nil {
+			write(rec, r, tx)
+		} else {
+			next(rec, r)
+		}
 		status := rec.statusCode()
 		contentType := rec.Header().Get("Content-Type")
 		if contentType == "" {
 			contentType = "application/json; charset=utf-8"
 		}
 		respBytes := rec.body.Bytes()
-		if status < http.StatusInternalServerError {
+		if status < http.StatusInternalServerError && (write == nil || status >= 200 && status < 300) {
 			if _, insErr := tx.ExecContext(ctx, `
 INSERT INTO api_idempotency_keys(scope_key, idem_key, actor_id, method, path, request_sha256, status_code, content_type, response_body, expires_at)
 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)

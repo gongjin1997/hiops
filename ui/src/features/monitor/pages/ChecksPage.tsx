@@ -17,6 +17,7 @@ import { useListState } from "@/lib/list";
 import { useAction, errorText } from "@/lib/query/action";
 import type { Tone } from "@/lib/status";
 import { monitorApi, monitorKeys, useCheckRuns, useChecks, type CheckDefinition, type CheckInput, type CheckRun } from "../api";
+import { useCheckNotifications } from "../CheckNotifications";
 import s from "../monitor.module.css";
 
 const M = msg.monitor;
@@ -36,6 +37,10 @@ function targetSummary(d: CheckDefinition): string {
 
 export function ChecksPage() {
   const env = useRequiredEnvId();
+  return <EnvironmentChecks key={env} env={env} />;
+}
+
+function EnvironmentChecks({ env }: { env: string }) {
   const perms = usePermissions(env);
   const { env: envObj } = useCurrentEnvironment();
   const isProd = normalizeEnvClass(envObj?.class) === "production";
@@ -46,6 +51,8 @@ export function ChecksPage() {
   const [drawer, setDrawer] = useState<{ item?: CheckDefinition } | null>(null);
   const [runsFor, setRunsFor] = useState<CheckDefinition | null>(null);
   const canWrite = perms.has("observe.check:write");
+
+  const notifications = useCheckNotifications(env, !perms.error && perms.has("observe.metric:read"), checks.data?.items, () => canWrite);
 
   const rows = useMemo(() => {
     const q = list.q.toLowerCase();
@@ -82,16 +89,17 @@ export function ChecksPage() {
       render: (_, r) => <StatusDot tone={verdictTone(r.lastVerdict)}>{C.verdicts[r.lastVerdict ?? "pending"] ?? r.lastVerdict ?? msg.common.empty}</StatusDot>,
     },
     { key: "failures", title: C.cols.failures, width: 120, render: (_, r) => <Mono>{C.failurePair(r.consecutiveFailures, r.alertAfterFailures)}</Mono> },
-    { key: "lastRun", title: C.cols.lastRun, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.lastRunAt} /> },
+    { key: "lastRun", title: C.cols.lastRun, width: TIME_WIDTH, keepWidth: true, priority: 1, render: (_, r) => <Time value={r.lastRunAt} /> },
     {
       key: "ops",
       title: C.cols.actions,
-      width: canWrite ? 210 : 100,
+      width: canWrite ? 210 : notifications.available ? 148 : 100,
       render: (_, r) => (
         <RowActions
           actions={[
             ...(canWrite ? [{ key: "run", label: C.runNow, onClick: () => runNow.mutate(r.id) }] : []),
             { key: "runs", label: C.runsHistory, onClick: () => setRunsFor(r) },
+            notifications.action(r.id),
             ...(canWrite ? [
               { key: "edit", label: M.common.edit, onClick: () => setDrawer({ item: r }) },
               {
@@ -125,10 +133,12 @@ export function ChecksPage() {
         filtered={list.filtered}
         onReset={list.reset}
         updatedAt={checks.dataUpdatedAt}
-        onRefresh={() => void checks.refetch()}
+        onRefresh={() => { void checks.refetch(); notifications.refresh(); }}
         refreshing={checks.isFetching}
         actions={canWrite && <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setDrawer({})}>{C.create}</Button>}
       />
+      {notifications.feedback}
+      {notifications.dialog}
       <DataTable<CheckDefinition>
         columns={columns}
         rowKey={(r) => r.id}

@@ -173,8 +173,7 @@ func RotateAll(ctx context.Context, db *sql.DB, kr *keyring.Keyring, installedEn
 		{"iam_sso_providers", rotateIAMSSOProviders},
 		{"iam_mfa", rotateIAMMFA},
 		{"nodes.script_signing_keys", rotateNodeScriptKeys},
-		{"approval_notification_channels", rotateApprovalChannels},
-		{"approval_webhook_deliveries", rotateApprovalDeliveries},
+		{"notification_channels", rotateNotificationChannels},
 		{"env_integrations", rotateEnvIntegrations},
 	}
 	for _, task := range controlTasks {
@@ -439,7 +438,7 @@ ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED`, len(hdr), hdr, batch)
 	})
 }
 
-func rotateApprovalChannels(ctx context.Context, db *sql.DB, schema string, kr *keyring.Keyring, batch int) (int64, error) {
+func rotateNotificationChannels(ctx context.Context, db *sql.DB, schema string, kr *keyring.Keyring, batch int) (int64, error) {
 	hdr := keyring.Header(kr.Active())
 	return runBatches(ctx, func() (int, error) {
 		tx, err := beginScopedTx(ctx, db, schema, false)
@@ -447,89 +446,46 @@ func rotateApprovalChannels(ctx context.Context, db *sql.DB, schema string, kr *
 			return 0, err
 		}
 		defer tx.Rollback()
-		if ok, err := tableExists(ctx, tx, "approval_notification_channels"); err != nil || !ok {
+		if ok, err := tableExists(ctx, tx, "notification_channels"); err != nil || !ok {
 			return 0, err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT id, secret_enc FROM approval_notification_channels
-WHERE secret_enc IS NOT NULL AND octet_length(secret_enc) > 0
-  AND substring(secret_enc FROM 1 FOR $1) IS DISTINCT FROM $2
-ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED`, len(hdr), hdr, batch)
+		rows, err := tx.QueryContext(ctx, `SELECT id,url_enc,signing_enc FROM notification_channels
+ WHERE (url_enc IS NOT NULL AND substring(url_enc FROM 1 FOR $1) IS DISTINCT FROM $2)
+ OR (signing_enc IS NOT NULL AND substring(signing_enc FROM 1 FOR $1) IS DISTINCT FROM $2)
+ ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED`, len(hdr), hdr, batch)
 		if err != nil {
 			return 0, err
 		}
 		type item struct {
-			id     string
-			sealed []byte
+			id              string
+			target, signing []byte
 		}
 		var todo []item
 		for rows.Next() {
 			var it item
-			if err := rows.Scan(&it.id, &it.sealed); err != nil {
+			if err := rows.Scan(&it.id, &it.target, &it.signing); err != nil {
 				rows.Close()
 				return 0, err
 			}
 			todo = append(todo, it)
 		}
 		rows.Close()
-		if err := rows.Err(); err != nil {
+		if err = rows.Err(); err != nil {
 			return 0, err
 		}
 		for _, it := range todo {
-			owner := "approval-webhook-channel:" + it.id
-			plain, err := kr.Open(owner, it.sealed)
-			if err != nil {
-				return 0, fmt.Errorf("表 %s.approval_notification_channels 记录 id=%s（%s）无法解开，轮换已停止: %w", schema, it.id, owner, err)
+			for prefix, sealed := range map[string]*[]byte{"notification-url:": &it.target, "notification-signing:": &it.signing} {
+				if *sealed == nil || kr.HasActiveHeader(*sealed) {
+					continue
+				}
+				owner := prefix + it.id
+				plain, err := kr.Open(owner, *sealed)
+				if err != nil {
+					return 0, fmt.Errorf("表 %s.notification_channels 记录 id=%s 无法解开，轮换已停止", schema, it.id)
+				}
+				*sealed = kr.Seal(owner, plain)
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE approval_notification_channels SET secret_enc=$2 WHERE id=$1`, it.id, kr.Seal(owner, plain)); err != nil {
-				return 0, err
-			}
-		}
-		return len(todo), tx.Commit()
-	})
-}
-
-func rotateApprovalDeliveries(ctx context.Context, db *sql.DB, schema string, kr *keyring.Keyring, batch int) (int64, error) {
-	hdr := keyring.Header(kr.Active())
-	return runBatches(ctx, func() (int, error) {
-		tx, err := beginScopedTx(ctx, db, schema, false)
-		if err != nil {
-			return 0, err
-		}
-		defer tx.Rollback()
-		if ok, err := tableExists(ctx, tx, "approval_webhook_deliveries"); err != nil || !ok {
-			return 0, err
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT id, channel_id, secret_enc FROM approval_webhook_deliveries
-WHERE secret_enc IS NOT NULL AND octet_length(secret_enc) > 0
-  AND substring(secret_enc FROM 1 FOR $1) IS DISTINCT FROM $2
-ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED`, len(hdr), hdr, batch)
-		if err != nil {
-			return 0, err
-		}
-		type item struct {
-			id, channelID string
-			sealed        []byte
-		}
-		var todo []item
-		for rows.Next() {
-			var it item
-			if err := rows.Scan(&it.id, &it.channelID, &it.sealed); err != nil {
-				rows.Close()
-				return 0, err
-			}
-			todo = append(todo, it)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return 0, err
-		}
-		for _, it := range todo {
-			owner := "approval-webhook-channel:" + it.channelID
-			plain, err := kr.Open(owner, it.sealed)
-			if err != nil {
-				return 0, fmt.Errorf("表 %s.approval_webhook_deliveries 记录 id=%s（%s）无法解开，轮换已停止: %w", schema, it.id, owner, err)
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE approval_webhook_deliveries SET secret_enc=$2 WHERE id=$1`, it.id, kr.Seal(owner, plain)); err != nil {
+			if _, err = tx.ExecContext(ctx, `UPDATE notification_channels SET url_enc=$2,signing_enc=$3 WHERE id=$1`, it.id, it.target, it.signing); err != nil {
 				return 0, err
 			}
 		}

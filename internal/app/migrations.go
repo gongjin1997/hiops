@@ -40,6 +40,7 @@ import (
 	"hiops/internal/node/peerprobe"
 	"hiops/internal/node/salt"
 	"hiops/internal/node/saltjob"
+	"hiops/internal/notification"
 	"hiops/internal/observe"
 	"hiops/internal/ops"
 	"hiops/internal/ops/jobsapi"
@@ -247,6 +248,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 173, Name: "容器服务按环境清单修订、渲染快照与计划绑定摘要（P5-20 第 4 项 / B24）", DDL: k8s.ManifestRevisionsSchema, PerEnvironment: false},
 		{Version: 174, Name: "删除交付工程已停用的暂停点服务列（D29）", DDL: workflow.DropPausePointsSchema, PerEnvironment: false},
 		{Version: 175, Name: "定时任务支持每周执行", DDL: flow.WeeklyScheduleSchema, PerEnvironment: false},
+		{Version: 176, Name: "平台通知渠道、环境绑定与异步投递", DDL: notification.Schema, PerEnvironment: false},
 	}
 }
 

@@ -13,6 +13,13 @@ import (
 	"hiops/internal/store"
 )
 
+// LockNotificationCheck serializes subscription changes with check finalization
+// and deletion, and verifies the check belongs to this environment.
+func LockNotificationCheck(ctx context.Context, tx *sql.Tx, project, id string) error {
+	var found bool
+	return tx.QueryRowContext(ctx, `SELECT true FROM observe_checks WHERE project_id=$1 AND id=$2 FOR UPDATE`, project, id).Scan(&found)
+}
+
 // ListChecksTx lists check definitions inside an existing transaction.
 func ListChecksTx(ctx context.Context, tx *sql.Tx, project, scopeType, scopeID, stage string) ([]CheckDefinition, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id,project_id,scope_type,scope_id,stage,name,check_type,executor,status,config,

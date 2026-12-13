@@ -328,6 +328,16 @@ func lockSchedule(ctx context.Context, tx *sql.Tx, project, id string) (Schedule
 	return scanScheduleRecord(tx.QueryRowContext(ctx, `SELECT `+scheduleFields+scheduleJoin+` WHERE s.project_id=$1 AND s.id=$2 FOR UPDATE OF s`, project, id))
 }
 
+// LockNotificationSchedule shares the same source lock and management rules
+// as launching an occurrence. Readers pass an empty actor after authorization.
+func LockNotificationSchedule(ctx context.Context, tx *sql.Tx, project, id, writer string) error {
+	schedule, err := lockSchedule(ctx, tx, project, id)
+	if err != nil || writer == "" {
+		return err
+	}
+	return authorizeScheduleManager(ctx, tx, schedule, writer)
+}
+
 func authorizeScheduleManager(ctx context.Context, tx *sql.Tx, schedule ScheduleRecord, actor string) error {
 	var isAdmin bool
 	var role string

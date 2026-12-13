@@ -1,0 +1,166 @@
+package notification
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"time"
+
+	"github.com/lib/pq"
+	"hiops/internal/notification/channelinput"
+	"hiops/internal/scheduler"
+)
+
+const KindWebhook = "notification.webhook"
+const maxAttempts = 3
+
+type delivery struct {
+	ID, Project, Purpose, Source, Event, Version string
+	revision                                     int64
+	channel                                      storedChannel
+}
+
+func (s *Service) RegisterScheduledTasks(r *scheduler.Runner) error {
+	return r.Register(scheduler.Registration{
+		Kind:    scheduler.Kind{Name: KindWebhook, PollInterval: time.Second, Lease: 30 * time.Second, Workers: 2, PerEnv: 2},
+		Produce: enqueue, Handle: s.deliver,
+	})
+}
+
+// Outbox claims and their scheduler records commit together. A failed producer
+// leaves the original events available for the next polling cycle.
+func enqueue(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, `UPDATE notification_deliveries SET enqueued=true WHERE seq IN (
+ SELECT seq FROM notification_deliveries WHERE NOT enqueued AND status='pending'
+ ORDER BY seq LIMIT 100 FOR UPDATE SKIP LOCKED) RETURNING id,project_id`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var inputs []scheduler.EnqueueInput
+	for rows.Next() {
+		var item scheduler.EnqueueInput
+		if err = rows.Scan(&item.DedupeKey, &item.Env); err != nil {
+			return err
+		}
+		item.Kind = KindWebhook
+		inputs = append(inputs, item)
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	for _, item := range inputs {
+		if _, _, err = scheduler.Enqueue(ctx, tx, item); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Service) deliver(ctx context.Context, task *scheduler.Task) error {
+	err := s.process(ctx, task)
+	if err != nil && !errors.Is(err, scheduler.ErrLeaseLost) {
+		// Errors crossing the scheduler boundary are persisted and logged.
+		return errors.New("通知队列暂不可用，请稍后检查")
+	}
+	return err
+}
+
+func (s *Service) process(ctx context.Context, task *scheduler.Task) error {
+	d := delivery{ID: task.DedupeKey}
+	c := &d.channel
+	var status string
+	err := s.DB.QueryRowContext(ctx, `SELECT d.project_id,d.purpose,d.source_id,d.event,d.event_version,d.status,d.channel_revision,
+ c.id,c.revision,c.kind,c.enabled,c.purposes,c.url_enc,c.signing_enc
+ FROM notification_deliveries d JOIN notification_channels c ON c.id=d.channel_id
+ WHERE d.id=$1 AND coalesce(nullif(d.project_id,''),$2)=$3`, d.ID, scheduler.PlatformEnv, task.Env).
+		Scan(&d.Project, &d.Purpose, &d.Source, &d.Event, &d.Version, &status, &d.revision,
+			&c.ID, &c.Revision, &c.Kind, &c.Enabled, pq.Array(&c.Purposes), &c.urlEnc, &c.signingEnc)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && status != "pending" {
+		return task.CompleteDB(ctx, s.DB)
+	}
+	if err != nil {
+		return err
+	}
+	if task.ExternalRef != "" {
+		return s.finish(ctx, task, d, uncertain)
+	}
+	c.HasURL = len(c.urlEnc) > 0
+	available := channelinput.EvaluateTestable(c.state())
+	if d.Purpose != "test" {
+		available = channelinput.EvaluateAvailability(c.state(), d.Purpose)
+	}
+	if c.Revision != d.revision || !available.Available {
+		return s.cancel(ctx, task, d)
+	}
+	client, request, err := s.prepare(ctx, d)
+	if err != nil {
+		return s.finish(ctx, task, d, failed(err.Error()))
+	}
+	// A crash from here to result commit is uncertain. Fence this attempt before
+	// the network call and re-check versions after DNS/policy resolution.
+	if err = task.StartExternal(ctx, s.DB, d.ID); err != nil {
+		return err
+	}
+	var valid bool
+	err = s.DB.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM notification_deliveries d
+ JOIN notification_channels c ON (c.id,c.revision)=(d.channel_id,d.channel_revision)
+ LEFT JOIN notification_bindings b ON (b.project_id,b.purpose,b.source_id,b.revision)=(d.project_id,d.purpose,d.source_id,d.binding_revision)
+ WHERE d.id=$1 AND d.status='pending' AND c.enabled AND
+ (d.purpose='test' OR (b.instance_id=d.binding_instance AND d.purpose=ANY(c.purposes) AND c.id=ANY(b.channel_ids) AND d.event=ANY(b.events))))`, d.ID).Scan(&valid)
+	if err != nil {
+		return err
+	}
+	if !valid {
+		return s.cancel(ctx, task, d)
+	}
+	return s.finish(ctx, task, d, send(client, request))
+}
+
+func (s *Service) cancel(ctx context.Context, task *scheduler.Task, d delivery) error {
+	result := failed("渠道或绑定已变更，本次发送已取消")
+	if d.Purpose != "test" {
+		result.status = "cancelled"
+	}
+	return s.finish(ctx, task, d, result)
+}
+
+func (s *Service) finish(ctx context.Context, task *scheduler.Task, d delivery, result outcome) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// Only an explicit negative response permits another business attempt.
+	// Tests run once. No-response and takeover cases go to reconciliation.
+	switch {
+	case result.retry && d.Purpose != "test" && task.Attempt < maxAttempts:
+		result.status = "pending"
+		err = task.RetryClearExternal(ctx, tx, time.Second<<uint(task.Attempt-1), errors.New(result.message))
+	case result.status == "unknown":
+		err = task.Reconcile(ctx, tx, result.message)
+	case result.status == "failed":
+		err = task.Fail(ctx, tx, errors.New(result.message))
+	default:
+		err = task.Complete(ctx, tx)
+	}
+	if err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE notification_deliveries SET status=$2,message=$3,attempts=$4,
+ finished_at=CASE WHEN $2='pending' THEN NULL ELSE clock_timestamp() END
+ WHERE id=$1 AND status='pending'`, d.ID, result.status, result.message, task.Attempt)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return scheduler.ErrLeaseLost
+	}
+	return tx.Commit()
+}

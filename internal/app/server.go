@@ -50,6 +50,7 @@ import (
 	"hiops/internal/node/enroll"
 	"hiops/internal/node/saltapi"
 	"hiops/internal/node/saltjob"
+	"hiops/internal/notification"
 	"hiops/internal/objectstore"
 	"hiops/internal/observe"
 	"hiops/internal/openapi"
@@ -1236,6 +1237,20 @@ func (s *Server) WorkflowService() *workflow.Service {
 	return root.wfSvc
 }
 
+func (s *Server) NotificationService() *notification.Service {
+	root := s.platformServer()
+	return &notification.Service{
+		DB: root.DB, IAM: root.IAMService(), CredentialKey: root.options.Delivery.CredentialKey,
+		Policy: func(ctx context.Context, tx *sql.Tx) (outbound.OutboundPolicy, error) {
+			if tx != nil {
+				return environment.ReadOutboundPolicyTx(ctx, tx)
+			}
+			return environment.ReadOutboundPolicyStrict(ctx, root.DB)
+		},
+		CheckSource: observe.LockNotificationCheck, ScheduleSource: flow.LockNotificationSchedule,
+	}
+}
+
 func (s *Server) ObserveService() *observe.Service {
 	iamSvc := s.IAMService()
 	root := s.platformServer()
@@ -1512,6 +1527,7 @@ func (s *Server) buildHandler() http.Handler {
 	flowSvc.RegisterSchedules(m)
 	observeSvc := s.ObserveService()
 	observeSvc.RegisterRoutes(m)
+	s.NotificationService().RegisterRoutes(m, s.routes)
 	s.registerSchedulerRoutes(m)
 	upgrade.LeftoverAPI{
 		DB:               s.DB,

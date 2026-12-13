@@ -132,7 +132,7 @@ it("现场设置异步到达时更新尚未手动选择的时区与日期，保�
   late.resolve(Response.json({ site: { timezone: "Pacific/Kiritimati" } }));
   await dialog.findByText(/每周一 00:35/);
   expect(dialog.getByDisplayValue("夜间任务")).toBeTruthy();
-  expect(dialog.getByDisplayValue("2027-01-04 00:35")).toBeTruthy();
+  expect(await dialog.findByDisplayValue("2027-01-04 00:35")).toBeTruthy();
 });
 
 it("手选时区和星期优先，现场设置晚到不覆盖", async () => {

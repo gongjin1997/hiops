@@ -1,6 +1,16 @@
-// 集成配置（DESIGN.md 7.10，P3）：左栏分组导航承载 8 个配置分区，每项右侧一个状态点（未配置、已配置未测试、测试通过、测试失败）。
+// 集成配置（DESIGN.md 7.10，P3）：左栏分组导航承载常驻配置分区和已开放的通知渠道，每项右侧一个状态点（未配置、已配置未测试、测试通过、测试失败）。
 // 不另设“状态总览”：状态直接挂在导航上，测试连接和结果在各分区里；旧地址 overview 转到对象存储。
-import { Navigate, useParams } from "react-router";
+import { Navigate, useLocation, useParams } from "react-router";
+import { Button, Skeleton } from "antd";
+import { Notice } from "@/components/Notice/Notice";
+import { BlockState, ForbiddenState } from "@/components/States/States";
+import { CopyText } from "@/components/Display/Display";
+import { isApiError } from "@/lib/request/errors";
+import { notify as N } from "../integrationMessages.json";
+import { useNotificationChannels } from "../useNotificationChannels";
+import { errorNumber, summaryStatus } from "../notifications";
+import { NotificationSection } from "../sections/NotificationSection";
+import s from "../admin.module.css";
 import { msg } from "@/i18n";
 import { Pane, SplitCard } from "@/components/Card/Card";
 import { NotFound } from "@/components/Guard/Guard";
@@ -46,13 +56,19 @@ const RANK: Record<string, number> = { test_failed: 3, configured_untested: 2, c
 export function IntegrationsPage() {
   const { section = "storage" } = useParams();
   const status = useIntegrationsStatus();
+  const { state } = useLocation();
+  const model = useNotificationChannels(isApiError(status.error) && status.error.status === 403);
+  const notify = section === "notify";
+  const denied = model.denied;
+  const visible = !denied && !!model.list;
   const known = SECTIONS.includes(section as IntegrationSection);
   const sec = section as IntegrationSection;
 
-  usePageCrumbs([known && { label: T[sec] }]);
+  usePageCrumbs([known ? { label: T[sec] } : notify && visible && { label: N.title }]);
 
   if (section === "overview") return <Navigate to={`${base}/storage`} replace />;
-  if (!known) return <NotFound />;
+  if (notify && model.unavailable && !denied) return <Navigate to={`${base}/storage`} replace state={{ notifyClosed: true }} />;
+  if (!known && !notify) return <NotFound />;
 
   const statusOf = (key: IntegrationSection): { tone: Tone; label: string } | undefined => {
     const all = status.data?.integrations;
@@ -65,6 +81,16 @@ export function IntegrationsPage() {
   };
   const item = (key: IntegrationSection) => ({ key, label: T[key], to: `${base}/${key}`, status: statusOf(key) });
 
+  const summary = model.list && !model.error && !status.error && !model.refreshing && !status.isFetching
+    ? summaryStatus(status.data?.integrations?.notify?.status, model.list.items,
+      !!model.attempt && (model.attempt.busy || model.attempt.result?.status !== "succeeded"))
+    : undefined;
+  const notificationItems = visible ? [{
+    key: "notify", label: N.title, to: `${base}/notify`,
+    status: summary ? { tone: integrationTone(summary), label: SL[summary] } : undefined,
+  }] : [];
+  const retry = <Button size="small" onClick={() => void model.refresh()} loading={model.refreshing}>{msg.common.retry}</Button>;
+  const requestId = errorNumber(model.error);
   return (
     <SplitCard>
       <Pane width="side">
@@ -73,11 +99,19 @@ export function IntegrationsPage() {
           active={sec}
           groups={[
             { items: [item("storage"), item("registry"), item("delivery"), item("salt"), item("upstreams")] },
-            { items: [item("sso"), item("security"), item("runtime")] },
+            { items: [item("sso"), ...notificationItems, item("security"), item("runtime")] },
           ]}
         />
+        {!notify && !denied && !!model.error && <Notice type="error" action={retry}>{N.unavailable}</Notice>}
       </Pane>
       <Pane>
+        {sec === "storage" && state?.notifyClosed && <Notice>{N.closed}</Notice>}
+        {notify && (
+          denied ? <ForbiddenState description={N.denied} /> :
+          model.list ? <NotificationSection model={model} list={model.list} summary={summary} statusError={!!status.error} /> :
+          model.error ? <BlockState title={msg.common.errors.readFailed} description={<>{N.unavailable} {requestId && <CopyText value={requestId} />}</>} action={retry} /> :
+          <div className={s.section} aria-busy aria-label={msg.common.loading}><Skeleton active paragraph={{ rows: 5 }} /></div>
+        )}
         {sec === "storage" && <IntegrationsStorageSection />}
         {sec === "registry" && <IntegrationsRegistrySection />}
         {sec === "delivery" && <IntegrationsDeliverySection />}

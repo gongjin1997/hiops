@@ -193,6 +193,20 @@ func ReadOutboundPolicyStrict(ctx context.Context, db *sql.DB) (outbound.Outboun
 	if db == nil {
 		return outbound.OutboundPolicy{Strict: true}, errors.New("database handle is nil")
 	}
+	return readOutboundPolicyStrict(ctx, db)
+}
+
+// ReadOutboundPolicyTx uses the caller's connection during an atomic save.
+func ReadOutboundPolicyTx(ctx context.Context, tx *sql.Tx) (outbound.OutboundPolicy, error) {
+	if tx == nil {
+		return outbound.OutboundPolicy{Strict: true}, errors.New("database transaction is nil")
+	}
+	return readOutboundPolicyStrict(ctx, tx)
+}
+
+func readOutboundPolicyStrict(ctx context.Context, db interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}) (outbound.OutboundPolicy, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}

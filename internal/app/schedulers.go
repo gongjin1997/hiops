@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"hiops/internal/approval"
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/delivery/engineering"
 	"hiops/internal/delivery/kitting"
@@ -243,9 +242,7 @@ func (s *Server) SchedulerRunnerWithOwner(owner string) *scheduler.Runner {
 			return s.ReleaseService().SweepReleaseProject(ctx, project)
 		},
 	}))
-	logReg("approval", approval.RegisterScheduledTasks(r, func(ctx context.Context, task *scheduler.Task) error {
-		return s.ApprovalService().DeliverWebhookTask(ctx, task)
-	}))
+	logReg("notification", s.NotificationService().RegisterScheduledTasks(r))
 	logReg("retention", retention.RegisterScheduledTasks(r, retention.ScheduledTasksDeps{
 		ControlDB: s.DB,
 		RunSweep: func(ctx context.Context) error {

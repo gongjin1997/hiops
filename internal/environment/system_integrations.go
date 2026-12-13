@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"hiops/internal/iam/perm"
+	"hiops/internal/notification"
 	"hiops/internal/outbound"
 	"hiops/internal/retention"
 )
@@ -61,7 +62,7 @@ type integrationStatusEntry struct {
 // readSystemIntegrationsStatus returns a sanitized, single-source operational
 // overview computed strictly from live database configuration tables
 // (env_integrations, ops_obsconfig_t, environment_registry, master_configs,
-// gateway_upstreams, iam_sso_providers, approval_notification_channels, system_settings).
+// gateway_upstreams, iam_sso_providers, notification_channels, system_settings).
 // No credentials, tokens, or secrets are ever exposed.
 func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.IAM.Actor(w, r); !ok {
@@ -96,7 +97,11 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 	saltMasterCount := s.countActiveSaltMasters(ctx)
 	envUpstreamCount := s.countActiveGatewayUpstreams(ctx)
 	ssoEnabledCount, ssoKind := s.readSSOIntegrationState(ctx)
-	notifyEnabledCount, notifyLastStatus, notifyLastMsg, notifyLastAt := s.readNotifyIntegrationState(ctx)
+	notifyEnabledCount, notifyLastStatus, notifyLastMsg, notifyLastAt, err := notification.IntegrationState(ctx, s.controlDB())
+	if err != nil {
+		httpx.Fail(w, 500, "读取通知渠道状态失败，请稍后重试")
+		return
+	}
 
 	secView, _ := s.loadSecuritySettingsView(ctx)
 	saltView, _ := s.loadSaltSettingsView(ctx)
@@ -358,7 +363,7 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 			"metadataBlocked": true,
 			"guardWired": []string{
 				"sendAPI", "objectStore", "registry", "serviceCheck",
-				"approvalWebhook", "componentURL", "fileSignature",
+				"notificationWebhook", "componentURL", "fileSignature",
 				"saltMaster", "gatewayUpstream", "ssoOIDC", "k8sCluster",
 			},
 		},
@@ -411,31 +416,6 @@ func (s *Service) readSSOIntegrationState(ctx context.Context) (int, string) {
 	var kind string
 	_ = s.DB.QueryRowContext(ctx, `SELECT count(*), coalesce(min(kind), '') FROM iam_sso_providers WHERE enabled = true`).Scan(&count, &kind)
 	return count, kind
-}
-
-func (s *Service) readNotifyIntegrationState(ctx context.Context) (int, string, string, *time.Time) {
-	var count int
-	_ = s.DB.QueryRowContext(ctx, `SELECT count(*) FROM approval_notification_channels WHERE enabled = true`).Scan(&count)
-	if count == 0 {
-		return 0, "untested", "", nil
-	}
-	var status, errMsg string
-	var updatedAt time.Time
-	err := s.DB.QueryRowContext(ctx, `SELECT status, coalesce(last_error, ''), updated_at
-FROM approval_webhook_deliveries
-ORDER BY updated_at DESC, id DESC LIMIT 1`).Scan(&status, &errMsg, &updatedAt)
-	if err != nil {
-		return count, "untested", "", nil
-	}
-	t := updatedAt.UTC()
-	switch status {
-	case "delivered":
-		return count, "passed", "最近投递成功", &t
-	case "failed":
-		return count, "failed", errMsg, &t
-	default:
-		return count, "untested", "", &t
-	}
 }
 
 func (s *Service) listSanitizedObjectStoreRepos(ctx context.Context) []objectStoreRepoSummary {

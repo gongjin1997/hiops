@@ -37,7 +37,7 @@ type PurgeReport struct {
 // PurgePlatform enforces retention across control-plane tables:
 //   - unified audit partitions (audit_platform_logs, audit_env_events, >=180 days)
 //   - service check runs & results (observe_check_runs cascades to observe_check_results) + observe_check_minute_stats
-//   - terminal approval webhook deliveries (approval_webhook_deliveries)
+//   - terminal notification deliveries, preserving each current channel test
 //   - control-plane in-app notifications (approval_notifications)
 //
 // Every non-empty purge runs in short non-blocking batches (FOR UPDATE SKIP LOCKED)
@@ -102,16 +102,19 @@ func PurgePlatform(ctx context.Context, db *sql.DB, policy Policy, now time.Time
 		report.Records = append(report.Records, rec)
 	}
 
-	// 3. Approval webhook deliveries (only settled deliveries; pending retries are preserved).
+	// 3. Retain the current channel test until it is superseded or reconfigured.
 	webhookCutoff := now.AddDate(0, 0, -policy.WebhookDeliveryDays)
-	if rec, err := purgeBatchedControl(ctx, db, "approval_webhook_deliveries", webhookCutoff, batchSize,
-		`DELETE FROM approval_webhook_deliveries t WHERE ctid IN (
-  SELECT ctid FROM approval_webhook_deliveries
-  WHERE status IN ('delivered', 'failed', 'reconcile') AND updated_at < $1
-  ORDER BY updated_at ASC, id ASC
-  LIMIT $2 FOR UPDATE SKIP LOCKED
-) RETURNING row_to_json(t)::text`); err != nil {
-		errs = append(errs, fmt.Errorf("审批 Webhook 投递记录清理: %w", err))
+	if rec, err := purgeBatchedControl(ctx, db, "notification_deliveries", webhookCutoff, batchSize,
+		`DELETE FROM notification_deliveries t WHERE seq IN (
+ SELECT d.seq FROM notification_deliveries d
+ WHERE d.status<>'pending' AND d.finished_at<$1
+ AND (d.purpose<>'test' OR NOT EXISTS(
+ SELECT 1 FROM notification_channels c WHERE (c.id,c.revision)=(d.channel_id,d.channel_revision)
+ AND d.seq=(SELECT max(latest.seq) FROM notification_deliveries latest
+ WHERE latest.channel_id=c.id AND latest.channel_revision=c.revision AND latest.purpose='test')))
+ ORDER BY d.finished_at,d.seq LIMIT $2 FOR UPDATE OF d SKIP LOCKED
+ ) RETURNING row_to_json(t)::text`); err != nil {
+		errs = append(errs, fmt.Errorf("通知投递记录清理: %w", err))
 	} else if rec.Rows > 0 {
 		report.Records = append(report.Records, rec)
 	}
