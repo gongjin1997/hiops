@@ -1,6 +1,8 @@
 // 交付管理接口与 React Query 封装（全部直连后端 /api/v1，不编造路径）。
 import { useQuery } from "@tanstack/react-query";
+import { msg } from "@/i18n";
 import { api, apiUrl, enc, itemsOf, newIdempotencyKey } from "@/lib/request/client";
+import { isApiError } from "@/lib/request/errors";
 import { envApi } from "@/lib/env";
 import type { RawStepNode } from "./util";
 
@@ -22,7 +24,8 @@ export const deliveryKeys = {
   serviceParams: (env: string) => [env, "delivery", "service-params"] as const,
   specParams: (env: string) => [env, "delivery", "spec-params"] as const,
   paramHistory: (env: string, category: string, q: string) => [env, "delivery", "param-history", category, q] as const,
-  precheck: (env: string, versionId: string) => [env, "delivery", "precheck", versionId] as const,
+  prechecks: (env: string, projectId: string) => [env, "delivery", "precheck", projectId] as const,
+  precheck: (env: string, projectId: string, versionId: string) => [...deliveryKeys.prechecks(env, projectId), versionId] as const,
   inventory: (env: string, product: string, serviceName: string) => [env, "delivery", "inventory", product, serviceName] as const,
   runningSpecs: (env: string, product: string) => [env, "delivery", "running-specs", product] as const,
   rulesets: (env: string) => [env, "delivery", "rulesets"] as const,
@@ -191,7 +194,8 @@ export interface AcceptanceReport {
   product: string;
   scenario: string;
   versionId: string;
-  version: string;
+  version?: string;
+  snapshot?: { version?: string; rollbackVersions?: { versionId: string; version: string }[] };
   manifestDigest: string;
   planDigest: string;
   reportDigest: string;
@@ -239,7 +243,11 @@ export const useProjects = (env: string) =>
 export const useProject = (env: string, id: string | undefined) =>
   useQuery({
     queryKey: deliveryKeys.project(env, id ?? ""),
-    queryFn: () => api.get<DeliveryProject>(envApi(env, `/delivery/projects/${enc(id ?? "")}`)),
+    queryFn: async ({ signal }) => {
+      const project = await api.get<DeliveryProject>(envApi(env, `/delivery/projects/${enc(id ?? "")}`), { signal });
+      if (project.envId !== env || project.id !== id) throw new Error(msg.delivery.detail.wrongProject);
+      return project;
+    },
     enabled: !!id,
   });
 
@@ -274,7 +282,11 @@ export const executeProjectAction = (
 export const useAcceptanceReport = (env: string, id: string | undefined, enabled: boolean) =>
   useQuery({
     queryKey: deliveryKeys.report(env, id ?? ""),
-    queryFn: () => api.get<AcceptanceReport>(envApi(env, `/delivery/projects/${enc(id ?? "")}/acceptance-report`)),
+    queryFn: async ({ signal }) => {
+      const report = await api.get<AcceptanceReport>(envApi(env, `/delivery/projects/${enc(id ?? "")}/acceptance-report`), { signal });
+      if (report.envId !== env || report.projectId !== id) throw new Error(msg.delivery.detail.wrongProject);
+      return report;
+    },
     enabled: enabled && !!id,
     retry: false,
   });
@@ -733,17 +745,21 @@ export const useDeliveryParamHistory = (env: string, category: string, q: string
     enabled: enabled && !!env,
   });
 
-export const useLatestPrecheck = (env: string, versionId: string | undefined, enabled = true) =>
+export const useLatestPrecheck = (env: string, projectId: string, versionId: string) =>
   useQuery({
-    queryKey: deliveryKeys.precheck(env, versionId ?? ""),
-    queryFn: async () => {
+    queryKey: deliveryKeys.precheck(env, projectId, versionId),
+    queryFn: async ({ signal }) => {
       try {
-        return await api.get<PrecheckRun>(envApi(env, "/site/prechecks/latest"), { query: { versionId } });
-      } catch {
-        return null;
+        const run = await api.get<PrecheckRun>(envApi(env, "/site/prechecks/latest"), { query: { versionId }, signal });
+        if (run.envId !== env || run.versionId !== versionId || !run.id) throw new Error(msg.delivery.precheck.wrongRun);
+        return run;
+      } catch (error) {
+        if (isApiError(error) && error.status === 404 && (!error.code || error.code === "NOT_FOUND")) return null;
+        throw error;
       }
     },
-    enabled: enabled && !!versionId,
+    enabled: !!env && !!projectId && !!versionId.trim(),
+    staleTime: 0,
     retry: false,
   });
 

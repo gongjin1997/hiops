@@ -4,19 +4,20 @@ import { Link, useNavigate } from "react-router";
 import { Button, Checkbox, Form, Input, Segmented } from "antd";
 import { msg } from "@/i18n";
 import { DataTable, LOADED, RowActions, type Column } from "@/components/DataTable/DataTable";
-import { CopyText, Duration, Mono, Person, Time } from "@/components/Display/Display";
-import { HexGrid, HexLegend, hexSizeFor, type HexGroup } from "@/components/Hex/HexGrid";
+import { CopyText, Duration, Mono, PathText, Person, Time } from "@/components/Display/Display";
+import { HexGrid, HexLegend, hexSizeFor, hexStates, type HexGroup } from "@/components/Hex/HexGrid";
 import { Descriptions, KeyValueStrip } from "@/components/Info/Info";
 import { HStack, SectionTitle, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
 import { useConfirm } from "@/components/Overlay/Confirm";
 import { FormDrawer, FormModal, ReasonModal } from "@/components/Overlay/Forms";
 import { SegmentBar } from "@/components/Progress/Progress";
-import { EmptyState } from "@/components/States/States";
+import { EmptyState, ErrorState } from "@/components/States/States";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { SearchInput } from "@/components/Toolbar/Toolbar";
 import { envHref } from "@/lib/env";
-import { useAction } from "@/lib/query/action";
+import { useProjectAction } from "../projectActions";
+import { VersionPrecheck } from "./VersionPrecheck";
 import { enc } from "@/lib/request/client";
 import {
   acceptanceReportUrl,
@@ -25,33 +26,24 @@ import {
   generateProjectPlan,
   registerVersionArtifacts,
   registerVersionScripts,
-  runSitePrecheck,
   signoffAcceptanceReport,
   updateProjectConfig,
   useAcceptanceReport,
-  useLatestPrecheck,
   useLiveInventory,
   useProductVersion,
   useSitePlan,
   useVersionScripts,
-  waivePrecheckItem,
   type DeliveryProject,
   type PlanItem,
-  type PrecheckItem,
   type VersionScriptStatus,
 } from "../api";
-import { checkStatusTone, execStatusTone, findDownstreamServices, isPrecheckWaivable, planItemRemark, precheckStatusTone, tierOrder, verifyPassRate } from "../util";
+import {
+  acceptanceVersion, awaitingManualRemoval, checkStatusTone, execStatusTone, findDownstreamServices, findStepNode, projectAllows, projectPrechecks, projectReadOnly,
+  planProgress, planRows, tierOrder, verifyPassRate, type PlanRow,
+} from "../util";
 import s from "../delivery.module.css";
 
 const D = msg.delivery;
-
-function countHexStates(groups: HexGroup[]): Record<string, number> {
-  const counts: Record<string, number> = {};
-  for (const g of groups) {
-    for (const it of g.items) counts[it.state] = (counts[it.state] ?? 0) + 1;
-  }
-  return counts;
-}
 
 interface StepBodyProps {
   env: string;
@@ -63,11 +55,12 @@ interface StepBodyProps {
 }
 
 export function ProjectStepBody({ env, project, stepKey, canWrite, canExec, canRegisterScript }: StepBodyProps) {
+  const writable = !projectReadOnly(project);
   if (stepKey === "scene_confirm") {
-    return <SceneConfirmStep env={env} project={project} canWrite={canWrite} />;
+    return <SceneConfirmStep env={env} project={project} canWrite={canWrite && projectAllows(project, "plan")} />;
   }
   if (stepKey === "version_scripts") {
-    return <VersionScriptsStep env={env} project={project} canRegister={canRegisterScript} canWrite={canWrite} />;
+    return <VersionScriptsStep env={env} project={project} canRegister={canRegisterScript && writable} canWrite={canWrite && writable} />;
   }
   if (stepKey === "site_plan_params") {
     return <SitePlanVerifyStep env={env} project={project} />;
@@ -87,19 +80,18 @@ export function ProjectStepBody({ env, project, stepKey, canWrite, canExec, canR
 // ───────────── 1. 场景确认 ─────────────
 
 function SceneConfirmStep({ env, project, canWrite }: { env: string; project: DeliveryProject; canWrite: boolean }) {
-  const version = useProductVersion(project.targetVersionId || undefined);
-  const inventory = useLiveInventory(env, project.product, "", project.scenario === "rollback");
+  const rollback = project.scenario === "rollback";
+  const version = useProductVersion(rollback && project.targetVersion ? undefined : project.targetVersionId || undefined);
+  const inventory = useLiveInventory(env, project.product, "", rollback && !projectReadOnly(project));
   const [search, setSearch] = useState("");
   const allNames = useMemo(() => (version.data?.services ?? []).map((sv) => sv.name), [version.data]);
   const [picked, setPicked] = useState<string[] | null>(null);
   const selected = picked ?? (project.selectedServices?.length ? project.selectedServices : allNames);
 
-  const saveCfg = useAction((services: string[]) => updateProjectConfig(env, project.id, { selectedServices: services }), {
-    invalidate: [deliveryKeys.project(env, project.id)],
+  const saveCfg = useProjectAction(env, project.id, (services: string[]) => updateProjectConfig(env, project.id, { selectedServices: services }), {
     success: D.scene.saved,
   });
-  const genPlan = useAction(() => generateProjectPlan(env, project.id), {
-    invalidate: [deliveryKeys.project(env, project.id)],
+  const genPlan = useProjectAction(env, project.id, () => generateProjectPlan(env, project.id), {
     success: D.detail.actionDone.plan,
   });
 
@@ -123,25 +115,52 @@ function SceneConfirmStep({ env, project, canWrite }: { env: string; project: De
     setPicked([...set]);
   };
 
-  if (project.scenario === "rollback") {
-    const rows = (inventory.data ?? []).filter((it) => it.previousVersion);
+  if (rollback && projectReadOnly(project)) {
+    return (
+      <DataTable
+        columns={[
+          { key: "svc", title: D.scene.rollbackCols.service, dataIndex: "serviceName" },
+          { key: "tgt", title: D.run.cols.target, priority: 1, render: (_, r) => <PathText value={r.target} /> },
+          { key: "cur", title: D.precheck.planCols.from, width: 120, priority: 1, render: (_, r) => <Mono>{r.fromVersion || msg.common.empty}</Mono> },
+          { key: "to", title: D.scene.rollbackCols.target, width: 120, priority: 1, render: (_, r) => <Mono>{r.targetVersion || msg.common.empty}</Mono> },
+          planNote,
+        ]}
+        data={planRows(project)}
+        rowKey={(r) => r.id}
+        query={LOADED}
+        empty={{ title: D.precheck.planEmpty }}
+      />
+    );
+  }
+  if (rollback) {
+    // 工程可指定跨版本回滚。默认回滚已生成计划时按服务和目标匹配，避免混版主机相互借用版本。
+    const instanceKey = (it: Pick<PlanItem, "serviceName" | "targetKey">) => JSON.stringify([it.serviceName, it.targetKey]);
+    const planned = new Map(planRows(project)
+      .filter((it) => it.action === "rollback" && it.toVersion)
+      .map((it) => [instanceKey(it), it.toVersion]));
+    const explicit = project.targetVersion || (project.targetVersionId && version.data?.version);
+    const rows = (inventory.data ?? []).map((it) => ({
+      ...it,
+      rollbackTo: explicit || planned.get(instanceKey(it)) || (project.targetVersionId ? msg.common.empty : it.previousVersion),
+    })).filter((it) => it.rollbackTo);
     return (
       <VStack gap={16}>
-        <Notice type="info">{D.scene.intro}</Notice>
+        <Notice type="info">{D.scene.rollbackIntro}</Notice>
         <DataTable
           columns={[
             { key: "svc", title: D.scene.rollbackCols.service, dataIndex: "serviceName" },
-            { key: "cur", title: D.scene.rollbackCols.current, render: (_, r) => <Mono>{r.version}</Mono> },
-            { key: "prev", title: D.scene.rollbackCols.target, render: (_, r) => <Mono>{r.previousVersion}</Mono> },
+            { key: "tgt", title: D.run.cols.target, priority: 1, ellipsis: false, render: (_, r) => <PathText value={r.targetKey} /> },
+            { key: "cur", title: D.scene.rollbackCols.current, width: 120, priority: 1, render: (_, r) => <Mono>{r.version}</Mono> },
+            { key: "to", title: D.scene.rollbackCols.target, width: 120, priority: 1, render: (_, r) => <Mono>{r.rollbackTo}</Mono> },
           ]}
           data={rows}
-          rowKey={(r) => `${r.serviceName}:${r.targetKey}`}
+          rowKey={instanceKey}
           query={inventory}
           empty={{ title: D.scene.rollbackNone }}
         />
         {canWrite && !project.readOnly && (
           <HStack justify="end">
-            <Button type="primary" loading={genPlan.isPending} onClick={() => void genPlan.mutateAsync()}>
+            <Button type="primary" loading={genPlan.isPending} onClick={() => genPlan.mutate()}>
               {D.detail.actions.plan}
             </Button>
           </HStack>
@@ -198,11 +217,11 @@ function SceneConfirmStep({ env, project, canWrite }: { env: string; project: De
           <span className={s.muted}>{D.scene.consequence(selected.length)}</span>
           <HStack>
             {!project.planFrozen && (
-              <Button loading={saveCfg.isPending} onClick={() => void saveCfg.mutateAsync(selected)}>
+              <Button loading={saveCfg.isPending} onClick={() => saveCfg.mutate(selected)}>
                 {D.scene.save}
               </Button>
             )}
-            <Button type="primary" loading={genPlan.isPending} onClick={() => void genPlan.mutateAsync()}>
+            <Button type="primary" loading={genPlan.isPending} onClick={() => genPlan.mutate()}>
               {D.detail.actions.plan}
             </Button>
           </HStack>
@@ -227,11 +246,11 @@ function VersionScriptsStep({
 }) {
   const scripts = useVersionScripts(env, project.targetVersionId || undefined, !!project.targetVersionId);
 
-  const registerAll = useAction(() => registerVersionScripts(env, project.targetVersionId), {
-    invalidate: [deliveryKeys.versionScripts(env, project.targetVersionId), deliveryKeys.project(env, project.id)],
+  const registerAll = useProjectAction(env, project.id, () => registerVersionScripts(env, project.targetVersionId), {
+    invalidate: [deliveryKeys.versionScripts(env, project.targetVersionId)],
     success: D.scripts.registeredAll,
   });
-  const regArtifacts = useAction(() => registerVersionArtifacts(env, project.targetVersionId), {
+  const regArtifacts = useProjectAction(env, project.id, () => registerVersionArtifacts(env, project.targetVersionId), {
     success: D.scripts.registeredArtifacts,
   });
 
@@ -263,12 +282,12 @@ function VersionScriptsStep({
         action={
           <HStack>
             {canWrite && project.targetVersionId && (
-              <Button size="small" loading={regArtifacts.isPending} onClick={() => void regArtifacts.mutateAsync()}>
+              <Button size="small" loading={regArtifacts.isPending} onClick={() => regArtifacts.mutate()}>
                 {D.scripts.registerArtifacts}
               </Button>
             )}
             {canRegister && project.targetVersionId && !scripts.data?.allApproved && (
-              <Button size="small" type="primary" loading={registerAll.isPending} onClick={() => void registerAll.mutateAsync()}>
+              <Button size="small" type="primary" loading={registerAll.isPending} onClick={() => registerAll.mutate()}>
                 {D.scripts.registerAll}
               </Button>
             )}
@@ -334,6 +353,41 @@ function SitePlanVerifyStep({ env, project }: { env: string; project: DeliveryPr
 
 // ───────────── 4. 部署前检查与计划预览 ─────────────
 
+function PlanWarnings({ project }: { project: DeliveryProject }) {
+  const databases = [...new Set(project.skippedRollbackDatabases)];
+  return (
+    <>
+      {databases.length > 0 && <Notice type="error">{D.precheck.rollbackSkippedDBs(databases)}</Notice>}
+      {[...new Set(project.warnings)].map((w) => <Notice key={w} type="warning">{w}</Notice>)}
+    </>
+  );
+}
+
+function checkResult(item: PlanItem) {
+  // 跳过项和已下线实例由后端直接置 passed，没有实际调测。
+  if (item.action === "skip" || item.action === "remove") return msg.common.empty;
+  return <StatusDot tone={checkStatusTone(item.checkStatus)}>{D.run.check[item.checkStatus] ?? item.checkStatus}</StatusDot>;
+}
+
+const planColumns: Column<PlanRow>[] = [
+  { key: "svc", title: D.run.cols.service, width: 136, dataIndex: "serviceName" },
+  { key: "tgt", title: D.run.cols.target, width: 108, priority: 1, ellipsis: false, render: (_, r) => <PathText value={r.target} /> },
+  { key: "planAction", title: D.run.cols.action, width: 80, priority: 1, render: (_, r) => <Tag>{r.actionLabel}</Tag> },
+  { key: "ex", title: D.run.cols.exec, width: 140, priority: 1, render: (_, r) => <StatusDot tone={r.tone}>{r.label}</StatusDot> },
+];
+
+// 下线项的版本和脚本始终和主机一起保留，不能依赖窄栏会收起的版本列。
+const planNote: Column<PlanRow> = {
+  key: "remark", title: D.run.cols.remark, priority: 1, width: 160,
+  render: (_, r) => r.source || (r.action === "skip" && r.status === "skipped") ? (
+    <span className={s.planNote}>
+      {r.source && <PathText value={r.source} />}
+      {r.source && r.remark && msg.common.titleSep}
+      {r.remark && <span>{r.remark}</span>}
+    </span>
+  ) : r.remark || msg.common.empty,
+};
+
 function PrecheckStep({
   env,
   project,
@@ -345,51 +399,28 @@ function PrecheckStep({
   canWrite: boolean;
   canExec: boolean;
 }) {
-  const precheck = useLatestPrecheck(env, project.targetVersionId, !!project.targetVersionId);
-  const [view, setView] = useState<"table" | "hex">("table");
-  const [hidden, setHidden] = useState<string[]>([]);
-  const [waiveItem, setWaiveItem] = useState<PrecheckItem | null>(null);
-
-  const genPlan = useAction(() => generateProjectPlan(env, project.id), {
-    invalidate: [deliveryKeys.project(env, project.id)],
+  const readOnly = projectReadOnly(project);
+  // 现场检查与单项豁免属于 site 接口，工程尚未具备 start 时也需要能做检查。
+  const canCheck = canExec && ["plan", "replan", "start", "retry"].some((action) => projectAllows(project, action));
+  const { targets, missing } = projectPrechecks(project);
+  // latest 只能说明上次的检查情况。有效期和输入变化由工程门控判定，不在浏览器里计算。
+  const gate = findStepNode(project.stepTree ?? [], "precheck") ?? findStepNode(project.stepTree ?? [], "prepare");
+  const genPlan = useProjectAction(env, project.id, () => generateProjectPlan(env, project.id), {
+    invalidate: [deliveryKeys.prechecks(env, project.id)],
     success: D.detail.actionDone.plan,
   });
-  const runCheck = useAction(() => runSitePrecheck(env, project.targetVersionId), {
-    invalidate: [deliveryKeys.precheck(env, project.targetVersionId), deliveryKeys.project(env, project.id)],
-    success: D.precheck.ran,
-  });
-  const doWaive = useAction(
-    ({ runId, itemId, reason }: { runId: string; itemId: string; reason: string }) => waivePrecheckItem(env, runId, itemId, reason),
-    {
-      invalidate: [deliveryKeys.precheck(env, project.targetVersionId), deliveryKeys.project(env, project.id)],
-      success: D.precheck.waived,
-      onSuccess: () => setWaiveItem(null),
-    },
-  );
-
-  const items = useMemo(() => precheck.data?.items ?? [], [precheck.data]);
-  const hexGroups = useMemo<HexGroup[]>(() => {
-    const map = new Map<string, HexGroup>();
-    for (const it of items) {
-      const cat = D.precheck.category[it.category] ?? it.category;
-      const g = map.get(cat) ?? { key: it.category, name: cat, items: [] };
-      const st = it.status === "passed" || it.status === "waived" ? "ok" : it.status === "warning" ? "warn" : it.status === "failed" ? "err" : "idle";
-      g.items.push({ id: it.id, state: st, name: it.targetHost || it.serviceName || it.checkName, why: it.message });
-      map.set(cat, g);
-    }
-    return [...map.values()];
-  }, [items]);
-
-  const checkLabels = { ok: D.precheck.status.passed, warn: D.precheck.status.warning, err: D.precheck.status.failed, idle: D.precheck.status.pending };
+  const rows = useMemo(() => planRows(project), [project]);
+  const unchanged = rows.filter((r) => r.status === "unchanged").length;
+  const skipped = rows.filter((r) => r.status === "skipped").length;
 
   return (
     <VStack gap={16}>
-      <Notice type="info">{D.precheck.intro}</Notice>
+      {canCheck && !missing.length && targets.length > 0 && <Notice type="info">{D.precheck.intro}</Notice>}
 
       <SectionTitle
         extra={
-          canWrite && !project.readOnly ? (
-            <Button size="small" loading={genPlan.isPending} onClick={() => void genPlan.mutateAsync()}>
+          canWrite && projectAllows(project, "plan") ? (
+            <Button size="small" loading={genPlan.isPending} onClick={() => genPlan.mutate()}>
               {D.detail.actions.plan}
             </Button>
           ) : undefined
@@ -401,7 +432,9 @@ function PrecheckStep({
         <KeyValueStrip
           items={[
             { label: D.precheck.digest, value: <CopyText value={project.planDigest} /> },
-            { label: D.run.facts.items, value: D.precheck.executable(project.summary?.executableItems ?? 0, project.summary?.skippedItems ?? 0) },
+            { label: D.precheck.executable, value: project.summary?.executableItems ?? rows.filter((r) => r.action !== "skip" && r.action !== "check").length },
+            { label: D.run.action.skip, value: unchanged },
+            { label: D.run.exec.skipped, value: skipped },
           ]}
         />
       )}
@@ -413,134 +446,48 @@ function PrecheckStep({
           }))}
         />
       )}
-      {(project.skippedRollbackDatabases ?? []).length > 0 && (
-        <Notice type="error">{D.precheck.rollbackSkippedDBs(project.skippedRollbackDatabases ?? [])}</Notice>
-      )}
+      <PlanWarnings project={project} />
       {(project.reinstallItems ?? []).length > 0 && (
         <Notice type="warning">{D.detail.reinstallNotice((project.reinstallItems ?? []).length, project.reinstallItems ?? [])}</Notice>
       )}
-      {(project.warnings ?? []).map((w, idx) => (
-        <Notice key={idx} type="warning">
-          {w}
-        </Notice>
-      ))}
-      <DataTable<PlanItem>
+      <DataTable<PlanRow>
         columns={[
-          { key: "seq", title: D.precheck.planCols.seq, width: 64, dataIndex: "seq" },
-          { key: "tier", title: D.precheck.planCols.tier, width: 72, render: (_, r) => <Tag>{r.tier}</Tag> },
-          { key: "svc", title: D.precheck.planCols.service, dataIndex: "serviceName" },
-          { key: "tgt", title: D.precheck.planCols.target, render: (_, r) => <Mono>{r.targetKey}</Mono> },
-          { key: "act", title: D.precheck.planCols.action, width: 92, render: (_, r) => <Tag>{D.run.action[r.action] ?? r.action}</Tag> },
+          ...planColumns,
+          { key: "seq", title: D.precheck.planCols.seq, width: 68, dataIndex: "seq" },
+          { key: "tier", title: D.precheck.planCols.tier, width: 80, render: (_, r) => <Tag>{r.tier}</Tag> },
           {
             key: "diff",
             title: D.precheck.planCols.diff,
             width: 148,
+            priority: 3,
             render: (_, r) => ((r.diffCategories ?? []).length > 0 ? (r.diffCategories ?? []).join(msg.common.listSep) : msg.common.empty),
           },
-          { key: "script", title: D.precheck.planCols.script, width: 150, render: (_, r) => (r.scriptName ? <Mono>{r.scriptName}</Mono> : msg.common.empty) },
-          { key: "from", title: D.precheck.planCols.from, width: 108, render: (_, r) => (r.fromVersion ? <Mono>{r.fromVersion}</Mono> : msg.common.empty) },
-          { key: "to", title: D.precheck.planCols.to, width: 108, render: (_, r) => (r.toVersion ? <Mono>{r.toVersion}</Mono> : msg.common.empty) },
-          { key: "reason", title: D.precheck.planCols.reason, ellipsis: true, render: (_, r) => planItemRemark(r) || msg.common.empty },
+          { key: "script", title: D.precheck.planCols.script, width: 150, ellipsis: false, render: (_, r) => <PathText value={r.scriptName} /> },
+          { key: "from", title: D.precheck.planCols.from, width: 108, render: (_, r) => <Mono>{r.fromVersion || msg.common.empty}</Mono> },
+          { key: "to", title: D.precheck.planCols.to, width: 108, render: (_, r) => <Mono>{r.targetVersion || msg.common.empty}</Mono> },
+          { ...planNote, title: D.precheck.planCols.reason },
         ]}
-        data={project.planItems ?? []}
+        data={rows}
         rowKey={(r) => r.id}
         query={LOADED}
-        empty={{ title: D.precheck.planEmpty, description: D.precheck.planEmptyDesc }}
+        empty={{ title: D.precheck.planEmpty, description: readOnly ? undefined : D.precheck.planEmptyDesc }}
       />
 
-      <SectionTitle
-        extra={
-          <HStack>
-            <Segmented
-              size="small"
-              value={view}
-              onChange={(v) => setView(v as "table" | "hex")}
-              options={[
-                { value: "table", label: D.precheck.viewTable },
-                { value: "hex", label: D.precheck.viewHex },
-              ]}
-            />
-            {canExec && project.targetVersionId && !project.readOnly && (
-              <Button size="small" type="primary" loading={runCheck.isPending} onClick={() => void runCheck.mutateAsync()}>
-                {precheck.data ? D.precheck.rerun : D.precheck.run}
-              </Button>
-            )}
-          </HStack>
-        }
-      >
-        {D.precheck.results}
-      </SectionTitle>
-
-      {precheck.data && (
-        <span className={s.muted}>
-          {D.precheck.summary(precheck.data.passedCount, precheck.data.warningCount, precheck.data.failedCount, precheck.data.waivedCount)}
-        </span>
+      {!readOnly && project.scenario === "rollback" && !missing.length && !targets.length && rows.length > 0 && (
+        <Notice type="info">{D.precheck.noTargets}</Notice>
       )}
-
-      {!precheck.data ? (
-        <EmptyState title={D.precheck.noRun} description={D.precheck.noRunDesc} />
-      ) : view === "hex" ? (
-        <VStack gap={12}>
-          <HexLegend
-            mode="check"
-            counts={countHexStates(hexGroups)}
-            hidden={hidden}
-            labels={checkLabels}
-            onToggle={(st) => setHidden((prev) => (prev.includes(st) ? prev.filter((x) => x !== st) : [...prev, st]))}
-          />
-          <HexGrid mode="check" groups={hexGroups} hidden={hidden} labels={checkLabels} ariaLabel={D.precheck.results} size={hexSizeFor(items.length)} />
-        </VStack>
-      ) : (
-        <DataTable<PrecheckItem>
-          columns={[
-            { key: "host", title: D.precheck.cols.host, width: 150, render: (_, r) => (r.targetHost ? <Mono>{r.targetHost}</Mono> : msg.common.empty) },
-            { key: "svc", title: D.precheck.cols.service, width: 140, render: (_, r) => r.serviceName || msg.common.empty },
-            { key: "cat", title: D.precheck.cols.category, width: 130, render: (_, r) => D.precheck.category[r.category] ?? r.category },
-            {
-              key: "st",
-              title: D.precheck.cols.status,
-              width: 108,
-              render: (_, r) => <StatusDot tone={precheckStatusTone(r.status)}>{D.precheck.status[r.status] ?? r.status}</StatusDot>,
-            },
-            { key: "msg", title: D.precheck.cols.message, dataIndex: "message", ellipsis: true },
-            { key: "at", title: D.precheck.cols.checkedAt, width: 170, render: (_, r) => <Time value={r.checkedAt} /> },
-            {
-              key: "ops",
-              title: D.precheck.cols.actions,
-              width: 100,
-              render: (_, r) =>
-                r.status === "failed" && !isPrecheckWaivable(r) ? (
-                  <span className={s.muted}>{D.precheck.nonWaivable}</span>
-                ) : (
-                  <RowActions
-                    actions={[
-                      canExec && r.status === "failed" && !project.readOnly && isPrecheckWaivable(r)
-                        ? { key: "waive", label: D.precheck.waive, onClick: () => setWaiveItem(r) }
-                        : false,
-                    ]}
-                  />
-                ),
-            },
-          ]}
-          data={items}
-          rowKey={(r) => r.id}
-          query={precheck}
-          empty={{ title: D.precheck.noRun }}
+      {!readOnly && targets.map((target, index) => (
+        <VersionPrecheck
+          key={target.versionId}
+          env={env}
+          projectId={project.id}
+          versionId={target.versionId}
+          label={D.precheck.versionResults(target.version, index + 1, targets.length)}
+          blocked={!!gate?.gateReason && !gate.gateSatisfied && (targets.length === 1 || gate.gateReason.includes(msg.common.withNote("", target.versionId)))}
+          canExec={canCheck && !missing.length}
         />
-      )}
-      <span className={s.muted}>{D.precheck.notCheckedNote}</span>
-
-      <ReasonModal
-        open={waiveItem !== null}
-        title={waiveItem ? D.precheck.waiveTitle(waiveItem.checkName) : ""}
-        placeholder={D.detail.reason}
-        submitText={D.precheck.waive}
-        submitting={doWaive.isPending}
-        onClose={() => setWaiveItem(null)}
-        onSubmit={(reason) => waiveItem && precheck.data && doWaive.mutateAsync({ runId: precheck.data.id, itemId: waiveItem.id, reason })}
-      >
-        <p>{D.detail.waiveBody}</p>
-      </ReasonModal>
+      ))}
+      {!readOnly && targets.length > 0 && <span className={s.muted}>{D.precheck.notCheckedNote}</span>}
     </VStack>
   );
 }
@@ -552,74 +499,76 @@ function DeployRunStep({ env, project, canExec }: { env: string; project: Delive
   const [tier, setTier] = useState("ALL");
   const [view, setView] = useState<"table" | "hex">("table");
   const [hidden, setHidden] = useState<string[]>([]);
-  const [reasonModal, setReasonModal] = useState<{
-    action: "skip" | "waive" | "confirm-removed" | "reconcile" | "confirm-succeeded" | "abandon-item";
-    item: PlanItem;
-  } | null>(null);
+  type ItemAction = "skip" | "waive" | "confirm-removed" | "reconcile" | "confirm-succeeded" | "abandon-item";
+  const [requested, setReasonModal] = useState<{ action: ItemAction; item: PlanItem } | null>(null);
   const [attemptsItem, setAttemptsItem] = useState<PlanItem | null>(null);
 
-  const act = useAction(
+  const act = useProjectAction(env, project.id,
     ({ action, planItemId, text }: { action: string; planItemId?: string; text?: string }) =>
       executeProjectAction(env, project.id, action, { planItemId, reason: text }),
     {
-      invalidate: [deliveryKeys.project(env, project.id)],
       onSuccess: () => setReasonModal(null),
     },
   );
 
-  const items = useMemo(() => project.planItems ?? [], [project.planItems]);
+  const items = useMemo(() => planRows(project), [project]);
   const filtered = useMemo(() => (tier === "ALL" ? items : items.filter((i) => i.tier === tier)), [items, tier]);
-  const summary = project.summary;
+  const progress = useMemo(() => planProgress(filtered), [filtered]);
+  const manualOnly = awaitingManualRemoval(project);
+  const canAct = (item: PlanItem, action: ItemAction) => {
+    if (!canExec || projectReadOnly(project) || item.waived || item.envId !== env || item.projectId !== project.id) return false;
+    switch (action) {
+      case "skip":
+        return projectAllows(project, action) && item.action !== "skip" &&
+          ["pending", "failed", "cancelled", "canceled"].includes(item.executionStatus);
+      case "waive":
+        return projectAllows(project, action) && (item.executionStatus === "failed" || item.checkStatus === "failed");
+      // 下线确认与核对状态是计划项命令，工程级 allowedActions 不枚举它们。
+      case "confirm-removed":
+        return item.action === "remove" && !item.scriptName && item.executionStatus === "pending_manual_confirm";
+      default:
+        return item.executionStatus === "unconfirmed" || item.executionStatus === "manual_intervention";
+    }
+  };
+  // 事件刷新可能改变权限、计划或处理状态，提交理由前复核当前行。
+  const reasonModal = requested && items.some((item) => item.id === requested.item.id && canAct(item, requested.action))
+    ? requested : null;
 
   const hexGroups = useMemo<HexGroup[]>(() => {
     const map = new Map<string, HexGroup>();
     for (const it of filtered) {
       const k = it.tier || "M2";
       const g = map.get(k) ?? { key: k, name: D.run.tier(k), items: [] };
-      const st =
-        it.executionStatus === "succeeded" || it.executionStatus === "success" || it.executionStatus === "waived"
-          ? "ok"
-          : it.executionStatus === "running" || it.executionStatus === "queued"
-            ? "run"
-            : it.executionStatus === "failed" || it.executionStatus === "dependency_failed"
-              ? "err"
-              : it.executionStatus === "skipped" || it.executionStatus === "cancelled" || it.executionStatus === "canceled"
-                ? "skip"
-                : "wait";
-      g.items.push({ id: it.id, state: st, name: it.serviceName, ip: it.targetKey, why: planItemRemark(it) || undefined });
+      g.items.push({
+        id: it.id, state: it.hexState,
+        name: it.target ? msg.common.withNote(it.serviceName, it.target) : it.serviceName,
+        why: [it.source, it.remark].filter(Boolean).join(msg.common.titleSep),
+      });
       map.set(k, g);
     }
     return [...map.values()].sort((a, b) => tierOrder(a.key) - tierOrder(b.key));
   }, [filtered]);
 
-  const runLabels = { ok: D.run.legend.ok, run: D.run.legend.run, err: D.run.legend.fail, wait: D.run.legend.pending, skip: D.run.legend.cancel };
+  const runCounts = Object.fromEntries(progress.map((p) => [p.state, p.count]));
+  const runLabels = {
+    ok: D.run.legend.ok, run: D.run.legend.run, err: D.run.legend.fail, wait: D.run.legend.pending, skip: D.run.exec.skipped,
+    ...Object.fromEntries(progress.map((p) => [p.state, p.label])),
+  };
+  const toggle = (state: string) => setHidden((prev) => prev.includes(state) ? prev.filter((x) => x !== state) : [...prev, state]);
 
   return (
     <VStack gap={16}>
-      {tier !== "ALL" && D.run.intro[tier] && <Notice type="info">{D.run.intro[tier]}</Notice>}
+      {!manualOnly && !projectReadOnly(project) && tier !== "ALL" && D.run.intro[tier] && <Notice type="info">{D.run.intro[tier]}</Notice>}
+      <PlanWarnings project={project} />
       <KeyValueStrip
         items={[
-          { label: D.run.facts.mode, value: tier === "M3" ? D.run.mode.parallel : D.run.mode.serial },
+          { label: D.run.facts.mode, value: manualOnly ? D.run.exec.pending_manual_confirm : tier === "M3" ? D.run.mode.parallel : D.run.mode.serial },
           { label: D.run.facts.digest, value: <CopyText value={project.planDigest} /> },
-          { label: D.run.facts.items, value: String(items.length) },
-          { label: D.run.facts.attempts, value: String(items.reduce((a, i) => a + (i.attemptCount ?? 0), 0)) },
+          { label: D.run.facts.items, value: filtered.length },
+          { label: D.run.facts.attempts, value: filtered.reduce((a, i) => a + (i.attemptCount ?? 0), 0) },
         ]}
       />
-      {summary && (
-        <SegmentBar
-          total={summary.totalItems}
-          parts={[
-            { tone: "success", label: D.run.legend.ok, count: summary.succeededItems + summary.waivedItems },
-            { tone: "processing", label: D.run.legend.run, count: summary.runningItems },
-            { tone: "error", label: D.run.legend.fail, count: summary.failedItems },
-            {
-              tone: "neutral",
-              label: D.run.legend.pending,
-              count: Math.max(0, summary.totalItems - summary.succeededItems - summary.waivedItems - summary.runningItems - summary.failedItems),
-            },
-          ]}
-        />
-      )}
+      {progress.length > 0 && <SegmentBar parts={progress} legend={view === "table"} />}
 
       <HStack justify="between">
         <Segmented
@@ -646,36 +595,30 @@ function DeployRunStep({ env, project, canExec }: { env: string; project: Delive
 
       {view === "hex" ? (
         <VStack gap={12}>
-          <HexLegend
-            mode="run"
-            counts={countHexStates(hexGroups)}
-            hidden={hidden}
-            labels={runLabels}
-            onToggle={(st) => setHidden((prev) => (prev.includes(st) ? prev.filter((x) => x !== st) : [...prev, st]))}
-          />
-          <HexGrid mode="run" groups={hexGroups} hidden={hidden} labels={runLabels} ariaLabel={D.run.allTiers} size={hexSizeFor(filtered.length)} />
+          <HStack gap={4}>
+            {!manualOnly && <HexLegend mode="run" counts={runCounts} hidden={hidden} labels={runLabels} onToggle={toggle} />}
+            {/* 共享执行图例只有五态。额外状态使用独立的键和开关，格子按中性空心显示。 */}
+            {progress.filter((p) => manualOnly || !hexStates("run").some(([key]) => p.state === key)).map((p) => (
+              <Button key={p.state} className={s.planFilter} size="small" type="text" aria-pressed={!hidden.includes(p.state)} onClick={() => toggle(p.state)}>
+                <StatusDot tone={p.tone} small>{p.label} <b>{p.count}</b></StatusDot>
+              </Button>
+            ))}
+          </HStack>
+          <HexGrid mode="run" groups={hexGroups} hidden={hidden} labels={runLabels} ariaLabel={D.run.allTiers} size={hexSizeFor(filtered.length)} unit={msg.common.defaultUnit} />
         </VStack>
       ) : (
-        <DataTable<PlanItem>
+        <DataTable<PlanRow>
           columns={[
-            { key: "seq", title: D.run.cols.seq, width: 64, dataIndex: "seq" },
-            { key: "svc", title: D.run.cols.service, dataIndex: "serviceName" },
-            { key: "tgt", title: D.run.cols.target, render: (_, r) => <Mono>{r.targetKey}</Mono> },
-            { key: "act", title: D.run.cols.action, width: 88, render: (_, r) => <Tag>{D.run.action[r.action] ?? r.action}</Tag> },
-            {
-              key: "ex",
-              title: D.run.cols.exec,
-              width: 132,
-              render: (_, r) => <StatusDot tone={execStatusTone(r.executionStatus)}>{D.run.exec[r.executionStatus] ?? r.executionStatus}</StatusDot>,
-            },
+            ...planColumns,
+            { key: "seq", title: D.run.cols.seq, width: 68, dataIndex: "seq" },
             {
               key: "ck",
               title: D.run.cols.check,
               width: 112,
-              render: (_, r) => <StatusDot tone={checkStatusTone(r.checkStatus)}>{D.run.check[r.checkStatus] ?? r.checkStatus}</StatusDot>,
+              render: (_, r) => checkResult(r),
             },
             { key: "dur", title: D.run.cols.duration, width: 96, render: (_, r) => <Duration seconds={r.durationMs ? Math.round(r.durationMs / 1000) : null} /> },
-            { key: "remark", title: D.run.cols.remark, ellipsis: true, render: (_, r) => planItemRemark(r) || msg.common.empty },
+            planNote,
             {
               key: "ops",
               title: D.run.cols.actions,
@@ -687,22 +630,22 @@ function DeployRunStep({ env, project, canExec }: { env: string; project: Delive
                     (r.attempts?.length ?? 0) > 0
                       ? { key: "attempts", label: D.detail.attemptsAction, onClick: () => setAttemptsItem(r) }
                       : false,
-                    canExec && !project.readOnly && (r.executionStatus === "unconfirmed" || r.executionStatus === "manual_intervention")
+                    canAct(r, "reconcile")
                       ? { key: "reconcile", label: D.detail.actions.reconcile, onClick: () => setReasonModal({ action: "reconcile", item: r }) }
                       : false,
-                    canExec && !project.readOnly && (r.executionStatus === "unconfirmed" || r.executionStatus === "manual_intervention")
+                    canAct(r, "confirm-succeeded")
                       ? { key: "confirmSucceeded", label: D.detail.actions["confirm-succeeded"], onClick: () => setReasonModal({ action: "confirm-succeeded", item: r }) }
                       : false,
-                    canExec && !project.readOnly && (r.executionStatus === "unconfirmed" || r.executionStatus === "manual_intervention")
+                    canAct(r, "abandon-item")
                       ? { key: "abandonItem", label: D.detail.actions["abandon-item"], danger: true, onClick: () => setReasonModal({ action: "abandon-item", item: r }) }
                       : false,
-                    canExec && !project.readOnly && r.action === "remove" && r.executionStatus === "pending_manual_confirm"
+                    canAct(r, "confirm-removed")
                       ? { key: "confirmRemoved", label: D.detail.actions["confirm-removed"], onClick: () => setReasonModal({ action: "confirm-removed", item: r }) }
                       : false,
-                    canExec && !project.readOnly && project.status !== "running" && project.status !== "verifying" && r.action !== "skip" && (r.executionStatus === "pending" || r.executionStatus === "failed" || r.executionStatus === "cancelled" || r.executionStatus === "canceled")
+                    canAct(r, "skip")
                       ? { key: "skip", label: D.detail.actions.skip, onClick: () => setReasonModal({ action: "skip", item: r }) }
                       : false,
-                    canExec && !project.readOnly && !r.waived && (r.executionStatus === "failed" || r.checkStatus === "failed")
+                    canAct(r, "waive")
                       ? { key: "waive", label: D.detail.actions.waive, onClick: () => setReasonModal({ action: "waive", item: r }) }
                       : false,
                   ]}
@@ -739,7 +682,7 @@ function DeployRunStep({ env, project, canExec }: { env: string; project: Delive
         danger={reasonModal?.action === "abandon-item"}
         submitting={act.isPending}
         onClose={() => setReasonModal(null)}
-        onSubmit={(text) => reasonModal && act.mutateAsync({ action: reasonModal.action, planItemId: reasonModal.item.id, text })}
+        onSubmit={(text) => reasonModal && !act.isPending && act.mutate({ action: reasonModal.action, planItemId: reasonModal.item.id, text })}
       >
         {reasonModal?.action === "skip" && (() => {
           const downstream = findDownstreamServices(items, reasonModal.item.serviceName);
@@ -792,12 +735,11 @@ function DeployRunStep({ env, project, canExec }: { env: string; project: Delive
 // ───────────── 6. 服务调测 ─────────────
 
 function VerifyStep({ env, project, canExec }: { env: string; project: DeliveryProject; canExec: boolean }) {
-  const verify = useAction(() => executeProjectAction(env, project.id, "verify"), {
-    invalidate: [deliveryKeys.project(env, project.id)],
+  const verify = useProjectAction(env, project.id, () => executeProjectAction(env, project.id, "verify"), {
     success: D.detail.actionDone.verify,
   });
 
-  const items = useMemo(() => project.planItems ?? [], [project.planItems]);
+  const items = useMemo(() => planRows(project), [project]);
   const rate = verifyPassRate(project.summary) ?? msg.common.empty;
 
   return (
@@ -807,8 +749,8 @@ function VerifyStep({ env, project, canExec }: { env: string; project: DeliveryP
         action={
           <HStack>
             <Link to={envHref(env, "delivery/service-catalog")}>{D.run.configureChecks}</Link>
-            {canExec && !project.readOnly && (
-              <Button size="small" type="primary" loading={verify.isPending} onClick={() => void verify.mutateAsync()}>
+            {canExec && projectAllows(project, "verify") && (
+              <Button size="small" type="primary" loading={verify.isPending} onClick={() => verify.mutate()}>
                 {D.detail.actions.verify}
               </Button>
             )}
@@ -827,17 +769,17 @@ function VerifyStep({ env, project, canExec }: { env: string; project: DeliveryP
         ]}
       />
 
-      <DataTable<PlanItem>
+      <DataTable<PlanRow>
         columns={[
           { key: "svc", title: D.run.cols.service, dataIndex: "serviceName" },
-          { key: "tgt", title: D.run.cols.target, render: (_, r) => <Mono>{r.targetKey}</Mono> },
+          { key: "tgt", title: D.run.cols.target, render: (_, r) => <Mono>{r.target}</Mono> },
           {
             key: "ck",
             title: D.run.cols.check,
             width: 130,
-            render: (_, r) => <StatusDot tone={checkStatusTone(r.checkStatus)}>{D.run.check[r.checkStatus] ?? r.checkStatus}</StatusDot>,
+            render: (_, r) => checkResult(r),
           },
-          { key: "err", title: D.run.cols.remark, ellipsis: true, render: (_, r) => planItemRemark(r) || msg.common.empty },
+          { key: "err", title: D.run.cols.remark, ellipsis: true, render: (_, r) => r.remark || msg.common.empty },
         ]}
         data={items}
         rowKey={(r) => r.id}
@@ -856,30 +798,33 @@ function AcceptStep({ env, project, canExec }: { env: string; project: DeliveryP
   const [signForm] = Form.useForm<{ signedBy: string; note?: string }>();
   const report = useAcceptanceReport(env, project.id, project.status === "accepted" || !!project.acceptanceReportId);
 
-  const accept = useAction(() => executeProjectAction(env, project.id, "accept"), {
-    invalidate: [deliveryKeys.project(env, project.id), deliveryKeys.report(env, project.id), deliveryKeys.projects(env)],
+  const accept = useProjectAction(env, project.id, () => executeProjectAction(env, project.id, "accept"), {
+    invalidate: [deliveryKeys.report(env, project.id), deliveryKeys.projects(env)],
+    errorToast: false,
     success: D.detail.actionDone.accept,
   });
-  const sign = useAction((v: { signedBy: string; note?: string }) => signoffAcceptanceReport(env, project.id, v), {
+  const sign = useProjectAction(env, project.id, (v: { signedBy: string; note?: string }) => signoffAcceptanceReport(env, project.id, v), {
     invalidate: [deliveryKeys.report(env, project.id), deliveryKeys.envLedger(env)],
     success: D.accept.signed,
     onSuccess: () => setSignOpen(false),
   });
 
   const sum = project.summary;
-  const canAccept = !!sum?.canAccept && canExec && !project.readOnly && project.status !== "accepted";
+  const canAccept = !!sum?.canAccept && canExec && projectAllows(project, "accept");
+  // 报告签收是验收后独立的接口，只补充签收信息，不再更改已封存的工程。
+  const canSign = canExec && project.status === "accepted" && !!report.data && !report.data.signedBy;
 
   return (
     <VStack gap={16}>
       <Notice type={sum?.canAccept || project.status === "accepted" ? "success" : "warning"}>
-        {sum?.acceptBlocker && project.status !== "accepted" ? D.accept.blocker(sum.acceptBlocker) : D.accept.intro}
+        {sum?.acceptBlocker && !projectReadOnly(project) ? D.accept.blocker(sum.acceptBlocker) : D.accept.intro}
       </Notice>
 
       {sum && (
         <div className={s.statStrip}>
           <div className={s.statCell}><span className={s.muted}>{D.accept.summary.total}</span><span className={s.statNum}>{sum.totalItems}</span></div>
           <div className={s.statCell}><span className={s.muted}>{D.accept.summary.succeeded}</span><span className={s.statNum}>{sum.succeededItems}</span></div>
-          <div className={s.statCell}><span className={s.muted}>{D.accept.summary.failed}</span><span className={s.statNum}>{sum.failedItems}</span></div>
+          {!awaitingManualRemoval(project) && <div className={s.statCell}><span className={s.muted}>{D.accept.summary.failed}</span><span className={s.statNum}>{sum.failedItems}</span></div>}
           <div className={s.statCell}><span className={s.muted}>{D.accept.summary.waived}</span><span className={s.statNum}>{sum.waivedItems}</span></div>
           <div className={s.statCell}><span className={s.muted}>{D.accept.summary.checksPassed}</span><span className={s.statNum}>{sum.checksPassed}</span></div>
         </div>
@@ -904,6 +849,7 @@ function AcceptStep({ env, project, canExec }: { env: string; project: DeliveryP
         </HStack>
       )}
 
+      {report.error && <ErrorState error={report.error} onRetry={() => void report.refetch()} />}
       {report.data && (
         <div className={s.tierCard}>
           <SectionTitle
@@ -918,7 +864,7 @@ function AcceptStep({ env, project, canExec }: { env: string; project: DeliveryP
                 <Button size="small" onClick={() => window.open(acceptanceReportUrl(env, project.id, "pdf"), "_blank", "noopener,noreferrer")}>
                   {D.accept.exportPdf}
                 </Button>
-                {canExec && !report.data.signedBy && (
+                {canSign && (
                   <Button size="small" type="primary" onClick={() => setSignOpen(true)}>
                     {D.accept.signoff}
                   </Button>
@@ -930,6 +876,7 @@ function AcceptStep({ env, project, canExec }: { env: string; project: DeliveryP
           </SectionTitle>
           <Descriptions
             items={[
+              { label: D.accept.reportVersion, value: <Mono>{acceptanceVersion(report.data)}</Mono>, span: 2 },
               { label: D.accept.reportDigest, value: <CopyText value={report.data.reportDigest} /> },
               { label: D.accept.acceptedBy, value: <Person name={report.data.acceptedBy} /> },
               { label: D.accept.acceptedAt, value: <Time value={report.data.acceptedAt} /> },
@@ -959,17 +906,14 @@ function AcceptStep({ env, project, canExec }: { env: string; project: DeliveryP
       )}
 
       <FormModal
-        open={signOpen}
+        open={signOpen && canSign}
         title={D.accept.signoff}
         submitText={D.accept.signoff}
         submitting={sign.isPending}
         onClose={() => setSignOpen(false)}
-        onSubmit={async () => {
-          const v = await signForm.validateFields();
-          await sign.mutateAsync(v);
-        }}
+        onSubmit={() => signForm.submit()}
       >
-        <Form form={signForm} layout="vertical">
+        <Form form={signForm} layout="vertical" onFinish={(v) => { if (canSign) sign.mutate(v); }}>
           <Form.Item name="signedBy" label={D.accept.signedBy} rules={[{ required: true, message: D.accept.signedByRequired }]}>
             <Input />
           </Form.Item>

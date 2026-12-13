@@ -87,11 +87,11 @@ func ValidateParamValues(defs []version.ParamDefinition, values map[string]strin
 		switch strings.ToLower(strings.TrimSpace(d.Type)) {
 		case "int", "integer":
 			if _, err := strconv.ParseInt(v, 10, 64); err != nil {
-				errs = append(errs, fmt.Sprintf("参数 %s 类型不符：需要整数（int），实际值 %q", d.Key, v))
+				errs = append(errs, fmt.Sprintf("参数 %s 类型不符：需要整数（int）", d.Key))
 			}
 		case "bool", "boolean":
 			if v != "true" && v != "false" && v != "1" && v != "0" {
-				errs = append(errs, fmt.Sprintf("参数 %s 类型不符：需要布尔值（bool），实际值 %q", d.Key, v))
+				errs = append(errs, fmt.Sprintf("参数 %s 类型不符：需要布尔值（bool）", d.Key))
 			}
 		case "jdbc":
 			lv := strings.ToLower(v)
@@ -112,6 +112,16 @@ func paramLookupKey(scope, service, key string) string {
 }
 
 const sealedParamPrefix = "sealed:"
+
+// Only parameter reads carry this type. Driver and decryption errors may contain
+// values, so keep the cause for errors.Is/As without exposing its text.
+type paramReadError struct{ cause error }
+
+func (e *paramReadError) Error() string {
+	return "无法读取或解密现场参数，请检查参数配置和凭据密钥"
+}
+
+func (e *paramReadError) Unwrap() error { return e.cause }
 
 func (s *Service) encryptSecret(owner, plain string) (string, error) {
 	if plain == "" || strings.TrimSpace(s.CredentialKey) == "" {
@@ -366,7 +376,10 @@ func computeParamDigest(vals map[string]string) string {
 // LoadPlainParamValues loads decrypted parameter values (for execution/precheck only, never serialized directly to HTTP).
 func (s *Service) LoadPlainParamValues(ctx context.Context, envID, product string) (map[string]string, string, error) {
 	vals, _, digest, err := s.LoadParamSnapshotData(ctx, envID, product)
-	return vals, digest, err
+	if err != nil {
+		return nil, "", &paramReadError{err}
+	}
+	return vals, digest, nil
 }
 
 // LoadParamSnapshotData loads decrypted parameter values, redacted entries, and SHA-256 digest
@@ -439,7 +452,7 @@ FROM delivery_site_service_bindings WHERE env_id=$1 AND ($2='' OR product=$2) OR
 	pRows, err := s.DB.QueryContext(ctx, `SELECT scope, service_name, param_key, value_text, sensitive, updated_at
 FROM delivery_site_param_values WHERE env_id=$1 AND ($2='' OR product=$2) ORDER BY scope, service_name, param_key`, envID, product)
 	if err != nil {
-		return SitePlanView{}, err
+		return SitePlanView{}, &paramReadError{err}
 	}
 	plainForVal := map[string]string{}
 	var decryptErrs []string
@@ -449,7 +462,7 @@ FROM delivery_site_param_values WHERE env_id=$1 AND ($2='' OR product=$2) ORDER 
 		var uAt time.Time
 		if err := pRows.Scan(&sc, &svc, &key, &val, &sens, &uAt); err != nil {
 			pRows.Close()
-			return SitePlanView{}, err
+			return SitePlanView{}, &paramReadError{err}
 		}
 		pvItem := ParamValueView{
 			Key:       key,
@@ -472,10 +485,10 @@ FROM delivery_site_param_values WHERE env_id=$1 AND ($2='' OR product=$2) ORDER 
 		view.Parameters = append(view.Parameters, pvItem)
 	}
 	if err := pRows.Close(); err != nil {
-		return SitePlanView{}, err
+		return SitePlanView{}, &paramReadError{err}
 	}
 	if err := pRows.Err(); err != nil {
-		return SitePlanView{}, err
+		return SitePlanView{}, &paramReadError{err}
 	}
 
 	if versionID != "" && s.VersionService != nil {

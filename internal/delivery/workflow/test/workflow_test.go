@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +20,8 @@ import (
 	"hiops/internal/store"
 	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
+
+	"github.com/xuri/excelize/v2"
 )
 
 func waitProjectSettled(t *testing.T, h *sampleproduct.ClusterHarness, projectID string, timeout time.Duration) workflow.Project {
@@ -104,6 +109,10 @@ func TestMigrationV149ThreeWayAndImmutabilityTriggerPostgres(t *testing.T) {
 	}
 	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_acceptance_reports SET signed_by='customer-b' WHERE id='r-imm'`); err == nil {
 		t.Fatal("expected DB immutability trigger to reject tampering after customer signoff")
+	}
+	legacy, err := h.Server.WorkflowService().GetAcceptanceReport(ctx, "main", "p-imm")
+	if err != nil || legacy.Snapshot.Version != "1.0.0" || len(legacy.Snapshot.RollbackVersions) != 0 || legacy.ReportDigest != "abc123" {
+		t.Fatal("existing snapshots must still be readable without rollback details")
 	}
 
 	// 2) Step upgrade from v148 with existing site data preserved.
@@ -491,7 +500,21 @@ func TestTrack2Scenarios1235RealMultiAgentEndToEndAndReportsPostgres(t *testing.
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj5.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &proj5)
 	proj5 = waitProjectSettled(t, h, proj5.ID, 30*time.Second)
 	proj5 = verifyAndWaitSettled(t, h, proj5.ID, 30*time.Second)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj5.ID+"/actions/accept", map[string]any{}, http.StatusOK, nil)
+	var report5 workflow.AcceptanceReport
+	rbPath := "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + proj5.ID
+	h.API(http.MethodPost, rbPath+"/actions/accept", map[string]any{}, http.StatusOK, &report5)
+	if report5.Version != "1.0.0" || report5.VersionID != v100.ID || report5.ManifestDigest != v100.ManifestSHA256 || len(report5.Snapshot.Artifacts) == 0 {
+		t.Errorf("expected 1.0.0 rollback evidence, got version=%q id=%q manifest=%q artifacts=%d", report5.Version, report5.VersionID, report5.ManifestDigest, len(report5.Snapshot.Artifacts))
+	}
+	var accepted5 workflow.Project
+	h.API(http.MethodGet, rbPath, nil, http.StatusOK, &accepted5)
+	if step := projectStep(t, accepted5.StepTree, "prepare"); !step.GateSatisfied || step.Status != workflow.StepStatusDone {
+		t.Errorf("accepted rollback prepare regressed to %s: %s", step.Status, step.GateReason)
+	}
+	if accepted5.Summary.SucceededItems != 3 || accepted5.Summary.SkippedItems != 4 {
+		t.Fatalf("expected three successful rollbacks and four skips including the extra scale-out host: %+v", accepted5.Summary)
+	}
+	checkRollbackReport(t, h, report5, pgPass, v100)
 
 	// Confirm live inventory for auth-svc@node-2 is back at 1.0.0!
 	var invFinal struct {
@@ -534,6 +557,171 @@ func TestTrack2Scenarios1235RealMultiAgentEndToEndAndReportsPostgres(t *testing.
 	}
 	_ = sql.ErrNoRows
 	_ = store.UID()
+}
+
+func TestB12SampleRollbackAcceptancePostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 3)
+	h.AllowLocalOutbound()
+	hosts := h.AgentNames()
+	base := "/api/v1/environments/" + h.EnvID
+	jdbc, user, pass, _ := h.PGTargetSchema()
+	var target version.ProductVersion
+	for _, name := range []string{"1.0.0", "1.1.0"} {
+		if _, err := sampleproduct.BuildVersion(h.KitRoot, name, sampleproduct.BuildOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		var pv version.ProductVersion
+		h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
+			"manifestRelPath": name + "/" + sampleproduct.ProductCode + "/manifest-v2.json",
+		}, http.StatusCreated, &pv)
+		scenario := workflow.ScenarioUpgrade
+		if name == "1.0.0" {
+			scenario, target = workflow.ScenarioDeploy, pv
+		}
+		h.API(http.MethodPut, base+"/site/plan", map[string]any{
+			"product": pv.Product, "versionId": pv.ID,
+			"bindings": []map[string]any{
+				{"serviceName": "cfg-core", "hosts": hosts[:1]},
+				{"serviceName": "auth-svc", "hosts": hosts[1:2]},
+				{"serviceName": "order-api", "hosts": hosts[1:]},
+				{"serviceName": "report-worker", "hosts": hosts[2:]},
+			},
+			"parameters": []map[string]any{
+				{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbc},
+				{"key": "DB_USERNAME", "scope": "environment", "value": user},
+				{"key": "DB_PASSWORD", "scope": "environment", "value": pass, "sensitive": true},
+				{"key": "ORDER_RATE_LIMIT", "scope": "service", "service": "order-api", "value": "200"},
+			},
+		}, http.StatusOK, nil)
+		h.API(http.MethodPost, base+"/site/prechecks", map[string]any{"versionId": pv.ID}, http.StatusCreated, nil)
+		plan := makeRegressionPlan(t, h, pv, name, scenario)
+		runRegressionAction(t, h, plan.ProjectID, "start", map[string]any{})
+		if p := waitProjectSettled(t, h, plan.ProjectID, 30*time.Second); p.Status != workflow.StatusPendingAcceptance {
+			t.Fatalf("%s failed: %s", scenario, p.Status)
+		}
+	}
+	plan := makeRegressionPlan(t, h, version.ProductVersion{Product: target.Product}, "sample-rollback", workflow.ScenarioRollback)
+	if plan.ExecutableCount != 3 || plan.SkippedCount != 3 || plan.TargetVersionID != "" {
+		t.Fatalf("expected three rollbacks and three skips, got %d and %d", plan.ExecutableCount, plan.SkippedCount)
+	}
+	checkStartGate(t, h, plan.ProjectID, true)
+	runRegressionAction(t, h, plan.ProjectID, "start", map[string]any{})
+	waitProjectSettled(t, h, plan.ProjectID, 30*time.Second)
+	p := verifyAndWaitSettled(t, h, plan.ProjectID, 30*time.Second)
+	if p.Summary.SucceededItems != 3 || p.Summary.SkippedItems != 3 || !p.Summary.CanAccept {
+		t.Fatalf("unexpected rollback results: %+v", p.Summary)
+	}
+	var report workflow.AcceptanceReport
+	h.API(http.MethodPost, base+"/delivery/projects/"+p.ID+"/actions/accept", map[string]any{}, http.StatusOK, &report)
+	if report.Version != "1.0.0" || report.VersionID != target.ID || report.ManifestDigest != target.ManifestSHA256 || len(report.Snapshot.Artifacts) != 4 {
+		t.Fatal("expected the 1.0.0 manifest and the four referenced auth-svc/order-api artifacts")
+	}
+	checkRollbackReport(t, h, report, pass, target)
+}
+
+func checkRollbackReport(t *testing.T, h *sampleproduct.ClusterHarness, report workflow.AcceptanceReport, secret string, versions ...version.ProductVersion) {
+	t.Helper()
+	snap := report.Snapshot
+	if len(snap.RollbackVersions) != len(versions) || snap.VersionID != report.VersionID || snap.Version != report.Version ||
+		snap.ManifestDigest != report.ManifestDigest || report.ReportDigest == "" || snap.EnvID != h.EnvID || snap.ProjectID != report.ProjectID {
+		t.Fatal("inconsistent rollback snapshot and report")
+	}
+	var stored bool
+	if err := h.DB.QueryRow(`SELECT version_id=$2 AND version=$3 AND manifest_digest=$4 AND report_digest=$5
+ AND snapshot_json->>'version'=$3 AND snapshot_json->>'versionId'=$2 AND snapshot_json->>'manifestDigest'=$4
+ FROM delivery_acceptance_reports WHERE project_id=$1`, report.ProjectID, report.VersionID, report.Version, report.ManifestDigest, report.ReportDigest).Scan(&stored); err != nil || !stored {
+		t.Fatalf("report storage mismatch: %v", err)
+	}
+	base := "/api/v1/environments/" + h.EnvID + "/delivery"
+	path := base + "/projects/" + report.ProjectID + "/acceptance-report?format="
+	export := func(format string) []byte {
+		t.Helper()
+		resp := h.DoRaw(http.MethodGet, path+format, nil, nil)
+		defer resp.Body.Close()
+		raw, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != http.StatusOK || secret != "" && bytes.Contains(raw, []byte(secret)) {
+			t.Fatalf("invalid or unredacted %s report", format)
+		}
+		return raw
+	}
+	raw, err := json.Marshal(report)
+	if err != nil || !bytes.Equal(bytes.TrimSpace(export("json")), raw) {
+		t.Fatal("JSON export differs from the accepted report")
+	}
+	pdf := export("pdf")
+	f, err := excelize.OpenReader(bytes.NewReader(export("xlsx")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var workbook strings.Builder
+	for _, sheet := range f.GetSheetList() {
+		rows, err := f.GetRows(sheet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range rows {
+			workbook.WriteString(strings.Join(row, "\n") + "\n")
+		}
+	}
+	if secret != "" && strings.Contains(workbook.String(), secret) {
+		t.Fatal("credential in Excel report")
+	}
+	checkExport := func(s string) {
+		t.Helper()
+		if !strings.Contains(workbook.String(), s) || !bytes.Contains(pdf, []byte(s)) {
+			t.Errorf("rollback evidence missing from Excel or PDF: %s", s)
+		}
+	}
+	checkExport(report.Version)
+	var wantArtifacts []workflow.ReportArtifact
+	for i, pv := range versions {
+		got := snap.RollbackVersions[i]
+		if got.VersionID != pv.ID || got.Version != pv.Version || got.ManifestDigest != pv.ManifestSHA256 {
+			t.Fatalf("unexpected rollback version at index %d", i)
+		}
+		checkExport(pv.ID)
+		checkExport(pv.ManifestSHA256)
+		var ids []string
+		refs := map[string]bool{}
+		for _, it := range snap.Items {
+			if it.Action != workflow.ActionRollback || it.ToVersionID != pv.ID || it.Waived || (it.ExecutionStatus != "succeeded" && it.ExecutionStatus != "succeeded_with_warnings") {
+				continue
+			}
+			ids = append(ids, it.ID)
+			for _, svc := range pv.Services {
+				if svc.Name == it.ServiceName {
+					for _, ref := range svc.ArtifactRefs {
+						refs[ref] = true
+					}
+				}
+			}
+		}
+		if len(ids) == 0 || !slices.Equal(got.PlanItemIDs, ids) || len(refs) == 0 || len(got.Artifacts) != len(refs) {
+			t.Fatalf("wrong successful instance or artifact mapping for %s", pv.Version)
+		}
+		for _, a := range got.Artifacts {
+			expected := slices.IndexFunc(pv.Artifacts, func(orig version.ArtifactEntry) bool {
+				return orig.ID == a.ArtifactID && orig.ChecksumSHA256 == a.SHA256 && orig.Name == a.Name && orig.ServiceName == a.ServiceName
+			})
+			if expected < 0 || !refs[a.ArtifactID] {
+				t.Fatalf("unrelated or duplicate artifact %s", a.ArtifactID)
+			}
+			delete(refs, a.ArtifactID)
+			checkExport(a.SHA256)
+			wantArtifacts = append(wantArtifacts, a.ReportArtifact)
+		}
+		for _, ledger := range []string{base + "/ledger", "/api/v1/system/delivery/ledger"} {
+			var result struct{ Items []workflow.LedgerEntry }
+			h.API(http.MethodGet, ledger+"?scenario=rollback&version="+url.QueryEscape(pv.Version)+"&envId="+h.EnvID, nil, http.StatusOK, &result)
+			if len(result.Items) != 1 || result.Items[0].ProjectID != report.ProjectID || result.Items[0].Version != report.Version || result.Items[0].ReportDigest != report.ReportDigest {
+				t.Errorf("ledger for %s missing accepted version %s", ledger, pv.Version)
+			}
+		}
+	}
+	if !slices.Equal(wantArtifacts, snap.Artifacts) {
+		t.Fatal("flattened rollback artifacts differ from version details")
+	}
 }
 
 func TestD4TierBarrierRollbackOrderAndDigestSensitivity(t *testing.T) {

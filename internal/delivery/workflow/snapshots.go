@@ -40,15 +40,37 @@ func (s *Service) effectiveCredentialKey() string {
 }
 
 func paramsUnavailableError(err error) error {
+	// Never echo raw storage, codec or keyring errors into a gate response.
+	msg := "无法加载执行参数或处理参数快照，请检查参数配置和凭据密钥"
+	if errors.Is(err, sql.ErrNoRows) {
+		msg = "找不到本次执行的参数快照"
+	}
 	return &GateError{
 		Status:  http.StatusUnprocessableEntity,
-		Message: "无法加载执行参数：" + err.Error(),
+		Message: msg,
 		Violations: []httpx.GateViolation{{
 			Gate:    "params",
 			Code:    "params_unavailable",
-			Message: err.Error(),
+			Message: msg,
 		}},
 	}
+}
+
+func (s *Service) validateFrozenParams(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, proj Project) error {
+	var enc string
+	if err := db.QueryRowContext(ctx, `SELECT values_enc FROM delivery_v2_param_snapshots WHERE id=$1 AND project_id=$2`,
+		proj.ParamSnapshotID, proj.ID).Scan(&enc); err != nil {
+		return paramsUnavailableError(err)
+	}
+	if enc == "" {
+		return paramsUnavailableError(sql.ErrNoRows)
+	}
+	if _, err := openSnapshotValues(s.effectiveCredentialKey(), proj.ParamSnapshotID, enc); err != nil {
+		return paramsUnavailableError(err)
+	}
+	return nil
 }
 
 func sealSnapshotValues(credKey, snapshotID string, plain map[string]string) (string, error) {

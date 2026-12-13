@@ -2,7 +2,12 @@ package workflow_test
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -11,6 +16,7 @@ import (
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
+	"hiops/internal/execution"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -196,7 +202,7 @@ func TestB12PerInstanceRollbackAndDatabaseRollbackScriptPostgres(t *testing.T) {
 //     confirm-removed with mandatory reason archives a delivery_remove event, deletes from delivery_live_inventory
 //     (count 3 -> 2), and advances the project to pending_acceptance;
 //
-// 3) Removing another host with an uninstall script runs uninstall automatically and deletes from live inventory (2 -> 1).
+// 3) The target version's uninstall must never run on a host still on 1.0.0.
 func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 3)
@@ -349,6 +355,30 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 	if badConfirm.StatusCode != http.StatusUnprocessableEntity {
 		t.Fatalf("B13 Case 2: expected 422 for empty confirm-removed reason, got %d", badConfirm.StatusCode)
 	}
+	checkRemovalState(t, h, "web-svc", hosts[2], v100.ID, 0)
+
+	// Inject a failure after the inventory event and delete, at the final
+	// project event, to prove that all the changes share the same transaction.
+	if _, err := h.DB.Exec(`ALTER TABLE delivery_v2_events ADD CONSTRAINT b13_confirm_failure
+ CHECK (event_type <> 'item.removed_confirmed')`); err != nil {
+		t.Fatal(err)
+	}
+	s := h.Server.WorkflowService()
+	_, err := s.ConfirmItemRemoved(ctx, h.EnvID, pRemoveManual.ID, remItemID, "归档失败演练", "test", "test", "user")
+	if err == nil || !strings.Contains(err.Error(), "b13_confirm_failure") {
+		t.Fatalf("expected injected confirmation failure, got %v", err)
+	}
+	if _, err := h.DB.Exec(`ALTER TABLE delivery_v2_events DROP CONSTRAINT b13_confirm_failure`); err != nil {
+		t.Fatal(err)
+	}
+	checkRemovalState(t, h, "web-svc", hosts[2], v100.ID, 0)
+	stillPending, err := s.GetProject(ctx, h.EnvID, pRemoveManual.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stillPending.Status != workflow.StatusRunning || findPlanItem(t, stillPending.PlanItems, "web-svc", hosts[2]).ExecutionStatus != workflow.ExecStatusPendingManualConfirm {
+		t.Error("confirmation failure left a partial result")
+	}
 
 	// Confirm removed with reason -> inventory drops 3 -> 2, delivery_remove event archived, project -> pending_acceptance!
 	var afterConfirm workflow.Project
@@ -357,6 +387,14 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 	}, http.StatusOK, &afterConfirm)
 	if afterConfirm.Status != workflow.StatusPendingAcceptance {
 		t.Fatalf("B13 Case 2: expected pending_acceptance after confirming removal, got %s", afterConfirm.Status)
+	}
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRemoveManual.ID+"/actions/confirm-removed", map[string]any{
+		"planItemId": remItemID, "reason": "重复确认",
+	}, http.StatusConflict, nil)
+	var reread workflow.Project
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRemoveManual.ID, nil, http.StatusOK, &reread)
+	if item := findPlanItem(t, reread.PlanItems, "web-svc", hosts[2]); strings.Contains(item.Reason, "请") || strings.Contains(item.Reason, "需人工") || item.ExecutionStatus != execution.StatusSucceeded || len(reread.Warnings) > 0 {
+		t.Errorf("already confirmed node-3 should not request another action: %s %v", item.Reason, reread.Warnings)
 	}
 	var invAfter2 struct {
 		Items []site.LiveInventoryEntry `json:"items"`
@@ -371,7 +409,7 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 		t.Fatalf("B13 Case 2: expected 1 delivery_remove history event for %s, got %d err=%v", hosts[2], rmEvtCnt, err)
 	}
 
-	// Case 3: Remove hosts[1] using version 1.1.0 WITH uninstall script -> automated removal drops inventory 2 -> 1!
+	// Case 3: The upgrade target has uninstall but node-2 still runs 1.0.0 without it.
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b13-prod", "versionId": v110.ID,
 		"bindings": []map[string]any{{"serviceName": "web-svc", "targetEnvironment": "staging", "hosts": hosts[:1], "replicas": 1}},
@@ -381,17 +419,86 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 		"name": "b13-remove-auto", "product": "b13-prod", "scenario": workflow.ScenarioDeploy, "targetVersionId": v110.ID,
 	}, http.StatusCreated, &pAutoRM)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pAutoRM.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pAutoRM.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
-	if s := waitProjectSettled(t, h, pAutoRM.ID, 30*time.Second); s.Status != workflow.StatusPendingAcceptance {
-		t.Fatalf("B13 Case 3: auto uninstall remove failed: %+v", s.PlanItems)
+	base := "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + pAutoRM.ID
+	var plan workflow.DeliveryPlan
+	h.API(http.MethodPost, base+"/actions/plan", map[string]any{}, http.StatusOK, &plan)
+	checkStoredNotices(t, h, plan)
+	rem := findPlanItem(t, plan.Items, "web-svc", hosts[1])
+	if rem.Action != workflow.ActionRemove || rem.ScriptName != "" || rem.ToVersionID != v100.ID || !strings.Contains(rem.Reason, "人工") {
+		t.Errorf("node-2 should require manual confirmation, got version=%s script=%q reason=%q", rem.ToVersion, rem.ScriptName, rem.Reason)
 	}
-	var invAfter1 struct {
-		Items []site.LiveInventoryEntry `json:"items"`
+	var started workflow.Project
+	h.API(http.MethodPost, base+"/actions/start", map[string]any{}, http.StatusAccepted, &started)
+	deadline = time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		_, _ = h.Server.ExecutionService().AdvanceWithBurst(ctx, h.EnvID)
+		run, err := h.Server.ExecutionService().GetRun(ctx, h.EnvID, started.ExecutionRunID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if execution.IsTerminalStatus(run.Status) {
+			if run.Status != execution.StatusSucceeded {
+				t.Fatalf("node-1 deploy: %s", run.Status)
+			}
+			for _, st := range run.Steps {
+				for _, target := range st.Targets {
+					if target.TargetKey == hosts[1] {
+						t.Errorf("unexpected %s dispatched to %s: %s", st.ExecutorType, hosts[1], st.Status)
+					}
+				}
+			}
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
-	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/site/inventory?product=b13-prod", nil, http.StatusOK, &invAfter1)
-	if len(invAfter1.Items) != 1 || invAfter1.Items[0].TargetKey != hosts[0] {
-		t.Fatalf("B13 Case 3: expected only %s left in live inventory, got %+v", hosts[0], invAfter1.Items)
+	var pending workflow.Project
+	h.API(http.MethodGet, base, nil, http.StatusOK, &pending)
+	checkRemovalState(t, h, "web-svc", hosts[1], v100.ID, 0)
+	before := findPlanItem(t, pending.PlanItems, "web-svc", hosts[1])
+	if pending.Status != workflow.StatusRunning || before.ExecutionStatus != workflow.ExecStatusPendingManualConfirm ||
+		before.ExecutionStepID != "" || !strings.Contains(before.Reason, "确认已下线") || pending.Summary.SucceededItems != 1 {
+		t.Fatalf("node-2 before confirmation: status=%s item=%s reason=%q", pending.Status, before.ExecutionStatus, before.Reason)
+	}
+	confirm := map[string]any{"planItemId": rem.ID, "reason": "已核实实例下线"}
+	// An old confirmation must not delete a replacement instance.
+	setLiveVersion(t, h, "web-svc", hosts[1], v110)
+	h.API(http.MethodPost, base+"/actions/confirm-removed", confirm, http.StatusConflict, nil)
+	checkRemovalState(t, h, "web-svc", hosts[1], v110.ID, 0)
+	setLiveVersion(t, h, "web-svc", hosts[1], v100)
+	confirmations := make(chan error, 2)
+	for range 2 {
+		go func() {
+			_, err := s.ConfirmItemRemoved(ctx, h.EnvID, pAutoRM.ID, rem.ID, "已核实实例下线", "test", "test", "user")
+			confirmations <- err
+		}()
+	}
+	var succeeded, conflicts int
+	for range 2 {
+		err := <-confirmations
+		if err == nil {
+			succeeded++
+		} else if gate, ok := err.(*workflow.GateError); ok && gate.Status == http.StatusConflict {
+			conflicts++
+		} else {
+			t.Errorf("confirm: %v", err)
+		}
+	}
+	if succeeded != 1 || conflicts != 1 {
+		t.Fatalf("concurrent confirmations: succeeded=%d conflicts=%d", succeeded, conflicts)
+	}
+	h.API(http.MethodPost, base+"/actions/confirm-removed", confirm, http.StatusConflict, nil)
+	var done workflow.Project
+	h.API(http.MethodGet, base, nil, http.StatusOK, &done)
+	removed := findPlanItem(t, done.PlanItems, "web-svc", hosts[1])
+	if done.Status != workflow.StatusPendingAcceptance || removed.ExecutionStatus != execution.StatusSucceeded ||
+		strings.Contains(removed.Reason, "请") || strings.Contains(removed.Reason, "需人工") || len(done.Warnings) != 0 {
+		t.Errorf("confirmation still actionable: status=%s item=%s reason=%s warnings=%v", done.Status, removed.ExecutionStatus, removed.Reason, done.Warnings)
+	}
+	checkRemovalState(t, h, "web-svc", hosts[1], "", 1)
+	checkRemovalState(t, h, "web-svc", hosts[0], v110.ID, 0)
+	var count int
+	if err := h.DB.QueryRow(`SELECT count(*) FROM delivery_v2_events WHERE project_id=$1 AND event_type='item.removed_confirmed'`, pAutoRM.ID).Scan(&count); err != nil || count != 1 {
+		t.Errorf("confirmation events=%d, err=%v", count, err)
 	}
 }
 
@@ -598,4 +705,958 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 	if seqStr != "A:start,A:end,B:start,B:end" && seqStr != "B:start,B:end,A:start,A:end" {
 		t.Fatalf("B23 Case 3: concurrent SQL executions interleaved instead of serializing via advisory lock: %s", seqStr)
 	}
+}
+
+// Use the public workflow methods to compare the direct preview with the persisted project.
+func checkStoredNotices(t *testing.T, h *sampleproduct.ClusterHarness, p workflow.DeliveryPlan) {
+	t.Helper()
+	got, err := h.Server.WorkflowService().GetProject(t.Context(), h.EnvID, p.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.SkippedRollbackDatabases, p.SkippedRollbackDatabases) || !slices.Equal(got.Warnings, p.Warnings) {
+		t.Errorf("GeneratePlan / GetProject notices differ: skipped %v / %v, warnings %v / %v", p.SkippedRollbackDatabases, got.SkippedRollbackDatabases, p.Warnings, got.Warnings)
+	}
+}
+
+func makeRegressionPlan(t *testing.T, h *sampleproduct.ClusterHarness, pv version.ProductVersion, name, scenario string, selected ...string) workflow.DeliveryPlan {
+	t.Helper()
+	s := h.Server.WorkflowService()
+	p, err := s.CreateProject(t.Context(), h.EnvID, workflow.CreateProjectRequest{
+		Name: name, Product: pv.Product, Scenario: scenario, TargetVersionID: pv.ID, SelectedServices: selected,
+	}, "test", "test", "user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := s.GeneratePlan(t.Context(), h.EnvID, p.ID, nil, "test", "test", "user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkStoredNotices(t, h, plan)
+	return plan
+}
+
+func findPlanItem(t *testing.T, items []workflow.PlanItem, svc, key string) workflow.PlanItem {
+	t.Helper()
+	for _, it := range items {
+		if it.ServiceName == svc && it.TargetKey == key {
+			return it
+		}
+	}
+	t.Fatalf("missing %s@%s", svc, key)
+	return workflow.PlanItem{}
+}
+
+func setLiveVersion(t *testing.T, h *sampleproduct.ClusterHarness, svc, key string, pv version.ProductVersion) {
+	t.Helper()
+	res, err := h.DB.Exec(`UPDATE delivery_live_inventory SET version=$4,version_id=$5 WHERE env_id=$1 AND service_name=$2 AND target_key=$3`, h.EnvID, svc, key, pv.Version, pv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		t.Fatalf("unexpected version changes: %d", n)
+	}
+}
+
+func checkRemovalState(t *testing.T, h *sampleproduct.ClusterHarness, svc, key, wantID string, wantEvents int) {
+	t.Helper()
+	var gotID string
+	var events int
+	if err := h.DB.QueryRow(`SELECT coalesce((SELECT version_id FROM delivery_live_inventory WHERE env_id=$1 AND target_key=$2 AND service_name=$3),''),
+ (SELECT count(*) FROM delivery_live_inventory_events WHERE env_id=$1 AND target_key=$2 AND source_kind='delivery_remove'
+ AND strpos(summary, '服务 '||$3||'，')>0)`, h.EnvID, key, svc).Scan(&gotID, &events); err != nil {
+		t.Fatal(err)
+	}
+	if gotID != wantID || events != wantEvents {
+		t.Errorf("%s@%s inventory ID %q, events %d; want %q, %d", svc, key, gotID, events, wantID, wantEvents)
+	}
+}
+
+func runRegressionAction(t *testing.T, h *sampleproduct.ClusterHarness, projectID, action string, args map[string]any) workflow.Project {
+	t.Helper()
+	var p workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projectID+"/actions/"+action, args, http.StatusAccepted, &p)
+	return p
+}
+
+func rejectStaleAction(t *testing.T, h *sampleproduct.ClusterHarness, projectID, action string, args map[string]any) {
+	t.Helper()
+	var count int
+	if err := h.DB.QueryRow(`SELECT count(*) FROM exec_runs WHERE source_ref=$1`, projectID).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	resp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projectID+"/actions/"+action, args, nil)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict {
+		t.Errorf("stale %s returned HTTP %d, want 409", action, resp.StatusCode)
+	}
+	var after int
+	if err := h.DB.QueryRow(`SELECT count(*) FROM exec_runs WHERE source_ref=$1`, projectID).Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if count != after {
+		t.Errorf("stale %s created %d new run(s)", action, after-count)
+	}
+}
+
+// Record a real deployment and two upgrades. The unused version and import order
+// deliberately disagree with the successful history of the instance.
+func setupRollbackChain(t *testing.T) (*sampleproduct.ClusterHarness, string, []version.ProductVersion) {
+	t.Helper()
+	h := sampleproduct.NewClusterHarness(t, 0)
+	h.AllowLocalOutbound()
+	jdbc, user, pass, schema := h.PGTargetSchema()
+	services := []string{"db-current", "db-middle", "db-ok", "db-stay"}
+	versions := []string{"1.0.0", "1.1.0", "1.2.0", "1.1.5"}
+	pv := make([]version.ProductVersion, len(versions))
+	for _, idx := range []int{1, 0, 3, 2} {
+		v := versions[idx]
+		files := map[string]string{}
+		var specs, arts []map[string]any
+		for _, svc := range services {
+			up := "/" + svc + "-" + v + ".sql"
+			down := "/undo-" + svc + "-" + v + ".sql"
+			ref := "art-" + svc + "-" + v
+			files[up] = fmt.Sprintf("CREATE TABLE IF NOT EXISTS changes(svc text,v text); INSERT INTO changes VALUES ('%s','%s');", svc, v)
+			arts = append(arts, map[string]any{"id": ref, "type": "sql", "name": up[1:], "service_name": svc, "version": v, "path": up, "checksum_sha256": sha256Hex(files[up]), "size": len(files[up])})
+			spec := map[string]any{"name": svc, "app": "b12-chain", "tier": "M1", "deployMode": "template", "artifactRefs": []string{ref}, "sqlFile": up, "sqlVersion": svc + "-sql-" + v, "deployTimeoutSeconds": 120 + idx}
+			if !(svc == "db-current" && idx == 2 || svc == "db-middle" && idx == 1) {
+				spec["sqlRollbackFile"] = down
+				files[down] = fmt.Sprintf("INSERT INTO undo_log(v) VALUES ('%s-%s'); DELETE FROM changes WHERE svc='%s' AND v='%s';", svc, v, svc, v)
+				if svc == "db-ok" && idx == 1 {
+					files[down] += " SELECT 1/(1-count(*)) FROM block_undo;"
+				}
+			}
+			specs = append(specs, spec)
+		}
+		rel := writeManifestFixture(t, h.KitRoot, "b12-chain/"+v, map[string]any{
+			"formatVersion": 2, "product": "b12-chain", "version": v, "name": "跨版本回退",
+			"services": specs, "artifactory": arts,
+		}, files)
+		h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &pv[idx])
+	}
+	base := "/api/v1/environments/" + h.EnvID + "/site/"
+	h.API(http.MethodPut, base+"plan", map[string]any{"product": "b12-chain", "versionId": pv[0].ID,
+		"parameters": []map[string]any{
+			{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbc},
+			{"key": "DB_USERNAME", "scope": "environment", "value": user},
+			{"key": "DB_PASSWORD", "scope": "environment", "value": pass, "sensitive": true},
+		},
+	}, http.StatusOK, nil)
+	if _, err := h.DB.Exec(`CREATE TABLE ` + schema + `.undo_log(id serial,v text); CREATE TABLE ` + schema + `.block_undo(id int)`); err != nil {
+		t.Fatal(err)
+	}
+	for idx, v := range pv[:3] {
+		h.API(http.MethodPost, base+"prechecks", map[string]any{"versionId": v.ID}, http.StatusCreated, nil)
+		action, sel := workflow.ScenarioUpgrade, services[:3]
+		if idx == 0 {
+			action, sel = workflow.ScenarioDeploy, services
+		}
+		plan := makeRegressionPlan(t, h, v, "apply-"+v.Version, action, sel...)
+		runRegressionAction(t, h, plan.ProjectID, "start", map[string]any{})
+		if p := waitProjectSettled(t, h, plan.ProjectID, 20*time.Second); p.Status != workflow.StatusPendingAcceptance {
+			t.Fatalf("deploy %s: %s, %v", v.Version, p.Status, p.PlanItems)
+		}
+	}
+	return h, schema, pv
+}
+
+func checkRollbackState(t *testing.T, h *sampleproduct.ClusterHarness, schema string, pv []version.ProductVersion, success bool) {
+	t.Helper()
+	var log string
+	var changes, markers int
+	if err := h.DB.QueryRow(`SELECT coalesce(string_agg(v,',' ORDER BY id),''),(SELECT count(*) FROM `+schema+`.changes),(SELECT count(*) FROM `+schema+`.hiops_sql_versions) FROM `+schema+`.undo_log`).Scan(&log, &changes, &markers); err != nil {
+		t.Fatal(err)
+	}
+	want, rows, idx := "", 10, 2
+	if success {
+		want, rows, idx = "db-ok-1.2.0,db-ok-1.1.0", 8, 0
+	}
+	if log != want || changes != rows || markers != rows {
+		t.Errorf("undo order %q, data/SQL versions %d/%d; want %q, %d/%d", log, changes, markers, want, rows, rows)
+	}
+	var markerNames string
+	if err := h.DB.QueryRow(`SELECT string_agg(sql_version,',' ORDER BY sql_version) FROM ` + schema + `.hiops_sql_versions WHERE sql_version LIKE 'db-ok-%'`).Scan(&markerNames); err != nil {
+		t.Fatal(err)
+	}
+	wantMarkers := "db-ok-sql-1.0.0"
+	if !success {
+		wantMarkers += ",db-ok-sql-1.1.0,db-ok-sql-1.2.0"
+	}
+	if markerNames != wantMarkers {
+		t.Errorf("SQL versions %s, want %s", markerNames, wantMarkers)
+	}
+	for svc, i := range map[string]int{"db-ok": idx, "db-middle": 2, "db-current": 2, "db-stay": 0} {
+		checkRemovalState(t, h, svc, "database:"+svc, pv[i].ID, 0)
+	}
+}
+
+func checkRollbackInputs(t *testing.T, h *sampleproduct.ClusterHarness, runID string, pv []version.ProductVersion) {
+	t.Helper()
+	run, err := h.Server.ExecutionService().GetRun(t.Context(), h.EnvID, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(run.Steps) != 1 {
+		t.Errorf("expected one atomic SQL step, got %d", len(run.Steps))
+	}
+	for _, step := range run.Steps {
+		var in struct {
+			ServiceName   string
+			IsRollback    bool
+			RollbackChain []struct {
+				VersionID, SQLFile, RollbackFromSQLVersion, SQLVersion, ArtifactRef, ArtifactDigest string
+				TimeoutSeconds                                                                      int
+			}
+		}
+		if err := json.Unmarshal(step.Input, &in); err != nil {
+			t.Fatal(err)
+		}
+		if step.ExecutorType != "sqlTool" || in.ServiceName != "db-ok" || !in.IsRollback {
+			t.Errorf("unexpected dispatch of skipped service %s (%s)", in.ServiceName, step.ExecutorType)
+			continue
+		}
+		if len(in.RollbackChain) != 2 {
+			t.Errorf("rollback input has %d hops, want 2", len(in.RollbackChain))
+			continue
+		}
+		for j, hop := range in.RollbackChain {
+			idx := 2 - j
+			v := pv[idx]
+			if hop.VersionID != v.ID || hop.SQLFile != "/undo-db-ok-"+v.Version+".sql" || hop.RollbackFromSQLVersion != "db-ok-sql-"+v.Version || hop.SQLVersion != "db-ok-sql-"+pv[idx-1].Version || hop.ArtifactRef != "art-db-ok-"+v.Version || hop.ArtifactDigest != version.ComputeServiceComponentDigests(v)["db-ok"].Combined || hop.TimeoutSeconds != 120+idx {
+				t.Errorf("wrong SQL source/order at %d: %+v", j, hop)
+			}
+		}
+	}
+}
+
+func TestB12RollbackChainSourcesAndNoticesPostgres(t *testing.T) {
+	h, schema, pv := setupRollbackChain(t)
+	plan := makeRegressionPlan(t, h, pv[0], "rollback-all", workflow.ScenarioRollback)
+	if !slices.Equal(plan.SkippedRollbackDatabases, []string{"db-current", "db-middle"}) || len(plan.Warnings) != 0 || plan.ExecutableCount != 1 {
+		t.Errorf("unexpected rollback summary: skipped %v warnings %v executable %d", plan.SkippedRollbackDatabases, plan.Warnings, plan.ExecutableCount)
+	}
+	for _, svc := range []string{"db-current", "db-middle"} {
+		it := findPlanItem(t, plan.Items, svc, "database:"+svc)
+		if it.Action != workflow.ActionSkip || it.ScriptName != "" || !strings.HasPrefix(it.Reason, "数据库不自动回退：版本未提供回退脚本") || (svc == "db-middle" && !strings.Contains(it.Reason, "1.1.0")) {
+			t.Errorf("%s should skip entire rollback, got action=%s script=%q reason=%s", svc, it.Action, it.ScriptName, it.Reason)
+		}
+	}
+	if it := findPlanItem(t, plan.Items, "db-stay", "database:db-stay"); it.Action != workflow.ActionSkip || !strings.Contains(it.Reason, "当前已是目标版本") {
+		t.Errorf("ordinary skip: %s", it.Reason)
+	}
+	if it := findPlanItem(t, plan.Items, "db-ok", "database:db-ok"); it.ToVersionID != pv[0].ID || !strings.Contains(it.Reason, "1.1.0") || it.ArtifactRef != "art-db-ok-1.2.0" {
+		t.Errorf("incomplete rollback preview %s, artifact=%s", it.Reason, it.ArtifactRef)
+	}
+	dup := append(slices.Clone(plan.Items), plan.Items...)
+	if db, w, _ := workflow.SummarizePlanNotices(workflow.ScenarioRollback, dup); !slices.Equal(db, plan.SkippedRollbackDatabases) || !slices.Equal(w, plan.Warnings) {
+		t.Errorf("duplicate notices %v %v", db, w)
+	}
+	started := runRegressionAction(t, h, plan.ProjectID, "start", map[string]any{})
+	checkRollbackInputs(t, h, started.ExecutionRunID, pv)
+	if p := waitProjectSettled(t, h, plan.ProjectID, 20*time.Second); p.Status != workflow.StatusPendingAcceptance {
+		t.Fatalf("rollback: %s %v", p.Status, p.PlanItems)
+	}
+	checkRollbackState(t, h, schema, pv, true)
+	verifyAndWaitSettled(t, h, plan.ProjectID, 20*time.Second)
+	var report workflow.AcceptanceReport
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+plan.ProjectID+"/actions/accept", map[string]any{}, http.StatusOK, &report)
+	if report.VersionID != pv[0].ID || len(report.Snapshot.Artifacts) != 1 || report.Snapshot.Artifacts[0].ServiceName != "db-ok" {
+		t.Fatal("database rollback must report only the delivered target service")
+	}
+}
+
+func TestB12RollbackFailureAndRetryPostgres(t *testing.T) {
+	h, schema, pv := setupRollbackChain(t)
+	plan := makeRegressionPlan(t, h, pv[0], "rollback-retry", workflow.ScenarioRollback, "db-ok")
+	if _, err := h.DB.Exec("INSERT INTO " + schema + ".block_undo VALUES (1)"); err != nil {
+		t.Fatal(err)
+	}
+	first := runRegressionAction(t, h, plan.ProjectID, "start", map[string]any{})
+	p := waitProjectSettled(t, h, plan.ProjectID, 20*time.Second)
+	checkRollbackState(t, h, schema, pv, false)
+	if p.Status != workflow.StatusFailed || p.PlanItems[0].ExecutionStatus != execution.StatusFailed {
+		t.Fatalf("second script failure should stop rollback, got %s", p.Status)
+	}
+	setLiveVersion(t, h, "db-ok", "database:db-ok", pv[3])
+	for _, latest := range []bool{false, true} {
+		rejectStaleAction(t, h, plan.ProjectID, "retry", map[string]any{"useLatestParams": latest})
+	}
+	setLiveVersion(t, h, "db-ok", "database:db-ok", pv[2])
+	// Neither an ordinary retry nor a retry with a fresh snapshot may lose earlier hops.
+	reused := runRegressionAction(t, h, plan.ProjectID, "retry", map[string]any{})
+	if reused.ExecutionRunID != first.ExecutionRunID {
+		t.Errorf("ordinary retry did not reuse the original SQL run")
+	}
+	checkRollbackInputs(t, h, reused.ExecutionRunID, pv)
+	if p = waitProjectSettled(t, h, plan.ProjectID, 20*time.Second); p.Status != workflow.StatusFailed {
+		t.Fatalf("retry: %s", p.Status)
+	}
+	checkRollbackState(t, h, schema, pv, false)
+	if _, err := h.DB.Exec("DELETE FROM " + schema + ".block_undo"); err != nil {
+		t.Fatal(err)
+	}
+	retry := runRegressionAction(t, h, plan.ProjectID, "retry", map[string]any{"useLatestParams": true})
+	if retry.ExecutionRunID == first.ExecutionRunID {
+		t.Errorf("fresh snapshot did not rebuild SQL inputs")
+	}
+	checkRollbackInputs(t, h, retry.ExecutionRunID, pv)
+	if p = waitProjectSettled(t, h, plan.ProjectID, 20*time.Second); p.Status != workflow.StatusPendingAcceptance {
+		t.Fatalf("retry: %s %v", p.Status, p.PlanItems)
+	}
+	checkRollbackState(t, h, schema, pv, true)
+}
+
+func TestB12RollbackHistoryAndDriftPostgres(t *testing.T) {
+	h, schema, pv := setupRollbackChain(t)
+	plan := makeRegressionPlan(t, h, pv[0], "rollback-before-drift", workflow.ScenarioRollback, "db-ok")
+	if plan.ExecutableCount != 1 {
+		t.Fatalf("expected valid original chain, got %v", plan.Items)
+	}
+	t.Run("live_version", func(t *testing.T) {
+		setLiveVersion(t, h, "db-ok", "database:db-ok", pv[3])
+		rejectStaleAction(t, h, plan.ProjectID, "start", map[string]any{})
+		setLiveVersion(t, h, "db-ok", "database:db-ok", pv[2])
+	})
+	t.Run("previous_version_drift", func(t *testing.T) {
+		stale := makeRegressionPlan(t, h, pv[0], "changed-previous", workflow.ScenarioRollback, "db-ok")
+		if _, err := h.DB.Exec(`UPDATE delivery_live_inventory SET previous_version_id=$1, previous_version=$2 WHERE service_name='db-ok'`, pv[0].ID, pv[0].Version); err != nil {
+			t.Fatal(err)
+		}
+		rejectStaleAction(t, h, stale.ProjectID, "start", map[string]any{})
+		if _, err := h.DB.Exec(`UPDATE delivery_live_inventory SET previous_version_id=$1, previous_version=$2 WHERE service_name='db-ok'`, pv[1].ID, pv[1].Version); err != nil {
+			t.Fatal(err)
+		}
+	})
+	checkSkip := func(t *testing.T, name string) {
+		t.Helper()
+		skipped := makeRegressionPlan(t, h, pv[0], name, workflow.ScenarioRollback, "db-ok")
+		if skipped.ExecutableCount != 0 || !slices.Equal(skipped.SkippedRollbackDatabases, []string{"db-ok"}) || !strings.Contains(skipped.Items[0].Reason, "数据库不自动回退") {
+			t.Errorf("untrusted rollback should skip: %s %v", skipped.Items[0].Reason, skipped.SkippedRollbackDatabases)
+		}
+	}
+	t.Run("missing_successful_edge", func(t *testing.T) {
+		if _, err := h.DB.Exec(`UPDATE delivery_v2_plan_items SET execution_status='failed' WHERE service_name='db-ok' AND to_version_id=$1 AND action='upgrade'`, pv[1].ID); err != nil {
+			t.Fatal(err)
+		}
+		checkSkip(t, "missing-edge")
+		if _, err := h.DB.Exec(`UPDATE delivery_v2_plan_items SET execution_status='succeeded' WHERE service_name='db-ok' AND to_version_id=$1 AND action='upgrade'`, pv[1].ID); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("conflicting_successful_edges", func(t *testing.T) {
+		if _, err := h.DB.Exec(`INSERT INTO delivery_v2_projects (id,env_id,name,product,scenario,status) VALUES ('ambiguous',$1,'conflict','b12-chain','upgrade','pending_acceptance')`, h.EnvID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.DB.Exec(`INSERT INTO delivery_v2_plan_items (id,project_id,env_id,service_name,target_key,target_kind,action,from_version,to_version,to_version_id,execution_status,finished_at)
+ VALUES ('extra','ambiguous',$1,'db-ok','database:db-ok','database','upgrade','1.1.5','1.1.0',$2,'succeeded',now())`, h.EnvID, pv[1].ID); err != nil {
+			t.Fatal(err)
+		}
+		checkSkip(t, "ambiguous-history")
+		if _, err := h.DB.Exec("DELETE FROM delivery_v2_projects WHERE id='ambiguous'"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("missing_intermediate_file", func(t *testing.T) {
+		stale := makeRegressionPlan(t, h, pv[0], "before-file-loss", workflow.ScenarioRollback, "db-ok")
+		if _, err := h.DB.Exec(`DELETE FROM delivery_version_files WHERE version_id=$1 AND kind='sql_rollback' AND service_name='db-ok'`, pv[1].ID); err != nil {
+			t.Fatal(err)
+		}
+		checkSkip(t, "missing-file")
+		rejectStaleAction(t, h, stale.ProjectID, "start", map[string]any{})
+	})
+	checkRollbackState(t, h, schema, pv, false)
+}
+
+func TestB12RollbackRevalidatesBeforeSQLPostgres(t *testing.T) {
+	h, schema, pv := setupRollbackChain(t)
+	plan := makeRegressionPlan(t, h, pv[0], "rollback-queued", workflow.ScenarioRollback, "db-ok")
+	runRegressionAction(t, h, plan.ProjectID, "start", map[string]any{})
+	// Dispatch happens asynchronously after admission. Losing one SQL version must
+	// block the entire chain, even though the source ledger still matches.
+	if _, err := h.DB.Exec(`UPDATE ` + schema + `.hiops_sql_versions SET shasum='changed' WHERE sql_version='db-ok-sql-1.1.0'`); err != nil {
+		t.Fatal(err)
+	}
+	p := waitProjectSettled(t, h, plan.ProjectID, 20*time.Second)
+	if p.Status != workflow.StatusFailed {
+		t.Errorf("SQL history drift was accepted: %s", p.Status)
+	}
+	checkRollbackState(t, h, schema, pv, false)
+}
+
+func setupRemoval(t *testing.T, mixed bool) (*sampleproduct.ClusterHarness, []version.ProductVersion, string) {
+	t.Helper()
+	h := sampleproduct.NewClusterHarness(t, 3)
+	hosts := h.AgentNames()
+	allow := filepath.Join(t.TempDir(), "retry-ready")
+	var versions []version.ProductVersion
+	for i, v := range []string{"1.0.0", "1.1.0", "1.2.0"} {
+		artifact := "pkg-" + v
+		svc := map[string]any{"name": "web", "app": "b13-up", "tier": "M3", "deployMode": "release", "artifactRefs": []string{artifact}, "deployTimeoutSeconds": 120 + i}
+		files := map[string]string{"/app.txt": v + "\n", "/install.sh": "#!/bin/sh\nexit 0\n"}
+		scripts := []map[string]any{{"name": "install-" + v, "service": "web", "action": "install", "type": "shell", "path": "/install.sh", "sha256": sha256Hex(files["/install.sh"])}}
+		if mixed || i > 0 {
+			body := fmt.Sprintf("#!/bin/sh\nset -eu\ntest \"$HIOPS_ACTION\" = uninstall\ntest \"$HIOPS_VERSION\" = '%s'\ntest \"$(cat \"$HIOPS_ARTIFACT_DIR/app.txt\")\" = '%s'\n", v, v)
+			if i == 1 {
+				body += fmt.Sprintf("test -e %q\n", allow)
+			}
+			files["/uninstall.sh"] = body
+			scripts = append(scripts, map[string]any{"name": "remove-" + v, "service": "web", "action": "uninstall", "type": "shell", "path": "/uninstall.sh", "sha256": sha256Hex(body)})
+		}
+		svcs := []map[string]any{svc}
+		if i == 0 {
+			for _, gone := range []string{"gone-b", "gone-a"} {
+				svcs = append(svcs, map[string]any{"name": gone, "app": "b13-up", "tier": "M3", "deployMode": "release", "artifactRefs": []string{artifact}})
+				scripts = append(scripts, map[string]any{"name": "install-" + gone, "service": gone, "action": "install", "type": "shell", "path": "/install.sh", "sha256": sha256Hex(files["/install.sh"])})
+			}
+		}
+		rel := writeManifestFixture(t, h.KitRoot, "b13-up/"+v, map[string]any{"formatVersion": 2, "product": "b13-up", "name": "混版缩容", "version": v, "services": svcs, "scripts": scripts,
+			"artifactory": []map[string]any{{"id": artifact, "name": "app.txt", "type": "package", "path": "/app.txt", "service_name": "web", "version": v, "size": len(files["/app.txt"]), "checksum_sha256": sha256Hex(files["/app.txt"])}},
+		}, files)
+		var pv version.ProductVersion
+		h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &pv)
+		versions = append(versions, pv)
+	}
+	put := func(svc, host string, pv version.ProductVersion) {
+		t.Helper()
+		if err := h.Server.SiteService().RecordExecutionSuccess(t.Context(), site.LiveInventoryEntry{EnvID: h.EnvID, Product: pv.Product, ServiceName: svc, TargetKey: host, VersionID: pv.ID, Version: pv.Version, ArtifactDigest: version.ComputeServiceComponentDigests(pv)[svc].Combined}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("web", hosts[0], versions[2])
+	put("web", hosts[1], versions[0])
+	if mixed {
+		put("web", hosts[2], versions[1])
+	}
+	for _, svc := range []string{"gone-b", "gone-a"} {
+		for _, host := range hosts[:2] {
+			put(svc, host, versions[0])
+		}
+	}
+	base := "/api/v1/environments/" + h.EnvID + "/site/"
+	h.API(http.MethodPut, base+"plan", map[string]any{"product": "b13-up", "versionId": versions[2].ID, "bindings": []map[string]any{{"serviceName": "web", "targetEnvironment": "staging", "hosts": hosts[:1], "replicas": 1}}}, http.StatusOK, nil)
+	h.API(http.MethodPost, base+"prechecks", map[string]any{"versionId": versions[2].ID}, http.StatusCreated, nil)
+	return h, versions, allow
+}
+
+func checkRemovalInputs(t *testing.T, h *sampleproduct.ClusterHarness, id string, expected map[string]version.ProductVersion) {
+	t.Helper()
+	r, err := h.Server.ExecutionService().GetRun(t.Context(), h.EnvID, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]int{}
+	for _, step := range r.Steps {
+		var in struct {
+			ServiceName, Action, ScriptName, ScriptDigest, VersionID, Version, FromVersion, ArtifactID, ArtifactDir string
+			Hosts                                                                                                   []string
+		}
+		if err := json.Unmarshal(step.Input, &in); err != nil {
+			t.Fatal(err)
+		}
+		if in.ServiceName != "web" {
+			t.Errorf("unexpected dispatch for service %s on %v", in.ServiceName, in.Hosts)
+		}
+		if len(in.Hosts) != 1 {
+			t.Errorf("mixed hosts in %s: %v", step.ExecutorType, in.Hosts)
+			continue
+		}
+		host := in.Hosts[0]
+		v := expected[host]
+		if v.ID == "" {
+			t.Errorf("unexpected host %s", host)
+			continue
+		}
+		switch step.ExecutorType {
+		case "sendArtifact":
+			if in.VersionID != v.ID || in.Version != v.Version || in.ArtifactID != "pkg-"+v.Version {
+				t.Errorf("%s wrong artifact %s/%s", host, in.Version, in.ArtifactID)
+			}
+		case "script":
+			sc := version.SelectScriptForAction(v.Scripts, "web", workflow.ActionRemove)
+			if in.ScriptName != sc.Name || in.ScriptDigest != sc.SHA256 || in.Action != "uninstall" || in.Version != v.Version || in.FromVersion != v.Version || !strings.HasSuffix(in.ArtifactDir, "/b13-up/"+v.Version+"/web") {
+				t.Errorf("%s wrong uninstall %s version %s", host, in.ScriptName, in.Version)
+			}
+		default:
+			t.Errorf("unexpected step %s", step.ExecutorType)
+		}
+		seen[host+step.ExecutorType]++
+	}
+	for host := range expected {
+		if seen[host+"script"] != 1 || seen[host+"sendArtifact"] != 1 {
+			t.Errorf("%s expected own artifact and script, got %v", host, seen)
+		}
+	}
+}
+
+func TestB13MixedVersionRemovalAndMissingServicesPostgres(t *testing.T) {
+	h, pv, allow := setupRemoval(t, true)
+	hosts := h.AgentNames()
+	clearRegistration := func(v version.ProductVersion) {
+		t.Helper()
+		if _, err := h.DB.Exec(`DELETE FROM delivery_version_script_approvals WHERE env_id=$1 AND version_id=$2`, h.EnvID, v.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkRegistration := func(v version.ProductVersion) {
+		t.Helper()
+		var n int
+		sc := version.SelectScriptForAction(v.Scripts, "web", workflow.ActionRemove)
+		if err := h.DB.QueryRow(`SELECT count(*) FROM delivery_version_script_approvals WHERE env_id=$1 AND version_id=$2 AND status='approved' AND script_name=$3 AND sha256=$4`, h.EnvID, v.ID, sc.Name, sc.SHA256).Scan(&n); err != nil || n != 1 {
+			t.Errorf("unregistered uninstall for %s: %d %v", v.Version, n, err)
+		}
+	}
+	plan := makeRegressionPlan(t, h, pv[2], "mixed", workflow.ScenarioUpgrade)
+	want := []string{"新版本已不包含：gone-a，需人工下线", "新版本已不包含：gone-b，需人工下线"}
+	if !slices.Equal(plan.Warnings, want) || plan.ExecutableCount != 2 {
+		t.Errorf("no selection: warnings %v, want %v, executable %d", plan.Warnings, want, plan.ExecutableCount)
+	}
+	// SceneConfirmStep saves all visible target services explicitly. Deleted
+	// services are never selectable, but their notices must still be shown.
+	base := "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + plan.ProjectID
+	h.API(http.MethodPatch, base, map[string]any{"selectedServices": []string{"web"}}, http.StatusOK, nil)
+	clearRegistration(pv[0])
+	clearRegistration(pv[1])
+	s := h.Server.WorkflowService()
+	plan, err := s.GeneratePlan(t.Context(), h.EnvID, plan.ProjectID, nil, "test", "test", "user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := s.GetProject(t.Context(), h.EnvID, plan.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(project.SelectedServices, []string{"web"}) || !slices.Equal(plan.Warnings, want) || !slices.Equal(project.Warnings, want) {
+		t.Errorf("selection=%v GeneratePlan=%v GetProject=%v want=%v", project.SelectedServices, plan.Warnings, project.Warnings, want)
+	}
+	checkStoredNotices(t, h, plan)
+	if _, warnings, _ := workflow.SummarizePlanNotices(workflow.ScenarioUpgrade, append(slices.Clone(plan.Items), plan.Items...)); !slices.Equal(warnings, want) {
+		t.Errorf("duplicate warnings %v", warnings)
+	}
+	for _, it := range plan.Items {
+		if strings.HasPrefix(it.ServiceName, "gone-") && it.Action != workflow.ActionSkip {
+			t.Errorf("deleted service scheduled: %s %s", it.ServiceName, it.Action)
+		}
+	}
+	expected := map[string]version.ProductVersion{hosts[1]: pv[0], hosts[2]: pv[1]}
+	// Only the project target has a precheck. Neither removal source may be required.
+	checkStartGate(t, h, plan.ProjectID, true)
+	for host, v := range expected {
+		it := findPlanItem(t, plan.Items, "web", host)
+		if it.Action != workflow.ActionRemove || it.ToVersionID != v.ID || it.ScriptName != "remove-"+v.Version || it.ArtifactRef != "pkg-"+v.Version || it.ArtifactDigest != version.ComputeServiceComponentDigests(v)["web"].Combined {
+			t.Errorf("wrong removal preview %s: %s %s %s", host, it.ToVersion, it.ScriptName, it.ArtifactRef)
+		}
+		checkRegistration(v)
+		clearRegistration(v)
+	}
+	started := runRegressionAction(t, h, plan.ProjectID, "start", map[string]any{})
+	for _, v := range expected {
+		checkRegistration(v)
+	}
+	checkRemovalInputs(t, h, started.ExecutionRunID, expected)
+	p := waitProjectSettled(t, h, plan.ProjectID, 30*time.Second)
+	checkRemovalState(t, h, "web", hosts[1], "", 1)
+	checkRemovalState(t, h, "web", hosts[2], pv[1].ID, 0)
+	if p.Status != workflow.StatusFailed {
+		t.Fatalf("1.1.0 uninstall must fail until retry, got %s", p.Status)
+	}
+	if !slices.Contains(p.AllowedActions, "retry") || projectStep(t, p.StepTree, "deploy_run").Status != workflow.StepStatusFailed {
+		t.Error("a real uninstall failure must still allow retry and mark deployment failed")
+	}
+	setLiveVersion(t, h, "web", hosts[2], pv[0])
+	for _, latest := range []bool{false, true} {
+		rejectStaleAction(t, h, plan.ProjectID, "retry", map[string]any{"useLatestParams": latest})
+	}
+	setLiveVersion(t, h, "web", hosts[2], pv[1])
+	clearRegistration(pv[1])
+	if err := os.WriteFile(allow, []byte("ready"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	retry := runRegressionAction(t, h, plan.ProjectID, "retry", map[string]any{"useLatestParams": true})
+	checkRegistration(pv[1])
+	checkRemovalInputs(t, h, retry.ExecutionRunID, map[string]version.ProductVersion{hosts[2]: pv[1]})
+	if p = waitProjectSettled(t, h, plan.ProjectID, 30*time.Second); p.Status != workflow.StatusPendingAcceptance {
+		t.Fatalf("retry status=%s warnings=%v items=%v", p.Status, p.Warnings, p.PlanItems)
+	}
+	if !slices.Equal(p.Warnings, want) {
+		t.Errorf("retry lost missing service warnings %v", p.Warnings)
+	}
+	checkRemovalState(t, h, "web", hosts[2], "", 1)
+	checkRemovalState(t, h, "web", hosts[1], "", 1)
+	checkRemovalState(t, h, "web", hosts[0], pv[2].ID, 0)
+	for _, svc := range []string{"gone-a", "gone-b"} {
+		for _, host := range hosts[:2] {
+			checkRemovalState(t, h, svc, host, pv[0].ID, 0)
+		}
+	}
+}
+
+func TestB13StaleRemovalPostgres(t *testing.T) {
+	h, pv, _ := setupRemoval(t, true)
+	host := h.Agents[1].Name
+	plan := makeRegressionPlan(t, h, pv[2], "stale", workflow.ScenarioUpgrade, "web")
+	setLiveVersion(t, h, "web", host, pv[1])
+	rejectStaleAction(t, h, plan.ProjectID, "start", map[string]any{})
+	checkRemovalState(t, h, "web", host, pv[1].ID, 0)
+}
+
+func TestB13QueuedRemovalPostgres(t *testing.T) {
+	h, pv, _ := setupRemoval(t, true)
+	host := h.Agents[1].Name
+	plan := makeRegressionPlan(t, h, pv[2], "queued", workflow.ScenarioUpgrade, "web")
+	started := runRegressionAction(t, h, plan.ProjectID, "start", map[string]any{})
+	setLiveVersion(t, h, "web", host, pv[2])
+	p := waitProjectSettled(t, h, plan.ProjectID, 30*time.Second)
+	if p.Status != workflow.StatusFailed {
+		t.Errorf("expected queued stale removal to fail, got %s", p.Status)
+	}
+	run, err := h.Server.ExecutionService().GetRun(t.Context(), h.EnvID, started.ExecutionRunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range run.Steps {
+		for _, target := range step.Targets {
+			if target.TargetKey == host && (target.ExternalRef != "" || target.Status == execution.StatusSucceeded) {
+				t.Errorf("stale %s dispatched on %s: status=%s", step.ExecutorType, host, target.Status)
+			}
+		}
+	}
+	checkRemovalState(t, h, "web", host, pv[2].ID, 0)
+}
+
+func TestB13StaleConfirmationPostgres(t *testing.T) {
+	h, pv, _ := setupRemoval(t, false)
+	host := h.Agents[1].Name
+	if err := h.Server.SiteService().RecordExecutionSuccess(t.Context(), site.LiveInventoryEntry{
+		EnvID: h.EnvID, Product: pv[0].Product, ServiceName: "web", TargetKey: h.Agents[0].Name,
+		VersionID: pv[0].ID, Version: pv[0].Version, ArtifactDigest: version.ComputeServiceComponentDigests(pv[0])["web"].Combined,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": pv[0].ID}, http.StatusCreated, nil)
+	plan := makeRegressionPlan(t, h, pv[0], "manual-only", workflow.ScenarioUpgrade, "web")
+	if plan.ExecutableCount != 1 || plan.SkippedCount != 1 {
+		t.Fatal("expected just the manual removal and one unchanged host")
+	}
+	p := runRegressionAction(t, h, plan.ProjectID, "start", map[string]any{})
+	item := findPlanItem(t, p.PlanItems, "web", host)
+	if item.ExecutionStatus != workflow.ExecStatusPendingManualConfirm {
+		t.Fatalf("manual item: %s", item.ExecutionStatus)
+	}
+	base := "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + p.ID
+	checkManual := func(detail workflow.Project) {
+		t.Helper()
+		if detail.Status != workflow.StatusRunning || detail.Summary == nil || detail.Summary.CanAccept ||
+			detail.Summary.FailedItems != 0 || detail.Summary.UnconfirmedItems != 0 || !strings.Contains(detail.Summary.AcceptBlocker, "待人工确认") {
+			t.Errorf("expected manual confirmation to block acceptance without a failure: %+v", detail.Summary)
+		}
+		for _, key := range []string{"execute", "deploy_run"} {
+			step := projectStep(t, detail.StepTree, key)
+			if step.Status != workflow.StepStatusActive || step.GateSatisfied || !strings.Contains(step.GateReason, "待人工确认") || strings.Contains(step.GateReason, "失败") {
+				t.Errorf("%s should wait for manual confirmation: %s %s", key, step.Status, step.GateReason)
+			}
+		}
+		for _, cmd := range []string{"retry", "skip", "waive", "start", "accept"} {
+			if slices.Contains(detail.AllowedActions, cmd) {
+				t.Errorf("manual-only project unexpectedly offers %s", cmd)
+			}
+		}
+	}
+	checkManual(p)
+	var detail workflow.Project
+	h.API(http.MethodGet, base, nil, http.StatusOK, &detail)
+	checkManual(detail)
+	for _, cmd := range []string{"accept", "retry", "skip", "waive"} {
+		h.API(http.MethodPost, base+"/actions/"+cmd, map[string]any{"planItemId": item.ID, "reason": "核对门控"}, http.StatusConflict, nil)
+	}
+	checkRemovalState(t, h, "web", host, pv[0].ID, 0)
+	confirm := map[string]any{"planItemId": item.ID, "reason": "已完成手工下线"}
+	setLiveVersion(t, h, "web", host, pv[1])
+	rejectStaleAction(t, h, p.ID, "confirm-removed", confirm)
+	checkRemovalState(t, h, "web", host, pv[1].ID, 0)
+	got, err := h.Server.WorkflowService().GetProject(t.Context(), h.EnvID, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if findPlanItem(t, got.PlanItems, "web", host).ExecutionStatus != workflow.ExecStatusPendingManualConfirm {
+		t.Errorf("confirmed wrong version")
+	}
+	setLiveVersion(t, h, "web", host, pv[0])
+	h.API(http.MethodPost, base+"/actions/confirm-removed", confirm, http.StatusOK, nil)
+	var done workflow.Project
+	h.API(http.MethodGet, base, nil, http.StatusOK, &done)
+	if done.Status != workflow.StatusPendingAcceptance || !done.Summary.CanAccept || !slices.Contains(done.AllowedActions, "accept") ||
+		slices.Contains(done.AllowedActions, "start") || !projectStep(t, done.StepTree, "deploy_run").GateSatisfied || !projectStep(t, done.StepTree, "execute").GateSatisfied {
+		t.Errorf("unexpected project state after confirmation: %s %v %+v", done.Status, done.AllowedActions, done.Summary)
+	}
+	h.API(http.MethodPost, base+"/actions/accept", map[string]any{}, http.StatusOK, nil)
+	checkRemovalState(t, h, "web", host, "", 1)
+}
+
+func projectStep(t *testing.T, steps []workflow.StepNode, key string) workflow.StepNode {
+	t.Helper()
+	for _, step := range steps {
+		if step.Key == key {
+			return step
+		}
+		for _, child := range step.Children {
+			if child.Key == key {
+				return child
+			}
+		}
+	}
+	t.Fatalf("missing step %s", key)
+	return workflow.StepNode{}
+}
+
+func checkStartGate(t *testing.T, h *sampleproduct.ClusterHarness, id string, want bool) workflow.StepNode {
+	t.Helper()
+	var detail workflow.Project
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+id, nil, http.StatusOK, &detail)
+	prepare := projectStep(t, detail.StepTree, "prepare")
+	if prepare.GateSatisfied != want || slices.Contains(detail.AllowedActions, "start") != want {
+		t.Errorf("expected prepare and start=%t, got gate=%t reason=%q actions=%v", want, prepare.GateSatisfied, prepare.GateReason, detail.AllowedActions)
+	}
+	return prepare
+}
+
+func checkNoStart(t *testing.T, h *sampleproduct.ClusterHarness, id string) {
+	t.Helper()
+	var clean bool
+	err := h.DB.QueryRow(`SELECT status='planned' AND NOT plan_frozen AND execution_run_id='' AND param_snapshot_id=''
+ AND NOT EXISTS (SELECT 1 FROM exec_runs WHERE source_ref=$1)
+ AND NOT EXISTS (SELECT 1 FROM delivery_v2_param_snapshots WHERE project_id=$1)
+ AND NOT EXISTS (SELECT 1 FROM delivery_v2_plan_items WHERE project_id=$1 AND (execution_id<>'' OR attempt_count<>0))
+ FROM delivery_v2_projects WHERE id=$1`, id).Scan(&clean)
+	if err != nil || !clean {
+		t.Fatalf("rejected start changed project or created snapshot, run or attempt: %v", err)
+	}
+}
+
+func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
+	h, pv, _ := setupRemoval(t, true)
+	hosts := h.AgentNames()
+	base := "/api/v1/environments/" + h.EnvID
+	auto := version.ProductVersion{Product: pv[0].Product}
+	precheck := func(v version.ProductVersion) {
+		t.Helper()
+		var run site.PrecheckRun
+		h.API(http.MethodPost, base+"/site/prechecks", map[string]any{"versionId": v.ID}, http.StatusCreated, &run)
+		if !run.GateSatisfied || run.VersionID != v.ID {
+			t.Fatalf("precheck %s failed", v.Version)
+		}
+	}
+	update := func(query string, args ...any) {
+		t.Helper()
+		if _, err := h.DB.Exec(query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expire := func(id string) {
+		update(`UPDATE delivery_precheck_runs SET created_at=now()-interval '25 hours' WHERE env_id=$1 AND version_id=$2`, h.EnvID, id)
+	}
+	expire(pv[2].ID)
+	// There is no previous version yet. Neither the expired current version nor a
+	// lookup for the environment's latest precheck may block an all-skip plan.
+	allSkip := makeRegressionPlan(t, h, auto, "nothing-to-roll-back", workflow.ScenarioRollback, "web")
+	if allSkip.ExecutableCount != 0 || allSkip.SkippedCount != 3 {
+		t.Fatalf("invalid all-skip fixture: %+v", allSkip.Items)
+	}
+	checkStartGate(t, h, allSkip.ProjectID, true)
+	if p := runRegressionAction(t, h, allSkip.ProjectID, "start", map[string]any{}); p.Status != workflow.StatusPendingAcceptance || p.ExecutionRunID != "" {
+		t.Fatal("all-skip rollback must finish without a kernel run")
+	}
+	var skipped workflow.AcceptanceReport
+	h.API(http.MethodPost, base+"/delivery/projects/"+allSkip.ProjectID+"/actions/accept", map[string]any{}, http.StatusOK, &skipped)
+	if skipped.VersionID != "" || skipped.Version != "" || skipped.ManifestDigest != "" || len(skipped.Snapshot.RollbackVersions) != 0 {
+		t.Fatal("all-skip rollback must not claim a delivery version")
+	}
+	// The three instances now have prior versions 1.0, 1.0 and 1.1 in plan order.
+	record := func(host string, v version.ProductVersion) {
+		t.Helper()
+		err := h.Server.SiteService().RecordExecutionSuccess(t.Context(), site.LiveInventoryEntry{
+			EnvID: h.EnvID, Product: v.Product, ServiceName: "web", TargetKey: host, VersionID: v.ID, Version: v.Version,
+			ArtifactDigest: version.ComputeServiceComponentDigests(v)["web"].Combined,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	record(hosts[0], pv[0])
+	for _, host := range hosts {
+		record(host, pv[2])
+	}
+	plan := makeRegressionPlan(t, h, auto, "mixed-rollback", workflow.ScenarioRollback, "web")
+	if len(plan.Items) != 3 || plan.ExecutableCount != 3 || plan.TargetVersionID != "" {
+		t.Fatalf("expected three per-instance rollbacks, got %d", plan.ExecutableCount)
+	}
+	for i, v := range []version.ProductVersion{pv[0], pv[0], pv[1]} {
+		if it := plan.Items[i]; it.Action != workflow.ActionRollback || it.ToVersionID != v.ID {
+			t.Fatalf("unexpected rollback item %d: %+v", i, it)
+		}
+	}
+	path := base + "/delivery/projects/" + plan.ProjectID + "/actions/start"
+	reject := func(code string, versions ...version.ProductVersion) {
+		t.Helper()
+		step := checkStartGate(t, h, plan.ProjectID, false)
+		var result workflowGateResponse
+		h.API(http.MethodPost, path, map[string]any{}, http.StatusUnprocessableEntity, &result)
+		checkNoStart(t, h, plan.ProjectID)
+		viols := result.Error.Details.Violations
+		if len(viols) != len(versions) {
+			t.Errorf("want %d distinct version failures, got %d", len(versions), len(viols))
+			return
+		}
+		for i, v := range versions {
+			if viols[i].Code != code || viols[i].Target != v.ID || !strings.Contains(viols[i].Message, v.Version) ||
+				!strings.Contains(step.GateReason, viols[i].Message) || strings.Contains(step.GateReason, "b12-private-value") {
+				t.Errorf("expected %s for %s at %d, got %s target=%q", code, v.Version, i, viols[i].Code, viols[i].Target)
+			}
+		}
+		if (code == "precheck_expired" || code == "precheck_stale" || code == "params_unavailable") && result.Error.Code != code {
+			t.Errorf("lost precheck error code %s", code)
+		}
+	}
+	reject("PRECHECK_REQUIRED", pv[0], pv[1])
+	// A failed, non-waivable node check is still a failure for its own target.
+	h.API(http.MethodPut, base+"/site/plan", map[string]any{
+		"product": auto.Product, "versionId": pv[1].ID,
+		"bindings": []map[string]any{{"serviceName": "web", "hosts": []string{"offline-node"}}},
+	}, http.StatusOK, nil)
+	for _, v := range pv[:2] {
+		var failed site.PrecheckRun
+		h.API(http.MethodPost, base+"/site/prechecks", map[string]any{"versionId": v.ID}, http.StatusCreated, &failed)
+		if failed.GateSatisfied {
+			t.Fatal("offline node passed the precheck")
+		}
+	}
+	reject("NODE_ONLINE", pv[0], pv[1])
+	update(`UPDATE delivery_precheck_runs SET env_id='other' WHERE env_id=$1 AND version_id=$2`, h.EnvID, pv[1].ID)
+	h.API(http.MethodPut, base+"/site/plan", map[string]any{
+		"product": auto.Product, "versionId": pv[1].ID,
+		"bindings": []map[string]any{{"serviceName": "web", "hosts": hosts[:1]}},
+	}, http.StatusOK, nil)
+	precheck(pv[0])
+	reject("PRECHECK_REQUIRED", pv[1])
+	explicit := makeRegressionPlan(t, h, pv[0], "single-target", workflow.ScenarioRollback, "web")
+	checkStartGate(t, h, explicit.ProjectID, true)
+	// Waived, completed and non-executing items must not require the second version.
+	lastID := plan.Items[2].ID
+	for _, change := range []string{"waived=true", "execution_status='succeeded'", "execution_status='succeeded_with_warnings'", "execution_status='skipped'", "action='skip'", "action='check'"} {
+		update("UPDATE delivery_v2_plan_items SET "+change+" WHERE id=$1", lastID)
+		checkStartGate(t, h, plan.ProjectID, true)
+		update(`UPDATE delivery_v2_plan_items SET waived=false, execution_status='pending', action='rollback' WHERE id=$1`, lastID)
+	}
+	precheck(pv[1])
+	update(`UPDATE delivery_precheck_runs SET env_id='other' WHERE env_id=$1 AND version_id=$2`, h.EnvID, pv[1].ID)
+	reject("PRECHECK_REQUIRED", pv[1])
+	precheck(pv[1])
+	expire(pv[0].ID)
+	reject("precheck_expired", pv[0])
+	h.API(http.MethodPut, base+"/site/plan", map[string]any{
+		"product": pv[0].Product, "versionId": pv[0].ID,
+		"parameters": []map[string]any{{"key": "B12_VALUE", "value": "b12-private-value", "sensitive": true}},
+	}, http.StatusOK, nil)
+	precheck(pv[0])
+	reject("precheck_stale", pv[1])
+	precheck(pv[1])
+	checkStartGate(t, h, plan.ProjectID, true)
+
+	key := h.Server.SiteService().CredentialKey
+	h.Server.SiteService().CredentialKey = strings.Repeat("ff", 32)
+	reject("params_unavailable", pv[0], pv[1])
+	h.Server.SiteService().CredentialKey = key
+	update(`ALTER TABLE delivery_k8s_manifest_revisions RENAME TO b12_missing_revisions`)
+	reject("PRECHECK_DIGEST_ERROR", pv[0], pv[1])
+	update(`ALTER TABLE b12_missing_revisions RENAME TO delivery_k8s_manifest_revisions`)
+	update(`ALTER TABLE delivery_precheck_runs RENAME TO b12_broken_prechecks`)
+	reject("PRECHECK_ERROR", pv[0], pv[1])
+	update(`ALTER TABLE b12_broken_prechecks RENAME TO delivery_precheck_runs`)
+	update(`UPDATE delivery_v2_plan_items SET to_version_id='' WHERE id=$1`, lastID)
+	if step := checkStartGate(t, h, plan.ProjectID, false); !strings.Contains(step.GateReason, "重新规划") {
+		t.Error("missing target ID must require replanning")
+	}
+	var missing workflowGateResponse
+	h.API(http.MethodPost, path, map[string]any{}, http.StatusUnprocessableEntity, &missing)
+	if v := missing.Error.Details.Violations; len(v) != 1 || v[0].Gate != "precheck" || !strings.Contains(v[0].Message, "重新规划") {
+		t.Fatal("missing target ID must fail closed, even when the version label matches")
+	}
+	checkNoStart(t, h, plan.ProjectID)
+	update(`UPDATE delivery_v2_plan_items SET to_version_id=$1 WHERE id=$2`, pv[1].ID, lastID)
+
+	// Replace the plan between the real precheck and the project row lock.
+	// The logical digest is identical but the admitted plan item IDs changed.
+	svc := h.Server.WorkflowService()
+	guard := svc.VerifyProtectedTargets
+	svc.VerifyProtectedTargets = func(ctx context.Context, env, id, change, digest string, targets []string) error {
+		if err := guard(ctx, env, id, change, digest, targets); err != nil {
+			return err
+		}
+		_, err := svc.GeneratePlan(ctx, env, id, nil, "test", "test", "user")
+		return err
+	}
+	h.API(http.MethodPost, path, map[string]any{}, http.StatusConflict, nil)
+	svc.VerifyProtectedTargets = guard
+	checkNoStart(t, h, plan.ProjectID)
+	checkStartGate(t, h, plan.ProjectID, true)
+	started := runRegressionAction(t, h, plan.ProjectID, "start", map[string]any{})
+	if started.ExecutionRunID == "" || started.ParamSnapshotID == "" {
+		t.Fatal("all targets passed but no execution or parameter snapshot was created")
+	}
+	if p := waitProjectSettled(t, h, plan.ProjectID, 30*time.Second); p.Status != workflow.StatusPendingAcceptance {
+		t.Fatalf("multi-version rollback failed: %s", p.Status)
+	}
+	for i, v := range []version.ProductVersion{pv[0], pv[0], pv[1]} {
+		checkRemovalState(t, h, "web", hosts[i], v.ID, 0)
+	}
+	verifyAndWaitSettled(t, h, plan.ProjectID, 30*time.Second)
+	projectPath := base + "/delivery/projects/" + plan.ProjectID
+	rejectAcceptance := func() {
+		t.Helper()
+		h.API(http.MethodPost, projectPath+"/actions/accept", map[string]any{}, http.StatusUnprocessableEntity, nil)
+		var clean bool
+		if err := h.DB.QueryRow(`SELECT status='pending_acceptance' AND NOT EXISTS
+ (SELECT 1 FROM delivery_acceptance_reports WHERE project_id=$1) FROM delivery_v2_projects WHERE id=$1`, plan.ProjectID).Scan(&clean); err != nil || !clean {
+			t.Fatalf("invalid rollback accepted: %v", err)
+		}
+	}
+	update(`UPDATE delivery_product_versions SET scope='env_local', env_id='other' WHERE id=$1`, pv[1].ID)
+	rejectAcceptance()
+	update(`UPDATE delivery_product_versions SET scope='platform', env_id='', product='other' WHERE id=$1`, pv[1].ID)
+	rejectAcceptance()
+	update(`UPDATE delivery_product_versions SET product=$2 WHERE id=$1`, pv[1].ID, auto.Product)
+	update(`UPDATE delivery_product_versions SET scope='platform', env_id='', manifest_sha256='' WHERE id=$1`, pv[1].ID)
+	rejectAcceptance()
+	update(`UPDATE delivery_product_versions SET manifest_sha256=$2 WHERE id=$1`, pv[1].ID, pv[1].ManifestSHA256)
+	update(`UPDATE delivery_version_artifacts SET artifact_id='wrong' WHERE version_id=$1`, pv[1].ID)
+	rejectAcceptance()
+	update(`UPDATE delivery_version_artifacts SET artifact_id=$2 WHERE version_id=$1`, pv[1].ID, pv[1].Artifacts[0].ID)
+	update(`UPDATE delivery_v2_plan_items SET to_version_id=$2 WHERE project_id=$1 AND target_key=$3`, plan.ProjectID, pv[2].ID, hosts[2])
+	rejectAcceptance()
+	update(`UPDATE delivery_v2_plan_items SET to_version_id=$2 WHERE project_id=$1 AND target_key=$3`, plan.ProjectID, pv[1].ID, hosts[2])
+	update(`UPDATE exec_runs SET source_ref='other' WHERE id=$1`, started.ExecutionRunID)
+	rejectAcceptance()
+	update(`UPDATE exec_runs SET source_ref=$2 WHERE id=$1`, started.ExecutionRunID, plan.ProjectID)
+	var report workflow.AcceptanceReport
+	h.API(http.MethodPost, projectPath+"/actions/accept", map[string]any{}, http.StatusOK, &report)
+	if report.Version != "1.0.0, 1.1.0" || report.VersionID != "" || report.ManifestDigest != "" || len(report.Snapshot.Artifacts) != 2 {
+		t.Errorf("invalid mixed rollback summary: version=%q, id=%q, manifest=%q, artifacts=%d", report.Version, report.VersionID, report.ManifestDigest, len(report.Snapshot.Artifacts))
+	}
+	expire(pv[0].ID)
+	update(`UPDATE delivery_product_versions SET version='changed', manifest_sha256='' WHERE id=$1`, pv[1].ID)
+	update(`UPDATE delivery_site_param_values SET value_text='sealed:invalid' WHERE env_id=$1`, h.EnvID)
+	var again workflow.AcceptanceReport
+	h.API(http.MethodPost, projectPath+"/actions/accept", map[string]any{}, http.StatusOK, &again)
+	if again.ID != report.ID || again.ReportDigest != report.ReportDigest || again.Version != report.Version {
+		t.Fatal("repeated acceptance changed historical evidence")
+	}
+	var history workflow.Project
+	h.API(http.MethodGet, projectPath, nil, http.StatusOK, &history)
+	for _, key := range []string{"scene_confirm", "prepare", "execute", "deploy_run", "verify", "accept"} {
+		step := projectStep(t, history.StepTree, key)
+		if step.Status != workflow.StepStatusDone || !step.GateSatisfied || step.GateReason != "" {
+			t.Errorf("accepted history regressed at %s", key)
+		}
+	}
+	checkRollbackReport(t, h, report, "b12-private-value", pv[0], pv[1])
 }

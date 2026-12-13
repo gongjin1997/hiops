@@ -3,13 +3,18 @@ package workflow_test
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"hiops/internal/delivery/k8s"
+	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
+	"hiops/internal/httpx"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -136,6 +141,23 @@ func TestB16DeleteKitRootAfterImportDeployAndRollbackPostgres(t *testing.T) {
 //     and skips an untouched service!
 func TestB14ContentDigestDiffSQLAndContainerPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 1)
+	h.AllowLocalOutbound()
+	base := "/api/v1/environments/" + h.EnvID
+	cluster := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/version" || r.Header.Get("Authorization") != "Bearer b14-fixture" {
+			t.Errorf("unexpected Kubernetes request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte(`{"major":"1","minor":"30"}`))
+	}))
+	defer cluster.Close()
+	h.API(http.MethodPut, base+"/integrations/k8s_cluster", map[string]any{
+		"enabled":     true,
+		"config":      map[string]any{"apiServer": cluster.URL, "namespace": "b14"},
+		"credentials": map[string]any{"bearerToken": "b14-fixture"},
+	}, http.StatusOK, nil)
+	h.API(http.MethodPost, base+"/integrations/k8s_cluster/test", map[string]any{}, http.StatusOK, nil)
 	nodeName := h.Agents[0].Name
 	jdbcURL, pgUser, pgPass, _ := h.PGTargetSchema()
 
@@ -143,8 +165,24 @@ func TestB14ContentDigestDiffSQLAndContainerPostgres(t *testing.T) {
 	sc := "#!/bin/sh\nset -eu\necho ok\n"
 	sqlV1 := "CREATE TABLE IF NOT EXISTS b14_tbl (id int PRIMARY KEY);\n"
 	sqlV2 := "CREATE TABLE IF NOT EXISTS b14_tbl (id int PRIMARY KEY, note text);\n" // same path & same sqlVersion!
-	k8sV1 := "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\nspec:\n  replicas: 1\n"
-	k8sV2 := "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\nspec:\n  replicas: 2\n" // same path!
+	// The change must survive rendering, which sets replicas from the site plan.
+	k8sV1 := `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  selector:
+    matchLabels: {app: web}
+  template:
+    metadata:
+      labels: {app: web}
+      annotations: {banner: "old"}
+    spec:
+      containers:
+        - name: web
+          image: registry.invalid/web:1.0.0
+`
+	k8sV2 := strings.Replace(k8sV1, `banner: "old"`, `banner: "new"`, 1)
 
 	mkVer := func(ver, sqlBody, k8sBody string) string {
 		return writeManifestFixture(t, h.KitRoot, "b14/"+ver, map[string]any{
@@ -182,15 +220,17 @@ func TestB14ContentDigestDiffSQLAndContainerPostgres(t *testing.T) {
 	for _, sd := range diff.Services {
 		diffBySvc[sd.ServiceName] = sd
 	}
-	if dbDiff := diffBySvc["db-svc"]; dbDiff.Action != "changed" || !slices.Contains(dbDiff.Categories, "SQL 内容") {
+	if dbDiff := diffBySvc["db-svc"]; dbDiff.Action != "changed" || !slices.Equal(dbDiff.Categories, []string{"SQL 内容"}) {
 		t.Fatalf("expected db-svc changed with category 'SQL 内容', got %+v", dbDiff)
-	} else if len(dbDiff.Changes) == 0 || dbDiff.Changes[0].FromDigest != sha256Hex(sqlV1) || dbDiff.Changes[0].ToDigest != sha256Hex(sqlV2) {
+	} else if len(dbDiff.Changes) != 1 || dbDiff.Changes[0].Category != "SQL 内容" || dbDiff.Changes[0].FromDigest != sha256Hex(sqlV1) || dbDiff.Changes[0].ToDigest != sha256Hex(sqlV2) {
 		t.Fatalf("expected db-svc old/new SQL digests (%s -> %s), got %+v", sha256Hex(sqlV1), sha256Hex(sqlV2), dbDiff.Changes)
 	}
-	if k8sDiff := diffBySvc["web-k8s"]; k8sDiff.Action != "changed" || !slices.Contains(k8sDiff.Categories, "容器清单") {
+	if k8sDiff := diffBySvc["web-k8s"]; k8sDiff.Action != "changed" || !slices.Equal(k8sDiff.Categories, []string{"容器清单"}) {
 		t.Fatalf("expected web-k8s changed with category '容器清单', got %+v", k8sDiff)
+	} else if len(k8sDiff.Changes) != 1 || k8sDiff.Changes[0].Category != "容器清单" || k8sDiff.Changes[0].FromDigest != sha256Hex(k8sV1) || k8sDiff.Changes[0].ToDigest != sha256Hex(k8sV2) {
+		t.Fatalf("expected web-k8s old/new manifest digests, got %+v", k8sDiff.Changes)
 	}
-	if stayDiff := diffBySvc["svc-stay"]; stayDiff.Action != "unchanged" {
+	if stayDiff := diffBySvc["svc-stay"]; stayDiff.Action != "unchanged" || len(stayDiff.Categories) != 0 || len(stayDiff.Changes) != 0 {
 		t.Fatalf("expected svc-stay unchanged, got %+v", stayDiff)
 	}
 
@@ -226,20 +266,70 @@ func TestB14ContentDigestDiffSQLAndContainerPostgres(t *testing.T) {
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 		"name": "b14-patch-upgrade", "product": "b14-prod", "scenario": workflow.ScenarioUpgrade, "targetVersionId": v2.ID,
 	}, http.StatusCreated, &pUpg)
-	var plan workflow.DeliveryPlan
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pUpg.ID+"/actions/plan", map[string]any{}, http.StatusOK, &plan)
+	planPath := base + "/delivery/projects/" + pUpg.ID + "/actions/plan"
+	rejectPlan := func(code string) {
+		t.Helper()
+		var result workflowGateResponse
+		h.API(http.MethodPost, planPath, map[string]any{}, http.StatusUnprocessableEntity, &result)
+		v := result.Error.Details.Violations
+		if result.Error.Code != httpx.ErrCodeGateUnsatisfied || len(v) != 1 || v[0].Gate != "k8s_manifest" || v[0].Code != code || v[0].Target != "web-k8s" {
+			t.Fatalf("expected web-k8s manifest rejection %s, got %+v", code, result)
+		}
+		var unchanged bool
+		if err := h.DB.QueryRow(`SELECT status='draft' AND plan_digest='' AND NOT plan_frozen
+ AND NOT EXISTS (SELECT 1 FROM delivery_v2_plan_items WHERE project_id=$1)
+ FROM delivery_v2_projects WHERE id=$1`, pUpg.ID).Scan(&unchanged); err != nil || !unchanged {
+			t.Fatalf("plan persisted after rejection %s, err=%v", code, err)
+		}
+	}
+	rejectPlan("K8S_MANIFEST_REVISION_MISSING")
 
+	// Binding the service proposes the target version's stored manifest. Only adoption activates it.
+	h.API(http.MethodPut, base+"/site/plan", map[string]any{
+		"product": "b14-prod", "versionId": v2.ID,
+		"bindings": []map[string]any{{"serviceName": "web-k8s", "replicas": 1}},
+	}, http.StatusOK, nil)
+	revisionsPath := base + "/k8s/manifests/web-k8s/revisions"
+	var revisions struct{ Items []k8s.ManifestRevision }
+	h.API(http.MethodGet, revisionsPath, nil, http.StatusOK, &revisions)
+	if len(revisions.Items) != 1 {
+		t.Fatalf("expected one proposal, got %d", len(revisions.Items))
+	}
+	proposal := revisions.Items[0]
+	if proposal.ID == "" || proposal.Status != k8s.RevisionStatusPending || proposal.SourceVersionID != v2.ID ||
+		proposal.EnvID != h.EnvID || proposal.ServiceName != "web-k8s" || proposal.ContentSHA256 != sha256Hex(k8sV2) {
+		t.Fatal("expected the pending web-k8s revision from the 1.0.1 version store")
+	}
+	rejectPlan("K8S_MANIFEST_PROPOSAL_PENDING")
+	var adopted k8s.ManifestRevision
+	h.API(http.MethodPost, revisionsPath+"/"+proposal.ID+"/adopt", map[string]any{}, http.StatusOK, &adopted)
+	if adopted.Status != k8s.RevisionStatusActive || adopted.ID != proposal.ID || adopted.Content != k8sV2 {
+		t.Fatal("the target version's manifest was not activated")
+	}
+	var pre site.PrecheckRun
+	h.API(http.MethodPost, base+"/site/prechecks", map[string]any{"versionId": v2.ID}, http.StatusCreated, &pre)
+	if !pre.GateSatisfied {
+		t.Fatalf("expected passing precheck after adoption, got %d failed checks", pre.FailedCount)
+	}
+	var plan workflow.DeliveryPlan
+	h.API(http.MethodPost, planPath, map[string]any{}, http.StatusOK, &plan)
+
+	if len(plan.Items) != 3 || plan.ExecutableCount != 2 || plan.SkippedCount != 1 {
+		t.Fatalf("expected 2 upgrades and 1 skip, got %d executable and %d skipped", plan.ExecutableCount, plan.SkippedCount)
+	}
 	itemBySvc := map[string]workflow.PlanItem{}
 	for _, it := range plan.Items {
 		itemBySvc[it.ServiceName] = it
 	}
-	if dbIt := itemBySvc["db-svc"]; dbIt.Action != workflow.ActionUpgrade || !slices.Contains(dbIt.DiffCategories, "SQL 内容") {
+	if dbIt := itemBySvc["db-svc"]; dbIt.Action != workflow.ActionUpgrade || !slices.Equal(dbIt.DiffCategories, []string{"SQL 内容"}) {
 		t.Fatalf("B14: expected db-svc action=upgrade with diffCategories=[SQL 内容], got action=%s cats=%v reason=%q", dbIt.Action, dbIt.DiffCategories, dbIt.Reason)
 	}
-	if k8sIt := itemBySvc["web-k8s"]; k8sIt.Action != workflow.ActionUpgrade || !slices.Contains(k8sIt.DiffCategories, "容器清单") {
+	if k8sIt := itemBySvc["web-k8s"]; k8sIt.Action != workflow.ActionUpgrade || !slices.Equal(k8sIt.DiffCategories, []string{"容器清单"}) {
 		t.Fatalf("B14: expected web-k8s action=upgrade with diffCategories=[容器清单], got action=%s cats=%v reason=%q", k8sIt.Action, k8sIt.DiffCategories, k8sIt.Reason)
+	} else if k8sIt.ManifestRevisionID != adopted.ID || k8sIt.RenderDigest == "" || k8sIt.ArtifactDigest != k8sIt.RenderDigest {
+		t.Fatal("expected web-k8s plan to bind the adopted revision and rendered content digest")
 	}
-	if stayIt := itemBySvc["svc-stay"]; stayIt.Action != workflow.ActionSkip {
+	if stayIt := itemBySvc["svc-stay"]; stayIt.Action != workflow.ActionSkip || len(stayIt.DiffCategories) != 0 {
 		t.Fatalf("B14: expected svc-stay action=skip, got %s", stayIt.Action)
 	}
 }

@@ -235,38 +235,6 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		}
 	}
 
-	// Cache previous versions for rollback scenario.
-	prevVersionCache := verCache
-	loadPrevVersion := func(verID, verStr string) (version.ProductVersion, bool) {
-		if pv, ok := loadVersionCached(verID); ok {
-			return pv, true
-		}
-		if verStr != "" {
-			list, lerr := s.VersionService.ListVersions(ctx, proj.EnvID, proj.Product, 200)
-			if lerr == nil {
-				for _, v := range list {
-					if v.Version == verStr {
-						if pv, ok := loadVersionCached(v.ID); ok {
-							return pv, true
-						}
-					}
-				}
-			}
-		}
-		return version.ProductVersion{}, false
-	}
-	resolveRollbackSQL := func(curVerID, tgtVerID, svcName string) string {
-		for _, vid := range []string{curVerID, tgtVerID} {
-			if pv, ok := loadVersionCached(vid); ok {
-				for _, sv := range pv.Services {
-					if sv.Name == svcName && strings.TrimSpace(sv.SQLRollbackFile) != "" {
-						return strings.TrimSpace(sv.SQLRollbackFile)
-					}
-				}
-			}
-		}
-		return ""
-	}
 	isDatabaseSvc := func(svc version.ServiceSpec, kind string, curVerID, tgtVerID string) bool {
 		if kind == "database" || strings.TrimSpace(svc.SQLFile) != "" {
 			return true
@@ -468,7 +436,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 					rbTargetPV = targetPV
 					everDeployed := (live.PreviousVersionID != "" && live.PreviousVersionID == targetPV.ID) ||
 						(live.PreviousVersion != "" && live.PreviousVersion == targetPV.Version) ||
-						s.wasInstanceDeployedAtVersion(ctx, proj.EnvID, svc.Name, tgt.key, targetPV.ID, targetPV.Version)
+						s.wasInstanceDeployedAtVersion(ctx, proj.EnvID, proj.Product, svc.Name, tgt.key, targetPV.ID, targetPV.Version)
 					if !everDeployed {
 						rbWarnPrefix = fmt.Sprintf("警告：该实例历史上从未部署过版本 %s；", targetPV.Version)
 					}
@@ -482,28 +450,24 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 						item.Reason = "无可回滚的版本"
 						break
 					}
-					prevPV, ok := loadPrevVersion(live.PreviousVersionID, live.PreviousVersion)
-					if !ok {
-						return nil, version.ProductVersion{}, fmt.Errorf("服务 %s 的上一版本 %s（%s）在版本库中不存在，无法生成回滚计划", svc.Name, live.PreviousVersion, live.PreviousVersionID)
+					prevID, perr := s.instanceVersionID(ctx, proj.EnvID, proj.Product, live.PreviousVersionID, live.PreviousVersion)
+					prevPV, ok := loadVersionCached(prevID)
+					if perr != nil || !ok {
+						if isDatabaseSvc(svc, tgt.kind, live.VersionID, prevID) {
+							item.TargetKind = "database"
+							item.Action, item.ExecutionStatus, item.CheckStatus = ActionSkip, "skipped", "passed"
+							item.Reason = databaseSkipPrefix + "上一版本不存在或无法唯一确定"
+							break
+						}
+						return nil, version.ProductVersion{}, fmt.Errorf("服务 %s 的上一版本 %s（%s）不存在或无法唯一确定，无法生成回滚计划", svc.Name, live.PreviousVersion, live.PreviousVersionID)
 					}
 					rbTargetPV = prevPV
 				}
 
 				if isDatabaseSvc(svc, tgt.kind, live.VersionID, rbTargetPV.ID) {
-					item.TargetKind = "database"
-					rbSQL := resolveRollbackSQL(live.VersionID, rbTargetPV.ID, svc.Name)
-					item.ToVersion = rbTargetPV.Version
-					item.ToVersionID = rbTargetPV.ID
-					if rbSQL == "" {
-						item.Action = ActionSkip
-						item.ExecutionStatus = "skipped"
-						item.CheckStatus = "passed"
-						item.Reason = "数据库不自动回退：版本未提供回退脚本"
-						break
-					}
-					item.Action = ActionRollback
-					item.ScriptName = rbSQL
-					item.Reason = rbWarnPrefix + fmt.Sprintf("将执行数据库回退脚本 %s，由 %s 回滚至 %s", rbSQL, live.Version, rbTargetPV.Version)
+					item.ToVersion, item.ToVersionID = rbTargetPV.Version, rbTargetPV.ID
+					s.planDatabaseRollback(ctx, &item, live)
+					item.Reason = rbWarnPrefix + item.Reason
 					break
 				}
 
@@ -565,33 +529,40 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 					})
 					continue
 				}
+				pv, _ := loadVersionCached(le.VersionID)
 				remItem := PlanItem{
-					ID:              store.UID(),
-					ProjectID:       proj.ID,
-					EnvID:           proj.EnvID,
-					Seq:             seq,
-					ServiceName:     svc.Name,
-					TargetKey:       le.TargetKey,
-					TargetKind:      "host",
-					Action:          ActionRemove,
-					FromVersion:     le.Version,
-					ToVersion:       targetPV.Version,
-					ToVersionID:     targetPV.ID,
-					Tier:            normalizeTier(svc.Tier),
-					DeployMode:      svc.DeployMode,
-					Replicas:        replicas,
-					Spec:            spec,
-					ExecutionStatus: "pending",
-					CheckStatus:     "pending",
+					ID: store.UID(), ProjectID: proj.ID, EnvID: proj.EnvID, Seq: seq, ServiceName: svc.Name,
+					TargetKey: le.TargetKey, TargetKind: "host", Action: ActionRemove, FromVersion: le.Version,
+					ToVersion: le.Version, ToVersionID: le.VersionID, Replicas: le.RunningReplicas, Spec: le.RunningSpec,
+					ExecutionStatus: "pending", CheckStatus: "pending",
 				}
-				if sc := version.SelectScriptForAction(targetPV.Scripts, svc.Name, ActionRemove); sc != nil {
-					remItem.ScriptName = sc.Name
-					remItem.Reason = "规划中已移除该主机，执行卸载脚本下线"
-				} else {
-					remItem.Reason = "规划中已移除该主机：版本未提供卸载脚本，需人工处理后确认已下线"
+				if err := bindRemoval(&remItem, le, pv); err != nil {
+					return nil, targetPV, err
 				}
 				items = append(items, remItem)
 			}
+		}
+	}
+
+	// The selector only lists target services. Missing services cannot be
+	// selected, so always persist their informational skips in inventory order.
+	if proj.Scenario == ScenarioDeploy || proj.Scenario == ScenarioUpgrade || proj.Scenario == ScenarioScaleOut {
+		known := map[string]bool{}
+		for _, sv := range targetPV.Services {
+			known[sv.Name] = true
+		}
+		for _, le := range liveEntries {
+			if known[le.ServiceName] {
+				continue
+			}
+			known[le.ServiceName] = true
+			seq++
+			items = append(items, PlanItem{
+				ID: store.UID(), ProjectID: proj.ID, EnvID: proj.EnvID, Seq: seq, ServiceName: le.ServiceName,
+				TargetKey: "service:" + le.ServiceName, TargetKind: "external", Action: ActionSkip,
+				ToVersion: targetPV.Version, ToVersionID: targetPV.ID, Tier: "M3",
+				ExecutionStatus: "skipped", CheckStatus: "passed", Reason: missingServiceWarning(le.ServiceName),
+			})
 		}
 	}
 
@@ -610,7 +581,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		}
 		itemPV := targetPV
 		if it.ToVersionID != "" && it.ToVersionID != targetPV.ID {
-			if loaded, ok := prevVersionCache[it.ToVersionID]; ok {
+			if loaded, ok := verCache[it.ToVersionID]; ok {
 				itemPV = loaded
 			} else if loaded, gerr := s.VersionService.GetVersion(ctx, it.ToVersionID); gerr == nil {
 				itemPV = loaded
@@ -976,17 +947,17 @@ func toStringSet(in []string) map[string]bool {
 	return out
 }
 
-func (s *Service) wasInstanceDeployedAtVersion(ctx context.Context, envID, serviceName, targetKey, versionID, versionStr string) bool {
+func (s *Service) wasInstanceDeployedAtVersion(ctx context.Context, envID, product, serviceName, targetKey, versionID, versionStr string) bool {
 	if s.DB == nil {
 		return false
 	}
 	var exists bool
 	if err := s.DB.QueryRowContext(ctx, `SELECT EXISTS(
- SELECT 1 FROM delivery_v2_plan_items
- WHERE env_id=$1 AND service_name=$2 AND target_key=$3
-   AND execution_status IN ('succeeded','succeeded_with_warnings')
-   AND ((to_version_id<>'' AND to_version_id=$4) OR (to_version<>'' AND to_version=$5))
-)`, envID, serviceName, targetKey, versionID, versionStr).Scan(&exists); err != nil {
+ SELECT 1 FROM delivery_v2_plan_items i JOIN delivery_v2_projects p ON p.id=i.project_id AND p.env_id=i.env_id
+ WHERE i.env_id=$1 AND i.service_name=$2 AND i.target_key=$3 AND p.product=$6
+   AND i.action IN ('install','upgrade','rollback','scale_out') AND NOT i.waived AND i.execution_status IN ('succeeded','succeeded_with_warnings')
+   AND ((to_version_id<>'' AND to_version_id=$4) OR (to_version_id='' AND to_version=$5))
+)`, envID, serviceName, targetKey, versionID, versionStr, product).Scan(&exists); err != nil {
 		return false
 	}
 	return exists
@@ -999,7 +970,7 @@ func SummarizePlanNotices(scenario string, items []PlanItem) (skippedDBs []strin
 	seenReinst := map[string]bool{}
 	for _, it := range items {
 		if scenario == ScenarioRollback && it.TargetKind == "database" && it.Action == ActionSkip &&
-			strings.Contains(it.Reason, "数据库不自动回退") && !seenDB[it.ServiceName] {
+			strings.Contains(it.Reason, databaseSkipPrefix) && !seenDB[it.ServiceName] {
 			seenDB[it.ServiceName] = true
 			skippedDBs = append(skippedDBs, it.ServiceName)
 		}
@@ -1010,12 +981,16 @@ func SummarizePlanNotices(scenario string, items []PlanItem) (skippedDBs []strin
 				reinstallItems = append(reinstallItems, label)
 			}
 		}
-		if strings.HasPrefix(it.Reason, "警告：") {
-			w := fmt.Sprintf("%s [%s]：%s", it.ServiceName, it.TargetKey, strings.TrimPrefix(it.Reason, "警告："))
-			if !seenWarn[w] {
-				seenWarn[w] = true
-				warnings = append(warnings, w)
-			}
+		var warning string
+		switch {
+		case it.Action == ActionSkip && it.Reason == missingServiceWarning(it.ServiceName):
+			warning = it.Reason
+		case strings.HasPrefix(it.Reason, "警告："):
+			warning = fmt.Sprintf("%s [%s]：%s", it.ServiceName, it.TargetKey, strings.TrimPrefix(it.Reason, "警告："))
+		}
+		if warning != "" && !seenWarn[warning] {
+			seenWarn[warning] = true
+			warnings = append(warnings, warning)
 		}
 	}
 	return skippedDBs, warnings, reinstallItems

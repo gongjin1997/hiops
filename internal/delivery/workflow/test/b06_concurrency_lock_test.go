@@ -228,8 +228,15 @@ func TestB06RowLockConcurrencyAndTransactionalRunPostgres(t *testing.T) {
 	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM exec_runs WHERE source_ref=$1`, projTx.ID).Scan(&orphanRuns); err != nil || orphanRuns != 0 {
 		t.Fatalf("Case 3: expected 0 orphan exec_runs after rollback, got %d err=%v", orphanRuns, err)
 	}
+	var orphanSnapshots int
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_v2_param_snapshots WHERE project_id=$1`, projTx.ID).Scan(&orphanSnapshots); err != nil || orphanSnapshots != 0 {
+		t.Fatalf("Case 3: expected 0 orphan snapshots after rollback, got %d err=%v", orphanSnapshots, err)
+	}
 	var projTxAfter workflow.Project
 	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projTx.ID, nil, http.StatusOK, &projTxAfter)
+	if projTxAfter.ParamSnapshotID != "" || projTxAfter.ExecutionRunID != "" || projTxAfter.PlanFrozen {
+		t.Fatal("Case 3: rollback left snapshot, execution or frozen plan bindings")
+	}
 	if projTxAfter.Status != workflow.StatusPlanned {
 		t.Fatalf("Case 3: expected project status to remain planned after rollback, got %s", projTxAfter.Status)
 	}

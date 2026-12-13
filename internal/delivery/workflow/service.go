@@ -226,7 +226,7 @@ func (s *Service) GetProject(ctx context.Context, envID, projectID string) (Proj
 	}
 	decorateProjectMeta(&proj)
 
-	items, err := loadPlanItemsWith(ctx, s.DB, projectID)
+	items, err := loadPlanItemsWith(ctx, s.DB, envID, projectID)
 	if err != nil {
 		return Project{}, err
 	}
@@ -241,40 +241,24 @@ func (s *Service) GetProject(ctx context.Context, envID, projectID string) (Proj
 	summary := computeProjectSummary(proj, items)
 	proj.Summary = &summary
 
-	// Gather live evidence for backend step-tree evaluation.
-	var precheckPtr *site.PrecheckRun
-	if s.SiteService != nil && proj.TargetVersionID != "" {
-		if latest, perr := s.SiteService.GetLatestPrecheck(ctx, envID, proj.TargetVersionID); perr == nil {
-			precheckPtr = &latest
-		}
-	}
-	var scriptsPtr *version.VersionScriptsView
-	if s.VersionService != nil && proj.TargetVersionID != "" {
-		if sv, serr := s.VersionService.GetVersionScriptsForEnv(ctx, envID, proj.TargetVersionID); serr == nil {
-			scriptsPtr = &sv
-		}
+	violations := s.projectPrechecks(ctx, proj, items)
+	var reasons []string
+	for _, v := range violations {
+		reasons = append(reasons, v.Message)
 	}
 	paramsValid := true
-	var paramErrs []string
-	if s.SiteService != nil && proj.Product != "" {
-		if sp, sperr := s.SiteService.GetSitePlan(ctx, envID, proj.Product, proj.TargetVersionID); sperr == nil {
-			paramErrs = sp.ValidationErrors
-			paramsValid = len(sp.ValidationErrors) == 0
-		}
+	if proj.Scenario != ScenarioRollback && proj.Scenario != ScenarioDialingTest && s.SiteService != nil {
+		sp, err := s.SiteService.GetSitePlan(ctx, envID, proj.Product, proj.TargetVersionID)
+		paramsValid = err == nil && len(sp.ValidationErrors) == 0
 	}
 	proj.StepTree = EvaluateStepTree(EvalContext{
-		Project:     proj,
-		PlanItems:   items,
-		Summary:     summary,
-		Precheck:    precheckPtr,
-		ScriptsView: scriptsPtr,
-		ParamsValid: paramsValid,
-		ParamErrors: paramErrs,
+		Project: proj, PlanItems: items, Summary: summary, ParamsValid: paramsValid,
+		PrecheckOK: len(violations) == 0, PrecheckReason: strings.Join(reasons, "；"),
 	})
-	proj.AllowedActions = computeAllowedActions(proj, summary)
+	proj.AllowedActions = computeAllowedActions(proj, summary, len(violations) == 0 && paramsValid)
 
 	var repID string
-	if s.DB.QueryRowContext(ctx, `SELECT id FROM delivery_acceptance_reports WHERE project_id=$1`, projectID).Scan(&repID) == nil {
+	if s.DB.QueryRowContext(ctx, `SELECT id FROM delivery_acceptance_reports WHERE project_id=$1 AND env_id=$2`, projectID, envID).Scan(&repID) == nil {
 		proj.AcceptanceReportID = repID
 	}
 	svcSpecs := s.loadServiceSpecsForPlan(ctx, proj, items, nil)
@@ -360,9 +344,7 @@ func (s *Service) GeneratePlan(ctx context.Context, envID, projectID string, for
 	}
 	// Z5: auto-register version scripts into the environment when a delivery plan is generated
 	// so Go Agents sync the signed script registry before StartExecution runs.
-	if s.VersionService != nil && targetVerID != "" {
-		_, _ = s.VersionService.RegisterVersionScriptsForEnv(ctx, envID, targetVerID, version.RegisterVersionScriptsRequest{}, actorID, actorName, actorType)
-	}
+	_ = s.registerPlanScripts(ctx, envID, targetVerID, items, actorID, actorName, actorType)
 	execCount, skipCount := countPlanActions(items)
 	s.appendEvent(ctx, projectID, envID, "plan.generated", "scene_confirm", StatusPlanned,
 		fmt.Sprintf("已生成交付计划（待执行 %d 项，跳过 %d 项，摘要 %s）", execCount, skipCount, shortDigest(digest)), actorID,
@@ -401,7 +383,7 @@ func (s *Service) GetPlan(ctx context.Context, envID, projectID string) (Deliver
 	if err != nil {
 		return DeliveryPlan{}, err
 	}
-	items, err := loadPlanItemsWith(ctx, s.DB, projectID)
+	items, err := loadPlanItemsWith(ctx, s.DB, envID, projectID)
 	if err != nil {
 		return DeliveryPlan{}, err
 	}
@@ -466,7 +448,7 @@ func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, fo
 	if err := ValidateProjectCommandState("replan", lockedProj.Status, lockedProj.PlanFrozen); err != nil {
 		return DeliveryPlan{}, err
 	}
-	existingItems, err := loadPlanItemsWith(ctx, tx, projectID)
+	existingItems, err := loadPlanItemsWith(ctx, tx, envID, projectID)
 	if err != nil {
 		return DeliveryPlan{}, err
 	}
@@ -541,9 +523,7 @@ func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, fo
 		return DeliveryPlan{}, err
 	}
 
-	if s.VersionService != nil && targetVerID != "" {
-		_, _ = s.VersionService.RegisterVersionScriptsForEnv(ctx, envID, targetVerID, version.RegisterVersionScriptsRequest{}, actorID, actorName, actorType)
-	}
+	_ = s.registerPlanScripts(ctx, envID, targetVerID, allItems, actorID, actorName, actorType)
 	execCount, skipCount := countPlanActions(allItems)
 	s.appendEvent(ctx, projectID, envID, "plan.replanned", nextStep, StatusPlanned,
 		fmt.Sprintf("已重新规划交付计划（保留已完成 %d 项，当前待执行 %d 项，摘要 %s）", len(keptItems), execCount, shortDigest(digest)), actorID,
@@ -594,7 +574,7 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID
 	if err := ValidateProjectCommandState("start", preProj.Status, preProj.PlanFrozen); err != nil {
 		return Project{}, err
 	}
-	preItems, err := loadPlanItemsWith(ctx, s.DB, projectID)
+	preItems, err := loadPlanItemsWith(ctx, s.DB, envID, projectID)
 	if err != nil {
 		return Project{}, err
 	}
@@ -609,77 +589,41 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID
 		}
 	}
 
-	// Pre-load immutable product versions referenced by plan items (plus live versions on rollback for sqlRollbackFile).
-	pvCache := map[string]version.ProductVersion{}
-	if s.VersionService != nil {
-		verIDs := map[string]bool{}
-		if preProj.TargetVersionID != "" {
-			verIDs[preProj.TargetVersionID] = true
-		}
-		for _, it := range preItems {
-			if it.ToVersionID != "" {
-				verIDs[it.ToVersionID] = true
-			}
-		}
-		if preProj.Scenario == ScenarioRollback && s.SiteService != nil {
-			if liveList, lerr := s.SiteService.ListLiveInventory(ctx, envID, preProj.Product, ""); lerr == nil {
-				for _, le := range liveList {
-					if le.VersionID != "" {
-						verIDs[le.VersionID] = true
-					}
-				}
-			}
-		}
-		for vid := range verIDs {
-			pv, verr := s.VersionService.GetVersion(ctx, vid)
-			if verr != nil {
-				return Project{}, verr
-			}
-			pvCache[vid] = pv
-		}
+	if violations := s.projectPrechecks(ctx, preProj, preItems); len(violations) > 0 {
+		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "启动执行前门控校验未通过", Violations: violations}
+	}
+
+	if err := checkUnconfirmedItems(preItems); err != nil {
+		return Project{}, err
+	}
+	if pendingRemoval(preItems) {
+		return Project{}, &GateError{Status: http.StatusConflict, Message: manualRemovalReason}
+	}
+	toStart := preItems
+	if preProj.Scenario == ScenarioRollback {
+		toStart = slices.DeleteFunc(slices.Clone(preItems), func(it PlanItem) bool { return !needsExecution(it) })
+	}
+	pvCache, err := s.loadPlanVersions(ctx, preProj, toStart)
+	if err != nil {
+		return Project{}, err
+	}
+	chains, err := s.prepareSources(ctx, preProj, toStart, pvCache)
+	if err != nil {
+		return Project{}, err
 	}
 
 	// Read-only backend gate enforcement for deploy / upgrade / scaleOut / rollback:
 	if preProj.Scenario != ScenarioDialingTest {
 		var violations []httpx.GateViolation
-		verIDsToCheck := map[string]bool{}
-		for _, it := range preItems {
-			if it.Action != ActionSkip && it.Action != ActionCheck && it.ToVersionID != "" {
-				verIDsToCheck[it.ToVersionID] = true
-			}
-		}
-		if len(verIDsToCheck) == 0 && preProj.TargetVersionID != "" {
-			verIDsToCheck[preProj.TargetVersionID] = true
-		}
-		if s.VersionService != nil {
-			// Z5: automatically register version scripts into env ops_scripts (with SHA-256 + B01 param_rules)
-			// instead of blocking on manual script approval.
-			for vid := range verIDsToCheck {
-				if _, rerr := s.VersionService.RegisterVersionScriptsForEnv(ctx, envID, vid, version.RegisterVersionScriptsRequest{}, actorID, actorName, actorType); rerr != nil {
-					violations = append(violations, httpx.GateViolation{Code: "scripts_register_error", Message: rerr.Error()})
-				}
-			}
-		}
-		if s.SiteService != nil {
-			checkVerID := preProj.TargetVersionID
-			if checkVerID == "" {
-				for vid := range verIDsToCheck {
-					checkVerID = vid
-					break
-				}
-			}
-			if checkVerID != "" {
-				if okGate, pvViolations := s.SiteService.CheckPrecheckGate(ctx, envID, checkVerID); !okGate {
-					violations = append(violations, pvViolations...)
-				}
-			}
+		if rerr := s.registerPlanScripts(ctx, envID, preProj.TargetVersionID, toStart, actorID, actorName, actorType); rerr != nil {
+			violations = append(violations, httpx.GateViolation{Code: "scripts_register_error", Message: rerr.Error()})
 		}
 		effectiveChangeID := strings.TrimSpace(changeID)
 		if effectiveChangeID == "" {
 			effectiveChangeID = preProj.ApprovedChangeID
 		}
 		if s.VerifyProtectedTargets != nil {
-			hosts := extractPlanHosts(preItems)
+			hosts := extractPlanHosts(toStart)
 			if verr := s.VerifyProtectedTargets(ctx, envID, projectID, effectiveChangeID, preProj.PlanDigest, hosts); verr != nil {
 				violations = append(violations, httpx.GateViolation{
 					Code:    "protected_target_approval_required",
@@ -711,7 +655,7 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID
 	if err := ValidateProjectCommandState("start", proj.Status, proj.PlanFrozen); err != nil {
 		return Project{}, err
 	}
-	items, err := loadPlanItemsWith(ctx, tx, projectID)
+	items, err := loadPlanItemsWith(ctx, tx, envID, projectID)
 	if err != nil {
 		return Project{}, err
 	}
@@ -726,6 +670,9 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID
 		}
 	}
 	liveDigest := ComputePlanDigest(proj.Product, proj.Scenario, proj.TargetVersionID, items)
+	if !sameCheckedPlan(preProj, preItems, proj, items, liveDigest) {
+		return Project{}, &GateError{Status: http.StatusConflict, Message: "交付计划在校验期间已变更，请重新核对后启动"}
+	}
 	if proj.PlanFrozen && liveDigest != proj.PlanDigest {
 		return Project{}, &GateError{
 			Status:  http.StatusConflict,
@@ -750,7 +697,7 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID
 
 	var execItems []PlanItem
 	for _, it := range items {
-		if it.Action == ActionSkip || it.Action == ActionCheck || it.ExecutionStatus == execution.StatusSucceeded || it.ExecutionStatus == execution.StatusSucceededWithWarnings || it.ExecutionStatus == execution.StatusSkipped || it.Waived {
+		if !needsExecution(it) {
 			continue
 		}
 		execItems = append(execItems, it)
@@ -867,22 +814,16 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID
 		return s.GetProject(ctx, envID, projectID)
 	}
 
+	if err := lockPlanSourcesTx(ctx, tx, proj, execItems, chains); err != nil {
+		return Project{}, err
+	}
 	var kernelItems, manualRemoveItems []PlanItem
 	for _, it := range execItems {
-		if it.Action == ActionRemove {
-			verID := it.ToVersionID
-			if verID == "" {
-				verID = proj.TargetVersionID
-			}
-			pv := pvCache[verID]
-			if version.SelectScriptForAction(pv.Scripts, it.ServiceName, ActionRemove) != nil {
-				kernelItems = append(kernelItems, it)
-			} else {
-				manualRemoveItems = append(manualRemoveItems, it)
-			}
-			continue
+		if it.Action == ActionRemove && it.ScriptName == "" {
+			manualRemoveItems = append(manualRemoveItems, it)
+		} else {
+			kernelItems = append(kernelItems, it)
 		}
-		kernelItems = append(kernelItems, it)
 	}
 	for _, m := range manualRemoveItems {
 		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
@@ -901,7 +842,7 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID
 			return Project{}, err
 		}
 	} else {
-		run, overallTimeout, err = s.dispatchKernelRunTx(ctx, tx, proj, kernelItems, pvCache, snap.ID, actorID, ov)
+		run, overallTimeout, err = s.dispatchKernelRunTx(ctx, tx, proj, kernelItems, pvCache, chains, snap.ID, actorID, ov)
 		if err != nil {
 			return Project{}, err
 		}
@@ -980,7 +921,7 @@ func (s *Service) loadServiceSpecsForPlan(ctx context.Context, proj Project, ite
 	return specs
 }
 
-func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Project, execItems []PlanItem, pvCache map[string]version.ProductVersion, paramSnapshotID, actorID string, ov ExecutionOverrides) (execution.Run, int, error) {
+func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Project, execItems []PlanItem, pvCache map[string]version.ProductVersion, chains map[string][]SQLRollbackStep, paramSnapshotID, actorID string, ov ExecutionOverrides) (execution.Run, int, error) {
 	if s.ExecutionService == nil {
 		return execution.Run{}, 0, errors.New("未挂载统一执行内核服务")
 	}
@@ -1041,17 +982,8 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 
 		deps := d4StepDeps[g.StepKey]
 
-		var fromPV *version.ProductVersion
-		if first.Action == ActionRollback && strings.TrimSpace(first.FromVersion) != "" {
-			for _, candidate := range pvCache {
-				if candidate.Version == first.FromVersion {
-					cp := candidate
-					fromPV = &cp
-					break
-				}
-			}
-		}
-		stepType, inputObj, stepErr := buildStepSpecForItem(proj, first, pv, svcSpec, fromPV, paramSnapshotID)
+		chain := chains[first.ID]
+		stepType, inputObj, stepErr := buildStepSpecForItem(proj, first, pv, svcSpec, chain, paramSnapshotID)
 		if stepErr != nil {
 			return execution.Run{}, 0, &GateError{
 				Status:  http.StatusUnprocessableEntity,
@@ -1068,6 +1000,10 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		timeoutSec := svcSpec.DeployTimeoutSeconds
 		if timeoutSec <= 0 {
 			timeoutSec = 300
+		}
+
+		if len(chain) > 0 {
+			timeoutSec = rollbackTimeout(chain)
 		}
 
 		// Collect all unique target hosts in deterministic plan order for merged host steps (B11).
@@ -1103,7 +1039,7 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 				if filename == "" || filename == "." || filename == "/" {
 					filename = strings.TrimSpace(art.Name)
 				}
-				artInput, _ := json.Marshal(map[string]any{
+				artFields := map[string]any{
 					"versionId":   pv.ID,
 					"artifactId":  art.ID,
 					"filename":    filename,
@@ -1113,7 +1049,11 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 					"stageRoot":   stageRoot,
 					"hosts":       groupHosts,
 					"timeout":     timeoutSec,
-				})
+				}
+				if first.Action == ActionRemove {
+					artFields["action"] = "uninstall"
+				}
+				artInput, _ := json.Marshal(artFields)
 				artCancel := true
 				steps = append(steps, execution.StepSpec{
 					Key:          artStepKey,
@@ -1164,6 +1104,10 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 			FailureTolerancePercent: failTol,
 			CancelOthersOnFailure:   &cancelOthers,
 			TimeoutSeconds:          stepTimeout,
+		}
+		if len(chain) > 0 {
+			pol.OnFailure = execution.OnFailureFail
+			pol.FailureTolerancePercent = 0
 		}
 		stepTitle := fmt.Sprintf("%s [%s] (%s)", g.ServiceName, first.TargetKey, g.Action)
 		if len(groupHosts) > 1 {
@@ -1228,7 +1172,7 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 	return run, overallTimeout, nil
 }
 
-func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, svcSpec version.ServiceSpec, fromPV *version.ProductVersion, paramSnapshotID string) (string, map[string]any, error) {
+func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, svcSpec version.ServiceSpec, chain []SQLRollbackStep, paramSnapshotID string) (string, map[string]any, error) {
 	if it.TargetKind == "container" || svcSpec.DeployMode == "container" || svcSpec.ContainerManifest != "" {
 		if strings.TrimSpace(it.ManifestRevisionID) == "" {
 			return "", nil, fmt.Errorf("容器服务 %s 缺少已绑定的环境容器清单修订（manifestRevisionId）", it.ServiceName)
@@ -1259,47 +1203,10 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 			timeoutSec = 300
 		}
 		if it.Action == ActionRollback {
-			rbFile := ""
-			rbSourceVerID := pv.ID
-			fromSQLVer := it.FromVersion
-			if fromPV != nil {
-				for _, fsv := range fromPV.Services {
-					if fsv.Name == it.ServiceName {
-						if strings.TrimSpace(fsv.SQLVersion) != "" {
-							fromSQLVer = strings.TrimSpace(fsv.SQLVersion)
-						}
-						if strings.TrimSpace(fsv.SQLRollbackFile) != "" {
-							rbFile = strings.TrimSpace(fsv.SQLRollbackFile)
-							rbSourceVerID = fromPV.ID
-							if c, ok := version.ResolveServiceConnection(*fromPV, fsv); ok {
-								conn = c
-							}
-						}
-						break
-					}
-				}
+			if len(chain) == 0 {
+				return "", nil, fmt.Errorf("服务 %s 缺少已校验的数据库回退链", it.ServiceName)
 			}
-			if rbFile == "" && strings.TrimSpace(svcSpec.SQLRollbackFile) != "" {
-				rbFile = strings.TrimSpace(svcSpec.SQLRollbackFile)
-				rbSourceVerID = pv.ID
-			}
-			if rbFile == "" {
-				return "", nil, fmt.Errorf("数据库服务 %s 不自动回退：版本未提供回退脚本", it.ServiceName)
-			}
-			return "sqlTool", map[string]any{
-				"envId":                   proj.EnvID,
-				"serviceName":             it.ServiceName,
-				"versionId":               rbSourceVerID,
-				"sqlFile":                 rbFile,
-				"sqlVersion":              it.ToVersion,
-				"isRollback":              true,
-				"rollbackFromSqlVersion":  fromSQLVer,
-				"timeoutSeconds":          timeoutSec,
-				"paramSnapshotId":         paramSnapshotID,
-				"connectionUrlParam":      conn.URLParam,
-				"connectionUserParam":     conn.UserParam,
-				"connectionPasswordParam": conn.PasswordParam,
-			}, nil
+			return "sqlTool", rollbackStepInput(proj, it, chain, paramSnapshotID), nil
 		}
 		sqlVer := svcSpec.SQLVersion
 		if sqlVer == "" {
@@ -1388,7 +1295,7 @@ func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) er
 			}
 		}
 	}
-	items, err := loadPlanItemsWith(ctx, s.DB, projectID)
+	items, err := loadPlanItemsWith(ctx, s.DB, envID, projectID)
 	if err != nil {
 		return err
 	}
@@ -1446,6 +1353,9 @@ func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) er
 					break
 				}
 			}
+			if aTgt == nil && strings.HasPrefix(ast.StepKey, "artsvc:") {
+				continue
+			}
 			if aTgt == nil && len(ast.Targets) == 1 {
 				aTgt = &ast.Targets[0]
 			}
@@ -1476,14 +1386,14 @@ func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) er
  WHERE id=$1`, it.ID, effectiveStatus, errMsg, durMS, startedAt, finishedAt); err != nil {
 			return err
 		}
-		if execution.IsSuccessLikeStatus(effectiveStatus) && it.Action != ActionSkip && it.Action != ActionCheck {
+		if (effectiveStatus == execution.StatusSucceeded || effectiveStatus == execution.StatusSucceededWithWarnings) && it.Action != ActionSkip && it.Action != ActionCheck {
 			var targets []execution.Target
 			if matched != nil {
 				targets = []execution.Target{*matched}
 			} else {
 				targets = st.Targets
 			}
-			if err := s.recordPlanItemInventoryTx(ctx, tx, proj, run.ID, it, targets); err != nil {
+			if err := s.recordPlanItemInventoryTx(ctx, tx, proj, run.ID, it, st, targets); err != nil {
 				return err
 			}
 		}
@@ -1563,14 +1473,14 @@ func (s *Service) ApplyTargetResultTx(ctx context.Context, tx *sql.Tx, run execu
 	var it PlanItem
 	var specRaw []byte
 	row := tx.QueryRowContext(ctx, `SELECT id, project_id, env_id, service_name, target_key, target_kind, action,
- to_version, to_version_id, template_ref, artifact_digest, replicas, spec, execution_status, last_error
+ from_version, to_version, to_version_id, template_ref, artifact_digest, replicas, spec, execution_status, last_error
 FROM delivery_v2_plan_items
 WHERE execution_step_id=$1 AND (target_key=$2 OR $3)
 ORDER BY CASE WHEN target_key=$2 THEN 0 ELSE 1 END, seq ASC LIMIT 1`,
 		step.ID, target.TargetKey, len(step.Targets) <= 1)
 	if err := row.Scan(
 		&it.ID, &it.ProjectID, &it.EnvID, &it.ServiceName, &it.TargetKey, &it.TargetKind, &it.Action,
-		&it.ToVersion, &it.ToVersionID, &it.TemplateRef, &it.ArtifactDigest, &it.Replicas, &specRaw,
+		&it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.TemplateRef, &it.ArtifactDigest, &it.Replicas, &specRaw,
 		&it.ExecutionStatus, &it.LastError,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -1618,7 +1528,7 @@ ORDER BY CASE WHEN target_key=$2 THEN 0 ELSE 1 END, seq ASC LIMIT 1`,
 		}
 	}
 
-	if execution.IsSuccessLikeStatus(target.Status) && it.Action != ActionSkip && it.Action != ActionCheck {
+	if (target.Status == execution.StatusSucceeded || target.Status == execution.StatusSucceededWithWarnings) && it.Action != ActionSkip && it.Action != ActionCheck {
 		var proj Project
 		if err := tx.QueryRowContext(ctx, `SELECT id, env_id, product, target_version_id, coalesce(param_snapshot_id,'')
 FROM delivery_v2_projects WHERE id=$1`, it.ProjectID).Scan(
@@ -1626,7 +1536,7 @@ FROM delivery_v2_projects WHERE id=$1`, it.ProjectID).Scan(
 		); err != nil {
 			return err
 		}
-		if err := s.recordPlanItemInventoryTx(ctx, tx, proj, run.ID, it, []execution.Target{target}); err != nil {
+		if err := s.recordPlanItemInventoryTx(ctx, tx, proj, run.ID, it, step, []execution.Target{target}); err != nil {
 			return err
 		}
 	}
@@ -1679,11 +1589,14 @@ func (s *Service) ApplyRunTerminalTx(ctx context.Context, tx *sql.Tx, run execut
 		map[string]any{"runId": run.ID, "runStatus": run.Status, "projectStatus": nextStatus})
 }
 
-func (s *Service) recordPlanItemInventoryTx(ctx context.Context, tx *sql.Tx, proj Project, runID string, it PlanItem, targets []execution.Target) error {
+func (s *Service) recordPlanItemInventoryTx(ctx context.Context, tx *sql.Tx, proj Project, runID string, it PlanItem, step execution.Step, targets []execution.Target) error {
 	if s.SiteService == nil {
 		return nil
 	}
 	if it.Action == ActionRemove {
+		if err := lockSourceTx(ctx, tx, proj, it, it.ToVersionID, it.ArtifactDigest); err != nil {
+			return err
+		}
 		return s.SiteService.DeleteLiveInventoryWithAuditTx(ctx, tx, proj.EnvID, it.ServiceName, it.TargetKey, runID, "卸载脚本执行成功并下线实例", "system")
 	}
 	var paramHash string
@@ -1693,6 +1606,22 @@ func (s *Service) recordPlanItemInventoryTx(ctx context.Context, tx *sql.Tx, pro
 	runningReplicas := it.Replicas
 	runningSpec := it.Spec
 	artifactDigest := it.ArtifactDigest
+	if isDatabaseRollback(it) {
+		var input struct {
+			RollbackChain []SQLRollbackStep `json:"rollbackChain"`
+		}
+		if err := json.Unmarshal(step.Input, &input); err != nil {
+			return err
+		}
+		if len(input.RollbackChain) == 0 || rollbackDigest(input.RollbackChain) != it.ArtifactDigest {
+			return staleSource(it, "无法确认数据库回退结果")
+		}
+		first := input.RollbackChain[0]
+		if err := lockSourceTx(ctx, tx, proj, it, first.VersionID, first.ArtifactDigest); err != nil {
+			return err
+		}
+		artifactDigest = input.RollbackChain[len(input.RollbackChain)-1].TargetArtifactDigest
+	}
 	if it.TargetKind == "container" {
 		if strings.TrimSpace(it.RenderDigest) != "" {
 			artifactDigest = it.RenderDigest
@@ -1976,7 +1905,7 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, 
 	if proj.Status == StatusRunning || proj.Status == StatusVerifying {
 		return Project{}, &GateError{Status: http.StatusConflict, Message: "执行未完成或有失败项，先处理执行结果"}
 	}
-	items, err := loadPlanItemsWith(ctx, tx, projectID)
+	items, err := loadPlanItemsWith(ctx, tx, envID, projectID)
 	if err != nil {
 		return Project{}, err
 	}
@@ -2010,7 +1939,7 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, 
 
 	// B17 #8: Reuse frozen B05 parameter snapshot (or capture one for dialingTest) so secrets never enter exec_steps.
 	snapshotID := strings.TrimSpace(proj.ParamSnapshotID)
-	if snapshotID == "" && s.SiteService != nil {
+	if snapshotID == "" {
 		snap, serr := s.createParamSnapshotTx(ctx, tx, proj)
 		if serr != nil {
 			return Project{}, serr
@@ -2019,6 +1948,8 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, 
 		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects SET param_snapshot_id=$3 WHERE env_id=$1 AND id=$2`, envID, projectID, snapshotID); err != nil {
 			return Project{}, err
 		}
+	} else if err := s.validateFrozenParams(ctx, tx, proj); err != nil {
+		return Project{}, err
 	}
 
 	pvCache := map[string]version.ProductVersion{}
@@ -2228,12 +2159,12 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 		return Project{}, err
 	}
 	_ = s.SyncExecution(ctx, envID, projectID)
-	preItems, err := loadPlanItemsWith(ctx, s.DB, projectID)
+	preItems, err := loadPlanItemsWith(ctx, s.DB, envID, projectID)
 	if err != nil {
 		return Project{}, err
 	}
 	// B19 #1: Block retry with HTTP 409 listing ALL unconfirmed items before attempting any re-dispatch.
-	if err := checkUnconfirmedItemsBlockRetry(preItems); err != nil {
+	if err := checkUnconfirmedItems(preItems); err != nil {
 		return Project{}, err
 	}
 	if err := ValidateProjectCommandState("retry", preProj.Status, preProj.PlanFrozen); err != nil {
@@ -2259,7 +2190,22 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "当前没有可重试的失败或已取消计划项"}
 	}
 
+	pvCache, err := s.loadPlanVersions(ctx, preProj, preToRetry)
+	if err != nil {
+		return Project{}, err
+	}
+	chains, err := s.prepareSources(ctx, preProj, preToRetry, pvCache)
+	if err != nil {
+		return Project{}, err
+	}
+	if err := s.registerPlanScripts(ctx, envID, preProj.TargetVersionID, preToRetry, actorID, actorName, actorType); err != nil {
+		return Project{}, err
+	}
+
 	if canReuseRun {
+		if err := s.validateFrozenParams(ctx, s.DB, preProj); err != nil {
+			return Project{}, err
+		}
 		_, rerr := s.ExecutionService.RetryRun(ctx, envID, preProj.ExecutionRunID, execution.ResolutionInput{
 			ActorID:   actorID,
 			ActorName: actorName,
@@ -2306,26 +2252,6 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 		}
 	}
 
-	pvCache := map[string]version.ProductVersion{}
-	if s.VersionService != nil {
-		verIDs := map[string]bool{}
-		if preProj.TargetVersionID != "" {
-			verIDs[preProj.TargetVersionID] = true
-		}
-		for _, it := range preItems {
-			if it.ToVersionID != "" {
-				verIDs[it.ToVersionID] = true
-			}
-		}
-		for vid := range verIDs {
-			pv, verr := s.VersionService.GetVersion(ctx, vid)
-			if verr != nil {
-				return Project{}, verr
-			}
-			pvCache[vid] = pv
-		}
-	}
-
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return Project{}, err
@@ -2339,11 +2265,11 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 	if err := ValidateProjectCommandState("retry", proj.Status, proj.PlanFrozen); err != nil {
 		return Project{}, err
 	}
-	items, err := loadPlanItemsWith(ctx, tx, projectID)
+	items, err := loadPlanItemsWith(ctx, tx, envID, projectID)
 	if err != nil {
 		return Project{}, err
 	}
-	if err := checkUnconfirmedItemsBlockRetry(items); err != nil {
+	if err := checkUnconfirmedItems(items); err != nil {
 		return Project{}, err
 	}
 	var toRetry []PlanItem
@@ -2359,6 +2285,9 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "当前没有可重试的失败或已取消计划项"}
 	}
 
+	if err := lockPlanSourcesTx(ctx, tx, proj, toRetry, chains); err != nil {
+		return Project{}, err
+	}
 	snapID := proj.ParamSnapshotID
 	var oldSnapID, oldDigest, newDigest string
 	if useLatestParams || snapID == "" {
@@ -2373,17 +2302,11 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 		snapID = snap.ID
 		newDigest = snap.Digest
 		proj.ParamSnapshotID = snapID
-	} else {
-		var valuesEnc string
-		if qerr := tx.QueryRowContext(ctx, `SELECT values_enc FROM delivery_v2_param_snapshots WHERE id=$1`, snapID).Scan(&valuesEnc); qerr != nil {
-			return Project{}, paramsUnavailableError(qerr)
-		}
-		if _, oerr := openSnapshotValues(s.effectiveCredentialKey(), snapID, valuesEnc); oerr != nil {
-			return Project{}, paramsUnavailableError(oerr)
-		}
+	} else if err := s.validateFrozenParams(ctx, tx, proj); err != nil {
+		return Project{}, err
 	}
 
-	_, overallTimeout, err := s.dispatchKernelRunTx(ctx, tx, proj, toRetry, pvCache, snapID, actorID, ov)
+	_, overallTimeout, err := s.dispatchKernelRunTx(ctx, tx, proj, toRetry, pvCache, chains, snapID, actorID, ov)
 	if err != nil {
 		return Project{}, err
 	}
@@ -2416,7 +2339,7 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 	return s.GetProject(ctx, envID, projectID)
 }
 
-func checkUnconfirmedItemsBlockRetry(items []PlanItem) error {
+func checkUnconfirmedItems(items []PlanItem) error {
 	var labels []string
 	var violations []httpx.GateViolation
 	for _, it := range items {
@@ -2519,7 +2442,7 @@ ORDER BY CASE WHEN target_key=$3 THEN 0 ELSE 1 END LIMIT 1`, execID, stepID, tar
 	_ = s.SyncExecution(ctx, envID, projectID)
 
 	// Recompute project status if it was stopped/failed and all executable items are now resolved/succeeded.
-	items, lerr := loadPlanItemsWith(ctx, s.DB, projectID)
+	items, lerr := loadPlanItemsWith(ctx, s.DB, envID, projectID)
 	if lerr == nil {
 		sum := computeProjectSummary(proj, items)
 		if sum.RunningItems == 0 && sum.UnconfirmedItems == 0 && sum.FailedItems == 0 &&
@@ -2852,20 +2775,24 @@ func (s *Service) ConfirmItemRemoved(ctx context.Context, envID, projectID, plan
 		return Project{}, &GateError{Status: http.StatusConflict, Message: "工程已结束，不能确认下线"}
 	}
 
-	var svcName, targetKey, action, execStatus string
-	if err := tx.QueryRowContext(ctx, `SELECT service_name, target_key, action, execution_status
-FROM delivery_v2_plan_items WHERE id=$1 AND project_id=$2 FOR UPDATE`, planItemID, projectID).Scan(&svcName, &targetKey, &action, &execStatus); err != nil {
+	var it PlanItem
+	if err := tx.QueryRowContext(ctx, `SELECT service_name, target_key, action, execution_status,
+ from_version, to_version, to_version_id, artifact_digest, script_name
+ FROM delivery_v2_plan_items WHERE id=$1 AND project_id=$2 FOR UPDATE`, planItemID, projectID).Scan(
+		&it.ServiceName, &it.TargetKey, &it.Action, &it.ExecutionStatus,
+		&it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.ArtifactDigest, &it.ScriptName,
+	); err != nil {
 		return Project{}, err
 	}
-	if action != ActionRemove || execStatus != ExecStatusPendingManualConfirm {
-		return Project{}, &GateError{
-			Status:  http.StatusConflict,
-			Message: "只有处于“待人工确认”状态的下线计划项才能确认已下线",
-		}
+	if it.Action != ActionRemove || it.ExecutionStatus != ExecStatusPendingManualConfirm || it.ScriptName != "" {
+		return Project{}, &GateError{Status: http.StatusConflict, Message: "只有处于“待人工确认”状态的下线计划项才能确认已下线"}
 	}
-
+	if err := lockSourceTx(ctx, tx, proj, it, it.ToVersionID, it.ArtifactDigest); err != nil {
+		return Project{}, err
+	}
+	svcName, targetKey := it.ServiceName, it.TargetKey
 	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
- SET execution_status='succeeded', check_status='passed', waive_reason=$3, waived_by=$4, waived_at=now(), finished_at=now()
+ SET execution_status='succeeded', check_status='passed', reason='已人工确认下线', waive_reason=$3, waived_by=$4, waived_at=now(), finished_at=now()
  WHERE id=$1 AND project_id=$2`, planItemID, projectID, reason, actorID); err != nil {
 		return Project{}, err
 	}
@@ -2873,10 +2800,11 @@ FROM delivery_v2_plan_items WHERE id=$1 AND project_id=$2 FOR UPDATE`, planItemI
 	if who == "" {
 		who = actorID
 	}
-	if s.SiteService != nil {
-		if err := s.SiteService.DeleteLiveInventoryWithAuditTx(ctx, tx, envID, svcName, targetKey, proj.ExecutionRunID, "人工确认已下线："+reason, who); err != nil {
-			return Project{}, err
-		}
+	if s.SiteService == nil {
+		return Project{}, errors.New("未挂载现场服务，无法归档下线记录")
+	}
+	if err := s.SiteService.DeleteLiveInventoryWithAuditTx(ctx, tx, envID, svcName, targetKey, proj.ExecutionRunID, "人工确认已下线："+reason, who); err != nil {
+		return Project{}, err
 	}
 
 	var unfinished int
@@ -3082,7 +3010,7 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 	// Pre-load immutable product version artifacts and fallback redacted params outside FOR UPDATE tx.
 	var manifestDigest string
 	var artifacts []ReportArtifact
-	if s.VersionService != nil && preProj.TargetVersionID != "" {
+	if preProj.Scenario != ScenarioRollback && s.VersionService != nil && preProj.TargetVersionID != "" {
 		if pv, gerr := s.VersionService.GetVersion(ctx, preProj.TargetVersionID); gerr == nil {
 			manifestDigest = pv.ManifestSHA256
 			for _, a := range pv.Artifacts {
@@ -3097,7 +3025,7 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 		}
 	}
 	var fallbackRedacted []RedactedParamEntry
-	if preProj.ParamSnapshotID == "" && s.SiteService != nil {
+	if preProj.Scenario != ScenarioRollback && preProj.ParamSnapshotID == "" && s.SiteService != nil {
 		if sp, perr := s.SiteService.GetSitePlan(ctx, envID, preProj.Product, preProj.TargetVersionID); perr == nil {
 			for _, p := range sp.Parameters {
 				val := p.Value
@@ -3132,12 +3060,18 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 	if err := ValidateProjectCommandState("accept", proj.Status, proj.PlanFrozen); err != nil {
 		return AcceptanceReport{}, err
 	}
+	if proj.Scenario != preProj.Scenario || proj.Product != preProj.Product || proj.PlanDigest != preProj.PlanDigest ||
+		proj.TargetVersionID != preProj.TargetVersionID || proj.ParamSnapshotID != preProj.ParamSnapshotID {
+		return AcceptanceReport{}, &GateError{Status: http.StatusConflict, Message: "验收期间工程计划已变更，请重新核对"}
+	}
 	decorateProjectMeta(&proj)
 
 	// Reject if kernel execution is still running (Issue 39c).
 	if proj.ExecutionRunID != "" {
 		var runStatus string
-		if qerr := tx.QueryRowContext(ctx, `SELECT status FROM exec_runs WHERE id=$1`, proj.ExecutionRunID).Scan(&runStatus); qerr == nil && !execution.IsTerminalStatus(runStatus) {
+		if qerr := tx.QueryRowContext(ctx, `SELECT status FROM exec_runs WHERE id=$1 AND env_id=$2 AND source_ref=$3`, proj.ExecutionRunID, envID, projectID).Scan(&runStatus); qerr != nil && proj.Scenario == ScenarioRollback {
+			return AcceptanceReport{}, rollbackEvidenceError()
+		} else if qerr == nil && !execution.IsTerminalStatus(runStatus) {
 			return AcceptanceReport{}, &GateError{
 				Status:  http.StatusConflict,
 				Message: "工程仍有在途执行尚未结束，不能验收",
@@ -3149,7 +3083,7 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 		}
 	}
 
-	items, err := loadPlanItemsWith(ctx, tx, projectID)
+	items, err := loadPlanItemsWith(ctx, tx, envID, projectID)
 	if err != nil {
 		return AcceptanceReport{}, err
 	}
@@ -3174,13 +3108,22 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 	}
 
 	redactedParams := fallbackRedacted
+	if proj.Scenario == ScenarioRollback && proj.ParamSnapshotID == "" {
+		return AcceptanceReport{}, rollbackEvidenceError()
+	}
 	if proj.ParamSnapshotID != "" {
 		var redRaw []byte
-		if qerr := tx.QueryRowContext(ctx, `SELECT redacted_json FROM delivery_v2_param_snapshots WHERE id=$1`, proj.ParamSnapshotID).Scan(&redRaw); qerr == nil {
-			var fromSnap []RedactedParamEntry
-			if json.Unmarshal(redRaw, &fromSnap) == nil {
-				redactedParams = fromSnap
+		var fromSnap []RedactedParamEntry
+		qerr := tx.QueryRowContext(ctx, `SELECT redacted_json FROM delivery_v2_param_snapshots WHERE id=$1 AND project_id=$2 FOR SHARE`, proj.ParamSnapshotID, projectID).Scan(&redRaw)
+		if qerr == nil && json.Unmarshal(redRaw, &fromSnap) == nil {
+			for i, param := range fromSnap {
+				if param.Sensitive {
+					fromSnap[i].Value = "已设置"
+				}
 			}
+			redactedParams = fromSnap
+		} else if proj.Scenario == ScenarioRollback {
+			return AcceptanceReport{}, rollbackEvidenceError()
 		}
 	}
 
@@ -3206,6 +3149,11 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 		AcceptedBy:     actorID,
 		AcceptedAt:     acceptedAt,
 	}
+	if proj.Scenario == ScenarioRollback {
+		if err := sealRollbackVersions(ctx, tx, proj, &snapshot); err != nil {
+			return AcceptanceReport{}, err
+		}
+	}
 	snapBytes, err := json.Marshal(snapshot)
 	if err != nil {
 		return AcceptanceReport{}, err
@@ -3229,8 +3177,8 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
  manifest_digest, plan_digest, report_digest, snapshot_json,
  executor, approver, accepted_by, accepted_at
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
-		reportID, proj.ID, envID, proj.Product, proj.Scenario, proj.TargetVersionID, proj.TargetVersion,
-		manifestDigest, proj.PlanDigest, reportDigest, snapBytes,
+		reportID, proj.ID, envID, proj.Product, proj.Scenario, snapshot.VersionID, snapshot.Version,
+		snapshot.ManifestDigest, proj.PlanDigest, reportDigest, snapBytes,
 		proj.CreatedBy, proj.ApprovedBy, actorID, acceptedAt,
 	); err != nil {
 		return AcceptanceReport{}, err
@@ -3293,7 +3241,7 @@ func computeProjectSummary(proj Project, items []PlanItem) ProjectSummary {
 					sum.SucceededItems++
 				case execution.StatusRunning:
 					sum.RunningItems++
-				case execution.StatusUnconfirmed, execution.StatusManualIntervention, ExecStatusPendingManualConfirm:
+				case execution.StatusUnconfirmed, execution.StatusManualIntervention:
 					sum.UnconfirmedItems++
 				case execution.StatusFailed, execution.StatusCancelled:
 					sum.FailedItems++
@@ -3321,12 +3269,16 @@ func computeProjectSummary(proj Project, items []PlanItem) ProjectSummary {
 		sum.AcceptBlocker = "尚未生成交付计划"
 	case proj.Status == StatusVerifying:
 		sum.AcceptBlocker = "服务验证正在内核中执行"
+	case proj.Scenario == ScenarioRollback && !proj.PlanFrozen:
+		sum.AcceptBlocker = "尚未启动回滚并冻结交付计划"
 	case sum.RunningItems > 0:
 		sum.AcceptBlocker = fmt.Sprintf("仍有 %d 项服务在执行中", sum.RunningItems)
 	case sum.UnconfirmedItems > 0:
 		sum.AcceptBlocker = fmt.Sprintf("存在 %d 项待核对/需人工处理服务", sum.UnconfirmedItems)
 	case sum.FailedItems > 0:
 		sum.AcceptBlocker = fmt.Sprintf("存在 %d 项执行失败服务，请重试或带理由豁免", sum.FailedItems)
+	case pendingRemoval(items):
+		sum.AcceptBlocker = manualRemovalReason
 	case sum.ExecutableItems > 0 && sum.SucceededItems+sum.WaivedItems < sum.ExecutableItems:
 		sum.AcceptBlocker = "存在尚未执行的服务计划项"
 	case sum.ChecksFailed > 0:
@@ -3339,7 +3291,7 @@ func computeProjectSummary(proj Project, items []PlanItem) ProjectSummary {
 	return sum
 }
 
-func computeAllowedActions(proj Project, sum ProjectSummary) []string {
+func computeAllowedActions(proj Project, sum ProjectSummary, precheckOK bool) []string {
 	if proj.Status == StatusAccepted || proj.Status == StatusAbandoned {
 		return []string{}
 	}
@@ -3350,22 +3302,25 @@ func computeAllowedActions(proj Project, sum ProjectSummary) []string {
 	if proj.PlanDigest != "" && (proj.Status == StatusPlanned || proj.Status == StatusApproved || proj.Status == StatusFailed || proj.Status == StatusStopped) {
 		actions = append(actions, "replan")
 	}
-	if proj.PlanDigest != "" && proj.Status != StatusRunning && proj.Status != StatusVerifying {
-		actions = append(actions, "start", "verify")
+	if proj.PlanDigest != "" && precheckOK && commandAllowedStatuses["start"][proj.Status] && sum.UnconfirmedItems == 0 && !pendingRemoval(proj.PlanItems) {
+		actions = append(actions, "start")
+	}
+	if proj.PlanDigest != "" && commandAllowedStatuses["verify"][proj.Status] && sum.SucceededItems+sum.WaivedItems >= sum.ExecutableItems {
+		actions = append(actions, "verify")
 	}
 	if proj.Status == StatusRunning || proj.Status == StatusVerifying {
 		actions = append(actions, "stop")
 	}
-	if sum.FailedItems > 0 || sum.UnconfirmedItems > 0 || proj.Status == StatusStopped {
+	if commandAllowedStatuses["retry"][proj.Status] && sum.UnconfirmedItems == 0 && (sum.FailedItems > 0 || proj.Status == StatusStopped && !pendingRemoval(proj.PlanItems)) {
 		actions = append(actions, "retry")
 	}
-	if sum.FailedItems > 0 || sum.UnconfirmedItems > 0 {
-		actions = append(actions, "skip", "waive")
+	if sum.FailedItems > 0 && commandAllowedStatuses["skip"][proj.Status] {
+		actions = append(actions, "skip")
 	}
-	if sum.ChecksFailed > 0 {
+	if (sum.FailedItems > 0 || sum.ChecksFailed > 0) && commandAllowedStatuses["waive"][proj.Status] {
 		actions = append(actions, "waive")
 	}
-	if sum.CanAccept {
+	if sum.CanAccept && commandAllowedStatuses["accept"][proj.Status] {
 		actions = append(actions, "accept")
 	}
 	actions = append(actions, "next")
@@ -3435,13 +3390,13 @@ type queryRunner interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
-func loadPlanItemsWith(ctx context.Context, q queryRunner, projectID string) ([]PlanItem, error) {
+func loadPlanItemsWith(ctx context.Context, q queryRunner, envID, projectID string) ([]PlanItem, error) {
 	rows, err := q.QueryContext(ctx, `SELECT id, project_id, env_id, seq, service_name, target_key, target_kind, action, coalesce(reinstall,false), coalesce(diff_categories,'[]'::jsonb),
  from_version, to_version, to_version_id, tier, depends_on, deploy_mode, template_ref, coalesce(script_name,''),
  coalesce(manifest_revision_id,''), coalesce(render_digest,''), artifact_ref, artifact_digest,
  replicas, spec, execution_status, check_status, check_details, execution_id, execution_step_id, attempt_count,
  waived, waive_reason, waived_by, waived_at, last_error, duration_ms, reason, started_at, finished_at
-FROM delivery_v2_plan_items WHERE project_id=$1 ORDER BY seq ASC, id ASC`, projectID)
+FROM delivery_v2_plan_items WHERE env_id=$1 AND project_id=$2 ORDER BY seq ASC, id ASC`, envID, projectID)
 	if err != nil {
 		return nil, err
 	}

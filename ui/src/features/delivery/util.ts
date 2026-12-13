@@ -1,6 +1,8 @@
 // 交付管理纯辅助函数：状态色板、步骤树转换与导航、层级排序、规格数值单位解析、规则变量校验（零 UI 依赖）。
 import type { StepState, StepTreeItem } from "@/components/StepTree/StepTree";
-import type { Tone } from "@/lib/status";
+import { msg } from "@/i18n";
+import { statusOf, type Tone } from "@/lib/status";
+import type { AcceptanceReport, DeliveryProject, PlanItem } from "./api";
 
 export interface RawStepNode {
   key: string;
@@ -35,21 +37,14 @@ export function projectStatusTone(status: string): Tone {
 
 export function execStatusTone(status: string): Tone {
   switch (status) {
-    case "succeeded":
     case "success":
     case "waived":
       return "success";
-    case "running":
-    case "queued":
-      return "processing";
     case "held":
-    case "unconfirmed":
+    case "pending_manual_confirm":
       return "warning";
-    case "failed":
-    case "dependency_failed":
-      return "error";
     default:
-      return "neutral";
+      return statusOf("execution", status).tone;
   }
 }
 
@@ -112,8 +107,9 @@ export function diffActionTone(action: string): Tone {
 export function mapStepState(status: string): StepState {
   switch (status) {
     case "done":
-    case "skipped":
       return "done";
+    case "skipped":
+      return "available";
     case "active":
       return "running";
     case "failed":
@@ -136,6 +132,7 @@ export function flattenStepTree(nodes: RawStepNode[], toFor: (key: string) => st
         const done = children.filter((c) => c.status === "done" || c.status === "skipped").length;
         meta = `${done} / ${children.length}`;
       }
+      if (n.status === "skipped") meta = msg.delivery.run.exec.skipped;
       const state = mapStepState(n.status);
       out.push({
         key: n.key,
@@ -272,6 +269,63 @@ export function parseVariableNames(raw: unknown): string[] {
   return [...new Set(out)];
 }
 
+export function projectReadOnly(project: DeliveryProject): boolean {
+  return project.readOnly || project.status === "accepted" || project.status === "abandoned";
+}
+
+export function projectAllows(project: DeliveryProject, action: string): boolean {
+  return !projectReadOnly(project) && !!project.allowedActions?.includes(action);
+}
+
+/** 验收后只读封存值。历史报告可能没有快照或没有记录版本。 */
+export function acceptanceVersion(report: AcceptanceReport): string {
+  return report.version?.trim() || report.snapshot?.version?.trim() ||
+    report.snapshot?.rollbackVersions?.map((v) => v.version?.trim()).filter(Boolean).join(msg.common.listSep) ||
+    msg.common.empty;
+}
+
+function scopedItems(project: DeliveryProject) {
+  return (project.planItems ?? []).filter((it) => it.envId === project.envId && it.projectId === project.id);
+}
+
+function unfinished(item: PlanItem): boolean {
+  return !item.waived && item.action !== "skip" && item.action !== "check" &&
+    !["succeeded", "succeeded_with_warnings", "success", "skipped", "waived"].includes(item.executionStatus);
+}
+
+export function awaitingManualRemoval(project: DeliveryProject): boolean {
+  if (project.summary?.failedItems || project.summary?.checksFailed) return false;
+  const remaining = scopedItems(project).filter(unfinished);
+  return remaining.length > 0 && remaining.every((it) => it.action === "remove" && it.executionStatus === "pending_manual_confirm");
+}
+
+export interface PrecheckTarget {
+  versionId: string;
+  version: string;
+}
+
+/** 仅回滚计划逐项决定目标。缩容项的 toVersionId 是卸载脚本来源，不能替代工程目标。 */
+export function projectPrechecks(project: DeliveryProject) {
+  const targets = new Map<string, PrecheckTarget>();
+  const missing: PlanItem[] = [];
+  const explicit = project.targetVersionId?.trim();
+  if (project.scenario === "rollback") {
+    const planned = scopedItems(project).filter((it) => it.action === "rollback" && unfinished(it));
+    for (const item of planned.sort((a, b) => a.seq - b.seq)) {
+      const versionId = item.toVersionId?.trim();
+      if (!versionId || (explicit && versionId !== explicit)) {
+        missing.push(item);
+      } else if (!targets.has(versionId)) {
+        targets.set(versionId, { versionId, version: item.toVersion?.trim() || (explicit ? project.targetVersion : "") });
+      }
+    }
+  }
+  if (explicit && (project.scenario !== "rollback" || !project.planItems?.length)) {
+    targets.set(explicit, { versionId: explicit, version: project.targetVersion });
+  }
+  return { targets: [...targets.values()], missing };
+}
+
 /** 判定预检失败项是否允许豁免（B15）：仅 certificate_expiry、connectivity_db、port_check 三类可豁免。 */
 export function isPrecheckWaivable(item: { category?: string; details?: unknown }): boolean {
   const cat = (item.category ?? "").trim();
@@ -285,9 +339,55 @@ export function isPrecheckWaivable(item: { category?: string; details?: unknown 
   return true;
 }
 
-/** 直接取后端返回的计划项错误、跳过原因或豁免理由，页面不自行推断（B01/B02/B05）。 */
-export function planItemRemark(item: { lastError?: string; reason?: string; waiveReason?: string }): string {
-  return (item.lastError || item.reason || item.waiveReason || "").trim();
+/** 人工下线的确认理由记在 waiveReason。旧计划的 reason 在确认后可能仍要求点击确认。 */
+export function planItemRemark(item: Partial<PlanItem>): string {
+  if (item.action === "remove" && !item.scriptName && ["succeeded", "success", "succeeded_with_warnings"].includes(item.executionStatus ?? "")) {
+    return item.waiveReason?.trim() || item.lastError?.trim() || "";
+  }
+  if (item.action === "skip" && item.reason?.trim()) return item.reason.trim();
+  return item.lastError?.trim() || item.reason?.trim() || item.waiveReason?.trim() || "";
+}
+
+const run = msg.delivery.run;
+const executionHexStates: Record<string, string> = {
+  succeeded: "ok", success: "ok", running: "run", failed: "err", pending: "wait", skipped: "skip", canceled: "cancelled",
+};
+
+/** 计划预览、执行表和蜂窝共用逐项状态。普通不变与无法自动回退在接口里都是 skip/skipped。 */
+export function planRows(project: DeliveryProject) {
+  const databases = new Set(project.skippedRollbackDatabases);
+  const notices = new Set(project.warnings);
+  return scopedItems(project).map((item) => {
+    const skippedDB = item.action === "skip" && item.targetKind === "database" &&
+      (databases.has(item.serviceName) || item.reason?.includes(run.noAutoRollback));
+    const missingService = item.action === "skip" && item.targetKind === "external" &&
+      (item.targetKey === `service:${item.serviceName}` || notices.has(item.reason ?? ""));
+    let status = item.executionStatus;
+    if (item.action === "skip") status = skippedDB || missingService ? "skipped" : "unchanged";
+    const label = status === "unchanged" ? run.action.skip : run.exec[status] ?? statusOf("execution", status).label;
+    const actionLabel = item.action === "skip" && status === "skipped" ? msg.delivery.detail.actions.skip : run.action[item.action] ?? item.action;
+    const remark = planItemRemark(item);
+    const source = item.action === "remove"
+      ? run.removeSource(item.fromVersion || msg.common.empty, item.scriptName, status === "pending" || status === "pending_manual_confirm")
+      : "";
+    const target = missingService ? undefined : item.targetKey;
+    const targetVersion = item.action === "remove" || missingService ? undefined : item.toVersion;
+    const hexState = executionHexStates[status] ?? status;
+    return { ...item, actionLabel, target, targetVersion, status, label, tone: execStatusTone(status), hexState, source, remark };
+  });
+}
+
+export type PlanRow = ReturnType<typeof planRows>[number];
+
+/** 取消、待人工确认、待核对等状态均按当前层级的计划项分别计数。 */
+export function planProgress(rows: PlanRow[]) {
+  const counts = new Map<string, { state: string; label: string; tone: Tone; count: number }>();
+  for (const { hexState: state, label, tone } of rows) {
+    const part = counts.get(state);
+    if (part) part.count++;
+    else counts.set(state, { state, label, tone, count: 1 });
+  }
+  return [...counts.values()];
 }
 
 /** 从后端 summary 直接计算调测通过率（仅计入有检查项的项，避免将未配置或无需部署项计入分母）。 */

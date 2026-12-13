@@ -81,24 +81,39 @@ func (s *Server) buildExecutionAdapter() execution.TemplateStepAdapter {
 
 func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {
 	var in struct {
-		VersionID               string `json:"versionId"`
-		ServiceName             string `json:"serviceName"`
-		ParamSnapshotID         string `json:"paramSnapshotId"`
-		ConnectionURL           string `json:"connectionUrl"`
-		Username                string `json:"username"`
-		Password                string `json:"password"`
-		ConnectionURLParam      string `json:"connectionUrlParam"`
-		ConnectionUserParam     string `json:"connectionUserParam"`
-		ConnectionPasswordParam string `json:"connectionPasswordParam"`
-		SQLFile                 string `json:"sqlFile"`
-		SQLContent              string `json:"sqlContent"`
-		SQLVersion              string `json:"sqlVersion"`
-		IsRollback              bool   `json:"isRollback"`
-		RollbackFromVersion     string `json:"rollbackFromSqlVersion"`
-		TimeoutSeconds          int    `json:"timeoutSeconds"`
+		VersionID               string                     `json:"versionId"`
+		ServiceName             string                     `json:"serviceName"`
+		ParamSnapshotID         string                     `json:"paramSnapshotId"`
+		ConnectionURL           string                     `json:"connectionUrl"`
+		Username                string                     `json:"username"`
+		Password                string                     `json:"password"`
+		ConnectionURLParam      string                     `json:"connectionUrlParam"`
+		ConnectionUserParam     string                     `json:"connectionUserParam"`
+		ConnectionPasswordParam string                     `json:"connectionPasswordParam"`
+		SQLFile                 string                     `json:"sqlFile"`
+		SQLContent              string                     `json:"sqlContent"`
+		SQLVersion              string                     `json:"sqlVersion"`
+		IsRollback              bool                       `json:"isRollback"`
+		RollbackChain           []workflow.SQLRollbackStep `json:"rollbackChain"`
+		RollbackFromVersion     string                     `json:"rollbackFromSqlVersion"`
+		TimeoutSeconds          int                        `json:"timeoutSeconds"`
 	}
 	if err := json.Unmarshal(req.StepInput, &in); err != nil {
 		return execution.DispatchResult{}, fmt.Errorf("sqlTool 输入解析失败: %w", err)
+	}
+	if in.IsRollback {
+		chain, err := s.WorkflowService().LoadRollbackDispatch(ctx, req, in.ServiceName, in.ParamSnapshotID, in.RollbackChain)
+		if err != nil {
+			return execution.DispatchResult{}, err
+		}
+		first := chain[0]
+		if first.VersionID != in.VersionID || first.SQLFile != in.SQLFile || first.RollbackFromSQLVersion != in.RollbackFromVersion ||
+			chain[len(chain)-1].SQLVersion != in.SQLVersion || in.SQLContent != "" || in.ParamSnapshotID == "" ||
+			in.ConnectionURL != "" || in.Username != "" || in.Password != "" ||
+			first.Connection.URLParam != in.ConnectionURLParam || first.Connection.UserParam != in.ConnectionUserParam || first.Connection.PasswordParam != in.ConnectionPasswordParam {
+			return execution.DispatchResult{}, errors.New("回退脚本、SQL 版本或数据库连接与计划不符")
+		}
+		in.RollbackChain = chain
 	}
 	if strings.TrimSpace(in.ParamSnapshotID) != "" {
 		credKey := s.options.Delivery.CredentialKey
@@ -136,15 +151,12 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 		return execution.DispatchResult{}, errors.New("sqlTool 缺少目标数据库连接串（connectionUrl）")
 	}
 	sqlText := strings.TrimSpace(in.SQLContent)
-	if sqlText == "" {
-		// B16 #5: Read SQL / rollback SQL exclusively from immutable delivery_version_files and verify SHA-256.
+	if sqlText == "" && !in.IsRollback {
+		// B16 #5: Load forward SQL from the immutable, SHA-256 verified version store.
 		if strings.TrimSpace(in.VersionID) == "" || strings.TrimSpace(in.ServiceName) == "" {
 			return execution.DispatchResult{}, errors.New("sqlTool 缺少 sqlContent 或版本库引用（versionId / serviceName）")
 		}
 		kind := "sql"
-		if in.IsRollback {
-			kind = "sql_rollback"
-		}
 		_, content, _, ferr := version.LoadVersionFileContent(ctx, s.DB, in.VersionID, in.ServiceName, kind)
 		if ferr != nil {
 			return execution.DispatchResult{}, ferr
@@ -188,10 +200,13 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 		return execution.DispatchResult{}, fmt.Errorf("获取目标库 SQL 版本互斥锁失败: %w", err)
 	}
 
+	if in.IsRollback {
+		return executeRollbackChain(runCtx, tx, in.RollbackChain)
+	}
 	sum := sha256.Sum256([]byte(sqlText))
 	digest := hex.EncodeToString(sum[:])
 
-	if strings.TrimSpace(in.SQLVersion) != "" && !in.IsRollback {
+	if strings.TrimSpace(in.SQLVersion) != "" {
 		if _, err := tx.ExecContext(runCtx, `CREATE TABLE IF NOT EXISTS hiops_sql_versions (
  sql_version text PRIMARY KEY, file_name text NOT NULL DEFAULT '', shasum text NOT NULL DEFAULT '',
  execute_type text NOT NULL DEFAULT 'delivery', execute_date text NOT NULL DEFAULT ''
@@ -230,19 +245,7 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 	durMS := time.Since(sqlStart).Milliseconds()
 	rowsAffected, _ := res.RowsAffected()
 
-	if in.IsRollback {
-		if strings.TrimSpace(in.RollbackFromVersion) != "" {
-			if _, err := tx.ExecContext(runCtx, `CREATE TABLE IF NOT EXISTS hiops_sql_versions (
- sql_version text PRIMARY KEY, file_name text NOT NULL DEFAULT '', shasum text NOT NULL DEFAULT '',
- execute_type text NOT NULL DEFAULT 'delivery', execute_date text NOT NULL DEFAULT ''
-)`); err != nil {
-				return execution.DispatchResult{}, err
-			}
-			if _, err := tx.ExecContext(runCtx, `DELETE FROM hiops_sql_versions WHERE sql_version=$1`, strings.TrimSpace(in.RollbackFromVersion)); err != nil {
-				return execution.DispatchResult{}, err
-			}
-		}
-	} else if strings.TrimSpace(in.SQLVersion) != "" {
+	if strings.TrimSpace(in.SQLVersion) != "" {
 		if _, err := tx.ExecContext(runCtx, `INSERT INTO hiops_sql_versions(sql_version, file_name, shasum, execute_type, execute_date)
  VALUES($1,$2,$3,'delivery',$4)`,
 			in.SQLVersion, filepath.Base(in.SQLFile), digest, time.Now().UTC().Format(time.RFC3339),
@@ -254,9 +257,6 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 		return execution.DispatchResult{}, err
 	}
 	summary := fmt.Sprintf("SQL 脚本在单事务内执行成功（耗时 %d ms，影响 %d 行）", durMS, rowsAffected)
-	if in.IsRollback {
-		summary = fmt.Sprintf("SQL 回退脚本在单事务内执行成功（耗时 %d ms，影响 %d 行）", durMS, rowsAffected)
-	}
 	out, _ := json.Marshal(map[string]any{
 		"sqlVersion":   in.SQLVersion,
 		"sha256":       digest,
@@ -265,6 +265,58 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 		"rowsAffected": rowsAffected,
 		"summary":      summary,
 	})
+	return execution.DispatchResult{Done: true, Status: execution.StatusSucceeded, Output: out, Message: summary}, nil
+}
+
+// Verify the entire applied migration history under the same B23 advisory
+// lock as forward SQL. A failed script or marker change rolls back every hop.
+func executeRollbackChain(ctx context.Context, tx *sql.Tx, chain []workflow.SQLRollbackStep) (execution.DispatchResult, error) {
+	last := chain[len(chain)-1]
+	check := func(ver, digest string) error {
+		var actual string
+		err := tx.QueryRowContext(ctx, `SELECT shasum FROM hiops_sql_versions WHERE sql_version=$1 FOR UPDATE`, ver).Scan(&actual)
+		if err != nil {
+			return fmt.Errorf("无法核实已执行 SQL 版本 %s：%w", ver, err)
+		}
+		if actual != digest {
+			return fmt.Errorf("已执行 SQL 版本 %s 的摘要与回退链不符", ver)
+		}
+		return nil
+	}
+	for _, step := range chain {
+		if err := check(step.RollbackFromSQLVersion, step.ForwardDigest); err != nil {
+			return execution.DispatchResult{}, err
+		}
+	}
+	if err := check(last.SQLVersion, last.TargetSQLDigest); err != nil {
+		return execution.DispatchResult{}, err
+	}
+
+	start := time.Now()
+	var affected int64
+	for _, step := range chain {
+		stepCtx, cancel := context.WithTimeout(ctx, time.Duration(step.TimeoutSeconds)*time.Second)
+		res, err := tx.ExecContext(stepCtx, step.Content)
+		cancel()
+		if err != nil {
+			return execution.DispatchResult{}, fmt.Errorf("版本 %s 的回退脚本 %s 执行失败：%w", step.Version, step.SQLFile, err)
+		}
+		n, _ := res.RowsAffected()
+		affected += n
+		result, err := tx.ExecContext(ctx, `DELETE FROM hiops_sql_versions WHERE sql_version=$1 AND shasum=$2`, step.RollbackFromSQLVersion, step.ForwardDigest)
+		if err != nil {
+			return execution.DispatchResult{}, err
+		}
+		if rows, err := result.RowsAffected(); err != nil || rows != 1 {
+			return execution.DispatchResult{}, fmt.Errorf("SQL 版本 %s 已变更", step.RollbackFromSQLVersion)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return execution.DispatchResult{}, err
+	}
+	elapsed := time.Since(start).Milliseconds()
+	summary := fmt.Sprintf("已在单事务内执行 %d 个 SQL 回退脚本（耗时 %d ms，影响 %d 行）", len(chain), elapsed, affected)
+	out, _ := json.Marshal(map[string]any{"sqlVersion": last.SQLVersion, "sha256": chain[0].RollbackDigest, "isRollback": true, "durationMs": elapsed, "rowsAffected": affected, "summary": summary})
 	return execution.DispatchResult{Done: true, Status: execution.StatusSucceeded, Output: out, Message: summary}, nil
 }
 
@@ -318,6 +370,12 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 	}
 	if digest == "" {
 		return execution.DispatchResult{}, errors.New("script 步骤缺少已批准脚本摘要（scriptDigest）")
+	}
+
+	if in.Action == "uninstall" {
+		if err := s.WorkflowService().CheckRemovalDispatch(ctx, req); err != nil {
+			return execution.DispatchResult{}, err
+		}
 	}
 
 	// Look up live Go Agent identity in control plane node_agents.
@@ -560,6 +618,7 @@ FROM node_agents WHERE project_id=$1 AND name=$2 AND disabled_at IS NULL AND ret
 // dispatchKernelSendArtifact queues a streaming stage-artifact download work order on Go Agent (B02 Step 2).
 func (s *Server) dispatchKernelSendArtifact(ctx context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {
 	var in struct {
+		Action      string `json:"action"`
 		VersionID   string `json:"versionId"`
 		ArtifactID  string `json:"artifactId"`
 		Filename    string `json:"filename"`
@@ -575,6 +634,11 @@ func (s *Server) dispatchKernelSendArtifact(ctx context.Context, req execution.D
 	host := strings.TrimSpace(req.TargetKey)
 	if host == "" || strings.TrimSpace(in.VersionID) == "" || strings.TrimSpace(in.ArtifactID) == "" {
 		return execution.DispatchResult{}, errors.New("sendArtifact 步骤缺少目标主机、版本编号或制品编号")
+	}
+	if in.Action == "uninstall" {
+		if err := s.WorkflowService().CheckRemovalDispatch(ctx, req); err != nil {
+			return execution.DispatchResult{}, err
+		}
 	}
 	var storageLoc, artSHA, artPath, artName string
 	var artSize int64

@@ -1,6 +1,6 @@
-// Hand Infra OPS 新前端（P6）全量端到端与视觉布局门禁验收脚本（DESIGN.md 9.10）。
+// Hand Infra OPS 新前端（P6）全量端到端与视觉布局门禁验收脚本（DESIGN.md 9.9）。
 const assert = require("node:assert/strict");
-const { randomUUID } = require("node:crypto");
+const { createHash, randomUUID } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
@@ -15,27 +15,158 @@ async function maybeShot(page, filename) {
   await page.screenshot({ path: path.join(screenshotDir, filename), fullPage: false });
 }
 
-async function assertLayoutInvariants(page, viewport, label) {
-  const metrics = await page.evaluate(() => {
-    const header = document.querySelector(".shell-header");
-    const sidebar = document.querySelector(".shell-sidebar");
-    const h1s = document.querySelectorAll("h1");
-    const h1InCrumb = document.querySelector(".shell-crumb h1");
-    const se = document.scrollingElement || document.documentElement;
+const desktop = { width: 1440, height: 900 };
+const compact = { width: 1280, height: 720 };
+const named = (root, role, name) => root.getByRole(role, { name, exact: true });
+const sidebar = (page) => named(page, "navigation", "主导航");
+const header = (page) => page.getByRole("banner");
+const retired = /审批中心|角色权限|角色管理|切换角色|\/(approvals|roles)(?:[/?#]|$)/;
+
+// DESIGN.md 2.3，internal/iam/menu/navigation.go 与 ui/src/app/nav.ts。
+// 服务端的叶子路径段沿用菜单键，前端部分路径已改名。两份地址分别验，不用返回值推导预期。
+function expectedMenus(env) {
+  const leaf = (key, name, role, marker, options = {}) => ({ key, name, role, marker, ...options });
+  const group = (key, name, segment, children) => {
+    const scope = key === "system" ? "platform" : "environment";
+    const root = scope === "platform" ? "/console/admin" : `${env}/${segment}`;
     return {
-      headerHeight: header ? Math.round(header.getBoundingClientRect().height) : 0,
-      sidebarWidth: sidebar ? Math.round(sidebar.getBoundingClientRect().width) : 0,
-      h1Count: h1s.length,
-      h1InCrumb: Boolean(h1InCrumb),
-      scrollHeight: se.scrollHeight,
-      clientHeight: window.innerHeight,
-      scrollWidth: se.scrollWidth,
-      clientWidth: window.innerWidth,
+      key, name, scope, path: root,
+      children: children.map((c) => ({
+        ...c, key: `${key}.${c.key}`, scope, path: `${root}/${c.key}`,
+        href: `${root}/${c.route ?? c.key}`, crumbs: [name, c.name],
+      })),
     };
+  };
+  const direct = (key, name, route, role, marker, shot) => ({
+    key, name, scope: "environment", path: `${env}/${route}`, href: `${env}/${route}`,
+    role, marker, shot, crumbs: [name],
   });
-  assert.equal(metrics.headerHeight, 48, `${label}: header height must be 48px`);
-  assert.equal(metrics.h1Count, 1, `${label}: must have exactly one h1`);
-  assert.equal(metrics.h1InCrumb, true, `${label}: h1 must live inside .shell-crumb`);
+  return [
+    direct("overview", "运维总览", "home", "heading", "节点健康", "02-overview.png"),
+    group("delivery", "交付管理", "delivery", [
+      leaf("projects", "交付工程", "columnheader", "工程名称", { shot: "03-delivery-projects.png" }),
+      leaf("versions", "产品版本", "columnheader", "版本号", { shot: "04-delivery-versions.png" }),
+      leaf("params", "工程参数", "tab", "部署规划"),
+      leaf("rules", "制品规则", "textbox", "搜索规则组", { route: "artifact-rules" }),
+      leaf("catalog", "服务目录", "combobox", "产品版本", { route: "service-catalog" }),
+    ]),
+    group("release", "发布管理", "release", [
+      leaf("releases", "发布记录", "columnheader", "发布名称", { shot: "05-releases.png" }),
+      leaf("changes", "变更管理", "columnheader", "批次进度"),
+      leaf("workflows", "编排流程", "textbox", "搜索编排名称"),
+      leaf("schedules", "定时任务", "columnheader", "执行规则"),
+    ]),
+    group("deploy", "应用部署", "apps", [
+      leaf("templates", "部署模板", "columnheader", "模板名称", { shot: "06-apps-templates.png" }),
+      leaf("components", "组件模板", "columnheader", "组件名称"),
+      leaf("stacks", "部署堆栈", "columnheader", "堆栈名称"),
+    ]),
+    group("assets", "资产管理", "assets", [
+      leaf("hosts", "主机资产", "combobox", "执行通道", { shot: "07-assets-hosts.png" }),
+      leaf("nodes", "执行节点", "tab", "Go Agent", { section: "Go Agent", shot: "08-assets-nodes.png" }),
+      leaf("topology", "业务拓扑", "tab", "业务树", { section: "业务树" }),
+      leaf("processes", "进程管理", "columnheader", "进程名称"),
+      leaf("groups", "动态分组", "columnheader", "命中主机"),
+      leaf("models", "资产模型", "columnheader", "模型名称"),
+    ]),
+    group("config", "配置管理", "config", [
+      leaf("items", "配置中心", "textbox", "搜索数据 ID 或说明", { shot: "09-config-center.png" }),
+      leaf("files", "配置文件", "tab", "普通配置文件"),
+      leaf("masterdata", "基础数据", "combobox", "层级", { route: "master-data" }),
+      leaf("dictionaries", "数据字典", "radio", "平台空间", { route: "dictionary" }),
+    ]),
+    group("ops", "运维作业", "ops", [
+      leaf("dispatch", "文件分发", "heading", "将要分发"),
+      leaf("collect", "文件收集", "heading", "将要收集"),
+      leaf("command", "命令执行", "heading", "执行前预检", { route: "commands" }),
+      leaf("records", "执行记录", "columnheader", "执行名称", { route: "runs", shot: "10-ops-records.png" }),
+      leaf("scripts", "脚本仓库", "columnheader", "脚本名称"),
+      leaf("software", "软件仓库", "columnheader", "软件名称", { route: "packages" }),
+      leaf("accounts", "执行账号", "columnheader", "凭据类型"),
+    ]),
+    group("gateway", "接口管理", "api", [
+      leaf("apis", "接口列表", "columnheader", "请求路径"),
+      leaf("routes", "接口路由", "tab", "路由", { shot: "11-api-routes.png" }),
+      leaf("calls", "调用记录", "columnheader", "调用方"),
+    ]),
+    group("observe", "监控告警", "monitor", [
+      leaf("alerts", "告警事件", "columnheader", "最近发生"),
+      leaf("metrics", "运行指标", "heading", "接口路由统计", { shot: "12-monitor-metrics.png" }),
+      leaf("checks", "服务检查", "columnheader", "检查目标"),
+    ]),
+    direct("audit", "审计日志", "audit", "textbox", "搜索操作人、动作或对象", "13-audit.png"),
+    group("system", "系统管理", "admin", [
+      leaf("environments", "环境管理", "columnheader", "环境名称", { shot: "14-admin-environments.png" }),
+      leaf("users", "用户管理", "columnheader", "登录名"),
+      leaf("tokens", "访问令牌", "columnheader", "令牌前缀"),
+      leaf("menus", "菜单管理", "columnheader", "页面地址", { route: "navigation" }),
+      leaf("integrations", "集成配置", "heading", "平台默认对象存储", { section: "对象存储", shot: "15-admin-integrations.png" }),
+      leaf("oplogs", "操作日志", "textbox", "搜索动作、对象或操作人", { route: "operation-log" }),
+      leaf("upgrade", "平台升级", "heading", "升级历史"),
+    ]),
+  ];
+}
+
+async function getJSON(page, pathname) {
+  const res = await page.request.get(`${base}/api/v1${pathname}`);
+  assert.equal(res.status(), 200, `GET ${pathname}`);
+  return res.json();
+}
+
+async function submit(page, button, pathname, status) {
+  const [res] = await Promise.all([
+    page.waitForResponse((r) => r.request().method() === "POST" && r.url() === `${base}/api/v1${pathname}`),
+    button.click(),
+  ]);
+  assert.equal(res.status(), status, `POST ${pathname} returned ${res.status()}`);
+  return res;
+}
+
+async function assertMenus(page, envId, menus) {
+  const { items, environmentId } = await getJSON(page, `/me/navigation?environment=${encodeURIComponent(envId)}`);
+  assert.equal(environmentId, envId);
+  assert.equal(items.length, 11, "一级菜单数量");
+  assert.equal(items.flatMap((g) => g.children ?? []).length, 42, "二级菜单数量");
+  const tree = (nodes) => nodes.map(({ key, name, scope, path, children }) => {
+    assert.match(name, /^\p{Script=Han}{4}$/u, `${key} must be four Chinese characters`);
+    assert.doesNotMatch(name, retired);
+    assert.doesNotMatch(path, retired);
+    return { key, name, scope, path, children: tree(children ?? []) };
+  });
+  assert.deepEqual(tree(items), tree(menus), "服务端导航的键、名称、顺序、范围、路径和层级");
+
+  const nav = sidebar(page);
+  const links = (root) => root.getByRole("link").evaluateAll((list) =>
+    list.map((a) => [a.innerText.trim(), a.getAttribute("href")]));
+  const expectedLinks = (entries) => entries.map((entry) => [entry.name, entry.href]);
+  await named(nav, "button", "系统管理").waitFor();
+  assert.doesNotMatch(await nav.innerText(), retired);
+  assert.deepEqual(await nav.getByRole("link").or(nav.getByRole("button")).allInnerTexts(), menus.map((g) => g.name));
+  const direct = menus.filter((g) => !g.children);
+  assert.deepEqual(await links(nav), expectedLinks(direct));
+  for (const group of menus.filter((g) => g.children)) {
+    const toggle = named(nav, "button", group.name);
+    await toggle.click();
+    await nav.getByRole("button", { name: group.name, exact: true, expanded: true }).waitFor();
+    assert.equal(await nav.getByRole("button", { expanded: true }).count(), 1, "侧栏同一时间只展开一个分组");
+    assert.doesNotMatch(await nav.innerText(), retired);
+    assert.deepEqual(await links(toggle.locator("..")), expectedLinks(group.children), `${group.name} 的链接与次序`);
+    assert.equal(await nav.getByRole("link").count(), direct.length + group.children.length);
+  }
+  await named(nav, "button", "系统管理").click();
+  await nav.getByRole("button", { expanded: true }).waitFor({ state: "hidden" });
+}
+
+async function assertLayoutInvariants(page, label, width = 220) {
+  const viewport = page.viewportSize();
+  const metrics = await page.evaluate(() => {
+    const se = document.scrollingElement || document.documentElement;
+    return { scrollHeight: se.scrollHeight, scrollWidth: se.scrollWidth };
+  });
+  assert.equal(await header(page).evaluate((el) => el.getBoundingClientRect().height), 48, `${label}: header height`);
+  assert.equal(await sidebar(page).evaluate((el) => el.getBoundingClientRect().width), width, `${label}: sidebar width`);
+  assert.equal(await page.locator("h1").count(), 1, `${label}: must have exactly one h1`);
+  await named(header(page), "navigation", "当前位置").locator("h1").waitFor();
   assert.ok(
     metrics.scrollHeight <= viewport.height + 2,
     `${label}: zero page-level vertical scroll violated (${metrics.scrollHeight} > ${viewport.height})`,
@@ -46,6 +177,322 @@ async function assertLayoutInvariants(page, viewport, label) {
   );
 }
 
+async function assertPage(page, entry, environment) {
+  const { href, crumbs, role, marker, section } = entry;
+  await page.waitForURL((u) => u.pathname === href);
+  const main = page.getByRole("main");
+  if (role === "radio") {
+    // 分段控件把原生 input 隐藏在可见标签内，分别验证标签和选中状态。
+    await main.getByText(marker, { exact: true }).waitFor();
+    assert.ok(await named(main, role, marker).isChecked(), marker);
+  } else {
+    await main.getByRole(role, { name: marker, exact: true, selected: role === "tab" ? true : undefined }).waitFor();
+  }
+  const trail = section ? [...crumbs, section] : crumbs;
+  const crumb = named(header(page), "navigation", "当前位置");
+  await crumb.getByRole("heading", { name: trail.at(-1), exact: true, level: 1 }).waitFor();
+  assert.deepEqual((await crumb.innerText()).split(/\s*\/\s*/), trail, `${href}: breadcrumb`);
+  const nav = sidebar(page);
+  await named(nav, "button", "系统管理").waitFor();
+  const current = nav.locator('a[aria-current="page"]');
+  if (entry.key) {
+    await current.waitFor();
+    assert.equal(await current.innerText(), entry.name, `${href}: current menu`);
+    assert.equal(await current.getAttribute("href"), entry.menuHref ?? href, `${href}: current link`);
+    if (crumbs.length > 1) {
+      await nav.getByRole("button", { name: crumbs[0], exact: true, expanded: true }).waitFor();
+    }
+  } else {
+    assert.equal(await current.count(), 0, `${href}: must not select a sidebar menu`);
+  }
+
+  const envButton = header(page).locator('button[aria-haspopup="listbox"]');
+  const global = entry.scope === "platform";
+  await envButton.getByText(global ? "全局" : environment.name, { exact: true }).waitFor();
+  const production = !global && environment.class === "production";
+  const shadow = await header(page).evaluate((el) => getComputedStyle(el).boxShadow);
+  // DESIGN.md 2.9、3.2、4.1：底边实测 2px 错误色 #b3222b，平台页和非生产环境无红线。
+  assert.equal(shadow, production ? "rgb(179, 34, 43) 0px -2px 0px 0px inset" : "none", `${href}: production line`);
+  assert.equal(await envButton.getByText("生产", { exact: true }).isVisible(), production, `${href}: production tag`);
+  assert.equal(new URL(page.url()).pathname, href, "page changed during render");
+  const states = main.getByText(/^(页面不存在|没有权限访问此页面|没有权限查看|页面出错了|读取失败|此环境已不可访问)$/);
+  assert.deepEqual(await states.allTextContents(), entry.demoStates ?? [], href);
+  assert.equal(await page.locator('a[href*="/approvals"], a[href*="/admin/roles"]').count(), 0, href);
+  for (const role of ["button", "link", "tab", "menuitem"]) {
+    assert.equal(await page.getByRole(role, { name: retired }).count(), 0, `${href}: 已取消的审批或角色入口`);
+  }
+  await assertLayoutInvariants(page, href);
+}
+
+async function assertOverview(page, entry, environment) {
+  await assertPage(page, entry, environment);
+  const main = page.getByRole("main");
+  const root = `/console/env/${encodeURIComponent(environment.id)}`;
+  for (const [label, target] of [
+    ["进行中的工程", "delivery/projects"], ["待我处理", "ops/runs"],
+    ["近 7 天失败作业", "ops/runs"], ["异常主机", "assets/hosts"],
+  ]) {
+    const stat = main.getByRole("link", { name: new RegExp(`^${label}\\s*\\d`) });
+    await stat.waitFor();
+    assert.equal(await stat.getAttribute("href"), `${root}/${target}`, label);
+  }
+  for (const title of ["待我处理", "最近的工程", "近 14 天部署次数", "节点健康"]) {
+    await named(main, "heading", title).waitFor();
+  }
+}
+
+async function checkSearch(page, hosts, environment) {
+  await page.keyboard.press("Control+k");
+  const dialog = page.getByRole("dialog", { includeHidden: true });
+  const input = named(dialog, "combobox", "搜索页面，也可以输入旧菜单名");
+  await input.fill("资源管理");
+  await dialog.getByRole("option", { name: "主机资产 原名：资产管理 › 资源管理", selected: true, exact: true }).waitFor();
+  await maybeShot(page, "17-search-palette.png");
+  await input.press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  await assertPage(page, hosts, environment);
+  await maybeShot(page, hosts.shot);
+
+  await page.keyboard.press("Control+k");
+  await input.waitFor();
+  for (const old of ["审批中心", "角色权限"]) {
+    await input.fill(old);
+    await dialog.getByText(`未找到“${old}”`, { exact: true }).waitFor();
+    assert.equal(await dialog.getByRole("option").count(), 0, `旧入口 ${old}`);
+  }
+  await input.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  assert.equal(await input.count(), 0, "Esc must close search palette");
+}
+
+async function checkNotFound(page, pathname) {
+  await page.goto(base + pathname);
+  const status = page.getByRole("main").getByRole("status");
+  await status.getByText("页面不存在", { exact: true }).waitFor();
+  await named(status, "button", "回到运维总览").waitFor();
+  assert.equal(new URL(page.url()).pathname, pathname);
+  assert.equal(await sidebar(page).locator('[aria-current="page"]').count(), 0);
+  assert.doesNotMatch(await page.getByRole("main").innerText(), retired);
+}
+
+// 虚拟列表中 role=option 只覆盖活动项附近的读屏副本，点击同一个弹层内可见的选项。
+async function selectOption(page, combo, label) {
+  await combo.click();
+  const list = page.getByRole("listbox");
+  await list.locator("..").getByTitle(label, { exact: true }).click();
+  await combo.and(page.locator('[aria-expanded="false"]')).waitFor();
+  await page.locator("form").getByText(label, { exact: true }).filter({ visible: true }).waitFor();
+}
+
+async function checkProduction(page, environments, home) {
+  const prodName = `验收生产-${randomUUID().slice(0, 6)}`;
+  await page.goto(base + environments.href);
+  await assertPage(page, environments);
+  await named(page.getByRole("main"), "button", "新建环境").click();
+  const drawer = named(page, "dialog", "新建环境");
+  await named(drawer, "textbox", "环境名称").fill(prodName);
+  await selectOption(page, drawer.getByRole("combobox", { name: /^环境类型/ }), "生产");
+  assert.doesNotMatch(await drawer.innerText(), /审批|受保护/);
+  const res = await submit(page, named(drawer, "button", "新建"), "/system/environments", 201);
+  const created = await res.json();
+  await drawer.waitFor({ state: "hidden" });
+  await page.getByRole("row").filter({ has: named(page, "link", prodName) }).getByText("生产", { exact: true }).waitFor();
+  const envList = await getJSON(page, "/system/environments");
+  const prod = envList.find((e) => e.name === prodName);
+  assert.ok(prod?.id && prod.id === created.id && prod.class === "production", "production env must be created");
+
+  const href = `/console/env/${encodeURIComponent(prod.id)}/home`;
+  await page.goto(base + href);
+  await assertOverview(page, { ...home, href }, prod);
+  await page.goto(base + environments.href);
+  await assertPage(page, environments);
+}
+
+// verify 提供一个新建的交付源目录。调测工程从已有产品中选，空库先用真实的产品版本页引入样例。
+async function prepareSample(page, versions, env) {
+  const product = "sample-erp";
+  const available = await getJSON(page, `/environments/${encodeURIComponent(env.id)}/product-versions?limit=200`);
+  if (available.items?.some((v) => v.product === product)) return product;
+  const root = process.env.HIOPS_DELIVERY_KIT_ROOT;
+  assert.ok(root, "空版本库需提供 scripts/verify 的临时 HIOPS_DELIVERY_KIT_ROOT 以引入样例");
+  const dir = fs.mkdtempSync(path.join(root, "console-"));
+  const version = process.env.HIOPS_UI_CATALOG_VERSION || "1.0.0";
+  const data = "console inspection fixture\n";
+  const digest = createHash("sha256").update(data).digest("hex");
+  const manifest = {
+    formatVersion: 2, product, version, name: "验收样例",
+    artifactory: [{ id: "sample", type: "file", name: "sample.txt", service_name: "sample", version, path: "sample.txt", checksum_sha256: digest }],
+    services: [{ name: "sample", app: product, tier: "M1", deployMode: "none", artifactRefs: ["sample"] }],
+  };
+  try {
+    fs.writeFileSync(path.join(dir, "sample.txt"), data);
+    fs.writeFileSync(path.join(dir, "manifest-v2.json"), JSON.stringify(manifest));
+    await page.goto(base + versions.href);
+    await assertPage(page, versions, env);
+    await named(page, "button", "引入版本").click();
+    const dialog = named(page, "dialog", "引入产品版本");
+    await named(dialog, "textbox", "清单路径").fill(`${path.basename(dir)}/manifest-v2.json`);
+    const res = await submit(page, named(dialog, "button", "开始引入"), "/system/product-versions/import", 201);
+    const saved = await res.json();
+    assert.equal(saved.product, product);
+    assert.equal(saved.version, version);
+    await page.getByRole("row").filter({ hasText: product }).getByText(version, { exact: true }).waitFor();
+    console.log(`PASS sample import ${saved.product} ${saved.version} (HTTP ${res.status()})`);
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
+  return product;
+}
+
+async function checkDelivery(page, projects, versions, env) {
+  const product = await prepareSample(page, versions, env);
+  const main = page.getByRole("main");
+  const projName = `验收调测工程-${randomUUID().slice(0, 6)}`;
+  await page.goto(`${base}${projects.href}/new`);
+  await named(main, "heading", "新建工程").waitFor();
+  await named(main, "textbox", "工程名称").fill(projName);
+  const scenario = named(main, "radiogroup", "场景").getByRole("radio", { name: /^服务调测/ });
+  await scenario.click();
+  assert.equal(await scenario.getAttribute("aria-checked"), "true");
+  await selectOption(page, main.getByRole("combobox", { name: /^产品/ }), product);
+
+  const api = `/environments/${encodeURIComponent(env.id)}/delivery/projects`;
+  const res = await submit(page, named(main, "button", "创建工程"), api, 201);
+  const project = await res.json();
+  assert.ok(project.id);
+  assert.equal(project.envId, env.id);
+  assert.equal(project.name, projName);
+  assert.equal(project.product, product);
+  assert.equal(project.scenario, "dialingTest");
+  assert.equal(project.status, "draft");
+  const href = `${projects.href}/${encodeURIComponent(project.id)}`;
+  await assertPage(page, { ...projects, href, menuHref: projects.href, role: "navigation", marker: "工程步骤" }, env);
+  await main.getByText(projName, { exact: true }).waitFor();
+  const tree = named(main, "navigation", "工程步骤");
+  assert.equal(project.currentStep, "scene_confirm");
+  assert.deepEqual(project.stepTree.map((s) => s.key), ["scene_confirm", "execute", "accept"]);
+  const rows = tree.getByRole("listitem");
+  assert.equal(await rows.count(), project.stepTree.length);
+  for (const [i, step] of project.stepTree.entries()) {
+    await rows.nth(i).getByText(step.label, { exact: true }).waitFor();
+  }
+  const current = tree.locator('a[aria-current="step"]');
+  await current.getByText("场景确认", { exact: true }).waitFor();
+  assert.equal(await current.getAttribute("href"), `${href}/${project.currentStep}`);
+  await named(main, "heading", "场景确认").waitFor();
+  await maybeShot(page, "18-delivery-project-detail.png");
+  await page.goto(base + projects.href);
+  await named(main, "link", projName).waitFor();
+  assert.equal(await named(main, "link", projName).getAttribute("href"), href);
+}
+
+async function checkInspection(page, nodes, env) {
+  const href = `${nodes.href}/inspection`;
+  await page.goto(base + href);
+  await assertPage(page, { ...nodes, href, menuHref: nodes.href, section: "巡检", marker: "巡检" }, env);
+  const main = page.getByRole("main");
+  await main.getByText("还没有巡检结果", { exact: true }).waitFor();
+  const res = await submit(page, named(main, "button", "开始巡检"), `/environments/${encodeURIComponent(env.id)}/salt/inspect`, 200);
+  const report = await res.json();
+  assert.equal(report.envId, env.id);
+  assert.ok(Number.isFinite(Date.parse(report.inspectedAt)));
+  await main.getByText(/^巡检于 \d{4}-\d{2}-\d{2} /).waitFor();
+  await named(main, "heading", "Go Agent 节点").waitFor();
+  await named(main, "heading", "Salt 主控").waitFor();
+  assert.ok(Number.isInteger(report.onlineNodes) && Number.isInteger(report.totalNodes));
+  assert.ok(report.onlineNodes >= 0 && report.totalNodes >= report.onlineNodes);
+  await main.getByText(`在线 ${report.onlineNodes} / ${report.totalNodes}`, { exact: true }).waitFor();
+  for (const [label, count] of [["Salt 主控", report.saltMasters], ["Minion 归属", report.saltBindings], ["受管文件", report.managedFiles]]) {
+    assert.ok(Number.isInteger(count) && count >= 0, label);
+    await main.getByText(label, { exact: true }).locator("..").getByText(String(count), { exact: true }).waitFor();
+  }
+}
+
+// 凭据只在内存中使用。Playwright 定位失败时的调用记录可能包含 fill 值。
+const passwords = new Set([adminPassword]);
+const field = (page, label, autocomplete) =>
+  page.getByLabel(label, { exact: true }).and(page.locator(`form input[autocomplete="${autocomplete}"]`));
+
+async function login(page, username, password, firstLogin = false) {
+  await field(page, "登录名", "username").fill(username);
+  await field(page, "密码", "current-password").fill(password);
+  const res = await submit(page, named(page, "button", "登录"), "/login", 200);
+  const actor = await res.json();
+  assert.equal(actor.username, username);
+  assert.equal(actor.mustChangePassword, firstLogin);
+}
+
+async function checkAccount(page, userPage, users) {
+  const username = `ui-e2e-${randomUUID().slice(0, 6)}`;
+  const password = `HiOps-E2E-Pass-${randomUUID()}!`;
+  passwords.add(password);
+  await page.goto(base + users.href);
+  await assertPage(page, users);
+  await named(page, "button", "新建用户").click();
+  const drawer = named(page, "dialog", "新建用户");
+  await named(drawer, "textbox", "登录名").fill(username);
+  await named(drawer, "textbox", "姓名").fill("前端验收用户");
+  assert.doesNotMatch(await drawer.innerText(), retired);
+  const created = await submit(page, named(drawer, "button", "新建"), "/accounts", 201);
+  const issued = await created.json();
+  passwords.add(issued.temporaryPassword);
+  assert.equal(issued.account.username, username);
+  assert.equal(issued.account.isAdmin, false);
+  const dialog = named(page, "dialog", "前端验收用户 的临时密码");
+  const secret = dialog.getByLabel("一次性凭证", { exact: true });
+  const temporary = (await secret.innerText()).trim();
+  passwords.add(temporary);
+  assert.ok(temporary.length >= 12 && temporary === issued.temporaryPassword, "must show the issued temporary password once");
+  await named(dialog, "button", "已交给本人，关闭").click();
+  // DESIGN.md 5.32：关闭后不可见，列表不回显；离开用户列表后必须清除明文。
+  const credential = page.getByLabel("一次性凭证", { exact: true });
+  await credential.waitFor({ state: "hidden" });
+  await dialog.waitFor({ state: "hidden" });
+  const row = page.getByRole("row").filter({ hasText: username });
+  await row.getByText("须改密", { exact: true }).waitFor();
+  assert.ok(!(await page.getByRole("main").innerText()).includes(temporary), "temporary password must not reappear");
+  await named(row, "link", issued.account.name).click();
+  await page.waitForURL((u) => u.pathname === `${users.href}/${encodeURIComponent(issued.account.id)}/profile`);
+  await named(header(page), "navigation", "当前位置").getByText("基本资料", { exact: true }).waitFor();
+  await credential.waitFor({ state: "detached" });
+  assert.ok(!(await page.locator("body").textContent()).includes(temporary), "离开用户列表应清除临时密码");
+  // 管理员请求和 SPA 一样带 CSRF 头，未登录用户也必须得到 404。
+  const csrf = (await page.context().cookies(base)).find((c) => c.name === "hiops_csrf");
+  assert.ok(csrf?.value, "missing CSRF cookie");
+  passwords.add(csrf.value);
+  const data = { code: "x".repeat(64), password: `Retired-${randomUUID()}!` };
+  passwords.add(data.password);
+  const activate = `${base}/api/v1/account/activate`;
+  const activation = await page.request.post(activate, { data, headers: { "X-CSRF-Token": csrf.value } });
+  assert.equal(activation.status(), 404, "activation endpoint must be gone");
+  assert.equal((await userPage.request.post(activate, { data })).status(), 404, "public activation must be gone");
+
+  await userPage.goto(`${base}/activate`);
+  await userPage.waitForURL((u) => u.pathname === "/login");
+  await login(userPage, username, temporary, true);
+  await named(userPage, "heading", "设置新密码").waitFor();
+  assert.ok(await field(userPage, "临时密码", "current-password").inputValue() === temporary, "prefill temporary password");
+  await field(userPage, "新密码", "new-password").fill(password);
+  await field(userPage, "确认新密码", "new-password").fill(password);
+  await submit(userPage, named(userPage, "button", "保存新密码"), "/me/password", 200);
+  await userPage.getByText("密码已更新，请用新密码登录", { exact: true }).waitFor();
+  assert.equal(await field(userPage, "登录名", "username").inputValue(), username);
+  assert.equal((await userPage.request.get(`${base}/api/v1/session`)).status(), 401, "改密后原会话失效");
+  await login(userPage, username, password);
+  await userPage.getByRole("main").getByRole("status").getByText("尚未分配环境", { exact: true }).waitFor();
+  assert.equal(new URL(userPage.url()).pathname, "/console/admin");
+  assert.deepEqual(await getJSON(userPage, "/environments"), [], "新账号无默认环境权限");
+  await userPage.context().close();
+
+  await named(header(page), "button", "账号").click();
+  await named(page, "menuitem", "基本资料").waitFor();
+  assert.equal(await page.getByRole("menuitem", { name: retired }).count(), 0);
+  await submit(page, named(page, "menuitem", "退出登录"), "/logout", 200);
+  await page.waitForURL((u) => u.pathname === "/login");
+  await field(page, "登录名", "username").waitFor();
+  assert.equal((await page.request.get(`${base}/api/v1/session`)).status(), 401);
+}
+
 async function main() {
   if (!base || !adminPassword) {
     throw new Error("HIOPS_TEST_URL and HIOPS_ADMIN_PASSWORD are required");
@@ -54,246 +501,102 @@ async function main() {
     executablePath: process.env.CHROME_BIN || undefined,
     args: ["--no-sandbox", "--disable-dev-shm-usage"],
   });
-
   try {
-    const context = await browser.newContext({
-      locale: "zh-CN",
-      viewport: { width: 1440, height: 900 },
-    });
-    const page = await context.newPage();
     const pageErrors = [];
     const badRequests = [];
     const nonV1ApiCalls = [];
+    const openPage = async (viewport) => {
+      const page = await browser.newPage({ locale: "zh-CN", viewport });
+      page.on("pageerror", (err) => pageErrors.push(err.message));
+      page.on("response", (res) => {
+        const url = new URL(res.url());
+        if (res.status() >= 500) badRequests.push(`${res.status()} ${url.pathname}`);
+        const type = res.request().resourceType();
+        if (["fetch", "xhr", "eventsource"].includes(type) && !url.pathname.startsWith("/api/v1/")) {
+          nonV1ApiCalls.push(url.pathname);
+        }
+      });
+      return page;
+    };
 
-    page.on("pageerror", (err) => pageErrors.push(err.message));
-    page.on("response", (res) => {
-      const url = new URL(res.url());
-      if (res.status() >= 500) {
-        badRequests.push(`${res.status()} ${url.pathname}`);
-      }
-      const rtype = res.request().resourceType();
-      if (
-        (rtype === "fetch" || rtype === "xhr" || rtype === "eventsource") &&
-        !url.pathname.startsWith("/api/v1/")
-      ) {
-        nonV1ApiCalls.push(url.pathname);
-      }
-    });
-
-    // 1. 未登录访问 /console 自动跳转 /login
+    console.log(`Chromium ${browser.version()}`);
+    const page = await openPage(desktop);
     await page.goto(`${base}/console`);
     await page.waitForURL((u) => u.pathname === "/login");
-    await page.getByPlaceholder("请输入登录名").waitFor();
+    await field(page, "登录名", "username").waitFor();
+    await field(page, "密码", "current-password").waitFor();
     await maybeShot(page, "01-login.png");
+    await login(page, "admin", adminPassword);
+    const env = (await getJSON(page, "/environments")).find((e) => e.selected);
+    assert.ok(env?.id, "管理员应有选中的默认环境");
+    const root = `/console/env/${encodeURIComponent(env.id)}`;
+    const menus = expectedMenus(root);
+    const pages = menus.flatMap((g) => g.children ?? [g]);
+    const byKey = Object.fromEntries(pages.map((p) => [p.key, p]));
+    const home = byKey.overview;
+    await assertOverview(page, home, env);
+    await assertMenus(page, env.id, menus);
+    await maybeShot(page, home.shot);
+    const toggle = named(header(page), "button", "折叠或展开导航");
+    await toggle.click();
+    await sidebar(page).getByRole("button", { name: "交付管理", expanded: false }).waitFor({ state: "hidden" });
+    assert.equal(await sidebar(page).locator("button[aria-expanded]").count(), 0);
+    await assertLayoutInvariants(page, "collapsed", 56);
+    await toggle.click();
+    await sidebar(page).getByRole("button", { name: "交付管理", expanded: false }).waitFor();
+    await assertOverview(page, home, env);
+    await checkSearch(page, byKey["assets.hosts"], env);
+    console.log("PASS login, overview, 11+42 API and sidebar menus, collapse/expand, Ctrl+K and Esc");
 
-    // 2. 登录进入运维总览
-    await page.getByPlaceholder("请输入登录名").fill("admin");
-    await page.getByPlaceholder("请输入密码").fill(adminPassword);
-    await page.getByRole("button", { name: "登录", exact: true }).click();
-    await page.waitForURL((u) => u.pathname.startsWith("/console/env/") && u.pathname.endsWith("/home"));
-    await page.locator(".shell-sidebar").waitFor();
-    await page.locator(".stats").waitFor();
-
-    // 3. 核对服务端权限计算的 12 个一级菜单与 42 个四字二级菜单
-    const navRes = await context.request.get(`${base}/api/v1/me/navigation?environment=main`);
-    assert.equal(navRes.status(), 200);
-    const navJson = await navRes.json();
-    const navItems = Array.isArray(navJson) ? navJson : navJson.items || [];
-    assert.equal(navItems.length, 12, `expected 12 top-level menus, got ${navItems.length}`);
-    let subCount = 0;
-    for (const top of navItems) {
-      assert.equal([...top.name].length, 4, `top menu ${top.name} must be 4 Chinese chars`);
-      for (const ch of top.children || []) {
-        subCount += 1;
-        assert.equal([...ch.name].length, 4, `submenu ${ch.name} must be 4 Chinese chars`);
-      }
-    }
-    assert.equal(subCount, 42, `expected 42 four-char submenus, got ${subCount}`);
-
-    // 4. 校验 1440x900 布局不变量与折叠侧栏
-    await assertLayoutInvariants(page, { width: 1440, height: 900 }, "overview-1440");
-    await maybeShot(page, "02-overview.png");
-    await page.getByRole("button", { name: "折叠导航" }).click();
-    await page.waitForFunction(() => document.querySelector(".shell-root")?.classList.contains("is-collapsed"));
-    await page.getByRole("button", { name: "展开导航" }).click();
-    await page.waitForFunction(() => !document.querySelector(".shell-root")?.classList.contains("is-collapsed"));
-
-    // 5. 键盘快捷键 Ctrl+K 打开全局搜索，输入旧菜单名“资源管理”跳到“主机资产”
-    await page.keyboard.press("Control+k");
-    const searchInput = page.getByLabel("搜索菜单");
-    await searchInput.waitFor();
-    await searchInput.fill("资源管理");
-    await page.locator(".palette").getByText("主机资产").first().waitFor();
-    await maybeShot(page, "17-search-palette.png");
-    await page.keyboard.press("Enter");
-    await page.waitForURL((u) => u.pathname.endsWith("/assets/hosts"));
-    await assertLayoutInvariants(page, { width: 1440, height: 900 }, "hosts-1440");
-    await maybeShot(page, "07-assets-hosts.png");
-
-    // 验证 Esc 关闭全局搜索面板
-    await page.keyboard.press("Control+k");
-    await searchInput.waitFor();
-    await page.keyboard.press("Escape");
-    assert.equal(await page.locator(".palette").count(), 0, "Esc must close search palette");
-
-    // 6. 巡航全部 12 组代表页面 + 组件总览 + 个人账号 + 404 状态
-    const envMatch = new URL(page.url()).pathname.match(/^\/console\/env\/([^/]+)/);
-    const envId = envMatch ? envMatch[1] : "main";
-    const pagesToVerify = [
-      { path: `/console/env/${envId}/delivery/projects`, shot: "03-delivery-projects.png", title: "交付工程" },
-      { path: `/console/env/${envId}/delivery/params`, title: "工程参数" },
-      { path: `/console/env/${envId}/delivery/rules`, title: "制品规则" },
-      { path: `/console/env/${envId}/delivery/catalog`, title: "服务目录" },
-      { path: `/console/env/${envId}/approvals`, shot: "04-approvals.png", title: "审批中心" },
-      { path: `/console/env/${envId}/release/releases`, shot: "05-releases.png", title: "发布记录" },
-      { path: `/console/env/${envId}/release/changes`, title: "变更管理" },
-      { path: `/console/env/${envId}/release/workflows`, title: "编排流程" },
-      { path: `/console/env/${envId}/release/schedules`, title: "定时任务" },
-      { path: `/console/env/${envId}/apps/templates`, shot: "06-apps-templates.png", title: "部署模板" },
-      { path: `/console/env/${envId}/apps/components`, title: "组件模板" },
-      { path: `/console/env/${envId}/apps/stacks`, title: "部署堆栈" },
-      { path: `/console/env/${envId}/assets/nodes`, shot: "08-assets-nodes.png", title: "执行节点" },
-      { path: `/console/env/${envId}/assets/topology`, title: "业务拓扑" },
-      { path: `/console/env/${envId}/assets/processes`, title: "进程管理" },
-      { path: `/console/env/${envId}/assets/groups`, title: "动态分组" },
-      { path: `/console/env/${envId}/assets/models`, title: "资产模型" },
-      { path: `/console/env/${envId}/config/items`, shot: "09-config-center.png", title: "配置中心" },
-      { path: `/console/env/${envId}/config/files`, title: "配置文件" },
-      { path: `/console/env/${envId}/config/masterdata`, title: "基础数据" },
-      { path: `/console/env/${envId}/config/dictionaries`, title: "数据字典" },
-      { path: `/console/env/${envId}/ops/dispatch`, title: "文件分发" },
-      { path: `/console/env/${envId}/ops/collect`, title: "文件收集" },
-      { path: `/console/env/${envId}/ops/command`, title: "命令执行" },
-      { path: `/console/env/${envId}/ops/records`, shot: "10-ops-records.png", title: "执行记录" },
-      { path: `/console/env/${envId}/ops/scripts`, title: "脚本仓库" },
-      { path: `/console/env/${envId}/ops/software`, title: "软件仓库" },
-      { path: `/console/env/${envId}/ops/accounts`, title: "执行账号" },
-      { path: `/console/env/${envId}/api/apis`, title: "接口列表" },
-      { path: `/console/env/${envId}/api/routes`, shot: "11-api-routes.png", title: "接口路由" },
-      { path: `/console/env/${envId}/api/calls`, title: "调用记录" },
-      { path: `/console/env/${envId}/monitor/alerts`, title: "告警事件" },
-      { path: `/console/env/${envId}/monitor/metrics`, shot: "12-monitor-metrics.png", title: "运行指标" },
-      { path: `/console/env/${envId}/monitor/checks`, title: "服务检查" },
-      { path: `/console/env/${envId}/audit`, shot: "13-audit.png", title: "审计日志" },
-      { path: `/console/admin/environments`, shot: "14-admin-environments.png", title: "环境管理", platform: true },
-      { path: `/console/admin/users`, title: "用户管理", platform: true },
-      { path: `/console/admin/roles`, title: "角色权限", platform: true },
-      { path: `/console/admin/tokens`, title: "访问令牌", platform: true },
-      { path: `/console/admin/menus`, title: "菜单管理", platform: true },
-      { path: `/console/admin/integrations`, shot: "15-admin-integrations.png", title: "集成配置", platform: true },
-      { path: `/console/admin/oplogs`, title: "操作日志", platform: true },
-      { path: `/console/admin/upgrade`, title: "平台升级", platform: true },
-      { path: `/console/components`, shot: "16-components.png", title: "组件总览", platform: true },
-      { path: `/account/profile`, title: "个人账号", platform: true },
+    const extras = [
+      // 组件总览展示 ErrorState 和 ForbiddenState 两个示例，其余页面不能出现这些状态。
+      { href: "/console/components", crumbs: ["组件总览"], role: "heading", marker: "颜色", scope: "platform",
+        demoStates: ["读取失败", "没有权限查看"], shot: "16-components.png" },
+      { href: "/account/profile", crumbs: ["个人账号", "基本资料"], role: "navigation", marker: "个人账号分区", scope: "platform" },
     ];
-
-    for (const entry of pagesToVerify) {
-      await page.goto(`${base}${entry.path}`);
-      await page.locator(".shell-crumb h1").filter({ hasText: entry.title }).waitFor();
-      if (entry.platform) {
-        const swText = await page.locator(".env-switch").innerText();
-        assert.ok(swText.includes("全局"), `${entry.path} must display 全局 in env switcher`);
-        assert.equal(await page.locator(".shell-header.is-production").count(), 0, `${entry.path} must not show production red border`);
+    for (const entry of [...pages, ...extras]) {
+      await page.goto(base + entry.href);
+      await assertPage(page, entry, env);
+      if (entry.key === "system.menus") {
+        await page.getByRole("main").getByText("运维总览", { exact: true }).waitFor();
+        assert.doesNotMatch(await page.getByRole("main").innerText(), retired);
       }
-      await assertLayoutInvariants(page, { width: 1440, height: 900 }, entry.path);
-      if (entry.shot) await maybeShot(page, entry.shot);
+      if (entry.shot && entry !== home && entry !== byKey["assets.hosts"]) await maybeShot(page, entry.shot);
+      await page.setViewportSize(compact);
+      await assertLayoutInvariants(page, `${entry.href} 1280x720`);
+      await page.setViewportSize(desktop);
     }
+    await page.setViewportSize(compact);
+    await page.goto(base + home.href);
+    await assertOverview(page, home, env);
+    await page.setViewportSize(desktop);
+    for (const pathname of [`${root}/approvals`, "/console/admin/roles", `${root}/nonexistent-route`]) {
+      await checkNotFound(page, pathname);
+    }
+    console.log(`PASS ${pages.length + extras.length} pages at 1440x900 and 1280x720, retired routes and 404`);
 
-    // 7. 校验 1280x720 视口布局不变量
-    await page.setViewportSize({ width: 1280, height: 720 });
-    await page.goto(`${base}/console/env/${envId}/home`);
-    await page.locator(".stats").waitFor();
-    await assertLayoutInvariants(page, { width: 1280, height: 720 }, "overview-1280x720");
-    await page.setViewportSize({ width: 1440, height: 900 });
-
-    // 8. 交互端到端：新建生产环境并验证页头 2px 生产红线
-    const prodName = `验收生产-${randomUUID().slice(0, 6)}`;
-    await page.goto(`${base}/console/admin/environments`);
-    await page.getByRole("button", { name: "新建环境" }).click();
-    await page.getByPlaceholder("例如：华东生产").fill(prodName);
-    await page.getByRole("radio", { name: /生产/ }).click();
-    await page.getByRole("button", { name: "创建环境" }).click();
-    await page.getByText(prodName).first().waitFor();
-
-    const envList = await (await context.request.get(`${base}/api/v1/system/environments`)).json();
-    const createdProd = (Array.isArray(envList) ? envList : []).find((e) => e.name === prodName);
-    assert.ok(createdProd && createdProd.class === "production", "production env must be created");
-
-    // 切换到新生产环境验证生产红线
-    await page.goto(`${base}/console/env/${encodeURIComponent(createdProd.id)}/home`);
-    await page.locator(".shell-header.is-production").waitFor();
-
-    // 9. 交互端到端：新建第 2 轨交付工程并验证后端步骤树渲染
-    await page.goto(`${base}/console/env/${envId}/delivery/projects/new`);
-    const projName = `验收调测工程-${randomUUID().slice(0, 6)}`;
-    await page.getByPlaceholder(/首次部署/).fill(projName);
-    await page.getByRole("radio", { name: /服务调测/ }).click();
-    await page.getByPlaceholder("例如：sample-erp", { exact: true }).fill("sample-erp");
-    await page.getByRole("button", { name: "创建并进入工程" }).click();
-    await page.waitForURL((u) => u.pathname.includes("/delivery/projects/") && !u.pathname.endsWith("/new"));
-    await page.getByText(projName).first().waitFor();
-    await page.locator(".tl-row").first().waitFor();
-    await maybeShot(page, "18-delivery-project-detail.png");
-
-    // 10. 交互端到端：节点双通道巡检
-    await page.goto(`${base}/console/env/${envId}/assets/nodes/inspection`);
-    await page.getByRole("button", { name: "开始双通道巡检" }).click();
-    await page.getByText("Go Agent 节点总数").waitFor();
-
-    // 11. 404 状态与不出现空白页
-    await page.goto(`${base}/console/env/${envId}/nonexistent-route`);
-    await page.getByText("页面不存在").first().waitFor();
-
-    // 12. 新建用户得到平台生成的临时密码（只显示一次），本人首次登录先设置新密码，零默认环境权限（DESIGN.md 7.9、7.17）
-    const newUsername = `ui-e2e-${randomUUID().slice(0, 6)}`;
-    const newPassword = `HiOps-E2E-Pass-${randomUUID()}!`;
-    await page.goto(`${base}/console/admin/users`);
-    await page.getByRole("button", { name: "新建用户" }).click();
-    const drawer = page.getByRole("dialog");
-    await drawer.getByLabel("登录名").fill(newUsername);
-    await drawer.getByLabel("姓名").fill("前端验收用户");
-    await drawer.getByRole("button", { name: "新建" }).click();
-    const temporaryPassword = (await page.getByLabel("一次性凭证").innerText()).trim();
-    assert.ok(temporaryPassword.length >= 12, "temporary password must be shown once after creating a user");
-    await page.getByRole("button", { name: "已交给本人，关闭" }).click();
-    assert.equal((await context.request.post(`${base}/api/v1/account/activate`, { data: { code: "x".repeat(64), password: newPassword } })).status(), 404, "activation endpoint must be gone");
-
-    const userCtx = await browser.newContext({ locale: "zh-CN", viewport: { width: 390, height: 844 } });
-    const userPage = await userCtx.newPage();
-    userPage.on("pageerror", (err) => pageErrors.push(`userPage: ${err.message}`));
-    await userPage.goto(`${base}/activate`);
-    await userPage.waitForURL((u) => u.pathname === "/login");
-    await userPage.getByLabel("登录名").fill(newUsername);
-    await userPage.getByLabel("密码", { exact: true }).fill(temporaryPassword);
-    await userPage.getByRole("button", { name: "登录", exact: true }).click();
-    await userPage.getByRole("heading", { name: "设置新密码" }).waitFor();
-    await userPage.getByLabel("新密码", { exact: true }).fill(newPassword);
-    await userPage.getByLabel("确认新密码").fill(newPassword);
-    await userPage.getByRole("button", { name: "保存新密码" }).click();
-    await userPage.getByText("密码已更新，请用新密码登录").waitFor();
-    await userPage.getByLabel("密码", { exact: true }).fill(newPassword);
-    await userPage.getByRole("button", { name: "登录", exact: true }).click();
-    await userPage.getByText("尚未分配环境").waitFor();
-    await userCtx.close();
-
-    // 退出管理员登录并校验会话清除
-    await page.locator(".account").click();
-    await page.getByRole("menuitem", { name: "退出登录" }).click();
-    await page.waitForURL((u) => u.pathname === "/login");
-    assert.equal((await context.request.get(`${base}/api/v1/session`)).status(), 401);
-
-    assert.deepEqual(pageErrors, [], `unexpected page errors: ${pageErrors.join("; ")}`);
-    assert.deepEqual(badRequests, [], `unexpected 5xx responses: ${badRequests.join("; ")}`);
-    assert.deepEqual(nonV1ApiCalls, [], `new SPA must ONLY call /api/v1/*, saw: ${nonV1ApiCalls.join(", ")}`);
-
-    console.log("PASS P6 new console SPA E2E (12+42 menus, 1440x900 & 1280x720 layout invariants, Ctrl+K aliases, Track-2 delivery, prod red line, temporary password first login, zero legacy APIs)");
-    await context.close();
+    await checkProduction(page, byKey["system.environments"], home);
+    console.log("PASS production tag, 2px red line and global context");
+    await checkDelivery(page, byKey["delivery.projects"], byKey["delivery.versions"], env);
+    console.log("PASS Track-2 delivery creation and server step tree");
+    await checkInspection(page, byKey["assets.nodes"], env);
+    console.log("PASS Go Agent and Salt inspection");
+    await checkAccount(page, await openPage({ width: 390, height: 844 }), byKey["system.users"]);
+    await page.context().close();
+    assert.deepEqual(pageErrors, [], "unexpected page errors");
+    assert.deepEqual(badRequests, [], "unexpected 5xx responses");
+    assert.deepEqual(nonV1ApiCalls, [], "new SPA must ONLY call /api/v1/*");
+    console.log("PASS P6 new console SPA E2E (11+42 menus, temporary password first login, zero default access, logout, zero page errors/5xx/legacy APIs)");
   } finally {
     await browser.close();
   }
 }
 
 main().catch((err) => {
-  console.error(err);
+  let message = (err.stack || String(err)).replace(/^.*\b(?:cookie|authorization|x-csrf-token):.*$/gim, "[redacted header]");
+  for (const password of passwords) {
+    if (password) message = message.replaceAll(password, "[redacted]");
+  }
+  console.error(message);
   process.exitCode = 1;
 });

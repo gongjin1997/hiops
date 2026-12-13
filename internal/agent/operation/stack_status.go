@@ -1,7 +1,6 @@
 package operation
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -13,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"hiops/internal/agent/operation/internal/listener"
 	"hiops/internal/agentproto"
 )
 
@@ -130,13 +130,14 @@ func LocalStackStatus(ctx context.Context, policy stackStatusPolicy) string {
 		return agentproto.StackUnknown
 	}
 	proc := filepath.Join("/proc", pid)
+	process := os.DirFS(proc)
 	start, ok := stackProcessIdentity(proc, policy)
-	if !ok || !stackOwnedListener(ctx, proc, policy.Port) {
+	if !ok || !listener.Owns(ctx, process, policy.Port) {
 		return agentproto.StackUnknown
 	}
 	again, pidOK := stackStatusPID(policy.PIDFile)
 	current, processOK := stackProcessIdentity(proc, policy)
-	if !pidOK || again != pid || !processOK || current != start || !stackOwnedListener(ctx, proc, policy.Port) {
+	if !pidOK || again != pid || !processOK || current != start || !listener.Owns(ctx, process, policy.Port) {
 		return agentproto.StackUnknown
 	}
 	return agentproto.StackRunning
@@ -192,48 +193,4 @@ func readStackProcFile(path string, max int64) ([]byte, error) {
 		return nil, os.ErrInvalid
 	}
 	return raw, err
-}
-
-func stackOwnedListener(ctx context.Context, proc string, port int) bool {
-	inodes := make(map[string]bool)
-	for _, table := range []string{"tcp", "tcp6"} {
-		raw, err := readStackProcFile(filepath.Join(proc, "net", table), 1<<20)
-		if err != nil {
-			continue
-		}
-		rows := bufio.NewScanner(bytes.NewReader(raw))
-		for rows.Scan() && ctx.Err() == nil {
-			parts := strings.Fields(rows.Text())
-			if len(parts) < 10 || parts[3] != "0A" {
-				continue
-			}
-			_, hexPort, ok := strings.Cut(parts[1], ":")
-			value, err := strconv.ParseUint(hexPort, 16, 16)
-			if ok && err == nil && int(value) == port && parts[9] != "0" {
-				inodes[parts[9]] = true
-			}
-		}
-	}
-	if len(inodes) == 0 || ctx.Err() != nil {
-		return false
-	}
-	fd := filepath.Join(proc, "fd")
-	dir, err := os.Open(fd)
-	if err != nil {
-		return false
-	}
-	defer dir.Close()
-	for range 32 {
-		names, readErr := dir.Readdirnames(128)
-		for _, name := range names {
-			target, err := os.Readlink(filepath.Join(fd, name))
-			if err == nil && strings.HasPrefix(target, "socket:[") && strings.HasSuffix(target, "]") && inodes[target[8:len(target)-1]] {
-				return ctx.Err() == nil
-			}
-		}
-		if readErr != nil || ctx.Err() != nil {
-			return false
-		}
-	}
-	return false
 }

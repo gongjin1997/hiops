@@ -1,6 +1,8 @@
 /* 交付管理分组样式：仅用设计令牌（DESIGN.md 4.8）。 */
 .strong { font-weight: 600; }
 .muted { color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-sm); }
+.planNote { white-space: normal; overflow-wrap: anywhere; }
+.planFilter[aria-pressed="false"] { opacity: 0.5; }
 .cellStack { display: flex; flex-direction: column; min-width: 0; }
 .tabTools { margin-bottom: var(--hi-space-12); }
 .pad { padding: var(--hi-space-20) var(--hi-space-24); display: flex; flex-direction: column; gap: var(--hi-space-16); }

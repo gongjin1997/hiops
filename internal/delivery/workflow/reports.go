@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -129,6 +130,29 @@ func RenderReportXLSX(r AcceptanceReport) ([]byte, error) {
 		_ = f.SetSheetRow(s3, cell, &row)
 		rowIdx++
 	}
+	if len(r.Snapshot.RollbackVersions) > 0 {
+		const sheet = "实际回滚版本"
+		_, _ = f.NewSheet(sheet)
+		header := []any{"目标版本", "版本编号", "清单摘要", "成功计划项编号", "服务名", "制品编号", "制品名称", "制品摘要"}
+		_ = f.SetSheetRow(sheet, "A1", &header)
+		row := 2
+		for _, v := range r.Snapshot.RollbackVersions {
+			values := []any{v.Version, v.VersionID, v.ManifestDigest}
+			for _, id := range v.PlanItemIDs {
+				entry := append(slices.Clone(values), id)
+				_ = f.SetSheetRow(sheet, fmt.Sprintf("A%d", row), &entry)
+				row++
+			}
+			for _, a := range v.Artifacts {
+				entry := append(slices.Clone(values), "", a.ServiceName, a.ArtifactID, a.Name, a.SHA256)
+				_ = f.SetSheetRow(sheet, fmt.Sprintf("A%d", row), &entry)
+				row++
+			}
+		}
+		_ = f.SetColWidth(sheet, "A", "H", 32)
+		_ = f.SetColWidth(sheet, "C", "C", 70)
+		_ = f.SetColWidth(sheet, "H", "H", 70)
+	}
 
 	var buf bytes.Buffer
 	if err := f.Write(&buf); err != nil {
@@ -166,30 +190,36 @@ func RenderReportPDF(r AcceptanceReport) []byte {
 	}
 	lines = append(lines, fmt.Sprintf("Parameters Snapshot: %d entries (secrets redacted) | Artifacts: %d",
 		len(r.Snapshot.RedactedParams), len(r.Snapshot.Artifacts)))
-
-	var content bytes.Buffer
-	content.WriteString("BT\n/F1 10 Tf\n40 770 Td\n14 TL\n")
-	for idx, ln := range lines {
-		if idx >= 50 {
-			break
+	for _, v := range r.Snapshot.RollbackVersions {
+		lines = append(lines, "Rollback to "+v.Version+" ("+v.VersionID+")", "Manifest SHA256: "+v.ManifestDigest)
+		for _, id := range v.PlanItemIDs {
+			lines = append(lines, "  Plan item "+id)
 		}
-		esc := pdfEscape(ln)
-		if idx == 0 {
-			content.WriteString("(" + esc + ") Tj\n")
-		} else {
-			content.WriteString("T* (" + esc + ") Tj\n")
+		for _, a := range v.Artifacts {
+			lines = append(lines, "  "+a.ServiceName+" / "+a.ArtifactID+" / "+a.Name, "  SHA256: "+a.SHA256)
 		}
 	}
-	content.WriteString("ET\n")
-	stream := content.Bytes()
-
+	// Preserve the complete evidence even when the instance list fills a page.
 	objs := []string{
 		"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
-		"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
-		"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n",
-		"4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n",
-		fmt.Sprintf("5 0 obj\n<< /Length %d >>\nstream\n%sendstream\nendobj\n", len(stream), string(stream)),
+		"",
+		"3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n",
 	}
+	var pages []string
+	for page := range slices.Chunk(lines, 50) {
+		var content strings.Builder
+		content.WriteString("BT\n/F1 8 Tf\n36 760 Td\n14 TL\n")
+		for _, ln := range page {
+			fmt.Fprintf(&content, "(%s) Tj T*\n", pdfEscape(asciiSafe(ln)))
+		}
+		content.WriteString("ET\n")
+		id := len(objs) + 1
+		pages = append(pages, fmt.Sprintf("%d 0 R", id))
+		objs = append(objs,
+			fmt.Sprintf("%d 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents %d 0 R >>\nendobj\n", id, id+1),
+			fmt.Sprintf("%d 0 obj\n<< /Length %d >>\nstream\n%sendstream\nendobj\n", id+1, content.Len(), content.String()))
+	}
+	objs[1] = fmt.Sprintf("2 0 obj\n<< /Type /Pages /Kids [%s] /Count %d >>\nendobj\n", strings.Join(pages, " "), len(pages))
 
 	var out bytes.Buffer
 	out.WriteString("%PDF-1.4\n")
@@ -238,7 +268,8 @@ func (s *Service) ListDeliveryLedger(ctx context.Context, envID, product, ver, s
  r.accepted_by, r.accepted_at, r.signed_by, r.signed_at
 FROM delivery_acceptance_reports r
 LEFT JOIN delivery_v2_projects p ON p.id=r.project_id
-WHERE ($1='' OR r.env_id=$1) AND ($2='' OR r.product=$2) AND ($3='' OR r.version=$3) AND ($4='' OR r.scenario=$4)
+WHERE ($1='' OR r.env_id=$1) AND ($2='' OR r.product=$2) AND ($4='' OR r.scenario=$4)
+ AND ($3='' OR r.version=$3 OR (r.scenario='rollback' AND r.snapshot_json->'rollbackVersions' @> jsonb_build_array(jsonb_build_object('version',$3::text))))
 ORDER BY r.accepted_at DESC NULLS LAST, r.id DESC
 LIMIT $5`, strings.TrimSpace(envID), strings.TrimSpace(product), strings.TrimSpace(ver), strings.TrimSpace(scenario), limit)
 	if err != nil {

@@ -1,0 +1,136 @@
+package workflow
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strings"
+
+	"hiops/internal/delivery/version"
+	"hiops/internal/execution"
+)
+
+func rollbackEvidenceError() error {
+	return &GateError{Status: http.StatusUnprocessableEntity, Message: "回滚计划、执行记录或交付版本证据缺失或不一致，不能验收"}
+}
+
+func validSHA256(value string) bool {
+	_, err := hex.DecodeString(value)
+	return len(value) == sha256.Size*2 && err == nil
+}
+
+// Read the delivered version under the acceptance transaction. The rollback
+// script and SQL chain belong to the source, but the report describes the target.
+func rollbackArtifacts(ctx context.Context, tx *sql.Tx, p Project, it PlanItem) (RollbackVersion, error) {
+	v := RollbackVersion{VersionID: it.ToVersionID}
+	var refsJSON, manifestJSON []byte
+	var format int
+	err := tx.QueryRowContext(ctx, `SELECT v.version, v.manifest_sha256, v.format_version, v.manifest_json, s.artifact_refs
+ FROM delivery_product_versions v JOIN delivery_version_services s ON s.version_id=v.id
+ WHERE v.id=$1 AND v.product=$2 AND (v.scope='platform' OR v.env_id=$3) AND v.status='ready' AND s.service_name=$4
+ FOR SHARE OF v,s`, v.VersionID, p.Product, p.EnvID, it.ServiceName).Scan(&v.Version, &v.ManifestDigest, &format, &manifestJSON, &refsJSON)
+	var refs []string
+	if err != nil || v.Version == "" || v.Version != it.ToVersion || !validSHA256(v.ManifestDigest) || json.Unmarshal(refsJSON, &refs) != nil {
+		return RollbackVersion{}, rollbackEvidenceError()
+	}
+	// Verify referenced artifacts against both the imported manifest and the
+	// stored version rows. An unrelated artifact from the same product is not evidence.
+	expected := make(map[string]string)
+	if format == 2 {
+		var m version.ManifestV2
+		if json.Unmarshal(manifestJSON, &m) != nil || strings.TrimSpace(m.Product) != p.Product || strings.TrimSpace(m.Version) != v.Version {
+			return RollbackVersion{}, rollbackEvidenceError()
+		}
+		idx := slices.IndexFunc(m.Services, func(s version.ServiceSpec) bool { return strings.TrimSpace(s.Name) == it.ServiceName })
+		if idx < 0 || !slices.Equal(m.Services[idx].ArtifactRefs, refs) {
+			return RollbackVersion{}, rollbackEvidenceError()
+		}
+		for _, a := range m.Artifactory {
+			expected[strings.TrimSpace(a.ID)] = strings.ToLower(strings.TrimSpace(a.ChecksumSHA256))
+		}
+	}
+	for _, ref := range refs {
+		a := RollbackArtifact{ArtifactID: ref}
+		a.ServiceName = it.ServiceName
+		err := tx.QueryRowContext(ctx, `SELECT name, artifact_version, sha256, size_bytes FROM delivery_version_artifacts
+ WHERE version_id=$1 AND artifact_id=$2 FOR SHARE`, v.VersionID, ref).Scan(&a.Name, &a.Version, &a.SHA256, &a.Size)
+		if err != nil || !validSHA256(a.SHA256) || format == 2 && a.SHA256 != expected[ref] {
+			return RollbackVersion{}, rollbackEvidenceError()
+		}
+		v.Artifacts = append(v.Artifacts, a)
+	}
+	return v, nil
+}
+
+// The execution step key includes the target ID even for SQL rollback, whose
+// input versionId is the first *source* of the rollback chain.
+func rollbackExecuted(ctx context.Context, tx *sql.Tx, p Project, it PlanItem) bool {
+	key := "svc:" + it.ServiceName + ":" + ActionRollback + ":" + it.ToVersionID
+	target := it.TargetKey
+	if isDatabaseRollback(it) {
+		target = "sqlTool:" + key
+	}
+	var ok bool
+	err := tx.QueryRowContext(ctx, `SELECT true FROM exec_runs r
+ JOIN exec_steps s ON s.run_id=r.id JOIN exec_targets t ON t.run_id=r.id AND t.step_id=s.id
+ WHERE r.id=$1 AND r.env_id=$2 AND r.source_ref=$3 AND r.kind=$4 AND r.service_name=$5
+ AND s.id=$6 AND s.step_key=$7 AND t.target_key=$8 AND t.status IN ('succeeded','succeeded_with_warnings')
+ AND s.input_json->>'envId'=r.env_id AND s.input_json->>'serviceName'=$9
+ FOR SHARE OF r,s,t`, it.ExecutionID, p.EnvID, p.ID, execution.KindDeliveryPlan, p.Product,
+		it.ExecutionStepID, key, target, it.ServiceName).Scan(&ok)
+	return err == nil && ok
+}
+
+// Keep one entry per actual target version, in frozen plan order. Several
+// instances of the same service share its artifacts but keep distinct item IDs.
+func sealRollbackVersions(ctx context.Context, tx *sql.Tx, p Project, snapshot *AcceptanceSnapshot) error {
+	if !p.PlanFrozen || ComputePlanDigest(p.Product, p.Scenario, p.TargetVersionID, snapshot.Items) != p.PlanDigest {
+		return rollbackEvidenceError()
+	}
+	index := make(map[string]int)
+	seen := make(map[[2]string]bool)
+	var names []string
+	for _, it := range snapshot.Items {
+		if it.Action == ActionSkip || it.Action == ActionCheck || it.Waived || it.ExecutionStatus == execution.StatusSkipped {
+			continue
+		}
+		if it.Action != ActionRollback || !execution.IsSuccessLikeStatus(it.ExecutionStatus) || it.ToVersionID == "" ||
+			p.TargetVersionID != "" && p.TargetVersionID != it.ToVersionID || !rollbackExecuted(ctx, tx, p, it) {
+			return rollbackEvidenceError()
+		}
+		id := it.ToVersionID
+		key := [2]string{id, it.ServiceName}
+		if !seen[key] {
+			v, err := rollbackArtifacts(ctx, tx, p, it)
+			if err != nil {
+				return err
+			}
+			if i, exists := index[id]; exists {
+				snapshot.RollbackVersions[i].Artifacts = append(snapshot.RollbackVersions[i].Artifacts, v.Artifacts...)
+			} else {
+				index[id] = len(snapshot.RollbackVersions)
+				snapshot.RollbackVersions = append(snapshot.RollbackVersions, v)
+				names = append(names, v.Version)
+			}
+			for _, a := range v.Artifacts {
+				snapshot.Artifacts = append(snapshot.Artifacts, a.ReportArtifact)
+			}
+			seen[key] = true
+		}
+		v := &snapshot.RollbackVersions[index[id]]
+		if v.Version != it.ToVersion {
+			return rollbackEvidenceError()
+		}
+		v.PlanItemIDs = append(v.PlanItemIDs, it.ID)
+	}
+	snapshot.Version, snapshot.VersionID, snapshot.ManifestDigest = strings.Join(names, ", "), "", ""
+	if len(snapshot.RollbackVersions) == 1 {
+		v := snapshot.RollbackVersions[0]
+		snapshot.VersionID, snapshot.ManifestDigest = v.VersionID, v.ManifestDigest
+	}
+	return nil
+}

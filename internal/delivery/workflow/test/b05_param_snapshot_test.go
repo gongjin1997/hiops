@@ -1,8 +1,11 @@
 package workflow_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"testing"
@@ -11,8 +14,79 @@ import (
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
+	"hiops/internal/httpx"
 	"hiops/internal/testkit/sampleproduct"
 )
+
+type workflowGateResponse struct {
+	Error struct {
+		Code    string
+		Details struct{ Violations []httpx.GateViolation }
+	}
+}
+
+// A rejected command must leave the original project, attempts, snapshots and runs intact.
+func checkB05Rejection(t *testing.T, h *sampleproduct.ClusterHarness, id, action string, body map[string]any, code string, forbidden ...string) {
+	t.Helper()
+	state := func() string {
+		t.Helper()
+		var data string
+		err := h.DB.QueryRow(`SELECT jsonb_build_array(status, current_step, plan_frozen, param_snapshot_id, execution_run_id, verify_run_id,
+ (SELECT count(*) FROM delivery_v2_param_snapshots WHERE project_id=$1),
+ (SELECT count(*) FROM exec_runs WHERE source_ref=$1),
+ (SELECT sum(attempt_count) FROM delivery_v2_plan_items WHERE project_id=$1),
+ (SELECT count(*) FROM delivery_v2_events WHERE project_id=$1 AND event_type IN ('params.snapshot_refreshed','execution.retried')))::text
+ FROM delivery_v2_projects WHERE id=$1`, id).Scan(&data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	before := state()
+	var logs bytes.Buffer
+	status, raw := func() (int, []byte) {
+		defer log.SetOutput(log.Writer())
+		log.SetOutput(&logs)
+		resp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+id+"/actions/"+action, body, nil)
+		defer resp.Body.Close()
+		data, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, data
+	}()
+	var records string
+	if err := h.DB.QueryRow(`SELECT coalesce(string_agg(record, ''), '') FROM (
+ SELECT message || payload::text AS record FROM delivery_v2_events WHERE project_id=$1
+ UNION ALL SELECT detail::text FROM audit_env_events WHERE project_id=$2
+ UNION ALL SELECT detail::text FROM audit_platform_logs
+) AS records`, id, h.EnvID).Scan(&records); err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range forbidden {
+		if value != "" && (bytes.Contains(raw, []byte(value)) || strings.Contains(logs.String(), value) || strings.Contains(records, value)) {
+			t.Fatalf("%s exposed parameter or storage details in the response, logs, events or audit", action)
+		}
+	}
+	if after := state(); after != before {
+		t.Fatalf("%s changed execution state on rejection: before=%s after=%s", action, before, after)
+	}
+	if status != http.StatusUnprocessableEntity {
+		t.Fatalf("%s: expected 422, got %d", action, status)
+	}
+	var result workflowGateResponse
+	if err := json.Unmarshal(raw, &result); err != nil {
+		t.Fatal(err)
+	}
+	wantCode, gate := httpx.ErrCodeGateUnsatisfied, "precheck"
+	if code == "params_unavailable" {
+		wantCode, gate = code, "params"
+	}
+	v := result.Error.Details.Violations
+	if result.Error.Code != wantCode || len(v) != 1 || v[0].Gate != gate || v[0].Code != code || v[0].Message == "" || site.IsWaivablePrecheckCategory(v[0].Gate) {
+		t.Fatalf("%s: expected 422 %s with %s/%s, got %s", action, wantCode, gate, code, result.Error.Code)
+	}
+}
 
 // TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres verifies all 4 B05 requirements:
 // 1) Parameter decryption failure -> StartExecution returns 422 params_unavailable and creates 0 exec_runs;
@@ -73,22 +147,52 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 	}, http.StatusCreated, &projFail)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projFail.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 
-	origKey := h.Server.SiteService().CredentialKey
-	h.Server.SiteService().CredentialKey = strings.Repeat("ff", 32)
-	failResp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projFail.ID+"/actions/start", map[string]any{}, nil)
-	failBody, _ := io.ReadAll(failResp.Body)
-	_ = failResp.Body.Close()
-	h.Server.SiteService().CredentialKey = origKey
-
-	if failResp.StatusCode != http.StatusUnprocessableEntity {
-		t.Fatalf("Case 1: expected 422 on param decrypt failure, got %d body=%s", failResp.StatusCode, string(failBody))
+	var encrypted string
+	if err := h.DB.QueryRow(`SELECT value_text FROM delivery_site_param_values WHERE env_id=$1 AND product=$2 AND param_key='DB_PASSWORD'`,
+		h.EnvID, sampleproduct.ProductCode).Scan(&encrypted); err != nil || encrypted == "" || encrypted == pgPass {
+		t.Fatalf("expected an encrypted password fixture, err=%v", err)
 	}
-	if !strings.Contains(string(failBody), "params_unavailable") {
-		t.Fatalf("Case 1: expected params_unavailable in 422 response, got %s", string(failBody))
+	forbidden := []string{pgPass, encrypted, "jdbc:postgresql://", "delivery_site_param_values"}
+	badKey := func(t *testing.T, key *string) {
+		origKey := *key
+		*key = strings.Repeat("ff", 32)
+		t.Cleanup(func() { *key = origKey })
+	}
+	t.Run("decrypt", func(t *testing.T) {
+		badKey(t, &h.Server.SiteService().CredentialKey)
+		checkB05Rejection(t, h, projFail.ID, "start", map[string]any{}, "params_unavailable", forbidden...)
+	})
+	t.Run("snapshot_seal", func(t *testing.T) {
+		wf := h.Server.WorkflowService()
+		orig := wf.CredentialKey
+		wf.CredentialKey = "invalid-test-key"
+		t.Cleanup(func() { wf.CredentialKey = orig })
+		checkB05Rejection(t, h, projFail.ID, "start", map[string]any{}, "params_unavailable", forbidden...)
+	})
+	// Break the two reads in the same planning view independently, in this test's private schema.
+	for _, tc := range []struct{ table, code string }{
+		{"delivery_site_param_values", "params_unavailable"},
+		{"delivery_site_certificates", "PRECHECK_DIGEST_ERROR"},
+	} {
+		t.Run(tc.table, func(t *testing.T) {
+			if _, err := h.DB.Exec("ALTER TABLE " + tc.table + " RENAME TO b05_unavailable"); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if _, err := h.DB.Exec("ALTER TABLE b05_unavailable RENAME TO " + tc.table); err != nil {
+					t.Fatal(err)
+				}
+			})
+			checkB05Rejection(t, h, projFail.ID, "start", map[string]any{}, tc.code, forbidden...)
+		})
 	}
 	var runCount int
 	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM exec_runs WHERE source_ref=$1`, projFail.ID).Scan(&runCount); err != nil || runCount != 0 {
 		t.Fatalf("Case 1: expected 0 exec_runs created on param decrypt failure, got %d err=%v", runCount, err)
+	}
+	var snapshotCount int
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_v2_param_snapshots WHERE project_id=$1`, projFail.ID).Scan(&snapshotCount); err != nil || snapshotCount != 0 {
+		t.Fatalf("Case 1: expected 0 snapshots after rejection, got %d err=%v", snapshotCount, err)
 	}
 
 	// ---- Case 2 & 3: Normal StartExecution freezes snapshot, exec_steps.input_json has no plaintext params/password,
@@ -131,12 +235,12 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 		stepCount++
 		if exType != "sendArtifact" && !strings.Contains(inputText, "paramSnapshotId") {
 			rows.Close()
-			t.Fatalf("Case 3: step (%s) input_json missing paramSnapshotId: %s", exType, inputText)
+			t.Fatalf("Case 3: step (%s) input_json missing paramSnapshotId", exType)
 		}
 		for _, forbidden := range []string{`"params"`, `"password"`, pgPass, "18080", "29999"} {
 			if forbidden != "" && strings.Contains(inputText, forbidden) {
 				rows.Close()
-				t.Fatalf("Case 3: step (%s) input_json leaked forbidden token %q: %s", exType, forbidden, inputText)
+				t.Fatalf("Case 3: step (%s) input_json leaked parameter data", exType)
 			}
 		}
 	}
@@ -168,7 +272,24 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 		}
 	}
 
+	// A stand-alone verification has to capture parameters inside the verify transaction.
+	t.Run("dialing_verify_decrypt", func(t *testing.T) {
+		base := "/api/v1/environments/" + h.EnvID + "/delivery/projects"
+		var dial workflow.Project
+		h.API(http.MethodPost, base, map[string]any{
+			"name": "b05-dial", "product": sampleproduct.ProductCode,
+			"scenario": workflow.ScenarioDialingTest, "targetVersionId": v100.ID,
+		}, http.StatusCreated, &dial)
+		h.API(http.MethodPost, base+"/"+dial.ID+"/plan", map[string]any{}, http.StatusOK, nil)
+		badKey(t, &h.Server.SiteService().CredentialKey)
+		checkB05Rejection(t, h, dial.ID, "verify", map[string]any{}, "params_unavailable", forbidden...)
+	})
+
 	// Verify & Accept -> acceptance report must record OLD frozen value (18080), not mutated 29999, and DB_PASSWORD redacted!
+	t.Run("verify_frozen_decrypt", func(t *testing.T) {
+		badKey(t, &h.Server.WorkflowService().CredentialKey)
+		checkB05Rejection(t, h, proj.ID, "verify", map[string]any{}, "params_unavailable", forbidden...)
+	})
 	verifyAndWaitSettled(t, h, proj.ID, 30*time.Second)
 	var report workflow.AcceptanceReport
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/accept", map[string]any{}, http.StatusOK, &report)
@@ -188,7 +309,7 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 		t.Fatalf("Case 2: acceptance report SERVICE_PORT_BASE=%q, want frozen value 18080", foundPort)
 	}
 	if foundPwd != "已设置" {
-		t.Fatalf("Case 2: acceptance report DB_PASSWORD=%q, want redacted '已设置'", foundPwd)
+		t.Fatal("Case 2: acceptance report DB_PASSWORD must be redacted as '已设置'")
 	}
 
 	// ---- Case 4: Retry with useLatestParams=true creates a new snapshot and records old & new digests in events ----
@@ -204,7 +325,9 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 	var startedRetry workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projRetry.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &startedRetry)
 	oldSnapID := startedRetry.ParamSnapshotID
-	_ = waitProjectSettled(t, h, projRetry.ID, 30*time.Second)
+	if done := waitProjectSettled(t, h, projRetry.ID, 30*time.Second); done.Status != workflow.StatusPendingAcceptance || oldSnapID == "" {
+		t.Fatalf("Case 4: expected successful initial execution with a snapshot, got %s", done.Status)
+	}
 
 	// Mark one kernel step + plan item + project failed to test RetryFailed with useLatestParams=true.
 	if _, err := h.DB.ExecContext(ctx, `UPDATE exec_steps SET status='failed' WHERE id IN (SELECT execution_step_id FROM delivery_v2_plan_items WHERE project_id=$1 AND service_name='cfg-core')`, projRetry.ID); err != nil {
@@ -221,14 +344,33 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 	}
 	saveParams("31337")
 
+	t.Run("retry_latest_decrypt", func(t *testing.T) {
+		badKey(t, &h.Server.SiteService().CredentialKey)
+		checkB05Rejection(t, h, projRetry.ID, "retry", map[string]any{"useLatestParams": true}, "params_unavailable", forbidden...)
+	})
+	t.Run("retry_frozen_decrypt", func(t *testing.T) {
+		badKey(t, &h.Server.WorkflowService().CredentialKey)
+		checkB05Rejection(t, h, projRetry.ID, "retry", map[string]any{"overallTimeoutSeconds": 300}, "params_unavailable", forbidden...)
+	})
+	t.Run("retry_original_run_decrypt", func(t *testing.T) {
+		badKey(t, &h.Server.WorkflowService().CredentialKey)
+		checkB05Rejection(t, h, projRetry.ID, "retry", map[string]any{}, "params_unavailable", forbidden...)
+	})
+
 	var retried workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projRetry.ID+"/actions/retry", map[string]any{
 		"useLatestParams": true,
 	}, http.StatusAccepted, &retried)
-	if retried.ParamSnapshotID == "" || retried.ParamSnapshotID == oldSnapID {
+	if retried.ParamSnapshotID == "" || retried.ParamSnapshotID == oldSnapID || retried.ExecutionRunID == startedRetry.ExecutionRunID {
 		t.Fatalf("Case 4: expected new paramSnapshotId after retry with useLatestParams=true, old=%q new=%q", oldSnapID, retried.ParamSnapshotID)
 	}
-	_ = waitProjectSettled(t, h, projRetry.ID, 30*time.Second)
+	if done := waitProjectSettled(t, h, projRetry.ID, 30*time.Second); done.Status != workflow.StatusPendingAcceptance {
+		t.Fatalf("Case 4: retry failed with status %s", done.Status)
+	}
+	refreshed, err := workflow.LoadParamSnapshotByID(ctx, h.DB, h.Server.WorkflowService().CredentialKey, retried.ParamSnapshotID)
+	if err != nil || workflow.FlattenSnapshotParams(refreshed.Plain, "cfg-core")["SERVICE_PORT_BASE"] != "31337" {
+		t.Fatal("Case 4: refreshed snapshot did not capture the new service port")
+	}
 
 	var oldDig, newDig string
 	_ = h.DB.QueryRowContext(ctx, `SELECT digest FROM delivery_v2_param_snapshots WHERE id=$1`, oldSnapID).Scan(&oldDig)
@@ -238,8 +380,9 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 	}
 
 	var evCount int
-	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_v2_events WHERE project_id=$1 AND payload::text LIKE '%'||$2||'%' AND payload::text LIKE '%'||$3||'%'`,
-		projRetry.ID, oldDig, newDig).Scan(&evCount); err != nil || evCount == 0 {
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_v2_events WHERE project_id=$1 AND event_type='params.snapshot_refreshed'
+ AND payload->>'oldDigest'=$2 AND payload->>'newDigest'=$3 AND payload->>'oldSnapshotId'=$4 AND payload->>'newSnapshotId'=$5`,
+		projRetry.ID, oldDig, newDig, oldSnapID, retried.ParamSnapshotID).Scan(&evCount); err != nil || evCount != 1 {
 		t.Fatalf("Case 4: expected retry event containing both old (%s) and new (%s) snapshot digests, got count=%d err=%v", oldDig, newDig, evCount, err)
 	}
 

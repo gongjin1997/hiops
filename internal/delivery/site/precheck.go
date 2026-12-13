@@ -150,19 +150,24 @@ ORDER BY scope`, envID, "env:"+envID)
 	kRows.Close()
 
 	// Container manifest revisions (active / pending proposals) affect precheck validity (P5-20 #4)
-	if mRows, merr := s.DB.QueryContext(ctx, `SELECT service_name, revision, status, content_sha256
+	mRows, err := s.DB.QueryContext(ctx, `SELECT service_name, revision, status, content_sha256
 FROM delivery_k8s_manifest_revisions
 WHERE env_id=$1 AND status IN ('active','pending')
-ORDER BY service_name, revision`, envID); merr == nil {
-		for mRows.Next() {
-			var svcName, st, sha string
-			var rev int
-			if mRows.Scan(&svcName, &rev, &st, &sha) == nil {
-				_, _ = fmt.Fprintf(h, "k8s_manifest:%s|rev=%d|st=%s|sha=%s\n", svcName, rev, st, sha)
-			}
+ORDER BY service_name, revision`, envID)
+	if err != nil {
+		return "", err
+	}
+	defer mRows.Close()
+	for mRows.Next() {
+		var svcName, st, sha string
+		var rev int
+		if err := mRows.Scan(&svcName, &rev, &st, &sha); err != nil {
+			return "", err
 		}
-		_ = mRows.Err()
-		mRows.Close()
+		_, _ = fmt.Fprintf(h, "k8s_manifest:%s|rev=%d|st=%s|sha=%s\n", svcName, rev, st, sha)
+	}
+	if err := mRows.Err(); err != nil {
+		return "", err
 	}
 
 	return hex.EncodeToString(h.Sum(nil)), nil
@@ -354,7 +359,10 @@ FROM node_agents WHERE project_id=$1`, envID)
 
 	// 4. Database connectivity check: probe manifest-declared connections (B15 #3),
 	// with legacy DB_JDBC_URL/DB_USERNAME/DB_PASSWORD compatibility and warning when undeclared.
-	plainParams, _, _ := s.LoadPlainParamValues(ctx, envID, pv.Product)
+	plainParams, _, err := s.LoadPlainParamValues(ctx, envID, pv.Product)
+	if err != nil {
+		return PrecheckRun{}, err
+	}
 	lookupConnParam := func(connName, key string) string {
 		key = strings.TrimSpace(key)
 		if key == "" {
@@ -391,7 +399,7 @@ FROM node_agents WHERE project_id=$1`, envID)
 			dbPass := lookupConnParam(conn.Name, conn.PasswordParam)
 			if err := probePostgresConnectivity(ctx, jdbcURL, dbUser, dbPass); err != nil {
 				addItem("connectivity_db", "", "", fmt.Sprintf("数据库连接检查（%s）", conn.Name), PrecheckFailed,
-					fmt.Sprintf("数据库 %s 不可连通: %s", conn.Name, err.Error()), map[string]any{"connection": conn.Name})
+					fmt.Sprintf("数据库 %s 不可连通，请核对连接参数和网络", conn.Name), map[string]any{"connection": conn.Name})
 			} else {
 				addItem("connectivity_db", "", "", fmt.Sprintf("数据库连接检查（%s）", conn.Name), PrecheckPassed,
 					fmt.Sprintf("数据库 %s（PostgreSQL）连通性校验通过", conn.Name), map[string]any{"connection": conn.Name})
@@ -405,7 +413,7 @@ FROM node_agents WHERE project_id=$1`, envID)
 			dbUser := strings.TrimSpace(plainParams[paramLookupKey("environment", "", "DB_USERNAME")])
 			dbPass := plainParams[paramLookupKey("environment", "", "DB_PASSWORD")]
 			if err := probePostgresConnectivity(ctx, jdbcURL, dbUser, dbPass); err != nil {
-				addItem("connectivity_db", "", "", "目标数据库连通性检查", PrecheckFailed, "目标数据库不可连通: "+err.Error(), nil)
+				addItem("connectivity_db", "", "", "目标数据库连通性检查", PrecheckFailed, "目标数据库不可连通，请核对连接参数和网络", nil)
 			} else {
 				addItem("connectivity_db", "", "", "目标数据库连通性检查", PrecheckPassed, "目标 PostgreSQL 数据库连通性校验通过", nil)
 			}
@@ -591,7 +599,7 @@ func (s *Service) CheckPrecheckGate(ctx context.Context, envID, versionID string
 		return false, []httpx.GateViolation{{
 			Gate:    "precheck",
 			Code:    "PRECHECK_ERROR",
-			Message: "读取部署前预检结果失败：" + err.Error(),
+			Message: "读取部署前预检结果失败，请检查预检记录",
 		}}
 	}
 	// B15 #1: Check precheck expiration (default 24h, configurable via delivery.precheck_max_age).
@@ -605,15 +613,18 @@ func (s *Service) CheckPrecheckGate(ctx context.Context, envID, versionID string
 	// B15 #1: Verify precheck input_digest matches current version/plan/params/nodes/cluster state.
 	// Fail closed if the current digest cannot be computed.
 	curDigest, derr := s.ComputePrecheckInputDigest(ctx, envID, versionID)
+	if perr, ok := errors.AsType[*paramReadError](derr); ok {
+		return false, []httpx.GateViolation{{
+			Gate:    "params",
+			Code:    "params_unavailable",
+			Message: perr.Error(),
+		}}
+	}
 	if derr != nil || curDigest == "" {
-		msg := "无法计算预检输入摘要，禁止开始执行"
-		if derr != nil {
-			msg += "：" + derr.Error()
-		}
 		return false, []httpx.GateViolation{{
 			Gate:    "precheck",
 			Code:    "PRECHECK_DIGEST_ERROR",
-			Message: msg,
+			Message: "无法计算预检输入摘要，禁止开始执行",
 		}}
 	}
 	if strings.TrimSpace(run.InputDigest) != curDigest {
@@ -627,10 +638,15 @@ func (s *Service) CheckPrecheckGate(ctx context.Context, envID, versionID string
 		var violations []httpx.GateViolation
 		for _, it := range run.Items {
 			if it.Status == PrecheckFailed {
+				message := it.Message
+				// Older prechecks may contain raw parameter or driver diagnostics.
+				if it.Category == "params_valid" || it.Category == "connectivity_db" {
+					message = it.CheckName + "未通过，请检查现场参数"
+				}
 				violations = append(violations, httpx.GateViolation{
 					Gate:    "precheck",
 					Code:    strings.ToUpper(it.Category),
-					Message: it.Message,
+					Message: message,
 					Target:  it.TargetHost,
 				})
 			}

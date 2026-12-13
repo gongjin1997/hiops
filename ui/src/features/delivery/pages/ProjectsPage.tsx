@@ -268,7 +268,7 @@ export function ProjectsPage({ tab = "projects" }: { tab?: "projects" | "ledger"
         }}
         onSubmit={() => {
           if (!abandonTarget) return;
-          void abandon.mutateAsync({ id: abandonTarget.id, reason: abandonReason.trim() });
+          abandon.mutate({ id: abandonTarget.id, reason: abandonReason.trim() });
         }}
       >
         <div className={s.listBox}>

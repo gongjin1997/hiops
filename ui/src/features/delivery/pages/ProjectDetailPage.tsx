@@ -9,7 +9,7 @@ import { Mono, Person, Time } from "@/components/Display/Display";
 import { ObjectPanel } from "@/components/Info/Info";
 import { HStack, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
-import { useConfirm } from "@/components/Overlay/Confirm";
+import { ConfirmProvider, useConfirm } from "@/components/Overlay/Confirm";
 import { FormModal } from "@/components/Overlay/Forms";
 import { ErrorState } from "@/components/States/States";
 import { StatusDot, Tag } from "@/components/Status/Status";
@@ -17,12 +17,16 @@ import { StepTree } from "@/components/StepTree/StepTree";
 import { usePermissions } from "@/lib/auth";
 import { envApi, envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { formatDuration } from "@/lib/format";
-import { useAction } from "@/lib/query/action";
+import { errorText } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
 import { openStream } from "@/lib/request/stream";
 import { acceptanceReportUrl, deliveryKeys, executeProjectAction, useProject } from "../api";
+import { useProjectAction } from "../projectActions";
 import { ProjectStepBody } from "../sections/ProjectStepBody";
-import { findStepNode, flattenStepTree, leafStepKeys, neighborSteps, projectStatusTone } from "../util";
+import {
+  awaitingManualRemoval, findStepNode, flattenStepTree, leafStepKeys, neighborSteps,
+  projectAllows, projectPrechecks, projectReadOnly, projectStatusTone,
+} from "../util";
 import s from "../delivery.module.css";
 
 const D = msg.delivery;
@@ -30,9 +34,18 @@ const DT = D.detail;
 
 export function ProjectDetailPage() {
   const env = useRequiredEnvId();
+  const { id = "", step } = useParams<{ id: string; step?: string }>();
+  // 路由切换时连同二次确认一起卸载，避免旧弹窗向另一个工程提交。
+  return (
+    <ConfirmProvider key={JSON.stringify([env, id])}>
+      <ProjectWorkspace env={env} id={id} step={step} />
+    </ConfirmProvider>
+  );
+}
+
+function ProjectWorkspace({ env, id, step }: { env: string; id: string; step?: string }) {
   const { env: envObj } = useCurrentEnvironment();
   const prod = productionConfirmMeta(envObj, env);
-  const { id, step } = useParams<{ id: string; step?: string }>();
   const navigate = useNavigate();
   const perms = usePermissions(env);
   const confirm = useConfirm();
@@ -67,7 +80,7 @@ export function ProjectDetailPage() {
       }, 150);
     };
     const close = openStream(envApi(env, `/delivery/projects/${enc(id)}/events`), {
-      events: ["item.updated", "execution.terminal", "execution.started", "execution.retried", "verify.started", "verify.completed", "project.stopped", "project.accepted", "project.abandoned", "project.canceled"],
+      events: ["item.updated", "item.removed_confirmed", "execution.terminal", "execution.started", "execution.retried", "verify.started", "verify.completed", "project.stopped", "project.accepted", "project.abandoned", "project.canceled"],
       onEvent: scheduleRefresh,
     });
     return () => {
@@ -76,7 +89,8 @@ export function ProjectDetailPage() {
     };
   }, [env, id, streaming, qc]);
 
-  const act = useAction(
+  const act = useProjectAction(
+    env, id,
     (
       payload:
         | string
@@ -91,8 +105,8 @@ export function ProjectDetailPage() {
           },
     ) =>
       typeof payload === "string"
-        ? executeProjectAction(env, id ?? "", payload)
-        : executeProjectAction(env, id ?? "", payload.action, {
+        ? executeProjectAction(env, id, payload)
+        : executeProjectAction(env, id, payload.action, {
             useLatestParams: payload.useLatestParams,
             confirmEnvironment: payload.confirmEnvironment,
             overallTimeoutSeconds: payload.overallTimeoutSeconds,
@@ -101,7 +115,8 @@ export function ProjectDetailPage() {
             failureTolerancePercent: payload.failureTolerancePercent,
           }),
     {
-      invalidate: [deliveryKeys.project(env, id ?? ""), deliveryKeys.projects(env)],
+      invalidate: [deliveryKeys.projects(env), deliveryKeys.prechecks(env, id)],
+      errorToast: false,
       onSuccess: () => {
         setStartOpen(false);
         setStartBatchSize(undefined);
@@ -124,9 +139,17 @@ export function ProjectDetailPage() {
   const activeNode = useMemo(() => findStepNode(treeNodes, activeKey), [treeNodes, activeKey]);
   const neighbors = useMemo(() => neighborSteps(treeNodes, activeKey), [treeNodes, activeKey]);
   const treeItems = useMemo(
-    () => flattenStepTree(treeNodes, (k) => envHref(env, `delivery/projects/${enc(id ?? "")}/${enc(k)}`)),
+    () => flattenStepTree(treeNodes, (k) => envHref(env, `delivery/projects/${enc(id)}/${enc(k)}`)),
     [treeNodes, env, id],
   );
+  const checks = useMemo(() => project ? projectPrechecks(project) : null, [project]);
+  const canRun = canExec && !!project && !checks?.missing.length && !awaitingManualRemoval(project);
+  const canStart = canRun && projectAllows(project, "start");
+  const canRetry = canRun && projectAllows(project, "retry");
+  useEffect(() => {
+    if (!canStart) setStartOpen(false);
+    if (!canRetry) setRetryOpen(false);
+  }, [canStart, canRetry]);
 
   if (query.isLoading) {
     return (
@@ -136,11 +159,14 @@ export function ProjectDetailPage() {
       </SplitCard>
     );
   }
-  if (query.error || !project) {
+  if (query.error || !project || !checks) {
     return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
   }
 
-  const allowed = new Set(project.allowedActions ?? []);
+  const readOnly = projectReadOnly(project);
+  const { missing } = checks;
+  const formError = !prod.isProd && act.isError && typeof act.variables !== "string" &&
+    (act.variables.action === "start" ? startOpen || !canStart : retryOpen || !canRetry) ? errorText(act.error) : undefined;
   const primaryActions = (
     <HStack>
       {project.acceptanceReportId && (
@@ -148,7 +174,7 @@ export function ProjectDetailPage() {
           {DT.exportReport}
         </Button>
       )}
-      {canExec && allowed.has("stop") && (
+      {canExec && projectAllows(project, "stop") && (
         <Button
           danger
           loading={act.isPending}
@@ -165,7 +191,7 @@ export function ProjectDetailPage() {
           {DT.actions.stop}
         </Button>
       )}
-      {canWrite && allowed.has("replan") && (
+      {canExec && canWrite && projectAllows(project, "replan") && (
         <Button
           loading={act.isPending}
           onClick={() =>
@@ -181,11 +207,12 @@ export function ProjectDetailPage() {
           {DT.actions.replan}
         </Button>
       )}
-      {canExec && allowed.has("retry") && (
+      {canRetry && (
         <Button
           type="primary"
           loading={act.isPending}
           onClick={() => {
+            act.reset();
             setRetryUseLatest(false);
             setRetryOpen(true);
           }}
@@ -193,11 +220,12 @@ export function ProjectDetailPage() {
           {DT.actions.retry}
         </Button>
       )}
-      {canExec && allowed.has("start") && (
+      {canStart && (
         <Button
           type="primary"
           loading={act.isPending}
           onClick={() => {
+            act.reset();
             setStartTimeoutSec(project.suggestedTimeoutSeconds ?? 3600);
             setStartBatchSize(undefined);
             setStartMaxConc(undefined);
@@ -236,11 +264,15 @@ export function ProjectDetailPage() {
       </Pane>
 
       <Pane>
-        <CardHead title={activeNode?.label ?? project.name} sub={activeNode?.description} extra={primaryActions} line />
+        <CardHead title={activeNode?.label ?? project.name} sub={readOnly ? undefined : activeNode?.description} extra={primaryActions} line />
         <CardBody scroll>
           <VStack gap={16}>
-            {project.readOnly && <Notice type="info">{DT.readOnlyNote}</Notice>}
-            {activeNode?.gateReason && !activeNode.gateSatisfied && !project.readOnly && (
+            {readOnly && <Notice type="info">{DT.readOnlyNote}</Notice>}
+            {formError && !(startOpen && canStart) && !(retryOpen && canRetry) && <Notice type="error">{formError}</Notice>}
+            {!readOnly && missing.length > 0 && (
+              <Notice type="error">{D.precheck.missingVersion(missing.map((it) => msg.common.withNote(it.serviceName, it.targetKey)))}</Notice>
+            )}
+            {activeNode?.gateReason && !activeNode.gateSatisfied && !readOnly && (
               <Notice type="warning">{DT.gate(activeNode.gateReason)}</Notice>
             )}
             <ProjectStepBody
@@ -271,12 +303,14 @@ export function ProjectDetailPage() {
       </Pane>
 
       <FormModal
-        open={startOpen}
+        open={startOpen && canStart}
         title={DT.startTitle(project.name)}
         submitText={DT.actions.start}
         submitting={act.isPending}
-        onClose={() => setStartOpen(false)}
+        error={formError}
+        onClose={() => { setStartOpen(false); act.reset(); }}
         onSubmit={() => {
+          if (!canStart || act.isPending) return;
           const suggested = project.suggestedTimeoutSeconds ?? 3600;
           const chosen = Number.isFinite(startTimeoutSec) && startTimeoutSec >= 60 ? Math.round(startTimeoutSec) : suggested;
           const payload = {
@@ -297,7 +331,7 @@ export function ProjectDetailPage() {
             });
             return;
           }
-          void act.mutateAsync(payload);
+          act.mutate(payload);
         }}
       >
         <VStack gap={12}>
@@ -332,15 +366,18 @@ export function ProjectDetailPage() {
       </FormModal>
 
       <FormModal
-        open={retryOpen}
+        open={retryOpen && canRetry}
         title={DT.retryTitle}
         submitText={DT.actions.retry}
         submitting={act.isPending}
+        error={formError}
         onClose={() => {
+          act.reset();
           setRetryOpen(false);
           setRetryUseLatest(false);
         }}
         onSubmit={() => {
+          if (!canRetry || act.isPending) return;
           if (prod.isProd) {
             void confirm({
               title: DT.retryTitle,
@@ -351,7 +388,7 @@ export function ProjectDetailPage() {
             });
             return;
           }
-          void act.mutateAsync({ action: "retry", useLatestParams: retryUseLatest });
+          act.mutate({ action: "retry", useLatestParams: retryUseLatest });
         }}
       >
         <VStack gap={12}>

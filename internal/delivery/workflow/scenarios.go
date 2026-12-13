@@ -3,6 +3,7 @@ package workflow
 import (
 	"fmt"
 	"net/http"
+	"slices"
 
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
@@ -262,13 +263,23 @@ func GetScenarioDefinition(code string) (ScenarioDefinition, bool) {
 
 // EvalContext supplies live backend evidence used to compute step-tree status & gates.
 type EvalContext struct {
-	Project     Project
-	PlanItems   []PlanItem
-	Summary     ProjectSummary
-	Precheck    *site.PrecheckRun
-	ScriptsView *version.VersionScriptsView
-	ParamsValid bool
-	ParamErrors []string
+	Project        Project
+	PlanItems      []PlanItem
+	Summary        ProjectSummary
+	Precheck       *site.PrecheckRun
+	PrecheckOK     bool
+	PrecheckReason string
+	ScriptsView    *version.VersionScriptsView
+	ParamsValid    bool
+	ParamErrors    []string
+}
+
+const manualRemovalReason = "下线实例待人工确认，请核实后确认已下线"
+
+func pendingRemoval(items []PlanItem) bool {
+	return slices.ContainsFunc(items, func(it PlanItem) bool {
+		return it.Action == ActionRemove && it.ExecutionStatus == ExecStatusPendingManualConfirm && !it.Waived
+	})
 }
 
 // EvaluateStepTree evaluates the scenario's step tree purely from backend evidence.
@@ -305,10 +316,17 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 	hasPlan := len(ec.PlanItems) > 0 && ec.Project.PlanDigest != ""
 	// Z5: version scripts are auto-registered without approval gating.
 	scriptsOK := true
-	precheckOK := ec.Project.Scenario == ScenarioDialingTest || (ec.Precheck != nil && ec.Precheck.GateSatisfied)
+	precheckOK := ec.Project.Scenario == ScenarioDialingTest || ec.PrecheckOK || (ec.Precheck != nil && ec.Precheck.GateSatisfied)
 	execDone := ec.Summary.RunningItems == 0 && ec.Summary.FailedItems == 0 && ec.Summary.UnconfirmedItems == 0 &&
 		(ec.Summary.ExecutableItems == 0 || ec.Summary.SucceededItems+ec.Summary.WaivedItems >= ec.Summary.ExecutableItems)
 	checksDone := ec.Summary.ChecksFailed == 0 && ec.Summary.ChecksPending == 0
+	if ec.Project.Scenario == ScenarioRollback && ec.Project.Status == StatusAccepted {
+		node.Status, node.GateSatisfied = StepStatusDone, true
+		if ec.Summary.SucceededItems == 0 && node.Key != "scene_confirm" && node.Key != "accept" {
+			node.Status = StepStatusSkipped
+		}
+		return
+	}
 
 	switch node.Key {
 	case "scene_confirm":
@@ -336,6 +354,9 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 		if precheckOK {
 			node.Status = StepStatusDone
 			node.GateSatisfied = true
+		} else if ec.PrecheckReason != "" {
+			node.Status = StepStatusBlocked
+			node.GateReason = ec.PrecheckReason
 		} else if ec.Precheck == nil {
 			node.Status = StepStatusPending
 			node.GateSatisfied = false
@@ -346,7 +367,7 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 			node.GateReason = fmt.Sprintf("预检存在 %d 项未通过，请修复或带理由豁免", ec.Precheck.FailedCount)
 		}
 	case "prepare":
-		if scriptsOK && ec.ParamsValid && precheckOK {
+		if hasPlan && scriptsOK && ec.ParamsValid && precheckOK {
 			node.Status = StepStatusDone
 			node.GateSatisfied = true
 		} else if !hasPlan {
@@ -357,6 +378,8 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 			node.Status = StepStatusActive
 			node.GateSatisfied = false
 			switch {
+			case ec.PrecheckReason != "":
+				node.GateReason = ec.PrecheckReason
 			case !ec.ParamsValid:
 				node.GateReason = "现场参数校验未通过"
 			default:
@@ -371,6 +394,10 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 		case ec.Summary.FailedItems > 0 || ec.Summary.UnconfirmedItems > 0:
 			node.Status = StepStatusFailed
 			node.GateReason = fmt.Sprintf("存在 %d 项失败与 %d 项待核对", ec.Summary.FailedItems, ec.Summary.UnconfirmedItems)
+		case pendingRemoval(ec.PlanItems):
+			node.Status = StepStatusActive
+			node.GateReason = manualRemovalReason
+			node.ActionHint = manualRemovalReason
 		case ec.Summary.ExecutableItems > 0 && ec.Summary.SucceededItems+ec.Summary.WaivedItems >= ec.Summary.ExecutableItems:
 			node.Status = StepStatusDone
 			node.GateSatisfied = true
@@ -424,6 +451,10 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 		} else if ec.Summary.FailedItems > 0 || ec.Summary.UnconfirmedItems > 0 || ec.Summary.ChecksFailed > 0 {
 			node.Status = StepStatusFailed
 			node.GateReason = "存在未通过的部署项或检查项，请重试或带理由豁免"
+		} else if pendingRemoval(ec.PlanItems) {
+			node.Status = StepStatusActive
+			node.GateReason = manualRemovalReason
+			node.ActionHint = manualRemovalReason
 		} else {
 			node.Status = StepStatusPending
 			node.GateReason = "等待启动部署与调测"

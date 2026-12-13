@@ -48,6 +48,7 @@ export interface AcceptanceSnapshot {
   projectId?: string;
   projectName?: string;
   redactedParams?: RedactedParamEntry[];
+  rollbackVersions?: RollbackVersion[];
   scenario?: string;
   scenarioLabel?: string;
   version?: string;
@@ -977,6 +978,23 @@ export interface RevealParamResponse {
   id?: string;
   key?: string;
   value?: string;
+}
+
+export interface RollbackArtifact {
+  artifactId?: string;
+  name?: string;
+  serviceName?: string;
+  sha256?: string;
+  size?: number;
+  version?: string;
+}
+
+export interface RollbackVersion {
+  artifacts?: RollbackArtifact[];
+  manifestDigest?: string;
+  planItemIds?: string[];
+  version?: string;
+  versionId?: string;
 }
 
 export interface RunPrecheckRequest {

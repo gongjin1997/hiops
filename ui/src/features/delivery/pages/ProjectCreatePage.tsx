@@ -107,11 +107,6 @@ export function ProjectCreatePage() {
     },
   );
 
-  const submit = async () => {
-    const v = await form.validateFields();
-    await create.mutateAsync(v);
-  };
-
   return (
     <Card fill>
       <CardHead title={D.list.newProject} line />
@@ -168,7 +163,7 @@ export function ProjectCreatePage() {
             {C.notice}
           </Notice>
 
-          <Form form={form} layout="vertical">
+          <Form form={form} layout="vertical" onFinish={(values) => create.mutate(values)}>
             <Form.Item label={C.scenario}>
               <OptionCards label={C.scenario} columns={3} options={scenarioCards} value={scenario} onChange={setScenario} />
             </Form.Item>
@@ -235,7 +230,7 @@ export function ProjectCreatePage() {
       </CardBody>
       <CardFoot>
         <Button onClick={() => navigate(envHref(env, "delivery/projects"))}>{msg.common.cancel}</Button>
-        <Button type="primary" loading={create.isPending} onClick={() => void submit()}>
+        <Button type="primary" loading={create.isPending} onClick={() => form.submit()}>
           {C.submit}
         </Button>
       </CardFoot>
