@@ -1,0 +1,208 @@
+package k8s_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"hiops/internal/delivery/k8s"
+	"hiops/internal/execution"
+)
+
+// Fail the last PATCH after v2 has changed the ConfigMap and added a Secret.
+// A replacement by another owner and an accepted but incomplete DELETE must
+// both leave evidence that rollback is incomplete.
+func TestB24P520FailureRollbackPostgres(t *testing.T) {
+	ctx := t.Context()
+	fake := newFakeK8sServer("test-only")
+	defer fake.close()
+	var mode atomic.Value
+	mode.Store("")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _, name, _ := parseK8sResourceURL(r.URL.Path)
+		fault := mode.Load().(string)
+		if r.Method == http.MethodPatch && name == "reject" {
+			fake.mutateObject("Secret", "b24-ns", "extra", func(doc map[string]any) {
+				m := doc["metadata"].(map[string]any)
+				m["uid"], m["resourceVersion"] = "test-id", "42"
+				if fault == k8s.LabelService || fault == k8s.LabelEnv {
+					m["labels"].(map[string]any)[fault] = "other"
+				}
+			})
+			http.Error(w, "apply rejected", http.StatusConflict)
+			return
+		}
+		if r.Method == http.MethodDelete {
+			if fault == k8s.LabelService || fault == k8s.LabelEnv {
+				t.Error("DELETE requested for another owner")
+			}
+			if fault == "pending" {
+				w.WriteHeader(http.StatusAccepted)
+				return
+			}
+			if fault == "denied" {
+				http.Error(w, "delete denied", http.StatusForbidden)
+				return
+			}
+			var opts struct{ Preconditions map[string]string }
+			if json.NewDecoder(r.Body).Decode(&opts) != nil || opts.Preconditions["uid"] != "test-id" || opts.Preconditions["resourceVersion"] != "42" {
+				t.Error("DELETE missing ownership read preconditions")
+			}
+		}
+		fake.serve(w, r)
+	}))
+	defer server.Close()
+	h := newRolloutHarness(t, server.URL)
+	exec, _ := h.Server.ExecutionService().Registry.Get("containerDeploy")
+	dispatch := func(input json.RawMessage) execution.DispatchResult {
+		t.Helper()
+		res, err := exec.Dispatch(ctx, execution.DispatchRequest{EnvID: h.EnvID, RunID: "submit", StepInput: input})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	cfg, _, _ := strings.Cut(manifestV1, "---")
+	broken := strings.Replace(cfg, "ver: v1", "ver: v2", 1) + `---
+apiVersion: v1
+kind: Secret
+metadata: {name: extra}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: reject}
+`
+	first := dispatch(rolloutInput(t, h, broken))
+	if _, exists := fake.currentObject("Secret", "b24-ns", "extra"); !exists || !first.Done || first.Status != execution.StatusFailed || !strings.Contains(first.Message, "apply rejected") || strings.Contains(first.Message, "已自动") {
+		t.Fatalf("first installation did not preserve submitted objects: %s", first.Message)
+	}
+	fake.deleteObjectDirect("Secret", "b24-ns", "extra")
+	if res := dispatch(rolloutInput(t, h, cfg)); !res.Done || res.Status != execution.StatusSucceeded {
+		t.Fatal("cannot seed v1")
+	}
+	fake.mutateObject("ConfigMap", "b24-ns", "web-a-cfg", func(d map[string]any) {
+		d["metadata"].(map[string]any)["annotations"] = map[string]any{"third-party": "keep"}
+	})
+	input := rolloutInput(t, h, broken)
+	for _, tc := range []struct{ fault, detail string }{
+		{"", ""}, {k8s.LabelEnv, "归属"}, {k8s.LabelService, "归属"}, {"denied", "delete denied"}, {"pending", "未完成"},
+	} {
+		mode.Store(tc.fault)
+		res := dispatch(input)
+		var out k8s.ApplyResult
+		wantRollback := tc.detail == ""
+		if !res.Done || res.Status != execution.StatusFailed || json.Unmarshal(res.Output, &out) != nil || out.RolledBack != wantRollback ||
+			!strings.Contains(res.Message, "apply rejected") || !strings.Contains(res.Message, tc.detail) || strings.Contains(res.Message, "已自动") != wantRollback {
+			t.Errorf("fault=%q rolledBack=%t message=%s", tc.fault, out.RolledBack, res.Message)
+		}
+		cm, _ := fake.currentObject("ConfigMap", "b24-ns", "web-a-cfg")
+		if cm["data"].(map[string]any)["ver"] != "v1" || cm["metadata"].(map[string]any)["annotations"].(map[string]any)["third-party"] != "keep" {
+			t.Errorf("fault=%q lost v1 or third-party annotation", tc.fault)
+		}
+		if _, exists := fake.currentObject("Secret", "b24-ns", "extra"); exists == wantRollback {
+			t.Errorf("fault=%q extra exists=%t", tc.fault, exists)
+		}
+		fake.deleteObjectDirect("Secret", "b24-ns", "extra")
+	}
+}
+
+// A missing snapshot is expected during a first install. An unreadable
+// snapshot is a rollback error, including when stopping an in-flight rollout.
+func TestB24P520FailureSnapshotAndCancelPostgres(t *testing.T) {
+	ctx := t.Context()
+	fake := newFakeK8sServer("test-only")
+	defer fake.close()
+	fake.setStall(true)
+	h := newRolloutHarness(t, fake.srv.URL)
+	svc := h.Server.ExecutionService()
+	exec, _ := svc.Registry.Get("containerDeploy")
+	input := rolloutInput(t, h, manifestV1)
+	start := func() execution.Run {
+		t.Helper()
+		run, err := svc.CreateRun(ctx, execution.CreateRunRequest{EnvID: h.EnvID, Kind: execution.KindContainerDeploy, Steps: []execution.StepSpec{{Key: "web-a", ExecutorType: "containerDeploy", Input: input}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.AdvanceRun(ctx, run.ID); err != nil {
+			t.Fatal(err)
+		}
+		return run
+	}
+	finish := func(run execution.Run, cancel bool) execution.Target {
+		t.Helper()
+		if cancel {
+			if _, err := svc.CancelRun(ctx, h.EnvID, run.ID, execution.ResolutionInput{Rationale: "test"}); err != nil {
+				t.Fatal(err)
+			}
+		} else if _, err := h.DB.Exec(`UPDATE exec_targets SET receipt_json=jsonb_set(receipt_json,'{deadlineUnixMilli}','1') WHERE run_id=$1`, run.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.AdvanceRun(ctx, run.ID); err != nil {
+			t.Fatal(err)
+		}
+		got, err := svc.GetRun(ctx, h.EnvID, run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Steps[0].Targets[0]
+	}
+	first := finish(start(), false)
+	if _, ok := fake.currentObject("ConfigMap", "b24-ns", "web-a-cfg"); !ok || first.Status != execution.StatusFailed || !strings.Contains(first.ErrorMessage, "首次安装") {
+		t.Fatal("initial timeout lost the live object or the no-snapshot reason")
+	}
+	cfg, _, _ := strings.Cut(manifestV1, "---")
+	previous := rolloutInput(t, h, strings.Replace(cfg, "ver: v1", "ver: old", 1))
+	if res, err := exec.Dispatch(ctx, execution.DispatchRequest{EnvID: h.EnvID, RunID: "old", StepInput: previous}); err != nil || res.Status != execution.StatusSucceeded {
+		t.Fatalf("seed previous snapshot: %v", err)
+	}
+	canceled := finish(start(), true)
+	cm, _ := fake.currentObject("ConfigMap", "b24-ns", "web-a-cfg")
+	var restored k8s.ApplyResult
+	if canceled.Status != execution.StatusCancelled || json.Unmarshal(canceled.Output, &restored) != nil || !restored.RolledBack || cm["data"].(map[string]any)["ver"] != "old" {
+		t.Fatal("stop did not settle as cancelled with the previous ConfigMap")
+	}
+	if _, err := h.DB.Exec(`DELETE FROM delivery_k8s_applied_snapshots WHERE env_id=$1 AND service_name='web-a'`, h.EnvID); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, cancel := range []bool{false, true} {
+		run := start()
+		if _, err := h.DB.Exec(`INSERT INTO delivery_k8s_applied_snapshots(env_id,service_name,rendered_docs) VALUES($1,'web-a','{}')`, h.EnvID); err != nil {
+			t.Fatal(err)
+		}
+		target := finish(run, cancel)
+		expected := execution.StatusFailed
+		if cancel {
+			expected = execution.StatusCancelled
+		}
+		var out k8s.ApplyResult
+		if target.Status != expected || json.Unmarshal(target.Output, &out) != nil || out.RolledBack ||
+			!strings.Contains(target.Attempts[0].Message, "回滚失败") || !strings.Contains(target.Attempts[0].Message, "快照") {
+			t.Errorf("cancel=%t status=%s rollback=%v message=%s", cancel, target.Status, out.RolledBack, target.Attempts[0].Message)
+		}
+		if _, err := h.DB.Exec(`DELETE FROM delivery_k8s_applied_snapshots WHERE env_id=$1 AND service_name='web-a'`, h.EnvID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Reject snapshot persistence after readiness. It cannot be reported as success.
+	fake.setStall(false)
+	res, err := exec.Dispatch(ctx, execution.DispatchRequest{EnvID: h.EnvID, RunID: "no-write", StepInput: input})
+	if err != nil || res.Done {
+		t.Fatalf("dispatch: %v", err)
+	}
+	if _, err := h.DB.Exec(`ALTER TABLE delivery_k8s_applied_snapshots ADD CONSTRAINT test_write_error CHECK (false)`); err != nil {
+		t.Fatal(err)
+	}
+	ready, err := exec.Query(ctx, execution.QueryRequest{EnvID: h.EnvID, RunID: "no-write", Receipt: res.Receipt})
+	if err == nil || !strings.Contains(err.Error(), "test_write_error") || ready.Status == execution.StatusSucceeded {
+		t.Errorf("snapshot write failure ignored: %s err=%v", ready.Status, err)
+	}
+
+	saved, err := exec.Dispatch(ctx, execution.DispatchRequest{EnvID: h.EnvID, RunID: "no-write", StepInput: previous})
+	if err == nil || !strings.Contains(err.Error(), "test_write_error") || saved.Status == execution.StatusSucceeded {
+		t.Errorf("synchronous snapshot write failure ignored: %s err=%v", saved.Status, err)
+	}
+}

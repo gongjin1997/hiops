@@ -244,7 +244,7 @@ func (e *ContainerDeployExecutor) Dispatch(ctx context.Context, req execution.Di
 
 	// Non-workload manifests (ConfigMap/Service/Ingress only) settle immediately.
 	if len(workloads) == 0 {
-		_ = SaveAppliedSnapshot(ctx, e.DB, AppliedSnapshot{
+		if err := SaveAppliedSnapshot(ctx, e.DB, AppliedSnapshot{
 			EnvID:        envID,
 			ServiceName:  in.ServiceName,
 			RevisionID:   rev.ID,
@@ -252,7 +252,9 @@ func (e *ContainerDeployExecutor) Dispatch(ctx context.Context, req execution.Di
 			Namespace:    ns,
 			RenderedDocs: bundle.Docs,
 			AppliedRunID: req.RunID,
-		})
+		}); err != nil {
+			return execution.DispatchResult{}, fmt.Errorf("保存容器应用快照失败: %w", err)
+		}
 		rawOut, _ := json.Marshal(ApplyResult{
 			AppliedResources: appliedRes,
 			RewrittenImages:  bundle.RewrittenImages,
@@ -322,6 +324,35 @@ func (e *ContainerDeployExecutor) Dispatch(ctx context.Context, req execution.Di
 	}, nil
 }
 
+// HasPendingRollout distinguishes a pollable rollout from a lost or finished
+// attempt. Even after the receipt deadline, Query still has to finish rollback.
+func HasPendingRollout(run execution.Run) bool {
+	if run.Status != execution.StatusUnconfirmed || run.FinishedAt != nil {
+		return false
+	}
+	for _, step := range run.Steps {
+		if step.ExecutorType != "containerDeploy" || step.Status != execution.StatusUnconfirmed || step.FinishedAt != nil {
+			continue
+		}
+		for _, target := range step.Targets {
+			if target.Status != execution.StatusUnconfirmed || target.FinishedAt != nil || target.ExternalRef == "" || len(target.Attempts) == 0 {
+				continue
+			}
+			last := target.Attempts[len(target.Attempts)-1]
+			if last.AttemptNo != target.AttemptCount || last.Status != execution.StatusRunning || last.FinishedAt != nil || last.ExternalRef != target.ExternalRef {
+				continue
+			}
+			var r k8sRolloutReceipt
+			if json.Unmarshal(target.Receipt, &r) == nil && !r.Canceled && !r.RolledBack && r.ManagedByWorkflow &&
+				r.EnvID == run.EnvID && r.RunID == run.ID && r.ServiceName == target.ServiceName &&
+				r.DeadlineUnixMilli > 0 && len(r.Workloads) != 0 && len(r.RenderedDocs) != 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Query checks live rollout status in Kubernetes using the persisted receipt (restart-safe).
 // When rollout fails or exceeds deadline, rolls back the ENTIRE service to the last-known-good snapshot.
 func (e *ContainerDeployExecutor) Query(ctx context.Context, req execution.QueryRequest) (execution.QueryResult, error) {
@@ -367,7 +398,7 @@ func (e *ContainerDeployExecutor) Query(ctx context.Context, req execution.Query
 
 	ready, failedErr, live := CheckWorkloadsReadiness(ctx, cluster, receipt.Workloads)
 	if ready {
-		_ = SaveAppliedSnapshot(ctx, e.DB, AppliedSnapshot{
+		if err := SaveAppliedSnapshot(ctx, e.DB, AppliedSnapshot{
 			EnvID:        envID,
 			ServiceName:  receipt.ServiceName,
 			RevisionID:   receipt.RevisionID,
@@ -375,7 +406,9 @@ func (e *ContainerDeployExecutor) Query(ctx context.Context, req execution.Query
 			Namespace:    receipt.Namespace,
 			RenderedDocs: receipt.RenderedDocs,
 			AppliedRunID: receipt.RunID,
-		})
+		}); err != nil {
+			return execution.QueryResult{}, fmt.Errorf("保存容器应用快照失败: %w", err)
+		}
 		res := ApplyResult{
 			AppliedResources: receipt.AppliedResources,
 			RewrittenImages:  receipt.RewrittenImages,
@@ -409,12 +442,7 @@ func (e *ContainerDeployExecutor) Query(ctx context.Context, req execution.Query
 
 	timedOut := receipt.DeadlineUnixMilli > 0 && time.Now().UnixMilli() >= receipt.DeadlineUnixMilli
 	if failedErr != nil || timedOut {
-		prevSnap, hasPrev, _ := LoadAppliedSnapshot(ctx, e.DB, envID, receipt.ServiceName)
-		var prevDocs []map[string]any
-		if hasPrev {
-			prevDocs = prevSnap.RenderedDocs
-		}
-		rolledBack, rbErr := RollbackServiceObjects(ctx, cluster, prevDocs, receipt.RenderedDocs, receipt.Namespace)
+		rolledBack, rbErr := e.rollbackRollout(ctx, cluster, envID, receipt)
 		res := ApplyResult{
 			AppliedResources: receipt.AppliedResources,
 			RewrittenImages:  receipt.RewrittenImages,
@@ -430,12 +458,10 @@ func (e *ContainerDeployExecutor) Query(ctx context.Context, req execution.Query
 		} else {
 			msg = fmt.Sprintf("容器服务 %s 滚动发布超时未就绪", receipt.ServiceName)
 		}
-		if hasPrev {
-			if rolledBack {
-				msg += "，已自动将整个服务回滚至上一次成功的渲染结果"
-			} else if rbErr != nil {
-				msg += "，整服务自动回滚失败：" + rbErr.Error()
-			}
+		if rbErr != nil {
+			msg += "，整服务自动回滚失败：" + rbErr.Error()
+		} else if rolledBack {
+			msg += "，已自动将整个服务回滚至上一次成功的渲染结果"
 		} else {
 			msg += "（首次安装无上一成功快照，保留对象以便排查后重试）"
 		}
@@ -452,6 +478,17 @@ func (e *ContainerDeployExecutor) Query(ctx context.Context, req execution.Query
 		Status:  execution.StatusRunning,
 		Message: fmt.Sprintf("等待容器服务 %s 滚动就绪（当前 %d/%d）", receipt.ServiceName, safeReady(live), safeDesired(live)),
 	}, nil
+}
+
+func (e *ContainerDeployExecutor) rollbackRollout(ctx context.Context, cluster environment.ResolvedK8sCluster, envID string, receipt k8sRolloutReceipt) (bool, error) {
+	prev, found, err := LoadAppliedSnapshot(ctx, e.DB, envID, receipt.ServiceName)
+	if err != nil {
+		return false, fmt.Errorf("读取上一次成功快照失败: %w", err)
+	}
+	if !found {
+		return false, nil
+	}
+	return RollbackServiceObjects(ctx, cluster, prev.RenderedDocs, receipt.RenderedDocs, receipt.Namespace)
 }
 
 // Cancel stops an in-flight container rollout, rolls back the ENTIRE service to the
@@ -487,25 +524,25 @@ func (e *ContainerDeployExecutor) cancelRollout(ctx context.Context, req executi
 	var rolledBack bool
 	msg := baseMsg
 	if ok {
-		prevSnap, hasPrev, _ := LoadAppliedSnapshot(ctx, e.DB, envID, receipt.ServiceName)
-		if hasPrev && len(prevSnap.RenderedDocs) > 0 {
-			rb, rbErr := RollbackServiceObjects(ctx, cluster, prevSnap.RenderedDocs, receipt.RenderedDocs, receipt.Namespace)
-			rolledBack = rb
-			if rb {
-				msg = baseMsg + "并将整个服务回滚至上一次成功的渲染结果"
-			} else if rbErr != nil {
-				msg = baseMsg + "，但自动回滚失败：" + rbErr.Error()
-			}
+		var rbErr error
+		rolledBack, rbErr = e.rollbackRollout(ctx, cluster, envID, receipt)
+		if rbErr != nil {
+			msg += "，但自动回滚失败：" + rbErr.Error()
+		} else if rolledBack {
+			msg += "并将整个服务回滚至上一次成功的渲染结果"
 		} else {
-			msg = baseMsg + "（首次部署无上一成功快照，保留当前对象）"
+			msg += "（首次部署无上一成功快照，保留当前对象）"
 		}
+	} else {
+		msg += "，但自动回滚失败：当前环境尚未配置已启用的 Kubernetes 集群集成（k8s_cluster）"
 	}
 	receipt.Canceled = true
 	receipt.RolledBack = rolledBack
 	receipt.CancelMessage = msg
 	updatedReceipt, _ := json.Marshal(receipt)
 	if e.DB != nil && strings.TrimSpace(req.TargetID) != "" {
-		_, _ = e.DB.ExecContext(ctx, `UPDATE exec_targets SET receipt_json=$2, updated_at=now() WHERE id=$1`, req.TargetID, string(updatedReceipt))
+		_, err = e.DB.ExecContext(ctx, `UPDATE exec_targets SET receipt_json=$2, updated_at=now() WHERE id=$1`, req.TargetID, string(updatedReceipt))
+		return err
 	}
 	return nil
 }

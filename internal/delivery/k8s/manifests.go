@@ -823,7 +823,12 @@ FROM delivery_k8s_applied_snapshots WHERE env_id=$1 AND service_name=$2`, envID,
 	if err != nil {
 		return AppliedSnapshot{}, false, err
 	}
-	_ = json.Unmarshal(rawDocs, &snap.RenderedDocs)
+	if err := json.Unmarshal(rawDocs, &snap.RenderedDocs); err != nil {
+		return AppliedSnapshot{}, false, fmt.Errorf("解析容器应用快照失败: %w", err)
+	}
+	if len(snap.RenderedDocs) == 0 {
+		return AppliedSnapshot{}, false, errors.New("容器应用快照缺少渲染对象")
+	}
 	snap.UpdatedAt = snap.UpdatedAt.UTC()
 	return snap, true, nil
 }

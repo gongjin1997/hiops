@@ -1419,6 +1419,11 @@ func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) er
 			}
 		case execution.StatusFailed, execution.StatusUnconfirmed, execution.StatusManualIntervention, execution.StatusCancelled:
 			nextStatus = StatusFailed
+			// The kernel deadline starts before SSA. A container receipt can
+			// still be polling or rolling back when the run becomes unconfirmed.
+			if k8s.HasPendingRollout(run) {
+				nextStatus = StatusRunning
+			}
 			nextStep = "deploy_run"
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects SET status=$3, current_step=$4, updated_at=now() WHERE env_id=$1 AND id=$2 AND status='running'`,

@@ -156,8 +156,12 @@ func ApplyRenderedObjects(
 		kind, ns, name := docIdentity(doc, defaultNS)
 		applied, err := applyResourceSSA(ctx, client, cluster, kind, ns, name, doc)
 		if err != nil {
-			rb, _ := RollbackServiceObjects(ctx, cluster, prevDocs, appliedSoFar, defaultNS)
-			return appliedResources, workloads, rb, fmt.Errorf("应用 Kubernetes 资源 %s/%s 失败: %w", kind, name, err)
+			rb, rbErr := RollbackServiceObjects(ctx, cluster, prevDocs, appliedSoFar, defaultNS)
+			applyErr = fmt.Errorf("应用 Kubernetes 资源 %s/%s 失败: %w", kind, name, err)
+			if rbErr != nil {
+				applyErr = fmt.Errorf("%w，整服务自动回滚失败：%w", applyErr, rbErr)
+			}
+			return appliedResources, workloads, rb, applyErr
 		}
 		appliedSoFar = append(appliedSoFar, doc)
 		appliedResources = append(appliedResources, docKey(kind, ns, name))
@@ -296,7 +300,7 @@ func RollbackServiceObjects(
 		if prevKeys[docKey(kind, ns, name)] {
 			continue
 		}
-		if err := deleteResource(ctx, client, cluster, kind, ns, name); err != nil && firstErr == nil {
+		if err := deleteOwnedResource(ctx, client, cluster, kind, ns, name, doc); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
@@ -490,15 +494,40 @@ func applyResourceSSA(ctx context.Context, client *http.Client, cluster environm
 	return out, nil
 }
 
-func deleteResource(ctx context.Context, client *http.Client, cluster environment.ResolvedK8sCluster, kind, ns, name string) error {
+func deleteOwnedResource(ctx context.Context, client *http.Client, cluster environment.ResolvedK8sCluster, kind, ns, name string, rendered map[string]any) error {
+	live, exists, err := getResource(ctx, client, cluster, kind, ns, name)
+	if err != nil || !exists {
+		return err
+	}
+	meta, _ := live["metadata"].(map[string]any)
+	labels, _ := meta["labels"].(map[string]any)
+	wantMeta, _ := rendered["metadata"].(map[string]any)
+	wantLabels, _ := wantMeta["labels"].(map[string]any)
+	for _, key := range []string{LabelEnv, LabelService} {
+		if want, _ := wantLabels[key].(string); want == "" || labels[key] != want {
+			return fmt.Errorf("资源 %s/%s 的环境或服务归属不符，已保留", kind, name)
+		}
+	}
+	// Bind DELETE to the object whose labels were checked, including changes of ownership.
+	preconditions := map[string]string{}
+	for _, key := range []string{"uid", "resourceVersion"} {
+		if value, _ := meta[key].(string); value != "" {
+			preconditions[key] = value
+		}
+	}
+	body, err := json.Marshal(map[string]any{"preconditions": preconditions})
+	if err != nil {
+		return err
+	}
 	coll, err := ResourceCollectionPath(kind, ns)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, cluster.APIServer+coll+"/"+name, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, cluster.APIServer+coll+"/"+name, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
+	req.Header.Set("Content-Type", "application/json")
 	if cluster.BearerToken != "" {
 		req.Header.Set("Authorization", "Bearer "+cluster.BearerToken)
 	}
@@ -513,6 +542,11 @@ func deleteResource(ctx context.Context, client *http.Client, cluster environmen
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("K8s DELETE %s/%s 返回 HTTP %d: %s", kind, name, resp.StatusCode, string(raw))
+	}
+	if _, exists, err := getResource(ctx, client, cluster, kind, ns, name); err != nil {
+		return err
+	} else if exists {
+		return fmt.Errorf("资源 %s/%s 删除未完成", kind, name)
 	}
 	return nil
 }
