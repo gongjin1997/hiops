@@ -333,6 +333,10 @@ func TestB16AuditStaleImportingCleanupOnStartupAndReimportPostgres(t *testing.T)
 	if err := os.WriteFile(filepath.Join(staleFinalDir, "stale.bin"), []byte("stale"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// A product/version path alone cannot prove ownership in a shared store.
+	for _, dir := range []string{staleStageDir, staleFinalDir} {
+		markInterrupted(t, h.DB, dir, staleID)
+	}
 
 	pv, err := svc.ImportManifestV2(ctx, version.ImportRequest{ManifestRelPath: rel}, "u1", "admin", "user")
 	if err != nil {
@@ -354,18 +358,21 @@ func TestB16AuditStaleImportingCleanupOnStartupAndReimportPostgres(t *testing.T)
 		"product":       "b16-recover-prod",
 		"name":          "正在引入测试",
 		"version":       "2.0.0",
+		"artifactory": []map[string]any{
+			{"id": "art-1", "type": "package", "path": "/app.bin", "checksum_sha256": sha256Hex(art)},
+		},
 		"services": []map[string]any{
 			{"name": "app-svc", "app": "b16-recover-prod", "tier": "M2", "deployMode": "none", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
-	}, map[string]string{})
+	}, map[string]string{"/app.bin": art})
 	freshID := "fresh-importing-row-2"
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_product_versions(
  id, product, name, version, format_version, scope, env_id, status, manifest_sha256, manifest_json, created_by, created_at
 ) VALUES($1,'b16-recover-prod','正在引入测试','2.0.0',2,'platform','','importing','feedbeef','{}','u1', now() - interval '5 minutes')`, freshID); err != nil {
 		t.Fatalf("seed fresh importing row: %v", err)
 	}
-	if _, err := svc.ImportManifestV2(ctx, version.ImportRequest{ManifestRelPath: rel2}, "u1", "admin", "user"); err == nil {
-		t.Fatalf("B16 audit: expected fresh (<1h) importing row to reject concurrent re-import")
+	if _, err := svc.ImportManifestV2(ctx, version.ImportRequest{ManifestRelPath: rel2}, "u1", "admin", "user"); err == nil || !strings.Contains(err.Error(), "正在引入") {
+		t.Fatalf("B16 audit: expected fresh (<1h) importing row to reject concurrent re-import, got %v", err)
 	}
 
 	// 3. Startup cleanup (CleanupStaleImports) deletes >1h importing row + dirs and leaves fresh (<1h) row intact.
@@ -382,6 +389,9 @@ func TestB16AuditStaleImportingCleanupOnStartupAndReimportPostgres(t *testing.T)
 	}
 	if err := os.MkdirAll(staleFinal3, 0o755); err != nil {
 		t.Fatal(err)
+	}
+	for _, dir := range []string{staleStage3, staleFinal3} {
+		markInterrupted(t, h.DB, dir, staleID3)
 	}
 	cleaned, err := svc.CleanupStaleImports(ctx)
 	if err != nil {

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -46,7 +47,7 @@ type Options struct {
 	OnBeforeCopyArtifact func(index int, a ArtifactEntry) error
 	// OnVersionImported is an optional hook invoked after a Manifest v2 product version finishes importing (P5-20 #4).
 	OnVersionImported func(ctx context.Context, pv ProductVersion, actorID string) error
-	// StaleImportingTTL controls when an interrupted status='importing' record is eligible for automatic cleanup (default 1h, B16).
+	// StaleImportingTTL applies only to reservations without a known owner (default 1h).
 	StaleImportingTTL time.Duration
 }
 
@@ -70,7 +71,7 @@ type Service struct {
 	OnBeforeCopyArtifact func(index int, a ArtifactEntry) error
 	// OnVersionImported is an optional hook invoked after a Manifest v2 product version finishes importing (P5-20 #4).
 	OnVersionImported func(ctx context.Context, pv ProductVersion, actorID string) error
-	// StaleImportingTTL controls when an interrupted status='importing' record is eligible for automatic cleanup (default 1h, B16).
+	// StaleImportingTTL applies only to reservations without a known owner (default 1h).
 	StaleImportingTTL time.Duration
 }
 
@@ -99,83 +100,6 @@ func (s *Service) staleImportingTTL() time.Duration {
 		return s.StaleImportingTTL
 	}
 	return time.Hour
-}
-
-// CleanupStaleImports removes interrupted status='importing' rows older than StaleImportingTTL
-// (default 1 hour) along with their staging and target directories (B16).
-func (s *Service) CleanupStaleImports(ctx context.Context) (int, error) {
-	if s == nil || s.DB == nil {
-		return 0, nil
-	}
-	cutoff := time.Now().Add(-s.staleImportingTTL())
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, product, version
-FROM delivery_product_versions
-WHERE status='importing' AND created_at < $1
-ORDER BY created_at ASC`, cutoff)
-	if err != nil {
-		return 0, err
-	}
-	type staleRow struct{ id, product, version string }
-	var stale []staleRow
-	for rows.Next() {
-		var r staleRow
-		if serr := rows.Scan(&r.id, &r.product, &r.version); serr != nil {
-			rows.Close()
-			return 0, serr
-		}
-		stale = append(stale, r)
-	}
-	if rerr := rows.Err(); rerr != nil {
-		rows.Close()
-		return 0, rerr
-	}
-	rows.Close()
-
-	storeBase := strings.TrimSpace(s.ArtifactStoreRoot)
-	cleaned := 0
-	for _, r := range stale {
-		if storeBase != "" {
-			_ = os.RemoveAll(filepath.Join(storeBase, "versions", ".staging", r.id))
-			_ = os.RemoveAll(filepath.Join(storeBase, "versions", r.product, r.version))
-		}
-		res, derr := s.DB.ExecContext(ctx, `DELETE FROM delivery_product_versions WHERE id=$1 AND status='importing'`, r.id)
-		if derr != nil {
-			return cleaned, derr
-		}
-		if n, _ := res.RowsAffected(); n > 0 {
-			cleaned++
-		}
-	}
-	return cleaned, nil
-}
-
-func (s *Service) cleanupStaleImportForVersion(ctx context.Context, storeBase, product, ver string) (bool, error) {
-	if s == nil || s.DB == nil {
-		return false, nil
-	}
-	var existingID string
-	var createdAt time.Time
-	err := s.DB.QueryRowContext(ctx, `SELECT id, created_at
-FROM delivery_product_versions
-WHERE scope=$1 AND env_id='' AND product=$2 AND version=$3 AND status='importing'
-LIMIT 1`, ScopePlatform, product, ver).Scan(&existingID, &createdAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if time.Since(createdAt) < s.staleImportingTTL() {
-		return false, fmt.Errorf("产品版本 %s@%s 正在引入中，请勿重复提交", product, ver)
-	}
-	if storeBase != "" {
-		_ = os.RemoveAll(filepath.Join(storeBase, "versions", ".staging", existingID))
-		_ = os.RemoveAll(filepath.Join(storeBase, "versions", product, ver))
-	}
-	if _, derr := s.DB.ExecContext(ctx, `DELETE FROM delivery_product_versions WHERE id=$1 AND status='importing'`, existingID); derr != nil {
-		return false, derr
-	}
-	return true, nil
 }
 
 // ImportManifestV2 imports an immutable platform-level Product Version from KitRoot:
@@ -302,11 +226,18 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 		}
 	}
 
-	// B16 audit: Clean up any stale (>1h) interrupted status='importing' row and its leftover
-	// staging/target directories for this (product, version) before reserving the new import.
-	cleanedStale, cerr := s.cleanupStaleImportForVersion(ctx, storeBase, manifest.Product, manifest.Version)
-	if cerr != nil {
-		return ProductVersion{}, cerr
+	// Both phases and recovery use the same PostgreSQL session and store lock.
+	lock, err := s.lockImport(ctx, storeBase, manifest.Product, manifest.Version)
+	if errors.Is(err, errImportBusy) {
+		return ProductVersion{}, fmt.Errorf("产品版本 %s@%s %w", manifest.Product, manifest.Version, err)
+	}
+	if err != nil {
+		return ProductVersion{}, err
+	}
+	defer lock.close()
+	cleanedStale, err := lock.recoverImport(ctx, "", s.staleImportingTTL())
+	if err != nil {
+		return ProductVersion{}, err
 	}
 
 	// B16 #1: Phase 1 — Reserve unique version row in DB with status='importing' FIRST
@@ -320,7 +251,7 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	if len(manifest.Connections) == 0 {
 		connectionsJSON = []byte("[]")
 	}
-	tx1, err := s.DB.BeginTx(ctx, nil)
+	tx1, err := lock.conn.BeginTx(ctx, nil)
 	if err != nil {
 		return ProductVersion{}, err
 	}
@@ -338,27 +269,29 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 		}
 		return ProductVersion{}, err
 	}
+	if err := lock.checkTarget(); err != nil {
+		return ProductVersion{}, err
+	}
+	if err := lock.claim(verID); err != nil {
+		return ProductVersion{}, err
+	}
 	if err := tx1.Commit(); err != nil {
 		return ProductVersion{}, err
 	}
 
 	stagingDir := filepath.Join(storeBase, "versions", ".staging", verID)
 	finalDir := filepath.Join(storeBase, "versions", manifest.Product, manifest.Version)
-	renamedFinal := false
-	committedReady := false
 	defer func() {
-		if !committedReady {
-			_ = os.RemoveAll(stagingDir)
-			if renamedFinal {
-				_ = os.RemoveAll(finalDir)
+		if lock.conn != nil {
+			cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if _, e := lock.recoverImport(cleanup, verID, s.staleImportingTTL()); e != nil {
+				slog.Warn("版本引入失败，保留现场供启动或重试时恢复", "id", verID, "error", e)
 			}
-			_, _ = s.DB.ExecContext(context.Background(), `DELETE FROM delivery_product_versions WHERE id=$1 AND status='importing'`, verID)
 		}
 	}()
-
-	// B16 #1.5: Refuse if target directory already exists on disk (e.g. leftover from a crash).
-	if _, serr := os.Stat(finalDir); serr == nil {
-		return ProductVersion{}, fmt.Errorf("版本目标目录已存在，请管理员检查后处理，禁止覆盖：%s", finalDir)
+	if err := lock.stage(verID); err != nil {
+		return ProductVersion{}, err
 	}
 
 	// B16 #1.2: Stream-verify & copy all artifacts into stagingDir (O(1) RAM, rejects 1-byte tamper!).
@@ -407,33 +340,19 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 		}
 	}
 
-	// B16 #1.3: Atomically rename stagingDir -> finalDir on the same filesystem!
-	if err := os.MkdirAll(filepath.Dir(finalDir), 0o755); err != nil {
-		return ProductVersion{}, fmt.Errorf("创建版本库目录失败: %w", err)
-	}
-	if _, serr := os.Stat(finalDir); serr == nil {
-		return ProductVersion{}, fmt.Errorf("版本目标目录已存在，请管理员检查后处理，禁止覆盖：%s", finalDir)
-	}
-	if _, serr := os.Stat(stagingDir); os.IsNotExist(serr) {
-		if err := os.MkdirAll(stagingDir, 0o755); err != nil {
-			return ProductVersion{}, fmt.Errorf("创建版本暂存目录失败: %w", err)
-		}
-	}
-	if err := os.Rename(stagingDir, finalDir); err != nil {
-		return ProductVersion{}, fmt.Errorf("原子提交版本目录失败: %w", err)
-	}
-	renamedFinal = true
-	for i := range manifest.Artifactory {
-		a := &manifest.Artifactory[i]
-		a.StorageLocation = filepath.Join(finalDir, a.ID+"-"+filepath.Base(a.Path))
-	}
-
-	// Phase 2 DB tx: insert child tables + delivery_version_files and flip status -> 'ready'.
-	tx, err := s.DB.BeginTx(ctx, nil)
+	// Begin phase two on the owning session before touching the shared target.
+	tx, err := lock.conn.BeginTx(ctx, nil)
 	if err != nil {
 		return ProductVersion{}, err
 	}
 	defer tx.Rollback()
+	if err := lock.publish(ctx, tx, verID); err != nil {
+		return ProductVersion{}, err
+	}
+	for i := range manifest.Artifactory {
+		a := &manifest.Artifactory[i]
+		a.StorageLocation = filepath.Join(finalDir, a.ID+"-"+filepath.Base(a.Path))
+	}
 
 	for pos, svc := range manifest.Services {
 		depsJSON, _ := json.Marshal(svc.DependsOn)
@@ -522,14 +441,25 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 		}
 	}
 
-	if _, err := tx.ExecContext(ctx, `UPDATE delivery_product_versions SET status='ready' WHERE id=$1`, verID); err != nil {
+	if err := tx.QueryRowContext(ctx, `UPDATE delivery_product_versions SET status='ready'
+WHERE id=$1 AND status='importing' RETURNING id`, verID).Scan(&verID); err != nil {
 		return ProductVersion{}, err
 	}
-
+	if err := lock.verifyOwner(verID); err != nil {
+		return ProductVersion{}, err
+	}
+	if err := lock.verifyDirectory(filepath.Join(manifest.Product, manifest.Version), verID); err != nil {
+		return ProductVersion{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return ProductVersion{}, err
 	}
-	committedReady = true
+	// A completed directory is never eligible for crash recovery, even if a
+	// stale database snapshot is restored against the same store.
+	if err := lock.root.Remove(filepath.Join(manifest.Product, manifest.Version, lock.marker(verID))); err != nil {
+		slog.Warn("版本已引入，移除暂存标记失败", "id", verID, "error", err)
+	}
+	lock.close() // Return the connection before audit, hooks or reads from the pool.
 	s.recordPlatformAudit(ctx, actorID, actorName, actorType, "product_version.import", verID, map[string]any{
 		"product":        manifest.Product,
 		"version":        manifest.Version,

@@ -195,6 +195,10 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		if a.ID == "" {
 			return ManifestV2{}, "", false, fmt.Errorf("artifactory[%d] 缺少 id", i)
 		}
+		// IDs become file name prefixes inside the private staging directory.
+		if strings.ContainsAny(a.ID, "/\\\x00") {
+			return ManifestV2{}, "", false, fmt.Errorf("artifactory[%d] 的 id 不能包含路径分隔符或空字符", i)
+		}
 		if _, dup := artByID[a.ID]; dup {
 			return ManifestV2{}, "", false, fmt.Errorf("artifactory 存在重复 id: %s", a.ID)
 		}
