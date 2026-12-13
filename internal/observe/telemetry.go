@@ -15,6 +15,7 @@ import (
 	"hiops/internal/httpx"
 
 	"hiops/internal/iam/perm"
+	"hiops/internal/ops/executions"
 	"hiops/internal/store"
 )
 
@@ -39,6 +40,7 @@ CREATE TABLE IF NOT EXISTS incident_history(
 // Service owns telemetry, incident tracking, service checks, and environment overview handlers.
 type Service struct {
 	DB                *sql.DB
+	Trends            executions.TrendService
 	OpenEnvDB         func(ctx context.Context, envID string) (*sql.DB, error)
 	Routes            *httpx.RouteRegistry
 	LegacyAPIV1Prefix string

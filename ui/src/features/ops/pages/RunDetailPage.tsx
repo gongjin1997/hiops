@@ -1,8 +1,9 @@
 // 执行记录详情（DESIGN.md 7.10，P7）：展示统一执行内核的步骤与目标主机状态，支持终止、重试与待核对目标的人工确认/放弃。
 import { useState } from "react";
-import { useParams } from "react-router";
+import { useParams, useSearchParams } from "react-router";
 import { Button, Skeleton } from "antd";
 import { msg } from "@/i18n";
+import { NotFound, RequirePerm } from "@/components/Guard/Guard";
 import { CardBody, CardHead, Pane, SplitCard } from "@/components/Card/Card";
 import { DataTable, LOADED, RowActions, type Column } from "@/components/DataTable/DataTable";
 import { Mono, Person, Time } from "@/components/Display/Display";
@@ -16,6 +17,8 @@ import { usePermissions } from "@/lib/auth";
 import { useRequiredEnvId } from "@/lib/env";
 import { useAction } from "@/lib/query/action";
 import { executeKernelAction, opsKeys, useExecutionRun, type KernelRunTarget } from "../api";
+import { isRecordType, validRunId } from "@/lib/executions/links";
+import { CheckDetail, RecordDetail } from "./RecordDetail";
 import { execStatusTone } from "../util";
 import s from "../ops.module.css";
 
@@ -27,6 +30,19 @@ type KernelAction = "cancel" | "retry" | "reconcile" | "confirm-succeeded" | "ab
 export function RunDetailPage() {
   const env = useRequiredEnvId();
   const { id } = useParams<{ id: string }>();
+  const [params] = useSearchParams();
+  const sources = params.getAll("source");
+  if (!id || !validRunId(id) || sources.length > 1) return <NotFound />;
+  if (!sources.length) return <KernelDetail key={id} env={env} id={id} />;
+  const source = sources[0];
+  if (source === "check") {
+    return <RequirePerm any={["observe.metric:read"]}><CheckDetail env={env} id={id} /></RequirePerm>;
+  }
+  if (!isRecordType(source)) return <NotFound />;
+  return <RecordDetail env={env} id={id} type={source} />;
+}
+
+function KernelDetail({ env, id }: { env: string; id: string }) {
   const perms = usePermissions(env);
   const canControl = perms.has("deploy.stack:execute") || perms.has("ops.command:execute");
 
@@ -37,9 +53,9 @@ export function RunDetailPage() {
 
   const act = useAction(
     ({ action, targetId, stepId, text }: { action: KernelAction; targetId?: string; stepId?: string; text?: string }) =>
-      executeKernelAction(env, id ?? "", action, { targetId, stepId, rationale: text }),
+      executeKernelAction(env, id, action, { targetId, stepId, rationale: text }),
     {
-      invalidate: [opsKeys.execution(env, id ?? "")],
+      invalidate: [opsKeys.execution(env, id)],
       success: D.actionDone,
       onSuccess: () => setModal(null),
     },

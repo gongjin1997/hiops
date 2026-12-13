@@ -1,7 +1,7 @@
-// 运维总览（DESIGN.md 7.2，P8）：现场准备卡 + 四张统计卡 + 左宽右窄两列（待我处理、最近工程 / 近 14 天趋势、节点健康蜂窝图）。
+// 运维总览（DESIGN.md 7.2，P8）：四张统计卡 + 左宽右窄两列（待我处理、最近工程 / 近 14 天趋势、节点健康蜂窝图）。
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { Button } from "antd";
+import { Button, Skeleton } from "antd";
 import { AlertTriangle, CheckCircle2, ClipboardCheck, ShieldAlert } from "lucide-react";
 import { msg } from "@/i18n";
 import { Card, CardBody, CardHead, CardScroll, Stack } from "@/components/Card/Card";
@@ -11,8 +11,9 @@ import { Time } from "@/components/Display/Display";
 import { HexGrid, HexLegend, hexSizeFor, type HexGroup, type HexItem } from "@/components/Hex/HexGrid";
 import { ListRow, StatRow, StatTile, Trend } from "@/components/Info/Info";
 import { StageBar } from "@/components/Progress/Progress";
-import { EmptyState } from "@/components/States/States";
+import { EmptyState, ErrorState, ForbiddenState } from "@/components/States/States";
 import { StatusDot, StatusTag } from "@/components/Status/Status";
+import { executionHref } from "@/lib/executions/links";
 import { usePermissions } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { formatNumber } from "@/lib/format";
@@ -23,10 +24,10 @@ import {
   useHomeBusiness,
   useHomeHosts,
   useHomeIncidents,
-  useHomeOverview,
   useHomeProjects,
   type HomeProject,
 } from "../api";
+import { activateSpace, dayLink, executionTrend, failedTile, useExecutionOverview } from "@/lib/executions/overview";
 import s from "../home.module.css";
 
 const H = msg.home;
@@ -73,7 +74,7 @@ export function HomePage() {
   const canExecRead = perms.has("ops.record:read");
   const canWriteAnything = canDeliveryWrite || canHostsWrite || perms.has("observe.alert:handle");
 
-  const overview = useHomeOverview(env, canObserve);
+  const overview = useExecutionOverview(env, canObserve);
   const business = useHomeBusiness(env, canObserve);
   const projects = useHomeProjects(env, canDelivery);
   const incidents = useHomeIncidents(env, canObserve);
@@ -123,26 +124,7 @@ export function HomePage() {
     return { total: list.length, counts, groups };
   }, [hosts.data, alertNodeIds]);
 
-  // 近 14 天趋势与近 7 天失败对比
-  const trendStats = useMemo(() => {
-    const days = overview.data?.days ?? [];
-    const total14 = days.reduce((a, d) => a + d.total, 0);
-    const done14 = days.reduce((a, d) => a + d.done, 0);
-    // 后端每天都带 failed；旧版本没有这个字段时不算对比，免得显示“—”又写“持平”。
-    const hasFailed = days.length > 0 && days.every((d) => typeof d.failed === "number");
-    const last7Failed = days.slice(-7).reduce((a, d) => a + (d.failed ?? 0), 0);
-    const prev7Failed = days.slice(0, Math.max(0, days.length - 7)).reduce((a, d) => a + (d.failed ?? 0), 0);
-    return {
-      values: days.map((d) => d.total),
-      startLabel: days[0]?.day.slice(5),
-      endLabel: days[days.length - 1]?.day.slice(5),
-      total14,
-      done14,
-      hasFailed,
-      last7Failed,
-      failedDelta: last7Failed - prev7Failed,
-    };
-  }, [overview.data]);
+  const trend = executionTrend(canObserve && !overview.error ? overview.data?.days : undefined);
 
   // 待我处理 / 需要关注（最多 5 条）
   const attentionList = useMemo(() => {
@@ -152,17 +134,17 @@ export function HomePage() {
       tone: Tone;
       title: string;
       at: string;
-      to: string;
+      to?: string;
     }[] = [];
     for (const ex of executions.data ?? []) {
       const manual = ex.status === "manual_intervention";
       items.push({
-        key: `ex-${ex.id}`,
+        key: ex.detailPath,
         kind: manual ? H.attention.kindManual : H.attention.kindExecution,
         tone: manual ? "error" : "warning",
         title: ex.name || ex.object,
         at: ex.startedAt,
-        to: envHref(env, `ops/runs/${enc(ex.id)}`),
+        to: executionHref(env, ex, perms.has),
       });
     }
     for (const fp of business.data?.failedPrechecks ?? []) {
@@ -187,7 +169,7 @@ export function HomePage() {
       });
     }
     return items.slice(0, 5);
-  }, [executions.data, business.data, incidents.data, env]);
+  }, [executions.data, business.data, incidents.data, env, perms.has]);
 
   const runningProjects = useMemo(
     () => (projects.data ?? []).filter((p) => !["accepted", "abandoned", "cancelled", "failed"].includes(p.status)).length,
@@ -268,19 +250,14 @@ export function HomePage() {
           }
           to={canExecRead ? envHref(env, "ops/runs") : undefined}
         />
-        <StatTile
-          label={H.stats.failed7d}
-          value={trendStats.hasFailed ? formatNumber(trendStats.last7Failed) : msg.common.empty}
-          unit={H.stats.unitCount}
-          sub={
-            trendStats.hasFailed ? (
-              <Trend bad={trendStats.failedDelta > 0}>{H.stats.failedCompare(trendStats.failedDelta)}</Trend>
-            ) : (
-              msg.common.empty
-            )
-          }
-          to={canExecRead ? envHref(env, "ops/runs") : undefined}
-        />
+        <div className={s.failure} onKeyDown={activateSpace}>
+          <StatTile
+            {...failedTile(env, trend, canExecRead)}
+            sub={trend.delta !== undefined
+              ? <Trend bad={trend.delta > 0}>{msg.home.stats.failedCompare(trend.delta)}</Trend>
+              : msg.common.empty}
+          />
+        </div>
         <StatTile
           label={H.stats.abnormalHosts}
           value={canHosts ? formatNumber(abnormalHosts) : msg.common.empty}
@@ -336,11 +313,11 @@ export function HomePage() {
                       </>
                     }
                     meta={<Time value={it.at} />}
-                    trail={
-                      <Button size="small" onClick={() => navigate(it.to)}>
+                    trail={it.to && (
+                      <Button size="small" onClick={() => navigate(it.to!)}>
                         {canWriteAnything ? H.attention.handle : H.attention.view}
                       </Button>
-                    }
+                    )}
                   />
                 ))
               )}
@@ -384,21 +361,34 @@ export function HomePage() {
             <CardHead
               title={H.trend.title}
               extra={
-                overview.data && (
-                  <span className={s.link}>{H.trend.summary(trendStats.total14, trendStats.done14)}</span>
+                trend.days.length > 0 && trend.done !== undefined && (
+                  <span className={s.link}>{H.trend.summary(trend.total, trend.done)}</span>
                 )
               }
             />
             <CardBody>
-              {trendStats.total14 > 0 ? (
-                <MiniBars
-                  values={trendStats.values}
-                  label={H.trend.aria}
-                  startLabel={trendStats.startLabel}
-                  endLabel={trendStats.endLabel}
-                />
-              ) : (
-                <EmptyState title={H.trend.emptyTitle} />
+              {!canObserve ? <ForbiddenState /> :
+                overview.isLoading ? <Skeleton active title={false} paragraph={{ rows: 2 }} /> :
+                overview.error ? <ErrorState error={overview.error} onRetry={() => void overview.refetch()} /> :
+                !trend.days.length ? <EmptyState title={msg.common.chartEmpty} /> :
+                !trend.total ? <EmptyState title={msg.home.trend.emptyTitle} /> : (
+                <div className={s.bars}>
+                  <MiniBars
+                    values={trend.days.map((d) => d.total)}
+                    label={H.trend.aria}
+                    startLabel={trend.days[0]?.day.slice(5)}
+                    endLabel={trend.days.at(-1)?.day.slice(5)}
+                  />
+                  {canExecRead && (
+                    <div className={s.dayLinks}>
+                      {trend.days.map((day) => {
+                        if (!day.total) return <span key={day.day} />;
+                        const link = dayLink(env, day);
+                        return <Link key={day.day} {...link} title={link["aria-label"]} />;
+                      })}
+                    </div>
+                  )}
+                </div>
               )}
             </CardBody>
           </Card>

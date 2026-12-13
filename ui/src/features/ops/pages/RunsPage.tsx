@@ -1,17 +1,20 @@
 // 执行记录（DESIGN.md 7.10，P1）：统一汇聚运维作业、应用堆栈、发布、交付与编排的跨引擎执行记录。
-import { useMemo } from "react";
-import { useNavigate } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
+import { DatePicker } from "antd";
+import dayjs from "dayjs";
 import { msg } from "@/i18n";
 import { Card } from "@/components/Card/Card";
 import { DataTable, NameLink, RowActions, type Column } from "@/components/DataTable/DataTable";
 import { Mono, Person, Time } from "@/components/Display/Display";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
-import { envHref, useRequiredEnvId } from "@/lib/env";
+import { usePermissions } from "@/lib/auth";
+import { useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
-import { enc } from "@/lib/request/client";
+import { executionHref } from "@/lib/executions/links";
 import { useUnifiedExecutions, type UnifiedExecutionRecord } from "../api";
 import { execStatusTone } from "../util";
+import s from "../ops.module.css";
 
 const R = msg.ops.runs;
 const ST = msg.ops.execStatus;
@@ -20,32 +23,37 @@ const TP = msg.ops.execType;
 export function RunsPage() {
   const env = useRequiredEnvId();
   const navigate = useNavigate();
-  const list = useListState({ filterKeys: ["type", "status"] });
-
-  const query = useUnifiedExecutions(env, list.filters.type ?? "", list.filters.status ?? "");
-
-  const rows = useMemo(() => {
-    const kw = list.q.trim().toLowerCase();
-    return (query.data ?? []).filter(
-      (r) => !kw || r.name.toLowerCase().includes(kw) || (r.object ?? "").toLowerCase().includes(kw) || (r.actor ?? "").toLowerCase().includes(kw),
-    );
-  }, [query.data, list.q]);
-
-  const targetHref = (r: UnifiedExecutionRecord) => {
-    if (r.type === "release") return envHref(env, `release/releases/${enc(r.id)}`);
-    if (r.type === "workflow_run") return envHref(env, `release/workflows/runs/${enc(r.id)}`);
-    if (r.type === "deploy_stack") return envHref(env, `apps/stacks/${enc(r.id)}`);
-    if (r.type === "engineering_run") return envHref(env, `delivery/projects/${enc(r.id)}`);
-    return envHref(env, `ops/runs/${enc(r.id)}`);
-  };
+  const { has } = usePermissions(env);
+  const [params, setParams] = useSearchParams();
+  const list = useListState({ filterKeys: ["type", "status", "from", "to"] });
+  const { type, status, from, to } = list.filters;
+  const query = useUnifiedExecutions(env, {
+    type, status, from, to, q: list.q || undefined, limit: list.pageSize, offset: (list.page - 1) * list.pageSize,
+  });
+  // 筛选成对更新，避免产生只有一个日期或沿用原页码的中间请求。每次导航都能前进、后退。
+  function change(values: Record<string, string | undefined>) {
+    const next = new URLSearchParams(params);
+    next.delete("page");
+    next.delete("before");
+    for (const [key, value] of Object.entries(values)) {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    }
+    setParams(next);
+  }
+  const reset = () => change({ type: undefined, status: undefined, from: undefined, to: undefined, q: undefined });
+  const targetHref = (record: UnifiedExecutionRecord) => executionHref(env, record, has);
 
   const cols: Column<UnifiedExecutionRecord>[] = [
     {
       key: "name",
       title: R.cols.name,
-      render: (_, r) => <NameLink to={targetHref(r)}>{r.name}</NameLink>,
+      render: (_, r) => {
+        const to = targetHref(r);
+        return to ? <NameLink to={to}>{r.name}</NameLink> : r.name;
+      },
     },
-    { key: "type", title: R.cols.type, width: 132, render: (_, r) => <Tag>{TP[r.type] ?? r.typeLabel ?? r.type}</Tag> },
+    { key: "type", title: R.cols.type, width: 132, render: (_, r) => <Tag>{r.typeLabel || TP[r.type] || msg.common.empty}</Tag> },
     { key: "obj", title: R.cols.object, ellipsis: true, render: (_, r) => (r.object ? <Mono>{r.object}</Mono> : msg.common.empty) },
     {
       key: "st",
@@ -60,42 +68,65 @@ export function RunsPage() {
       key: "ops",
       title: R.cols.actions,
       width: 96,
-      render: (_, r) => <RowActions actions={[{ key: "d", label: R.detail, onClick: () => navigate(targetHref(r)) }]} />,
+      render: (_, r) => {
+        const to = targetHref(r);
+        return to ? <RowActions actions={[{ key: "d", label: R.detail, onClick: () => navigate(to) }]} /> : msg.common.empty;
+      },
     },
   ];
 
   return (
     <Card fill>
       <Toolbar
-        search={{ value: list.q, onChange: list.setQ, placeholder: R.search }}
+        search={{ value: list.q, width: 208, onChange: (q) => change({ q: q.trim() }), placeholder: R.search }}
         filters={[
           {
             key: "type",
+            width: 132,
             label: R.type,
-            value: list.filters.type,
-            onChange: (v) => list.setFilter("type", v),
+            value: type,
+            onChange: (v) => change({ type: v }),
             options: Object.entries(TP).map(([value, label]) => ({ value, label })),
           },
           {
             key: "status",
+            width: 132,
             label: R.status,
-            value: list.filters.status,
-            onChange: (v) => list.setFilter("status", v),
+            value: status,
+            onChange: (v) => change({ status: v }),
             options: Object.entries(ST).map(([value, label]) => ({ value, label })),
           },
         ]}
+        moreFilters={
+          <DatePicker.RangePicker
+            className={s.dates}
+            prefix="UTC"
+            format="YYYY-MM-DD"
+            value={[from && dayjs(from).isValid() ? dayjs(from) : null, to && dayjs(to).isValid() ? dayjs(to) : null]}
+            allowEmpty={[true, true]}
+            onChange={(_, dates) => change({ from: dates?.[0], to: dates?.[1] })}
+          />
+        }
         filtered={list.filtered}
-        onReset={list.reset}
+        onReset={reset}
         updatedAt={query.dataUpdatedAt}
         onRefresh={() => void query.refetch()}
         refreshing={query.isFetching}
       />
       <DataTable<UnifiedExecutionRecord>
         columns={cols}
-        data={rows}
-        rowKey={(r) => `${r.type}:${r.id}`}
+        data={query.data?.items}
+        total={query.data?.total}
+        page={list.page}
+        pageSize={list.pageSize}
+        onPageChange={(page, size) => change({
+          page: page > 1 ? String(page) : undefined,
+          pageSize: size !== 20 ? String(size) : undefined,
+        })}
+        rowKey={(r) => `${r.type}:${r.id}:${r.detailPath}`}
         query={query}
-        empty={list.filtered ? { title: R.noMatch } : { title: R.empty, description: R.emptyDesc }}
+        empty={{ title: R.empty, description: R.emptyDesc }}
+        noMatch={list.filtered && { title: R.noMatch, onClear: reset }}
       />
     </Card>
   );

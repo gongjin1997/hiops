@@ -2,9 +2,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, apiUrl, enc, itemsOf, newIdempotencyKey } from "@/lib/request/client";
 import { envApi } from "@/lib/env";
+import type { RecordType } from "@/lib/executions/links";
 
 export const opsKeys = {
-  executions: (env: string, type: string, status: string) => [env, "ops", "executions", type, status] as const,
+  executions: (env: string, query: ExecutionQuery) => [env, "ops", "executions", query] as const,
   execution: (env: string, id: string) => [env, "ops", "execution", id] as const,
   scripts: (env: string) => [env, "ops", "scripts"] as const,
   packages: (env: string) => [env, "ops", "packages"] as const,
@@ -80,15 +81,55 @@ export interface UnifiedExecutionRecord {
   finishedAt?: string | null;
 }
 
-export const useUnifiedExecutions = (env: string, type = "", status = "") =>
+type ExecutionQuery = {
+  from?: string; to?: string; status?: string; type?: string; q?: string; limit: number; offset: number;
+};
+
+export const useUnifiedExecutions = (env: string, query: ExecutionQuery) =>
   useQuery({
-    queryKey: opsKeys.executions(env, type, status),
-    queryFn: () =>
-      api.get<{ items: UnifiedExecutionRecord[]; total: number }>(envApi(env, "/executions"), {
-        query: { type: type || undefined, status: status || undefined, limit: 200 },
-      }),
-    select: (d) => itemsOf(d),
+    queryKey: opsKeys.executions(env, query),
+    staleTime: 0,
+    queryFn: ({ signal }) =>
+      api.get<{ items: UnifiedExecutionRecord[]; total: number }>(envApi(env, "/executions"), { query, signal }),
   });
+
+interface CheckDetail {
+  triggerType: string;
+  status: string;
+  passRate: number;
+  summary: string;
+  startedBy?: string;
+  startedAt: string;
+  finishedAt?: string;
+  results?: { id?: number; checkName: string; verdict: string; attempt: number; message: string }[];
+}
+
+export function useCheckDetail(env: string, id: string) {
+  return useQuery({
+    queryKey: [env, "ops", "check", id],
+    staleTime: 0,
+    queryFn: () => api.get<CheckDetail>(envApi(env, `/check-runs/${enc(id)}`)),
+  });
+}
+
+interface RecordDetail {
+  type: RecordType;
+  status: string;
+  detail: {
+    name?: string; jobName?: string; actor?: string; owner?: string;
+    startedAt?: string; endedAt?: string; revision?: number;
+    steps?: { key: string; status: string; reason: string }[];
+    items?: { serviceId: string; status: string; position: number }[];
+  };
+}
+
+export function useRecordDetail(env: string, type: RecordType, id: string) {
+  return useQuery({
+    queryKey: [env, "ops", "record", type, id],
+    staleTime: 0,
+    queryFn: () => api.get<RecordDetail>(envApi(env, `/executions/${type}/${enc(id)}`)),
+  });
+}
 
 export const useExecutionRun = (env: string, id: string | undefined) =>
   useQuery({

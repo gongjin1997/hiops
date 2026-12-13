@@ -29,7 +29,8 @@ func (s *Service) ProjectOverview(w http.ResponseWriter, r *http.Request) {
 	if zone == "" {
 		zone = "UTC"
 	}
-	if _, e := time.LoadLocation(zone); e != nil || len(zone) > 128 {
+	loc, e := time.LoadLocation(zone)
+	if e != nil || len(zone) > 128 {
 		httpx.Fail(w, 400, "时区无效")
 		return
 	}
@@ -40,9 +41,9 @@ func (s *Service) ProjectOverview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	var total, active, online, nodes, configs, artifacts int64
-	e = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM release_records WHERE project_id=$1),(SELECT count(*) FROM release_records WHERE project_id=$1 AND status IN('queued','running')),
- (SELECT count(*) FROM node_agents WHERE project_id=$1 AND disabled_at IS NULL AND last_seen>=now()-interval '2 minutes'),(SELECT count(*) FROM node_agents WHERE project_id=$1)`, p).Scan(&total, &active, &online, &nodes)
+	var online, nodes, configs, artifacts int64
+	e = tx.QueryRowContext(ctx, `SELECT
+ (SELECT count(*) FROM node_agents WHERE project_id=$1 AND disabled_at IS NULL AND last_seen>=now()-interval '2 minutes'),(SELECT count(*) FROM node_agents WHERE project_id=$1)`, p).Scan(&online, &nodes)
 	if e != nil {
 		httpx.InternalError(w, e)
 		return
@@ -68,8 +69,7 @@ func (s *Service) ProjectOverview(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, e)
 		return
 	}
-	daysData, e := store.ProjectRows(ctx, tx, `WITH counts AS(SELECT (created_at AT TIME ZONE $2)::date AS day,count(*) AS total,count(*) FILTER(WHERE status='succeeded') AS done,count(*) FILTER(WHERE status='failed') AS failed FROM release_records WHERE project_id=$1 AND created_at>=((((CURRENT_TIMESTAMP AT TIME ZONE $2)::date-($3::int-1))::timestamp) AT TIME ZONE $2) GROUP BY 1)
- SELECT to_char(d.day,'YYYY-MM-DD') AS day,COALESCE(c.total,0) AS total,COALESCE(c.done,0) AS done,COALESCE(c.failed,0) AS failed FROM generate_series((CURRENT_TIMESTAMP AT TIME ZONE $2)::date-($3::int-1),(CURRENT_TIMESTAMP AT TIME ZONE $2)::date,interval '1 day') d(day) LEFT JOIN counts c ON c.day=d.day::date ORDER BY d.day`, p, zone, days)
+	trend, e := s.Trends.OverviewTx(ctx, tx, p, days, loc)
 	if e != nil {
 		httpx.InternalError(w, e)
 		return
@@ -91,13 +91,13 @@ func (s *Service) ProjectOverview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, 200, map[string]any{
-		"total":            total,
-		"active":           active,
+		"total":            trend.ReleaseTotal,
+		"active":           trend.ReleaseActive,
 		"online":           online,
 		"nodes":            nodes,
 		"configs":          configs,
 		"artifacts":        artifacts,
-		"days":             daysData,
+		"days":             trend.Days,
 		"timezone":         zone,
 		"business":         business,
 		"recentDeliveries": recentDeliveries,

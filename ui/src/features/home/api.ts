@@ -3,21 +3,6 @@ import { useQuery } from "@tanstack/react-query";
 import { api, itemsOf } from "@/lib/request/client";
 import { envApi } from "@/lib/env";
 
-export interface OverviewDay {
-  day: string;
-  total: number;
-  done: number;
-  failed?: number;
-}
-
-export interface EnvOverview {
-  nodes: number;
-  online: number;
-  artifacts: number;
-  configs: number;
-  days?: OverviewDay[];
-}
-
 export interface FailedPrecheckItem {
   id: string;
   envId: string;
@@ -60,6 +45,7 @@ export interface HomeIncident {
 }
 
 export interface HomeExecution {
+  detailPath: string;
   id: string;
   type: string;
   typeLabel: string;
@@ -83,22 +69,12 @@ export interface HomeHost {
 }
 
 export const homeKeys = {
-  overview: (env: string) => [env, "home", "overview"] as const,
   business: (env: string) => [env, "home", "business"] as const,
   projects: (env: string) => [env, "home", "projects"] as const,
   incidents: (env: string) => [env, "home", "incidents"] as const,
   executions: (env: string) => [env, "home", "executions"] as const,
   hosts: (env: string) => [env, "home", "hosts"] as const,
 };
-
-export function useHomeOverview(env: string, enabled: boolean) {
-  return useQuery({
-    queryKey: homeKeys.overview(env),
-    queryFn: () => api.get<EnvOverview>(envApi(env, "/overview"), { query: { days: 14 } }),
-    enabled,
-    staleTime: 20_000,
-  });
-}
 
 export function useHomeBusiness(env: string, enabled: boolean) {
   return useQuery({

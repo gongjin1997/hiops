@@ -5,3 +5,4 @@
 .hiddenInput { display: none; }
 .selectShort { width: 9rem; }
 .mono { font-family: var(--hi-font-family-code); font-size: var(--hi-font-size-sm); }
+.dates { width: 21rem; }

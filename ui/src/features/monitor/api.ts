@@ -68,14 +68,6 @@ export interface BusinessMetricsReport {
   collectedAt: string;
 }
 
-export interface OverviewReport {
-  nodes: number;
-  online: number;
-  artifacts: number;
-  configs: number;
-  days?: { day: string; total: number; done: number; failed: number }[];
-}
-
 export interface CheckConfig {
   method?: string;
   url?: string;
@@ -150,7 +142,6 @@ export const monitorKeys = {
   incident: (env: string, id: number) => [env, "monitor", "incidents", id] as const,
   telemetry: (env: string, hours: number) => [env, "monitor", "telemetry", hours] as const,
   business: (env: string) => [env, "monitor", "business"] as const,
-  overview: (env: string) => [env, "monitor", "overview"] as const,
   checks: (env: string) => [env, "monitor", "checks"] as const,
   checkRuns: (env: string, checkId: string) => [env, "monitor", "check-runs", checkId] as const,
 };
@@ -183,13 +174,6 @@ export function useBusinessMetrics(env: string) {
   return useQuery({
     queryKey: monitorKeys.business(env),
     queryFn: () => api.get<BusinessMetricsReport>(envApi(env, "/metrics/business")),
-  });
-}
-
-export function useEnvOverview(env: string) {
-  return useQuery({
-    queryKey: monitorKeys.overview(env),
-    queryFn: () => api.get<OverviewReport>(envApi(env, "/overview"), { query: { days: 14 } }),
   });
 }
 

@@ -1229,6 +1229,13 @@ func (s *Server) ObserveService() *observe.Service {
 	iamSvc := s.IAMService()
 	root := s.platformServer()
 	return &observe.Service{
+		Trends: executions.TrendService{
+			InEnvironment: root.roleEnvironmentSQL,
+			Jobs:          ops.VisitStandaloneJobsTx,
+			Checks:        observe.VisitCheckRunsTx,
+			Engineering:   engineering.VisitRunsTx,
+			Stacks:        depstack.VisitRunsTx,
+		},
 		DB:                s.DB,
 		OpenEnvDB:         root.OpenEnvironmentDB,
 		LegacyAPIV1Prefix: legacyAPIV1Prefix,
@@ -1565,13 +1572,16 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 		ProjectAuth:       iamSvc.Project,
 	}).RegisterRoutes(m)
 	executions.Service{
-		DB:                s.DB,
-		Routes:            s.routes,
-		LegacyAPIV1Prefix: legacyAPIV1Prefix,
-		ProjectAuth:       iamSvc.Project,
-		OpenEnvDB:         envDBOpener,
-		ReadReleaseDetail: relSvc.ReadReleaseDetail,
-		KernelEvents:      execSvc.ServeEventsSSE,
+		Trends:                observeSvc.Trends,
+		DB:                    s.DB,
+		Routes:                s.routes,
+		LegacyAPIV1Prefix:     legacyAPIV1Prefix,
+		ProjectAuth:           iamSvc.Project,
+		ReadJobDetail:         ops.ReadJobDetailTx,
+		ReadEngineeringDetail: engineering.ReadExecutionDetailTx,
+		ReadStackDetail:       depstack.ReadExecutionDetailTx,
+		ReadReleaseDetail:     relSvc.ReadReleaseDetail,
+		KernelEvents:          execSvc.ServeEventsSSE,
 	}.RegisterRoutes(m)
 	s.EngineeringService().RegisterDeliveryServiceDeployModeRoute(m)
 	ops.ScriptRegistryAPI{
