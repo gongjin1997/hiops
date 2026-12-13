@@ -195,68 +195,17 @@ func (s *Service) handleStepTypes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	envID := r.PathValue("project")
-	var raw []execution.ExecutorDescriptor
-	if s.ExecutionService != nil && s.ExecutionService.Registry != nil {
-		raw = s.ExecutionService.Registry.List()
+	envDB, appID, err := s.OpenEnvDB(r.Context(), envID)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
 	}
-
-	// 实时计算本环境条件（G02 / W05 第 1 步）：在线执行节点/Salt、已登记脚本、容器集群
-	hasOnlineAgent, hasSaltMaster, hasScript, hasK8s := false, false, false, false
-	if s.ControlDB != nil {
-		_ = s.ControlDB.QueryRowContext(r.Context(),
-			`SELECT EXISTS(SELECT 1 FROM node_agents WHERE project_id=$1 AND disabled_at IS NULL AND retired_at IS NULL AND last_seen >= now() - interval '2 minutes')`,
-			envID,
-		).Scan(&hasOnlineAgent)
-		_ = s.ControlDB.QueryRowContext(r.Context(),
-			`SELECT EXISTS(SELECT 1 FROM env_integrations WHERE scope=$1 AND kind='k8s_cluster' AND enabled=true)`,
-			envID,
-		).Scan(&hasK8s)
+	availability, err := s.loadStepAvailability(r.Context(), envID, envDB, appID)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
 	}
-	if envDB, appID, err := s.OpenEnvDB(r.Context(), envID); err == nil && envDB != nil {
-		_ = envDB.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM node_salt_masters)`).Scan(&hasSaltMaster)
-		_ = envDB.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM ops_scripts WHERE appid=$1 AND script_status='approved')`, appID).Scan(&hasScript)
-	}
-	hasHostChannel := hasOnlineAgent || hasSaltMaster
-
-	items := make([]execution.ExecutorDescriptor, 0, len(raw))
-	for _, d := range raw {
-		// 没有后端执行实现的类型、已停用（common）以及内部专用步骤不进模板步骤库（DESIGN.md 5.15 / W05）
-		if !d.Implemented || d.Deprecated || d.InternalOnly {
-			continue
-		}
-		d.Available = true
-		d.UnavailableReason = ""
-		d.FixPath = ""
-		switch d.Type {
-		case "sendFile":
-			d.Requires = []string{"host_channel"}
-			if !hasHostChannel {
-				d.Available = false
-				d.UnavailableReason = "本环境还没有在线的执行节点或 Salt 主控"
-				d.FixPath = "/console/env/" + envID + "/assets/nodes"
-			}
-		case "script":
-			d.Requires = []string{"host_channel", "registered_script"}
-			if !hasHostChannel {
-				d.Available = false
-				d.UnavailableReason = "本环境还没有在线的执行节点或 Salt 主控"
-				d.FixPath = "/console/env/" + envID + "/assets/nodes"
-			} else if !hasScript {
-				d.Available = false
-				d.UnavailableReason = "本环境还没有可用的已登记脚本"
-				d.FixPath = "/console/env/" + envID + "/ops/scripts"
-			}
-		case "containerDeploy":
-			d.Requires = []string{"k8s_cluster"}
-			if !hasK8s {
-				d.Available = false
-				d.UnavailableReason = "本环境尚未登记容器集群"
-				d.FixPath = "/console/admin/environments/" + envID + "/k8s"
-			}
-		}
-		items = append(items, d)
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": availability.items})
 }
 
 func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
@@ -309,7 +258,7 @@ func (s *Service) handleCreateTemplate(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "模板名称不能为空")
 		return
 	}
-	if err := s.validateTemplateSteps(req.Steps, false); err != nil {
+	if err := s.validateTemplateSteps(req.Steps); err != nil {
 		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
@@ -394,7 +343,7 @@ func (s *Service) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(req.Version) == "" {
 		req.Version = existing.Version
 	}
-	if err := s.validateTemplateSteps(req.Steps, false); err != nil {
+	if err := s.validateTemplateSteps(req.Steps); err != nil {
 		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
@@ -497,7 +446,7 @@ func (s *Service) handleImportTemplate(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "导入模板 JSON 格式无效或缺少模板名称")
 		return
 	}
-	if err := s.validateTemplateSteps(env.Template.Steps, false); err != nil {
+	if err := s.validateTemplateSteps(env.Template.Steps); err != nil {
 		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
@@ -603,7 +552,7 @@ func (s *Service) handleCreateComponent(w http.ResponseWriter, r *http.Request) 
 		httpx.Fail(w, http.StatusUnprocessableEntity, "组件名称不能为空")
 		return
 	}
-	if err := s.validateTemplateSteps(req.Steps, false); err != nil {
+	if err := s.validateTemplateSteps(req.Steps); err != nil {
 		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
@@ -747,7 +696,7 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	envID, rgID := r.PathValue("project"), r.PathValue("id")
-	envDB, _, err := s.OpenEnvDB(r.Context(), envID)
+	envDB, appID, err := s.OpenEnvDB(r.Context(), envID)
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, err.Error())
 		return
@@ -766,6 +715,13 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 	}
 	_ = json.NewDecoder(r.Body).Decode(&in)
 
+	availability, err := s.loadStepAvailability(r.Context(), envID, envDB, appID)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+
+	var fields httpx.FieldErrors
 	// Flatten member templates into ONE composite execution kernel DAG run!
 	var steps []execution.StepSpec
 	memberLastStep := map[string]string{}
@@ -779,9 +735,9 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 			httpx.Fail(w, http.StatusUnprocessableEntity, fmt.Sprintf("运行组成员模板 %s 不存在", mem.TemplateID))
 			return
 		}
-		if err := s.validateTemplateSteps(tpl.Steps, true); err != nil {
-			httpx.Fail(w, http.StatusUnprocessableEntity, fmt.Sprintf("运行组成员模板 %s：%s", tpl.Name, err.Error()))
-			return
+		if len(tpl.Steps) == 0 {
+			fields.Add(fmt.Sprintf("members[%d].steps", mi), fmt.Sprintf("运行组第 %d 个成员模板未包含任何步骤，不能创建部署堆栈", mi+1))
+			continue
 		}
 		var baseDeps []string
 		for _, dep := range mem.DependsOn {
@@ -807,6 +763,7 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 			}
 			inp, _ := json.Marshal(st.Config)
 			stType := strings.TrimSpace(st.Type)
+			availability.checkStep(&fields, mi+1, si, stType, inp)
 			steps = append(steps, execution.StepSpec{
 				Key:          sk,
 				Name:         tpl.Name + "/" + st.Name,
@@ -820,6 +777,10 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 		if prevKey != "" {
 			memberLastStep[mk] = prevKey
 		}
+	}
+	if fields.Any() {
+		httpx.FailFields(w, fields.List())
+		return
 	}
 	if len(steps) == 0 {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "运行组未包含可执行步骤")
@@ -926,7 +887,7 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	envDB, _, err := s.OpenEnvDB(r.Context(), envID)
+	envDB, appID, err := s.OpenEnvDB(r.Context(), envID)
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, err.Error())
 		return
@@ -940,10 +901,16 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if err := s.validateTemplateSteps(tpl.Steps, true); err != nil {
-		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
+	if len(tpl.Steps) == 0 {
+		httpx.FailField(w, "steps", "模板未包含任何步骤，不能创建部署堆栈")
 		return
 	}
+	availability, err := s.loadStepAvailability(r.Context(), envID, envDB, appID)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	var fields httpx.FieldErrors
 	steps := make([]execution.StepSpec, 0, len(tpl.Steps))
 	prev := ""
 	for i, st := range tpl.Steps {
@@ -957,6 +924,7 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 		}
 		stType := strings.TrimSpace(st.Type)
 		inp, _ := json.Marshal(st.Config)
+		availability.checkStep(&fields, 0, i, stType, inp)
 		steps = append(steps, execution.StepSpec{
 			Key:          sk,
 			Name:         st.Name,
@@ -966,6 +934,10 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 			Policy:       st.Policy,
 		})
 		prev = sk
+	}
+	if fields.Any() {
+		httpx.FailFields(w, fields.List())
+		return
 	}
 	stackName := strings.TrimSpace(in.Name)
 	if stackName == "" {
@@ -1067,7 +1039,7 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	envID, id, action := r.PathValue("project"), r.PathValue("id"), strings.TrimSpace(r.PathValue("action"))
-	envDB, _, err := s.OpenEnvDB(r.Context(), envID)
+	envDB, appID, err := s.OpenEnvDB(r.Context(), envID)
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1103,6 +1075,20 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 	case "cancel":
 		run, err = s.ExecutionService.CancelRun(r.Context(), envID, st.ExecutionRunID, in)
 	case "retry", "resume":
+		current, readErr := s.ExecutionService.GetRun(r.Context(), envID, st.ExecutionRunID)
+		if readErr != nil {
+			httpx.Fail(w, http.StatusConflict, "无法读取当前环境的堆栈执行记录")
+			return
+		}
+		availability, checkErr := s.loadStepAvailability(r.Context(), envID, envDB, appID)
+		if checkErr != nil {
+			httpx.InternalError(w, checkErr)
+			return
+		}
+		if fields := availability.retryFields(current, body.StepID); len(fields) > 0 {
+			httpx.FailFields(w, fields)
+			return
+		}
 		run, err = s.ExecutionService.RetryRun(r.Context(), envID, st.ExecutionRunID, in)
 		if err == nil {
 			_, _ = s.ExecutionService.AdvanceRun(r.Context(), run.ID)
@@ -1122,10 +1108,8 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, st)
 }
 
-func (s *Service) validateTemplateSteps(steps []TemplateStep, requireNonEmpty bool) error {
-	if requireNonEmpty && len(steps) == 0 {
-		return errors.New("模板未包含任何步骤，不能创建部署堆栈")
-	}
+// Templates may be composed before their execution prerequisites are in place.
+func (s *Service) validateTemplateSteps(steps []TemplateStep) error {
 	for i, st := range steps {
 		label := fmt.Sprintf("第 %d 步", i+1)
 		if name := strings.TrimSpace(st.Name); name != "" {
