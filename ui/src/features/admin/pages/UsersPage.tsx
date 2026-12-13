@@ -98,7 +98,7 @@ export function UsersPage() {
     {
       key: "status",
       title: U.cols.status,
-      width: 176,
+      width: 208,
       render: (_, r) => <AccountStatus account={r} now={now} />,
     },
     {
