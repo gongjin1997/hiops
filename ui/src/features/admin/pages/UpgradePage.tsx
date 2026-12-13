@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Button, Form, Input, Switch } from "antd";
 import { msg } from "@/i18n";
 import { Card, CardBody, CardHead, Stack } from "@/components/Card/Card";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Time } from "@/components/Display/Display";
 import { Descriptions } from "@/components/Info/Info";
 import { Notice } from "@/components/Notice/Notice";
@@ -77,8 +77,8 @@ export function UpgradePage() {
     { key: "stage", title: UP.cols.stage, width: 140, render: (_, r) => <Tag outline>{UP.stages[r.stage] ?? r.stage}</Tag> },
     { key: "status", title: UP.cols.status, width: 112, render: (_, r) => <StatusDot tone={upgradeTone(r.status)}>{UP.statuses[r.status] ?? r.status}</StatusDot> },
     { key: "schema", title: UP.cols.schema, width: 100, render: (_, r) => `V${r.schemaVersion}` },
-    { key: "created", title: UP.cols.createdAt, width: 176, render: (_, r) => <Time value={r.createdAt} /> },
-    { key: "finished", title: UP.cols.finishedAt, width: 176, render: (_, r) => <Time value={r.finishedAt} /> },
+    { key: "created", title: UP.cols.createdAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.createdAt} /> },
+    { key: "finished", title: UP.cols.finishedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.finishedAt} /> },
     { key: "msg", title: UP.cols.message, render: (_, r) => r.message || msg.common.empty },
     {
       key: "ops",
@@ -128,7 +128,7 @@ export function UpgradePage() {
     { key: "src", title: LF.cols.source, width: 148, render: (_, r) => <Mono>{r.source}</Mono> },
     { key: "key", title: LF.cols.itemKey, width: 180, render: (_, r) => <Mono>{r.itemKey}</Mono> },
     { key: "reason", title: LF.cols.reason, render: (_, r) => r.reason },
-    { key: "at", title: LF.cols.recordedAt, width: 176, render: (_, r) => <Time value={r.recordedAt} /> },
+    { key: "at", title: LF.cols.recordedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.recordedAt} /> },
     {
       key: "st",
       title: LF.cols.status,

@@ -4,7 +4,7 @@ import { Button, Form, Input, Select, Switch } from "antd";
 import { Download, Play, Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { Card, CardHead } from "@/components/Card/Card";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Time } from "@/components/Display/Display";
 import { StatRow, StatTile } from "@/components/Info/Info";
 import { Notice } from "@/components/Notice/Notice";
@@ -91,7 +91,7 @@ function SaltMastersTab({ env }: { env: string }) {
     { key: "addr", title: M.cols.address, width: 140, render: (_, r) => <Mono>{r.address}</Mono> },
     { key: "user", title: M.cols.user, width: 120, render: (_, r) => r.username },
     { key: "st", title: M.cols.status, width: 120, render: (_, r) => <StatusDot tone={r.running === "success" ? "success" : "warning"}>{r.running || r.status}</StatusDot> },
-    { key: "upd", title: M.cols.updated, width: 176, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "upd", title: M.cols.updated, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
       title: M.cols.actions,
@@ -204,7 +204,7 @@ function SaltBindingsTab({ env }: { env: string }) {
     { key: "ip", title: B.cols.ip, width: 140, render: (_, r) => <Mono>{r.hostIp}</Mono> },
     { key: "master", title: B.cols.master, width: 140, render: (_, r) => <Mono>{r.masterIp}</Mono> },
     { key: "minion", title: B.cols.minion, render: (_, r) => <Mono>{r.minionId}</Mono> },
-    { key: "upd", title: B.cols.updated, width: 176, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "upd", title: B.cols.updated, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
       title: B.cols.actions,

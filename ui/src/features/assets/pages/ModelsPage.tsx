@@ -4,7 +4,7 @@ import { Button, Form, Input } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { Card } from "@/components/Card/Card";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Time } from "@/components/Display/Display";
 import { useConfirm } from "@/components/Overlay/Confirm";
 import { FormDrawer } from "@/components/Overlay/Forms";
@@ -76,7 +76,7 @@ export function ModelsPage() {
     { key: "code", title: M.cols.code, width: 180, render: (_, r) => <Mono>{r.code}</Mono> },
     { key: "grp", title: M.cols.group, width: 140, render: (_, r) => r.groupName || msg.common.empty },
     { key: "desc", title: M.cols.description, dataIndex: "description", ellipsis: true, render: (v) => (v ? String(v) : msg.common.empty) },
-    { key: "upd", title: M.cols.updated, width: 176, render: (_, r) => (r.updatedAt ? <Time value={r.updatedAt} /> : msg.common.empty) },
+    { key: "upd", title: M.cols.updated, width: TIME_WIDTH, keepWidth: true, render: (_, r) => (r.updatedAt ? <Time value={r.updatedAt} /> : msg.common.empty) },
     {
       key: "ops",
       title: M.cols.actions,

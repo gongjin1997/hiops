@@ -6,7 +6,7 @@ import dayjs, { type Dayjs } from "dayjs";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { Card } from "@/components/Card/Card";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Time } from "@/components/Display/Display";
 import { Grid } from "@/components/Layout/Layout";
 import { FormDrawer, ReasonModal } from "@/components/Overlay/Forms";
@@ -129,7 +129,7 @@ export function SchedulesPage() {
     { key: "tpl", title: S.cols.template, render: (_, r) => `${r.templateName} (v${r.revision})` },
     { key: "rule", title: S.cols.rule, width: 196, render: (_, r) => `${S.kind[r.kind] ?? r.kind} · ${formatLocalStartDisplay(r.localStart)}` },
     { key: "tz", title: S.cols.timezone, width: 168, render: (_, r) => <Tooltip title={r.timezone}><span>{timezoneLabel(r.timezone)}</span></Tooltip> },
-    { key: "next", title: S.cols.nextRun, width: 176, render: (_, r) => <Time value={r.nextRunAt} /> },
+    { key: "next", title: S.cols.nextRun, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.nextRunAt} /> },
     {
       key: "st",
       title: S.cols.state,
@@ -155,7 +155,7 @@ export function SchedulesPage() {
 
   const occCols: Column<ScheduleOccurrence>[] = [
     { key: "tr", title: S.occCols.trigger, width: 100, render: (_, r) => <Tag>{S.triggerKind[r.trigger] ?? r.trigger}</Tag> },
-    { key: "at", title: S.occCols.scheduledAt, width: 168, render: (_, r) => <Time value={r.scheduledAt} /> },
+    { key: "at", title: S.occCols.scheduledAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.scheduledAt} /> },
     {
       key: "st",
       title: S.occCols.state,

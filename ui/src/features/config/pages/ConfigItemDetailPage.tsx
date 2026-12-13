@@ -7,7 +7,7 @@ import { Eye, EyeOff, Pencil, Trash2 } from "lucide-react";
 import { msg } from "@/i18n";
 import { Pane, SplitCard } from "@/components/Card/Card";
 import { CodeViewer, DiffViewer } from "@/components/Code/Code";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Person, Time } from "@/components/Display/Display";
 import { ObjectGone } from "@/components/Guard/Guard";
 import { ObjectPanel } from "@/components/Info/Info";
@@ -63,7 +63,7 @@ export function ConfigItemDetailPage() {
       render: (_, r) => (r.body.sensitive ? <span className={s.muted}>{D.secretInRevision}</span> : <span className={s.preview}><Mono>{r.body.value || msg.common.empty}</Mono></span>),
     },
     { key: "actor", title: T.items.cols.updatedBy, render: (_, r) => <Person name={r.actor} /> },
-    { key: "at", title: T.items.cols.updatedAt, width: 180, render: (_, r) => <Time value={r.createdAt} /> },
+    { key: "at", title: T.items.cols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.createdAt} /> },
     {
       key: "ops", title: T.items.cols.actions, width: 112,
       render: (_, r) => (

@@ -4,7 +4,7 @@ import { DatePicker } from "antd";
 import dayjs from "dayjs";
 import { msg } from "@/i18n";
 import { Card } from "@/components/Card/Card";
-import { DataTable, NameLink, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, NameLink, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Person, Time } from "@/components/Display/Display";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
@@ -62,8 +62,8 @@ export function RunsPage() {
       render: (_, r) => <StatusDot tone={execStatusTone(r.status)}>{ST[r.status] ?? r.status}</StatusDot>,
     },
     { key: "actor", title: R.cols.actor, width: 120, render: (_, r) => <Person name={r.actor} /> },
-    { key: "start", title: R.cols.startedAt, width: 176, render: (_, r) => <Time value={r.startedAt} /> },
-    { key: "end", title: R.cols.finishedAt, width: 176, render: (_, r) => <Time value={r.finishedAt} /> },
+    { key: "start", title: R.cols.startedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.startedAt} /> },
+    { key: "end", title: R.cols.finishedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.finishedAt} /> },
     {
       key: "ops",
       title: R.cols.actions,

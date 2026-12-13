@@ -5,7 +5,7 @@ import { Button } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { Card } from "@/components/Card/Card";
-import { DataTable, NameLink, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, NameLink, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Person, Time } from "@/components/Display/Display";
 import { useConfirm } from "@/components/Overlay/Confirm";
 import { StatusDot } from "@/components/Status/Status";
@@ -84,7 +84,7 @@ export function StacksPage({ tab = "app" }: { tab?: "app" | "run-groups" }) {
       render: (_, r) => <StatusDot tone={runStatusTone(r.status)}>{ST[r.status] ?? r.status}</StatusDot>,
     },
     { key: "by", title: S.cols.creator, width: 120, render: (_, r) => <Person name={r.createdBy} /> },
-    { key: "at", title: S.cols.createdAt, width: 176, render: (_, r) => <Time value={r.createdAt} /> },
+    { key: "at", title: S.cols.createdAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.createdAt} /> },
     {
       key: "ops",
       title: S.cols.actions,

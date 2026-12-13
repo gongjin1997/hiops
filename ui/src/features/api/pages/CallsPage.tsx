@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { msg } from "@/i18n";
 import { PageCard } from "@/components/Card/Card";
 import { CodeViewer } from "@/components/Code/Code";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Time } from "@/components/Display/Display";
 import { Descriptions } from "@/components/Info/Info";
 import { SectionTitle, VStack } from "@/components/Layout/Layout";
@@ -45,7 +45,7 @@ export function CallsPage() {
   const ruleNameMap = useMemo(() => new Map(ruleOptions.map((o) => [o.value, o.label])), [ruleOptions]);
 
   const columns: Column<GatewayCall>[] = [
-    { key: "time", title: C.cols.time, width: 180, render: (_, r) => <Time value={r.createdAt} /> },
+    { key: "time", title: C.cols.time, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.createdAt} /> },
     { key: "rule", title: C.cols.rule, render: (_, r) => r.name || ruleNameMap.get(r.ruleId) || msg.common.empty },
     { key: "caller", title: C.cols.caller, render: (_, r) => <Mono>{r.appId || r.callerId || msg.common.empty}</Mono> },
     { key: "method", title: C.cols.method, width: 88, render: (_, r) => <Tag outline><Mono>{r.method}</Mono></Tag> },

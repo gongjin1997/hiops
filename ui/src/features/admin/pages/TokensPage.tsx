@@ -4,7 +4,7 @@ import { Link } from "react-router";
 import { Button } from "antd";
 import { msg } from "@/i18n";
 import { PageCard } from "@/components/Card/Card";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Time } from "@/components/Display/Display";
 import { useConfirm } from "@/components/Overlay/Confirm";
 import { StatusDot } from "@/components/Status/Status";
@@ -76,8 +76,8 @@ export function TokensPage() {
       },
     },
     { key: "prefix", title: TK.cols.prefix, width: 176, render: (_, r) => <Mono>{r.tokenPrefix}</Mono> },
-    { key: "created", title: TK.cols.createdAt, width: 176, render: (_, r) => <Time value={r.createdAt} /> },
-    { key: "expires", title: TK.cols.expiresAt, width: 176, render: (_, r) => <Time value={r.expiresAt} /> },
+    { key: "created", title: TK.cols.createdAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.createdAt} /> },
+    { key: "expires", title: TK.cols.expiresAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.expiresAt} /> },
     {
       key: "lastUsed",
       title: TK.cols.lastUsed,

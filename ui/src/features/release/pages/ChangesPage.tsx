@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import { useNavigate } from "react-router";
 import { msg } from "@/i18n";
 import { Card } from "@/components/Card/Card";
-import { DataTable, NameLink, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, NameLink, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Person, Time } from "@/components/Display/Display";
 import { Notice } from "@/components/Notice/Notice";
 import { StatusDot, Tag } from "@/components/Status/Status";
@@ -55,7 +55,7 @@ export function ChangesPage() {
       render: (_, r) => <StatusDot tone={changeStateTone(r.state)}>{ST[r.state] ?? r.state}</StatusDot>,
     },
     { key: "req", title: C.cols.requester, width: 120, render: (_, r) => <Person name={r.requesterName || r.requester} /> },
-    { key: "at", title: C.cols.createdAt, width: 176, render: (_, r) => <Time value={r.createdAt} /> },
+    { key: "at", title: C.cols.createdAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.createdAt} /> },
     {
       key: "ops",
       title: C.cols.actions,

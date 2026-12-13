@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { Form, Input } from "antd";
 import { msg } from "@/i18n";
 import { PageCard } from "@/components/Card/Card";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Time } from "@/components/Display/Display";
 import { Descriptions, Timeline, type TimelineItem } from "@/components/Info/Info";
 import { SectionTitle, VStack } from "@/components/Layout/Layout";
@@ -49,9 +49,9 @@ export function AlertsPage() {
     { key: "name", title: A.cols.name, render: (_, r) => <span className={s.strong}>{r.name}</span> },
     { key: "kind", title: A.cols.kind, width: 132, render: (_, r) => <Tag outline>{A.kinds[r.kind] ?? r.kind}</Tag> },
     { key: "state", title: A.cols.state, width: 108, render: (_, r) => <StatusDot tone={stateTone(r.state)}>{A.states[r.state] ?? r.state}</StatusDot> },
-    { key: "firstSeen", title: A.cols.firstSeen, width: 180, render: (_, r) => <Time value={r.firstSeen} /> },
-    { key: "lastSeen", title: A.cols.lastSeen, width: 180, render: (_, r) => <Time value={r.lastSeen} /> },
-    { key: "resolvedAt", title: A.cols.resolvedAt, width: 180, render: (_, r) => <Time value={r.sourceResolvedAt} /> },
+    { key: "firstSeen", title: A.cols.firstSeen, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.firstSeen} /> },
+    { key: "lastSeen", title: A.cols.lastSeen, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.lastSeen} /> },
+    { key: "resolvedAt", title: A.cols.resolvedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.sourceResolvedAt} /> },
     {
       key: "ops",
       title: A.cols.actions,

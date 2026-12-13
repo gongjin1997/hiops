@@ -5,7 +5,7 @@ import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { PageCard } from "@/components/Card/Card";
 import { CardTabs } from "@/components/Tabs/Tabs";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Time } from "@/components/Display/Display";
 import { useConfirm } from "@/components/Overlay/Confirm";
 import { FormDrawer } from "@/components/Overlay/Forms";
@@ -75,7 +75,7 @@ function RoutersTab({ env }: { env: string }) {
     { key: "domain", title: RT.routers.cols.domain, render: (_, r) => <Mono>{r.domainName}</Mono> },
     { key: "isDefault", title: RT.routers.cols.isDefault, width: 96, render: (_, r) => (r.isDefault ? <Tag>{A.common.yes}</Tag> : msg.common.empty) },
     { key: "status", title: RT.routers.cols.status, width: 96, render: (_, r) => <StatusDot tone={r.enabled ? "success" : "neutral"}>{r.enabled ? A.common.enabled : A.common.disabled}</StatusDot> },
-    { key: "updatedAt", title: RT.routers.cols.updatedAt, width: 180, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "updatedAt", title: RT.routers.cols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
     ...(canWrite
       ? [{
         key: "ops",

@@ -5,7 +5,7 @@ import { App as AntdApp, Button, Input, Select } from "antd";
 import { Plus, Trash2 } from "lucide-react";
 import { msg } from "@/i18n";
 import { Card } from "@/components/Card/Card";
-import { DataTable, NameLink, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, NameLink, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Person, Time } from "@/components/Display/Display";
 import { Field, Grid, HStack, Label, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
@@ -149,8 +149,8 @@ export function WorkflowsPage({ tab = "runs" }: { tab?: "runs" | "templates" }) 
       render: (_, r) => <StatusDot tone={flowStateTone(r.state)}>{ST[r.state] ?? r.state}</StatusDot>,
     },
     { key: "own", title: W.runCols.owner, width: 120, render: (_, r) => <Person name={r.owner} /> },
-    { key: "at", title: W.runCols.createdAt, width: 176, render: (_, r) => <Time value={r.createdAt} /> },
-    { key: "end", title: W.runCols.endedAt, width: 176, render: (_, r) => <Time value={r.endedAt} /> },
+    { key: "at", title: W.runCols.createdAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.createdAt} /> },
+    { key: "end", title: W.runCols.endedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.endedAt} /> },
     {
       key: "ops",
       title: W.runCols.actions,
@@ -165,7 +165,7 @@ export function WorkflowsPage({ tab = "runs" }: { tab?: "runs" | "templates" }) 
     { key: "name", title: W.tplCols.name, dataIndex: "name" },
     { key: "rev", title: W.tplCols.revision, width: 100, render: (_, r) => <Mono>v{r.revision}</Mono> },
     { key: "cnt", title: W.tplCols.steps, width: 88, align: "right", render: (_, r) => String(r.spec?.steps?.length ?? 0) },
-    { key: "at", title: W.tplCols.createdAt, width: 176, render: (_, r) => <Time value={r.createdAt} /> },
+    { key: "at", title: W.tplCols.createdAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.createdAt} /> },
     {
       key: "ops",
       title: W.tplCols.actions,

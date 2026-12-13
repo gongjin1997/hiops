@@ -5,7 +5,7 @@ import { App as AntdApp, Button, Form, Input, Select } from "antd";
 import { Plus, Trash2, Upload } from "lucide-react";
 import { msg } from "@/i18n";
 import { Card } from "@/components/Card/Card";
-import { DataTable, NameLink, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, NameLink, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Time } from "@/components/Display/Display";
 import { Field, HStack, Label, VStack } from "@/components/Layout/Layout";
 import { FormDrawer, FormModal } from "@/components/Overlay/Forms";
@@ -153,7 +153,7 @@ export function TemplatesPage({ tab = "basic" }: { tab?: "basic" | "run-groups" 
     },
     { key: "steps", title: T.cols.steps, width: 88, align: "right", render: (_, r) => String(r.steps?.length ?? 0) },
     { key: "params", title: T.cols.params, width: 88, align: "right", render: (_, r) => String(r.parameters?.length ?? 0) },
-    { key: "upd", title: T.cols.updatedAt, width: 176, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "upd", title: T.cols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
       title: T.cols.actions,
@@ -190,7 +190,7 @@ export function TemplatesPage({ tab = "basic" }: { tab?: "basic" | "run-groups" 
     { key: "name", title: T.groupCols.name, dataIndex: "name" },
     { key: "cnt", title: T.groupCols.members, width: 100, align: "right", render: (_, r) => String(r.members?.length ?? 0) },
     { key: "desc", title: T.groupCols.description, dataIndex: "description", ellipsis: true, render: (v) => (v ? String(v) : msg.common.empty) },
-    { key: "upd", title: T.groupCols.updatedAt, width: 176, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "upd", title: T.groupCols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
       title: T.groupCols.actions,

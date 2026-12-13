@@ -5,7 +5,7 @@ import { Button, Input, Segmented } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { Card } from "@/components/Card/Card";
-import { DataTable, NameLink, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, NameLink, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { CopyText, Mono, Person, Time } from "@/components/Display/Display";
 import { FormModal } from "@/components/Overlay/Forms";
 import { StageBar } from "@/components/Progress/Progress";
@@ -133,7 +133,7 @@ export function ProjectsPage({ tab = "projects" }: { tab?: "projects" | "ledger"
       render: (_, r) => <StatusDot tone={projectStatusTone(r.status)}>{D.status[r.status] ?? r.status}</StatusDot>,
     },
     { key: "creator", title: L.cols.creator, width: 120, render: (_, r) => <Person name={r.createdBy} /> },
-    { key: "at", title: L.cols.createdAt, width: 176, render: (_, r) => <Time value={r.createdAt} /> },
+    { key: "at", title: L.cols.createdAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.createdAt} /> },
     {
       key: "ops",
       title: L.cols.actions,
@@ -174,7 +174,7 @@ export function ProjectsPage({ tab = "projects" }: { tab?: "projects" | "ledger"
     },
     ...(ledgerScope === "all" ? [{ key: "env", title: G.cols.env, width: 120, render: (_: unknown, r: LedgerEntry) => <Mono>{r.envId}</Mono> }] : []),
     { key: "by", title: G.cols.acceptedBy, width: 112, render: (_, r) => <Person name={r.acceptedBy} /> },
-    { key: "at", title: G.cols.acceptedAt, width: 176, render: (_, r) => <Time value={r.acceptedAt} /> },
+    { key: "at", title: G.cols.acceptedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.acceptedAt} /> },
     { key: "dig", title: G.cols.report, width: 164, render: (_, r) => <CopyText value={r.reportDigest} /> },
     {
       key: "sig",

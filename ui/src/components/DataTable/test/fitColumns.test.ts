@@ -54,6 +54,20 @@ describe("fitColumns", () => {
     expect(r.scrollX).toBe(200 + 400 + 24);
   });
 
+  it("时间列（keepWidth）放不下时也不压缩，先压别的列", () => {
+    const cols = [{ key: "name" }, { key: "a", width: 300 }, { key: "t", width: 188, keepWidth: true }, { key: "ops", width: 120 }];
+    const r = fitColumns(cols, 800);
+    expect(r.hidden).toEqual([]);
+    expect(r.widths.t).toBe(188);
+    expect(r.widths.a).toBeLessThan(300);
+    expect(total(r)).toBeLessThanOrEqual(800);
+  });
+
+  it("首列是固定宽度时补上外侧多出的内边距", () => {
+    const r = fitColumns([{ key: "time", width: 188, keepWidth: true }, { key: "what" }, { key: "ops", width: 80 }], 1200);
+    expect(r.widths.time).toBe(188 + 12);
+  });
+
   it("还没量到宽度时原样返回", () => {
     const r = fitColumns(projectCols, 0);
     expect(r.visible).toHaveLength(8);

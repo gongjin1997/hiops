@@ -7,7 +7,7 @@ import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { Card, CardBody } from "@/components/Card/Card";
 import { useConfirm } from "@/components/Overlay/Confirm";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { CopyText, Mono, Time } from "@/components/Display/Display";
 import { HostPicker } from "@/components/HostPicker/HostPicker";
 import { HStack, VStack } from "@/components/Layout/Layout";
@@ -345,7 +345,7 @@ export function ParamsPage() {
       width: 132,
       render: (_, r) => (r.generated ? <Tag>{P.generated}</Tag> : msg.common.empty),
     },
-    { key: "upd", title: P.paramCols.updatedAt, width: 170, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "upd", title: P.paramCols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
       title: P.paramCols.actions,
@@ -435,7 +435,7 @@ export function ParamsPage() {
         ),
     },
     { key: "desc", title: P.paramDesc, ellipsis: true, render: (_, r) => r.description || msg.common.empty },
-    { key: "upd", title: P.paramCols.updatedAt, width: 170, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "upd", title: P.paramCols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
       title: P.paramCols.actions,
@@ -486,7 +486,7 @@ export function ParamsPage() {
         ),
     },
     { key: "desc", title: P.paramDesc, ellipsis: true, render: (_, r) => r.description || msg.common.empty },
-    { key: "upd", title: P.paramCols.updatedAt, width: 170, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "upd", title: P.paramCols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
       title: P.paramCols.actions,
@@ -522,7 +522,7 @@ export function ParamsPage() {
   ];
 
   const historyCols: Column<ParamHistoryEntry>[] = [
-    { key: "at", title: P.historyCols.at, width: 170, render: (_, r) => <Time value={r.createdAt} /> },
+    { key: "at", title: P.historyCols.at, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.createdAt} /> },
     { key: "cat", title: P.historyCols.category, width: 96, render: (_, r) => <Tag>{P.historyCategory[r.category] ?? r.category}</Tag> },
     {
       key: "sc",
@@ -541,7 +541,7 @@ export function ParamsPage() {
     { key: "n", title: P.certCols.name, dataIndex: "name" },
     { key: "svc", title: P.certCols.service, width: 140, render: (_, r) => r.serviceName || msg.common.empty },
     { key: "sub", title: P.certCols.subject, ellipsis: true, render: (_, r) => (r.subject ? <Mono>{r.subject}</Mono> : msg.common.empty) },
-    { key: "exp", title: P.certCols.expiresAt, width: 170, render: (_, r) => <Time value={r.expiresAt} /> },
+    { key: "exp", title: P.certCols.expiresAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.expiresAt} /> },
     { key: "days", title: P.certCols.days, width: 100, align: "right", dataIndex: "daysRemaining" },
     {
       key: "st",
@@ -549,7 +549,7 @@ export function ParamsPage() {
       width: 112,
       render: (_, r) => <StatusDot tone={certStatusTone(r.expiryStatus)}>{P.certStatus[r.expiryStatus] ?? r.expiryStatus}</StatusDot>,
     },
-    { key: "upd", title: P.certCols.updatedAt, width: 170, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "upd", title: P.certCols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
   ];
 
   const cpuUnitOpts = [

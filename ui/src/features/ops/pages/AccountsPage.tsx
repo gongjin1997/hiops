@@ -4,7 +4,7 @@ import { Button, Form, Input, Select } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { Card } from "@/components/Card/Card";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Time } from "@/components/Display/Display";
 import { useConfirm } from "@/components/Overlay/Confirm";
 import { FormDrawer } from "@/components/Overlay/Forms";
@@ -68,7 +68,7 @@ export function AccountsPage() {
       render: (_, r) => <StatusDot tone={r.hasSecret ? "success" : "neutral"}>{r.hasSecret ? A.hasSecret : A.noSecret}</StatusDot>,
     },
     { key: "desc", title: A.cols.description, dataIndex: "description", ellipsis: true, render: (v) => (v ? String(v) : msg.common.empty) },
-    { key: "upd", title: A.cols.updatedAt, width: 176, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "upd", title: A.cols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
       title: A.cols.actions,

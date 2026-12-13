@@ -4,7 +4,7 @@ import { msg } from "@/i18n";
 import { PageCard } from "@/components/Card/Card";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { TimeRangeFilter } from "@/components/Toolbar/TimeRange";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { StatusDot, StatusTag } from "@/components/Status/Status";
 import { Mono, Time, CopyText, Person } from "@/components/Display/Display";
 import { Descriptions } from "@/components/Info/Info";
@@ -39,7 +39,7 @@ export function OperationLogPage() {
 
   const columns: Column<AuditEntry>[] = useMemo(
     () => [
-      { key: "time", title: T.cols.time, width: 180, render: (_, r) => <Time value={r.occurredAt} /> },
+      { key: "time", title: T.cols.time, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.occurredAt} /> },
       { key: "actor", title: T.cols.actor, render: (_, r) => <Person name={r.actorName || r.actorId} username={r.actorType !== "user" ? T.actorType[r.actorType] ?? r.actorType : undefined} /> },
       { key: "action", title: T.cols.action, render: (_, r) => <Mono>{r.action}</Mono> },
       { key: "object", title: T.cols.object, render: (_, r) => (r.resourceType || r.resourceId ? <Mono>{[r.resourceType, r.resourceId].filter(Boolean).join(" / ")}</Mono> : msg.common.empty) },

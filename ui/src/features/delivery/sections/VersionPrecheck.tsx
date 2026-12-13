@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button, Segmented, Skeleton } from "antd";
 import { msg } from "@/i18n";
-import { DataTable, RowActions } from "@/components/DataTable/DataTable";
+import { DataTable, RowActions, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Time } from "@/components/Display/Display";
 import { HexGrid, HexLegend, hexSizeFor, type HexGroup } from "@/components/Hex/HexGrid";
 import { HStack, SectionTitle, VStack } from "@/components/Layout/Layout";
@@ -154,7 +154,7 @@ export function VersionPrecheck({ env, projectId, versionId, label, blocked, can
               render: (_, r) => <StatusDot tone={precheckStatusTone(r.status)}>{D.precheck.status[r.status] ?? r.status}</StatusDot>,
             },
             { key: "msg", title: D.precheck.cols.message, dataIndex: "message", priority: 1, ellipsis: false },
-            { key: "at", title: D.precheck.cols.checkedAt, width: 170, render: (_, r) => <Time value={r.checkedAt} /> },
+            { key: "at", title: D.precheck.cols.checkedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.checkedAt} /> },
             {
               key: "ops",
               title: D.precheck.cols.actions,

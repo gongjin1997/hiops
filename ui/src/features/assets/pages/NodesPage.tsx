@@ -5,7 +5,7 @@ import { Button, Form, Input, Modal, Segmented, Select } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { PageCard } from "@/components/Card/Card";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Time } from "@/components/Display/Display";
 import { NotFound } from "@/components/Guard/Guard";
 import { HexGrid, HexLegend, hexSizeFor, type HexGroup, type HexItem } from "@/components/Hex/HexGrid";
@@ -141,7 +141,7 @@ function AgentsTab({ env }: { env: string }) {
         return <StatusDot tone={agentTone(st)}>{N.inspection.status[st] ?? st}</StatusDot>;
       },
     },
-    { key: "seen", title: AG.cols.seen, width: 176, render: (_, r) => <Time value={r.lastSeen} /> },
+    { key: "seen", title: AG.cols.seen, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.lastSeen} /> },
     {
       key: "ops",
       title: AG.cols.actions,

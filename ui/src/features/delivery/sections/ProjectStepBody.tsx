@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { Button, Checkbox, Form, Input, Segmented } from "antd";
 import { msg } from "@/i18n";
-import { DataTable, LOADED, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, LOADED, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { CopyText, Duration, Mono, PathText, Person, Time } from "@/components/Display/Display";
 import { HexGrid, HexLegend, hexSizeFor, hexStates, type HexGroup } from "@/components/Hex/HexGrid";
 import { Descriptions, KeyValueStrip } from "@/components/Info/Info";
@@ -718,8 +718,8 @@ function DeployRunStep({ env, project, canExec }: { env: string; project: Delive
               width: 112,
               render: (_, a) => <StatusDot tone={execStatusTone(a.status)}>{D.run.exec[a.status] ?? a.status}</StatusDot>,
             },
-            { key: "start", title: D.detail.attemptCols.startedAt, width: 160, render: (_, a) => <Time value={a.startedAt} /> },
-            { key: "end", title: D.detail.attemptCols.finishedAt, width: 160, render: (_, a) => <Time value={a.finishedAt} /> },
+            { key: "start", title: D.detail.attemptCols.startedAt, width: TIME_WIDTH, keepWidth: true, render: (_, a) => <Time value={a.startedAt} /> },
+            { key: "end", title: D.detail.attemptCols.finishedAt, width: TIME_WIDTH, keepWidth: true, render: (_, a) => <Time value={a.finishedAt} /> },
             { key: "msg", title: D.detail.attemptCols.message, ellipsis: true, render: (_, a) => a.message || msg.common.empty },
           ]}
           data={attemptsItem?.attempts ?? []}
@@ -895,7 +895,7 @@ function AcceptStep({ env, project, canExec }: { env: string; project: DeliveryP
               { key: "item", title: D.accept.waiverCols.item, render: (_, r) => <Mono>{r.planItemId || msg.common.empty}</Mono>, width: 150 },
               { key: "reason", title: D.accept.waiverCols.reason, dataIndex: "reason" },
               { key: "actor", title: D.accept.waiverCols.actor, width: 120, render: (_, r) => <Person name={r.actorName || r.actorId} /> },
-              { key: "at", title: D.accept.waiverCols.at, width: 170, render: (_, r) => <Time value={r.createdAt} /> },
+              { key: "at", title: D.accept.waiverCols.at, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.createdAt} /> },
             ]}
             data={project.waivers ?? []}
             rowKey={(r) => r.id}

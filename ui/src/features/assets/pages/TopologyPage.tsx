@@ -5,7 +5,7 @@ import { Button, Form, Input, InputNumber, Select, Switch } from "antd";
 import { Plus, RefreshCw } from "lucide-react";
 import { msg } from "@/i18n";
 import { PageCard, Pane, SplitCard } from "@/components/Card/Card";
-import { DataTable, NameLink, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, NameLink, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Time } from "@/components/Display/Display";
 import { NotFound } from "@/components/Guard/Guard";
 import { ChannelTags } from "@/components/HostPicker/HostPicker";
@@ -336,7 +336,7 @@ function RegionRulesTab({ env }: { env: string }) {
       width: 84,
       render: (_, r) => <StatusDot tone={r.enabled !== false ? "success" : "neutral"}>{r.enabled !== false ? msg.admin.common.enabled : msg.admin.common.disabled}</StatusDot>,
     },
-    { key: "upd", title: R.cols.updated, width: 176, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "upd", title: R.cols.updated, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
       title: R.cols.actions,

@@ -9,7 +9,7 @@ import { msg } from "@/i18n";
 import { Pane, SplitCard } from "@/components/Card/Card";
 import { SideList } from "@/components/SideList/SideList";
 import { DiffViewer } from "@/components/Code/Code";
-import { DataTable, NameLink, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, NameLink, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Person, Time } from "@/components/Display/Display";
 import { HStack, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
@@ -148,7 +148,7 @@ export function ConfigCenterPage({ tab }: { tab?: "items" | "groups" }) {
     },
     { key: "description", title: T.groups.cols.description, render: (_, r) => r.description || msg.common.empty },
     { key: "updatedBy", title: T.items.cols.updatedBy, render: (_, r) => <Person name={r.updatedBy} /> },
-    { key: "updatedAt", title: T.items.cols.updatedAt, width: 180, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "updatedAt", title: T.items.cols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
       title: T.items.cols.actions,

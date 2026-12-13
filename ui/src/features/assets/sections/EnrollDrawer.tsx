@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Button, Form, Input, Steps } from "antd";
 import { Download } from "lucide-react";
 import { msg } from "@/i18n";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Time } from "@/components/Display/Display";
 import { Notice } from "@/components/Notice/Notice";
 import { useConfirm } from "@/components/Overlay/Confirm";
@@ -88,7 +88,7 @@ export function EnrollDrawer({
     { key: "addr", title: E.cols.address, width: 140, render: (_, r) => <Mono>{r.address}</Mono> },
     { key: "target", title: E.cols.target, width: 112, render: (_, r) => r.environment || msg.common.empty },
     { key: "status", title: E.cols.status, width: 100, render: (_, r) => <StatusDot tone={enrollmentTone(r.status)}>{r.status}</StatusDot> },
-    { key: "exp", title: E.cols.expires, width: 168, render: (_, r) => <Time value={r.expiresAt} /> },
+    { key: "exp", title: E.cols.expires, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.expiresAt} /> },
     {
       key: "ops",
       title: E.cols.actions,

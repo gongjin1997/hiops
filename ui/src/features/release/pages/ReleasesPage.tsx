@@ -5,7 +5,7 @@ import { Button, Form, Input, InputNumber, Select } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { Card } from "@/components/Card/Card";
-import { DataTable, NameLink, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, NameLink, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Time } from "@/components/Display/Display";
 import { Grid } from "@/components/Layout/Layout";
 import { useConfirm } from "@/components/Overlay/Confirm";
@@ -153,7 +153,7 @@ export function ReleasesPage() {
       width: 112,
       render: (_, r) => <StatusDot tone={releaseStatusTone(r.status)}>{ST[r.status] ?? r.status}</StatusDot>,
     },
-    { key: "at", title: R.cols.createdAt, width: 176, render: (_, r) => <Time value={r.createdAt} /> },
+    { key: "at", title: R.cols.createdAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.createdAt} /> },
     {
       key: "ops",
       title: R.cols.actions,

@@ -4,7 +4,7 @@ import { Button, Checkbox, Form, Input, Radio, message } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { Card } from "@/components/Card/Card";
-import { DataTable, NameLink, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, NameLink, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Person, Time } from "@/components/Display/Display";
 import { Notice } from "@/components/Notice/Notice";
 import { FormModal } from "@/components/Overlay/Forms";
@@ -103,7 +103,7 @@ export function VersionsPage() {
       render: (_, r) => <Tag>{V.scope[r.scope] ?? r.scope}</Tag>,
     },
     { key: "by", title: V.cols.creator, width: 112, render: (_, r) => <Person name={r.createdBy} /> },
-    { key: "at", title: V.cols.createdAt, width: 176, render: (_, r) => <Time value={r.createdAt} /> },
+    { key: "at", title: V.cols.createdAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.createdAt} /> },
   ];
 
   return (

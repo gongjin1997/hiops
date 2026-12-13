@@ -5,7 +5,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { msg } from "@/i18n";
 import { Pane, SplitCard } from "@/components/Card/Card";
 import { SideList } from "@/components/SideList/SideList";
-import { DataTable, NameLink, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, NameLink, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Time } from "@/components/Display/Display";
 import { Grid, SectionTitle, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
@@ -122,7 +122,7 @@ export function ApiListPage() {
       width: 96,
       render: (_, r) => <StatusDot tone={r.enabled ? "success" : "neutral"}>{r.enabled ? A.common.enabled : A.common.disabled}</StatusDot>,
     },
-    { key: "updatedAt", title: R.cols.updatedAt, width: 180, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "updatedAt", title: R.cols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
     ...(canWrite
       ? [{
         key: "ops",

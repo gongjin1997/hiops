@@ -4,7 +4,7 @@ import { Button, Form, Input, InputNumber } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { Card } from "@/components/Card/Card";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Time } from "@/components/Display/Display";
 import { HostPicker } from "@/components/HostPicker/HostPicker";
 import { useConfirm } from "@/components/Overlay/Confirm";
@@ -81,7 +81,7 @@ export function ProcessesPage() {
     { key: "port", title: P.cols.port, width: 100, align: "right", render: (_, r) => (r.port ? <Mono>{String(r.port)}</Mono> : msg.common.empty) },
     { key: "dir", title: P.cols.dir, ellipsis: true, render: (_, r) => (r.workDir ? <Mono>{r.workDir}</Mono> : msg.common.empty) },
     { key: "hosts", title: P.cols.hosts, width: 110, align: "right", render: (_, r) => P.hostsCount((r.hostNames ?? []).length) },
-    { key: "upd", title: P.cols.updated, width: 176, render: (_, r) => (r.updatedAt ? <Time value={r.updatedAt} /> : msg.common.empty) },
+    { key: "upd", title: P.cols.updated, width: TIME_WIDTH, keepWidth: true, render: (_, r) => (r.updatedAt ? <Time value={r.updatedAt} /> : msg.common.empty) },
     {
       key: "ops",
       title: P.cols.actions,

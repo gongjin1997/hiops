@@ -6,7 +6,7 @@ import { AlertTriangle, CheckCircle2, ClipboardCheck, ShieldAlert } from "lucide
 import { msg } from "@/i18n";
 import { Card, CardBody, CardHead, CardScroll, Stack } from "@/components/Card/Card";
 import { MiniBars } from "@/components/Chart/MiniCharts";
-import { DataTable, NameLink, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, NameLink, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Time } from "@/components/Display/Display";
 import { HexGrid, HexLegend, hexSizeFor, type HexGroup, type HexItem } from "@/components/Hex/HexGrid";
 import { ListRow, StatRow, StatTile, Trend } from "@/components/Info/Info";
@@ -214,7 +214,7 @@ export function HomePage() {
       width: 104,
       render: (_, r) => <StatusDot tone={projectTone(r.status)}>{H.projects.statuses[r.status] ?? r.status}</StatusDot>,
     },
-    { key: "updated", title: H.projects.cols.updatedAt, width: 168, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "updated", title: H.projects.cols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
   ];
 
   const toggleHexState = (st: string) =>

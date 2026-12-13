@@ -3,7 +3,7 @@ import { useParams } from "react-router";
 import { Button, Skeleton } from "antd";
 import { msg } from "@/i18n";
 import { PageCard, Pane, SplitCard } from "@/components/Card/Card";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Time } from "@/components/Display/Display";
 import { NotFound } from "@/components/Guard/Guard";
 import { Descriptions, ObjectPanel, SectionNav } from "@/components/Info/Info";
@@ -186,9 +186,9 @@ function UserSessionsSection({ user }: { user: AdminAccount }) {
   const columns: Column<AdminSessionView>[] = [
     { key: "ua", title: U.sessionCols.device, render: (_, r) => r.userAgent || msg.common.empty },
     { key: "ip", title: U.sessionCols.ip, width: 148, render: (_, r) => <Mono>{r.ipAddress || msg.common.empty}</Mono> },
-    { key: "created", title: U.sessionCols.createdAt, width: 176, render: (_, r) => <Time value={r.createdAt} /> },
-    { key: "seen", title: U.sessionCols.lastSeenAt, width: 176, render: (_, r) => <Time value={r.lastSeenAt} /> },
-    { key: "exp", title: U.sessionCols.expiresAt, width: 176, render: (_, r) => <Time value={r.expiresAt} /> },
+    { key: "created", title: U.sessionCols.createdAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.createdAt} /> },
+    { key: "seen", title: U.sessionCols.lastSeenAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.lastSeenAt} /> },
+    { key: "exp", title: U.sessionCols.expiresAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.expiresAt} /> },
     {
       key: "ops",
       title: U.sessionCols.actions,
@@ -255,8 +255,8 @@ function UserTokensSection({ user }: { user: AdminAccount }) {
   const columns: Column<AdminTokenView>[] = [
     { key: "name", title: TK.cols.name, render: (_, r) => <span className={s.strong}>{r.name}</span> },
     { key: "prefix", title: TK.cols.prefix, width: 176, render: (_, r) => <Mono>{r.tokenPrefix}</Mono> },
-    { key: "created", title: TK.cols.createdAt, width: 176, render: (_, r) => <Time value={r.createdAt} /> },
-    { key: "expires", title: TK.cols.expiresAt, width: 176, render: (_, r) => <Time value={r.expiresAt} /> },
+    { key: "created", title: TK.cols.createdAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.createdAt} /> },
+    { key: "expires", title: TK.cols.expiresAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.expiresAt} /> },
     {
       key: "status",
       title: TK.cols.status,

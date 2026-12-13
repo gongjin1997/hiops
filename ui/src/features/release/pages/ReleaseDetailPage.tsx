@@ -4,7 +4,7 @@ import { useNavigate, useParams } from "react-router";
 import { Button, Progress, Skeleton } from "antd";
 import { msg } from "@/i18n";
 import { CardBody, CardHead, Pane, SplitCard } from "@/components/Card/Card";
-import { DataTable, LOADED, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, LOADED, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Time } from "@/components/Display/Display";
 import { ObjectPanel } from "@/components/Info/Info";
 import { HStack, SectionTitle, VStack } from "@/components/Layout/Layout";
@@ -91,7 +91,7 @@ export function ReleaseDetailPage() {
     { key: "prog", title: D.nodeCols.progress, width: 140, render: (_, r) => <Progress percent={r.progress} size="small" /> },
     { key: "att", title: D.nodeCols.attempt, width: 88, align: "right", dataIndex: "attempt" },
     { key: "msg", title: D.nodeCols.message, dataIndex: "message", ellipsis: true, render: (v) => (v ? String(v) : msg.common.empty) },
-    { key: "upd", title: D.nodeCols.updatedAt, width: 170, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "upd", title: D.nodeCols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
   ];
 
   return (

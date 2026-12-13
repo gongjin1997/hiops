@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Button, Form, Input, InputNumber, Radio, Select, Switch } from "antd";
 import { Folder, Plus, Upload } from "lucide-react";
 import { msg } from "@/i18n";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Time } from "@/components/Display/Display";
 import { RowAction } from "@/components/IconButton/IconButton";
 import { Descriptions } from "@/components/Info/Info";
@@ -56,7 +56,7 @@ export function EnvApiCallSection({ envId }: { envId: string }) {
       width: 96,
       render: (_, r) => (r.authType === "none" ? msg.common.empty : r.hasCredentials ? C.configured : C.unconfigured),
     },
-    { key: "updated", title: A.cols.updated, width: 176, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "updated", title: A.cols.updated, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
       title: A.cols.actions,
@@ -479,7 +479,7 @@ export function EnvDeliveryFilesSection({ envId }: { envId: string }) {
       },
     },
     { key: "size", title: F.cols.size, width: 112, align: "right", render: (_, r) => (r.folder ? msg.common.empty : formatBytes(r.size)) },
-    { key: "mod", title: F.cols.modified, width: 176, render: (_, r) => <Time value={r.modified} /> },
+    { key: "mod", title: F.cols.modified, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.modified} /> },
     {
       key: "sha",
       title: F.cols.sha,

@@ -6,7 +6,7 @@ import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { Card } from "@/components/Card/Card";
 import { CodeEditor } from "@/components/Code/Code";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { CopyText, Mono, Time } from "@/components/Display/Display";
 import { Field, Grid, Label, VStack } from "@/components/Layout/Layout";
 import { useConfirm } from "@/components/Overlay/Confirm";
@@ -116,7 +116,7 @@ export function ScriptsPage() {
       width: 112,
       render: (_, r) => <StatusDot tone={scriptStatusTone(r.status)}>{ST[r.status] ?? r.statusLabel ?? r.status}</StatusDot>,
     },
-    { key: "upd", title: S.cols.updatedAt, width: 176, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "upd", title: S.cols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
       title: S.cols.actions,

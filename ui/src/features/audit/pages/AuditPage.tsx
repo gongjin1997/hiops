@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { msg } from "@/i18n";
 import { PageCard } from "@/components/Card/Card";
 import { CodeViewer } from "@/components/Code/Code";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { CopyText, Mono, Person, Time } from "@/components/Display/Display";
 import { Descriptions } from "@/components/Info/Info";
 import { SectionTitle, VStack } from "@/components/Layout/Layout";
@@ -40,7 +40,7 @@ export function AuditPage() {
 
   const columns: Column<EnvAuditEntry>[] = useMemo(
     () => [
-      { key: "time", title: T.cols.time, width: 180, render: (_, r) => <Time value={r.occurredAt} /> },
+      { key: "time", title: T.cols.time, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.occurredAt} /> },
       {
         key: "actor",
         title: T.cols.actor,

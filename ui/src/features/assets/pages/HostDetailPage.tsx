@@ -4,7 +4,7 @@ import { useNavigate, useParams } from "react-router";
 import { Button, Form, Input, Modal, Skeleton } from "antd";
 import { msg } from "@/i18n";
 import { PageCard, Pane, SplitCard } from "@/components/Card/Card";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Time } from "@/components/Display/Display";
 import { NotFound } from "@/components/Guard/Guard";
 import { ChannelTags } from "@/components/HostPicker/HostPicker";
@@ -185,7 +185,7 @@ function ChannelsTab({ env, host }: { env: string; host: Host }) {
     { key: "ch", title: CH.cols.channel, width: 132, render: (_, r) => <span className={s.strong}>{r.channel}</span> },
     { key: "id", title: CH.cols.id, render: (_, r) => <Mono>{r.id}</Mono> },
     { key: "st", title: CH.cols.status, width: 132, render: (_, r) => <StatusDot tone={r.tone}>{r.status}</StatusDot> },
-    { key: "seen", title: CH.cols.seen, width: 176, render: (_, r) => (r.seen ? <Time value={r.seen} /> : msg.common.empty) },
+    { key: "seen", title: CH.cols.seen, width: TIME_WIDTH, keepWidth: true, render: (_, r) => (r.seen ? <Time value={r.seen} /> : msg.common.empty) },
     { key: "master", title: CH.cols.master, width: 148, render: (_, r) => r.master || msg.common.empty },
     {
       key: "ops",
@@ -375,7 +375,7 @@ function RunsTab({ env, host }: { env: string; host: Host }) {
     { key: "name", title: R.cols.name, render: (_, r) => <span className={s.strong}>{r.name}</span> },
     { key: "status", title: R.cols.status, width: 112, render: (_, r) => r.status },
     { key: "actor", title: R.cols.actor, width: 120, render: (_, r) => r.actor || msg.common.empty },
-    { key: "time", title: R.cols.time, width: 176, render: (_, r) => <Time value={r.startedAt} /> },
+    { key: "time", title: R.cols.time, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.startedAt} /> },
   ];
   return (
     <div className={s.pad}>
@@ -420,7 +420,7 @@ function UsageTab({ env, host }: { env: string; host: Host }) {
       width: 112,
       render: (_, r) => <Tag outline>{(msg.status.resourceRequest as Record<string, string>)[r.state] ?? r.state}</Tag>,
     },
-    { key: "updated", title: U.cols.updated, width: 176, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "updated", title: U.cols.updated, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
   ];
 
   return (
@@ -486,7 +486,7 @@ function HistoryTab({ env, host }: { env: string; host: Host }) {
   const H = D.history;
   const hist = useObjectHistory(env, host.id);
   const cols: Column<HistoryEntry>[] = [
-    { key: "time", title: H.cols.time, width: 176, render: (_, r) => <Time value={r.at} /> },
+    { key: "time", title: H.cols.time, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.at} /> },
     { key: "actor", title: H.cols.actor, width: 132, render: (_, r) => r.actor },
     { key: "action", title: H.cols.action, width: 160, render: (_, r) => <Mono>{r.action}</Mono> },
     { key: "reason", title: H.cols.reason, render: (_, r) => r.reason || msg.common.empty },

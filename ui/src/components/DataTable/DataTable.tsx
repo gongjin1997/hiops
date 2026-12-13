@@ -21,7 +21,12 @@ export interface Column<T> extends Omit<ColumnType<T>, "sorter" | "sortOrder" | 
   hideable?: boolean;
   /** 卡片放不下时的去留：1 始终显示；3 最先收起；不写是 2（从右往左收起）。名称列、操作列始终显示 */
   priority?: 1 | 2 | 3;
+  /** 放不下时不压缩这一列，宁可收起别的列。时间列用，配 TIME_WIDTH，免得时间被截成“…” */
+  keepWidth?: boolean;
 }
+
+/** 时间列宽：放得下完整的 YYYY-MM-DD HH:mm:ss（14px 等宽数字约 157）加两侧内边距 24。 */
+export const TIME_WIDTH = 188;
 
 export interface QueryLike {
   isLoading: boolean;
@@ -116,14 +121,14 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   // 16:9 屏幕上不出现横向滚动条：按卡片宽度压缩列宽、收起次要列（fitColumns）
   const extraWidth = (selection && !firstLoad ? 48 : 0) + (expandable ? 48 : 0);
   const fit = useMemo(
-    () => fitColumns(columns.map((c) => ({ key: c.key, width: c.width as number | string | undefined, priority: c.priority })), wrapW, extraWidth),
+    () => fitColumns(columns.map((c) => ({ key: c.key, width: c.width as number | string | undefined, priority: c.priority, keepWidth: c.keepWidth })), wrapW, extraWidth),
     [columns, wrapW, extraWidth],
   );
 
   const antColumns = useMemo(
     () =>
       columns.filter((c) => fit.visible.includes(c.key)).map((c) => {
-        const { sortKey, hideable: _h, priority: _p, ...rest } = c;
+        const { sortKey, hideable: _h, priority: _p, keepWidth: _k, ...rest } = c;
         const col: ColumnType<T> = { ...rest, key: c.key, title: c.title };
         if (fit.widths[c.key] !== undefined) col.width = fit.widths[c.key];
         // 单行显示，放不下用省略号；操作列不省略

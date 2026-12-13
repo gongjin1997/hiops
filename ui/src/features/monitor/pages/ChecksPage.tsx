@@ -4,7 +4,7 @@ import { App, Button, Form, Input, InputNumber, Select } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { PageCard } from "@/components/Card/Card";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
+import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Time } from "@/components/Display/Display";
 import { Grid } from "@/components/Layout/Layout";
 import { useConfirm } from "@/components/Overlay/Confirm";
@@ -82,7 +82,7 @@ export function ChecksPage() {
       render: (_, r) => <StatusDot tone={verdictTone(r.lastVerdict)}>{C.verdicts[r.lastVerdict ?? "pending"] ?? r.lastVerdict ?? msg.common.empty}</StatusDot>,
     },
     { key: "failures", title: C.cols.failures, width: 120, render: (_, r) => <Mono>{C.failurePair(r.consecutiveFailures, r.alertAfterFailures)}</Mono> },
-    { key: "lastRun", title: C.cols.lastRun, width: 180, render: (_, r) => <Time value={r.lastRunAt} /> },
+    { key: "lastRun", title: C.cols.lastRun, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.lastRunAt} /> },
     {
       key: "ops",
       title: C.cols.actions,
@@ -362,7 +362,7 @@ function CheckDrawer({ env, item, onClose }: { env: string; item?: CheckDefiniti
 function CheckRunsDrawer({ env, check, onClose }: { env: string; check: CheckDefinition; onClose: () => void }) {
   const runs = useCheckRuns(env, check.id);
   const cols: Column<CheckRun>[] = [
-    { key: "startedAt", title: C.runCols.startedAt, width: 180, render: (_, r) => <Time value={r.startedAt} /> },
+    { key: "startedAt", title: C.runCols.startedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.startedAt} /> },
     { key: "trigger", title: C.runCols.trigger, width: 96, render: (_, r) => C.triggers[r.triggerType] ?? r.triggerType },
     { key: "status", title: C.runCols.status, width: 96, render: (_, r) => <StatusDot tone={verdictTone(r.status)}>{C.verdicts[r.status] ?? r.status}</StatusDot> },
     { key: "passRate", title: C.runCols.passRate, width: 96, render: (_, r) => `${r.passRate}%` },
