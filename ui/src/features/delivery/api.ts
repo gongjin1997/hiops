@@ -142,7 +142,6 @@ export interface DeliveryProject {
   currentStep: string;
   selectedServices?: string[];
   forceReinstallServices?: string[];
-  pauseAfterServices?: string[];
   planDigest?: string;
   planFrozen: boolean;
   precheckRunId?: string;
@@ -256,7 +255,7 @@ export const createProject = (
   body: { name: string; product: string; scenario: string; targetVersionId?: string; description?: string; selectedServices?: string[] },
 ) => api.post<DeliveryProject>(envApi(env, "/delivery/projects"), body, { idempotencyKey: newIdempotencyKey() });
 
-export const updateProjectConfig = (env: string, id: string, body: { selectedServices?: string[]; forceReinstallServices?: string[]; pauseAfterServices?: string[] }) =>
+export const updateProjectConfig = (env: string, id: string, body: { selectedServices?: string[]; forceReinstallServices?: string[] }) =>
   api.patch<DeliveryProject>(envApi(env, `/delivery/projects/${enc(id)}`), body);
 
 export const generateProjectPlan = (env: string, id: string, forceReinstall?: string[]) =>
