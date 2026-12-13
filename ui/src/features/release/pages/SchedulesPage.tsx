@@ -1,22 +1,24 @@
-// 定时任务（DESIGN.md 7.14，P6-07）：按时区（默认 Asia/Shanghai）与频次定时调度编排模板，支持暂停、恢复、立即执行与触发记录重放。
-import { useMemo, useState } from "react";
+// 已保存的任务定义不可变，所有调度规则的修改都在提交前完成。
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
-import { Button, DatePicker, Form, Input, Select, Tooltip } from "antd";
-import dayjs, { type Dayjs } from "dayjs";
+import { Button, DatePicker, Form, Input, Segmented, Select, Tooltip } from "antd";
+import type { Dayjs } from "dayjs";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { Card } from "@/components/Card/Card";
 import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { Mono, Time } from "@/components/Display/Display";
-import { Grid } from "@/components/Layout/Layout";
-import { FormDrawer, ReasonModal } from "@/components/Overlay/Forms";
+import { Mono } from "@/components/Display/Display";
+import { LinkButton } from "@/components/IconButton/IconButton";
+import { Descriptions } from "@/components/Info/Info";
+import { Grid, VStack } from "@/components/Layout/Layout";
+import { FormDrawer, ReasonModal, useUnsavedGuard } from "@/components/Overlay/Forms";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
-import { usePermissions, useSiteTimezone } from "@/lib/auth";
-import { envHref, useRequiredEnvId } from "@/lib/env";
+import { useBootstrapInfo, useMe, usePermissions, useSiteTimezone } from "@/lib/auth";
+import { envHref, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
-import { useAction } from "@/lib/query/action";
-import { enc } from "@/lib/request/client";
+import { errorText, useAction } from "@/lib/query/action";
+import { enc, newIdempotencyKey } from "@/lib/request/client";
 import {
   createSchedule,
   pauseSchedule,
@@ -31,75 +33,58 @@ import {
   type ScheduleOccurrence,
   type ScheduleRecord,
 } from "../api";
-import { formatLocalStartDisplay, scheduleStateTone, timezoneLabel } from "../util";
+import { formatLocalStartDisplay, scheduleStateTone } from "../util";
+import { atWeekday, localFormat, localTimeAt, parseLocalStart, ruleText, scheduleInput, zoneOptions, type ScheduleFormValues } from "../schedule";
 import s from "../release.module.css";
 
 const S = msg.release.schedules;
 const ST = msg.release.scheduleState;
 const OST = msg.release.occState;
 
-const TIMEZONES = Object.keys(S.timezones);
+const DISPLAY = "YYYY-MM-DD HH:mm:ss";
 
-interface ScheduleFormValues {
-  name: string;
-  templateKey: string;
-  kind: "once" | "daily";
-  timezone: string;
-  localStart: Dayjs;
-  missedPolicy: "skip" | "latest";
+function ScheduleTime({ value, site, plan }: { value?: string | null; site?: string; plan: string }) {
+  if (!value) return msg.common.empty;
+  const instant = new Date(value);
+  const date = localTimeAt(instant, site ?? "UTC");
+  if (!date) return msg.common.empty;
+  const planned = localTimeAt(instant, plan);
+  return (
+    <Tooltip trigger={["hover", "focus"]} title={
+      <VStack gap={2}>
+        {site && <span>{S.siteAt(site)}</span>}
+        <span>{S.planAt(plan)}</span>
+        <span>{S.plannedTime(planned?.format(DISPLAY) ?? msg.common.empty)}</span>
+        <span>UTC {localTimeAt(instant, "UTC")?.format(DISPLAY)}</span>
+      </VStack>
+    }>
+      <time tabIndex={0} dateTime={value} className={s.scheduleTime}>{date.format(DISPLAY)}</time>
+    </Tooltip>
+  );
 }
 
 export function SchedulesPage() {
   const env = useRequiredEnvId();
+  return <EnvironmentSchedules key={env} env={env} />;
+}
+
+function EnvironmentSchedules({ env }: { env: string }) {
   const perms = usePermissions(env);
+  const user = useMe().data?.user;
+  const current = useCurrentEnvironment();
   const siteTimezone = useSiteTimezone();
+  const bootstrap = useBootstrapInfo();
+  const site = bootstrap.data && localTimeAt(new Date(), siteTimezone) ? siteTimezone : undefined;
   const list = useListState();
   const canWrite = perms.has("flow.schedule:write");
   const canExec = perms.has("flow.workflow:execute");
-
+  const canManage = (r: ScheduleRecord) => user?.isAdmin || current.env?.role === "admin" || user?.id === r.ownerId;
   const query = useSchedules(env);
-  const workflows = useWorkflows(env);
-
   const [createOpen, setCreateOpen] = useState(false);
-  const [form] = Form.useForm<ScheduleFormValues>();
-
   const [historyTarget, setHistoryTarget] = useState<ScheduleRecord | null>(null);
   const detailQuery = useScheduleDetail(env, historyTarget?.id);
 
   const [runTarget, setRunTarget] = useState<{ schedule: ScheduleRecord; occId?: string } | null>(null);
-
-  const latestTemplates = useMemo(() => {
-    const map = new Map<string, FlowTemplateRow>();
-    for (const t of workflows.data?.templates ?? []) {
-      const cur = map.get(t.id);
-      if (!cur || t.revision > cur.revision) map.set(t.id, t);
-    }
-    return [...map.values()];
-  }, [workflows.data]);
-
-  const create = useAction(
-    (v: ScheduleFormValues) => {
-      const [templateId, revStr] = v.templateKey.split(":");
-      return createSchedule(env, {
-        name: v.name.trim(),
-        templateId: templateId ?? "",
-        revision: Number(revStr || 1),
-        kind: v.kind,
-        timezone: v.timezone,
-        localStart: v.localStart.format("YYYY-MM-DDTHH:mm"),
-        missedPolicy: v.missedPolicy,
-        bindings: {},
-      });
-    },
-    {
-      invalidate: [releaseKeys.schedules(env)],
-      success: S.created,
-      onSuccess: () => {
-        setCreateOpen(false);
-        form.resetFields();
-      },
-    },
-  );
 
   const pause = useAction((id: string) => pauseSchedule(env, id), {
     invalidate: [releaseKeys.schedules(env)],
@@ -110,43 +95,60 @@ export function SchedulesPage() {
     success: S.resumed,
   });
   const trigger = useAction(
-    ({ scheduleId, occId, reason }: { scheduleId: string; occId?: string; reason: string }) =>
-      occId ? replayScheduleOccurrence(env, scheduleId, occId, reason) : runScheduleNow(env, scheduleId, reason),
+    async ({ scheduleId, occId, reason }: { scheduleId: string; occId?: string; reason: string }) => {
+      const result = await (occId ? replayScheduleOccurrence(env, scheduleId, occId, reason) : runScheduleNow(env, scheduleId, reason));
+      if (result?.state !== "started") throw new Error(result?.blockedReason || result?.reason || S.triggerUnconfirmed);
+      return result;
+    },
     {
       invalidate: [releaseKeys.schedules(env), ...(historyTarget ? [releaseKeys.schedule(env, historyTarget.id)] : [])],
-      success: S.triggered,
+      success: (_, v) => v.occId ? S.replayed : S.triggered,
       onSuccess: () => setRunTarget(null),
     },
   );
 
   const rows = useMemo(() => {
     const kw = list.q.trim().toLowerCase();
-    return (query.data ?? []).filter((r) => !kw || r.name.toLowerCase().includes(kw) || r.templateName.toLowerCase().includes(kw));
+    return query.data?.filter((r) => !kw || r.name.toLowerCase().includes(kw) || r.templateName.toLowerCase().includes(kw));
   }, [query.data, list.q]);
 
   const cols: Column<ScheduleRecord>[] = [
     { key: "name", title: S.cols.name, dataIndex: "name" },
-    { key: "tpl", title: S.cols.template, render: (_, r) => `${r.templateName} (v${r.revision})` },
-    { key: "rule", title: S.cols.rule, width: 196, render: (_, r) => `${S.kind[r.kind] ?? r.kind} · ${formatLocalStartDisplay(r.localStart)}` },
-    { key: "tz", title: S.cols.timezone, width: 168, render: (_, r) => <Tooltip title={r.timezone}><span>{timezoneLabel(r.timezone)}</span></Tooltip> },
-    { key: "next", title: S.cols.nextRun, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.nextRunAt} /> },
+    { key: "tpl", title: S.cols.template, width: 160, render: (_, r) => S.fixedRevision(r.templateName, r.revision) },
+    {
+      key: "rule", title: S.cols.rule, width: 236, priority: 1,
+      render: (_, r) => (
+        <Tooltip title={S.firstAt(formatLocalStartDisplay(r.localStart), r.timezone)}>
+          <span>{ruleText(r.kind, r.localStart)}</span>
+        </Tooltip>
+      ),
+    },
+    {
+      key: "tz", title: S.cols.timezone, width: 100, priority: 3,
+      render: (_, r) => <Tooltip title={r.timezone}><span>{S.zoneNames[r.timezone] ?? r.timezone}</span></Tooltip>,
+    },
+    {
+      key: "next", title: site ? <Tooltip title={S.siteAt(site)}><span>{S.cols.nextRun}</span></Tooltip> : S.utcNextRun, width: TIME_WIDTH, keepWidth: true, priority: 1,
+      render: (_, r) => <ScheduleTime value={r.nextRunAt} site={site} plan={r.timezone} />,
+    },
     {
       key: "st",
       title: S.cols.state,
-      width: 108,
+      width: 104,
       render: (_, r) => <StatusDot tone={scheduleStateTone(r.state)}>{ST[r.state] ?? r.state}</StatusDot>,
     },
     {
       key: "ops",
       title: S.cols.actions,
-      width: 240,
+      width: 140,
       render: (_, r) => (
         <RowActions
+          max={2}
           actions={[
             { key: "hist", label: S.history, onClick: () => setHistoryTarget(r) },
-            canExec ? { key: "run", label: S.runNow, onClick: () => setRunTarget({ schedule: r }) } : false,
-            canWrite && r.state === "active" ? { key: "pause", label: S.pause, onClick: () => void pause.mutateAsync(r.id) } : false,
-            canWrite && r.state === "paused" ? { key: "res", label: S.resume, onClick: () => void resume.mutateAsync(r.id) } : false,
+            canExec && canManage(r) ? { key: "run", label: S.runNow, onClick: () => setRunTarget({ schedule: r }) } : false,
+            canWrite && canManage(r) && r.state === "active" ? { key: "pause", label: S.pause, onClick: () => pause.mutate(r.id) } : false,
+            canWrite && canManage(r) && r.state === "paused" ? { key: "res", label: S.resume, onClick: () => resume.mutate(r.id) } : false,
           ]}
         />
       ),
@@ -155,7 +157,10 @@ export function SchedulesPage() {
 
   const occCols: Column<ScheduleOccurrence>[] = [
     { key: "tr", title: S.occCols.trigger, width: 100, render: (_, r) => <Tag>{S.triggerKind[r.trigger] ?? r.trigger}</Tag> },
-    { key: "at", title: S.occCols.scheduledAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.scheduledAt} /> },
+    {
+      key: "at", title: site ? S.occCols.scheduledAt : S.utcScheduledAt, width: TIME_WIDTH, keepWidth: true, priority: 1,
+      render: (_, r) => <ScheduleTime value={r.scheduledAt} site={site} plan={historyTarget?.timezone ?? "UTC"} />,
+    },
     {
       key: "st",
       title: S.occCols.state,
@@ -169,7 +174,7 @@ export function SchedulesPage() {
       render: (_, r) =>
         r.workflowRunId ? <Link to={envHref(env, `release/workflows/runs/${enc(r.workflowRunId)}`)}><Mono>{r.workflowRunId}</Mono></Link> : msg.common.empty,
     },
-    { key: "msg", title: S.occCols.reason, render: (_, r) => r.blockedReason || r.reason || msg.common.empty, ellipsis: true },
+    { key: "msg", title: S.occCols.reason, priority: 3, render: (_, r) => r.blockedReason || r.reason || msg.common.empty, ellipsis: true },
     {
       key: "ops",
       title: S.occCols.actions,
@@ -177,8 +182,8 @@ export function SchedulesPage() {
       render: (_, r) => (
         <RowActions
           actions={[
-            canExec && historyTarget && r.state !== "started"
-              ? { key: "rep", label: S.replay, onClick: () => setRunTarget({ schedule: historyTarget, occId: r.id }) }
+            canExec && historyTarget && canManage(historyTarget) && r.state !== "started"
+              ? { key: "rep", label: S.replay, disabled: r.state === "skipped", disabledReason: S.skipped, onClick: () => setRunTarget({ schedule: historyTarget, occId: r.id }) }
               : false,
           ]}
         />
@@ -197,15 +202,7 @@ export function SchedulesPage() {
         refreshing={query.isFetching}
         actions={
           canWrite ? (
-            <Button
-              type="primary"
-              icon={<Plus size={15} />}
-              onClick={() => {
-                form.resetFields();
-                form.setFieldsValue({ kind: "daily", timezone: siteTimezone, localStart: dayjs().add(30, "minute").second(0), missedPolicy: "skip" });
-                setCreateOpen(true);
-              }}
-            >
+            <Button type="primary" icon={<Plus size={16} />} onClick={() => setCreateOpen(true)}>
               {S.create}
             </Button>
           ) : undefined
@@ -219,53 +216,18 @@ export function SchedulesPage() {
         empty={list.filtered ? { title: S.noMatch } : { title: S.empty, description: S.emptyDesc }}
       />
 
-      <FormDrawer
-        open={createOpen}
-        title={S.createTitle}
-        size={480}
-        submitting={create.isPending}
-        onClose={() => setCreateOpen(false)}
-        onSubmit={async () => {
-          const v = await form.validateFields();
-          await create.mutateAsync(v);
-        }}
-      >
-        <Form form={form} layout="vertical">
-          <Form.Item name="name" label={S.name} rules={[{ required: true }]}>
-            <Input />
-          </Form.Item>
-          <Form.Item name="templateKey" label={S.template} rules={[{ required: true }]}>
-            <Select
-              showSearch
-              optionFilterProp="label"
-              options={latestTemplates.map((t) => ({ value: `${t.id}:${t.revision}`, label: `${t.name} (v${t.revision})` }))}
-            />
-          </Form.Item>
-          <Grid cols={2}>
-            <Form.Item name="kind" label={S.ruleKind} rules={[{ required: true }]}>
-              <Select options={Object.entries(S.kind).map(([value, label]) => ({ value, label }))} />
-            </Form.Item>
-            <Form.Item name="timezone" label={S.timezone} rules={[{ required: true }]}>
-              <Select
-                showSearch
-                optionFilterProp="label"
-                options={TIMEZONES.map((z) => ({ value: z, label: timezoneLabel(z) }))}
-              />
-            </Form.Item>
-          </Grid>
-          <Form.Item name="localStart" label={S.localStart} extra={S.localStartHelp} rules={[{ required: true }]}>
-            <DatePicker
-              showTime={{ format: "HH:mm" }}
-              format="YYYY-MM-DD HH:mm"
-              placeholder={S.localStartPlaceholder}
-              className={s.fullWidth}
-            />
-          </Form.Item>
-          <Form.Item name="missedPolicy" label={S.missedPolicy} rules={[{ required: true }]}>
-            <Select options={Object.entries(S.missed).map(([value, label]) => ({ value, label }))} />
-          </Form.Item>
-        </Form>
-      </FormDrawer>
+      {createOpen && canWrite && (
+        <ScheduleDrawer
+          env={env}
+          site={bootstrap.data ? siteTimezone : undefined}
+          loadingSite={bootstrap.isPending}
+          onClose={() => setCreateOpen(false)}
+          onCreated={() => {
+            setCreateOpen(false);
+            if (list.filtered) list.reset();
+          }}
+        />
+      )}
 
       <FormDrawer
         open={historyTarget !== null}
@@ -275,9 +237,22 @@ export function SchedulesPage() {
         onClose={() => setHistoryTarget(null)}
         onSubmit={() => setHistoryTarget(null)}
       >
+        {historyTarget && (
+          <div className={s.scheduleSummary}>
+            <Descriptions columns={2} items={[
+              { label: S.template, value: S.fixedRevision(historyTarget.templateName, historyTarget.revision) },
+              { label: S.cols.rule, value: ruleText(historyTarget.kind, historyTarget.localStart) },
+              { label: S.localStart, value: formatLocalStartDisplay(historyTarget.localStart) },
+              { label: S.cols.timezone, value: S.zoneOption(S.zoneNames[historyTarget.timezone] ?? historyTarget.timezone, historyTarget.timezone) },
+              { label: S.missedPolicy, value: S.missed[historyTarget.missedPolicy] },
+              { label: S.cols.state, value: ST[historyTarget.state] },
+            ]} />
+          </div>
+        )}
         <DataTable<ScheduleOccurrence>
+          inset
           columns={occCols}
-          data={detailQuery.data?.occurrences ?? []}
+          data={detailQuery.data?.occurrences}
           rowKey={(r) => r.id}
           query={detailQuery}
           empty={{ title: S.noOccs }}
@@ -294,5 +269,181 @@ export function SchedulesPage() {
         onSubmit={(reason) => runTarget && trigger.mutateAsync({ scheduleId: runTarget.schedule.id, occId: runTarget.occId, reason })}
       />
     </Card>
+  );
+}
+
+function ScheduleDrawer({ env, site, loadingSite, onClose, onCreated }: {
+  env: string;
+  site?: string;
+  loadingSite: boolean;
+  onClose: () => void;
+  onCreated: () => void;
+}) {
+  const workflows = useWorkflows(env);
+  const [form] = Form.useForm<ScheduleFormValues>();
+  const [dirty, setDirty] = useState(false);
+  useUnsavedGuard(dirty);
+  const manualZone = useRef(false);
+  const manualStart = useRef(false);
+  const submitting = useRef(false);
+  const attempt = useRef<{ body: string; key: string } | null>(null);
+
+  const kind = Form.useWatch("kind", form);
+  const zone = Form.useWatch("timezone", form);
+  const start = Form.useWatch("localStart", form);
+  const now = localTimeAt(new Date(), zone);
+  const zones = zoneOptions(site ?? "", zone);
+
+  // 现场设置可能晚于抽屉到达。用户已指定时区或当地时间时，保留对应字段。
+  useEffect(() => {
+    if (!site || manualZone.current) return;
+    form.setFieldValue("timezone", site);
+    if (!manualStart.current) form.setFieldValue("localStart", localTimeAt(new Date(), site, 30)?.startOf("minute"));
+  }, [form, site]);
+
+  const latestTemplates = useMemo(() => {
+    const map = new Map<string, FlowTemplateRow>();
+    for (const t of workflows.data?.templates ?? []) {
+      const cur = map.get(t.id);
+      if (!cur || t.revision > cur.revision) map.set(t.id, t);
+    }
+    return [...map.values()];
+  }, [workflows.data]);
+
+  const create = useAction(
+    async (v: ScheduleFormValues) => {
+      const body = scheduleInput(v);
+      // 同一份输入在无回执后重试复用幂等键；修改请求体再提交使用新键。
+      const serialized = JSON.stringify(body);
+      if (attempt.current?.body !== serialized) attempt.current = { body: serialized, key: newIdempotencyKey() };
+      const record = await createSchedule(env, body, attempt.current.key);
+      if (!record?.id || record.projectId !== env || record.name !== body.name || record.missedPolicy !== body.missedPolicy ||
+          record.kind !== body.kind || record.localStart !== body.localStart ||
+          record.templateId !== body.templateId || record.revision !== body.revision || record.timezone !== body.timezone) {
+        throw new Error(S.missingReceipt);
+      }
+      return record;
+    },
+    {
+      form, errorToast: false, invalidate: [releaseKeys.schedules(env)], success: S.created, onSuccess: onCreated,
+    },
+  );
+
+  function changed(fields: Partial<ScheduleFormValues>) {
+    setDirty(true);
+    if (create.error) create.reset();
+    if (fields.timezone) {
+      manualZone.current = true;
+      if (!manualStart.current) form.setFieldValue("localStart", localTimeAt(new Date(), fields.timezone, 30)?.startOf("minute"));
+    }
+    if ("localStart" in fields) manualStart.current = true;
+  }
+
+  const dayOptions = [1, 2, 3, 4, 5, 6, 0].map((value) => ({ value, label: S.weekdays[value] }));
+  const templateHelp = workflows.error ? (
+    <>{errorText(workflows.error)} <LinkButton onClick={() => void workflows.refetch()}>{msg.common.retry}</LinkButton></>
+  ) : !workflows.isPending && !latestTemplates.length ? (
+    <>{S.templateMissing}<Link to={envHref(env, "release/workflows/templates")}>{S.goTemplates}</Link></>
+  ) : undefined;
+
+  return (
+    <FormDrawer
+      open
+      dirty={dirty}
+      title={S.createTitle}
+      submitting={create.isPending}
+      error={create.error ? errorText(create.error) : undefined}
+      onClose={() => { if (!submitting.current) onClose(); }}
+      onSubmit={form.submit}
+    >
+      <Form
+        className={s.scheduleForm}
+        form={form}
+        layout="vertical"
+        initialValues={{ kind: "daily", missedPolicy: "skip" }}
+        disabled={create.isPending}
+        scrollToFirstError={{ focus: true }}
+        onValuesChange={changed}
+        onFinish={(v) => {
+          if (submitting.current) return;
+          submitting.current = true;
+          create.mutate(v, { onSettled: () => { submitting.current = false; } });
+        }}
+      >
+        <Form.Item name="name" label={S.name} rules={[{ required: true, whitespace: true, message: S.nameRequired }]}>
+          <Input autoFocus maxLength={150} onPressEnter={(e) => { e.preventDefault(); form.submit(); }} />
+        </Form.Item>
+        <Form.Item name="templateKey" label={S.template} extra={templateHelp} rules={[{ required: true, message: S.templateRequired }]}>
+          <Select
+            showSearch={{ optionFilterProp: "label" }}
+            loading={workflows.isPending}
+            placeholder={S.templateRequired}
+            options={latestTemplates.map((t) => ({ value: `${t.id}:${t.revision}`, label: S.fixedRevision(t.name, t.revision) }))}
+          />
+        </Form.Item>
+        <Grid cols={2}>
+          <Form.Item name="kind" label={S.ruleKind} rules={[{ required: true }]}>
+            <Segmented block options={Object.entries(S.kind).map(([value, label]) => ({ value, label }))} />
+          </Form.Item>
+          <Form.Item
+            name="timezone" label={S.timezone}
+            extra={!zone ? (loadingSite ? S.timezonePending : S.timezoneError) : !now && S.timezoneInvalid}
+            rules={[
+              { required: true, message: S.zonePlaceholder },
+              { validator: (_, value) => !value || localTimeAt(new Date(), value) ? Promise.resolve() : Promise.reject(new Error(S.timezoneInvalid)) },
+            ]}
+          >
+            <Select showSearch={{ optionFilterProp: "label" }} placeholder={S.zonePlaceholder} options={zones} />
+          </Form.Item>
+        </Grid>
+        {kind === "weekly" && (
+          <Form.Item label={S.weekday}>
+            <Segmented
+              block aria-label={S.weekday} options={dayOptions} value={start?.day() ?? -1}
+              onChange={(value) => {
+                const base = start ?? localTimeAt(new Date(), zone, 30)?.startOf("minute");
+                const current = localTimeAt(new Date(), zone);
+                if (!base || !current) {
+                  form.setFields([{ name: "timezone", errors: [zone ? S.timezoneInvalid : S.zonePlaceholder] }]);
+                  return;
+                }
+                const localStart = atWeekday(base, Number(value), current);
+                changed({ localStart });
+                form.setFieldValue("localStart", localStart);
+              }}
+            />
+          </Form.Item>
+        )}
+        <Form.Item
+          name="localStart" label={S.localStart}
+          extra={
+            <span aria-live="polite">{kind === "weekly" && start && zone
+              ? S.weeklyHelp(ruleText("weekly", start.format(localFormat)), S.zoneNames[zone] ?? zone)
+              : S.localStartHelp}</span>
+          }
+          dependencies={["timezone"]}
+          normalize={(v: Dayjs | null) => v && parseLocalStart(v.format(localFormat))}
+          rules={[
+            { required: true, message: S.localStartPlaceholder },
+            { validator: (_, v?: Dayjs) => {
+              const current = localTimeAt(new Date(), form.getFieldValue("timezone"));
+              return !v || !current || v.isAfter(current, "minute") ? Promise.resolve() : Promise.reject(new Error(S.futureStart));
+            } },
+          ]}
+        >
+          <DatePicker
+            showTime={{ format: "HH:mm" }}
+            format="YYYY-MM-DD HH:mm"
+            showNow={false}
+            disabledDate={(d) => !!now && d.format("YYYY-MM-DD") < now.format("YYYY-MM-DD")}
+            placeholder={S.localStartPlaceholder}
+            className={s.fullWidth}
+          />
+        </Form.Item>
+        <Form.Item name="missedPolicy" label={S.missedPolicy} rules={[{ required: true }]}>
+          <Select options={Object.entries(S.missed).map(([value, label]) => ({ value, label }))} />
+        </Form.Item>
+      </Form>
+    </FormDrawer>
   );
 }

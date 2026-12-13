@@ -1,0 +1,287 @@
+// 仅在 fetch 边界使用测试夹具。weekly 的成功回执描述预期接口，基线拒绝它的 400 另测。
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { App, ConfigProvider } from "antd";
+import zhCN from "antd/locale/zh_CN";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { ConfirmProvider } from "@/components/Overlay/Confirm";
+import { authKeys } from "@/lib/auth";
+import { envKeys } from "@/lib/env";
+import { Component } from "../routes";
+import type { ScheduleInput, ScheduleRecord } from "../api";
+
+const base = "/api/v1/environments/lab/schedules";
+const all = ["flow.workflow:read", "flow.workflow:execute", "flow.schedule:write"];
+const template = { id: "inspect", name: "节点检查", revision: 5 };
+const once = {
+  id: "once", projectId: "lab", ownerId: "operator", name: "月末核对", templateId: template.id, templateName: template.name,
+  revision: 2, kind: "once", timezone: "Asia/Tokyo", localStart: "2028-01-31T06:49", missedPolicy: "skip", bindings: {},
+  state: "completed", nextRunAt: null, createdAt: "2026-01-01T12:00:00Z", updatedAt: "2026-01-02T00:00:00Z",
+} satisfies ScheduleRecord;
+const daily = { ...once, id: "daily", name: "每日核对", kind: "daily", state: "paused", missedPolicy: "latest", nextRunAt: "2028-01-30T21:49:00Z" } satisfies ScheduleRecord;
+const weekly = { ...once, id: "weekly", name: "周一核对", kind: "weekly", timezone: "Pacific/Kiritimati", localStart: "2028-01-31T00:15", state: "active", nextRunAt: "2028-02-06T10:15:00Z" } satisfies ScheduleRecord;
+type Write = { url: string; body: ScheduleInput; key: string | undefined };
+const writes: Write[] = [];
+
+function pendingResponse() {
+  let resolve!: (response: Response) => void;
+  const promise = new Promise<Response>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+function mount({ permissions = all, site = "Pacific/Kiritimati", post, templates = [template] }: {
+  permissions?: string[];
+  site?: string | Promise<Response>;
+  post?: (body: ScheduleInput) => Response | Promise<Response>;
+  templates?: typeof template[];
+} = {}) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  client.setQueryData(authKeys.navigation("lab"), { permissions });
+  client.setQueryData(authKeys.me, { user: { id: "operator" } });
+  client.setQueryData(envKeys.list, [{ id: "lab", role: "operator" }]);
+  const rows: ScheduleRecord[] = [once, daily, weekly];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+    if (url === "/api/v1/bootstrap") return typeof site === "string" ? Response.json({ site: { timezone: site } }) : site;
+    if (url === "/api/v1/environments/lab/workflows") return Response.json({ templates, runs: [] });
+    if (init.method === "POST") {
+      const body = JSON.parse(String(init.body));
+      writes.push({ url, body, key: (init.headers as Record<string, string>)["Idempotency-Key"] });
+      if (post) return post(body);
+      const record = { ...weekly, ...body, id: "new" };
+      rows.unshift(record);
+      return Response.json(record, { status: 201 });
+    }
+    if (url === base) return Response.json(rows);
+    const schedule = rows.find((r) => url === base + "/" + r.id);
+    if (schedule) return Response.json({ schedule, occurrences: [] });
+    throw new Error(url);
+  }));
+  const router = createMemoryRouter([{ path: "/console/env/:env/release/*", element: <Component /> }], { initialEntries: ["/console/env/lab/release/schedules"] });
+  render(
+    <ConfigProvider locale={zhCN} theme={{ token: { motion: false } }} button={{ autoInsertSpace: false }}>
+      <App><QueryClientProvider client={client}><ConfirmProvider><RouterProvider router={router} /></ConfirmProvider></QueryClientProvider></App>
+    </ConfigProvider>,
+  );
+  return client;
+}
+
+beforeEach(() => {
+  writes.length = 0;
+  const style = window.getComputedStyle.bind(window);
+  vi.spyOn(window, "getComputedStyle").mockImplementation((el) => style(el));
+  vi.setSystemTime(new Date("2027-01-03T10:05:00Z"));
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+async function openForm() {
+  fireEvent.click(await screen.findByRole("button", { name: "新建定时任务" }));
+  return within(await screen.findByRole("dialog"));
+}
+
+it("非默认现场的日期和时间能切换规则并回显，星期与首次日期同步", async () => {
+  mount();
+  const dialog = await openForm();
+  const picker = dialog.getByLabelText(/首次执行/) as HTMLInputElement;
+  await waitFor(() => expect(picker.value).toBe("2027-01-04 00:35"));
+  fireEvent.click(dialog.getByText("每周执行"));
+  expect(await dialog.findByText(/每周一 00:35/)).toBeTruthy();
+  fireEvent.click(dialog.getByText("周日"));
+  await waitFor(() => expect(picker.value).toBe("2027-01-10 00:35"));
+  fireEvent.click(dialog.getByText("执行一次"));
+  await waitFor(() => expect(dialog.queryByText("周日")).toBeNull());
+  fireEvent.click(dialog.getByText("每日执行"));
+  fireEvent.click(dialog.getByText("每周执行"));
+  expect(await dialog.findByText(/每周日 00:35/)).toBeTruthy();
+  expect(picker.value).toBe("2027-01-10 00:35");
+  expect(writes).toHaveLength(0);
+});
+
+type Dialog = Awaited<ReturnType<typeof openForm>>;
+async function select(dialog: Dialog, field: string, label: string) {
+  fireEvent.mouseDown(dialog.getByRole("combobox", { name: new RegExp(field) }));
+  const choices = await screen.findAllByText(label);
+  fireEvent.click(choices[choices.length - 1]);
+}
+
+async function fillWeekly() {
+  const dialog = await openForm();
+  fireEvent.change(dialog.getByLabelText(/任务名称/), { target: { value: "新建周检" } });
+  await select(dialog, "编排模板", "节点检查 · 修订 5");
+  fireEvent.click(dialog.getByText("每周执行"));
+  await dialog.findByText(/每周一 00:35/);
+  return dialog;
+}
+
+function save(dialog: Dialog) {
+  fireEvent.click(dialog.getByRole("button", { name: "保存" }));
+}
+
+it("现场设置异步到达时更新尚未手动选择的时区与日期，保留其它输入", async () => {
+  const late = pendingResponse();
+  mount({ site: late.promise });
+  const dialog = await openForm();
+  fireEvent.change(dialog.getByLabelText(/任务名称/), { target: { value: "夜间任务" } });
+  fireEvent.click(dialog.getByText("每周执行"));
+  await dialog.findByText(/正在读取现场时区/);
+  late.resolve(Response.json({ site: { timezone: "Pacific/Kiritimati" } }));
+  await dialog.findByText(/每周一 00:35/);
+  expect(dialog.getByDisplayValue("夜间任务")).toBeTruthy();
+  expect(dialog.getByDisplayValue("2027-01-04 00:35")).toBeTruthy();
+});
+
+it("手选时区和星期优先，现场设置晚到不覆盖", async () => {
+  const late = pendingResponse();
+  const client = mount({ site: late.promise });
+  const dialog = await openForm();
+  await select(dialog, "时区", "东京时间（Asia/Tokyo）");
+  fireEvent.click(dialog.getByText("每周执行"));
+  fireEvent.click(await dialog.findByText("周三"));
+  late.resolve(Response.json({ site: { timezone: "Pacific/Kiritimati" } }));
+  await waitFor(() => expect(client.getQueryData(authKeys.bootstrap)).toBeDefined());
+  expect(dialog.getByDisplayValue("2027-01-06 19:35")).toBeTruthy();
+  expect(dialog.getByText(/按东京时间.*每周三 19:35/)).toBeTruthy();
+});
+
+it("预期 weekly 夹具按原协议创建，固定修订、策略和下次执行来自回执与刷新", async () => {
+  mount();
+  const dialog = await fillWeekly();
+  await select(dialog, "错过窗口策略", "补跑最近一次");
+  save(dialog);
+  const row = (await screen.findByText("新建周检")).closest("tr")!;
+  expect(writes).toHaveLength(1);
+  expect(writes[0].url).toBe(base);
+  expect(writes[0].key).toBeTruthy();
+  expect(writes[0].body).toEqual({
+    name: "新建周检", templateId: "inspect", revision: 5, kind: "weekly", timezone: "Pacific/Kiritimati",
+    localStart: "2027-01-04T00:35", missedPolicy: "latest", bindings: {},
+  });
+  expect(within(row).getByText("2028-02-07 00:15:00")).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it.each([
+  [400, "计划规则应为执行一次或每日执行", "执行一次", "once"],
+  [409, "同名定时任务已存在", "每日执行", "daily"],
+  [403, "需要实施权限", "每周执行", "weekly"],
+] as const)("夹具返回 %i「%s」时不报成功，保留原表单，修改后重新提交 %s", async (status, message, option, kind) => {
+  mount({ post: (body) => writes.length === 1
+    ? Response.json({ error: { message } }, { status })
+    : Response.json({ ...weekly, ...body }, { status: 201 }) });
+  const dialog = await fillWeekly();
+  save(dialog);
+  await dialog.findByText(message);
+  expect(screen.queryByText("定时任务已创建")).toBeNull();
+  expect(dialog.getByDisplayValue("新建周检")).toBeTruthy();
+  expect(dialog.getByDisplayValue("2027-01-04 00:35")).toBeTruthy();
+  expect(dialog.getByText(/每周一 00:35/)).toBeTruthy();
+  fireEvent.click(dialog.getByText(option));
+  fireEvent.change(dialog.getByLabelText(/任务名称/), { target: { value: "修改后核对" } });
+  save(dialog);
+  await screen.findByText("定时任务已创建");
+  expect(writes).toHaveLength(2);
+  expect(writes[1].body).toEqual({ ...writes[0].body, name: "修改后核对", kind });
+  expect(writes[1].key).not.toBe(writes[0].key);
+});
+
+it("拦截连续提交，缺少创建回执时不提示成功，相同请求重试复用幂等键并接受 200", async () => {
+  const first = pendingResponse();
+  mount({ post: (body) => writes.length === 1 ? first.promise : Response.json({ ...weekly, ...body }) });
+  const dialog = await fillWeekly();
+  await act(async () => {
+    save(dialog);
+    save(dialog);
+  });
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect((dialog.getByLabelText(/任务名称/) as HTMLInputElement).disabled).toBe(true);
+  first.resolve(new Response(null, { status: 204 }));
+  await dialog.findByText(/未收到有效的创建回执/);
+  expect(screen.queryByText("定时任务已创建")).toBeNull();
+  save(dialog);
+  await screen.findByText("定时任务已创建");
+  expect(writes).toHaveLength(2);
+  expect(writes[1]).toEqual(writes[0]);
+});
+
+it("已保存任务均无定义编辑入口，只读只能查看；切换触发记录不串修订、时间和状态", async () => {
+  mount({ permissions: ["flow.workflow:read"] });
+  await screen.findByText(once.name);
+  expect(screen.queryByRole("button", { name: /新建|编辑|暂停|恢复|立即执行|更多/ })).toBeNull();
+  for (const [row, text, start, state] of [
+    [once, "一次 2028-01-31 06:49", "2028-01-31 06:49", "已完成"],
+    [daily, "每日 06:49", "2028-01-31 06:49", "已暂停"],
+    [weekly, "每周一 00:15", "2028-01-31 00:15", "启用中"],
+  ] as const) {
+    const tr = within(screen.getByText(row.name).closest("tr")!);
+    expect(tr.getByText(text)).toBeTruthy();
+    if (!row.nextRunAt) expect(tr.getByText("—")).toBeTruthy();
+    fireEvent.click(tr.getByText("触发记录"));
+    const dialog = within(await screen.findByRole("dialog"));
+    await dialog.findByText("还没有触发记录");
+    expect(dialog.getByText("节点检查 · 修订 2")).toBeTruthy();
+    expect(dialog.getByText(state)).toBeTruthy();
+    expect(dialog.getByText(start)).toBeTruthy();
+    expect(dialog.getByText(row.missedPolicy === "skip" ? "跳过错过窗口" : "补跑最近一次")).toBeTruthy();
+    fireEvent.click(dialog.getByText("关闭"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  }
+  expect(writes).toHaveLength(0);
+});
+
+it("无模板时指明创建入口，缺必填项给出反馈，未提交", async () => {
+  mount({ templates: [] });
+  const dialog = await openForm();
+  expect((await dialog.findByText("前往编排流程")).getAttribute("href")).toBe("/console/env/lab/release/workflows/templates");
+  save(dialog);
+  await dialog.findByText("请输入任务名称");
+  expect(writes).toHaveLength(0);
+});
+
+it("已保存任务不产生更新请求，普通实施成员不能管理其他人的任务", async () => {
+  const client = mount();
+  await screen.findByText(weekly.name);
+  const tr = within(screen.getByText(weekly.name).closest("tr")!);
+  expect(tr.getByText("更多")).toBeTruthy();
+  act(() => { client.setQueryData(authKeys.me, { user: { id: "other" } }); });
+  await waitFor(() => expect(tr.queryByText("更多")).toBeNull());
+  expect(screen.queryByText("立即执行")).toBeNull();
+  expect(screen.queryByText("编辑")).toBeNull();
+  expect(screen.getByRole("button", { name: "新建定时任务" })).toBeTruthy();
+  expect(writes).toHaveLength(0);
+});
+
+it("服务端字段校验贴在原输入下，放弃草稿后重开不串规则、输入或失败状态", async () => {
+  mount({ post: () => Response.json({
+    error: { message: "请检查执行时间", details: { fields: [{ field: "localStart", message: "当地时间不存在" }] } },
+  }, { status: 422 }) });
+  const form = await fillWeekly();
+  save(form);
+  await form.findByText("当地时间不存在");
+  expect(form.getByDisplayValue("2027-01-04 00:35")).toBeTruthy();
+  expect(screen.queryByText("定时任务已创建")).toBeNull();
+  fireEvent.click(form.getByText("取消"));
+  fireEvent.click(await screen.findByText("离开"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const reopened = await openForm();
+  await reopened.findByDisplayValue("2027-01-04 00:35");
+  expect(reopened.queryByDisplayValue("新建周检")).toBeNull();
+  expect(reopened.queryByText("当地时间不存在")).toBeNull();
+  expect(reopened.queryByText("周一")).toBeNull();
+  expect(writes).toHaveLength(1);
+});
+
+it("未给出现场时区时沿用平台默认，过期的草稿给出校验提示", async () => {
+  mount({ site: "" });
+  const dialog = await openForm();
+  await dialog.findByText("北京时间（Asia/Shanghai）");
+  await dialog.findByDisplayValue("2027-01-03 18:35");
+  vi.setSystemTime(new Date("2027-01-03T10:36:00Z"));
+  save(dialog);
+  await dialog.findByText("首次执行时间须晚于所选时区的当前时间。");
+  expect(writes).toHaveLength(0);
+});

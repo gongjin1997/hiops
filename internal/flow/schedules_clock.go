@@ -19,8 +19,8 @@ type ScheduleCalendar struct {
 
 func NewScheduleCalendar(kind, timezone, localStart string) (ScheduleCalendar, error) {
 	var c ScheduleCalendar
-	if kind != "once" && kind != "daily" {
-		return c, httpx.ChangeBad("计划规则应为执行一次或每日执行")
+	if kind != "once" && kind != "daily" && kind != "weekly" {
+		return c, httpx.ChangeBad("计划规则应为执行一次、每日执行或每周执行")
 	}
 	if !release.ValidReleaseText(timezone, 100) || timezone == "Local" {
 		return c, httpx.ChangeBad("请输入明确的 IANA 时区，例如 Asia/Shanghai")
@@ -69,23 +69,38 @@ func (c ScheduleCalendar) slot(day time.Time) time.Time {
 	return earliest
 }
 
+func (c ScheduleCalendar) stepDays() int {
+	if c.kind == "weekly" {
+		return 7
+	}
+	return 1
+}
+
 func (c ScheduleCalendar) nextAfter(t time.Time) time.Time {
 	if c.kind == "once" {
 		slot := c.slot(c.start)
-		if slot.After(t) {
+		if !slot.IsZero() && slot.After(t) {
 			return slot
 		}
 		return time.Time{}
 	}
-	d := civilDay(t.In(c.zone))
-	if first := civilDay(c.start); d.Before(first) {
-		d = first
+	first := civilDay(c.start)
+	step := c.stepDays()
+	d := first
+	if !t.IsZero() {
+		d = civilDay(t.In(c.zone)).AddDate(0, 0, -1)
+		if d.Before(first) {
+			d = first
+		} else if step == 7 {
+			delta := (int(first.Weekday()) - int(d.Weekday()) + 7) % 7
+			d = d.AddDate(0, 0, delta)
+		}
 	}
 	for d.Year() <= 9998 {
-		if slot := c.slot(d); slot.After(t) {
+		if slot := c.slot(d); !slot.IsZero() && slot.After(t) {
 			return slot
 		}
-		d = d.AddDate(0, 0, 1)
+		d = d.AddDate(0, 0, step)
 	}
 	return time.Time{}
 }
@@ -93,15 +108,30 @@ func (c ScheduleCalendar) nextAfter(t time.Time) time.Time {
 func (c ScheduleCalendar) lastAt(t time.Time) time.Time {
 	if c.kind == "once" {
 		slot := c.slot(c.start)
-		if !slot.After(t) {
+		if !slot.IsZero() && !slot.After(t) {
 			return slot
 		}
 		return time.Time{}
 	}
-	for d := civilDay(t.In(c.zone)); !d.Before(civilDay(c.start)); d = d.AddDate(0, 0, -1) {
+	if t.IsZero() {
+		return time.Time{}
+	}
+	first := civilDay(c.start)
+	step := c.stepDays()
+	d := civilDay(t.In(c.zone)).AddDate(0, 0, 1)
+	maxDay := time.Date(9998, 12, 31, 0, 0, 0, 0, time.UTC)
+	if d.After(maxDay) {
+		d = maxDay
+	}
+	if step == 7 {
+		delta := (int(d.Weekday()) - int(first.Weekday()) + 7) % 7
+		d = d.AddDate(0, 0, -delta)
+	}
+	for !d.Before(first) {
 		if slot := c.slot(d); !slot.IsZero() && !slot.After(t) {
 			return slot
 		}
+		d = d.AddDate(0, 0, -step)
 	}
 	return time.Time{}
 }

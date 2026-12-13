@@ -318,18 +318,22 @@ export const workflowRunAction = (env: string, id: string, action: "cancel" | "r
 
 // ───────────── 定时任务 ─────────────
 
-export interface ScheduleRecord {
+export interface ScheduleInput {
+  name: string;
+  templateId: string;
+  revision: number;
+  kind: "once" | "daily" | "weekly";
+  timezone: string;
+  localStart: string;
+  missedPolicy: "skip" | "latest";
+  bindings: Record<string, { artifactId?: string; configVersionId?: string; nodeIds?: string[] }>;
+}
+
+export interface ScheduleRecord extends ScheduleInput {
   id: string;
   projectId: string;
   ownerId: string;
-  name: string;
-  templateId: string;
   templateName: string;
-  revision: number;
-  kind: "once" | "daily" | string;
-  timezone: string;
-  localStart: string;
-  missedPolicy: "skip" | "latest" | string;
   state: string;
   nextRunAt?: string | null;
   createdAt: string;
@@ -363,10 +367,8 @@ export const useScheduleDetail = (env: string, id: string | undefined) =>
     enabled: !!id,
   });
 
-export const createSchedule = (
-  env: string,
-  body: { name: string; templateId: string; revision: number; kind: string; timezone: string; localStart: string; missedPolicy: string; bindings: Record<string, unknown> },
-) => api.post<ScheduleRecord>(envApi(env, "/schedules"), body, { idempotencyKey: newIdempotencyKey() });
+export const createSchedule = (env: string, body: ScheduleInput, idempotencyKey: string) =>
+  api.post<ScheduleRecord>(envApi(env, "/schedules"), body, { idempotencyKey });
 
 export const pauseSchedule = (env: string, id: string) => api.post<ScheduleRecord>(envApi(env, `/schedules/${enc(id)}/pause`), {});
 export const resumeSchedule = (env: string, id: string) => api.post<ScheduleRecord>(envApi(env, `/schedules/${enc(id)}/resume`), {});
