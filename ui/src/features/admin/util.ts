@@ -1,4 +1,4 @@
-// 系统管理分组纯辅助函数：级别映射、强临时密码生成、文件大小格式化与文本行解析。
+// 系统管理分组纯辅助函数：级别映射、账号状态、令牌健康度、文件大小格式化与文本行解析。
 import type { Tone } from "@/lib/status";
 
 /** 将后端环境角色/级别（admin/manage、operator/operate、viewer/read）归入三档环境级别（DESIGN.md 8.7）。 */
@@ -30,6 +30,34 @@ export function integrationTone(status?: string): Tone {
     default:
       return "neutral";
   }
+}
+
+/** 判断账号状态要用的字段（AdminAccount 的子集）。 */
+export interface AccountState {
+  status: string;
+  lockedUntil?: string;
+  mustChangePassword?: boolean;
+  tempPasswordExpiresAt?: string;
+}
+
+/** 显示用的账号状态（DESIGN.md 7.17）：锁定期内为“已锁定”，否则就是账号状态（正常、待设密码、已停用）。 */
+export function accountDisplayStatus(a: AccountState, nowMs = Date.now()): string {
+  return a.status !== "disabled" && !!a.lockedUntil && Date.parse(a.lockedUntil) > nowMs ? "locked" : a.status;
+}
+
+export function accountStatusTone(status: string): Tone {
+  if (status === "active") return "success";
+  if (status === "pending" || status === "locked") return "warning";
+  return "neutral";
+}
+
+/** 状态后的标签：临时密码过期还没改 → 临时密码已过期；还没改掉临时密码或升级前待激活 → 须改密（已停用的不加）。 */
+export type AccountPasswordTag = "tempExpired" | "mustChange" | null;
+
+export function accountPasswordTag(a: AccountState, nowMs = Date.now()): AccountPasswordTag {
+  if (a.mustChangePassword && a.tempPasswordExpiresAt && Date.parse(a.tempPasswordExpiresAt) <= nowMs) return "tempExpired";
+  if ((a.mustChangePassword || a.status === "pending") && a.status !== "disabled") return "mustChange";
+  return null;
 }
 
 /** 访问令牌状态计算：已吊销 > 已过期 > 7 天内即将到期 > 有效。 */

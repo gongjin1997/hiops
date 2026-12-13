@@ -6,7 +6,9 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"math/big"
 	"strconv"
 	"strings"
 	"unicode"
@@ -56,6 +58,58 @@ func ValidPolicy(v string) bool {
 		}
 	}
 	return classes >= 3
+}
+
+// Character sets for generated passwords: no look-alikes (I, O, l, o, 0, 1) so a
+// password read off the screen or a terminal can be typed back without guessing.
+const (
+	genUpper  = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+	genLower  = "abcdefghijkmnpqrstuvwxyz"
+	genDigit  = "23456789"
+	genSymbol = "!#%+=?@^_-"
+)
+
+// Generate returns a random password of the given length (12–128) that contains all
+// four character classes, so it always satisfies ValidPolicy. It backs both the
+// temporary passwords administrators hand out (DESIGN.md 5.32, 7.9) and the passwords
+// printed by "hiops admin init" / "hiops admin reset-password".
+func Generate(length int) (string, error) {
+	if length < 12 || length > 128 {
+		return "", errors.New("generated password length must be between 12 and 128")
+	}
+	pick := func(set string) (byte, error) {
+		n, err := rand.Int(rand.Reader, big.NewInt(int64(len(set))))
+		if err != nil {
+			return 0, err
+		}
+		return set[n.Int64()], nil
+	}
+	sets := []string{genUpper, genLower, genDigit, genSymbol}
+	all := strings.Join(sets, "")
+	buf := make([]byte, length)
+	for i := range buf {
+		set := all
+		if i < len(sets) {
+			set = sets[i]
+		}
+		c, err := pick(set)
+		if err != nil {
+			return "", err
+		}
+		buf[i] = c
+	}
+	// Fisher–Yates shuffle so the class-guaranteed characters are not always first.
+	for i := len(buf) - 1; i > 0; i-- {
+		j, err := rand.Int(rand.Reader, big.NewInt(int64(i+1)))
+		if err != nil {
+			return "", err
+		}
+		buf[i], buf[j.Int64()] = buf[j.Int64()], buf[i]
+	}
+	if !ValidPolicy(string(buf)) {
+		return "", errors.New("generated password does not satisfy the password policy")
+	}
+	return string(buf), nil
 }
 
 // Hash hashes password using Argon2id.

@@ -11,30 +11,20 @@ import { Notice } from "@/components/Notice/Notice";
 import { useConfirm } from "@/components/Overlay/Confirm";
 import { FormDrawer } from "@/components/Overlay/Forms";
 import { OneTimeSecret } from "@/components/Overlay/OneTimeSecret";
-import { StatusDot, StatusTag, Tag } from "@/components/Status/Status";
+import { StatusTag, Tag } from "@/components/Status/Status";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { useMe, usePermissions } from "@/lib/auth";
 import { useListState } from "@/lib/list";
 import { errorText, useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
-import type { Tone } from "@/lib/status";
 import { formatTime } from "@/lib/format";
 import { adminApi, adminKeys, useAdminAccounts, type AccountCredentialResult, type AdminAccount } from "../api";
+import { AccountStatus } from "../sections/AccountStatus";
+import { accountDisplayStatus } from "../util";
 import s from "../admin.module.css";
 
 const U = msg.admin.users;
 const C = msg.admin.common;
-
-const statusTone = (st: string): Tone =>
-  st === "active" ? "success" : st === "pending" || st === "locked" ? "warning" : "neutral";
-
-/** 显示用的状态：锁定期内显示“已锁定”（DESIGN.md 7.17：正常、已锁定、已停用）。 */
-const displayStatus = (a: AdminAccount, now: number): string =>
-  a.status !== "disabled" && a.lockedUntil && Date.parse(a.lockedUntil) > now ? "locked" : a.status;
-
-/** 临时密码已过期：还没改掉、到期时间已过。 */
-const tempExpired = (a: AdminAccount, now: number): boolean =>
-  !!a.mustChangePassword && !!a.tempPasswordExpiresAt && Date.parse(a.tempPasswordExpiresAt) <= now;
 
 interface IssuedSecret {
   name: string;
@@ -60,7 +50,7 @@ export function UsersPage() {
     const st = list.filters.status;
     const role = list.filters.role;
     return (accounts.data ?? []).filter((a) => {
-      if (st && displayStatus(a, now) !== st) return false;
+      if (st && accountDisplayStatus(a, now) !== st) return false;
       if (role === "admin" && !a.isAdmin) return false;
       if (role === "member" && a.isAdmin) return false;
       if (!kw) return true;
@@ -108,20 +98,8 @@ export function UsersPage() {
     {
       key: "status",
       title: U.cols.status,
-      width: 176,
-      render: (_, r) => {
-        const st = displayStatus(r, now);
-        return (
-          <div className={s.inlineRow}>
-            <StatusDot tone={statusTone(st)}>{U.statuses[st] ?? st}</StatusDot>
-            {tempExpired(r, now) ? (
-              <StatusTag tone="error" icon={false}>{U.tempExpiredTag}</StatusTag>
-            ) : (r.mustChangePassword || r.status === "pending") && r.status !== "disabled" ? (
-              <StatusTag tone="warning" icon={false}>{U.mustChangeTag}</StatusTag>
-            ) : null}
-          </div>
-        );
-      },
+      width: 208,
+      render: (_, r) => <AccountStatus account={r} now={now} />,
     },
     {
       key: "source",

@@ -2,62 +2,15 @@ package iam
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
 	"errors"
 	"fmt"
-	"math/big"
 	"strings"
 
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/iam/password"
 	"hiops/internal/store"
 )
-
-// GenerateStrongInitialPassword creates a 24-character random password containing
-// uppercase, lowercase, digits, and safe symbols, satisfying the platform password policy.
-func GenerateStrongInitialPassword() (string, error) {
-	const (
-		upper  = "ABCDEFGHJKLMNPQRSTUVWXYZ"
-		lower  = "abcdefghijkmnopqrstuvwxyz"
-		digits = "23456789"
-		symbol = "!@#%^&*-_+="
-		all    = upper + lower + digits + symbol
-	)
-	pick := func(set string) (byte, error) {
-		n, err := rand.Int(rand.Reader, big.NewInt(int64(len(set))))
-		if err != nil {
-			return 0, err
-		}
-		return set[n.Int64()], nil
-	}
-	buf := make([]byte, 24)
-	sets := []string{upper, lower, digits, symbol}
-	for i, s := range sets {
-		c, err := pick(s)
-		if err != nil {
-			return "", err
-		}
-		buf[i] = c
-	}
-	for i := len(sets); i < len(buf); i++ {
-		c, err := pick(all)
-		if err != nil {
-			return "", err
-		}
-		buf[i] = c
-	}
-	// Fisher-Yates shuffle with crypto/rand.
-	for i := len(buf) - 1; i > 0; i-- {
-		jBig, err := rand.Int(rand.Reader, big.NewInt(int64(i+1)))
-		if err != nil {
-			return "", err
-		}
-		j := int(jBig.Int64())
-		buf[i], buf[j] = buf[j], buf[i]
-	}
-	return string(buf), nil
-}
 
 // AdminInitResult describes the initialized platform administrator account.
 type AdminInitResult struct {
@@ -84,7 +37,7 @@ func AdminInitAccount(ctx context.Context, db *sql.DB, username, displayName, in
 	if installedProject == "" {
 		installedProject = "main"
 	}
-	rawPass, err := GenerateStrongInitialPassword()
+	rawPass, err := password.Generate(24)
 	if err != nil {
 		return AdminInitResult{}, err
 	}
@@ -180,7 +133,7 @@ func AdminResetPassword(ctx context.Context, db *sql.DB, username string, before
 	if username == "" {
 		return AdminResetPasswordResult{}, errors.New("请指定 --username 参数")
 	}
-	rawPass, err := GenerateStrongInitialPassword()
+	rawPass, err := password.Generate(24)
 	if err != nil {
 		return AdminResetPasswordResult{}, err
 	}
@@ -215,6 +168,7 @@ UPDATE iam_users
 SET password_hash=$2,
     account_status='active',
     must_change_password=true,
+    temp_password_expires_at=NULL,
     password_updated_at=now(),
     locked_until=NULL
 WHERE id=$1`, userID, hash); err != nil {
@@ -225,9 +179,6 @@ WHERE id=$1`, userID, hash); err != nil {
 		return AdminResetPasswordResult{}, err
 	}
 	revoked, _ := res.RowsAffected()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM iam_account_credentials WHERE user_id=$1`, userID); err != nil {
-		return AdminResetPasswordResult{}, err
-	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO iam_password_history(id, user_id, password_hash) VALUES($1, $2, $3)`, store.UID(), userID, hash); err != nil {
 		return AdminResetPasswordResult{}, err
 	}

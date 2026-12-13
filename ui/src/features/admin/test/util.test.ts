@@ -1,7 +1,10 @@
 // @vitest-environment node
-// 系统管理分组纯辅助函数单测：环境三档级别映射、令牌健康度、强临时密码生成、多行列表与字节格式化。
+// 系统管理分组纯辅助函数单测：环境三档级别映射、账号状态、令牌健康度、多行列表与字节格式化。
 import { describe, expect, it } from "vitest";
 import {
+  accountDisplayStatus,
+  accountPasswordTag,
+  accountStatusTone,
   computeTokenHealth,
   formatBytes,
   integrationTone,
@@ -17,6 +20,24 @@ describe("系统管理辅助函数", () => {
     expect(normalizeEnvRole("viewer")).toBe("viewer");
     expect(normalizeEnvRole("auditor")).toBe("viewer");
     expect(normalizeEnvRole(undefined)).toBe("viewer");
+  });
+
+  it("账号状态：锁定期内显示已锁定，临时密码过期优先于须改密，已停用不加须改密", () => {
+    const now = Date.UTC(2026, 11, 12, 0, 0, 0);
+    const later = new Date(now + 3600_000).toISOString();
+    const earlier = new Date(now - 60_000).toISOString();
+    expect(accountDisplayStatus({ status: "active", lockedUntil: later }, now)).toBe("locked");
+    expect(accountDisplayStatus({ status: "active", lockedUntil: earlier }, now)).toBe("active");
+    expect(accountDisplayStatus({ status: "disabled", lockedUntil: later }, now)).toBe("disabled");
+    expect(accountStatusTone("locked")).toBe("warning");
+    expect(accountStatusTone("pending")).toBe("warning");
+    expect(accountStatusTone("active")).toBe("success");
+    expect(accountStatusTone("disabled")).toBe("neutral");
+    expect(accountPasswordTag({ status: "active", mustChangePassword: true, tempPasswordExpiresAt: earlier }, now)).toBe("tempExpired");
+    expect(accountPasswordTag({ status: "active", mustChangePassword: true, tempPasswordExpiresAt: later }, now)).toBe("mustChange");
+    expect(accountPasswordTag({ status: "pending" }, now)).toBe("mustChange");
+    expect(accountPasswordTag({ status: "disabled", mustChangePassword: true }, now)).toBeNull();
+    expect(accountPasswordTag({ status: "active" }, now)).toBeNull();
   });
 
   it("正确映射集成状态到视觉语义色", () => {

@@ -10,13 +10,12 @@ import { Descriptions, ObjectPanel, SectionNav } from "@/components/Info/Info";
 import { Notice } from "@/components/Notice/Notice";
 import { useConfirm } from "@/components/Overlay/Confirm";
 import { ErrorState } from "@/components/States/States";
-import { StatusDot, StatusTag, Tag } from "@/components/Status/Status";
+import { StatusDot, Tag } from "@/components/Status/Status";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { useMe, usePermissions } from "@/lib/auth";
 import { usePageCrumbs } from "@/lib/page/meta";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
-import type { Tone } from "@/lib/status";
 import {
   adminApi,
   adminKeys,
@@ -27,6 +26,7 @@ import {
   type AdminSessionView,
   type AdminTokenView,
 } from "../api";
+import { AccountStatus } from "../sections/AccountStatus";
 import { computeTokenHealth, tokenHealthTone } from "../util";
 import s from "../admin.module.css";
 
@@ -35,9 +35,6 @@ const TK = msg.admin.tokens;
 
 const SECTIONS = ["profile", "sessions", "tokens"] as const;
 type UserSection = (typeof SECTIONS)[number];
-
-const statusTone = (st: string): Tone =>
-  st === "active" ? "success" : st === "pending" ? "warning" : "neutral";
 
 export function UserDetailPage() {
   const { id = "", section = "profile" } = useParams();
@@ -65,7 +62,7 @@ export function UserDetailPage() {
           name={user.name}
           meta={<Mono>{user.username}</Mono>}
           facts={[
-            { label: U.cols.status, value: <StatusDot tone={statusTone(user.status)}>{U.statuses[user.status] ?? user.status}</StatusDot> },
+            { label: U.cols.status, value: <AccountStatus account={user} /> },
             { label: U.cols.isAdmin, value: user.isAdmin ? U.platformAdmin : U.member },
             { label: U.cols.source, value: U.sources[user.credentialType] ?? user.credentialType },
           ]}
@@ -159,12 +156,7 @@ function UserProfileSection({ user }: { user: AdminAccount }) {
           { label: U.cols.username, value: <Mono>{user.username}</Mono> },
           {
             label: U.cols.status,
-            value: (
-              <div className={s.inlineRow}>
-                <StatusDot tone={statusTone(user.status)}>{U.statuses[user.status] ?? user.status}</StatusDot>
-                {user.status === "pending" && <StatusTag tone="warning" icon={false}>{U.mustChangeTag}</StatusTag>}
-              </div>
-            ),
+            value: <AccountStatus account={user} />,
           },
           { label: U.cols.source, value: <Tag outline>{U.sources[user.credentialType] ?? user.credentialType}</Tag> },
           { label: U.cols.isAdmin, value: user.isAdmin ? U.platformAdmin : U.member },
