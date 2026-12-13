@@ -1,15 +1,18 @@
 // 主机接入抽屉（DESIGN.md 7.13、5.32）：签发一次性接入凭证、提供 Go Agent 下载与目标机命令，并列出接入记录。
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button, Form, Input, Steps } from "antd";
 import { Download } from "lucide-react";
 import { msg } from "@/i18n";
 import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
+import { EnvironmentCandidate } from "@/components/EnvironmentCandidate/EnvironmentCandidate";
+import { useCandidateCheck, type Selection } from "@/components/EnvironmentCandidate/api";
 import { Mono, Time } from "@/components/Display/Display";
 import { Notice } from "@/components/Notice/Notice";
 import { useConfirm } from "@/components/Overlay/Confirm";
 import { FormDrawer } from "@/components/Overlay/Forms";
 import { OneTimeSecret } from "@/components/Overlay/OneTimeSecret";
 import { StatusDot } from "@/components/Status/Status";
+import { usePermissions } from "@/lib/auth";
 import { formatTime } from "@/lib/format";
 import { errorText, useAction } from "@/lib/query/action";
 import {
@@ -25,41 +28,43 @@ import s from "../assets.module.css";
 
 const E = msg.assets.enroll;
 
-export function EnrollDrawer({
-  env,
-  open,
-  prefill,
-  onClose,
-}: {
+interface EnrollProps {
   env: string;
   open: boolean;
   prefill?: { name?: string; address?: string; nodeId?: string };
   onClose: () => void;
-}) {
+}
+
+interface EnrollValues {
+  name: string;
+  address: string;
+  environment: Selection;
+}
+
+export function EnrollDrawer(props: EnrollProps) {
+  return <EnvironmentEnrollment key={JSON.stringify([props.env, props.prefill?.nodeId])} {...props} />;
+}
+
+function EnvironmentEnrollment({ env, open, prefill, onClose }: EnrollProps) {
   const confirm = useConfirm();
-  const [form] = Form.useForm<{ name: string; address: string; environment: string }>();
+  const perms = usePermissions(env);
+  const [form] = Form.useForm<EnrollValues>();
   const [issued, setIssued] = useState<Enrollment | null>(null);
   const enrollments = useEnrollments(env, open);
-
-  useEffect(() => {
-    if (!open) return;
-    setIssued(null);
-    form.setFieldsValue({
-      name: prefill?.name ?? "",
-      address: prefill?.address ?? "",
-      environment: "default",
-    });
-  }, [open, prefill, form]);
+  const checkCandidates = useCandidateCheck(env, open && perms.all("node.agent:write", "env.settings:read"));
 
   const issue = useAction(
-    (vals: { name: string; address: string; environment: string }) =>
-      issueEnrollment(env, {
+    async (vals: EnrollValues) => {
+      await checkCandidates(vals.environment);
+      return issueEnrollment(env, {
         name: vals.name.trim(),
         address: vals.address.trim(),
-        environment: vals.environment.trim() || "default",
+        environment: vals.environment.id,
         nodeId: prefill?.nodeId,
-      }),
+      });
+    },
     {
+      form,
       invalidate: [assetKeys.enrollments(env), assetKeys.nodes(env), assetKeys.hosts(env)],
       errorToast: false,
       onSuccess: (res) => setIssued(res),
@@ -71,13 +76,11 @@ export function EnrollDrawer({
     success: E.revoked,
   });
 
-  const onSubmit = async () => {
-    if (issued) {
-      onClose();
-      return;
-    }
-    const vals = await form.validateFields();
-    issue.mutate(vals);
+  const close = () => {
+    if (issue.isPending) return;
+    issue.reset();
+    setIssued(null);
+    onClose();
   };
 
   const origin = typeof window !== "undefined" ? window.location.origin : "https://ops.example.com";
@@ -123,14 +126,22 @@ export function EnrollDrawer({
       title={E.title}
       submitText={issued ? E.done : E.next}
       submitting={issue.isPending}
-      onClose={onClose}
-      onSubmit={() => void onSubmit()}
+      error={issue.isError ? errorText(issue.error) : undefined}
+      onClose={close}
+      onSubmit={() => issued ? close() : form.submit()}
     >
       <div className={s.stack}>
         <Steps size="small" current={issued ? 1 : 0} items={[{ title: E.step1 }, { title: E.step2 }]} />
         {!issued ? (
-          <Form form={form} layout="vertical">
-            {!!issue.error && <Notice type="error">{errorText(issue.error)}</Notice>}
+          <Form
+            form={form}
+            layout="vertical"
+            clearOnDestroy
+            initialValues={{ name: prefill?.name, address: prefill?.address }}
+            disabled={issue.isPending}
+            onFinish={values => { if (!issue.isPending) issue.mutate(values); }}
+            scrollToFirstError={{ focus: true }}
+          >
             <Form.Item name="name" label={E.name} rules={[{ required: true, message: E.invalid }]}>
               <Input maxLength={64} />
             </Form.Item>
@@ -141,9 +152,7 @@ export function EnrollDrawer({
             >
               <Input maxLength={64} />
             </Form.Item>
-            <Form.Item name="environment" label={E.target} extra={E.targetHelp}>
-              <Input maxLength={64} />
-            </Form.Item>
+            <EnvironmentCandidate env={env} field="environment" />
           </Form>
         ) : (
           <div className={s.stack}>
@@ -163,7 +172,7 @@ export function EnrollDrawer({
             {isHttp && <Notice type="warning">{E.httpNote}</Notice>}
             <Notice type="info">{E.stepsNote}</Notice>
             <pre className={s.cmdBox}>
-              {buildEnrollCommand(origin, issued.name, issued.address, issued.environment || "default")}
+              {buildEnrollCommand(origin, issued.name, issued.address, issued.environment)}
             </pre>
           </div>
         )}

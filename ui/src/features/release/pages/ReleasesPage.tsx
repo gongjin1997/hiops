@@ -7,6 +7,8 @@ import { msg } from "@/i18n";
 import { Card } from "@/components/Card/Card";
 import { DataTable, NameLink, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Time } from "@/components/Display/Display";
+import { EnvironmentCandidate } from "@/components/EnvironmentCandidate/EnvironmentCandidate";
+import { useCandidateCheck, type Selection } from "@/components/EnvironmentCandidate/api";
 import { Grid } from "@/components/Layout/Layout";
 import { useConfirm } from "@/components/Overlay/Confirm";
 import { FormDrawer } from "@/components/Overlay/Forms";
@@ -15,7 +17,7 @@ import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { usePermissions } from "@/lib/auth";
 import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
-import { useAction } from "@/lib/query/action";
+import { errorText, useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
 import {
   createRelease,
@@ -29,15 +31,15 @@ import {
   type ReleaseInput,
   type ReleaseRecord,
 } from "../api";
-import { isValidSlug, releaseStatusTone } from "../util";
+import { releaseStatusTone } from "../util";
 
 const R = msg.release.releases;
 const ST = msg.release.status;
 
 interface ReleaseFormValues {
   name: string;
-  application: string;
-  environment: string;
+  application: Selection;
+  environment: Selection;
   artifactId: string;
   configId: string;
   configVersionId: string;
@@ -48,6 +50,10 @@ interface ReleaseFormValues {
 
 export function ReleasesPage() {
   const env = useRequiredEnvId();
+  return <EnvironmentReleases key={env} env={env} />;
+}
+
+function EnvironmentReleases({ env }: { env: string }) {
   const { env: envObj } = useCurrentEnvironment();
   const prod = productionConfirmMeta(envObj, env);
   const navigate = useNavigate();
@@ -68,7 +74,24 @@ export function ReleasesPage() {
   const configs = useConfigOptions(env);
   const configVersions = useConfigVersionOptions(env, pickedConfigId);
 
-  const submitRelease = useAction((body: ReleaseInput) => createRelease(env, body), {
+  const checkCandidates = useCandidateCheck(env, createOpen && canExec && perms.has("env.settings:read"));
+  const submitRelease = useAction(async (v: ReleaseFormValues) => {
+    await checkCandidates(v.environment, v.application);
+    const payload: ReleaseInput = {
+      name: v.name.trim(),
+      application: v.application.id,
+      environment: v.environment.id,
+      artifactId: v.artifactId,
+      configVersionId: v.configVersionId,
+      nodeIds: v.nodeIds,
+      maxConcurrentDownloads: v.maxConcurrentDownloads || undefined,
+      maxConcurrentInstalls: v.maxConcurrentInstalls || undefined,
+      confirmEnvironment: prod.confirmEnvironment,
+    };
+    return createRelease(env, payload);
+  }, {
+    form,
+    errorToast: false,
     invalidate: [releaseKeys.releases(env)],
     success: R.created,
     onSuccess: (created) => {
@@ -103,29 +126,24 @@ export function ReleasesPage() {
     });
   }, [query.data, list.q, list.filters.status]);
 
-  const handleSubmit = async () => {
-    const v = await form.validateFields();
-    const payload: ReleaseInput = {
-      name: v.name.trim(),
-      application: v.application.trim(),
-      environment: v.environment.trim(),
-      artifactId: v.artifactId,
-      configVersionId: v.configVersionId,
-      nodeIds: v.nodeIds,
-      maxConcurrentDownloads: v.maxConcurrentDownloads || undefined,
-      maxConcurrentInstalls: v.maxConcurrentInstalls || undefined,
-    };
+  const handleSubmit = (values: ReleaseFormValues) => {
+    if (submitRelease.isPending) return;
     if (prod.isProd) {
-      await confirm({
-        title: R.prodConfirmTitle(payload.name),
+      // 确认框的输入框仍能收到回车。同一次确认只创建一个发布请求，失败后允许重试。
+      let pending: Promise<ReleaseRecord> | undefined;
+      void confirm({
+        title: R.prodConfirmTitle(values.name.trim()),
         content: R.prodConfirmBody,
         okText: R.submit,
         ...prod.confirmProps,
-        onOk: () => submitRelease.mutateAsync({ ...payload, confirmEnvironment: prod.confirmEnvironment }),
+        onOk: () => {
+          pending ??= submitRelease.mutateAsync(values).finally(() => { pending = undefined; });
+          return pending;
+        },
       });
       return;
     }
-    await submitRelease.mutateAsync(payload);
+    submitRelease.mutate(values);
   };
 
   const cols: Column<ReleaseRecord>[] = [
@@ -243,7 +261,7 @@ export function ReleasesPage() {
               icon={<Plus size={15} />}
               onClick={() => {
                 form.resetFields();
-                form.setFieldsValue({ environment: "staging" });
+                submitRelease.reset();
                 setCreateOpen(true);
               }}
             >
@@ -266,28 +284,17 @@ export function ReleasesPage() {
         size={720}
         submitText={R.submit}
         submitting={submitRelease.isPending}
-        onClose={() => setCreateOpen(false)}
-        onSubmit={() => void handleSubmit()}
+        error={submitRelease.isError ? errorText(submitRelease.error) : undefined}
+        onClose={() => { if (!submitRelease.isPending) setCreateOpen(false); }}
+        onSubmit={() => form.submit()}
       >
-        <Form form={form} layout="vertical">
+        <Form form={form} layout="vertical" disabled={submitRelease.isPending} onFinish={handleSubmit} scrollToFirstError={{ focus: true }}>
           <Form.Item name="name" label={R.name} rules={[{ required: true }]}>
             <Input />
           </Form.Item>
           <Grid cols={2}>
-            <Form.Item
-              name="application"
-              label={R.app}
-              extra={R.appHelp}
-              rules={[
-                { required: true },
-                { validator: (_, v: string) => (!v || isValidSlug(v) ? Promise.resolve() : Promise.reject(new Error(R.invalidSlug))) },
-              ]}
-            >
-              <Input />
-            </Form.Item>
-            <Form.Item name="environment" label={R.targetEnv} rules={[{ required: true }]}>
-              <Input />
-            </Form.Item>
+            <EnvironmentCandidate env={env} field="application" />
+            <EnvironmentCandidate env={env} field="environment" />
           </Grid>
           <Form.Item name="artifactId" label={R.artifact} rules={[{ required: true }]}>
             <Select
@@ -307,8 +314,12 @@ export function ReleasesPage() {
             </Form.Item>
             <Form.Item name="configVersionId" label={R.configVersion} rules={[{ required: true }]}>
               <Select
-                disabled={!pickedConfigId}
-                options={(configVersions.data ?? []).map((cv) => ({ value: cv.id, label: `v${cv.version}` }))}
+                disabled={!pickedConfigId || submitRelease.isPending}
+                // 历史接口的 id 是配置文件标识，发布需要该行的修订标识。
+                options={(configVersions.data ?? []).map((cv) => ({
+                  value: "versionId" in cv && typeof cv.versionId === "string" ? cv.versionId : cv.id,
+                  label: `v${cv.version}`,
+                }))}
               />
             </Form.Item>
           </Grid>
