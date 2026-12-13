@@ -2745,6 +2745,168 @@ INSERT INTO iam_bindings(id,subject_type,subject_id,role_id,scope_type,scope_env
 	}
 }
 
+func TestN05ProductVersionOpenAPIPostgres(t *testing.T) {
+	offline, specs := app.CollectOpenAPIWithSpecs()
+	encode := func(v any) []byte {
+		t.Helper()
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	// Compare the JSON representations, including nested attributes, required
+	// fields and references. The cold offline build is independent of app.New.
+	var want openapi.Document
+	if err := json.Unmarshal(encode(offline), &want); err != nil {
+		t.Fatal(err)
+	}
+	if want.Components.Schemas["ProductVersion"] == nil || want.Paths["/system/product-versions/import"]["post"] == nil {
+		t.Fatal("offline product version contract missing")
+	}
+	for _, configured := range []bool{false, true} {
+		t.Run(fmt.Sprintf("packageRoot=%t", configured), func(t *testing.T) {
+			opts := app.Options{EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"), AdminPassword: testEnvironmentPassword,
+				Delivery: wire.Options{CredentialKey: strings.Repeat("5a", 32), VersionSourceDir: t.TempDir()}}
+			if configured {
+				opts.SoftwarePackageRoot = t.TempDir()
+			}
+			s, err := app.New(t.Context(), openTestDB(t), opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			// Startup already ran recovery. Exercise an explicit early lookup too.
+			if configured {
+				if _, err := s.ProductVersionService().CleanupStaleImports(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			inspect := func(label string, h http.Handler) {
+				t.Helper()
+				server := httptest.NewServer(h)
+				defer server.Close()
+				client := server.Client()
+				jar, err := cookiejar.New(nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				client.Jar = jar
+				login := encode(map[string]string{"username": "admin", "password": testEnvironmentPassword})
+				res, err := client.Post(server.URL+"/api/v1/login", "application/json", bytes.NewReader(login))
+				if err != nil {
+					t.Fatal(err)
+				}
+				res.Body.Close()
+				if res.StatusCode != http.StatusOK {
+					t.Fatalf("%s login HTTP %d", label, res.StatusCode)
+				}
+				get := func(path string, dst any) {
+					t.Helper()
+					resp, err := client.Get(server.URL + "/api/v1" + path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer resp.Body.Close()
+					if resp.StatusCode != http.StatusOK {
+						t.Fatalf("%s GET %s HTTP %d", label, path, resp.StatusCode)
+					}
+					if err := json.NewDecoder(resp.Body).Decode(dst); err != nil {
+						t.Fatal(err)
+					}
+				}
+				var got openapi.Document
+				get("/openapi.json", &got)
+				for _, path := range []string{"/system/product-versions", "/environments/main/product-versions"} {
+					var list map[string]json.RawMessage
+					get(path, &list)
+					if list["items"] == nil || string(list["total"]) != "0" {
+						t.Errorf("%s %s: expected empty version list", label, path)
+					}
+				}
+				var missing, changed []string
+				compare := func(name string, wanted, actual any) {
+					if actual == nil {
+						missing = append(missing, name)
+					} else if !bytes.Equal(encode(wanted), encode(actual)) {
+						changed = append(changed, name)
+					}
+				}
+				for path, methods := range want.Paths {
+					for method, op := range methods {
+						compare(method+" "+path, op, got.Paths[path][method])
+					}
+				}
+				for name, model := range want.Components.Schemas {
+					compare(name, model, got.Components.Schemas[name])
+				}
+				slices.Sort(missing)
+				slices.Sort(changed)
+				t.Logf("%s: %d paths, %d registered operations, %d schemas, both authorized lists HTTP 200", label, len(got.Paths), len(s.RegisteredAPIRoutes()), len(got.Components.Schemas))
+				if !bytes.Equal(encode(got), encode(want)) || len(s.RegisteredAPIRoutes()) != len(specs) {
+					t.Errorf("%s OpenAPI differs from offline: missing %v, changed %v", label, missing, changed)
+				}
+			}
+			first := s.Handler(nil)
+			inspect("first", first)
+			cached := s.ProductVersionService()
+			inspect("rebuilt", s.Handler(nil))
+			if s.ProductVersionService() != cached {
+				t.Error("handler replaced cached product version service")
+			}
+			inspect("first after rebuild", first)
+		})
+	}
+}
+
+func TestN05ConcurrentHandlersPostgres(t *testing.T) {
+	s, err := New(t.Context(), openTestDB(t), Options{AdminPassword: testEnvironmentPassword, SoftwarePackageRoot: t.TempDir(), Delivery: wire.Options{CredentialKey: strings.Repeat("5a", 32), VersionSourceDir: t.TempDir()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	cached := s.ProductVersionService()
+	handlers := make([]http.Handler, 6)
+	var wg sync.WaitGroup
+	for i := range handlers {
+		wg.Go(func() {
+			handlers[i] = s.Handler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, i) }))
+		})
+	}
+	wg.Wait()
+	for i, h := range handlers {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", "/login", nil))
+		if rec.Code != 200 || rec.Body.String() != fmt.Sprint(i) {
+			t.Errorf("site handler %d returned HTTP %d and %q", i, rec.Code, rec.Body.String())
+		}
+	}
+	if got := s.ProductVersionService(); got != cached || got.Routes == nil || len(got.Routes.Specs()) != len(s.RegisteredAPIRoutes()) {
+		t.Error("version service lost its server registry")
+	}
+	h := s.Handler(nil)
+	identityRequest(t, h, "GET", "/login", nil, nil, http.StatusNotFound, nil)
+	cookie := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{"username": "admin", "password": testEnvironmentPassword}, nil, 200, nil))
+	// A validation failure exercises the real idempotency middleware without
+	// importing a manifest. The key is scoped to this isolated test database.
+	for i, body := range []string{"{}", "{}", `{"manifestRelPath":""}`} {
+		req := httptest.NewRequest("POST", "/api/v1/system/product-versions/import", strings.NewReader(body))
+		req.AddCookie(cookie)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(httpx.IdempotencyKeyHeader, "n05-import")
+		rec := httptest.NewRecorder()
+		handlers[i].ServeHTTP(rec, req)
+		want := http.StatusUnprocessableEntity
+		if i == 2 {
+			want = http.StatusConflict
+		}
+		replayed := rec.Header().Get(httpx.IdempotencyReplayedHeader) == "true"
+		if rec.Code != want || replayed != (i == 1) {
+			t.Errorf("import %d: got HTTP %d replayed=%t", i, rec.Code, replayed)
+		}
+	}
+}
+
 func TestOpenAPIContractISS24AndTypeScriptSyncPostgres(t *testing.T) {
 	db := openTestDB(t)
 	s, err := New(context.Background(), db, Options{
