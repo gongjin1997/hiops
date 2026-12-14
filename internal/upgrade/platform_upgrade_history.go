@@ -2,50 +2,26 @@ package upgrade
 
 import (
 	"database/sql"
-	"encoding/json"
 	"net/http"
 
 	"hiops/internal/httpx"
-	"hiops/internal/store"
 )
 
 const visibleUpgrade = `NOT EXISTS(SELECT 1 FROM upgrade_events e WHERE e.upgrade_id=u.id AND e.status='hidden')`
 
-const upgradeHistoryFields = `u.id,u.seq AS sort,u.version,u.version AS "kittingVersion",u.message AS description,
- true AS "` + httpx.LegacyUpgradeFieldUpdate + `",false AS "` + httpx.LegacyUpgradeFieldExternal + `",
- CASE WHEN u.status IN ('waiting','queued') THEN 'running' ELSE u.status END AS status,
- CASE u.stage WHEN 'manualConfirm' THEN '` + httpx.LegacyUpgradeStageCheck + `' WHEN 'install' THEN '` + httpx.LegacyUpgradeStageStart + `' ELSE 'end' END AS stage,
- CASE u.stage WHEN 'manualConfirm' THEN 7 WHEN 'install' THEN 8 ELSE 15 END AS "stageNum",
- CASE WHEN u.status IN ('waiting','queued') THEN 'running' ELSE u.status END AS "stageStatus",
- '` + httpx.LegacyUpgradeAppValue + `' AS "` + httpx.LegacyUpgradeFieldApps + `",u.requested_by AS userid,u.created_at AS "beginTime",u.finished_at AS "endTime",u.updated_at AS "updateTime",
- u.schema_version AS "schemaVersion",u.binary_digest AS "binarySha256",u.status AS "executionStatus"`
-
 func platformUpgradeDetail(tx *sql.Tx, r *http.Request, id string, serviceList bool) (any, error) {
-	var info json.RawMessage
-	err := tx.QueryRowContext(r.Context(), `SELECT row_to_json(t) FROM (SELECT `+upgradeHistoryFields+`
- FROM upgrade_records u WHERE u.id=$1 AND `+visibleUpgrade+`) t`, id).Scan(&info)
+	rec, err := loadVisibleUpgradeByID(r.Context(), tx, id)
 	if err != nil {
 		return nil, err
 	}
 	if serviceList {
 		return []httpx.PortalInput{hiopsComponent()}, nil
 	}
-	logs, err := store.ProjectRows(r.Context(), tx, `SELECT upgrade_id AS "projectId",seq AS id,
- CASE stage WHEN 'manualConfirm' THEN '`+httpx.LegacyUpgradeStageCheck+`' WHEN 'install' THEN '`+httpx.LegacyUpgradeStageStart+`' ELSE 'end' END AS stage,
- CASE stage WHEN 'manualConfirm' THEN 7 WHEN 'install' THEN 8 ELSE 15 END AS "stageNum",
- CASE WHEN status IN ('waiting','queued') THEN 'running' ELSE status END AS status,
- message AS "logText",actor AS userid,created_at AS "createTime",created_at AS "updateTime"
- FROM upgrade_events WHERE upgrade_id=$1 ORDER BY seq`, id)
-	return httpx.PortalInput{"info": info, "logs": logs}, err
-}
-
-func installHistorySource() string {
-	return ` FROM (
- SELECT ` + installFields + `, 'success' AS "executionStatus" FROM upgrade_platform_installs i WHERE NOT hidden
- AND NOT EXISTS(SELECT 1 FROM upgrade_records u WHERE u.installation_id=i.id)
- UNION ALL
- SELECT ` + upgradeHistoryFields + ` FROM upgrade_records u WHERE ` + visibleUpgrade + `
- ) history WHERE ($1='' OR status=$1)`
+	logs, err := loadUpgradeEventLogs(r.Context(), tx, rec)
+	if err != nil {
+		return nil, err
+	}
+	return httpx.PortalInput{"info": rec.toDetailOrLegacyInfo(), "logs": logs}, nil
 }
 
 func clearUpgradeHistory(tx *sql.Tx, r *http.Request, id, actor string) error {

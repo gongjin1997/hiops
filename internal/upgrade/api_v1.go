@@ -15,19 +15,51 @@ import (
 )
 
 func init() {
+	versionSources := []string{
+		VersionSourceRelease,
+		VersionSourceInstallation,
+		VersionSourceRuntime,
+		VersionSourceUnrecorded,
+	}
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "system_upgrades",
 		Schemas: map[string]any{
+			"PlatformUpgradeHistoryItem": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"id":              map[string]any{"type": "string"},
+					"recordKind":      map[string]any{"type": "string", "enum": []string{RecordKindInstallation, RecordKindUpgrade}},
+					"eventType":       map[string]any{"type": "string", "enum": []string{EventTypeFirstInstall, EventTypeUpgrade, EventTypeRollback, EventTypeInstall}},
+					"version":         map[string]any{"type": "string"},
+					"productVersion":  map[string]any{"type": "string"},
+					"versionRecorded": map[string]any{"type": "boolean"},
+					"versionSource":   map[string]any{"type": "string", "enum": versionSources},
+					"buildVersion":    map[string]any{"type": "string"},
+					"status":          map[string]any{"type": "string"},
+					"stage":           map[string]any{"type": "string"},
+					"schemaVersion":   map[string]any{"type": "integer"},
+					"binaryDigest":    map[string]any{"type": "string"},
+					"message":         map[string]any{"type": "string"},
+					"canConfirm":      map[string]any{"type": "boolean"},
+					"canClear":        map[string]any{"type": "boolean"},
+					"createdAt":       map[string]any{"type": "string", "format": "date-time"},
+					"finishedAt":      map[string]any{"type": "string", "format": "date-time"},
+				},
+			},
 			"PlatformUpgradeStatus": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"schemaVersion":       map[string]any{"type": "integer"},
-					"currentBuild":        map[string]any{"type": "string"},
-					"currentDigest":       map[string]any{"type": "string"},
-					"candidateAvailable":  map[string]any{"type": "boolean"},
-					"candidateVersion":    map[string]any{"type": "string"},
-					"unresolvedLeftovers": map[string]any{"type": "integer"},
-					"history":             map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
+					"schemaVersion":          map[string]any{"type": "integer"},
+					"currentVersion":         map[string]any{"type": "string"},
+					"currentVersionRecorded": map[string]any{"type": "boolean"},
+					"currentVersionSource":   map[string]any{"type": "string", "enum": versionSources},
+					"currentBuild":           map[string]any{"type": "string"},
+					"currentDigest":          map[string]any{"type": "string"},
+					"candidateAvailable":     map[string]any{"type": "boolean"},
+					"candidateVersion":       map[string]any{"type": "string"},
+					"candidateMessage":       map[string]any{"type": "string"},
+					"unresolvedLeftovers":    map[string]any{"type": "integer"},
+					"history":                map[string]any{"type": "array", "items": map[string]any{"$ref": "#/components/schemas/PlatformUpgradeHistoryItem"}},
 				},
 			},
 		},
@@ -62,12 +94,58 @@ func (s *Service) handleV1UpgradeList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	var schemaVer int
-	_ = s.DB.QueryRowContext(ctx, `SELECT coalesce(max(version),0) FROM store_schema_versions`).Scan(&schemaVer)
-	var curBuild, curDigest string
-	_ = s.DB.QueryRowContext(ctx, `SELECT coalesce(build_version,''), coalesce(digest,'') FROM upgrade_platform_installs ORDER BY seq DESC LIMIT 1`).Scan(&curBuild, &curDigest)
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	defer tx.Rollback()
+
+	schemaVer, err := currentSchemaVersionTx(ctx, tx)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
 	var unresolvedLeftovers int
-	_ = s.DB.QueryRowContext(ctx, `SELECT count(*) FROM upgrade_leftovers WHERE resolved_at IS NULL`).Scan(&unresolvedLeftovers)
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM upgrade_leftovers WHERE resolved_at IS NULL`).Scan(&unresolvedLeftovers); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+
+	runningVersion := s.evidencedRunningVersion()
+	runningDigest := s.evidencedRunningDigest()
+
+	curVersion := ""
+	curVersionRecorded := false
+	curVersionSource := VersionSourceUnrecorded
+	curBuild := ""
+	curDigest := ""
+	latestInstall, hasInstall, err := loadLatestPlatformInstall(ctx, tx, schemaVer, runningVersion, runningDigest)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	if hasInstall {
+		curVersion = latestInstall.ProductVersion
+		curVersionRecorded = latestInstall.VersionRecorded
+		curVersionSource = latestInstall.VersionSource
+		curBuild = latestInstall.BuildVersion
+		curDigest = latestInstall.BinaryDigest
+	} else if runningVersion != "" {
+		curVersion = runningVersion
+		curVersionRecorded = true
+		curVersionSource = VersionSourceRuntime
+	}
+
+	records, err := queryUnifiedHistory(ctx, tx, "", 100, 0, schemaVer, runningVersion, runningDigest)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
 
 	candAvail := false
 	candVer := ""
@@ -80,53 +158,23 @@ func (s *Service) handleV1UpgradeList(w http.ResponseWriter, r *http.Request) {
 		candMsg = "离线升级包校验失败：" + err.Error()
 	}
 
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, version, status, stage, schema_version, coalesce(binary_digest,''), coalesce(message,''), created_at, finished_at
-FROM upgrade_records u WHERE `+visibleUpgrade+` ORDER BY seq DESC LIMIT 100`)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
+	history := make([]map[string]any, 0, len(records))
+	for _, rec := range records {
+		history = append(history, rec.toV1HistoryItem())
 	}
-	defer rows.Close()
-	history := []map[string]any{}
-	for rows.Next() {
-		var id, ver, status, stage, dig, msg string
-		var sv int
-		var createdAt sql.NullTime
-		var finishedAt sql.NullTime
-		if err := rows.Scan(&id, &ver, &status, &stage, &sv, &dig, &msg, &createdAt, &finishedAt); err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		item := map[string]any{
-			"id":            id,
-			"version":       ver,
-			"status":        status,
-			"stage":         stage,
-			"schemaVersion": sv,
-			"binaryDigest":  dig,
-			"message":       msg,
-		}
-		if createdAt.Valid {
-			item["createdAt"] = createdAt.Time.UTC()
-		}
-		if finishedAt.Valid {
-			item["finishedAt"] = finishedAt.Time.UTC()
-		}
-		history = append(history, item)
-	}
-	if err := rows.Err(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
+
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"schemaVersion":       schemaVer,
-		"currentBuild":        curBuild,
-		"currentDigest":       curDigest,
-		"candidateAvailable":  candAvail,
-		"candidateVersion":    candVer,
-		"candidateMessage":    candMsg,
-		"unresolvedLeftovers": unresolvedLeftovers,
-		"history":             history,
+		"schemaVersion":          schemaVer,
+		"currentVersion":         curVersion,
+		"currentVersionRecorded": curVersionRecorded,
+		"currentVersionSource":   curVersionSource,
+		"currentBuild":           curBuild,
+		"currentDigest":          curDigest,
+		"candidateAvailable":     candAvail,
+		"candidateVersion":       candVer,
+		"candidateMessage":       candMsg,
+		"unresolvedLeftovers":    unresolvedLeftovers,
+		"history":                history,
 	})
 }
 
@@ -135,7 +183,8 @@ func (s *Service) handleV1UpgradeDetail(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
-	tx, err := s.DB.BeginTx(r.Context(), &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	ctx := r.Context()
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -143,10 +192,31 @@ func (s *Service) handleV1UpgradeDetail(w http.ResponseWriter, r *http.Request) 
 	defer tx.Rollback()
 	detail, err := platformUpgradeDetail(tx, r, id, false)
 	if errors.Is(err, sql.ErrNoRows) {
-		httpx.Fail(w, http.StatusNotFound, "平台升级记录不存在")
-		return
+		schemaVer, schemaErr := currentSchemaVersionTx(ctx, tx)
+		if schemaErr != nil {
+			httpx.InternalError(w, schemaErr)
+			return
+		}
+		rec, installErr := loadVisibleInstallByID(ctx, tx, id, true, schemaVer, s.evidencedRunningVersion(), s.evidencedRunningDigest())
+		if errors.Is(installErr, sql.ErrNoRows) {
+			httpx.Fail(w, http.StatusNotFound, "平台升级记录不存在")
+			return
+		}
+		if installErr != nil {
+			httpx.InternalError(w, installErr)
+			return
+		}
+		detail = httpx.PortalInput{
+			"info": rec.toDetailOrLegacyInfo(),
+			"logs": rec.installDetailLogs(),
+		}
+		err = nil
 	}
 	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
@@ -196,9 +266,9 @@ func (s *Service) handleV1UpgradeStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var id string
-	if err = tx.QueryRowContext(r.Context(), `INSERT INTO upgrade_records(id,version,schema_version,binary_digest,stage,status,requested_by,message)
-VALUES(replace(gen_random_uuid()::text,'-',''),$1,$2,$3,'manualConfirm','waiting',$4,'等待管理员确认安装离线升级包') RETURNING id`,
-		rel.Version, rel.SchemaVersion, rel.BinaryDigest, actor.ID).Scan(&id); err != nil {
+	if err = tx.QueryRowContext(r.Context(), `INSERT INTO upgrade_records(id,version,schema_version,bundle_digest,binary_digest,stage,status,requested_by,message)
+VALUES(replace(gen_random_uuid()::text,'-',''),$1,$2,$3,$4,'manualConfirm','waiting',$5,'等待管理员确认安装离线升级包') RETURNING id`,
+		rel.Version, rel.SchemaVersion, rel.BundleDigest, rel.BinaryDigest, actor.ID).Scan(&id); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
@@ -292,24 +362,42 @@ func (s *Service) handleV1UpgradeClear(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
-	tx, err := s.DB.BeginTx(r.Context(), nil)
+	ctx := r.Context()
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
 	defer tx.Rollback()
-	if err = clearUpgradeHistory(tx, r, id, actor.ID); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			httpx.Fail(w, http.StatusNotFound, "可清理的已完成升级记录不存在")
-			return
-		}
+	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock($1)", upgradeLock); err != nil {
 		httpx.InternalError(w, err)
 		return
+	}
+	if _, cookieErr := r.Cookie(httpx.SessionCookieName); cookieErr == nil && s.LockLocalSession != nil {
+		if err = s.requireUpgradeAdmin(r, tx, actor.ID); err != nil {
+			httpx.ChangeHTTP(w, err)
+			return
+		}
+	}
+	hiddenInstalls, err := hideUnlinkedInstallation(ctx, tx, id)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	if hiddenInstalls == 0 {
+		if err = clearUpgradeHistory(tx, r, id, actor.ID); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				httpx.Fail(w, http.StatusNotFound, "可清理的已完成升级记录不存在")
+				return
+			}
+			httpx.InternalError(w, err)
+			return
+		}
 	}
 	raw, _ := json.Marshal(map[string]any{"clearedId": id})
 	var detail map[string]any
 	_ = json.Unmarshal(raw, &detail)
-	if err = audit.RecordPlatform(r.Context(), tx, audit.Event{
+	if err = audit.RecordPlatform(ctx, tx, audit.Event{
 		ActorType:    actor.SubjectType,
 		ActorID:      actor.ID,
 		ActorName:    actor.Username,

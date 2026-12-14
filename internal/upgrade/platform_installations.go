@@ -2,15 +2,11 @@ package upgrade
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
-	"os"
 	"strconv"
+	"strings"
 
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
@@ -24,6 +20,10 @@ type Service struct {
 	AccountAdmin     func(http.ResponseWriter, *http.Request) (httpx.Actor, bool)
 	LockLocalSession func(*http.Request, *sql.Tx, string, bool) (string, bool, error)
 	AccountEvent     func(context.Context, *sql.Tx, string, string, string) error
+	// RunningVersion optionally overrides httpx.RuntimeBuildInfo for evidenced running version lookup.
+	RunningVersion func() string
+	// RunningDigest optionally overrides the running executable SHA-256 digest lookup.
+	RunningDigest func() string
 }
 
 const InstallationAPI = httpx.LegacyPrefix + "/model/api/platform"
@@ -32,25 +32,35 @@ const InstallationSchema = `CREATE TABLE ` + store.LegacyTablePrefix + `platform
  build_version text NOT NULL,registered timestamptz NOT NULL DEFAULT clock_timestamp(),hidden boolean NOT NULL DEFAULT false);`
 
 // Record the executable that actually bound the HTTP listener and opened the
-// migrated database. Repeated starts of the same image do not add observations.
+// migrated database. Repeated starts of the same image do not add entries.
 // A return to an earlier image after a different release is a distinct event.
 func (s *Service) RecordRunningInstallation(ctx context.Context) error {
-	exe, err := os.Executable()
+	if s != nil && s.RunningDigest != nil {
+		if d := s.evidencedRunningDigest(); d != "" {
+			return s.RecordInstallDigestWithVersion(ctx, d, s.evidencedRunningVersion())
+		}
+	}
+	digest, err := hashExecutableFile()
 	if err != nil {
 		return err
 	}
-	f, err := os.Open(exe)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	sum := sha256.New()
-	if _, err = io.Copy(sum, f); err != nil {
-		return err
-	}
-	return s.RecordInstallDigest(ctx, hex.EncodeToString(sum.Sum(nil)))
+	return s.RecordInstallDigestWithVersion(ctx, digest, s.evidencedRunningVersion())
 }
+
 func (s *Service) RecordInstallDigest(ctx context.Context, digest string) error {
+	productVersion := ""
+	if runDigest := s.evidencedRunningDigest(); runDigest != "" && strings.EqualFold(strings.TrimSpace(digest), runDigest) {
+		productVersion = s.evidencedRunningVersion()
+	}
+	return s.RecordInstallDigestWithVersion(ctx, digest, productVersion)
+}
+
+// RecordInstallDigestWithVersion records a platform installation event with an optional
+// evidenced product version. Repeated starts of the same (digest, schema_version) are
+// deduplicated idempotently; returning to an earlier image after a different release
+// records a distinct event.
+func (s *Service) RecordInstallDigestWithVersion(ctx context.Context, digest, productVersion string) error {
+	pv := NormalizeProductVersion(productVersion)
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -62,20 +72,20 @@ func (s *Service) RecordInstallDigest(ctx context.Context, digest string) error 
 	_, err = tx.ExecContext(ctx, `WITH schema_head AS (SELECT max(version) AS version FROM store_schema_versions),
  last_install AS (SELECT digest,schema_version FROM upgrade_platform_installs ORDER BY seq DESC LIMIT 1)
  INSERT INTO upgrade_platform_installs(id,digest,schema_version,build_version)
- SELECT replace(gen_random_uuid()::text,'-',''),$1,version,format('Go %s+%s',version,left($1,12)) FROM schema_head
- WHERE NOT EXISTS(SELECT 1 FROM last_install WHERE digest=$1 AND schema_version=version)`, digest)
+ SELECT replace(gen_random_uuid()::text,'-',''),$1,version,
+  CASE WHEN $2 <> '' THEN format('%s (Go %s+%s)',$2,version,left($1,12))
+       ELSE format('Go %s+%s',version,left($1,12)) END
+ FROM schema_head
+ WHERE NOT EXISTS(SELECT 1 FROM last_install WHERE digest=$1 AND schema_version=version)`, digest, pv)
 	if err != nil {
 		return err
 	}
 	return tx.Commit()
 }
+
 func hiopsComponent() httpx.PortalInput {
 	return httpx.PortalInput{"serviceType": httpx.LegacyUpgradeAppValue, "serviceId": httpx.LegacyUpgradeAppValue, "projectId": httpx.LegacyUpgradeAppValue, "projectName": "Hand Infra OPS Go 服务", "healthyUrl": "/readyz"}
 }
-
-const installFields = `id,seq AS sort,build_version AS version,build_version AS "kittingVersion",'Go 服务已启动并连接业务库' AS description,
- true AS "` + httpx.LegacyUpgradeFieldUpdate + `",false AS "` + httpx.LegacyUpgradeFieldExternal + `",'success' AS status,'end' AS stage,15 AS "stageNum",'success' AS "stageStatus",
- '` + httpx.LegacyUpgradeAppValue + `' AS "` + httpx.LegacyUpgradeFieldApps + `",'system' AS userid,registered AS "beginTime",registered AS "endTime",registered AS "updateTime",schema_version AS "schemaVersion",digest AS "binarySha256"`
 
 func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	s.registerPlatformUpgrade(m)
@@ -101,7 +111,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 			case "/serviceList":
 				data = []httpx.PortalInput{hiopsComponent()}
 			case "/updateLog":
-				data, err = installationPage(tx, r)
+				data, err = s.installationPage(tx, r)
 			case "/clear/{projectId}":
 				_, admin, e := s.LockLocalSession(r, tx, a.ID, false)
 				if e != nil {
@@ -112,12 +122,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 					httpx.Fail(w, 403, "平台管理权限已变更")
 					return
 				}
-				res, e := tx.ExecContext(r.Context(), "UPDATE upgrade_platform_installs SET hidden=true WHERE id=$1 AND NOT hidden", r.PathValue("projectId"))
-				if e != nil {
-					err = e
-					break
-				}
-				n, e := res.RowsAffected()
+				n, e := hideUnlinkedInstallation(r.Context(), tx, r.PathValue("projectId"))
 				if e != nil {
 					err = e
 					break
@@ -129,19 +134,22 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 				}
 				err = s.AccountEvent(r.Context(), tx, a.ID, a.ID, "platform.installation.clear."+r.PathValue("projectId"))
 			default:
-				var info json.RawMessage
-				err = tx.QueryRowContext(r.Context(), "SELECT row_to_json(t) FROM (SELECT "+installFields+" FROM upgrade_platform_installs WHERE id=$1 AND NOT hidden) t", r.PathValue("projectId")).Scan(&info)
-				if errors.Is(err, sql.ErrNoRows) {
+				schemaVer, schemaErr := currentSchemaVersionTx(r.Context(), tx)
+				if schemaErr != nil {
+					err = schemaErr
+					break
+				}
+				rec, lookupErr := loadVisibleInstallByID(r.Context(), tx, r.PathValue("projectId"), false, schemaVer, s.evidencedRunningVersion(), s.evidencedRunningDigest())
+				if errors.Is(lookupErr, sql.ErrNoRows) {
 					data, err = platformUpgradeDetail(tx, r, r.PathValue("projectId"), op.path == "/getDeoloyServiceList/{projectId}")
-				} else if err == nil {
-					if op.path == "/getDeoloyServiceList/{projectId}" {
-						data = []httpx.PortalInput{hiopsComponent()}
-					} else {
-						var logs []json.RawMessage
-						logs, err = store.ProjectRows(r.Context(), tx, `SELECT i.id AS "projectId",i.seq AS id,'end' AS stage,15 AS "stageNum",'success' AS status,
- format('Go 服务就绪，数据库版本 %s，发行文件 SHA-256 %s',i.schema_version,i.digest) AS "logText",'system' AS userid,i.registered AS "createTime",i.registered AS "updateTime"
- FROM upgrade_platform_installs i WHERE i.id=$1`, r.PathValue("projectId"))
-						data = httpx.PortalInput{"info": info, "logs": logs}
+				} else if lookupErr != nil {
+					err = lookupErr
+				} else if op.path == "/getDeoloyServiceList/{projectId}" {
+					data = []httpx.PortalInput{hiopsComponent()}
+				} else {
+					data = httpx.PortalInput{
+						"info": rec.toDetailOrLegacyInfo(),
+						"logs": rec.installDetailLogs(),
 					}
 				}
 			}
@@ -165,7 +173,8 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		})
 	}
 }
-func installationPage(tx *sql.Tx, r *http.Request) (httpx.PortalInput, error) {
+
+func (s *Service) installationPage(tx *sql.Tx, r *http.Request) (httpx.PortalInput, error) {
 	q := r.URL.Query()
 	page, size := int64(1), int64(10)
 	for key, n := range map[string]*int64{"pageNum": &page, "pageSize": &size} {
@@ -177,11 +186,23 @@ func installationPage(tx *sql.Tx, r *http.Request) (httpx.PortalInput, error) {
 			*n = v
 		}
 	}
-	source := installHistorySource()
-	var total int64
-	if err := tx.QueryRowContext(r.Context(), "SELECT count(*)"+source, q.Get("status")).Scan(&total); err != nil {
+	ctx := r.Context()
+	statusFilter := q.Get("status")
+	total, err := countUnifiedHistory(ctx, tx, statusFilter)
+	if err != nil {
 		return nil, err
 	}
-	rows, err := store.ProjectRows(r.Context(), tx, `SELECT *`+source+` ORDER BY "beginTime" DESC,sort DESC,id LIMIT $2 OFFSET $3`, q.Get("status"), size, (page-1)*size)
-	return httpx.PortalInput{"list": rows, "pageNum": page, "pageSize": size, "total": total, "totalPage": (total + size - 1) / size}, err
+	schemaVer, err := currentSchemaVersionTx(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	records, err := queryUnifiedHistory(ctx, tx, statusFilter, size, (page-1)*size, schemaVer, s.evidencedRunningVersion(), s.evidencedRunningDigest())
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]map[string]any, 0, len(records))
+	for _, rec := range records {
+		rows = append(rows, rec.toDetailOrLegacyInfo())
+	}
+	return httpx.PortalInput{"list": rows, "pageNum": page, "pageSize": size, "total": total, "totalPage": (total + size - 1) / size}, nil
 }

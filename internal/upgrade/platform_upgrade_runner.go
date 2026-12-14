@@ -47,7 +47,10 @@ func RunQueuedPlatformUpgrade(ctx context.Context, db *sql.DB, install PlatformU
 		return false, err
 	}
 	status := "success"
-	message := "新 Go 进程已就绪并登记实际安装"
+	message := "升级到 " + job.Release.Version
+	if job.Release.Version == "" {
+		message = "平台升级完成"
+	}
 	var installation string
 	if !resumed {
 		if err = install(ctx, job.Release); err != nil {
