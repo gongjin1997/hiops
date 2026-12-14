@@ -4,7 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,6 +21,7 @@ import (
 )
 
 func init() {
+	registerDefinitionContracts()
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "cmdb_assets_v1",
 		Schemas: map[string]any{
@@ -55,6 +59,80 @@ func init() {
 	})
 }
 
+// These writes describe assets only. Membership is resolved separately on list.
+type CMDBProcessRequest struct {
+	Name        string   `json:"name" label:"进程名称" required:"true" minLength:"1" pattern:"\\S"`
+	ProcessName string   `json:"processName" label:"进程名"`
+	Port        int      `json:"port" label:"端口" minimum:"0" maximum:"65535" desc:"未指定时为 0"`
+	WorkDir     string   `json:"workDir" label:"工作目录"`
+	HostNames   []string `json:"hostNames" label:"主机名列表" desc:"可省略或传空数组，保留主机名顺序"`
+}
+
+type CMDBDynamicGroupRequest struct {
+	Name         string `json:"name" label:"分组名称" required:"true" minLength:"1" pattern:"\\S"`
+	MatchField   string `json:"matchField" label:"匹配字段" desc:"留空按主机名匹配，兼容台账字段别名"`
+	MatchPattern string `json:"matchPattern" label:"匹配值" desc:"忽略大小写的包含匹配，留空匹配全部有效主机"`
+	Description  string `json:"description" label:"说明"`
+}
+
+type CMDBDefinitionMeta struct {
+	ID        string `json:"id" label:"记录编号"`
+	AppID     string `json:"appid" label:"所属应用编号"`
+	UpdatedBy string `json:"updatedBy" label:"更新人编号"`
+	UpdatedAt string `json:"updatedAt" label:"更新时间"`
+}
+
+type CMDBProcessResult struct {
+	CMDBProcessRequest
+	CMDBDefinitionMeta
+}
+
+type CMDBDynamicGroupResult struct {
+	CMDBDynamicGroupRequest
+	CMDBDefinitionMeta
+}
+
+// Reuse one component per payload for both verbs. The list projection
+// (including matchedHosts) is not the response to a group write.
+func registerDefinitionContracts() {
+	schemas := map[string]any{}
+	for _, model := range []any{CMDBProcessRequest{}, CMDBProcessResult{}, CMDBDynamicGroupRequest{}, CMDBDynamicGroupResult{}} {
+		openapi.ReflectSchema(model, schemas)
+	}
+	properties := func(name string) map[string]any { return schemas[name].(map[string]any)["properties"].(map[string]any) }
+	for _, model := range []string{"CMDBProcessRequest", "CMDBDynamicGroupRequest"} {
+		schemas[model].(map[string]any)["additionalProperties"] = false
+	}
+	process := properties("CMDBProcessRequest")
+	process["port"].(map[string]any)["default"] = 0
+	host := process["hostNames"].(map[string]any)["items"].(map[string]any)
+	host["minLength"], host["pattern"] = 1, `\S`
+	// An omitted list has always been returned as JSON null. An explicit
+	// empty list stays an array.
+	properties("CMDBProcessResult")["hostNames"].(map[string]any)["type"] = []string{"array", "null"}
+	match := properties("CMDBDynamicGroupRequest")["matchField"].(map[string]any)
+	match["default"] = "hostName"
+	match["enum"] = []string{
+		"", "hostName", "host_name", "address", "host_innerip",
+		"regionCode", "region_code", "regionName", "region_name",
+		"securityZoneName", "group_name", "businessGroup", "business_group",
+		"topologyNode", "topology_node", "lifecycleStatus", "lifecycle_status",
+	}
+	for _, model := range []string{"CMDBProcessResult", "CMDBDynamicGroupResult"} {
+		schemas[model].(map[string]any)["required"] = slices.Sorted(maps.Keys(properties(model)))
+		properties(model)["updatedAt"].(map[string]any)["format"] = "date-time"
+	}
+	ops := map[string]openapi.OperationOverride{}
+	for path, model := range map[string]string{"processes": "CMDBProcess", "dynamic-groups": "CMDBDynamicGroup"} {
+		base := "/environments/{project}/cmdb/" + path
+		op := openapi.OperationOverride{RequestSchema: model + "Request", ResponseSchema: model + "Result"}
+		ops["PUT "+base+"/{id}"] = op
+		op.SuccessStatus = "201"
+		ops["POST "+base] = op
+	}
+	openapi.RegisterFragment(openapi.Fragment{Name: "cmdb_definition_writes", Schemas: schemas, Operations: ops})
+}
+
 // V1API exposes canonical /api/v1/environments/{project}/cmdb/* asset catalog routes (P5-07).
 type V1API struct {
 	ControlDB         *sql.DB
@@ -71,7 +149,7 @@ func (a V1API) RegisterRoutes(m *http.ServeMux) {
 		return
 	}
 	p := "/environments/{project}/cmdb"
-	reg := func(method, sub, permission, summary string, h http.HandlerFunc) {
+	register := func(method, sub, permission, summary string, h http.HandlerFunc, request, response any) {
 		httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, httpx.RouteSpec{
 			Method:     method,
 			Pattern:    p + sub,
@@ -80,7 +158,12 @@ func (a V1API) RegisterRoutes(m *http.ServeMux) {
 			EnvParam:   "project",
 			Tag:        "cmdb",
 			Summary:    summary,
+			Request:    request,
+			Response:   response,
 		}, h)
+	}
+	reg := func(method, sub, permission, summary string, h http.HandlerFunc) {
+		register(method, sub, permission, summary, h, nil, nil)
 	}
 	// Models
 	reg(http.MethodGet, "/models", perm.PermCMDBAssetRead, "查询环境资产模型列表", a.handleListModels)
@@ -95,14 +178,14 @@ func (a V1API) RegisterRoutes(m *http.ServeMux) {
 
 	// Processes
 	reg(http.MethodGet, "/processes", perm.PermCMDBAssetRead, "查询环境进程管理列表", a.handleListProcesses)
-	reg(http.MethodPost, "/processes", perm.PermCMDBAssetWrite, "新建进程定义", a.handleUpsertProcess)
-	reg(http.MethodPut, "/processes/{id}", perm.PermCMDBAssetWrite, "更新进程定义", a.handleUpsertProcess)
+	register(http.MethodPost, "/processes", perm.PermCMDBAssetWrite, "新建进程定义", a.handleUpsertProcess, CMDBProcessRequest{}, CMDBProcessResult{})
+	register(http.MethodPut, "/processes/{id}", perm.PermCMDBAssetWrite, "更新进程定义", a.handleUpsertProcess, CMDBProcessRequest{}, CMDBProcessResult{})
 	reg(http.MethodDelete, "/processes/{id}", perm.PermCMDBAssetWrite, "删除进程定义", a.handleDeleteProcess)
 
 	// Dynamic groups
 	reg(http.MethodGet, "/dynamic-groups", perm.PermCMDBAssetRead, "查询环境动态分组及匹配主机预览", a.handleListDynamicGroups)
-	reg(http.MethodPost, "/dynamic-groups", perm.PermCMDBModelWrite, "新建环境动态分组", a.handleUpsertDynamicGroup)
-	reg(http.MethodPut, "/dynamic-groups/{id}", perm.PermCMDBModelWrite, "更新环境动态分组", a.handleUpsertDynamicGroup)
+	register(http.MethodPost, "/dynamic-groups", perm.PermCMDBModelWrite, "新建环境动态分组", a.handleUpsertDynamicGroup, CMDBDynamicGroupRequest{}, CMDBDynamicGroupResult{})
+	register(http.MethodPut, "/dynamic-groups/{id}", perm.PermCMDBModelWrite, "更新环境动态分组", a.handleUpsertDynamicGroup, CMDBDynamicGroupRequest{}, CMDBDynamicGroupResult{})
 	reg(http.MethodDelete, "/dynamic-groups/{id}", perm.PermCMDBModelWrite, "删除环境动态分组", a.handleDeleteDynamicGroup)
 
 	// System accounts
@@ -364,6 +447,101 @@ func (a V1API) handleListProcesses(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
 }
 
+// PostgreSQL jsonb cannot store the zero character. Report the JSON path
+// before attempting either the write or its success audit.
+func definitionText(fe *httpx.FieldErrors, field, value, label string, required bool) {
+	if required && strings.TrimSpace(value) == "" {
+		fe.Add(field, label+"必填")
+	} else if strings.ContainsRune(value, 0) {
+		fe.Add(field, label+"不能包含空字符")
+	}
+}
+
+func (in *CMDBProcessRequest) validate(fe *httpx.FieldErrors) {
+	in.Name = strings.TrimSpace(in.Name)
+	in.ProcessName = strings.TrimSpace(in.ProcessName)
+	in.WorkDir = strings.TrimSpace(in.WorkDir)
+	definitionText(fe, "name", in.Name, "进程名称", true)
+	definitionText(fe, "processName", in.ProcessName, "进程名", false)
+	if in.Port < 0 || in.Port > 65535 {
+		fe.Add("port", "端口应在 0 到 65535 之间")
+	}
+	definitionText(fe, "workDir", in.WorkDir, "工作目录", false)
+	for i, host := range in.HostNames {
+		definitionText(fe, fmt.Sprintf("hostNames[%d]", i), host, "主机名", true)
+	}
+}
+
+func (in *CMDBDynamicGroupRequest) validate(fe *httpx.FieldErrors) {
+	in.Name = strings.TrimSpace(in.Name)
+	in.MatchField = strings.TrimSpace(in.MatchField)
+	in.MatchPattern = strings.TrimSpace(in.MatchPattern)
+	in.Description = strings.TrimSpace(in.Description)
+	definitionText(fe, "name", in.Name, "动态分组名称", true)
+	if in.MatchField == "" {
+		in.MatchField = "hostName"
+	}
+	if _, ok := dynamicGroupHostFieldValue(ledgerHostCandidate{}, in.MatchField); !ok {
+		fe.Add("matchField", "请选择支持的主机台账字段")
+	}
+	definitionText(fe, "matchPattern", in.MatchPattern, "匹配值", false)
+	definitionText(fe, "description", in.Description, "说明", false)
+}
+
+func readDefinition(w http.ResponseWriter, r *http.Request, appID, actorID string, in interface{ validate(*httpx.FieldErrors) }) (CMDBDefinitionMeta, int, bool) {
+	if !httpx.DecodeLimit(w, r, in, 64<<10) {
+		return CMDBDefinitionMeta{}, 0, false
+	}
+	var fe httpx.FieldErrors
+	in.validate(&fe)
+	id := strings.TrimSpace(r.PathValue("id"))
+	if r.Method == http.MethodPut {
+		definitionText(&fe, "id", id, "记录编号", true)
+	}
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
+		return CMDBDefinitionMeta{}, 0, false
+	}
+	status := http.StatusOK
+	if r.Method == http.MethodPost {
+		id = store.UID()
+		status = http.StatusCreated
+	}
+	return CMDBDefinitionMeta{ID: id, AppID: appID, UpdatedBy: actorID, UpdatedAt: time.Now().UTC().Format(time.RFC3339)}, status, true
+}
+
+// Keep legacy rows without ownership labels editable in their own schema,
+// but never replace an explicitly foreign record on an ID conflict.
+const definitionScope = `
+ WHERE COALESCE(existing.payload->'appid','null') IN ('null','""',excluded.payload->'appid')
+ AND COALESCE(existing.payload->'appId','null') IN ('null','""',excluded.payload->'appid')
+ AND COALESCE(existing.payload->'envId','null') IN ('null','""',to_jsonb($3::text))
+ AND COALESCE(existing.payload->'environmentId','null') IN ('null','""',to_jsonb($3::text))
+ AND COALESCE(existing.payload->'projectId','null') IN ('null','""',to_jsonb($3::text))`
+
+func storeDefinition(w http.ResponseWriter, r *http.Request, db *sql.DB, stmt, id string, payload any) bool {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return false
+	}
+	result, err := db.ExecContext(r.Context(), stmt+definitionScope, id, string(raw), r.PathValue("project"))
+	if err != nil {
+		httpx.InternalError(w, err)
+		return false
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		httpx.InternalError(w, err)
+		return false
+	}
+	if n == 0 {
+		httpx.Fail(w, http.StatusNotFound, "记录不存在")
+		return false
+	}
+	return true
+}
+
 func (a V1API) handleUpsertProcess(w http.ResponseWriter, r *http.Request) {
 	actor, ok := a.ProjectAuth(w, r, "operator")
 	if !ok {
@@ -375,45 +553,18 @@ func (a V1API) handleUpsertProcess(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	var in struct {
-		Name        string   `json:"name"`
-		ProcessName string   `json:"processName"`
-		Port        int      `json:"port"`
-		WorkDir     string   `json:"workDir"`
-		HostNames   []string `json:"hostNames"`
-	}
-	if !httpx.DecodeLimit(w, r, &in, 64<<10) {
+	var in CMDBProcessRequest
+	meta, status, ok := readDefinition(w, r, appID, actor.ID, &in)
+	if !ok {
 		return
 	}
-	in.Name = strings.TrimSpace(in.Name)
-	if in.Name == "" {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "进程名称必填")
+	payload := CMDBProcessResult{CMDBProcessRequest: in, CMDBDefinitionMeta: meta}
+	const upsert = `INSERT INTO cmdb_processes AS existing (kind, id, payload) VALUES('cmdb_process_t', $1, $2::jsonb)
+ON CONFLICT(kind, id) DO UPDATE SET payload=EXCLUDED.payload`
+	if !storeDefinition(w, r, envDB, upsert, meta.ID, payload) {
 		return
 	}
-	id := strings.TrimSpace(r.PathValue("id"))
-	status := http.StatusOK
-	if id == "" {
-		id = store.UID()
-		status = http.StatusCreated
-	}
-	payload := map[string]any{
-		"id":          id,
-		"name":        in.Name,
-		"processName": strings.TrimSpace(in.ProcessName),
-		"port":        in.Port,
-		"workDir":     strings.TrimSpace(in.WorkDir),
-		"hostNames":   in.HostNames,
-		"appid":       appID,
-		"updatedBy":   actor.ID,
-		"updatedAt":   time.Now().UTC().Format(time.RFC3339),
-	}
-	raw, _ := json.Marshal(payload)
-	if _, err := envDB.ExecContext(r.Context(), `INSERT INTO cmdb_processes(kind, id, payload) VALUES('cmdb_process_t', $1, $2::jsonb)
-ON CONFLICT(kind, id) DO UPDATE SET payload=EXCLUDED.payload`, id, string(raw)); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	a.recordAudit(r.Context(), envID, actor, "cmdb.process.save", id, map[string]any{"name": in.Name})
+	a.recordAudit(r.Context(), envID, actor, "cmdb.process.save", meta.ID, map[string]any{"name": in.Name})
 	httpx.WriteJSON(w, status, payload)
 }
 
@@ -496,46 +647,18 @@ func (a V1API) handleUpsertDynamicGroup(w http.ResponseWriter, r *http.Request) 
 		httpx.InternalError(w, err)
 		return
 	}
-	var in struct {
-		Name         string `json:"name"`
-		MatchField   string `json:"matchField"`
-		MatchPattern string `json:"matchPattern"`
-		Description  string `json:"description"`
-	}
-	if !httpx.DecodeLimit(w, r, &in, 64<<10) {
+	var in CMDBDynamicGroupRequest
+	meta, status, ok := readDefinition(w, r, appID, actor.ID, &in)
+	if !ok {
 		return
 	}
-	in.Name = strings.TrimSpace(in.Name)
-	if in.Name == "" {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "动态分组名称必填")
+	payload := CMDBDynamicGroupResult{CMDBDynamicGroupRequest: in, CMDBDefinitionMeta: meta}
+	const upsert = `INSERT INTO cmdb_dynamic_groups AS existing (id, payload) VALUES($1, $2::jsonb)
+ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload`
+	if !storeDefinition(w, r, envDB, upsert, meta.ID, payload) {
 		return
 	}
-	if strings.TrimSpace(in.MatchField) == "" {
-		in.MatchField = "hostName"
-	}
-	id := strings.TrimSpace(r.PathValue("id"))
-	status := http.StatusOK
-	if id == "" {
-		id = store.UID()
-		status = http.StatusCreated
-	}
-	payload := map[string]any{
-		"id":           id,
-		"name":         in.Name,
-		"matchField":   strings.TrimSpace(in.MatchField),
-		"matchPattern": strings.TrimSpace(in.MatchPattern),
-		"description":  strings.TrimSpace(in.Description),
-		"appid":        appID,
-		"updatedBy":    actor.ID,
-		"updatedAt":    time.Now().UTC().Format(time.RFC3339),
-	}
-	raw, _ := json.Marshal(payload)
-	if _, err := envDB.ExecContext(r.Context(), `INSERT INTO cmdb_dynamic_groups(id, payload) VALUES($1, $2::jsonb)
-ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload`, id, string(raw)); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	a.recordAudit(r.Context(), envID, actor, "cmdb.dynamic_group.save", id, map[string]any{"name": in.Name})
+	a.recordAudit(r.Context(), envID, actor, "cmdb.dynamic_group.save", meta.ID, map[string]any{"name": in.Name})
 	httpx.WriteJSON(w, status, payload)
 }
 
