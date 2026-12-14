@@ -43,9 +43,10 @@ func configuredPlatform(cfg conf.Config, sec conf.Secrets) (app.Options, error) 
 		Upgrade:               upgrade.Source{Directory: cfg.Upgrade.Dir, TrustedDigest: cfg.Upgrade.Digest},
 		EnvironmentDSN:        sec.DatabaseURL,
 		Delivery: wire.Options{
-			CredentialKey:    sec.CredentialKey,
-			VersionSourceDir: cfg.Delivery.KitRoot,
-			PrecheckMaxAge:   parseDurationDefault(cfg.Delivery.PrecheckMaxAge, 24*time.Hour),
+			CredentialKey:        sec.CredentialKey,
+			VersionSourceDir:     cfg.Delivery.KitRoot,
+			ObjectStoreCacheRoot: wire.ObjectStoreCacheRootFromStageDir(cfg.Software.StageDir),
+			PrecheckMaxAge:       parseDurationDefault(cfg.Delivery.PrecheckMaxAge, 24*time.Hour),
 		},
 		ConfigCenter:  configcenter.Options{WorkKey: sec.ConfigWorkKey},
 		SM4WorkKey:    sm4WorkKey,

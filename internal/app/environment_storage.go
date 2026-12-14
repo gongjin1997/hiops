@@ -277,8 +277,9 @@ func (s *Server) environmentOptions(id string) Options {
 	opts.ConfigEnvironmentWorkKeys = nil
 	credKey := s.options.Delivery.CredentialKey
 	opts.Delivery = wire.Options{
-		CredentialKey:    credKey,
-		VersionSourceDir: s.options.Delivery.VersionSourceDir,
+		CredentialKey:        credKey,
+		VersionSourceDir:     s.options.Delivery.VersionSourceDir,
+		ObjectStoreCacheRoot: s.options.Delivery.ObjectStoreCacheRoot,
 	}
 	opts.Software = software.Options{
 		ManualUploadEnabled: func(c context.Context) (bool, bool) {

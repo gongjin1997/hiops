@@ -331,6 +331,9 @@ func (s *Service) RegistryDeliveryOptions() delivwire.Options {
 	if s.RootDeliveryOptions != nil {
 		defaults = s.RootDeliveryOptions()
 	}
+	if strings.TrimSpace(opts.ObjectStoreCacheRoot) == "" {
+		opts.ObjectStoreCacheRoot = defaults.ObjectStoreCacheRoot
+	}
 	opts.ResolveDeliveryStorage = func(ctx context.Context, tx *sql.Tx) (delivwire.DeliveryStorageSettings, bool) {
 		return ResolveDeliveryStorage(ctx, s.controlQuerier(tx), env)
 	}

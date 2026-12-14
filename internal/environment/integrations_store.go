@@ -753,6 +753,16 @@ func validateObjectStoreIntegration(
 	hasExisting bool,
 	credKey string,
 ) ([]byte, []byte, error) {
+	for _, key := range []string{"cachePath", "cache_path", "cacheDir", "cache_dir"} {
+		v, ok := rawConfig[key]
+		if !ok || v == nil {
+			continue
+		}
+		if s, isStr := v.(string); isStr && strings.TrimSpace(s) == "" {
+			continue
+		}
+		return nil, nil, errors.New("本地缓存目录由平台按数据目录自动推导，不允许手工指定")
+	}
 	b, err := json.Marshal(rawConfig)
 	if err != nil {
 		return nil, nil, errors.New("对象存储配置格式无效")

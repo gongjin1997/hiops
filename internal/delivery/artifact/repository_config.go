@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
-	"unicode/utf8"
 
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
@@ -135,7 +134,14 @@ func (s service) writeStorage(tx *sql.Tx, r *http.Request, in wire.Object, opts 
 		}
 		return wire.Object{"msg": httpx.LegacyDeleteStoreSuccessMsg}, e
 	}
-	name, host, path := wire.Str(in["name"]), wire.Str(in["host"]), wire.Str(in["cachePath"])
+	name, host := wire.Str(in["name"]), wire.Str(in["host"])
+	reqPath, err := parseRequestedCachePath(in, op)
+	if err != nil {
+		return nil, err
+	}
+	if op == "save" && reqPath != "" {
+		return nil, wire.RuleArgumentError(errManualCachePathCreate)
+	}
 	if !ruleChinese.MatchString(name) {
 		return nil, wire.RuleArgumentError("对象存储名称无效")
 	}
@@ -154,21 +160,37 @@ func (s service) writeStorage(tx *sql.Tx, r *http.Request, in wire.Object, opts 
 	if err := outbound.CheckPurposeURLForSave(ctx, nil, outbound.Purpose{Name: "object-store", PlatformPurpose: "object_store"}, normalizedEndpoint); err != nil {
 		return nil, wire.RuleArgumentError("对象存储地址未通过安全校验：" + err.Error())
 	}
-	if path == "" {
-		path = "/srv/salt/image/"
-	}
-	if utf8.RuneCountInString(path) > 512 {
-		return nil, wire.RuleArgumentError("缓存目录过长")
-	}
-	var oldHost string
+	var oldHost, oldCachePath string
 	var access, secret []byte
 	if op == "update" {
-		err = tx.QueryRowContext(ctx, "SELECT host,access_keyid,secret_accesskey FROM delivery_object_stores WHERE id=$1 FOR UPDATE", id).Scan(&oldHost, &access, &secret)
+		err = tx.QueryRowContext(ctx, "SELECT host,cache_path,access_keyid,secret_accesskey FROM delivery_object_stores WHERE id=$1 FOR UPDATE", id).Scan(&oldHost, &oldCachePath, &access, &secret)
 	} else {
 		id, err = (artifactRules{family: "foundation"}).newID()
 	}
 	if err != nil {
 		return nil, err
+	}
+	var path string
+	if op == "update" {
+		oldTrimmed := strings.TrimSpace(oldCachePath)
+		if reqPath != "" && (oldTrimmed == "" || reqPath != oldTrimmed) {
+			return nil, wire.RuleArgumentError(errManualCachePathUpdate)
+		}
+		if oldTrimmed != "" {
+			// Preserve existing stored path so legacy registrations keep their
+			// configured location without moving or deleting existing files.
+			path = oldCachePath
+		} else {
+			path, err = DeriveObjectStoreCachePath(opts, s.ProjectID, id)
+			if err != nil {
+				return nil, err
+			}
+		}
+	} else {
+		path, err = DeriveObjectStoreCachePath(opts, s.ProjectID, id)
+		if err != nil {
+			return nil, err
+		}
 	}
 	hostChanged := false
 	if op == "update" {

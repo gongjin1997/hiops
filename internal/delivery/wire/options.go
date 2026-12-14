@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -12,6 +13,32 @@ import (
 
 	"hiops/internal/objectstore"
 )
+
+// ObjectStoreCacheSubdir is the platform-managed subdirectory under the
+// configured staging data root for object-store local cache metadata (D26).
+const ObjectStoreCacheSubdir = "object-store-cache"
+
+// ObjectStoreCacheRootFromStageDir derives the per-instance object-store cache
+// root directory from software.stage_dir. Empty input is pinned immediately to
+// the same per-user default temp root used by internal/software rather than
+// deferring to mutable process-global staging state. Invalid inputs (relative
+// paths, control characters, or paths that clean to filesystem root "/") are
+// returned without appending ObjectStoreCacheSubdir so registration validation
+// rejects them explicitly.
+func ObjectStoreCacheRootFromStageDir(stageDir string) string {
+	dir := strings.TrimSpace(stageDir)
+	if dir == "" {
+		dir = filepath.Join(os.TempDir(), "hiops-downloads-"+strconv.Itoa(os.Geteuid()))
+	}
+	if strings.ContainsAny(dir, "\x00\r\n") || !filepath.IsAbs(dir) {
+		return dir
+	}
+	cleaned := filepath.Clean(dir)
+	if cleaned == string(filepath.Separator) || filepath.Dir(cleaned) == cleaned {
+		return cleaned
+	}
+	return filepath.Join(cleaned, ObjectStoreCacheSubdir)
+}
 
 type DeliveryStorageSettings struct {
 	SourceBucket         string
@@ -31,6 +58,7 @@ type Options struct {
 	OpenLibraryRead                  func(http.ResponseWriter, *http.Request, bool) (*sql.Tx, bool)
 	VersionSourceDir                 string
 	VersionSourceBucket              string
+	ObjectStoreCacheRoot             string
 	PrecheckMaxAge                   time.Duration
 	ParameterImport                  ParameterImportScope
 	ParameterImportSourceID          string // Optional deployment-provided source identity or revision.

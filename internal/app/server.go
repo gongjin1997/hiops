@@ -223,6 +223,10 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 	if options.AuditSigner != nil {
 		auditpkg.SetActiveAuditSigner(options.AuditSigner)
 	}
+	// Keep each server bound to its own cache root, including the default.
+	if strings.TrimSpace(options.Delivery.ObjectStoreCacheRoot) == "" {
+		options.Delivery.ObjectStoreCacheRoot = wire.ObjectStoreCacheRootFromStageDir(options.SoftwareStageDir)
+	}
 	if strings.TrimSpace(options.SoftwareStageDir) != "" {
 		software.SetStagingDirectory(options.SoftwareStageDir)
 	}
