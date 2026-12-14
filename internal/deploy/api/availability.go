@@ -21,6 +21,10 @@ type stepAvailability struct {
 	databases map[string]bool
 }
 
+func listedStep(d execution.ExecutorDescriptor) bool {
+	return d.Implemented && !d.Deprecated && !d.InternalOnly
+}
+
 func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB *sql.DB, appID string) (*stepAvailability, error) {
 	if s.ControlDB == nil || envDB == nil || s.ExecutionService == nil || s.ExecutionService.Registry == nil {
 		return nil, errors.New("部署步骤可用性检查未初始化")
@@ -50,7 +54,7 @@ func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB 
 		byType: make(map[string]execution.ExecutorDescriptor, len(raw)),
 	}
 	for _, d := range raw {
-		if !d.Implemented || d.Deprecated || d.InternalOnly {
+		if !listedStep(d) {
 			continue
 		}
 		d.UnavailableReason, d.FixPath = "", ""
@@ -104,7 +108,7 @@ func (a *stepAvailability) checkStep(fields *httpx.FieldErrors, member, index in
 		fields.Add(path+".type", label+" 的步骤类型已停用或不支持部署，请替换为步骤库中的可用类型")
 	case typ == "sqlTool":
 		if !legacyDatabaseStep(input) {
-			checkDatabaseStep(fields, path, label, input, a.databases)
+			checkDatabaseStep(fields, path+".config", label, input, a.databases)
 		}
 	case !d.Available:
 		fields.Add(path+".type", fmt.Sprintf("%s（%s）%s，请前往 %s 配置", label, d.DisplayName, d.UnavailableReason, d.FixPath))

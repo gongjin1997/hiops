@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"strings"
 
 	"hiops/internal/deploy/step"
@@ -33,36 +32,10 @@ func databaseNames(ctx context.Context, db *sql.DB, env string) (map[string]bool
 }
 
 func checkDatabaseStep(fields *httpx.FieldErrors, path, label string, raw json.RawMessage, names map[string]bool) {
-	script := step.ParseDatabaseScript(raw, path+".config", label, fields)
+	script := step.ParseDatabaseScript(raw, path, label, fields)
 	if dbconn.ValidName(script.ConnectionRef) && !names[script.ConnectionRef] {
-		fields.Add(path+".config.connectionRef", fmt.Sprintf("%s 的数据库连接「%s」未在本环境登记，请前往环境管理登记或重新选择", label, script.ConnectionRef))
+		fields.Add(path+".connectionRef", fmt.Sprintf("%s 的数据库连接「%s」未在本环境登记，请前往环境管理登记或重新选择", label, script.ConnectionRef))
 	}
-}
-
-// Called at all five template/component write entry points, including save-as.
-func (s *Service) checkDatabaseScripts(w http.ResponseWriter, r *http.Request, steps []TemplateStep) bool {
-	var fields httpx.FieldErrors
-	var names map[string]bool
-	for i, st := range steps {
-		if strings.TrimSpace(st.Type) != "sqlTool" {
-			continue
-		}
-		if names == nil {
-			var err error
-			names, err = databaseNames(r.Context(), s.ControlDB, r.PathValue("project"))
-			if err != nil {
-				httpx.InternalError(w, err)
-				return false
-			}
-		}
-		raw, _ := json.Marshal(st.Config)
-		checkDatabaseStep(&fields, fmt.Sprintf("steps[%d]", i), fmt.Sprintf("第 %d 步", i+1), raw, names)
-	}
-	if fields.Any() {
-		httpx.FailFields(w, fields.List())
-		return false
-	}
-	return true
 }
 
 // Already stored, pre-D26 configurations retain their existing execution

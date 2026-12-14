@@ -35,9 +35,9 @@ func registerSaltMaster(t *testing.T, db *sql.DB) {
 func deploymentSteps() []deployapi.TemplateStep {
 	return []deployapi.TemplateStep{
 		{Key: "start", Type: "startStep", Policy: execution.StepPolicy{StartAfterSeconds: 600}},
-		{Key: "file", Type: " sendFile ", Config: map[string]any{"content": "private-fixture"}},
+		{Key: "file", Type: " sendFile ", Config: map[string]any{"content": "private-fixture", "path": "/tmp/fixture.txt", "hosts": []string{"sample-node"}, "execUser": "service"}},
 		{Key: "wait", Type: "sleepStep"},
-		{Key: "run", Type: "script", Config: map[string]any{"scriptContent": "echo ready"}},
+		{Key: "run", Type: "script", Config: map[string]any{"scriptContent": "echo ready", "hosts": []string{"sample-node"}, "execUser": "service"}},
 		{Key: "container", Type: "containerDeploy", Config: map[string]any{"serviceName": "sample", "manifestRevisionId": "r1"}},
 		{Key: "sql", Type: "sqlTool", Config: map[string]any{"connectionRef": "本地测试库", "sqlContent": "SELECT 1"}},
 	}
@@ -322,10 +322,10 @@ func TestU02RetryFailedStepPostgres(t *testing.T) {
 	base := "/api/v1/environments/" + h.EnvID + "/deploy"
 	db := h.EnvDB()
 	registerSaltMaster(t, db)
-	// No destination path: the file adapter returns a local failure before node I/O.
+	// A valid file request to a missing node fails locally before node I/O.
 	var tpl deployapi.TemplateRecord
 	h.API(http.MethodPost, base+"/templates", deployapi.TemplateRecord{
-		Name: "文件", Steps: []deployapi.TemplateStep{{Key: "file", Type: "sendFile"}},
+		Name: "文件", Steps: deploymentSteps()[1:2],
 	}, http.StatusCreated, &tpl)
 	var stack deployapi.StackRecord
 	h.API(http.MethodPost, base+"/stacks", map[string]string{"templateId": tpl.ID}, http.StatusAccepted, &stack)

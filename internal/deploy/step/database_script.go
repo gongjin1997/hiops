@@ -19,16 +19,16 @@ import (
 // DatabaseScript is the public config of a name-based template step. Explicit
 // fields keep credentials, URI overrides and delivery-only data out of templates.
 type DatabaseScript struct {
-	ConnectionRef string `json:"connectionRef"`
-	SQLContent    string `json:"sqlContent"`
-	SQLFile       string `json:"sqlFile"`
-	KittingFile   string `json:"kittingFile"`
-	SQLVersion    string `json:"sqlVersion"`
+	ConnectionRef string `json:"connectionRef" required:"true"`
+	SQLContent    string `json:"sqlContent" choice:"source"`
+	SQLFile       string `json:"sqlFile" choice:"source"`
+	KittingFile   string `json:"kittingFile" choice:"source"`
+	SQLVersion    string `json:"sqlVersion" requiredFor:"sqlFile,kittingFile"`
 	ForceExecute  bool   `json:"forceExecute"`
 	Replace       []struct {
 		Key   string `json:"key"`
 		Value string `json:"value"`
-	} `json:"replace"`
+	} `json:"replace" field:"replacements"`
 	LockTimeoutSeconds      int `json:"lockTimeoutSeconds"`
 	StatementTimeoutSeconds int `json:"statementTimeoutSeconds"`
 }
@@ -58,8 +58,11 @@ func ParseDatabaseScript(raw json.RawMessage, path, label string, fields *httpx.
 		if utf8.RuneCountInString(c.SQLContent) > 2000 {
 			add("sqlContent", "SQL 文本不能超过 2000 字")
 		}
-		if c.SQLVersion != "" || c.ForceExecute {
-			add("sqlVersion", "直接编写的 SQL 不记录版本，也不能强制重跑")
+		if c.SQLVersion != "" {
+			add("sqlVersion", "直接编写的 SQL 不记录版本")
+		}
+		if c.ForceExecute {
+			add("forceExecute", "直接编写的 SQL 每次都执行，不能设置强制重跑")
 		}
 	} else if strings.TrimSpace(c.SQLVersion) == "" || utf8.RuneCountInString(c.SQLVersion) > 64 {
 		add("sqlVersion", "文件需要 1 至 64 字的 SQL 版本号")
@@ -73,7 +76,10 @@ func ParseDatabaseScript(raw json.RawMessage, path, label string, fields *httpx.
 			add(field, "请检查 SQL 文件路径")
 		}
 	}
-	if c.LockTimeoutSeconds < 0 || c.LockTimeoutSeconds > 86400 || c.StatementTimeoutSeconds < 0 || c.StatementTimeoutSeconds > 86400 {
+	if c.LockTimeoutSeconds < 0 || c.LockTimeoutSeconds > 86400 {
+		add("lockTimeoutSeconds", "锁超时时间须在 0 到 86400 秒之间")
+	}
+	if c.StatementTimeoutSeconds < 0 || c.StatementTimeoutSeconds > 86400 {
 		add("statementTimeoutSeconds", "超时时间须在 0 到 86400 秒之间")
 	}
 	seen := map[string]bool{}

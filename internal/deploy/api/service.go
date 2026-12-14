@@ -97,6 +97,13 @@ type TemplateStep struct {
 	DependsOn []string             `json:"dependsOn,omitempty"`
 	Config    map[string]any       `json:"config,omitempty"`
 	Policy    execution.StepPolicy `json:"policy,omitempty"`
+	Disable   bool                 `json:"disable"`
+
+	fromStore   bool
+	flat        bool
+	inputErrors []httpx.FieldError
+	aliases     map[string]string
+	extra       map[string]any
 }
 
 // TemplateParam represents one template input parameter (D26: string, host, bool).
@@ -149,6 +156,7 @@ type ComponentRecord struct {
 	ID          string         `json:"id"`
 	Name        string         `json:"name"`
 	Category    string         `json:"category,omitempty"`
+	Disabled    bool           `json:"disabled"`
 	Description string         `json:"description,omitempty"`
 	Steps       []TemplateStep `json:"steps"`
 	UpdatedAt   string         `json:"updatedAt,omitempty"`
@@ -243,7 +251,7 @@ func (s *Service) handleStepTypes(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": availability.items})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": stepLibrary(availability.items)})
 }
 
 func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
@@ -302,11 +310,7 @@ func (s *Service) handleCreateTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Parameters = normParams
-	if !s.checkDatabaseScripts(w, r, req.Steps) {
-		return
-	}
-	if err := s.validateTemplateSteps(req.Steps); err != nil {
-		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
+	if !s.checkStepWrites(w, r, req.Steps, req.Parameters, false) {
 		return
 	}
 	if req.Version == "" {
@@ -390,17 +394,20 @@ func (s *Service) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(req.Version) == "" {
 		req.Version = existing.Version
 	}
+	// An omitted collection in an edit is not a request to erase it.
+	if req.Steps == nil {
+		req.Steps = existing.Steps
+	}
+	if req.Parameters == nil {
+		req.Parameters = existing.Parameters
+	}
 	normParams, paramFields := ValidateAndNormalizeTemplateParams(req.Parameters)
 	if len(paramFields) > 0 {
 		httpx.FailFields(w, paramFields)
 		return
 	}
 	req.Parameters = normParams
-	if !s.checkDatabaseScripts(w, r, req.Steps) {
-		return
-	}
-	if err := s.validateTemplateSteps(req.Steps); err != nil {
-		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
+	if !s.checkStepWrites(w, r, req.Steps, req.Parameters, false) {
 		return
 	}
 	req.ID = tplID
@@ -443,6 +450,13 @@ func (s *Service) handleSaveAsTemplate(w http.ResponseWriter, r *http.Request) {
 		httpx.FailFields(w, paramFields)
 		return
 	}
+	var stored struct {
+		Steps []json.RawMessage `json:"steps"`
+	}
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		httpx.FailField(w, "steps", "原模板的步骤必须为列表")
+		return
+	}
 	src := decodeTemplatePayload(tplID, raw)
 	src.Parameters = normParams
 	var in struct {
@@ -468,7 +482,7 @@ func (s *Service) handleSaveAsTemplate(w http.ResponseWriter, r *http.Request) {
 	clone.SourceVersionID = ""
 	clone.CreatedBy = actor.ID
 	clone.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	if !s.checkDatabaseScripts(w, r, clone.Steps) {
+	if !s.checkStepWrites(w, r, clone.Steps, clone.Parameters, false) {
 		return
 	}
 	payload := encodeTemplatePayload(appID, clone)
@@ -542,11 +556,7 @@ func (s *Service) handleImportTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tpl.Parameters = normParams
-	if !s.checkDatabaseScripts(w, r, tpl.Steps) {
-		return
-	}
-	if err := s.validateTemplateSteps(tpl.Steps); err != nil {
-		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
+	if !s.checkStepWrites(w, r, tpl.Steps, tpl.Parameters, false) {
 		return
 	}
 	envID := r.PathValue("project")
@@ -593,10 +603,7 @@ func (s *Service) handleTemplateGraph(w http.ResponseWriter, r *http.Request) {
 	nodes := make([]map[string]any, 0, len(tpl.Steps))
 	edges := make([]map[string]string, 0)
 	for i, st := range tpl.Steps {
-		k := st.Key
-		if k == "" {
-			k = fmt.Sprintf("step-%d", i+1)
-		}
+		k := stepKey(st, i)
 		nodes = append(nodes, map[string]any{"id": k, "label": st.Name, "type": st.Type, "index": i})
 		for _, dep := range st.DependsOn {
 			edges = append(edges, map[string]string{"from": dep, "to": k})
@@ -630,6 +637,9 @@ func (s *Service) handleListComponents(w http.ResponseWriter, r *http.Request) {
 		}
 		var rec ComponentRecord
 		_ = json.Unmarshal(raw, &rec)
+		for i := range rec.Steps {
+			rec.Steps[i].fromStore = true
+		}
 		rec.ID = id
 		items = append(items, rec)
 	}
@@ -650,11 +660,7 @@ func (s *Service) handleCreateComponent(w http.ResponseWriter, r *http.Request) 
 		httpx.Fail(w, http.StatusUnprocessableEntity, "组件名称不能为空")
 		return
 	}
-	if !s.checkDatabaseScripts(w, r, req.Steps) {
-		return
-	}
-	if err := s.validateTemplateSteps(req.Steps); err != nil {
-		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
+	if !s.checkStepWrites(w, r, req.Steps, nil, true) {
 		return
 	}
 	envID := r.PathValue("project")
@@ -665,7 +671,10 @@ func (s *Service) handleCreateComponent(w http.ResponseWriter, r *http.Request) 
 	}
 	req.ID = store.UID()
 	req.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	raw, _ := json.Marshal(req)
+	raw, _ := json.Marshal(struct {
+		ComponentRecord
+		Steps []map[string]any `json:"steps"`
+	}{req, storedSteps(req.Steps)})
 	if _, err := envDB.ExecContext(r.Context(), `INSERT INTO deploy_templates(family, id, payload) VALUES('dp_component_t', $1, $2)`, req.ID, raw); err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, err.Error())
 		return
@@ -827,20 +836,21 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 	var steps []execution.StepSpec
 	memberTemplates := make([]TemplateRecord, 0, len(rg.Members))
 	memberLastStep := map[string]string{}
-	for mi, mem := range rg.Members {
-		mk := mem.Key
-		if mk == "" {
-			mk = fmt.Sprintf("m%d", mi+1)
-		}
+	for _, mem := range rg.Members {
 		tpl, err := loadTemplateByID(r.Context(), envDB, mem.TemplateID)
 		if err != nil {
 			httpx.Fail(w, http.StatusUnprocessableEntity, fmt.Sprintf("运行组成员模板 %s 不存在", mem.TemplateID))
 			return
 		}
 		memberTemplates = append(memberTemplates, tpl)
-		if len(tpl.Steps) == 0 {
-			fields.Add(fmt.Sprintf("members[%d].steps", mi), fmt.Sprintf("运行组第 %d 个成员模板未包含任何步骤，不能创建部署堆栈", mi+1))
-			continue
+	}
+	mergedParams := mergeRunGroupMemberParams(&fields, memberTemplates)
+	resolvedParams := ResolveStackParameters(&fields, mergedParams, in.Parameters)
+	builder := stepContext{ctx: r.Context(), db: envDB, app: appID, actor: actor.ID, values: resolvedParams}
+	for mi, mem := range rg.Members {
+		mk := mem.Key
+		if mk == "" {
+			mk = fmt.Sprintf("m%d", mi+1)
 		}
 		var baseDeps []string
 		for _, dep := range mem.DependsOn {
@@ -848,41 +858,16 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 				baseDeps = append(baseDeps, last)
 			}
 		}
-		prevKey := ""
-		for si, st := range tpl.Steps {
-			sk := mk + ":" + st.Key
-			if st.Key == "" {
-				sk = fmt.Sprintf("%s:s%d", mk, si+1)
-			}
-			var deps []string
-			if len(st.DependsOn) > 0 {
-				for _, d := range st.DependsOn {
-					deps = append(deps, mk+":"+d)
-				}
-			} else if prevKey != "" {
-				deps = []string{prevKey}
-			} else {
-				deps = append(deps, baseDeps...)
-			}
-			inp, _ := json.Marshal(st.Config)
-			stType := strings.TrimSpace(st.Type)
-			availability.checkStep(&fields, mi+1, si, stType, inp)
-			steps = append(steps, execution.StepSpec{
-				Key:          sk,
-				Name:         tpl.Name + "/" + st.Name,
-				ExecutorType: stType,
-				DependsOn:    deps,
-				Input:        inp,
-				Policy:       st.Policy,
-			})
-			prevKey = sk
+		part, err := builder.specs(&fields, availability, memberTemplates[mi], mi+1, mk+":", baseDeps)
+		if err != nil {
+			httpx.InternalError(w, err)
+			return
 		}
-		if prevKey != "" {
-			memberLastStep[mk] = prevKey
+		if len(part) > 0 {
+			memberLastStep[mk] = part[len(part)-1].Key
 		}
+		steps = append(steps, part...)
 	}
-	mergedParams := mergeRunGroupMemberParams(&fields, memberTemplates)
-	resolvedParams := ResolveStackParameters(&fields, mergedParams, in.Parameters)
 	if fields.Any() {
 		httpx.FailFields(w, fields.List())
 		return
@@ -1021,29 +1006,11 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 	}
 	var fields httpx.FieldErrors
 	resolvedParams := ResolveStackParameters(&fields, tpl.Parameters, in.Parameters)
-	steps := make([]execution.StepSpec, 0, len(tpl.Steps))
-	prev := ""
-	for i, st := range tpl.Steps {
-		sk := st.Key
-		if sk == "" {
-			sk = fmt.Sprintf("step-%d", i+1)
-		}
-		deps := st.DependsOn
-		if len(deps) == 0 && prev != "" {
-			deps = []string{prev}
-		}
-		stType := strings.TrimSpace(st.Type)
-		inp, _ := json.Marshal(st.Config)
-		availability.checkStep(&fields, 0, i, stType, inp)
-		steps = append(steps, execution.StepSpec{
-			Key:          sk,
-			Name:         st.Name,
-			ExecutorType: stType,
-			DependsOn:    deps,
-			Input:        inp,
-			Policy:       st.Policy,
-		})
-		prev = sk
+	builder := stepContext{ctx: r.Context(), db: envDB, app: appID, actor: actor.ID, values: resolvedParams}
+	steps, err := builder.specs(&fields, availability, tpl, 0, "", nil)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
 	}
 	if fields.Any() {
 		httpx.FailFields(w, fields.List())
@@ -1218,27 +1185,6 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, st)
 }
 
-// Templates may be composed before their execution prerequisites are in place.
-func (s *Service) validateTemplateSteps(steps []TemplateStep) error {
-	for i, st := range steps {
-		label := fmt.Sprintf("第 %d 步", i+1)
-		if name := strings.TrimSpace(st.Name); name != "" {
-			label = fmt.Sprintf("第 %d 步（%s）", i+1, name)
-		}
-		t := strings.TrimSpace(st.Type)
-		if t == "" {
-			return fmt.Errorf("%s 缺少步骤类型（如为旧格式模板请先按统一步骤格式适配），无法执行", label)
-		}
-		if s.ExecutionService == nil || s.ExecutionService.Registry == nil {
-			return fmt.Errorf("%s 无法校验步骤类型 %q：执行内核未初始化", label, t)
-		}
-		if _, ok := s.ExecutionService.Registry.Get(t); !ok {
-			return fmt.Errorf("%s 的步骤类型 %q 不存在或尚未支持", label, t)
-		}
-	}
-	return nil
-}
-
 func loadTemplateByID(ctx context.Context, envDB *sql.DB, id string) (TemplateRecord, error) {
 	var raw []byte
 	if err := envDB.QueryRowContext(ctx, `SELECT payload FROM deploy_templates WHERE family='dp_appmodel_t' AND id=$1`, id).Scan(&raw); err != nil {
@@ -1263,7 +1209,7 @@ func encodeTemplatePayload(appID string, tpl TemplateRecord) []byte {
 		"readOnly":        tpl.ReadOnly,
 		"sourceVersionId": tpl.SourceVersionID,
 		"parameters":      params,
-		"steps":           tpl.Steps,
+		"steps":           storedSteps(tpl.Steps),
 		"createdBy":       tpl.CreatedBy,
 		"updatedAt":       tpl.UpdatedAt,
 	}
@@ -1299,6 +1245,9 @@ func decodeTemplatePayload(id string, raw []byte) TemplateRecord {
 	}
 	if tpl.Steps == nil {
 		tpl.Steps = []TemplateStep{}
+	}
+	for i := range tpl.Steps {
+		tpl.Steps[i].fromStore = true
 	}
 	return tpl
 }
