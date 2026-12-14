@@ -86,6 +86,10 @@ func (s *Service) CreateProject(ctx context.Context, envID string, req CreatePro
 	if !ValidScenario(req.Scenario) {
 		return Project{}, fmt.Errorf("不支持的交付场景: %s", req.Scenario)
 	}
+	normSel, err := ValidateSelectedServices(req.SelectedServices, false)
+	if err != nil {
+		return Project{}, err
+	}
 	product := strings.TrimSpace(req.Product)
 	targetVerID := strings.TrimSpace(req.TargetVersionID)
 	targetVer := ""
@@ -106,7 +110,7 @@ func (s *Service) CreateProject(ctx context.Context, envID string, req CreatePro
 		return Project{}, errors.New("该交付场景必须指定目标产品版本（targetVersionId）")
 	}
 
-	selJSON, _ := json.Marshal(nonNilSlice(req.SelectedServices))
+	selJSON, _ := json.Marshal(nonNilSlice(normSel))
 	forceJSON, _ := json.Marshal(nonNilSlice(req.ForceReinstallServices))
 
 	id := store.UID()
@@ -151,7 +155,11 @@ func (s *Service) UpdateProjectConfig(ctx context.Context, envID, projectID stri
 		proj.Description = strings.TrimSpace(*req.Description)
 	}
 	if req.SelectedServices != nil {
-		proj.SelectedServices = req.SelectedServices
+		normSel, serr := ValidateSelectedServices(req.SelectedServices, true)
+		if serr != nil {
+			return Project{}, serr
+		}
+		proj.SelectedServices = normSel
 	}
 	if req.ForceReinstallServices != nil {
 		proj.ForceReinstall = req.ForceReinstallServices

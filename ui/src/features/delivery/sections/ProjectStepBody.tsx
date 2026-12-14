@@ -16,6 +16,8 @@ import { EmptyState, ErrorState } from "@/components/States/States";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { SearchInput } from "@/components/Toolbar/Toolbar";
 import { envHref } from "@/lib/env";
+import { outsideDependencies, type ProjectScope } from "../projectScope";
+import L from "../planMessages.json";
 import { useProjectAction } from "../projectActions";
 import { VersionPrecheck } from "./VersionPrecheck";
 import { enc } from "@/lib/request/client";
@@ -23,11 +25,9 @@ import {
   acceptanceReportUrl,
   deliveryKeys,
   executeProjectAction,
-  generateProjectPlan,
   registerVersionArtifacts,
   registerVersionScripts,
   signoffAcceptanceReport,
-  updateProjectConfig,
   useAcceptanceReport,
   useLiveInventory,
   useRemovalEligibility,
@@ -47,6 +47,7 @@ import s from "../delivery.module.css";
 const D = msg.delivery;
 
 interface StepBodyProps {
+  scope: ProjectScope;
   env: string;
   project: DeliveryProject;
   stepKey: string;
@@ -56,10 +57,10 @@ interface StepBodyProps {
   canRegisterScript: boolean;
 }
 
-export function ProjectStepBody({ env, project, stepKey, requestedItem, canWrite, canExec, canRegisterScript }: StepBodyProps) {
+export function ProjectStepBody({ scope, env, project, stepKey, requestedItem, canWrite, canExec, canRegisterScript }: StepBodyProps) {
   const writable = !projectReadOnly(project);
   if (stepKey === "scene_confirm") {
-    return <SceneConfirmStep env={env} project={project} canWrite={canWrite && projectAllows(project, "plan")} />;
+    return <SceneConfirmStep scope={scope} env={env} project={project} canWrite={canWrite && projectAllows(project, "plan")} />;
   }
   if (stepKey === "version_scripts") {
     return <VersionScriptsStep env={env} project={project} canRegister={canRegisterScript && writable} canWrite={canWrite && writable} />;
@@ -68,7 +69,7 @@ export function ProjectStepBody({ env, project, stepKey, requestedItem, canWrite
     return <SitePlanVerifyStep env={env} project={project} />;
   }
   if (stepKey === "precheck" || stepKey === "prepare") {
-    return <PrecheckStep env={env} project={project} canWrite={canWrite} canExec={canExec} />;
+    return <PrecheckStep scope={scope} env={env} project={project} canWrite={canWrite} canExec={canExec} />;
   }
   if (stepKey === "verify") {
     return <VerifyStep env={env} project={project} canExec={canExec} />;
@@ -81,21 +82,18 @@ export function ProjectStepBody({ env, project, stepKey, requestedItem, canWrite
 
 // ───────────── 1. 场景确认 ─────────────
 
-function SceneConfirmStep({ env, project, canWrite }: { env: string; project: DeliveryProject; canWrite: boolean }) {
+function SceneConfirmStep({ env, project, canWrite, scope }: Pick<StepBodyProps, "env" | "project" | "canWrite" | "scope">) {
   const rollback = project.scenario === "rollback";
   const version = useProductVersion(rollback && project.targetVersion ? undefined : project.targetVersionId || undefined);
   const inventory = useLiveInventory(env, project.product, "", rollback && !projectReadOnly(project));
   const [search, setSearch] = useState("");
   const allNames = useMemo(() => (version.data?.services ?? []).map((sv) => sv.name), [version.data]);
-  const [picked, setPicked] = useState<string[] | null>(null);
-  const selected = picked ?? (project.selectedServices?.length ? project.selectedServices : allNames);
-
-  const saveCfg = useProjectAction(env, project.id, (services: string[]) => updateProjectConfig(env, project.id, { selectedServices: services }), {
-    success: D.scene.saved,
-  });
-  const genPlan = useProjectAction(env, project.id, () => generateProjectPlan(env, project.id), {
-    success: D.detail.actionDone.plan,
-  });
+  const saved = project.selectedServices;
+  const selected = scope.draft ?? (saved?.length ? saved : allNames);
+  const editable = canWrite && !project.readOnly && !project.planFrozen;
+  const hasAll = allNames.length > 0 && allNames.every(name => selected.includes(name));
+  const missing = outsideDependencies((version.data?.services ?? []).filter(sv => selected.includes(sv.name))
+    .map(sv => ({ serviceName: sv.name, dependsOn: sv.dependsOn })));
 
   const grouped = useMemo(() => {
     const kw = search.trim().toLowerCase();
@@ -114,7 +112,7 @@ function SceneConfirmStep({ env, project, canWrite }: { env: string; project: De
     const set = new Set(selected);
     if (set.has(name)) set.delete(name);
     else set.add(name);
-    setPicked([...set]);
+    scope.select([...set]);
   };
 
   if (rollback && projectReadOnly(project)) {
@@ -162,7 +160,7 @@ function SceneConfirmStep({ env, project, canWrite }: { env: string; project: De
         />
         {canWrite && !project.readOnly && (
           <HStack justify="end">
-            <Button type="primary" loading={genPlan.isPending} onClick={() => genPlan.mutate()}>
+            <Button type="primary" loading={scope.generating} disabled={scope.blocked} onClick={scope.plan}>
               {D.detail.actions.plan}
             </Button>
           </HStack>
@@ -173,17 +171,25 @@ function SceneConfirmStep({ env, project, canWrite }: { env: string; project: De
 
   return (
     <VStack gap={16}>
-      <Notice type="info">{D.scene.intro}</Notice>
+      <Notice type="info">{D.scene.intro}{!saved?.length && scope.draft === null && <div>{L.defaultScope}</div>}</Notice>
+      {scope.notice && <Notice type={scope.error ? "error" : "info"}
+        action={editable && !scope.busy && <Button size="small" onClick={() => scope.select(null)}>{L.restore}</Button>}>
+        {scope.notice}
+      </Notice>}
+      {missing.length > 0 && !projectReadOnly(project) && <Notice type="warning" title={L.missingDraft}>
+        {missing.map(({ name, deps }) => <div key={name}>{name} {L.requires} {deps.join(msg.common.listSep)}</div>)}
+      </Notice>}
       <HStack justify="between">
         <SearchInput value={search} onChange={setSearch} placeholder={D.scene.search} />
         <HStack>
           <span className={s.muted}>{D.scene.selected(selected.length, allNames.length)}</span>
-          {!project.readOnly && canWrite && allNames.length > 0 && (
+          {editable && allNames.length > 0 && (
             <Button
               size="small"
-              onClick={() => setPicked(selected.length === allNames.length ? [] : allNames)}
+              disabled={scope.busy}
+              onClick={() => scope.select(hasAll ? [] : allNames)}
             >
-              {D.scene.selectAll}
+              {hasAll ? L.clearAll : D.scene.selectAll}
             </Button>
           )}
         </HStack>
@@ -202,7 +208,7 @@ function SceneConfirmStep({ env, project, canWrite }: { env: string; project: De
               {names.map((name) => (
                 <Checkbox
                   key={name}
-                  disabled={project.readOnly || !canWrite || project.planFrozen}
+                  disabled={!editable || scope.busy}
                   checked={selected.includes(name)}
                   onChange={() => toggle(name)}
                 >
@@ -216,14 +222,14 @@ function SceneConfirmStep({ env, project, canWrite }: { env: string; project: De
 
       {canWrite && !project.readOnly && (
         <HStack justify="between">
-          <span className={s.muted}>{D.scene.consequence(selected.length)}</span>
+          <span className={s.muted}>{selected.length > 0 && D.scene.consequence(selected.length)}</span>
           <HStack>
-            {!project.planFrozen && (
-              <Button loading={saveCfg.isPending} onClick={() => saveCfg.mutate(selected)}>
+            {editable && allNames.length > 0 && (
+              <Button loading={scope.saving} disabled={!selected.length || scope.busy} onClick={() => scope.persist(selected)}>
                 {D.scene.save}
               </Button>
             )}
-            <Button type="primary" loading={genPlan.isPending} onClick={() => genPlan.mutate()}>
+            <Button type="primary" loading={scope.generating} disabled={scope.blocked} onClick={scope.plan}>
               {D.detail.actions.plan}
             </Button>
           </HStack>
@@ -390,27 +396,13 @@ const planNote: Column<PlanRow> = {
   ) : r.remark || msg.common.empty,
 };
 
-function PrecheckStep({
-  env,
-  project,
-  canWrite,
-  canExec,
-}: {
-  env: string;
-  project: DeliveryProject;
-  canWrite: boolean;
-  canExec: boolean;
-}) {
+function PrecheckStep({ env, project, canWrite, canExec, scope }: Pick<StepBodyProps, "env" | "project" | "canWrite" | "canExec" | "scope">) {
   const readOnly = projectReadOnly(project);
   // 现场检查与单项豁免属于 site 接口，工程尚未具备 start 时也需要能做检查。
-  const canCheck = canExec && ["plan", "replan", "start", "retry"].some((action) => projectAllows(project, action));
+  const canCheck = !scope.blocked && canExec && ["plan", "replan", "start", "retry"].some((action) => projectAllows(project, action));
   const { targets, missing } = projectPrechecks(project);
   // latest 只能说明上次的检查情况。有效期和输入变化由工程门控判定，不在浏览器里计算。
   const gate = findStepNode(project.stepTree ?? [], "precheck") ?? findStepNode(project.stepTree ?? [], "prepare");
-  const genPlan = useProjectAction(env, project.id, () => generateProjectPlan(env, project.id), {
-    invalidate: [deliveryKeys.prechecks(env, project.id)],
-    success: D.detail.actionDone.plan,
-  });
   const rows = useMemo(() => planRows(project), [project]);
   const unchanged = rows.filter((r) => r.status === "unchanged").length;
   const skipped = rows.filter((r) => r.status === "skipped").length;
@@ -419,10 +411,12 @@ function PrecheckStep({
     <VStack gap={16}>
       {canCheck && !missing.length && targets.length > 0 && <Notice type="info">{D.precheck.intro}</Notice>}
 
+      {!readOnly && !project.selectedServices?.length && scope.draft === null && project.scenario !== "rollback" &&
+        <Notice>{L.defaultScope}</Notice>}
       <SectionTitle
         extra={
           canWrite && projectAllows(project, "plan") ? (
-            <Button size="small" loading={genPlan.isPending} onClick={() => genPlan.mutate()}>
+            <Button size="small" loading={scope.generating} disabled={scope.blocked} onClick={scope.plan}>
               {D.detail.actions.plan}
             </Button>
           ) : undefined
@@ -455,6 +449,8 @@ function PrecheckStep({
       <DataTable<PlanRow>
         columns={[
           ...planColumns,
+          { key: "dependencies", title: L.dependency, priority: 1, ellipsis: false, width: 136,
+            render: (_, r) => [...new Set(r.dependsOn)].join(msg.common.listSep) || msg.common.empty },
           { key: "seq", title: D.precheck.planCols.seq, width: 68, dataIndex: "seq" },
           { key: "tier", title: D.precheck.planCols.tier, width: 80, render: (_, r) => <Tag>{r.tier}</Tag> },
           {

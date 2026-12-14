@@ -151,7 +151,13 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		bindingBySvc[b.ServiceName] = b
 	}
 
+	hasExplicitSelection := len(proj.SelectedServices) > 0
 	selectedSet := toStringSet(proj.SelectedServices)
+	if hasExplicitSelection && len(selectedSet) == 0 {
+		var fe httpx.FieldErrors
+		fe.Add("selectedServices", "已选服务列表不包含有效服务名称，无法生成计划")
+		return nil, targetPV, fe.Err()
+	}
 	forceSet := toStringSet(proj.ForceReinstall)
 
 	// Determine the candidate service specs according to scenario (B12):
@@ -253,9 +259,13 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 
 	var items []PlanItem
 	seq := 0
+	matchedSelectedServices := 0
 	for _, svc := range orderedServices {
-		if len(selectedSet) > 0 && !selectedSet[svc.Name] {
+		if hasExplicitSelection && !selectedSet[svc.Name] {
 			continue
+		}
+		if hasExplicitSelection {
+			matchedSelectedServices++
 		}
 		binding := bindingBySvc[svc.Name]
 		targets := resolvePlannedTargets(svc, binding, liveBySvc[svc.Name], proj.Scenario)
@@ -542,6 +552,12 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 				items = append(items, remItem)
 			}
 		}
+	}
+
+	if hasExplicitSelection && matchedSelectedServices == 0 {
+		var fe httpx.FieldErrors
+		fe.Add("selectedServices", "所选服务均不在当前版本或现网服务范围内，无法生成计划")
+		return nil, targetPV, fe.Err()
 	}
 
 	// The selector only lists target services. Missing services cannot be

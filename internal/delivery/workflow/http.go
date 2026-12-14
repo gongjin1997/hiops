@@ -177,12 +177,35 @@ func (s *Service) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var req CreateProjectRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httpx.Fail(w, http.StatusBadRequest, "请求体 JSON 格式无效")
+	raw, ok := readProjectFields(w, r)
+	if !ok {
 		return
 	}
 	var fe httpx.FieldErrors
+	sel, hasSel, badSelType := extractRawSelectedServices(raw)
+	if hasSel {
+		delete(raw, "selectedServices")
+		if badSelType {
+			fe.Add("selectedServices", "选择的服务须为字符串数组")
+		} else if normSel, serr := ValidateSelectedServices(sel, false); serr != nil {
+			if sfe, ok := httpx.AsFieldErrors(serr); ok {
+				for _, item := range sfe.List() {
+					fe.Add(item.Field, item.Message)
+				}
+			}
+		} else {
+			sel = normSel
+		}
+	}
+	b, _ := json.Marshal(raw)
+	var req CreateProjectRequest
+	if err := json.Unmarshal(b, &req); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "请求体 JSON 格式无效")
+		return
+	}
+	if hasSel && !badSelType && len(sel) > 0 {
+		req.SelectedServices = sel
+	}
 	if strings.TrimSpace(req.Name) == "" {
 		fe.Add("name", "工程名称不能为空")
 	}
@@ -233,9 +256,8 @@ func (s *Service) handleUpdateProjectConfig(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	// Reject any attempt to write status/currentStep/planDigest directly!
-	var raw map[string]any
-	if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {
-		httpx.Fail(w, http.StatusBadRequest, "请求体 JSON 格式无效")
+	raw, ok := readProjectFields(w, r)
+	if !ok {
 		return
 	}
 	for _, forbidden := range []string{"status", "currentStep", "planDigest", "planFrozen", "executionStatus", "checkStatus"} {
@@ -247,9 +269,23 @@ func (s *Service) handleUpdateProjectConfig(w http.ResponseWriter, r *http.Reque
 			return
 		}
 	}
+	sel, hasSel, badSelType := extractRawSelectedServices(raw)
+	if hasSel {
+		if badSelType {
+			httpx.FailField(w, "selectedServices", "选择的服务须为字符串数组")
+			return
+		}
+		delete(raw, "selectedServices")
+	}
 	b, _ := json.Marshal(raw)
 	var req UpdateProjectConfigRequest
-	_ = json.Unmarshal(b, &req)
+	if err := json.Unmarshal(b, &req); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "请求体 JSON 格式无效")
+		return
+	}
+	if hasSel {
+		req.SelectedServices = sel
+	}
 
 	proj, err := s.UpdateProjectConfig(r.Context(), r.PathValue("project"), r.PathValue("id"), req, actor.ID, actor.Username, actor.SubjectType)
 	if err != nil {

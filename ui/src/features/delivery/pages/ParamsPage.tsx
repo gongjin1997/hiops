@@ -10,7 +10,6 @@ import { useConfirm } from "@/components/Overlay/Confirm";
 import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { CopyText, Mono, Time } from "@/components/Display/Display";
 import { HostPicker } from "@/components/HostPicker/HostPicker";
-import { HStack, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
 import { FormDrawer } from "@/components/Overlay/Forms";
 import { EmptyState } from "@/components/States/States";
@@ -46,7 +45,8 @@ import {
   type ServiceParamItem,
   type SiteCertificate,
 } from "../api";
-import { certStatusTone, formatSpecQuantity, parseSpecQuantity } from "../util";
+import { certStatusTone } from "../util";
+import { SpecEditor, type SpecDraft } from "../sections/SpecEditor";
 import s from "../delivery.module.css";
 
 const P = msg.delivery.params;
@@ -101,18 +101,7 @@ export function ParamsPage() {
   const [editParam, setEditParam] = useState<{ key: string; scope: string; service?: string; sensitive: boolean; value?: string } | null>(null);
   const [paramForm] = Form.useForm<{ value: string }>();
 
-  const [editSpec, setEditSpec] = useState<{ serviceName: string; current?: ServiceBinding } | null>(null);
-  const [specForm] = Form.useForm<{
-    cpuApplyAmt?: number | null;
-    cpuApplyUnit: string;
-    cpuLimitAmt?: number | null;
-    cpuLimitUnit: string;
-    memApplyAmt?: number | null;
-    memApplyUnit: string;
-    memLimitAmt?: number | null;
-    memLimitUnit: string;
-  }>();
-
+  const [editSpec, setEditSpec] = useState<SpecDraft | null>(null);
   const [certOpen, setCertOpen] = useState(false);
   const [certForm] = Form.useForm<{ name: string; serviceName?: string; subject?: string; expiresAt?: Dayjs }>();
 
@@ -124,7 +113,6 @@ export function ParamsPage() {
       onSuccess: () => {
         setEditBinding(null);
         setEditParam(null);
-        setEditSpec(null);
       },
     },
   );
@@ -238,48 +226,6 @@ export function ParamsPage() {
       replicas: Number(v.replicas || 1),
       port: Number(v.port || 0),
       workPath: (v.workPath ?? "").trim(),
-    };
-    await savePlan.mutateAsync({ product, versionId: activeVersionId, bindings: [next] });
-  };
-
-  const openSpecEditor = (serviceName: string) => {
-    const cur = bindingBySvc.get(serviceName);
-    const sp = cur?.spec ?? {};
-    const ca = parseSpecQuantity(sp.cpuApply ?? sp.cpuRequest, "m");
-    const cl = parseSpecQuantity(sp.cpuLimit, "core");
-    const ma = parseSpecQuantity(sp.memoryApply ?? sp.memoryRequest, "Gi");
-    const ml = parseSpecQuantity(sp.memoryLimit, "Gi");
-    specForm.setFieldsValue({
-      cpuApplyAmt: ca.amount,
-      cpuApplyUnit: ca.unit || "m",
-      cpuLimitAmt: cl.amount,
-      cpuLimitUnit: cl.unit || "core",
-      memApplyAmt: ma.amount,
-      memApplyUnit: ma.unit || "Gi",
-      memLimitAmt: ml.amount,
-      memLimitUnit: ml.unit || "Gi",
-    });
-    setEditSpec({ serviceName, current: cur });
-  };
-
-  const submitSpec = async () => {
-    if (!editSpec) return;
-    const v = await specForm.validateFields();
-    const cur = editSpec.current;
-    const spec: Record<string, string> = { ...(cur?.spec ?? {}) };
-    const setOrDel = (k: string, val: string) => {
-      if (val) spec[k] = val;
-      else delete spec[k];
-    };
-    setOrDel("cpuApply", formatSpecQuantity(v.cpuApplyAmt, v.cpuApplyUnit));
-    setOrDel("cpuLimit", formatSpecQuantity(v.cpuLimitAmt, v.cpuLimitUnit));
-    setOrDel("memoryApply", formatSpecQuantity(v.memApplyAmt, v.memApplyUnit));
-    setOrDel("memoryLimit", formatSpecQuantity(v.memLimitAmt, v.memLimitUnit));
-    const next: ServiceBinding = {
-      ...(cur ?? { product, serviceName: editSpec.serviceName, targetEnvironment: "production", hosts: [], replicas: 1 }),
-      product,
-      serviceName: editSpec.serviceName,
-      spec,
     };
     await savePlan.mutateAsync({ product, versionId: activeVersionId, bindings: [next] });
   };
@@ -552,15 +498,6 @@ export function ParamsPage() {
     { key: "upd", title: P.certCols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
   ];
 
-  const cpuUnitOpts = [
-    { value: "m", label: P.unitMilli },
-    { value: "core", label: P.unitCore },
-  ];
-  const memUnitOpts = [
-    { value: "Mi", label: "Mi" },
-    { value: "Gi", label: "Gi" },
-  ];
-
   return (
     <Card fill>
       <CardTabs
@@ -794,7 +731,12 @@ export function ParamsPage() {
                   key: "ops",
                   title: P.paramCols.actions,
                   width: 112,
-                  render: (_, r) => <RowActions actions={[canWrite ? { key: "sp", label: P.editSpec, onClick: () => openSpecEditor(r.name) } : false]} />,
+                  render: (_, r) => <RowActions actions={[canWrite && !perms.error && plan.data && !plan.error ? {
+                    key: "sp", label: P.editSpec, onClick: () => setEditSpec({
+                      env, product, versionId: activeVersionId, serviceName: r.name,
+                      current: bindingBySvc.get(r.name), defaults: r.defaultSpec,
+                    }),
+                  } : false]} />,
                 },
               ]}
               data={services}
@@ -859,43 +801,11 @@ export function ParamsPage() {
         </Form>
       </FormDrawer>
 
-      <FormDrawer
-        open={editSpec !== null}
-        title={editSpec ? `${P.spec} · ${editSpec.serviceName}` : ""}
-        size={480}
-        submitting={savePlan.isPending}
-        onClose={() => setEditSpec(null)}
-        onSubmit={() => void submitSpec()}
-      >
-        <Form form={specForm} layout="vertical">
-          <VStack gap={12}>
-            <Form.Item label={P.specCpuApply}>
-              <HStack>
-                <Form.Item name="cpuApplyAmt" noStyle><InputNumber min={0} /></Form.Item>
-                <Form.Item name="cpuApplyUnit" noStyle><Select className={s.selectUnit} options={cpuUnitOpts} /></Form.Item>
-              </HStack>
-            </Form.Item>
-            <Form.Item label={P.specCpuLimit}>
-              <HStack>
-                <Form.Item name="cpuLimitAmt" noStyle><InputNumber min={0} /></Form.Item>
-                <Form.Item name="cpuLimitUnit" noStyle><Select className={s.selectUnit} options={cpuUnitOpts} /></Form.Item>
-              </HStack>
-            </Form.Item>
-            <Form.Item label={P.specMemApply}>
-              <HStack>
-                <Form.Item name="memApplyAmt" noStyle><InputNumber min={0} /></Form.Item>
-                <Form.Item name="memApplyUnit" noStyle><Select className={s.selectMemUnit} options={memUnitOpts} /></Form.Item>
-              </HStack>
-            </Form.Item>
-            <Form.Item label={P.specMemLimit}>
-              <HStack>
-                <Form.Item name="memLimitAmt" noStyle><InputNumber min={0} /></Form.Item>
-                <Form.Item name="memLimitUnit" noStyle><Select className={s.selectMemUnit} options={memUnitOpts} /></Form.Item>
-              </HStack>
-            </Form.Item>
-          </VStack>
-        </Form>
-      </FormDrawer>
+      {editSpec && canWrite && !perms.error && tab === "spec" && env === editSpec.env &&
+        product === editSpec.product && activeVersionId === editSpec.versionId && (
+          <SpecEditor draft={editSpec} close={() => setEditSpec(null)}
+            stale={!!plan.error || editSpec.current?.updatedAt !== bindingBySvc.get(editSpec.serviceName)?.updatedAt} />
+        )}
 
       <FormDrawer
         open={editCustom !== null}

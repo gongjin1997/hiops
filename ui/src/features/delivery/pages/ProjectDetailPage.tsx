@@ -22,10 +22,12 @@ import { enc } from "@/lib/request/client";
 import { openStream } from "@/lib/request/stream";
 import { acceptanceReportUrl, deliveryKeys, executeProjectAction, useProject } from "../api";
 import { useProjectAction } from "../projectActions";
+import { useProjectScope, outsideDependencies, selectionMatches } from "../projectScope";
+import L from "../planMessages.json";
 import { ProjectStepBody } from "../sections/ProjectStepBody";
 import {
   awaitingManualRemoval, findStepNode, flattenStepTree, leafStepKeys, neighborSteps,
-  projectAllows, projectPrechecks, projectReadOnly, projectStatusTone,
+  planRows, projectAllows, projectPrechecks, projectReadOnly, projectStatusTone,
 } from "../util";
 import s from "../delivery.module.css";
 
@@ -69,6 +71,7 @@ function ProjectWorkspace({ env, id, step, item }: { env: string; id: string; st
   const canExec = perms.has("delivery.project:execute");
   const canRegisterScript = perms.has("ops.script:write");
 
+  const scope = useProjectScope(env, id);
   const query = useProject(env, id, item);
   const project = query.data;
   const qc = useQueryClient();
@@ -158,7 +161,14 @@ function ProjectWorkspace({ env, id, step, item }: { env: string; id: string; st
     [treeNodes, env, id],
   );
   const checks = useMemo(() => project ? projectPrechecks(project) : null, [project]);
-  const canRun = canExec && !!project && !checks?.missing.length && !awaitingManualRemoval(project);
+  // 服务目录已移除的提示行不是前置服务。多个目标只算同一服务一次。
+  const rows = useMemo(() => project ? planRows(project).filter(row =>
+    !(row.action === "skip" && row.targetKind === "external" && row.targetKey === "service:" + row.serviceName)) : [], [project]);
+  const dependencies = useMemo(() => outsideDependencies(rows), [rows]);
+  const outsideSelection = !!project?.selectedServices?.length && !!project.planDigest &&
+    ["deploy", "upgrade", "scaleOut"].includes(project.scenario) &&
+    !selectionMatches(project.selectedServices, [...new Set(rows.map(r => r.serviceName))]);
+  const canRun = !scope.blocked && !outsideSelection && !dependencies.length && canExec && !!project && !checks?.missing.length && !awaitingManualRemoval(project);
   const canStart = canRun && projectAllows(project, "start");
   const canRetry = canRun && projectAllows(project, "retry");
   useEffect(() => {
@@ -209,6 +219,7 @@ function ProjectWorkspace({ env, id, step, item }: { env: string; id: string; st
       {canExec && canWrite && projectAllows(project, "replan") && (
         <Button
           loading={act.isPending}
+          disabled={scope.blocked}
           onClick={() =>
             void confirm({
               title: DT.replanTitle(project.name),
@@ -291,7 +302,17 @@ function ProjectWorkspace({ env, id, step, item }: { env: string; id: string; st
               <Notice type="warning">{DT.gate(activeNode.gateReason)}</Notice>
             )}
             {item !== undefined && activeKey !== "deploy_run" && <Notice type="warning">{D.run.itemGone}</Notice>}
+            {activeKey !== "scene_confirm" && scope.draft !== null &&
+              <Notice type={scope.error ? "error" : "warning"}>{scope.saving ? L.checking : L.returnToScene}</Notice>}
+            {outsideSelection && !readOnly && <Notice type="error">{L.planChanged}</Notice>}
+            {dependencies.length > 0 && (
+              <Notice type="error" title={L.missingTitle}>
+                {dependencies.map(({ name, deps }) => <div key={name}>{name} {L.requires} {deps.join(msg.common.listSep)}</div>)}
+                {!readOnly && <div>{L.missingHelp}</div>}
+              </Notice>
+            )}
             <ProjectStepBody
+              scope={scope}
               env={env}
               project={project}
               stepKey={activeKey}

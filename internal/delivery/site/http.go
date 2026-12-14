@@ -233,6 +233,10 @@ func (s *Service) handleSaveSitePlan(w http.ResponseWriter, r *http.Request) {
 	}
 	view, err := s.SaveSitePlan(r.Context(), r.PathValue("project"), req, actor.ID, actor.Name, actorSubj(r))
 	if err != nil {
+		if fe, ok := httpx.AsFieldErrors(err); ok {
+			httpx.FailFields(w, fe.List())
+			return
+		}
 		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, err.Error(), nil)
 		return
 	}

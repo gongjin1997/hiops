@@ -224,16 +224,23 @@ export function tierOrder(tier?: string): number {
 }
 
 /** 解析 CPU / 内存规格值（如 500m、2、4Gi、512Mi），供结构化数值+单位表单使用（D26）。 */
-export function parseSpecQuantity(raw: string | undefined, defaultUnit: string): { amount: number | null; unit: string } {
+export function specParts(raw: string | undefined, defaultUnit: string) {
   const s = (raw ?? "").trim();
   if (!s) return { amount: null, unit: defaultUnit };
   const m = /^(\d+(?:\.\d+)?)\s*([A-Za-z]*)$/.exec(s);
   if (!m) return { amount: null, unit: defaultUnit };
-  return { amount: Number(m[1]), unit: m[2] || defaultUnit };
+  // m 是新申请的输入默认值。已有的无后缀 CPU 数值按核读取。
+  return { amount: m[1], unit: m[2] || (defaultUnit === "m" ? "core" : defaultUnit) };
 }
 
-export function formatSpecQuantity(amount: number | null | undefined, unit: string): string {
-  if (amount === null || amount === undefined || Number.isNaN(amount) || amount <= 0) return "";
+export function parseSpecQuantity(raw: string | undefined, defaultUnit: string) {
+  const { amount, unit } = specParts(raw, defaultUnit);
+  return { amount: amount == null ? null : Number(amount), unit };
+}
+
+export function formatSpecQuantity(amount: number | string | null | undefined, unit: string): string {
+  if (amount == null || amount === "") return "";
+  if (typeof amount === "number" && (!Number.isFinite(amount) || amount <= 0)) return "";
   return unit === "core" ? String(amount) : `${amount}${unit}`;
 }
 

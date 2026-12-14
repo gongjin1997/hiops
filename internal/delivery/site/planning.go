@@ -165,6 +165,9 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 	if req.Product == "" {
 		return SitePlanView{}, errors.New("缺少产品标识 product 或 versionId")
 	}
+	if err := ValidateBindingsSpec(req.Bindings); err != nil {
+		return SitePlanView{}, err
+	}
 
 	// Build sensitive flag lookup from ProductVersion definitions when present.
 	sensitiveByKey := map[string]bool{}
