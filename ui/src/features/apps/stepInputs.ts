@@ -1,0 +1,116 @@
+import type { RegisteredScriptOption, StepInputField, StepTypeDescriptor, TemplateStep } from "./api";
+import type { FieldError } from "@/lib/request/errors";
+import M from "./stepMessages.json";
+
+export type Config = Record<string, unknown>;
+export type Issue = { path: string; message: string };
+export const text = (value: unknown) => typeof value === "string" ? value : "";
+
+// 服务端已实现且可供模板编排的类型。环境条件不足可先保存，不开放内部或未实现执行器。
+const known = new Set(["script", "sendFile", "sqlTool", "startStep", "sleepStep", "containerDeploy"]);
+export function declaredFields(d?: StepTypeDescriptor) {
+  if (!d || d.deprecated || !known.has(d.type)) return;
+  // #100 的 startStep 只有公共字段。#120 会显式返回空数组。
+  if (d.type === "startStep") return d.inputFields ?? [];
+  if (!Array.isArray(d.inputFields) || !d.inputFields.length) return;
+  return d.inputFields;
+}
+
+export const stepLabel = (key: string) => Object.hasOwn(M, key) ? M[key as keyof typeof M] : key;
+export function required(field: StepInputField, config: Config) {
+  return field.required || field.requiredFor?.some(key => !!config[key]);
+}
+
+const aliases: Record<string, string> = {
+  hostInfos: "hosts", executeUser: "execUser", sourcePath: "filePath", path: "targetPath",
+  content: "filePath", script: "scriptContent", scriptParams: "params", sleepSecond: "seconds",
+};
+export function configKey(key: string, config: Config) {
+  if (key in config) return key;
+  return Object.keys(aliases).find(name => name !== "content" && aliases[name] === key && name in config) ?? key;
+}
+
+export function fieldPath(path: string) {
+  return path.replace(/^config\./, "").replace(/^[^.[\]]+/, k => Object.hasOwn(aliases, k) ? aliases[k] : k);
+}
+
+export function fieldError(issues: Issue[], ...keys: string[]) {
+  return issues.filter(issue => keys.includes(fieldPath(issue.path))).map(issue => issue.message).join(" ");
+}
+
+export function changed(config: Config, key: string, value: unknown) {
+  const next = { ...config };
+  if (value == null || value === "") delete next[key];
+  else next[key] = value;
+  return next;
+}
+
+export function isApproved(script: RegisteredScriptOption) {
+  return !!script.id && script.status === "approved" && !script.digestMismatch && !!script.scriptName &&
+    !!script.sha256 && /^[\da-f]{64}$/i.test(script.sha256);
+}
+
+export function scriptConfig(config: Config, script?: RegisteredScriptOption) {
+  const next = { ...config };
+  for (const k of ["scriptId", "scriptContent", "script", "scriptDigest", "scriptName", "scriptType"]) delete next[k];
+  if (script) {
+    next.scriptId = script.id;
+    if (script.executeUser) {
+      delete next.executeUser;
+      next.execUser = script.executeUser;
+    }
+  } else {
+    next.scriptType = "shell";
+    next.scriptContent = "";
+  }
+  return next;
+}
+
+export function replaceSource(config: Config, sql: boolean, key: string, value: string) {
+  const next = { ...config };
+  if (sql) {
+    for (const k of ["sqlContent", "sqlFile", "kittingFile", "sqlVersion", "forceExecute"]) delete next[k];
+    if (key !== "sqlContent") next.forceExecute = false;
+  } else {
+    if ("path" in next && !("targetPath" in next)) next.targetPath = next.path;
+    for (const k of ["path", "content", "filePath", "sourcePath", "kittingFile"]) delete next[k];
+  }
+  next[key] = value;
+  return next;
+}
+
+// 保留未改动字段的拒绝信息。步骤移位后按对象身份定位，删除或替换后不借用原索引。
+export function remainingIssues(errors: FieldError[], old: TemplateStep[], next: TemplateStep[]) {
+  return errors.flatMap(issue => {
+    const match = /^steps\[(\d+)\]\.(.+)$/.exec(issue.field);
+    if (!match) return [];
+    const index = Number(match[1]);
+    const step = old[index];
+    if (!step) return [];
+    const moved = next.indexOf(step);
+    if (moved >= 0) return [{ ...issue, field: "steps[" + moved + "]." + match[2] }];
+    const edited = next[index];
+    if (!edited || step.type !== edited.type || step.key !== edited.key) return [];
+    const path = fieldPath(match[2]);
+    const key = path.split(/[.[\]]/)[0];
+    const read = (row: TemplateStep) => {
+      const cfg = row.config ?? {};
+      const name = configKey(key, cfg);
+      if (name in cfg || match[2].startsWith("config.")) return cfg[name];
+      if (path.startsWith("policy.")) return row.policy?.[path.slice(7) as keyof typeof row.policy];
+      return row[key as keyof TemplateStep];
+    };
+    const before = read(step);
+    const after = read(edited);
+    const cell = /\[(\d+)\]\.(key|value)$/.exec(path);
+    if (cell && Array.isArray(before) && Array.isArray(after)) {
+      const i = Number(cell[1]);
+      return before.length === after.length && before[i]?.[cell[2]] === after[i]?.[cell[2]] ? [issue] : [];
+    }
+    if (["scriptId", "scriptContent", "scriptType", "scriptDigest", "scriptName"].includes(key) &&
+        ["scriptId", "script", "scriptContent", "scriptType", "scriptDigest"].some(k => step.config?.[k] !== edited.config?.[k])) return [];
+    if (["filePath", "sqlFile", "sqlContent", "kittingFile"].includes(key) &&
+        ["filePath", "sourcePath", "sqlFile", "sqlContent", "kittingFile"].some(k => step.config?.[k] !== edited.config?.[k])) return [];
+    return before === after ? [issue] : [];
+  });
+}

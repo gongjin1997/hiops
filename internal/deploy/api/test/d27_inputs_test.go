@@ -57,12 +57,29 @@ func TestD27StepLibraryPostgres(t *testing.T) {
 		"sendFile": "filePath kittingFile targetPath execUser hosts user group mode",
 		"sqlTool":  "connectionRef sqlContent sqlFile kittingFile sqlVersion forceExecute replace lockTimeoutSeconds statementTimeoutSeconds",
 	}
+	remaining := map[string]string{
+		"startStep":       "",
+		"sleepStep":       "seconds millis",
+		"containerDeploy": "serviceName manifestRevisionId namespace replicas spec registryHost rolloutTimeoutSeconds",
+	}
 	for _, d := range lib.Items {
 		want, known := expected[d.Type]
 		if !known {
-			if len(d.InputFields) != 0 || d.Type == "updateConfig" || d.Type == "sendAPI" {
-				t.Fatal("unavailable type exposed")
+			remWant, ok := remaining[d.Type]
+			if !ok || d.InputFields == nil {
+				t.Fatalf("unexpected or undeclared step type exposed: %+v", d)
 			}
+			var names []string
+			for _, f := range d.InputFields {
+				if f.Type == "" {
+					t.Fatal("missing data type")
+				}
+				names = append(names, f.Key)
+			}
+			if strings.Join(names, " ") != remWant {
+				t.Fatalf("invalid remaining contract %s fields=%v want=%q", d.Type, names, remWant)
+			}
+			delete(remaining, d.Type)
 			continue
 		}
 		var names, choices, required []string
@@ -93,8 +110,8 @@ func TestD27StepLibraryPostgres(t *testing.T) {
 		}
 		delete(expected, d.Type)
 	}
-	if len(expected) > 0 {
-		t.Fatal("missing step types", expected)
+	if len(expected) > 0 || len(remaining) > 0 {
+		t.Fatal("missing step types", expected, remaining)
 	}
 	t.Log("three exact field lists available with U02 prerequisites still enforced, unsupported types absent")
 }

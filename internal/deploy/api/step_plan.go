@@ -94,6 +94,14 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 			if err != nil {
 				return nil, err
 			}
+		case "startStep":
+			startStepInput(e)
+		case "sleepStep":
+			if !st.Disable {
+				sleepStepInput(e)
+			}
+		case "containerDeploy":
+			containerStepInput(e, false)
 		}
 	}
 	checkStepKeys(&fields, steps, 0)
@@ -246,12 +254,21 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 			continue
 		}
 		a.checkStep(fields, member, i, typ, raw)
-		if typ == "script" || typ == "sendFile" {
+		switch typ {
+		case "script", "sendFile":
 			if a.byType[typ].Available {
 				raw, err = c.hostInput(e)
 				if err != nil {
 					return nil, err
 				}
+			}
+		case "startStep":
+			raw = startStepInput(e)
+		case "sleepStep":
+			raw = sleepStepInput(e)
+		case "containerDeploy":
+			if a.byType[typ].Available {
+				raw = containerStepInput(e, true)
 			}
 		}
 		name := st.Name

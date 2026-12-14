@@ -1,4 +1,4 @@
-// 应用部署纯辅助函数：状态色板、堆栈名生成、批量参数解析、DAG 环检测、结构化步骤字段定义、事件转日志行（零 UI 依赖）。
+// 应用部署纯辅助函数：状态色板、堆栈名生成、批量参数解析、DAG 环检测、事件转日志行（零 UI 依赖）。
 import type { LogLine } from "@/components/Log/LogViewer";
 import type { Tone } from "@/lib/status";
 
@@ -76,76 +76,6 @@ export function hasDependencyCycle(nodes: { key: string; dependsOn?: string[] }[
     if ((state.get(n.key) ?? 0) === 0 && dfs(n.key)) return true;
   }
   return false;
-}
-
-export type StepFieldKind = "text" | "host" | "method" | "port" | "script";
-
-export interface StepConfigFieldSpec {
-  key: string;
-  labelKey:
-    | "scriptId"
-    | "command"
-    | "execUser"
-    | "sourcePath"
-    | "targetPath"
-    | "hosts"
-    | "url"
-    | "method"
-    | "sqlFile"
-    | "sqlVersion"
-    | "target"
-    | "port"
-    | "skipParam"
-    | "note";
-  kind: StepFieldKind;
-}
-
-/** 根据步骤执行器类型返回结构化属性字段（严禁 JSON 表单，DESIGN.md R1）。 */
-export function stepConfigFields(stepType: string): StepConfigFieldSpec[] {
-  const t = stepType.toLowerCase();
-  if (t.includes("api") || t.includes("http")) {
-    return [
-      { key: "method", labelKey: "method", kind: "method" },
-      { key: "url", labelKey: "url", kind: "text" },
-      { key: "note", labelKey: "note", kind: "text" },
-    ];
-  }
-  if (t.includes("sql") || t.includes("db")) {
-    return [
-      { key: "sqlFile", labelKey: "sqlFile", kind: "text" },
-      { key: "sqlVersion", labelKey: "sqlVersion", kind: "text" },
-      { key: "target", labelKey: "target", kind: "text" },
-    ];
-  }
-  if (t.includes("file") || t.includes("upload") || t.includes("dispatch") || t.includes("artifact")) {
-    return [
-      { key: "sourcePath", labelKey: "sourcePath", kind: "text" },
-      { key: "targetPath", labelKey: "targetPath", kind: "text" },
-      { key: "hosts", labelKey: "hosts", kind: "host" },
-      { key: "execUser", labelKey: "execUser", kind: "text" },
-    ];
-  }
-  if (t.includes("wait") || t.includes("check")) {
-    return [
-      { key: "target", labelKey: "target", kind: "text" },
-      { key: "port", labelKey: "port", kind: "port" },
-      { key: "skipParam", labelKey: "skipParam", kind: "text" },
-    ];
-  }
-  if (t.includes("script") || t.includes("shell") || t.includes("cmd") || t.includes("command")) {
-    return [
-      { key: "scriptId", labelKey: "scriptId", kind: "script" },
-      { key: "hosts", labelKey: "hosts", kind: "host" },
-      { key: "execUser", labelKey: "execUser", kind: "text" },
-      { key: "note", labelKey: "note", kind: "text" },
-    ];
-  }
-  return [
-    { key: "command", labelKey: "command", kind: "text" },
-    { key: "hosts", labelKey: "hosts", kind: "host" },
-    { key: "execUser", labelKey: "execUser", kind: "text" },
-    { key: "note", labelKey: "note", kind: "text" },
-  ];
 }
 
 export interface RawRunEvent {

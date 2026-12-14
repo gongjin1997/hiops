@@ -140,6 +140,8 @@ func (st *TemplateStep) normalizeKeys() {
 		alias("sourcePath", "filePath")
 		alias("path", "targetPath")
 		alias("hostInfos", "hosts")
+	case "sleepStep":
+		alias("sleepSecond", "seconds")
 	}
 	for k := range st.Config {
 		if reservedStepKey(k) {
@@ -160,10 +162,14 @@ func (st *TemplateStep) normalizeKeys() {
 	}
 }
 
-// PrepareSteps adds this marker even to non-host SQL steps. Preserve the
-// exact historical marker on round trips, never pass it as a SQL parameter.
+// PrepareSteps adds this marker even to non-host steps. Preserve the exact
+// historical marker on round trips, never pass it as a step input parameter.
 func legacyHostPlaceholder(typ, key string, v any) bool {
-	return typ == "sqlTool" && key == "hostInfos" && v == `[{"hostName":"default","ip":"default"}]`
+	switch typ {
+	case "sqlTool", "startStep", "sleepStep":
+		return key == "hostInfos" && v == `[{"hostName":"default","ip":"default"}]`
+	}
+	return false
 }
 
 func stepMetadata(k string) bool {

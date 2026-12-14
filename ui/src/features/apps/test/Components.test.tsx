@@ -41,7 +41,12 @@ function mount(permissions: string[], serve?: (url: URL, method: string) => Resp
     if (url.pathname === base) return response({ items: [item], total: 1, page: 1, pageSize: 20 });
     if (url.pathname === path) return response(item);
     if (url.pathname === tpl) return response({ id: "t", name: "模板", steps: [{ ...first, name: "原有" }] });
-    if (url.pathname.endsWith("/step-types")) return response({ items: [{ type: "startStep", displayName: "流程控制项" }] });
+    if (url.pathname.endsWith("/step-types")) return response({ items: [
+      { type: "startStep", displayName: "流程控制项" },
+      { type: "script", inputFields: [{ key: "scriptId", type: "string", choice: "source" }] },
+      { type: "sendFile", inputFields: [{ key: "filePath", type: "string", choice: "source" }, { key: "targetPath", type: "string" }] },
+      { type: "sqlTool", inputFields: [{ key: "connectionRef", type: "string", required: true }] },
+    ] });
     return response({ items: [] });
   });
   const router = createMemoryRouter([{ path: "/console/env/:env/apps/*", element: <Component /> }],
@@ -221,8 +226,8 @@ it("脚本只列摘要一致的登记选项，确认改选清旧摘要并沿用�
   const config = { scriptId: "old", scriptDigest: "pin", scriptName: "prior", scriptType: "shell", execUser: "oldUser", params: { flag: "false" } };
   mount([maintain], u => u.pathname === path ? response({ ...item, steps: [{ ...first, type: "script", config }] }) :
     u.pathname.endsWith("/ops/scripts") ? response({ items: [
-      { id: "bad", scriptName: "失效", status: "approved", digestMismatch: true },
-      { id: "new", scriptName: "新登记", type: "shell", status: "approved", executeUser: "svc" },
+      { id: "bad", scriptName: "失效", sha256: "f".repeat(64), status: "approved", digestMismatch: true },
+      { id: "new", scriptName: "新登记", sha256: "1".repeat(64), type: "shell", status: "approved", executeUser: "svc" },
     ] }) : undefined);
   await click("编辑");
   fireEvent.mouseDown(await screen.findByLabelText("登记脚本标识"));

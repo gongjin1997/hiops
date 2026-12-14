@@ -1,7 +1,7 @@
 // 共享步骤编排器（DESIGN.md 5.15、7.4、R1）：供部署模板与组件模板共用；按后端已注册步骤类型渲染结构化属性表单，禁止原始 JSON。
 // 本环境暂不满足条件的步骤类型（没有在线执行节点、没有已登记脚本、没有容器集群）照样可以加：
 // 模板先于节点上线编排是常态。步骤卡片和属性面板标出缺的条件和“去配置”，部署时由预检和执行器拦下。
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import { App as AntdApp, Button, Checkbox, Dropdown, Input, InputNumber, Select } from "antd";
 import { ArrowDown, ArrowUp, Boxes, Plus, Trash2, TriangleAlert } from "lucide-react";
@@ -9,16 +9,16 @@ import { msg } from "@/i18n";
 import type { ComponentRecord } from "@/api/schema";
 import { usePermissions } from "@/lib/auth";
 import type { FieldError } from "@/lib/request/errors";
-import { ComponentSQL, FileSource } from "./ComponentSource";
+import { StepFields } from "./StepFields";
+import { declaredFields, fieldPath } from "../stepInputs";
+import M from "../stepMessages.json";
 import { ComponentPicker } from "./ComponentPicker";
-import { HostPicker } from "@/components/HostPicker/HostPicker";
 import { Grid, HStack, Label, SectionTitle, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
-import { useConfirm } from "@/components/Overlay/Confirm";
 import { EmptyState } from "@/components/States/States";
 import { Tag } from "@/components/Status/Status";
-import { useRegisteredScripts, useStepTypes, type TemplateStep } from "../api";
-import { moveItem, stepConfigFields } from "../util";
+import { useStepTypes, type TemplateParam, type TemplateStep } from "../api";
+import { moveItem } from "../util";
 import s from "../apps.module.css";
 
 const C = msg.apps.components;
@@ -27,22 +27,23 @@ const S = msg.apps.editor.steps;
 export interface StepOrchestratorProps {
   env: string;
   steps: TemplateStep[];
+  params?: TemplateParam[];
   onChange: (next: TemplateStep[]) => void;
   readOnly?: boolean;
   allowInsertComponent?: boolean;
   errors?: FieldError[];
 }
 
-export function StepOrchestrator({ env, steps, onChange, readOnly, allowInsertComponent = true, errors = [] }: StepOrchestratorProps) {
+export function StepOrchestrator({ env, steps, params = [], onChange, readOnly, allowInsertComponent = true, errors = [] }: StepOrchestratorProps) {
   const { message } = AntdApp.useApp();
   const [selectedIdx, setSelectedIdx] = useState<number>();
   const [compOpen, setCompOpen] = useState(false);
 
   const stepTypes = useStepTypes(env);
   const perms = usePermissions(env);
-  const confirm = useConfirm();
+  const panel = useRef<HTMLDivElement>(null);
   const canInsert = allowInsertComponent && !readOnly && !perms.error && perms.has("deploy.template:write");
-  const scripts = useRegisteredScripts(env);
+
 
   const typeLabelMap = useMemo(() => {
     const m = new Map<string, string>();
@@ -98,28 +99,6 @@ export function StepOrchestrator({ env, steps, onChange, readOnly, allowInsertCo
     onChange(next);
   };
 
-  const updateConfig = (fieldKey: string, val: unknown) => {
-    if (!activeStep || readOnly) return;
-    updateActive({ config: { ...activeStep.config, [fieldKey]: val } });
-  };
-
-  const changeScript = async (id?: string) => {
-    if (!activeStep || readOnly) return;
-    const config = { ...activeStep.config };
-    const script = approvedScripts.find(row => row.id === id);
-    if (id === config.scriptId && (!config.scriptDigest || script?.sha256 === config.scriptDigest)) return;
-    const keys = ["scriptId", "scriptName", "scriptDigest", "scriptType", "script", "scriptContent"];
-    if (keys.some(key => config[key]) && !await confirm({
-      title: C.replace, content: C.scriptChanged, okText: C.replace, warning: true,
-    })) return;
-    for (const key of keys) delete config[key];
-    if (script) {
-      config.scriptId = script.id;
-      if (script.executeUser) config.execUser = script.executeUser;
-    }
-    updateActive({ config });
-  };
-
   const updatePolicy = (patch: Partial<NonNullable<TemplateStep["policy"]>>) => {
     if (!activeStep || readOnly) return;
     updateActive({ policy: { ...(activeStep.policy ?? {}), ...patch } });
@@ -128,7 +107,7 @@ export function StepOrchestrator({ env, steps, onChange, readOnly, allowInsertCo
   const libraryMenuItems = useMemo(() => {
     if (stepTypes.isLoading) return [{ key: "_loading", label: msg.common.loading, disabled: true }];
     if (stepTypes.isError) return [{ key: "_error", label: S.libraryError, onClick: () => void stepTypes.refetch() }];
-    const list = (stepTypes.data ?? []).filter((d) => !d.deprecated);
+    const list = (stepTypes.data ?? []).filter(d => declaredFields(d) !== undefined);
     if (list.length === 0) {
       return [{ key: "_empty", label: S.libraryEmpty, disabled: true }];
     }
@@ -168,18 +147,27 @@ export function StepOrchestrator({ env, steps, onChange, readOnly, allowInsertCo
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stepTypes.data, stepTypes.isLoading, stepTypes.isError, steps]);
 
-  const approvedScripts = useMemo(
-    () => (scripts.data ?? []).filter((sc) => (sc.status ?? sc.scriptStatus) === "approved" && !sc.digestMismatch),
-    [scripts.data],
-  );
-
   const otherStepOpts = steps
     .slice(0, activeIdx)
     .map((st) => ({ value: st.key, label: `${st.name} (${st.key})` }));
 
-  const editingComponent = !allowInsertComponent || !!activeStep?.sourceComponent;
-  const sql = editingComponent && activeStep?.type === "sqlTool";
-  const configFields = activeStep && activeStep.type !== "startStep" && !sql ? stepConfigFields(activeStep.type) : [];
+  const descriptor = stepTypes.data?.find(d => d.type === activeStep?.type);
+  const fields = declaredFields(descriptor);
+  const activeIssues = issues.filter(issue => issue.index === activeIdx);
+  const locked = readOnly || fields === undefined;
+  const [jump, setJump] = useState<string>();
+  useEffect(() => {
+    if (jump === undefined) return;
+    const path = fieldPath(jump);
+    const field = path.split(/[.[\]]/)[0];
+    const source = ["scriptId", "scriptDigest", "scriptContent", "scriptType", "scriptName"].includes(field) ? "script-source"
+      : ["sqlFile", "filePath", "kittingFile", "sqlContent"].includes(field) ? "file-source" : field;
+    const nodes = Array.from(panel.current?.querySelectorAll<HTMLElement>("[data-field]") ?? []);
+    const target = nodes.find(e => e.dataset.field === path) ?? nodes.find(e => e.dataset.field === source) ?? panel.current;
+    target?.scrollIntoView?.({ block: "center" });
+    target?.querySelector<HTMLElement>("input:not(:disabled),textarea:not(:disabled),button:not(:disabled)")?.focus({ preventScroll: true });
+    setJump(undefined);
+  }, [jump]);
 
   return (
     <VStack gap={16}>
@@ -201,7 +189,7 @@ export function StepOrchestrator({ env, steps, onChange, readOnly, allowInsertCo
       {issues.length > 0 && <Notice type="error">
         {issues.map((issue, n) => (
           <div key={n}>
-            <Button type="link" size="small" onClick={() => setSelectedIdx(issue.index)}>
+            <Button type="link" size="small" onClick={() => { setSelectedIdx(issue.index); setJump(issue.path); }}>
               {C.stepError(issue.index + 1, issue.path)}
             </Button> {issue.message}
           </div>
@@ -290,7 +278,7 @@ export function StepOrchestrator({ env, steps, onChange, readOnly, allowInsertCo
           {!activeStep ? (
             <EmptyState title={S.selectTip} />
           ) : (
-            <div className={s.stepPanel}>
+            <div ref={panel} className={s.stepPanel}>
               <SectionTitle extra={<Tag>{typeLabelMap.get(activeStep.type) ?? activeStep.type}</Tag>}>{activeStep.name}</SectionTitle>
               {unmet.has(activeStep.type) && (
                 <Notice
@@ -301,17 +289,17 @@ export function StepOrchestrator({ env, steps, onChange, readOnly, allowInsertCo
                   {S.unmetBody}
                 </Notice>
               )}
-              <Checkbox checked={!!activeStep.disable} disabled={readOnly} onChange={e => updateActive({ disable: e.target.checked })}>
+              <Checkbox checked={!!activeStep.disable} disabled={locked} onChange={e => updateActive({ disable: e.target.checked })}>
                 {C.disabledStep}
               </Checkbox>
               <Grid cols={2}>
                 <VStack gap={4}>
                   <Label>{S.name}</Label>
-                  <Input aria-label={S.name} disabled={readOnly} value={activeStep.name} onChange={(e) => updateActive({ name: e.target.value })} />
+                  <Input aria-label={S.name} disabled={locked} value={activeStep.name} onChange={(e) => updateActive({ name: e.target.value })} />
                 </VStack>
                 <VStack gap={4}>
                   <Label>{S.key}</Label>
-                  <Input aria-label={S.key} disabled={readOnly || !!activeStep.sourceComponent || keyReferenced}
+                  <Input aria-label={S.key} disabled={locked || !!activeStep.sourceComponent || keyReferenced}
                     title={keyReferenced ? C.lockedKeys : undefined} value={activeStep.key} onChange={(e) => updateActive({ key: e.target.value.trim() })} />
                 </VStack>
               </Grid>
@@ -321,86 +309,30 @@ export function StepOrchestrator({ env, steps, onChange, readOnly, allowInsertCo
                 <Select
                   mode="multiple"
                   aria-label={S.dependsOn}
-                  disabled={readOnly}
+                  disabled={locked}
                   value={activeStep.dependsOn ?? []}
                   onChange={(vals) => updateActive({ dependsOn: vals })}
                   options={otherStepOpts}
                 />
               </VStack>
 
-              {(!!configFields.length || sql) && <SectionTitle>{S.configSection}</SectionTitle>}
-              {sql && <ComponentSQL key={activeIdx} env={env} config={activeStep.config ?? {}} readOnly={readOnly}
-                update={config => updateActive({ config })} />}
-              <VStack gap={12}>
-                {configFields.map((f) => {
-                  const config = activeStep.config ?? {};
-                  const file = activeStep.type === "sendFile";
-                  const key = file && f.key === "sourcePath" ? ("sourcePath" in config ? "sourcePath" : "filePath")
-                    : file && f.key === "targetPath" && "path" in config ? "path"
-                    : f.kind === "host" && "hostInfos" in config ? "hostInfos" : f.key;
-                  const val = config[key];
-                  const replaceFile = editingComponent && file && f.key === "sourcePath" &&
-                    ("kittingFile" in config || "sourcePath" in config || "content" in config || "path" in config);
-                  return (
-                    <VStack key={f.key} gap={4}>
-                      <Label>{S.fields[f.labelKey]}</Label>
-                      {replaceFile ? (
-                        <FileSource key={activeIdx} config={config} readOnly={readOnly} update={next => updateActive({ config: next })} />
-                      ) : f.kind === "host" ? (
-                        <HostPicker
-                          env={env}
-                          disabled={readOnly}
-                          value={Array.isArray(val) ? (val as string[]) : typeof val === "string" && val ? [val] : []}
-                          onChange={(hosts) => updateConfig(key, hosts)}
-                          valueKey="hostName"
-                        />
-                      ) : f.kind === "method" ? (
-                        <Select
-                          disabled={readOnly}
-                          className={s.selectShort}
-                          value={typeof val === "string" && val ? val : "POST"}
-                          onChange={(m) => updateConfig(f.key, m)}
-                          options={["GET", "POST", "PUT", "DELETE"].map((m) => ({ value: m, label: m }))}
-                        />
-                      ) : f.kind === "port" ? (
-                        <InputNumber
-                          disabled={readOnly}
-                          min={1}
-                          max={65535}
-                          value={typeof val === "number" ? val : undefined}
-                          onChange={(n) => updateConfig(f.key, n ?? undefined)}
-                        />
-                      ) : f.kind === "script" ? (
-                        <Select
-                          disabled={readOnly}
-                          showSearch
-                          allowClear
-                          optionFilterProp="label"
-                          value={typeof val === "string" ? val : undefined}
-                          aria-label={S.fields.scriptId}
-                          onSelect={(id) => void changeScript(id)}
-                          onClear={() => void changeScript()}
-                          options={approvedScripts.map((sc) => ({ value: sc.id, label: `${sc.scriptName || sc.name} (${sc.type || "shell"})` }))}
-                        />
-                      ) : (
-                        <Input
-                          disabled={readOnly}
-                          value={typeof val === "string" ? val : ""}
-                          aria-label={S.fields[f.labelKey]}
-                          onChange={(e) => updateConfig(key, e.target.value)}
-                        />
-                      )}
-                    </VStack>
-                  );
-                })}
-              </VStack>
+              {stepTypes.isError ? <Notice type="error" action={<Button size="small"
+                onClick={() => void stepTypes.refetch()}>{msg.common.retry}</Button>}>{S.libraryError}</Notice> :
+                stepTypes.isLoading ? <Notice>{msg.common.loading}</Notice> :
+                !fields ? <Notice type="warning">{descriptor ? M.missing : M.unsupported}</Notice> :
+                fields.length > 0 && <>
+                  <SectionTitle>{S.configSection}</SectionTitle>
+                  <StepFields key={JSON.stringify([env, activeIdx, activeStep.type])} env={env} step={activeStep}
+                    params={params} config={activeStep.config ?? {}} fields={fields} issues={activeIssues}
+                    readOnly={readOnly} update={config => updateActive({ config })} />
+                </>}
 
               <SectionTitle>{S.policySection}</SectionTitle>
               <Grid cols={2}>
                 <VStack gap={4}>
                   <Label>{S.retryCount}</Label>
                   <InputNumber
-                    disabled={readOnly}
+                    disabled={locked}
                     min={0}
                     max={10}
                     value={activeStep.policy?.retryCount ?? 0}
@@ -410,17 +342,17 @@ export function StepOrchestrator({ env, steps, onChange, readOnly, allowInsertCo
                 <VStack gap={4}>
                   <Label>{S.retryInterval}</Label>
                   <InputNumber
-                    disabled={readOnly}
+                    disabled={locked}
                     min={1}
                     max={300}
                     value={activeStep.policy?.retryIntervalSeconds ?? 5}
                     onChange={(n) => updatePolicy({ retryIntervalSeconds: Number(n ?? 5) })}
                   />
                 </VStack>
-                <VStack gap={4}>
+                <VStack gap={4} data-field="policy.timeoutSeconds">
                   <Label>{S.timeout}</Label>
                   <InputNumber
-                    disabled={readOnly}
+                    disabled={locked}
                     min={10}
                     max={86400}
                     value={activeStep.policy?.timeoutSeconds ?? 600}
@@ -430,7 +362,7 @@ export function StepOrchestrator({ env, steps, onChange, readOnly, allowInsertCo
                 <VStack gap={4}>
                   <Label>{S.onFailure}</Label>
                   <Select
-                    disabled={readOnly}
+                    disabled={locked}
                     value={activeStep.policy?.onFailure === "continue" ? "continue" : "fail"}
                     onChange={(v) => updatePolicy({ onFailure: v })}
                     options={[

@@ -1,91 +1,99 @@
 import { useState } from "react";
-import { Button, Checkbox, Input, Select } from "antd";
-import { Field, HStack, VStack } from "@/components/Layout/Layout";
+import { Button, Input, Radio } from "antd";
+import { Field, HStack, Sub, VStack } from "@/components/Layout/Layout";
 import { FormModal } from "@/components/Overlay/Forms";
+import { useConfirm } from "@/components/Overlay/Confirm";
 import { Notice } from "@/components/Notice/Notice";
 import { msg } from "@/i18n";
-import { useConnectionChoices } from "../api";
+import type { StepInputField } from "../api";
+import { fieldError, replaceSource, stepLabel, text, type Config, type Issue } from "../stepInputs";
+import { ConnectionChoice, KitFiles, type KitSelection } from "./StepCandidates";
+import M from "../stepMessages.json";
 
 const C = msg.apps.components;
-const S = msg.apps.editor.steps.fields;
-type Config = Record<string, unknown>;
-type Props = { config: Config; readOnly?: boolean; update: (config: Config) => void };
-const text = (value: unknown) => typeof value === "string" ? value : "";
+type Props = {
+  env: string; config: Config; readOnly?: boolean; update: (config: Config) => void;
+  issues: Issue[]; fields: StepInputField[];
+};
 
-// 旧齐套回填和内联内容只在用户确认改选后替换。打开或取消都不改步骤。
-export function FileSource({ config, readOnly, update, sql = false }: Props & { sql?: boolean }) {
-  const [tried, setTried] = useState(false);
-  const [draft, setDraft] = useState<string>();
-  const file = sql ? text(config.sqlFile) : text(config.filePath ?? config.sourcePath);
-  const kit = text(config.kittingFile);
-  const inline = !sql && typeof config.content === "string";
-  const label = sql ? C.sqlFile : C.attachment;
-  const replace = () => {
-    const path = draft?.trim();
-    if (!path) { setTried(true); return; }
-    if (path === file) { setDraft(undefined); return; }
-    const next = { ...config };
-    if (sql) {
-      delete next.sqlContent;
-      delete next.sqlVersion;
-      next.forceExecute = false;
-      next.sqlFile = path;
-    } else {
-      if ("path" in next) next.targetPath = next.path;
-      delete next.path;
-      delete next.sourcePath;
-      delete next.content;
-      next.filePath = path;
-    }
-    delete next.kittingFile;
+export function ComponentSQL({ env, config, readOnly, update, issues, fields }: Props) {
+  const confirm = useConfirm();
+  const legacy = Object.hasOwn(config, "target");
+  const choose = async (connectionRef: string) => {
+    if (readOnly || !connectionRef || (connectionRef === config.connectionRef && !legacy)) return;
+    if (legacy && !await confirm({ title: C.replace, content: M.legacyTarget, okText: C.replace, warning: true })) return;
+    const next: Config = { ...config, connectionRef };
+    if (legacy) delete next.target;
     update(next);
-    setDraft(undefined);
   };
-  return (
-    <VStack gap={4}>
-      <HStack>
-        {file || (inline && C.inline)}
-        {!readOnly && <Button size="small" onClick={() => { setDraft(file); setTried(false); }}>{C.replaceFile}</Button>}
-      </HStack>
-      {kit && <span>{C.kit}{msg.common.titleSep}{kit}</span>}
-      {draft !== undefined && <FormModal open title={C.replaceFile} onClose={() => setDraft(undefined)}
-        onSubmit={replace} submitText={C.replace}
-        error={tried && !draft.trim() ? msg.common.fieldRequired(label) : undefined}>
-        <VStack>
-          <Notice type="warning">{sql ? C.sqlHint : C.sourceChanged}</Notice>
-          <Field label={label} required><Input aria-label={label} value={draft} onChange={e => setDraft(e.target.value)} /></Field>
-        </VStack>
-      </FormModal>}
-    </VStack>
-  );
+  return <div data-field="connectionRef"><Field label={C.connection} required={fields.find(f => f.key === "connectionRef")?.required}
+    error={fieldError(issues, "connectionRef")}>
+    <ConnectionChoice env={env} value={text(config.connectionRef)} disabled={readOnly} onSelect={name => void choose(name)} />
+    {legacy && !readOnly && <Notice type="warning">{M.legacyTarget}</Notice>}
+  </Field></div>;
 }
 
-export function ComponentSQL({ env, config, readOnly, update }: Props & { env: string }) {
-  const [q, setQ] = useState("");
-  const [open, setOpen] = useState(false);
-  const db = useConnectionChoices(env, q, open && !readOnly);
-  const file = !!(config.sqlFile || config.kittingFile);
-  return (
-    <VStack gap={12}>
-      <Field label={C.connection} required>
-        <Select aria-label={C.connection} disabled={readOnly} onOpenChange={v => { setOpen(v); if (!v) setQ(""); }}
-          showSearch={{ filterOption: false, onSearch: setQ }} loading={db.isLoading}
-          notFoundContent={db.isError ? msg.common.errors.readFailed : db.isLoading ? msg.common.loading : msg.common.noOptions}
-          value={text(config.connectionRef) || undefined} onChange={connectionRef => update({ ...config, connectionRef })}
-          options={db.data?.items.map(item => ({ value: item.id, label: item.name, disabled: item.disabled }))} />
-      </Field>
-      {file ? <>
-        <Field label={C.sqlFile}><FileSource sql config={config} update={update} readOnly={readOnly} /></Field>
-        <Field label={S.sqlVersion} required>
-          <Input aria-label={S.sqlVersion} disabled={readOnly} value={text(config.sqlVersion)}
-            onChange={e => update({ ...config, sqlVersion: e.target.value })} />
-        </Field>
-        <Checkbox checked={config.forceExecute === true} disabled={readOnly}
-          onChange={e => update({ ...config, forceExecute: e.target.checked })}>{C.force}</Checkbox>
-      </> : <Field label={C.sqlText} required>
-        <Input.TextArea rows={5} aria-label={C.sqlText} disabled={readOnly} value={text(config.sqlContent)}
-          onChange={e => update({ ...config, sqlContent: e.target.value })} />
-      </Field>}
-    </VStack>
-  );
+// 附件、齐套文件与直接 SQL 三者互斥。已有来源以独立草稿更换，取消不回写。
+export function FileSource({ env, config, readOnly, update, sql, fields, issues }: Props & { sql: boolean }) {
+  const fileKey = sql ? "sqlFile" : "filePath";
+  const file = text(config[fileKey] ?? (!sql ? config.sourcePath : undefined));
+  const kit = text(config.kittingFile);
+  const inline = !sql && "content" in config;
+  const source = file ? fileKey : kit ? "kittingFile" : sql && "sqlContent" in config ? "sqlContent" : fileKey;
+  const [draft, setDraft] = useState<{ key: string; value: string }>();
+  const [choice, setChoice] = useState<KitSelection>();
+  const [picked, setPicked] = useState<KitSelection>();
+  const [tried, setTried] = useState(false);
+  const sources = fields.filter(f => f.choice === "source" && [fileKey, "kittingFile", "sqlContent"].includes(f.key));
+  const direct = source === "sqlContent";
+  const error = fieldError(issues, fileKey, "kittingFile", ...(sql ? ["sqlContent"] : []),
+    ...(direct ? ["forceExecute", "sqlVersion"] : []));
+  const label = sql ? C.sqlFile : C.attachment;
+  const close = () => { setDraft(undefined); setChoice(undefined); setTried(false); };
+  const replace = () => {
+    if (!draft || readOnly) return;
+    const key = draft.key;
+    const path = key === "kittingFile" ? choice?.item.relPath : key === "sqlContent" ? draft.value : draft.value.trim();
+    if (!path?.trim()) { setTried(true); return; }
+    const unchanged = key === source && path === (direct ? config.sqlContent : file || kit) &&
+      (key !== "kittingFile" || (picked?.version === choice?.version && picked?.item.sha256 === choice?.item.sha256));
+    if (!unchanged || inline || (file && kit && !("hostInfos" in config)) ||
+      (direct && (config.sqlVersion || config.forceExecute)) || (file && "sourcePath" in config && "filePath" in config)) {
+      update(replaceSource(config, sql, key, path));
+      setPicked(choice);
+    }
+    close();
+  };
+  const unavailable = sources.find(f => f.key === "kittingFile")?.unavailableReason;
+  return <div data-field="file-source"><Field label={direct ? C.sqlText : kit && !file ? C.kit : label} required error={error}>
+    {direct ?
+      <Input.TextArea rows={5} aria-label={C.sqlText} disabled={readOnly} maxLength={2000}
+        value={text(config.sqlContent)} onChange={e => update({ ...config, sqlContent: e.target.value })} /> :
+      <HStack>{file || (inline ? C.inline : kit || M.missingSource)}</HStack>}
+    {kit && file && <Sub>{C.kit}{msg.common.titleSep}{kit}</Sub>}
+    {kit && !file && unavailable && <Sub>{unavailable}</Sub>}
+    {picked && picked.item.relPath === kit && <Sub>{picked.item.sha256}</Sub>}
+    {!readOnly && <HStack>
+      <Button size="small" onClick={() => {
+        setDraft({ key: direct ? "sqlContent" : fileKey, value: direct ? text(config.sqlContent) : file });
+      }}>{C.replaceFile}</Button>
+    </HStack>}
+    {!readOnly && draft && <FormModal open title={C.replaceFile} onClose={close}
+      onSubmit={replace} submitText={C.replace} error={tried ? msg.common.fieldRequired(stepLabel(draft.key)) : undefined}>
+      <VStack gap={12}>
+        {!!(file || kit || inline || direct) && <Notice type="warning">{sql ? M.replaceSql : C.sourceChanged}</Notice>}
+        <Radio.Group aria-label={M.source} value={draft.key}
+          options={sources.map(f => ({ value: f.key, label: f.key === "filePath" ? M.attachment : f.key === "sqlContent" ? M.direct : f.key === "sqlFile" ? M.sqlObject : stepLabel(f.key) }))}
+          onChange={e => { setChoice(undefined); setTried(false); setDraft({ key: e.target.value, value: "" }); }} />
+        {draft.key === "kittingFile" ? <>
+          {unavailable && <Notice type="warning">{unavailable}</Notice>}
+          <KitFiles env={env} selected={choice} select={v => { setChoice(v); setTried(false); }} />
+        </> : draft.key === "sqlContent" ?
+          <Field label={C.sqlText} required><Input.TextArea rows={5} maxLength={2000} aria-label={C.sqlText}
+            value={draft.value} onChange={e => { setDraft({ ...draft, value: e.target.value }); setTried(false); }} /></Field> :
+          <Field label={label} required><Input aria-label={label} value={draft.value}
+            onChange={e => { setDraft({ ...draft, value: e.target.value }); setTried(false); }} /></Field>}
+      </VStack>
+    </FormModal>}
+  </Field></div>;
 }

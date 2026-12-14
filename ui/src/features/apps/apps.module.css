@@ -59,3 +59,8 @@
 .inactive { background: var(--hi-color-fill-1); color: var(--hi-color-text-tertiary); }
 .invalid { color: var(--hi-color-error); font-size: var(--hi-font-size-sm); }
 .preview .orchGrid { grid-template-columns: minmax(0, 1fr); }
+
+.fileChoices { max-height: 18rem; overflow: auto; overflow-wrap: anywhere; }
+.inputRow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; align-items: start; gap: var(--hi-space-8); }
+.inputRow > * { min-width: 0; }
+.orchGrid .stepList { position: sticky; top: 0; max-height: 55vh; overflow: auto; }

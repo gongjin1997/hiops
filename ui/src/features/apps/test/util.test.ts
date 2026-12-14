@@ -7,7 +7,6 @@ import {
   moveItem,
   parseBulkParams,
   runStatusTone,
-  stepConfigFields,
 } from "../util";
 
 describe("apps/util", () => {
@@ -44,11 +43,7 @@ describe("apps/util", () => {
     ).toBe(true);
   });
 
-  it("maps step types to structured property fields and run events to log lines", () => {
-    expect(stepConfigFields("sendApi").map((f) => f.key)).toEqual(["method", "url", "note"]);
-    expect(stepConfigFields("runSql").map((f) => f.key)).toEqual(["sqlFile", "sqlVersion", "target"]);
-    expect(stepConfigFields("dispatchFile").map((f) => f.key)).toContain("targetPath");
-
+  it("maps run events to log lines", () => {
     const lines = eventsToLogLines([
       { seq: 1, eventType: "run.started", status: "running", message: "started" },
       { seq: 2, eventType: "step.failed", status: "failed", message: "boom" },

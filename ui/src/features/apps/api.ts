@@ -24,7 +24,17 @@ export const appsKeys = {
 
 // ───────────── 步骤类型与模板 ─────────────
 
+export interface StepInputField {
+  key: string;
+  type: string;
+  required: boolean;
+  choice?: string;
+  requiredFor?: string[];
+  unavailableReason?: string;
+}
+
 export interface StepTypeDescriptor {
+  inputFields?: StepInputField[];
   type: string;
   displayName: string;
   category: string;
@@ -173,6 +183,7 @@ export interface StackOpsView {
 export interface RegisteredScriptOption {
   id: string;
   scriptName?: string;
+  paramRules?: Record<string, string>;
   sha256?: string;
   digestMismatch?: boolean;
   executeUser?: string;
@@ -246,12 +257,10 @@ export const useRegisteredScripts = (env: string) =>
 type ComponentQuery = { q: string; page: number; pageSize: number; usableOnly?: boolean };
 const componentPath = (env: string, id: string) => envApi(env, `/deploy/components/${enc(id)}`);
 
-export const useConnectionChoices = (env: string, q: string, enabled: boolean) => useQuery({
-  queryKey: [env, "apps", "component-connections", q], enabled, gcTime: 0, retry: false,
-  queryFn: ({ signal }) => api.get<CandidateListResponse>(envApi(env, "/database-connections/candidates"), {
-    query: { q, limit: 200 }, signal,
-  }),
-});
+export const readConnections = (env: string, q: string, cursor: string, signal: AbortSignal) =>
+  api.get<CandidateListResponse>(envApi(env, "/database-connections/candidates"), {
+    query: { q, limit: 30, cursor }, signal,
+  });
 
 export const useComponents = (env: string, query: ComponentQuery) =>
   useQuery({

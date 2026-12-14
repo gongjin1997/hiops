@@ -1,0 +1,209 @@
+import { useState } from "react";
+import { Button, Checkbox, Input, InputNumber, Select } from "antd";
+import { Field, HStack, Sub, VStack } from "@/components/Layout/Layout";
+import { HostPicker } from "@/components/HostPicker/HostPicker";
+import { Notice } from "@/components/Notice/Notice";
+import { useConfirm } from "@/components/Overlay/Confirm";
+import { FormModal } from "@/components/Overlay/Forms";
+import { msg } from "@/i18n";
+import { useRegisteredScripts, type StepInputField, type TemplateParam, type TemplateStep } from "../api";
+import { changed, configKey, fieldError, isApproved, required, scriptConfig, stepLabel, text,
+  type Config, type Issue } from "../stepInputs";
+import { ComponentSQL, FileSource } from "./ComponentSource";
+import M from "../stepMessages.json";
+import s from "../apps.module.css";
+
+const C = msg.apps.components;
+const S = msg.apps.editor.steps.fields;
+type Props = {
+  env: string; fields: StepInputField[]; config: Config; issues: Issue[];
+  readOnly?: boolean; update: (config: Config) => void;
+};
+const has = (fields: StepInputField[], key: string) => fields.some(f => f.key === key);
+
+function ScriptSource({ env, fields, config, update, issues, readOnly }: Props) {
+  const scripts = useRegisteredScripts(env);
+  const confirm = useConfirm();
+  const direct = "scriptContent" in config || "script" in config;
+  const choices = (scripts.data ?? []).filter(isApproved);
+  const current = choices.find(x => x.id === config.scriptId);
+  const digest = text(config.scriptDigest);
+  const error = fieldError(issues, "scriptId", "scriptDigest", "scriptName", "scriptContent", "scriptType");
+  const mismatch = digest && current && current.sha256 !== digest;
+  const paramKeys = Array.isArray(config.scriptParams) ? config.scriptParams.map(row => text(row?.key)) : Object.keys(config.params ?? {});
+  const rules = current?.paramRules;
+  const invalidParams = rules && paramKeys.filter(key => !Object.hasOwn(rules, key));
+  const change = async (id?: string) => {
+    const script = choices.find(x => x.id === id);
+    if (readOnly || (id && !script) || (id && id === config.scriptId && !mismatch && !direct)) return;
+    if ((config.scriptId || config.scriptName || digest || direct) && !await confirm({
+      title: C.replace, content: <VStack gap={8}>
+        {id ? C.scriptChanged : M.directChange}
+        {script?.executeUser && <Sub>{S.execUser} · {script.executeUser}</Sub>}
+        {script?.paramRules && <Sub>{M.params} · {Object.keys(script.paramRules).join(", ") || msg.common.empty}</Sub>}
+      </VStack>, okText: C.replace, warning: true,
+    })) return;
+    update(scriptConfig(config, script));
+  };
+  const body = configKey("scriptContent", config);
+  return <VStack gap={8} data-field="script-source">
+    {has(fields, "scriptId") && <Field label={S.scriptId} error={!direct && error} required={!direct}>
+      <Select aria-label={S.scriptId} disabled={readOnly} showSearch={{ optionFilterProp: "label" }}
+        value={text(config.scriptId) || undefined} onSelect={id => void change(id)}
+        loading={scripts.isLoading} notFoundContent={scripts.isError ? msg.common.errors.readFailed : msg.common.noOptions}
+        options={choices.map(sc => ({ value: sc.id, label: (sc.scriptName || sc.name || sc.id) + " (" + (sc.type || "shell") + ")" }))} />
+      {scripts.isError && !readOnly && <Button size="small" onClick={() => void scripts.refetch()}>{msg.common.retry}</Button>}
+    </Field>}
+    {!!config.scriptId && !current && !scripts.isLoading && <Sub>{M.unverified}</Sub>}
+    {!!digest && <Sub>{M.scriptDigest} · {digest}</Sub>}
+    {mismatch && <Notice type="warning" action={!readOnly && <Button size="small"
+      onClick={() => void change(current.id)}>{M.reselect}</Button>}>{M.mismatch}</Notice>}
+    {!!current && !digest && <Sub>{M.pending}</Sub>}
+    {current?.paramRules && <Sub>{M.params} · {Object.keys(current.paramRules).join(", ") || msg.common.empty}</Sub>}
+    {!!invalidParams?.length && <Notice type="warning">{M.rules} {invalidParams.join(", ")}</Notice>}
+    {has(fields, "scriptContent") && (direct ? <>
+      {has(fields, "scriptType") && <Field label={M.scriptType}>
+        <Select aria-label={M.scriptType} disabled={readOnly} value={text(config.scriptType) || "shell"}
+          onChange={type => update({ ...config, scriptType: type })} options={["shell", "python"].map(value => ({ value }))} />
+      </Field>}
+      <Field label={M.scriptContent} error={error} required>
+        <Input.TextArea aria-label={M.scriptContent} value={text(config[body])} rows={5} disabled={readOnly}
+          onChange={e => update({ ...scriptConfig(config), scriptType: config.scriptType || "shell", scriptContent: e.target.value })} />
+        <Sub>{M.inline}</Sub>
+      </Field>
+    </> : !readOnly && <HStack><Button size="small" onClick={() => void change()}>{M.direct}</Button></HStack>)}
+  </VStack>;
+}
+
+function Hosts({ env, readOnly, params, value, onChange, error }: {
+  env: string; readOnly?: boolean; params: TemplateParam[]; value: unknown;
+  onChange: (value: unknown) => void; error?: string;
+}) {
+  const choices = params.filter(p => p.key && (p.type === "host" || p.type === "hosts"));
+  const expr = typeof value === "string" && value.includes("${");
+  const [ref, setRef] = useState(expr);
+  const confirm = useConfirm();
+  const toggle = async () => {
+    if (value && !await confirm({ title: M.hostSwitch, okText: C.replace, warning: true })) return;
+    setRef(!ref);
+    onChange(undefined);
+  };
+  const names = Array.isArray(value) ? value.map(v => text(v?.hostName ?? v)).filter(Boolean) :
+    text(value).split(",").map(v => v.trim()).filter(Boolean);
+  return <VStack gap={4}>
+    {ref || expr ? <Select aria-label={M.hostRef} disabled={readOnly} value={text(value) || undefined}
+      onChange={onChange} options={choices.map(p => ({ value: "${" + p.key + "}", label: p.label || p.key }))} /> :
+      <HostPicker env={env} value={names} onChange={onChange} disabled={readOnly} valueKey="hostName" status={error ? "error" : undefined} />}
+    {!readOnly && (!!choices.length || ref || expr) && <HStack>
+      <Button size="small" onClick={() => void toggle()}>{ref || expr ? M.specific : M.hostRef}</Button>
+    </HStack>}
+  </VStack>;
+}
+
+function OctalMode({ value, disabled, onChange }: { value: unknown; disabled?: boolean; onChange: (v?: number) => void }) {
+  const [input, setInput] = useState<string>();
+  const [invalid, setInvalid] = useState(false);
+  return <>
+    <Input aria-label={M.mode} placeholder={M.modeHint} disabled={disabled} inputMode="numeric"
+      value={input ?? (typeof value === "number" ? value.toString(8).padStart(4, "0") : "")}
+      onBlur={() => { setInput(undefined); setInvalid(false); }}
+      onChange={event => {
+        const v = event.target.value;
+        const valid = /^0?[0-7]{0,3}$/.test(v);
+        setInvalid(!valid);
+        if (!valid) return;
+        setInput(v);
+        onChange(v ? Number.parseInt(v, 8) : undefined);
+      }} />
+    {invalid && <span role="alert" className={s.invalid}>{M.modeInvalid}</span>}
+  </>;
+}
+
+type Pair = { key: string; value: string };
+function PairRows({ rows, name, readOnly, update, issues }: {
+  rows: Pair[]; name: string; readOnly?: boolean; update: (rows: Pair[]) => void; issues: Issue[];
+}) {
+  return <VStack gap={8}>
+    {rows.map((row, i) => <div className={s.inputRow} key={i}>
+      {(["key", "value"] as const).map(k => {
+        const path = name + "[" + i + "]." + k;
+        const error = fieldError(issues, path, name + "." + row?.key);
+        return <VStack key={k} gap={4} data-field={path}>
+          <Input disabled={readOnly} aria-label={stepLabel(name) + " " + (i + 1) + " " + M[k]} placeholder={M[k]}
+            value={text(row?.[k])} status={error ? "error" : undefined}
+            onChange={e => update(rows.map((item, j) => i === j ? { ...item, [k]: e.target.value } : item))} />
+          {error && <span role="alert" className={s.invalid}>{error}</span>}
+        </VStack>;
+      })}
+      {!readOnly && <Button onClick={() => update(rows.filter((_, j) => i !== j))}>{msg.common.remove}</Button>}
+    </div>)}
+    {!readOnly && <HStack><Button size="small" onClick={() => update([...rows, { key: "", value: "" }])}>{M.addRow}</Button></HStack>}
+  </VStack>;
+}
+
+// 字符串映射独立暂存，重复键不能覆盖已填的另一行。旧数组按原行结构更新。
+function Pairs({ name, value, array, readOnly, issues, update }: {
+  name: string; value: unknown; array: boolean; readOnly?: boolean; issues: Issue[]; update: (value: unknown) => void;
+}) {
+  const [draft, setDraft] = useState<Pair[]>();
+  if (array) return <PairRows rows={Array.isArray(value) ? value : []} name={name} issues={issues} update={update} readOnly={readOnly} />;
+  const rows = Object.entries(value ?? {}).map(([key, v]) => ({ key, value: text(v) }));
+  const invalid = draft && (draft.some(r => !r.key.trim()) || new Set(draft.map(r => r.key)).size !== draft.length);
+  return <VStack gap={8}>
+    {!!rows.length && <PairRows rows={rows} name={name} issues={issues} readOnly update={() => undefined} />}
+    {!readOnly && <HStack><Button size="small" onClick={() => setDraft(rows)}>{M.editParams}</Button></HStack>}
+    {draft && !readOnly && <FormModal open title={stepLabel(name)} submitText={msg.common.save}
+      onClose={() => setDraft(undefined)} error={invalid ? M.keyDuplicate : undefined}
+      onSubmit={() => {
+        if (invalid) return;
+        update(Object.fromEntries(draft.map(r => [r.key, r.value])));
+        setDraft(undefined);
+      }}>
+      <PairRows rows={draft} name={name} issues={issues} update={setDraft} />
+    </FormModal>}
+  </VStack>;
+}
+
+export function StepFields({ step, params, ...props }: Props & { step: TemplateStep; params: TemplateParam[] }) {
+  const { env, fields, readOnly, config, issues, update } = props;
+  const sql = step.type === "sqlTool";
+  const script = step.type === "script";
+  const file = step.type === "sendFile";
+  const source = fields.find(f => f.choice === "source");
+  const direct = sql && "sqlContent" in config && !config.sqlFile && !config.kittingFile;
+  return <VStack gap={12}>
+    {fields.map(field => {
+      const { key, type } = field;
+      const name = configKey(key, config);
+      const val = config[name];
+      const error = fieldError(issues, key);
+      const write = (v: unknown) => update(changed(config, name, v));
+      const locked = readOnly || !!field.unavailableReason;
+      if (field.choice === "source") {
+        if (field !== source) return null;
+        if (script) return <ScriptSource key={key} {...props} />;
+        if (file || sql) return <FileSource key={key} {...props} sql={sql} />;
+      }
+      if (sql && key === "connectionRef") return <ComponentSQL key={key} {...props} />;
+      if (sql && direct && (key === "sqlVersion" || key === "forceExecute")) return null;
+      if (script && ["scriptDigest", "scriptType", "scriptContent", "scriptId"].includes(key)) return null;
+      if (script && key === "scriptName" && !val) return null;
+      const label = Object.hasOwn(S, key) ? S[key as keyof typeof S] : stepLabel(key);
+      return <div key={key} data-field={key}><Field label={label} required={required(field, config)} error={error}>
+        {type === "hosts" ? <Hosts env={env} params={params} value={val} onChange={write} readOnly={locked} error={error} /> :
+          type === "replacements" || type === "stringMap" ?
+            <Pairs name={key} value={val} array={type === "replacements" || name === "scriptParams"}
+              update={write} issues={issues} readOnly={locked} /> :
+          type === "boolean" ? <Checkbox aria-label={label} disabled={locked} checked={val === true}
+            onChange={e => write(e.target.checked)} /> :
+          type === "integer" && key === "mode" ? <OctalMode value={val} disabled={locked} onChange={write} /> :
+          type === "integer" ? <InputNumber disabled={locked} aria-label={label} precision={0} min={0}
+            value={typeof val === "number" ? val : null} onChange={write} /> :
+          type === "string" ? <Input aria-label={label} disabled={locked || key === "scriptName"} value={text(val)}
+            status={error ? "error" : undefined} onChange={e => write(e.target.value)} /> :
+          <Sub>{M.unknown}</Sub>}
+        {field.unavailableReason && <Sub>{field.unavailableReason}</Sub>}
+      </Field></div>;
+    })}
+  </VStack>;
+}

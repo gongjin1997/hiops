@@ -17,7 +17,8 @@ import { usePermissions } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { formatTime } from "@/lib/format";
 import { useAction } from "@/lib/query/action";
-import { isApiError } from "@/lib/request/errors";
+import { remainingIssues } from "../stepInputs";
+import { isApiError, type FieldError } from "@/lib/request/errors";
 import { enc } from "@/lib/request/client";
 import {
   appsKeys,
@@ -65,6 +66,7 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
   const [version, setVersion] = useState("1.0.0");
   const [description, setDescription] = useState("");
   const [inserted, setInserted] = useState(false);
+  const [stepErrors, setStepErrors] = useState<FieldError[]>([]);
   const [steps, setSteps] = useState<TemplateStep[]>([]);
   const [params, setParams] = useState<TemplateParam[]>([]);
   const [initialized, setInitialized] = useState(isNew);
@@ -108,6 +110,7 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
       invalidate: [appsKeys.templates(env), ...(id ? [appsKeys.template(env, id)] : [])],
       success: E.saved,
       onSuccess: (saved) => {
+        if (saved.steps) setSteps(saved.steps);
         setInserted(false);
         setParamsDirty(false);
         setParams(saved.parameters ?? []);
@@ -154,6 +157,7 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
   }
 
   const handleSave = async () => {
+    setStepErrors([]);
     if (!name.trim()) {
       void message.error(E.required(E.name));
       setTab("basic");
@@ -254,10 +258,11 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
             </FormColumns>
           )}
 
-          {tab === "steps" && <StepOrchestrator env={env} steps={steps} readOnly={readOnly}
-            errors={isApiError(save.error) ? save.error.fieldErrors : []}
+          {tab === "steps" && <StepOrchestrator env={env} steps={steps} params={params} readOnly={readOnly || save.isPending}
+            errors={isApiError(save.error) ? save.error.fieldErrors : stepErrors}
             onChange={next => {
-              if (next.some(st => st.sourceComponent) || steps.some(st => st.sourceComponent)) setInserted(true);
+              setInserted(true);
+              setStepErrors(remainingIssues(isApiError(save.error) ? save.error.fieldErrors : stepErrors, steps, next));
               if (save.isError) save.reset();
               setSteps(next);
             }} />}
