@@ -176,9 +176,21 @@ func hasCredentialKey(raw string) bool {
 		if depth > 64 {
 			return true
 		}
+		var configStep, rows bool
 		for i, child := range n.Content {
-			if n.Kind == yaml.MappingNode && i%2 == 0 && componentSecret.MatchString(child.Value+":") {
-				return true
+			if n.Kind == yaml.MappingNode && i%2 == 0 {
+				if componentSecret.MatchString(child.Value + ":") {
+					return true
+				}
+				switch child.Value {
+				case "stepType", "type":
+					configStep = configStep || n.Content[i+1].Value == "updateConfig"
+				case "configs", configRowsKey, "config":
+					rows = true
+				}
+				if configStep && rows {
+					return true
+				}
 			}
 			if inspect(child, depth+1) {
 				return true
@@ -203,7 +215,8 @@ func oldSource(raw []byte) *ComponentSource {
 	if json.Unmarshal(raw, &h) == nil && h.Content != nil {
 		src.ContentType, src.Content = h.ContentType, *h.Content
 	}
-	if componentSecret.MatchString(src.Content) || hasCredentialKey(src.Content) {
+	if componentSecret.MatchString(src.Content) || hasCredentialKey(src.Content) ||
+		strings.Contains(src.Content, "updateConfig") && strings.Contains(src.Content, "configs") {
 		src.Content = ""
 		src.Redacted = true
 	}
@@ -266,6 +279,12 @@ func (s *Service) projectComponent(r *http.Request, row componentRow) (Component
 	}
 	for i := range c.Steps {
 		c.Steps[i].fromStore = true
+		protectLegacyConfig(&c.Steps[i])
+		if c.Steps[i].Type == "updateConfig" && (c.Steps[i].Config == nil || h.Content != nil) {
+			c.protect(row.raw, "旧配置更新步骤需要重新选择目标")
+			c.LegacySource.Content, c.LegacySource.Redacted = "", true
+			return c, nil
+		}
 	}
 	issues, err := s.stepWriteFields(r, c.Steps, stepContext{component: true, inspect: true})
 	if err != nil {

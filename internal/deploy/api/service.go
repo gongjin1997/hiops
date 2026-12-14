@@ -71,12 +71,13 @@ func init() {
 
 // Options configures the canonical /api/v1 Application Deployment service (P5-04).
 type Options struct {
-	ControlDB         *sql.DB
-	ExecutionService  *execution.Service
-	Routes            *httpx.RouteRegistry
-	LegacyAPIV1Prefix string
-	ProjectAuth       func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
-	OpenEnvDB         func(ctx context.Context, envID string) (*sql.DB, string, error)
+	ConfigCredentialKey string
+	ControlDB           *sql.DB
+	ExecutionService    *execution.Service
+	Routes              *httpx.RouteRegistry
+	LegacyAPIV1Prefix   string
+	ProjectAuth         func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
+	OpenEnvDB           func(ctx context.Context, envID string) (*sql.DB, string, error)
 }
 
 // Service serves canonical /api/v1 templates, components, run-groups, stacks, step-types, and graphs.
@@ -238,7 +239,7 @@ func (s *Service) handleStepTypes(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": stepLibrary(availability.items)})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": deploymentLibrary(availability.items)})
 }
 
 func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
@@ -297,7 +298,7 @@ func (s *Service) handleCreateTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Parameters = normParams
-	if !s.checkStepWrites(w, r, req.Steps, req.Parameters, false) {
+	if !s.validateDeployment(w, r, actor.ID, req.Steps, req.Parameters, false) {
 		return
 	}
 	if req.Version == "" {
@@ -394,7 +395,7 @@ func (s *Service) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Parameters = normParams
-	if !s.checkStepWrites(w, r, req.Steps, req.Parameters, false) {
+	if !s.validateDeployment(w, r, actor.ID, req.Steps, req.Parameters, false) {
 		return
 	}
 	req.ID = tplID
@@ -469,7 +470,7 @@ func (s *Service) handleSaveAsTemplate(w http.ResponseWriter, r *http.Request) {
 	clone.SourceVersionID = ""
 	clone.CreatedBy = actor.ID
 	clone.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	if !s.checkStepWrites(w, r, clone.Steps, clone.Parameters, false) {
+	if !s.validateDeployment(w, r, actor.ID, clone.Steps, clone.Parameters, false) {
 		return
 	}
 	payload := encodeTemplatePayload(appID, clone)
@@ -543,7 +544,7 @@ func (s *Service) handleImportTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tpl.Parameters = normParams
-	if !s.checkStepWrites(w, r, tpl.Steps, tpl.Parameters, false) {
+	if !s.validateDeployment(w, r, actor.ID, tpl.Steps, tpl.Parameters, false) {
 		return
 	}
 	envID := r.PathValue("project")
@@ -763,7 +764,7 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 	}
 	mergedParams := mergeRunGroupMemberParams(&fields, memberTemplates)
 	resolvedParams := ResolveStackParameters(&fields, mergedParams, in.Parameters)
-	builder := stepContext{ctx: r.Context(), db: envDB, app: appID, actor: actor.ID, values: resolvedParams}
+	builder := stepContext{ctx: r.Context(), db: envDB, app: appID, actor: actor.ID, values: resolvedParams, definitions: mergedParams}
 	for mi, mem := range rg.Members {
 		mk := RunGroupMemberKey(mem, mi)
 		var baseDeps []string
@@ -775,7 +776,7 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 			}
 			baseDeps = append(baseDeps, last)
 		}
-		part, err := builder.specs(&fields, availability, memberTemplates[mi], mi+1, mk+":", baseDeps)
+		part, err := s.deploymentSpecs(r, builder, &fields, availability, memberTemplates[mi], mi+1, mk+":", baseDeps)
 		if err != nil {
 			httpx.InternalError(w, err)
 			return
@@ -924,7 +925,7 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 	var fields httpx.FieldErrors
 	resolvedParams := ResolveStackParameters(&fields, tpl.Parameters, in.Parameters)
 	builder := stepContext{ctx: r.Context(), db: envDB, app: appID, actor: actor.ID, values: resolvedParams}
-	steps, err := builder.specs(&fields, availability, tpl, 0, "", nil)
+	steps, err := s.deploymentSpecs(r, builder, &fields, availability, tpl, 0, "", nil)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -1079,7 +1080,7 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 			httpx.InternalError(w, checkErr)
 			return
 		}
-		if fields := availability.retryFields(current, body.StepID); len(fields) > 0 {
+		if fields := append(availability.retryFields(current, body.StepID), s.validateConfigRetry(r, envDB, appID, current, body.StepID)...); len(fields) > 0 {
 			httpx.FailFields(w, fields)
 			return
 		}
@@ -1126,7 +1127,7 @@ func encodeTemplatePayload(appID string, tpl TemplateRecord) []byte {
 		"readOnly":        tpl.ReadOnly,
 		"sourceVersionId": tpl.SourceVersionID,
 		"parameters":      params,
-		"steps":           storedSteps(tpl.Steps),
+		"steps":           storedDeploymentSteps(tpl.Steps),
 		"createdBy":       tpl.CreatedBy,
 		"updatedAt":       tpl.UpdatedAt,
 	}
@@ -1165,6 +1166,7 @@ func decodeTemplatePayload(id string, raw []byte) TemplateRecord {
 	}
 	for i := range tpl.Steps {
 		tpl.Steps[i].fromStore = true
+		protectLegacyConfig(&tpl.Steps[i])
 	}
 	return tpl
 }

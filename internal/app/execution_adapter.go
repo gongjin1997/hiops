@@ -45,6 +45,7 @@ func (s *Server) buildExecutionAdapter() execution.TemplateStepAdapter {
 		"serviceCheck": true,
 	}
 	return execution.TemplateStepAdapter{
+		UpdateConfig: root.configUpdateAdapter(),
 		Supports: func(stepType string) bool {
 			return supported[stepType]
 		},

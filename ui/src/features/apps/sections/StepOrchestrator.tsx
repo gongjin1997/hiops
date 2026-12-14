@@ -9,6 +9,10 @@ import { msg } from "@/i18n";
 import type { ComponentRecord } from "@/api/schema";
 import { usePermissions } from "@/lib/auth";
 import type { FieldError } from "@/lib/request/errors";
+import { UPDATE, invalidPolicy, useConfigUpdates, type ConfigState } from "../configUpdates";
+import { ConfigUpdateFields } from "./ConfigUpdateFields";
+import Q from "../configMessages.json";
+import { useConfirm } from "@/components/Overlay/Confirm";
 import { StepFields } from "./StepFields";
 import { declaredFields, fieldPath } from "../stepInputs";
 import M from "../stepMessages.json";
@@ -28,19 +32,23 @@ export interface StepOrchestratorProps {
   env: string;
   steps: TemplateStep[];
   params?: TemplateParam[];
+  configState?: ConfigState;
   onChange: (next: TemplateStep[]) => void;
   readOnly?: boolean;
   allowInsertComponent?: boolean;
   errors?: FieldError[];
 }
 
-export function StepOrchestrator({ env, steps, params = [], onChange, readOnly, allowInsertComponent = true, errors = [] }: StepOrchestratorProps) {
+export function StepOrchestrator({ env, steps, params = [], configState, onChange, readOnly, allowInsertComponent = true, errors = [] }: StepOrchestratorProps) {
   const { message } = AntdApp.useApp();
   const [selectedIdx, setSelectedIdx] = useState<number>();
   const [compOpen, setCompOpen] = useState(false);
 
   const stepTypes = useStepTypes(env);
   const perms = usePermissions(env);
+  const confirm = useConfirm();
+  const fallback = useConfigUpdates(env, [], "", stepTypes.data, true);
+  const state = configState ?? fallback;
   const panel = useRef<HTMLDivElement>(null);
   const canInsert = allowInsertComponent && !readOnly && !perms.error && perms.has("deploy.template:write");
 
@@ -76,7 +84,7 @@ export function StepOrchestrator({ env, steps, params = [], onChange, readOnly, 
       name: displayName || type,
       type,
       dependsOn: [],
-      config: {},
+      config: type === UPDATE ? { configs: [] } : {},
       policy: { retryCount: 0, retryIntervalSeconds: 5, onFailure: "fail", timeoutSeconds: 600 },
     };
     const next = [...steps, created];
@@ -107,7 +115,7 @@ export function StepOrchestrator({ env, steps, params = [], onChange, readOnly, 
   const libraryMenuItems = useMemo(() => {
     if (stepTypes.isLoading) return [{ key: "_loading", label: msg.common.loading, disabled: true }];
     if (stepTypes.isError) return [{ key: "_error", label: S.libraryError, onClick: () => void stepTypes.refetch() }];
-    const list = (stepTypes.data ?? []).filter(d => declaredFields(d) !== undefined);
+    const list = (stepTypes.data ?? []).filter(d => declaredFields(d) !== undefined && (d.type !== UPDATE || state.enabled));
     if (list.length === 0) {
       return [{ key: "_empty", label: S.libraryEmpty, disabled: true }];
     }
@@ -145,7 +153,7 @@ export function StepOrchestrator({ env, steps, params = [], onChange, readOnly, 
       }),
     }));
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stepTypes.data, stepTypes.isLoading, stepTypes.isError, steps]);
+  }, [stepTypes.data, stepTypes.isLoading, stepTypes.isError, steps, state.enabled]);
 
   const otherStepOpts = steps
     .slice(0, activeIdx)
@@ -154,18 +162,20 @@ export function StepOrchestrator({ env, steps, params = [], onChange, readOnly, 
   const descriptor = stepTypes.data?.find(d => d.type === activeStep?.type);
   const fields = declaredFields(descriptor);
   const activeIssues = issues.filter(issue => issue.index === activeIdx);
-  const locked = readOnly || fields === undefined;
+  const configActive = activeStep?.type === UPDATE;
+  const locked = readOnly || fields === undefined || (!!activeStep && state.protectedStep(activeStep));
   const [jump, setJump] = useState<string>();
   useEffect(() => {
     if (jump === undefined) return;
-    const path = fieldPath(jump);
+    const path = fieldPath(jump).replace(/^(configs\[\d+\])\.(name|key|type)$/, "$1.pid");
     const field = path.split(/[.[\]]/)[0];
     const source = ["scriptId", "scriptDigest", "scriptContent", "scriptType", "scriptName"].includes(field) ? "script-source"
       : ["sqlFile", "filePath", "kittingFile", "sqlContent"].includes(field) ? "file-source" : field;
     const nodes = Array.from(panel.current?.querySelectorAll<HTMLElement>("[data-field]") ?? []);
     const target = nodes.find(e => e.dataset.field === path) ?? nodes.find(e => e.dataset.field === source) ?? panel.current;
     target?.scrollIntoView?.({ block: "center" });
-    target?.querySelector<HTMLElement>("input:not(:disabled),textarea:not(:disabled),button:not(:disabled)")?.focus({ preventScroll: true });
+    const control = "input:not(:disabled),textarea:not(:disabled),button:not(:disabled)";
+    (target?.querySelector<HTMLElement>(control) ?? target?.closest('[role="group"]')?.querySelector<HTMLElement>(control))?.focus({ preventScroll: true });
     setJump(undefined);
   }, [jump]);
 
@@ -230,7 +240,7 @@ export function StepOrchestrator({ env, steps, params = [], onChange, readOnly, 
                     )}
                   </div>
                 </HStack>
-                {!readOnly && (
+                {!readOnly && !state.protectedStep(st) && (
                   <HStack gap={4} nowrap>
                     <Button
                       size="small"
@@ -262,8 +272,9 @@ export function StepOrchestrator({ env, steps, params = [], onChange, readOnly, 
                       danger
                       aria-label={S.remove}
                       icon={<Trash2 size={14} />}
-                      onClick={(e) => {
+                      onClick={async (e) => {
                         e.stopPropagation();
+                        if (st.type === UPDATE && !await confirm({ title: Q.removeStep, danger: true, okText: msg.common.remove })) return;
                         const next = steps.filter((_, i) => i !== idx);
                         onChange(next);
                         setSelectedIdx(Math.max(0, Math.min(activeIdx, next.length - 1)));
@@ -319,20 +330,29 @@ export function StepOrchestrator({ env, steps, params = [], onChange, readOnly, 
               {stepTypes.isError ? <Notice type="error" action={<Button size="small"
                 onClick={() => void stepTypes.refetch()}>{msg.common.retry}</Button>}>{S.libraryError}</Notice> :
                 stepTypes.isLoading ? <Notice>{msg.common.loading}</Notice> :
+                configActive && !fields ? <Notice type="warning">{Q.unavailable}</Notice> :
                 !fields ? <Notice type="warning">{descriptor ? M.missing : M.unsupported}</Notice> :
                 fields.length > 0 && <>
                   <SectionTitle>{S.configSection}</SectionTitle>
+                  {configActive ?
+                    <ConfigUpdateFields key={JSON.stringify([state.context, activeIdx, activeStep.key])} env={env}
+                      step={activeStep} params={params} state={state} issues={activeIssues} readOnly={readOnly}
+                      update={config => updateActive({ config })} /> :
                   <StepFields key={JSON.stringify([env, activeIdx, activeStep.type])} env={env} step={activeStep}
                     params={params} config={activeStep.config ?? {}} fields={fields} issues={activeIssues}
-                    readOnly={readOnly} update={config => updateActive({ config })} />
+                    readOnly={readOnly} update={config => updateActive({ config })} />}
                 </>}
 
               <SectionTitle>{S.policySection}</SectionTitle>
+              {configActive && invalidPolicy(activeStep) && <Notice type="warning" action={!locked &&
+                <Button size="small" onClick={() => updatePolicy({ retryCount: 0, failureTolerancePercent: 0, onFailure: "fail" })}>{Q.fixPolicy}</Button>}>
+                {Q.invalidPolicy}
+              </Notice>}
               <Grid cols={2}>
                 <VStack gap={4}>
                   <Label>{S.retryCount}</Label>
                   <InputNumber
-                    disabled={locked}
+                    disabled={locked || configActive}
                     min={0}
                     max={10}
                     value={activeStep.policy?.retryCount ?? 0}
@@ -342,7 +362,7 @@ export function StepOrchestrator({ env, steps, params = [], onChange, readOnly, 
                 <VStack gap={4}>
                   <Label>{S.retryInterval}</Label>
                   <InputNumber
-                    disabled={locked}
+                    disabled={locked || configActive}
                     min={1}
                     max={300}
                     value={activeStep.policy?.retryIntervalSeconds ?? 5}
@@ -362,7 +382,7 @@ export function StepOrchestrator({ env, steps, params = [], onChange, readOnly, 
                 <VStack gap={4}>
                   <Label>{S.onFailure}</Label>
                   <Select
-                    disabled={locked}
+                    disabled={locked || configActive}
                     value={activeStep.policy?.onFailure === "continue" ? "continue" : "fail"}
                     onChange={(v) => updatePolicy({ onFailure: v })}
                     options={[

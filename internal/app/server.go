@@ -1595,11 +1595,12 @@ func (s *Server) buildHandler() http.Handler {
 	}.RegisterRoutes(m)
 	s.WorkflowService().RegisterRoutes(m)
 	deployapi.NewService(deployapi.Options{
-		ControlDB:         s.DB,
-		ExecutionService:  execSvc,
-		Routes:            s.routes,
-		LegacyAPIV1Prefix: legacyAPIV1Prefix,
-		ProjectAuth:       iamSvc.Project,
+		ConfigCredentialKey: s.options.Delivery.CredentialKey,
+		ControlDB:           s.DB,
+		ExecutionService:    execSvc,
+		Routes:              s.routes,
+		LegacyAPIV1Prefix:   legacyAPIV1Prefix,
+		ProjectAuth:         iamSvc.Project,
 		OpenEnvDB: func(ctx context.Context, envID string) (*sql.DB, string, error) {
 			target, err := s.platformServer().OpenEnvironment(ctx, envID)
 			if err != nil {

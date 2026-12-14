@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"strings"
 
+	"hiops/internal/deploy/configupdate"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
+	"hiops/internal/keyring"
 )
 
 // A request reads the current environment once, including for all members of a
@@ -59,6 +61,18 @@ func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB 
 		}
 		d.UnavailableReason, d.FixPath = "", ""
 		switch d.Type {
+		case configupdate.Type:
+			if keyring.ValidateRequiredCredentialKey(s.ConfigCredentialKey) != nil {
+				continue
+			}
+			ready, err := configupdate.Available(ctx, envDB, envID, appID)
+			if err != nil {
+				return nil, err
+			}
+			if !ready {
+				continue
+			}
+			d.Requires = []string{"configuration_item"}
 		case "sendFile", "script":
 			d.Requires = []string{"host_channel"}
 			if d.Type == "script" {

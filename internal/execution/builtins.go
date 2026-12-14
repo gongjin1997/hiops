@@ -12,10 +12,11 @@ import (
 // TemplateStepAdapter hooks bridge kernel step executors to concrete domain backends
 // (node ops / sqlTool / sendAPI / release / checks) without creating import cycles.
 type TemplateStepAdapter struct {
-	Dispatch func(ctx context.Context, stepType string, req DispatchRequest) (DispatchResult, error)
-	Query    func(ctx context.Context, stepType string, req QueryRequest) (QueryResult, error)
-	Cancel   func(ctx context.Context, stepType string, req CancelRequest) error
-	Cleanup  func(ctx context.Context, stepType string, req CancelRequest) error
+	UpdateConfig ConfigUpdateTx
+	Dispatch     func(ctx context.Context, stepType string, req DispatchRequest) (DispatchResult, error)
+	Query        func(ctx context.Context, stepType string, req QueryRequest) (QueryResult, error)
+	Cancel       func(ctx context.Context, stepType string, req CancelRequest) error
+	Cleanup      func(ctx context.Context, stepType string, req CancelRequest) error
 	// Supports reports whether Dispatch implements a given stepType (W05 / G02).
 	// When nil, all non-control delegated types are considered implemented if Dispatch != nil.
 	Supports func(stepType string) bool
@@ -41,7 +42,7 @@ var BuiltinStepTypes = []BuiltinDescriptor{
 	{Type: "sendFile", DisplayName: "分发文件", Category: "host", Description: "经统一执行通道向目标主机分发文件", TargetsHosts: true},
 	{Type: "fileOps", DisplayName: "文件操作", Category: "host", Description: "目标主机目录创建、权限、解压与备份操作", TargetsHosts: true},
 	{Type: "userOps", DisplayName: "账号与属组", Category: "host", Description: "目标主机系统账号与属组操作", TargetsHosts: true},
-	{Type: "updateConfig", DisplayName: "更新配置", Category: "config", Description: "渲染并分发应用配置文件", TargetsHosts: true},
+	{Type: "updateConfig", DisplayName: "更新配置", Category: "config", Description: "以单个批次更新本环境普通配置项并记录修订", TargetsHosts: false},
 	{Type: "sendAPI", DisplayName: "平台接口调用", Category: "external", Description: "按出站与白名单策略调用上游 HTTP 接口", TargetsHosts: false},
 	{Type: "sqlTool", DisplayName: "数据库脚本", Category: "database", Description: "在目标 PostgreSQL 单事务幂等执行 SQL 脚本", TargetsHosts: false},
 	{Type: "createStack", DisplayName: "服务进程纳管", Category: "host", Description: "登记并纳管目标主机服务进程与堆栈运维项", TargetsHosts: true},
@@ -63,6 +64,8 @@ func RegisterBuiltins(reg *Registry, adapter TemplateStepAdapter) {
 	for _, d := range BuiltinStepTypes {
 		implemented := false
 		switch d.Type {
+		case "updateConfig":
+			implemented = adapter.UpdateConfig != nil
 		case "startStep", "sleepStep":
 			implemented = true
 		default:
@@ -74,6 +77,8 @@ func RegisterBuiltins(reg *Registry, adapter TemplateStepAdapter) {
 		}
 		base := baseBuiltinExecutor{desc: d, implemented: implemented}
 		switch d.Type {
+		case "updateConfig":
+			reg.MustRegister(configUpdateExecutor{delegatedStepExecutor{baseBuiltinExecutor: base, adapter: adapter}})
 		case "startStep":
 			reg.MustRegister(startStepExecutor{baseBuiltinExecutor: base})
 		case "sleepStep":

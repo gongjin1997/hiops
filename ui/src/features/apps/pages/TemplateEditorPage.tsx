@@ -17,6 +17,7 @@ import { usePermissions } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { formatTime } from "@/lib/format";
 import { useAction } from "@/lib/query/action";
+import { useConfigUpdates } from "../configUpdates";
 import { remainingIssues } from "../stepInputs";
 import { isApiError, type FieldError } from "@/lib/request/errors";
 import { enc } from "@/lib/request/client";
@@ -99,6 +100,7 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
   }, [stackOpsQuery.data, opsLoaded]);
 
   const readOnly = !canWrite || !!query.data?.readOnly || !!query.data?.sourceVersionId;
+  const configState = useConfigUpdates(env, steps, JSON.stringify(["template", id, version]), stepTypes.isError ? undefined : stepTypes.data, readOnly);
   const unmetCount = useMemo(() => {
     const unmet = new Set((stepTypes.data ?? []).filter((d) => d.available === false).map((d) => d.type));
     return steps.filter((st) => unmet.has(st.type)).length;
@@ -168,6 +170,13 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
       setTab("steps");
       return;
     }
+    const errors = configState.validate(params, false);
+    if (errors.length) {
+      if (save.isError) save.reset();
+      setStepErrors(errors);
+      setTab("steps");
+      return;
+    }
     save.mutate(undefined, { onError: err => {
       if (isApiError(err) && err.fieldErrors.some(e => e.field.startsWith("parameters"))) setTab("params");
       else if (isApiError(err) && err.fieldErrors.some(e => e.field.startsWith("steps"))) setTab("steps");
@@ -204,6 +213,7 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
       <CardBody scroll>
         <VStack gap={16}>
           {readOnly && query.data && <Notice type="info">{canWrite ? E.readonlyNotice : P.readonly}</Notice>}
+          {!readOnly && configState.warning && <Notice type="warning">{configState.warning}</Notice>}
           {!!saveAs.error && <Notice type="error">{parameterError(saveAs.error)}</Notice>}
 
           {tab === "basic" && (
@@ -258,7 +268,7 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
             </FormColumns>
           )}
 
-          {tab === "steps" && <StepOrchestrator env={env} steps={steps} params={params} readOnly={readOnly || save.isPending}
+          {tab === "steps" && <StepOrchestrator env={env} steps={steps} params={params} configState={configState} readOnly={readOnly || save.isPending}
             errors={isApiError(save.error) ? save.error.fieldErrors : stepErrors}
             onChange={next => {
               setInserted(true);
@@ -413,7 +423,7 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
       <CardFoot>
         <Button onClick={() => navigate(envHref(env, "apps/templates"))}>{E.back}</Button>
         {!readOnly && (
-          <Button type="primary" aria-label={E.save} loading={save.isPending} onClick={() => void handleSave()}>
+          <Button type="primary" aria-label={E.save} disabled={configState.unavailable || configState.busy} loading={save.isPending} onClick={() => void handleSave()}>
             {E.save}
           </Button>
         )}

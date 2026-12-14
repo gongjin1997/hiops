@@ -1,0 +1,18 @@
+.row {
+  display: flex; flex-direction: column; gap: var(--hi-space-12);
+  border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius);
+  padding: var(--hi-space-12); min-width: 0; overflow-wrap: anywhere;
+}
+.columns, .values, .props { display: grid; gap: var(--hi-space-12); grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.values { grid-template-columns: minmax(0, 1fr) minmax(7rem, 30%); }
+.props { grid-template-columns: minmax(0, 1fr) 7rem minmax(0, 1.4fr) auto; }
+.options { max-height: 16rem; overflow: auto; }
+.option {
+  font: inherit; display: flex; flex-direction: column; text-align: left;
+  padding: var(--hi-space-8); border: 1px solid transparent; border-radius: var(--hi-radius);
+  background: transparent; color: var(--hi-color-text); cursor: pointer; overflow-wrap: anywhere;
+}
+.option:hover { background: var(--hi-color-fill-2); }
+.option:focus-visible { outline: 2px solid var(--hi-color-primary); outline-offset: -2px; }
+.option[aria-pressed="true"] { background: var(--hi-color-fill-selected); border-color: var(--hi-color-primary); }
+.option:disabled { cursor: not-allowed; color: var(--hi-color-text-tertiary); }

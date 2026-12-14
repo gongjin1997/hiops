@@ -288,7 +288,8 @@ func (s *Service) handleExpandComponent(w http.ResponseWriter, r *http.Request) 
 	if !httpx.DecodeLimit(w, r, &v, 4096) || !componentRevision(w, v.Revision, c.Revision) {
 		return
 	}
-	if !s.checkStepWrites(w, r, c.Steps, nil, true) {
+	actor, ok := s.ProjectAuth(w, r, "operator")
+	if !ok || !s.validateDeployment(w, r, actor.ID, c.Steps, nil, true) {
 		return
 	}
 	// Allocate all keys before rewriting dependencies. Two insertions must
@@ -309,7 +310,7 @@ func (s *Service) handleExpandComponent(w http.ResponseWriter, r *http.Request) 
 	httpx.WriteJSON(w, 200, ComponentExpansion{Steps: c.Steps})
 }
 
-func (s *Service) componentFields(r *http.Request, in *ComponentInput) ([]httpx.FieldError, error) {
+func (s *Service) componentFields(r *http.Request, actor string, in *ComponentInput) ([]httpx.FieldError, error) {
 	in.Name, in.Code, in.Category = strings.TrimSpace(in.Name), strings.TrimSpace(in.Code), strings.TrimSpace(in.Category)
 	var fields httpx.FieldErrors
 	for _, f := range []struct {
@@ -330,7 +331,11 @@ func (s *Service) componentFields(r *http.Request, in *ComponentInput) ([]httpx.
 		fields.Add("steps", "组件至少需要一个步骤")
 	}
 	issues, err := s.stepWriteFields(r, in.Steps, stepContext{component: true})
-	return append(fields.List(), issues...), err
+	if err != nil {
+		return nil, err
+	}
+	extra, err := s.configWriteFields(r, actor, in.Steps, nil, true)
+	return append(append(fields.List(), issues...), extra...), err
 }
 
 func (s *Service) handleCreateComponent(w http.ResponseWriter, r *http.Request) {

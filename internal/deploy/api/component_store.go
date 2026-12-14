@@ -161,7 +161,7 @@ func (s *Service) saveComponent(w http.ResponseWriter, r *http.Request, op strin
 	if !ok {
 		return
 	}
-	issues, err := s.componentFields(r, &in.ComponentInput)
+	issues, err := s.componentFields(r, scope.actor.ID, &in.ComponentInput)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -207,7 +207,7 @@ func (s *Service) saveComponent(w http.ResponseWriter, r *http.Request, op strin
 	payload := map[string]any{
 		"id": row.id, "name": in.Name, "code": in.Code, "revision": revision,
 		"category": in.Category, "description": in.Description, "disabled": in.Disabled,
-		"steps": storedSteps(in.Steps), "envId": scope.env, "appId": scope.app,
+		"steps": storedDeploymentSteps(in.Steps), "envId": scope.env, "appId": scope.app,
 		"updatedAt": time.Now().UTC().Format(time.RFC3339Nano), "updatedBy": scope.actor.ID,
 	}
 	if row.raw != nil {

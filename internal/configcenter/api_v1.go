@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"hiops/internal/audit"
 	"hiops/internal/configcenter/masterdata"
@@ -230,23 +231,103 @@ func (a V1API) handleDeleteLabel(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 }
 
+func isLegacyPasswordType(raw any) bool {
+	s, ok := raw.(string)
+	return ok && strings.EqualFold(strings.TrimSpace(s), "pwd")
+}
+
+func hasNonEmptyJSONField(doc map[string]any, key string) bool {
+	raw, exists := doc[key]
+	if !exists || raw == nil {
+		return false
+	}
+	if s, ok := raw.(string); ok {
+		return s != ""
+	}
+	return true
+}
+
+func isSensitiveConfigDoc(doc map[string]any) bool {
+	if doc == nil {
+		return false
+	}
+	if raw, exists := doc["sensitive"]; exists {
+		b, ok := raw.(bool)
+		if !ok || b {
+			return true
+		}
+	}
+	if isLegacyPasswordType(doc["type"]) {
+		return true
+	}
+	if hasNonEmptyJSONField(doc, "secretEncB64") {
+		return true
+	}
+	if hasNonEmptyJSONField(doc, "secretValue") {
+		return true
+	}
+	return false
+}
+
 func sanitizeConfigItem(id string, doc map[string]any) map[string]any {
 	out := map[string]any{}
 	for k, v := range doc {
 		if k == "secretEncB64" || k == "secretValue" {
 			continue
 		}
+		if k == "type" {
+			if _, ok := v.(string); !ok {
+				continue
+			}
+		}
 		out[k] = v
 	}
 	out["id"] = id
-	sens, _ := doc["sensitive"].(bool)
-	if sens {
+	if lbl, ok := out["labelId"].(string); !ok || strings.TrimSpace(lbl) == "" {
+		if conf, ok := doc["confId"].(string); ok && strings.TrimSpace(conf) != "" {
+			out["labelId"] = strings.TrimSpace(conf)
+		}
+	}
+	if isSensitiveConfigDoc(doc) {
+		out["sensitive"] = true
 		out["value"] = ""
-		_, hasEnc := doc["secretEncB64"]
-		out["hasValue"] = hasEnc
+		out["hasValue"] = hasNonEmptyJSONField(doc, "secretEncB64") ||
+			hasNonEmptyJSONField(doc, "secretValue") ||
+			hasNonEmptyJSONField(doc, "value")
 	} else {
 		v, _ := doc["value"].(string)
 		out["hasValue"] = v != ""
+	}
+	return out
+}
+
+func sanitizeConfigItemHistoryBody(body map[string]any, forceSensitive bool) map[string]any {
+	if body == nil {
+		return nil
+	}
+	out := make(map[string]any, len(body))
+	for k, v := range body {
+		if k == "secretEncB64" || k == "secretValue" {
+			continue
+		}
+		if k == "type" {
+			if _, ok := v.(string); !ok {
+				continue
+			}
+		}
+		out[k] = v
+	}
+	if forceSensitive || isSensitiveConfigDoc(body) {
+		out["sensitive"] = true
+		val, _ := body["value"].(string)
+		hasVal := hasNonEmptyJSONField(body, "secretEncB64") ||
+			hasNonEmptyJSONField(body, "secretValue") ||
+			(hasNonEmptyJSONField(body, "value") && val != "未设置")
+		if hasVal {
+			out["value"] = "已设置"
+		} else {
+			out["value"] = "未设置"
+		}
 	}
 	return out
 }
@@ -291,14 +372,81 @@ ORDER BY sequence DESC LIMIT 200`, labelID)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
 }
 
+const (
+	maxConfigItemKeyLen     = 256
+	maxConfigItemNameLen    = 256
+	maxConfigItemLabelIDLen = 128
+)
+
+type lockedConfigItem struct {
+	sensitive           bool
+	invalidSensitive    bool
+	invalidSealedSecret bool
+	hasSealedSecret     bool
+	hasLegacySecret     bool
+	hasPlainValue       bool
+	labelID             string
+	key                 string
+	name                string
+	hasType             bool
+	typeKind            string
+	typeStr             string
+}
+
+func isValidConfigItemPGText(s string) bool {
+	return utf8.ValidString(s) && !strings.ContainsRune(s, 0)
+}
+
+func hasConfigItemControlChars(s string) bool {
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeConfigItemType(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "string":
+		return "string", true
+	case "json":
+		return "json", true
+	case "hosts":
+		return "hosts", true
+	case "pwd":
+		return "pwd", true
+	default:
+		return "", false
+	}
+}
+
+func isOrdinaryConfigItemType(t string) bool {
+	return t == "string" || t == "json" || t == "hosts"
+}
+
 // Lock the authorized row before merging a blank edit or numbering history.
 // Legacy ordinary parameters may be owned through their label. A stored
 // sensitive value always requires the item's own application binding.
-func lockConfigItem(ctx context.Context, tx *sql.Tx, id, appID, envID string) (bool, string, error) {
-	var sensitive bool
-	var labelID string
-	err := tx.QueryRowContext(ctx, `SELECT coalesce(i.payload->'sensitive'='true'::jsonb,false),
- coalesce(i.payload->>'labelId',i.payload->>'confId','')
+func lockConfigItem(ctx context.Context, tx *sql.Tx, id, appID, envID string) (lockedConfigItem, error) {
+	var cur lockedConfigItem
+	err := tx.QueryRowContext(ctx, `SELECT
+ coalesce(i.payload->'sensitive'='true'::jsonb,false),
+ coalesce(i.payload ? 'sensitive' AND jsonb_typeof(i.payload->'sensitive')<>'boolean',false),
+ coalesce(i.payload ? 'secretEncB64' AND jsonb_typeof(i.payload->'secretEncB64') NOT IN ('string','null'),false),
+ coalesce(jsonb_typeof(i.payload->'secretEncB64')='string' AND i.payload->>'secretEncB64'<>'',false),
+ coalesce(i.payload ? 'secretValue' AND jsonb_typeof(i.payload->'secretValue')<>'null' AND NOT (jsonb_typeof(i.payload->'secretValue')='string' AND i.payload->>'secretValue'=''),false),
+ coalesce(i.payload ? 'value' AND jsonb_typeof(i.payload->'value')<>'null' AND NOT (jsonb_typeof(i.payload->'value')='string' AND i.payload->>'value'=''),false),
+ coalesce(
+   nullif(CASE WHEN jsonb_typeof(i.payload->'labelId')='string' THEN btrim(i.payload->>'labelId') ELSE '' END,''),
+   nullif(CASE WHEN jsonb_typeof(i.payload->'confId')='string' THEN btrim(i.payload->>'confId') ELSE '' END,''),
+   ''
+ ),
+ CASE WHEN jsonb_typeof(i.payload->'key')='string' THEN btrim(i.payload->>'key') ELSE '' END,
+ CASE WHEN jsonb_typeof(i.payload->'name')='string' THEN btrim(i.payload->>'name') ELSE '' END,
+ coalesce(i.payload ? 'type',false),
+ coalesce(jsonb_typeof(i.payload->'type'),''),
+ CASE WHEN jsonb_typeof(i.payload->'type')='string' THEN i.payload->>'type' ELSE '' END
  FROM config_items i WHERE i.id=$1
  AND (i.payload->>'appId'=$2 OR (
    coalesce(i.payload->>'appId','')='' AND NOT (i.payload ? 'secretEncB64')
@@ -308,9 +456,25 @@ func lockConfigItem(ctx context.Context, tx *sql.Tx, id, appID, envID string) (b
  AND coalesce(i.payload->>'id',$1)=$1 AND coalesce(i.payload->>'paramsId',$1)=$1
  AND NOT EXISTS (SELECT 1 FROM config_labels l
    WHERE l.id IN (i.payload->>'confId',i.payload->>'labelId')
-   AND l.payload->>'appId' IS DISTINCT FROM $2)
- FOR UPDATE OF i`, id, appID, envID).Scan(&sensitive, &labelID)
-	return sensitive, labelID, err
+   AND (l.payload->>'appId' IS DISTINCT FROM $2
+     OR coalesce(nullif(l.payload->>'envId',''),$3)<>$3
+     OR coalesce(nullif(l.payload->>'environmentId',''),$3)<>$3
+     OR coalesce(nullif(l.payload->>'projectId',''),$3)<>$3))
+ FOR UPDATE OF i`, id, appID, envID).Scan(
+		&cur.sensitive,
+		&cur.invalidSensitive,
+		&cur.invalidSealedSecret,
+		&cur.hasSealedSecret,
+		&cur.hasLegacySecret,
+		&cur.hasPlainValue,
+		&cur.labelID,
+		&cur.key,
+		&cur.name,
+		&cur.hasType,
+		&cur.typeKind,
+		&cur.typeStr,
+	)
+	return cur, err
 }
 
 func itemWriteError(w http.ResponseWriter, err error) {
@@ -339,6 +503,8 @@ func (a V1API) handleUpsertItem(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		LabelID     *string `json:"labelId"`
 		Key         string  `json:"key"`
+		Name        *string `json:"name"`
+		Type        *string `json:"type"`
 		Value       string  `json:"value"`
 		SecretValue string  `json:"secretValue"`
 		Sensitive   *bool   `json:"sensitive"`
@@ -347,9 +513,73 @@ func (a V1API) handleUpsertItem(w http.ResponseWriter, r *http.Request) {
 	if !httpx.DecodeLimit(w, r, &in, 64<<10) {
 		return
 	}
-	in.Key = strings.TrimSpace(in.Key)
-	if in.Key == "" {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "配置项键名（key）必填")
+	var fields httpx.FieldErrors
+	if !isValidConfigItemPGText(in.Key) || hasConfigItemControlChars(in.Key) {
+		fields.Add("key", "配置项键名包含无效字符")
+	} else {
+		in.Key = strings.TrimSpace(in.Key)
+		switch {
+		case in.Key == "":
+			fields.Add("key", "配置项键名（key）必填")
+		case utf8.RuneCountInString(in.Key) > maxConfigItemKeyLen:
+			fields.Add("key", "配置项键名长度不能超过 256 个字符")
+		}
+	}
+	var explicitName string
+	hasExplicitName := in.Name != nil
+	if in.Name != nil {
+		rawName := *in.Name
+		if !isValidConfigItemPGText(rawName) || hasConfigItemControlChars(rawName) {
+			fields.Add("name", "配置项名称包含无效字符")
+		} else {
+			explicitName = strings.TrimSpace(rawName)
+			switch {
+			case explicitName == "":
+				fields.Add("name", "配置项名称不能为空")
+			case utf8.RuneCountInString(explicitName) > maxConfigItemNameLen:
+				fields.Add("name", "配置项名称长度不能超过 256 个字符")
+			}
+		}
+	}
+	var explicitType string
+	hasExplicitType := in.Type != nil
+	if in.Type != nil {
+		rawType := *in.Type
+		if !isValidConfigItemPGText(rawType) || hasConfigItemControlChars(rawType) {
+			fields.Add("type", "配置项类型包含无效字符")
+		} else if norm, ok := normalizeConfigItemType(rawType); !ok {
+			fields.Add("type", "配置项类型仅支持 string、json、hosts（敏感项仅支持 pwd）")
+		} else {
+			explicitType = norm
+		}
+	}
+	if in.LabelID != nil {
+		rawLabel := *in.LabelID
+		if !isValidConfigItemPGText(rawLabel) || hasConfigItemControlChars(rawLabel) {
+			fields.Add("labelId", "配置标签标识包含无效字符")
+		} else if utf8.RuneCountInString(strings.TrimSpace(rawLabel)) > maxConfigItemLabelIDLen {
+			fields.Add("labelId", "配置标签标识长度不能超过 128 个字符")
+		}
+	}
+	if !isValidConfigItemPGText(in.Description) {
+		fields.Add("description", "配置项说明包含无效字符")
+	}
+	if !isValidConfigItemPGText(in.Value) {
+		fields.Add("value", "配置项值包含无效字符")
+	}
+	if !isValidConfigItemPGText(in.SecretValue) {
+		fields.Add("secretValue", "敏感配置项值包含无效字符")
+	}
+	if hasExplicitType && explicitType != "" && (r.Method == http.MethodPost || in.Sensitive != nil) {
+		knownSensitive := in.Sensitive != nil && *in.Sensitive
+		if knownSensitive && explicitType != "pwd" {
+			fields.Add("type", "敏感配置项类型仅支持 pwd 或省略")
+		} else if !knownSensitive && !isOrdinaryConfigItemType(explicitType) {
+			fields.Add("type", "普通配置项类型仅支持 string、json、hosts")
+		}
+	}
+	if fields.Any() {
+		httpx.FailFields(w, fields.List())
 		return
 	}
 	// A blank sensitive edit must see the latest committed replacement.
@@ -368,34 +598,79 @@ func (a V1API) handleUpsertItem(w http.ResponseWriter, r *http.Request) {
 
 	id := strings.TrimSpace(r.PathValue("id"))
 	status := http.StatusOK
-	var wasSensitive bool
-	var labelID string
+	var existing lockedConfigItem
 	if r.Method == http.MethodPost {
 		id = store.UID()
 		status = http.StatusCreated
 	} else {
-		wasSensitive, labelID, err = lockConfigItem(r.Context(), tx, id, appID, envID)
+		existing, err = lockConfigItem(r.Context(), tx, id, appID, envID)
 		if err != nil {
 			itemWriteError(w, err)
 			return
 		}
 	}
+	labelID := existing.labelID
 	if in.LabelID != nil {
 		labelID = strings.TrimSpace(*in.LabelID)
 	}
-	sensitive := wasSensitive
+	sensitive := existing.sensitive
 	if in.Sensitive != nil {
 		sensitive = *in.Sensitive
+	}
+	if status != http.StatusCreated {
+		existingIsPwd := existing.hasType && existing.typeKind == "string" && strings.EqualFold(strings.TrimSpace(existing.typeStr), "pwd")
+		if existing.invalidSensitive || existing.invalidSealedSecret {
+			httpx.FailFields(w, []httpx.FieldError{{Field: "sensitive", Message: "当前配置项的敏感或密文元数据异常，无法通过原生编辑安全保存"}})
+			return
+		}
+		if existing.hasLegacySecret ||
+			(existing.hasSealedSecret && !existing.sensitive) ||
+			(existing.sensitive && existing.hasPlainValue) ||
+			(existingIsPwd && !existing.sensitive) {
+			httpx.FailFields(w, []httpx.FieldError{{Field: "type", Message: "当前配置项包含未对齐的旧敏感或密文数据，无法通过原生编辑安全保留，已拒绝写入"}})
+			return
+		}
+		if !hasExplicitType && existing.hasType {
+			if existing.typeKind != "string" {
+				httpx.FailFields(w, []httpx.FieldError{{Field: "type", Message: "当前配置项类型字段格式异常，请显式指定受支持的类型后再保存"}})
+				return
+			}
+			if existing.sensitive && !existingIsPwd {
+				httpx.FailFields(w, []httpx.FieldError{{Field: "type", Message: "当前敏感配置项类型字段异常，无法通过原生编辑安全保存"}})
+				return
+			}
+			if !sensitive {
+				if _, known := normalizeConfigItemType(existing.typeStr); !known {
+					if !isValidConfigItemPGText(existing.typeStr) || hasConfigItemControlChars(existing.typeStr) || utf8.RuneCountInString(existing.typeStr) > 64 {
+						httpx.FailFields(w, []httpx.FieldError{{Field: "type", Message: "当前配置项类型字段无效，请显式指定受支持的类型后再保存"}})
+						return
+					}
+				}
+			}
+		}
+	}
+	if hasExplicitType {
+		if sensitive && explicitType != "pwd" {
+			httpx.FailFields(w, []httpx.FieldError{{Field: "type", Message: "敏感配置项类型仅支持 pwd 或省略"}})
+			return
+		}
+		if !sensitive && !isOrdinaryConfigItemType(explicitType) {
+			httpx.FailFields(w, []httpx.FieldError{{Field: "type", Message: "普通配置项类型仅支持 string、json、hosts"}})
+			return
+		}
 	}
 	if labelID == "" {
 		labelID = "default"
 	}
 	if labelID != "default" && in.LabelID != nil {
 		// Unregistered tags remain compatible. A registered label cannot
-		// transfer the item to another application.
+		// transfer the item to another application or environment.
 		var owned bool
 		err = tx.QueryRowContext(r.Context(), `SELECT (payload->>'appId') IS NOT DISTINCT FROM $2
- FROM config_labels WHERE id=$1 FOR SHARE`, labelID, appID).Scan(&owned)
+ AND coalesce(nullif(payload->>'envId',''),$3)=$3
+ AND coalesce(nullif(payload->>'environmentId',''),$3)=$3
+ AND coalesce(nullif(payload->>'projectId',''),$3)=$3
+ FROM config_labels WHERE id=$1 FOR SHARE`, labelID, appID, envID).Scan(&owned)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			itemWriteError(w, err)
 			return
@@ -405,12 +680,45 @@ func (a V1API) handleUpsertItem(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	itemName := in.Key
+	if hasExplicitName {
+		itemName = explicitName
+	} else if status != http.StatusCreated && existing.name != "" && existing.name != existing.key {
+		itemName = existing.name
+	}
+	var itemType string
+	switch {
+	case hasExplicitType:
+		itemType = explicitType
+	case sensitive:
+		itemType = "pwd"
+	case status == http.StatusCreated:
+		itemType = "string"
+	case existing.hasType:
+		if norm, ok := normalizeConfigItemType(existing.typeStr); ok {
+			if isOrdinaryConfigItemType(norm) {
+				itemType = norm
+			} else {
+				// Native V1 sensitive item (existing.sensitive == true, type == "pwd") switched to ordinary.
+				itemType = "string"
+			}
+		} else {
+			// Preserve clean unknown/empty legacy string type (e.g. boolean/number/"")
+			// without coercing it into an eligible ordinary candidate type.
+			itemType = existing.typeStr
+		}
+	default:
+		// Pre-existing bare ordinary row with no "type" key at all: fill default "string" on edit.
+		itemType = "string"
+	}
 	doc := map[string]any{
 		"paramsId":    id,
 		"id":          id,
 		"confId":      labelID,
 		"labelId":     labelID,
 		"key":         in.Key,
+		"name":        itemName,
+		"type":        itemType,
 		"sensitive":   sensitive,
 		"description": strings.TrimSpace(in.Description),
 		"appId":       appID,
@@ -442,7 +750,7 @@ func (a V1API) handleUpsertItem(w http.ResponseWriter, r *http.Request) {
 		err = tx.QueryRowContext(r.Context(), `INSERT INTO config_items(id,payload) VALUES($1,$2::jsonb)
  RETURNING payload ? 'secretEncB64'`, id, string(raw)).Scan(&hasSecret)
 	} else {
-		keep := wasSensitive && sensitive && blank
+		keep := existing.sensitive && sensitive && blank
 		err = tx.QueryRowContext(r.Context(), `UPDATE config_items SET payload=$2::jsonb ||
  CASE WHEN $3 AND jsonb_typeof(payload->'secretEncB64')='string' AND payload->>'secretEncB64'<>''
  THEN jsonb_build_object('secretEncB64',payload->'secretEncB64') ELSE '{}'::jsonb END
@@ -457,7 +765,7 @@ func (a V1API) handleUpsertItem(w http.ResponseWriter, r *http.Request) {
 		itemWriteError(w, err)
 		return
 	}
-	histBody := map[string]any{"key": in.Key, "sensitive": sensitive, "description": doc["description"]}
+	histBody := map[string]any{"key": in.Key, "name": itemName, "type": itemType, "sensitive": sensitive, "description": doc["description"]}
 	if sensitive {
 		histBody["value"] = "未设置"
 		if hasSecret {
@@ -476,7 +784,11 @@ VALUES($1, $2, $3, $4, $5, $6::jsonb, $7)`, envID, id, envID, labelID, nextRev, 
 		itemWriteError(w, err)
 		return
 	}
-	a.recordAudit(r.Context(), envID, actor, "config.item.save", id, map[string]any{"key": in.Key, "sensitive": sensitive, "revision": nextRev})
+	auditDetail := map[string]any{"key": in.Key, "name": itemName, "sensitive": sensitive, "revision": nextRev}
+	if _, known := normalizeConfigItemType(itemType); known {
+		auditDetail["type"] = itemType
+	}
+	a.recordAudit(r.Context(), envID, actor, "config.item.save", id, auditDetail)
 	saved := sanitizeConfigItem(id, doc)
 	if sensitive {
 		saved["hasValue"] = hasSecret
@@ -513,10 +825,29 @@ func (a V1API) handleListItemHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	envID, id := r.PathValue("project"), strings.TrimSpace(r.PathValue("id"))
-	envDB, _, err := a.OpenEnvDB(r.Context(), envID)
+	envDB, appID, err := a.OpenEnvDB(r.Context(), envID)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
+	}
+	// Fail closed unless an active, in-scope ordinary parent row is confirmed;
+	// missing (e.g. deleted) or unreadable parent rows never infer ordinary history.
+	currentSensitive := true
+	var itemRaw []byte
+	err = envDB.QueryRowContext(r.Context(), `SELECT payload FROM config_items WHERE id=$1
+ AND coalesce(nullif(payload->>'appId',''),$2)=$2
+ AND coalesce(nullif(payload->>'envId',''),$3)=$3
+ AND coalesce(nullif(payload->>'environmentId',''),$3)=$3
+ AND coalesce(nullif(payload->>'projectId',''),$3)=$3`, id, appID, envID).Scan(&itemRaw)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		httpx.InternalError(w, err)
+		return
+	}
+	if err == nil {
+		var curDoc map[string]any
+		if json.Unmarshal(itemRaw, &curDoc) == nil && curDoc != nil && !isSensitiveConfigDoc(curDoc) {
+			currentSensitive = false
+		}
 	}
 	rows, err := envDB.QueryContext(r.Context(), `SELECT revision, body, actor, created_at FROM config_item_histories
 WHERE project_id=$1 AND conf_id=$2 ORDER BY revision DESC LIMIT 100`, envID, id)
@@ -539,7 +870,7 @@ WHERE project_id=$1 AND conf_id=$2 ORDER BY revision DESC LIMIT 100`, envID, id)
 		_ = json.Unmarshal(bodyRaw, &body)
 		items = append(items, map[string]any{
 			"revision":  rev,
-			"body":      body,
+			"body":      sanitizeConfigItemHistoryBody(body, currentSensitive),
 			"actor":     actorID,
 			"createdAt": createdAt.UTC(),
 		})

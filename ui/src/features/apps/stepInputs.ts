@@ -1,6 +1,7 @@
 import type { RegisteredScriptOption, StepInputField, StepTypeDescriptor, TemplateStep } from "./api";
 import type { FieldError } from "@/lib/request/errors";
 import M from "./stepMessages.json";
+import { registered, UPDATE } from "./configUpdates";
 
 export type Config = Record<string, unknown>;
 export type Issue = { path: string; message: string };
@@ -9,6 +10,7 @@ export const text = (value: unknown) => typeof value === "string" ? value : "";
 // 服务端已实现且可供模板编排的类型。环境条件不足可先保存，不开放内部或未实现执行器。
 const known = new Set(["script", "sendFile", "sqlTool", "startStep", "sleepStep", "containerDeploy"]);
 export function declaredFields(d?: StepTypeDescriptor) {
+  if (d?.type === UPDATE) return registered(d) ? d.inputFields : undefined;
   if (!d || d.deprecated || !known.has(d.type)) return;
   // #100 的 startStep 只有公共字段。#120 会显式返回空数组。
   if (d.type === "startStep") return d.inputFields ?? [];
@@ -102,9 +104,10 @@ export function remainingIssues(errors: FieldError[], old: TemplateStep[], next:
     };
     const before = read(step);
     const after = read(edited);
-    const cell = /\[(\d+)\]\.(key|value)$/.exec(path);
+    const cell = /\[(\d+)\]\.(pid|confId|name|key|type|revision|value)$/.exec(path);
     if (cell && Array.isArray(before) && Array.isArray(after)) {
       const i = Number(cell[1]);
+      if (key === "configs" && ["pid", "confId", "key", "name", "type"].some(k => before[i]?.[k] !== after[i]?.[k])) return [];
       return before.length === after.length && before[i]?.[cell[2]] === after[i]?.[cell[2]] ? [issue] : [];
     }
     if (["scriptId", "scriptContent", "scriptType", "scriptDigest", "scriptName"].includes(key) &&

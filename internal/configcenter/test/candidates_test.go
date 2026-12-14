@@ -544,13 +544,25 @@ func TestConfigCenterCandidatesIsolationOwnershipSensitivityAndUnknownsPostgres(
 		"key": "ENV_B_KEY", "name": "环境B参数", "type": "json", "value": `{"ok":true}`,
 	})
 
-	// Create a V1 ordinary item via POST /config-center/items (lacks name & type) -> MUST BE EXCLUDED.
-	var v1Item struct{ ID string }
+	// Seed a historical pre-fix V1 ordinary item (lacks name & type) -> MUST REMAIN EXCLUDED
+	// so candidate filtering stays strict without retroactive rewriting.
+	seedRawConfigRow(t, dbA, "config_items", "itm-v1-untyped", map[string]any{
+		"paramsId": "itm-v1-untyped", "id": "itm-v1-untyped", "confId": "lbl-good", "labelId": "lbl-good", "appId": appA,
+		"key": "V1_UNTYPED_KEY", "value": "v1-plain-legacy", "sensitive": false, "description": "historical v1 ordinary",
+	})
+
+	// Create a new native V1 ordinary item via POST /config-center/items without name/type (#123 e1512):
+	// it now persists default name=key and type=string and becomes selectable in candidates.
+	var v1Item struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+		Type string `json:"type"`
+	}
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/config-center/items", map[string]any{
-		"labelId": "lbl-good", "key": "V1_UNTYPED_KEY", "value": "v1-plain", "sensitive": false, "description": "v1 ordinary",
+		"labelId": "lbl-good", "key": "V1_NATIVE_KEY", "value": "secret-should-never-appear-v1", "sensitive": false, "description": "v1 ordinary",
 	}, http.StatusCreated, &v1Item)
-	if v1Item.ID == "" {
-		t.Fatal("failed to create V1 item")
+	if v1Item.ID == "" || v1Item.Name != "V1_NATIVE_KEY" || v1Item.Type != "string" {
+		t.Fatalf("native V1 item create metadata = %+v", v1Item)
 	}
 
 	// Seed ALL excluded sensitive / unowned / conflicting / malformed items in Env A.
@@ -588,7 +600,7 @@ func TestConfigCenterCandidatesIsolationOwnershipSensitivityAndUnknownsPostgres(
 		t.Fatalf("Env A label candidates = %+v, want only lbl-good", lblA.Items)
 	}
 
-	// Verify Env A items: ONLY itm-good-1 and itm-good-legacy!
+	// Verify Env A items: ONLY itm-good-1, itm-good-legacy, and the newly created native V1 ordinary item!
 	var itmA configcenter.ConfigItemCandidateListResponse
 	rawA, _ := doCandidateGET(t, h, itemCandidatesURL(h.EnvID)+"?limit=200", http.StatusOK, &itmA)
 	if strings.Contains(string(rawA), "secret-should-never-appear") || strings.Contains(string(rawA), "top-secret") || strings.Contains(string(rawA), "YWJj") {
@@ -600,10 +612,15 @@ func TestConfigCenterCandidatesIsolationOwnershipSensitivityAndUnknownsPostgres(
 		if it.ID == "itm-good-legacy" && it.Type != "hosts" {
 			t.Fatalf("expected canonical lowercase type hosts, got %q", it.Type)
 		}
+		if it.ID == v1Item.ID && (it.Name != "V1_NATIVE_KEY" || it.Key != "V1_NATIVE_KEY" || it.Type != "string") {
+			t.Fatalf("native V1 candidate metadata mismatch: %+v", it)
+		}
 	}
+	wantIDs := []string{"itm-good-1", "itm-good-legacy", v1Item.ID}
 	slices.Sort(gotIDs)
-	if !slices.Equal(gotIDs, []string{"itm-good-1", "itm-good-legacy"}) {
-		t.Fatalf("Env A item candidates = %v, want [itm-good-1 itm-good-legacy]", gotIDs)
+	slices.Sort(wantIDs)
+	if !slices.Equal(gotIDs, wantIDs) {
+		t.Fatalf("Env A item candidates = %v, want %v", gotIDs, wantIDs)
 	}
 
 	// Foreign / nonexistent labelId returns empty list (no existence leak).

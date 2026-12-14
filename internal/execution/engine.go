@@ -235,6 +235,9 @@ func (s *Service) CreateRunTx(ctx context.Context, tx *sql.Tx, req CreateRunRequ
 	for _, st := range req.Steps {
 		st.Key = strings.TrimSpace(st.Key)
 		st.ExecutorType = strings.TrimSpace(st.ExecutorType)
+		if st.ExecutorType == "updateConfig" && (!st.PreparedConfig || req.Kind != KindTemplate || req.Actor == "" || req.SourceRef == "") {
+			return Run{}, errors.New("更新配置只接受部署模板预检后的输入")
+		}
 		exec, ok := s.Registry.Get(st.ExecutorType)
 		if !ok {
 			return Run{}, fmt.Errorf("未注册的步骤执行器类型: %s", st.ExecutorType)
@@ -839,6 +842,19 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 		}
 	}
 
+	// Complete local configuration writes before handing external work to phase 2.
+	pending := dispatches[:0]
+	for _, d := range dispatches {
+		if cfg, ok := d.exec.(configUpdateExecutor); ok {
+			if err := cfg.apply(ctx, tx, run, d.step, d.target, d.idemKey, d.attempt, now); err != nil {
+				return false, err
+			}
+			phase1TerminalTargets = append(phase1TerminalTargets, d.target.ID)
+			continue
+		}
+		pending = append(pending, d)
+	}
+	dispatches = pending
 	if err := s.notifyTargetsTerminalTx(ctx, tx, runID, phase1TerminalTargets); err != nil {
 		return false, err
 	}
