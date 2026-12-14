@@ -60,7 +60,7 @@ func TestCMDBAssetsV1ModelsTopologyProcessesDynamicGroupsAndAccountsP507Postgres
 	}, http.StatusCreated, &proc)
 	h.API(http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/cmdb/processes", envID), nil, http.StatusOK, nil)
 
-	// 4. Dynamic groups with live host matching preview against real node_agents!
+	// 4. Dynamic groups match this environment's active host ledger (not orphan node_agents).
 	var dg struct {
 		ID string `json:"id"`
 	}
@@ -69,11 +69,23 @@ func TestCMDBAssetsV1ModelsTopologyProcessesDynamicGroupsAndAccountsP507Postgres
 		"matchField":   "hostName",
 		"matchPattern": "sample-node",
 	}, http.StatusCreated, &dg)
+	// Before the node is registered in the host ledger, dynamic groups must not pull orphan node_agents.
+	respBefore := h.DoRaw(http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/cmdb/dynamic-groups", envID), nil, nil)
+	rawBefore, _ := io.ReadAll(respBefore.Body)
+	_ = respBefore.Body.Close()
+	if respBefore.StatusCode != http.StatusOK || strings.Contains(string(rawBefore), h.Agents[0].Name) {
+		t.Fatalf("expected orphan node_agents %s not to match before host ledger registration (%d): %s", h.Agents[0].Name, respBefore.StatusCode, rawBefore)
+	}
+	// Register the host in this environment's host ledger and confirm dynamic group readback matches it.
+	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/hosts", envID), map[string]any{
+		"hostName": h.Agents[0].Name,
+		"address":  h.Agents[0].Address,
+	}, http.StatusCreated, nil)
 	resp := h.DoRaw(http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/cmdb/dynamic-groups", envID), nil, nil)
 	rawDG, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(rawDG), h.Agents[0].Name) {
-		t.Fatalf("expected dynamic group preview to match %s (%d): %s", h.Agents[0].Name, resp.StatusCode, rawDG)
+		t.Fatalf("expected dynamic group preview to match host ledger entry %s (%d): %s", h.Agents[0].Name, resp.StatusCode, rawDG)
 	}
 
 	// 5. System accounts CRUD: credential is encrypted & writeOnly (never returned in POST or GET!).

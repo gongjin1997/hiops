@@ -138,7 +138,7 @@ func (a V1API) handleListModels(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	envDB, _, err := a.OpenEnvDB(r.Context(), r.PathValue("project"))
+	envDB, appID, err := a.OpenEnvDB(r.Context(), r.PathValue("project"))
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -147,7 +147,14 @@ func (a V1API) handleListModels(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rows, err := envDB.QueryContext(r.Context(), `SELECT id, payload FROM cmdb_models ORDER BY seq DESC LIMIT $1 OFFSET $2`, pg.PageSize, pg.Offset())
+	groupNames, err := loadModelGroupNames(r.Context(), envDB, appID)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	rows, err := envDB.QueryContext(r.Context(), `SELECT id, payload FROM cmdb_models
+WHERE COALESCE(payload->>'appid', '') IN ('', 'cmdb_system', $1) OR payload->>'scope' = '0'
+ORDER BY seq DESC LIMIT $2 OFFSET $3`, appID, pg.PageSize, pg.Offset())
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -163,11 +170,7 @@ func (a V1API) handleListModels(w http.ResponseWriter, r *http.Request) {
 		}
 		var doc map[string]any
 		_ = json.Unmarshal(raw, &doc)
-		if doc == nil {
-			doc = map[string]any{}
-		}
-		doc["id"] = id
-		items = append(items, doc)
+		items = append(items, normalizeModelReadDoc(id, doc, groupNames))
 	}
 	if err := rows.Err(); err != nil {
 		httpx.InternalError(w, err)
@@ -257,12 +260,14 @@ func (a V1API) handleListTopology(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	envDB, _, err := a.OpenEnvDB(r.Context(), r.PathValue("project"))
+	envDB, appID, err := a.OpenEnvDB(r.Context(), r.PathValue("project"))
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	rows, err := envDB.QueryContext(r.Context(), `SELECT id, payload FROM cmdb_topology_nodes ORDER BY seq ASC LIMIT 200`)
+	rows, err := envDB.QueryContext(r.Context(), `SELECT id, payload FROM cmdb_topology_nodes
+WHERE COALESCE(payload->>'appid', '') IN ('', 'cmdb_system', $1)
+ORDER BY seq ASC LIMIT 200`, appID)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -278,11 +283,7 @@ func (a V1API) handleListTopology(w http.ResponseWriter, r *http.Request) {
 		}
 		var doc map[string]any
 		_ = json.Unmarshal(raw, &doc)
-		if doc == nil {
-			doc = map[string]any{}
-		}
-		doc["id"] = id
-		nodes = append(nodes, doc)
+		nodes = append(nodes, normalizeTopologyReadDoc(id, doc))
 	}
 	if err := rows.Err(); err != nil {
 		httpx.InternalError(w, err)
@@ -482,26 +483,21 @@ func (a V1API) handleListDynamicGroups(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	envID := r.PathValue("project")
-	envDB, _, err := a.OpenEnvDB(r.Context(), envID)
+	envDB, appID, err := a.OpenEnvDB(r.Context(), envID)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	// Load active environment host names from node_agents for live rule preview.
-	var hostNames []string
-	if a.ControlDB != nil {
-		if hRows, herr := a.ControlDB.QueryContext(r.Context(), `SELECT name FROM node_agents WHERE project_id=$1 AND retired_at IS NULL ORDER BY name ASC`, envID); herr == nil {
-			for hRows.Next() {
-				var hn string
-				if hRows.Scan(&hn) == nil {
-					hostNames = append(hostNames, hn)
-				}
-			}
-			_ = hRows.Err()
-			hRows.Close()
-		}
+	// Load active (non-retired) host ledger entries for this environment rather than
+	// node_agents, so asset membership is not conflated with execution eligibility.
+	activeHosts, err := loadActiveEnvLedgerHosts(r.Context(), a.ControlDB, envDB, envID, appID)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
 	}
-	rows, err := envDB.QueryContext(r.Context(), `SELECT id, payload FROM cmdb_dynamic_groups ORDER BY seq DESC LIMIT 200`)
+	rows, err := envDB.QueryContext(r.Context(), `SELECT id, payload FROM cmdb_dynamic_groups
+WHERE COALESCE(NULLIF(payload->>'appid', ''), NULLIF(payload->>'appId', ''), '') IN ('', $1)
+ORDER BY seq DESC LIMIT 200`, appID)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -517,19 +513,7 @@ func (a V1API) handleListDynamicGroups(w http.ResponseWriter, r *http.Request) {
 		}
 		var doc map[string]any
 		_ = json.Unmarshal(raw, &doc)
-		if doc == nil {
-			doc = map[string]any{}
-		}
-		doc["id"] = id
-		pat, _ := doc["matchPattern"].(string)
-		matched := []string{}
-		for _, hn := range hostNames {
-			if pat == "" || strings.Contains(strings.ToLower(hn), strings.ToLower(pat)) {
-				matched = append(matched, hn)
-			}
-		}
-		doc["matchedHosts"] = matched
-		items = append(items, doc)
+		items = append(items, normalizeDynamicGroupReadDoc(id, doc, activeHosts))
 	}
 	if err := rows.Err(); err != nil {
 		httpx.InternalError(w, err)
