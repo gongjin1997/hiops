@@ -16,7 +16,10 @@ import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { usePermissions } from "@/lib/auth";
 import { envHref, normalizeEnvClass, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
-import { useAction, errorText } from "@/lib/query/action";
+import { useAction } from "@/lib/query/action";
+import { queryTags, ruleRows } from "../gatewayFields";
+import M from "../gatewayMessages.json";
+import { useGatewaySave } from "../useGatewaySave";
 import {
   gatewayApi,
   gatewayKeys,
@@ -38,6 +41,10 @@ const UNGROUPED = "__none__";
 
 export function ApiListPage() {
   const env = useRequiredEnvId();
+  return <Rules key={env} env={env} />;
+}
+
+function Rules({ env }: { env: string }) {
   const perms = usePermissions(env);
   const { env: envObj } = useCurrentEnvironment();
   const isProd = normalizeEnvClass(envObj?.class) === "production";
@@ -208,7 +215,7 @@ export function ApiListPage() {
       </Pane>
 
       {canWrite && drawer && (
-        <RuleDrawer env={env} rule={drawer.rule} onClose={() => setDrawer(null)} />
+        <RuleDrawer key={drawer.rule?.id} env={env} rule={drawer.rule} onClose={() => setDrawer(null)} />
       )}
     </SplitCard>
   );
@@ -235,15 +242,13 @@ interface RuleFormValues {
 
 function RuleDrawer({ env, rule, onClose }: { env: string; rule?: GatewayRule; onClose: () => void }) {
   const [form] = Form.useForm<RuleFormValues>();
-  const [dirty, setDirty] = useState(false);
-  const [formError, setFormError] = useState<string>();
   const upstreams = useGatewayUpstreams(env);
   const routers = useGatewayRouters(env);
   const apps = useGatewayApps(env);
   const isLimit = Form.useWatch("isLimit", form);
   const editing = !!rule;
 
-  const save = useAction(
+  const save = useGatewaySave(form,
     (v: RuleFormValues) => {
       const body: GatewayRuleInput = {
         name: v.name.trim(),
@@ -252,16 +257,14 @@ function RuleDrawer({ env, rule, onClose }: { env: string; rule?: GatewayRule; o
         routerId: v.routerId ?? "",
         method: v.method,
         path: (v.path ?? "").trim(),
-        queryKeys: (v.queryKeys ?? []).map((k) => k.trim()).filter(Boolean),
+        queryKeys: queryTags(v.queryKeys).map(({ key }) => key),
         strictQueryKeys: v.strictQueryKeys,
-        parameters: (v.parameters ?? [])
-          .filter((p) => (p?.source ?? "").trim() || (p?.target ?? "").trim() || (p?.name ?? "").trim())
-          .map((p) => ({
-            type: p.type || "query",
-            source: p.source?.trim(),
-            target: p.target?.trim(),
-            value: p.value?.trim(),
-          })),
+        parameters: ruleRows(v.parameters).map(({ row: p }) => ({
+          type: p.type || "query",
+          source: p.source?.trim(),
+          target: p.target?.trim(),
+          value: p.value?.trim(),
+        })),
         description: (v.description ?? "").trim(),
         isLimit: v.isLimit,
         perMinute: v.perMinute ?? 1000,
@@ -277,19 +280,9 @@ function RuleDrawer({ env, rule, onClose }: { env: string; rule?: GatewayRule; o
     {
       success: editing ? R.saved : R.created,
       invalidate: [gatewayKeys.rules(env), ...(rule ? [gatewayKeys.rule(env, rule.id)] : [])],
-      errorToast: false,
-      onSuccess: onClose,
+      onClose,
     },
   );
-
-  const handleFinish = (v: RuleFormValues) => {
-    if (!v.service && !v.routerId) {
-      setFormError(R.form.needUpstreamOrRouter);
-      return;
-    }
-    setFormError(undefined);
-    save.mutate(v);
-  };
 
   const upstreamList = upstreams.data?.items ?? [];
 
@@ -298,15 +291,11 @@ function RuleDrawer({ env, rule, onClose }: { env: string; rule?: GatewayRule; o
       open
       size={720}
       title={rule ? R.edit(rule.name) : R.create}
-      onClose={onClose}
-      onSubmit={() => form.submit()}
-      submitting={save.isPending}
+      {...save.drawerProps}
       submitText={editing ? A.common.save : A.common.create}
-      error={formError ?? (save.error ? errorText(save.error) : undefined)}
-      dirty={dirty}
     >
       <Form
-        form={form}
+        {...save.formProps}
         layout="vertical"
         initialValues={{
           name: rule?.name ?? "",
@@ -319,15 +308,13 @@ function RuleDrawer({ env, rule, onClose }: { env: string; rule?: GatewayRule; o
           description: rule?.description ?? "",
           queryKeys: rule?.queryKeys ?? [],
           strictQueryKeys: rule?.strictQueryKeys ?? false,
-          parameters: rule?.parameters ?? [],
+          parameters: (rule?.parameters ?? []).map(p => ({ ...p, type: p?.type ?? "query" })),
           isLimit: rule?.isLimit ?? true,
           perMinute: rule?.perMinute ?? 1000,
           perHour: rule?.perHour ?? 6000,
           perDay: rule?.perDay ?? 10000,
           needAuthorize: rule?.needAuthorize ?? false,
         }}
-        onFinish={handleFinish}
-        onValuesChange={() => setDirty(true)}
       >
         <VStack gap={20}>
           <VStack gap={8}>
@@ -348,7 +335,11 @@ function RuleDrawer({ env, rule, onClose }: { env: string; rule?: GatewayRule; o
                   options={(apps.data?.applications ?? []).map((a) => ({ value: a.slug, label: a.name || a.slug }))}
                 />
               </Form.Item>
-              <Form.Item name="service" label={R.form.upstream}>
+              <Form.Item name="service" label={R.form.upstream} dependencies={["routerId"]}
+                rules={[({ getFieldValue }) => ({
+                  validator: (_, value) => value || getFieldValue("routerId")
+                    ? Promise.resolve() : Promise.reject(new Error(R.form.needUpstreamOrRouter)),
+                })]}>
                 <Select
                   allowClear
                   showSearch
@@ -392,26 +383,28 @@ function RuleDrawer({ env, rule, onClose }: { env: string; rule?: GatewayRule; o
               <Switch />
             </Form.Item>
             <Form.List name="parameters">
-              {(fields, { add, remove: removeRow }) => (
+              {(fields, { add, remove: removeRow }, { errors }) => (
                 <VStack gap={8}>
                   {fields.map(({ key, name }) => (
-                    <div key={key} className={s.kvRow}>
-                      <Form.Item name={[name, "type"]} noStyle initialValue="query">
+                    <div key={key} className={s.paramRow} role="group" aria-label={M.row.replace("{n}", String(name + 1))}>
+                      <Form.Item name={[name, "type"]} label={R.form.paramType}>
                         <Select options={Object.entries(R.form.paramTypes).map(([value, label]) => ({ value, label }))} />
                       </Form.Item>
-                      <Form.Item name={[name, "source"]} noStyle>
-                        <Input placeholder={R.form.paramSource} spellCheck={false} />
+                      <Form.Item name={[name, "source"]} label={R.form.paramSource}>
+                        <Input spellCheck={false} />
                       </Form.Item>
-                      <Form.Item name={[name, "target"]} noStyle>
-                        <Input placeholder={R.form.paramTarget} spellCheck={false} />
+                      <Form.Item name={[name, "target"]} label={R.form.paramTarget}>
+                        <Input spellCheck={false} />
                       </Form.Item>
-                      <Button type="text" danger icon={<Trash2 size={14} aria-hidden />} onClick={() => removeRow(name)} aria-label={A.common.delete} />
+                      <Button type="text" danger icon={<Trash2 size={14} aria-hidden />} onClick={() => removeRow(name)} aria-label={M.remove.replace("{n}", String(name + 1))} />
                     </div>
                   ))}
                   <div>
-                    <Button size="small" icon={<Plus size={14} aria-hidden />} onClick={() => add({ type: "query", source: "", target: "" })}>
+                    <Button size="small" aria-invalid={!!errors.length} aria-describedby={errors.length ? "mapping-errors" : undefined}
+                      icon={<Plus size={14} aria-hidden />} onClick={() => add({ type: "query", source: "", target: "" })}>
                       {R.form.addParam}
                     </Button>
+                    {!!errors.length && <div id="mapping-errors" role="alert" className={s.listError}>{errors}</div>}
                   </div>
                 </VStack>
               )}

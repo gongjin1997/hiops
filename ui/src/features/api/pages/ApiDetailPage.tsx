@@ -30,6 +30,7 @@ import {
   type GatewayParameter,
   type GatewayRule,
 } from "../api";
+import { useGatewaySave } from "../useGatewaySave";
 import s from "../api.module.css";
 
 const A = msg.api;
@@ -72,7 +73,7 @@ export function ApiDetailPage() {
           ]}
         />
       </Pane>
-      <Pane>
+      <Pane className={active === "auth" ? s.authPane : undefined}>
         <CardTabs
           label={rule.name}
           active={active}
@@ -83,9 +84,9 @@ export function ApiDetailPage() {
             { key: "test", label: D.tabs.test, to: `${base}/test` },
           ]}
         />
-        <VStack gap={24} pad="content" scroll fill>
+        <VStack gap={24} pad="content" scroll fill className={active === "auth" ? s.authPanel : undefined}>
           {active === "overview" && <OverviewTab rule={rule} query={detail} />}
-          {active === "auth" && <AuthTab env={env} rule={rule} canWrite={canWrite} />}
+          {active === "auth" && <AuthTab key={JSON.stringify([env, id, canWrite])} env={env} rule={rule} canWrite={canWrite} />}
           {active === "monitor" && <MonitorTab monitor={monitor} />}
           {active === "test" && <TestTab env={env} rule={rule} />}
         </VStack>
@@ -157,27 +158,26 @@ function AuthTab({ env, rule, canWrite }: { env: string; rule: GatewayRule; canW
     () => (rule.authAppIds ?? []).map((e) => e?.appid ?? "").filter(Boolean),
     [rule.authAppIds],
   );
-  useEffect(() => {
-    form.setFieldsValue({ needAuthorize: rule.needAuthorize, authAppIds: initialApps });
-  }, [form, rule.needAuthorize, initialApps]);
-
-  const save = useAction(
+  const save = useGatewaySave(form,
     (v: { needAuthorize: boolean; authAppIds: string[] }) =>
       gatewayApi.updateRuleAuth(env, rule.id, {
         needAuthorize: v.needAuthorize,
         authAppIds: v.authAppIds ?? [],
         authServiceAccounts: [],
       }),
-    { success: D.auth.saved, invalidate: [gatewayKeys.rule(env, rule.id), gatewayKeys.rules(env)], errorToast: false },
+    { success: D.auth.saved, invalidate: [gatewayKeys.rule(env, rule.id), gatewayKeys.rules(env)] },
   );
+  useEffect(() => {
+    if (!save.dirty && !save.submitting) form.setFieldsValue({ needAuthorize: rule.needAuthorize, authAppIds: initialApps });
+  }, [form, rule.needAuthorize, initialApps, save.dirty, save.submitting]);
 
   const appOptions = (apps.data?.applications ?? []).map((a) => ({ value: a.slug, label: a.name || a.slug }));
   const needAuth = Form.useWatch("needAuthorize", form);
 
   return (
     <VStack gap={16}>
-      {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
-      <Form form={form} layout="vertical" disabled={!canWrite} onFinish={(v) => save.mutate(v)}>
+      <Form {...save.formProps} layout="vertical" disabled={!canWrite || save.submitting}
+        onFinish={canWrite ? save.formProps.onFinish : undefined}>
         <Form.Item name="needAuthorize" label={D.auth.needAuthorize} valuePropName="checked" extra={D.auth.needAuthorizeHint}>
           <Switch />
         </Form.Item>
@@ -186,9 +186,10 @@ function AuthTab({ env, rule, canWrite }: { env: string; rule: GatewayRule; canW
             <Select mode="multiple" showSearch optionFilterProp="label" placeholder={D.auth.appsPlaceholder} options={appOptions} />
           </Form.Item>
         )}
+        {canWrite && save.error}
         {canWrite && (
           <FormActions>
-            <Button type="primary" htmlType="submit" loading={save.isPending}>{D.auth.save}</Button>
+            <Button type="primary" htmlType="submit" loading={save.submitting}>{D.auth.save}</Button>
           </FormActions>
         )}
       </Form>

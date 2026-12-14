@@ -4,3 +4,29 @@
 .section { display: flex; flex-direction: column; gap: var(--hi-space-12); }
 .kvRow { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: var(--hi-space-8); align-items: center; }
 .sidePad { padding: var(--hi-space-16) var(--hi-space-24); }
+
+.paramRow {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  gap: var(--hi-space-8);
+  align-items: start;
+  padding-top: var(--hi-space-12);
+  border-top: 1px solid var(--hi-color-split);
+}
+.paramRow > button { margin-top: var(--hi-space-32); }
+.listError { margin-top: var(--hi-space-4); color: var(--hi-color-error); font-size: var(--hi-font-size-sm); }
+@media (max-width: 48rem) {
+  .paramRow { grid-template-columns: minmax(0, 1fr) auto; }
+  .paramRow > div { grid-column: 1; }
+  .paramRow > button { grid-area: 1 / 2; }
+}
+
+/* 表单级提示在操作行上方，给编号复制及手动回退留出整行。 */
+div:has(> .drawerNotice) { flex-wrap: wrap; }
+.drawerNotice { flex: 0 0 100%; min-width: 0; }
+.feedback { display: block; overflow-wrap: anywhere; border-radius: var(--hi-radius-xs); }
+.help, .extra { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
+form :has(> .help) + .extra { display: none; }
+@media (width < 48rem), (height < 40rem) {
+  .authPane.authPane, .authPane .authPanel { flex: none; overflow: visible; }
+}

@@ -14,7 +14,8 @@ import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { usePermissions } from "@/lib/auth";
 import { envHref, normalizeEnvClass, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
-import { useAction, errorText } from "@/lib/query/action";
+import { useAction } from "@/lib/query/action";
+import { useGatewaySave } from "../useGatewaySave";
 import {
   gatewayApi,
   gatewayKeys,
@@ -43,7 +44,7 @@ export function RoutesPage({ tab }: { tab: "routers" | "upstreams" }) {
           { key: "upstreams", label: RT.tabs.upstreams, to: `${base}/upstreams` },
         ]}
       />
-      {tab === "routers" ? <RoutersTab env={env} /> : <UpstreamsTab env={env} />}
+      {tab === "routers" ? <RoutersTab key={env} env={env} /> : <UpstreamsTab key={env} env={env} />}
     </PageCard>
   );
 }
@@ -129,27 +130,25 @@ function RoutersTab({ env }: { env: string }) {
         noMatch={list.filtered && { title: RT.routers.noMatch, onClear: list.reset }}
         ariaLabel={RT.tabs.routers}
       />
-      {canWrite && drawer && <RouterDrawer env={env} item={drawer.item} onClose={() => setDrawer(null)} />}
+      {canWrite && drawer && <RouterDrawer key={drawer.item?.id} env={env} item={drawer.item} onClose={() => setDrawer(null)} />}
     </>
   );
 }
 
 function RouterDrawer({ env, item, onClose }: { env: string; item?: GatewayRouter; onClose: () => void }) {
   const [form] = Form.useForm<GatewayRouterInput>();
-  const [dirty, setDirty] = useState(false);
-  const save = useAction(
+  const save = useGatewaySave(form,
     (v: GatewayRouterInput) => {
       const body: GatewayRouterInput = { name: v.name.trim(), urlType: v.urlType, domainName: v.domainName.trim(), isDefault: !!v.isDefault };
       return item ? gatewayApi.updateRouter(env, item.id, body) : gatewayApi.createRouter(env, body);
     },
-    { success: item ? RT.routers.saved : RT.routers.created, invalidate: [gatewayKeys.routers(env)], errorToast: false, onSuccess: onClose },
+    { success: item ? RT.routers.saved : RT.routers.created, invalidate: [gatewayKeys.routers(env)], onClose },
   );
   return (
-    <FormDrawer open title={item ? RT.routers.edit(item.name) : RT.routers.create} onClose={onClose} onSubmit={() => form.submit()}
-      submitting={save.isPending} submitText={item ? A.common.save : A.common.create} error={save.error ? errorText(save.error) : undefined} dirty={dirty}>
-      <Form form={form} layout="vertical"
-        initialValues={{ name: item?.name ?? "", urlType: item?.urlType ?? "https", domainName: item?.domainName ?? "", isDefault: item?.isDefault ?? false }}
-        onFinish={(v) => save.mutate(v)} onValuesChange={() => setDirty(true)}>
+    <FormDrawer open {...save.drawerProps} title={item ? RT.routers.edit(item.name) : RT.routers.create}
+      submitText={item ? A.common.save : A.common.create}>
+      <Form {...save.formProps} layout="vertical"
+        initialValues={{ name: item?.name ?? "", urlType: item?.urlType ?? "https", domainName: item?.domainName ?? "", isDefault: item?.isDefault ?? false }}>
         <Form.Item name="name" label={RT.routers.name} rules={[{ required: true, whitespace: true, message: RT.routers.nameRequired }]}>
           <Input maxLength={128} autoFocus={!item} />
         </Form.Item>
@@ -248,16 +247,14 @@ function UpstreamsTab({ env }: { env: string }) {
         noMatch={list.filtered && { title: RT.upstreams.noMatch, onClear: list.reset }}
         ariaLabel={RT.tabs.upstreams}
       />
-      {canWrite && drawer && <UpstreamDrawer env={env} item={drawer.item} onClose={() => setDrawer(null)} />}
+      {canWrite && drawer && <UpstreamDrawer key={drawer.item?.id} env={env} item={drawer.item} onClose={() => setDrawer(null)} />}
     </>
   );
 }
 
 function UpstreamDrawer({ env, item, onClose }: { env: string; item?: GatewayUpstream; onClose: () => void }) {
   const [form] = Form.useForm<GatewayUpstreamInput>();
-  const [dirty, setDirty] = useState(false);
-  const confirm = useConfirm();
-  const save = useAction(
+  const save = useGatewaySave(form,
     (v: GatewayUpstreamInput) => {
       const body: GatewayUpstreamInput = {
         alias: v.alias.trim(),
@@ -270,26 +267,23 @@ function UpstreamDrawer({ env, item, onClose }: { env: string; item?: GatewayUps
       };
       return item ? gatewayApi.updateUpstream(env, item.id, body) : gatewayApi.createUpstream(env, body);
     },
-    { success: item ? RT.upstreams.saved : RT.upstreams.created, invalidate: [gatewayKeys.upstreams(env)], errorToast: false, onSuccess: onClose },
-  );
-
-  const handleFinish = (v: GatewayUpstreamInput) => {
-    if (item) {
-      void confirm({
+    {
+      success: item ? RT.upstreams.saved : RT.upstreams.created,
+      invalidate: [gatewayKeys.upstreams(env)],
+      onClose,
+      lockedAlias: !!item,
+      confirm: item ? {
         title: RT.upstreams.updateConfirmTitle(item.name),
         content: RT.upstreams.updateConfirmBody,
         okText: A.common.save,
-        onOk: () => save.mutateAsync(v),
-      });
-      return;
-    }
-    save.mutate(v);
-  };
+      } : undefined,
+    },
+  );
 
   return (
-    <FormDrawer open title={item ? RT.upstreams.edit(item.name) : RT.upstreams.create} onClose={onClose} onSubmit={() => form.submit()}
-      submitting={save.isPending} submitText={item ? A.common.save : A.common.create} error={save.error ? errorText(save.error) : undefined} dirty={dirty}>
-      <Form form={form} layout="vertical"
+    <FormDrawer open {...save.drawerProps} title={item ? RT.upstreams.edit(item.name) : RT.upstreams.create}
+      submitText={item ? A.common.save : A.common.create}>
+      <Form {...save.formProps} layout="vertical"
         initialValues={{
           alias: item?.alias ?? "",
           name: item?.name ?? "",
@@ -298,10 +292,9 @@ function UpstreamDrawer({ env, item, onClose }: { env: string; item?: GatewayUps
           healthCheckPath: item?.healthCheckPath ?? "",
           description: item?.description ?? "",
           enabled: item?.enabled ?? true,
-        }}
-        onFinish={handleFinish} onValuesChange={() => setDirty(true)}>
+        }}>
         <Form.Item name="alias" label={RT.upstreams.alias} extra={RT.upstreams.aliasHint} rules={[{ required: true, whitespace: true, message: RT.upstreams.aliasRequired }]}>
-          <Input maxLength={64} disabled={!!item} spellCheck={false} />
+          <Input maxLength={64} disabled={!!item || save.submitting} spellCheck={false} />
         </Form.Item>
         <Form.Item name="name" label={RT.upstreams.name} rules={[{ required: true, whitespace: true, message: RT.upstreams.nameRequired }]}>
           <Input maxLength={150} autoFocus={!item} />
