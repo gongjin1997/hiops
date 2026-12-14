@@ -6,7 +6,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -21,6 +23,7 @@ import (
 )
 
 func init() {
+	registerLabelMasterContracts()
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "config_center_v1",
 		Schemas: map[string]any{
@@ -52,6 +55,94 @@ func init() {
 	})
 }
 
+// Environment names a target within the project selected by the route.
+type ConfigLabelCreateRequest struct {
+	Name        string `json:"name" label:"标签名称" required:"true" minLength:"1" pattern:"\\S"`
+	Environment string `json:"environment" label:"目标环境"`
+	Description string `json:"description" label:"说明"`
+}
+
+type ConfigLabelCreateResponse struct {
+	ConfigLabelCreateRequest
+	ID              string `json:"id" label:"标签编号"`
+	ConfID          string `json:"confId" label:"配置标签编号"`
+	AppID           string `json:"appId" label:"应用编号"`
+	LastUpdatedBy   string `json:"lastUpdatedBy" label:"更新人编号"`
+	LastUpdatedDate string `json:"lastUpdatedDate" label:"更新时间"`
+}
+
+type MasterDataWriteRequest struct {
+	SourceName  string `json:"sourceName" label:"基础数据名称" required:"true" minLength:"1" pattern:"\\S"`
+	SourceType  string `json:"sourceType" label:"基础数据类型" required:"true" minLength:"1" pattern:"\\S"`
+	ParentID    string `json:"parentId" label:"上级节点编号"`
+	Code        string `json:"code" label:"编码"`
+	Description string `json:"description" label:"说明"`
+}
+
+type MasterDataWriteResponse struct {
+	MasterDataWriteRequest
+	ID             string `json:"id" label:"节点编号"`
+	SourceID       string `json:"sourceId" label:"基础数据编号"`
+	SourceParentID string `json:"sourceParentId" label:"上级基础数据编号"`
+	AppID          string `json:"appId" label:"应用编号"`
+	UpdatedBy      string `json:"updatedBy" label:"更新人编号"`
+	CreateDate     string `json:"createDate" label:"写入时间"`
+}
+
+// Reflect once so POST and PUT share the same component names and the
+// existing read model stays independent of the actual write response.
+func registerLabelMasterContracts() {
+	schemas := map[string]any{}
+	for _, req := range []any{ConfigLabelCreateRequest{}, MasterDataWriteRequest{}} {
+		openapi.ReflectSchema(req, schemas)
+	}
+	// A fresh request decodes null into the zero string. Limit this union
+	// to optional inputs: the stored document and response contain strings.
+	optionalText := func(model, description string, names ...string) {
+		schema := schemas[model].(map[string]any)
+		schema["additionalProperties"] = false
+		properties := schema["properties"].(map[string]any)
+		for _, name := range names {
+			field := properties[name].(map[string]any)
+			field["type"] = []string{"string", "null"}
+			field["description"] = description
+		}
+	}
+	const emptyText = "省略、传入 null 或空字符串时均保存为空字符串。"
+	optionalText("ConfigLabelCreateRequest", emptyText, "environment", "description")
+	optionalText("MasterDataWriteRequest", emptyText+"PUT 更新时这三种输入都会清空原值。", "parentId", "code", "description")
+	openapi.ReflectSchema(ConfigLabelCreateResponse{}, schemas)
+	openapi.ReflectSchema(MasterDataWriteResponse{}, schemas)
+	for name, date := range map[string]string{"ConfigLabelCreateResponse": "lastUpdatedDate", "MasterDataWriteResponse": "createDate"} {
+		model := schemas[name].(map[string]any)
+		fields := model["properties"].(map[string]any)
+		model["required"] = slices.Sorted(maps.Keys(fields))
+		fields[date].(map[string]any)["format"] = "date-time"
+	}
+	const base = "/environments/{project}"
+	openapi.RegisterFragment(openapi.Fragment{
+		Name:    "config_label_master_writes",
+		Schemas: schemas,
+		Operations: map[string]openapi.OperationOverride{
+			"POST " + base + "/config-center/labels": {RequestSchema: "ConfigLabelCreateRequest", ResponseSchema: "ConfigLabelCreateResponse", SuccessStatus: "201"},
+			"POST " + base + "/master-data":          {RequestSchema: "MasterDataWriteRequest", ResponseSchema: "MasterDataWriteResponse", SuccessStatus: "201"},
+			"PUT " + base + "/master-data/{id}":      {RequestSchema: "MasterDataWriteRequest", ResponseSchema: "MasterDataWriteResponse"},
+		},
+	})
+}
+
+// Preserve existing trimming and free-form types. Reject invalid PostgreSQL
+// text before it reaches the JSONB write, without reflecting user values.
+func labelMasterField(fe *httpx.FieldErrors, field, label, value string, required bool) string {
+	value = strings.TrimSpace(value)
+	if required && value == "" {
+		fe.Add(field, label+"必填")
+	} else if !isValidConfigItemPGText(value) {
+		fe.Add(field, label+"包含无效字符")
+	}
+	return value
+}
+
 // V1API exposes canonical /api/v1/environments/{project}/config-center/* and /master-data* (P5-08).
 type V1API struct {
 	ControlDB         *sql.DB
@@ -68,7 +159,7 @@ func (a V1API) RegisterRoutes(m *http.ServeMux) {
 		return
 	}
 	p := "/environments/{project}"
-	reg := func(method, sub, permission, summary string, h http.HandlerFunc) {
+	register := func(method, sub, permission, summary string, h http.HandlerFunc, request, response any) {
 		httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, httpx.RouteSpec{
 			Method:     method,
 			Pattern:    p + sub,
@@ -77,11 +168,16 @@ func (a V1API) RegisterRoutes(m *http.ServeMux) {
 			EnvParam:   "project",
 			Tag:        "config",
 			Summary:    summary,
+			Request:    request,
+			Response:   response,
 		}, h)
+	}
+	reg := func(method, sub, permission, summary string, h http.HandlerFunc) {
+		register(method, sub, permission, summary, h, nil, nil)
 	}
 	// Config Center labels
 	reg(http.MethodGet, "/config-center/labels", perm.PermConfigItemRead, "查询配置中心标签分组", a.handleListLabels)
-	reg(http.MethodPost, "/config-center/labels", perm.PermConfigItemWrite, "新建配置中心标签分组", a.handleCreateLabel)
+	register(http.MethodPost, "/config-center/labels", perm.PermConfigItemWrite, "新建配置中心标签分组", a.handleCreateLabel, ConfigLabelCreateRequest{}, ConfigLabelCreateResponse{})
 	reg(http.MethodDelete, "/config-center/labels/{id}", perm.PermConfigItemWrite, "删除配置中心标签分组", a.handleDeleteLabel)
 
 	// Config Center items, history & encrypted reveal
@@ -97,8 +193,8 @@ func (a V1API) RegisterRoutes(m *http.ServeMux) {
 	reg(http.MethodGet, "/master-data", perm.PermConfigItemRead, "查询环境基础数据（企业/区域/安全域）", func(w http.ResponseWriter, r *http.Request) {
 		masterdata.ServePaged(w, r, a.ProjectAuth, a.OpenEnvDB)
 	})
-	reg(http.MethodPost, "/master-data", perm.PermConfigMasterdataWrite, "新建基础数据节点", a.handleUpsertMasterData)
-	reg(http.MethodPut, "/master-data/{id}", perm.PermConfigMasterdataWrite, "更新基础数据节点", a.handleUpsertMasterData)
+	register(http.MethodPost, "/master-data", perm.PermConfigMasterdataWrite, "新建基础数据节点", a.handleUpsertMasterData, MasterDataWriteRequest{}, MasterDataWriteResponse{})
+	register(http.MethodPut, "/master-data/{id}", perm.PermConfigMasterdataWrite, "更新基础数据节点", a.handleUpsertMasterData, MasterDataWriteRequest{}, MasterDataWriteResponse{})
 	reg(http.MethodDelete, "/master-data/{id}", perm.PermConfigMasterdataWrite, "删除基础数据节点", a.handleDeleteMasterData)
 }
 
@@ -174,31 +270,28 @@ func (a V1API) handleCreateLabel(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	var in struct {
-		Name        string `json:"name"`
-		Environment string `json:"environment"`
-		Description string `json:"description"`
-	}
+	var in ConfigLabelCreateRequest
 	if !httpx.DecodeLimit(w, r, &in, 32<<10) {
 		return
 	}
-	in.Name = strings.TrimSpace(in.Name)
-	if in.Name == "" {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "配置标签名称必填")
+	var fe httpx.FieldErrors
+	in.Name = labelMasterField(&fe, "name", "配置标签名称", in.Name, true)
+	in.Environment = labelMasterField(&fe, "environment", "目标环境", in.Environment, false)
+	in.Description = labelMasterField(&fe, "description", "说明", in.Description, false)
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	id := store.UID()
-	payload := map[string]any{
-		"confId":          id,
-		"id":              id,
-		"name":            in.Name,
-		"environment":     strings.TrimSpace(in.Environment),
-		"description":     strings.TrimSpace(in.Description),
-		"appId":           appID,
-		"lastUpdatedBy":   actor.ID,
-		"lastUpdatedDate": time.Now().UTC().Format(time.RFC3339),
+	payload := ConfigLabelCreateResponse{
+		ConfigLabelCreateRequest: in, ID: id, ConfID: id, AppID: appID,
+		LastUpdatedBy: actor.ID, LastUpdatedDate: time.Now().UTC().Format(time.RFC3339),
 	}
-	raw, _ := json.Marshal(payload)
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
 	if _, err := envDB.ExecContext(r.Context(), `INSERT INTO config_labels(id, payload) VALUES($1, $2::jsonb)`, id, string(raw)); err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -935,45 +1028,53 @@ func (a V1API) handleUpsertMasterData(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	var in struct {
-		SourceType  string `json:"sourceType"`
-		SourceName  string `json:"sourceName"`
-		ParentID    string `json:"parentId"`
-		Code        string `json:"code"`
-		Description string `json:"description"`
-	}
+	var in MasterDataWriteRequest
 	if !httpx.DecodeLimit(w, r, &in, 64<<10) {
 		return
 	}
-	in.SourceName = strings.TrimSpace(in.SourceName)
-	in.SourceType = strings.TrimSpace(in.SourceType)
-	if in.SourceName == "" || in.SourceType == "" {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "基础数据类型（sourceType）与名称（sourceName）必填")
+	var fe httpx.FieldErrors
+	in.SourceName = labelMasterField(&fe, "sourceName", "基础数据名称", in.SourceName, true)
+	in.SourceType = labelMasterField(&fe, "sourceType", "基础数据类型", in.SourceType, true)
+	in.ParentID = labelMasterField(&fe, "parentId", "上级节点编号", in.ParentID, false)
+	in.Code = labelMasterField(&fe, "code", "编码", in.Code, false)
+	in.Description = labelMasterField(&fe, "description", "说明", in.Description, false)
+	id := labelMasterField(&fe, "id", "基础数据编号", r.PathValue("id"), r.Method == http.MethodPut)
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
-	id := strings.TrimSpace(r.PathValue("id"))
 	status := http.StatusOK
-	if id == "" {
+	if r.Method == http.MethodPost {
 		id = store.UID()
 		status = http.StatusCreated
 	}
-	payload := map[string]any{
-		"sourceId":       id,
-		"id":             id,
-		"sourceType":     in.SourceType,
-		"sourceName":     in.SourceName,
-		"sourceParentId": strings.TrimSpace(in.ParentID),
-		"parentId":       strings.TrimSpace(in.ParentID),
-		"code":           strings.TrimSpace(in.Code),
-		"description":    strings.TrimSpace(in.Description),
-		"appId":          appID,
-		"updatedBy":      actor.ID,
-		"createDate":     time.Now().UTC().Format(time.RFC3339),
+	payload := MasterDataWriteResponse{
+		MasterDataWriteRequest: in, SourceID: id, ID: id, SourceParentID: in.ParentID,
+		AppID: appID, UpdatedBy: actor.ID, CreateDate: time.Now().UTC().Format(time.RFC3339),
 	}
-	raw, _ := json.Marshal(payload)
-	if _, err := envDB.ExecContext(r.Context(), `INSERT INTO config_master_data(id, payload) VALUES($1, $2::jsonb)
-ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload`, id, string(raw)); err != nil {
+	raw, err := json.Marshal(payload)
+	if err != nil {
 		httpx.InternalError(w, err)
+		return
+	}
+	// Enforce explicit ownership in the upsert itself. Older local rows may
+	// lack ownership fields or use the alternate application spelling.
+	result, err := envDB.ExecContext(r.Context(), `INSERT INTO config_master_data AS current_node(id, payload) VALUES($1, $2::jsonb)
+ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload
+ WHERE COALESCE(current_node.payload->'appId','null') IN ('null','""',EXCLUDED.payload->'appId')
+ AND COALESCE(current_node.payload->'appid','null') IN ('null','""',EXCLUDED.payload->'appId')
+ AND COALESCE(current_node.payload->'envId','null') IN ('null','""',to_jsonb($3::text))
+ AND COALESCE(current_node.payload->'environmentId','null') IN ('null','""',to_jsonb($3::text))
+ AND COALESCE(current_node.payload->'projectId','null') IN ('null','""',to_jsonb($3::text))`, id, string(raw), envID)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		httpx.InternalError(w, err)
+		return
+	} else if n == 0 {
+		httpx.Fail(w, http.StatusNotFound, "基础数据节点不存在")
 		return
 	}
 	a.recordAudit(r.Context(), envID, actor, "config.master_data.save", id, map[string]any{"sourceType": in.SourceType, "sourceName": in.SourceName})
