@@ -232,12 +232,12 @@ export const useSoftwarePackages = (env: string) =>
     select: (d) => itemsOf(d),
   });
 
-export const uploadSoftwarePackage = (env: string, name: string, version: string, file: File) => {
+export const uploadSoftwarePackage = (env: string, name: string, version: string, file: File, signal?: AbortSignal) => {
   const fd = new FormData();
   fd.append("name", name);
   fd.append("version", version);
   fd.append("file", file);
-  return api.post<SoftwareArtifact>(envApi(env, "/artifacts"), fd);
+  return api.post<SoftwareArtifact>(envApi(env, "/artifacts"), fd, { signal });
 };
 
 export const softwareDownloadUrl = (env: string, id: string) => apiUrl(envApi(env, `/artifacts/${enc(id)}/download`));

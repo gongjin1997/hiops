@@ -1,48 +1,37 @@
 // 软件仓库（DESIGN.md 7.10，P1）：管理不可覆盖的发布软件包制品，支持 multipart 上传、SHA-256 复制与下载。
-import { useMemo, useRef, useState } from "react";
-import { App as AntdApp, Button, Form, Input } from "antd";
+import { useMemo, useState } from "react";
+import { App as AntdApp, Button } from "antd";
 import { Upload } from "lucide-react";
 import { msg } from "@/i18n";
 import { Card } from "@/components/Card/Card";
 import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
 import { Bytes, CopyText, Mono } from "@/components/Display/Display";
-import { HStack, Label, VStack } from "@/components/Layout/Layout";
-import { FormDrawer } from "@/components/Overlay/Forms";
+import { Notice } from "@/components/Notice/Notice";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
-import { usePermissions } from "@/lib/auth";
+import { useMe, usePermissions } from "@/lib/auth";
 import { useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
-import { useAction } from "@/lib/query/action";
-import { opsKeys, softwareDownloadUrl, uploadSoftwarePackage, useSoftwarePackages, type SoftwareArtifact } from "../api";
-import s from "../ops.module.css";
+import { softwareDownloadUrl, useSoftwarePackages, type SoftwareArtifact } from "../api";
+import { PackageUploadDrawer } from "../PackageUploadDrawer";
+import t from "../i18n/zh-CN/packageUpload.json";
 
 const P = msg.ops.packages;
 
 export function PackagesPage() {
   const env = useRequiredEnvId();
+  const me = useMe();
   const perms = usePermissions(env);
+  const canWrite = !!me.data?.user.id && !me.error && !perms.error && perms.all("ops.record:read", "ops.software:write");
+  return <Warehouse key={JSON.stringify([env, me.data?.user.id, canWrite])} env={env} canWrite={canWrite} />;
+}
+
+function Warehouse({ env, canWrite }: { env: string; canWrite: boolean }) {
   const { message } = AntdApp.useApp();
-  const canWrite = perms.has("ops.software:write");
   const list = useListState();
-  const fileRef = useRef<HTMLInputElement>(null);
 
   const query = useSoftwarePackages(env);
   const [uploadOpen, setUploadOpen] = useState(false);
-  const [file, setFile] = useState<File | null>(null);
-  const [form] = Form.useForm<{ name: string; version: string }>();
-
-  const upload = useAction(
-    ({ name, version, f }: { name: string; version: string; f: File }) => uploadSoftwarePackage(env, name, version, f),
-    {
-      invalidate: [opsKeys.packages(env)],
-      success: P.uploaded,
-      onSuccess: () => {
-        setUploadOpen(false);
-        setFile(null);
-        form.resetFields();
-      },
-    },
-  );
+  const [saved, setSaved] = useState<{ id: string; filter: string }>();
 
   const rows = useMemo(() => {
     const kw = list.q.trim().toLowerCase();
@@ -69,15 +58,6 @@ export function PackagesPage() {
     },
   ];
 
-  const handleSubmit = async () => {
-    const v = await form.validateFields();
-    if (!file) {
-      void message.error(P.needFile);
-      return;
-    }
-    await upload.mutateAsync({ name: v.name.trim(), version: v.version.trim(), f: file });
-  };
-
   return (
     <Card fill>
       <Toolbar
@@ -89,20 +69,16 @@ export function PackagesPage() {
         refreshing={query.isFetching}
         actions={
           canWrite ? (
-            <Button
-              type="primary"
-              icon={<Upload size={15} />}
-              onClick={() => {
-                form.resetFields();
-                setFile(null);
-                setUploadOpen(true);
-              }}
-            >
+            <Button type="primary" icon={<Upload size={15} />} onClick={() => { message.destroy("package-upload"); setUploadOpen(true); }}>
               {P.upload}
             </Button>
           ) : undefined
         }
       />
+      {list.filtered && saved?.filter === list.q && !rows.some(row => row.id === saved.id) &&
+        <Notice action={<Button type="link" size="small" onClick={list.reset}>{msg.common.clearFilters}</Button>}>
+          {t.hidden}
+        </Notice>}
       <DataTable<SoftwareArtifact>
         columns={cols}
         data={rows}
@@ -111,34 +87,13 @@ export function PackagesPage() {
         empty={list.filtered ? { title: P.noMatch } : { title: P.empty, description: P.emptyDesc }}
       />
 
-      <FormDrawer
-        open={uploadOpen}
-        title={P.uploadTitle}
-        size={480}
-        submitText={P.upload}
-        submitting={upload.isPending}
-        onClose={() => setUploadOpen(false)}
-        onSubmit={() => void handleSubmit()}
-      >
-        <Form form={form} layout="vertical">
-          <Form.Item name="name" label={P.name} rules={[{ required: true }]}>
-            <Input />
-          </Form.Item>
-          <Form.Item name="version" label={P.version} rules={[{ required: true }]}>
-            <Input />
-          </Form.Item>
-          <VStack gap={8}>
-            <Label required>{P.file}</Label>
-            <input ref={fileRef} type="file" className={s.hiddenInput} onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
-            <HStack>
-              <Button icon={<Upload size={14} />} onClick={() => fileRef.current?.click()}>
-                {P.pickFile}
-              </Button>
-              {file && <Mono>{file.name}</Mono>}
-            </HStack>
-          </VStack>
-        </Form>
-      </FormDrawer>
+      {canWrite && uploadOpen && <PackageUploadDrawer env={env} onClose={() => setUploadOpen(false)}
+        read={async () => (await query.refetch({ throwOnError: true })).data ?? []}
+        onSaved={artifact => {
+          setSaved({ id: artifact.id, filter: list.q });
+          setUploadOpen(false);
+          void message.success({ key: "package-upload", content: P.uploaded });
+        }} />}
     </Card>
   );
 }

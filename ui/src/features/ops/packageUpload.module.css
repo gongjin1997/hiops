@@ -1,0 +1,12 @@
+.packageSelection {
+  padding: var(--hi-space-12);
+  border: 1px solid var(--hi-color-border);
+  border-radius: var(--hi-radius);
+  background: var(--hi-color-fill-1);
+  overflow-wrap: anywhere;
+}
+.muted { color: var(--hi-color-text-secondary); font-size: var(--hi-font-size-sm); }
+.error { color: var(--hi-color-error); font-size: var(--hi-font-size-sm); }
+
+/* 表单全局规则会重新显示带 hidden 的原生文件输入。仅保留共用控件的可见入口。 */
+.picker input[type="file"][hidden] { display: none; }
