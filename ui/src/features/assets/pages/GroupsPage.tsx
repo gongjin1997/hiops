@@ -7,12 +7,12 @@ import { msg } from "@/i18n";
 import { Card } from "@/components/Card/Card";
 import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
 import { Mono } from "@/components/Display/Display";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { FormDrawer } from "@/components/Overlay/Forms";
+import { ConfirmProvider, useConfirm } from "@/components/Overlay/Confirm";
 import { EmptyState } from "@/components/States/States";
 import { Tag } from "@/components/Status/Status";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
-import { usePermissions } from "@/lib/auth";
+import { DefinitionDrawer, hostList, useDefinitionForm, useDefinitionWrite } from "../definitionForm";
+import L from "../definitionMessages.json";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
 import { useAction } from "@/lib/query/action";
@@ -22,6 +22,7 @@ import {
   saveDynamicGroup,
   useDynamicGroups,
   useHosts,
+  type Host,
   type DynamicGroup,
   type DynamicGroupInput,
 } from "../api";
@@ -29,20 +30,41 @@ import s from "../assets.module.css";
 
 const G = msg.assets.groups;
 
+type MatchField = keyof typeof L.labels;
+const aliases = new Map<string, MatchField>([
+  ["host_name", "hostName"], ["host_innerip", "address"], ["region_code", "regionCode"],
+  ["region_name", "regionName"], ["group_name", "securityZoneName"], ["business_group", "businessGroup"],
+  ["topology_node", "topologyNode"], ["lifecycle_status", "lifecycleStatus"],
+]);
+
+function matchField(value?: string): MatchField | undefined {
+  const key = value?.trim() || "hostName";
+  return Object.hasOwn(L.labels, key) ? key as MatchField : aliases.get(key);
+}
+
+function fieldLabel(value?: string) {
+  const field = matchField(value);
+  return field ? L.labels[field] : L.unknownField;
+}
+
 export function GroupsPage() {
   const env = useRequiredEnvId();
-  const perms = usePermissions(env);
-  const canWrite = perms.has("cmdb.asset:write");
+  const canWrite = useDefinitionWrite(env, "groups");
+  return <ConfirmProvider key={JSON.stringify([env, canWrite])}>
+    <GroupList env={env} canWrite={canWrite} />
+  </ConfirmProvider>;
+}
+
+function GroupList({ env, canWrite }: { env: string; canWrite: boolean }) {
   const confirm = useConfirm();
   const list = useListState();
 
   const [editing, setEditing] = useState<DynamicGroup | "new" | null>(null);
   const [viewing, setViewing] = useState<DynamicGroup | null>(null);
-  const [form] = Form.useForm<DynamicGroupInput>();
 
   const query = useDynamicGroups(env);
   const hosts = useHosts(env);
-  const watchPattern = Form.useWatch("matchPattern", form) ?? "";
+  const matched = hostList(viewing?.matchedHosts);
 
   const hostByName = useMemo(() => {
     const m = new Map<string, string>();
@@ -52,17 +74,6 @@ export function GroupsPage() {
     return m;
   }, [hosts.data]);
 
-  const previewHosts = useMemo(() => {
-    const p = watchPattern.trim().toLowerCase();
-    const matched = (hosts.data ?? []).filter((h) => h.lifecycleStatus !== "retired" && (!p || h.hostName.toLowerCase().includes(p)));
-    return { total: matched.length, top: matched.slice(0, 20) };
-  }, [hosts.data, watchPattern]);
-
-  const save = useAction((v: DynamicGroupInput) => saveDynamicGroup(env, editing && editing !== "new" ? editing.id : undefined, v), {
-    invalidate: [assetKeys.groups(env)],
-    success: G.saved,
-    onSuccess: () => setEditing(null),
-  });
   const del = useAction((id: string) => deleteDynamicGroup(env, id), {
     invalidate: [assetKeys.groups(env)],
     success: G.removed,
@@ -73,41 +84,15 @@ export function GroupsPage() {
     return (query.data ?? []).filter((r) => !k || r.name.toLowerCase().includes(k) || (r.matchPattern ?? "").toLowerCase().includes(k));
   }, [query.data, list.q]);
 
-  const openNew = () => {
-    form.resetFields();
-    form.setFieldsValue({ name: "", matchField: "hostName", matchPattern: "", description: "" });
-    setEditing("new");
-  };
-
-  const openEdit = (r: DynamicGroup) => {
-    form.setFieldsValue({
-      name: r.name,
-      matchField: r.matchField || "hostName",
-      matchPattern: r.matchPattern ?? "",
-      description: r.description ?? "",
-    });
-    setEditing(r);
-  };
-
-  const submit = async () => {
-    const v = await form.validateFields();
-    await save.mutateAsync({
-      name: v.name.trim(),
-      matchField: v.matchField || "hostName",
-      matchPattern: (v.matchPattern ?? "").trim(),
-      description: (v.description ?? "").trim(),
-    });
-  };
-
   const cols: Column<DynamicGroup>[] = [
     { key: "name", title: G.cols.name, dataIndex: "name", ellipsis: true },
     {
       key: "cond",
       title: G.cols.condition,
       render: (_, r) =>
-        r.matchPattern ? G.condition(G.fields[r.matchField || "hostName"] ?? r.matchField ?? "", r.matchPattern) : G.conditionAll,
+        r.matchPattern ? G.condition(fieldLabel(r.matchField), r.matchPattern) : G.conditionAll,
     },
-    { key: "cnt", title: G.cols.matched, width: 120, align: "right", render: (_, r) => G.matched((r.matchedHosts ?? []).length) },
+    { key: "cnt", title: G.cols.matched, width: 120, align: "right", render: (_, r) => G.matched(hostList(r.matchedHosts).length) },
     { key: "desc", title: G.cols.description, dataIndex: "description", ellipsis: true, render: (v) => (v ? String(v) : msg.common.empty) },
     {
       key: "ops",
@@ -117,7 +102,7 @@ export function GroupsPage() {
         <RowActions
           actions={[
             { key: "view", label: G.viewHosts, onClick: () => setViewing(r) },
-            canWrite && { key: "edit", label: G.edit, onClick: () => openEdit(r) },
+            canWrite && { key: "edit", label: G.edit, onClick: () => setEditing(r) },
             canWrite && {
               key: "del",
               label: G.remove,
@@ -146,7 +131,7 @@ export function GroupsPage() {
         updatedAt={query.dataUpdatedAt}
         onRefresh={() => void query.refetch()}
         refreshing={query.isFetching}
-        actions={canWrite ? <Button type="primary" icon={<Plus size={15} />} onClick={openNew}>{G.add}</Button> : undefined}
+        actions={canWrite ? <Button type="primary" icon={<Plus size={15} />} onClick={() => setEditing("new")}>{G.add}</Button> : undefined}
       />
       <DataTable<DynamicGroup>
         columns={cols}
@@ -156,74 +141,94 @@ export function GroupsPage() {
         empty={list.q.trim() ? { title: G.noMatch } : { title: G.empty, description: G.emptyDesc }}
       />
 
-      <FormDrawer
-        open={editing !== null}
-        title={editing === "new" ? G.addTitle : G.editTitle}
-        size={480}
-        submitting={save.isPending}
-        onClose={() => setEditing(null)}
-        onSubmit={() => void submit()}
-      >
-        <Form form={form} layout="vertical">
-          <Form.Item name="name" label={G.name} rules={[{ required: true, message: msg.assets.models.required(G.name) }]}>
-            <Input />
-          </Form.Item>
-          <Form.Item name="matchField" label={G.field}>
-            <Select options={Object.entries(G.fields).map(([value, label]) => ({ value, label }))} />
-          </Form.Item>
-          <Form.Item name="matchPattern" label={`${G.op} · ${G.pattern}`} extra={G.patternHelp}>
-            <Input />
-          </Form.Item>
-          <Form.Item name="description" label={G.description}>
-            <Input.TextArea rows={2} />
-          </Form.Item>
-        </Form>
+      {canWrite && editing && <GroupEditor env={env} record={editing === "new" ? undefined : editing}
+        hosts={hosts.data ?? []} close={() => setEditing(null)} />}
 
-        <div className={s.previewBox}>
-          <div className={s.sectionHead}>
-            <span className={s.strong}>{G.preview}</span>
-            <span className={s.muted}>
-              {G.previewCount(previewHosts.total)} · {G.previewTop}
-            </span>
-          </div>
-          {previewHosts.top.length === 0 ? (
-            <span className={s.muted}>{G.previewEmpty}</span>
-          ) : (
-            <div className={s.chips}>
-              {previewHosts.top.map((h) => (
-                <Tag key={h.id}>
-                  <Mono>{h.hostName}</Mono>
-                </Tag>
-              ))}
-            </div>
-          )}
-          <span className={s.muted}>{G.previewNote}</span>
-        </div>
-      </FormDrawer>
-
-      <FormDrawer
-        open={viewing !== null}
-        title={viewing ? G.hostsTitle(viewing.name) : ""}
+      {viewing && <DefinitionDrawer
+        open
+        title={G.hostsTitle(viewing.name)}
         size={480}
         readOnly
         onClose={() => setViewing(null)}
         onSubmit={() => setViewing(null)}
       >
-        {(viewing?.matchedHosts ?? []).length === 0 ? (
+        {matched.length === 0 ? (
           <EmptyState title={G.previewEmpty} />
         ) : (
           <div className={s.chips}>
-            {(viewing?.matchedHosts ?? []).map((name) => {
+            {matched.map((name, index) => {
               const id = hostByName.get(name);
               return (
-                <Tag key={name}>
+                <Tag key={index}>
                   {id ? <Link to={envHref(env, `assets/hosts/${encodeURIComponent(id)}`)}><Mono>{name}</Mono></Link> : <Mono>{name}</Mono>}
                 </Tag>
               );
             })}
           </div>
         )}
-      </FormDrawer>
+      </DefinitionDrawer>}
     </Card>
+  );
+}
+
+function GroupEditor({ env, record, hosts, close }: {
+  env: string; record?: DynamicGroup; hosts: Host[]; close: () => void;
+}) {
+  const initial: DynamicGroupInput = {
+    name: record?.name ?? "", matchField: record?.matchField?.trim() || "hostName",
+    matchPattern: record?.matchPattern ?? "", description: record?.description ?? "",
+  };
+  const editor = useDefinitionForm<DynamicGroupInput>(env, "groups", record?.id, v => saveDynamicGroup(env, record?.id, {
+    name: v.name.trim(), matchField: v.matchField || "hostName",
+    matchPattern: v.matchPattern.trim(), description: v.description.trim(),
+  }), close);
+  const field = matchField(Form.useWatch("matchField", editor.formProps.form) ?? initial.matchField);
+  const pattern = Form.useWatch("matchPattern", editor.formProps.form) ?? initial.matchPattern;
+  const previewHosts = useMemo(() => {
+    const p = pattern.trim().toLowerCase();
+    const matched = hosts.filter(h => field && h.lifecycleStatus !== "retired" &&
+      (!p || (h[field] ?? "").toLowerCase().includes(p)));
+    return { total: matched.length, top: matched.slice(0, 20) };
+  }, [hosts, field, pattern]);
+
+  return (
+    <DefinitionDrawer {...editor.drawer} title={record ? G.editTitle : G.addTitle} size={480}>
+      <Form {...editor.formProps} layout="vertical" initialValues={initial}>
+        <Form.Item name="name" label={G.name} validateTrigger="onBlur"
+          rules={[{ required: true, whitespace: true, message: L.requiredGroup }]}>
+          <Input />
+        </Form.Item>
+        <Form.Item name="matchField" label={G.field}>
+          <Select options={Object.entries(L.labels).map(([value, label]) => ({ value, label }))}
+            labelRender={({ value }) => fieldLabel(String(value))} />
+        </Form.Item>
+        <Form.Item name="matchPattern" label={`${G.op} · ${G.pattern}`} extra={G.patternHelp}>
+          <Input />
+        </Form.Item>
+        <Form.Item name="description" label={G.description}>
+          <Input.TextArea rows={2} />
+        </Form.Item>
+      </Form>
+      <div className={s.previewBox}>
+        <div className={s.sectionHead}>
+          <span className={s.strong}>{G.preview}</span>
+          <span className={s.muted}>
+            {G.previewCount(previewHosts.total)} · {G.previewTop}
+          </span>
+        </div>
+        {previewHosts.top.length === 0 ? (
+          <span className={s.muted}>{G.previewEmpty}</span>
+        ) : (
+          <div className={s.chips}>
+            {previewHosts.top.map((h) => (
+              <Tag key={h.id}>
+                <Mono>{h.hostName}</Mono>
+              </Tag>
+            ))}
+          </div>
+        )}
+        <span className={s.muted}>{G.previewNote}</span>
+      </div>
+    </DefinitionDrawer>
   );
 }

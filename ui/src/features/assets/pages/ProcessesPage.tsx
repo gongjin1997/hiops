@@ -7,10 +7,10 @@ import { Card } from "@/components/Card/Card";
 import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Time } from "@/components/Display/Display";
 import { HostPicker } from "@/components/HostPicker/HostPicker";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { FormDrawer } from "@/components/Overlay/Forms";
+import { ConfirmProvider, useConfirm } from "@/components/Overlay/Confirm";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
-import { usePermissions } from "@/lib/auth";
+import { DefinitionDrawer, hostList, useDefinitionForm, useDefinitionWrite } from "../definitionForm";
+import L from "../definitionMessages.json";
 import { useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
 import { useAction } from "@/lib/query/action";
@@ -20,22 +20,18 @@ const P = msg.assets.processes;
 
 export function ProcessesPage() {
   const env = useRequiredEnvId();
-  const perms = usePermissions(env);
-  const canWrite = perms.has("cmdb.asset:write");
+  const canWrite = useDefinitionWrite(env, "processes");
+  return <ConfirmProvider key={JSON.stringify([env, canWrite])}>
+    <ProcessList env={env} canWrite={canWrite} />
+  </ConfirmProvider>;
+}
+
+function ProcessList({ env, canWrite }: { env: string; canWrite: boolean }) {
   const confirm = useConfirm();
   const list = useListState();
 
   const [editing, setEditing] = useState<ProcessDef | "new" | null>(null);
-  const [hostNames, setHostNames] = useState<string[]>([]);
-  const [form] = Form.useForm<Omit<ProcessInput, "hostNames">>();
-
   const query = useProcesses(env);
-
-  const save = useAction((v: ProcessInput) => saveProcess(env, editing && editing !== "new" ? editing.id : undefined, v), {
-    invalidate: [assetKeys.processes(env)],
-    success: P.saved,
-    onSuccess: () => setEditing(null),
-  });
   const del = useAction((id: string) => deleteProcess(env, id), {
     invalidate: [assetKeys.processes(env)],
     success: P.removed,
@@ -46,41 +42,12 @@ export function ProcessesPage() {
     return (query.data ?? []).filter((r) => !k || r.name.toLowerCase().includes(k) || (r.processName ?? "").toLowerCase().includes(k));
   }, [query.data, list.q]);
 
-  const openNew = () => {
-    form.resetFields();
-    form.setFieldsValue({ name: "", processName: "", port: 0, workDir: "" });
-    setHostNames([]);
-    setEditing("new");
-  };
-
-  const openEdit = (r: ProcessDef) => {
-    form.setFieldsValue({
-      name: r.name,
-      processName: r.processName ?? "",
-      port: r.port ?? 0,
-      workDir: r.workDir ?? "",
-    });
-    setHostNames(r.hostNames ?? []);
-    setEditing(r);
-  };
-
-  const submit = async () => {
-    const v = await form.validateFields();
-    await save.mutateAsync({
-      name: v.name.trim(),
-      processName: (v.processName ?? "").trim(),
-      port: Number(v.port ?? 0),
-      workDir: (v.workDir ?? "").trim(),
-      hostNames,
-    });
-  };
-
   const cols: Column<ProcessDef>[] = [
     { key: "name", title: P.cols.name, dataIndex: "name", ellipsis: true },
     { key: "proc", title: P.cols.process, width: 160, render: (_, r) => (r.processName ? <Mono>{r.processName}</Mono> : msg.common.empty) },
     { key: "port", title: P.cols.port, width: 100, align: "right", render: (_, r) => (r.port ? <Mono>{String(r.port)}</Mono> : msg.common.empty) },
     { key: "dir", title: P.cols.dir, ellipsis: true, render: (_, r) => (r.workDir ? <Mono>{r.workDir}</Mono> : msg.common.empty) },
-    { key: "hosts", title: P.cols.hosts, width: 110, align: "right", render: (_, r) => P.hostsCount((r.hostNames ?? []).length) },
+    { key: "hosts", title: P.cols.hosts, width: 110, align: "right", render: (_, r) => P.hostsCount(hostList(r.hostNames).length) },
     { key: "upd", title: P.cols.updated, width: TIME_WIDTH, keepWidth: true, render: (_, r) => (r.updatedAt ? <Time value={r.updatedAt} /> : msg.common.empty) },
     {
       key: "ops",
@@ -89,7 +56,7 @@ export function ProcessesPage() {
       render: (_, r) => (
         <RowActions
           actions={[
-            canWrite && { key: "edit", label: P.edit, onClick: () => openEdit(r) },
+            canWrite && { key: "edit", label: P.edit, onClick: () => setEditing(r) },
             canWrite && {
               key: "del",
               label: P.remove,
@@ -118,7 +85,7 @@ export function ProcessesPage() {
         updatedAt={query.dataUpdatedAt}
         onRefresh={() => void query.refetch()}
         refreshing={query.isFetching}
-        actions={canWrite ? <Button type="primary" icon={<Plus size={15} />} onClick={openNew}>{P.add}</Button> : undefined}
+        actions={canWrite ? <Button type="primary" icon={<Plus size={15} />} onClick={() => setEditing("new")}>{P.add}</Button> : undefined}
       />
       <DataTable<ProcessDef>
         columns={cols}
@@ -127,32 +94,53 @@ export function ProcessesPage() {
         query={query}
         empty={list.q.trim() ? { title: P.noMatch } : { title: P.empty, description: P.emptyDesc }}
       />
-      <FormDrawer
-        open={editing !== null}
-        title={editing === "new" ? P.addTitle : P.editTitle}
-        size={720}
-        submitting={save.isPending}
-        onClose={() => setEditing(null)}
-        onSubmit={() => void submit()}
-      >
-        <Form form={form} layout="vertical">
-          <Form.Item name="name" label={P.name} rules={[{ required: true, message: msg.assets.models.required(P.name) }]}>
-            <Input />
-          </Form.Item>
-          <Form.Item name="processName" label={P.process} extra={P.processHelp}>
-            <Input />
-          </Form.Item>
-          <Form.Item name="port" label={P.port}>
-            <InputNumber min={0} max={65535} />
-          </Form.Item>
-          <Form.Item name="workDir" label={P.dir}>
-            <Input />
-          </Form.Item>
-          <Form.Item label={P.hosts}>
-            <HostPicker env={env} value={hostNames} onChange={setHostNames} valueKey="hostName" />
-          </Form.Item>
-        </Form>
-      </FormDrawer>
+      {canWrite && editing && <ProcessEditor env={env} record={editing === "new" ? undefined : editing}
+        close={() => setEditing(null)} />}
     </Card>
   );
+}
+
+function ProcessEditor({ env, record, close }: { env: string; record?: ProcessDef; close: () => void }) {
+  const initial: ProcessInput = {
+    name: record?.name ?? "", processName: record?.processName ?? "", port: record?.port ?? 0,
+    workDir: record?.workDir ?? "", hostNames: hostList(record?.hostNames),
+  };
+  const editor = useDefinitionForm<ProcessInput>(env, "processes", record?.id, v => saveProcess(env, record?.id, {
+    name: v.name.trim(), processName: v.processName.trim(), port: v.port ?? 0,
+    workDir: v.workDir.trim(), hostNames: v.hostNames,
+  }), close);
+
+  return (
+    <DefinitionDrawer {...editor.drawer} title={record ? P.editTitle : P.addTitle} size={720}>
+      <Form {...editor.formProps} layout="vertical" initialValues={initial}>
+        <Form.Item name="name" label={P.name} validateTrigger="onBlur"
+          rules={[{ required: true, whitespace: true, message: L.requiredProcess }]}>
+          <Input />
+        </Form.Item>
+        <Form.Item name="processName" label={P.process} extra={P.processHelp}>
+          <Input />
+        </Form.Item>
+        <Form.Item name="port" label={P.port} validateTrigger="onBlur"
+          rules={[{ type: "integer", min: 0, max: 65535, message: L.integerPort }]}>
+          <InputNumber changeOnBlur={false} />
+        </Form.Item>
+        <Form.Item name="workDir" label={P.dir}>
+          <Input />
+        </Form.Item>
+        <div ref={editor.picker}>
+          <Form.Item name="hostNames" label={P.hosts}>
+            <ProcessHosts env={env} disabled={editor.pending} />
+          </Form.Item>
+        </div>
+      </Form>
+    </DefinitionDrawer>
+  );
+}
+
+function ProcessHosts({ value, onChange, ...props }: {
+  env: string; id?: string; value?: string[]; onChange?: (names: string[]) => void; disabled: boolean;
+}) {
+  const { status } = Form.Item.useStatus();
+  return <HostPicker {...props} value={value ?? []} onChange={names => onChange?.(names)}
+    valueKey="hostName" status={status === "error" ? "error" : undefined} />;
 }
