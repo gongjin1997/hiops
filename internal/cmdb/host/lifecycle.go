@@ -1115,60 +1115,60 @@ func MigrateNativeInventoryToCMDBTx(ctx context.Context, controlTx, envTx *sql.T
 // HostAssetView is the unified /api/v1 representation of a host asset combining
 // CMDB identity, execution channel (Go Agent / Salt), lifecycle state, and master data.
 type HostAssetView struct {
-	ID                string         `json:"id"`
-	HostName          string         `json:"hostName"`
-	Address           string         `json:"address"`
-	LifecycleStatus   string         `json:"lifecycleStatus"`
-	RetiredAt         string         `json:"retiredAt,omitempty"`
-	RetireReason      string         `json:"retireReason,omitempty"`
-	Revision          int            `json:"revision"`
-	ChannelType       string         `json:"channelType"`
-	GoNodeID          string         `json:"goNodeId,omitempty"`
-	GoNodeEnvironment string         `json:"goNodeEnvironment,omitempty"`
-	GoNodeOnline      bool           `json:"goNodeOnline"`
-	SaltMasterID      int64          `json:"saltMasterId,omitempty"`
-	SaltMinionID      string         `json:"saltMinionId,omitempty"`
-	EnterpriseID      string         `json:"enterpriseId,omitempty"`
-	RegionID          string         `json:"regionId,omitempty"`
-	RegionCode        string         `json:"regionCode,omitempty"`
-	RegionName        string         `json:"regionName,omitempty"`
-	SecurityZoneID    string         `json:"securityZoneId,omitempty"`
-	SecurityZoneName  string         `json:"securityZoneName,omitempty"`
-	BusinessGroup     string         `json:"businessGroup,omitempty"`
-	TopologyNode      string         `json:"topologyNode,omitempty"`
-	OSInfo            string         `json:"osInfo,omitempty"`
-	Arch              string         `json:"arch,omitempty"`
-	CPU               int64          `json:"cpu,omitempty"`
-	MemoryBytes       int64          `json:"memoryBytes,omitempty"`
-	NativeAssetID     string         `json:"nativeAssetId,omitempty"`
-	ActiveRequest     *HostReqView   `json:"activeRequest,omitempty"`
-	FieldSources      map[string]any `json:"fieldSources,omitempty"`
+	ID                string         `json:"id" label:"主机编号" desc:"主机资产唯一标识"`
+	HostName          string         `json:"hostName" label:"主机名" desc:"环境内唯一主机名"`
+	Address           string         `json:"address" label:"IP 地址" desc:"主机内网或管理 IP 地址"`
+	LifecycleStatus   string         `json:"lifecycleStatus" label:"生命周期" desc:"主机当前生命周期状态（planned、active、maintenance、retired）"`
+	RetiredAt         string         `json:"retiredAt,omitempty" label:"退役时间" desc:"主机退役时间（RFC3339）"`
+	RetireReason      string         `json:"retireReason,omitempty" label:"退役原因" desc:"主机退役原因说明"`
+	Revision          int            `json:"revision" label:"修订版本" desc:"主机资产修订版本号"`
+	ChannelType       string         `json:"channelType" label:"执行通道" desc:"当前有效执行通道类型（agent、salt、none）"`
+	GoNodeID          string         `json:"goNodeId,omitempty" label:"Go Agent 节点编号" desc:"关联的 Go Agent 执行节点唯一编号"`
+	GoNodeEnvironment string         `json:"goNodeEnvironment,omitempty" label:"节点归属目标" desc:"Go Agent 节点登记的部署目标环境"`
+	GoNodeOnline      bool           `json:"goNodeOnline" label:"Go Agent 在线状态" desc:"Go Agent 节点最近两分钟内是否有有效心跳"`
+	SaltMasterID      int64          `json:"saltMasterId,omitempty" label:"Salt 主控编号" desc:"关联的 Salt Master 标识"`
+	SaltMinionID      string         `json:"saltMinionId,omitempty" label:"Salt Minion 标识" desc:"关联的 Salt Minion 名称"`
+	EnterpriseID      string         `json:"enterpriseId,omitempty" label:"企业编号" desc:"基础数据中的所属企业标识"`
+	RegionID          string         `json:"regionId,omitempty" label:"区域编号" desc:"基础数据中的所属区域标识"`
+	RegionCode        string         `json:"regionCode,omitempty" label:"区域编码" desc:"所属区域编码"`
+	RegionName        string         `json:"regionName,omitempty" label:"区域名称" desc:"所属区域展示名称"`
+	SecurityZoneID    string         `json:"securityZoneId,omitempty" label:"安全域编号" desc:"基础数据中的所属安全域标识"`
+	SecurityZoneName  string         `json:"securityZoneName,omitempty" label:"安全域名称" desc:"所属安全域展示名称"`
+	BusinessGroup     string         `json:"businessGroup,omitempty" label:"业务节点" desc:"所属业务分组或模块"`
+	TopologyNode      string         `json:"topologyNode,omitempty" label:"拓扑节点" desc:"关联的业务拓扑节点"`
+	OSInfo            string         `json:"osInfo,omitempty" label:"系统版本" desc:"采集到的操作系统版本信息"`
+	Arch              string         `json:"arch,omitempty" label:"架构" desc:"主机 CPU 架构"`
+	CPU               int64          `json:"cpu,omitempty" label:"CPU 核数" desc:"采集到的逻辑 CPU 核数"`
+	MemoryBytes       int64          `json:"memoryBytes,omitempty" label:"内存字节数" desc:"采集到的物理内存总容量（字节）"`
+	NativeAssetID     string         `json:"nativeAssetId,omitempty" label:"旧资产编号" desc:"兼容迁移前的原生资产编号"`
+	ActiveRequest     *HostReqView   `json:"activeRequest,omitempty" label:"当前使用登记" desc:"当前生效中的主机使用登记记录"`
+	FieldSources      map[string]any `json:"fieldSources,omitempty" label:"字段来源" desc:"各字段值的维护来源（采集、手工、规则）"`
 }
 
 // HostReqView represents a resource request attached to a host asset.
 type HostReqView struct {
-	ID            string    `json:"id"`
-	AssetID       string    `json:"assetId"`
-	AssetName     string    `json:"assetName"`
-	Requester     string    `json:"requester"`
-	RequesterName string    `json:"requesterName"`
-	Purpose       string    `json:"purpose"`
-	State         string    `json:"state"`
-	Revision      int       `json:"revision"`
-	Reason        string    `json:"reason"`
-	CreatedAt     time.Time `json:"createdAt"`
-	UpdatedAt     time.Time `json:"updatedAt"`
+	ID            string    `json:"id" label:"使用登记编号" desc:"主机使用登记记录唯一标识"`
+	AssetID       string    `json:"assetId" label:"主机编号" desc:"关联的主机资产编号"`
+	AssetName     string    `json:"assetName" label:"主机名" desc:"关联的主机名称"`
+	Requester     string    `json:"requester" label:"登记人编号" desc:"发起登记的用户账号编号"`
+	RequesterName string    `json:"requesterName" label:"登记人姓名" desc:"发起登记的用户显示名称"`
+	Purpose       string    `json:"purpose" label:"使用用途" desc:"主机使用用途说明"`
+	State         string    `json:"state" label:"登记状态" desc:"使用登记状态（assigned、returned 及历史兼容状态）"`
+	Revision      int       `json:"revision" label:"修订版本" desc:"使用登记记录版本号"`
+	Reason        string    `json:"reason" label:"说明与审计依据" desc:"使用人、用途、到期时间或归还说明"`
+	CreatedAt     time.Time `json:"createdAt" label:"创建时间" desc:"登记记录创建时间"`
+	UpdatedAt     time.Time `json:"updatedAt" label:"更新时间" desc:"登记记录最近更新时间"`
 }
 
 func (s *NativeService) registerHostAssetRoutes(m *http.ServeMux) {
 	const p = "/environments/{project}/hosts"
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleListHosts)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p, Permission: perm.PermCMDBAssetWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleCreateHost)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p, Permission: perm.PermCMDBAssetWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "cmdb", Summary: "登记环境主机资产", Request: CreateHostRequest{}, Response: HostAssetView{}}, s.handleCreateHost)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/{hostId}", Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "hostId"}, s.handleGetHost)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/{hostId}/lifecycle", Permission: perm.PermCMDBAssetWrite, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "hostId"}, s.handleHostLifecycle)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/{hostId}/lifecycle", Permission: perm.PermCMDBAssetWrite, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "hostId", Tag: "cmdb", Summary: "变更主机生命周期状态", Request: UpdateHostLifecycleRequest{}, Response: HostAssetView{}}, s.handleHostLifecycle)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/{hostId}/requests", Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "hostId"}, s.handleListHostRequests)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/{hostId}/requests", Permission: perm.PermCMDBRequestCreate, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "hostId"}, s.handleCreateHostRequest)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/{hostId}/requests/{requestId}/return", Permission: perm.PermCMDBRequestCreate, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "hostId"}, s.handleReturnHostRequest)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/{hostId}/requests", Permission: perm.PermCMDBRequestCreate, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "hostId", Tag: "cmdb", Summary: "登记主机使用", Request: CreateHostUsageRequest{}, Response: HostReqView{}}, s.handleCreateHostRequest)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/{hostId}/requests/{requestId}/return", Permission: perm.PermCMDBRequestCreate, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "hostId", Tag: "cmdb", Summary: "归还主机使用登记", Request: ReturnHostUsageRequest{}, Response: HostReqView{}}, s.handleReturnHostRequest)
 }
 
 func (s *NativeService) buildHostAssetViews(ctx context.Context, project, app string, envQ catalog.Reader, hosts []catalog.Doc) ([]HostAssetView, error) {
@@ -1429,29 +1429,18 @@ func (s *NativeService) handleGetHost(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, 200, views[0])
 }
 
-type createHostInput struct {
-	HostName        string            `json:"hostName"`
-	Address         string            `json:"address"`
-	LifecycleStatus string            `json:"lifecycleStatus,omitempty"`
-	RegionID        string            `json:"regionId,omitempty"`
-	SecurityZoneID  string            `json:"securityZoneId,omitempty"`
-	BusinessGroup   string            `json:"businessGroup,omitempty"`
-	Description     string            `json:"description,omitempty"`
-	Labels          map[string]string `json:"labels,omitempty"`
-}
-
 func (s *NativeService) handleCreateHost(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.ProjectAuth(w, r, "operator")
 	if !ok {
 		return
 	}
-	var in createHostInput
-	if !httpx.Decode(w, r, &in) {
+	in, fe, skip, ok := decodeCreateHostRequest(w, r)
+	if !ok {
 		return
 	}
-	lifecycle := catalog.NormalizeHostLifecycle(in.LifecycleStatus)
-	if lifecycle == "" || lifecycle == catalog.HostLifecycleRetired {
-		httpx.Fail(w, 422, "新建主机的生命周期状态只能为 planned、active 或 maintenance")
+	lifecycle := validateCreateHostRequest(&fe, &in, skip)
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	ctx, project := r.Context(), r.PathValue("project")
@@ -1471,12 +1460,13 @@ func (s *NativeService) handleCreateHost(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	payload := catalog.Doc{
-		"host_name":        strings.TrimSpace(in.HostName),
-		"host_innerip":     strings.TrimSpace(in.Address),
+		"host_name":        in.HostName,
+		"host_innerip":     in.Address,
 		"lifecycle_status": lifecycle,
 		"channel_type":     catalog.HostChannelNone,
 		"revision":         1,
 	}
+	var refFields httpx.FieldErrors
 	if in.RegionID != "" {
 		node, err := catalog.ResolveMasterDataNode(ctx, tx, appID, "m_region", in.RegionID)
 		if err != nil {
@@ -1493,10 +1483,10 @@ func (s *NativeService) handleCreateHost(w http.ResponseWriter, r *http.Request)
 		} else {
 			hasRegions, _ := catalog.HasMasterDataLevel(ctx, tx, appID, "m_region")
 			if hasRegions {
-				httpx.Fail(w, 422, "区域在基础数据中不存在")
-				return
+				refFields.Add("regionId", "区域在基础数据中不存在")
+			} else {
+				payload["region_code"] = in.RegionID
 			}
-			payload["region_code"] = in.RegionID
 		}
 	}
 	if in.SecurityZoneID != "" {
@@ -1524,18 +1514,31 @@ func (s *NativeService) handleCreateHost(w http.ResponseWriter, r *http.Request)
 		} else {
 			hasAreas, _ := catalog.HasMasterDataLevel(ctx, tx, appID, "m_security_area")
 			if hasAreas {
-				httpx.Fail(w, 422, "安全域在基础数据中不存在")
-				return
+				refFields.Add("securityZoneId", "安全域在基础数据中不存在")
+			} else {
+				payload["group_id"] = in.SecurityZoneID
+				payload["security_area"] = in.SecurityZoneID
 			}
-			payload["group_id"] = in.SecurityZoneID
-			payload["security_area"] = in.SecurityZoneID
 		}
 	}
+	if refFields.Any() {
+		httpx.FailFields(w, refFields.List())
+		return
+	}
+	existing, err := FindHostMatch(ctx, tx, appID, in.HostName, in.Address)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	if existing != nil {
+		httpx.Fail(w, http.StatusConflict, "主机名或 IP 地址在当前环境已存在")
+		return
+	}
 	if in.BusinessGroup != "" {
-		payload["business_group"] = strings.TrimSpace(in.BusinessGroup)
+		payload["business_group"] = in.BusinessGroup
 	}
 	if in.Description != "" {
-		payload["description"] = strings.TrimSpace(in.Description)
+		payload["description"] = in.Description
 	}
 	if len(in.Labels) > 0 {
 		lbls := map[string]any{}
@@ -1569,21 +1572,21 @@ func (s *NativeService) handleCreateHost(w http.ResponseWriter, r *http.Request)
 	httpx.WriteJSON(w, 201, views[0])
 }
 
-type hostLifecycleInput struct {
-	Status string `json:"status"`
-	Reason string `json:"reason"`
-}
-
 func (s *NativeService) handleHostLifecycle(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.ProjectAuth(w, r, "operator")
 	if !ok {
 		return
 	}
-	var in hostLifecycleInput
-	if !httpx.Decode(w, r, &in) {
+	ctx, project, hostID := r.Context(), r.PathValue("project"), strings.TrimSpace(r.PathValue("hostId"))
+	in, fe, skip, ok := decodeUpdateHostLifecycleRequest(w, r)
+	if !ok {
 		return
 	}
-	ctx, project, hostID := r.Context(), r.PathValue("project"), r.PathValue("hostId")
+	status := validateUpdateHostLifecycleRequest(&fe, hostID, &in, skip)
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
+		return
+	}
 	hostDB, appID, err := s.ResolveHostDB(ctx, project)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -1609,7 +1612,7 @@ func (s *NativeService) handleHostLifecycle(w http.ResponseWriter, r *http.Reque
 		httpx.InternalError(w, err)
 		return
 	}
-	updated, err := TransitionHostLifecycleTx(ctx, controlTx, envTx, project, appID, actor.ID, hostID, in.Status, in.Reason)
+	updated, err := TransitionHostLifecycleTx(ctx, controlTx, envTx, project, appID, actor.ID, hostID, status, in.Reason)
 	if err != nil {
 		httpx.ChangeHTTP(w, err)
 		return
@@ -1682,38 +1685,28 @@ func (s *NativeService) handleListHostRequests(w http.ResponseWriter, r *http.Re
 	httpx.WriteJSON(w, 200, map[string]any{"items": items})
 }
 
-type createHostRequestInput struct {
-	User      string `json:"user"`
-	Purpose   string `json:"purpose"`
-	ExpiresAt string `json:"expiresAt"`
-	Reason    string `json:"reason"`
-}
-
 func (s *NativeService) handleCreateHostRequest(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.ProjectAuth(w, r, "operator")
 	if !ok {
 		return
 	}
-	var in createHostRequestInput
-	if !httpx.Decode(w, r, &in) {
+	ctx, project, hostID := r.Context(), r.PathValue("project"), strings.TrimSpace(r.PathValue("hostId"))
+	in, fe, skip, ok := decodeCreateHostUsageRequest(w, r)
+	if !ok {
 		return
 	}
-	purpose := strings.TrimSpace(in.Purpose)
-	if purpose == "" {
-		purpose = strings.TrimSpace(in.Reason)
-	}
-	if !httpx.ChangeReason(purpose) {
-		httpx.Fail(w, 422, "请填写主机使用用途或依据")
+	purpose := validateCreateHostUsageRequest(&fe, hostID, &in, skip)
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	usageReason := purpose
-	if u := strings.TrimSpace(in.User); u != "" {
-		usageReason = "使用人：" + u + "；用途：" + usageReason
+	if in.User != "" {
+		usageReason = "使用人：" + in.User + "；用途：" + usageReason
 	}
-	if exp := strings.TrimSpace(in.ExpiresAt); exp != "" {
-		usageReason += "；到期时间：" + exp
+	if in.ExpiresAt != "" {
+		usageReason += "；到期时间：" + in.ExpiresAt
 	}
-	ctx, project, hostID := r.Context(), r.PathValue("project"), r.PathValue("hostId")
 	hostDB, appID, err := s.ResolveHostDB(ctx, project)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -1761,7 +1754,7 @@ func (s *NativeService) handleCreateHostRequest(w http.ResponseWriter, r *http.R
 		ResourceType: "host",
 		ResourceID:   reqID,
 		Outcome:      "success",
-		Detail:       map[string]any{"hostId": hostID, "user": strings.TrimSpace(in.User), "purpose": purpose, "expiresAt": strings.TrimSpace(in.ExpiresAt), "revision": 1},
+		Detail:       map[string]any{"hostId": hostID, "user": in.User, "purpose": purpose, "expiresAt": in.ExpiresAt, "revision": 1},
 	}); err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -1779,17 +1772,25 @@ func (s *NativeService) handleReturnHostRequest(w http.ResponseWriter, r *http.R
 	if !ok {
 		return
 	}
-	var in struct {
-		Reason string `json:"reason"`
+	ctx, project := r.Context(), r.PathValue("project")
+	hostID, reqID := strings.TrimSpace(r.PathValue("hostId")), strings.TrimSpace(r.PathValue("requestId"))
+	in, fe, skip, ok := decodeReturnHostUsageRequest(w, r)
+	if !ok {
+		return
 	}
-	if r.Body != nil {
-		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&in)
+	reason := validateReturnHostUsageRequest(&fe, hostID, reqID, &in, skip)
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
+		return
 	}
-	reason := strings.TrimSpace(in.Reason)
-	if reason == "" {
-		reason = "归还主机使用登记"
+	assetIDs := []string{hostID}
+	if hostDB, appID, err := s.ResolveHostDB(ctx, project); err == nil && hostDB != nil {
+		if hostDoc, err := HostRecord(ctx, hostDB, appID, hostID); err == nil && hostDoc != nil {
+			if nid := hostDoc.Str("native_asset_id"); nid != "" && nid != hostID {
+				assetIDs = append(assetIDs, nid)
+			}
+		}
 	}
-	ctx, project, hostID, reqID := r.Context(), r.PathValue("project"), r.PathValue("hostId"), r.PathValue("requestId")
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -1803,9 +1804,9 @@ func (s *NativeService) handleReturnHostRequest(w http.ResponseWriter, r *http.R
 	var rv HostReqView
 	err = tx.QueryRowContext(ctx, `UPDATE approval_resource_requests
 		SET state='returned', actor=$3, reason=$4, revision=revision+1, updated_at=now()
-		WHERE project_id=$1 AND id=$2 AND state='assigned'
+		WHERE project_id=$1 AND id=$2 AND asset_id=ANY($5::text[]) AND state='assigned'
 		RETURNING id, asset_id, asset_name, requester, purpose, state, revision, reason, created_at, updated_at`,
-		project, reqID, actor.ID, reason).Scan(
+		project, reqID, actor.ID, reason, pq.Array(assetIDs)).Scan(
 		&rv.ID, &rv.AssetID, &rv.AssetName, &rv.Requester, &rv.Purpose, &rv.State, &rv.Revision, &rv.Reason, &rv.CreatedAt, &rv.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, 409, "主机使用记录不存在或已归还")

@@ -59,6 +59,10 @@ type OperationOverride struct {
 	ResponseSchema  string // Component schema name (e.g. "MeResponse")
 	SuccessStatus   string // Defaults to "200" (or "202" if spec.AsyncAccepted)
 	QueryParameters []map[string]any
+
+	// RequestBodyOptional allows omission of a declared body. It neither
+	// creates a request schema nor changes required properties within it.
+	RequestBodyOptional bool
 }
 
 // Fragment contributes domain-level component schemas and route operation overrides
@@ -126,6 +130,7 @@ func Build(specs []httpx.RouteSpec, extraFragments ...Fragment) Document {
 		op       map[string]any
 		request  any
 		override string
+		optional bool
 	}
 	var deletes []bodySpec
 	var deleteOverrides map[string]bool
@@ -152,7 +157,7 @@ func Build(specs []httpx.RouteSpec, extraFragments ...Fragment) Document {
 			}
 		}
 		body.op["requestBody"] = map[string]any{
-			"required": required,
+			"required": required && !body.optional,
 			"content":  map[string]any{"application/json": map[string]any{"schema": schema}},
 		}
 	}
@@ -303,7 +308,7 @@ func Build(specs []httpx.RouteSpec, extraFragments ...Fragment) Document {
 			op["security"] = []map[string][]string{}
 		}
 		if usesRequestBody(methodLower, spec.Request != nil || strings.TrimSpace(ov.RequestSchema) != "") {
-			body := bodySpec{op: op, request: spec.Request, override: ov.RequestSchema}
+			body := bodySpec{op: op, request: spec.Request, override: ov.RequestSchema, optional: ov.RequestBodyOptional}
 			if methodLower == "delete" {
 				// A DELETE may sort before an existing POST that uses the same
 				// request. Resolve these last to keep existing component names stable.
