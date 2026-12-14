@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"hiops/internal/audit"
+	"hiops/internal/cmdb/catalog/topologywrite"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/keyring"
@@ -88,7 +89,7 @@ func (a V1API) RegisterRoutes(m *http.ServeMux) {
 	reg(http.MethodDelete, "/models/{id}", perm.PermCMDBModelWrite, "删除环境资产模型", a.handleDeleteModel)
 
 	// Business topology
-	reg(http.MethodGet, "/topology", perm.PermCMDBAssetRead, "查询环境业务拓扑节点树", a.handleListTopology)
+	reg(http.MethodGet, "/topology", perm.PermCMDBAssetRead, "查询环境业务拓扑节点树", a.HandleListTopologyPaged)
 	reg(http.MethodPost, "/topology", perm.PermCMDBAssetWrite, "新建环境业务拓扑节点", a.handleCreateTopologyNode)
 	reg(http.MethodDelete, "/topology/{id}", perm.PermCMDBAssetWrite, "删除环境业务拓扑节点", a.handleDeleteTopologyNode)
 
@@ -256,42 +257,6 @@ func (a V1API) handleDeleteModel(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 }
 
-func (a V1API) handleListTopology(w http.ResponseWriter, r *http.Request) {
-	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
-		return
-	}
-	envDB, appID, err := a.OpenEnvDB(r.Context(), r.PathValue("project"))
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	rows, err := envDB.QueryContext(r.Context(), `SELECT id, payload FROM cmdb_topology_nodes
-WHERE COALESCE(payload->>'appid', '') IN ('', 'cmdb_system', $1)
-ORDER BY seq ASC LIMIT 200`, appID)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer rows.Close()
-	nodes := []map[string]any{}
-	for rows.Next() {
-		var id string
-		var raw []byte
-		if err := rows.Scan(&id, &raw); err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		var doc map[string]any
-		_ = json.Unmarshal(raw, &doc)
-		nodes = append(nodes, normalizeTopologyReadDoc(id, doc))
-	}
-	if err := rows.Err(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": nodes, "total": len(nodes)})
-}
-
 func (a V1API) handleCreateTopologyNode(w http.ResponseWriter, r *http.Request) {
 	actor, ok := a.ProjectAuth(w, r, "operator")
 	if !ok {
@@ -315,14 +280,15 @@ func (a V1API) handleCreateTopologyNode(w http.ResponseWriter, r *http.Request) 
 	}
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "拓扑节点名称必填")
+		httpx.FailField(w, "name", "拓扑节点名称必填")
 		return
 	}
 	id := store.UID()
+	in.ParentID = strings.TrimSpace(in.ParentID)
 	payload := map[string]any{
 		"id":          id,
 		"name":        in.Name,
-		"parentId":    strings.TrimSpace(in.ParentID),
+		"parentId":    in.ParentID,
 		"level":       strings.TrimSpace(in.Level),
 		"hostIds":     in.HostIDs,
 		"description": strings.TrimSpace(in.Description),
@@ -331,11 +297,12 @@ func (a V1API) handleCreateTopologyNode(w http.ResponseWriter, r *http.Request) 
 		"updatedAt":   time.Now().UTC().Format(time.RFC3339),
 	}
 	raw, _ := json.Marshal(payload)
-	if _, err := envDB.ExecContext(r.Context(), `INSERT INTO cmdb_topology_nodes(id, payload) VALUES($1, $2::jsonb)`, id, string(raw)); err != nil {
-		httpx.InternalError(w, err)
+	scope := topologywrite.Scope{Env: envID, App: appID, Actor: actor}
+	if !scope.Run(w, r, envDB, CatalogLock, func(tx *sql.Tx) error {
+		return scope.Create(r.Context(), tx, id, in.ParentID, in.Name, raw)
+	}) {
 		return
 	}
-	a.recordAudit(r.Context(), envID, actor, "cmdb.topology.create", id, map[string]any{"name": in.Name})
 	httpx.WriteJSON(w, http.StatusCreated, payload)
 }
 
@@ -345,21 +312,17 @@ func (a V1API) handleDeleteTopologyNode(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	envID, id := r.PathValue("project"), strings.TrimSpace(r.PathValue("id"))
-	envDB, _, err := a.OpenEnvDB(r.Context(), envID)
+	envDB, appID, err := a.OpenEnvDB(r.Context(), envID)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	res, err := envDB.ExecContext(r.Context(), `DELETE FROM cmdb_topology_nodes WHERE id=$1`, id)
-	if err != nil {
-		httpx.InternalError(w, err)
+	scope := topologywrite.Scope{Env: envID, App: appID, Actor: actor}
+	if !scope.Run(w, r, envDB, CatalogLock, func(tx *sql.Tx) error {
+		return scope.Delete(r.Context(), tx, id)
+	}) {
 		return
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		httpx.Fail(w, http.StatusNotFound, "拓扑节点不存在")
-		return
-	}
-	a.recordAudit(r.Context(), envID, actor, "cmdb.topology.delete", id, nil)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 }
 

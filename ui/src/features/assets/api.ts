@@ -6,6 +6,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, apiUrl, enc, itemsOf, newIdempotencyKey } from "@/lib/request/client";
 import { envApi } from "@/lib/env";
+import { loadTreePages } from "./treePages";
 import { isApiError } from "@/lib/request/errors";
 
 // ───────────── 主机资产 ─────────────
@@ -105,7 +106,7 @@ export const assetKeys = {
 export const useHosts = (env: string) =>
   useQuery({
     queryKey: assetKeys.hosts(env),
-    queryFn: () => api.get<{ items: Host[]; total: number }>(envApi(env, "/hosts")),
+    queryFn: ({ signal }) => api.get<{ items: Host[]; total: number }>(envApi(env, "/hosts"), { signal }),
     select: (d) => itemsOf(d),
     staleTime: 15_000,
   });
@@ -163,19 +164,27 @@ export const useObjectHistory = (env: string, id: string) =>
 
 // ───────────── 业务拓扑、基础数据、区域规则 ─────────────
 
-export interface TopologyNode {
-  id: string;
-  name: string;
+export interface TopologyBranch {
+  id?: string;
+  instId?: string;
+  appid?: string;
+  child?: TopologyBranch[];
+  name?: string;
+  instName?: string;
+  objName?: string;
   parentId?: string;
   level?: string;
   hostIds?: string[];
   description?: string;
 }
 
-export const useTopology = (env: string) =>
+export interface TopologyNode extends TopologyBranch { id: string; name: string }
+
+export const useTopology = (env: string, enabled = true) =>
   useQuery({
-    queryKey: assetKeys.topology(env),
-    queryFn: () => api.get<{ items: TopologyNode[] }>(envApi(env, "/cmdb/topology")),
+    queryKey: assetKeys.topology(env), enabled,
+    queryFn: ({ signal }) => loadTreePages<TopologyNode>((cursor) =>
+      api.get(envApi(env, "/cmdb/topology"), { signal, query: { cursor, limit: 200 } })),
     select: (d) => itemsOf(d),
     staleTime: 60_000,
   });
@@ -183,15 +192,16 @@ export const useTopology = (env: string) =>
 export const createTopologyNode = (env: string, body: { name: string; parentId?: string; level?: string; hostIds?: string[]; description?: string }) =>
   api.post<TopologyNode>(envApi(env, "/cmdb/topology"), body);
 
-export const deleteTopologyNode = (env: string, id: string) => api.delete<unknown>(envApi(env, `/cmdb/topology/${enc(id)}`));
-
 /** 基础数据（企业、区域、安全域）：config_master_data 的 payload。 */
 export interface MasterDataItem {
   id: string;
+  appId?: string;
   sourceId?: string;
   sourceType?: string;
   sourceName?: string;
   sourceParentId?: string;
+  parentId?: string;
+  sourceObj?: { data?: unknown };
   code?: string;
   description?: string;
 }
@@ -199,7 +209,7 @@ export interface MasterDataItem {
 export type MasterLevel = "enterprise" | "region" | "zone" | "other";
 
 export function masterLevel(t: string | undefined): MasterLevel {
-  switch ((t ?? "").toLowerCase()) {
+  switch (typeof t === "string" ? t.trim().toLowerCase() : "") {
     case "enterprise":
     case "tenant":
     case "company":
@@ -215,10 +225,11 @@ export function masterLevel(t: string | undefined): MasterLevel {
   }
 }
 
-export const useMasterData = (env: string) =>
+export const useMasterData = (env: string, enabled = true) =>
   useQuery({
-    queryKey: assetKeys.masterData(env),
-    queryFn: () => api.get<{ items: MasterDataItem[] }>(envApi(env, "/master-data")),
+    queryKey: assetKeys.masterData(env), enabled,
+    queryFn: ({ signal }) => loadTreePages<MasterDataItem>((cursor) =>
+      api.get(envApi(env, "/master-data"), { signal, query: { cursor, limit: 200 } })),
     select: (d) => itemsOf(d),
     staleTime: 60_000,
     retry: false,

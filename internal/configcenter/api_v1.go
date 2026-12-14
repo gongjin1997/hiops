@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"hiops/internal/audit"
+	"hiops/internal/configcenter/masterdata"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/keyring"
@@ -92,7 +93,9 @@ func (a V1API) RegisterRoutes(m *http.ServeMux) {
 	a.registerCandidateRoutes(m)
 
 	// Master Data (single source: config_master_data)
-	reg(http.MethodGet, "/master-data", perm.PermConfigItemRead, "查询环境基础数据（企业/区域/安全域）", a.handleListMasterData)
+	reg(http.MethodGet, "/master-data", perm.PermConfigItemRead, "查询环境基础数据（企业/区域/安全域）", func(w http.ResponseWriter, r *http.Request) {
+		masterdata.ServePaged(w, r, a.ProjectAuth, a.OpenEnvDB)
+	})
 	reg(http.MethodPost, "/master-data", perm.PermConfigMasterdataWrite, "新建基础数据节点", a.handleUpsertMasterData)
 	reg(http.MethodPut, "/master-data/{id}", perm.PermConfigMasterdataWrite, "更新基础数据节点", a.handleUpsertMasterData)
 	reg(http.MethodDelete, "/master-data/{id}", perm.PermConfigMasterdataWrite, "删除基础数据节点", a.handleDeleteMasterData)
@@ -588,47 +591,6 @@ func (a V1API) handleRevealItem(w http.ResponseWriter, r *http.Request) {
 	a.recordAudit(r.Context(), envID, actor, "config.item.reveal", id, map[string]any{"key": doc["key"]})
 	w.Header().Set("Cache-Control", "no-store")
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"id": id, "key": doc["key"], "value": plain})
-}
-
-func (a V1API) handleListMasterData(w http.ResponseWriter, r *http.Request) {
-	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
-		return
-	}
-	envDB, _, err := a.OpenEnvDB(r.Context(), r.PathValue("project"))
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	srcType := strings.TrimSpace(r.URL.Query().Get("sourceType"))
-	rows, err := envDB.QueryContext(r.Context(), `SELECT id, payload FROM config_master_data
-WHERE ($1='' OR payload->>'sourceType'=$1)
-ORDER BY sequence ASC, id ASC LIMIT 200`, srcType)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer rows.Close()
-	items := []map[string]any{}
-	for rows.Next() {
-		var id string
-		var raw []byte
-		if err := rows.Scan(&id, &raw); err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		var doc map[string]any
-		_ = json.Unmarshal(raw, &doc)
-		if doc == nil {
-			doc = map[string]any{}
-		}
-		doc["id"] = id
-		items = append(items, doc)
-	}
-	if err := rows.Err(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
 }
 
 func (a V1API) handleUpsertMasterData(w http.ResponseWriter, r *http.Request) {

@@ -1,5 +1,5 @@
 // 业务拓扑（DESIGN.md 7.10，P2）：业务树、资源分组、区域规则与重新归类预览。
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useParams } from "react-router";
 import { Button, Form, Input, InputNumber, Select, Switch } from "antd";
 import { Plus, RefreshCw } from "lucide-react";
@@ -13,7 +13,9 @@ import { Descriptions } from "@/components/Info/Info";
 import { Notice } from "@/components/Notice/Notice";
 import { useConfirm } from "@/components/Overlay/Confirm";
 import { FormDrawer } from "@/components/Overlay/Forms";
-import { SideList } from "@/components/SideList/SideList";
+import { AssetSidebar, useAssetTree } from "../sections/AssetSidebar";
+import { ALL, levelName, UNASSIGNED, type TreeKind } from "../assetTree";
+import M from "../treeMessages.json";
 import { EmptyState } from "@/components/States/States";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { CardTabs } from "@/components/Tabs/Tabs";
@@ -25,19 +27,14 @@ import { errorText, useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
 import {
   assetKeys,
-  createTopologyNode,
   deleteRegionRule,
-  deleteTopologyNode,
   masterLevel,
   saveRegionRule,
-  useHosts,
   useMasterData,
   useRegionRules,
   useTopology,
   type Host,
-  type MasterDataItem,
   type RegionRule,
-  type TopologyNode,
 } from "../api";
 import { ReclassifyModal } from "../sections/ReclassifyModal";
 import { splitLines } from "../util";
@@ -63,232 +60,55 @@ export function TopologyPage() {
         active={active}
         items={TABS.map((k) => ({ key: k, label: T.tabs[k], to: envHref(env, `assets/topology/${k}`) }))}
       />
-      {active === "business" && <BusinessTreeTab env={env} />}
-      {active === "resource" && <ResourceTreeTab env={env} />}
+      {active !== "rules" && <TreeTab key={JSON.stringify([env, active])} env={env} tab={active} />}
       {active === "rules" && <RegionRulesTab env={env} />}
     </PageCard>
   );
 }
 
-function BusinessTreeTab({ env }: { env: string }) {
+function TreeTab({ env, tab }: { env: string; tab: TreeKind }) {
+  const state = useAssetTree(env, tab);
+  const { hosts, tree, selected, filtered, query, key } = state;
   const B = T.business;
-  const perms = usePermissions(env);
-  const confirm = useConfirm();
-  const canWrite = perms.has("cmdb.asset:write");
-  const topo = useTopology(env);
-  const hosts = useHosts(env);
-  const [search, setSearch] = useState("");
-  const [selectedId, setSelectedId] = useState<string>("");
-  const [addParent, setAddParent] = useState<TopologyNode | null | undefined>(undefined);
-  const [form] = Form.useForm<{ name: string; level: string; description: string }>();
-
-  const nodes = useMemo(
-    () => (topo.data ?? []).filter((n) => !search.trim() || n.name.toLowerCase().includes(search.trim().toLowerCase())),
-    [topo.data, search],
-  );
-  const selected = (topo.data ?? []).find((n) => n.id === selectedId) ?? nodes[0] ?? null;
-
-  const nodeHosts = useMemo(() => {
-    if (!selected) return [];
-    return (hosts.data ?? []).filter(
-      (h) => h.topologyNode === selected.name || h.businessGroup === selected.name || (selected.hostIds ?? []).includes(h.id),
-    );
-  }, [hosts.data, selected]);
-
-  const create = useAction(
-    (v: { name: string; level: string; description: string }) =>
-      createTopologyNode(env, {
-        name: v.name.trim(),
-        level: v.level,
-        description: v.description.trim(),
-        parentId: addParent?.id,
-      }),
-    {
-      invalidate: [assetKeys.topology(env)],
-      success: B.added,
-      errorToast: false,
-      onSuccess: () => {
-        form.resetFields();
-        setAddParent(undefined);
-      },
-    },
-  );
-
-  const remove = useAction((id: string) => deleteTopologyNode(env, id), {
-    invalidate: [assetKeys.topology(env)],
-    success: B.removed,
-    onSuccess: () => setSelectedId(""),
-  });
-  const removeNode = (n: TopologyNode) =>
-    void confirm({
-      title: B.removeTitle(n.name),
-      content: B.removeBody,
-      okText: B.remove,
-      danger: true,
-      onOk: () => remove.mutateAsync(n.id),
-    });
-
+  const R = T.resource;
+  const regular = selected && key !== ALL && key !== UNASSIGNED;
+  const parent = selected?.parent && tree.byKey.get(selected.parent);
+  const resource = selected?.resource;
+  const empty = !tree.nodes.length && !query.isLoading && !query.isError;
   return (
     <SplitCard>
-      <Pane width="side">
-        <SideList
-          label={T.tabs.business}
-          search={{ value: search, onChange: setSearch, placeholder: B.search }}
-          groups={[{
-            items: nodes.map((n) => ({
-              key: n.id,
-              label: n.name,
-              count: B.levels[n.level ?? ""] ?? n.level ?? "",
-              title: n.description || n.name,
-              menu: canWrite
-                ? [
-                    { key: "child", label: B.addChild, onClick: () => setAddParent(n) },
-                    { key: "remove", label: B.remove, danger: true, onClick: () => removeNode(n) },
-                  ]
-                : undefined,
-            })),
-          }]}
-          selected={selected?.id}
-          onSelect={setSelectedId}
-          empty={search ? B.noMatch : B.empty}
-          create={canWrite ? { label: B.add, onClick: () => setAddParent(null) } : undefined}
-        />
-      </Pane>
+      <Pane width="side"><AssetSidebar state={state} /></Pane>
       <Pane>
-        {!selected ? (
-          <div className={s.pad}>
-            {search ? (
-              <EmptyState title={B.noMatch} />
-            ) : (
-              <EmptyState
-                title={B.empty}
-                description={B.emptyDesc}
-                action={canWrite ? <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setAddParent(null)}>{B.add}</Button> : undefined}
-              />
-            )}
+        <div className={s.pad}>
+          <div className={s.sectionHead}>
+            <h3 className={s.sectionTitle}>{selected?.label || T.tabs[tab]}</h3>
+            {!state.denied && <Button size="small" icon={<RefreshCw size={14} />} loading={query.isFetching || hosts.isFetching}
+              onClick={() => { void query.refetch(); void hosts.refetch(); }}>{msg.common.refresh}</Button>}
           </div>
-        ) : (
-          <div className={s.pad}>
-            <h3 className={s.sectionTitle}>{selected.name}</h3>
-            <Descriptions
-              columns={3}
-              items={[
-                { label: B.facts.level, value: B.levels[selected.level ?? ""] ?? selected.level },
-                { label: B.facts.hosts, value: B.hostCount(nodeHosts.length) },
-                { label: B.description, value: selected.description },
-              ]}
-            />
+          {regular && <Descriptions columns={3} items={[
+            { label: B.facts.level, value: levelName(selected) },
+            { label: B.facts.parent, value: selected.unresolved ? M.unresolved : parent ? parent.label : B.root },
+            { label: B.facts.hosts, value: B.hostCount(filtered.length) },
+            { label: B.facts.children, value: String(selected.children.length) },
+            ...(resource ? [{ label: R.code, value: <Mono>{resource.code || msg.common.empty}</Mono> }] : []),
+            { label: B.description, value: selected.description },
+          ]} />}
+        </div>
+        {state.denied || state.missing || (query.isError && key !== ALL) ? null :
+          empty && !filtered.length && !hosts.isLoading && !hosts.isError ?
+            <EmptyState title={T[tab].empty} description={T[tab].emptyDesc} /> :
             <DataTable<Host>
               inset
-              noFoot
-              rowKey={(r) => r.id}
+              rowKey={r => r.id}
               columns={[
                 { key: "name", title: msg.assets.hosts.cols.name, render: (_, r) => <NameLink to={envHref(env, `assets/hosts/${enc(r.id)}`)}>{r.hostName}</NameLink> },
                 { key: "ip", title: msg.assets.hosts.cols.ip, width: 148, render: (_, r) => <Mono>{r.address}</Mono> },
                 { key: "ch", title: msg.assets.hosts.cols.channel, width: 160, render: (_, r) => <ChannelTags host={r} /> },
               ]}
-              data={nodeHosts}
+              data={filtered}
               query={hosts}
               empty={{ title: B.noHosts }}
-            />
-          </div>
-        )}
-      </Pane>
-      <FormDrawer
-        open={addParent !== undefined}
-        size={480}
-        title={addParent ? B.addChildTitle(addParent.name) : B.addTitle}
-        submitText={B.add}
-        submitting={create.isPending}
-        onClose={() => setAddParent(undefined)}
-        onSubmit={() => void form.validateFields().then((v) => create.mutate(v))}
-      >
-        <Form form={form} layout="vertical" initialValues={{ level: addParent ? "module" : "business", description: "" }}>
-          {!!create.error && <Notice type="error">{errorText(create.error)}</Notice>}
-          <Form.Item name="name" label={B.name} rules={[{ required: true }]}>
-            <Input maxLength={64} />
-          </Form.Item>
-          <Form.Item name="level" label={B.level}>
-            <Select options={Object.entries(B.levels).map(([value, label]) => ({ value, label }))} />
-          </Form.Item>
-          <Form.Item name="description" label={B.description}>
-            <Input.TextArea rows={3} maxLength={500} />
-          </Form.Item>
-        </Form>
-      </FormDrawer>
-    </SplitCard>
-  );
-}
-
-function ResourceTreeTab({ env }: { env: string }) {
-  const R = T.resource;
-  const master = useMasterData(env);
-  const hosts = useHosts(env);
-  const [search, setSearch] = useState("");
-  const [selectedId, setSelectedId] = useState("");
-
-  const items = useMemo(
-    () => (master.data ?? []).filter((m) => !search.trim() || (m.sourceName ?? "").toLowerCase().includes(search.trim().toLowerCase())),
-    [master.data, search],
-  );
-  const selected: MasterDataItem | null = (master.data ?? []).find((m) => m.id === selectedId) ?? items[0] ?? null;
-
-  const matchedHosts = useMemo(() => {
-    if (!selected) return [];
-    const name = selected.sourceName || selected.code || selected.id;
-    return (hosts.data ?? []).filter(
-      (h) => h.regionId === selected.id || h.securityZoneId === selected.id || h.enterpriseId === selected.id || h.regionName === name || h.securityZoneName === name,
-    );
-  }, [hosts.data, selected]);
-
-  return (
-    <SplitCard>
-      <Pane width="side">
-        <SideList
-          label={T.tabs.resource}
-          search={{ value: search, onChange: setSearch, placeholder: R.search }}
-          groups={[{
-            items: items.map((m) => ({
-              key: m.id,
-              label: m.sourceName || m.code || m.id,
-              count: R.levels[masterLevel(m.sourceType)],
-            })),
-          }]}
-          selected={selected?.id}
-          onSelect={setSelectedId}
-          empty={search ? R.noMatch : R.empty}
-        />
-      </Pane>
-      <Pane>
-        {!selected ? (
-          <div className={s.pad}>
-            <EmptyState title={search ? R.noMatch : R.empty} description={search ? undefined : R.emptyDesc} />
-          </div>
-        ) : (
-          <div className={s.pad}>
-            <Descriptions
-              columns={3}
-              items={[
-                { label: T.business.name, value: selected.sourceName || selected.code },
-                { label: R.code, value: <Mono>{selected.code || msg.common.empty}</Mono> },
-                { label: T.business.facts.level, value: R.levels[masterLevel(selected.sourceType)] },
-              ]}
-            />
-            <DataTable<Host>
-              inset
-              noFoot
-              rowKey={(r) => r.id}
-              columns={[
-                { key: "name", title: msg.assets.hosts.cols.name, render: (_, r) => <NameLink to={envHref(env, `assets/hosts/${enc(r.id)}`)}>{r.hostName}</NameLink> },
-                { key: "ip", title: msg.assets.hosts.cols.ip, width: 148, render: (_, r) => <Mono>{r.address}</Mono> },
-                { key: "ch", title: msg.assets.hosts.cols.channel, width: 160, render: (_, r) => <ChannelTags host={r} /> },
-              ]}
-              data={matchedHosts}
-              query={hosts}
-              empty={{ title: T.business.noHosts }}
-            />
-          </div>
-        )}
+            />}
       </Pane>
     </SplitCard>
   );

@@ -5,7 +5,8 @@ import { Button, Dropdown, Form, Input, Segmented, Select, Switch } from "antd";
 import { ChevronDown, Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { Pane, SplitCard } from "@/components/Card/Card";
-import { SideList } from "@/components/SideList/SideList";
+import { AssetSidebar, useAssetTree } from "../sections/AssetSidebar";
+import { ALL } from "../assetTree";
 import { DataTable, NameLink, RowActions, type Column } from "@/components/DataTable/DataTable";
 import { Mono } from "@/components/Display/Display";
 import { HexGrid, HexLegend, hexSizeFor, type HexGroup, type HexItem } from "@/components/Hex/HexGrid";
@@ -27,10 +28,7 @@ import {
   masterLevel,
   registerHostUse,
   setHostLifecycle,
-  useHosts,
-  useMasterData,
   useOpenIncidents,
-  useTopology,
   type Host,
   type HostInput,
 } from "../api";
@@ -44,6 +42,10 @@ const H = A.hosts;
 
 export function HostsPage() {
   const env = useRequiredEnvId();
+  return <EnvironmentHosts key={env} env={env} />;
+}
+
+function EnvironmentHosts({ env }: { env: string }) {
   const { env: envObj } = useCurrentEnvironment();
   const navigate = useNavigate();
   const perms = usePermissions(env);
@@ -54,14 +56,10 @@ export function HostsPage() {
   const canEnroll = perms.has("node.agent:write");
   const isProd = normalizeEnvClass(envObj?.class) === "production";
 
-  const hosts = useHosts(env);
-  const topology = useTopology(env);
-  const masterData = useMasterData(env);
+  const state = useAssetTree(env);
+  const { hosts, topology, master: masterData, filtered: scoped } = state;
   const incidents = useOpenIncidents(env);
 
-  const [treeKind, setTreeKind] = useState<"business" | "resource">("business");
-  const [treeSearch, setTreeSearch] = useState("");
-  const [selectedNode, setSelectedNode] = useState<string>("__all__");
   const [view, setView] = useState<"table" | "hex">("table");
   const [groupBy, setGroupBy] = useState<"module" | "region" | "zone" | "channel">("module");
   const [onlyBad, setOnlyBad] = useState(false);
@@ -75,67 +73,27 @@ export function HostsPage() {
   const [useModal, setUseModal] = useState<Host | null>(null);
 
   const regions = useMemo(
-    () => (masterData.data ?? []).filter((m) => masterLevel(m.sourceType) === "region"),
-    [masterData.data],
+    () => (state.canRead ? masterData.data ?? [] : []).filter((m) => masterLevel(m.sourceType) === "region"),
+    [masterData.data, state.canRead],
   );
   const zones = useMemo(
-    () => (masterData.data ?? []).filter((m) => masterLevel(m.sourceType) === "zone"),
-    [masterData.data],
+    () => (state.canRead ? masterData.data ?? [] : []).filter((m) => masterLevel(m.sourceType) === "zone"),
+    [masterData.data, state.canRead],
   );
-
-  // 左侧分组节点列表
-  const treeItems = useMemo(() => {
-    const kw = treeSearch.trim().toLowerCase();
-    const listHosts = hosts.data ?? [];
-    if (treeKind === "business") {
-      const nodes = (topology.data ?? []).filter((n) => !kw || n.name.toLowerCase().includes(kw));
-      return nodes.map((n) => ({
-        key: `biz:${n.id}`,
-        name: n.name,
-        count: listHosts.filter((h) => h.topologyNode === n.name || h.businessGroup === n.name || (n.hostIds ?? []).includes(h.id)).length,
-      }));
-    }
-    const items = (masterData.data ?? []).filter(
-      (m) => (masterLevel(m.sourceType) === "region" || masterLevel(m.sourceType) === "zone") && (!kw || (m.sourceName ?? "").toLowerCase().includes(kw)),
-    );
-    return items.map((m) => {
-      const name = m.sourceName || m.code || m.id;
-      return {
-        key: `res:${m.id}`,
-        name,
-        count: listHosts.filter((h) => h.regionId === m.id || h.securityZoneId === m.id || h.regionName === name || h.securityZoneName === name).length,
-      };
-    });
-  }, [treeKind, treeSearch, topology.data, masterData.data, hosts.data]);
 
   const filtered = useMemo(() => {
     const terms = splitHostList(list.q.toLowerCase());
     const ch = list.filters.channel;
     const lc = list.filters.lifecycle;
     const reg = list.filters.region;
-    return (hosts.data ?? []).filter((h) => {
-      if (selectedNode === "__unassigned__") {
-        if (treeKind === "business" && (h.businessGroup || h.topologyNode)) return false;
-        if (treeKind === "resource" && (h.regionId || h.regionName || h.securityZoneId)) return false;
-      } else if (selectedNode.startsWith("biz:")) {
-        const id = selectedNode.slice(4);
-        const node = (topology.data ?? []).find((n) => n.id === id);
-        if (node && h.topologyNode !== node.name && h.businessGroup !== node.name && !(node.hostIds ?? []).includes(h.id)) {
-          return false;
-        }
-      } else if (selectedNode.startsWith("res:")) {
-        const id = selectedNode.slice(4);
-        const m = (masterData.data ?? []).find((x) => x.id === id);
-        const name = m?.sourceName || m?.code || id;
-        if (h.regionId !== id && h.securityZoneId !== id && h.regionName !== name && h.securityZoneName !== name) return false;
-      }
+    return scoped.filter((h) => {
       if (ch && h.channelType !== ch) return false;
       if (lc && h.lifecycleStatus !== lc) return false;
       if (reg && h.regionId !== reg && h.regionName !== reg) return false;
       if (!terms.length) return true;
       return terms.some((t) => h.hostName.toLowerCase().includes(t) || h.address.includes(t));
     });
-  }, [hosts.data, selectedNode, treeKind, topology.data, masterData.data, list.q, list.filters]);
+  }, [scoped, list.q, list.filters]);
 
   // 蜂窝图数据
   const alertCountsByNode = useMemo(() => {
@@ -280,38 +238,7 @@ export function HostsPage() {
   return (
     <SplitCard>
       <Pane width="side">
-        <SideList
-          label={H.treeLabel}
-          head={
-            <Segmented
-              block
-              value={treeKind}
-              onChange={(v) => {
-                setTreeKind(v as "business" | "resource");
-                setSelectedNode("__all__");
-              }}
-              options={[
-                { value: "business", label: H.treeBusiness },
-                { value: "resource", label: H.treeResource },
-              ]}
-            />
-          }
-          search={{ value: treeSearch, onChange: setTreeSearch, placeholder: treeKind === "business" ? H.treeSearch : H.treeSearchResource }}
-          groups={[
-            {
-              items: [
-                { key: "__all__", label: H.allHosts, count: hosts.data?.length ?? 0 },
-                { key: "__unassigned__", label: H.unassigned },
-              ],
-            },
-            {
-              items: treeItems.map((it) => ({ key: it.key, label: it.name, count: it.count, title: it.name })),
-              empty: treeKind === "business" ? H.treeEmpty : H.treeEmptyResource,
-            },
-          ]}
-          selected={selectedNode}
-          onSelect={setSelectedNode}
-        />
+        <AssetSidebar key={state.kind} state={state} />
       </Pane>
 
       <Pane>
@@ -347,8 +274,12 @@ export function HostsPage() {
           filtered={list.filtered}
           onReset={list.reset}
           updatedAt={hosts.dataUpdatedAt || undefined}
-          onRefresh={() => void hosts.refetch()}
-          refreshing={hosts.isFetching}
+          onRefresh={() => {
+            void hosts.refetch();
+            void topology.refetch();
+            if (state.canRead) void masterData.refetch();
+          }}
+          refreshing={hosts.isFetching || state.query.isFetching}
           tools={
             <Segmented
               size="small"
@@ -384,7 +315,7 @@ export function HostsPage() {
             data={filtered}
             query={hosts}
             empty={
-              list.filtered
+              state.key !== ALL && !list.filtered ? { title: A.topology.business.noHosts } : list.filtered
                 ? { title: H.noMatch, action: <Button size="small" onClick={list.reset}>{msg.common.reset}</Button> }
                 : { title: H.emptyTitle, description: H.emptyDesc }
             }
@@ -404,7 +335,7 @@ export function HostsPage() {
               <Switch size="small" checked={onlyBad} onChange={setOnlyBad} />
             </div>
             {filtered.length === 0 ? (
-              <EmptyState title={list.filtered ? H.noMatch : H.emptyTitle} description={list.filtered ? undefined : H.emptyDesc} />
+              <EmptyState title={list.filtered ? H.noMatch : state.key !== ALL ? A.topology.business.noHosts : H.emptyTitle} description={list.filtered || state.key !== ALL ? undefined : H.emptyDesc} />
             ) : (
               <>
                 <HexLegend

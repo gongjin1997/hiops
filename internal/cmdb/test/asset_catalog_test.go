@@ -251,7 +251,13 @@ func TestAssetCatalogPostgres(t *testing.T) {
 		t.Fatal("business group not saved")
 	}
 	request("DELETE", "/bizgroup?id="+gid, "", "other", "admin", -1)
-	req("DELETE", "/bizgroup?id="+gid, "")
+	// The old entry point shares storage with the V1 tree. A parent with
+	// embedded children must not be deletable through either route.
+	request("DELETE", "/bizgroup?id="+gid, "", "app", "admin", -1)
+	var nested int
+	if err := db.QueryRow("SELECT jsonb_array_length(payload->'child') FROM cmdb_topology_nodes WHERE id=$1", gid).Scan(&nested); err != nil || nested != 1 {
+		t.Fatalf("legacy child changed: %d (%v)", nested, err)
+	}
 
 	seedMeta := func(id, payload string) {
 		t.Helper()
@@ -673,6 +679,28 @@ func TestAssetCatalogPostgres(t *testing.T) {
 	}
 
 	// The real registration emits a scoped CMDB log entry for mutations.
+	// This legacy test loads only split CMDB tables. Include the independent
+	// inventory and rule columns consulted by the shared topology guard.
+	if _, err := db.Exec(`
+CREATE TABLE cmdb_inventory_assets(project_id text, business_group text);
+CREATE TABLE cmdb_inventory_groups(project_id text,tree text,id text,parent_id text);
+CREATE TABLE cmdb_region_rules(project_id text,target_topology_node text);`); err != nil {
+		t.Fatal(err)
+	}
+	leaf := object(req("POST", "/bizgroup", `{"instName":"Single","objId":"single","objName":"Leaf Group","groupType":0}`))
+	leafID := leaf["id"].(string)
+	if _, err := db.Exec("INSERT INTO cmdb_inventory_assets(project_id,business_group) VALUES('fixture-environment',$1)", leafID); err != nil {
+		t.Fatal(err)
+	}
+	request("DELETE", "/bizgroup?id="+leafID, "", "app", "admin", -1)
+	if _, err := db.Exec("DELETE FROM cmdb_inventory_assets WHERE project_id='fixture-environment' AND business_group=$1", leafID); err != nil {
+		t.Fatal(err)
+	}
+	req("DELETE", "/bizgroup?id="+leafID, "")
+	if len(rows(req("GET", "/bizgroup/list?groupType=0&instName=Single", ""))) != 0 {
+		t.Fatal("independent group was not deleted")
+	}
+
 	// Request bodies can contain confidential fields and are excluded.
 	mux = http.NewServeMux()
 	var platformAuditCount int

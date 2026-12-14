@@ -9,6 +9,7 @@ import (
 
 	"github.com/lib/pq"
 	"hiops/internal/cmdb/catalog"
+	"hiops/internal/cmdb/catalog/topologywrite"
 )
 
 var groupFields = strings.Fields("instId instName objId objName accountId type child sourceType groupType propertyName visible location")
@@ -85,7 +86,11 @@ func (s service) BizGroup(w http.ResponseWriter, r *http.Request) {
 					return catalog.Result{}, catalog.Invalid("invalid params, BizGroup is not exists.")
 				}
 				if r.Method == http.MethodDelete {
-					return catalog.Success(nil), catalog.Remove(ctx, tx, catalog.BizCatalog, id)
+					scope := topologywrite.Scope{App: app, Env: r.PathValue("project")}
+					if err := scope.DeleteInCatalog(ctx, tx, id); err != nil {
+						return catalog.Result{}, err
+					}
+					return catalog.Success(nil), nil
 				}
 				row = stored
 			}
