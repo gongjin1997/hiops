@@ -336,6 +336,49 @@ export interface CheckSpec {
   timeoutSeconds?: number;
 }
 
+export interface CollectionBinding {
+  function: string;
+  revision: number;
+  storeId: string;
+  stores: FileStoreSummary[];
+}
+
+export interface CollectionBindingInput {
+  revision: number;
+  storeId: string;
+  storeRevision: number;
+}
+
+export interface CollectionDirectory {
+  id: string;
+  name: string;
+  path: string;
+  revision: number;
+}
+
+export interface CollectionDirectoryCandidate {
+  id: string;
+  name: string;
+  revision: number;
+}
+
+export interface CollectionDirectoryChoices {
+  items: CollectionDirectoryCandidate[];
+}
+
+export interface CollectionDirectoryInput {
+  name: string;
+  path: string;
+}
+
+export interface CollectionDirectoryList {
+  items: CollectionDirectory[];
+}
+
+export interface CollectionDirectoryRevision {
+  revision: number;
+}
+
 export interface CommandResult {
   action: string;
   details?: Record<string, unknown>;
@@ -663,6 +706,11 @@ export interface DeployTemplate {
   version?: string;
 }
 
+export interface DirectoryRevocation {
+  id: string;
+  revision: number;
+}
+
 export interface DriftCheckReport {
   checkedAt?: string;
   checkedCount?: number;
@@ -759,10 +807,13 @@ export interface FieldError {
 
 export interface FileCollectRequest {
   confirmEnvironment?: string;
+  directoryId?: string;
+  directoryRevision?: number;
   executeUser: string;
   hosts: string[];
   name?: string;
   path: string;
+  tailBytes?: number;
 }
 
 export interface FileDispatchRequest {
@@ -775,6 +826,106 @@ export interface FileDispatchRequest {
   name?: string;
   path: string;
   policy?: OpsStepPolicy;
+}
+
+export interface FileStoreConfig {
+  bucket: string;
+  endpoint: string;
+  region?: string;
+  signatureVersion?: "v4";
+}
+
+export interface FileStoreCredentials {
+  /** @writeOnly */
+  accessKey: string;
+  /** @writeOnly */
+  secretKey: string;
+}
+
+export interface FileStoreDeletion {
+  id: string;
+}
+
+export interface FileStoreEntry {
+  config: FileStoreConfig;
+  envId: string;
+  hasCredentials: boolean;
+  id: string;
+  name: string;
+  revision: number;
+}
+
+export interface FileStoreInput {
+  config: FileStoreConfig;
+  /** @writeOnly */
+  credentials?: FileStoreCredentials;
+  envId: string;
+  name: string;
+  revision?: number;
+}
+
+export interface FileStoreList {
+  items: FileStoreEntry[];
+}
+
+export interface FileStoreRevision {
+  revision: number;
+}
+
+export interface FileStoreSummary {
+  id: string;
+  name: string;
+  revision: number;
+}
+
+export interface FileStoreTestResult {
+  passed: boolean;
+  revision: number;
+}
+
+export interface FilestoreCollectionBinding {
+  function: string;
+  revision: number;
+  storeId: string;
+  stores: FilestoreFileStoreSummary[];
+}
+
+export interface FilestoreFileStoreConfig {
+  bucket: string;
+  endpoint: string;
+  region?: string;
+  signatureVersion?: "v4";
+}
+
+export interface FilestoreFileStoreCredentials {
+  /** @writeOnly */
+  accessKey: string;
+  /** @writeOnly */
+  secretKey: string;
+}
+
+export interface FilestoreFileStoreEntry {
+  config: FilestoreFileStoreConfig;
+  envId: string;
+  hasCredentials: boolean;
+  id: string;
+  name: string;
+  revision: number;
+}
+
+export interface FilestoreFileStoreInput {
+  config: FileStoreConfig;
+  /** @writeOnly */
+  credentials?: FilestoreFileStoreCredentials;
+  envId: string;
+  name: string;
+  revision?: number;
+}
+
+export interface FilestoreFileStoreSummary {
+  id: string;
+  name: string;
+  revision: number;
 }
 
 export interface GateViolation {
@@ -812,6 +963,12 @@ export interface ImportRequest {
   manifestRelPath: string;
   publicKeyBase64?: string;
   requireSignature?: boolean;
+  scriptRegistration?: ImportScriptRegistration;
+}
+
+export interface ImportScriptRegistration {
+  environmentId: string;
+  executeUser: string;
 }
 
 export interface ImportV1Request {
@@ -846,6 +1003,13 @@ export interface IntegrationView {
   source?: string;
   status: string;
   statusLabel?: string;
+}
+
+export interface JobsapiCollectionDirectory {
+  id: string;
+  name: string;
+  path: string;
+  revision: number;
 }
 
 export interface K8sDriftCheckRequest {
@@ -975,6 +1139,35 @@ export interface MasterDataItem {
   sourceType?: string;
 }
 
+export interface NativeRuleInput {
+  appId?: string;
+  appKey?: string;
+  authAppIds?: Record<string, unknown>[];
+  authServiceAccounts?: string[];
+  default?: boolean;
+  description?: string;
+  enabled?: boolean;
+  id?: string;
+  isLimit?: boolean;
+  method: "GET" | "POST" | "PUT" | "DELETE" | "PATCH" | "HEAD";
+  name: string;
+  needAuthorize?: boolean;
+  parameters?: Parameter[];
+  path?: string;
+  perDay?: number;
+  perHour?: number;
+  perMinute?: number;
+  queryKeys?: string[];
+  revision?: number;
+  routerId?: string;
+  routerUrl?: string;
+  service?: string;
+  strictQueryKeys?: boolean;
+  targetUrl?: string;
+  upstreamAlias?: string;
+  uriVariables?: Record<string, unknown>;
+}
+
 export interface NavigationItem {
   children?: NavigationItem[];
   code: string;
@@ -1102,6 +1295,15 @@ export interface ParamValueView {
   sensitive?: boolean;
   service?: string;
   updatedAt?: string;
+  value?: string;
+}
+
+export interface Parameter {
+  desc?: string;
+  name?: string;
+  source?: string;
+  target?: string;
+  type?: "query" | "header" | "static" | "mapping" | "config";
   value?: string;
 }
 
@@ -1245,12 +1447,36 @@ export interface PlanItemAttempt {
   status?: string;
 }
 
+export interface PlatformUpgradeHistoryItem {
+  binaryDigest?: string;
+  buildVersion?: string;
+  canClear?: boolean;
+  canConfirm?: boolean;
+  createdAt?: string;
+  eventType?: "first_install" | "upgrade" | "rollback" | "install";
+  finishedAt?: string;
+  id?: string;
+  message?: string;
+  productVersion?: string;
+  recordKind?: "installation" | "upgrade";
+  schemaVersion?: number;
+  stage?: string;
+  status?: string;
+  version?: string;
+  versionRecorded?: boolean;
+  versionSource?: "release" | "installation" | "runtime" | "unrecorded";
+}
+
 export interface PlatformUpgradeStatus {
   candidateAvailable?: boolean;
+  candidateMessage?: string;
   candidateVersion?: string;
   currentBuild?: string;
   currentDigest?: string;
-  history?: Record<string, unknown>[];
+  currentVersion?: string;
+  currentVersionRecorded?: boolean;
+  currentVersionSource?: "release" | "installation" | "runtime" | "unrecorded";
+  history?: PlatformUpgradeHistoryItem[];
   schemaVersion?: number;
   unresolvedLeftovers?: number;
 }
@@ -1429,6 +1655,31 @@ export interface RollbackVersion {
   planItemIds?: string[];
   version?: string;
   versionId?: string;
+}
+
+export interface RouterInput {
+  domainName: string;
+  isDefault?: boolean;
+  name: string;
+  urlType: "https" | "http" | "https://" | "http://";
+}
+
+export interface RuleAuthInput {
+  authAppIds?: string[];
+  authServiceAccounts?: string[];
+  needAuthorize?: boolean;
+}
+
+export interface RuleAuthResult {
+  authAppIds?: Record<string, unknown>[];
+  authServiceAccounts?: string[];
+  id?: string;
+  needAuthorize?: boolean;
+}
+
+export interface RuleSaveResult {
+  id?: string;
+  revision?: number;
 }
 
 export interface RunPrecheckRequest {
@@ -1775,6 +2026,17 @@ export interface TestResult {
   testId: string;
 }
 
+export interface UnifiedRouterView {
+  createdAt?: string;
+  domainName?: string;
+  enabled?: boolean;
+  id?: string;
+  isDefault?: boolean;
+  name?: string;
+  updatedAt?: string;
+  urlType?: string;
+}
+
 export interface UpdateChannelRequest {
   /** @writeOnly */
   clearSigningSecret?: boolean;
@@ -1821,6 +2083,43 @@ export interface UpsertCertificateRequest {
   name: string;
   serviceName?: string;
   subject?: string;
+}
+
+export interface Upstream {
+  alias?: string;
+  baseUrl?: string;
+  createdAt?: string;
+  createdBy?: string;
+  description?: string;
+  enabled?: boolean;
+  healthCheckPath?: string;
+  id?: string;
+  name?: string;
+  projectId?: string;
+  source?: string;
+  timeoutMs?: number;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export interface UpstreamInput {
+  alias: string;
+  baseUrl: string;
+  description?: string;
+  enabled?: boolean;
+  healthCheckPath?: string;
+  name?: string;
+  timeoutMs?: number;
+}
+
+export interface UpstreamUpdateInput {
+  alias?: string;
+  baseUrl?: string;
+  description?: string;
+  enabled?: boolean;
+  healthCheckPath?: string;
+  name?: string;
+  timeoutMs?: number;
 }
 
 export interface VersionArtifactEntry {
@@ -1964,7 +2263,10 @@ export interface VersionScriptStatus {
   approvalSource?: string;
   changedFromPrev?: boolean;
   contentPreview?: string;
+  executeUser?: string;
+  executeUserSource?: string;
   opsScriptId?: string;
+  opsScriptName?: string;
   prevContentSample?: string;
   previousSha256?: string;
   reusedExisting?: boolean;
@@ -2667,6 +2969,10 @@ export interface APIPaths {
   "/environments/{project}/integrations": {
     get: { operationId: "getEnvironmentsProjectIntegrations"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{project}/integrations/storage-bindings/file_collect": {
+    get: { operationId: "getFileCollectionBinding"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "setFileCollectionBinding"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{project}/integrations/{kind}": {
     delete: { operationId: "deleteEnvironmentsProjectIntegrationsKind"; scope: "environment"; error: ErrorEnvelope };
     get: { operationId: "getEnvironmentsProjectIntegrationsKind"; scope: "environment"; error: ErrorEnvelope };
@@ -2783,6 +3089,16 @@ export interface APIPaths {
   };
   "/environments/{project}/ops/file-collect": {
     post: { operationId: "collectOpsFile"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/ops/file-collect/directories": {
+    get: { operationId: "listCollectionDirectories"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "createCollectionDirectory"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/ops/file-collect/directories/candidates": {
+    get: { operationId: "listCollectionDirectoryCandidates"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/ops/file-collect/directories/{id}": {
+    delete: { operationId: "revokeCollectionDirectory"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/ops/file-collect/{run}/targets/{target}/download": {
     get: { operationId: "downloadOpsCollectedFile"; scope: "environment"; error: ErrorEnvelope };
@@ -3101,6 +3417,17 @@ export interface APIPaths {
   };
   "/system/integrations": {
     get: { operationId: "getSystemIntegrations"; scope: "platform"; error: ErrorEnvelope };
+  };
+  "/system/integrations/object-stores": {
+    get: { operationId: "listFileStores"; scope: "platform"; error: ErrorEnvelope };
+    post: { operationId: "createFileStore"; scope: "platform"; error: ErrorEnvelope };
+  };
+  "/system/integrations/object-stores/{store}": {
+    delete: { operationId: "deleteFileStore"; scope: "platform"; error: ErrorEnvelope };
+    put: { operationId: "updateFileStore"; scope: "platform"; error: ErrorEnvelope };
+  };
+  "/system/integrations/object-stores/{store}/test": {
+    post: { operationId: "testFileStore"; scope: "platform"; error: ErrorEnvelope };
   };
   "/system/integrations/status": {
     get: { operationId: "getSystemIntegrationsStatus"; scope: "platform"; error: ErrorEnvelope };
