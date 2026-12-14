@@ -1,23 +1,84 @@
 package catalog
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/netip"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/lib/pq"
+
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
-
 	"hiops/internal/iam/perm"
+	"hiops/internal/openapi"
 	"hiops/internal/store"
 )
+
+const (
+	maxRegionRuleBodyBytes  = 2 << 20
+	maxRegionRuleInt32      = 2147483647
+	minRegionRuleInt32      = -2147483648
+	maxRegionRuleIDRunes    = 128
+	maxRegionRuleNameRunes  = 128
+	maxRegionRuleDescRunes  = 500
+	maxRegionRulePriority   = 100000
+	maxRegionRuleCIDRs      = 64
+	maxRegionRulePatterns   = 64
+	maxRegionRuleLabels     = 32
+	maxRegionRulePatternLen = 255
+	maxRegionRuleLabelKey   = 64
+	maxRegionRuleLabelVal   = 255
+)
+
+var safeRegionRuleFieldName = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,64}$`)
+
+func init() {
+	const p = "/environments/{project}/region-rules"
+	schemas := map[string]any{}
+	openapi.ReflectSchema(RegionRuleInput{}, schemas)
+	openapi.ReflectSchema(RegionRule{}, schemas)
+	if inSchema, ok := schemas["RegionRuleInput"].(map[string]any); ok {
+		if props, ok := inSchema["properties"].(map[string]any); ok {
+			for field, baseType := range map[string]string{
+				"id":       "string",
+				"priority": "integer",
+				"enabled":  "boolean",
+			} {
+				if pm, ok := props[field].(map[string]any); ok {
+					pm["type"] = []string{baseType, "null"}
+				}
+			}
+		}
+	}
+	openapi.RegisterFragment(openapi.Fragment{
+		Name:    "cmdb_region_rules_v1",
+		Schemas: schemas,
+		Operations: map[string]openapi.OperationOverride{
+			"POST " + p: {
+				SuccessStatus:  "201",
+				RequestSchema:  "RegionRuleInput",
+				ResponseSchema: "RegionRule",
+				Description:    "在当前环境新建主机区域自动归类规则；至少需配置网段 CIDR、主机名通配符或标签条件中的一项，以及目标区域、目标安全域或目标业务拓扑节点中的一项。优先级省略、为 null 或为 0 时默认 100，启用状态省略或为 null 时默认 true。",
+			},
+			"PUT " + p + "/{ruleId}": {
+				SuccessStatus:  "200",
+				RequestSchema:  "RegionRuleInput",
+				ResponseSchema: "RegionRule",
+				Description:    "按路径参数 {ruleId} 更新当前环境已有区域自动归类规则，保留原创建人与创建时间；至少需配置一项匹配条件与一项归类目标。优先级省略、为 null 或为 0 时默认 100，启用状态省略或为 null 时默认 true。",
+			},
+		},
+	})
+}
 
 // RegionRuleSchema defines the cmdb_region_rules table for automated host classification (方案 5.2).
 const RegionRuleSchema = `
@@ -42,24 +103,39 @@ CREATE TABLE IF NOT EXISTS cmdb_region_rules(
 CREATE INDEX IF NOT EXISTS cmdb_region_rules_project_order ON cmdb_region_rules(project_id, enabled, priority ASC, created_at ASC, id ASC);
 `
 
+// RegionRuleInput is the request payload for creating or updating an environment region classification rule (P5-24 G01/G05).
+type RegionRuleInput struct {
+	ID                 string            `json:"id,omitempty" label:"规则编号" desc:"可选规则编号；新建时省略、为 null 或为空串由服务端自动生成（不超过 128 个字符，不含换行或空字符，不可仅为空白），更新时以路径参数 {ruleId} 为准" maxLength:"128"`
+	Name               string            `json:"name" label:"规则名称" desc:"区域自动归类规则名称，去首尾空白后不能为空，长度不超过 128 个字符，不含空字符" required:"true" minLength:"1" maxLength:"128"`
+	Priority           int               `json:"priority,omitempty" label:"优先级" desc:"匹配优先级（数值越小越优先），有效范围 1 至 100000；省略、为 null 或为 0 时默认 100" minimum:"0" maximum:"100000"`
+	Enabled            *bool             `json:"enabled,omitempty" label:"启用状态" desc:"是否启用该区域自动归类规则；省略或为 null 时默认 true"`
+	CIDRs              []string          `json:"cidrs,omitempty" label:"网段 CIDR 列表" desc:"匹配主机的 IPv4/IPv6 网段 CIDR 列表，最多 64 条非空项，保存时归一化为规范网段前缀；与主机名通配符、标签条件至少配置一项"`
+	HostnamePatterns   []string          `json:"hostnamePatterns,omitempty" label:"主机名通配符列表" desc:"匹配主机名的通配符列表（支持 * 与 ?），最多 64 条非空项，单条去首尾空白后 UTF-8 不超过 255 字节且不含换行或空字符"`
+	Labels             map[string]string `json:"labels,omitempty" label:"标签条件" desc:"匹配主机标签的键值条件，最多 32 项，键值去首尾空白后均非空且不含换行或空字符，键 UTF-8 不超过 64 字节、值 UTF-8 不超过 255 字节"`
+	TargetRegion       string            `json:"targetRegion,omitempty" label:"目标区域" desc:"命中后归属的目标区域标识（不含换行或空字符；环境启用基础数据时须匹配现有区域并归一化为标准 sourceId）；与目标安全域、目标业务拓扑节点至少配置一项"`
+	TargetSecurityZone string            `json:"targetSecurityZone,omitempty" label:"目标安全域" desc:"命中后归属的目标安全域标识（不含换行或空字符；环境启用基础数据时须匹配现有安全域并归一化为标准 sourceId）"`
+	TargetTopologyNode string            `json:"targetTopologyNode,omitempty" label:"目标业务拓扑节点" desc:"命中后归属的目标业务拓扑节点标识（不含换行或空字符）"`
+	Description        string            `json:"description,omitempty" label:"规则说明" desc:"规则用途或备注说明，长度不超过 500 个字符，不含空字符" maxLength:"500"`
+}
+
 // RegionRule describes an ordered host classification rule (conditions -> region, security zone, topology node).
 type RegionRule struct {
-	ID                 string            `json:"id"`
-	ProjectID          string            `json:"projectId"`
-	Name               string            `json:"name"`
-	Priority           int               `json:"priority"`
-	Enabled            *bool             `json:"enabled,omitempty"`
-	CIDRs              []string          `json:"cidrs,omitempty"`
-	HostnamePatterns   []string          `json:"hostnamePatterns,omitempty"`
-	Labels             map[string]string `json:"labels,omitempty"`
-	TargetRegion       string            `json:"targetRegion,omitempty"`
-	TargetSecurityZone string            `json:"targetSecurityZone,omitempty"`
-	TargetTopologyNode string            `json:"targetTopologyNode,omitempty"`
-	Description        string            `json:"description,omitempty"`
-	CreatedBy          string            `json:"createdBy,omitempty"`
-	CreatedAt          time.Time         `json:"createdAt"`
-	UpdatedBy          string            `json:"updatedBy,omitempty"`
-	UpdatedAt          time.Time         `json:"updatedAt"`
+	ID                 string            `json:"id" label:"规则编号" desc:"区域自动归类规则唯一编号" required:"true"`
+	ProjectID          string            `json:"projectId" label:"环境编号" desc:"所属环境标识" required:"true"`
+	Name               string            `json:"name" label:"规则名称" desc:"区域自动归类规则名称" required:"true" minLength:"1" maxLength:"128"`
+	Priority           int               `json:"priority" label:"优先级" desc:"匹配优先级（数值越小越优先），范围 1 至 100000" required:"true" minimum:"1" maximum:"100000"`
+	Enabled            *bool             `json:"enabled,omitempty" label:"启用状态" desc:"是否启用该区域自动归类规则"`
+	CIDRs              []string          `json:"cidrs,omitempty" label:"网段 CIDR 列表" desc:"匹配主机的 IPv4/IPv6 网段 CIDR 列表，最多 64 项"`
+	HostnamePatterns   []string          `json:"hostnamePatterns,omitempty" label:"主机名通配符列表" desc:"匹配主机名的通配符列表，单条 UTF-8 不超过 255 字节，最多 64 项"`
+	Labels             map[string]string `json:"labels,omitempty" label:"标签条件" desc:"匹配主机标签的键值条件，最多 32 项，键不超过 64 字节、值不超过 255 字节"`
+	TargetRegion       string            `json:"targetRegion,omitempty" label:"目标区域" desc:"命中后归属的目标区域标识"`
+	TargetSecurityZone string            `json:"targetSecurityZone,omitempty" label:"目标安全域" desc:"命中后归属的目标安全域标识"`
+	TargetTopologyNode string            `json:"targetTopologyNode,omitempty" label:"目标业务拓扑节点" desc:"命中后归属的目标业务拓扑节点标识"`
+	Description        string            `json:"description,omitempty" label:"规则说明" desc:"规则用途或备注说明，不超过 500 个字符" maxLength:"500"`
+	CreatedBy          string            `json:"createdBy,omitempty" label:"创建人" desc:"创建规则的操作者编号"`
+	CreatedAt          time.Time         `json:"createdAt" label:"创建时间" desc:"规则创建时间（RFC3339）" required:"true"`
+	UpdatedBy          string            `json:"updatedBy,omitempty" label:"更新人" desc:"最近一次修改规则的操作者编号"`
+	UpdatedAt          time.Time         `json:"updatedAt" label:"更新时间" desc:"规则最近更新时间（RFC3339）" required:"true"`
 }
 
 // HostMatchInput carries host attributes evaluated against RegionRules.
@@ -537,17 +613,538 @@ func cloneHostDoc(src doc) doc {
 func (s *NativeService) registerRegionRuleRoutes(m *http.ServeMux) {
 	const p = "/environments/{project}/region-rules"
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleListRegionRules)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p, Permission: perm.PermCMDBRegionWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleCreateRegionRule)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/{ruleId}", Permission: perm.PermCMDBRegionWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleUpdateRegionRule)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:     "POST",
+		Pattern:    p,
+		Permission: perm.PermCMDBRegionWrite,
+		Scope:      httpx.ScopeEnvironment,
+		EnvParam:   "project",
+		Tag:        "cmdb",
+		Summary:    "新建区域自动归类规则",
+		Request:    RegionRuleInput{},
+		Response:   RegionRule{},
+	}, s.handleCreateRegionRule)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:     "PUT",
+		Pattern:    p + "/{ruleId}",
+		Permission: perm.PermCMDBRegionWrite,
+		Scope:      httpx.ScopeEnvironment,
+		EnvParam:   "project",
+		Tag:        "cmdb",
+		Summary:    "更新区域自动归类规则",
+		Request:    RegionRuleInput{},
+		Response:   RegionRule{},
+	}, s.handleUpdateRegionRule)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/{ruleId}", Permission: perm.PermCMDBRegionWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleDeleteRegionRule)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/reclassify/preview", Permission: perm.PermCMDBRegionWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleReclassifyPreview)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/reclassify/apply", Permission: perm.PermCMDBRegionWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleReclassifyApply)
 }
 
+var allowedRegionRuleFields = map[string]bool{
+	"id":                 true,
+	"name":               true,
+	"priority":           true,
+	"enabled":            true,
+	"cidrs":              true,
+	"hostnamePatterns":   true,
+	"labels":             true,
+	"targetRegion":       true,
+	"targetSecurityZone": true,
+	"targetTopologyNode": true,
+	"description":        true,
+}
+
+func isRegionRuleJSONNull(raw json.RawMessage) bool {
+	return len(raw) == 0 || bytes.Equal(raw, []byte("null"))
+}
+
+func decodeStrictRegionRuleJSONObject(w http.ResponseWriter, r *http.Request) (map[string]json.RawMessage, map[string]bool, bool) {
+	if r.Body == nil {
+		httpx.Fail(w, http.StatusBadRequest, "请求内容无效")
+		return nil, nil, false
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxRegionRuleBodyBytes)
+	dec := json.NewDecoder(r.Body)
+	var raw json.RawMessage
+	if err := dec.Decode(&raw); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "请求内容无效")
+		return nil, nil, false
+	}
+	var extra json.RawMessage
+	if err := dec.Decode(&extra); err != io.EOF {
+		httpx.Fail(w, http.StatusBadRequest, "请求包含额外内容")
+		return nil, nil, false
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		httpx.FailField(w, "body", "请求体须为有效的 JSON 对象")
+		return nil, nil, false
+	}
+	objDec := json.NewDecoder(bytes.NewReader(trimmed))
+	tok, err := objDec.Token()
+	if err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "请求内容无效")
+		return nil, nil, false
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		httpx.FailField(w, "body", "请求体须为有效的 JSON 对象")
+		return nil, nil, false
+	}
+	fields := make(map[string]json.RawMessage)
+	dups := make(map[string]bool)
+	for objDec.More() {
+		keyTok, err := objDec.Token()
+		if err != nil {
+			httpx.Fail(w, http.StatusBadRequest, "请求内容无效")
+			return nil, nil, false
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			httpx.Fail(w, http.StatusBadRequest, "请求内容无效")
+			return nil, nil, false
+		}
+		var val json.RawMessage
+		if err := objDec.Decode(&val); err != nil {
+			httpx.Fail(w, http.StatusBadRequest, "请求内容无效")
+			return nil, nil, false
+		}
+		if _, exists := fields[key]; exists {
+			dups[key] = true
+			continue
+		}
+		fields[key] = bytes.TrimSpace(val)
+	}
+	if _, err := objDec.Token(); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "请求内容无效")
+		return nil, nil, false
+	}
+	return fields, dups, true
+}
+
+func decodeRegionRuleStringField(raw map[string]json.RawMessage, dups map[string]bool, key, typeMsg string, dst *string, fe *httpx.FieldErrors, skip map[string]bool) bool {
+	if dups[key] {
+		fe.Add(key, "请求包含重复字段")
+		skip[key] = true
+		return false
+	}
+	val, exists := raw[key]
+	if !exists || isRegionRuleJSONNull(val) {
+		return false
+	}
+	var s string
+	if err := json.Unmarshal(val, &s); err != nil {
+		fe.Add(key, typeMsg)
+		skip[key] = true
+		return false
+	}
+	*dst = s
+	return true
+}
+
+func decodeRegionRuleCIDRs(raw map[string]json.RawMessage, dups map[string]bool, fe *httpx.FieldErrors) ([]string, bool) {
+	if dups["cidrs"] {
+		fe.Add("cidrs", "请求包含重复字段")
+		return nil, true
+	}
+	val, exists := raw["cidrs"]
+	if !exists || isRegionRuleJSONNull(val) {
+		return []string{}, false
+	}
+	var items []json.RawMessage
+	if err := json.Unmarshal(val, &items); err != nil {
+		fe.Add("cidrs", "网段 CIDR 列表须为字符串数组")
+		return nil, true
+	}
+	cleaned := make([]string, 0, len(items))
+	hadErr := false
+	for i, elem := range items {
+		elem = bytes.TrimSpace(elem)
+		if isRegionRuleJSONNull(elem) {
+			fe.Add(fmt.Sprintf("cidrs[%d]", i), "网段 CIDR 项须为字符串")
+			hadErr = true
+			continue
+		}
+		var s string
+		if err := json.Unmarshal(elem, &s); err != nil {
+			fe.Add(fmt.Sprintf("cidrs[%d]", i), "网段 CIDR 项须为字符串")
+			hadErr = true
+			continue
+		}
+		if strings.ContainsAny(s, "\x00\r\n") {
+			fe.Add(fmt.Sprintf("cidrs[%d]", i), "网段 CIDR 格式无效")
+			hadErr = true
+			continue
+		}
+		trimmed := strings.TrimSpace(s)
+		if trimmed == "" {
+			continue
+		}
+		prefix, err := netip.ParsePrefix(trimmed)
+		if err != nil {
+			fe.Add(fmt.Sprintf("cidrs[%d]", i), "网段 CIDR 格式无效")
+			hadErr = true
+			continue
+		}
+		cleaned = append(cleaned, prefix.Masked().String())
+	}
+	if len(cleaned) > maxRegionRuleCIDRs {
+		fe.Add("cidrs", "单条规则最多配置 64 个网段 CIDR")
+		hadErr = true
+	}
+	return cleaned, hadErr
+}
+
+func decodeRegionRuleHostnamePatterns(raw map[string]json.RawMessage, dups map[string]bool, fe *httpx.FieldErrors) ([]string, bool) {
+	if dups["hostnamePatterns"] {
+		fe.Add("hostnamePatterns", "请求包含重复字段")
+		return nil, true
+	}
+	val, exists := raw["hostnamePatterns"]
+	if !exists || isRegionRuleJSONNull(val) {
+		return []string{}, false
+	}
+	var items []json.RawMessage
+	if err := json.Unmarshal(val, &items); err != nil {
+		fe.Add("hostnamePatterns", "主机名通配符列表须为字符串数组")
+		return nil, true
+	}
+	cleaned := make([]string, 0, len(items))
+	hadErr := false
+	for i, elem := range items {
+		elem = bytes.TrimSpace(elem)
+		if isRegionRuleJSONNull(elem) {
+			fe.Add(fmt.Sprintf("hostnamePatterns[%d]", i), "主机名通配符须为字符串")
+			hadErr = true
+			continue
+		}
+		var s string
+		if err := json.Unmarshal(elem, &s); err != nil {
+			fe.Add(fmt.Sprintf("hostnamePatterns[%d]", i), "主机名通配符须为字符串")
+			hadErr = true
+			continue
+		}
+		if strings.ContainsAny(s, "\x00\r\n") {
+			fe.Add(fmt.Sprintf("hostnamePatterns[%d]", i), "主机名通配符不能包含换行或空字符")
+			hadErr = true
+			continue
+		}
+		trimmed := strings.TrimSpace(s)
+		if trimmed == "" {
+			continue
+		}
+		if len(trimmed) > maxRegionRulePatternLen {
+			fe.Add(fmt.Sprintf("hostnamePatterns[%d]", i), "主机名通配符 UTF-8 长度不能超过 255 字节")
+			hadErr = true
+			continue
+		}
+		cleaned = append(cleaned, trimmed)
+	}
+	if len(cleaned) > maxRegionRulePatterns {
+		fe.Add("hostnamePatterns", "单条规则最多配置 64 个主机名通配符")
+		hadErr = true
+	}
+	return cleaned, hadErr
+}
+
+func decodeRegionRuleLabels(raw map[string]json.RawMessage, dups map[string]bool, fe *httpx.FieldErrors) (map[string]string, bool) {
+	if dups["labels"] {
+		fe.Add("labels", "请求包含重复字段")
+		return nil, true
+	}
+	val, exists := raw["labels"]
+	if !exists || isRegionRuleJSONNull(val) {
+		return map[string]string{}, false
+	}
+	trimmed := bytes.TrimSpace(val)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		fe.Add("labels", "标签条件须为键值对象")
+		return nil, true
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	tok, err := dec.Token()
+	if err != nil {
+		fe.Add("labels", "标签条件须为键值对象")
+		return nil, true
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		fe.Add("labels", "标签条件须为键值对象")
+		return nil, true
+	}
+	cleaned := make(map[string]string)
+	seenRaw := make(map[string]bool)
+	seenTrim := make(map[string]bool)
+	dedupErr := make(map[string]bool)
+	addUnique := func(field, msg string) {
+		k := field + "\x00" + msg
+		if dedupErr[k] {
+			return
+		}
+		dedupErr[k] = true
+		fe.Add(field, msg)
+	}
+	hadErr := false
+	for dec.More() {
+		kTok, err := dec.Token()
+		if err != nil {
+			addUnique("labels", "标签条件格式无效")
+			return nil, true
+		}
+		rawKey, ok := kTok.(string)
+		if !ok {
+			addUnique("labels", "标签条件格式无效")
+			return nil, true
+		}
+		var rawVal json.RawMessage
+		if err := dec.Decode(&rawVal); err != nil {
+			addUnique("labels", "标签条件格式无效")
+			return nil, true
+		}
+		rawVal = bytes.TrimSpace(rawVal)
+		trimmedKey := strings.TrimSpace(rawKey)
+		keyHasCtl := strings.ContainsAny(rawKey, "\x00\r\n")
+		keyValid := !keyHasCtl && trimmedKey != "" && len(trimmedKey) <= maxRegionRuleLabelKey
+		fieldPath := "labels"
+		if keyValid && safeRegionRuleFieldName.MatchString(trimmedKey) {
+			fieldPath = "labels." + trimmedKey
+		}
+		if seenRaw[rawKey] || (trimmedKey != "" && seenTrim[trimmedKey]) {
+			addUnique(fieldPath, "标签条件包含重复键")
+			hadErr = true
+			continue
+		}
+		seenRaw[rawKey] = true
+		if trimmedKey != "" {
+			seenTrim[trimmedKey] = true
+		}
+		if keyHasCtl {
+			addUnique("labels", "标签键不能包含换行或空字符")
+			hadErr = true
+			continue
+		}
+		if trimmedKey == "" {
+			addUnique("labels", "标签键不能为空")
+			hadErr = true
+			continue
+		}
+		if len(trimmedKey) > maxRegionRuleLabelKey {
+			addUnique("labels", "标签键 UTF-8 长度不能超过 64 字节")
+			hadErr = true
+			continue
+		}
+		if isRegionRuleJSONNull(rawVal) {
+			addUnique(fieldPath, "标签值须为字符串")
+			hadErr = true
+			continue
+		}
+		var rawStr string
+		if err := json.Unmarshal(rawVal, &rawStr); err != nil {
+			addUnique(fieldPath, "标签值须为字符串")
+			hadErr = true
+			continue
+		}
+		if strings.ContainsAny(rawStr, "\x00\r\n") {
+			addUnique(fieldPath, "标签值不能包含换行或空字符")
+			hadErr = true
+			continue
+		}
+		trimmedVal := strings.TrimSpace(rawStr)
+		if trimmedVal == "" {
+			addUnique(fieldPath, "标签值不能为空")
+			hadErr = true
+			continue
+		}
+		if len(trimmedVal) > maxRegionRuleLabelVal {
+			addUnique(fieldPath, "标签值 UTF-8 长度不能超过 255 字节")
+			hadErr = true
+			continue
+		}
+		cleaned[trimmedKey] = trimmedVal
+	}
+	if _, err := dec.Token(); err != nil {
+		addUnique("labels", "标签条件格式无效")
+		return nil, true
+	}
+	if len(cleaned) > maxRegionRuleLabels {
+		addUnique("labels", "单条规则最多配置 32 个标签条件")
+		hadErr = true
+	}
+	return cleaned, hadErr
+}
+
+func rejectUnknownRegionRuleFields(raw map[string]json.RawMessage, fe *httpx.FieldErrors) {
+	var unknown []string
+	for k := range raw {
+		if !allowedRegionRuleFields[k] {
+			unknown = append(unknown, k)
+		}
+	}
+	sort.Strings(unknown)
+	unsafeAdded := false
+	for _, k := range unknown {
+		if safeRegionRuleFieldName.MatchString(k) {
+			fe.Add(k, "不支持该字段")
+			continue
+		}
+		if !unsafeAdded {
+			fe.Add("body", "请求包含不支持的字段")
+			unsafeAdded = true
+		}
+	}
+}
+
+func decodeAndValidateRegionRuleRequest(w http.ResponseWriter, r *http.Request) (RegionRule, bool) {
+	raw, dups, ok := decodeStrictRegionRuleJSONObject(w, r)
+	if !ok {
+		return RegionRule{}, false
+	}
+	var fe httpx.FieldErrors
+	skip := make(map[string]bool)
+
+	var rawID, rawName, rawTargetRegion, rawTargetZone, rawTargetTopo, rawDesc string
+	idPresent := decodeRegionRuleStringField(raw, dups, "id", "规则编号须为字符串", &rawID, &fe, skip)
+	decodeRegionRuleStringField(raw, dups, "name", "规则名称须为字符串", &rawName, &fe, skip)
+	decodeRegionRuleStringField(raw, dups, "targetRegion", "目标区域须为字符串", &rawTargetRegion, &fe, skip)
+	decodeRegionRuleStringField(raw, dups, "targetSecurityZone", "目标安全域须为字符串", &rawTargetZone, &fe, skip)
+	decodeRegionRuleStringField(raw, dups, "targetTopologyNode", "目标业务拓扑节点须为字符串", &rawTargetTopo, &fe, skip)
+	decodeRegionRuleStringField(raw, dups, "description", "规则说明须为字符串", &rawDesc, &fe, skip)
+
+	priority := 100
+	if dups["priority"] {
+		fe.Add("priority", "请求包含重复字段")
+		skip["priority"] = true
+	} else if val, exists := raw["priority"]; exists && !isRegionRuleJSONNull(val) {
+		var n int64
+		if err := json.Unmarshal(val, &n); err != nil {
+			fe.Add("priority", "规则优先级须为整数")
+			skip["priority"] = true
+		} else if n < 0 || n > maxRegionRulePriority || n > maxRegionRuleInt32 || n < minRegionRuleInt32 {
+			fe.Add("priority", "规则优先级须在 1 至 100000 之间（省略或为 0 时默认 100）")
+			skip["priority"] = true
+		} else if n == 0 {
+			priority = 100
+		} else {
+			priority = int(n)
+		}
+	}
+
+	enabledVal := true
+	if dups["enabled"] {
+		fe.Add("enabled", "请求包含重复字段")
+		skip["enabled"] = true
+	} else if val, exists := raw["enabled"]; exists && !isRegionRuleJSONNull(val) {
+		var b bool
+		if err := json.Unmarshal(val, &b); err != nil {
+			fe.Add("enabled", "启用状态须为布尔值")
+			skip["enabled"] = true
+		} else {
+			enabledVal = b
+		}
+	}
+
+	cidrs, cidrErr := decodeRegionRuleCIDRs(raw, dups, &fe)
+	patterns, patternErr := decodeRegionRuleHostnamePatterns(raw, dups, &fe)
+	labels, labelErr := decodeRegionRuleLabels(raw, dups, &fe)
+	rejectUnknownRegionRuleFields(raw, &fe)
+
+	rule := RegionRule{
+		Priority:         priority,
+		Enabled:          &enabledVal,
+		CIDRs:            cidrs,
+		HostnamePatterns: patterns,
+		Labels:           labels,
+	}
+
+	if idPresent && !skip["id"] {
+		switch {
+		case strings.ContainsAny(rawID, "\x00\r\n"):
+			fe.Add("id", "规则编号不能包含换行或空字符")
+		case len([]rune(rawID)) > maxRegionRuleIDRunes:
+			fe.Add("id", "规则编号不能超过 128 个字符")
+		case rawID != "" && strings.TrimSpace(rawID) == "":
+			fe.Add("id", "规则编号不能仅为空白字符")
+		default:
+			rule.ID = strings.TrimSpace(rawID)
+		}
+	}
+
+	if !skip["name"] {
+		trimmedName := strings.TrimSpace(rawName)
+		switch {
+		case strings.ContainsRune(rawName, 0):
+			fe.Add("name", "规则名称不能包含空字符")
+		case trimmedName == "":
+			fe.Add("name", "请输入规则名称")
+		case len([]rune(rawName)) > maxRegionRuleNameRunes || len([]rune(trimmedName)) > maxRegionRuleNameRunes:
+			fe.Add("name", "规则名称不能超过 128 个字符")
+		default:
+			rule.Name = trimmedName
+		}
+	}
+
+	if !cidrErr && !patternErr && !labelErr && len(rule.CIDRs) == 0 && len(rule.HostnamePatterns) == 0 && len(rule.Labels) == 0 {
+		fe.Add("cidrs", "区域规则至少需配置网段 CIDR、主机名通配符或标签中的一项条件")
+	}
+
+	targetHadErr := skip["targetRegion"] || skip["targetSecurityZone"] || skip["targetTopologyNode"]
+	if !skip["targetRegion"] {
+		if strings.ContainsAny(rawTargetRegion, "\x00\r\n") {
+			fe.Add("targetRegion", "目标区域不能包含换行或空字符")
+			targetHadErr = true
+		} else {
+			rule.TargetRegion = strings.TrimSpace(rawTargetRegion)
+		}
+	}
+	if !skip["targetSecurityZone"] {
+		if strings.ContainsAny(rawTargetZone, "\x00\r\n") {
+			fe.Add("targetSecurityZone", "目标安全域不能包含换行或空字符")
+			targetHadErr = true
+		} else {
+			rule.TargetSecurityZone = strings.TrimSpace(rawTargetZone)
+		}
+	}
+	if !skip["targetTopologyNode"] {
+		if strings.ContainsAny(rawTargetTopo, "\x00\r\n") {
+			fe.Add("targetTopologyNode", "目标业务拓扑节点不能包含换行或空字符")
+			targetHadErr = true
+		} else {
+			rule.TargetTopologyNode = strings.TrimSpace(rawTargetTopo)
+		}
+	}
+	if !targetHadErr && rule.TargetRegion == "" && rule.TargetSecurityZone == "" && rule.TargetTopologyNode == "" {
+		fe.Add("targetRegion", "区域规则至少需配置目标区域、安全域或业务拓扑节点中的一项")
+	}
+
+	if !skip["description"] {
+		switch {
+		case strings.ContainsRune(rawDesc, 0):
+			fe.Add("description", "规则说明不能包含空字符")
+		case len([]rune(rawDesc)) > maxRegionRuleDescRunes:
+			fe.Add("description", "规则说明不能超过 500 个字符")
+		default:
+			rule.Description = rawDesc
+		}
+	}
+
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
+		return RegionRule{}, false
+	}
+	return rule, true
+}
+
 func writeRegionRuleErr(w http.ResponseWriter, err error) {
+	if fe, ok := httpx.AsFieldErrors(err); ok {
+		httpx.FailFields(w, fe.List())
+		return
+	}
 	var bad *RegionRuleValidationError
 	if errors.As(err, &bad) {
 		httpx.Fail(w, 422, bad.Message)
+		return
+	}
+	var pqErr *pq.Error
+	if errors.As(err, &pqErr) && pqErr.Code == "23505" {
+		httpx.Fail(w, http.StatusConflict, "规则编号已存在")
 		return
 	}
 	if errors.Is(err, sql.ErrNoRows) {
@@ -577,6 +1174,7 @@ func (s *NativeService) resolveRegionRuleMasterRefs(ctx context.Context, project
 	if err != nil || hostDB == nil || !MasterDataTableExists(ctx, hostDB) {
 		return nil
 	}
+	var fe httpx.FieldErrors
 	if rule.TargetRegion != "" {
 		hasRegions, err := HasMasterDataLevel(ctx, hostDB, appID, "m_region")
 		if err != nil {
@@ -588,9 +1186,10 @@ func (s *NativeService) resolveRegionRuleMasterRefs(ctx context.Context, project
 				return err
 			}
 			if node == nil {
-				return &RegionRuleValidationError{Message: fmt.Sprintf("目标区域在基础数据中不存在：%s", rule.TargetRegion)}
+				fe.Add("targetRegion", "目标区域在基础数据中不存在或不唯一")
+			} else {
+				rule.TargetRegion = node.SourceID
 			}
-			rule.TargetRegion = node.SourceID
 		}
 	}
 	if rule.TargetSecurityZone != "" {
@@ -604,12 +1203,13 @@ func (s *NativeService) resolveRegionRuleMasterRefs(ctx context.Context, project
 				return err
 			}
 			if node == nil {
-				return &RegionRuleValidationError{Message: fmt.Sprintf("目标安全域在基础数据中不存在：%s", rule.TargetSecurityZone)}
+				fe.Add("targetSecurityZone", "目标安全域在基础数据中不存在或不唯一")
+			} else {
+				rule.TargetSecurityZone = node.SourceID
 			}
-			rule.TargetSecurityZone = node.SourceID
 		}
 	}
-	return nil
+	return fe.Err()
 }
 
 func (s *NativeService) handleCreateRegionRule(w http.ResponseWriter, r *http.Request) {
@@ -617,16 +1217,12 @@ func (s *NativeService) handleCreateRegionRule(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return
 	}
-	var rule RegionRule
-	if !httpx.Decode(w, r, &rule) {
+	rule, ok := decodeAndValidateRegionRuleRequest(w, r)
+	if !ok {
 		return
 	}
 	project := r.PathValue("project")
 	rule.ProjectID = project
-	if err := NormalizeAndValidateRegionRule(&rule); err != nil {
-		writeRegionRuleErr(w, err)
-		return
-	}
 	if err := s.resolveRegionRuleMasterRefs(r.Context(), project, &rule); err != nil {
 		writeRegionRuleErr(w, err)
 		return
@@ -672,17 +1268,18 @@ func (s *NativeService) handleUpdateRegionRule(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return
 	}
-	var rule RegionRule
-	if !httpx.Decode(w, r, &rule) {
+	ruleID := r.PathValue("ruleId")
+	if strings.TrimSpace(ruleID) == "" || strings.ContainsAny(ruleID, "\x00\r\n") {
+		httpx.FailField(w, "ruleId", "规则编号无效")
+		return
+	}
+	rule, ok := decodeAndValidateRegionRuleRequest(w, r)
+	if !ok {
 		return
 	}
 	project := r.PathValue("project")
-	rule.ID = r.PathValue("ruleId")
+	rule.ID = ruleID
 	rule.ProjectID = project
-	if err := NormalizeAndValidateRegionRule(&rule); err != nil {
-		writeRegionRuleErr(w, err)
-		return
-	}
 	if err := s.resolveRegionRuleMasterRefs(r.Context(), project, &rule); err != nil {
 		writeRegionRuleErr(w, err)
 		return
