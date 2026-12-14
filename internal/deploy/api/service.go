@@ -3,6 +3,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -32,6 +33,7 @@ func init() {
 					"id":              map[string]any{"type": "string"},
 					"name":            map[string]any{"type": "string"},
 					"version":         map[string]any{"type": "string"},
+					"revision":        map[string]any{"type": "string"},
 					"description":     map[string]any{"type": "string"},
 					"readOnly":        map[string]any{"type": "boolean"},
 					"sourceVersionId": map[string]any{"type": "string"},
@@ -58,9 +60,19 @@ func init() {
 			"DeployStack": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"id":             map[string]any{"type": "string"},
-					"name":           map[string]any{"type": "string"},
-					"templateId":     map[string]any{"type": "string"},
+					"id":               map[string]any{"type": "string"},
+					"name":             map[string]any{"type": "string"},
+					"templateId":       map[string]any{"type": "string"},
+					"templateVersion":  map[string]any{"type": "string"},
+					"templateRevision": map[string]any{"type": "string"},
+					"templateName":     map[string]any{"type": "string"},
+					"sourceVersionId":  map[string]any{"type": "string"},
+					"members": map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{"key": map[string]any{"type": "string"},
+						"templateId":       map[string]any{"type": "string"},
+						"templateName":     map[string]any{"type": "string"},
+						"templateVersion":  map[string]any{"type": "string"},
+						"templateRevision": map[string]any{"type": "string"},
+						"sourceVersionId":  map[string]any{"type": "string"}}}},
 					"status":         map[string]any{"type": "string"},
 					"executionRunId": map[string]any{"type": "string"},
 					"createdAt":      map[string]any{"type": "string"},
@@ -144,6 +156,7 @@ type TemplateParam struct {
 type TemplateRecord struct {
 	storedApp       string
 	ID              string          `json:"id"`
+	Revision        string          `json:"revision,omitempty"`
 	Name            string          `json:"name"`
 	Version         string          `json:"version"`
 	Description     string          `json:"description,omitempty"`
@@ -157,10 +170,11 @@ type TemplateRecord struct {
 
 // RunGroupMember references one template inside a composite run group.
 type RunGroupMember struct {
-	Key        string   `json:"key"`
-	TemplateID string   `json:"templateId"`
-	Name       string   `json:"name,omitempty"`
-	DependsOn  []string `json:"dependsOn,omitempty"`
+	Key             string   `json:"key"`
+	TemplateID      string   `json:"templateId"`
+	TemplateVersion string   `json:"templateVersion,omitempty"`
+	Name            string   `json:"name,omitempty"`
+	DependsOn       []string `json:"dependsOn,omitempty"`
 }
 
 // RunGroupRecord represents a composite run group executed as one kernel DAG run.
@@ -174,17 +188,22 @@ type RunGroupRecord struct {
 
 // StackRecord represents a deployment stack executed on the P5-15 Execution Kernel.
 type StackRecord struct {
-	ID             string            `json:"id"`
-	Name           string            `json:"name"`
-	TemplateID     string            `json:"templateId,omitempty"`
-	RunGroupID     string            `json:"runGroupId,omitempty"`
-	ServiceName    string            `json:"serviceName,omitempty"`
-	ExecutionRunID string            `json:"executionRunId"`
-	Status         string            `json:"status"`
-	Parameters     map[string]string `json:"parameters,omitempty"`
-	CreatedBy      string            `json:"createdBy,omitempty"`
-	CreatedAt      string            `json:"createdAt,omitempty"`
-	Run            *execution.Run    `json:"run,omitempty"`
+	ID               string            `json:"id"`
+	Name             string            `json:"name"`
+	TemplateID       string            `json:"templateId,omitempty"`
+	TemplateVersion  string            `json:"templateVersion,omitempty"`
+	TemplateRevision string            `json:"templateRevision,omitempty"`
+	TemplateName     string            `json:"templateName,omitempty"`
+	SourceVersionID  string            `json:"sourceVersionId,omitempty"`
+	Members          []StackMember     `json:"members,omitempty"`
+	RunGroupID       string            `json:"runGroupId,omitempty"`
+	ServiceName      string            `json:"serviceName,omitempty"`
+	ExecutionRunID   string            `json:"executionRunId"`
+	Status           string            `json:"status"`
+	Parameters       map[string]string `json:"parameters,omitempty"`
+	CreatedBy        string            `json:"createdBy,omitempty"`
+	CreatedAt        string            `json:"createdAt,omitempty"`
+	Run              *execution.Run    `json:"run,omitempty"`
 }
 
 // RegisterRoutes mounts all canonical P5-04 /api/v1 application deployment routes.
@@ -209,6 +228,10 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates/{id}/export", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "exportDeployTemplate", Summary: "导出部署模板 JSON"}, s.handleExportTemplate)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/templates/import", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "importDeployTemplate", Summary: "导入部署模板 JSON"}, s.handleImportTemplate)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates/{id}/graph", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployTemplateGraph", Summary: "获取部署模板步骤编排图数据"}, s.handleTemplateGraph)
+
+	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates/{id}/versions", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "listDeployTemplateVersions", Summary: "查询模板版本、部署次数及运行组引用"}, s.handleTemplateVersions)
+	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates/{id}/versions/{version}", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployTemplateVersion", Summary: "按版本读取模板"}, s.handleGetTemplate)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/templates/{id}/versions", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "createDeployTemplateVersion", Summary: "另存新版本并切换当前版本"}, s.handleUpdateTemplate)
 
 	s.registerComponentRoutes(reg)
 
@@ -248,33 +271,47 @@ func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	envDB, _, err := s.OpenEnvDB(r.Context(), r.PathValue("project"))
+	env := r.PathValue("project")
+	envDB, app, err := s.OpenEnvDB(r.Context(), env)
+	scope := templateScope{env, app}
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		httpx.InternalError(w, err)
 		return
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	rows, err := envDB.QueryContext(r.Context(), `SELECT id, payload FROM deploy_templates WHERE family='dp_appmodel_t' ORDER BY seq DESC LIMIT $1`, limit)
+	rows, err := envDB.QueryContext(r.Context(), `SELECT coalesce(t.id,v.id),v.payload-'v1Revisions',t.payload
+ FROM (SELECT id,payload,seq FROM deploy_templates WHERE family='dp_appmodel_t') t
+ FULL JOIN deploy_template_versions v USING(id)
+ WHERE coalesce(t.payload->>'appId','') IN ('',$1) AND coalesce(v.payload->>'appId','') IN ('',$1)
+ ORDER BY t.seq DESC NULLS LAST,v.seq DESC LIMIT $2`, app, limit)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		versionFailure(w, err)
 		return
 	}
 	defer rows.Close()
 	items := make([]TemplateRecord, 0)
 	for rows.Next() {
 		var id string
-		var raw []byte
-		if err := rows.Scan(&id, &raw); err != nil {
-			httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		var parent, bridge []byte
+		if err := rows.Scan(&id, &parent, &bridge); err != nil {
+			versionFailure(w, err)
 			return
 		}
-		items = append(items, decodeTemplatePayload(id, raw))
+		h, err := scope.readHistory(id, parent, bridge)
+		if errors.Is(err, errScope) {
+			continue
+		}
+		if err != nil {
+			versionFailure(w, err)
+			return
+		}
+		items = append(items, h.versions[h.current].TemplateRecord)
 	}
 	if err := rows.Err(); err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		httpx.InternalError(w, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
@@ -286,8 +323,7 @@ func (s *Service) handleCreateTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req TemplateRecord
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httpx.Fail(w, http.StatusBadRequest, "请求体 JSON 格式无效")
+	if !deploymentBody(w, r, &req, false) {
 		return
 	}
 	if strings.TrimSpace(req.Name) == "" {
@@ -309,109 +345,24 @@ func (s *Service) handleCreateTemplate(w http.ResponseWriter, r *http.Request) {
 	envID := r.PathValue("project")
 	envDB, appID, err := s.OpenEnvDB(r.Context(), envID)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		httpx.InternalError(w, err)
 		return
 	}
 	req.ID = store.UID()
 	req.CreatedBy = actor.ID
 	req.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	payload := encodeTemplatePayload(appID, req)
-	if _, err := envDB.ExecContext(r.Context(), `INSERT INTO deploy_templates(family, id, payload) VALUES('dp_appmodel_t', $1, $2)`, req.ID, payload); err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	s.recordEnvAudit(r.Context(), envID, actor, "deploy.template.create", req.ID, map[string]any{"name": req.Name, "version": req.Version})
-	httpx.WriteJSON(w, http.StatusCreated, req)
+
+	(templateScope{envID, appID}).create(w, r, envDB, actor, req, "deploy.template.create", nil)
 }
 
 func (s *Service) handleGetTemplate(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
-		return
+	if tpl, ok := s.readTemplate(w, r); ok {
+		httpx.WriteJSON(w, 200, tpl)
 	}
-	envDB, _, err := s.OpenEnvDB(r.Context(), r.PathValue("project"))
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	tpl, err := loadTemplateByID(r.Context(), envDB, r.PathValue("id"))
-	if errors.Is(err, sql.ErrNoRows) {
-		httpx.Fail(w, http.StatusNotFound, "部署模板不存在")
-		return
-	}
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, tpl)
 }
 
 func (s *Service) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
-	if !ok {
-		return
-	}
-	envID, tplID := r.PathValue("project"), r.PathValue("id")
-	envDB, appID, err := s.OpenEnvDB(r.Context(), envID)
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	existing, err := loadTemplateByID(r.Context(), envDB, tplID)
-	if errors.Is(err, sql.ErrNoRows) {
-		httpx.Fail(w, http.StatusNotFound, "部署模板不存在")
-		return
-	}
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	// P5-04 rule: templates owned by a ProductVersion are strictly read-only!
-	if existing.ReadOnly || existing.SourceVersionID != "" {
-		httpx.FailGate(w, http.StatusConflict, "来自产品版本的模板只读，不能直接修改，请使用“另存为”创建环境本地模板", []httpx.GateViolation{{
-			Code:    "version_template_readonly",
-			Message: "模板 " + existing.Name + " 归属产品版本 " + existing.SourceVersionID + "，禁止原地修改",
-		}})
-		return
-	}
-	var req TemplateRecord
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httpx.Fail(w, http.StatusBadRequest, "请求体 JSON 格式无效")
-		return
-	}
-	if strings.TrimSpace(req.Name) == "" {
-		req.Name = existing.Name
-	}
-	if strings.TrimSpace(req.Version) == "" {
-		req.Version = existing.Version
-	}
-	// An omitted collection in an edit is not a request to erase it.
-	if req.Steps == nil {
-		req.Steps = existing.Steps
-	}
-	if req.Parameters == nil {
-		req.Parameters = existing.Parameters
-	}
-	normParams, paramFields := ValidateAndNormalizeTemplateParams(req.Parameters)
-	if len(paramFields) > 0 {
-		httpx.FailFields(w, paramFields)
-		return
-	}
-	req.Parameters = normParams
-	if !s.validateDeployment(w, r, actor.ID, req.Steps, req.Parameters, false) {
-		return
-	}
-	req.ID = tplID
-	req.ReadOnly = false
-	req.SourceVersionID = ""
-	req.CreatedBy = existing.CreatedBy
-	req.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	payload := encodeTemplatePayload(appID, req)
-	if _, err := envDB.ExecContext(r.Context(), `UPDATE deploy_templates SET payload=$2 WHERE family='dp_appmodel_t' AND id=$1`, tplID, payload); err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	s.recordEnvAudit(r.Context(), envID, actor, "deploy.template.update", tplID, map[string]any{"name": req.Name})
-	httpx.WriteJSON(w, http.StatusOK, req)
+	s.editTemplate(w, r, r.Method == http.MethodPost)
 }
 
 func (s *Service) handleSaveAsTemplate(w http.ResponseWriter, r *http.Request) {
@@ -422,19 +373,21 @@ func (s *Service) handleSaveAsTemplate(w http.ResponseWriter, r *http.Request) {
 	envID, tplID := r.PathValue("project"), r.PathValue("id")
 	envDB, appID, err := s.OpenEnvDB(r.Context(), envID)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		httpx.InternalError(w, err)
 		return
 	}
-	var raw []byte
-	err = envDB.QueryRowContext(r.Context(), `SELECT payload FROM deploy_templates WHERE family='dp_appmodel_t' AND id=$1`, tplID).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		httpx.Fail(w, http.StatusNotFound, "源部署模板不存在")
-		return
-	}
+	scope := templateScope{envID, appID}
+	h, err := scope.history(r.Context(), envDB, tplID, false)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		versionFailure(w, err)
 		return
 	}
+	selected, err := scope.requested(r, h)
+	if err != nil {
+		versionFailure(w, err)
+		return
+	}
+	raw, _ := json.Marshal(selected.doc)
 	normParams, paramFields := validateRawTemplateParams(raw)
 	if len(paramFields) > 0 {
 		httpx.FailFields(w, paramFields)
@@ -447,14 +400,16 @@ func (s *Service) handleSaveAsTemplate(w http.ResponseWriter, r *http.Request) {
 		httpx.FailField(w, "steps", "原模板的步骤必须为列表")
 		return
 	}
-	src := decodeTemplatePayload(tplID, raw)
+	src := selected.TemplateRecord
 	src.Parameters = normParams
 	var in struct {
 		Name        string `json:"name"`
 		Version     string `json:"version"`
 		Description string `json:"description"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&in)
+	if !deploymentBody(w, r, &in, true) {
+		return
+	}
 	clone := src
 	clone.ID = store.UID()
 	if strings.TrimSpace(in.Name) != "" {
@@ -475,34 +430,13 @@ func (s *Service) handleSaveAsTemplate(w http.ResponseWriter, r *http.Request) {
 	if !s.validateDeployment(w, r, actor.ID, clone.Steps, clone.Parameters, false) {
 		return
 	}
-	payload := encodeTemplatePayload(appID, clone)
-	if _, err := envDB.ExecContext(r.Context(), `INSERT INTO deploy_templates(family, id, payload) VALUES('dp_appmodel_t', $1, $2)`, clone.ID, payload); err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	s.recordEnvAudit(r.Context(), envID, actor, "deploy.template.save_as", clone.ID, map[string]any{"sourceId": tplID, "name": clone.Name})
-	httpx.WriteJSON(w, http.StatusCreated, clone)
+	scope.create(w, r, envDB, actor, clone, "deploy.template.save_as", &selected)
 }
 
 func (s *Service) handleExportTemplate(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
-		return
+	if tpl, ok := s.readTemplate(w, r); ok {
+		httpx.WriteJSON(w, 200, map[string]any{"formatVersion": 2, "template": tpl})
 	}
-	envDB, _, err := s.OpenEnvDB(r.Context(), r.PathValue("project"))
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	tpl, err := loadTemplateByID(r.Context(), envDB, r.PathValue("id"))
-	if errors.Is(err, sql.ErrNoRows) {
-		httpx.Fail(w, http.StatusNotFound, "部署模板不存在")
-		return
-	}
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"formatVersion": 2, "template": tpl})
 }
 
 func (s *Service) handleImportTemplate(w http.ResponseWriter, r *http.Request) {
@@ -513,7 +447,10 @@ func (s *Service) handleImportTemplate(w http.ResponseWriter, r *http.Request) {
 	var rawEnv struct {
 		Template json.RawMessage `json:"template"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&rawEnv); err != nil || len(rawEnv.Template) == 0 || isJSONNull(rawEnv.Template) {
+	if !deploymentBody(w, r, &rawEnv, false) {
+		return
+	}
+	if len(rawEnv.Template) == 0 || isJSONNull(rawEnv.Template) {
 		httpx.Fail(w, http.StatusBadRequest, "导入模板 JSON 格式无效或缺少模板名称")
 		return
 	}
@@ -552,7 +489,7 @@ func (s *Service) handleImportTemplate(w http.ResponseWriter, r *http.Request) {
 	envID := r.PathValue("project")
 	envDB, appID, err := s.OpenEnvDB(r.Context(), envID)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		httpx.InternalError(w, err)
 		return
 	}
 	tpl.ID = store.UID()
@@ -563,31 +500,12 @@ func (s *Service) handleImportTemplate(w http.ResponseWriter, r *http.Request) {
 	if tpl.Version == "" {
 		tpl.Version = "1.0.0"
 	}
-	payload := encodeTemplatePayload(appID, tpl)
-	if _, err := envDB.ExecContext(r.Context(), `INSERT INTO deploy_templates(family, id, payload) VALUES('dp_appmodel_t', $1, $2)`, tpl.ID, payload); err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	s.recordEnvAudit(r.Context(), envID, actor, "deploy.template.import", tpl.ID, map[string]any{"name": tpl.Name})
-	httpx.WriteJSON(w, http.StatusCreated, tpl)
+	(templateScope{envID, appID}).create(w, r, envDB, actor, tpl, "deploy.template.import", nil)
 }
 
 func (s *Service) handleTemplateGraph(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
-		return
-	}
-	envDB, _, err := s.OpenEnvDB(r.Context(), r.PathValue("project"))
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	tpl, err := loadTemplateByID(r.Context(), envDB, r.PathValue("id"))
-	if errors.Is(err, sql.ErrNoRows) {
-		httpx.Fail(w, http.StatusNotFound, "部署模板不存在")
-		return
-	}
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+	tpl, ok := s.readTemplate(w, r)
+	if !ok {
 		return
 	}
 	nodes := make([]map[string]any, 0, len(tpl.Steps))
@@ -599,21 +517,22 @@ func (s *Service) handleTemplateGraph(w http.ResponseWriter, r *http.Request) {
 			edges = append(edges, map[string]string{"from": dep, "to": k})
 		}
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"templateId": tpl.ID, "nodes": nodes, "edges": edges})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"templateId": tpl.ID, "templateVersion": tpl.Version, "templateRevision": tpl.Revision, "nodes": nodes, "edges": edges})
 }
 
 func (s *Service) handleListRunGroups(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	envDB, _, err := s.OpenEnvDB(r.Context(), r.PathValue("project"))
+	envID := r.PathValue("project")
+	envDB, appID, err := s.OpenEnvDB(r.Context(), envID)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		httpx.InternalError(w, err)
 		return
 	}
 	rows, err := envDB.QueryContext(r.Context(), `SELECT id, payload FROM deploy_run_groups WHERE family='dp_appgroup_t' ORDER BY seq DESC LIMIT 100`)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		httpx.InternalError(w, err)
 		return
 	}
 	defer rows.Close()
@@ -622,16 +541,18 @@ func (s *Service) handleListRunGroups(w http.ResponseWriter, r *http.Request) {
 		var id string
 		var raw []byte
 		if err := rows.Scan(&id, &raw); err != nil {
-			httpx.Fail(w, http.StatusInternalServerError, err.Error())
+			httpx.InternalError(w, err)
 			return
 		}
 		var rec RunGroupRecord
-		_ = json.Unmarshal(raw, &rec)
+		if !(templateScope{envID, appID}).boundRecord(id, raw, &rec) {
+			continue
+		}
 		rec.ID = id
 		items = append(items, rec)
 	}
 	if err := rows.Err(); err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		httpx.InternalError(w, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
@@ -643,8 +564,7 @@ func (s *Service) handleCreateRunGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req RunGroupRecord
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httpx.FailField(w, "body", "运行组请求格式有误")
+	if !deploymentBody(w, r, &req, false) {
 		return
 	}
 	var fields httpx.FieldErrors
@@ -654,38 +574,57 @@ func (s *Service) handleCreateRunGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	envID := r.PathValue("project")
-	envDB, _, err := s.OpenEnvDB(r.Context(), envID)
+	envDB, app, err := s.OpenEnvDB(r.Context(), envID)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		versionFailure(w, err)
 		return
+	}
+	scope := templateScope{envID, app}
+	tx := scope.begin(w, r, envDB, actor, perm.PermDeployTemplateWrite, nil)
+	if tx == nil {
+		return
+	}
+	defer tx.Rollback()
+	selected, ok := scope.members(w, r, tx, req.Members, true)
+	if !ok {
+		return
+	}
+	for i, tpl := range selected {
+		req.Members[i].TemplateVersion = tpl.Version
 	}
 	req.ID = store.UID()
 	req.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	raw, _ := json.Marshal(req)
-	if _, err := envDB.ExecContext(r.Context(), `INSERT INTO deploy_run_groups(family, id, payload) VALUES('dp_appgroup_t', $1, $2)`, req.ID, raw); err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+	raw, err := json.Marshal(struct {
+		RunGroupRecord
+		App string `json:"appId"`
+	}{req, app})
+	if err == nil {
+		_, err = (versionWriter{tx}).ExecContext(r.Context(), `INSERT INTO deploy_run_groups(family,id,payload) VALUES('dp_appgroup_t',$1,$2)`, req.ID, raw)
+	}
+	if err != nil {
+		versionFailure(w, err)
 		return
 	}
-	s.recordEnvAudit(r.Context(), envID, actor, "deploy.rungroup.create", req.ID, map[string]any{"name": req.Name, "members": len(req.Members)})
-	httpx.WriteJSON(w, http.StatusCreated, req)
+	if scope.commit(w, r, tx, actor, "deploy.rungroup.create", req.ID, map[string]any{"name": req.Name, "members": len(req.Members)}) {
+		httpx.WriteJSON(w, 201, req)
+	}
 }
 
 func (s *Service) handleRunGroupGraph(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	envDB, _, err := s.OpenEnvDB(r.Context(), r.PathValue("project"))
+	env := r.PathValue("project")
+	db, app, err := s.OpenEnvDB(r.Context(), env)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		versionFailure(w, err)
 		return
 	}
-	var raw []byte
-	if err := envDB.QueryRowContext(r.Context(), `SELECT payload FROM deploy_run_groups WHERE family='dp_appgroup_t' AND id=$1`, r.PathValue("id")).Scan(&raw); err != nil {
-		httpx.Fail(w, http.StatusNotFound, "运行组不存在")
+	rg, _, err := (templateScope{env, app}).group(r.Context(), db, r.PathValue("id"), false)
+	if err != nil {
+		versionFailure(w, err)
 		return
 	}
-	var rg RunGroupRecord
-	_ = json.Unmarshal(raw, &rg)
 	nodes := make([]map[string]any, 0, len(rg.Members))
 	edges := make([]map[string]string, 0)
 	for i, mem := range rg.Members {
@@ -693,7 +632,7 @@ func (s *Service) handleRunGroupGraph(w http.ResponseWriter, r *http.Request) {
 		if k == "" {
 			k = fmt.Sprintf("member-%d", i+1)
 		}
-		nodes = append(nodes, map[string]any{"id": k, "templateId": mem.TemplateID, "label": mem.Name})
+		nodes = append(nodes, map[string]any{"id": k, "templateId": mem.TemplateID, "templateVersion": mem.TemplateVersion, "label": mem.Name})
 		for _, dep := range mem.DependsOn {
 			edges = append(edges, map[string]string{"from": dep, "to": k})
 		}
@@ -709,17 +648,13 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 	envID, rgID := r.PathValue("project"), r.PathValue("id")
 	envDB, appID, err := s.OpenEnvDB(r.Context(), envID)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		httpx.InternalError(w, err)
 		return
 	}
-	var raw []byte
-	if err := envDB.QueryRowContext(r.Context(), `SELECT payload FROM deploy_run_groups WHERE family='dp_appgroup_t' AND id=$1`, rgID).Scan(&raw); err != nil {
-		httpx.Fail(w, http.StatusNotFound, "运行组不存在")
-		return
-	}
-	var rg RunGroupRecord
-	if err := json.Unmarshal(raw, &rg); err != nil {
-		httpx.FailField(w, "members", "无法读取运行组，请核对成员配置")
+	scope := templateScope{envID, appID}
+	rg, groupRaw, err := scope.group(r.Context(), envDB, rgID, false)
+	if err != nil {
+		versionFailure(w, err)
 		return
 	}
 	var fields httpx.FieldErrors
@@ -734,7 +669,9 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 		Parameters         map[string]json.RawMessage `json:"parameters"`
 		ConfirmEnvironment string                     `json:"confirmEnvironment"`
 	}
-	decodeErr := json.NewDecoder(r.Body).Decode(&in)
+	if !deploymentBody(w, r, &in, true) {
+		return
+	}
 
 	availability, err := s.loadStepAvailability(r.Context(), envID, envDB, appID)
 	if err != nil {
@@ -744,32 +681,18 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 
 	// Flatten member templates into ONE composite execution kernel DAG run!
 	var steps []execution.StepSpec
-	memberTemplates := make([]TemplateRecord, 0, len(rg.Members))
+	memberTemplates, ok := scope.members(w, r, envDB, rg.Members, false)
+	if !ok {
+		return
+	}
 	memberLastStep := map[string]string{}
-	for i, mem := range rg.Members {
-		tpl, err := loadTemplateByID(r.Context(), envDB, mem.TemplateID)
-		if errors.Is(err, sql.ErrNoRows) {
-			fields.Add(fmt.Sprintf("members[%d].templateId", i), "找不到当前环境中的模板，请重新选择")
-			continue
-		}
-		if err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		memberTemplates = append(memberTemplates, tpl)
-	}
-	if !fields.Any() {
-		ValidateRunGroupCompositeStepKeys(&fields, rg.Members, memberTemplates)
-	}
+	ValidateRunGroupCompositeStepKeys(&fields, rg.Members, memberTemplates)
 	if fields.Any() {
 		httpx.FailFields(w, fields.List())
 		return
 	}
-	if includesAPI(memberTemplates) {
-		if decodeErr != nil && !errors.Is(decodeErr, io.EOF) {
-			httpx.FailField(w, "body", "运行组输入无效")
-			return
-		}
+	requiresConfirm := includesAPI(memberTemplates)
+	if requiresConfirm {
 		if err := httpx.RequireProductionConfirm(r.Context(), s.ControlDB, envID, in.ConfirmEnvironment); err != nil {
 			httpx.RespondReleaseError(w, err)
 			return
@@ -811,40 +734,14 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 	if stackName == "" {
 		stackName = rg.Name + "-" + time.Now().UTC().Format("20060102150405")
 	}
-	run, err := s.ExecutionService.CreateRun(r.Context(), execution.CreateRunRequest{
-		EnvID:          envID,
-		Kind:           execution.KindTemplate,
-		Name:           stackName,
-		ServiceName:    strings.TrimSpace(in.ServiceName),
-		SourceRef:      rgID,
-		Actor:          actor.ID,
-		ActorType:      actor.SubjectType,
-		Steps:          steps,
-		IdempotencyKey: apiRunKey(r, actor.ID, steps),
-	})
-	if err != nil {
-		httpx.Fail(w, http.StatusConflict, err.Error())
-		return
+	plan := stackPlan{
+		stack:     StackRecord{Name: stackName, RunGroupID: rgID, ServiceName: strings.TrimSpace(in.ServiceName), Parameters: builder.stackParameters()},
+		templates: memberTemplates, groupRaw: groupRaw, members: rg.Members, steps: steps,
 	}
-	_, _ = s.ExecutionService.AdvanceRun(r.Context(), run.ID)
-	run, _ = s.ExecutionService.GetRun(r.Context(), envID, run.ID)
-
-	stack := StackRecord{
-		ID:             store.UID(),
-		Name:           stackName,
-		RunGroupID:     rgID,
-		ServiceName:    strings.TrimSpace(in.ServiceName),
-		ExecutionRunID: run.ID,
-		Status:         run.Status,
-		Parameters:     builder.stackParameters(),
-		CreatedBy:      actor.ID,
-		CreatedAt:      time.Now().UTC().Format(time.RFC3339),
-		Run:            &run,
+	if requiresConfirm {
+		plan.confirm = &in.ConfirmEnvironment
 	}
-	rawStack, _ := json.Marshal(stack)
-	_, _ = envDB.ExecContext(r.Context(), `INSERT INTO deploy_stacks(family, id, payload) VALUES('dp_stack_v1', $1, $2)`, stack.ID, rawStack)
-	s.recordEnvAudit(r.Context(), envID, actor, "deploy.rungroup.execute", stack.ID, map[string]any{"runGroupId": rgID, "executionRunId": run.ID})
-	httpx.WriteJSON(w, http.StatusAccepted, stack)
+	s.admitStack(w, r, envDB, scope, actor, plan)
 }
 
 func (s *Service) handleListStacks(w http.ResponseWriter, r *http.Request) {
@@ -852,14 +749,14 @@ func (s *Service) handleListStacks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	envID := r.PathValue("project")
-	envDB, _, err := s.OpenEnvDB(r.Context(), envID)
+	envDB, appID, err := s.OpenEnvDB(r.Context(), envID)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		httpx.InternalError(w, err)
 		return
 	}
 	rows, err := envDB.QueryContext(r.Context(), `SELECT id, payload FROM deploy_stacks WHERE family='dp_stack_v1' ORDER BY seq DESC LIMIT 100`)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		httpx.InternalError(w, err)
 		return
 	}
 	defer rows.Close()
@@ -868,21 +765,26 @@ func (s *Service) handleListStacks(w http.ResponseWriter, r *http.Request) {
 		var id string
 		var raw []byte
 		if err := rows.Scan(&id, &raw); err != nil {
-			httpx.Fail(w, http.StatusInternalServerError, err.Error())
+			httpx.InternalError(w, err)
 			return
 		}
 		var st StackRecord
-		_ = json.Unmarshal(raw, &st)
+		if !(templateScope{envID, appID}).boundRecord(id, raw, &st) {
+			continue
+		}
 		st.ID = id
 		if st.ExecutionRunID != "" && s.ExecutionService != nil {
 			if run, rerr := s.ExecutionService.GetRun(r.Context(), envID, st.ExecutionRunID); rerr == nil {
 				st.Status = run.Status
+				if st.Run == nil {
+					st.Run = &run
+				}
 			}
 		}
 		items = append(items, st)
 	}
 	if err := rows.Err(); err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		httpx.InternalError(w, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
@@ -896,12 +798,12 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Name               string                     `json:"name"`
 		TemplateID         string                     `json:"templateId"`
+		TemplateVersion    string                     `json:"templateVersion"`
 		ServiceName        string                     `json:"serviceName"`
 		Parameters         map[string]json.RawMessage `json:"parameters"`
 		ConfirmEnvironment string                     `json:"confirmEnvironment"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-		httpx.Fail(w, http.StatusBadRequest, "请求体 JSON 格式无效")
+	if !deploymentBody(w, r, &in, false) {
 		return
 	}
 	if strings.TrimSpace(in.TemplateID) == "" {
@@ -915,18 +817,25 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 	}
 	envDB, appID, err := s.OpenEnvDB(r.Context(), envID)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		httpx.InternalError(w, err)
 		return
 	}
-	tpl, err := loadTemplateByID(r.Context(), envDB, in.TemplateID)
-	if errors.Is(err, sql.ErrNoRows) {
-		httpx.Fail(w, http.StatusNotFound, "部署模板不存在")
+	scope := templateScope{envID, appID}
+	h, err := scope.history(r.Context(), envDB, in.TemplateID, false)
+	if errors.Is(err, errScope) && in.TemplateVersion == "" {
+		httpx.FailField(w, "templateId", "请选择当前环境内的模板")
 		return
 	}
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		versionFailure(w, err)
 		return
 	}
+	snapshot, err := h.selectVersion(in.TemplateVersion)
+	if err != nil {
+		versionFailure(w, err)
+		return
+	}
+	tpl := snapshot.TemplateRecord
 	if len(tpl.Steps) == 0 {
 		httpx.FailField(w, "steps", "模板未包含任何步骤，不能创建部署堆栈")
 		return
@@ -952,43 +861,16 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 	if stackName == "" {
 		stackName = tpl.Name + "-" + time.Now().UTC().Format("20060102150405")
 	}
-	run, err := s.ExecutionService.CreateRun(r.Context(), execution.CreateRunRequest{
-		EnvID:          envID,
-		Kind:           execution.KindTemplate,
-		Name:           stackName,
-		ServiceName:    strings.TrimSpace(in.ServiceName),
-		SourceRef:      tpl.ID,
-		Actor:          actor.ID,
-		ActorType:      actor.SubjectType,
-		Steps:          steps,
-		IdempotencyKey: apiRunKey(r, actor.ID, steps),
+	s.admitStack(w, r, envDB, scope, actor, stackPlan{
+		stack: StackRecord{
+			Name: stackName, TemplateID: tpl.ID, TemplateName: tpl.Name,
+			TemplateVersion: tpl.Version, TemplateRevision: tpl.Revision, SourceVersionID: tpl.SourceVersionID,
+			ServiceName: strings.TrimSpace(in.ServiceName), Parameters: builder.stackParameters(),
+		},
+		templates: []TemplateRecord{tpl},
+		members:   []RunGroupMember{{TemplateID: tpl.ID, TemplateVersion: in.TemplateVersion}},
+		steps:     steps, confirm: &in.ConfirmEnvironment,
 	})
-	if err != nil {
-		httpx.Fail(w, http.StatusConflict, err.Error())
-		return
-	}
-	_, _ = s.ExecutionService.AdvanceRun(r.Context(), run.ID)
-	run, _ = s.ExecutionService.GetRun(r.Context(), envID, run.ID)
-
-	stack := StackRecord{
-		ID:             store.UID(),
-		Name:           stackName,
-		TemplateID:     tpl.ID,
-		ServiceName:    strings.TrimSpace(in.ServiceName),
-		ExecutionRunID: run.ID,
-		Status:         run.Status,
-		Parameters:     builder.stackParameters(),
-		CreatedBy:      actor.ID,
-		CreatedAt:      time.Now().UTC().Format(time.RFC3339),
-		Run:            &run,
-	}
-	rawStack, _ := json.Marshal(stack)
-	if _, err := envDB.ExecContext(r.Context(), `INSERT INTO deploy_stacks(family, id, payload) VALUES('dp_stack_v1', $1, $2)`, stack.ID, rawStack); err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	s.recordEnvAudit(r.Context(), envID, actor, "deploy.stack.create", stack.ID, map[string]any{"templateId": tpl.ID, "executionRunId": run.ID})
-	httpx.WriteJSON(w, http.StatusAccepted, stack)
 }
 
 func (s *Service) handleGetStack(w http.ResponseWriter, r *http.Request) {
@@ -996,9 +878,9 @@ func (s *Service) handleGetStack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	envID, id := r.PathValue("project"), r.PathValue("id")
-	envDB, _, err := s.OpenEnvDB(r.Context(), envID)
+	envDB, appID, err := s.OpenEnvDB(r.Context(), envID)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		httpx.InternalError(w, err)
 		return
 	}
 	var raw []byte
@@ -1007,7 +889,10 @@ func (s *Service) handleGetStack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var st StackRecord
-	_ = json.Unmarshal(raw, &st)
+	if !(templateScope{envID, appID}).boundRecord(id, raw, &st) {
+		httpx.Fail(w, 404, "部署堆栈不存在")
+		return
+	}
 	st.ID = id
 	if st.ExecutionRunID != "" && s.ExecutionService != nil {
 		if run, rerr := s.ExecutionService.GetRun(r.Context(), envID, st.ExecutionRunID); rerr == nil {
@@ -1023,9 +908,9 @@ func (s *Service) handleGetStackLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	envID, id := r.PathValue("project"), r.PathValue("id")
-	envDB, _, err := s.OpenEnvDB(r.Context(), envID)
+	envDB, appID, err := s.OpenEnvDB(r.Context(), envID)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		httpx.InternalError(w, err)
 		return
 	}
 	var raw []byte
@@ -1034,10 +919,13 @@ func (s *Service) handleGetStackLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var st StackRecord
-	_ = json.Unmarshal(raw, &st)
+	if !(templateScope{envID, appID}).boundRecord(id, raw, &st) {
+		httpx.Fail(w, 404, "部署堆栈不存在")
+		return
+	}
 	events, err := s.ExecutionService.ListEventsAfter(r.Context(), envID, st.ExecutionRunID, 0, 200)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		httpx.InternalError(w, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"stackId": id, "executionRunId": st.ExecutionRunID, "events": events})
@@ -1051,7 +939,7 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 	envID, id, action := r.PathValue("project"), r.PathValue("id"), strings.TrimSpace(r.PathValue("action"))
 	envDB, appID, err := s.OpenEnvDB(r.Context(), envID)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		httpx.InternalError(w, err)
 		return
 	}
 	var raw []byte
@@ -1060,7 +948,10 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var st StackRecord
-	_ = json.Unmarshal(raw, &st)
+	if !(templateScope{envID, appID}).boundRecord(id, raw, &st) {
+		httpx.Fail(w, 404, "部署堆栈不存在")
+		return
+	}
 	var body struct {
 		StepID             string `json:"stepId"`
 		Rationale          string `json:"rationale"`
@@ -1116,14 +1007,6 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 	st.Run = &run
 	s.recordEnvAudit(r.Context(), envID, actor, "deploy.stack."+action, id, map[string]any{"executionRunId": run.ID})
 	httpx.WriteJSON(w, http.StatusOK, st)
-}
-
-func loadTemplateByID(ctx context.Context, envDB *sql.DB, id string) (TemplateRecord, error) {
-	var raw []byte
-	if err := envDB.QueryRowContext(ctx, `SELECT payload FROM deploy_templates WHERE family='dp_appmodel_t' AND id=$1`, id).Scan(&raw); err != nil {
-		return TemplateRecord{}, err
-	}
-	return decodeTemplatePayload(id, raw), nil
 }
 
 func encodeTemplatePayload(appID string, tpl TemplateRecord) []byte {
@@ -1207,4 +1090,253 @@ func (s *Service) recordEnvAudit(ctx context.Context, envID string, actor httpx.
 		Outcome:      "success",
 		Detail:       detail,
 	})
+}
+
+// StackMember identifies the exact content admitted for one group member.
+type StackMember struct {
+	Key              string `json:"key"`
+	TemplateID       string `json:"templateId"`
+	TemplateName     string `json:"templateName"`
+	TemplateVersion  string `json:"templateVersion"`
+	TemplateRevision string `json:"templateRevision"`
+	SourceVersionID  string `json:"sourceVersionId,omitempty"`
+}
+
+// An omitted selector chooses the current version. Null, blank, or a
+// duplicate selector may not accidentally turn a pinned request into one.
+func deploymentBody(w http.ResponseWriter, r *http.Request, dst any, optional bool) bool {
+	dec := json.NewDecoder(r.Body)
+	var raw json.RawMessage
+	err := dec.Decode(&raw)
+	if optional && errors.Is(err, io.EOF) {
+		return true
+	}
+	if err != nil || dec.Decode(new(any)) != io.EOF || len(raw) == 0 || raw[0] != '{' {
+		httpx.Fail(w, 400, "请求体 JSON 格式无效")
+		return false
+	}
+	if field := invalidSelector(raw, "", r.Method == http.MethodPut); field != "" {
+		httpx.FailField(w, field, "请明确填写唯一有效的版本或修订")
+		return false
+	}
+	if err := json.Unmarshal(raw, dst); err != nil {
+		httpx.Fail(w, 400, "请求体字段格式无效")
+		return false
+	}
+	return true
+}
+
+func invalidSelector(raw []byte, path string, edit bool) string {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return path + "body"
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		name, _ := dec.Token()
+		key, _ := name.(string)
+		var value json.RawMessage
+		if dec.Decode(&value) != nil {
+			return path + "body"
+		}
+		lower := strings.ToLower(key)
+		switch lower {
+		case "templateversion", "baseversion", "expectedrevision", "version", "templateid", "members":
+			if seen[lower] {
+				return path + key
+			}
+			seen[lower] = true
+		default:
+			continue
+		}
+		if lower == "members" && path == "" {
+			var members []json.RawMessage
+			if json.Unmarshal(value, &members) != nil {
+				return key
+			}
+			for i, m := range members {
+				if field := invalidSelector(m, fmt.Sprintf("members[%d].", i), false); field != "" {
+					return field
+				}
+			}
+		} else if lower == "templateversion" || lower == "baseversion" || lower == "expectedrevision" || (edit && lower == "version") {
+			var v string
+			if json.Unmarshal(value, &v) != nil || strings.TrimSpace(v) == "" {
+				return path + key
+			}
+		}
+	}
+	return ""
+}
+
+func (s templateScope) boundRecord(id string, raw []byte, dst any) bool {
+	d, err := parseDoc(raw)
+	if err != nil || !s.owns(d) || !d.matches(id, "id") {
+		return false
+	}
+	if _, group := dst.(*RunGroupRecord); group && !d.matches(id, "groupId") {
+		return false
+	}
+	for _, m := range d.children("members") {
+		if !s.owns(m) {
+			return false
+		}
+	}
+	return json.Unmarshal(raw, dst) == nil
+}
+
+func (s templateScope) group(ctx context.Context, q componentReader, id string, lock bool) (RunGroupRecord, []byte, error) {
+	query := `SELECT payload FROM deploy_run_groups WHERE family='dp_appgroup_t' AND id=$1`
+	if lock {
+		query += " FOR UPDATE"
+	}
+	var raw []byte
+	var g RunGroupRecord
+	if err := q.QueryRowContext(ctx, query, id).Scan(&raw); err != nil {
+		return g, nil, err
+	}
+	if !s.boundRecord(id, raw, &g) {
+		return g, nil, errScope
+	}
+	return g, raw, nil
+}
+
+func (s templateScope) members(w http.ResponseWriter, r *http.Request, q componentReader, members []RunGroupMember, lock bool) ([]TemplateRecord, bool) {
+	cache := map[string]*templateHistory{}
+	var fields httpx.FieldErrors
+	templates := make([]TemplateRecord, len(members))
+	for i, m := range members {
+		h := cache[m.TemplateID]
+		if h == nil {
+			var err error
+			h, err = s.history(r.Context(), q, m.TemplateID, lock)
+			if errors.Is(err, sql.ErrNoRows) || errors.Is(err, errScope) {
+				fields.Add(fmt.Sprintf("members[%d].templateId", i), "找不到当前环境中的模板，请重新选择")
+				continue
+			}
+			if err != nil {
+				versionFailure(w, err)
+				return nil, false
+			}
+			cache[m.TemplateID] = h
+		}
+		selected, err := h.selectVersion(m.TemplateVersion)
+		if err != nil {
+			fields.Add(fmt.Sprintf("members[%d].templateVersion", i), "模板版本不存在，请重新选择")
+			continue
+		}
+		templates[i] = selected.TemplateRecord
+	}
+	if fields.Any() {
+		httpx.FailFields(w, fields.List())
+		return nil, false
+	}
+	return templates, true
+}
+
+type stackPlan struct {
+	stack     StackRecord
+	groupRaw  []byte
+	templates []TemplateRecord
+	members   []RunGroupMember
+	steps     []execution.StepSpec
+	confirm   *string
+}
+
+// Keep preflight outside the transaction (it may query other services).
+// After the lock, repeat resolution including every implicit current choice.
+func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, db *sql.DB, scope templateScope, actor httpx.Actor, plan stackPlan) {
+	ctx := r.Context()
+	tx := scope.begin(w, r, db, actor, perm.PermDeployStackExecute, plan.confirm)
+	if tx == nil {
+		return
+	}
+	defer tx.Rollback()
+	st := plan.stack
+	ref, action := st.TemplateID, "deploy.stack.create"
+	if st.RunGroupID != "" {
+		ref, action = st.RunGroupID, "deploy.rungroup.execute"
+		_, raw, err := scope.group(ctx, tx, ref, true)
+		if err != nil {
+			versionFailure(w, err)
+			return
+		}
+		if !bytes.Equal(raw, plan.groupRaw) {
+			versionFailure(w, errRevision)
+			return
+		}
+	}
+	locked, ok := scope.members(w, r, tx, plan.members, true)
+	if !ok {
+		return
+	}
+	for i, t := range locked {
+		if t.Revision != plan.templates[i].Revision {
+			versionFailure(w, errRevision)
+			return
+		}
+		if st.RunGroupID != "" {
+			st.Members = append(st.Members, StackMember{
+				Key: RunGroupMemberKey(plan.members[i], i), TemplateID: t.ID, TemplateName: t.Name,
+				TemplateVersion: t.Version, TemplateRevision: t.Revision, SourceVersionID: t.SourceVersionID,
+			})
+		}
+	}
+	// The actor-scoped HTTP response cache handles normal replay. If it
+	// disappears, a committed deployment must not create a second stack.
+	key, alternate := stackRunKeys(r, actor.ID, plan.steps)
+	if key != "" {
+		var id string
+		err := tx.QueryRowContext(ctx, `SELECT id FROM exec_runs WHERE env_id=$1 AND idempotency_key IN ($2,$3) LIMIT 1`, scope.env, key, alternate).Scan(&id)
+		if err == nil {
+			httpx.Fail(w, 409, "部署已受理，请核对原执行记录")
+			return
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			versionFailure(w, err)
+			return
+		}
+	}
+	detail := map[string]any{}
+	if st.RunGroupID == "" {
+		detail["templateId"], detail["templateVersion"], detail["templateRevision"] = st.TemplateID, st.TemplateVersion, st.TemplateRevision
+	} else {
+		detail["runGroupId"], detail["members"] = st.RunGroupID, st.Members
+	}
+	binding, err := json.Marshal(detail)
+	if err != nil {
+		versionFailure(w, err)
+		return
+	}
+	run, err := s.ExecutionService.CreateRunTx(ctx, tx, execution.CreateRunRequest{
+		EnvID: scope.env, Kind: execution.KindTemplate, Name: st.Name, ServiceName: st.ServiceName, SourceRef: ref, Actor: actor.ID, ActorType: actor.SubjectType,
+		Inputs: binding, Steps: plan.steps, IdempotencyKey: key,
+	})
+	if err != nil {
+		httpx.Fail(w, 409, "部署执行未受理，请核对依赖、执行状态与重复请求")
+		return
+	}
+	st.ID, st.ExecutionRunID, st.Status, st.CreatedBy, st.CreatedAt = store.UID(), run.ID, run.Status, actor.ID, time.Now().UTC().Format(time.RFC3339)
+	raw, err := json.Marshal(struct {
+		StackRecord
+		App string `json:"appId"`
+	}{st, scope.app})
+	if err == nil {
+		_, err = (versionWriter{tx}).ExecContext(ctx, `INSERT INTO deploy_stacks(family,id,payload) VALUES('dp_stack_v1',$1,$2)`, st.ID, raw)
+	}
+	if err != nil {
+		versionFailure(w, err)
+		return
+	}
+	detail["executionRunId"] = run.ID
+	if !scope.commit(w, r, tx, actor, action, st.ID, detail) {
+		return
+	}
+	// No dispatch before commit. If refresh fails, keep the committed IDs.
+	_, _ = s.ExecutionService.AdvanceRun(ctx, run.ID)
+	if fresh, err := s.ExecutionService.GetRun(ctx, scope.env, run.ID); err == nil {
+		run = fresh
+	}
+	st.Run, st.Status = &run, run.Status
+	httpx.WriteJSON(w, 202, st)
 }

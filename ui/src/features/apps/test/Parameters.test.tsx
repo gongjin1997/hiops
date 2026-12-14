@@ -18,7 +18,7 @@ const params = [
   { key: "text", type: "string", defaultValue: "a=b", sensitive: true },
   { key: "nodes", type: "host", defaultValue: "lab1,lab2" },
 ];
-const tpl = { id: "t", name: "参数样例", version: "v1", parameters: params, steps: [step] };
+const tpl = { id: "t", name: "参数样例", version: "v1", revision: "read", parameters: params, steps: [step] };
 const other = { ...tpl, id: "t2", name: "另一模板" };
 const root = "/api/v1/environments/a/deploy";
 const detail = root + "/templates/t";
@@ -37,10 +37,16 @@ function mount(page: string, handle?: (path: string, method: string) => Response
     const path = new URL(input, "http://localhost").pathname;
     const method = init.method || "GET";
     if (method !== "GET") sent.push({ path, method, body: JSON.parse(String(init.body)) });
-    const custom = handle?.(path, method);
+    if (path === detail + "/versions" || path === detail + "2/versions") {
+      const row = path === detail + "/versions" ? tpl : other;
+      return json({ templateId: row.id, currentVersion: row.version, revision: row.revision, items: [{ ...row, current: true }] });
+    }
+    const custom = handle?.(path.replace(/\/versions\/v1$/, ""), method);
     if (custom) return custom;
     if (path === root + "/templates") return json({ items: [tpl, other] });
-    if (path === detail) return json(method === "PUT" ? { id: "t", ...sent.at(-1)?.body } : tpl);
+    if (path === detail + "/versions/v1") return json(tpl);
+    if (path === detail + "2/versions/v1") return json(other);
+    if (path === detail) return json(method === "PUT" ? { id: "t", revision: "saved", ...sent.at(-1)?.body } : tpl);
     if (path === detail + "2") return json(other);
     if (path === root + "/stacks") return Response.json({ id: "new-stack" }, { status: 202 });
     return json({ items: [] });
@@ -102,7 +108,7 @@ it("编辑三态、只改参数，保存保留原说明、敏感标记和步骤�
   fireEvent.click(row("参数行 1").getByRole("switch"));
   fireEvent.click(row("参数行 2").getByRole("button", { name: "清除默认值" }));
   fireEvent.click(row("参数行 3").getByRole("button", { name: /否/ }));
-  await click("保存模板");
+  await click("保存模板"); await click("确认保存");
   await waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0].body.steps).toEqual([step]);
   expect(sent[0].body.parameters).toEqual([{ ...params[0], defaultValue: "true" }, { key: "on", type: "bool" },
@@ -117,7 +123,7 @@ it("批量粘贴已有键须明确确认且不抹除其他字段", async () => {
   expect(screen.getByRole("dialog")).toBeTruthy();
   fireEvent.click(box.getByRole("checkbox"));
   fireEvent.click(box.getByRole("button", { name: "解析并加入" }));
-  await click("保存模板");
+  await click("保存模板"); await click("确认保存");
   await waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0].body.parameters).toEqual([params[0], { ...params[1], defaultValue: "false" }, ...params.slice(2),
     { key: "newKey", type: "string", defaultValue: "x=y" }]);
@@ -128,7 +134,7 @@ it("保存拒绝自动回参数行并保留草稿", async () => {
   await open();
   change(row("参数行 3").getByLabelText("参数名"), "copy");
   fireEvent.click(screen.getByRole("tab", { name: /基础信息/ }));
-  await click("保存模板");
+  await click("保存模板"); await click("确认保存");
   await screen.findByText(/parameters\[2\].key/);
   expect(row("参数行 3").getByDisplayValue("copy")).toBeTruthy();
 });
@@ -190,14 +196,17 @@ it("刷新保留手动覆盖并更新继承值，恢复默认后不发覆盖", a
 });
 
 it("切换模板不沿用相同参数名的手填值", async () => {
-  mount(stack);
+  const router = mount(stack);
   await screen.findByRole("group", { name: "on" });
   fireEvent.click(row("on").getByRole("switch"));
   fireEvent.mouseDown(screen.getByLabelText("部署模板"));
   fireEvent.click(await screen.findByText("另一模板 · v1"));
   const modal = within(await screen.findByRole("dialog"));
   fireEvent.click(modal.getByRole("button", { name: "更换模板" }));
+  await waitFor(() => expect(router.state.location.search).toContain("templateId=t2"));
+  await waitFor(() => expect(screen.getByRole("link", { name: "编辑模板" }).getAttribute("href")).toContain("/t2/versions/v1"));
   await waitFor(() => expect(row("on").getByRole("switch").getAttribute("aria-checked")).toBe("true"));
+  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "开始部署" }).disabled).toBe(false));
   await start();
   await waitFor(() => expect(sent[0]?.body).toMatchObject({ templateId: "t2", parameters: {} }));
 });
@@ -240,7 +249,7 @@ it("新增参数从文本改为开关，默认未设置，明确选择否才写�
   fireEvent.click(await screen.findByText("开关", { selector: ".ant-select-item-option-content" }));
   expect(added.getByText("未设置")).toBeTruthy();
   fireEvent.click(added.getByRole("button", { name: /否/ }));
-  await click("保存模板");
+  await click("保存模板"); await click("确认保存");
   await waitFor(() => expect(sent[0]?.body.parameters).toEqual([...params, { key: "newFlag", type: "bool", defaultValue: "false" }]));
 });
 

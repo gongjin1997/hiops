@@ -5,7 +5,9 @@ import type {
 } from "@/api/schema";
 import { useQuery } from "@tanstack/react-query";
 import { api, enc, itemsOf, newIdempotencyKey } from "@/lib/request/client";
-import { envApi } from "@/lib/env";
+import { envApi, useCurrentEnvironment } from "@/lib/env";
+import V from "./versions/messages.json";
+import type { Draft } from "./versions/requests";
 import type { RawRunEvent } from "./util";
 
 export const appsKeys = {
@@ -58,6 +60,7 @@ export interface TemplateStep extends WireStep {
 export type TemplateParam = Omit<WireParam, "type"> & { type?: string };
 
 export interface DeployTemplate {
+  revision?: string;
   id: string;
   name: string;
   version: string;
@@ -73,6 +76,7 @@ export interface DeployTemplate {
 export type ComponentTemplate = Omit<ComponentRecord, "steps"> & { steps: TemplateStep[] };
 
 export interface RunGroupMember {
+  templateVersion?: string;
   key: string;
   templateId: string;
   name?: string;
@@ -124,10 +128,19 @@ export interface ExecRun {
   steps?: ExecStep[];
 }
 
-export interface DeployStack {
+export interface TemplateBinding {
+  templateId?: string;
+  templateName?: string;
+  templateVersion?: string;
+  templateRevision?: string;
+  sourceVersionId?: string;
+}
+export type StackMember = TemplateBinding & { key: string };
+
+export interface DeployStack extends TemplateBinding {
+  members?: StackMember[];
   id: string;
   name: string;
-  templateId?: string;
   runGroupId?: string;
   serviceName?: string;
   executionRunId: string;
@@ -201,39 +214,44 @@ export const useStepTypes = (env: string) =>
     staleTime: 60_000,
   });
 
+function useAppKey(env: string, base: readonly string[]) {
+  const current = useCurrentEnvironment().env;
+  return [...base, current?.id === env ? current.appId : undefined];
+}
+
 export const useTemplates = (env: string) =>
   useQuery({
-    queryKey: appsKeys.templates(env),
+    queryKey: useAppKey(env, appsKeys.templates(env)),
     queryFn: () => api.get<{ items: DeployTemplate[] }>(envApi(env, "/deploy/templates"), { query: { limit: 200 } }),
     select: (d) => itemsOf(d),
   });
 
-export const useTemplate = (env: string, id: string | undefined) =>
-  useQuery({
-    queryKey: appsKeys.template(env, id ?? ""),
-    queryFn: ({ signal }) => api.get<DeployTemplate>(envApi(env, `/deploy/templates/${enc(id ?? "")}`), { signal }),
-    enabled: !!id,
-  });
+export const createTemplate = (env: string, body: Draft, idempotencyKey: string) =>
+  api.post<DeployTemplate>(envApi(env, "/deploy/templates"), body, { idempotencyKey });
 
-export const saveTemplate = (env: string, id: string | undefined, body: Partial<DeployTemplate>) =>
-  id
-    ? api.put<DeployTemplate>(envApi(env, `/deploy/templates/${enc(id)}`), body)
-    : api.post<DeployTemplate>(envApi(env, "/deploy/templates"), body, { idempotencyKey: newIdempotencyKey() });
+export const updateTemplate = (env: string, id: string, body: Draft & { expectedRevision: string }) =>
+  api.put<DeployTemplate>(envApi(env, `/deploy/templates/${enc(id)}`), body);
 
-export const saveAsTemplate = (env: string, id: string, body: { name: string; version?: string; description?: string }) =>
-  api.post<DeployTemplate>(envApi(env, `/deploy/templates/${enc(id)}/save-as`), body, { idempotencyKey: newIdempotencyKey() });
+export const saveAsTemplate = (
+  env: string, id: string, body: { name: string; version?: string; description?: string },
+  query: { version: string; revision: string }, idempotencyKey: string,
+) => api.post<DeployTemplate>(envApi(env, `/deploy/templates/${enc(id)}/save-as`), body, { idempotencyKey, query });
 
-export const exportTemplate = (env: string, id: string) =>
-  api.get<{ formatVersion: number; template: DeployTemplate }>(envApi(env, `/deploy/templates/${enc(id)}/export`));
+export const exportTemplate = (env: string, id: string, query: { version: string; revision: string }) =>
+  api.get<{ formatVersion: number; template: DeployTemplate }>(envApi(env, `/deploy/templates/${enc(id)}/export`), { query });
 
 export const importTemplate = (env: string, template: DeployTemplate) =>
   api.post<DeployTemplate>(envApi(env, "/deploy/templates/import"), { template }, { idempotencyKey: newIdempotencyKey() });
 
 export const useTemplateStackOps = (env: string, templateId: string | undefined, version: string) =>
   useQuery({
-    queryKey: appsKeys.templateStackOps(env, templateId ?? "", version),
-    queryFn: () => api.get<StackOpsConfig>(envApi(env, `/deploy/templates/${enc(templateId ?? "")}/stack-ops`), { query: { version } }),
-    enabled: !!templateId,
+    queryKey: useAppKey(env, appsKeys.templateStackOps(env, templateId ?? "", version)),
+    queryFn: async ({ signal }) => {
+      const result = await api.get<StackOpsConfig>(envApi(env, `/deploy/templates/${enc(templateId ?? "")}/stack-ops`), { query: { version }, signal });
+      if (result?.templateId !== templateId || result.templateVersion !== version) throw new Error(V.unavailable);
+      return result;
+    },
+    enabled: !!templateId && !!version,
     retry: false,
   });
 
@@ -296,31 +314,31 @@ export function expandComponent(env: string, item: ComponentRecord, signal: Abor
   return api.post<ComponentExpansion>(componentPath(env, item.id) + "/expand", version, { signal });
 }
 
-export const useRunGroups = (env: string) =>
+export const useRunGroups = (env: string, enabled = true) =>
   useQuery({
-    queryKey: appsKeys.runGroups(env),
+    queryKey: useAppKey(env, appsKeys.runGroups(env)), enabled,
     queryFn: () => api.get<{ items: RunGroup[] }>(envApi(env, "/deploy/run-groups")),
     select: (d) => itemsOf(d),
   });
 
-export const createRunGroup = (env: string, body: { name: string; description?: string; members: RunGroupMember[] }) =>
-  api.post<RunGroup>(envApi(env, "/deploy/run-groups"), body, { idempotencyKey: newIdempotencyKey() });
+export const createRunGroup = (env: string, body: { name: string; description?: string; members: RunGroupMember[] }, idempotencyKey: string) =>
+  api.post<RunGroup>(envApi(env, "/deploy/run-groups"), body, { idempotencyKey });
 
-export const executeRunGroup = (env: string, id: string, body: { name?: string; serviceName?: string; parameters?: Record<string, string> }) =>
-  api.post<DeployStack>(envApi(env, `/deploy/run-groups/${enc(id)}/execute`), body, { idempotencyKey: newIdempotencyKey() });
+export const executeRunGroup = (env: string, id: string, body: { confirmEnvironment?: string; name?: string; serviceName?: string; parameters?: Record<string, string> }, idempotencyKey: string) =>
+  api.post<DeployStack>(envApi(env, `/deploy/run-groups/${enc(id)}/execute`), body, { idempotencyKey });
 
 // ───────────── 堆栈与堆栈运维 ─────────────
 
 export const useStacks = (env: string) =>
   useQuery({
-    queryKey: appsKeys.stacks(env),
+    queryKey: useAppKey(env, appsKeys.stacks(env)),
     queryFn: () => api.get<{ items: DeployStack[] }>(envApi(env, "/deploy/stacks")),
     select: (d) => itemsOf(d),
   });
 
 export const useStack = (env: string, id: string | undefined) =>
   useQuery({
-    queryKey: appsKeys.stack(env, id ?? ""),
+    queryKey: useAppKey(env, appsKeys.stack(env, id ?? "")),
     queryFn: () => api.get<DeployStack>(envApi(env, `/deploy/stacks/${enc(id ?? "")}`)),
     enabled: !!id,
     refetchInterval: (q) => (q.state.data?.status === "running" || q.state.data?.status === "pending" ? 3_000 : false),
@@ -328,14 +346,14 @@ export const useStack = (env: string, id: string | undefined) =>
 
 export const useStackLogs = (env: string, id: string | undefined, running: boolean) =>
   useQuery({
-    queryKey: appsKeys.stackLogs(env, id ?? ""),
+    queryKey: useAppKey(env, appsKeys.stackLogs(env, id ?? "")),
     queryFn: () => api.get<{ stackId: string; executionRunId: string; events: RawRunEvent[] }>(envApi(env, `/deploy/stacks/${enc(id ?? "")}/logs`)),
     enabled: !!id,
     refetchInterval: running ? 3_000 : false,
   });
 
-export const createStack = (env: string, body: { name?: string; templateId: string; serviceName?: string; parameters?: Record<string, string>; confirmEnvironment?: string }) =>
-  api.post<DeployStack>(envApi(env, "/deploy/stacks"), body, { idempotencyKey: newIdempotencyKey() });
+export const createStack = (env: string, body: { name?: string; templateId: string; templateVersion: string; serviceName?: string; parameters?: Record<string, string>; confirmEnvironment?: string }, idempotencyKey: string) =>
+  api.post<DeployStack>(envApi(env, "/deploy/stacks"), body, { idempotencyKey });
 
 export const executeStackAction = (
   env: string,
@@ -346,7 +364,7 @@ export const executeStackAction = (
 
 export const useStackOps = (env: string, stackId: string | undefined, enabled: boolean) =>
   useQuery({
-    queryKey: appsKeys.stackOps(env, stackId ?? ""),
+    queryKey: useAppKey(env, appsKeys.stackOps(env, stackId ?? "")),
     queryFn: () => api.get<StackOpsView>(envApi(env, `/deploy/stacks/${enc(stackId ?? "")}/ops`)),
     enabled: enabled && !!stackId,
     retry: false,

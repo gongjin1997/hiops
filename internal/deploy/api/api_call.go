@@ -189,18 +189,22 @@ func (st *TemplateStep) checkAPIWire(raw []byte) {
 	}
 }
 
-// The request cache can be lost after the kernel commits. Retain a second,
-// actor-bound deduplication key on API runs without storing the client key.
-func apiRunKey(r *http.Request, actor string, steps []execution.StepSpec) string {
+// A cache miss may resolve the same POST to entirely different steps.
+// Always look up both historical key formats. Keep the API key independent
+// of the path, including its special no-replay handling in the kernel.
+func stackRunKeys(r *http.Request, actor string, steps []execution.StepSpec) (primary, alternate string) {
 	key := strings.TrimSpace(r.Header.Get(httpx.IdempotencyKeyHeader))
-	if key != "" {
-		for _, st := range steps {
-			if st.PreparedAPI {
-				return "api-run:" + store.TokenDigest(actor+"\x00"+key)
-			}
+	if key == "" {
+		return "", ""
+	}
+	api := "api-run:" + store.TokenDigest(actor+"\x00"+key)
+	stack := "stack-run:" + store.TokenDigest(actor+"\x00"+r.URL.Path+"\x00"+key)
+	for _, st := range steps {
+		if st.PreparedAPI {
+			return api, stack
 		}
 	}
-	return ""
+	return stack, api
 }
 
 // The clear stack mirror is visible to readers. Retain unrelated parameters

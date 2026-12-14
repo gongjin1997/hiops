@@ -1,6 +1,6 @@
 // 部署堆栈详情（DESIGN.md 7.5，P7）：左栏对象面板与步骤列表，右栏执行目标与日志、堆栈运维（状态检查与运维命令）、执行参数。
 import { useMemo, useState } from "react";
-import { Link, useParams } from "react-router";
+import { useParams } from "react-router";
 import { App as AntdApp, Button, Skeleton } from "antd";
 import { msg } from "@/i18n";
 import { CardBody, CardHead, Pane, SplitCard } from "@/components/Card/Card";
@@ -15,9 +15,10 @@ import { EmptyState, ErrorState } from "@/components/States/States";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { LocalTabs } from "@/components/Tabs/Tabs";
 import { usePermissions } from "@/lib/auth";
-import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
+import { productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useAction } from "@/lib/query/action";
-import { enc } from "@/lib/request/client";
+import { Bindings } from "../versions/Bindings";
+import L from "../versions/messages.json";
 import {
   appsKeys,
   executeStackAction,
@@ -82,7 +83,7 @@ export function StackDetailPage() {
   );
 
   const steps = useMemo(() => stack?.run?.steps ?? [], [stack?.run?.steps]);
-  const runDiagram = useMemo(() => stack?.runGroupId ? executionGraph(steps) : [], [stack?.runGroupId, steps]);
+  const runDiagram = useMemo(() => stack?.runGroupId ? executionGraph(steps, stack.members) : [], [stack?.runGroupId, stack?.members, steps]);
   const activeStep = steps.find((st) => st.id === selectedStepId) ?? steps[0];
   const logLines = useMemo(() => eventsToLogLines(logsQuery.data?.events ?? []), [logsQuery.data]);
   const paramEntries = useMemo(() => Object.entries(stack?.parameters ?? {}).map(([key, value]) => ({ key, value })), [stack?.parameters]);
@@ -128,6 +129,7 @@ export function StackDetailPage() {
           name={stack.name}
           meta={<StatusDot tone={runStatusTone(stack.status)}>{ST[stack.status] ?? stack.status}</StatusDot>}
           facts={[
+            ...(!stack.runGroupId ? [{ label: L.version, value: <Bindings env={env} stack={stack} /> }] : []),
             { label: D.facts.service, value: stack.serviceName || msg.common.empty },
             { label: D.facts.creator, value: <Person name={stack.createdBy} /> },
             { label: D.facts.createdAt, value: <Time value={stack.createdAt} /> },
@@ -215,6 +217,7 @@ export function StackDetailPage() {
         <CardBody scroll>
           {tab === "execution" && (
             <VStack gap={16}>
+              {stack.runGroupId && <><SectionTitle>{L.members}</SectionTitle><Bindings env={env} stack={stack} /></>}
               {stack.run?.errorMessage && <Notice type="error">{stack.run.errorMessage}</Notice>}
               {!!runDiagram.length && <GroupDiagram columns={runDiagram} live selected={activeStep?.id}
                 onSelect={(_, stepId) => setSelectedStepId(stepId)} />}
@@ -249,15 +252,9 @@ export function StackDetailPage() {
             <VStack gap={16}>
               {opsQuery.isLoading ? (
                 <Skeleton active />
-              ) : !opsQuery.data || ((opsQuery.data.commands?.length ?? 0) === 0 && (opsQuery.data.statusChecks?.length ?? 0) === 0) ? (
-                <EmptyState
-                  title={D.opsNoConfig}
-                  action={
-                    stack.templateId ? (
-                      <Link to={envHref(env, `apps/templates/${enc(stack.templateId)}/edit`)}>{D.opsGoTemplate}</Link>
-                    ) : undefined
-                  }
-                />
+              ) : opsQuery.error ? <ErrorState error={opsQuery.error} onRetry={() => void opsQuery.refetch()} />
+                : !opsQuery.data || ((opsQuery.data.commands?.length ?? 0) === 0 && (opsQuery.data.statusChecks?.length ?? 0) === 0) ? (
+                <EmptyState title={D.opsNoConfig} action={<Bindings env={env} stack={stack} />} />
               ) : (
                 <>
                   {opsQuery.data.hasNewerOpsConfig && <Notice type="info">{D.opsNewerHint}</Notice>}

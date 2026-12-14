@@ -641,9 +641,14 @@ export interface DeployStack {
   createdAt?: string;
   executionRunId?: string;
   id?: string;
+  members?: Record<string, unknown>[];
   name?: string;
+  sourceVersionId?: string;
   status?: string;
   templateId?: string;
+  templateName?: string;
+  templateRevision?: string;
+  templateVersion?: string;
 }
 
 export interface DeployTemplate {
@@ -652,6 +657,7 @@ export interface DeployTemplate {
   name?: string;
   parameters?: TemplateParam[];
   readOnly?: boolean;
+  revision?: string;
   sourceVersionId?: string;
   updatedAt?: string;
   version?: string;
@@ -2545,6 +2551,13 @@ export interface APIPaths {
   };
   "/environments/{project}/deploy/templates/{id}/save-as": {
     post: { operationId: "saveAsDeployTemplate"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/deploy/templates/{id}/versions": {
+    get: { operationId: "listDeployTemplateVersions"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "createDeployTemplateVersion"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/deploy/templates/{id}/versions/{version}": {
+    get: { operationId: "getDeployTemplateVersion"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/deploy/templates/{templateId}/stack-ops": {
     get: { operationId: "getEnvironmentsProjectDeployTemplatesTemplateIdStackOps"; scope: "environment"; error: ErrorEnvelope };

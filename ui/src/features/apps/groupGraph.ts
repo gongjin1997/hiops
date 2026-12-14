@@ -1,6 +1,7 @@
-import type { DeployTemplate, ExecStep, RunGroupMember } from "./api";
+import type { DeployTemplate, ExecStep, RunGroupMember, StackMember } from "./api";
 import { hasDependencyCycle } from "./util";
 import L from "./groupText.json";
+import V from "./versions/messages.json";
 
 export interface GraphStep {
   id: string;
@@ -46,10 +47,10 @@ export function nextMemberKey(members: RunGroupMember[]) {
 
 // Match stepContext.specs: a member starts after the last enabled step of its
 // predecessors. A disabled step forwards its dependencies, never a fake node.
-export function groupPreview(input: RunGroupMember[], templates: DeployTemplate[], stored = false): GraphColumn[] {
+export function groupPreview(input: RunGroupMember[], templates: DeployTemplate[], stored = false, unpinned = templates): GraphColumn[] {
   // Existing groups may use the mN fallback without ever persisting that key.
   const members = stored ? input.map((m, i) => m.key ? m : { ...m, key: "m" + (i + 1) }) : input;
-  const sources = new Map(templates.map(t => [t.id, t]));
+  const sources = new Map(templates.map(t => [JSON.stringify([t.id, t.version]), t]));
   const keys = new Set<string>();
   const duplicate = new Set<string>();
   for (const { key } of members) {
@@ -60,10 +61,13 @@ export function groupPreview(input: RunGroupMember[], templates: DeployTemplate[
   const last = new Map<string, string>();
   return members.map((member, index) => {
     const { key, templateId, dependsOn = [] } = member;
-    const tpl = sources.get(templateId);
+    const tpl = member.templateVersion === undefined ? unpinned.find(t => t.id === templateId)
+      : sources.get(JSON.stringify([templateId, member.templateVersion]));
+    const label = tpl?.name || member.name;
+    const version = member.templateVersion ?? (stored ? V.notPinned : tpl?.version);
     const col: GraphColumn = {
       key, label: key || "m" + (index + 1),
-      source: tpl ? [tpl.name, tpl.version].filter(Boolean).join(" · ") : member.name || "", steps: [],
+      source: [label, version].filter(Boolean).join(" · "), steps: [],
     };
     if (duplicate.has(key)) col.error = L.duplicate;
     else if (cycle) col.error = L.cyclic;
@@ -103,12 +107,16 @@ export function groupPreview(input: RunGroupMember[], templates: DeployTemplate[
 }
 
 // Use only the persisted run. A live template may have changed since launch.
-export function executionGraph(steps: (ExecStep & { dependsOn?: string[] })[]): GraphColumn[] {
+export function executionGraph(steps: (ExecStep & { dependsOn?: string[] })[], bindings: StackMember[] = []): GraphColumn[] {
   const columns = new Map<string, GraphColumn>();
   for (const step of [...steps].sort((a, b) => a.position - b.position)) {
     const split = step.stepKey.indexOf(":");
     const member = split < 1 ? "" : step.stepKey.slice(0, split);
-    if (!columns.has(member)) columns.set(member, { key: member, label: member || L.single, source: L.run, steps: [] });
+    if (!columns.has(member)) {
+      const match = bindings.find(item => item.key === member);
+      const source = match ? [match.templateName, match.templateVersion, match.templateRevision?.slice(0, 8)].filter(Boolean).join(" · ") : "";
+      columns.set(member, { key: member, label: member || L.single, source: source || L.run, steps: [] });
+    }
     columns.get(member)!.steps.push({ id: step.id, key: step.stepKey, label: step.name || step.stepKey,
       type: step.executorType, status: step.status, deps: step.dependsOn ?? [] });
   }

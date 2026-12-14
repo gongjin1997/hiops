@@ -23,7 +23,11 @@ import { ParameterValue } from "../sections/ParameterFields";
 import { parameterError, paramKind, stackValues, type Override } from "../parameters";
 import P from "../parameterMessages.json";
 import styles from "../sections/parameters.module.css";
-import { appsKeys, createStack, useStepTypes, useTemplate, useTemplates } from "../api";
+import { appsKeys, createStack, useStepTypes, useTemplates } from "../api";
+import { usePermissions } from "@/lib/auth";
+import { VersionSelect } from "../versions/VersionControls";
+import { hasCommon, hasRevision, product, useAppId, useDetail, useIntent, useVersions, versionHref } from "../versions/requests";
+import L from "../versions/messages.json";
 import { generateStackName } from "../util";
 import s from "../apps.module.css";
 
@@ -31,7 +35,10 @@ const C = msg.apps.stacks.createPage;
 
 export function StackCreatePage() {
   const env = useRequiredEnvId();
-  return <StackForm key={env} env={env} />;
+  const app = useAppId(env);
+  const perms = usePermissions(env);
+  if (perms.error || !perms.has("deploy.template:read")) return <Notice type="warning">{L.noAccess}</Notice>;
+  return <StackForm key={JSON.stringify([env, app])} env={env} />;
 }
 
 function StackForm({ env }: { env: string }) {
@@ -43,7 +50,17 @@ function StackForm({ env }: { env: string }) {
   const { message } = AntdApp.useApp();
 
   const [name, setName] = useState(() => generateStackName());
-  const [templateId, setTemplateId] = useState(() => sp.get("templateId") ?? "");
+  const templateId = sp.get("templateId") ?? "";
+  const manual = sp.has("chooseVersion");
+  const requested = sp.getAll("templateVersion");
+  const explicit = requested.length > 1 || sp.getAll("templateId").length > 1 ? "" : requested[0];
+  const intent = useIntent();
+  const [chosen, setChosen] = useState<{ id: string; version: string }>();
+  const list = useVersions(env, templateId);
+  const version = explicit ?? (chosen?.id === templateId ? chosen.version : undefined);
+  useEffect(() => {
+    if (!manual && version === undefined && list.data?.currentVersion) setChosen({ id: templateId, version: list.data.currentVersion });
+  }, [manual, version, templateId, list.data]);
   const [serviceName, setServiceName] = useState("");
   const [overrides, setOverrides] = useState(new Map<string, Override>());
   const [onlyMissing, setOnlyMissing] = useState(false);
@@ -56,7 +73,11 @@ function StackForm({ env }: { env: string }) {
   const [tried, setTried] = useState(false);
 
   const templates = useTemplates(env);
-  const templateDetail = useTemplate(env, templateId || undefined);
+  const templateDetail = useDetail(env, version === undefined ? undefined : templateId, { version });
+  const row = list.data?.items.find(item => item.version === version);
+  const verified = !list.error && hasRevision(row?.revision) && row.revision === templateDetail.data?.revision;
+  const blocked = !verified || list.isFetching || templateDetail.isFetching || templateDetail.isError ||
+    !templateDetail.data || hasCommon(templateDetail.data.steps);
   const stepTypes = useStepTypes(env);
   const typeOf = useMemo(() => new Map((stepTypes.data ?? []).map((d) => [d.type, d])), [stepTypes.data]);
   const steps = templateDetail.data?.steps ?? [];
@@ -81,30 +102,40 @@ function StackForm({ env }: { env: string }) {
   }, [templateDetail.data, overrides]);
 
   const submitMutation = useAction(
-    (confirmEnvironment?: string) =>
-      createStack(env, {
-        name: name.trim() || generateStackName(),
-        templateId,
+    (confirmEnvironment?: string) => {
+      if (blocked || !version) throw new Error(L.unavailable);
+      const body = {
+        name: name.trim() || undefined,
+        templateId, templateVersion: version,
         serviceName: serviceName.trim() || undefined,
         parameters: inputs,
         confirmEnvironment,
-      }),
+      };
+      return createStack(env, body, intent.key(env, body)).then(stack => {
+        if (!stack?.id) throw new Error(L.invalidResponse);
+        return stack;
+      });
+    },
     {
-      invalidate: [appsKeys.stacks(env)],
-      success: C.submitted,
+      invalidate: [appsKeys.stacks(env), appsKeys.template(env, templateId)],
+      success: L.accepted,
       errorToast: false,
       onSuccess: (stack) => { if (active.current) navigate(envHref(env, `apps/stacks/${enc(stack.id)}`)); },
     },
   );
 
   useUnsavedGuard(overrides.size > 0 && !submitMutation.isPending && !submitMutation.isSuccess);
-  const changeTemplate = async (id: string) => {
+  const changeTemplate = async (id: string, nextVersion?: string) => {
+    if (pending.current || (templateId === id && nextVersion === version)) return;
     if (overrides.size && !await confirm({ title: P.switchTemplate, content: P.replace, okText: P.switchTemplate, warning: true })) return;
     if (!active.current) return;
     setOverrides(new Map());
-    setTemplateId(id);
+    setChosen(undefined);
     const next = new URLSearchParams(sp);
     next.set("templateId", id);
+    next.delete("chooseVersion");
+    if (nextVersion) next.set("templateVersion", nextVersion);
+    else next.delete("templateVersion");
     setSp(next, { replace: true });
     setEditingKey(undefined);
     setTried(false);
@@ -121,7 +152,7 @@ function StackForm({ env }: { env: string }) {
     if (pending.current) return;
     setTried(true);
     setOnlyMissing(false);
-    if (!templateId || !templateDetail.data || templateDetail.isFetching || templateDetail.isError) {
+    if (!templateId || blocked) {
       void message.error(templateId ? P.invalidTemplate : C.selectTemplateFirst);
       return;
     }
@@ -165,13 +196,13 @@ function StackForm({ env }: { env: string }) {
               <>
                 <AsideSection
                   title={C.asideTemplate}
-                  extra={<Link to={envHref(env, `apps/templates/${enc(templateDetail.data.id)}/edit`)}>{C.editTemplate}</Link>}
+                  extra={<Link to={versionHref(env, templateDetail.data.id, templateDetail.data.version)}>{C.editTemplate}</Link>}
                 >
                   <Descriptions
                     columns={2}
                     items={[
-                      { label: C.facts.version, value: templateDetail.data.version || "1.0.0" },
-                      { label: C.facts.source, value: templateDetail.data.sourceVersionId ? C.facts.sourceVersion : C.facts.sourceLocal },
+                      { label: C.facts.version, value: templateDetail.data.version },
+                      { label: C.facts.source, value: product(templateDetail.data) ? C.facts.sourceVersion : C.facts.sourceLocal },
                       { label: C.facts.params, value: C.countOf(templateDetail.data.parameters?.length ?? 0) },
                       { label: C.facts.updatedAt, value: templateDetail.data.updatedAt ? formatTime(templateDetail.data.updatedAt) : msg.common.empty },
                     ]}
@@ -236,21 +267,32 @@ function StackForm({ env }: { env: string }) {
               loading={templates.isLoading}
               value={templateId || undefined}
               aria-label={C.template}
+              labelRender={() => templateDetail.data?.name ?? templates.data?.find(t => t.id === templateId)?.name ?? C.templatePlaceholder}
               onChange={id => void changeTemplate(id)}
               options={(templates.data ?? []).map((t) => ({
                 value: t.id,
-                label: `${t.name} · ${t.version || "1.0.0"}`,
+                label: [t.name, t.version].filter(Boolean).join(" · "),
               }))}
             />
           </VStack>
 
+          {templateId && <VStack gap={4}>
+            <Label required>{L.title}</Label>
+            <VersionSelect list={list} version={version} onChange={v => void changeTemplate(templateId, v)} />
+            <Sub>{L.stackRule}</Sub>
+            {manual && !version && <Notice>{L.choose}</Notice>}
+            {list.error ? <ErrorState error={list.error} onRetry={() => void list.refetch()} /> :
+              !list.isFetching && !list.data?.items.length ? <Notice>{L.empty}</Notice> : null}
+            {templateDetail.data && !verified && !templateDetail.isError && <Notice type="warning">{L.changed}</Notice>}
+            {hasCommon(templateDetail.data?.steps) && <Notice type="warning">{L.common}</Notice>}
+          </VStack>}
           <SectionTitle extra={templateId && <Button size="small" icon={<RefreshCw size={14} />}
-            onClick={() => { submitMutation.reset(); setDropped(false); void templateDetail.refetch(); }}
+            onClick={() => { submitMutation.reset(); setDropped(false); void list.refetch(); if (version !== undefined) void templateDetail.refetch(); }}
             loading={templateDetail.isFetching}>{P.refresh}</Button>}>{C.paramsTitle}</SectionTitle>
           {dropped && <Notice type="warning">{P.badType}</Notice>}
-          {!templateId ? <Notice>{C.selectTemplateFirst}</Notice> : templateDetail.isLoading ? <Skeleton active /> :
+          {!templateId ? <Notice>{C.selectTemplateFirst}</Notice> : templateDetail.isLoading || list.isLoading ? <Skeleton active /> :
             templateDetail.isError ? <ErrorState error={templateDetail.error} onRetry={() => void templateDetail.refetch()} /> :
-            !rows.length ? <Notice>{C.paramsEmpty}</Notice> : (
+            !templateDetail.data ? null : !rows.length ? <Notice>{C.paramsEmpty}</Notice> : (
               <div ref={fields}>
                 <HStack justify="between">
                   <Checkbox checked={onlyMissing} onChange={e => setOnlyMissing(e.target.checked)}>
@@ -301,7 +343,7 @@ function StackForm({ env }: { env: string }) {
       </CardBody>
       <CardFoot>
         <Button onClick={() => navigate(envHref(env, "apps/stacks"))}>{msg.common.cancel}</Button>
-        <Button type="primary" disabled={!!templateId && (!templateDetail.data || templateDetail.isFetching || templateDetail.isError)} loading={submitMutation.isPending} onClick={() => void handleSubmit()}>
+        <Button type="primary" disabled={!!templateId && blocked} loading={submitMutation.isPending} onClick={() => void handleSubmit()}>
           {C.submit}
         </Button>
       </CardFoot>

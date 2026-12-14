@@ -55,10 +55,12 @@ async function mount(steps: TemplateStep[], o: Options = {}) {
       if (o.put) return o.put();
     }
     reads.push(p);
+    if (p.endsWith("/templates/t/versions")) return Response.json({ templateId: "t", currentVersion: "v1",
+      revision: "read", items: [{ version: "v1", revision: "read", current: true }] });
     if (p.endsWith("/step-types")) return page(o.types ?? [descriptor]);
     if (p.endsWith("/api-call-rules")) return o.rules ? o.rules(p) : page([root, nested, foreign]);
     if (p.endsWith("/templates/t") || p.endsWith("/components/c")) return Response.json({
-      id: o.component ? "c" : "t", name: "普通模板", version: "v1", code: "demo", revision: 2, parameters: params, steps, readOnly: o.readOnly,
+      id: o.component ? "c" : "t", name: "普通模板", version: "v1", code: "demo", revision: o.component ? 2 : "read", parameters: params, steps, readOnly: o.readOnly,
     });
     return page([]);
   });
@@ -180,7 +182,7 @@ it("规则选择不暴露其他应用，改选需确认，取消后保持输入"
   expect((await ready()).value === target).toBe(true);
   await choose(); await click(L.confirm);
   await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>(L.url).value === nested.httpsPrefix).toBe(true));
-  await save(); await sentOne();
+  await save(); await click("确认保存"); await sentOne();
   const c = requestData(sent[0][0]);
   expect(c?.ruleId === nested.id && c.authType === nested.authType && !("credentials" in c)).toBe(true);
 });
@@ -192,7 +194,7 @@ it("不匹配时不提交，更新合法地址只改当前步骤并保留旧配�
   await ready(); change(L.url, target + "-extra"); await save();
   expect(sent.length).toBe(0);
   await screen.findAllByText(L.noRule);
-  change(L.url, target + "/${part}"); await save(); await sentOne();
+  change(L.url, target + "/${part}"); await save(); await click("确认保存"); await sentOne();
   expect(sent[0][0].sourceComponent?.revision).toBe(7);
   expect(sent[0][1]).toEqual(other);
 });
@@ -200,7 +202,7 @@ it("后端 422 定位行并保留输入，未知键、值和顶层原文不回�
   const v = marker(), kept = marker();
   await mount([editable({ ...valid(), header: [{ key: "Test", value: kept }] })], { put: () =>
     Response.json({ error: { message: v, details: { fields: [{ field: "steps[0].config.header[0].value", message: v }] } } }, { status: 422 }) });
-  await ready(); await save();
+  await ready(); await save(); await click("确认保存");
   fireEvent.click(await screen.findByRole("button", { name: /header\[0\]\.value/ }));
   const node = screen.getByLabelText<HTMLInputElement>("请求头 1 值");
   expect(document.activeElement === node && node.value === kept && !document.body.textContent?.includes(v)).toBe(true);
@@ -267,7 +269,7 @@ it("目标被服务端拒绝后重读候选并撤销匹配，保留表单且不�
   await mount([editable()], { rules: () => page(++count === 1 ? [root] : [nested]), put: () =>
     Response.json({ error: { message: "目标已变化", details: { fields: [{ field: "steps[0].config.apiUrl", message: marker() }] } } },
       { status: 422 }) });
-  await ready(); await save();
+  await ready(); await save(); await click("确认保存");
   await waitFor(() => expect(count).toBe(2));
   expect((await ready()).value === target && sent.length === 1).toBe(true);
   expect(screen.queryByText(/匹配规则 · 普通规则/) === null).toBe(true);
@@ -285,8 +287,8 @@ it("仅有维护权限且能到达管理页才允许在本环境另页登记，�
 });
 it("导航环境不符不可取规则，全部候选不可用时无写入口", async () => {
   await mount([editable()], { nav: "other" });
-  await screen.findAllByText(L.noWrite);
-  expect(!requested() && disabled() && screen.queryByLabelText(L.url) === null).toBe(true);
+  await screen.findAllByText(L.readonly);
+  expect(!requested() && !screen.queryByRole("button", { name: "保存模板" }) && screen.queryByLabelText(L.url) === null).toBe(true);
 });
 it("不完整的规则不能暴露旧地址或允许编辑", async () => {
   await mount([editable()], { rules: () => page([foreign, { ...nested, hasCredentials: false }]) });
@@ -299,7 +301,7 @@ it("带认证的地址粘贴被拦截，不在提示或提交中回显", async (
   change(L.url, target + "?token=" + v);
   await screen.findByText(L.protected);
   expect((await ready()).value === target && !document.body.innerHTML.includes(v)).toBe(true);
-  await save(); await sentOne();
+  await save(); await click("确认保存"); await sentOne();
   expect(!JSON.stringify(sent).includes(v)).toBe(true);
 });
 it("表格 JSON 改 GET 须确认，取消无损，确认不遗留请求体", async () => {
@@ -315,7 +317,7 @@ it("表格 JSON 改 GET 须确认，取消无损，确认不遗留请求体", as
   expect(screen.getByLabelText("请求体字段 1 值").getAttribute("aria-checked")).toBe("false");
   await get(); await click(L.confirm);
   await waitFor(() => expect(screen.queryByLabelText("请求体字段 1 值") === null).toBe(true));
-  await save(); await sentOne();
+  await save(); await click("确认保存"); await sentOne();
   const c = requestData(sent[0][0]);
   expect(c?.apiType === "GET" && c.bodyFormat === "none" && !("body" in c) && !("bodyFields" in c)).toBe(true);
 });

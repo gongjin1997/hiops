@@ -1,6 +1,7 @@
 package model
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -14,6 +15,8 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/deploy/contract"
+
+	"github.com/lib/pq"
 )
 
 func (s Service) RegisterVersionedModels(m *http.ServeMux, access func(http.Handler) http.Handler) {
@@ -254,6 +257,8 @@ func (s Service) queryVersionedModels(r *http.Request, in contract.Document) (co
 		end = total
 	}
 	for _, d := range filtered[start:end] {
+		delete(d, "v1Revisions")
+		delete(d, "v1Managed")
 		for _, v := range d.Objects("versions") {
 			AnnotateRetiredSteps(v.Objects("steps"))
 		}
@@ -267,11 +272,14 @@ func (s Service) deleteVersionedModel(r *http.Request, in contract.Document) (co
 		return contract.Reply{}, contract.ModelError("模板ID不能为空")
 	}
 	app := contract.AppID(r)
-	tx, err := s.DB.BeginTx(r.Context(), nil)
+	tx, err := s.LockWrites(r.Context())
 	if err != nil {
 		return contract.Reply{}, err
 	}
 	defer tx.Rollback()
+	if err := guardTemplateVersion(r.Context(), tx, app, "", true, amID); err != nil {
+		return contract.Reply{}, err
+	}
 
 	doc, err := contract.FindDocument(r.Context(), tx, contract.VersionedModelFamily, amID, "amId", app, false)
 	if errors.Is(err, sql.ErrNoRows) || doc == nil {
@@ -336,11 +344,14 @@ func (s Service) saveAppModelVersion(r *http.Request, in contract.Document) (con
 		return contract.Reply{}, err
 	}
 
-	tx, err := s.DB.BeginTx(r.Context(), nil)
+	tx, err := s.LockWrites(r.Context())
 	if err != nil {
 		return contract.Reply{}, err
 	}
 	defer tx.Rollback()
+	if err := guardTemplateVersion(r.Context(), tx, app, amVersion, false, amID); err != nil {
+		return contract.Reply{}, err
+	}
 
 	var parent contract.Document
 	if amID == "" {
@@ -369,8 +380,8 @@ func (s Service) saveAppModelVersion(r *http.Request, in contract.Document) (con
 			"versions":        []any{},
 		}
 	} else {
-		parent, err = contract.FindDocument(r.Context(), tx, contract.VersionedModelFamily, amID, "amId", app, false)
-		if errors.Is(err, sql.ErrNoRows) || parent == nil {
+		parent, err = versionParentForWrite(r.Context(), tx, app, amID)
+		if errors.Is(err, sql.ErrNoRows) {
 			legacy, lerr := contract.FindDocument(r.Context(), tx, contract.ModelFamily, amID, "amId", app, false)
 			if lerr == nil && legacy != nil {
 				parent = legacyModelAsVersionedParent(legacy)
@@ -470,13 +481,16 @@ func (s Service) deleteAppModelVersion(r *http.Request, in contract.Document) (c
 		return contract.Reply{}, contract.ModelError("模板ID和版本号不能为空")
 	}
 	app := contract.AppID(r)
-	tx, err := s.DB.BeginTx(r.Context(), nil)
+	tx, err := s.LockWrites(r.Context())
 	if err != nil {
 		return contract.Reply{}, err
 	}
 	defer tx.Rollback()
+	if err := guardTemplateVersion(r.Context(), tx, app, amVersion, true, amID); err != nil {
+		return contract.Reply{}, err
+	}
 
-	parent, err := contract.FindDocument(r.Context(), tx, contract.VersionedModelFamily, amID, "amId", app, false)
+	parent, err := versionParentForWrite(r.Context(), tx, app, amID)
 	if errors.Is(err, sql.ErrNoRows) || parent == nil {
 		return contract.Reply{}, contract.ModelError("关联模板不存在")
 	}
@@ -1113,24 +1127,16 @@ func IncrementVersionedModelDeployNum(ctx context.Context, tx *sql.Tx, app, amID
 	if amID == "" {
 		return nil
 	}
-	parent, err := contract.FindDocument(ctx, tx, contract.VersionedModelFamily, amID, "amId", app, false)
-	if errors.Is(err, sql.ErrNoRows) || parent == nil {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	parent["deployNum"] = jsonInt64(parent["deployNum"]) + 1
-	versions := parent.Objects("versions")
-	rawVersions := make([]any, len(versions))
-	for i, v := range versions {
-		if amVersion != "" && v.String("amVersion") == amVersion {
-			v["deployNum"] = jsonInt64(v["deployNum"]) + 1
-		}
-		rawVersions[i] = v
-	}
-	parent["versions"] = rawVersions
-	return contract.SaveDocument(ctx, tx, contract.VersionedModelFamily, amID, parent)
+	// Touch only counters. Decoding the whole document through float64 can
+	// alter unrelated revisions, and a stale rewrite can drop a concurrent edit.
+	_, err := tx.ExecContext(ctx, `UPDATE deploy_template_versions SET payload=payload||jsonb_build_object(
+ 'deployNum',coalesce(nullif(payload->>'deployNum','')::bigint,0)+1,
+ 'versions',coalesce((SELECT jsonb_agg(CASE WHEN $3::text<>'' AND v->>'amVersion'=$3
+ THEN v||jsonb_build_object('deployNum',coalesce(nullif(v->>'deployNum','')::bigint,0)+1)
+ ELSE v END ORDER BY n)
+ FROM jsonb_array_elements(payload->'versions') WITH ORDINALITY a(v,n)), '[]'::jsonb))
+ WHERE id=$1 AND payload->>'appId'=$2`, amID, app, amVersion)
+	return err
 }
 
 func IncrementVersionedGroupDeployNum(ctx context.Context, tx *sql.Tx, app, groupID, groupVersion string) error {
@@ -1261,4 +1267,72 @@ func legacyGroupAsVersionedParent(group contract.Document) contract.Document {
 		"latestVersion":   groupVer,
 		"versions":        []any{verDoc},
 	}
+}
+
+// A sibling edit rewrites the JSONB parent. Keep exact numbers in every
+// other version, including extension fields that participate in a revision.
+func versionParentForWrite(ctx context.Context, tx *sql.Tx, app, id string) (contract.Document, error) {
+	var raw []byte
+	if err := tx.QueryRowContext(ctx, `SELECT payload FROM deploy_template_versions WHERE id=$1 AND payload->>'appId'=$2 FOR UPDATE`, id, app).Scan(&raw); err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var parent contract.Document
+	if err := dec.Decode(&parent); err != nil {
+		return nil, err
+	}
+	parent["amId"] = id
+	return parent, nil
+}
+
+// A legacy save replaces the whole bridge. An earlier V1 bridge has no
+// managed flag and its parameters cannot be projected by the old writer.
+// A pinned group needs its bridge even before the first stack exists.
+// Permit a different version only when the bound version already has an
+// matching snapshot in the parent document. The legacy bridge adds share
+// and omits deployNum. Neither field belongs to the deployed content.
+func guardTemplateVersion(ctx context.Context, tx *sql.Tx, app, version string, deleting bool, ids ...string) error {
+	if len(ids) == 0 || len(ids) == 1 && ids[0] == "" {
+		return nil
+	}
+	var protected bool
+	err := tx.QueryRowContext(ctx, `WITH parents AS (
+ SELECT id,payload FROM deploy_template_versions WHERE id=ANY($1::text[])
+ ), bridges AS (
+ SELECT id,payload FROM deploy_templates WHERE family='dp_appmodel_t' AND id=ANY($1::text[])
+ ), versions AS (
+ SELECT id,jsonb_array_elements(CASE WHEN jsonb_typeof(payload->'versions')='array' THEN payload->'versions' END) d FROM parents
+ ), records AS (
+ SELECT payload d FROM parents UNION ALL SELECT payload FROM bridges UNION ALL SELECT d FROM versions
+ ), bindings AS (
+ SELECT m->>'templateId' AS id, m->>'templateVersion' AS bound_version, true AS frozen
+ FROM deploy_stacks s CROSS JOIN LATERAL jsonb_array_elements(
+ jsonb_build_array(s.payload)||coalesce(s.payload->'members','[]'::jsonb)) m
+ WHERE s.family='dp_stack_v1' AND m->>'templateId'=ANY($1::text[])
+ UNION ALL
+ SELECT m->>'templateId', m->>'templateVersion', false
+ FROM deploy_run_groups g CROSS JOIN LATERAL jsonb_array_elements(
+ CASE WHEN jsonb_typeof(g.payload->'members')='array' THEN g.payload->'members' END) m
+ WHERE g.family='dp_appgroup_t' AND m->>'templateId'=ANY($1::text[])
+ )
+ SELECT EXISTS(SELECT FROM records WHERE coalesce(d->>'appId','') NOT IN ('',$2)
+ OR d->>'v1Managed'='true' OR d ? 'v1Revisions' OR (d ? 'version' AND d ? 'parameters')
+ OR d->>'readOnly'='true' OR coalesce(d->>'sourceVersionId','')<>'')
+ OR EXISTS(SELECT FROM bindings b WHERE $3='' OR
+ ((b.frozen OR $4) AND coalesce(b.bound_version,'') IN ('',$3)) OR
+ (coalesce(b.bound_version,'')<>'' AND NOT EXISTS (
+ SELECT FROM versions v LEFT JOIN bridges c ON c.id=v.id
+ AND coalesce(nullif(c.payload->>'version',''),nullif(c.payload->>'amVersion',''),'v1')=b.bound_version
+ WHERE v.id=b.id AND v.d->>'amVersion'=b.bound_version
+ AND coalesce(nullif(v.d->>'amName',''),nullif(v.d->>'name','')) IS NOT NULL
+ AND (c.id IS NULL OR (c.payload-'share'-'deployNum')=(v.d-'share'-'deployNum')))))`,
+		pq.Array(ids), app, version, deleting).Scan(&protected)
+	if err != nil {
+		return err
+	}
+	if protected {
+		return contract.ModelError("模板属于只读产品、由版本服务管理或已被引用，不能在旧入口改写或删除")
+	}
+	return nil
 }
