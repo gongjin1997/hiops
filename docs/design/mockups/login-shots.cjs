@@ -50,7 +50,7 @@ async function freeze(page, t) {
   await login.getByRole("button", { name: "登录", exact: true }).click();
   await login.getByText("还可以再试 3 次").waitFor();
   await login.getByLabel("密码", { exact: true }).fill("Ligong-2026-ops");
-  await freeze(login, 12.6);
+  await freeze(login, 14.4);
   await login.screenshot({ path: path.join(out, "17-login.png") });
 
   // 25：临时密码登录后的强制改密，新密码满足前两条规则
@@ -59,7 +59,7 @@ async function freeze(page, t) {
   await change.getByLabel("新密码", { exact: true }).fill("Ligong-2026-ops");
   await change.getByLabel("确认新密码", { exact: true }).fill("Ligong-2026-ops");
   await change.getByLabel("新密码", { exact: true }).focus();
-  await freeze(change, 16);
+  await freeze(change, 22.4);
   await change.screenshot({ path: path.join(out, "25-login-password.png") });
 
   await browser.close();

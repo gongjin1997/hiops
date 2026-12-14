@@ -66,11 +66,13 @@ it("宽屏左侧有三幕说明；不支持 WebGL 时显示静态分层图，不
   expect(document.querySelector("canvas")).toBeNull();
 });
 
-it("没有动画时的静态分层图列出全部产品和基础服务", () => {
+it("没有动画时的静态分层图列出用户场景、全部产品和 Hand Infra 基础服务，不画人物", () => {
   render(<StageStatic />);
   const T = msg.auth.stage;
+  for (const name of Object.values(T.sites)) expect(screen.getByText(name)).toBeTruthy();
   for (const p of Object.values(T.products)) expect(screen.getByText(p.name)).toBeTruthy();
   for (const name of Object.values(T.infra)) expect(screen.getByText(name)).toBeTruthy();
+  expect(screen.getByText(T.layers.infra)).toBeTruthy();
   const imgs = Array.from(document.querySelectorAll("img"));
   expect(imgs).toHaveLength(10);
   for (const img of imgs) expect(img.getAttribute("src")).toMatch(/^data:image\/svg\+xml/);

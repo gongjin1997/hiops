@@ -1,10 +1,11 @@
 // 登录页左侧（DESIGN.md 7.9、D31）：三幕说明 + three.js 动画（Hand Infra 团队搭建基础服务 → 汉得产品 → 服务用户）。
+// 场景画在画布上；名字、产品图标（矢量图，不画底板）和亮起时讲寓意的卡片是叠在上面的 DOM，由场景每帧摆位置。
 // - 宽度不到 1024 时整块不渲染，登录页与原来一样只有表单；
 // - 动画分块在会话检查结束、表单可用之后才加载，不拖慢登录；
 // - 不支持 WebGL、加载失败或浏览器开了省流量时，显示静态的分层图；系统要求减少动态效果时只画讲完后的一帧。
 import { useEffect, useRef, useState } from "react";
 import { msg } from "@/i18n";
-import { INFRA, PRODUCTS, svgDataUrl } from "./products";
+import { INFRA, PRODUCTS, SITES, svgDataUrl, type ProductId } from "./products";
 import type { Insets, LoginScene } from "./scene";
 import s from "./stage.module.css";
 
@@ -13,6 +14,8 @@ const WIDE = "(min-width: 64em)";
 const REDUCE = "(prefers-reduced-motion: reduce)";
 /** 画面四周给场景留的边（CSS 像素）；顶部另外让出三幕说明的高度。 */
 const EDGE = 40;
+/** 图标地址只算一次。 */
+const ICON_SRC = Object.fromEntries(PRODUCTS.map((p) => [p.id, svgDataUrl(p.svg)])) as Record<ProductId, string>;
 
 type Mode = "loading" | "live" | "static";
 
@@ -106,18 +109,27 @@ function Stage({ active }: { active: boolean }) {
         <p key={told} className={s.stepDesc}>{T.steps[told].desc}</p>
       </div>
       {mode !== "static" && (
-        <div className={s.labels} aria-hidden>
+        <div className={s.overlay} aria-hidden>
           {INFRA.map((id) => (
-            <div key={id} ref={keep(id)} className={s.infraLabel}>
+            <div key={`infra:${id}`} ref={keep(`infra:${id}`)} className={s.tag}>
               <span>{T.infra[id]}</span>
             </div>
           ))}
+          {SITES.map((id) => (
+            <div key={`site:${id}`} ref={keep(`site:${id}`)} className={`${s.tag} ${s.siteTag}`}>
+              <span>{T.sites[id]}</span>
+            </div>
+          ))}
           {PRODUCTS.map((p) => (
-            <div key={p.id} ref={keep(p.id)} className={s.productLabel}>
-              <span className={s.productCard}>
-                <span className={s.productName}>{T.products[p.id].name}</span>
-                <span className={s.productDesc}>{T.products[p.id].desc}</span>
+            <img key={`icon:${p.id}`} ref={keep(`icon:${p.id}`)} className={s.icon} src={ICON_SRC[p.id]} alt="" draggable={false} />
+          ))}
+          {PRODUCTS.map((p) => (
+            <div key={`card:${p.id}`} ref={keep(`card:${p.id}`)} className={s.card}>
+              <span className={s.cardHead}>
+                <span className={s.cardName}>{T.products[p.id].name}</span>
+                <span className={s.cardDesc}>{T.products[p.id].desc}</span>
               </span>
+              <span className={s.cardMeaning}>{T.products[p.id].meaning}</span>
             </div>
           ))}
         </div>
@@ -132,24 +144,24 @@ function insetsOf(host: HTMLElement | null, story: HTMLElement | null): Insets {
   return { top: top + EDGE / 2, right: EDGE, bottom: EDGE, left: EDGE };
 }
 
-/** 没有动画时的静态分层图：用户 / 汉得产品 / 基础服务。 */
+/** 没有动画时的静态分层图：用户场景 / 汉得产品 / Hand Infra 基础服务。 */
 export function StageStatic() {
   return (
     <div className={s.static}>
       <div className={s.layer}>
         <span className={s.layerName}>{T.layers.users}</span>
-        <span className={s.people} aria-hidden>
-          {[1, 2, 3, 4, 5, 6].map((i) => (
-            <span key={i} className={s.person} data-tone={i} />
+        <ul className={s.chips}>
+          {SITES.map((id) => (
+            <li key={id} className={s.chip}>{T.sites[id]}</li>
           ))}
-        </span>
+        </ul>
       </div>
       <div className={s.layer}>
         <span className={s.layerName}>{T.layers.products}</span>
-        <ul className={s.icons}>
+        <ul className={s.products}>
           {PRODUCTS.map((p) => (
-            <li key={p.id} className={s.icon}>
-              <img src={svgDataUrl(p.svg)} alt="" />
+            <li key={p.id} className={s.product}>
+              <img src={ICON_SRC[p.id]} alt="" />
               <span>{T.products[p.id].name}</span>
             </li>
           ))}
@@ -159,7 +171,7 @@ export function StageStatic() {
         <span className={s.layerName}>{T.layers.infra}</span>
         <ul className={s.chips}>
           {INFRA.map((id) => (
-            <li key={id} className={s.chip}>{T.infra[id]}</li>
+            <li key={id} className={`${s.chip} ${s.infraChip}`}>{T.infra[id]}</li>
           ))}
         </ul>
       </div>
