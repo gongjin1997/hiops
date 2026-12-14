@@ -1,6 +1,7 @@
 package openapi
 
 import (
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -20,6 +21,10 @@ type Document struct {
 	Components Components                `json:"components"`
 	Security   []map[string][]string     `json:"security,omitempty"`
 	Extensions map[string]any            `json:"-"`
+
+	// Retain declarations supplied only by Build fragments so validation
+	// can detect a missing operation or body. Never serialize this index.
+	deleteBodyOverrides map[string]bool
 }
 
 type Info struct {
@@ -117,6 +122,40 @@ func Build(specs []httpx.RouteSpec, extraFragments ...Fragment) Document {
 	usedTags := map[string]bool{}
 	usedOpIDs := map[string]int{}
 
+	type bodySpec struct {
+		op       map[string]any
+		request  any
+		override string
+	}
+	var deletes []bodySpec
+	var deleteOverrides map[string]bool
+	requestRefs := map[reflect.Type]string{}
+	attach := func(body bodySpec, reuse bool) {
+		schema := map[string]any{"type": "object"}
+		required := false
+		if name := strings.TrimSpace(body.override); name != "" {
+			schema = map[string]any{"$ref": "#/components/schemas/" + name}
+			required = true
+		} else if body.request != nil {
+			typ := reflect.TypeOf(body.request)
+			for typ.Kind() == reflect.Pointer {
+				typ = typ.Elem()
+			}
+			if ref := requestRefs[typ]; reuse && ref != "" {
+				schema = map[string]any{"$ref": ref}
+				required = true
+			} else if reflected := ReflectSchema(body.request, schemas); len(reflected) > 0 {
+				schema, required = reflected, true
+				if ref, ok := schema["$ref"].(string); ok {
+					requestRefs[typ] = ref
+				}
+			}
+		}
+		body.op["requestBody"] = map[string]any{
+			"required": required,
+			"content":  map[string]any{"application/json": map[string]any{"schema": schema}},
+		}
+	}
 	for _, spec := range sortedSpecs {
 		methodLower := strings.ToLower(strings.TrimSpace(spec.Method))
 		if methodLower == "" || spec.Pattern == "" {
@@ -263,25 +302,20 @@ func Build(specs []httpx.RouteSpec, extraFragments ...Fragment) Document {
 		if spec.Scope == httpx.ScopePublic {
 			op["security"] = []map[string][]string{}
 		}
-		if spec.Method == "POST" || spec.Method == "PUT" || spec.Method == "PATCH" {
-			reqSchema := map[string]any{"type": "object"}
-			reqRequired := false
-			if ov.RequestSchema != "" {
-				reqSchema = map[string]any{"$ref": "#/components/schemas/" + ov.RequestSchema}
-				reqRequired = true
-			} else if spec.Request != nil {
-				if reflected := ReflectSchema(spec.Request, schemas); len(reflected) > 0 {
-					reqSchema = reflected
-					reqRequired = true
+		if usesRequestBody(methodLower, spec.Request != nil || strings.TrimSpace(ov.RequestSchema) != "") {
+			body := bodySpec{op: op, request: spec.Request, override: ov.RequestSchema}
+			if methodLower == "delete" {
+				// A DELETE may sort before an existing POST that uses the same
+				// request. Resolve these last to keep existing component names stable.
+				deletes = append(deletes, body)
+				if spec.Request == nil {
+					if deleteOverrides == nil {
+						deleteOverrides = make(map[string]bool)
+					}
+					deleteOverrides[spec.Pattern] = true
 				}
-			}
-			op["requestBody"] = map[string]any{
-				"required": reqRequired,
-				"content": map[string]any{
-					"application/json": map[string]any{
-						"schema": reqSchema,
-					},
-				},
+			} else {
+				attach(body, false)
 			}
 		}
 
@@ -289,6 +323,10 @@ func Build(specs []httpx.RouteSpec, extraFragments ...Fragment) Document {
 			paths[spec.Pattern] = map[string]any{}
 		}
 		paths[spec.Pattern][methodLower] = op
+	}
+
+	for _, body := range deletes {
+		attach(body, true)
 	}
 
 	// Enforce writeOnly: true on every secret/credential property across all schemas
@@ -334,6 +372,7 @@ func Build(specs []httpx.RouteSpec, extraFragments ...Fragment) Document {
 			},
 			Schemas: schemas,
 		},
+		deleteBodyOverrides: deleteOverrides,
 	}
 }
 

@@ -230,10 +230,21 @@ func containsHan(s string) bool {
 	return false
 }
 
-// ValidateDomainWriteContracts checks that every matched write route (POST/PUT/PATCH) in doc:
-//  1. has a Chinese summary (not the default "METHOD /path");
-//  2. declares a requestBody schema with $ref or properties;
-//  3. has a non-empty title on every property of its request schema (recursively).
+// DELETE participates only when a body has been explicitly declared.
+// Query parameters, a response type and idempotency are not declarations.
+func usesRequestBody(method string, declared bool) bool {
+	switch method {
+	case "post", "put", "patch":
+		return true
+	case "delete":
+		return declared
+	}
+	return false
+}
+
+// ValidateDomainWriteContracts checks POST/PUT/PATCH and body-bearing DELETE
+// routes for a Chinese summary, a schema reference or object properties,
+// and a non-empty title on every request field, including nested fields.
 func ValidateDomainWriteContracts(specs []httpx.RouteSpec, doc Document, match func(httpx.RouteSpec) bool) []string {
 	var problems []string
 	for _, spec := range specs {
@@ -241,15 +252,19 @@ func ValidateDomainWriteContracts(specs []httpx.RouteSpec, doc Document, match f
 			continue
 		}
 		method := strings.ToUpper(strings.TrimSpace(spec.Method))
-		if method != "POST" && method != "PUT" && method != "PATCH" {
+		pathItem, found := doc.Paths[spec.Pattern]
+		lower := strings.ToLower(method)
+		op, ok := pathItem[lower].(map[string]any)
+		// A document read from /openapi.json carries overrides in the
+		// operation itself, without Build's local declaration metadata.
+		_, hasBody := op["requestBody"]
+		if !usesRequestBody(lower, spec.Request != nil || doc.deleteBodyOverrides[spec.Pattern] || hasBody) {
 			continue
 		}
-		pathItem, ok := doc.Paths[spec.Pattern]
-		if !ok {
+		if !found {
 			problems = append(problems, fmt.Sprintf("%s %s 未出现在 OpenAPI paths 中", method, spec.Pattern))
 			continue
 		}
-		op, ok := pathItem[strings.ToLower(method)].(map[string]any)
 		if !ok {
 			problems = append(problems, fmt.Sprintf("%s %s 操作缺失", method, spec.Pattern))
 			continue
