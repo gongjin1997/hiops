@@ -26,7 +26,7 @@ func (s *Service) runner() *PlatformRunner {
 // CreateCheck validates and persists a new service check definition.
 func (s *Service) CreateCheck(ctx context.Context, project, actor string, def CheckDefinition, allowPending bool) (CheckDefinition, error) {
 	def.ProjectID = project
-	if err := NormalizeAndValidateCheck(&def, allowPending); err != nil {
+	if err := normalizeCheckWrite(&def, allowPending); err != nil {
 		return CheckDefinition{}, err
 	}
 	if def.ID == "" {
@@ -67,7 +67,7 @@ func (s *Service) CreateCheck(ctx context.Context, project, actor string, def Ch
 func (s *Service) UpdateCheck(ctx context.Context, project, actor, id string, def CheckDefinition, allowPending bool) (CheckDefinition, error) {
 	def.ID = id
 	def.ProjectID = project
-	if err := NormalizeAndValidateCheck(&def, allowPending); err != nil {
+	if err := normalizeCheckWrite(&def, allowPending); err != nil {
 		return CheckDefinition{}, err
 	}
 	cfgRaw, err := marshalCheckConfig(def.Config)
@@ -318,8 +318,16 @@ func (s *Service) GetCheckRun(ctx context.Context, project, runID string) (Check
 func (s *Service) registerCheckRoutes(m *http.ServeMux) {
 	p := "/environments/{project}"
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/checks", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleListChecks)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/checks", Permission: perm.PermObserveCheckWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleCreateCheck)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/checks/{checkId}", Permission: perm.PermObserveCheckWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleUpdateCheck)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method: "POST", Pattern: p + "/checks", Permission: perm.PermObserveCheckWrite,
+		Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "创建服务检查",
+		Request: CheckDefinition{}, Response: CheckDefinition{},
+	}, s.handleCreateCheck)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method: "PUT", Pattern: p + "/checks/{checkId}", Permission: perm.PermObserveCheckWrite,
+		Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "更新服务检查",
+		Request: CheckDefinition{}, Response: CheckDefinition{},
+	}, s.handleUpdateCheck)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/checks/{checkId}", Permission: perm.PermObserveCheckWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleDeleteCheck)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/checks/{checkId}/run", Permission: perm.PermObserveCheckWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleRunCheck)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/check-runs", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleListCheckRuns)
@@ -351,7 +359,7 @@ func (s *Service) handleCreateCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	created, err := s.CreateCheck(r.Context(), r.PathValue("project"), actor.ID, def, def.Status == CheckStatusPendingConfig)
 	if err != nil {
-		writeCheckErr(w, err)
+		writeCheckDefinitionErr(w, err)
 		return
 	}
 	httpx.WriteJSON(w, 201, created)
@@ -368,7 +376,7 @@ func (s *Service) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	updated, err := s.UpdateCheck(r.Context(), r.PathValue("project"), actor.ID, r.PathValue("checkId"), def, def.Status == CheckStatusPendingConfig)
 	if err != nil {
-		writeCheckErr(w, err)
+		writeCheckDefinitionErr(w, err)
 		return
 	}
 	httpx.WriteJSON(w, 200, updated)

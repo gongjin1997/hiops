@@ -2,12 +2,13 @@ package observe
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"hiops/internal/httpx"
 )
 
 // ServiceCheckSchema defines the observe_checks, observe_check_runs, and observe_check_results tables (方案 5.1).
@@ -111,61 +112,61 @@ const (
 // CheckConfig holds type-specific check parameters serialized as JSONB in observe_checks.config.
 type CheckConfig struct {
 	// HTTP check fields
-	Method             string            `json:"method,omitempty"`
-	URL                string            `json:"url,omitempty"`
-	Headers            map[string]string `json:"headers,omitempty"`
-	ExpectStatusMin    int               `json:"expectStatusMin,omitempty"`
-	ExpectStatusMax    int               `json:"expectStatusMax,omitempty"`
-	ExpectBodyContains string            `json:"expectBodyContains,omitempty"`
+	Method             string            `json:"method,omitempty" label:"请求方法" enum:"GET,HEAD,POST" desc:"HTTP 检查默认 GET"`
+	URL                string            `json:"url,omitempty" label:"目标地址" desc:"HTTP 或 HTTPS 地址，待配置时可留空"`
+	Headers            map[string]string `json:"headers,omitempty" label:"请求头"`
+	ExpectStatusMin    int               `json:"expectStatusMin,omitempty" label:"期望状态码下限" minimum:"0" maximum:"599" desc:"上下限均为 0 时使用 200 至 399，否则下限为 100 至 599"`
+	ExpectStatusMax    int               `json:"expectStatusMax,omitempty" label:"期望状态码上限" minimum:"0" maximum:"599" desc:"单填下限时沿用下限，非零上限须为 100 至 599 且不低于下限"`
+	ExpectBodyContains string            `json:"expectBodyContains,omitempty" label:"响应正文包含的文本"`
 
 	// TCP check fields
-	Host string `json:"host,omitempty"`
-	Port int    `json:"port,omitempty"`
+	Host string `json:"host,omitempty" label:"目标主机" desc:"TCP 主机名或地址，待配置时可留空"`
+	Port int    `json:"port,omitempty" label:"目标端口" minimum:"0" maximum:"65535" desc:"TCP 端口为 1 至 65535，0 表示尚未配置"`
 
 	// Process check fields (node executor only)
-	ProcessName    string `json:"processName,omitempty"`
-	ProcessPattern string `json:"processPattern,omitempty"`
-	MinInstances   int    `json:"minInstances,omitempty"`
+	ProcessName    string `json:"processName,omitempty" label:"进程名" desc:"进程名和匹配规则至少填写一项，待配置时除外"`
+	ProcessPattern string `json:"processPattern,omitempty" label:"进程匹配规则"`
+	MinInstances   int    `json:"minInstances,omitempty" label:"最少进程实例数" minimum:"0" maximum:"1000" desc:"0 按 1 处理"`
 
 	// Node target hosts (optional; node executor checks)
-	TargetHosts []string `json:"targetHosts,omitempty"`
+	TargetHosts []string `json:"targetHosts,omitempty" label:"目标主机列表"`
 
 	// Script check fields (node executor only)
-	ScriptID       string            `json:"scriptId,omitempty"`
-	ScriptName     string            `json:"scriptName,omitempty"`
-	ScriptType     string            `json:"scriptType,omitempty"`
-	ScriptDigest   string            `json:"scriptDigest,omitempty"`
-	ExecuteUser    string            `json:"executeUser,omitempty"`
-	ScriptArgs     map[string]string `json:"scriptArgs,omitempty"`
-	ExpectExitCode *int              `json:"expectExitCode,omitempty"`
+	ScriptID       string            `json:"scriptId,omitempty" label:"脚本编号" desc:"脚本编号、名称或摘要可定位脚本，待配置时可留空"`
+	ScriptName     string            `json:"scriptName,omitempty" label:"脚本名称"`
+	ScriptType     string            `json:"scriptType,omitempty" label:"脚本类型" enum:"shell,sh,python,python3"`
+	ScriptDigest   string            `json:"scriptDigest,omitempty" label:"脚本摘要"`
+	ExecuteUser    string            `json:"executeUser,omitempty" label:"执行用户"`
+	ScriptArgs     map[string]string `json:"scriptArgs,omitempty" label:"脚本参数"`
+	ExpectExitCode *int              `json:"expectExitCode,omitempty" label:"期望退出码" desc:"脚本检查默认 0"`
 }
 
 // CheckDefinition describes one persisted service check rule in observe_checks.
 type CheckDefinition struct {
-	ID                   string      `json:"id"`
-	ProjectID            string      `json:"projectId"`
-	ScopeType            string      `json:"scopeType"`
-	ScopeID              string      `json:"scopeId,omitempty"`
-	Stage                string      `json:"stage,omitempty"`
-	Name                 string      `json:"name"`
-	CheckType            string      `json:"checkType"`
-	Executor             string      `json:"executor"`
-	Status               string      `json:"status"`
-	Config               CheckConfig `json:"config"`
-	StartupDelaySeconds  int         `json:"startupDelaySeconds"`
-	Attempts             int         `json:"attempts"`
-	IntervalSeconds      int         `json:"intervalSeconds"`
-	TimeoutSeconds       int         `json:"timeoutSeconds"`
-	PassThresholdPercent int         `json:"passThresholdPercent"`
-	PeriodSeconds        int         `json:"periodSeconds"`
-	AlertAfterFailures   int         `json:"alertAfterFailures"`
-	ConsecutiveFailures  int         `json:"consecutiveFailures"`
-	LastVerdict          string      `json:"lastVerdict,omitempty"`
-	LastRunAt            *time.Time  `json:"lastRunAt,omitempty"`
-	CreatedBy            string      `json:"createdBy,omitempty"`
-	CreatedAt            time.Time   `json:"createdAt"`
-	UpdatedBy            string      `json:"updatedBy,omitempty"`
-	UpdatedAt            time.Time   `json:"updatedAt"`
+	ID                   string      `json:"id" label:"检查编号" desc:"创建时可保留原编号，更新以路径编号为准"`
+	ProjectID            string      `json:"projectId" label:"环境编号" desc:"以路径环境为准"`
+	ScopeType            string      `json:"scopeType" label:"归属类型" enum:"periodic,service,stack" desc:"独立检查默认 periodic，编辑时保留原归属"`
+	ScopeID              string      `json:"scopeId,omitempty" label:"归属对象编号"`
+	Stage                string      `json:"stage,omitempty" label:"检查阶段" desc:"编辑时保留原阶段"`
+	Name                 string      `json:"name" label:"检查名称" required:"true" minLength:"1" maxLength:"128" pattern:"\\S"`
+	CheckType            string      `json:"checkType" label:"检查类型" required:"true" enum:"http,tcp,process,script"`
+	Executor             string      `json:"executor" label:"执行位置" enum:"platform,node" desc:"HTTP 和 TCP 默认在平台执行，进程和脚本仅在节点执行"`
+	Status               string      `json:"status" label:"检查状态" enum:"active,disabled,pending_config" desc:"待配置状态允许缺少检查目标"`
+	Config               CheckConfig `json:"config" label:"检查配置" desc:"按检查类型提供相应配置，待配置时可省略"`
+	StartupDelaySeconds  int         `json:"startupDelaySeconds" label:"启动等待秒数" minimum:"0" maximum:"3600"`
+	Attempts             int         `json:"attempts" label:"执行次数" minimum:"0" maximum:"20" desc:"0 按 1 处理"`
+	IntervalSeconds      int         `json:"intervalSeconds" label:"执行间隔秒数" minimum:"0" maximum:"300"`
+	TimeoutSeconds       int         `json:"timeoutSeconds" label:"单次超时秒数" minimum:"0" maximum:"120" desc:"0 按 10 处理"`
+	PassThresholdPercent int         `json:"passThresholdPercent" label:"通过率阈值百分比" minimum:"0" maximum:"100" desc:"0 按 100 处理"`
+	PeriodSeconds        int         `json:"periodSeconds" label:"周期检查间隔秒数" minimum:"0" maximum:"86400" desc:"0 表示不按周期执行"`
+	AlertAfterFailures   int         `json:"alertAfterFailures" label:"连续失败告警阈值" minimum:"0" maximum:"100" desc:"0 按 3 处理"`
+	ConsecutiveFailures  int         `json:"consecutiveFailures" label:"连续失败次数"`
+	LastVerdict          string      `json:"lastVerdict,omitempty" label:"上次检查结果"`
+	LastRunAt            *time.Time  `json:"lastRunAt,omitempty" label:"上次检查时间"`
+	CreatedBy            string      `json:"createdBy,omitempty" label:"创建人编号"`
+	CreatedAt            time.Time   `json:"createdAt" label:"创建时间"`
+	UpdatedBy            string      `json:"updatedBy,omitempty" label:"更新人编号"`
+	UpdatedAt            time.Time   `json:"updatedAt" label:"更新时间"`
 }
 
 // CheckRun records one execution of a single check or a multi-check batch.
@@ -207,6 +208,7 @@ type CheckResult struct {
 // CheckValidationError indicates invalid check configuration input.
 type CheckValidationError struct {
 	Message string
+	fields  *httpx.FieldErrors
 }
 
 func (e *CheckValidationError) Error() string { return e.Message }
@@ -218,9 +220,20 @@ func NormalizeAndValidateCheck(def *CheckDefinition, allowPending bool) error {
 	if def == nil {
 		return &CheckValidationError{Message: "检查定义不能为空"}
 	}
+	fields := normalizeCheckFields(def, allowPending)
+	if fields.Any() {
+		return &CheckValidationError{Message: fields.List()[0].Message}
+	}
+	return nil
+}
+
+// Shared rules produce all field errors; non-HTTP callers retain the first
+// domain message and the same defaults used by definition writes.
+func normalizeCheckFields(def *CheckDefinition, allowPending bool) *httpx.FieldErrors {
+	var fe httpx.FieldErrors
 	def.Name = strings.TrimSpace(def.Name)
 	if def.Name == "" || len([]rune(def.Name)) > 128 {
-		return &CheckValidationError{Message: "检查名称不能为空且不能超过 128 个字符"}
+		fe.Add("name", "检查名称不能为空且不能超过 128 个字符")
 	}
 	def.ScopeType = strings.TrimSpace(def.ScopeType)
 	if def.ScopeType == "" {
@@ -229,7 +242,7 @@ func NormalizeAndValidateCheck(def *CheckDefinition, allowPending bool) error {
 	switch def.ScopeType {
 	case ScopePeriodic, ScopeService, ScopeStack:
 	default:
-		return &CheckValidationError{Message: "检查归属范围无效"}
+		fe.Add("scopeType", "检查归属范围无效")
 	}
 	def.ScopeID = strings.TrimSpace(def.ScopeID)
 	def.Stage = strings.TrimSpace(def.Stage)
@@ -238,7 +251,7 @@ func NormalizeAndValidateCheck(def *CheckDefinition, allowPending bool) error {
 	switch def.CheckType {
 	case CheckTypeHTTP, CheckTypeTCP, CheckTypeProcess, CheckTypeScript:
 	default:
-		return &CheckValidationError{Message: "检查类型仅支持 http、tcp、process、script"}
+		fe.Add("checkType", "检查类型仅支持 http、tcp、process、script")
 	}
 
 	def.Executor = strings.ToLower(strings.TrimSpace(def.Executor))
@@ -252,11 +265,11 @@ func NormalizeAndValidateCheck(def *CheckDefinition, allowPending bool) error {
 	switch def.Executor {
 	case ExecutorPlatform:
 		if def.CheckType == CheckTypeProcess || def.CheckType == CheckTypeScript {
-			return &CheckValidationError{Message: "进程检查与脚本检查只能在节点侧执行"}
+			fe.Add("executor", "进程检查与脚本检查只能在节点侧执行")
 		}
 	case ExecutorNode:
 	default:
-		return &CheckValidationError{Message: "执行位置仅支持 platform 或 node"}
+		fe.Add("executor", "执行位置仅支持 platform 或 node")
 	}
 
 	def.Status = strings.ToLower(strings.TrimSpace(def.Status))
@@ -266,55 +279,54 @@ func NormalizeAndValidateCheck(def *CheckDefinition, allowPending bool) error {
 	switch def.Status {
 	case CheckStatusActive, CheckStatusDisabled, CheckStatusPendingConfig:
 	default:
-		return &CheckValidationError{Message: "检查状态仅支持 active、disabled、pending_config"}
+		fe.Add("status", "检查状态仅支持 active、disabled、pending_config")
 	}
 
 	if def.StartupDelaySeconds < 0 || def.StartupDelaySeconds > 3600 {
-		return &CheckValidationError{Message: "启动等待时间须在 0 至 3600 秒之间"}
+		fe.Add("startupDelaySeconds", "启动等待时间须在 0 至 3600 秒之间")
 	}
 	if def.Attempts == 0 {
 		def.Attempts = 1
 	}
 	if def.Attempts < 1 || def.Attempts > 20 {
-		return &CheckValidationError{Message: "执行次数须在 1 至 20 次之间"}
+		fe.Add("attempts", "执行次数须在 1 至 20 次之间")
 	}
 	if def.IntervalSeconds < 0 || def.IntervalSeconds > 300 {
-		return &CheckValidationError{Message: "执行间隔须在 0 至 300 秒之间"}
+		fe.Add("intervalSeconds", "执行间隔须在 0 至 300 秒之间")
 	}
 	if def.TimeoutSeconds == 0 {
 		def.TimeoutSeconds = 10
 	}
 	if def.TimeoutSeconds < 1 || def.TimeoutSeconds > 120 {
-		return &CheckValidationError{Message: "单次超时时间须在 1 至 120 秒之间"}
+		fe.Add("timeoutSeconds", "单次超时时间须在 1 至 120 秒之间")
 	}
 	if def.PassThresholdPercent == 0 {
 		def.PassThresholdPercent = 100
 	}
 	if def.PassThresholdPercent < 1 || def.PassThresholdPercent > 100 {
-		return &CheckValidationError{Message: "通过率阈值须在 1 至 100 之间"}
+		fe.Add("passThresholdPercent", "通过率阈值须在 1 至 100 之间")
 	}
 	if def.PeriodSeconds < 0 || def.PeriodSeconds > 86400 {
-		return &CheckValidationError{Message: "周期检查间隔须在 0 至 86400 秒之间"}
+		fe.Add("periodSeconds", "周期检查间隔须在 0 至 86400 秒之间")
 	}
 	if def.AlertAfterFailures == 0 {
 		def.AlertAfterFailures = 3
 	}
 	if def.AlertAfterFailures < 1 || def.AlertAfterFailures > 100 {
-		return &CheckValidationError{Message: "连续失败告警阈值须在 1 至 100 之间"}
+		fe.Add("alertAfterFailures", "连续失败告警阈值须在 1 至 100 之间")
 	}
 
-	pending, err := normalizeAndValidateConfig(def.CheckType, &def.Config)
-	if err != nil {
-		return err
-	}
-	if pending {
+	missing := normalizeCheckConfig(def.CheckType, &def.Config, &fe)
+	if len(missing) > 0 {
 		if allowPending || def.Status == CheckStatusPendingConfig {
 			def.Status = CheckStatusPendingConfig
 		} else {
-			return &CheckValidationError{Message: pendingConfigReason(def.CheckType)}
+			for _, field := range missing {
+				fe.Add(field, pendingConfigReason(def.CheckType))
+			}
 		}
 	}
-	return nil
+	return &fe
 }
 
 func pendingConfigReason(checkType string) string {
@@ -332,7 +344,7 @@ func pendingConfigReason(checkType string) string {
 	}
 }
 
-func normalizeAndValidateConfig(checkType string, cfg *CheckConfig) (pending bool, err error) {
+func normalizeCheckConfig(checkType string, cfg *CheckConfig, fe *httpx.FieldErrors) (missing []string) {
 	switch checkType {
 	case CheckTypeHTTP:
 		cfg.Method = strings.ToUpper(strings.TrimSpace(cfg.Method))
@@ -342,48 +354,48 @@ func normalizeAndValidateConfig(checkType string, cfg *CheckConfig) (pending boo
 		switch cfg.Method {
 		case http.MethodGet, http.MethodHead, http.MethodPost:
 		default:
-			return false, &CheckValidationError{Message: "HTTP 检查方法仅支持 GET、HEAD、POST"}
+			fe.Add("config.method", "HTTP 检查方法仅支持 GET、HEAD、POST")
 		}
-		if cfg.ExpectStatusMin == 0 && cfg.ExpectStatusMax == 0 {
+		minSet, maxSet := cfg.ExpectStatusMin != 0, cfg.ExpectStatusMax != 0
+		if !minSet && !maxSet {
 			cfg.ExpectStatusMin = 200
 			cfg.ExpectStatusMax = 399
-		} else if cfg.ExpectStatusMax == 0 {
+		} else if !maxSet {
 			cfg.ExpectStatusMax = cfg.ExpectStatusMin
 		}
-		if cfg.ExpectStatusMin < 100 || cfg.ExpectStatusMax > 599 || cfg.ExpectStatusMin > cfg.ExpectStatusMax {
-			return false, &CheckValidationError{Message: "期望状态码范围须在 100 至 599 之间且下限不大于上限"}
+		const rangeMessage = "期望状态码范围须在 100 至 599 之间且下限不大于上限"
+		badMin := cfg.ExpectStatusMin < 100 || cfg.ExpectStatusMin > 599
+		badMax := cfg.ExpectStatusMax < 100 || cfg.ExpectStatusMax > 599
+		reversed := !badMin && !badMax && cfg.ExpectStatusMin > cfg.ExpectStatusMax
+		if badMin || reversed {
+			fe.Add("config.expectStatusMin", rangeMessage)
+		}
+		if (maxSet && badMax) || reversed {
+			fe.Add("config.expectStatusMax", rangeMessage)
 		}
 		cfg.URL = strings.TrimSpace(cfg.URL)
 		if cfg.URL == "" {
-			return true, nil
+			return []string{"config.url"}
 		}
 		u, parseErr := url.Parse(cfg.URL)
 		if parseErr != nil || (strings.ToLower(u.Scheme) != "http" && strings.ToLower(u.Scheme) != "https") || strings.TrimSpace(u.Hostname()) == "" {
-			return false, &CheckValidationError{Message: "HTTP 检查 URL 须为合法的 http 或 https 地址"}
+			fe.Add("config.url", "HTTP 检查 URL 须为合法的 http 或 https 地址")
 		}
-		return false, nil
-
+		return nil
 	case CheckTypeTCP:
 		cfg.Host = strings.TrimSpace(cfg.Host)
-		if cfg.Host == "" && cfg.Port == 0 {
-			return true, nil
-		}
-		if cfg.Host == "" || strings.ContainsAny(cfg.Host, " \t\r\n/:") {
-			if cfg.Host == "" {
-				return true, nil
-			}
-			// Allow IPv6 literals if valid, reject whitespace/slashes
-			if strings.ContainsAny(cfg.Host, " \t\r\n/") {
-				return false, &CheckValidationError{Message: "TCP 检查主机地址格式不合法"}
-			}
+		if cfg.Host == "" {
+			// A target without a host is incomplete, including migrated rules.
+			missing = append(missing, "config.host")
+		} else if strings.ContainsAny(cfg.Host, " \t\r\n/") {
+			fe.Add("config.host", "TCP 检查主机地址格式不合法")
 		}
 		if cfg.Port == 0 {
-			return true, nil
+			missing = append(missing, "config.port")
+		} else if cfg.Host != "" && (cfg.Port < 1 || cfg.Port > 65535) {
+			fe.Add("config.port", "TCP 端口须在 1 至 65535 之间")
 		}
-		if cfg.Port < 1 || cfg.Port > 65535 {
-			return false, &CheckValidationError{Message: "TCP 端口须在 1 至 65535 之间"}
-		}
-		return false, nil
+		return missing
 
 	case CheckTypeProcess:
 		cfg.ProcessName = strings.TrimSpace(cfg.ProcessName)
@@ -392,12 +404,12 @@ func normalizeAndValidateConfig(checkType string, cfg *CheckConfig) (pending boo
 			cfg.MinInstances = 1
 		}
 		if cfg.MinInstances < 1 || cfg.MinInstances > 1000 {
-			return false, &CheckValidationError{Message: "最少进程实例数须在 1 至 1000 之间"}
+			fe.Add("config.minInstances", "最少进程实例数须在 1 至 1000 之间")
 		}
 		if cfg.ProcessName == "" && cfg.ProcessPattern == "" {
-			return true, nil
+			return []string{"config.processName", "config.processPattern"}
 		}
-		return false, nil
+		return nil
 
 	case CheckTypeScript:
 		cfg.ScriptID = strings.TrimSpace(cfg.ScriptID)
@@ -409,7 +421,7 @@ func normalizeAndValidateConfig(checkType string, cfg *CheckConfig) (pending boo
 			switch cfg.ScriptType {
 			case "shell", "sh", "python", "python3":
 			default:
-				return false, &CheckValidationError{Message: "脚本检查类型仅支持 shell、sh、python、python3"}
+				fe.Add("config.scriptType", "脚本检查类型仅支持 shell、sh、python、python3")
 			}
 		}
 		if cfg.ExpectExitCode == nil {
@@ -417,11 +429,11 @@ func normalizeAndValidateConfig(checkType string, cfg *CheckConfig) (pending boo
 			cfg.ExpectExitCode = &zero
 		}
 		if cfg.ScriptID == "" && cfg.ScriptName == "" && cfg.ScriptDigest == "" {
-			return true, nil
+			return []string{"config.scriptId", "config.scriptName", "config.scriptDigest"}
 		}
-		return false, nil
+		return nil
 	}
-	return false, errors.New("不支持的检查类型")
+	return nil
 }
 
 // IsPendingConfig reports whether the check definition requires configuration before running.
@@ -429,8 +441,9 @@ func IsPendingConfig(def CheckDefinition) bool {
 	if def.Status == CheckStatusPendingConfig {
 		return true
 	}
-	pending, err := normalizeAndValidateConfig(def.CheckType, &def.Config)
-	return err == nil && pending
+	var fe httpx.FieldErrors
+	missing := normalizeCheckConfig(def.CheckType, &def.Config, &fe)
+	return !fe.Any() && len(missing) > 0
 }
 
 // CheckEvaluation summarizes a verdict over attempts or a multi-check batch.
