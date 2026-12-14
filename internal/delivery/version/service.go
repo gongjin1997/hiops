@@ -803,6 +803,9 @@ WHERE version_id=$1 AND service_name=$2 AND kind=$3`, versionID, serviceName, ki
 	return relPath, content, got, nil
 }
 
+// Shared with the file picker. $1 must be the authorized environment ID.
+const environmentVersionFilter = `(scope='platform' OR env_id=$1) AND coalesce(status,'ready')='ready'`
+
 // ListVersions returns product versions visible at platform level (envID=="") or to a specific environment.
 func (s *Service) ListVersions(ctx context.Context, envID, product string, limit int) ([]ProductVersion, error) {
 	if limit <= 0 || limit > 200 {
@@ -817,7 +820,7 @@ func (s *Service) ListVersions(ctx context.Context, envID, product string, limit
 FROM delivery_product_versions WHERE scope='platform' AND coalesce(status,'ready')='ready' AND ($1='' OR product=$1) ORDER BY created_at DESC, id DESC LIMIT $2`, strings.TrimSpace(product), limit)
 	} else {
 		rows, err = s.DB.QueryContext(ctx, `SELECT id, product, name, version, format_version, scope, env_id, description, manifest_sha256, upgrade_from, signed_verified, signature_alg, created_by, created_at
-FROM delivery_product_versions WHERE (scope='platform' OR env_id=$1) AND coalesce(status,'ready')='ready' AND ($2='' OR product=$2) ORDER BY created_at DESC, id DESC LIMIT $3`, envID, strings.TrimSpace(product), limit)
+FROM delivery_product_versions WHERE `+environmentVersionFilter+` AND ($2='' OR product=$2) ORDER BY created_at DESC, id DESC LIMIT $3`, envID, strings.TrimSpace(product), limit)
 	}
 	if err != nil {
 		return nil, err

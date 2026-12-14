@@ -1684,6 +1684,22 @@ export interface VersionFile {
   versionId?: string;
 }
 
+export interface VersionFileCandidate {
+  description: string;
+  disabled: boolean;
+  disabledReason: string;
+  id: string;
+  name: string;
+  relPath: string;
+  sha256: string;
+  sizeBytes?: number;
+}
+
+export interface VersionFileCandidates {
+  items: VersionFileCandidate[];
+  nextCursor: string;
+}
+
 export interface VersionParamDefinition {
   defaultValue?: string;
   description?: string;
@@ -2565,6 +2581,9 @@ export interface APIPaths {
   };
   "/environments/{project}/product-versions/import-v1": {
     post: { operationId: "postEnvironmentsProjectProductVersionsImportV1"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/product-versions/{id}/files": {
+    get: { operationId: "listEnvironmentProductVersionFiles"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/product-versions/{id}/register-artifacts": {
     post: { operationId: "postEnvironmentsProjectProductVersionsIdRegisterArtifacts"; scope: "environment"; error: ErrorEnvelope };
