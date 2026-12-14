@@ -258,12 +258,50 @@ export interface CMDBDynamicGroup {
   name?: string;
 }
 
+export interface CMDBDynamicGroupRequest {
+  description?: string;
+  matchField?: "" | "hostName" | "host_name" | "address" | "host_innerip" | "regionCode" | "region_code" | "regionName" | "region_name" | "securityZoneName" | "group_name" | "businessGroup" | "business_group" | "topologyNode" | "topology_node" | "lifecycleStatus" | "lifecycle_status";
+  matchPattern?: string;
+  name: string;
+}
+
+export interface CMDBDynamicGroupResult {
+  appid: string;
+  description: string;
+  id: string;
+  matchField: string;
+  matchPattern: string;
+  name: string;
+  updatedAt: string;
+  updatedBy: string;
+}
+
 export interface CMDBModelItem {
   code?: string;
   description?: string;
   groupName?: string;
   id?: string;
   name?: string;
+}
+
+export interface CMDBProcessRequest {
+  hostNames?: string[];
+  name: string;
+  port?: number;
+  processName?: string;
+  workDir?: string;
+}
+
+export interface CMDBProcessResult {
+  appid: string;
+  hostNames: unknown;
+  id: string;
+  name: string;
+  port: number;
+  processName: string;
+  updatedAt: string;
+  updatedBy: string;
+  workDir: string;
 }
 
 export interface CMDBSystemAccount {
@@ -522,6 +560,24 @@ export interface CreateChannelRequest {
   signingSecret?: string;
   /** @writeOnly */
   url?: string;
+}
+
+export interface CreateHostRequest {
+  address: string;
+  businessGroup?: string;
+  description?: string;
+  hostName: string;
+  labels?: Record<string, unknown>;
+  lifecycleStatus?: "planned" | "active" | "maintenance";
+  regionId?: string;
+  securityZoneId?: string;
+}
+
+export interface CreateHostUsageRequest {
+  expiresAt?: string;
+  purpose?: string;
+  reason?: string;
+  user?: string;
 }
 
 export interface CreateOpsAccountRequest {
@@ -959,6 +1015,51 @@ export interface GlobalParamView {
   value?: string;
 }
 
+export interface HostAssetView {
+  activeRequest?: HostReqView;
+  address?: string;
+  arch?: string;
+  businessGroup?: string;
+  channelType?: string;
+  cpu?: number;
+  enterpriseId?: string;
+  fieldSources?: Record<string, unknown>;
+  goNodeEnvironment?: string;
+  goNodeId?: string;
+  goNodeOnline?: boolean;
+  hostName?: string;
+  id?: string;
+  lifecycleStatus?: string;
+  memoryBytes?: number;
+  nativeAssetId?: string;
+  osInfo?: string;
+  regionCode?: string;
+  regionId?: string;
+  regionName?: string;
+  retireReason?: string;
+  retiredAt?: string;
+  revision?: number;
+  saltMasterId?: number;
+  saltMinionId?: string;
+  securityZoneId?: string;
+  securityZoneName?: string;
+  topologyNode?: string;
+}
+
+export interface HostReqView {
+  assetId?: string;
+  assetName?: string;
+  createdAt?: string;
+  id?: string;
+  purpose?: string;
+  reason?: string;
+  requester?: string;
+  requesterName?: string;
+  revision?: number;
+  state?: string;
+  updatedAt?: string;
+}
+
 export interface ImportRequest {
   manifestRelPath: string;
   publicKeyBase64?: string;
@@ -974,6 +1075,18 @@ export interface ImportScriptRegistration {
 export interface ImportV1Request {
   manifestRelPath: string;
   product?: string;
+}
+
+export interface IncidentActionRequest {
+  action: "ack" | "close";
+  reason: string;
+  revision: number;
+}
+
+export interface IncidentActionView {
+  id: number;
+  revision: number;
+  state: "acknowledged" | "closed";
 }
 
 export interface IntegrationCredentialInput {
@@ -1395,6 +1508,18 @@ export interface PasswordChangeRequest {
   newPassword: string;
 }
 
+export interface PeerProbePermitRequest {
+  port: number;
+  targetNode: string;
+}
+
+export interface PeerProbePermitView {
+  enabled: boolean;
+  port: number;
+  sourceNode: string;
+  targetNode: string;
+}
+
 export interface PlanItem {
   action?: string;
   artifactDigest?: string;
@@ -1628,6 +1753,10 @@ export interface ReportArtifact {
   sha256?: string;
   size?: number;
   version?: string;
+}
+
+export interface ReturnHostUsageRequest {
+  reason?: string;
 }
 
 export interface RevealParamRequest {
@@ -2049,6 +2178,11 @@ export interface UpdateChannelRequest {
   signingSecret?: string;
   /** @writeOnly */
   url?: string;
+}
+
+export interface UpdateHostLifecycleRequest {
+  reason?: string;
+  status: "planned" | "active" | "maintenance" | "retired";
 }
 
 export interface UpdateProjectConfigRequest {
