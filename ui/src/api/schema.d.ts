@@ -586,6 +586,23 @@ export interface ConfigLabelCandidateListResponse {
   nextCursor?: string;
 }
 
+export interface ConfigLabelCreateRequest {
+  description?: unknown;
+  environment?: unknown;
+  name: string;
+}
+
+export interface ConfigLabelCreateResponse {
+  appId: string;
+  confId: string;
+  description: string;
+  environment: string;
+  id: string;
+  lastUpdatedBy: string;
+  lastUpdatedDate: string;
+  name: string;
+}
+
 export interface ConfirmInferredRequest {
   serviceName: string;
   targetKey: string;
@@ -1301,6 +1318,28 @@ export interface MasterDataItem {
   sourceType?: string;
 }
 
+export interface MasterDataWriteRequest {
+  code?: unknown;
+  description?: unknown;
+  parentId?: unknown;
+  sourceName: string;
+  sourceType: string;
+}
+
+export interface MasterDataWriteResponse {
+  appId: string;
+  code: string;
+  createDate: string;
+  description: string;
+  id: string;
+  parentId: string;
+  sourceId: string;
+  sourceName: string;
+  sourceParentId: string;
+  sourceType: string;
+  updatedBy: string;
+}
+
 export interface NativeRuleInput {
   appId?: string;
   appKey?: string;
@@ -1785,6 +1824,39 @@ export interface RedactedParamEntry {
   sensitive?: boolean;
   serviceName?: string;
   value?: string;
+}
+
+export interface RegionRule {
+  cidrs?: string[];
+  createdAt: string;
+  createdBy?: string;
+  description?: string;
+  enabled?: boolean;
+  hostnamePatterns?: string[];
+  id: string;
+  labels?: Record<string, unknown>;
+  name: string;
+  priority: number;
+  projectId: string;
+  targetRegion?: string;
+  targetSecurityZone?: string;
+  targetTopologyNode?: string;
+  updatedAt: string;
+  updatedBy?: string;
+}
+
+export interface RegionRuleInput {
+  cidrs?: string[];
+  description?: string;
+  enabled?: unknown;
+  hostnamePatterns?: string[];
+  id?: unknown;
+  labels?: Record<string, unknown>;
+  name: string;
+  priority?: unknown;
+  targetRegion?: string;
+  targetSecurityZone?: string;
+  targetTopologyNode?: string;
 }
 
 export interface RegisterArtifactsRequest {
