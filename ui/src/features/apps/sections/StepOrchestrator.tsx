@@ -18,6 +18,9 @@ import L from "../apiStep/messages.json";
 import { ConfigUpdateFields } from "./ConfigUpdateFields";
 import Q from "../configMessages.json";
 import { useConfirm } from "@/components/Overlay/Confirm";
+import { CommonPanel } from "../commonStep/Panel";
+import { common } from "../commonStep/plan";
+import G from "../commonStep/messages.json";
 import { StepFields } from "./StepFields";
 import { declaredFields, fieldPath } from "../stepInputs";
 import M from "../stepMessages.json";
@@ -42,10 +45,11 @@ export interface StepOrchestratorProps {
   onChange: (next: TemplateStep[]) => void;
   readOnly?: boolean;
   allowInsertComponent?: boolean;
+  onConvert?: (next: TemplateStep[]) => void;
   errors?: FieldError[];
 }
 
-export function StepOrchestrator({ env, steps, params = [], configState, apiState, onChange, readOnly, allowInsertComponent = true, errors = [] }: StepOrchestratorProps) {
+export function StepOrchestrator({ env, steps, params = [], configState, apiState, onChange, readOnly, allowInsertComponent = true, onConvert, errors = [] }: StepOrchestratorProps) {
   const { message } = AntdApp.useApp();
   const [selectedIdx, setSelectedIdx] = useState<number>();
   const [compOpen, setCompOpen] = useState(false);
@@ -56,7 +60,7 @@ export function StepOrchestrator({ env, steps, params = [], configState, apiStat
   const fallback = useConfigUpdates(env, [], "", stepTypes.data, true);
   const state = configState ?? fallback;
   const apiReady = apiState && !apiState.problem;
-  const protectedStep = (st: TemplateStep) => state.protectedStep(st) || st.type === SEND && (!apiState || !!apiState.guard(st));
+  const protectedStep = (st: TemplateStep) => common(st) || state.protectedStep(st) || st.type === SEND && (!apiState || !!apiState.guard(st));
   const panel = useRef<HTMLDivElement>(null);
   const canInsert = allowInsertComponent && !readOnly && !perms.error && perms.has("deploy.template:write");
 
@@ -83,6 +87,7 @@ export function StepOrchestrator({ env, steps, params = [], configState, apiStat
   });
 
   const addStep = (type: string, displayName: string) => {
+    if (readOnly || type === "common") return;
     let nextNum = steps.length + 1;
     let key = `step-${nextNum}`;
     const used = new Set(steps.map((x) => x.key));
@@ -101,7 +106,7 @@ export function StepOrchestrator({ env, steps, params = [], configState, apiStat
   };
 
   const insertComponent = (comp: ComponentRecord, added: TemplateStep[]) => {
-    if (!canInsert) return;
+    if (!canInsert || added.some(common)) return;
     onChange([...steps.slice(0, position), ...added, ...steps.slice(position)]);
     setSelectedIdx(position + added.length - 1);
     setCompOpen(false);
@@ -123,7 +128,7 @@ export function StepOrchestrator({ env, steps, params = [], configState, apiStat
   const libraryMenuItems = useMemo(() => {
     if (stepTypes.isLoading) return [{ key: "_loading", label: msg.common.loading, disabled: true }];
     if (stepTypes.isError) return [{ key: "_error", label: S.libraryError, onClick: () => void stepTypes.refetch() }];
-    const list = (stepTypes.data ?? []).filter(d => declaredFields(d) !== undefined && (d.type !== UPDATE || state.enabled) && (d.type !== SEND || apiReady));
+    const list = (stepTypes.data ?? []).filter(d => d.type !== "common" && declaredFields(d) !== undefined && (d.type !== UPDATE || state.enabled) && (d.type !== SEND || apiReady));
     if (list.length === 0) {
       return [{ key: "_empty", label: S.libraryEmpty, disabled: true }];
     }
@@ -165,7 +170,7 @@ export function StepOrchestrator({ env, steps, params = [], configState, apiStat
 
   const otherStepOpts = steps
     .slice(0, activeIdx)
-    .map((st) => ({ value: st.key, label: `${st.name} (${st.key})` }));
+    .map((st, i) => ({ value: st.key || `step-${i + 1}`, label: `${st.name} (${st.key})` }));
 
   const descriptor = stepTypes.data?.find(d => d.type === activeStep?.type);
   const fields = declaredFields(descriptor);
@@ -247,7 +252,8 @@ export function StepOrchestrator({ env, steps, params = [], configState, apiStat
                     {st.sourceComponent && <div className={s.origin}>{C.origin(st.sourceComponent.name, st.sourceComponent.revision)}</div>}
                     {st.disable && <Tag>{C.stepOff}</Tag>}
                     {issues.some(issue => issue.index === idx) && <div className={s.invalid}>{issues.find(issue => issue.index === idx)?.message}</div>}
-                    <div className={s.muted}>{typeLabelMap.get(st.type) ?? st.type}</div>
+                    {common(st) ? <div className={s.invalid}>{G.title} · {G.retired}</div> :
+                      <div className={s.muted}>{typeLabelMap.get(st.type) ?? st.type}</div>}
                     {unmet.has(st.type) && (
                       <div className={s.stepWarn}>
                         <TriangleAlert size={12} aria-hidden />
@@ -262,7 +268,7 @@ export function StepOrchestrator({ env, steps, params = [], configState, apiStat
                       size="small"
                       type="text"
                       aria-label={S.moveUp}
-                      disabled={idx === 0}
+                      disabled={idx === 0 || common(steps[idx - 1])}
                       icon={<ArrowUp size={14} />}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -274,7 +280,7 @@ export function StepOrchestrator({ env, steps, params = [], configState, apiStat
                       size="small"
                       type="text"
                       aria-label={S.moveDown}
-                      disabled={idx === steps.length - 1}
+                      disabled={idx === steps.length - 1 || common(steps[idx + 1])}
                       icon={<ArrowDown size={14} />}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -305,6 +311,14 @@ export function StepOrchestrator({ env, steps, params = [], configState, apiStat
 
           {!activeStep ? (
             <EmptyState title={S.selectTip} />
+          ) : common(activeStep) ? (
+            <CommonPanel key={JSON.stringify([env, activeIdx, !!onConvert, canInsert])} steps={steps} index={activeIdx} params={params}
+              registry={stepTypes.isError ? undefined : stepTypes.data}
+              apply={canInsert && onConvert ? next => {
+                onConvert(next);
+                setSelectedIdx(activeIdx);
+                void message.success(G.draft);
+              } : undefined} />
           ) : (
             <div ref={panel} className={s.stepPanel}>
               <SectionTitle extra={<Tag>{typeLabelMap.get(activeStep.type) ?? activeStep.type}</Tag>}>{activeStep.name}</SectionTitle>
