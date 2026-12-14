@@ -45,6 +45,20 @@ func routerBody(w http.ResponseWriter, r *http.Request) (routerDocument, bool) {
 var routerNamePattern = regexp.MustCompile(`^[\x{4e00}-\x{9fa5}a-zA-Z0-9._-]*$`)
 var routerDomainPattern = regexp.MustCompile(`^[\x{4e00}-\x{9fa5}A-Za-z0-9_.:{}/-]+$`)
 
+// normalizeRouterURLType accepts canonical "http://" / "https://" as well as bare
+// "http" / "https" submitted by the console router form, returning canonical "http://"
+// or "https://" for storage and URL assembly. Unknown schemes are strictly rejected.
+func normalizeRouterURLType(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "http", "http://":
+		return "http://", true
+	case "https", "https://":
+		return "https://", true
+	default:
+		return "", false
+	}
+}
+
 func routerValidation(row routerDocument, update bool) string {
 	var msgs []string
 	if update && javaBlank(row.ID) {
@@ -70,8 +84,7 @@ func routerValidation(row routerDocument, update bool) string {
 	}
 	if javaBlank(row.URLType) {
 		msgs = append(msgs, "协议类型不能为空")
-	}
-	if row.URLType != nil && *row.URLType != "http://" && *row.URLType != "https://" {
+	} else if _, ok := normalizeRouterURLType(*row.URLType); !ok {
 		msgs = append(msgs, "协议类型只能为http://、https://")
 	}
 	return strings.Join(msgs, ", ")
@@ -89,6 +102,9 @@ func (m manager) saveRouter(w http.ResponseWriter, r *http.Request) {
 	if problem := routerValidation(row, false); problem != "" {
 		auxiliaryError(w, problem)
 		return
+	}
+	if norm, ok := normalizeRouterURLType(*row.URLType); ok {
+		row.URLType = &norm
 	}
 	if !presentText(row.ID) {
 		row.ID = new(uuid())
@@ -147,6 +163,9 @@ func (m manager) updateRouter(w http.ResponseWriter, r *http.Request) {
 	if problem := routerValidation(row, true); problem != "" {
 		auxiliaryError(w, problem)
 		return
+	}
+	if norm, ok := normalizeRouterURLType(*row.URLType); ok {
+		row.URLType = &norm
 	}
 	outcome := m.transact(r.Context(), "更新失败", func(s *Store) result {
 		if !availableRouterName(r.Context(), s, row) {

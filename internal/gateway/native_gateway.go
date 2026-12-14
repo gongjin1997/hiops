@@ -785,6 +785,15 @@ func (s *NativeService) saveUnifiedRule(w http.ResponseWriter, r *http.Request, 
 	if in.Parameters == nil {
 		in.Parameters = []Parameter{}
 	}
+	if err := validateRuleParameters(in.Parameters); err != nil {
+		var de dispatchError
+		if errors.As(err, &de) {
+			httpx.Fail(w, de.status, de.message)
+			return
+		}
+		httpx.Fail(w, 422, err.Error())
+		return
+	}
 	strictQuery := true
 	if in.StrictQueryKeys != nil {
 		strictQuery = *in.StrictQueryKeys
@@ -1210,6 +1219,9 @@ func (s *NativeService) createRouterAPI(w http.ResponseWriter, r *http.Request) 
 		httpx.Fail(w, 422, problem)
 		return
 	}
+	if norm, ok := normalizeRouterURLType(in.URLType); ok {
+		in.URLType = norm
+	}
 	ctx, p := r.Context(), r.PathValue("project")
 	tx, e := s.DB.BeginTx(ctx, nil)
 	if e != nil {
@@ -1265,6 +1277,9 @@ func (s *NativeService) updateRouterAPI(w http.ResponseWriter, r *http.Request) 
 	if problem := routerValidation(doc, true); problem != "" {
 		httpx.Fail(w, 422, problem)
 		return
+	}
+	if norm, ok := normalizeRouterURLType(in.URLType); ok {
+		in.URLType = norm
 	}
 	ctx, p := r.Context(), r.PathValue("project")
 	tx, e := s.DB.BeginTx(ctx, nil)

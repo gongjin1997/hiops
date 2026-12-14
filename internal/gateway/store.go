@@ -382,7 +382,11 @@ func (s *Store) config(ctx context.Context, id string) (LimitConfig, bool, error
 		case nil:
 			var sp, dp *string
 			if scheme.Valid {
-				sp = &scheme.String
+				s := scheme.String
+				if norm, ok := normalizeRouterURLType(s); ok {
+					s = norm
+				}
+				sp = &s
 			}
 			if domain.Valid {
 				dp = &domain.String
