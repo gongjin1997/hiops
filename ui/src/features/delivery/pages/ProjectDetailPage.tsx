@@ -1,7 +1,7 @@
 // 交付工程步骤工作台（DESIGN.md 7.3，P4）：左栏对象面板 + 后端驱动步骤树；右栏当前步骤操作与上一步/下一步导航。
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate, useParams } from "react-router";
-import { useQueryClient } from "@tanstack/react-query";
+import { useNavigate, useParams, useSearchParams } from "react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Checkbox, Form, InputNumber, Skeleton } from "antd";
 import { msg } from "@/i18n";
 import { CardBody, CardFoot, CardHead, Pane, SplitCard } from "@/components/Card/Card";
@@ -14,7 +14,7 @@ import { FormModal } from "@/components/Overlay/Forms";
 import { ErrorState } from "@/components/States/States";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { StepTree } from "@/components/StepTree/StepTree";
-import { usePermissions } from "@/lib/auth";
+import { authApi, authKeys, usePermissions } from "@/lib/auth";
 import { envApi, envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { formatDuration } from "@/lib/format";
 import { errorText } from "@/lib/query/action";
@@ -35,15 +35,30 @@ const DT = D.detail;
 export function ProjectDetailPage() {
   const env = useRequiredEnvId();
   const { id = "", step } = useParams<{ id: string; step?: string }>();
+  const [params] = useSearchParams();
+  const ids = params.getAll("item");
+  const item = step === "deploy_run" && ids.length ? (ids.length === 1 ? ids[0] : "") : undefined;
   // 路由切换时连同二次确认一起卸载，避免旧弹窗向另一个工程提交。
   return (
-    <ConfirmProvider key={JSON.stringify([env, id])}>
-      <ProjectWorkspace env={env} id={id} step={step} />
+    <ConfirmProvider key={JSON.stringify([env, id, item])}>
+      {item !== undefined ? <RemovalEntry env={env} id={id} item={item} /> : <ProjectWorkspace env={env} id={id} step={step} />}
     </ConfirmProvider>
   );
 }
 
-function ProjectWorkspace({ env, id, step }: { env: string; id: string; step?: string }) {
+function RemovalEntry({ env, id, item }: { env: string; id: string; item: string }) {
+  const nav = useQuery({
+    queryKey: authKeys.navigation(env), queryFn: () => authApi.navigation(env), refetchOnMount: "always",
+  });
+  if (nav.isFetching) return <Skeleton active />;
+  if (nav.error) return <ErrorState error={nav.error} onRetry={() => void nav.refetch()} />;
+  if (nav.data?.environmentId !== env || !nav.data.permissions.includes("delivery.project:read")) {
+    return <Notice type="warning">{D.run.itemGone}</Notice>;
+  }
+  return <ProjectWorkspace env={env} id={id} step="deploy_run" item={item} />;
+}
+
+function ProjectWorkspace({ env, id, step, item }: { env: string; id: string; step?: string; item?: string }) {
   const { env: envObj } = useCurrentEnvironment();
   const prod = productionConfirmMeta(envObj, env);
   const navigate = useNavigate();
@@ -54,7 +69,7 @@ function ProjectWorkspace({ env, id, step }: { env: string; id: string; step?: s
   const canExec = perms.has("delivery.project:execute");
   const canRegisterScript = perms.has("ops.script:write");
 
-  const query = useProject(env, id);
+  const query = useProject(env, id, item);
   const project = query.data;
   const qc = useQueryClient();
   const [startOpen, setStartOpen] = useState(false);
@@ -275,10 +290,12 @@ function ProjectWorkspace({ env, id, step }: { env: string; id: string; step?: s
             {activeNode?.gateReason && !activeNode.gateSatisfied && !readOnly && (
               <Notice type="warning">{DT.gate(activeNode.gateReason)}</Notice>
             )}
+            {item !== undefined && activeKey !== "deploy_run" && <Notice type="warning">{D.run.itemGone}</Notice>}
             <ProjectStepBody
               env={env}
               project={project}
               stepKey={activeKey}
+              requestedItem={activeKey === "deploy_run" ? item : undefined}
               canWrite={canWrite}
               canExec={canExec}
               canRegisterScript={canRegisterScript}

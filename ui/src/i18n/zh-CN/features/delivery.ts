@@ -224,6 +224,12 @@ export const delivery = {
     executable: "计划执行",
   },
   run: {
+    located: (service: string, target: string) => `已定位待确认下线项 · ${service}（${target}）`,
+    itemGone: "此下线事项已失效、状态已变化或不属于当前工程。",
+    itemDenied: "当前仅可查看工程，无法处理该下线事项。",
+    backHome: "返回运维总览",
+    clearLocation: "取消定位",
+    itemCheckError: "暂时无法核实下线事项，请重试。",
     intro: {
       M1: "按依赖顺序逐个部署 M1 层的服务：一个服务失败，后面的服务全部取消；处理后点“重试失败项”从失败的服务继续。",
       M2: "按依赖顺序逐个部署 M2 层的服务：一个服务失败，后面的服务全部取消；处理后点“重试失败项”从失败的服务继续。",

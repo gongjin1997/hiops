@@ -2,26 +2,24 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { Button, Skeleton } from "antd";
-import { AlertTriangle, CheckCircle2, ClipboardCheck, ShieldAlert } from "lucide-react";
+import { ClipboardCheck } from "lucide-react";
 import { msg } from "@/i18n";
 import { Card, CardBody, CardHead, CardScroll, Stack } from "@/components/Card/Card";
 import { MiniBars } from "@/components/Chart/MiniCharts";
 import { DataTable, NameLink, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Time } from "@/components/Display/Display";
 import { HexGrid, HexLegend, hexSizeFor, type HexGroup, type HexItem } from "@/components/Hex/HexGrid";
-import { ListRow, StatRow, StatTile, Trend } from "@/components/Info/Info";
+import { StatRow, StatTile, Trend } from "@/components/Info/Info";
 import { StageBar } from "@/components/Progress/Progress";
 import { EmptyState, ErrorState, ForbiddenState } from "@/components/States/States";
-import { StatusDot, StatusTag } from "@/components/Status/Status";
-import { executionHref } from "@/lib/executions/links";
-import { usePermissions } from "@/lib/auth";
+import { StatusDot } from "@/components/Status/Status";
+import { AttentionCard, AttentionTile, useAttention } from "../AttentionCard";
+import { useMe, usePermissions } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { formatNumber } from "@/lib/format";
 import { enc } from "@/lib/request/client";
 import type { Tone } from "@/lib/status";
 import {
-  useHomeAttentionExecutions,
-  useHomeBusiness,
   useHomeHosts,
   useHomeIncidents,
   useHomeProjects,
@@ -72,13 +70,12 @@ export function HomePage() {
   const canHosts = perms.has("cmdb.asset:read");
   const canHostsWrite = perms.has("cmdb.asset:write");
   const canExecRead = perms.has("ops.record:read");
-  const canWriteAnything = canDeliveryWrite || canHostsWrite || perms.has("observe.alert:handle");
+  const actor = useMe().data?.user?.id ?? "";
 
   const overview = useExecutionOverview(env, canObserve);
-  const business = useHomeBusiness(env, canObserve);
   const projects = useHomeProjects(env, canDelivery);
-  const incidents = useHomeIncidents(env, canObserve);
-  const executions = useHomeAttentionExecutions(env, canExecRead);
+  const incidents = useHomeIncidents(env, canObserve, actor);
+  const attention = useAttention(env, actor, perms, incidents);
   const hosts = useHomeHosts(env, canHosts);
 
   // 节点健康蜂窝图与统计
@@ -126,62 +123,11 @@ export function HomePage() {
 
   const trend = executionTrend(canObserve && !overview.error ? overview.data?.days : undefined);
 
-  // 待我处理 / 需要关注（最多 5 条）
-  const attentionList = useMemo(() => {
-    const items: {
-      key: string;
-      kind: string;
-      tone: Tone;
-      title: string;
-      at: string;
-      to?: string;
-    }[] = [];
-    for (const ex of executions.data ?? []) {
-      const manual = ex.status === "manual_intervention";
-      items.push({
-        key: ex.detailPath,
-        kind: manual ? H.attention.kindManual : H.attention.kindExecution,
-        tone: manual ? "error" : "warning",
-        title: ex.name || ex.object,
-        at: ex.startedAt,
-        to: executionHref(env, ex, perms.has),
-      });
-    }
-    for (const fp of business.data?.failedPrechecks ?? []) {
-      items.push({
-        key: `pre-${fp.id}`,
-        kind: H.attention.kindPrecheck,
-        tone: "warning",
-        title: H.attention.precheckTitle(fp.product, fp.failedCount),
-        at: fp.createdAt,
-        to: envHref(env, "delivery/projects"),
-      });
-    }
-    for (const inc of incidents.data ?? []) {
-      if (inc.state !== "open") continue;
-      items.push({
-        key: `inc-${inc.id}`,
-        kind: H.attention.kindIncident,
-        tone: "error",
-        title: inc.name,
-        at: inc.lastSeen,
-        to: envHref(env, "monitor/alerts"),
-      });
-    }
-    return items.slice(0, 5);
-  }, [executions.data, business.data, incidents.data, env, perms.has]);
-
   const runningProjects = useMemo(
     () => (projects.data ?? []).filter((p) => !["accepted", "abandoned", "cancelled", "failed"].includes(p.status)).length,
     [projects.data],
   );
 
-  const bm = business.data;
-  const attentionTotal =
-    (bm?.unconfirmedCount ?? 0) +
-    (bm?.manualInterventionCount ?? 0) +
-    (bm?.failedPrecheckCount ?? 0) +
-    (bm?.openIncidentsCount ?? 0);
   const abnormalHosts = (hexSummary.counts.err ?? 0) + (hexSummary.counts.warn ?? 0);
 
   const projectCols: Column<HomeProject>[] = [
@@ -230,26 +176,7 @@ export function HomePage() {
           sub={canDelivery ? H.stats.projectsSub(projects.data?.length ?? 0) : msg.common.empty}
           to={canDelivery ? envHref(env, "delivery/projects") : undefined}
         />
-        <StatTile
-          label={canWriteAnything ? H.stats.attentionMine : H.stats.attentionReadOnly}
-          value={bm ? formatNumber(attentionTotal) : msg.common.empty}
-          unit={H.stats.unitItem}
-          sub={
-            bm ? (
-              <Trend bad={attentionTotal > 0}>
-                {H.stats.attentionSub(
-                  bm.unconfirmedCount,
-                  bm.manualInterventionCount,
-                  bm.failedPrecheckCount,
-                  bm.openIncidentsCount,
-                )}
-              </Trend>
-            ) : (
-              msg.common.empty
-            )
-          }
-          to={canExecRead ? envHref(env, "ops/runs") : undefined}
-        />
+        <AttentionTile model={attention} />
         <div className={s.failure} onKeyDown={activateSpace}>
           <StatTile
             {...failedTile(env, trend, canExecRead)}
@@ -277,52 +204,7 @@ export function HomePage() {
 
       <div className={s.grid}>
         <div className={s.col}>
-          <Card>
-            <CardHead
-              title={canWriteAnything ? H.attention.titleMine : H.attention.titleReadOnly}
-              sub={attentionList.length > 0 ? String(attentionList.length) : undefined}
-              extra={
-                canExecRead && (
-                  <Link to={envHref(env, "ops/runs")} className={s.link}>
-                    {H.attention.viewAll}
-                  </Link>
-                )
-              }
-            />
-            <div className={s.listWrap}>
-              {attentionList.length === 0 ? (
-                <EmptyState title={H.attention.emptyTitle} description={H.attention.emptyDesc} />
-              ) : (
-                attentionList.map((it) => (
-                  <ListRow
-                    key={it.key}
-                    tone={it.tone}
-                    icon={
-                      it.tone === "error" ? (
-                        <ShieldAlert size={16} aria-hidden />
-                      ) : it.tone === "warning" ? (
-                        <AlertTriangle size={16} aria-hidden />
-                      ) : (
-                        <CheckCircle2 size={16} aria-hidden />
-                      )
-                    }
-                    title={
-                      <>
-                        <span className={s.strong}>{it.title}</span>{" "}
-                        <StatusTag tone={it.tone} icon={false}>{it.kind}</StatusTag>
-                      </>
-                    }
-                    meta={<Time value={it.at} />}
-                    trail={it.to && (
-                      <Button size="small" onClick={() => navigate(it.to!)}>
-                        {canWriteAnything ? H.attention.handle : H.attention.view}
-                      </Button>
-                    )}
-                  />
-                ))
-              )}
-            </div>
-          </Card>
+          <AttentionCard key={attention.scope} model={attention} />
 
           <Card fill>
             <CardHead

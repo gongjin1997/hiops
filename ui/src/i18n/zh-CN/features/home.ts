@@ -5,8 +5,10 @@ export const home = {
     projectsSub: (total: number) => `本环境共 ${total} 个交付工程`,
     attentionMine: "待我处理",
     attentionReadOnly: "需要关注",
-    attentionSub: (unc: number, man: number, pre: number, alert: number) =>
-      `待核对 ${unc} · 需人工 ${man} · 预检失败 ${pre} · 告警 ${alert}`,
+    attentionSub: (manifest: number, removal: number, other: number) =>
+      `清单 ${manifest} · 下线 ${removal} · 其他 ${other}`,
+    focusSub: (runs: number, checks: number, alerts: number) =>
+      `异常执行 ${runs} · 预检 ${checks} · 告警 ${alerts}`,
     failed7d: "近 7 天失败作业",
     failedCompare: (delta: number) => (delta > 0 ? `较前 7 天增加 ${delta} 次` : delta < 0 ? `较前 7 天减少 ${Math.abs(delta)} 次` : "与前 7 天持平"),
     abnormalHosts: "异常主机",
@@ -28,7 +30,19 @@ export const home = {
     kindPrecheck: "预检未通过",
     precheckTitle: (product: string, failed: number) => `${product} 预检未通过（${failed} 项）`,
     emptyTitle: "当前没有需要处理的事项",
-    emptyDesc: "待核对的执行记录、预检未通过项与未处理告警会自动汇总在这里。",
+    emptyDesc: "执行、预检、告警及有权处理的清单与下线事项会汇总在这里。",
+    removalTitle: (service: string, host: string, project: string) => `${service} · ${host} · ${project}`,
+    manifests: "待确认清单",
+    removals: "待确认下线",
+    runs: "异常执行",
+    prechecks: "失败预检",
+    incidents: "开放告警",
+    more: "加载更多",
+    outdated: "事项状态或权限已变化，已重新读取列表。",
+    loadError: "部分事项读取失败，请重试。",
+    invalid: "待办数据与当前环境不符，请刷新重试。",
+    openError: "暂时无法核实事项状态，请稍后重试。",
+    all: (n: number) => `共 ${n} 项`,
   },
   projects: {
     title: "最近的工程",

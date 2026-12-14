@@ -1,4 +1,5 @@
 // 交付管理接口与 React Query 封装（全部直连后端 /api/v1，不编造路径）。
+import type { OverviewAttention } from "@/api/schema";
 import { useQuery } from "@tanstack/react-query";
 import { msg } from "@/i18n";
 import { api, apiUrl, enc, itemsOf, newIdempotencyKey } from "@/lib/request/client";
@@ -239,9 +240,10 @@ export const useProjects = (env: string) =>
     select: (d) => itemsOf(d),
   });
 
-export const useProject = (env: string, id: string | undefined) =>
+export const useProject = (env: string, id: string | undefined, item?: string) =>
   useQuery({
-    queryKey: deliveryKeys.project(env, id ?? ""),
+    queryKey: item === undefined ? deliveryKeys.project(env, id ?? "") : [...deliveryKeys.project(env, id ?? ""), "attention", item],
+    ...(item !== undefined && { gcTime: 0, staleTime: 0, refetchOnMount: "always" as const }),
     queryFn: async ({ signal }) => {
       const project = await api.get<DeliveryProject>(envApi(env, `/delivery/projects/${enc(id ?? "")}`), { signal });
       if (project.envId !== env || project.id !== id) throw new Error(msg.delivery.detail.wrongProject);
@@ -249,6 +251,29 @@ export const useProject = (env: string, id: string | undefined) =>
     },
     enabled: !!id,
   });
+
+// 工程详情没有现网台账的确认资格。按同一环境的可处理集合复核旧链接，不能只看行状态。
+export function useRemovalEligibility(env: string, projectId: string, row?: PlanItem) {
+  return useQuery({
+    queryKey: [...deliveryKeys.project(env, projectId), "removal", row?.id, row?.serviceName, row?.targetKey],
+    enabled: !!row, gcTime: 0, staleTime: 0, retry: false,
+    queryFn: async ({ signal }) => {
+      if (!row) return false;
+      const seen = new Set<string>();
+      let cursor = "";
+      do {
+        if (seen.has(cursor)) throw new Error(msg.delivery.run.itemCheckError);
+        seen.add(cursor);
+        const page = await api.get<OverviewAttention>(envApi(env, "/overview/attention"), { signal, query: { limit: 200, cursor } });
+        if (page.envId !== env) return false;
+        if (page.items.some((t) => t.type === "manual_removal" && t.step === "deploy_run" && t.projectId === projectId &&
+          t.planItemId === row.id && t.serviceName === row.serviceName && t.targetKey === row.targetKey)) return true;
+        cursor = page.nextCursor;
+      } while (cursor);
+      return false;
+    },
+  });
+}
 
 export const createProject = (
   env: string,

@@ -25,3 +25,6 @@
 .selectWide { min-width: 16rem; }
 .selectUnit { width: 7.5rem; }
 .selectMemUnit { width: 6.5rem; }
+
+.locatedItem > td { background: var(--hi-color-fill-selected); }
+.locatedItem { outline: 2px solid var(--hi-color-accent); outline-offset: -2px; scroll-margin-block: var(--hi-space-48); }

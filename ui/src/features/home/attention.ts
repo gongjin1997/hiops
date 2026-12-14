@@ -1,0 +1,123 @@
+import type { AttentionItem, OverviewAttention } from "@/api/schema";
+import { msg } from "@/i18n";
+import { envHref } from "@/lib/env";
+import { executionHref } from "@/lib/executions/links";
+import { enc } from "@/lib/request/client";
+import type { ExecutionPage, FailedPrecheckItem, HomeIncident } from "./api";
+
+const H = msg.home.attention;
+type Has = (permission: string) => boolean;
+export interface AttentionRow {
+  key: string;
+  title: string;
+  label: string;
+  source?: string;
+  at: string;
+  tone: "warning" | "error";
+  to?: string;
+  task?: AttentionItem;
+}
+
+export function taskAccess(has: Has) {
+  const observe = has("observe.metric:read");
+  return {
+    manifest_revision: observe && has("config.file:read") && has("config.file:write"),
+    manual_removal: observe && has("delivery.project:read") && has("delivery.project:execute"),
+  };
+}
+
+function segment(value?: string): value is string {
+  return !!value && value !== "." && value !== "..";
+}
+
+export function taskHref(env: string, item: AttentionItem) {
+  if (!segment(item.serviceName)) return;
+  if (item.type === "manifest_revision" && item.revisionId) {
+    return envHref(env, `config/files/manifests/${enc(item.serviceName)}?rev=${enc(item.revisionId)}`);
+  }
+  if (item.type === "manual_removal" && item.step === "deploy_run" && segment(item.projectId) && item.planItemId) {
+    return envHref(env, `delivery/projects/${enc(item.projectId)}/deploy_run?item=${enc(item.planItemId)}`);
+  }
+}
+
+interface Sources {
+  tasks: OverviewAttention[];
+  executions: ExecutionPage[];
+  prechecks: FailedPrecheckItem[];
+  incidents: HomeIncident[];
+}
+
+// PostgreSQL 的微秒在 Date.parse 中会被截断。毫秒相同时先比较余下小数，再按类型和业务编号倒序。
+function timeTail(at: string) {
+  return (/\.(\d+)/.exec(at)?.[1] ?? "").padEnd(9, "0").slice(3, 9);
+}
+
+export function newest(a: AttentionRow, b: AttentionRow) {
+  const diff = (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0);
+  if (diff) return diff;
+  const t = timeTail(b.at).localeCompare(timeTail(a.at));
+  return t || (a.key === b.key ? 0 : a.key < b.key ? 1 : -1);
+}
+
+export function mergeAttention(env: string, has: Has, sources: Sources) {
+  const access = taskAccess(has);
+  const rows = new Map<string, AttentionRow>();
+  function add(row: AttentionRow) {
+    const old = rows.get(row.key);
+    if (!old || newest(row, old) < 0) rows.set(row.key, row);
+  }
+  const pages = sources.tasks.filter((page) => page.envId === env);
+  const last = pages.at(-1);
+  for (const page of pages) {
+    for (const task of page.items) {
+      if (!access[task.type]) continue;
+      const to = taskHref(env, task);
+      const id = task.type === "manifest_revision" ? task.revisionId : task.planItemId;
+      if (!to || task.key !== task.type + ":" + id) continue;
+      add({ key: task.key, at: task.at, title: task.title, label: task.statusLabel, source: task.sourceLabel, tone: "warning", task, to });
+    }
+  }
+  const taskSize = rows.size;
+  const manifests = access.manifest_revision ? last?.countsByType.manifest_revision ?? 0 : 0;
+  const removals = access.manual_removal ? last?.countsByType.manual_removal ?? 0 : 0;
+  const runs = has("ops.record:read") ? sources.executions : [];
+  let fetched = 0;
+  for (const page of runs) {
+    fetched += page.items.length;
+    for (const ex of page.items) {
+      const manual = ex.status === "manual_intervention";
+      if (!manual && ex.status !== "unconfirmed") continue;
+      add({
+        key: "execution:" + ex.id + ":" + ex.detailPath,
+        label: manual ? H.kindManual : H.kindExecution, tone: manual ? "error" : "warning",
+        title: ex.name || ex.object, at: ex.startedAt, source: ex.typeLabel, to: executionHref(env, ex, has),
+      });
+    }
+  }
+  const runSize = rows.size - taskSize;
+  const runMore = fetched < (runs.at(-1)?.total ?? 0);
+  const executions = runMore ? runs.at(-1)!.total : runSize;
+  if (has("observe.metric:read")) {
+    for (const fp of sources.prechecks) {
+      if (fp.envId !== env) continue;
+      add({ key: "precheck:" + fp.id, label: H.kindPrecheck, tone: "warning", title: H.precheckTitle(fp.product, fp.failedCount),
+        at: fp.createdAt, to: has("delivery.project:read") ? envHref(env, "delivery/projects") : undefined });
+    }
+  }
+  const prechecks = rows.size - taskSize - runSize;
+  if (has("observe.metric:read")) {
+    for (const inc of sources.incidents) {
+      if (inc.state !== "open") continue;
+      add({ key: "incident:" + inc.id, label: H.kindIncident, tone: "error", title: inc.name,
+        at: inc.lastSeen, to: envHref(env, "monitor/alerts") });
+    }
+  }
+  const incidents = rows.size - taskSize - runSize - prechecks;
+  const other = executions + prechecks + incidents;
+  // 分页来源未取完时只展示顺序已确定的前缀，后续加载不会将已有行推到前一页。
+  const limit = Math.min(last?.nextCursor ? taskSize : Infinity, runMore ? runSize : Infinity);
+  return {
+    rows: [...rows.values()].sort(newest).slice(0, limit),
+    total: manifests + removals + other, manifests, removals, other, executions, prechecks, incidents,
+  };
+}

@@ -174,6 +174,28 @@ export interface ArtifactRulesetRecord {
   updatedBy?: string;
 }
 
+export interface AttentionCounts {
+  manifest_revision: number;
+  manual_removal: number;
+}
+
+export interface AttentionItem {
+  at: string;
+  key: string;
+  planItemId?: string;
+  projectId?: string;
+  projectName?: string;
+  revision?: number;
+  revisionId?: string;
+  serviceName: string;
+  sourceLabel: string;
+  statusLabel: string;
+  step?: string;
+  targetKey?: string;
+  title: string;
+  type: "manifest_revision" | "manual_removal";
+}
+
 export interface AuditEntry {
   action: string;
   actorId: string;
@@ -883,6 +905,14 @@ export interface OpsExecutionAccount {
   /** @writeOnly */
   secret?: string;
   username?: string;
+}
+
+export interface OverviewAttention {
+  countsByType: AttentionCounts;
+  envId: string;
+  items: AttentionItem[];
+  nextCursor: string;
+  total: number;
 }
 
 export interface ParamDefinition {
@@ -2572,6 +2602,9 @@ export interface APIPaths {
   };
   "/environments/{project}/overview": {
     get: { operationId: "getEnvironmentsProjectOverview"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/overview/attention": {
+    get: { operationId: "getEnvironmentOverviewAttention"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/peer-probes/{id}": {
     get: { operationId: "getEnvironmentsProjectPeerProbesId"; scope: "environment"; error: ErrorEnvelope };

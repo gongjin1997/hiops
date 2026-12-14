@@ -1,6 +1,6 @@
 // 交付工程步骤工作台右侧内容（DESIGN.md 7.3）：按当前步骤键渲染场景确认、脚本核对、现场规划、部署前检查、分层部署、服务调测和验收报告。
-import { useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { useEffect, useId, useMemo, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { Button, Checkbox, Form, Input, Segmented } from "antd";
 import { msg } from "@/i18n";
 import { DataTable, LOADED, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
@@ -30,6 +30,7 @@ import {
   updateProjectConfig,
   useAcceptanceReport,
   useLiveInventory,
+  useRemovalEligibility,
   useProductVersion,
   useSitePlan,
   useVersionScripts,
@@ -49,12 +50,13 @@ interface StepBodyProps {
   env: string;
   project: DeliveryProject;
   stepKey: string;
+  requestedItem?: string;
   canWrite: boolean;
   canExec: boolean;
   canRegisterScript: boolean;
 }
 
-export function ProjectStepBody({ env, project, stepKey, canWrite, canExec, canRegisterScript }: StepBodyProps) {
+export function ProjectStepBody({ env, project, stepKey, requestedItem, canWrite, canExec, canRegisterScript }: StepBodyProps) {
   const writable = !projectReadOnly(project);
   if (stepKey === "scene_confirm") {
     return <SceneConfirmStep env={env} project={project} canWrite={canWrite && projectAllows(project, "plan")} />;
@@ -74,7 +76,7 @@ export function ProjectStepBody({ env, project, stepKey, canWrite, canExec, canR
   if (stepKey === "accept") {
     return <AcceptStep env={env} project={project} canExec={canExec} />;
   }
-  return <DeployRunStep env={env} project={project} canExec={canExec} />;
+  return <DeployRunStep env={env} project={project} canExec={canExec} requestedItem={requestedItem} />;
 }
 
 // ───────────── 1. 场景确认 ─────────────
@@ -494,7 +496,9 @@ function PrecheckStep({
 
 // ───────────── 5. 分层服务部署 ─────────────
 
-function DeployRunStep({ env, project, canExec }: { env: string; project: DeliveryProject; canExec: boolean }) {
+function DeployRunStep({ env, project, canExec, requestedItem }: Pick<StepBodyProps, "env" | "project" | "canExec" | "requestedItem">) {
+  const [, setParams] = useSearchParams();
+  const marker = useId();
   const navigate = useNavigate();
   const [tier, setTier] = useState("ALL");
   const [view, setView] = useState<"table" | "hex">("table");
@@ -515,6 +519,19 @@ function DeployRunStep({ env, project, canExec }: { env: string; project: Delive
   const filtered = useMemo(() => (tier === "ALL" ? items : items.filter((i) => i.tier === tier)), [items, tier]);
   const progress = useMemo(() => planProgress(filtered), [filtered]);
   const manualOnly = awaitingManualRemoval(project);
+  const manual = (r: PlanItem) => r.action === "remove" && r.targetKind === "host" && !r.scriptName && !r.waived &&
+    r.executionStatus === "pending_manual_confirm" && r.envId === env && r.projectId === project.id;
+  const row = requestedItem && canExec && !projectReadOnly(project) && project.envId === env
+    ? items.find((r) => r.id === requestedItem && manual(r)) : undefined;
+  const eligibility = useRemovalEligibility(env, project.id, row);
+  const selected = eligibility.data && !eligibility.error && !eligibility.isFetching ? row : undefined;
+  const visible = selected && view === "table" && (tier === "ALL" || selected.tier === tier);
+  useEffect(() => {
+    if (!visible) return;
+    const target = document.getElementById(marker);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView?.({ block: "center", inline: "nearest" });
+  }, [visible, marker, requestedItem]);
   const canAct = (item: PlanItem, action: ItemAction) => {
     if (!canExec || projectReadOnly(project) || item.waived || item.envId !== env || item.projectId !== project.id) return false;
     switch (action) {
@@ -525,7 +542,7 @@ function DeployRunStep({ env, project, canExec }: { env: string; project: Delive
         return projectAllows(project, action) && (item.executionStatus === "failed" || item.checkStatus === "failed");
       // 下线确认与核对状态是计划项命令，工程级 allowedActions 不枚举它们。
       case "confirm-removed":
-        return item.action === "remove" && !item.scriptName && item.executionStatus === "pending_manual_confirm";
+        return manual(item) && (requestedItem !== item.id || !!selected);
       default:
         return item.executionStatus === "unconfirmed" || item.executionStatus === "manual_intervention";
     }
@@ -558,6 +575,17 @@ function DeployRunStep({ env, project, canExec }: { env: string; project: Delive
 
   return (
     <VStack gap={16}>
+      {requestedItem !== undefined && (
+        <Notice type={selected || eligibility.isLoading ? "info" : "warning"}
+          action={<Link to={envHref(env, "home")}>{D.run.backHome}</Link>}>
+          {!canExec ? D.run.itemDenied : eligibility.error ? D.run.itemCheckError : eligibility.isLoading ? msg.common.loading :
+            selected ? D.run.located(selected.serviceName, selected.targetKey) : D.run.itemGone}
+          {eligibility.error && <Button size="small" onClick={() => void eligibility.refetch()}>{msg.common.retry}</Button>}
+          <Button size="small" type="link" onClick={() => setParams((p) => { p.delete("item"); return p; }, { replace: true })}>
+            {D.run.clearLocation}
+          </Button>
+        </Notice>
+      )}
       {!manualOnly && !projectReadOnly(project) && tier !== "ALL" && D.run.intro[tier] && <Notice type="info">{D.run.intro[tier]}</Notice>}
       <PlanWarnings project={project} />
       <KeyValueStrip
@@ -655,6 +683,8 @@ function DeployRunStep({ env, project, canExec }: { env: string; project: Delive
           ]}
           data={filtered}
           rowKey={(r) => r.id}
+          rowClassName={(r) => r.id === selected?.id ? s.locatedItem : ""}
+          onRow={(r) => r.id === selected?.id ? { id: marker, tabIndex: -1, "aria-current": true } : {}}
           query={LOADED}
           empty={{ title: D.run.empty, description: D.run.emptyDesc }}
         />

@@ -268,3 +268,77 @@ describe("交付工程计划项", () => {
     expect(fetch).toHaveBeenCalledWith(url, expect.objectContaining({ method: "GET" }));
   });
 });
+
+describe("首页人工下线定位", () => {
+  const permissions = ["delivery.project:read", "delivery.project:execute", "observe.metric:read"];
+  const hit = { type: "manual_removal", step: "deploy_run", projectId: "p1", planItemId: manual.id,
+    serviceName: manual.serviceName, targetKey: manual.targetKey };
+  const calls = () => vi.mocked(fetch).mock.calls;
+  const current = () => document.querySelector("tr[aria-current='true']");
+  function open(data: DeliveryProject, opts: { readOnly?: boolean; eligible?: boolean; query?: string } = {}) {
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const path = String(input);
+      if (path.includes("me/navigation")) {
+        return Response.json({ environmentId: "lab", permissions: opts.readOnly ? ["delivery.project:read"] : permissions });
+      }
+      if (path === url) return Response.json(data);
+      if (path.includes("/overview/attention")) {
+        const cursor = new URL(path, "https://local.invalid").searchParams.get("cursor");
+        if (!cursor) return Response.json({ envId: "lab", items: [{ ...hit, targetKey: "other-host" }], nextCursor: "+p2" });
+        return Response.json({ envId: "lab", items: opts.eligible === false ? [] : [hit], nextCursor: "" });
+      }
+      throw new Error(path);
+    });
+    // 普通工程缓存故意与当前行不同，深链必须重新读取。
+    renderProject(project([removed]), "deploy_run?" + (opts.query ?? "item=manual"));
+  }
+
+  it("按计划项和主机定位，不打开确认框或发命令，翻页保留游标", async () => {
+    open(project([item("other", { ...remove, executionStatus: "pending_manual_confirm" }), manual]));
+    await waitFor(() => expect(current()?.textContent).toContain("node-manual"));
+    expect(document.activeElement).toBe(current());
+    expect(calls().some(([path]) => String(path).includes("cursor=%2Bp2"))).toBe(true);
+    expect(calls().every(([, opts]) => opts?.method === "GET")).toBe(true);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("台账不再匹配时，深链不突出旧行或显示该行的确认操作", async () => {
+    open(project([manual]), { eligible: false });
+    await screen.findByText(/此下线事项已失效/);
+    expect(current()).toBeNull();
+    expect(confirmButton()).toBeNull();
+    expect(calls().every(([, opts]) => opts?.method === "GET")).toBe(true);
+  });
+
+  it.each([
+    ["已完成", project([removed])],
+    ["已豁免", project([{ ...manual, waived: true }])],
+    ["有脚本", project([{ ...manual, scriptName: "uninstall" }])],
+    ["跨环境", project([{ ...manual, envId: "other" }])],
+    ["其他工程", project([{ ...manual, projectId: "p2" }])],
+    ["非主机", project([{ ...manual, targetKind: "container" }])],
+    ["已验收", project([manual], { status: "accepted" })],
+  ] as const)("%s时不按服务名回退", async (_, data) => {
+    open(data);
+    await screen.findByText(/此下线事项已失效/);
+    expect(current()).toBeNull();
+    expect(confirmButton()).toBeNull();
+    expect(calls().some(([path]) => String(path).includes("/overview/attention"))).toBe(false);
+  });
+
+  it("权限重新读取后为只读时不暴露确认操作", async () => {
+    open(project([manual]), { readOnly: true });
+    await screen.findByText(/当前仅可查看工程/);
+    expect(current()).toBeNull();
+    expect(confirmButton()).toBeNull();
+    expect(calls().some(([path]) => String(path).includes("/overview/attention"))).toBe(false);
+  });
+
+  it.each(["item=manual&item=other", "item=", "item=not-found"])("无效标识不选择任意行 %s", async (query) => {
+    open(project([manual]), { query });
+    await screen.findByText(/此下线事项已失效/);
+    expect(current()).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(calls().every(([, opts]) => opts?.method === "GET")).toBe(true);
+  });
+});
