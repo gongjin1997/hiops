@@ -58,12 +58,12 @@ type LimitConfig struct {
 }
 
 type Parameter struct {
-	Type        *string `json:"type,omitempty"`
-	Name        *string `json:"name,omitempty"`
-	Value       *string `json:"value,omitempty"`
-	Source      *string `json:"source,omitempty"`
-	Target      *string `json:"target,omitempty"`
-	Description *string `json:"desc,omitempty"`
+	Type        *string `json:"type,omitempty" label:"映射类型" desc:"参数映射类型，支持 query、header、static、mapping、config（省略时按旧版静态配置处理）" enum:"query,header,static,mapping,config"`
+	Name        *string `json:"name,omitempty" label:"参数名" desc:"旧版 mapping 的源键名，或 static/config 静态参数的目标名称"`
+	Value       *string `json:"value,omitempty" label:"参数取值" desc:"旧版 mapping 的目标键名，或 static/config 的静态取值"`
+	Source      *string `json:"source,omitempty" label:"来源参数" desc:"控制台 query/header 映射的请求参数或请求头名；旧版 mapping 的来源位置（header、parameter、body）"`
+	Target      *string `json:"target,omitempty" label:"目标参数" desc:"控制台 query/header 映射的后端参数或请求头名；旧版 mapping/static/config 的目标位置（header、parameter、body）"`
+	Description *string `json:"desc,omitempty" label:"参数说明" desc:"参数映射用途说明"`
 }
 
 type RequestData struct {

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"hiops/internal/outbound"
+	"hiops/internal/httpx"
 )
 
 const (
@@ -28,31 +28,31 @@ var (
 
 // Upstream represents a registered external upstream service persisted in gateway_upstreams.
 type Upstream struct {
-	ID              string    `json:"id"`
-	ProjectID       string    `json:"projectId,omitempty"`
-	Alias           string    `json:"alias"`
-	Name            string    `json:"name"`
-	BaseURL         string    `json:"baseUrl"`
-	TimeoutMs       int       `json:"timeoutMs"`
-	HealthCheckPath string    `json:"healthCheckPath,omitempty"`
-	Description     string    `json:"description,omitempty"`
-	Enabled         bool      `json:"enabled"`
-	Source          string    `json:"source,omitempty"`
-	CreatedBy       string    `json:"createdBy,omitempty"`
-	UpdatedBy       string    `json:"updatedBy,omitempty"`
-	CreatedAt       time.Time `json:"createdAt"`
-	UpdatedAt       time.Time `json:"updatedAt"`
+	ID              string    `json:"id" label:"上游编号" desc:"上游服务唯一标识"`
+	ProjectID       string    `json:"projectId,omitempty" label:"所属环境" desc:"所属环境标识"`
+	Alias           string    `json:"alias" label:"服务别名" desc:"环境内唯一上游别名"`
+	Name            string    `json:"name" label:"上游名称" desc:"上游服务展示名称"`
+	BaseURL         string    `json:"baseUrl" label:"基础地址" desc:"固定的 HTTPS 上游基础地址"`
+	TimeoutMs       int       `json:"timeoutMs" label:"请求超时（毫秒）" desc:"转发请求超时时间（毫秒）"`
+	HealthCheckPath string    `json:"healthCheckPath,omitempty" label:"健康检查路径" desc:"可选固定健康检查路径"`
+	Description     string    `json:"description,omitempty" label:"说明" desc:"上游服务说明"`
+	Enabled         bool      `json:"enabled" label:"启用上游" desc:"是否启用该上游服务"`
+	Source          string    `json:"source,omitempty" label:"来源" desc:"上游配置来源（database、transition、platform）"`
+	CreatedBy       string    `json:"createdBy,omitempty" label:"创建人" desc:"创建者用户编号"`
+	UpdatedBy       string    `json:"updatedBy,omitempty" label:"更新人" desc:"最近更新者用户编号"`
+	CreatedAt       time.Time `json:"createdAt" label:"创建时间" desc:"上游服务创建时间"`
+	UpdatedAt       time.Time `json:"updatedAt" label:"更新时间" desc:"上游服务最近更新时间"`
 }
 
-// UpstreamInput is the request payload for creating or updating an upstream service.
+// UpstreamInput is the request payload for creating an upstream service (P5-24 G01/G05).
 type UpstreamInput struct {
-	Alias           string `json:"alias"`
-	Name            string `json:"name"`
-	BaseURL         string `json:"baseUrl"`
-	TimeoutMs       int    `json:"timeoutMs"`
-	HealthCheckPath string `json:"healthCheckPath"`
-	Description     string `json:"description"`
-	Enabled         *bool  `json:"enabled"`
+	Alias           string `json:"alias" label:"服务别名" desc:"环境内唯一上游别名，须以字母或数字开头，仅支持字母、数字、下划线和连字符，长度 1 至 64 字符" required:"true" minLength:"1" maxLength:"64" pattern:"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"`
+	Name            string `json:"name" label:"上游名称" desc:"展示名称，留空时默认与服务别名一致，长度不超过 150 字符" maxLength:"150"`
+	BaseURL         string `json:"baseUrl" label:"基础地址" desc:"固定的 HTTPS 上游基础地址（受出站安全策略约束，不允许凭据、查询参数、片段或相对路径）" required:"true" minLength:"1" maxLength:"512"`
+	TimeoutMs       int    `json:"timeoutMs" label:"请求超时（毫秒）" desc:"转发请求超时时间，范围 100 至 300000 毫秒；省略或为 0 时默认 15000 毫秒" minimum:"100" maximum:"300000"`
+	HealthCheckPath string `json:"healthCheckPath" label:"健康检查路径" desc:"可选固定路径，须以 / 开头且不能包含 //、.、..、查询参数或非法字符，长度不超过 256 字符" maxLength:"256"`
+	Description     string `json:"description" label:"说明" desc:"上游服务用途或变更说明，长度不超过 512 字符" maxLength:"512"`
+	Enabled         *bool  `json:"enabled" label:"启用上游" desc:"是否启用该上游服务；创建时省略默认启用"`
 }
 
 // ResolvedUpstream is a validated runtime upstream endpoint with its timeout.
@@ -67,40 +67,12 @@ type ResolvedUpstream struct {
 }
 
 func validateUpstreamInput(ctx context.Context, in UpstreamInput, requireAlias bool) (UpstreamInput, *url.URL, error) {
-	in.Alias = strings.TrimSpace(in.Alias)
-	in.Name = strings.TrimSpace(in.Name)
-	in.BaseURL = strings.TrimSpace(in.BaseURL)
-	in.HealthCheckPath = strings.TrimSpace(in.HealthCheckPath)
-	in.Description = strings.TrimSpace(in.Description)
-	if requireAlias && !gatewaySlug.MatchString(in.Alias) {
-		return in, nil, fmt.Errorf("%w: 别名仅支持字母、数字、下划线和连字符", ErrUpstreamInvalid)
+	var fe httpx.FieldErrors
+	clean, u := validateUpstreamInputFields(ctx, &fe, in, requireAlias, nil)
+	if fe.Any() {
+		return clean, nil, &upstreamValidationError{fields: &fe}
 	}
-	if in.Name == "" {
-		in.Name = in.Alias
-	}
-	if !validGatewayLabel(in.Name) {
-		return in, nil, fmt.Errorf("%w: 名称不能为空且不超过 150 字符", ErrUpstreamInvalid)
-	}
-	u, err := url.Parse(in.BaseURL)
-	if err != nil || !validEnvUpstreamURL(u) || u.RawQuery != "" || u.RawPath != "" || strings.Contains(u.Path, "..") {
-		return in, nil, fmt.Errorf("%w: 环境级上游服务仅支持固定 HTTPS 地址", ErrUpstreamInvalid)
-	}
-	if err := outbound.CheckPurposeURLForSave(ctx, nil, outbound.Purpose{
-		Name:            "gateway-upstream",
-		PlatformPurpose: "gateway_upstream",
-	}, in.BaseURL); err != nil {
-		return in, nil, fmt.Errorf("%w: %v", ErrUpstreamInvalid, err)
-	}
-	if in.TimeoutMs == 0 {
-		in.TimeoutMs = defaultUpstreamTimeoutMs
-	}
-	if in.TimeoutMs < minUpstreamTimeoutMs || in.TimeoutMs > maxUpstreamTimeoutMs {
-		return in, nil, fmt.Errorf("%w: 超时需在 100 至 300000 毫秒之间", ErrUpstreamInvalid)
-	}
-	if in.HealthCheckPath != "" && !validFixedPath(in.HealthCheckPath) {
-		return in, nil, fmt.Errorf("%w: 健康检查路径格式无效", ErrUpstreamInvalid)
-	}
-	return in, u, nil
+	return clean, u, nil
 }
 
 // ResolveUpstreams merges enabled DB-registered gateway_upstreams with transitional

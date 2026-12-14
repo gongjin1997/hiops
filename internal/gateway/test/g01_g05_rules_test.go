@@ -1,0 +1,740 @@
+package gateway_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"hiops/internal/app"
+	"hiops/internal/gateway"
+	"hiops/internal/httpx"
+	"hiops/internal/openapi"
+	"hiops/internal/store"
+	"hiops/internal/testkit/sampleproduct"
+)
+
+func assertGatewayRulesDocContracts(t *testing.T, label string, doc openapi.Document) {
+	t.Helper()
+	if typos := openapi.CheckISS24Typos(doc); len(typos) > 0 {
+		t.Fatalf("%s: ISS-24 typos: %v", label, typos)
+	}
+	type routeExpect struct {
+		method        string
+		path          string
+		opID          string
+		successStatus string
+		reqRef        string
+		respRef       string
+	}
+	wants := []routeExpect{
+		{"post", "/environments/{project}/gateway/rules", "postEnvironmentsProjectGatewayRules", "200", "#/components/schemas/NativeRuleInput", "#/components/schemas/RuleSaveResult"},
+		{"put", "/environments/{project}/gateway/rules/{id}", "putEnvironmentsProjectGatewayRulesId", "200", "#/components/schemas/NativeRuleInput", "#/components/schemas/RuleSaveResult"},
+		{"put", "/environments/{project}/gateway/rules/{id}/auth", "putEnvironmentsProjectGatewayRulesIdAuth", "200", "#/components/schemas/RuleAuthInput", "#/components/schemas/RuleAuthResult"},
+	}
+	for _, w := range wants {
+		item, ok := doc.Paths[w.path]
+		if !ok {
+			t.Fatalf("%s: missing OpenAPI path %s", label, w.path)
+		}
+		op, ok := item[w.method].(map[string]any)
+		if !ok {
+			t.Fatalf("%s: missing operation %s %s", label, strings.ToUpper(w.method), w.path)
+		}
+		if op["operationId"] != w.opID {
+			t.Fatalf("%s: %s %s operationId = %v, want %s", label, w.method, w.path, op["operationId"], w.opID)
+		}
+		summary, _ := op["summary"].(string)
+		if strings.TrimSpace(summary) == "" || strings.Contains(summary, "/environments/") {
+			t.Fatalf("%s: %s %s invalid summary %q", label, w.method, w.path, summary)
+		}
+		rb, _ := op["requestBody"].(map[string]any)
+		if reqd, _ := rb["required"].(bool); !reqd {
+			t.Fatalf("%s: %s %s expected requestBody.required=true", label, w.method, w.path)
+		}
+		rbSchema := rb["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)
+		if rbSchema["$ref"] != w.reqRef {
+			t.Fatalf("%s: %s %s requestBody schema = %v, want $ref %s", label, w.method, w.path, rbSchema, w.reqRef)
+		}
+		responses := op["responses"].(map[string]any)
+		okResp, _ := responses[w.successStatus].(map[string]any)
+		if okResp == nil {
+			t.Fatalf("%s: %s %s missing response %s", label, w.method, w.path, w.successStatus)
+		}
+		respSchema := okResp["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)
+		if respSchema["$ref"] != w.respRef {
+			t.Fatalf("%s: %s %s response %s schema = %v, want $ref %s", label, w.method, w.path, w.successStatus, respSchema, w.respRef)
+		}
+	}
+
+	checkSchema := func(name string, wantProps []string, wantRequired []string) map[string]any {
+		t.Helper()
+		raw, ok := doc.Components.Schemas[name].(map[string]any)
+		if !ok {
+			t.Fatalf("%s: missing schema %s", label, name)
+		}
+		props, _ := raw["properties"].(map[string]any)
+		for _, p := range wantProps {
+			pm, ok := props[p].(map[string]any)
+			if !ok {
+				t.Fatalf("%s: schema %s missing property %s", label, name, p)
+			}
+			title, _ := pm["title"].(string)
+			desc, _ := pm["description"].(string)
+			if strings.TrimSpace(title) == "" || strings.TrimSpace(desc) == "" {
+				t.Fatalf("%s: schema %s.%s missing Chinese title/description: %+v", label, name, p, pm)
+			}
+		}
+		var gotReq []string
+		switch req := raw["required"].(type) {
+		case []string:
+			gotReq = append(gotReq, req...)
+		case []any:
+			for _, v := range req {
+				if s, ok := v.(string); ok {
+					gotReq = append(gotReq, s)
+				}
+			}
+		}
+		slices.Sort(gotReq)
+		wantSorted := append([]string(nil), wantRequired...)
+		slices.Sort(wantSorted)
+		if !slices.Equal(gotReq, wantSorted) {
+			t.Fatalf("%s: schema %s required = %v, want %v", label, name, gotReq, wantSorted)
+		}
+		return props
+	}
+
+	ruleProps := checkSchema("NativeRuleInput", []string{
+		"id", "name", "service", "upstreamAlias", "routerId", "routerUrl", "appId", "appKey",
+		"method", "path", "targetUrl", "queryKeys", "strictQueryKeys", "uriVariables", "parameters",
+		"description", "isLimit", "perMinute", "perHour", "perDay", "needAuthorize",
+		"authAppIds", "authServiceAccounts", "enabled", "default", "revision",
+	}, []string{"name", "method"})
+	if fmt.Sprint(ruleProps["method"].(map[string]any)["enum"]) != "[GET POST PUT DELETE PATCH HEAD]" {
+		t.Fatalf("%s: NativeRuleInput.method enum = %v", label, ruleProps["method"].(map[string]any)["enum"])
+	}
+	paramProps := checkSchema("Parameter", []string{"type", "name", "value", "source", "target", "desc"}, nil)
+	if fmt.Sprint(paramProps["type"].(map[string]any)["enum"]) != "[query header static mapping config]" {
+		t.Fatalf("%s: Parameter.type enum = %v", label, paramProps["type"].(map[string]any)["enum"])
+	}
+	checkSchema("RuleSaveResult", []string{"id", "revision"}, nil)
+	checkSchema("RuleAuthInput", []string{"needAuthorize", "authAppIds", "authServiceAccounts"}, nil)
+	checkSchema("RuleAuthResult", []string{"id", "needAuthorize", "authAppIds", "authServiceAccounts"}, nil)
+
+	// Confirm zero duplicate Gateway*-prefixed schemas across all 7 management write routes.
+	for _, dup := range []string{
+		"GatewayRouterInput", "GatewayUnifiedRouterView", "GatewayUpstream", "GatewayUpstreamInput", "GatewayUpstreamUpdateInput",
+		"GatewayNativeRuleInput", "GatewayParameter", "GatewayRuleSaveResult", "GatewayRuleAuthInput", "GatewayRuleAuthResult",
+	} {
+		if _, exists := doc.Components.Schemas[dup]; exists {
+			t.Fatalf("%s: unexpected duplicate schema %s", label, dup)
+		}
+	}
+}
+
+// TestGatewayRulesManageOpenAPIOfflineAndRuntimeContracts verifies G01 contracts for all 7
+// gateway management write routes (the 4 routes from #204 plus the 3 rules routes from #205)
+// both offline and via live /api/v1/openapi.json.
+func TestGatewayRulesManageOpenAPIOfflineAndRuntimeContracts(t *testing.T) {
+	doc, specs := app.CollectOpenAPIWithSpecs()
+	matchSeven := func(spec httpx.RouteSpec) bool {
+		if spec.Method != http.MethodPost && spec.Method != http.MethodPut {
+			return false
+		}
+		switch spec.Pattern {
+		case "/environments/{project}/gateway/routers",
+			"/environments/{project}/gateway/routers/{id}",
+			"/environments/{project}/gateway/upstreams",
+			"/environments/{project}/gateway/upstreams/{id}",
+			"/environments/{project}/gateway/rules",
+			"/environments/{project}/gateway/rules/{id}",
+			"/environments/{project}/gateway/rules/{id}/auth":
+			return true
+		default:
+			return false
+		}
+	}
+	matched := 0
+	for _, s := range specs {
+		if matchSeven(s) {
+			matched++
+		}
+	}
+	if matched != 7 {
+		t.Fatalf("expected 7 matched gateway management write routes, got %d", matched)
+	}
+	if problems := openapi.ValidateDomainWriteContracts(specs, doc, matchSeven); len(problems) > 0 {
+		t.Fatalf("gateway G01 contract violations:\n%s", strings.Join(problems, "\n"))
+	}
+	assertGatewayManageDocContracts(t, "offline-prior4", doc)
+	assertGatewayRulesDocContracts(t, "offline-rules3", doc)
+
+	h := sampleproduct.NewClusterHarness(t, 0)
+	status, raw := doHarnessJSON(t, h, http.MethodGet, "/api/v1/openapi.json", nil)
+	if status != http.StatusOK {
+		t.Fatalf("GET /api/v1/openapi.json HTTP %d: %s", status, string(raw))
+	}
+	var runtimeDoc openapi.Document
+	if err := json.Unmarshal(raw, &runtimeDoc); err != nil {
+		t.Fatalf("decode runtime openapi.json: %v", err)
+	}
+	assertGatewayManageDocContracts(t, "runtime-prior4", runtimeDoc)
+	assertGatewayRulesDocContracts(t, "runtime-rules3", runtimeDoc)
+}
+
+// TestGatewayRulesManageG05AndCompatPG16 verifies single/multi-field/nested validation,
+// secret non-echo, zero DB writes on rejection, 403 protected-header preservation,
+// list/detail read-back, and RuleAuth validation across POST /rules, PUT /rules/{id},
+// and PUT /rules/{id}/auth on isolated PG16.
+func TestGatewayRulesManageG05AndCompatPG16(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	upstreamSrv, hostPort := newLoopbackHTTPSUpstream(t)
+	db := h.EnvDB()
+	rulesPath := "/api/v1/environments/" + h.EnvID + "/gateway/rules"
+	routersPath := "/api/v1/environments/" + h.EnvID + "/gateway/routers"
+	upstreamsPath := "/api/v1/environments/" + h.EnvID + "/gateway/upstreams"
+
+	// Seed one active upstream, one disabled upstream, and one router (reusing #204 routes).
+	h.API(http.MethodPost, upstreamsPath, map[string]any{
+		"alias": "orders-api", "name": "订单上游", "baseUrl": upstreamSrv.URL, "timeoutMs": 5000, "enabled": true,
+	}, http.StatusCreated, nil)
+	h.API(http.MethodPost, upstreamsPath, map[string]any{
+		"alias": "disabled-api", "name": "停用上游", "baseUrl": upstreamSrv.URL, "timeoutMs": 5000, "enabled": false,
+	}, http.StatusCreated, nil)
+	var seededRouter gateway.UnifiedRouterView
+	h.API(http.MethodPost, routersPath, map[string]any{
+		"name": "规则联调路由", "urlType": "https", "domainName": hostPort, "isDefault": false,
+	}, http.StatusCreated, &seededRouter)
+
+	countRules := func() int {
+		t.Helper()
+		var n int
+		if err := db.QueryRow(`SELECT count(*) FROM gateway_rules WHERE rule_kind='api'`).Scan(&n); err != nil {
+			t.Fatalf("count rules: %v", err)
+		}
+		return n
+	}
+
+	// 1. Invalid POST /rules -> 422 VALIDATION_FAILED + details.fields + 0 DB writes.
+	status, raw := doHarnessJSON(t, h, http.MethodPost, rulesPath, `{}`)
+	assertG05Fields(t, status, raw, nil, "name", "method", "service", "perMinute")
+
+	// Multi-field + nested parameters + queryKeys + secret non-echo.
+	ruleSecrets := []string{"RuleSecretName99", "RuleSecretPath88", "RuleSecretQK77", "RuleSecretParam66", "RuleSecretSA55"}
+	status, raw = doHarnessJSON(t, h, http.MethodPost, rulesPath, map[string]any{
+		"name":        strings.Repeat("x", 151) + "RuleSecretName99",
+		"service":     "orders-api",
+		"method":      "TRACE",
+		"path":        "/v1/RuleSecretPath88?token=bad",
+		"description": strings.Repeat("d", 513),
+		"isLimit":     true,
+		"perMinute":   6001,
+		"perHour":     -10,
+		"perDay":      -20,
+		"enabled":     false,
+		"default":     true,
+		"revision":    -1,
+		"queryKeys":   []string{"okKey", "bad key RuleSecretQK77!", "okKey"},
+		"parameters": []map[string]any{
+			{"type": "query", "source": "", "target": "", "value": "RuleSecretParam66"},
+			{"type": "magic", "source": "a", "target": "b"},
+			{"type": "static", "target": "invalidLoc", "name": ""},
+		},
+		"authServiceAccounts": []string{"sa\r\nRuleSecretSA55"},
+	})
+	assertG05Fields(t, status, raw, ruleSecrets,
+		"name", "method", "path", "description", "perMinute", "perHour", "perDay", "default", "revision",
+		"queryKeys[1]", "queryKeys[2]",
+		"parameters[0].source", "parameters[0].target", "parameters[0].value",
+		"parameters[1].type",
+		"parameters[2].target", "parameters[2].name",
+		"authServiceAccounts[0]",
+	)
+
+	// Nested wrong types, unknown nested & top-level fields, duplicate keys, secret non-echo.
+	nestedSecrets := []string{"NestedRuleSec1", "NestedRuleSec2", "NestedRuleSec3", "NestedRuleSec4"}
+	status, raw = doHarnessJSON(t, h, http.MethodPost, rulesPath, `{
+		"name": {"k": "NestedRuleSec1"},
+		"method": ["GET"],
+		"service": 123,
+		"queryKeys": ["validKey", {"bad": "NestedRuleSec2"}, "bad key!"],
+		"uriVariables": ["not-an-object"],
+		"parameters": [
+			"not-an-object",
+			{"type": "query", "source": {"s": "NestedRuleSec3"}, "target": "region", "extraNested": "NestedRuleSec4"}
+		],
+		"perMinute": "100",
+		"enabled": "true",
+		"authAppIds": ["not-an-object"],
+		"extraTop": {"secret": "NestedRuleSec4"}
+	}`)
+	assertG05Fields(t, status, raw, nestedSecrets,
+		"name", "method", "service",
+		"queryKeys[1]", "queryKeys[2]",
+		"uriVariables",
+		"parameters[0]", "parameters[1].source", "parameters[1].extraNested",
+		"perMinute", "enabled", "authAppIds[0]", "extraTop",
+	)
+
+	// Duplicate top-level key and duplicate nested parameter key.
+	status, raw = doHarnessJSON(t, h, http.MethodPost, rulesPath, `{"name":"dup1","name":"dup2","service":"orders-api","method":"GET","path":"/v1/ok","perMinute":10,"enabled":true,"parameters":[{"type":"query","type":"header","source":"a","target":"b"}]}`)
+	assertG05Fields(t, status, raw, nil, "name", "parameters[0].type")
+
+	// DB reference checks: disabled upstream (via upstreamAlias) AND nonexistent routerId returned together in 422!
+	status, raw = doHarnessJSON(t, h, http.MethodPost, rulesPath, map[string]any{
+		"name":          "缺失引用规则",
+		"upstreamAlias": "disabled-api",
+		"routerId":      "no-such-router-id",
+		"method":        "GET",
+		"path":          "/v1/ref-check",
+		"perMinute":     100,
+		"enabled":       true,
+	})
+	assertG05Fields(t, status, raw, nil, "upstreamAlias", "routerId")
+
+	// Protected header parameter MUST preserve 403 Forbidden (security invariant!).
+	status, _ = doHarnessJSON(t, h, http.MethodPost, rulesPath, map[string]any{
+		"name":       "受保护头规则",
+		"service":    "orders-api",
+		"method":     "GET",
+		"path":       "/v1/hdr-guard",
+		"perMinute":  100,
+		"enabled":    true,
+		"parameters": []map[string]any{{"type": "header", "source": "Authorization", "target": "X-Leak"}},
+	})
+	if status != http.StatusForbidden {
+		t.Fatalf("protected header rule HTTP %d, want 403", status)
+	}
+
+	// Non-object JSON -> 422 body; malformed/trailing JSON -> 400.
+	status, raw = doHarnessJSON(t, h, http.MethodPost, rulesPath, `[]`)
+	assertG05Fields(t, status, raw, nil, "body")
+	for _, badSyntax := range []string{`{broken`, ``, `{}{}`} {
+		status, _ = doHarnessJSON(t, h, http.MethodPost, rulesPath, badSyntax)
+		if status != http.StatusBadRequest {
+			t.Fatalf("POST rules malformed %q -> HTTP %d, want 400", badSyntax, status)
+		}
+	}
+	if countRules() != 0 {
+		t.Fatalf("invalid rule creates must write 0 rows, got %d", countRules())
+	}
+
+	// 2. Valid POST /rules (via service, via routerId, via svc:// targetUrl) + GET list & detail read-back.
+	status, raw = doHarnessJSON(t, h, http.MethodPost, rulesPath, map[string]any{
+		"name":            "订单查询接口",
+		"service":         "orders-api",
+		"method":          "GET",
+		"path":            "/v1/orders",
+		"queryKeys":       []string{"city", "status"},
+		"strictQueryKeys": true,
+		"parameters": []map[string]any{
+			{"type": "query", "source": "city", "target": "region"},
+		},
+		"description": "查询订单列表",
+		"isLimit":     true,
+		"perMinute":   200,
+		"perHour":     2000,
+		"perDay":      20000,
+		"enabled":     true,
+		"default":     true,
+	})
+	if status != http.StatusOK {
+		t.Fatalf("POST valid rule HTTP %d: %s", status, string(raw))
+	}
+	var saved1 gateway.RuleSaveResult
+	if err := json.Unmarshal(raw, &saved1); err != nil || saved1.ID == "" || saved1.Revision != 1 {
+		t.Fatalf("unexpected POST rule result: %s (err=%v)", string(raw), err)
+	}
+
+	// Compat: create via targetUrl="svc://orders-api/v1/compat" without explicit service/path.
+	status, raw = doHarnessJSON(t, h, http.MethodPost, rulesPath, map[string]any{
+		"name":      "旧目标串兼容规则",
+		"targetUrl": "svc://orders-api/v1/compat",
+		"method":    "POST",
+		"isLimit":   false,
+		"enabled":   true,
+	})
+	if status != http.StatusOK {
+		t.Fatalf("POST svc:// compat rule HTTP %d: %s", status, string(raw))
+	}
+	var saved2 gateway.RuleSaveResult
+	_ = json.Unmarshal(raw, &saved2)
+
+	// Compat: create via routerId only.
+	status, raw = doHarnessJSON(t, h, http.MethodPost, rulesPath, map[string]any{
+		"name":      "路由绑定规则",
+		"routerId":  seededRouter.ID,
+		"method":    "GET",
+		"path":      "/v1/routed",
+		"perMinute": 60,
+		"enabled":   true,
+	})
+	if status != http.StatusOK {
+		t.Fatalf("POST routerId rule HTTP %d: %s", status, string(raw))
+	}
+
+	// Verify GET /rules list and GET /rules/{id} detail read-back.
+	status, raw = doHarnessJSON(t, h, http.MethodGet, rulesPath, nil)
+	if status != http.StatusOK {
+		t.Fatalf("GET rules list HTTP %d: %s", status, string(raw))
+	}
+	var ruleList struct {
+		Items []gateway.UnifiedRuleView `json:"items"`
+		Total int                       `json:"total"`
+	}
+	if err := json.Unmarshal(raw, &ruleList); err != nil || ruleList.Total != 3 {
+		t.Fatalf("GET rules list mismatch: total=%d err=%v", ruleList.Total, err)
+	}
+	status, raw = doHarnessJSON(t, h, http.MethodGet, rulesPath+"/"+saved1.ID, nil)
+	if status != http.StatusOK {
+		t.Fatalf("GET rule detail HTTP %d: %s", status, string(raw))
+	}
+	var detail struct {
+		Rule gateway.UnifiedRuleView `json:"rule"`
+	}
+	if err := json.Unmarshal(raw, &detail); err != nil || detail.Rule.ID != saved1.ID || detail.Rule.Name != "订单查询接口" || detail.Rule.Revision != 1 || len(detail.Rule.Parameters) != 1 {
+		t.Fatalf("GET rule detail mismatch: %+v (err=%v)", detail.Rule, err)
+	}
+
+	// 3. Invalid PUT /rules/{id} -> 422 VALIDATION_FAILED + row unchanged in DB.
+	status, raw = doHarnessJSON(t, h, http.MethodPut, rulesPath+"/"+saved1.ID, map[string]any{
+		"name":      "",
+		"service":   "orders-api",
+		"method":    "INVALID",
+		"path":      "no-leading-slash",
+		"perMinute": 0,
+		"enabled":   false,
+		"default":   true,
+	})
+	assertG05Fields(t, status, raw, nil, "name", "method", "path", "perMinute", "default")
+	var dbName string
+	var dbRev int
+	if err := db.QueryRow(`SELECT name, revision FROM gateway_rules WHERE rule_kind='api' AND id=$1`, saved1.ID).Scan(&dbName, &dbRev); err != nil || dbName != "订单查询接口" || dbRev != 1 {
+		t.Fatalf("rejected PUT mutated rule row: name=%q rev=%d err=%v", dbName, dbRev, err)
+	}
+
+	// Valid PUT /rules/{id} (path {id} authoritative even if body omits id) + detail read-back.
+	status, raw = doHarnessJSON(t, h, http.MethodPut, rulesPath+"/"+saved1.ID, map[string]any{
+		"name":      "订单查询接口-V2",
+		"service":   "orders-api",
+		"method":    "POST",
+		"path":      "/v2/orders",
+		"perMinute": 300,
+		"enabled":   true,
+		"default":   true,
+		"revision":  1,
+	})
+	if status != http.StatusOK {
+		t.Fatalf("PUT valid rule HTTP %d: %s", status, string(raw))
+	}
+	var putRes gateway.RuleSaveResult
+	_ = json.Unmarshal(raw, &putRes)
+	if putRes.ID != saved1.ID || putRes.Revision != 2 {
+		t.Fatalf("unexpected PUT rule result: %+v", putRes)
+	}
+
+	// 4. PUT /rules/{id}/auth G05 validation + valid update + read-back + 404 missing id.
+	authSecrets := []string{"AuthSecretApp1", "AuthSecretSA2", "AuthSecretExtra3"}
+	status, raw = doHarnessJSON(t, h, http.MethodPut, rulesPath+"/"+saved1.ID+"/auth", `{
+		"needAuthorize": "yes",
+		"authAppIds": ["valid-app", "   ", {"nested": "AuthSecretApp1"}],
+		"authServiceAccounts": [123, "sa\r\nAuthSecretSA2"],
+		"extraAuth": {"token": "AuthSecretExtra3"}
+	}`)
+	assertG05Fields(t, status, raw, authSecrets,
+		"needAuthorize", "authAppIds[1]", "authAppIds[2]", "authServiceAccounts[0]", "authServiceAccounts[1]", "extraAuth",
+	)
+	status, raw = doHarnessJSON(t, h, http.MethodPut, rulesPath+"/"+saved1.ID+"/auth", `[]`)
+	assertG05Fields(t, status, raw, nil, "body")
+	status, _ = doHarnessJSON(t, h, http.MethodPut, rulesPath+"/"+saved1.ID+"/auth", `{broken`)
+	if status != http.StatusBadRequest {
+		t.Fatalf("PUT rule auth malformed JSON -> HTTP %d, want 400", status)
+	}
+	// Verify rejected auth updates did NOT increment revision or mutate need_authorize.
+	var dbNeedAuth bool
+	if err := db.QueryRow(`SELECT need_authorize, revision FROM gateway_rules WHERE rule_kind='api' AND id=$1`, saved1.ID).Scan(&dbNeedAuth, &dbRev); err != nil || dbNeedAuth || dbRev != 2 {
+		t.Fatalf("rejected PUT /auth mutated DB: needAuth=%v rev=%d err=%v", dbNeedAuth, dbRev, err)
+	}
+
+	// Valid PUT /rules/{id}/auth with deduplication -> 200 & revision bumped to 3.
+	status, raw = doHarnessJSON(t, h, http.MethodPut, rulesPath+"/"+saved1.ID+"/auth", map[string]any{
+		"needAuthorize":       true,
+		"authAppIds":          []string{"app-alpha", "app-alpha", "app-beta"},
+		"authServiceAccounts": []string{"sa-one", "sa-one"},
+	})
+	if status != http.StatusOK {
+		t.Fatalf("PUT valid rule auth HTTP %d: %s", status, string(raw))
+	}
+	var authRes gateway.RuleAuthResult
+	if err := json.Unmarshal(raw, &authRes); err != nil || authRes.ID != saved1.ID || !authRes.NeedAuthorize || len(authRes.AuthAppIDs) != 2 || !slices.Equal(authRes.AuthServiceAccounts, []string{"sa-one"}) {
+		t.Fatalf("unexpected PUT /auth result: %s (err=%v)", string(raw), err)
+	}
+
+	// Verify GET /rules/{id} read-back reflects auth update and revision=3.
+	status, raw = doHarnessJSON(t, h, http.MethodGet, rulesPath+"/"+saved1.ID, nil)
+	if status != http.StatusOK {
+		t.Fatalf("GET rule detail after auth HTTP %d: %s", status, string(raw))
+	}
+	_ = json.Unmarshal(raw, &detail)
+	if !detail.Rule.NeedAuthorize || detail.Rule.Revision != 3 || len(detail.Rule.AuthAppIDs) != 2 || !slices.Equal(detail.Rule.AuthServiceAccounts, []string{"sa-one"}) {
+		t.Fatalf("GET rule detail after auth mismatch: %+v", detail.Rule)
+	}
+
+	// PUT /rules/{id}/auth on nonexistent rule -> 404.
+	status, _ = doHarnessJSON(t, h, http.MethodPut, rulesPath+"/no-such-rule-id/auth", map[string]any{
+		"needAuthorize": true, "authAppIds": []string{"app-alpha"}, "authServiceAccounts": []string{},
+	})
+	if status != http.StatusNotFound {
+		t.Fatalf("PUT auth on missing rule HTTP %d, want 404", status)
+	}
+}
+
+// TestGatewayRulesConcurrentRevisionAndConflictsPG16 verifies optimistic concurrency,
+// true parallel goroutine races on POST /rules and PUT /rules/{id}, and duplicate name 409.
+func TestGatewayRulesConcurrentRevisionAndConflictsPG16(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	upstreamSrv, _ := newLoopbackHTTPSUpstream(t)
+	db := h.EnvDB()
+	rulesPath := "/api/v1/environments/" + h.EnvID + "/gateway/rules"
+	upstreamsPath := "/api/v1/environments/" + h.EnvID + "/gateway/upstreams"
+
+	h.API(http.MethodPost, upstreamsPath, map[string]any{
+		"alias": "conc-svc", "baseUrl": upstreamSrv.URL, "timeoutMs": 5000,
+	}, http.StatusCreated, nil)
+
+	// New rule with non-zero revision -> 409 Conflict, 0 rows written.
+	status, _ := doHarnessJSON(t, h, http.MethodPost, rulesPath, map[string]any{
+		"name": "非零初始修订规则", "service": "conc-svc", "method": "GET", "path": "/v1/c", "perMinute": 10, "enabled": true, "revision": 1,
+	})
+	if status != http.StatusConflict {
+		t.Fatalf("POST new rule with revision=1 HTTP %d, want 409", status)
+	}
+
+	// Create two rules to test duplicate name 409 and concurrent revisions.
+	var r1, r2 gateway.RuleSaveResult
+	h.API(http.MethodPost, rulesPath, map[string]any{
+		"name": "并发目标规则", "service": "conc-svc", "method": "GET", "path": "/v1/c1", "perMinute": 10, "enabled": true,
+	}, http.StatusOK, &r1)
+	h.API(http.MethodPost, rulesPath, map[string]any{
+		"name": "并发重名对照", "service": "conc-svc", "method": "GET", "path": "/v1/c2", "perMinute": 10, "enabled": true,
+	}, http.StatusOK, &r2)
+
+	// Duplicate name on POST and PUT -> 409.
+	status, _ = doHarnessJSON(t, h, http.MethodPost, rulesPath, map[string]any{
+		"name": "并发目标规则", "service": "conc-svc", "method": "GET", "path": "/v1/dup", "perMinute": 10, "enabled": true,
+	})
+	if status != http.StatusConflict {
+		t.Fatalf("POST duplicate rule name HTTP %d, want 409", status)
+	}
+	status, _ = doHarnessJSON(t, h, http.MethodPut, rulesPath+"/"+r2.ID, map[string]any{
+		"name": "并发目标规则", "service": "conc-svc", "method": "GET", "path": "/v1/c2", "perMinute": 10, "enabled": true,
+	})
+	if status != http.StatusConflict {
+		t.Fatalf("PUT duplicate rule name HTTP %d, want 409", status)
+	}
+
+	// Missing id on POST/PUT -> 409.
+	status, _ = doHarnessJSON(t, h, http.MethodPut, rulesPath+"/nonexistent-rule", map[string]any{
+		"name": "不存在规则", "service": "conc-svc", "method": "GET", "path": "/v1/missing", "perMinute": 10, "enabled": true,
+	})
+	if status != http.StatusConflict {
+		t.Fatalf("PUT missing rule HTTP %d, want 409", status)
+	}
+
+	// True concurrent race #1: 6 goroutines send POST /rules with identical revision=1.
+	const workers = 6
+	runRace := func(label string, expectedRev int, makeReq func(i int) (string, string, map[string]any)) {
+		t.Helper()
+		start := make(chan struct{})
+		type outcome struct {
+			idx    int
+			status int
+			rev    int
+			name   string
+		}
+		results := make([]outcome, workers)
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for i := range workers {
+			go func(idx int) {
+				defer wg.Done()
+				method, path, body := makeReq(idx)
+				<-start
+				st, raw := doHarnessJSON(t, h, method, path, body)
+				var res gateway.RuleSaveResult
+				_ = json.Unmarshal(raw, &res)
+				results[idx] = outcome{idx: idx, status: st, rev: res.Revision, name: body["name"].(string)}
+			}(i)
+		}
+		close(start)
+		wg.Wait()
+
+		okCount, conflictCount := 0, 0
+		winnerName := ""
+		for _, r := range results {
+			switch r.status {
+			case http.StatusOK:
+				okCount++
+				winnerName = r.name
+				if r.rev != expectedRev+1 {
+					t.Fatalf("%s: winner revision = %d, want %d", label, r.rev, expectedRev+1)
+				}
+			case http.StatusConflict:
+				conflictCount++
+			default:
+				t.Fatalf("%s: worker %d unexpected HTTP %d", label, r.idx, r.status)
+			}
+		}
+		if okCount != 1 || conflictCount != workers-1 {
+			t.Fatalf("%s: expected 1x200 + %dx409, got ok=%d conflict=%d (%+v)", label, workers-1, okCount, conflictCount, results)
+		}
+		var dbName string
+		var dbRev int
+		if err := db.QueryRow(`SELECT name, revision FROM gateway_rules WHERE rule_kind='api' AND id=$1`, r1.ID).Scan(&dbName, &dbRev); err != nil {
+			t.Fatal(err)
+		}
+		if dbRev != expectedRev+1 || dbName != winnerName {
+			t.Fatalf("%s: DB state mismatch: name=%q rev=%d, want name=%q rev=%d", label, dbName, dbRev, winnerName, expectedRev+1)
+		}
+	}
+
+	runRace("concurrent-POST-rev1", 1, func(i int) (string, string, map[string]any) {
+		return http.MethodPost, rulesPath, map[string]any{
+			"id": r1.ID, "revision": 1, "name": fmt.Sprintf("POST并发-%d", i),
+			"service": "conc-svc", "method": "GET", "path": "/v1/c1", "perMinute": 10 + i, "enabled": true,
+		}
+	})
+
+	// True concurrent race #2: 6 goroutines send PUT /rules/{id} with explicit revision=2.
+	runRace("concurrent-PUT-rev2", 2, func(i int) (string, string, map[string]any) {
+		return http.MethodPut, rulesPath + "/" + r1.ID, map[string]any{
+			"revision": 2, "name": fmt.Sprintf("PUT并发-%d", i),
+			"service": "conc-svc", "method": "GET", "path": "/v1/c1", "perMinute": 20 + i, "enabled": true,
+		}
+	})
+
+	// Backward compatibility: PUT /rules/{id} omitting revision (0) still succeeds and increments revision to 4.
+	var compatPut gateway.RuleSaveResult
+	h.API(http.MethodPut, rulesPath+"/"+r1.ID, map[string]any{
+		"name": "省略修订兼容更新", "service": "conc-svc", "method": "GET", "path": "/v1/c1", "perMinute": 30, "enabled": true,
+	}, http.StatusOK, &compatPut)
+	if compatPut.Revision != 4 {
+		t.Fatalf("PUT without revision got rev=%d, want 4", compatPut.Revision)
+	}
+
+	// Auth update increments revision to 5; stale revision=4 on POST/PUT must fail with 409.
+	h.API(http.MethodPut, rulesPath+"/"+r1.ID+"/auth", map[string]any{
+		"needAuthorize": true, "authAppIds": []string{"app-x"}, "authServiceAccounts": []string{},
+	}, http.StatusOK, nil)
+	status, _ = doHarnessJSON(t, h, http.MethodPut, rulesPath+"/"+r1.ID, map[string]any{
+		"name": "过期修订", "service": "conc-svc", "method": "GET", "path": "/v1/c1", "perMinute": 30, "enabled": true, "revision": 4,
+	})
+	if status != http.StatusConflict {
+		t.Fatalf("PUT with stale rev after /auth HTTP %d, want 409", status)
+	}
+}
+
+// TestGatewayRulesPermissionsAndEnvIsolationPG16 verifies 401/403/404 permissions (including
+// operator denied on POST /rules as in config_gateway_test) and cross-environment isolation.
+func TestGatewayRulesPermissionsAndEnvIsolationPG16(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	upstreamSrv, _ := newLoopbackHTTPSUpstream(t)
+
+	var otherEnv struct{ ID string }
+	h.API(http.MethodPost, "/api/v1/system/environments", map[string]string{
+		"name":      "gw-rule-iso-" + strings.ToLower(store.UID()[:8]),
+		"class":     "staging",
+		"stageRoot": t.TempDir(),
+	}, http.StatusCreated, &otherEnv)
+	envB := otherEnv.ID
+
+	upstreamsA := "/api/v1/environments/" + h.EnvID + "/gateway/upstreams"
+	rulesA := "/api/v1/environments/" + h.EnvID + "/gateway/rules"
+	upstreamsB := "/api/v1/environments/" + envB + "/gateway/upstreams"
+	rulesB := "/api/v1/environments/" + envB + "/gateway/rules"
+
+	h.API(http.MethodPost, upstreamsA, map[string]any{"alias": "iso-svc", "baseUrl": upstreamSrv.URL}, http.StatusCreated, nil)
+	h.API(http.MethodPost, upstreamsB, map[string]any{"alias": "iso-svc", "baseUrl": upstreamSrv.URL}, http.StatusCreated, nil)
+
+	var seededRule gateway.RuleSaveResult
+	h.API(http.MethodPost, rulesA, map[string]any{
+		"name": "环境A规则", "service": "iso-svc", "method": "GET", "path": "/v1/iso", "perMinute": 50, "enabled": true,
+	}, http.StatusOK, &seededRule)
+
+	viewer, viewerID := loginGatewayTestUser(t, h, "gwrview-"+store.UID()[:6])
+	operator, opID := loginGatewayTestUser(t, h, "gwrop-"+store.UID()[:6])
+	outsider, _ := loginGatewayTestUser(t, h, "gwrout-"+store.UID()[:6])
+	h.API(http.MethodPut, "/api/v1/system/environments/"+h.EnvID+"/members/"+viewerID, map[string]string{"role": "viewer"}, http.StatusOK, nil)
+	h.API(http.MethodPut, "/api/v1/system/environments/"+h.EnvID+"/members/"+opID, map[string]string{"role": "operator"}, http.StatusOK, nil)
+
+	unauth := *h
+	unauth.AdminCookie, unauth.CSRFCookie = nil, nil
+
+	validRule := map[string]any{"name": "越权规则", "service": "iso-svc", "method": "GET", "path": "/v1/unauth", "perMinute": 10, "enabled": true}
+	validAuth := map[string]any{"needAuthorize": true, "authAppIds": []string{"app-1"}, "authServiceAccounts": []string{}}
+
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   any
+	}{
+		{http.MethodPost, rulesA, validRule},
+		{http.MethodPut, rulesA + "/" + seededRule.ID, validRule},
+		{http.MethodPut, rulesA + "/" + seededRule.ID + "/auth", validAuth},
+	} {
+		if st, _ := doHarnessJSON(t, &unauth, tc.method, tc.path, tc.body); st != http.StatusUnauthorized {
+			t.Fatalf("unauth %s %s -> HTTP %d, want 401", tc.method, tc.path, st)
+		}
+		if st, _ := doHarnessJSON(t, viewer, tc.method, tc.path, tc.body); st != http.StatusForbidden {
+			t.Fatalf("viewer valid %s %s -> HTTP %d, want 403", tc.method, tc.path, st)
+		}
+		if st, _ := doHarnessJSON(t, viewer, tc.method, tc.path, `{}`); st != http.StatusForbidden {
+			t.Fatalf("viewer invalid %s %s -> HTTP %d, want 403", tc.method, tc.path, st)
+		}
+		if st, _ := doHarnessJSON(t, outsider, tc.method, tc.path, tc.body); st != http.StatusNotFound && st != http.StatusForbidden {
+			t.Fatalf("outsider %s %s -> HTTP %d, want 404/403", tc.method, tc.path, st)
+		}
+	}
+
+	// Preserve existing POST /rules admin-only change gate for operator role (403).
+	if st, _ := doHarnessJSON(t, operator, http.MethodPost, rulesA, validRule); st != http.StatusForbidden {
+		t.Fatalf("operator POST /rules -> HTTP %d, want 403", st)
+	}
+
+	// Cross-environment isolation: envB cannot see, update, or modify auth of envA's rule.
+	var listB struct {
+		Items []gateway.UnifiedRuleView `json:"items"`
+		Total int                       `json:"total"`
+	}
+	h.API(http.MethodGet, rulesB, nil, http.StatusOK, &listB)
+	if listB.Total != 0 {
+		t.Fatalf("envB leaked envA rules: %+v", listB)
+	}
+	if st, _ := doHarnessJSON(t, h, http.MethodGet, rulesB+"/"+seededRule.ID, nil); st != http.StatusNotFound {
+		t.Fatalf("cross-env GET rule HTTP %d, want 404", st)
+	}
+	if st, _ := doHarnessJSON(t, h, http.MethodPut, rulesB+"/"+seededRule.ID, map[string]any{
+		"name": "跨环境改写", "service": "iso-svc", "method": "GET", "path": "/v1/iso", "perMinute": 50, "enabled": true,
+	}); st != http.StatusConflict {
+		t.Fatalf("cross-env PUT rule HTTP %d, want 409", st)
+	}
+	if st, _ := doHarnessJSON(t, h, http.MethodPut, rulesB+"/"+seededRule.ID+"/auth", validAuth); st != http.StatusNotFound {
+		t.Fatalf("cross-env PUT rule auth HTTP %d, want 404", st)
+	}
+
+	// Verify envA's rule remained completely untouched.
+	db := h.EnvDB()
+	var countA, revA int
+	var nameA string
+	var needAuthA bool
+	if err := db.QueryRow(`SELECT count(*) FROM gateway_rules WHERE rule_kind='api'`).Scan(&countA); err != nil || countA != 1 {
+		t.Fatalf("envA rule count = %d (err=%v), want 1", countA, err)
+	}
+	if err := db.QueryRow(`SELECT name, revision, need_authorize FROM gateway_rules WHERE rule_kind='api' AND id=$1`, seededRule.ID).Scan(&nameA, &revA, &needAuthA); err != nil || nameA != "环境A规则" || revA != 1 || needAuthA {
+		t.Fatalf("envA rule mutated: name=%q rev=%d needAuth=%v err=%v", nameA, revA, needAuthA, err)
+	}
+}

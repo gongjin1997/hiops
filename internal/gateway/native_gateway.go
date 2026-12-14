@@ -49,6 +49,10 @@ func gatewayDBError(w http.ResponseWriter, e error) {
 		httpx.Fail(w, 409, e.Error())
 		return
 	}
+	if fe, ok := httpx.AsFieldErrors(e); ok {
+		httpx.FailFields(w, fe.List())
+		return
+	}
 	if errors.Is(e, ErrUpstreamInvalid) {
 		httpx.Fail(w, 422, e.Error())
 		return
@@ -94,34 +98,34 @@ CREATE TABLE gateway_calls(id text PRIMARY KEY,project_id text NOT NULL,rule_id 
 CREATE INDEX gateway_calls_recent ON gateway_calls(project_id,created_at DESC);
 `
 
-// NativeRuleInput is the request payload for creating/updating a unified gateway rule.
+// NativeRuleInput is the request payload for creating/updating a unified gateway rule (P5-24 G01/G05).
 type NativeRuleInput struct {
-	ID                  string               `json:"id"`
-	Name                string               `json:"name"`
-	Service             string               `json:"service"`
-	UpstreamAlias       string               `json:"upstreamAlias"`
-	RouterID            string               `json:"routerId"`
-	RouterURL           string               `json:"routerUrl"`
-	AppID               string               `json:"appId"`
-	AppKey              string               `json:"appKey"`
-	Method              string               `json:"method"`
-	Path                string               `json:"path"`
-	TargetURL           string               `json:"targetUrl"`
-	QueryKeys           []string             `json:"queryKeys"`
-	StrictQueryKeys     *bool                `json:"strictQueryKeys"`
-	URIVariables        map[string]any       `json:"uriVariables"`
-	Parameters          []Parameter          `json:"parameters"`
-	Description         string               `json:"description"`
-	IsLimit             *bool                `json:"isLimit"`
-	PerMinute           int                  `json:"perMinute"`
-	PerHour             int                  `json:"perHour"`
-	PerDay              int                  `json:"perDay"`
-	NeedAuthorize       bool                 `json:"needAuthorize"`
-	AuthAppIDs          []map[string]*string `json:"authAppIds"`
-	AuthServiceAccounts []string             `json:"authServiceAccounts"`
-	Enabled             bool                 `json:"enabled"`
-	Default             bool                 `json:"default"`
-	Revision            int                  `json:"revision"`
+	ID                  string               `json:"id" label:"规则编号" desc:"可选规则编号；POST 省略时新建规则，传入已有编号时按 revision 乐观锁更新；PUT 时以路径参数 {id} 为准"`
+	Name                string               `json:"name" label:"接口名称" desc:"环境内唯一接口规则名称，长度 1 至 150 字节" required:"true" minLength:"1" maxLength:"150"`
+	Service             string               `json:"service" label:"上游服务" desc:"已登记且启用的上游服务别名（与 upstreamAlias 等价）；与 routerId 须至少填写一项" maxLength:"64"`
+	UpstreamAlias       string               `json:"upstreamAlias" label:"上游别名" desc:"上游服务别名，在 service 留空时作为上游服务标识使用" maxLength:"64"`
+	RouterID            string               `json:"routerId" label:"关联路由" desc:"当前环境已登记接口路由编号；与上游服务须至少填写一项" maxLength:"64"`
+	RouterURL           string               `json:"routerUrl" label:"路由地址" desc:"可选兼容路由前缀地址" maxLength:"512"`
+	AppID               string               `json:"appId" label:"所属应用" desc:"所属应用标识，留空时默认归属当前环境默认应用" maxLength:"64"`
+	AppKey              string               `json:"appKey" label:"外部接口键" desc:"可选唯一外部调用标识，更新留空时保留原值" maxLength:"128"`
+	Method              string               `json:"method" label:"请求方法" desc:"允许转发的 HTTP 方法" required:"true" enum:"GET,POST,PUT,DELETE,PATCH,HEAD"`
+	Path                string               `json:"path" label:"固定请求路径" desc:"以 / 开头的固定转发路径，不允许 //、.、..、查询参数或非法字符；指定上游服务时必填" maxLength:"400"`
+	TargetURL           string               `json:"targetUrl" label:"目标地址" desc:"可选 svc://<alias>/<path> 兼容目标地址，在 path 为空时用于推导上游别名与固定路径" maxLength:"512"`
+	QueryKeys           []string             `json:"queryKeys" label:"允许透传的查询键" desc:"允许透传的查询参数名白名单，最多 32 项，每项须为合法标识且不重复"`
+	StrictQueryKeys     *bool                `json:"strictQueryKeys" label:"严格校验查询键" desc:"是否拒绝未在 queryKeys 中声明的查询参数，省略时默认开启"`
+	URIVariables        map[string]any       `json:"uriVariables" label:"路径变量模板" desc:"可选路径变量元数据键值映射"`
+	Parameters          []Parameter          `json:"parameters" label:"参数映射" desc:"查询参数、请求头或静态参数映射列表，受保护请求头会被安全拒绝"`
+	Description         string               `json:"description" label:"说明" desc:"接口规则说明，留空时默认使用接口名称，长度不超过 512 字符" maxLength:"512"`
+	IsLimit             *bool                `json:"isLimit" label:"启用流控" desc:"是否开启频次限流，省略时默认开启"`
+	PerMinute           int                  `json:"perMinute" label:"每分钟限额" desc:"启用流控时每分钟允许调用次数，范围 1 至 6000" minimum:"0" maximum:"6000"`
+	PerHour             int                  `json:"perHour" label:"每小时限额" desc:"每小时允许调用次数上限，0 表示不单独限制" minimum:"0"`
+	PerDay              int                  `json:"perDay" label:"每天限额" desc:"每天允许调用次数上限，0 表示不单独限制" minimum:"0"`
+	NeedAuthorize       bool                 `json:"needAuthorize" label:"需要授权" desc:"开启后仅已授权应用或服务账号可调用该接口"`
+	AuthAppIDs          []map[string]*string `json:"authAppIds" label:"已授权应用列表" desc:"旧版兼容的应用授权条目列表（每项含 appid 等字段）"`
+	AuthServiceAccounts []string             `json:"authServiceAccounts" label:"已授权服务账号" desc:"允许调用该接口的服务账号标识列表"`
+	Enabled             bool                 `json:"enabled" label:"启用接口" desc:"当前接口规则是否启用；设为默认规则时必须处于启用状态"`
+	Default             bool                 `json:"default" label:"默认规则" desc:"是否设为当前环境默认接口规则，仅启用状态可设为默认"`
+	Revision            int                  `json:"revision" label:"修订版本" desc:"乐观锁修订号；POST 新建时须为 0，POST 更新或 PUT 显式传入非零值时须与当前版本一致" minimum:"0"`
 }
 
 // UnifiedRuleView is the unified JSON representation of a gateway API rule.
@@ -160,14 +164,14 @@ type UnifiedRuleView struct {
 
 // UnifiedRouterView represents a gateway router entry stored in gateway_rules (rule_kind='router').
 type UnifiedRouterView struct {
-	ID         string    `json:"id"`
-	Name       string    `json:"name"`
-	URLType    string    `json:"urlType"`
-	DomainName string    `json:"domainName"`
-	IsDefault  bool      `json:"isDefault"`
-	Enabled    bool      `json:"enabled"`
-	CreatedAt  time.Time `json:"createdAt"`
-	UpdatedAt  time.Time `json:"updatedAt"`
+	ID         string    `json:"id" label:"路由编号" desc:"接口路由唯一标识"`
+	Name       string    `json:"name" label:"路由名称" desc:"环境内唯一路由名称"`
+	URLType    string    `json:"urlType" label:"协议类型" desc:"归一化后的目标协议（https:// 或 http://）"`
+	DomainName string    `json:"domainName" label:"域名与端口" desc:"目标域名与可选端口或固定路径前缀"`
+	IsDefault  bool      `json:"isDefault" label:"默认路由" desc:"是否为当前环境默认接口路由"`
+	Enabled    bool      `json:"enabled" label:"启用状态" desc:"当前接口路由是否启用"`
+	CreatedAt  time.Time `json:"createdAt" label:"创建时间" desc:"接口路由创建时间"`
+	UpdatedAt  time.Time `json:"updatedAt" label:"更新时间" desc:"接口路由最近更新时间"`
 }
 
 // UnifiedCallView represents a sanitized gateway call record from gateway_calls.
@@ -192,11 +196,11 @@ type UnifiedCallView struct {
 	EndedAt         *time.Time `json:"endedAt,omitempty"`
 }
 
-// RuleAuthInput updates external API caller authorization (applications & service accounts).
+// RuleAuthInput updates external API caller authorization (applications & service accounts) (P5-24 G01/G05).
 type RuleAuthInput struct {
-	NeedAuthorize       bool     `json:"needAuthorize"`
-	AuthAppIDs          []string `json:"authAppIds"`
-	AuthServiceAccounts []string `json:"authServiceAccounts"`
+	NeedAuthorize       bool     `json:"needAuthorize" label:"开启调用授权" desc:"开启后仅下方已授权应用或服务账号可调用该接口；关闭时本环境成员可直接调用"`
+	AuthAppIDs          []string `json:"authAppIds" label:"已授权应用" desc:"允许调用该接口的应用标识列表，最多 200 项，重复项会自动去重"`
+	AuthServiceAccounts []string `json:"authServiceAccounts" label:"已授权服务账号" desc:"允许调用该接口的服务账号标识列表，最多 200 项，重复项会自动去重"`
 }
 
 // ValidateUpstreams validates transitional upstream alias JSON before server start.
@@ -270,22 +274,22 @@ func (s *NativeService) RegisterNativeRoutes(m *http.ServeMux) {
 
 	// Upstreams CRUD
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/upstreams", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listUpstreams)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/upstreams", Permission: perm.PermGatewayUpstreamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.createUpstream)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/upstreams/{id}", Permission: perm.PermGatewayUpstreamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.updateUpstream)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/upstreams", Permission: perm.PermGatewayUpstreamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "新建环境上游服务", Request: UpstreamInput{}, Response: Upstream{}}, s.createUpstream)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/upstreams/{id}", Permission: perm.PermGatewayUpstreamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "更新环境上游服务", Request: UpstreamUpdateInput{}, Response: Upstream{}}, s.updateUpstream)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/upstreams/{id}", Permission: perm.PermGatewayUpstreamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.deleteUpstream)
 
 	// Unified rules & external API authorization
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/rules", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listRules)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/rules/{id}", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.getRule)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/rules", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.gatewaySave)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/rules/{id}", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.updateRuleAPI)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/rules", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "保存环境接口规则", Request: NativeRuleInput{}, Response: RuleSaveResult{}}, s.gatewaySave)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/rules/{id}", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "更新环境接口规则", Request: NativeRuleInput{}, Response: RuleSaveResult{}}, s.updateRuleAPI)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/rules/{id}", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.deleteRuleAPI)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/rules/{id}/auth", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.updateRuleAuthAPI)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/rules/{id}/auth", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "更新环境接口规则授权", Request: RuleAuthInput{}, Response: RuleAuthResult{}}, s.updateRuleAuthAPI)
 
 	// Routers CRUD
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/routers", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listRoutersAPI)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/routers", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.createRouterAPI)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/routers/{id}", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.updateRouterAPI)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/routers", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "新建环境接口路由", Request: RouterInput{}, Response: UnifiedRouterView{}}, s.createRouterAPI)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/routers/{id}", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "更新环境接口路由", Request: RouterInput{}, Response: UnifiedRouterView{}}, s.updateRouterAPI)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/routers/{id}", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.deleteRouterAPI)
 
 	// Unified calls
@@ -485,12 +489,13 @@ func (s *NativeService) createUpstream(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var in UpstreamInput
-	if !httpx.Decode(w, r, &in) {
+	in, fe, skip, ok := decodeUpstreamCreateInput(w, r)
+	if !ok {
 		return
 	}
-	if _, _, err := validateUpstreamInput(r.Context(), in, true); err != nil {
-		httpx.Fail(w, 422, err.Error())
+	validateUpstreamInputFields(r.Context(), &fe, in, true, skip)
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	ctx, p := r.Context(), r.PathValue("project")
@@ -531,8 +536,13 @@ func (s *NativeService) updateUpstream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
-	var in UpstreamInput
-	if !httpx.Decode(w, r, &in) {
+	in, fe, skip, ok := decodeUpstreamUpdateInput(w, r)
+	if !ok {
+		return
+	}
+	validateUpstreamPartialFields(r.Context(), id, &fe, in, skip)
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	ctx, p := r.Context(), r.PathValue("project")
@@ -549,7 +559,7 @@ func (s *NativeService) updateUpstream(w http.ResponseWriter, r *http.Request) {
 	var updated Upstream
 	e = s.runEnvTx(ctx, tx, p, true, func(_ string) error {
 		var err error
-		updated, err = WithTx(tx).UpdateUpstream(ctx, id, a.ID, in)
+		updated, err = WithTx(tx).UpdateUpstream(ctx, id, a.ID, in.toUpstreamInput())
 		return err
 	})
 	if e != nil {
@@ -708,11 +718,19 @@ func (s *NativeService) gatewaySave(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var in NativeRuleInput
-	if !httpx.Decode(w, r, &in) {
+	in, fe, meta, ok := decodeNativeRuleInput(w, r)
+	if !ok {
 		return
 	}
-	s.saveUnifiedRule(w, r, a, in, false)
+	if dErr := validateNativeRuleFields(&fe, &in, "", false, meta); dErr != nil {
+		httpx.Fail(w, dErr.status, dErr.message)
+		return
+	}
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
+		return
+	}
+	s.saveUnifiedRule(w, r, a, in, false, meta.usedUpstreamAlias)
 }
 
 func (s *NativeService) updateRuleAPI(w http.ResponseWriter, r *http.Request) {
@@ -720,55 +738,26 @@ func (s *NativeService) updateRuleAPI(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var in NativeRuleInput
-	if !httpx.Decode(w, r, &in) {
+	pathID := strings.TrimSpace(r.PathValue("id"))
+	in, fe, meta, ok := decodeNativeRuleInput(w, r)
+	if !ok {
 		return
 	}
-	in.ID = strings.TrimSpace(r.PathValue("id"))
-	if in.ID == "" {
-		httpx.Fail(w, 422, "规则编号不能为空")
+	if dErr := validateNativeRuleFields(&fe, &in, pathID, true, meta); dErr != nil {
+		httpx.Fail(w, dErr.status, dErr.message)
 		return
 	}
-	s.saveUnifiedRule(w, r, a, in, true)
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
+		return
+	}
+	s.saveUnifiedRule(w, r, a, in, true, meta.usedUpstreamAlias)
 }
 
-func (s *NativeService) saveUnifiedRule(w http.ResponseWriter, r *http.Request, a httpx.Actor, in NativeRuleInput, allowUpdateWithoutRev bool) {
-	service := strings.TrimSpace(in.Service)
-	if service == "" {
-		service = strings.TrimSpace(in.UpstreamAlias)
-	}
-	in.Service = service
-	in.Method = strings.ToUpper(strings.TrimSpace(in.Method))
-	pathVal := strings.TrimSpace(in.Path)
-	if pathVal == "" && strings.HasPrefix(in.TargetURL, "svc://") {
-		alias, fp := parseSvcURL(in.TargetURL)
-		if in.Service == "" {
-			in.Service = alias
-		}
-		pathVal = fp
-	}
-	in.Path = pathVal
-	switch in.Method {
-	case "GET", "POST", "PUT", "DELETE", "PATCH", "HEAD":
-	default:
-		httpx.Fail(w, 422, "请求方法无效")
-		return
-	}
+func (s *NativeService) saveUnifiedRule(w http.ResponseWriter, r *http.Request, a httpx.Actor, in NativeRuleInput, allowUpdateWithoutRev bool, usedUpstreamAlias bool) {
 	isLimit := true
 	if in.IsLimit != nil {
 		isLimit = *in.IsLimit
-	}
-	if !validGatewayLabel(in.Name) || (in.Service == "" && strings.TrimSpace(in.RouterID) == "") || (in.Service != "" && !validFixedPath(in.Path)) || (isLimit && (in.PerMinute < 1 || in.PerMinute > 6000)) || len(in.QueryKeys) > 32 || (in.Default && !in.Enabled) {
-		httpx.Fail(w, 422, "规则名称、固定路径、限额或默认状态无效")
-		return
-	}
-	seen := map[string]bool{}
-	for _, k := range in.QueryKeys {
-		if !gatewaySlug.MatchString(k) || seen[k] {
-			httpx.Fail(w, 422, "查询参数名称无效或重复")
-			return
-		}
-		seen[k] = true
 	}
 	if in.QueryKeys == nil {
 		in.QueryKeys = []string{}
@@ -784,15 +773,6 @@ func (s *NativeService) saveUnifiedRule(w http.ResponseWriter, r *http.Request, 
 	}
 	if in.Parameters == nil {
 		in.Parameters = []Parameter{}
-	}
-	if err := validateRuleParameters(in.Parameters); err != nil {
-		var de dispatchError
-		if errors.As(err, &de) {
-			httpx.Fail(w, de.status, de.message)
-			return
-		}
-		httpx.Fail(w, 422, err.Error())
-		return
 	}
 	strictQuery := true
 	if in.StrictQueryKeys != nil {
@@ -821,7 +801,7 @@ func (s *NativeService) saveUnifiedRule(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	rev := 1
-	var badInput error
+	var refFields httpx.FieldErrors
 	var conflictErr error
 	e = s.runEnvTx(ctx, tx, p, true, func(appID string) error {
 		resolved, err := ResolveUpstreams(ctx, tx, fallback)
@@ -829,8 +809,11 @@ func (s *NativeService) saveUnifiedRule(w http.ResponseWriter, r *http.Request, 
 			return err
 		}
 		if in.Service != "" && resolved[in.Service] == nil {
-			badInput = errors.New("上游服务未登记或已停用")
-			return nil
+			field := "service"
+			if usedUpstreamAlias {
+				field = "upstreamAlias"
+			}
+			refFields.Add(field, "上游服务未登记或已停用")
 		}
 		if in.RouterID != "" {
 			var exists bool
@@ -838,9 +821,11 @@ func (s *NativeService) saveUnifiedRule(w http.ResponseWriter, r *http.Request, 
 				return err
 			}
 			if !exists {
-				badInput = errors.New("引用的路由服务不存在")
-				return nil
+				refFields.Add("routerId", "引用的路由服务不存在")
 			}
+		}
+		if refFields.Any() {
+			return nil
 		}
 		ruleAppID := strings.TrimSpace(in.AppID)
 		if ruleAppID == "" {
@@ -933,7 +918,7 @@ INSERT INTO gateway_rules (
 		if err != nil {
 			return err
 		}
-		if !allowUpdateWithoutRev && curRev != in.Revision {
+		if (!allowUpdateWithoutRev || in.Revision > 0) && curRev != in.Revision {
 			conflictErr = errors.New("规则不存在或修订已变化")
 			return nil
 		}
@@ -985,8 +970,8 @@ RETURNING revision`,
 			in.PerMinute, in.PerHour, in.PerDay, in.NeedAuthorize, string(authAppsJSON),
 			string(authSAsJSON), in.Enabled, in.Default, legRaw, a.ID, nowStr).Scan(&rev)
 	})
-	if badInput != nil {
-		httpx.Fail(w, 422, badInput.Error())
+	if refFields.Any() {
+		httpx.FailFields(w, refFields.List())
 		return
 	}
 	if conflictErr != nil {
@@ -1005,7 +990,7 @@ RETURNING revision`,
 		httpx.InternalError(w, e)
 		return
 	}
-	httpx.WriteJSON(w, 200, map[string]any{"id": in.ID, "revision": rev})
+	httpx.WriteJSON(w, 200, RuleSaveResult{ID: in.ID, Revision: rev})
 }
 
 func (s *NativeService) deleteRuleAPI(w http.ResponseWriter, r *http.Request) {
@@ -1058,11 +1043,16 @@ func (s *NativeService) updateRuleAuthAPI(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	var in RuleAuthInput
-	if !httpx.Decode(w, r, &in) {
+	ctx, p, id := r.Context(), r.PathValue("project"), strings.TrimSpace(r.PathValue("id"))
+	in, fe, skip, badElems, ok := decodeRuleAuthInput(w, r)
+	if !ok {
 		return
 	}
-	ctx, p, id := r.Context(), r.PathValue("project"), strings.TrimSpace(r.PathValue("id"))
+	validateRuleAuthFields(&fe, id, in, skip, badElems)
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
+		return
+	}
 	nowStr := time.Now().Format("2006-01-02 15:04:05")
 	authApps := make([]map[string]*string, 0, len(in.AuthAppIDs))
 	seenApp := map[string]bool{}
@@ -1142,11 +1132,11 @@ WHERE rule_kind='api' AND id=$1`,
 		httpx.InternalError(w, e)
 		return
 	}
-	httpx.WriteJSON(w, 200, map[string]any{
-		"id":                  id,
-		"needAuthorize":       in.NeedAuthorize,
-		"authAppIds":          authApps,
-		"authServiceAccounts": authSAs,
+	httpx.WriteJSON(w, 200, RuleAuthResult{
+		ID:                  id,
+		NeedAuthorize:       in.NeedAuthorize,
+		AuthAppIDs:          authApps,
+		AuthServiceAccounts: authSAs,
 	})
 }
 
@@ -1198,25 +1188,18 @@ func (s *NativeService) listRoutersAPI(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, 200, map[string]any{"items": items, "total": len(items)})
 }
 
-type routerAPIInput struct {
-	Name       string `json:"name"`
-	URLType    string `json:"urlType"`
-	DomainName string `json:"domainName"`
-	IsDefault  bool   `json:"isDefault"`
-}
-
 func (s *NativeService) createRouterAPI(w http.ResponseWriter, r *http.Request) {
 	a, ok := s.ProjectAuth(w, r, "")
 	if !ok {
 		return
 	}
-	var in routerAPIInput
-	if !httpx.Decode(w, r, &in) {
+	in, fe, skip, ok := decodeRouterInput(w, r)
+	if !ok {
 		return
 	}
-	doc := routerDocument{Name: &in.Name, URLType: &in.URLType, DomainName: &in.DomainName, IsDefault: &in.IsDefault}
-	if problem := routerValidation(doc, false); problem != "" {
-		httpx.Fail(w, 422, problem)
+	validateRouterInputFields(&fe, "", in, false, skip)
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	if norm, ok := normalizeRouterURLType(in.URLType); ok {
@@ -1269,13 +1252,13 @@ func (s *NativeService) updateRouterAPI(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
-	var in routerAPIInput
-	if !httpx.Decode(w, r, &in) {
+	in, fe, skip, ok := decodeRouterInput(w, r)
+	if !ok {
 		return
 	}
-	doc := routerDocument{ID: &id, Name: &in.Name, URLType: &in.URLType, DomainName: &in.DomainName, IsDefault: &in.IsDefault}
-	if problem := routerValidation(doc, true); problem != "" {
-		httpx.Fail(w, 422, problem)
+	validateRouterInputFields(&fe, id, in, true, skip)
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	if norm, ok := normalizeRouterURLType(in.URLType); ok {
