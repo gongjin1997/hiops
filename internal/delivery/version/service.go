@@ -645,11 +645,24 @@ FROM delivery_services ORDER BY service_level, service_name`)
 	return imported, nil
 }
 
-// GetVersion loads a complete ProductVersion including services, parameters, scripts, and artifacts.
+// GetVersion loads an immutable version for internal import and execution
+// callers. User-facing lookups must bind the reader via readVersions first.
 func (s *Service) GetVersion(ctx context.Context, versionID string) (ProductVersion, error) {
+	if !validVersionID(versionID) {
+		return ProductVersion{}, sql.ErrNoRows
+	}
+	return loadVersion(ctx, s.DB, versionID)
+}
+
+type versionQueryer interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func loadVersion(ctx context.Context, db versionQueryer, versionID string) (ProductVersion, error) {
 	var pv ProductVersion
 	var upRaw, connRaw []byte
-	err := s.DB.QueryRowContext(ctx, `SELECT
+	err := db.QueryRowContext(ctx, `SELECT
  id, product, name, version, format_version, scope, env_id, description,
  manifest_sha256, upgrade_from, coalesce(connections,'[]'::jsonb), signed_verified, signature_alg, source_dir, created_by, created_at
 FROM delivery_product_versions WHERE id=$1`, versionID).Scan(
@@ -662,7 +675,7 @@ FROM delivery_product_versions WHERE id=$1`, versionID).Scan(
 	_ = json.Unmarshal(upRaw, &pv.UpgradeFrom)
 	_ = json.Unmarshal(connRaw, &pv.Connections)
 
-	sRows, err := s.DB.QueryContext(ctx, `SELECT
+	sRows, err := db.QueryContext(ctx, `SELECT
  service_name, app, tier, depends_on, deploy_mode, template_ref, template_doc,
  artifact_refs, default_replicas, default_spec, deploy_timeout_seconds, failure_policy, checks,
  coalesce(connection_name,''), sql_file, sql_rollback_file, sql_version, container_manifest
@@ -694,7 +707,7 @@ FROM delivery_version_services WHERE version_id=$1 ORDER BY position ASC, servic
 		return ProductVersion{}, err
 	}
 
-	pRows, err := s.DB.QueryContext(ctx, `SELECT param_key, scope, service_name, param_type, required, default_value, sensitive, description
+	pRows, err := db.QueryContext(ctx, `SELECT param_key, scope, service_name, param_type, required, default_value, sensitive, description
 FROM delivery_version_params WHERE version_id=$1 ORDER BY scope, service_name, param_key`, versionID)
 	if err != nil {
 		return ProductVersion{}, err
@@ -714,7 +727,7 @@ FROM delivery_version_params WHERE version_id=$1 ORDER BY scope, service_name, p
 		return ProductVersion{}, err
 	}
 
-	scRows, err := s.DB.QueryContext(ctx, `SELECT script_name, service_name, coalesce(action,'install'), script_type, script_path, content, sha256, coalesce(params,'[]'::jsonb)
+	scRows, err := db.QueryContext(ctx, `SELECT script_name, service_name, coalesce(action,'install'), script_type, script_path, content, sha256, coalesce(params,'[]'::jsonb)
 FROM delivery_version_scripts WHERE version_id=$1 ORDER BY service_name, script_name`, versionID)
 	if err != nil {
 		return ProductVersion{}, err
@@ -736,7 +749,7 @@ FROM delivery_version_scripts WHERE version_id=$1 ORDER BY service_name, script_
 		return ProductVersion{}, err
 	}
 
-	aRows, err := s.DB.QueryContext(ctx, `SELECT artifact_id, artifact_type, name, service_name, artifact_version, rel_path, pathname, tag_info, sha256, size_bytes, storage_location, transferred
+	aRows, err := db.QueryContext(ctx, `SELECT artifact_id, artifact_type, name, service_name, artifact_version, rel_path, pathname, tag_info, sha256, size_bytes, storage_location, transferred
 FROM delivery_version_artifacts WHERE version_id=$1 ORDER BY service_name, artifact_id`, versionID)
 	if err != nil {
 		return ProductVersion{}, err
@@ -756,7 +769,7 @@ FROM delivery_version_artifacts WHERE version_id=$1 ORDER BY service_name, artif
 		return ProductVersion{}, err
 	}
 
-	fRows, err := s.DB.QueryContext(ctx, `SELECT id, version_id, service_name, kind, rel_path, sha256, octet_length(content)
+	fRows, err := db.QueryContext(ctx, `SELECT id, version_id, service_name, kind, rel_path, sha256, octet_length(content)
 FROM delivery_version_files WHERE version_id=$1 ORDER BY service_name, kind`, versionID)
 	if err != nil {
 		return ProductVersion{}, err
@@ -803,9 +816,6 @@ WHERE version_id=$1 AND service_name=$2 AND kind=$3`, versionID, serviceName, ki
 	return relPath, content, got, nil
 }
 
-// Shared with the file picker. $1 must be the authorized environment ID.
-const environmentVersionFilter = `(scope='platform' OR env_id=$1) AND coalesce(status,'ready')='ready'`
-
 // ListVersions returns product versions visible at platform level (envID=="") or to a specific environment.
 func (s *Service) ListVersions(ctx context.Context, envID, product string, limit int) ([]ProductVersion, error) {
 	if limit <= 0 || limit > 200 {
@@ -817,7 +827,7 @@ func (s *Service) ListVersions(ctx context.Context, envID, product string, limit
 	)
 	if envID == "" {
 		rows, err = s.DB.QueryContext(ctx, `SELECT id, product, name, version, format_version, scope, env_id, description, manifest_sha256, upgrade_from, signed_verified, signature_alg, created_by, created_at
-FROM delivery_product_versions WHERE scope='platform' AND coalesce(status,'ready')='ready' AND ($1='' OR product=$1) ORDER BY created_at DESC, id DESC LIMIT $2`, strings.TrimSpace(product), limit)
+FROM delivery_product_versions WHERE `+platformVersionFilter+` AND ($1='' OR product=$1) ORDER BY created_at DESC, id DESC LIMIT $2`, strings.TrimSpace(product), limit)
 	} else {
 		rows, err = s.DB.QueryContext(ctx, `SELECT id, product, name, version, format_version, scope, env_id, description, manifest_sha256, upgrade_from, signed_verified, signature_alg, created_by, created_at
 FROM delivery_product_versions WHERE `+environmentVersionFilter+` AND ($2='' OR product=$2) ORDER BY created_at DESC, id DESC LIMIT $3`, envID, strings.TrimSpace(product), limit)
@@ -978,6 +988,10 @@ func (s *Service) DiffVersions(ctx context.Context, fromID, toID string) (Versio
 	if err != nil {
 		return VersionDiff{}, fmt.Errorf("读取目标版本失败: %w", err)
 	}
+	return compareVersions(from, to), nil
+}
+
+func compareVersions(from, to ProductVersion) VersionDiff {
 	diff := VersionDiff{
 		FromVersionID: from.ID,
 		FromVersion:   from.Version,
@@ -1188,17 +1202,18 @@ func (s *Service) DiffVersions(ctx context.Context, fromID, toID string) (Versio
 		}
 	}
 	sort.Slice(diff.Services, func(i, j int) bool { return diff.Services[i].ServiceName < diff.Services[j].ServiceName })
-	return diff, nil
+	return diff
 }
 
 // GetVersionScriptsForEnv inspects every script in versionID for envID, checking whether
 // each script is already registered in envID's ops_scripts library with matching SHA-256
 // and B01 param_rules (Z5: no approval workflow).
 func (s *Service) GetVersionScriptsForEnv(ctx context.Context, envID, versionID string) (VersionScriptsView, error) {
-	pv, err := s.GetVersion(ctx, versionID)
+	versions, err := s.readVersions(ctx, versionReader{envID: envID}, versionID)
 	if err != nil {
 		return VersionScriptsView{}, err
 	}
+	pv := versions[0]
 	view := VersionScriptsView{
 		VersionID: pv.ID,
 		Product:   pv.Product,
@@ -1262,14 +1277,24 @@ FROM delivery_version_script_approvals WHERE env_id=$1 AND version_id=$2`, envID
 	prevSHA := map[string]string{}
 	prevContent := map[string]string{}
 	if len(pv.UpgradeFrom) > 0 {
-		var prevID string
-		if s.DB.QueryRowContext(ctx, `SELECT id FROM delivery_product_versions WHERE product=$1 AND version=$2 AND scope='platform' LIMIT 1`, pv.Product, pv.UpgradeFrom[0]).Scan(&prevID) == nil && prevID != "" {
-			if prevVer, perr := s.GetVersion(ctx, prevID); perr == nil {
-				for _, sc := range prevVer.Scripts {
-					prevSHA[sc.Name] = sc.SHA256
-					prevContent[sc.Name] = sc.Content
-				}
+		// Only ready shared versions can supply a previous preview. Read
+		// the authorized scripts directly instead of opening another full version.
+		rows, err := s.DB.QueryContext(ctx, `SELECT script_name,sha256,content FROM delivery_version_scripts
+ WHERE version_id=(SELECT id FROM delivery_product_versions WHERE product=$1 AND version=$2 AND `+platformVersionFilter+`)`, pv.Product, pv.UpgradeFrom[0])
+		if err != nil {
+			return VersionScriptsView{}, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var name, digest, content string
+			if err := rows.Scan(&name, &digest, &content); err != nil {
+				return VersionScriptsView{}, err
 			}
+			prevSHA[name] = digest
+			prevContent[name] = content
+		}
+		if err := rows.Err(); err != nil {
+			return VersionScriptsView{}, err
 		}
 	}
 

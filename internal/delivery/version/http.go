@@ -235,6 +235,7 @@ func parseLimitParam(r *http.Request, def int) int {
 }
 
 func (s *Service) handleListPlatformVersions(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	if _, ok := s.ActorAuth(w, r); !ok {
 		return
 	}
@@ -268,7 +269,9 @@ func (s *Service) handleImportPlatformVersion(w http.ResponseWriter, r *http.Req
 }
 
 func (s *Service) handleDiffVersions(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ActorAuth(w, r); !ok {
+	w.Header().Set("Cache-Control", "no-store")
+	actor, ok := s.ActorAuth(w, r)
+	if !ok {
 		return
 	}
 	fromID := strings.TrimSpace(r.URL.Query().Get("from"))
@@ -277,23 +280,25 @@ func (s *Service) handleDiffVersions(w http.ResponseWriter, r *http.Request) {
 		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "必须提供 from 与 to 版本编号", nil)
 		return
 	}
-	diff, err := s.DiffVersions(r.Context(), fromID, toID)
+	versions, err := s.readVersions(r.Context(), versionReader{actorID: actor.ID}, fromID, toID)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "指定的产品版本不存在", nil)
 		return
 	}
 	if err != nil {
-		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, err.Error(), nil)
+		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, diff)
+	httpx.WriteJSON(w, http.StatusOK, compareVersions(versions[0], versions[1]))
 }
 
 func (s *Service) handleGetVersion(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ActorAuth(w, r); !ok {
+	w.Header().Set("Cache-Control", "no-store")
+	actor, ok := s.ActorAuth(w, r)
+	if !ok {
 		return
 	}
-	pv, err := s.GetVersion(r.Context(), r.PathValue("id"))
+	versions, err := s.readVersions(r.Context(), versionReader{actorID: actor.ID}, r.PathValue("id"))
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "产品版本不存在", nil)
 		return
@@ -302,10 +307,11 @@ func (s *Service) handleGetVersion(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, pv)
+	httpx.WriteJSON(w, http.StatusOK, versions[0])
 }
 
 func (s *Service) handleListEnvVersions(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
@@ -340,6 +346,7 @@ func (s *Service) handleImportEnvV1(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleGetEnvVersionScripts(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}

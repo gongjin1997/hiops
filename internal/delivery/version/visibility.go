@@ -1,0 +1,92 @@
+package version
+
+import (
+	"context"
+	"database/sql"
+	"strings"
+	"unicode/utf8"
+
+	"hiops/internal/iam"
+	"hiops/internal/iam/perm"
+)
+
+// Scope and owner are assigned at import. Neither an environment header nor
+// a selected session environment can authorize a system lookup by version ID.
+const (
+	readyVersion          = `coalesce(status,'ready')='ready'`
+	sharedVersion         = `(scope='platform' AND format_version=2 AND env_id='')`
+	localVersion          = `(scope='env_local' AND format_version=1 AND env_id<>'')`
+	platformVersionFilter = sharedVersion + ` AND ` + readyVersion
+	// $1 is the authorized environment, including for the file picker.
+	environmentVersionFilter = `(` + sharedVersion + ` OR (` + localVersion + ` AND env_id=$1)) AND ` + readyVersion
+)
+
+func validVersionID(id string) bool {
+	return id != "" && utf8.ValidString(id) && !strings.ContainsRune(id, 0)
+}
+
+type versionReader struct {
+	// Supply the authenticated user on system routes or the authorized path
+	// environment on environment routes. An empty scope grants no access.
+	actorID string
+	envID   string
+}
+
+func (reader versionReader) check(ctx context.Context, tx *sql.Tx, id string) error {
+	if !validVersionID(id) {
+		return sql.ErrNoRows
+	}
+	if reader.envID != "" {
+		var visible bool
+		return tx.QueryRowContext(ctx, `SELECT true FROM delivery_product_versions
+ WHERE id=$2 AND `+environmentVersionFilter, reader.envID, id).Scan(&visible)
+	}
+	if reader.actorID == "" {
+		return sql.ErrNoRows
+	}
+	var owner string
+	if err := tx.QueryRowContext(ctx, `SELECT env_id FROM delivery_product_versions WHERE id=$1 AND `+
+		readyVersion+` AND (`+sharedVersion+` OR `+localVersion+`)`, id).Scan(&owner); err != nil {
+		return err
+	}
+	if owner == "" {
+		return nil
+	}
+	decision, err := iam.Evaluate(ctx, tx, iam.AuthzRequest{
+		SubjectID: reader.actorID, Permission: perm.PermDeliveryProjectRead,
+		ScopeType: perm.ScopeEnvironment, EnvID: owner,
+	})
+	if err != nil {
+		return err
+	}
+	if !decision.Allowed {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+// Evaluate both sides before fetching any child rows. Keep IAM, ownership,
+// readiness and version data in the same snapshot for this request only.
+func (s *Service) readVersions(ctx context.Context, reader versionReader, ids ...string) ([]ProductVersion, error) {
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	for _, id := range ids {
+		if err := reader.check(ctx, tx, id); err != nil {
+			return nil, err
+		}
+	}
+	result := make([]ProductVersion, len(ids))
+	for i, id := range ids {
+		result[i], err = loadVersion(ctx, tx, id)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return result, nil
+}

@@ -87,11 +87,11 @@ func TestD26VersionFilesMetadataOnlyPostgres(t *testing.T) {
 	// storage-location, or signing columns, even in a read-only SQL session.
 	db := testkit.Postgres(t)
 	db.SetMaxOpenConns(1)
-	execFilesFixture(t, db, `CREATE TABLE delivery_product_versions(id text,scope text,env_id text,status text);
+	execFilesFixture(t, db, `CREATE TABLE delivery_product_versions(id text,scope text,env_id text,status text,format_version integer);
  CREATE TABLE delivery_version_artifacts(version_id text,rel_path text,sha256 text,size_bytes bigint,transferred bool);
  CREATE TABLE delivery_version_scripts(version_id text,script_path text,sha256 text);
  CREATE TABLE delivery_version_files(version_id text,kind text,rel_path text,sha256 text);
- INSERT INTO delivery_product_versions VALUES ('v','platform','','ready');
+ INSERT INTO delivery_product_versions VALUES ('v','platform','','ready',2);
  INSERT INTO delivery_version_artifacts VALUES ('v','/pkg/bundle.zip',repeat('A',64),15,true),('v','/db/init.sql',repeat('b',64),10,true);
  INSERT INTO delivery_version_scripts VALUES ('v','scripts/start.sh',repeat('C',64));
  INSERT INTO delivery_version_files VALUES ('v','sql','db/init.sql',repeat('B',64)),('v','sql_rollback','/db/undo.sql',repeat('d',64)),('v','container_manifest','cfg/web.yaml',repeat('e',64));
