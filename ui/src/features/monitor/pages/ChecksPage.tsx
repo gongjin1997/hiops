@@ -207,7 +207,10 @@ function CheckDrawer({ env, item, onClose }: { env: string; item?: CheckDefiniti
               : { scriptName: (v.scriptName ?? "").trim(), executeUser: (v.executeUser ?? "").trim() || undefined };
       const executor = v.checkType === "process" || v.checkType === "script" ? "node" : v.executor;
       const body: CheckInput = {
-        scopeType: item?.scopeType || "environment",
+        // 编辑会整条覆盖检查定义，保留表单里不可改的归属和阶段。
+        scopeType: item?.scopeType ?? "periodic",
+        scopeId: item?.scopeId,
+        stage: item?.stage,
         name: v.name.trim(),
         checkType: v.checkType,
         executor,

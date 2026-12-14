@@ -86,7 +86,7 @@ export interface CheckConfig {
 export interface CheckDefinition {
   id: string;
   projectId?: string;
-  scopeType: string;
+  scopeType: "periodic" | "service" | "stack";
   scopeId?: string;
   stage?: string;
   name: string;
@@ -107,8 +107,7 @@ export interface CheckDefinition {
   updatedAt?: string;
 }
 
-export interface CheckInput {
-  scopeType: string;
+export interface CheckInput extends Pick<CheckDefinition, "scopeType" | "scopeId" | "stage"> {
   name: string;
   checkType: string;
   executor: string;
