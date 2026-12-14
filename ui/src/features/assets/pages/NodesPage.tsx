@@ -1,18 +1,20 @@
 // 执行节点（DESIGN.md 7.15，P1）：三页签（Go Agent、Salt、巡检）；支持表格与蜂窝视图、凭据轮换、Agent 维护与受管文件查看。
 import { useMemo, useState } from "react";
 import { useParams } from "react-router";
-import { Button, Form, Input, Modal, Segmented, Select } from "antd";
+import { Button, Form, Input, Modal, Select } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { PageCard } from "@/components/Card/Card";
 import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Time } from "@/components/Display/Display";
 import { NotFound } from "@/components/Guard/Guard";
-import { HexGrid, HexLegend, hexSizeFor, type HexGroup, type HexItem } from "@/components/Hex/HexGrid";
+import { HexGrid, type HexGroup, type HexItem } from "@/components/Hex/HexGrid";
 import { Notice } from "@/components/Notice/Notice";
 import { useConfirm } from "@/components/Overlay/Confirm";
 import { FormDrawer, FormModal } from "@/components/Overlay/Forms";
 import { OneTimeSecret } from "@/components/Overlay/OneTimeSecret";
+import { Descriptions } from "@/components/Info/Info";
+import { LinkButton } from "@/components/IconButton/IconButton";
 import { EmptyState } from "@/components/States/States";
 import { StatusDot } from "@/components/Status/Status";
 import { CardTabs } from "@/components/Tabs/Tabs";
@@ -35,7 +37,7 @@ import {
   type ManagedNodeFile,
 } from "../api";
 import { EnrollDrawer } from "../sections/EnrollDrawer";
-import { NodesInspectionSection, NodesSaltSection } from "../sections/NodesSaltInspectSection";
+import { NodesInspectionSection, NodesSaltSection, useNodeView } from "../sections/NodesSaltInspectSection";
 import { agentTone } from "../util";
 import s from "../assets.module.css";
 
@@ -60,11 +62,15 @@ export function NodesPage() {
         active={active}
         items={TABS.map((k) => ({ key: k, label: N.tabs[k], to: envHref(env, `assets/nodes/${k}`) }))}
       />
-      {active === "agents" && <AgentsTab env={env} />}
+      {active === "agents" && <AgentsTab key={env} env={env} />}
       {active === "salt" && <NodesSaltSection env={env} />}
-      {active === "inspection" && <NodesInspectionSection env={env} />}
+      {active === "inspection" && <NodesInspectionSection key={env} env={env} />}
     </PageCard>
   );
+}
+
+function agentLabel(status: string) {
+  return (msg.status.agent as Record<string, string>)[status] ?? status;
 }
 
 function AgentsTab({ env }: { env: string }) {
@@ -74,8 +80,6 @@ function AgentsTab({ env }: { env: string }) {
   const canWrite = perms.has("node.agent:write");
   const nodes = useAgentNodes(env);
 
-  const [view, setView] = useState<"table" | "hex">("table");
-  const [hiddenStates, setHiddenStates] = useState<string[]>([]);
   const [enrollOpen, setEnrollOpen] = useState(false);
   const [rotated, setRotated] = useState<{ name: string; token: string } | null>(null);
   const [maintainNode, setMaintainNode] = useState<AgentNode | null>(null);
@@ -85,15 +89,19 @@ function AgentsTab({ env }: { env: string }) {
     const kw = list.q.toLowerCase();
     const st = list.filters.status;
     return (nodes.data ?? []).filter((n) => {
+      if (n.projectId !== env) return false;
       const cur = agentStatus(n);
       if (st && cur !== st) return false;
       if (!kw) return true;
       return n.name.toLowerCase().includes(kw) || n.address.includes(kw);
     });
-  }, [nodes.data, list.q, list.filters.status]);
+  }, [env, nodes.data, list.q, list.filters.status]);
 
+  const view = useNodeView(rows.map(n => n.id), list.pageSize);
+  const detail = rows.find(n => n.id === view.detail);
+  const page = Math.min(list.page, Math.max(1, Math.ceil(rows.length / list.pageSize)));
   const hexData = useMemo(() => {
-    const counts: Record<string, number> = { ok: 0, warn: 0, err: 0, idle: 0 };
+    const counts: Record<string, number> = { ok: 0, err: 0, idle: 0 };
     const byTarget = new Map<string, HexItem[]>();
     for (const n of rows) {
       const st = agentStatus(n);
@@ -109,12 +117,12 @@ function AgentsTab({ env }: { env: string }) {
                 ? AG.whyOffline(formatTime(n.lastSeen))
                 : AG.whyOfflineNever;
       counts[state] = (counts[state] ?? 0) + 1;
-      const g = n.environment || AG.noTarget;
+      const g = n.environment;
       const arr = byTarget.get(g) ?? [];
       arr.push({ id: n.id, state, name: n.name, ip: n.address, why });
       byTarget.set(g, arr);
     }
-    const groups: HexGroup[] = [...byTarget.entries()].map(([name, items]) => ({ key: name, name, items }));
+    const groups: HexGroup[] = [...byTarget.entries()].map(([name, items]) => ({ key: name, name: name || AG.noTarget, items }));
     return { counts, groups };
   }, [rows]);
 
@@ -129,7 +137,7 @@ function AgentsTab({ env }: { env: string }) {
   });
 
   const cols: Column<AgentNode>[] = [
-    { key: "name", title: AG.cols.name, render: (_, r) => <span className={s.strong}>{r.name}</span> },
+    { key: "name", title: AG.cols.name, render: (_, r) => <LinkButton onClick={() => view.open(r.id)}>{r.name}</LinkButton> },
     { key: "addr", title: AG.cols.address, width: 148, render: (_, r) => <Mono>{r.address}</Mono> },
     { key: "target", title: AG.cols.target, width: 120, render: (_, r) => r.environment || msg.common.empty },
     {
@@ -138,7 +146,7 @@ function AgentsTab({ env }: { env: string }) {
       width: 112,
       render: (_, r) => {
         const st = agentStatus(r);
-        return <StatusDot tone={agentTone(st)}>{N.inspection.status[st] ?? st}</StatusDot>;
+        return <StatusDot tone={agentTone(st)}>{agentLabel(st)}</StatusDot>;
       },
     },
     { key: "seen", title: AG.cols.seen, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.lastSeen} /> },
@@ -192,7 +200,7 @@ function AgentsTab({ env }: { env: string }) {
             label: AG.status,
             value: list.filters.status,
             onChange: (v) => list.setFilter("status", v),
-            options: Object.entries(N.inspection.status).map(([value, label]) => ({ value, label })),
+            options: ["online", "offline", "registered", "disabled"].map(value => ({ value, label: agentLabel(value) })),
           },
         ]}
         filtered={list.filtered}
@@ -200,17 +208,7 @@ function AgentsTab({ env }: { env: string }) {
         updatedAt={nodes.dataUpdatedAt || undefined}
         onRefresh={() => void nodes.refetch()}
         refreshing={nodes.isFetching}
-        tools={
-          <Segmented
-            size="small"
-            value={view}
-            onChange={(v) => setView(v as "table" | "hex")}
-            options={[
-              { value: "table", label: msg.assets.hosts.viewTable },
-              { value: "hex", label: msg.assets.hosts.viewHex },
-            ]}
-          />
-        }
+        tools={view.switcher}
         actions={
           canWrite && (
             <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setEnrollOpen(true)}>
@@ -220,12 +218,13 @@ function AgentsTab({ env }: { env: string }) {
         }
       />
 
-      {view === "table" ? (
+      {!view.hex ? (
         <DataTable<AgentNode>
-          inset
+          selection={view.selection}
           rowKey={(r) => r.id}
           columns={cols}
-          data={rows}
+          data={rows.slice((page - 1) * list.pageSize, page * list.pageSize)}
+          total={rows.length} page={page} pageSize={list.pageSize} onPageChange={list.setPage}
           query={nodes}
           empty={
             list.filtered
@@ -239,27 +238,31 @@ function AgentsTab({ env }: { env: string }) {
             <EmptyState title={AG.empty} description={AG.emptyDesc} />
           ) : (
             <>
-              <HexLegend
-                mode="node"
-                counts={hexData.counts}
-                hidden={hiddenStates}
-                onToggle={(st) => setHiddenStates((p) => (p.includes(st) ? p.filter((x) => x !== st) : [...p, st]))}
-                labels={AG.hexLabels}
-              />
-              <HexGrid
-                mode="node"
-                groups={hexData.groups}
-                labels={AG.hexLabels}
-                hidden={hiddenStates}
-                size={hexSizeFor(rows.length)}
-                unit={AG.unit}
-                ariaLabel={AG.hexAria}
-              />
+              <div className={s.inlineRow} role="group" aria-label={msg.common.legend}>
+                {(["ok", "err", "idle"] as const).map(st => (
+                  <Button key={st} size="small" aria-pressed={!view.grid.hidden.includes(st)}
+                    type={view.grid.hidden.includes(st) ? "text" : "default"} onClick={() => view.toggle(st)}>
+                    <StatusDot tone={st === "ok" ? "success" : st === "err" ? "error" : "neutral"}>
+                      {AG.hexLabels[st]} <b>{hexData.counts[st]}</b>
+                    </StatusDot>
+                  </Button>
+                ))}
+              </div>
+              <HexGrid {...view.grid} mode="node" groups={hexData.groups} labels={AG.hexLabels} ariaLabel={AG.hexAria} />
+              {view.summary}
             </>
           )}
         </div>
       )}
 
+      <FormDrawer title={detail?.name ?? ""} size={480} open={!!detail} readOnly onClose={() => view.open("")} onSubmit={() => {}}>
+        {detail && <Descriptions columns={1} items={[
+          { label: AG.cols.address, value: <Mono>{detail.address}</Mono> },
+          { label: AG.cols.target, value: detail.environment || AG.noTarget },
+          { label: AG.cols.status, value: agentLabel(agentStatus(detail)) },
+          { label: AG.cols.seen, value: <Time value={detail.lastSeen} /> },
+        ]} />}
+      </FormDrawer>
       <EnrollDrawer env={env} open={enrollOpen} onClose={() => setEnrollOpen(false)} />
       <Modal
         open={!!rotated}

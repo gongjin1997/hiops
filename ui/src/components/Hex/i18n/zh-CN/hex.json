@@ -1,0 +1,11 @@
+{
+  "summary": "按组汇总",
+  "groupUnit": "组",
+  "inspect": "查看组内明细",
+  "return": "返回分组",
+  "choose": "选择分组",
+  "unknown": "未知",
+  "selection": "组内已选",
+  "hint": "点击或按回车查看组内明细",
+  "many": "请选择分组查看明细"
+}

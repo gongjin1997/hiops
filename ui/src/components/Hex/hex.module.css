@@ -1,9 +1,9 @@
 /* 蜂窝图（DESIGN.md 5.36） */
 .wrap { position: relative; display: flex; flex-direction: column; gap: var(--hi-space-16); outline: none; }
 .cols2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--hi-space-24) 40px; align-items: start; }
-.groupHead { display: flex; align-items: baseline; gap: var(--hi-space-8); margin-bottom: 6px; font-size: var(--hi-font-size-sm);
+.groupHead { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--hi-space-8); margin-bottom: 6px; font-size: var(--hi-font-size-sm);
   line-height: var(--hi-line-height-sm); color: var(--hi-color-text-tertiary); white-space: nowrap; }
-.groupHead b { font-size: var(--hi-font-size-label); font-weight: 600; color: var(--hi-color-text); }
+.groupHead b { min-width: 0; overflow-wrap: anywhere; white-space: normal; font-size: var(--hi-font-size-label); font-weight: 600; color: var(--hi-color-text); }
 .bad { color: var(--hi-color-error); font-weight: 600; }
 .warnText { color: var(--hi-color-warning); font-weight: 600; }
 .svg { display: block; overflow: visible; }
@@ -30,3 +30,37 @@
 .tipKey { margin-top: var(--hi-space-8); padding-top: var(--hi-space-8); border-top: 1px solid var(--hi-color-split); font-size: var(--hi-font-size-sm);
   line-height: var(--hi-line-height-sm); color: var(--hi-color-text-tertiary); }
 @media (prefers-reduced-motion: reduce) { .cell { transition: none; } .ring { animation: none; } }
+
+/* 汇总与组内视图沿用原卡片。长分组名可换行，不能撑开窄栏。 */
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--hi-space-8);
+  margin-bottom: var(--hi-space-12);
+  font-size: var(--hi-font-size-label);
+  color: var(--hi-color-text-secondary);
+}
+.tools button, .tools select {
+  min-height: var(--hi-size-control);
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--hi-space-4) var(--hi-space-12);
+  border: 1px solid var(--hi-color-border-strong);
+  border-radius: var(--hi-radius);
+  background: var(--hi-color-bg-container);
+  color: var(--hi-color-text);
+  cursor: pointer;
+}
+.tools button:hover, .tools select:hover { border-color: var(--hi-color-border-hover); }
+.tools select { flex: 1 1 240px; }
+.groupTip {
+  position: fixed;
+  max-width: calc(100vw - 16px);
+  overflow-wrap: anywhere;
+}
+.counts { margin-top: var(--hi-space-8); font-size: var(--hi-font-size-label); }
+.counts div { display: flex; gap: var(--hi-space-8); justify-content: space-between; }
+.counts dt { color: var(--hi-color-text-secondary); }
+.counts dd { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.guide { margin-bottom: var(--hi-space-8); color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-sm); }

@@ -77,7 +77,7 @@ export function ProjectStepBody({ scope, env, project, stepKey, requestedItem, c
   if (stepKey === "accept") {
     return <AcceptStep env={env} project={project} canExec={canExec} />;
   }
-  return <DeployRunStep env={env} project={project} canExec={canExec} requestedItem={requestedItem} />;
+  return <DeployRunStep checking={stepKey === "execute" && project.scenario === "dialingTest"} env={env} project={project} canExec={canExec} requestedItem={requestedItem} />;
 }
 
 // ───────────── 1. 场景确认 ─────────────
@@ -492,7 +492,7 @@ function PrecheckStep({ env, project, canWrite, canExec, scope }: Pick<StepBodyP
 
 // ───────────── 5. 分层服务部署 ─────────────
 
-function DeployRunStep({ env, project, canExec, requestedItem }: Pick<StepBodyProps, "env" | "project" | "canExec" | "requestedItem">) {
+function DeployRunStep({ env, project, canExec, requestedItem, checking }: Pick<StepBodyProps, "env" | "project" | "canExec" | "requestedItem"> & { checking: boolean }) {
   const [, setParams] = useSearchParams();
   const marker = useId();
   const navigate = useNavigate();
@@ -513,6 +513,7 @@ function DeployRunStep({ env, project, canExec, requestedItem }: Pick<StepBodyPr
 
   const items = useMemo(() => planRows(project), [project]);
   const filtered = useMemo(() => (tier === "ALL" ? items : items.filter((i) => i.tier === tier)), [items, tier]);
+  const checks = useCheckView(checking ? filtered : noChecks);
   const progress = useMemo(() => planProgress(filtered), [filtered]);
   const manualOnly = awaitingManualRemoval(project);
   const manual = (r: PlanItem) => r.action === "remove" && r.targetKind === "host" && !r.scriptName && !r.waived &&
@@ -586,13 +587,14 @@ function DeployRunStep({ env, project, canExec, requestedItem }: Pick<StepBodyPr
       <PlanWarnings project={project} />
       <KeyValueStrip
         items={[
-          { label: D.run.facts.mode, value: manualOnly ? D.run.exec.pending_manual_confirm : tier === "M3" ? D.run.mode.parallel : D.run.mode.serial },
+          checking ? { label: D.verify.passRate, value: verifyPassRate(project.summary) ?? msg.common.empty }
+            : { label: D.run.facts.mode, value: manualOnly ? D.run.exec.pending_manual_confirm : tier === "M3" ? D.run.mode.parallel : D.run.mode.serial },
           { label: D.run.facts.digest, value: <CopyText value={project.planDigest} /> },
           { label: D.run.facts.items, value: filtered.length },
           { label: D.run.facts.attempts, value: filtered.reduce((a, i) => a + (i.attemptCount ?? 0), 0) },
         ]}
       />
-      {progress.length > 0 && <SegmentBar parts={progress} legend={view === "table"} />}
+      {!checking && progress.length > 0 && <SegmentBar parts={progress} legend={view === "table"} />}
 
       <HStack justify="between">
         <Segmented
@@ -606,7 +608,7 @@ function DeployRunStep({ env, project, canExec, requestedItem }: Pick<StepBodyPr
             { value: "M3", label: "M3" },
           ]}
         />
-        <Segmented
+        {checking ? checks.switcher : <Segmented
           size="small"
           value={view}
           onChange={(v) => setView(v as "table" | "hex")}
@@ -614,10 +616,11 @@ function DeployRunStep({ env, project, canExec, requestedItem }: Pick<StepBodyPr
             { value: "table", label: D.precheck.viewTable },
             { value: "hex", label: D.precheck.viewHex },
           ]}
-        />
+        />}
       </HStack>
 
-      {view === "hex" ? (
+      {checking && checks.drawer}
+      {checking && checks.grid ? checks.grid : !checking && view === "hex" ? (
         <VStack gap={12}>
           <HStack gap={4}>
             {!manualOnly && <HexLegend mode="run" counts={runCounts} hidden={hidden} labels={runLabels} onToggle={toggle} />}
@@ -633,11 +636,12 @@ function DeployRunStep({ env, project, canExec, requestedItem }: Pick<StepBodyPr
       ) : (
         <DataTable<PlanRow>
           columns={[
-            ...planColumns,
+            ...(checking ? planColumns.filter(c => c.key === "svc" || c.key === "tgt") : planColumns),
             { key: "seq", title: D.run.cols.seq, width: 68, dataIndex: "seq" },
             {
               key: "ck",
               title: D.run.cols.check,
+              priority: checking ? 1 : 2,
               width: 112,
               render: (_, r) => checkResult(r),
             },
@@ -646,10 +650,11 @@ function DeployRunStep({ env, project, canExec, requestedItem }: Pick<StepBodyPr
             {
               key: "ops",
               title: D.run.cols.actions,
-              width: 164,
+              width: checking ? 146 : 164,
               render: (_, r) => (
-                <RowActions
+                <RowActions max={checking ? 1 : 3}
                   actions={[
+                    checking && { key: "check", label: D.verify.details, onClick: () => checks.open(r.id) },
                     r.executionId ? { key: "log", label: D.run.log, onClick: () => navigate(envHref(env, `ops/runs/${enc(r.executionId ?? "")}`)) } : false,
                     (r.attempts?.length ?? 0) > 0
                       ? { key: "attempts", label: D.detail.attemptsAction, onClick: () => setAttemptsItem(r) }
@@ -677,7 +682,7 @@ function DeployRunStep({ env, project, canExec, requestedItem }: Pick<StepBodyPr
               ),
             },
           ]}
-          data={filtered}
+          {...(checking ? checks.table : { data: filtered })}
           rowKey={(r) => r.id}
           rowClassName={(r) => r.id === selected?.id ? s.locatedItem : ""}
           onRow={(r) => r.id === selected?.id ? { id: marker, tabIndex: -1, "aria-current": true } : {}}
@@ -760,12 +765,124 @@ function DeployRunStep({ env, project, canExec, requestedItem }: Pick<StepBodyPr
 
 // ───────────── 6. 服务调测 ─────────────
 
+const noChecks: PlanRow[] = [];
+const checkLabels = {
+  ok: D.precheck.status.passed, warn: D.precheck.status.warning,
+  err: D.precheck.status.failed, idle: D.precheck.status.pending,
+};
+
+function checkState(row: PlanRow) {
+  // 跳过、下线及豁免都不能凭内核的占位 passed 推断本次检查通过。
+  if (row.action === "skip" || row.action === "remove" || row.waived) return "idle";
+  switch (row.checkStatus) {
+    case "passed": return "ok";
+    case "warning": return "warn";
+    case "failed": return "err";
+    default: return "idle";
+  }
+}
+
+function CheckDetail({ item, close }: { item?: PlanRow; close: () => void }) {
+  const value = item?.checkDetails;
+  const checks: unknown[] = value && typeof value === "object" && "checks" in value && Array.isArray(value.checks)
+    ? value.checks : [];
+  return (
+    <FormDrawer title={D.verify.details} open={!!item} size={480} readOnly onSubmit={() => {}} onClose={close}>
+      {item && <VStack>
+        <Descriptions columns={1} items={[
+          { label: D.run.cols.service, value: item.serviceName },
+          { label: D.run.cols.target, value: <Mono>{item.target}</Mono> },
+          { label: D.run.cols.check, value: checkResult(item) },
+          { label: D.run.cols.remark, value: item.remark || msg.common.empty },
+        ]} />
+        {item.action !== "skip" && item.action !== "remove" && checks.map((c, index) => {
+          if (!c || typeof c !== "object" || !("name" in c) || typeof c.name !== "string" ||
+            !("passed" in c) || typeof c.passed !== "boolean") return null;
+          const ms = "latencyMs" in c && typeof c.latencyMs === "number" && Number.isFinite(c.latencyMs) && c.latencyMs >= 0
+            ? c.latencyMs : null;
+          return <Descriptions key={index} columns={1} items={[
+            { label: D.precheck.cols.category, value: c.name },
+            { label: D.precheck.cols.status, value: c.passed ? checkLabels.ok : checkLabels.err },
+            { label: D.run.cols.duration, value: ms === null ? msg.common.empty : `${ms} ms` },
+          ]} />;
+        })}
+      </VStack>}
+    </FormDrawer>
+  );
+}
+
+// 调测场景使用 execute，其他交付场景使用 verify。只消费详情返回的本工程计划项。
+function useCheckView(items: PlanRow[]) {
+  const [params, setParams] = useSearchParams();
+  const [marked, setMarked] = useState<Set<string>>(new Set());
+  const [detail, open] = useState("");
+  const [pager, setPager] = useState({ page: 1, pageSize: 20 });
+  const page = Math.min(pager.page, Math.max(1, Math.ceil(items.length / pager.pageSize)));
+  const visible = items.slice((page - 1) * pager.pageSize, page * pager.pageSize);
+  const selected = useMemo(() => new Set(items.filter(it => marked.has(it.id)).map(it => it.id)), [items, marked]);
+  const current = items.find(it => it.id === detail);
+  const hex = items.length >= 20 && params.get("view") === "hex";
+  const hidden = (params.get("hide") ?? "").split(",").filter(Boolean);
+  function change(key: string, value: string) {
+    const next = new URLSearchParams(params);
+    if (key === "view" && !value && selected.size) {
+      setPager({ ...pager, page: Math.floor(items.findIndex(it => selected.has(it.id)) / pager.pageSize) + 1 });
+    }
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setParams(next, { replace: true });
+  }
+
+  const { groups, counts } = useMemo(() => {
+    const map = new Map<string, HexGroup>();
+    const counts: Record<string, number> = {};
+    for (const row of items) {
+      const state = checkState(row);
+      const key = row.serviceName;
+      const group = map.get(key) ?? { key, name: key, items: [] };
+      counts[state] = (counts[state] ?? 0) + 1;
+      const why = row.action === "skip" || row.action === "remove" ? row.actionLabel : D.run.check[row.checkStatus];
+      group.items.push({ id: row.id, state, name: row.target || row.serviceName, why });
+      map.set(key, group);
+    }
+    return { groups: [...map.values()], counts };
+  }, [items]);
+
+  const switcher = items.length >= 20 && (
+    <Segmented size="small" value={hex ? "hex" : "table"}
+      onChange={v => change("view", v === "hex" ? "hex" : "")}
+      options={[{ value: "table", label: D.precheck.viewTable }, { value: "hex", label: D.precheck.viewHex }]} />
+  );
+  const table = {
+    data: visible, total: items.length, page, pageSize: pager.pageSize,
+    onPageChange: (page: number, pageSize: number) => setPager({ page, pageSize }),
+    selection: {
+      selected: [...selected], actions: [], onChange: (keys: React.Key[]) => setMarked(new Set(keys.map(String))),
+    },
+  };
+  const grid = hex && <VStack gap={12}>
+    <HStack justify="between">
+      <HexLegend mode="check" counts={counts} labels={checkLabels} hidden={hidden}
+        onToggle={st => change("hide", (hidden.includes(st) ? hidden.filter(x => x !== st) : [...hidden, st]).join(","))} />
+      {!!selected.size && <Button size="small" onClick={() => setMarked(new Set())}>
+        {msg.common.clearSelection} ({selected.size})
+      </Button>}
+    </HStack>
+    <HexGrid mode="check" groups={groups} hidden={hidden} labels={checkLabels} selected={selected} onSelect={setMarked}
+      onOpen={it => open(it.id)} ariaLabel={D.verify.details} size={hexSizeFor(items.length)} unit={msg.common.defaultUnit}
+      hint={msg.common.hexHint} />
+    <span className={s.muted}>{msg.common.total(String(items.length))}</span>
+  </VStack>;
+  return { grid, table, switcher, open, drawer: <CheckDetail item={current} close={() => open("")} /> };
+}
+
 function VerifyStep({ env, project, canExec }: { env: string; project: DeliveryProject; canExec: boolean }) {
   const verify = useProjectAction(env, project.id, () => executeProjectAction(env, project.id, "verify"), {
     success: D.detail.actionDone.verify,
   });
 
   const items = useMemo(() => planRows(project), [project]);
+  const checks = useCheckView(items);
   const rate = verifyPassRate(project.summary) ?? msg.common.empty;
 
   return (
@@ -795,7 +912,9 @@ function VerifyStep({ env, project, canExec }: { env: string; project: DeliveryP
         ]}
       />
 
-      <DataTable<PlanRow>
+      <SectionTitle extra={checks.switcher}>{D.verify.details}</SectionTitle>
+      {checks.drawer}
+      {checks.grid || <DataTable<PlanRow>
         columns={[
           { key: "svc", title: D.run.cols.service, dataIndex: "serviceName" },
           { key: "tgt", title: D.run.cols.target, render: (_, r) => <Mono>{r.target}</Mono> },
@@ -806,12 +925,14 @@ function VerifyStep({ env, project, canExec }: { env: string; project: DeliveryP
             render: (_, r) => checkResult(r),
           },
           { key: "err", title: D.run.cols.remark, ellipsis: true, render: (_, r) => r.remark || msg.common.empty },
+          { key: "ops", title: D.run.cols.actions, width: 96, render: (_, r) =>
+            <RowActions actions={[{ key: "detail", label: msg.common.detail, onClick: () => checks.open(r.id) }]} /> },
         ]}
-        data={items}
+        {...checks.table}
         rowKey={(r) => r.id}
         query={LOADED}
         empty={{ title: D.run.empty }}
-      />
+      />}
     </VStack>
   );
 }

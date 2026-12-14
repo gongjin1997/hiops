@@ -1,9 +1,12 @@
-// 蜂窝图（DESIGN.md 5.36）：一格一台主机（或一个执行目标），按分组排成蜂窝；和表格是同一份数据的两种视图。
-import { Fragment, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+// 蜂窝图（DESIGN.md 5.36）。超过 5000 个成员时，先按调用方提供的分组汇总，进入组内再逐项展示。
+import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { msg } from "@/i18n";
 import { cssVar } from "@/design/tokens";
 import { StatusDot } from "@/components/Status/Status";
 import type { Tone } from "@/lib/status";
+import { GROUP_THRESHOLD, KEYBOARD_LIMIT, summarize } from "./aggregate";
+import { GroupTip, groupDescription } from "./GroupTip";
+import t from "./i18n/zh-CN/hex.json";
 import s from "./hex.module.css";
 
 export type HexMode = "node" | "run" | "check" | "version";
@@ -150,6 +153,91 @@ export interface HexGridProps {
 }
 
 export function HexGrid(props: HexGridProps) {
+  const total = props.groups.reduce((n, group) => n + group.items.length, 0);
+  return total > GROUP_THRESHOLD ? <GroupedGrid key={props.mode} {...props} /> : <Cells {...props} />;
+}
+
+interface Overview {
+  data: ReturnType<typeof summarize>;
+  names: Map<string, string>;
+}
+
+function GroupedGrid(props: HexGridProps) {
+  const { mode, labels, groups, selected, unit = msg.common.unitHost } = props;
+  const data = useMemo(() => summarize(mode, groups, selected), [mode, groups, selected]);
+  const list = Array.from(data.summaries.values());
+  const names = new Map(MODES[mode].map(([key]) => [key, labels[key] ?? key]));
+  if (list.some(item => item.counts.has("unknown"))) names.set("unknown", t.unknown);
+  const [opened, setOpened] = useState<string | null>(null);
+  const [last, setLast] = useState<string | null>(null);
+  const active = opened === null ? undefined : data.summaries.get(opened);
+  const current = last === null ? undefined : data.summaries.get(last);
+  const picker = useRef<HTMLSelectElement>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  const many = list.length > KEYBOARD_LIMIT;
+  const show = (key: string) => {
+    setLast(key);
+    setOpened(key);
+  };
+  const close = () => setOpened(null);
+
+  // 数据刷新后只按键定位，不让已消失的分组在下一次刷新时自动打开。
+  useLayoutEffect(() => {
+    if (opened !== null && !active) setOpened(null);
+  }, [opened, active]);
+  useLayoutEffect(() => {
+    if (opened !== null) back.current?.focus();
+    else if (last !== null && many) picker.current?.focus();
+  }, [opened, last, many]);
+
+  if (active) {
+    return (
+      <div onKeyDown={e => {
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
+      }}>
+        <div className={s.tools}>
+          <button ref={back} type="button" onClick={close}>{t.return}</button>
+          {active.selected > 0 && <span>{msg.common.selected(String(active.selected), unit)}</span>}
+        </div>
+        <Cells key={active.group.key} {...props} groups={[active.group]} twoColumns={false}
+          ariaLabel={`${props.ariaLabel}${msg.common.titleSep}${active.group.name}`}
+          size={hexSizeFor(active.group.items.length)} initial={active.firstSelected} drill />
+      </div>
+    );
+  }
+
+  const items = list.map(({ group, state }) => ({ id: group.key, name: group.name, state }));
+  const name = `${t.summary}${msg.common.titleSep}${items.length} ${t.groupUnit}`;
+  const start = current ?? list.find(item => item.selected);
+  const choice = start ?? list[0]!;
+  return (
+    <div>
+      {many && (
+        <div className={s.tools}>
+          <select ref={picker} aria-label={t.choose} value={choice.group.key}
+            onChange={e => setLast(e.target.value)}>
+            {list.map(item => (
+              <option key={item.group.key} value={item.group.key}>{groupDescription(item, names, unit)}</option>
+            ))}
+          </select>
+          <button type="button" onClick={() => show(choice.group.key)}>{t.inspect}</button>
+        </div>
+      )}
+      <Cells {...props} groups={[{ key: "summary", name, items }]} twoColumns={false}
+        size={hexSizeFor(items.length)} overview={{ data, names }} initial={start?.group.key}
+        restore={last !== null && !many} selected={undefined} onSelect={undefined} onOpen={it => show(it.id)} />
+    </div>
+  );
+}
+
+interface CellsProps extends HexGridProps {
+  overview?: Overview;
+  initial?: string;
+  drill?: boolean;
+  restore?: boolean;
+}
+
+function Cells({ overview, initial, drill, restore, ...props }: CellsProps) {
   const { mode, groups, labels, hidden = [], onlyBad, badFirst, selected, onSelect, onOpen, unit = msg.common.unitHost, hint, badLabel, warnLabel, twoColumns, ariaLabel } = props;
   const wrapRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(800);
@@ -180,9 +268,27 @@ export function HexGrid(props: HexGridProps) {
     return { ...g, items };
   });
   const flat = laid.flatMap((g, gi) => g.items.map((it, i) => ({ it, gi, i })));
-  const grid = total <= 500;
-  const [focus, setFocus] = useState(0);
-  const [hover, setHover] = useState<{ gi: number; i: number; x: number; y: number } | null>(null);
+  const grid = total <= KEYBOARD_LIMIT;
+  const [focusId, setFocusId] = useState(initial);
+  const first = flat.findIndex(f => f.it.id === focusId);
+  const focus = first < 0 ? 0 : first;
+  const [hasFocus, setHasFocus] = useState(false);
+  const [tipClosed, setTipClosed] = useState(false);
+  const [keyboardCell, setKeyboardCell] = useState<SVGElement | null>(null);
+  const [hover, setHover] = useState<{ gi: number; i: number; id: string; x: number; y: number; anchor: SVGElement } | null>(null);
+  const prefix = useId();
+  const cellId = (id: string) => overview || drill ? `${prefix}-hex-${encodeURIComponent(id)}` : `hex-${id}`;
+  const focused = flat[focus];
+  const activeId = grid && focused ? cellId(focused.it.id) : undefined;
+  const grouped = !!overview;
+  useLayoutEffect(() => {
+    if (restore) wrapRef.current?.focus({ preventScroll: true });
+  }, [restore]);
+  useLayoutEffect(() => {
+    const target = hasFocus && activeId ? document.getElementById(activeId) : null;
+    target?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    setKeyboardCell(grouped && target instanceof SVGElement ? target : null);
+  }, [activeId, hasFocus, grouped]);
 
   const posOf = (i: number) => {
     const row = Math.floor(i / cols);
@@ -199,7 +305,7 @@ export function HexGrid(props: HexGridProps) {
   };
 
   const onCellClick = (e: MouseEvent, it: HexItem) => {
-    if (e.shiftKey) toggleSel(it.id);
+    if (e.shiftKey && !overview) toggleSel(it.id);
     else onOpen?.(it);
   };
 
@@ -211,29 +317,41 @@ export function HexGrid(props: HexGridProps) {
     const p = posOf(cur.i);
     let next = focus;
     const globalIndex = (gi: number, i: number) => flat.findIndex((f) => f.gi === gi && f.i === i);
+    if (e.key === "Escape" && overview && (hover || !tipClosed)) {
+      e.stopPropagation();
+      setTipClosed(true);
+      setHover(null);
+      return;
+    }
     if (e.key === "ArrowRight") next = Math.min(flat.length - 1, focus + 1);
     else if (e.key === "ArrowLeft") next = Math.max(0, focus - 1);
     else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       const row = p.row + (e.key === "ArrowDown" ? 1 : -1);
       const target = row * cols + p.col;
-      if (target >= 0 && target < g.items.length) next = globalIndex(cur.gi, target);
+      if (row >= 0 && row * cols < g.items.length) next = globalIndex(cur.gi, Math.min(target, g.items.length - 1));
       else if (e.key === "ArrowDown" && cur.gi < laid.length - 1) next = globalIndex(cur.gi + 1, 0);
       else if (e.key === "ArrowUp" && cur.gi > 0) next = globalIndex(cur.gi - 1, 0);
     } else if (e.key === "PageDown" && cur.gi < laid.length - 1) next = globalIndex(cur.gi + 1, 0);
     else if (e.key === "PageUp" && cur.gi > 0) next = globalIndex(cur.gi - 1, 0);
     else if (e.key === " ") {
       e.preventDefault();
-      toggleSel(cur.it.id);
+      if (overview) onOpen?.(cur.it);
+      else toggleSel(cur.it.id);
       return;
     } else if (e.key === "Enter") {
+      e.preventDefault();
       onOpen?.(cur.it);
       return;
     } else return;
     e.preventDefault();
-    setFocus(Math.max(0, next));
+    setHover(null);
+    setTipClosed(false);
+    setFocusId(flat[next]?.it.id);
   };
 
-  const focused = flat[focus];
+  const hovered = hover && laid[hover.gi]?.items[hover.i]?.id === hover.id ? hover : null;
+  const anchor = hovered?.anchor ?? (hasFocus && !tipClosed ? keyboardCell : null);
+  const tip = overview && anchor && overview.data.summaries.get(hovered?.id ?? focused.it.id);
   return (
     <div
       ref={wrapRef}
@@ -242,45 +360,52 @@ export function HexGrid(props: HexGridProps) {
       aria-label={ariaLabel}
       tabIndex={grid && flat.length ? 0 : undefined}
       onKeyDown={onKeyDown}
-      aria-activedescendant={grid && focused ? `hex-${focused.it.id}` : undefined}
+      onFocus={() => { setHasFocus(true); setTipClosed(false); }}
+      onBlur={() => setHasFocus(false)}
+      aria-activedescendant={activeId}
     >
       {laid.map((g, gi) => {
         const rows = Math.ceil(g.items.length / cols) || 1;
         const h = 2 * R + (rows - 1) * pitchY;
         const svgW = Math.min(colWidth, cols * w + (rows > 1 ? w / 2 : 0));
-        const bad = g.items.filter((it) => kindOf(it.state) === "err").length;
-        const warn = g.items.filter((it) => kindOf(it.state) === "warn").length;
-        const summary = msg.common.hexGroupSummary(g.name, g.items.length, unit, bad + warn);
+        const count = overview?.data.total ?? g.items.length;
+        const bad = overview?.data.errors ?? g.items.filter((it) => kindOf(it.state) === "err").length;
+        const warn = overview?.data.warnings ?? g.items.filter((it) => kindOf(it.state) === "warn").length;
+        const summary = msg.common.hexGroupSummary(g.name, count, unit, bad + warn);
         return (
           <div key={g.key} role={grid ? "rowgroup" : "img"} aria-label={grid ? g.name : `${summary}${msg.common.hexUseTable}`}>
             <div className={s.groupHead}>
               <b>{g.name}</b>
-              <span>{g.items.length} {unit}</span>
+              <span>{count} {unit}</span>
               {(bad > 0 || warn > 0) && <span>·</span>}
               {bad > 0 && <span className={s.bad}>{badLabel ?? labels.err} {bad}</span>}
               {warn > 0 && <span className={s.warnText}>{warnLabel ?? labels.warn} {warn}</span>}
             </div>
-            <svg className={s.svg} width={svgW} height={h} aria-hidden={!grid}>
+            {overview && <p className={s.guide}>{grid ? t.hint : t.many}</p>}
+            <svg className={s.svg} width={svgW} height={h} role={grid ? "row" : undefined} aria-hidden={!grid}>
               {g.items.map((it, i) => {
                 const { cx, cy } = posOf(i);
                 const kind = kindOf(it.state);
                 const dim = hidden.includes(it.state) || (!!onlyBad && !BAD.has(kind));
-                const isSel = selected?.has(it.id);
-                const isFocus = grid && focused?.it.id === it.id && document.activeElement === wrapRef.current;
+                const bucket = overview?.data.summaries.get(it.id);
+                const isSel = bucket ? bucket.selected > 0 : selected?.has(it.id);
+                const isFocus = grid && focused?.it.id === it.id && hasFocus;
+                const description = !grid ? undefined : bucket && overview ? groupDescription(bucket, overview.names, unit)
+                  : msg.common.hexCellLabel(it.name, labels[it.state] ?? it.state, g.name);
                 return (
                   <g
                     key={it.id}
-                    id={`hex-${it.id}`}
+                    id={cellId(it.id)}
                     role={grid ? "gridcell" : undefined}
-                    aria-label={grid ? msg.common.hexCellLabel(it.name, labels[it.state] ?? it.state, g.name) : undefined}
-                    aria-selected={grid ? !!isSel : undefined}
-                    onMouseEnter={() => setHover({ gi, i, x: cx, y: cy })}
+                    aria-label={description}
+                    aria-selected={grid && !overview ? !!isSel : undefined}
+                    onMouseEnter={e => setHover({ gi, i, id: it.id, x: cx, y: cy, anchor: e.currentTarget })}
                     onMouseLeave={() => setHover(null)}
                     onClick={(e) => onCellClick(e, it)}
                   >
                     <Cell kind={kind} cx={cx} cy={cy} r={r} w={w} dim={dim} />
                     {isSel && <path d={hexPath(cx, cy, r + 2.5, Math.max(1, w * 0.1))} fill="none" stroke={cssVar("color-primary")} strokeWidth={2} pointerEvents="none" />}
-                    {hover && hover.gi === gi && hover.i === i && (
+                    {hovered && hovered.gi === gi && hovered.i === i && (
                       <path d={hexPath(cx, cy, r + 2, Math.max(1, w * 0.1))} fill="none" stroke={cssVar("color-text-secondary")} strokeWidth={1.5} pointerEvents="none" />
                     )}
                     {isFocus && <path d={hexPath(cx, cy, r + 3, Math.max(1, w * 0.1))} fill="none" stroke={cssVar("color-accent")} strokeWidth={2} pointerEvents="none" />}
@@ -291,17 +416,18 @@ export function HexGrid(props: HexGridProps) {
           </div>
         );
       })}
-      {hover && (() => {
-        const g = laid[hover.gi];
-        const it = g?.items[hover.i];
+      {tip && anchor && <GroupTip anchor={anchor} item={tip} names={overview.names} unit={unit} />}
+      {hovered && !overview && (() => {
+        const g = laid[hovered.gi];
+        const it = g?.items[hovered.i];
         if (!g || !it) return null;
         const svgs = wrapRef.current?.querySelectorAll("svg");
-        const svgEl = svgs?.[hover.gi];
+        const svgEl = svgs?.[hovered.gi];
         const host = wrapRef.current?.getBoundingClientRect();
         const box = svgEl?.getBoundingClientRect();
         if (!host || !box) return null;
-        const x = box.left - host.left + hover.x;
-        const y = box.top - host.top + hover.y;
+        const x = box.left - host.left + hovered.x;
+        const y = box.top - host.top + hovered.y;
         const right = x + w + 248 < host.width;
         const st = kinds[it.state];
         return (

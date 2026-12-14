@@ -1,12 +1,14 @@
 // 执行节点 · Salt 分区（主控/Minion 归属/受管文件）与双通道巡检分区（DESIGN.md 7.15）。
 import { useEffect, useState } from "react";
-import { Button, Form, Input, Select, Switch } from "antd";
+import { useSearchParams } from "react-router";
+import { Button, Form, Input, Segmented, Select, Switch } from "antd";
 import { Download, Play, Plus } from "lucide-react";
 import { msg } from "@/i18n";
-import { Card, CardHead } from "@/components/Card/Card";
+import { Card, CardHead, CardBody } from "@/components/Card/Card";
 import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Time } from "@/components/Display/Display";
-import { StatRow, StatTile } from "@/components/Info/Info";
+import { HexGrid, HexLegend, hexSizeFor, type HexItem } from "@/components/Hex/HexGrid";
+import { Descriptions, StatRow, StatTile } from "@/components/Info/Info";
 import { Notice } from "@/components/Notice/Notice";
 import { useConfirm } from "@/components/Overlay/Confirm";
 import { FormDrawer } from "@/components/Overlay/Forms";
@@ -372,17 +374,85 @@ function SaltFilesTab({ env }: { env: string }) {
   );
 }
 
+// 视图和淡化状态可分享。选择和详情只引用当前结果中的真实标识。
+export function useNodeView(ids: string[], pageSize?: number) {
+  const [params, setParams] = useSearchParams();
+  const [marked, setMarked] = useState<Set<string>>(new Set());
+  const [detail, open] = useState("");
+  const active = new Set(ids);
+  const selected = new Set([...marked].filter(id => active.has(id)));
+  const hidden = (params.get("hide") ?? "").split(",").filter(Boolean);
+  const set = (key: string, value: string) => {
+    const next = new URLSearchParams(params);
+    if (key === "view" && !value && pageSize && selected.size) {
+      const page = Math.floor(ids.findIndex(id => selected.has(id)) / pageSize) + 1;
+      if (page > 1) next.set("page", String(page));
+      else next.delete("page");
+    }
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setParams(next, { replace: true });
+  };
+  const available = ids.length >= 20;
+  const hex = available && params.get("view") === "hex";
+  const toggle = (state: string) =>
+    set("hide", (hidden.includes(state) ? hidden.filter(s => s !== state) : [...hidden, state]).join(","));
+  const switcher = available && (
+    <Segmented size="small" value={hex ? "hex" : "table"}
+      onChange={value => set("view", value === "hex" ? "hex" : "")}
+      options={[{ value: "table", label: msg.assets.hosts.viewTable }, { value: "hex", label: msg.assets.hosts.viewHex }]} />
+  );
+  const summary = <div className={s.inlineRow}>
+    <span>{msg.common.totalOf(String(ids.length), msg.assets.nodes.agents.unit)}</span>
+    {!!selected.size && <>
+      <span role="status">{msg.common.selected(String(selected.size), msg.assets.nodes.agents.unit)}</span>
+      <Button size="small" onClick={() => setMarked(new Set())}>{msg.common.clearSelection}</Button>
+    </>}
+  </div>;
+  const selection = {
+    selected: [...selected], actions: [], unit: msg.assets.nodes.agents.unit,
+    onChange: (keys: React.Key[]) => setMarked(new Set(keys.map(String))),
+  };
+  const grid = {
+    hidden, selected, onSelect: setMarked, onOpen: (item: HexItem) => open(item.id),
+    unit: msg.assets.nodes.agents.unit, hint: msg.common.hexHint, size: hexSizeFor(ids.length),
+  };
+  return { hex, switcher, summary, selection, grid, detail, open, toggle };
+}
+
+const inspectionLabels = { ok: msg.status.check.passed, warn: msg.status.check.warning, err: msg.status.check.failed, idle: msg.status.check.unchecked };
+
+function inspectionState(status: string) {
+  if (status === "online") return "ok";
+  if (status === "offline") return "err";
+  return "idle";
+}
+
 export function NodesInspectionSection({ env }: { env: string }) {
   const [report, setReport] = useState<InspectReport | null>(null);
   const [onlyBad, setOnlyBad] = useState(false);
 
   const inspect = useAction(() => runInspection(env), {
     errorToast: false,
-    onSuccess: (res) => setReport(res),
+    onSuccess: (res) => {
+      if (res.envId !== env) return;
+      view.open("");
+      view.grid.onSelect(new Set());
+      setReport(res);
+    },
   });
 
   const nodeRows = (report?.nodeFindings ?? []).filter((n) => !onlyBad || n.status !== "online");
   const masterRows = report?.masterFindings ?? [];
+  const view = useNodeView(nodeRows.map(row => row.nodeId));
+  const detail = nodeRows.find(row => row.nodeId === view.detail);
+  // 接口只提供节点心跳和主控摘要，没有逐 Minion 结果，主控保持单独表格。
+  const counts: Record<string, number> = {};
+  const items = nodeRows.map(row => {
+    const state = inspectionState(row.status);
+    counts[state] = (counts[state] ?? 0) + 1;
+    return { id: row.nodeId, name: row.name, ip: row.address, state, why: row.detail };
+  });
 
   const exportCsv = () => {
     if (!report) return;
@@ -394,7 +464,7 @@ export function NodesInspectionSection({ env }: { env: string }) {
   };
 
   return (
-    <div className={s.pad}>
+    <div className={s.hexBody}>
       <div className={s.sectionHead}>
         <div className={s.inlineRow}>
           <Button type="primary" icon={<Play size={14} aria-hidden />} loading={inspect.isPending} onClick={() => inspect.mutate()}>
@@ -405,7 +475,7 @@ export function NodesInspectionSection({ env }: { env: string }) {
         {report && (
           <div className={s.inlineRow}>
             <span className={s.muted}>{INS.onlyBad}</span>
-            <Switch size="small" checked={onlyBad} onChange={setOnlyBad} />
+            <Switch aria-label={INS.onlyBad} size="small" checked={onlyBad} onChange={setOnlyBad} />
             <Button icon={<Download size={14} aria-hidden />} onClick={exportCsv}>{INS.export}</Button>
           </div>
         )}
@@ -423,13 +493,21 @@ export function NodesInspectionSection({ env }: { env: string }) {
             <StatTile label={INS.stats.files} value={report.managedFiles} />
           </StatRow>
           <Card>
-            <CardHead title={INS.nodesTitle} line />
-            <DataTable<InspectReport["nodeFindings"][number]>
+            <CardHead title={INS.nodesTitle} sub={report.nodeFindings.length >= 200 && "≤ 200"} extra={view.switcher} line />
+            {view.hex ? <CardBody>
+              <div className={s.stack}>
+                <HexLegend mode="check" counts={counts} labels={inspectionLabels} hidden={view.grid.hidden} onToggle={view.toggle} />
+                <HexGrid {...view.grid} mode="check" groups={[{ key: "agent", name: msg.assets.nodes.tabs.agents, items }]}
+                  labels={inspectionLabels} ariaLabel={INS.nodesTitle} />
+                {view.summary}
+              </div>
+            </CardBody> : <DataTable<InspectReport["nodeFindings"][number]>
+              selection={view.selection}
               inset
               noFoot
               rowKey={(r) => r.nodeId}
               columns={[
-                { key: "name", title: INS.cols.name, render: (_, r) => <span className={s.strong}>{r.name}</span> },
+                { key: "name", title: INS.cols.name, render: (_, r) => <Button type="link" size="small" onClick={() => view.open(r.nodeId)}>{r.name}</Button> },
                 { key: "addr", title: INS.cols.address, width: 140, render: (_, r) => <Mono>{r.address}</Mono> },
                 { key: "target", title: INS.cols.target, width: 120, render: (_, r) => r.targetEnvironment || msg.common.empty },
                 { key: "st", title: INS.cols.status, width: 108, render: (_, r) => <StatusDot tone={r.status === "online" ? "success" : r.status === "offline" ? "error" : "neutral"}>{INS.status[r.status] ?? r.status}</StatusDot> },
@@ -438,10 +516,18 @@ export function NodesInspectionSection({ env }: { env: string }) {
               data={nodeRows}
               query={{ isLoading: false, isFetching: false, error: null, refetch: () => {} }}
               empty={{ title: INS.allGood }}
-            />
+            />}
+            <FormDrawer title={detail?.name ?? ""} size={480} open={!!detail} readOnly onClose={() => view.open("")} onSubmit={() => {}}>
+              {detail && <Descriptions columns={1} items={[
+                { label: INS.cols.address, value: <Mono>{detail.address}</Mono> },
+                { label: INS.cols.target, value: detail.targetEnvironment },
+                { label: INS.cols.status, value: INS.status[detail.status] ?? detail.status },
+                { label: INS.cols.detail, value: detail.detail },
+              ]} />}
+            </FormDrawer>
           </Card>
           <Card>
-            <CardHead title={INS.mastersTitle} line />
+            <CardHead title={INS.mastersTitle} sub={masterRows.length >= 100 && "≤ 100"} line />
             <DataTable<InspectReport["masterFindings"][number]>
               inset
               noFoot
