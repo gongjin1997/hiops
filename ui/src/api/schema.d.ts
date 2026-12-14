@@ -56,6 +56,19 @@ export interface AcceptanceSnapshot {
   waivers?: StepWaiver[];
 }
 
+export interface AccountCandidateItem {
+  description?: string;
+  disabled: boolean;
+  disabledReason?: string;
+  id: string;
+  name: string;
+}
+
+export interface AccountCandidateListResponse {
+  items: AccountCandidateItem[];
+  nextCursor?: string;
+}
+
 export interface AcknowledgeExternalEventsRequest {
   targetKey: string;
 }
@@ -368,6 +381,15 @@ export interface CreateChannelRequest {
   url?: string;
 }
 
+export interface CreateOpsAccountRequest {
+  authKind?: "os_user" | "password" | "ssh_key";
+  description?: string;
+  name: string;
+  /** @writeOnly */
+  secret?: string;
+  username: string;
+}
+
 export interface CreateProjectRequest {
   description?: string;
   forceReinstallServices?: string[];
@@ -627,6 +649,24 @@ export interface FailurePolicySpec {
 export interface FieldError {
   field: string;
   message: string;
+}
+
+export interface FileCollectRequest {
+  hosts: string[];
+  name?: string;
+  path: string;
+}
+
+export interface FileDispatchRequest {
+  confirmEnvironment?: string;
+  content?: string;
+  executeUser?: string;
+  group?: string;
+  hosts: string[];
+  mode?: number;
+  name?: string;
+  path: string;
+  policy?: OpsStepPolicy;
 }
 
 export interface GateViolation {
@@ -905,6 +945,18 @@ export interface OpsExecutionAccount {
   /** @writeOnly */
   secret?: string;
   username?: string;
+}
+
+export interface OpsStepPolicy {
+  batchSize?: number;
+  cancelOthersOnFailure?: boolean;
+  failureTolerancePercent?: number;
+  maxConcurrency?: number;
+  onFailure?: "fail" | "continue";
+  retryCount?: number;
+  retryIntervalSeconds?: number;
+  startAfterSeconds?: number;
+  timeoutSeconds?: number;
 }
 
 export interface OverviewAttention {
@@ -2564,6 +2616,9 @@ export interface APIPaths {
   "/environments/{project}/ops/accounts": {
     get: { operationId: "listOpsAccounts"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "createOpsAccount"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/ops/accounts/candidates": {
+    get: { operationId: "listOpsAccountCandidates"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/ops/accounts/{id}": {
     delete: { operationId: "deleteOpsAccount"; scope: "environment"; error: ErrorEnvelope };
