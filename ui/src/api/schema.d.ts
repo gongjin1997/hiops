@@ -426,6 +426,36 @@ export interface ConfigCenterItem {
   value?: string;
 }
 
+export interface ConfigItemCandidateItem {
+  description?: string;
+  disabled: boolean;
+  disabledReason?: string;
+  id: string;
+  key: string;
+  labelId: string;
+  labelName: string;
+  name: string;
+  type: string;
+}
+
+export interface ConfigItemCandidateListResponse {
+  items: ConfigItemCandidateItem[];
+  nextCursor?: string;
+}
+
+export interface ConfigLabelCandidateItem {
+  description?: string;
+  disabled: boolean;
+  disabledReason?: string;
+  id: string;
+  name: string;
+}
+
+export interface ConfigLabelCandidateListResponse {
+  items: ConfigLabelCandidateItem[];
+  nextCursor?: string;
+}
+
 export interface ConfirmInferredRequest {
   serviceName: string;
   targetKey: string;
@@ -2316,6 +2346,9 @@ export interface APIPaths {
     get: { operationId: "getEnvironmentsProjectConfigCenterItems"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsProjectConfigCenterItems"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{project}/config-center/items/candidates": {
+    get: { operationId: "listConfigCenterItemCandidates"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{project}/config-center/items/{id}": {
     delete: { operationId: "deleteEnvironmentsProjectConfigCenterItemsId"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "putEnvironmentsProjectConfigCenterItemsId"; scope: "environment"; error: ErrorEnvelope };
@@ -2329,6 +2362,9 @@ export interface APIPaths {
   "/environments/{project}/config-center/labels": {
     get: { operationId: "getEnvironmentsProjectConfigCenterLabels"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsProjectConfigCenterLabels"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/config-center/labels/candidates": {
+    get: { operationId: "listConfigCenterLabelCandidates"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/config-center/labels/{id}": {
     delete: { operationId: "deleteEnvironmentsProjectConfigCenterLabelsId"; scope: "environment"; error: ErrorEnvelope };
