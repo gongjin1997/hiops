@@ -31,6 +31,32 @@ function TargetStatus({ target, file }: Row) {
   return <StatusDot tone={execStatusTone(status)}>{msg.ops.execStatus[status] ?? T.hold}</StatusDot>;
 }
 
+function ReceiptInfo({ target, file }: Row) {
+  if (!file) {
+    if (target.status === "succeeded") return T.invalidReceipt;
+    const error = target.errorMessage;
+    return error && /[\\/]/.test(error) ? T.failed : error || msg.common.empty;
+  }
+  const range = file.range;
+  return <VStack gap={2}>
+    {range && <>
+      <span className={s.strong}>{range.mode === "tail"
+        ? T.tailSummary.replace("{bytes}", String(range.tailBytes)) : T.full}</span>
+      <HStack gap={4} className={s.muted}>
+        <span>{T.source.replace("{source}", String(range.sourceSize))}</span>
+        <span>{T.offset.replace("{offset}", String(range.offset))}</span>
+      </HStack>
+      {range.mode === "tail" && range.sourceSize < range.tailBytes && <span className={s.muted}>{T.short}</span>}
+    </>}
+    <HStack>
+      {range ? <span>{T.actual.replace("{bytes}", String(file.size))}</span> :
+        <span title={file.size + " B"}><Bytes value={file.size} /></span>}
+      <CopyText value={file.sha256} head={7} />
+    </HStack>
+    <span className={s.muted}><Time value={file.expiresAt} /></span>
+  </VStack>;
+}
+
 export function CollectionResults({ env, run, rows, controls }: {
   env: string; run: KernelRun; rows: Row[]; controls: (target: KernelRunTarget) => ReactNode;
 }) {
@@ -48,16 +74,13 @@ export function CollectionResults({ env, run, rows, controls }: {
   const columns: Column<Row>[] = [
     { key: "host", title: msg.ops.runs.detailPage.targetCols.target, render: (_, { target }) =>
       <span title={target.targetKey}><Mono>{target.targetKey}</Mono></span> },
-    { key: "status", title: msg.ops.runs.detailPage.targetCols.status, priority: 1, width: 130,
+    { key: "status", title: msg.ops.runs.detailPage.targetCols.status, priority: 1, width: 124, keepWidth: true, ellipsis: false,
       render: (_, row) => <TargetStatus {...row} /> },
     {
-      key: "digest", title: T.fileInfo, priority: 1, width: 254, ellipsis: false,
-      render: (_, { target, file }) => file ? <VStack gap={2}>
-        <HStack><span title={file.size + " B"}><Bytes value={file.size} /></span><CopyText value={file.sha256} head={7} /></HStack>
-        <span className={s.muted}><Time value={file.expiresAt} /></span>
-      </VStack> : target.errorMessage || msg.common.empty,
+      key: "digest", title: T.fileInfo, priority: 1, width: 260, ellipsis: false,
+      render: (_, row) => <ReceiptInfo {...row} />,
     },
-    { key: "ops", title: msg.ops.runs.cols.actions, width: 136, render: (_, { target, file }) => {
+    { key: "ops", title: msg.ops.runs.cols.actions, width: 112, render: (_, { target, file }) => {
       if (!file) return controls(target);
       if (!authorized) return T.denied;
       if (user.id !== run.actor) return T.ownerOnly;
@@ -127,7 +150,8 @@ function Download({ env, run, target, file, onDenied, onLarge, blocked }: {
       me?.error || nav?.error || execution?.error || !mayCollect(env, nav?.data)) return false;
     const row = collectionRows(env, run, current).find(r => r.target.id === target.id);
     return row?.target.targetKey === target.targetKey && row.file?.size === file.size &&
-      row.file.sha256 === file.sha256 && row.file.expiresAt === file.expiresAt;
+      row.file.sha256 === file.sha256 && row.file.expiresAt === file.expiresAt &&
+      JSON.stringify(row.file.range) === JSON.stringify(file.range);
   }
 
   async function save() {
