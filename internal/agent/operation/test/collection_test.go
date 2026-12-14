@@ -43,10 +43,10 @@ func TestCollectionCapabilityNeedsControlledRoot(t *testing.T) {
 				calls.Add(1)
 				version, account := r.Header.Get(agentproto.CollectionHeader), r.Header.Get(agentproto.CollectionUserHeader)
 				if tc.advertise {
-					if version != agentproto.CollectionVersion || account != a.Username {
+					if version != agentproto.CollectionVersion || account != a.Username || r.Header.Get(agentproto.CollectionStreamHeader) != agentproto.CollectionStreamVersion {
 						t.Error("identity declaration missing")
 					}
-				} else if version != "" || account != "" {
+				} else if version != "" || account != "" || r.Header.Get(agentproto.CollectionStreamHeader) != "" {
 					t.Error("advertised unavailable capability")
 				}
 				w.Write([]byte(`{"work":null}`))
@@ -161,5 +161,49 @@ func TestCollectionWireRejectsAmbiguousFields(t *testing.T) {
 		if _, err := operation.DecodeBasicOperationClaim(strings.NewReader(body)); err == nil {
 			t.Fatal("ambiguous collection work accepted")
 		}
+	}
+}
+
+func TestCollectionOldServerKeepsOriginalLimit(t *testing.T) {
+	u, err := user.Current()
+	if err != nil {
+		t.Fatal("missing test identity")
+	}
+	root := t.TempDir()
+	dir := filepath.Join(root, "fixture", "staging")
+	if os.MkdirAll(dir, 0700) != nil {
+		t.Fatal("workspace fixture")
+	}
+	file := filepath.Join(dir, "report")
+	if os.WriteFile(file, []byte("sample"), 0600) != nil {
+		t.Fatal("file fixture")
+	}
+	w := agentproto.OperationWork{Kind: agentproto.CollectionKind, ID: "target", Lease: strings.Repeat("c", 64), Application: "fixture", Environment: "staging", User: u.Username, Path: agentproto.CollectionRoot + "/report", Timeout: 120}
+	var puts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" {
+			if r.Header.Get(agentproto.CollectionStreamHeader) != agentproto.CollectionStreamVersion {
+				t.Error("missing capability request")
+			}
+			// Exact v1 binding, but no new server capability.
+			_ = json.NewEncoder(out).Encode(agentproto.OperationHeartbeatResponse{Status: "running", CollectionBinding: agentproto.CollectionBinding(w.ID, w.Application, w.Environment, w.User, w.Path)})
+			return
+		}
+		if r.Method != "PUT" || r.Header.Get(agentproto.CollectionStreamHeader) != "" {
+			t.Error("unnegotiated stream")
+		}
+		puts.Add(1)
+		out.WriteHeader(200)
+	}))
+	defer server.Close()
+	node := newTestAgent(Options{ExchangeRoot: root}, server.URL, server.Client())
+	if _, uploaded := node.ApplyBasicOperation(t.Context(), &w); !uploaded || puts.Load() != 1 {
+		t.Fatal("old server small upload rejected")
+	}
+	if os.Truncate(file, agentproto.CollectionMaxBytes+1) != nil {
+		t.Fatal("oversize fixture")
+	}
+	if out, uploaded := node.ApplyBasicOperation(t.Context(), &w); out.Success || uploaded || puts.Load() != 1 {
+		t.Fatal("old server received an oversized upload")
 	}
 }

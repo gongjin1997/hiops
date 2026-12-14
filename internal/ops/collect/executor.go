@@ -166,7 +166,7 @@ func (e Executor) Query(ctx context.Context, r execution.QueryRequest) (executio
 		case "canceled":
 			out = execution.QueryResult{Status: execution.StatusCancelled, Done: true, Message: "收集已取消"}
 		case "success":
-			if _, err := b.read(ctx, tx, e.Key); err != nil {
+			if _, err := b.read(ctx, tx, e.Key, nil); err != nil {
 				return err
 			}
 			info := Result{Size: b.Size, SHA256: b.Digest, ExpiresAt: b.Expires, Download: "/api/v1/environments/" + url.PathEscape(r.EnvID) + "/ops/file-collect/" + r.RunID + "/targets/" + r.TargetID + "/download"}

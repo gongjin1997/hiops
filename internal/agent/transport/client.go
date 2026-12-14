@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"hiops/internal/agentproto"
 )
 
 type Options struct {
@@ -127,6 +129,13 @@ func (c *Client) RequestHeaders(ctx context.Context, method, path, lease string,
 	for key, values := range headers {
 		for _, v := range values {
 			r.Header.Set(key, v)
+		}
+	}
+	// net/http does not infer a length for SectionReader. Only the
+	// negotiated collection PUT uses this exact, rewindable range.
+	if method == "PUT" && r.Header.Get(agentproto.CollectionStreamHeader) == agentproto.CollectionStreamVersion {
+		if part, ok := body.(*io.SectionReader); ok {
+			r.ContentLength = part.Size()
 		}
 	}
 	if path == "/agent/v1/claim" {

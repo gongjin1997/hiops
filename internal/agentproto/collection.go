@@ -13,12 +13,15 @@ import (
 // CollectionKind is distinct from legacy pushfile so an older agent cannot
 // silently ignore the identity and pre-read checks on a scoped collection.
 const (
-	CollectionKind       = "collectFile"
-	CollectionHeader     = "X-HiOPS-Collection"
-	CollectionVersion    = "exchange-user-v1"
-	CollectionUserHeader = "X-HiOPS-Collection-User"
-	CollectionRoot       = "/opt/hiops/files"
-	CollectionMaxBytes   = 8 << 20
+	CollectionKind           = "collectFile"
+	CollectionHeader         = "X-HiOPS-Collection"
+	CollectionVersion        = "exchange-user-v1"
+	CollectionUserHeader     = "X-HiOPS-Collection-User"
+	CollectionRoot           = "/opt/hiops/files"
+	CollectionMaxBytes       = 8 << 20 // unchanged for unnegotiated or inherited work
+	CollectionStreamHeader   = "X-HiOPS-Collection-Stream"
+	CollectionStreamVersion  = "frames-v1"
+	CollectionStreamMaxBytes = 1 << 30
 )
 
 var collectionAccountName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_.-]{0,63}$`)

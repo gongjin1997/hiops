@@ -457,7 +457,11 @@ func (a *agent) uploadBasicFile(ctx context.Context, file *os.File, w *agentprot
 		return basicFileError("源文件类型或大小不支持")
 	}
 	hash := sha256.New()
-	n, e := io.Copy(hash, io.NewSectionReader(file, 0, info.Size()))
+	var source io.Reader = io.NewSectionReader(file, 0, info.Size())
+	if w.Kind == agentproto.CollectionKind {
+		source = collectionSource{ctx, source}
+	}
+	n, e := io.Copy(hash, source)
 	if e != nil || n != info.Size() {
 		return basicFileError("未完整读取待收集的文件")
 	}
@@ -466,6 +470,15 @@ func (a *agent) uploadBasicFile(ctx context.Context, file *os.File, w *agentprot
 	for attempt := 0; attempt < 3; attempt++ {
 		response, e := a.RequestHeaders(ctx, "PUT", agentproto.OperationPrefix+w.ID+"/file", w.Lease, io.NewSectionReader(file, 0, info.Size()), headers)
 		if e == nil {
+			if headers.Get(agentproto.CollectionStreamHeader) != "" {
+				var receipt agentproto.OperationResult
+				err := json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&receipt)
+				response.Body.Close()
+				if err != nil || !receipt.Success || receipt.Canceled || receipt.FileUser != w.User || receipt.SHA256 != headers.Get("X-Content-Sha256") {
+					continue
+				}
+				return nil
+			}
 			response.Body.Close()
 			return nil
 		}

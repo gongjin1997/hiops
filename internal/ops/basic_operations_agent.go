@@ -227,6 +227,12 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteJSON(w, 200, map[string]any{"work": nil})
 			return
 		}
+		if collect.WantsStream(r) {
+			if err := collect.EnableStream(ctx, tx, a.project, id, job); err != nil {
+				httpx.InternalError(w, err)
+				return
+			}
+		}
 		work = agentproto.OperationWork{User: work.User, Path: work.Path, Timeout: 120}
 	}
 	stackStatus := strings.HasPrefix(fingerprint, stackStatusFingerprint)
@@ -485,6 +491,10 @@ func (s *Service) basicOperationFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.HasPrefix(c.fingerprint, collect.Prefix) {
+		if len(r.Header.Values(agentproto.CollectionStreamHeader)) > 0 {
+			s.receiveStream(w, r, tx, a, c, digest)
+			return
+		}
 		r.Body = http.MaxBytesReader(w, r.Body, agentproto.CollectionMaxBytes)
 		var out agentproto.OperationResult
 		err := collect.Receive(r, tx, s.CredentialKey, a.project, a.app, c.id, digest, func(result agentproto.OperationResult) error {
@@ -570,10 +580,13 @@ func (s *Service) heartbeatBasicOperation(w http.ResponseWriter, r *http.Request
 	}
 	reply := agentproto.OperationHeartbeatResponse{Status: effStatus}
 	if r.Header.Get(agentproto.CollectionHeader) != "" {
-		binding, err := collect.VerifyRead(r, tx, a.project, a.app, a.env, targetID)
+		binding, stream, err := collect.VerifyRead(r, tx, a.project, a.app, a.env, targetID)
 		if err != nil || effStatus != "running" {
 			httpx.Fail(w, http.StatusForbidden, "文件收集授权或节点绑定已失效")
 			return
+		}
+		if stream {
+			w.Header().Set(agentproto.CollectionStreamHeader, agentproto.CollectionStreamVersion)
 		}
 		reply.CollectionBinding = binding
 	}
@@ -865,4 +878,55 @@ func (s *Service) ExpireBasicJob(ctx context.Context) (bool, error) {
 		return false, e
 	}
 	return true, tx.Commit()
+}
+
+// receiveStream releases the claim transaction before reading the body.
+// The frozen locator remains durable even if the final receipt rolls back.
+func (s *Service) receiveStream(w http.ResponseWriter, r *http.Request, tx *sql.Tx, a basicNodeIdentity, c basicClaim, digest string) {
+	transfer, err := collect.PrepareStream(r, tx, s.CredentialKey, a.project, a.app, c.id, digest)
+	if err != nil {
+		httpx.Fail(w, 422, "收集流未协商或文件大小不受支持")
+		return
+	}
+	if err = tx.Rollback(); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, agentproto.CollectionStreamMaxBytes)
+	if err = transfer.Send(r.Context(), r.Body); err != nil {
+		if errors.Is(err, collect.ErrStreamStore) {
+			httpx.Fail(w, 503, "文件暂未存入，请重试")
+			return
+		}
+		httpx.Fail(w, 422, "文件流未通过核验")
+		return
+	}
+	finish, node, err := s.BasicAgentTx(r)
+	if err != nil {
+		httpx.RespondReleaseError(w, err)
+		return
+	}
+	defer finish.Rollback()
+	latest, err := LoadBasicClaim(r, finish, node)
+	if err != nil || node != a || latest.id != c.id || latest.job != c.job || latest.status != "running" || latest.fingerprint != c.fingerprint {
+		httpx.Fail(w, 409, "收集任务或租约已变化")
+		return
+	}
+	var out agentproto.OperationResult
+	err = transfer.Finalize(r, finish, func(result agentproto.OperationResult) error {
+		out = result
+		return completeBasicTarget(r.Context(), finish, latest, node.name, result)
+	})
+	if errors.Is(err, collect.ErrDenied) {
+		httpx.Fail(w, 409, "收集任务已取消或授权已失效")
+		return
+	}
+	if err == nil {
+		err = finish.Commit()
+	}
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, 200, out)
 }

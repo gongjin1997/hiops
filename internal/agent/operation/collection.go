@@ -24,6 +24,7 @@ func (a *agent) advertiseCollection(headers http.Header) {
 	root.Close()
 	headers.Set(agentproto.CollectionHeader, agentproto.CollectionVersion)
 	headers.Set(agentproto.CollectionUserHeader, account)
+	headers.Set(agentproto.CollectionStreamHeader, agentproto.CollectionStreamVersion)
 }
 
 func validCollectionWork(w *agentproto.OperationWork) bool {
@@ -49,6 +50,7 @@ func (a *agent) collectScopedFile(ctx context.Context, w *agentproto.OperationWo
 	headers := make(http.Header)
 	headers.Set(agentproto.CollectionHeader, agentproto.CollectionVersion)
 	headers.Set(agentproto.CollectionUserHeader, account)
+	headers.Set(agentproto.CollectionStreamHeader, agentproto.CollectionStreamVersion)
 	// Recheck the live lease, requester, account and exact path before
 	// opening any file. A bare heartbeat from an older server is insufficient.
 	check, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -63,10 +65,33 @@ func (a *agent) collectScopedFile(ctx context.Context, w *agentproto.OperationWo
 	if err != nil || ack.Status != "running" || ack.CollectionBinding != agentproto.CollectionBinding(w.ID, w.Application, w.Environment, account, w.Path) || ctx.Err() != nil {
 		return errCollectionScope
 	}
-	file, err := openCollectionFile(root, w)
+	// A pre-upgrade server only returns the original read binding. Never
+	// increase the file limit on the strength of our own advertisement.
+	limit := int64(agentproto.CollectionMaxBytes)
+	switch versions := res.Header.Values(agentproto.CollectionStreamHeader); {
+	case len(versions) == 0:
+		headers.Del(agentproto.CollectionStreamHeader)
+	case len(versions) == 1 && versions[0] == agentproto.CollectionStreamVersion:
+		limit = agentproto.CollectionStreamMaxBytes
+	default:
+		return errCollectionScope
+	}
+	file, err := openCollectionFile(root, w, limit)
 	if err != nil {
 		return errCollectionFile
 	}
 	defer file.Close()
-	return a.uploadBasicFile(ctx, file, w, headers, agentproto.CollectionMaxBytes)
+	return a.uploadBasicFile(ctx, file, w, headers, limit)
+}
+
+type collectionSource struct {
+	ctx    context.Context
+	source io.Reader
+}
+
+func (s collectionSource) Read(buf []byte) (int, error) {
+	if err := s.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return s.source.Read(buf)
 }

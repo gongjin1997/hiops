@@ -106,7 +106,7 @@ func (s *Service) downloadCollection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	service := collect.Executor{DB: s.ControlDB, Key: s.CredentialKey}
-	body, digest, err := service.Download(r.Context(), r.PathValue("project"), actor.ID, r.PathValue("run"), r.PathValue("target"))
+	file, err := service.Download(r.Context(), r.PathValue("project"), actor.ID, r.PathValue("run"), r.PathValue("target"))
 	switch {
 	case errors.Is(err, collect.ErrExpired):
 		httpx.Fail(w, http.StatusGone, "收集文件已失效")
@@ -115,11 +115,15 @@ func (s *Service) downloadCollection(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		httpx.InternalError(w, err)
 	default:
+		defer file.Close()
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("Content-Disposition", `attachment; filename="collection.bin"`)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-		w.Header().Set("ETag", `"`+digest+`"`)
-		_, _ = w.Write(body)
+		w.Header().Set("Content-Length", strconv.FormatInt(file.Size, 10))
+		w.Header().Set("ETag", `"`+file.Digest+`"`)
+		if err = file.Write(r.Context(), w); err != nil {
+			// Abort the transfer, never append a JSON body to a partial file.
+			panic(http.ErrAbortHandler)
+		}
 	}
 }

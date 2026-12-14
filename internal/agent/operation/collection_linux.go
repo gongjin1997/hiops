@@ -83,7 +83,7 @@ func trustedCollectionDir(dir *os.File) bool {
 
 // Resolve only below the verified directory. Reject mount crossings,
 // symlinks (including intermediate components), hard links, and non-files.
-func openCollectionFile(root *os.File, w *agentproto.OperationWork) (*os.File, error) {
+func openCollectionFile(root *os.File, w *agentproto.OperationWork, limit int64) (*os.File, error) {
 	rel := w.Application + "/" + w.Environment + "/" + strings.TrimPrefix(w.Path, agentproto.CollectionRoot+"/")
 	const resolve = unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV
 	// Validate directories without following links. Reopen the complete
@@ -109,7 +109,7 @@ func openCollectionFile(root *os.File, w *agentproto.OperationWork) (*os.File, e
 	}
 	file := os.NewFile(uintptr(fd), "collection")
 	var info unix.Stat_t
-	if unix.Fstat(fd, &info) != nil || info.Mode&unix.S_IFMT != unix.S_IFREG || info.Mode&0022 != 0 || info.Nlink != 1 || info.Uid != uint32(os.Geteuid()) || info.Size < 1 || info.Size > agentproto.CollectionMaxBytes {
+	if unix.Fstat(fd, &info) != nil || info.Mode&unix.S_IFMT != unix.S_IFREG || info.Mode&0022 != 0 || info.Nlink != 1 || info.Uid != uint32(os.Geteuid()) || info.Size < 1 || info.Size > limit {
 		file.Close()
 		return nil, errCollectionFile
 	}
