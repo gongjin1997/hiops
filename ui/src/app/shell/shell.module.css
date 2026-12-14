@@ -12,11 +12,30 @@
   white-space: nowrap; overflow: hidden; }
 .crumb a { color: var(--hi-color-text-tertiary); }
 .crumb a:hover { color: var(--hi-color-text); }
-.crumbText { flex: none; }
+.crumbText { min-width: 0; max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
 .crumbSep { color: var(--hi-color-border-hover); flex: none; }
-.crumbCurrent { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--hi-color-text); font-size: var(--hi-font-size);
+.crumbCurrent { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--hi-color-text); font-size: var(--hi-font-size);
   line-height: var(--hi-line-height); font-weight: 600; }
-.spacer { flex: 1 1 auto; min-width: var(--hi-space-8); }
+.spacer { display: flex; align-items: center; justify-content: flex-end; flex: 1 1 0%; min-width: var(--hi-size-control); container-type: inline-size; }
+.siteButton { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: var(--hi-size-control); min-width: var(--hi-size-control);
+  max-width: min(100%, 344px); padding: 0 var(--hi-space-8); border: 0; border-radius: var(--hi-radius); background: transparent;
+  cursor: pointer; color: var(--hi-color-text-secondary); white-space: nowrap; font: inherit; }
+.siteButton:hover, .siteButton[aria-expanded="true"] { background: var(--hi-color-nav-hover); color: var(--hi-color-text); }
+.siteButton svg { flex: none; }
+.siteAlert { color: var(--hi-color-warning); }
+.siteName, .siteZone { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.siteName { color: var(--hi-color-text); font-weight: 500; max-width: 180px; }
+.siteZone { flex: none; max-width: 124px; border-left: 1px solid var(--hi-color-border-strong); margin-left: 2px;
+  padding-left: var(--hi-space-8); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
+@container (width < 212px) { .siteZone { display: none; } }
+@container (width < 96px) { .siteName { display: none; } }
+.siteDetails { width: min(320px, calc(100vw - 40px)); max-height: calc(100dvh - 92px); overflow: auto; overflow-wrap: anywhere; }
+.siteHeading { display: flex; align-items: center; justify-content: space-between; }
+.siteFields { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: var(--hi-space-8); margin: var(--hi-space-12) 0; }
+.siteFields dt { color: var(--hi-color-text-tertiary); }
+.siteFields dd { margin: 0; }
+.siteHint, .siteFields small { display: block; font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text-secondary); }
+.siteHint { border-top: 1px solid var(--hi-color-split); margin-top: var(--hi-space-12); padding-top: var(--hi-space-8); }
 .search { display: flex; align-items: center; gap: var(--hi-space-8); width: 240px; flex: none; height: var(--hi-size-control);
   padding: 0 var(--hi-space-8) 0 11px; border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius);
   background: var(--hi-color-bg-container); color: var(--hi-color-text-tertiary); cursor: text; font: inherit; text-align: left;
@@ -80,7 +99,12 @@
 @keyframes hi-progress { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
 
 /* ---------- 响应式（3.8） ---------- */
+@media (min-width: 992px) and (max-width: 1199px) {
+  .account .accountName { display: none; }
+}
 @media (max-width: 991px) {
+  .account .accountName { max-width: 64px; }
+  .crumbCurrent { flex: initial; min-width: 0; }
   .sidebar, .collapsed .sidebar { display: none; }
   .main, .collapsed .main { left: 0; }
   .brand { width: auto; }
@@ -89,12 +113,22 @@
   .crumbText, .crumbSep, .crumb a { display: none; }
 }
 @media (max-width: 767px) {
-  .logo span { display: none; }
+  .header { gap: var(--hi-space-8); padding-inline: var(--hi-space-8); }
+  .brand, .tools { gap: 0; }
+  .logo span, .account .accountName, .account svg { display: none; }
+  .account { padding: 0; justify-content: center; }
+  .crumb { padding: 0; }
+  .spacer { min-width: 40px; }
+  .header button, .siteHeading button { min-width: 40px; height: 40px; }
+}
+@media (max-width: 559px) {
+  .header { gap: var(--hi-space-2); padding-inline: var(--hi-space-4); }
+  .header button:focus-visible { outline-offset: -2px; }
 }
 
 /* 抽屉里的导航（窄屏） */
 .drawerNav { padding: var(--hi-space-8); }
-.drawerNav .sidebar { position: static; width: auto; padding: 0; }
+.drawerNav .sidebar { display: block; position: static; width: auto; padding: 0; }
 
 /* 账号菜单第一行、帮助菜单里的对话框 */
 .whoLine { padding: 2px 0; color: var(--hi-color-text); }

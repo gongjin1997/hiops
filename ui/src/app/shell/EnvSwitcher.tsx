@@ -125,7 +125,7 @@ export function EnvSwitcher({ env, platform, canManage }: { env: string | undefi
       open={open}
       onOpenChange={(v) => { setOpen(v); if (v) setActive(Math.max(0, list.findIndex((e) => e.id === env))); }}
       trigger="click"
-      placement="bottomRight"
+      placement="bottom"
       arrow={false}
       content={panel}
       styles={{ container: { padding: 0 } }}

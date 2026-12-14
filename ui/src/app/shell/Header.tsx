@@ -9,6 +9,7 @@ import { Logo } from "@/components/Logo/Logo";
 import { IconButton, Kbd } from "@/components/IconButton/IconButton";
 import { authApi, useBootstrapInfo, type Actor } from "@/lib/auth";
 import { formatTime, orEmpty } from "@/lib/format";
+import { SiteInfo } from "./SiteInfo";
 import { EnvSwitcher } from "./EnvSwitcher";
 import type { Crumb } from "@/lib/page/meta";
 import { NAV } from "../nav";
@@ -91,7 +92,7 @@ export function Header({ crumbs, homeHref, env, platform, production, user, canM
           </Tooltip>
         )}
       </nav>
-      <div className={s.spacer} />
+      <div className={s.spacer}><SiteInfo /></div>
       <button type="button" className={s.search} onClick={onOpenSearch} aria-label={H.search} aria-keyshortcuts={isMac ? "Meta+K" : "Control+K"}>
         <Search size={16} aria-hidden />
         <span>{H.search}</span>
