@@ -40,7 +40,9 @@ function mount(permissions: string[], serve?: (url: URL, method: string) => Resp
     if (custom) return custom;
     if (url.pathname === base) return response({ items: [item], total: 1, page: 1, pageSize: 20 });
     if (url.pathname === path) return response(item);
-    if (url.pathname === tpl) return response({ id: "t", name: "模板", steps: [{ ...first, name: "原有" }] });
+    if (url.pathname === tpl + "/versions") return response({ templateId: "t", currentVersion: "v1",
+      revision: "read", items: [{ version: "v1", revision: "read", current: true }] });
+    if (url.pathname === tpl) return response({ id: "t", version: "v1", revision: "read", name: "模板", steps: [{ ...first, name: "原有" }] });
     if (url.pathname.endsWith("/step-types")) return response({ items: [
       { type: "startStep", displayName: "流程控制项" },
       { type: "script", inputFields: [{ key: "scriptId", type: "string", choice: "source" }] },
@@ -148,7 +150,7 @@ it("每次插入均以修订展开，第二组不引用第一组，禁用、策�
   await insert();
   await waitFor(() => expect(screen.getAllByText("来自组件 两步组件 第 3 版")).toHaveLength(4));
   expect(history.filter(r => r.url.pathname === base).every(r => r.url.searchParams.get("usableOnly")==="true")).toBe(true);
-  await click("保存模板");
+  await click("保存模板"); await click("确认保存");
   await waitFor(() => expect(writes()).toHaveLength(3));
   expect(writes().slice(0, 2).map(x => x.body)).toEqual([{ revision: 3 }, { revision: 3 }]);
   expect(writes()[2].body).toMatchObject({ steps: [{...first, name:"原有"}, expansion(1)[0], { ...expansion(1)[1], name:"仅改第一份" }, ...expansion(2)] });
@@ -183,7 +185,7 @@ it("切换环境后旧展开响应不能进入新模板", async () => {
   let release!: (r: Response) => void;
   const pending = new Promise<Response>(done => { release = done; });
   const router = mount([write], u => u.pathname.endsWith("/expand") ? pending :
-    u.pathname.includes("/b/deploy/templates/t") ? response({ id: "t", name: "乙模板", steps: [] }) : undefined, "templates/t/edit");
+    u.pathname.endsWith("/b/deploy/templates/t") ? response({ id: "t", name: "乙模板", version: "v1", revision: "other", steps: [] }) : undefined, "templates/t/edit");
   await steps();
   await insert();
   await act(() => router.navigate("/console/env/b/apps/templates/t/edit"));

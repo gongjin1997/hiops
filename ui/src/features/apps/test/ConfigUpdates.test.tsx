@@ -46,9 +46,11 @@ async function open(initial: TemplateStep, opts: Options = {}) {
     if (method === "PUT") sent.push(JSON.parse(String(init.body)).steps[0]);
     const reply = opts.reply?.(url, method);
     if (reply) return reply;
+    if (path.endsWith("/templates/t/versions")) return Response.json({ templateId: "t", currentVersion: "v1",
+      revision: "read", items: [{ version: "v1", revision: "read", current: true }] });
     if (path.endsWith("/step-types")) return page(opts.types ?? [schema]);
     if (path.endsWith("/deploy/components/c")) return Response.json({ ...sourceComponent, steps: [initial] });
-    if (path.endsWith("/deploy/templates/t")) return Response.json({ id: "t", name: "配置模板", version: "v1",
+    if (path.endsWith("/deploy/templates/t")) return Response.json({ id: "t", name: "配置模板", version: "v1", revision: "read",
       parameters: params, steps: [sent.at(-1) ?? initial], readOnly: opts.readOnly });
     if (path.endsWith("/labels/candidates")) return page([label]);
     if (path.endsWith("/items/candidates")) return page([a, b, unknown]);
@@ -152,7 +154,7 @@ it("先选标签再按标签检索参数，游标翻页去重，未知项禁用�
   await screen.findAllByText(M.blank);
   expect(sent.length).toBe(0);
   change(await input(), crypto.randomUUID());
-  await click("保存模板"); await writes();
+  await click("保存模板"); await click("确认保存"); await writes();
   expect(updateRows(sent[0])?.[0]?.pid).toBe(b.id);
   expect(seen.some(u => u.searchParams.get("cursor") === "next" && u.searchParams.get("q") === "参数")).toBe(true);
   expect(seen.filter(u => u.pathname.includes("/config-center/")).every(u => u.pathname.endsWith("/candidates"))).toBe(true);
@@ -170,7 +172,7 @@ it("取消和重选同一项保留草稿，改选须确认并清本行，其他�
   edit(); await pick(b); await click(M.replace);
   expect((await input()).value.length === 0 && screen.getByLabelText<HTMLInputElement>(rev).value === "").toBe(true);
   change(await input(), crypto.randomUUID());
-  await click("保存模板"); await writes();
+  await click("保存模板"); await click("确认保存"); await writes();
   const rows = updateRows(sent[0]);
   expect(rows?.[0].pid === b.id && rows[1]?.value === false && rows[1]?.revision === 0).toBe(true);
   expect(sent[0].sourceComponent?.revision).toBe(sourceComponent.revision);
@@ -181,7 +183,7 @@ it("重复项保持原序，保存拒绝可跳修订，修改新值不误清修�
   await open(step(old, { ...draft(), value: 0 }), { reply: (_, method) => method === "PUT" ? error(422) : undefined });
   await input();
   expect(row().getByText(/最终采用/).textContent?.includes("2")).toBe(true);
-  await click("保存模板"); await writes();
+  await click("保存模板"); await click("确认保存"); await writes();
   const rows = updateRows(sent[0]);
   expect(rows?.length === 2 && rows[0].value === old.value && rows[1].value === 0).toBe(true);
   fireEvent.click(await screen.findByRole("button", { name: /configs\[0\]\.revision/ }));
@@ -267,7 +269,7 @@ it("对象编辑取消保留原结构，新增属性后保留嵌套、开关和�
   const added = crypto.randomUUID();
   change(screen.getByLabelText(M.propValue + "3"), added);
   await click(M.apply);
-  await click("保存模板"); await writes();
+  await click("保存模板"); await click("确认保存"); await writes();
   expect(updateRows(sent[0])?.[0].value === JSON.stringify({ child: { off: false }, n: 0, extra: added })).toBe(true);
 });
 
@@ -276,7 +278,7 @@ it("主机列表没有资产读取权时不请求主机，不覆盖既有内容"
   await open(step({ ...draft(), type: "hosts", value: old }), { reply: u =>
     u.pathname.endsWith("/items/candidates") ? page([{ ...a, type: "hosts" }]) : undefined });
   await screen.findByText(M.noHosts);
-  await click("保存模板"); await writes();
+  await click("保存模板"); await click("确认保存"); await writes();
   expect(!seen.some(u => u.pathname.endsWith("/hosts")) && updateRows(sent[0])?.[0].value === old).toBe(true);
 });
 
@@ -290,7 +292,7 @@ it("只允许选择真实主机，以主机名和地址生成列表，不带其�
   fireEvent.click(await screen.findByLabelText("选择 " + host.hostName));
   await click("确定");
   await click(M.apply);
-  await click("保存模板"); await writes();
+  await click("保存模板"); await click("确认保存"); await writes();
   expect(updateRows(sent[0])?.[0].value === JSON.stringify([{ hostName: host.hostName, ip: host.address }])).toBe(true);
 });
 
@@ -306,7 +308,7 @@ it("变量只列非敏感标量，取消替换保留原稿", async () => {
   await choose(); await click("取消");
   expect((await input()).value === old.value).toBe(true);
   await choose(); await click(M.confirmNew); await screen.findByText(M.manual);
-  await click("保存模板"); await writes();
+  await click("保存模板"); await click("确认保存"); await writes();
   expect(updateRows(sent[0])?.[0].value === "${flag}").toBe(true);
 });
 
@@ -325,7 +327,7 @@ it("多目标核对读取后续页，默认不提交修订，同名旧目标不�
   await open(step(draft(), { ...v, value: 0 }), { reply: u =>
     u.pathname.endsWith("/items/candidates") ? u.searchParams.has("cursor") ? page([b]) : page([a], "second") : undefined });
   await input();
-  await click("保存模板"); await writes();
+  await click("保存模板"); await click("确认保存"); await writes();
   expect(seen.some(u => u.searchParams.get("cursor") === "second" && u.searchParams.get("limit") === "200")).toBe(true);
   const item = updateRows(sent[0])?.[1];
   expect(!!item && item.pid === b.id && !("revision" in item) && item.value === 0).toBe(true);

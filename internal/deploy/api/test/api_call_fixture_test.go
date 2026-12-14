@@ -163,6 +163,9 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 		return none, nil
 	case has("FROM config_items"):
 		return singleAPI(true)
+	case has("SELECT (SELECT payload FROM deploy_template_versions WHERE id=$1") && has("SELECT payload FROM deploy_templates WHERE family='dp_appmodel_t' AND id=$1"):
+		id := arg(1).(string)
+		return singleAPI(c.docs["versions/"+id], c.docs[id])
 	case has("SELECT payload FROM deploy_"):
 		b, ok := c.docs[arg(1).(string)]
 		if !ok {
@@ -175,7 +178,12 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 		}
 		target := r.Steps[0].Targets[0]
 		return singleAPI(target.ID == arg(1) && int64(target.AttemptCount) == arg(2) && target.Status == execution.StatusRunning)
-	case has("SELECT id FROM exec_runs WHERE env_id="):
+	case has("SELECT id FROM exec_runs WHERE env_id=$1 AND idempotency_key IN ($2,$3) LIMIT 1"):
+		if arg(1) == r.EnvID && (arg(2) == r.IdempotencyKey || arg(3) == r.IdempotencyKey) {
+			return singleAPI(r.ID)
+		}
+		return none, nil
+	case has("SELECT id FROM exec_runs WHERE env_id=$1 AND idempotency_key=$2"):
 		if arg(1) == r.EnvID && arg(2) == r.IdempotencyKey {
 			return singleAPI(r.ID)
 		}
@@ -215,7 +223,9 @@ func (c *apiConn) ExecContext(_ context.Context, q string, args []driver.NamedVa
 	has := func(s string) bool { return strings.Contains(q, s) }
 	r := &c.run
 	switch {
-	case has("INSERT INTO deploy_"):
+	case has("INSERT INTO deploy_template_versions("), has("UPDATE deploy_template_versions SET payload=$2 WHERE id=$1"):
+		c.docs["versions/"+str(1)] = arg(2).([]byte)
+	case has("INSERT INTO deploy_"), has("UPDATE deploy_templates SET payload=$2 WHERE family='dp_appmodel_t' AND id=$1"):
 		c.docs[str(1)] = arg(2).([]byte)
 	case has("INSERT INTO exec_runs"):
 		*r = execution.Run{ID: str(1), EnvID: str(2), Kind: str(3), Name: str(4), SourceRef: str(6), Actor: str(8), ActorType: str(9), Status: str(10), IdempotencyKey: str(13)}

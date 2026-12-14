@@ -176,6 +176,9 @@ func PersistModelFields(ctx context.Context, tx *sql.Tx, app, actor, id string, 
 	var previousSteps []contract.Document
 	model := contract.Document{"amId": id, "appId": app, "appName": app, "createDate": now, "createBy": actor, "deployNum": "0"}
 	if update {
+		if err := guardTemplateVersion(ctx, tx, app, "", false, id); err != nil {
+			return err
+		}
 		model, err = contract.FindDocument(ctx, tx, contract.ModelFamily, id, "amId", app, false)
 		if errors.Is(err, sql.ErrNoRows) {
 			return contract.ModelError("模板不存在或不可编辑")
@@ -294,6 +297,9 @@ func (s Service) delete(r *http.Request, in contract.Document) (contract.Reply, 
 		return contract.Reply{}, err
 	}
 	defer tx.Rollback()
+	if err := guardTemplateVersion(ctx, tx, app, "", true, ids...); err != nil {
+		return contract.Reply{}, err
+	}
 	var foreign bool
 	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM deploy_templates
 	WHERE family='dp_appmodel_t' AND id=ANY($1) AND payload->>'appId' IS DISTINCT FROM $2)`, pq.Array(ids), app).Scan(&foreign)

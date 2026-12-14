@@ -6,7 +6,7 @@ import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { Card } from "@/components/Card/Card";
 import { DataTable, NameLink, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { Mono, Person, Time } from "@/components/Display/Display";
+import { Person, Time } from "@/components/Display/Display";
 import { useConfirm } from "@/components/Overlay/Confirm";
 import { StatusDot } from "@/components/Status/Status";
 import { CardTabs } from "@/components/Tabs/Tabs";
@@ -16,7 +16,10 @@ import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId
 import { useListState } from "@/lib/list";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
-import { appsKeys, executeStackAction, useRunGroups, useStacks, useTemplates, type DeployStack } from "../api";
+import { appsKeys, executeStackAction, useRunGroups, useStacks, type DeployStack } from "../api";
+import { Bindings } from "../versions/Bindings";
+import { deployHref } from "../versions/requests";
+import L from "../versions/messages.json";
 import { runStatusTone } from "../util";
 
 const S = msg.apps.stacks;
@@ -33,10 +36,8 @@ export function StacksPage({ tab = "app" }: { tab?: "app" | "run-groups" }) {
   const list = useListState({ filterKeys: ["status"] });
 
   const stacks = useStacks(env);
-  const templates = useTemplates(env);
-  const runGroups = useRunGroups(env);
-
-  const tplNameMap = useMemo(() => new Map((templates.data ?? []).map((t) => [t.id, `${t.name} · ${t.version || "1.0.0"}`])), [templates.data]);
+  const canRead = !perms.error && perms.has("deploy.template:read");
+  const runGroups = useRunGroups(env, canRead && tab === "run-groups");
   const rgNameMap = useMemo(() => new Map((runGroups.data ?? []).map((g) => [g.id, g.name])), [runGroups.data]);
 
   const act = useAction(
@@ -69,12 +70,12 @@ export function StacksPage({ tab = "app" }: { tab?: "app" | "run-groups" }) {
     },
     {
       key: "tpl",
-      title: S.cols.template,
-      render: (_, r) => {
-        if (r.runGroupId) return rgNameMap.get(r.runGroupId) ?? <Mono>{r.runGroupId}</Mono>;
-        if (r.templateId) return tplNameMap.get(r.templateId) ?? <Mono>{r.templateId}</Mono>;
-        return msg.common.empty;
-      },
+      title: tab === "app" ? L.version : S.cols.template,
+      priority: 1,
+      render: (_, r) => <>
+        {r.runGroupId && <strong>{rgNameMap.get(r.runGroupId) || L.group}</strong>}
+        <Bindings env={env} stack={r} />
+      </>,
     },
     { key: "svc", title: S.cols.service, width: 140, render: (_, r) => r.serviceName || msg.common.empty },
     {
@@ -93,8 +94,12 @@ export function StacksPage({ tab = "app" }: { tab?: "app" | "run-groups" }) {
         <RowActions
           actions={[
             { key: "detail", label: S.detail, onClick: () => navigate(envHref(env, `apps/stacks/${enc(r.id)}`)) },
-            canExec && r.templateId
-              ? { key: "again", label: S.deployAgain, onClick: () => navigate(envHref(env, `apps/stacks/new?templateId=${enc(r.templateId ?? "")}`)) }
+            canExec && canRead && r.templateId && r.templateVersion
+              ? { key: "again", label: S.deployAgain, onClick: () => navigate(deployHref(env, r.templateId ?? "", r.templateVersion ?? "")) }
+              : false,
+            canExec && canRead && r.templateId && !r.templateVersion
+              ? { key: "choose", label: L.chooseNew, onClick: () => navigate(envHref(env,
+                "apps/stacks/new?templateId=" + enc(r.templateId ?? "") + "&chooseVersion=1")) }
               : false,
             canExec && (r.status === "failed" || r.status === "cancelled")
               ? {

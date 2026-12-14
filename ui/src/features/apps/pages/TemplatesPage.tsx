@@ -14,15 +14,14 @@ import { Tag } from "@/components/Status/Status";
 import { CardTabs } from "@/components/Tabs/Tabs";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { usePermissions } from "@/lib/auth";
-import { envHref, useRequiredEnvId } from "@/lib/env";
+import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
-import { useAction } from "@/lib/query/action";
+import { errorText, useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
 import {
   appsKeys,
   createRunGroup,
   executeRunGroup,
-  exportTemplate,
   importTemplate,
   saveAsTemplate,
   useRunGroups,
@@ -32,8 +31,14 @@ import {
   type RunGroupMember,
 } from "../api";
 import { parameterError } from "../parameters";
-import { groupPreview, nextMemberKey, removeMember, renameMember } from "../groupGraph";
+import { nextMemberKey, removeMember, renameMember } from "../groupGraph";
 import { GroupDiagram } from "../sections/GroupDiagram";
+import { useConfirm } from "@/components/Overlay/Confirm";
+import { isApiError } from "@/lib/request/errors";
+import { MemberVersion, StoredGroup, useGroupPreview } from "../versions/GroupVersions";
+import { downloadVersion } from "../versions/VersionControls";
+import { deployHref, hasCommon, hasRevision, product, useAppId, useIntent, validVersion } from "../versions/requests";
+import V from "../versions/messages.json";
 import L from "../groupText.json";
 import s from "../apps.module.css";
 
@@ -41,15 +46,21 @@ const T = msg.apps.templates;
 
 export function TemplatesPage({ tab = "basic" }: { tab?: "basic" | "run-groups" }) {
   const env = useRequiredEnvId();
-  return <EnvironmentTemplates key={env} env={env} tab={tab} />;
+  const app = useAppId(env);
+  return <EnvironmentTemplates key={JSON.stringify([env, app])} env={env} tab={tab} />;
 }
 
 function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-groups" }) {
   const navigate = useNavigate();
   const perms = usePermissions(env);
   const { message } = AntdApp.useApp();
-  const canWrite = perms.has("deploy.template:write");
-  const canExec = perms.has("deploy.stack:execute");
+  const confirm = useConfirm();
+  const prod = productionConfirmMeta(useCurrentEnvironment().env, env);
+  const copyIntent = useIntent();
+  const groupIntent = useIntent();
+  const execIntent = useIntent();
+  const canWrite = !perms.error && perms.has("deploy.template:write");
+  const canExec = !perms.error && perms.has("deploy.stack:execute");
   const list = useListState();
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -72,12 +83,20 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
   const [execForm] = Form.useForm<{ name?: string; serviceName?: string }>();
 
   const doSaveAs = useAction(
-    (v: { name: string; version?: string; description?: string }) => saveAsTemplate(env, saveAsTarget?.id ?? "", v),
+    async (v: { name: string; version?: string; description?: string }) => {
+      if (!canWrite || !saveAsTarget?.version || !hasRevision(saveAsTarget.revision) || hasCommon(saveAsTarget.steps))
+        throw new Error(V.unverified);
+      const { id, version, revision } = saveAsTarget;
+      const saved = await saveAsTemplate(env, id, v, { version, revision }, copyIntent.key(env, id, version, revision, v));
+      if (!saved?.id || saved.id === id || product(saved)) throw new Error(V.invalidResponse);
+      return saved;
+    },
     {
       invalidate: [appsKeys.templates(env)],
       success: T.savedAs,
       errorToast: false,
       onSuccess: (created) => {
+        copyIntent.reset();
         setSaveAsTarget(null);
         navigate(envHref(env, `apps/templates/${enc(created.id)}/edit`));
       },
@@ -90,10 +109,17 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
     errorToast: false,
   });
 
-  const doCreateGroup = useAction(() => createRunGroup(env, { name: rgName.trim(), description: rgDesc.trim(), members: rgMembers }), {
-    invalidate: [appsKeys.runGroups(env)],
+  const doCreateGroup = useAction(async () => {
+    const body = { name: rgName.trim(), description: rgDesc.trim(), members: rgMembers };
+    const group = await createRunGroup(env, body, groupIntent.key(env, body));
+    if (!group?.id) throw new Error(V.invalidResponse);
+    return group;
+  }, {
+    errorToast: false,
+    invalidate: [appsKeys.runGroups(env), ...rgMembers.map(m => appsKeys.template(env, m.templateId))],
     success: T.groupCreated,
     onSuccess: () => {
+      groupIntent.reset();
       setRgOpen(false);
       setRgName("");
       setRgDesc("");
@@ -101,25 +127,21 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
     },
   });
 
-  const doExecGroup = useAction((v: { name?: string; serviceName?: string }) => executeRunGroup(env, execTarget?.id ?? "", v), {
-    invalidate: [appsKeys.stacks(env)],
-    success: T.groupExecuted,
+  const doExecGroup = useAction(async (v: { name?: string; serviceName?: string; confirmEnvironment?: string }) => {
+    if (!canExec || !execTarget?.id) throw new Error(V.unavailable);
+    const result = await executeRunGroup(env, execTarget.id, v, execIntent.key(env, execTarget.id, v));
+    if (!result?.id) throw new Error(V.invalidResponse);
+    return result;
+  }, {
+    invalidate: [appsKeys.stacks(env), ...(execTarget?.members ?? []).map(m => appsKeys.template(env, m.templateId))],
+    success: V.accepted,
+    errorToast: false,
     onSuccess: (stack) => {
+      execIntent.reset();
       setExecTarget(null);
       navigate(envHref(env, `apps/stacks/${enc(stack.id)}`));
     },
   });
-
-  const handleExport = async (tpl: DeployTemplate) => {
-    const res = await exportTemplate(env, tpl.id);
-    const blob = new Blob([JSON.stringify(res, null, 2)], { type: "application/json;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${tpl.name}-${tpl.version || "v1"}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
 
   const handleImportFile = async (file: File | undefined) => {
     if (!canWrite || !file || doImport.isPending) return;
@@ -161,7 +183,7 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
       title: T.cols.name,
       render: (_, r) => <NameLink to={envHref(env, `apps/templates/${enc(r.id)}/edit`)}>{r.name}</NameLink>,
     },
-    { key: "ver", title: T.cols.version, width: 112, render: (_, r) => <Mono>{r.version || "1.0.0"}</Mono> },
+    { key: "ver", title: V.current + T.cols.version, width: 112, render: (_, r) => <Mono>{r.version || msg.common.empty}</Mono> },
     {
       key: "src",
       title: T.cols.source,
@@ -178,33 +200,35 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
       render: (_, r) => (
         <RowActions
           actions={[
-            canExec
-              ? { key: "dep", label: T.deploy, onClick: () => navigate(envHref(env, `apps/stacks/new?templateId=${enc(r.id)}`)) }
+            canExec && r.version && !hasCommon(r.steps)
+              ? { key: "dep", label: T.deploy, onClick: () => navigate(deployHref(env, r.id, r.version)) }
               : false,
             {
               key: "edit",
               label: r.readOnly || r.sourceVersionId || !canWrite ? T.view : T.edit,
               onClick: () => navigate(envHref(env, `apps/templates/${enc(r.id)}/edit`)),
             },
-            canWrite
+            canWrite && !!r.version && hasRevision(r.revision) && !hasCommon(r.steps)
               ? {
                   key: "saveAs",
                   label: T.saveAs,
                   onClick: () => {
                     doSaveAs.reset();
-                    saveAsForm.setFieldsValue({ name: `${r.name}-copy`, version: r.version || "1.0.0", description: r.description ?? "" });
+                    saveAsForm.setFieldsValue({ name: `${r.name}-copy`, version: r.version, description: r.description ?? "" });
                     setSaveAsTarget(r);
                   },
                 }
               : false,
-            { key: "exp", label: T.export, onClick: () => void handleExport(r) },
+            { key: "exp", label: T.export, onClick: () => void downloadVersion(env, r.id, r.version, r.revision ?? "").catch(err => message.error(errorText(err))) },
           ]}
         />
       ),
     },
   ];
 
-  const preview = useMemo(() => groupPreview(rgMembers, templates.data ?? []), [rgMembers, templates.data]);
+  const preview = useGroupPreview(env, rgOpen ? rgMembers : []);
+  const initial = templates.data?.[0];
+  const newMember = (key: string) => ({ key, templateId: initial?.id ?? "", dependsOn: [] });
   const groupCols: Column<RunGroup>[] = [
     { key: "name", title: T.groupCols.name, render: (_, r) => (
       <button type="button" className="hi-link" onClick={() => setDetailId(r.id)}>{r.name}</button>
@@ -224,6 +248,7 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
                   key: "exec",
                   label: T.execute,
                   onClick: () => {
+                    doExecGroup.reset();
                     execForm.resetFields();
                     setExecTarget(r);
                   },
@@ -235,7 +260,8 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
     },
   ];
 
-  const submitGroup = async () => {
+  const submitGroup = () => {
+    if (!canWrite || doCreateGroup.isPending) return;
     if (!rgName.trim()) {
       setRgTried(true);
       return;
@@ -244,12 +270,16 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
       void message.error(T.groupNeedMember);
       return;
     }
-    const problem = preview.find(col => col.error);
+    if (preview.loading || preview.invalid || rgMembers.some(m => !m.templateVersion)) {
+      void message.error(preview.loading ? V.loading : V.readFailed);
+      return;
+    }
+    const problem = preview.columns.find(col => col.error);
     if (problem) {
       void message.error(problem.label + " · " + problem.error);
       return;
     }
-    await doCreateGroup.mutateAsync();
+    doCreateGroup.mutate();
   };
 
   return (
@@ -320,7 +350,8 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
                     setRgName("");
                     setRgTried(false);
                     setRgDesc("");
-                    setRgMembers([{ key: "m1", templateId: templates.data?.[0]?.id ?? "", dependsOn: [] }]);
+                    doCreateGroup.reset();
+                    setRgMembers([newMember("m1")]);
                     setRgOpen(true);
                   }}
                 >
@@ -348,11 +379,14 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
         onClose={() => setSaveAsTarget(null)}
         onSubmit={() => { if (canWrite && saveAsTarget) saveAsForm.submit(); }}
       >
-        <Form form={saveAsForm} layout="vertical" onFinish={v => doSaveAs.mutate(v)}>
-          <Form.Item name="name" label={T.saveAsName} rules={[{ required: true }]}>
+        <Form form={saveAsForm} layout="vertical" disabled={doSaveAs.isPending}
+          onFinish={v => { if (!doSaveAs.isPending) doSaveAs.mutate(v); }}>
+          <Form.Item name="name" label={T.saveAsName} rules={[{ required: true, whitespace: true },
+            { validator: (_, v?: string) => v?.trim() === saveAsTarget?.name.trim() ? Promise.reject(new Error(V.nameRequired)) : Promise.resolve() }]}>
             <Input />
           </Form.Item>
-          <Form.Item name="version" label={T.saveAsVersion}>
+          <Form.Item name="version" label={T.saveAsVersion}
+            rules={[{ validator: (_, value?: string) => !value || validVersion(value) ? Promise.resolve() : Promise.reject(new Error(V.invalid)) }]}>
             <Input />
           </Form.Item>
           <Form.Item name="description" label={T.saveAsDesc}>
@@ -363,17 +397,19 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
 
       <FormDrawer open={!!detail} title={detail?.name || L.title} readOnly size={720}
         onClose={() => setDetailId(undefined)} onSubmit={() => setDetailId(undefined)}>
-        {detail && <GroupDiagram key={detail.id} columns={groupPreview(detail.members ?? [], templates.data ?? [], true)} />}
+        {detail && <StoredGroup key={detail.id} env={env} members={detail.members ?? []} />}
       </FormDrawer>
       <FormDrawer
-        open={rgOpen}
+        open={rgOpen && canWrite}
+        error={doCreateGroup.error ? errorText(doCreateGroup.error) : undefined}
         title={T.groupTitle}
         size={720}
         submitting={doCreateGroup.isPending}
         onClose={() => setRgOpen(false)}
         onSubmit={() => void submitGroup()}
       >
-        <VStack gap={16}>
+        <VStack gap={16} inert={doCreateGroup.isPending}>
+          <Notice>{V.groupRule}</Notice>
           <Field label={T.groupName} required error={rgTried && !rgName.trim() ? msg.common.fieldRequired(T.groupName) : undefined}>
             <Input value={rgName} status={rgTried && !rgName.trim() ? "error" : undefined} onChange={(e) => setRgName(e.target.value)} />
           </Field>
@@ -387,7 +423,7 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
               size="small"
               icon={<Plus size={14} />}
               onClick={() =>
-                setRgMembers((prev) => [...prev, { key: nextMemberKey(prev), templateId: templates.data?.[0]?.id ?? "", dependsOn: [] }])
+                setRgMembers((prev) => [...prev, newMember(nextMemberKey(prev))])
               }
             >
               {T.groupAddMember}
@@ -407,11 +443,12 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
                   value={mem.templateId || undefined}
                   placeholder={T.groupMemberTemplate}
                   onChange={(tid) => {
-                    const tpl = (templates.data ?? []).find((x) => x.id === tid);
-                    setRgMembers((prev) => prev.map((x, i) => (i === idx ? { ...x, templateId: tid, name: tpl?.name } : x)));
+                    setRgMembers((prev) => prev.map((x, i) => (i === idx ? { ...x, templateId: tid, templateVersion: undefined } : x)));
                   }}
-                  options={(templates.data ?? []).map((t) => ({ value: t.id, label: `${t.name} (${t.version || "1.0.0"})` }))}
+                  options={(templates.data ?? []).map((t) => ({ value: t.id, label: t.name }))}
                 />
+                <MemberVersion env={env} member={mem} onChange={value => setRgMembers(prev =>
+                  prev.map((m, i) => i === idx ? { ...m, templateVersion: value } : m))} />
                 <Button
                   size="small"
                   type="text"
@@ -421,6 +458,8 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
                   onClick={() => setRgMembers((prev) => removeMember(prev, idx))}
                 />
               </HStack>
+              {isApiError(doCreateGroup.error) && doCreateGroup.error.fieldErrors.filter(f => f.field.startsWith("members[" + idx + "]"))
+                .map(f => <Notice type="error" key={f.field}>{f.message}</Notice>)}
               <Select
                 mode="multiple"
                 placeholder={T.groupMemberDepends}
@@ -430,7 +469,7 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
               />
             </div>
           ))}
-          {!!preview.length && <GroupDiagram columns={preview} onSelect={idx => {
+          {preview.loading ? <Notice>{V.loading}</Notice> : !!preview.columns.length && <GroupDiagram columns={preview.columns} onSelect={idx => {
             const row = memberRows.current[idx];
             row?.scrollIntoView({ block: "nearest" });
             row?.querySelector("input")?.focus({ preventScroll: true });
@@ -439,17 +478,21 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
       </FormDrawer>
 
       <FormModal
-        open={execTarget !== null}
+        open={canExec && execTarget !== null}
+        error={doExecGroup.error ? errorText(doExecGroup.error) : undefined}
         title={execTarget ? T.execGroupTitle(execTarget.name) : ""}
         submitText={T.execute}
         submitting={doExecGroup.isPending}
         onClose={() => setExecTarget(null)}
-        onSubmit={async () => {
-          const v = await execForm.validateFields();
-          await doExecGroup.mutateAsync(v);
-        }}
+        onSubmit={() => execForm.submit()}
       >
-        <Form form={execForm} layout="vertical">
+        {execTarget && <StoredGroup env={env} members={execTarget.members ?? []} />}
+        <Form form={execForm} layout="vertical" disabled={doExecGroup.isPending} onFinish={async v => {
+          if (!canExec || doExecGroup.isPending || !execTarget) return;
+          if (prod.isProd && !await confirm({ title: T.execGroupTitle(execTarget.name),
+            content: V.groupRule, okText: T.execute, ...prod.confirmProps })) return;
+          doExecGroup.mutate({ ...v, confirmEnvironment: prod.confirmEnvironment });
+        }}>
           <Form.Item name="name" label={T.execStackName}>
             <Input />
           </Form.Item>

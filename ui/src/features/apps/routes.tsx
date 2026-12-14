@@ -21,6 +21,8 @@ export function Component() {
       <Route path="templates/run-groups" element={<RequirePerm any={READ_TPL}><TemplatesPage tab="run-groups" /></RequirePerm>} />
       <Route path="templates/new" element={<RequirePerm any={WRITE_TPL}><TemplateEditorPage /></RequirePerm>} />
       <Route path="templates/:id/edit" element={<RequirePerm any={READ_TPL}><TemplateEditorPage /></RequirePerm>} />
+      <Route path="templates/:id/versions/:version" element={<RequirePerm any={READ_TPL}><TemplateEditorPage /></RequirePerm>} />
+      <Route path="templates/:id/versions/:version/revisions/:revision" element={<RequirePerm any={READ_TPL}><TemplateEditorPage /></RequirePerm>} />
       <Route path="components" element={<RequirePerm any={READ_TPL}><ComponentsPage /></RequirePerm>} />
       <Route path="stacks" element={<RequirePerm any={READ_STACK}><StacksPage tab="app" /></RequirePerm>} />
       <Route path="stacks/app" element={<RequirePerm any={READ_STACK}><StacksPage tab="app" /></RequirePerm>} />

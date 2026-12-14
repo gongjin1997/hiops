@@ -1,0 +1,2 @@
+.select { min-width: 10rem; max-width: 14rem; font-variant-numeric: tabular-nums; }
+.binding { display: flex; align-items: center; gap: var(--hi-space-8); flex-wrap: wrap; overflow-wrap: anywhere; }
