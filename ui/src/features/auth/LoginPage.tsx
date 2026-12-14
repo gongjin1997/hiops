@@ -1,5 +1,6 @@
 // 登录与首次改密（DESIGN.md 7.9）：
-// - 登录：登录名、密码（可显示）、撑满的大号主按钮；配置了单点登录时下面是“或”和“使用单点登录”。
+// - 布局：宽度 ≥ 1024 时左侧是动画（D31，stage/），右侧是标志和表单；更窄时只有表单一列。动画在切换步骤时不重播。
+// - 登录：登录名、密码（可显示）、撑满的大号主按钮；配置了单点登录时下面是“或”和“使用单点登录”。不写“第一次登录”之类的说明。
 // - 双因素：第二步在同一张卡片里，6 位验证码或恢复码；返回第一步时登录名保留。
 // - 首次改密与密码过期：用临时密码登录后 /me 返回须改密，前端只放行这一页；保存后服务端结束全部会话，回到登录页并提示。
 // 登录成功后按返回地址跳转（2.8，只接受同源白名单路径）。
@@ -16,6 +17,7 @@ import { PasswordRules, passwordValid } from "@/components/Password/PasswordRule
 import { api } from "@/lib/request/client";
 import { isApiError } from "@/lib/request/errors";
 import { authApi, safeReturnTo, type Me, type SsoProvider } from "@/lib/auth";
+import { LoginStage } from "./stage/LoginStage";
 import s from "./auth.module.css";
 
 const T = msg.auth;
@@ -23,19 +25,13 @@ const T = msg.auth;
 type Step = "login" | "mfa" | "password";
 type NoticeState = { type: "error" | "success" | "warning"; text: string } | null;
 
-function Frame({ children, help }: { children: ReactNode; help?: ReactNode }) {
+/** 表单卡片和卡片下方的辅助说明（只有改密步骤有）。 */
+function Card({ children, help }: { children: ReactNode; help?: ReactNode }) {
   return (
-    <main className={s.canvas}>
-      <div className={s.column}>
-        <div className={s.brand}>
-          <Logo size={48} />
-          <h1 className={s.product}>{msg.common.product}</h1>
-          <p className={s.subtitle}>{T.subtitle}</p>
-        </div>
-        <section className={s.card}>{children}</section>
-        {help && <div className={s.help}>{help}</div>}
-      </div>
-    </main>
+    <>
+      <section className={s.card}>{children}</section>
+      {help && <div className={s.help}>{help}</div>}
+    </>
   );
 }
 
@@ -105,16 +101,15 @@ export function LoginPage() {
     finish();
   };
 
+  let body: ReactNode;
   if (session.isLoading) {
-    return (
-      <Frame>
+    body = (
+      <Card>
         <div className={s.checking} role="status" aria-label={T.checking}><Spin /></div>
-      </Frame>
+      </Card>
     );
-  }
-
-  if (step === "password") {
-    return (
+  } else if (step === "password") {
+    body = (
       <PasswordStep
         username={username}
         expired={expired}
@@ -134,43 +129,57 @@ export function LoginPage() {
         }}
       />
     );
-  }
-
-  if (step === "mfa") {
-    return (
+  } else if (step === "mfa") {
+    body = (
       <MfaStep
         onBack={() => { setNotice(null); setStep("login"); }}
         onSubmit={async (code) => {
-          const body = { username, password: secret.current.password, ...code };
-          const r = secret.current.ldap ? await authApi.ldapLogin(body) : await authApi.login(body);
+          const req = { username, password: secret.current.password, ...code };
+          const r = secret.current.ldap ? await authApi.ldapLogin(req) : await authApi.login(req);
           afterLogin(r, username);
+        }}
+      />
+    );
+  } else {
+    body = (
+      <LoginStep
+        username={username}
+        notice={notice}
+        sso={sso.data}
+        onSubmit={async (name, password, ldap) => {
+          setUsername(name);
+          secret.current = { password, ldap };
+          try {
+            const r = ldap ? await authApi.ldapLogin({ username: name, password }) : await authApi.login({ username: name, password });
+            afterLogin(r, name);
+          } catch (e) {
+            if (isApiError(e) && e.status === 401 && e.body.mfaRequired) {
+              setNotice(null);
+              setStep("mfa");
+              return;
+            }
+            secret.current.password = "";
+            setNotice({ type: "error", text: loginError(e) });
+          }
         }}
       />
     );
   }
 
   return (
-    <LoginStep
-      username={username}
-      notice={notice}
-      sso={sso.data}
-      onSubmit={async (name, password, ldap) => {
-        setUsername(name);
-        secret.current = { password, ldap };
-        try {
-          const r = ldap ? await authApi.ldapLogin({ username: name, password }) : await authApi.login({ username: name, password });
-          afterLogin(r, name);
-        } catch (e) {
-          if (isApiError(e) && e.status === 401 && e.body.mfaRequired) {
-            setNotice(null);
-            setStep("mfa");
-            return;
-          }
-          secret.current.password = "";
-          setNotice({ type: "error", text: loginError(e) });
-        }
-      }}
-    />
+    <main className={s.canvas}>
+      <LoginStage active={!session.isLoading} />
+      <div className={s.panel}>
+        <div className={s.column}>
+          <div className={s.brand}>
+            <Logo size={48} />
+            <h1 className={s.product}>{msg.common.product}</h1>
+            <p className={s.subtitle}>{T.subtitle}</p>
+          </div>
+          {body}
+        </div>
+      </div>
+    </main>
   );
 }
 
@@ -196,7 +205,7 @@ function LoginStep({ username, notice, sso, onSubmit }: {
   };
 
   return (
-    <Frame help={T.help.map((line) => <p key={line}>{line}</p>)}>
+    <Card>
       {notice && <div className={s.notice}><Notice type={notice.type}>{notice.text}</Notice></div>}
       <Form form={form} layout="vertical" requiredMark={false} initialValues={{ username }} onFinish={(v) => void submit(v)}>
         <Form.Item name="username" label={T.username} rules={[{ required: true, whitespace: true, message: T.usernameRequired }]}>
@@ -223,7 +232,7 @@ function LoginStep({ username, notice, sso, onSubmit }: {
           )}
         </>
       )}
-    </Frame>
+    </Card>
   );
 }
 
@@ -247,7 +256,7 @@ function MfaStep({ onBack, onSubmit }: { onBack: () => void; onSubmit: (code: { 
   };
 
   return (
-    <Frame>
+    <Card>
       <h2 className={s.cardTitle}>{recovery ? T.recoveryTitle : T.mfaTitle}</h2>
       <p className={s.cardDesc}>{recovery ? T.recoveryDesc : T.mfaDesc}</p>
       {error && <div className={s.notice}><Notice type="error">{error}</Notice></div>}
@@ -267,7 +276,7 @@ function MfaStep({ onBack, onSubmit }: { onBack: () => void; onSubmit: (code: { 
         <LinkButton onClick={onBack}>{T.backToLogin}</LinkButton>
         <LinkButton onClick={() => { setRecovery(!recovery); setError(""); }}>{recovery ? T.useTotp : T.useRecovery}</LinkButton>
       </div>
-    </Frame>
+    </Card>
   );
 }
 
@@ -302,7 +311,7 @@ function PasswordStep({ username, expired, prefill, onDone, onLogout }: {
   };
 
   return (
-    <Frame
+    <Card
       help={
         <>
           <p>{T.afterSave}</p>
@@ -349,6 +358,6 @@ function PasswordStep({ username, expired, prefill, onDone, onLogout }: {
         </Form.Item>
         <Button className={s.submit} type="primary" size="large" htmlType="submit" block loading={busy}>{T.saveNew}</Button>
       </Form>
-    </Frame>
+    </Card>
   );
 }

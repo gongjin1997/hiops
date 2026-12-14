@@ -1,8 +1,8 @@
-/* 登录与首次改密（DESIGN.md 7.9，P9）：没有外壳，画布上居中一列，宽 400；不到 480 宽时卡片去掉边框和阴影。 */
-.canvas {
-  min-height: 100vh; display: flex; justify-content: center; background: var(--hi-color-bg-layout);
-  padding: var(--hi-space-48) var(--hi-space-16);
-}
+/* 登录与首次改密（DESIGN.md 7.9，P9）：没有外壳。
+   宽度 ≥ 1024：左侧动画（D31，stage/），右侧白色表单栏，标志和表单左对齐、垂直居中，表单不再套卡片边框；
+   更窄：画布上居中一列，宽 400；不到 480 宽时卡片去掉边框和阴影。页面自己滚动（body 不滚动）。 */
+.canvas { height: 100%; overflow: auto; background: var(--hi-color-bg-layout); }
+.panel { min-height: 100%; display: flex; justify-content: center; padding: var(--hi-space-48) var(--hi-space-16); }
 .column { width: 100%; max-width: calc(var(--hi-space-48) * 8 + var(--hi-space-16)); display: flex; flex-direction: column; align-items: center; }
 .brand { display: flex; flex-direction: column; align-items: center; margin-top: var(--hi-space-48); text-align: center; }
 .product { margin: var(--hi-space-12) 0 0; font-size: var(--hi-font-size-stat); line-height: var(--hi-line-height-stat); font-weight: 600; color: var(--hi-color-text); }
@@ -23,6 +23,18 @@
 .help { margin: var(--hi-space-24) 0 0; text-align: center; color: var(--hi-color-text-secondary); }
 .help p { margin: 0; }
 .checking { display: flex; justify-content: center; padding: var(--hi-space-24) 0; }
+
+@media (min-width: 64em) {
+  .canvas { display: grid; grid-template-columns: minmax(0, 1fr) clamp(calc(var(--hi-space-48) * 10), 36vw, calc(var(--hi-space-48) * 12)); }
+  .panel {
+    align-items: center; padding: var(--hi-space-48); background: var(--hi-color-bg-container);
+    border-left: 1px solid var(--hi-color-border);
+  }
+  .column { align-items: stretch; }
+  .brand { align-items: flex-start; margin-top: 0; text-align: left; }
+  .card { padding: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent; }
+  .help { text-align: left; }
+}
 @media (max-width: 29.99em) {
   .card { border: 0; box-shadow: none; background: transparent; padding: var(--hi-space-16) 0; }
   .brand { margin-top: var(--hi-space-16); }

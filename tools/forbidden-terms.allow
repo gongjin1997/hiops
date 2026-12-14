@@ -9,6 +9,7 @@ internal/migrate/previous/** * # 一次性升级包与脱敏迁移样本，P8-04
 # 第三方上游版权声明与锁文件随机哈希巧合命中（按迁移对照第 1 节逐条登记）
 licenses/openjdk8-service-keys/UBUNTU-COPYRIGHT.txt 1 # 上游 OpenJDK 8 第三方版权声明原文，不可篡改
 ui/package-lock.json 5,7,19,21 # npm 锁文件随机 SHA-512 完整性摘要巧合命中，无实际词义
+internal/web/dist/assets/scene-*.js 27 # 登录页动画分块（D31）里 three.js 自带的模糊着色器名巧合命中，无实际词义；源码 ui/src 仍逐条检查
 
 # 冻结的历史迁移 DDL（保持历史迁移校验和不变，禁止改动；由 v134–v141 迁移改名/删除，P8-04 整理基线快照后删除）
 internal/store/legacy_tables.go 15,17,18,31 # 集中存放冻结历史迁移 DDL 与迁移重命名使用的旧表名、旧列名与旧环境 schema 前缀常量（AST 守卫禁止业务运行时引用），P8-04 删除

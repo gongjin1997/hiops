@@ -1,5 +1,28 @@
 // 登录与首次改密（DESIGN.md 7.9）。
 export const auth = {
+  // 左侧动画（D31）：三幕说明、基础服务和产品的名称。产品名称和一句话说明取自汉得官网。
+  stage: {
+    label: "Hand Infra 团队搭建基础服务，汉得产品建在上面，再服务用户",
+    steps: [
+      { title: "搭建基础服务", desc: "计算、数据库、对象存储、网络和容器集群，由 Hand Infra 团队交付和维护" },
+      { title: "构建汉得产品", desc: "H-ZERO、飞搭、鲲苍等产品部署在这套基础服务上" },
+      { title: "服务用户", desc: "持续交付、监控和运维，让产品稳定地服务用户" },
+    ],
+    infra: { compute: "计算", database: "数据库", storage: "对象存储", network: "网络", cluster: "容器集群" },
+    products: {
+      hzero: { name: "H-ZERO", desc: "企业级 PaaS 平台" },
+      feida: { name: "飞搭", desc: "低代码平台" },
+      kuncang: { name: "鲲苍", desc: "基础架构管理平台" },
+      hai: { name: "H-AI", desc: "AI 中台" },
+      hone: { name: "H-ONE", desc: "融合数据平台" },
+      jeestar: { name: "集星獭", desc: "iPaaS 集成平台" },
+      kingpaas: { name: "零衍", desc: "身份门户平台" },
+      hmdp: { name: "HMDP", desc: "主数据平台" },
+      onekeeper: { name: "行狼", desc: "监控运维平台" },
+      hippius: { name: "海马汇", desc: "数字移动平台" },
+    },
+    layers: { users: "用户", products: "汉得产品", infra: "基础服务" },
+  },
   subtitle: "汉得基础架构 · Hand Infra OPS",
   username: "登录名",
   password: "密码",
@@ -11,7 +34,6 @@ export const auth = {
   ssoNamed: (name: string) => `使用${name}登录`,
   ldapMode: "目录账号登录",
   localMode: "返回本地账号登录",
-  help: ["第一次登录请用管理员给你的临时密码，登录后设置新密码。", "忘记密码请联系平台管理员重设。"],
   badCredentials: "登录名或密码不正确",
   badCredentialsLeft: (n: number) => `登录名或密码不正确，还可以再试 ${n} 次`,
   locked: "尝试次数过多，请 15 分钟后再试，或联系平台管理员解锁",

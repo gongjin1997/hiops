@@ -1,4 +1,5 @@
 // 把设计稿渲染成 docs/design/ 下的 PNG。页面稿的视口是 1440 × 900，与 DESIGN.md 的设计基准一致；两张标注图另设画布尺寸。
+// 登录的两张（17、25）是实现截图，由 login-shots.cjs 生成（D31）。
 // 用法：PLAYWRIGHT_MODULE=… CHROME_BIN=… node docs/design/mockups/render.cjs [稿件名…]
 const path = require("node:path");
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
@@ -9,10 +10,9 @@ const pages = [
   ["builder", "07-builder-library"], ["builder-props", "08-builder-step"], ["stack-new", "09-stack-new"],
   ["run-log", "10-stack-run"], ["hosts", "11-hosts"], ["env-detail", "12-env-members"],
   ["overlay-drawer", "13-drawer"], ["overlay-confirm", "14-confirm"], ["env-switch", "15-env-switch"],
-  ["search", "16-search"], ["login", "17-login"], ["components", "18-components", true],
+  ["search", "16-search"], ["components", "18-components", true],
   ["approvals", "19-approvals"], ["change", "20-change"], ["run-group", "21-run-group"],
   ["inspection", "22-node-inspection"], ["hosts-hex", "23-hosts-honeycomb"], ["deploy-fleet", "24-deploy-fleet"],
-  ["login-password", "25-login-password"],
   ["anatomy", "layout-shell", false, [1840, 1060]], ["patterns", "layout-patterns", false, [1760, 1140]],
 ];
 
