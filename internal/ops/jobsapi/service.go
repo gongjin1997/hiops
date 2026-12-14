@@ -22,6 +22,7 @@ import (
 	"hiops/internal/iam/perm"
 	"hiops/internal/keyring"
 	"hiops/internal/openapi"
+	"hiops/internal/ops/collect"
 	"hiops/internal/store"
 )
 
@@ -43,6 +44,8 @@ func init() {
 			},
 		},
 		Operations: map[string]openapi.OperationOverride{
+			"POST /environments/{project}/ops/file-collect":                                {SuccessStatus: "202", ResponseSchema: "ExecutionRun", Description: "按主机受理收集。仅目标输出含已验证摘要和下载路径时可取回文件。"},
+			"GET /environments/{project}/ops/file-collect/{run}/targets/{target}/download": {Description: "限本环境原发起人在回执确认后 24 小时内下载。成功返回 application/octet-stream，目标不可用时返回 404，过期返回 410。"},
 			"GET /environments/{project}/ops/accounts/candidates": {
 				Summary:         "查询本环境执行账号候选列表",
 				QueryParameters: accountCandidateQueryParams(),
@@ -111,6 +114,10 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, spec, h)
 	}
 	base := "/environments/{project}/ops"
+	if s.ExecutionService != nil && s.ExecutionService.Registry != nil {
+		s.ExecutionService.Registry.MustRegister(collect.Executor{DB: s.ControlDB, Key: s.CredentialKey})
+	}
+	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/file-collect/{run}/targets/{target}/download", Permission: perm.PermOpsCollectExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", OperationID: "downloadOpsCollectedFile", Summary: "下载本人在当前环境收集且仍有效的目标文件"}, s.downloadCollection)
 
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/file-dispatch", Permission: perm.PermOpsDispatchExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "ops", OperationID: "dispatchOpsFile", Summary: "经统一执行内核向目标主机分发文件", Request: FileDispatchRequest{}}, s.handleFileDispatch)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/commands", Permission: perm.PermOpsCommandExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "ops", OperationID: "executeOpsCommand", Summary: "经统一执行内核在目标主机执行已批准脚本命令"}, s.handleExecuteCommand)
@@ -324,33 +331,7 @@ func (s *Service) handleFileCollect(w http.ResponseWriter, r *http.Request) {
 		httpx.FailFields(w, fe.List())
 		return
 	}
-	envID := r.PathValue("project")
-	name := strings.TrimSpace(req.Name)
-	if name == "" {
-		name = "文件收集:" + req.Path
-	}
-	inp, _ := json.Marshal(map[string]any{"hosts": req.Hosts, "path": req.Path})
-	run, err := s.ExecutionService.CreateRun(r.Context(), execution.CreateRunRequest{
-		EnvID:     envID,
-		Kind:      execution.KindOpsJob,
-		Name:      name,
-		Actor:     actor.ID,
-		ActorType: actor.SubjectType,
-		Steps: []execution.StepSpec{{
-			Key:          "file-collect",
-			Name:         name,
-			ExecutorType: "startStep",
-			Input:        inp,
-		}},
-	})
-	if err != nil {
-		httpx.Fail(w, http.StatusConflict, err.Error())
-		return
-	}
-	_, _ = s.ExecutionService.AdvanceRun(r.Context(), run.ID)
-	run, _ = s.ExecutionService.GetRun(r.Context(), envID, run.ID)
-	s.recordEnvAudit(r.Context(), envID, actor, "ops.file_collect.create", run.ID, map[string]any{"path": req.Path, "hosts": req.Hosts})
-	httpx.WriteJSON(w, http.StatusAccepted, run)
+	s.startCollection(w, r, actor, req)
 }
 
 func (s *Service) handleListOpsJobs(w http.ResponseWriter, r *http.Request) {

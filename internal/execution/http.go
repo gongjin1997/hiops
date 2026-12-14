@@ -121,6 +121,12 @@ func (s *Service) handleCreateRun(w http.ResponseWriter, r *http.Request) {
 	if !httpx.DecodeLimit(w, r, &req, 2<<20) {
 		return
 	}
+	for _, st := range req.Steps {
+		if strings.TrimSpace(st.ExecutorType) == OpsCollectType || strings.TrimSpace(req.Kind) == KindOpsJob && strings.TrimSpace(st.Key) == "file-collect" {
+			httpx.FailField(w, "steps", "文件收集必须从运维收集入口提交")
+			return
+		}
+	}
 	project := r.PathValue("project")
 	req.EnvID = project
 	req.Actor = actor.ID

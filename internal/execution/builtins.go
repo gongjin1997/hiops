@@ -154,6 +154,8 @@ func (b baseBuiltinExecutor) Descriptor() ExecutorDescriptor {
 	}
 }
 
+const OpsCollectType = "opsFileCollect"
+
 type startStepExecutor struct {
 	baseBuiltinExecutor
 }
@@ -162,10 +164,16 @@ func (e startStepExecutor) Validate(_ context.Context, _ json.RawMessage) error 
 func (e startStepExecutor) ExpandTargets(_ context.Context, req ExpandRequest) ([]TargetSpec, error) {
 	return []TargetSpec{{Kind: TargetExternal, Key: "control:" + req.StepKey, ServiceName: req.ServiceName}}, nil
 }
-func (e startStepExecutor) Dispatch(_ context.Context, _ DispatchRequest) (DispatchResult, error) {
+func (e startStepExecutor) Dispatch(_ context.Context, req DispatchRequest) (DispatchResult, error) {
+	if legacyCollection(req.StepKey, req.StepInput) {
+		return DispatchResult{Done: true, Status: StatusFailed, Message: "旧收集请求没有可核对的主机文件，请重新提交"}, nil
+	}
 	return DispatchResult{Done: true, Status: StatusSucceeded, Message: "控制步骤已完成"}, nil
 }
-func (e startStepExecutor) Query(_ context.Context, _ QueryRequest) (QueryResult, error) {
+func (e startStepExecutor) Query(_ context.Context, req QueryRequest) (QueryResult, error) {
+	if legacyCollection(req.StepKey, req.StepInput) {
+		return QueryResult{Done: true, Status: StatusFailed, Message: "旧收集请求没有可核对的主机文件，请重新提交"}, nil
+	}
 	return QueryResult{Done: true, Status: StatusSucceeded, Message: "控制步骤已完成"}, nil
 }
 func (e startStepExecutor) Cancel(_ context.Context, _ CancelRequest) error        { return nil }
@@ -314,4 +322,12 @@ func (e delegatedStepExecutor) RevokeCleanup(ctx context.Context, req CancelRequ
 		return nil
 	}
 	return e.adapter.Cleanup(ctx, e.desc.Type, req)
+}
+
+func legacyCollection(key string, input json.RawMessage) bool {
+	if key != "file-collect" {
+		return false
+	}
+	var fields map[string]json.RawMessage
+	return json.Unmarshal(input, &fields) == nil && fields["path"] != nil && fields["hosts"] != nil
 }

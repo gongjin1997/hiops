@@ -1,6 +1,7 @@
 package observe_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -9,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -504,20 +506,8 @@ func TestOverviewExecutionTrendAndDailyFailuresU01Postgres(t *testing.T) {
 			t.Fatalf("unexpected real stack response: %+v", stack)
 		}
 
-		var opsRun struct {
-			ID     string `json:"id"`
-			Status string `json:"status"`
-		}
-		h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/ops/file-collect", envID), map[string]any{
-			"name":  "u01-real-ops-collect",
-			"hosts": []string{"host-u01"},
-			"path":  "/var/log/u01.log",
-		}, http.StatusAccepted, &opsRun)
-		if opsRun.ID == "" || opsRun.Status != execution.StatusSucceeded {
-			t.Fatalf("unexpected real ops file-collect response: %+v", opsRun)
-		}
-		// 202 only acknowledges submission. Verify both persisted executions and
-		// their terminal steps. File collection currently only runs a control step.
+		opsRun := u01CollectWithReceipt(t, h, envID, envDB)
+		// Re-read both terminal executions after the actual file receipt.
 		for id, kind := range map[string]string{stack.ExecutionRunID: execution.KindTemplate, opsRun.ID: execution.KindOpsJob} {
 			var run execution.Run
 			h.API(http.MethodGet, "/api/v1/environments/"+envID+"/executions/"+id, nil, http.StatusOK, &run)
@@ -534,6 +524,7 @@ func TestOverviewExecutionTrendAndDailyFailuresU01Postgres(t *testing.T) {
 
 		ov, _ := u01GetOverview(t, h, envID, "days=7&timezone=UTC")
 		tot, done, fail := u01SumDays(ov.Days)
+		t.Logf("real API stack and collection total=%d done=%d failed=%d", tot, done, fail)
 		if tot != 2 || done != 2 || fail != 0 {
 			t.Errorf("real API stack + ops job 7d sum got total=%d done=%d failed=%d, want 2/2/0", tot, done, fail)
 		}
@@ -584,4 +575,89 @@ func TestOverviewExecutionTrendAndDailyFailuresU01Postgres(t *testing.T) {
 			t.Errorf("env-scoped legacy 7d sum got total=%d done=%d failed=%d, want 8/4/4", tot, done, fail)
 		}
 	})
+}
+
+// Keep the original stack, environment and counts. The transport job is
+// evidence of the same operation, not an extra standalone execution.
+func u01CollectWithReceipt(t *testing.T, h *sampleproduct.ClusterHarness, envID string, envDB *sql.DB) execution.Run {
+	t.Helper()
+	local := *h
+	local.T = t
+	local.EnvID = envID
+	local.Agents = nil
+	local.StartRealAgents(1)
+	node := local.Agents[0]
+	account := sampleproduct.CurrentOSUser(t)
+	base := "/api/v1/environments/" + envID + "/ops"
+	local.API("POST", base+"/accounts", map[string]any{"name": "u01-service", "username": account, "authKind": "os_user"}, 201, nil)
+	dir := filepath.Join(node.ExchangeDir, local.EnvServer().LegacyAppID(), node.Environment, "collect")
+	sample := []byte("u01 synthetic exchange record\n")
+	if os.MkdirAll(dir, 0700) != nil || os.WriteFile(filepath.Join(dir, "report.txt"), sample, 0600) != nil {
+		t.Fatal("cannot prepare private agent fixture")
+	}
+	body := map[string]any{"name": "u01-real-ops-collect", "hosts": []string{node.Name}, "path": "/opt/hiops/files/collect/report.txt", "executeUser": account}
+	var run execution.Run
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		response := local.DoRaw("POST", base+"/file-collect", body, nil)
+		if response.StatusCode == 409 {
+			// The first authenticated operation poll can follow the online heartbeat.
+			var rejection struct{ Error struct{ Code string } }
+			err := json.NewDecoder(response.Body).Decode(&rejection)
+			response.Body.Close()
+			if err != nil || rejection.Error.Code != "GATE_UNSATISFIED" {
+				t.Fatal("unrelated collection rejection")
+			}
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+		err := json.NewDecoder(response.Body).Decode(&run)
+		response.Body.Close()
+		if err != nil || response.StatusCode != 202 || run.ID == "" || run.Kind != execution.KindOpsJob {
+			t.Fatalf("collection submission HTTP %d", response.StatusCode)
+		}
+		break
+	}
+	if run.ID == "" {
+		t.Fatal("missing agent capability")
+	}
+	engine := local.Server.ExecutionService()
+	for !execution.IsTerminalStatus(run.Status) && time.Now().Before(deadline) {
+		if _, err := engine.AdvanceRun(t.Context(), run.ID); err != nil {
+			t.Fatal(err)
+		}
+		local.API("GET", "/api/v1/environments/"+envID+"/executions/"+run.ID, nil, 200, &run)
+		if !execution.IsTerminalStatus(run.Status) {
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	if run.Status != execution.StatusSucceeded || len(run.Steps) != 1 || run.Steps[0].ExecutorType != "opsFileCollect" || len(run.Steps[0].Targets) != 1 {
+		t.Fatalf("collection has no real successful target, status=%s", run.Status)
+	}
+	target := run.Steps[0].Targets[0]
+	var output struct {
+		SHA256, Download string
+		Size             int64
+	}
+	digest := sha256.Sum256(sample)
+	url := base + "/file-collect/" + run.ID + "/targets/" + target.ID + "/download"
+	if target.TargetKind != execution.TargetHost || target.TargetKey != node.Name || target.Status != execution.StatusSucceeded || json.Unmarshal(target.Output, &output) != nil ||
+		output.SHA256 != hex.EncodeToString(digest[:]) || output.Download != url || output.Size != int64(len(sample)) {
+		t.Fatal("target or receipt mismatch")
+	}
+	var linked bool
+	if err := envDB.QueryRow(`SELECT count(*)=1 AND bool_and(o.created_by='execution-kernel' AND t.id=$2 AND t.node_id=$3 AND t.status='success' AND t.transport='agent'
+ AND t.finished_at IS NOT NULL AND t.receipt->>'sha256'=$4 AND t.receipt->>'fileUser'=$5 AND j.payload IS NOT NULL AND j.requester=$6)
+ FROM ops_jobs o JOIN ops_basic_jobs j ON j.job=o.job_oid JOIN ops_basic_targets t ON t.job=j.job WHERE o.four_name=$1`, run.ID, target.ID, node.NodeID, output.SHA256, account, run.Actor).Scan(&linked); err != nil || !linked {
+		t.Fatal("missing kernel transport or live node receipt")
+	}
+	response := local.DoRaw("GET", url, nil, nil)
+	data, err := io.ReadAll(response.Body)
+	response.Body.Close()
+	if err != nil || response.StatusCode != 200 || !bytes.Equal(data, sample) {
+		t.Fatal("agent download differs from the fixture")
+	}
+	h.API("GET", "/api/v1/environments/"+h.EnvID+"/ops/file-collect/"+run.ID+"/targets/"+target.ID+"/download", nil, 404, nil)
+	t.Log("live collection: authenticated receipt and exact bytes, foreign environment 404")
+	return run
 }

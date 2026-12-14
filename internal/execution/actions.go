@@ -228,6 +228,9 @@ func (s *Service) RetryRun(ctx context.Context, envID, runID string, in Resoluti
 	if err != nil {
 		return Run{}, err
 	}
+	if cur.Kind == KindOpsJob && isFileCollection(cur) {
+		return Run{}, errors.New("文件收集请重新选择目标并确认授权后新建作业")
+	}
 	if cur.Status == StatusRunning || cur.Status == StatusPending {
 		return Run{}, errors.New("执行尚在运行中，不能重复重试")
 	}
@@ -486,6 +489,9 @@ func (s *Service) ConfirmSucceeded(ctx context.Context, envID, runID string, in 
 	if run.EnvID != envID {
 		return Run{}, sql.ErrNoRows
 	}
+	if run.Kind == KindOpsJob && isFileCollection(run) {
+		return Run{}, errors.New("文件收集必须取得已核实的文件，不能人工确认成功")
+	}
 	var hasUnconfirmedTarget bool
 	for _, st := range run.Steps {
 		for _, tgt := range st.Targets {
@@ -686,4 +692,13 @@ func (s *Service) AbandonTarget(ctx context.Context, envID, runID string, in Res
 		"abandoned": abandoned,
 	})
 	return updated, nil
+}
+
+func isFileCollection(run Run) bool {
+	for _, s := range run.Steps {
+		if s.ExecutorType == OpsCollectType || s.StepKey == "file-collect" {
+			return true
+		}
+	}
+	return false
 }

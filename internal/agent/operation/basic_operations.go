@@ -35,6 +35,7 @@ func (a *agent) ServeBasicOperation(ctx context.Context) error {
 		agentproto.FileReceiptHeader:  {agentproto.FileReceiptVersion},
 		agentproto.ServiceCheckHeader: {agentproto.ServiceCheckVersion},
 	}
+	a.advertiseCollection(headers)
 	if fileSlot {
 		headers.Set(agentproto.ModelFileHeader, agentproto.ModelFileVersion)
 	}
@@ -151,6 +152,13 @@ func (a *agent) ServeBasicOperation(ctx context.Context) error {
 }
 
 func (a *agent) ApplyBasicOperation(ctx context.Context, w *agentproto.OperationWork) (agentproto.OperationResult, bool) {
+	if w.Kind == agentproto.CollectionKind {
+		err := a.collectScopedFile(ctx, w)
+		if err == nil || errors.Is(err, errBasicReceiptUnknown) {
+			return agentproto.OperationResult{}, true
+		}
+		return agentproto.OperationResult{Message: err.Error()}, false
+	}
 	if w.ServiceCheck != nil {
 		return a.RunServiceCheck(ctx, w), false
 	}
@@ -440,8 +448,12 @@ func (a *agent) collectBasicFile(ctx context.Context, root *os.Root, name string
 		return e
 	}
 	defer file.Close()
-	info, e = file.Stat()
-	if e != nil || !info.Mode().IsRegular() || info.Size() > (1<<30)-1 {
+	return a.uploadBasicFile(ctx, file, w, make(http.Header), (1<<30)-1)
+}
+
+func (a *agent) uploadBasicFile(ctx context.Context, file *os.File, w *agentproto.OperationWork, headers http.Header, limit int64) error {
+	info, e := file.Stat()
+	if e != nil || !info.Mode().IsRegular() || info.Size() > limit || w.Kind == agentproto.CollectionKind && info.Size() == 0 {
 		return basicFileError("源文件类型或大小不支持")
 	}
 	hash := sha256.New()
@@ -449,7 +461,8 @@ func (a *agent) collectBasicFile(ctx context.Context, root *os.Root, name string
 	if e != nil || n != info.Size() {
 		return basicFileError("未完整读取待收集的文件")
 	}
-	headers := http.Header{"X-Content-Sha256": {hex.EncodeToString(hash.Sum(nil))}, "Content-Type": {"application/octet-stream"}}
+	headers.Set("X-Content-Sha256", hex.EncodeToString(hash.Sum(nil)))
+	headers.Set("Content-Type", "application/octet-stream")
 	for attempt := 0; attempt < 3; attempt++ {
 		response, e := a.RequestHeaders(ctx, "PUT", agentproto.OperationPrefix+w.ID+"/file", w.Lease, io.NewSectionReader(file, 0, info.Size()), headers)
 		if e == nil {

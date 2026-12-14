@@ -20,7 +20,7 @@ import { readAccountCandidates, type KernelRun } from "./api";
 import s from "./ops.module.css";
 
 const T = msg.ops.accountChoice;
-type Choice = Pick<AccountCandidateItem, "id" | "name">;
+export type Choice = Pick<AccountCandidateItem, "id" | "name">;
 
 function accessError(e: unknown) {
   if (isApiError(e) && e.status === 403) return T.denied;
@@ -32,7 +32,7 @@ function label({ name, id }: Choice) {
 }
 
 // 搜索也会命中说明和别名。同一用户名在不同搜索下可能有不同的展示名。
-async function verifyAccount(env: string, id: string, signal: AbortSignal) {
+export async function verifyAccount(env: string, id: string, signal: AbortSignal) {
   const seen = new Set<string>();
   let cursor = "";
   do {
@@ -52,7 +52,8 @@ function match(text: string, q: string) {
   return start < 0 ? text : <>{text.slice(0, start)}<strong>{text.slice(start, start + q.length)}</strong>{text.slice(start + q.length)}</>;
 }
 
-function AccountSelect({ env, value, onChange, invalid, onInvalid, busy }: {
+export function AccountSelect({ env, value, onChange, invalid, onInvalid, busy, required }: {
+  required?: { invalid: string; accepts: (id: string) => boolean };
   env: string; value?: Choice; onChange: (v?: Choice) => void;
   invalid?: string; onInvalid: (problem: string) => void; busy: boolean;
 }) {
@@ -83,13 +84,17 @@ function AccountSelect({ env, value, onChange, invalid, onInvalid, busy }: {
   const byId = new Map<string, AccountCandidateItem>();
   if (!denied && !loading && !expired) {
     for (const page of list.data?.pages ?? []) {
-      for (const item of page.items) if (item.id?.trim()) byId.set(item.id, item);
+      for (const item of page.items) {
+        if (!item.id?.trim()) continue;
+        byId.set(item.id, required && !required.accepts(item.id)
+          ? { ...item, disabled: true, disabledReason: required.invalid } : item);
+      }
     }
   }
   const disabled = value && byId.get(value.id)?.disabled;
   useEffect(() => {
-    if (value && (denied || disabled)) onInvalid(denied || T.invalid);
-  }, [denied, disabled, value, onInvalid]);
+    if (value && (denied || disabled)) onInvalid(denied || required?.invalid || T.invalid);
+  }, [denied, disabled, value, onInvalid, required]);
 
   const options = Array.from(byId.values(), item => ({
     value: item.id, label: label(item), disabled: item.disabled,
@@ -166,7 +171,7 @@ function AccountSelect({ env, value, onChange, invalid, onInvalid, busy }: {
       />
       {(!allowed || invalid) && <HStack>
         <span role="alert" className={s.accountError}>{!allowed ? T.denied : invalid}</span>
-        {value && <LinkButton disabled={busy} onClick={() => onChange()}>{T.restore}</LinkButton>}
+        {value && !required && <LinkButton disabled={busy} onClick={() => onChange()}>{T.restore}</LinkButton>}
       </HStack>}
     </>
   );

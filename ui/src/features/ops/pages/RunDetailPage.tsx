@@ -1,6 +1,6 @@
 // 执行记录详情（DESIGN.md 7.10，P7）：展示统一执行内核的步骤与目标主机状态，支持终止、重试与待核对目标的人工确认/放弃。
 import { useState } from "react";
-import { useParams, useSearchParams } from "react-router";
+import { useLocation, useParams, useSearchParams } from "react-router";
 import { Button, Skeleton } from "antd";
 import { msg } from "@/i18n";
 import { NotFound, RequirePerm } from "@/components/Guard/Guard";
@@ -20,6 +20,9 @@ import { executeKernelAction, opsKeys, useExecutionRun, type KernelRunTarget } f
 import { isRecordType, validRunId } from "@/lib/executions/links";
 import { CheckDetail, RecordDetail } from "./RecordDetail";
 import { execStatusTone } from "../util";
+import { collectionRows, isCollection } from "../collection";
+import { CollectionResults } from "../CollectionResults";
+import T from "../i18n/zh-CN/collect.json";
 import s from "../ops.module.css";
 
 const D = msg.ops.runs.detailPage;
@@ -44,7 +47,7 @@ export function RunDetailPage() {
 
 function KernelDetail({ env, id }: { env: string; id: string }) {
   const perms = usePermissions(env);
-  const canControl = perms.has("deploy.stack:execute") || perms.has("ops.command:execute");
+  const location = useLocation();
 
   const query = useExecutionRun(env, id);
   const run = query.data;
@@ -73,7 +76,13 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
     return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
   }
 
+  const collecting = location.state?.collection === id || isCollection(run);
+  const rows = collecting ? collectionRows(env, id, run) : [];
+  const canControl = collecting ? rows.length > 0 && perms.has("deploy.stack:execute")
+    : perms.has("deploy.stack:execute") || perms.has("ops.command:execute");
   const running = run.status === "running" || run.status === "pending";
+  const missing = collecting && ["succeeded", "succeeded_with_warnings"].includes(run.status) &&
+    (!rows.length || rows.some(row => !row.file));
   const needsHuman = run.status === "unconfirmed" || run.status === "manual_intervention";
 
   return (
@@ -81,7 +90,8 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
       <Pane width="side">
         <ObjectPanel
           name={run.name}
-          meta={<StatusDot tone={execStatusTone(run.status)}>{ST[run.status] ?? run.status}</StatusDot>}
+          meta={missing ? <StatusDot tone="warning">{T.incomplete}</StatusDot>
+            : <StatusDot tone={execStatusTone(run.status)}>{ST[run.status] ?? run.status}</StatusDot>}
           facts={[
             { label: D.facts.kind, value: <Tag>{run.kind}</Tag> },
             { label: D.facts.actor, value: <Person name={run.actor} /> },
@@ -103,7 +113,7 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
                     {D.actions.cancel}
                   </Button>
                 )}
-                {(run.status === "failed" || run.status === "cancelled" || needsHuman) && (
+                {!collecting && (run.status === "failed" || run.status === "cancelled" || needsHuman) && (
                   <Button type="primary" loading={act.isPending} onClick={() => void act.mutateAsync({ action: "retry" })}>
                     {D.actions.retry}
                   </Button>
@@ -115,10 +125,21 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
 
         <CardBody scroll>
           <VStack gap={20}>
-            {needsHuman && <Notice type="warning">{D.unconfirmedHint}</Notice>}
+            {!collecting && needsHuman && <Notice type="warning">{D.unconfirmedHint}</Notice>}
             {run.errorMessage && <Notice type="error">{run.errorMessage}</Notice>}
 
-            {(run.steps ?? []).map((st) => {
+            {collecting ? (
+              <CollectionResults key={JSON.stringify([env, id, run.actor])} env={env} run={run} rows={rows}
+                controls={r => {
+                  if (!canControl || (r.status !== "unconfirmed" && r.status !== "manual_intervention")) return msg.common.empty;
+                  const ids = { targetId: r.id, stepId: r.stepId };
+                  return <RowActions actions={[
+                    { key: "rec", label: D.actions.reconcile, onClick: () => act.mutate({ action: "reconcile", ...ids }) },
+                    { key: "ab", label: D.actions.abandon, danger: true,
+                      onClick: () => setModal({ action: "abandon", label: D.actions.abandon, ...ids }) },
+                  ]} />;
+                }} />
+            ) : (run.steps ?? []).map((st) => {
               const targetCols: Column<KernelRunTarget>[] = [
                 { key: "tgt", title: D.targetCols.target, render: (_, r) => <Mono>{r.targetKey}</Mono> },
                 { key: "kind", title: D.targetCols.kind, width: 100, render: (_, r) => <Tag>{r.targetKind}</Tag> },

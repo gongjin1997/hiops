@@ -196,11 +196,11 @@ func assertOpsPostDocContracts(t *testing.T, doc openapi.Document) {
 	// 3. FileCollectRequest
 	collectSchema, _ := doc.Components.Schemas["FileCollectRequest"].(map[string]any)
 	collectProps, _ := collectSchema["properties"].(map[string]any)
-	if len(collectProps) != 3 {
-		t.Fatalf("FileCollectRequest expected 3 properties, got %d: %#v", len(collectProps), collectProps)
+	if len(collectProps) != 5 {
+		t.Fatalf("FileCollectRequest expected 5 properties, got %d: %#v", len(collectProps), collectProps)
 	}
-	if req := asStrings(collectSchema["required"]); !slices.Equal(req, []string{"hosts", "path"}) {
-		t.Fatalf("FileCollectRequest required = %v, want [hosts path]", req)
+	if req := asStrings(collectSchema["required"]); !slices.Equal(req, []string{"hosts", "path", "executeUser"}) {
+		t.Fatalf("FileCollectRequest required = %v, want [hosts path executeUser]", req)
 	}
 
 	// Existing #69 candidate route & legacy OpsExecutionAccount schema remain intact.
@@ -471,38 +471,19 @@ func TestOpsPostContractsRuntimeAndWriteCompatPostgres(t *testing.T) {
 		"confirmEnvironment": "契约生产环境",
 	}, admin, nil, http.StatusAccepted, nil)
 
-	// 4. POST /ops/file-collect existing write compatibility (synthetic local host names only; no external host calls).
-	var minCollect execution.Run
-	doOpsJSON(t, h, http.MethodPost, "/api/v1/environments/main/ops/file-collect", map[string]any{
-		"hosts": []string{"sample-local-host-1"},
-		"path":  "/var/log/sample/app.log",
-	}, admin, nil, http.StatusAccepted, &minCollect)
-	if minCollect.Kind != execution.KindOpsJob || minCollect.Name != "文件收集:/var/log/sample/app.log" {
-		t.Fatalf("unexpected minimal file-collect run: %+v", minCollect)
+	// The former collection control step returned immediate success even
+	// without a managed host or an account. Keep both legacy inputs as
+	// regression cases and verify that neither starts an execution.
+	beforeCollect := snapshotOpsDB(t, ctx, db)
+	for _, body := range []map[string]any{
+		{"hosts": []string{"sample-local-host-1"}, "path": "/var/log/sample/app.log"},
+		{"name": "日志收集验证", "hosts": []string{"sample-local-host-1", "sample-local-host-2"}, "path": "/var/log/sample/error.log"},
+	} {
+		data := doOpsJSON(t, h, http.MethodPost, "/api/v1/environments/main/ops/file-collect", body, admin, nil, 422, nil)
+		assertG05Validation(t, "old-collect", 422, data, []string{"executeUser", "path"})
 	}
-
-	var fullCollect execution.Run
-	doOpsJSON(t, h, http.MethodPost, "/api/v1/environments/main/ops/file-collect", map[string]any{
-		"name":  "日志收集验证",
-		"hosts": []string{"sample-local-host-1", "sample-local-host-2"},
-		"path":  "/var/log/sample/error.log",
-	}, admin, nil, http.StatusAccepted, &fullCollect)
-	if fullCollect.Name != "日志收集验证" {
-		t.Fatalf("unexpected full file-collect name: %q", fullCollect.Name)
-	}
-	var collectInputRaw []byte
-	if err := db.QueryRowContext(ctx, `SELECT input_json FROM exec_steps WHERE run_id=$1 AND step_key='file-collect'`, fullCollect.ID).Scan(&collectInputRaw); err != nil {
-		t.Fatalf("query file-collect exec_steps: %v", err)
-	}
-	var gotCollect struct {
-		Hosts []string `json:"hosts"`
-		Path  string   `json:"path"`
-	}
-	if err := json.Unmarshal(collectInputRaw, &gotCollect); err != nil {
-		t.Fatalf("decode file-collect input_json: %v", err)
-	}
-	if !slices.Equal(gotCollect.Hosts, []string{"sample-local-host-1", "sample-local-host-2"}) || gotCollect.Path != "/var/log/sample/error.log" {
-		t.Fatalf("persisted file-collect input mismatch: %+v", gotCollect)
+	if snapshotOpsDB(t, ctx, db) != beforeCollect {
+		t.Fatal("unsafe collection admitted")
 	}
 
 	// Validation, malformed JSON, and permission checks on file-collect.

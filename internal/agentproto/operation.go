@@ -291,7 +291,8 @@ type OperationWork struct {
 }
 
 type OperationHeartbeatResponse struct {
-	Status string `json:"status"`
+	CollectionBinding string `json:"collectionBinding,omitempty"`
+	Status            string `json:"status"`
 }
 
 type OperationResult struct {

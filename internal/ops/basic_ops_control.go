@@ -20,6 +20,7 @@ import (
 	"hiops/internal/delivery/wire"
 	"hiops/internal/exec"
 	"hiops/internal/httpx"
+	"hiops/internal/ops/collect"
 	"hiops/internal/release"
 	"hiops/internal/software"
 	"hiops/internal/store"
@@ -137,7 +138,7 @@ func (s *Service) downloadBasicObservation(w http.ResponseWriter, r *http.Reques
 	}
 	var location string
 	err := s.DB.QueryRowContext(r.Context(), `SELECT t.receipt->>'message' FROM ops_basic_targets t JOIN ops_basic_jobs j ON j.job=t.job
- WHERE t.node_name=$2 AND j.kind='pushfile' AND j.parameters->>'path'=$3 AND t.status='success' AND (
+ WHERE NOT starts_with(j.fingerprint,$5) AND t.node_name=$2 AND j.kind='pushfile' AND j.parameters->>'path'=$3 AND t.status='success' AND (
   (t.transport='agent' AND EXISTS(SELECT 1 FROM node_agents n WHERE n.id=t.node_id AND n.project_id=$1
    AND n.name=t.node_name AND n.address=t.address AND n.environment=t.environment AND n.token_hash=t.credential_hash AND n.disabled_at IS NULL))
   OR
@@ -146,7 +147,7 @@ func (s *Service) downloadBasicObservation(w http.ResponseWriter, r *http.Reques
    JOIN node_salt_masters m ON m.id=b.master_id AND m.revision=o.master_revision
    WHERE o.target=t.id AND o.app_id=$4 AND o.kind='pushfile'))
  )
- ORDER BY t.finished_at DESC,t.id LIMIT 1`, s.LegacyProject(), host, filename, s.LegacyAppID()).Scan(&location)
+ ORDER BY t.finished_at DESC,t.id LIMIT 1`, s.LegacyProject(), host, filename, s.LegacyAppID(), collect.Prefix).Scan(&location)
 	if errors.Is(err, sql.ErrNoRows) {
 		basicControlResponse(w, r, nil, BasicInvalid("当前环境没有该主机文件的已确认回执"))
 		return

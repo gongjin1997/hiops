@@ -17,6 +17,9 @@ export const opsKeys = {
 
 export interface KernelRunTarget {
   id: string;
+  runId?: string;
+  stepId?: string;
+  output?: unknown;
   targetKind: string;
   targetKey: string;
   serviceName?: string;
@@ -28,6 +31,8 @@ export interface KernelRunTarget {
 
 export interface KernelRunStep {
   id: string;
+  runId?: string;
+  input?: { hosts?: unknown };
   stepKey: string;
   name: string;
   executorType: string;
@@ -43,6 +48,7 @@ export interface KernelRun {
   name: string;
   status: string;
   actor: string;
+  actorType?: string;
   errorMessage?: string;
   manualReason?: string;
   createdAt: string;
@@ -56,8 +62,17 @@ export const dispatchOpsFile = (
   body: { name?: string; hosts: string[]; path: string; content: string; executeUser?: string; group?: string; mode?: number; confirmEnvironment?: string },
 ) => api.post<KernelRun>(envApi(env, "/ops/file-dispatch"), body, { idempotencyKey: newIdempotencyKey() });
 
-export const collectOpsFile = (env: string, body: { name?: string; hosts: string[]; path: string }) =>
-  api.post<KernelRun>(envApi(env, "/ops/file-collect"), body, { idempotencyKey: newIdempotencyKey() });
+export const collectOpsFile = (
+  env: string,
+  body: { name?: string; hosts: string[]; path: string; executeUser: string; confirmEnvironment?: string },
+  signal: AbortSignal,
+) => api.post<KernelRun>(envApi(env, "/ops/file-collect"), body, { signal, idempotencyKey: newIdempotencyKey() });
+
+export const collectionPath = (env: string, run: string, target: string) =>
+  envApi(env, `/ops/file-collect/${enc(run)}/targets/${enc(target)}/download`);
+
+export const getCollectedFile = (env: string, run: string, target: string, signal: AbortSignal) =>
+  api.get<Blob>(collectionPath(env, run, target), { signal, responseType: "blob", headers: { Accept: "application/octet-stream" } });
 
 export const executeOpsCommand = (
   env: string,

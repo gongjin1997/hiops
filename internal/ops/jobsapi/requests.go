@@ -54,7 +54,9 @@ type FileDispatchRequest struct {
 
 // FileCollectRequest is the JSON request body for POST /environments/{project}/ops/file-collect (E/G01).
 type FileCollectRequest struct {
-	Name  string   `json:"name,omitempty" label:"作业名称" desc:"留空时自动按待收集路径生成"`
-	Hosts []string `json:"hosts" label:"目标主机" required:"true"`
-	Path  string   `json:"path" label:"待收集绝对路径" required:"true" minLength:"1"`
+	Name               string   `json:"name,omitempty" label:"作业名称"`
+	Hosts              []string `json:"hosts" label:"当前环境受管节点" required:"true"`
+	Path               string   `json:"path" label:"收发工作区内的文件" required:"true" minLength:"1" desc:"受控收发目录 /opt/hiops/files/ 下的普通文件，不能使用宿主机路径"`
+	ExecuteUser        string   `json:"executeUser" label:"执行账号" required:"true" desc:"本环境登记的系统用户名，必须与受管节点声明并核实的非特权服务身份一致"`
+	ConfirmEnvironment string   `json:"confirmEnvironment,omitempty" label:"生产环境确认名称"`
 }

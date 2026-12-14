@@ -45,6 +45,19 @@ func DecodeBasicOperationClaim(reader io.Reader) (*agentproto.OperationWork, err
 	if err := json.Unmarshal(envelope.Work, &fields); err != nil {
 		return nil, err
 	}
+	if w.Kind == agentproto.CollectionKind {
+		if !validCollectionWork(w) {
+			return nil, errCollectionScope
+		}
+		for field := range fields {
+			switch field {
+			case "id", "lease", "kind", "application", "environment", "user", "path", "timeout":
+			default:
+				return nil, errCollectionScope
+			}
+		}
+		return w, nil
+	}
 	for key := range fields {
 		if strings.EqualFold(key, "modelFile") && (w.ModelFile == nil || !validModelFileWireFields(fields)) {
 			return nil, errors.New("模型文件任务包含不受支持的字段")

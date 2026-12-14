@@ -319,7 +319,7 @@ func TestOpsJobsG05FieldErrorsZeroWriteAndCompatPostgres(t *testing.T) {
 			},
 		},
 		{
-			label:   "collect-valid-idem",
+			label:   "collect-legacy-idem",
 			url:     collectURL,
 			idemKey: "g05-collect-idem-1",
 			stepKey: "file-collect",
@@ -334,6 +334,16 @@ func TestOpsJobsG05FieldErrorsZeroWriteAndCompatPostgres(t *testing.T) {
 		snapBefore := snapshotOpsDB(t, ctx, db)
 		var first, second execution.Run
 		hdr := map[string]string{httpx.IdempotencyKeyHeader: tc.idemKey}
+		if tc.url == collectURL {
+			for range 2 {
+				raw := doOpsJSON(t, h, http.MethodPost, tc.url, tc.body, admin, hdr, 422, nil)
+				assertG05Validation(t, tc.label, 422, raw, []string{"executeUser", "path"})
+			}
+			if snapshotOpsDB(t, ctx, db) != snapBefore {
+				t.Fatal("denied replay left collection state")
+			}
+			continue
+		}
 		doOpsJSON(t, h, http.MethodPost, tc.url, tc.body, admin, hdr, http.StatusAccepted, &first)
 		if first.ID == "" || first.Kind != execution.KindOpsJob {
 			t.Fatalf("%s unexpected run: %+v", tc.label, first)

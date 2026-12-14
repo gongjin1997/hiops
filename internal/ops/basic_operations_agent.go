@@ -19,6 +19,7 @@ import (
 	"hiops/internal/deploy/stack"
 	execpkg "hiops/internal/exec"
 	"hiops/internal/httpx"
+	"hiops/internal/ops/collect"
 	"hiops/internal/release"
 	"hiops/internal/software"
 	"hiops/internal/store"
@@ -174,6 +175,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	ctx := r.Context()
+	collectUser := collect.Observe(a.project, a.app, a.id, a.hash, r)
 	var id, kind, job, task, digest string
 	var size int64
 	var encoded []byte
@@ -187,6 +189,8 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
  AND (NOT starts_with(j.fingerprint,$8) OR $9)
  AND ((NOT starts_with(j.fingerprint,$10) AND NOT starts_with(j.job,$11) AND NOT starts_with(j.fingerprint,$13)) OR $12)
  AND (NOT starts_with(j.fingerprint,$14) OR $15)
+ AND (NOT starts_with(j.fingerprint,$16) OR ($17::text<>'' AND j.parameters->>'user'=$17
+ AND EXISTS(SELECT 1 FROM exec_targets k WHERE k.id=t.id AND k.status='running' AND k.external_ref=j.fingerprint)))
  AND NOT EXISTS(SELECT 1 FROM ops_basic_targets prev WHERE prev.job=t.job AND prev.ordinal<t.ordinal AND prev.status<>'success')
  ORDER BY j.deadline,t.ordinal,t.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED`, a.id, a.env, a.name, a.address, a.hash,
 		httpx.HeaderOrCompat(r.Header, agentproto.FileReceiptHeader, httpx.LegacyFileReceiptHeader) == agentproto.FileReceiptVersion,
@@ -195,7 +199,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		modelFileFingerprintPrefix, contract.ModelFileTransportPrefix,
 		httpx.HeaderOrCompat(r.Header, agentproto.ModelFileHeader, httpx.LegacyModelFileHeader) == agentproto.ModelFileVersion,
 		stackConfigFileFingerprintPrefix,
-		serviceCheckFingerprintPrefix, r.Header.Get(agentproto.ServiceCheckHeader) == agentproto.ServiceCheckVersion).
+		serviceCheckFingerprintPrefix, r.Header.Get(agentproto.ServiceCheckHeader) == agentproto.ServiceCheckVersion, collect.Prefix, collectUser).
 		Scan(&id, &kind, &job, &task, &encoded, &digest, &size, &fingerprint, &deadline)
 	if errors.Is(e, sql.ErrNoRows) {
 		httpx.WriteJSON(w, 200, map[string]any{"work": nil})
@@ -209,6 +213,21 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 	if e = json.Unmarshal(encoded, &work); e != nil {
 		httpx.InternalError(w, e)
 		return
+	}
+	if strings.HasPrefix(fingerprint, collect.Prefix) {
+		if err := collect.VerifyAgent(r, tx, a.project, a.app, id, "queued"); err != nil {
+			err = completeBasicTarget(ctx, tx, basicClaim{id: id, job: job, task: task, kind: kind}, a.name, agentproto.OperationResult{Message: "文件收集授权已失效"})
+			if err == nil {
+				err = tx.Commit()
+			}
+			if err != nil {
+				httpx.InternalError(w, err)
+				return
+			}
+			httpx.WriteJSON(w, 200, map[string]any{"work": nil})
+			return
+		}
+		work = agentproto.OperationWork{User: work.User, Path: work.Path, Timeout: 120}
 	}
 	stackStatus := strings.HasPrefix(fingerprint, stackStatusFingerprint)
 	serviceCheck := strings.HasPrefix(fingerprint, serviceCheckFingerprintPrefix)
@@ -324,7 +343,9 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	work.ID, work.Kind, work.Application, work.Environment, work.SHA256, work.Size = id, kind, a.app, a.env, digest, size
-	if stackStatus {
+	if strings.HasPrefix(fingerprint, collect.Prefix) {
+		work.Kind = agentproto.CollectionKind
+	} else if stackStatus {
 		work.Kind = "stackStatus"
 	} else if serviceCheck {
 		work.Kind = "check"
@@ -451,12 +472,34 @@ func (s *Service) basicOperationFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if c.status != "running" {
+		if strings.HasPrefix(c.fingerprint, collect.Prefix) && !collect.AllowReplay(r, tx, s.CredentialKey, a.project, a.app, c.id, digest) {
+			httpx.Fail(w, 409, "文件收集回执不可用")
+			return
+		}
 		var prior agentproto.OperationResult
 		if c.status == "success" && json.Unmarshal(c.receipt, &prior) == nil && prior.SHA256 == digest {
 			httpx.WriteJSON(w, 200, prior)
 			return
 		}
 		httpx.Fail(w, 409, "节点已提交其他回执")
+		return
+	}
+	if strings.HasPrefix(c.fingerprint, collect.Prefix) {
+		r.Body = http.MaxBytesReader(w, r.Body, agentproto.CollectionMaxBytes)
+		var out agentproto.OperationResult
+		err := collect.Receive(r, tx, s.CredentialKey, a.project, a.app, c.id, digest, func(result agentproto.OperationResult) error {
+			out = result
+			return completeBasicTarget(ctx, tx, c, a.name, result)
+		})
+		if err != nil {
+			httpx.Fail(w, 422, "授权已失效或文件未通过核验")
+			return
+		}
+		if err = tx.Commit(); err != nil {
+			httpx.InternalError(w, err)
+			return
+		}
+		httpx.WriteJSON(w, 200, out)
 		return
 	}
 	location := path.Join("/opt/hiops/files/jobs", c.job, c.id, path.Base(c.pathname))
@@ -525,7 +568,16 @@ func (s *Service) heartbeatBasicOperation(w http.ResponseWriter, r *http.Request
 	if status == "running" && cancelReq.Valid {
 		effStatus = "canceled"
 	}
-	httpx.WriteJSON(w, http.StatusOK, agentproto.OperationHeartbeatResponse{Status: effStatus})
+	reply := agentproto.OperationHeartbeatResponse{Status: effStatus}
+	if r.Header.Get(agentproto.CollectionHeader) != "" {
+		binding, err := collect.VerifyRead(r, tx, a.project, a.app, a.env, targetID)
+		if err != nil || effStatus != "running" {
+			httpx.Fail(w, http.StatusForbidden, "文件收集授权或节点绑定已失效")
+			return
+		}
+		reply.CollectionBinding = binding
+	}
+	httpx.WriteJSON(w, http.StatusOK, reply)
 }
 
 func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
@@ -686,6 +738,9 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 			httpx.Fail(w, 422, "文件落地的路径、属主或权限回执不符")
 			return
 		}
+	}
+	if strings.HasPrefix(c.fingerprint, collect.Prefix) {
+		out = agentproto.OperationResult{Canceled: out.Canceled, Message: "受管节点未返回已核验的文件"}
 	}
 	published := publicStackConfigResult(c.fingerprint, out)
 	if e = completeBasicTarget(r.Context(), tx, c, a.name, published); e != nil {

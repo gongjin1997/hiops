@@ -752,6 +752,8 @@ export interface FieldError {
 }
 
 export interface FileCollectRequest {
+  confirmEnvironment?: string;
+  executeUser: string;
   hosts: string[];
   name?: string;
   path: string;
@@ -2768,6 +2770,9 @@ export interface APIPaths {
   };
   "/environments/{project}/ops/file-collect": {
     post: { operationId: "collectOpsFile"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/ops/file-collect/{run}/targets/{target}/download": {
+    get: { operationId: "downloadOpsCollectedFile"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/ops/file-dispatch": {
     post: { operationId: "dispatchOpsFile"; scope: "environment"; error: ErrorEnvelope };
