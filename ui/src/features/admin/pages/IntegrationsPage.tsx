@@ -104,7 +104,7 @@ export function IntegrationsPage() {
         />
         {!notify && !denied && !!model.error && <Notice type="error" action={retry}>{N.unavailable}</Notice>}
       </Pane>
-      <Pane>
+      <Pane key={sec} className={notify ? undefined : s.integrationPane}>
         {sec === "storage" && state?.notifyClosed && <Notice>{N.closed}</Notice>}
         {notify && (
           denied ? <ForbiddenState description={N.denied} /> :

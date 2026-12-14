@@ -28,3 +28,8 @@
 .channelLabel { overflow-wrap: anywhere; }
 .channelNumber { white-space: nowrap; }
 .clusterSecret { -webkit-text-security: disc; }
+
+/* 受限双栏中的长表单独立滚动。窄屏和低矮视口沿用外壳的整页滚动。 */
+@media (min-width: 48em) and (min-height: 40em) {
+  .integrationPane { overflow-y: auto; }
+}
