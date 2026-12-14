@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import { CircleAlert, CircleCheck, Info, TriangleAlert, X } from "lucide-react";
 import { msg } from "@/i18n";
 import { readPref, writePref } from "@/lib/prefs";
+import { renderErrorText } from "./RequestError";
 import s from "./notice.module.css";
 
 export type NoticeType = "info" | "success" | "warning" | "error";
@@ -24,7 +25,7 @@ export function Notice({ type = "info", title, children, action, dismissKey }: {
       <span className={s.icon}>{ICON[type]}</span>
       <div className={s.body}>
         {title && <span className={s.title}>{title}</span>}
-        {children}
+        {type === "error" ? renderErrorText(children) : children}
         {action && <span className={s.action}>{action}</span>}
       </div>
       {closable && (

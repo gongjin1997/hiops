@@ -1,10 +1,13 @@
 package httpx
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
 	"net/http"
+	"regexp"
 	"strings"
 )
 
@@ -173,6 +176,11 @@ func FailCode(w http.ResponseWriter, status int, code, message string, details m
 	if code == "" {
 		code = DefaultErrorCode(status)
 	}
+	if status == http.StatusInternalServerError {
+		// Never forward caller-provided diagnostics or request fields for a 500.
+		writeInternalError(w, code, nil)
+		return
+	}
 	WriteJSON(w, status, ErrorEnvelope{
 		Error: ErrorBody{
 			Code:    code,
@@ -224,8 +232,73 @@ func FailGate(w http.ResponseWriter, status int, message string, violations []Ga
 	FailCode(w, status, ErrCodeGateUnsatisfied, message, details)
 }
 
-// InternalError logs an unexpected error and replies with a generic 500 JSON error envelope.
+// RequestIDHeader is the correlation key shared with the audit middleware.
+const RequestIDHeader = "X-Request-Id"
+
+var requestIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+var generatedRequestID = regexp.MustCompile(`^req_[0-9a-f]{24}$`)
+
+// Reject ambiguous headers, control characters and recognizable credentials.
+// Proxies may combine repeated values with commas. Never truncate such input.
+func requestID(h http.Header) string {
+	var id string
+	for name, values := range h {
+		if !strings.EqualFold(name, RequestIDHeader) {
+			continue
+		}
+		if id != "" || len(values) != 1 || !requestIDPattern.MatchString(values[0]) {
+			return ""
+		}
+		id = values[0]
+	}
+	lower := strings.ToLower(id)
+	if strings.HasPrefix(lower, "hiops_pat_") || strings.HasPrefix(lower, "hiops_sa_") ||
+		(strings.HasPrefix(lower, "eyj") && strings.Contains(id, ".")) {
+		return ""
+	}
+	return id
+}
+
+// SetRequestID selects one safe ID from src and replaces all variants of
+// the response header. src may be dst when no middleware installed the ID.
+func SetRequestID(dst, src http.Header) string {
+	id := requestID(src)
+	if id == "" {
+		var b [12]byte
+		rand.Read(b[:])
+		id = "req_" + hex.EncodeToString(b[:])
+	}
+	for name := range dst {
+		if name != RequestIDHeader && strings.EqualFold(name, RequestIDHeader) {
+			delete(dst, name)
+		}
+	}
+	dst.Set(RequestIDHeader, id)
+	return id
+}
+
+// InternalError keeps the cause out of both the response and service log.
+// Even formatting an error can expose database values or request contents.
 func InternalError(w http.ResponseWriter, err error) {
-	log.Printf("request failed: %v", err)
-	FailCode(w, http.StatusInternalServerError, ErrCodeInternal, "操作未完成，请稍后重试", nil)
+	writeInternalError(w, ErrCodeInternal, err)
+}
+
+func writeInternalError(w http.ResponseWriter, code string, err error) {
+	id := SetRequestID(w.Header(), w.Header())
+	if err == nil {
+		log.Printf("request failed id=%s: internal error", id)
+	} else {
+		log.Printf("request failed id=%s: internal error (type=%T)", id, err)
+	}
+	short := id
+	// The short display omits the fixed prefix of server-generated IDs.
+	if generatedRequestID.MatchString(id) {
+		short = id[4:]
+	}
+	short = short[:min(len(short), 8)]
+	WriteJSON(w, http.StatusInternalServerError, ErrorEnvelope{Error: ErrorBody{
+		Code:    code,
+		Message: "操作未完成（编号 " + short + "），请稍后重试或把编号发给管理员",
+		Details: map[string]any{"requestId": id},
+	}})
 }

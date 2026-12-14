@@ -1,7 +1,9 @@
 // 写操作（DESIGN.md 8.4）：成功给浮层提示并刷新相关列表；失败时表单里的错误显示在表单底部，行内操作的错误用浮层提示。
+import { useId } from "react";
 import { App, type FormInstance } from "antd";
 import { useMutation, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { applyFormFieldErrors, isApiError } from "@/lib/request/errors";
+import { internalError } from "@/components/Notice/RequestError";
 import { msg } from "@/i18n";
 
 export interface ActionOptions<V, R, F = unknown> {
@@ -19,6 +21,7 @@ export interface ActionOptions<V, R, F = unknown> {
 export function useAction<V = void, R = unknown, F = unknown>(fn: (vars: V) => Promise<R>, opts: ActionOptions<V, R, F> = {}) {
   const qc = useQueryClient();
   const { message } = App.useApp();
+  const errorKey = useId();
   return useMutation<R, unknown, V>({
     mutationFn: fn,
     onSuccess: async (result, vars) => {
@@ -29,20 +32,24 @@ export function useAction<V = void, R = unknown, F = unknown>(fn: (vars: V) => P
       opts.onSuccess?.(result, vars);
     },
     onError: (e) => {
-      if (opts.form) {
+      const failure = internalError(e);
+      if (opts.form && !failure) {
         applyFormFieldErrors(
           (fields) => opts.form!.setFields(fields as Parameters<FormInstance<F>["setFields"]>[0]),
           e,
         );
       }
       if (opts.errorToast === false) return;
-      void message.error(errorText(e));
+      const content = failure?.content ?? failure?.text ?? errorText(e);
+      void message.error({ key: errorKey, content, duration: failure?.content ? 8 : 5 });
     },
   });
 }
 
-/** 错误的显示文字：服务端给的说明优先。 */
+/** 表单继续接收字符串。内部错误只使用校验过的请求编号。 */
 export function errorText(e: unknown): string {
+  const failure = internalError(e);
+  if (failure) return failure.text;
   if (isApiError(e) || e instanceof Error) return e.message;
   return msg.common.errors.operationFailed(0);
 }

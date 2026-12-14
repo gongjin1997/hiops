@@ -156,6 +156,13 @@ export const common = {
   },
   errors: {
     operationFailed: (status: number) => `操作未完成（${status}），请稍后重试`,
+    internal: "操作未完成，请稍后重试",
+    invalidRequestId: "操作未完成，请稍后重试。请求编号格式异常，无法复制。",
+    requestFailed: (shortId: string) => `操作未完成（编号 ${shortId}），请稍后重试或把编号发给管理员`,
+    fullRequestId: "完整请求编号",
+    copyRequestId: "复制请求编号",
+    copying: "正在复制…",
+    manualCopy: "无法自动复制，请手动复制完整请求编号。",
     network: "网络连接失败，请检查网络后重试",
     readFailed: "读取失败",
     serviceUnavailable: (status: number) => `服务暂时不可用（${status}）`,

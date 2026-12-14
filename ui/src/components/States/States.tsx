@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Button } from "antd";
 import { CircleAlert, FileQuestion, Inbox, Lock, RotateCw, SearchX, ServerCrash, Unplug } from "lucide-react";
 import { msg } from "@/i18n";
+import { internalError, renderErrorText } from "@/components/Notice/RequestError";
 import { isApiError } from "@/lib/request/errors";
 import s from "./states.module.css";
 
@@ -43,10 +44,12 @@ export function NoMatchState({ title, onClear }: { title: ReactNode; onClear?: (
 
 /** 读取失败：错误原因和状态码，附“重试”。 */
 export function ErrorState({ error, onRetry, title }: { error: unknown; onRetry?: () => void; title?: ReactNode }) {
-  let desc: string = msg.common.errors.network;
+  let desc: ReactNode = msg.common.errors.network;
   if (isApiError(error)) {
     if (error.status === 403) return <ForbiddenState description={error.message} />;
-    desc = error.status >= 500 && !error.message ? msg.common.errors.serviceUnavailable(error.status) : error.message;
+    const failure = internalError(error);
+    desc = failure?.content ?? failure?.text
+      ?? (error.status >= 500 && !error.message ? msg.common.errors.serviceUnavailable(error.status) : error.message);
   } else if (error instanceof Error && error.message) {
     desc = error.message;
   }
@@ -106,11 +109,12 @@ export function PageState({ kind, title, description, actions, code }: PageState
     error: [S.loadFailedTitle, null],
   };
   const [t, d] = defaults[kind];
+  const body = description ?? d;
   return (
     <div className={s.page} role={kind === "crash" || kind === "error" ? "alert" : "status"}>
       <div className={s.pageIcon}>{PAGE_ICON[kind]}</div>
       <div className={s.pageTitle}>{title ?? t}</div>
-      {(description ?? d) && <div className={s.pageDesc}>{description ?? d}</div>}
+      {body && <div className={s.pageDesc}>{kind === "error" ? renderErrorText(body) : body}</div>}
       {code && <div className={s.code}>{code}</div>}
       {actions && <div className={s.pageActions}>{actions}</div>}
     </div>
