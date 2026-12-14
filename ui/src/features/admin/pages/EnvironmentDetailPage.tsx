@@ -1,5 +1,5 @@
 // 环境详情（DESIGN.md 7.7，P3）：左栏对象面板 + 四组分区导航，右栏按选中分区渲染。
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useParams } from "react-router";
 import { Button, Collapse, Skeleton } from "antd";
 import { msg } from "@/i18n";
@@ -17,6 +17,8 @@ import { useEnvIntegration, useSystemEnvironment, type SystemEnvironment } from 
 import { EnvApiCallSection, EnvDeliveryFilesSection, EnvK8sSection, clusterStatus } from "../sections/EnvApiK8sFilesSection";
 import { EnvDatabaseSection, type DatabaseAccess } from "../sections/EnvDatabaseSection";
 import D from "../databaseMessages.json";
+import { CollectionDirectories } from "../fileStores/CollectionDirectories";
+import directoryStyles from "../fileStores/directories.module.css";
 import { CollectionStorage, type StorageAccess } from "../fileStores/CollectionStorage";
 import L from "../fileStores/messages.json";
 import { EnvEditDrawer } from "../sections/EnvEditDrawer";
@@ -84,12 +86,24 @@ export function EnvironmentStoragePage() {
   const key = JSON.stringify([id, actor, access?.write]);
   if (nav.isLoading || me.isLoading || envs.isLoading) return <PageCard><Skeleton active /></PageCard>;
   if (nav.error || me.error || !actor) return <PageCard><ForbiddenState description={L.denied} /></PageCard>;
-  if (platform) return <EnvironmentDetailPage key={key} storage={access} />;
-  if (!env || envs.error || !access) return <PageCard><ForbiddenState description={L.denied} /></PageCard>;
-  return <PageCard className={s.integrationPane}><CollectionStorage key={key} standalone env={id} name={env.name} access={access} /></PageCard>;
+  // 目录包含物理路径，只采用目标环境的明确授权。平台权限不能代替本人会话和环境写权限。
+  const directories = id && env && !envs.error && me.data?.user.subjectType === "user" && nav.data?.environmentId === id
+    && Array.isArray(nav.data.envPermissions) && nav.data.envPermissions.includes("env.settings:write")
+    ? <CollectionDirectories key={"directories:" + key} env={id} name={env.name} production={normalizeEnvClass(env.class) === "production"} />
+    : null;
+  if (platform) return <EnvironmentDetailPage key={key} storage={access} directories={directories} />;
+  if (!env || envs.error || (!access && !directories)) return <PageCard><ForbiddenState description={L.denied} /></PageCard>;
+  return (
+    <PageCard className={s.integrationPane}>
+      {access && <CollectionStorage key={key} standalone env={id} name={env.name} access={access} />}
+      {directories}
+    </PageCard>
+  );
 }
 
-export function EnvironmentDetailPage({ database, storage }: { database?: DatabaseAccess; storage?: StorageAccess | null }) {
+export function EnvironmentDetailPage({ database, storage, directories }: {
+  database?: DatabaseAccess; storage?: StorageAccess | null; directories?: ReactNode;
+}) {
   const { id = "", section = storage === undefined ? "basic" : "storage" } = useParams();
   const envQuery = useSystemEnvironment(id);
   const env = envQuery.data;
@@ -152,7 +166,7 @@ export function EnvironmentDetailPage({ database, storage }: { database?: Databa
           ]}
         />
       </Pane>
-      <Pane className={sec === "storage" ? s.integrationPane : undefined}>
+      <Pane className={sec === "storage" ? [s.integrationPane, directories && directoryStyles.storage].filter(Boolean).join(" ") : undefined}>
         {sec === "basic" && <EnvBasicSection env={env} />}
         {sec === "members" && <EnvMembersSection envId={env.id} />}
         {sec === "targets" && <EnvTargetsSection envId={env.id} />}
@@ -161,9 +175,10 @@ export function EnvironmentDetailPage({ database, storage }: { database?: Databa
         {sec === "storage" && env.id === id && (storage ? (
           <>
             <CollectionStorage env={id} name={env.name} access={storage} />
+            {directories}
             <Collapse ghost items={[{ key: "legacy", label: L.legacy, children: <EnvStorageSection envId={id} /> }]} />
           </>
-        ) : <EnvStorageSection envId={id} />)}
+        ) : <>{directories}<EnvStorageSection envId={id} /></>)}
         {database && env.id === id && <EnvDatabaseSection env={env} access={database} />}
         {sec === "apicall" && <EnvApiCallSection envId={env.id} />}
         {sec === "k8s" && <EnvK8sSection key={env.id} envId={env.id} query={cluster} />}
