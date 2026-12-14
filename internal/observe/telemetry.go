@@ -121,7 +121,17 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/telemetry", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.readTelemetry)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/incidents", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.readIncidents)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/incidents/{incident}", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.incidentDetail)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/incidents/{incident}/actions", Permission: perm.PermObserveAlertHandle, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleIncident)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:     "POST",
+		Pattern:    p + "/incidents/{incident}/actions",
+		Permission: perm.PermObserveAlertHandle,
+		Scope:      httpx.ScopeEnvironment,
+		EnvParam:   "project",
+		Tag:        "observe",
+		Summary:    "确认或关闭环境告警",
+		Request:    IncidentActionRequest{},
+		Response:   IncidentActionView{},
+	}, s.handleIncident)
 	s.registerCheckRoutes(m)
 }
 
@@ -332,20 +342,14 @@ func (s *Service) handleIncident(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var in struct {
-		Action, Reason string
-		Revision       int
-	}
-	if !httpx.Decode(w, r, &in) {
+	in, fe, skip, ok := decodeIncidentActionRequest(w, r)
+	if !ok {
 		return
 	}
-	if !httpx.ChangeReason(in.Reason) || in.Revision < 1 || (in.Action != "ack" && in.Action != "close") {
-		httpx.Fail(w, 422, "操作、修订或处置依据无效")
+	next := validateIncidentActionRequest(&fe, &in, skip)
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
-	}
-	next := "acknowledged"
-	if in.Action == "close" {
-		next = "closed"
 	}
 	id, e := strconv.ParseInt(r.PathValue("incident"), 10, 64)
 	if e != nil || id < 1 {
@@ -382,5 +386,5 @@ func (s *Service) handleIncident(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, e)
 		return
 	}
-	httpx.WriteJSON(w, 200, map[string]any{"id": id, "state": next, "revision": rev})
+	httpx.WriteJSON(w, 200, IncidentActionView{ID: id, State: next, Revision: rev})
 }
