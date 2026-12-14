@@ -1,5 +1,5 @@
 // 主机资产（DESIGN.md 7.6、5.36，P2）：左栏业务拓扑/资源分组树 + 右栏表格与蜂窝双视图、接入主机、重新归类、生命周期流转。
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { Button, Dropdown, Form, Input, Segmented, Select, Switch } from "antd";
 import { ChevronDown, Plus } from "lucide-react";
@@ -11,23 +11,21 @@ import { DataTable, NameLink, RowActions, type Column } from "@/components/DataT
 import { Mono } from "@/components/Display/Display";
 import { HexGrid, HexLegend, hexSizeFor, type HexGroup, type HexItem } from "@/components/Hex/HexGrid";
 import { ChannelTags, splitHostList } from "@/components/HostPicker/HostPicker";
-import { Notice } from "@/components/Notice/Notice";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { FormDrawer, FormModal } from "@/components/Overlay/Forms";
+import { ConfirmProvider } from "@/components/Overlay/Confirm";
+import { FormDrawer } from "@/components/Overlay/Forms";
 import { EmptyState } from "@/components/States/States";
 import { StatusDot } from "@/components/Status/Status";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { usePermissions } from "@/lib/auth";
 import { envHref, normalizeEnvClass, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
-import { errorText, useAction } from "@/lib/query/action";
+import { HostActionModal, useHostWrite, useHostWriteAccess, type HostAction } from "../hostForms";
+import M from "../hostMessages.json";
+import fieldStyle from "../hostForms.module.css";
 import { enc } from "@/lib/request/client";
 import {
-  assetKeys,
   createHost,
   masterLevel,
-  registerHostUse,
-  setHostLifecycle,
   useOpenIncidents,
   type Host,
   type HostInput,
@@ -49,10 +47,9 @@ function EnvironmentHosts({ env }: { env: string }) {
   const { env: envObj } = useCurrentEnvironment();
   const navigate = useNavigate();
   const perms = usePermissions(env);
-  const confirm = useConfirm();
   const list = useListState({ filterKeys: ["channel", "lifecycle", "region"] });
 
-  const canWrite = perms.has("cmdb.asset:write");
+  const canWrite = useHostWriteAccess(env);
   const canEnroll = perms.has("node.agent:write");
   const isProd = normalizeEnvClass(envObj?.class) === "production";
 
@@ -69,8 +66,13 @@ function EnvironmentHosts({ env }: { env: string }) {
   const [addOpen, setAddOpen] = useState(false);
   const [enrollOpen, setEnrollOpen] = useState(false);
   const [reclassifyOpen, setReclassifyOpen] = useState(false);
-  const [lifecycleModal, setLifecycleModal] = useState<{ host: Host; to: string } | null>(null);
-  const [useModal, setUseModal] = useState<Host | null>(null);
+  const [edit, setEdit] = useState<{ host: Host; action: HostAction }>();
+  useEffect(() => {
+    if (!canWrite) { setAddOpen(false); setEdit(undefined); }
+  }, [canWrite]);
+  const latest = edit && hosts.data?.find(h => h.id === edit.host.id);
+  const stale = !!edit && (!latest || latest.hostName !== edit.host.hostName || !!hosts.error
+    || latest.lifecycleStatus === "retired" || (edit.action.kind !== "lifecycle" && !!latest.activeRequest));
 
   const regions = useMemo(
     () => (state.canRead ? masterData.data ?? [] : []).filter((m) => masterLevel(m.sourceType) === "region"),
@@ -146,14 +148,6 @@ function EnvironmentHosts({ env }: { env: string }) {
     return { counts, groups };
   }, [filtered, alertCountsByNode, groupBy]);
 
-  const retire = useAction(
-    ({ host, reason }: { host: Host; reason: string }) => setHostLifecycle(env, host.id, "retired", reason),
-    {
-      invalidate: [assetKeys.hosts(env)],
-      success: H.lifecycleDone,
-    },
-  );
-
   const exportCsv = () => {
     downloadCsv(
       H.exportFile,
@@ -196,32 +190,29 @@ function EnvironmentHosts({ env }: { env: string }) {
         <RowActions
           actions={[
             { key: "detail", label: H.detail, onClick: () => navigate(envHref(env, `assets/hosts/${enc(r.id)}`)) },
-            canWrite && r.lifecycleStatus !== "retired" && { key: "use", label: H.registerUse, onClick: () => setUseModal(r) },
+            canWrite && r.lifecycleStatus !== "retired" && {
+              key: "use", label: H.registerUse, disabled: !!r.activeRequest, disabledReason: M.already,
+              onClick: () => setEdit({ host: r, action: { kind: "use" } }),
+            },
             canWrite && r.lifecycleStatus !== "active" && r.lifecycleStatus !== "retired" && {
               key: "active",
               label: H.setActive,
-              onClick: () => setLifecycleModal({ host: r, to: "active" }),
+              onClick: () => setEdit({ host: r, action: { kind: "lifecycle", to: "active" } }),
             },
             canWrite && r.lifecycleStatus !== "maintenance" && r.lifecycleStatus !== "retired" && {
               key: "maint",
               label: H.setMaintenance,
-              onClick: () => setLifecycleModal({ host: r, to: "maintenance" }),
+              onClick: () => setEdit({ host: r, action: { kind: "lifecycle", to: "maintenance" } }),
             },
             canWrite && r.lifecycleStatus !== "retired" && {
               key: "retire",
               label: H.retire,
               danger: true,
-              disabled: !!r.activeRequest,
-              disabledReason: H.retireBlocked,
-              onClick: () =>
-                void confirm({
-                  title: H.retireTitle(r.hostName),
-                  content: H.retireBody,
-                  okText: H.retireOk,
-                  danger: true,
-                  typeToConfirm: isProd ? r.hostName : undefined,
-                  onOk: () => retire.mutateAsync({ host: r, reason: H.retireOk }),
-                }),
+              disabled: !!r.activeRequest || !envObj,
+              disabledReason: envObj ? H.retireBlocked : M.readError,
+              onClick: () => setEdit({
+                host: r, action: { kind: "retire", production: isProd ? envObj?.name || env : undefined },
+              }),
             },
           ]}
         />
@@ -241,7 +232,7 @@ function EnvironmentHosts({ env }: { env: string }) {
         <AssetSidebar key={state.kind} state={state} />
       </Pane>
 
-      <Pane>
+      <Pane className={fieldStyle.listPane}>
         <Toolbar
           search={{ value: list.q, onChange: list.setQ, placeholder: H.search }}
           filters={[
@@ -365,64 +356,50 @@ function EnvironmentHosts({ env }: { env: string }) {
         )}
       </Pane>
 
-      <AddHostDrawer
+      {canWrite && addOpen && <ConfirmProvider><AddHostDrawer
         env={env}
-        open={addOpen}
         regions={regions.map((r) => ({ value: r.id, label: r.sourceName || r.code || r.id }))}
         zones={zones.map((z) => ({ value: z.id, label: z.sourceName || z.code || z.id }))}
         topoOptions={(topology.data ?? []).map((n) => ({ value: n.name, label: n.name }))}
         onClose={() => setAddOpen(false)}
-      />
+      /></ConfirmProvider>}
       <EnrollDrawer env={env} open={enrollOpen} onClose={() => setEnrollOpen(false)} />
       <ReclassifyModal env={env} open={reclassifyOpen} onClose={() => setReclassifyOpen(false)} />
-      {lifecycleModal && (
-        <LifecycleModal env={env} host={lifecycleModal.host} to={lifecycleModal.to} onClose={() => setLifecycleModal(null)} />
-      )}
-      {useModal && <RegisterUseModal env={env} host={useModal} onClose={() => setUseModal(null)} />}
+      {canWrite && edit && <ConfirmProvider key={JSON.stringify([edit.host.id, edit.action.kind])}>
+        <HostActionModal env={env} host={edit.host} action={edit.action} stale={stale} onClose={() => setEdit(undefined)} />
+      </ConfirmProvider>}
     </SplitCard>
   );
 }
 
 function AddHostDrawer({
   env,
-  open,
   regions,
   zones,
   topoOptions,
   onClose,
 }: {
   env: string;
-  open: boolean;
   regions: { value: string; label: string }[];
   zones: { value: string; label: string }[];
   topoOptions: { value: string; label: string }[];
   onClose: () => void;
 }) {
   const [form] = Form.useForm<HostInput>();
-  const save = useAction((v: HostInput) => createHost(env, { ...v, hostName: v.hostName.trim(), address: v.address.trim() }), {
-    invalidate: [assetKeys.hosts(env)],
-    success: (res) => H.addDone(res.hostName),
-    errorToast: false,
-    onSuccess: () => {
-      form.resetFields();
-      onClose();
-    },
-  });
-
+  const save = useHostWrite(env, form, "create", async v => {
+    const hostName = v.hostName.trim();
+    await createHost(env, { ...v, hostName, address: v.address.trim() });
+    return H.addDone(hostName);
+  }, onClose);
   return (
-    <FormDrawer
-      open={open}
-      size={480}
-      title={H.addTitle}
-      submitText={H.add}
-      submitting={save.isPending}
-      onClose={onClose}
-      onSubmit={() => void form.validateFields().then((v) => save.mutate(v))}
-    >
-      <Form form={form} layout="vertical" initialValues={{ lifecycleStatus: "active" }}>
-        {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
-        <Form.Item name="hostName" label={H.form.hostName} extra={H.form.hostNameHelp} rules={[{ required: true, message: H.form.required(H.form.hostName) }]}>
-          <Input maxLength={64} />
+    <FormDrawer open size={480} title={H.addTitle} submitText={H.add} submitting={save.busy}
+      onClose={save.close} onSubmit={() => form.submit()} dirty={save.dirty}
+      extraFooter={save.error && <div className={fieldStyle.drawerError}>{save.error}</div>}>
+      <Form {...save.formProps} layout="vertical" initialValues={{ lifecycleStatus: "active" }}>
+        <Form.Item name="hostName" label={H.form.hostName} extra={save.hasError("hostName") ? undefined : M.nameHint}
+          rules={[{ required: true, whitespace: true, message: H.form.required(H.form.hostName) },
+            { max: 32, message: M.nameLength }, { pattern: /^[A-Za-z0-9_.-]+$/, message: M.nameError }]}>
+          <Input maxLength={32} autoFocus spellCheck={false} />
         </Form.Item>
         <Form.Item
           name="address"
@@ -434,7 +411,7 @@ function AddHostDrawer({
         <Form.Item name="lifecycleStatus" label={H.form.lifecycle}>
           <Select options={["planned", "active", "maintenance"].map((value) => ({ value, label: A.lifecycle[value] }))} />
         </Form.Item>
-        <Form.Item name="regionId" label={H.form.region} extra={H.form.regionHelp}>
+        <Form.Item name="regionId" label={H.form.region} extra={save.hasError("regionId") ? undefined : H.form.regionHelp}>
           <Select allowClear placeholder={H.form.none} options={regions} />
         </Form.Item>
         <Form.Item name="securityZoneId" label={H.form.zone}>
@@ -448,66 +425,5 @@ function AddHostDrawer({
         </Form.Item>
       </Form>
     </FormDrawer>
-  );
-}
-
-function LifecycleModal({ env, host, to, onClose }: { env: string; host: Host; to: string; onClose: () => void }) {
-  const [reason, setReason] = useState("");
-  const save = useAction(() => setHostLifecycle(env, host.id, to, reason.trim()), {
-    invalidate: [assetKeys.hosts(env), assetKeys.host(env, host.id)],
-    success: H.lifecycleDone,
-    errorToast: false,
-    onSuccess: onClose,
-  });
-  return (
-    <FormModal
-      open
-      width={460}
-      title={H.lifecycleTitle(host.hostName, A.lifecycle[to] ?? to)}
-      submitText={H.lifecycleOk}
-      submitting={save.isPending}
-      onClose={onClose}
-      onSubmit={() => {
-        if (reason.trim()) save.mutate();
-      }}
-    >
-      <Form layout="vertical">
-        {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
-        <Form.Item label={H.reason} required>
-          <Input.TextArea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder={H.reasonPlaceholder} />
-        </Form.Item>
-      </Form>
-    </FormModal>
-  );
-}
-
-function RegisterUseModal({ env, host, onClose }: { env: string; host: Host; onClose: () => void }) {
-  const U = A.hostDetail.usage;
-  const [purpose, setPurpose] = useState("");
-  const save = useAction(() => registerHostUse(env, host.id, purpose.trim()), {
-    invalidate: [assetKeys.hosts(env), assetKeys.hostRequests(env, host.id)],
-    success: U.registered,
-    errorToast: false,
-    onSuccess: onClose,
-  });
-  return (
-    <FormModal
-      open
-      width={460}
-      title={U.registerTitle}
-      submitText={U.register}
-      submitting={save.isPending}
-      onClose={onClose}
-      onSubmit={() => {
-        if (purpose.trim()) save.mutate();
-      }}
-    >
-      <Form layout="vertical">
-        {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
-        <Form.Item label={U.purposeLabel} required>
-          <Input.TextArea rows={3} value={purpose} onChange={(e) => setPurpose(e.target.value)} placeholder={U.purposePlaceholder} />
-        </Form.Item>
-      </Form>
-    </FormModal>
   );
 }

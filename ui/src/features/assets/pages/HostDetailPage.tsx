@@ -1,7 +1,7 @@
 // 主机详情（DESIGN.md 7.6、7.13，P3）：左栏对象面板 + 7 分区导航（概览、执行通道、软件与服务、进程、执行记录、使用登记、变更历史）。
 import { useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { Button, Form, Input, Modal, Skeleton } from "antd";
+import { Button, Modal, Skeleton } from "antd";
 import { msg } from "@/i18n";
 import { PageCard, Pane, SplitCard } from "@/components/Card/Card";
 import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
@@ -10,21 +10,22 @@ import { NotFound } from "@/components/Guard/Guard";
 import { ChannelTags } from "@/components/HostPicker/HostPicker";
 import { Descriptions, ObjectPanel, SectionNav } from "@/components/Info/Info";
 import { Notice } from "@/components/Notice/Notice";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { FormModal } from "@/components/Overlay/Forms";
+import { ConfirmProvider, useConfirm } from "@/components/Overlay/Confirm";
+import { HostActionModal, useHostWriteAccess, type HostAction } from "../hostForms";
+import fieldStyle from "../hostForms.module.css";
+import M from "../hostMessages.json";
 import { OneTimeSecret } from "@/components/Overlay/OneTimeSecret";
 import { ErrorState } from "@/components/States/States";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { usePermissions } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { usePageCrumbs } from "@/lib/page/meta";
-import { errorText, useAction } from "@/lib/query/action";
+import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
+import { isApiError } from "@/lib/request/errors";
 import {
   agentStatus,
   assetKeys,
-  closeHostUse,
-  registerHostUse,
   rotateNode,
   submitServiceOperation,
   useAgentNodes,
@@ -67,8 +68,10 @@ export function HostDetailPage() {
 
   if (!known) return <NotFound />;
   if (hostQ.isLoading) return <PageCard><div className={s.pad}><Skeleton active /></div></PageCard>;
-  if (hostQ.error) return <PageCard><ErrorState error={hostQ.error} onRetry={() => void hostQ.refetch()} /></PageCard>;
-  if (!host) return <NotFound />;
+  const canKeepUsage = sec === "usage" && !!host && isApiError(hostQ.error)
+    && (hostQ.error.status === 0 || hostQ.error.status >= 500);
+  if (hostQ.error && !canKeepUsage) return <PageCard><ErrorState error={hostQ.error} onRetry={() => void hostQ.refetch()} /></PageCard>;
+  if (!host || host.id !== id) return <NotFound />;
 
   const base = envHref(env, `assets/hosts/${enc(host.id)}`);
 
@@ -92,13 +95,13 @@ export function HostDetailPage() {
           ]}
         />
       </Pane>
-      <Pane>
+      <Pane className={sec === "usage" ? fieldStyle.usagePane : undefined}>
         {sec === "overview" && <OverviewTab host={host} />}
         {sec === "channels" && <ChannelsTab env={env} host={host} />}
         {sec === "services" && <ServicesTab env={env} host={host} />}
         {sec === "processes" && <ProcessesTab env={env} host={host} />}
         {sec === "runs" && <RunsTab env={env} host={host} />}
-        {sec === "usage" && <UsageTab env={env} host={host} />}
+        {sec === "usage" && <UsageTab key={JSON.stringify([env, id, host.id])} env={env} host={host} readError={!!hostQ.error} retry={() => void hostQ.refetch()} />}
         {sec === "history" && <HistoryTab env={env} host={host} />}
       </Pane>
     </SplitCard>
@@ -385,31 +388,23 @@ function RunsTab({ env, host }: { env: string; host: Host }) {
   );
 }
 
-function UsageTab({ env, host }: { env: string; host: Host }) {
+interface UsageProps { env: string; host: Host; readError: boolean; retry: () => void }
+
+function UsageTab(props: UsageProps) {
+  const canWrite = useHostWriteAccess(props.env);
+  return <UsageContent key={String(canWrite)} {...props} canWrite={canWrite} />;
+}
+
+function UsageContent({ env, host, canWrite, readError, retry }: UsageProps & { canWrite: boolean }) {
   const U = D.usage;
-  const perms = usePermissions(env);
-  const confirm = useConfirm();
-  const canWrite = perms.has("cmdb.asset:write");
   const reqs = useHostRequests(env, host.id);
-  const [open, setOpen] = useState(false);
-  const [purpose, setPurpose] = useState("");
-
-  const active = (reqs.data ?? []).find((r) => r.state === "assigned" || r.state === "requested");
-
-  const reg = useAction(() => registerHostUse(env, host.id, purpose.trim()), {
-    invalidate: [assetKeys.hostRequests(env, host.id), assetKeys.host(env, host.id), assetKeys.hosts(env)],
-    success: U.registered,
-    errorToast: false,
-    onSuccess: () => {
-      setPurpose("");
-      setOpen(false);
-    },
-  });
-
-  const giveBack = useAction((req: HostRequest) => closeHostUse(env, host.id, req, U.giveBackReason), {
-    invalidate: [assetKeys.hostRequests(env, host.id), assetKeys.host(env, host.id), assetKeys.hosts(env)],
-    success: U.returned,
-  });
+  const [action, setAction] = useState<HostAction>();
+  const records = reqs.data?.filter(r => r.assetId === host.id || (!!host.nativeAssetId && r.assetId === host.nativeAssetId));
+  const active = records?.find(r => r.state === "assigned" || r.state === "requested");
+  const ready = !!records && !readError && !reqs.error && records.length === reqs.data?.length;
+  const stale = !ready || (action && "record" in action
+    ? action.record.id !== active?.id || action.record.revision !== active?.revision || action.record.state !== active?.state
+    : !!active || host.lifecycleStatus === "retired");
 
   const cols: Column<HostRequest>[] = [
     { key: "user", title: U.cols.user, width: 140, render: (_, r) => r.requesterName || r.requester },
@@ -427,29 +422,19 @@ function UsageTab({ env, host }: { env: string; host: Host }) {
     <div className={s.pad}>
       <div className={s.sectionHead}>
         <h3 className={s.sectionTitle}>{U.current}</h3>
-        {canWrite && host.lifecycleStatus !== "retired" && !active && (
-          <Button type="primary" onClick={() => setOpen(true)}>{U.register}</Button>
+        {canWrite && ready && host.lifecycleStatus !== "retired" && !active && (
+          <Button type="primary" onClick={() => setAction({ kind: "use" })}>{U.register}</Button>
         )}
-        {canWrite && active && (
-          <Button
-            danger
-            onClick={() =>
-              void confirm({
-                title: U.giveBackTitle(host.hostName),
-                content: U.giveBackBody,
-                okText: active.state === "requested" ? U.withdraw : U.giveBack,
-                danger: true,
-                onOk: () => giveBack.mutateAsync(active),
-              })
-            }
-          >
+        {canWrite && ready && active && (
+          <Button danger onClick={() => setAction({ kind: active.state === "requested" ? "withdraw" : "return", record: active })}>
             {active.state === "requested" ? U.withdraw : U.giveBack}
           </Button>
         )}
       </div>
+      {readError && !action && <Notice type="error" action={<Button size="small" onClick={retry}>{M.load}</Button>}>{M.readError}</Notice>}
+      {records && records.length !== reqs.data?.length && <Notice type="error">{M.changed}</Notice>}
       {active ? (
         <Descriptions
-          columns={3}
           items={[
             { label: U.user, value: active.requesterName || active.requester },
             { label: U.purpose, value: active.purpose },
@@ -457,27 +442,12 @@ function UsageTab({ env, host }: { env: string; host: Host }) {
           ]}
         />
       ) : (
-        <Notice type="info">{U.none}</Notice>
+        ready && <Notice type="info">{U.none}</Notice>
       )}
-      <DataTable<HostRequest> inset noFoot rowKey={(r) => r.id} columns={cols} data={reqs.data ?? []} query={reqs} empty={{ title: U.empty }} />
-      <FormModal
-        open={open}
-        width={460}
-        title={U.registerTitle}
-        submitText={U.register}
-        submitting={reg.isPending}
-        onClose={() => setOpen(false)}
-        onSubmit={() => {
-          if (purpose.trim()) reg.mutate();
-        }}
-      >
-        <Form layout="vertical">
-          {!!reg.error && <Notice type="error">{errorText(reg.error)}</Notice>}
-          <Form.Item label={U.purposeLabel} required>
-            <Input.TextArea rows={3} value={purpose} onChange={(e) => setPurpose(e.target.value)} placeholder={U.purposePlaceholder} />
-          </Form.Item>
-        </Form>
-      </FormModal>
+      <DataTable<HostRequest> inset noFoot rowKey={(r) => r.id} columns={cols} data={records} query={reqs} empty={{ title: U.empty }} />
+      {canWrite && action && <ConfirmProvider>
+        <HostActionModal env={env} host={host} action={action} stale={stale} onClose={() => setAction(undefined)} />
+      </ConfirmProvider>}
     </div>
   );
 }
