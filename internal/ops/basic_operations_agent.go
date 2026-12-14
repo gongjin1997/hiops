@@ -190,6 +190,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
  AND ((NOT starts_with(j.fingerprint,$10) AND NOT starts_with(j.job,$11) AND NOT starts_with(j.fingerprint,$13)) OR $12)
  AND (NOT starts_with(j.fingerprint,$14) OR $15)
  AND (NOT starts_with(j.fingerprint,$16) OR ($17::text<>'' AND j.parameters->>'user'=$17
+ AND (NOT jsonb_exists(j.parameters,'collection') OR $18)
  AND EXISTS(SELECT 1 FROM exec_targets k WHERE k.id=t.id AND k.status='running' AND k.external_ref=j.fingerprint)))
  AND NOT EXISTS(SELECT 1 FROM ops_basic_targets prev WHERE prev.job=t.job AND prev.ordinal<t.ordinal AND prev.status<>'success')
  ORDER BY j.deadline,t.ordinal,t.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED`, a.id, a.env, a.name, a.address, a.hash,
@@ -199,7 +200,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		modelFileFingerprintPrefix, contract.ModelFileTransportPrefix,
 		httpx.HeaderOrCompat(r.Header, agentproto.ModelFileHeader, httpx.LegacyModelFileHeader) == agentproto.ModelFileVersion,
 		stackConfigFileFingerprintPrefix,
-		serviceCheckFingerprintPrefix, r.Header.Get(agentproto.ServiceCheckHeader) == agentproto.ServiceCheckVersion, collect.Prefix, collectUser).
+		serviceCheckFingerprintPrefix, r.Header.Get(agentproto.ServiceCheckHeader) == agentproto.ServiceCheckVersion, collect.Prefix, collectUser, collect.SupportsOptions(r)).
 		Scan(&id, &kind, &job, &task, &encoded, &digest, &size, &fingerprint, &deadline)
 	if errors.Is(e, sql.ErrNoRows) {
 		httpx.WriteJSON(w, 200, map[string]any{"work": nil})
@@ -215,7 +216,8 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.HasPrefix(fingerprint, collect.Prefix) {
-		if err := collect.VerifyAgent(r, tx, a.project, a.app, id, "queued"); err != nil {
+		options, err := collect.ClaimOptions(r, tx, a.project, a.app, id)
+		if err != nil {
 			err = completeBasicTarget(ctx, tx, basicClaim{id: id, job: job, task: task, kind: kind}, a.name, agentproto.OperationResult{Message: "文件收集授权已失效"})
 			if err == nil {
 				err = tx.Commit()
@@ -233,7 +235,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		work = agentproto.OperationWork{User: work.User, Path: work.Path, Timeout: 120}
+		work = agentproto.OperationWork{User: work.User, Path: work.Path, Timeout: 120, Collection: options}
 	}
 	stackStatus := strings.HasPrefix(fingerprint, stackStatusFingerprint)
 	serviceCheck := strings.HasPrefix(fingerprint, serviceCheckFingerprintPrefix)
@@ -351,6 +353,9 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 	work.ID, work.Kind, work.Application, work.Environment, work.SHA256, work.Size = id, kind, a.app, a.env, digest, size
 	if strings.HasPrefix(fingerprint, collect.Prefix) {
 		work.Kind = agentproto.CollectionKind
+		if work.Collection != nil {
+			work.Kind = agentproto.ScopedCollectionKind
+		}
 	} else if stackStatus {
 		work.Kind = "stackStatus"
 	} else if serviceCheck {

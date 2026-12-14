@@ -45,6 +45,7 @@ import (
 	"hiops/internal/notification"
 	"hiops/internal/observe"
 	"hiops/internal/ops"
+	opscollect "hiops/internal/ops/collect"
 	"hiops/internal/ops/jobsapi"
 	"hiops/internal/release"
 	"hiops/internal/retention"
@@ -253,6 +254,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 176, Name: "平台通知渠道、环境绑定与异步投递", DDL: notification.Schema, PerEnvironment: false},
 		{Version: 177, Name: "环境数据库连接登记与已保存版本测试", DDL: dbconn.Schema, PerEnvironment: false},
 		{Version: 178, Name: "按环境与功能选用对象存储并冻结收集文件位置", DDL: filestore.Schema, PerEnvironment: false},
+		{Version: 179, Name: "按环境登记和撤销文件收集目录授权", DDL: opscollect.DirectorySchema, PerEnvironment: false},
 	}
 }
 

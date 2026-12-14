@@ -37,6 +37,7 @@ func declares(r *http.Request, username string) bool {
 }
 
 type capability struct {
+	options            bool
 	app, user, binding string
 	expires            time.Time
 }
@@ -69,15 +70,15 @@ func Observe(env, app, node, credential string, r *http.Request) string {
 		}
 		capabilities.sweep = now.Add(time.Minute)
 	}
-	capabilities.nodes[key] = capability{app, user, store.TokenDigest(credential), now.Add(90 * time.Second)}
+	capabilities.nodes[key] = capability{SupportsOptions(r), app, user, store.TokenDigest(credential), now.Add(90 * time.Second)}
 	return user
 }
 
-func available(env, node, credential, user string) string {
+func available(env, node, credential, user string, options bool) string {
 	capabilities.Lock()
 	defer capabilities.Unlock()
 	c := capabilities.nodes[registration{env, node}]
-	if c.binding != store.TokenDigest(credential) || c.user != user || !time.Now().Before(c.expires) {
+	if options && !c.options || c.binding != store.TokenDigest(credential) || c.user != user || !time.Now().Before(c.expires) {
 		return ""
 	}
 	return c.app
@@ -97,17 +98,22 @@ func Scoped(ctx context.Context, tx *sql.Tx, env string, fn func() error) error 
 }
 
 type Plan struct {
-	storage filestore.Ref // resolved inside the admission transaction, never from JSON
-	Hosts   []string      `json:"hosts"`
-	Path    string        `json:"path"`
-	User    string        `json:"executeUser"`
-	Account string        `json:"accountId"`
-	App     string        `json:"appId"`
-	Confirm string        `json:"confirmEnvironment,omitempty"`
+	Collection    *agentproto.CollectionOptions `json:"collection,omitempty"`
+	DirectoryHash string                        `json:"directoryHash,omitempty"`
+	storage       filestore.Ref                 // resolved inside the admission transaction, never from JSON
+	Hosts         []string                      `json:"hosts"`
+	Path          string                        `json:"path"`
+	User          string                        `json:"executeUser"`
+	Account       string                        `json:"accountId"`
+	App           string                        `json:"appId"`
+	Confirm       string                        `json:"confirmEnvironment,omitempty"`
 }
 
 func authorized(ctx context.Context, tx *sql.Tx, env, actor string, p Plan) error {
-	if !agentproto.ValidCollectionPath(p.Path) || !agentproto.ValidCollectionUser(p.User) || p.Account == "" || p.App == "" {
+	if _, err := p.resolved(ctx, tx, env, false); err != nil {
+		return err
+	}
+	if !agentproto.ValidCollectionUser(p.User) || p.Account == "" || p.App == "" {
 		return ErrDenied
 	}
 	dec, err := iam.Evaluate(ctx, tx, iam.AuthzRequest{SubjectID: actor, EnvID: env, ScopeType: perm.ScopeEnvironment, Permission: perm.PermOpsCollectExecute})
@@ -132,6 +138,13 @@ func authorized(ctx context.Context, tx *sql.Tx, env, actor string, p Plan) erro
 }
 
 func (p *Plan) Check(ctx context.Context, tx *sql.Tx, env, actor, key string, fields *httpx.FieldErrors) error {
+	root, err := p.directory(ctx, tx, env, true)
+	if err != nil {
+		return err
+	}
+	if root != "" {
+		p.DirectoryHash = store.TokenDigest(root)
+	}
 	var count int
 	if err := tx.QueryRowContext(ctx, `SELECT count(*),coalesce(min(id) FILTER(WHERE auth_kind='os_user'),'') FROM ops_execution_accounts WHERE env_id=$1 AND username=$2`, env, p.User).Scan(&count, &p.Account); err != nil {
 		return err
@@ -166,7 +179,10 @@ func (p *Plan) Check(ctx context.Context, tx *sql.Tx, env, actor, key string, fi
 				fields.Add("hosts", "所选节点当前不在线")
 				return nil
 			}
-			app := available(env, node.NodeID, node.CredentialHash, p.User)
+			app := available(env, node.NodeID, node.CredentialHash, p.User, p.Collection != nil)
+			if app == "" && p.Collection != nil {
+				return ErrOptions
+			}
 			if app == "" || p.App != "" && p.App != app {
 				return ErrDenied
 			}

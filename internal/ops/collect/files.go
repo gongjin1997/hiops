@@ -18,6 +18,7 @@ import (
 // The basic target and kernel target share the same random ID. No lookup
 // by filename, display name or "latest matching host" is allowed.
 type binding struct {
+	Range                                                           *agentproto.CollectionRange
 	Env, App, Run, Step, Target, Job, Actor, Node, Host, Credential string
 	Current, Status, Digest, Pin, Stream                            string
 	Size                                                            int64
@@ -28,9 +29,9 @@ type binding struct {
 
 func lookup(ctx context.Context, tx *sql.Tx, env, id string) (binding, error) {
 	b := binding{Env: env, Target: id}
-	var raw []byte
+	var raw, rangeData []byte
 	err := tx.QueryRowContext(ctx, `SELECT o.appid,r.id,s.id,j.job,r.actor,t.node_id,t.node_name,t.credential_hash,k.status,t.status,s.input_json,
- coalesce(j.parameters->>'archivePin',''),coalesce(j.parameters->>'collectionStream',''),
+ j.parameters->'collectionRange',coalesce(j.parameters->>'archivePin',''),coalesce(j.parameters->>'collectionStream',''),
  coalesce(NOT jsonb_exists(j.parameters,'archivePin') AND EXISTS (SELECT 1 FROM store_schema_versions v
  WHERE v.version=178 AND o.created_date<v.applied_at AND j.deadline<=v.applied_at+interval '150 seconds'),false),
  coalesce(j.digest,''),coalesce(j.size_bytes,0),j.deadline>clock_timestamp(),t.cancel_requested_at IS NOT NULL,
@@ -48,15 +49,30 @@ func lookup(ctx context.Context, tx *sql.Tx, env, id string) (binding, error) {
  WHERE t.id=$1 AND r.env_id=$2 AND r.kind='ops_job' AND s.executor_type=$3 AND s.step_key='file-collect'
  AND k.target_kind='host' AND k.target_key=t.node_name AND r.id=o.four_name AND j.requester=r.actor
  AND j.fingerprint=$4 AND j.kind='pushfile' AND t.transport='agent'
+ AND (j.parameters->'collection') IS NOT DISTINCT FROM (s.input_json->'collection')
  AND o.created_by='execution-kernel' AND j.parameters->>'path'=s.input_json->>'path' AND j.parameters->>'user'=s.input_json->>'executeUser'
  FOR UPDATE OF j`, id, env, execution.OpsCollectType, Prefix+id).Scan(&b.App, &b.Run, &b.Step, &b.Job, &b.Actor, &b.Node, &b.Host, &b.Credential, &b.Current, &b.Status, &raw,
-		&b.Pin, &b.Stream, &b.Legacy, &b.Digest, &b.Size, &b.Timely, &b.Cancel, &b.Expires, &b.Verified, &b.Valid)
+		&rangeData, &b.Pin, &b.Stream, &b.Legacy, &b.Digest, &b.Size, &b.Timely, &b.Cancel, &b.Expires, &b.Verified, &b.Valid)
 	if err != nil {
 		return b, err
 	}
 	b.Expires = b.Expires.Add(Retention)
 	if json.Unmarshal(raw, &b.Plan) != nil || b.App != b.Plan.App || (b.Pin == "" && !b.Legacy) || b.Stream != "" && (b.Legacy || b.Stream != agentproto.CollectionStreamVersion) {
 		return b, ErrDenied
+	}
+	if b.Plan.Collection != nil {
+		if b.Legacy || b.Status != "queued" && b.Stream == "" {
+			return b, ErrDenied
+		}
+		if b.Status == "success" {
+			if json.Unmarshal(rangeData, &b.Range) != nil || b.Range == nil {
+				return b, ErrDenied
+			}
+			expected, ok := agentproto.CollectionWindow(b.Range.SourceSize, b.Plan.Collection.TailBytes)
+			if !ok || expected != *b.Range || expected.Length != b.Size {
+				return b, ErrDenied
+			}
+		}
 	}
 	return b, nil
 }
@@ -70,6 +86,9 @@ func VerifyAgent(r *http.Request, tx *sql.Tx, env, app, id, state string) error 
 }
 
 func (b binding) checkAgent(r *http.Request, tx *sql.Tx, app, state string) error {
+	if b.Plan.Collection != nil && !SupportsOptions(r) {
+		return ErrDenied
+	}
 	if b.Cancel || !b.Valid || !b.Timely || b.Current != "running" || b.Status != state || b.App != app ||
 		!declares(r, b.Plan.User) {
 		return ErrDenied
@@ -90,7 +109,11 @@ func VerifyRead(r *http.Request, tx *sql.Tx, env, app, environment, id string) (
 	if b.Stream != "" && !WantsStream(r) {
 		return "", false, ErrDenied
 	}
-	return agentproto.CollectionBinding(id, app, environment, b.Plan.User, b.Plan.Path), b.Stream != "", nil
+	options, err := b.Plan.resolved(r.Context(), tx, env, true)
+	if err != nil {
+		return "", false, err
+	}
+	return agentproto.CollectionReadBinding(id, app, environment, b.Plan.User, b.Plan.Path, options), b.Stream != "", nil
 }
 
 // AllowReplay acknowledges a lost response only while the exact receipt
@@ -102,12 +125,22 @@ func AllowReplay(r *http.Request, tx *sql.Tx, key, env, app, id, digest string) 
 		!declares(r, b.Plan.User) {
 		return false
 	}
+	if b.Plan.Collection != nil {
+		actual, err := b.selectedRange(r)
+		if err != nil || b.Range == nil || *b.Range != *actual {
+			return false
+		}
+	}
 	_, err = b.read(r.Context(), tx, key, nil)
 	return err == nil
 }
 
 func (b binding) owner() string {
 	data, _ := json.Marshal([]string{b.Env, b.App, b.Run, b.Step, b.Target, b.Job, b.Node, b.Actor, b.Plan.Account, b.Plan.User, b.Plan.Path, b.Host})
+	if b.Plan.Collection != nil {
+		extra, _ := json.Marshal([]any{b.Plan.Collection, b.Plan.DirectoryHash, b.Range})
+		return Prefix + string(data) + "/" + b.Pin + "/" + string(extra)
+	}
 	if b.Pin != "" {
 		return Prefix + string(data) + "/" + b.Pin
 	}
@@ -166,6 +199,15 @@ func (b binding) publish(ctx context.Context, tx *sql.Tx, digest string, size in
          AND t.id=o.target_id AND t.job=o.job AND t.status='success' RETURNING o.job`, b.Env, b.Job, b.Target).Scan(&saved); err != nil {
 			return err
 		}
+		if b.Range != nil {
+			raw, err := json.Marshal(b.Range)
+			if err != nil {
+				return err
+			}
+			if _, err = tx.ExecContext(ctx, `UPDATE ops_basic_jobs SET parameters=jsonb_set(parameters,'{collectionRange}',$2::jsonb) WHERE job=$1`, b.Job, raw); err != nil {
+				return err
+			}
+		}
 		return tx.QueryRowContext(ctx, `UPDATE ops_basic_jobs SET payload=NULL,digest=$2,size_bytes=$3
  WHERE job=$1 AND deadline>clock_timestamp() RETURNING job`, b.Job, digest, size).Scan(&saved)
 	}
@@ -197,6 +239,11 @@ func (b binding) read(ctx context.Context, tx *sql.Tx, key string, spool io.Writ
 		}
 		if b.Stream != "" {
 			if err = loc.verifyStream(ctx, key, b.identity(), spool); err != nil {
+				return nil, ErrDenied
+			}
+			// A revoke can commit during the object read. Recheck before
+			// emitting a result, replaying a receipt or auditing a download.
+			if _, err = b.Plan.resolved(ctx, tx, b.Env, true); err != nil {
 				return nil, ErrDenied
 			}
 			return nil, nil

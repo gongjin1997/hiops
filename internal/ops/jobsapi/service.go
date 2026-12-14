@@ -44,7 +44,8 @@ func init() {
 			},
 		},
 		Operations: map[string]openapi.OperationOverride{
-			"POST /environments/{project}/ops/file-collect":                                {SuccessStatus: "202", ResponseSchema: "ExecutionRun", Description: "按主机受理收集。仅目标输出含已验证摘要和下载路径时可取回文件。"},
+			"POST /environments/{project}/ops/file-collect/directories":                    {SuccessStatus: "201"},
+			"POST /environments/{project}/ops/file-collect":                                {SuccessStatus: "202", ResponseSchema: "ExecutionRun", Description: "按主机受理收集。选目录需同时传 directoryId 与 directoryRevision，path 使用单文件相对路径。tailBytes 省略取整份，指定时按源文件末尾截取。目标的 range 给出 mode、sourceSize、offset、length 和可选 tailBytes，摘要和下载按实际返回字节计算。"},
 			"GET /environments/{project}/ops/file-collect/{run}/targets/{target}/download": {Description: "限本环境原发起人在回执确认后 24 小时内下载。成功返回 application/octet-stream，目标不可用时返回 404，过期返回 410。"},
 			"GET /environments/{project}/ops/accounts/candidates": {
 				Summary:         "查询本环境执行账号候选列表",
@@ -113,6 +114,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	reg := func(spec httpx.RouteSpec, h http.HandlerFunc) {
 		httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, spec, h)
 	}
+	s.directoryRoutes(reg)
 	base := "/environments/{project}/ops"
 	if s.ExecutionService != nil && s.ExecutionService.Registry != nil {
 		s.ExecutionService.Registry.MustRegister(collect.Executor{DB: s.ControlDB, Key: s.CredentialKey})
@@ -148,6 +150,9 @@ func decodeOpsJobRequest(w http.ResponseWriter, r *http.Request, dst any) bool {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
 		httpx.FailField(w, "body", "请求体须为有效的 JSON 对象")
+		return false
+	}
+	if _, collection := dst.(*FileCollectRequest); collection && !checkCollectionFields(w, trimmed) {
 		return false
 	}
 	if err := json.Unmarshal(trimmed, dst); err != nil {

@@ -196,8 +196,13 @@ func assertOpsPostDocContracts(t *testing.T, doc openapi.Document) {
 	// 3. FileCollectRequest
 	collectSchema, _ := doc.Components.Schemas["FileCollectRequest"].(map[string]any)
 	collectProps, _ := collectSchema["properties"].(map[string]any)
-	if len(collectProps) != 5 {
-		t.Fatalf("FileCollectRequest expected 5 properties, got %d: %#v", len(collectProps), collectProps)
+	for _, field := range []string{"directoryId", "directoryRevision", "tailBytes"} {
+		if _, ok := collectProps[field]; !ok {
+			t.Fatalf("missing collection option %s", field)
+		}
+	}
+	if len(collectProps) != 8 {
+		t.Fatalf("FileCollectRequest expected 8 properties, got %d: %#v", len(collectProps), collectProps)
 	}
 	if req := asStrings(collectSchema["required"]); !slices.Equal(req, []string{"hosts", "path", "executeUser"}) {
 		t.Fatalf("FileCollectRequest required = %v, want [hosts path executeUser]", req)

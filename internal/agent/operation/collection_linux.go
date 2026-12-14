@@ -85,6 +85,12 @@ func trustedCollectionDir(dir *os.File) bool {
 // symlinks (including intermediate components), hard links, and non-files.
 func openCollectionFile(root *os.File, w *agentproto.OperationWork, limit int64) (*os.File, error) {
 	rel := w.Application + "/" + w.Environment + "/" + strings.TrimPrefix(w.Path, agentproto.CollectionRoot+"/")
+	if w.Collection != nil && w.Collection.DirectoryID != "" {
+		if !agentproto.ValidCollectionRelative(w.Path) {
+			return nil, errCollectionFile
+		}
+		rel = w.Path
+	}
 	const resolve = unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV
 	// Validate directories without following links. Reopen the complete
 	// relative path from the pinned root so a moved directory cannot escape.
@@ -109,9 +115,40 @@ func openCollectionFile(root *os.File, w *agentproto.OperationWork, limit int64)
 	}
 	file := os.NewFile(uintptr(fd), "collection")
 	var info unix.Stat_t
-	if unix.Fstat(fd, &info) != nil || info.Mode&unix.S_IFMT != unix.S_IFREG || info.Mode&0022 != 0 || info.Nlink != 1 || info.Uid != uint32(os.Geteuid()) || info.Size < 1 || info.Size > limit {
+	if unix.Fstat(fd, &info) != nil || info.Mode&unix.S_IFMT != unix.S_IFREG || info.Mode&0022 != 0 || info.Nlink != 1 || info.Uid != uint32(os.Geteuid()) || info.Size < 1 || info.Size > limit && (w.Collection == nil || w.Collection.TailBytes <= 0) {
 		file.Close()
 		return nil, errCollectionFile
 	}
 	return file, nil
+}
+
+// A directory selected by ID is still subject to local boundaries. Never
+// re-export the agent's workspace or configuration under a different name.
+func (a *agent) registeredCollectionRoot(path string) (*os.File, error) {
+	if !agentproto.ValidCollectionDirectory(path) {
+		return nil, errCollectionFile
+	}
+	for _, private := range []string{a.Opts.Root, a.Opts.EnrollmentDir, a.Opts.ExchangeRoot, a.Opts.ServicesFile, a.Opts.OperationsFile, a.Opts.IACOperationsFile, a.Opts.StackStatusFile} {
+		if private == "" {
+			continue
+		}
+		abs, err := filepath.Abs(private)
+		if err != nil || abs == path || strings.HasPrefix(abs, path+"/") || strings.HasPrefix(path, abs+"/") {
+			return nil, errCollectionFile
+		}
+	}
+	fd, err := unix.Openat2(unix.AT_FDCWD, path, &unix.OpenHow{
+		Flags:   unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC,
+		Resolve: unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV,
+	})
+	if err != nil {
+		return nil, errCollectionFile
+	}
+	dir := os.NewFile(uintptr(fd), "authorized-directory")
+	var info unix.Stat_t
+	if unix.Fstat(fd, &info) != nil || info.Mode&0022 != 0 || (info.Uid != 0 && info.Uid != uint32(os.Geteuid())) {
+		dir.Close()
+		return nil, errCollectionFile
+	}
+	return dir, nil
 }

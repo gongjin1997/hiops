@@ -265,6 +265,7 @@ type StageArtifactWork struct {
 }
 
 type OperationWork struct {
+	Collection        *CollectionOptions `json:"collection,omitempty"`
 	ModelFile         *ModelFileWork     `json:"modelFile,omitempty"`
 	StageArtifact     *StageArtifactWork `json:"stageArtifact,omitempty"`
 	ID                string             `json:"id"`

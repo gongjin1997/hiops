@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"time"
 
 	"hiops/internal/agentproto"
@@ -20,7 +21,32 @@ func WantsStream(r *http.Request) bool {
 	return len(values) == 1 && values[0] == agentproto.CollectionStreamVersion
 }
 
+func (b binding) selectedRange(r *http.Request) (*agentproto.CollectionRange, error) {
+	v := r.Header.Values(agentproto.CollectionSourceHeader)
+	if b.Plan.Collection == nil {
+		if len(v) != 0 {
+			return nil, ErrDenied
+		}
+		return nil, nil
+	}
+	if !SupportsOptions(r) || len(v) != 1 {
+		return nil, ErrDenied
+	}
+	source, err := strconv.ParseInt(v[0], 10, 64)
+	if err != nil || strconv.FormatInt(source, 10) != v[0] {
+		return nil, ErrDenied
+	}
+	out, ok := agentproto.CollectionWindow(source, b.Plan.Collection.TailBytes)
+	if !ok || out.Length != r.ContentLength {
+		return nil, ErrDenied
+	}
+	return &out, nil
+}
+
 func (b binding) matchesTransfer(r *http.Request) bool {
+	if b.Plan.Collection == nil && len(r.Header.Values(agentproto.CollectionSourceHeader)) != 0 {
+		return false
+	}
 	if b.Stream != "" {
 		return WantsStream(r)
 	}
@@ -70,6 +96,10 @@ func PrepareStream(r *http.Request, tx *sql.Tx, key, env, app, id, digest string
 		return nil, ErrDenied
 	}
 	loc, err := b.location(r.Context(), tx, key)
+	if err != nil {
+		return nil, err
+	}
+	b.Range, err = b.selectedRange(r)
 	if err != nil {
 		return nil, err
 	}
@@ -123,6 +153,7 @@ func (t *Transfer) Send(ctx context.Context, src io.Reader) error {
 func (t *Transfer) Finalize(r *http.Request, tx *sql.Tx, complete func(agentproto.OperationResult) error) error {
 	ctx := r.Context()
 	b, err := lookup(ctx, tx, t.b.Env, t.b.Target)
+	b.Range = t.b.Range
 	if err != nil || b.Stream != t.b.Stream || b.owner() != t.file.Owner || b.Credential != t.b.Credential || b.checkAgent(r, tx, t.b.App, "running") != nil {
 		return ErrDenied
 	}
@@ -130,6 +161,9 @@ func (t *Transfer) Finalize(r *http.Request, tx *sql.Tx, complete func(agentprot
 	if err = tx.QueryRowContext(ctx, `SELECT k.id FROM exec_targets k JOIN ops_basic_targets t ON t.id=k.id
  WHERE k.id=$1 AND k.status='running' AND t.status='running' AND t.cancel_requested_at IS NULL
  FOR SHARE OF k FOR UPDATE OF t`, b.Target).Scan(&id); err != nil {
+		return ErrDenied
+	}
+	if _, err = b.Plan.resolved(ctx, tx, b.Env, true); err != nil {
 		return ErrDenied
 	}
 	if _, err = b.location(ctx, tx, t.key); err != nil {

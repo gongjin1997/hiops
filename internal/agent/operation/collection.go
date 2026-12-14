@@ -25,12 +25,20 @@ func (a *agent) advertiseCollection(headers http.Header) {
 	headers.Set(agentproto.CollectionHeader, agentproto.CollectionVersion)
 	headers.Set(agentproto.CollectionUserHeader, account)
 	headers.Set(agentproto.CollectionStreamHeader, agentproto.CollectionStreamVersion)
+	headers.Set(agentproto.CollectionScopeHeader, agentproto.CollectionScopeVersion)
 }
 
 func validCollectionWork(w *agentproto.OperationWork) bool {
-	return w.Kind == agentproto.CollectionKind && transport.SafeComponent(w.ID, 128) && transport.LowercaseDigest(w.Lease) &&
+	expected := agentproto.CollectionKind
+	if w.Collection != nil {
+		expected = agentproto.ScopedCollectionKind
+	}
+	if w.Kind != expected {
+		return false
+	}
+	return transport.SafeComponent(w.ID, 128) && transport.LowercaseDigest(w.Lease) &&
 		transport.SafeComponent(w.Application, 128) && transport.SafeComponent(w.Environment, 128) &&
-		agentproto.ValidCollectionUser(w.User) && agentproto.ValidCollectionPath(w.Path) && w.Timeout > 0 && w.Timeout <= 120 &&
+		agentproto.ValidCollectionUser(w.User) && agentproto.ValidCollectionSelection(w.Path, w.Collection, true) && w.Timeout > 0 && w.Timeout <= 120 &&
 		w.ModelFile == nil && w.StageArtifact == nil && w.IACScript == nil && w.ServiceCheck == nil && w.StackStatus == nil && w.Parameters == nil &&
 		w.Check == "" && w.ScriptDigest == "" && w.ScriptType == "" && w.Group == "" && w.Mode == 0 && !w.OwnerPrimaryGroup && !w.Backup && w.Size == 0 && w.SHA256 == ""
 }
@@ -51,6 +59,7 @@ func (a *agent) collectScopedFile(ctx context.Context, w *agentproto.OperationWo
 	headers.Set(agentproto.CollectionHeader, agentproto.CollectionVersion)
 	headers.Set(agentproto.CollectionUserHeader, account)
 	headers.Set(agentproto.CollectionStreamHeader, agentproto.CollectionStreamVersion)
+	headers.Set(agentproto.CollectionScopeHeader, agentproto.CollectionScopeVersion)
 	// Recheck the live lease, requester, account and exact path before
 	// opening any file. A bare heartbeat from an older server is insufficient.
 	check, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -62,7 +71,7 @@ func (a *agent) collectScopedFile(ctx context.Context, w *agentproto.OperationWo
 	var ack agentproto.OperationHeartbeatResponse
 	err = json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&ack)
 	res.Body.Close()
-	if err != nil || ack.Status != "running" || ack.CollectionBinding != agentproto.CollectionBinding(w.ID, w.Application, w.Environment, account, w.Path) || ctx.Err() != nil {
+	if err != nil || ack.Status != "running" || ack.CollectionBinding != agentproto.CollectionReadBinding(w.ID, w.Application, w.Environment, account, w.Path, w.Collection) || ctx.Err() != nil {
 		return errCollectionScope
 	}
 	// A pre-upgrade server only returns the original read binding. Never
@@ -70,11 +79,22 @@ func (a *agent) collectScopedFile(ctx context.Context, w *agentproto.OperationWo
 	limit := int64(agentproto.CollectionMaxBytes)
 	switch versions := res.Header.Values(agentproto.CollectionStreamHeader); {
 	case len(versions) == 0:
+		if w.Collection != nil {
+			return errCollectionScope
+		}
 		headers.Del(agentproto.CollectionStreamHeader)
 	case len(versions) == 1 && versions[0] == agentproto.CollectionStreamVersion:
 		limit = agentproto.CollectionStreamMaxBytes
 	default:
 		return errCollectionScope
+	}
+	if w.Collection != nil && w.Collection.DirectoryID != "" {
+		registered, err := a.registeredCollectionRoot(w.Collection.Root)
+		if err != nil {
+			return errCollectionFile
+		}
+		defer registered.Close()
+		root = registered
 	}
 	file, err := openCollectionFile(root, w, limit)
 	if err != nil {

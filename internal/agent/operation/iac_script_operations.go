@@ -45,12 +45,24 @@ func DecodeBasicOperationClaim(reader io.Reader) (*agentproto.OperationWork, err
 	if err := json.Unmarshal(envelope.Work, &fields); err != nil {
 		return nil, err
 	}
-	if w.Kind == agentproto.CollectionKind {
+	if w.Kind == agentproto.CollectionKind || w.Kind == agentproto.ScopedCollectionKind {
+		if w.Kind == agentproto.ScopedCollectionKind {
+			d := json.NewDecoder(bytes.NewReader(fields["collection"]))
+			d.DisallowUnknownFields()
+			var opt agentproto.CollectionOptions
+			if d.Decode(&opt) != nil || w.Collection == nil || opt != *w.Collection {
+				return nil, errCollectionScope
+			}
+		}
 		if !validCollectionWork(w) {
 			return nil, errCollectionScope
 		}
 		for field := range fields {
 			switch field {
+			case "collection":
+				if w.Kind != agentproto.ScopedCollectionKind {
+					return nil, errCollectionScope
+				}
 			case "id", "lease", "kind", "application", "environment", "user", "path", "timeout":
 			default:
 				return nil, errCollectionScope
