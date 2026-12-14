@@ -1,0 +1,10 @@
+{
+  "id": "enroll-fixture-0001",
+  "nodeId": "node-fixture-0001",
+  "name": "app-node-01.example.invalid",
+  "address": "192.0.2.10",
+  "environment": "staging",
+  "status": "issued",
+  "expiresAt": "2026-12-14T12:15:00Z",
+  "token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+}

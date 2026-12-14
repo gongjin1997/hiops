@@ -1,4 +1,5 @@
 // 资产管理纯辅助函数：主机蜂窝状态判定、生命周期色板、CSV 导出、校验与字节格式化（零 UI 依赖）。
+import type { Enrollment } from "./api";
 import type { Tone } from "@/lib/status";
 
 export function lifecycleTone(status: string): Tone {
@@ -95,8 +96,26 @@ export function splitLines(raw?: string): string[] {
   return [...new Set(raw.split(/\r?\n/).map((x) => x.trim()).filter(Boolean))];
 }
 
-/** 构造 Go Agent 接入命令（凭证通过文件引用，不写进命令行参数，DESIGN.md 5.32）。 */
-export function buildEnrollCommand(origin: string, name: string, address: string, target: string): string {
+export const enrollmentFilename = "enroll-ticket.json";
+
+/** 只发送 EnrollTicket 的九个字段。节点拒绝签发记录的 status 等额外字段。 */
+export function buildEnrollTicket(origin: string, record: Enrollment): string | null {
+  const { id, nodeId, name, address, environment, expiresAt, token } = record;
+  if (record.status !== "issued" || !token || !/^[!-~]{32,512}$/.test(token) ||
+      !id || !nodeId || !name || !environment || !address || !isValidIpAddress(address) ||
+      !expiresAt || !Number.isFinite(Date.parse(expiresAt))) return null;
+  try {
+    const server = new URL(origin);
+    if (!["https:", "http:"].includes(server.protocol) || server.origin !== origin) return null;
+    return JSON.stringify({ version: 1, server: server.origin, id, nodeId, name, address, environment, expiresAt, token });
+  } catch {
+    return null;
+  }
+}
+
+/** 命令行只使用固定文件名，不拼接票据、主机名或地址。 */
+export function buildEnrollCommand(origin: string): string {
   const httpFlag = origin.startsWith("http://") ? " --allow-http" : "";
-  return `chmod +x ./hiops-agent\n./hiops-agent enroll --server ${origin}${httpFlag} --name ${name} --address ${address} --target ${target} --token-file ./enroll-token.txt\nrm -f ./enroll-token.txt`;
+  const ticket = "./" + enrollmentFilename;
+  return `chmod 600 ${ticket} &&\nchmod u+x ./hiops-agent &&\n./hiops-agent enroll --ticket-file ${ticket}${httpFlag} &&\nrm -f ${ticket}`;
 }

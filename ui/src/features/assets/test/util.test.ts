@@ -4,6 +4,7 @@ import {
   agentTone,
   buildCsv,
   buildEnrollCommand,
+  buildEnrollTicket,
   enrollmentTone,
   formatMemoryBytes,
   isValidIpAddress,
@@ -65,12 +66,31 @@ describe("assets/util", () => {
   it("splits deduplicated lines and builds file-based enroll command", () => {
     expect(splitLines("10.0.0.1/24\n\n 10.0.0.1/24 \r\n10.0.1.0/24")).toEqual(["10.0.0.1/24", "10.0.1.0/24"]);
 
-    const httpCmd = buildEnrollCommand("http://10.0.0.5:8080", "web-01", "10.0.0.11", "prod");
+    const httpCmd = buildEnrollCommand("http://10.0.0.5:8080");
     expect(httpCmd).toContain("--allow-http");
-    expect(httpCmd).toContain("--token-file ./enroll-token.txt");
+    expect(httpCmd).toContain("chmod 600 ./enroll-ticket.json");
+    expect(httpCmd).toContain("--ticket-file ./enroll-ticket.json");
+    expect(httpCmd).not.toMatch(/--(server|name|address|target|token-file)\b/);
     expect(httpCmd).not.toContain("--token ");
 
-    const httpsCmd = buildEnrollCommand("https://ops.example.com", "web-01", "10.0.0.11", "prod");
+    const httpsCmd = buildEnrollCommand("https://ops.example.com");
     expect(httpsCmd).not.toContain("--allow-http");
   });
+});
+
+it("签发响应只转换为节点可读的九字段票据", () => {
+  const origin = "https://ops.example.com";
+  const record = {
+    id: "enrollment", nodeId: "node", name: "host", address: "192.0.2.15", environment: "staging",
+    expiresAt: "2099-12-31T23:00:00Z", token: "x".repeat(48),
+  };
+  const issued = { ...record, status: "issued", extra: "ignore" };
+  expect(JSON.parse(buildEnrollTicket(origin, issued)!)).toEqual({ ...record, version: 1, server: origin });
+  expect(buildEnrollCommand(origin)).not.toContain(record.token);
+  for (const changes of [{ token: undefined }, { nodeId: "" }, { expiresAt: "invalid" }, { status: "revoked" }]) {
+    expect(buildEnrollTicket(origin, { ...issued, ...changes })).toBeNull();
+  }
+  for (const invalid of ["file:///data", "https://name@host", origin + "/path", "invalid"]) {
+    expect(buildEnrollTicket(invalid, issued)).toBeNull();
+  }
 });
