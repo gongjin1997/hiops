@@ -1,15 +1,19 @@
 // 执行记录（DESIGN.md 7.10，P1）：统一汇聚运维作业、应用堆栈、发布、交付与编排的跨引擎执行记录。
+import { useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { DatePicker } from "antd";
+import { DatePicker, Skeleton } from "antd";
 import dayjs from "dayjs";
 import { msg } from "@/i18n";
 import { Card } from "@/components/Card/Card";
 import { DataTable, NameLink, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Person, Time } from "@/components/Display/Display";
+import { ErrorState } from "@/components/States/States";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
-import { usePermissions } from "@/lib/auth";
+import { useBootstrapInfo, usePermissions } from "@/lib/auth";
 import { useRequiredEnvId } from "@/lib/env";
+import { formatDate } from "@/lib/format";
+import { calendarDay, dateLabel, executionBoundary, siteTimezone, zoneId } from "@/lib/format/calendar";
 import { useListState } from "@/lib/list";
 import { executionHref } from "@/lib/executions/links";
 import { useUnifiedExecutions, type UnifiedExecutionRecord } from "../api";
@@ -22,14 +26,33 @@ const TP = msg.ops.execType;
 
 export function RunsPage() {
   const env = useRequiredEnvId();
+  const boot = useBootstrapInfo();
+  const zone = siteTimezone(boot.data?.site?.timezone);
+  if (boot.isPending || boot.isFetching) return <Card fill><Skeleton active /></Card>;
+  if (boot.error || !zoneId(zone)) {
+    return <Card fill><ErrorState error={boot.error ?? new Error(msg.shell.site.invalidHint)} onRetry={() => void boot.refetch()} /></Card>;
+  }
+  return <RunList key={JSON.stringify([env, zone])} env={env} zone={zone} />;
+}
+
+function RunList({ env, zone }: { env: string; zone: string }) {
   const navigate = useNavigate();
   const { has } = usePermissions(env);
   const [params, setParams] = useSearchParams();
   const list = useListState({ filterKeys: ["type", "status", "from", "to"] });
   const { type, status, from, to } = list.filters;
+  const bounds = useMemo(() => ({
+    from: executionBoundary(from, zone, false),
+    to: executionBoundary(to, zone, true),
+  }), [zone, from, to]);
   const query = useUnifiedExecutions(env, {
-    type, status, from, to, q: list.q || undefined, limit: list.pageSize, offset: (list.page - 1) * list.pageSize,
-  });
+    type, status, ...bounds, q: list.q || undefined, limit: list.pageSize, offset: (list.page - 1) * list.pageSize,
+  }, zone);
+  const pickerDay = (value?: string) => {
+    if (!value) return null;
+    const label = dateLabel.test(value) ? calendarDay(value) : formatDate(value, zone);
+    return label && calendarDay(label) ? dayjs(label) : null;
+  };
   // 筛选成对更新，避免产生只有一个日期或沿用原页码的中间请求。每次导航都能前进、后退。
   function change(values: Record<string, string | undefined>) {
     const next = new URLSearchParams(params);
@@ -100,9 +123,8 @@ export function RunsPage() {
         moreFilters={
           <DatePicker.RangePicker
             className={s.dates}
-            prefix="UTC"
             format="YYYY-MM-DD"
-            value={[from && dayjs(from).isValid() ? dayjs(from) : null, to && dayjs(to).isValid() ? dayjs(to) : null]}
+            value={[pickerDay(from), pickerDay(to)]}
             allowEmpty={[true, true]}
             onChange={(_, dates) => change({ from: dates?.[0], to: dates?.[1] })}
           />

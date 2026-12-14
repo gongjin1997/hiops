@@ -49,13 +49,13 @@ export function MetricsPage() {
   const apiChart = useMemo(() => {
     const pts = telemetry.data?.timeline ?? [];
     return {
-      x: pts.map((p) => formatTime(p.hour)),
+      x: pts.map((p) => formatTime(p.hour, overview.zone)),
       series: [
         { name: K.chartCalls, data: pts.map((p) => p.calls), tone: "brand" as const },
         { name: K.chartErrors, data: pts.map((p) => p.errors), tone: "error" as const },
       ],
     };
-  }, [telemetry.data]);
+  }, [telemetry.data, overview.zone]);
 
   const routeCols: Column<TelemetryRoute>[] = [
     { key: "route", title: K.routeCols.route, render: (_, r) => <Mono>{r.route}</Mono> },

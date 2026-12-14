@@ -1,7 +1,9 @@
-// 首页和运行指标共用同一份 UTC 日数据和筛选口径。
+// 首页和运行指标共用服务端返回的现场日历标签和筛选口径。
 import { useQuery } from "@tanstack/react-query";
 import type { KeyboardEvent } from "react";
 import { msg } from "@/i18n";
+import { useBootstrapInfo } from "@/lib/auth";
+import { calendarDay, siteTimezone, zoneId } from "@/lib/format/calendar";
 import { envApi, envHref } from "@/lib/env";
 import { api } from "@/lib/request/client";
 import { formatNumber } from "@/lib/format";
@@ -19,15 +21,36 @@ export interface EnvOverview {
   artifacts: number;
   configs: number;
   days?: OverviewDay[];
+  timezone?: string;
 }
 
 export function useExecutionOverview(env: string, enabled: boolean) {
-  return useQuery({
-    queryKey: [env, "overview", 14, "UTC"],
-    queryFn: () => api.get<EnvOverview>(envApi(env, "/overview"), { query: { days: 14, timezone: "UTC" } }),
-    enabled,
+  const bootstrap = useBootstrapInfo(enabled);
+  const zone = siteTimezone(bootstrap.data?.site?.timezone);
+  const ready = enabled && !!bootstrap.data && !bootstrap.error && !bootstrap.isFetching;
+  const query = useQuery({
+    queryKey: [env, "overview", 14, zone],
+    queryFn: async ({ signal }) => {
+      const data = await api.get<EnvOverview>(envApi(env, "/overview"), { query: { days: 14 }, signal });
+      // 现场设置可能刚被另一会话修改，不能把新时区的结果装入旧时区缓存。
+      if (data.timezone && zoneId(data.timezone) !== zoneId(zone)) {
+        await bootstrap.refetch();
+        throw new Error(msg.common.siteTimeChanged);
+      }
+      return data;
+    },
+    enabled: ready,
     staleTime: 20_000,
   });
+  return {
+    data: ready ? query.data : undefined,
+    error: bootstrap.error ?? query.error,
+    isLoading: bootstrap.isLoading || bootstrap.isFetching || query.isLoading,
+    isFetching: bootstrap.isFetching || query.isFetching,
+    dataUpdatedAt: query.dataUpdatedAt,
+    refetch: () => !enabled ? undefined : ready ? query.refetch() : bootstrap.refetch(),
+    zone,
+  };
 }
 
 function failures(days: OverviewDay[]) {
@@ -41,12 +64,11 @@ function failures(days: OverviewDay[]) {
 }
 
 export function executionTrend(input: OverviewDay[] = []) {
-  // 缺日不能拼成连续七天。日期串本身就是 UTC 日历标签，不转换为本地时间。
-  const days = Array.isArray(input) && input.every((d, i) => {
-    if (!d || !/^\d{4}-\d{2}-\d{2}$/.test(d.day) || !Number.isInteger(d.total) || d.total < 0) return false;
-    const t = Date.parse(d.day);
-    return new Date(t).getUTCDate() === Number(d.day.slice(-2)) && (!i || t - Date.parse(input[i - 1].day) === 86400000);
-  }) ? input : [];
+  // 标签不转瞬时。缺日、重复、乱序或无效日期都不能拼成连续七天。
+  const days = Array.isArray(input) && input.every((d, i) =>
+    d && typeof d.day === "string" && calendarDay(d.day) === d.day && Number.isInteger(d.total) && d.total >= 0 &&
+    (!i || calendarDay(input[i - 1].day, 1) === d.day),
+  ) ? input : [];
   const last = days.slice(-7);
   const failed = failures(last);
   const previous = failures(days.slice(-14, -7));

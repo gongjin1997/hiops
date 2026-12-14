@@ -1,5 +1,6 @@
 // 会话、权限与导航（DESIGN.md 9.5、8.7、2.10）。可见性只来自服务端的 /me/navigation 与 /me/permissions，前端不自己推断。
 import { useQuery } from "@tanstack/react-query";
+import { siteTimezone } from "@/lib/format/calendar";
 import { api, enc } from "@/lib/request/client";
 
 export interface Actor {
@@ -95,7 +96,7 @@ export function useBootstrapInfo(enabled = true) {
 
 export function useSiteTimezone(): string {
   const b = useBootstrapInfo();
-  return b.data?.site?.timezone || "Asia/Shanghai";
+  return siteTimezone(b.data?.site?.timezone);
 }
 
 export function useMe() {

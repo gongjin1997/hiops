@@ -101,9 +101,9 @@ type ExecutionQuery = {
   from?: string; to?: string; status?: string; type?: string; q?: string; limit: number; offset: number;
 };
 
-export const useUnifiedExecutions = (env: string, query: ExecutionQuery) =>
+export const useUnifiedExecutions = (env: string, query: ExecutionQuery, zone: string) =>
   useQuery({
-    queryKey: opsKeys.executions(env, query),
+    queryKey: [...opsKeys.executions(env, query), zone],
     staleTime: 0,
     queryFn: ({ signal }) =>
       api.get<{ items: UnifiedExecutionRecord[]; total: number }>(envApi(env, "/executions"), { query, signal }),

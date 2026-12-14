@@ -3,21 +3,20 @@ import { useState, type ReactNode } from "react";
 import { App, Tooltip } from "antd";
 import { Check, Copy } from "lucide-react";
 import { msg } from "@/i18n";
-import { formatBytes, formatDuration, formatRelative, formatTime, middleEllipsis, EMPTY } from "@/lib/format";
+import { formatBytes, formatDuration, formatRelative, formatTime, timeHint, middleEllipsis, EMPTY } from "@/lib/format";
+import { useDisplayTimezone } from "@/lib/format/site";
 import s from "./display.module.css";
 
 type TimeInput = string | number | Date | null | undefined;
 
 /** 时间：完整时间用等宽数字；relative 时显示相对时间，悬停看完整时间。 */
 export function Time({ value, relative }: { value: TimeInput; relative?: boolean }) {
-  const full = formatTime(value);
+  const zone = useDisplayTimezone();
+  const full = formatTime(value, zone);
   if (full === EMPTY) return <span>{EMPTY}</span>;
-  if (!relative) return <time className={s.num} dateTime={full}>{full}</time>;
-  return (
-    <Tooltip title={full}>
-      <time className={s.num} dateTime={full}>{formatRelative(value)}</time>
-    </Tooltip>
-  );
+  const hint = timeHint(value, zone, relative);
+  const time = <time className={s.num} dateTime={full}>{relative ? formatRelative(value, new Date(), zone) : full}</time>;
+  return hint ? <Tooltip title={hint}>{time}</Tooltip> : time;
 }
 
 export function Duration({ seconds }: { seconds: number | null | undefined }) {

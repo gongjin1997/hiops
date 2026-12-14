@@ -9,17 +9,16 @@ import { RouterProvider } from "react-router";
 import { theme } from "@/design/theme";
 import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { formRequiredMark } from "@/components/Overlay/Forms";
-import { createQueryClient } from "@/lib/query";
+import { appQueryClient } from "@/lib/query";
 import { router } from "./router";
 
 dayjs.locale("zh-cn");
-const queryClient = createQueryClient();
 
 export function App() {
   return (
     <ConfigProvider theme={theme} locale={zhCN} button={{ autoInsertSpace: false }} form={{ requiredMark: formRequiredMark }}>
       <AntApp component={false} message={{ top: 64, maxCount: 3 }} notification={{ placement: "topRight", top: 64 }}>
-        <QueryClientProvider client={queryClient}>
+        <QueryClientProvider client={appQueryClient}>
           <LucideProvider strokeWidth={1.6} size={16}>
             <ConfirmProvider>
               <RouterProvider router={router} />

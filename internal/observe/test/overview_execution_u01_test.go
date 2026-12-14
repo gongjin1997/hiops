@@ -240,10 +240,10 @@ func TestOverviewExecutionTrendAndDailyFailuresU01Postgres(t *testing.T) {
 		u01SeedDeliveryProject(t, h.DB, envID, "u01-proj-fail-15", "failed", "u01-deliv-fail-15", tsD15)
 		u01SeedExecRun(t, h.DB, envID, "u01-deliv-fail-15", execution.KindDeliveryPlan, "u01-proj-fail-15", execution.StatusFailed, tsD15)
 
-		// Verify default contract and parameter validation stay unchanged.
+		// Verify default contract (D30: unconfigured site.timezone falls back to Asia/Shanghai) and parameter validation.
 		defOv, defMap := u01GetOverview(t, h, envID, "")
-		if defOv.Timezone != "UTC" || len(defOv.Days) != 7 {
-			t.Errorf("default /overview contract changed: timezone=%q len(days)=%d, want UTC and 7", defOv.Timezone, len(defOv.Days))
+		if defOv.Timezone != "Asia/Shanghai" || len(defOv.Days) != 7 {
+			t.Errorf("default /overview contract changed: timezone=%q len(days)=%d, want Asia/Shanghai and 7", defOv.Timezone, len(defOv.Days))
 		}
 		for _, key := range []string{"total", "active", "online", "nodes", "configs", "artifacts", "days", "timezone", "business", "recentDeliveries"} {
 			if _, ok := defMap[key]; !ok {

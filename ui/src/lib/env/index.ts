@@ -120,5 +120,13 @@ export function switchEnvPath(pathname: string, search: string, toEnv: string, l
     const isObject = first === "new" || /\d/.test(first) || first.length > 24;
     if (isObject) return `/console/env/${enc}/${listPath}`;
   }
+  if (rest === "ops/runs" && pathname !== `/console/env/${enc}/ops/runs`) {
+    // 总览带入的日期只属于原环境，切换时同时清掉该批次的分页位置。
+    const query = new URLSearchParams(search);
+    if (query.has("from") || query.has("to")) {
+      for (const key of ["from", "to", "page", "before"]) query.delete(key);
+      search = query.size ? "?" + query.toString() : "";
+    }
+  }
   return `/console/env/${enc}/${rest}${search}`;
 }

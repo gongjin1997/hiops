@@ -1,15 +1,47 @@
 package observe
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
+	"hiops/internal/environment"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
 )
+
+func resolveOverviewTimezone(ctx context.Context, db *sql.DB, raw string) (string, *time.Location, bool, error) {
+	if raw != "" {
+		if len(raw) > 128 {
+			return "", nil, true, nil
+		}
+		loc, err := time.LoadLocation(raw)
+		if err != nil {
+			return "", nil, true, nil
+		}
+		return raw, loc, false, nil
+	}
+	site, err := environment.LoadSiteSettings(ctx, db)
+	if err != nil {
+		return "", nil, false, err
+	}
+	zone := strings.TrimSpace(site.Timezone)
+	if zone != "" && len(zone) <= 128 {
+		if loc, loadErr := time.LoadLocation(zone); loadErr == nil {
+			return zone, loc, false, nil
+		}
+	}
+	zone = environment.DefaultSiteTimezone
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		return "", nil, false, err
+	}
+	return zone, loc, false, nil
+}
 
 // ProjectOverview handles GET /api/v1/environments/{project}/overview.
 func (s *Service) ProjectOverview(w http.ResponseWriter, r *http.Request) {
@@ -25,16 +57,16 @@ func (s *Service) ProjectOverview(w http.ResponseWriter, r *http.Request) {
 		}
 		days = n
 	}
-	zone := r.URL.Query().Get("timezone")
-	if zone == "" {
-		zone = "UTC"
-	}
-	loc, e := time.LoadLocation(zone)
-	if e != nil || len(zone) > 128 {
+	ctx, p := r.Context(), r.PathValue("project")
+	zone, loc, invalidZone, e := resolveOverviewTimezone(ctx, s.DB, r.URL.Query().Get("timezone"))
+	if invalidZone {
 		httpx.Fail(w, 400, "时区无效")
 		return
 	}
-	ctx, p := r.Context(), r.PathValue("project")
+	if e != nil {
+		httpx.InternalError(w, e)
+		return
+	}
 	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if e != nil {
 		httpx.InternalError(w, e)

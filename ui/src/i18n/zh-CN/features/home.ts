@@ -9,7 +9,7 @@ export const home = {
       `清单 ${manifest} · 下线 ${removal} · 其他 ${other}`,
     focusSub: (runs: number, checks: number, alerts: number) =>
       `异常执行 ${runs} · 预检 ${checks} · 告警 ${alerts}`,
-    failed7d: "近 7 天失败作业",
+    failed7d: "近 7 天失败执行",
     failedCompare: (delta: number) => (delta > 0 ? `较前 7 天增加 ${delta} 次` : delta < 0 ? `较前 7 天减少 ${Math.abs(delta)} 次` : "与前 7 天持平"),
     abnormalHosts: "异常主机",
     hostsSub: (err: number, warn: number, total: number) => `失联 ${err} · 告警 ${warn} · 共 ${total} 台`,
@@ -72,10 +72,10 @@ export const home = {
     emptyDesc: "从产品版本创建全量部署、补丁升级、扩容或调测工程。",
   },
   trend: {
-    title: "近 14 天部署次数",
+    title: "近 14 天执行次数",
     summary: (total: number, done: number) => `共 ${total} 次，成功 ${done} 次`,
-    aria: "近 14 天部署与执行次数趋势",
-    emptyTitle: "近 14 天暂无部署记录",
+    aria: "近 14 天执行次数趋势",
+    emptyTitle: "近 14 天暂无执行记录",
   },
   nodes: {
     title: "节点健康",

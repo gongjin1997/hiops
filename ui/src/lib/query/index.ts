@@ -22,6 +22,9 @@ export function createQueryClient(): QueryClient {
   });
 }
 
+// 单页应用只有一个服务端状态缓存，非组件的时间格式化也读取其中的现场设置。
+export const appQueryClient = createQueryClient();
+
 /** 轮询间隔（8.5）：执行详情 2–5 秒，有进行中数据的列表 15 秒，运维总览 30 秒。 */
 export const REFRESH = {
   execution: 3_000,

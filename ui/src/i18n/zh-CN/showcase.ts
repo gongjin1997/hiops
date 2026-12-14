@@ -70,7 +70,7 @@ export const showcase = {
   progress: "进度与摘要",
   statLabel: "在线节点",
   statSub: "失联 3、告警 3，共 128 台",
-  failLabel: "近 7 天失败作业",
+  failLabel: "近 7 天失败执行",
   failSub: "▲ 2 较上周",
   stage: "部署与调测 · M2",
   segParts: { ok: "成功", run: "进行中", err: "失败", wait: "等待" },

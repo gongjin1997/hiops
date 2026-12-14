@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Input, Select } from "antd";
 import { RefreshCw, Search } from "lucide-react";
-import dayjs from "dayjs";
+import { formatTime, timeHint } from "@/lib/format";
+import { useDisplayTimezone } from "@/lib/format/site";
 import { msg } from "@/i18n";
 import { IconButton, LinkButton } from "@/components/IconButton/IconButton";
 import s from "./toolbar.module.css";
@@ -98,8 +99,9 @@ export function FilterSelect({ label, options, value, onChange, width = 148, loa
 
 /** “更新于 14:32:08”。 */
 export function UpdatedAt({ at }: { at?: number }) {
+  const zone = useDisplayTimezone();
   if (!at) return null;
-  return <span className={s.updated}>{msg.common.updatedAt(dayjs(at).format("HH:mm:ss"))}</span>;
+  return <span className={s.updated} title={timeHint(at, zone)}>{msg.common.updatedAt(formatTime(at, zone).slice(-8))}</span>;
 }
 
 export function RefreshButton({ onRefresh, refreshing }: { onRefresh: () => void; refreshing?: boolean }) {

@@ -131,6 +131,8 @@ export const common = {
   pageOf: (page: number) => `第 ${page} 页`,
   prevPage: "上一页",
   nextPage: "下一页",
+  siteTimeChanged: "现场时区已变化，请刷新后重新核对日期。",
+  localTime: (value: string, zone: string) => `本机时间 ${value}（${zone}）`,
   justNow: "刚刚",
   minutesAgo: (n: number) => `${n} 分钟前`,
   todayAt: (hm: string) => `今天 ${hm}`,

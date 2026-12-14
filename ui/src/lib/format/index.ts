@@ -1,6 +1,8 @@
 // 数据格式（DESIGN.md 4.7）：时间、相对时间、时长、数量、百分比、字节、ID 与哈希、空值。
 import dayjs from "dayjs";
 import { msg } from "@/i18n";
+import { calendarDay, dateLabel, wallTime, zoneId } from "./calendar";
+import { currentSiteTimezone } from "./site";
 
 export const EMPTY = msg.common.empty;
 
@@ -8,33 +10,52 @@ type TimeInput = string | number | Date | null | undefined;
 
 const toDayjs = (v: TimeInput) => {
   if (v === null || v === undefined || v === "" || v === 0) return null;
+  // 旧接口无偏移的时间串按服务端 time.Parse 处理，避免浏览器所在地影响同一瞬时。
+  if (typeof v === "string" && /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(v)) {
+    v = v.replace(" ", "T") + "Z";
+  }
   const d = typeof v === "number" && v < 1e12 ? dayjs.unix(v) : dayjs(v);
-  return d.isValid() && d.year() > 1970 ? d : null;
+  return d.isValid() && d.toDate().getUTCFullYear() > 1970 ? d : null;
 };
 
-/** 完整时间：2026-12-02 14:32:08（24 小时制，浏览器本地时区）。 */
-export function formatTime(v: TimeInput): string {
+/** 完整时间按现场时区显示。纯日期仅代表日历标签。 */
+export function formatTime(v: TimeInput, zone = currentSiteTimezone()): string {
+  if (typeof v === "string" && dateLabel.test(v)) {
+    return v > "1970-12-31" && calendarDay(v) ? v + " 00:00:00" : EMPTY;
+  }
   const d = toDayjs(v);
-  return d ? d.format("YYYY-MM-DD HH:mm:ss") : EMPTY;
+  return d && zoneId(zone) ? wallTime(d.valueOf(), zone) : EMPTY;
 }
 
-/** 日期：2026-12-02。 */
-export function formatDate(v: TimeInput): string {
-  const d = toDayjs(v);
-  return d ? d.format("YYYY-MM-DD") : EMPTY;
+export function formatDate(v: TimeInput, zone = currentSiteTimezone()): string {
+  return formatTime(v, zone).slice(0, 10);
 }
 
-/** 相对时间，只用在“最近”类列表里；悬停显示完整时间（由 Time 组件负责）。 */
-export function formatRelative(v: TimeInput, now: Date = new Date()): string {
+/** 日期归属按现场日历判断，分钟数仍按实际经过的时间计算。 */
+export function formatRelative(v: TimeInput, now: Date = new Date(), zone = currentSiteTimezone()): string {
+  const full = formatTime(v, zone);
+  if (full === EMPTY) return EMPTY;
   const d = toDayjs(v);
-  if (!d) return EMPTY;
-  const n = dayjs(now);
-  const diffMin = n.diff(d, "minute");
-  if (diffMin < 1 && n.diff(d, "second") >= -60) return msg.common.justNow;
-  if (diffMin >= 1 && diffMin < 60) return msg.common.minutesAgo(diffMin);
-  if (d.isSame(n, "day")) return msg.common.todayAt(d.format("HH:mm"));
-  if (d.isSame(n.subtract(1, "day"), "day")) return msg.common.yesterdayAt(d.format("HH:mm"));
-  return d.format("YYYY-MM-DD HH:mm:ss");
+  if (d && !(typeof v === "string" && dateLabel.test(v))) {
+    const diff = now.getTime() - d.valueOf();
+    if (diff >= -60_000 && diff < 60_000) return msg.common.justNow;
+    if (diff >= 60_000 && diff < 3_600_000) return msg.common.minutesAgo(Math.floor(diff / 60_000));
+  }
+  const today = formatDate(now, zone);
+  const day = full.slice(0, 10), hm = full.slice(11, 16);
+  if (day === today) return msg.common.todayAt(hm);
+  if (day === calendarDay(today, -1)) return msg.common.yesterdayAt(hm);
+  return full;
+}
+
+export function timeHint(value: TimeInput, zone: string, relative = false, local = Intl.DateTimeFormat().resolvedOptions().timeZone) {
+  const full = formatTime(value, zone);
+  if (full === EMPTY) return;
+  if (local && zoneId(zone) !== zoneId(local) && !(typeof value === "string" && dateLabel.test(value))) {
+    const browser = msg.common.localTime(formatTime(value, local), local);
+    return relative ? full + msg.common.titleSep + browser : browser;
+  }
+  return relative ? full : undefined;
 }
 
 /** 时长：中文单位，最多两级。“41 秒”“2 分 37 秒”“1 小时 5 分”。输入单位是秒。 */

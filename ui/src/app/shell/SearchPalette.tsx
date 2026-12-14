@@ -4,7 +4,7 @@ import { useNavigate } from "react-router";
 import { Modal } from "antd";
 import { CornerDownLeft, History, Search } from "lucide-react";
 import { msg } from "@/i18n";
-import { formatRelative } from "@/lib/format";
+import { Time } from "@/components/Display/Display";
 import { readPref, writePref } from "@/lib/prefs";
 import { Kbd } from "@/components/IconButton/IconButton";
 import { navHref, type NavGroup, type NavLeaf } from "../nav";
@@ -83,7 +83,7 @@ export function SearchPalette({ open, onClose, pages, env }: { open: boolean; on
       if (recent.length) {
         out.push({
           title: T.recent,
-          rows: recent.map((r) => ({ key: `recent:${r.path}`, to: r.path, label: r.label, trail: formatRelative(r.at), icon: <History size={16} aria-hidden /> })),
+          rows: recent.map((r) => ({ key: `recent:${r.path}`, to: r.path, label: r.label, trail: <Time value={r.at} relative />, icon: <History size={16} aria-hidden /> })),
         });
       }
       out.push({ title: T.common, rows: pages.slice(0, 6).map((p) => pageRow(p)) });

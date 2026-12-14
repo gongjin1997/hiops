@@ -57,7 +57,7 @@ func n02IDs(t *testing.T, p n02Page, want ...string) {
 
 func n02Window(t *testing.T, h *sampleproduct.ClusterHarness, env string, days int, total, failed int64) string {
 	t.Helper()
-	ov, _ := u01GetOverview(t, h, env, fmt.Sprintf("days=%d", days))
+	ov, _ := u01GetOverview(t, h, env, fmt.Sprintf("days=%d&timezone=UTC", days))
 	if len(ov.Days) != days || ov.Timezone != "UTC" {
 		t.Fatal("unexpected overview window")
 	}

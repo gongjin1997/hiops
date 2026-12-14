@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import zhCN from "antd/locale/zh_CN";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { authKeys } from "@/lib/auth";
-import { envKeys } from "@/lib/env";
+import { envKeys, switchEnvPath } from "@/lib/env";
 import { Component } from "../routes";
 
 const base = "/api/v1/environments/lab";
@@ -17,13 +17,15 @@ const observe = "observe.metric:read";
 const check = { id: "r1", type: "ops_job", name: "探测一", typeLabel: "独立服务检查", detailPath: base + "/check-runs/r1" };
 const flow = { id: "f1", type: "workflow_run", name: "编排一", detailPath: base + "/executions/workflow_run/f1" };
 const calls: URL[] = [];
-function mount(suffix = "", items: object[] = [check, flow], permissions = [read, observe, "ops.command:execute"]) {
+function mount(suffix = "", items: object[] = [check, flow], permissions = [read, observe, "ops.command:execute"], zone = "", pending = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   client.setQueryData(authKeys.navigation("lab"), { permissions });
+  if (!pending) client.setQueryData(authKeys.bootstrap, { site: { timezone: zone } });
   client.setQueryData(envKeys.list, [{ id: "lab" }]);
   vi.stubGlobal("fetch", vi.fn(async (path: string) => {
     const url = new URL(path, "http://localhost");
     calls.push(url);
+    if (url.pathname === "/api/v1/bootstrap") return Response.json({ site: { timezone: zone } });
     if (url.pathname === base + "/executions") {
       return Response.json({ items: items.map((r) => ({ status: "failed", object: "", actor: "", ...r })), total: 32 });
     }
@@ -44,6 +46,7 @@ function mount(suffix = "", items: object[] = [check, flow], permissions = [read
       </QueryClientProvider></App>
     </ConfigProvider>,
   );
+  return client;
 }
 beforeEach(() => {
   calls.length = 0;
@@ -60,7 +63,7 @@ it("地址恢复日期、状态、类型、关键字与页码，重置回到首�
   mount("?from=" + date + "&to=" + date + "&type=ops_job&status=failed&q=探测&pageSize=10&page=3");
   await screen.findByText(check.name);
   expect(Object.fromEntries(calls[0].searchParams)).toEqual({
-    from: date, to: date, type: "ops_job", status: "failed", q: "探测", limit: "10", offset: "20",
+    from: "2024-02-28T16:00:00.000Z", to: "2024-02-29T15:59:59.999999999Z", type: "ops_job", status: "failed", q: "探测", limit: "10", offset: "20",
   });
   await userEvent.click(screen.getByText("重置"));
   await waitFor(() => expect(Object.fromEntries(calls.at(-1)!.searchParams)).toEqual({ limit: "10", offset: "0" }));
@@ -153,4 +156,73 @@ it("日期框的清除按钮一次删除两个日期，保留状态与类型并�
   await waitFor(() => expect(Object.fromEntries(calls.at(-1)!.searchParams)).toEqual({
     type: "ops_job", status: "failed", limit: "20", offset: "0",
   }));
+});
+
+it.each([
+  ["2024-03-10", "2024-03-10T05:00:00.000Z", "2024-03-11T03:59:59.999999999Z"],
+  ["2024-11-03", "2024-11-03T04:00:00.000Z", "2024-11-04T04:59:59.999999999Z"],
+])("现场日历 %s 等待设置后才请求完整闭区间", async (day, start, end) => {
+  mount("?from=" + day + "&to=" + day, [check], [read], "America/New_York", true);
+  await screen.findByText(check.name);
+  expect(calls.map(u => u.pathname)).toEqual(["/api/v1/bootstrap", base + "/executions"]);
+  expect(Object.fromEntries(calls[1].searchParams)).toEqual({ from: start, to: end, limit: "20", offset: "0" });
+  expect(screen.getAllByDisplayValue(day)).toHaveLength(2);
+  expect(screen.queryByText("UTC")).toBeNull();
+});
+
+it("同一页面现场时区变化后按新日界重查，旧结果不再显示", async () => {
+  const client = mount("?from=2024-03-10&to=2024-03-10&status=failed", [check], [read], "Asia/Shanghai");
+  await screen.findByText(check.name);
+  expect(calls[0].searchParams.get("from")).toBe("2024-03-09T16:00:00.000Z");
+  await act(async () => { client.setQueryData(authKeys.bootstrap, { site: { timezone: "America/New_York" } }); });
+  await waitFor(() => expect(calls).toHaveLength(2));
+  expect(Object.fromEntries(calls[1].searchParams)).toEqual({
+    from: "2024-03-10T05:00:00.000Z", to: "2024-03-11T03:59:59.999999999Z", status: "failed", limit: "20", offset: "0",
+  });
+  const keys = client.getQueryCache().findAll({ queryKey: ["lab", "ops", "executions"] });
+  expect(keys.map(x => x.queryKey.at(-1))).toEqual(["Asia/Shanghai", "America/New_York"]);
+});
+
+it("切换环境只清除执行列表的日期与分页，保留类型、状态和其他页面查询", () => {
+  const search = "?from=2024-03-10&to=2024-03-11&status=failed&type=ops_job&page=3&before=x&pageSize=10";
+  expect(switchEnvPath(page, search, "next", "ops/runs")).toBe("/console/env/next/ops/runs?status=failed&type=ops_job&pageSize=10");
+  expect(switchEnvPath(page, search, "lab", "ops/runs")).toBe(page + search);
+  expect(switchEnvPath("/console/env/lab/home", search, "next", "home")).toBe("/console/env/next/home" + search);
+});
+
+it("仅指定结束日时不填开始日，带偏移的旧链接保持瞬时精度", async () => {
+  mount("?to=2024-10-06", [check], [read], "Australia/Lord_Howe");
+  await screen.findByText(check.name);
+  expect(Object.fromEntries(calls[0].searchParams)).toEqual({ to: "2024-10-06T12:59:59.999999999Z", limit: "20", offset: "0" });
+  cleanup();
+  const time = "2024-02-29T23:30:00.123456789-08:00";
+  mount("?from=" + encodeURIComponent(time));
+  await screen.findByText(check.name);
+  expect(calls.at(-1)?.searchParams.get("from")).toBe(time);
+  expect(screen.getByDisplayValue("2024-03-01")).toBeTruthy();
+});
+
+it("非法时区不按浏览器时间或默认值提交查询", async () => {
+  mount("?from=2024-11-03", [check], [read], "Missing/Zone");
+  await screen.findByText("浏览器无法识别现场时区，请联系管理员核对。");
+  expect(calls).toHaveLength(0);
+});
+
+it("不使用同一偏移但来自不同时区的旧缓存", async () => {
+  const client = mount("?from=2024-01-01", [check], [read], "Asia/Shanghai");
+  await screen.findByText(check.name);
+  await act(async () => { client.setQueryData(authKeys.bootstrap, { site: { timezone: "Asia/Singapore" } }); });
+  await waitFor(() => expect(calls).toHaveLength(2));
+  expect(calls[0].search).toBe(calls[1].search);
+  const keys = client.getQueryCache().findAll({ queryKey: ["lab", "ops", "executions"] });
+  expect(keys.map(x => x.queryKey.at(-1))).toEqual(["Asia/Shanghai", "Asia/Singapore"]);
+});
+
+it("完整时刻按同一现场时间展示，结束时刻为空仍显示空值", async () => {
+  const client = mount("", [{ ...check, startedAt: "2024-12-31T16:00:02Z" }], [read], "Asia/Shanghai");
+  await screen.findByText("2025-01-01 00:00:02");
+  expect(screen.getByText(check.name).closest("tr")?.textContent).toContain("—");
+  await act(async () => { client.setQueryData(authKeys.bootstrap, { site: { timezone: "UTC" } }); });
+  await screen.findByText("2024-12-31 16:00:02");
+  expect(screen.queryByText("2025-01-01 00:00:02")).toBeNull();
 });
