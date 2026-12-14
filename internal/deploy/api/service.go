@@ -640,8 +640,14 @@ func (s *Service) handleCreateRunGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req RunGroupRecord
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" || len(req.Members) == 0 {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "运行组名称及至少一个模板成员必填")
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		httpx.FailField(w, "body", "运行组请求格式有误")
+		return
+	}
+	var fields httpx.FieldErrors
+	ValidateRunGroupCreate(&fields, req)
+	if fields.Any() {
+		httpx.FailFields(w, fields.List())
 		return
 	}
 	envID := r.PathValue("project")
@@ -709,7 +715,16 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var rg RunGroupRecord
-	_ = json.Unmarshal(raw, &rg)
+	if err := json.Unmarshal(raw, &rg); err != nil {
+		httpx.FailField(w, "members", "无法读取运行组，请核对成员配置")
+		return
+	}
+	var fields httpx.FieldErrors
+	ValidateRunGroupMembers(&fields, rg.Members)
+	if fields.Any() {
+		httpx.FailFields(w, fields.List())
+		return
+	}
 	var in struct {
 		Name        string                     `json:"name"`
 		ServiceName string                     `json:"serviceName"`
@@ -723,32 +738,42 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	var fields httpx.FieldErrors
 	// Flatten member templates into ONE composite execution kernel DAG run!
 	var steps []execution.StepSpec
 	memberTemplates := make([]TemplateRecord, 0, len(rg.Members))
 	memberLastStep := map[string]string{}
-	for _, mem := range rg.Members {
+	for i, mem := range rg.Members {
 		tpl, err := loadTemplateByID(r.Context(), envDB, mem.TemplateID)
+		if errors.Is(err, sql.ErrNoRows) {
+			fields.Add(fmt.Sprintf("members[%d].templateId", i), "找不到当前环境中的模板，请重新选择")
+			continue
+		}
 		if err != nil {
-			httpx.Fail(w, http.StatusUnprocessableEntity, fmt.Sprintf("运行组成员模板 %s 不存在", mem.TemplateID))
+			httpx.InternalError(w, err)
 			return
 		}
 		memberTemplates = append(memberTemplates, tpl)
+	}
+	if !fields.Any() {
+		ValidateRunGroupCompositeStepKeys(&fields, rg.Members, memberTemplates)
+	}
+	if fields.Any() {
+		httpx.FailFields(w, fields.List())
+		return
 	}
 	mergedParams := mergeRunGroupMemberParams(&fields, memberTemplates)
 	resolvedParams := ResolveStackParameters(&fields, mergedParams, in.Parameters)
 	builder := stepContext{ctx: r.Context(), db: envDB, app: appID, actor: actor.ID, values: resolvedParams}
 	for mi, mem := range rg.Members {
-		mk := mem.Key
-		if mk == "" {
-			mk = fmt.Sprintf("m%d", mi+1)
-		}
+		mk := RunGroupMemberKey(mem, mi)
 		var baseDeps []string
-		for _, dep := range mem.DependsOn {
-			if last, ok := memberLastStep[dep]; ok {
-				baseDeps = append(baseDeps, last)
+		for index, dep := range mem.DependsOn {
+			last, ok := memberLastStep[dep]
+			if !ok {
+				fields.Add(fmt.Sprintf("members[%d].dependsOn[%d]", mi, index), "前置成员没有可执行步骤，请调整依赖")
+				continue
 			}
+			baseDeps = append(baseDeps, last)
 		}
 		part, err := builder.specs(&fields, availability, memberTemplates[mi], mi+1, mk+":", baseDeps)
 		if err != nil {

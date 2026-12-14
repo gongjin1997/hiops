@@ -29,6 +29,8 @@ import {
   type ExecTarget,
 } from "../api";
 import { eventsToLogLines, runStatusTone } from "../util";
+import { GroupDiagram } from "../sections/GroupDiagram";
+import { executionGraph } from "../groupGraph";
 import s from "../apps.module.css";
 
 const S = msg.apps.stacks;
@@ -80,6 +82,7 @@ export function StackDetailPage() {
   );
 
   const steps = useMemo(() => stack?.run?.steps ?? [], [stack?.run?.steps]);
+  const runDiagram = useMemo(() => stack?.runGroupId ? executionGraph(steps) : [], [stack?.runGroupId, steps]);
   const activeStep = steps.find((st) => st.id === selectedStepId) ?? steps[0];
   const logLines = useMemo(() => eventsToLogLines(logsQuery.data?.events ?? []), [logsQuery.data]);
   const paramEntries = useMemo(() => Object.entries(stack?.parameters ?? {}).map(([key, value]) => ({ key, value })), [stack?.parameters]);
@@ -213,6 +216,8 @@ export function StackDetailPage() {
           {tab === "execution" && (
             <VStack gap={16}>
               {stack.run?.errorMessage && <Notice type="error">{stack.run.errorMessage}</Notice>}
+              {!!runDiagram.length && <GroupDiagram columns={runDiagram} live selected={activeStep?.id}
+                onSelect={(_, stepId) => setSelectedStepId(stepId)} />}
               {activeStep && (
                 <>
                   <SectionTitle>{D.targetsTitle}</SectionTitle>

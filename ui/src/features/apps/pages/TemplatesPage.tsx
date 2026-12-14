@@ -32,7 +32,9 @@ import {
   type RunGroupMember,
 } from "../api";
 import { parameterError } from "../parameters";
-import { hasDependencyCycle } from "../util";
+import { groupPreview, nextMemberKey, removeMember, renameMember } from "../groupGraph";
+import { GroupDiagram } from "../sections/GroupDiagram";
+import L from "../groupText.json";
 import s from "../apps.module.css";
 
 const T = msg.apps.templates;
@@ -57,6 +59,9 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
   const [saveAsTarget, setSaveAsTarget] = useState<DeployTemplate | null>(null);
   const [saveAsForm] = Form.useForm<{ name: string; version?: string; description?: string }>();
 
+  const memberRows = useRef<(HTMLDivElement | null)[]>([]);
+  const [detailId, setDetailId] = useState<string>();
+  const detail = runGroups.data?.find(group => group.id === detailId);
   const [rgOpen, setRgOpen] = useState(false);
   const [rgName, setRgName] = useState("");
   const [rgTried, setRgTried] = useState(false);
@@ -199,8 +204,11 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
     },
   ];
 
+  const preview = useMemo(() => groupPreview(rgMembers, templates.data ?? []), [rgMembers, templates.data]);
   const groupCols: Column<RunGroup>[] = [
-    { key: "name", title: T.groupCols.name, dataIndex: "name" },
+    { key: "name", title: T.groupCols.name, render: (_, r) => (
+      <button type="button" className="hi-link" onClick={() => setDetailId(r.id)}>{r.name}</button>
+    ) },
     { key: "cnt", title: T.groupCols.members, width: 100, align: "right", render: (_, r) => String(r.members?.length ?? 0) },
     { key: "desc", title: T.groupCols.description, dataIndex: "description", ellipsis: true, render: (v) => (v ? String(v) : msg.common.empty) },
     { key: "upd", title: T.groupCols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
@@ -236,8 +244,9 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
       void message.error(T.groupNeedMember);
       return;
     }
-    if (hasDependencyCycle(rgMembers)) {
-      void message.error(T.groupCycleError);
+    const problem = preview.find(col => col.error);
+    if (problem) {
+      void message.error(problem.label + " · " + problem.error);
       return;
     }
     await doCreateGroup.mutateAsync();
@@ -352,6 +361,10 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
         </Form>
       </FormModal>
 
+      <FormDrawer open={!!detail} title={detail?.name || L.title} readOnly size={720}
+        onClose={() => setDetailId(undefined)} onSubmit={() => setDetailId(undefined)}>
+        {detail && <GroupDiagram key={detail.id} columns={groupPreview(detail.members ?? [], templates.data ?? [], true)} />}
+      </FormDrawer>
       <FormDrawer
         open={rgOpen}
         title={T.groupTitle}
@@ -374,20 +387,20 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
               size="small"
               icon={<Plus size={14} />}
               onClick={() =>
-                setRgMembers((prev) => [...prev, { key: `m${prev.length + 1}`, templateId: templates.data?.[0]?.id ?? "", dependsOn: [] }])
+                setRgMembers((prev) => [...prev, { key: nextMemberKey(prev), templateId: templates.data?.[0]?.id ?? "", dependsOn: [] }])
               }
             >
               {T.groupAddMember}
             </Button>
           </HStack>
           {rgMembers.map((mem, idx) => (
-            <div key={idx} className={s.box}>
+            <div key={idx} ref={el => { memberRows.current[idx] = el; }} className={s.box}>
               <HStack justify="between">
                 <Input
                   className={s.selectShort}
                   value={mem.key}
                   placeholder={T.groupMemberKey}
-                  onChange={(e) => setRgMembers((prev) => prev.map((x, i) => (i === idx ? { ...x, key: e.target.value.trim() } : x)))}
+                  onChange={(e) => setRgMembers((prev) => renameMember(prev, idx, e.target.value.trim()))}
                 />
                 <Select
                   className={s.selectMed}
@@ -404,7 +417,8 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
                   type="text"
                   danger
                   icon={<Trash2 size={14} />}
-                  onClick={() => setRgMembers((prev) => prev.filter((_, i) => i !== idx))}
+                  aria-label={msg.common.remove}
+                  onClick={() => setRgMembers((prev) => removeMember(prev, idx))}
                 />
               </HStack>
               <Select
@@ -412,10 +426,15 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
                 placeholder={T.groupMemberDepends}
                 value={mem.dependsOn ?? []}
                 onChange={(deps) => setRgMembers((prev) => prev.map((x, i) => (i === idx ? { ...x, dependsOn: deps } : x)))}
-                options={rgMembers.filter((_, i) => i !== idx).map((x) => ({ value: x.key, label: x.key }))}
+                options={rgMembers.slice(0, idx).filter(m => !!m.key).map((x) => ({ value: x.key, label: x.key }))}
               />
             </div>
           ))}
+          {!!preview.length && <GroupDiagram columns={preview} onSelect={idx => {
+            const row = memberRows.current[idx];
+            row?.scrollIntoView({ block: "nearest" });
+            row?.querySelector("input")?.focus({ preventScroll: true });
+          }} />}
         </VStack>
       </FormDrawer>
 
