@@ -264,7 +264,7 @@ func (s service) auditLog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.Args = append(p.Args, page.PageSize, page.Start)
-	query := fmt.Sprintf("SELECT detail FROM audit_env_events WHERE %s ORDER BY %s LIMIT $%d OFFSET $%d",
+	query := fmt.Sprintf("SELECT detail, actor_type, actor_id, actor_name FROM audit_env_events WHERE %s ORDER BY %s LIMIT $%d OFFSET $%d",
 		p.SQL(), auditDate+" DESC NULLS LAST,(detail->>'timestamp') DESC NULLS LAST,id DESC",
 		len(p.Args)-1, len(p.Args))
 	sqlRows, err := tx.QueryContext(ctx, query, p.Args...)
@@ -272,17 +272,33 @@ func (s service) auditLog(w http.ResponseWriter, r *http.Request) {
 		catalog.WriteJSON(w, r, catalog.Failure(catalog.Invalid("查找失败")))
 		return
 	}
-	defer sqlRows.Close()
 	rows := make([]catalog.Doc, 0)
+	hints := make([]auditActorHint, 0)
 	for sqlRows.Next() {
-		d, scanErr := catalog.ScanDocument(sqlRows)
-		if scanErr != nil {
+		var detailRaw []byte
+		var actorType, actorID, actorName string
+		if scanErr := sqlRows.Scan(&detailRaw, &actorType, &actorID, &actorName); scanErr != nil {
+			_ = sqlRows.Close()
 			catalog.WriteJSON(w, r, catalog.Failure(catalog.Invalid("查找失败")))
 			return
 		}
-		rows = append(rows, wireAudit(d))
+		d, parseErr := scanAuditDetailBytes(detailRaw)
+		if parseErr != nil {
+			_ = sqlRows.Close()
+			catalog.WriteJSON(w, r, catalog.Failure(catalog.Invalid("查找失败")))
+			return
+		}
+		wired := wireAudit(d)
+		rows = append(rows, wired)
+		hints = append(hints, extractLogActorHint(d, actorType, actorID, actorName))
 	}
 	if err := sqlRows.Err(); err != nil {
+		_ = sqlRows.Close()
+		catalog.WriteJSON(w, r, catalog.Failure(catalog.Invalid("查找失败")))
+		return
+	}
+	_ = sqlRows.Close()
+	if err := enrichAuditDocsTx(ctx, tx, rows, hints); err != nil {
 		catalog.WriteJSON(w, r, catalog.Failure(catalog.Invalid("查找失败")))
 		return
 	}

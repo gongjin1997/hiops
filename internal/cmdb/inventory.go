@@ -176,27 +176,106 @@ func (s *NativeService) inventoryRead(w http.ResponseWriter, r *http.Request) {
 	}
 	httpx.WriteJSON(w, 200, out)
 }
+
+// InventoryHistoryEntry describes one asset object history entry returned by
+// GET /api/v1/environments/{project}/inventory/{object}/history with batch-resolved
+// operator name and username (P5-24 E07, DESIGN.md 4.7).
+type InventoryHistoryEntry struct {
+	Seq              int64     `json:"seq"`
+	Action           string    `json:"action"`
+	Reason           string    `json:"reason"`
+	Revision         int       `json:"revision"`
+	At               time.Time `json:"at"`
+	Actor            string    `json:"actor"`
+	ActorID          string    `json:"actorId"`
+	ActorName        string    `json:"actorName"`
+	ActorUsername    string    `json:"actorUsername"`
+	ActorDisplayName string    `json:"actorDisplayName"`
+}
+
 func (s *NativeService) inventoryHistory(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
 	ctx := r.Context()
-	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if e != nil {
 		catalog.InventoryError(w, e)
 		return
 	}
 	defer tx.Rollback()
-	out, e := store.ProjectRows(ctx, tx, `SELECT e.id AS seq,e.action,COALESCE(e.detail->>'reason','') AS reason,COALESCE(NULLIF(e.detail->>'revision','')::int,1) AS revision,e.occurred_at AS at,COALESCE(u.name,NULLIF(e.actor_name,''),e.actor_id) AS actor FROM audit_env_events e LEFT JOIN iam_users u ON u.id=e.actor_id WHERE e.project_id=$1 AND e.resource_id=$2 ORDER BY e.id`, r.PathValue("project"), r.PathValue("object"))
+	sqlRows, e := tx.QueryContext(ctx, `SELECT e.id, e.action, COALESCE(e.detail->>'reason',''),
+ CASE WHEN COALESCE(e.detail->>'revision','') ~ '^-?[0-9]+$' THEN (e.detail->>'revision')::int ELSE 1 END,
+ e.occurred_at, COALESCE(e.actor_type,''), COALESCE(e.actor_id,''), COALESCE(e.actor_name,''), COALESCE(e.legacy_ref,''), COALESCE(e.detail,'{}'::jsonb)
+ FROM audit_env_events e
+ WHERE e.project_id=$1 AND e.resource_id=$2
+ ORDER BY e.id`, r.PathValue("project"), r.PathValue("object"))
 	if e != nil {
 		catalog.InventoryError(w, e)
 		return
 	}
-	if len(out) == 0 {
+	entries := make([]InventoryHistoryEntry, 0)
+	hints := make([]auditActorHint, 0)
+	actorIDs := make([]string, 0)
+	for sqlRows.Next() {
+		var entry InventoryHistoryEntry
+		var actorType, actorID, actorName, legacyRef string
+		var detailRaw []byte
+		if e = sqlRows.Scan(&entry.Seq, &entry.Action, &entry.Reason, &entry.Revision, &entry.At,
+			&actorType, &actorID, &actorName, &legacyRef, &detailRaw); e != nil {
+			_ = sqlRows.Close()
+			catalog.InventoryError(w, e)
+			return
+		}
+		detailDoc, parseErr := scanAuditDetailBytes(detailRaw)
+		if parseErr != nil {
+			detailDoc = catalog.Doc{}
+		}
+		var rawID string
+		if strings.HasPrefix(legacyRef, "cmdb_log:") {
+			rawID = extractCMDBActorID(detailDoc, actorID)
+		} else {
+			rawID = strings.TrimSpace(actorID)
+			if rawID == "" {
+				rawID = extractCMDBActorID(detailDoc, "")
+			}
+		}
+		hint := auditActorHint{
+			RawID:        rawID,
+			RowActorID:   strings.TrimSpace(actorID),
+			RowActorType: strings.ToLower(strings.TrimSpace(actorType)),
+			RowActorName: strings.TrimSpace(actorName),
+		}
+		entries = append(entries, entry)
+		hints = append(hints, hint)
+		if hint.RawID != "" {
+			actorIDs = append(actorIDs, hint.RawID)
+		}
+	}
+	if e = sqlRows.Err(); e != nil {
+		_ = sqlRows.Close()
+		catalog.InventoryError(w, e)
+		return
+	}
+	_ = sqlRows.Close()
+	if len(entries) == 0 {
 		httpx.Fail(w, 404, "环境中没有此对象的历史")
 		return
 	}
-	httpx.WriteJSON(w, 200, out)
+	users, e := lookupAuditActorsBatchTx(ctx, tx, actorIDs)
+	if e != nil {
+		catalog.InventoryError(w, e)
+		return
+	}
+	for i := range entries {
+		actor := resolveAuditActor(hints[i], users)
+		entries[i].Actor = actor.ActorDisplayName
+		entries[i].ActorID = actor.ActorID
+		entries[i].ActorName = actor.ActorName
+		entries[i].ActorUsername = actor.ActorUsername
+		entries[i].ActorDisplayName = actor.ActorDisplayName
+	}
+	httpx.WriteJSON(w, 200, entries)
 }
 func (s *NativeService) inventoryCommand(w http.ResponseWriter, r *http.Request) {
 	var c invCommand
