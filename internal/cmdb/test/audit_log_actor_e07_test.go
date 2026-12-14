@@ -548,7 +548,7 @@ func (c *e07CounterConn) BeginTx(ctx context.Context, opts driver.TxOptions) (dr
 	if bt, ok := c.Conn.(driver.ConnBeginTx); ok {
 		return bt.BeginTx(ctx, opts)
 	}
-	return c.Conn.Begin()
+	return nil, fmt.Errorf("test driver %T does not implement driver.ConnBeginTx", c.Conn)
 }
 
 func (c *e07CounterConn) Ping(ctx context.Context) error {

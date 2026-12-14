@@ -178,8 +178,13 @@ func TestCollectionDirectoryRangeForgeryPostgres(t *testing.T) {
 	if upload("12", []byte("wrong-length")) != 422 || s.Calls("PUT") != 0 {
 		t.Fatal("full file silently accepted")
 	}
-	if upload("12", data) != 200 || upload("12", data) != 200 || upload("15", data) != 409 || s.Calls("PUT") != 1 {
-		t.Fatal("range replay drift")
+	for attempt := 1; attempt <= 2; attempt++ {
+		if code := upload("12", data); code != 200 || s.Calls("PUT") != 1 {
+			t.Fatalf("range upload %d: HTTP %d, object writes %d", attempt, code, s.Calls("PUT"))
+		}
+	}
+	if upload("15", data) != 409 || s.Calls("PUT") != 1 {
+		t.Fatal("changed range did not conflict or wrote another object")
 	}
 	link := expectBytes(t, h, run, 12, 4, data)
 	if _, err := h.EnvDB().Exec(`UPDATE ops_basic_jobs SET parameters=jsonb_set(parameters,'{collectionRange}', '{"mode":"tail","sourceSize":15,"offset":11,"length":4,"tailBytes":4}') WHERE fingerprint=$1`, collectionPrefix+w.ID); err != nil {

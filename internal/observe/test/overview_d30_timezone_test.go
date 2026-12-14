@@ -310,7 +310,7 @@ func (c *d30ClockConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driv
 	if bt, ok := c.Conn.(driver.ConnBeginTx); ok {
 		return bt.BeginTx(ctx, opts)
 	}
-	return c.Conn.Begin()
+	return nil, fmt.Errorf("test driver %T does not implement driver.ConnBeginTx", c.Conn)
 }
 
 func (c *d30ClockConn) Ping(ctx context.Context) error {

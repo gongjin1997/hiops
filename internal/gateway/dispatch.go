@@ -481,15 +481,6 @@ func resolveParameter(p Parameter) (resolvedParameter, error) {
 	}
 }
 
-func validateRuleParameters(rules []Parameter) error {
-	for _, p := range rules {
-		if _, err := resolveParameter(p); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func applyParameters(r *http.Request, headers http.Header, params url.Values, body []byte, rules []Parameter) ([]byte, error) {
 	for _, p := range rules {
 		spec, err := resolveParameter(p)

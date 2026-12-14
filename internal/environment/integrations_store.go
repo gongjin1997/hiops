@@ -1345,13 +1345,21 @@ func PlatformRegisteredEndpoints(ctx context.Context, db *sql.DB, purpose string
 		// managers can select an existing entry but cannot supply a URL.
 		rows, err := db.QueryContext(ctx, `SELECT DISTINCT i.config->>'endpoint' FROM env_integrations i JOIN env_file_stores s USING(scope,kind) WHERE i.enabled AND i.kind=$1`, filestore.Kind)
 		if err == nil {
+			// Publish the registered set only after reading the entire result.
+			var registered []string
 			for rows.Next() {
 				var endpoint string
-				if rows.Scan(&endpoint) == nil && endpoint != "" {
-					out = append(out, endpoint)
+				if err = rows.Scan(&endpoint); err != nil {
+					break
+				}
+				if endpoint != "" {
+					registered = append(registered, endpoint)
 				}
 			}
-			rows.Close()
+			closeErr := rows.Close()
+			if err == nil && rows.Err() == nil && closeErr == nil {
+				out = append(out, registered...)
+			}
 		}
 		for _, kind := range []string{IntegrationKindObjectStore, IntegrationKindSoftwareObjectStore} {
 			row, ok, err := loadIntegrationRow(ctx, db, IntegrationScopePlatform, kind)
