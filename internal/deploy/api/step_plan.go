@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"hiops/internal/deploy/step"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 )
@@ -13,25 +14,42 @@ import (
 // checkStepWrites is shared by create, update, import, save-as and component
 // creation. Availability (e.g. live hosts) is still evaluated at deployment.
 func (s *Service) checkStepWrites(w http.ResponseWriter, r *http.Request, steps []TemplateStep, defs []TemplateParam, component bool) bool {
-	if len(steps) == 0 {
-		return true
-	}
-	if s.ExecutionService == nil || s.ExecutionService.Registry == nil {
-		httpx.FailField(w, "steps", "执行内核未初始化")
+	fields, err := s.stepWriteFields(r, steps, stepContext{component: component, definitions: defs})
+	if err != nil {
+		httpx.InternalError(w, err)
 		return false
 	}
+	if len(fields) != 0 {
+		httpx.FailFields(w, fields)
+		return false
+	}
+	return true
+}
+
+// Inspection validates stored components without I/O against live script or
+// connection registries. Expanding or saving them revalidates those bindings.
+func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepContext) ([]httpx.FieldError, error) {
+	if len(steps) == 0 {
+		return nil, nil
+	}
+	if s.ExecutionService == nil || s.ExecutionService.Registry == nil {
+		return []httpx.FieldError{{Field: "steps", Message: "执行内核未初始化"}}, nil
+	}
+	c.ctx = r.Context()
 	known := map[string]bool{}
 	for _, d := range s.ExecutionService.Registry.List() {
 		known[d.Type] = listedStep(d)
 	}
 	var fields httpx.FieldErrors
 	env := r.PathValue("project")
-	c := stepContext{ctx: r.Context(), definitions: defs, component: component}
 	var databases map[string]bool
 	for i := range steps {
 		st := &steps[i]
 		e := atStep(&fields, st, 0, i)
 		e.common()
+		if c.component && st.SourceComponent != nil {
+			e.add("sourceComponent", "组件不能嵌套其他组件，请先移除来源引用")
+		}
 		st.Key = stepKey(*st, i)
 		if !known[st.Type] {
 			k := "type"
@@ -44,11 +62,10 @@ func (s *Service) checkStepWrites(w http.ResponseWriter, r *http.Request, steps 
 		var err error
 		switch st.Type {
 		case "sqlTool":
-			if databases == nil {
+			if !c.inspect && databases == nil {
 				databases, err = databaseNames(c.ctx, s.ControlDB, env)
 				if err != nil {
-					httpx.InternalError(w, err)
-					return false
+					return nil, err
 				}
 			}
 			if st.checkSQLShape(e) {
@@ -57,32 +74,30 @@ func (s *Service) checkStepWrites(w http.ResponseWriter, r *http.Request, steps 
 				if !st.flatErrors() {
 					prefix += ".config"
 				}
-				checkDatabaseStep(&fields, prefix, e.label, raw, databases)
+				if c.inspect {
+					step.ParseDatabaseScript(raw, prefix, e.label, &fields)
+				} else {
+					checkDatabaseStep(&fields, prefix, e.label, raw, databases)
+				}
 			}
 		case "script", "sendFile":
 			if st.Disable {
 				continue
 			}
-			if st.Type == "script" && st.Config["scriptId"] != nil && c.db == nil {
+			if !c.inspect && st.Type == "script" && st.Config["scriptId"] != nil && c.db == nil {
 				c.db, c.app, err = s.OpenEnvDB(c.ctx, env)
 				if err != nil {
-					httpx.InternalError(w, err)
-					return false
+					return nil, err
 				}
 			}
 			_, err = c.hostInput(e)
 			if err != nil {
-				httpx.InternalError(w, err)
-				return false
+				return nil, err
 			}
 		}
 	}
 	checkStepKeys(&fields, steps, 0)
-	if fields.Any() {
-		httpx.FailFields(w, fields.List())
-		return false
-	}
-	return true
+	return fields.List(), nil
 }
 
 func (st *TemplateStep) checkSQLShape(e stepErrors) bool {

@@ -1,184 +1,131 @@
-// 组件模板（DESIGN.md 7.4，D26）：复用同一结构化步骤编排器保存一组可重用步骤，无手写 JSON/YAML。
-import { useMemo, useState } from "react";
-import { App as AntdApp, Button, Input } from "antd";
+// 组件模板（DESIGN.md 7.4）。维护组件与将它展开到模板是两项独立权限。
+import { useEffect, useRef, useState } from "react";
+import { Button } from "antd";
 import { Plus } from "lucide-react";
+import type { ComponentArchive, ComponentRecord } from "@/api/schema";
 import { msg } from "@/i18n";
 import { Card } from "@/components/Card/Card";
 import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { Time } from "@/components/Display/Display";
-import { Field, Grid, Label, VStack } from "@/components/Layout/Layout";
+import { Mono, Person, Time } from "@/components/Display/Display";
+import { HStack } from "@/components/Layout/Layout";
 import { useConfirm } from "@/components/Overlay/Confirm";
-import { FormDrawer } from "@/components/Overlay/Forms";
+import { FormModal } from "@/components/Overlay/Forms";
 import { Tag } from "@/components/Status/Status";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { usePermissions } from "@/lib/auth";
 import { useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
-import { useAction } from "@/lib/query/action";
-import { appsKeys, createComponent, deleteComponent, useComponents, type ComponentTemplate, type TemplateStep } from "../api";
-import { StepOrchestrator } from "../sections/StepOrchestrator";
+import { errorText, useAction } from "@/lib/query/action";
+import { isApiError } from "@/lib/request/errors";
+import { appsKeys, deleteComponent, exportComponent, importComponent, useComponents } from "../api";
+import { ComponentDetails, ComponentEditor } from "../sections/ComponentEditor";
+import { ComponentPicker } from "../sections/ComponentPicker";
 
 const C = msg.apps.components;
+const T = msg.common;
 
 export function ComponentsPage() {
   const env = useRequiredEnvId();
+  return <Components key={env} env={env} />;
+}
+
+function Components({ env }: { env: string }) {
   const perms = usePermissions(env);
-  const { message } = AntdApp.useApp();
-  const canWrite = perms.has("deploy.component:write") || perms.has("deploy.template:write");
+  const canWrite = !perms.error && perms.has("deploy.component:write");
   const confirm = useConfirm();
   const list = useListState();
-
-  const query = useComponents(env);
-  const [createOpen, setCreateOpen] = useState(false);
-  const [viewing, setViewing] = useState<ComponentTemplate | null>(null);
-  const [name, setName] = useState("");
-  const [tried, setTried] = useState(false);
-  const [category, setCategory] = useState("");
-  const [description, setDescription] = useState("");
-  const [steps, setSteps] = useState<TemplateStep[]>([]);
-
-  const save = useAction(() => createComponent(env, { name: name.trim(), category: category.trim(), description: description.trim(), steps }), {
-    invalidate: [appsKeys.components(env)],
-    success: C.created,
-    onSuccess: () => {
-      setCreateOpen(false);
-      setName("");
-      setCategory("");
-      setDescription("");
-      setSteps([]);
-    },
+  const [editor, setEditor] = useState<{ id?: string; copy?: boolean }>();
+  const [view, setView] = useState("");
+  const [importing, setImporting] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const query = useComponents(env, { q: list.q, page: list.page, pageSize: list.pageSize });
+  const del = useAction((row: ComponentRecord) => deleteComponent(env, row), {
+    invalidate: [appsKeys.components(env)], success: C.removed, errorToast: false,
+  });
+  const download = useAction(async (row: ComponentRecord) => {
+    const blob = await exportComponent(env, row.id);
+    const href = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.download = `${row.code || row.name}-v${row.revision}.json`;
+    link.href = href;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(href), 1000);
   });
 
-  const del = useAction((id: string) => deleteComponent(env, id), {
-    invalidate: [appsKeys.components(env)],
-    success: C.removed,
-  });
+  useEffect(() => {
+    if (query.data && !query.isFetching && list.page > 1 && !query.data.items.length) {
+      list.setPage(Math.max(1, Math.ceil(query.data.total / list.pageSize)));
+    }
+  }, [list, query.data, query.isFetching]);
 
-  const rows = useMemo(() => {
-    const kw = list.q.trim().toLowerCase();
-    return (query.data ?? []).filter(
-      (r) => !kw || r.name.toLowerCase().includes(kw) || (r.category ?? "").toLowerCase().includes(kw),
-    );
-  }, [query.data, list.q]);
+  if (editor && canWrite) return <ComponentEditor env={env} {...editor} close={() => setEditor(undefined)} />;
 
-  const cols: Column<ComponentTemplate>[] = [
-    { key: "name", title: C.cols.name, dataIndex: "name" },
-    { key: "cat", title: C.cols.category, width: 140, render: (_, r) => (r.category ? <Tag>{r.category}</Tag> : msg.common.empty) },
-    { key: "steps", title: C.cols.steps, width: 96, align: "right", render: (_, r) => String(r.steps?.length ?? 0) },
-    { key: "desc", title: C.cols.description, dataIndex: "description", ellipsis: true, render: (v) => (v ? String(v) : msg.common.empty) },
-    { key: "upd", title: C.cols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
-    {
-      key: "ops",
-      title: C.cols.actions,
-      width: 140,
-      render: (_, r) => (
-        <RowActions
-          actions={[
-            { key: "view", label: C.view, onClick: () => setViewing(r) },
-            canWrite
-              ? {
-                  key: "del",
-                  label: C.remove,
-                  danger: true,
-                  onClick: () =>
-                    void confirm({
-                      title: C.removeTitle(r.name),
-                      content: C.removeBody,
-                      okText: C.remove,
-                      danger: true,
-                      onOk: () => del.mutateAsync(r.id),
-                    }),
-                }
-              : false,
-          ]}
-        />
-      ),
-    },
+  const cols: Column<ComponentRecord>[] = [
+    { key: "name", title: C.name, render: (_, r) => <span title={r.name}>{r.name}</span> },
+    { key: "code", title: C.code, width: 144, priority: 1, render: (_, r) => <Mono>{r.code || T.empty}</Mono> },
+    { key: "revision", title: msg.apps.editor.version, width: 96, render: (_, r) => C.revision(r.revision) },
+    { key: "steps", title: C.cols.steps, width: 80, align: "right", render: (_, r) => r.stepCount },
+    { key: "category", title: C.category, width: 108, priority: 3, render: (_, r) => r.category || T.empty },
+    { key: "state", title: C.state, width: 104, priority: 1, render: (_, r) =>
+      <span title={r.disabledReason}><Tag>{r.disabled ? T.disabled : T.enabled}</Tag></span> },
+    { key: "by", title: C.updatedBy, width: 128, priority: 3, render: (_, r) => <Person name={r.updatedBy} /> },
+    { key: "updated", title: C.cols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "ops", title: C.cols.actions, width: canWrite ? 184 : 120, render: (_, row) => {
+      const writable = canWrite && !row.readOnly;
+      return <RowActions actions={[
+        { key: "view", label: C.view, onClick: () => setView(row.id) },
+        writable && { key: "edit", label: T.edit, onClick: () => setEditor({ id: row.id }) },
+        writable && { key: "copy", label: T.copy, onClick: () => setEditor({ id: row.id, copy: true }) },
+        { key: "export", label: T.export, onClick: () => download.mutate(row) },
+        writable && { key: "delete", label: C.remove, danger: true, onClick: () => void confirm({
+          title: C.removeTitle(row.name), content: C.removeBody, okText: C.remove, danger: true,
+          onOk: () => del.mutateAsync(row),
+        }) },
+      ]} />;
+    } },
   ];
 
   return (
     <Card fill>
-      <Toolbar
-        search={{ value: list.q, onChange: list.setQ, placeholder: C.search }}
-        filtered={list.filtered}
-        onReset={list.reset}
-        updatedAt={query.dataUpdatedAt}
-        onRefresh={() => void query.refetch()}
-        refreshing={query.isFetching}
-        actions={
-          canWrite ? (
-            <Button
-              type="primary"
-              icon={<Plus size={15} />}
-              onClick={() => {
-                setName("");
-                setTried(false);
-                setCategory("");
-                setDescription("");
-                setSteps([]);
-                setCreateOpen(true);
-              }}
-            >
-              {C.add}
-            </Button>
-          ) : undefined
-        }
-      />
-      <DataTable<ComponentTemplate>
-        columns={cols}
-        data={rows}
-        rowKey={(r) => r.id}
-        query={query}
-        empty={list.filtered ? { title: C.noMatch } : { title: C.empty, description: C.emptyDesc }}
-      />
-
-      <FormDrawer
-        open={createOpen}
-        title={C.addTitle}
-        size={720}
-        submitting={save.isPending}
-        onClose={() => setCreateOpen(false)}
-        onSubmit={() => {
-          if (!name.trim()) {
-            setTried(true);
-            return;
-          }
-          if (steps.length === 0) {
-            void message.error(C.needStep);
-            return;
-          }
-          void save.mutateAsync();
-        }}
-      >
-        <VStack gap={16}>
-          <Grid cols={2}>
-            <Field label={C.name} required error={tried && !name.trim() ? msg.common.fieldRequired(C.name) : undefined}>
-              <Input value={name} status={tried && !name.trim() ? "error" : undefined} onChange={(e) => setName(e.target.value)} />
-            </Field>
-            <VStack gap={4}>
-              <Label optional>{C.category}</Label>
-              <Input value={category} onChange={(e) => setCategory(e.target.value)} />
-            </VStack>
-          </Grid>
-          <VStack gap={4}>
-            <Label optional>{C.description}</Label>
-            <Input.TextArea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
-          </VStack>
-          <Label required>{C.steps}</Label>
-          <StepOrchestrator env={env} steps={steps} onChange={setSteps} allowInsertComponent={false} />
-        </VStack>
-      </FormDrawer>
-
-      <FormDrawer
-        open={viewing !== null}
-        title={viewing ? C.viewTitle(viewing.name) : ""}
-        size={720}
-        readOnly
-        onClose={() => setViewing(null)}
-        onSubmit={() => setViewing(null)}
-      >
-        {viewing && <StepOrchestrator env={env} steps={viewing.steps ?? []} onChange={() => undefined} readOnly allowInsertComponent={false} />}
-      </FormDrawer>
+      <Toolbar search={{ value: list.q, onChange: list.setQ, placeholder: C.search }}
+        filtered={list.filtered} onReset={list.reset} updatedAt={query.dataUpdatedAt}
+        onRefresh={() => void query.refetch()} refreshing={query.isFetching}
+        actions={<HStack>
+          {canWrite && <Button onClick={() => setImporting(true)}>{T.import}</Button>}
+          <Button onClick={() => setExporting(true)}>{T.export}</Button>
+          {canWrite && <Button type="primary" icon={<Plus size={15} />} onClick={() => setEditor({})}>{C.add}</Button>}
+        </HStack>} />
+      <DataTable<ComponentRecord> columns={cols} data={query.error ? undefined : query.data?.items}
+        rowKey={r => r.id} query={query} total={query.data?.total} page={list.page} pageSize={list.pageSize}
+        onPageChange={list.setPage} empty={{ title: C.empty, description: C.emptyDesc }}
+        noMatch={list.filtered && { title: C.noMatch, onClear: list.reset }} />
+      {view && <ComponentDetails env={env} id={view} close={() => setView("")} />}
+      {canWrite && importing && <ImportDialog env={env} close={() => setImporting(false)} />}
+      {exporting && <ComponentPicker env={env} download={row => download.mutateAsync(row)} close={() => setExporting(false)} />}
     </Card>
+  );
+}
+
+function ImportDialog({ env, close }: { env: string; close: () => void }) {
+  const [file, setFile] = useState<File>();
+  const active = useRef(false);
+  useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
+  const upload = useAction(async () => {
+    if (!file || file.size > (8 << 20)) throw new Error(C.invalidFile);
+    let archive: ComponentArchive;
+    try { archive = JSON.parse(await file.text()); } catch { throw new Error(C.invalidFile); }
+    if (!active.current || archive?.formatVersion !== 1 || !Array.isArray(archive.component?.steps)) throw new Error(C.invalidFile);
+    return importComponent(env, archive);
+  }, { errorToast: false, onSuccess: close, invalidate: [appsKeys.components(env)], success: C.imported });
+  const error = upload.error;
+  const reason = isApiError(error) && error.fieldErrors.length ?
+    error.fieldErrors.map(f => `${f.field} · ${f.message}`).join(T.listSep) : error ? errorText(error) : undefined;
+  return (
+    <FormModal open title={C.importTitle} onClose={close} onSubmit={() => upload.mutate()}
+      submitText={T.import} submitting={upload.isPending} error={reason}>
+      <p>{C.importHint}</p>
+      <input type="file" aria-label={C.importTitle} disabled={upload.isPending} accept=".json,application/json"
+        onChange={e => { upload.reset(); setFile(e.target.files?.[0]); }} />
+    </FormModal>
   );
 }

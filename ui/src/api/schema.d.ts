@@ -344,6 +344,76 @@ export interface CommandResult {
   status: string;
 }
 
+export interface ComponentArchive {
+  component: ComponentRecord;
+  formatVersion: number;
+}
+
+export interface ComponentExpansion {
+  steps: TemplateStep[];
+}
+
+export interface ComponentInput {
+  category?: string;
+  code: string;
+  description?: string;
+  disabled?: boolean;
+  name: string;
+  steps: TemplateStep[];
+}
+
+export interface ComponentList {
+  items: ComponentRecord[];
+  page: number;
+  pageSize: number;
+  total: number;
+}
+
+export interface ComponentOrigin {
+  code?: string;
+  id: string;
+  name: string;
+  revision: number;
+}
+
+export interface ComponentRecord {
+  category?: string;
+  code?: string;
+  description?: string;
+  disabled: boolean;
+  disabledReason?: string;
+  id: string;
+  insertable: boolean;
+  legacySource?: ComponentSource;
+  name: string;
+  readOnly: boolean;
+  revision: number;
+  stepCount: number;
+  steps: TemplateStep[];
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export interface ComponentSource {
+  content?: string;
+  contentType?: string;
+  redacted?: boolean;
+}
+
+export interface ComponentUpdate {
+  category?: string;
+  code: string;
+  description?: string;
+  disabled?: boolean;
+  name: string;
+  revision: number;
+  steps: TemplateStep[];
+}
+
+export interface ComponentVersion {
+  revision: number;
+}
+
 export interface ConfigCenterItem {
   description?: string;
   hasValue?: boolean;
@@ -1603,6 +1673,18 @@ export interface StepNode {
   status?: string;
 }
 
+export interface StepPolicy {
+  batchSize?: number;
+  cancelOthersOnFailure?: boolean;
+  failureTolerancePercent?: number;
+  maxConcurrency?: number;
+  onFailure?: string;
+  retryCount?: number;
+  retryIntervalSeconds?: number;
+  startAfterSeconds?: number;
+  timeoutSeconds?: number;
+}
+
 export interface StepWaiver {
   actorId?: string;
   actorName?: string;
@@ -1623,6 +1705,17 @@ export interface TemplateParam {
   required?: boolean;
   sensitive?: boolean;
   type: "string" | "host" | "bool";
+}
+
+export interface TemplateStep {
+  config?: Record<string, unknown>;
+  dependsOn?: string[];
+  disable?: boolean;
+  key?: string;
+  name?: string;
+  policy?: StepPolicy;
+  sourceComponent?: ComponentOrigin;
+  type?: string;
 }
 
 export interface TestAccepted {
@@ -2346,8 +2439,19 @@ export interface APIPaths {
     get: { operationId: "listDeployComponents"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "createDeployComponent"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{project}/deploy/components/import": {
+    post: { operationId: "importDeployComponent"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{project}/deploy/components/{id}": {
     delete: { operationId: "deleteDeployComponent"; scope: "environment"; error: ErrorEnvelope };
+    get: { operationId: "getDeployComponent"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "updateDeployComponent"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/deploy/components/{id}/expand": {
+    post: { operationId: "expandDeployComponent"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/deploy/components/{id}/export": {
+    get: { operationId: "exportDeployComponent"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/deploy/run-groups": {
     get: { operationId: "listDeployRunGroups"; scope: "environment"; error: ErrorEnvelope };

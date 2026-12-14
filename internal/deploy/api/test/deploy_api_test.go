@@ -80,6 +80,7 @@ func TestDeployAPIV1TemplatesReadOnlySaveAsRunGroupAndStacksPostgres(t *testing.
 	var comp deployapi.ComponentRecord
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/deploy/components", map[string]any{
 		"name":     "通用预热组件",
+		"code":     "warm-up",
 		"category": "control",
 		"steps":    []map[string]any{{"key": "c1", "name": "预热", "type": "startStep"}},
 	}, http.StatusCreated, &comp)

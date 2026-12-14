@@ -45,3 +45,17 @@
 .stepWarn { display: flex; align-items: center; gap: var(--hi-space-4); margin-top: var(--hi-space-2); font-size: var(--hi-font-size-xs); color: var(--hi-color-warning); }
 .stepWarn svg { flex: none; color: var(--hi-color-warning-icon); }
 .libFixLink { font-size: var(--hi-font-size-xs); color: var(--hi-color-link); white-space: nowrap; }
+
+.code, .source { font-family: var(--hi-font-family-code); }
+.source { white-space: pre-wrap; overflow-wrap: anywhere; }
+.stepPanel, .stepList, .stepCard > div { min-width: 0; }
+.stepText, .choice, .stepPanel { overflow-wrap: anywhere; }
+.choice {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--hi-space-12);
+  border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius-md); padding: var(--hi-space-12);
+}
+.choice > button { flex: none; }
+.origin { color: var(--hi-color-text-secondary); font-size: var(--hi-font-size-sm); }
+.inactive { background: var(--hi-color-fill-1); color: var(--hi-color-text-tertiary); }
+.invalid { color: var(--hi-color-error); font-size: var(--hi-font-size-sm); }
+.preview .orchGrid { grid-template-columns: minmax(0, 1fr); }

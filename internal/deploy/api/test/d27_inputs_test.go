@@ -408,7 +408,7 @@ func TestD27ComponentDisabledAndRoundTripPostgres(t *testing.T) {
 		t.Fatal("disabled fields lost")
 	}
 	badStep(t, h, "POST", base+"/stacks", stepMap{"templateId": tpl.ID}, "steps")
-	comp := stepMap{"name": "component", "disabled": true, "steps": []stepMap{disabled, {"type": "script", "name": "inline", "config": stepMap{"scriptContent": "echo sample", "execUser": "svc", "hosts": "${nodes}"}}}}
+	comp := stepMap{"name": "component", "code": "example-component", "disabled": true, "steps": []stepMap{disabled, {"type": "script", "name": "inline", "config": stepMap{"scriptContent": "echo sample", "execUser": "svc", "hosts": "${nodes}"}}}}
 	h.API("POST", base+"/components", comp, 201, nil)
 	var list struct{ Items []deployapi.ComponentRecord }
 	h.API("GET", base+"/components", nil, 200, &list)

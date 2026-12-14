@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -319,17 +320,48 @@ func (s Service) queryComponentTemplates(r *http.Request, in contract.Document) 
 	return contract.Reply{Code: "200", Total: &total, Data: filtered[start:end]}, nil
 }
 
+// Both protocols use the same transaction lock and namespace. The legacy
+// importer upserts by code; reservations have no writable legacy ID.
+func componentNamesForWrite(r *http.Request, tx *sql.Tx) ([]contract.Document, error) {
+	docs, err := loadAllComponentTemplates(r, tx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(r.Context(), `SELECT coalesce(payload->>'code',''),coalesce(payload->>'name','')
+ FROM deploy_templates WHERE family='dp_component_t'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var code, name string
+		if err = rows.Scan(&code, &name); err != nil {
+			return nil, err
+		}
+		docs = append(docs, contract.Document{"code": strings.TrimSpace(code), "name": strings.TrimSpace(name), "disabled": true})
+	}
+	return docs, rows.Err()
+}
+
+func nextComponentRevision(prev contract.Document) int64 {
+	if prev == nil {
+		return 1
+	}
+	n, _ := strconv.ParseInt(prev.String("revision"), 10, 64)
+	return max(n, 1) + 1
+}
+
 func (s Service) saveComponentTemplate(r *http.Request, in contract.Document) (contract.Reply, error) {
 	if err := validateComponentTemplate(in, false); err != nil {
 		return contract.Reply{}, err
 	}
-	tx, err := s.DB.BeginTx(r.Context(), nil)
+	tx, err := s.LockWrites(r.Context())
 	if err != nil {
 		return contract.Reply{}, err
 	}
 	defer tx.Rollback()
 
-	all, err := loadAllComponentTemplates(r, tx)
+	all, err := componentNamesForWrite(r, tx)
 	if err != nil {
 		return contract.Reply{}, err
 	}
@@ -350,6 +382,7 @@ func (s Service) saveComponentTemplate(r *http.Request, in contract.Document) (c
 	normalizedType, _ := normalizeComponentType(in.String("type"))
 	normalizedCT, _ := normalizeComponentContentType(in.String("contentType"))
 	doc := contract.Document{
+		"revision":        1,
 		"id":              id,
 		"code":            code,
 		"name":            name,
@@ -380,13 +413,13 @@ func (s Service) updateComponentTemplate(r *http.Request, in contract.Document) 
 	if id == "" {
 		return contract.Reply{}, contract.ModelError("组件模板id不能为空!")
 	}
-	tx, err := s.DB.BeginTx(r.Context(), nil)
+	tx, err := s.LockWrites(r.Context())
 	if err != nil {
 		return contract.Reply{}, err
 	}
 	defer tx.Rollback()
 
-	all, err := loadAllComponentTemplates(r, tx)
+	all, err := componentNamesForWrite(r, tx)
 	if err != nil {
 		return contract.Reply{}, err
 	}
@@ -424,6 +457,7 @@ func (s Service) updateComponentTemplate(r *http.Request, in contract.Document) 
 	normalizedType, _ := normalizeComponentType(in.String("type"))
 	normalizedCT, _ := normalizeComponentContentType(in.String("contentType"))
 	doc := contract.Document{
+		"revision":        nextComponentRevision(current),
 		"id":              id,
 		"code":            code,
 		"name":            name,
@@ -462,14 +496,14 @@ func (s Service) deleteComponentTemplate(r *http.Request, _ contract.Document) (
 	if id == "" {
 		return contract.Reply{}, contract.ModelError("组件模板id不能为空!")
 	}
-	tx, err := s.DB.BeginTx(r.Context(), nil)
+	tx, err := s.LockWrites(r.Context())
 	if err != nil {
 		return contract.Reply{}, err
 	}
 	defer tx.Rollback()
 
 	res, err := tx.ExecContext(r.Context(),
-		`DELETE FROM deploy_templates WHERE family=$1 AND id=$2`, componentTemplateFamily, id)
+		`DELETE FROM deploy_templates WHERE family=$1 AND id=$2 AND NOT (payload ? 'steps')`, componentTemplateFamily, id)
 	if err != nil {
 		return contract.Reply{}, err
 	}
@@ -505,14 +539,14 @@ func (s Service) importComponentTemplatesHTTP(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	tx, err := s.DB.BeginTx(r.Context(), nil)
+	tx, err := s.LockWrites(r.Context())
 	if err != nil {
 		writeAppModelReply(w, contract.Reply{Code: "201", Message: "数据库不可用"})
 		return
 	}
 	defer tx.Rollback()
 
-	existingList, err := loadAllComponentTemplates(r, tx)
+	existingList, err := componentNamesForWrite(r, tx)
 	if err != nil {
 		writeAppModelReply(w, contract.Reply{Code: "201", Message: "查询已有组件模板失败"})
 		return
@@ -563,6 +597,7 @@ func (s Service) importComponentTemplatesHTTP(w http.ResponseWriter, r *http.Req
 		normalizedType, _ := normalizeComponentType(item.String("type"))
 		normalizedCT, _ := normalizeComponentContentType(item.String("contentType"))
 		doc := contract.Document{
+			"revision":        nextComponentRevision(byCode[code]),
 			"id":              id,
 			"code":            code,
 			"name":            name,

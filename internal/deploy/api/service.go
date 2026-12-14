@@ -91,13 +91,14 @@ func NewService(opts Options) *Service {
 
 // TemplateStep represents one normalized template step in clean /api/v1 schema.
 type TemplateStep struct {
-	Key       string               `json:"key"`
-	Name      string               `json:"name"`
-	Type      string               `json:"type"`
-	DependsOn []string             `json:"dependsOn,omitempty"`
-	Config    map[string]any       `json:"config,omitempty"`
-	Policy    execution.StepPolicy `json:"policy,omitempty"`
-	Disable   bool                 `json:"disable"`
+	Key             string               `json:"key"`
+	Name            string               `json:"name"`
+	Type            string               `json:"type"`
+	DependsOn       []string             `json:"dependsOn,omitempty"`
+	Config          map[string]any       `json:"config,omitempty"`
+	Policy          execution.StepPolicy `json:"policy,omitempty"`
+	Disable         bool                 `json:"disable"`
+	SourceComponent *ComponentOrigin     `json:"sourceComponent,omitempty"`
 
 	fromStore   bool
 	flat        bool
@@ -149,17 +150,6 @@ type TemplateRecord struct {
 	Steps           []TemplateStep  `json:"steps"`
 	CreatedBy       string          `json:"createdBy,omitempty"`
 	UpdatedAt       string          `json:"updatedAt,omitempty"`
-}
-
-// ComponentRecord represents one reusable component template.
-type ComponentRecord struct {
-	ID          string         `json:"id"`
-	Name        string         `json:"name"`
-	Category    string         `json:"category,omitempty"`
-	Disabled    bool           `json:"disabled"`
-	Description string         `json:"description,omitempty"`
-	Steps       []TemplateStep `json:"steps"`
-	UpdatedAt   string         `json:"updatedAt,omitempty"`
 }
 
 // RunGroupMember references one template inside a composite run group.
@@ -217,10 +207,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/templates/import", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "importDeployTemplate", Summary: "导入部署模板 JSON"}, s.handleImportTemplate)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates/{id}/graph", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployTemplateGraph", Summary: "获取部署模板步骤编排图数据"}, s.handleTemplateGraph)
 
-	// Components
-	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/components", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "listDeployComponents", Summary: "查询组件模板列表"}, s.handleListComponents)
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/components", Permission: perm.PermDeployComponentWrt, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "createDeployComponent", Summary: "新建组件模板"}, s.handleCreateComponent)
-	reg(httpx.RouteSpec{Method: "DELETE", Pattern: base + "/components/{id}", Permission: perm.PermDeployComponentWrt, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "deleteDeployComponent", Summary: "删除组件模板"}, s.handleDeleteComponent)
+	s.registerComponentRoutes(reg)
 
 	// Run groups (composite kernel execution)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/run-groups", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "listDeployRunGroups", Summary: "查询运行组列表"}, s.handleListRunGroups)
@@ -610,101 +597,6 @@ func (s *Service) handleTemplateGraph(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"templateId": tpl.ID, "nodes": nodes, "edges": edges})
-}
-
-func (s *Service) handleListComponents(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
-		return
-	}
-	envDB, _, err := s.OpenEnvDB(r.Context(), r.PathValue("project"))
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	rows, err := envDB.QueryContext(r.Context(), `SELECT id, payload FROM deploy_templates WHERE family='dp_component_t' ORDER BY seq DESC LIMIT 100`)
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	defer rows.Close()
-	items := make([]ComponentRecord, 0)
-	for rows.Next() {
-		var id string
-		var raw []byte
-		if err := rows.Scan(&id, &raw); err != nil {
-			httpx.Fail(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		var rec ComponentRecord
-		_ = json.Unmarshal(raw, &rec)
-		for i := range rec.Steps {
-			rec.Steps[i].fromStore = true
-		}
-		rec.ID = id
-		items = append(items, rec)
-	}
-	if err := rows.Err(); err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
-}
-
-func (s *Service) handleCreateComponent(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
-	if !ok {
-		return
-	}
-	var req ComponentRecord
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "组件名称不能为空")
-		return
-	}
-	if !s.checkStepWrites(w, r, req.Steps, nil, true) {
-		return
-	}
-	envID := r.PathValue("project")
-	envDB, _, err := s.OpenEnvDB(r.Context(), envID)
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	req.ID = store.UID()
-	req.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	raw, _ := json.Marshal(struct {
-		ComponentRecord
-		Steps []map[string]any `json:"steps"`
-	}{req, storedSteps(req.Steps)})
-	if _, err := envDB.ExecContext(r.Context(), `INSERT INTO deploy_templates(family, id, payload) VALUES('dp_component_t', $1, $2)`, req.ID, raw); err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	s.recordEnvAudit(r.Context(), envID, actor, "deploy.component.create", req.ID, map[string]any{"name": req.Name})
-	httpx.WriteJSON(w, http.StatusCreated, req)
-}
-
-func (s *Service) handleDeleteComponent(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
-	if !ok {
-		return
-	}
-	envID, id := r.PathValue("project"), r.PathValue("id")
-	envDB, _, err := s.OpenEnvDB(r.Context(), envID)
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	res, err := envDB.ExecContext(r.Context(), `DELETE FROM deploy_templates WHERE family='dp_component_t' AND id=$1`, id)
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		httpx.Fail(w, http.StatusNotFound, "组件不存在")
-		return
-	}
-	s.recordEnvAudit(r.Context(), envID, actor, "deploy.component.delete", id, nil)
-	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }
 
 func (s *Service) handleListRunGroups(w http.ResponseWriter, r *http.Request) {

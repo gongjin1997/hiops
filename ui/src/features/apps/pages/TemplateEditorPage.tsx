@@ -10,13 +10,14 @@ import { LinkButton } from "@/components/IconButton/IconButton";
 import { Descriptions } from "@/components/Info/Info";
 import { Grid, HStack, Label, SectionTitle, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
-import { AsideSection, FormColumns, FormModal, NumberedSteps } from "@/components/Overlay/Forms";
+import { AsideSection, FormColumns, FormModal, NumberedSteps, useUnsavedGuard } from "@/components/Overlay/Forms";
 import { EmptyState, ErrorState } from "@/components/States/States";
 import { LocalTabs } from "@/components/Tabs/Tabs";
 import { usePermissions } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { formatTime } from "@/lib/format";
 import { useAction } from "@/lib/query/action";
+import { isApiError } from "@/lib/request/errors";
 import { enc } from "@/lib/request/client";
 import {
   appsKeys,
@@ -42,6 +43,10 @@ const T = msg.apps.templates;
 export function TemplateEditorPage() {
   const env = useRequiredEnvId();
   const { id } = useParams<{ id?: string }>();
+  return <TemplateEditor key={JSON.stringify([env, id])} env={env} id={id} />;
+}
+
+function TemplateEditor({ env, id }: { env: string; id?: string }) {
   const navigate = useNavigate();
   const perms = usePermissions(env);
   const { message } = AntdApp.useApp();
@@ -56,6 +61,7 @@ export function TemplateEditorPage() {
   const [name, setName] = useState("");
   const [version, setVersion] = useState("1.0.0");
   const [description, setDescription] = useState("");
+  const [inserted, setInserted] = useState(false);
   const [steps, setSteps] = useState<TemplateStep[]>([]);
   const [params, setParams] = useState<TemplateParam[]>([]);
   const [initialized, setInitialized] = useState(isNew);
@@ -100,10 +106,13 @@ export function TemplateEditorPage() {
       invalidate: [appsKeys.templates(env), ...(id ? [appsKeys.template(env, id)] : [])],
       success: E.saved,
       onSuccess: (saved) => {
+        setInserted(false);
         if (isNew) navigate(envHref(env, `apps/templates/${enc(saved.id)}/edit`), { replace: true });
       },
     },
   );
+
+  useUnsavedGuard(inserted && !save.isPending);
 
   const saveAs = useAction(
     () => saveAsTemplate(env, id ?? "", { name: `${name || "template"}-copy`, version }),
@@ -149,7 +158,9 @@ export function TemplateEditorPage() {
       setTab("steps");
       return;
     }
-    await save.mutateAsync();
+    save.mutate(undefined, { onError: err => {
+      if (isApiError(err) && err.fieldErrors.some(e => e.field.startsWith("steps"))) setTab("steps");
+    } });
   };
 
   const applyBulk = () => {
@@ -177,6 +188,7 @@ export function TemplateEditorPage() {
     <Card fill>
       <CardHead
         title={title}
+        sub={inserted ? msg.common.unsavedChanges : undefined}
         line
         extra={
           readOnly && canWrite && id ? (
@@ -253,7 +265,13 @@ export function TemplateEditorPage() {
             </FormColumns>
           )}
 
-          {tab === "steps" && <StepOrchestrator env={env} steps={steps} onChange={setSteps} readOnly={readOnly} />}
+          {tab === "steps" && <StepOrchestrator env={env} steps={steps} readOnly={readOnly}
+            errors={isApiError(save.error) ? save.error.fieldErrors : []}
+            onChange={next => {
+              if (next.some(st => st.sourceComponent) || steps.some(st => st.sourceComponent)) setInserted(true);
+              if (save.isError) save.reset();
+              setSteps(next);
+            }} />}
 
           {tab === "params" && (
             <VStack gap={16}>

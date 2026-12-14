@@ -1,4 +1,8 @@
 // 应用部署分组 API 与 React Query 封装（直连后端 /api/v1/environments/{env}/deploy/*）。
+import type {
+  CandidateListResponse, ComponentArchive, ComponentExpansion, ComponentInput, ComponentList, ComponentRecord,
+  ComponentUpdate, ComponentVersion, TemplateStep as WireStep,
+} from "@/api/schema";
 import { useQuery } from "@tanstack/react-query";
 import { api, enc, itemsOf, newIdempotencyKey } from "@/lib/request/client";
 import { envApi } from "@/lib/env";
@@ -33,23 +37,11 @@ export interface StepTypeDescriptor {
   requires?: string[];
 }
 
-export interface StepPolicy {
-  retryCount?: number;
-  retryIntervalSeconds?: number;
-  onFailure?: "fail" | "continue" | string;
-  timeoutSeconds?: number;
-  batchSize?: number;
-  maxConcurrency?: number;
-  failureTolerancePercent?: number;
-}
-
-export interface TemplateStep {
+// 读取和编排中的步骤均有名称、类型和键，来源快照与 config 分开保存。
+export interface TemplateStep extends WireStep {
   key: string;
   name: string;
   type: string;
-  dependsOn?: string[];
-  config?: Record<string, unknown>;
-  policy?: StepPolicy;
 }
 
 export interface TemplateParam {
@@ -74,14 +66,7 @@ export interface DeployTemplate {
   updatedAt?: string;
 }
 
-export interface ComponentTemplate {
-  id: string;
-  name: string;
-  category?: string;
-  description?: string;
-  steps: TemplateStep[];
-  updatedAt?: string;
-}
+export type ComponentTemplate = Omit<ComponentRecord, "steps"> & { steps: TemplateStep[] };
 
 export interface RunGroupMember {
   key: string;
@@ -193,6 +178,10 @@ export interface StackOpsView {
 
 export interface RegisteredScriptOption {
   id: string;
+  scriptName?: string;
+  sha256?: string;
+  digestMismatch?: boolean;
+  executeUser?: string;
   name: string;
   type?: string;
   scriptStatus?: string;
@@ -260,17 +249,49 @@ export const useRegisteredScripts = (env: string) =>
 
 // ───────────── 组件与运行组 ─────────────
 
-export const useComponents = (env: string) =>
+type ComponentQuery = { q: string; page: number; pageSize: number; usableOnly?: boolean };
+const componentPath = (env: string, id: string) => envApi(env, `/deploy/components/${enc(id)}`);
+
+export const useConnectionChoices = (env: string, q: string, enabled: boolean) => useQuery({
+  queryKey: [env, "apps", "component-connections", q], enabled, gcTime: 0, retry: false,
+  queryFn: ({ signal }) => api.get<CandidateListResponse>(envApi(env, "/database-connections/candidates"), {
+    query: { q, limit: 200 }, signal,
+  }),
+});
+
+export const useComponents = (env: string, query: ComponentQuery) =>
   useQuery({
-    queryKey: appsKeys.components(env),
-    queryFn: () => api.get<{ items: ComponentTemplate[] }>(envApi(env, "/deploy/components")),
-    select: (d) => itemsOf(d),
+    queryKey: [...appsKeys.components(env), query],
+    queryFn: ({ signal }) => api.get<ComponentList>(envApi(env, "/deploy/components"), { query, signal }),
+    gcTime: 0, retry: false,
   });
 
-export const createComponent = (env: string, body: { name: string; category?: string; description?: string; steps: TemplateStep[] }) =>
-  api.post<ComponentTemplate>(envApi(env, "/deploy/components"), body, { idempotencyKey: newIdempotencyKey() });
+export const useComponent = (env: string, id: string, view = false) =>
+  useQuery({
+    queryKey: [env, "apps", "component", id, view],
+    queryFn: ({ signal }) => api.get<ComponentTemplate>(componentPath(env, id), { signal }),
+    enabled: !!id, gcTime: 0, retry: false, refetchOnWindowFocus: false,
+  });
 
-export const deleteComponent = (env: string, id: string) => api.delete<unknown>(envApi(env, `/deploy/components/${enc(id)}`));
+export function saveComponent(env: string, body: ComponentInput, original?: ComponentRecord) {
+  if (!original) return api.post<ComponentRecord>(envApi(env, "/deploy/components"), body, { idempotencyKey: newIdempotencyKey() });
+  const update: ComponentUpdate = { ...body, revision: original.revision };
+  return api.put<ComponentRecord>(componentPath(env, original.id), update);
+}
+
+export const importComponent = (env: string, archive: ComponentArchive) =>
+  api.post<ComponentRecord>(envApi(env, "/deploy/components/import"), archive, { idempotencyKey: newIdempotencyKey() });
+
+export const exportComponent = (env: string, id: string) =>
+  api.get<Blob>(componentPath(env, id) + "/export", { responseType: "blob" });
+
+export const deleteComponent = (env: string, item: ComponentRecord) =>
+  api.delete<unknown>(componentPath(env, item.id), { query: { revision: item.revision } });
+
+export function expandComponent(env: string, item: ComponentRecord, signal: AbortSignal) {
+  const version: ComponentVersion = { revision: item.revision };
+  return api.post<ComponentExpansion>(componentPath(env, item.id) + "/expand", version, { signal });
+}
 
 export const useRunGroups = (env: string) =>
   useQuery({

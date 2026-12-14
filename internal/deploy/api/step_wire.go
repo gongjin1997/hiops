@@ -48,6 +48,10 @@ func (st *TemplateStep) UnmarshalJSON(raw []byte) error {
 	take(name, &st.Name)
 	take("key", &st.Key)
 	take("disable", &st.Disable)
+	if obj["sourceComponent"] != nil {
+		take("sourceComponent", &st.SourceComponent)
+	}
+	delete(obj, "sourceComponent")
 	if _, ok := obj["disabled"]; ok {
 		st.issue("disabled", "模板步骤的禁用字段为 disable")
 	}
@@ -172,7 +176,7 @@ func stepMetadata(k string) bool {
 
 func reservedStepKey(k string) bool {
 	switch k {
-	case "stepType", "stepName", "type", "name", "key", "policy", "config", "dependsOn", "disable", "disabled", "timeOut":
+	case "stepType", "stepName", "type", "name", "key", "policy", "config", "dependsOn", "disable", "disabled", "timeOut", "sourceComponent":
 		return true
 	}
 	return false
@@ -232,6 +236,9 @@ func (st TemplateStep) MarshalJSON() ([]byte, error) {
 	}
 	m := maps.Clone(st.extra)
 	m["key"], m["type"], m["name"], m["disable"], m["policy"] = st.Key, st.Type, st.Name, st.Disable, st.Policy
+	if st.SourceComponent != nil {
+		m["sourceComponent"] = st.SourceComponent
+	}
 	if len(st.DependsOn) > 0 {
 		m["dependsOn"] = st.DependsOn
 	}
@@ -262,6 +269,9 @@ func storedSteps(steps []TemplateStep) []map[string]any {
 			}
 		}
 		obj["stepType"], obj["stepName"], obj["key"], obj["disable"] = st.Type, st.Name, st.Key, st.Disable
+		if st.SourceComponent != nil {
+			obj["sourceComponent"] = st.SourceComponent
+		}
 		if len(st.DependsOn) > 0 {
 			obj["dependsOn"] = st.DependsOn
 		}
