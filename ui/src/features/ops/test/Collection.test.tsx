@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
-import type { KernelRun } from "../api";
+import { opsKeys, type KernelRun } from "../api";
 import { collectionRows, validCollectionPath, validCollectionUser, validHosts } from "../collection";
 import { Component } from "../routes";
 import T from "../i18n/zh-CN/collect.json";
@@ -63,7 +63,7 @@ it("只认目标 output 与当前环境、执行和逐机绑定，不信任其�
   const results = (x: KernelRun) => collectionRows("lab", "r", x);
   expect(results(run())[0].file?.sha256).toBe(file.sha256);
   for (const changes of [
-    { size: 0 }, { size: 8 * 1024 * 1024 + 1 }, { size: 0.3 }, { size: "3" }, { sha256: "z".repeat(64) },
+    { size: 0 }, { size: 1024 ** 3 + 1 }, { size: 0.3 }, { size: "3" }, { sha256: "z".repeat(64) },
     { expiresAt: "2099" }, { expiresAt: "x" }, { expiresAt: "2099-02-30T10:35:59Z" }, { download: "https://invalid.example/" },
     { download: file.download + "?x" }, { download: file.download.replace("lab", "other") },
     { download: file.download.replace("/t/", "/other/") },
@@ -361,4 +361,119 @@ it("普通作业仍走原有详情", async () => {
   mount({ detail });
   await screen.findByText("重试失败项");
   expect(screen.queryByText(T.receipt)).toBeNull();
+});
+
+it.each([8 * 1024 ** 2 - 1, 8 * 1024 ** 2, 8 * 1024 ** 2 + 1, 1024 ** 3])(
+  "合法回执大小 %i 字节按原目标读取，不带出对象地址或其他字段", size => {
+    const data = run("succeeded", { ...file, size, objectUrl: "https://bucket.invalid/forbidden" });
+    expect(collectionRows("lab", "r", data)[0].file).toEqual({ size, expiresAt: file.expiresAt, sha256: file.sha256 });
+  });
+
+it("无大文件 Worker 时保留合法回执并明确提示，不能发下载请求", async () => {
+  vi.stubGlobal("Worker", undefined);
+  const { downloads } = mount({ detail: run("succeeded", { ...file, size: 1024 ** 3 }) });
+  await screen.findByText(T.unsupported);
+  expect(screen.getByText(T.verified)).toBeTruthy();
+  expect(download()).toBeNull();
+  expect(downloads).toEqual([]);
+});
+
+it("收集帮助说明双方协商和旧节点限额", async () => {
+  mount();
+  await screen.findByText(T.pathHelp);
+  expect(T.pathHelp).toMatch(/协商.*1 GiB.*8 MiB/);
+});
+
+it("下载过程中取消，响应迟到也不会交付，允许主动重试", async () => {
+  let finish!: (r: Response) => void;
+  let active!: AbortSignal;
+  const clicked = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const { downloads } = mount({ detail: run(), download: signal => new Promise<Response>(resolve => { active = signal; finish = resolve; }) });
+  const button = await screen.findByRole("button", { name: "下载 demo" });
+  fireEvent.click(button); fireEvent.click(button);
+  fireEvent.click(await screen.findByRole("button", { name: "取消下载 demo" }));
+  expect(active.aborted).toBe(true);
+  await act(async () => finish(new Response("abc", { headers: { "Content-Type": "application/octet-stream" } })));
+  await screen.findByText(T.cancelled);
+  expect(downloads).toHaveLength(1);
+  expect(clicked).not.toHaveBeenCalled();
+  expect(download()).toBeTruthy();
+});
+
+it("页面切环境取消原下载，旧字节不进入新环境", async () => {
+  let finish!: (r: Response) => void;
+  let active!: AbortSignal;
+  const clicked = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const { router, downloads } = mount({ detail: run(), download: signal => new Promise<Response>(resolve => { active = signal; finish = resolve; }) });
+  fireEvent.click(await screen.findByRole("button", { name: "下载 demo" }));
+  await act(async () => { await router.navigate("/console/env/other/ops/runs/r"); });
+  expect(active.aborted).toBe(true);
+  await act(async () => finish(new Response("abc", { headers: { "Content-Type": "application/octet-stream" } })));
+  expect(downloads).toEqual([file.download]);
+  expect(download()).toBeNull();
+  expect(clicked).not.toHaveBeenCalled();
+});
+
+it("下载过程中超过截止时间，正确内容也不会触发保存", async () => {
+  let finish!: (r: Response) => void;
+  const clicked = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const expiresAt = new Date(Date.now() + 30_000).toISOString();
+  mount({ detail: run("succeeded", { ...file, expiresAt }), download: () => new Promise<Response>(resolve => { finish = resolve; }) });
+  fireEvent.click(await screen.findByRole("button", { name: "下载 demo" }));
+  vi.spyOn(Date, "now").mockReturnValue(Date.parse(expiresAt));
+  await act(async () => finish(new Response("abc", { headers: { "Content-Type": "application/octet-stream" } })));
+  await screen.findByText(T.expired);
+  expect(clicked).not.toHaveBeenCalled();
+});
+
+it.each([true, false])("500 使用安全错误编号及复制入口，不回显原文，优先响应头 %s", async withHeader => {
+  const id = "req_1234567890abcdef12345678";
+  const headers = new Headers();
+  if (withHeader) headers.set("X-Request-Id", id);
+  const { downloads } = mount({ detail: run(), download: () => Response.json({
+    error: { code: "INTERNAL_ERROR", message: "hidden-detail", details: { requestId: withHeader ? "other-id" : id } },
+  }, { status: 500, headers }) });
+  fireEvent.click(await screen.findByRole("button", { name: "下载 demo" }));
+  await screen.findByText(/12345678/);
+  expect(screen.getByRole("button", { name: "复制请求编号" })).toBeTruthy();
+  expect(document.body.innerHTML).not.toContain("hidden-detail");
+  expect(downloads).toHaveLength(1);
+});
+
+it("不能在权限响应指向别的环境时使用同名授权", async () => {
+  const { client, downloads } = mount({ detail: run() });
+  await screen.findByRole("button", { name: "下载 demo" });
+  act(() => { client.setQueryData(authKeys.navigation("lab"), { environmentId: "other", permissions: [read, execute] }); });
+  await screen.findByText(T.denied);
+  expect(download()).toBeNull();
+  expect(downloads).toHaveLength(0);
+});
+
+it("摘要核对返回前缓存换成新回执时，旧内容不能交付", async () => {
+  const clicked = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const { client } = mount({ detail: run(), download: () => new Response("abc", { headers: { "Content-Type": "application/octet-stream" } }) });
+  let done!: (digest: ArrayBuffer) => void;
+  const pending = new Promise<ArrayBuffer>(resolve => { done = resolve; });
+  const compute = vi.spyOn(crypto.subtle, "digest").mockReturnValue(pending);
+  fireEvent.click(await screen.findByRole("button", { name: "下载 demo" }));
+  await waitFor(() => expect(compute).toHaveBeenCalledOnce());
+  await act(async () => {
+    client.setQueryData(opsKeys.execution("lab", "r"), run("succeeded", { ...file, sha256: "0".repeat(64) }));
+    done(Uint8Array.from(file.sha256.match(/../g)!, pair => parseInt(pair, 16)).buffer);
+    await pending;
+  });
+  expect(clicked).not.toHaveBeenCalled();
+});
+
+it("完整小文件可核验交付，使用本地 Blob，随后回收地址", async () => {
+  const clicked = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const create = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:receipt-local");
+  const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  mount({ detail: run(), download: () => new Response("abc", { headers: { "Content-Type": "application/octet-stream" } }) });
+  fireEvent.click(await screen.findByRole("button", { name: "下载 demo" }));
+  await screen.findByText(T.ready);
+  expect(create).toHaveBeenCalledOnce();
+  expect(clicked).toHaveBeenCalledOnce();
+  expect(clicked.mock.contexts[0]).toMatchObject({ download: "collection.bin", href: "blob:receipt-local" });
+  await waitFor(() => expect(revoke).toHaveBeenCalledWith("blob:receipt-local"));
 });

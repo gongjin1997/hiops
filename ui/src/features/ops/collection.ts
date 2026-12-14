@@ -2,6 +2,9 @@ import { validRunId } from "@/lib/executions/links";
 import { apiUrl } from "@/lib/request/client";
 import { collectionPath, type KernelRun, type KernelRunTarget } from "./api";
 
+// The persisted browser receipt has the same shape for both agent protocols.
+export const legacyCollectionLimit = 8 * 1024 * 1024;
+export const collectionLimit = 1024 * 1024 * 1024;
 const root = "/opt/hiops/files/";
 const bytes = new TextEncoder();
 
@@ -39,7 +42,7 @@ function validExpiry(value: string) {
 function receipt(env: string, run: string, target: KernelRunTarget): FileReceipt | undefined {
   const file = target.output;
   if (target.status !== "succeeded" || !file || typeof file !== "object") return;
-  if (!("size" in file) || typeof file.size !== "number" || !Number.isSafeInteger(file.size) || file.size <= 0 || file.size > 8 * 1024 * 1024) return;
+  if (!("size" in file) || typeof file.size !== "number" || !Number.isSafeInteger(file.size) || file.size <= 0 || file.size > collectionLimit) return;
   if (!("sha256" in file) || typeof file.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(file.sha256)) return;
   if (!("expiresAt" in file) || typeof file.expiresAt !== "string" || !validExpiry(file.expiresAt)) return;
   if (!("download" in file) || file.download !== apiUrl(collectionPath(env, run, target.id))) return;
@@ -51,7 +54,7 @@ export function isCollection(run: KernelRun) {
 }
 
 export function collectionRows(env: string, id: string, run: KernelRun) {
-  if (run.envId !== env || run.id !== id || !validId(id) || run.kind !== "ops_job" || run.steps?.length !== 1) return [];
+  if (!env || env === "." || env === ".." || run.envId !== env || run.id !== id || !validId(id) || run.kind !== "ops_job" || run.steps?.length !== 1) return [];
   const step = run.steps[0];
   const hosts = step.input?.hosts;
   const targets = step.targets;

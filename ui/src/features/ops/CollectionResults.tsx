@@ -1,20 +1,28 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { DataTable, LOADED, type Column } from "@/components/DataTable/DataTable";
 import { Bytes, CopyText, Mono, Time } from "@/components/Display/Display";
 import { RowAction } from "@/components/IconButton/IconButton";
 import { HStack, SectionTitle, VStack } from "@/components/Layout/Layout";
+import { internalError } from "@/components/Notice/RequestError";
 import { Notice } from "@/components/Notice/Notice";
 import { StatusDot } from "@/components/Status/Status";
 import { msg } from "@/i18n";
-import { useMe, usePermissions } from "@/lib/auth";
+import { authKeys, useMe, useNavigation, type Me, type Navigation } from "@/lib/auth";
 import { isApiError } from "@/lib/request/errors";
-import { getCollectedFile, type KernelRun, type KernelRunTarget } from "./api";
-import type { collectionRows, FileReceipt } from "./collection";
+import { opsKeys, type KernelRun, type KernelRunTarget } from "./api";
+import { legacyCollectionLimit, collectionRows, type FileReceipt } from "./collection";
+import { capability, VerificationError, verifyCollection } from "./collectionDownload";
 import T from "./i18n/zh-CN/collect.json";
 import { execStatusTone } from "./util";
 import s from "./ops.module.css";
 
 type Row = ReturnType<typeof collectionRows>[number];
+
+function mayCollect(env: string, nav?: Navigation) {
+  return (nav?.environmentId === undefined || nav.environmentId === env)
+    && nav?.permissions?.includes("ops.record:read") && nav.permissions.includes("ops.collect:execute");
+}
 
 function TargetStatus({ target, file }: Row) {
   if (file) return <StatusDot tone="success">{T.verified}</StatusDot>;
@@ -28,10 +36,11 @@ export function CollectionResults({ env, run, rows, controls }: {
 }) {
   const me = useMe();
   const user = me.data?.user;
-  const perms = usePermissions(env);
+  const nav = useNavigation(env);
   const [denied, setDenied] = useState(false);
-  const authorized = !denied && !me.error && !!user?.id && user.subjectType === "user" && run.actorType === "user" &&
-    !perms.error && perms.all("ops.record:read", "ops.collect:execute");
+  const [largeTarget, setLargeTarget] = useState("");
+  const authorized = run.envId === env && !denied && !me.error && !!user?.id && user.subjectType === "user" && run.actorType === "user" &&
+    !nav.error && mayCollect(env, nav.data);
   const waiting = run.status === "pending" || run.status === "running";
   const count = rows.filter(row => row.file).length;
 
@@ -44,7 +53,7 @@ export function CollectionResults({ env, run, rows, controls }: {
     {
       key: "digest", title: T.fileInfo, priority: 1, width: 254, ellipsis: false,
       render: (_, { target, file }) => file ? <VStack gap={2}>
-        <HStack><Bytes value={file.size} /><CopyText value={file.sha256} head={7} /></HStack>
+        <HStack><span title={file.size + " B"}><Bytes value={file.size} /></span><CopyText value={file.sha256} head={7} /></HStack>
         <span className={s.muted}><Time value={file.expiresAt} /></span>
       </VStack> : target.errorMessage || msg.common.empty,
     },
@@ -52,81 +61,128 @@ export function CollectionResults({ env, run, rows, controls }: {
       if (!file) return controls(target);
       if (!authorized) return T.denied;
       if (user.id !== run.actor) return T.ownerOnly;
-      return <Download key={JSON.stringify([env, run.id, target.id, file])} env={env} run={run.id} target={target}
-        file={file} onDenied={() => setDenied(true)} />;
+      return <Download key={JSON.stringify([env, run.id, target.id, target.targetKey, file])} env={env} run={run.id} target={target}
+        file={file} onDenied={() => setDenied(true)} onLarge={setLargeTarget}
+        blocked={!!largeTarget && largeTarget !== target.id && file.size > legacyCollectionLimit} />;
     } },
   ];
 
   return <VStack gap={12}>
     {waiting && <Notice>{T.waiting}</Notice>}
+    {authorized && user.id === run.actor && rows.some(row => row.file && row.file.size > legacyCollectionLimit) &&
+      <Notice>{T.large}</Notice>}
     <SectionTitle extra={T.total.replace("{count}", String(count)).replace("{total}", String(rows.length))}>{T.receipt}</SectionTitle>
     <DataTable columns={columns} data={rows} rowKey={row => row.target.id} query={LOADED}
       ariaLabel={T.receipt} empty={{ title: T.missing }} />
   </VStack>;
 }
 
-function Download({ env, run, target, file, onDenied }: {
+function Download({ env, run, target, file, onDenied, onLarge, blocked }: {
   env: string; run: string; target: KernelRunTarget; file: FileReceipt; onDenied: () => void;
+  onLarge: (id: string) => void; blocked: boolean;
 }) {
+  const client = useQueryClient();
   const until = Date.parse(file.expiresAt);
   const [terminal, setTerminal] = useState("");
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<ReactNode>();
   const [busy, setBusy] = useState(false);
+  const [percent, setPercent] = useState<number>();
+  const [notice, setNotice] = useState("");
   const active = useRef<AbortController | null>(null);
-  useLayoutEffect(() => () => active.current?.abort(), []);
+  const large = file.size > legacyCollectionLimit;
+  useLayoutEffect(() => () => {
+    if (active.current) {
+      active.current.abort();
+      active.current = null;
+      if (large) onLarge("");
+    }
+  }, [large, onLarge]);
   useEffect(() => {
-    const timer = setTimeout(() => {
-      active.current?.abort();
-      setTerminal(T.expired);
-    }, Math.max(0, until - Date.now()));
+    let timer: ReturnType<typeof setTimeout>;
+    const expire = () => {
+      const ms = until - Date.now();
+      if (ms > 0) timer = setTimeout(expire, Math.min(ms, 2147483647));
+      else {
+        active.current?.abort();
+        setTerminal(T.expired);
+      }
+    };
+    expire();
     return () => clearTimeout(timer);
   }, [until]);
 
   if (terminal || Date.now() >= until) return <span role="status">{terminal || T.expired}</span>;
-  if (!globalThis.crypto?.subtle) return <span>{T.insecure}</span>;
+  const unsupported = capability(file.size);
+  if (unsupported) return <span>{unsupported}</span>;
+
+  // A response can resolve before React commits a permission or receipt update.
+  // Check the current cache snapshot as well as aborting on unmount.
+  function stillCurrent() {
+    const me = client.getQueryState<Me>(authKeys.me);
+    const nav = client.getQueryState<Navigation>(authKeys.navigation(env));
+    const execution = client.getQueryState<KernelRun>(opsKeys.execution(env, run));
+    const current = execution?.data;
+    const user = me?.data?.user;
+    if (!user?.id || user.subjectType !== "user" || current?.actorType !== "user" || current.actor !== user.id ||
+      me?.error || nav?.error || execution?.error || !mayCollect(env, nav?.data)) return false;
+    const row = collectionRows(env, run, current).find(r => r.target.id === target.id);
+    return row?.target.targetKey === target.targetKey && row.file?.size === file.size &&
+      row.file.sha256 === file.sha256 && row.file.expiresAt === file.expiresAt;
+  }
 
   async function save() {
-    if (active.current || Date.now() >= until) return;
+    if (blocked || active.current || Date.now() >= until) return;
+    if (!stillCurrent()) return setTerminal(T.unavailableFile);
     const op = new AbortController();
     active.current = op;
+    if (large) onLarge(target.id);
     setBusy(true);
-    setFailed(false);
+    setFailed(undefined);
+    setNotice("");
+    setPercent(undefined);
     try {
-      const blob = await getCollectedFile(env, run, target.id, op.signal);
-      op.signal.throwIfAborted();
-      if (blob?.type !== "application/octet-stream" || blob.size !== file.size) {
-        setTerminal(T.badFile);
-        return;
-      }
-      const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
-      op.signal.throwIfAborted();
-      const hex = Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, "0")).join("");
-      if (hex !== file.sha256) {
-        setTerminal(T.badFile);
-        return;
-      }
-      if (Date.now() >= until) return;
+      const blob = await verifyCollection(env, run, target.id, file, op.signal, setPercent);
+      if (op.signal.aborted || active.current !== op || Date.now() >= until) return;
+      if (!stillCurrent()) return setTerminal(T.unavailableFile);
       const a = document.createElement("a");
       a.download = "collection.bin";
       a.href = URL.createObjectURL(blob);
-      try { a.click(); } finally { setTimeout(() => URL.revokeObjectURL(a.href), 0); }
+      try {
+        a.click();
+        setNotice(T.ready);
+      } finally {
+        setTimeout(() => URL.revokeObjectURL(a.href), 0);
+      }
     } catch (error) {
       if (op.signal.aborted) return;
       const status = isApiError(error) ? error.status : 0;
       if (status === 401 || status === 403) onDenied();
       else if (status === 410) setTerminal(T.expired);
       else if (status === 404) setTerminal(T.unavailableFile);
-      else setFailed(true);
+      else if (error instanceof VerificationError) setTerminal(error.message);
+      else {
+        const failure = internalError(error);
+        setFailed(failure?.content ?? failure?.text ?? T.tryAgain);
+      }
     } finally {
-      active.current = null;
-      setBusy(false);
+      if (active.current === op) {
+        active.current = null;
+        if (large) onLarge("");
+        setBusy(false);
+      }
     }
   }
 
   return <VStack gap={2}>
-    <RowAction aria-label={`${T.download} ${target.targetKey}`} disabled={busy} onClick={() => void save()}>
-      {busy ? T.downloading : T.download}
-    </RowAction>
-    {failed && <span className={s.accountError} role="alert">{T.tryAgain}</span>}
+    {busy ? <>
+      <span role="status">{percent === undefined ? T.downloading : T.checking + " " + percent + "%"}</span>
+      <RowAction aria-label={T.cancel + " " + target.targetKey} onClick={() => {
+        active.current?.abort();
+        setNotice(T.cancelled);
+      }}>{T.cancel}</RowAction>
+    </> : <RowAction aria-label={T.download + " " + target.targetKey} disabled={blocked} disabledReason={T.oneAtTime}
+      onClick={() => void save()}>{T.download}</RowAction>}
+    {notice && <span className={s.muted} role="status">{notice}</span>}
+    {failed && <span className={s.accountError} role="alert">{failed}</span>}
   </VStack>;
 }
