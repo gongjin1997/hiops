@@ -184,6 +184,9 @@ func hasCredentialKey(raw string) bool {
 				}
 				switch child.Value {
 				case "stepType", "type":
+					if n.Content[i+1].Value == "sendAPI" {
+						return true
+					}
 					configStep = configStep || n.Content[i+1].Value == "updateConfig"
 				case "configs", configRowsKey, "config":
 					rows = true
@@ -215,7 +218,7 @@ func oldSource(raw []byte) *ComponentSource {
 	if json.Unmarshal(raw, &h) == nil && h.Content != nil {
 		src.ContentType, src.Content = h.ContentType, *h.Content
 	}
-	if componentSecret.MatchString(src.Content) || hasCredentialKey(src.Content) ||
+	if componentSecret.MatchString(src.Content) || hasCredentialKey(src.Content) || strings.Contains(src.Content, "sendAPI") || strings.Contains(src.Content, storedAPIKey) ||
 		strings.Contains(src.Content, "updateConfig") && strings.Contains(src.Content, "configs") {
 		src.Content = ""
 		src.Redacted = true
@@ -280,6 +283,12 @@ func (s *Service) projectComponent(r *http.Request, row componentRow) (Component
 	for i := range c.Steps {
 		c.Steps[i].fromStore = true
 		protectLegacyConfig(&c.Steps[i])
+		protectLegacyAPI(&c.Steps[i])
+		if c.Steps[i].Type == "sendAPI" && (c.Steps[i].Config == nil || h.Content != nil) {
+			c.protect(row.raw, "旧接口调用需重新配置")
+			c.LegacySource.Content, c.LegacySource.Redacted = "", true
+			return c, nil
+		}
 		if c.Steps[i].Type == "updateConfig" && (c.Steps[i].Config == nil || h.Content != nil) {
 			c.protect(row.raw, "旧配置更新步骤需要重新选择目标")
 			c.LegacySource.Content, c.LegacySource.Redacted = "", true

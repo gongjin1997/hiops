@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -141,6 +142,7 @@ type TemplateParam struct {
 
 // TemplateRecord is the clean ISS-24-compliant /api/v1 deployment template object.
 type TemplateRecord struct {
+	storedApp       string
 	ID              string          `json:"id"`
 	Name            string          `json:"name"`
 	Version         string          `json:"version"`
@@ -727,11 +729,12 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var in struct {
-		Name        string                     `json:"name"`
-		ServiceName string                     `json:"serviceName"`
-		Parameters  map[string]json.RawMessage `json:"parameters"`
+		Name               string                     `json:"name"`
+		ServiceName        string                     `json:"serviceName"`
+		Parameters         map[string]json.RawMessage `json:"parameters"`
+		ConfirmEnvironment string                     `json:"confirmEnvironment"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&in)
+	decodeErr := json.NewDecoder(r.Body).Decode(&in)
 
 	availability, err := s.loadStepAvailability(r.Context(), envID, envDB, appID)
 	if err != nil {
@@ -762,9 +765,19 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 		httpx.FailFields(w, fields.List())
 		return
 	}
+	if includesAPI(memberTemplates) {
+		if decodeErr != nil && !errors.Is(decodeErr, io.EOF) {
+			httpx.FailField(w, "body", "运行组输入无效")
+			return
+		}
+		if err := httpx.RequireProductionConfirm(r.Context(), s.ControlDB, envID, in.ConfirmEnvironment); err != nil {
+			httpx.RespondReleaseError(w, err)
+			return
+		}
+	}
 	mergedParams := mergeRunGroupMemberParams(&fields, memberTemplates)
 	resolvedParams := ResolveStackParameters(&fields, mergedParams, in.Parameters)
-	builder := stepContext{ctx: r.Context(), db: envDB, app: appID, actor: actor.ID, values: resolvedParams, definitions: mergedParams}
+	builder := stepContext{ctx: r.Context(), db: envDB, app: appID, actor: actor.ID, confirm: in.ConfirmEnvironment, apiParams: map[string]bool{}, values: resolvedParams, definitions: mergedParams}
 	for mi, mem := range rg.Members {
 		mk := RunGroupMemberKey(mem, mi)
 		var baseDeps []string
@@ -799,14 +812,15 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 		stackName = rg.Name + "-" + time.Now().UTC().Format("20060102150405")
 	}
 	run, err := s.ExecutionService.CreateRun(r.Context(), execution.CreateRunRequest{
-		EnvID:       envID,
-		Kind:        execution.KindTemplate,
-		Name:        stackName,
-		ServiceName: strings.TrimSpace(in.ServiceName),
-		SourceRef:   rgID,
-		Actor:       actor.ID,
-		ActorType:   actor.SubjectType,
-		Steps:       steps,
+		EnvID:          envID,
+		Kind:           execution.KindTemplate,
+		Name:           stackName,
+		ServiceName:    strings.TrimSpace(in.ServiceName),
+		SourceRef:      rgID,
+		Actor:          actor.ID,
+		ActorType:      actor.SubjectType,
+		Steps:          steps,
+		IdempotencyKey: apiRunKey(r, actor.ID, steps),
 	})
 	if err != nil {
 		httpx.Fail(w, http.StatusConflict, err.Error())
@@ -822,7 +836,7 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 		ServiceName:    strings.TrimSpace(in.ServiceName),
 		ExecutionRunID: run.ID,
 		Status:         run.Status,
-		Parameters:     resolvedParams,
+		Parameters:     builder.stackParameters(),
 		CreatedBy:      actor.ID,
 		CreatedAt:      time.Now().UTC().Format(time.RFC3339),
 		Run:            &run,
@@ -924,7 +938,7 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 	}
 	var fields httpx.FieldErrors
 	resolvedParams := ResolveStackParameters(&fields, tpl.Parameters, in.Parameters)
-	builder := stepContext{ctx: r.Context(), db: envDB, app: appID, actor: actor.ID, values: resolvedParams}
+	builder := stepContext{ctx: r.Context(), db: envDB, app: appID, actor: actor.ID, confirm: in.ConfirmEnvironment, apiParams: map[string]bool{}, values: resolvedParams}
 	steps, err := s.deploymentSpecs(r, builder, &fields, availability, tpl, 0, "", nil)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -939,14 +953,15 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 		stackName = tpl.Name + "-" + time.Now().UTC().Format("20060102150405")
 	}
 	run, err := s.ExecutionService.CreateRun(r.Context(), execution.CreateRunRequest{
-		EnvID:       envID,
-		Kind:        execution.KindTemplate,
-		Name:        stackName,
-		ServiceName: strings.TrimSpace(in.ServiceName),
-		SourceRef:   tpl.ID,
-		Actor:       actor.ID,
-		ActorType:   actor.SubjectType,
-		Steps:       steps,
+		EnvID:          envID,
+		Kind:           execution.KindTemplate,
+		Name:           stackName,
+		ServiceName:    strings.TrimSpace(in.ServiceName),
+		SourceRef:      tpl.ID,
+		Actor:          actor.ID,
+		ActorType:      actor.SubjectType,
+		Steps:          steps,
+		IdempotencyKey: apiRunKey(r, actor.ID, steps),
 	})
 	if err != nil {
 		httpx.Fail(w, http.StatusConflict, err.Error())
@@ -962,7 +977,7 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 		ServiceName:    strings.TrimSpace(in.ServiceName),
 		ExecutionRunID: run.ID,
 		Status:         run.Status,
-		Parameters:     resolvedParams,
+		Parameters:     builder.stackParameters(),
 		CreatedBy:      actor.ID,
 		CreatedAt:      time.Now().UTC().Format(time.RFC3339),
 		Run:            &run,
@@ -1141,6 +1156,7 @@ func decodeTemplatePayload(id string, raw []byte) TemplateRecord {
 	var tpl TemplateRecord
 	_ = json.Unmarshal(raw, &tpl)
 	tpl.ID = id
+	tpl.storedApp, _ = m["appId"].(string)
 	if tpl.Name == "" {
 		tpl.Name, _ = m["amName"].(string)
 	}
@@ -1167,6 +1183,7 @@ func decodeTemplatePayload(id string, raw []byte) TemplateRecord {
 	for i := range tpl.Steps {
 		tpl.Steps[i].fromStore = true
 		protectLegacyConfig(&tpl.Steps[i])
+		protectLegacyAPI(&tpl.Steps[i])
 	}
 	return tpl
 }

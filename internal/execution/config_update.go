@@ -107,7 +107,7 @@ func (e configUpdateExecutor) apply(ctx context.Context, tx *sql.Tx, run Run, st
 // queries or event snapshots. It is meaningful only inside the worker.
 func (s Step) MarshalJSON() ([]byte, error) {
 	type wire Step
-	if s.ExecutorType == "updateConfig" {
+	if s.ExecutorType == "updateConfig" || s.ExecutorType == APICallType {
 		s.Input = nil
 	}
 	return json.Marshal(wire(s))

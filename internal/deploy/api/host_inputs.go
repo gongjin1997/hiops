@@ -26,6 +26,8 @@ type stepContext struct {
 	db          *sql.DB
 	app         string
 	actor       string
+	confirm     string
+	apiParams   map[string]bool
 	definitions []TemplateParam
 	values      map[string]string
 	component   bool

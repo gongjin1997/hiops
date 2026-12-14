@@ -64,6 +64,9 @@ func RegisterBuiltins(reg *Registry, adapter TemplateStepAdapter) {
 	for _, d := range BuiltinStepTypes {
 		implemented := false
 		switch d.Type {
+		case APICallType:
+			// Only a dedicated, scoped executor may replace this closed descriptor.
+			implemented = false
 		case "updateConfig":
 			implemented = adapter.UpdateConfig != nil
 		case "startStep", "sleepStep":
@@ -245,6 +248,9 @@ type delegatedStepExecutor struct {
 }
 
 func (e delegatedStepExecutor) Validate(_ context.Context, raw json.RawMessage) error {
+	if e.desc.Type == APICallType {
+		return errors.New("受控接口执行器未启用")
+	}
 	if len(raw) == 0 {
 		return nil
 	}

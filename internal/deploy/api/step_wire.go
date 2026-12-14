@@ -107,6 +107,7 @@ func (st *TemplateStep) UnmarshalJSON(raw []byte) error {
 	}
 	st.Type = strings.TrimSpace(st.Type)
 	st.normalizeKeys()
+	st.checkAPIWire(raw)
 	return nil
 }
 

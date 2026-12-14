@@ -1,6 +1,7 @@
 import type { RegisteredScriptOption, StepInputField, StepTypeDescriptor, TemplateStep } from "./api";
 import type { FieldError } from "@/lib/request/errors";
 import M from "./stepMessages.json";
+import { apiRegistered, SEND } from "./apiStep/rules";
 import { registered, UPDATE } from "./configUpdates";
 
 export type Config = Record<string, unknown>;
@@ -10,6 +11,7 @@ export const text = (value: unknown) => typeof value === "string" ? value : "";
 // 服务端已实现且可供模板编排的类型。环境条件不足可先保存，不开放内部或未实现执行器。
 const known = new Set(["script", "sendFile", "sqlTool", "startStep", "sleepStep", "containerDeploy"]);
 export function declaredFields(d?: StepTypeDescriptor) {
+  if (d?.type === SEND) return apiRegistered(d) ? d.inputFields : undefined;
   if (d?.type === UPDATE) return registered(d) ? d.inputFields : undefined;
   if (!d || d.deprecated || !known.has(d.type)) return;
   // #100 的 startStep 只有公共字段。#120 会显式返回空数组。
@@ -104,6 +106,16 @@ export function remainingIssues(errors: FieldError[], old: TemplateStep[], next:
     };
     const before = read(step);
     const after = read(edited);
+    if (step.type === SEND) {
+      if (key === "config" && step.config !== edited.config) return [];
+      if (["ruleId", "authType", "apiUrl"].includes(key) && ["ruleId", "authType", "apiUrl"].some(k => step.config?.[k] !== edited.config?.[k])) return [];
+      if (key === "timeoutSeconds" && step.policy?.timeoutSeconds !== edited.policy?.timeoutSeconds) return [];
+      if (key === "execMachine" && step.policy !== edited.policy) return [];
+      if (key === "successTexts" && Array.isArray(before) && Array.isArray(after)) {
+        const row = /^successTexts\[(\d+)\]$/.exec(path);
+        if (row) return before.length === after.length && before[+row[1]] === after[+row[1]] ? [issue] : [];
+      }
+    }
     const cell = /\[(\d+)\]\.(pid|confId|name|key|type|revision|value)$/.exec(path);
     if (cell && Array.isArray(before) && Array.isArray(after)) {
       const i = Number(cell[1]);

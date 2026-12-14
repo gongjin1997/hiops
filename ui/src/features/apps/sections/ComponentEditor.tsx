@@ -11,6 +11,8 @@ import { ErrorState } from "@/components/States/States";
 import { errorText, useAction } from "@/lib/query/action";
 import { isApiError, type FieldError } from "@/lib/request/errors";
 import { remainingIssues } from "../stepInputs";
+import { apiSaveError } from "../apiStep/input";
+import { useApiStep } from "../apiStep/useApiStep";
 import { useConfigUpdates } from "../configUpdates";
 import { appsKeys, saveComponent, useComponent, useStepTypes, type ComponentTemplate, type TemplateStep } from "../api";
 import { StepOrchestrator } from "./StepOrchestrator";
@@ -77,6 +79,8 @@ function EditForm({ env, initial, copy, close }: EditorProps & { initial?: Compo
   const [steps, setSteps] = useState<TemplateStep[]>(initial?.steps ?? []);
   const registry = useStepTypes(env);
   const configState = useConfigUpdates(env, steps, JSON.stringify(["component", initial?.id, initial?.revision]), registry.isError ? undefined : registry.data);
+  const apiState = useApiStep({ env, steps, registry: registry.isError ? undefined : registry.data,
+    scope: JSON.stringify(["component", initial?.id, initial?.revision]), component: true, editing: true });
   const [localErrors, setLocalErrors] = useState<FieldError[]>([]);
   const [tried, setTried] = useState(false);
   const [latest, setLatest] = useState(false);
@@ -88,7 +92,7 @@ function EditForm({ env, initial, copy, close }: EditorProps & { initial?: Compo
   const cancel = useCloseGuard(dirty, close);
   const save = useAction(() => saveComponent(env, {
     name: name.trim(), code: code.trim(), category: category.trim(), description, disabled, steps,
-  }, original), {
+  }, original).catch(err => { throw apiSaveError(err, steps); }), {
     success: original ? C.saved : C.created, invalidate: [appsKeys.components(env)], errorToast: false, onSuccess: close,
   });
   const errors = isApiError(save.error) ? save.error.fieldErrors : localErrors;
@@ -98,11 +102,11 @@ function EditForm({ env, initial, copy, close }: EditorProps & { initial?: Compo
     if (lock.current || conflict) return;
     setTried(true);
     if (!name.trim() || !code.trim() || steps.length === 0) return;
-    const issues = configState.validate([], true);
+    const issues = [...configState.validate([], true), ...apiState.validate([])];
     setLocalErrors(issues);
     if (issues.length) return;
     lock.current = true;
-    save.mutate(undefined, { onSettled: () => { lock.current = false; } });
+    save.mutate(undefined, { onError: apiState.rejected, onSettled: () => { lock.current = false; } });
   };
   const change = () => { if (save.isError && !conflict) save.reset(); };
   const nameError = tried && !name.trim() ? T.fieldRequired(C.name) : field("name");
@@ -148,13 +152,13 @@ function EditForm({ env, initial, copy, close }: EditorProps & { initial?: Compo
             </Notice>}
           </div>
           {configState.warning && <Notice type="warning">{configState.warning}</Notice>}
-          <StepOrchestrator env={env} steps={steps} configState={configState} errors={errors} allowInsertComponent={false}
+          <StepOrchestrator env={env} steps={steps} configState={configState} apiState={apiState} errors={errors} allowInsertComponent={false}
             onChange={value => { setLocalErrors(remainingIssues(errors, steps, value)); setSteps(value); change(); }} />
         </VStack>
       </CardBody>
       <CardFoot>
         <Button disabled={save.isPending} onClick={() => void cancel()}>{T.cancel}</Button>
-        <Button type="primary" disabled={conflict || configState.unavailable || configState.busy} loading={save.isPending} onClick={submit}>{C.save}</Button>
+        <Button type="primary" disabled={conflict || configState.unavailable || configState.busy || !!apiState.warning} loading={save.isPending} onClick={submit}>{C.save}</Button>
       </CardFoot>
       {original && latest && <ComponentDetails env={env} id={original.id} close={() => setLatest(false)} />}
     </Card>

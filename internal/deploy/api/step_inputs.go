@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"hiops/internal/deploy/apicall"
 	"hiops/internal/deploy/step"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
@@ -76,6 +77,8 @@ type stepTypeView struct {
 func stepFields(typ string) []inputField {
 	var schema reflect.Type
 	switch typ {
+	case execution.APICallType:
+		schema = reflect.TypeFor[apicall.StepInput]()
 	case "script":
 		schema = reflect.TypeFor[scriptInput]()
 	case "sendFile":
@@ -95,6 +98,9 @@ func stepFields(typ string) []inputField {
 	for i := 0; i < schema.NumField(); i++ {
 		f := schema.Field(i)
 		key, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if !f.IsExported() || key == "" || key == "authMigrationStatus" || key == "outParam" {
+			continue
+		}
 		kind := f.Tag.Get("field")
 		if kind == "" {
 			switch f.Type.Kind() {

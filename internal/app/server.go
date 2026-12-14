@@ -1060,6 +1060,7 @@ func (s *Server) ExecutionService() *execution.Service {
 	if root.execSvc == nil {
 		reg := execution.NewRegistry()
 		execution.RegisterBuiltins(reg, root.buildExecutionAdapter())
+		reg.MustRegister(&apicall.Platform{DB: root.DB, Key: root.options.Delivery.CredentialKey, MainEnv: root.LegacyProject(), MainApp: root.LegacyAppID(), Send: apicall.SendHTTPS})
 		reg.Register(&k8s.ContainerDeployExecutor{
 			DB:            root.DB,
 			CredentialKey: root.options.Delivery.CredentialKey,

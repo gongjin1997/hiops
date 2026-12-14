@@ -39,9 +39,9 @@ func (s *Service) validateDeployment(w http.ResponseWriter, r *http.Request, act
 		return false
 	}
 	if len(extra) == 0 {
-		return s.checkStepWrites(w, r, steps, defs, component)
+		return s.checkStepWrites(w, r, actor, steps, defs, component)
 	}
-	other, err := s.stepWriteFields(r, steps, stepContext{component: component, definitions: defs})
+	other, err := s.stepWriteFields(r, steps, stepContext{component: component, definitions: defs, actor: actor})
 	if err != nil {
 		httpx.InternalError(w, err)
 		return false
@@ -154,6 +154,7 @@ func (s *Service) deploymentSpecs(r *http.Request, builder stepContext, fields *
 	if err != nil {
 		return nil, err
 	}
+	s.prepareAPISpecs(r, builder, fields, tpl, member, prefix, specs)
 	var allowed bool
 	var tokenID string
 	for i := range tpl.Steps {
@@ -242,6 +243,12 @@ const configRowsKey = "configUpdateRows"
 func storedDeploymentSteps(steps []TemplateStep) []map[string]any {
 	out := storedSteps(steps)
 	for i, step := range steps {
+		if step.Type == execution.APICallType {
+			for key := range step.Config {
+				delete(out[i], key)
+			}
+			out[i][storedAPIKey] = step.Config
+		}
 		if step.Type == configupdate.Type {
 			out[i][configRowsKey] = out[i]["configs"]
 			delete(out[i], "configs")

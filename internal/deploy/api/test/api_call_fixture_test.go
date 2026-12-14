@@ -1,0 +1,279 @@
+package api_test
+
+import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"hiops/internal/deploy/apicall"
+	"hiops/internal/execution"
+	"hiops/internal/store"
+)
+
+// In-process driver for the control and scoped views. It never opens a
+// socket. Unexpected SQL fails the test. This checks Go decisions and
+// parameter binding, not PostgreSQL syntax, locking or isolation.
+const apiEnv = "lab"
+const apiApp = "test-app"
+const apiActor = "sample-operator"
+const apiBase = "https://192.0.2.19/allowed"
+const testMarker = "PRIVATE_TEST_MARKER"
+
+type apiFixture struct {
+	t                                                                               *testing.T
+	db                                                                              *sql.DB
+	platform                                                                        *apicall.Platform
+	envName, envClass, ns, level, prefix, ruleApp, ruleID, auth, encrypted, version string
+	missing, locked, disabled, revoked, noPolicy, broken, loseCommit                bool
+	reserveCount, authReads                                                         int
+	sends                                                                           atomic.Int32
+	docs                                                                            map[string][]byte
+	run                                                                             execution.Run
+	events                                                                          []string
+}
+type apiConn struct {
+	*apiFixture
+	staged bool
+}
+type apiRows struct{ data [][]driver.Value }
+
+func (r *apiRows) Columns() []string {
+	if len(r.data) == 0 {
+		return []string{"empty"}
+	}
+	return make([]string, len(r.data[0]))
+}
+func (r *apiRows) Close() error { return nil }
+func (r *apiRows) Next(out []driver.Value) error {
+	if len(r.data) == 0 {
+		return io.EOF
+	}
+	copy(out, r.data[0])
+	r.data = r.data[1:]
+	return nil
+}
+func singleAPI(values ...driver.Value) (driver.Rows, error) {
+	return &apiRows{[][]driver.Value{values}}, nil
+}
+func (f *apiFixture) Driver() driver.Driver { return nil }
+func (f *apiFixture) Connect(context.Context) (driver.Conn, error) {
+	return &apiConn{apiFixture: f}, nil
+}
+func (c *apiConn) Close() error                                                 { return nil }
+func (c *apiConn) Begin() (driver.Tx, error)                                    { return c, nil }
+func (c *apiConn) BeginTx(context.Context, driver.TxOptions) (driver.Tx, error) { return c, nil }
+func (c *apiConn) Prepare(string) (driver.Stmt, error)                          { return nil, errors.New("unexpected prepare") }
+func (c *apiConn) Rollback() error                                              { c.staged = false; return nil }
+func (c *apiConn) Commit() error {
+	if c.staged {
+		c.staged = false
+		c.reserveCount++
+		if c.loseCommit {
+			return errors.New(testMarker)
+		}
+	}
+	return nil
+}
+func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedValue) (driver.Rows, error) {
+	arg := func(i int) any { return args[i-1].Value }
+	has := func(s string) bool { return strings.Contains(q, s) }
+	now := time.Now()
+	none := &apiRows{}
+	r := c.run
+	switch {
+	case has("FROM iam_users"):
+		if c.disabled || arg(1) != apiActor {
+			return none, nil
+		}
+		return singleAPI(false)
+	case has("FROM iam_memberships"):
+		if arg(1) != apiEnv || arg(2) != apiActor {
+			return none, nil
+		}
+		return singleAPI(c.level)
+	case has("FROM iam_tokens"):
+		if c.revoked || arg(2) != apiActor {
+			return none, nil
+		}
+		if has("token_hash=") {
+			return singleAPI("token-id")
+		}
+		return singleAPI(arg(1) == "token-id")
+	case has("FROM env_environments"):
+		if arg(1) != apiEnv || c.locked && has("maintenance_readonly") {
+			return none, nil
+		}
+		return singleAPI(c.envName, c.envClass)
+	case has("FROM env_storages"):
+		if arg(1) != apiEnv {
+			return none, nil
+		}
+		return singleAPI("control", c.ns)
+	case has("FROM system_settings"):
+		if c.noPolicy {
+			return nil, errors.New(testMarker)
+		}
+		return none, nil
+	case has("SHOW search_path"):
+		return singleAPI("control")
+	case has("to_regclass('env_api_call_rules')"):
+		return singleAPI(!c.missing)
+	case has("SELECT id, app_id, name"):
+		if arg(1) != apiApp || c.missing {
+			return none, nil
+		}
+		return singleAPI(c.ruleID, c.ruleApp, "rule", c.prefix, c.auth, c.encrypted != "", apiActor, now, apiActor, now)
+	case has("SELECT updated_at,encode"):
+		if arg(1) != apiApp || arg(2) != c.ruleID || arg(3) != c.prefix || arg(4) != c.auth || arg(5) != (c.encrypted != "") {
+			return none, nil
+		}
+		return singleAPI(time.Unix(7, 0), c.version)
+	case has("SELECT auth_type, credentials_encrypted"):
+		if arg(1) != apiApp || arg(2) != c.ruleID {
+			return none, nil
+		}
+		c.authReads++
+		if c.broken {
+			return singleAPI(c.auth, "broken")
+		}
+		return singleAPI(c.auth, c.encrypted)
+	case has("UPDATE exec_targets t SET external_ref"):
+		if c.reserveCount != 0 || c.staged || arg(6) != "platform" || arg(7) != apiEnv || arg(8) != apiActor || arg(12) != execution.KindTemplate {
+			return none, nil
+		}
+		if !has("NOT EXISTS") || !has("a.idempotency_key") || !has("t.attempt_count") || !has("s.input_json") || !has("t.deadline") {
+			c.t.Error("incomplete reservation")
+		}
+		c.staged = true
+		if len(c.run.Steps) != 0 {
+			c.run.Steps[0].Targets[0].ExternalRef = arg(1).(string)
+		}
+		return singleAPI("attempt-id")
+	case has("node_agents") || has("node_salt_masters"):
+		return singleAPI(false, false)
+	case has("env_database_connections"):
+		return none, nil
+	case has("FROM config_items"):
+		return singleAPI(true)
+	case has("SELECT payload FROM deploy_"):
+		b, ok := c.docs[arg(1).(string)]
+		if !ok {
+			return none, nil
+		}
+		return singleAPI(b)
+	case has("SELECT EXISTS(SELECT 1 FROM exec_targets"):
+		if len(r.Steps) == 0 {
+			return singleAPI(false)
+		}
+		target := r.Steps[0].Targets[0]
+		return singleAPI(target.ID == arg(1) && int64(target.AttemptCount) == arg(2) && target.Status == execution.StatusRunning)
+	case has("SELECT id FROM exec_runs WHERE env_id="):
+		if arg(1) == r.EnvID && arg(2) == r.IdempotencyKey {
+			return singleAPI(r.ID)
+		}
+		return none, nil
+	case has("SELECT env_id FROM exec_runs"):
+		return singleAPI(r.EnvID)
+	case has("FROM exec_runs WHERE id="):
+		if arg(1) != r.ID {
+			return none, nil
+		}
+		return singleAPI(r.ID, r.EnvID, r.Kind, r.Name, "", r.SourceRef, "", r.Actor, r.ActorType, r.Status, []byte("{}"), []byte("{}"), []byte("{}"), "", int64(0), "", "", nil, now, nil, nil, now)
+	case has("FROM exec_steps WHERE run_id="):
+		rows := &apiRows{}
+		for _, s := range r.Steps {
+			policy, _ := json.Marshal(s.Policy)
+			rows.data = append(rows.data, []driver.Value{s.ID, r.ID, s.StepKey, s.Name, s.ExecutorType, int64(s.Position), []byte("[]"), []byte(s.Input), policy, s.Status, []byte("{}"), "", nil, nil, now})
+		}
+		return rows, nil
+	case has("FROM exec_targets WHERE run_id="):
+		rows := &apiRows{}
+		for _, s := range r.Steps {
+			for _, t := range s.Targets {
+				rows.data = append(rows.data, []driver.Value{t.ID, r.ID, s.ID, t.TargetKind, t.TargetKey, "", int64(0), int64(0), t.Status, int64(t.AttemptCount), int64(1), t.ExternalRef, []byte(t.Receipt), []byte(t.Output), "", nil, now.Add(time.Minute), nil, nil, now})
+			}
+		}
+		return rows, nil
+	case has("FROM exec_attempts WHERE run_id="):
+		return none, nil
+	default:
+		c.t.Errorf("unhandled synthetic read %.52s", q)
+		return nil, errors.New("unexpected statement")
+	}
+}
+func (c *apiConn) ExecContext(_ context.Context, q string, args []driver.NamedValue) (driver.Result, error) {
+	arg := func(i int) any { return args[i-1].Value }
+	str := func(i int) string { return arg(i).(string) }
+	has := func(s string) bool { return strings.Contains(q, s) }
+	r := &c.run
+	switch {
+	case has("INSERT INTO deploy_"):
+		c.docs[str(1)] = arg(2).([]byte)
+	case has("INSERT INTO exec_runs"):
+		*r = execution.Run{ID: str(1), EnvID: str(2), Kind: str(3), Name: str(4), SourceRef: str(6), Actor: str(8), ActorType: str(9), Status: str(10), IdempotencyKey: str(13)}
+	case has("INSERT INTO exec_steps"):
+		s := execution.Step{ID: str(1), StepKey: str(3), Name: str(4), ExecutorType: str(5), Status: str(10), Input: arg(8).([]byte)}
+		if json.Unmarshal(arg(9).([]byte), &s.Policy) != nil {
+			c.t.Error("policy not encoded")
+		}
+		r.Steps = append(r.Steps, s)
+	case has("INSERT INTO exec_targets"):
+		s := &r.Steps[len(r.Steps)-1]
+		s.Targets = append(s.Targets, execution.Target{ID: str(1), TargetKind: str(4), TargetKey: str(5), Status: str(9)})
+	case has("UPDATE exec_runs SET status"):
+		r.Status = str(2)
+	case has("UPDATE exec_steps SET status"):
+		for i, s := range r.Steps {
+			if s.ID == str(1) {
+				r.Steps[i].Status = str(2)
+			}
+		}
+	case has("UPDATE exec_targets"):
+		for i, s := range r.Steps {
+			for j, old := range s.Targets {
+				if old.ID != str(1) {
+					continue
+				}
+				t := &r.Steps[i].Targets[j]
+				t.Status = str(2)
+				if has("attempt_count=$3") {
+					t.AttemptCount = int(arg(3).(int64))
+				}
+				if has("receipt_json=$4") {
+					t.ExternalRef = str(3)
+					t.Receipt = arg(4).([]byte)
+					t.Output = arg(5).([]byte)
+				}
+			}
+		}
+	case has("INSERT INTO exec_events"):
+		c.events = append(c.events, str(7))
+	case has("pg_advisory_xact_lock"), has("SET LOCAL search_path"), has("set_config('search_path"), has("exec_attempts"), has("DELETE FROM exec_target_locks"), has("audit_"):
+	default:
+		c.t.Errorf("unhandled synthetic write %.52s", q)
+		return nil, errors.New("unexpected statement")
+	}
+	return driver.RowsAffected(1), nil
+}
+
+func newAPIFixture(t *testing.T) *apiFixture {
+	t.Helper()
+	f := &apiFixture{t: t, envName: "lab-name", envClass: "staging", ns: store.EnvSchemaPrefix + store.TokenDigest("control\x00" + apiEnv)[:32], level: "operate", prefix: apiBase, ruleApp: apiApp, ruleID: "rule-id", auth: apicall.AuthTypeNone, version: "first", docs: map[string][]byte{}}
+	f.db = sql.OpenDB(f)
+	f.db.SetMaxOpenConns(1)
+	t.Cleanup(func() { f.db.Close() })
+	f.platform = &apicall.Platform{DB: f.db, Key: strings.Repeat("8b", 32), MainEnv: apiEnv, MainApp: apiApp,
+		Send: func(_ *http.Request, _ time.Duration) (*http.Response, error) {
+			f.sends.Add(1)
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(testMarker))}, nil
+		}}
+	return f
+}

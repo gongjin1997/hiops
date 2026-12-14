@@ -13,8 +13,8 @@ import (
 
 // checkStepWrites is shared by create, update, import, save-as and component
 // creation. Availability (e.g. live hosts) is still evaluated at deployment.
-func (s *Service) checkStepWrites(w http.ResponseWriter, r *http.Request, steps []TemplateStep, defs []TemplateParam, component bool) bool {
-	fields, err := s.stepWriteFields(r, steps, stepContext{component: component, definitions: defs})
+func (s *Service) checkStepWrites(w http.ResponseWriter, r *http.Request, actor string, steps []TemplateStep, defs []TemplateParam, component bool) bool {
+	fields, err := s.stepWriteFields(r, steps, stepContext{component: component, definitions: defs, actor: actor})
 	if err != nil {
 		httpx.InternalError(w, err)
 		return false
@@ -61,6 +61,8 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 		}
 		var err error
 		switch st.Type {
+		case execution.APICallType:
+			s.prepareAPI(r, e, c, c.definitions, "")
 		case "sqlTool":
 			if !c.inspect && databases == nil {
 				databases, err = databaseNames(c.ctx, s.ControlDB, env)
@@ -255,6 +257,8 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 		}
 		a.checkStep(fields, member, i, typ, raw)
 		switch typ {
+		case execution.APICallType:
+			raw = nil // only prepareAPISpecs can populate a sealed request
 		case "script", "sendFile":
 			if a.byType[typ].Available {
 				raw, err = c.hostInput(e)

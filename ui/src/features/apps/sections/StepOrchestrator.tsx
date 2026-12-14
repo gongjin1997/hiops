@@ -10,6 +10,11 @@ import type { ComponentRecord } from "@/api/schema";
 import { usePermissions } from "@/lib/auth";
 import type { FieldError } from "@/lib/request/errors";
 import { UPDATE, invalidPolicy, useConfigUpdates, type ConfigState } from "../configUpdates";
+import { ApiFields, RuleActions } from "../apiStep/ApiFields";
+import { SEND } from "../apiStep/rules";
+import { initialRequest } from "../apiStep/input";
+import type { ApiStepState } from "../apiStep/useApiStep";
+import L from "../apiStep/messages.json";
 import { ConfigUpdateFields } from "./ConfigUpdateFields";
 import Q from "../configMessages.json";
 import { useConfirm } from "@/components/Overlay/Confirm";
@@ -33,13 +38,14 @@ export interface StepOrchestratorProps {
   steps: TemplateStep[];
   params?: TemplateParam[];
   configState?: ConfigState;
+  apiState?: ApiStepState;
   onChange: (next: TemplateStep[]) => void;
   readOnly?: boolean;
   allowInsertComponent?: boolean;
   errors?: FieldError[];
 }
 
-export function StepOrchestrator({ env, steps, params = [], configState, onChange, readOnly, allowInsertComponent = true, errors = [] }: StepOrchestratorProps) {
+export function StepOrchestrator({ env, steps, params = [], configState, apiState, onChange, readOnly, allowInsertComponent = true, errors = [] }: StepOrchestratorProps) {
   const { message } = AntdApp.useApp();
   const [selectedIdx, setSelectedIdx] = useState<number>();
   const [compOpen, setCompOpen] = useState(false);
@@ -49,6 +55,8 @@ export function StepOrchestrator({ env, steps, params = [], configState, onChang
   const confirm = useConfirm();
   const fallback = useConfigUpdates(env, [], "", stepTypes.data, true);
   const state = configState ?? fallback;
+  const apiReady = apiState && !apiState.problem;
+  const protectedStep = (st: TemplateStep) => state.protectedStep(st) || st.type === SEND && (!apiState || !!apiState.guard(st));
   const panel = useRef<HTMLDivElement>(null);
   const canInsert = allowInsertComponent && !readOnly && !perms.error && perms.has("deploy.template:write");
 
@@ -84,7 +92,7 @@ export function StepOrchestrator({ env, steps, params = [], configState, onChang
       name: displayName || type,
       type,
       dependsOn: [],
-      config: type === UPDATE ? { configs: [] } : {},
+      config: type === SEND ? initialRequest() : type === UPDATE ? { configs: [] } : {},
       policy: { retryCount: 0, retryIntervalSeconds: 5, onFailure: "fail", timeoutSeconds: 600 },
     };
     const next = [...steps, created];
@@ -115,7 +123,7 @@ export function StepOrchestrator({ env, steps, params = [], configState, onChang
   const libraryMenuItems = useMemo(() => {
     if (stepTypes.isLoading) return [{ key: "_loading", label: msg.common.loading, disabled: true }];
     if (stepTypes.isError) return [{ key: "_error", label: S.libraryError, onClick: () => void stepTypes.refetch() }];
-    const list = (stepTypes.data ?? []).filter(d => declaredFields(d) !== undefined && (d.type !== UPDATE || state.enabled));
+    const list = (stepTypes.data ?? []).filter(d => declaredFields(d) !== undefined && (d.type !== UPDATE || state.enabled) && (d.type !== SEND || apiReady));
     if (list.length === 0) {
       return [{ key: "_empty", label: S.libraryEmpty, disabled: true }];
     }
@@ -153,7 +161,7 @@ export function StepOrchestrator({ env, steps, params = [], configState, onChang
       }),
     }));
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stepTypes.data, stepTypes.isLoading, stepTypes.isError, steps, state.enabled]);
+  }, [stepTypes.data, stepTypes.isLoading, stepTypes.isError, steps, state.enabled, apiReady]);
 
   const otherStepOpts = steps
     .slice(0, activeIdx)
@@ -162,12 +170,16 @@ export function StepOrchestrator({ env, steps, params = [], configState, onChang
   const descriptor = stepTypes.data?.find(d => d.type === activeStep?.type);
   const fields = declaredFields(descriptor);
   const activeIssues = issues.filter(issue => issue.index === activeIdx);
+  const apiActive = activeStep?.type === SEND;
   const configActive = activeStep?.type === UPDATE;
-  const locked = readOnly || fields === undefined || (!!activeStep && state.protectedStep(activeStep));
+  const singleAttempt = configActive || apiActive;
+  const locked = readOnly || fields === undefined || (!!activeStep && protectedStep(activeStep));
   const [jump, setJump] = useState<string>();
   useEffect(() => {
     if (jump === undefined) return;
-    const path = fieldPath(jump).replace(/^(configs\[\d+\])\.(name|key|type)$/, "$1.pid");
+    const apiPath = apiActive && fieldPath(jump) === "authType" ? "ruleId" :
+      apiActive && fieldPath(jump) === "body" ? "bodyFields" : fieldPath(jump);
+    const path = apiPath.replace(/^(configs\[\d+\])\.(name|key|type)$/, "$1.pid");
     const field = path.split(/[.[\]]/)[0];
     const source = ["scriptId", "scriptDigest", "scriptContent", "scriptType", "scriptName"].includes(field) ? "script-source"
       : ["sqlFile", "filePath", "kittingFile", "sqlContent"].includes(field) ? "file-source" : field;
@@ -177,7 +189,7 @@ export function StepOrchestrator({ env, steps, params = [], configState, onChang
     const control = "input:not(:disabled),textarea:not(:disabled),button:not(:disabled)";
     (target?.querySelector<HTMLElement>(control) ?? target?.closest('[role="group"]')?.querySelector<HTMLElement>(control))?.focus({ preventScroll: true });
     setJump(undefined);
-  }, [jump]);
+  }, [jump, apiActive]);
 
   return (
     <VStack gap={16}>
@@ -196,6 +208,10 @@ export function StepOrchestrator({ env, steps, params = [], configState, onChang
         </HStack>
       )}
 
+      {!readOnly && apiState?.warning && !apiActive &&
+        <Notice type="warning" action={<RuleActions state={apiState} />}>{apiState.warning}</Notice>}
+      {!readOnly && apiState?.registered && apiState.problem && !steps.some(st => st.type === SEND) &&
+        <Notice type="info" action={<RuleActions state={apiState} />}>{L.api} · {apiState.problem}</Notice>}
       {issues.length > 0 && <Notice type="error">
         {issues.map((issue, n) => (
           <div key={n}>
@@ -240,7 +256,7 @@ export function StepOrchestrator({ env, steps, params = [], configState, onChang
                     )}
                   </div>
                 </HStack>
-                {!readOnly && !state.protectedStep(st) && (
+                {!readOnly && !protectedStep(st) && (
                   <HStack gap={4} nowrap>
                     <Button
                       size="small"
@@ -274,6 +290,7 @@ export function StepOrchestrator({ env, steps, params = [], configState, onChang
                       icon={<Trash2 size={14} />}
                       onClick={async (e) => {
                         e.stopPropagation();
+                        if (st.type === SEND && !await confirm({ title: L.removeStep, danger: true, okText: msg.common.remove })) return;
                         if (st.type === UPDATE && !await confirm({ title: Q.removeStep, danger: true, okText: msg.common.remove })) return;
                         const next = steps.filter((_, i) => i !== idx);
                         onChange(next);
@@ -330,11 +347,18 @@ export function StepOrchestrator({ env, steps, params = [], configState, onChang
               {stepTypes.isError ? <Notice type="error" action={<Button size="small"
                 onClick={() => void stepTypes.refetch()}>{msg.common.retry}</Button>}>{S.libraryError}</Notice> :
                 stepTypes.isLoading ? <Notice>{msg.common.loading}</Notice> :
+                apiActive && (!apiState || !fields || readOnly) ?
+                  <Notice type="warning" action={!readOnly && apiState && <RuleActions state={apiState} />}>
+                    {readOnly ? L.readonly : apiState?.guard(activeStep) || L.unsupported}
+                  </Notice> :
                 configActive && !fields ? <Notice type="warning">{Q.unavailable}</Notice> :
                 !fields ? <Notice type="warning">{descriptor ? M.missing : M.unsupported}</Notice> :
                 fields.length > 0 && <>
                   <SectionTitle>{S.configSection}</SectionTitle>
-                  {configActive ?
+                  {apiActive && apiState ?
+                    <ApiFields key={JSON.stringify([apiState.context, activeIdx, activeStep.key])} step={activeStep} params={params}
+                      issues={activeIssues} state={apiState} update={config => updateActive({ config })} /> :
+                  configActive ?
                     <ConfigUpdateFields key={JSON.stringify([state.context, activeIdx, activeStep.key])} env={env}
                       step={activeStep} params={params} state={state} issues={activeIssues} readOnly={readOnly}
                       update={config => updateActive({ config })} /> :
@@ -344,15 +368,15 @@ export function StepOrchestrator({ env, steps, params = [], configState, onChang
                 </>}
 
               <SectionTitle>{S.policySection}</SectionTitle>
-              {configActive && invalidPolicy(activeStep) && <Notice type="warning" action={!locked &&
-                <Button size="small" onClick={() => updatePolicy({ retryCount: 0, failureTolerancePercent: 0, onFailure: "fail" })}>{Q.fixPolicy}</Button>}>
-                {Q.invalidPolicy}
+              {singleAttempt && invalidPolicy(activeStep) && <Notice type="warning" action={!locked &&
+                <Button size="small" onClick={() => updatePolicy({ retryCount: 0, failureTolerancePercent: 0, onFailure: "fail" })}>{apiActive ? L.fixPolicy : Q.fixPolicy}</Button>}>
+                {apiActive ? L.invalidPolicy : Q.invalidPolicy}
               </Notice>}
               <Grid cols={2}>
                 <VStack gap={4}>
                   <Label>{S.retryCount}</Label>
                   <InputNumber
-                    disabled={locked || configActive}
+                    disabled={locked || singleAttempt}
                     min={0}
                     max={10}
                     value={activeStep.policy?.retryCount ?? 0}
@@ -362,7 +386,7 @@ export function StepOrchestrator({ env, steps, params = [], configState, onChang
                 <VStack gap={4}>
                   <Label>{S.retryInterval}</Label>
                   <InputNumber
-                    disabled={locked || configActive}
+                    disabled={locked || singleAttempt}
                     min={1}
                     max={300}
                     value={activeStep.policy?.retryIntervalSeconds ?? 5}
@@ -382,7 +406,7 @@ export function StepOrchestrator({ env, steps, params = [], configState, onChang
                 <VStack gap={4}>
                   <Label>{S.onFailure}</Label>
                   <Select
-                    disabled={locked || configActive}
+                    disabled={locked || singleAttempt}
                     value={activeStep.policy?.onFailure === "continue" ? "continue" : "fail"}
                     onChange={(v) => updatePolicy({ onFailure: v })}
                     options={[

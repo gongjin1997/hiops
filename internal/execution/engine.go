@@ -206,11 +206,20 @@ func (s *Service) CreateRunTx(ctx context.Context, tx *sql.Tx, req CreateRunRequ
 		req.ActorType = "user"
 	}
 
+	if err := checkAPIAdmission(req); err != nil {
+		return Run{}, err
+	}
 	// Idempotent deduplication inside admission tx.
 	if req.IdempotencyKey != "" {
 		var existingID string
 		err := tx.QueryRowContext(ctx, `SELECT id FROM exec_runs WHERE env_id=$1 AND idempotency_key=$2`, req.EnvID, req.IdempotencyKey).Scan(&existingID)
 		if err == nil && existingID != "" {
+			// Normal replays are handled by the actor-scoped HTTP cache.
+			// A cache miss after a committed API operation must not start
+			// the same action or associate a new stack with an old run.
+			if strings.HasPrefix(req.IdempotencyKey, "api-run:") {
+				return Run{}, errors.New("接口部署已受理，请先核对原执行记录")
+			}
 			return s.loadRunTx(ctx, tx, existingID, true)
 		}
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -946,6 +955,15 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 	var phase3TerminalTargets []string
 
 	for _, o := range dOutcomes {
+		if o.work.step.ExecutorType == APICallType {
+			current, err := currentAPIAttempt(ctx, tx2, o.work.target.ID, o.work.attempt)
+			if err != nil {
+				return true, err
+			}
+			if !current {
+				continue
+			}
+		}
 		if o.err != nil {
 			// Check if executor returned a permanent/domain failure vs internal error.
 			if isRetryableFailure(o.work.target, o.work.step.Policy) {

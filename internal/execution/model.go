@@ -139,7 +139,8 @@ func (p RunPolicy) EffectiveMaxErrors() int {
 
 // StepSpec defines one DAG step when creating a run.
 type StepSpec struct {
-	// PreparedConfig can only be set by server-side template admission.
+	// Only server-side template admission can mark an input as prepared.
+	PreparedAPI    bool            `json:"-"`
 	PreparedConfig bool            `json:"-"`
 	Key            string          `json:"stepKey"`
 	Name           string          `json:"name"`

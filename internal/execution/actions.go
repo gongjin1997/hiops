@@ -246,6 +246,9 @@ func (s *Service) RetryRun(ctx context.Context, envID, runID string, in Resoluti
 			if tgt.Status != StatusFailed && tgt.Status != StatusCancelled {
 				continue
 			}
+			if st.ExecutorType == APICallType && tgt.ExternalRef != "" {
+				return Run{}, errors.New("接口请求已有发送记录，不能重发，请先核对上游结果")
+			}
 			if ok && tgt.ExternalRef != "" {
 				qRes, qErr := exec.Query(ctx, QueryRequest{
 					EnvID:       envID,
@@ -282,6 +285,9 @@ func (s *Service) RetryRun(ctx context.Context, envID, runID string, in Resoluti
 		return Run{}, err
 	}
 
+	if err := s.checkAPIRetry(ctx, tx, run, in.StepID); err != nil {
+		return Run{}, err
+	}
 	// Re-acquire service-instance target locks for targets being retried!
 	var lockKeys []TargetLockKey
 	var retryStepIDs []string
