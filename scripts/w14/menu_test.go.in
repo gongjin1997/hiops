@@ -1,0 +1,100 @@
+package app_test
+
+// This is an additional Go test, loaded by overlay in the disposable archive only.
+// No production handler or existing test file is replaced.
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"testing"
+	"time"
+
+	"hiops/internal/app"
+	"hiops/internal/delivery/wire"
+	"hiops/internal/iam/menu"
+	"hiops/internal/testkit"
+	"hiops/internal/web"
+)
+
+func randomW14(t *testing.T) string {
+	t.Helper()
+	b := make([]byte, 32)
+	if _, e := rand.Read(b); e != nil {
+		t.Fatal(e)
+	}
+	return hex.EncodeToString(b)
+}
+
+func TestW14FreshMenus(t *testing.T) {
+	// Never honor an existing site's DB URL. The wrapper provisions a new local
+	// PG16 container and replaces the entire test process environment.
+	if !regexp.MustCompile(`^postgres://qw14:[a-f0-9]{48}@127\.0\.0\.1:[2-6][0-9]{4}/qw14\?sslmode=disable$`).MatchString(os.Getenv("HIOPS_TEST_DATABASE_URL")) {
+		t.Fatal("W14_DB_SCOPE")
+	}
+	dsn := testkit.PostgresDSN(t)
+	db, e := sql.Open("postgres", dsn)
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	var empty bool
+	if e = db.QueryRow("SELECT to_regclass('iam_users') IS NULL AND current_setting('server_version_num')::int / 10000=16").Scan(&empty); e != nil || !empty {
+		t.Fatal("W14_NOT_FRESH")
+	}
+	pass := "Qa!" + randomW14(t)[:24]
+	member := "Qr!" + randomW14(t)[:24]
+	srv, e := app.New(t.Context(), db, app.Options{AdminPassword: pass, EnvironmentDSN: dsn, SoftwarePackageRoot: t.TempDir(), SoftwareStageDir: t.TempDir(), Delivery: wire.Options{CredentialKey: randomW14(t), VersionSourceDir: t.TempDir()}})
+	if e != nil {
+		t.Fatal("W14_APP_INIT")
+	}
+	defer srv.Close()
+	handler := srv.Handler(web.Handler())
+	// Provision exactly one read-only member in the installation's own environment.
+	cookie := identityCookie(identityRequest(t, handler, "POST", "/api/v1/login", map[string]string{"username": "admin", "password": pass}, nil, 200, nil))
+	var envs []struct {
+		ID       string
+		Selected bool
+	}
+	identityRequest(t, handler, "GET", "/api/v1/environments", nil, cookie, 200, &envs)
+	if len(envs) != 1 || envs[0].ID == "" {
+		t.Fatal("W14_ENVIRONMENT")
+	}
+	var account struct {
+		Account           struct{ ID string }
+		TemporaryPassword string
+	}
+	const name = "inspection"
+	identityRequest(t, handler, "POST", "/api/v1/accounts", map[string]any{"username": name, "name": "巡检只读成员", "isAdmin": false}, cookie, 201, &account)
+	setFirstPassword(t, handler, name, account.TemporaryPassword, member)
+	identityRequest(t, handler, "PUT", "/api/v1/system/environments/"+envs[0].ID+"/members/"+account.Account.ID, map[string]string{"level": "read"}, cookie, 200, nil)
+	site := httptest.NewServer(handler)
+	defer site.Close()
+	msg, e := json.Marshal(map[string]any{"base": site.URL, "environment": envs[0].ID, "catalog": menu.CanonicalNavigationDefs(), "profiles": []any{
+		map[string]string{"role": "admin", "username": "admin", "password": pass},
+		map[string]string{"role": "read", "username": name, "password": member},
+	}})
+	if e != nil {
+		t.Fatal("W14_PAYLOAD")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 16*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Getenv("QA_NODE"), filepath.Join(os.Getenv("QA_CODE"), "walk.cjs"))
+	cmd.Stdin = bytes.NewReader(msg)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	for _, key := range []string{"HOME", "PATH", "TMPDIR", "QA_OUT", "CHROME_BIN", "PLAYWRIGHT_MODULE", "W14_ROLE", "W14_ONLY"} {
+		cmd.Env = append(cmd.Env, key+"="+os.Getenv(key))
+	}
+	cmd.Env = append(cmd.Env, "LANG=C.UTF-8")
+	if e = cmd.Run(); e != nil {
+		t.Error(e)
+	}
+}
