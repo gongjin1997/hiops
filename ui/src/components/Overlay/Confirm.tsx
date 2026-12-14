@@ -6,7 +6,7 @@ import { TriangleAlert, Trash2 } from "lucide-react";
 import { msg } from "@/i18n";
 import { Notice } from "@/components/Notice/Notice";
 import { StatusTag } from "@/components/Status/Status";
-import { isApiError } from "@/lib/request/errors";
+import { errorText } from "@/lib/query/action";
 import s from "./overlay.module.css";
 
 export interface ConfirmOptions {
@@ -62,7 +62,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
         await pending.onOk();
       } catch (e) {
         setBusy(false);
-        setError(isApiError(e) || e instanceof Error ? e.message : msg.common.errors.operationFailed(0));
+        setError(errorText(e));
         return;
       }
       setBusy(false);

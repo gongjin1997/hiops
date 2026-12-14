@@ -14,3 +14,10 @@
 .close { flex: none; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--hi-radius-xs);
   background: transparent; color: var(--hi-color-text-tertiary); cursor: pointer; }
 .close:hover { background: rgb(20 20 19 / 6%); color: var(--hi-color-text); }
+.request { white-space: normal; overflow-wrap: anywhere; }
+.copy { margin-inline: var(--hi-space-8); min-height: var(--hi-space-24); padding: 0; border: 0; background: transparent;
+  color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.copy[aria-disabled="true"] { cursor: progress; }
+.manual { display: block; width: 100%; min-width: 0; margin-top: var(--hi-space-4); padding: var(--hi-space-4) var(--hi-space-8);
+  border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius-xs); background: var(--hi-color-bg-container);
+  color: var(--hi-color-text); font-family: var(--hi-font-family-code); }

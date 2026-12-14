@@ -227,6 +227,10 @@ WHERE scope_key=$1 AND idem_key=$2`, scopeKey, idemKey).
 		// Execute handler under the held advisory transaction lock so concurrent identical
 		// submissions serialize cleanly instead of double-executing.
 		rec := newResponseRecorder()
+		// A buffered error must use the ID already bound to the audit context.
+		if id := requestID(w.Header()); id != "" {
+			rec.Header().Set(RequestIDHeader, id)
+		}
 		if write != nil {
 			write(rec, r, tx)
 		} else {
@@ -256,6 +260,10 @@ ON CONFLICT (scope_key, idem_key) DO NOTHING`,
 		}
 
 		for k, vals := range rec.Header() {
+			if strings.EqualFold(k, RequestIDHeader) {
+				SetRequestID(w.Header(), rec.Header())
+				continue
+			}
 			for _, v := range vals {
 				w.Header().Add(k, v)
 			}

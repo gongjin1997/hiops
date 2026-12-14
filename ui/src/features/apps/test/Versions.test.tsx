@@ -182,8 +182,28 @@ it.each([409, 422, 500, 0])("保存失败 %i 保留草稿，不重试，不误�
   });
   change(await field(current.description), "保留我");
   await save();
-  await screen.findAllByText(status ? "写入被拒绝" : msg.common.errors.network);
+  if (status === 500) {
+    await screen.findAllByText(msg.common.errors.internal);
+    expect(screen.queryByText(/写入被拒绝/)).toBeNull();
+    expect(screen.queryByRole("button", { name: msg.common.errors.copyRequestId })).toBeNull();
+  } else {
+    await screen.findAllByText(status ? "写入被拒绝" : msg.common.errors.network);
+  }
   await field("保留我");
+  expect(screen.queryByText("模板已保存")).toBeNull();
+  expect(writes()).toHaveLength(1);
+});
+it("保存返回 500 时显示请求短号，隐藏内部原因并保留草稿", async () => {
+  const requestId = "req_1234567890abcdef12345678";
+  mount(edit, r => r.method === "PUT" ? json({
+    error: { code: "INTERNAL_ERROR", message: "内部写入原因", details: { requestId } },
+  }, 500) : undefined);
+  change(await field(current.description), "失败后的草稿");
+  await save();
+  await screen.findByText(msg.common.errors.requestFailed("12345678"));
+  expect(screen.getByRole("button", { name: msg.common.errors.copyRequestId })).toBeTruthy();
+  expect(screen.queryByText(/内部写入原因/)).toBeNull();
+  await field("失败后的草稿");
   expect(screen.queryByText("模板已保存")).toBeNull();
   expect(writes()).toHaveLength(1);
 });

@@ -2,7 +2,6 @@ package audit
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -14,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"hiops/internal/httpx"
 	"hiops/internal/store"
 )
 
@@ -116,12 +116,6 @@ func RequestMetaFromContext(ctx context.Context) RequestMeta {
 	return RequestMeta{}
 }
 
-func randomRequestID() string {
-	var b [12]byte
-	_, _ = rand.Read(b[:])
-	return "req_" + hex.EncodeToString(b[:])
-}
-
 func clientIPFromRequest(r *http.Request) string {
 	if r == nil {
 		return ""
@@ -136,11 +130,7 @@ func clientIPFromRequest(r *http.Request) string {
 // RequestContextMiddleware attaches source IP and request ID to every HTTP request context.
 func RequestContextMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		reqID := strings.TrimSpace(r.Header.Get("X-Request-Id"))
-		if reqID == "" || len(reqID) > 128 {
-			reqID = randomRequestID()
-		}
-		w.Header().Set("X-Request-Id", reqID)
+		reqID := httpx.SetRequestID(w.Header(), r.Header)
 		meta := RequestMeta{
 			SourceIP:  clientIPFromRequest(r),
 			RequestID: reqID,
