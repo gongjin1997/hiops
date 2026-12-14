@@ -352,7 +352,21 @@ export interface SSOProviderView {
   updatedAt?: string | null;
 }
 
-export interface UpgradeHistoryItem {
+// E06 metadata is absent on older /system/upgrades responses. Never infer permission from a partially updated response.
+type UpgradeVersionSource = "release" | "installation" | "runtime" | "unrecorded";
+
+interface UpgradeMetadata {
+  recordKind?: "installation" | "upgrade";
+  eventType?: "first_install" | "install" | "upgrade" | "rollback";
+  productVersion?: string;
+  versionRecorded?: boolean;
+  versionSource?: UpgradeVersionSource;
+  buildVersion?: string;
+  canConfirm?: boolean;
+  canClear?: boolean;
+}
+
+export interface UpgradeHistoryItem extends UpgradeMetadata {
   id: string;
   version: string;
   status: string;
@@ -365,6 +379,9 @@ export interface UpgradeHistoryItem {
 }
 
 export interface UpgradeListResponse {
+  currentVersion?: string;
+  currentVersionRecorded?: boolean;
+  currentVersionSource?: UpgradeVersionSource;
   schemaVersion: number;
   currentBuild: string;
   currentDigest: string;
@@ -376,11 +393,17 @@ export interface UpgradeListResponse {
 }
 
 export interface UpgradeDetailResponse {
-  info: {
+  info: UpgradeMetadata & {
+    binaryDigest?: string;
+    message?: string;
+    createdAt?: string;
+    finishedAt?: string;
     id: string;
     version: string;
     status: string;
-    executionStatus?: string;
+    executionStatus: string;
+    stageNum: number;
+    stageStatus: string;
     stage: string;
     description?: string;
     schemaVersion?: number;
