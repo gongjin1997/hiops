@@ -10,9 +10,9 @@ import (
 )
 
 type CollectionBindingInput struct {
-	Revision      *int64  `json:"revision" required:"true"`
-	StoreID       *string `json:"storeId" required:"true"`
-	StoreRevision *int64  `json:"storeRevision" required:"true"`
+	Revision      *int64  `json:"revision" label:"选用配置修订号" required:"true"`
+	StoreID       *string `json:"storeId" label:"对象存储编号" required:"true"`
+	StoreRevision *int64  `json:"storeRevision" label:"对象存储修订号" required:"true"`
 }
 
 type CollectionBinding struct {

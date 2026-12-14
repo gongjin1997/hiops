@@ -68,15 +68,15 @@ CREATE INDEX IF NOT EXISTS ops_collection_objects_usage_idx ON ops_collection_ob
 `
 
 type FileStoreConfig struct {
-	Endpoint         string `json:"endpoint" required:"true"`
-	Bucket           string `json:"bucket" required:"true"`
-	Region           string `json:"region,omitempty"`
-	SignatureVersion string `json:"signatureVersion" enum:"v4"`
+	Endpoint         string `json:"endpoint" label:"对象存储端点地址" required:"true"`
+	Bucket           string `json:"bucket" label:"存储桶名称" required:"true"`
+	Region           string `json:"region,omitempty" label:"存储区域"`
+	SignatureVersion string `json:"signatureVersion" label:"签名版本" enum:"v4"`
 }
 
 type FileStoreCredentials struct {
-	AccessKey string `json:"accessKey" writeOnly:"true" required:"true"`
-	SecretKey string `json:"secretKey" writeOnly:"true" required:"true"`
+	AccessKey string `json:"accessKey" label:"访问密钥标识" writeOnly:"true" required:"true"`
+	SecretKey string `json:"secretKey" label:"访问密钥值" writeOnly:"true" required:"true"`
 }
 
 type FileStoreSummary struct {

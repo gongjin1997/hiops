@@ -29,17 +29,17 @@ type API struct {
 }
 
 type FileStoreInput struct {
-	Env         string                `json:"envId" required:"true"`
-	Name        string                `json:"name" required:"true" maxLength:"128"`
-	Config      FileStoreConfig       `json:"config" required:"true"`
-	Credentials *FileStoreCredentials `json:"credentials,omitempty" writeOnly:"true"`
-	Revision    int64                 `json:"revision,omitempty"`
+	Env         string                `json:"envId" label:"所属环境编号" required:"true"`
+	Name        string                `json:"name" label:"对象存储名称" required:"true" maxLength:"128"`
+	Config      FileStoreConfig       `json:"config" label:"对象存储配置" required:"true"`
+	Credentials *FileStoreCredentials `json:"credentials,omitempty" label:"访问凭据" writeOnly:"true"`
+	Revision    int64                 `json:"revision,omitempty" label:"编辑时的当前修订号"`
 }
 type FileStoreList struct {
 	Items []FileStoreEntry `json:"items" required:"true"`
 }
 type FileStoreRevision struct {
-	Revision int64 `json:"revision" required:"true"`
+	Revision int64 `json:"revision" label:"对象存储修订号" required:"true"`
 }
 type FileStoreTestResult struct {
 	Revision int64 `json:"revision" required:"true"`

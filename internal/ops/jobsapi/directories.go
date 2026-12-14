@@ -18,8 +18,8 @@ import (
 )
 
 type CollectionDirectoryInput struct {
-	Name string `json:"name" required:"true" maxLength:"128"`
-	Path string `json:"path" required:"true"`
+	Name string `json:"name" label:"收集目录名称" required:"true" maxLength:"128"`
+	Path string `json:"path" label:"节点上的目录绝对路径" required:"true"`
 }
 type CollectionDirectoryCandidate struct {
 	ID       string `json:"id" required:"true"`
@@ -37,7 +37,7 @@ type CollectionDirectoryChoices struct {
 	Items []CollectionDirectoryCandidate `json:"items" required:"true"`
 }
 type CollectionDirectoryRevision struct {
-	Revision int64 `json:"revision" required:"true"`
+	Revision int64 `json:"revision" label:"目录授权修订号" required:"true"`
 }
 type DirectoryRevocation struct {
 	ID       string `json:"id" required:"true"`
