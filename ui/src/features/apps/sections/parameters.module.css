@@ -1,0 +1,23 @@
+.grid {
+  border: 1px solid var(--hi-color-border);
+  border-radius: var(--hi-radius-md);
+  overflow: auto;
+}
+.header, .row {
+  display: grid;
+  grid-template-columns: minmax(8rem, 1fr) 7rem minmax(12rem, 1.25fr) minmax(8rem, 1fr) minmax(8rem, 1.2fr) 3rem 3rem 3rem;
+  align-items: center;
+  gap: var(--hi-space-12);
+  min-width: 58rem;
+  padding: var(--hi-space-12);
+}
+.row > *, .header > * { min-width: 0; }
+.header { background: var(--hi-color-fill-1); font-weight: 600; }
+.row { border-top: 1px solid var(--hi-color-split); }
+.key { font-family: var(--hi-font-family-code); }
+.issues { grid-column: 1 / -1; }
+.preview { max-height: 12rem; overflow: auto; overflow-wrap: anywhere; }
+.error { color: var(--hi-color-error); }
+.stackRow { padding-block: var(--hi-space-12); border-bottom: 1px solid var(--hi-color-split); overflow-wrap: anywhere; }
+.paramLabel > span { margin-inline-start: var(--hi-space-8); }
+.reset { white-space: nowrap; flex: none; }

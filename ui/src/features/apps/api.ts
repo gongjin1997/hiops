@@ -1,7 +1,7 @@
 // 应用部署分组 API 与 React Query 封装（直连后端 /api/v1/environments/{env}/deploy/*）。
 import type {
   CandidateListResponse, ComponentArchive, ComponentExpansion, ComponentInput, ComponentList, ComponentRecord,
-  ComponentUpdate, ComponentVersion, TemplateStep as WireStep,
+  ComponentUpdate, ComponentVersion, TemplateParam as WireParam, TemplateStep as WireStep,
 } from "@/api/schema";
 import { useQuery } from "@tanstack/react-query";
 import { api, enc, itemsOf, newIdempotencyKey } from "@/lib/request/client";
@@ -44,14 +44,8 @@ export interface TemplateStep extends WireStep {
   type: string;
 }
 
-export interface TemplateParam {
-  key: string;
-  label?: string;
-  type?: string;
-  defaultValue?: string;
-  required?: boolean;
-  sensitive?: boolean;
-}
+// 旧模板可能缺类型或带历史类型，读回保留原值，编辑选项只提供当前三类。
+export type TemplateParam = Omit<WireParam, "type"> & { type?: string };
 
 export interface DeployTemplate {
   id: string;
@@ -206,7 +200,7 @@ export const useTemplates = (env: string) =>
 export const useTemplate = (env: string, id: string | undefined) =>
   useQuery({
     queryKey: appsKeys.template(env, id ?? ""),
-    queryFn: () => api.get<DeployTemplate>(envApi(env, `/deploy/templates/${enc(id ?? "")}`)),
+    queryFn: ({ signal }) => api.get<DeployTemplate>(envApi(env, `/deploy/templates/${enc(id ?? "")}`), { signal }),
     enabled: !!id,
   });
 

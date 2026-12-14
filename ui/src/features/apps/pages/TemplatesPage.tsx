@@ -8,6 +8,7 @@ import { Card } from "@/components/Card/Card";
 import { DataTable, NameLink, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Time } from "@/components/Display/Display";
 import { Field, HStack, Label, VStack } from "@/components/Layout/Layout";
+import { Notice } from "@/components/Notice/Notice";
 import { FormDrawer, FormModal } from "@/components/Overlay/Forms";
 import { Tag } from "@/components/Status/Status";
 import { CardTabs } from "@/components/Tabs/Tabs";
@@ -30,6 +31,7 @@ import {
   type RunGroup,
   type RunGroupMember,
 } from "../api";
+import { parameterError } from "../parameters";
 import { hasDependencyCycle } from "../util";
 import s from "../apps.module.css";
 
@@ -37,6 +39,10 @@ const T = msg.apps.templates;
 
 export function TemplatesPage({ tab = "basic" }: { tab?: "basic" | "run-groups" }) {
   const env = useRequiredEnvId();
+  return <EnvironmentTemplates key={env} env={env} tab={tab} />;
+}
+
+function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-groups" }) {
   const navigate = useNavigate();
   const perms = usePermissions(env);
   const { message } = AntdApp.useApp();
@@ -65,6 +71,7 @@ export function TemplatesPage({ tab = "basic" }: { tab?: "basic" | "run-groups" 
     {
       invalidate: [appsKeys.templates(env)],
       success: T.savedAs,
+      errorToast: false,
       onSuccess: (created) => {
         setSaveAsTarget(null);
         navigate(envHref(env, `apps/templates/${enc(created.id)}/edit`));
@@ -75,6 +82,7 @@ export function TemplatesPage({ tab = "basic" }: { tab?: "basic" | "run-groups" 
   const doImport = useAction((tpl: DeployTemplate) => importTemplate(env, tpl), {
     invalidate: [appsKeys.templates(env)],
     success: T.imported,
+    errorToast: false,
   });
 
   const doCreateGroup = useAction(() => createRunGroup(env, { name: rgName.trim(), description: rgDesc.trim(), members: rgMembers }), {
@@ -109,16 +117,20 @@ export function TemplatesPage({ tab = "basic" }: { tab?: "basic" | "run-groups" 
   };
 
   const handleImportFile = async (file: File | undefined) => {
-    if (!file) return;
+    if (!canWrite || !file || doImport.isPending) return;
+    doImport.reset();
     try {
+      const input = fileRef.current;
       const text = await file.text();
-      const parsed = JSON.parse(text) as { template?: DeployTemplate } & Partial<DeployTemplate>;
-      const tpl = parsed.template ?? (parsed.name ? (parsed as DeployTemplate) : null);
-      if (!tpl || !tpl.name) {
+      if (!input || fileRef.current !== input || !input.isConnected) return;
+      // 兼容旧 amName / declaredVars / stepParams。导入原始字段，由后端统一校验和规范化。
+      const parsed = JSON.parse(text);
+      const tpl = parsed?.template ?? parsed;
+      if (!tpl || (!tpl.name && !tpl.amName)) {
         void message.error(T.importInvalid);
         return;
       }
-      await doImport.mutateAsync(tpl);
+      doImport.mutate(tpl);
     } catch {
       void message.error(T.importInvalid);
     } finally {
@@ -166,7 +178,7 @@ export function TemplatesPage({ tab = "basic" }: { tab?: "basic" | "run-groups" 
               : false,
             {
               key: "edit",
-              label: r.readOnly || !canWrite ? T.view : T.edit,
+              label: r.readOnly || r.sourceVersionId || !canWrite ? T.view : T.edit,
               onClick: () => navigate(envHref(env, `apps/templates/${enc(r.id)}/edit`)),
             },
             canWrite
@@ -174,6 +186,7 @@ export function TemplatesPage({ tab = "basic" }: { tab?: "basic" | "run-groups" 
                   key: "saveAs",
                   label: T.saveAs,
                   onClick: () => {
+                    doSaveAs.reset();
                     saveAsForm.setFieldsValue({ name: `${r.name}-copy`, version: r.version || "1.0.0", description: r.description ?? "" });
                     setSaveAsTarget(r);
                   },
@@ -243,13 +256,13 @@ export function TemplatesPage({ tab = "basic" }: { tab?: "basic" | "run-groups" 
 
       {tab === "basic" ? (
         <>
-          <input
+          {canWrite && <input
             ref={fileRef}
             type="file"
             accept=".json,application/json"
             className={s.hiddenInput}
             onChange={(e) => void handleImportFile(e.target.files?.[0])}
-          />
+          />}
           <Toolbar
             search={{ value: list.q, onChange: list.setQ, placeholder: T.search }}
             filtered={list.filtered}
@@ -270,6 +283,8 @@ export function TemplatesPage({ tab = "basic" }: { tab?: "basic" | "run-groups" 
               ) : undefined
             }
           />
+          {canWrite && !!doImport.error && <Notice type="error" action={<Button size="small"
+            onClick={() => doImport.reset()}>{msg.common.close}</Button>}>{parameterError(doImport.error)}</Notice>}
           <DataTable<DeployTemplate>
             columns={tplCols}
             data={filteredTemplates}
@@ -316,17 +331,15 @@ export function TemplatesPage({ tab = "basic" }: { tab?: "basic" | "run-groups" 
       )}
 
       <FormModal
-        open={saveAsTarget !== null}
+        open={canWrite && saveAsTarget !== null}
         title={saveAsTarget ? T.saveAsTitle(saveAsTarget.name) : ""}
         submitText={T.saveAs}
         submitting={doSaveAs.isPending}
+        error={parameterError(doSaveAs.error)}
         onClose={() => setSaveAsTarget(null)}
-        onSubmit={async () => {
-          const v = await saveAsForm.validateFields();
-          await doSaveAs.mutateAsync(v);
-        }}
+        onSubmit={() => { if (canWrite && saveAsTarget) saveAsForm.submit(); }}
       >
-        <Form form={saveAsForm} layout="vertical">
+        <Form form={saveAsForm} layout="vertical" onFinish={v => doSaveAs.mutate(v)}>
           <Form.Item name="name" label={T.saveAsName} rules={[{ required: true }]}>
             <Input />
           </Form.Item>
