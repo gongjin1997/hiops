@@ -105,8 +105,8 @@ assert runs and all(n==2 for n in runs.values()), [(k,n) for k,n in runs.items()
 print('PASS Go race:',len(runs),'top-level tests, two runs')
 PY
 go vet ./...
-node scripts/check-changes.mjs
-node scripts/check-rollout.mjs
+HIOPS_TEST_Z7_INSTANCE="$source_instance" node scripts/check-changes.mjs
+HIOPS_TEST_Z7_INSTANCE="$source_instance" node scripts/check-rollout.mjs
 node scripts/check-recovery.mjs
 node scripts/check-release.cjs
 if [[ "$browser" == 1 ]];then
@@ -238,7 +238,7 @@ base=pathlib.Path(sys.argv[1]);src=base/'source';dst=base/'restored'
 def read(d,sql):
  n='hiops-db-'+hashlib.sha256(str(d).encode()).hexdigest()[:12]
  return subprocess.check_output(['docker','exec',n,'psql','-X','-U','hiops','-d','hiops','-Atqc',sql],text=True).strip()
-for table in ['env_environments','env_targets','iam_memberships','env_storages','env_registries','cmdb_inventory_assets','approval_resource_requests','release_change_plans','release_change_batches','flow_runs','flow_steps','flow_events','release_records','release_tasks','audit_env_events','store_schema_versions']:
+for table in ['env_environments','env_targets','iam_memberships','env_storages','env_registries','cmdb_inventory_assets','approval_resource_requests','release_change_plans','release_change_decisions','release_change_batches','flow_runs','flow_steps','flow_events','release_records','release_tasks','audit_env_events','store_schema_versions']:
  q='select count(*) from '+table
  assert read(src,q)==read(dst,q), table
 # verify-foundation-salt-restore check logs in/out against restored, appending auth.login/auth.logout platform audit rows.
@@ -255,6 +255,35 @@ assert read(dst,ops).splitlines()==["restore-service-leased|unknown|action-uncon
 print("PASS restored installed service actions cannot run again and preserve unknown or unclaimed outcomes")
 assert int(read(dst,"select count(*) from release_change_plans where state='accepted'"))>0
 assert int(read(dst,"select count(*) from flow_runs where state='succeeded'"))>0
+# BEGIN Z7 history check
+# Each historical fixture links to two actual releases. Check the contents as well as counts.
+history_queries = {
+ 'plans': (4, """SELECT p.id,p.project_id,p.requester,p.spec,p.revision,p.next_batch
+   FROM release_change_plans p WHERE p.id LIKE 'verify-z7-%' AND p.state='accepted'
+   AND p.revision=7 AND p.next_batch=2 ORDER BY p.id"""),
+ 'decisions': (28, """SELECT plan_id,revision,actor,action,reason,created_at
+   FROM release_change_decisions WHERE plan_id LIKE 'verify-z7-%' ORDER BY plan_id,revision"""),
+ 'batches': (8, """SELECT b.plan_id,b.batch,r.id,r.artifact_id,r.config_version_id,t.id,t.node_id
+   FROM release_change_batches b JOIN release_change_plans p ON p.id=b.plan_id
+   JOIN release_records r ON r.id=b.release_id AND r.project_id=p.project_id
+   JOIN release_tasks t ON t.release_id=r.id
+   WHERE p.id LIKE 'verify-z7-%' AND r.status='succeeded' AND t.status='succeeded'
+   AND NOT t.result_uncertain AND EXISTS (SELECT 1 FROM release_receipts WHERE task_id=t.id AND attempt=t.attempt)
+   AND p.requester=r.requested_by AND p.spec->>'application'=r.application AND p.spec->>'environment'=r.environment
+   AND p.spec->'batches'->b.batch=jsonb_build_array(t.node_id)
+   AND p.spec->>'artifactId'=r.artifact_id AND p.spec->>'configVersionId'=r.config_version_id
+   ORDER BY b.plan_id,b.batch"""),
+ 'workflow': (1, """SELECT f.project_id,f.id,f.revision,s.key,s.change_id
+   FROM flow_runs f JOIN flow_steps s ON (s.project_id,s.run_id)=(f.project_id,f.id)
+   JOIN release_change_plans p ON (p.project_id,p.id)=(s.project_id,s.change_id)
+   WHERE p.id LIKE 'verify-z7-%' AND s.kind='change' AND f.state='succeeded' AND s.state='succeeded'"""),
+}
+for label,(expected,query) in history_queries.items():
+ before=read(src,query)
+ assert len(before.splitlines())==expected, 'Z7 source '+label
+ assert before==read(dst,query), 'Z7 restored '+label
+print('PASS restored Z7 history: 4 plans, 28 decisions, 8 successful batches and a linked workflow')
+# END Z7 history check
 q="SELECT md5(string_agg(to_jsonb(p)::text,'|' ORDER BY id)) FROM env_environments p"
 assert read(src,q)==read(dst,q), "environment settings"
 q="SELECT md5(string_agg(to_jsonb(r)::text,'|' ORDER BY environment_id)) FROM env_registries r"

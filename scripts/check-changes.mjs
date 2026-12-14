@@ -1,51 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-// Uses the operator-provided test account and creates a separate environment for this run.
-const origin = process.env.HIOPS_TEST_URL || "http://127.0.0.1:17880";
-const base = origin + "/api/v1";
-const agentBase = origin + "/agent/v1";
+import { archive, checkInstalled, client, issue, origin, releaseInput, requireConfirmation } from "./fixtures/z7.mjs";
+
 const password = process.env.HIOPS_ADMIN_PASSWORD;
-if (!password)
-  throw Error("Set HIOPS_ADMIN_PASSWORD for an isolated installation");
-const tag = randomUUID().slice(0, 8),
-  userpass = randomUUID() + "Aa";
-function client() {
-  let cookies = {};
-  return async function (path, method = "GET", body, key, want = 200) {
-    const headers = {};
-    const pairs = Object.entries(cookies).filter(([, v]) => v).map(([k, v]) => k + "=" + v);
-    if (pairs.length) headers.Cookie = pairs.join("; ");
-    if (cookies.hiops_csrf && method !== "GET" && method !== "HEAD")
-      headers["X-CSRF-Token"] = cookies.hiops_csrf;
-    if (key) headers["Idempotency-Key"] = key;
-    let data = body;
-    if (body && !(body instanceof FormData)) {
-      headers["Content-Type"] = "application/json";
-      data = JSON.stringify(body);
-    }
-    const r = await fetch(base + path, { method, body: data, headers });
-    const sc = typeof r.headers.getSetCookie === "function" ? r.headers.getSetCookie() : (r.headers.get("set-cookie") ? [r.headers.get("set-cookie")] : []);
-    for (const raw of sc) {
-      const pair = raw.split(";")[0];
-      const eq = pair.indexOf("=");
-      if (eq > 0) cookies[pair.slice(0, eq).trim()] = pair.slice(eq + 1).trim();
-    }
-    const v = await r.json();
-    if (r.status !== want)
-      throw Error(
-        method +
-          " " +
-          path +
-          " expected " +
-          want +
-          " got " +
-          r.status +
-          " " +
-          JSON.stringify(v),
-      );
-    return v;
-  };
-}
+const tag = randomUUID().slice(0, 8), userpass = randomUUID() + "Aa1!";
 const manager = client(),
   owner = client(),
   reader = client(),
@@ -59,14 +17,16 @@ const environment = await manager(
   201,
 );
 const p = "/environments/" + environment.id;
-for (const [c, r, suffix] of [
-  [owner, "operator", "op"],
-  [reader, "viewer", "ro"],
-  [peer, "admin", "ad"],
+assert.equal(environment.changeApprovalRequired, false);
+for (const [c, level, suffix] of [
+  [owner, "operate", "op"],
+  [reader, "read", "ro"],
+  [peer, "manage", "ad"],
 ]) {
   const username = "verify-" + tag + "-" + suffix;
   const { account, temporaryPassword } = await manager("/accounts", "POST", { username, name: username }, null, 201);
-  await manager("/system" + p + "/members/" + account.id, "PUT", { role: r });
+  const member = await manager("/system" + p + "/members/" + account.id, "PUT", { level });
+  assert.equal(member.level, level);
   // 首次登录用临时密码，先设置新密码（DESIGN.md 7.9），再用新密码登录
   await c("/login", "POST", { username, password: temporaryPassword });
   await c("/me/password", "POST", { current: temporaryPassword, new: userpass });
@@ -105,107 +65,82 @@ const spec = {
   acceptance: "每个节点校验文件及配置",
   batches: nodes.map((n) => [n.id]),
 };
-const k = randomUUID();
-await reader(p + "/changes", "POST", spec, k, 403);
-await owner(
-  p + "/changes",
-  "POST",
-  { ...spec, batches: [[nodes[0].id], [nodes[0].id]] },
-  k,
-  422,
-);
-await owner(
-  p + "/releases",
-  "POST",
-  {
-    name: spec.name,
-    application: spec.application,
-    environment: "production",
-    artifactId: art.id,
-    configVersionId: cfg.versionId,
-    nodeIds: [nodes[0].id],
-  },
-  randomUUID(),
-  409,
-);
-const id = (await owner(p + "/changes", "POST", spec, k, 201)).id;
-assert.equal((await owner(p + "/changes", "POST", spec, k)).id, id);
-await owner(p + "/changes", "POST", { ...spec, name: "不同意图" }, k, 409);
-const me = (
-  await manager(
-    p + "/changes",
-    "POST",
-    { ...spec, name: "自审测试" },
-    randomUUID(),
-    201,
-  )
-).id;
-let cmd = (c, id, action, revision, code = 200, k = randomUUID()) =>
-  c(
-    p + "/changes/" + id + "/actions",
-    "POST",
-    { action, revision, reason: "记录实测确认依据" },
-    k,
-    code,
-  );
-await cmd(manager, me, "approve", 1, 403);
-await cmd(peer, me, "reject", 1);
-await cmd(peer, me, "start", 2, 409);
-await cmd(owner, id, "start", 1, 409);
-await cmd(reader, id, "approve", 1, 403);
-await cmd(manager, id, "approve", 1);
-await cmd(owner, id, "start", 1, 409);
-let ix = 2;
-const jobs = [];
-for (const n of nodes) {
-  const request = randomUUID();
-  const batch = await cmd(owner, id, "start", ix, 200, request);
-  const dup = await cmd(owner, id, "start", ix, 200, request);
-  assert.equal(batch.activeRelease, dup.activeRelease);
-  jobs.push(batch.activeRelease);
-  ix++;
-  await cmd(owner, id, "check", ix, 409);
-  const agentHeaders = {
-    "X-Node-ID": n.id,
-    Authorization: "Bearer " + n.token,
-    "Content-Type": "application/json",
-  };
-  const response = await fetch(agentBase + "/claim", {
+const changes = p + "/changes", releases = p + "/releases";
+const requester = await owner("/session"), reviewer = await peer("/session");
+const input = releaseInput(spec, nodes[0], environment);
+assert.deepEqual(await reader(changes), []);
+await reader(changes, "POST", spec, randomUUID(), 404);
+await owner(changes, "POST", spec, randomUUID(), 404);
+await reader(releases, "POST", input, randomUUID(), 403);
+await requireConfirmation(owner, releases, input, environment);
+await owner(releases, "POST", { ...input, nodeIds: [nodes[0].id, nodes[0].id] }, randomUUID(), 400);
+assert.deepEqual(await reader(releases), []);
+
+async function agent(node, path, body = {}) {
+  const response = await fetch(origin + "/agent/v1" + path, {
     method: "POST",
-    headers: agentHeaders,
-    body: "{}",
+    redirect: "error",
+    headers: {
+      "X-Node-ID": node.id,
+      Authorization: "Bearer " + node.token,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
   });
-  const payload = await response.json();
-  assert.equal(response.status, 200, JSON.stringify(payload));
-  const w = payload.work;
-  assert.equal(w.releaseId, batch.activeRelease);
-  const report = await fetch(agentBase + "/tasks/" + w.taskId + "/report", {
-    method: "POST",
-    headers: agentHeaders,
-    body: JSON.stringify({
-      leaseToken: w.leaseToken,
-      status: "succeeded",
-      progress: 100,
-      message: "合成节点验收回执",
-    }),
-  });
-  assert.equal(report.status, 200, await report.text());
-  await cmd(owner, id, "check", ix);
-  ix++;
+  assert.equal(response.status, 200, path);
+  return response.json();
 }
-await cmd(owner, id, "accept", ix, 403);
-const finish = await cmd(peer, id, "accept", ix);
-assert.equal(finish.state, "accepted");
-const view = await reader(p + "/changes/" + id);
-assert.deepEqual(
-  view.batches.map((x) => x.releaseId),
-  jobs,
-);
-assert.equal(view.history.length, 7);
-assert.deepEqual(
-  view.batches.map((x) => x.state),
-  ["succeeded", "succeeded"],
-);
+
+// Synthetic HTTP receipts here. check-rollout independently verifies real processes and disk bytes.
+const jobs = [];
+for (const [i, n] of nodes.entries()) {
+  const batch = await issue(owner, releases, releaseInput(spec, n, environment));
+  jobs.push(batch.id);
+  assert.equal(batch.status, "queued");
+  assert.equal((await reader(releases)).length, jobs.length);
+  if (i === 0) assert.ok(!(await agent(nodes[1], "/claim")).work);
+  const { work } = await agent(n, "/claim");
+  assert.equal(work.releaseId, batch.id);
+  assert.equal(work.taskId, batch.nodes[0].id);
+  assert.equal(work.artifactId, art.id);
+  assert.equal(work.config, "MODE=prod");
+  const detail = releases + "/" + batch.id;
+  for (const [status, progress] of [["running", 50], ["succeeded", 100]]) {
+    const ack = await agent(n, "/tasks/" + work.taskId + "/report", {
+      leaseToken: work.leaseToken, status, progress, message: "合成节点验收回执",
+    });
+    assert.equal(ack.accepted, true);
+    const current = await reader(detail);
+    assert.equal(current.status, status);
+    assert.equal(current.nodes[0].progress, progress);
+    if (status === "succeeded") checkInstalled(current, batch);
+  }
+  assert.ok(!(await agent(n, "/claim")).work);
+}
+assert.deepEqual(await reader(changes), []);
+const view = await archive(reader, environment, spec, jobs, requester, reviewer);
+const id = view.plan.id, history = changes + "/" + id;
+await manager(history, "PATCH", { rationale: "禁止改写历史" }, null, 404);
+for (const [c, action] of [
+  [owner, "approve"], [reader, "approve"], [manager, "approve"], [peer, "reject"],
+  [owner, "start"], [owner, "check"], [peer, "accept"],
+]) {
+  await c(history + "/actions", "POST",
+    { action, revision: view.plan.revision, reason: "已下线的变更动作" }, randomUUID(), 404);
+}
+for (const action of ["retry-batch", "abandon-remaining"]) {
+  await manager(history + "/actions/" + action, "POST", { reason: "验证写入口已下线" }, randomUUID(), 404);
+}
+assert.deepEqual(await reader(history), view);
+assert.deepEqual(await reader(changes), [view.plan]);
+const outside = await manager("/system/environments", "POST",
+  { name: "历史隔离验证-" + tag, class: "development" }, null, 201);
+const other = "/environments/" + outside.id;
+assert.deepEqual(await manager(other + "/changes"), []);
+await manager(other + "/changes/" + id, "GET", undefined, null, 404);
+await reader(other + "/changes", "GET", undefined, null, 404);
+assert.equal((await reader(releases)).length, 2);
+console.log("PASS Z7 writes 404, authorized history unchanged, read-only release 403, production name missing/wrong 422, duplicate nodes 400, replay 200, changed intent 409, two synthetic HTTP receipts");
 const inv = p + "/inventory",
   doInv = (cl, b, k = randomUUID(), code = 200) =>
     cl(
@@ -272,44 +207,41 @@ await doInv(owner, { ...specAsset, attrs: { owner: 35 } }, randomUUID(), 400);
 const assetkey = randomUUID(),
   asset = (await doInv(owner, specAsset, assetkey)).id;
 assert.equal((await doInv(owner, specAsset, assetkey)).id, asset);
-const r1 = (await doInv(owner, { action: "request.create", asset })).id;
-const r2 = (await doInv(peer, { action: "request.create", asset })).id;
-await doInv(
-  peer,
-  { action: "request.assign", id: r2, revision: 1 },
-  randomUUID(),
-  403,
-);
-const transitions = await Promise.allSettled([
-  doInv(manager, { action: "request.assign", id: r1, revision: 1 }),
-  doInv(manager, { action: "request.assign", id: r2, revision: 1 }),
-]);
-assert.equal(transitions.filter((x) => x.status === "fulfilled").length, 1);
-assert.match(
-  transitions.find((x) => x.status === "rejected").reason.message,
-  /409/,
-);
-const assigned = transitions[0].status === "fulfilled" ? r1 : r2,
-  free = assigned === r1 ? r2 : r1;
-await doInv(
-  manager,
-  { action: "asset.retire", id: asset, revision: 1 },
-  randomUUID(),
-  409,
-);
-await doInv(manager, { action: "request.return", id: assigned, revision: 2 });
-await doInv(manager, { action: "request.reject", id: free, revision: 1 });
+await doInv(owner, { ...specAsset, action: "asset.update", id: asset, revision: 1, key: "other" }, randomUUID(), 409);
+// Z4 directly assigns the asset. Race the two registrations, then inspect the unique winner.
+const register = { action: "request.create", asset };
+await doInv(reader, register, randomUUID(), 403);
+const transitions = await Promise.allSettled([doInv(owner, register), doInv(peer, register)]);
+assert.equal(transitions.filter(x => x.status === "fulfilled").length, 1);
+assert.equal(transitions.find(x => x.status === "rejected").reason.status, 409);
+const winner = transitions.findIndex(x => x.status === "fulfilled");
+const assigned = transitions[winner].value.id;
+const usage = async () => (await reader(inv)).requests.filter(x => x.asset === asset);
+const held = await usage();
+assert.equal(held.length, 1);
+assert.equal(held[0].id, assigned);
+assert.equal(held[0].requester, [requester.id, reviewer.id][winner]);
+assert.equal(held[0].state, "assigned");
+assert.equal(held[0].revision, 1);
+await doInv(owner, { action: "request.assign", id: assigned, revision: 1 }, randomUUID(), 403);
+await doInv(manager, { action: "request.reject", id: assigned, revision: 1 }, randomUUID(), 409);
+await doInv(manager, { action: "asset.retire", id: asset, revision: 1 }, randomUUID(), 409);
+await doInv(reader, { action: "request.return", id: assigned, revision: 1 }, randomUUID(), 403);
+await doInv([owner, peer][winner], { action: "request.return", id: assigned, revision: 1 });
+const returned = (await usage())[0];
+assert.equal(returned.id, assigned);
+assert.equal(returned.revision, 2);
+assert.equal(returned.state, "returned");
+await doInv(manager, { action: "request.return", id: assigned, revision: 1 }, randomUUID(), 409);
 await doInv(manager, { action: "asset.retire", id: asset, revision: 1 });
 const snapshot = await reader(inv);
 assert.equal(snapshot.assets.find((x) => x.id === asset).retired, true);
 assert.equal((await reader(inv + "/" + asset + "/history")).length, 2);
-await owner(
-  p + "/changes",
-  "POST",
-  { ...spec, name: "退役节点复用" },
-  randomUUID(),
-  400,
-);
+console.log("PASS direct registrations 200/409", assigned, "returned, retired", asset);
+const retired = await owner(releases, "POST", { ...input, name: "退役节点复用" }, randomUUID(), 422);
+assert.match(retired.error.message, /已退服/);
+assert.ok(retired.error.message.includes(nodes[0].id));
+assert.equal((await reader(releases)).length, jobs.length);
 assert.ok(Array.isArray((await reader(p + "/operations")).items));
 const wf = p + "/workflows";
 const fmt = {
@@ -357,14 +289,21 @@ await owner(
   null,
   201,
 );
-const fkey = randomUUID(),
-  arg = { template: def.id, revision: 1, changes: { verify: id } },
-  runId = (await owner(wf + "/runs", "POST", arg, fkey, 201)).id;
+// Even an administrator cannot attach a valid change from another environment.
+const foreignDef = await manager(other + "/workflows/templates", "POST", { spec: fmt }, null, 201);
+await manager(other + "/workflows/runs", "POST",
+  { template: foreignDef.id, revision: 1, changes: { verify: id } }, randomUUID(), 400);
+const fkey = randomUUID();
+const arg = { template: def.id, revision: 1, changes: { verify: id }, confirmEnvironment: environment.name };
+await requireConfirmation(owner, wf + "/runs", arg, environment);
+await reader(wf + "/runs", "POST", arg, randomUUID(), 403);
+await owner(wf + "/runs", "POST", { ...arg, changes: { verify: randomUUID() } }, randomUUID(), 400);
+const runId = (await owner(wf + "/runs", "POST", arg, fkey, 201)).id;
 assert.equal((await owner(wf + "/runs", "POST", arg, fkey)).id, runId);
 const endpoint = wf + "/runs/" + runId;
-async function waitForFlow(check) {
+async function waitForFlow(check, path = endpoint) {
   for (let i = 0; i < 80; i++) {
-    const d = await reader(endpoint);
+    const d = await reader(path);
     if (check(d)) return d;
     await new Promise((r) => setTimeout(r, 220));
   }
@@ -373,10 +312,10 @@ async function waitForFlow(check) {
 await waitForFlow((d) =>
   d.steps.some((s) => s.key === "start" && s.state === "waiting"),
 );
-await owner(
+await reader(
   endpoint + "/actions",
   "POST",
-  { action: "approve", key: "start", reason: "发起人不能审批自己的编排" },
+  { action: "approve", key: "start", reason: "只读成员不能确认编排" },
   null,
   403,
 );
@@ -385,6 +324,8 @@ await peer(endpoint + "/actions", "POST", {
   key: "start",
   reason: "审核验收标准与输入",
 });
+await peer(endpoint + "/actions", "POST",
+  { action: "approve", key: "start", reason: "已确认的步骤不能重放" }, null, 409);
 await waitForFlow((d) =>
   d.steps.some((s) => s.key === "done" && s.state === "waiting"),
 );
@@ -395,35 +336,37 @@ await peer(endpoint + "/actions", "POST", {
 });
 const terminal = await waitForFlow((d) => d.run.state === "succeeded");
 assert.equal(terminal.run.revision, 1);
+assert.equal(terminal.run.owner, requester.id);
+assert.equal(terminal.steps.find(s => s.key === "verify").changeId, id);
+assert.deepEqual(terminal.events.filter(e => e.action === "approve").map(e => e.actor),
+  [reviewer.name, reviewer.name]);
 assert.equal(terminal.steps.filter((s) => s.state === "succeeded").length, 3);
 const rejectedId = (
   await owner(
     wf + "/runs",
     "POST",
-    { template: def.id, revision: 2, changes: {} },
+    { template: def.id, revision: 2, changes: {}, confirmEnvironment: environment.name },
     randomUUID(),
     201,
   )
 ).id;
-for (let i = 0; i < 45; i++) {
-  const d = await reader(wf + "/runs/" + rejectedId);
-  if (d.steps[0].state === "waiting") break;
-  await new Promise((r) => setTimeout(r, 200));
-}
-await peer(wf + "/runs/" + rejectedId + "/actions", "POST", {
+// Z4 also permits the operator who started a workflow to decide a checkpoint, with a reason.
+const rejectedPath = wf + "/runs/" + rejectedId;
+await waitForFlow(d => d.steps[0].state === "waiting", rejectedPath);
+await owner(rejectedPath + "/actions", "POST", { action: "reject", key: "replace" }, null, 422);
+await owner(rejectedPath + "/actions", "POST", {
   action: "reject",
   key: "replace",
-  reason: "验收门禁驳回",
+  reason: "隔离验收驳回",
 });
-let rejected = false;
-for (let i = 0; i < 45; i++) {
-  if ((await reader(wf + "/runs/" + rejectedId)).run.state === "failed") {
-    rejected = true;
-    break;
-  }
-  await new Promise((r) => setTimeout(r, 200));
-}
-assert.ok(rejected);
+const rejectedFlow = await waitForFlow(d => d.run.state === "failed", rejectedPath);
+assert.equal(rejectedFlow.run.revision, 2);
+assert.equal(rejectedFlow.run.owner, requester.id);
+assert.equal(rejectedFlow.steps[0].state, "failed");
+const rejection = rejectedFlow.events.find(e => e.action === "reject");
+assert.equal(rejection.actor, requester.name);
+assert.equal(rejection.reason, "隔离验收驳回");
+console.log("PASS linked workflow", runId, "history", id, "foreign history blocked, rejection", rejectedId);
 const settings = p + "/settings",
   mut = (c, b, k = randomUUID(), code = 200) =>
     c(settings + "/commands", "POST", b, k, code);
@@ -516,20 +459,19 @@ const green = await manager(
   null,
   201,
 );
-await owner(
-  p + "/releases",
-  "POST",
-  {
-    name: "保护环境校验",
-    application: "guard-check",
-    environment: custom,
-    artifactId: art.id,
-    configVersionId: snap,
-    nodeIds: [green.id],
-  },
-  randomUUID(),
-  409,
-);
+const protectedInput = {
+  name: "保护环境校验",
+  application: "guard-check",
+  environment: custom,
+  artifactId: art.id,
+  configVersionId: snap,
+  nodeIds: [green.id],
+  confirmEnvironment: environment.name,
+};
+await requireConfirmation(owner, releases, protectedInput, environment);
+await owner(releases, "POST", { ...protectedInput, confirmEnvironment: custom }, randomUUID(), 422);
+const protectedJob = await owner(releases, "POST", protectedInput, randomUUID(), 201);
+assert.equal((await owner(releases + "/" + protectedJob.id + "/cancel", "POST", {})).status, "cancelled");
 await mut(manager, {
   action: "app",
   slug: "retired-app",
@@ -548,6 +490,7 @@ await owner(
   "POST",
   {
     name: "归档应用校验",
+    confirmEnvironment: environment.name,
     application: "retired-app",
     environment: "staging",
     artifactId: art.id,
@@ -569,13 +512,21 @@ assert.ok(
 );
 await mut(manager, { action: "app", slug: "limited", name: "受限应用" });
 const policyURI = "/system" + p + "/apps/limited/access";
-const grant = await manager(policyURI);
-const actorID = (await owner("/session")).id;
-await manager(policyURI, "PUT", {
-  revision: grant.revision,
-  restricted: true,
-  users: [],
-});
+await manager(policyURI, "GET", undefined, null, 404);
+await manager(policyURI, "PUT", { restricted: true, users: [requester.id] }, null, 404);
+const memberURI = "/system" + p + "/members/" + requester.id;
+// Role changes keep the latest active session, whose effective level must change immediately.
+async function changeMembership(previous, level) {
+  const current = client();
+  await current("/login", "POST", { username: requester.username, password: userpass });
+  assert.equal((await current("/session")).id, requester.id);
+  if (level) assert.equal((await manager(memberURI, "PUT", { level })).level, level);
+  else assert.equal((await manager(memberURI, "DELETE")).ok, true);
+  await previous("/session", "GET", undefined, null, 401);
+  assert.equal((await current("/session")).id, requester.id);
+  console.log("PASS membership", level ?? "removed", "old session 401, current session 200");
+  return current;
+}
 const manifest = {
   name: "受限发布",
   application: "limited",
@@ -583,24 +534,33 @@ const manifest = {
   artifactId: art.id,
   configVersionId: promoted,
   nodeIds: [staging.id],
+  confirmEnvironment: environment.name,
 };
-await owner(p + "/releases", "POST", manifest, randomUUID(), 403);
-let policy = await manager(policyURI);
-await manager(policyURI, "PUT", {
-  revision: policy.revision,
-  restricted: true,
-  users: [actorID],
-});
-const issued = await owner(
+const downgraded = await changeMembership(owner, "read");
+assert.deepEqual(await downgraded(history), view);
+await downgraded(releases, "POST", manifest, randomUUID(), 403);
+await downgraded(memberURI, "PUT", { level: "operate" }, null, 404);
+const authorized = await changeMembership(downgraded, "operate");
+const issued = await authorized(
   p + "/releases",
   "POST",
   manifest,
   randomUUID(),
   201,
 );
-await owner(p + "/releases/" + issued.id + "/cancel", "POST", {});
+const cancel = releases + "/" + issued.id + "/cancel";
+await reader(cancel, "POST", {}, null, 403);
+assert.equal((await authorized(cancel, "POST", {})).status, "cancelled");
+const removed = await changeMembership(authorized, null);
+await removed(changes, "GET", undefined, null, 404);
+await removed(history, "GET", undefined, null, 404);
+await removed(releases, "POST", manifest, randomUUID(), 404);
+assert.deepEqual(await reader(history), view);
 const journal = await reader(p + "/releases/" + issued.id + "/events");
 assert.ok(journal.items.length);
+assert.equal(journal.items.at(-1).status, "cancelled");
+assert.equal(journal.next, journal.latest);
+assert.equal(journal.hasMore, false);
 assert.equal(
   (await reader(p + "/releases/" + issued.id + "/events?after=" + journal.next))
     .items.length,
@@ -612,28 +572,53 @@ assert.ok(page1.next);
 const page2 = await reader(
   p + "/releases?paged=1&limit=1&before=" + encodeURIComponent(page1.next),
 );
+assert.equal(page2.items.length, 1);
+assert.equal(page1.items[0].id, issued.id);
+assert.equal(page2.items[0].id, protectedJob.id);
 assert.notEqual(page1.items[0].id, page2.items[0].id);
 const totals = await reader(p + "/overview?days=7&timezone=Asia%2FTokyo");
-assert.ok(totals.total >= 3);
+// U01 keeps all-time release counts separate from the daily independent executions.
+const published = await reader(releases);
+assert.equal(totals.total, 4);
+assert.equal(totals.active, 0);
+assert.equal(totals.total, published.length);
+assert.deepEqual(published.map(r => r.id).sort(), [...jobs, protectedJob.id, issued.id].sort());
+const records = await reader(p + "/executions");
+const expected = [
+  ...jobs.map(job => [job, "release", "succeeded"]),
+  [protectedJob.id, "release", "cancelled"],
+  [issued.id, "release", "cancelled"],
+  [runId, "workflow_run", "succeeded"],
+  [rejectedId, "workflow_run", "failed"],
+];
+assert.equal(records.total, expected.length);
+assert.deepEqual(records.items.map(r => [r.id, r.type, r.status]).sort(), expected.sort());
 assert.equal(totals.days.length, 7);
-assert.equal(
-  totals.total,
-  totals.days.reduce((sum, b) => sum + b.total, 0),
-);
+assert.equal(totals.timezone, "Asia/Tokyo");
+assert.equal(new Set(totals.days.map(d => d.day)).size, 7);
+const dayOf = new Intl.DateTimeFormat("sv-SE", { timeZone: totals.timezone });
+for (const day of totals.days) {
+  const rows = records.items.filter(r => dayOf.format(new Date(r.startedAt)) === day.day);
+  assert.equal(day.total, rows.length);
+  assert.equal(day.done, rows.filter(r => r.status === "succeeded").length);
+  assert.equal(day.failed, rows.filter(r => r.status === "failed").length);
+}
+assert.equal(totals.days.reduce((sum, b) => sum + b.total, 0), records.total);
+console.log("PASS U01 releases=4 active=0 independent=6 succeeded=3 cancelled=2 failed=1 days=7");
 await reader(p + "/audit/page?limit=2", "GET", undefined, undefined, 403);
 assert.ok((await peer(p + "/audit/page?limit=2")).hasMore);
 console.log(
-  "PASS application grant denial and grant activation, terminal feed cursor, keyset release pages, full-project chart counts and audit paging",
+  "PASS retired app grants 404, membership downgrade, activation and revocation, invalidated sessions, release cancellation, terminal feed cursor, keyset release pages, full-project chart counts and audit paging",
 );
 console.log(
   "PASS protected environments, immutable parameter snapshots, cross-environment promotion, stale writes, application lifecycle and scoped API metrics",
 );
 console.log(
-  "PASS immutable workflow revisions, graph cycle rejection, stale writes, independent checkpoint review, change dependency, idempotent runs and rejection",
+  "PASS immutable workflow revisions, graph cycle rejection, stale writes, read-only denial and peer checkpoint confirmation, change dependency, idempotent runs and rejection",
 );
 console.log(
   "PASS typed asset schema, topology cycles and tree scope, immutable external ID, exclusive concurrent allocation, retirement rules, asset history and monitoring",
 );
 console.log(
-  "PASS production admission, independent review, viewer separation, idempotency, stale revision, isolated canary batches, actual task receipts and acceptance history",
+  "PASS Z7 history retained after membership revocation, direct releases reconciled",
 );
