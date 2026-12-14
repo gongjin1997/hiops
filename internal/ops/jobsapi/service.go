@@ -4,11 +4,13 @@
 package jobsapi
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -120,14 +122,78 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	reg(httpx.RouteSpec{Method: "DELETE", Pattern: base + "/accounts/{id}", Permission: perm.PermOpsAccountWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", OperationID: "deleteOpsAccount", Summary: "删除执行账号"}, s.handleDeleteAccount)
 }
 
+func decodeOpsJobRequest(w http.ResponseWriter, r *http.Request, dst any) bool {
+	if r.Body == nil {
+		httpx.FailField(w, "body", "请求体须为有效的 JSON 对象")
+		return false
+	}
+	dec := json.NewDecoder(r.Body)
+	var raw json.RawMessage
+	if err := dec.Decode(&raw); err != nil {
+		httpx.FailField(w, "body", "请求体须为有效的 JSON 对象")
+		return false
+	}
+	var extra json.RawMessage
+	if err := dec.Decode(&extra); err != io.EOF {
+		httpx.FailField(w, "body", "请求体不能包含多余内容")
+		return false
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		httpx.FailField(w, "body", "请求体须为有效的 JSON 对象")
+		return false
+	}
+	if err := json.Unmarshal(trimmed, dst); err != nil {
+		var typeErr *json.UnmarshalTypeError
+		if errors.As(err, &typeErr) && strings.TrimSpace(typeErr.Field) != "" {
+			httpx.FailField(w, typeErr.Field, "字段类型无效")
+			return false
+		}
+		httpx.FailField(w, "body", "请求体须为有效的 JSON 对象")
+		return false
+	}
+	return true
+}
+
+func validateOpsHosts(fe *httpx.FieldErrors, hosts []string) {
+	if len(hosts) == 0 {
+		fe.Add("hosts", "请至少选择一台目标主机")
+		return
+	}
+	valid := 0
+	hasBlank := false
+	for _, h := range hosts {
+		if strings.TrimSpace(h) == "" {
+			hasBlank = true
+		} else {
+			valid++
+		}
+	}
+	if valid == 0 {
+		fe.Add("hosts", "请至少选择一台目标主机")
+		return
+	}
+	if hasBlank {
+		fe.Add("hosts", "目标主机列表不能包含空白主机名")
+	}
+}
+
 func (s *Service) handleFileDispatch(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.ProjectAuth(w, r, "operator")
 	if !ok {
 		return
 	}
 	var req FileDispatchRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Hosts) == 0 || strings.TrimSpace(req.Path) == "" {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "目标主机（hosts）与目标路径（path）必填")
+	if !decodeOpsJobRequest(w, r, &req) {
+		return
+	}
+	var fe httpx.FieldErrors
+	validateOpsHosts(&fe, req.Hosts)
+	if strings.TrimSpace(req.Path) == "" {
+		fe.Add("path", "请填写目标文件路径")
+	}
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	envID := r.PathValue("project")
@@ -187,8 +253,16 @@ func (s *Service) handleExecuteCommand(w http.ResponseWriter, r *http.Request) {
 		Policy             execution.StepPolicy `json:"policy"`
 		ConfirmEnvironment string               `json:"confirmEnvironment"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Hosts) == 0 || strings.TrimSpace(req.ScriptDigest) == "" {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "目标主机（hosts）与已登记脚本摘要（scriptDigest）必填")
+	if !decodeOpsJobRequest(w, r, &req) {
+		return
+	}
+	var fe httpx.FieldErrors
+	validateOpsHosts(&fe, req.Hosts)
+	if strings.TrimSpace(req.ScriptDigest) == "" {
+		fe.Add("scriptDigest", "请填写已登记脚本摘要")
+	}
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	envID := r.PathValue("project")
@@ -238,8 +312,16 @@ func (s *Service) handleFileCollect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req FileCollectRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Hosts) == 0 || strings.TrimSpace(req.Path) == "" {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "目标主机（hosts）与待收集路径（path）必填")
+	if !decodeOpsJobRequest(w, r, &req) {
+		return
+	}
+	var fe httpx.FieldErrors
+	validateOpsHosts(&fe, req.Hosts)
+	if strings.TrimSpace(req.Path) == "" {
+		fe.Add("path", "请填写待收集文件路径")
+	}
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	envID := r.PathValue("project")
@@ -426,5 +508,3 @@ func (s *Service) recordEnvAudit(ctx context.Context, envID string, actor httpx.
 		Detail:       detail,
 	})
 }
-
-var _ = errors.New
