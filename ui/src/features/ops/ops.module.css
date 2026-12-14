@@ -6,3 +6,17 @@
 .selectShort { width: 9rem; }
 .mono { font-family: var(--hi-font-family-code); font-size: var(--hi-font-size-sm); }
 .dates { width: 21rem; }
+
+.accountName, .accountNote { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.accountNote, .accountFooter { font-size: var(--hi-font-size-sm); color: var(--hi-color-text-tertiary); }
+.accountNote { margin-left: auto; max-width: 40%; }
+.accountFooter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--hi-space-8);
+  padding: var(--hi-space-4) var(--hi-space-8);
+  border-top: 1px solid var(--hi-color-split);
+}
+.accountError { font-size: var(--hi-font-size-sm); color: var(--hi-color-error); }

@@ -11,12 +11,11 @@ import { HostPicker, TargetHostList } from "@/components/HostPicker/HostPicker";
 import { Descriptions } from "@/components/Info/Info";
 import { Grid, HStack, Label, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
-import { useConfirm } from "@/components/Overlay/Confirm";
+import { useMe } from "@/lib/auth";
 import { AsideSection, FormColumns } from "@/components/Overlay/Forms";
 import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
-import { useAction } from "@/lib/query/action";
-import { enc } from "@/lib/request/client";
-import { dispatchOpsFile, useExecutionAccounts } from "../api";
+import { useAccountJob } from "../JobAccount";
+import { dispatchOpsFile } from "../api";
 import { isValidAbsolutePath, parseOctalMode } from "../util";
 import s from "../ops.module.css";
 
@@ -24,40 +23,39 @@ const D = msg.ops.dispatch;
 
 export function DispatchPage() {
   const env = useRequiredEnvId();
+  const user = useMe().data?.user.id;
+  return <DispatchForm key={JSON.stringify([user, env])} env={env} />;
+}
+
+function DispatchForm({ env }: { env: string }) {
   const { env: envObj } = useCurrentEnvironment();
   const prod = productionConfirmMeta(envObj, env);
   const navigate = useNavigate();
-  const confirm = useConfirm();
   const { message } = AntdApp.useApp();
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [name, setName] = useState("");
   const [hosts, setHosts] = useState<string[]>([]);
   const [path, setPath] = useState("");
-  const [executeUser, setExecuteUser] = useState<string | undefined>(undefined);
   const [group, setGroup] = useState("");
   const [mode, setMode] = useState("0644");
   const [content, setContent] = useState("");
 
-  const accounts = useExecutionAccounts(env);
-
-  const submit = useAction(
-    (confirmEnvironment?: string) =>
+  const job = useAccountJob(env, {
+    dirty: !!name || !!hosts.length || !!path || !!group || mode !== "0644" || !!content,
+    success: D.submitted,
+    send: (executeUser, confirmEnvironment) =>
       dispatchOpsFile(env, {
         name: name.trim() || undefined,
         hosts,
         path: path.trim(),
         content,
-        executeUser: executeUser || undefined,
+        executeUser,
         group: group.trim() || undefined,
         mode: parseOctalMode(mode),
         confirmEnvironment,
       }),
-    {
-      success: D.submitted,
-      onSuccess: (run) => navigate(envHref(env, `ops/runs/${enc(run.id)}`)),
-    },
-  );
+  });
 
   const handleLoadFile = async (file: File | undefined) => {
     if (!file) return;
@@ -75,17 +73,19 @@ export function DispatchPage() {
       void message.error(D.needPath);
       return;
     }
-    if (prod.isProd) {
-      await confirm({
-        title: D.prodConfirmTitle(path.trim()),
-        content: D.prodConfirmBody,
-        okText: D.submit,
-        ...prod.confirmProps,
-        onOk: () => submit.mutateAsync(prod.confirmEnvironment),
-      });
-      return;
-    }
-    await submit.mutateAsync(undefined);
+    await job.start({
+      title: prod.isProd ? D.prodConfirmTitle(path.trim()) : D.confirmTitle(path.trim()),
+      content: <VStack gap={8}>
+        <Descriptions columns={1} items={[
+          { label: D.owner, value: job.username || D.defaultAccount },
+          { label: D.group, value: group.trim() || D.defaultGroup },
+        ]} />
+        {D.overwriteNote}
+      </VStack>,
+      okText: D.submit,
+      warning: true,
+      ...prod.confirmProps,
+    }, prod.confirmEnvironment);
   };
 
   return (
@@ -101,7 +101,7 @@ export function DispatchPage() {
                   items={[
                     { label: D.path, value: path.trim() ? <Mono>{path.trim()}</Mono> : D.asideNoPath, span: "all" },
                     { label: D.mode, value: <Mono>{mode}</Mono> },
-                    { label: D.account, value: executeUser || D.defaultAccount },
+                    { label: D.owner, value: job.username || D.defaultAccount },
                     { label: D.group, value: group.trim() || D.defaultGroup },
                     { label: D.size, value: content ? D.sizeValue(content.split("\n").length, new Blob([content]).size) : D.emptyContent },
                   ]}
@@ -147,14 +147,8 @@ export function DispatchPage() {
             <Grid cols={2}>
               <VStack gap={4}>
                 <Label optional>{D.account}</Label>
-                <Select
-                  allowClear
-                  showSearch
-                  optionFilterProp="label"
-                  value={executeUser}
-                  onChange={setExecuteUser}
-                  options={(accounts.data ?? []).map((a) => ({ value: a.username, label: `${a.name} (${a.username})` }))}
-                />
+                {job.field}
+                <span className={s.muted}>{msg.ops.accountChoice.owner}</span>
               </VStack>
               <VStack gap={4}>
                 <Label optional>{D.group}</Label>
@@ -177,7 +171,7 @@ export function DispatchPage() {
       </CardBody>
       <CardFoot>
         <Button onClick={() => navigate(envHref(env, "ops/runs"))}>{msg.common.cancel}</Button>
-        <Button type="primary" loading={submit.isPending} onClick={() => void handleSubmit()}>
+        <Button type="primary" loading={job.busy} disabled={job.blocked} onClick={() => void handleSubmit()}>
           {D.submit}
         </Button>
       </CardFoot>

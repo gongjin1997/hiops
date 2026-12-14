@@ -40,6 +40,12 @@ func init() {
 				},
 			},
 		},
+		Operations: map[string]openapi.OperationOverride{
+			"GET /environments/{project}/ops/accounts/candidates": {
+				Summary:         "查询本环境执行账号候选列表",
+				QueryParameters: accountCandidateQueryParams(),
+			},
+		},
 	})
 }
 
@@ -104,12 +110,13 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	}
 	base := "/environments/{project}/ops"
 
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/file-dispatch", Permission: perm.PermOpsDispatchExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "ops", OperationID: "dispatchOpsFile", Summary: "经统一执行内核向目标主机分发文件"}, s.handleFileDispatch)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/file-dispatch", Permission: perm.PermOpsDispatchExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "ops", OperationID: "dispatchOpsFile", Summary: "经统一执行内核向目标主机分发文件", Request: FileDispatchRequest{}}, s.handleFileDispatch)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/commands", Permission: perm.PermOpsCommandExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "ops", OperationID: "executeOpsCommand", Summary: "经统一执行内核在目标主机执行已批准脚本命令"}, s.handleExecuteCommand)
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/file-collect", Permission: perm.PermOpsCollectExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "ops", OperationID: "collectOpsFile", Summary: "发起目标主机文件反向收集作业"}, s.handleFileCollect)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/file-collect", Permission: perm.PermOpsCollectExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "ops", OperationID: "collectOpsFile", Summary: "发起目标主机文件反向收集作业", Request: FileCollectRequest{}}, s.handleFileCollect)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/jobs", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", OperationID: "listOpsJobs", Summary: "查询统一执行内核的运维作业记录"}, s.handleListOpsJobs)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/accounts", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", OperationID: "listOpsAccounts", Summary: "查询执行账号列表（凭据脱敏）"}, s.handleListAccounts)
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/accounts", Permission: perm.PermOpsAccountWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "ops", OperationID: "createOpsAccount", Summary: "新建执行账号（凭据加密存储）"}, s.handleCreateAccount)
+	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: base + "/accounts/candidates", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", OperationID: "listOpsAccountCandidates", Summary: "查询本环境执行账号候选列表", Response: AccountCandidateListResponse{}}, s.handleListAccountCandidates)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/accounts", Permission: perm.PermOpsAccountWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "ops", OperationID: "createOpsAccount", Summary: "新建执行账号（凭据加密存储）", Request: CreateOpsAccountRequest{}}, s.handleCreateAccount)
 	reg(httpx.RouteSpec{Method: "DELETE", Pattern: base + "/accounts/{id}", Permission: perm.PermOpsAccountWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", OperationID: "deleteOpsAccount", Summary: "删除执行账号"}, s.handleDeleteAccount)
 }
 
@@ -118,17 +125,7 @@ func (s *Service) handleFileDispatch(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var req struct {
-		Name               string               `json:"name"`
-		Hosts              []string             `json:"hosts"`
-		Path               string               `json:"path"`
-		Content            string               `json:"content"`
-		ExecuteUser        string               `json:"executeUser"`
-		Group              string               `json:"group"`
-		Mode               int                  `json:"mode"`
-		Policy             execution.StepPolicy `json:"policy"`
-		ConfirmEnvironment string               `json:"confirmEnvironment"`
-	}
+	var req FileDispatchRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Hosts) == 0 || strings.TrimSpace(req.Path) == "" {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "目标主机（hosts）与目标路径（path）必填")
 		return
@@ -161,7 +158,7 @@ func (s *Service) handleFileDispatch(w http.ResponseWriter, r *http.Request) {
 			Name:         name,
 			ExecutorType: "sendFile",
 			Input:        inp,
-			Policy:       req.Policy,
+			Policy:       req.Policy.toExecutionPolicy(),
 		}},
 	})
 	if err != nil {
@@ -240,11 +237,7 @@ func (s *Service) handleFileCollect(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var req struct {
-		Name  string   `json:"name"`
-		Hosts []string `json:"hosts"`
-		Path  string   `json:"path"`
-	}
+	var req FileCollectRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Hosts) == 0 || strings.TrimSpace(req.Path) == "" {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "目标主机（hosts）与待收集路径（path）必填")
 		return
@@ -348,13 +341,7 @@ func (s *Service) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var req struct {
-		Name        string `json:"name"`
-		Username    string `json:"username"`
-		AuthKind    string `json:"authKind"`
-		Secret      string `json:"secret"`
-		Description string `json:"description"`
-	}
+	var req CreateOpsAccountRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" || strings.TrimSpace(req.Username) == "" {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "账号名称（name）与系统用户名（username）必填")
 		return

@@ -11,12 +11,12 @@ import { HostPicker, TargetHostList } from "@/components/HostPicker/HostPicker";
 import { Descriptions } from "@/components/Info/Info";
 import { Grid, Label, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
-import { useConfirm } from "@/components/Overlay/Confirm";
+import { useMe } from "@/lib/auth";
 import { AsideSection, FormColumns } from "@/components/Overlay/Forms";
 import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { errorText, useAction } from "@/lib/query/action";
-import { enc } from "@/lib/request/client";
-import { executeOpsCommand, precheckOpsScript, useExecutionAccounts, useOpsScripts, type ScriptPrecheckResult } from "../api";
+import { useAccountJob } from "../JobAccount";
+import { executeOpsCommand, precheckOpsScript, useOpsScripts, type ScriptPrecheckResult } from "../api";
 import { scriptCodeLanguage } from "../util";
 import s from "../ops.module.css";
 
@@ -24,15 +24,18 @@ const M = msg.ops.commands;
 
 export function CommandsPage() {
   const env = useRequiredEnvId();
+  const user = useMe().data?.user.id;
+  return <CommandsForm key={JSON.stringify([user, env])} env={env} />;
+}
+
+function CommandsForm({ env }: { env: string }) {
   const { env: envObj } = useCurrentEnvironment();
   const prod = productionConfirmMeta(envObj, env);
   const navigate = useNavigate();
-  const [sp] = useSearchParams();
-  const confirm = useConfirm();
+  const [sp, setSp] = useSearchParams();
   const { message } = AntdApp.useApp();
 
   const scriptsQuery = useOpsScripts(env);
-  const accountsQuery = useExecutionAccounts(env);
 
   const approvedScripts = useMemo(
     () => (scriptsQuery.data ?? []).filter((sc) => sc.status === "approved" && !sc.digestMismatch),
@@ -42,8 +45,15 @@ export function CommandsPage() {
   const [name, setName] = useState("");
   const [scriptId, setScriptId] = useState(() => sp.get("scriptId") ?? "");
   const [hosts, setHosts] = useState<string[]>([]);
-  const [executeUser, setExecuteUser] = useState<string | undefined>(undefined);
   const [timeout, setTimeoutVal] = useState(300);
+
+  // 脚本仓库的预选只在进入时使用，避免切换环境时沿用地址中的同名脚本。
+  useEffect(() => {
+    if (!sp.has("scriptId")) return;
+    const rest = new URLSearchParams(sp);
+    rest.delete("scriptId");
+    setSp(rest, { replace: true });
+  }, [sp, setSp]);
 
   const selectedScript = approvedScripts.find((sc) => sc.id === scriptId);
 
@@ -61,8 +71,11 @@ export function CommandsPage() {
   }, [scriptId, hostsKey]);
   const canPrecheck = !!scriptId && hosts.length > 0;
 
-  const submit = useAction(
-    (confirmEnvironment?: string) => {
+  const job = useAccountJob(env, {
+    bound: selectedScript?.executeUser,
+    dirty: !!name || !!scriptId || !!hosts.length || timeout !== 300,
+    success: M.submitted,
+    send: (executeUser, confirmEnvironment) => {
       if (!selectedScript) return Promise.reject(new Error(M.needScript));
       return executeOpsCommand(env, {
         name: name.trim() || undefined,
@@ -70,16 +83,12 @@ export function CommandsPage() {
         scriptName: selectedScript.scriptName,
         scriptDigest: selectedScript.sha256,
         scriptType: selectedScript.type || "shell",
-        executeUser: executeUser || selectedScript.executeUser || undefined,
+        executeUser,
         timeout,
         confirmEnvironment,
       });
     },
-    {
-      success: M.submitted,
-      onSuccess: (run) => navigate(envHref(env, `ops/runs/${enc(run.id)}`)),
-    },
-  );
+  });
 
   const handleSubmit = async () => {
     if (!selectedScript) {
@@ -90,17 +99,12 @@ export function CommandsPage() {
       void message.error(M.needHosts);
       return;
     }
-    if (prod.isProd) {
-      await confirm({
-        title: M.prodConfirmTitle(selectedScript.scriptName),
-        content: M.prodConfirmBody,
-        okText: M.submit,
-        ...prod.confirmProps,
-        onOk: () => submit.mutateAsync(prod.confirmEnvironment),
-      });
-      return;
-    }
-    await submit.mutateAsync(undefined);
+    await job.start(prod.isProd ? {
+      title: M.prodConfirmTitle(selectedScript.scriptName),
+      content: M.prodConfirmBody,
+      okText: M.submit,
+      ...prod.confirmProps,
+    } : undefined, prod.confirmEnvironment);
   };
 
   return (
@@ -117,7 +121,7 @@ export function CommandsPage() {
                     items={[
                       { label: M.script, value: selectedScript.scriptName, span: "all" },
                       { label: M.scriptType, value: selectedScript.type || "shell" },
-                      { label: M.account, value: executeUser || selectedScript.executeUser || M.defaultAccount },
+                      { label: M.account, value: job.username || M.defaultAccount },
                       { label: M.timeout, value: M.seconds(timeout) },
                       { label: M.digest, value: <CopyText value={selectedScript.sha256} /> },
                     ]}
@@ -137,7 +141,7 @@ export function CommandsPage() {
               <AsideSection
                 title={M.precheck}
                 extra={
-                  <Button size="small" disabled={!canPrecheck} loading={precheck.isPending} onClick={() => void precheck.mutateAsync()}>
+                  <Button size="small" disabled={!canPrecheck} loading={precheck.isPending} onClick={() => precheck.mutate()}>
                     {checked ? M.precheckAgain : M.precheckRun}
                   </Button>
                 }
@@ -193,15 +197,8 @@ export function CommandsPage() {
 
             <Grid cols={2}>
               <VStack gap={4}>
-                <Label optional>{M.account}</Label>
-                <Select
-                  allowClear
-                  showSearch
-                  optionFilterProp="label"
-                  value={executeUser}
-                  onChange={setExecuteUser}
-                  options={(accountsQuery.data ?? []).map((a) => ({ value: a.username, label: `${a.name} (${a.username})` }))}
-                />
+                <Label optional={!selectedScript?.executeUser?.trim()}>{M.account}</Label>
+                {job.field}
               </VStack>
               <VStack gap={4}>
                 <Label required>{M.timeout}</Label>
@@ -213,7 +210,7 @@ export function CommandsPage() {
       </CardBody>
       <CardFoot>
         <Button onClick={() => navigate(envHref(env, "ops/runs"))}>{msg.common.cancel}</Button>
-        <Button type="primary" loading={submit.isPending} onClick={() => void handleSubmit()}>
+        <Button type="primary" loading={job.busy} disabled={job.blocked} onClick={() => void handleSubmit()}>
           {M.submit}
         </Button>
       </CardFoot>

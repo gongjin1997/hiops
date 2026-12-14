@@ -1,5 +1,6 @@
 // 运维作业分组 API 与 React Query 封装（直连 /api/v1/environments/{env}/{ops/*,executions*,artifacts*}）。
 import { useQuery } from "@tanstack/react-query";
+import type { AccountCandidateListResponse } from "@/api/schema";
 import { api, apiUrl, enc, itemsOf, newIdempotencyKey } from "@/lib/request/client";
 import { envApi } from "@/lib/env";
 import type { RecordType } from "@/lib/executions/links";
@@ -227,6 +228,13 @@ export const uploadSoftwarePackage = (env: string, name: string, version: string
 export const softwareDownloadUrl = (env: string, id: string) => apiUrl(envApi(env, `/artifacts/${enc(id)}/download`));
 
 // ───────────── 执行账号 ─────────────
+
+// 候选 id 是执行用户名。账号管理列表的 id 是记录主键，不能混用。
+export function readAccountCandidates(env: string, q: string, cursor: string, signal: AbortSignal) {
+  return api.get<AccountCandidateListResponse>(envApi(env, "/ops/accounts/candidates"), {
+    query: { q, limit: 20, cursor }, signal,
+  });
+}
 
 export interface ExecutionAccount {
   id: string;
