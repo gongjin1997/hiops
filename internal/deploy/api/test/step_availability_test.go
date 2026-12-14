@@ -359,6 +359,16 @@ func TestU02ExcludedTemplateTypesPostgres(t *testing.T) {
 	}
 	writeFixture(t, db, `INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t',$1,$2)`, tpl.ID, raw)
 	rejectDeployment(t, h, db, base+"/stacks", map[string]string{"templateId": tpl.ID}, issues...)
+
+	// Run groups must reject the same unavailable steps once each, too.
+	var group deployapi.RunGroupRecord
+	h.API(http.MethodPost, base+"/run-groups", deployapi.RunGroupRecord{
+		Name: "存量步骤组合", Members: []deployapi.RunGroupMember{{TemplateID: tpl.ID}},
+	}, http.StatusCreated, &group)
+	for i := range issues {
+		issues[i].field = "members[0]." + issues[i].field
+	}
+	rejectDeployment(t, h, db, base+"/run-groups/"+group.ID+"/execute", nil, issues...)
 }
 
 func TestU02ContainerEnvironmentPostgres(t *testing.T) {
@@ -379,7 +389,9 @@ func TestU02ContainerEnvironmentPostgres(t *testing.T) {
 	h.API(http.MethodPost, base+"/stacks", body, http.StatusAccepted, &stack)
 	h.API(http.MethodPost, base+"/stacks/"+stack.ID+"/actions/cancel", nil, http.StatusOK, nil)
 	steps[1].Config["envId"] = other.ID
-	h.API(http.MethodPut, base+"/templates/"+tpl.ID, deployapi.TemplateRecord{Steps: steps}, http.StatusOK, nil)
+	// Update only the steps. Sending a zero-value TemplateRecord would set
+	// version to an explicit empty string, which is not a valid version.
+	h.API(http.MethodPut, base+"/templates/"+tpl.ID, map[string]any{"steps": steps}, http.StatusOK, nil)
 	mismatch := stepIssue{"steps[1].config.envId", 1, execution.ExecutorDescriptor{UnavailableReason: "当前环境"}}
 	rejectDeployment(t, h, db, base+"/stacks", body, mismatch)
 	var group deployapi.RunGroupRecord

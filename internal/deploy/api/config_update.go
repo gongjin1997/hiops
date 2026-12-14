@@ -154,7 +154,11 @@ func (s *Service) deploymentSpecs(r *http.Request, builder stepContext, fields *
 	if err != nil {
 		return nil, err
 	}
-	s.prepareAPISpecs(r, builder, fields, tpl, member, prefix, specs)
+	// specs already rejected each unavailable API step. Preparing it again
+	// would add an unrelated ownership error for an unbound legacy template.
+	if a.byType[execution.APICallType].Available {
+		s.prepareAPISpecs(r, builder, fields, tpl, member, prefix, specs)
+	}
 	var allowed bool
 	var tokenID string
 	for i := range tpl.Steps {
