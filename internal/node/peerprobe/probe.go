@@ -20,8 +20,28 @@ const peerProbePermitPath = "/nodes/{source}/peer-permits"
 const peerProbeStatusPath = "/peer-probes/{id}"
 
 func (s *Service) RegisterAPI(m *http.ServeMux) {
-	s.registerEnvironmentAlias(m, "PUT", peerProbePermitPath, perm.PermNodeAgentWrite, s.changePeerProbePermit)
-	s.registerEnvironmentAlias(m, "DELETE", peerProbePermitPath, perm.PermNodeAgentWrite, s.changePeerProbePermit)
+	httpx.RegisterEnvAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:     "PUT",
+		Pattern:    peerProbePermitPath,
+		Permission: perm.PermNodeAgentWrite,
+		Scope:      httpx.ScopeEnvironment,
+		EnvParam:   "project",
+		Tag:        "node",
+		Summary:    "授予节点间连通性探测许可",
+		Request:    PeerProbePermitRequest{},
+		Response:   PeerProbePermitView{},
+	}, s.changePeerProbePermit)
+	httpx.RegisterEnvAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:     "DELETE",
+		Pattern:    peerProbePermitPath,
+		Permission: perm.PermNodeAgentWrite,
+		Scope:      httpx.ScopeEnvironment,
+		EnvParam:   "project",
+		Tag:        "node",
+		Summary:    "撤销节点间连通性探测许可",
+		Request:    PeerProbePermitRequest{},
+		Response:   PeerProbePermitView{},
+	}, s.changePeerProbePermit)
 	s.registerEnvironmentAlias(m, "GET", peerProbeStatusPath, perm.PermNodeAgentRead, s.readPeerProbe)
 	s.handleAgentRoute(m, "POST", agentproto.PeerProbeClaimPath, s.claimPeerProbe)
 	s.handleAgentRoute(m, "POST", agentproto.PeerProbeResultPath+"{id}", s.reportPeerProbe)
@@ -32,16 +52,14 @@ func (s *Service) changePeerProbePermit(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	var input struct {
-		Target string `json:"targetNode"`
-		Port   int    `json:"port"`
-	}
-	if !httpx.Decode(w, r, &input) {
+	input, fe, skip, ok := decodePeerProbePermitRequest(w, r)
+	if !ok {
 		return
 	}
 	source, project := r.PathValue("source"), r.PathValue("project")
-	if source == input.Target || !agentproto.ValidPeerProbeTarget(input.Target) || !agentproto.ValidPeerProbeTarget(source) || input.Port < 1 || input.Port > 65535 {
-		httpx.Fail(w, 422, "节点连接许可无效")
+	validatePeerProbePermitRequest(&fe, source, &input, skip)
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	ctx := r.Context()
@@ -60,11 +78,11 @@ func (s *Service) changePeerProbePermit(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if r.Method == http.MethodDelete {
-		_, err = tx.ExecContext(ctx, "DELETE FROM node_peer_permits WHERE project_id=$1 AND source_node=$2 AND target_node=$3 AND target_port=$4", project, source, input.Target, input.Port)
+		_, err = tx.ExecContext(ctx, "DELETE FROM node_peer_permits WHERE project_id=$1 AND source_node=$2 AND target_node=$3 AND target_port=$4", project, source, input.TargetNode, input.Port)
 	} else {
 		var address string
 		err = tx.QueryRowContext(ctx, `SELECT coalesce(t.address,'') FROM node_agents s JOIN node_agents t ON t.project_id=s.project_id
- WHERE s.project_id=$1 AND s.id=$2 AND t.id=$3 AND s.disabled_at IS NULL AND t.disabled_at IS NULL FOR SHARE OF s,t`, project, source, input.Target).Scan(&address)
+ WHERE s.project_id=$1 AND s.id=$2 AND t.id=$3 AND s.disabled_at IS NULL AND t.disabled_at IS NULL FOR SHARE OF s,t`, project, source, input.TargetNode).Scan(&address)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && net.ParseIP(address) == nil {
 			httpx.Fail(w, 404, "当前环境没有两个已登记且可用的节点")
 			return
@@ -72,11 +90,11 @@ func (s *Service) changePeerProbePermit(w http.ResponseWriter, r *http.Request) 
 		if err == nil {
 			_, err = tx.ExecContext(ctx, `INSERT INTO node_peer_permits(project_id,source_node,target_node,target_port,target_address,created_by)
  VALUES($1,$2,$3,$4,$5::inet,$6) ON CONFLICT(project_id,source_node,target_node,target_port)
- DO UPDATE SET target_address=excluded.target_address,created_by=excluded.created_by,created_at=clock_timestamp()`, project, source, input.Target, input.Port, address, actor.ID)
+ DO UPDATE SET target_address=excluded.target_address,created_by=excluded.created_by,created_at=clock_timestamp()`, project, source, input.TargetNode, input.Port, address, actor.ID)
 		}
 	}
 	if err == nil {
-		err = auditpkg.Record(ctx, tx, project, actor.ID, "node.peer.permit."+r.Method, source+"/"+input.Target)
+		err = auditpkg.Record(ctx, tx, project, actor.ID, "node.peer.permit."+r.Method, source+"/"+input.TargetNode)
 	}
 	if err == nil {
 		err = tx.Commit()
@@ -85,7 +103,12 @@ func (s *Service) changePeerProbePermit(w http.ResponseWriter, r *http.Request) 
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, 200, httpx.PortalInput{"sourceNode": source, "targetNode": input.Target, "port": input.Port, "enabled": r.Method == http.MethodPut})
+	httpx.WriteJSON(w, 200, PeerProbePermitView{
+		SourceNode: source,
+		TargetNode: input.TargetNode,
+		Port:       input.Port,
+		Enabled:    r.Method == http.MethodPut,
+	})
 }
 
 func (s *Service) readPeerProbe(w http.ResponseWriter, r *http.Request) {
