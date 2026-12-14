@@ -54,6 +54,10 @@ func (s *Service) startCollection(w http.ResponseWriter, r *http.Request, actor 
 	defer tx.Rollback()
 	p := collect.Plan{Hosts: req.Hosts, User: req.ExecuteUser, Path: req.Path, Confirm: req.ConfirmEnvironment}
 	err = p.Check(ctx, tx, env, actor.ID, s.CredentialKey, &fe)
+	if errors.Is(err, collect.ErrStorage) {
+		httpx.FailGate(w, 409, "文件收集存储不可用", []httpx.GateViolation{{Gate: "file_collect", Code: "storage_unavailable", Message: collect.ErrStorage.Error()}})
+		return
+	}
 	if errors.Is(err, collect.ErrDenied) {
 		httpx.FailGate(w, 409, "无法核验文件收集能力", []httpx.GateViolation{{Gate: "file_collect", Code: "collection_unavailable", Message: "节点必须支持当前账号及收发工作区核验，并已启用安全存储"}})
 		return

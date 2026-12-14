@@ -23,6 +23,7 @@ import (
 
 	"hiops/internal/delivery/kitting/oci"
 	"hiops/internal/delivery/wire"
+	"hiops/internal/environment/filestore"
 	"hiops/internal/iam/perm"
 	"hiops/internal/keyring"
 	"hiops/internal/objectstore"
@@ -178,7 +179,16 @@ func computeIntegrationStatus(configured, enabled bool, lastTestStatus string) (
 	}
 }
 
+func sealFileStore(ctx context.Context, scope string, cfg filestore.FileStoreConfig, c filestore.FileStoreCredentials, key string) ([]byte, []byte, error) {
+	config := map[string]any{"endpoint": cfg.Endpoint, "bucket": cfg.Bucket, "region": cfg.Region, "signatureVersion": cfg.SignatureVersion}
+	credentials := map[string]any{"accessKey": c.AccessKey, "secretKey": c.SecretKey}
+	return validateObjectStoreIntegration(ctx, scope, filestore.Kind, true, config, credentials, nil, nil, false, key)
+}
+
 func (s *Service) registerIntegrationCRUD(m *http.ServeMux) {
+	api := filestore.API{DB: s.controlDB(), IAM: s.IAM, Key: s.credentialKey, Seal: sealFileStore}
+	api.Register(func(spec httpx.RouteSpec, h http.HandlerFunc) { s.registerDeclared(m, spec, h) })
+
 	// Platform-level default integrations (系统管理 › 集成配置).
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/integrations", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.listPlatformIntegrations)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/integrations/{kind}", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.getPlatformIntegration)
@@ -809,7 +819,7 @@ func validateObjectStoreIntegration(
 			return nil, nil, errors.New("对象存储端点地址无效（须为 http 或 https 地址）")
 		}
 		purpose := outbound.Purpose{Name: "object-store", PlatformPurpose: "object_store"}
-		if scope == IntegrationScopePlatform {
+		if scope == IntegrationScopePlatform || kind == filestore.Kind {
 			// Platform-level registration itself becomes the trusted infrastructure endpoint
 			// (always-denied metadata addresses are still refused).
 			purpose.Registered = []string{cfg.Endpoint}
@@ -1331,6 +1341,18 @@ func PlatformRegisteredEndpoints(ctx context.Context, db *sql.DB, purpose string
 	}
 	switch purpose {
 	case "object_store":
+		// Only platform administrators can register these endpoints. Environment
+		// managers can select an existing entry but cannot supply a URL.
+		rows, err := db.QueryContext(ctx, `SELECT DISTINCT i.config->>'endpoint' FROM env_integrations i JOIN env_file_stores s USING(scope,kind) WHERE i.enabled AND i.kind=$1`, filestore.Kind)
+		if err == nil {
+			for rows.Next() {
+				var endpoint string
+				if rows.Scan(&endpoint) == nil && endpoint != "" {
+					out = append(out, endpoint)
+				}
+			}
+			rows.Close()
+		}
 		for _, kind := range []string{IntegrationKindObjectStore, IntegrationKindSoftwareObjectStore} {
 			row, ok, err := loadIntegrationRow(ctx, db, IntegrationScopePlatform, kind)
 			if err != nil || !ok || !row.enabled {

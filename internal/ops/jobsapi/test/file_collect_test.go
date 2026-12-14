@@ -125,6 +125,7 @@ func TestOpsCollectProductionPostgres(t *testing.T) {
 	local.WaitAgentsOnline(20 * time.Second)
 	account := sampleproduct.CurrentOSUser(t)
 	collectAccount(t, &local, account)
+	local.UseCollectionStore()
 	path := filepath.Join(node.ExchangeDir, local.EnvServer().LegacyAppID(), node.Environment, "collect")
 	payload := []byte("private-marker-verified")
 	if os.MkdirAll(path, 0700) != nil || os.WriteFile(filepath.Join(path, "report.txt"), payload, 0600) != nil {
@@ -305,6 +306,7 @@ func refreshCollection(t *testing.T, h *sampleproduct.ClusterHarness, id string)
 
 func TestOpsCollectPeerFilesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
+	h.UseCollectionStore()
 	a, b := newPeer(t, h, "sample-one"), newPeer(t, h, "sample-two")
 	acct := collectAccount(t, h, a.username)
 	run := peerRun(t, h, a.host, b.host)
@@ -336,7 +338,7 @@ func TestOpsCollectPeerFilesPostgres(t *testing.T) {
 	if err := h.DB.QueryRow(`SELECT count(*)=1 FROM audit_env_events WHERE project_id=$1 AND resource_id=$2 AND action='ops.file_collect.create'`, h.EnvID, run.ID).Scan(&safe); err != nil || !safe {
 		t.Fatal("unexpected acceptance audit count")
 	}
-	if err := db.QueryRow(`SELECT count(*)=2 AND bool_and(j.kind='pushfile' AND j.payload IS NOT NULL AND position('private-marker'::bytea in j.payload)=0)
+	if err := db.QueryRow(`SELECT count(*)=2 AND bool_and(j.kind='pushfile' AND j.payload IS NULL AND j.parameters->>'archivePin'<>'')
  AND NOT EXISTS(SELECT 1 FROM software_transfer_files) FROM ops_basic_jobs j WHERE starts_with(j.fingerprint,$1)`, collectionPrefix).Scan(&safe); err != nil || !safe {
 		t.Fatal("unsafe storage or replay created duplicates")
 	}
@@ -408,6 +410,7 @@ func collectionMember(t *testing.T, h *sampleproduct.ClusterHarness, name, level
 
 func TestOpsCollectFailedHostPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
+	h.UseCollectionStore()
 	a, b := newPeer(t, h, "success-host"), newPeer(t, h, "missing-host")
 	collectAccount(t, h, a.username)
 	run := peerRun(t, h, a.host, b.host)
@@ -462,6 +465,7 @@ func TestOpsCollectFailedHostPostgres(t *testing.T) {
 
 func TestOpsCollectInvalidationPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
+	h.UseCollectionStore()
 	peer := newPeer(t, h, "only-node")
 	collectAccount(t, h, peer.username)
 	operator := collectionMember(t, h, "collect-worker", "operate")
@@ -496,6 +500,7 @@ func TestOpsCollectInvalidationPostgres(t *testing.T) {
 
 func TestOpsCollectNoBypassPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
+	h.UseCollectionStore()
 	peer := newPeer(t, h, "cancel-test")
 	collectAccount(t, h, peer.username)
 	req := collectMap{"hosts": []string{peer.host}, "path": collectPath, "executeUser": peer.username}
@@ -519,6 +524,7 @@ func TestOpsCollectNoBypassPostgres(t *testing.T) {
 
 func TestOpsCollectDamagedArchivePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
+	backend := h.UseCollectionStore()
 	a, b := newPeer(t, h, "tamper-test"), newPeer(t, h, "retire-test")
 	collectAccount(t, h, a.username)
 	run := peerRun(t, h, a.host, b.host)
@@ -526,9 +532,11 @@ func TestOpsCollectDamagedArchivePostgres(t *testing.T) {
 	if a.file(t, wa, []byte("private-marker"), false) != 200 || b.file(t, wb, []byte("private-marker"), false) != 200 {
 		t.Fatal("upload failed")
 	}
-	if _, err := h.EnvDB().Exec(`UPDATE ops_basic_jobs SET payload=NULL WHERE fingerprint=$1`, collectionPrefix+wa.ID); err != nil {
+	var object string
+	if err := h.DB.QueryRow("SELECT object_key FROM ops_collection_objects WHERE env_id=$1 AND target_id=$2", h.EnvID, wa.ID).Scan(&object); err != nil {
 		t.Fatal(err)
 	}
+	backend.Replace(object, nil)
 	if got := a.file(t, wa, []byte("private-marker"), false); got != 409 {
 		t.Fatalf("receipt replay after archive loss HTTP %d", got)
 	}
@@ -582,6 +590,7 @@ func TestOpsCollectStaleAndForeignPostgres(t *testing.T) {
 
 func TestOpsCollectExpiredHandoffPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
+	h.UseCollectionStore()
 	a, b := newPeer(t, h, "late-claim"), newPeer(t, h, "late-upload")
 	collectAccount(t, h, a.username)
 	run := peerRun(t, h, a.host, b.host)
@@ -667,6 +676,7 @@ func submitRealCollection(t *testing.T, h *sampleproduct.ClusterHarness, file st
 
 func TestOpsCollectRealAgentsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 2)
+	h.UseCollectionStore()
 	user := sampleproduct.CurrentOSUser(t)
 	hosts := h.AgentNames()
 	req := collectMap{"hosts": hosts, "path": collectPath, "executeUser": user}
@@ -708,7 +718,7 @@ func TestOpsCollectRealAgentsPostgres(t *testing.T) {
 		}
 		var bound bool
 		if err := h.EnvDB().QueryRow(`SELECT j.requester=$1 AND t.receipt->>'fileUser'=$2 AND j.digest=$3 AND t.status='success'
-  AND t.transport='agent' AND t.lease_hash IS NOT NULL AND t.finished_at IS NOT NULL AND t.node_name=$4 AND j.payload IS NOT NULL AND position('private-marker'::bytea in j.payload)=0
+  AND t.transport='agent' AND t.lease_hash IS NOT NULL AND t.finished_at IS NOT NULL AND t.node_name=$4 AND j.payload IS NULL AND j.parameters->>'archivePin'<>''
   FROM ops_basic_jobs j JOIN ops_basic_targets t ON t.job=j.job WHERE t.id=$5`, run.Actor, user, result.SHA256, target.TargetKey, target.ID).Scan(&bound); err != nil || !bound {
 			t.Fatal("missing authenticated agent receipt or sealed bytes")
 		}

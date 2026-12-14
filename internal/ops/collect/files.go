@@ -15,16 +15,15 @@ import (
 	"hiops/internal/audit"
 	"hiops/internal/execution"
 	"hiops/internal/keyring"
-	"hiops/internal/software"
 )
 
 // The basic target and kernel target share the same random ID. No lookup
 // by filename, display name or "latest matching host" is allowed.
 type binding struct {
 	Env, App, Run, Step, Target, Job, Actor, Node, Host, Credential string
-	Current, Status, Digest                                         string
+	Current, Status, Digest, Pin                                    string
 	Size                                                            int64
-	Timely, Valid, Cancel, Verified                                 bool
+	Timely, Valid, Cancel, Verified, Legacy                         bool
 	Expires                                                         time.Time
 	Plan                                                            Plan
 }
@@ -33,6 +32,9 @@ func lookup(ctx context.Context, tx *sql.Tx, env, id string) (binding, error) {
 	b := binding{Env: env, Target: id}
 	var raw []byte
 	err := tx.QueryRowContext(ctx, `SELECT o.appid,r.id,s.id,j.job,r.actor,t.node_id,t.node_name,t.credential_hash,k.status,t.status,s.input_json,
+ coalesce(j.parameters->>'archivePin',''),
+ coalesce(NOT jsonb_exists(j.parameters,'archivePin') AND EXISTS (SELECT 1 FROM store_schema_versions v
+ WHERE v.version=178 AND o.created_date<v.applied_at AND j.deadline<=v.applied_at+interval '150 seconds'),false),
  coalesce(j.digest,''),coalesce(j.size_bytes,0),j.deadline>clock_timestamp(),t.cancel_requested_at IS NOT NULL,
  coalesce(t.finished_at,j.deadline),
  coalesce(t.receipt->'success'='true'::jsonb AND t.receipt->>'sha256'=j.digest AND t.receipt->>'fileUser'=j.parameters->>'user',false),
@@ -50,12 +52,12 @@ func lookup(ctx context.Context, tx *sql.Tx, env, id string) (binding, error) {
  AND j.fingerprint=$4 AND j.kind='pushfile' AND t.transport='agent'
  AND o.created_by='execution-kernel' AND j.parameters->>'path'=s.input_json->>'path' AND j.parameters->>'user'=s.input_json->>'executeUser'
  FOR UPDATE OF j`, id, env, execution.OpsCollectType, Prefix+id).Scan(&b.App, &b.Run, &b.Step, &b.Job, &b.Actor, &b.Node, &b.Host, &b.Credential, &b.Current, &b.Status, &raw,
-		&b.Digest, &b.Size, &b.Timely, &b.Cancel, &b.Expires, &b.Verified, &b.Valid)
+		&b.Pin, &b.Legacy, &b.Digest, &b.Size, &b.Timely, &b.Cancel, &b.Expires, &b.Verified, &b.Valid)
 	if err != nil {
 		return b, err
 	}
 	b.Expires = b.Expires.Add(Retention)
-	if json.Unmarshal(raw, &b.Plan) != nil || b.App != b.Plan.App {
+	if json.Unmarshal(raw, &b.Plan) != nil || b.App != b.Plan.App || (b.Pin == "" && !b.Legacy) {
 		return b, ErrDenied
 	}
 	return b, nil
@@ -105,11 +107,14 @@ func AllowReplay(r *http.Request, tx *sql.Tx, key, env, app, id, digest string) 
 
 func (b binding) owner() string {
 	data, _ := json.Marshal([]string{b.Env, b.App, b.Run, b.Step, b.Target, b.Job, b.Node, b.Actor, b.Plan.Account, b.Plan.User, b.Plan.Path, b.Host})
+	if b.Pin != "" {
+		return Prefix + string(data) + "/" + b.Pin
+	}
 	return Prefix + string(data)
 }
 
-// Receive uses the existing file service's private temporary stream. Seal
-// the archive under this job only, never publish a legacy transfer pathname.
+// Receive keeps the bounded single-file contract. Do not stage plaintext
+// in SQL or expose the storage locator to the node.
 func Receive(r *http.Request, tx *sql.Tx, key, env, app, id, digest string, complete func(agentproto.OperationResult) error) error {
 	ctx := r.Context()
 	if r.ContentLength == 0 || r.ContentLength > agentproto.CollectionMaxBytes {
@@ -118,12 +123,9 @@ func Receive(r *http.Request, tx *sql.Tx, key, env, app, id, digest string, comp
 	if err := VerifyAgent(r, tx, env, app, id, "running"); err != nil {
 		return err
 	}
-	if err := software.StageStream(ctx, tx, io.LimitReader(r.Body, agentproto.CollectionMaxBytes+1), r.ContentLength); err != nil {
+	body, err := io.ReadAll(io.LimitReader(r.Body, agentproto.CollectionMaxBytes+1))
+	if err != nil || (r.ContentLength >= 0 && int64(len(body)) != r.ContentLength) {
 		return ErrDenied
-	}
-	var body []byte
-	if err := tx.QueryRowContext(ctx, `SELECT coalesce(string_agg(contents,''::bytea ORDER BY n),''::bytea) FROM pg_temp.hiops_incoming_parts`).Scan(&body); err != nil {
-		return err
 	}
 	sum := sha256.Sum256(body)
 	if len(body) == 0 || len(body) > agentproto.CollectionMaxBytes || hex.EncodeToString(sum[:]) != digest {
@@ -140,11 +142,28 @@ func Receive(r *http.Request, tx *sql.Tx, key, env, app, id, digest string, comp
 	if err != nil {
 		return ErrDenied
 	}
+	if !b.Legacy {
+		if err = b.upload(ctx, tx, key, sealed, digest); err != nil {
+			return err
+		}
+	}
 	// RefreshBasicJob clears transport buffers. Publish only after it has
 	// finished, in this same transaction, with no plaintext in receipts.
 	if err = complete(agentproto.OperationResult{Success: true, Message: "已核验受管文件", FileUser: b.Plan.User, SHA256: digest}); err != nil {
 		return err
 	}
+	if !b.Legacy {
+		// The transport finish time, not the admission deadline, starts the 24 h window.
+		var saved string
+		if err = tx.QueryRowContext(ctx, `UPDATE ops_collection_objects o SET expires_at=t.finished_at+interval '24 hours'
+         FROM ops_basic_targets t WHERE o.env_id=$1 AND o.job=$2 AND o.target_id=$3
+         AND t.id=o.target_id AND t.job=o.job AND t.status='success' RETURNING o.job`, env, b.Job, b.Target).Scan(&saved); err != nil {
+			return err
+		}
+		return tx.QueryRowContext(ctx, `UPDATE ops_basic_jobs SET payload=NULL,digest=$2,size_bytes=$3
+ WHERE job=$1 AND deadline>clock_timestamp() RETURNING job`, b.Job, digest, len(body)).Scan(&saved)
+	}
+	// Only a job provably in flight at the v178 cutover retains its old owner and payload.
 	var saved string
 	return tx.QueryRowContext(ctx, `UPDATE ops_basic_jobs SET payload=$2,digest=$3,size_bytes=$4
  WHERE job=$1 AND deadline>clock_timestamp() RETURNING job`, b.Job, sealed, digest, len(body)).Scan(&saved)
@@ -161,7 +180,16 @@ func (b binding) read(ctx context.Context, tx *sql.Tx, key string) ([]byte, erro
 		return nil, ErrExpired
 	}
 	var sealed []byte
-	if err := tx.QueryRowContext(ctx, `SELECT payload FROM ops_basic_jobs WHERE job=$1 AND payload IS NOT NULL AND octet_length(payload)<=$2`, b.Job, agentproto.CollectionMaxBytes+4096).Scan(&sealed); err != nil {
+	if !b.Legacy {
+		loc, err := b.location(ctx, tx, key)
+		if err != nil {
+			return nil, err
+		}
+		sealed, err = loc.fetch(ctx)
+		if err != nil {
+			return nil, ErrDenied
+		}
+	} else if err := tx.QueryRowContext(ctx, `SELECT payload FROM ops_basic_jobs WHERE job=$1 AND payload IS NOT NULL AND octet_length(payload)<=$2`, b.Job, agentproto.CollectionMaxBytes+4096).Scan(&sealed); err != nil {
 		return nil, err
 	}
 	body, err := keyring.OpenBytes(key, b.owner(), sealed)

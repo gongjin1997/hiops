@@ -584,6 +584,7 @@ func u01CollectWithReceipt(t *testing.T, h *sampleproduct.ClusterHarness, envID 
 	local := *h
 	local.T = t
 	local.EnvID = envID
+	local.UseCollectionStore()
 	local.Agents = nil
 	local.StartRealAgents(1)
 	node := local.Agents[0]
@@ -647,7 +648,7 @@ func u01CollectWithReceipt(t *testing.T, h *sampleproduct.ClusterHarness, envID 
 	}
 	var linked bool
 	if err := envDB.QueryRow(`SELECT count(*)=1 AND bool_and(o.created_by='execution-kernel' AND t.id=$2 AND t.node_id=$3 AND t.status='success' AND t.transport='agent'
- AND t.finished_at IS NOT NULL AND t.receipt->>'sha256'=$4 AND t.receipt->>'fileUser'=$5 AND j.payload IS NOT NULL AND j.requester=$6)
+ AND t.finished_at IS NOT NULL AND t.receipt->>'sha256'=$4 AND t.receipt->>'fileUser'=$5 AND j.payload IS NULL AND j.parameters->>'archivePin'<>'' AND j.requester=$6)
  FROM ops_jobs o JOIN ops_basic_jobs j ON j.job=o.job_oid JOIN ops_basic_targets t ON t.job=j.job WHERE o.four_name=$1`, run.ID, target.ID, node.NodeID, output.SHA256, account, run.Actor).Scan(&linked); err != nil || !linked {
 		t.Fatal("missing kernel transport or live node receipt")
 	}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/environment/filestore"
 	"hiops/internal/exec"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
@@ -27,6 +28,7 @@ const (
 )
 
 var ErrDenied = errors.New("文件收集授权、目标或回执不可用")
+var ErrStorage = errors.New("请在集成配置中为本环境的文件收集选择可用对象存储")
 var ErrExpired = errors.New("文件收集下载已失效")
 
 func declares(r *http.Request, username string) bool {
@@ -95,12 +97,13 @@ func Scoped(ctx context.Context, tx *sql.Tx, env string, fn func() error) error 
 }
 
 type Plan struct {
-	Hosts   []string `json:"hosts"`
-	Path    string   `json:"path"`
-	User    string   `json:"executeUser"`
-	Account string   `json:"accountId"`
-	App     string   `json:"appId"`
-	Confirm string   `json:"confirmEnvironment,omitempty"`
+	storage filestore.Ref // resolved inside the admission transaction, never from JSON
+	Hosts   []string      `json:"hosts"`
+	Path    string        `json:"path"`
+	User    string        `json:"executeUser"`
+	Account string        `json:"accountId"`
+	App     string        `json:"appId"`
+	Confirm string        `json:"confirmEnvironment,omitempty"`
 }
 
 func authorized(ctx context.Context, tx *sql.Tx, env, actor string, p Plan) error {
@@ -138,7 +141,7 @@ func (p *Plan) Check(ctx context.Context, tx *sql.Tx, env, actor, key string, fi
 		return nil
 	}
 	if keyring.ValidateRequiredCredentialKey(key) != nil {
-		return ErrDenied
+		return ErrStorage
 	}
 	return Scoped(ctx, tx, env, func() error {
 		input := make([]exec.Target, len(p.Hosts))
@@ -169,6 +172,14 @@ func (p *Plan) Check(ctx context.Context, tx *sql.Tx, env, actor, key string, fi
 			}
 			p.App = app
 		}
-		return authorized(ctx, tx, env, actor, *p)
+		if err := authorized(ctx, tx, env, actor, *p); err != nil {
+			return err
+		}
+		ref, err := filestore.Selection(ctx, tx, env, key)
+		if err != nil {
+			return ErrStorage
+		}
+		p.storage = ref
+		return nil
 	})
 }

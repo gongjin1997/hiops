@@ -1,7 +1,7 @@
 // 环境详情（DESIGN.md 7.7，P3）：左栏对象面板 + 四组分区导航，右栏按选中分区渲染。
 import { useState } from "react";
 import { useParams } from "react-router";
-import { Button, Skeleton } from "antd";
+import { Button, Collapse, Skeleton } from "antd";
 import { msg } from "@/i18n";
 import { PageCard, Pane, SplitCard } from "@/components/Card/Card";
 import { NotFound } from "@/components/Guard/Guard";
@@ -17,6 +17,8 @@ import { useEnvIntegration, useSystemEnvironment, type SystemEnvironment } from 
 import { EnvApiCallSection, EnvDeliveryFilesSection, EnvK8sSection, clusterStatus } from "../sections/EnvApiK8sFilesSection";
 import { EnvDatabaseSection, type DatabaseAccess } from "../sections/EnvDatabaseSection";
 import D from "../databaseMessages.json";
+import { CollectionStorage, type StorageAccess } from "../fileStores/CollectionStorage";
+import L from "../fileStores/messages.json";
 import { EnvEditDrawer } from "../sections/EnvEditDrawer";
 import { EnvMembersSection } from "../sections/EnvMembersSection";
 import { EnvRegistrySection, EnvStorageSection } from "../sections/EnvRegistryStorageSection";
@@ -67,8 +69,28 @@ export function EnvironmentDatabasePage() {
   );
 }
 
-export function EnvironmentDetailPage({ database }: { database?: DatabaseAccess }) {
-  const { id = "", section = "basic" } = useParams();
+// Storage bindings use only the target environment's settings grants. Platform readers retain the original editor.
+export function EnvironmentStoragePage() {
+  const { id = "" } = useParams();
+  const nav = useNavigation(id);
+  const me = useMe();
+  const envs = useEnvironments();
+  const actor = me.data?.user.id;
+  const env = envs.data?.find(item => item.id === id);
+  const permissions = nav.data?.envPermissions ?? nav.data?.permissions ?? [];
+  const platform = (nav.data?.platformPermissions ?? nav.data?.permissions ?? []).includes("system.environment:read");
+  const access = actor && id && nav.data?.environmentId === id && permissions.includes("env.settings:read")
+    ? { actor, write: permissions.includes("env.settings:write") } : null;
+  const key = JSON.stringify([id, actor, access?.write]);
+  if (nav.isLoading || me.isLoading || envs.isLoading) return <PageCard><Skeleton active /></PageCard>;
+  if (nav.error || me.error || !actor) return <PageCard><ForbiddenState description={L.denied} /></PageCard>;
+  if (platform) return <EnvironmentDetailPage key={key} storage={access} />;
+  if (!env || envs.error || !access) return <PageCard><ForbiddenState description={L.denied} /></PageCard>;
+  return <PageCard className={s.integrationPane}><CollectionStorage key={key} standalone env={id} name={env.name} access={access} /></PageCard>;
+}
+
+export function EnvironmentDetailPage({ database, storage }: { database?: DatabaseAccess; storage?: StorageAccess | null }) {
+  const { id = "", section = storage === undefined ? "basic" : "storage" } = useParams();
   const envQuery = useSystemEnvironment(id);
   const env = envQuery.data;
   const cluster = useEnvIntegration(env && !envQuery.error ? env.id : "", "k8s_cluster");
@@ -130,13 +152,18 @@ export function EnvironmentDetailPage({ database }: { database?: DatabaseAccess 
           ]}
         />
       </Pane>
-      <Pane>
+      <Pane className={sec === "storage" ? s.integrationPane : undefined}>
         {sec === "basic" && <EnvBasicSection env={env} />}
         {sec === "members" && <EnvMembersSection envId={env.id} />}
         {sec === "targets" && <EnvTargetsSection envId={env.id} />}
         {sec === "apps" && <EnvAppsSection envId={env.id} />}
         {sec === "registry" && <EnvRegistrySection envId={env.id} />}
-        {sec === "storage" && <EnvStorageSection envId={env.id} />}
+        {sec === "storage" && env.id === id && (storage ? (
+          <>
+            <CollectionStorage env={id} name={env.name} access={storage} />
+            <Collapse ghost items={[{ key: "legacy", label: L.legacy, children: <EnvStorageSection envId={id} /> }]} />
+          </>
+        ) : <EnvStorageSection envId={id} />)}
         {database && env.id === id && <EnvDatabaseSection env={env} access={database} />}
         {sec === "apicall" && <EnvApiCallSection envId={env.id} />}
         {sec === "k8s" && <EnvK8sSection key={env.id} envId={env.id} query={cluster} />}

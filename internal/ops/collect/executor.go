@@ -34,6 +34,9 @@ type admissionKey struct{}
 // Admission is private to the authenticated ops POST. Templates, direct
 // execution requests and replayed JSON cannot mint another collection.
 func (p Plan) Create(ctx context.Context, tx *sql.Tx, svc *execution.Service, env, actor, subject, name string) (execution.Run, error) {
+	if p.storage.ID == "" {
+		return execution.Run{}, ErrStorage
+	}
 	data, err := json.Marshal(p)
 	if err != nil {
 		return execution.Run{}, err
@@ -81,11 +84,16 @@ func (Executor) ExpandTargets(ctx context.Context, r execution.ExpandRequest) ([
 // One existing pushfile job per target. Enqueue and execution admission share
 // a transaction. A job cannot be claimed until the kernel dispatches it.
 func (p Plan) enqueue(ctx context.Context, tx *sql.Tx, run execution.Run, t execution.Target) error {
-	work, err := json.Marshal(agentproto.OperationWork{User: p.User, Path: p.Path, Timeout: 120})
+	job, task := store.UID(), store.UID()
+	loc := location{Ref: p.storage, Object: "collect/" + store.UID()}
+	pin := loc.pin(run.EnvID, job, t.ID)
+	work, err := json.Marshal(struct {
+		agentproto.OperationWork
+		Pin string `json:"archivePin"`
+	}{agentproto.OperationWork{User: p.User, Path: p.Path, Timeout: 120}, pin})
 	if err != nil {
 		return err
 	}
-	job, task := store.UID(), store.UID()
 	// The overview counts the parent execution once. The transport actor
 	// identifies the kernel, while ops_basic_jobs.requester keeps the user.
 	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
@@ -94,6 +102,14 @@ func (p Plan) enqueue(ctx context.Context, tx *sql.Tx, run execution.Run, t exec
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
  VALUES($1,'pushfile',$2,$3,$4,clock_timestamp()+interval '150 seconds')`, job, work, run.Actor, Prefix+t.ID); err != nil {
+		return err
+	}
+	// Reserve before any external write. A failed PUT, lost reply or rolled
+	// back receipt still leaves the same exact object covered by retention.
+	var reserved string
+	if err = tx.QueryRowContext(ctx, `INSERT INTO ops_collection_objects(env_id,job,target_id,store_id,store_revision,object_key,archive_pin,expires_at)
+ SELECT $1,job,$3,$4,$5,$6,$7,deadline+interval '24 hours' FROM ops_basic_jobs WHERE job=$2 RETURNING job`,
+		run.EnvID, job, t.ID, loc.ID, loc.Revision, loc.Object, pin).Scan(&reserved); err != nil {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,timeout_second,created_date) VALUES($1,$2,'new','pushfile',1,120,now())`, task, job); err != nil {

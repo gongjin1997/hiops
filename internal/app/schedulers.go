@@ -22,6 +22,7 @@ import (
 	"hiops/internal/node/saltjob"
 	"hiops/internal/observe"
 	"hiops/internal/ops"
+	"hiops/internal/ops/collect"
 	"hiops/internal/release"
 	"hiops/internal/retention"
 	"hiops/internal/scheduler"
@@ -314,6 +315,9 @@ func (s *Server) runRetentionPurge(ctx context.Context, envs []string, now time.
 	var errs []error
 	if pErr != nil {
 		errs = append(errs, pErr)
+	}
+	if err := collect.PurgeExpired(ctx, s.DB, s.options.Delivery.CredentialKey, now, batchSize); err != nil {
+		errs = append(errs, err)
 	}
 	for _, envID := range envs {
 		if ctx.Err() != nil {

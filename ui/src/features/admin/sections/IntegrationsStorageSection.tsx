@@ -14,6 +14,7 @@ import {
   type IntegrationTestResult,
   type IntegrationView,
 } from "../api";
+import { ObjectStores } from "../fileStores/ObjectStores";
 import { integrationTone, parseLineList } from "../util";
 import s from "../admin.module.css";
 
@@ -43,6 +44,8 @@ export function IntegrationsStorageSection() {
 
   return (
     <div className={s.section}>
+      <ObjectStores />
+      <div className={s.divider} />
       <ObjectStoreEditor
         kind="object_store"
         title={I.storage.defaultTitle}

@@ -29,6 +29,7 @@ import (
 	"hiops/internal/deploy/stack"
 	"hiops/internal/environment"
 	"hiops/internal/environment/dbconn"
+	"hiops/internal/environment/filestore"
 	"hiops/internal/execution"
 	"hiops/internal/flow"
 	"hiops/internal/gateway"
@@ -251,6 +252,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 175, Name: "定时任务支持每周执行", DDL: flow.WeeklyScheduleSchema, PerEnvironment: false},
 		{Version: 176, Name: "平台通知渠道、环境绑定与异步投递", DDL: notification.Schema, PerEnvironment: false},
 		{Version: 177, Name: "环境数据库连接登记与已保存版本测试", DDL: dbconn.Schema, PerEnvironment: false},
+		{Version: 178, Name: "按环境与功能选用对象存储并冻结收集文件位置", DDL: filestore.Schema, PerEnvironment: false},
 	}
 }
 
