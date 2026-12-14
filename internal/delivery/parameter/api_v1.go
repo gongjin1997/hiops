@@ -689,6 +689,9 @@ func (a API) handleImportGlobal(w http.ResponseWriter, r *http.Request) {
 	}
 	for i := range req.Items {
 		sub := validateGlobalInput(project, &req.Items[i])
+		if strings.HasPrefix(req.Items[i].Value, wire.ProtectedGlobalPrefix) {
+			sub.Add("value", "参数值不能以系统保留的加密前缀开头，请填写原始值")
+		}
 		for _, itemErr := range sub.List() {
 			fe.Add(fmt.Sprintf("items[%d].%s", i, itemErr.Field), itemErr.Message)
 		}
@@ -1088,6 +1091,9 @@ func (a API) handleImportService(w http.ResponseWriter, r *http.Request) {
 	}
 	for i := range req.Items {
 		sub := validateServiceInput(project, &req.Items[i])
+		if strings.HasPrefix(req.Items[i].Value, wire.ProtectedGlobalPrefix) {
+			sub.Add("value", "参数值不能以系统保留的加密前缀开头，请填写原始值")
+		}
 		for _, itemErr := range sub.List() {
 			fe.Add(fmt.Sprintf("items[%d].%s", i, itemErr.Field), itemErr.Message)
 		}

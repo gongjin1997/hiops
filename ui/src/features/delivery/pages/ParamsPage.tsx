@@ -45,19 +45,28 @@ import {
   type ServiceParamItem,
   type SiteCertificate,
 } from "../api";
+import L from "../paramImport/messages.json";
+import { ParamImport } from "../paramImport/ParamImport";
 import { certStatusTone } from "../util";
 import { SpecEditor, type SpecDraft } from "../sections/SpecEditor";
 import s from "../delivery.module.css";
 
 const P = msg.delivery.params;
 const V = msg.delivery.versions;
+const encryptedValue = <><Tag>{L.savedEncrypted}</Tag> <Mono>{L.mask}</Mono></>;
+const historyValue = (value: string | undefined, sensitive: boolean) =>
+  !value ? msg.common.empty : sensitive ? encryptedValue : <Mono>{value}</Mono>;
 
 export function ParamsPage() {
   const env = useRequiredEnvId();
+  return <ParamsWorkspace key={env} env={env} />;
+}
+
+function ParamsWorkspace({ env }: { env: string }) {
   const { tab = "plan" } = useParams<{ tab?: string }>();
   const navigate = useNavigate();
   const perms = usePermissions(env);
-  const canWrite = perms.has("delivery.param:write");
+  const canWrite = !perms.error && perms.has("delivery.param:write");
   const confirm = useConfirm();
   const { modal } = App.useApp();
 
@@ -73,6 +82,8 @@ export function ParamsPage() {
   const dynamicGroups = useDynamicGroupOptions(env);
   const globalParams = useDeliveryGlobalParams(env, tab === "environment");
   const serviceParams = useDeliveryServiceParams(env, tab === "service");
+
+  const customParams = tab === "environment" ? globalParams : tab === "service" ? serviceParams : undefined;
 
   const [search, setSearch] = useState("");
   const [svcFilter, setSvcFilter] = useState<string | undefined>(undefined);
@@ -373,7 +384,7 @@ export function ParamsPage() {
       title: P.paramCols.value,
       render: (_, r) =>
         r.sensitive ? (
-          <StatusDot tone={r.hasValue ? "success" : "neutral"}>{r.hasValue ? P.sensitive : P.notSet}</StatusDot>
+          r.hasValue ? encryptedValue : <StatusDot tone="neutral">{P.notSet}</StatusDot>
         ) : r.value ? (
           <Mono>{r.value}</Mono>
         ) : (
@@ -420,11 +431,17 @@ export function ParamsPage() {
     { key: "k", title: P.paramCols.key, render: (_, r) => <Mono>{r.key}</Mono> },
     { key: "map", title: P.paramMapping, width: 150, dataIndex: "mapping" },
     {
+      key: "app",
+      title: P.paramScopeApp,
+      width: 112,
+      render: (_, r) => <Tag>{r.appid === "ALL" ? P.scopeAllEnvs : r.appid === env ? P.scopeCurrentEnv : r.appid}</Tag>,
+    },
+    {
       key: "val",
       title: P.paramCols.value,
       render: (_, r) =>
         r.sensitive ? (
-          <StatusDot tone={r.hasValue ? "success" : "neutral"}>{r.hasValue ? P.sensitive : P.notSet}</StatusDot>
+          r.hasValue ? encryptedValue : <StatusDot tone="neutral">{P.notSet}</StatusDot>
         ) : r.value ? (
           <Mono>{r.value}</Mono>
         ) : (
@@ -478,8 +495,8 @@ export function ParamsPage() {
     },
     { key: "k", title: P.historyCols.key, render: (_, r) => <Mono>{r.paramKey}</Mono> },
     { key: "act", title: P.historyCols.action, width: 84, render: (_, r) => <Tag>{P.historyAction[r.action] ?? r.action}</Tag> },
-    { key: "old", title: P.historyCols.oldValue, ellipsis: true, render: (_, r) => (r.oldValue ? <Mono>{r.oldValue}</Mono> : msg.common.empty) },
-    { key: "new", title: P.historyCols.newValue, ellipsis: true, render: (_, r) => (r.newValue ? <Mono>{r.newValue}</Mono> : msg.common.empty) },
+    { key: "old", title: P.historyCols.oldValue, ellipsis: true, render: (_, r) => historyValue(r.oldValue, r.sensitive) },
+    { key: "new", title: P.historyCols.newValue, ellipsis: true, render: (_, r) => historyValue(r.newValue, r.sensitive) },
     { key: "actor", title: P.historyCols.actor, width: 120, render: (_, r) => r.actorName || r.actorId || msg.common.empty },
   ];
 
@@ -559,7 +576,7 @@ export function ParamsPage() {
           />
           <DataTable<SiteCertificate> columns={certCols} data={certs.data ?? []} rowKey={(r) => r.id} query={certs} empty={{ title: msg.common.empty }} />
         </>
-      ) : !activeVersionId ? (
+      ) : !activeVersionId && !customParams ? (
         <CardBody>
           {versions.isLoading ? (
             <Skeleton active paragraph={{ rows: 6 }} />
@@ -592,23 +609,28 @@ export function ParamsPage() {
                   ]
                 : undefined
             }
-            updatedAt={plan.dataUpdatedAt}
+            updatedAt={Math.max(plan.dataUpdatedAt, customParams?.dataUpdatedAt ?? 0)}
             onRefresh={() => {
-              void plan.refetch();
+              if (activeVersionId) void plan.refetch();
               if (tab === "environment") void globalParams.refetch();
               if (tab === "service") void serviceParams.refetch();
             }}
             refreshing={plan.isFetching || globalParams.isFetching || serviceParams.isFetching}
-            tools={versionPicker}
+            tools={activeVersionId ? versionPicker : undefined}
             actions={
-              canWrite && (tab === "environment" || tab === "service") ? (
-                <Button
-                  type="primary"
-                  icon={<Plus size={15} />}
-                  onClick={() => openNewCustomParam(tab === "environment" ? "global" : "service")}
-                >
-                  {P.addParam}
-                </Button>
+              canWrite && customParams ? (
+                <>
+                  <ParamImport key={tab} env={env} kind={tab === "environment" ? "global" : "service"}
+                    existing={customParams.data} unavailable={!!customParams.error}
+                    onImported={() => { setSearch(""); setSvcFilter(undefined); }} />
+                  <Button
+                    type="primary"
+                    icon={<Plus size={15} />}
+                    onClick={() => openNewCustomParam(tab === "environment" ? "global" : "service")}
+                  >
+                    {P.addParam}
+                  </Button>
+                </>
               ) : undefined
             }
           />
@@ -677,29 +699,31 @@ export function ParamsPage() {
 
           {(tab === "environment" || tab === "service") && (
             <>
-              <DataTable<ParamValueView>
-                columns={paramCols}
-                data={mergedParams}
-                rowKey={(r) => `${r.scope}:${r.service ?? ""}:${r.key}`}
-                query={plan}
-                empty={{ title: P.empty }}
-              />
-              {tab === "environment" && filteredGlobalParams.length > 0 && (
-                <DataTable<GlobalParamItem>
-                  columns={globalCols}
-                  data={filteredGlobalParams}
-                  rowKey={(r) => r.id}
-                  query={globalParams}
-                  empty={{ title: msg.common.empty }}
+              {activeVersionId && (
+                <DataTable<ParamValueView>
+                  columns={paramCols}
+                  data={mergedParams}
+                  rowKey={(r) => `${r.scope}:${r.service ?? ""}:${r.key}`}
+                  query={plan}
+                  empty={{ title: P.empty }}
                 />
               )}
-              {tab === "service" && filteredServiceParams.length > 0 && (
+              {tab === "environment" && (!activeVersionId || filteredGlobalParams.length > 0 || !!globalParams.error) && (
+                <DataTable<GlobalParamItem>
+                  columns={globalCols}
+                  data={globalParams.data && filteredGlobalParams}
+                  rowKey={(r) => r.id}
+                  query={globalParams}
+                  empty={{ title: L.emptyList }}
+                />
+              )}
+              {tab === "service" && (!activeVersionId || filteredServiceParams.length > 0 || !!serviceParams.error) && (
                 <DataTable<ServiceParamItem>
                   columns={serviceParamCols}
-                  data={filteredServiceParams}
+                  data={serviceParams.data && filteredServiceParams}
                   rowKey={(r) => r.id}
                   query={serviceParams}
-                  empty={{ title: msg.common.empty }}
+                  empty={{ title: L.emptyList }}
                 />
               )}
             </>
