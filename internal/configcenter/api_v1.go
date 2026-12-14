@@ -287,6 +287,40 @@ ORDER BY sequence DESC LIMIT 200`, labelID)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
 }
 
+// Lock the authorized row before merging a blank edit or numbering history.
+// Legacy ordinary parameters may be owned through their label. A stored
+// sensitive value always requires the item's own application binding.
+func lockConfigItem(ctx context.Context, tx *sql.Tx, id, appID, envID string) (bool, string, error) {
+	var sensitive bool
+	var labelID string
+	err := tx.QueryRowContext(ctx, `SELECT coalesce(i.payload->'sensitive'='true'::jsonb,false),
+ coalesce(i.payload->>'labelId',i.payload->>'confId','')
+ FROM config_items i WHERE i.id=$1
+ AND (i.payload->>'appId'=$2 OR (
+   coalesce(i.payload->>'appId','')='' AND NOT (i.payload ? 'secretEncB64')
+   AND EXISTS (SELECT 1 FROM config_labels l WHERE l.id=i.payload->>'confId' AND l.payload->>'appId'=$2)))
+ AND coalesce(i.payload->>'envId',$3)=$3 AND coalesce(i.payload->>'environmentId',$3)=$3
+ AND coalesce(i.payload->>'projectId',$3)=$3
+ AND coalesce(i.payload->>'id',$1)=$1 AND coalesce(i.payload->>'paramsId',$1)=$1
+ AND NOT EXISTS (SELECT 1 FROM config_labels l
+   WHERE l.id IN (i.payload->>'confId',i.payload->>'labelId')
+   AND l.payload->>'appId' IS DISTINCT FROM $2)
+ FOR UPDATE OF i`, id, appID, envID).Scan(&sensitive, &labelID)
+	return sensitive, labelID, err
+}
+
+func itemWriteError(w http.ResponseWriter, err error) {
+	var sqlErr interface{ SQLState() string }
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		httpx.Fail(w, http.StatusNotFound, "配置项不存在")
+	case errors.As(err, &sqlErr) && sqlErr.SQLState() == "40001":
+		httpx.Fail(w, http.StatusConflict, "配置项已被修改，请刷新后重试")
+	default:
+		httpx.InternalError(w, err)
+	}
+}
+
 func (a V1API) handleUpsertItem(w http.ResponseWriter, r *http.Request) {
 	actor, ok := a.ProjectAuth(w, r, "operator")
 	if !ok {
@@ -299,12 +333,12 @@ func (a V1API) handleUpsertItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		LabelID     string `json:"labelId"`
-		Key         string `json:"key"`
-		Value       string `json:"value"`
-		SecretValue string `json:"secretValue"`
-		Sensitive   bool   `json:"sensitive"`
-		Description string `json:"description"`
+		LabelID     *string `json:"labelId"`
+		Key         string  `json:"key"`
+		Value       string  `json:"value"`
+		SecretValue string  `json:"secretValue"`
+		Sensitive   *bool   `json:"sensitive"`
+		Description string  `json:"description"`
 	}
 	if !httpx.DecodeLimit(w, r, &in, 64<<10) {
 		return
@@ -314,15 +348,58 @@ func (a V1API) handleUpsertItem(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "配置项键名（key）必填")
 		return
 	}
+	// A blank sensitive edit must see the latest committed replacement.
+	// Reject an overlapping replacement if the row changes while it waits.
+	blank := in.SecretValue == "" && in.Value == ""
+	opts := &sql.TxOptions{Isolation: sql.LevelReadCommitted}
+	if r.Method == http.MethodPut && (!blank || (in.Sensitive != nil && !*in.Sensitive)) {
+		opts.Isolation = sql.LevelRepeatableRead
+	}
+	tx, err := envDB.BeginTx(r.Context(), opts)
+	if err != nil {
+		itemWriteError(w, err)
+		return
+	}
+	defer tx.Rollback()
+
 	id := strings.TrimSpace(r.PathValue("id"))
 	status := http.StatusOK
-	if id == "" {
+	var wasSensitive bool
+	var labelID string
+	if r.Method == http.MethodPost {
 		id = store.UID()
 		status = http.StatusCreated
+	} else {
+		wasSensitive, labelID, err = lockConfigItem(r.Context(), tx, id, appID, envID)
+		if err != nil {
+			itemWriteError(w, err)
+			return
+		}
 	}
-	labelID := strings.TrimSpace(in.LabelID)
+	if in.LabelID != nil {
+		labelID = strings.TrimSpace(*in.LabelID)
+	}
+	sensitive := wasSensitive
+	if in.Sensitive != nil {
+		sensitive = *in.Sensitive
+	}
 	if labelID == "" {
 		labelID = "default"
+	}
+	if labelID != "default" && in.LabelID != nil {
+		// Unregistered tags remain compatible. A registered label cannot
+		// transfer the item to another application.
+		var owned bool
+		err = tx.QueryRowContext(r.Context(), `SELECT (payload->>'appId') IS NOT DISTINCT FROM $2
+ FROM config_labels WHERE id=$1 FOR SHARE`, labelID, appID).Scan(&owned)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			itemWriteError(w, err)
+			return
+		}
+		if err == nil && !owned {
+			httpx.Fail(w, http.StatusNotFound, "配置标签不存在")
+			return
+		}
 	}
 	doc := map[string]any{
 		"paramsId":    id,
@@ -330,13 +407,13 @@ func (a V1API) handleUpsertItem(w http.ResponseWriter, r *http.Request) {
 		"confId":      labelID,
 		"labelId":     labelID,
 		"key":         in.Key,
-		"sensitive":   in.Sensitive,
+		"sensitive":   sensitive,
 		"description": strings.TrimSpace(in.Description),
 		"appId":       appID,
 		"updatedBy":   actor.ID,
 		"updatedAt":   time.Now().UTC().Format(time.RFC3339),
 	}
-	if in.Sensitive {
+	if sensitive {
 		plain := in.SecretValue
 		if plain == "" {
 			plain = in.Value
@@ -354,41 +431,53 @@ func (a V1API) handleUpsertItem(w http.ResponseWriter, r *http.Request) {
 		doc["value"] = in.Value
 	}
 	raw, _ := json.Marshal(doc)
-
-	tx, err := envDB.BeginTx(r.Context(), nil)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
+	// Never fetch or re-encrypt the previous secret. The only possible
+	// source is the same locked row, never a matching key or a history entry.
+	var hasSecret bool
+	if status == http.StatusCreated {
+		err = tx.QueryRowContext(r.Context(), `INSERT INTO config_items(id,payload) VALUES($1,$2::jsonb)
+ RETURNING payload ? 'secretEncB64'`, id, string(raw)).Scan(&hasSecret)
+	} else {
+		keep := wasSensitive && sensitive && blank
+		err = tx.QueryRowContext(r.Context(), `UPDATE config_items SET payload=$2::jsonb ||
+ CASE WHEN $3 AND jsonb_typeof(payload->'secretEncB64')='string' AND payload->>'secretEncB64'<>''
+ THEN jsonb_build_object('secretEncB64',payload->'secretEncB64') ELSE '{}'::jsonb END
+ WHERE id=$1 RETURNING payload ? 'secretEncB64'`, id, string(raw), keep).Scan(&hasSecret)
 	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(r.Context(), `INSERT INTO config_items(id, payload) VALUES($1, $2::jsonb)
-ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload`, id, string(raw)); err != nil {
-		httpx.InternalError(w, err)
+	if err != nil {
+		itemWriteError(w, err)
 		return
 	}
 	var nextRev int
-	_ = tx.QueryRowContext(r.Context(), `SELECT coalesce(max(revision),0)+1 FROM config_item_histories WHERE project_id=$1 AND conf_id=$2`, envID, id).Scan(&nextRev)
-	if nextRev <= 0 {
-		nextRev = 1
+	if err := tx.QueryRowContext(r.Context(), `SELECT coalesce(max(revision),0)+1 FROM config_item_histories WHERE project_id=$1 AND conf_id=$2`, envID, id).Scan(&nextRev); err != nil {
+		itemWriteError(w, err)
+		return
 	}
-	histBody := map[string]any{"key": in.Key, "sensitive": in.Sensitive, "description": in.Description}
-	if in.Sensitive {
-		histBody["value"] = "已设置"
+	histBody := map[string]any{"key": in.Key, "sensitive": sensitive, "description": doc["description"]}
+	if sensitive {
+		histBody["value"] = "未设置"
+		if hasSecret {
+			histBody["value"] = "已设置"
+		}
 	} else {
 		histBody["value"] = in.Value
 	}
 	histRaw, _ := json.Marshal(histBody)
 	if _, err := tx.ExecContext(r.Context(), `INSERT INTO config_item_histories(project_id, conf_id, environment, tag, revision, body, actor)
 VALUES($1, $2, $3, $4, $5, $6::jsonb, $7)`, envID, id, envID, labelID, nextRev, string(histRaw), actor.ID); err != nil {
-		httpx.InternalError(w, err)
+		itemWriteError(w, err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		httpx.InternalError(w, err)
+		itemWriteError(w, err)
 		return
 	}
-	a.recordAudit(r.Context(), envID, actor, "config.item.save", id, map[string]any{"key": in.Key, "sensitive": in.Sensitive, "revision": nextRev})
-	httpx.WriteJSON(w, status, sanitizeConfigItem(id, doc))
+	a.recordAudit(r.Context(), envID, actor, "config.item.save", id, map[string]any{"key": in.Key, "sensitive": sensitive, "revision": nextRev})
+	saved := sanitizeConfigItem(id, doc)
+	if sensitive {
+		saved["hasValue"] = hasSecret
+	}
+	httpx.WriteJSON(w, status, saved)
 }
 
 func (a V1API) handleDeleteItem(w http.ResponseWriter, r *http.Request) {
