@@ -1,7 +1,9 @@
 package version
 
 import (
+	"bytes"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -253,7 +255,7 @@ func (s *Service) handleImportPlatformVersion(w http.ResponseWriter, r *http.Req
 		return
 	}
 	var req ImportRequest
-	if !httpx.DecodeLimit(w, r, &req, 1<<20) {
+	if !decodeRegistration(w, r, &req, 1<<20) {
 		return
 	}
 	if strings.TrimSpace(req.ManifestRelPath) == "" {
@@ -262,6 +264,9 @@ func (s *Service) handleImportPlatformVersion(w http.ResponseWriter, r *http.Req
 	}
 	pv, err := s.ImportManifestV2(r.Context(), req, actor.ID, actor.Name, actorSubjectType(r))
 	if err != nil {
+		if registrationFailure(w, err, "scriptRegistration") {
+			return
+		}
 		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, err.Error(), nil)
 		return
 	}
@@ -289,7 +294,7 @@ func (s *Service) handleDiffVersions(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, compareVersions(versions[0], versions[1]))
+	httpx.WriteJSON(w, http.StatusOK, CompareVersions(versions[0], versions[1]))
 }
 
 func (s *Service) handleGetVersion(w http.ResponseWriter, r *http.Request) {
@@ -369,7 +374,7 @@ func (s *Service) handleRegisterEnvVersionScripts(w http.ResponseWriter, r *http
 	}
 	var req RegisterVersionScriptsRequest
 	if r.Body != nil && r.ContentLength != 0 {
-		if !httpx.DecodeLimit(w, r, &req, 256<<10) {
+		if !decodeRegistration(w, r, &req, 256<<10) {
 			return
 		}
 	}
@@ -379,7 +384,9 @@ func (s *Service) handleRegisterEnvVersionScripts(w http.ResponseWriter, r *http
 		return
 	}
 	if err != nil {
-		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, err.Error(), nil)
+		if !registrationFailure(w, err, "executeUser") {
+			httpx.InternalError(w, err)
+		}
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, view)
@@ -396,8 +403,76 @@ func (s *Service) handleRegisterEnvArtifacts(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if err != nil {
-		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, err.Error(), nil)
+		if !registrationFailure(w, err, "executeUser") {
+			httpx.InternalError(w, err)
+		}
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+}
+
+func registrationFailure(w http.ResponseWriter, err error, field string) bool {
+	switch err {
+	case errIdentity:
+		httpx.FailField(w, field, err.Error())
+	case errRegistrationDenied:
+		httpx.FailCode(w, http.StatusForbidden, httpx.ErrCodeForbidden, err.Error(), nil)
+	case errRegistrationConflict:
+		httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeConflict, err.Error(), nil)
+	case errInvalidScript:
+		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, err.Error(), nil)
+	case errRegistrationStorage:
+		httpx.InternalError(w, err)
+	default:
+		return false
+	}
+	return true
+}
+
+// A null or duplicate binding must not degrade a targeted request to Z5
+// registration in every environment. Keep normal strict unknown-field checks.
+func decodeRegistration(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
+	var raw json.RawMessage
+	if !httpx.DecodeLimit(w, r, &raw, limit) {
+		return false
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if !uniqueRegistrationFields(raw, true) || dec.Decode(dst) != nil {
+		httpx.Fail(w, http.StatusBadRequest, "登记请求内容无效")
+		return false
+	}
+	return true
+}
+
+func uniqueRegistrationFields(raw json.RawMessage, top bool) bool {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return false
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		name, ok := tok.(string)
+		key := strings.ToLower(name)
+		var value json.RawMessage
+		if !ok || seen[key] || dec.Decode(&value) != nil {
+			return false
+		}
+		seen[key] = true
+		switch key {
+		case "scriptregistration":
+			if !top || !uniqueRegistrationFields(value, false) {
+				return false
+			}
+		case "executeuser", "environmentid":
+			if bytes.Equal(value, []byte("null")) {
+				return false
+			}
+		}
+	}
+	return true // raw has already been parsed by DecodeLimit
 }

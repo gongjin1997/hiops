@@ -15,10 +15,12 @@ import { SegmentBar } from "@/components/Progress/Progress";
 import { EmptyState, ErrorState } from "@/components/States/States";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { SearchInput } from "@/components/Toolbar/Toolbar";
+import { usePermissions } from "@/lib/auth";
 import { envHref } from "@/lib/env";
 import { outsideDependencies, type ProjectScope } from "../projectScope";
 import L from "../planMessages.json";
 import { useProjectAction } from "../projectActions";
+import { VersionScripts } from "./VersionScripts";
 import { VersionPrecheck } from "./VersionPrecheck";
 import { enc } from "@/lib/request/client";
 import {
@@ -26,17 +28,14 @@ import {
   deliveryKeys,
   executeProjectAction,
   registerVersionArtifacts,
-  registerVersionScripts,
   signoffAcceptanceReport,
   useAcceptanceReport,
   useLiveInventory,
   useRemovalEligibility,
   useProductVersion,
   useSitePlan,
-  useVersionScripts,
   type DeliveryProject,
   type PlanItem,
-  type VersionScriptStatus,
 } from "../api";
 import {
   acceptanceVersion, awaitingManualRemoval, checkStatusTone, execStatusTone, findDownstreamServices, findStepNode, projectAllows, projectPrechecks, projectReadOnly,
@@ -252,66 +251,21 @@ function VersionScriptsStep({
   canRegister: boolean;
   canWrite: boolean;
 }) {
-  const scripts = useVersionScripts(env, project.targetVersionId || undefined, !!project.targetVersionId);
-
-  const registerAll = useProjectAction(env, project.id, () => registerVersionScripts(env, project.targetVersionId), {
-    invalidate: [deliveryKeys.versionScripts(env, project.targetVersionId)],
-    success: D.scripts.registeredAll,
-  });
-  const regArtifacts = useProjectAction(env, project.id, () => registerVersionArtifacts(env, project.targetVersionId), {
+  const perms = usePermissions(env);
+  const versionId = project.targetVersionId;
+  const regArtifacts = useProjectAction(env, project.id, () => registerVersionArtifacts(env, versionId), {
+    invalidate: [deliveryKeys.versionScripts(env, versionId)],
     success: D.scripts.registeredArtifacts,
   });
 
-  const cols: Column<VersionScriptStatus>[] = [
-    { key: "name", title: D.scripts.cols.name, dataIndex: "scriptName" },
-    { key: "svc", title: D.scripts.cols.service, dataIndex: "service" },
-    { key: "type", title: D.scripts.cols.type, width: 100, render: (_, r) => <Tag>{r.type}</Tag> },
-    { key: "sha", title: D.scripts.cols.digest, width: 170, render: (_, r) => <CopyText value={r.sha256} /> },
-    {
-      key: "st",
-      title: D.scripts.cols.status,
-      width: 180,
-      render: (_, r) => (
-        <HStack gap={4}>
-          <StatusDot tone={r.status === "approved" ? "success" : r.status === "rejected" ? "error" : "warning"}>
-            {D.scripts.status[r.status] ?? r.status}
-          </StatusDot>
-          {r.reusedExisting && <Tag>{D.scripts.reused}</Tag>}
-          {r.changedFromPrev && <Tag>{D.scripts.changed}</Tag>}
-        </HStack>
-      ),
-    },
-  ];
-
   return (
-    <VStack gap={16}>
-      <Notice
-        type="info"
-        action={
-          <HStack>
-            {canWrite && project.targetVersionId && (
-              <Button size="small" loading={regArtifacts.isPending} onClick={() => regArtifacts.mutate()}>
-                {D.scripts.registerArtifacts}
-              </Button>
-            )}
-            {canRegister && project.targetVersionId && !scripts.data?.allApproved && (
-              <Button size="small" type="primary" loading={registerAll.isPending} onClick={() => registerAll.mutate()}>
-                {D.scripts.registerAll}
-              </Button>
-            )}
-          </HStack>
-        }
-      >
-        {D.scripts.intro}
-      </Notice>
-      <DataTable<VersionScriptStatus>
-        columns={cols}
-        data={scripts.data?.items ?? []}
-        rowKey={(r) => `${r.service}:${r.scriptName}`}
-        query={scripts}
-        empty={{ title: D.scene.noServices }}
-      />
-    </VStack>
+    <VersionScripts env={env} versionId={versionId} projectId={project.id} canRegister={canRegister}
+      artifacts={canWrite && canRegister && !!versionId && perms.has("ops.software:write") && (
+        <Button size="small" loading={regArtifacts.isPending} onClick={() => regArtifacts.mutate()}>
+          {D.scripts.registerArtifacts}
+        </Button>
+      )}
+    />
   );
 }
 

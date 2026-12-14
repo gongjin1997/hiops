@@ -94,7 +94,7 @@ func (s *Service) CreateProject(ctx context.Context, envID string, req CreatePro
 	targetVerID := strings.TrimSpace(req.TargetVersionID)
 	targetVer := ""
 	if targetVerID != "" && s.VersionService != nil {
-		pv, err := s.VersionService.GetVersion(ctx, targetVerID)
+		pv, err := s.VersionService.GetVersionForEnv(ctx, envID, targetVerID)
 		if err != nil {
 			return Project{}, fmt.Errorf("目标产品版本不存在: %w", err)
 		}
@@ -277,6 +277,16 @@ func (s *Service) GeneratePlan(ctx context.Context, envID, projectID string, for
 	if err := ValidateProjectCommandState("plan", proj.Status, proj.PlanFrozen); err != nil {
 		return DeliveryPlan{}, err
 	}
+	before := proj
+	old, err := loadPlanItemsWith(ctx, s.DB, envID, projectID)
+	if err != nil {
+		return DeliveryPlan{}, err
+	}
+	for _, it := range old {
+		if it.ExecutionStatus == execution.StatusSucceeded || it.ExecutionStatus == execution.StatusSucceededWithWarnings {
+			return DeliveryPlan{}, &GateError{Status: http.StatusConflict, Message: "已有成功记录，请使用重新规划保留历史"}
+		}
+	}
 	if len(forceReinstall) > 0 {
 		proj.ForceReinstall = forceReinstall
 	}
@@ -294,21 +304,15 @@ func (s *Service) GeneratePlan(ctx context.Context, envID, projectID string, for
 	planJSON, _ := json.Marshal(items)
 	forceJSON, _ := json.Marshal(nonNilSlice(proj.ForceReinstall))
 
-	tx, err := s.DB.BeginTx(ctx, nil)
+	tx, batch, err := s.beginPlanChange(ctx, before, old, "plan", actorID, actorName, actorType)
 	if err != nil {
 		return DeliveryPlan{}, err
 	}
 	defer tx.Rollback()
-
-	lockedProj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
-	if err != nil {
+	if err := resolvePlanScripts(ctx, tx, batch, before, items, false, nil); err != nil {
 		return DeliveryPlan{}, err
 	}
-	if err := ValidateProjectCommandState("plan", lockedProj.Status, lockedProj.PlanFrozen); err != nil {
-		return DeliveryPlan{}, err
-	}
-
-	if _, err := tx.ExecContext(ctx, `DELETE FROM delivery_v2_plan_items WHERE project_id=$1`, projectID); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM delivery_v2_plan_items WHERE project_id=$1 AND env_id=$2`, projectID, envID); err != nil {
 		return DeliveryPlan{}, err
 	}
 	for _, it := range items {
@@ -339,22 +343,23 @@ func (s *Service) GeneratePlan(ctx context.Context, envID, projectID string, for
 	); err != nil {
 		return DeliveryPlan{}, err
 	}
-	if err := tx.Commit(); err != nil {
-		return DeliveryPlan{}, err
-	}
-	// Z5: auto-register version scripts into the environment when a delivery plan is generated
-	// so Go Agents sync the signed script registry before StartExecution runs.
-	_ = s.registerPlanScripts(ctx, envID, targetVerID, items, actorID, actorName, actorType)
 	execCount, skipCount := countPlanActions(items)
-	s.appendEvent(ctx, projectID, envID, "plan.generated", "scene_confirm", StatusPlanned,
+	if err := s.appendEventTx(ctx, tx, projectID, envID, "plan.generated", "scene_confirm", StatusPlanned,
 		fmt.Sprintf("已生成交付计划（待执行 %d 项，跳过 %d 项，摘要 %s）", execCount, skipCount, shortDigest(digest)), actorID,
-		map[string]any{"planDigest": digest, "executable": execCount, "skipped": skipCount})
-	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "delivery.plan.generate", projectID, map[string]any{
+		map[string]any{"planDigest": digest, "executable": execCount, "skipped": skipCount}); err != nil {
+		return DeliveryPlan{}, planWriteError()
+	}
+	if err := recordPlanAudit(ctx, tx, envID, actorID, actorName, actorType, "delivery.plan.generate", projectID, map[string]any{
 		"planDigest": digest,
 		"scenario":   proj.Scenario,
 		"executable": execCount,
 		"skipped":    skipCount,
-	})
+	}); err != nil {
+		return DeliveryPlan{}, planWriteError()
+	}
+	if err := tx.Commit(); err != nil {
+		return DeliveryPlan{}, planWriteError()
+	}
 	svcSpecs := s.loadServiceSpecsForPlan(ctx, proj, items, map[string]version.ProductVersion{pv.ID: pv})
 	skippedDBs, planWarnings, reinstallItems := SummarizePlanNotices(proj.Scenario, items)
 	return DeliveryPlan{
@@ -421,6 +426,11 @@ func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, fo
 	if err := ValidateProjectCommandState("replan", preProj.Status, preProj.PlanFrozen); err != nil {
 		return DeliveryPlan{}, err
 	}
+	before := preProj
+	existingItems, err := loadPlanItemsWith(ctx, s.DB, envID, projectID)
+	if err != nil {
+		return DeliveryPlan{}, err
+	}
 	if len(forceReinstall) > 0 {
 		preProj.ForceReinstall = forceReinstall
 	}
@@ -435,24 +445,11 @@ func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, fo
 		targetVer = pv.Version
 	}
 
-	tx, err := s.DB.BeginTx(ctx, nil)
+	tx, batch, err := s.beginPlanChange(ctx, before, existingItems, "replan", actorID, actorName, actorType)
 	if err != nil {
 		return DeliveryPlan{}, err
 	}
 	defer tx.Rollback()
-
-	lockedProj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
-	if err != nil {
-		return DeliveryPlan{}, err
-	}
-	if err := ValidateProjectCommandState("replan", lockedProj.Status, lockedProj.PlanFrozen); err != nil {
-		return DeliveryPlan{}, err
-	}
-	existingItems, err := loadPlanItemsWith(ctx, tx, envID, projectID)
-	if err != nil {
-		return DeliveryPlan{}, err
-	}
-
 	// Preserve already-succeeded items as immutable history; discard pending/failed/unconfirmed items.
 	var keptItems []PlanItem
 	succeededKey := map[string]bool{}
@@ -463,21 +460,16 @@ func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, fo
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM delivery_v2_plan_items
- WHERE project_id=$1 AND execution_status NOT IN ('succeeded','succeeded_with_warnings')`, projectID); err != nil {
+ WHERE project_id=$1 AND env_id=$2 AND execution_status NOT IN ('succeeded','succeeded_with_warnings')`, projectID, envID); err != nil {
 		return DeliveryPlan{}, err
 	}
 
-	// Re-number kept items sequentially (1..len(keptItems)) and append fresh items for non-succeeded targets.
+	// Keep original IDs, sequence numbers and execution receipts untouched.
 	seq := 0
-	allItems := make([]PlanItem, 0, len(keptItems)+len(freshItems))
 	for _, kept := range keptItems {
-		seq++
-		kept.Seq = seq
-		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items SET seq=$2 WHERE id=$1`, kept.ID, seq); err != nil {
-			return DeliveryPlan{}, err
-		}
-		allItems = append(allItems, kept)
+		seq = max(seq, kept.Seq)
 	}
+	allItems := keptItems
 	for _, fresh := range freshItems {
 		if succeededKey[fresh.ServiceName+"|"+fresh.TargetKey] {
 			continue
@@ -504,11 +496,14 @@ func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, fo
 		allItems = append(allItems, fresh)
 	}
 
-	digest := ComputePlanDigest(lockedProj.Product, lockedProj.Scenario, targetVerID, allItems)
+	if err := resolvePlanScripts(ctx, tx, batch, before, allItems, false, nil); err != nil {
+		return DeliveryPlan{}, err
+	}
+	digest := ComputePlanDigest(preProj.Product, preProj.Scenario, targetVerID, allItems)
 	planJSON, _ := json.Marshal(allItems)
 	forceJSON, _ := json.Marshal(nonNilSlice(preProj.ForceReinstall))
 	nextStep := "prepare"
-	if lockedProj.Scenario == ScenarioDialingTest {
+	if preProj.Scenario == ScenarioDialingTest {
 		nextStep = "execute"
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
@@ -519,36 +514,38 @@ func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, fo
 	); err != nil {
 		return DeliveryPlan{}, err
 	}
-	if err := tx.Commit(); err != nil {
-		return DeliveryPlan{}, err
-	}
-
-	_ = s.registerPlanScripts(ctx, envID, targetVerID, allItems, actorID, actorName, actorType)
 	execCount, skipCount := countPlanActions(allItems)
-	s.appendEvent(ctx, projectID, envID, "plan.replanned", nextStep, StatusPlanned,
+	if err := s.appendEventTx(ctx, tx, projectID, envID, "plan.replanned", nextStep, StatusPlanned,
 		fmt.Sprintf("已重新规划交付计划（保留已完成 %d 项，当前待执行 %d 项，摘要 %s）", len(keptItems), execCount, shortDigest(digest)), actorID,
-		map[string]any{"planDigest": digest, "keptSucceeded": len(keptItems), "executable": execCount, "skipped": skipCount})
-	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "delivery.plan.replan", projectID, map[string]any{
+		map[string]any{"planDigest": digest, "keptSucceeded": len(keptItems), "executable": execCount, "skipped": skipCount}); err != nil {
+		return DeliveryPlan{}, planWriteError()
+	}
+	if err := recordPlanAudit(ctx, tx, envID, actorID, actorName, actorType, "delivery.plan.replan", projectID, map[string]any{
 		"planDigest":    digest,
 		"keptSucceeded": len(keptItems),
 		"executable":    execCount,
 		"skipped":       skipCount,
-	})
-	svcSpecs := s.loadServiceSpecsForPlan(ctx, lockedProj, allItems, map[string]version.ProductVersion{pv.ID: pv})
-	skippedDBs, planWarnings, reinstallItems := SummarizePlanNotices(lockedProj.Scenario, allItems)
+	}); err != nil {
+		return DeliveryPlan{}, planWriteError()
+	}
+	if err := tx.Commit(); err != nil {
+		return DeliveryPlan{}, planWriteError()
+	}
+	svcSpecs := s.loadServiceSpecsForPlan(ctx, preProj, allItems, map[string]version.ProductVersion{pv.ID: pv})
+	skippedDBs, planWarnings, reinstallItems := SummarizePlanNotices(preProj.Scenario, allItems)
 	return DeliveryPlan{
 		ProjectID:                projectID,
 		EnvID:                    envID,
-		Product:                  lockedProj.Product,
-		Scenario:                 lockedProj.Scenario,
+		Product:                  preProj.Product,
+		Scenario:                 preProj.Scenario,
 		TargetVersionID:          targetVerID,
 		TargetVersion:            targetVer,
 		PlanDigest:               digest,
 		Frozen:                   false,
 		ExecutableCount:          execCount,
 		SkippedCount:             skipCount,
-		SuggestedTimeoutSeconds:  ComputeOverallTimeoutSeconds(lockedProj.Scenario, allItems, svcSpecs, 0),
-		RolloutPolicies:          ComputeRolloutPolicies(lockedProj.Scenario, allItems, svcSpecs, ExecutionOverrides{}),
+		SuggestedTimeoutSeconds:  ComputeOverallTimeoutSeconds(preProj.Scenario, allItems, svcSpecs, 0),
+		RolloutPolicies:          ComputeRolloutPolicies(preProj.Scenario, allItems, svcSpecs, ExecutionOverrides{}),
 		SkippedRollbackDatabases: skippedDBs,
 		ReinstallItems:           reinstallItems,
 		Warnings:                 planWarnings,
@@ -615,9 +612,6 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID
 	// Read-only backend gate enforcement for deploy / upgrade / scaleOut / rollback:
 	if preProj.Scenario != ScenarioDialingTest {
 		var violations []httpx.GateViolation
-		if rerr := s.registerPlanScripts(ctx, envID, preProj.TargetVersionID, toStart, actorID, actorName, actorType); rerr != nil {
-			violations = append(violations, httpx.GateViolation{Code: "scripts_register_error", Message: rerr.Error()})
-		}
 		effectiveChangeID := strings.TrimSpace(changeID)
 		if effectiveChangeID == "" {
 			effectiveChangeID = preProj.ApprovedChangeID
@@ -640,39 +634,14 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID
 		}
 	}
 
-	// Single atomic admission transaction: Level 0 FOR UPDATE project row -> state check ->
-	// B05 parameter snapshot -> Level 1/2 CreateRunTx -> update project & plan items -> commit (B06).
-	tx, err := s.DB.BeginTx(ctx, nil)
+	// All preloaded inputs are compared again under the registry and project locks.
+	tx, batch, err := s.beginPlanChange(ctx, preProj, preItems, "start", actorID, actorName, actorType)
 	if err != nil {
 		return Project{}, err
 	}
 	defer tx.Rollback()
-
-	proj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
-	if err != nil {
-		return Project{}, err
-	}
-	if err := ValidateProjectCommandState("start", proj.Status, proj.PlanFrozen); err != nil {
-		return Project{}, err
-	}
-	items, err := loadPlanItemsWith(ctx, tx, envID, projectID)
-	if err != nil {
-		return Project{}, err
-	}
-	if len(items) == 0 || proj.PlanDigest == "" {
-		return Project{}, &GateError{
-			Status:  http.StatusUnprocessableEntity,
-			Message: "请先生成交付计划后再启动执行",
-			Violations: []httpx.GateViolation{{
-				Code:    "plan_missing",
-				Message: "尚未生成交付计划",
-			}},
-		}
-	}
+	proj, items := preProj, preItems
 	liveDigest := ComputePlanDigest(proj.Product, proj.Scenario, proj.TargetVersionID, items)
-	if !sameCheckedPlan(preProj, preItems, proj, items, liveDigest) {
-		return Project{}, &GateError{Status: http.StatusConflict, Message: "交付计划在校验期间已变更，请重新核对后启动"}
-	}
 	if proj.PlanFrozen && liveDigest != proj.PlanDigest {
 		return Project{}, &GateError{
 			Status:  http.StatusConflict,
@@ -772,7 +741,7 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID
 		}
 		pv := pvCache[verID]
 		if pv.ID == "" && verID != "" && s.VersionService != nil {
-			if loaded, lerr := s.VersionService.GetVersion(ctx, verID); lerr == nil {
+			if loaded, lerr := s.VersionService.GetVersionForEnv(ctx, proj.EnvID, verID); lerr == nil {
 				pv = loaded
 				pvCache[verID] = loaded
 			}
@@ -814,6 +783,9 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID
 		return s.GetProject(ctx, envID, projectID)
 	}
 
+	if err := resolvePlanScripts(ctx, tx, batch, proj, execItems, false, pvCache); err != nil {
+		return Project{}, err
+	}
 	if err := lockPlanSourcesTx(ctx, tx, proj, execItems, chains); err != nil {
 		return Project{}, err
 	}
@@ -852,10 +824,6 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID
 			}
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return Project{}, err
-	}
-
 	// B07: StartExecution commits and returns HTTP 202 immediately without running AdvanceRun
 	// synchronously inside the HTTP handler. Background execution.advance + delivery.sync drive
 	// execution and progress events.
@@ -876,14 +844,21 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID
 	if ov.FailureTolerancePercent != nil {
 		startPayload["failureTolerancePercentOverride"] = *ov.FailureTolerancePercent
 	}
-	s.appendEvent(ctx, projectID, envID, "execution.started", "deploy_run", StatusRunning,
+	if err := s.appendEventTx(ctx, tx, projectID, envID, "execution.started", "deploy_run", StatusRunning,
 		fmt.Sprintf("已通过统一执行内核启动 %d 个服务实例的%s执行（参数快照 %s，整体超时 %d 秒）", len(execItems), scenarioLabel(proj.Scenario), shortDigest(snap.Digest), overallTimeout), actorID,
-		startPayload)
-	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "delivery.project.start", projectID, map[string]any{
+		startPayload); err != nil {
+		return Project{}, planWriteError()
+	}
+	if err := recordPlanAudit(ctx, tx, envID, actorID, actorName, actorType, "delivery.project.start", projectID, map[string]any{
 		"itemCount":             len(execItems),
 		"planDigest":            proj.PlanDigest,
 		"overallTimeoutSeconds": overallTimeout,
-	})
+	}); err != nil {
+		return Project{}, planWriteError()
+	}
+	if err := tx.Commit(); err != nil {
+		return Project{}, planWriteError()
+	}
 	return s.GetProject(ctx, envID, projectID)
 }
 
@@ -901,7 +876,7 @@ func (s *Service) loadServiceSpecsForPlan(ctx context.Context, proj Project, ite
 			pv, ok = pvCache[verID]
 		}
 		if !ok && s.VersionService != nil {
-			if loaded, err := s.VersionService.GetVersion(ctx, verID); err == nil {
+			if loaded, err := s.VersionService.GetVersionForEnv(ctx, proj.EnvID, verID); err == nil {
 				pv = loaded
 				ok = true
 			}
@@ -935,7 +910,7 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		if pv, ok := pvCache[verID]; ok {
 			return pv, nil
 		}
-		pv, err := s.VersionService.GetVersion(ctx, verID)
+		pv, err := s.VersionService.GetVersionForEnv(ctx, proj.EnvID, verID)
 		if err != nil {
 			return version.ProductVersion{}, err
 		}
@@ -2165,7 +2140,15 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 	if err != nil {
 		return Project{}, err
 	}
-	_ = s.SyncExecution(ctx, envID, projectID)
+	if preProj.ExecutionRunID != "" {
+		if err := s.SyncExecution(ctx, envID, projectID); err != nil {
+			return Project{}, retryUncertain(preProj.ExecutionRunID)
+		}
+		preProj, err = s.loadProjectRow(ctx, envID, projectID)
+		if err != nil {
+			return Project{}, err
+		}
+	}
 	preItems, err := loadPlanItemsWith(ctx, s.DB, envID, projectID)
 	if err != nil {
 		return Project{}, err
@@ -2205,95 +2188,65 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 	if err != nil {
 		return Project{}, err
 	}
-	if err := s.registerPlanScripts(ctx, envID, preProj.TargetVersionID, preToRetry, actorID, actorName, actorType); err != nil {
-		return Project{}, err
-	}
-
-	if canReuseRun {
-		if err := s.validateFrozenParams(ctx, s.DB, preProj); err != nil {
-			return Project{}, err
-		}
-		_, rerr := s.ExecutionService.RetryRun(ctx, envID, preProj.ExecutionRunID, execution.ResolutionInput{
-			ActorID:   actorID,
-			ActorName: actorName,
-			ActorType: actorType,
-		})
-		if rerr == nil {
-			tx, terr := s.DB.BeginTx(ctx, nil)
-			if terr != nil {
-				return Project{}, terr
-			}
-			defer tx.Rollback()
-			if _, lerr := s.lockProjectRowTx(ctx, tx, envID, projectID); lerr != nil {
-				return Project{}, lerr
-			}
-			if _, uerr := tx.ExecContext(ctx, `UPDATE delivery_v2_projects SET status=$3, current_step='deploy_run', updated_at=now() WHERE env_id=$1 AND id=$2`,
-				envID, projectID, StatusRunning); uerr != nil {
-				return Project{}, uerr
-			}
-			for _, it := range preToRetry {
-				if _, uerr := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
- SET execution_status='pending', attempt_count=attempt_count+1, started_at=NULL, finished_at=NULL, last_error=''
- WHERE id=$1`, it.ID); uerr != nil {
-					return Project{}, uerr
-				}
-			}
-			if cerr := tx.Commit(); cerr != nil {
-				return Project{}, cerr
-			}
-			s.appendEvent(ctx, projectID, envID, "execution.retried", "deploy_run", StatusRunning,
-				fmt.Sprintf("已在原内核执行 %s 上重试 %d 个失败/已取消项", preProj.ExecutionRunID, len(preToRetry)), actorID, map[string]any{
-					"retryCount": len(preToRetry),
-					"reusedRun":  true,
-					"runId":      preProj.ExecutionRunID,
-				})
-			s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "delivery.project.retry", projectID, map[string]any{
-				"retryCount": len(preToRetry),
-				"reusedRun":  true,
-				"runId":      preProj.ExecutionRunID,
-			})
-			return s.GetProject(ctx, envID, projectID)
-		}
-		if strings.Contains(rerr.Error(), "仍在运行中") || strings.Contains(rerr.Error(), "待核对") {
-			return Project{}, &GateError{Status: http.StatusConflict, Message: rerr.Error()}
-		}
-	}
-
-	tx, err := s.DB.BeginTx(ctx, nil)
+	// The original run lives in a separate kernel transaction. Keep the
+	// registration and project locks through its decision, but never register
+	// on its behalf or turn an ambiguous result into a new execution.
+	tx, batch, err := s.beginPlanChange(ctx, preProj, preItems, "retry", actorID, actorName, actorType)
 	if err != nil {
 		return Project{}, err
 	}
 	defer tx.Rollback()
-
-	proj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
-	if err != nil {
-		return Project{}, err
-	}
-	if err := ValidateProjectCommandState("retry", proj.Status, proj.PlanFrozen); err != nil {
-		return Project{}, err
-	}
-	items, err := loadPlanItemsWith(ctx, tx, envID, projectID)
-	if err != nil {
-		return Project{}, err
-	}
-	if err := checkUnconfirmedItems(items); err != nil {
-		return Project{}, err
-	}
-	var toRetry []PlanItem
-	for _, it := range items {
-		if it.Action == ActionSkip || it.Action == ActionCheck || it.Waived {
-			continue
-		}
-		if it.ExecutionStatus == execution.StatusFailed || it.ExecutionStatus == execution.StatusCancelled || it.ExecutionStatus == "pending" {
-			toRetry = append(toRetry, it)
-		}
-	}
-	if len(toRetry) == 0 {
-		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "当前没有可重试的失败或已取消计划项"}
-	}
-
+	proj, toRetry := preProj, preToRetry
 	if err := lockPlanSourcesTx(ctx, tx, proj, toRetry, chains); err != nil {
 		return Project{}, err
+	}
+	if err := resolvePlanScripts(ctx, tx, batch, proj, toRetry, canReuseRun, pvCache); err != nil {
+		return Project{}, err
+	}
+	if proj.ExecutionRunID != "" {
+		var kind, source, status string
+		if err := tx.QueryRowContext(ctx, `SELECT kind,source_ref,status FROM exec_runs WHERE env_id=$1 AND id=$2`, envID, proj.ExecutionRunID).Scan(&kind, &source, &status); err != nil ||
+			kind != execution.KindDeliveryPlan || source != projectID || !execution.IsTerminalStatus(status) {
+			return Project{}, retryUncertain(proj.ExecutionRunID)
+		}
+	}
+	if canReuseRun {
+		if err := checkOriginalScripts(ctx, tx, proj, toRetry, pvCache); err != nil {
+			return Project{}, err
+		}
+		if err := s.validateFrozenParams(ctx, tx, proj); err != nil {
+			return Project{}, err
+		}
+		// RetryRun checks the live external target state and commits on its
+		// own connection. Bound waits even on a saturated connection pool.
+		retryCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		run, err := s.ExecutionService.RetryRun(retryCtx, envID, proj.ExecutionRunID, execution.ResolutionInput{
+			ActorID: actorID, ActorName: actorName, ActorType: actorType,
+		})
+		if err != nil || run.ID != proj.ExecutionRunID {
+			return Project{}, retryUncertain(proj.ExecutionRunID)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects SET status=$3,current_step='deploy_run',updated_at=now() WHERE env_id=$1 AND id=$2`, envID, projectID, StatusRunning); err != nil {
+			return Project{}, retryUncertain(run.ID)
+		}
+		for _, it := range toRetry {
+			if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items SET execution_status='pending',attempt_count=attempt_count+1,started_at=NULL,finished_at=NULL,last_error='' WHERE id=$1`, it.ID); err != nil {
+				return Project{}, retryUncertain(run.ID)
+			}
+		}
+		detail := map[string]any{"retryCount": len(toRetry), "reusedRun": true, "runId": run.ID}
+		if err := s.appendEventTx(ctx, tx, projectID, envID, "execution.retried", "deploy_run", StatusRunning,
+			fmt.Sprintf("已在原内核执行 %s 上重试 %d 个失败/已取消项", run.ID, len(toRetry)), actorID, detail); err != nil {
+			return Project{}, retryUncertain(run.ID)
+		}
+		if err := recordPlanAudit(ctx, tx, envID, actorID, actorName, actorType, "delivery.project.retry", projectID, detail); err != nil {
+			return Project{}, retryUncertain(run.ID)
+		}
+		if err := tx.Commit(); err != nil {
+			return Project{}, retryUncertain(run.ID)
+		}
+		return s.GetProject(ctx, envID, projectID)
 	}
 	snapID := proj.ParamSnapshotID
 	var oldSnapID, oldDigest, newDigest string
@@ -2317,33 +2270,42 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 	if err != nil {
 		return Project{}, err
 	}
-	if err := tx.Commit(); err != nil {
-		return Project{}, err
-	}
-
 	if useLatestParams && newDigest != "" {
-		s.appendEvent(ctx, projectID, envID, "params.snapshot_refreshed", "deploy_run", StatusRunning,
+		if err := s.appendEventTx(ctx, tx, projectID, envID, "params.snapshot_refreshed", "deploy_run", StatusRunning,
 			fmt.Sprintf("重试已切换为最新参数快照（旧摘要 %s → 新摘要 %s）", shortDigest(oldDigest), shortDigest(newDigest)), actorID,
 			map[string]any{
 				"oldSnapshotId": oldSnapID,
 				"oldDigest":     oldDigest,
 				"newSnapshotId": snapID,
 				"newDigest":     newDigest,
-			})
+			}); err != nil {
+			return Project{}, planWriteError()
+		}
 	}
-	s.appendEvent(ctx, projectID, envID, "execution.retried", "deploy_run", StatusRunning,
+	if err := s.appendEventTx(ctx, tx, projectID, envID, "execution.retried", "deploy_run", StatusRunning,
 		fmt.Sprintf("已对 %d 个失败/未完成项发起重试（整体超时 %d 秒）", len(toRetry), overallTimeout), actorID, map[string]any{
 			"retryCount":            len(toRetry),
 			"useLatestParams":       useLatestParams,
 			"paramSnapshotId":       snapID,
 			"overallTimeoutSeconds": overallTimeout,
-		})
-	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "delivery.project.retry", projectID, map[string]any{
+		}); err != nil {
+		return Project{}, planWriteError()
+	}
+	if err := recordPlanAudit(ctx, tx, envID, actorID, actorName, actorType, "delivery.project.retry", projectID, map[string]any{
 		"retryCount":      len(toRetry),
 		"useLatestParams": useLatestParams,
 		"paramSnapshotId": snapID,
-	})
+	}); err != nil {
+		return Project{}, planWriteError()
+	}
+	if err := tx.Commit(); err != nil {
+		return Project{}, planWriteError()
+	}
 	return s.GetProject(ctx, envID, projectID)
+}
+
+func retryUncertain(runID string) error {
+	return &GateError{Status: http.StatusConflict, Message: "原执行重试未能确认，请按原运行编号核对", Violations: []httpx.GateViolation{{Gate: "execution", Code: "retry_requires_reconciliation", Target: runID, Message: "请核对原执行状态，未另建执行"}}}
 }
 
 func checkUnconfirmedItems(items []PlanItem) error {
@@ -3397,12 +3359,18 @@ type queryRunner interface {
 }
 
 func loadPlanItemsWith(ctx context.Context, q queryRunner, envID, projectID string) ([]PlanItem, error) {
+	return queryPlanItems(ctx, q, envID, projectID, "")
+}
+func loadPlanItemsForUpdate(ctx context.Context, tx *sql.Tx, envID, projectID string) ([]PlanItem, error) {
+	return queryPlanItems(ctx, tx, envID, projectID, " FOR UPDATE")
+}
+func queryPlanItems(ctx context.Context, q queryRunner, envID, projectID, lock string) ([]PlanItem, error) {
 	rows, err := q.QueryContext(ctx, `SELECT id, project_id, env_id, seq, service_name, target_key, target_kind, action, coalesce(reinstall,false), coalesce(diff_categories,'[]'::jsonb),
  from_version, to_version, to_version_id, tier, depends_on, deploy_mode, template_ref, coalesce(script_name,''),
  coalesce(manifest_revision_id,''), coalesce(render_digest,''), artifact_ref, artifact_digest,
  replicas, spec, execution_status, check_status, check_details, execution_id, execution_step_id, attempt_count,
  waived, waive_reason, waived_by, waived_at, last_error, duration_ms, reason, started_at, finished_at
-FROM delivery_v2_plan_items WHERE env_id=$1 AND project_id=$2 ORDER BY seq ASC, id ASC`, envID, projectID)
+FROM delivery_v2_plan_items WHERE env_id=$1 AND project_id=$2 ORDER BY seq ASC, id ASC`+lock, envID, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -3492,6 +3460,12 @@ func (s *Service) recordEnvAudit(ctx context.Context, envID, actorID, actorName,
 	if s.DB == nil {
 		return
 	}
+	_ = recordPlanAudit(ctx, s.DB, envID, actorID, actorName, actorType, action, resourceID, detail)
+}
+func planWriteError() error {
+	return &GateError{Status: http.StatusInternalServerError, Message: "交付工程状态未能确认，请重新读取工程记录"}
+}
+func recordPlanAudit(ctx context.Context, db audit.DBExec, envID, actorID, actorName, actorType, action, resourceID string, detail map[string]any) error {
 	if actorType == "" || actorType == store.SubjectTypePersonalToken {
 		if actorType == store.SubjectTypePersonalToken {
 			if detail == nil {
@@ -3501,7 +3475,7 @@ func (s *Service) recordEnvAudit(ctx context.Context, envID, actorID, actorName,
 		}
 		actorType = "user"
 	}
-	_ = audit.RecordEnv(ctx, s.DB, audit.Event{
+	return audit.RecordEnv(ctx, db, audit.Event{
 		ProjectID:    envID,
 		ActorType:    actorType,
 		ActorID:      actorID,

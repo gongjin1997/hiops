@@ -15,6 +15,7 @@ import (
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/execution"
+	"hiops/internal/httpx"
 )
 
 func missingServiceWarning(name string) string {
@@ -145,40 +146,178 @@ func lockPlanSourcesTx(ctx context.Context, tx *sql.Tx, proj Project, items []Pl
 	return nil
 }
 
-func (s *Service) registerPlanScripts(ctx context.Context, envID, targetID string, items []PlanItem, actorID, actorName, actorType string) error {
+func registrationGate(err error) error {
+	status := http.StatusInternalServerError
+	if e, ok := errors.AsType[*httpx.ReleaseError](err); ok {
+		status = e.Status
+	}
+	msg := "当前环境的版本脚本登记失败，操作未提交"
+	switch status {
+	case http.StatusForbidden:
+		msg = "当前身份无权在此环境登记脚本"
+	case http.StatusConflict:
+		msg = "版本脚本的登记、账号或参数规则冲突，请核对后重新规划"
+	case http.StatusNotFound:
+		msg = "当前环境没有可用的目标版本"
+	}
+	return &GateError{Status: status, Message: msg, Violations: []httpx.GateViolation{{Gate: "version_scripts", Code: "scripts_register_error", Message: msg}}}
+}
+
+func planChanged() error {
+	return &GateError{Status: http.StatusConflict, Message: "工程或计划项已改变，请刷新后重试"}
+}
+
+// Acquire the registry lock before locking the project. A waiter must see
+// both authorization changes and edits made while it was waiting.
+func (s *Service) beginPlanChange(ctx context.Context, before Project, old []PlanItem, command, actorID, actorName, actorType string) (*sql.Tx, *version.PlanRegistration, error) {
 	if s.VersionService == nil {
+		return nil, nil, registrationGate(nil)
+	}
+	batch, err := s.VersionService.PreparePlanRegistration(ctx, before.EnvID, actorID, actorName, actorType)
+	if err != nil {
+		return nil, nil, registrationGate(err)
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, nil, registrationGate(err)
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			tx.Rollback()
+		}
+	}()
+	if err := batch.LockTx(ctx, tx, command != "plan"); err != nil {
+		return nil, nil, registrationGate(err)
+	}
+	locked, err := s.lockProjectRowTx(ctx, tx, before.EnvID, before.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := ValidateProjectCommandState(command, locked.Status, locked.PlanFrozen); err != nil {
+		return nil, nil, err
+	}
+	current, err := loadPlanItemsForUpdate(ctx, tx, locked.EnvID, locked.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !sameCheckedPlan(before, old, locked, current) {
+		return nil, nil, planChanged()
+	}
+	ok = true
+	return tx, batch, nil
+}
+
+// Do not infer a registration from the project target. Only unresolved,
+// executable plan items select versions (including live removal sources).
+func resolvePlanScripts(ctx context.Context, tx *sql.Tx, batch *version.PlanRegistration, p Project, items []PlanItem, verifyOnly bool, cache map[string]version.ProductVersion) error {
+	var ids []string
+	for _, it := range items {
+		if !needsExecution(it) {
+			continue
+		}
+		if it.EnvID != p.EnvID || it.ProjectID != p.ID || it.ToVersionID == "" {
+			return planChanged()
+		}
+		if it.Action == ActionRemove && it.ScriptName == "" {
+			// Manual removal is evidence only. Validate the live source even
+			// though it has no executable script to register.
+			if err := lockSourceTx(ctx, tx, p, it, it.ToVersionID, it.ArtifactDigest); err != nil {
+				return err
+			}
+			if err := batch.CheckSource(ctx, p.Product, it.ToVersionID, it.ToVersion); err != nil {
+				return registrationGate(err)
+			}
+			continue
+		}
+		ids = append(ids, it.ToVersionID)
+	}
+	if len(ids) == 0 {
 		return nil
 	}
-	var ids []string
-	seen := map[string]bool{}
+	versions, err := batch.Resolve(ctx, p.Product, ids, verifyOnly)
+	if err != nil {
+		return registrationGate(err)
+	}
 	for _, it := range items {
-		if it.Action != ActionSkip && it.Action != ActionCheck && it.ToVersionID != "" && !seen[it.ToVersionID] {
-			ids = append(ids, it.ToVersionID)
-			seen[it.ToVersionID] = true
+		if !needsExecution(it) || it.Action == ActionRemove && it.ScriptName == "" {
+			continue
+		}
+		pv := versions[it.ToVersionID]
+		if pv.Version != it.ToVersion {
+			return planChanged()
+		}
+		if it.TargetKind == "host" {
+			sc := version.SelectScriptForAction(pv.Scripts, it.ServiceName, it.Action)
+			if sc == nil || sc.Name != it.ScriptName {
+				return planChanged()
+			}
+		}
+		if it.Action == ActionRollback && !isDatabaseRollback(it) {
+			if err := checkRollbackSource(ctx, tx, batch, p, it); err != nil {
+				return err
+			}
+		}
+		if it.Action == ActionRemove && cache == nil {
+			if err := lockSourceTx(ctx, tx, p, it, pv.ID, it.ArtifactDigest); err != nil {
+				return err
+			}
+		}
+		if cache != nil {
+			cache[it.ToVersionID] = pv
 		}
 	}
-	if len(ids) == 0 && targetID != "" {
-		ids = append(ids, targetID)
-	}
-	for _, id := range ids {
-		view, err := s.VersionService.RegisterVersionScriptsForEnv(ctx, envID, id, version.RegisterVersionScriptsRequest{}, actorID, actorName, actorType)
-		if err != nil {
-			return err
+	return nil
+}
+
+// A reused run keeps its serialized input. Never let an old task account
+// override an empty registration, or retry a different script or snapshot.
+func checkOriginalScripts(ctx context.Context, tx *sql.Tx, p Project, items []PlanItem, versions map[string]version.ProductVersion) error {
+	for _, it := range items {
+		if it.TargetKind != "host" {
+			continue
 		}
-		for _, it := range items {
-			if it.Action != ActionRemove || it.ScriptName == "" || it.ToVersionID != id {
-				continue
-			}
-			registered := false
-			for _, sc := range view.Items {
-				if sc.Service == it.ServiceName && sc.ScriptName == it.ScriptName && sc.Status == "approved" && sc.SHA256 != "" {
-					registered = true
-					break
-				}
-			}
-			if !registered {
-				return fmt.Errorf("%s 的现网卸载脚本 %s 未登记", it.ServiceName, it.ScriptName)
-			}
+		sc := version.SelectScriptForAction(versions[it.ToVersionID].Scripts, it.ServiceName, it.Action)
+		if sc == nil {
+			return retryUncertain(p.ExecutionRunID)
+		}
+		var valid bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM exec_steps s JOIN exec_targets t ON t.step_id=s.id AND t.run_id=s.run_id
+ WHERE s.run_id=$1 AND s.id=$2 AND s.executor_type='script' AND t.target_key=$3
+ AND s.input_json->>'scriptName'=$4 AND s.input_json->>'scriptDigest'=$5
+ AND s.input_json->>'serviceName'=$6 AND s.input_json->>'paramSnapshotId'=$7
+ AND coalesce(s.input_json->>'executeUser','')='')`, p.ExecutionRunID, it.ExecutionStepID, it.TargetKey, sc.Name, sc.SHA256, it.ServiceName, p.ParamSnapshotID).Scan(&valid); err != nil || !valid {
+			return retryUncertain(p.ExecutionRunID)
+		}
+	}
+	return nil
+}
+
+func checkRollbackSource(ctx context.Context, tx *sql.Tx, batch *version.PlanRegistration, p Project, it PlanItem) error {
+	var id, ver, priorID, prior string
+	err := tx.QueryRowContext(ctx, `SELECT version_id,version,previous_version_id,previous_version FROM delivery_live_inventory
+ WHERE env_id=$1 AND product=$2 AND service_name=$3 AND target_key=$4 FOR SHARE`, p.EnvID, p.Product, it.ServiceName, it.TargetKey).Scan(&id, &ver, &priorID, &prior)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return planWriteError()
+	}
+	if err != nil || ver != it.FromVersion {
+		return staleSource(it, "回滚来源已改变")
+	}
+	if err := batch.CheckSource(ctx, p.Product, id, ver); err != nil {
+		return registrationGate(err)
+	}
+	if p.TargetVersionID != "" {
+		if it.ToVersionID != p.TargetVersionID {
+			return planChanged()
+		}
+		return nil
+	}
+	if priorID == "" && prior == "" || priorID != "" && priorID != it.ToVersionID || prior != "" && prior != it.ToVersion {
+		return staleSource(it, "上一版本已改变")
+	}
+	if priorID == "" {
+		if err := batch.CheckSource(ctx, p.Product, "", prior); err != nil {
+			return registrationGate(err)
 		}
 	}
 	return nil
@@ -210,7 +349,7 @@ func (s *Service) CheckRemovalDispatch(ctx context.Context, req execution.Dispat
 	if live.VersionID != it.ToVersionID || live.Version != in.Version || live.Version != it.ToVersion || live.TargetKind != "host" || it.ScriptName == "" {
 		return staleSource(it, "下发时现网实例版本已变更")
 	}
-	pv, err := s.VersionService.GetVersion(ctx, live.VersionID)
+	pv, err := s.VersionService.GetVersionForEnv(ctx, req.EnvID, live.VersionID)
 	if err != nil {
 		return err
 	}
@@ -250,7 +389,7 @@ func (s *Service) loadPlanVersions(ctx context.Context, proj Project, items []Pl
 		if id == "" {
 			continue
 		}
-		pv, err := s.VersionService.GetVersion(ctx, id)
+		pv, err := s.VersionService.GetVersionForEnv(ctx, proj.EnvID, id)
 		if err != nil {
 			return nil, err
 		}

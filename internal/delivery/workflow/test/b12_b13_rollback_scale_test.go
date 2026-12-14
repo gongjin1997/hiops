@@ -728,7 +728,7 @@ func makeRegressionPlan(t *testing.T, h *sampleproduct.ClusterHarness, pv versio
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := s.GeneratePlan(t.Context(), h.EnvID, p.ID, nil, "test", "test", "user")
+	plan, err := s.GeneratePlan(t.Context(), h.EnvID, p.ID, nil, "initial-admin", "admin", "user")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1218,7 +1218,7 @@ func TestB13MixedVersionRemovalAndMissingServicesPostgres(t *testing.T) {
 	clearRegistration(pv[0])
 	clearRegistration(pv[1])
 	s := h.Server.WorkflowService()
-	plan, err := s.GeneratePlan(t.Context(), h.EnvID, plan.ProjectID, nil, "test", "test", "user")
+	plan, err := s.GeneratePlan(t.Context(), h.EnvID, plan.ProjectID, nil, "initial-admin", "admin", "user")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1592,7 +1592,7 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 		if err := guard(ctx, env, id, change, digest, targets); err != nil {
 			return err
 		}
-		_, err := svc.GeneratePlan(ctx, env, id, nil, "test", "test", "user")
+		_, err := svc.GeneratePlan(ctx, env, id, nil, "initial-admin", "admin", "user")
 		return err
 	}
 	h.API(http.MethodPost, path, map[string]any{}, http.StatusConflict, nil)

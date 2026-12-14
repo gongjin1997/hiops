@@ -1,0 +1,278 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { App, ConfigProvider } from "antd";
+import { msg } from "@/i18n";
+import { authKeys } from "@/lib/auth";
+import { envKeys } from "@/lib/env";
+import { deliveryKeys } from "../api";
+import { VersionsPage } from "../pages/VersionsPage";
+import { VersionDetailPage } from "../pages/VersionDetailPage";
+import R from "../registrationMessages.json";
+
+const root = "/console/env/a/delivery/versions";
+const imp = "/api/v1/system/product-versions/import";
+const env = "/api/v1/environments/a";
+const scriptPath = env + "/product-versions/v/scripts";
+const permissions = ["ops.record:read", "ops.script:write", "system.integration:write"];
+const account = { name: "合成账号", id: "qa-svc", disabled: false };
+const other = { ...account, id: "qa-svc2" };
+const script = { name: "setup", service: "svc", sha256: "aa", type: "shell", path: "setup.sh" };
+const item = { ...script, scriptName: script.name, status: "unregistered", executeUser: "" };
+const pending = { versionId: "v", allApproved: false, items: [item] };
+const bound = { ...item, status: "approved", opsScriptName: "repo-name", executeUser: "qa-actual", executeUserSource: "registered" };
+const list = (items: typeof account[], nextCursor = "") => Response.json({ items, nextCursor });
+const fail = (status: number, message: string, field?: string) => Response.json({ error: { message, details: { field } } }, { status });
+const posts: { path: string; body: Record<string, unknown> }[] = [];
+const calls: URL[] = [];
+function mount(options: {
+  detail?: boolean; permissions?: string[]; stale?: boolean;
+  read?: (url: URL, signal: AbortSignal) => Response | Promise<Response>;
+  scripts?: () => Response; write?: () => Response;
+} = {}) {
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+  client.setQueryData(envKeys.list, [{ id: "a", name: "甲区" }, { id: "b", name: "乙区" }]);
+  for (const id of ["a", "b"]) {
+    client.setQueryData(authKeys.navigation(id), { permissions: options.permissions ?? permissions });
+    client.setQueryData(deliveryKeys.envVersions(id), { items: [] });
+  }
+  if (options.stale) client.setQueryData(deliveryKeys.versionScripts("a", "v"), { ...pending, items: [bound] });
+  client.setQueryData(deliveryKeys.version("v"), { id: "v", product: "qa", version: "1", scripts: [script] });
+  vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+    const u = new URL(path, "http://localhost");
+    calls.push(u);
+    if (init.method === "POST") {
+      posts.push({ path, body: JSON.parse(String(init.body)) });
+      return options.write?.() ?? Response.json({ id: "v" });
+    }
+    if (u.pathname.endsWith("/ops/accounts/candidates")) return options.read?.(u, init.signal!) ?? list([account]);
+    if (u.pathname.endsWith("/scripts")) return options.scripts?.() ?? Response.json(pending);
+    if (u.pathname.endsWith("/product-versions")) return list([]);
+    throw new Error(path);
+  });
+  const router = createMemoryRouter([
+    { path: "/console/env/:env/delivery/versions", element: <VersionsPage /> },
+    { path: "/console/env/:env/delivery/versions/:id/:tab", element: <VersionDetailPage /> },
+  ], { initialEntries: [root + (options.detail ? "/v/scripts" : "")] });
+  render(<ConfigProvider theme={{ token: { motion: false } }} button={{ autoInsertSpace: false }}>
+    <App><QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider></App>
+  </ConfigProvider>);
+  return router;
+}
+
+const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+const open = () => {
+  click("引入版本");
+  fireEvent.change(screen.getByLabelText("清单路径"), { target: { value: " demo/manifest.json " } });
+};
+const specify = () => fireEvent.click(screen.getByText(R.choose));
+const combo = () => screen.getByRole("combobox", { name: R.account });
+async function select() {
+  specify();
+  fireEvent.mouseDown(combo());
+  fireEvent.click(await screen.findByText("合成账号 (qa-svc)"));
+}
+const candidates = () => calls.filter(u => u.pathname.endsWith("/candidates"));
+beforeEach(() => {
+  posts.length = calls.length = 0;
+  const style = window.getComputedStyle.bind(window);
+  vi.spyOn(window, "getComputedStyle").mockImplementation(el => style(el));
+});
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+it("默认引入保留验签，省略整个绑定，不取候选", async () => {
+  mount();
+  open();
+  expect(screen.getByText(R.importDefaultHelp)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("签名公钥"), { target: { value: " abc " } });
+  fireEvent.click(screen.getByText("必须带有效签名"));
+  click("开始引入");
+  await waitFor(() => expect(posts).toEqual([{ path: imp, body: {
+    manifestRelPath: "demo/manifest.json", requireSignature: true, publicKeyBase64: "abc",
+  } }]));
+  expect(candidates()).toHaveLength(0);
+});
+
+it("指定模式不得暗选，清空后仍阻断，主动恢复默认才省略", async () => {
+  mount();
+  open();
+  await select();
+  fireEvent.click(document.querySelector(".ant-select-clear")!);
+  click("开始引入");
+  await screen.findByText(R.required);
+  expect(posts).toHaveLength(0);
+  fireEvent.click(screen.getByText(R.defaultImport));
+  click("开始引入");
+  await waitFor(() => expect(posts).toHaveLength(1));
+  expect(posts[0].body).not.toHaveProperty("scriptRegistration");
+});
+
+it("复核遍历模糊命中和游标，只发地址中的环境与候选用户名", async () => {
+  mount({ read: url => url.searchParams.has("cursor") ? list([account]) : list([other], "r+/=") });
+  open();
+  specify();
+  expect(combo().getAttribute("value")).toBe("");
+  fireEvent.mouseDown(combo());
+  fireEvent.click(await screen.findByText("加载更多"));
+  fireEvent.click(await screen.findByText("合成账号 (qa-svc)"));
+  click("开始引入");
+  await waitFor(() => expect(posts).toEqual([{ path: imp, body: {
+    manifestRelPath: "demo/manifest.json", requireSignature: false, scriptRegistration: { environmentId: "a", executeUser: "qa-svc" },
+  } }]));
+  expect(candidates().map(u => [u.pathname, u.searchParams.get("q"), u.searchParams.get("cursor")])).toEqual(
+    [[null, null], [null, "r+/="], ["qa-svc", null], ["qa-svc", "r+/="]].map(args => [env + "/ops/accounts/candidates", ...args]));
+});
+
+it.each(["deleted", "disabled", "denied", "failed", "loop"])("失效复核 %s 不扩大登记范围", async reason => {
+  mount({ read: url => !url.searchParams.has("q") ? list([account])
+    : reason === "disabled" ? list([{ ...account, disabled: true }]) : reason === "denied" ? fail(403, "private")
+    : reason === "failed" ? fail(500, "private") : list([other], reason === "loop" ? "loop" : "") });
+  open();
+  await select();
+  click("开始引入");
+  await screen.findAllByText(/原账号已失效|没有读取本环境|无法读取执行账号/);
+  expect(screen.queryByText("private")).toBeNull();
+  expect(posts).toHaveLength(0);
+  expect(combo()).toBeTruthy();
+});
+
+it("切环境中断已开始的选项复核，旧表单消失", async () => {
+  let finish: (r: Response) => void = () => {};
+  let signal: AbortSignal | undefined;
+  const router = mount({ read: (url, s) => {
+    if (!url.searchParams.has("q")) return list([account]);
+    signal = s;
+    return new Promise(resolve => { finish = resolve; });
+  } });
+  open();
+  await select();
+  click("开始引入");
+  await waitFor(() => expect(signal).toBeDefined());
+  await router.navigate(root.replace("/a/", "/b/"));
+  await waitFor(() => expect(signal?.aborted).toBe(true));
+  finish(list([account]));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  open();
+  expect(screen.queryByRole("combobox")).toBeNull();
+  expect(posts).toHaveLength(0);
+});
+
+it.each([["system.integration:write"], ["system.integration:write", "ops.record:read"]])("平台引入权不能替代环境脚本写入权 %s", (...allowed) => {
+  mount({ permissions: allowed });
+  open();
+  expect(screen.queryByText(R.choose)).toBeNull();
+  expect(candidates()).toHaveLength(0);
+});
+
+it("服务端引入字段错误留在原账号下，保留表单", async () => {
+  mount({ write: () => fail(422, "本环境无法登记", "scriptRegistration") });
+  open();
+  await select();
+  click("开始引入");
+  await waitFor(() => expect(document.querySelector(".ant-form-item-explain-error")?.textContent).toBe("本环境无法登记"));
+  expect(combo()).toBeTruthy();
+  expect(posts).toHaveLength(1);
+});
+
+it.each([true, false])("手工登记指定模式 %s 只发当前环境，显示真实回读身份", async explicit => {
+  mount({ detail: true, scripts: () => Response.json(posts.length ? { ...pending, allApproved: true, items: [bound] } : pending) });
+  fireEvent.click(await screen.findByText("一键登记全部脚本"));
+  if (explicit) await select();
+  click(R.register);
+  await screen.findByText("qa-actual");
+  expect(screen.getByText("repo-name")).toBeTruthy();
+  expect(posts).toEqual([{ path: scriptPath + "/register", body: explicit ? { executeUser: account.id } : {} }]);
+  expect(screen.queryByText("一键登记全部脚本")).toBeNull();
+});
+
+it("手工登记冲突后重读，不把提交身份显示为登记结果", async () => {
+  mount({ detail: true, write: () => fail(409, "登记冲突") });
+  fireEvent.click(await screen.findByText("一键登记全部脚本"));
+  await select();
+  click(R.register);
+  await screen.findByText("登记冲突");
+  expect(calls.filter(u => u.pathname === scriptPath)).toHaveLength(2);
+  for (const table of screen.getAllByRole("table")) expect(within(table).queryByText("qa-svc")).toBeNull();
+});
+
+it.each([
+  { row: { ...bound, executeUser: "", executeUserSource: "agent_process" }, text: R.unknownRights },
+  { row: { ...bound, executeUser: "", executeUserSource: undefined }, text: R.unknown },
+  { row: { ...bound, executeUserSource: "agent_process" }, text: R.unknown },
+  { row: { ...bound, status: "unregistered" }, text: R.unregistered },
+  { row: { ...bound, sha256: "another" }, text: R.statusUnknown },
+])("只读按实际登记与来源区分 $text", async ({ row, text }) => {
+  mount({ detail: true, permissions: ["ops.record:read"], scripts: () => Response.json({ ...pending, items: [row] }) });
+  await screen.findByText(text);
+  expect(screen.queryByText("qa-actual")).toBeNull();
+  expect(screen.queryByText("一键登记全部脚本")).toBeNull();
+  expect(candidates()).toHaveLength(0);
+});
+
+it("失去查看权限不展示旧缓存，版本列表仅脚本写入权不能引入", async () => {
+  const router = mount({ detail: true, stale: true, permissions: ["ops.script:write"] });
+  expect(screen.getByText(R.noRead)).toBeTruthy();
+  expect(screen.queryByText("qa-actual")).toBeNull();
+  await router.navigate(root);
+  await screen.findByText("版本库里还没有产品版本");
+  expect(screen.queryByText("引入版本")).toBeNull();
+  expect(calls).toHaveLength(0);
+});
+
+it("重新查询失败后不继续显示上次成功账号", async () => {
+  mount({ detail: true, stale: true, scripts: () => fail(500, "无法读取登记信息") });
+  await screen.findByText(msg.common.errors.internal);
+  expect(screen.queryByText("无法读取登记信息")).toBeNull();
+  expect(screen.queryByText("qa-actual")).toBeNull();
+  expect(screen.queryByText("一键登记全部脚本")).toBeNull();
+});
+
+it("候选禁用、空值和越界用户名不可选，32 位用户名和 UID 可选", async () => {
+  const max = "a".repeat(32);
+  const ids = ["disabled", "", max + "a", "a/b", max, "1002"];
+  mount({ read: () => list(ids.map(id => ({ id, name: id, disabled: id === "disabled" }))) });
+  open();
+  specify();
+  fireEvent.mouseDown(combo());
+  await screen.findByText(max);
+  expect(document.querySelectorAll(".ant-select-item-option")).toHaveLength(5);
+  for (const id of ids.filter(Boolean)) {
+    const option = screen.getByText(id, { selector: ".ant-select-item-option-content > div" }).closest(".ant-select-item-option");
+    expect(option?.classList.contains("ant-select-item-option-disabled")).toBe(id !== max && id !== "1002");
+  }
+  fireEvent.click(screen.getByText("1002"));
+  click("开始引入");
+  await waitFor(() => expect(posts[0]?.body.scriptRegistration).toEqual({ environmentId: "a", executeUser: "1002" }));
+});
+
+it("手工登记 422 按 executeUser 定位，保留明确选择", async () => {
+  mount({ detail: true, write: () => fail(422, "无法使用该用户名", "executeUser") });
+  fireEvent.click(await screen.findByText("一键登记全部脚本"));
+  await select();
+  click(R.register);
+  await waitFor(() => expect(document.querySelector(".ant-form-item-explain-error")?.textContent).toBe("无法使用该用户名"));
+  expect(screen.getAllByText("无法使用该用户名")).toHaveLength(1);
+  expect(combo()).toBeTruthy();
+  expect(posts).toHaveLength(1);
+});
+
+it("相同名称和不同摘要不关联身份，也不开放登记", async () => {
+  mount({ detail: true, scripts: () => Response.json({ ...pending, items: [{ ...bound, sha256: "wrong" }] }) });
+  await waitFor(() => expect(calls.some(u => u.pathname === scriptPath)).toBe(true));
+  await screen.findByText(R.statusUnknown);
+  expect(screen.queryByText("qa-actual")).toBeNull();
+  expect(screen.queryByText("一键登记全部脚本")).toBeNull();
+});
+
+it("关闭再打开引入表单不复用旧账号", async () => {
+  mount();
+  open();
+  await select();
+  click("取消");
+  open();
+  expect(screen.queryByRole("combobox")).toBeNull();
+  click("开始引入");
+  await waitFor(() => expect(posts).toHaveLength(1));
+  expect(posts[0].body).not.toHaveProperty("scriptRegistration");
+});

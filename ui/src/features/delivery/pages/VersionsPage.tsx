@@ -2,10 +2,12 @@
 import { useMemo, useState } from "react";
 import { Button, Checkbox, Form, Input, Radio, message } from "antd";
 import { Plus } from "lucide-react";
+import type { ImportRequest } from "@/api/schema";
 import { msg } from "@/i18n";
 import { Card } from "@/components/Card/Card";
 import { DataTable, NameLink, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Person, Time } from "@/components/Display/Display";
+import { Grid } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
 import { FormModal } from "@/components/Overlay/Forms";
 import { StatusDot, Tag } from "@/components/Status/Status";
@@ -16,47 +18,24 @@ import { useListState } from "@/lib/list";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
 import { deliveryKeys, importPlatformVersion, useEnvVersions, type ProductVersion } from "../api";
+import { RegistrationAccount, registrationError, useRegistrationCheck } from "../sections/RegistrationAccount";
+import R from "../registrationMessages.json";
 import s from "../delivery.module.css";
 
 const V = msg.delivery.versions;
 
-interface ImportFormValues {
-  source: "store" | "upload";
-  manifestRelPath: string;
-  publicKeyBase64?: string;
-  requireSignature?: boolean;
-}
-
 export function VersionsPage() {
   const env = useRequiredEnvId();
   const perms = usePermissions(env);
-  const isAdmin = perms.has("system.integration:write");
+  const isAdmin = !perms.error && perms.has("system.integration:write");
+  const canBind = isAdmin && perms.all("ops.script:write", "ops.record:read");
+  return <VersionList key={JSON.stringify([env, isAdmin, canBind])} env={env} isAdmin={isAdmin} canBind={canBind} />;
+}
+
+function VersionList({ env, isAdmin, canBind }: { env: string; isAdmin: boolean; canBind: boolean }) {
   const list = useListState();
   const [importOpen, setImportOpen] = useState(false);
-  const [source, setSource] = useState<"store" | "upload">("store");
-  const [form] = Form.useForm<ImportFormValues>();
-
   const query = useEnvVersions(env);
-
-  const doImport = useAction(
-    (v: ImportFormValues) =>
-      importPlatformVersion({
-        manifestRelPath: v.manifestRelPath.trim(),
-        publicKeyBase64: (v.publicKeyBase64 ?? "").trim() || undefined,
-        requireSignature: !!v.requireSignature,
-      }),
-    {
-      invalidate: [deliveryKeys.envVersions(env)],
-      form,
-      onSuccess: (pv) => {
-        setImportOpen(false);
-        form.resetFields();
-        if (pv?.notice) {
-          void message.info(pv.notice);
-        }
-      },
-    },
-  );
 
   const rows = useMemo(() => {
     const kw = list.q.trim().toLowerCase();
@@ -131,52 +110,87 @@ export function VersionsPage() {
         empty={list.filtered ? { title: V.noMatch } : { title: V.empty, description: V.emptyDesc }}
       />
 
-      <FormModal
-        open={importOpen}
-        title={V.importTitle}
-        submitText={V.startImport}
-        submitting={doImport.isPending}
-        readOnly={source === "upload"}
-        onClose={() => setImportOpen(false)}
-        onSubmit={async () => {
-          if (source === "upload") return;
-          const v = await form.validateFields();
-          await doImport.mutateAsync(v);
-        }}
-      >
-        <Form form={form} layout="vertical" initialValues={{ source: "store", requireSignature: false }}>
-          <Form.Item label={V.importSource}>
-            <Radio.Group
-              value={source}
-              onChange={(e) => setSource(e.target.value as "store" | "upload")}
-              options={[
-                { value: "store", label: V.importFromStore },
-                { value: "upload", label: V.importUpload },
-              ]}
-            />
-          </Form.Item>
-          {source === "upload" ? (
-            <Notice type="info">{V.importUploadUnavailable}</Notice>
-          ) : (
-            <>
+      {importOpen && <ImportDialog env={env} canBind={canBind} onClose={() => setImportOpen(false)} />}
+    </Card>
+  );
+}
+
+function ImportDialog({ env, canBind, onClose }: { env: string; canBind: boolean; onClose: () => void }) {
+  const check = useRegistrationCheck(env, "scriptRegistration");
+  const [source, setSource] = useState<"store" | "upload">("store");
+  const [form] = Form.useForm<ImportRequest>();
+
+  const doImport = useAction(
+    async (v: ImportRequest) => {
+      const binding = await check(v.scriptRegistration);
+      return importPlatformVersion({
+        manifestRelPath: v.manifestRelPath.trim(),
+        publicKeyBase64: (v.publicKeyBase64 ?? "").trim() || undefined,
+        requireSignature: !!v.requireSignature,
+        ...(binding && { scriptRegistration: binding }),
+      });
+    },
+    {
+      invalidate: [deliveryKeys.envVersions(env)],
+      form, errorToast: false,
+      success: pv => pv.notice ? "" : R.imported,
+      onSuccess: (pv) => {
+        onClose();
+        if (pv?.notice) {
+          void message.info(pv.notice);
+        }
+      },
+    },
+  );
+
+  return (
+    <FormModal
+      open
+      width={800}
+      title={V.importTitle}
+      submitText={V.startImport}
+      submitting={doImport.isPending}
+      readOnly={source === "upload"}
+      onClose={onClose}
+      error={registrationError(doImport.error, "scriptRegistration")}
+      onSubmit={() => form.submit()}
+    >
+      <Form form={form} layout="vertical" initialValues={{ requireSignature: false }} disabled={doImport.isPending}
+        onValuesChange={() => doImport.reset()} onFinish={v => { if (source === "store" && !doImport.isPending) doImport.mutate(v); }}>
+        <Form.Item label={V.importSource}>
+          <Radio.Group
+            value={source}
+            onChange={(e) => setSource(e.target.value as "store" | "upload")}
+            options={[
+              { value: "store", label: V.importFromStore },
+              { value: "upload", label: V.importUpload },
+            ]}
+          />
+        </Form.Item>
+        {source === "upload" ? (
+          <Notice type="info">{V.importUploadUnavailable}</Notice>
+        ) : (
+          <>
+            <Grid>
               <Form.Item
                 name="manifestRelPath"
                 label={V.manifestPath}
                 extra={V.manifestPathHelp}
-                rules={[{ required: true, message: V.manifestRequired }]}
+                rules={[{ required: true, whitespace: true, message: V.manifestRequired }]}
               >
                 <Input />
               </Form.Item>
               <Form.Item name="publicKeyBase64" label={V.publicKey} extra={V.publicKeyHelp}>
                 <Input />
               </Form.Item>
-              <Form.Item name="requireSignature" valuePropName="checked">
-                <Checkbox>{V.requireSignature}</Checkbox>
-              </Form.Item>
-            </>
-          )}
-        </Form>
-      </FormModal>
-    </Card>
+            </Grid>
+            <Form.Item name="requireSignature" valuePropName="checked">
+              <Checkbox>{V.requireSignature}</Checkbox>
+            </Form.Item>
+            {canBind ? <RegistrationAccount env={env} field="scriptRegistration" /> : <Notice type="info">{R.importDefaultHelp}</Notice>}
+          </>
+        )}
+      </Form>
+    </FormModal>
   );
 }

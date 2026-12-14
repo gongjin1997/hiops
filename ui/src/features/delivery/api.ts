@@ -1,10 +1,11 @@
 // 交付管理接口与 React Query 封装（全部直连后端 /api/v1，不编造路径）。
-import type { OverviewAttention } from "@/api/schema";
+import type { AccountCandidateListResponse, ImportRequest, OverviewAttention, RegisterVersionScriptsRequest } from "@/api/schema";
 import { useQuery } from "@tanstack/react-query";
 import { msg } from "@/i18n";
 import { api, apiUrl, enc, itemsOf, newIdempotencyKey } from "@/lib/request/client";
 import { isApiError } from "@/lib/request/errors";
 import { envApi } from "@/lib/env";
+import R from "./registrationMessages.json";
 import type { RawStepNode } from "./util";
 
 export const deliveryKeys = {
@@ -433,6 +434,10 @@ export interface ProductVersion {
 }
 
 export interface VersionScriptStatus {
+  opsScriptName?: string;
+  opsScriptId?: string;
+  executeUser?: string;
+  executeUserSource?: string;
   scriptName: string;
   service: string;
   type: string;
@@ -487,19 +492,27 @@ export const useProductVersion = (id: string | undefined) =>
     enabled: !!id,
   });
 
-export const importPlatformVersion = (body: { manifestRelPath: string; publicKeyBase64?: string; requireSignature?: boolean }) =>
+export const readRegistrationAccounts = (env: string, q: string, cursor: string, signal: AbortSignal) =>
+  api.get<AccountCandidateListResponse>(envApi(env, "/ops/accounts/candidates"), { query: { q, cursor, limit: 20 }, signal });
+
+export const importPlatformVersion = (body: ImportRequest) =>
   api.post<ProductVersion>("/system/product-versions/import", body, { idempotencyKey: newIdempotencyKey() });
 
 export const useVersionScripts = (env: string, versionId: string | undefined, enabled = true) =>
   useQuery({
     queryKey: deliveryKeys.versionScripts(env, versionId ?? ""),
-    queryFn: () => api.get<VersionScriptsView>(envApi(env, `/product-versions/${enc(versionId ?? "")}/scripts`)),
-    enabled: enabled && !!versionId,
+    queryFn: async ({ signal }) => {
+      const view = await api.get<VersionScriptsView>(envApi(env, `/product-versions/${enc(versionId ?? "")}/scripts`), { signal });
+      if (view.versionId !== versionId || !Array.isArray(view.items)) throw new Error(R.mismatch);
+      return view;
+    },
+    enabled: enabled && !!env && !!versionId,
+    staleTime: 0,
     retry: false,
   });
 
-export const registerVersionScripts = (env: string, versionId: string) =>
-  api.post<VersionScriptsView>(envApi(env, `/product-versions/${enc(versionId)}/scripts/register`), {}, { idempotencyKey: newIdempotencyKey() });
+export const registerVersionScripts = (env: string, versionId: string, body: Pick<RegisterVersionScriptsRequest, "executeUser"> = {}) =>
+  api.post<VersionScriptsView>(envApi(env, `/product-versions/${enc(versionId)}/scripts/register`), body, { idempotencyKey: newIdempotencyKey() });
 
 export const registerVersionArtifacts = (env: string, versionId: string) =>
   api.post<Record<string, unknown>>(envApi(env, `/product-versions/${enc(versionId)}/register-artifacts`), {}, { idempotencyKey: newIdempotencyKey() });

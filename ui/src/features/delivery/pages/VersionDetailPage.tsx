@@ -1,7 +1,7 @@
 // 产品版本详情（DESIGN.md 7.10，P3）：左栏只读版本摘要，右栏按页签查看服务与依赖、参数定义、脚本登记、制品与版本差异。
 import { useState } from "react";
 import { useParams } from "react-router";
-import { Button, Select, Skeleton } from "antd";
+import { Select, Skeleton } from "antd";
 import { msg } from "@/i18n";
 import { CardBody, Pane, SplitCard } from "@/components/Card/Card";
 import { DataTable, type Column } from "@/components/DataTable/DataTable";
@@ -12,23 +12,18 @@ import { Notice } from "@/components/Notice/Notice";
 import { EmptyState, ErrorState } from "@/components/States/States";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { CardTabs } from "@/components/Tabs/Tabs";
-import { usePermissions } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
-import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
 import {
-  deliveryKeys,
-  registerVersionScripts,
   useEnvVersions,
   useProductVersion,
   useVersionDiff,
-  useVersionScripts,
   type ArtifactEntry,
   type ParamDefinition,
-  type ScriptEntry,
   type ServiceSpec,
   type VersionFile,
 } from "../api";
+import { VersionScripts } from "../sections/VersionScripts";
 import { diffActionTone } from "../util";
 import s from "../delivery.module.css";
 
@@ -38,19 +33,11 @@ const V = D.versions;
 export function VersionDetailPage() {
   const env = useRequiredEnvId();
   const { id, tab = "services" } = useParams<{ id: string; tab?: string }>();
-  const perms = usePermissions(env);
-  const canRegister = perms.has("ops.script:write");
   const [compareId, setCompareId] = useState<string | undefined>(undefined);
 
   const ver = useProductVersion(id);
   const allVersions = useEnvVersions(env);
-  const envScripts = useVersionScripts(env, id, tab === "scripts");
   const diff = useVersionDiff(compareId, id);
-
-  const registerAll = useAction(() => registerVersionScripts(env, id ?? ""), {
-    invalidate: [deliveryKeys.versionScripts(env, id ?? "")],
-    success: D.scripts.registeredAll,
-  });
 
   if (ver.isLoading) {
     return (
@@ -66,8 +53,6 @@ export function VersionDetailPage() {
 
   const pv = ver.data;
   const base = envHref(env, `delivery/versions/${enc(pv.id)}`);
-
-  const scriptStatusByName = new Map((envScripts.data?.items ?? []).map((x) => [`${x.service}:${x.scriptName}`, x.status]));
 
   const serviceCols: Column<ServiceSpec>[] = [
     { key: "name", title: V.serviceCols.name, dataIndex: "name" },
@@ -88,23 +73,6 @@ export function VersionDetailPage() {
     { key: "req", title: V.paramCols.required, width: 72, render: (_, r) => (r.required ? msg.common.yes : msg.common.no) },
     { key: "def", title: V.paramCols.default, render: (_, r) => (r.defaultValue ? <Mono>{r.defaultValue}</Mono> : msg.common.empty) },
     { key: "desc", title: V.paramCols.description, dataIndex: "description", ellipsis: true },
-  ];
-
-  const scriptCols: Column<ScriptEntry>[] = [
-    { key: "name", title: V.scriptCols.name, dataIndex: "name" },
-    { key: "svc", title: V.scriptCols.service, dataIndex: "service" },
-    { key: "type", title: V.scriptCols.type, width: 96, render: (_, r) => <Tag>{r.type}</Tag> },
-    { key: "path", title: V.scriptCols.path, render: (_, r) => <Mono>{r.path}</Mono> },
-    { key: "sha", title: V.scriptCols.digest, width: 168, render: (_, r) => <CopyText value={r.sha256} /> },
-    {
-      key: "st",
-      title: V.scriptCols.status,
-      width: 120,
-      render: (_, r) => {
-        const st = scriptStatusByName.get(`${r.service}:${r.name}`) ?? "pending_approval";
-        return <StatusDot tone={st === "approved" ? "success" : st === "rejected" ? "error" : "warning"}>{D.scripts.status[st] ?? st}</StatusDot>;
-      },
-    },
   ];
 
   const artifactCols: Column<ArtifactEntry>[] = [
@@ -170,18 +138,7 @@ export function VersionDetailPage() {
           {tab === "params" && (
             <DataTable<ParamDefinition> columns={paramCols} data={pv.parameters ?? []} rowKey={(r) => `${r.scope}:${r.service ?? ""}:${r.key}`} query={ver} empty={{ title: D.params.empty }} />
           )}
-          {tab === "scripts" && (
-            <VStack gap={16}>
-              {canRegister && envScripts.data && !envScripts.data.allApproved && (
-                <HStack>
-                  <Button type="primary" loading={registerAll.isPending} onClick={() => void registerAll.mutateAsync()}>
-                    {D.scripts.registerAll}
-                  </Button>
-                </HStack>
-              )}
-              <DataTable<ScriptEntry> columns={scriptCols} data={pv.scripts ?? []} rowKey={(r) => `${r.service}:${r.name}`} query={ver} empty={{ title: msg.common.empty }} />
-            </VStack>
-          )}
+          {tab === "scripts" && <VersionScripts env={env} versionId={pv.id} manifest={pv.scripts ?? []} />}
           {tab === "artifacts" && (
             <VStack gap={16}>
               <DataTable<ArtifactEntry> columns={artifactCols} data={pv.artifacts ?? []} rowKey={(r) => r.id || `${r.service_name}:${r.name}`} query={ver} empty={{ title: msg.common.empty }} />

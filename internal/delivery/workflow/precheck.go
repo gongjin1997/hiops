@@ -3,7 +3,7 @@ package workflow
 import (
 	"context"
 	"fmt"
-	"slices"
+	"reflect"
 	"strings"
 
 	"hiops/internal/execution"
@@ -83,10 +83,8 @@ func (s *Service) projectPrechecks(ctx context.Context, p Project, items []PlanI
 
 // A replan can replace item IDs without changing the canonical digest.
 // Waivers and execution outcomes also change which versions need prechecks.
-func sameCheckedPlan(before Project, old []PlanItem, locked Project, current []PlanItem, liveDigest string) bool {
-	return before.PlanDigest == locked.PlanDigest &&
-		ComputePlanDigest(before.Product, before.Scenario, before.TargetVersionID, old) == liveDigest &&
-		slices.EqualFunc(old, current, func(a, b PlanItem) bool {
-			return a.ID == b.ID && a.Waived == b.Waived && a.ExecutionStatus == b.ExecutionStatus
-		})
+func sameCheckedPlan(before Project, old []PlanItem, locked Project, current []PlanItem) bool {
+	// Compare the whole stored projection, including execution bindings,
+	// selection, script names and outcomes absent from the canonical digest.
+	return reflect.DeepEqual(before, locked) && reflect.DeepEqual(old, current)
 }

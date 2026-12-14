@@ -21,7 +21,7 @@ import (
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/delivery/kitting"
 	"hiops/internal/httpx"
-	"hiops/internal/ops"
+	"hiops/internal/iam/perm"
 	"hiops/internal/store"
 
 	"github.com/lib/pq"
@@ -224,6 +224,12 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 			}
 			versionFiles = append(versionFiles, vf)
 		}
+	}
+
+	actor := registrationActor{actorID, actorName, actorType}
+	targets, err := s.importTargets(ctx, actor, req.ScriptRegistration, len(manifest.Scripts))
+	if err != nil {
+		return ProductVersion{}, registrationError(err)
 	}
 
 	// Both phases and recovery use the same PostgreSQL session and store lock.
@@ -445,6 +451,17 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 WHERE id=$1 AND status='importing' RETURNING id`, verID).Scan(&verID); err != nil {
 		return ProductVersion{}, err
 	}
+	// Z5 is part of phase two. An uncommitted version and its directories
+	// are recovered by the same B16 owner if any registration fails.
+	imported, err := loadVersion(ctx, tx, verID)
+	if err != nil {
+		return ProductVersion{}, err
+	}
+	for _, target := range targets {
+		if err := target.register(ctx, tx, imported, actor, true); err != nil {
+			return ProductVersion{}, registrationError(err)
+		}
+	}
 	if err := lock.verifyOwner(verID); err != nil {
 		return ProductVersion{}, err
 	}
@@ -469,29 +486,11 @@ WHERE id=$1 AND status='importing' RETURNING id`, verID).Scan(&verID); err != ni
 		"artifacts":      len(manifest.Artifactory),
 		"scripts":        len(manifest.Scripts),
 	})
-	// Z5: automatically register version scripts into existing environments so Agents sync without any approval step.
-	if s.OpenEnvDB != nil && len(manifest.Scripts) > 0 {
-		if envRows, qerr := s.DB.QueryContext(ctx, `SELECT id FROM env_environments ORDER BY id`); qerr == nil {
-			var envIDs []string
-			for envRows.Next() {
-				var eid string
-				if envRows.Scan(&eid) == nil && strings.TrimSpace(eid) != "" {
-					envIDs = append(envIDs, eid)
-				}
-			}
-			_ = envRows.Err()
-			envRows.Close()
-			for _, eid := range envIDs {
-				_, _ = s.RegisterVersionScriptsForEnv(ctx, eid, verID, RegisterVersionScriptsRequest{}, actorID, actorName, actorType)
-			}
-		}
-	}
-	imported, err := s.GetVersion(ctx, verID)
-	if err != nil {
-		return ProductVersion{}, err
-	}
 	if cleanedStale {
 		imported.Notice = "上次引入未完成，已清理"
+	}
+	if len(imported.Scripts) > 0 && len(targets) == 0 {
+		imported.Notice = strings.TrimSpace(imported.Notice + " 版本已引入，未找到可用的环境脚本库，脚本未登记")
 	}
 	if s.OnVersionImported != nil {
 		_ = s.OnVersionImported(ctx, imported, actorID)
@@ -630,7 +629,7 @@ FROM delivery_services ORDER BY service_level, service_name`)
 	if err := tx.Commit(); err != nil {
 		return ProductVersion{}, err
 	}
-	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "product_version.import_v1", verID, map[string]any{
+	_ = recordEnvAudit(ctx, s.DB, envID, actorID, actorName, actorType, "product_version.import_v1", verID, map[string]any{
 		"product": product,
 		"version": v1.Version,
 		"scope":   ScopeEnvLocal,
@@ -739,7 +738,10 @@ FROM delivery_version_scripts WHERE version_id=$1 ORDER BY service_name, script_
 			scRows.Close()
 			return ProductVersion{}, err
 		}
-		_ = json.Unmarshal(paramsRaw, &sc.Params)
+		if err := json.Unmarshal(paramsRaw, &sc.Params); err != nil {
+			scRows.Close()
+			return ProductVersion{}, err
+		}
 		pv.Scripts = append(pv.Scripts, sc)
 	}
 	if err := scRows.Close(); err != nil {
@@ -988,10 +990,11 @@ func (s *Service) DiffVersions(ctx context.Context, fromID, toID string) (Versio
 	if err != nil {
 		return VersionDiff{}, fmt.Errorf("读取目标版本失败: %w", err)
 	}
-	return compareVersions(from, to), nil
+	return CompareVersions(from, to), nil
 }
 
-func compareVersions(from, to ProductVersion) VersionDiff {
+// CompareVersions compares two versions already read in the current environment.
+func CompareVersions(from, to ProductVersion) VersionDiff {
 	diff := VersionDiff{
 		FromVersionID: from.ID,
 		FromVersion:   from.Version,
@@ -1205,335 +1208,52 @@ func compareVersions(from, to ProductVersion) VersionDiff {
 	return diff
 }
 
-// GetVersionScriptsForEnv inspects every script in versionID for envID, checking whether
-// each script is already registered in envID's ops_scripts library with matching SHA-256
-// and B01 param_rules (Z5: no approval workflow).
-func (s *Service) GetVersionScriptsForEnv(ctx context.Context, envID, versionID string) (VersionScriptsView, error) {
-	versions, err := s.readVersions(ctx, versionReader{envID: envID}, versionID)
-	if err != nil {
-		return VersionScriptsView{}, err
-	}
-	pv := versions[0]
-	view := VersionScriptsView{
-		VersionID: pv.ID,
-		Product:   pv.Product,
-		Version:   pv.Version,
-		Items:     make([]VersionScriptStatus, 0, len(pv.Scripts)),
-	}
-
-	// Inspect already-registered scripts in env's ops_scripts by lower(sha256) (latest revision wins),
-	// recording their canonical param_rules so same-SHA scripts with new parameters create a new revision (B01).
-	type approvedOpsRow struct {
-		id         string
-		paramRules map[string]string
-	}
-	approvedBySHA := map[string]approvedOpsRow{}
-	if s.OpenEnvDB != nil {
-		if envDB, appID, oerr := s.OpenEnvDB(ctx, envID); oerr == nil {
-			rows, qerr := envDB.QueryContext(ctx, `SELECT id, lower(coalesce(sha256,'')), coalesce(param_rules,'{}'::jsonb)
-FROM ops_scripts WHERE appid=$1 AND lower(coalesce(script_status,''))='approved'
-ORDER BY registry_revision DESC, created_date DESC, id DESC`, appID)
-			if qerr == nil {
-				for rows.Next() {
-					var id, dig string
-					var rawRules []byte
-					if rows.Scan(&id, &dig, &rawRules) == nil && dig != "" {
-						if _, already := approvedBySHA[dig]; !already {
-							rules := map[string]string{}
-							_ = json.Unmarshal(rawRules, &rules)
-							approvedBySHA[dig] = approvedOpsRow{id: id, paramRules: rules}
-						}
-					}
-				}
-				_ = rows.Err()
-				rows.Close()
-			}
-		}
-	}
-
-	// Load prior registration records for this (env, version).
-	existing := map[string]struct {
-		status, opsID, source string
-		reused                bool
-	}{}
-	aRows, err := s.DB.QueryContext(ctx, `SELECT script_name, status, reused_existing, ops_script_id, approval_source
-FROM delivery_version_script_approvals WHERE env_id=$1 AND version_id=$2`, envID, versionID)
-	if err == nil {
-		for aRows.Next() {
-			var name, st, opsID, src string
-			var reused bool
-			if aRows.Scan(&name, &st, &reused, &opsID, &src) == nil {
-				existing[name] = struct {
-					status, opsID, source string
-					reused                bool
-				}{st, opsID, src, reused}
-			}
-		}
-		_ = aRows.Err()
-		aRows.Close()
-	}
-
-	// Load previous version's script digests (if UpgradeFrom exists) to highlight diffs.
-	prevSHA := map[string]string{}
-	prevContent := map[string]string{}
-	if len(pv.UpgradeFrom) > 0 {
-		// Only ready shared versions can supply a previous preview. Read
-		// the authorized scripts directly instead of opening another full version.
-		rows, err := s.DB.QueryContext(ctx, `SELECT script_name,sha256,content FROM delivery_version_scripts
- WHERE version_id=(SELECT id FROM delivery_product_versions WHERE product=$1 AND version=$2 AND `+platformVersionFilter+`)`, pv.Product, pv.UpgradeFrom[0])
-		if err != nil {
-			return VersionScriptsView{}, err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var name, digest, content string
-			if err := rows.Scan(&name, &digest, &content); err != nil {
-				return VersionScriptsView{}, err
-			}
-			prevSHA[name] = digest
-			prevContent[name] = content
-		}
-		if err := rows.Err(); err != nil {
-			return VersionScriptsView{}, err
-		}
-	}
-
-	allRegistered := true
-	for _, sc := range pv.Scripts {
-		item := VersionScriptStatus{
-			ScriptName:     sc.Name,
-			Service:        sc.Service,
-			Type:           sc.Type,
-			SHA256:         sc.SHA256,
-			Status:         "unregistered",
-			ContentPreview: truncatePreview(sc.Content, 300),
-		}
-		if ps, ok := prevSHA[sc.Name]; ok {
-			item.PreviousSHA256 = ps
-			item.ChangedFromPrev = ps != sc.SHA256
-			item.PrevContentSample = truncatePreview(prevContent[sc.Name], 300)
-		} else if len(prevSHA) > 0 {
-			item.ChangedFromPrev = true
-		}
-
-		wantRules := ComputeScriptParamRules(sc, pv.Parameters)
-		approvedMatch, hasApproved := approvedBySHA[strings.ToLower(sc.SHA256)]
-		sameRules := hasApproved && paramRulesEqual(approvedMatch.paramRules, wantRules)
-		if sameRules {
-			item.Status = "approved"
-			item.ReusedExisting = true
-			item.OpsScriptID = approvedMatch.id
-			item.ApprovalSource = "reused_sha256"
-			view.ApprovedCount++
-			view.ReusedCount++
-		} else if rec, ok := existing[sc.Name]; ok && rec.status == "approved" && (!hasApproved || sameRules) {
-			item.Status = "approved"
-			item.ReusedExisting = rec.reused
-			item.OpsScriptID = rec.opsID
-			item.ApprovalSource = rec.source
-			view.ApprovedCount++
-			if rec.reused {
-				view.ReusedCount++
-			}
-		} else {
-			view.PendingCount++
-			allRegistered = false
-		}
-		view.Items = append(view.Items, item)
-	}
-	view.AllApproved = allRegistered
-	return view, nil
-}
-
-// RegisterVersionScriptsForEnv registers every script of versionID into envID's ops_scripts
-// library directly as executable ('approved') with SHA-256 digest and B01 param_rules,
-// recording audit action 'script.register.from_version' (任务书 Z5 第 3 条).
-func (s *Service) RegisterVersionScriptsForEnv(ctx context.Context, envID, versionID string, req RegisterVersionScriptsRequest, actorID, actorName, actorType string) (VersionScriptsView, error) {
-	pv, err := s.GetVersion(ctx, versionID)
-	if err != nil {
-		return VersionScriptsView{}, err
-	}
-	current, err := s.GetVersionScriptsForEnv(ctx, envID, versionID)
-	if err != nil {
-		return VersionScriptsView{}, err
-	}
-	if len(pv.Scripts) == 0 {
-		return current, nil
-	}
-	execUser := strings.TrimSpace(req.ExecuteUser)
-	comment := strings.TrimSpace(req.Comment)
-	if comment == "" {
-		comment = fmt.Sprintf("产品版本自动登记 %s@%s", pv.Product, pv.Version)
-	}
-
-	scriptContentByName := map[string]ScriptEntry{}
-	for _, sc := range pv.Scripts {
-		scriptContentByName[sc.Name] = sc
-	}
-
-	var envDB *sql.DB
-	var envAppID string
-	if s.OpenEnvDB != nil {
-		envDB, envAppID, err = s.OpenEnvDB(ctx, envID)
-		if err != nil {
-			return VersionScriptsView{}, err
-		}
-	}
-
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return VersionScriptsView{}, err
-	}
-	defer tx.Rollback()
-
-	registeredNow := 0
-	for _, item := range current.Items {
-		sc := scriptContentByName[item.ScriptName]
-		reused := item.ReusedExisting
-		opsID := item.OpsScriptID
-		source := item.ApprovalSource
-		if !reused {
-			if source == "" {
-				source = "version_register:" + pv.Product + "@" + pv.Version
-			}
-			if envDB != nil {
-				wantRules := ComputeScriptParamRules(sc, pv.Parameters)
-				opsID, err = upsertApprovedOpsScript(ctx, envDB, envAppID, sc, wantRules, execUser, actorID, source, comment)
-				if err != nil {
-					return VersionScriptsView{}, err
-				}
-			}
-			registeredNow++
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_version_script_approvals(
- env_id, version_id, script_name, sha256, status, reused_existing, ops_script_id, approval_source, decided_by, comment, updated_at
-) VALUES($1,$2,$3,$4,'approved',$5,$6,$7,$8,$9,now())
-ON CONFLICT(env_id, version_id, script_name) DO UPDATE SET
- status='approved', reused_existing=EXCLUDED.reused_existing, ops_script_id=EXCLUDED.ops_script_id,
- approval_source=EXCLUDED.approval_source, decided_by=EXCLUDED.decided_by, comment=EXCLUDED.comment, updated_at=now()`,
-			envID, versionID, sc.Name, sc.SHA256, reused, opsID, source, actorID, comment,
-		); err != nil {
-			return VersionScriptsView{}, err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return VersionScriptsView{}, err
-	}
-	if registeredNow > 0 {
-		s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "script.register.from_version", versionID, map[string]any{
-			"product":         pv.Product,
-			"version":         pv.Version,
-			"registeredCount": registeredNow,
-			"reusedCount":     current.ReusedCount,
-			"totalScripts":    len(pv.Scripts),
-			"comment":         comment,
-		})
-	}
-	return s.GetVersionScriptsForEnv(ctx, envID, versionID)
-}
-
-func paramRulesEqual(a, b map[string]string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for k, v := range a {
-		if bv, ok := b[k]; !ok || bv != v {
-			return false
-		}
-	}
-	return true
-}
-
-func upsertApprovedOpsScript(ctx context.Context, envDB *sql.DB, appID string, sc ScriptEntry, paramRules map[string]string, execUser, actorID, source, comment string) (string, error) {
-	tx, err := envDB.BeginTx(ctx, nil)
-	if err != nil {
-		return "", err
-	}
-	defer tx.Rollback()
-
-	if paramRules == nil {
-		paramRules = map[string]string{}
-	}
-
-	// Check if exact approved SHA-256 with IDENTICAL param_rules already exists in ops_scripts (B01).
-	// If SHA-256 matches but param_rules differ (e.g., new version added a parameter), register a new revision!
-	var existingID string
-	var existingRulesRaw []byte
-	if err := tx.QueryRowContext(ctx, `SELECT id, coalesce(param_rules,'{}'::jsonb)
-FROM ops_scripts WHERE appid=$1 AND lower(coalesce(sha256,''))=$2 AND lower(coalesce(script_status,''))='approved'
-ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`,
-		appID, strings.ToLower(sc.SHA256)).Scan(&existingID, &existingRulesRaw); err == nil && existingID != "" {
-		existingRules := map[string]string{}
-		_ = json.Unmarshal(existingRulesRaw, &existingRules)
-		if paramRulesEqual(existingRules, paramRules) {
-			return existingID, tx.Commit()
-		}
-	}
-
-	// Bump ops_script_registry_meta revision atomically so synced Go Agents see the new revision immediately.
-	var nextRev int64
-	if err := tx.QueryRowContext(ctx, `INSERT INTO ops_script_registry_meta(app_id, revision, updated_at)
- VALUES($1, 2, now())
- ON CONFLICT(app_id) DO UPDATE SET revision = ops_script_registry_meta.revision + 1, updated_at = now()
- RETURNING revision`, appID).Scan(&nextRev); err != nil {
-		_ = tx.QueryRowContext(ctx, `SELECT coalesce(max(registry_revision),0)+1 FROM ops_scripts WHERE appid=$1`, appID).Scan(&nextRev)
-	}
-	if nextRev < 1 {
-		nextRev = 1
-	}
-	var maxRowRev int64
-	_ = tx.QueryRowContext(ctx, `SELECT coalesce(max(registry_revision),0) FROM ops_scripts WHERE appid=$1`, appID).Scan(&maxRowRev)
-	if nextRev <= maxRowRev {
-		nextRev = maxRowRev + 1
-		_, _ = tx.ExecContext(ctx, `UPDATE ops_script_registry_meta SET revision=$2, updated_at=now() WHERE app_id=$1`, appID, nextRev)
-	}
-
-	rulesJSON, err := json.Marshal(paramRules)
-	if err != nil {
-		return "", err
-	}
-	id := store.UID()
-	desc := fmt.Sprintf("产品版本脚本 [%s] (%s)", source, sc.Service)
-	scriptType := strings.ToLower(strings.TrimSpace(sc.Type))
-	if scriptType == "" {
-		scriptType = "shell"
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_scripts(
- id, appid, script_name, script_desc, type, content, sha256, execute_user, parameters, param_rules, outputs, grade,
- script_status, approved_by, approved_at, approval_comment, registry_revision, created_by, created_date, last_updated_by, last_updated_date
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'[]',$9::jsonb,'[]'::jsonb,'ordinary',$10,$11,now(),$12,$13,$14,now(),$15,now())`,
-		id, appID, sc.Name+"-"+id[:6], desc, scriptType, sc.Content, strings.ToLower(sc.SHA256), execUser,
-		string(rulesJSON), ops.ScriptStatusApproved, actorID, comment, nextRev, actorID, actorID,
-	); err != nil {
-		return "", err
-	}
-	if err := tx.Commit(); err != nil {
-		return "", err
-	}
-	return id, nil
-}
-
 // RegisterArtifactsIntoEnv registers transferred package/release artifacts from versionID into
 // envID's unified software_artifacts table (storage_kind='local') so POST /environments/{env}/releases
 // can deploy them directly to real Go Agents with O(1) RAM streaming (问题 28c / P5-16).
 func (s *Service) RegisterArtifactsIntoEnv(ctx context.Context, envID, versionID, actorID, actorName, actorType string) ([]map[string]any, error) {
-	pv, err := s.GetVersion(ctx, versionID)
+	actor := registrationActor{actorID, actorName, actorType}
+	target, err := s.registrationTarget(ctx, envID, actor, RegisterVersionScriptsRequest{})
 	if err != nil {
 		return nil, err
 	}
-	if s.OpenEnvDB == nil {
-		return nil, errors.New("未配置环境数据库打开器")
-	}
-	envDB, appID, err := s.OpenEnvDB(ctx, envID)
-	if err != nil {
-		return nil, err
-	}
-	tx, err := envDB.BeginTx(ctx, nil)
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
+	pv, err := target.visibleVersion(ctx, tx, versionID)
+	if err != nil {
+		return nil, err
+	}
+	if err := target.register(ctx, tx, pv, actor, false); err != nil {
+		return nil, err
+	}
+	if err := actor.allow(ctx, tx, envID, perm.PermOpsSoftwareWrite); err != nil {
+		return nil, err
+	}
 
+	var registered []map[string]any
+	err = store.WithEnvironmentTables(ctx, tx, target.namespace, func() error {
+		var err error
+		registered, err = registerArtifactsTx(ctx, tx, pv, envID, target.app, actorID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := recordEnvAudit(ctx, tx, envID, actorID, actorName, actorType, "product_version.register_artifacts", versionID, map[string]any{
+		"product": pv.Product, "version": pv.Version, "count": len(registered),
+	}); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return registered, nil
+}
+
+func registerArtifactsTx(ctx context.Context, tx *sql.Tx, pv ProductVersion, envID, appID, actorID string) ([]map[string]any, error) {
 	var registered []map[string]any
 	for _, a := range pv.Artifacts {
 		if a.Type != "package" && a.Type != "release" {
@@ -1584,20 +1304,6 @@ func (s *Service) RegisterArtifactsIntoEnv(ctx context.Context, envID, versionID
 			"reused":     false,
 		})
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	// Z5: automatically register version scripts into this environment's ops_scripts alongside artifacts.
-	if len(pv.Scripts) > 0 {
-		if _, rerr := s.RegisterVersionScriptsForEnv(ctx, envID, versionID, RegisterVersionScriptsRequest{}, actorID, actorName, actorType); rerr != nil {
-			return nil, rerr
-		}
-	}
-	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "product_version.register_artifacts", versionID, map[string]any{
-		"product": pv.Product,
-		"version": pv.Version,
-		"count":   len(registered),
-	})
 	return registered, nil
 }
 
@@ -1633,10 +1339,7 @@ func (s *Service) recordPlatformAudit(ctx context.Context, actorID, actorName, a
 	})
 }
 
-func (s *Service) recordEnvAudit(ctx context.Context, envID, actorID, actorName, actorType, action, resID string, detail map[string]any) {
-	if s.DB == nil {
-		return
-	}
+func recordEnvAudit(ctx context.Context, db auditpkg.DBExec, envID, actorID, actorName, actorType, action, resID string, detail map[string]any) error {
 	if actorType == "" || actorType == store.SubjectTypePersonalToken {
 		if actorType == store.SubjectTypePersonalToken {
 			if detail == nil {
@@ -1646,7 +1349,7 @@ func (s *Service) recordEnvAudit(ctx context.Context, envID, actorID, actorName,
 		}
 		actorType = "user"
 	}
-	_ = auditpkg.RecordEnv(ctx, s.DB, auditpkg.Event{
+	return auditpkg.RecordEnv(ctx, db, auditpkg.Event{
 		ProjectID:    envID,
 		ActorType:    actorType,
 		ActorID:      actorID,

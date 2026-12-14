@@ -99,7 +99,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 	var targetPV version.ProductVersion
 	var err error
 	if explicitTarget {
-		targetPV, err = s.VersionService.GetVersion(ctx, proj.TargetVersionID)
+		targetPV, err = s.VersionService.GetVersionForEnv(ctx, proj.EnvID, proj.TargetVersionID)
 		if err != nil {
 			return nil, version.ProductVersion{}, fmt.Errorf("目标产品版本不存在: %w", err)
 		}
@@ -130,7 +130,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		if pv, ok := verCache[verID]; ok {
 			return pv, true
 		}
-		pv, gerr := s.VersionService.GetVersion(ctx, verID)
+		pv, gerr := s.VersionService.GetVersionForEnv(ctx, proj.EnvID, verID)
 		if gerr != nil {
 			return version.ProductVersion{}, false
 		}
@@ -224,7 +224,8 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 			}
 		}
 		for srcID := range sourceIDs {
-			if diff, derr := s.VersionService.DiffVersions(ctx, srcID, targetPV.ID); derr == nil {
+			if source, ok := verCache[srcID]; ok && source.Product == proj.Product {
+				diff := version.CompareVersions(source, targetPV)
 				ch := map[string]bool{}
 				cats := map[string][]string{}
 				for _, sc := range diff.Services {
@@ -599,7 +600,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		if it.ToVersionID != "" && it.ToVersionID != targetPV.ID {
 			if loaded, ok := verCache[it.ToVersionID]; ok {
 				itemPV = loaded
-			} else if loaded, gerr := s.VersionService.GetVersion(ctx, it.ToVersionID); gerr == nil {
+			} else if loaded, gerr := s.VersionService.GetVersionForEnv(ctx, proj.EnvID, it.ToVersionID); gerr == nil {
 				itemPV = loaded
 			}
 		}
