@@ -2,6 +2,7 @@ package notification_test
 
 import (
 	"database/sql"
+	"slices"
 	"testing"
 
 	"hiops/internal/app"
@@ -60,17 +61,21 @@ func TestNotificationMigrationUpgradePostgres(t *testing.T) {
 	db := testkit.Postgres(t)
 	ctx := t.Context()
 	migrations := app.SchemaMigrations()
-	last := len(migrations) - 1
-	prev := migrations[last-1].Version
-	if (prev != 174 && prev != 175) || migrations[last].Version != 176 || migrations[last].PerEnvironment {
-		t.Fatal("unexpected migration order")
+	// Seed the database immediately before notifications, even after later migrations are added.
+	idx := slices.IndexFunc(migrations, func(m store.Migration) bool { return m.Version == 176 })
+	if idx < 1 || migrations[idx].PerEnvironment {
+		t.Fatal("expected control-plane migration 176 with a predecessor")
+	}
+	prev := migrations[idx-1].Version
+	if prev != 174 && prev != 175 {
+		t.Fatalf("unexpected migration %d before 176", prev)
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if err = store.ApplyMigrations(ctx, tx, migrations[:last]); err != nil {
+	if err = store.ApplyMigrations(ctx, tx, migrations[:idx]); err != nil {
 		t.Fatal(err)
 	}
 	_, err = tx.ExecContext(ctx, `
@@ -113,7 +118,7 @@ func TestNotificationMigrationUpgradePostgres(t *testing.T) {
 	if err = db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM notification_channels)+(SELECT count(*) FROM notification_deliveries)`).Scan(&n); err != nil || n != 0 {
 		t.Fatal("historical data imported")
 	}
-	t.Logf("control-plane upgrade %d to 176. Migration checksums, frozen schedule, incident and both archived rows unchanged, zero imports", prev)
+	t.Logf("control-plane upgrade from %d through 176. Migration checksums, frozen schedule, incident and both archived rows unchanged, zero imports", prev)
 }
 
 func TestNotificationRetiredTablesAbsentPostgres(t *testing.T) {
