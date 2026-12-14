@@ -89,6 +89,7 @@ func (a V1API) RegisterRoutes(m *http.ServeMux) {
 	reg(http.MethodDelete, "/config-center/items/{id}", perm.PermConfigItemWrite, "删除配置项", a.handleDeleteItem)
 	reg(http.MethodGet, "/config-center/items/{id}/history", perm.PermConfigItemRead, "查询配置项历史修订记录", a.handleListItemHistory)
 	reg(http.MethodPost, "/config-center/items/{id}/reveal", perm.PermConfigItemReveal, "按权限解密查看单个敏感配置项明文并写审计", a.handleRevealItem)
+	a.registerCandidateRoutes(m)
 
 	// Master Data (single source: config_master_data)
 	reg(http.MethodGet, "/master-data", perm.PermConfigItemRead, "查询环境基础数据（企业/区域/安全域）", a.handleListMasterData)
