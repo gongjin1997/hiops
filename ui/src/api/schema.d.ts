@@ -361,6 +361,55 @@ export interface ChannelList {
   total: number;
 }
 
+export interface CheckConfig {
+  executeUser?: string;
+  expectBodyContains?: string;
+  expectExitCode?: number;
+  expectStatusMax?: number;
+  expectStatusMin?: number;
+  headers?: Record<string, unknown>;
+  host?: string;
+  method?: "GET" | "HEAD" | "POST";
+  minInstances?: number;
+  port?: number;
+  processName?: string;
+  processPattern?: string;
+  scriptArgs?: Record<string, unknown>;
+  scriptDigest?: string;
+  scriptId?: string;
+  scriptName?: string;
+  scriptType?: "shell" | "sh" | "python" | "python3";
+  targetHosts?: string[];
+  url?: string;
+}
+
+export interface CheckDefinition {
+  alertAfterFailures?: number;
+  attempts?: number;
+  checkType: "http" | "tcp" | "process" | "script";
+  config?: CheckConfig;
+  consecutiveFailures?: number;
+  createdAt?: string;
+  createdBy?: string;
+  executor?: "platform" | "node";
+  id?: string;
+  intervalSeconds?: number;
+  lastRunAt?: string;
+  lastVerdict?: string;
+  name: string;
+  passThresholdPercent?: number;
+  periodSeconds?: number;
+  projectId?: string;
+  scopeId?: string;
+  scopeType?: "periodic" | "service" | "stack";
+  stage?: string;
+  startupDelaySeconds?: number;
+  status?: "active" | "disabled" | "pending_config";
+  timeoutSeconds?: number;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
 export interface CheckSpec {
   execution?: string;
   expectedCode?: number;
