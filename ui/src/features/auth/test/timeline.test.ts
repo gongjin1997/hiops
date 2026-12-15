@@ -1,88 +1,69 @@
 import { describe, expect, it } from "vitest";
+import { msg } from "@/i18n";
+import { dotText } from "../stage/wordmark";
 import * as TL from "../stage/timeline";
-import { INFRA, MAX_TIES, PRODUCTS, SITES } from "../stage/products";
 
-describe("登录页动画的时间线", () => {
-  it("三幕依次出现，讲完返回 3", () => {
-    expect(TL.actAt(0)).toBe(0);
-    expect(TL.actAt(TL.ACTS[1] - 0.01)).toBe(0);
-    expect(TL.actAt(TL.ACTS[1])).toBe(1);
-    expect(TL.actAt(TL.ACTS[2])).toBe(2);
-    expect(TL.actAt(TL.STORY_END)).toBe(3);
+describe("同笔行程的三幕和六个镜头", () => {
+  it("每次转场只改变一个标题，停在可订票的结局", () => {
+    expect(TL.CUES).toHaveLength(msg.auth.stage.titles.length);
+    expect(msg.auth.stage.chapters).toHaveLength(3);
+    TL.CUES.forEach((cue, i) => {
+      if (i > 0) expect(TL.phase(cue - 0.001)).toBe(i - 1);
+      expect(TL.phase(cue)).toBe(i);
+    });
+    expect(TL.phase(TL.STILL)).toBe(5);
+    expect(TL.phase(TL.DURATION)).toBe(5);
   });
-
-  it("每一幕的东西都在这一幕里出现，讲完之前全部就位", () => {
-    expect(TL.INFRA_START).toHaveLength(INFRA.length);
-    for (const s of TL.INFRA_START) {
-      expect(s).toBeGreaterThanOrEqual(TL.ACTS[0]);
-      expect(s + TL.INFRA_BUILD).toBeLessThanOrEqual(TL.ACTS[1]);
+  it("环境先接通，模块落座并锁紧后才启动服务", () => {
+    expect(TL.journey(0).built).toBe(0);
+    expect(TL.journey(5.2)).toMatchObject({ built: 1, dock: 0, boot: 0 });
+    expect(TL.journey(7.26)).toMatchObject({ dock: 1, boot: 0 });
+    expect(TL.journey(7.86)).toMatchObject({ lock: 1, boot: 0 });
+    expect(TL.journey(9.32)).toMatchObject({ boot: 1, office: 0 });
+  });
+  it("两次按键分开，审批动作在提交后且先于消息入队", () => {
+    expect(TL.journey(TL.SUBMIT - 0.01).submitted).toBe(false);
+    expect(TL.journey(TL.SUBMIT)).toMatchObject({ submitted: true, approved: false, queued: false, office: 1 });
+    expect(TL.journey(TL.APPROVE - 0.01).approved).toBe(false);
+    expect(TL.journey(TL.APPROVE)).toMatchObject({ approved: true, queued: false, delivered: false });
+    expect(TL.press(TL.SUBMIT, TL.SUBMIT)).toBe(1);
+    expect(TL.press(TL.APPROVE, TL.SUBMIT)).toBe(0);
+    expect(TL.press(TL.APPROVE, TL.APPROVE)).toBe(1);
+  });
+  it("带编号的结果依次前进三格，出队后才给员工订票入口", () => {
+    expect(TL.journey(17.5)).toMatchObject({ approved: true, queued: true, delivered: false });
+    expect([17.5, 18.3, 19, 19.84].map(TL.queuePosition)).toEqual([0, 1, 2, 3]);
+    expect(TL.journey(TL.ARRIVE - 0.01)).toMatchObject({ queued: false, delivered: false });
+    expect(TL.journey(TL.ARRIVE)).toMatchObject({ queued: false, delivered: true });
+    expect(TL.journey(TL.STILL)).toEqual(TL.journey(TL.DURATION));
+  });
+  it("逐帧因果顺序一致，关节插值不越界", () => {
+    for (let i = 0; i < 24 * TL.DURATION; i++) {
+      const t = i / 24;
+      const x = TL.journey(t);
+      if (x.approved) expect(x.submitted).toBe(true);
+      if (x.queued || x.delivered) expect(x.approved).toBe(true);
+      if (x.delivered) expect(x.queued).toBe(false);
+      expect(TL.press(t, TL.APPROVE)).toBeGreaterThanOrEqual(0);
+      expect(TL.press(t, TL.APPROVE)).toBeLessThanOrEqual(1);
     }
-    expect(TL.SIGN_START + TL.SIGN_DUR).toBeLessThanOrEqual(TL.ACTS[1]);
-    expect(TL.CORE_START + TL.CORE_BUILD).toBeLessThanOrEqual(TL.ACTS[1]);
-    expect(TL.TRACE_START + TL.TRACE_DUR + 0.05 * (INFRA.length - 1)).toBeLessThanOrEqual(TL.ACTS[1] + 0.3);
-    expect(TL.BEAM_START).toBeGreaterThanOrEqual(TL.ACTS[1]);
-    const lastSlot = Math.max(...PRODUCTS.map((p) => p.slot));
-    expect(TL.ringStart(lastSlot) + TL.PRODUCT_RISE).toBeLessThanOrEqual(TL.ACTS[2]);
-    expect(TL.SITES_START).toBeGreaterThanOrEqual(TL.ACTS[2]);
-    expect(TL.SITES_START + TL.SITE_STEP * (SITES.length - 1) + TL.SITE_BUILD).toBeLessThanOrEqual(TL.STORY_END);
-    expect(TL.FLOW_START + TL.FLOW_DUR + 0.12 * (SITES.length - 1)).toBeLessThanOrEqual(TL.STORY_END);
-  });
-
-  it("讲完之后从 H-ZERO 开始轮流亮起，强度在进出时渐变", () => {
-    const n = PRODUCTS.length;
-    expect(TL.spotlightAt(TL.STORY_END - 0.1, n)).toBe(-1);
-    expect(TL.spotlightAt(TL.STORY_END, n)).toBe(0);
-    expect(TL.spotlightAt(TL.STORY_END + TL.SPOT_PERIOD * 1.5, n)).toBe(1);
-    expect(TL.spotlightAt(TL.STORY_END + TL.SPOT_PERIOD * n, n)).toBe(0);
-    expect(TL.spotlightLevel(TL.STORY_END - 1)).toBe(0);
-    expect(TL.spotlightLevel(TL.STORY_END)).toBe(0);
-    expect(TL.spotlightLevel(TL.STORY_END + TL.SPOT_PERIOD / 2)).toBe(1);
-    expect(TL.spotlightLocal(TL.STORY_END + TL.SPOT_PERIOD + 1)).toBeCloseTo(1);
-  });
-
-  it("缓动函数从 0 到 1", () => {
-    for (const f of [TL.easeOutCubic, TL.easeInOutCubic, TL.easeOutBack]) {
-      expect(f(0)).toBeCloseTo(0);
-      expect(f(1)).toBeCloseTo(1);
-    }
-    expect(TL.progress(1, 2, 1)).toBe(0);
-    expect(TL.progress(2.5, 2, 1)).toBe(0.5);
-    expect(TL.progress(9, 2, 1)).toBe(1);
+    expect([1, 2.5, 4].map((t) => TL.ease(t, 2, 3))).toEqual([0, 0.5, 1]);
   });
 });
-
-describe("产品、基础服务和用户场景", () => {
-  it("十个产品，H-ZERO 在第一个、在圆心；其余九个各占环上一格", () => {
-    expect(PRODUCTS).toHaveLength(10);
-    expect(PRODUCTS[0].id).toBe("hzero");
-    expect(PRODUCTS[0].slot).toBe(-1);
-    const slots = PRODUCTS.slice(1).map((p) => p.slot).sort((a, b) => a - b);
-    expect(slots).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
-  });
-
-  it("八种基础服务、四种用户场景；亮起时连到的都是登记过的，不连自己", () => {
-    expect(INFRA).toHaveLength(8);
-    expect(new Set(INFRA).size).toBe(8);
-    expect(SITES).toHaveLength(4);
-    const ids = new Set(PRODUCTS.map((p) => p.id));
-    for (const p of PRODUCTS) {
-      const { infra = [], products = [], sites = [] } = p.ties;
-      expect(infra.length + products.length + sites.length).toBeGreaterThan(0);
-      expect(infra.length + products.length + sites.length).toBeLessThanOrEqual(MAX_TIES);
-      for (const id of infra) expect(INFRA).toContain(id);
-      for (const id of sites) expect(SITES).toContain(id);
-      for (const id of products) {
-        expect(ids.has(id)).toBe(true);
-        expect(id).not.toBe(p.id);
-      }
-    }
-  });
-
-  it("图标是不含脚本和外链的矢量图", () => {
-    for (const p of PRODUCTS) {
-      expect(p.svg.trimStart().startsWith("<svg")).toBe(true);
-      expect(p.svg).toContain("viewBox=");
-      expect(p.svg).not.toMatch(/<script|<foreignObject|<image|\son[a-z]+=|(?:href|src)="(?:https?:|\/\/)/i);
-    }
-  });
+it("原版 HAND INFRA 点阵，保留两个单词间的空格与全部七行", () => {
+  const { cols, dots } = dotText("HAND INFRA");
+  expect(cols).toBe(56);
+  expect(dots).toHaveLength(9 * 5 * 7);
+  expect(dots.some((p) => p.col >= 23 && p.col < 27)).toBe(false);
+  expect(dots.filter((p) => p.row === 3 && p.col < 5).every((p) => p.on)).toBe(true);
+  expect(dots.filter((p) => p.row === 0 && p.col >= 27 && p.col <= 31).map((p) => +p.on)).toEqual([0, 1, 1, 1, 0]);
+});
+it("汇联易及既有产品标识均为无脚本、无外链的本地 SVG", () => {
+  const files = import.meta.glob("../stage/products/*.svg", { query: "?raw", import: "default", eager: true });
+  expect(Object.keys(files)).toContain("../stage/products/huilianyi.svg");
+  for (const svg of Object.values(files)) {
+    expect(svg).toMatch(/^\s*<svg/);
+    expect(svg).toContain("viewBox=");
+    expect(svg).not.toMatch(/<script|<foreignObject|<image|\son[a-z]+=|(?:href|src)="(?:https?:|\/\/)/i);
+  }
 });

@@ -1,81 +1,77 @@
-// Hand Infra 的平台（D31）：白色底板、浅色地块、顶面细网格；右前侧面是“HAND INFRA”点阵标牌，
-// 第一幕逐列点亮，之后每隔几秒有一道亮光扫过。
-import {
-  BufferGeometry, Float32BufferAttribute, Group, InstancedMesh, LineBasicMaterial, LineSegments, Matrix4, PlaneGeometry,
-  type Color, type Mesh,
-} from "three";
-import { rounded, solid, type Kit } from "./kit";
-import { dotText } from "./voxel";
+import { CatmullRomCurve3, Mesh, TubeGeometry, type Group, type Vector3 } from "three";
+import { colors as C, group, type Kit, V } from "./kit";
+import { progress } from "./timeline";
 
-export type Platform = {
-  group: Group;
-  pads: Mesh[];
-  grid: LineBasicMaterial;
-  /** 标牌：lit 是逐列点亮的进度（0→1），sweep 是扫光所在的列（负数表示没有）。 */
-  sign(lit: number, sweep: number): void;
-  /** 标牌的列数（扫光按列走）。 */
-  signCols: number;
-};
-
-/** size：边长；slab：厚度；lots：地块中心；pad：地块边长。 */
-export function buildPlatform(kit: Kit, size: number, slab: number, lots: readonly (readonly [number, number])[], pad: number): Platform {
-  const group = new Group();
-  const top = solid(rounded(kit, size, slab, size, 0.08), kit.lambert("color-bg-container"));
-  top.position.y = -slab / 2;
-  group.add(top);
-
-  // 顶面网格：每 1.1 米一条，画在地块下面
-  const pts: number[] = [];
-  const n = 10;
-  for (let i = 1; i < n; i++) {
-    const p = -size / 2 + (i * size) / n;
-    pts.push(p, 0.004, -size / 2, p, 0.004, size / 2, -size / 2, 0.004, p, size / 2, 0.004, p);
-  }
-  const gridGeo = kit.own(new BufferGeometry());
-  gridGeo.setAttribute("position", new Float32BufferAttribute(pts, 3));
-  const grid = kit.own(new LineBasicMaterial({ color: kit.color("color-border-strong"), transparent: true, opacity: 0 }));
-  group.add(new LineSegments(gridGeo, grid));
-
-  const pads = lots.map(([x, z]) => {
-    const p = solid(rounded(kit, pad, 0.06, pad, 0.03), kit.lambert("color-fill-2"), false);
-    p.position.set(x, 0.03, z);
-    group.add(p);
-    return p;
-  });
-
-  // 点阵标牌：贴在 +x 侧面，从左往右读（沿 -z 方向）
-  const { cols, dots } = dotText("HAND INFRA");
-  const pitch = Math.min(0.105, (slab * 0.8) / 7);
-  const sign = new InstancedMesh(kit.geo("sign-dot", () => new PlaneGeometry(pitch * 0.78, pitch * 0.78)), kit.voxelGlow(), dots.length);
-  const m = new Matrix4();
-  const turn = new Matrix4().makeRotationY(Math.PI / 2);
-  const off: Color = kit.color("color-fill-2");
-  const on: Color = kit.color("color-accent");
-  const glint: Color = kit.color("color-brand-light");
-  dots.forEach((d, i) => {
-    m.makeTranslation(size / 2 + 0.004, -slab / 2 + (3 - d.row) * pitch, ((cols - 1) / 2 - d.col) * pitch).multiply(turn);
-    sign.setMatrixAt(i, m);
-    sign.setColorAt(i, off);
-  });
-  sign.frustumCulled = false;
-  group.add(sign);
-  let last = "";
-  return {
-    group,
-    pads,
-    grid,
-    signCols: cols,
-    sign(lit, sweep) {
-      const edge = Math.floor(lit * (cols + 1));
-      const at = Math.round(sweep);
-      const state = `${edge}:${at}`;
-      if (state === last) return;
-      last = state;
-      dots.forEach((d, i) => {
-        const shown = d.on && d.col < edge;
-        sign.setColorAt(i, !shown ? off : Math.abs(d.col - at) <= 1 ? glint : on);
-      });
-      if (sign.instanceColor) sign.instanceColor.needsUpdate = true;
-    },
+export function platform(k: Kit, root: Group) {
+  const chassis = group(root);
+  const layer = (y: number, w: number, d: number, h: number, c: number) => {
+    k.panel(chassis, c, 0, y, 0, w, d, h, 0.96).rotation.x = -Math.PI / 2;
   };
+  layer(-0.755, 11.91, 6.14, 0.25, C.dark);
+  layer(-0.582, 12.1, 6.33, 0.074, C.coral);
+  layer(-0.396, 12.38, 6.61, 0.234, C.night);
+  layer(-0.191, 12.44, 6.67, 0.074, C.teal);
+  layer(-0.074, 12.53, 6.76, 0.091, C.ivory);
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 10; i++) k.box(chassis, C.silver, side * (4.74 - i * 0.21), -0.384, 3.345, 0.09, 0.068, 0.022, 0.01);
+    for (const z of [-2.74, 2.74]) {
+      k.drum(chassis, C.silver, side * 5.44, 0.024, z, 0.125, 0.038);
+      k.box(chassis, C.night, side * 5.44, 0.05, z, 0.145, 0.025, 0.04, 0.005);
+    }
+  }
+  k.box(chassis, C.teal, 0, -0.383, 3.325, 3.68, 0.27, 0.072);
+  for (let i = -4; i <= 4; i++) k.box(chassis, C.gold, i * 0.383, -0.38, 3.378, 0.25, 0.064, 0.027, 0.011);
+  k.fuse(chassis);
+  k.shadow(root, 0, -0.91, 0, 17.7, 10.2, 0.64);
+  k.shadow(root, 0, -0.899, 0, 14.98, 8.38, 0.77);
+  k.shadow(root, 0.72, -0.93, -0.4, 16.9, 10.7, 0.36);
+}
+
+export function cable(k: Kit, root: Group, points: Vector3[], start: number, finish: number) {
+  const curve = new CatmullRomCurve3(points);
+  const line = new Mesh(k.own(new TubeGeometry(curve, 40, 0.056, 8)), k.paint(C.silver));
+  root.add(line);
+  const light = new Mesh(k.own(new TubeGeometry(curve, 40, 0.064, 8)), k.paint(C.teal));
+  root.add(light);
+  const spark = k.ball(root, k.paint(C.gold, true), 0, 0, 0, 0.114);
+  const total = light.geometry.index!.count;
+  return (t: number) => {
+    const v = progress(t, start, finish);
+    light.geometry.setDrawRange(0, Math.floor((v * total) / 3) * 3);
+    spark.visible = t > start;
+    if (spark.visible) spark.position.copy(curve.getPointAt(t < finish ? v : ((t - finish) * 0.625) % 1));
+  };
+}
+
+export function station(k: Kit, parent: Group, x: number, z: number) {
+  const obj = group(parent, x, 0, z);
+  k.shadow(obj, 0, 0.016, 0, 1.9, 1.75);
+  k.drum(obj, C.dark, 0, 0.136, 0, 0.579, 0.248, 0.513);
+  k.drum(obj, C.silver, 0, 0.708, 0, 0.312, 1.09, 0.246);
+  k.drum(obj, C.dark, 0, 1.25, 0, 0.475, 0.135, 0.51);
+  k.box(obj, C.ivory, 0, 1.394, 0, 1.31, 0.209, 1.056, 0.1);
+  k.drum(obj, C.dark, 0, 1.519, 0, 0.385, 0.078);
+  k.fuse(obj);
+  const b = k.drum(obj, C.coral, 0, 1.608, 0, 0.317, 0.124);
+  return (pressure: number, ok: boolean) => {
+    b.position.y = 1.61 - 0.078 * pressure;
+    b.material = k.paint(ok ? C.green : C.coral);
+  };
+}
+
+export function foliage(k: Kit, root: Group, x: number, z: number) {
+  const pot = group(root, x, 0, z);
+  k.shadow(pot, 0, 0.02, 0, 1.63, 1.44);
+  k.drum(pot, C.rust, 0, 0.308, 0, 0.322, 0.6, 0.445);
+  k.drum(pot, C.peach, 0, 0.625, 0, 0.47, 0.105);
+  k.drum(pot, C.sole, 0, 0.68, 0, 0.405, 0.025);
+  for (let i = 0; i < 7; i++) {
+    const a = i * 2.398;
+    const branch = group(pot, 0, 0.63, 0);
+    branch.rotation.y = a;
+    branch.rotation.z = 0.17 + i * 0.128;
+    k.ball(branch, i % 2 ? 0x378274 : 0x5aab8c, 0, 0.555, 0, 0.183, 0.49 + (7 - i) * 0.051, 0.11);
+    k.rod(branch, C.teal, V(0, 0, 0), V(0, 0.78, 0.077), 0.018);
+  }
+  k.fuse(pot);
 }

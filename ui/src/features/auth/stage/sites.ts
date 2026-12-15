@@ -1,133 +1,151 @@
-// 用户场景（D31）：不画人物，用四种场景代表用户：集团总部、智能工厂、零售门店、移动端。像素风，站在小圆台上，
-// 被服务时脚下的光圈变亮。原点在圆台底面中心。
-import { CylinderGeometry, Group, Mesh, RingGeometry, type BufferGeometry, type MeshBasicMaterial, type MeshLambertMaterial } from "three";
-import { solid, type Kit } from "./kit";
-import type { SiteId } from "./products";
-import { easeOutBack, progress } from "./timeline";
-import { hash, pixel, Shape, staged, V, voxelMesh, type Model, type VoxelMesh } from "./voxel";
+import type { Group } from "three";
+import { colors as C, group, type Kit, V } from "./kit";
+import { character } from "./people";
+import { cable, foliage, station } from "./platform";
+import { eventTag, label, ticket } from "./screens";
+import { APPROVE, ARRIVE, ease, journey, mix, queuePosition, SUBMIT } from "./timeline";
 
-const frac = (x: number) => x - Math.floor(x);
-/** 圆台的高度：模型站在它上面。 */
-const BASE_H = 0.08;
-export const SITE_RADIUS = 1.05;
+function suitcase(k: Kit, root: Group) {
+  const g = group(root, -5.166, 0, 1.756);
+  g.rotation.y = 0.36;
+  k.shadow(g, 0, 0.02, 0, 1.714, 1.1);
+  for (const side of [-1, 1]) {
+    k.rod(g, C.dark, V(side * 0.26, 1.14, 0), V(side * 0.26, 2.056, 0), 0.046);
+    k.ball(g, C.night, side * 0.37, 0.148, 0, 0.12);
+  }
+  k.box(g, C.dark, 0, 2.08, 0, 0.667, 0.164, 0.165);
+  k.box(g, C.gold, 0, 0.857, 0, 1.12, 1.319, 0.647, 0.171);
+  for (let i = -2; i <= 2; i++) k.box(g, C.peach, i * 0.19, 0.859, 0.327, 0.081, 1.056, 0.066, 0.03);
+  k.box(g, C.dark, 0, 0.86, 0, 1.145, 1.321, 0.121, 0.059);
+  k.box(g, C.white, 0.224, 1.31, 0.398, 0.262, 0.389, 0.06).rotation.z = -0.37;
+  k.fuse(g);
+}
 
-type Body = { meshes: VoxelMesh[]; top: number; extra: Mesh[]; tick(t: number, still: boolean, built: boolean): void };
-
-/** 集团总部：一栋玻璃幕墙的楼和一座裙楼，楼顶天线闪灯。 */
-function hq(kit: Kit): Body {
-  const s = new Shape().box(-2, 0, -2, 4, 10, 4, "color-bg-container").box(2, 0, -1, 3, 5, 3, "color-fill-3");
-  for (let y = 1; y < 10; y += 2) {
-    for (let i = -2; i <= 1; i++) {
-      const warm = hash(i, y) > 0.78;
-      s.put(i, y, 1, warm ? "color-highlight" : "chart-1-tint", true).put(1, y, i, warm ? "color-highlight" : "chart-1-tint", true);
+export function business(k: Kit, root: Group) {
+  const office = group(root);
+  const staff = character(k, office, "staff", -4.27, -0.097, SUBMIT);
+  const manager = character(k, office, "manager", 4.27, -0.097, APPROVE);
+  const submit = station(k, office, -2.98, 1);
+  const approve = station(k, office, 2.98, 1);
+  suitcase(k, office);
+  foliage(k, office, 5.337, 1.364);
+  const desk = group(office);
+  for (const side of [-1, 1]) {
+    k.shadow(desk, side * 3.216, 0.016, -1.63, 3.11, 1.88);
+    k.box(desk, C.teal, side * 3.62, 0.402, -1.847, 3.62, 0.788, 1.14, 0.216);
+    k.box(desk, C.ivory, side * 3.62, 0.877, -1.847, 3.69, 0.195, 1.25, 0.095);
+    for (let i = 0; i < 4; i++) {
+      const h = 0.34 + i * 0.082;
+      k.box(desk, i % 2 ? C.coral : C.teal, side * (2.074 + i * 0.166), 1 + h / 2, -1.66, 0.127, h, 0.55, 0.02);
     }
   }
-  for (const y of [1, 3]) for (const x of [2, 3, 4]) s.put(x, y, 1, "chart-1-tint", true);
-  s.box(0, 10, 0, 1, 2, 1, "color-text-secondary");
-  const body = voxelMesh(kit, s);
-  const tip = pixel(kit, "color-accent", true, 0.8);
-  tip.position.set(0, 12.5 * V, 0);
-  return {
-    meshes: [body],
-    top: 13 * V,
-    extra: [tip],
-    tick(t, still, built) {
-      tip.visible = built && (still || frac(t * 0.8) < 0.5);
-    },
-  };
-}
+  k.fuse(desk);
 
-/** 智能工厂：锯齿屋顶的厂房，亮着的窗，烟囱冒着白烟。 */
-function factory(kit: Kit): Body {
-  const s = new Shape().box(-4, 0, -2, 9, 3, 5, "color-fill-3");
-  for (let k = 0; k < 3; k++) {
-    const x0 = -4 + k * 3;
-    s.box(x0, 3, -2, 3, 1, 5, "color-brand").box(x0, 4, -2, 2, 1, 5, "color-brand").box(x0, 5, -2, 1, 1, 5, "color-brand");
+  const decor = office.children.slice();
+  const mq = group(root, 2, 0, 1.915);
+  const hull = group(mq);
+  k.shadow(hull, 0, 0.024, 0, 6.631, 2.83);
+  k.box(hull, C.night, 0, 0.211, 0, 4.98, 0.411, 1.211, 0.145);
+  k.box(hull, C.teal, 0, 0.593, 0, 5.054, 0.404, 1.319, 0.084);
+  k.box(hull, C.dark, 0, 0.8, 0, 4.72, 0.148, 1.013);
+  for (const side of [-1, 1]) {
+    k.box(hull, C.ivory, side * 2.349, 1.068, 0, 0.298, 1.095, 1.338, 0.13);
+    k.box(hull, C.gold, side * 2.355, 1.63, 0, 0.185, 0.078, 1.127, 0.033);
+    k.box(hull, C.silver, 0, 0.868, side * 0.561, 4.692, 0.085, 0.074, 0.037);
+    for (let n = 0; n < 4; n++) k.box(hull, C.aqua, side * (0.925 + n * 0.322), 0.552, 0.664, 0.19, 0.09, 0.036);
   }
-  for (const x of [-3, -1, 1, 3]) s.put(x, 1, 2, "color-highlight", true);
-  for (const z of [-1, 1]) s.put(4, 1, z, "color-highlight", true);
-  s.box(5, 0, -2, 1, 7, 1, "color-text-secondary");
-  const body = voxelMesh(kit, s);
-  const smoke = [0, 1, 2].map(() => pixel(kit, "color-bg-container", false, 1.4));
-  return {
-    meshes: [body],
-    top: 7 * V,
-    extra: smoke,
-    tick(t, still, built) {
-      smoke.forEach((p, j) => {
-        const u = still ? 0.15 + j * 0.3 : frac(t * 0.35 + j / 3);
-        p.visible = built;
-        p.position.set(5 * V + u * 0.25, 7.5 * V + u * 0.8, -2 * V);
-        p.scale.setScalar(Math.max(0.001, 1 - u * 0.9));
-      });
-    },
+  k.fuse(hull);
+  k.decal(mq, label("MQ", C.ivory, C.night), 0, 0.521, 0.696, 2.351, 0.607);
+  const traces = [-1, 1].map((side) =>
+    cable(
+      k,
+      office,
+      [
+        V(side * 2.318, 0.084, 2.35),
+        V(side * 3.067, 0.084, 2.35),
+        V(side * 3.34, 0.084, 2.153),
+        V(side * 3.34, 0.084, 1.49),
+        V(side * 2.96, 0.08, 1.08),
+      ],
+      10.5,
+      11.85,
+    ),
+  );
+  const supports = [-1, 1].map((side) => k.drum(root, C.teal, side * 1.76, 0, 2.42, 0.159, 1));
+  const waiting = [0, 1].map((i) => {
+    const m = group(mq);
+    k.box(m, C.silver, 0, 0, 0, 1.002, 0.568, 0.511, 0.103);
+    k.box(m, i ? C.blue : C.teal, 0, 0, 0.217, 0.88, 0.373, 0.123);
+    for (let j = -1; j < 2; j++) k.ball(m, C.white, j * 0.19, 0, 0.295, 0.045);
+    k.fuse(m);
+    return m;
+  });
+  const application = group(root);
+  k.panel(application, C.night, 0, 0, 0, 4.35, 2.85, 0.235, 0.299);
+  k.panel(application, C.silver, 0, 0, 0.134, 4.311, 2.806, 0.052, 0.267);
+  const panels = [0, 1, 2, 3, 4].map((i) => k.decal(application, ticket(i), 0, 0.016, 0.184, 4.18, 2.588));
+  k.box(application, C.night, 0, -1.336, 0.195, 0.757, 0.045, 0.019, 0.01);
+  const event = group(root);
+  k.box(event, C.green, 0, 0, 0, 1.554, 0.701, 0.473, 0.108);
+  k.decal(event, eventTag(), 0, 0, 0.246, 1.445, 0.551);
+  const wave = k.hoop(root, k.paint(C.mint, true), 0, 0, 0, 1, 0.03);
+  return (t: number) => {
+    const { office: open, submitted, approved, delivered } = journey(t);
+    const up = ease(t, 3.07, 4.348);
+    const lift = ease(t, 16.58, 17.67) - ease(t, 19.85, 20.91);
+    mq.visible = up > 0;
+    mq.position.set(mix(2.382, 0, open), 1.09 * lift, mix(1.66, 2.358, open) + 0.29 * lift);
+    const size = (0.647 + 0.353 * open + 0.39 * lift) * up;
+    mq.scale.setScalar(size);
+    for (const post of supports) {
+      post.visible = lift > 0;
+      post.position.y = lift * 0.57;
+      post.scale.y = lift * 1.136;
+    }
+    const q = queuePosition(t);
+    waiting.forEach((obj, i) => {
+      const shift = Math.min(1, i ? ease(t, 18.58, 19.02) : ease(t, 17.8, 18.26));
+      obj.position.set(-1.423 + 1.25 * i - q * 1.22, 1.197, 0);
+      obj.scale.setScalar(1 - shift);
+      obj.visible = shift < 1;
+    });
+    office.visible = open > 0;
+    for (const piece of decor) piece.scale.setScalar(open);
+    if (office.visible) {
+      submit(staff(t), submitted);
+      approve(manager(t), approved);
+      traces.forEach((move) => move(t));
+    }
+    const handoff = ease(t, 12.55, 14.365);
+    const fold = ease(t, 16.39, 17.1);
+    const arrive = ease(t, ARRIVE, 21.61);
+    const shown = ease(t, 10.83, 11.75) * (1 - fold) + arrive;
+    application.visible = shown > 0.001;
+    const x = delivered ? mix(-2.98, -0.705, arrive) : mix(-1.05, 1.05, handoff);
+    const y = delivered ? mix(2.015, 2.883, arrive) : 2.972 + 0.146 * Math.sin(handoff * Math.PI);
+    application.position.set(x, y - 0.31 * (1 - shown), 0.982 + 0.36 * Math.sin(Math.PI * handoff));
+    application.scale.setScalar(shown * (0.858 + 0.264 * arrive));
+    application.rotation.set(-0.173, mix(0.184, -0.168, handoff) + 0.358 * arrive, 0.036 * Math.sin(4 * Math.PI * handoff));
+    const state = delivered ? 3 : approved ? 2 : submitted ? (t < 14 ? 4 : 1) : 0;
+    panels.forEach((p, i) => {
+      p.m.visible = i === state;
+    });
+    const enter = ease(t, 16.69, 17.48),
+      exit = ease(t, 19.81, 20.8);
+    event.visible = fold > 0.14 && t < 21.1;
+    event.position.set(
+      mix(mix(1.05, (1.383 - q * 0.929) * size, enter), -2.98, exit),
+      mix(mix(3.04, 1.26 * size + mq.position.y, enter), 2.05, exit) +
+        0.31 * Math.sin(Math.PI * enter) +
+        1.12 * Math.sin(Math.PI * exit),
+      mix(mix(0.963, mq.position.z, enter), 1.073, exit),
+    );
+    event.rotation.set(-0.098, 0.44 * (1 - enter) + 0.261 * exit, 0);
+    event.scale.setScalar(ease(t, 16.54, 16.886) * (1 - ease(t, 20.823, 21.12)) * (1 + 0.39 * lift));
+    const pulse = ease(t, APPROVE, APPROVE + 0.64) + ease(t, ARRIVE, ARRIVE + 0.719);
+    wave.visible = pulse > 0 && pulse < 2 && pulse !== 1;
+    wave.position.set(delivered ? -2.98 : 2.98, 1.729, 1);
+    wave.rotation.x = -Math.PI / 2;
+    wave.scale.setScalar(0.4 + 0.66 * (pulse % 1));
   };
 }
-
-/** 零售门店：白色小店，条纹遮阳棚，玻璃门，屋顶的招牌亮着。 */
-function store(kit: Kit): Body {
-  const s = new Shape().box(-3, 0, -2, 6, 4, 5, "color-bg-container");
-  for (let x = -3; x < 3; x++) s.put(x, 3, 3, Math.abs(x) % 2 ? "color-accent" : "color-bg-container");
-  s.box(-1, 0, 2, 2, 2, 1, "chart-1-tint", true);
-  for (const x of [-3, -2, 1, 2]) s.put(x, 1, 2, "color-highlight", true);
-  s.box(-2, 4, 0, 4, 1, 1, "color-accent", true);
-  const body = voxelMesh(kit, s);
-  return { meshes: [body], top: 5 * V, extra: [], tick() {} };
-}
-
-/** 移动端：一部手机，屏幕上一排排应用，通知从顶上冒出来。 */
-function mobile(kit: Kit): Body {
-  const s = new Shape().box(-2, 0, -1, 5, 9, 2, "color-primary").box(-1, 1, 0, 3, 7, 1, "chart-1-tint", true);
-  const apps = ["chart-1", "color-accent", "chart-3", "chart-7", "chart-4", "chart-5"] as const;
-  apps.forEach((c, i) => s.put(-1 + (i % 3), 6 - Math.floor(i / 3), 0, c, true));
-  const body = voxelMesh(kit, s);
-  const pings = [0, 1].map(() => pixel(kit, "color-accent", true, 0.7));
-  return {
-    meshes: [body],
-    top: 9 * V,
-    extra: pings,
-    tick(t, still, built) {
-      pings.forEach((p, j) => {
-        const u = still ? 0.4 : frac(t * 0.45 + j / 2);
-        p.visible = built;
-        p.position.set((j ? 1 : -1) * 0.5 * V, 9.5 * V + u * 0.6, 0);
-        p.scale.setScalar(Math.max(0.001, Math.sin(Math.PI * u)));
-      });
-    },
-  };
-}
-
-const BODIES: Record<SiteId, (kit: Kit) => Body> = { hq, factory, store, mobile };
-
-/** halo：脚下的光圈，scene 每帧按“是否被服务”写它的透明度。 */
-export type Site = Model & { halo: Mesh<BufferGeometry, MeshBasicMaterial | MeshLambertMaterial> };
-
-export function buildSite(kit: Kit, id: SiteId): Site {
-  const b = BODIES[id](kit);
-  const base = solid(kit.geo("site-base", () => new CylinderGeometry(SITE_RADIUS, SITE_RADIUS, BASE_H, 40)), kit.lambert("color-bg-container"), false);
-  base.position.y = BASE_H / 2;
-  const holder = new Group().add(...b.meshes.map((m) => m.group), ...b.extra);
-  holder.position.y = BASE_H;
-  // 手机侧过来，让屏幕朝向画面
-  if (id === "mobile") holder.rotation.y = Math.PI / 4;
-  const halo = new Mesh(kit.geo("site-halo", () => new RingGeometry(SITE_RADIUS + 0.12, SITE_RADIUS + 0.2, 64)), kit.fade("color-accent", 0));
-  halo.rotation.x = -Math.PI / 2;
-  halo.position.y = 0.01;
-  const group = new Group().add(base, holder, halo);
-  const reveal = staged(b.meshes.map((m) => [m, 0.2, 1] as const));
-  let built = false;
-  return {
-    group,
-    halo,
-    top: BASE_H + b.top,
-    reveal(k) {
-      built = k >= 1;
-      base.scale.setScalar(Math.max(0.001, easeOutBack(progress(k, 0, 0.3))));
-      reveal(k);
-    },
-    tick(t, still) {
-      b.tick(t, still, built);
-    },
-  };
-}
-

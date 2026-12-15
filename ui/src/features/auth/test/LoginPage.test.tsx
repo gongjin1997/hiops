@@ -8,7 +8,7 @@ import { msg } from "@/i18n";
 import { LoginPage } from "../LoginPage";
 import { StageStatic } from "../stage/LoginStage";
 
-/** wide：是否按宽屏（≥ 1024）渲染。jsdom 没有 WebGL，宽屏时左侧显示静态分层图。 */
+/** wide：是否按宽屏（≥ 1024）渲染。jsdom 没有 WebGL 或视频解码器，宽屏最终显示同景海报。 */
 function mount(wide = false) {
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: wide && query.includes("min-width"),
@@ -58,22 +58,19 @@ it("窄屏（不到 1024）不渲染左侧动画，也不加载动画分块", as
   expect(document.querySelector("canvas")).toBeNull();
 });
 
-it("宽屏左侧有三幕说明；不支持 WebGL 时显示静态分层图，不创建画布", async () => {
+it("宽屏没有 WebGL 和可解码视频时回退同景海报，右栏登录仍可操作", async () => {
   mount(true);
   const stage = await screen.findByRole("complementary", { name: msg.auth.stage.label });
-  for (const step of msg.auth.stage.steps) expect(stage.textContent).toContain(step.title);
-  expect(await screen.findByText(msg.auth.stage.products.hzero.name)).toBeTruthy();
-  expect(document.querySelector("canvas")).toBeNull();
+  const poster = await screen.findByAltText(msg.auth.stage.overview);
+  expect(stage.contains(poster)).toBe(true);
+  expect(stage.querySelector("canvas,video,button")).toBeNull();
+  expect(screen.getByLabelText("登录名")).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^登\s*录$/ })).toBeTruthy();
 });
 
-it("没有动画时的静态分层图列出用户场景、全部产品和 Hand Infra 基础服务，不画人物", () => {
+it("海报内容沿用差旅行程、人工审批和消息送达的说明，只有一张图", () => {
   render(<StageStatic />);
-  const T = msg.auth.stage;
-  for (const name of Object.values(T.sites)) expect(screen.getByText(name)).toBeTruthy();
-  for (const p of Object.values(T.products)) expect(screen.getByText(p.name)).toBeTruthy();
-  for (const name of Object.values(T.infra)) expect(screen.getByText(name)).toBeTruthy();
-  expect(screen.getByText(T.layers.infra)).toBeTruthy();
-  const imgs = Array.from(document.querySelectorAll("img"));
-  expect(imgs).toHaveLength(10);
-  for (const img of imgs) expect(img.getAttribute("src")).toMatch(/^data:image\/svg\+xml/);
+  const image=screen.getByRole("img");
+  expect(image.getAttribute("src")).toMatch(/trip.*\.webp/);
+  expect(image.getAttribute("alt")).toMatch(/云与数据中心.*汇联易.*审批人批准.*消息队列.*预订车票/);
 });

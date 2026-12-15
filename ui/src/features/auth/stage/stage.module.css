@@ -1,105 +1,32 @@
-/* 登录页左侧的动画区（DESIGN.md 7.9、D31）。只在宽度 ≥ 1024 时渲染；画布透明，底色是这里的暖白渐变。 */
+/* 同一个 9:8 取景框，进度与操作区在画面之外，不遮挡点阵、审批人或行程单。 */
 .stage {
-  position: sticky; top: 0; height: 100vh; min-height: calc(var(--hi-space-48) * 12); overflow: hidden;
-  background:
-    radial-gradient(ellipse 70% 60% at 55% 62%, var(--hi-color-bg-container) 0%, transparent 70%),
-    var(--hi-color-bg-layout);
+  position: sticky; top: 0; display: grid; place-items: center; height: 100vh; overflow: hidden;
+  background: var(--hi-color-bg-layout);
 }
-.canvas {
-  position: absolute; inset: 0; width: 100%; height: 100%; display: block;
-  opacity: 0; transition: opacity calc(var(--hi-motion-base) * 3) var(--hi-motion-ease);
+.player, .stage > .frame {
+  width: min(100%, calc((100vh - var(--hi-space-48) * 2) * 1.125));
+  min-width: 0;
 }
-.live .canvas { opacity: 1; }
-
-/* 三幕说明：顶部一行三步，当前一步的序号是陶土色；下面一行是当前一步的说明（讲完后停在第三步） */
-.story { position: absolute; top: var(--hi-space-48); left: var(--hi-space-48); right: var(--hi-space-48); z-index: 1; }
-.steps { display: flex; flex-wrap: wrap; align-items: center; gap: var(--hi-space-8) var(--hi-space-12); }
-.step { display: flex; align-items: baseline; gap: var(--hi-space-8); color: var(--hi-color-text-tertiary); }
-.step + .step::before {
-  content: ""; align-self: center; width: var(--hi-space-24); margin-right: var(--hi-space-4);
-  border-top: 1px solid var(--hi-color-border-strong);
+.frame { aspect-ratio: 9 / 8; width: 100%; }
+/* 浏览器初始化时的画布、视频可短暂呈黑色，首帧可用前透出暖白底。 */
+.frame[data-loading="true"] { opacity: 0; }
+.frame > * {
+  display: block; width: 100%; height: 100%; object-fit: contain;
+  /* 压缩后的暖白底和画布在不同屏幕可能有细微色差。 */
+  mask-image: linear-gradient(transparent, black 2%, black 98%, transparent);
 }
-.num {
-  font-family: var(--hi-font-family-code); font-size: var(--hi-font-size-label); line-height: var(--hi-line-height-label);
-  color: var(--hi-color-text-disabled); font-variant-numeric: tabular-nums;
+.controls {
+  height: var(--hi-space-48); display: flex; align-items: center;
+  margin: var(--hi-space-8) 5.36% 0; gap: var(--hi-space-16);
 }
-.stepTitle { font-weight: 600; color: var(--hi-color-text-tertiary); transition: color var(--hi-motion-base) var(--hi-motion-ease); }
-.current .num { color: var(--hi-color-accent); }
-.current .stepTitle { color: var(--hi-color-text); }
-.done .num { color: var(--hi-color-text-tertiary); }
-.done .stepTitle { color: var(--hi-color-text-secondary); }
-.stepDesc {
-  margin-top: var(--hi-space-8); color: var(--hi-color-text-secondary);
-  animation: hi-stage-desc calc(var(--hi-motion-base) * 2) var(--hi-motion-ease);
+.action {
+  background: var(--hi-color-bg-container); color: var(--hi-color-text-secondary);
+  border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius-full);
+  display: inline-flex; align-items: center; gap: var(--hi-space-8); cursor: pointer;
+  font: inherit; font-size: var(--hi-font-size-sm); padding: var(--hi-space-8) var(--hi-space-16);
 }
-@keyframes hi-stage-desc { from { opacity: 0; transform: translateY(var(--hi-space-4)); } }
-
-/* 叠在场景上的元素：位置、透明度由场景每帧写到 transform、opacity 上 */
-.overlay { position: absolute; inset: 0; pointer-events: none; }
-.tag, .icon, .card { position: absolute; left: 0; top: 0; opacity: 0; will-change: transform, opacity; }
-
-/* 基础服务、用户场景的名字：默认在锚点下方居中；后角的写在模型上方 */
-.tag span {
-  display: inline-block; transform: translate(-50%, var(--hi-space-4)); white-space: nowrap;
-  font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text-secondary);
-  padding: 0 var(--hi-space-8); border-radius: var(--hi-radius-full);
-  background: color-mix(in srgb, var(--hi-color-bg-container) 84%, transparent);
-  transition: color var(--hi-motion-base) var(--hi-motion-ease), background-color var(--hi-motion-base) var(--hi-motion-ease),
-    box-shadow var(--hi-motion-base) var(--hi-motion-ease);
-}
-.tag[data-place="above"] span { transform: translate(-50%, calc(-100% - var(--hi-space-4))); }
-.siteTag span { color: var(--hi-color-text); }
-.tag[data-state="lit"] span {
-  color: var(--hi-color-accent); background: var(--hi-color-accent-bg); box-shadow: inset 0 0 0 1px var(--hi-color-accent-border);
-}
-
-/* 产品图标：矢量图，不画底板，只有一点投影托住 */
-.icon {
-  display: block; object-fit: contain; user-select: none;
-  filter: drop-shadow(0 var(--hi-space-4) var(--hi-space-4) color-mix(in srgb, var(--hi-color-primary) 16%, transparent));
-}
-
-/* 亮起时的卡片：名称、一句话说明、寓意 */
-.card {
-  z-index: 1000; display: flex; flex-direction: column; gap: var(--hi-space-4);
-  width: max-content; max-width: calc(var(--hi-space-48) * 5 + var(--hi-space-24));
-  padding: var(--hi-space-8) var(--hi-space-12); background: var(--hi-color-bg-container);
-  border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius); box-shadow: var(--hi-shadow-popup);
-}
-.cardHead { display: flex; align-items: baseline; gap: var(--hi-space-8); white-space: nowrap; }
-.cardName { font-weight: 600; color: var(--hi-color-text); }
-.cardDesc { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text-secondary); }
-.cardMeaning {
-  padding-top: var(--hi-space-4); border-top: 1px solid var(--hi-color-border);
-  font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text);
-  text-wrap: balance;
-}
-
-/* 静态分层图（不支持 WebGL、加载失败、省流量时） */
-.static {
-  position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; align-items: center;
-  gap: var(--hi-space-32); padding: calc(var(--hi-space-48) * 4) var(--hi-space-48) var(--hi-space-48);
-}
-.layer {
-  width: min(100%, calc(var(--hi-space-48) * 14)); display: grid; align-items: center; gap: var(--hi-space-16);
-  grid-template-columns: calc(var(--hi-space-48) * 3) 1fr;
-}
-.layerName { color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); text-align: right; }
-.products { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--hi-space-16) var(--hi-space-8); }
-.product {
-  display: flex; flex-direction: column; align-items: center; gap: var(--hi-space-4);
-  font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text-secondary);
-}
-.product img { width: var(--hi-space-32); height: var(--hi-space-32); }
-.chips { display: flex; flex-wrap: wrap; gap: var(--hi-space-8); }
-.chip {
-  padding: var(--hi-space-4) var(--hi-space-12); border-radius: var(--hi-radius-full); font-size: var(--hi-font-size-sm);
-  line-height: var(--hi-line-height-sm); color: var(--hi-color-text-secondary); background: var(--hi-color-bg-container);
-  border: 1px solid var(--hi-color-border);
-}
-.infraChip { color: var(--hi-color-accent); background: var(--hi-color-accent-bg); border-color: var(--hi-color-accent-border); }
-
-@media (prefers-reduced-motion: reduce) {
-  .canvas, .stepTitle, .tag span { transition: none; }
-  .stepDesc { animation: none; }
-}
+.action:hover { color: var(--hi-color-text); border-color: var(--hi-color-border-strong); }
+.action:focus-visible { outline: 2px solid var(--hi-color-accent); outline-offset: var(--hi-space-4); }
+.track { height: var(--hi-space-4); border-radius: var(--hi-radius-full); overflow:hidden; flex: 1; background:var(--hi-color-border); }
+.track > span { display:block; height:100%; background:var(--hi-color-accent); transform-origin:left; transform:scaleX(0); }
+@media (max-width: 63.99em) { .stage { display: none; } }
