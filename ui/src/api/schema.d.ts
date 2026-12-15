@@ -2150,6 +2150,18 @@ export interface RunPrecheckRequest {
   versionId: string;
 }
 
+export interface SQLFileCandidate {
+  path: string;
+  sha256: string;
+  sizeBytes: number;
+  sqlFile: string;
+}
+
+export interface SQLFileCandidates {
+  items: SQLFileCandidate[];
+  nextCursor?: string;
+}
+
 export interface SaltInspectionReport {
   envId?: string;
   inspectedAt?: string;
@@ -3306,6 +3318,9 @@ export interface APIPaths {
   };
   "/environments/{project}/deploy/software-files/candidates": {
     get: { operationId: "listDeploySoftwareFileCandidates"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/deploy/sql-files/candidates": {
+    get: { operationId: "listDeploySQLFileCandidates"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/deploy/stacks": {
     get: { operationId: "listDeployStacks"; scope: "environment"; error: ErrorEnvelope };
