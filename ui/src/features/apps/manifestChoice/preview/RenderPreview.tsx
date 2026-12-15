@@ -12,9 +12,11 @@ import { api } from "@/lib/request/client";
 import { isApiError } from "@/lib/request/errors";
 import M from "../../stepMessages.json";
 import { currentScope, usePreviewScope } from "./access";
-import { checkVersion, manifestPath, sources, validTarget, type Request, type Sources, type Target, type Version } from "./catalog";
+import { checkVersion, manifestPath, sources, validTarget, versionPage, type Request, type Sources, type Target, type Version } from "./catalog";
 import { output, problem, type Output, type Problem } from "./result";
 import { ResultView } from "./ResultView";
+import { CandidateSelect } from "./CandidateSelect";
+import X from "./candidateMessages.json";
 import L from "./messages.json";
 
 type Props = Target & { namespace: string };
@@ -79,7 +81,8 @@ function Action({ target, permission, scope }: { target: Props; permission: stri
       if (phase === "preview" && isApiError(e) && e.status === 401) {
         void navigate(loginUrl(location.pathname + location.search), { replace: true });
       }
-      setError(problem(e));
+      if (isApiError(e) && [401, 403, 404].includes(e.status)) reject(e);
+      else setError(problem(e));
     } finally {
       if (current()) {
         request.current = null;
@@ -87,9 +90,15 @@ function Action({ target, permission, scope }: { target: Props; permission: stri
       }
     }
   }
-  function choose(id: string) {
-    const next = catalog?.versions.find(v => v.id === id);
-    if (!next) return;
+  function reject(reason: unknown) {
+    reset();
+    setCatalog(undefined);
+    setVersion(undefined);
+    setVerified(false);
+    setRef(undefined);
+    setError(problem(reason));
+  }
+  function choose(next: Version) {
     setVersion(next);
     setVerified(false);
     setRef(undefined);
@@ -127,9 +136,10 @@ function Action({ target, permission, scope }: { target: Props; permission: stri
         {busy === "sources" && <Sub>{L.loading}</Sub>}
         {catalog && <>
           <Field label={M.kitVersion} required error={field("versionId")}>
-            <Select aria-label={M.kitVersion} placeholder={L.selectVersion} showSearch={{ optionFilterProp: "label" }}
-              value={version?.id} onChange={choose} loading={busy === "version"}
-              options={catalog.versions.map(v => ({ value: v.id, label: [v.product, v.version].join(msg.common.titleSep) }))} />
+            <CandidateSelect label={M.kitVersion} placeholder={X.versions} empty={L.versions} noMatch={X.noMatch}
+              busy={busy === "version"} initial={catalog.versions} value={version} authorized={authorized} choose={choose} reject={reject}
+              option={v => ({ value: v.id, label: [v.product, v.version, v.name].filter(Boolean).join(msg.common.titleSep) })}
+              read={(q, cursor, req) => versionPage(target, catalog.sourceId, q, cursor, req)} />
           </Field>
           <Field label={L.source} required error={field("paramsRef")}>
             <Select aria-label={L.source} placeholder={L.chooseSource} disabled={!verified} value={ref}
@@ -144,11 +154,14 @@ function Action({ target, permission, scope }: { target: Props; permission: stri
               onChange={e => { if (busy === "preview" || verified) reset(); setNs(e.target.value); }} />
           </Field>
           <HStack>
-            <Button type="primary" disabled={!ready || !!busy} loading={busy === "preview"} onClick={preview}>{L.render}</Button>
+            <Button type="primary" aria-label={L.render} disabled={!ready || !!busy} loading={busy === "preview"} onClick={preview}>{L.render}</Button>
             {busy === "preview" && <Sub>{L.waiting}</Sub>}
           </HStack>
         </>}
-        {error?.message && <Notice type="error">{error.message}</Notice>}
+        {error?.message && <Notice type="error" action={!catalog && !busy &&
+          <Button size="small" onClick={() => void run("sources", req => sources(target, req), setCatalog)}>{msg.common.retry}</Button>}>
+          <span>{error.message}</span>
+        </Notice>}
         {result && <ResultView result={result} />}
       </VStack>
     </FormDrawer>}

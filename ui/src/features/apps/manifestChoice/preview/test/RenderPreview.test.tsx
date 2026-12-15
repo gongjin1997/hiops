@@ -56,7 +56,7 @@ function mount(reply: Reply = () => undefined, permissions = access, config: obj
     const custom = reply(path);
     if (custom) return custom;
     if (path === root + "/revisions") return list({ ...revision, content: marker });
-    if (path === env + "/product-versions") return list(v1, v2, wrong);
+    if (path === preview + "/versions") return list({ ...v1, name: "" }, { ...v2, name: "", envId: "" });
     if (path === env + "/delivery/projects") return list(project, { ...project, envId: "b", paramSnapshotId: "other-env" },
       { ...project, product: "other", paramSnapshotId: "other-product" });
     if (path.startsWith("/api/v1/system/product-versions/")) {
@@ -162,7 +162,7 @@ it.each([{ envId: "else" }, { serviceName: "else" }, { id: "15" }, { status: "pe
   });
 
 it("来源版本缺失时不放开其他产品", async () => {
-  const { posts } = mount(path => path.endsWith("/product-versions") ? list(wrong) : undefined);
+  const { posts } = mount(path => path === preview + "/versions" ? fail(404) : undefined);
   await open(); await screen.findByText(L.product);
   expect(posts).toEqual([]);
 });

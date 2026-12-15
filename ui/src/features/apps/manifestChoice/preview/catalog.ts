@@ -1,5 +1,6 @@
 import { envApi } from "@/lib/env";
 import { api, enc } from "@/lib/request/client";
+import { isApiError } from "@/lib/request/errors";
 import L from "./messages.json";
 
 type Entry = Record<string, unknown>;
@@ -10,9 +11,10 @@ const belongs = (item: Entry, env: string) =>
   [item.envId, item.environmentId, item.projectId].every(value => value == null || value === "" || value === env);
 
 export type Target = { env: string; service: string; revisionId: string };
-export type Version = { id: string; version: string; product: string; scope: string };
+export type Version = { name?: string; id: string; version: string; product: string; scope: string };
 export type Snapshot = { product: string; ref: string; name: string };
-export type Sources = { versions: Version[]; snapshots: Snapshot[] };
+export type Page<T> = { items: T[]; nextCursor?: string };
+export type Sources = { versions: Page<Version>; sourceId?: string; snapshots: Snapshot[] };
 export type Request = { signal: AbortSignal; current: () => boolean };
 export class InvalidSource extends Error {}
 
@@ -38,7 +40,7 @@ function version(item: Entry, env: string): Version | undefined {
   if (!id(item.id) || !clean(item.product) || !clean(item.version) ||
     (item.status !== undefined && item.status !== "ready") || !belongs(item, env)) return;
   if (item.scope === "platform" || (item.scope === "env_local" && item.envId === env)) {
-    return { id: item.id, product: item.product, version: item.version, scope: item.scope };
+    return { id: item.id, product: item.product, version: item.version, scope: item.scope, name: clean(item.name) ? item.name : undefined };
   }
 }
 
@@ -62,6 +64,37 @@ export function snapshots(data: unknown, env: string): Snapshot[] {
   return [...found.values()];
 }
 
+async function candidates(t: Target, path: string, query: Record<string, string>, request: Request) {
+  if (!validTarget(t) || !request.current()) throw new InvalidSource(L.denied);
+  const result = await api.get<unknown>(manifestPath(t) + "/preview/" + path, {
+    query: { revisionId: t.revisionId, ...query, limit: 20 }, signal: request.signal, expectedStatus: 200,
+    headers: { "Cache-Control": "no-store" }, get skipAuthRedirect() { return !request.current(); },
+  });
+  if (!request.current()) throw new InvalidSource(L.denied);
+  const rows = items(result);
+  const next = row(result) && result.nextCursor;
+  if (!row(result) || Object.keys(result).some(k => k !== "items" && k !== "nextCursor") ||
+    rows.length > 20 || (next !== undefined && (!clean(next) || !rows.length))) throw new InvalidSource(L.invalid);
+  return { rows, nextCursor: next };
+}
+
+export async function versionPage(t: Target, sourceId: string | undefined, q: string, cursor: string,
+  request: Request): Promise<Page<Version>> {
+  // 服务端按已存修订独立核验来源，不要求来源出现在当前页。
+  const page = await candidates(t, "versions", { q, cursor }, request).catch(error => {
+    if (sourceId && isApiError(error) && error.status === 404) throw new InvalidSource(L.product);
+    throw error;
+  });
+  const valid = page.rows.filter(v => typeof v.name === "string" &&
+    (v.scope === "platform" ? v.envId === "" : v.scope === "env_local" && v.envId === t.env) &&
+    Object.keys(v).every(k => ["id", "product", "version", "name", "scope", "envId"].includes(k)));
+  const sourceHere = sourceId && page.rows.some(v => v.id === sourceId);
+  const versions = catalog({ items: valid }, t.env, sourceHere ? sourceId : undefined);
+  if (sourceId && new Set(versions.map(v => v.product)).size > 1) throw new InvalidSource(L.product);
+  if (page.rows.length && !versions.length) throw new InvalidSource(L.version);
+  return { items: versions, nextCursor: page.nextCursor };
+}
+
 export async function sources(t: Target, request: Request): Promise<Sources> {
   if (!validTarget(t)) throw new InvalidSource(L.revision);
   const response = await get(manifestPath(t) + "/revisions", request);
@@ -73,10 +106,10 @@ export async function sources(t: Target, request: Request): Promise<Sources> {
     (r.status !== "active" && r.status !== "superseded")) throw new InvalidSource(L.revision);
   const source = r.sourceVersionId;
   if (source != null && source !== "" && !id(source)) throw new InvalidSource(L.product);
-  const versions = catalog(await get(envApi(t.env, "/product-versions"), request, 200), t.env, clean(source) ? source : undefined);
-  if (!versions.length) throw new InvalidSource(L.versions);
+  const sourceId = clean(source) ? source : undefined;
+  const versions = await versionPage(t, sourceId, "", "", request);
   const projects = await get(envApi(t.env, "/delivery/projects"), request, 200);
-  return { versions, snapshots: snapshots(projects, t.env) };
+  return { versions, sourceId, snapshots: snapshots(projects, t.env) };
 }
 
 export async function checkVersion(t: Target, choice: Version, request: Request) {
