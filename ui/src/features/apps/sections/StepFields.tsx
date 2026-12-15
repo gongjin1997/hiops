@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMatch } from "react-router";
 import { Button, Checkbox, Input, InputNumber, Select } from "antd";
+import { CodeEditor } from "@/components/Code/Code";
 import { Field, HStack, Sub, VStack } from "@/components/Layout/Layout";
 import { HostPicker } from "@/components/HostPicker/HostPicker";
 import { Notice } from "@/components/Notice/Notice";
@@ -26,7 +27,7 @@ type Props = {
 };
 const has = (fields: StepInputField[], key: string) => fields.some(f => f.key === key);
 
-function ScriptSource({ env, fields, config, update, issues, readOnly }: Props) {
+function ScriptSource({ env, fields, config, update, issues, readOnly, template }: Props & { template: boolean }) {
   const scripts = useRegisteredScripts(env);
   const confirm = useConfirm();
   const direct = "scriptContent" in config || "script" in config;
@@ -50,7 +51,14 @@ function ScriptSource({ env, fields, config, update, issues, readOnly }: Props) 
     })) return;
     update(scriptConfig(config, script));
   };
-  const body = configKey("scriptContent", config);
+  const body = text(config[configKey("scriptContent", config)]);
+  // CodeMirror 按 LF 读取换行。仅转换显示值，未编辑时保留原文、旧字段和摘要。
+  const content = body.replace(/\r\n?/g, "\n");
+  const language = ["python", "python3"].includes(text(config.scriptType).trim().toLowerCase()) ? "python" : "shell";
+  const edit = (value: string) => {
+    if (readOnly || value === content) return;
+    update({ ...scriptConfig(config), scriptType: config.scriptType || "shell", scriptContent: value });
+  };
   return <VStack gap={8} data-field="script-source">
     {has(fields, "scriptId") && <Field label={S.scriptId} error={!direct && error} required={!direct}>
       <Select aria-label={S.scriptId} disabled={readOnly} showSearch={{ optionFilterProp: "label" }}
@@ -72,8 +80,9 @@ function ScriptSource({ env, fields, config, update, issues, readOnly }: Props) 
           onChange={type => update({ ...config, scriptType: type })} options={["shell", "python"].map(value => ({ value }))} />
       </Field>}
       <Field label={M.scriptContent} error={error} required>
-        <Input.TextArea aria-label={M.scriptContent} value={text(config[body])} rows={5} disabled={readOnly}
-          onChange={e => update({ ...scriptConfig(config), scriptType: config.scriptType || "shell", scriptContent: e.target.value })} />
+        {template ?
+          <CodeEditor ariaLabel={M.scriptContent} value={content} language={language} readOnly={readOnly} onChange={edit} /> :
+          <Input.TextArea aria-label={M.scriptContent} value={body} rows={5} disabled={readOnly} onChange={e => edit(e.target.value)} />}
         <Sub>{M.inline}</Sub>
       </Field>
     </> : !readOnly && <HStack><Button size="small" onClick={() => void change()}>{M.direct}</Button></HStack>)}
@@ -206,7 +215,7 @@ export function StepFields({ step, params, addHostParam, ...props }: Props & Hos
       const locked = readOnly || !!field.unavailableReason;
       if (field.choice === "source") {
         if (field !== source) return null;
-        if (script) return <ScriptSource key={key} {...props} />;
+        if (script) return <ScriptSource key={key} {...props} template={!!template} />;
         if (file || sql) return <FileSource key={key} {...props} sql={sql} />;
       }
       if (sql && key === "connectionRef") return <ComponentSQL key={key} {...props} />;
