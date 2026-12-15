@@ -2,11 +2,12 @@
 import { Route, Routes } from "react-router";
 import { NotFound } from "@/components/Guard/Guard";
 import { HomePage } from "./pages/HomePage";
+import { VersionDistribution } from "./versionDistribution/VersionDistribution";
 
 export function Component() {
   return (
     <Routes>
-      <Route index element={<HomePage />} />
+      <Route index element={<VersionDistribution><HomePage /></VersionDistribution>} />
       <Route path="*" element={<NotFound />} />
     </Routes>
   );
