@@ -56,7 +56,7 @@ function mount(reply: (u: URL) => Response | Promise<Response>, permissions = [r
       head = { ...head, ...body, revision: "rev-2" };
       return json(head);
     }
-    if (path === "/product-versions") return list({ id: "v1", product: "样例", version: "1" }, { id: "v2", product: "样例", version: "2" });
+    if (path === "/product-versions/candidates") return list({ id: "v1", product: "样例", version: "1", name: "" }, { id: "v2", product: "样例", version: "2", name: "" });
     if (path.endsWith("/files")) return list(...rows);
     if (path === endpoint) { calls.push(u); checks.push(init); return reply(u); }
     if (path.includes("/content")) throw new Error("不得读取正文");

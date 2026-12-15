@@ -35,7 +35,7 @@ function mount(initial: TemplateStep, library = [descriptor("sqlTool", database)
     if (url.pathname.endsWith("/step-types")) return reply(library);
     if (url.pathname.endsWith("/database-connections/candidates")) return url.searchParams.get("cursor") ?
       reply([{ id: "record-id", name: "another" }]) : reply([{ id: "prior", name: "prior" }], "next");
-    if (url.pathname.endsWith("/product-versions")) return reply([{ id: "p", product: "product", version: "v1" }]);
+    if (url.pathname.endsWith("/product-versions/candidates")) return reply([{ id: "p", product: "product", version: "v1", name: "" }]);
     if (url.pathname.endsWith("/p/files")) return reply([
       { id: "bad", relPath: "bad", sha256: "", disabled: true },
       { id: "qa/ok", relPath: "qa/ok", sha256: "a".repeat(64), sizeBytes: 0 },
