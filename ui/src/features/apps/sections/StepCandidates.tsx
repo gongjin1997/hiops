@@ -71,20 +71,22 @@ export function ConnectionChoice({ env, value, disabled, onSelect }: {
 }
 
 export type KitSelection = { version: string; item: VersionFileCandidate };
-export function KitFiles({ env, selected, select }: {
+export function KitFiles({ env, selected, select, validation }: {
   env: string; selected?: KitSelection; select: (choice?: KitSelection) => void;
+  validation?: { scope: string; pending: string; blocked: (item: VersionFileCandidate) => string | undefined; note: string };
 }) {
   const perms = usePermissions(env);
   const permitted = perms.has("delivery.project:read");
   const [version, setVersion] = useState("");
   const [q, setQ] = useState("");
   const path = envApi(env, "/product-versions");
+  const scope = validation ? [validation.scope] : [];
   const versions = useQuery({
-    queryKey: [env, "apps", "step-versions"], enabled: permitted, gcTime: 0, retry: false,
+    queryKey: [env, "apps", "step-versions", ...scope], enabled: permitted, gcTime: 0, retry: false,
     queryFn: ({ signal }) => api.get<{ items: ProductVersion[] }>(path, { query: { limit: 200 }, signal }),
   });
   const files = useInfiniteQuery({
-    queryKey: [env, "apps", "step-files", version, q], enabled: !!version && permitted,
+    queryKey: [env, "apps", "step-files", version, q, ...scope], enabled: !!version && permitted,
     gcTime: 0, retry: false, initialPageParam: "", getNextPageParam: nextCursor,
     queryFn: ({ signal, pageParam }) => api.get<VersionFileCandidates>(path + "/" + enc(version) + "/files", {
       signal, query: { q, limit: 15, cursor: pageParam },
@@ -107,14 +109,16 @@ export function KitFiles({ env, selected, select }: {
       <VStack gap={8} className={s.fileChoices}>
         {files.isLoading ? <Sub>{C.loading}</Sub> : !files.isError && !items.size && <Sub>{C.noOptions}</Sub>}
         {[...items.values()].map(item => {
-          const invalid = item.disabled || !/^[a-f\d]{64}$/i.test(item.sha256) || item.id !== item.relPath;
+          const reason = validation?.blocked(item);
+          const invalid = !!reason || item.disabled || !/^[a-f\d]{64}$/i.test(item.sha256) || item.id !== item.relPath;
           return <div key={item.relPath} className={s.choice}>
             <VStack gap={4}>
               <span>{item.relPath}</span>
-              <Sub>{invalid ? item.disabledReason || M.noHash : item.sha256}</Sub>
+              <Sub>{invalid ? reason || item.disabledReason || M.noHash : item.sha256}</Sub>
               {item.sizeBytes != null && <Sub>{item.sizeBytes} {M.bytes}</Sub>}
             </VStack>
-            <Button size="small" disabled={invalid} aria-pressed={selected?.item.relPath === item.relPath}
+            <Button size="small" disabled={invalid || (!!validation && (versions.isError || files.isError))}
+              loading={validation?.pending === item.relPath} aria-pressed={selected?.item.relPath === item.relPath}
               type={selected?.item.relPath === item.relPath ? "primary" : "default"}
               onClick={() => select({ version, item })}>{M.select}</Button>
           </div>;
@@ -123,6 +127,6 @@ export function KitFiles({ env, selected, select }: {
           files.hasNextPage && <Button loading={files.isFetching} onClick={() => void files.fetchNextPage()}>{M.more}</Button>}
       </VStack>
     </>}
-    <Sub>{M.versionNote}</Sub>
+    <Sub>{validation?.note ?? M.versionNote}</Sub>
   </VStack>;
 }

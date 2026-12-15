@@ -10,6 +10,8 @@ import { msg } from "@/i18n";
 import type { StepInputField } from "../api";
 import { authKeys, usePermissions, type Navigation } from "@/lib/auth";
 import { fieldError, replaceSource, repositoryDeclared, repositoryDigest, repositoryId, stepLabel, text, type Config, type Issue } from "../stepInputs";
+import { CheckedKitFiles } from "../sqlKit/CheckedKitFiles";
+import K from "../sqlKit/messages.json";
 import { SqlFilePicker } from "../sqlFiles/SqlFilePicker";
 import { currentSqlScope, useSqlScope, validFile, type SqlFile } from "../sqlFiles/candidates";
 import F from "../sqlFiles/messages.json";
@@ -89,6 +91,8 @@ function SourceEditor({ env, config, readOnly, update, sql, fields, issues, temp
   const [picked, setPicked] = useState<KitSelection>();
   const [tried, setTried] = useState(false);
   const sources = fields.filter(f => f.choice === "source" && [fileKey, "kittingFile", "sqlContent"].includes(f.key));
+  const checkKit = templateSql && draft?.key === "kittingFile";
+  const kitField = sources.find(f => f.key === "kittingFile");
   const object = templateSql && draft?.key === "sqlFile";
   const objectField = sources.find(f => f.key === "sqlFile");
   const displayed = templateSql && pickedObject?.sqlFile === file ? pickedObject : undefined;
@@ -104,6 +108,10 @@ function SourceEditor({ env, config, readOnly, update, sql, fields, issues, temp
   useEffect(() => { if (templateSql && readOnly) close(); }, [templateSql, readOnly, close]);
   const replace = () => {
     if (!draft || readOnly) return;
+    if (checkKit) {
+      if (!scope || currentSqlScope(client, env) !== scope || !kitField || kitField.unavailableReason) return;
+      if (!choice) { setTried(true); return; }
+    }
     if (object) {
       if (!scope || currentSqlScope(client, env) !== scope || !objectField || objectField.unavailableReason) return;
       const selected = draft.object;
@@ -142,7 +150,7 @@ function SourceEditor({ env, config, readOnly, update, sql, fields, issues, temp
     }
     close();
   };
-  const unavailable = sources.find(f => f.key === "kittingFile")?.unavailableReason;
+  const unavailable = kitField?.unavailableReason;
   return <div data-field="file-source"><Field label={stored ? W.title : direct ? C.sqlText : kit && !file ? C.kit : label} required error={error}>
     {stored ? !warehouse ? <Notice type="warning">{W.denied}</Notice> :
       !validChoice(savedFile) || file || kit || inline ? <Notice type="warning">{W.changed}</Notice> :
@@ -158,7 +166,7 @@ function SourceEditor({ env, config, readOnly, update, sql, fields, issues, temp
       <HStack>{file || (inline ? C.inline : kit || M.missingSource)}</HStack>}
     {kit && file && <Sub>{C.kit}{msg.common.titleSep}{kit}</Sub>}
     {kit && !file && unavailable && <Sub>{unavailable}</Sub>}
-    {picked && picked.item.relPath === kit && <Sub>{picked.item.sha256}</Sub>}
+    {picked && picked.item.relPath === kit && <Sub>{templateSql && K.checked + msg.common.titleSep}{picked.item.sha256}</Sub>}
     {!readOnly && <HStack>
       <Button size="small" onClick={() => {
         const key = stored && warehouse ? repositoryId : templateSql ? source : direct ? "sqlContent" : fileKey;
@@ -166,8 +174,8 @@ function SourceEditor({ env, config, readOnly, update, sql, fields, issues, temp
       }}>{C.replaceFile}</Button>
     </HStack>}
     {!readOnly && draft && <FormModal open title={C.replaceFile} onClose={close}
-      width={object || (templateSql && draft.key === "sqlContent") ? 800 : undefined}
-      onSubmit={replace} submitText={C.replace} error={tried ? object ? F.pick : repository ? W.pick : attachment ? A.pick : msg.common.fieldRequired(stepLabel(draft.key)) : undefined}>
+      width={templateSql ? 800 : undefined}
+      onSubmit={replace} submitText={C.replace} error={tried ? checkKit ? K.required : object ? F.pick : repository ? W.pick : attachment ? A.pick : msg.common.fieldRequired(stepLabel(draft.key)) : undefined}>
       <VStack gap={12}>
         {!!(file || kit || inline || direct || stored) && <Notice type="warning">{sql ? M.replaceSql : warehouse || stored ? W.replace : C.sourceChanged}</Notice>}
         <Radio.Group aria-label={M.source} value={draft.key}
@@ -190,7 +198,10 @@ function SourceEditor({ env, config, readOnly, update, sql, fields, issues, temp
             !attachmentSource || attachmentSource.unavailableReason ? <Notice type="warning">{A.missing}</Notice> :
             <AttachmentPicker env={env} scope={scope} value={draft.value}
               select={value => { setDraft({ key: "filePath", value }); setTried(false); }} />}
-        </> : draft.key === "kittingFile" ? <>
+        </> : checkKit ? !scope ? <Notice type="warning">{K.denied}</Notice> :
+          !kitField || unavailable ? <Notice type="warning">{unavailable || K.unavailable}</Notice> :
+          <CheckedKitFiles env={env} scope={scope} selected={choice} select={v => { setChoice(v); setTried(false); }} /> :
+          draft.key === "kittingFile" ? <>
           {unavailable && <Notice type="warning">{unavailable}</Notice>}
           <KitFiles env={env} selected={choice} select={v => { setChoice(v); setTried(false); }} />
         </> : draft.key === "sqlContent" ?
