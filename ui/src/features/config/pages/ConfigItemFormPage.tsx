@@ -1,141 +1,278 @@
-// 配置项的新建与编辑（DESIGN.md 7.10、F14、R1）：config/items/new、config/items/{id}/edit。
-// 不提供代码编辑器；普通值用单行输入，敏感值用密码框且只写不读。
-import { useEffect, useMemo, useState } from "react";
+// 配置项表单（DESIGN.md 5.7、7.10、8.6）。每个环境、主体和对象有独立的草稿与提交生命周期。
+import { useState, type KeyboardEvent } from "react";
 import { useNavigate, useParams } from "react-router";
-import { Button, Form, Input, Select, Switch } from "antd";
+import { useQuery } from "@tanstack/react-query";
+import { Button, Form, Input, Select, Spin, Switch } from "antd";
 import { msg } from "@/i18n";
 import { Card, CardBody, CardFoot, CardHead } from "@/components/Card/Card";
+import { Mono } from "@/components/Display/Display";
+import { ObjectGone } from "@/components/Guard/Guard";
 import { Descriptions } from "@/components/Info/Info";
 import { Notice } from "@/components/Notice/Notice";
-import { AsideSection, FormColumns, useUnsavedGuard } from "@/components/Overlay/Forms";
-import { ObjectGone } from "@/components/Guard/Guard";
+import { internalError } from "@/components/Notice/RequestError";
+import { ConfirmProvider } from "@/components/Overlay/Confirm";
+import { AsideSection, FormColumns } from "@/components/Overlay/Forms";
 import { PageState } from "@/components/States/States";
-import { Mono } from "@/components/Display/Display";
-import { envHref } from "@/lib/env";
+import { useMe, useNavigation } from "@/lib/auth";
+import { envApi, envHref, useRequiredEnvId } from "@/lib/env";
 import { usePageCrumbs } from "@/lib/page/meta";
-import { useAction, errorText } from "@/lib/query/action";
-import { configApi, configKeys, useConfigItemHistory, useConfigItems, useConfigLabels, type ConfigItemInput } from "../api";
-import { useEnvAccess } from "../util";
+import { api, enc } from "@/lib/request/client";
+import { isApiError } from "@/lib/request/errors";
+import { configKeys, type ConfigLabel, type ConfigItemRevision } from "../api";
+import { readItem, keyError, trim, type Draft } from "../itemForm";
+import M from "../itemFormMessages.json";
+import { itemScope, useItemSave } from "../useItemSave";
 
 const T = msg.config;
-
-interface Values {
-  labelId?: string;
-  key: string;
-  sensitive: boolean;
-  value: string;
-  description?: string;
-}
+const F = T.itemForm;
+type Context = { scope: string; env: string; id?: string; canRead: boolean };
 
 export function ConfigItemFormPage() {
   const { id } = useParams();
-  const { env } = useEnvAccess();
-  const items = useConfigItems(env);
-  const editing = !!id;
-  const current = useMemo(() => items.data?.items.find((it) => it.id === id), [items.data, id]);
-  if (editing && items.isLoading) return null;
-  if (editing && items.error) return <PageState kind="error" description={errorText(items.error)} />;
-  if (editing && !current) return <ObjectGone what={T.itemDetail.gone} listLabel={T.itemDetail.backList} listTo={envHref(env, "config/items")} />;
-  return <ItemForm key={id ?? "new"} env={env} id={id} initial={current} />;
+  const env = useRequiredEnvId();
+  const me = useMe();
+  const nav = useNavigation(env);
+  const scope = itemScope(env, id, me.data, nav.data);
+  if (me.isLoading || nav.isLoading) return <Spin aria-label={msg.common.loading} />;
+  if (!scope || nav.error || me.error) return <PageState kind="forbidden" />;
+  const context = { scope, env, id, canRead: nav.data?.permissions.includes("config.item:read") === true };
+  return <ConfirmProvider key={scope}>{id ? <EditItem {...context} id={id} /> : <ItemForm {...context} />}</ConfirmProvider>;
 }
 
-function ItemForm({ env, id, initial }: { env: string; id?: string; initial?: { key: string; labelId?: string; sensitive: boolean; value: string; description?: string } }) {
+function EditItem(props: Context & { id: string }) {
+  const { env, id, scope } = props;
+  // 列表查询使用 keepPreviousData，不能将过渡期间的旧列表当作当前对象的编辑初值。
+  const query = useQuery({
+    queryKey: [...configKeys.item(env, id), "edit", scope],
+    queryFn: ({ signal }) => readItem(env, id, signal),
+    gcTime: 0,
+    refetchOnMount: "always",
+  });
+  if (query.isLoading || !query.isFetchedAfterMount) return <Spin aria-label={msg.common.loading} />;
+  if (isApiError(query.error) && [401, 403].includes(query.error.status)) return <PageState kind="forbidden" />;
+  if (query.error && !query.data) {
+    const problem = internalError(query.error);
+    return (
+      <PageState
+        kind="error"
+        description={problem?.content ?? problem?.text ?? msg.common.errors.readFailed}
+        actions={<Button onClick={() => void query.refetch()}>{msg.common.retry}</Button>}
+      />
+    );
+  }
+  if (!query.data)
+    return <ObjectGone what={T.itemDetail.gone} listLabel={T.itemDetail.backList} listTo={envHref(env, "config/items")} />;
+  const initial = query.data.draft;
+  if (!initial) return <PageState kind="error" description={M.original} />;
+  return <ItemForm {...props} initial={initial} version={query.data.updatedAt} />;
+}
+
+function ItemForm({ env, id, scope, initial, canRead, version }: Context & { initial?: Draft; version?: string }) {
   const navigate = useNavigate();
-  const labels = useConfigLabels(env);
-  const history = useConfigItemHistory(env, id ?? "");
-  const [form] = Form.useForm<Values>();
-  const [dirty, setDirty] = useState(false);
-  const watched = Form.useWatch([], form) as Partial<Values> | undefined;
-  const editing = !!id;
-  usePageCrumbs(editing ? [{ label: initial?.key ?? "", to: envHref(env, `config/items/${encodeURIComponent(id ?? "")}`) }, { label: T.itemDetail.edit }] : [{ label: T.itemForm.newTitle }]);
-  useUnsavedGuard(dirty);
-
-  useEffect(() => {
-    form.setFieldsValue({
-      labelId: initial?.labelId && initial.labelId !== "default" ? initial.labelId : undefined,
-      key: initial?.key ?? "",
-      sensitive: initial?.sensitive ?? false,
-      value: initial?.sensitive ? "" : initial?.value ?? "",
-      description: initial?.description ?? "",
-    });
-  }, [form, initial]);
-
-  const save = useAction(
-    (v: Values) => {
-      const body: ConfigItemInput = {
-        labelId: v.labelId ?? "",
-        key: v.key.trim(),
-        sensitive: v.sensitive,
-        value: v.sensitive ? "" : (v.value ?? ""),
-        secretValue: v.sensitive ? (v.value ?? "") : "",
-        description: (v.description ?? "").trim(),
-      };
-      return id ? configApi.updateItem(env, id, body) : configApi.createItem(env, body);
+  const [original] = useState(initial);
+  const labels = useQuery({
+    queryKey: [...configKeys.labels(env), "form", scope],
+    queryFn: ({ signal }) => api.get<{ items: ConfigLabel[] }>(envApi(env, "/config-center/labels"), { signal }),
+    enabled: canRead,
+    gcTime: 0,
+  });
+  // 历史只取摘要所需的修订号。切换主体或环境即中止旧读取。
+  const history = useQuery({
+    queryKey: [...configKeys.history(env, id ?? ""), "form", scope],
+    queryFn: async ({ signal }) => {
+      const { items } = await api.get<{ items: ConfigItemRevision[] }>(
+        envApi(env, "/config-center/items/" + enc(id ?? "") + "/history"),
+        { signal },
+      );
+      return (items[0]?.revision ?? 0) + 1;
     },
-    {
-      success: editing ? T.items.saved : T.items.created,
-      invalidate: [configKeys.items(env), ...(id ? [configKeys.history(env, id)] : [])],
-      errorToast: false,
-      onSuccess: (r) => {
-        setDirty(false);
-        window.setTimeout(() => navigate(envHref(env, `config/items/${encodeURIComponent(r.id)}`)), 0);
-      },
-    },
+    enabled: !!id,
+    gcTime: 0,
+  });
+  const [form] = Form.useForm<Draft>();
+  const save = useItemSave({ form, scope, id, env, original, initial, version, canRead });
+  usePageCrumbs(
+    id
+      ? [
+          { label: original?.key ?? "", to: envHref(env, "config/items/" + encodeURIComponent(id)) },
+          { label: T.itemDetail.edit },
+        ]
+      : [{ label: F.newTitle }],
   );
 
-  const sensitive = !!watched?.sensitive;
-  const keyText = watched?.key?.trim() ?? "";
-  const labelName = (labels.data?.items ?? []).find((l) => l.id === watched?.labelId)?.name ?? T.items.defaultGroup;
-  const nextRev = (history.data?.items[0]?.revision ?? 0) + 1;
-
+  const sensitive = Form.useWatch("sensitive", form) ?? original?.sensitive ?? false;
+  const key = Form.useWatch("key", form) ?? original?.key ?? "";
+  const selected = Form.useWatch("labelId", form);
+  const selectedLabel = selected ?? (form.isFieldTouched("labelId") ? undefined : original?.labelId);
+  const options = (Array.isArray(labels.data?.items) ? labels.data.items : [])
+    .filter((l) => typeof l?.id === "string" && !!l.id && l.id !== "default" && !!trim(l.name))
+    .map((l) => ({ value: l.id, label: l.name }));
+  if (selectedLabel && !options.some((l) => l.value === selectedLabel))
+    options.push({ value: selectedLabel, label: M.unknownLabel });
+  const labelName = (value?: string) =>
+    !value ? T.items.defaultGroup : (options.find((o) => o.value === value)?.label ?? M.unknownLabel);
+  const nextRev = history.data;
+  const keep = sensitive && original?.sensitive;
+  const valueHint = keep
+    ? F.valueKeep
+    : sensitive
+      ? original
+        ? M.toSecret
+        : M.newSecret
+      : original?.sensitive
+        ? M.toPlain
+        : undefined;
+  const enter = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing) return;
+    e.preventDefault();
+    if (!e.repeat && !save.busy && !save.locked) form.submit();
+  };
+  const latest = save.latest;
+  const disabled = save.busy || save.locked;
   return (
     <Card fill>
-      <CardHead title={editing ? T.itemForm.editTitle(initial?.key ?? "") : T.itemForm.newTitle} line />
-      <CardBody form scroll>
+      <CardHead title={id ? T.itemDetail.edit : F.newTitle} sub={original?.key} line />
+      {/* 窄屏与低视口按内容撑开，避免滚动区尺寸归零而使操作行盖住表单。 */}
+      <CardBody form scroll style={{ flexBasis: "auto" }}>
         <FormColumns
           aside={
-            <AsideSection title={T.itemForm.summary}>
-              <Descriptions
-                columns={1}
-                items={[
-                  { label: T.itemForm.key, value: keyText ? <Mono>{keyText}</Mono> : msg.common.empty },
-                  { label: T.itemForm.group, value: labelName },
-                  { label: T.items.cols.attrs, value: sensitive ? T.items.encrypted : T.items.plain },
-                  editing && { label: T.itemDetail.revisions, value: T.itemDetail.revision(nextRev) },
-                ]}
-              />
-              <Notice type="info">{editing ? T.itemForm.revisionNext : T.itemForm.summaryHint}</Notice>
-            </AsideSection>
+            <>
+              <AsideSection title={F.summary}>
+                <Descriptions
+                  columns={1}
+                  items={[
+                    { label: F.key, value: trim(key) ? <Mono>{trim(key)}</Mono> : msg.common.empty },
+                    { label: F.group, value: labelName(selectedLabel) },
+                    { label: T.items.cols.attrs, value: sensitive ? T.items.encrypted : T.items.plain },
+                    !!id && {
+                      label: T.itemDetail.revisions,
+                      value: nextRev ? T.itemDetail.revision(nextRev) : msg.common.empty,
+                    },
+                  ]}
+                />
+                <Notice type="info">{id ? F.revisionNext : F.summaryHint}</Notice>
+              </AsideSection>
+              {latest && (
+                <AsideSection title={M.latest}>
+                  <Descriptions
+                    columns={1}
+                    items={[
+                      { label: F.key, value: <Mono>{latest.key}</Mono> },
+                      { label: F.group, value: labelName(latest.labelId) },
+                      { label: T.items.cols.attrs, value: latest.sensitive ? T.items.encrypted : T.items.plain },
+                      { label: F.value, value: latest.sensitive ? T.items.secretMask : latest.value },
+                      { label: F.description, value: latest.description },
+                    ]}
+                  />
+                </AsideSection>
+              )}
+            </>
           }
         >
-          <Form form={form} layout="vertical" onFinish={(v) => save.mutate(v)} onValuesChange={() => setDirty(true)}>
-            <Form.Item name="labelId" label={T.itemForm.group} extra={T.itemForm.groupHint}>
-              <Select allowClear showSearch optionFilterProp="label" loading={labels.isLoading}
-                options={(labels.data?.items ?? []).map((l) => ({ value: l.id, label: l.name }))} placeholder={T.items.defaultGroup} />
+          {labels.error && (
+            <Notice
+              type="warning"
+              action={
+                <Button size="small" onClick={() => void labels.refetch()}>
+                  {msg.common.retry}
+                </Button>
+              }
+            >
+              {M.labelsFailed}
+            </Notice>
+          )}
+          <Form
+            form={form}
+            layout="vertical"
+            style={{ maxWidth: "calc(var(--hi-space-48) * 13 + var(--hi-space-16))" }}
+            initialValues={original ?? { key: "", value: "", description: "", sensitive: false, secretValue: "" }}
+            disabled={disabled}
+            onFinish={save.submit}
+            onValuesChange={save.change}
+            scrollToFirstError={{ focus: true, block: "center" }}
+            validateTrigger="onBlur"
+          >
+            <Form.Item
+              name="labelId"
+              label={F.group}
+              extra={save.hasError("labelId") ? undefined : canRead ? F.groupHint : M.noLabels}
+            >
+              <Select
+                allowClear
+                showSearch
+                optionFilterProp="label"
+                loading={labels.isLoading}
+                options={options}
+                disabled={disabled || !canRead}
+                placeholder={T.items.defaultGroup}
+              />
             </Form.Item>
-            <Form.Item name="key" label={T.itemForm.key} rules={[{ required: true, whitespace: true, message: T.itemForm.keyRequired }]}>
-              <Input placeholder={T.itemForm.keyPlaceholder} maxLength={256} autoFocus={!editing} spellCheck={false} />
+            <Form.Item
+              name="key"
+              label={F.key}
+              required
+              rules={[
+                {
+                  validator: (_, v) => {
+                    const error = keyError(v);
+                    return error ? Promise.reject(new Error(error)) : Promise.resolve();
+                  },
+                },
+              ]}
+            >
+              <Input placeholder={F.keyPlaceholder} autoFocus={!id} spellCheck={false} onPressEnter={enter} />
             </Form.Item>
-            <Form.Item name="sensitive" label={T.itemForm.sensitive} valuePropName="checked" extra={T.itemForm.sensitiveHint}>
+            <Form.Item
+              name="sensitive"
+              label={F.sensitive}
+              valuePropName="checked"
+              extra={save.hasError("sensitive") ? undefined : keep ? M.secret : F.sensitiveHint}
+            >
               <Switch />
             </Form.Item>
-            <Form.Item name="value" label={T.itemForm.value} extra={sensitive && editing ? T.itemForm.valueKeep : undefined}>
-              {sensitive ? (
-                <Input.Password maxLength={4096} autoComplete="new-password" placeholder={editing ? T.itemForm.valueKeep : undefined} />
-              ) : (
-                <Input maxLength={4096} spellCheck={false} />
-              )}
-            </Form.Item>
-            <Form.Item name="description" label={T.itemForm.description}>
-              <Input.TextArea autoSize={{ minRows: 2, maxRows: 5 }} maxLength={1024} />
+            {sensitive ? (
+              <Form.Item
+                key="secretValue"
+                name="secretValue"
+                label={F.value}
+                preserve={false}
+                extra={save.hasError("secretValue") ? undefined : valueHint}
+              >
+                <Input type="password" autoComplete="new-password" spellCheck={false} onPressEnter={enter} />
+              </Form.Item>
+            ) : (
+              <Form.Item key="value" name="value" label={F.value} extra={save.hasError("value") ? undefined : valueHint}>
+                <Input spellCheck={false} onPressEnter={enter} />
+              </Form.Item>
+            )}
+            <Form.Item name="description" label={F.description}>
+              <Input.TextArea autoSize={{ minRows: 2, maxRows: 5 }} />
             </Form.Item>
           </Form>
-          {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
         </FormColumns>
       </CardBody>
+      {save.notice && (
+        <div tabIndex={-1} ref={save.alert}>
+          <Notice type="error">{save.notice}</Notice>
+        </div>
+      )}
       <CardFoot>
-        <Button onClick={() => navigate(-1)} disabled={save.isPending}>{msg.common.cancel}</Button>
-        <Button type="primary" loading={save.isPending} onClick={() => form.submit()}>{editing ? T.itemForm.save : T.itemForm.create}</Button>
+        <Button
+          onClick={() => (save.locked ? navigate(envHref(env, canRead ? "config/items" : "home")) : navigate(-1))}
+          disabled={save.busy}
+        >
+          {save.locked ? M.back : msg.common.cancel}
+        </Button>
+        {save.inspect && (
+          <Button type="primary" loading={save.busy} onClick={save.inspect}>
+            {M.inspect}
+          </Button>
+        )}
+        {!save.locked && (
+          <Button type="primary" loading={save.busy} onClick={() => form.submit()}>
+            {save.action}
+          </Button>
+        )}
       </CardFoot>
     </Card>
   );
