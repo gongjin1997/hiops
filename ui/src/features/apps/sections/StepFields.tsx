@@ -11,6 +11,7 @@ import { msg } from "@/i18n";
 import { useRegisteredScripts, type StepInputField, type TemplateParam, type TemplateStep } from "../api";
 import { changed, configKey, fieldError, isApproved, required, scriptConfig, stepLabel, text,
   type Config, type Issue } from "../stepInputs";
+import { ScriptParameters } from "../scriptParameters/ScriptParameters";
 import { ScriptPreview } from "../scriptPreview/ScriptPreview";
 import { ManifestChoice, manifestField } from "../manifestChoice/ManifestChoice";
 import { StepAccount } from "../executionAccount/StepAccount";
@@ -39,7 +40,8 @@ function ScriptSource({ env, fields, config, update, issues, readOnly, template 
   const error = fieldError(issues, "scriptId", "scriptDigest", "scriptName", "scriptContent", "scriptType");
   const mismatch = digest && current && current.sha256 !== digest;
   const paramKeys = Array.isArray(config.scriptParams) ? config.scriptParams.map(row => text(row?.key)) : Object.keys(config.params ?? {});
-  const rules = current?.paramRules;
+  const showNames = !template || !has(fields, "params");
+  const rules = showNames ? current?.paramRules : undefined;
   const invalidParams = rules && paramKeys.filter(key => !Object.hasOwn(rules, key));
   const change = async (id?: string) => {
     const script = choices.find(x => x.id === id);
@@ -48,7 +50,7 @@ function ScriptSource({ env, fields, config, update, issues, readOnly, template 
       title: C.replace, content: <VStack gap={8}>
         {id ? C.scriptChanged : M.directChange}
         {script?.executeUser && <Sub>{S.execUser} · {script.executeUser}</Sub>}
-        {script?.paramRules && <Sub>{M.params} · {Object.keys(script.paramRules).join(", ") || msg.common.empty}</Sub>}
+        {showNames && script?.paramRules && <Sub>{M.params} · {Object.keys(script.paramRules).join(", ") || msg.common.empty}</Sub>}
       </VStack>, okText: C.replace, warning: true,
     })) return;
     update(scriptConfig(config, script));
@@ -80,7 +82,7 @@ function ScriptSource({ env, fields, config, update, issues, readOnly, template 
     {mismatch && <Notice type="warning" action={!readOnly && <Button size="small"
       onClick={() => void change(current.id)}>{M.reselect}</Button>}>{M.mismatch}</Notice>}
     {!!current && !digest && <Sub>{M.pending}</Sub>}
-    {current?.paramRules && <Sub>{M.params} · {Object.keys(current.paramRules).join(", ") || msg.common.empty}</Sub>}
+    {rules && <Sub>{M.params} · {Object.keys(rules).join(", ") || msg.common.empty}</Sub>}
     {!!invalidParams?.length && <Notice type="warning">{M.rules} {invalidParams.join(", ")}</Notice>}
     {has(fields, "scriptContent") && (direct ? <>
       {has(fields, "scriptType") && <Field label={M.scriptType}>
@@ -246,6 +248,10 @@ export function StepFields({ step, params, addHostParam, ...props }: Props & Hos
             }} /> :
           type === "hosts" ? <Hosts key={JSON.stringify([step.key, !!addHostParam, !!locked])} env={env} params={params}
           addHostParam={locked ? undefined : addHostParam} value={val} onChange={write} readOnly={locked} error={error} /> :
+          template && script && key === "params" && type === "stringMap" &&
+            (config.scriptId || !("scriptContent" in config || "script" in config)) ?
+            <ScriptParameters key={step.key} env={env} config={config} update={update} errors={issues}
+              locked={!!locked || template.params.env !== env || !has(fields, "scriptId")} /> :
           type === "replacements" || type === "stringMap" ?
             <Pairs name={key} value={val} array={type === "replacements" || name === "scriptParams"}
               update={write} issues={issues} readOnly={locked} /> :
