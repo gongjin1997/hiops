@@ -39,11 +39,11 @@ type previewCursor struct {
 }
 
 type previewQuery struct {
-	env, service, revision, product string
-	search, binding                 string
-	limit                           int
-	before                          *time.Time
-	afterID                         string
+	env, service, revision, product, version string
+	search, binding                          string
+	limit                                    int
+	before                                   *time.Time
+	afterID                                  string
 }
 
 func (q previewQuery) cursor(at time.Time, id string) string {
@@ -71,6 +71,14 @@ func parsePreviewQuery(w http.ResponseWriter, r *http.Request, actor httpx.Actor
 		previewBadQuery(w, "q")
 		return q, false
 	}
+	if route == previewSnapshotsPath {
+		q.version = values.Get("versionId")
+		if len(values["versionId"]) != 1 || !catalogText(q.version) || q.version == "." || q.version == ".." || strings.Contains(q.version, "/") {
+			previewBadQuery(w, "versionId")
+			return q, false
+		}
+		delete(values, "versionId")
+	}
 	for field, v := range values {
 		switch field {
 		case "revisionId", "q", "limit", "cursor":
@@ -97,7 +105,11 @@ func parsePreviewQuery(w http.ResponseWriter, r *http.Request, actor httpx.Actor
 		return q, false
 	}
 	q.search, q.limit = pg.Query, pg.Limit
-	q.binding = store.TokenDigest(strings.Join([]string{route, actor.SubjectType, actor.ID, q.env, q.service, q.revision, q.search}, "\x00"))
+	scope := []string{route, actor.SubjectType, actor.ID, q.env, q.service, q.revision, q.search}
+	if q.version != "" {
+		scope = append(scope, q.version)
+	}
+	q.binding = store.TokenDigest(strings.Join(scope, "\x00"))
 	if raw := values.Get("cursor"); raw != "" {
 		var c previewCursor
 		if len(raw) > 32768 || httpx.DecodeCursor(raw, &c) != nil || !catalogText(c.ID) || q.cursor(c.At, c.ID) != raw {

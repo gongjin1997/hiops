@@ -19,6 +19,7 @@ func init() {
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "delivery_k8s",
 		Operations: map[string]openapi.OperationOverride{
+			"GET " + previewSnapshotsPath:                                    previewSnapshotOperation(),
 			"GET " + previewVersionsPath:                                     previewCatalogOperation("按产品编码、版本号或名称搜索，忽略大小写，字面匹配"),
 			"POST /environments/{project}/k8s/manifests/{service}/revisions": {SuccessStatus: "201"},
 		},
@@ -82,6 +83,11 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 		Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "config",
 		OperationID: "listManifestPreviewVersions", Summary: "按已存清单修订选择预览版本", Response: ManifestPreviewVersions{},
 	}, a.previewCatalogHandler(previewVersionsPath, previewVersions))
+	httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method: http.MethodGet, Pattern: previewSnapshotsPath, Permission: perm.PermConfigFileRead,
+		Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "config",
+		OperationID: "listManifestPreviewSnapshots", Summary: "按清单修订和产品版本选择工程参数快照", Response: ManifestPreviewSnapshots{},
+	}, a.previewCatalogHandler(previewSnapshotsPath, previewSnapshots))
 	httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, httpx.RouteSpec{
 		Method:      http.MethodGet,
 		Pattern:     "/environments/{project}/k8s/workloads/{name}/live-spec",
