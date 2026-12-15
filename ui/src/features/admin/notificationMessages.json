@@ -1,0 +1,41 @@
+{
+  "missing": "没有填平台对外访问地址，消息里不带链接",
+  "runtime": "前往运行与保留",
+  "unknown": "暂时无法确认平台对外访问地址，仍可管理通知渠道。",
+  "retry": "重新读取地址状态",
+  "noAccess": "当前账号无法读取平台对外访问地址。",
+  "unavailable": "当前渠道方式暂不可用，请关闭后重新读取。",
+  "choose": "请选择已开放的渠道方式。",
+  "kinds": {
+    "webhook": "通用 Webhook",
+    "wecom": "企业微信",
+    "dingtalk": "钉钉",
+    "feishu": "飞书"
+  },
+  "hint": {
+    "webhook": "通过 HTTPS 接收 JSON 通知。",
+    "wecom": "使用企业微信群机器人地址。地址包含凭据，请妥善保管。",
+    "dingtalk": "使用钉钉群机器人地址。若启用自定义关键词，请填 Hand Infra OPS。",
+    "feishu": "使用飞书群机器人地址，消息以纯文本发送。"
+  },
+  "signing": {
+    "dingtalk": "机器人已开启加签时，请填写加签密钥。",
+    "feishu": "机器人已开启签名校验时，请填写签名密钥。"
+  },
+  "domain": "接收地址须使用 HTTPS，主机为",
+  "policyMarker": "出站策略",
+  "policy": "请在安全策略的出站允许列表中放行",
+  "deniedMarkers": ["拒绝", "不允许", "放行", "允许列表", "不可用，请检查出站策略"],
+  "code": "群机器人返回错误码",
+  "http": "接收端返回 HTTP",
+  "invalidPolicy": "出站策略拒绝连接。请联系平台管理员核对允许列表。",
+  "retrySeparator": "，",
+  "throttled": "机器人发送频率已达上限",
+  "scheduled": "一分钟后重试",
+  "exhausted": "已达到重试上限",
+  "robotFailure": "群机器人未确认接收。请核对接收地址和安全设置。",
+  "hostError": "已保存的接收主机与渠道方式不符，请更换接收地址。",
+  "switched": "已切换渠道方式，请重新填写接收地址和签名信息。",
+  "wecomSwitched": "已切换渠道方式，请重新填写接收地址。",
+  "empty": "新增并启用渠道后，可供所选用途使用。"
+}
