@@ -19,7 +19,7 @@ const url = "/console/env/lab/apps/templates/t/edit?tab=steps";
 const env = "/api/v1/environments/lab";
 const target = { env: "lab", service: "服务 + 甲", revisionId: "r-id" };
 const root = env + "/k8s/manifests/" + encodeURIComponent(target.service);
-const project = { envId: "lab", product: "demo", name: "测试工程", paramSnapshotId: "snap" };
+const project = { projectId: "p1", envId: "lab", product: "demo", name: "测试工程", paramSnapshotId: "snap" };
 const v1 = { id: "v1", product: "demo", version: "1", scope: "env_local", envId: "lab" };
 const v2 = { id: "v2", product: "demo", version: "2", scope: "platform" };
 const wrong = { id: "else", product: "other", version: "3", scope: "platform" };
@@ -57,7 +57,7 @@ function mount(reply: Reply = () => undefined, permissions = access, config: obj
     if (custom) return custom;
     if (path === root + "/revisions") return list({ ...revision, content: marker });
     if (path === preview + "/versions") return list({ ...v1, name: "" }, { ...v2, name: "", envId: "" });
-    if (path === env + "/delivery/projects") return list(project, { ...project, envId: "b", paramSnapshotId: "other-env" },
+    if (path === preview + "/snapshots") return list(project, { ...project, envId: "b", paramSnapshotId: "other-env" },
       { ...project, product: "other", paramSnapshotId: "other-product" });
     if (path.startsWith("/api/v1/system/product-versions/")) {
       const version = path.endsWith("/v1") ? v1 : v2;
@@ -185,7 +185,7 @@ it.each([{ id: "else" }, { envId: "else" }, { product: "other" }, { version: "2"
   });
 
 it("仅有错属快照不默认采用当前参数，必须显式选用", async () => {
-  const { posts } = mount(path => path.endsWith("/delivery/projects") ? list({ ...project, envId: "b" },
+  const { posts } = mount(path => path === preview + "/snapshots" ? list({ ...project, envId: "b" },
     { ...project, product: "other" }) : undefined);
   await open(); await selectVersion(); await screen.findByText(L.noSnapshot); await start();
   expect(posts).toEqual([]);

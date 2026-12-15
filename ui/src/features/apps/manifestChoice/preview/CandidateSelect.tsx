@@ -9,13 +9,13 @@ import X from "./candidateMessages.json";
 type Option = { label: string; value: string };
 type Props<T> = {
   busy?: boolean; label: string; placeholder: string; empty: string; noMatch: string;
-  initial: Page<T>; value?: T; option: (item: T) => Option;
+  initial: Page<T>; fixed?: T; value?: T; option: (item: T) => Option;
   read: (q: string, cursor: string, request: Request) => Promise<Page<T>>;
   authorized: () => boolean; choose: (value: T) => void; reject: (error: unknown) => void;
 };
 const C = msg.common;
 
-export function CandidateSelect<T>({ busy, label, placeholder, empty, noMatch, initial, value, option, read,
+export function CandidateSelect<T>({ busy, label, placeholder, empty, noMatch, initial, fixed, value, option, read,
   authorized, choose, reject }: Props<T>) {
   const [open, setOpen] = useState(false);
   const [page, setPage] = useState<Page<T> | undefined>(initial);
@@ -54,7 +54,8 @@ export function CandidateSelect<T>({ busy, label, placeholder, empty, noMatch, i
   const back = () => void load(q, history.slice(0, -1));
   const forward = () => { if (next) void load(q, [...history, next]); };
   const loading = open && !page && !error;
-  const options = page?.items.map(option) ?? [];
+  const rows = page && fixed && !q && !history.length ? [fixed, ...page.items] : page?.items ?? [];
+  const options = rows.map(option);
   return <Select<Option> aria-label={label} placeholder={placeholder} labelInValue
     value={value ? option(value) : undefined} options={options} loading={loading || busy}
     showSearch={{ filterOption: false, onSearch: text => void load(text.trim(), []) }}
@@ -64,7 +65,7 @@ export function CandidateSelect<T>({ busy, label, placeholder, empty, noMatch, i
       else { controller.current?.abort(); setPage(undefined); setError(""); setHistory([]); setQ(""); }
     }}
     onSelect={selected => {
-      const row = page?.items.find(item => option(item).value === selected.value);
+      const row = rows.find(item => option(item).value === selected.value);
       if (row && authorized()) choose(row);
     }}
     onInputKeyDown={e => {

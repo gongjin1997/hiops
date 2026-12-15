@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation, useMatch, useNavigate } from "react-router";
-import { Button, Input, Select } from "antd";
+import { Button, Input } from "antd";
 import type { ManifestPreviewRequest } from "@/api/schema";
 import { Field, Grid, HStack, Sub, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
@@ -12,9 +12,11 @@ import { api } from "@/lib/request/client";
 import { isApiError } from "@/lib/request/errors";
 import M from "../../stepMessages.json";
 import { currentScope, usePreviewScope } from "./access";
-import { checkVersion, manifestPath, sources, validTarget, versionPage, type Request, type Sources, type Target, type Version } from "./catalog";
+import { checkVersion, manifestPath, snapshotPage, sources, validTarget, versionPage,
+  type Page, type Request, type Snapshot, type Sources, type Target, type Version } from "./catalog";
 import { output, problem, type Output, type Problem } from "./result";
 import { ResultView } from "./ResultView";
+import { SnapshotChoice } from "./SnapshotChoice";
 import { CandidateSelect } from "./CandidateSelect";
 import X from "./candidateMessages.json";
 import L from "./messages.json";
@@ -39,8 +41,8 @@ function Action({ target, permission, scope }: { target: Props; permission: stri
   const [open, setOpen] = useState(false);
   const [catalog, setCatalog] = useState<Sources>();
   const [version, setVersion] = useState<Version>();
-  const [verified, setVerified] = useState(false);
-  const [ref, setRef] = useState<string>();
+  const [snapshots, setSnapshots] = useState<Page<Snapshot>>();
+  const [source, setSource] = useState<Snapshot>();
   const [ns, setNs] = useState(target.namespace);
   const [result, setResult] = useState<Output>();
   const [error, setError] = useState<Problem>();
@@ -60,8 +62,8 @@ function Action({ target, permission, scope }: { target: Props; permission: stri
     reset();
     setCatalog(undefined);
     setVersion(undefined);
-    setVerified(false);
-    setRef(undefined);
+    setSnapshots(undefined);
+    setSource(undefined);
     setNs(target.namespace);
     setOpen(false);
   }
@@ -94,20 +96,23 @@ function Action({ target, permission, scope }: { target: Props; permission: stri
     reset();
     setCatalog(undefined);
     setVersion(undefined);
-    setVerified(false);
-    setRef(undefined);
+    setSnapshots(undefined);
+    setSource(undefined);
     setError(problem(reason));
   }
   function choose(next: Version) {
     setVersion(next);
-    setVerified(false);
-    setRef(undefined);
-    void run("version", req => checkVersion(target, next, req), () => setVerified(true));
+    setSnapshots(undefined);
+    setSource(undefined);
+    void run("version", async req => {
+      await checkVersion(target, next, req);
+      return snapshotPage(target, next, "", "", req);
+    }, setSnapshots);
   }
-  const snapshots = catalog?.snapshots.filter(p => p.product === version?.product) ?? [];
+  const ref = source?.ref;
   const namespace = ns.trim();
   const invalidNs = !!namespace && (namespace.length > 63 || !/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(namespace));
-  const ready = verified && version && ref && (ref === "current" || snapshots.some(s => s.ref === ref)) && !invalidNs;
+  const ready = snapshots && version && ref && source.product === version.product && !invalidNs;
   function preview() {
     if (request.current || !ready || !version || !ref) return;
     const input: ManifestPreviewRequest = {
@@ -142,24 +147,23 @@ function Action({ target, permission, scope }: { target: Props; permission: stri
               read={(q, cursor, req) => versionPage(target, catalog.sourceId, q, cursor, req)} />
           </Field>
           <Field label={L.source} required error={field("paramsRef")}>
-            <Select aria-label={L.source} placeholder={L.chooseSource} disabled={!verified} value={ref}
-              onChange={v => { reset(); setRef(v); }}
-              options={[{ value: "current", label: L.current }, ...snapshots.map(p =>
-                ({ value: p.ref, label: [L.snapshot, p.name, p.ref].join(msg.common.titleSep) }))]} />
-            {verified && !snapshots.length && <Sub>{L.noSnapshot}</Sub>}
+            <SnapshotChoice target={target} version={version} initial={snapshots} selected={source}
+              busy={busy === "version"} authorized={authorized} reject={reject}
+              choose={choice => { reset(); setSource(choice); }} />
             {error?.missing?.map((m, i) => <Sub key={i}>{m.name} · {L.location} {m.line}, {m.column}</Sub>)}
           </Field>
           <Field label={M.namespace} error={invalidNs ? L.namespace : field("namespace")}>
             <Input aria-label={M.namespace} placeholder={L.defaultNamespace} value={ns}
-              onChange={e => { if (busy === "preview" || verified) reset(); setNs(e.target.value); }} />
+              onChange={e => { if (busy === "preview" || snapshots) reset(); setNs(e.target.value); }} />
           </Field>
           <HStack>
             <Button type="primary" aria-label={L.render} disabled={!ready || !!busy} loading={busy === "preview"} onClick={preview}>{L.render}</Button>
             {busy === "preview" && <Sub>{L.waiting}</Sub>}
           </HStack>
         </>}
-        {error?.message && <Notice type="error" action={!catalog && !busy &&
-          <Button size="small" onClick={() => void run("sources", req => sources(target, req), setCatalog)}>{msg.common.retry}</Button>}>
+        {error?.message && <Notice type="error" action={!busy && (!catalog || (version && !snapshots)) &&
+          <Button size="small" onClick={() => version && catalog ? choose(version) :
+            void run("sources", req => sources(target, req), setCatalog)}>{msg.common.retry}</Button>}>
           <span>{error.message}</span>
         </Notice>}
         {result && <ResultView result={result} />}
