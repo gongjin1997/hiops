@@ -40,6 +40,7 @@ export interface StepOrchestratorProps {
   env: string;
   steps: TemplateStep[];
   params?: TemplateParam[];
+  addHostParam?: (param: TemplateParam) => void;
   configState?: ConfigState;
   apiState?: ApiStepState;
   onChange: (next: TemplateStep[]) => void;
@@ -49,7 +50,7 @@ export interface StepOrchestratorProps {
   errors?: FieldError[];
 }
 
-export function StepOrchestrator({ env, steps, params = [], configState, apiState, onChange, readOnly, allowInsertComponent = true, onConvert, errors = [] }: StepOrchestratorProps) {
+export function StepOrchestrator({ env, steps, params = [], addHostParam, configState, apiState, onChange, readOnly, allowInsertComponent = true, onConvert, errors = [] }: StepOrchestratorProps) {
   const { message } = AntdApp.useApp();
   const [selectedIdx, setSelectedIdx] = useState<number>();
   const [compOpen, setCompOpen] = useState(false);
@@ -377,6 +378,7 @@ export function StepOrchestrator({ env, steps, params = [], configState, apiStat
                       step={activeStep} params={params} state={state} issues={activeIssues} readOnly={readOnly}
                       update={config => updateActive({ config })} /> :
                   <StepFields key={JSON.stringify([env, activeIdx, activeStep.type])} env={env} step={activeStep}
+                    addHostParam={locked ? undefined : addHostParam}
                     params={params} config={activeStep.config ?? {}} fields={fields} issues={activeIssues}
                     readOnly={readOnly} update={config => updateActive({ config })} />}
                 </>}

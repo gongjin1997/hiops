@@ -233,6 +233,13 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
     return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
   }
 
+  const changeParameters = (next: TemplateParam[]) => {
+    setBranchError(undefined);
+    setParams(next);
+    setParamsDirty(true);
+    if (save.isError) save.reset();
+  };
+
   const handleSave = (copyName?: string) => {
     if (readOnly || hasCommon || save.isPending) return;
     setStepErrors([]);
@@ -453,6 +460,8 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
           )}
 
           {tab === "steps" && <StepOrchestrator env={env}
+            addHostParam={!readOnly && !busy && !hasCommon && !converted && nav.data?.environmentId === env
+              ? param => changeParameters([...params, param]) : undefined}
             onConvert={!readOnly && !save.isPending && id && query.data?.id === id ? next => {
               setSteps(next);
               setConverted(true);
@@ -469,12 +478,7 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
             }} />}
 
           {tab === "params" && <ParameterFields env={env} params={params} readOnly={readOnly || save.isPending}
-            error={save.error ?? branchError} onChange={next => {
-              setBranchError(undefined);
-              setParams(next);
-              setParamsDirty(true);
-              if (save.isError) save.reset();
-            }} />}
+            error={save.error ?? branchError} onChange={changeParameters} />}
 
           {tab === "ops" &&
             (converted ? <Notice>{G.operation}</Notice> : isNew ? (

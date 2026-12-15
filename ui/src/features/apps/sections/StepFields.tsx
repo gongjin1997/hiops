@@ -10,6 +10,9 @@ import { useRegisteredScripts, type StepInputField, type TemplateParam, type Tem
 import { changed, configKey, fieldError, isApproved, required, scriptConfig, stepLabel, text,
   type Config, type Issue } from "../stepInputs";
 import { ComponentSQL, FileSource } from "./ComponentSource";
+import { paramKind } from "../parameters";
+import { NewHostParameter } from "./NewHostParameter";
+import H from "./hostParamMessages.json";
 import M from "../stepMessages.json";
 import s from "../apps.module.css";
 
@@ -75,28 +78,47 @@ function ScriptSource({ env, fields, config, update, issues, readOnly }: Props) 
   </VStack>;
 }
 
-function Hosts({ env, readOnly, params, value, onChange, error }: {
+type HostCreation = { addHostParam?: (param: TemplateParam) => void };
+const createHostKey = "new-host";
+const reference = (key: string) => "${" + key + "}";
+
+function Hosts({ env, readOnly, params, value, onChange, error, addHostParam }: HostCreation & {
   env: string; readOnly?: boolean; params: TemplateParam[]; value: unknown;
   onChange: (value: unknown) => void; error?: string;
 }) {
-  const choices = params.filter(p => p.key && (p.type === "host" || p.type === "hosts"));
+  const choices = params.filter(p => p.key && paramKind(p) === "host");
   const expr = typeof value === "string" && value.includes("${");
-  const [ref, setRef] = useState(expr);
+  const filled = Array.isArray(value) ? value.length > 0 : !!value;
+  const [ref, setRef] = useState(expr || (!!addHostParam && !filled));
+  const [creating, setCreating] = useState(false);
+  const options = choices.map(p => ({ value: reference(p.key), label: p.label || p.key }));
+  if (addHostParam) options.push({ value: createHostKey, label: H.title });
   const confirm = useConfirm();
   const toggle = async () => {
-    if (value && !await confirm({ title: M.hostSwitch, okText: C.replace, warning: true })) return;
-    setRef(!ref);
-    onChange(undefined);
+    if (filled && !await confirm({ title: M.hostSwitch, okText: C.replace, warning: true })) return;
+    setRef(!(ref || expr));
+    if (filled) onChange(undefined);
   };
   const names = Array.isArray(value) ? value.map(v => text(v?.hostName ?? v)).filter(Boolean) :
     text(value).split(",").map(v => v.trim()).filter(Boolean);
   return <VStack gap={4}>
-    {ref || expr ? <Select aria-label={M.hostRef} disabled={readOnly} value={text(value) || undefined}
-      onChange={onChange} options={choices.map(p => ({ value: "${" + p.key + "}", label: p.label || p.key }))} /> :
+    {ref || expr ? <Select aria-label={M.hostRef} disabled={readOnly} value={text(value) || null}
+      placeholder={addHostParam ? H.choose : M.hostRef} status={error ? "error" : undefined}
+      onChange={v => v === createHostKey ? setCreating(true) : onChange(v)} options={options} /> :
       <HostPicker env={env} value={names} onChange={onChange} disabled={readOnly} valueKey="hostName" status={error ? "error" : undefined} />}
-    {!readOnly && (!!choices.length || ref || expr) && <HStack>
-      <Button size="small" onClick={() => void toggle()}>{ref || expr ? M.specific : M.hostRef}</Button>
+    {!readOnly && (!!choices.length || ref || expr || addHostParam) && <HStack>
+      {(!!choices.length || ref || expr || !filled) &&
+        <Button size="small" onClick={() => void toggle()}>{ref || expr ? M.specific : M.hostRef}</Button>}
+      {addHostParam && !ref && !expr && filled &&
+        <Button size="small" onClick={() => setCreating(true)}>{H.title}</Button>}
     </HStack>}
+    {creating && addHostParam && <NewHostParameter params={params} replacing={filled} onCancel={() => setCreating(false)}
+      onCreate={param => {
+        addHostParam(param);
+        onChange(reference(param.key));
+        setRef(true);
+        setCreating(false);
+      }} />}
   </VStack>;
 }
 
@@ -164,7 +186,7 @@ function Pairs({ name, value, array, readOnly, issues, update }: {
   </VStack>;
 }
 
-export function StepFields({ step, params, ...props }: Props & { step: TemplateStep; params: TemplateParam[] }) {
+export function StepFields({ step, params, addHostParam, ...props }: Props & HostCreation & { step: TemplateStep; params: TemplateParam[] }) {
   const { env, fields, readOnly, config, issues, update } = props;
   const sql = step.type === "sqlTool";
   const script = step.type === "script";
@@ -190,7 +212,8 @@ export function StepFields({ step, params, ...props }: Props & { step: TemplateS
       if (script && key === "scriptName" && !val) return null;
       const label = Object.hasOwn(S, key) ? S[key as keyof typeof S] : stepLabel(key);
       return <div key={key} data-field={key}><Field label={label} required={required(field, config)} error={error}>
-        {type === "hosts" ? <Hosts env={env} params={params} value={val} onChange={write} readOnly={locked} error={error} /> :
+        {type === "hosts" ? <Hosts key={JSON.stringify([step.key, !!addHostParam, !!locked])} env={env} params={params}
+          addHostParam={locked ? undefined : addHostParam} value={val} onChange={write} readOnly={locked} error={error} /> :
           type === "replacements" || type === "stringMap" ?
             <Pairs name={key} value={val} array={type === "replacements" || name === "scriptParams"}
               update={write} issues={issues} readOnly={locked} /> :
