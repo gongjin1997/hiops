@@ -332,6 +332,26 @@ export interface CMDBSystemAccount {
   username?: string;
 }
 
+export interface CMDBTopologyNodeRequest {
+  description?: unknown;
+  hostIds?: unknown;
+  level?: unknown;
+  name: string;
+  parentId?: unknown;
+}
+
+export interface CMDBTopologyNodeResult {
+  appid: string;
+  description: string;
+  hostIds: unknown;
+  id: string;
+  level: string;
+  name: string;
+  parentId: string;
+  updatedAt: string;
+  updatedBy: string;
+}
+
 export interface CandidateItem {
   description?: string;
   disabled: boolean;
