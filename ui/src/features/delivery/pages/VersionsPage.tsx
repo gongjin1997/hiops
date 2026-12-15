@@ -1,6 +1,6 @@
 // 产品版本（DESIGN.md 7.10，P1）：不可变产品版本库，支持从交付对象存储引入清单第 2 版。
 import { useMemo, useState } from "react";
-import { Button, Checkbox, Form, Input, Radio, message } from "antd";
+import { Button, Checkbox, Form, Grid as AntGrid, Input, Radio, message } from "antd";
 import { Plus } from "lucide-react";
 import type { ImportRequest } from "@/api/schema";
 import { msg } from "@/i18n";
@@ -14,15 +14,30 @@ import { StatusDot, Tag } from "@/components/Status/Status";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { usePermissions } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
+import { formatNumber } from "@/lib/format";
 import { useListState } from "@/lib/list";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
-import { deliveryKeys, importPlatformVersion, useEnvVersions, type ProductVersion } from "../api";
+import { deliveryKeys, importPlatformVersion, useEnvVersions, type ProductVersionListItem } from "../api";
 import { RegistrationAccount, registrationError, useRegistrationCheck } from "../sections/RegistrationAccount";
 import R from "../registrationMessages.json";
 import s from "../delivery.module.css";
 
 const V = msg.delivery.versions;
+
+function versionServiceCount({ serviceCount, services }: ProductVersionListItem): number | undefined {
+  if (serviceCount !== undefined) {
+    return Number.isSafeInteger(serviceCount) && serviceCount >= 0 ? serviceCount : undefined;
+  }
+  // 旧版只有实际返回服务清单时才能计数。同一版本的服务名唯一。
+  if (!Array.isArray(services)) return undefined;
+  const names = new Set<string>();
+  for (const service of services) {
+    if (typeof service?.name !== "string" || !service.name.trim() || names.has(service.name)) return undefined;
+    names.add(service.name);
+  }
+  return services.length;
+}
 
 export function VersionsPage() {
   const env = useRequiredEnvId();
@@ -34,17 +49,18 @@ export function VersionsPage() {
 
 function VersionList({ env, isAdmin, canBind }: { env: string; isAdmin: boolean; canBind: boolean }) {
   const list = useListState();
+  const compact = AntGrid.useBreakpoint().xs;
   const [importOpen, setImportOpen] = useState(false);
   const query = useEnvVersions(env);
 
   const rows = useMemo(() => {
     const kw = list.q.trim().toLowerCase();
-    return (query.data ?? []).filter(
+    return query.data?.filter(
       (r) => !kw || r.version.toLowerCase().includes(kw) || r.product.toLowerCase().includes(kw) || (r.name ?? "").toLowerCase().includes(kw),
     );
   }, [query.data, list.q]);
 
-  const cols: Column<ProductVersion>[] = [
+  const cols: Column<ProductVersionListItem>[] = [
     {
       key: "ver",
       title: V.cols.version,
@@ -55,7 +71,7 @@ function VersionList({ env, isAdmin, canBind }: { env: string; isAdmin: boolean;
         </div>
       ),
     },
-    { key: "prod", title: V.cols.product, dataIndex: "product", width: 160 },
+    { key: "prod", title: V.cols.product, dataIndex: "product", width: compact ? 80 : 160, priority: 1 },
     {
       key: "sig",
       title: V.cols.signature,
@@ -65,9 +81,10 @@ function VersionList({ env, isAdmin, canBind }: { env: string; isAdmin: boolean;
     {
       key: "svc",
       title: V.cols.services,
+      priority: 1,
       width: 96,
       align: "right",
-      render: (_, r) => String((r.services ?? []).length),
+      render: (_, r) => <span className="hi-num">{formatNumber(versionServiceCount(r))}</span>,
     },
     {
       key: "up",
@@ -102,9 +119,10 @@ function VersionList({ env, isAdmin, canBind }: { env: string; isAdmin: boolean;
           ) : undefined
         }
       />
-      <DataTable<ProductVersion>
+      <DataTable<ProductVersionListItem>
         columns={cols}
-        data={rows}
+        data={query.isError ? undefined : rows}
+        noFoot={!query.isSuccess}
         rowKey={(r) => r.id}
         query={query}
         empty={list.filtered ? { title: V.noMatch } : { title: V.empty, description: V.emptyDesc }}

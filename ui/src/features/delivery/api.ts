@@ -433,6 +433,11 @@ export interface ProductVersion {
   notice?: string;
 }
 
+export interface ProductVersionListItem extends ProductVersion {
+  /** 当前列表必返，兼容旧版省略计数的响应。 */
+  serviceCount?: number;
+}
+
 export interface VersionScriptStatus {
   opsScriptName?: string;
   opsScriptId?: string;
@@ -481,7 +486,7 @@ export interface VersionDiff {
 export const useEnvVersions = (env: string) =>
   useQuery({
     queryKey: deliveryKeys.envVersions(env),
-    queryFn: () => api.get<{ items: ProductVersion[]; total: number }>(envApi(env, "/product-versions"), { query: { limit: 200 } }),
+    queryFn: () => api.get<{ items: ProductVersionListItem[] | null; total: number }>(envApi(env, "/product-versions"), { query: { limit: 200 } }),
     select: (d) => itemsOf(d),
   });
 
