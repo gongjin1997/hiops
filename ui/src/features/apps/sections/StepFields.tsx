@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useMatch } from "react-router";
 import { Button, Checkbox, Input, InputNumber, Select } from "antd";
 import { Field, HStack, Sub, VStack } from "@/components/Layout/Layout";
 import { HostPicker } from "@/components/HostPicker/HostPicker";
@@ -9,6 +10,7 @@ import { msg } from "@/i18n";
 import { useRegisteredScripts, type StepInputField, type TemplateParam, type TemplateStep } from "../api";
 import { changed, configKey, fieldError, isApproved, required, scriptConfig, stepLabel, text,
   type Config, type Issue } from "../stepInputs";
+import { StepAccount } from "../executionAccount/StepAccount";
 import { ComponentSQL, FileSource } from "./ComponentSource";
 import { paramKind } from "../parameters";
 import { NewHostParameter } from "./NewHostParameter";
@@ -188,6 +190,7 @@ function Pairs({ name, value, array, readOnly, issues, update }: {
 
 export function StepFields({ step, params, addHostParam, ...props }: Props & HostCreation & { step: TemplateStep; params: TemplateParam[] }) {
   const { env, fields, readOnly, config, issues, update } = props;
+  const template = useMatch("/console/env/:env/apps/templates/*");
   const sql = step.type === "sqlTool";
   const script = step.type === "script";
   const file = step.type === "sendFile";
@@ -212,7 +215,14 @@ export function StepFields({ step, params, addHostParam, ...props }: Props & Hos
       if (script && key === "scriptName" && !val) return null;
       const label = Object.hasOwn(S, key) ? S[key as keyof typeof S] : stepLabel(key);
       return <div key={key} data-field={key}><Field label={label} required={required(field, config)} error={error}>
-        {type === "hosts" ? <Hosts key={JSON.stringify([step.key, !!addHostParam, !!locked])} env={env} params={params}
+        {key === "execUser" && type === "string" && (script || file) && template ?
+          <StepAccount env={env} locked={locked || template.params.env !== env} scriptId={script ? text(config.scriptId) : undefined}
+            invalid={!!error} value={text(val)} choose={id => {
+              const next: Config = { ...config, execUser: id };
+              delete next.executeUser;
+              update(next);
+            }} /> :
+          type === "hosts" ? <Hosts key={JSON.stringify([step.key, !!addHostParam, !!locked])} env={env} params={params}
           addHostParam={locked ? undefined : addHostParam} value={val} onChange={write} readOnly={locked} error={error} /> :
           type === "replacements" || type === "stringMap" ?
             <Pairs name={key} value={val} array={type === "replacements" || name === "scriptParams"}
