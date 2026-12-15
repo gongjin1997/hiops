@@ -1,12 +1,13 @@
 // 部署模板与运行组（DESIGN.md 7.4，P1）：模板导入导出、产品版本只读另存为、运行组编排与一键启动部署。
 import { useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { App as AntdApp, Button, Form, Input, Select } from "antd";
+import { App as AntdApp, Button, Form, Input, Select, Tooltip } from "antd";
 import { Plus, Trash2, Upload } from "lucide-react";
 import { msg } from "@/i18n";
 import { formatNumber } from "@/lib/format";
 import D from "./deployCountMessages.json";
 import U from "./templateUpdaterMessages.json";
+import S from "./templateVisibilityMessages.json";
 import { Card } from "@/components/Card/Card";
 import { DataTable, NameLink, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Person, Time } from "@/components/Display/Display";
@@ -52,6 +53,8 @@ const T = msg.apps.templates;
 type TemplateListRow = DeployTemplate & {
   deployCount?: unknown;
   updatedByName?: unknown;
+  visibilityScope?: unknown;
+  appId?: string;
   envId?: string;
   currentVersion?: string;
   current?: boolean;
@@ -62,6 +65,15 @@ function isCurrentVersion(env: string, row: TemplateListRow) {
     (row.current === undefined || row.current === true) &&
     (row.currentVersion === undefined || row.currentVersion === row.version) &&
     typeof row.version === "string" && validVersion(row.version);
+}
+
+// 旧 share 和来源描述的是其他属性。只接受当前列表明确返回的可见范围。
+function visibility(env: string, app: string | undefined, row: TemplateListRow) {
+  if (row.visibilityScope !== "environment" || !isCurrentVersion(env, row) ||
+      (row.appId !== undefined && row.appId !== app)) {
+    return <span className="hi-muted">{S.unknown}</span>;
+  }
+  return <span title={S.description}><Tag>{S.environment}</Tag></span>;
 }
 
 // 只接收服务端的显示姓名。Person 在缺姓名时会显示登录名，这里不传账号或创建人。
@@ -95,7 +107,8 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
   const perms = usePermissions(env);
   const { message } = AntdApp.useApp();
   const confirm = useConfirm();
-  const prod = productionConfirmMeta(useCurrentEnvironment().env, env);
+  const current = useCurrentEnvironment().env;
+  const prod = productionConfirmMeta(current, env);
   const copyIntent = useIntent();
   const groupIntent = useIntent();
   const execIntent = useIntent();
@@ -225,27 +238,35 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
       title: T.cols.name,
       render: (_, r) => <NameLink to={envHref(env, `apps/templates/${enc(r.id)}/edit`)}>{r.name}</NameLink>,
     },
-    { key: "ver", title: V.current + T.cols.version, width: 112, priority: 1, render: (_, r) => <Mono>{r.version || msg.common.empty}</Mono> },
+    { key: "ver", title: V.current + T.cols.version, width: 100, priority: 1, render: (_, r) => <Mono>{r.version || msg.common.empty}</Mono> },
+    {
+      key: "visibilityScope",
+      title: <Tooltip trigger={["hover", "focus"]} title={S.environment + " · " + S.description}>
+        <span tabIndex={0}>{S.title}</span>
+      </Tooltip>,
+      width: 100, priority: 1,
+      render: (_, row) => visibility(env, current?.appId, row),
+    },
     {
       key: "src",
       title: T.cols.source,
-      width: 132,
+      width: 140,
       render: (_, r) => <Tag>{r.readOnly || r.sourceVersionId ? T.sourceVersion : T.sourceLocal}</Tag>,
     },
-    { key: "steps", title: T.cols.steps, width: 88, priority: 1, align: "right", render: (_, r) => String(r.steps?.length ?? 0) },
+    { key: "steps", title: T.cols.steps, width: 80, priority: 1, align: "right", render: (_, r) => String(r.steps?.length ?? 0) },
     {
       key: "deployCount", title: <span title={D.scope}>{V.count}</span>,
-      align: "right", width: 108, priority: 1, keepWidth: true,
+      align: "right", width: 100, priority: 1,
       render: (_, row) => currentDeployCount(env, row),
     },
     { key: "params", title: T.cols.params, width: 88, align: "right", render: (_, r) => String(r.parameters?.length ?? 0) },
-    { key: "updatedByName", title: U.title, width: 136, priority: 1,
+    { key: "updatedByName", title: U.title, width: 120, priority: 1,
       render: (_, row) => currentUpdater(env, row) },
     { key: "upd", title: T.cols.updatedAt, width: TIME_WIDTH, keepWidth: true, priority: 1, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
       title: T.cols.actions,
-      width: 176,
+      width: 160,
       render: (_, r) => (
         <RowActions
           actions={[

@@ -286,12 +286,13 @@ func (s *Service) handleStepTypes(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": deploymentLibrary(availability.items)})
 }
 
-// DeployTemplateListItem adds current-version usage and a visible editor name only to the list.
+// DeployTemplateListItem adds read-only metadata scoped to the list.
 // The editable template, version detail and export keep their original wire format.
 type DeployTemplateListItem struct {
 	TemplateRecord
-	DeployCount   int64  `json:"deployCount" label:"当前版本部署次数" minimum:"0" required:"true"`
-	UpdatedByName string `json:"updatedByName,omitempty" label:"当前版本最后更新人姓名"`
+	DeployCount     int64  `json:"deployCount" label:"当前版本部署次数" minimum:"0" required:"true"`
+	UpdatedByName   string `json:"updatedByName,omitempty" label:"当前版本最后更新人姓名"`
+	VisibilityScope string `json:"visibilityScope,omitempty" label:"实际可见范围" enum:"environment" desc:"本环境有模板读取权限的用户可见。归属证据不足时省略。"`
 }
 
 type DeployTemplateList struct {
@@ -366,7 +367,14 @@ func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 		if editor != "" {
 			ids = append(ids, editor)
 		}
-		items = append(items, DeployTemplateListItem{TemplateRecord: x.TemplateRecord})
+		item := DeployTemplateListItem{TemplateRecord: x.TemplateRecord}
+		// List and detail both require an environment viewer with template read
+		// permission. readHistory already checked all scope aliases. Legacy share
+		// is not part of that policy. Leave unbound old versions unlabelled.
+		if strings.TrimSpace(env) != "" && strings.TrimSpace(app) != "" && x.doc.text("appId", "appid") == app {
+			item.VisibilityScope = "environment"
+		}
+		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
 		httpx.InternalError(w, err)
