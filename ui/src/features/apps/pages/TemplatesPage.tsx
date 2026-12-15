@@ -32,14 +32,16 @@ import {
   saveAsTemplate,
   type DeployTemplate,
   type RunGroup,
-  type RunGroupMember,
 } from "../api";
 import { parameterError } from "../parameters";
 import { nextMemberKey, removeMember, renameMember } from "../groupGraph";
 import { GroupDiagram } from "../sections/GroupDiagram";
 import { useConfirm } from "@/components/Overlay/Confirm";
 import { isApiError } from "@/lib/request/errors";
-import { MemberVersion, StoredGroup, useGroupPreview } from "../versions/GroupVersions";
+import { StoredGroup } from "../versions/GroupVersions";
+import { MemberTemplate } from "../memberTemplates/MemberTemplate";
+import { memberPayload, useMemberPreview, type DraftMember } from "../memberTemplates/draft";
+import M from "../memberTemplates/messages.json";
 import { TemplateBatchTable } from "../batchExport/BatchTemplateExport";
 import { TemplateExportDialog } from "../templateExport/TemplateExportDialog";
 import { deployHref, hasCommon, hasRevision, product, useAppId, useIntent, validVersion } from "../versions/requests";
@@ -143,7 +145,7 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
   const [rgName, setRgName] = useState("");
   const [rgTried, setRgTried] = useState(false);
   const [rgDesc, setRgDesc] = useState("");
-  const [rgMembers, setRgMembers] = useState<RunGroupMember[]>([]);
+  const [rgMembers, setRgMembers] = useState<DraftMember[]>([]);
 
   const [execTarget, setExecTarget] = useState<RunGroup | null>(null);
   const [execForm] = Form.useForm<{ name?: string; serviceName?: string }>();
@@ -176,7 +178,7 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
   });
 
   const doCreateGroup = useAction(async () => {
-    const body = { name: rgName.trim(), description: rgDesc.trim(), members: rgMembers };
+    const body = { name: rgName.trim(), description: rgDesc.trim(), members: rgMembers.map(memberPayload) };
     const group = await createRunGroup(env, body, groupIntent.key(env, body));
     if (!group?.id) throw new Error(V.invalidResponse);
     return group;
@@ -300,9 +302,9 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
     },
   ];
 
-  const preview = useGroupPreview(env, rgOpen ? rgMembers : []);
+  const preview = useMemberPreview(env, rgOpen && canWrite ? rgMembers : []);
   const initial = templates.data?.items[0];
-  const newMember = (key: string) => ({ key, templateId: initial?.id ?? "", dependsOn: [] });
+  const newMember = (key: string) => ({ key, templateId: initial?.id ?? "", label: initial?.name, dependsOn: [] });
   const groupCols: Column<RunGroup>[] = [
     { key: "name", title: T.groupCols.name, render: (_, r) => (
       <button type="button" className="hi-link" onClick={() => setDetailId(r.id)}>{r.name}</button>
@@ -344,7 +346,7 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
       void message.error(T.groupNeedMember);
       return;
     }
-    if (preview.loading || preview.invalid || rgMembers.some(m => !m.templateVersion)) {
+    if (!canWrite || preview.loading || preview.invalid || rgMembers.some(m => !m.templateVersion || !m.revision)) {
       void message.error(preview.loading ? V.loading : V.readFailed);
       return;
     }
@@ -526,17 +528,10 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
                   placeholder={T.groupMemberKey}
                   onChange={(e) => setRgMembers((prev) => renameMember(prev, idx, e.target.value.trim()))}
                 />
-                <Select
-                  className={s.selectMed}
-                  value={mem.templateId || undefined}
-                  placeholder={T.groupMemberTemplate}
-                  onChange={(tid) => {
-                    setRgMembers((prev) => prev.map((x, i) => (i === idx ? { ...x, templateId: tid, templateVersion: undefined } : x)));
-                  }}
-                  options={(templates.data?.items ?? []).map((t) => ({ value: t.id, label: t.name }))}
-                />
-                <MemberVersion env={env} member={mem} onChange={value => setRgMembers(prev =>
-                  prev.map((m, i) => i === idx ? { ...m, templateVersion: value } : m))} />
+                {rgOpen && canWrite && <MemberTemplate env={env} member={mem} key={mem.templateId}
+                  onChange={value => setRgMembers(prev => prev.map((m, i) =>
+                    i === idx && m.templateId === mem.templateId
+                      ? { ...value, key: m.key, dependsOn: m.dependsOn } : m))} />}
                 <Button
                   size="small"
                   type="text"
@@ -557,6 +552,7 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
               />
             </div>
           ))}
+          {preview.changed && <Notice type="error">{M.changed}</Notice>}
           {preview.loading ? <Notice>{V.loading}</Notice> : !!preview.columns.length && <GroupDiagram columns={preview.columns} onSelect={idx => {
             const row = memberRows.current[idx];
             row?.scrollIntoView({ block: "nearest" });
