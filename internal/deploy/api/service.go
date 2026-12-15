@@ -18,6 +18,7 @@ import (
 	"hiops/internal/audit"
 	"hiops/internal/deploy/api/listpage"
 	"hiops/internal/deploy/api/sqlfiles"
+	"hiops/internal/deploy/api/stackparams"
 	"hiops/internal/deploy/api/templateusage"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
@@ -30,6 +31,7 @@ func init() {
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "deploy_api_v1",
 		Schemas: map[string]any{
+			"DeployStackCreateRequest": stackparams.CreateSchema(),
 			"DeployTemplate": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -83,6 +85,8 @@ func init() {
 			},
 		},
 		Operations: map[string]openapi.OperationOverride{
+			"POST " + stackparams.Route:                     {Description: "仅预览普通模板的参数来源，不传手填值。需 deploy.template:read 和 deploy.stack:execute。具体标签另需 config.item:read，读取环境全局参数另需 delivery.param:read。"},
+			"POST /environments/{project}/deploy/stacks":    {RequestSchema: "DeployStackCreateRequest", SuccessStatus: "202", Description: "可选来源核对需同时提交模板版本和修订、configLabelIds 与 parameterSourceRevision。parameters 只传手填键值。来源变化时 409，请刷新后重新确认。"},
 			"GET " + sqlfiles.KittingRoute:                  sqlfiles.KittingOperation(),
 			"GET " + sqlfiles.Route:                         sqlFileOperation(),
 			"GET /environments/{project}/deploy/templates":  listpage.Operation("按模板名或当前版本搜索"),
@@ -280,6 +284,11 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/run-groups", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "createDeployRunGroup", Summary: "新建运行组"}, s.handleCreateRunGroup)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/run-groups/{id}/graph", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployRunGroupGraph", Summary: "获取运行组编排图数据"}, s.handleRunGroupGraph)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/run-groups/{id}/execute", Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "executeDeployRunGroup", Summary: "在统一执行内核上作为组合执行启动运行组"}, s.handleExecuteRunGroup)
+
+	reg(httpx.RouteSpec{
+		Method: http.MethodPost, Pattern: stackparams.Route, Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy",
+		OperationID: "previewDeployStackParameters", Summary: "预览普通模板建栈参数来源", Request: stackparams.StackParameterPreviewRequest{}, Response: stackparams.StackParameterPreview{},
+	}, s.handleStackParameterPreview)
 
 	// Stacks (backed by Execution Kernel with retry failed steps & logs)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/stacks", Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "listDeployStacks", Summary: "查询部署堆栈列表"}, s.handleListStacks)
@@ -937,19 +946,87 @@ func (s *Service) handleListStacks(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
+type stackSelection struct {
+	binding  stackparams.Binding
+	defs     []stackparams.Definition
+	revision string
+}
+
+func (s *Service) handleStackParameterPreview(w http.ResponseWriter, r *http.Request) {
+	scope, ok := s.componentScope(w, r, "operator")
+	if !ok {
+		return
+	}
+	var req stackparams.StackParameterPreviewRequest
+	if !deploymentBody(w, r, &req, false) || !req.Validate(w) {
+		return
+	}
+	_, preview, _, ok := s.selectStackParameters(w, r, scope, req, "")
+	if ok {
+		httpx.WriteJSON(w, http.StatusOK, preview)
+	}
+}
+
+// Pin the template, the authorization decisions and all selected sources to
+// one snapshot. The locked admission repeats the checks before persistence.
+func (s *Service) selectStackParameters(w http.ResponseWriter, r *http.Request, scope componentScope, req stackparams.StackParameterPreviewRequest, expected string) (tpl TemplateRecord, preview stackparams.StackParameterPreview, selection *stackSelection, ok bool) {
+	ctx := r.Context()
+	tx, err := scope.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	defer tx.Rollback()
+	h, err := (templateScope{scope.env, scope.app}).history(ctx, tx, req.TemplateID, false)
+	if err != nil {
+		versionFailure(w, err)
+		return
+	}
+	snapshot, err := h.selectVersion(req.TemplateVersion)
+	if err != nil {
+		versionFailure(w, err)
+		return
+	}
+	tpl = snapshot.TemplateRecord
+	if tpl.storedApp != scope.app || tpl.ReadOnly || tpl.SourceVersionID != "" {
+		versionFailure(w, errScope)
+		return
+	}
+	if tpl.Revision != req.TemplateRevision {
+		stackparams.Changed(w)
+		return
+	}
+	raw, err := json.Marshal(snapshot.doc)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	params, issues := validateRawTemplateParams(raw)
+	if len(issues) > 0 {
+		httpx.FailField(w, "parameters", "模板参数声明无效，请核对模板版本")
+		return
+	}
+	protected := stackparams.ProtectedKeys(snapshot.doc)
+	defs := make([]stackparams.Definition, 0, len(params))
+	for _, p := range params {
+		d := stackparams.Definition{Key: p.Key, Kind: p.Type, Sensitive: p.Sensitive || protected[p.Key]}
+		if !d.Sensitive {
+			d.Default = p.DefaultValue
+		}
+		defs = append(defs, d)
+	}
+	tpl.Parameters = params
+	selection = &stackSelection{binding: stackparams.Binding{Actor: scope.actor.ID, Subject: scope.actor.SubjectType, Env: scope.env, App: scope.app, Request: req}, defs: defs, revision: expected}
+	preview, ok = selection.binding.Resolve(w, ctx, tx, defs, s.ConfigCredentialKey, expected, false)
+	return
+}
+
 func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.ProjectAuth(w, r, "operator")
 	if !ok {
 		return
 	}
-	var in struct {
-		Name               string                     `json:"name"`
-		TemplateID         string                     `json:"templateId"`
-		TemplateVersion    string                     `json:"templateVersion"`
-		ServiceName        string                     `json:"serviceName"`
-		Parameters         map[string]json.RawMessage `json:"parameters"`
-		ConfirmEnvironment string                     `json:"confirmEnvironment"`
-	}
+	var in stackparams.CreateInput
 	if !deploymentBody(w, r, &in, false) {
 		return
 	}
@@ -968,21 +1045,45 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	scope := templateScope{envID, appID}
-	h, err := scope.history(r.Context(), envDB, in.TemplateID, false)
-	if errors.Is(err, errScope) && in.TemplateVersion == "" {
-		httpx.FailField(w, "templateId", "请选择当前环境内的模板")
-		return
+	var tpl TemplateRecord
+	var fields httpx.FieldErrors
+	var selection *stackSelection
+	if in.WithSources {
+		req := in.Selection()
+		if !req.Validate(w) {
+			return
+		}
+		if in.ParameterSourceRevision == "" {
+			httpx.FailField(w, "parameterSourceRevision", "请先刷新参数")
+			return
+		}
+		var preview stackparams.StackParameterPreview
+		tpl, preview, selection, ok = s.selectStackParameters(w, r, componentScope{db: envDB, app: appID, env: envID, actor: actor}, req, in.ParameterSourceRevision)
+		if !ok {
+			return
+		}
+		in.Parameters = preview.Values(&fields, in.Parameters)
+		if fields.Any() {
+			httpx.FailFields(w, fields.List())
+			return
+		}
+	} else {
+		h, err := scope.history(r.Context(), envDB, in.TemplateID, false)
+		if errors.Is(err, errScope) && in.TemplateVersion == "" {
+			httpx.FailField(w, "templateId", "请选择当前环境内的模板")
+			return
+		}
+		if err != nil {
+			versionFailure(w, err)
+			return
+		}
+		snapshot, err := h.selectVersion(in.TemplateVersion)
+		if err != nil {
+			versionFailure(w, err)
+			return
+		}
+		tpl = snapshot.TemplateRecord
 	}
-	if err != nil {
-		versionFailure(w, err)
-		return
-	}
-	snapshot, err := h.selectVersion(in.TemplateVersion)
-	if err != nil {
-		versionFailure(w, err)
-		return
-	}
-	tpl := snapshot.TemplateRecord
 	if len(tpl.Steps) == 0 {
 		httpx.FailField(w, "steps", "模板未包含任何步骤，不能创建部署堆栈")
 		return
@@ -992,7 +1093,6 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	var fields httpx.FieldErrors
 	resolvedParams := ResolveStackParameters(&fields, tpl.Parameters, in.Parameters)
 	builder := stepContext{ctx: r.Context(), db: envDB, app: appID, actor: actor.ID, confirm: in.ConfirmEnvironment, apiParams: map[string]bool{}, values: resolvedParams}
 	steps, err := s.deploymentSpecs(r, builder, &fields, availability, tpl, 0, "", nil)
@@ -1008,11 +1108,18 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 	if stackName == "" {
 		stackName = tpl.Name + "-" + time.Now().UTC().Format("20060102150405")
 	}
+	// Stack readers may lack configuration or delivery read rights. Never
+	// copy automatically loaded source values to the public stack or replay.
+	public := builder.stackParameters()
+	if selection != nil {
+		public = nil
+	}
 	s.admitStack(w, r, envDB, scope, actor, stackPlan{
+		selection: selection,
 		stack: StackRecord{
 			Name: stackName, TemplateID: tpl.ID, TemplateName: tpl.Name,
 			TemplateVersion: tpl.Version, TemplateRevision: tpl.Revision, SourceVersionID: tpl.SourceVersionID,
-			ServiceName: strings.TrimSpace(in.ServiceName), Parameters: builder.stackParameters(),
+			ServiceName: strings.TrimSpace(in.ServiceName), Parameters: public,
 		},
 		templates: []TemplateRecord{tpl},
 		members:   []RunGroupMember{{TemplateID: tpl.ID, TemplateVersion: in.TemplateVersion}},
@@ -1382,6 +1489,7 @@ func (s templateScope) members(w http.ResponseWriter, r *http.Request, q compone
 }
 
 type stackPlan struct {
+	selection *stackSelection
 	stack     StackRecord
 	groupRaw  []byte
 	templates []TemplateRecord
@@ -1413,9 +1521,36 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, db *sql.DB,
 			return
 		}
 	}
-	locked, ok := scope.members(w, r, tx, plan.members, true)
-	if !ok {
-		return
+	var locked []TemplateRecord
+	if x := plan.selection; x != nil {
+		h, err := scope.history(ctx, tx, ref, true)
+		if errors.Is(err, sql.ErrNoRows) {
+			stackparams.Changed(w)
+			return
+		}
+		if err != nil {
+			versionFailure(w, err)
+			return
+		}
+		selected, err := h.selectVersion(x.binding.Request.TemplateVersion)
+		if err != nil || selected.Revision != x.binding.Request.TemplateRevision {
+			stackparams.Changed(w)
+			return
+		}
+		if selected.storedApp != scope.app || selected.ReadOnly {
+			versionFailure(w, errScope)
+			return
+		}
+		if _, ok := x.binding.Resolve(w, ctx, tx, x.defs, s.ConfigCredentialKey, x.revision, true); !ok {
+			return
+		}
+		locked = []TemplateRecord{selected.TemplateRecord}
+	} else {
+		var ok bool
+		locked, ok = scope.members(w, r, tx, plan.members, true)
+		if !ok {
+			return
+		}
 	}
 	for i, t := range locked {
 		if t.Revision != plan.templates[i].Revision {
