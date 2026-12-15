@@ -27,6 +27,7 @@ import (
 func init() {
 	registerDefinitionContracts()
 	registerModelContracts()
+	registerTopologyCreateContract()
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "cmdb_assets_v1",
 		Schemas: map[string]any{
@@ -178,7 +179,7 @@ func (a V1API) RegisterRoutes(m *http.ServeMux) {
 
 	// Business topology
 	reg(http.MethodGet, "/topology", perm.PermCMDBAssetRead, "查询环境业务拓扑节点树", a.HandleListTopologyPaged)
-	reg(http.MethodPost, "/topology", perm.PermCMDBAssetWrite, "新建环境业务拓扑节点", a.handleCreateTopologyNode)
+	register(http.MethodPost, "/topology", perm.PermCMDBAssetWrite, "新建环境业务拓扑节点", a.handleCreateTopologyNode, CMDBTopologyNodeRequest{}, CMDBTopologyNodeResult{})
 	reg(http.MethodDelete, "/topology/{id}", perm.PermCMDBAssetWrite, "删除环境业务拓扑节点", a.handleDeleteTopologyNode)
 
 	// Processes
@@ -614,6 +615,117 @@ func (a V1API) handleDeleteModel(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 }
 
+// CMDBTopologyNodeRequest describes the five inputs for a V1 topology node.
+type CMDBTopologyNodeRequest struct {
+	Name        string   `json:"name" label:"拓扑节点名称" required:"true" minLength:"1" pattern:"\\S" desc:"去除首尾空白后必填"`
+	ParentID    string   `json:"parentId" label:"父节点编号" desc:"当前环境和应用的独立父节点编号，去除首尾空白后为空表示根节点"`
+	Level       string   `json:"level" label:"节点层级" desc:"去除首尾空白，保留自定义层级"`
+	HostIDs     []string `json:"hostIds" label:"主机编号列表" desc:"保留编号原文、顺序和重复项，省略或 null 返回 null，空数组返回空数组"`
+	Description string   `json:"description" label:"节点说明" desc:"去除首尾空白的节点说明"`
+}
+
+// CMDBTopologyNodeResult is stored and returned without omitting empty fields.
+type CMDBTopologyNodeResult struct {
+	CMDBTopologyNodeRequest
+	CMDBDefinitionMeta
+}
+
+func registerTopologyCreateContract() {
+	const request, result = "CMDBTopologyNodeRequest", "CMDBTopologyNodeResult"
+	schemas := map[string]any{}
+	openapi.ReflectSchema(CMDBTopologyNodeRequest{}, schemas)
+	openapi.ReflectSchema(CMDBTopologyNodeResult{}, schemas)
+	for _, name := range []string{request, result} {
+		schema := schemas[name].(map[string]any)
+		props := schema["properties"].(map[string]any)
+		schema["additionalProperties"] = false
+		hosts := props["hostIds"].(map[string]any)
+		hosts["type"] = []string{"array", "null"}
+		item := hosts["items"].(map[string]any)
+		item["minLength"], item["pattern"] = 1, `\S`
+		if name == request {
+			for _, key := range []string{"parentId", "level", "description"} {
+				field := props[key].(map[string]any)
+				field["type"], field["default"] = []string{"string", "null"}, ""
+			}
+		} else {
+			schema["required"] = slices.Sorted(maps.Keys(props))
+			props["updatedAt"].(map[string]any)["format"] = "date-time"
+		}
+	}
+	openapi.RegisterFragment(openapi.Fragment{
+		Name:    "cmdb_topology_create_v1",
+		Schemas: schemas,
+		Operations: map[string]openapi.OperationOverride{
+			"POST /environments/{project}/cmdb/topology": {
+				RequestSchema:  request,
+				ResponseSchema: result,
+				SuccessStatus:  "201",
+				Description:    "新建当前环境的业务拓扑节点。请求体最多 64 KiB，字符串不能含空字符。可选文本省略或为 null 时按空串处理。每个主机编号须为非空白字符串。创建不保证幂等，结果未确认时请先查询。",
+			},
+		},
+	})
+}
+
+func decodeTopologyHostIDs(value json.RawMessage, duplicate bool, fe *httpx.FieldErrors) []string {
+	if duplicate {
+		fe.Add("hostIds", "请求包含重复字段")
+		return nil
+	}
+	if value == nil || bytes.Equal(value, []byte("null")) {
+		return nil
+	}
+	var items []json.RawMessage
+	if err := json.Unmarshal(value, &items); err != nil {
+		fe.Add("hostIds", "主机编号列表须为字符串数组")
+		return nil
+	}
+	ids := make([]string, len(items))
+	for i, item := range items {
+		key := fmt.Sprintf("hostIds[%d]", i)
+		if bytes.Equal(item, []byte("null")) || json.Unmarshal(item, &ids[i]) != nil {
+			fe.Add(key, "主机编号须为字符串")
+			continue
+		}
+		definitionText(fe, key, ids[i], "主机编号", true)
+	}
+	return ids
+}
+
+func decodeTopologyCreate(w http.ResponseWriter, r *http.Request) (CMDBTopologyNodeRequest, bool) {
+	// The catalog's strict object decoder also enforces the 64 KiB body
+	// limit and reports duplicate keys before unmarshalling into a struct.
+	var in CMDBTopologyNodeRequest
+	raw, dups, ok := decodeStrictCMDBModelJSONObject(w, r)
+	if !ok {
+		return in, false
+	}
+	var fe httpx.FieldErrors
+	decodeCMDBModelStringField(raw, dups, "name", "拓扑节点名称", true, &in.Name, &fe)
+	decodeCMDBModelStringField(raw, dups, "parentId", "父节点编号", false, &in.ParentID, &fe)
+	decodeCMDBModelStringField(raw, dups, "level", "节点层级", false, &in.Level, &fe)
+	in.HostIDs = decodeTopologyHostIDs(raw["hostIds"], dups["hostIds"], &fe)
+	decodeCMDBModelStringField(raw, dups, "description", "节点说明", false, &in.Description, &fe)
+	unsafeKey := false
+	for _, key := range slices.Sorted(maps.Keys(raw)) {
+		switch key {
+		case "name", "parentId", "level", "hostIds", "description":
+			continue
+		}
+		if safeCMDBModelFieldName.MatchString(key) {
+			fe.Add(key, "不支持该字段")
+		} else if !unsafeKey {
+			fe.Add("body", "请求包含不支持的字段")
+			unsafeKey = true
+		}
+	}
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
+		return in, false
+	}
+	return in, true
+}
+
 func (a V1API) handleCreateTopologyNode(w http.ResponseWriter, r *http.Request) {
 	actor, ok := a.ProjectAuth(w, r, "operator")
 	if !ok {
@@ -625,38 +737,27 @@ func (a V1API) handleCreateTopologyNode(w http.ResponseWriter, r *http.Request) 
 		httpx.InternalError(w, err)
 		return
 	}
-	var in struct {
-		Name        string   `json:"name"`
-		ParentID    string   `json:"parentId"`
-		Level       string   `json:"level"`
-		HostIDs     []string `json:"hostIds"`
-		Description string   `json:"description"`
-	}
-	if !httpx.DecodeLimit(w, r, &in, 64<<10) {
+	in, ok := decodeTopologyCreate(w, r)
+	if !ok {
 		return
 	}
-	in.Name = strings.TrimSpace(in.Name)
-	if in.Name == "" {
-		httpx.FailField(w, "name", "拓扑节点名称必填")
+	payload := CMDBTopologyNodeResult{
+		CMDBTopologyNodeRequest: in,
+		CMDBDefinitionMeta: CMDBDefinitionMeta{
+			ID:        store.UID(),
+			AppID:     appID,
+			UpdatedBy: actor.ID,
+			UpdatedAt: time.Now().UTC().Format(time.RFC3339),
+		},
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		httpx.InternalError(w, err)
 		return
 	}
-	id := store.UID()
-	in.ParentID = strings.TrimSpace(in.ParentID)
-	payload := map[string]any{
-		"id":          id,
-		"name":        in.Name,
-		"parentId":    in.ParentID,
-		"level":       strings.TrimSpace(in.Level),
-		"hostIds":     in.HostIDs,
-		"description": strings.TrimSpace(in.Description),
-		"appid":       appID,
-		"updatedBy":   actor.ID,
-		"updatedAt":   time.Now().UTC().Format(time.RFC3339),
-	}
-	raw, _ := json.Marshal(payload)
 	scope := topologywrite.Scope{Env: envID, App: appID, Actor: actor}
 	if !scope.Run(w, r, envDB, CatalogLock, func(tx *sql.Tx) error {
-		return scope.Create(r.Context(), tx, id, in.ParentID, in.Name, raw)
+		return scope.Create(r.Context(), tx, payload.ID, in.ParentID, in.Name, raw)
 	}) {
 		return
 	}
