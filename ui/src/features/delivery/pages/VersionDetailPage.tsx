@@ -9,11 +9,12 @@ import { Bytes, CopyText, Mono, Person, Time } from "@/components/Display/Displa
 import { ObjectPanel } from "@/components/Info/Info";
 import { HStack, SectionTitle, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
-import { EmptyState, ErrorState } from "@/components/States/States";
+import { EmptyState, ErrorState, ForbiddenState } from "@/components/States/States";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { CardTabs } from "@/components/Tabs/Tabs";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { enc } from "@/lib/request/client";
+import { isApiError } from "@/lib/request/errors";
 import {
   useEnvVersions,
   useProductVersion,
@@ -23,6 +24,8 @@ import {
   type ServiceSpec,
   type VersionFile,
 } from "../api";
+import { VersionScriptDiff } from "../sections/VersionScriptDiff";
+import L from "../versionScriptDiff.json";
 import { VersionScripts } from "../sections/VersionScripts";
 import { diffActionTone } from "../util";
 import s from "../delivery.module.css";
@@ -33,10 +36,11 @@ const V = D.versions;
 export function VersionDetailPage() {
   const env = useRequiredEnvId();
   const { id, tab = "services" } = useParams<{ id: string; tab?: string }>();
-  const [compareId, setCompareId] = useState<string | undefined>(undefined);
+  const [selectedId, setCompareId] = useState<string | undefined>(undefined);
 
   const ver = useProductVersion(id);
   const allVersions = useEnvVersions(env);
+  const compareId = !allVersions.error && selectedId !== id && allVersions.data?.some(v => v.id === selectedId) ? selectedId : undefined;
   const diff = useVersionDiff(compareId, id);
 
   if (ver.isLoading) {
@@ -152,18 +156,31 @@ export function VersionDetailPage() {
                 <span className={s.strong}>{V.diffWith}</span>
                 <Select
                   className={s.selectWide}
+                  aria-label={V.diffWith}
                   placeholder={V.diffPick}
                   value={compareId}
                   onChange={setCompareId}
                   options={otherVersions.map((x) => ({ value: x.id, label: `${x.product} · ${x.version}` }))}
                 />
+                {compareId && <span className={s.muted}>{L.direction}</span>}
               </HStack>
-              {!compareId ? (
+              {allVersions.isLoading ? (
+                <Skeleton active />
+              ) : allVersions.error ? (
+                <ErrorState error={allVersions.error} onRetry={() => void allVersions.refetch()} />
+              ) : !otherVersions.length ? (
+                <EmptyState title={L.noSource} />
+              ) : !compareId ? (
                 <EmptyState title={V.diffPick} description={V.diffHint} />
               ) : diff.isLoading ? (
                 <Skeleton active />
-              ) : !diff.data ? (
-                <EmptyState title={V.diffNone} />
+              ) : isApiError(diff.error) && diff.error.status === 403 ? (
+                <ForbiddenState />
+              ) : diff.error || !diff.data ? (
+                <ErrorState title={L.failed} error={isApiError(diff.error) && diff.error.status === 500 ? diff.error : new Error(L.invalid)}
+                  onRetry={() => void diff.refetch()} />
+              ) : diff.data.fromVersionId !== compareId || diff.data.toVersionId !== id ? (
+                <ErrorState title={L.failed} error={new Error(L.mismatch)} onRetry={() => void diff.refetch()} />
               ) : (
                 <VStack gap={16}>
                   <SectionTitle>{V.diffSections.services}</SectionTitle>
@@ -184,10 +201,10 @@ export function VersionDetailPage() {
                       },
                       { key: "d", title: V.diffCols.detail, render: (_, r) => (r.reasons ?? []).join(msg.common.listSep) || msg.common.empty },
                     ]}
-                    data={diff.data.services.filter((x) => x.action !== "unchanged")}
+                    data={(diff.data.services ?? []).filter((x) => x.action !== "unchanged")}
                     rowKey={(r) => r.serviceName}
                     query={diff}
-                    empty={{ title: V.diffNone }}
+                    empty={{ title: L.sameServices }}
                   />
                   <SectionTitle>{V.diffSections.artifacts}</SectionTitle>
                   <DataTable
@@ -202,11 +219,13 @@ export function VersionDetailPage() {
                       },
                       { key: "d", title: V.diffCols.detail, dataIndex: "detail" },
                     ]}
-                    data={diff.data.artifacts.filter((x) => x.action !== "unchanged")}
+                    data={(diff.data.artifacts ?? []).filter((x) => x.action !== "unchanged")}
                     rowKey={(r) => `${r.service ?? ""}:${r.key}`}
                     query={diff}
-                    empty={{ title: V.diffNone }}
+                    empty={{ title: L.sameArtifacts }}
                   />
+                  <SectionTitle>{V.diffSections.scripts}</SectionTitle>
+                  <VersionScriptDiff scripts={diff.data.scripts} />
                   <SectionTitle>{V.diffSections.parameters}</SectionTitle>
                   <DataTable
                     columns={[
@@ -220,10 +239,10 @@ export function VersionDetailPage() {
                       },
                       { key: "d", title: V.diffCols.detail, dataIndex: "detail" },
                     ]}
-                    data={diff.data.parameters.filter((x) => x.action !== "unchanged")}
+                    data={(diff.data.parameters ?? []).filter((x) => x.action !== "unchanged")}
                     rowKey={(r) => `${r.service ?? ""}:${r.key}`}
                     query={diff}
-                    empty={{ title: V.diffNone }}
+                    empty={{ title: L.sameParams }}
                   />
                 </VStack>
               )}
