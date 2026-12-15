@@ -4,15 +4,22 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"path"
+	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"hiops/internal/deploy/api/sqlfiles"
 	"hiops/internal/deploy/step"
 	"hiops/internal/environment/dbconn"
 	"hiops/internal/httpx"
 	"hiops/internal/openapi"
+	"hiops/internal/store"
 )
 
 // Read only names. Both the deployment group and stack use one environment
@@ -130,4 +137,80 @@ func (s templateWriter) checkSQLFiles(w http.ResponseWriter, r *http.Request, tx
 		return false
 	}
 	return true
+}
+
+// Match the encoded separators and traversal forms excluded by the
+// product-version picker without treating a literal percent as a wildcard.
+var ambiguousKitPath = regexp.MustCompile(`(?i)%(00|25|2e|2f|5c)`)
+
+func validKittingSQLPath(rel string) bool {
+	if !utf8.ValidString(rel) || !validKitPath(rel) || sqlfiles.ObjectReference(rel) || ambiguousKitPath.MatchString(rel) || strings.Contains(rel, "${") ||
+		len(path.Base(rel)) <= 4 || !strings.EqualFold(path.Ext(rel), ".sql") {
+		return false
+	}
+	for part := range strings.SplitSeq(rel, "/") {
+		if strings.TrimSpace(part) != part || strings.IndexFunc(part, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) >= 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Service) handleKittingSQL(w http.ResponseWriter, r *http.Request) {
+	scope, ok := s.componentScope(w, r, "operator")
+	if !ok {
+		return
+	}
+	if scope.actor.SubjectType == store.SubjectTypeServiceAccount {
+		sqlfiles.Fail(w, sqlfiles.ErrDenied, "")
+		return
+	}
+	invalid := func(field string) {
+		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "请选择有效的齐套 SQL 文件", map[string]any{"field": field})
+	}
+	v, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		invalid("relPath")
+		return
+	}
+	item := sqlfiles.KittingSQLFile{VersionID: v.Get("versionId"), RelPath: v.Get("relPath"), SHA256: v.Get("sha256")}
+	id := item.VersionID
+	if len(v["versionId"]) != 1 || id == "" || !utf8.ValidString(id) || strings.TrimSpace(id) != id || strings.IndexFunc(id, unicode.IsControl) >= 0 {
+		invalid("versionId")
+		return
+	}
+	if len(v["relPath"]) != 1 || !validKittingSQLPath(item.RelPath) {
+		invalid("relPath")
+		return
+	}
+	if len(v["sha256"]) != 1 || !validDigest(item.SHA256) || strings.ToLower(item.SHA256) != item.SHA256 {
+		invalid("sha256")
+		return
+	}
+	if len(v) != 3 {
+		invalid("relPath")
+		return
+	}
+	source := sqlfiles.Source{DB: scope.db, Env: scope.env, App: scope.app, Actor: scope.actor.ID}
+	err = source.VerifyKitting(r.Context(), &item, s.CheckKittingSQL)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		httpx.Fail(w, 404, "当前环境没有该可用版本或已登记的 SQL 文件")
+	case errors.Is(err, sqlfiles.ErrUnavailable):
+		httpx.Fail(w, 409, "齐套 SQL 文件不可用或已变化，请重新选择")
+	case err != nil:
+		sqlfiles.Fail(w, err, "")
+	default:
+		httpx.WriteJSON(w, http.StatusOK, item)
+	}
+}
+
+// ReadKittingSQL is called only for an authorized registration, with the
+// current instance's mount. A matching attachment shadows the mount. If its
+// identity or path cannot be proven, never retry the same name on disk.
+func ReadKittingSQL(ctx context.Context, tx *sql.Tx, app, root, rel string) (int64, string, error) {
+	if app == "" || !validKittingSQLPath(rel) {
+		return 0, "", sqlfiles.ErrUnavailable
+	}
+	return sqlfiles.ReadKitting(ctx, tx, app, root, rel)
 }

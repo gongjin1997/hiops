@@ -83,6 +83,7 @@ func init() {
 			},
 		},
 		Operations: map[string]openapi.OperationOverride{
+			"GET " + sqlfiles.KittingRoute:                  sqlfiles.KittingOperation(),
 			"GET " + sqlfiles.Route:                         sqlFileOperation(),
 			"GET /environments/{project}/deploy/templates":  listpage.Operation("按模板名或当前版本搜索"),
 			"GET /environments/{project}/deploy/run-groups": listpage.Operation("按运行组名搜索"),
@@ -102,6 +103,7 @@ type Options struct {
 	ProjectAuth         func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
 	OpenEnvDB           func(ctx context.Context, envID string) (*sql.DB, string, error)
 	NativeSQLFiles      sqlfiles.Native
+	CheckKittingSQL     sqlfiles.KittingReader
 }
 
 // Service serves canonical /api/v1 templates, components, run-groups, stacks, step-types, and graphs.
@@ -250,6 +252,12 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		OperationID: "listDeploySQLFileCandidates", Summary: "分页选择本环境原生交付库的 SQL 文件",
 		Response: sqlfiles.SQLFileCandidates{},
 	}, s.handleSQLFileCandidates)
+
+	reg(httpx.RouteSpec{
+		Method: http.MethodGet, Pattern: sqlfiles.KittingRoute, Permission: perm.PermDeployTemplateWrite,
+		Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy",
+		OperationID: "checkDeployKittingSQLFile", Summary: "核验选取的齐套 SQL 文件", Response: sqlfiles.KittingSQLFile{},
+	}, s.handleKittingSQL)
 
 	// Templates (version-owned templates read-only; save-as creates editable env-local copy)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "listDeployTemplates", Summary: "查询部署模板列表", Response: DeployTemplateList{}}, s.handleListTemplates)

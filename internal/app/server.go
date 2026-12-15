@@ -1619,6 +1619,19 @@ func (s *Server) buildHandler() http.Handler {
 				o.Storage.DefaultBucket == objectstore.NativeBucket && o.VersionSourceBucket == objectstore.NativeBucket &&
 				o.VersionSourceDir == "" && o.TemplateTargetDir == "" && o.TemplateTargetBucket == ""
 		},
+		CheckKittingSQL: func(ctx context.Context, env string, db *sql.DB, tx *sql.Tx, app, rel string) (int64, string, error) {
+			root := s.platformServer()
+			root.scopeMu.Lock()
+			scope := root.scopes[env]
+			if root.scopesClosed || scope == nil || scope.server == nil || scope.db != db || scope.server.DB != db ||
+				scope.server.LegacyProject() != env || scope.server.LegacyAppID() != app {
+				root.scopeMu.Unlock()
+				return 0, "", nil
+			}
+			dir := scope.server.options.Delivery.VersionSourceDir
+			root.scopeMu.Unlock()
+			return deployapi.ReadKittingSQL(ctx, tx, app, dir, rel)
+		},
 		OpenEnvDB: func(ctx context.Context, envID string) (*sql.DB, string, error) {
 			target, err := s.platformServer().OpenEnvironment(ctx, envID)
 			if err != nil {

@@ -1,5 +1,5 @@
-// Package sqlfiles exposes read-only metadata for the existing native
-// delivery SQL reader. A reference identifies a logical key, not frozen bytes.
+// Package sqlfiles exposes read-only metadata for the delivery and kit
+// SQL readers. A reference identifies a logical key, not frozen bytes.
 package sqlfiles
 
 import (
@@ -71,6 +71,15 @@ func Key(file string) (string, bool) {
 }
 
 func (s Source) authorize(ctx context.Context, tx *sql.Tx, write bool) error {
+	if err := s.checkMember(ctx, tx, write); err != nil {
+		return err
+	}
+	return s.available(ctx, tx)
+}
+
+// checkMember is shared by the two SQL file selectors. Each verifies
+// its own storage binding only after this membership and permission gate.
+func (s Source) checkMember(ctx context.Context, tx *sql.Tx, write bool) error {
 	if store.SubjectTypeFromContext(ctx) == store.SubjectTypeServiceAccount || s.Env == "" || s.App == "" || s.Actor == "" {
 		return ErrDenied
 	}
@@ -99,7 +108,7 @@ func (s Source) authorize(ctx context.Context, tx *sql.Tx, write bool) error {
 	if _, ok := perm.ParseMemberLevel(member); !ok {
 		return ErrDenied
 	}
-	return s.available(ctx, tx)
+	return nil
 }
 
 func (s Source) available(ctx context.Context, tx *sql.Tx) error {
