@@ -3,17 +3,22 @@
 import { useEffect, useMemo, useState } from "react";
 import { Button, Form, Input, Select } from "antd";
 import { Plus } from "lucide-react";
+import type { MasterDataWriteRequest } from "@/api/schema";
 import { msg } from "@/i18n";
 import { PageCard } from "@/components/Card/Card";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
 import { Mono } from "@/components/Display/Display";
 import { Tag } from "@/components/Status/Status";
+import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { FormModal } from "@/components/Overlay/Forms";
+import { useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
-import { useAction, errorText } from "@/lib/query/action";
-import { configKeys, masterDataApi, useMasterData, type MasterDataInput, type MasterDataNode } from "../api";
-import { compact, useDeleteConfirm, useEnvAccess } from "../util";
+import { useAction } from "@/lib/query/action";
+import { configKeys, masterDataApi, useMasterData, type MasterDataNode } from "../api";
+import { catalogRow, masterBody, useCatalogEditor, useCatalogSave } from "../catalogForms";
+import F from "../catalogMessages.json";
+import { compact, useDeleteConfirm } from "../util";
 import s from "../config.module.css";
 
 const M = msg.config.masterData;
@@ -33,22 +38,22 @@ const childLevel = (t: string) => {
   return i >= 0 && i < LEVELS.length - 1 ? LEVELS[i + 1] : undefined;
 };
 
-interface Row extends MasterDataNode {
+type CatalogNode = ReturnType<typeof catalogRow>;
+interface Row extends CatalogNode {
   children?: Row[];
 }
 
-type Editing = { mode: "new" | "edit" | "child" | "copy"; node?: MasterDataNode; parent?: MasterDataNode };
+type Editing = { mode: "new" | "edit" | "child" | "copy"; node?: CatalogNode; parent?: CatalogNode };
 
 export function MasterDataPage() {
-  const { env, can } = useEnvAccess();
+  const env = useRequiredEnvId();
   const list = useListState({ filterKeys: ["type"] });
   const data = useMasterData(env);
-  const [editing, setEditing] = useState<Editing | null>(null);
+  const { allowed: canWrite, current: editing, show: setEditing, close } = useCatalogEditor<Editing>(env, "config.masterdata:write");
   const confirmDelete = useDeleteConfirm();
   const remove = useAction((id: string) => masterDataApi.remove(env, id), { success: M.deleted, invalidate: [configKeys.masterData(env)], errorToast: false });
-  const canWrite = can("config.masterdata:write");
 
-  const nodes = useMemo(() => data.data?.items ?? [], [data.data]);
+  const nodes = useMemo(() => (data.data?.items ?? []).map(catalogRow), [data.data]);
   const childCount = useMemo(() => {
     const m = new Map<string, number>();
     for (const n of nodes) if (n.parentId) m.set(n.parentId, (m.get(n.parentId) ?? 0) + 1);
@@ -146,74 +151,81 @@ export function MasterDataPage() {
         noMatch={list.filtered && { title: M.noMatch, onClear: list.reset }}
         ariaLabel={msg.shell.nav["config.masterdata"]}
       />
-      {editing && <NodeModal env={env} editing={editing} nodes={nodes} onClose={() => setEditing(null)} />}
+      {editing && <ConfirmProvider><NodeModal env={env} editing={editing} nodes={nodes} onClose={close} /></ConfirmProvider>}
     </PageCard>
   );
 }
 
-interface FormValues {
-  sourceType: string;
-  sourceName: string;
-  parentId?: string;
-  code?: string;
-  description?: string;
-}
-
-function NodeModal({ env, editing, nodes, onClose }: { env: string; editing: Editing; nodes: MasterDataNode[]; onClose: () => void }) {
-  const [form] = Form.useForm<FormValues>();
-  const [dirty, setDirty] = useState(false);
+function NodeModal({ env, editing, nodes, onClose }: {
+  env: string; editing: Editing; nodes: CatalogNode[]; onClose: () => void;
+}) {
+  const [form] = Form.useForm<MasterDataWriteRequest>();
   const { mode, node, parent } = editing;
-  const initial: FormValues = useMemo(() => {
-    if (mode === "child" && parent) return { sourceType: childLevel(parent.sourceType) ?? "region", sourceName: "", parentId: parent.id };
-    if (mode === "new") return { sourceType: "enterprise", sourceName: "" };
-    const n = node as MasterDataNode;
-    return {
-      sourceType: levelOf(n.sourceType) || n.sourceType,
-      sourceName: mode === "copy" ? `${n.sourceName}${M.copySuffix}` : n.sourceName,
-      parentId: n.parentId || undefined,
-      code: mode === "copy" ? "" : n.code,
-      description: n.description,
-    };
-  }, [mode, node, parent]);
-  const type = (Form.useWatch("sourceType", form) as string | undefined) ?? initial.sourceType;
+  const original = mode === "edit" ? node : undefined;
+  const fixedType = mode === "child" || mode === "edit";
+  const initial: MasterDataWriteRequest = parent
+    ? { sourceType: childLevel(parent.sourceType) ?? "region", sourceName: "", parentId: parent.id }
+    : node ? {
+      sourceType: node.sourceType,
+      sourceName: mode === "copy" ? node.sourceName + M.copySuffix : node.sourceName,
+      parentId: node.parentId, code: mode === "copy" ? "" : node.code, description: node.description,
+    } : { sourceType: "enterprise", sourceName: "" };
+
+  const type = Form.useWatch("sourceType", form) ?? initial.sourceType;
   const parentLevel = LEVELS[LEVELS.indexOf(levelOf(type) as (typeof LEVELS)[number]) - 1];
-  const parentOptions = parentLevel ? nodes.filter((n) => levelOf(n.sourceType) === parentLevel).map((n) => ({ value: n.id, label: n.sourceName })) : [];
+  const keptParent = node && type === node.sourceType ? node.parentId : "";
+  const showParent = !!parentLevel || !!keptParent;
+  const types = LEVELS.map(l => ({
+    value: node && levelOf(node.sourceType) === l ? node.sourceType : l, label: M.types[l],
+  }));
+  if (node && !levelOf(node.sourceType)) {
+    types.push({ value: node.sourceType, label: typeLabel(node.sourceType) });
+  }
+  const parents = nodes.filter(n => n.id !== original?.id && parentLevel && levelOf(n.sourceType) === parentLevel)
+    .map(n => ({ value: n.id, label: n.sourceName }));
+  if (keptParent && !parents.some(p => p.value === keptParent)) {
+    parents.push({ value: keptParent, label: nodes.find(n => n.id === keptParent)?.sourceName || F.currentParent });
+  }
 
-  const save = useAction(
-    (v: FormValues) => {
-      const body: MasterDataInput = {
-        sourceType: v.sourceType,
-        sourceName: v.sourceName.trim(),
-        parentId: v.parentId ?? "",
-        code: (v.code ?? "").trim(),
-        description: (v.description ?? "").trim(),
-      };
-      return mode === "edit" && node ? masterDataApi.update(env, node.id, body) : masterDataApi.create(env, body);
-    },
-    { success: M.saved, invalidate: [configKeys.masterData(env)], errorToast: false, onSuccess: onClose },
-  );
+  const write = useCatalogSave({
+    form, editable: [
+      ...(!fixedType ? ["sourceType" as const] : []),
+      ...(showParent && !parent ? ["parentId" as const] : []),
+      "sourceName", "code", "description",
+    ],
+    save: v => original ? masterDataApi.update(env, original.id, masterBody(v, original)) : masterDataApi.create(env, masterBody(v)),
+    invalidOriginal: node?.malformed, expectedId: original?.id,
+    queryKey: configKeys.masterData(env), success: M.saved, onClose,
+  });
 
-  const title = mode === "edit" && node ? M.formEdit(node.sourceName)
-    : mode === "child" && parent ? M.formChild(typeLabel(initial.sourceType), parent.sourceName)
-    : M.formNew(typeLabel(initial.sourceType));
-
+  const title = original ? M.formEdit(original.sourceName)
+    : parent ? M.formChild(typeLabel(type), parent.sourceName) : M.formNew(typeLabel(type));
+  const [resetParent, setResetParent] = useState(false);
   return (
-    <FormModal open title={title} onClose={onClose} onSubmit={() => form.submit()} submitting={save.isPending}
-      error={save.error ? errorText(save.error) : undefined} dirty={dirty}>
-      <Form form={form} layout="vertical" initialValues={initial} onFinish={(v) => save.mutate(v)} onValuesChange={() => setDirty(true)}>
-        <Form.Item name="sourceType" label={M.cols.type} rules={[{ required: true }]}>
-          <Select disabled={mode === "child" || mode === "edit"} options={LEVELS.map((l) => ({ value: l, label: M.types[l] }))} />
+    <FormModal open title={title} {...write.modal}>
+      <Form layout="vertical" initialValues={initial} {...write.formProps}
+        onValuesChange={(changed: Partial<MasterDataWriteRequest>) => {
+          write.formProps.onValuesChange(changed);
+          if ("sourceType" in changed) {
+            setResetParent(!!form.getFieldValue("parentId"));
+            form.setFieldValue("parentId", "");
+          } else if ("parentId" in changed) setResetParent(false);
+        }}>
+        <Form.Item name="sourceType" label={M.cols.type} required rules={[{ required: true, message: F.required.sourceType }]}
+          extra={resetParent && !write.hasError("sourceType") ? F.resetParent : undefined}>
+          <Select disabled={fixedType || undefined} options={types} />
         </Form.Item>
-        {parentLevel && (
-          <Form.Item name="parentId" label={M.parent} rules={[{ required: true }]}>
-            <Select disabled={mode === "child"} showSearch optionFilterProp="label" options={parentOptions} />
+        {showParent && (
+          <Form.Item name="parentId" label={M.parent}>
+            <Select disabled={!!parent || undefined} showSearch={{ optionFilterProp: "label" }}
+              options={[{ value: "", label: F.noParent }, ...parents]} allowClear />
           </Form.Item>
         )}
         <Form.Item name="sourceName" label={M.name} rules={[{ required: true, whitespace: true, message: M.nameRequired }]}>
-          <Input maxLength={128} autoFocus />
+          <Input maxLength={128} autoFocus onPressEnter={write.enter} />
         </Form.Item>
         <Form.Item name="code" label={M.code}>
-          <Input maxLength={64} spellCheck={false} />
+          <Input maxLength={64} spellCheck={false} onPressEnter={write.enter} />
         </Form.Item>
         <Form.Item name="description" label={M.description}>
           <Input.TextArea autoSize={{ minRows: 2, maxRows: 5 }} maxLength={512} />
