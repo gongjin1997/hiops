@@ -923,6 +923,14 @@ export interface DeliveryProjectV2 {
   targetVersionId?: string;
 }
 
+export interface DeployRunGroupList {
+  items: RunGroupRecord[];
+  page?: number;
+  pageSize?: number;
+  tabTotal?: number;
+  total?: number;
+}
+
 export interface DeployStack {
   createdAt?: string;
   executionRunId?: string;
@@ -951,6 +959,10 @@ export interface DeployTemplate {
 
 export interface DeployTemplateList {
   items: DeployTemplateListItem[];
+  page?: number;
+  pageSize?: number;
+  tabTotal?: number;
+  total?: number;
 }
 
 export interface DeployTemplateListItem {
@@ -2116,6 +2128,22 @@ export interface RuleAuthResult {
 export interface RuleSaveResult {
   id?: string;
   revision?: number;
+}
+
+export interface RunGroupMember {
+  dependsOn?: string[];
+  key?: string;
+  name?: string;
+  templateId?: string;
+  templateVersion?: string;
+}
+
+export interface RunGroupRecord {
+  description?: string;
+  id?: string;
+  members?: RunGroupMember[];
+  name?: string;
+  updatedAt?: string;
 }
 
 export interface RunPrecheckRequest {
