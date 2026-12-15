@@ -14,17 +14,22 @@ import { useConfirm } from "@/components/Overlay/Confirm";
 import { LinkButton } from "@/components/IconButton/IconButton";
 import { ErrorState } from "@/components/States/States";
 import { AsideSection, FormColumns, NumberedSteps, useUnsavedGuard } from "@/components/Overlay/Forms";
-import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
+import { envApi, envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { formatTime } from "@/lib/format";
 import { useAction } from "@/lib/query/action";
-import { enc } from "@/lib/request/client";
+import { api, enc } from "@/lib/request/client";
 import { isApiError } from "@/lib/request/errors";
 import { ParameterValue } from "../sections/ParameterFields";
 import { parameterError, paramKind, stackValues, type Override } from "../parameters";
 import P from "../parameterMessages.json";
 import styles from "../sections/parameters.module.css";
-import { appsKeys, createStack, useStepTypes } from "../api";
-import { useNavigation } from "@/lib/auth";
+import { appsKeys, createStack, useStepTypes, type DeployStack } from "../api";
+import { authKeys, useNavigation, type Me } from "@/lib/auth";
+import { skipToken, useQuery } from "@tanstack/react-query";
+import { SourceFields } from "../stackSources/SourceFields";
+import { useStackSources } from "../stackSources/useStackSources";
+import { displayRows, manualInputs, sourceName } from "../stackSources/model";
+import S from "../stackSources/messages.json";
 import { StackTemplateCard } from "../stackTemplates/StackTemplateCard";
 import { checkCurrent, inScope, type StackChoice } from "../stackTemplates/requests";
 import M from "../stackTemplates/messages.json";
@@ -39,14 +44,16 @@ export function StackCreatePage() {
   const env = useRequiredEnvId();
   const app = useAppId(env);
   const nav = useNavigation(env);
+  const actor = useQuery<Me>({ queryKey: authKeys.me, queryFn: skipToken }).data?.user?.id;
   if (nav.error || (nav.data?.environmentId !== undefined && nav.data.environmentId !== env) ||
       !nav.data?.permissions.includes("deploy.template:read") || !nav.data.permissions.includes("deploy.stack:execute")) {
     return <Notice type="warning">{L.noAccess}</Notice>;
   }
-  return <StackForm key={JSON.stringify([env, app])} env={env} />;
+  return <StackForm key={JSON.stringify([env, app, actor])} env={env}
+    permissions={nav.data.environmentId === env ? nav.data.permissions : []} />;
 }
 
-function StackForm({ env }: { env: string }) {
+function StackForm({ env, permissions }: { env: string; permissions: string[] }) {
   const { env: envObj } = useCurrentEnvironment();
   const prod = productionConfirmMeta(envObj, env);
   const navigate = useNavigate();
@@ -100,7 +107,11 @@ function StackForm({ env }: { env: string }) {
   const typeOf = useMemo(() => new Map((stepTypes.data ?? []).map((d) => [d.type, d])), [stepTypes.data]);
   const steps = template?.steps ?? [];
   const unmetSteps = steps.filter((st) => typeOf.get(st.type)?.available === false);
-  const { rows, inputs } = stackValues(template?.parameters ?? [], overrides);
+  const { rows: localRows, inputs } = stackValues(template?.parameters ?? [], overrides);
+  const ordinary = template && !product(template) ? template : undefined;
+  const sources = useStackSources(env, envObj?.appId, blocked ? undefined : ordinary, permissions, inputs);
+  const rows = sources.enabled ? displayRows(localRows, sources.preview) : localRows;
+  useLayoutEffect(() => () => controller.current?.abort(), [sources.request]);
   const missingRequired = rows.filter(row => row.param.required && row.missing);
   const missing = rows.filter(row => row.missing);
   // 正在填写的未配置项保留到失焦，避免输入首个字符后行被过滤。
@@ -121,7 +132,7 @@ function StackForm({ env }: { env: string }) {
 
   const submitMutation = useAction(
     (confirmEnvironment?: string) => {
-      if (blocked || !version) throw new Error(L.unavailable);
+      if (blocked || !version || !template || sources.blocked) throw new Error(L.unavailable);
       const body = {
         name: name.trim() || undefined,
         templateId, templateVersion: version,
@@ -129,8 +140,15 @@ function StackForm({ env }: { env: string }) {
         parameters: inputs,
         confirmEnvironment,
       };
-      return createStack(env, body, intent.key(env, body)).then(stack => {
+      const enriched = sources.submission && {
+        ...body, ...sources.submission, parameters: manualInputs(template, inputs),
+      };
+      const create = enriched ? api.post<DeployStack>(envApi(env, "/deploy/stacks"), enriched, {
+        idempotencyKey: intent.key(env, enriched), expectedStatus: 202,
+      }) : createStack(env, body, intent.key(env, body));
+      return create.then(stack => {
         if (!stack?.id) throw new Error(L.invalidResponse);
+        if (enriched) sources.complete();
         return stack;
       });
     },
@@ -138,11 +156,15 @@ function StackForm({ env }: { env: string }) {
       invalidate: [appsKeys.stacks(env), appsKeys.template(env, templateId)],
       success: L.accepted,
       errorToast: false,
-      onSuccess: (stack) => { if (active.current) navigate(envHref(env, `apps/stacks/${enc(stack.id)}`)); },
     },
   );
 
-  useUnsavedGuard(overrides.size > 0 && !submitMutation.isPending && !submitMutation.isSuccess);
+  useUnsavedGuard((overrides.size > 0 || sources.labels.length > 0) && !submitMutation.isPending && !submitMutation.isSuccess);
+  // 等提交成功状态解除草稿离开保护后再进入回执页。
+  const savedId = submitMutation.data?.id;
+  useEffect(() => {
+    if (submitMutation.isSuccess && savedId && active.current) navigate(envHref(env, `apps/stacks/${enc(savedId)}`));
+  }, [env, navigate, savedId, submitMutation.isSuccess]);
   const changeTemplate = async (choice: StackChoice) => {
     if (pending.current || (templateId === choice.id && version === choice.version && verified && row?.revision === choice.revision)) return;
     const nextCheck = new AbortController();
@@ -194,6 +216,10 @@ function StackForm({ env }: { env: string }) {
       void message.error(templateId ? P.invalidTemplate : C.selectTemplateFirst);
       return;
     }
+    if (sources.blocked) {
+      void message.error(S.blocked);
+      return;
+    }
     if (missingRequired.length > 0) {
       void message.error(C.missingParams(missingRequired.length));
       return;
@@ -224,7 +250,7 @@ function StackForm({ env }: { env: string }) {
         setStale(true);
         return;
       }
-      await submitMutation.mutateAsync(prod.confirmEnvironment).catch(() => undefined);
+      await submitMutation.mutateAsync(prod.confirmEnvironment).catch(sources.reject);
     } catch {
       if (!submitCheck.signal.aborted) void message.error(M.unavailable);
     } finally {
@@ -325,8 +351,12 @@ function StackForm({ env }: { env: string }) {
             {template && !verified && <Notice type="warning">{L.changed}</Notice>}
             {hasCommon(template?.steps) && <Notice type="warning">{L.common}</Notice>}
           </VStack>}
+          {verified && !!ordinary?.parameters.length && <SourceFields env={env} app={envObj?.appId} state={sources}
+            clearError={() => submitMutation.reset()}
+            labelError={errors.some(f => f.field.startsWith("configLabelIds")) ||
+              sources.fields.some(field => field.startsWith("configLabelIds")) ? S.labelError : undefined} />}
           <SectionTitle extra={templateId && <Button size="small" icon={<RefreshCw size={14} />}
-            onClick={() => { submitMutation.reset(); setDropped(false); setStale(false); setAccepted(undefined); void list.refetch(); if (version !== undefined) void templateDetail.refetch(); }}
+            onClick={() => { submitMutation.reset(); sources.refresh(); setDropped(false); setStale(false); setAccepted(undefined); void list.refetch(); if (version !== undefined) void templateDetail.refetch(); }}
             loading={templateDetail.isFetching}>{P.refresh}</Button>}>{C.paramsTitle}</SectionTitle>
           {dropped && <Notice type="warning">{P.badType}</Notice>}
           {!templateId ? <Notice>{C.selectTemplateFirst}</Notice> : templateDetail.isLoading || list.isLoading ? <Skeleton active /> :
@@ -337,19 +367,22 @@ function StackForm({ env }: { env: string }) {
                   <Checkbox checked={onlyMissing} onChange={e => setOnlyMissing(e.target.checked)}>
                     {P.onlyMissing} ({missing.length})
                   </Checkbox>
-                  <Sub>{P.keep}</Sub>
+                  <Sub>{sources.enabled ? S.priority : P.keep}</Sub>
                 </HStack>
-                {missingRequired.length > 0 && <Notice type="warning">{C.missingParams(missingRequired.length)}</Notice>}
+                {sources.enabled && !!sources.preview && sources.blocked && <Notice type="error">{S.blocked}</Notice>}
+                {missingRequired.length > 0 && !sources.loading && !sources.blocked && <Notice type="warning">{C.missingParams(missingRequired.length)}</Notice>}
                 {onlyMissing && !visibleRows.length && <Notice>{P.noneMissing}</Notice>}
                 {visibleRows.map(({ param, value, override, missing }) => {
                   const label = param.label || param.key;
                   const server = errors.find(e => e.field === "parameters." + param.key)?.message;
-                  const error = server || (tried && param.required && missing ? P.missingRequired : undefined);
+                  const source = sources.preview?.items.get(param.key);
+                  const previewError = sources.fields.includes("parameters." + param.key) ? S.field : source?.issue;
+                  const error = server || previewError || (tried && param.required && missing ? P.missingRequired : undefined);
                   const change = (next?: string) => {
                     if (submitMutation.isError) submitMutation.reset();
                     setOverrides(prev => {
                       const updated = new Map(prev);
-                      if (next === undefined) updated.delete(param.key);
+                      if (next === undefined || (sources.enabled && next === "")) updated.delete(param.key);
                       else updated.set(param.key, { type: paramKind(param), value: next });
                       return updated;
                     });
@@ -361,13 +394,14 @@ function StackForm({ env }: { env: string }) {
                       <Field label={<span className={styles.paramLabel}>
                         {label}
                         {param.label && param.label !== param.key && <Sub>{param.key}</Sub>}
-                        {(!missing || paramKind(param) !== "bool") && <Sub>{override === "" && param.defaultValue ? P.clearOverride :
+                        {sources.enabled ? <Sub>{override ? S.manual : sourceName(source)}</Sub> :
+                          (!missing || paramKind(param) !== "bool") && <Sub>{override === "" && param.defaultValue ? P.clearOverride :
                           missing ? P.unset : override === undefined ? P.default : P.override}</Sub>}
                       </span>} required={param.required} error={error}>
                         <HStack nowrap>
                           <ParameterValue env={env} param={param} label={label} value={value} error={!!error} onChange={change} />
                           {override !== undefined && <LinkButton className={styles.reset}
-                            onClick={() => change()}>{param.defaultValue ? msg.common.restoreDefault : P.reset}</LinkButton>}
+                            onClick={() => change()}>{sources.enabled ? S.clear : param.defaultValue ? msg.common.restoreDefault : P.reset}</LinkButton>}
                         </HStack>
                         {param.description && <Sub>{param.description}</Sub>}
                       </Field>
@@ -376,13 +410,13 @@ function StackForm({ env }: { env: string }) {
                 })}
               </div>
             )}
-          {!!submitMutation.error && <Notice type="error">{parameterError(submitMutation.error)}</Notice>}
+          {!!submitMutation.error && !sources.error && <Notice type="error">{parameterError(submitMutation.error)}</Notice>}
         </VStack>
         </FormColumns>
       </CardBody>
       <CardFoot>
         <Button onClick={() => navigate(envHref(env, "apps/stacks"))}>{msg.common.cancel}</Button>
-        <Button type="primary" disabled={checking || (!!templateId && blocked)} loading={submitMutation.isPending} onClick={() => void handleSubmit()}>
+        <Button type="primary" disabled={checking || sources.blocked || (!!templateId && blocked)} loading={submitMutation.isPending} onClick={() => void handleSubmit()}>
           {C.submit}
         </Button>
       </CardFoot>
