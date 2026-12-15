@@ -20,6 +20,8 @@ export interface RequestOptions {
   ifNoneMatch?: string;
   /** 登录、退出等接口自己处理 401，不跳转登录页。 */
   skipAuthRedirect?: boolean;
+  /** 仅显式指定时校验成功状态，避免把已受理当作已完成。 */
+  expectedStatus?: number;
   /** 返回原始文本而不是 JSON。 */
   responseType?: "json" | "text" | "blob";
 }
@@ -119,6 +121,12 @@ export async function request<T>(method: string, path: string, opts: RequestOpti
     const err = parseErrorBody(res.status, parsed, msg.common.errors.operationFailed(res.status));
     if (res.status === 401 && !opts.skipAuthRedirect && onUnauthenticated) onUnauthenticated(err);
     throw err;
+  }
+
+  if (opts.expectedStatus !== undefined && res.status !== opts.expectedStatus) {
+    // 不读取或转发未经确认的正文。调用方需提示核对，不能重放写入。
+    void res.body?.cancel().catch(() => undefined);
+    throw new ApiError(res.status, "", "UNEXPECTED_SUCCESS_STATUS");
   }
 
   if (res.status === 204 || upper === "HEAD") return undefined as T;
