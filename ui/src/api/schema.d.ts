@@ -365,7 +365,7 @@ export interface Channel {
   hasSigningSecret: boolean;
   hasUrl: boolean;
   id: string;
-  kind: "webhook";
+  kind: "webhook" | "wecom" | "dingtalk" | "feishu";
   lastTest?: TestResult;
   name: string;
   purposes: string[];
@@ -679,7 +679,7 @@ export interface ConnectionSpec {
 
 export interface CreateChannelRequest {
   enabled?: boolean;
-  kind: "webhook";
+  kind: "webhook" | "wecom" | "dingtalk" | "feishu";
   name: string;
   purposes?: string[];
   /** @writeOnly */
@@ -1457,7 +1457,7 @@ export interface NotificationChannel {
   hasSigningSecret: boolean;
   hasUrl: boolean;
   id: string;
-  kind: "webhook";
+  kind: "webhook" | "wecom" | "dingtalk" | "feishu";
   lastTest?: NotificationTestResult;
   name: string;
   purposes: string[];
@@ -1476,7 +1476,7 @@ export interface NotificationOption {
   available: boolean;
   enabled: boolean;
   id: string;
-  kind: "webhook";
+  kind: "webhook" | "wecom" | "dingtalk" | "feishu";
   name: string;
   testStatus: "untested" | "pending" | "succeeded" | "failed" | "unknown";
   unavailableCode: string;
@@ -2351,7 +2351,7 @@ export interface UpdateChannelRequest {
   /** @writeOnly */
   clearSigningSecret?: boolean;
   enabled?: boolean;
-  kind?: "webhook";
+  kind?: "webhook" | "wecom" | "dingtalk" | "feishu";
   name: string;
   purposes?: string[];
   revision: number;
