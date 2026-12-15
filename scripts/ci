@@ -128,21 +128,138 @@ if [[ "$quick" == 1 ]]; then
 fi
 
 # 5. 启动隔离的临时 PostgreSQL 16、回环 OCI Registry 与临时构建产物（绝不触碰正式实例 .local/ 或 15452/17880）
+ci_workers="${CI_GO_TEST_WORKERS:-2}"
+if [[ "$ci_workers" != "1" && "$ci_workers" != "2" ]]; then
+  echo "CI_GO_TEST_WORKERS 仅允许 1 或 2，当前值：$ci_workers" >&2
+  exit 2
+fi
+if [[ -n "${HIOPS_TEST_TEMPLATE_DB:-}" || -n "${CI_TEST_TEMPLATE_DB:-}" ]]; then
+  echo "当前阶段禁止模板库克隆，请取消设置 HIOPS_TEST_TEMPLATE_DB / CI_TEST_TEMPLATE_DB" >&2
+  exit 2
+fi
+
 ci_dir="$(mktemp -d -t hiops-ci.XXXXXXXX)"
-pg_name="hiops-ci-pg-$(basename "$ci_dir" | cut -d'.' -f2)"
-reg_name="hiops-ci-reg-$(basename "$ci_dir" | cut -d'.' -f2)"
+ci_run_id="$(openssl rand -hex 8)"
+pg_name="hiops-ci-pg-${ci_run_id}"
+reg_name="hiops-ci-reg-${ci_run_id}"
+pg_cid=""
+reg_cid=""
+go_test_pid=""
+cleanup_done=0
+
+reap_go_test_child() {
+  if [[ -z "$go_test_pid" ]]; then
+    return 0
+  fi
+  # 子进程负责限制 SQL 时长、回收进程组和核验库。不能在其收尾期间抢先删除容器。
+  kill -s "${1:-TERM}" "$go_test_pid" >/dev/null 2>&1 || true
+  wait "$go_test_pid" >/dev/null 2>&1 || true
+  go_test_pid=""
+}
+
+remove_owned_container() {
+  local cid="$1"
+  local expected_role="$2"
+  # 严格仅清理父进程登记的实际容器 ID；无 ID 不按名称删除。
+  if [[ -z "$cid" ]]; then
+    return 0
+  fi
+  local inspect_out=""
+  local inspect_rc=0
+  inspect_out="$(docker inspect --format '{{.Id}}|{{index .Config.Labels "hiops.ci.owned"}}|{{index .Config.Labels "hiops.ci.run_id"}}|{{index .Config.Labels "hiops.ci.role"}}' "$cid" 2>&1)" || inspect_rc=$?
+  if [[ "$inspect_rc" -ne 0 ]]; then
+    if [[ "$inspect_out" == *"No such object"* || "$inspect_out" == *"No such container"* ]]; then
+      return 0
+    fi
+    echo "ERROR: 核验已登记容器 $cid（role=$expected_role）归属失败，拒绝删除：$inspect_out" >&2
+    return 1
+  fi
+  local actual_id="" owned="" label_run="" label_role=""
+  IFS='|' read -r actual_id owned label_run label_role <<< "$inspect_out"
+  if [[ -z "$actual_id" || ( "$actual_id" != "$cid" && "$actual_id" != "${cid}"* ) ]]; then
+    echo "ERROR: 容器 ID 与登记值不符（登记=$cid，实际=$actual_id），拒绝删除" >&2
+    return 1
+  fi
+  if [[ "$owned" != "true" || "$label_run" != "$ci_run_id" || "$label_role" != "$expected_role" ]]; then
+    echo "ERROR: 容器 $cid 标签与本次归属不符（owned=$owned, run_id=$label_run, role=$label_role，期望 role=$expected_role），拒绝删除" >&2
+    return 1
+  fi
+  local rm_out=""
+  local rm_rc=0
+  rm_out="$(docker rm -f "$cid" 2>&1)" || rm_rc=$?
+  if [[ "$rm_rc" -ne 0 ]]; then
+    if [[ "$rm_out" == *"No such container"* || "$rm_out" == *"No such object"* ]]; then
+      return 0
+    fi
+    echo "ERROR: 删除已登记容器 $cid 失败：$rm_out" >&2
+    return 1
+  fi
+  return 0
+}
 
 cleanup() {
-  docker rm -f "$pg_name" >/dev/null 2>&1 || true
-  docker rm -f "$reg_name" >/dev/null 2>&1 || true
+  local exit_code=$?
+  if [[ "$cleanup_done" == 1 ]]; then
+    return 0
+  fi
+  cleanup_done=1
+  local cleanup_failed=0
+  reap_go_test_child
+  if ! remove_owned_container "$pg_cid" "pg"; then
+    cleanup_failed=1
+  fi
+  if ! remove_owned_container "$reg_cid" "registry"; then
+    cleanup_failed=1
+  fi
+  # 仅核验本次登记容器零残留；禁止按宽标签删除未登记容器，且 docker ps 失败必须报错。
+  local ps_out=""
+  local ps_rc=0
+  ps_out="$(docker ps -aq --no-trunc --filter "label=hiops.ci.owned=true" --filter "label=hiops.ci.run_id=${ci_run_id}" 2>&1)" || ps_rc=$?
+  if [[ "$ps_rc" -ne 0 ]]; then
+    echo "ERROR: 核验本次 CI 容器零残留时查询容器清单失败：$ps_out" >&2
+    cleanup_failed=1
+  elif [[ -n "$ps_out" ]]; then
+    local found_cid=""
+    while IFS= read -r found_cid; do
+      [[ -z "$found_cid" ]] && continue
+      if [[ ( -n "$pg_cid" && ( "$found_cid" == "$pg_cid" || "$found_cid" == "${pg_cid}"* ) ) || \
+            ( -n "$reg_cid" && ( "$found_cid" == "$reg_cid" || "$found_cid" == "${reg_cid}"* ) ) ]]; then
+        echo "ERROR: 本次已登记 CI 容器仍残留：$found_cid" >&2
+        cleanup_failed=1
+      else
+        echo "WARN: 检测到同 run_id 标签但未在本进程登记的容器 $found_cid，按最小边界保留不删除" >&2
+      fi
+    done <<< "$ps_out"
+  fi
   rm -rf "$ci_dir"
+  if [[ "$exit_code" -ne 0 ]]; then
+    exit "$exit_code"
+  fi
+  if [[ "$cleanup_failed" -ne 0 ]]; then
+    exit 1
+  fi
 }
+
+on_signal() {
+  local sig="$1"
+  # 保留第一次信号的退出码，不让后续信号中断 wait。
+  trap '' HUP INT TERM
+  reap_go_test_child "$sig"
+  exit "$((128 + sig))"
+}
+
 trap cleanup EXIT
+trap 'on_signal 1' HUP
+trap 'on_signal 2' INT
+trap 'on_signal 15' TERM
 
 begin_step "start isolated temp PostgreSQL & OCI registry"
 db_pass="$(openssl rand -hex 16)"
-docker run -d --rm \
+pg_cid="$(docker run -d --rm \
   --name "$pg_name" \
+  --label "hiops.ci.owned=true" \
+  --label "hiops.ci.run_id=${ci_run_id}" \
+  --label "hiops.ci.role=pg" \
   --shm-size=256m \
   --publish 127.0.0.1::5432 \
   --tmpfs /var/lib/postgresql/data:rw,size=4g \
@@ -150,30 +267,33 @@ docker run -d --rm \
   -e POSTGRES_USER=hiops_ci \
   -e "POSTGRES_PASSWORD=$db_pass" \
   postgres:16 \
-  -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=300 >/dev/null
+  -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=300)"
 
 pg_addr=""
 for _ in $(seq 1 80); do
-  if docker exec "$pg_name" pg_isready -h 127.0.0.1 -U hiops_ci -d hiops_ci >/dev/null 2>&1 && \
-     docker exec "$pg_name" psql -X -U hiops_ci -d hiops_ci -Atqc 'SELECT 1' >/dev/null 2>&1; then
-    pg_addr="$(docker port "$pg_name" 5432/tcp | head -n 1)"
+  if docker exec "$pg_cid" pg_isready -h 127.0.0.1 -U hiops_ci -d hiops_ci >/dev/null 2>&1 && \
+     docker exec "$pg_cid" psql -X -U hiops_ci -d hiops_ci -Atqc 'SELECT 1' >/dev/null 2>&1; then
+    pg_addr="$(docker port "$pg_cid" 5432/tcp | head -n 1)"
     break
   fi
   sleep 0.25
 done
 if [[ -z "$pg_addr" ]]; then
   echo "临时 PostgreSQL 启动超时" >&2
-  docker logs --tail 20 "$pg_name" >&2 || true
+  docker logs --tail 20 "$pg_cid" >&2 || true
   exit 1
 fi
 
-docker run -d --rm \
+reg_cid="$(docker run -d --rm \
   --name "$reg_name" \
+  --label "hiops.ci.owned=true" \
+  --label "hiops.ci.run_id=${ci_run_id}" \
+  --label "hiops.ci.role=registry" \
   --publish 127.0.0.1::5000 \
   --tmpfs /var/lib/registry:rw,size=256m \
-  registry:2.8.3 >/dev/null
+  registry:2.8.3)"
 
-reg_addr="$(docker port "$reg_name" 5000/tcp | head -n 1)"
+reg_addr="$(docker port "$reg_cid" 5000/tcp | head -n 1)"
 for _ in $(seq 1 40); do
   if curl --noproxy '*' -fsS --max-time 1 "http://$reg_addr/v2/" >/dev/null 2>&1; then
     break
@@ -187,7 +307,7 @@ go build -o "$ci_dir/agent-bin" ./cmd/hiops-agent
 end_step "start isolated temp PostgreSQL & OCI registry"
 
 # 6. 运行全部 Go 单元与集成测试（临时 PostgreSQL + 回环 Registry）
-begin_step "go unit & integration tests (isolated PostgreSQL)"
+begin_step "go unit & integration tests (isolated PostgreSQL, workers=${ci_workers})"
 test_dsn="postgres://hiops_ci:${db_pass}@${pg_addr}/hiops_ci?sslmode=disable"
 export HIOPS_TEST_DATABASE_URL="$test_dsn"
 export HIOPS_TEST_CATALOG_DSN="$test_dsn"
@@ -195,8 +315,22 @@ export HIOPS_TEST_RELEASE_DSN="$test_dsn"
 export HIOPS_TEST_OCI_REGISTRY="http://$reg_addr"
 export HIOPS_TEST_AGENT_BIN="$ci_dir/agent-bin"
 
-# 多个测试包共享同一临时数据库但部分业务 advisory lock 为库级，按包串行避免跨测试 schema 争锁与偶发死锁。
-python3 -B scripts/ci_go_test.py -p 1 -count=1 -timeout=20m ./...
-end_step "go unit & integration tests (isolated PostgreSQL)"
+# 每个测试包使用当前一次性 PG16 内独占空白库（至多 2 并发），三份 DSN 同包一致，单包保持 -p 1、-count=1、-timeout=20m。
+python3 -B scripts/ci_go_test.py \
+  --isolated-pg-workers "$ci_workers" \
+  --pg-container-id "$pg_cid" \
+  --pg-run-id "$ci_run_id" \
+  --pg-owner hiops_ci \
+  --pg-addr "$pg_addr" \
+  --audit-json "$ci_dir/go-test-audit.json" \
+  -- -p 1 -count=1 -timeout=20m ./... &
+go_test_pid=$!
+test_rc=0
+wait "$go_test_pid" || test_rc=$?
+go_test_pid=""
+if [[ "$test_rc" -ne 0 ]]; then
+  exit "$test_rc"
+fi
+end_step "go unit & integration tests (isolated PostgreSQL, workers=${ci_workers})"
 
 echo "PASS scripts/ci (all checks passed)"
