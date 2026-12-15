@@ -5,8 +5,8 @@ Usage: python3 -B scripts/ci_shard.py --shard I/N [--timings FILE] [PATTERN ...]
 Lists packages with `go list` (default pattern ./...) and splits them into N
 shards: longest package first, each onto the shard with the least total time
 so far. Durations come from the timings file (seconds per package, taken from
-GitHub runs). A package without test files weighs 0; a package missing from
-the file weighs DEFAULT_SECONDS. Prints shard I (1-based), heaviest first, one
+GitHub runs). A package without test files weighs NO_TEST_SECONDS; a package
+missing from the file weighs DEFAULT_SECONDS. Prints shard I (1-based), heaviest first, one
 import path per line. Every package lands in exactly one shard, and every CI
 job computes the same split from the same commit.
 """
@@ -16,6 +16,9 @@ import sys
 from pathlib import Path
 
 DEFAULT_SECONDS = 10.0
+# A package without test files still costs a database, a compile and a drop
+# (about 0.5-2 s each on GitHub). A small weight spreads them over the shards.
+NO_TEST_SECONDS = 1.0
 TIMINGS = Path(__file__).with_name("ci_go_timings.json")
 LIST_FORMAT = "{{.ImportPath}} {{len .TestGoFiles}} {{len .XTestGoFiles}}"
 
@@ -63,7 +66,7 @@ def assign(packages, timings, total, default=DEFAULT_SECONDS):
 
     def weight(path):
         if not packages[path]:
-            return 0.0
+            return NO_TEST_SECONDS
         return float(timings.get(path, default))
 
     shards = [[] for _ in range(total)]

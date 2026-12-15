@@ -51,8 +51,13 @@ class AssignTest(unittest.TestCase):
     def test_weights_unknown_and_untested(self):
         packages = {"known": True, "unknown": True, "untested": False}
         shards, sums = ci_shard.assign(packages, {"known": 3, "untested": 999}, 1)
-        self.assertEqual(sums, [3.0 + ci_shard.DEFAULT_SECONDS])
+        self.assertEqual(sums, [3.0 + ci_shard.DEFAULT_SECONDS + ci_shard.NO_TEST_SECONDS])
         self.assertEqual(shards[0], ["unknown", "known", "untested"])
+
+    def test_untested_packages_spread(self):
+        packages = {"big": True, **{f"untested{i}": False for i in range(6)}}
+        shards, _ = ci_shard.assign(packages, {"big": 100}, 3)
+        self.assertEqual([len(s) for s in shards], [1, 3, 3])
 
 
 class InputTest(unittest.TestCase):
