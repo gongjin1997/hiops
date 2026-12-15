@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"hiops/internal/audit"
+	"hiops/internal/deploy/api/listpage"
 	"hiops/internal/deploy/api/templateusage"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
@@ -81,8 +82,10 @@ func init() {
 			},
 		},
 		Operations: map[string]openapi.OperationOverride{
-			"GET " + attachmentCandidatesPath: fileCandidateOperation("选择当前环境文件分发可用的已有文本附件。保存 filePath 为所选 id，执行时重新校验。"),
-			"GET " + repositoryCandidatesPath: fileCandidateOperation("须同时具有 deploy.template:write 与 ops.record:read。普通模板 sendFile.config 成对保存 repositoryFileId 与 repositoryFileSha256，准备时重新核验文件和仓库读权。"),
+			"GET /environments/{project}/deploy/templates":  listpage.Operation("按模板名或当前版本搜索"),
+			"GET /environments/{project}/deploy/run-groups": listpage.Operation("按运行组名搜索"),
+			"GET " + attachmentCandidatesPath:               fileCandidateOperation("选择当前环境文件分发可用的已有文本附件。保存 filePath 为所选 id，执行时重新校验。"),
+			"GET " + repositoryCandidatesPath:               fileCandidateOperation("须同时具有 deploy.template:write 与 ops.record:read。普通模板 sendFile.config 成对保存 repositoryFileId 与 repositoryFileSha256，准备时重新核验文件和仓库读权。"),
 		},
 	})
 }
@@ -255,7 +258,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	s.registerComponentRoutes(reg)
 
 	// Run groups (composite kernel execution)
-	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/run-groups", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "listDeployRunGroups", Summary: "查询运行组列表"}, s.handleListRunGroups)
+	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/run-groups", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "listDeployRunGroups", Summary: "查询运行组列表", Response: DeployRunGroupList{}}, s.handleListRunGroups)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/run-groups", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "createDeployRunGroup", Summary: "新建运行组"}, s.handleCreateRunGroup)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/run-groups/{id}/graph", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployRunGroupGraph", Summary: "获取运行组编排图数据"}, s.handleRunGroupGraph)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/run-groups/{id}/execute", Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "executeDeployRunGroup", Summary: "在统一执行内核上作为组合执行启动运行组"}, s.handleExecuteRunGroup)
@@ -295,7 +298,13 @@ type DeployTemplateListItem struct {
 	VisibilityScope string `json:"visibilityScope,omitempty" label:"实际可见范围" enum:"environment" desc:"本环境有模板读取权限的用户可见。归属证据不足时省略。"`
 }
 
+type DeployRunGroupList struct {
+	Items []RunGroupRecord `json:"items" label:"运行组" required:"true"`
+	*listpage.Metadata
+}
+
 type DeployTemplateList struct {
+	*listpage.Metadata
 	Items []DeployTemplateListItem `json:"items" label:"当前版本模板" required:"true"`
 }
 
@@ -311,6 +320,10 @@ func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
+	page, ok := listpage.Read(w, r)
+	if !ok {
+		return
+	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	if limit <= 0 || limit > 200 {
 		limit = 50
@@ -322,11 +335,20 @@ func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, `SELECT coalesce(t.id,v.id),v.payload-'v1Revisions',t.payload
- FROM (SELECT id,payload,seq FROM deploy_templates WHERE family='dp_appmodel_t') t
- FULL JOIN deploy_template_versions v USING(id)
- WHERE coalesce(t.payload->>'appId','') IN ('',$1) AND coalesce(v.payload->>'appId','') IN ('',$1)
- ORDER BY t.seq DESC NULLS LAST,v.seq DESC LIMIT $2`, app, limit)
+	rows, err := page.TemplateRows(ctx, tx, app, limit, func(id string, parent, bridge []byte) (bool, error) {
+		h, err := scope.readHistory(id, parent, bridge)
+		if errors.Is(err, errScope) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if id == "" {
+			return false, errHistory
+		}
+		x := h.versions[h.current]
+		return page.Include(x.Name, x.Version), nil
+	})
 	if err != nil {
 		versionFailure(w, err)
 		return
@@ -380,6 +402,10 @@ func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
+	if !page.Complete(len(items)) {
+		versionFailure(w, errHistory)
+		return
+	}
 	counts, err := templateusage.StackCounts(ctx, tx, env, app, current)
 	if err != nil {
 		versionFailure(w, err)
@@ -403,7 +429,7 @@ func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 		versionFailure(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, DeployTemplateList{Items: items})
+	httpx.WriteJSON(w, http.StatusOK, DeployTemplateList{Items: items, Metadata: page.Metadata()})
 }
 
 func (s *Service) handleCreateTemplate(w http.ResponseWriter, r *http.Request) {
@@ -619,7 +645,18 @@ func (s *Service) handleListRunGroups(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	rows, err := envDB.QueryContext(r.Context(), `SELECT id, payload FROM deploy_run_groups WHERE family='dp_appgroup_t' ORDER BY seq DESC LIMIT 100`)
+	page, ok := listpage.Read(w, r)
+	if !ok {
+		return
+	}
+	// One statement snapshot. A group must pass the original member and
+	// record checks before contributing to either count.
+	const groups = `SELECT id, payload FROM deploy_run_groups WHERE family='dp_appgroup_t' ORDER BY seq DESC`
+	query := groups + " LIMIT 100"
+	if page != nil {
+		query = groups + `,id COLLATE "C"`
+	}
+	rows, err := envDB.QueryContext(r.Context(), query)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -637,6 +674,9 @@ func (s *Service) handleListRunGroups(w http.ResponseWriter, r *http.Request) {
 		if !(templateScope{envID, appID}).boundRecord(id, raw, &rec) {
 			continue
 		}
+		if !page.Include(rec.Name) {
+			continue
+		}
 		rec.ID = id
 		items = append(items, rec)
 	}
@@ -644,7 +684,7 @@ func (s *Service) handleListRunGroups(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+	httpx.WriteJSON(w, http.StatusOK, DeployRunGroupList{Items: items, Metadata: page.Metadata()})
 }
 
 func (s *Service) handleCreateRunGroup(w http.ResponseWriter, r *http.Request) {

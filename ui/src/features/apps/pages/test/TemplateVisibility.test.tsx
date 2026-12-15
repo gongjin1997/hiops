@@ -22,7 +22,7 @@ const row = (id: string, visibilityScope?: unknown, extra = {}) => ({
   ...extra,
 });
 const calls: string[] = [];
-const list = (env: string) => "/api/v1/environments/" + env + "/deploy/templates?limit=200";
+const list = (env: string) => "/api/v1/environments/" + env + "/deploy/templates?page=1&pageSize=20";
 
 function mount(source: (env: string) => Response | Promise<Response>, permissions = [read]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
@@ -34,7 +34,7 @@ function mount(source: (env: string) => Response | Promise<Response>, permission
   for (const id of ["a", "b"]) client.setQueryData(authKeys.navigation(id), { environmentId: id, permissions });
   vi.stubGlobal("fetch", vi.fn(async (input: string) => {
     calls.push(input);
-    return input.endsWith("/run-groups") ? Response.json({ items: [] }) : source(input.split("/")[4]);
+    return input.endsWith("/run-groups?page=1&pageSize=20") ? Response.json({ items: [] }) : source(input.split("/")[4]);
   }));
   const router = createMemoryRouter([{ path: "/console/env/:env/apps/*", element: <Component /> }], {
     initialEntries: ["/console/env/a/apps/templates"],
@@ -70,7 +70,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   expect(methods.every((m) => m === "GET")).toBe(true);
-  expect(calls.every((u) => /\/deploy\/(templates\?limit=200|run-groups)$/.test(u))).toBe(true);
+  expect(calls.every((u) => /\/deploy\/(templates|run-groups)\?page=1&pageSize=20$/.test(u))).toBe(true);
 });
 
 it("只显示当前行明确返回的本环境范围，保留来源、次数和更新人", async () => {
@@ -170,5 +170,5 @@ it("200 行各自取值，仅请求模板和运行组原列表各一次", async 
   expect(screen.getAllByText("本环境")).toHaveLength(100);
   expect(cell("198").textContent).toBe("未知");
   expect(cell("199").textContent).toBe("本环境");
-  expect(calls.sort()).toEqual(["/api/v1/environments/a/deploy/run-groups", list("a")]);
+  expect(calls.sort()).toEqual(["/api/v1/environments/a/deploy/run-groups?page=1&pageSize=20", list("a")]);
 });

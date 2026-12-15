@@ -9,7 +9,7 @@ import { envKeys } from "@/lib/env";
 import { Component } from "../../routes";
 
 const read = "deploy.template:read";
-const list = (env: string) => "/api/v1/environments/" + env + "/deploy/templates?limit=200";
+const list = (env: string) => "/api/v1/environments/" + env + "/deploy/templates?page=1&pageSize=20";
 const wire = (id: string, updatedByName?: unknown, other = {}) => ({
   id,
   name: "模板" + id,
@@ -36,7 +36,7 @@ function mount(source: (env: string) => Response | Promise<Response>, permission
     "fetch",
     vi.fn(async (input: string) => {
       calls.push(input);
-      if (input.endsWith("/run-groups")) return Response.json({ items: [] });
+      if (input.endsWith("/run-groups?page=1&pageSize=20")) return Response.json({ items: [] });
       return source(input.split("/")[4]);
     }),
   );
@@ -72,7 +72,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   expect(methods.every((m) => m === "GET")).toBe(true);
-  expect(calls.every((u) => /\/deploy\/(templates\?limit=200|run-groups)$/.test(u))).toBe(true);
+  expect(calls.every((u) => /\/deploy\/(templates|run-groups)\?page=1&pageSize=20$/.test(u))).toBe(true);
 });
 
 it("只显示列表给出的当前版本姓名，重名不附账号，保留部署次数与更新时间", async () => {
@@ -174,5 +174,5 @@ it("无模板读权限不发列表请求", async () => {
 it("200 行不增加请求", async () => {
   mount(() => Response.json({ items: Array.from({ length: 200 }, (_, i) => wire(String(i), "成员" + i)) }));
   await screen.findByText("成员199", {}, { timeout: 5000 });
-  expect(calls.sort()).toEqual(["/api/v1/environments/a/deploy/run-groups", list("a")]);
+  expect(calls.sort()).toEqual(["/api/v1/environments/a/deploy/run-groups?page=1&pageSize=20", list("a")]);
 });

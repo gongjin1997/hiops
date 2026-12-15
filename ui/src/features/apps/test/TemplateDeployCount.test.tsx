@@ -67,7 +67,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   expect(methods.every((m) => m === "GET")).toBe(true);
-  expect(requests.every((u) => /\/deploy\/(templates\?limit=200|run-groups)$/.test(u))).toBe(true);
+  expect(requests.every((u) => /\/deploy\/(templates|run-groups)\?page=1&pageSize=20$/.test(u))).toBe(true);
 });
 
 it("只展示与当前行版本对应的值，重复绑定不在页面另算，历史计数不补缺", async () => {
@@ -86,7 +86,7 @@ it("只展示与当前行版本对应的值，重复绑定不在页面另算，�
   expect(count("模板B")).toBe("0");
   expect(count("模板C")).toBe("未知");
   expect(count("模板D")).toBe("9,007,199,254,740,991");
-  expect(requests.sort()).toEqual([root + "a/deploy/run-groups", root + "a/deploy/templates?limit=200"]);
+  expect(requests.sort()).toEqual([root + "a/deploy/run-groups?page=1&pageSize=20", root + "a/deploy/templates?page=1&pageSize=20"]);
 });
 
 it("缺字段、非整数、越界、错误环境或非当前版不冒充零", async () => {
@@ -119,7 +119,7 @@ it("切环境后同一模板编号的旧响应不能覆盖新次数", async () =
   let finish!: (response: Response) => void;
   const deferred = new Promise<Response>((r) => (finish = r));
   const { router } = mount((env) => (env === "a" ? deferred : Response.json({ items: [row("A", "v2", 4)] })));
-  await waitFor(() => expect(requests).toContain(root + "a/deploy/templates?limit=200"));
+  await waitFor(() => expect(requests).toContain(root + "a/deploy/templates?page=1&pageSize=20"));
   await act(async () => {
     await router.navigate("/console/env/b/apps/templates");
   });

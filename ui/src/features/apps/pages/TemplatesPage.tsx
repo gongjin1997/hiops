@@ -1,6 +1,6 @@
 // 部署模板与运行组（DESIGN.md 7.4，P1）：模板导入导出、产品版本只读另存为、运行组编排与一键启动部署。
-import { useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router";
+import { useRef, useState } from "react";
+import { Navigate, useNavigate, useSearchParams } from "react-router";
 import { App as AntdApp, Button, Form, Input, Select, Tooltip } from "antd";
 import { Plus, Trash2, Upload } from "lucide-react";
 import { msg } from "@/i18n";
@@ -17,9 +17,11 @@ import { FormDrawer, FormModal } from "@/components/Overlay/Forms";
 import { Tag } from "@/components/Status/Status";
 import { CardTabs } from "@/components/Tabs/Tabs";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
-import { usePermissions } from "@/lib/auth";
+import { useNavigation, usePermissions } from "@/lib/auth";
+import { ErrorState, ForbiddenState } from "@/components/States/States";
 import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
-import { useListState } from "@/lib/list";
+import { useTemplateLists } from "./templateLists";
+import P from "./templateListMessages.json";
 import { errorText, useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
 import {
@@ -28,8 +30,6 @@ import {
   executeRunGroup,
   importTemplate,
   saveAsTemplate,
-  useRunGroups,
-  useTemplates,
   type DeployTemplate,
   type RunGroup,
   type RunGroupMember,
@@ -99,7 +99,21 @@ function currentDeployCount(env: string, row: TemplateListRow) {
 export function TemplatesPage({ tab = "basic" }: { tab?: "basic" | "run-groups" }) {
   const env = useRequiredEnvId();
   const app = useAppId(env);
-  return <EnvironmentTemplates key={JSON.stringify([env, app])} env={env} tab={tab} />;
+  const nav = useNavigation(env);
+  const [previous, setPrevious] = useState(env);
+  const [params] = useSearchParams();
+  // 环境切换保留查询条件，但原环境的页码不适用。首次访问仍可直接打开分享的页码。
+  if (previous !== env) {
+    if (params.has("page")) {
+      const next = new URLSearchParams(params);
+      next.delete("page");
+      return <Navigate replace to={{ search: next.toString() }} />;
+    }
+    setPrevious(env);
+  }
+  if (nav.error) return <ErrorState error={nav.error} onRetry={() => void nav.refetch()} />;
+  if (nav.data?.environmentId !== env) return <ForbiddenState />;
+  return <EnvironmentTemplates key={JSON.stringify([env, app, tab])} env={env} tab={tab} />;
 }
 
 function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-groups" }) {
@@ -115,19 +129,16 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
   const canExport = !perms.error && perms.has("deploy.template:read");
   const canWrite = !perms.error && perms.has("deploy.template:write");
   const canExec = !perms.error && perms.has("deploy.stack:execute");
-  const list = useListState();
+  const { templates, groups, list, search, pagination, denied, limited } = useTemplateLists(env, current?.appId, tab === "basic", canWrite);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const templates = useTemplates(env);
-  const runGroups = useRunGroups(env);
-
-  const [exportTarget, setExportTarget] = useState<Pick<DeployTemplate, "id" | "name">>();
+  const [exportTarget, setExportTarget] = useState<DeployTemplate>();
   const [saveAsTarget, setSaveAsTarget] = useState<DeployTemplate | null>(null);
   const [saveAsForm] = Form.useForm<{ name: string; version?: string; description?: string }>();
 
   const memberRows = useRef<(HTMLDivElement | null)[]>([]);
   const [detailId, setDetailId] = useState<string>();
-  const detail = runGroups.data?.find(group => group.id === detailId);
+  const detail = groups.data?.items.find(group => group.id === detailId);
   const [rgOpen, setRgOpen] = useState(false);
   const [rgName, setRgName] = useState("");
   const [rgTried, setRgTried] = useState(false);
@@ -220,18 +231,11 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
     }
   };
 
-  const filteredTemplates = useMemo(() => {
-    const kw = list.q.trim().toLowerCase();
-    return (templates.data ?? []).filter(
-      (r) => !kw || r.name.toLowerCase().includes(kw) || (r.version ?? "").toLowerCase().includes(kw),
-    );
-  }, [templates.data, list.q]);
-
-  const filteredGroups = useMemo(() => {
-    const kw = list.q.trim().toLowerCase();
-    return (runGroups.data ?? []).filter((r) => !kw || r.name.toLowerCase().includes(kw));
-  }, [runGroups.data, list.q]);
-
+  const rangeHint = limited && (
+    <Notice action={list.page > 1 && <Button size="small" onClick={() => list.setPage(1)}>{P.first}</Button>}>
+      {list.filtered ? P.limitedSearch : P.limited}
+    </Notice>
+  );
   const tplCols: Column<DeployTemplate>[] = [
     {
       key: "name",
@@ -289,7 +293,7 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
                   },
                 }
               : false,
-            canExport && { key: "exp", label: T.export, onClick: () => setExportTarget({ id: r.id, name: r.name }) },
+            canExport && { key: "exp", label: T.export, onClick: () => setExportTarget(r) },
           ]}
         />
       ),
@@ -297,7 +301,7 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
   ];
 
   const preview = useGroupPreview(env, rgOpen ? rgMembers : []);
-  const initial = templates.data?.[0];
+  const initial = templates.data?.items[0];
   const newMember = (key: string) => ({ key, templateId: initial?.id ?? "", dependsOn: [] });
   const groupCols: Column<RunGroup>[] = [
     { key: "name", title: T.groupCols.name, render: (_, r) => (
@@ -358,8 +362,8 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
         label={T.tabs.basic}
         active={tab}
         items={[
-          { key: "basic", label: T.tabs.basic, to: envHref(env, "apps/templates"), count: templates.data?.length },
-          { key: "run-groups", label: T.tabs.runGroups, to: envHref(env, "apps/templates/run-groups"), count: runGroups.data?.length },
+          { key: "basic", label: T.tabs.basic, to: envHref(env, "apps/templates"), count: denied ? undefined : templates.data?.tabTotal },
+          { key: "run-groups", label: T.tabs.runGroups, to: envHref(env, "apps/templates/run-groups"), count: denied ? undefined : groups.data?.tabTotal },
         ]}
       />
 
@@ -373,12 +377,12 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
             onChange={(e) => void handleImportFile(e.target.files?.[0])}
           />}
           <Toolbar
-            search={{ value: list.q, onChange: list.setQ, placeholder: T.search }}
+            search={{ ...search, placeholder: T.search }}
             filtered={list.filtered}
             onReset={list.reset}
-            updatedAt={templates.dataUpdatedAt}
-            onRefresh={() => void templates.refetch()}
-            refreshing={templates.isFetching}
+            updatedAt={templates.query.dataUpdatedAt}
+            onRefresh={() => void templates.query.refetch()}
+            refreshing={templates.query.isFetching}
             actions={
               canWrite ? (
                 <HStack>
@@ -394,26 +398,29 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
           />
           {canWrite && !!doImport.error && <Notice type="error" action={<Button size="small"
             onClick={() => doImport.reset()}>{msg.common.close}</Button>}>{parameterError(doImport.error)}</Notice>}
+          {rangeHint}
           <TemplateBatchTable
-            key={JSON.stringify([list.q, canExport, templates.isError])}
+            key={JSON.stringify([list.q, list.page, list.pageSize, canExport, templates.query.dataUpdatedAt])}
+            {...pagination}
             env={env}
             allowed={canExport}
             columns={tplCols}
-            data={templates.isError || templates.isLoading ? undefined : filteredTemplates}
+            data={templates.data?.items}
             rowKey={(r) => r.id}
-            query={templates}
-            empty={list.filtered ? { title: T.noMatch } : { title: T.empty, description: T.emptyDesc }}
+            query={templates.query}
+            noMatch={list.filtered && { title: T.noMatch, onClear: list.reset }}
+            empty={{ title: T.empty, description: T.emptyDesc }}
           />
         </>
       ) : (
         <>
           <Toolbar
-            search={{ value: list.q, onChange: list.setQ, placeholder: T.searchGroup }}
+            search={{ ...search, placeholder: T.searchGroup }}
             filtered={list.filtered}
             onReset={list.reset}
-            updatedAt={runGroups.dataUpdatedAt}
-            onRefresh={() => void runGroups.refetch()}
-            refreshing={runGroups.isFetching}
+            updatedAt={groups.query.dataUpdatedAt}
+            onRefresh={() => void groups.query.refetch()}
+            refreshing={groups.query.isFetching}
             actions={
               canWrite ? (
                 <Button
@@ -433,17 +440,21 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
               ) : undefined
             }
           />
+          {rangeHint}
           <DataTable<RunGroup>
+            key={JSON.stringify([list.q, list.page, list.pageSize])}
+            {...pagination}
             columns={groupCols}
-            data={filteredGroups}
+            data={groups.data?.items}
             rowKey={(r) => r.id}
-            query={runGroups}
+            query={groups.query}
+            noMatch={list.filtered && { title: P.noGroups, onClear: list.reset }}
             empty={{ title: T.groupEmpty, description: T.groupEmptyDesc }}
           />
         </>
       )}
 
-      {tab === "basic" && canExport && exportTarget && (
+      {tab === "basic" && canExport && exportTarget && templates.data?.items.includes(exportTarget) && (
         <TemplateExportDialog key={exportTarget.id} env={env} template={exportTarget} onClose={() => setExportTarget(undefined)} />
       )}
 
@@ -522,7 +533,7 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
                   onChange={(tid) => {
                     setRgMembers((prev) => prev.map((x, i) => (i === idx ? { ...x, templateId: tid, templateVersion: undefined } : x)));
                   }}
-                  options={(templates.data ?? []).map((t) => ({ value: t.id, label: t.name }))}
+                  options={(templates.data?.items ?? []).map((t) => ({ value: t.id, label: t.name }))}
                 />
                 <MemberVersion env={env} member={mem} onChange={value => setRgMembers(prev =>
                   prev.map((m, i) => i === idx ? { ...m, templateVersion: value } : m))} />
