@@ -92,6 +92,7 @@ func ValidateCreate(req CreateChannelRequest) (Normalized, error) {
 	}
 
 	secret := validateSigningSecret(req.SigningSecret, &fe)
+	validateRobot(kind, normalizedURL, secret, &fe)
 
 	if fe.Any() {
 		return Normalized{}, fe.Err()
@@ -151,6 +152,7 @@ func ValidateUpdate(req UpdateChannelRequest, old Existing) (Normalized, error) 
 
 	secret := validateSigningSecret(req.SigningSecret, &fe)
 	hasNewSecret := secret != ""
+	validateRobot(kind, effectiveURL, secret, &fe)
 
 	if hasNewSecret && req.ClearSigningSecret {
 		fe.Add("clearSigningSecret", "填写新签名密钥时不能同时清除签名密钥")
@@ -205,13 +207,13 @@ func validateKindCreate(raw string, fe *httpx.FieldErrors) string {
 	case "":
 		fe.Add("kind", "请选择渠道方式")
 		return ""
-	case KindWebhook:
-		return KindWebhook
+	case KindWebhook, KindWeCom, KindDingTalk, KindFeishu:
+		return kind
 	case KindSMTP:
 		fe.Add("kind", "邮件（SMTP）方式暂未开放，请使用 Webhook")
 		return ""
 	default:
-		fe.Add("kind", "不支持的渠道方式，当前仅支持 Webhook")
+		fe.Add("kind", "不支持的渠道方式")
 		return ""
 	}
 }
@@ -222,8 +224,8 @@ func validateKindUpdate(rawReq, rawOld string, fe *httpx.FieldErrors) string {
 
 	if reqKind == "" {
 		switch oldKind {
-		case KindWebhook:
-			return KindWebhook
+		case KindWebhook, KindWeCom, KindDingTalk, KindFeishu:
+			return oldKind
 		case KindSMTP:
 			fe.Add("kind", "邮件（SMTP）方式暂未开放，暂不支持保存修改")
 			return ""
@@ -239,14 +241,40 @@ func validateKindUpdate(rawReq, rawOld string, fe *httpx.FieldErrors) string {
 	}
 
 	switch reqKind {
-	case KindWebhook:
-		return KindWebhook
+	case KindWebhook, KindWeCom, KindDingTalk, KindFeishu:
+		return reqKind
 	case KindSMTP:
 		fe.Add("kind", "邮件（SMTP）方式暂未开放，暂不支持保存修改")
 		return ""
 	default:
-		fe.Add("kind", "不支持的渠道方式，当前仅支持 Webhook")
+		fe.Add("kind", "不支持的渠道方式")
 		return ""
+	}
+}
+
+// RobotHost is also checked just before dispatch, after decrypting the URL.
+func RobotHost(kind string) string {
+	switch kind {
+	case KindWeCom:
+		return "qyapi.weixin.qq.com"
+	case KindDingTalk:
+		return "oapi.dingtalk.com"
+	case KindFeishu:
+		return "open.feishu.cn"
+	}
+	return ""
+}
+
+func validateRobot(kind, raw, secret string, fe *httpx.FieldErrors) {
+	host := RobotHost(kind)
+	if host == "" {
+		return
+	}
+	if raw != "" && MaskWebhookURL(raw) != host {
+		fe.Add("url", "请使用 "+host+" 的 HTTPS 标准端口地址")
+	}
+	if kind == KindWeCom && secret != "" {
+		fe.Add("signingSecret", "企业微信机器人不支持签名密钥")
 	}
 }
 

@@ -12,7 +12,7 @@ func TestNotificationManagementPostgres(t *testing.T) {
 	f.status("unconfigured")
 	var list notification.ChannelList
 	f.call("GET", channels, admin, "", nil, 200, &list)
-	if list.Total != 0 || list.Items == nil || strings.Join(list.Capabilities.Kinds, ",") != "webhook" || strings.Join(list.Capabilities.Purposes, ",") != "alert,task" {
+	if list.Total != 0 || list.Items == nil || strings.Join(list.Capabilities.Kinds, ",") != "webhook,wecom,dingtalk,feishu" || strings.Join(list.Capabilities.Purposes, ",") != "alert,task" {
 		t.Fatal("capabilities or empty collection")
 	}
 	f.call("GET", channels, "", "", nil, 401, nil)

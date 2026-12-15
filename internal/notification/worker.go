@@ -8,6 +8,7 @@ import (
 
 	"github.com/lib/pq"
 	"hiops/internal/notification/channelinput"
+	"hiops/internal/notification/robot"
 	"hiops/internal/scheduler"
 )
 
@@ -16,6 +17,7 @@ const maxAttempts = 3
 
 type delivery struct {
 	ID, Project, Purpose, Source, Event, Version string
+	snapshot                                     []byte
 	revision                                     int64
 	channel                                      storedChannel
 }
@@ -75,11 +77,11 @@ func (s *Service) process(ctx context.Context, task *scheduler.Task) error {
 	d := delivery{ID: task.DedupeKey}
 	c := &d.channel
 	var status string
-	err := s.DB.QueryRowContext(ctx, `SELECT d.project_id,d.purpose,d.source_id,d.event,d.event_version,d.status,d.channel_revision,
+	err := s.DB.QueryRowContext(ctx, `SELECT d.project_id,d.purpose,d.source_id,d.event,d.event_version,d.status,d.channel_revision,d.snapshot,
  c.id,c.revision,c.kind,c.enabled,c.purposes,c.url_enc,c.signing_enc
  FROM notification_deliveries d JOIN notification_channels c ON c.id=d.channel_id
  WHERE d.id=$1 AND coalesce(nullif(d.project_id,''),$2)=$3`, d.ID, scheduler.PlatformEnv, task.Env).
-		Scan(&d.Project, &d.Purpose, &d.Source, &d.Event, &d.Version, &status, &d.revision,
+		Scan(&d.Project, &d.Purpose, &d.Source, &d.Event, &d.Version, &status, &d.revision, &d.snapshot,
 			&c.ID, &c.Revision, &c.Kind, &c.Enabled, pq.Array(&c.Purposes), &c.urlEnc, &c.signingEnc)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && status != "pending" {
 		return task.CompleteDB(ctx, s.DB)
@@ -102,6 +104,15 @@ func (s *Service) process(ctx context.Context, task *scheduler.Task) error {
 	if err != nil {
 		return s.finish(ctx, task, d, failed(err.Error()))
 	}
+	if c.Kind != channelinput.KindWebhook {
+		reserved, err := robot.Reserve(ctx, s.DB, c.Kind, request.URL)
+		if err != nil {
+			return err
+		}
+		if !reserved {
+			return s.finish(ctx, task, d, outcome{status: "failed", limited: true, message: "机器人发送频率已达上限"})
+		}
+	}
 	// A crash from here to result commit is uncertain. Fence this attempt before
 	// the network call and re-check versions after DNS/policy resolution.
 	if err = task.StartExternal(ctx, s.DB, d.ID); err != nil {
@@ -120,7 +131,7 @@ func (s *Service) process(ctx context.Context, task *scheduler.Task) error {
 	if !valid {
 		return s.cancel(ctx, task, d)
 	}
-	return s.finish(ctx, task, d, send(client, request))
+	return s.finish(ctx, task, d, send(client, request, c.Kind))
 }
 
 func (s *Service) cancel(ctx context.Context, task *scheduler.Task, d delivery) error {
@@ -137,9 +148,16 @@ func (s *Service) finish(ctx context.Context, task *scheduler.Task, d delivery, 
 		return err
 	}
 	defer tx.Rollback()
-	// Only an explicit negative response permits another business attempt.
-	// Tests run once. No-response and takeover cases go to reconciliation.
+	// The three robot rate-limit retries include tests. Other tests still
+	// run once. An uncertain response never authorizes another attempt.
 	switch {
+	case result.limited && task.Attempt <= 3:
+		result.status = "pending"
+		result.message += "，一分钟后重试"
+		err = task.RetryClearExternal(ctx, tx, time.Minute, errors.New(result.message))
+	case result.limited:
+		result.message += "，已达到重试上限"
+		err = task.Fail(ctx, tx, errors.New(result.message))
 	case result.retry && d.Purpose != "test" && task.Attempt < maxAttempts:
 		result.status = "pending"
 		err = task.RetryClearExternal(ctx, tx, time.Second<<uint(task.Attempt-1), errors.New(result.message))

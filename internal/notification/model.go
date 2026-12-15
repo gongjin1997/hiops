@@ -23,7 +23,7 @@ type Channel struct {
 	ID               string      `json:"id" label:"渠道编号" required:"true"`
 	Revision         int64       `json:"revision" label:"配置版本" required:"true"`
 	Name             string      `json:"name" label:"渠道名称" required:"true"`
-	Kind             string      `json:"kind" label:"渠道方式" enum:"webhook" required:"true"`
+	Kind             string      `json:"kind" label:"渠道方式" enum:"webhook,wecom,dingtalk,feishu" required:"true"`
 	Enabled          bool        `json:"enabled" label:"是否启用" required:"true"`
 	Purposes         []string    `json:"purposes" label:"用途" required:"true"`
 	URLHost          string      `json:"urlHost" label:"接收方主机" required:"true"`
@@ -60,7 +60,7 @@ type TestResult struct {
 type NotificationOption struct {
 	ID                string `json:"id" label:"渠道编号" required:"true"`
 	Name              string `json:"name" label:"渠道名称" required:"true"`
-	Kind              string `json:"kind" label:"方式" enum:"webhook" required:"true"`
+	Kind              string `json:"kind" label:"方式" enum:"webhook,wecom,dingtalk,feishu" required:"true"`
 	Enabled           bool   `json:"enabled" label:"已启用" required:"true"`
 	TestStatus        string `json:"testStatus" label:"测试状态" required:"true" enum:"untested,pending,succeeded,failed,unknown"`
 	Available         bool   `json:"available" label:"可用" required:"true"`

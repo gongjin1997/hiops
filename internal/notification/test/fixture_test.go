@@ -44,6 +44,7 @@ type fixture struct {
 	mu         sync.Mutex
 	events     []string
 	deliveries []string
+	bodies     [][]byte
 	response   atomic.Int32
 	hold       atomic.Pointer[waitForReceipt]
 	unsigned   atomic.Bool
@@ -109,21 +110,25 @@ func (f *fixture) receive(w http.ResponseWriter, r *http.Request) {
 	if err != nil || r.Method != "POST" || !valid {
 		f.t.Error("invalid request or signature")
 	}
-	var body struct{ Event, Message, DeliveryID, Environment, Purpose, SourceID, EventVersion string }
+	var body struct{ Event, Message, DeliveryID, Environment, Purpose, SourceID, EventVersion, Title, Text, OccurredAt, TimeZone string }
 	if json.Unmarshal(raw, &body) != nil || body.Event != r.Header.Get("X-Hiops-Event") || r.Header.Get("X-Hiops-Delivery") == "" || r.Header.Get("X-Hiops-Idempotency-Key") != r.Header.Get("X-Hiops-Delivery") {
 		f.t.Error("invalid delivery envelope")
 	}
 	if body.Event == "test" {
-		if string(raw) != `{"event":"test","message":"这是一条通知渠道测试消息"}` {
+		if body.Message != "这是一条通知渠道测试消息" || body.Purpose != "test" || body.Title != "【Hand Infra OPS】通知渠道测试" || body.DeliveryID != r.Header.Get("X-Hiops-Delivery") || !strings.Contains(body.Text, "收到这条消息说明渠道可用，不需要回复。") {
 			f.t.Error("test body is not fixed")
 		}
 	} else if body.Environment != "main" || body.SourceID == "" || body.EventVersion == "" || body.DeliveryID != r.Header.Get("X-Hiops-Delivery") {
 		f.t.Error("missing business references")
 	}
+	if body.OccurredAt == "" || body.TimeZone == "" || body.Title == "" || !strings.HasPrefix(body.Text, body.Title+"\n") || !strings.Contains(body.Text, "\n来自 Hand Infra OPS") || len(body.Text) > 2000 {
+		f.t.Error("incomplete snapshot")
+	}
 	if sensitive(string(raw)) {
 		f.t.Error("secret in Webhook payload")
 	}
 	f.mu.Lock()
+	f.bodies = append(f.bodies, raw)
 	f.events = append(f.events, body.Event)
 	f.deliveries = append(f.deliveries, r.Header.Get("X-Hiops-Delivery"))
 	f.mu.Unlock()

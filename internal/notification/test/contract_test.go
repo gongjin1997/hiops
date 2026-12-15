@@ -64,6 +64,15 @@ func TestNotificationRuntimeContractPostgres(t *testing.T) {
 	if operations != 10 || writes != 5 {
 		t.Fatalf("operations=%d writes=%d", operations, writes)
 	}
+	for _, name := range []string{"CreateChannelRequest", "UpdateChannelRequest", "NotificationChannel", "NotificationOption"} {
+		for _, doc := range []openapi.Document{offline, live} {
+			props := doc.Components.Schemas[name].(map[string]any)["properties"].(map[string]any)
+			enum, _ := json.Marshal(props["kind"].(map[string]any)["enum"])
+			if string(enum) != `["webhook","wecom","dingtalk","feishu"]` {
+				t.Fatalf("kind contract %s=%s", name, enum)
+			}
+		}
+	}
 	for _, name := range []string{"CreateChannelRequest", "UpdateChannelRequest"} {
 		properties := live.Components.Schemas[name].(map[string]any)["properties"].(map[string]any)
 		for _, field := range []string{"url", "signingSecret"} {

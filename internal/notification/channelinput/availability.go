@@ -10,7 +10,7 @@ import (
 // (HasURL for Webhook) are testable.
 func EvaluateTestable(state State) Availability {
 	kind := strings.ToLower(strings.TrimSpace(state.Kind))
-	if kind != KindWebhook {
+	if kind != KindWebhook && RobotHost(kind) == "" {
 		reason := "该渠道方式暂未开放"
 		if kind == KindSMTP {
 			reason = "邮件（SMTP）方式暂未开放"

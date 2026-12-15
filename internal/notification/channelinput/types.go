@@ -11,10 +11,13 @@ import (
 )
 
 // Supported and staged notification channel kinds.
-// Only KindWebhook is currently enabled; KindSMTP is reserved for staged rollout.
+// SMTP remains unavailable.
 const (
-	KindWebhook = "webhook"
-	KindSMTP    = "smtp"
+	KindWebhook  = "webhook"
+	KindWeCom    = "wecom"
+	KindDingTalk = "dingtalk"
+	KindFeishu   = "feishu"
+	KindSMTP     = "smtp"
 )
 
 // Supported notification channel purposes, ordered canonically.
@@ -49,7 +52,7 @@ var (
 // CreateChannelRequest is the flat JSON payload for POST /api/v1/system/notification-channels.
 type CreateChannelRequest struct {
 	Name          string   `json:"name" label:"渠道名称" required:"true" minLength:"1" maxLength:"128"`
-	Kind          string   `json:"kind" label:"渠道方式" required:"true" enum:"webhook"`
+	Kind          string   `json:"kind" label:"渠道方式" required:"true" enum:"webhook,wecom,dingtalk,feishu"`
 	Enabled       bool     `json:"enabled" label:"是否启用"`
 	Purposes      []string `json:"purposes,omitempty" label:"可用范围"`
 	URL           string   `json:"url,omitempty" label:"接收地址" maxLength:"2048" writeOnly:"true"`
@@ -88,7 +91,7 @@ func (r CreateChannelRequest) LogValue() slog.Value {
 type UpdateChannelRequest struct {
 	Revision           int64    `json:"revision" label:"配置版本" required:"true" minimum:"1"`
 	Name               string   `json:"name" label:"渠道名称" required:"true" minLength:"1" maxLength:"128"`
-	Kind               string   `json:"kind,omitempty" label:"渠道方式" enum:"webhook"`
+	Kind               string   `json:"kind,omitempty" label:"渠道方式" enum:"webhook,wecom,dingtalk,feishu"`
 	Enabled            bool     `json:"enabled" label:"是否启用"`
 	Purposes           []string `json:"purposes,omitempty" label:"可用范围"`
 	URL                string   `json:"url,omitempty" label:"接收地址" maxLength:"2048" writeOnly:"true"`

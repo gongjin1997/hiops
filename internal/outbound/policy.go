@@ -106,16 +106,26 @@ func DefaultPolicy(ctx context.Context) Policy {
 	}
 	raw := fn(ctx)
 	allow, _ := ParseAllowlist(raw.Allowlist)
-	strict := raw.Strict || len(allow) > 0
+	strict := raw.Strict || len(raw.Allowlist) > 0
 	return Policy{Strict: strict, Allowlist: allow}
 }
 
-// ParseAllowlist parses IP addresses or CIDR ranges stored in system settings.
+// Robot host entries are checked separately at the notification boundary.
+// They must never grant IP access, even when the host resolves privately.
+func robotHostEntry(entry string) bool {
+	switch entry {
+	case "qyapi.weixin.qq.com", "oapi.dingtalk.com", "open.feishu.cn":
+		return true
+	}
+	return false
+}
+
+// ParseAllowlist projects only IP addresses and CIDR ranges from system settings.
 func ParseAllowlist(entries []string) ([]netip.Prefix, error) {
 	var out []netip.Prefix
 	for _, entry := range entries {
 		entry = strings.TrimSpace(entry)
-		if entry == "" {
+		if entry == "" || robotHostEntry(entry) {
 			continue
 		}
 		if prefix, err := netip.ParsePrefix(entry); err == nil {

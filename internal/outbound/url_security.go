@@ -142,9 +142,13 @@ func ParseOutboundAllowlist(raw string) ([]string, error) {
 	return out, nil
 }
 
-// ValidateOutboundAllowlistEntry validates a single IP or CIDR entry.
+// ValidateOutboundAllowlistEntry accepts IPs, CIDRs and the three fixed
+// group robot hosts. No general DNS or wildcard rules are supported.
 func ValidateOutboundAllowlistEntry(entry string) error {
 	entry = strings.TrimSpace(entry)
+	if robotHostEntry(entry) {
+		return nil
+	}
 	if entry == "" {
 		return errors.New("出站白名单项不能为空")
 	}

@@ -86,7 +86,7 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor
 		return err
 	}
 	if n.URL != "" && checkTarget {
-		if _, err = s.checkedPolicy(ctx, tx, n.URL); err != nil {
+		if _, err = s.checkedPolicy(ctx, tx, n.Kind, n.URL); err != nil {
 			return err
 		}
 	}
@@ -112,7 +112,16 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor
 	c.URLHost = channelinput.MaskWebhookURL(n.URL)
 	c.HasURL, c.HasSigningSecret = len(c.urlEnc) > 0, len(c.signingEnc) > 0
 	// The unique index arbitrates two simultaneous creates or renames.
-	args := []any{c.ID, n.Name, n.NameKey, n.Kind, n.Enabled, pq.Array(n.Purposes), c.urlEnc, c.signingEnc}
+	// A typed nil []byte can be encoded as an empty bytea. Pass SQL NULL
+	// for absent credentials so a robot without signing cannot advertise one.
+	var address, signature any
+	if c.HasURL {
+		address = c.urlEnc
+	}
+	if c.HasSigningSecret {
+		signature = c.signingEnc
+	}
+	args := []any{c.ID, n.Name, n.NameKey, n.Kind, n.Enabled, pq.Array(n.Purposes), address, signature}
 	query := `INSERT INTO notification_channels(id,name,name_key,kind,enabled,purposes,url_enc,signing_enc)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING revision,updated_at`
 	if status == 200 {
@@ -157,7 +166,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	list := ChannelList{Items: []Channel{}, Capabilities: Capabilities{Kinds: []string{channelinput.KindWebhook}, Purposes: []string{}}}
+	list := ChannelList{Items: []Channel{}, Capabilities: Capabilities{Kinds: []string{channelinput.KindWebhook, channelinput.KindWeCom, channelinput.KindDingTalk, channelinput.KindFeishu}, Purposes: []string{}}}
 	if s.CheckSource != nil {
 		list.Capabilities.Purposes = append(list.Capabilities.Purposes, channelinput.PurposeAlert)
 	}
@@ -176,7 +185,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 		respondError(w, r, err)
 		return
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT c.id,c.revision,c.name,c.kind,c.enabled,c.purposes,c.url_enc,c.signing_enc IS NOT NULL,c.updated_at,
+	rows, err := tx.QueryContext(ctx, `SELECT c.id,c.revision,c.name,c.kind,c.enabled,c.purposes,c.url_enc,coalesce(octet_length(c.signing_enc),0)>0,c.updated_at,
  coalesce(t.id,''),coalesce(t.status,''),coalesce(t.message,''),coalesce(t.request_id,''),t.created_at,t.finished_at
  FROM notification_channels c`+currentTest+where+" ORDER BY "+order+" LIMIT $3 OFFSET $4", q, filter, params.PageSize, params.Offset())
 	if err != nil {
