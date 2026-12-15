@@ -1406,6 +1406,13 @@ export interface K8sManifestRevision {
   summary?: string;
 }
 
+export interface KittingSQLFile {
+  relPath: string;
+  sha256: string;
+  sizeBytes: number;
+  versionId: string;
+}
+
 export interface LiveInventoryEntry {
   envId: string;
   externalChanges?: number;
@@ -3321,6 +3328,9 @@ export interface APIPaths {
   };
   "/environments/{project}/deploy/sql-files/candidates": {
     get: { operationId: "listDeploySQLFileCandidates"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/deploy/sql-files/kitting-check": {
+    get: { operationId: "checkDeployKittingSQLFile"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/deploy/stacks": {
     get: { operationId: "listDeployStacks"; scope: "environment"; error: ErrorEnvelope };
