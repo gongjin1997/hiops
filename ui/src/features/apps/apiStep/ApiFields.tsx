@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Button, Input, InputNumber, Segmented, Select } from "antd";
 import { Link } from "react-router";
 import { Field, Grid, HStack, SectionTitle, Sub, VStack } from "@/components/Layout/Layout";
@@ -12,6 +12,8 @@ import { bodyFormat, methods, references, requestData, usesSensitive, type Reque
 import type { ApiStepState } from "./useApiStep";
 import { InsertRef, RequestRows } from "./RequestRows";
 import L from "./messages.json";
+import { RawJson } from "./rawJson/RawJson";
+import J from "./rawJson/messages.json";
 import s from "./editor.module.css";
 
 type Props = {
@@ -31,12 +33,20 @@ export function RuleActions({ state }: { state: ApiStepState }) {
 export function ApiFields({ state, step, params, issues, update }: Props) {
   const confirm = useConfirm();
   const [refused, setRefused] = useState(false);
-  const data = requestData(step);
+  const data = requestData(step, state.component);
   const guard = state.guard(step);
+  const current = useRef<RequestData | undefined>(undefined);
+  useLayoutEffect(() => {
+    current.current = guard ? undefined : data;
+    return () => { current.current = undefined; };
+  }, [data, guard]);
   if (!data || guard) return <Notice type="warning" action={<RuleActions state={state} />}>{guard ?? L.legacy}</Notice>;
 
   const patch = (next: Partial<RequestData>) => {
+    if (current.current !== data) return;
     const updated = { ...data, ...next };
+    if (updated.body === undefined) delete updated.body;
+    if (updated.bodyFields === undefined) delete updated.bodyFields;
     if (usesSensitive(updated)) { setRefused(true); return; }
     setRefused(false);
     update(updated);
@@ -56,6 +66,11 @@ export function ApiFields({ state, step, params, issues, update }: Props) {
     patch({ apiUrl: !data.apiUrl || replace ? item.httpsPrefix : data.apiUrl, authType: item.authType, ruleId: item.id });
   };
   const changeFormat = async (next: RequestData["bodyFormat"], method = data.apiType) => {
+    if (data.body) {
+      if (!await confirm({ title: J.clear, content: J.clearInfo, okText: L.confirm, cancelText: L.keep, warning: true })) return;
+      patch({ apiType: method, bodyFormat: next, body: undefined });
+      return;
+    }
     if (next === "none" && data.bodyFields?.length) {
       if (!await confirm({ title: L.bodyClear, content: L.bodyExplain, okText: L.confirm, cancelText: L.keep, warning: true })) return;
     }
@@ -107,6 +122,9 @@ export function ApiFields({ state, step, params, issues, update }: Props) {
         onChange={v => void changeFormat(v as RequestData["bodyFormat"])} />
     </Field></div>
     {format !== "none" && <RequestRows {...rows} block="bodyFields" />}
+    {!state.component && data.apiType !== "GET" && <RawJson data={data} matched={!!rule && !mismatch}
+      apply={body => patch({ bodyFormat: "json", body, bodyFields: undefined })}
+      table={() => void changeFormat("json")} />}
     <SectionTitle>{L.response}</SectionTitle>
     <div data-field="successCode"><Field label={L.successCode} optional error={fieldError(issues, "successCode")}>
       <Input aria-label={L.successCode} inputMode="numeric" placeholder={L.defaultCode} value={data.successCode ?? ""}

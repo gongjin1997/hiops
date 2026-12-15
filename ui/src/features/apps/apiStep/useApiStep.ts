@@ -48,12 +48,12 @@ export function useApiStep({ env, steps, registry, scope, readOnly, component, e
     loading ? L.loading : failure ? isApiError(failure) && failure.status === 403 ? L.denied :
       isApiError(failure) && [401,404].includes(failure.status) ? L.offline : L.loadError :
       !app ? L.app : candidates.data?.empty ? L.missing : !rules.some(r => r.usable) ? L.invalidRule : undefined;
-  const guard = (step: TemplateStep) => step.type === SEND ? protectedRequest(step) || problem : undefined;
+  const guard = (step: TemplateStep) => step.type === SEND ? protectedRequest(step, component) || problem : undefined;
   const warning = existing.map(guard).find(Boolean);
   const validate = (params: TemplateParam[]) => steps.flatMap((step, i): FieldError[] => {
     if (step.type !== SEND) return [];
     const blocked = guard(step);
-    const data = requestData(step);
+    const data = requestData(step, component);
     if (blocked || !data) return [{ field: "steps[" + i + "].type", message: blocked || L.legacy }];
     return validateRequest(step, i, data, rules, params, !!component);
   });
@@ -73,6 +73,6 @@ export function useApiStep({ env, steps, registry, scope, readOnly, component, e
       return m && steps[Number(m[1])]?.type === SEND;
     })) retry();
   };
-  return { hasApi: !!existing.length, rejected, context, registered, rules, manage, loading, problem, guard, warning, validate, retry, canWrite, canRead };
+  return { component: !!component, hasApi: !!existing.length, rejected, context, registered, rules, manage, loading, problem, guard, warning, validate, retry, canWrite, canRead };
 }
 export type ApiStepState = ReturnType<typeof useApiStep>;

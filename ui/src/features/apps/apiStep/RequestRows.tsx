@@ -47,7 +47,7 @@ export function RequestRows({ block, data, params, issues, patch }: Props) {
   const grid = single ? s.text : body ? s.body : s.pairs;
   const error = fieldError(issues, block, ...(body ? ["body"] : []));
   return <VStack gap={8} className={s.block} data-field={block}>
-    <SectionTitle extra={<Button size="small" disabled={rows.length >= limit} icon={<Plus size={14} />}
+    <SectionTitle extra={<Button size="small" disabled={rows.length >= limit || (body && !!data.body)} icon={<Plus size={14} />}
       onClick={() => change(rows.length, single ? "" : body ? { key: "", type: "string", value: "" } : { key: "", value: "" })}>
       {L.add + title}
     </Button>}>{title}</SectionTitle>

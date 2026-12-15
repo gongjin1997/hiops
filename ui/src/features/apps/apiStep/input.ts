@@ -3,12 +3,14 @@ import { ApiError, isApiError, type FieldError } from "@/lib/request/errors";
 import { invalidPolicy, scalarParams } from "../configUpdates";
 import { SEND, bytes, control, managedHeader, matchRule, protectedUrl, secret, sensitiveKey, type Rule } from "./rules";
 import L from "./messages.json";
+import { jsonProblem } from "./rawJson/check";
+import J from "./rawJson/messages.json";
 
 export type Pair = { key: string; value: string };
 export type BodyRow = { key: string; type: "string" | "number" | "boolean" | "ref"; value: string | number | boolean | null };
 export type RequestData = {
   execMachine?: "local"; apiUrl: string; apiType: string; ruleId?: string; authType?: string;
-  header?: Pair[]; receiveParams?: Pair[]; bodyFormat?: "json" | "form" | "none"; bodyFields?: BodyRow[];
+  header?: Pair[]; receiveParams?: Pair[]; bodyFormat?: "json" | "form" | "none"; bodyFields?: BodyRow[]; body?: string;
   timeoutSeconds?: number; successCode?: string; successTexts?: string[];
 };
 export const methods = ["GET", "POST", "PUT", "DELETE"];
@@ -22,9 +24,9 @@ const pairs = (rows: unknown) => rows === undefined || Array.isArray(rows) && ro
   r && text(r.key) && text(r.value) && Object.keys(r).every(k => k === "key" || k === "value"));
 
 // 不把旧版隐藏、混合格式或迁移中的请求转换成新请求。原样保留步骤和来源。
-export function requestData(step: TemplateStep): RequestData | undefined {
+export function requestData(step: TemplateStep, component = false): RequestData | undefined {
   const v = step.config;
-  if (!v || !Object.keys(v).every(k => known.includes(k)) || v.body !== undefined && v.body !== "" ||
+  if (!v || !Object.keys(v).every(k => known.includes(k)) || v.body !== undefined && !text(v.body) ||
       !text(v.apiUrl) || !text(v.apiType) || !methods.includes(v.apiType) ||
       ![undefined, "", "local"].includes(v.execMachine as string) ||
       ![undefined, "", "json", "form", "none"].includes(v.bodyFormat as string) ||
@@ -32,6 +34,8 @@ export function requestData(step: TemplateStep): RequestData | undefined {
       v.timeoutSeconds !== undefined && !Number.isFinite(v.timeoutSeconds) ||
       !pairs(v.header) || !pairs(v.receiveParams) ||
       v.successTexts !== undefined && (!Array.isArray(v.successTexts) || !v.successTexts.every(text))) return;
+  if (v.body && (component || v.apiType === "GET" || v.bodyFormat !== "json" ||
+      v.bodyFields !== undefined || jsonProblem(v.body))) return;
   if (v.bodyFields !== undefined && (!Array.isArray(v.bodyFields) || !v.bodyFields.every(r =>
     r && text(r.key) && Object.hasOwn(bodyTypes, r.type) && Object.keys(r).every(k => ["key", "value", "type"].includes(k)) &&
     (r.type === "number" ? r.value === null || Number.isFinite(r.value) :
@@ -48,12 +52,12 @@ export function references(params: TemplateParam[], aliases: Pair[] = []) {
   return Array.from(names, ([key,label]) => ({ label, value: refOf(key) }));
 }
 export function usesSensitive(data: RequestData) {
-  return protectedUrl(data.apiUrl) || secret(data.successCode ?? "") || data.successTexts?.some(secret) ||
+  return (!!data.body && jsonProblem(data.body) === L.protected) || protectedUrl(data.apiUrl) || secret(data.successCode ?? "") || data.successTexts?.some(secret) ||
     [...(data.receiveParams ?? []), ...(data.header ?? []), ...(data.bodyFields ?? [])].some(r =>
       sensitiveKey(r.key) || secret(r.key) || typeof r.value === "string" && secret(r.value));
 }
-export function protectedRequest(step: TemplateStep) {
-  const data = requestData(step);
+export function protectedRequest(step: TemplateStep, component = false) {
+  const data = requestData(step, component);
   if (!data) return step.config?.authMigrationStatus ? L.migrate : L.legacy;
   return usesSensitive(data) ? L.legacy : undefined;
 }
@@ -75,6 +79,11 @@ export function validateRequest(step: TemplateStep, index: number, data: Request
   const format = bodyFormat(data);
   if (!methods.includes(data.apiType)) add("apiType", L.badMethod);
   if (data.apiType === "GET" && format !== "none" || format === "none" && data.bodyFields?.length) add("bodyFormat", L.badFormat);
+  if (data.body) {
+    const issue = component || data.apiType === "GET" || format !== "json" || data.bodyFields !== undefined
+      ? J.mixed : jsonProblem(data.body);
+    if (issue) add("body", issue);
+  }
   for (const name of ["receiveParams", "header", "bodyFields"] as const) {
     const rows = data[name] ?? [];
     if (rows.length > (name === "bodyFields" ? 128 : 64)) add(name, L.limit);

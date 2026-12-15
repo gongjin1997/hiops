@@ -1,5 +1,5 @@
 // A04 前端代码自动检查（DESIGN.md 8.10 R1/R5/D24、评审文档 A04 第 2 条）：
-// 1. R1：业务页面不允许把 <CodeEditor 或 <Input.TextArea 绑定到 JSON/YAML 表单字段（例外清单：脚本、SQL、配置文件/容器清单、kubeconfig、只读 CodeViewer）；
+// 1. R1：业务页面不允许把 <CodeEditor 或 <Input.TextArea 绑定到 JSON/YAML 表单字段（例外清单：脚本、SQL、配置文件/容器清单、kubeconfig、只读 CodeViewer、原始请求体）；
 // 2. R5：业务代码不允许直接调用 toLocaleString / toLocaleDateString / toLocaleTimeString / toISOString 来格式化展示时间；
 // 3. D24 / deprecated：业务代码不得调用已废弃或下线的审批、激活、自定义角色、用户组、服务账号、收窄策略等接口路径。
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -80,7 +80,11 @@ for (const file of files) {
 
     // 2. R1：非白名单页面禁止将 CodeEditor 设为 json/yaml 编辑模式。
     const allowedCode = R1_CODE_EDITOR_ALLOW.some((p) => rel.startsWith(p));
-    if (!allowedCode && /<CodeEditor\b[^>]*language=\{?["'](?:json|yaml)["']\}?/.test(line)) {
+    // DESIGN 5.15、8.10 R1 的原始请求体例外。只移除该编辑器的固定 JSON 属性，同行其余内容照常检查。
+    const editorLine = rel === "apps/apiStep/rawJson/RawJson.tsx"
+      ? line.replace(/(<CodeEditor(?=\s)[^>]*?\s)language="json"(?=\s|\/?>)/g, "$1")
+      : line;
+    if (!allowedCode && /<CodeEditor\b[^>]*language=\{?["'](?:json|yaml)["']\}?/.test(editorLine)) {
       problems.push(`${at} 禁止在表单中手写 JSON/YAML 编辑器，请使用结构化控件（R1）`);
     }
 
