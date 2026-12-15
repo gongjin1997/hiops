@@ -1,13 +1,17 @@
 package catalog
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
+	"regexp"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -22,6 +26,7 @@ import (
 
 func init() {
 	registerDefinitionContracts()
+	registerModelContracts()
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "cmdb_assets_v1",
 		Schemas: map[string]any{
@@ -167,8 +172,8 @@ func (a V1API) RegisterRoutes(m *http.ServeMux) {
 	}
 	// Models
 	reg(http.MethodGet, "/models", perm.PermCMDBAssetRead, "查询环境资产模型列表", a.handleListModels)
-	reg(http.MethodPost, "/models", perm.PermCMDBModelWrite, "新建环境资产模型", a.handleUpsertModel)
-	reg(http.MethodPut, "/models/{id}", perm.PermCMDBModelWrite, "更新环境资产模型", a.handleUpsertModel)
+	register(http.MethodPost, "/models", perm.PermCMDBModelWrite, "新建环境资产模型", a.handleUpsertModel, CMDBModelRequest{}, CMDBModelResult{})
+	register(http.MethodPut, "/models/{id}", perm.PermCMDBModelWrite, "更新环境资产模型", a.handleUpsertModel, CMDBModelRequest{}, CMDBModelResult{})
 	reg(http.MethodDelete, "/models/{id}", perm.PermCMDBModelWrite, "删除环境资产模型", a.handleDeleteModel)
 
 	// Business topology
@@ -263,8 +268,263 @@ ORDER BY seq DESC LIMIT $2 OFFSET $3`, appID, pg.PageSize, pg.Offset())
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
 }
 
+const maxCMDBModelBodyBytes = 64 << 10
+
+var (
+	safeCMDBModelFieldName = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,64}$`)
+	allowedCMDBModelFields = map[string]bool{
+		"code":        true,
+		"name":        true,
+		"groupName":   true,
+		"description": true,
+	}
+)
+
+// CMDBModelRequest is the request payload for creating or updating an environment asset model (P5-24 G01/G05).
+type CMDBModelRequest struct {
+	Code        string `json:"code" label:"模型编码" desc:"环境资产模型编码，去首尾空白后不能为空，不含空字符" required:"true" minLength:"1" pattern:"\\S"`
+	Name        string `json:"name" label:"模型名称" desc:"环境资产模型显示名称，去首尾空白后不能为空，不含空字符" required:"true" minLength:"1" pattern:"\\S"`
+	GroupName   string `json:"groupName" label:"模型分组" desc:"可选资产模型分组名称；省略、为 null 或留空时默认为空字符串，保存时去除首尾空白，不含空字符"`
+	Description string `json:"description" label:"模型说明" desc:"可选资产模型说明；省略、为 null 或留空时默认为空字符串，保存时去除首尾空白，不含空字符"`
+}
+
+// CMDBModelResult is the write response returned by POST /cmdb/models and PUT /cmdb/models/{id}.
+// It preserves uniqueId alongside code for compatibility with legacy CMDB consumers.
+type CMDBModelResult struct {
+	CMDBModelRequest
+	UniqueID string `json:"uniqueId" label:"唯一模型标识" desc:"与模型编码保持一致的兼容唯一标识"`
+	CMDBDefinitionMeta
+}
+
+func registerModelContracts() {
+	schemas := map[string]any{}
+	openapi.ReflectSchema(CMDBModelRequest{}, schemas)
+	openapi.ReflectSchema(CMDBModelResult{}, schemas)
+	reqSchema := schemas["CMDBModelRequest"].(map[string]any)
+	reqSchema["additionalProperties"] = false
+	reqProps := reqSchema["properties"].(map[string]any)
+	for _, field := range []string{"groupName", "description"} {
+		pm := reqProps[field].(map[string]any)
+		pm["type"] = []string{"string", "null"}
+		pm["default"] = ""
+	}
+	resSchema := schemas["CMDBModelResult"].(map[string]any)
+	resProps := resSchema["properties"].(map[string]any)
+	resSchema["required"] = slices.Sorted(maps.Keys(resProps))
+	resProps["groupName"].(map[string]any)["description"] = "资产模型分组名称，未填写时为空字符串"
+	resProps["description"].(map[string]any)["description"] = "资产模型说明，未填写时为空字符串"
+	resProps["id"].(map[string]any)["description"] = "资产模型记录唯一编号"
+	resProps["appid"].(map[string]any)["description"] = "所属环境应用编号"
+	resProps["updatedBy"].(map[string]any)["description"] = "最近更新模型的操作者编号"
+	resProps["updatedAt"].(map[string]any)["description"] = "资产模型最近更新时间（RFC3339）"
+	resProps["updatedAt"].(map[string]any)["format"] = "date-time"
+
+	const base = "/environments/{project}/cmdb/models"
+	openapi.RegisterFragment(openapi.Fragment{
+		Name:    "cmdb_model_writes_v1",
+		Schemas: schemas,
+		Operations: map[string]openapi.OperationOverride{
+			"POST " + base: {
+				SuccessStatus:  "201",
+				RequestSchema:  "CMDBModelRequest",
+				ResponseSchema: "CMDBModelResult",
+				Description:    "在当前环境新建资产模型；code 与 name 去首尾空白后必填，groupName 与 description 省略或为 null 时默认为空字符串，回执同时保留 code 与 uniqueId 兼容字段。",
+			},
+			"PUT " + base + "/{id}": {
+				SuccessStatus:  "200",
+				RequestSchema:  "CMDBModelRequest",
+				ResponseSchema: "CMDBModelResult",
+				Description:    "按路径参数 {id} 更新当前环境资产模型（禁止覆盖系统内置或其他环境记录）；code 与 name 去首尾空白后必填，groupName 与 description 省略或为 null 时默认为空字符串，回执保留 uniqueId 兼容字段。",
+			},
+		},
+	})
+}
+
+func decodeStrictCMDBModelJSONObject(w http.ResponseWriter, r *http.Request) (map[string]json.RawMessage, map[string]bool, bool) {
+	if r.Body == nil {
+		httpx.Fail(w, http.StatusBadRequest, "请求内容无效")
+		return nil, nil, false
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxCMDBModelBodyBytes)
+	dec := json.NewDecoder(r.Body)
+	var raw json.RawMessage
+	if err := dec.Decode(&raw); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "请求内容无效")
+		return nil, nil, false
+	}
+	var extra json.RawMessage
+	if err := dec.Decode(&extra); err != io.EOF {
+		httpx.Fail(w, http.StatusBadRequest, "请求包含额外内容")
+		return nil, nil, false
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		httpx.FailField(w, "body", "请求体须为有效的 JSON 对象")
+		return nil, nil, false
+	}
+	objDec := json.NewDecoder(bytes.NewReader(trimmed))
+	tok, err := objDec.Token()
+	if err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "请求内容无效")
+		return nil, nil, false
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		httpx.FailField(w, "body", "请求体须为有效的 JSON 对象")
+		return nil, nil, false
+	}
+	fields := make(map[string]json.RawMessage)
+	dups := make(map[string]bool)
+	for objDec.More() {
+		keyTok, err := objDec.Token()
+		if err != nil {
+			httpx.Fail(w, http.StatusBadRequest, "请求内容无效")
+			return nil, nil, false
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			httpx.Fail(w, http.StatusBadRequest, "请求内容无效")
+			return nil, nil, false
+		}
+		var val json.RawMessage
+		if err := objDec.Decode(&val); err != nil {
+			httpx.Fail(w, http.StatusBadRequest, "请求内容无效")
+			return nil, nil, false
+		}
+		if _, exists := fields[key]; exists {
+			dups[key] = true
+			continue
+		}
+		fields[key] = bytes.TrimSpace(val)
+	}
+	if _, err := objDec.Token(); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "请求内容无效")
+		return nil, nil, false
+	}
+	return fields, dups, true
+}
+
+func decodeCMDBModelStringField(raw map[string]json.RawMessage, dups map[string]bool, key, label string, required bool, dst *string, fe *httpx.FieldErrors) {
+	if dups[key] {
+		fe.Add(key, "请求包含重复字段")
+		return
+	}
+	val, exists := raw[key]
+	if !exists || len(val) == 0 || bytes.Equal(val, []byte("null")) {
+		if required {
+			fe.Add(key, label+"必填")
+		}
+		return
+	}
+	var s string
+	if err := json.Unmarshal(val, &s); err != nil {
+		fe.Add(key, label+"须为字符串")
+		return
+	}
+	if strings.ContainsRune(s, 0) {
+		fe.Add(key, label+"不能包含空字符")
+		return
+	}
+	trimmed := strings.TrimSpace(s)
+	if required && trimmed == "" {
+		fe.Add(key, label+"必填")
+		return
+	}
+	*dst = trimmed
+}
+
+func rejectUnknownCMDBModelFields(raw map[string]json.RawMessage, fe *httpx.FieldErrors) {
+	var unknown []string
+	for k := range raw {
+		if !allowedCMDBModelFields[k] {
+			unknown = append(unknown, k)
+		}
+	}
+	sort.Strings(unknown)
+	unsafeAdded := false
+	for _, k := range unknown {
+		if safeCMDBModelFieldName.MatchString(k) {
+			fe.Add(k, "不支持该字段")
+			continue
+		}
+		if !unsafeAdded {
+			fe.Add("body", "请求包含不支持的字段")
+			unsafeAdded = true
+		}
+	}
+}
+
+func decodeAndValidateModelRequest(w http.ResponseWriter, r *http.Request) (CMDBModelRequest, string, int, bool) {
+	raw, dups, ok := decodeStrictCMDBModelJSONObject(w, r)
+	if !ok {
+		return CMDBModelRequest{}, "", 0, false
+	}
+	var in CMDBModelRequest
+	var fe httpx.FieldErrors
+	decodeCMDBModelStringField(raw, dups, "code", "模型编码", true, &in.Code, &fe)
+	decodeCMDBModelStringField(raw, dups, "name", "模型名称", true, &in.Name, &fe)
+	decodeCMDBModelStringField(raw, dups, "groupName", "模型分组", false, &in.GroupName, &fe)
+	decodeCMDBModelStringField(raw, dups, "description", "模型说明", false, &in.Description, &fe)
+	rejectUnknownCMDBModelFields(raw, &fe)
+
+	id := strings.TrimSpace(r.PathValue("id"))
+	if r.Method == http.MethodPut {
+		switch {
+		case id == "":
+			fe.Add("id", "记录编号必填")
+		case strings.ContainsRune(id, 0):
+			fe.Add("id", "记录编号不能包含空字符")
+		}
+	}
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
+		return CMDBModelRequest{}, "", 0, false
+	}
+	status := http.StatusOK
+	if r.Method == http.MethodPost {
+		id = store.UID()
+		status = http.StatusCreated
+	}
+	return in, id, status, true
+}
+
+func upsertCMDBModelRecord(w http.ResponseWriter, r *http.Request, envDB *sql.DB, id string, payload CMDBModelResult) bool {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return false
+	}
+	const stmt = `INSERT INTO cmdb_models AS existing (id, payload) VALUES($1, $2::jsonb)
+ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload
+ WHERE COALESCE(existing.payload->'appid','null') IN ('null','""',excluded.payload->'appid')
+ AND COALESCE(existing.payload->'appId','null') IN ('null','""',excluded.payload->'appid')
+ AND COALESCE(existing.payload->'envId','null') IN ('null','""',to_jsonb($3::text))
+ AND COALESCE(existing.payload->'environmentId','null') IN ('null','""',to_jsonb($3::text))
+ AND COALESCE(existing.payload->'projectId','null') IN ('null','""',to_jsonb($3::text))
+ AND COALESCE(existing.payload->>'appid','') <> 'cmdb_system'
+ AND COALESCE(existing.payload->'scope','null') NOT IN ('"0"'::jsonb, '0'::jsonb)`
+	result, err := envDB.ExecContext(r.Context(), stmt, id, string(raw), r.PathValue("project"))
+	if err != nil {
+		httpx.InternalError(w, err)
+		return false
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		httpx.InternalError(w, err)
+		return false
+	}
+	if n == 0 {
+		httpx.Fail(w, http.StatusNotFound, "资产模型不存在")
+		return false
+	}
+	return true
+}
+
 func (a V1API) handleUpsertModel(w http.ResponseWriter, r *http.Request) {
 	actor, ok := a.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	in, id, status, ok := decodeAndValidateModelRequest(w, r)
 	if !ok {
 		return
 	}
@@ -274,42 +534,17 @@ func (a V1API) handleUpsertModel(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	var in struct {
-		Code        string `json:"code"`
-		Name        string `json:"name"`
-		GroupName   string `json:"groupName"`
-		Description string `json:"description"`
+	payload := CMDBModelResult{
+		CMDBModelRequest: in,
+		UniqueID:         in.Code,
+		CMDBDefinitionMeta: CMDBDefinitionMeta{
+			ID:        id,
+			AppID:     appID,
+			UpdatedBy: actor.ID,
+			UpdatedAt: time.Now().UTC().Format(time.RFC3339),
+		},
 	}
-	if !httpx.DecodeLimit(w, r, &in, 64<<10) {
-		return
-	}
-	in.Code = strings.TrimSpace(in.Code)
-	in.Name = strings.TrimSpace(in.Name)
-	if in.Code == "" || in.Name == "" {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "模型编码（code）与名称（name）必填")
-		return
-	}
-	id := strings.TrimSpace(r.PathValue("id"))
-	status := http.StatusOK
-	if id == "" {
-		id = store.UID()
-		status = http.StatusCreated
-	}
-	payload := map[string]any{
-		"id":          id,
-		"uniqueId":    in.Code,
-		"code":        in.Code,
-		"name":        in.Name,
-		"groupName":   strings.TrimSpace(in.GroupName),
-		"description": strings.TrimSpace(in.Description),
-		"appid":       appID,
-		"updatedBy":   actor.ID,
-		"updatedAt":   time.Now().UTC().Format(time.RFC3339),
-	}
-	raw, _ := json.Marshal(payload)
-	if _, err := envDB.ExecContext(r.Context(), `INSERT INTO cmdb_models(id, payload) VALUES($1, $2::jsonb)
-ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload`, id, string(raw)); err != nil {
-		httpx.InternalError(w, err)
+	if !upsertCMDBModelRecord(w, r, envDB, id, payload) {
 		return
 	}
 	a.recordAudit(r.Context(), envID, actor, "cmdb.model.save", id, map[string]any{"code": in.Code, "name": in.Name})
