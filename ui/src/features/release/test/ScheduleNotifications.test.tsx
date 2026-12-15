@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import { createMemoryRouter, RouterProvider } from "react-router";
@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
+import { releaseKeys } from "../api";
 import { SchedulesPage } from "../pages/SchedulesPage";
 
 const schedule = {
@@ -18,7 +19,8 @@ const path = root + "schedules/weekly/notification-binding";
 const options = root + "notification-options?purpose=task";
 const channel = { id: "results", name: "结果通知", kind: "webhook", available: true, enabled: true };
 
-function mount(reply: (method: string) => Response, user = "owner", write = true) {
+function mount(reply: (method: string) => Response | Promise<Response>, user = "owner", write = true,
+  candidates = () => Response.json({ items: [channel] })) {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
   client.setQueryData(authKeys.me, { user: { id: user, isAdmin: user === "platform" } });
   client.setQueryData(envKeys.list, [{ id: "sample", role: user === "admin" ? "admin" : "operator" }]);
@@ -27,7 +29,7 @@ function mount(reply: (method: string) => Response, user = "owner", write = true
   const writes: { key: string | null; body: unknown }[] = [];
   const requests = vi.fn(async (url: string, init: RequestInit) => {
     if (url === root + "schedules") return Response.json([schedule]);
-    if (url === options) return Response.json({ items: [channel] });
+    if (url === options) return candidates();
     if (url !== path) throw new Error(url);
     if (init.method === "PUT") writes.push({ key: new Headers(init.headers).get("Idempotency-Key"), body: JSON.parse(String(init.body)) });
     return reply(init.method ?? "");
@@ -37,7 +39,7 @@ function mount(reply: (method: string) => Response, user = "owner", write = true
   render(<ConfigProvider theme={{ token: { motion: false } }} button={{ autoInsertSpace: false }}><App>
     <QueryClientProvider client={client}><ConfirmProvider><RouterProvider router={router} /></ConfirmProvider></QueryClientProvider>
   </App></ConfigProvider>);
-  return { writes, requests };
+  return { client, router, writes, requests };
 }
 
 async function open() {
@@ -143,5 +145,106 @@ it("冲突后重读失败不允许覆盖，重试成功才显示当前值和草�
   await d.findByText("尚未绑定通知渠道");
   expect(d.getAllByRole("checkbox", { checked: true })).toHaveLength(2);
   expect(d.getByText("覆盖保存")).toBeTruthy();
+  expect(writes).toHaveLength(1);
+});
+
+const kinds = [
+  ["webhook", "Webhook"], ["wecom", "WeCom"], ["dingtalk", "DingTalk"], ["feishu", "Feishu"],
+] as const;
+
+function candidate(kind: string) {
+  return { id: "sample-" + kind, name: "合成-" + kind, kind, enabled: true, available: true,
+    testStatus: "untested", unavailableCode: "", unavailableReason: "" };
+}
+
+it.each(kinds)("task %s 单独可选，使用绑定修订提交失败事件并回读", async (kind, label) => {
+  const item = candidate(kind);
+  const initial = { revision: 7, events: [], channelIds: [] };
+  const saved = { revision: 8, events: ["failed"], channelIds: [item.id] };
+  const { requests, writes } = mount(method => Response.json(method === "PUT" || writes.length ? saved : initial),
+    "owner", true, () => Response.json({ items: [item] }));
+  const d = await open();
+  fireEvent.mouseDown(await d.findByRole("combobox"));
+  const choice = await screen.findByText(label + " · 未测试");
+  expect(choice.parentElement?.textContent).toContain(item.name);
+  fireEvent.click(choice);
+  fireEvent.click(d.getByText("执行失败"));
+  fireEvent.click(d.getByText("保存"));
+  await d.findByText("通知设置已保存");
+  expect(d.getByText(item.name)).toBeTruthy();
+  expect(writes).toHaveLength(1);
+  expect(writes[0].body).toEqual({ ...saved, revision: 7 });
+  expect(requests.mock.calls.filter(([url]) => url === path).map(([, init]) => init.method)).toEqual(["GET", "PUT", "GET"]);
+  expect(requests.mock.calls.filter(([url]) => url !== path && !url.endsWith("/schedules")).map(([url]) => url)).toEqual([options, options]);
+});
+
+it("任务过滤失效和未知候选，保留通用旧绑定并追加机器人", async () => {
+  const valid = candidate("wecom");
+  const excluded = [
+    { enabled: false }, { available: false }, { enabled: 1 }, { available: "true" },
+    { kind: "smtp" }, { kind: "WECom" }, { kind: ["feishu"] }, { id: "" }, { id: " " }, { id: 1 },
+    { name: " " }, { name: 1 }, { name: "https://hidden.invalid" },
+  ].map((change, i) => ({ ...valid, id: "bad-" + i, name: "invalid-" + i, ...change }));
+  const saved = { ...original, revision: 4, channelIds: [channel.id, valid.id] };
+  const { client, writes } = mount(() => Response.json(writes.length ? saved : original), "owner", true,
+    () => Response.json({ items: [null, ...excluded, channel, valid] }));
+  const d = await open();
+  const field = await d.findByRole("combobox");
+  expect(d.getAllByText(channel.name).length).toBeGreaterThan(0);
+  expect(client.getQueryData(["sample", "notification-options", "task"])).toMatchObject([{ value: channel.id }, { value: valid.id }]);
+  fireEvent.mouseDown(field);
+  fireEvent.click(await screen.findByText("WeCom · 未测试"));
+  fireEvent.click(d.getByText("保存"));
+  await d.findByText("通知设置已保存");
+  expect(d.getByText(channel.name + "、" + valid.name)).toBeTruthy();
+  expect(writes).toHaveLength(1);
+  expect(writes[0].body).toEqual({ ...saved, revision: 3 });
+});
+
+it("任务机器人初始绑定为只读，非所有者不能解除或保存", async () => {
+  const item = candidate("feishu");
+  const { writes } = mount(() => Response.json({ ...original, channelIds: [item.id] }), "peer", true,
+    () => Response.json({ items: [item] }));
+  const d = await open();
+  await d.findByText(item.name);
+  expect(d.queryByRole("combobox")).toBeNull();
+  expect(d.queryByText("保存")).toBeNull();
+  expect(d.queryByText("解除绑定")).toBeNull();
+  expect(writes).toEqual([]);
+});
+
+it("同号任务切换环境后不接收原机器人绑定的迟回", async () => {
+  const item = candidate("dingtalk");
+  let finish!: (r: Response) => void;
+  const { client, router, writes } = mount(() => new Promise<Response>(resolve => { finish = resolve; }),
+    "owner", true, () => Response.json({ items: [item] }));
+  client.setQueryData(authKeys.navigation("other"), { permissions: [] });
+  client.setQueryData(releaseKeys.schedules("other"), [{ ...schedule, name: "乙区任务" }]);
+  await open();
+  await act(async () => router.navigate("/other"));
+  await screen.findByText("乙区任务");
+  await act(async () => finish(Response.json({ ...original, channelIds: [item.id] })));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByText(item.name)).toBeNull();
+  expect(writes).toEqual([]);
+});
+
+it("任务机器人冲突重读后，确认覆盖前失去写权限不再提交", async () => {
+  const item = candidate("dingtalk");
+  let revision = 3;
+  const { client, writes } = mount(method => {
+    if (method === "PUT") { revision++; return new Response(null, { status: 409 }); }
+    return Response.json({ ...original, revision, channelIds: [item.id] });
+  }, "owner", true, () => Response.json({ items: [item] }));
+  const d = await open();
+  fireEvent.click(await d.findByText("执行失败"));
+  fireEvent.click(d.getByText("保存"));
+  fireEvent.click(await d.findByText("覆盖保存"));
+  const confirm = await screen.findByText("确认覆盖当前通知设置？");
+  await act(async () => { client.setQueryData(authKeys.navigation("sample"), { permissions: ["flow.workflow:read"] }); });
+  await screen.findByText(/需要定时任务写权限/);
+  expect(confirm.isConnected).toBe(false);
+  expect(screen.queryByText("覆盖保存")).toBeNull();
+  await waitFor(() => expect(screen.getAllByRole("dialog")).toHaveLength(1));
   expect(writes).toHaveLength(1);
 });

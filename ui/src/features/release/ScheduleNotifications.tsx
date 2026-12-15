@@ -6,7 +6,7 @@ import { CopyText } from "@/components/Display/Display";
 import { Descriptions } from "@/components/Info/Info";
 import { Sub, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
-import { useConfirm } from "@/components/Overlay/Confirm";
+import { ConfirmProvider, useConfirm } from "@/components/Overlay/Confirm";
 import { FormModal, useUnsavedGuard } from "@/components/Overlay/Forms";
 import { msg } from "@/i18n";
 import { envApi } from "@/lib/env";
@@ -17,6 +17,9 @@ import N from "./notificationMessages.json";
 
 const events = [{ value: "succeeded", label: N.succeeded }, { value: "failed", label: N.failed }];
 const C = msg.common;
+const channelTypes = new Map([
+  ["webhook", "Webhook"], ["wecom", "WeCom"], ["dingtalk", "DingTalk"], ["feishu", "Feishu"],
+]);
 
 const sameSelection = (a: Binding, b: Binding) =>
   a.channelIds.length === b.channelIds.length && a.channelIds.every((id) => b.channelIds.includes(id)) &&
@@ -28,9 +31,11 @@ async function channels(env: string, signal: AbortSignal) {
   const response = await api.get<NotificationOptions>(envApi(env, "/notification-options"), { query: { purpose: "task" }, signal });
   if (!Array.isArray(response?.items)) throw new Error(N.readError);
   return response.items
-    .filter((c) => c?.kind === "webhook" && c.enabled === true && c.available === true &&
-      typeof c.id === "string" && c.id && typeof c.name === "string" && c.name.trim() && !/:\/\//.test(c.name))
-    .map(({ id, name, testStatus }) => ({ value: id, label: name, status: N.tests[testStatus] ?? N.tests.unknown }));
+    .filter((c) => channelTypes.has(c?.kind) && c.enabled === true && c.available === true &&
+      typeof c.id === "string" && c.id.trim() && typeof c.name === "string" && c.name.trim() && !/:\/\//.test(c.name))
+    .map(({ id, name, kind, testStatus }) => ({
+      value: id, label: name, channelType: channelTypes.get(kind), status: N.tests[testStatus] ?? N.tests.unknown,
+    }));
 }
 
 function binding(value: Binding) {
@@ -64,6 +69,7 @@ function useChannels(env: string, enabled = true) {
 export function useScheduleNotifications(env: string, enabled: boolean, rows: ScheduleRecord[] | undefined, canEdit: (row: ScheduleRecord) => boolean) {
   const [id, select] = useState<string>();
   const row = rows?.find((item) => item.id === id);
+  const editable = !!row && canEdit(row);
   const options = useChannels(env, enabled);
   const refresh = () => { if (enabled) void options.refetch(); };
   const available = enabled && options.isSuccess && options.isFetchedAfterMount && !!options.data?.length;
@@ -74,8 +80,10 @@ export function useScheduleNotifications(env: string, enabled: boolean, rows: Sc
     },
     feedback: enabled && !row && (options.isLoading ? <span role="status">{N.loading}</span> :
       options.isError && status(options.error) !== 404 && problem(options.error, refresh)),
-    dialog: enabled && row && <BindingDialog key={row.id} env={env} row={row} editable={canEdit(row)}
-      close={() => select(undefined)} />,
+    // A pending overwrite confirmation belongs to this object and edit permission only.
+    dialog: enabled && row && <ConfirmProvider key={JSON.stringify([env, row.id, editable])}>
+      <BindingDialog env={env} row={row} editable={editable} close={() => select(undefined)} />
+    </ConfirmProvider>,
   };
 }
 
@@ -181,7 +189,7 @@ function BindingDialog({ env, row, editable, close }: {
         <Form layout="vertical" disabled={pending}>
           <Form.Item label={N.channels} required={!unlink} help={channelError} validateStatus={channelError ? "error" : undefined}>
             <Select mode="multiple" aria-label={N.channels} autoFocus placeholder={N.choose} showSearch={{ optionFilterProp: "label" }}
-              options={items} optionRender={({ data }) => <><span>{data.label}</span> <Sub>Webhook{C.titleSep}{data.status}</Sub></>}
+              options={items} optionRender={({ data }) => <><span>{data.label}</span> <Sub>{data.channelType}{C.titleSep}{data.status}</Sub></>}
               labelRender={({ value: id }) => names.get(String(id)) ?? N.unavailable}
               value={value.channelIds} onChange={(channelIds) => change({ ...value, channelIds })} />
           </Form.Item>
