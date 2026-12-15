@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"slices"
@@ -182,8 +183,8 @@ func (a V1API) RegisterRoutes(m *http.ServeMux) {
 
 	// Config Center items, history & encrypted reveal
 	reg(http.MethodGet, "/config-center/items", perm.PermConfigItemRead, "查询配置中心配置项（密文自动脱敏）", a.handleListItems)
-	reg(http.MethodPost, "/config-center/items", perm.PermConfigItemWrite, "新建配置项并写入不可变版本历史", a.handleUpsertItem)
-	reg(http.MethodPut, "/config-center/items/{id}", perm.PermConfigItemWrite, "更新配置项并写入不可变版本历史", a.handleUpsertItem)
+	register(http.MethodPost, "/config-center/items", perm.PermConfigItemWrite, "新建配置项并写入不可变版本历史", a.handleUpsertItem, ConfigItemCreateRequest{}, ConfigItemWriteResponse{})
+	register(http.MethodPut, "/config-center/items/{id}", perm.PermConfigItemWrite, "更新配置项并写入不可变版本历史", a.handleUpsertItem, ConfigItemUpdateRequest{}, ConfigItemWriteResponse{})
 	reg(http.MethodDelete, "/config-center/items/{id}", perm.PermConfigItemWrite, "删除配置项", a.handleDeleteItem)
 	reg(http.MethodGet, "/config-center/items/{id}/history", perm.PermConfigItemRead, "查询配置项历史修订记录", a.handleListItemHistory)
 	reg(http.MethodPost, "/config-center/items/{id}/reveal", perm.PermConfigItemReveal, "按权限解密查看单个敏感配置项明文并写审计", a.handleRevealItem)
@@ -582,6 +583,116 @@ func itemWriteError(w http.ResponseWriter, err error) {
 	}
 }
 
+// The two requests share one wire representation. Their defaults differ when
+// sensitive or metadata are absent on an update.
+type configItemWriteInput struct {
+	LabelID     *string `json:"labelId" label:"标签编号" desc:"首尾去空白后最多 128 个字符。空字符串选择默认标签，省略或 null 时创建用默认标签，更新保留原标签。"`
+	Key         string  `json:"key" label:"配置项键名" required:"true" minLength:"1" pattern:"\\S" desc:"必填，首尾去空白后最多 256 个字符。"`
+	Name        *string `json:"name" label:"配置项名称" minLength:"1" pattern:"\\S" desc:"传入时首尾去空白后为 1 至 256 个字符。省略或 null 时保留原自定义名称，否则跟随键名。"`
+	Type        *string `json:"type" label:"配置项类型" desc:"忽略大小写及首尾空白。普通项支持 string、json、hosts，敏感项支持 pwd。省略或 null 时创建使用对应默认类型，更新按原元数据和敏感状态确定。"`
+	Value       string  `json:"value" label:"配置项值" desc:"普通项省略或 null 时写入空字符串。敏感项在敏感值为空时兼容从此字段取值，不回传原值。"`
+	SecretValue string  `json:"secretValue" label:"敏感配置项值" writeOnly:"true" desc:"仅用于敏感项。省略或 null 按空字符串处理。更新仍为敏感项且两个值均为空时保留原值。"`
+	Sensitive   *bool   `json:"sensitive" label:"是否敏感" desc:"创建时省略或 null 按普通项处理，更新时保留原敏感状态。"`
+	Description string  `json:"description" label:"说明" desc:"首尾去空白，省略或 null 时保存为空字符串。"`
+}
+
+type ConfigItemCreateRequest configItemWriteInput
+type ConfigItemUpdateRequest configItemWriteInput
+
+// Only the sanitized write projection is returned. The type may be an
+// existing legacy string, so the input type restrictions do not apply here.
+type ConfigItemWriteResponse struct {
+	ID          string `json:"id" label:"配置项编号"`
+	ParamsID    string `json:"paramsId" label:"参数编号"`
+	LabelID     string `json:"labelId" label:"标签编号"`
+	ConfID      string `json:"confId" label:"配置标签编号"`
+	Key         string `json:"key" label:"配置项键名"`
+	Name        string `json:"name" label:"配置项名称"`
+	Type        string `json:"type" label:"配置项类型"`
+	Sensitive   bool   `json:"sensitive" label:"是否敏感"`
+	Value       string `json:"value" label:"配置项值" desc:"敏感项固定返回空字符串。"`
+	HasValue    bool   `json:"hasValue" label:"是否已设置"`
+	Description string `json:"description" label:"说明"`
+	AppID       string `json:"appId" label:"应用编号"`
+	UpdatedBy   string `json:"updatedBy" label:"更新人编号"`
+	UpdatedAt   string `json:"updatedAt" label:"更新时间"`
+}
+
+func init() {
+	schemas := map[string]any{}
+	for _, model := range []any{ConfigItemCreateRequest{}, ConfigItemUpdateRequest{}, ConfigItemWriteResponse{}} {
+		openapi.ReflectSchema(model, schemas)
+	}
+	describeConfigItemInput(schemas["ConfigItemCreateRequest"].(map[string]any), true)
+	describeConfigItemInput(schemas["ConfigItemUpdateRequest"].(map[string]any), false)
+	response := schemas["ConfigItemWriteResponse"].(map[string]any)
+	fields := response["properties"].(map[string]any)
+	response["required"] = slices.Sorted(maps.Keys(fields))
+	response["additionalProperties"] = false
+	response["if"] = configItemSensitivity(true)
+	response["then"] = map[string]any{"properties": map[string]any{"value": map[string]any{"const": ""}}}
+	fields["updatedAt"].(map[string]any)["format"] = "date-time"
+	const base = "/environments/{project}/config-center/items"
+	const result = "ConfigItemWriteResponse"
+	openapi.RegisterFragment(openapi.Fragment{
+		Name:    "config_item_writes",
+		Schemas: schemas,
+		Operations: map[string]openapi.OperationOverride{
+			"POST " + base:          {RequestSchema: "ConfigItemCreateRequest", ResponseSchema: result, SuccessStatus: "201"},
+			"PUT " + base + "/{id}": {RequestSchema: "ConfigItemUpdateRequest", ResponseSchema: result},
+		},
+	})
+}
+
+func configItemSensitivity(value bool) map[string]any {
+	return map[string]any{
+		"required":   []string{"sensitive"},
+		"properties": map[string]any{"sensitive": map[string]any{"const": value}},
+	}
+}
+
+func describeConfigItemInput(schema map[string]any, create bool) {
+	schema["additionalProperties"] = false
+	props := schema["properties"].(map[string]any)
+	field := func(key string) map[string]any { return props[key].(map[string]any) }
+	for _, name := range []string{"labelId", "name", "type", "value", "secretValue", "description", "sensitive"} {
+		p := field(name)
+		p["type"] = []string{p["type"].(string), "null"}
+	}
+	// Match forbidden characters only in strings. A bare negated pattern
+	// would also exclude null under JSON Schema 2020-12.
+	for _, key := range []string{"value", "secretValue", "description"} {
+		field(key)["not"] = map[string]any{"type": "string", "pattern": `\u0000`}
+	}
+	for _, key := range []string{"key", "name", "type", "labelId"} {
+		field(key)["not"] = map[string]any{"type": "string", "pattern": `[\u0000-\u001f\u007f]`}
+	}
+	// The handler limits the trimmed text. Padded strings at the exact
+	// character limit must also pass schema validation.
+	for key, maxLen := range map[string]int{"key": maxConfigItemKeyLen, "name": maxConfigItemNameLen, "labelId": maxConfigItemLabelIDLen} {
+		field(key)["anyOf"] = []any{
+			map[string]any{"maxLength": maxLen},
+			map[string]any{"pattern": fmt.Sprintf(`^\s*(\S[\s\S]{0,%d}\s*)?$`, maxLen-1)},
+		}
+	}
+	// The wire form accepts mixed case and whitespace before normalization.
+	const ordinary = `[Ss][Tt][Rr][Ii][Nn][Gg]|[Jj][Ss][Oo][Nn]|[Hh][Oo][Ss][Tt][Ss]`
+	const password = `[Pp][Ww][Dd]`
+	typeRule := func(pattern string) map[string]any {
+		return map[string]any{"properties": map[string]any{"type": map[string]any{"pattern": `^\s*(?:` + pattern + `)\s*$`}}}
+	}
+	field("type")["pattern"] = `^\s*(?:` + ordinary + "|" + password + `)\s*$`
+	schema["if"] = configItemSensitivity(true)
+	schema["then"] = typeRule(password)
+	if create {
+		field("sensitive")["default"] = false
+		schema["else"] = typeRule(ordinary)
+	} else {
+		// With no explicit flag, only the locked row determines the type family.
+		schema["else"] = map[string]any{"if": configItemSensitivity(false), "then": typeRule(ordinary)}
+	}
+}
+
 func (a V1API) handleUpsertItem(w http.ResponseWriter, r *http.Request) {
 	actor, ok := a.ProjectAuth(w, r, "operator")
 	if !ok {
@@ -593,16 +704,7 @@ func (a V1API) handleUpsertItem(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	var in struct {
-		LabelID     *string `json:"labelId"`
-		Key         string  `json:"key"`
-		Name        *string `json:"name"`
-		Type        *string `json:"type"`
-		Value       string  `json:"value"`
-		SecretValue string  `json:"secretValue"`
-		Sensitive   *bool   `json:"sensitive"`
-		Description string  `json:"description"`
-	}
+	var in configItemWriteInput
 	if !httpx.DecodeLimit(w, r, &in, 64<<10) {
 		return
 	}
@@ -826,7 +928,11 @@ func (a V1API) handleUpsertItem(w http.ResponseWriter, r *http.Request) {
 		if plain != "" {
 			sealed, serr := keyring.SealCredential(a.CredentialKey, "config_item/"+envID+"/"+id, plain)
 			if serr != nil {
-				httpx.Fail(w, http.StatusUnprocessableEntity, "加密敏感配置项失败")
+				field := "secretValue"
+				if in.SecretValue == "" {
+					field = "value"
+				}
+				httpx.FailField(w, field, "加密敏感配置项失败")
 				return
 			}
 			doc["secretEncB64"] = base64.StdEncoding.EncodeToString(sealed)

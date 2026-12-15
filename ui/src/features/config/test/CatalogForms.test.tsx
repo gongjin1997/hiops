@@ -1,0 +1,278 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { App, ConfigProvider } from "antd";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { msg } from "@/i18n";
+import { authKeys } from "@/lib/auth";
+import { envKeys } from "@/lib/env";
+import { catalogRow, labelBody, masterBody } from "../catalogForms";
+import T from "../catalogMessages.json";
+import { ConfigCenterPage } from "../pages/ConfigCenterPage";
+import { MasterDataPage } from "../pages/MasterDataPage";
+
+const root = "/api/v1/environments/a";
+const labels = root + "/config-center/labels";
+const master = root + "/master-data";
+const parent = { id: "p", sourceType: "company", sourceName: "演示企业" };
+const node = { id: "n/1", sourceType: "custom", sourceName: "演示类别", sourceParentId: "p", code: "A1", description: "原说明" };
+const labelWrite = "config.item:write";
+const masterWrite = "config.masterdata:write";
+const id = "req_34567890abcdefabcdef1234";
+const nav = (environmentId: string, permissions = [labelWrite, masterWrite]) =>
+  ({ environmentId, permissions: ["config.item:read", ...permissions] });
+const failure = (status: number, details: object = {}) =>
+  Response.json({ error: { code: status === 422 ? "VALIDATION_FAILED" : "ERROR", message: "private-value", details } }, { status });
+const invalid = (...names: string[]) => failure(422, { fields: names.map(field => ({ field, message: "private-value" })) });
+const ok = (key = "created") => Response.json({ id: key }, { status: key === node.id ? 200 : 201 });
+
+let client: QueryClient;
+const unexpected: string[] = [];
+beforeEach(() => {
+  client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  const style = window.getComputedStyle.bind(window);
+  vi.spyOn(window, "getComputedStyle").mockImplementation(el => style(el));
+});
+afterEach(() => {
+  cleanup();
+  client.clear();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  expect(unexpected.splice(0)).toEqual([]);
+});
+
+function mount(page: "labels" | "master", replies: Array<Response | Promise<Response>> = [],
+  access = nav("a"), rows: unknown[] = [parent, node]) {
+  client.setQueryData(authKeys.me, { user: { id: "demo", subjectType: "user" } });
+  client.setQueryData(authKeys.bootstrap, { site: { timezone: "Asia/Shanghai" } });
+  client.setQueryData(envKeys.list, [{ id: "a" }, { id: "b" }]);
+  client.setQueryData(authKeys.navigation("a"), access);
+  client.setQueryData(authKeys.navigation("b"), nav("b"));
+  const writes: { url: string; method: string; body: unknown }[] = [];
+  const reads: string[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    const method = init.method;
+    const path = url.replace("/environments/b/", "/environments/a/");
+    if (method === "GET") {
+      reads.push(url);
+      if (path === labels) return Response.json({ items: [{ id: "l", name: "演示标签" }] });
+      if (path === root + "/config-center/items") return Response.json({ items: [] });
+      if (path === root + "/settings") return Response.json({ environments: [{ slug: "dev", name: "研发目标" }] });
+      if (path === master) return Response.json({ items: rows });
+    }
+    if (replies.length && ((method === "POST" && [labels, master].includes(url)) ||
+      (method === "PUT" && url === master + "/n%2F1"))) {
+      writes.push({ url, method, body: JSON.parse(String(init.body)) });
+      return replies.shift();
+    }
+    unexpected.push(method + " " + url);
+    return failure(400);
+  });
+  const router = createMemoryRouter([{ path: "/:env", element: page === "labels" ? <ConfigCenterPage /> : <MasterDataPage /> }],
+    { initialEntries: ["/a"] });
+  render(<ConfigProvider button={{ autoInsertSpace: false }} theme={{ token: { motion: false } }}>
+    <App><QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider></App>
+  </ConfigProvider>);
+  return { writes, reads, router };
+}
+
+async function open(action: "新建标签" | "新建企业" | "编辑" | "复制" | "新增子数据") {
+  const label = action === "新建标签";
+  if (action === "编辑" || action === "复制" || action === "新增子数据") {
+    const row = within((await screen.findByText(action === "新增子数据" ? parent.sourceName : node.sourceName)).closest("tr")!);
+    fireEvent.click(row.getByText(action));
+  } else fireEvent.click(await screen.findByText(action));
+  const dialog = await screen.findByRole("dialog");
+  const modal = within(dialog);
+  const field = (name: string) => dialog.querySelector<HTMLInputElement>("#" + name)!;
+  const fill = (name: string, value: string) => fireEvent.change(field(name), { target: { value } });
+  const submit = () => fireEvent.click(modal.getByText(label ? "创建" : "保存"));
+  return { modal, field, fill, submit, name: label ? "name" : "sourceName" };
+}
+
+it("可选 unknown 仅收窄为文本，兼容空值，不强转对象", () => {
+  expect(labelBody({ name: " 组 ", environment: {}, description: null })).toEqual({ name: "组", environment: "", description: "" });
+  expect(masterBody({ sourceName: " A ", sourceType: "自定义", parentId: false, code: 0, description: [] }))
+    .toEqual({ sourceName: "A", sourceType: "自定义", parentId: "", code: "", description: "" });
+});
+
+it.each(["company", "tenant", "security_area", "security_zone", "custom"])("编辑 %s 仅改名称，保留类型和原串", sourceType => {
+  const old = catalogRow({ ...node, sourceType, code: " A ", description: "原值 " });
+  const body = masterBody({ sourceType: "region", sourceName: "新名称" }, old);
+  expect(body).toEqual({ sourceType, sourceName: "新名称", parentId: "p", code: " A ", description: "原值 " });
+});
+
+it.each(["", null, undefined])("明确清空可选值 %# 不回填旧上级", value => {
+  const body = masterBody({ sourceType: node.sourceType, sourceName: "更名", parentId: value, code: value, description: value }, catalogRow(node));
+  expect(body).toEqual({ sourceType: node.sourceType, sourceName: "更名", parentId: "", code: "", description: "" });
+});
+
+it.each(["新建标签", "新建企业", "复制", "编辑", "新增子数据"] as const)("%s 保稿、首错与重提", async action => {
+  const label = action === "新建标签";
+  const edit = action === "编辑";
+  const { writes, reads } = mount(label ? "labels" : "master", [
+    invalid("description", "internal-name", label ? "name" : "sourceName"), ok(edit ? node.id : undefined),
+  ]);
+  const { field, fill, name, modal, submit } = await open(action);
+  if (action === "复制") {
+    expect(field(name).value).toBe(node.sourceName + msg.config.masterData.copySuffix);
+    expect(field("code").value).toBe("");
+    expect(field("description").value).toBe(node.description);
+  }
+  fill(name, "新名称");
+  submit();
+  await modal.findByText(T.fields.description);
+  await modal.findByText(T.hidden);
+  await waitFor(() => expect(document.activeElement === field(name)).toBe(true));
+  expect(field(name).getAttribute("aria-invalid")).toBe("true");
+  expect(field(name).value).toBe("新名称");
+  expect(document.body.textContent).not.toContain("private-");
+  expect(document.body.textContent).not.toContain("internal-name");
+  fill(name, " 修改后 ");
+  await waitFor(() => expect(field(name).hasAttribute("aria-invalid")).toBe(false));
+  submit();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(writes).toHaveLength(2);
+  const child = action === "新增子数据";
+  const fresh = action === "新建企业";
+  const body = label ? { name: "修改后", environment: "", description: "" } : {
+    sourceName: "修改后", sourceType: child ? "region" : fresh ? "enterprise" : "custom",
+    parentId: fresh ? "" : "p", code: edit ? node.code : "", description: child || fresh ? "" : node.description,
+  };
+  expect(writes[1]).toEqual({ url: label ? labels : edit ? master + "/n%2F1" : master, method: edit ? "PUT" : "POST", body });
+  expect(reads.filter(url => url === (label ? labels : master))).toHaveLength(2);
+});
+
+it.each(["新建标签", "编辑"] as const)("%s 只改名称时不重聚焦，重提只显示新一轮错误", async action => {
+  const label = action === "新建标签";
+  const { writes } = mount(label ? "labels" : "master", [
+    invalid(label ? "environment" : "code", "description", label ? "name" : "sourceName"),
+    failure(500, { requestId: id }), invalid("description"),
+  ]);
+  const { modal, name, fill, field, submit } = await open(action);
+  fill(name, "新内容");
+  submit();
+  await modal.findByText(T.fields.description);
+  await waitFor(() => expect(document.activeElement === field(name)).toBe(true));
+  fill(name, "改后");
+  expect(document.activeElement === field(name)).toBe(true);
+  if (label) expect(modal.queryByText(msg.config.groups.environmentHint)).toBeNull();
+  submit();
+  await modal.findByText(msg.common.errors.copyRequestId);
+  await waitFor(() => expect(modal.queryByText(T.fields.description)).toBeNull());
+  expect(field(label ? "environment" : "code").hasAttribute("aria-invalid")).toBe(false);
+  submit();
+  await modal.findByText(T.fields.description);
+  await waitFor(() => expect(document.activeElement === field("description")).toBe(true));
+  expect(modal.queryByText(msg.common.errors.copyRequestId)).toBeNull();
+  expect(writes).toHaveLength(3);
+});
+
+it("多字段中层级和上级固定时改聚焦编码，保留可见提示", async () => {
+  const { writes } = mount("master", [invalid("sourceType", "parentId", "code")]);
+  const { modal, field, fill, submit } = await open("新增子数据");
+  fill("sourceName", "区域");
+  submit();
+  await modal.findByText(T.hidden);
+  await waitFor(() => expect(document.activeElement === field("code")).toBe(true));
+  expect(field("parentId").disabled).toBe(true);
+  expect(writes).toHaveLength(1);
+});
+
+it("上级只有旧别名且不在候选中时仍保留，编码和说明可主动清空", async () => {
+  const { writes } = mount("master", [ok(node.id)], nav("a"), [{ ...node, sourceParentId: "unlisted-id" }]);
+  const { modal, fill, submit } = await open("编辑");
+  expect(modal.getByText(T.currentParent)).toBeTruthy();
+  expect(document.body.textContent).not.toContain("unlisted-id");
+  fill("code", "");
+  fill("description", "");
+  submit();
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].body).toEqual({ parentId: "unlisted-id", sourceName: node.sourceName, sourceType: node.sourceType, code: "", description: "" });
+});
+
+it("类型异常的旧值不会静默写空", async () => {
+  mount("master", [], nav("a"), [{ ...node, code: { private: "private-value" } }]);
+  const { modal } = await open("编辑");
+  expect(modal.getByText(T.original)).toBeTruthy();
+  expect(modal.queryByText("保存")).toBeNull();
+  expect(document.body.textContent).not.toContain("private-value");
+});
+
+it.each(["新建标签", "编辑"] as const)("%s 键盘复制完整请求编号，不会误重提", async action => {
+  const user = userEvent.setup();
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.spyOn(navigator, "clipboard", "get").mockReturnValue({ writeText } as unknown as Clipboard);
+  const { writes } = mount(action === "编辑" ? "master" : "labels", [failure(500, { requestId: id })]);
+  const { modal, fill, field, name, submit } = await open(action);
+  fill(name, "保留名称");
+  submit();
+  const button = await modal.findByRole("button", { name: msg.common.errors.copyRequestId });
+  await waitFor(() => expect(document.activeElement === button.closest("[tabindex='-1']")).toBe(true));
+  await user.tab();
+  expect(document.activeElement === button).toBe(true);
+  await user.keyboard("{Enter}");
+  expect(writeText.mock.calls).toEqual([[id]]);
+  expect(field(name).value).toBe("保留名称");
+  expect(writes).toHaveLength(1);
+});
+
+it.each([
+  [400, T.invalid], [403, T.denied], [404, T.missing], [409, T.conflict],
+  [422, T.invalid], [500, msg.common.errors.internal],
+] as const)("非字段错误 %i 展示安全内容", async (status, notice) => {
+  mount("master", [failure(status)]);
+  const { modal, fill, field, name, submit } = await open("编辑");
+  fill(name, "保留名称");
+  submit();
+  await modal.findByText(notice);
+  expect(field(name).value).toBe("保留名称");
+  expect(document.body.textContent).not.toContain("private-value");
+  expect(modal.queryByText("保存") === null).toBe(status === 403 || status === 404);
+});
+
+it.each(["labels", "master"] as const)("%s 只读、另一种写权限及错环境无入口", async page => {
+  const access = nav("a", [page === "labels" ? masterWrite : labelWrite]);
+  mount(page, [], access);
+  await screen.findByText(page === "labels" ? "演示标签" : node.sourceName);
+  const create = page === "labels" ? "新建标签" : "新建企业";
+  expect(screen.queryByText(create)).toBeNull();
+  await act(async () => { client.setQueryData(authKeys.navigation("a"), nav("b")); });
+  expect(screen.queryByText(create)).toBeNull();
+});
+
+it.each(["新建标签", "编辑"] as const)("%s 提交中切换环境，同号迟回不干扰新表单", async action => {
+  let done!: (r: Response) => void;
+  const { router, writes, reads } = mount(action === "编辑" ? "master" : "labels", [new Promise<Response>(resolve => { done = resolve; })]);
+  const old = await open(action);
+  old.fill(old.name, "旧稿");
+  old.submit();
+  await waitFor(() => expect(old.field(old.name).disabled).toBe(true));
+  old.submit();
+  await act(async () => { await router.navigate("/b"); });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const fresh = await open(action);
+  fresh.fill(fresh.name, "新稿");
+  await act(async () => { done(action === "编辑" ? ok(node.id) : invalid("name")); });
+  expect(fresh.field(fresh.name).value).toBe("新稿");
+  expect(fresh.field(fresh.name).hasAttribute("aria-invalid")).toBe(false);
+  expect(writes).toHaveLength(1);
+  expect(reads.filter(url => url === (action === "编辑" ? master : labels))).toHaveLength(1);
+  expect(screen.queryByText(msg.config.masterData.saved)).toBeNull();
+});
+
+it.each(["permission", "user"] as const)("编辑时 %s 变更，移除旧确认和草稿", async kind => {
+  mount("master");
+  const old = await open("编辑");
+  old.fill(old.name, "未保存");
+  fireEvent.click(old.modal.getByText(msg.common.cancel));
+  await screen.findByText(msg.common.leave);
+  await act(async () => {
+    if (kind === "permission") client.setQueryData(authKeys.navigation("a"), nav("a", []));
+    else client.setQueryData(authKeys.me, { user: { id: "other" } });
+  });
+  await waitFor(() => expect(screen.queryAllByRole("dialog")).toHaveLength(0));
+  if (kind === "permission") expect(screen.queryByText("编辑")).toBeNull();
+  else expect((await open("编辑")).field("sourceName").value).toBe(node.sourceName);
+});

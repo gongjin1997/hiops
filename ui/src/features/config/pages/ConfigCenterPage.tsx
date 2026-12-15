@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { Button, Form, Input, Select, Switch } from "antd";
 import { ClipboardPaste, Eye, EyeOff, Plus } from "lucide-react";
+import type { ConfigLabelCreateRequest } from "@/api/schema";
 import { msg } from "@/i18n";
 import { Pane, SplitCard } from "@/components/Card/Card";
 import { SideList } from "@/components/SideList/SideList";
@@ -13,6 +14,7 @@ import { DataTable, NameLink, RowActions, type Column, TIME_WIDTH } from "@/comp
 import { Mono, Person, Time } from "@/components/Display/Display";
 import { HStack, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
+import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { FormDrawer, FormModal } from "@/components/Overlay/Forms";
 import { Tag } from "@/components/Status/Status";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
@@ -29,6 +31,8 @@ import {
   type ConfigItemInput,
   type ConfigLabel,
 } from "../api";
+import { labelBody, useCatalogEditor, useCatalogSave } from "../catalogForms";
+import F from "../catalogMessages.json";
 import { compact, parseKeyValueLines, useDeleteConfirm, useEnvAccess, type ParsedKV } from "../util";
 import s from "../config.module.css";
 
@@ -43,7 +47,7 @@ export function ConfigCenterPage({ tab }: { tab?: "items" | "groups" }) {
   const labels = useConfigLabels(env);
   const items = useConfigItems(env);
   const confirmDelete = useDeleteConfirm();
-  const [labelModal, setLabelModal] = useState(false);
+  const label = useCatalogEditor<true>(env, "config.item:write");
   const [itemDrawer, setItemDrawer] = useState<{ item?: ConfigItem } | null>(null);
   const [pasteOpen, setPasteOpen] = useState(false);
   const [revealed, setRevealed] = useState<Record<string, string>>({});
@@ -214,7 +218,7 @@ export function ConfigCenterPage({ tab }: { tab?: "items" | "groups" }) {
           ]}
           selected={selectedLabel}
           onSelect={(k) => list.setFilter("label", k === ALL_LABEL ? undefined : k)}
-          create={canWrite ? { label: T.groups.create, onClick: () => setLabelModal(true) } : undefined}
+          create={label.allowed ? { label: T.groups.create, onClick: () => label.show(true) } : undefined}
         />
       </Pane>
 
@@ -256,8 +260,8 @@ export function ConfigCenterPage({ tab }: { tab?: "items" | "groups" }) {
         />
       </Pane>
 
-      {canWrite && labelModal && (
-        <CreateLabelModal env={env} onClose={() => setLabelModal(false)} />
+      {label.current && (
+        <ConfirmProvider><CreateLabelModal env={env} onClose={label.close} /></ConfirmProvider>
       )}
       {canWrite && itemDrawer && (
         <ItemDrawer
@@ -282,26 +286,25 @@ export function ConfigCenterPage({ tab }: { tab?: "items" | "groups" }) {
 }
 
 function CreateLabelModal({ env, onClose }: { env: string; onClose: () => void }) {
-  const [form] = Form.useForm<{ name: string; environment?: string; description?: string }>();
-  const [dirty, setDirty] = useState(false);
+  const [form] = Form.useForm<ConfigLabelCreateRequest>();
   const targets = useDeployTargets(env);
-  const create = useAction(
-    (v: { name: string; environment?: string; description?: string }) =>
-      configApi.createLabel(env, { name: v.name.trim(), environment: v.environment ?? "", description: (v.description ?? "").trim() }),
-    { success: T.groups.created, invalidate: [configKeys.labels(env)], errorToast: false, onSuccess: onClose },
-  );
+  const write = useCatalogSave({
+    form, editable: ["name", "environment", "description"], save: v => configApi.createLabel(env, labelBody(v)),
+    queryKey: configKeys.labels(env), success: T.groups.created, onClose,
+  });
   return (
-    <FormModal open title={T.groups.formTitle} onClose={onClose} onSubmit={() => form.submit()}
-      submitting={create.isPending} submitText={T.itemForm.create} error={create.error ? errorText(create.error) : undefined} dirty={dirty}>
-      <Form form={form} layout="vertical" onFinish={(v) => create.mutate(v)} onValuesChange={() => setDirty(true)}>
+    <FormModal open title={T.groups.formTitle} submitText={T.itemForm.create} {...write.modal}>
+      <Form layout="vertical" {...write.formProps}>
         <Form.Item name="name" label={T.groups.name} rules={[{ required: true, whitespace: true, message: T.groups.nameRequired }]}>
-          <Input maxLength={128} autoFocus />
+          <Input maxLength={128} autoFocus onPressEnter={write.enter} />
         </Form.Item>
-        <Form.Item name="environment" label={T.groups.environment} extra={T.groups.environmentHint}>
+        <Form.Item name="environment" label={T.groups.environment}
+          extra={write.hasError("environment") ? undefined : targets.error ? F.targetError : T.groups.environmentHint}>
           <Select
             allowClear
             loading={targets.isLoading}
-            options={(targets.data?.environments ?? []).map((t) => ({ value: t.slug, label: t.name || t.slug }))}
+            options={(targets.data?.environments ?? []).flatMap(t =>
+              typeof t.slug === "string" && t.slug ? [{ value: t.slug, label: t.name || t.slug }] : [])}
           />
         </Form.Item>
         <Form.Item name="description" label={T.groups.description}>
