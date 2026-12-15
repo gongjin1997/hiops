@@ -1,4 +1,4 @@
-// 运维总览（DESIGN.md 7.2，P8）：四张统计卡 + 左宽右窄两列（待我处理、最近工程 / 近 14 天趋势、节点健康蜂窝图）。
+// 运维总览（DESIGN.md 7.2，P8）：四张统计卡 + 左宽右窄两列（待我处理、最近工程与部署 / 近 14 天趋势、节点健康蜂窝图）。
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { Button, Skeleton } from "antd";
@@ -13,6 +13,7 @@ import { StatRow, StatTile, Trend } from "@/components/Info/Info";
 import { StageBar } from "@/components/Progress/Progress";
 import { EmptyState, ErrorState, ForbiddenState } from "@/components/States/States";
 import { StatusDot } from "@/components/Status/Status";
+import { RecentCard } from "../RecentCard";
 import { AttentionCard, AttentionTile, useAttention } from "../AttentionCard";
 import { useMe, usePermissions } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
@@ -70,7 +71,8 @@ export function HomePage() {
   const canHosts = perms.has("cmdb.asset:read");
   const canHostsWrite = perms.has("cmdb.asset:write");
   const canExecRead = perms.has("ops.record:read");
-  const actor = useMe().data?.user?.id ?? "";
+  const me = useMe();
+  const actor = me.data?.user?.id ?? "";
 
   const overview = useExecutionOverview(env, canObserve);
   const projects = useHomeProjects(env, canDelivery);
@@ -206,24 +208,13 @@ export function HomePage() {
         <div className={s.col}>
           <AttentionCard key={attention.scope} model={attention} />
 
-          <Card fill>
-            <CardHead
-              title={H.projects.title}
-              extra={
-                canDelivery && (
-                  <Link to={envHref(env, "delivery/projects")} className={s.link}>
-                    {H.projects.viewAll}
-                  </Link>
-                )
-              }
-              line
-            />
+          <RecentCard env={env} actor={me.error ? "" : actor} canDelivery={canDelivery}>
             <DataTable<HomeProject>
               inset
               noFoot
               rowKey={(r) => r.id}
               columns={projectCols}
-              data={(projects.data ?? []).slice(0, 8)}
+              data={canDelivery ? (projects.data ?? []).slice(0, 8) : []}
               query={projects}
               empty={{
                 title: H.projects.emptyTitle,
@@ -235,7 +226,7 @@ export function HomePage() {
                 ) : undefined,
               }}
             />
-          </Card>
+          </RecentCard>
         </div>
 
         <div className={s.col}>
