@@ -6,12 +6,13 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"net/url"
 	"os"
 	"strings"
 	"testing"
 
-	_ "github.com/lib/pq"
+	"github.com/lib/pq"
 )
 
 // DatabaseEnv names the variable that points tests at a PostgreSQL server.
@@ -52,6 +53,9 @@ func PostgresDSN(t testing.TB) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		if err := DropEnvironmentSchemas(admin, schema); err != nil {
+			t.Error(err)
+		}
 		if _, err := admin.Exec("DROP SCHEMA " + schema + " CASCADE"); err != nil {
 			t.Error(err)
 		}
@@ -67,4 +71,43 @@ func PostgresDSN(t testing.TB) string {
 	q.Set("search_path", schema)
 	u.RawQuery = q.Encode()
 	return u.String()
+}
+
+// DropEnvironmentSchemas drops the environment schemas registered in the
+// env_storages table of the given test schema. app.New and every created
+// environment add one beside the test schema, so dropping only the test
+// schema leaves them behind: the database grows by tens of megabytes per
+// test and later tests in it get slower. Call it before dropping schema.
+func DropEnvironmentSchemas(admin *sql.DB, schema string) error {
+	rows, err := admin.Query(`SELECT namespace FROM ` + pq.QuoteIdentifier(schema) + `.env_storages`)
+	var pqErr *pq.Error
+	if errors.As(err, &pqErr) && (pqErr.Code == "42P01" || pqErr.Code == "3F000") {
+		return nil // the test never created the control tables
+	}
+	if err != nil {
+		return err
+	}
+	var namespaces []string
+	for rows.Next() {
+		var ns string
+		if err := rows.Scan(&ns); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if strings.HasPrefix(ns, "env_") || strings.Contains(ns, "_env_") {
+			namespaces = append(namespaces, ns)
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, ns := range namespaces {
+		if _, err := admin.Exec("DROP SCHEMA IF EXISTS " + pq.QuoteIdentifier(ns) + " CASCADE"); err != nil {
+			return err
+		}
+	}
+	return nil
 }

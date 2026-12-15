@@ -30,6 +30,7 @@ import (
 
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/deploy/contract"
+	"hiops/internal/testkit"
 )
 
 func openIsolatedTestDB(t *testing.T) (*sql.DB, string) {
@@ -65,6 +66,7 @@ func openIsolatedTestDB(t *testing.T) (*sql.DB, string) {
 	}
 	t.Cleanup(func() {
 		db.Close()
+		_ = testkit.DropEnvironmentSchemas(adminDB, schema)
 		_, _ = adminDB.Exec("DROP SCHEMA IF EXISTS " + pq.QuoteIdentifier(schema) + " CASCADE")
 		adminDB.Close()
 	})

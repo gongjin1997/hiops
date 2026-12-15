@@ -1,46 +1,93 @@
 name: CI
 
+# 改了代码才跑。只改 Markdown 文档或 docs 下截图的推送，只跑 docs.yml 里的禁用词和 DESIGN.md 检查。
+# docs/交付清单格式.md 例外：kitting 的测试读它，改了要跑。docs/design/mockups/tokens.css 等其他文件照常触发。
+# 不要再用 [skip ci]：GitHub 只看一次推送的最后一个提交，会把同一批的代码提交一起跳过。
 on:
   push:
     branches: [main]
+    paths:
+      - "**"
+      - "!**.md"
+      - "!docs/**.png"
+      - "docs/交付清单格式.md"
   pull_request:
     branches: [main]
+    paths:
+      - "**"
+      - "!**.md"
+      - "!docs/**.png"
+      - "docs/交付清单格式.md"
 
 permissions:
   contents: read
 
+# 同一分支又有新推送时，取消还在跑的旧运行。
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  ci:
+  checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
-      - uses: actions/setup-node@v4
+      - name: Install golangci-lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.11.4
+          install-only: true
+      - name: Layout, API types, Go build, vet, static checks and CI script tests
+        run: ./scripts/ci --only checks
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: ui/package-lock.json
       - name: Install UI dependencies
         run: npm ci --prefix ui
-      - name: Install golangci-lint
-        run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.4
-      - name: Run repository CI gate
-        run: ./scripts/ci
+      - name: Frontend lint, tests, build and embedded dist check
+        run: ./scripts/ci --only frontend
+
+  # Go 测试按 scripts/ci_go_timings.json 记录的耗时分成 3 片，每片自己起临时 PostgreSQL 和 Registry。
+  go-test:
+    name: go-test (${{ matrix.shard }}/3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Go unit and PostgreSQL integration tests
+        run: ./scripts/ci --only go-test --shard ${{ matrix.shard }}/3
 
   vulncheck:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
       - name: Run govulncheck
         run: |
-          go install golang.org/x/vuln/cmd/govulncheck@latest
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           govulncheck ./...

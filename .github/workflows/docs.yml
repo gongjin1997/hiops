@@ -1,0 +1,28 @@
+name: Docs
+
+# 每次推送都跑，约一分钟：禁用词和 DESIGN.md 接口核对。只改文档的推送靠它把关，主 CI 不跑。
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Forbidden terms and DESIGN.md API check
+        run: ./scripts/ci --only docs

@@ -26,6 +26,7 @@ import (
 	"hiops/internal/keyring"
 	"hiops/internal/keyring/rotate"
 	"hiops/internal/store"
+	"hiops/internal/testkit"
 )
 
 func isolatedSchemaDSN(t *testing.T) (string, *sql.DB, string) {
@@ -48,6 +49,7 @@ func isolatedSchemaDSN(t *testing.T) (string, *sql.DB, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		_ = testkit.DropEnvironmentSchemas(adminDB, schema)
 		_, _ = adminDB.Exec("DROP SCHEMA IF EXISTS " + schema + " CASCADE")
 	})
 

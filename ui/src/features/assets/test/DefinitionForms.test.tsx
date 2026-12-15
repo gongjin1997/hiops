@@ -170,7 +170,10 @@ it.each(cases)("$page 编辑=$edit 内部错误只提供短号和完整编号复
   expect(name.value).toBe("working");
   expect(document.body.textContent).not.toContain(req);
   clean();
-  button(msg.common.errors.copyRequestId).focus();
+  // 表单出错后会把焦点移到错误提示上；先等它移完，否则按键可能落到提示上而不是复制按钮。
+  const copy = button(msg.common.errors.copyRequestId);
+  await waitFor(() => expect(document.activeElement).toBe(copy.closest("[tabindex='-1']")));
+  copy.focus();
   await user.keyboard("{Enter}");
   expect(writeText).toHaveBeenCalledWith(req);
   expect(writes).toHaveLength(1);
