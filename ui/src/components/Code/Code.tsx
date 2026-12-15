@@ -1,10 +1,11 @@
 // 代码编辑、只读代码、对比、代码块（DESIGN.md 5.28）。CodeMirror 按需加载，不进主包。
-import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { App } from "antd";
 import { Copy, Maximize, Minimize } from "lucide-react";
 import { msg } from "@/i18n";
 import { IconButton } from "@/components/IconButton/IconButton";
 import type { CodeLanguage } from "./languages";
+import M from "./resizeMessages.json";
 import s from "./code.module.css";
 
 const EditorImpl = lazy(() => import("./CodeEditorImpl"));
@@ -39,23 +40,95 @@ interface EditorProps {
   readOnly?: boolean;
 }
 
-function Frame({ children, readOnly, fill, language, text }: { children: ReactNode; readOnly?: boolean; fill?: boolean; language: CodeLanguage; text: string }) {
+type FrameProps = Pick<EditorProps, "readOnly" | "fill" | "language" | "ariaLabel"> & {
+  children: ReactNode;
+  text: string;
+  minHeight: number;
+};
+
+function Frame({ children, readOnly, fill, language, text, ariaLabel, minHeight }: FrameProps) {
   const [full, setFull] = useState(false);
+  const [resized, setResized] = useState<number>();
+  const editorId = useId();
+  const adjustable = !readOnly && !fill && !full;
+  const height = Math.max(minHeight, resized ?? minHeight);
+  const drag = useRef<{ id: number; y: number; height: number } | null>(null);
+  useEffect(() => {
+    if (!adjustable) drag.current = null;
+  }, [adjustable]);
   const copy = useCopy();
   useEffect(() => {
     if (!full) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setFull(false);
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && setFull(false);
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [full]);
   return (
-    <div className={[s.box, readOnly ? s.readonly : "", fill ? s.fill : "", full ? s.full : ""].join(" ")}>
+    <div
+      className={[s.box, readOnly ? s.readonly : "", fill ? s.fill : "", full ? s.full : "", adjustable ? s.adjustable : ""].join(" ")}
+      onKeyDown={(e) => {
+        // 抽屉中的 Esc 先交给查找栏和全屏编辑器，避免一并关闭抽屉。
+        if (full && e.key === "Escape") {
+          e.stopPropagation();
+          if (!e.defaultPrevented) setFull(false);
+        }
+      }}
+    >
       <div className={s.tools}>
         <span className={s.lang}>{LANG_NAME[language]}</span>
         <IconButton size="sm" label={msg.common.copy} icon={<Copy size={14} aria-hidden />} onClick={() => void copy(text)} />
         <IconButton size="sm" label={full ? msg.common.exitFullscreen : msg.common.fullscreen} icon={full ? <Minimize size={14} aria-hidden /> : <Maximize size={14} aria-hidden />} onClick={() => setFull((v) => !v)} />
       </div>
-      <div className={s.editor}>{children}</div>
+      <div id={editorId} className={s.editor} style={adjustable ? { height } : undefined}>{children}</div>
+      {adjustable && (
+        <div
+          className={s.resize}
+          role="separator"
+          tabIndex={0}
+          aria-label={ariaLabel + " · " + M.resize}
+          aria-controls={editorId}
+          aria-orientation="horizontal"
+          aria-valuemin={minHeight}
+          aria-valuenow={height}
+          aria-valuetext={height + M.unit}
+          title={M.hint}
+          onPointerDown={(e) => {
+            if (e.button !== 0 || drag.current) return;
+            e.preventDefault();
+            e.currentTarget.setPointerCapture(e.pointerId);
+            e.currentTarget.focus({ preventScroll: true });
+            drag.current = { id: e.pointerId, y: e.clientY, height };
+          }}
+          onPointerMove={(e) => {
+            const start = drag.current;
+            if (start?.id !== e.pointerId) return;
+            setResized(Math.max(minHeight, Math.round(start.height + e.clientY - start.y)));
+          }}
+          onPointerUp={(e) => {
+            if (drag.current?.id === e.pointerId) drag.current = null;
+          }}
+          onLostPointerCapture={(e) => {
+            if (drag.current?.id === e.pointerId) drag.current = null;
+          }}
+          onPointerCancel={(e) => {
+            if (drag.current?.id !== e.pointerId) return;
+            setResized(drag.current.height);
+            drag.current = null;
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && drag.current) {
+              e.stopPropagation();
+              setResized(drag.current.height);
+              e.currentTarget.releasePointerCapture(drag.current.id);
+              drag.current = null;
+            } else if (!drag.current && ["ArrowUp", "ArrowDown", "Home"].includes(e.key)) {
+              e.preventDefault();
+              const next = height + (e.key === "ArrowDown" ? 20 : -20);
+              setResized(e.key === "Home" ? undefined : Math.max(minHeight, next));
+            }
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -63,10 +136,10 @@ function Frame({ children, readOnly, fill, language, text }: { children: ReactNo
 /** 代码编辑器：Shell、Python、YAML、JSON、SQL 高亮；查找；JSON 和 YAML 的语法错误画波浪线；Ctrl / ⌘ + S 保存。 */
 export function CodeEditor({ value, onChange, language, placeholder, ariaLabel, minHeight = 240, fill, onSave, readOnly }: EditorProps) {
   return (
-    <Frame readOnly={readOnly} fill={fill} language={language} text={value}>
+    <Frame readOnly={readOnly} fill={fill} language={language} text={value} ariaLabel={ariaLabel} minHeight={minHeight}>
       <Suspense fallback={<div className={s.skeleton} style={{ minHeight }} />}>
         <EditorImpl value={value} onChange={onChange} language={language} readOnly={readOnly} placeholder={placeholder ?? msg.common.codePlaceholder}
-          ariaLabel={ariaLabel} minHeight={minHeight} onSave={onSave} />
+          ariaLabel={ariaLabel} minHeight={fill || readOnly ? minHeight : 0} onSave={onSave} />
       </Suspense>
     </Frame>
   );
