@@ -1,10 +1,15 @@
 package workflow_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"hiops/internal/app"
+	"hiops/internal/openapi"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -332,4 +337,294 @@ spec:
 	if stayIt := itemBySvc["svc-stay"]; stayIt.Action != workflow.ActionSkip || len(stayIt.DiffCategories) != 0 {
 		t.Fatalf("B14: expected svc-stay action=skip, got %s", stayIt.Action)
 	}
+}
+
+// P6-04. Per-item template version and digest snapshots in the persisted plan.
+func snapshotVersion(t *testing.T, h *sampleproduct.ClusterHarness, productVersion string, docs map[string]string, container bool) version.ProductVersion {
+	t.Helper()
+	var services, artifacts, scripts []map[string]any
+	files := map[string]string{}
+	for _, name := range []string{"web", "api", "legacy", "mixed", "invalid"} {
+		doc, ok := docs[name]
+		if !ok {
+			continue
+		}
+		ref := "tpl-" + name
+		path := "/" + ref + ".json"
+		files[path] = doc
+		artifacts = append(artifacts, map[string]any{
+			"id": "art-" + ref, "type": "file", "name": ref + ".json", "service_name": name,
+			"version": "8.8.8", "path": path, "size": len(doc), "checksum_sha256": sha256Hex(doc),
+		})
+		services = append(services, map[string]any{
+			"name": name, "app": "snap", "tier": "M2", "deployMode": "template", "templateRef": ref,
+			"artifactRefs": []string{"art-" + ref}, "defaultReplicas": 1, "deployTimeoutSeconds": 120,
+		})
+		body := "#!/bin/sh\n# synthetic " + name + "\nexit 0\n"
+		files["/"+name+".sh"] = body
+		scripts = append(scripts, map[string]any{
+			"name": "snap-" + name, "service": name, "action": "install", "type": "shell", "path": "/" + name + ".sh", "sha256": sha256Hex(body),
+		})
+	}
+	if container {
+		services = append(services, map[string]any{"name": "worker", "app": "snap", "tier": "M3", "deployMode": "container", "containerManifest": "/worker.yaml", "defaultReplicas": 1, "deployTimeoutSeconds": 120})
+		files["/worker.yaml"] = `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+spec:
+  selector:
+    matchLabels: {app: worker}
+  template:
+    metadata:
+      labels: {app: worker}
+    spec:
+      containers:
+        - name: worker
+          image: registry.invalid/worker:1.0.0
+`
+	}
+	path := writeManifestFixture(t, h.KitRoot, "snap/"+productVersion, map[string]any{
+		"formatVersion": 2, "product": "snap", "version": productVersion, "name": "逐项快照",
+		"services": services, "artifactory": artifacts, "scripts": scripts,
+	}, files)
+	var pv version.ProductVersion
+	h.API("POST", "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": path}, 201, &pv)
+	return pv
+}
+
+func snapshotPath(h *sampleproduct.ClusterHarness) string {
+	return "/api/v1/environments/" + h.EnvID
+}
+
+func snapshotPlan(t *testing.T, h *sampleproduct.ClusterHarness, pv version.ProductVersion) (string, workflow.DeliveryPlan) {
+	t.Helper()
+	var bindings []map[string]any
+	for _, sv := range pv.Services {
+		b := map[string]any{"serviceName": sv.Name, "replicas": 1}
+		if sv.DeployMode != "container" {
+			b["hosts"] = []string{"synthetic-host"}
+			b["targetEnvironment"] = "staging"
+		}
+		bindings = append(bindings, b)
+	}
+	base := snapshotPath(h)
+	h.API("PUT", base+"/site/plan", map[string]any{"product": pv.Product, "versionId": pv.ID, "bindings": bindings}, 200, nil)
+	for _, sv := range pv.Services {
+		if sv.DeployMode != "container" {
+			continue
+		}
+		path := base + "/k8s/manifests/" + sv.Name + "/revisions"
+		var revisions struct{ Items []k8s.ManifestRevision }
+		h.API("GET", path, nil, 200, &revisions)
+		if len(revisions.Items) != 1 {
+			t.Fatal("expected a single proposal")
+		}
+		h.API("POST", path+"/"+revisions.Items[0].ID+"/adopt", map[string]any{}, 200, nil)
+	}
+	var proj workflow.Project
+	h.API("POST", base+"/delivery/projects", map[string]any{
+		"name": "snapshot-" + pv.Version, "product": pv.Product, "scenario": workflow.ScenarioDeploy, "targetVersionId": pv.ID,
+	}, 201, &proj)
+	path := base + "/delivery/projects/" + proj.ID
+	var plan workflow.DeliveryPlan
+	h.API("POST", path+"/plan", map[string]any{}, 200, &plan)
+	return path, plan
+}
+
+func snapshotReopen(t *testing.T, h *sampleproduct.ClusterHarness, path string, plan workflow.DeliveryPlan) {
+	t.Helper()
+	var stored workflow.DeliveryPlan
+	var project workflow.Project
+	h.API("GET", path+"/plan", nil, 200, &stored)
+	h.API("GET", path, nil, 200, &project)
+	if stored.PlanDigest != plan.PlanDigest || project.PlanDigest != plan.PlanDigest || len(stored.Items) != len(plan.Items) || len(project.PlanItems) != len(plan.Items) {
+		t.Fatal("digest or plan item count changed")
+	}
+	for _, want := range plan.Items {
+		for _, items := range [][]workflow.PlanItem{stored.Items, project.PlanItems} {
+			got := findPlanItem(t, items, want.ServiceName, want.TargetKey)
+			if got.ID != want.ID || got.TemplateRef != want.TemplateRef || got.TemplateVersion != want.TemplateVersion || got.ArtifactDigest != want.ArtifactDigest || got.RenderDigest != want.RenderDigest {
+				t.Fatalf("reopened snapshot differs for %s", want.ServiceName)
+			}
+		}
+	}
+}
+
+func TestPlanSnapshotGenerateReopenPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	pv := snapshotVersion(t, h, "7.9.0", map[string]string{
+		"web":     `{"amVersion":"1.2.0","steps":[]}`,
+		"api":     `{"version":"2.1.0","amVersion":"2.1.0"}`,
+		"legacy":  `{"steps":[{"version":"nested"}]}`,
+		"mixed":   `{"version":"v1","amVersion":"v2"}`,
+		"invalid": `{"version":123}`,
+	}, false)
+	path, plan := snapshotPlan(t, h, pv)
+	// Compute with the same JSONB representation as the planner. The
+	// import HTTP response re-encodes raw documents.
+	storedPV, err := h.Server.ProductVersionService().GetVersionForEnv(t.Context(), h.EnvID, pv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digests := version.ComputeServiceComponentDigests(storedPV)
+	if len(plan.Items) != 5 {
+		t.Fatal("incomplete plan")
+	}
+	for _, it := range plan.Items {
+		want := map[string]string{"web": "1.2.0", "api": "2.1.0"}[it.ServiceName]
+		if it.TemplateVersion != want || it.TemplateRef != "tpl-"+it.ServiceName || it.ArtifactDigest == "" || it.ArtifactDigest != digests[it.ServiceName].Combined || it.RenderDigest != "" {
+			t.Fatalf("wrong source for %s, version match=%t digest match=%t", it.ServiceName, it.TemplateVersion == want, it.ArtifactDigest == digests[it.ServiceName].Combined)
+		}
+		var persisted string
+		if err := h.DB.QueryRow(`SELECT template_version FROM delivery_v2_plan_items WHERE env_id=$1 AND project_id=$2 AND id=$3`, h.EnvID, plan.ProjectID, it.ID).Scan(&persisted); err != nil || persisted != want {
+			t.Fatal("snapshot not stored")
+		}
+	}
+	snapshotReopen(t, h, path, plan)
+	// The HTTP projection omits empty spec maps. Use the persisted items
+	// exactly as the frozen-plan check does.
+	saved, err := h.Server.WorkflowService().GetPlan(t.Context(), h.EnvID, plan.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if workflow.ComputePlanDigest(plan.Product, plan.Scenario, plan.TargetVersionID, saved.Items) != plan.PlanDigest {
+		t.Fatal("persisted input digest differs")
+	}
+	copyItems := append([]workflow.PlanItem(nil), saved.Items...)
+	copyItems[0].TemplateVersion = "other"
+	if workflow.ComputePlanDigest(plan.Product, plan.Scenario, plan.TargetVersionID, copyItems) != plan.PlanDigest {
+		t.Fatal("preview metadata changed execution digest")
+	}
+	planExec(t, h.DB, `UPDATE delivery_v2_projects SET plan_frozen=true WHERE id=$1`, plan.ProjectID)
+	doWFRequest(t, h, "POST", path+"/plan", map[string]any{}, 409)
+	// Simulate later source drift and a historic success. Read paths must
+	// never refill the plan from the changed source document.
+	planExec(t, h.DB, `UPDATE delivery_version_services SET template_doc='{"version":"v-new"}' WHERE version_id=$1 AND service_name IN ('web','api')`, pv.ID)
+	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET execution_status='succeeded' WHERE project_id=$1 AND service_name='web'`, plan.ProjectID)
+	snapshotReopen(t, h, path, plan)
+	var next workflow.DeliveryPlan
+	h.API("POST", path+"/actions/replan", map[string]any{}, 200, &next)
+	web := findPlanItem(t, next.Items, "web", "synthetic-host")
+	api := findPlanItem(t, next.Items, "api", "synthetic-host")
+	if web.ID != findPlanItem(t, plan.Items, "web", "synthetic-host").ID || web.TemplateVersion != "1.2.0" || api.TemplateVersion != "v-new" || next.Frozen {
+		t.Fatal("replan changed successful history or lost fresh snapshot")
+	}
+	snapshotReopen(t, h, path, next)
+	t.Log("evidence 5 host rows from immutable templates, both GET paths, frozen 409, replan retained success and refreshed pending")
+}
+
+func TestPlanSnapshotOldRowAndAccessPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	pv := snapshotVersion(t, h, "2.0.0", map[string]string{"web": `{"version":"saved"}`}, false)
+	path, plan := snapshotPlan(t, h, pv)
+	if len(plan.Items) != 1 || plan.Items[0].TemplateVersion != "saved" {
+		t.Fatal("expected explicit template version")
+	}
+	// Apply the additive DDL to a private fixture representing a pre-181 table.
+	tx, err := h.DB.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(`CREATE TEMP TABLE delivery_v2_plan_items(id text PRIMARY KEY); INSERT INTO delivery_v2_plan_items VALUES ('old')`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err = tx.Exec(workflow.PlanTemplateVersionSchema); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var old string
+	if err = tx.QueryRow(`SELECT template_version FROM delivery_v2_plan_items WHERE id='old'`).Scan(&old); err != nil || old != "" {
+		t.Fatal("unexpected old-row backfill")
+	}
+	if err = tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET template_version='',artifact_digest='',render_digest='' WHERE project_id=$1`, plan.ProjectID)
+	member, uid := loginWorkflowUser(t, h, "snapshot-read")
+	role := "/api/v1/system/environments/" + h.EnvID + "/members/" + uid
+	h.API("PUT", role, map[string]string{"level": "read"}, 200, nil)
+	for _, suffix := range []string{"", "/plan"} {
+		raw := doWFRequest(t, member, "GET", path+suffix, nil, 200)
+		for _, key := range []string{"templateVersion", "artifactDigest", "renderDigest"} {
+			if bytes.Contains(raw, []byte(`"`+key+`":`)) {
+				t.Fatalf("historic record gained %s", key)
+			}
+		}
+		doWFRequest(t, h, "GET", strings.Replace(path, snapshotPath(h), "/api/v1/environments/main", 1)+suffix, nil, 404)
+	}
+	doWFRequest(t, member, "POST", path+"/plan", map[string]any{}, 403)
+	h.API("DELETE", role, nil, 200, nil)
+	for _, suffix := range []string{"", "/plan"} {
+		doWFRequest(t, member, "GET", path+suffix, nil, 404)
+	}
+	t.Log("evidence old rows empty, no lookup fallback, read-only 200, write 403, cross-env and revoked 404")
+}
+
+func TestPlanSnapshotContainerPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	h.AllowLocalOutbound()
+	cluster := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.URL.Path != "/version" {
+			t.Error("unexpected cluster operation")
+			w.WriteHeader(403)
+			return
+		}
+		_, _ = w.Write([]byte(`{"major":"1","minor":"30"}`))
+	}))
+	defer cluster.Close()
+	base := snapshotPath(h)
+	h.API("PUT", base+"/integrations/k8s_cluster", map[string]any{"enabled": true, "config": map[string]any{"apiServer": cluster.URL, "namespace": "snap"}, "credentials": map[string]any{"bearerToken": "synthetic-fixture"}}, 200, nil)
+	h.API("POST", base+"/integrations/k8s_cluster/test", map[string]any{}, 200, nil)
+	pv := snapshotVersion(t, h, "2.0.0", map[string]string{"web": `{"amVersion":"v1"}`}, true)
+	path, plan := snapshotPlan(t, h, pv)
+	it := findPlanItem(t, plan.Items, "worker", "container:worker")
+	if it.RenderDigest == "" || it.ArtifactDigest != it.RenderDigest || it.TemplateVersion != "" || it.ManifestRevisionID == "" {
+		t.Fatal("unexpected container render or template source")
+	}
+	snapshotReopen(t, h, path, plan)
+	t.Log("evidence adopted local manifest, container artifactDigest == renderDigest, no template version or deployment")
+}
+
+func TestPlanSnapshotContracts(t *testing.T) {
+	doc := app.CollectOpenAPIDocument()
+	found := 0
+	for name, schema := range doc.Components.Schemas {
+		if name != "PlanItem" && name != "WorkflowPlanItem" {
+			continue
+		}
+		found++
+		obj := schema.(map[string]any)
+		fields := obj["properties"].(map[string]any)
+		required, _ := json.Marshal(obj["required"])
+		for _, key := range []string{"templateVersion", "artifactDigest", "renderDigest"} {
+			if fields[key] == nil || fields[key].(map[string]any)["type"] != "string" || bytes.Contains(required, []byte(key)) {
+				t.Fatalf("%s.%s should be an optional string", name, key)
+			}
+		}
+	}
+	if found == 0 || !strings.Contains(openapi.GenerateTypeScript(doc), "templateVersion?: string;") {
+		t.Fatal("missing plan schema")
+	}
+	if typ, ok := reflect.TypeOf(workflow.PlanItem{}).FieldByName("TemplateVersion"); !ok || typ.Tag.Get("json") != "templateVersion,omitempty" {
+		t.Fatal("missing optional preview field")
+	}
+}
+
+func TestPlanSnapshotPerItemVersionPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	prev := snapshotVersion(t, h, "1.0.0", map[string]string{"web": `{"amVersion":"old-template"}`}, false)
+	target := snapshotVersion(t, h, "2.0.0", map[string]string{"web": `{"amVersion":"new-template"}`}, false)
+	planExec(t, h.DB, `INSERT INTO delivery_live_inventory(env_id,service_name,target_key,product,version,version_id,template_version)
+ VALUES($1,'web','retired-host',$2,$3,$4,'unrelated-live-value')`, h.EnvID, prev.Product, prev.Version, prev.ID)
+	path, plan := snapshotPlan(t, h, target)
+	install := findPlanItem(t, plan.Items, "web", "synthetic-host")
+	remove := findPlanItem(t, plan.Items, "web", "retired-host")
+	if install.TemplateVersion != "new-template" || remove.Action != workflow.ActionRemove || remove.ToVersionID != prev.ID || remove.TemplateVersion != "old-template" {
+		t.Fatal("plan mixed product, inventory and per-instance template versions")
+	}
+	snapshotReopen(t, h, path, plan)
+	t.Log("evidence same service and reference, two source versions, removal kept its own source")
 }

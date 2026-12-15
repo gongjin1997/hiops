@@ -314,3 +314,9 @@ END $$;
 const DropPausePointsSchema = `
 ALTER TABLE delivery_v2_projects DROP COLUMN IF EXISTS pause_after_services;
 `
+
+// PlanTemplateVersionSchema preserves the preview value at plan creation.
+// Existing rows have no verified snapshot and stay empty.
+const PlanTemplateVersionSchema = `
+ALTER TABLE delivery_v2_plan_items ADD COLUMN IF NOT EXISTS template_version text NOT NULL DEFAULT '';
+`

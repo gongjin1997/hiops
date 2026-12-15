@@ -1,0 +1,63 @@
+import { ChevronDown, ChevronRight } from "lucide-react";
+import type { DataTableProps } from "@/components/DataTable/DataTable";
+import { CopyText, Mono } from "@/components/Display/Display";
+import { IconButton } from "@/components/IconButton/IconButton";
+import { Descriptions } from "@/components/Info/Info";
+import { msg } from "@/i18n";
+import type { PlanRow } from "../util";
+import M from "./planItemMessages.json";
+
+const valueOf = (v?: string) => (typeof v === "string" ? v.trim() : "");
+const missing = (applicable = true) => <span className="hi-muted">{applicable ? M.unknown : M.notApplicable}</span>;
+const identity = (row: PlanRow) => [row.seq, row.serviceName, row.target].filter(Boolean).join(" · ");
+
+// 只取当前计划行的快照。历史计划不能用当前模板、产品版本或总计划摘要补值。
+function PlanItemDetails({ row }: { row: PlanRow }) {
+  const template = valueOf(row.templateVersion);
+  const artifact = valueOf(row.artifactDigest);
+  const render = valueOf(row.renderDigest);
+  const container = row.targetKind === "container" || row.deployMode === "container";
+  const nonContainer = !container && ["host", "database", "external"].includes(row.targetKind);
+  const usesTemplate = !!valueOf(row.templateRef) || !["container", "release", "none"].includes(row.deployMode);
+
+  return (
+    <div role="group" aria-label={M.detail + " · " + identity(row)}>
+      <Descriptions
+        items={[
+          {
+            label: M.sequence,
+            value: (
+              <Mono>
+                {row.seq} · {row.tier}
+              </Mono>
+            ),
+          },
+          { label: M.template, value: template ? <Mono>{template}</Mono> : missing(usesTemplate) },
+          {
+            label: msg.delivery.precheck.planCols.artifact,
+            value: artifact ? <CopyText value={artifact} /> : missing(),
+          },
+          {
+            label: M.renderDigest,
+            value: nonContainer ? missing(false) : render ? <CopyText value={render} /> : missing(),
+          },
+        ]}
+      />
+      {container && render && artifact === render && <p className="hi-hint">{M.sameRender}</p>}
+    </div>
+  );
+}
+
+export const planItemExpansion: DataTableProps<PlanRow>["expandable"] = {
+  columnWidth: 48,
+  expandIcon: ({ expanded, record, onExpand }) => (
+    <IconButton
+      size="sm"
+      label={(expanded ? M.hide : M.show) + " · " + identity(record)}
+      aria-expanded={!!expanded}
+      icon={expanded ? <ChevronDown size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}
+      onClick={(e) => onExpand(record, e)}
+    />
+  ),
+  expandedRowRender: (row) => <PlanItemDetails row={row} />,
+};

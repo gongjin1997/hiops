@@ -256,6 +256,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 178, Name: "按环境与功能选用对象存储并冻结收集文件位置", DDL: filestore.Schema, PerEnvironment: false},
 		{Version: 179, Name: "按环境登记和撤销文件收集目录授权", DDL: opscollect.DirectorySchema, PerEnvironment: false},
 		{Version: 180, Name: "通知事件快照与群机器人投递", DDL: notification.SnapshotSchema, PerEnvironment: false},
+		{Version: 181, Name: "交付计划逐项保存模板版本快照", DDL: workflow.PlanTemplateVersionSchema, PerEnvironment: false},
 	}
 }
 

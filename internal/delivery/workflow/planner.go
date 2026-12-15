@@ -704,7 +704,66 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 			Violations: violations,
 		}
 	}
+	snapshotPlanTemplates(proj, items, verCache)
 	return items, targetPV, nil
+}
+
+// Bind only after rollback and removal have selected their per-instance
+// versions. Use the environment-scoped documents already loaded by the planner.
+func snapshotPlanTemplates(proj Project, items []PlanItem, versions map[string]version.ProductVersion) {
+	type key struct{ id, version, service, ref string }
+	rows := make(map[key][]int)
+	for i, it := range items {
+		if it.ToVersionID == "" || strings.TrimSpace(it.TemplateRef) == "" || it.TargetKind == "container" {
+			continue
+		}
+		k := key{it.ToVersionID, it.ToVersion, it.ServiceName, it.TemplateRef}
+		rows[k] = append(rows[k], i)
+	}
+	for _, pv := range versions {
+		if pv.Product != proj.Product || (pv.Scope != version.ScopePlatform && pv.EnvID != proj.EnvID) {
+			continue
+		}
+		for _, sv := range pv.Services {
+			indices := rows[key{pv.ID, pv.Version, sv.Name, sv.TemplateRef}]
+			if len(indices) == 0 || sv.DeployMode != "template" {
+				continue
+			}
+			value := planTemplateVersion(sv.TemplateDoc)
+			for _, i := range indices {
+				items[i].TemplateVersion = value
+			}
+		}
+	}
+}
+
+// Imported templates use amVersion or version. A missing or ambiguous
+// document must never inherit a product version or a live template revision.
+func planTemplateVersion(raw json.RawMessage) string {
+	var doc map[string]json.RawMessage
+	if json.Unmarshal(raw, &doc) != nil {
+		return ""
+	}
+	var result string
+	for _, field := range []string{"amVersion", "version"} {
+		v, ok := doc[field]
+		if !ok {
+			continue
+		}
+		var value string
+		if json.Unmarshal(v, &value) != nil {
+			return ""
+		}
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
+		}
+		if result != "" && result != value {
+			return ""
+		}
+		result = value
+	}
+	return result
 }
 
 type plannedTarget struct {

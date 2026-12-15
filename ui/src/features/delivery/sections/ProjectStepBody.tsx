@@ -21,6 +21,7 @@ import { outsideDependencies, type ProjectScope } from "../projectScope";
 import L from "../planMessages.json";
 import { useProjectAction } from "../projectActions";
 import { VersionScripts } from "./VersionScripts";
+import { planItemExpansion } from "./PlanItemDetails";
 import { VersionPrecheck } from "./VersionPrecheck";
 import { enc } from "@/lib/request/client";
 import {
@@ -401,6 +402,7 @@ function PrecheckStep({ env, project, canWrite, canExec, scope }: Pick<StepBodyP
         <Notice type="warning">{D.detail.reinstallNotice((project.reinstallItems ?? []).length, project.reinstallItems ?? [])}</Notice>
       )}
       <DataTable<PlanRow>
+        expandable={planItemExpansion}
         columns={[
           ...planColumns,
           { key: "dependencies", title: L.dependency, priority: 1, ellipsis: false, width: 136,

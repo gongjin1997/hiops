@@ -184,6 +184,7 @@ type PlanItem struct {
 	DependsOn          []string          `json:"dependsOn,omitempty" label:"依赖服务"`
 	DeployMode         string            `json:"deployMode" label:"部署方式"`
 	TemplateRef        string            `json:"templateRef,omitempty" label:"模板引用"`
+	TemplateVersion    string            `json:"templateVersion,omitempty" label:"计划生成时的模板版本"`
 	ScriptName         string            `json:"scriptName,omitempty" label:"执行脚本"`
 	ManifestRevisionID string            `json:"manifestRevisionId,omitempty" label:"容器清单修订编号"`
 	RenderDigest       string            `json:"renderDigest,omitempty" label:"容器渲染摘要"`
