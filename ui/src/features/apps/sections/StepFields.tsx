@@ -11,6 +11,7 @@ import { msg } from "@/i18n";
 import { useRegisteredScripts, type StepInputField, type TemplateParam, type TemplateStep } from "../api";
 import { changed, configKey, fieldError, isApproved, required, scriptConfig, stepLabel, text,
   type Config, type Issue } from "../stepInputs";
+import { ScriptPreview } from "../scriptPreview/ScriptPreview";
 import { StepAccount } from "../executionAccount/StepAccount";
 import { ComponentSQL, FileSource } from "./ComponentSource";
 import { paramKind } from "../parameters";
@@ -61,10 +62,16 @@ function ScriptSource({ env, fields, config, update, issues, readOnly, template 
   };
   return <VStack gap={8} data-field="script-source">
     {has(fields, "scriptId") && <Field label={S.scriptId} error={!direct && error} required={!direct}>
-      <Select aria-label={S.scriptId} disabled={readOnly} showSearch={{ optionFilterProp: "label" }}
-        value={text(config.scriptId) || undefined} onSelect={id => void change(id)}
-        loading={scripts.isLoading} notFoundContent={scripts.isError ? msg.common.errors.readFailed : msg.common.noOptions}
-        options={choices.map(sc => ({ value: sc.id, label: (sc.scriptName || sc.name || sc.id) + " (" + (sc.type || "shell") + ")" }))} />
+      <HStack nowrap>
+        <VStack fill>
+          <Select aria-label={S.scriptId} disabled={readOnly} showSearch={{ optionFilterProp: "label" }}
+            value={text(config.scriptId) || undefined} onSelect={id => void change(id)}
+            loading={scripts.isLoading} notFoundContent={scripts.isError ? msg.common.errors.readFailed : msg.common.noOptions}
+            options={choices.map(sc => ({ value: sc.id, label: (sc.scriptName || sc.name || sc.id) + " (" + (sc.type || "shell") + ")" }))} />
+        </VStack>
+        {template && !direct && current && !scripts.isError &&
+          <ScriptPreview env={env} id={current.id} pinned={config.scriptDigest} />}
+      </HStack>
       {scripts.isError && !readOnly && <Button size="small" onClick={() => void scripts.refetch()}>{msg.common.retry}</Button>}
     </Field>}
     {!!config.scriptId && !current && !scripts.isLoading && <Sub>{M.unverified}</Sub>}
