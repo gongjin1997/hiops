@@ -557,21 +557,60 @@ func (a V1API) handleDeleteModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	envID, id := r.PathValue("project"), strings.TrimSpace(r.PathValue("id"))
-	envDB, _, err := a.OpenEnvDB(r.Context(), envID)
+	ctx := r.Context()
+	envDB, appID, err := a.OpenEnvDB(ctx, envID)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	res, err := envDB.ExecContext(r.Context(), `DELETE FROM cmdb_models WHERE id=$1`, id)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	if strings.TrimSpace(envID) == "" || strings.TrimSpace(appID) == "" || appID == systemApp {
 		httpx.Fail(w, http.StatusNotFound, "资产模型不存在")
 		return
 	}
-	a.recordAudit(r.Context(), envID, actor, "cmdb.model.delete", id, nil)
+
+	// Match every ownership alias as JSON, so a malformed or conflicting value
+	// cannot be hidden by a valid alias. Old records can lack an owner. Scope
+	// is an integer in the legacy model, with zero reserved for built-ins.
+	const stmt = `DELETE FROM cmdb_models
+ WHERE id=$1 AND jsonb_typeof(payload)='object'
+ AND COALESCE(payload->'appid','null') IN ('null','""',to_jsonb($2::text))
+ AND COALESCE(payload->'appId','null') IN ('null','""',to_jsonb($2::text))
+ AND COALESCE(payload->'envId','null') IN ('null','""',to_jsonb($3::text))
+ AND COALESCE(payload->'environmentId','null') IN ('null','""',to_jsonb($3::text))
+ AND COALESCE(payload->'projectId','null') IN ('null','""',to_jsonb($3::text))
+ AND (COALESCE(payload->>'scope','') = ''
+      OR payload->>'scope' ~ '^[1-9][0-9]*$'
+      OR (jsonb_typeof(payload->'scope')='number' AND payload->>'scope' ~ '^[1-9][0-9]*[.]0+$'))
+ AND COALESCE(payload->>'uniqueId','') <> ALL(string_to_array($4,','))`
+	tx, err := envDB.BeginTx(ctx, nil)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, stmt, id, appID, envID, strings.Join(modelBuiltins, ","))
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	if n == 0 {
+		httpx.Fail(w, http.StatusNotFound, "资产模型不存在")
+		return
+	}
+	if n != 1 {
+		httpx.InternalError(w, fmt.Errorf("unexpected model delete row count: %d", n))
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	a.recordAudit(ctx, envID, actor, "cmdb.model.delete", id, nil)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 }
 
