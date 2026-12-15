@@ -1,75 +1,58 @@
 // 脚本仓库（DESIGN.md 7.10，P1）：管理 Shell/Python 运维脚本（使用 CodeEditor，R1 允许范围），保存即按摘要登记并支持停用与跳转执行。
 import { useMemo, useState } from "react";
+import { skipToken, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
-import { Button, Input, Select } from "antd";
+import { Button } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { Card } from "@/components/Card/Card";
-import { CodeEditor } from "@/components/Code/Code";
 import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { CopyText, Mono, Time } from "@/components/Display/Display";
-import { Field, Grid, Label, VStack } from "@/components/Layout/Layout";
+import { Notice } from "@/components/Notice/Notice";
 import { useConfirm } from "@/components/Overlay/Confirm";
-import { FormDrawer } from "@/components/Overlay/Forms";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
-import { usePermissions } from "@/lib/auth";
-import { envHref, useRequiredEnvId } from "@/lib/env";
+import { authKeys, useNavigation, type Me } from "@/lib/auth";
+import { envHref, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
 import {
   opsKeys,
   revokeOpsScript,
-  saveOpsScript,
-  useExecutionAccounts,
-  useOpsScripts,
   type OpsScript,
 } from "../api";
-import { scriptCodeLanguage, scriptStatusTone } from "../util";
+import { scriptStatusTone } from "../util";
+import { ScriptEditor } from "../scriptParams/ScriptEditor";
+import { useRegistry } from "../scriptParams/registry";
+import L from "../scriptParams/messages.json";
 
 const S = msg.ops.scripts;
 const ST = msg.ops.scriptStatus;
 
 export function ScriptsPage() {
   const env = useRequiredEnvId();
+  const nav = useNavigation(env);
+  const current = useCurrentEnvironment();
+  const me = useQuery<Me>({ queryKey: authKeys.me, queryFn: skipToken });
+  const app = current.env?.appId;
+  const actor = me.data?.user.id;
+  if (nav.isLoading || current.loading) return <Notice>{msg.common.loading}</Notice>;
+  if (nav.error || me.error || !app || !actor || nav.data?.environmentId !== env ||
+    !nav.data.permissions.includes("ops.record:read")) return <Notice type="warning">{L.denied}</Notice>;
+  const canWrite = nav.data.permissions.includes("ops.script:write");
+  return <Registry key={JSON.stringify([env, app, actor, canWrite])} env={env} app={app} actor={actor}
+    canWrite={canWrite} canExec={nav.data.permissions.includes("ops.command:execute")} />;
+}
+
+function Registry({ env, app, actor, canWrite, canExec }: {
+  env: string; app: string; actor: string; canWrite: boolean; canExec: boolean;
+}) {
   const navigate = useNavigate();
-  const perms = usePermissions(env);
   const confirm = useConfirm();
   const list = useListState({ filterKeys: ["status"] });
-
-  const canWrite = perms.has("ops.script:write");
-  const canExec = perms.has("ops.command:execute");
-
-  const query = useOpsScripts(env);
-  const accounts = useExecutionAccounts(env);
-
+  const query = useRegistry(env, app, actor);
   const [editing, setEditing] = useState<OpsScript | "new" | null>(null);
-  const [tried, setTried] = useState(false);
-  const [name, setName] = useState("");
-  const [desc, setDesc] = useState("");
-  const [type, setType] = useState("shell");
-  const [execUser, setExecUser] = useState("");
-  const [content, setContent] = useState("");
-
-  const save = useAction(
-    () =>
-      saveOpsScript(env, editing && editing !== "new" ? editing.id : undefined, {
-        scriptName: name.trim(),
-        scriptDesc: desc.trim(),
-        type,
-        content,
-        executeUser: execUser,
-        grade: "normal",
-        paramRules: {},
-        outputs: [],
-      }),
-    {
-      invalidate: [opsKeys.scripts(env)],
-      success: S.saved,
-      onSuccess: () => setEditing(null),
-    },
-  );
 
   const revoke = useAction((id: string) => revokeOpsScript(env, id), {
     invalidate: [opsKeys.scripts(env)],
@@ -84,26 +67,6 @@ export function ScriptsPage() {
       return r.scriptName.toLowerCase().includes(kw) || (r.scriptDesc ?? "").toLowerCase().includes(kw);
     });
   }, [query.data, list.q, list.filters.status]);
-
-  const openNew = () => {
-    setName("");
-    setDesc("");
-    setType("shell");
-    setExecUser("");
-    setContent("#!/usr/bin/env bash\nset -euo pipefail\n");
-    setTried(false);
-    setEditing("new");
-  };
-
-  const openEdit = (r: OpsScript) => {
-    setName(r.scriptName);
-    setDesc(r.scriptDesc ?? "");
-    setType(r.type || "shell");
-    setExecUser(r.executeUser ?? "");
-    setContent(r.content ?? "");
-    setTried(false);
-    setEditing(r);
-  };
 
   const cols: Column<OpsScript>[] = [
     { key: "name", title: S.cols.name, dataIndex: "scriptName", ellipsis: true },
@@ -127,7 +90,7 @@ export function ScriptsPage() {
             canExec && r.status === "approved"
               ? { key: "run", label: S.run, onClick: () => navigate(envHref(env, `ops/commands?scriptId=${enc(r.id)}`)) }
               : false,
-            canWrite ? { key: "edit", label: S.edit, onClick: () => openEdit(r) } : false,
+            canWrite ? { key: "edit", label: S.edit, onClick: () => setEditing(r) } : false,
             canWrite && r.status === "approved"
               ? {
                   key: "rev",
@@ -169,7 +132,7 @@ export function ScriptsPage() {
         refreshing={query.isFetching}
         actions={
           canWrite ? (
-            <Button type="primary" icon={<Plus size={15} />} onClick={openNew}>
+            <Button type="primary" icon={<Plus size={15} />} onClick={() => setEditing("new")}>
               {S.add}
             </Button>
           ) : undefined
@@ -177,68 +140,14 @@ export function ScriptsPage() {
       />
       <DataTable<OpsScript>
         columns={cols}
-        data={rows}
+        data={query.isError || !query.data ? undefined : rows}
         rowKey={(r) => r.id}
         query={query}
         empty={list.filtered ? { title: S.noMatch } : { title: S.empty, description: S.emptyDesc }}
       />
 
-      <FormDrawer
-        open={editing !== null}
-        title={editing === "new" ? S.addTitle : editing ? S.editTitle(editing.scriptName) : ""}
-        size={720}
-        submitting={save.isPending}
-        onClose={() => setEditing(null)}
-        onSubmit={() => {
-          if (!name.trim() || !content.trim()) {
-            setTried(true);
-            return;
-          }
-          void save.mutateAsync();
-        }}
-      >
-        <VStack gap={16}>
-          <Grid cols={2}>
-            <Field label={S.name} required error={tried && !name.trim() ? msg.common.fieldRequired(S.name) : undefined}>
-              <Input value={name} status={tried && !name.trim() ? "error" : undefined} onChange={(e) => setName(e.target.value)} />
-            </Field>
-            <VStack gap={4}>
-              <Label required>{S.type}</Label>
-              <Select
-                value={type}
-                onChange={setType}
-                options={Object.entries(S.types).map(([value, label]) => ({ value, label }))}
-              />
-            </VStack>
-          </Grid>
-          <Grid cols={2}>
-            <VStack gap={4}>
-              <Label optional>{S.execUser}</Label>
-              <Select
-                allowClear
-                showSearch
-                optionFilterProp="label"
-                value={execUser || undefined}
-                onChange={(v) => setExecUser(v ?? "")}
-                options={(accounts.data ?? []).map((a) => ({ value: a.username, label: `${a.name} (${a.username})` }))}
-              />
-            </VStack>
-            <VStack gap={4}>
-              <Label optional>{S.description}</Label>
-              <Input value={desc} onChange={(e) => setDesc(e.target.value)} />
-            </VStack>
-          </Grid>
-          <Field label={S.content} required error={tried && !content.trim() ? msg.common.fieldRequired(S.content) : undefined}>
-            <CodeEditor
-              value={content}
-              onChange={setContent}
-              language={scriptCodeLanguage(type)}
-              ariaLabel={S.content}
-              minHeight={320}
-            />
-          </Field>
-        </VStack>
-      </FormDrawer>
+      {canWrite && editing && <ScriptEditor key={editing === "new" ? "new" : "edit-" + editing.id} env={env} app={app} initial={editing === "new" ? undefined : editing}
+        latest={query.isError ? undefined : query.data} close={() => setEditing(null)} />}
     </Card>
   );
 }
