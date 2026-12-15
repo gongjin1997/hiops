@@ -284,6 +284,25 @@ export interface CMDBModelItem {
   name?: string;
 }
 
+export interface CMDBModelRequest {
+  code: string;
+  description?: unknown;
+  groupName?: unknown;
+  name: string;
+}
+
+export interface CMDBModelResult {
+  appid: string;
+  code: string;
+  description: string;
+  groupName: string;
+  id: string;
+  name: string;
+  uniqueId: string;
+  updatedAt: string;
+  updatedBy: string;
+}
+
 export interface CMDBProcessRequest {
   hostNames?: string[];
   name: string;
@@ -571,6 +590,47 @@ export interface ConfigItemCandidateItem {
 export interface ConfigItemCandidateListResponse {
   items: ConfigItemCandidateItem[];
   nextCursor?: string;
+}
+
+export interface ConfigItemCreateRequest {
+  description?: unknown;
+  key: string;
+  labelId?: unknown;
+  name?: unknown;
+  /** @writeOnly */
+  secretValue?: unknown;
+  sensitive?: unknown;
+  type?: unknown;
+  value?: unknown;
+}
+
+export interface ConfigItemUpdateRequest {
+  description?: unknown;
+  key: string;
+  labelId?: unknown;
+  name?: unknown;
+  /** @writeOnly */
+  secretValue?: unknown;
+  sensitive?: unknown;
+  type?: unknown;
+  value?: unknown;
+}
+
+export interface ConfigItemWriteResponse {
+  appId: string;
+  confId: string;
+  description: string;
+  hasValue: boolean;
+  id: string;
+  key: string;
+  labelId: string;
+  name: string;
+  paramsId: string;
+  sensitive: boolean;
+  type: string;
+  updatedAt: string;
+  updatedBy: string;
+  value: string;
 }
 
 export interface ConfigLabelCandidateItem {
