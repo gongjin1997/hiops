@@ -35,6 +35,8 @@ export interface AuditPage {
 
 /** 系统环境视图（internal/environment/system_environments.go）。 */
 export interface SystemEnvironment {
+  /** 旧服务可能未返回目标节点的制品暂存根目录。 */
+  stageRoot?: string;
   id: string;
   appId: string;
   name: string;
@@ -52,6 +54,8 @@ export interface SystemEnvironment {
 }
 
 export interface SystemEnvironmentInput {
+  /** 省略保留，显式空串恢复默认目录。 */
+  stageRoot?: string;
   name?: string;
   class?: string;
   description?: string;
