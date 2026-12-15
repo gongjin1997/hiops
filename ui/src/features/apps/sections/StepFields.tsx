@@ -12,6 +12,7 @@ import { useRegisteredScripts, type StepInputField, type TemplateParam, type Tem
 import { changed, configKey, fieldError, isApproved, required, scriptConfig, stepLabel, text,
   type Config, type Issue } from "../stepInputs";
 import { ScriptPreview } from "../scriptPreview/ScriptPreview";
+import { ManifestChoice, manifestField } from "../manifestChoice/ManifestChoice";
 import { StepAccount } from "../executionAccount/StepAccount";
 import { ComponentSQL, FileSource } from "./ComponentSource";
 import { paramKind } from "../parameters";
@@ -207,6 +208,7 @@ function Pairs({ name, value, array, readOnly, issues, update }: {
 export function StepFields({ step, params, addHostParam, ...props }: Props & HostCreation & { step: TemplateStep; params: TemplateParam[] }) {
   const { env, fields, readOnly, config, issues, update } = props;
   const template = useMatch("/console/env/:env/apps/templates/*");
+  const container = template && step.type === "containerDeploy" && fields.find(f => manifestField(f.key));
   const sql = step.type === "sqlTool";
   const script = step.type === "script";
   const file = step.type === "sendFile";
@@ -215,6 +217,10 @@ export function StepFields({ step, params, addHostParam, ...props }: Props & Hos
   return <VStack gap={12}>
     {fields.map(field => {
       const { key, type } = field;
+      if (container && manifestField(key)) {
+        if (field !== container) return null;
+        return <ManifestChoice key={key} {...props} readOnly={readOnly || template.params.env !== env} />;
+      }
       const name = configKey(key, config);
       const val = config[name];
       const error = fieldError(issues, key);
