@@ -199,8 +199,11 @@ it("切换模板不沿用相同参数名的手填值", async () => {
   const router = mount(stack);
   await screen.findByRole("group", { name: "on" });
   fireEvent.click(row("on").getByRole("switch"));
-  fireEvent.mouseDown(screen.getByLabelText("部署模板"));
-  fireEvent.click(await screen.findByText("另一模板 · v1"));
+  await click("更换部署模板");
+  const target = await screen.findByText("另一模板");
+  fireEvent.click(within(target.closest("tr")!).getByRole("button", { name: "选择" }));
+  await screen.findByText("已核对版本与修订");
+  await click("确认选择");
   const modal = within(await screen.findByRole("dialog"));
   fireEvent.click(modal.getByRole("button", { name: "更换模板" }));
   await waitFor(() => expect(router.state.location.search).toContain("templateId=t2"));

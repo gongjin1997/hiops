@@ -1,8 +1,8 @@
 // 新建部署堆栈（DESIGN.md 7.5，P5）：自动生成堆栈名、选部署模板、按模板声明渲染结构化参数输入（含 HostPicker / Switch），生产环境二次确认。
 // 两栏（D25）：右边摘要栏列出模板会执行的步骤（缺执行条件的步骤标出原因和去配置）和目标主机；有步骤缺条件时不启动。
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { App as AntdApp, Button, Checkbox, Input, Select, Skeleton } from "antd";
+import { App as AntdApp, Button, Checkbox, Input, Skeleton } from "antd";
 import { RefreshCw, TriangleAlert } from "lucide-react";
 import { msg } from "@/i18n";
 import { Card, CardBody, CardFoot, CardHead } from "@/components/Card/Card";
@@ -23,9 +23,11 @@ import { ParameterValue } from "../sections/ParameterFields";
 import { parameterError, paramKind, stackValues, type Override } from "../parameters";
 import P from "../parameterMessages.json";
 import styles from "../sections/parameters.module.css";
-import { appsKeys, createStack, useStepTypes, useTemplates } from "../api";
-import { usePermissions } from "@/lib/auth";
-import { VersionSelect } from "../versions/VersionControls";
+import { appsKeys, createStack, useStepTypes } from "../api";
+import { useNavigation } from "@/lib/auth";
+import { StackTemplateCard } from "../stackTemplates/StackTemplateCard";
+import { checkCurrent, inScope, type StackChoice } from "../stackTemplates/requests";
+import M from "../stackTemplates/messages.json";
 import { hasCommon, hasRevision, product, useAppId, useDetail, useIntent, useVersions, versionHref } from "../versions/requests";
 import L from "../versions/messages.json";
 import { generateStackName } from "../util";
@@ -36,8 +38,11 @@ const C = msg.apps.stacks.createPage;
 export function StackCreatePage() {
   const env = useRequiredEnvId();
   const app = useAppId(env);
-  const perms = usePermissions(env);
-  if (perms.error || !perms.has("deploy.template:read")) return <Notice type="warning">{L.noAccess}</Notice>;
+  const nav = useNavigation(env);
+  if (nav.error || (nav.data?.environmentId !== undefined && nav.data.environmentId !== env) ||
+      !nav.data?.permissions.includes("deploy.template:read") || !nav.data.permissions.includes("deploy.stack:execute")) {
+    return <Notice type="warning">{L.noAccess}</Notice>;
+  }
   return <StackForm key={JSON.stringify([env, app])} env={env} />;
 }
 
@@ -57,10 +62,13 @@ function StackForm({ env }: { env: string }) {
   const intent = useIntent();
   const [chosen, setChosen] = useState<{ id: string; version: string }>();
   const list = useVersions(env, templateId);
-  const version = explicit ?? (chosen?.id === templateId ? chosen.version : undefined);
+  const version = explicit ?? (!manual && chosen?.id === templateId ? chosen.version : undefined);
   useEffect(() => {
     if (!manual && version === undefined && list.data?.currentVersion) setChosen({ id: templateId, version: list.data.currentVersion });
   }, [manual, version, templateId, list.data]);
+  const [accepted, setAccepted] = useState<StackChoice>();
+  const [checking, setChecking] = useState(false);
+  const [stale, setStale] = useState(false);
   const [serviceName, setServiceName] = useState("");
   const [overrides, setOverrides] = useState(new Map<string, Override>());
   const [onlyMissing, setOnlyMissing] = useState(false);
@@ -69,20 +77,30 @@ function StackForm({ env }: { env: string }) {
   const active = useRef(true);
   const pending = useRef(false);
   const fields = useRef<HTMLDivElement>(null);
-  useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
+  const controller = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+      controller.current?.abort();
+    };
+  }, [templateId, version]);
   const [tried, setTried] = useState(false);
 
-  const templates = useTemplates(env);
   const templateDetail = useDetail(env, version === undefined ? undefined : templateId, { version });
   const row = list.data?.items.find(item => item.version === version);
-  const verified = !list.error && hasRevision(row?.revision) && row.revision === templateDetail.data?.revision;
+  const scopeOK = inScope(list.data, env, envObj?.appId) && inScope(templateDetail.data, env, envObj?.appId);
+  const template = scopeOK && !list.error && !templateDetail.isError ? templateDetail.data : undefined;
+  const expected = accepted?.id === templateId && accepted.version === version ? accepted.revision : undefined;
+  const verified = hasRevision(row?.revision) && row.revision === template?.revision &&
+    (expected === undefined || expected === row.revision) && !stale;
   const blocked = !verified || list.isFetching || templateDetail.isFetching || templateDetail.isError ||
-    !templateDetail.data || hasCommon(templateDetail.data.steps);
+    !template || hasCommon(template.steps);
   const stepTypes = useStepTypes(env);
   const typeOf = useMemo(() => new Map((stepTypes.data ?? []).map((d) => [d.type, d])), [stepTypes.data]);
-  const steps = templateDetail.data?.steps ?? [];
+  const steps = template?.steps ?? [];
   const unmetSteps = steps.filter((st) => typeOf.get(st.type)?.available === false);
-  const { rows, inputs } = stackValues(templateDetail.data?.parameters ?? [], overrides);
+  const { rows, inputs } = stackValues(template?.parameters ?? [], overrides);
   const missingRequired = rows.filter(row => row.param.required && row.missing);
   const missing = rows.filter(row => row.missing);
   // 正在填写的未配置项保留到失焦，避免输入首个字符后行被过滤。
@@ -92,14 +110,14 @@ function StackForm({ env }: { env: string }) {
 
   // 刷新时仅保留当前模板里同名同类型的覆盖。已移除的键不能随请求带回。
   useEffect(() => {
-    if (!templateDetail.data) return;
-    const types = new Map(templateDetail.data.parameters?.map(p => [p.key, paramKind(p)]));
+    if (!template || !verified) return;
+    const types = new Map(template.parameters?.map(p => [p.key, paramKind(p)]));
     const kept = new Map([...overrides].filter(([key, item]) => types.get(key) === item.type));
     if (kept.size !== overrides.size) {
       setOverrides(kept);
       setDropped(true);
     }
-  }, [templateDetail.data, overrides]);
+  }, [template, verified, overrides]);
 
   const submitMutation = useAction(
     (confirmEnvironment?: string) => {
@@ -125,23 +143,43 @@ function StackForm({ env }: { env: string }) {
   );
 
   useUnsavedGuard(overrides.size > 0 && !submitMutation.isPending && !submitMutation.isSuccess);
-  const changeTemplate = async (id: string, nextVersion?: string) => {
-    if (pending.current || (templateId === id && nextVersion === version)) return;
-    if (overrides.size && !await confirm({ title: P.switchTemplate, content: P.replace, okText: P.switchTemplate, warning: true })) return;
-    if (!active.current) return;
-    setOverrides(new Map());
-    setChosen(undefined);
-    const next = new URLSearchParams(sp);
-    next.set("templateId", id);
-    next.delete("chooseVersion");
-    if (nextVersion) next.set("templateVersion", nextVersion);
-    else next.delete("templateVersion");
-    setSp(next, { replace: true });
-    setEditingKey(undefined);
-    setTried(false);
-    setOnlyMissing(false);
-    setDropped(false);
-    submitMutation.reset();
+  const changeTemplate = async (choice: StackChoice) => {
+    if (pending.current || (templateId === choice.id && version === choice.version && verified && row?.revision === choice.revision)) return;
+    const nextCheck = new AbortController();
+    controller.current = nextCheck;
+    pending.current = true;
+    setChecking(true);
+    try {
+      if (overrides.size && !await confirm({
+        title: P.switchTemplate, content: P.replace, okText: P.switchTemplate, warning: true,
+      })) return;
+      if (nextCheck.signal.aborted) return;
+      const valid = await checkCurrent(env, envObj?.appId, choice, nextCheck.signal);
+      if (nextCheck.signal.aborted) return;
+      if (!valid) {
+        void message.error(M.changed);
+        return;
+      }
+      const next = new URLSearchParams(sp);
+      next.set("templateId", choice.id);
+      next.set("templateVersion", choice.version);
+      next.delete("chooseVersion");
+      setOverrides(new Map());
+      setChosen(undefined);
+      setAccepted(choice);
+      setStale(false);
+      setSp(next, { replace: true });
+      setEditingKey(undefined);
+      setTried(false);
+      setOnlyMissing(false);
+      setDropped(false);
+      submitMutation.reset();
+    } catch {
+      if (!nextCheck.signal.aborted) void message.error(M.unavailable);
+    } finally {
+      pending.current = false;
+      setChecking(false);
+    }
   };
   const errors = isApiError(submitMutation.error) ? submitMutation.error.fieldErrors : [];
   useEffect(() => {
@@ -169,6 +207,9 @@ function StackForm({ env }: { env: string }) {
       return;
     }
     pending.current = true;
+    const submitCheck = new AbortController();
+    controller.current = submitCheck;
+    setChecking(true);
     try {
       if (prod.isProd && !await confirm({
         title: C.prodConfirmTitle(name.trim() || templateId),
@@ -176,9 +217,19 @@ function StackForm({ env }: { env: string }) {
         okText: C.submit,
         ...prod.confirmProps,
       })) return;
-      if (active.current) await submitMutation.mutateAsync(prod.confirmEnvironment).catch(() => undefined);
+      if (submitCheck.signal.aborted || !version || !row) return;
+      const current = await checkCurrent(env, envObj?.appId, { id: templateId, version, revision: row.revision }, submitCheck.signal);
+      if (submitCheck.signal.aborted) return;
+      if (!current) {
+        setStale(true);
+        return;
+      }
+      await submitMutation.mutateAsync(prod.confirmEnvironment).catch(() => undefined);
+    } catch {
+      if (!submitCheck.signal.aborted) void message.error(M.unavailable);
     } finally {
       pending.current = false;
+      setChecking(false);
     }
   };
 
@@ -188,7 +239,7 @@ function StackForm({ env }: { env: string }) {
       <CardBody form scroll>
         <FormColumns
           aside={
-            !templateDetail.data ? (
+            !template ? (
               <AsideSection title={C.asideSteps}>
                 <span className={s.muted}>{C.asideNoTemplate}</span>
               </AsideSection>
@@ -196,15 +247,15 @@ function StackForm({ env }: { env: string }) {
               <>
                 <AsideSection
                   title={C.asideTemplate}
-                  extra={<Link to={versionHref(env, templateDetail.data.id, templateDetail.data.version)}>{C.editTemplate}</Link>}
+                  extra={<Link to={versionHref(env, template.id, template.version)}>{C.editTemplate}</Link>}
                 >
                   <Descriptions
                     columns={2}
                     items={[
-                      { label: C.facts.version, value: templateDetail.data.version },
-                      { label: C.facts.source, value: product(templateDetail.data) ? C.facts.sourceVersion : C.facts.sourceLocal },
-                      { label: C.facts.params, value: C.countOf(templateDetail.data.parameters?.length ?? 0) },
-                      { label: C.facts.updatedAt, value: templateDetail.data.updatedAt ? formatTime(templateDetail.data.updatedAt) : msg.common.empty },
+                      { label: C.facts.version, value: template.version },
+                      { label: C.facts.source, value: product(template) ? C.facts.sourceVersion : C.facts.sourceLocal },
+                      { label: C.facts.params, value: C.countOf(template.parameters?.length ?? 0) },
+                      { label: C.facts.updatedAt, value: template.updatedAt ? formatTime(template.updatedAt) : msg.common.empty },
                     ]}
                   />
                 </AsideSection>
@@ -234,7 +285,7 @@ function StackForm({ env }: { env: string }) {
                     />
                   )}
                 </AsideSection>
-                {(templateDetail.data.parameters ?? []).some((p) => paramKind(p) === "host") && (
+                {(template.parameters ?? []).some((p) => paramKind(p) === "host") && (
                   <AsideSection title={C.asideHosts}>
                     <TargetHostList env={env} value={targetHosts} valueKey="hostName" />
                   </AsideSection>
@@ -243,7 +294,7 @@ function StackForm({ env }: { env: string }) {
             )
           }
         >
-        <VStack gap={20} inert={submitMutation.isPending}>
+        <VStack gap={20} inert={checking || submitMutation.isPending}>
           <Grid cols={2}>
             <VStack gap={4}>
               <Label optional>{C.name}</Label>
@@ -259,40 +310,28 @@ function StackForm({ env }: { env: string }) {
           </Grid>
 
           <VStack gap={4}>
-            <Label required>{C.template}</Label>
-            <Select
-              showSearch
-              optionFilterProp="label"
-              placeholder={C.templatePlaceholder}
-              loading={templates.isLoading}
-              value={templateId || undefined}
-              aria-label={C.template}
-              labelRender={() => templateDetail.data?.name ?? templates.data?.find(t => t.id === templateId)?.name ?? C.templatePlaceholder}
-              onChange={id => void changeTemplate(id)}
-              options={(templates.data ?? []).map((t) => ({
-                value: t.id,
-                label: [t.name, t.version].filter(Boolean).join(" · "),
-              }))}
-            />
+            <Label required>{M.title}</Label>
+            <StackTemplateCard env={env} id={templateId} version={version} versions={list} manual={manual}
+              template={verified ? template : undefined} loading={list.isLoading || templateDetail.isLoading}
+              busy={checking || submitMutation.isPending} change={changeTemplate} />
           </VStack>
 
           {templateId && <VStack gap={4}>
-            <Label required>{L.title}</Label>
-            <VersionSelect list={list} version={version} onChange={v => void changeTemplate(templateId, v)} />
             <Sub>{L.stackRule}</Sub>
             {manual && !version && <Notice>{L.choose}</Notice>}
             {list.error ? <ErrorState error={list.error} onRetry={() => void list.refetch()} /> :
               !list.isFetching && !list.data?.items.length ? <Notice>{L.empty}</Notice> : null}
-            {templateDetail.data && !verified && !templateDetail.isError && <Notice type="warning">{L.changed}</Notice>}
-            {hasCommon(templateDetail.data?.steps) && <Notice type="warning">{L.common}</Notice>}
+            {!scopeOK && <Notice type="error">{M.unavailable}</Notice>}
+            {template && !verified && <Notice type="warning">{L.changed}</Notice>}
+            {hasCommon(template?.steps) && <Notice type="warning">{L.common}</Notice>}
           </VStack>}
           <SectionTitle extra={templateId && <Button size="small" icon={<RefreshCw size={14} />}
-            onClick={() => { submitMutation.reset(); setDropped(false); void list.refetch(); if (version !== undefined) void templateDetail.refetch(); }}
+            onClick={() => { submitMutation.reset(); setDropped(false); setStale(false); setAccepted(undefined); void list.refetch(); if (version !== undefined) void templateDetail.refetch(); }}
             loading={templateDetail.isFetching}>{P.refresh}</Button>}>{C.paramsTitle}</SectionTitle>
           {dropped && <Notice type="warning">{P.badType}</Notice>}
           {!templateId ? <Notice>{C.selectTemplateFirst}</Notice> : templateDetail.isLoading || list.isLoading ? <Skeleton active /> :
             templateDetail.isError ? <ErrorState error={templateDetail.error} onRetry={() => void templateDetail.refetch()} /> :
-            !templateDetail.data ? null : !rows.length ? <Notice>{C.paramsEmpty}</Notice> : (
+            !template ? null : !rows.length ? <Notice>{C.paramsEmpty}</Notice> : (
               <div ref={fields}>
                 <HStack justify="between">
                   <Checkbox checked={onlyMissing} onChange={e => setOnlyMissing(e.target.checked)}>
@@ -343,7 +382,7 @@ function StackForm({ env }: { env: string }) {
       </CardBody>
       <CardFoot>
         <Button onClick={() => navigate(envHref(env, "apps/stacks"))}>{msg.common.cancel}</Button>
-        <Button type="primary" disabled={!!templateId && blocked} loading={submitMutation.isPending} onClick={() => void handleSubmit()}>
+        <Button type="primary" disabled={checking || (!!templateId && blocked)} loading={submitMutation.isPending} onClick={() => void handleSubmit()}>
           {C.submit}
         </Button>
       </CardFoot>
