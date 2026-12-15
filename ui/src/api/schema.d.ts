@@ -965,7 +965,9 @@ export interface DeployTemplateListItem {
   sourceVersionId?: string;
   steps?: ApiTemplateStep[];
   updatedAt?: string;
+  updatedByName?: string;
   version?: string;
+  visibilityScope?: "environment";
 }
 
 export interface DirectoryRevocation {
