@@ -137,9 +137,11 @@ func (a *agent) registeredCollectionRoot(path string) (*os.File, error) {
 			return nil, errCollectionFile
 		}
 	}
+	// The authorized root itself may be on another mount. Pin it without
+	// following links. openCollectionFile enforces NO_XDEV below this fd.
 	fd, err := unix.Openat2(unix.AT_FDCWD, path, &unix.OpenHow{
 		Flags:   unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC,
-		Resolve: unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV,
+		Resolve: unix.RESOLVE_NO_SYMLINKS,
 	})
 	if err != nil {
 		return nil, errCollectionFile
