@@ -96,6 +96,34 @@ export interface Actor {
   username: string;
 }
 
+export interface ApiComponentOrigin {
+  code?: string;
+  id: string;
+  name: string;
+  revision: number;
+}
+
+export interface ApiTemplateParam {
+  defaultValue?: string;
+  description?: string;
+  key?: string;
+  label?: string;
+  required?: boolean;
+  sensitive?: boolean;
+  type?: string;
+}
+
+export interface ApiTemplateStep {
+  config?: Record<string, unknown>;
+  dependsOn?: string[];
+  disable?: boolean;
+  key?: string;
+  name?: string;
+  policy?: ExecutionStepPolicy;
+  sourceComponent?: ApiComponentOrigin;
+  type?: string;
+}
+
 export interface ArtifactArtifactRuleInput {
   name: string;
   nameCn: string;
@@ -348,6 +376,19 @@ export interface CMDBTopologyNodeResult {
   level: string;
   name: string;
   parentId: string;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export interface CMDBTopologyRenameRequest {
+  expectedName: string;
+  name: string;
+}
+
+export interface CMDBTopologyRenameResult {
+  appid: string;
+  id: string;
+  name: string;
   updatedAt: string;
   updatedBy: string;
 }
@@ -908,9 +949,35 @@ export interface DeployTemplate {
   version?: string;
 }
 
+export interface DeployTemplateList {
+  items: DeployTemplateListItem[];
+}
+
+export interface DeployTemplateListItem {
+  createdBy?: string;
+  deployCount: number;
+  description?: string;
+  id?: string;
+  name?: string;
+  parameters?: ApiTemplateParam[];
+  readOnly?: boolean;
+  revision?: string;
+  sourceVersionId?: string;
+  steps?: ApiTemplateStep[];
+  updatedAt?: string;
+  version?: string;
+}
+
 export interface DirectoryRevocation {
   id: string;
   revision: number;
+}
+
+export interface DistributionFile {
+  id: string;
+  name: string;
+  sha256: string;
+  sizeBytes: number;
 }
 
 export interface DriftCheckReport {
@@ -982,6 +1049,18 @@ export interface ExecutionRun {
   sourceRef?: string;
   startedAt?: string;
   status: "pending" | "running" | "succeeded" | "succeeded_with_warnings" | "failed" | "unconfirmed" | "manual_intervention" | "skipped" | "cancelled";
+}
+
+export interface ExecutionStepPolicy {
+  batchSize?: number;
+  cancelOthersOnFailure?: boolean;
+  failureTolerancePercent?: number;
+  maxConcurrency?: number;
+  onFailure?: string;
+  retryCount?: number;
+  retryIntervalSeconds?: number;
+  startAfterSeconds?: number;
+  timeoutSeconds?: number;
 }
 
 export interface ExecutorDescriptor {
@@ -1722,6 +1801,7 @@ export interface PlanItem {
   targetKey?: string;
   targetKind?: string;
   templateRef?: string;
+  templateVersion?: string;
   tier?: string;
   toVersion?: string;
   toVersionId?: string;
@@ -1840,6 +1920,7 @@ export interface ProductVersionList {
 export interface ProductVersionListItem {
   createdAt: string;
   createdBy: string;
+  deployment?: VersionDeployment;
   description?: string;
   envId?: string;
   formatVersion: number;
@@ -2273,6 +2354,11 @@ export interface SiteSitePlanView {
   versionId?: string;
 }
 
+export interface SoftwareFileCandidates {
+  items: DistributionFile[];
+  nextCursor?: string;
+}
+
 export interface SpecParamInput {
   appId?: string;
   cpuApply: string;
@@ -2337,6 +2423,18 @@ export interface StepWaiver {
   projectId?: string;
   reason?: string;
   stepKey?: string;
+}
+
+export interface TemplateAttachmentCandidate {
+  id: string;
+  name: string;
+  sha256: string;
+  sizeBytes: number;
+}
+
+export interface TemplateAttachmentCandidates {
+  items: TemplateAttachmentCandidate[];
+  nextCursor?: string;
 }
 
 export interface TemplateParam {
@@ -2515,6 +2613,11 @@ export interface VersionConnectionSpec {
   type?: string;
   urlParam?: string;
   userParam?: string;
+}
+
+export interface VersionDeployment {
+  deployedServiceCount?: number;
+  deploying?: boolean;
 }
 
 export interface VersionDiff {
@@ -2749,6 +2852,7 @@ export interface WorkflowPlanItem {
   targetKey?: string;
   targetKind?: string;
   templateRef?: string;
+  templateVersion?: string;
   tier?: string;
   toVersion?: string;
   toVersionId?: string;
@@ -3010,6 +3114,9 @@ export interface APIPaths {
   "/environments/{project}/cmdb/topology/{id}": {
     delete: { operationId: "deleteEnvironmentsProjectCmdbTopologyId"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{project}/cmdb/topology/{id}/name": {
+    put: { operationId: "putEnvironmentsProjectCmdbTopologyIdName"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{project}/config-center/items": {
     get: { operationId: "getEnvironmentsProjectConfigCenterItems"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsProjectConfigCenterItems"; scope: "environment"; error: ErrorEnvelope };
@@ -3167,6 +3274,9 @@ export interface APIPaths {
   "/environments/{project}/deploy/run-groups/{id}/graph": {
     get: { operationId: "getDeployRunGroupGraph"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{project}/deploy/software-files/candidates": {
+    get: { operationId: "listDeploySoftwareFileCandidates"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{project}/deploy/stacks": {
     get: { operationId: "listDeployStacks"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "createDeployStack"; scope: "environment"; error: ErrorEnvelope };
@@ -3191,6 +3301,9 @@ export interface APIPaths {
   };
   "/environments/{project}/deploy/step-types": {
     get: { operationId: "listDeployStepTypes"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/deploy/template-attachments/candidates": {
+    get: { operationId: "listDeployTemplateAttachmentCandidates"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/deploy/templates": {
     get: { operationId: "listDeployTemplates"; scope: "environment"; error: ErrorEnvelope };

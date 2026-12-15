@@ -1,1 +1,0 @@
-import{_ as e}from"./IconButton-b0c4c0b8.js";var t={name:`plus`,size:24,node:[[`path`,{d:`M5 12h14`,key:`1ays0h`}],[`path`,{d:`M12 5v14`,key:`s699le`}]]};t.node;var n=e(t);export{n as t};
