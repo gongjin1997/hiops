@@ -36,6 +36,7 @@ import { GroupDiagram } from "../sections/GroupDiagram";
 import { useConfirm } from "@/components/Overlay/Confirm";
 import { isApiError } from "@/lib/request/errors";
 import { MemberVersion, StoredGroup, useGroupPreview } from "../versions/GroupVersions";
+import { TemplateBatchTable } from "../batchExport/BatchTemplateExport";
 import { TemplateExportDialog } from "../sections/TemplateExportDialog";
 import { deployHref, hasCommon, hasRevision, product, useAppId, useIntent, validVersion } from "../versions/requests";
 import V from "../versions/messages.json";
@@ -326,7 +327,10 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
           />
           {canWrite && !!doImport.error && <Notice type="error" action={<Button size="small"
             onClick={() => doImport.reset()}>{msg.common.close}</Button>}>{parameterError(doImport.error)}</Notice>}
-          <DataTable<DeployTemplate>
+          <TemplateBatchTable
+            key={JSON.stringify([list.q, canExport, templates.isError])}
+            env={env}
+            allowed={canExport}
             columns={tplCols}
             data={filteredTemplates}
             rowKey={(r) => r.id}
