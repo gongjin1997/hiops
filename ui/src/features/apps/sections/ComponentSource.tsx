@@ -10,6 +10,7 @@ import { msg } from "@/i18n";
 import type { StepInputField } from "../api";
 import { authKeys, usePermissions, type Navigation } from "@/lib/auth";
 import { fieldError, replaceSource, repositoryDeclared, repositoryDigest, repositoryId, stepLabel, text, type Config, type Issue } from "../stepInputs";
+import { InlineSql, tooLong } from "../inlineSql/InlineSql";
 import { RepositoryPicker, validChoice, type RepositoryChoice } from "../softwareFiles/RepositoryPicker";
 import W from "../softwareFiles/messages.json";
 import { ConnectionChoice, KitFiles, type KitSelection } from "./StepCandidates";
@@ -47,6 +48,10 @@ type FileProps = Props & { sql: boolean };
 export function FileSource(props: FileProps) {
   // 组件库也用这份来源表单。附件候选仅用于普通部署模板的文件分发。
   const template = useMatch("/console/env/:env/apps/templates/*");
+  if (props.sql && template) {
+    const locked = props.readOnly || template.params.env !== props.env;
+    return <SourceEditor key={JSON.stringify([props.env, !!locked])} {...props} readOnly={locked} templateSql />;
+  }
   return !props.sql && template ? <TemplateFileSource {...props} matched={template.params.env === props.env} />
     : <SourceEditor {...props} />;
 }
@@ -59,8 +64,8 @@ function TemplateFileSource({ matched, ...props }: FileProps & { matched: boolea
     warehouse={warehouse} scope={matched ? scope : undefined} />;
 }
 
-function SourceEditor({ env, config, readOnly, update, sql, fields, issues, template, scope, warehouse }: FileProps & {
-  template?: boolean; scope?: string; warehouse?: boolean;
+function SourceEditor({ env, config, readOnly, update, sql, fields, issues, template, templateSql, scope, warehouse }: FileProps & {
+  template?: boolean; templateSql?: boolean; scope?: string; warehouse?: boolean;
 }) {
   const client = useQueryClient();
   const fileKey = sql ? "sqlFile" : "filePath";
@@ -97,11 +102,13 @@ function SourceEditor({ env, config, readOnly, update, sql, fields, issues, temp
     }
     if (attachment && (!scope || !attachmentSource || attachmentSource.unavailableReason || currentScope(client, env) !== scope)) return;
     const key = draft.key;
+    if (templateSql && key === "sqlContent" && tooLong(draft.value)) return;
     const path = key === "kittingFile" ? choice?.item.relPath : key === "sqlContent" ? draft.value : draft.value.trim();
     if (!path?.trim()) { setTried(true); return; }
     const unchanged = key === source && path === (direct ? config.sqlContent : file || kit) &&
       (key !== "kittingFile" || (picked?.version === choice?.version && picked?.item.sha256 === choice?.item.sha256));
-    if (!unchanged || inline || (attachment && "sourcePath" in config) || (file && kit && !("hostInfos" in config)) ||
+    const staleSql = templateSql && direct && ["sqlFile", "kittingFile", "sqlVersion", "forceExecute"].some(name => name in config);
+    if (!unchanged || staleSql || inline || (attachment && "sourcePath" in config) || (file && kit && !("hostInfos" in config)) ||
       (direct && (config.sqlVersion || config.forceExecute)) || (file && "sourcePath" in config && "filePath" in config)) {
       update(replaceSource(config, sql, key, path));
       setPicked(choice);
@@ -115,7 +122,9 @@ function SourceEditor({ env, config, readOnly, update, sql, fields, issues, temp
       <VStack gap={4}>
         <span>{savedFile.id}</span>
         <Sub>{savedFile.sha256}</Sub>
-      </VStack> : direct ?
+      </VStack> : direct && templateSql ?
+      <InlineSql value={text(config.sqlContent)} readOnly={readOnly}
+        onChange={value => update(replaceSource(config, true, "sqlContent", value))} /> : direct ?
       <Input.TextArea rows={5} aria-label={C.sqlText} disabled={readOnly} maxLength={2000}
         value={text(config.sqlContent)} onChange={e => update({ ...config, sqlContent: e.target.value })} /> :
       <HStack>{file || (inline ? C.inline : kit || M.missingSource)}</HStack>}
@@ -128,6 +137,7 @@ function SourceEditor({ env, config, readOnly, update, sql, fields, issues, temp
       }}>{C.replaceFile}</Button>
     </HStack>}
     {!readOnly && draft && <FormModal open title={C.replaceFile} onClose={close}
+      width={templateSql && draft.key === "sqlContent" ? 800 : undefined}
       onSubmit={replace} submitText={C.replace} error={tried ? repository ? W.pick : attachment ? A.pick : msg.common.fieldRequired(stepLabel(draft.key)) : undefined}>
       <VStack gap={12}>
         {!!(file || kit || inline || direct || stored) && <Notice type="warning">{sql ? M.replaceSql : warehouse || stored ? W.replace : C.sourceChanged}</Notice>}
@@ -149,8 +159,12 @@ function SourceEditor({ env, config, readOnly, update, sql, fields, issues, temp
           {unavailable && <Notice type="warning">{unavailable}</Notice>}
           <KitFiles env={env} selected={choice} select={v => { setChoice(v); setTried(false); }} />
         </> : draft.key === "sqlContent" ?
-          <Field label={C.sqlText} required><Input.TextArea rows={5} maxLength={2000} aria-label={C.sqlText}
-            value={draft.value} onChange={e => { setDraft({ ...draft, value: e.target.value }); setTried(false); }} /></Field> :
+          <Field label={C.sqlText} required>
+            {templateSql ?
+              <InlineSql draft value={draft.value} onChange={value => { setDraft({ ...draft, value }); setTried(false); }} /> :
+              <Input.TextArea rows={5} maxLength={2000} aria-label={C.sqlText}
+                value={draft.value} onChange={e => { setDraft({ ...draft, value: e.target.value }); setTried(false); }} />}
+          </Field> :
           <Field label={label} required><Input aria-label={label} value={draft.value}
             onChange={e => { setDraft({ ...draft, value: e.target.value }); setTried(false); }} /></Field>}
       </VStack>
