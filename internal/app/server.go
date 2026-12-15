@@ -1602,6 +1602,23 @@ func (s *Server) buildHandler() http.Handler {
 		Routes:              s.routes,
 		LegacyAPIV1Prefix:   legacyAPIV1Prefix,
 		ProjectAuth:         iamSvc.Project,
+		// Inspect only the instance already opened for this request. An
+		// explicitly injected store or mount cannot prove a native binding.
+		NativeSQLFiles: func(env string, db *sql.DB, app string) bool {
+			root := s.platformServer()
+			root.scopeMu.Lock()
+			defer root.scopeMu.Unlock()
+			scope := root.scopes[env]
+			if root.scopesClosed || scope == nil || scope.server == nil || scope.db != db {
+				return false
+			}
+			target := scope.server
+			o := &target.options.Delivery
+			return target.DB == db && target.LegacyProject() == env && target.LegacyAppID() == app &&
+				target.autoBoundDelivery && o.Storage.IsNative() && o.Storage.Configured() &&
+				o.Storage.DefaultBucket == objectstore.NativeBucket && o.VersionSourceBucket == objectstore.NativeBucket &&
+				o.VersionSourceDir == "" && o.TemplateTargetDir == "" && o.TemplateTargetBucket == ""
+		},
 		OpenEnvDB: func(ctx context.Context, envID string) (*sql.DB, string, error) {
 			target, err := s.platformServer().OpenEnvironment(ctx, envID)
 			if err != nil {

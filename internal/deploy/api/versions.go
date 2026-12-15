@@ -714,17 +714,17 @@ func (s *Service) editTemplate(w http.ResponseWriter, r *http.Request, branch bo
 	if branch {
 		status, action = 201, "deploy.template.version.create"
 	}
-	scope.persist(w, r, tx, actor, h, source, req, action, status)
+	s.writer(scope, db).persist(w, r, tx, actor, h, source, req, action, status)
 }
 
 // Create, import and independent save-as seed the same pair of documents.
 // For a copy, check the selected source again inside the model lock.
-func (s templateScope) create(w http.ResponseWriter, r *http.Request, db *sql.DB, actor httpx.Actor, req TemplateRecord, action string, source *templateSnapshot) {
+func (s templateWriter) create(w http.ResponseWriter, r *http.Request, actor httpx.Actor, req TemplateRecord, action string, source *templateSnapshot) {
 	if !validVersion(req.Version) {
 		httpx.FailField(w, "version", "版本号须为 1 至 64 个有效字符")
 		return
 	}
-	tx := s.begin(w, r, db, actor, perm.PermDeployTemplateWrite, nil)
+	tx := s.begin(w, r, s.db, actor, perm.PermDeployTemplateWrite, nil)
 	if tx == nil {
 		return
 	}
@@ -751,8 +751,8 @@ func (s templateScope) create(w http.ResponseWriter, r *http.Request, db *sql.DB
 	s.persist(w, r, tx, actor, h, base, req, action, 201)
 }
 
-func (s templateScope) persist(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor httpx.Actor, h *templateHistory, base templateSnapshot, req TemplateRecord, action string, status int) {
-	if !s.checkRepositoryWrites(w, r, tx, actor, base, req) {
+func (s templateWriter) persist(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor httpx.Actor, h *templateHistory, base templateSnapshot, req TemplateRecord, action string, status int) {
+	if !s.checkSQLFiles(w, r, tx, actor, base, req) || !s.checkRepositoryWrites(w, r, tx, actor, base, req) {
 		return
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)

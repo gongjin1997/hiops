@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { CodeEditor } from "@/components/Code/Code";
 import { msg } from "@/i18n";
 import { authKeys } from "@/lib/auth";
+import { envKeys } from "@/lib/env";
 import { FileSource } from "../../sections/ComponentSource";
 import { type Config, type Issue } from "../../stepInputs";
 import M from "../../stepMessages.json";
@@ -33,9 +34,14 @@ const code = () => screen.getByLabelText<HTMLTextAreaElement>(C.sqlText);
 const dialog = () => within(screen.getByRole("dialog"));
 const type = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
-function mount(initial: Config, path = page, readOnly = false, issues: Issue[] = []) {
+function mount(initial: Config, path = page, readOnly = false, issues: Issue[] = [], objects = false) {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
   client.setQueryData(authKeys.navigation("lab"), { environmentId: "lab", permissions: ["deploy.template:read"] });
+  if (objects) {
+    client.setQueryData(authKeys.navigation("lab"), { environmentId: "lab", permissions: ["deploy.template:read", "deploy.template:write", "delivery.project:read"] });
+    client.setQueryData(envKeys.list, [{ id: "lab", appId: "app" }]);
+    client.setQueryData(authKeys.me, { user: { id: "u" } });
+  }
   const update = vi.fn();
   function Form({ locked }: { locked: boolean }) {
     const [config, setConfig] = useState(initial);
@@ -56,7 +62,7 @@ beforeEach(() => {
   const style = window.getComputedStyle.bind(window);
   vi.spyOn(window, "getComputedStyle").mockImplementation(el => style(el));
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it.each([
   ["-- " + "甲".repeat(1997), false], [exact, false], [beyond, true],
@@ -119,16 +125,18 @@ it("主编辑未保存时取消覆盖，重开保留原草稿", () => {
   expect(update).toHaveBeenCalledExactlyOnceWith({ ...shared, sqlContent: "-- 保留" });
 });
 
-it("更换来源时拒绝空白，确认更换对象文件后移除直接正文", () => {
-  const { update } = mount(direct);
+it("更换来源时拒绝空白，确认更换对象文件后移除直接正文", async () => {
+  const file = { path: "choice.sql", sqlFile: "s3://delivery/choice.sql", sha256: "a".repeat(64), sizeBytes: 8 };
+  vi.stubGlobal("fetch", async () => Response.json({ items: [file] }));
+  const { update } = mount(direct, page, false, [], true);
   click(C.replaceFile);
   type(dialog().getByLabelText(C.sqlText), "  \n");
   click(C.replace);
   expect(update).not.toHaveBeenCalled();
   fireEvent.click(dialog().getByText(M.sqlObject));
-  type(dialog().getByLabelText(C.sqlFile), " choice.sql ");
+  fireEvent.click(await dialog().findByRole("button", { name: M.select }));
   click(C.replace);
-  expect(update).toHaveBeenCalledExactlyOnceWith({ ...shared, sqlFile: "choice.sql", forceExecute: false });
+  expect(update).toHaveBeenCalledExactlyOnceWith({ ...shared, sqlFile: file.sqlFile, forceExecute: false });
 });
 
 it("确认同一正文也清除旧的空版本和关闭的强制设置", () => {

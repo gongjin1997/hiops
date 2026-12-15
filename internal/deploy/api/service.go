@@ -17,6 +17,7 @@ import (
 
 	"hiops/internal/audit"
 	"hiops/internal/deploy/api/listpage"
+	"hiops/internal/deploy/api/sqlfiles"
 	"hiops/internal/deploy/api/templateusage"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
@@ -82,6 +83,7 @@ func init() {
 			},
 		},
 		Operations: map[string]openapi.OperationOverride{
+			"GET " + sqlfiles.Route:                         sqlFileOperation(),
 			"GET /environments/{project}/deploy/templates":  listpage.Operation("按模板名或当前版本搜索"),
 			"GET /environments/{project}/deploy/run-groups": listpage.Operation("按运行组名搜索"),
 			"GET " + attachmentCandidatesPath:               fileCandidateOperation("选择当前环境文件分发可用的已有文本附件。保存 filePath 为所选 id，执行时重新校验。"),
@@ -99,6 +101,7 @@ type Options struct {
 	LegacyAPIV1Prefix   string
 	ProjectAuth         func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
 	OpenEnvDB           func(ctx context.Context, envID string) (*sql.DB, string, error)
+	NativeSQLFiles      sqlfiles.Native
 }
 
 // Service serves canonical /api/v1 templates, components, run-groups, stacks, step-types, and graphs.
@@ -240,6 +243,13 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		OperationID: "listDeploySoftwareFileCandidates", Summary: "分页查询可分发的软件仓库文本文件",
 		Response: SoftwareFileCandidates{},
 	}, s.handleRepositoryCandidates)
+
+	reg(httpx.RouteSpec{
+		Method: http.MethodGet, Pattern: sqlfiles.Route, Permission: perm.PermDeployTemplateWrite,
+		Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy",
+		OperationID: "listDeploySQLFileCandidates", Summary: "分页选择本环境原生交付库的 SQL 文件",
+		Response: sqlfiles.SQLFileCandidates{},
+	}, s.handleSQLFileCandidates)
 
 	// Templates (version-owned templates read-only; save-as creates editable env-local copy)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "listDeployTemplates", Summary: "查询部署模板列表", Response: DeployTemplateList{}}, s.handleListTemplates)
@@ -467,7 +477,7 @@ func (s *Service) handleCreateTemplate(w http.ResponseWriter, r *http.Request) {
 	req.CreatedBy = actor.ID
 	req.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 
-	(templateScope{envID, appID}).create(w, r, envDB, actor, req, "deploy.template.create", nil)
+	s.writer(templateScope{envID, appID}, envDB).create(w, r, actor, req, "deploy.template.create", nil)
 }
 
 func (s *Service) handleGetTemplate(w http.ResponseWriter, r *http.Request) {
@@ -545,7 +555,7 @@ func (s *Service) handleSaveAsTemplate(w http.ResponseWriter, r *http.Request) {
 	if !s.validateDeployment(w, r, actor.ID, clone.Steps, clone.Parameters, false) {
 		return
 	}
-	scope.create(w, r, envDB, actor, clone, "deploy.template.save_as", &selected)
+	s.writer(scope, envDB).create(w, r, actor, clone, "deploy.template.save_as", &selected)
 }
 
 func (s *Service) handleExportTemplate(w http.ResponseWriter, r *http.Request) {
@@ -615,7 +625,7 @@ func (s *Service) handleImportTemplate(w http.ResponseWriter, r *http.Request) {
 	if tpl.Version == "" {
 		tpl.Version = "1.0.0"
 	}
-	(templateScope{envID, appID}).create(w, r, envDB, actor, tpl, "deploy.template.import", nil)
+	s.writer(templateScope{envID, appID}, envDB).create(w, r, actor, tpl, "deploy.template.import", nil)
 }
 
 func (s *Service) handleTemplateGraph(w http.ResponseWriter, r *http.Request) {
