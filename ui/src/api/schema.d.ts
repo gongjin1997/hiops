@@ -1476,6 +1476,20 @@ export interface ManifestPreviewRequest {
   versionId: string;
 }
 
+export interface ManifestPreviewVersion {
+  envId: string;
+  id: string;
+  name: string;
+  product: string;
+  scope: "platform" | "env_local";
+  version: string;
+}
+
+export interface ManifestPreviewVersions {
+  items: ManifestPreviewVersion[];
+  nextCursor?: string;
+}
+
 export interface ManifestPreviewWarning {
   code: string;
   imageIndex: number;
@@ -3576,6 +3590,9 @@ export interface APIPaths {
   };
   "/environments/{project}/k8s/manifests/{service}/preview": {
     post: { operationId: "previewServiceK8sManifestRevision"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/k8s/manifests/{service}/preview/versions": {
+    get: { operationId: "listManifestPreviewVersions"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/k8s/manifests/{service}/revisions": {
     get: { operationId: "listServiceK8sManifestRevisions"; scope: "environment"; error: ErrorEnvelope };
