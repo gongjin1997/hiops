@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { envApi, envHref, useCurrentEnvironment } from "@/lib/env";
-import { api, enc, newIdempotencyKey } from "@/lib/request/client";
+import { api, enc, newIdempotencyKey, type RequestOptions } from "@/lib/request/client";
 import { appsKeys, type DeployTemplate, type TemplateParam, type TemplateStep } from "../api";
 import L from "./messages.json";
 
@@ -98,10 +98,11 @@ export function checkSaved(saved: DeployTemplate, id: string, version: string) {
   return saved;
 }
 
-export async function createVersion(env: string, id: string, edit: VersionEdit, idempotencyKey: string) {
+export async function createVersion(env: string, id: string, edit: VersionEdit, idempotencyKey: string,
+  options?: Pick<RequestOptions, "expectedStatus" | "skipAuthRedirect">) {
   if (!hasRevision(edit.expectedRevision) || !edit.baseVersion || !validVersion(edit.version) || hasCommon(edit.steps))
     throw new Error(L.unverified);
-  const saved = await api.post<DeployTemplate>(path(env, id) + "/versions", edit, { idempotencyKey });
+  const saved = await api.post<DeployTemplate>(path(env, id) + "/versions", edit, { idempotencyKey, ...options });
   return checkSaved(saved, id, edit.version);
 }
 

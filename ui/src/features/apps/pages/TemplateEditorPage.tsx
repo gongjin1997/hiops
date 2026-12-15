@@ -45,6 +45,7 @@ import { useConfirm } from "@/components/Overlay/Confirm";
 import { CopyText } from "@/components/Display/Display";
 import { createVersion, hasCommon as containsCommon, useAppId, useIntent, versionHref } from "../versions/requests";
 import { useSelection, useTemplate } from "../versions/editor";
+import { ImportVersion } from "../versions/importVersion/ImportVersion";
 import { downloadVersion, VersionDialog, VersionSelect, VersionTable, type VersionFields } from "../versions/VersionControls";
 import L from "../versions/messages.json";
 import s from "../apps.module.css";
@@ -381,6 +382,9 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
           {query.common && <Notice type="info">{L.common}</Notice>}
           {!apiState.hasApi && !!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
           {!!branchError && !branchOpen && <Notice type="error">{errorText(branchError)}</Notice>}
+          {id && tab === "versions" && query.data && query.canBranch && !readOnly && !converted && !containsCommon(steps) &&
+            <ImportVersion env={env} record={query.data} list={query.list} dirty={dirty} disabled={busy || query.stale}
+              reload={() => void reload()} />}
           {id && tab === "versions" && <VersionTable list={query.list} onView={select}
             onExport={row => void downloadVersion(env, id, row.version, row.revision).catch(err => message.error(errorText(err)))} />}
           {id && branchOpen && query.canBranch && <VersionDialog list={query.list} description={description}
