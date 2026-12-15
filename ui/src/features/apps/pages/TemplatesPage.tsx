@@ -37,7 +37,7 @@ import { useConfirm } from "@/components/Overlay/Confirm";
 import { isApiError } from "@/lib/request/errors";
 import { MemberVersion, StoredGroup, useGroupPreview } from "../versions/GroupVersions";
 import { TemplateBatchTable } from "../batchExport/BatchTemplateExport";
-import { TemplateExportDialog } from "../sections/TemplateExportDialog";
+import { TemplateExportDialog } from "../templateExport/TemplateExportDialog";
 import { deployHref, hasCommon, hasRevision, product, useAppId, useIntent, validVersion } from "../versions/requests";
 import V from "../versions/messages.json";
 import L from "../groupText.json";
