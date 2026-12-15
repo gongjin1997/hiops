@@ -20,7 +20,9 @@ import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
 import { deliveryKeys, importPlatformVersion, useEnvVersions, type ProductVersionListItem } from "../api";
 import { RegistrationAccount, registrationError, useRegistrationCheck } from "../sections/RegistrationAccount";
+import { VersionDeployment } from "../sections/VersionDeployment";
 import R from "../registrationMessages.json";
+import L from "../versionDeployment.json";
 import s from "../delivery.module.css";
 
 const V = msg.delivery.versions;
@@ -85,6 +87,13 @@ function VersionList({ env, isAdmin, canBind }: { env: string; isAdmin: boolean;
       width: 96,
       align: "right",
       render: (_, r) => <span className="hi-num">{formatNumber(versionServiceCount(r))}</span>,
+    },
+    {
+      key: "deployment",
+      title: L.title,
+      priority: 1,
+      width: compact ? 136 : 184,
+      render: (_, row) => <VersionDeployment env={env} row={row} total={versionServiceCount(row)} />,
     },
     {
       key: "up",

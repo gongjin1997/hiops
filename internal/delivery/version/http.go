@@ -96,6 +96,7 @@ func init() {
 				},
 			},
 			"GET /environments/{project}/product-versions": {
+				Description:     "仅按当前环境可见的现网台账和在途执行补充 deployment。没有确切证据时省略相应字段，不表示未部署。",
 				ResponseSchema:  "ProductVersionList",
 				QueryParameters: versionListQueryParams(),
 			},
@@ -327,11 +328,12 @@ func (s *Service) handleGetVersion(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) handleListEnvVersions(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	actor, ok := s.ProjectAuth(w, r, "viewer")
+	if !ok {
 		return
 	}
 	envID := r.PathValue("project")
-	items, err := s.ListVersions(r.Context(), envID, r.URL.Query().Get("product"), parseLimitParam(r, 50))
+	items, err := s.listEnvVersions(r.Context(), actor.ID, envID, r.URL.Query().Get("product"), parseLimitParam(r, 50))
 	if err != nil {
 		httpx.InternalError(w, err)
 		return

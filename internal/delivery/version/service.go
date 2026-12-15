@@ -21,6 +21,7 @@ import (
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/delivery/kitting"
 	"hiops/internal/httpx"
+	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/store"
 
@@ -820,6 +821,38 @@ WHERE version_id=$1 AND service_name=$2 AND kind=$3`, versionID, serviceName, ki
 
 // ListVersions returns product versions visible at platform level (envID=="") or to a specific environment.
 func (s *Service) ListVersions(ctx context.Context, envID, product string, limit int) ([]ProductVersionListItem, error) {
+	return queryVersions(ctx, s.DB, envID, product, limit, false, false)
+}
+
+// Recheck inventory and execution visibility in the same snapshot as the
+// page. Callers without a principal get the original metadata projection.
+func (s *Service) listEnvVersions(ctx context.Context, actorID, envID, product string, limit int) ([]ProductVersionListItem, error) {
+	if actorID == "" || envID == "" {
+		return s.ListVersions(ctx, envID, product, limit)
+	}
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	allowed := func(permission string) (bool, error) {
+		decision, err := iam.Evaluate(ctx, tx, iam.AuthzRequest{
+			SubjectID: actorID, ScopeType: perm.ScopeEnvironment, EnvID: envID, Permission: permission,
+		})
+		return decision.Allowed, err
+	}
+	inventory, err := allowed(perm.PermDeliveryProjectRead)
+	if err != nil {
+		return nil, err
+	}
+	runs, err := allowed(perm.PermOpsRecordRead)
+	if err != nil {
+		return nil, err
+	}
+	return queryVersions(ctx, tx, envID, product, limit, inventory, inventory && runs)
+}
+
+func queryVersions(ctx context.Context, db versionQueryer, envID, product string, limit int, inventory, runs bool) ([]ProductVersionListItem, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
@@ -832,17 +865,54 @@ func (s *Service) ListVersions(ctx context.Context, envID, product string, limit
 	}
 	// Limit visible versions first. Count the same service rows as loadVersion
 	// in this statement's snapshot, without fetching service definitions.
-	rows, err := s.DB.QueryContext(ctx, `WITH page AS (
+	query := `WITH page AS (
  SELECT id,product,name,version,format_version,scope,env_id,description,
         manifest_sha256,upgrade_from,signed_verified,signature_alg,created_by,created_at
- FROM delivery_product_versions WHERE `+filter+`
+ FROM delivery_product_versions WHERE ` + filter + `
  ), counts AS (
  SELECT s.version_id, count(*) AS service_count
  FROM delivery_version_services s JOIN page p ON p.id=s.version_id
  GROUP BY s.version_id
- )
- SELECT p.*, coalesce(c.service_count,0)
- FROM page p LEFT JOIN counts c ON c.version_id=p.id
+ )`
+	// No join to a restricted source when the corresponding permission is
+	// absent. The platform query has no dependency on environment tables.
+	columns, joins := "NULL::bigint, NULL::boolean", ""
+	if inventory {
+		query += `, live AS (
+ SELECT p.id, count(DISTINCT l.service_name) AS deployed
+ FROM page p JOIN delivery_live_inventory l
+   ON l.env_id=$1 AND l.product=p.product AND l.version_id=p.id AND l.version=p.version
+ JOIN delivery_version_services s ON s.version_id=p.id AND s.service_name=l.service_name
+ WHERE l.source_status IN ('verified','reconciled') AND l.running_replicas>0
+   AND btrim(l.target_key)<>'' AND btrim(l.service_name)<>''
+ GROUP BY p.id
+ )`
+		columns = "live.deployed, NULL::boolean"
+		joins = " LEFT JOIN live ON live.id=p.id"
+	}
+	if runs {
+		// Use each item's actual destination, including mixed-version
+		// rollbacks. A draft, verify run or manual removal is not a deploy.
+		query += `, active AS (
+ SELECT DISTINCT p.id
+ FROM page p JOIN delivery_v2_plan_items i ON i.env_id=$1 AND i.to_version_id=p.id AND i.to_version=p.version
+ JOIN delivery_version_services s ON s.version_id=p.id AND s.service_name=i.service_name
+ JOIN delivery_v2_projects j ON j.id=i.project_id AND j.env_id=i.env_id AND j.product=p.product
+ JOIN exec_runs r ON r.id=j.execution_run_id AND r.id=i.execution_id AND r.env_id=j.env_id AND r.source_ref=j.id
+ JOIN exec_steps st ON st.run_id=r.id AND st.id=i.execution_step_id
+ WHERE j.status='running' AND j.scenario IN ('deploy','upgrade','scaleOut','rollback')
+   AND r.kind='delivery_plan' AND (r.service_name='' OR r.service_name=p.product) AND r.status IN ('pending','running') AND r.finished_at IS NULL
+   AND i.execution_id<>'' AND i.execution_step_id<>'' AND btrim(i.target_key)<>''
+   AND st.status IN ('pending','running') AND st.finished_at IS NULL
+   AND i.action IN ('install','upgrade','scale_out','rollback') AND NOT i.waived
+   AND i.execution_status IN ('pending','running') AND i.finished_at IS NULL
+ )`
+		columns = "live.deployed, active.id IS NOT NULL"
+		joins += " LEFT JOIN active ON active.id=p.id"
+	}
+	rows, err := db.QueryContext(ctx, query+`
+ SELECT p.*, coalesce(c.service_count,0), `+columns+`
+ FROM page p LEFT JOIN counts c ON c.version_id=p.id`+joins+`
  ORDER BY p.created_at DESC, p.id DESC`, args...)
 	if err != nil {
 		return nil, err
@@ -851,12 +921,17 @@ func (s *Service) ListVersions(ctx context.Context, envID, product string, limit
 	var out []ProductVersionListItem
 	for rows.Next() {
 		var pv ProductVersionListItem
+		var deployed sql.NullInt64
+		var deploying sql.NullBool
 		var upRaw []byte
 		if err := rows.Scan(&pv.ID, &pv.Product, &pv.Name, &pv.Version, &pv.FormatVersion, &pv.Scope, &pv.EnvID, &pv.Description,
-			&pv.ManifestSHA256, &upRaw, &pv.SignedVerified, &pv.SignatureAlg, &pv.CreatedBy, &pv.CreatedAt, &pv.ServiceCount); err != nil {
+			&pv.ManifestSHA256, &upRaw, &pv.SignedVerified, &pv.SignatureAlg, &pv.CreatedBy, &pv.CreatedAt, &pv.ServiceCount, &deployed, &deploying); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal(upRaw, &pv.UpgradeFrom)
+		if deployed.Int64 > 0 || deploying.Bool {
+			pv.Deployment = &VersionDeployment{DeployedServiceCount: deployed.Int64, Deploying: deploying.Bool}
+		}
 		out = append(out, pv)
 	}
 	return out, rows.Err()

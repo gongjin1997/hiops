@@ -159,6 +159,15 @@ type ProductVersionListItem struct {
 	CreatedBy      string    `json:"createdBy" label:"创建人" required:"true"`
 	CreatedAt      time.Time `json:"createdAt" label:"创建时间" required:"true"`
 	ServiceCount   int64     `json:"serviceCount" label:"版本服务数" required:"true" minimum:"0"`
+
+	Deployment *VersionDeployment `json:"deployment,omitempty" label:"本环境部署情况" desc:"仅环境列表按可见证据提供，缺失表示未知"`
+}
+
+// VersionDeployment contains only positive evidence for this environment.
+// A missing ledger entry or run is not an assertion of non-deployment.
+type VersionDeployment struct {
+	DeployedServiceCount int64 `json:"deployedServiceCount,omitempty" label:"现网已部署服务数" minimum:"1" desc:"按本版本现网服务去重，证据缺失时省略"`
+	Deploying            bool  `json:"deploying,omitempty" label:"部署中" desc:"仅有权且有在途交付执行时返回 true"`
 }
 
 type ProductVersionList struct {
