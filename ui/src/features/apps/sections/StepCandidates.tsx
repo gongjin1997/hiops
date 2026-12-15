@@ -2,13 +2,15 @@ import { useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Button, Input, Select } from "antd";
 import type { ProductVersion, VersionFileCandidate, VersionFileCandidates } from "@/api/schema";
-import { Field, Sub, VStack } from "@/components/Layout/Layout";
+import { Field, HStack, Sub, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
 import { LinkButton } from "@/components/IconButton/IconButton";
 import { msg } from "@/i18n";
-import { usePermissions } from "@/lib/auth";
+import { useNavigation, usePermissions } from "@/lib/auth";
 import { envApi } from "@/lib/env";
 import { api, enc } from "@/lib/request/client";
+import { isApiError } from "@/lib/request/errors";
+import D from "./connectionMessages.json";
 import { readConnections } from "../api";
 import M from "../stepMessages.json";
 import s from "../apps.module.css";
@@ -22,25 +24,47 @@ export function ConnectionChoice({ env, value, disabled, onSelect }: {
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
-  const enabled = open && !disabled;
+  const nav = useNavigation(env);
+  const grants = nav.data?.permissions ?? [];
+  const sameEnv = nav.data?.environmentId === env;
+  const canRead = !nav.error && (!nav.data?.environmentId || sameEnv) && grants.includes("deploy.template:read");
+  const canRegister = sameEnv && !nav.isFetching && grants.includes("env.settings:read") && grants.includes("env.settings:write");
+  const enabled = open && !disabled && canRead;
   const choices = useInfiniteQuery({
     queryKey: [env, "apps", "connections", enabled ? q : null],
     enabled, gcTime: 0, retry: false, initialPageParam: "",
-    queryFn: ({ signal, pageParam }) => readConnections(env, q, pageParam, signal),
+    queryFn: async ({ signal, pageParam }) => {
+      const page = await readConnections(env, q, pageParam, signal);
+      if (!Array.isArray(page?.items) || page.items.some(row => typeof row?.name !== "string" || !row.name.trim()) ||
+          (page.nextCursor !== undefined && typeof page.nextCursor !== "string")) throw new Error(C.errors.readFailed);
+      return page;
+    },
     getNextPageParam: nextCursor,
   });
-  const items = new Map(choices.data?.pages.flatMap(p => p.items).map(x => [x.name, x]));
+  const denied = isApiError(choices.error) && [401, 403].includes(choices.error.status);
+  const pages = enabled && !choices.error ? choices.data?.pages : undefined;
+  const items = new Map(pages?.flatMap(p => p.items).map(x => [x.name, x]));
+  // 只有无搜索条件的完整首屏可以判定本环境确无连接。禁用项、分页空页、重读中的旧结果都不算。
+  const empty = !q && !choices.isFetching && pages?.length === 1 && !pages[0].items.length && !pages[0].nextCursor;
+  const hint = nav.isLoading ? C.loading : nav.error ? C.errors.readFailed : !canRead || denied ? D.denied :
+    choices.isFetching ? C.loading : choices.isError ? C.errors.readFailed :
+    empty ? (canRegister ? D.empty : D.ask) : q ? C.noMatch : C.noOptions;
   return <Select aria-label={msg.apps.components.connection} disabled={disabled}
     value={value || undefined} placeholder={M.connectionHint}
     onOpenChange={visible => { setOpen(visible); if (!visible) setQ(""); }}
     loading={choices.isFetching} showSearch={{ filterOption: false, onSearch: setQ }}
-    notFoundContent={choices.isLoading ? C.loading : choices.isError ? C.errors.readFailed : C.noOptions}
+    notFoundContent={hint}
     options={[...items.values()].map(x => ({ value: x.name, label: x.name, disabled: x.disabled }))}
     onSelect={name => { const item = items.get(name); if (item && !item.disabled) onSelect(item.name); }}
     popupRender={menu => <>
       {menu}
       <div onMouseDown={e => e.preventDefault()}>
-        {choices.isError ? <LinkButton onClick={() => void choices.refetch()}>{C.retry}</LinkButton> :
+        {empty && <HStack gap={12}>
+          {canRegister && <a href={`/console/admin/environments/${enc(env)}/database-connections`}
+            target="_blank" rel="noopener noreferrer" title={D.newTab}>{D.register}</a>}
+          <LinkButton onClick={() => void choices.refetch()}>{D.refresh}</LinkButton>
+        </HStack>}
+        {choices.isError ? !denied && enabled && <LinkButton onClick={() => void choices.refetch()}>{C.retry}</LinkButton> :
           choices.hasNextPage && <LinkButton disabled={choices.isFetching} onClick={() => void choices.fetchNextPage()}>{M.more}</LinkButton>}
       </div>
     </>} />;
