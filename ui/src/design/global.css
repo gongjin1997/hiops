@@ -81,6 +81,11 @@ a.hi-link:hover, .hi-prose a:hover { text-decoration-color: currentColor; }
   clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
 
+.hi-env-popup [role="listbox"]:focus-visible { outline: 2px solid var(--hi-color-accent); outline-offset: -2px; }
+
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+  /* 非零时长会让原本没有过渡的弹层在同步测量位置时读到旧坐标。 */
+  *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }
+  /* 环境面板和空态菜单仅保留淡入淡出。 */
+  .hi-env-popup { transform: none !important; }
 }

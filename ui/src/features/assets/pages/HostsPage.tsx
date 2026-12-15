@@ -1,7 +1,8 @@
 // 主机资产（DESIGN.md 7.6、5.36，P2）：左栏业务拓扑/资源分组树 + 右栏表格与蜂窝双视图、接入主机、重新归类、生命周期流转。
-import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router";
-import { Button, Dropdown, Form, Input, Segmented, Select, Switch } from "antd";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router";
+import { useQueryClient } from "@tanstack/react-query";
+import { App, Button, Dropdown, Form, Input, Segmented, Select, Skeleton, Switch } from "antd";
 import { ChevronDown, Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { Pane, SplitCard } from "@/components/Card/Card";
@@ -13,17 +14,21 @@ import { HexGrid, HexLegend, hexSizeFor, type HexGroup, type HexItem } from "@/c
 import { ChannelTags, splitHostList } from "@/components/HostPicker/HostPicker";
 import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { FormDrawer } from "@/components/Overlay/Forms";
-import { EmptyState } from "@/components/States/States";
+import { EmptyState, ErrorState, ForbiddenState, NoMatchState } from "@/components/States/States";
 import { StatusDot } from "@/components/Status/Status";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { usePermissions } from "@/lib/auth";
-import { envHref, normalizeEnvClass, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
+import { envHref, envKeys, normalizeEnvClass, selectSessionEnvironment, sortEnvironments, switchEnvPath,
+  useCurrentEnvironment, useEnvironments, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
 import { HostActionModal, useHostWrite, useHostWriteAccess, type HostAction } from "../hostForms";
 import M from "../hostMessages.json";
+import E from "../hostEmpty.json";
+import T from "../treeMessages.json";
 import fieldStyle from "../hostForms.module.css";
 import { enc } from "@/lib/request/client";
 import {
+  assetKeys,
   createHost,
   masterLevel,
   useOpenIncidents,
@@ -41,6 +46,40 @@ const H = A.hosts;
 export function HostsPage() {
   const env = useRequiredEnvId();
   return <EnvironmentHosts key={env} env={env} />;
+}
+
+function EmptyEnvironment({ env, onRetry }: { env: string; onRetry: () => void }) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const environments = useEnvironments();
+  const client = useQueryClient();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const { message } = App.useApp();
+  // 列表查询兼容旧数组，缺少明细或总数不符时不能推断当前环境为空。
+  const raw = client.getQueryData<{ items?: unknown; total?: number }>(assetKeys.hosts(env));
+  if (!Array.isArray(raw) && (!Array.isArray(raw?.items) || (raw.total !== undefined && raw.total !== 0))) {
+    return <ErrorState error={new Error(E.incomplete)} onRetry={onRetry} />;
+  }
+  const choices = environments.isSuccess ? environments.data : [];
+  const current = choices.find((e) => e.id === env);
+  const others = current ? sortEnvironments(choices.filter((e) => e.id !== env)) : [];
+  const description = current?.name ? E.current.replace("{name}", () => current.name) : E.unnamed;
+  const select = (id: string) => {
+    if (!others.some((e) => e.id === id)) return;
+    void selectSessionEnvironment(id).catch(() => void message.warning(msg.shell.envPanel.rememberFailed));
+    void client.invalidateQueries({ queryKey: envKeys.list });
+    void navigate(switchEnvPath(location.pathname, location.search, id, "assets/hosts"));
+  };
+  return <EmptyState title={H.emptyTitle}
+    description={description + (others.length ? E.switch : current ? msg.shell.envPanel.onlyOne : "")}
+    action={others.length > 0 && <Dropdown trigger={["click"]} autoFocus classNames={{ root: "hi-env-popup" }}
+      menu={{
+        items: others.map((e) => ({ key: e.id, label: e.name })),
+        onClick: ({ key }) => select(key),
+        onKeyDown: (event) => { if (event.key === "Escape") trigger.current?.focus({ preventScroll: true }); },
+      }}>
+      <Button ref={trigger} size="small" aria-haspopup="menu">{msg.shell.envPanel.title}<ChevronDown size={14} aria-hidden /></Button>
+    </Dropdown>} />;
 }
 
 function EnvironmentHosts({ env }: { env: string }) {
@@ -220,6 +259,17 @@ function EnvironmentHosts({ env }: { env: string }) {
     },
   ];
 
+  function emptyState() {
+    if (state.denied) return <ForbiddenState />;
+    if (hosts.isError) return <ErrorState error={hosts.error} onRetry={() => void hosts.refetch()} />;
+    if (state.query.isError) return <ErrorState error={state.query.error} onRetry={() => void state.query.refetch()} />;
+    if (!hosts.isSuccess || hosts.isFetching || state.query.isPending) return <Skeleton active />;
+    if (state.missing) return <EmptyState title={T.missing} action={<Button size="small" onClick={() => state.select(ALL)}>{H.allHosts}</Button>} />;
+    if (list.filtered) return <NoMatchState title={H.noMatch} onClear={list.reset} />;
+    if (state.key !== ALL) return <EmptyState title={A.topology.business.noHosts} />;
+    return <EmptyEnvironment env={env} onRetry={() => void hosts.refetch()} />;
+  }
+
   const moreMenu = [
     canEnroll ? { key: "enroll", label: H.enroll, onClick: () => setEnrollOpen(true) } : null,
     canWrite ? { key: "reclassify", label: H.reclassify, onClick: () => setReclassifyOpen(true) } : null,
@@ -298,18 +348,14 @@ function EnvironmentHosts({ env }: { env: string }) {
           }
         />
 
-        {view === "table" ? (
+        {filtered.length === 0 ? emptyState() : view === "table" ? (
           <DataTable<Host>
             inset
             rowKey={(r) => r.id}
             columns={columns}
             data={filtered}
             query={hosts}
-            empty={
-              state.key !== ALL && !list.filtered ? { title: A.topology.business.noHosts } : list.filtered
-                ? { title: H.noMatch, action: <Button size="small" onClick={list.reset}>{msg.common.reset}</Button> }
-                : { title: H.emptyTitle, description: H.emptyDesc }
-            }
+            empty={{ title: H.emptyTitle }}
           />
         ) : (
           <div className={s.hexBody}>
@@ -325,33 +371,27 @@ function EnvironmentHosts({ env }: { env: string }) {
               <span className={s.muted}>{H.onlyBad}</span>
               <Switch size="small" checked={onlyBad} onChange={setOnlyBad} />
             </div>
-            {filtered.length === 0 ? (
-              <EmptyState title={list.filtered ? H.noMatch : state.key !== ALL ? A.topology.business.noHosts : H.emptyTitle} description={list.filtered || state.key !== ALL ? undefined : H.emptyDesc} />
-            ) : (
-              <>
-                <HexLegend
-                  mode="node"
-                  counts={hexData.counts}
-                  hidden={hiddenStates}
-                  onToggle={(st) => setHiddenStates((p) => (p.includes(st) ? p.filter((x) => x !== st) : [...p, st]))}
-                  labels={H.hexLabels}
-                />
-                <HexGrid
-                  mode="node"
-                  groups={hexData.groups}
-                  labels={H.hexLabels}
-                  hidden={hiddenStates}
-                  onlyBad={onlyBad}
-                  badFirst={badFirst}
-                  size={hexSizeFor(filtered.length)}
-                  unit={H.unit}
-                  badLabel={H.hexBad}
-                  warnLabel={H.hexWarn}
-                  ariaLabel={H.hexAria}
-                  onOpen={(it) => navigate(envHref(env, `assets/hosts/${enc(it.id)}`))}
-                />
-              </>
-            )}
+            <HexLegend
+              mode="node"
+              counts={hexData.counts}
+              hidden={hiddenStates}
+              onToggle={(st) => setHiddenStates((p) => (p.includes(st) ? p.filter((x) => x !== st) : [...p, st]))}
+              labels={H.hexLabels}
+            />
+            <HexGrid
+              mode="node"
+              groups={hexData.groups}
+              labels={H.hexLabels}
+              hidden={hiddenStates}
+              onlyBad={onlyBad}
+              badFirst={badFirst}
+              size={hexSizeFor(filtered.length)}
+              unit={H.unit}
+              badLabel={H.hexBad}
+              warnLabel={H.hexWarn}
+              ariaLabel={H.hexAria}
+              onOpen={(it) => navigate(envHref(env, `assets/hosts/${enc(it.id)}`))}
+            />
           </div>
         )}
       </Pane>

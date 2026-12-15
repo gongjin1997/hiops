@@ -1,13 +1,13 @@
 // 环境切换器与环境面板（DESIGN.md 2.9、3.2、5.31）。切换后停留在同一个页面；对象详情回到所属列表。
-import { useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
-import { App, Input, Popover } from "antd";
+import { App, Input, Popover, type InputRef } from "antd";
 import { Check, ChevronDown, Globe, Search } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { msg } from "@/i18n";
 import { StatusTag } from "@/components/Status/Status";
 import {
-  ENV_CLASS_TONE, normalizeEnvClass, selectSessionEnvironment, sortEnvironments, switchEnvPath, useEnvironments, type Environment,
+  ENV_CLASS_TONE, envKeys, normalizeEnvClass, selectSessionEnvironment, sortEnvironments, switchEnvPath, useEnvironments, type Environment,
 } from "@/lib/env";
 import { findNav } from "../nav";
 import p from "./envSwitcher.module.css";
@@ -22,10 +22,14 @@ export function EnvClassTag({ cls }: { cls: string }) {
 }
 
 export function EnvSwitcher({ env, platform, canManage }: { env: string | undefined; platform: boolean; canManage: boolean }) {
-  const { data } = useEnvironments();
+  const environments = useEnvironments();
+  const data = environments.isSuccess ? environments.data : undefined;
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const [active, setActive] = useState(0);
+  const listId = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const search = useRef<InputRef>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
   const location = useLocation();
@@ -35,27 +39,45 @@ export function EnvSwitcher({ env, platform, canManage }: { env: string | undefi
   const nav = findNav(location.pathname);
   const listPath = nav?.item?.path ?? nav?.group.path ?? null;
 
+  const all = useMemo(() => sortEnvironments(data ?? []), [data]);
   const list = useMemo(() => {
-    const all = sortEnvironments(data ?? []);
     const kw = q.trim().toLowerCase();
     return kw ? all.filter((e) => e.name.toLowerCase().includes(kw) || e.id.toLowerCase().includes(kw)) : all;
-  }, [data, q]);
+  }, [all, q]);
+
+  function changeOpen(next: boolean) {
+    setOpen(next);
+    setQ("");
+    if (next) setActive(Math.max(0, all.findIndex((e) => e.id === env)));
+  }
+
+  useEffect(() => {
+    const box = listRef.current;
+    if (open && box && box.scrollHeight > box.clientHeight) {
+      box.querySelectorAll<HTMLElement>('[role="option"]')[active]?.scrollIntoView({ block: "nearest" });
+    }
+  }, [active, list, open]);
+
+  function dismiss() {
+    changeOpen(false);
+    trigger.current?.focus({ preventScroll: true });
+  }
 
   const choose = (e: Environment) => {
-    setOpen(false);
-    setQ("");
+    dismiss();
     if (e.id === env) return;
     // 记住“上次使用的环境”失败不影响切换（地址里已经带了环境），但要让人知道
     void selectSessionEnvironment(e.id).catch(() => void message.warning(T.envPanel.rememberFailed));
-    void qc.invalidateQueries({ queryKey: ["environments"] });
+    void qc.invalidateQueries({ queryKey: envKeys.list });
     const to = platform ? `/console/env/${encodeURIComponent(e.id)}/home` : switchEnvPath(location.pathname, location.search, e.id, listPath);
     navigate(to);
   };
 
   const onKeyDown = (ev: KeyboardEvent) => {
+    if (ev.nativeEvent.isComposing || (ev.target instanceof Element && ev.target.closest("a") && ev.key !== "Escape")) return;
     if (ev.key === "ArrowDown") {
       ev.preventDefault();
-      setActive((i) => Math.min(list.length - 1, i + 1));
+      setActive((i) => Math.max(0, Math.min(list.length - 1, i + 1)));
     } else if (ev.key === "ArrowUp") {
       ev.preventDefault();
       setActive((i) => Math.max(0, i - 1));
@@ -64,20 +86,24 @@ export function EnvSwitcher({ env, platform, canManage }: { env: string | undefi
       const e = list[active];
       if (e) choose(e);
     } else if (ev.key === "Escape") {
-      setOpen(false);
+      ev.preventDefault();
+      ev.stopPropagation();
+      dismiss();
     }
   };
 
+  const activeId = list[active] ? `env-opt-${list[active].id}` : undefined;
   const where = nav ? (nav.item ? `${nav.group.label} › ${nav.item.label}` : nav.group.label) : "";
   const panel = (
     <div className={p.panel} onKeyDown={onKeyDown}>
       {(data?.length ?? 0) > 8 && (
         <div className={p.search}>
-          <Input size="small" prefix={<Search size={14} aria-hidden />} placeholder={T.envPanel.search} value={q}
-            onChange={(e) => { setQ(e.target.value); setActive(0); }} autoFocus aria-label={T.envPanel.search} />
+          <Input ref={search} size="small" prefix={<Search size={14} aria-hidden />} placeholder={T.envPanel.search} value={q}
+            role="combobox" aria-expanded={open} aria-controls={listId} aria-activedescendant={activeId}
+            onChange={(e) => { setQ(e.target.value); setActive(0); }} aria-label={T.envPanel.search} />
         </div>
       )}
-      <div ref={listRef} className={p.list} role="listbox" aria-label={T.envPanel.title} tabIndex={0} aria-activedescendant={list[active] ? `env-opt-${list[active].id}` : undefined}>
+      <div ref={listRef} id={listId} className={p.list} role="listbox" aria-label={T.envPanel.title} tabIndex={0} aria-activedescendant={activeId}>
         {list.length === 0 && <div className={p.empty}>{data?.length ? T.envPanel.noMatch : T.envPanel.empty}</div>}
         {data?.length === 1 && !q && (
           <div className={p.only}>
@@ -123,20 +149,29 @@ export function EnvSwitcher({ env, platform, canManage }: { env: string | undefi
   return (
     <Popover
       open={open}
-      onOpenChange={(v) => { setOpen(v); if (v) setActive(Math.max(0, list.findIndex((e) => e.id === env))); }}
+      onOpenChange={changeOpen}
+      afterOpenChange={(visible) => {
+        if (visible && open) (search.current ?? listRef.current)?.focus({ preventScroll: true });
+      }}
       trigger="click"
       placement="bottom"
+      classNames={{ root: "hi-env-popup" }}
       arrow={false}
       content={panel}
       styles={{ container: { padding: 0 } }}
     >
       <button
+        ref={trigger}
         type="button"
+        aria-controls={open ? listId : undefined}
         className={[p.switch, open ? p.isOpen : "", platform ? p.global : ""].join(" ")}
         aria-haspopup="listbox"
         aria-expanded={open}
         title={platform ? T.header.globalHint : undefined}
-        onKeyDown={(ev) => { if (ev.key === "ArrowDown" && !open) { ev.preventDefault(); setOpen(true); } }}
+        onKeyDown={(ev) => {
+          if (ev.key === "ArrowDown" && !open) { ev.preventDefault(); changeOpen(true); }
+          else if (open) onKeyDown(ev);
+        }}
       >
         {platform ? (
           <>
