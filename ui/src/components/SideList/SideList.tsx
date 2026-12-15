@@ -1,7 +1,8 @@
 // 侧栏列表（DESIGN.md 5.12、P2 主从页）：分栏卡片左栏里的一列可选项，所有主从页共用一个样子。
 // 顶部：可选的分段控制器或下拉（切换层级），下面是撑满的搜索框；中间单独滚动；底部固定一个“新建…”。
 // 选中项 fill-selected 底、600；悬停 fill-2；项的增删改放在项自己的“更多”菜单里，不放右栏。
-import type { ReactNode } from "react";
+import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { Button, Dropdown } from "antd";
 import { MoreHorizontal, Plus } from "lucide-react";
 import { msg } from "@/i18n";
@@ -44,6 +45,91 @@ export interface SideListProps {
   create?: { label: string; onClick: () => void };
 }
 
+// 一个实例只管理自己的触发器和弹层，菜单项的执行仍交给 Dropdown。
+function ActionMenu({ label, items }: { label: string; items: ReturnType<typeof actionMenuItems> }) {
+  const id = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+
+  function move(menu: HTMLElement, key: string) {
+    const enabled = Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])'));
+    if (!enabled.length || (key !== "ArrowDown" && key !== "ArrowUp")) {
+      menu.focus({ preventScroll: true });
+      return;
+    }
+    const current = enabled.findIndex((item) => item === document.activeElement);
+    const down = key === "ArrowDown";
+    const next = current < 0
+      ? (down ? 0 : enabled.length - 1)
+      : (current + (down ? 1 : -1) + enabled.length) % enabled.length;
+    enabled[next].focus({ preventScroll: true });
+  }
+
+  function keys(e: KeyboardEvent<HTMLElement>) {
+    if (e.nativeEvent.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
+    const arrow = e.key === "ArrowDown" || e.key === "ArrowUp";
+    const activate = e.key === "Enter" || e.key === " ";
+    if (open && e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      trigger.current?.focus({ preventScroll: true });
+      setOpen(false);
+    } else if (activate && e.repeat) {
+      e.preventDefault();
+      e.stopPropagation();
+    } else if (!open && e.currentTarget === trigger.current && (arrow || activate)) {
+      e.preventDefault();
+      // 在首键事件内完成展开和定位，避免下一键到达时仍停在触发按钮。
+      flushSync(() => setOpen(true));
+      const menu = document.getElementById(id);
+      if (menu && document.activeElement === trigger.current) move(menu, e.key);
+    } else if (open && arrow) {
+      e.preventDefault();
+      e.stopPropagation();
+      const menu = document.getElementById(id);
+      if (menu) move(menu, e.key);
+    }
+  }
+
+  return (
+    <Dropdown
+      open={open}
+      onOpenChange={setOpen}
+      menu={{
+        items,
+        id,
+        tabIndex: -1,
+        "aria-label": label,
+        onKeyDownCapture: keys,
+        onClick: ({ domEvent }) => {
+          if (domEvent.type !== "keydown") return;
+          // 不让同一次回车再点击获得焦点的按钮。动作已转移焦点时不抢回。
+          domEvent.preventDefault();
+          if (document.getElementById(id)?.contains(document.activeElement)) {
+            trigger.current?.focus({ preventScroll: true });
+          }
+        },
+      }}
+      classNames={{ menu: s.menu }}
+      trigger={["click"]}
+      placement="bottomRight"
+    >
+      <button
+        type="button"
+        ref={trigger}
+        className={s.more}
+        aria-label={label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        onKeyDown={keys}
+      >
+        <MoreHorizontal size={16} aria-hidden />
+      </button>
+    </Dropdown>
+  );
+}
+
 export function SideList({ label, head, search, groups, selected, onSelect, empty, create }: SideListProps) {
   const total = groups.reduce((n, g) => n + g.items.length, 0);
   return (
@@ -76,11 +162,7 @@ export function SideList({ label, head, search, groups, selected, onSelect, empt
                         {it.count !== undefined && <span className={s.count}>{it.count}</span>}
                       </button>
                       {menu.length > 0 && (
-                        <Dropdown menu={{ items: menu }} trigger={["click"]} placement="bottomRight">
-                          <button type="button" className={s.more} aria-label={msg.common.moreOf(typeof it.label === "string" ? it.label : it.key)}>
-                            <MoreHorizontal size={16} aria-hidden />
-                          </button>
-                        </Dropdown>
+                        <ActionMenu items={menu} label={msg.common.moreOf(typeof it.label === "string" ? it.label : it.key)} />
                       )}
                     </li>
                   );
