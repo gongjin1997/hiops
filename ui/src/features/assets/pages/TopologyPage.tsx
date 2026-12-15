@@ -1,7 +1,7 @@
 // 业务拓扑（DESIGN.md 7.10，P2）：业务树、资源分组、区域规则与重新归类预览。
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useParams } from "react-router";
-import { Button, Form, Input, InputNumber, Select, Switch } from "antd";
+import { Button, Grid } from "antd";
 import { Plus, RefreshCw } from "lucide-react";
 import { msg } from "@/i18n";
 import { PageCard, Pane, SplitCard } from "@/components/Card/Card";
@@ -11,25 +11,23 @@ import { NotFound } from "@/components/Guard/Guard";
 import { ChannelTags } from "@/components/HostPicker/HostPicker";
 import { Descriptions } from "@/components/Info/Info";
 import { Notice } from "@/components/Notice/Notice";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { FormDrawer } from "@/components/Overlay/Forms";
+import { ConfirmProvider, useConfirm } from "@/components/Overlay/Confirm";
 import { AssetSidebar, useAssetTree } from "../sections/AssetSidebar";
 import { ALL, levelName, UNASSIGNED, type TreeKind } from "../assetTree";
 import M from "../treeMessages.json";
 import { EmptyState } from "@/components/States/States";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { CardTabs } from "@/components/Tabs/Tabs";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
-import { usePermissions } from "@/lib/auth";
+import { RefreshButton, Toolbar, UpdatedAt } from "@/components/Toolbar/Toolbar";
+import { useNavigation } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { usePageCrumbs } from "@/lib/page/meta";
-import { errorText, useAction } from "@/lib/query/action";
+import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
 import {
   assetKeys,
   deleteRegionRule,
   masterLevel,
-  saveRegionRule,
   useMasterData,
   useRegionRules,
   useTopology,
@@ -37,7 +35,9 @@ import {
   type RegionRule,
 } from "../api";
 import { ReclassifyModal } from "../sections/ReclassifyModal";
-import { splitLines } from "../util";
+import { RuleDrawer } from "../region/RuleDrawer";
+import { canManage, ruleDefaults, validRule } from "../region/rules";
+import L from "../region/messages.json";
 import s from "../assets.module.css";
 
 const T = msg.assets.topology;
@@ -115,15 +115,24 @@ function TreeTab({ env, tab }: { env: string; tab: TreeKind }) {
 }
 
 function RegionRulesTab({ env }: { env: string }) {
+  const nav = useNavigation(env);
+  const canWrite = !nav.error && canManage(env, nav.data);
+  return <ConfirmProvider key={JSON.stringify([env, canWrite])}>
+    <RuleList env={env} canWrite={canWrite} />
+  </ConfirmProvider>;
+}
+
+function RuleList({ env, canWrite }: { env: string; canWrite: boolean }) {
   const R = T.rules;
-  const perms = usePermissions(env);
   const confirm = useConfirm();
-  const canWrite = perms.has("cmdb.asset:write");
   const rules = useRegionRules(env);
+  const compact = Grid.useBreakpoint().xs && canWrite;
+  const refresh = () => void rules.refetch();
   const master = useMasterData(env);
   const topo = useTopology(env);
 
-  const [drawer, setDrawer] = useState<{ open: boolean; editing: RegionRule | null }>({ open: false, editing: null });
+  const rows = (rules.data ?? []).filter(row => validRule(row, env));
+  const [editing, setEditing] = useState<RegionRule | "new" | null>(null);
   const [reclassifyOpen, setReclassifyOpen] = useState(false);
 
   const del = useAction((id: string) => deleteRegionRule(env, id), {
@@ -132,8 +141,8 @@ function RegionRulesTab({ env }: { env: string }) {
   });
 
   const cols: Column<RegionRule>[] = [
-    { key: "prio", title: R.cols.priority, width: 80, align: "right", render: (_, r) => r.priority },
     { key: "name", title: R.cols.name, render: (_, r) => <span className={s.strong}>{r.name}</span> },
+    { key: "prio", title: R.cols.priority, width: 80, align: "right", render: (_, r) => ruleDefaults(r)?.priority },
     {
       key: "match",
       title: R.cols.match,
@@ -141,6 +150,8 @@ function RegionRulesTab({ env }: { env: string }) {
         const parts: string[] = [];
         if (r.cidrs?.length) parts.push(R.matchCidr(r.cidrs.join(", ")));
         if (r.hostnamePatterns?.length) parts.push(R.matchName(r.hostnamePatterns.join(", ")));
+        const count = Object.keys(r.labels ?? {}).length;
+        if (count) parts.push(L.labelCount.replace("{n}", String(count)));
         return parts.join(msg.common.listSep) || R.none;
       },
     },
@@ -160,12 +171,12 @@ function RegionRulesTab({ env }: { env: string }) {
     {
       key: "ops",
       title: R.cols.actions,
-      width: 132,
+      width: compact ? 112 : 132,
       render: (_, r) =>
         canWrite ? (
           <RowActions
             actions={[
-              { key: "edit", label: R.edit, onClick: () => setDrawer({ open: true, editing: r }) },
+              { key: "edit", label: R.edit, onClick: () => setEditing(r) },
               {
                 key: "del",
                 label: R.remove,
@@ -185,140 +196,36 @@ function RegionRulesTab({ env }: { env: string }) {
     },
   ];
 
-  const regions = (master.data ?? []).filter((m) => masterLevel(m.sourceType) === "region").map((m) => ({ value: m.sourceName || m.code || m.id, label: m.sourceName || m.code || m.id }));
-  const zones = (master.data ?? []).filter((m) => masterLevel(m.sourceType) === "zone").map((m) => ({ value: m.sourceName || m.code || m.id, label: m.sourceName || m.code || m.id }));
+  const options = (level: "region" | "zone") => (master.data ?? [])
+    .filter(m => masterLevel(m.sourceType) === level)
+    .map(m => ({ value: m.sourceId || m.sourceName || m.code || m.id, label: m.sourceName || m.code || m.sourceId || m.id }));
   const nodes = (topo.data ?? []).map((n) => ({ value: n.name, label: n.name }));
 
   return (
     <>
       <Toolbar
-        updatedAt={rules.dataUpdatedAt || undefined}
-        onRefresh={() => void rules.refetch()}
+        updatedAt={compact ? undefined : rules.dataUpdatedAt}
+        onRefresh={compact ? undefined : refresh}
         refreshing={rules.isFetching}
         actions={
           canWrite && (
             <>
               <Button icon={<RefreshCw size={14} aria-hidden />} onClick={() => setReclassifyOpen(true)}>{R.reclassify}</Button>
-              <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setDrawer({ open: true, editing: null })}>{R.add}</Button>
+              <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setEditing("new")}>{R.add}</Button>
             </>
           )
         }
-      />
-      <DataTable<RegionRule> inset rowKey={(r) => r.id} columns={cols} data={rules.data ?? []} query={rules} empty={{ title: R.empty, description: R.emptyDesc }} />
-      <RuleDrawer env={env} open={drawer.open} editing={drawer.editing} regions={regions} zones={zones} nodes={nodes} onClose={() => setDrawer({ open: false, editing: null })} />
+      >
+        {compact && <>
+          <UpdatedAt at={rules.dataUpdatedAt} />
+          <RefreshButton onRefresh={refresh} refreshing={rules.isFetching} />
+        </>}
+      </Toolbar>
+      {rules.data && rows.length !== rules.data.length && <Notice type="error">{L.invalidRow}</Notice>}
+      <DataTable<RegionRule> inset rowKey={(r) => r.id} columns={cols} data={rows} query={rules} empty={{ title: R.empty, description: R.emptyDesc }} />
+      {canWrite && editing && <RuleDrawer env={env} editing={editing === "new" ? null : editing}
+        regions={options("region")} zones={options("zone")} nodes={nodes} onClose={() => setEditing(null)} />}
       <ReclassifyModal env={env} open={reclassifyOpen} onClose={() => setReclassifyOpen(false)} />
     </>
-  );
-}
-
-interface RuleFormVals {
-  name: string;
-  priority: number;
-  enabled: boolean;
-  cidrsText: string;
-  patternsText: string;
-  targetRegion?: string;
-  targetSecurityZone?: string;
-  targetTopologyNode?: string;
-  description?: string;
-}
-
-function RuleDrawer({
-  env,
-  open,
-  editing,
-  regions,
-  zones,
-  nodes,
-  onClose,
-}: {
-  env: string;
-  open: boolean;
-  editing: RegionRule | null;
-  regions: { value: string; label: string }[];
-  zones: { value: string; label: string }[];
-  nodes: { value: string; label: string }[];
-  onClose: () => void;
-}) {
-  const R = T.rules;
-  const [form] = Form.useForm<RuleFormVals>();
-  useEffect(() => {
-    if (!open) return;
-    form.setFieldsValue(
-      editing
-        ? {
-            name: editing.name,
-            priority: editing.priority,
-            enabled: editing.enabled !== false,
-            cidrsText: (editing.cidrs ?? []).join("\n"),
-            patternsText: (editing.hostnamePatterns ?? []).join("\n"),
-            targetRegion: editing.targetRegion,
-            targetSecurityZone: editing.targetSecurityZone,
-            targetTopologyNode: editing.targetTopologyNode,
-            description: editing.description,
-          }
-        : { name: "", priority: 100, enabled: true, cidrsText: "", patternsText: "", description: "" },
-    );
-  }, [open, editing, form]);
-
-  const save = useAction(
-    async (v: RuleFormVals) => {
-      const cidrs = splitLines(v.cidrsText);
-      const hostnamePatterns = splitLines(v.patternsText);
-      if (!cidrs.length && !hostnamePatterns.length) throw new Error(R.needCondition);
-      if (!v.targetRegion && !v.targetSecurityZone && !v.targetTopologyNode) throw new Error(R.needTarget);
-      return saveRegionRule(env, editing?.id, {
-        name: v.name.trim(),
-        priority: v.priority ?? 100,
-        enabled: v.enabled,
-        cidrs,
-        hostnamePatterns,
-        targetRegion: v.targetRegion,
-        targetSecurityZone: v.targetSecurityZone,
-        targetTopologyNode: v.targetTopologyNode,
-        description: (v.description ?? "").trim(),
-      });
-    },
-    {
-      invalidate: [assetKeys.regionRules(env)],
-      success: R.saved,
-      errorToast: false,
-      onSuccess: onClose,
-    },
-  );
-
-  return (
-    <FormDrawer open={open} size={480} title={editing ? R.editTitle : R.addTitle} submitText={msg.common.save} submitting={save.isPending} onClose={onClose} onSubmit={() => void form.validateFields().then((v) => save.mutate(v))}>
-      <Form form={form} layout="vertical">
-        {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
-        <Form.Item name="name" label={R.name} rules={[{ required: true }]}>
-          <Input maxLength={64} />
-        </Form.Item>
-        <Form.Item name="priority" label={R.priority} extra={R.priorityHelp}>
-          <InputNumber min={1} max={9999} style={{ width: "100%" }} />
-        </Form.Item>
-        <Form.Item name="enabled" label={R.enabled} valuePropName="checked">
-          <Switch />
-        </Form.Item>
-        <Form.Item name="cidrsText" label={R.cidrs} extra={R.cidrsHelp}>
-          <Input.TextArea rows={3} />
-        </Form.Item>
-        <Form.Item name="patternsText" label={R.patterns} extra={R.patternsHelp}>
-          <Input.TextArea rows={3} />
-        </Form.Item>
-        <Form.Item name="targetRegion" label={R.region}>
-          <Select allowClear options={regions} />
-        </Form.Item>
-        <Form.Item name="targetSecurityZone" label={R.zone}>
-          <Select allowClear options={zones} />
-        </Form.Item>
-        <Form.Item name="targetTopologyNode" label={R.node}>
-          <Select allowClear showSearch options={nodes} />
-        </Form.Item>
-        <Form.Item name="description" label={R.description}>
-          <Input.TextArea rows={2} />
-        </Form.Item>
-      </Form>
-    </FormDrawer>
   );
 }
