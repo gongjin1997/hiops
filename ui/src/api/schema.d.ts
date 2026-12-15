@@ -1812,6 +1812,29 @@ export interface ProductVersion {
   version?: string;
 }
 
+export interface ProductVersionList {
+  items: unknown;
+  total: number;
+}
+
+export interface ProductVersionListItem {
+  createdAt: string;
+  createdBy: string;
+  description?: string;
+  envId?: string;
+  formatVersion: number;
+  id: string;
+  manifestSha256: string;
+  name: string;
+  product: string;
+  scope: "platform" | "env_local";
+  serviceCount: number;
+  signatureAlgorithm?: string;
+  signedVerified: boolean;
+  upgradeFrom?: string[];
+  version: string;
+}
+
 export interface Project {
   acceptanceReportId?: string;
   affectedDownstreamServices?: string[];

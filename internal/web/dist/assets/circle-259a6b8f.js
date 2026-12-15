@@ -1,0 +1,1 @@
+import{_ as e}from"./IconButton-b0c4c0b8.js";var t={name:`circle`,size:24,node:[[`circle`,{cx:`12`,cy:`12`,r:`10`,key:`1mglay`}]]};t.node;var n=e(t);export{n as t};
