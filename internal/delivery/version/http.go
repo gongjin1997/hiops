@@ -100,6 +100,14 @@ func init() {
 				ResponseSchema:  "ProductVersionList",
 				QueryParameters: versionListQueryParams(),
 			},
+			"GET " + candidatePath: {
+				Description: "按产品编码、版本号或名称检索本环境可见的就绪版本。按创建时间和编号降序，末页省略 nextCursor。",
+				QueryParameters: []map[string]any{
+					{"name": "q", "in": "query", "description": "字面子串，忽略大小写", "schema": map[string]any{"type": "string"}},
+					{"name": "limit", "in": "query", "description": "每页版本数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": httpx.DefaultPageSize}},
+					{"name": "cursor", "in": "query", "description": "同主体、环境及查询条件的上一页游标", "schema": map[string]any{"type": "string"}},
+				},
+			},
 			"GET " + versionFilesPath: {
 				Description: "仅列本环境可见的已就绪版本登记的齐套文件。按相对路径去重、升序翻页，只返回元数据。",
 				QueryParameters: []map[string]any{
@@ -167,6 +175,13 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Summary:    "查看当前环境可用的产品版本（含平台版本与环境本地版本）",
 		Response:   ProductVersionList{},
 	}, s.handleListEnvVersions)
+
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method: http.MethodGet, Pattern: candidatePath, Permission: perm.PermDeliveryProjectRead,
+		Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery",
+		OperationID: "listEnvironmentProductVersionCandidates", Summary: "分页选择本环境齐套文件所属产品版本",
+		Response: ProductVersionCandidates{},
+	}, s.handleVersionCandidates)
 
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
 		Method:      http.MethodGet,
