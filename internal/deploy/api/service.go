@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"hiops/internal/audit"
+	"hiops/internal/deploy/api/templateusage"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
@@ -238,7 +239,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	}, s.handleRepositoryCandidates)
 
 	// Templates (version-owned templates read-only; save-as creates editable env-local copy)
-	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "listDeployTemplates", Summary: "查询部署模板列表"}, s.handleListTemplates)
+	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "listDeployTemplates", Summary: "查询部署模板列表", Response: DeployTemplateList{}}, s.handleListTemplates)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/templates", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "createDeployTemplate", Summary: "新建环境本地部署模板"}, s.handleCreateTemplate)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates/{id}", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployTemplate", Summary: "获取部署模板详情"}, s.handleGetTemplate)
 	reg(httpx.RouteSpec{Method: "PUT", Pattern: base + "/templates/{id}", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "updateDeployTemplate", Summary: "修改环境本地部署模板（版本归属只读模板拒绝修改）"}, s.handleUpdateTemplate)
@@ -285,6 +286,17 @@ func (s *Service) handleStepTypes(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": deploymentLibrary(availability.items)})
 }
 
+// DeployTemplateListItem adds current-version usage only to the list.
+// The editable template, version detail and export keep their original wire format.
+type DeployTemplateListItem struct {
+	TemplateRecord
+	DeployCount int64 `json:"deployCount" label:"当前版本部署次数" minimum:"0" required:"true"`
+}
+
+type DeployTemplateList struct {
+	Items []DeployTemplateListItem `json:"items" label:"当前版本模板" required:"true"`
+}
+
 func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
@@ -300,7 +312,14 @@ func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	rows, err := envDB.QueryContext(r.Context(), `SELECT coalesce(t.id,v.id),v.payload-'v1Revisions',t.payload
+	ctx := r.Context()
+	tx, err := envDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		versionFailure(w, err)
+		return
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, `SELECT coalesce(t.id,v.id),v.payload-'v1Revisions',t.payload
  FROM (SELECT id,payload,seq FROM deploy_templates WHERE family='dp_appmodel_t') t
  FULL JOIN deploy_template_versions v USING(id)
  WHERE coalesce(t.payload->>'appId','') IN ('',$1) AND coalesce(v.payload->>'appId','') IN ('',$1)
@@ -310,7 +329,9 @@ func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rows.Close()
-	items := make([]TemplateRecord, 0)
+	items := make([]DeployTemplateListItem, 0, limit)
+	current := make(map[string]string, limit)
+	recorded := make(map[string]string, limit)
 	for rows.Next() {
 		var id string
 		var parent, bridge []byte
@@ -326,13 +347,40 @@ func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 			versionFailure(w, err)
 			return
 		}
-		items = append(items, h.versions[h.current].TemplateRecord)
+		x := h.versions[h.current]
+		// Old templates can omit the counter. An explicit but undecodable
+		// value must not appear as a verified zero on the list.
+		n := x.doc.deployNumText()
+		if _, present := x.doc["deployNum"]; id == "" || (present && n == "") {
+			versionFailure(w, errHistory)
+			return
+		}
+		current[id] = h.current
+		recorded[id] = n
+		items = append(items, DeployTemplateListItem{TemplateRecord: x.TemplateRecord})
 	}
 	if err := rows.Err(); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+	counts, err := templateusage.StackCounts(ctx, tx, env, app, current)
+	if err != nil {
+		versionFailure(w, err)
+		return
+	}
+	for i := range items {
+		it := &items[i]
+		it.DeployCount, err = deploymentCount(recorded[it.ID], counts[it.ID])
+		if err != nil {
+			versionFailure(w, err)
+			return
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		versionFailure(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, DeployTemplateList{Items: items})
 }
 
 func (s *Service) handleCreateTemplate(w http.ResponseWriter, r *http.Request) {

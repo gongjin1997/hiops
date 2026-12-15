@@ -4,6 +4,8 @@ import { useNavigate } from "react-router";
 import { App as AntdApp, Button, Form, Input, Select } from "antd";
 import { Plus, Trash2, Upload } from "lucide-react";
 import { msg } from "@/i18n";
+import { formatNumber } from "@/lib/format";
+import D from "./deployCountMessages.json";
 import { Card } from "@/components/Card/Card";
 import { DataTable, NameLink, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Time } from "@/components/Display/Display";
@@ -44,6 +46,29 @@ import L from "../groupText.json";
 import s from "../apps.module.css";
 
 const T = msg.apps.templates;
+
+// 仅列表投影携带本行当前版本的次数。旧响应没有该字段，不从历史、堆栈或其他行补值。
+type TemplateListRow = DeployTemplate & {
+  deployCount?: unknown;
+  envId?: string;
+  currentVersion?: string;
+  current?: boolean;
+};
+
+function currentDeployCount(env: string, row: TemplateListRow) {
+  const { version, deployCount } = row;
+  if (
+    (row.envId !== undefined && row.envId !== env) ||
+    (row.current !== undefined && row.current !== true) ||
+    (row.currentVersion !== undefined && row.currentVersion !== version) ||
+    typeof version !== "string" || !validVersion(version) ||
+    typeof deployCount !== "number" || !Number.isSafeInteger(deployCount) || deployCount < 0
+  ) {
+    return <span className="hi-muted">{D.unknown}</span>;
+  }
+  const value = deployCount === 0 ? "0" : formatNumber(deployCount);
+  return <span title={value}><Mono>{value}</Mono></span>;
+}
 
 export function TemplatesPage({ tab = "basic" }: { tab?: "basic" | "run-groups" }) {
   const env = useRequiredEnvId();
@@ -186,7 +211,7 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
       title: T.cols.name,
       render: (_, r) => <NameLink to={envHref(env, `apps/templates/${enc(r.id)}/edit`)}>{r.name}</NameLink>,
     },
-    { key: "ver", title: V.current + T.cols.version, width: 112, render: (_, r) => <Mono>{r.version || msg.common.empty}</Mono> },
+    { key: "ver", title: V.current + T.cols.version, width: 112, priority: 1, render: (_, r) => <Mono>{r.version || msg.common.empty}</Mono> },
     {
       key: "src",
       title: T.cols.source,
@@ -194,6 +219,11 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
       render: (_, r) => <Tag>{r.readOnly || r.sourceVersionId ? T.sourceVersion : T.sourceLocal}</Tag>,
     },
     { key: "steps", title: T.cols.steps, width: 88, align: "right", render: (_, r) => String(r.steps?.length ?? 0) },
+    {
+      key: "deployCount", title: <span title={D.scope}>{V.count}</span>,
+      align: "right", width: 108, priority: 1, keepWidth: true,
+      render: (_, row) => currentDeployCount(env, row),
+    },
     { key: "params", title: T.cols.params, width: 88, align: "right", render: (_, r) => String(r.parameters?.length ?? 0) },
     { key: "upd", title: T.cols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
     {
@@ -332,7 +362,7 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
             env={env}
             allowed={canExport}
             columns={tplCols}
-            data={filteredTemplates}
+            data={templates.isError || templates.isLoading ? undefined : filteredTemplates}
             rowKey={(r) => r.id}
             query={templates}
             empty={list.filtered ? { title: T.noMatch } : { title: T.empty, description: T.emptyDesc }}

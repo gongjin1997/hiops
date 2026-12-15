@@ -786,3 +786,23 @@ func TestTemplateVersionsDivergedBridgePostgres(t *testing.T) {
 		t.Fatal("bound bridge content lost")
 	}
 }
+
+// Use the ordinary viewer authorization path without creating any actual runs.
+func TestTemplateListUsagePermissionsPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	member, role := configUser(t, h)
+	configHTTP(t, h, "PUT", role, stepMap{"level": "read"}, 200, nil, nil)
+	writeFixture(t, h.EnvDB(), `INSERT INTO deploy_templates(family,id,payload) VALUES ('dp_appmodel_t','visible','{"version":"live","deployNum":4}')`)
+	before := versionState(t, h)
+	path := configURL(h) + "/templates"
+	var page struct{ Items []versionView }
+	configHTTP(t, member, "GET", path, nil, 200, &page, nil)
+	if len(page.Items) != 1 || page.Items[0].ID != "visible" || page.Items[0].DeployCount != 4 {
+		t.Fatal("viewer count")
+	}
+	configHTTP(t, member, "GET", "/api/v1/environments/main/deploy/templates", nil, 404, nil, nil)
+	configHTTP(t, h, "DELETE", role, nil, 200, nil, nil)
+	configHTTP(t, member, "GET", path, nil, 404, nil, nil)
+	unchangedVersions(t, h, before)
+	t.Log("evidence viewer 200, foreign and revoked 404, unchanged templates, stacks, runs and deployment audits")
+}

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -434,6 +435,26 @@ func (d templateDoc) children(key string) []templateDoc {
 	return out
 }
 
+// Use the selected version's counter, never the parent total. Legacy
+// writers have used both JSON numbers and decimal strings.
+func (d templateDoc) deployNumText() string {
+	if num, ok := d["deployNum"].(json.Number); ok {
+		return num.String()
+	}
+	return d.text("deployNum")
+}
+
+func deploymentCount(n string, stacks int64) (int64, error) {
+	if n == "" {
+		n = "0"
+	}
+	prior, err := strconv.ParseInt(n, 10, 64)
+	if err != nil || prior < 0 || stacks < 0 || prior > math.MaxInt64-stacks {
+		return 0, errHistory
+	}
+	return prior + stacks, nil
+}
+
 func (s *Service) handleTemplateVersions(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
@@ -464,17 +485,13 @@ func (s *Service) handleTemplateVersions(w http.ResponseWriter, r *http.Request)
 	items := make([]templateVersionRow, 0, len(h.order))
 	for _, v := range h.order {
 		x := h.versions[v]
-		n := x.doc.text("deployNum")
-		if num, ok := x.doc["deployNum"].(json.Number); ok {
-			n = num.String()
-		}
-		prior, err := strconv.ParseInt(n, 10, 64)
-		if n != "" && (err != nil || prior < 0 || prior+counts[v] < 0) {
-			versionFailure(w, errHistory)
+		total, err := deploymentCount(x.doc.deployNumText(), counts[v])
+		if err != nil {
+			versionFailure(w, err)
 			return
 		}
 		items = append(items, templateVersionRow{
-			Version: v, Revision: x.Revision, Description: x.Description, StepCount: len(x.Steps), DeployCount: prior + counts[v],
+			Version: v, Revision: x.Revision, Description: x.Description, StepCount: len(x.Steps), DeployCount: total,
 			RunGroups: append([]groupReference{}, groups[v]...), UpdatedBy: x.doc.text("updatedBy", "lastUpdateBy", "lasteUpdateBy", "createdBy", "createBy"),
 			UpdatedAt: x.UpdatedAt, Current: v == h.current, ReadOnly: x.ReadOnly, SourceVersionID: x.SourceVersionID,
 		})
