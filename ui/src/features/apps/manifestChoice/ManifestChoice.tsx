@@ -8,6 +8,7 @@ import { FormModal } from "@/components/Overlay/Forms";
 import { msg } from "@/i18n";
 import { appsKeys, type StepInputField, type StepTypeDescriptor } from "../api";
 import { fieldError, text, type Config, type Issue } from "../stepInputs";
+import { RenderPreview } from "./preview/RenderPreview";
 import { currentScope, useManifestScope } from "./access";
 import { failure, readCatalog, type Service, type Revision } from "./catalog";
 import M from "../stepMessages.json";
@@ -42,9 +43,14 @@ export function ManifestChoice({ env, config, fields, issues, readOnly, update }
         <span>{id || L.none}</span>
       </Field></div>
     </Grid>
-    {!readOnly && (reason ? <Notice type="warning">{reason}</Notice> : scope &&
-      <Picker key={JSON.stringify([location.key, scope, service, id])} env={env} scope={scope} service={service} id={id}
-        apply={(serviceName, manifestRevisionId) => update({ ...config, serviceName, manifestRevisionId })} />)}
+    {!readOnly && reason && <Notice type="warning">{reason}</Notice>}
+    <HStack>
+      {!readOnly && !reason && scope &&
+        <Picker key={JSON.stringify([location.key, scope, service, id])} env={env} scope={scope} service={service} id={id}
+          apply={(serviceName, manifestRevisionId) => update({ ...config, serviceName, manifestRevisionId })} />}
+      {!wrongEnv && !unavailable && complete && !types.error && type?.available !== false && service && id &&
+        <RenderPreview env={env} service={service} revisionId={id} namespace={text(config.namespace)} />}
+    </HStack>
   </VStack>;
 }
 

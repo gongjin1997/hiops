@@ -1,0 +1,12 @@
+.digest { font-family: var(--hi-font-family-code); overflow-wrap: anywhere; }
+.scroll { overflow-x: auto; }
+.table { width: 100%; min-width: 36rem; border-collapse: collapse; }
+.table th, .table td {
+  padding: var(--hi-space-8);
+  border-bottom: 1px solid var(--hi-color-border);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.table th { background: var(--hi-color-fill-1); white-space: nowrap; }
+.table th:last-child { width: 30%; }
