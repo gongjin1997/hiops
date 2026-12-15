@@ -44,6 +44,9 @@ func TestD26NamedScriptStackPostgres(t *testing.T) {
 	}
 	var saved deployapi.TemplateRecord
 	databaseRequest(t, h, "POST", base+"/templates", tpl, 201, &saved)
+	if strings.TrimSpace(saved.Version) == "" {
+		t.Fatal("missing saved template version")
+	}
 	exists := func(raw []byte) {
 		t.Helper()
 		for _, k := range []string{"connectionUrl", "username", "password", "127.0.0.1", schema, "postgres://"} {
@@ -85,6 +88,7 @@ func TestD26NamedScriptStackPostgres(t *testing.T) {
 	if err := os.WriteFile(source, []byte("INSERT INTO d26_sample VALUES(101);"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	tpl.Version = saved.Version
 	tpl.Steps[0].Config = map[string]any{"connectionRef": in.Name, "kittingFile": "d26-sample.sql", "sqlVersion": "d26-v1"}
 	databaseRequest(t, h, "PUT", base+"/templates/"+saved.ID, tpl, 200, nil)
 	run(saved.ID)
