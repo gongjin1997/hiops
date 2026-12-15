@@ -1,23 +1,25 @@
 // 服务检查（DESIGN.md 7.16，P1）：周期性 HTTP/TCP/进程/脚本检查列表、720 抽屉结构化表单（R1 无 JSON）、试运行与运行记录。
 import { useMemo, useState } from "react";
+import { useLocation } from "react-router";
 import { App, Button, Form, Input, InputNumber, Select } from "antd";
 import { Plus } from "lucide-react";
 import type { CheckConfig as WireConfig } from "@/api/schema";
 import { msg } from "@/i18n";
 import { PageCard } from "@/components/Card/Card";
-import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
+import { DataTable, NameLink, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Time } from "@/components/Display/Display";
 import { Grid } from "@/components/Layout/Layout";
 import { ConfirmProvider, useConfirm } from "@/components/Overlay/Confirm";
-import { FormDrawer } from "@/components/Overlay/Forms";
+import { PageState } from "@/components/States/States";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { useNavigation } from "@/lib/auth";
 import { normalizeEnvClass, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
 import { useAction } from "@/lib/query/action";
-import type { Tone } from "@/lib/status";
-import { monitorApi, monitorKeys, useCheckRuns, useChecks, type CheckDefinition, type CheckRun } from "../api";
+import { monitorApi, monitorKeys, useChecks, type CheckDefinition } from "../api";
+import { CheckDetail, verdictLabel, verdictTone } from "../checks/CheckDetail";
+import { checkSelection, indexChecks, useCheckLink } from "../checks/checkLink";
 import { useCheckNotifications } from "../CheckNotifications";
 import { CheckEditorPanel, mayEditChecks, useCheckEditor } from "../checks/CheckEditor";
 import { initialCheck } from "../checks/definition";
@@ -26,9 +28,6 @@ import s from "../monitor.module.css";
 
 const M = msg.monitor;
 const C = M.checks;
-
-const verdictTone = (v?: string): Tone =>
-  v === "pass" || v === "passed" || v === "succeeded" ? "success" : v === "fail" || v === "failed" || v === "error" ? "error" : "neutral";
 
 function targetSummary(d: CheckDefinition): string {
   const c = d.config ?? {};
@@ -42,8 +41,11 @@ function targetSummary(d: CheckDefinition): string {
 export function ChecksPage() {
   const env = useRequiredEnvId();
   const nav = useNavigation(env);
-  const canWrite = !nav.error && mayEditChecks(env, nav.data);
-  const canRead = !nav.error && !!nav.data?.permissions?.includes("observe.metric:read");
+  const { search } = useLocation();
+  const canRead = !nav.error && (nav.data?.environmentId === undefined || nav.data.environmentId === env) &&
+    Array.isArray(nav.data?.permissions) && nav.data.permissions.includes("observe.metric:read");
+  const canWrite = canRead && mayEditChecks(env, nav.data);
+  if (!canRead && checkSelection(search) !== null) return nav.isLoading ? null : <PageState kind="forbidden" />;
   return <EnvironmentChecks key={JSON.stringify([env, canWrite])} env={env} canWrite={canWrite} canRead={canRead} />;
 }
 
@@ -55,21 +57,25 @@ function EnvironmentChecks({ env, canWrite, canRead }: { env: string; canWrite: 
   const list = useListState({ filterKeys: ["checkType", "executor"] });
   const checks = useChecks(env);
   const [drawer, setDrawer] = useState<{ item?: CheckDefinition } | null>(null);
-  const [runsFor, setRunsFor] = useState<CheckDefinition | null>(null);
+  const link = useCheckLink();
+  const editable = canWrite && !link.open;
+  // Resolve a link against the environment's full list, before filtering and pagination.
+  const items = checks.error || checks.isPlaceholderData ? undefined : checks.data?.items;
+  const { rows: definitions, byId } = useMemo(() => indexChecks(env, items), [env, items]);
 
-  const notifications = useCheckNotifications(env, canRead, checks.data?.items, () => canWrite);
+  const notifications = useCheckNotifications(env, canRead && !link.open, definitions, () => editable);
 
   const rows = useMemo(() => {
     const q = list.q.toLowerCase();
     const ct = list.filters.checkType;
     const ex = list.filters.executor;
-    return (checks.data?.items ?? []).filter((d) => {
+    return definitions.filter((d) => {
       if (ct && d.checkType !== ct) return false;
       if (ex && d.executor !== ex) return false;
       if (!q) return true;
       return d.name.toLowerCase().includes(q) || targetSummary(d).toLowerCase().includes(q);
     });
-  }, [checks.data, list.q, list.filters.checkType, list.filters.executor]);
+  }, [definitions, list.q, list.filters.checkType, list.filters.executor]);
 
   const remove = useAction((id: string) => monitorApi.deleteCheck(env, id), {
     success: C.deleted,
@@ -82,7 +88,8 @@ function EnvironmentChecks({ env, canWrite, canRead }: { env: string; canWrite: 
   });
 
   const columns: Column<CheckDefinition>[] = [
-    { key: "name", title: C.cols.name, render: (_, r) => <span className={s.strong}>{r.name}</span> },
+    { key: "name", title: C.cols.name, render: (_, r) => canRead
+      ? <NameLink to={link.href(r.id)}>{r.name}</NameLink> : <span className={s.strong}>{r.name}</span> },
     { key: "type", title: C.cols.type, width: 92, render: (_, r) => <Tag outline>{C.types[r.checkType] ?? r.checkType}</Tag> },
     { key: "executor", title: C.cols.executor, width: 96, render: (_, r) => C.executors[r.executor] ?? r.executor },
     { key: "target", title: C.cols.target, render: (_, r) => <Mono>{targetSummary(r) || msg.common.empty}</Mono> },
@@ -91,21 +98,21 @@ function EnvironmentChecks({ env, canWrite, canRead }: { env: string; canWrite: 
       key: "verdict",
       title: C.cols.verdict,
       width: 100,
-      render: (_, r) => <StatusDot tone={verdictTone(r.lastVerdict)}>{C.verdicts[r.lastVerdict ?? "pending"] ?? r.lastVerdict ?? msg.common.empty}</StatusDot>,
+      render: (_, r) => <StatusDot tone={verdictTone(r.lastVerdict)}>{verdictLabel(r.lastVerdict)}</StatusDot>,
     },
     { key: "failures", title: C.cols.failures, width: 120, render: (_, r) => <Mono>{C.failurePair(r.consecutiveFailures, r.alertAfterFailures)}</Mono> },
     { key: "lastRun", title: C.cols.lastRun, width: TIME_WIDTH, keepWidth: true, priority: 1, render: (_, r) => <Time value={r.lastRunAt} /> },
     {
       key: "ops",
       title: C.cols.actions,
-      width: canWrite ? 210 : notifications.available ? 148 : 100,
+      width: editable ? 210 : notifications.available ? 148 : 100,
       render: (_, r) => (
         <RowActions
           actions={[
-            ...(canWrite ? [{ key: "run", label: C.runNow, onClick: () => runNow.mutate(r.id) }] : []),
-            { key: "runs", label: C.runsHistory, onClick: () => setRunsFor(r) },
+            ...(editable ? [{ key: "run", label: C.runNow, onClick: () => runNow.mutate(r.id) }] : []),
+            canRead && { key: "runs", label: C.runsHistory, onClick: () => link.show(r.id) },
             notifications.action(r.id),
-            ...(canWrite ? [
+            ...(editable ? [
               { key: "edit", label: M.common.edit, onClick: () => setDrawer({ item: r }) },
               {
                 key: "delete",
@@ -128,7 +135,7 @@ function EnvironmentChecks({ env, canWrite, canRead }: { env: string; canWrite: 
   ];
 
   return (
-    <PageCard>
+    <PageCard ref={link.card} tabIndex={-1} aria-label={msg.shell.nav["monitor.checks"]}>
       <Toolbar
         search={{ value: list.q, onChange: list.setQ, placeholder: C.search }}
         filters={[
@@ -140,27 +147,27 @@ function EnvironmentChecks({ env, canWrite, canRead }: { env: string; canWrite: 
         updatedAt={checks.dataUpdatedAt}
         onRefresh={() => { void checks.refetch(); notifications.refresh(); }}
         refreshing={checks.isFetching}
-        actions={canWrite && <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setDrawer({})}>{C.create}</Button>}
+        actions={editable && <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setDrawer({})}>{C.create}</Button>}
       />
       {notifications.feedback}
       {notifications.dialog}
       <DataTable<CheckDefinition>
         columns={columns}
         rowKey={(r) => r.id}
-        data={checks.data ? rows.slice((list.page - 1) * list.pageSize, list.page * list.pageSize) : undefined}
-        query={checks}
+        data={items ? rows.slice((list.page - 1) * list.pageSize, list.page * list.pageSize) : undefined}
+        query={link.open && checks.error ? { ...checks, error: null } : checks}
         total={rows.length}
         page={list.page}
         pageSize={list.pageSize}
         onPageChange={(p, ps) => list.setPage(p, ps)}
-        empty={{ title: C.emptyTitle, description: C.emptyDesc, action: canWrite ? <Button type="primary" onClick={() => setDrawer({})}>{C.create}</Button> : undefined }}
+        empty={{ title: C.emptyTitle, description: C.emptyDesc, action: editable ? <Button type="primary" onClick={() => setDrawer({})}>{C.create}</Button> : undefined }}
         noMatch={list.filtered && { title: C.noMatch, onClear: list.reset }}
         ariaLabel={msg.shell.nav["monitor.checks"]}
       />
-      {canWrite && drawer && <ConfirmProvider>
+      {editable && drawer && <ConfirmProvider>
         <CheckDrawer env={env} item={drawer.item} onClose={() => setDrawer(null)} />
       </ConfirmProvider>}
-      {runsFor && <CheckRunsDrawer env={env} check={runsFor} onClose={() => setRunsFor(null)} />}
+      {link.id !== null && <CheckDetail key={link.id} env={env} id={link.id} row={byId.get(link.id)} checks={checks} onClose={link.close} />}
     </PageCard>
   );
 }
@@ -287,30 +294,5 @@ function CheckDrawer({ env, item, onClose }: { env: string; item?: CheckDefiniti
         </Grid>
       </Form>
     </CheckEditorPanel>
-  );
-}
-
-function CheckRunsDrawer({ env, check, onClose }: { env: string; check: CheckDefinition; onClose: () => void }) {
-  const runs = useCheckRuns(env, check.id);
-  const cols: Column<CheckRun>[] = [
-    { key: "startedAt", title: C.runCols.startedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.startedAt} /> },
-    { key: "trigger", title: C.runCols.trigger, width: 96, render: (_, r) => C.triggers[r.triggerType] ?? r.triggerType },
-    { key: "status", title: C.runCols.status, width: 96, render: (_, r) => <StatusDot tone={verdictTone(r.status)}>{C.verdicts[r.status] ?? r.status}</StatusDot> },
-    { key: "passRate", title: C.runCols.passRate, width: 96, render: (_, r) => `${r.passRate}%` },
-    { key: "summary", title: C.runCols.summary, render: (_, r) => r.summary || msg.common.empty },
-  ];
-  return (
-    <FormDrawer open size={720} title={C.runsDrawerTitle(check.name)} onClose={onClose} onSubmit={onClose} readOnly>
-      <DataTable<CheckRun>
-        inset
-        noFoot
-        columns={cols}
-        rowKey={(r) => r.id}
-        data={runs.data?.items}
-        query={runs}
-        empty={{ title: C.noRuns }}
-        ariaLabel={C.runsHistory}
-      />
-    </FormDrawer>
   );
 }

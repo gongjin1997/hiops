@@ -1,0 +1,16 @@
+{
+  "title": "服务检查详情",
+  "id": "检查编号",
+  "invalid": "链接中的检查编号为空或重复，请核对链接。",
+  "missing": "当前环境中找不到该检查，可能已被删除。",
+  "denied": "没有权限查看当前环境的服务检查。",
+  "unavailable": "无法确认检查信息，请重试。",
+  "unavailableRuns": "无法确认这项检查的运行记录，请重试。",
+  "missingRuns": "找不到该检查的运行记录。",
+  "running": "运行中",
+  "unknown": "未知",
+  "timeout": "超时",
+  "deliveryStart": "交付启动检测",
+  "deliveryTest": "交付调测",
+  "stack": "堆栈检查"
+}
