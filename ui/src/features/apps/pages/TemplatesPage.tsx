@@ -36,7 +36,7 @@ import { GroupDiagram } from "../sections/GroupDiagram";
 import { useConfirm } from "@/components/Overlay/Confirm";
 import { isApiError } from "@/lib/request/errors";
 import { MemberVersion, StoredGroup, useGroupPreview } from "../versions/GroupVersions";
-import { downloadVersion } from "../versions/VersionControls";
+import { TemplateExportDialog } from "../sections/TemplateExportDialog";
 import { deployHref, hasCommon, hasRevision, product, useAppId, useIntent, validVersion } from "../versions/requests";
 import V from "../versions/messages.json";
 import L from "../groupText.json";
@@ -59,6 +59,7 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
   const copyIntent = useIntent();
   const groupIntent = useIntent();
   const execIntent = useIntent();
+  const canExport = !perms.error && perms.has("deploy.template:read");
   const canWrite = !perms.error && perms.has("deploy.template:write");
   const canExec = !perms.error && perms.has("deploy.stack:execute");
   const list = useListState();
@@ -67,6 +68,7 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
   const templates = useTemplates(env);
   const runGroups = useRunGroups(env);
 
+  const [exportTarget, setExportTarget] = useState<Pick<DeployTemplate, "id" | "name">>();
   const [saveAsTarget, setSaveAsTarget] = useState<DeployTemplate | null>(null);
   const [saveAsForm] = Form.useForm<{ name: string; version?: string; description?: string }>();
 
@@ -219,7 +221,7 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
                   },
                 }
               : false,
-            { key: "exp", label: T.export, onClick: () => void downloadVersion(env, r.id, r.version, r.revision ?? "").catch(err => message.error(errorText(err))) },
+            canExport && { key: "exp", label: T.export, onClick: () => setExportTarget({ id: r.id, name: r.name }) },
           ]}
         />
       ),
@@ -368,6 +370,10 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
             empty={{ title: T.groupEmpty, description: T.groupEmptyDesc }}
           />
         </>
+      )}
+
+      {tab === "basic" && canExport && exportTarget && (
+        <TemplateExportDialog key={exportTarget.id} env={env} template={exportTarget} onClose={() => setExportTarget(undefined)} />
       )}
 
       <FormModal
