@@ -99,7 +99,8 @@ it("缺字段、非整数、越界、错误环境或非当前版不冒充零", a
     row("wrong", "v2", 7, { currentVersion: "v3" }),
   ];
   mount(() => Response.json({ items: values }));
-  expect(await screen.findAllByText("未知")).toHaveLength(values.length);
+  await screen.findByText(values[0].name);
+  for (const value of values) expect(count(value.name)).toBe("未知");
 });
 it("刷新同一编号后读取对应新版，不保留历史值或按模板名合并", async () => {
   let version = 1;

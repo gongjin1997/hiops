@@ -806,3 +806,59 @@ func TestTemplateListUsagePermissionsPostgres(t *testing.T) {
 	unchangedVersions(t, h, before)
 	t.Log("evidence viewer 200, foreign and revoked 404, unchanged templates, stacks, runs and deployment audits")
 }
+
+func TestTemplateUpdaterReadAndImportPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	operator, role := configUser(t, h)
+	base := configURL(h) + "/templates"
+	var original, changed, imported versionView
+	configHTTP(t, h, "POST", base, versionInput("root"), 201, &original, nil)
+	source := base + "/" + original.ID
+	configHTTP(t, operator, "PUT", source, stepMap{"description": "editor changed", "expectedRevision": original.Revision}, 200, &changed, nil)
+	if changed.Revision == original.Revision {
+		t.Fatal("edit not applied")
+	}
+	file := versionInput("from-file")
+	file["updatedBy"], file["lastUpdateBy"], file["updatedByName"] = "untrusted", "untrusted", "input-marker"
+	configHTTP(t, operator, "POST", base+"/import", stepMap{"template": file}, 201, &imported, nil)
+	configHTTP(t, h, "PUT", role, stepMap{"level": "read"}, 200, nil, nil)
+	before := versionState(t, h)
+	verify := func(reader *sampleproduct.ClusterHarness, visible bool) {
+		t.Helper()
+		var page struct {
+			Items []struct {
+				ID, Revision, CreatedBy string
+				UpdatedByName           *string
+			}
+		}
+		raw := configHTTP(t, reader, "GET", base, nil, 200, &page, nil)
+		if len(page.Items) != 2 || bytes.Contains(raw, []byte("input-marker")) || bytes.Contains(raw, []byte("untrusted")) || bytes.Contains(raw, []byte("config-operator")) || bytes.Contains(raw, []byte(`"updatedBy":`)) {
+			t.Fatal("unexpected identity data")
+		}
+		var creator, importer string
+		for _, x := range page.Items {
+			if (x.UpdatedByName != nil) != visible || visible && *x.UpdatedByName != "配置执行" {
+				t.Fatal("wrong updater")
+			}
+			switch x.ID {
+			case original.ID:
+				creator = x.CreatedBy
+				if x.Revision != changed.Revision {
+					t.Fatal("read changed revision")
+				}
+			case imported.ID:
+				importer = x.CreatedBy
+			}
+		}
+		if creator == "" || importer == "" || creator == importer {
+			t.Fatal("creator/editor fixture")
+		}
+	}
+	verify(operator, true)
+	verify(h, true)
+	configHTTP(t, h, "DELETE", role, nil, 200, nil, nil)
+	configHTTP(t, operator, "GET", base, nil, 404, nil, nil)
+	verify(h, false)
+	unchangedVersions(t, h, before)
+	t.Log("evidence real isolated edit by a different member, import ignores embedded updater, viewer and admin see only membership name, revoked actor 404 and removed editor omitted, no read mutations")
+}

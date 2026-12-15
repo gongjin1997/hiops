@@ -286,11 +286,12 @@ func (s *Service) handleStepTypes(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": deploymentLibrary(availability.items)})
 }
 
-// DeployTemplateListItem adds current-version usage only to the list.
+// DeployTemplateListItem adds current-version usage and a visible editor name only to the list.
 // The editable template, version detail and export keep their original wire format.
 type DeployTemplateListItem struct {
 	TemplateRecord
-	DeployCount int64 `json:"deployCount" label:"当前版本部署次数" minimum:"0" required:"true"`
+	DeployCount   int64  `json:"deployCount" label:"当前版本部署次数" minimum:"0" required:"true"`
+	UpdatedByName string `json:"updatedByName,omitempty" label:"当前版本最后更新人姓名"`
 }
 
 type DeployTemplateList struct {
@@ -298,7 +299,8 @@ type DeployTemplateList struct {
 }
 
 func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	actor, ok := s.ProjectAuth(w, r, "viewer")
+	if !ok {
 		return
 	}
 	env := r.PathValue("project")
@@ -332,6 +334,8 @@ func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 	items := make([]DeployTemplateListItem, 0, limit)
 	current := make(map[string]string, limit)
 	recorded := make(map[string]string, limit)
+	updaters := make([]string, 0, limit)
+	ids := make([]string, 0, limit)
 	for rows.Next() {
 		var id string
 		var parent, bridge []byte
@@ -357,6 +361,11 @@ func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 		}
 		current[id] = h.current
 		recorded[id] = n
+		editor := templateusage.CurrentUpdater(app, x.doc, h.original[h.current])
+		updaters = append(updaters, editor)
+		if editor != "" {
+			ids = append(ids, editor)
+		}
 		items = append(items, DeployTemplateListItem{TemplateRecord: x.TemplateRecord})
 	}
 	if err := rows.Err(); err != nil {
@@ -368,8 +377,14 @@ func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 		versionFailure(w, err)
 		return
 	}
+	names, err := templateusage.MemberNames(ctx, tx, env, actor.ID, ids)
+	if err != nil {
+		versionFailure(w, err)
+		return
+	}
 	for i := range items {
 		it := &items[i]
+		it.UpdatedByName = names[updaters[i]]
 		it.DeployCount, err = deploymentCount(recorded[it.ID], counts[it.ID])
 		if err != nil {
 			versionFailure(w, err)

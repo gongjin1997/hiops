@@ -6,9 +6,10 @@ import { Plus, Trash2, Upload } from "lucide-react";
 import { msg } from "@/i18n";
 import { formatNumber } from "@/lib/format";
 import D from "./deployCountMessages.json";
+import U from "./templateUpdaterMessages.json";
 import { Card } from "@/components/Card/Card";
 import { DataTable, NameLink, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { Mono, Time } from "@/components/Display/Display";
+import { Mono, Person, Time } from "@/components/Display/Display";
 import { Field, HStack, Label, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
 import { FormDrawer, FormModal } from "@/components/Overlay/Forms";
@@ -47,23 +48,36 @@ import s from "../apps.module.css";
 
 const T = msg.apps.templates;
 
-// 仅列表投影携带本行当前版本的次数。旧响应没有该字段，不从历史、堆栈或其他行补值。
+// 列表投影仅对应当前环境的当前版本。旧响应缺少的值不从历史版或其他行补齐。
 type TemplateListRow = DeployTemplate & {
   deployCount?: unknown;
+  updatedByName?: unknown;
   envId?: string;
   currentVersion?: string;
   current?: boolean;
 };
 
+function isCurrentVersion(env: string, row: TemplateListRow) {
+  return (row.envId === undefined || row.envId === env) &&
+    (row.current === undefined || row.current === true) &&
+    (row.currentVersion === undefined || row.currentVersion === row.version) &&
+    typeof row.version === "string" && validVersion(row.version);
+}
+
+// 只接收服务端的显示姓名。Person 在缺姓名时会显示登录名，这里不传账号或创建人。
+function currentUpdater(env: string, row: TemplateListRow) {
+  const name = typeof row.updatedByName === "string" ? row.updatedByName.trim() : "";
+  const internalId = /[a-f\d]{32}|[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}|^\d+$/i;
+  if (!isCurrentVersion(env, row) || !/[^\p{White_Space}\p{Cf}]/u.test(name) ||
+      /[\p{Cc}\p{Bidi_Control}]/u.test(name) || internalId.test(name)) {
+    return <span className="hi-muted">{U.unknown}</span>;
+  }
+  return <span title={name}><Person name={name} /></span>;
+}
+
 function currentDeployCount(env: string, row: TemplateListRow) {
-  const { version, deployCount } = row;
-  if (
-    (row.envId !== undefined && row.envId !== env) ||
-    (row.current !== undefined && row.current !== true) ||
-    (row.currentVersion !== undefined && row.currentVersion !== version) ||
-    typeof version !== "string" || !validVersion(version) ||
-    typeof deployCount !== "number" || !Number.isSafeInteger(deployCount) || deployCount < 0
-  ) {
+  const { deployCount } = row;
+  if (!isCurrentVersion(env, row) || typeof deployCount !== "number" || !Number.isSafeInteger(deployCount) || deployCount < 0) {
     return <span className="hi-muted">{D.unknown}</span>;
   }
   const value = deployCount === 0 ? "0" : formatNumber(deployCount);
@@ -218,18 +232,20 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
       width: 132,
       render: (_, r) => <Tag>{r.readOnly || r.sourceVersionId ? T.sourceVersion : T.sourceLocal}</Tag>,
     },
-    { key: "steps", title: T.cols.steps, width: 88, align: "right", render: (_, r) => String(r.steps?.length ?? 0) },
+    { key: "steps", title: T.cols.steps, width: 88, priority: 1, align: "right", render: (_, r) => String(r.steps?.length ?? 0) },
     {
       key: "deployCount", title: <span title={D.scope}>{V.count}</span>,
       align: "right", width: 108, priority: 1, keepWidth: true,
       render: (_, row) => currentDeployCount(env, row),
     },
     { key: "params", title: T.cols.params, width: 88, align: "right", render: (_, r) => String(r.parameters?.length ?? 0) },
-    { key: "upd", title: T.cols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "updatedByName", title: U.title, width: 136, priority: 1,
+      render: (_, row) => currentUpdater(env, row) },
+    { key: "upd", title: T.cols.updatedAt, width: TIME_WIDTH, keepWidth: true, priority: 1, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
       title: T.cols.actions,
-      width: 240,
+      width: 176,
       render: (_, r) => (
         <RowActions
           actions={[
