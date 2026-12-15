@@ -3,14 +3,19 @@ package api_test
 import (
 	"bytes"
 	"encoding/json"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/app"
 	deployapi "hiops/internal/deploy/api"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
+	"hiops/internal/openapi"
+	"hiops/internal/software"
 	"hiops/internal/store"
 	"hiops/internal/testkit/sampleproduct"
 )
@@ -54,7 +59,7 @@ func TestD27StepLibraryPostgres(t *testing.T) {
 	h.API("GET", "/api/v1/environments/"+h.EnvID+"/deploy/step-types", nil, 200, &lib)
 	expected := map[string]string{
 		"script":   "scriptId scriptContent scriptType scriptDigest scriptName execUser hosts params",
-		"sendFile": "filePath kittingFile targetPath execUser hosts user group mode",
+		"sendFile": "filePath kittingFile repositoryFileId repositoryFileSha256 targetPath execUser hosts user group mode",
 		"sqlTool":  "connectionRef sqlContent sqlFile kittingFile sqlVersion forceExecute replace lockTimeoutSeconds statementTimeoutSeconds",
 	}
 	remaining := map[string]string{
@@ -86,6 +91,9 @@ func TestD27StepLibraryPostgres(t *testing.T) {
 		for _, f := range d.InputFields {
 			if f.Type == "" {
 				t.Fatal("missing data type")
+			}
+			if d.Type == "sendFile" && strings.HasPrefix(f.Key, "repositoryFile") && (f.Type != "string" || f.Choice != "source" || f.Required) {
+				t.Fatal("repository selectors must be optional source strings")
 			}
 			if d.Type == "sendFile" && f.Key == "kittingFile" && f.UnavailableReason == "" {
 				t.Fatal("missing kit boundary")
@@ -558,4 +566,384 @@ func TestD27DefaultStepKeysPostgres(t *testing.T) {
 		t.Fatal("invalid member created execution state")
 	}
 	t.Log("stored and historical graph [step-1 step-2 s1], disabled step-2 bridged, stack [step-1 s1], group [a:step-1 a:s1 b:step-1 b:s1], duplicate and missing dependency rejected at original indices")
+}
+
+// Synthetic rows only. SaveFile legitimately leaves size and digest unset.
+func seedRepositoryFile(t *testing.T, h *sampleproduct.ClusterHarness, id, source string, body []byte) string {
+	t.Helper()
+	db := h.EnvDB()
+	app := h.EnvServer().LegacyAppID()
+	key := "private-marker/" + id
+	if source == "ManualUpload" {
+		key = "/" + key
+	}
+	if err := software.NewStore(db).SaveFile(t.Context(), software.File{ID: id, Name: id + ".txt", AppID: app, URL: key, Source: source}); err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, db, `INSERT INTO software_transfer_files(appid,pathname,contents,sha256,owner_id)
+ VALUES($1,$2,$3::bytea,sha256($3::bytea),'fixture')`, app, "/"+strings.TrimPrefix(key, "/"), body)
+	return agentproto.ScriptContentDigest(string(body))
+}
+
+func repositoryConfig(id, digest string) stepMap {
+	return stepMap{"repositoryFileId": id, "repositoryFileSha256": digest, "targetPath": "/opt/demo/note.txt", "execUser": "service", "hosts": []string{"demo"}}
+}
+
+func repositoryTemplate(cfg stepMap) stepMap {
+	return stepMap{"name": "repo-demo", "version": "one", "steps": []stepMap{{"type": "sendFile", "name": "note", "config": cfg}}}
+}
+
+func TestRepositoryCandidatesPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	path := configURL(h) + "/software-files/candidates"
+	if len(candidatePage(t, h, path).Items) != 0 {
+		t.Fatal("unexpected repository rows")
+	}
+	db := h.EnvDB()
+	body := []byte("内容\nprivate-marker")
+	sum := seedRepositoryFile(t, h, "repo-1", "local", body)
+	seedRepositoryFile(t, h, "repo-2", "ManualUpload", body)
+	seedRepositoryFile(t, h, "repo-3", "local", body)
+	seedRepositoryFile(t, h, "nul", "local", []byte{1, 0})
+	seedRepositoryFile(t, h, "bin", "local", []byte{0xff})
+	for _, id := range []string{"wrong-app", "wrong-project", "other-transfer", "wrong-type", "wrong-size", "negative", "no-transfer", "stale", "bad-sha", "inline", "bad-name", "delivery", "unnormalized", "source-unknown", "bad id"} {
+		seedRepositoryFile(t, h, id, "local", body)
+	}
+	writeFixture(t, db, `UPDATE software_artifacts SET digest=upper(md5(convert_to('内容'||chr(10)||'private-marker','UTF8'))),size_bytes=length(convert_to('内容'||chr(10)||'private-marker','UTF8')) WHERE id='repo-2';
+ UPDATE software_artifacts SET digest=upper(encode(sha256(convert_to('内容'||chr(10)||'private-marker','UTF8')),'hex')) WHERE id='repo-3';
+ UPDATE software_artifacts SET app_id='other' WHERE id='wrong-app';
+ UPDATE software_artifacts SET project_id='other' WHERE id='wrong-project';
+ UPDATE software_transfer_files SET appid='other' WHERE pathname='/private-marker/other-transfer';
+ UPDATE software_artifacts SET artifact_type='kitting' WHERE id='wrong-type';
+ UPDATE software_artifacts SET size_bytes=1 WHERE id='wrong-size';
+ UPDATE software_artifacts SET size_bytes=-1 WHERE id='negative';
+ UPDATE software_artifacts SET storage_location='missing' WHERE id='no-transfer';
+ UPDATE software_artifacts SET digest=repeat('a',64) WHERE id='stale';
+ UPDATE software_transfer_files SET sha256=sha256('other'::bytea) WHERE pathname='/private-marker/bad-sha';
+ UPDATE software_artifacts SET storage_kind='inline' WHERE id='inline';
+ UPDATE software_artifacts SET filename='/private-marker/hidden' WHERE id='bad-name';
+ UPDATE software_artifacts SET storage_location='/delivery/hidden' WHERE id='delivery';
+ UPDATE software_transfer_files SET pathname='/delivery/hidden' WHERE pathname='/private-marker/delivery';
+ UPDATE software_artifacts SET storage_location='dir/../key' WHERE id='unnormalized';
+ UPDATE software_transfer_files SET pathname='/dir/../key' WHERE pathname='/private-marker/unnormalized';
+ UPDATE software_artifacts SET project_id='' WHERE id='source-unknown'`)
+	for _, id := range []string{"repo-1", "repo-2"} {
+		seedCandidate(t, h, "att-"+id, "legacy.txt", []byte("fixture"))
+	}
+	first := candidatePage(t, h, path+"?limit=1")
+	if len(first.Items) != 1 || first.Items[0].ID != "repo-1" || first.Items[0].SHA256 != sum || first.Items[0].SizeBytes != int64(len(body)) || first.NextCursor == "" {
+		t.Fatal("first page or actual digest/size")
+	}
+	cursor := url.QueryEscape(first.NextCursor)
+	next := candidatePage(t, h, path+"?limit=2&cursor="+cursor)
+	if len(next.Items) != 2 || next.NextCursor != "" || next.Items[0].ID != "repo-2" || next.Items[1].ID != "repo-3" || next.Items[0].SHA256 != sum || next.Items[1].SHA256 != sum {
+		t.Fatal("invalid row, digest or incomplete page")
+	}
+	if got := candidatePage(t, h, path+"?q=REPO-2.TXT").Items; len(got) != 1 || got[0].Name != "repo-2.txt" {
+		t.Fatal("filename query")
+	}
+	if len(candidatePage(t, h, path+"?q=%25").Items) != 0 {
+		t.Fatal("wildcard search")
+	}
+	att := candidatePage(t, h, candidatePath(h)+"?limit=1")
+	for _, bad := range []string{path + "?cursor=" + url.QueryEscape(att.NextCursor), candidatePath(h) + "?cursor=" + cursor, path + "?q=other&cursor=" + cursor, path + "?limit=201", path + "?q=%00", path + "?cursor=bad"} {
+		var e httpx.ErrorEnvelope
+		configHTTP(t, h, "GET", bad, nil, 400, &e, nil)
+		if e.Error.Code != httpx.ErrCodeBadRequest || e.Error.Details["field"] == nil {
+			t.Fatal("query field missing")
+		}
+	}
+	t.Log("evidence valid pages 1+2, actual SHA-256, missing catalog metadata, registered MD5 and SHA-256, malformed rows skipped, four safe fields and cross-source cursor 400")
+}
+
+func TestRepositorySaveReopenPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	base := configURL(h) + "/templates"
+	sum := seedRepositoryFile(t, h, "repo-1", "ManualUpload", []byte("private-marker"))
+	tpl := repositoryTemplate(repositoryConfig("repo-1", sum))
+	var saved deployapi.TemplateRecord
+	headers := map[string]string{httpx.IdempotencyKeyHeader: "repo-template-001"}
+	raw := configHTTP(t, h, "POST", base, tpl, 201, &saved, headers)
+	before := versionState(t, h)
+	if !bytes.Equal(raw, configHTTP(t, h, "POST", base, tpl, 201, nil, headers)) {
+		t.Fatal("replay mismatch")
+	}
+	unchangedVersions(t, h, before)
+	path := base + "/" + saved.ID
+	check := func(row deployapi.TemplateRecord, raw []byte) {
+		t.Helper()
+		if row.ID == "" || len(row.Steps) != 1 || bytes.Contains(raw, []byte("private-marker")) || bytes.Contains(raw, []byte("storage_location")) {
+			t.Fatal("unsafe template")
+		}
+		cfg := row.Steps[0].Config
+		if len(cfg) != 5 || cfg["repositoryFileId"] != "repo-1" || cfg["repositoryFileSha256"] != sum {
+			t.Fatal("source binding changed")
+		}
+	}
+	check(saved, raw)
+	var edited, branch deployapi.TemplateRecord
+	data := configHTTP(t, h, "PUT", path, stepMap{"description": "updated", "expectedRevision": saved.Revision}, 200, &edited, nil)
+	check(edited, data)
+	data = configHTTP(t, h, "POST", path+"/versions", stepMap{"version": "two", "baseVersion": "one", "expectedRevision": edited.Revision}, 201, &branch, nil)
+	check(branch, data)
+	for _, ver := range []string{"one", "two"} {
+		var row deployapi.TemplateRecord
+		data = configHTTP(t, h, "GET", path+"?version="+ver, nil, 200, &row, nil)
+		check(row, data)
+		if row.ID != saved.ID || row.Version != ver {
+			t.Fatal("wrong reopened version")
+		}
+	}
+	for _, endpoint := range []string{path + "/save-as", base + "/import"} {
+		var copy deployapi.TemplateRecord
+		in := stepMap{"name": "copy"}
+		if endpoint == base+"/import" {
+			in = stepMap{"template": tpl}
+		}
+		data = configHTTP(t, h, "POST", endpoint, in, 201, &copy, nil)
+		check(copy, data)
+		if copy.ID == saved.ID {
+			t.Fatal("copy overwrote source")
+		}
+	}
+	before = versionState(t, h)
+	configHTTP(t, h, "PUT", path, stepMap{"expectedRevision": saved.Revision}, 409, nil, nil)
+	configHTTP(t, h, "POST", path+"/versions", stepMap{"version": "two"}, 409, nil, nil)
+	unchangedVersions(t, h, before)
+	db := h.EnvDB()
+	writeFixture(t, db, `UPDATE software_transfer_files SET contents='replacement'::bytea,sha256=sha256('replacement'::bytea) WHERE pathname='/private-marker/repo-1'`)
+	for _, tc := range []struct {
+		method, url string
+		body        any
+	}{
+		{"POST", base, tpl}, {"PUT", path, stepMap{"description": "no"}}, {"POST", base + "/import", stepMap{"template": tpl}},
+		{"POST", path + "/save-as", stepMap{"name": "no"}}, {"POST", path + "/versions", stepMap{"version": "three"}},
+	} {
+		badStep(t, h, tc.method, tc.url, tc.body, "steps[0].config.repositoryFileId")
+		unchangedVersions(t, h, before)
+	}
+	var stored bool
+	if err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM deploy_templates WHERE payload::text LIKE '%private-marker%' UNION ALL SELECT 1 FROM deploy_template_versions WHERE payload::text LIKE '%private-marker%')`).Scan(&stored); err != nil || stored {
+		t.Fatal("unexpected storage data in template", err)
+	}
+	t.Log("evidence create, replay, edit, new version, reopen both, save-as and import, conflicts 409, replaced file rejected on five write paths without writes or success audit")
+}
+
+func TestRepositorySourceFieldsPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	base := configURL(h)
+	sum := seedRepositoryFile(t, h, "saved", "local", []byte("private-marker"))
+	before := versionState(t, h)
+	const field = "steps[0].config.repositoryFileId"
+	for _, k := range []string{"filePath", "sourcePath", "kittingFile", "content", "storageLocation", "repositoryFileContent"} {
+		t.Run(k, func(t *testing.T) {
+			cfg := repositoryConfig("saved", sum)
+			cfg[k] = ""
+			badStep(t, h, "POST", base+"/templates", repositoryTemplate(cfg), field)
+		})
+	}
+	for _, tc := range []struct {
+		name, key string
+		value     any
+	}{
+		{"missingID", "repositoryFileId", nil}, {"missingSHA", "repositoryFileSha256", nil},
+		{"space", "repositoryFileId", " saved"}, {"path", "repositoryFileId", "../private-fixture"},
+		{"uppercase", "repositoryFileSha256", strings.ToUpper(sum)}, {"short", "repositoryFileSha256", "ab"},
+		{"number", "repositoryFileId", 333}, {"wrongType", "repositoryFileSha256", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := repositoryConfig("saved", sum)
+			cfg[tc.key] = tc.value
+			if tc.value == nil {
+				delete(cfg, tc.key)
+			}
+			badStep(t, h, "POST", base+"/templates", repositoryTemplate(cfg), "steps[0].config."+tc.key)
+		})
+	}
+	good := repositoryConfig("saved", sum)
+	tpl := repositoryTemplate(good)
+	badStep(t, h, "POST", base+"/components", tpl, field)
+	for _, step := range []stepMap{
+		{"type": "sendFile", "name": "wrong", "disable": true, "config": repositoryConfig("absent", sum)},
+		{"type": "sendFile", "name": "wrong", "disable": true, "config": stepMap{"repositoryFileId": nil, "repositoryFileSha256": sum}},
+		{"type": "sendFile", "name": "wrong", "config": good, "sourceComponent": stepMap{"id": "other"}},
+		{"type": "sqlTool", "name": "wrong", "disable": true, "config": good},
+		{"type": "sendFile", "name": "wrong", "config": repositoryConfig("saved", strings.Repeat("0", 64))},
+	} {
+		badStep(t, h, "POST", base+"/templates/import", stepMap{"template": stepMap{"name": "invalid", "steps": []stepMap{step}}}, field)
+	}
+	flat := repositoryConfig("saved", sum)
+	flat["stepType"], flat["stepName"] = "sendFile", "flat"
+	badStep(t, h, "POST", base+"/templates", stepMap{"name": "raw", "steps": []stepMap{flat}}, "steps[0].repositoryFileId")
+	tpl["sourceVersionId"] = "product"
+	badStep(t, h, "POST", base+"/templates", tpl, field)
+	unchangedVersions(t, h, before)
+	t.Log("evidence indexed 422 on incomplete, mixed, invalid or stale pins, disabled and flat inputs, components, product templates, SQL. No documents or execution writes")
+}
+
+func TestRepositoryScopePostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	other := *h
+	other.EnvID = "main"
+	member, role := configUser(t, h)
+	base := configURL(h)
+	path := base + "/software-files/candidates"
+	otherPath := configURL(&other) + "/software-files/candidates"
+	sum := seedRepositoryFile(t, h, "double", "local", []byte("private-marker"))
+	seedRepositoryFile(t, h, "extra", "local", []byte("ok"))
+	otherSum := seedRepositoryFile(t, &other, "double", "local", []byte("not the first file"))
+	tpl := repositoryTemplate(repositoryConfig("double", sum))
+	first := candidatePage(t, member, path+"?limit=1")
+	if len(first.Items) != 1 || first.Items[0].SHA256 != sum || first.NextCursor == "" {
+		t.Fatal("operator scope")
+	}
+	if rows := candidatePage(t, &other, otherPath).Items; len(rows) != 1 || rows[0].SHA256 != otherSum {
+		t.Fatal("other environment")
+	}
+	cursor := url.QueryEscape(first.NextCursor)
+	configHTTP(t, h, "GET", path+"?cursor="+cursor, nil, 400, nil, nil)
+	adminPage := candidatePage(t, h, path+"?limit=1")
+	configHTTP(t, h, "GET", otherPath+"?cursor="+url.QueryEscape(adminPage.NextCursor), nil, 400, nil, nil)
+	configHTTP(t, member, "GET", otherPath, nil, 404, nil, nil)
+	otherBefore := versionState(t, &other)
+	configHTTP(t, member, "POST", configURL(&other)+"/templates", tpl, 404, nil, nil)
+	badStep(t, &other, "POST", configURL(&other)+"/templates/import", stepMap{"template": tpl}, "steps[0].config.repositoryFileId")
+	unchangedVersions(t, &other, otherBefore)
+	id := configSave(t, member, tpl)
+	saved := base + "/templates/" + id
+	configHTTP(t, h, "PUT", role, stepMap{"level": "read"}, 200, nil, nil)
+	before := versionState(t, h)
+	configHTTP(t, member, "GET", path+"?cursor="+cursor, nil, 403, nil, nil)
+	for _, tc := range []struct {
+		method, path string
+		body         any
+	}{
+		{"POST", base + "/templates", tpl}, {"PUT", saved, tpl}, {"POST", base + "/templates/import", stepMap{"template": tpl}},
+		{"POST", saved + "/save-as", stepMap{"name": "no"}}, {"POST", saved + "/versions", stepMap{"version": "next"}},
+	} {
+		configHTTP(t, member, tc.method, tc.path, tc.body, 403, nil, nil)
+	}
+	configHTTP(t, h, "DELETE", role, nil, 200, nil, nil)
+	configHTTP(t, member, "GET", path, nil, 404, nil, nil)
+	guest := *h
+	guest.AdminCookie, guest.CSRFCookie = nil, nil
+	configHTTP(t, &guest, "GET", path, nil, 401, nil, nil)
+	writeFixture(t, h.EnvDB(), `ALTER TABLE software_transfer_files RENAME TO unavailable_repo_fixture`)
+	for _, method := range []string{"GET", "POST"} {
+		endpoint, body := path, stepMap(nil)
+		if method == "POST" {
+			endpoint, body = base+"/templates", tpl
+		}
+		raw := configHTTP(t, h, method, endpoint, body, 500, nil, nil)
+		if !bytes.Contains(raw, []byte("INTERNAL_ERROR")) || bytes.Contains(raw, []byte("software_transfer_files")) || bytes.Contains(raw, []byte("private-marker")) {
+			t.Fatal("database error exposed")
+		}
+	}
+	unchangedVersions(t, h, before)
+	t.Log("evidence isolated same ID, foreign digest 422, cursor binding 400, operator 200/201, read-only 403 across five writes, revoked or foreign 404, guest 401, sanitized lookup and write 500")
+}
+
+func TestRepositoryByteLimitPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	app := h.EnvServer().LegacyAppID()
+	db := h.EnvDB()
+	writeFixture(t, db, `INSERT INTO software_transfer_files(appid,pathname,contents,sha256,owner_id)
+ SELECT $1,'/private-marker/'||id,body,sha256(body),'fixture' FROM
+ (SELECT id,convert_to(repeat('a',n),'UTF8') body FROM (VALUES ('allowed',$2::int),('over',$2::int+1),('zero',0)) x(id,n)) data`, app, contract.MaxArchive)
+	writeFixture(t, db, `INSERT INTO software_artifacts(id,app_id,project_id,artifact_type,filename,storage_location)
+ SELECT ref,$1,$1,'repository',ref||'.txt','private-marker/'||ref FROM unnest(array['allowed','over','zero']) ref`, app)
+	page := candidatePage(t, h, configURL(h)+"/software-files/candidates")
+	if len(page.Items) != 2 || page.Items[0].ID != "allowed" || page.Items[0].SizeBytes != contract.MaxArchive || page.Items[1].ID != "zero" || page.Items[1].SizeBytes != 0 || page.Items[1].SHA256 != agentproto.ScriptContentDigest("") {
+		t.Fatal("wrong actual size boundary")
+	}
+	configSave(t, h, repositoryTemplate(repositoryConfig("zero", page.Items[1].SHA256)))
+	t.Log("evidence verified 0 and 33554432 bytes, 33554433 excluded by actual length")
+}
+
+func TestRepositoryCandidatesContractPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	const route = "/environments/{project}/deploy/software-files/candidates"
+	var live openapi.Document
+	h.API("GET", "/api/v1/openapi.json", nil, 200, &live)
+	offline, specs := app.CollectOpenAPIWithSpecs()
+	n := 0
+	for _, spec := range specs {
+		if spec.Pattern == route {
+			n++
+			if spec.Method != "GET" || spec.Permission != "deploy.template:write" || spec.Scope != httpx.ScopeEnvironment || spec.EnvParam != "project" || spec.Request != nil || spec.Response == nil {
+				t.Fatal("unexpected repository route")
+			}
+		}
+	}
+	if n != 1 {
+		t.Fatal("one read route required")
+	}
+	for _, doc := range []openapi.Document{live, offline} {
+		raw, _ := json.Marshal(doc.Paths[route]["get"])
+		for _, key := range []string{`"name":"q"`, `"name":"limit"`, `"name":"cursor"`, "#/components/schemas/SoftwareFileCandidates", "ops.record:read", "deploy.template:write"} {
+			if !bytes.Contains(raw, []byte(key)) {
+				t.Fatal("query, permission or result missing", key)
+			}
+		}
+	}
+	for _, key := range []string{"SoftwareFileCandidates", "DistributionFile"} {
+		a, _ := json.Marshal(live.Components.Schemas[key])
+		b, _ := json.Marshal(offline.Components.Schemas[key])
+		if string(a) == "null" || !bytes.Equal(a, b) {
+			t.Fatal("schema drift", key)
+		}
+	}
+	props := live.Components.Schemas["DistributionFile"].(stepMap)["properties"].(stepMap)
+	if len(props) != 4 || props["sizeBytes"].(stepMap)["type"] != "integer" {
+		t.Fatal("unexpected projection")
+	}
+	t.Log("evidence runtime and offline candidates contract, dual permission description, four-field item")
+}
+
+// The source can change while a version edit is queued behind another writer.
+func TestRepositoryRechecksAfterLockPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	sum := seedRepositoryFile(t, h, "queued", "local", []byte("original"))
+	id := configSave(t, h, repositoryTemplate(repositoryConfig("queued", sum)))
+	before := versionState(t, h)
+	db := h.EnvDB()
+	tx, err := db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err := contract.LockModelWrites(t.Context(), tx); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan int, 1)
+	go func() {
+		res := h.DoRaw("POST", configURL(h)+"/templates/"+id+"/versions", stepMap{"version": "two"}, nil)
+		res.Body.Close()
+		done <- res.StatusCode
+	}()
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		var waiting bool
+		if err := tx.QueryRowContext(t.Context(), `SELECT EXISTS(SELECT 1 FROM pg_locks l JOIN pg_locks b USING(locktype,database,classid,objid,objsubid) WHERE l.locktype='advisory' AND NOT l.granted AND b.granted AND b.pid=pg_backend_pid())`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no edit waiting for the model lock")
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if _, err = tx.ExecContext(t.Context(), `UPDATE software_transfer_files SET contents='replacement'::bytea,sha256=sha256('replacement'::bytea) WHERE pathname='/private-marker/queued'`); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if code := <-done; code != 422 {
+		t.Fatalf("stale edit returned %d", code)
+	}
+	unchangedVersions(t, h, before)
+	t.Log("evidence transfer replaced while version creation blocked on model write lock, stale inherited pin 422, unchanged versions, audit and runs")
 }

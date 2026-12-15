@@ -190,9 +190,9 @@ func reservedStepKey(k string) bool {
 }
 
 func (st TemplateStep) flatErrors() bool {
-	// Save-as and admission use the editor's D26 connection field path.
+	// Save-as and admission use the editor's field path for stored selectors.
 	// A flat JSON import still points at the submitted flat key.
-	return st.flat && !(st.fromStore && st.Type == "sqlTool")
+	return st.flat && !(st.fromStore && (st.Type == "sqlTool" || repositorySource(st.Config)))
 }
 
 func (st TemplateStep) property(k string) string {

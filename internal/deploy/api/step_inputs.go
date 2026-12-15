@@ -30,14 +30,16 @@ type scriptInput struct {
 }
 
 type fileInput struct {
-	FilePath    string `json:"filePath" choice:"source"`
-	KittingFile string `json:"kittingFile" choice:"source"`
-	TargetPath  string `json:"targetPath" required:"true"`
-	ExecUser    string `json:"execUser" required:"true"`
-	Hosts       any    `json:"hosts" required:"true" field:"hosts"`
-	User        string `json:"user"`
-	Group       string `json:"group"`
-	Mode        int    `json:"mode"`
+	FilePath             string `json:"filePath" choice:"source"`
+	KittingFile          string `json:"kittingFile" choice:"source"`
+	RepositoryFileID     string `json:"repositoryFileId" choice:"source" requiredFor:"repositoryFileSha256"`
+	RepositoryFileSHA256 string `json:"repositoryFileSha256" choice:"source" requiredFor:"repositoryFileId"`
+	TargetPath           string `json:"targetPath" required:"true"`
+	ExecUser             string `json:"execUser" required:"true"`
+	Hosts                any    `json:"hosts" required:"true" field:"hosts"`
+	User                 string `json:"user"`
+	Group                string `json:"group"`
+	Mode                 int    `json:"mode"`
 }
 
 type startInput struct{}

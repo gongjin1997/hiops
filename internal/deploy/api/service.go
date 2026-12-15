@@ -80,14 +80,8 @@ func init() {
 			},
 		},
 		Operations: map[string]openapi.OperationOverride{
-			"GET " + attachmentCandidatesPath: {
-				Description: "选择当前环境文件分发可用的已有文本附件。保存 filePath 为所选 id，执行时重新校验。",
-				QueryParameters: []map[string]any{
-					{"name": "q", "in": "query", "description": "按文件名或附件编号搜索，按字面匹配", "schema": map[string]any{"type": "string"}},
-					{"name": "limit", "in": "query", "description": "每页条数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": httpx.DefaultPageSize}},
-					{"name": "cursor", "in": "query", "description": "同一用户、环境、应用和搜索条件的上一页游标", "schema": map[string]any{"type": "string"}},
-				},
-			},
+			"GET " + attachmentCandidatesPath: fileCandidateOperation("选择当前环境文件分发可用的已有文本附件。保存 filePath 为所选 id，执行时重新校验。"),
+			"GET " + repositoryCandidatesPath: fileCandidateOperation("须同时具有 deploy.template:write 与 ops.record:read。普通模板 sendFile.config 成对保存 repositoryFileId 与 repositoryFileSha256，准备时重新核验文件和仓库读权。"),
 		},
 	})
 }
@@ -235,6 +229,13 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		OperationID: "listDeployTemplateAttachmentCandidates", Summary: "分页查询可分发的模板附件",
 		Response: TemplateAttachmentCandidates{},
 	}, s.handleAttachmentCandidates)
+
+	reg(httpx.RouteSpec{
+		Method: http.MethodGet, Pattern: repositoryCandidatesPath, Permission: perm.PermDeployTemplateWrite,
+		Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy",
+		OperationID: "listDeploySoftwareFileCandidates", Summary: "分页查询可分发的软件仓库文本文件",
+		Response: SoftwareFileCandidates{},
+	}, s.handleRepositoryCandidates)
 
 	// Templates (version-owned templates read-only; save-as creates editable env-local copy)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "listDeployTemplates", Summary: "查询部署模板列表"}, s.handleListTemplates)
@@ -731,7 +732,7 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 		}
 		part, err := s.deploymentSpecs(r, builder, &fields, availability, memberTemplates[mi], mi+1, mk+":", baseDeps)
 		if err != nil {
-			httpx.InternalError(w, err)
+			repositoryStepError(w, err)
 			return
 		}
 		if len(part) > 0 {
@@ -867,7 +868,7 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 	builder := stepContext{ctx: r.Context(), db: envDB, app: appID, actor: actor.ID, confirm: in.ConfirmEnvironment, apiParams: map[string]bool{}, values: resolvedParams}
 	steps, err := s.deploymentSpecs(r, builder, &fields, availability, tpl, 0, "", nil)
 	if err != nil {
-		httpx.InternalError(w, err)
+		repositoryStepError(w, err)
 		return
 	}
 	if fields.Any() {

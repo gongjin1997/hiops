@@ -8,6 +8,18 @@ export type Config = Record<string, unknown>;
 export type Issue = { path: string; message: string };
 export const text = (value: unknown) => typeof value === "string" ? value : "";
 
+export const repositoryId = "repositoryFileId";
+export const repositoryDigest = "repositoryFileSha256";
+const repositoryFields = [repositoryId, repositoryDigest];
+const fileSources = ["filePath", "sourcePath", "content", "kittingFile", ...repositoryFields];
+
+export function repositoryDeclared(fields: StepInputField[]) {
+  return repositoryFields.every(key => {
+    const found = fields.filter(f => f.key === key);
+    return found.length === 1 && found[0].type === "string" && found[0].choice === "source" && !found[0].unavailableReason;
+  });
+}
+
 // 服务端已实现且可供模板编排的类型。环境条件不足可先保存，不开放内部或未实现执行器。
 const known = new Set(["script", "sendFile", "sqlTool", "startStep", "sleepStep", "containerDeploy"]);
 export function declaredFields(d?: StepTypeDescriptor) {
@@ -17,6 +29,10 @@ export function declaredFields(d?: StepTypeDescriptor) {
   // #100 的 startStep 只有公共字段。#120 会显式返回空数组。
   if (d.type === "startStep") return d.inputFields ?? [];
   if (!Array.isArray(d.inputFields) || !d.inputFields.length) return;
+  // 声明不全时保留原配置，不把编号或摘要降级成普通文本输入框。
+  if (d.type === "sendFile" && !repositoryDeclared(d.inputFields)) {
+    return d.inputFields.filter(field => !repositoryFields.includes(field.key));
+  }
   return d.inputFields;
 }
 
@@ -35,6 +51,7 @@ export function configKey(key: string, config: Config) {
 }
 
 export function fieldPath(path: string) {
+  if (repositoryFields.includes(path.replace(/^config\./, ""))) return "file-source";
   return path.replace(/^config\./, "").replace(/^[^.[\]]+/, k => Object.hasOwn(aliases, k) ? aliases[k] : k);
 }
 
@@ -77,7 +94,7 @@ export function replaceSource(config: Config, sql: boolean, key: string, value: 
     if (key !== "sqlContent") next.forceExecute = false;
   } else {
     if ("path" in next && !("targetPath" in next)) next.targetPath = next.path;
-    for (const k of ["path", "content", "filePath", "sourcePath", "kittingFile"]) delete next[k];
+    for (const k of ["path", ...fileSources]) delete next[k];
   }
   next[key] = value;
   return next;
@@ -124,8 +141,8 @@ export function remainingIssues(errors: FieldError[], old: TemplateStep[], next:
     }
     if (["scriptId", "scriptContent", "scriptType", "scriptDigest", "scriptName"].includes(key) &&
         ["scriptId", "script", "scriptContent", "scriptType", "scriptDigest"].some(k => step.config?.[k] !== edited.config?.[k])) return [];
-    if (["filePath", "sqlFile", "sqlContent", "kittingFile"].includes(key) &&
-        ["filePath", "sourcePath", "sqlFile", "sqlContent", "kittingFile"].some(k => step.config?.[k] !== edited.config?.[k])) return [];
+    if (["file-source", "filePath", "sqlFile", "sqlContent", "kittingFile"].includes(key) &&
+        [...fileSources, "sqlFile", "sqlContent"].some(k => step.config?.[k] !== edited.config?.[k])) return [];
     return before === after ? [issue] : [];
   });
 }

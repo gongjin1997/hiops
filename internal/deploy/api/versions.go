@@ -735,6 +735,9 @@ func (s templateScope) create(w http.ResponseWriter, r *http.Request, db *sql.DB
 }
 
 func (s templateScope) persist(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor httpx.Actor, h *templateHistory, base templateSnapshot, req TemplateRecord, action string, status int) {
+	if !s.checkRepositoryWrites(w, r, tx, actor, base, req) {
+		return
+	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	req.UpdatedAt = now
 	doc, err := parseDoc(encodeTemplatePayload(s.app, req))

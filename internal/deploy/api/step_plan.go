@@ -47,6 +47,15 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 		st := &steps[i]
 		e := atStep(&fields, st, 0, i)
 		e.common()
+		if repositorySource(st.Config) {
+			if st.Type != "sendFile" || c.component || st.SourceComponent != nil || (st.flat && !st.fromStore) {
+				e.config("repositoryFileId", "仓库文件仅适用于普通模板文件分发步骤的 config")
+				continue
+			}
+			if !validRepositoryPair(e) {
+				continue
+			}
+		}
 		if c.component && st.SourceComponent != nil {
 			e.add("sourceComponent", "组件不能嵌套其他组件，请先移除来源引用")
 		}
@@ -222,6 +231,7 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 	checkStepKeys(fields, tpl.Steps, member)
 	c.definitions = tpl.Parameters
 	c.run = true
+	c.env = a.envID
 	var out []execution.StepSpec
 	depsByKey := map[string][]string{}
 	previous := base
@@ -245,6 +255,10 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 		}
 		if st.Disable {
 			depsByKey[local] = deps
+			continue
+		}
+		if repositorySource(st.Config) && (tpl.storedApp == "" || tpl.storedApp != c.app || tpl.ReadOnly || tpl.SourceVersionID != "" || st.Type != "sendFile") {
+			e.config("repositoryFileId", "仓库文件仅适用于本应用的普通模板文件分发步骤")
 			continue
 		}
 		raw, err := json.Marshal(st.Config)

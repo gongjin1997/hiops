@@ -22,12 +22,17 @@ import (
 	"hiops/internal/deploy/runconfig"
 	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/httpx"
+	"hiops/internal/iam"
+	"hiops/internal/iam/perm"
+	"hiops/internal/openapi"
+	"hiops/internal/software"
 	"hiops/internal/store"
 )
 
 // The same projection runs at save time and at admission. Only the latter
 // supplies parameter values and resolves the file body for the existing adapter.
 type stepContext struct {
+	env         string
 	ctx         context.Context
 	db          *sql.DB
 	app         string
@@ -279,6 +284,27 @@ func (c stepContext) file(e stepErrors) (map[string]any, error) {
 	if in.Mode < 0 || in.Mode > 0777 {
 		e.config("mode", "文件权限须为 0 至 0777 范围内的整数")
 	}
+	if repositorySource(e.st.Config) {
+		if !c.run {
+			return nil, nil
+		}
+		if c.component || e.st.SourceComponent != nil {
+			e.config("repositoryFileId", "组件步骤不支持仓库来源")
+			return nil, nil
+		}
+		if !validRepositoryPair(e) {
+			return nil, nil
+		}
+		text, err := c.repositoryText(in)
+		if errors.Is(err, sql.ErrNoRows) {
+			e.config("repositoryFileId", invalidRepositoryFile)
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		return fileStepInput(in, hosts, timeout, string(text)), nil
+	}
 	raw, inline := e.st.Config["content"]
 	content, isString := raw.(string)
 	if inline && !e.st.flat && e.st.aliases["targetPath"] != "path" {
@@ -333,7 +359,11 @@ func (c stepContext) file(e stepErrors) (map[string]any, error) {
 			return nil, nil
 		}
 	}
-	return map[string]any{"hosts": hosts, "path": in.TargetPath, "content": content, "execUser": in.ExecUser, "user": in.User, "group": in.Group, "mode": in.Mode, "timeout": timeout}, nil
+	return fileStepInput(in, hosts, timeout, content), nil
+}
+
+func fileStepInput(in fileInput, hosts []string, timeout int, content string) map[string]any {
+	return map[string]any{"hosts": hosts, "path": in.TargetPath, "content": content, "execUser": in.ExecUser, "user": in.User, "group": in.Group, "mode": in.Mode, "timeout": timeout}
 }
 
 func validKitPath(p string) bool {
@@ -360,6 +390,14 @@ type attachmentCursor struct {
 }
 
 func (s *Service) handleAttachmentCandidates(w http.ResponseWriter, r *http.Request) {
+	s.handleFileCandidates(w, r, false)
+}
+
+func (s *Service) handleRepositoryCandidates(w http.ResponseWriter, r *http.Request) {
+	s.handleFileCandidates(w, r, true)
+}
+
+func (s *Service) handleFileCandidates(w http.ResponseWriter, r *http.Request, repository bool) {
 	scope, ok := s.componentScope(w, r, "operator")
 	if !ok {
 		return
@@ -369,7 +407,7 @@ func (s *Service) handleAttachmentCandidates(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	invalid := func(field string) {
-		httpx.FailCode(w, 400, httpx.ErrCodeBadRequest, "附件查询参数无效", map[string]any{"field": field})
+		httpx.FailCode(w, 400, httpx.ErrCodeBadRequest, "文件查询参数无效", map[string]any{"field": field})
 	}
 	values, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
@@ -390,13 +428,32 @@ func (s *Service) handleAttachmentCandidates(w http.ResponseWriter, r *http.Requ
 		invalid("q")
 		return
 	}
-	binding := store.TokenDigest(strings.Join([]string{"deploy-attachments", scope.env, scope.app, scope.actor.SubjectType, scope.actor.ID, pg.Query}, "\x00"))
+	source := "deploy-attachments"
+	validID := selectableAttachmentID
+	if repository {
+		source = "deploy-software-files"
+		validID = software.ValidDistributionID
+	}
+	binding := store.TokenDigest(strings.Join([]string{source, scope.env, scope.app, scope.actor.SubjectType, scope.actor.ID, pg.Query}, "\x00"))
 	var cursor attachmentCursor
 	if token := strings.TrimSpace(values.Get("cursor")); token != "" {
-		if len(token) > 32768 || httpx.DecodeCursor(token, &cursor) != nil || cursor.Scope != binding || !selectableAttachmentID(cursor.After) || httpx.EncodeCursor(cursor) != token {
+		if len(token) > 32768 || httpx.DecodeCursor(token, &cursor) != nil || cursor.Scope != binding || !validID(cursor.After) || httpx.EncodeCursor(cursor) != token {
 			invalid("cursor")
 			return
 		}
+	}
+	if repository {
+		page, err := scope.repositoryPage(r.Context(), pg.Query, cursor.After, pg.Limit)
+		if err != nil {
+			repositoryStepError(w, err)
+			return
+		}
+		if len(page.Items) > pg.Limit {
+			page.Items = page.Items[:pg.Limit]
+			page.NextCursor = httpx.EncodeCursor(attachmentCursor{Scope: binding, After: page.Items[pg.Limit-1].ID})
+		}
+		httpx.WriteJSON(w, http.StatusOK, page)
+		return
 	}
 	page, err := scope.attachmentPage(r.Context(), pg.Query, cursor.After, pg.Limit)
 	if err != nil {
@@ -478,4 +535,165 @@ func (s componentScope) attachmentPage(ctx context.Context, q, after string, lim
 		}
 	}
 	return page, nil
+}
+
+const repositoryCandidatesPath = "/environments/{project}/deploy/software-files/candidates"
+
+type SoftwareFileCandidates struct {
+	Items      []software.DistributionFile `json:"items" label:"可分发的仓库文件" required:"true"`
+	NextCursor string                      `json:"nextCursor,omitempty" label:"下一页游标"`
+}
+
+func fileCandidateOperation(description string) openapi.OperationOverride {
+	return openapi.OperationOverride{
+		Description: description,
+		QueryParameters: []map[string]any{
+			{"name": "q", "in": "query", "description": "按文件名或文件编号搜索，按字面匹配", "schema": map[string]any{"type": "string"}},
+			{"name": "limit", "in": "query", "description": "每页条数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": httpx.DefaultPageSize}},
+			{"name": "cursor", "in": "query", "description": "同一来源、用户、环境、应用和搜索条件的上一页游标", "schema": map[string]any{"type": "string"}},
+		},
+	}
+}
+
+var errRepositoryAccess = errors.New("repository access denied")
+
+func repositoryStepError(w http.ResponseWriter, err error) {
+	if errors.Is(err, errRepositoryAccess) {
+		httpx.Fail(w, http.StatusForbidden, "当前环境的仓库文件访问权限不足")
+		return
+	}
+	httpx.InternalError(w, err)
+}
+
+// Check each permission separately. AnyOf would allow a reader to edit a
+// template. Admission already has its own execution gate and needs only read.
+func (s templateScope) repositoryAccess(ctx context.Context, tx *sql.Tx, actor string, maintain bool) error {
+	if strings.TrimSpace(s.env) == "" || strings.TrimSpace(s.app) == "" || actor == "" {
+		return errRepositoryAccess
+	}
+	var bound bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM env_storages WHERE environment_id=$1 AND namespace=current_schema())`, s.env).Scan(&bound); err != nil {
+		return err
+	}
+	if !bound {
+		return errRepositoryAccess
+	}
+	grants := []string{perm.PermOpsRecordRead}
+	if maintain {
+		grants = append(grants, perm.PermDeployTemplateWrite)
+	}
+	for _, grant := range grants {
+		d, err := iam.Evaluate(ctx, tx, iam.AuthzRequest{SubjectID: actor, EnvID: s.env, ScopeType: perm.ScopeEnvironment, Permission: grant})
+		if err != nil {
+			return err
+		}
+		if !d.Allowed {
+			return errRepositoryAccess
+		}
+	}
+	return nil
+}
+
+func (s componentScope) repositoryPage(ctx context.Context, q, after string, limit int) (SoftwareFileCandidates, error) {
+	var page SoftwareFileCandidates
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return page, err
+	}
+	defer tx.Rollback()
+	scope := templateScope{s.env, s.app}
+	if err = scope.repositoryAccess(ctx, tx, s.actor.ID, true); err != nil {
+		return page, err
+	}
+	page.Items, err = software.ListDistributionFiles(ctx, tx, s.app, q, after, limit+1, contract.MaxArchive)
+	return page, err
+}
+
+func repositorySource(cfg map[string]any) bool {
+	_, id := cfg["repositoryFileId"]
+	_, sha := cfg["repositoryFileSha256"]
+	return id || sha
+}
+
+func validRepositoryPair(e stepErrors) bool {
+	cfg := e.st.Config
+	id, _ := cfg["repositoryFileId"].(string)
+	digest, _ := cfg["repositoryFileSha256"].(string)
+	valid := true
+	if !software.ValidDistributionID(id) {
+		e.config("repositoryFileId", "请选择本环境可分发的仓库文件")
+		valid = false
+	}
+	if !validDigest(digest) || strings.ToLower(digest) != digest {
+		e.config("repositoryFileSha256", "请使用所选仓库文件的小写 SHA-256 摘要")
+		valid = false
+	}
+	// Only persist the selector and normal sendFile options. In particular
+	// a client-supplied body, location or alternate source is never retained.
+	for key := range cfg {
+		switch key {
+		case "repositoryFileId", "repositoryFileSha256", "targetPath", "execUser", "hosts", "user", "group", "mode", "timeout":
+		case "filePath", "sourcePath", "kittingFile", "content":
+			e.config("repositoryFileId", "仓库文件不能与其他文件来源混用")
+			return false
+		default:
+			e.config("repositoryFileId", "仓库文件仅接受编号、摘要和标准分发选项")
+			return false
+		}
+	}
+	return valid
+}
+
+const invalidRepositoryFile = "仓库文件不可用或内容已变化，请重新选择"
+
+// All template write paths, including inherited and disabled steps, converge
+// here under the existing model lock. Persist only the identifier and pin.
+func (s templateScope) checkRepositoryWrites(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor httpx.Actor, base templateSnapshot, req TemplateRecord) bool {
+	ctx := r.Context()
+	checked := false
+	for i, st := range req.Steps {
+		if !repositorySource(st.Config) {
+			continue
+		}
+		if !checked {
+			if req.ReadOnly || req.SourceVersionID != "" || base.ReadOnly {
+				httpx.FailField(w, fmt.Sprintf("steps[%d].config.repositoryFileId", i), "仅普通环境模板可以选择仓库文件")
+				return false
+			}
+			if base.ID != "" && base.storedApp != s.app {
+				versionFailure(w, errScope)
+				return false
+			}
+			if err := s.repositoryAccess(ctx, tx, actor.ID, true); err != nil {
+				repositoryStepError(w, err)
+				return false
+			}
+			checked = true
+		}
+		id, _ := st.Config["repositoryFileId"].(string)
+		digest, _ := st.Config["repositoryFileSha256"].(string)
+		_, err := software.ResolveDistributionText(ctx, tx, s.app, id, digest, contract.MaxArchive)
+		if errors.Is(err, sql.ErrNoRows) {
+			httpx.FailField(w, fmt.Sprintf("steps[%d].config.repositoryFileId", i), invalidRepositoryFile)
+			return false
+		}
+		if err != nil {
+			repositoryStepError(w, err)
+			return false
+		}
+	}
+	return true
+}
+
+func (c stepContext) repositoryText(in fileInput) ([]byte, error) {
+	tx, err := c.db.BeginTx(c.ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	scope := templateScope{c.env, c.app}
+	if err = scope.repositoryAccess(c.ctx, tx, c.actor, false); err != nil {
+		return nil, err
+	}
+	return software.ResolveDistributionText(c.ctx, tx, c.app, in.RepositoryFileID, in.RepositoryFileSHA256, contract.MaxArchive)
 }

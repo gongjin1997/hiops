@@ -8,7 +8,10 @@ import { useConfirm } from "@/components/Overlay/Confirm";
 import { Notice } from "@/components/Notice/Notice";
 import { msg } from "@/i18n";
 import type { StepInputField } from "../api";
-import { fieldError, replaceSource, stepLabel, text, type Config, type Issue } from "../stepInputs";
+import { authKeys, usePermissions, type Navigation } from "@/lib/auth";
+import { fieldError, replaceSource, repositoryDeclared, repositoryDigest, repositoryId, stepLabel, text, type Config, type Issue } from "../stepInputs";
+import { RepositoryPicker, validChoice, type RepositoryChoice } from "../softwareFiles/RepositoryPicker";
+import W from "../softwareFiles/messages.json";
 import { ConnectionChoice, KitFiles, type KitSelection } from "./StepCandidates";
 import M from "../stepMessages.json";
 import { AttachmentPicker } from "../attachmentCandidates/AttachmentPicker";
@@ -38,7 +41,7 @@ export function ComponentSQL({ env, config, readOnly, update, issues, fields }: 
   </Field></div>;
 }
 
-// 附件、齐套文件与直接 SQL 三者互斥。已有来源以独立草稿更换，取消不回写。
+// 文件和 SQL 的每种来源互斥。已有来源以独立草稿更换，取消不回写。
 type FileProps = Props & { sql: boolean };
 
 export function FileSource(props: FileProps) {
@@ -50,26 +53,31 @@ export function FileSource(props: FileProps) {
 
 function TemplateFileSource({ matched, ...props }: FileProps & { matched: boolean }) {
   const scope = useAttachmentScope(props.env);
-  return <SourceEditor key={JSON.stringify([scope, matched, props.readOnly])} {...props} template
-    scope={matched ? scope : undefined} />;
+  const permissions = usePermissions(props.env);
+  const warehouse = !!scope && matched && !permissions.error && permissions.has("ops.record:read") && repositoryDeclared(props.fields);
+  return <SourceEditor key={JSON.stringify([scope, matched, props.readOnly, warehouse])} {...props} template
+    warehouse={warehouse} scope={matched ? scope : undefined} />;
 }
 
-function SourceEditor({ env, config, readOnly, update, sql, fields, issues, template, scope }: FileProps & {
-  template?: boolean; scope?: string;
+function SourceEditor({ env, config, readOnly, update, sql, fields, issues, template, scope, warehouse }: FileProps & {
+  template?: boolean; scope?: string; warehouse?: boolean;
 }) {
   const client = useQueryClient();
   const fileKey = sql ? "sqlFile" : "filePath";
   const file = text(config[fileKey] ?? (!sql ? config.sourcePath : undefined));
   const kit = text(config.kittingFile);
   const inline = !sql && "content" in config;
-  const source = file ? fileKey : kit ? "kittingFile" : sql && "sqlContent" in config ? "sqlContent" : fileKey;
-  const [draft, setDraft] = useState<{ key: string; value: string }>();
+  const stored = template && (repositoryId in config || repositoryDigest in config);
+  const savedFile = { id: text(config[repositoryId]), sha256: text(config[repositoryDigest]) };
+  const source = stored ? repositoryId : file ? fileKey : kit ? "kittingFile" : sql && "sqlContent" in config ? "sqlContent" : fileKey;
+  const [draft, setDraft] = useState<{ key: string; value: string; repository?: RepositoryChoice }>();
   const [choice, setChoice] = useState<KitSelection>();
   const [picked, setPicked] = useState<KitSelection>();
   const [tried, setTried] = useState(false);
   const sources = fields.filter(f => f.choice === "source" && [fileKey, "kittingFile", "sqlContent"].includes(f.key));
+  const repository = draft?.key === repositoryId;
   const direct = source === "sqlContent";
-  const error = fieldError(issues, fileKey, "kittingFile", ...(sql ? ["sqlContent"] : []),
+  const error = fieldError(issues, fileKey, "kittingFile", "file-source", ...(sql ? ["sqlContent"] : []),
     ...(direct ? ["forceExecute", "sqlVersion"] : []));
   const label = sql ? C.sqlFile : template ? A.label : C.attachment;
   const attachment = template && draft?.key === "filePath";
@@ -77,6 +85,16 @@ function SourceEditor({ env, config, readOnly, update, sql, fields, issues, temp
   const close = () => { setDraft(undefined); setChoice(undefined); setTried(false); };
   const replace = () => {
     if (!draft || readOnly) return;
+    if (repository) {
+      const nav = client.getQueryData<Navigation>(authKeys.navigation(env));
+      if (!warehouse || !scope || currentScope(client, env) !== scope || !nav?.permissions.includes("ops.record:read")) return;
+      if (!validChoice(draft.repository)) { setTried(true); return; }
+      const next = replaceSource(config, false, repositoryId, draft.repository.id);
+      update({ ...next, [repositoryDigest]: draft.repository.sha256 });
+      setPicked(undefined);
+      close();
+      return;
+    }
     if (attachment && (!scope || !attachmentSource || attachmentSource.unavailableReason || currentScope(client, env) !== scope)) return;
     const key = draft.key;
     const path = key === "kittingFile" ? choice?.item.relPath : key === "sqlContent" ? draft.value : draft.value.trim();
@@ -91,8 +109,13 @@ function SourceEditor({ env, config, readOnly, update, sql, fields, issues, temp
     close();
   };
   const unavailable = sources.find(f => f.key === "kittingFile")?.unavailableReason;
-  return <div data-field="file-source"><Field label={direct ? C.sqlText : kit && !file ? C.kit : label} required error={error}>
-    {direct ?
+  return <div data-field="file-source"><Field label={stored ? W.title : direct ? C.sqlText : kit && !file ? C.kit : label} required error={error}>
+    {stored ? !warehouse ? <Notice type="warning">{W.denied}</Notice> :
+      !validChoice(savedFile) || file || kit || inline ? <Notice type="warning">{W.changed}</Notice> :
+      <VStack gap={4}>
+        <span>{savedFile.id}</span>
+        <Sub>{savedFile.sha256}</Sub>
+      </VStack> : direct ?
       <Input.TextArea rows={5} aria-label={C.sqlText} disabled={readOnly} maxLength={2000}
         value={text(config.sqlContent)} onChange={e => update({ ...config, sqlContent: e.target.value })} /> :
       <HStack>{file || (inline ? C.inline : kit || M.missingSource)}</HStack>}
@@ -101,17 +124,22 @@ function SourceEditor({ env, config, readOnly, update, sql, fields, issues, temp
     {picked && picked.item.relPath === kit && <Sub>{picked.item.sha256}</Sub>}
     {!readOnly && <HStack>
       <Button size="small" onClick={() => {
-        setDraft({ key: direct ? "sqlContent" : fileKey, value: direct ? text(config.sqlContent) : template ? "" : file });
+        setDraft({ key: stored && warehouse ? repositoryId : direct ? "sqlContent" : fileKey, value: direct ? text(config.sqlContent) : template ? "" : file });
       }}>{C.replaceFile}</Button>
     </HStack>}
     {!readOnly && draft && <FormModal open title={C.replaceFile} onClose={close}
-      onSubmit={replace} submitText={C.replace} error={tried ? attachment ? A.pick : msg.common.fieldRequired(stepLabel(draft.key)) : undefined}>
+      onSubmit={replace} submitText={C.replace} error={tried ? repository ? W.pick : attachment ? A.pick : msg.common.fieldRequired(stepLabel(draft.key)) : undefined}>
       <VStack gap={12}>
-        {!!(file || kit || inline || direct) && <Notice type="warning">{sql ? M.replaceSql : C.sourceChanged}</Notice>}
+        {!!(file || kit || inline || direct || stored) && <Notice type="warning">{sql ? M.replaceSql : warehouse || stored ? W.replace : C.sourceChanged}</Notice>}
         <Radio.Group aria-label={M.source} value={draft.key}
-          options={sources.map(f => ({ value: f.key, label: f.key === "filePath" ? M.attachment : f.key === "sqlContent" ? M.direct : f.key === "sqlFile" ? M.sqlObject : stepLabel(f.key) }))}
+          options={[
+            ...sources.map(f => ({ value: f.key, label: f.key === "filePath" ? M.attachment : f.key === "sqlContent" ? M.direct : f.key === "sqlFile" ? M.sqlObject : stepLabel(f.key) })),
+            ...(warehouse ? [{ value: repositoryId, label: W.title }] : []),
+          ]}
           onChange={e => { setChoice(undefined); setTried(false); setDraft({ key: e.target.value, value: "" }); }} />
-        {attachment ? <>
+        {repository ? warehouse && scope && <RepositoryPicker env={env} scope={scope} chosen={draft.repository}
+          onChange={value => { setDraft({ key: repositoryId, value: "", repository: value }); setTried(false); }} /> :
+          attachment ? <>
           {file && <Sub>{A.current}{msg.common.colon}{file}</Sub>}
           {!scope ? <Notice type="warning">{A.denied}</Notice> :
             !attachmentSource || attachmentSource.unavailableReason ? <Notice type="warning">{A.missing}</Notice> :
