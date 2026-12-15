@@ -141,6 +141,31 @@ type VersionFile struct {
 	Content     string `json:"-"`
 }
 
+// ProductVersionListItem contains only the metadata selected by the two list
+// routes. Service details and the import source belong to ProductVersion.
+type ProductVersionListItem struct {
+	ID             string    `json:"id" label:"版本编号" required:"true"`
+	Product        string    `json:"product" label:"产品编码" required:"true"`
+	Name           string    `json:"name" label:"产品名称" required:"true"`
+	Version        string    `json:"version" label:"版本号" required:"true"`
+	FormatVersion  int       `json:"formatVersion" label:"清单格式版本" required:"true"`
+	Scope          string    `json:"scope" label:"作用域" enum:"platform,env_local" required:"true"`
+	EnvID          string    `json:"envId,omitempty" label:"所属环境"`
+	Description    string    `json:"description,omitempty" label:"版本说明"`
+	ManifestSHA256 string    `json:"manifestSha256" label:"清单摘要" required:"true"`
+	UpgradeFrom    []string  `json:"upgradeFrom,omitempty" label:"可升级来源"`
+	SignedVerified bool      `json:"signedVerified" label:"签名已验证" required:"true"`
+	SignatureAlg   string    `json:"signatureAlgorithm,omitempty" label:"签名算法"`
+	CreatedBy      string    `json:"createdBy" label:"创建人" required:"true"`
+	CreatedAt      time.Time `json:"createdAt" label:"创建时间" required:"true"`
+	ServiceCount   int64     `json:"serviceCount" label:"版本服务数" required:"true" minimum:"0"`
+}
+
+type ProductVersionList struct {
+	Items []ProductVersionListItem `json:"items" label:"产品版本" required:"true"`
+	Total int                      `json:"total" label:"本次返回条数" required:"true" minimum:"0"`
+}
+
 // ProductVersion represents one immutable imported product version record.
 type ProductVersion struct {
 	ID             string            `json:"id"`

@@ -35,7 +35,7 @@ func versionListQueryParams() []map[string]any {
 }
 
 func init() {
-	openapi.RegisterFragment(openapi.Fragment{
+	fragment := openapi.Fragment{
 		Name: "product_version",
 		Schemas: map[string]any{
 			"ProductVersion": map[string]any{
@@ -68,6 +68,7 @@ func init() {
 		},
 		Operations: map[string]openapi.OperationOverride{
 			"GET /system/product-versions": {
+				ResponseSchema:  "ProductVersionList",
 				QueryParameters: versionListQueryParams(),
 			},
 			"POST /system/product-versions/import": {
@@ -95,6 +96,7 @@ func init() {
 				},
 			},
 			"GET /environments/{project}/product-versions": {
+				ResponseSchema:  "ProductVersionList",
 				QueryParameters: versionListQueryParams(),
 			},
 			"GET " + versionFilesPath: {
@@ -109,17 +111,24 @@ func init() {
 				SuccessStatus: "201",
 			},
 		},
-	})
+	}
+	// Both list routes use the same projection. The existing empty response
+	// encodes a nil slice as null, with total still equal to zero.
+	openapi.ReflectSchema(ProductVersionList{}, fragment.Schemas)
+	props := fragment.Schemas["ProductVersionList"].(map[string]any)["properties"].(map[string]any)
+	props["items"].(map[string]any)["type"] = []string{"array", "null"}
+	openapi.RegisterFragment(fragment)
 }
 
 // RegisterRoutes mounts platform-level (Decision D2) and environment-level Product Version routes.
 func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	// Platform-level Product Version library (shared across all environments in the instance).
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
-		Method:  http.MethodGet,
-		Pattern: "/system/product-versions",
-		Scope:   httpx.ScopeAuthenticated,
-		Summary: "查询平台产品版本库",
+		Method:   http.MethodGet,
+		Pattern:  "/system/product-versions",
+		Scope:    httpx.ScopeAuthenticated,
+		Summary:  "查询平台产品版本库",
+		Response: ProductVersionList{},
 	}, s.handleListPlatformVersions)
 
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
@@ -155,6 +164,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
 		Summary:    "查看当前环境可用的产品版本（含平台版本与环境本地版本）",
+		Response:   ProductVersionList{},
 	}, s.handleListEnvVersions)
 
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
@@ -246,7 +256,7 @@ func (s *Service) handleListPlatformVersions(w http.ResponseWriter, r *http.Requ
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+	httpx.WriteJSON(w, http.StatusOK, ProductVersionList{Items: items, Total: len(items)})
 }
 
 func (s *Service) handleImportPlatformVersion(w http.ResponseWriter, r *http.Request) {
@@ -326,7 +336,7 @@ func (s *Service) handleListEnvVersions(w http.ResponseWriter, r *http.Request) 
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+	httpx.WriteJSON(w, http.StatusOK, ProductVersionList{Items: items, Total: len(items)})
 }
 
 func (s *Service) handleImportEnvV1(w http.ResponseWriter, r *http.Request) {

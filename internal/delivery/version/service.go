@@ -819,30 +819,41 @@ WHERE version_id=$1 AND service_name=$2 AND kind=$3`, versionID, serviceName, ki
 }
 
 // ListVersions returns product versions visible at platform level (envID=="") or to a specific environment.
-func (s *Service) ListVersions(ctx context.Context, envID, product string, limit int) ([]ProductVersion, error) {
+func (s *Service) ListVersions(ctx context.Context, envID, product string, limit int) ([]ProductVersionListItem, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	var (
-		rows *sql.Rows
-		err  error
-	)
-	if envID == "" {
-		rows, err = s.DB.QueryContext(ctx, `SELECT id, product, name, version, format_version, scope, env_id, description, manifest_sha256, upgrade_from, signed_verified, signature_alg, created_by, created_at
-FROM delivery_product_versions WHERE `+platformVersionFilter+` AND ($1='' OR product=$1) ORDER BY created_at DESC, id DESC LIMIT $2`, strings.TrimSpace(product), limit)
-	} else {
-		rows, err = s.DB.QueryContext(ctx, `SELECT id, product, name, version, format_version, scope, env_id, description, manifest_sha256, upgrade_from, signed_verified, signature_alg, created_by, created_at
-FROM delivery_product_versions WHERE `+environmentVersionFilter+` AND ($2='' OR product=$2) ORDER BY created_at DESC, id DESC LIMIT $3`, envID, strings.TrimSpace(product), limit)
+	product = strings.TrimSpace(product)
+	filter := platformVersionFilter + ` AND ($1='' OR product=$1) ORDER BY created_at DESC, id DESC LIMIT $2`
+	args := []any{product, limit}
+	if envID != "" {
+		filter = environmentVersionFilter + ` AND ($2='' OR product=$2) ORDER BY created_at DESC, id DESC LIMIT $3`
+		args = []any{envID, product, limit}
 	}
+	// Limit visible versions first. Count the same service rows as loadVersion
+	// in this statement's snapshot, without fetching service definitions.
+	rows, err := s.DB.QueryContext(ctx, `WITH page AS (
+ SELECT id,product,name,version,format_version,scope,env_id,description,
+        manifest_sha256,upgrade_from,signed_verified,signature_alg,created_by,created_at
+ FROM delivery_product_versions WHERE `+filter+`
+ ), counts AS (
+ SELECT s.version_id, count(*) AS service_count
+ FROM delivery_version_services s JOIN page p ON p.id=s.version_id
+ GROUP BY s.version_id
+ )
+ SELECT p.*, coalesce(c.service_count,0)
+ FROM page p LEFT JOIN counts c ON c.version_id=p.id
+ ORDER BY p.created_at DESC, p.id DESC`, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []ProductVersion
+	var out []ProductVersionListItem
 	for rows.Next() {
-		var pv ProductVersion
+		var pv ProductVersionListItem
 		var upRaw []byte
-		if err := rows.Scan(&pv.ID, &pv.Product, &pv.Name, &pv.Version, &pv.FormatVersion, &pv.Scope, &pv.EnvID, &pv.Description, &pv.ManifestSHA256, &upRaw, &pv.SignedVerified, &pv.SignatureAlg, &pv.CreatedBy, &pv.CreatedAt); err != nil {
+		if err := rows.Scan(&pv.ID, &pv.Product, &pv.Name, &pv.Version, &pv.FormatVersion, &pv.Scope, &pv.EnvID, &pv.Description,
+			&pv.ManifestSHA256, &upRaw, &pv.SignedVerified, &pv.SignatureAlg, &pv.CreatedBy, &pv.CreatedAt, &pv.ServiceCount); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal(upRaw, &pv.UpgradeFrom)
