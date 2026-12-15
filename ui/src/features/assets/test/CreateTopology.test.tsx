@@ -304,17 +304,23 @@ it("未获得资产写权不能新建，模型写权不能替代", async () => {
   expect(within(screen.getByRole("tree")).queryByRole("button")).toBeNull();
   expect(writes).toHaveLength(0);
 });
-it("内置、明确异属、模块和内嵌记录不提供写入口", async () => {
+it("内置、明确异属和内嵌记录无写入口，模块不能新建子节点", async () => {
   const rows = [
     { ...parent, appid: "cmdb_system" }, { ...child, appId: "app-b" }, initial[2],
     { id: "foreign", name: "异属", environmentId: "b" },
     { id: "legacy", name: "旧树", child: [{ id: "nested", name: "内嵌" }] },
   ];
   mount({ rows });
-  for (const name of [parent.name, child.name, "模块甲", "异属", "内嵌"]) {
+  for (const name of [parent.name, child.name, "异属", "内嵌"]) {
     const row = await screen.findByRole("treeitem", { name });
     expect(row.querySelector("button")).toBeNull();
   }
+  const leaf = screen.getByRole("treeitem", { name: "模块甲" });
+  fireEvent.click(leaf.querySelector("button")!);
+  const menu = within(await screen.findByRole("menu"));
+  expect(menu.queryByRole("menuitem", { name: B.addChild })).toBeNull();
+  expect(menu.getAllByRole("menuitem")).toHaveLength(1);
+  expect(menu.getByRole("menuitem", { name: "重命名" })).toBeTruthy();
 });
 
 function delayed() {

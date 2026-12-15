@@ -9,9 +9,11 @@ import { msg } from "@/i18n";
 import { useMe, useNavigation, usePermissions } from "@/lib/auth";
 import { envHref, useEnvironments } from "@/lib/env";
 import { useHosts, useMasterData, useTopology, type TopologyNode } from "../api";
-import { allowsChild, canCreate, targetFor, type Target } from "../topology/create";
+import { allowsChild, allowsRename, canCreate, nestedIds, targetFor, type Target } from "../topology/create";
 import { NewNode } from "../topology/NewNode";
 import L from "../topology/messages.json";
+import { RenameNode } from "../topology/RenameNode";
+import R from "../topology/rename.json";
 import { ALL, assetTree, type TreeKind } from "../assetTree";
 import M from "../treeMessages.json";
 
@@ -81,7 +83,8 @@ export function AssetSidebar({ state }: { state: TreeState }) {
     ? targetFor(env, me.data, nav.data, environments.data) : undefined;
   const canWrite = business && !nav.error && !me.error && !environments.error && canCreate(env, nav.data) && query.isSuccess;
   const canMaintain = !business && !denied && !query.isError && perms.has("config.masterdata:write");
-  const [draft, setDraft] = useState<{ target: Target; parent?: TopologyNode }>();
+  const [draft, setDraft] = useState<{ target: Target; parent?: TopologyNode; rename?: TopologyNode }>();
+  const nested = useMemo(() => nestedIds(state.topology.data ?? []), [state.topology.data]);
   const [revision, resetSearch] = useState(0);
   useEffect(() => {
     if (draft && draft.target.key !== target?.key) setDraft(undefined);
@@ -115,16 +118,23 @@ export function AssetSidebar({ state }: { state: TreeState }) {
         }];
         const record = item?.business;
         // 当前列表不提供完整依赖证明，不能依据可见子项或过滤结果开放删除。
-        if (!canWrite || !record || !allowsChild(record, env, target?.appId)) return [];
-        return [{ key: "child", label: B.addChild, onClick: () => add(record) }];
+        if (!canWrite || !record) return [];
+        const actions = allowsChild(record, env, target?.appId)
+          ? [{ key: "child", label: B.addChild, onClick: () => add(record) }] : [];
+        if (target && allowsRename(record, target, nested)) actions.push({
+          key: "rename", label: R.rename, onClick: () => { if (!draft) setDraft({ target, rename: record }); },
+        });
+        return actions;
       }} />
     {draft && draft.target.key === target?.key && <ConfirmProvider key={draft.target.key}>
-      <NewNode target={draft.target} parent={draft.parent} hosts={hosts.isSuccess ? hosts.data : undefined}
+      {draft.rename ? <RenameNode target={draft.target} node={draft.rename} onClose={() => setDraft(undefined)}
+        onSaved={() => { setDraft(undefined); resetSearch(n => n + 1); }} />
+        : <NewNode target={draft.target} parent={draft.parent} hosts={hosts.isSuccess ? hosts.data : undefined}
         onClose={() => setDraft(undefined)} onCreated={id => {
           setDraft(undefined);
           resetSearch(n => n + 1);
           select(id);
-        }} />
+        }} />}
     </ConfirmProvider>}
   </>;
 }

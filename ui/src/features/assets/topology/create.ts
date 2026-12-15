@@ -39,12 +39,46 @@ export function requestBody(input: NodeInput, parent?: TopologyNode): NodeInput 
   };
 }
 
-export function allowsChild(row: Branch, env: string, appId?: string) {
+function localRow(row: Branch, env: string, appId?: string) {
   const local = (value: unknown, expected?: string) => value == null || value === "" || (!!expected && value === expected);
   return typeof row.id === "string" && !!row.id && trim(row.id) === row.id && !row.id.includes("\0") &&
-    row.level !== "module" && row.appid !== "cmdb_system" && row.appId !== "cmdb_system" &&
+    row.appid !== "cmdb_system" && row.appId !== "cmdb_system" &&
     local(row.appid, appId) && local(row.appId, appId) &&
     [row.envId, row.environmentId, row.projectId].every(id => local(id, env));
+}
+
+export function allowsChild(row: Branch, env: string, appId?: string) {
+  return row.level !== "module" && localRow(row, env, appId);
+}
+
+// 内嵌旧记录可能与独立行同号。整棵树建一次索引，菜单和提交前都排除这些编号。
+export function nestedIds(rows: TopologyNode[]) {
+  const ids = new Set<string>();
+  const pending: unknown[] = [];
+  for (const row of rows) pending.push(row.child, (row as { children?: unknown }).children);
+  while (pending.length) {
+    const item = pending.pop();
+    if (!item || typeof item !== "object") continue;
+    const branch = item as Record<string, unknown>;
+    for (const id of [branch.id, branch.instId, branch.inst_id]) if (typeof id === "string") ids.add(id);
+    for (const value of Object.values(branch)) if (value && typeof value === "object") pending.push(value);
+  }
+  return ids;
+}
+
+type RenameRow = Branch & {
+  children?: unknown; scope?: unknown; objId?: unknown; obj_id?: unknown;
+  builtin?: unknown; builtIn?: unknown; isBuiltin?: unknown; isBuiltIn?: unknown;
+};
+
+export function allowsRename(row: RenameRow, target: Target, nested: Set<string>) {
+  return localRow(row, target.env, target.appId) && (row.appid === target.appId || row.appId === target.appId) &&
+    !nested.has(row.id) && ![".", "..", "all", "unassigned"].includes(row.id) && !/^(biz|res):/.test(row.id) &&
+    [row.child, row.children].every(v => v == null || (Array.isArray(v) && v.length === 0)) &&
+    row.scope !== 0 && row.scope !== "0" && row.objId !== "m_tenant" && row.obj_id !== "m_tenant" &&
+    [row.builtin, row.builtIn, row.isBuiltin, row.isBuiltIn].every(v =>
+      v == null || v === false || v === 0 || v === "false" || v === "0" || v === "") &&
+    typeof row.name === "string" && !!trim(row.name) && !row.name.includes("\0");
 }
 
 export function currentRows(client: QueryClient, target: Target, parent?: TopologyNode) {
@@ -61,6 +95,11 @@ export function currentRows(client: QueryClient, target: Target, parent?: Topolo
 
 const timestamp = /^(\d{4}-\d{2}-\d{2})[Tt](?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:[Zz]|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
 
+export function validUpdatedAt(value: unknown) {
+  const time = typeof value === "string" && timestamp.exec(value);
+  return !!time && !!calendarDay(time[1]);
+}
+
 // CMDBTopologyNodeResult 只允许这九个必填字段，额外的归属信息也不能忽略。
 const receiptKeys = ["id", "name", "parentId", "level", "hostIds", "description", "appid", "updatedBy", "updatedAt"];
 
@@ -75,7 +114,6 @@ export function createdId(reply: unknown, body: NodeInput, target: Pick<Target, 
   const hosts = r.hostIds;
   if (body.hostIds == null ? hosts !== null :
     !Array.isArray(hosts) || hosts.length !== body.hostIds.length || body.hostIds.some((id, i) => id !== hosts[i])) return;
-  const time = typeof r.updatedAt === "string" && timestamp.exec(r.updatedAt);
-  if (!time || !calendarDay(time[1])) return;
+  if (!validUpdatedAt(r.updatedAt)) return;
   return r.id;
 }

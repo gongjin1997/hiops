@@ -193,6 +193,9 @@ export const createTopologyNode = (env: string, body: {
   name: string; parentId?: string | null; level?: string | null; hostIds?: string[] | null; description?: string | null;
 }) => api.post<unknown>(envApi(env, "/cmdb/topology"), body, { expectedStatus: 201, skipAuthRedirect: true });
 
+export const renameTopologyNode = (env: string, id: string, body: { name: string; expectedName: string }) =>
+  api.put<unknown>(envApi(env, `/cmdb/topology/${enc(id)}/name`), body, { expectedStatus: 200, skipAuthRedirect: true });
+
 /** 基础数据（企业、区域、安全域）：config_master_data 的 payload。 */
 export interface MasterDataItem {
   id: string;

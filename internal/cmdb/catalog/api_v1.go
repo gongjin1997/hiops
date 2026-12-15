@@ -28,6 +28,7 @@ func init() {
 	registerDefinitionContracts()
 	registerModelContracts()
 	registerTopologyCreateContract()
+	registerTopologyRenameContract()
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "cmdb_assets_v1",
 		Schemas: map[string]any{
@@ -180,6 +181,7 @@ func (a V1API) RegisterRoutes(m *http.ServeMux) {
 	// Business topology
 	reg(http.MethodGet, "/topology", perm.PermCMDBAssetRead, "查询环境业务拓扑节点树", a.HandleListTopologyPaged)
 	register(http.MethodPost, "/topology", perm.PermCMDBAssetWrite, "新建环境业务拓扑节点", a.handleCreateTopologyNode, CMDBTopologyNodeRequest{}, CMDBTopologyNodeResult{})
+	register(http.MethodPut, "/topology/{id}/name", perm.PermCMDBAssetWrite, "重命名环境业务拓扑节点", a.handleRenameTopologyNode, CMDBTopologyRenameRequest{}, CMDBTopologyRenameResult{})
 	reg(http.MethodDelete, "/topology/{id}", perm.PermCMDBAssetWrite, "删除环境业务拓扑节点", a.handleDeleteTopologyNode)
 
 	// Processes
@@ -762,6 +764,89 @@ func (a V1API) handleCreateTopologyNode(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	httpx.WriteJSON(w, http.StatusCreated, payload)
+}
+
+type CMDBTopologyRenameRequest struct {
+	Name         string `json:"name" label:"新名称" required:"true" minLength:"1" pattern:"\\S" desc:"去除首尾空白后必填"`
+	ExpectedName string `json:"expectedName" label:"原名称" required:"true" minLength:"1" pattern:"\\S" desc:"上次读到的节点名称，去除首尾空白后与锁内原名比较"`
+}
+
+type CMDBTopologyRenameResult struct {
+	CMDBDefinitionMeta
+	Name string `json:"name" label:"节点名称" required:"true" minLength:"1" pattern:"\\S"`
+}
+
+func registerTopologyRenameContract() {
+	const request, result = "CMDBTopologyRenameRequest", "CMDBTopologyRenameResult"
+	schemas := map[string]any{}
+	openapi.ReflectSchema(CMDBTopologyRenameRequest{}, schemas)
+	openapi.ReflectSchema(CMDBTopologyRenameResult{}, schemas)
+	for _, name := range []string{request, result} {
+		schema := schemas[name].(map[string]any)
+		props := schema["properties"].(map[string]any)
+		schema["additionalProperties"] = false
+		schema["required"] = slices.Sorted(maps.Keys(props))
+		if name == result {
+			props["updatedAt"].(map[string]any)["format"] = "date-time"
+		}
+	}
+	openapi.RegisterFragment(openapi.Fragment{
+		Name:    "cmdb_topology_rename_v1",
+		Schemas: schemas,
+		Operations: map[string]openapi.OperationOverride{
+			"PUT /environments/{project}/cmdb/topology/{id}/name": {
+				RequestSchema:  request,
+				ResponseSchema: result,
+				SuccessStatus:  "200",
+				Description:    "重命名当前环境独立节点，正文最多 64 KiB。原名已变或名称引用可能受影响时返回 409，请先重新读取。结果未确认时不要自动重发。",
+			},
+		},
+	})
+}
+
+func (a V1API) handleRenameTopologyNode(w http.ResponseWriter, r *http.Request) {
+	actor, ok := a.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	env, id := r.PathValue("project"), r.PathValue("id")
+	db, app, err := a.OpenEnvDB(r.Context(), env)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	raw, dups, ok := decodeStrictCMDBModelJSONObject(w, r)
+	if !ok {
+		return
+	}
+	var in CMDBTopologyRenameRequest
+	var fe httpx.FieldErrors
+	decodeCMDBModelStringField(raw, dups, "name", "新名称", true, &in.Name, &fe)
+	decodeCMDBModelStringField(raw, dups, "expectedName", "原名称", true, &in.ExpectedName, &fe)
+	for _, key := range slices.Sorted(maps.Keys(raw)) {
+		if key != "name" && key != "expectedName" {
+			if !safeCMDBModelFieldName.MatchString(key) {
+				key = "body"
+			}
+			fe.Add(key, "不支持该字段")
+		}
+	}
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
+		return
+	}
+	scope := topologywrite.Scope{Env: env, App: app, Actor: actor}
+	result := CMDBTopologyRenameResult{
+		CMDBDefinitionMeta: CMDBDefinitionMeta{ID: id, AppID: app, UpdatedBy: actor.ID},
+		Name:               in.Name,
+	}
+	if !scope.Run(w, r, db, CatalogLock, func(tx *sql.Tx) error {
+		result.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+		return scope.Rename(r.Context(), tx, id, in.ExpectedName, in.Name, result.UpdatedAt)
+	}) {
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, result)
 }
 
 func (a V1API) handleDeleteTopologyNode(w http.ResponseWriter, r *http.Request) {
