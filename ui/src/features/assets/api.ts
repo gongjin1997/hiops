@@ -189,8 +189,9 @@ export const useTopology = (env: string, enabled = true) =>
     staleTime: 60_000,
   });
 
-export const createTopologyNode = (env: string, body: { name: string; parentId?: string; level?: string; hostIds?: string[]; description?: string }) =>
-  api.post<TopologyNode>(envApi(env, "/cmdb/topology"), body);
+export const createTopologyNode = (env: string, body: {
+  name: string; parentId?: string | null; level?: string | null; hostIds?: string[] | null; description?: string | null;
+}) => api.post<unknown>(envApi(env, "/cmdb/topology"), body, { expectedStatus: 201, skipAuthRedirect: true });
 
 /** 基础数据（企业、区域、安全域）：config_master_data 的 payload。 */
 export interface MasterDataItem {

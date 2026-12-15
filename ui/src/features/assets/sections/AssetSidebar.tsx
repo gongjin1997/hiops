@@ -1,16 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { Form, Input, Segmented, Select } from "antd";
+import { App, Segmented } from "antd";
 import { SideTree } from "@/components/SideTree/SideTree";
 import { Notice } from "@/components/Notice/Notice";
 import { LinkButton } from "@/components/IconButton/IconButton";
-import { FormDrawer } from "@/components/Overlay/Forms";
+import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { msg } from "@/i18n";
-import { usePermissions } from "@/lib/auth";
-import { envHref } from "@/lib/env";
-import { errorText, useAction } from "@/lib/query/action";
-import { assetKeys, createTopologyNode, useHosts, useMasterData, useTopology,
-  type TopologyNode } from "../api";
+import { useMe, useNavigation, usePermissions } from "@/lib/auth";
+import { envHref, useEnvironments } from "@/lib/env";
+import { useHosts, useMasterData, useTopology, type TopologyNode } from "../api";
+import { allowsChild, canCreate, targetFor, type Target } from "../topology/create";
+import { NewNode } from "../topology/NewNode";
+import L from "../topology/messages.json";
 import { ALL, assetTree, type TreeKind } from "../assetTree";
 import M from "../treeMessages.json";
 
@@ -72,30 +73,24 @@ export function AssetSidebar({ state }: { state: TreeState }) {
   const business = kind === "business";
   const perms = usePermissions(env);
   const navigate = useNavigate();
-  const mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  const canWrite = business && !perms.error && perms.has("cmdb.asset:write") && !query.isError;
+  const { message } = App.useApp();
+  const nav = useNavigation(env);
+  const me = useMe();
+  const environments = useEnvironments();
+  const target = business && !nav.error && !me.error && !environments.error
+    ? targetFor(env, me.data, nav.data, environments.data) : undefined;
+  const canWrite = business && !nav.error && !me.error && !environments.error && canCreate(env, nav.data) && query.isSuccess;
   const canMaintain = !business && !denied && !query.isError && perms.has("config.masterdata:write");
-  const [parent, setParent] = useState<TopologyNode | null>();
+  const [draft, setDraft] = useState<{ target: Target; parent?: TopologyNode }>();
   const [revision, resetSearch] = useState(0);
-  const [form] = Form.useForm<{ name: string; level: string; description?: string }>();
-  const create = useAction(
-    (v: { name: string; level: string; description?: string }) => createTopologyNode(env, {
-      name: v.name.trim(), level: v.level, description: v.description?.trim(), parentId: parent?.id,
-    }), {
-      invalidate: [assetKeys.topology(env)], success: B.added, errorToast: false,
-      onSuccess: saved => {
-        if (!mounted.current) return;
-        setParent(undefined);
-        resetSearch(n => n + 1);
-        select("biz:" + encodeURIComponent(saved.id));
-      },
-    });
-  const add = (item: TopologyNode | null) => {
-    if (!canWrite) return;
-    create.reset();
-    setParent(item);
-  };
+  useEffect(() => {
+    if (draft && draft.target.key !== target?.key) setDraft(undefined);
+  }, [draft, target?.key]);
+  function add(parent?: TopologyNode) {
+    if (!canWrite || draft) return;
+    if (!target) { void message.warning(L.unavailable); return; }
+    setDraft({ target, parent });
+  }
   const label = business ? T.tabs.business : T.tabs.resource;
   return <>
     <SideTree key={revision} hidden={denied || query.isError} countText={B.hostCount} label={tab ? label : H.treeLabel} root={tree.root} selected={key}
@@ -111,7 +106,7 @@ export function AssetSidebar({ state }: { state: TreeState }) {
           {tree.unresolved && <Notice type="warning">{M.disconnected}</Notice>}
           {tree.ambiguous && <Notice type="warning">{M.ambiguous}</Notice>}
         </>}
-      create={canWrite ? { label: B.add, onClick: () => add(null) } : undefined}
+      create={canWrite ? { label: B.add, onClick: () => add() } : undefined}
       menu={id => {
         const item = tree.byKey.get(id);
         if (canMaintain && item?.resource && item.resource.appId !== "cmdb_system") return [{
@@ -120,20 +115,16 @@ export function AssetSidebar({ state }: { state: TreeState }) {
         }];
         const record = item?.business;
         // 当前列表不提供完整依赖证明，不能依据可见子项或过滤结果开放删除。
-        if (!canWrite || !record?.id || record.appid === "cmdb_system" || record.level === "module") return [];
+        if (!canWrite || !record || !allowsChild(record, env, target?.appId)) return [];
         return [{ key: "child", label: B.addChild, onClick: () => add(record) }];
       }} />
-    {canWrite && parent !== undefined && <FormDrawer open size={480} title={parent ? B.addChildTitle(parent.name) : B.addTitle}
-      submitText={B.add} submitting={create.isPending} error={create.error ? errorText(create.error) : undefined}
-      onClose={() => setParent(undefined)} onSubmit={() => form.submit()}>
-      <Form form={form} preserve={false} layout="vertical" onFinish={v => create.mutate(v)}
-        initialValues={{ level: !parent ? "business" : parent.level === "business" ? "cluster" : "module" }}>
-        <Form.Item name="name" label={B.name} rules={[{ required: true, whitespace: true }]}><Input maxLength={64} /></Form.Item>
-        <Form.Item name="level" label={B.level}>
-          <Select options={Object.entries(B.levels).map(([value, label]) => ({ value, label }))} />
-        </Form.Item>
-        <Form.Item name="description" label={B.description}><Input.TextArea rows={3} maxLength={500} /></Form.Item>
-      </Form>
-    </FormDrawer>}
+    {draft && draft.target.key === target?.key && <ConfirmProvider key={draft.target.key}>
+      <NewNode target={draft.target} parent={draft.parent} hosts={hosts.isSuccess ? hosts.data : undefined}
+        onClose={() => setDraft(undefined)} onCreated={id => {
+          setDraft(undefined);
+          resetSearch(n => n + 1);
+          select(id);
+        }} />
+    </ConfirmProvider>}
   </>;
 }
