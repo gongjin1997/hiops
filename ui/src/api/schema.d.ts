@@ -945,6 +945,18 @@ export interface DeployStack {
   templateVersion?: string;
 }
 
+export interface DeployStackCreateRequest {
+  configLabelIds?: string[];
+  confirmEnvironment?: string;
+  name?: string;
+  parameterSourceRevision?: string;
+  parameters?: Record<string, unknown>;
+  serviceName?: string;
+  templateId: string;
+  templateRevision?: string;
+  templateVersion?: string;
+}
+
 export interface DeployTemplate {
   description?: string;
   id?: string;
@@ -1933,6 +1945,18 @@ export interface ProductVersion {
   version?: string;
 }
 
+export interface ProductVersionCandidate {
+  id: string;
+  name: string;
+  product: string;
+  version: string;
+}
+
+export interface ProductVersionCandidates {
+  items: ProductVersionCandidate[];
+  nextCursor?: string;
+}
+
 export interface ProductVersionList {
   items: unknown;
   total: number;
@@ -2435,6 +2459,31 @@ export interface SpecParamView {
   templateMatch?: string;
   updatedAt?: string;
   updatedBy?: string;
+}
+
+export interface StackParameterItem {
+  issue?: string;
+  key: string;
+  labelId?: string;
+  labelName?: string;
+  missing: boolean;
+  source: "manual" | "label" | "global" | "default" | "missing" | "conflict";
+  type: "string" | "host" | "bool";
+  value?: string;
+}
+
+export interface StackParameterPreview {
+  items: StackParameterItem[];
+  parameterSourceRevision: string;
+  templateRevision: string;
+}
+
+export interface StackParameterPreviewRequest {
+  configLabelIds: string[];
+  manualKeys: string[];
+  templateId: string;
+  templateRevision: string;
+  templateVersion: string;
 }
 
 export interface StepNode {
@@ -3336,6 +3385,9 @@ export interface APIPaths {
     get: { operationId: "listDeployStacks"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "createDeployStack"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{project}/deploy/stacks/parameter-preview": {
+    post: { operationId: "previewDeployStackParameters"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{project}/deploy/stacks/{id}": {
     get: { operationId: "getDeployStack"; scope: "environment"; error: ErrorEnvelope };
   };
@@ -3666,6 +3718,9 @@ export interface APIPaths {
   };
   "/environments/{project}/product-versions": {
     get: { operationId: "getEnvironmentsProjectProductVersions"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/product-versions/candidates": {
+    get: { operationId: "listEnvironmentProductVersionCandidates"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/product-versions/import-v1": {
     post: { operationId: "postEnvironmentsProjectProductVersionsImportV1"; scope: "environment"; error: ErrorEnvelope };
