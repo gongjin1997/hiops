@@ -79,6 +79,16 @@ func init() {
 				},
 			},
 		},
+		Operations: map[string]openapi.OperationOverride{
+			"GET " + attachmentCandidatesPath: {
+				Description: "选择当前环境文件分发可用的已有文本附件。保存 filePath 为所选 id，执行时重新校验。",
+				QueryParameters: []map[string]any{
+					{"name": "q", "in": "query", "description": "按文件名或附件编号搜索，按字面匹配", "schema": map[string]any{"type": "string"}},
+					{"name": "limit", "in": "query", "description": "每页条数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": httpx.DefaultPageSize}},
+					{"name": "cursor", "in": "query", "description": "同一用户、环境、应用和搜索条件的上一页游标", "schema": map[string]any{"type": "string"}},
+				},
+			},
+		},
 	})
 }
 
@@ -218,6 +228,13 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 
 	// Capability-driven step library (returns registered execution.StepExecutor descriptors!)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/step-types", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "listDeployStepTypes", Summary: "按已注册执行器返回可用步骤类型"}, s.handleStepTypes)
+
+	reg(httpx.RouteSpec{
+		Method: http.MethodGet, Pattern: attachmentCandidatesPath, Permission: perm.PermDeployTemplateWrite,
+		Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy",
+		OperationID: "listDeployTemplateAttachmentCandidates", Summary: "分页查询可分发的模板附件",
+		Response: TemplateAttachmentCandidates{},
+	}, s.handleAttachmentCandidates)
 
 	// Templates (version-owned templates read-only; save-as creates editable env-local copy)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "listDeployTemplates", Summary: "查询部署模板列表"}, s.handleListTemplates)

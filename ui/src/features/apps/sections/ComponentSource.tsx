@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { useMatch } from "react-router";
+import { useQueryClient } from "@tanstack/react-query";
 import { Button, Input, Radio } from "antd";
 import { Field, HStack, Sub, VStack } from "@/components/Layout/Layout";
 import { FormModal } from "@/components/Overlay/Forms";
@@ -9,6 +11,9 @@ import type { StepInputField } from "../api";
 import { fieldError, replaceSource, stepLabel, text, type Config, type Issue } from "../stepInputs";
 import { ConnectionChoice, KitFiles, type KitSelection } from "./StepCandidates";
 import M from "../stepMessages.json";
+import { AttachmentPicker } from "../attachmentCandidates/AttachmentPicker";
+import { currentScope, useAttachmentScope } from "../attachmentCandidates/scope";
+import A from "../attachmentCandidates/messages.json";
 
 const C = msg.apps.components;
 type Props = {
@@ -34,7 +39,25 @@ export function ComponentSQL({ env, config, readOnly, update, issues, fields }: 
 }
 
 // 附件、齐套文件与直接 SQL 三者互斥。已有来源以独立草稿更换，取消不回写。
-export function FileSource({ env, config, readOnly, update, sql, fields, issues }: Props & { sql: boolean }) {
+type FileProps = Props & { sql: boolean };
+
+export function FileSource(props: FileProps) {
+  // 组件库也用这份来源表单。附件候选仅用于普通部署模板的文件分发。
+  const template = useMatch("/console/env/:env/apps/templates/*");
+  return !props.sql && template ? <TemplateFileSource {...props} matched={template.params.env === props.env} />
+    : <SourceEditor {...props} />;
+}
+
+function TemplateFileSource({ matched, ...props }: FileProps & { matched: boolean }) {
+  const scope = useAttachmentScope(props.env);
+  return <SourceEditor key={JSON.stringify([scope, matched, props.readOnly])} {...props} template
+    scope={matched ? scope : undefined} />;
+}
+
+function SourceEditor({ env, config, readOnly, update, sql, fields, issues, template, scope }: FileProps & {
+  template?: boolean; scope?: string;
+}) {
+  const client = useQueryClient();
   const fileKey = sql ? "sqlFile" : "filePath";
   const file = text(config[fileKey] ?? (!sql ? config.sourcePath : undefined));
   const kit = text(config.kittingFile);
@@ -48,16 +71,19 @@ export function FileSource({ env, config, readOnly, update, sql, fields, issues 
   const direct = source === "sqlContent";
   const error = fieldError(issues, fileKey, "kittingFile", ...(sql ? ["sqlContent"] : []),
     ...(direct ? ["forceExecute", "sqlVersion"] : []));
-  const label = sql ? C.sqlFile : C.attachment;
+  const label = sql ? C.sqlFile : template ? A.label : C.attachment;
+  const attachment = template && draft?.key === "filePath";
+  const attachmentSource = sources.find(f => f.key === "filePath");
   const close = () => { setDraft(undefined); setChoice(undefined); setTried(false); };
   const replace = () => {
     if (!draft || readOnly) return;
+    if (attachment && (!scope || !attachmentSource || attachmentSource.unavailableReason || currentScope(client, env) !== scope)) return;
     const key = draft.key;
     const path = key === "kittingFile" ? choice?.item.relPath : key === "sqlContent" ? draft.value : draft.value.trim();
     if (!path?.trim()) { setTried(true); return; }
     const unchanged = key === source && path === (direct ? config.sqlContent : file || kit) &&
       (key !== "kittingFile" || (picked?.version === choice?.version && picked?.item.sha256 === choice?.item.sha256));
-    if (!unchanged || inline || (file && kit && !("hostInfos" in config)) ||
+    if (!unchanged || inline || (attachment && "sourcePath" in config) || (file && kit && !("hostInfos" in config)) ||
       (direct && (config.sqlVersion || config.forceExecute)) || (file && "sourcePath" in config && "filePath" in config)) {
       update(replaceSource(config, sql, key, path));
       setPicked(choice);
@@ -75,17 +101,23 @@ export function FileSource({ env, config, readOnly, update, sql, fields, issues 
     {picked && picked.item.relPath === kit && <Sub>{picked.item.sha256}</Sub>}
     {!readOnly && <HStack>
       <Button size="small" onClick={() => {
-        setDraft({ key: direct ? "sqlContent" : fileKey, value: direct ? text(config.sqlContent) : file });
+        setDraft({ key: direct ? "sqlContent" : fileKey, value: direct ? text(config.sqlContent) : template ? "" : file });
       }}>{C.replaceFile}</Button>
     </HStack>}
     {!readOnly && draft && <FormModal open title={C.replaceFile} onClose={close}
-      onSubmit={replace} submitText={C.replace} error={tried ? msg.common.fieldRequired(stepLabel(draft.key)) : undefined}>
+      onSubmit={replace} submitText={C.replace} error={tried ? attachment ? A.pick : msg.common.fieldRequired(stepLabel(draft.key)) : undefined}>
       <VStack gap={12}>
         {!!(file || kit || inline || direct) && <Notice type="warning">{sql ? M.replaceSql : C.sourceChanged}</Notice>}
         <Radio.Group aria-label={M.source} value={draft.key}
           options={sources.map(f => ({ value: f.key, label: f.key === "filePath" ? M.attachment : f.key === "sqlContent" ? M.direct : f.key === "sqlFile" ? M.sqlObject : stepLabel(f.key) }))}
           onChange={e => { setChoice(undefined); setTried(false); setDraft({ key: e.target.value, value: "" }); }} />
-        {draft.key === "kittingFile" ? <>
+        {attachment ? <>
+          {file && <Sub>{A.current}{msg.common.colon}{file}</Sub>}
+          {!scope ? <Notice type="warning">{A.denied}</Notice> :
+            !attachmentSource || attachmentSource.unavailableReason ? <Notice type="warning">{A.missing}</Notice> :
+            <AttachmentPicker env={env} scope={scope} value={draft.value}
+              select={value => { setDraft({ key: "filePath", value }); setTried(false); }} />}
+        </> : draft.key === "kittingFile" ? <>
           {unavailable && <Notice type="warning">{unavailable}</Notice>}
           <KitFiles env={env} selected={choice} select={v => { setChoice(v); setTried(false); }} />
         </> : draft.key === "sqlContent" ?

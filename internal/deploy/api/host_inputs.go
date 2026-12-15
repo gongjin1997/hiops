@@ -1,12 +1,16 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +21,8 @@ import (
 	"hiops/internal/deploy/modelfile"
 	"hiops/internal/deploy/runconfig"
 	"hiops/internal/deploy/sqlstep"
+	"hiops/internal/httpx"
+	"hiops/internal/store"
 )
 
 // The same projection runs at save time and at admission. Only the latter
@@ -332,4 +338,144 @@ func (c stepContext) file(e stepErrors) (map[string]any, error) {
 
 func validKitPath(p string) bool {
 	return strings.TrimSpace(p) == p && !strings.ContainsAny(p, "\\:\r\n\x00?#") && utf8.RuneCountInString(p) <= 512 && agentproto.ValidOperationPath("/"+p)
+}
+
+const attachmentCandidatesPath = "/environments/{project}/deploy/template-attachments/candidates"
+
+type TemplateAttachmentCandidate struct {
+	ID        string `json:"id" label:"附件编号" required:"true" desc:"分发步骤保存为 filePath"`
+	Name      string `json:"name" label:"文件名" required:"true"`
+	SHA256    string `json:"sha256" label:"文本内容摘要" required:"true" pattern:"^[a-f0-9]{64}$"`
+	SizeBytes int64  `json:"sizeBytes" label:"实际字节数" required:"true" minimum:"0" maximum:"33554432"`
+}
+
+type TemplateAttachmentCandidates struct {
+	Items      []TemplateAttachmentCandidate `json:"items" label:"可用模板附件" required:"true"`
+	NextCursor string                        `json:"nextCursor,omitempty" label:"下一页游标"`
+}
+
+type attachmentCursor struct {
+	Scope string `json:"scope"`
+	After string `json:"after"`
+}
+
+func (s *Service) handleAttachmentCandidates(w http.ResponseWriter, r *http.Request) {
+	scope, ok := s.componentScope(w, r, "operator")
+	if !ok {
+		return
+	}
+	if strings.TrimSpace(scope.app) == "" || strings.TrimSpace(scope.env) == "" || scope.actor.ID == "" {
+		httpx.Fail(w, 404, "环境不可用")
+		return
+	}
+	invalid := func(field string) {
+		httpx.FailCode(w, 400, httpx.ErrCodeBadRequest, "附件查询参数无效", map[string]any{"field": field})
+	}
+	values, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		invalid("q")
+		return
+	}
+	for _, key := range []string{"q", "limit", "cursor"} {
+		if len(values[key]) > 1 {
+			invalid(key)
+			return
+		}
+	}
+	pg, ok := httpx.ReadCursorParams(w, r, httpx.DefaultPageSize, httpx.MaxPageSize)
+	if !ok {
+		return
+	}
+	if !utf8.ValidString(pg.Query) || strings.ContainsRune(pg.Query, 0) {
+		invalid("q")
+		return
+	}
+	binding := store.TokenDigest(strings.Join([]string{"deploy-attachments", scope.env, scope.app, scope.actor.SubjectType, scope.actor.ID, pg.Query}, "\x00"))
+	var cursor attachmentCursor
+	if token := strings.TrimSpace(values.Get("cursor")); token != "" {
+		if len(token) > 32768 || httpx.DecodeCursor(token, &cursor) != nil || cursor.Scope != binding || !selectableAttachmentID(cursor.After) || httpx.EncodeCursor(cursor) != token {
+			invalid("cursor")
+			return
+		}
+	}
+	page, err := scope.attachmentPage(r.Context(), pg.Query, cursor.After, pg.Limit)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	if len(page.Items) > pg.Limit {
+		page.Items = page.Items[:pg.Limit]
+		page.NextCursor = httpx.EncodeCursor(attachmentCursor{Scope: binding, After: page.Items[pg.Limit-1].ID})
+	}
+	httpx.WriteJSON(w, http.StatusOK, page)
+}
+
+// New choices must be literal IDs. Keep the existing attachment scheme, but
+// never offer locations or expressions that resolve to a different ID at run time.
+func selectableAttachmentID(id string) bool {
+	if id == "" || len(id) > 4096 || strings.TrimSpace(id) != id || !utf8.ValidString(id) || sqlstep.HasParentPathSegment(id) {
+		return false
+	}
+	key := strings.TrimPrefix(id, httpx.LegacyFileScheme)
+	return key != "" && !strings.ContainsAny(key, "/\\:\x00\r\n?#") && !strings.Contains(key, "${") &&
+		!strings.Contains(key, "[userid]") && !strings.Contains(key, "[appid]")
+}
+
+// Scan a bounded batch at a time. Invalid binary or stale rows do not fill a
+// page and must not create a dangling cursor. Content stays local to validation.
+func (s componentScope) attachmentPage(ctx context.Context, q, after string, limit int) (TemplateAttachmentCandidates, error) {
+	page := TemplateAttachmentCandidates{Items: make([]TemplateAttachmentCandidate, 0, limit+1)}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return page, err
+	}
+	defer tx.Rollback()
+	_, err = tx.ExecContext(ctx, `DECLARE attachment_page NO SCROLL CURSOR FOR
+ SELECT id,display_name,lower(digest),body FROM (
+   SELECT id,regexp_replace(coalesce(nullif(filename,''),name),'^.*[/\\]','') AS display_name,digest,body
+   FROM software_artifacts WHERE project_id=$1 AND app_id=$1 AND artifact_type='template_attachment'
+    AND storage_kind='inline' AND body IS NOT NULL AND octet_length(body)<=$2
+    AND id COLLATE "C" > $3
+ ) a
+ WHERE $4='' OR strpos(lower(display_name),lower($4))>0 OR strpos(lower(id),lower($4))>0
+ ORDER BY id COLLATE "C"`, s.app, contract.MaxArchive, after, q)
+	if err != nil {
+		return page, err
+	}
+	for len(page.Items) <= limit {
+		rows, err := tx.QueryContext(ctx, "FETCH FORWARD 8 FROM attachment_page")
+		if err != nil {
+			return page, err
+		}
+		n := 0
+		for len(page.Items) <= limit && rows.Next() {
+			n++
+			var it TemplateAttachmentCandidate
+			var body sql.RawBytes
+			if err := rows.Scan(&it.ID, &it.Name, &it.SHA256, &body); err != nil {
+				rows.Close()
+				return page, err
+			}
+			if !selectableAttachmentID(it.ID) || !utf8.Valid(body) || bytes.IndexByte(body, 0) >= 0 {
+				continue
+			}
+			sum := sha256.Sum256(body)
+			if hex.EncodeToString(sum[:]) != it.SHA256 {
+				continue
+			}
+			it.Name = contract.ArchiveFilename(strings.TrimSpace(it.Name))
+			it.SizeBytes = int64(len(body))
+			page.Items = append(page.Items, it)
+		}
+		if err := rows.Close(); err != nil {
+			return page, err
+		}
+		if err := rows.Err(); err != nil {
+			return page, err
+		}
+		if n < 8 {
+			break
+		}
+	}
+	return page, nil
 }
