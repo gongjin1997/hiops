@@ -113,7 +113,7 @@ type changeBatch struct {
 	State     string `json:"state"`
 }
 
-const changeQuery = `SELECT p.id,p.requester,u.name,p.state,p.revision,p.next_batch,COALESCE(p.active_release,''),COALESCE(r.status,''),COALESCE(p.plan_kind,'release'),COALESCE(p.plan_ref,''),COALESCE(p.plan_digest,''),COALESCE(p.plan_summary,'{}'::jsonb),COALESCE(p.approved_digest,''),p.spec,p.created_at FROM release_change_plans p JOIN iam_users u ON u.id=p.requester LEFT JOIN release_records r ON r.id=p.active_release `
+const changeQuery = `SELECT p.id,p.requester,u.name,p.state,p.revision,p.next_batch,COALESCE(r.id,''),COALESCE(r.status,''),COALESCE(p.plan_kind,'release'),COALESCE(p.plan_ref,''),COALESCE(p.plan_digest,''),COALESCE(p.plan_summary,'{}'::jsonb),COALESCE(p.approved_digest,''),p.spec,p.created_at FROM release_change_plans p JOIN iam_users u ON u.id=p.requester LEFT JOIN release_records r ON r.id=p.active_release AND r.project_id=p.project_id `
 
 func scanChange(row interface{ Scan(...any) error }) (changePlan, error) {
 	var p changePlan
@@ -202,7 +202,7 @@ func (s *Service) changesDetail(w http.ResponseWriter, r *http.Request) {
 		httpx.ChangeHTTP(w, e)
 		return
 	}
-	rows, e = tx.QueryContext(ctx, "SELECT b.batch,b.release_id,r.status FROM release_change_batches b JOIN release_records r ON r.id=b.release_id WHERE b.plan_id=$1 ORDER BY b.batch", p.ID)
+	rows, e = tx.QueryContext(ctx, "SELECT b.batch,b.release_id,r.status FROM release_change_batches b JOIN release_records r ON r.id=b.release_id AND r.project_id=$2 WHERE b.plan_id=$1 ORDER BY b.batch", p.ID, r.PathValue("project"))
 	if e != nil {
 		httpx.ChangeHTTP(w, e)
 		return

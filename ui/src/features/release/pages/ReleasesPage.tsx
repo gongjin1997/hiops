@@ -36,6 +36,8 @@ import { Configs } from "../catalog/Configs";
 import { check, formatName, useCatalog, valid, verifyRelease } from "../catalog/data";
 import { ownerLabel } from "../catalog/ownership";
 import L from "../catalog/messages.json";
+import { NodePicker } from "../nodeSelection/Picker";
+import T from "../nodeSelection/text.json";
 import { useRecords } from "../records/read";
 
 const R = msg.release.releases;
@@ -94,9 +96,14 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
   const pager = useCursorPager(list, query.error || query.isFetching ? undefined : query.data?.next);
   const pickedApplication = Form.useWatch("application", form);
   const pickedTarget = Form.useWatch("environment", form);
+  const pickedArtifact = Form.useWatch("artifactId", form);
+  const [chooser, setChooser] = useState(false);
   const [upload, setUpload] = useState(false);
   const catalog = useCatalog(s, createOpen, pickedApplication?.id, pickedTarget?.id, pickedConfigId);
   const { a: artifacts, n: nodes, v: configVersions } = catalog;
+  const targetArtifact = !artifacts.error && artifacts.data?.find(a => a.id === pickedArtifact);
+  const [outdated, setOutdated] = useState(false);
+  const canPick = !outdated && !!pickedApplication && !!pickedTarget && !!targetArtifact && !catalog.failed && !catalog.busy;
   const checkCandidates = useCandidateCheck(env, createOpen && s.create);
   const request = useRef<AbortController | null>(null);
   const alive = useRef(true);
@@ -112,7 +119,8 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
   }, [createOpen]);
   const submitRelease = useAction(async (v: ReleaseFormValues) => {
     const signal = request.current?.signal;
-    if (!signal || !createOpen || !s.create || catalog.busy || catalog.failed || v.configId !== catalog.chosen?.id ||
+    if (!signal || !createOpen || !s.create || !v.nodeIds.length ||
+      v.nodeIds.join("\0") !== form.getFieldValue("nodeIds")?.join("\0") || catalog.busy || catalog.failed || v.configId !== catalog.chosen?.id ||
       !configVersions.data?.some(r => r.versionId === v.configVersionId)) throw new Error(L.invalid);
     check(s, signal);
     await checkCandidates(v.environment, v.application);
@@ -129,7 +137,15 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
       maxConcurrentInstalls: v.maxConcurrentInstalls || undefined,
       confirmEnvironment: prod.confirmEnvironment,
     };
-    await verifyRelease(s, payload, catalog.chosen, selected, signal);
+    try {
+      await verifyRelease(s, payload, catalog.chosen, selected, signal, nodes.data);
+    } catch (err) {
+      if (!signal.aborted && s.current()) {
+        setOutdated(true);
+        form.setFieldValue("nodeIds", []);
+      }
+      throw err;
+    }
     check(s, signal);
     const body = JSON.stringify(payload);
     if (last.current?.body !== body) last.current = { body, key: newIdempotencyKey() };
@@ -304,6 +320,8 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
               icon={<Plus size={15} />}
               onClick={() => {
                 last.current = null;
+                setChooser(false);
+                setOutdated(false);
                 form.resetFields();
                 submitRelease.reset();
                 setCreateOpen(true);
@@ -334,18 +352,24 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
         submitting={submitRelease.isPending}
         error={submitRelease.isError ? errorText(submitRelease.error) : undefined}
         onClose={() => { if (!submitRelease.isPending) setCreateOpen(false); }}
-        onSubmit={() => { if (!catalog.failed && !catalog.busy && !upload) form.submit(); }}
+        onSubmit={() => { if (!catalog.failed && !catalog.busy && !upload && !chooser) form.submit(); }}
       >
         <Form form={form} layout="vertical" disabled={submitRelease.isPending} onFinish={handleSubmit} onValuesChange={changed => {
-          if ("application" in changed) form.setFieldsValue({ configId: undefined, configVersionId: undefined });
-          if ("environment" in changed) form.setFieldsValue({ configId: undefined, configVersionId: undefined, nodeIds: [] });
+          if ("application" in changed || "environment" in changed) {
+            setOutdated(false);
+            setChooser(false);
+            form.setFieldsValue({ configId: undefined, configVersionId: undefined, nodeIds: [] });
+          }
+          if ("artifactId" in changed) form.setFieldValue("nodeIds", []);
         }} scrollToFirstError={{ focus: true }}>
           {catalog.failed && <Notice type="error" action={<Button onClick={() => {
+            setOutdated(false);
             form.setFieldsValue({ artifactId: undefined, configId: undefined, configVersionId: undefined, nodeIds: [] });
             void artifacts.refetch();
             void catalog.c.refetch();
-            if (pickedTarget) void nodes.refetch();
-          }}>{L.retry}</Button>}>{L.read}</Notice>}
+            if (pickedTarget && pickedApplication) void nodes.refetch();
+          }}>{L.retry}</Button>}>{nodes.error ? T.failed : L.read}</Notice>}
+          {outdated && <Notice type="warning">{T.stale}</Notice>}
           {catalog.busy && <Notice>{L.busy}</Notice>}
           {!catalog.busy && !catalog.failed && (!artifacts.data?.length || (pickedApplication && pickedTarget && (!catalog.visible.length || !nodes.data?.length))) &&
             <Notice type="warning">{L.missing}</Notice>}
@@ -386,14 +410,20 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
               />
             </Form.Item>
           </Grid>
-          <Form.Item name="nodeIds" label={R.nodes} rules={[{ required: true, message: R.needNodes }]}>
+          <Form.Item name="nodeIds" label={R.nodes} rules={[{ required: true, type: "array", min: 1, max: 100, message: T.limit }]}
+            extra={<>
+              <Button type="link" disabled={!canPick || submitRelease.isPending} onClick={() => setChooser(true)}>{T.choose}</Button>
+              <Button type="link" disabled={!pickedTarget || !pickedApplication || submitRelease.isPending || nodes.isFetching}
+                onClick={() => { form.setFieldValue("nodeIds", []); setOutdated(false); void nodes.refetch(); }}>{T.refetch}</Button>
+              {!pickedApplication || !pickedTarget || !targetArtifact ? T.missing : null}
+            </>}>
             <Select
               mode="multiple"
               maxCount={100}
-              disabled={!pickedTarget || nodes.isError || nodes.isFetching || submitRelease.isPending}
+              disabled={!canPick || submitRelease.isPending}
               showSearch
               optionFilterProp="label"
-              options={(nodes.error ? [] : nodes.data ?? []).map((n) => ({ value: n.id, label: `${n.name} (${n.address} · ${n.environment})` }))}
+              options={(outdated || nodes.error || nodes.isFetching ? [] : nodes.data ?? []).map((n) => ({ value: n.id, label: `${n.name} (${n.address} · ${n.environment})` }))}
             />
           </Form.Item>
           <Grid cols={2}>
@@ -406,7 +436,15 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
           </Grid>
         </Form>
       </FormDrawer>
-      {upload && <Upload s={s} close={() => setUpload(false)} choose={id => form.setFieldValue("artifactId", id)} />}
+      {upload && <Upload s={s} close={() => setUpload(false)} choose={id => form.setFieldsValue({ artifactId: id, nodeIds: [] })} />}
+      {chooser && createOpen && canPick && pickedApplication && pickedTarget && targetArtifact && <NodePicker
+        key={JSON.stringify([pickedApplication.id, pickedTarget.id, targetArtifact.id])}
+        rows={nodes.data ?? []} artifact={targetArtifact} application={pickedApplication.id} target={pickedTarget.id}
+        initial={form.getFieldValue("nodeIds") ?? []} cancel={() => setChooser(false)}
+        confirm={ids => {
+          setChooser(false);
+          if (s.current()) form.setFieldValue("nodeIds", ids);
+        }} />}
     </>
   );
 }

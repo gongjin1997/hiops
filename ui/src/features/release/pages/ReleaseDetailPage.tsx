@@ -1,10 +1,9 @@
 // 发布详情（DESIGN.md 7.12，P7）：展示目标节点进度与不确定回执提示、实时事件日志，支持终止、重试与回滚。
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { Button, Progress, Select, Skeleton } from "antd";
+import { Button, Select, Skeleton } from "antd";
 import { msg } from "@/i18n";
 import { CardBody, CardHead, Pane, SplitCard } from "@/components/Card/Card";
-import { DataTable, LOADED, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { CopyText, Mono, Time } from "@/components/Display/Display";
 import { ObjectPanel } from "@/components/Info/Info";
 import { HStack, SectionTitle, VStack } from "@/components/Layout/Layout";
@@ -17,12 +16,15 @@ import { usePermissions } from "@/lib/auth";
 import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
-import { releaseAction, releaseKeys, type ReleaseNodeTask } from "../api";
+import { releaseAction, releaseKeys } from "../api";
 import { releaseEventsToLogLines, releaseStatusTone } from "../util";
 import { useAccess, type Access } from "../catalog/access";
 import { useDetail } from "../records/read";
 import { merge, useProgress } from "../records/events";
 import L from "../catalog/messages.json";
+import { NodeProgress, TaskCard } from "../nodeSelection/Progress";
+import { eventsFor, nodeName } from "../nodeSelection/tasks";
+import styles from "../nodeSelection/nodes.module.css";
 import s from "../release.module.css";
 
 const R = msg.release.releases;
@@ -72,9 +74,13 @@ function Detail({ access, id }: { access: Access; id: string }) {
     },
   );
 
-  const logLines = useMemo(() => releaseEventsToLogLines(merge(rel?.events ?? [], stream.items)
-    .filter(event => !node || event.nodeId === node)), [rel?.events, stream.items, node]);
-  const nodes = useMemo(() => rel?.nodes ?? [], [rel?.nodes]);
+  const nodes = useMemo(() => [...(rel?.nodes ?? [])].sort((a, b) =>
+    a.nodeName.localeCompare(b.nodeName) || a.nodeId.localeCompare(b.nodeId)), [rel?.nodes]);
+  const active = nodes.find(row => row.id === node);
+  const logLines = useMemo(() => {
+    const events = merge(rel?.events ?? [], stream.items);
+    return releaseEventsToLogLines(active ? eventsFor(events, active) : node ? [] : events);
+  }, [rel?.events, stream.items, node, active]);
 
   if (query.isLoading) {
     return (
@@ -98,30 +104,13 @@ function Detail({ access, id }: { access: Access; id: string }) {
   const okCount = nodes.filter((n) => n.status === "succeeded").length;
   const runCount = nodes.filter((n) => n.status === "running").length;
   const failCount = nodes.filter((n) => n.status === "failed").length;
-  const waitCount = Math.max(0, nodes.length - okCount - runCount - failCount);
+  const waitCount = nodes.filter(n => n.status === "queued").length;
+  const cancelled = nodes.filter(n => n.status === "cancelled").length;
 
-  const nodeCols: Column<ReleaseNodeTask>[] = [
-    { key: "n", title: D.nodeCols.node, render: (_, r) => <Mono>{r.nodeName}</Mono> },
-    {
-      key: "st",
-      title: D.nodeCols.status,
-      width: 168,
-      render: (_, r) => (
-        <HStack gap={4}>
-          <StatusDot tone={releaseStatusTone(r.status)}>{ST[r.status] ?? r.status}</StatusDot>
-          {r.resultUncertain && <Tag>{D.uncertain}</Tag>}
-        </HStack>
-      ),
-    },
-    { key: "prog", title: D.nodeCols.progress, width: 140, render: (_, r) => <Progress percent={r.progress} size="small" /> },
-    { key: "att", title: D.nodeCols.attempt, width: 88, align: "right", dataIndex: "attempt" },
-    { key: "msg", title: D.nodeCols.message, dataIndex: "message", ellipsis: true, render: (v) => (v ? String(v) : msg.common.empty) },
-    { key: "upd", title: D.nodeCols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
-  ];
 
   return (
     <SplitCard>
-      <Pane width="side">
+      <Pane className={styles.scroll}>
         <ObjectPanel
           name={rel.name}
           meta={<StatusDot tone={releaseStatusTone(rel.status)}>{ST[rel.status] ?? rel.status}</StatusDot>}
@@ -134,6 +123,9 @@ function Detail({ access, id }: { access: Access; id: string }) {
             { label: D.facts.createdAt, value: <Time value={rel.createdAt} /> },
           ]}
         />
+        <div className={s.pad}>
+          <NodeProgress nodes={nodes} group={[rel.application, rel.environment].join(" · ")} active={active} choose={setNode} />
+        </div>
       </Pane>
 
       <Pane>
@@ -211,23 +203,22 @@ function Detail({ access, id }: { access: Access; id: string }) {
                 { tone: "processing", label: ST.running, count: runCount },
                 { tone: "error", label: ST.failed, count: failCount },
                 { tone: "neutral", label: ST.queued, count: waitCount },
+                { tone: "neutral", label: ST.cancelled, count: cancelled },
               ]}
             />
-            <SectionTitle>{D.nodesTitle}</SectionTitle>
-            <DataTable<ReleaseNodeTask> columns={nodeCols} data={nodes} rowKey={(r) => r.id} query={LOADED} empty={{ title: msg.common.empty }} />
-
+            {active && <TaskCard task={active} clear={() => setNode("")} />}
             <HStack justify="between">
               <SectionTitle>{D.logsTitle}</SectionTitle>
               <HStack>
                 {stream.status}
                 <Select aria-label={L.eventSource} value={node} onChange={setNode}
-                  options={[{ label: L.allNodes, value: "" }, ...nodes.map(n => ({ value: n.nodeId, label: n.nodeName }))]} />
+                  options={[{ label: L.allNodes, value: "" }, ...nodes.map(n => ({ value: n.id, label: nodeName(n) }))]} />
               </HStack>
             </HStack>
             {logLines.length === 0 ? (
               <EmptyState title={D.noEvents} />
             ) : (
-              <LogViewer lines={logLines} running={running} bordered filename={`release-${rel.id}.log`} ariaLabel={D.logsTitle} />
+              <LogViewer key={node} lines={logLines} running={running} bordered filename={`release-${rel.id}.log`} ariaLabel={D.logsTitle} />
             )}
           </VStack>
         </CardBody>

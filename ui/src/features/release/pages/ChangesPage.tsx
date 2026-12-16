@@ -4,14 +4,19 @@ import { useNavigate } from "react-router";
 import { msg } from "@/i18n";
 import { Card } from "@/components/Card/Card";
 import { DataTable, NameLink, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { Mono, Person, Time } from "@/components/Display/Display";
+import { CopyText, Mono, Person, Time } from "@/components/Display/Display";
 import { Notice } from "@/components/Notice/Notice";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
 import { enc } from "@/lib/request/client";
-import { useChanges, type ChangePlan } from "../api";
+import { ForbiddenState } from "@/components/States/States";
+import type { ChangePlan } from "../api";
+import { useAccess, type Access } from "../catalog/access";
+import { matches, values } from "../changeHistory/model";
+import { usePlans } from "../changeHistory/read";
+import M from "../changeHistory/messages.json";
 import { changeStateTone } from "../util";
 import s from "../release.module.css";
 
@@ -20,18 +25,17 @@ const ST = msg.release.changeState;
 
 export function ChangesPage() {
   const env = useRequiredEnvId();
-  const navigate = useNavigate();
-  const list = useListState({ filterKeys: ["state"] });
-  const query = useChanges(env);
+  const scope = useAccess(env);
+  return scope ? <Plans key={scope.key} scope={scope} /> : <ForbiddenState />;
+}
 
-  const rows = useMemo(() => {
-    const kw = list.q.trim().toLowerCase();
-    return (query.data ?? []).filter((r) => {
-      if (list.filters.state && r.state !== list.filters.state) return false;
-      if (!kw) return true;
-      return (r.spec?.name ?? "").toLowerCase().includes(kw) || (r.spec?.application ?? "").toLowerCase().includes(kw);
-    });
-  }, [query.data, list.q, list.filters.state]);
+function Plans({ scope }: { scope: Access }) {
+  const { env } = scope;
+  const navigate = useNavigate();
+  const list = useListState({ filterKeys: ["state", "application", "environment"] });
+  const query = usePlans(scope);
+  const plans = useMemo(() => query.error ? [] : query.data ?? [], [query.data, query.error]);
+  const rows = useMemo(() => plans.filter(row => matches(row, list.filters, list.q)), [plans, list.filters, list.q]);
 
   const cols: Column<ChangePlan>[] = [
     {
@@ -39,21 +43,24 @@ export function ChangesPage() {
       title: C.cols.name,
       render: (_, r) => <NameLink to={envHref(env, `release/changes/${enc(r.id)}`)}>{r.spec?.name || r.id}</NameLink>,
     },
-    { key: "app", title: C.cols.app, width: 140, render: (_, r) => (r.spec?.application ? <Mono>{r.spec.application}</Mono> : msg.common.empty) },
-    { key: "env", title: C.cols.targetEnv, width: 112, render: (_, r) => (r.spec?.environment ? <Tag>{r.spec.environment}</Tag> : msg.common.empty) },
+    { key: "id", title: M.id, priority: 1, width: 144, render: (_, r) => <CopyText value={r.id} head={6} /> },
+    { key: "app", title: C.cols.app, priority: 1, width: 128, render: (_, r) => (r.spec?.application ? <Mono>{r.spec.application}</Mono> : msg.common.empty) },
+    { key: "env", title: C.cols.targetEnv, priority: 1, width: 114, render: (_, r) => (r.spec?.environment ? <Tag>{r.spec.environment}</Tag> : msg.common.empty) },
     {
       key: "bat",
-      title: C.cols.batches,
+      title: M.batchTotal,
       width: 108,
       align: "right",
-      render: (_, r) => `${r.nextBatch} / ${(r.spec?.batches ?? []).length}`,
+      render: (_, r) => r.spec?.batches?.length ?? msg.common.empty,
     },
     {
       key: "st",
-      title: C.cols.state,
+      title: C.cols.state, priority: 1,
       width: 112,
       render: (_, r) => <StatusDot tone={changeStateTone(r.state)}>{ST[r.state] ?? r.state}</StatusDot>,
     },
+    { key: "artifact", title: M.artifact, priority: 3, render: (_, r) => <CopyText value={r.spec?.artifactId} /> },
+    { key: "config", title: M.config, priority: 3, render: (_, r) => <CopyText value={r.spec?.configVersionId} /> },
     { key: "req", title: C.cols.requester, width: 120, render: (_, r) => <Person name={r.requesterName || r.requester} /> },
     { key: "at", title: C.cols.createdAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.createdAt} /> },
     {
@@ -70,8 +77,12 @@ export function ChangesPage() {
         <Notice type="info">{C.readOnlyNote}</Notice>
       </div>
       <Toolbar
-        search={{ value: list.q, onChange: list.setQ, placeholder: C.search }}
+        search={{ value: list.q, onChange: list.setQ, placeholder: C.search, width: 202 }}
         filters={[
+          { key: "application", label: C.cols.app, value: list.filters.application, options: values(plans, "application"),
+            onChange: v => list.setFilter("application", v) },
+          { key: "environment", label: C.cols.targetEnv, width: 208, value: list.filters.environment, options: values(plans, "environment"),
+            onChange: v => list.setFilter("environment", v) },
           {
             key: "state",
             label: C.cols.state,
@@ -88,7 +99,9 @@ export function ChangesPage() {
       />
       <DataTable<ChangePlan>
         columns={cols}
-        data={rows}
+        data={query.data && !query.error ? rows.slice((list.page - 1) * list.pageSize, list.page * list.pageSize) : undefined}
+        total={rows.length} page={list.page} pageSize={list.pageSize} onPageChange={list.setPage}
+        noMatch={list.filtered && { title: C.noMatch, onClear: list.reset }}
         rowKey={(r) => r.id}
         query={query}
         empty={list.filtered ? { title: C.noMatch } : { title: C.empty, description: C.emptyDesc }}

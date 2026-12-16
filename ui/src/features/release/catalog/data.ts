@@ -5,6 +5,8 @@ import { isApiError } from "@/lib/request/errors";
 import type { NodeOpt, ReleaseInput } from "../api";
 import type { Access } from "./access";
 import { applicationOf, eligible, sameOwner, type Ownership } from "./ownership";
+import { readInstallation, stableNodes, type Installation, type Option } from "../nodeSelection/installation";
+import T from "../nodeSelection/text.json";
 import L from "./messages.json";
 
 type Format = "executable" | "elasticsearch-tar";
@@ -84,11 +86,13 @@ export async function history(s: Access, file: Revision, signal: AbortSignal) {
     return { ...revision(item), content: item.content };
   }), r => r.versionId).sort((a, b) => b.version - a.version);
 }
-export async function nodes(s: Access, target: string, signal: AbortSignal) {
+export async function nodes(s: Access, target: string, signal: AbortSignal, application?: string) {
   if (!s.create || !target) throw new Error(L.denied);
-  const rows = await list<NodeOpt & { retiredAt?: string }>(s, "/nodes", signal, target);
+  const rows = await list<NodeOpt & { retiredAt?: string; installation?: Installation }>(s, "/nodes", signal, target, application);
   return unique(rows.filter(n => n.projectId === s.env && n.environment === target && !n.disabledAt && !n.retiredAt &&
-    !["retired", "disabled"].includes(n.status)).map(({ id, name, address, environment }) => ({ id, name, address, environment })), n => n.id);
+    !["retired", "disabled"].includes(n.status)).map(({ id, name, address, environment, installation }) =>
+      ({ id, name, address, environment, installation: readInstallation(installation, application) })), n => n.id)
+    .filter(n => n.installation?.state !== "unavailable");
 }
 export function useCatalog(s: Access, open: boolean, application?: string, target?: string, id?: string) {
   const a = useQuery({ ...fresh, queryKey: [...base(s), "artifacts"], enabled: open && s.artifact, queryFn: ({ signal }) => artifacts(s, signal) });
@@ -97,19 +101,20 @@ export function useCatalog(s: Access, open: boolean, application?: string, targe
   const chosen = visible.find(row => row.id === id);
   const v = useQuery({ ...fresh, queryKey: [...base(s), "versions", application, target, chosen?.id, chosen?.versionId],
     enabled: open && !!chosen, queryFn: async ({ signal }) => (await history(s, chosen!, signal)).map(revision) });
-  const n = useQuery({ ...fresh, queryKey: [...base(s), "nodes", target], enabled: open && s.create && !!target,
-    queryFn: ({ signal }) => nodes(s, target!, signal) });
+  const n = useQuery({ ...fresh, queryKey: [...base(s), "nodes", application, target], enabled: open && s.create && !!target && !!application,
+    queryFn: ({ signal }) => nodes(s, target!, signal, application) });
   const queries = [a, c, n, v].filter(r => r.fetchStatus !== "idle" || r.isError);
   return { a, c, v, n, chosen, visible, busy: queries.some(q => q.isFetching), failed: queries.some(q => q.isError) };
 }
 
-export async function verifyRelease(s: Access, body: ReleaseInput, file: Revision | undefined, selected: Artifact | undefined, signal: AbortSignal) {
+export async function verifyRelease(s: Access, body: ReleaseInput, file: Revision | undefined, selected: Artifact | undefined, signal: AbortSignal, previous?: Option[]) {
   if (!s.create || !file || !selected || selected.id !== body.artifactId || !eligible(file, body.application, body.environment) ||
     !body.nodeIds.length || body.nodeIds.length > 100 || new Set(body.nodeIds).size !== body.nodeIds.length) throw new Error(L.invalid);
   const [options, versions, targets, currentFiles] = await Promise.all([
-    artifacts(s, signal), history(s, file, signal), nodes(s, body.environment, signal), configs(s, signal),
+    artifacts(s, signal), history(s, file, signal), nodes(s, body.environment, signal, body.application), configs(s, signal),
   ]);
   if (!currentFiles.some(r => r.id === file.id && r.name === file.name && sameOwner(file, r))) throw new Error(L.invalid);
+  if (previous && !stableNodes(body.nodeIds, previous, targets, selected.id)) throw new Error(T.stale);
   const artifact = options.find(a => a.id === body.artifactId);
   if (!artifact || artifact.packageFormat !== selected.packageFormat || artifact.sha256 !== selected.sha256 || artifact.size !== selected.size ||
     !versions.some(v => v.versionId === body.configVersionId) || body.nodeIds.some(id => !targets.some(n => n.id === id)))

@@ -376,6 +376,7 @@ WHERE true`+where, args...)
 		); err != nil {
 			return nil, err
 		}
+		c.sanitizeSummary()
 		out = append(out, c)
 	}
 	return out, rows.Err()
@@ -1379,7 +1380,8 @@ func (s *NativeService) deleteRouterAPI(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *NativeService) listCallsAPI(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, ""); !ok {
+	actor, ok := s.ProjectAuth(w, r, "")
+	if !ok {
 		return
 	}
 	ctx, p := r.Context(), r.PathValue("project")
@@ -1429,7 +1431,15 @@ func (s *NativeService) listCallsAPI(w http.ResponseWriter, r *http.Request) {
 	if len(preds) > 0 {
 		where = " AND " + strings.Join(preds, " AND ")
 	}
-	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	var cursor callCursor
+	before := q.Get("before")
+	if len(q["before"]) > 1 || before != "" && (offset != 0 || len(before) > 4096 || httpx.DecodeCursor(before, &cursor) != nil ||
+		cursor.ID == "" || strings.ContainsRune(cursor.ID, 0) || cursor.At.IsZero() || cursor.Total <= 0 ||
+		cursor.encode(p, actor, where, args) != before) {
+		httpx.Fail(w, http.StatusBadRequest, "调用记录游标无效")
+		return
+	}
+	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if e != nil {
 		httpx.InternalError(w, e)
 		return
@@ -1438,12 +1448,19 @@ func (s *NativeService) listCallsAPI(w http.ResponseWriter, r *http.Request) {
 	items := []UnifiedCallView{}
 	var total int
 	e = s.runEnvTx(ctx, tx, p, false, func(_ string) error {
-		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM gateway_calls c WHERE true"+where, args...).Scan(&total); err != nil {
-			return err
+		query, params := where, args
+		if before == "" {
+			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM gateway_calls c WHERE true"+where, args...).Scan(&total); err != nil {
+				return err
+			}
+		} else {
+			total = cursor.Total
+			query += fmt.Sprintf(" AND (c.created_at,c.id)<($%d,$%d)", len(params)+1, len(params)+2)
+			params = append(params, cursor.At, cursor.ID)
 		}
-		listArgs := append(append([]any{}, args...), limit, offset)
+		query += fmt.Sprintf(" ORDER BY c.created_at DESC, c.id DESC LIMIT $%d OFFSET $%d", len(params)+1, len(params)+2)
 		var err error
-		items, err = scanUnifiedCalls(ctx, tx, fmt.Sprintf("%s ORDER BY c.created_at DESC, c.id DESC LIMIT $%d OFFSET $%d", where, len(args)+1, len(args)+2), listArgs...)
+		items, err = scanUnifiedCalls(ctx, tx, query, append(params, limit+1, offset)...)
 		return err
 	})
 	if errors.Is(e, ErrEnvNotInitialized) {
@@ -1453,7 +1470,16 @@ func (s *NativeService) listCallsAPI(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, e)
 		return
 	}
-	httpx.WriteJSON(w, 200, map[string]any{"items": items, "total": total, "limit": limit, "offset": offset})
+	resp := map[string]any{"total": total, "limit": limit, "offset": offset}
+	if len(items) > limit {
+		items = items[:limit]
+		last := items[limit-1]
+		next := callCursor{At: last.CreatedAt.UTC(), ID: last.ID, Total: total}
+		resp["next"] = next.encode(p, actor, where, args)
+	}
+	resp["items"] = items
+	w.Header().Set("Cache-Control", "private, no-store")
+	httpx.WriteJSON(w, 200, resp)
 }
 
 func (s *NativeService) getCallAPI(w http.ResponseWriter, r *http.Request) {
@@ -1486,6 +1512,7 @@ func (s *NativeService) getCallAPI(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, e)
 		return
 	}
+	w.Header().Set("Cache-Control", "private, no-store")
 	httpx.WriteJSON(w, 200, item)
 }
 

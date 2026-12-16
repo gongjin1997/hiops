@@ -146,9 +146,10 @@ func (s *Service) RegisterCatalog(mux *http.ServeMux) {
 
 const CatalogNodeColumns = "id, project_id, name, environment, address, last_seen, disabled_at"
 
-func scanCatalogNode(row CatalogScanner) (CatalogNode, error) {
+func scanCatalogNode(row CatalogScanner, extra ...any) (CatalogNode, error) {
 	var n CatalogNode
-	err := row.Scan(&n.ID, &n.ProjectID, &n.Name, &n.Environment, &n.Address, &n.LastSeen, &n.DisabledAt)
+	cols := []any{&n.ID, &n.ProjectID, &n.Name, &n.Environment, &n.Address, &n.LastSeen, &n.DisabledAt}
+	err := row.Scan(append(cols, extra...)...)
 	switch {
 	case n.DisabledAt != nil:
 		n.Status = "offline"
@@ -193,9 +194,20 @@ func (s *Service) catalogListNodes(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
+	q := r.URL.Query()
+	if q.Has("application") {
+		application := strings.TrimSpace(q.Get("application"))
+		target := strings.TrimSpace(q.Get("environment"))
+		if !ApplicationSlug.MatchString(application) || len(q["application"]) != 1 || len(q["environment"]) > 1 || target != "" && !ValidReleaseEnvironment(target) {
+			httpx.Fail(w, http.StatusBadRequest, "应用或部署目标筛选无效")
+			return
+		}
+		s.listNodeInstallations(w, r, application, target)
+		return
+	}
 	rows, err := s.DB.QueryContext(r.Context(), `SELECT `+CatalogNodeColumns+` FROM node_agents
 		WHERE project_id=$1 AND ($2='' OR environment=$2)
-		ORDER BY environment, name, id`, r.PathValue("project"), strings.TrimSpace(r.URL.Query().Get("environment")))
+		ORDER BY environment, name, id`, r.PathValue("project"), strings.TrimSpace(q.Get("environment")))
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "节点列表暂不可用")
 		return

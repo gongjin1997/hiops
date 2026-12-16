@@ -1,0 +1,21 @@
+.name {
+  padding: 0;
+  background: transparent;
+  color: var(--hi-color-link);
+  border: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.name[aria-pressed="true"] { font-weight: 600; text-decoration: underline; }
+.detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--hi-space-8);
+  padding: var(--hi-space-12);
+  background: var(--hi-color-fill-1);
+  border-radius: var(--hi-radius);
+  overflow-wrap: anywhere;
+}
+.scroll { min-height: 0; overflow-y: auto; }
+.grid { min-height: 0; overflow: auto; flex: 1; }

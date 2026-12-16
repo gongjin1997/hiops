@@ -5,6 +5,8 @@ import { api, enc } from "@/lib/request/client";
 import { releaseKeys, type ReleaseRecord } from "../api";
 import type { Access } from "../catalog/access";
 import { belongs, check, fresh, unique, valid } from "../catalog/data";
+import { validTasks } from "../nodeSelection/tasks";
+import T from "../nodeSelection/text.json";
 import L from "../catalog/messages.json";
 
 type Page = { items: ReleaseRecord[]; next?: string; projectId?: string };
@@ -39,6 +41,7 @@ export function useDetail(s: Access, id: string) {
       const result = await api.get<ReleaseRecord>(envApi(s.env, "/releases/" + enc(id)), { signal, expectedStatus: 200 });
       check(s, signal);
       if (!belongs(result, s.env) || result.id !== id || result.projectId !== s.env) throw new Error(L.invalid);
+      if (!validTasks(result.nodes ?? [], id, s.env)) throw new Error(T.invalid);
       return result;
     },
     refetchInterval: q => !q.state.error && ["running", "queued"].includes(q.state.data?.status ?? "") ? 3000 : false,
