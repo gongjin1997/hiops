@@ -1,3 +1,5 @@
+import "@/lib/compat/polyfills";
+// 浏览器补丁必须最先执行（DESIGN.md 1.3）
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { installTokens } from "@/design/tokens";

@@ -153,7 +153,7 @@ export function SideTree({ root, label, placeholder, head, selected, onSelect, m
             aria-posinset={pos} aria-setsize={size} aria-selected={current} aria-expanded={expanded}
             aria-description={node.count == null ? undefined : countText?.(node.count) ?? String(node.count)}
             tabIndex={active ? 0 : -1} ref={el => { if (el) refs.current.set(node.key, el); else refs.current.delete(node.key); }}
-            className={[s.row, actions.length && s.actions].filter(Boolean).join(" ")}
+            className={[s.row, actions.length && s.actions, menuKey === node.key && s.menuOpen].filter(Boolean).join(" ")}
             title={node.title ?? node.label}
             onFocus={() => setFocused(node.key)} onKeyDown={e => keys(e, i)}
             onClick={event => {

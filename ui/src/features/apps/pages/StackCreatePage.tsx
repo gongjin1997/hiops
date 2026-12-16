@@ -13,7 +13,7 @@ import { Notice } from "@/components/Notice/Notice";
 import { useConfirm } from "@/components/Overlay/Confirm";
 import { LinkButton } from "@/components/IconButton/IconButton";
 import { ErrorState } from "@/components/States/States";
-import { AsideSection, FormColumns, NumberedSteps, useUnsavedGuard } from "@/components/Overlay/Forms";
+import { AsideSection, FormColumns, NumberedSteps, useUnsavedGuard, FormLock } from "@/components/Overlay/Forms";
 import { envApi, envHref, productionConfirmMeta, useCurrentEnvironment, useEnvironments, useRequiredEnvId } from "@/lib/env";
 import { formatTime } from "@/lib/format";
 import { useAction } from "@/lib/query/action";
@@ -353,7 +353,7 @@ function StackForm({ env, app, scope, permissions }: { env: string; app: string;
             )
           }
         >
-        <VStack gap={20} inert={checking || submitMutation.isPending}>
+        <FormLock locked={checking || submitMutation.isPending}><VStack gap={20}>
           <Grid cols={2}>
             <VStack gap={4}>
               <Label optional>{C.name}</Label>
@@ -444,7 +444,7 @@ function StackForm({ env, app, scope, permissions }: { env: string; app: string;
               </div>
             )}
           {!!submitMutation.error && !sources.error && <Notice type="error">{parameterError(submitMutation.error)}</Notice>}
-        </VStack>
+        </VStack></FormLock>
         </FormColumns>
       </CardBody>
       <CardFoot>

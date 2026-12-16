@@ -21,13 +21,11 @@
   .paramRow > button { grid-area: 1 / 2; }
 }
 
-/* 表单级提示在操作行上方，给编号复制及手动回退留出整行。 */
-div:has(> .drawerNotice) { flex-wrap: wrap; }
+/* 表单级提示在操作行上方，给编号复制及手动回退留出整行（抽屉页脚允许换行）。 */
 .drawerNotice { flex: 0 0 100%; min-width: 0; }
 .feedback { display: block; overflow-wrap: anywhere; border-radius: var(--hi-radius-xs); }
 .help, .extra { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
-form :has(> .help) + .extra { display: none; }
-@media (width < 48rem), (height < 40rem) {
+@media (max-width: 47.99rem), (max-height: 39.99rem) {
   .authPane.authPane, .authPane .authPanel { flex: none; overflow: visible; }
 }
 

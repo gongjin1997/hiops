@@ -435,9 +435,7 @@ function CreateManifestDrawer({ env, existing, onClose, onCreated, scope, curren
       <Form form={form} layout="vertical" disabled={saving} scrollToFirstError
         initialValues={{ content: "" }} onFinish={submit} onValuesChange={() => { setDirty(true); setFormError(""); }}>
         <Form.Item extra={M.versionHint}>
-          <div inert={saving}>
-            <VersionChoice env={env} scope={scope} selected={version} change={select} />
-          </div>
+          <VersionChoice env={env} scope={scope} selected={version} change={select} />
         </Form.Item>
         {catalog.error ? <ErrorState error={new Error(P.changed)} onRetry={() => void catalog.refetch()} />
           : !version ? <Notice>{P.choose}</Notice> : !catalog.isFetching && !services.length && (

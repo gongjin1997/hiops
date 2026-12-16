@@ -1,30 +1,20 @@
 // 表单的三种容器（DESIGN.md 5.7、5.19、5.20）与未保存修改的离开确认（8.6）。
 // 页面表单：操作行在最后一个字段下方 32px、靠左，“创建工程、取消”，随内容滚动。
 // 抽屉、对话框：页脚靠右，“取消、保存”。服务端返回的非字段错误显示在操作行上方的错误提示条里。
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { useBlocker } from "react-router";
-import { Button, Drawer, Form, Input, Modal } from "antd";
+import { Button, ConfigProvider, Drawer, Form, Input, Modal } from "antd";
 import { msg } from "@/i18n";
 import { Notice } from "@/components/Notice/Notice";
+import { useElementWidth } from "@/lib/compat/useElementWidth";
 import { useConfirm } from "./Confirm";
 import s from "./overlay.module.css";
 
-/** 必填与可选（DESIGN.md 5.7），全局配在 ConfigProvider 上：必填在标签前加红色星号，可选在标签后加“（可选）”。
- *  开关型表单项不标“（可选）”（overrides.css 第 7 条）。各表单不要再自己设 requiredMark。 */
-export function formRequiredMark(label: ReactNode, { required }: { required: boolean }) {
-  return required ? (
-    <>
-      <span className="hi-form-req" aria-hidden>
-        *
-      </span>
-      {label}
-    </>
-  ) : (
-    <>
-      {label}
-      <span className="hi-form-optional">{msg.common.optional}</span>
-    </>
-  );
+/** 保存中锁定一块表单：里面的组件库控件全部禁用，防止重复提交（替代 Chrome 102 才有的 inert）。
+ *  始终渲染同一层包装，切换时不会让表单重新挂载丢失输入；外层已禁用时保持禁用。 */
+export function FormLock({ locked, children }: { locked: boolean; children: ReactNode }) {
+  const { componentDisabled } = ConfigProvider.useConfig();
+  return <ConfigProvider componentDisabled={!!(componentDisabled || locked)}>{children}</ConfigProvider>;
 }
 
 /** 有未保存的修改时，离开（点导航、浏览器后退、刷新）要确认。 */
@@ -72,8 +62,10 @@ export function FormActions({ children }: { children: ReactNode }) {
  * 卡片内容不到 1032 宽时摘要栏排到表单下面。不让卡片右侧空着。
  */
 export function FormColumns({ children, aside }: { children: ReactNode; aside: ReactNode }) {
+  const host = useRef<HTMLDivElement>(null);
+  const width = useElementWidth(host);
   return (
-    <div className={s.formHost}>
+    <div className={s.formHost} ref={host} data-stacked={width && width <= 1031 ? "" : undefined}>
       <div className={s.formCols}>
         <div className={s.formMain}>{children}</div>
         <aside className={s.formAside}>{aside}</aside>
@@ -153,7 +145,7 @@ export function FormDrawer({ open, title, onClose, onSubmit, submitting, submitT
         body: { padding: 24 },
       }}
       footer={
-        <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 8 }}>
+        <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: 8 }}>
           {error && <div className={s.drawerFootError}><Notice type="error">{error}</Notice></div>}
           {extraFooter}
           <Button onClick={() => void guardedClose()} disabled={submitting}>{cancelText ?? (readOnly ? msg.common.close : msg.common.cancel)}</Button>
@@ -165,7 +157,7 @@ export function FormDrawer({ open, title, onClose, onSubmit, submitting, submitT
         </div>
       }
     >
-      {children}
+      <FormLock locked={!!submitting}>{children}</FormLock>
     </Drawer>
   );
 }
@@ -191,7 +183,7 @@ export function FormModal({ open, title, onClose, onSubmit, submitting, submitTe
         ),
       ]}
     >
-      {children}
+      <FormLock locked={!!submitting}>{children}</FormLock>
       {error && (
         <div className={s.formError}>
           <Notice type="error">{error}</Notice>

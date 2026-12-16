@@ -29,8 +29,7 @@
 .more:hover { background: var(--hi-color-fill-1); color: var(--hi-color-text); }
 .more:focus-visible { display: inline-flex; outline: 2px solid var(--hi-color-primary); outline-offset: -2px; }
 .hasMenu:hover .more, .hasMenu:focus-within .more, .hasMenu.on .more, .more[aria-expanded="true"] { display: inline-flex; }
-.hasMenu:hover .count, .hasMenu:focus-within .count, .hasMenu.on .count,
-.hasMenu:has(> .more[aria-expanded="true"]) .count { display: none; }
+.hasMenu:hover .count, .hasMenu:focus-within .count, .hasMenu.on .count, .hasMenu.menuOpen .count { display: none; }
 
 /* 只限定本列表的动作菜单，含禁用说明的项可增高。 */
 .menu[role="menu"] { min-width: 160px; }

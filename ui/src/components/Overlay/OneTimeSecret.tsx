@@ -7,6 +7,7 @@ import { msg } from "@/i18n";
 import { IconButton } from "@/components/IconButton/IconButton";
 import { Notice } from "@/components/Notice/Notice";
 import s from "./overlay.module.css";
+import { copyText } from "@/lib/compat/clipboard";
 
 export function OneTimeSecret({ secret, warning, expiresAt, filename, command }: {
   secret: string;
@@ -31,12 +32,8 @@ export function OneTimeSecret({ secret, warning, expiresAt, filename, command }:
   const mmss = left === null ? "" : `${String(Math.floor(left / 60)).padStart(2, "0")}:${String(left % 60).padStart(2, "0")}`;
 
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(secret);
-      void message.success(msg.common.copied);
-    } catch {
-      void message.error(msg.common.errors.operationFailed(0));
-    }
+    if (await copyText(secret)) void message.success(msg.common.copied);
+    else void message.error(msg.common.errors.operationFailed(0));
   };
   const download = () => {
     const url = URL.createObjectURL(new Blob([secret], { type: "text/plain" }));

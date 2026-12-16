@@ -10,6 +10,7 @@ import { useEnvironments } from "@/lib/env";
 import { isApiError } from "@/lib/request/errors";
 import { enc } from "@/lib/request/client";
 import s from "./app.module.css";
+import { copyText } from "@/lib/compat/clipboard";
 
 /** 未登录跳登录页并带返回地址。 */
 export function RequireSession() {
@@ -83,7 +84,7 @@ export function RouteError() {
       code={id}
       actions={
         <>
-          <Button onClick={() => void navigator.clipboard?.writeText(id)}>{msg.shell.states.copyErrorId}</Button>
+          <Button onClick={() => void copyText(id)}>{msg.shell.states.copyErrorId}</Button>
           <Button type="primary" onClick={() => window.location.reload()}>{msg.shell.states.reload}</Button>
         </>
       }

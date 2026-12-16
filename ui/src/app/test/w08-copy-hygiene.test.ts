@@ -50,13 +50,11 @@ describe("W08 界面文案洁净度与表单可选标注规范", () => {
     expect(hits).toEqual([]);
   });
 
-  it("开关类表单项不显示“（可选）”标注", () => {
-    // 必填/可选标记由全局 formRequiredMark 统一画（DESIGN.md 5.7），开关项靠样式隐藏“（可选）”。
+  it("表单只给必填项加组件库默认的星号，不另画“（可选）”", () => {
+    // 必填标记统一用组件库表单的默认样式（DESIGN.md 5.7），全局不再自定义 requiredMark，也不靠 :has() 隐藏标注。
     const overrides = readFileSync(resolve(process.cwd(), "src/design/overrides.css"), "utf8");
-    expect(overrides).toContain(".ant-form-item:has(.ant-switch) .hi-form-optional");
-    const forms = readFileSync(resolve(process.cwd(), "src/components/Overlay/Forms.tsx"), "utf8");
-    expect(forms).toContain('className="hi-form-optional"');
+    expect(overrides).not.toContain(":has(");
     const app = readFileSync(resolve(process.cwd(), "src/app/App.tsx"), "utf8");
-    expect(app).toContain("requiredMark: formRequiredMark");
+    expect(app).not.toContain("requiredMark");
   });
 });

@@ -2,6 +2,7 @@ import { useState, type ReactElement, type ReactNode } from "react";
 import { msg } from "@/i18n";
 import { isApiError } from "@/lib/request/errors";
 import s from "./notice.module.css";
+import { copyText } from "@/lib/compat/clipboard";
 
 const t = msg.common.errors;
 
@@ -41,12 +42,7 @@ function RequestError({ id }: { id: string }) {
   const copy = async () => {
     if (state === "copying") return;
     setState("copying");
-    try {
-      await navigator.clipboard.writeText(id);
-      setState("copied");
-    } catch {
-      setState("manual");
-    }
+    setState((await copyText(id)) ? "copied" : "manual");
   };
   return (
     <span className={s.request}>

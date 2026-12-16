@@ -6,6 +6,7 @@ import { msg } from "@/i18n";
 import { IconButton } from "@/components/IconButton/IconButton";
 import { useLogWindow } from "./useLogWindow";
 import s from "./log.module.css";
+import { copyText } from "@/lib/compat/clipboard";
 
 export type LogLevel = "error" | "warn" | "system" | "info";
 export interface LogLine {
@@ -84,12 +85,8 @@ export function LogViewer({
   const loading = view.first === 0 && !!loadingEarlier;
   const all = () => lines.map((line) => line.text).join("\n");
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(all());
-      void message.success(msg.common.copied);
-    } catch {
-      void message.error(msg.common.errors.operationFailed(0));
-    }
+    if (await copyText(all())) void message.success(msg.common.copied);
+    else void message.error(msg.common.errors.operationFailed(0));
   };
   const download = () => {
     const url = URL.createObjectURL(new Blob([all()], { type: "text/plain;charset=utf-8" }));

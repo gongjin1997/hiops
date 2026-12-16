@@ -7,6 +7,7 @@ import { IconButton } from "@/components/IconButton/IconButton";
 import type { CodeLanguage } from "./languages";
 import M from "./resizeMessages.json";
 import s from "./code.module.css";
+import { copyText } from "@/lib/compat/clipboard";
 
 const EditorImpl = lazy(() => import("./CodeEditorImpl"));
 const DiffImpl = lazy(() => import("./DiffViewerImpl"));
@@ -18,12 +19,8 @@ const LANG_NAME: Record<CodeLanguage, string> = { shell: "Shell", python: "Pytho
 function useCopy() {
   const { message } = App.useApp();
   return async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      void message.success(msg.common.copied);
-    } catch {
-      void message.error(msg.common.errors.operationFailed(0));
-    }
+    if (await copyText(text)) void message.success(msg.common.copied);
+    else void message.error(msg.common.errors.operationFailed(0));
   };
 }
 

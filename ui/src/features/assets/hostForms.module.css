@@ -1,10 +1,8 @@
 .feedback { display: block; overflow-wrap: anywhere; border-radius: var(--hi-radius-xs); }
 .help { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
-form :has(> .help) + .hint { display: none; }
 .hint { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
-div:has(> .drawerError) { flex-wrap: wrap; }
 .drawerError { flex: 0 0 100%; min-width: 0; }
 .context { margin-bottom: var(--hi-space-16); overflow-wrap: anywhere; }
-@media (width < 48rem), (height < 40rem) {
+@media (max-width: 47.99rem), (max-height: 39.99rem) {
   .usagePane.usagePane, .listPane.listPane { flex: none; overflow: visible; }
 }

@@ -1,9 +1,10 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { Button, Input, InputNumber, Select, Switch } from "antd";
 import { Plus, Trash2 } from "lucide-react";
 import { SectionTitle, Sub, VStack } from "@/components/Layout/Layout";
 import { useConfirm } from "@/components/Overlay/Confirm";
 import { msg } from "@/i18n";
+import { useElementWidth } from "@/lib/compat/useElementWidth";
 import type { TemplateParam } from "../api";
 import { fieldError, type Issue } from "../stepInputs";
 import { managedHeader } from "./rules";
@@ -33,6 +34,8 @@ const types = Object.entries(bodyTypes).map(([value, label]) => ({ value, label 
 
 export function RequestRows({ block, data, params, issues, patch }: Props) {
   const confirm = useConfirm();
+  const box = useRef<HTMLDivElement>(null);
+  const width = useElementWidth(box);
   const title = titles[block];
   const body = block === "bodyFields";
   const single = block === "successTexts";
@@ -46,7 +49,7 @@ export function RequestRows({ block, data, params, issues, patch }: Props) {
   };
   const grid = single ? s.text : body ? s.body : s.pairs;
   const error = fieldError(issues, block, ...(body ? ["body"] : []));
-  return <VStack gap={8} className={s.block} data-field={block}>
+  return <VStack gap={8} className={s.block} data-field={block} ref={box} data-narrow={width && width <= 432 ? "" : undefined}>
     <SectionTitle extra={<Button size="small" disabled={rows.length >= limit || (body && !!data.body)} icon={<Plus size={14} />}
       onClick={() => change(rows.length, single ? "" : body ? { key: "", type: "string", value: "" } : { key: "", value: "" })}>
       {L.add + title}

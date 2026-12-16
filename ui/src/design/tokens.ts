@@ -72,6 +72,7 @@ export const tokens = {
   "chart-7": "#d0a643",
   "chart-8": "#b23f43",
   "chart-1-tint": "#bbcbe9",
+  "chart-1-hover": "rgba(64, 104, 170, 0.1)",
   "chart-grid": "#eeede8",
   "chart-axis": "#d3d0c6",
   "code-keyword": "#6953a0",

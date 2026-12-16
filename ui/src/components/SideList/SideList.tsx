@@ -46,7 +46,7 @@ export interface SideListProps {
 }
 
 // 一个实例只管理自己的触发器和弹层，菜单项的执行仍交给 Dropdown。
-function ActionMenu({ label, items }: { label: string; items: ReturnType<typeof actionMenuItems> }) {
+function ActionMenu({ label, items, onOpen }: { label: string; items: ReturnType<typeof actionMenuItems>; onOpen: (open: boolean) => void }) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -94,7 +94,7 @@ function ActionMenu({ label, items }: { label: string; items: ReturnType<typeof 
   return (
     <Dropdown
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={(next) => { setOpen(next); onOpen(next); }}
       menu={{
         items,
         id,
@@ -131,6 +131,7 @@ function ActionMenu({ label, items }: { label: string; items: ReturnType<typeof 
 }
 
 export function SideList({ label, head, search, groups, selected, onSelect, empty, create }: SideListProps) {
+  const [menuKey, setMenuKey] = useState<string>();
   const total = groups.reduce((n, g) => n + g.items.length, 0);
   return (
     <div className={s.root}>
@@ -153,7 +154,7 @@ export function SideList({ label, head, search, groups, selected, onSelect, empt
                   const on = it.key === selected;
                   const menu = it.menu ? actionMenuItems(it.menu) : [];
                   return (
-                    <li key={it.key} className={[s.item, on ? s.on : "", menu.length ? s.hasMenu : ""].join(" ")}>
+                    <li key={it.key} className={[s.item, on ? s.on : "", menu.length ? s.hasMenu : "", menuKey === it.key ? s.menuOpen : ""].join(" ")}>
                       <button type="button" className={s.main} aria-current={on ? "true" : undefined} title={it.title} onClick={() => onSelect(it.key)}>
                         <span className={s.text}>
                           <span className={s.label}>{it.label}</span>
@@ -162,7 +163,8 @@ export function SideList({ label, head, search, groups, selected, onSelect, empt
                         {it.count !== undefined && <span className={s.count}>{it.count}</span>}
                       </button>
                       {menu.length > 0 && (
-                        <ActionMenu items={menu} label={msg.common.moreOf(typeof it.label === "string" ? it.label : it.key)} />
+                        <ActionMenu items={menu} label={msg.common.moreOf(typeof it.label === "string" ? it.label : it.key)}
+                          onOpen={(next) => setMenuKey((prev) => (next ? it.key : prev === it.key ? undefined : prev))} />
                       )}
                     </li>
                   );

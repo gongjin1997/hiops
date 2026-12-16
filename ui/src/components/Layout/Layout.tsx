@@ -1,11 +1,10 @@
 // 布局积木（DESIGN.md 3.6）：页面用它们排版，间距只取令牌档位，不在业务代码里写像素。
-import type { HTMLAttributes, ReactNode } from "react";
-import { msg } from "@/i18n";
+import type { ComponentProps, ReactNode } from "react";
 import s from "./layout.module.css";
 
 type Gap = 2 | 4 | 8 | 12 | 16 | 20 | 24 | 32;
 const G: Record<Gap, string> = { 2: s.g2, 4: s.g4, 8: s.g8, 12: s.g12, 16: s.g16, 20: s.g20, 24: s.g24, 32: s.g32 };
-type DivProps = HTMLAttributes<HTMLDivElement>;
+type DivProps = ComponentProps<"div">;
 const cx = (...c: (string | false | undefined)[]) => c.filter(Boolean).join(" ");
 
 /** 纵向排列：fill 时填满剩余高度（在其中滚动的内容自己加 scroll）。 */
@@ -39,14 +38,13 @@ export function SectionTitle({ children, extra }: { children: ReactNode; extra?:
 }
 
 /**
- * 字段名样式的短标签（600）。必填和可选的标记与 antd 表单的全局 requiredMark 一致（DESIGN.md 5.7）：
- * required 在前面加红色星号；optional 在后面加“（可选）”；两个都不写的只用于不是输入项的小标题。
+ * 字段名样式的短标签（600）。必填标记与组件库表单一致（DESIGN.md 5.7）：required 在前面加红色星号，
+ * 可选项不加标记；optional 只为兼容旧调用保留，不再显示。
  */
-export const Label = ({ children, required, optional }: { children: ReactNode; required?: boolean; optional?: boolean }) => (
+export const Label = ({ children, required }: { children: ReactNode; required?: boolean; optional?: boolean }) => (
   <span className={s.label}>
     {required && <span className={s.req} aria-hidden>*</span>}
     {children}
-    {optional && !required && <span className="hi-form-optional">{msg.common.optional}</span>}
   </span>
 );
 

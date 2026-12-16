@@ -16,7 +16,7 @@
 .crumbSep { color: var(--hi-color-border-hover); flex: none; }
 .crumbCurrent { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--hi-color-text); font-size: var(--hi-font-size);
   line-height: var(--hi-line-height); font-weight: 600; }
-.spacer { display: flex; align-items: center; justify-content: flex-end; flex: 1 1 0%; min-width: var(--hi-size-control); container-type: inline-size; }
+.spacer { display: flex; align-items: center; justify-content: flex-end; flex: 1 1 0%; min-width: var(--hi-size-control); }
 .siteButton { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: var(--hi-size-control); min-width: var(--hi-size-control);
   max-width: min(100%, 344px); padding: 0 var(--hi-space-8); border: 0; border-radius: var(--hi-radius); background: transparent;
   cursor: pointer; color: var(--hi-color-text-secondary); white-space: nowrap; font: inherit; }
@@ -27,9 +27,10 @@
 .siteName { color: var(--hi-color-text); font-weight: 500; max-width: 180px; }
 .siteZone { flex: none; max-width: 124px; border-left: 1px solid var(--hi-color-border-strong); margin-left: 2px;
   padding-left: var(--hi-space-8); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
-@container (width < 212px) { .siteZone { display: none; } }
-@container (width < 96px) { .siteName { display: none; } }
-.siteDetails { width: min(320px, calc(100vw - 40px)); max-height: calc(100dvh - 92px); overflow: auto; overflow-wrap: anywhere; }
+/* 页头变窄时先收起站点分区，再收起站点名（按视口宽度，不用 Chrome 105 才有的容器查询） */
+@media (max-width: 1365px) { .siteZone { display: none; } }
+@media (max-width: 1023px) { .siteName { display: none; } }
+.siteDetails { width: min(320px, calc(100vw - 40px)); max-height: calc(100vh - 92px); overflow: auto; overflow-wrap: anywhere; }
 .siteHeading { display: flex; align-items: center; justify-content: space-between; }
 .siteFields { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: var(--hi-space-8); margin: var(--hi-space-12) 0; }
 .siteFields dt { color: var(--hi-color-text-tertiary); }

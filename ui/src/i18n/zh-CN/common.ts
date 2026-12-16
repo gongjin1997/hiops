@@ -59,7 +59,6 @@ export const common = {
   selectAll: "全选",
   selectedOf: (n: number, total: number) => `已选 ${n} / ${total} 个`,
   clear: "清空",
-  optional: "（可选）",
   choose: "选择…",
   noOptions: "暂无选项",
   noMatch: "未找到匹配的选项",

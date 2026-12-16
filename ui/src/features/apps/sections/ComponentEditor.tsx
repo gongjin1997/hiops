@@ -8,7 +8,7 @@ import { Mono, Person, Time } from "@/components/Display/Display";
 import { Descriptions } from "@/components/Info/Info";
 import { Field, Grid, HStack, Label, Sub, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
-import { FormDrawer, useCloseGuard, useUnsavedGuard } from "@/components/Overlay/Forms";
+import { FormDrawer, useCloseGuard, useUnsavedGuard, FormLock } from "@/components/Overlay/Forms";
 import { ErrorState } from "@/components/States/States";
 import { errorText, useAction } from "@/lib/query/action";
 import { isApiError, type FieldError } from "@/lib/request/errors";
@@ -124,7 +124,7 @@ function EditForm({ env, initial, copy, close }: EditorProps & { initial?: Compo
         sub={original && C.revision(original.revision)}
         extra={dirty && <Sub>{T.unsavedChanges}</Sub>} />
       <CardBody scroll form>
-        <VStack inert={save.isPending}>
+        <FormLock locked={save.isPending}><VStack>
           {copy && <Notice>{C.copyHint}</Notice>}
           {original && !original.code && <Notice>{C.legacyHint}</Notice>}
           <Grid cols={3}>
@@ -157,7 +157,7 @@ function EditForm({ env, initial, copy, close }: EditorProps & { initial?: Compo
           {configState.warning && <Notice type="warning">{configState.warning}</Notice>}
           <StepOrchestrator env={env} steps={steps} configState={configState} apiState={apiState} errors={errors} allowInsertComponent={false}
             onChange={value => { setLocalErrors(remainingIssues(errors, steps, value)); setSteps(value); change(); }} />
-        </VStack>
+        </VStack></FormLock>
       </CardBody>
       <CardFoot>
         <Button disabled={save.isPending} onClick={() => void cancel()}>{T.cancel}</Button>

@@ -4,7 +4,7 @@ import type { ComponentRecord } from "@/api/schema";
 import { Mono } from "@/components/Display/Display";
 import { HStack, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
-import { FormDrawer } from "@/components/Overlay/Forms";
+import { FormDrawer, FormLock } from "@/components/Overlay/Forms";
 import { EmptyState, ErrorState } from "@/components/States/States";
 import { SearchInput } from "@/components/Toolbar/Toolbar";
 import { msg } from "@/i18n";
@@ -83,11 +83,11 @@ export function ComponentPicker(props: Props) {
       extraFooter={<Pagination simple={{ readOnly: true }} current={page} pageSize={pageSize} showSizeChanger={false}
         total={query.data?.total ?? 0} hideOnSinglePage disabled={!!busy} onChange={setPage} />}>
       <VStack>
-        <div inert={!!busy}>
+        <FormLock locked={!!busy}>
           <SearchInput value={q} placeholder={C.search} width="100%" onChange={value => {
             setQ(value.trim()); setPage(1); setError(""); setStale(false);
           }} />
-        </div>
+        </FormLock>
         {inserting && <span className={s.muted}>
           {props.position < props.steps.length ? C.after(props.position) : C.append}{msg.common.titleSep}{C.independent}
         </span>}

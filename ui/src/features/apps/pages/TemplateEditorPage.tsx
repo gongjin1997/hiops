@@ -10,7 +10,7 @@ import { LinkButton } from "@/components/IconButton/IconButton";
 import { Descriptions } from "@/components/Info/Info";
 import { Grid, HStack, Label, SectionTitle, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
-import { AsideSection, FormColumns, FormModal, NumberedSteps, useUnsavedGuard } from "@/components/Overlay/Forms";
+import { AsideSection, FormColumns, FormModal, NumberedSteps, useUnsavedGuard, FormLock } from "@/components/Overlay/Forms";
 import { EmptyState, ErrorState } from "@/components/States/States";
 import { LocalTabs } from "@/components/Tabs/Tabs";
 import { useNavigation, usePermissions } from "@/lib/auth";
@@ -540,7 +540,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
               stackOpsQuery.error ? <ErrorState error={stackOpsQuery.error} onRetry={() => void stackOpsQuery.refetch()} /> :
               stackOpsQuery.data && !verifiedOps ? <Notice type="error">{O.stale}</Notice> :
               !opsLoaded ? <Skeleton active /> :
-              <VStack gap={20} inert={busy}>
+              <FormLock locked={busy}><VStack gap={20}>
                 <Notice>{L.ops}</Notice>
                 <SectionTitle
                   extra={
@@ -604,7 +604,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
                     </Button>
                   </HStack>
                 )}
-              </VStack>}
+              </VStack></FormLock>}
               </VStack>
             ))}
         </VStack>

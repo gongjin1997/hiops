@@ -19,7 +19,7 @@
 .failure { display: contents; }
 .dayLinks { position: absolute; display: flex; }
 .dayLinks > * { flex: 1 1 0; min-width: 0; }
-.dayLinks > a:hover, .dayLinks > a:focus-visible { background: color-mix(in srgb, var(--hi-chart-1) 10%, transparent); }
+.dayLinks > a:hover, .dayLinks > a:focus-visible { background: var(--hi-chart-1-hover); }
 .failure > a:focus-visible, .dayLinks > a:focus-visible {
   outline: 2px solid var(--hi-color-accent);
   outline-offset: 2px;

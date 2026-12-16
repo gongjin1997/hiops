@@ -502,7 +502,7 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
         onClose={() => setRgOpen(false)}
         onSubmit={() => void submitGroup()}
       >
-        <VStack gap={16} inert={doCreateGroup.isPending}>
+        <VStack gap={16}>
           <Notice>{V.groupRule}</Notice>
           <Field label={T.groupName} required error={rgTried && !rgName.trim() ? msg.common.fieldRequired(T.groupName) : undefined}>
             <Input value={rgName} status={rgTried && !rgName.trim() ? "error" : undefined} onChange={(e) => setRgName(e.target.value)} />

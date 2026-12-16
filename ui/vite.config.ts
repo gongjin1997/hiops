@@ -30,6 +30,10 @@ function precompress(): Plugin {
 
 const backend = process.env.HIOPS_DEV_BACKEND ?? "http://127.0.0.1:18090";
 
+// 浏览器基线（DESIGN.md 1.3）：Chrome、Edge 92 及以上为主，Firefox 尝试支持（按同期的 90 降级语法）。
+// 语法和 CSS 由构建降级；运行时接口由 src/lib/compat/polyfills.ts 补齐，scripts/check-compat.mjs 拦截清单外的新接口。
+export const browserTargets = ["chrome92", "edge92", "firefox90"];
+
 export default defineConfig({
   base: "/",
   plugins: [react(), precompress()],
@@ -44,7 +48,8 @@ export default defineConfig({
   },
   build: {
     assetsDir: "assets",
-    target: "es2022",
+    target: browserTargets,
+    cssTarget: browserTargets,
     sourcemap: false,
     chunkSizeWarningLimit: 1200,
     rolldownOptions: {

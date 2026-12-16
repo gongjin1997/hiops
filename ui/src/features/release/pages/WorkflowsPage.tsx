@@ -331,7 +331,7 @@ function Workspace({ session, tab }: { session: Session; tab: "templates" | "run
         onClose={() => { if (!request.current) setDrawer(null); }}
         onSubmit={() => void submitTemplate()}
       >
-        <div ref={panel} inert={busy}>
+        <div ref={panel}>
         <VStack gap={16} onChange={() => setIssue(undefined)}>
           {issue && issue.index === undefined && <Notice type="error">{issue.text}</Notice>}
           {hasCycle && <Notice type="error">{W.cycleError}</Notice>}

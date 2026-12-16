@@ -1,9 +1,10 @@
-import { useId, useRef, useState, type DragEvent } from "react";
+import { useId, useRef, useState, type CSSProperties, type DragEvent } from "react";
 import { Button } from "antd";
 import { CircleAlert, CircleCheck, CircleStop, FileText, LoaderCircle, Upload } from "lucide-react";
 import { RowAction } from "@/components/IconButton/IconButton";
 import { msg } from "@/i18n";
 import { formatBytes } from "@/lib/format";
+import { useElementWidth, widthBand } from "@/lib/compat/useElementWidth";
 import { fileKey, useFileUpload, type FileUploadProps, type UploadItem } from "./useFileUpload";
 import t from "./i18n/zh-CN/fileUpload.json";
 import s from "./fileUpload.module.css";
@@ -42,6 +43,8 @@ export function FileUpload<T = unknown>(props: FileUploadProps<T>) {
   const { items, hint, disabled, notice, add, abort, retry, remove } = useFileUpload(props);
   const picker = useRef<HTMLInputElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const root = useRef<HTMLElement>(null);
+  const width = useElementWidth(root);
   const hintId = useId();
   const noticeId = useId();
   const [dragging, setDragging] = useState(false);
@@ -69,7 +72,8 @@ export function FileUpload<T = unknown>(props: FileUploadProps<T>) {
   };
 
   return (
-    <section aria-label={t.title} className={s.root}>
+    <section aria-label={t.title} className={s.root} ref={root} data-width={widthBand(width, [[320, "xs"], [560, "sm"]] as const)}
+      style={width ? ({ "--upload-width": `${width}px` } as CSSProperties) : undefined}>
       <input hidden type="file" ref={picker} accept={props.accept} multiple={props.multiple ?? true}
         disabled={!!disabled} onChange={event => {
           const files = Array.from(event.currentTarget.files ?? []);

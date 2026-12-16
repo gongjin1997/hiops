@@ -116,6 +116,7 @@
   --hi-chart-7: #d0a643;
   --hi-chart-8: #b23f43;
   --hi-chart-1-tint: #bbcbe9;          /* 单系列图里不突出的柱子 */
+  --hi-chart-1-hover: rgba(64, 104, 170, 0.1); /* 图表联动链接悬停底色（chart-1 的 10%） */
   --hi-chart-grid: #eeede8;
   --hi-chart-axis: #d3d0c6;
 

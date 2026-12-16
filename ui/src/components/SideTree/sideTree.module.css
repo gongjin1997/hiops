@@ -27,4 +27,4 @@
 }
 .more:hover { background: var(--hi-color-fill-1); }
 .actions:hover .more, .actions:focus-within .more, .more[aria-expanded="true"] { display: inline-flex; }
-.actions:hover .count, .actions:focus-within .count, .actions:has(.more[aria-expanded="true"]) .count { display: none; }
+.actions:hover .count, .actions:focus-within .count, .actions.menuOpen .count { display: none; }

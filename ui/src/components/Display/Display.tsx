@@ -6,6 +6,7 @@ import { msg } from "@/i18n";
 import { formatBytes, formatDuration, formatRelative, formatTime, timeHint, middleEllipsis, EMPTY } from "@/lib/format";
 import { useDisplayTimezone } from "@/lib/format/site";
 import s from "./display.module.css";
+import { copyText } from "@/lib/compat/clipboard";
 
 type TimeInput = string | number | Date | null | undefined;
 
@@ -55,11 +56,10 @@ export function CopyText({ value, head = 12, tail = 4, mono = true, display }: {
   if (!value) return <span>{EMPTY}</span>;
   const shown = display ?? middleEllipsis(value, head, tail);
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(value);
+    if (await copyText(value)) {
       setDone(true);
       window.setTimeout(() => setDone(false), 1500);
-    } catch {
+    } else {
       void message.error(msg.common.errors.operationFailed(0));
     }
   };

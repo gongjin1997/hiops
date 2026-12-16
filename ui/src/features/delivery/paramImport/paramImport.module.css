@@ -1,5 +1,5 @@
 .content {
-  max-height: calc(100dvh - 4 * var(--hi-space-48) - var(--hi-space-8));
+  max-height: calc(100vh - 4 * var(--hi-space-48) - var(--hi-space-8));
   overflow-y: auto;
   overflow-wrap: anywhere;
 }

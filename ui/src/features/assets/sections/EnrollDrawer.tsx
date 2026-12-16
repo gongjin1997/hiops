@@ -25,6 +25,7 @@ import {
 } from "../api";
 import { buildEnrollCommand, buildEnrollTicket, enrollmentFilename, enrollmentTone, isValidIpAddress } from "../util";
 import s from "../assets.module.css";
+import { copyText } from "@/lib/compat/clipboard";
 
 const E = msg.assets.enroll;
 
@@ -52,12 +53,8 @@ function TargetCommand() {
   const { message } = App.useApp();
   const command = buildEnrollCommand(window.location.origin);
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(command);
-      void message.success(msg.common.copied);
-    } catch {
-      void message.error(E.copyFailed);
-    }
+    if (await copyText(command)) void message.success(msg.common.copied);
+    else void message.error(E.copyFailed);
   };
   return (
     <>

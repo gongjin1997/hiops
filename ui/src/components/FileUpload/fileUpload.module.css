@@ -1,5 +1,5 @@
+/* 按自身宽度换排版：data-width 由 useElementWidth 写入（sm ≤ 560、xs ≤ 320），替代 Chrome 105 才有的容器查询 */
 .root {
-  container-type: inline-size;
   min-width: 0;
   color: var(--hi-color-text);
 }
@@ -60,19 +60,15 @@
 .issue { grid-column: 2 / -1; }
 .file[data-state="failed"] .state, .file[data-state="invalid"] .state, .issue { color: var(--hi-color-error); }
 
-.track { width: clamp(64px, 17cqi, 160px); height: 4px; background: var(--hi-color-fill-3); border-radius: var(--hi-radius-full); }
+.track { width: clamp(64px, calc(var(--upload-width, 720px) * 0.17), 160px); height: 4px; background: var(--hi-color-fill-3); border-radius: var(--hi-radius-full); }
 .track > span { display: block; height: 100%; border-radius: inherit; background: var(--hi-color-info-icon); }
 .file[data-state="failed"] .track > span { background: var(--hi-color-error); }
 .spinner { color: var(--hi-color-info-icon); animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(1turn); } }
 
-@container (max-width: 560px) {
-  .file { grid-template-columns: auto minmax(0, 1fr) auto; column-gap: var(--hi-space-8); }
-  .meta { grid-column: 2 / -1; }
-  .state { grid-column: 2; flex-wrap: wrap; gap: var(--hi-space-4); }
-  .actions { gap: var(--hi-space-12); }
-}
-@container (max-width: 320px) {
-  .actions { grid-column: 2 / -1; justify-self: start; }
-  .state { grid-column: 2 / -1; }
-}
+.root[data-width] .file { grid-template-columns: auto minmax(0, 1fr) auto; column-gap: var(--hi-space-8); }
+.root[data-width] .meta { grid-column: 2 / -1; }
+.root[data-width] .state { grid-column: 2; flex-wrap: wrap; gap: var(--hi-space-4); }
+.root[data-width] .actions { gap: var(--hi-space-12); }
+.root[data-width="xs"] .actions { grid-column: 2 / -1; justify-self: start; }
+.root[data-width="xs"] .state { grid-column: 2 / -1; }
