@@ -148,11 +148,15 @@ function ProjectWorkspace({ env, id, step, item }: { env: string; id: string; st
 
   const treeNodes = useMemo(() => project?.stepTree ?? [], [project?.stepTree]);
   const leaves = useMemo(() => leafStepKeys(treeNodes), [treeNodes]);
+  const [search] = useSearchParams();
+  const requested = step === "precheck" && search.has("precheckId");
+  const version = requested ? search.get("versionId") : undefined;
   const activeKey = useMemo(() => {
     if (step && findStepNode(treeNodes, step)) return step;
+    if (requested && findStepNode(treeNodes, "prepare")) return "prepare";
     if (project?.currentStep && findStepNode(treeNodes, project.currentStep)) return project.currentStep;
     return leaves[0] ?? "scene_confirm";
-  }, [step, treeNodes, project?.currentStep, leaves]);
+  }, [step, requested, treeNodes, project?.currentStep, leaves]);
 
   const activeNode = useMemo(() => findStepNode(treeNodes, activeKey), [treeNodes, activeKey]);
   const neighbors = useMemo(() => neighborSteps(treeNodes, activeKey), [treeNodes, activeKey]);
@@ -301,6 +305,8 @@ function ProjectWorkspace({ env, id, step, item }: { env: string; id: string; st
             {activeNode?.gateReason && !activeNode.gateSatisfied && !readOnly && (
               <Notice type="warning">{DT.gate(activeNode.gateReason)}</Notice>
             )}
+            {requested && (projectReadOnly(project) || !["precheck", "prepare"].includes(activeKey) ||
+              !checks?.targets.some(target => target.versionId === version)) && <Notice type="warning">{D.precheck.wrongRun}</Notice>}
             {item !== undefined && activeKey !== "deploy_run" && <Notice type="warning">{D.run.itemGone}</Notice>}
             {activeKey !== "scene_confirm" && scope.draft !== null &&
               <Notice type={scope.error ? "error" : "warning"}>{scope.saving ? L.checking : L.returnToScene}</Notice>}

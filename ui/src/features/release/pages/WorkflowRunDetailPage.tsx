@@ -1,6 +1,6 @@
 // 编排运行详情（DESIGN.md 7.14，P7）：展示各步骤状态、关联发布/变更链接与事件日志，支持逐步决定人工检查点、重试失败步骤、续跑与终止。
-import { useState } from "react";
-import { Link, useParams } from "react-router";
+import { useEffect, useRef, useState } from "react";
+import { Link, useParams, useSearchParams } from "react-router";
 import { Button, Skeleton } from "antd";
 import { msg } from "@/i18n";
 import { CardBody, CardHead, Pane, SplitCard } from "@/components/Card/Card";
@@ -39,10 +39,21 @@ export function WorkflowRunDetailPage() {
   return <RunDetail key={access.key} access={access} />;
 }
 
+function LocatedStep({ step }: { step: string }) {
+  const target = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    target.current?.focus({ preventScroll: true });
+    target.current?.scrollIntoView?.({ block: "center" });
+  }, [step]);
+  return <span ref={target} tabIndex={-1}><Tag><Mono>{step}</Mono></Tag></span>;
+}
+
 function RunDetail({ access }: { access: RunAccess }) {
   const { env, id, execute: canExec } = access;
   const prod = productionConfirmMeta(access.current, env);
   const confirm = useConfirm();
+  const [params] = useSearchParams();
+  const keys = params.getAll("step");
   const act = useRun(access);
   const { query, choice, result, busy, locked } = act;
   const [modal, setModal] = useState<{ action: "cancel" | "retry" | "resume"; label: string } | null>(null);
@@ -65,8 +76,9 @@ function RunDetail({ access }: { access: RunAccess }) {
   const logLines = flowEventsToLogLines(data.events);
   const running = run.state === "running" || run.state === "cancelling";
 
+  const requested = canExec && keys.length === 1 && waiting(data, keys[0]) ? keys[0] : undefined;
   const stepCols: Column<FlowStepRow>[] = [
-    { key: "k", title: D.stepCols.key, render: (_, r) => <Mono>{r.key}</Mono> },
+    { key: "k", title: D.stepCols.key, render: (_, r) => r.key === requested ? <LocatedStep step={r.key} /> : <Mono>{r.key}</Mono> },
     { key: "kind", title: D.stepCols.kind, width: 132, render: (_, r) => <Tag>{W.stepKinds[r.kind] ?? r.kind}</Tag> },
     {
       key: "st", priority: 1,
@@ -142,6 +154,7 @@ function RunDetail({ access }: { access: RunAccess }) {
               <Button size="small" loading={query.isFetching} onClick={() => void act.refresh()}>{L.refresh}</Button>}>
               {result.text}
             </Notice>}
+            {keys.length > 0 && !requested && !result && <Notice type="warning">{L.changed}</Notice>}
             <SectionTitle>{D.stepsTitle}</SectionTitle>
             <DataTable<FlowStepRow> columns={stepCols} data={steps} rowKey={(r) => r.key} query={LOADED} empty={{ title: msg.common.empty }} />
 

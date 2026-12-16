@@ -1261,6 +1261,7 @@ func (s *Server) ObserveService() *observe.Service {
 	iamSvc := s.IAMService()
 	root := s.platformServer()
 	return &observe.Service{
+		PrecheckMaxAge: root.SiteService().EffectivePrecheckMaxAge,
 		Trends: executions.TrendService{
 			InEnvironment: root.roleEnvironmentSQL,
 			Jobs:          ops.VisitStandaloneJobsTx,

@@ -1,4 +1,5 @@
-import type { AttentionItem, OverviewAttention } from "@/api/schema";
+import type { AttentionItem, OverviewAttention, Check } from "./taskTypes";
+import L from "./taskMessages.json";
 import { msg } from "@/i18n";
 import { envHref } from "@/lib/env";
 import { executionHref } from "@/lib/executions/links";
@@ -16,12 +17,15 @@ export interface AttentionRow {
   tone: "warning" | "error";
   to?: string;
   task?: AttentionItem;
+  check?: Check;
 }
 
 export function taskAccess(has: Has) {
   const observe = has("observe.metric:read");
   return {
     manifest_revision: observe && has("config.file:read") && has("config.file:write"),
+    workflow_checkpoint: observe && has("flow.workflow:read") && has("flow.workflow:execute"),
+    precheck_expired: observe && has("delivery.project:read") && has("delivery.project:execute"),
     manual_removal: observe && has("delivery.project:read") && has("delivery.project:execute"),
   };
 }
@@ -31,6 +35,11 @@ function segment(value?: string): value is string {
 }
 
 export function taskHref(env: string, item: AttentionItem) {
+  if (item.type === "workflow_checkpoint") {
+    if (!segment(item.runId) || !item.stepKey || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(item.stepKey) ||
+        item.key !== `workflow_checkpoint:${item.runId}:${item.stepKey}`) return;
+    return envHref(env, `release/workflows/runs/${enc(item.runId)}?step=${enc(item.stepKey)}`);
+  }
   if (!segment(item.serviceName)) return;
   if (item.type === "manifest_revision" && item.revisionId) {
     return envHref(env, `config/files/manifests/${enc(item.serviceName)}?rev=${enc(item.revisionId)}`);
@@ -71,7 +80,18 @@ export function mergeAttention(env: string, has: Has, sources: Sources) {
   for (const page of pages) {
     for (const task of page.items) {
       if (!access[task.type]) continue;
+      if (task.type === "precheck_expired") {
+        if (!task.precheckId || !task.versionId || !task.product || task.key !== "precheck_expired:" + task.precheckId) continue;
+        const check = { id: task.precheckId, product: task.product, versionId: task.versionId, projectId: task.projectId, expired: true };
+        add({ key: task.key, at: task.at, title: task.title, label: L.expired, source: [task.sourceLabel, task.versionId, task.precheckId].join(" · "), tone: "warning", task, check });
+        continue;
+      }
       const to = taskHref(env, task);
+      if (task.type === "workflow_checkpoint") {
+        if (to) add({ key: task.key, at: task.at, title: task.title, label: task.statusLabel || L.checkpoint,
+          source: [task.sourceLabel, task.runId, task.stepKey].join(" · "), tone: "warning", task, to });
+        continue;
+      }
       const id = task.type === "manifest_revision" ? task.revisionId : task.planItemId;
       if (!to || task.key !== task.type + ":" + id) continue;
       add({ key: task.key, at: task.at, title: task.title, label: task.statusLabel, source: task.sourceLabel, tone: "warning", task, to });
@@ -80,6 +100,8 @@ export function mergeAttention(env: string, has: Has, sources: Sources) {
   const taskSize = rows.size;
   const manifests = access.manifest_revision ? last?.countsByType.manifest_revision ?? 0 : 0;
   const removals = access.manual_removal ? last?.countsByType.manual_removal ?? 0 : 0;
+  const checkpoints = access.workflow_checkpoint ? last?.countsByType.workflow_checkpoint ?? 0 : 0;
+  const expired = access.precheck_expired ? last?.countsByType.precheck_expired ?? 0 : 0;
   const runs = has("ops.record:read") ? sources.executions : [];
   let fetched = 0;
   for (const page of runs) {
@@ -99,9 +121,10 @@ export function mergeAttention(env: string, has: Has, sources: Sources) {
   const executions = runMore ? runs.at(-1)!.total : runSize;
   if (has("observe.metric:read")) {
     for (const fp of sources.prechecks) {
-      if (fp.envId !== env) continue;
+      if (fp.envId !== env || !fp.id || rows.has("precheck_expired:" + fp.id)) continue;
       add({ key: "precheck:" + fp.id, label: H.kindPrecheck, tone: "warning", title: H.precheckTitle(fp.product, fp.failedCount),
-        at: fp.createdAt, to: has("delivery.project:read") ? envHref(env, "delivery/projects") : undefined });
+        source: [fp.versionId, fp.id].filter(Boolean).join(" · "), at: fp.createdAt, check: has("delivery.project:read") && fp.product && fp.versionId ?
+          { id: fp.id, product: fp.product, versionId: fp.versionId, projectId: fp.projectId, expired: false } : undefined });
     }
   }
   const prechecks = rows.size - taskSize - runSize;
@@ -113,11 +136,11 @@ export function mergeAttention(env: string, has: Has, sources: Sources) {
     }
   }
   const incidents = rows.size - taskSize - runSize - prechecks;
-  const other = executions + prechecks + incidents;
+  const other = executions + prechecks + incidents + checkpoints + expired;
   // 分页来源未取完时只展示顺序已确定的前缀，后续加载不会将已有行推到前一页。
   const limit = Math.min(last?.nextCursor ? taskSize : Infinity, runMore ? runSize : Infinity);
   return {
     rows: [...rows.values()].sort(newest).slice(0, limit),
-    total: manifests + removals + other, manifests, removals, other, executions, prechecks, incidents,
+    total: manifests + removals + other, manifests, removals, other, executions, prechecks, incidents, checkpoints, expired,
   };
 }

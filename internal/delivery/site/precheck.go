@@ -38,7 +38,8 @@ func IsWaivablePrecheckCategory(category string) bool {
 	}
 }
 
-func (s *Service) precheckMaxAge() time.Duration {
+// EffectivePrecheckMaxAge is shared by the release gate and read-only overview.
+func (s *Service) EffectivePrecheckMaxAge() time.Duration {
 	if s.PrecheckMaxAge > 0 {
 		return s.PrecheckMaxAge
 	}
@@ -617,7 +618,7 @@ func (s *Service) WaivePrecheckItem(ctx context.Context, envID, runID, itemID, r
 func (s *Service) GetLatestPrecheck(ctx context.Context, envID, versionID string) (PrecheckRun, error) {
 	var id string
 	err := s.DB.QueryRowContext(ctx, `SELECT id FROM delivery_precheck_runs
- WHERE env_id=$1 AND ($2='' OR version_id=$2) ORDER BY created_at DESC LIMIT 1`, envID, versionID).Scan(&id)
+ WHERE env_id=$1 AND ($2='' OR version_id=$2) ORDER BY created_at DESC,id DESC LIMIT 1`, envID, versionID).Scan(&id)
 	if err != nil {
 		return PrecheckRun{}, err
 	}
@@ -647,7 +648,7 @@ func (s *Service) CheckPrecheckGate(ctx context.Context, envID, versionID string
 		}}
 	}
 	// B15 #1: Check precheck expiration (default 24h, configurable via delivery.precheck_max_age).
-	if maxAge := s.precheckMaxAge(); time.Since(run.CreatedAt) > maxAge {
+	if maxAge := s.EffectivePrecheckMaxAge(); time.Since(run.CreatedAt) > maxAge {
 		return false, []httpx.GateViolation{{
 			Gate:    "precheck",
 			Code:    "precheck_expired",

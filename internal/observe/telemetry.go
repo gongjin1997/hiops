@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS incident_history(
 
 // Service owns telemetry, incident tracking, service checks, and environment overview handlers.
 type Service struct {
+	PrecheckMaxAge    func() time.Duration
 	DB                *sql.DB
 	Trends            executions.TrendService
 	OpenEnvDB         func(ctx context.Context, envID string) (*sql.DB, error)

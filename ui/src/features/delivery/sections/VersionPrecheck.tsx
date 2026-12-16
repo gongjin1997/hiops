@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button, Segmented, Skeleton } from "antd";
 import { msg } from "@/i18n";
@@ -42,6 +43,17 @@ export function VersionPrecheck({ env, projectId, versionId, label, blocked, can
   const client = useQueryClient();
   const precheck = useLatestPrecheck(env, projectId, versionId);
   const run = precheck.data;
+  const [params] = useSearchParams();
+  const inspect = params.has("precheckId") && params.get("versionId") === versionId;
+  const exact = inspect && !precheck.isFetching && !precheck.error && !!run && params.getAll("precheckId").length === 1 &&
+    params.getAll("versionId").length === 1 && run.id === params.get("precheckId");
+  const marker = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (exact) {
+      marker.current?.focus({ preventScroll: true });
+      marker.current?.scrollIntoView?.({ block: "center" });
+    }
+  }, [exact, run?.id]);
   const [view, setView] = useState<"table" | "hex">("table");
   const [hidden, setHidden] = useState<string[]>([]);
   const [requested, setRequested] = useState<PrecheckItem | null>(null);
@@ -92,6 +104,9 @@ export function VersionPrecheck({ env, projectId, versionId, label, blocked, can
 
   return (
     <VStack gap={12} role="region" aria-label={label} aria-busy={busy}>
+      {inspect && !precheck.isFetching && (exact
+        ? <div ref={marker} tabIndex={-1}><Notice type="info">{D.precheck.lastRun} · {versionId} · {run.id}</Notice></div>
+        : <Notice type="warning">{D.precheck.wrongRun}</Notice>)}
       <SectionTitle
         extra={
           <HStack justify="end">

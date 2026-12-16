@@ -1,5 +1,5 @@
 // 运维总览分组接口（只调用 /api/v1；按有效权限按需拉取，不产生意外 403）。
-import type { AttentionItem, OverviewAttention } from "@/api/schema";
+import { counts, type AttentionItem, type OverviewAttention } from "./taskTypes";
 import L from "@/lib/overview/summary.json";
 import type { HomeHost } from "@/lib/overview/health";
 export { useHomeIncidents, type HomeIncident } from "@/lib/overview/health";
@@ -9,6 +9,7 @@ import { api, enc } from "@/lib/request/client";
 import { envApi } from "@/lib/env";
 
 export interface FailedPrecheckItem {
+  projectId?: string;
   id: string;
   envId: string;
   product: string;
@@ -62,7 +63,7 @@ export function useHomeBusiness(env: string, enabled: boolean, actor: string) {
   return useQuery({
     queryKey: [...homeKeys.business(env), actor],
     gcTime: 0,
-    queryFn: () => api.get<EnvBusinessMetrics>(envApi(env, "/metrics/business")),
+    queryFn: ({ signal }) => api.get<EnvBusinessMetrics>(envApi(env, "/metrics/business"), { signal }),
     enabled,
     staleTime: 20_000,
   });
@@ -86,19 +87,22 @@ export function useHomeAttentionExecutions(env: string, enabled: boolean, actor:
   });
 }
 
+export async function readTasks(env: string, cursor: string, limit: number, signal: AbortSignal) {
+  const page = await api.get<OverviewAttention>(envApi(env, "/overview/attention"), {
+    query: { limit, cursor }, signal, get skipAuthRedirect() { return signal.aborted; },
+  });
+  if (page?.envId !== env || !page.countsByType || !Array.isArray(page.items) ||
+      counts(page).some(n => !Number.isSafeInteger(n) || n < 0) ||
+      page.total !== counts(page).reduce((sum, n) => sum + n, 0) ||
+      (page.nextCursor && (!page.items.length || page.nextCursor === cursor))) throw new Error(msg.home.attention.invalid);
+  return page;
+}
+
 export function useHomeTasks(env: string, enabled: boolean, actor: string) {
   return useInfiniteQuery({
     queryKey: [env, "home", "attention", actor],
     initialPageParam: "",
-    queryFn: async ({ pageParam, signal }) => {
-      const page = await api.get<OverviewAttention>(envApi(env, "/overview/attention"), {
-        query: { limit: pageParam ? 50 : 5, cursor: pageParam }, signal,
-      });
-      if (page.envId !== env || !page.countsByType || !Array.isArray(page.items) ||
-          page.total !== page.countsByType.manifest_revision + page.countsByType.manual_removal ||
-          (pageParam && page.nextCursor === pageParam)) throw new Error(msg.home.attention.invalid);
-      return page;
-    },
+    queryFn: ({ pageParam, signal }) => readTasks(env, pageParam, pageParam ? 50 : 5, signal),
     getNextPageParam: (last) => last.nextCursor || undefined,
     enabled, gcTime: 0,
   });
@@ -106,7 +110,7 @@ export function useHomeTasks(env: string, enabled: boolean, actor: string) {
 
 // 从首页跳到清单时复核已存提议。只取身份和状态，不把修订正文放进首页缓存。
 export async function pendingRevision(env: string, item: AttentionItem, signal: AbortSignal) {
-  const path = `/k8s/manifests/${enc(item.serviceName)}/revisions`;
+  const path = `/k8s/manifests/${enc(item.serviceName ?? "")}/revisions`;
   const data = await api.get<{ items: { id: string; envId: string; serviceName: string; status: string }[] }>(envApi(env, path), { signal });
   return data.items.some((r) => r.id === item.revisionId && r.envId === env && r.serviceName === item.serviceName && r.status === "pending");
 }

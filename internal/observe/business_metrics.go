@@ -73,6 +73,7 @@ type EnvQueueBreakdown struct {
 
 // FailedPrecheckSummary reports one latest failed precheck run.
 type FailedPrecheckSummary struct {
+	ProjectID   string    `json:"projectId,omitempty"`
 	ID          string    `json:"id"`
 	EnvID       string    `json:"envId"`
 	Product     string    `json:"product"`
@@ -128,12 +129,12 @@ func queryBusinessMetricsTx(ctx context.Context, tx *sql.Tx, envID string) (Busi
 		CollectedAt:               time.Now().UTC(),
 	}
 
-	var hasExecRuns, hasPrechecks, hasLiveInv, hasIncidents bool
+	var hasExecRuns, hasPrechecks, hasLiveInv, hasIncidents, hasProjects bool
 	if err := tx.QueryRowContext(ctx, `SELECT
  to_regclass('exec_runs') IS NOT NULL,
  to_regclass('delivery_precheck_runs') IS NOT NULL,
  to_regclass('delivery_live_inventory') IS NOT NULL,
- to_regclass('observe_incidents') IS NOT NULL`).Scan(&hasExecRuns, &hasPrechecks, &hasLiveInv, &hasIncidents); err != nil {
+ to_regclass('observe_incidents') IS NOT NULL, to_regclass('delivery_v2_projects') IS NOT NULL`).Scan(&hasExecRuns, &hasPrechecks, &hasLiveInv, &hasIncidents, &hasProjects); err != nil {
 		return rep, err
 	}
 
@@ -217,13 +218,17 @@ ORDER BY env_id ASC`, envID)
 	}
 
 	if hasPrechecks {
-		rows, err := tx.QueryContext(ctx, `SELECT id, env_id, product, version_id, failed_count, created_at
+		project := "''"
+		if hasProjects && envID != "" {
+			project = "coalesce(" + precheckProjectSQL + ",'')"
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT id, env_id, product, version_id, failed_count, created_at, `+project+`
 FROM (
- SELECT DISTINCT ON (env_id, product, version_id)
+ SELECT DISTINCT ON (env_id, version_id, CASE WHEN version_id='' THEN product END)
   id, env_id, product, version_id, gate_satisfied, failed_count, created_at
  FROM delivery_precheck_runs
  WHERE ($1='' OR env_id=$1)
- ORDER BY env_id, product, version_id, created_at DESC
+ ORDER BY env_id, version_id, CASE WHEN version_id='' THEN product END,created_at DESC,id DESC
 ) latest
 WHERE gate_satisfied=false
 ORDER BY created_at DESC LIMIT 100`, envID)
@@ -232,7 +237,7 @@ ORDER BY created_at DESC LIMIT 100`, envID)
 		}
 		for rows.Next() {
 			var fp FailedPrecheckSummary
-			if err := rows.Scan(&fp.ID, &fp.EnvID, &fp.Product, &fp.VersionID, &fp.FailedCount, &fp.CreatedAt); err != nil {
+			if err := rows.Scan(&fp.ID, &fp.EnvID, &fp.Product, &fp.VersionID, &fp.FailedCount, &fp.CreatedAt, &fp.ProjectID); err != nil {
 				rows.Close()
 				return rep, err
 			}

@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { App, ConfigProvider } from "antd";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { AttentionItem, OverviewAttention } from "@/api/schema";
+import type { AttentionItem, OverviewAttention } from "../taskTypes";
 import { authKeys, usePermissions } from "@/lib/auth";
 import { api } from "@/lib/request/client";
 import { ApiError } from "@/lib/request/errors";

@@ -16,31 +16,39 @@ import (
 )
 
 const (
-	attentionPath     = "/environments/{project}/overview/attention"
-	manifestAttention = "manifest_revision"
-	removalAttention  = "manual_removal"
+	attentionPath       = "/environments/{project}/overview/attention"
+	manifestAttention   = "manifest_revision"
+	removalAttention    = "manual_removal"
+	checkpointAttention = "workflow_checkpoint"
+	expiredAttention    = "precheck_expired"
 )
 
-// OverviewAttention contains only the two actionable sources missing from
-// the execution, precheck and incident feeds. Counts precede pagination.
+// OverviewAttention excludes failed prechecks already reported by business metrics.
 type OverviewAttention struct {
 	EnvID        string          `json:"envId" label:"环境编号" required:"true"`
-	Total        int64           `json:"total" label:"两类待办总数" required:"true"`
+	Total        int64           `json:"total" label:"待办总数" required:"true"`
 	CountsByType AttentionCounts `json:"countsByType" label:"按类型统计" required:"true"`
 	Items        []AttentionItem `json:"items" label:"可处理事项" required:"true"`
 	NextCursor   string          `json:"nextCursor" label:"下一页游标" required:"true"`
 }
 
 type AttentionCounts struct {
-	ManifestRevision int64 `json:"manifest_revision" label:"待确认清单修订数" required:"true"`
-	ManualRemoval    int64 `json:"manual_removal" label:"待人工确认下线数" required:"true"`
+	WorkflowCheckpoint int64 `json:"workflow_checkpoint" label:"等待检查点数" required:"true"`
+	PrecheckExpired    int64 `json:"precheck_expired" label:"已过期预检数" required:"true"`
+	ManifestRevision   int64 `json:"manifest_revision" label:"待确认清单修订数" required:"true"`
+	ManualRemoval      int64 `json:"manual_removal" label:"待人工确认下线数" required:"true"`
 }
 
 // The client builds its own route from typed identifiers and refetches the
 // selected object before offering an action. Do not return a URL or raw content.
 type AttentionItem struct {
+	RunID       string    `json:"runId,omitempty" label:"编排运行编号"`
+	StepKey     string    `json:"stepKey,omitempty" label:"检查点键"`
+	Product     string    `json:"product,omitempty" label:"产品"`
+	VersionID   string    `json:"versionId,omitempty" label:"目标版本编号"`
+	PrecheckID  string    `json:"precheckId,omitempty" label:"预检编号"`
 	Key         string    `json:"key" label:"事项标识" required:"true"`
-	Type        string    `json:"type" label:"事项类型" enum:"manifest_revision,manual_removal" required:"true"`
+	Type        string    `json:"type" label:"事项类型" enum:"manifest_revision,manual_removal,workflow_checkpoint,precheck_expired" required:"true"`
 	Title       string    `json:"title" label:"待办说明" required:"true"`
 	StatusLabel string    `json:"statusLabel" label:"处理状态" required:"true"`
 	SourceLabel string    `json:"sourceLabel" label:"来源" required:"true"`
@@ -67,7 +75,7 @@ func init() {
 		Name: "overview_attention",
 		Operations: map[string]openapi.OperationOverride{
 			"GET " + attentionPath: {
-				Description: "只列本环境有权处理的清单修订及缩容下线。按时间、类型和编号倒序排列。总数和分类计数不受分页影响。",
+				Description: "只列本环境有权处理的清单修订、缩容下线、等待检查点和已通过但过期的预检。按时间、类型和编号倒序排列。总数和分类计数不受分页影响。",
 				QueryParameters: []map[string]any{
 					{"name": "limit", "in": "query", "description": "单页条数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 200, "default": 5}},
 					{"name": "cursor", "in": "query", "description": "同一环境上一页返回的游标", "schema": map[string]any{"type": "string"}},
@@ -91,7 +99,7 @@ func (s *Service) overviewAttention(w http.ResponseWriter, r *http.Request) {
 	var cursor attentionCursor
 	if raw := strings.TrimSpace(r.URL.Query().Get("cursor")); raw != "" {
 		if httpx.DecodeCursor(raw, &cursor) != nil || cursor.Env != env || cursor.At.IsZero() || cursor.ID == "" ||
-			(cursor.Type != manifestAttention && cursor.Type != removalAttention) {
+			(cursor.Type != manifestAttention && cursor.Type != removalAttention && cursor.Type != checkpointAttention && cursor.Type != expiredAttention) {
 			httpx.FailCode(w, 400, httpx.ErrCodeBadRequest, "待办翻页游标无效，请从首页重新加载", map[string]any{"field": "cursor"})
 			return
 		}
@@ -104,19 +112,28 @@ func (s *Service) overviewAttention(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, 200, out)
 }
 
-// Both business tables have globally unique primary keys. Each row is
-// selected exactly once, with a one-to-one inventory join and no fan-out
-// through execution targets or history. The latter cannot represent a
-// scriptless removal, which can exist even without a kernel run.
-const attentionSQL = `WITH tasks AS MATERIALIZED (
+// A version may belong to several projects. Only return a destination when
+// the scope resolves uniquely. Rollback and removal sources are not inferred.
+const precheckProjectSQL = `(SELECT CASE WHEN count(*)=1 THEN min(p.id) END
+ FROM delivery_v2_projects p WHERE p.env_id=latest.env_id AND p.product=latest.product
+ AND latest.version_id<>'' AND p.target_version_id=latest.version_id
+ AND p.scenario NOT IN ('dialingTest','rollback'))`
+
+// The gate selects by environment and version, including the ID tie break.
+const attentionSQL = `WITH latest AS (
+ SELECT DISTINCT ON (version_id) id,env_id,product,version_id,created_at,gate_satisfied
+ FROM delivery_precheck_runs WHERE $3 AND env_id=$1 AND version_id<>''
+ ORDER BY version_id,created_at DESC,id DESC
+), tasks AS MATERIALIZED (
  SELECT 'manifest_revision'::text AS kind, m.id, m.service_name, m.created_at AS at,
-        m.revision, ''::text AS project_id, ''::text AS project_name, ''::text AS target_key
+        m.revision, ''::text AS project_id, ''::text AS project_name, ''::text AS target_key,
+ ''::text AS run_id,''::text AS step_key,''::text AS product,''::text AS version_id
  FROM delivery_k8s_manifest_revisions m
  WHERE $2 AND m.env_id=$1 AND m.status='pending'
  AND EXISTS (SELECT 1 FROM env_integrations WHERE scope=$1 AND kind='k8s_cluster' AND enabled)
  UNION ALL
  SELECT 'manual_removal', i.id, i.service_name, COALESCE(i.started_at, snap.created_at, p.updated_at),
-        0, p.id, p.name, i.target_key
+        0, p.id, p.name, i.target_key,'','','',''
  FROM delivery_v2_projects p
  JOIN delivery_v2_plan_items i ON i.project_id=p.id AND i.env_id=p.env_id
  LEFT JOIN delivery_v2_param_snapshots snap ON snap.id=p.param_snapshot_id AND snap.project_id=p.id
@@ -130,16 +147,30 @@ const attentionSQL = `WITH tasks AS MATERIALIZED (
    AND i.to_version_id<>'' AND live.version_id=i.to_version_id
    AND live.version=i.from_version AND live.version=i.to_version
    AND (live.artifact_digest='' OR live.artifact_digest=i.artifact_digest)
+ UNION ALL
+ SELECT 'workflow_checkpoint',r.id||':'||s.key,'',
+        coalesce((SELECT at FROM flow_events e WHERE e.project_id=r.project_id
+          AND e.run_id=r.id AND e.step=s.key AND e.action='waiting' ORDER BY e.seq DESC LIMIT 1),r.created_at),
+        0,'','','',r.id,s.key,'',''
+ FROM flow_runs r JOIN flow_steps s ON s.project_id=r.project_id AND s.run_id=r.id
+ WHERE $8 AND r.project_id=$1 AND r.state='running' AND s.kind='checkpoint' AND s.state='waiting'
+ UNION ALL
+ SELECT 'precheck_expired',latest.id,'',latest.created_at+($9 * interval '1 microsecond'),
+        0,` + precheckProjectSQL + `,'','','','',latest.product,latest.version_id
+ FROM latest WHERE gate_satisfied AND latest.created_at+($9 * interval '1 microsecond')<statement_timestamp()
 ), totals AS (
  SELECT count(*) FILTER (WHERE kind='manifest_revision') AS manifests,
-        count(*) FILTER (WHERE kind='manual_removal') AS removals FROM tasks
+        count(*) FILTER (WHERE kind='manual_removal') AS removals,
+        count(*) FILTER (WHERE kind='workflow_checkpoint') AS checkpoints,
+        count(*) FILTER (WHERE kind='precheck_expired') AS expired FROM tasks
 ), page AS (
  SELECT * FROM tasks
  WHERE $4::timestamptz IS NULL OR (at,kind,id)<($4,$5,$6)
  ORDER BY at DESC,kind DESC,id DESC LIMIT $7
 )
-SELECT manifests,removals,page.at,coalesce(kind,''),coalesce(id,''),coalesce(service_name,''),
-       coalesce(revision,0),coalesce(project_id,''),coalesce(project_name,''),coalesce(target_key,'')
+SELECT manifests,removals,checkpoints,expired,page.at,coalesce(kind,''),coalesce(id,''),coalesce(service_name,''),
+       coalesce(revision,0),coalesce(project_id,''),coalesce(project_name,''),coalesce(target_key,''),
+       coalesce(run_id,''),coalesce(step_key,''),coalesce(product,''),coalesce(version_id,'')
 FROM totals LEFT JOIN page ON true ORDER BY page.at DESC,kind DESC,id DESC`
 
 func (s *Service) readAttention(ctx context.Context, env, user string, limit int, cursor attentionCursor) (OverviewAttention, error) {
@@ -149,7 +180,7 @@ func (s *Service) readAttention(ctx context.Context, env, user string, limit int
 		return out, err
 	}
 	defer tx.Rollback()
-	// Resolve membership once in the same snapshot as both sources. Each
+	// Resolve membership once in the same snapshot as the source rows. Each
 	// item needs the destination read permission AND the action permission.
 	access, err := iam.Evaluate(ctx, tx, iam.AuthzRequest{
 		SubjectID: user, EnvID: env, ScopeType: perm.ScopeEnvironment, Permission: perm.PermObserveMetricRead,
@@ -160,14 +191,20 @@ func (s *Service) readAttention(ctx context.Context, env, user string, limit int
 	grants := perm.EnvPermissionsForLevel(access.MemberLevel)
 	manifests := slices.Contains(grants, perm.PermConfigFileRead) && slices.Contains(grants, perm.PermConfigFileWrite)
 	removals := slices.Contains(grants, perm.PermDeliveryProjectRead) && slices.Contains(grants, perm.PermDeliveryProjectExecute)
-	if !manifests && !removals {
+	checkpoints := slices.Contains(grants, perm.PermFlowWorkflowRead) && slices.Contains(grants, perm.PermFlowWorkflowExecute)
+	if !manifests && !removals && !checkpoints {
 		return out, nil
 	}
 	var before *time.Time
 	if !cursor.At.IsZero() {
 		before = &cursor.At
 	}
-	rows, err := tx.QueryContext(ctx, attentionSQL, env, manifests, removals, before, cursor.Type, cursor.ID, limit+1)
+	var maxAge *int64
+	if s.PrecheckMaxAge != nil {
+		us := s.PrecheckMaxAge().Microseconds()
+		maxAge = &us
+	}
+	rows, err := tx.QueryContext(ctx, attentionSQL, env, manifests, removals, before, cursor.Type, cursor.ID, limit+1, checkpoints, maxAge)
 	if err != nil {
 		return out, err
 	}
@@ -178,10 +215,10 @@ func (s *Service) readAttention(ctx context.Context, env, user string, limit int
 		var id string
 		var x AttentionItem
 		counts := &out.CountsByType
-		if err := rows.Scan(&counts.ManifestRevision, &counts.ManualRemoval, &at, &x.Type, &id, &x.ServiceName, &x.Revision, &x.ProjectID, &x.ProjectName, &x.TargetKey); err != nil {
+		if err := rows.Scan(&counts.ManifestRevision, &counts.ManualRemoval, &counts.WorkflowCheckpoint, &counts.PrecheckExpired, &at, &x.Type, &id, &x.ServiceName, &x.Revision, &x.ProjectID, &x.ProjectName, &x.TargetKey, &x.RunID, &x.StepKey, &x.Product, &x.VersionID); err != nil {
 			return out, err
 		}
-		out.Total = counts.ManifestRevision + counts.ManualRemoval
+		out.Total = counts.ManifestRevision + counts.ManualRemoval + counts.WorkflowCheckpoint + counts.PrecheckExpired
 		// An empty page retains the overall counts via the left join.
 		if !at.Valid {
 			continue
@@ -193,6 +230,15 @@ func (s *Service) readAttention(ctx context.Context, env, user string, limit int
 		x.At = at.Time.UTC()
 		x.Key = x.Type + ":" + id
 		switch x.Type {
+		case checkpointAttention:
+			x.SourceLabel = "编排运行"
+			x.StatusLabel = "待通过"
+			x.Title = fmt.Sprintf("请确认编排运行「%s」的检查点「%s」", x.RunID, x.StepKey)
+		case expiredAttention:
+			x.PrecheckID = id
+			x.SourceLabel = "部署前预检"
+			x.StatusLabel = "已过期"
+			x.Title = fmt.Sprintf("「%s」版本「%s」的预检已过期", x.Product, x.VersionID)
 		case manifestAttention:
 			x.RevisionID = id
 			x.SourceLabel = "容器清单"
