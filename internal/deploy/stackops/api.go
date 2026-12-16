@@ -13,9 +13,7 @@ import (
 	deploy "hiops/internal/deploy/contract"
 	"hiops/internal/exec"
 	"hiops/internal/httpx"
-
 	"hiops/internal/iam/perm"
-	"hiops/internal/observe"
 	"hiops/internal/ops"
 	"hiops/internal/release"
 	"hiops/internal/store"
@@ -111,45 +109,6 @@ func (s *Service) saveTemplateStackOps(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, saved)
 }
 
-func (s *Service) getStackOpsView(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
-		return
-	}
-	project := r.PathValue("project")
-	stackID := strings.TrimSpace(r.PathValue("stackId"))
-	scoped, cleanup, err := s.OpenEnvScope(r.Context(), project)
-	if err != nil {
-		httpx.RespondReleaseError(w, err)
-		return
-	}
-	defer cleanup()
-	tx, err := scoped.DB.BeginTx(r.Context(), &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "读取堆栈运维视图失败")
-		return
-	}
-	defer tx.Rollback()
-	stack, cfg, err := s.ResolveStackOpsForStack(r.Context(), tx, scoped.AppID, stackID)
-	if err != nil {
-		httpx.Fail(w, http.StatusNotFound, err.Error())
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"stackId":            stackID,
-		"hostName":           stack["hostName"],
-		"hostIp":             stack["hostIp"],
-		"runningStatus":      stack["runningStatus"],
-		"serviceStatus":      stack["serviceStatus"],
-		"lastStatusCheckAt":  stack["lastStatusCheckAt"],
-		"statusCheckResults": stack["statusCheckResults"],
-		"templateId":         cfg.TemplateID,
-		"templateVersion":    cfg.TemplateVersion,
-		"hasNewerOpsConfig":  cfg.HasNewerOpsConfig,
-		"commands":           cfg.Commands,
-		"statusChecks":       cfg.StatusChecks,
-	})
-}
-
 func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.ProjectAuth(w, r, "operator")
 	if !ok {
@@ -185,11 +144,21 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	app := scoped.AppID
-	stack, cfg, err := s.ResolveStackOpsForStack(r.Context(), tx, app, stackID)
-	if err != nil {
-		httpx.Fail(w, http.StatusNotFound, err.Error())
+	scope := s.scope(r, app, actor.ID, body.ConfirmEnvironment)
+	if err = scope.Authorize(r.Context(), tx, true); err != nil {
+		statusError(w, err)
 		return
 	}
+	bound, err := scope.Read(r.Context(), tx, true)
+	if err != nil {
+		statusError(w, err)
+		return
+	}
+	if !bound.Legacy || bound.Config.TemplateVersion == "" {
+		httpx.Fail(w, 409, "原运维命令需要单个已绑定版本的成员")
+		return
+	}
+	stack, cfg := map[string]any(bound.Doc), bound.Config
 	var chosen *deploy.StackOpsCommand
 	for i := range cfg.Commands {
 		if cfg.Commands[i].CommandName == commandName {
@@ -281,64 +250,6 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 		"stackId":     stackID,
 		"commandName": commandName,
 		"receipt":     receipt,
-	})
-}
-
-func (s *Service) triggerStackOpsStatusCheck(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
-	if !ok {
-		return
-	}
-	project := r.PathValue("project")
-	stackID := strings.TrimSpace(r.PathValue("stackId"))
-	scoped, cleanup, err := s.OpenEnvScope(r.Context(), project)
-	if err != nil {
-		httpx.RespondReleaseError(w, err)
-		return
-	}
-	defer cleanup()
-	rtx, err := scoped.DB.BeginTx(r.Context(), &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "读取堆栈状态检查配置失败")
-		return
-	}
-	app := scoped.AppID
-	stack, cfg, err := s.ResolveStackOpsForStack(r.Context(), rtx, app, stackID)
-	_ = rtx.Rollback()
-	if err != nil {
-		httpx.Fail(w, http.StatusNotFound, err.Error())
-		return
-	}
-	if len(cfg.StatusChecks) == 0 {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "这个模板没有配置状态检查")
-		return
-	}
-	hostName, _ := stack["hostName"].(string)
-	hostIP, _ := stack["hostIp"].(string)
-	results, verdict, err := scoped.Service.RunStackOpsChecks(r.Context(), app, actor.ID, stackID, hostName, hostIP, cfg.StatusChecks)
-	if err != nil {
-		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
-		return
-	}
-	wtx, err := scoped.DB.BeginTx(r.Context(), nil)
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "保存堆栈状态检查结果失败")
-		return
-	}
-	defer wtx.Rollback()
-	if err := s.UpdateStackCheckResultTx(r.Context(), wtx, app, stackID, verdict, results); err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "更新堆栈状态失败")
-		return
-	}
-	if err := wtx.Commit(); err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "提交堆栈状态检查结果失败")
-		return
-	}
-	_ = s.AuditPlatformEvent(r.Context(), project, actor.ID, "deploy.stack.status.check", stackID)
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"stackId": stackID,
-		"verdict": verdict,
-		"results": results,
 	})
 }
 
@@ -450,58 +361,4 @@ func (s *Service) readStackCommandStateTx(ctx context.Context, tx *sql.Tx, jobID
 		out.Status = "fail"
 	}
 	return out, nil
-}
-
-func (s *Service) RunStackOpsChecks(ctx context.Context, app, actor, stackID, hostName, address string, checks []deploy.StackOpsCheck) ([]observe.CheckResult, string, error) {
-	env := s.LegacyProject()
-	platformDB := s.controlDB()
-	allResults := make([]observe.CheckResult, 0, len(checks))
-	verdicts := make([]string, 0, len(checks))
-	for _, chk := range checks {
-		cfg := chk.Config
-		if len(cfg.TargetHosts) == 0 && strings.TrimSpace(hostName) != "" {
-			cfg.TargetHosts = []string{hostName}
-		}
-		timeout := chk.TimeoutSeconds
-		if timeout <= 0 {
-			timeout = 15
-		}
-		def := observe.CheckDefinition{
-			ID:                   chk.ID,
-			ProjectID:            env,
-			Name:                 chk.Name,
-			ScopeType:            observe.ScopeStack,
-			ScopeID:              chk.TemplateID,
-			CheckType:            chk.CheckType,
-			Executor:             observe.ExecutorNode,
-			Config:               cfg,
-			TimeoutSeconds:       timeout,
-			Attempts:             1,
-			IntervalSeconds:      1,
-			PassThresholdPercent: 100,
-			Status:               observe.CheckStatusActive,
-		}
-		cfgJSON, _ := json.Marshal(def.Config)
-		if _, err := platformDB.ExecContext(ctx, `INSERT INTO observe_checks
- (id,project_id,scope_type,scope_id,stage,name,check_type,executor,status,config,startup_delay_seconds,attempts,interval_seconds,timeout_seconds,pass_threshold_percent,period_seconds,alert_after_failures,created_by,updated_by)
- VALUES($1,$2,'stack',$3,'',$4,$5,'node','active',$6::jsonb,0,1,1,$7,100,0,3,$8,$8)
- ON CONFLICT (id) DO UPDATE SET
-  name=EXCLUDED.name,
-  check_type=EXCLUDED.check_type,
-  config=EXCLUDED.config,
-  timeout_seconds=EXCLUDED.timeout_seconds,
-  updated_by=EXCLUDED.updated_by,
-  updated_at=now()`,
-			def.ID, env, def.ScopeID, def.Name, def.CheckType, string(cfgJSON), def.TimeoutSeconds, actor); err != nil {
-			return nil, observe.VerdictFailed, err
-		}
-		run, err := s.RunNodeServiceCheck(ctx, env, actor, def, cfg.TargetHosts, observe.TriggerStack, stackID)
-		if err != nil {
-			return nil, observe.VerdictFailed, err
-		}
-		allResults = append(allResults, run.Results...)
-		verdicts = append(verdicts, run.Status)
-	}
-	eval := observe.EvaluateRun(verdicts, 100)
-	return allResults, eval.Verdict, nil
 }

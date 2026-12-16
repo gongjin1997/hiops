@@ -4,7 +4,7 @@ import type {
   ComponentUpdate, ComponentVersion, TemplateParam as WireParam, TemplateStep as WireStep,
 } from "@/api/schema";
 import { useQuery } from "@tanstack/react-query";
-import { api, enc, itemsOf, newIdempotencyKey } from "@/lib/request/client";
+import { api, enc, itemsOf, newIdempotencyKey, request } from "@/lib/request/client";
 import { envApi, useCurrentEnvironment } from "@/lib/env";
 import V from "./versions/messages.json";
 import type { Draft } from "./versions/requests";
@@ -185,12 +185,18 @@ export interface StackOpsView {
   runningStatus?: string;
   serviceStatus?: string;
   lastStatusCheckAt?: string | null;
+  bindingState?: string;
+  checkState?: string;
+  checkBinding?: string;
+  checkSequence?: number;
+  commandExecutionAvailable?: boolean;
+  members?: {memberId:string;hostName:string}[];
   statusCheckResults?: unknown[];
   templateId?: string;
   templateVersion?: string;
   hasNewerOpsConfig?: boolean;
-  commands: StackOpsCommand[];
-  statusChecks: StackOpsCheck[];
+  commands: Pick<StackOpsCommand, "id" | "commandName" | "scriptStatus">[];
+  statusChecks: Pick<StackOpsCheck, "id" | "name" | "checkType" | "timeoutSeconds">[];
 }
 
 export interface RegisteredScriptOption {
@@ -362,16 +368,14 @@ export const executeStackAction = (
   body: { stepId?: string; rationale?: string; confirmEnvironment?: string } = {},
 ) => api.post<DeployStack>(envApi(env, `/deploy/stacks/${enc(id)}/actions/${action}`), body, { idempotencyKey: newIdempotencyKey() });
 
-export const useStackOps = (env: string, stackId: string | undefined, enabled: boolean) =>
-  useQuery({
-    queryKey: useAppKey(env, appsKeys.stackOps(env, stackId ?? "")),
-    queryFn: () => api.get<StackOpsView>(envApi(env, `/deploy/stacks/${enc(stackId ?? "")}/ops`)),
-    enabled: enabled && !!stackId,
-    retry: false,
-  });
+export const readStackOps = (env: string, stackId: string, signal: AbortSignal) =>
+  api.get<StackOpsView>(envApi(env, `/deploy/stacks/${enc(stackId)}/ops`),
+    { signal, expectedStatus: 200, get skipAuthRedirect() { return signal.aborted; } });
 
 export const runStackOpsCommand = (env: string, stackId: string, commandName: string, body: { confirmEnvironment?: string } = {}) =>
   api.post<Record<string, unknown>>(envApi(env, `/deploy/stacks/${enc(stackId)}/ops/commands/${enc(commandName)}/run`), body);
 
-export const triggerStackOpsStatusCheck = (env: string, stackId: string) =>
-  api.post<Record<string, unknown>>(envApi(env, `/deploy/stacks/${enc(stackId)}/ops/status/check`), {});
+export const triggerStackOpsStatusCheck = (env: string, stackId: string,
+  body: {expectedBinding:string;expectedCheckSequence:number;confirmEnvironment?:string}, signal: AbortSignal) =>
+  request<Record<string, unknown>>("POST", envApi(env, `/deploy/stacks/${enc(stackId)}/ops/status/check`),
+    { body, signal, expectedStatus: 200, get skipAuthRedirect() { return signal.aborted; } });

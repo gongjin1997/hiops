@@ -14,6 +14,7 @@ import (
 	"hiops/internal/agentproto"
 	"hiops/internal/deploy"
 	"hiops/internal/deploy/contract"
+	depstack "hiops/internal/deploy/stack"
 	execpkg "hiops/internal/exec"
 	"hiops/internal/httpx"
 	"hiops/internal/observe"
@@ -998,9 +999,23 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 		return observe.CheckRun{}, err
 	}
 	defer tx.Rollback()
+	bound := depstack.ActiveCheck(ctx)
+	if bound != nil {
+		if triggerType != observe.TriggerStack {
+			return observe.CheckRun{}, depstack.ErrCheckChanged
+		}
+		if err = store.LockReleaseProject(ctx, tx, project); err != nil {
+			return observe.CheckRun{}, err
+		}
+	}
 	targets, err := s.ResolveNodeCheckTargets(ctx, tx, project, hosts, nil)
 	if err != nil {
 		return observe.CheckRun{}, &observe.CheckValidationError{Message: err.Error()}
+	}
+	if bound != nil {
+		if err = bound.PrepareDispatch(ctx, tx, project, s.LegacyAppID(), actor, triggerRef, def, targets); err != nil {
+			return observe.CheckRun{}, err
+		}
 	}
 	spec, scriptContent, err := s.BuildServiceCheckWork(ctx, tx, s.LegacyAppID(), def)
 	if err != nil {
@@ -1018,8 +1033,23 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 	if err != nil {
 		return observe.CheckRun{}, err
 	}
-	if err = tx.Commit(); err != nil {
-		return observe.CheckRun{}, err
+	needsClose := false
+	if bound == nil {
+		if err = tx.Commit(); err != nil {
+			return observe.CheckRun{}, err
+		}
+	} else {
+		// A failed first handoff rolls back the run. On interruption after
+		// handoff, do not leave the accepted observation permanently running.
+		defer func() {
+			if !needsClose {
+				return
+			}
+			detached, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			_, _ = s.DB.ExecContext(detached, `UPDATE observe_check_runs SET status='failed',finished_at=clock_timestamp(),
+            summary='堆栈检查结果未确认' WHERE project_id=$1 AND id=$2 AND status='running'`, project, run.ID)
+		}()
 	}
 
 	attempts := def.Attempts
@@ -1036,9 +1066,12 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 			case <-timer.C:
 			}
 		}
-		qTx, err := s.DB.BeginTx(ctx, nil)
-		if err != nil {
-			return observe.CheckRun{}, err
+		qTx := tx
+		if bound == nil {
+			qTx, err = s.DB.BeginTx(ctx, nil)
+			if err != nil {
+				return observe.CheckRun{}, err
+			}
 		}
 		dispatchedJobs, immediateResults, qErr := s.DispatchNodeServiceCheckTx(ctx, qTx, project, s.LegacyAppID(), actor, run.ID, def, spec, scriptContent, targets, attempt)
 		if qErr != nil {
@@ -1049,6 +1082,7 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 			return observe.CheckRun{}, err
 		}
 
+		needsClose = bound != nil
 		attemptResults := append([]observe.CheckResult{}, immediateResults...)
 		if len(dispatchedJobs) > 0 {
 			waitLimit := time.Duration(def.TimeoutSeconds+10) * time.Second
@@ -1110,6 +1144,12 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 			}
 		}
 
+		if bound != nil {
+			for i := range attemptResults {
+				attemptResults[i].Message = ""
+				attemptResults[i].Detail = nil
+			}
+		}
 		wTx, err := s.DB.BeginTx(ctx, nil)
 		if err != nil {
 			return observe.CheckRun{}, err
@@ -1132,7 +1172,11 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 	if err != nil {
 		return observe.CheckRun{}, err
 	}
-	return finalRun, fTx.Commit()
+	err = fTx.Commit()
+	if err == nil {
+		needsClose = false
+	}
+	return finalRun, err
 }
 
 func (s *Service) advanceEngineeringCheck(ctx context.Context, tx *sql.Tx, i engineeringItem, state, message string) error {

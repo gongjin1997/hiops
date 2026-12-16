@@ -20,6 +20,7 @@ import (
 	"hiops/internal/deploy/api/sqlfiles"
 	"hiops/internal/deploy/api/stackparams"
 	"hiops/internal/deploy/api/templateusage"
+	"hiops/internal/deploy/stack"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
@@ -1129,7 +1130,8 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleGetStack(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	actor, ok := s.ProjectAuth(w, r, "viewer")
+	if !ok {
 		return
 	}
 	envID, id := r.PathValue("project"), r.PathValue("id")
@@ -1140,7 +1142,11 @@ func (s *Service) handleGetStack(w http.ResponseWriter, r *http.Request) {
 	}
 	var raw []byte
 	if err := envDB.QueryRowContext(r.Context(), `SELECT payload FROM deploy_stacks WHERE family='dp_stack_v1' AND id=$1`, id).Scan(&raw); err != nil {
-		httpx.Fail(w, http.StatusNotFound, "部署堆栈不存在")
+		if errors.Is(err, sql.ErrNoRows) {
+			readLegacyStackDetail(w, r, envDB, stack.CheckScope{Request: r, Env: envID, App: appID, ID: id, Actor: actor.ID})
+		} else {
+			httpx.InternalError(w, err)
+		}
 		return
 	}
 	var st StackRecord
@@ -1156,6 +1162,42 @@ func (s *Service) handleGetStack(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, st)
+}
+
+// Only a missing v1 row reaches this read. The ops snapshot also checks
+// for a newly created v1 record, so a collision cannot bind an old member.
+func readLegacyStackDetail(w http.ResponseWriter, r *http.Request, db *sql.DB, scope stack.CheckScope) {
+	w.Header().Set("Cache-Control", "no-store")
+	ctx := r.Context()
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	defer tx.Rollback()
+	if err = scope.Authorize(ctx, tx, false); err != nil {
+		if errors.Is(err, stack.ErrCheckDenied) {
+			httpx.Fail(w, http.StatusForbidden, stack.ErrCheckDenied.Error())
+		} else {
+			httpx.InternalError(w, err)
+		}
+		return
+	}
+	b, err := scope.Read(ctx, tx, false)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) && !errors.Is(err, stack.ErrCheckChanged) && !errors.Is(err, stack.ErrCheckConfig) {
+		httpx.InternalError(w, err)
+		return
+	}
+	if err != nil || !b.Legacy || b.Binding == "" || len(b.Members) != 1 || b.Members[0].MemberID != scope.ID ||
+		b.Config.TemplateID == "" || b.Config.TemplateVersion == "" ||
+		!templateDoc(b.Doc).matches(scope.ID, "id") || !templateDoc(b.Doc).matches(b.Config.TemplateID, "templateId") ||
+		!templateDoc(b.Doc).matches(b.Config.TemplateVersion, "templateVersion") {
+		httpx.Fail(w, http.StatusNotFound, "部署堆栈不存在")
+		return
+	}
+	// The legacy member has no kernel run. Never expose its stored document.
+	httpx.WriteJSON(w, http.StatusOK, StackRecord{ID: scope.ID, Name: scope.ID, Status: "unknown",
+		TemplateID: b.Config.TemplateID, TemplateVersion: b.Config.TemplateVersion})
 }
 
 func (s *Service) handleGetStackLogs(w http.ResponseWriter, r *http.Request) {

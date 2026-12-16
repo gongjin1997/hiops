@@ -86,6 +86,18 @@ func (s Service) saveStackGroup(r *http.Request, in contract.Document) (contract
 	} else if err != nil {
 		return contract.Reply{}, err
 	}
+	if version := in.String("amVersion"); version != "" && sourceJob == "" {
+		if group.String("amVersion") != "" && group.String("amVersion") != version || group.String("appModelId") != "" && group.String("appModelId") != templateID {
+			return contract.Reply{}, contract.ModelError("不能改变堆栈组的部署版本")
+		}
+		if err = pinLegacyVersion(ctx, tx, s.ParameterEnvironment, app, templateID, version); err != nil {
+			return contract.Reply{}, err
+		}
+		group["amVersion"] = version
+	}
+	if group.String("amVersion") != "" && group.String("appModelId") != "" && group.String("appModelId") != templateID {
+		return contract.Reply{}, contract.ModelError("不能改变堆栈组的应用模板")
+	}
 	for _, member := range members {
 		if sourceJob != "" && sourceJob == member {
 			continue
@@ -170,6 +182,26 @@ func (s Service) saveStack(r *http.Request, in contract.Document) (contract.Repl
 	}
 	if err != nil {
 		return contract.Reply{}, err
+	}
+	if !modelOrigin {
+		tpl, v := target.String("appModelId"), target.String("amVersion")
+		if v == "" {
+			v = stack.String("amVersion")
+		}
+		if v == "" {
+			v = in.String("amVersion")
+		}
+		if v != "" {
+			for _, d := range []contract.Document{in, stack} {
+				if d.String("appModelId") != "" && d.String("appModelId") != tpl || d.String("amVersion") != "" && d.String("amVersion") != v {
+					return contract.Reply{}, contract.ModelError("成员所属模板或版本与堆栈组不符")
+				}
+			}
+			if err = pinLegacyVersion(ctx, tx, s.ParameterEnvironment, app, tpl, v); err != nil {
+				return contract.Reply{}, err
+			}
+			stack["appModelId"], stack["amVersion"] = tpl, v
+		}
 	}
 	if err := checkStackEndpoint(ctx, tx, app, id, in.String("hostIp"), in.String("port")); err != nil {
 		return contract.Reply{}, err
@@ -368,6 +400,7 @@ func (s Service) listStacks(r *http.Request, in contract.Document, family, idKey
 	}
 	if family == contract.StackDataFamily {
 		for _, row := range docs {
+			delete(row, "opsCheck")
 			delete(row, "stackConfigPendingId")
 			delete(row, "stackStatusPendingId")
 			delete(row, "stackStatusPrevious")

@@ -913,3 +913,68 @@ func (s templateWriter) persist(w http.ResponseWriter, r *http.Request, tx *sql.
 		httpx.WriteJSON(w, status, snap.TemplateRecord)
 	}
 }
+
+// StackOpsMemberSteps reads the exact creation revision, including a
+// same-version edit archived by the template writer. Only a full, unique
+// host parameter used by a registered script identifies a member group.
+func StackOpsMemberSteps(ctx context.Context, tx *sql.Tx, env, app, id, version, revision string) (string, map[string][2]string, error) {
+	scope := templateScope{env, app}
+	h, err := scope.history(ctx, tx, id, false)
+	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, errScope) || errors.Is(err, errHistory) {
+		return "", nil, nil
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	x, err := h.selectVersion(version)
+	if err != nil || revision == "" || version == "" {
+		return "", nil, nil
+	}
+	if x.Revision != revision {
+		doc, ok := h.archived[revision].(map[string]any)
+		if !ok {
+			return "", nil, nil
+		}
+		x, err = scope.snapshot(id, doc, h.parent)
+		if err != nil || x.Version != version || x.Revision != revision {
+			return "", nil, nil
+		}
+	}
+	if x.storedApp != app || x.ReadOnly || x.SourceVersionID != "" {
+		return "", nil, nil
+	}
+	host := ""
+	for _, p := range x.Parameters {
+		if p.Type != ParamTypeHost {
+			continue
+		}
+		if host != "" || p.Key == "" || p.Sensitive {
+			return "", nil, nil
+		}
+		host = p.Key
+	}
+	if host == "" {
+		return "", nil, nil
+	}
+	steps := map[string][2]string{}
+	for i, st := range x.Steps {
+		if st.Disable || st.Type != "script" {
+			continue
+		}
+		ref, provided, ok := contract.FormatHostParamValue(st.Config["hosts"])
+		if !ok || !provided || ref != "${"+host+"}" {
+			continue
+		}
+		id, _ := st.Config["scriptId"].(string)
+		digest, _ := st.Config["scriptDigest"].(string)
+		if id == "" || len(st.inputErrors) > 0 || st.Config["scriptContent"] != nil && st.Config["scriptContent"] != "" {
+			continue
+		}
+		key := stepKey(st, i)
+		if _, dup := steps[key]; dup {
+			return "", nil, nil
+		}
+		steps[key] = [2]string{id, strings.ToLower(digest)}
+	}
+	return host, steps, nil
+}

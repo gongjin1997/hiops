@@ -1,7 +1,7 @@
 // 部署模板编辑器（DESIGN.md 7.4，P6）：基础信息、步骤编排器、模板参数（含批量粘贴）、堆栈运维配置（命令 + 状态检查）。
 // 基础信息页两栏（D25）：右边是模板概况（步骤、参数、运维的数量，缺执行条件的步骤）和接下来要做的事，点一下就切到对应页签。
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { useNavigate, useParams, useSearchParams } from "react-router";
 import { App as AntdApp, Button, Form, Input, Skeleton } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
@@ -79,7 +79,12 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
   const confirm = useConfirm();
   const stepTypes = useStepTypes(env);
 
-  const [tab, setTab] = useState("basic");
+  const route = useParams();
+  const [search] = useSearchParams();
+  const [tab, setTab] = useState(() => {
+    const tabs = search.getAll("tab");
+    return route.version && !route.revision && !search.has("revision") && tabs.length === 1 && tabs[0] === "ops" ? "ops" : "basic";
+  });
   const [name, setName] = useState("");
   const [version, setVersion] = useState("1.0.0");
   const [description, setDescription] = useState("");

@@ -65,7 +65,7 @@ func invalidateChangedStackStatus(stack, next contract.Document) {
 	}
 }
 
-func (s Service) deployStackStatus(r *http.Request, app, actor, stack string) (contract.Reply, error) {
+func (s Service) deployStackStatus(r *http.Request, app, actor, stack string, scope CheckScope) (contract.Reply, error) {
 	if s.StackStatus.Queue == nil {
 		return contract.Reply{}, contract.ModelError("当前环境未登记原生堆栈状态检查")
 	}
@@ -75,6 +75,15 @@ func (s Service) deployStackStatus(r *http.Request, app, actor, stack string) (c
 		return contract.Reply{}, err
 	}
 	defer tx.Rollback()
+	if err = scope.Authorize(ctx, tx, true); err != nil {
+		return contract.Reply{}, contract.ModelError("请核对环境确认和检查权限")
+	}
+	// A check set saved while this request was waiting must not be
+	// bypassed through the native fallback.
+	_, cfg, err := ResolveStackOpsForStackTx(ctx, tx, app, stack)
+	if err != nil || len(cfg.StatusChecks) != 0 {
+		return contract.Reply{}, contract.ModelError("堆栈检查配置或归属已变更")
+	}
 	request, err := ReadStackStatusTarget(ctx, tx, app, stack)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

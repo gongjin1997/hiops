@@ -40,6 +40,7 @@ type Service struct {
 	RunNodeServiceCheck func(ctx context.Context, project, actor string, def observe.CheckDefinition, targetHosts []string, triggerType, triggerRef string) (observe.CheckRun, error)
 	AuditPlatformEvent  func(ctx context.Context, project, actor, action, target string) error
 
+	SelectMemberSteps        func(context.Context, *sql.Tx, string, string, string, string, string) (string, map[string][2]string, error)
 	GetTemplateStackOpsTx    func(ctx context.Context, tx *sql.Tx, app, templateID, version string) (deploy.StackOpsConfig, error)
 	SaveTemplateStackOpsTx   func(ctx context.Context, tx *sql.Tx, app, templateID, version, actor string, commands []deploy.StackOpsCommand, checks []deploy.StackOpsCheck) (deploy.StackOpsConfig, error)
 	ResolveStackOpsForStack  func(ctx context.Context, tx *sql.Tx, app, stackID string) (map[string]any, deploy.StackOpsConfig, error)

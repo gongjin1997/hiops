@@ -927,6 +927,7 @@ func (s *Server) StackOpsService() *stackops.Service {
 		QueueIACBasicJob:       transport.QueueIACBasicJob,
 		RunNodeServiceCheck:    s.runNodeServiceCheck,
 		AuditPlatformEvent:     s.auditPlatformEvent,
+		SelectMemberSteps:      deployapi.StackOpsMemberSteps,
 		GetTemplateStackOpsTx:  depstack.GetTemplateStackOpsTx,
 		SaveTemplateStackOpsTx: depstack.SaveTemplateStackOpsTx,
 		ResolveStackOpsForStack: func(ctx context.Context, tx *sql.Tx, app, stackID string) (map[string]any, contract.StackOpsConfig, error) {

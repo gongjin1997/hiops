@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/deploy/contract"
+	"hiops/internal/deploy/runconfig"
 	"hiops/internal/observe"
 )
 
@@ -140,8 +141,8 @@ func GetTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, tem
 		if err := chkRows.Scan(&item.ID, &item.Name, &item.CheckType, &rawCfg, &item.TimeoutSeconds, &updatedAt); err != nil {
 			return cfg, err
 		}
-		if len(rawCfg) > 0 {
-			_ = json.Unmarshal(rawCfg, &item.Config)
+		if len(rawCfg) == 0 || json.Unmarshal(rawCfg, &item.Config) != nil {
+			return cfg, ErrCheckConfig
 		}
 		item.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)
 		cfg.StatusChecks = append(cfg.StatusChecks, item)
@@ -328,37 +329,65 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, te
 
 // ResolveStackTemplateIdentityTx returns the template ID and version pinned by a stack.
 func ResolveStackTemplateIdentityTx(ctx context.Context, tx *sql.Tx, app string, stack contract.Document) (templateID, templateVersion string, err error) {
-	templateID = strings.TrimSpace(stack.String("appModelId"))
-	templateVersion = strings.TrimSpace(stack.String("amVersion"))
-	if templateID == "" {
-		groupID := strings.TrimSpace(stack.String("groupId"))
-		if groupID != "" {
-			group, gerr := contract.FindDocument(ctx, tx, contract.StackGroupFamily, groupID, "groupId", app, false)
-			if gerr != nil && !errors.Is(gerr, sql.ErrNoRows) {
-				return "", "", gerr
+	return stackTemplateIdentity(ctx, tx, "", app, stack)
+}
+
+func stackTemplateIdentity(ctx context.Context, tx *sql.Tx, env, app string, stack contract.Document) (templateID, templateVersion string, err error) {
+	templateID, templateVersion = stack.String("appModelId"), stack.String("amVersion")
+	if groupID := stack.String("groupId"); groupID != "" {
+		group, e := contract.FindDocument(ctx, tx, contract.StackGroupFamily, groupID, "groupId", app, false)
+		if e != nil {
+			return "", "", e
+		}
+		owner, version := group.String("appModelId"), group.String("amVersion")
+		if env != "" && !sameScope(group, env, app) || owner == "" || templateID != "" && owner != templateID || version != "" && templateVersion != "" && version != templateVersion {
+			return "", "", sql.ErrNoRows
+		}
+		templateID = owner
+		if templateVersion == "" {
+			templateVersion = version
+		}
+		if job := stack.String("modelJobId"); job != "" {
+			o := ModelStackOrigin{App: app, Actor: stack.String("createBy"), Job: job, Task: stack.String("modelTaskId"), Model: owner}
+			logID := stack.String("modelHostLogId")
+			if logID == "" || o.groupID() != groupID || !o.owns(group) || stack.String("modelGroupId") != groupID ||
+				stack.String("stackId") != contract.ResourceNetworkID("model-stack-host-v1", groupID, logID)[:32] {
+				return "", "", sql.ErrNoRows
 			}
-			if group != nil {
-				templateID = strings.TrimSpace(group.String("appModelId"))
-				if templateVersion == "" {
-					templateVersion = strings.TrimSpace(group.String("amVersion"))
+			original, e := contract.FindDocument(ctx, tx, contract.ModelJobFamily, job, "jobId", app, false)
+			if e != nil {
+				return "", "", e
+			}
+			list, _ := group["appStackId"].([]any)
+			if env != "" && !sameScope(original, env, app) || original.String("amId") != owner || original.String("createBy") != o.Actor || !o.owns(stack) ||
+				len(list) != 1 || list[0] != job || !runconfig.ModelTaskMember(original, o.Task, contract.CatalogStepType) {
+				return "", "", sql.ErrNoRows
+			}
+			if v := original.String("amVersion"); v != "" {
+				if templateVersion != "" && v != templateVersion {
+					return "", "", sql.ErrNoRows
+				}
+				templateVersion = v
+			}
+		} else {
+			members, _ := group["appStackId"].([]any)
+			matches := 0
+			for _, member := range members {
+				if member == stack.String("stackId") {
+					matches++
 				}
 			}
+			if matches != 1 || group.String("modelJobId") != "" {
+				return "", "", sql.ErrNoRows
+			}
 		}
 	}
-	if templateID != "" && templateVersion == "" {
-		model, merr := contract.FindDocument(ctx, tx, contract.ModelFamily, templateID, "amId", app, true)
-		if merr != nil && !errors.Is(merr, sql.ErrNoRows) {
-			return "", "", merr
-		}
-		if model != nil {
-			templateVersion = strings.TrimSpace(model.String("amVersion"))
-		}
-	}
+	// Missing version evidence must not follow a moving template head.
 	return templateID, templateVersion, nil
 }
 
 // ResolveStackOpsForStackTx loads the stack's pinned template version ops config
-// (falling back to template_version=” when unversioned) and flags whether a
+// without crossing to an unversioned configuration. Also flags whether a
 // newer template version has updated ops config.
 func ResolveStackOpsForStackTx(ctx context.Context, tx *sql.Tx, app, stackID string) (contract.Document, contract.StackOpsConfig, error) {
 	stack, err := contract.FindDocument(ctx, tx, contract.StackDataFamily, stackID, "stackId", app, false)
@@ -372,21 +401,12 @@ func ResolveStackOpsForStackTx(ctx context.Context, tx *sql.Tx, app, stackID str
 	if err != nil {
 		return nil, contract.StackOpsConfig{}, err
 	}
-	if templateID == "" {
-		return stack, contract.StackOpsConfig{Commands: []contract.StackOpsCommand{}, StatusChecks: []contract.StackOpsCheck{}}, nil
+	if templateID == "" || templateVersion == "" {
+		return stack, contract.StackOpsConfig{TemplateID: templateID, Commands: []contract.StackOpsCommand{}, StatusChecks: []contract.StackOpsCheck{}}, nil
 	}
 	cfg, err := GetTemplateStackOpsTx(ctx, tx, app, templateID, templateVersion)
 	if err != nil {
 		return nil, contract.StackOpsConfig{}, err
-	}
-	if len(cfg.Commands) == 0 && len(cfg.StatusChecks) == 0 && templateVersion != "" {
-		fallback, err := GetTemplateStackOpsTx(ctx, tx, app, templateID, "")
-		if err != nil {
-			return nil, contract.StackOpsConfig{}, err
-		}
-		if len(fallback.Commands) > 0 || len(fallback.StatusChecks) > 0 {
-			cfg = fallback
-		}
 	}
 	if stackOpsTablesExist(ctx, tx) && templateVersion != "" {
 		var newer bool

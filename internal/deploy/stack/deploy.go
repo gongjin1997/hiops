@@ -28,20 +28,18 @@ func (s Service) deployStack(r *http.Request, in contract.Document) (contract.Re
 	// First check whether the stack's template defines a DB-configured stack ops command.
 	var dbCmd *contract.StackOpsCommand
 	var dbChecks []contract.StackOpsCheck
-	{
-		rtx, txErr := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-		if txErr == nil {
-			_, opsCfg, cfgErr := ResolveStackOpsForStackTx(ctx, rtx, app, stackID)
-			_ = rtx.Rollback()
-			if cfgErr == nil {
-				dbChecks = opsCfg.StatusChecks
-				for i := range opsCfg.Commands {
-					if opsCfg.Commands[i].CommandName == commandName {
-						c := opsCfg.Commands[i]
-						dbCmd = &c
-						break
-					}
-				}
+	rtx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return contract.Reply{}, err
+	}
+	_, opsCfg, cfgErr := ResolveStackOpsForStackTx(ctx, rtx, app, stackID)
+	_ = rtx.Rollback()
+	if cfgErr == nil {
+		dbChecks = opsCfg.StatusChecks
+		for i := range opsCfg.Commands {
+			if opsCfg.Commands[i].CommandName == commandName {
+				dbCmd = &opsCfg.Commands[i]
+				break
 			}
 		}
 	}
@@ -53,12 +51,19 @@ func (s Service) deployStack(r *http.Request, in contract.Document) (contract.Re
 
 	// Built-in or DB-configured status check.
 	if command != nil && stackStatusCommand(stack, command) {
-		if len(dbChecks) > 0 && s.StackCheckRunner != nil {
-			return s.runDBStackStatusChecks(r, app, actor, stack, dbChecks)
+		if cfgErr != nil {
+			return contract.Reply{}, contract.ModelError("无法核实堆栈成员归属")
+		}
+		scope := CheckScope{FromCatalog: true, Request: r, Env: s.ParameterEnvironment, App: app, ID: stackID, Actor: actor, Confirm: in.String("confirmEnvironment")}
+		if len(dbChecks) > 0 {
+			if s.StackCheckRunner == nil || opsCfg.TemplateVersion == "" {
+				return contract.Reply{}, contract.ModelError("堆栈检查版本未确认")
+			}
+			return s.runDBStackStatusChecks(r, scope)
 		}
 		switch in.String("pluginType") {
 		case "", "saltstack", "go":
-			return s.deployStackStatus(r, app, actor, stackID)
+			return s.deployStackStatus(r, app, actor, stackID, scope)
 		default:
 			return contract.Reply{}, contract.ModelError("内置堆栈检查类型无效")
 		}
@@ -75,45 +80,37 @@ func (s Service) deployStack(r *http.Request, in contract.Document) (contract.Re
 	return s.deployStackCommandUnified(r, app, actor, stack, commandName, dbCmd, command)
 }
 
-func (s Service) runDBStackStatusChecks(r *http.Request, app, actor string, stack contract.Document, checks []contract.StackOpsCheck) (contract.Reply, error) {
-	if s.StackCheckRunner == nil {
-		return contract.Reply{}, contract.ModelError("当前环境未配置堆栈状态检查执行器")
-	}
-	stackID := stack.String("stackId")
-	host := stack.String("hostName")
-	address := stack.String("hostIp")
-	results, verdict, err := s.StackCheckRunner(r.Context(), app, actor, stackID, host, address, checks)
+func (s Service) runDBStackStatusChecks(r *http.Request, scope CheckScope) (contract.Reply, error) {
+	b, err := scope.Start(r.Context(), s.DB, "", nil)
 	if err != nil {
-		return contract.Reply{}, err
+		return contract.Reply{}, contract.ModelError("请核对成员绑定、环境确认和检查权限")
 	}
+	results, _, runErr := s.StackCheckRunner(b.Context(r.Context()), b.App, b.Actor, b.ID, b.Doc.String("hostName"), b.Doc.String("hostIp"), b.Config.StatusChecks)
+	if err = b.Finish(r.Context(), s.DB, results, runErr); err != nil {
+		return contract.Reply{}, contract.ModelError("检查未完成或已有更新，请重新读取")
+	}
+	id := contract.UUID()
+	status := "fail"
+	if b.State.Verdict == "passed" {
+		status = "success"
+	}
+	log := contract.Document{"logId": id, "stackId": b.ID, "appId": b.App, "createBy": b.Actor, "createDate": time.Now().Format(contract.TimeFormat),
+		"hostName": b.Doc.String("hostName"), "port": b.Doc.String("port"), "exeType": CatalogStatusName, "status": status,
+		"serviceStatus": b.State.Verdict, "executor": stackUnifiedExecutor, "checkSequence": b.State.Sequence,
+		"execResult": []contract.Document{{"type": "check", "time": b.State.Finished, "text": b.State.Verdict, "msg": b.State.Verdict}}}
 	tx, err := s.LockWrites(r.Context())
 	if err != nil {
 		return contract.Reply{}, err
 	}
 	defer tx.Rollback()
-	if err := UpdateStackCheckResultTx(r.Context(), tx, app, stackID, verdict, results); err != nil {
+	if err = contract.SaveDocument(r.Context(), tx, contract.StackLogFamily, id, log); err != nil {
 		return contract.Reply{}, err
 	}
-	id := contract.UUID()
-	now := time.Now().Format(contract.TimeFormat)
-	status := "fail"
-	if verdict == "passed" {
-		status = "success"
-	}
-	log := contract.Document{
-		"logId": id, "stackId": stackID, "appId": app, "createBy": actor, "createDate": now,
-		"hostName": host, "hostIp": address, "port": stack.String("port"), "exeType": CatalogStatusName,
-		"status": status, "serviceStatus": verdict, "executor": stackUnifiedExecutor,
-		"execResult": []contract.Document{{"type": "check", "time": now, "text": verdict, "msg": verdict}},
-	}
-	if err := contract.SaveDocument(r.Context(), tx, contract.StackLogFamily, id, log); err != nil {
-		return contract.Reply{}, err
-	}
-	if err := tx.Commit(); err != nil {
+	if err = tx.Commit(); err != nil {
 		return contract.Reply{}, err
 	}
 	s.Record(r, "stack.status.check", id)
-	return contract.Reply{Code: "200", Fields: contract.Document{"jobId": id, "verdict": verdict, "results": results}}, nil
+	return contract.Reply{Code: "200", Fields: contract.Document{"jobId": id, "verdict": b.State.Verdict, "results": b.State.Results, "checkSequence": b.State.Sequence}}, nil
 }
 
 func (s Service) deployStackCommandUnified(r *http.Request, app, actor string, stack contract.Document, commandName string, dbCmd *contract.StackOpsCommand, legacyCmd contract.Document) (contract.Reply, error) {
