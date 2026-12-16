@@ -12,11 +12,11 @@ import { Descriptions, StatRow, StatTile } from "@/components/Info/Info";
 import { Notice } from "@/components/Notice/Notice";
 import { useConfirm } from "@/components/Overlay/Confirm";
 import { FormDrawer } from "@/components/Overlay/Forms";
-import { EmptyState } from "@/components/States/States";
+import { EmptyState, ForbiddenState } from "@/components/States/States";
 import { StatusDot } from "@/components/Status/Status";
 import { LocalTabs } from "@/components/Tabs/Tabs";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
-import { usePermissions } from "@/lib/auth";
+import { useMe, useNavigation, usePermissions } from "@/lib/auth";
 import { formatTime } from "@/lib/format";
 import { errorText, useAction } from "@/lib/query/action";
 import {
@@ -25,7 +25,6 @@ import {
   deleteSaltBinding,
   deleteSaltFile,
   deleteSaltMaster,
-  runInspection,
   saveSaltBinding,
   saveSaltFile,
   useHosts,
@@ -38,6 +37,8 @@ import {
   type SaltMaster,
 } from "../api";
 import { downloadCsv, isValidIpAddress, isValidSha256 } from "../util";
+import { canInspect, masterLimit, nodeLimit, useInspection } from "./inspection";
+import I from "./inspection.json";
 import s from "../assets.module.css";
 
 const S = msg.assets.nodes.salt;
@@ -429,19 +430,19 @@ function inspectionState(status: string) {
 }
 
 export function NodesInspectionSection({ env }: { env: string }) {
-  const [report, setReport] = useState<InspectReport | null>(null);
+  const nav = useNavigation(env);
+  const me = useMe();
+  const user = me.data?.user;
+  if (nav.isLoading || nav.isFetching || me.isLoading) return <Notice>{msg.common.loading}</Notice>;
+  if (me.error || nav.error || !user?.id || !canInspect(nav.data, env)) return <ForbiddenState description={I.denied} />;
+  return <Inspection key={JSON.stringify([env, user.id, user.subjectType])}
+    env={env} actor={user.id} subject={user.subjectType} />;
+}
+
+function Inspection({ env, actor, subject }: { env: string; actor: string; subject?: string }) {
   const [onlyBad, setOnlyBad] = useState(false);
-
-  const inspect = useAction(() => runInspection(env), {
-    errorToast: false,
-    onSuccess: (res) => {
-      if (res.envId !== env) return;
-      view.open("");
-      view.grid.onSelect(new Set());
-      setReport(res);
-    },
-  });
-
+  const inspect = useInspection(env, actor, subject);
+  const report = inspect.report;
   const nodeRows = (report?.nodeFindings ?? []).filter((n) => !onlyBad || n.status !== "online");
   const masterRows = report?.masterFindings ?? [];
   const view = useNodeView(nodeRows.map(row => row.nodeId));
@@ -455,11 +456,11 @@ export function NodesInspectionSection({ env }: { env: string }) {
   });
 
   const exportCsv = () => {
-    if (!report) return;
+    if (!report?.nodeFindings.length || !inspect.allowed()) return;
     downloadCsv(
       INS.exportFile,
       [INS.cols.name, INS.cols.address, INS.cols.target, INS.cols.status, INS.cols.detail],
-      report.nodeFindings.map((n) => [n.name, n.address, n.targetEnvironment, INS.status[n.status] ?? n.status, n.detail]),
+      report.nodeFindings.map((n) => [n.name, n.address, n.targetEnvironment, INS.status[n.status] ?? I.unknown, n.detail]),
     );
   };
 
@@ -467,33 +468,42 @@ export function NodesInspectionSection({ env }: { env: string }) {
     <div className={s.hexBody}>
       <div className={s.sectionHead}>
         <div className={s.inlineRow}>
-          <Button type="primary" icon={<Play size={14} aria-hidden />} loading={inspect.isPending} onClick={() => inspect.mutate()}>
-            {inspect.isPending ? INS.running : INS.start}
+          <Button type="primary" icon={<Play size={14} aria-hidden />} loading={inspect.pending} onClick={() => {
+            view.open("");
+            view.grid.onSelect(new Set());
+            void inspect.start();
+          }}>
+            {inspect.pending ? INS.running : INS.start}
           </Button>
-          {report && <span className={s.muted}>{INS.inspectedAt(formatTime(report.inspectedAt))}</span>}
+          {report && <span className={s.muted}>{report.inspectedAt ? INS.inspectedAt(formatTime(report.inspectedAt)) : I.noTime}</span>}
         </div>
-        {report && (
+        {!!report?.nodeFindings.length && (
           <div className={s.inlineRow}>
             <span className={s.muted}>{INS.onlyBad}</span>
             <Switch aria-label={INS.onlyBad} size="small" checked={onlyBad} onChange={setOnlyBad} />
-            <Button icon={<Download size={14} aria-hidden />} onClick={exportCsv}>{INS.export}</Button>
+            <Button icon={<Download size={14} aria-hidden />} onClick={exportCsv}>{I.export}</Button>
           </div>
         )}
       </div>
-      <Notice type="info">{INS.intro}</Notice>
-      {!!inspect.error && <Notice type="error">{errorText(inspect.error)}</Notice>}
-      {!report ? (
-        <EmptyState title={INS.empty} description={INS.emptyDesc} />
-      ) : (
+      <Notice type="info">{I.scope}</Notice>
+      {inspect.error && <Notice type="error">{inspect.error}</Notice>}
+      {!report && !inspect.pending && !inspect.error && <EmptyState title={INS.empty} description={INS.emptyDesc} />}
+      {report && (
         <div className={s.stack}>
+          {(report.totalNodes >= nodeLimit || report.saltMasters >= masterLimit) && (
+            <Notice type="warning">
+              {report.totalNodes >= nodeLimit && <div>{I.nodeLimit}</div>}
+              {report.saltMasters >= masterLimit && <div>{I.masterLimit}</div>}
+            </Notice>
+          )}
           <StatRow>
-            <StatTile label={INS.stats.nodes} value={`${report.onlineNodes} / ${report.totalNodes}`} sub={INS.nodeSub(report.onlineNodes, report.totalNodes)} />
-            <StatTile label={INS.stats.masters} value={report.saltMasters} />
-            <StatTile label={INS.stats.bindings} value={report.saltBindings} />
-            <StatTile label={INS.stats.files} value={report.managedFiles} />
+            <StatTile label={I.online} value={`${report.onlineNodes} / ${report.totalNodes}`} sub={I.nodeScope} />
+            <StatTile label={I.masters} value={report.saltMasters} sub={I.masterScope} />
+            <StatTile label={I.bindings} value={report.saltBindings} sub={I.notProbed} />
+            <StatTile label={I.files} value={report.managedFiles} sub={I.notVerified} />
           </StatRow>
           <Card>
-            <CardHead title={INS.nodesTitle} sub={report.nodeFindings.length >= 200 && "≤ 200"} extra={view.switcher} line />
+            <CardHead title={INS.nodesTitle} sub={msg.common.totalOf(String(nodeRows.length), msg.assets.nodes.agents.unit)} extra={view.switcher} line />
             {view.hex ? <CardBody>
               <div className={s.stack}>
                 <HexLegend mode="check" counts={counts} labels={inspectionLabels} hidden={view.grid.hidden} onToggle={view.toggle} />
@@ -510,24 +520,24 @@ export function NodesInspectionSection({ env }: { env: string }) {
                 { key: "name", title: INS.cols.name, render: (_, r) => <Button type="link" size="small" onClick={() => view.open(r.nodeId)}>{r.name}</Button> },
                 { key: "addr", title: INS.cols.address, width: 140, render: (_, r) => <Mono>{r.address}</Mono> },
                 { key: "target", title: INS.cols.target, width: 120, render: (_, r) => r.targetEnvironment || msg.common.empty },
-                { key: "st", title: INS.cols.status, width: 108, render: (_, r) => <StatusDot tone={r.status === "online" ? "success" : r.status === "offline" ? "error" : "neutral"}>{INS.status[r.status] ?? r.status}</StatusDot> },
+                { key: "st", title: INS.cols.status, width: 108, render: (_, r) => <StatusDot tone={r.status === "online" ? "success" : r.status === "offline" ? "error" : "neutral"}>{INS.status[r.status] ?? I.unknown}</StatusDot> },
                 { key: "detail", title: INS.cols.detail, render: (_, r) => r.detail || msg.common.empty },
               ]}
               data={nodeRows}
               query={{ isLoading: false, isFetching: false, error: null, refetch: () => {} }}
-              empty={{ title: INS.allGood }}
+              empty={{ title: report.totalNodes ? I.noProblems : I.emptyNodes }}
             />}
             <FormDrawer title={detail?.name ?? ""} size={480} open={!!detail} readOnly onClose={() => view.open("")} onSubmit={() => {}}>
               {detail && <Descriptions columns={1} items={[
                 { label: INS.cols.address, value: <Mono>{detail.address}</Mono> },
                 { label: INS.cols.target, value: detail.targetEnvironment },
-                { label: INS.cols.status, value: INS.status[detail.status] ?? detail.status },
+                { label: INS.cols.status, value: INS.status[detail.status] ?? I.unknown },
                 { label: INS.cols.detail, value: detail.detail },
               ]} />}
             </FormDrawer>
           </Card>
           <Card>
-            <CardHead title={INS.mastersTitle} sub={masterRows.length >= 100 && "≤ 100"} line />
+            <CardHead title={INS.mastersTitle} sub={msg.common.totalOf(String(masterRows.length), msg.assets.nodes.agents.unit)} line />
             <DataTable<InspectReport["masterFindings"][number]>
               inset
               noFoot
@@ -540,7 +550,7 @@ export function NodesInspectionSection({ env }: { env: string }) {
               ]}
               data={masterRows}
               query={{ isLoading: false, isFetching: false, error: null, refetch: () => {} }}
-              empty={{ title: INS.noMasters }}
+              empty={{ title: I.emptyMasters }}
             />
           </Card>
         </div>

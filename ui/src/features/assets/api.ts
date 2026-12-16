@@ -4,7 +4,7 @@
 // Go Agent 节点 internal/release/catalog.go；接入凭证 internal/node/enroll；Salt internal/node/saltapi；
 // 已安装服务 internal/node/installed_services.go；本地服务与 Agent 维护 internal/node/node_lifecycle.go、enroll/agent_install.go。
 import { useQuery } from "@tanstack/react-query";
-import { api, apiUrl, enc, itemsOf, newIdempotencyKey } from "@/lib/request/client";
+import { api, apiUrl, enc, itemsOf, newIdempotencyKey, request } from "@/lib/request/client";
 import { envApi } from "@/lib/env";
 import { loadTreePages } from "./treePages";
 import { isApiError } from "@/lib/request/errors";
@@ -563,7 +563,10 @@ export interface InspectReport {
   masterFindings: { id: number; endpoint: string; address: string; status: string; running: string; detail?: string }[];
 }
 
-export const runInspection = (env: string) => api.post<InspectReport>(envApi(env, "/salt/inspect"), {});
+export const runInspection = (env: string, signal: AbortSignal, current: () => boolean) =>
+  request<InspectReport>("POST", envApi(env, "/salt/inspect"), {
+    body: {}, expectedStatus: 200, signal, get skipAuthRedirect() { return !current(); },
+  });
 
 // ───────────── 已安装服务、本地服务动作 ─────────────
 

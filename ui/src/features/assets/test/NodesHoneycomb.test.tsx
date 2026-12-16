@@ -23,14 +23,19 @@ function node(i: number) {
 
 function mount(n: number, url = "agents?view=hex") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  client.setQueryData(authKeys.navigation("lab"), { permissions: ["node.agent:read"] });
+  if (url.startsWith("inspection")) {
+    const permissions = ["node.agent:read", "node.inspect:execute"];
+    client.setQueryData(authKeys.me, { user: { id: "member", subjectType: "user" } });
+    client.setQueryData(authKeys.navigation("lab"), { environmentId: "lab", permissions, envPermissions: permissions });
+  } else client.setQueryData(authKeys.navigation("lab"), { permissions: ["node.agent:read"] });
   const items = Array.from({ length: n }, (_, i) => node(i));
   const calls: string[] = [];
   vi.stubGlobal("fetch", async (path: string) => {
     calls.push(path);
     if (path.endsWith("/nodes")) return Response.json({ items: [...items, { ...node(9000), projectId: "other" }] });
     if (path.endsWith("/salt/inspect")) return Response.json({
-      envId: "lab", totalNodes: 200, onlineNodes: 199, saltMasters: 1, saltBindings: 0, managedFiles: 0,
+      envId: "lab", totalNodes: 200, onlineNodes: items.slice(0, 200).filter(x => x.status === "online").length,
+      saltMasters: 1, saltBindings: 0, managedFiles: 0,
       nodeFindings: items.slice(0, 200).map(x => ({ nodeId: x.id, name: x.name, status: x.status, address: x.address })),
       masterFindings: [{ id: 1, endpoint: "synthetic", status: "active", running: "success" }],
     });
