@@ -12,8 +12,8 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/agentproto"
-
 	"hiops/internal/deploy/contract"
+	"hiops/internal/deploy/hostaction"
 	execpkg "hiops/internal/exec"
 	"hiops/internal/httpx"
 )
@@ -51,6 +51,9 @@ func loadModelScriptOutputs(ctx context.Context, tx *sql.Tx, job string) ([]stri
 const RepositoryFileFingerprint = "ops-repository-file-v1/"
 
 func PublicStackConfigResult(fingerprint string, out agentproto.OperationResult) agentproto.OperationResult {
+	if strings.HasPrefix(fingerprint, hostaction.Prefix) {
+		return hostaction.Project(out)
+	}
 	// Called both after digest verification for the first receipt and for
 	// comparing retries with the persisted projection. A node's message can
 	// contain the target path, including on a successful transfer.

@@ -1,5 +1,7 @@
 import type { RegisteredScriptOption, StepInputField, StepTypeDescriptor, TemplateStep } from "./api";
 import type { FieldError } from "@/lib/request/errors";
+import { hostAction, supported } from "./hostOperations/declarations";
+import { writeId } from "./hostOperations/accounts";
 import M from "./stepMessages.json";
 import { apiRegistered, SEND } from "./apiStep/rules";
 import { registered, UPDATE } from "./configUpdates";
@@ -22,7 +24,9 @@ export function repositoryDeclared(fields: StepInputField[]) {
 
 // 服务端已实现且可供模板编排的类型。环境条件不足可先保存，不开放内部或未实现执行器。
 const known = new Set(["script", "sendFile", "sqlTool", "startStep", "sleepStep", "containerDeploy"]);
+export const editableType = (type: string) => known.has(type) || type === SEND || type === UPDATE || hostAction(type);
 export function declaredFields(d?: StepTypeDescriptor) {
+  if (d && hostAction(d.type)) return supported(d) ? d.inputFields : undefined;
   if (d?.type === SEND) return apiRegistered(d) ? d.inputFields : undefined;
   if (d?.type === UPDATE) return registered(d) ? d.inputFields : undefined;
   if (!d || d.deprecated || !known.has(d.type)) return;
@@ -123,6 +127,18 @@ export function remainingIssues(errors: FieldError[], old: TemplateStep[], next:
     };
     const before = read(step);
     const after = read(edited);
+    if (hostAction(step.type)) {
+      if (key === "password" && writeId(step.config) !== writeId(edited.config)) return [];
+      const file = /^fileParams\[(\d+)\](?:\.(\w+))?$/.exec(path);
+      if (file && Array.isArray(before) && Array.isArray(after)) {
+        const i = +file[1];
+        const movedRow = after.indexOf(before[i]);
+        if (movedRow >= 0) return [{ ...issue, field: issue.field.replace(/fileParams\[\d+\]/, "fileParams[" + movedRow + "]") }];
+        if (!file[2] || before.length !== after.length) return [];
+        const cells = ["mode", "owner"].includes(file[2]) ? ["mode", "owner"] : [file[2]];
+        return cells.every(k => before[i]?.[k] === after[i]?.[k]) ? [issue] : [];
+      }
+    }
     if (step.type === SEND) {
       if (key === "config" && step.config !== edited.config) return [];
       if (["ruleId", "authType", "apiUrl"].includes(key) && ["ruleId", "authType", "apiUrl"].some(k => step.config?.[k] !== edited.config?.[k])) return [];

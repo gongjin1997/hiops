@@ -38,7 +38,9 @@ import { nextMemberKey, removeMember, renameMember } from "../groupGraph";
 import { GroupDiagram } from "../sections/GroupDiagram";
 import { useConfirm } from "@/components/Overlay/Confirm";
 import { isApiError } from "@/lib/request/errors";
-import { StoredGroup } from "../versions/GroupVersions";
+import { blocked, containsCustom } from "../legacySteps/model";
+import W from "../legacySteps/messages.json";
+import { StoredGroup, useGroupPreview } from "../versions/GroupVersions";
 import { MemberTemplate } from "../memberTemplates/MemberTemplate";
 import { memberPayload, useMemberPreview, type DraftMember } from "../memberTemplates/draft";
 import M from "../memberTemplates/messages.json";
@@ -148,11 +150,13 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
   const [rgMembers, setRgMembers] = useState<DraftMember[]>([]);
 
   const [execTarget, setExecTarget] = useState<RunGroup | null>(null);
+  const stored = useGroupPreview(env, canExec ? execTarget?.members ?? [] : [], true);
+  const groupLocked = stored.loading || stored.invalid || !execTarget?.members?.length;
   const [execForm] = Form.useForm<{ name?: string; serviceName?: string }>();
 
   const doSaveAs = useAction(
     async (v: { name: string; version?: string; description?: string }) => {
-      if (!canWrite || !saveAsTarget?.version || !hasRevision(saveAsTarget.revision) || hasCommon(saveAsTarget.steps))
+      if (!canWrite || !saveAsTarget?.version || !hasRevision(saveAsTarget.revision) || hasCommon(saveAsTarget.steps) || containsCustom(saveAsTarget.steps))
         throw new Error(V.unverified);
       const { id, version, revision } = saveAsTarget;
       const saved = await saveAsTemplate(env, id, v, { version, revision }, copyIntent.key(env, id, version, revision, v));
@@ -196,7 +200,7 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
   });
 
   const doExecGroup = useAction(async (v: { name?: string; serviceName?: string; confirmEnvironment?: string }) => {
-    if (!canExec || !execTarget?.id) throw new Error(V.unavailable);
+    if (!canExec || !execTarget?.id || groupLocked) throw new Error(V.unavailable);
     const result = await executeRunGroup(env, execTarget.id, v, execIntent.key(env, execTarget.id, v));
     if (!result?.id) throw new Error(V.invalidResponse);
     return result;
@@ -221,7 +225,7 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
       // 兼容旧 amName / declaredVars / stepParams。导入原始字段，由后端统一校验和规范化。
       const parsed = JSON.parse(text);
       const tpl = parsed?.template ?? parsed;
-      if (!tpl || (!tpl.name && !tpl.amName)) {
+      if (!tpl || (!tpl.name && !tpl.amName) || (Array.isArray(tpl.steps) && containsCustom(tpl.steps))) {
         void message.error(T.importInvalid);
         return;
       }
@@ -276,7 +280,7 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
       render: (_, r) => (
         <RowActions
           actions={[
-            canExec && r.version && !hasCommon(r.steps)
+            canExec && r.version && !hasCommon(r.steps) && !blocked(r.steps ?? [])
               ? { key: "dep", label: T.deploy, onClick: () => navigate(deployHref(env, r.id, r.version)) }
               : false,
             {
@@ -284,7 +288,7 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
               label: r.readOnly || r.sourceVersionId || !canWrite ? T.view : T.edit,
               onClick: () => navigate(envHref(env, `apps/templates/${enc(r.id)}/edit`)),
             },
-            canWrite && !!r.version && hasRevision(r.revision) && !hasCommon(r.steps)
+            canWrite && !!r.version && hasRevision(r.revision) && !hasCommon(r.steps) && !containsCustom(r.steps)
               ? {
                   key: "saveAs",
                   label: T.saveAs,
@@ -563,6 +567,7 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
 
       <FormModal
         open={canExec && execTarget !== null}
+        readOnly={groupLocked}
         error={doExecGroup.error ? errorText(doExecGroup.error) : undefined}
         title={execTarget ? T.execGroupTitle(execTarget.name) : ""}
         submitText={T.execute}
@@ -570,9 +575,15 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
         onClose={() => setExecTarget(null)}
         onSubmit={() => execForm.submit()}
       >
-        {execTarget && <StoredGroup env={env} members={execTarget.members ?? []} />}
-        <Form form={execForm} layout="vertical" disabled={doExecGroup.isPending} onFinish={async v => {
-          if (!canExec || doExecGroup.isPending || !execTarget) return;
+        {execTarget && <>
+          <Notice>{V.groupRule}</Notice>
+          {stored.loading ? <Notice>{V.loading}</Notice> : <>
+            {groupLocked && <Notice type="warning">{W.group}</Notice>}
+            <GroupDiagram columns={stored.columns} />
+          </>}
+        </>}
+        <Form form={execForm} layout="vertical" disabled={groupLocked || doExecGroup.isPending} onFinish={async v => {
+          if (!canExec || groupLocked || doExecGroup.isPending || !execTarget) return;
           if (prod.isProd && !await confirm({ title: T.execGroupTitle(execTarget.name),
             content: V.groupRule, okText: T.execute, ...prod.confirmProps })) return;
           doExecGroup.mutate({ ...v, confirmEnvironment: prod.confirmEnvironment });

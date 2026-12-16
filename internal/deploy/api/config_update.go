@@ -7,8 +7,11 @@ import (
 	"net/http"
 	"strings"
 
+	"hiops/internal/deploy/apicall"
 	"hiops/internal/deploy/configupdate"
+	"hiops/internal/deploy/hostaction"
 	"hiops/internal/execution"
+	"hiops/internal/execution/hoststep"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/token"
 	"hiops/internal/keyring"
@@ -17,10 +20,17 @@ import (
 
 // Keep the normal field registry for the other step types. The row editor
 // obtains identity columns from the current environment's candidate service.
-func deploymentLibrary(items []execution.ExecutorDescriptor) []any {
+func (s *Service) deploymentLibrary(items []execution.ExecutorDescriptor) []any {
 	views := stepLibrary(items)
 	out := make([]any, len(views))
 	for i, v := range views {
+		if v.InputFields != nil && hoststep.Fields(v.Type) != nil && keyring.ValidateRequiredCredentialKey(s.ConfigCredentialKey) != nil {
+			for j, f := range *v.InputFields {
+				if f.Type == "password" {
+					(*v.InputFields)[j].UnavailableReason = hoststep.MissingKey
+				}
+			}
+		}
 		out[i] = v
 		if v.Type == configupdate.Type {
 			out[i] = struct {
@@ -150,6 +160,20 @@ func (s *Service) configWriteFields(r *http.Request, actor string, steps []Templ
 // Plan single and grouped stacks with the same row identity and value checks.
 // Freeze the execution input after the kernel step keys have been assigned.
 func (s *Service) deploymentSpecs(r *http.Request, builder stepContext, fields *httpx.FieldErrors, a *stepAvailability, tpl TemplateRecord, member int, prefix string, base []string) ([]execution.StepSpec, error) {
+	builder.key = s.ConfigCredentialKey
+	for i := range tpl.Steps {
+		st := &tpl.Steps[i]
+		if !st.Disable && hoststep.Fields(st.Type) != nil {
+			raw, _ := token.IsIAMBearerToken(r.Header.Get("Authorization"))
+			id, err := apicall.TokenID(r, s.ControlDB, builder.actor, raw)
+			if err != nil {
+				atStep(fields, st, member, i).add("type", "无法核实原执行人授权")
+				return nil, nil
+			}
+			builder.tokenID = id
+			break
+		}
+	}
 	specs, err := builder.specs(fields, a, tpl, member, prefix, base)
 	if err != nil {
 		return nil, err
@@ -223,12 +247,23 @@ func (s *Service) deploymentSpecs(r *http.Request, builder stepContext, fields *
 func (s *Service) validateConfigRetry(r *http.Request, db *sql.DB, app string, run execution.Run, stepID string) []httpx.FieldError {
 	var fields httpx.FieldErrors
 	for _, st := range run.Steps {
-		if st.ExecutorType != configupdate.Type {
+		if st.ExecutorType != configupdate.Type && hoststep.Fields(st.ExecutorType) == nil {
 			continue
 		}
 		selected := stepID == "" || st.ID == stepID || st.StepKey == stepID
 		retryable := st.Status == execution.StatusFailed || st.Status == execution.StatusManualIntervention
 		if st.Status != execution.StatusCancelled && !(selected && retryable) {
+			continue
+		}
+		if hoststep.Fields(st.ExecutorType) != nil {
+			tx, err := db.BeginTx(r.Context(), nil)
+			if err == nil {
+				err = hostaction.Recheck(r.Context(), tx, r.PathValue("project"), app, run.Actor, execution.StepSpec{Key: st.StepKey, ExecutorType: st.ExecutorType, Input: st.Input})
+				tx.Rollback()
+			}
+			if err != nil {
+				fields.Add(fmt.Sprintf("steps[%d].config.hosts", st.Position), "原主机、脚本或执行权限已变化，请重新核对后建栈")
+			}
 			continue
 		}
 		b := configupdate.Binding{Env: r.PathValue("project"), App: app, Actor: run.Actor, Step: st.StepKey}

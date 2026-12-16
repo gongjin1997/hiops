@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"hiops/internal/execution/hoststep"
 )
 
 // TemplateStepAdapter hooks bridge kernel step executors to concrete domain backends
@@ -40,8 +42,6 @@ var BuiltinStepTypes = []BuiltinDescriptor{
 	{Type: "sleepStep", DisplayName: "延时等待", Category: "control", Description: "按配置秒数延时等待", TargetsHosts: false},
 	{Type: "script", DisplayName: "执行脚本", Category: "host", Description: "经统一执行通道在目标主机执行已批准脚本", TargetsHosts: true},
 	{Type: "sendFile", DisplayName: "分发文件", Category: "host", Description: "经统一执行通道向目标主机分发文件", TargetsHosts: true},
-	{Type: "fileOps", DisplayName: "文件操作", Category: "host", Description: "目标主机目录创建、权限、解压与备份操作", TargetsHosts: true},
-	{Type: "userOps", DisplayName: "账号与属组", Category: "host", Description: "目标主机系统账号与属组操作", TargetsHosts: true},
 	{Type: "updateConfig", DisplayName: "更新配置", Category: "config", Description: "以单个批次更新本环境普通配置项并记录修订", TargetsHosts: false},
 	{Type: "sendAPI", DisplayName: "平台接口调用", Category: "external", Description: "按出站与白名单策略调用上游 HTTP 接口", TargetsHosts: false},
 	{Type: "sqlTool", DisplayName: "数据库脚本", Category: "database", Description: "在目标 PostgreSQL 单事务幂等执行 SQL 脚本", TargetsHosts: false},
@@ -52,6 +52,12 @@ var BuiltinStepTypes = []BuiltinDescriptor{
 	{Type: "releaseInstall", DisplayName: "软件包发布安装", Category: "release", Description: "流式拉取统一制品并安装到目标节点", TargetsHosts: true, InternalOnly: true},
 	{Type: "sendArtifact", DisplayName: "下发制品", Category: "delivery", Description: "流式下发产品版本制品至目标主机暂存目录并校验摘要", TargetsHosts: true, InternalOnly: true},
 	{Type: "serviceCheck", DisplayName: "服务健康检查", Category: "observe", Description: "执行平台侧或节点侧服务健康检查", TargetsHosts: false, InternalOnly: true},
+}
+
+func init() {
+	for _, a := range hoststep.Definitions() {
+		BuiltinStepTypes = append(BuiltinStepTypes, BuiltinDescriptor{Type: a.Type, DisplayName: a.Name, Category: "host", Description: "在已同步登记脚本的目标节点上执行" + a.Name, TargetsHosts: true})
+	}
 }
 
 // RegisterBuiltins registers all standard platform step types into reg.
@@ -77,6 +83,9 @@ func RegisterBuiltins(reg *Registry, adapter TemplateStepAdapter) {
 			} else if adapter.Dispatch != nil || d.Category == "control" {
 				implemented = true
 			}
+		}
+		if hoststep.Fields(d.Type) != nil {
+			implemented = implemented && adapter.Dispatch != nil && adapter.Query != nil
 		}
 		base := baseBuiltinExecutor{desc: d, implemented: implemented}
 		switch d.Type {
@@ -248,6 +257,13 @@ type delegatedStepExecutor struct {
 }
 
 func (e delegatedStepExecutor) Validate(_ context.Context, raw json.RawMessage) error {
+	if hoststep.Fields(e.desc.Type) != nil {
+		if !e.implemented || e.adapter.Dispatch == nil || e.adapter.Query == nil {
+			return hoststep.ErrPlan
+		}
+		_, err := hoststep.Read(raw, e.desc.Type)
+		return err
+	}
 	if e.desc.Type == APICallType {
 		return errors.New("受控接口执行器未启用")
 	}
@@ -261,6 +277,17 @@ func (e delegatedStepExecutor) Validate(_ context.Context, raw json.RawMessage) 
 	return nil
 }
 func (e delegatedStepExecutor) ExpandTargets(_ context.Context, req ExpandRequest) ([]TargetSpec, error) {
+	if hoststep.Fields(e.desc.Type) != nil {
+		p, err := hoststep.Read(req.StepInput, e.desc.Type)
+		if err != nil || p.Env != req.EnvID || p.Step != req.StepKey {
+			return nil, hoststep.ErrPlan
+		}
+		out := make([]TargetSpec, 0, len(p.Hosts))
+		for _, h := range p.Hosts {
+			out = append(out, TargetSpec{Kind: TargetHost, Key: h, ServiceName: req.ServiceName})
+		}
+		return out, nil
+	}
 	if e.desc.Type == "serviceCheck" {
 		targets := extractHostsFromInput(req.StepInput)
 		svcName := req.ServiceName

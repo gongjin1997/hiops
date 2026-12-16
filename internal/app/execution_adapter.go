@@ -22,9 +22,11 @@ import (
 	"hiops/internal/delivery/k8s"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
+	"hiops/internal/deploy/hostaction"
 	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/environment"
 	"hiops/internal/execution"
+	"hiops/internal/execution/hoststep"
 	"hiops/internal/ops"
 	"hiops/internal/outbound"
 	"hiops/internal/store"
@@ -47,9 +49,16 @@ func (s *Server) buildExecutionAdapter() execution.TemplateStepAdapter {
 	return execution.TemplateStepAdapter{
 		UpdateConfig: root.configUpdateAdapter(),
 		Supports: func(stepType string) bool {
-			return supported[stepType]
+			return supported[stepType] || hoststep.Fields(stepType) != nil
 		},
 		Dispatch: func(ctx context.Context, stepType string, req execution.DispatchRequest) (execution.DispatchResult, error) {
+			if hoststep.Fields(stepType) != nil {
+				target, err := root.OpenEnvironment(ctx, req.EnvID)
+				if err != nil {
+					return execution.DispatchResult{}, hoststep.ErrPlan
+				}
+				return hostaction.Dispatch(ctx, target.DB, target.LegacyAppID(), stepType, req)
+			}
 			switch stepType {
 			case "sqlTool":
 				return root.dispatchKernelSQLTool(ctx, req)
@@ -66,12 +75,26 @@ func (s *Server) buildExecutionAdapter() execution.TemplateStepAdapter {
 			}
 		},
 		Query: func(ctx context.Context, stepType string, req execution.QueryRequest) (execution.QueryResult, error) {
+			if hoststep.Fields(stepType) != nil {
+				target, err := root.OpenEnvironment(ctx, req.EnvID)
+				if err != nil {
+					return execution.QueryResult{}, hoststep.ErrPlan
+				}
+				return hostaction.Query(ctx, target.DB, target.LegacyAppID(), stepType, req)
+			}
 			if strings.HasPrefix(req.ExternalRef, "basic:") {
 				return root.queryKernelBasicTarget(ctx, req.ExternalRef)
 			}
 			return execution.QueryResult{Done: true, Status: execution.StatusFailed, Message: "未知外部执行引用: " + req.ExternalRef}, nil
 		},
 		Cancel: func(ctx context.Context, stepType string, req execution.CancelRequest) error {
+			if hoststep.Fields(stepType) != nil {
+				target, err := root.OpenEnvironment(ctx, req.EnvID)
+				if err != nil {
+					return hoststep.ErrPlan
+				}
+				return hostaction.Cancel(ctx, target.DB, target.LegacyAppID(), req)
+			}
 			if strings.HasPrefix(req.ExternalRef, "basic:") {
 				return root.cancelKernelBasicTarget(ctx, req.ExternalRef)
 			}

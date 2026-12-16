@@ -20,8 +20,10 @@ import (
 	"hiops/internal/deploy/api/sqlfiles"
 	"hiops/internal/deploy/api/stackparams"
 	"hiops/internal/deploy/api/templateusage"
+	"hiops/internal/deploy/hostaction"
 	"hiops/internal/deploy/stack"
 	"hiops/internal/execution"
+	"hiops/internal/execution/hoststep"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
@@ -132,11 +134,12 @@ type TemplateStep struct {
 	Disable         bool                 `json:"disable"`
 	SourceComponent *ComponentOrigin     `json:"sourceComponent,omitempty"`
 
-	fromStore   bool
-	flat        bool
-	inputErrors []httpx.FieldError
-	aliases     map[string]string
-	extra       map[string]any
+	sealedPassword string
+	fromStore      bool
+	flat           bool
+	inputErrors    []httpx.FieldError
+	aliases        map[string]string
+	extra          map[string]any
 }
 
 // TemplateParam represents one template input parameter (D26: string, host, bool).
@@ -315,7 +318,7 @@ func (s *Service) handleStepTypes(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": deploymentLibrary(availability.items)})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": s.deploymentLibrary(availability.items)})
 }
 
 // DeployTemplateListItem adds read-only metadata scoped to the list.
@@ -850,6 +853,13 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	requiresConfirm := includesAPI(memberTemplates)
+	for _, tpl := range memberTemplates {
+		for _, st := range tpl.Steps {
+			if !st.Disable && hoststep.Fields(st.Type) != nil {
+				requiresConfirm = true
+			}
+		}
+	}
 	if requiresConfirm {
 		if err := httpx.RequireProductionConfirm(r.Context(), s.ControlDB, envID, in.ConfirmEnvironment); err != nil {
 			httpx.RespondReleaseError(w, err)
@@ -1370,6 +1380,7 @@ func decodeTemplatePayload(id string, raw []byte) TemplateRecord {
 	}
 	for i := range tpl.Steps {
 		tpl.Steps[i].fromStore = true
+		tpl.Steps[i].readHostCredential()
 		protectLegacyConfig(&tpl.Steps[i])
 		protectLegacyAPI(&tpl.Steps[i])
 	}
@@ -1446,7 +1457,7 @@ func invalidSelector(raw []byte, path string, edit bool) string {
 		}
 		lower := strings.ToLower(key)
 		switch lower {
-		case "templateversion", "baseversion", "expectedrevision", "version", "templateid", "members":
+		case "templateversion", "baseversion", "baserevision", "expectedrevision", "version", "templateid", "members", "steps", "removedlegacystepkeys":
 			if seen[lower] {
 				return path + key
 			}
@@ -1464,7 +1475,7 @@ func invalidSelector(raw []byte, path string, edit bool) string {
 					return field
 				}
 			}
-		} else if lower == "templateversion" || lower == "baseversion" || lower == "expectedrevision" || (edit && lower == "version") {
+		} else if lower == "templateversion" || lower == "baseversion" || lower == "baserevision" || lower == "expectedrevision" || (edit && lower == "version") {
 			var v string
 			if json.Unmarshal(value, &v) != nil || strings.TrimSpace(v) == "" {
 				return path + key
@@ -1613,6 +1624,14 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, db *sql.DB,
 				Key: RunGroupMemberKey(plan.members[i], i), TemplateID: t.ID, TemplateName: t.Name,
 				TemplateVersion: t.Version, TemplateRevision: t.Revision, SourceVersionID: t.SourceVersionID,
 			})
+		}
+	}
+	for i, spec := range plan.steps {
+		if spec.PreparedHostAction {
+			if err := hostaction.Recheck(ctx, tx, scope.env, scope.app, actor.ID, spec); err != nil {
+				httpx.FailField(w, fmt.Sprintf("steps[%d].config.hosts", i), "主机、脚本登记或权限已变化，请重新核对")
+				return
+			}
 		}
 	}
 	// The actor-scoped HTTP response cache handles normal replay. If it

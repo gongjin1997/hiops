@@ -6,6 +6,7 @@ import type {
 import { useQuery } from "@tanstack/react-query";
 import { api, enc, itemsOf, newIdempotencyKey, request } from "@/lib/request/client";
 import { envApi, useCurrentEnvironment } from "@/lib/env";
+import { readHostSteps } from "./hostOperations/accounts";
 import V from "./versions/messages.json";
 import type { Draft } from "./versions/requests";
 import type { RawRunEvent } from "./util";
@@ -27,6 +28,7 @@ export const appsKeys = {
 // ───────────── 步骤类型与模板 ─────────────
 
 export interface StepInputField {
+  fields?: StepInputField[];
   key: string;
   type: string;
   required: boolean;
@@ -51,6 +53,7 @@ export interface StepTypeDescriptor {
 
 // 读取和编排中的步骤均有名称、类型和键，来源快照与 config 分开保存。
 export interface TemplateStep extends WireStep {
+  legacyCustom?: boolean;
   key: string;
   name: string;
   type: string;
@@ -297,7 +300,7 @@ export const useComponents = (env: string, query: ComponentQuery) =>
 export const useComponent = (env: string, id: string, view = false) =>
   useQuery({
     queryKey: [env, "apps", "component", id, view],
-    queryFn: ({ signal }) => api.get<ComponentTemplate>(componentPath(env, id), { signal }),
+    queryFn: ({ signal }) => api.get<ComponentTemplate>(componentPath(env, id), { signal }).then(readHostSteps),
     enabled: !!id, gcTime: 0, retry: false, refetchOnWindowFocus: false,
   });
 

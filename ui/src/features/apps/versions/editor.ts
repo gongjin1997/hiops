@@ -1,3 +1,6 @@
+import { checkRemoval, containsCustom, removal } from "../legacySteps/model";
+import { hostAction } from "../hostOperations/declarations";
+import { changes, forWrite, readHostSteps } from "../hostOperations/accounts";
 import { useEffect, useState } from "react";
 import { useParams, useSearchParams } from "react-router";
 import { useNavigation } from "@/lib/auth";
@@ -61,24 +64,27 @@ export function useTemplate(env: string, id?: string) {
   const readOnly = !authorized || !editable || snapshot?.protectedSource;
   const data = source && { ...source, readOnly: !!readOnly };
 
-  async function saveTemplate(environment: string, target: string | undefined, draft: Draft) {
+  async function saveTemplate(environment: string, target: string | undefined, draft: Draft, confirmed: string[] = []) {
     if (environment !== env || !authorized || hasCommon(draft.steps)) throw new Error(L.unverified);
+    const disposition = removal(source, draft.steps, confirmed);
     if (!target) {
+      if (disposition) throw new Error(L.unverified);
       if (id && (!common || readOnly || !source || draft.name.trim() === source.name.trim())) throw new Error(L.common);
       if (!validVersion(draft.version)) throw new Error(L.invalid);
-      const saved = await createTemplate(env, draft, intent.key(env, id, draft));
+      const saved = await createTemplate(env, forWrite(draft), intent.key(env, id, draft, changes(draft.steps)));
       if (!saved?.id || saved.id === id) throw new Error(L.invalidResponse);
       intent.reset();
-      return saved;
+      return readHostSteps(saved);
     }
     if (common || target !== id || readOnly || !expectedRevision || source?.version !== draft.version)
       throw new Error(common ? L.common : L.unverified);
-    const saved = await updateTemplate(env, id, { ...draft, expectedRevision });
-    return checkSaved(saved, target, draft.version);
+    const base = draft.steps.some(st => hostAction(st.type)) ? { baseVersion: source.version } : {};
+    const saved = await updateTemplate(env, id, { ...forWrite(draft), ...base, ...disposition, expectedRevision });
+    return checkRemoval(checkSaved(saved, target, draft.version), draft.steps, disposition);
   }
 
   async function saveAsTemplate(environment: string, target: string, draft: { name: string; version: string }) {
-    if (!authorized || env !== environment || target !== id || common || !source || !hasRevision(source.revision))
+    if (!authorized || env !== environment || target !== id || common || !source || containsCustom(source.steps) || !hasRevision(source.revision))
       throw new Error(L.unverified);
     const selection = { version: source.version, revision: source.revision };
     const saved = await copy(env, target, draft, selection, intent.key(env, target, draft, selection));

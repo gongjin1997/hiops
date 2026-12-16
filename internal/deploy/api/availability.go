@@ -10,6 +10,7 @@ import (
 
 	"hiops/internal/deploy/configupdate"
 	"hiops/internal/execution"
+	"hiops/internal/execution/hoststep"
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
 )
@@ -20,6 +21,7 @@ type stepAvailability struct {
 	envID     string
 	items     []execution.ExecutorDescriptor
 	byType    map[string]execution.ExecutorDescriptor
+	supported map[string]bool
 	databases map[string]bool
 }
 
@@ -31,7 +33,7 @@ func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB 
 	if s.ControlDB == nil || envDB == nil || s.ExecutionService == nil || s.ExecutionService.Registry == nil {
 		return nil, errors.New("部署步骤可用性检查未初始化")
 	}
-	var agent, salt, script, cluster bool
+	var agent, salt, script, cluster, synced bool
 	err := s.ControlDB.QueryRowContext(ctx, `SELECT
 		EXISTS(SELECT 1 FROM node_agents WHERE project_id=$1 AND disabled_at IS NULL AND retired_at IS NULL AND last_seen >= now() - interval '2 minutes'),
 		EXISTS(SELECT 1 FROM env_integrations WHERE scope=$1 AND kind='k8s_cluster' AND enabled)`, envID).Scan(&agent, &cluster)
@@ -45,6 +47,16 @@ func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB 
 		return nil, err
 	}
 
+	if agent && script {
+		err = envDB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ops_scripts s
+ JOIN ops_node_script_sync a ON a.project_id=$1 AND a.synced_revision>=s.registry_revision AND a.synced_digests @> jsonb_build_array(lower(s.sha256))
+ JOIN node_agents n ON n.id=a.node_id AND n.name=a.node_name AND n.project_id=a.project_id
+ WHERE s.appid=$2 AND s.script_status='approved' AND s.execute_user<>'' AND lower(s.type) IN ('shell','sh')
+ AND n.disabled_at IS NULL AND n.retired_at IS NULL AND n.last_seen>=now()-interval '2 minutes')`, envID, appID).Scan(&synced)
+		if err != nil {
+			return nil, err
+		}
+	}
 	names, err := databaseNames(ctx, s.ControlDB, envID)
 	if err != nil {
 		return nil, err
@@ -52,13 +64,16 @@ func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB 
 	raw := s.ExecutionService.Registry.List()
 	a := &stepAvailability{
 		envID: envID, databases: names,
-		items:  make([]execution.ExecutorDescriptor, 0, len(raw)),
-		byType: make(map[string]execution.ExecutorDescriptor, len(raw)),
+		items:     make([]execution.ExecutorDescriptor, 0, len(raw)),
+		byType:    make(map[string]execution.ExecutorDescriptor, len(raw)),
+		supported: make(map[string]bool, len(raw)),
 	}
 	for _, d := range raw {
 		if !listedStep(d) {
 			continue
 		}
+		// Type support is independent of this environment's live prerequisites.
+		a.supported[d.Type] = true
 		d.UnavailableReason, d.FixPath = "", ""
 		switch d.Type {
 		case execution.APICallType:
@@ -101,6 +116,20 @@ func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB 
 			if !cluster {
 				d.UnavailableReason = "本环境尚未登记容器集群"
 				d.FixPath = "/console/admin/environments/" + envID + "/k8s"
+			}
+		}
+		if hoststep.Fields(d.Type) != nil {
+			d.Requires = []string{"host_channel", "registered_script"}
+			switch {
+			case d.Type == "addUser" && keyring.ValidateRequiredCredentialKey(s.ConfigCredentialKey) != nil:
+				d.UnavailableReason = hoststep.MissingKey
+				d.FixPath = "/console/admin/environments/" + envID
+			case !agent:
+				d.UnavailableReason = "本环境还没有在线的 Go Agent"
+				d.FixPath = "/console/env/" + envID + "/assets/nodes"
+			case !script || !synced:
+				d.UnavailableReason = "请登记执行账号及 Shell 脚本并同步至在线 Go Agent"
+				d.FixPath = "/console/env/" + envID + "/ops/scripts"
 			}
 		}
 		d.Available = d.UnavailableReason == ""

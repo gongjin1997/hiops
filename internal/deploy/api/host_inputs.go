@@ -32,18 +32,19 @@ import (
 // The same projection runs at save time and at admission. Only the latter
 // supplies parameter values and resolves the file body for the existing adapter.
 type stepContext struct {
-	env         string
-	ctx         context.Context
-	db          *sql.DB
-	app         string
-	actor       string
-	confirm     string
-	apiParams   map[string]bool
-	definitions []TemplateParam
-	values      map[string]string
-	component   bool
-	inspect     bool
-	run         bool
+	key, tokenID string
+	env          string
+	ctx          context.Context
+	db           *sql.DB
+	app          string
+	actor        string
+	confirm      string
+	apiParams    map[string]bool
+	definitions  []TemplateParam
+	values       map[string]string
+	component    bool
+	inspect      bool
+	run          bool
 }
 
 func (c stepContext) hosts(e stepErrors, raw any) []string {

@@ -1,3 +1,5 @@
+import { hostIssues } from "../hostOperations/validate";
+import { hostError } from "../hostOperations/errors";
 import { useEffect, useRef, useState } from "react";
 import { Button, Input, Skeleton, Switch } from "antd";
 import { msg } from "@/i18n";
@@ -92,7 +94,7 @@ function EditForm({ env, initial, copy, close }: EditorProps & { initial?: Compo
   const cancel = useCloseGuard(dirty, close);
   const save = useAction(() => saveComponent(env, {
     name: name.trim(), code: code.trim(), category: category.trim(), description, disabled, steps,
-  }, original).catch(err => { throw apiSaveError(err, steps); }), {
+  }, original).catch(err => { throw hostError(apiSaveError(err, steps), steps); }), {
     success: original ? C.saved : C.created, invalidate: [appsKeys.components(env)], errorToast: false, onSuccess: close,
   });
   const errors = isApiError(save.error) ? save.error.fieldErrors : localErrors;
@@ -102,7 +104,8 @@ function EditForm({ env, initial, copy, close }: EditorProps & { initial?: Compo
     if (lock.current || conflict) return;
     setTried(true);
     if (!name.trim() || !code.trim() || steps.length === 0) return;
-    const issues = [...configState.validate([], true), ...apiState.validate([])];
+    const issues = [...configState.validate([], true), ...apiState.validate([]),
+      ...hostIssues(steps, [], registry.isError ? undefined : registry.data, [], true)];
     setLocalErrors(issues);
     if (issues.length) return;
     lock.current = true;

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"hiops/internal/execution/hoststep"
 )
 
 // ResolutionInput carries actor identity and optional target selector + mandatory rationale
@@ -264,6 +266,9 @@ func (s *Service) RetryRun(ctx context.Context, envID, runID string, in Resoluti
 					Receipt:     tgt.Receipt,
 					StepInput:   st.Input,
 				})
+				if hoststep.Fields(st.ExecutorType) != nil && (qErr != nil || qRes.Status == StatusSucceeded) {
+					return Run{}, errors.New("请核对主机操作原回执，不能重复执行")
+				}
 				if qErr == nil && !qRes.Done {
 					return Run{}, fmt.Errorf("目标 %s 上一次关联作业（%s）仍在运行中，拒绝重复重试", tgt.TargetKey, tgt.ExternalRef)
 				}
@@ -415,6 +420,15 @@ func (s *Service) ReconcileTarget(ctx context.Context, envID, runID string, in R
 	reconciled := 0
 	var reconciledTargets []string
 	for _, p := range probes {
+		if hoststep.Fields(p.step.ExecutorType) != nil {
+			var current bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM exec_targets WHERE id=$1 AND attempt_count=$2 AND external_ref=$3 AND status IN ('running','unconfirmed','manual_intervention'))`, p.target.ID, p.target.AttemptCount, p.target.ExternalRef).Scan(&current); err != nil {
+				return Run{}, err
+			}
+			if !current {
+				continue
+			}
+		}
 		if !p.ok || !p.res.Done {
 			continue
 		}
@@ -523,6 +537,9 @@ func (s *Service) ConfirmSucceeded(ctx context.Context, envID, runID string, in 
 				continue
 			}
 			if tgt.Status == StatusUnconfirmed || tgt.Status == StatusManualIntervention {
+				if hoststep.Fields(st.ExecutorType) != nil {
+					return Run{}, errors.New("主机操作须取得对应节点回执，不能人工确认成功")
+				}
 				if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, error_message='', finished_at=$3, updated_at=$3 WHERE id=$1`, tgt.ID, StatusSucceeded, now); err != nil {
 					return Run{}, err
 				}
@@ -548,6 +565,9 @@ func (s *Service) ConfirmSucceeded(ctx context.Context, envID, runID string, in 
 			for _, st := range run.Steps {
 				for _, tgt := range st.Targets {
 					if tgt.Status == StatusPending || tgt.Status == StatusRunning || tgt.Status == StatusUnconfirmed || tgt.Status == StatusManualIntervention {
+						if hoststep.Fields(st.ExecutorType) != nil {
+							return Run{}, errors.New("主机操作须取得对应节点回执，不能整次确认成功")
+						}
 						confirmedTargets = append(confirmedTargets, tgt.ID)
 					}
 				}

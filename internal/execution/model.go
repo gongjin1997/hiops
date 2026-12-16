@@ -140,14 +140,15 @@ func (p RunPolicy) EffectiveMaxErrors() int {
 // StepSpec defines one DAG step when creating a run.
 type StepSpec struct {
 	// Only server-side template admission can mark an input as prepared.
-	PreparedAPI    bool            `json:"-"`
-	PreparedConfig bool            `json:"-"`
-	Key            string          `json:"stepKey"`
-	Name           string          `json:"name"`
-	ExecutorType   string          `json:"executorType"`
-	DependsOn      []string        `json:"dependsOn,omitempty"`
-	Input          json.RawMessage `json:"input,omitempty"`
-	Policy         StepPolicy      `json:"policy,omitempty"`
+	PreparedHostAction bool            `json:"-"`
+	PreparedAPI        bool            `json:"-"`
+	PreparedConfig     bool            `json:"-"`
+	Key                string          `json:"stepKey"`
+	Name               string          `json:"name"`
+	ExecutorType       string          `json:"executorType"`
+	DependsOn          []string        `json:"dependsOn,omitempty"`
+	Input              json.RawMessage `json:"input,omitempty"`
+	Policy             StepPolicy      `json:"policy,omitempty"`
 }
 
 // CreateRunRequest describes a new execution run submitted to the kernel.

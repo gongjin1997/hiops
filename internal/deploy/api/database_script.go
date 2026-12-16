@@ -86,11 +86,12 @@ func (s *Service) handleSQLFileCandidates(w http.ResponseWriter, r *http.Request
 type templateWriter struct {
 	templateScope
 	db     *sql.DB
+	key    string
 	native sqlfiles.Native
 }
 
 func (s *Service) writer(scope templateScope, db *sql.DB) templateWriter {
-	return templateWriter{templateScope: scope, db: db, native: s.NativeSQLFiles}
+	return templateWriter{templateScope: scope, db: db, key: s.ConfigCredentialKey, native: s.NativeSQLFiles}
 }
 
 // The baseline is the locked version, not a client declaration. Only an

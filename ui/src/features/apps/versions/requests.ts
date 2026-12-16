@@ -1,3 +1,4 @@
+import { readHostSteps } from "../hostOperations/accounts";
 import { useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { envApi, envHref, useCurrentEnvironment } from "@/lib/env";
@@ -84,7 +85,7 @@ export function templateOptions(env: string, app: string | undefined, id: string
       const row = await api.get<DeployTemplate>(url, { signal, query: { revision } });
       if (row?.id !== id || typeof row.version !== "string" || !row.version.trim() || (version !== undefined && row.version !== version) ||
           (revision !== undefined && row.revision !== revision)) throw new Error(L.unavailable);
-      return { ...row, steps: row.steps ?? [], parameters: row.parameters ?? [] };
+      return readHostSteps({ ...row, steps: row.steps ?? [], parameters: row.parameters ?? [] });
     },
   };
 }
@@ -95,7 +96,7 @@ export function useDetail(env: string, id: string | undefined, selection?: Selec
 
 export function checkSaved(saved: DeployTemplate, id: string, version: string) {
   if (saved?.id !== id || saved.version !== version || !hasRevision(saved.revision)) throw new Error(L.invalidResponse);
-  return saved;
+  return readHostSteps(saved);
 }
 
 export async function createVersion(env: string, id: string, edit: VersionEdit, idempotencyKey: string,

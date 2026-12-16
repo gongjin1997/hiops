@@ -20,6 +20,12 @@ import { errorText, useAction } from "@/lib/query/action";
 import { apiSaveError } from "../apiStep/input";
 import { useApiStep } from "../apiStep/useApiStep";
 import { useConfigUpdates } from "../configUpdates";
+import { checkRemoval, containsCustom, custom, legacyFailure, removal, removalIssues } from "../legacySteps/model";
+import { LegacyNotice } from "../legacySteps/LegacyNotice";
+import W from "../legacySteps/messages.json";
+import { hostIssues } from "../hostOperations/validate";
+import { hostError } from "../hostOperations/errors";
+import { changes, forWrite } from "../hostOperations/accounts";
 import { remainingIssues } from "../stepInputs";
 import { isApiError, type FieldError } from "@/lib/request/errors";
 import { enc } from "@/lib/request/client";
@@ -88,6 +94,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
   const [name, setName] = useState("");
   const [version, setVersion] = useState("1.0.0");
   const [description, setDescription] = useState("");
+  const [confirmed, setConfirmed] = useState<string[]>([]);
   const [stepsDirty, setInserted] = useState(false);
   const [stepErrors, setStepErrors] = useState<FieldError[]>([]);
   const [steps, setSteps] = useState<TemplateStep[]>([]);
@@ -138,21 +145,35 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
 
   const readOnly = !canWrite || !!query.data?.readOnly || !!query.data?.sourceVersionId ||
     ((hasCommon || converted) && (!id || query.data?.id !== id || nav.data?.environmentId !== env));
-  const configState = useConfigUpdates(env, steps, JSON.stringify(["template", id, version]), stepTypes.isError ? undefined : stepTypes.data, readOnly);
+  const legacy = containsCustom(query.data?.steps);
+  const mayRemove = legacy && query.canBranch && !!id && query.data?.id === id && !query.stale &&
+    !query.list.error && nav.data?.environmentId === env && canWrite && !hasCommon;
+  const stepReadOnly = legacy ? !mayRemove || !confirmed.length : readOnly;
+  const configState = useConfigUpdates(env, steps, JSON.stringify(["template", id, version]), stepTypes.isError ? undefined : stepTypes.data, stepReadOnly);
   const apiState = useApiStep({ env, steps, registry: stepTypes.isError ? undefined : stepTypes.data,
-    scope: JSON.stringify(["template", id, version]), readOnly, editing: tab === "steps" });
+    scope: JSON.stringify(["template", id, version]), readOnly: stepReadOnly, editing: tab === "steps" });
   const unmetCount = useMemo(() => {
     const unmet = new Set((stepTypes.data ?? []).filter((d) => d.available === false).map((d) => d.type));
     return steps.filter((st) => unmet.has(st.type)).length;
   }, [stepTypes.data, steps]);
 
+  const issues = () => [
+    ...removalIssues(query.data, steps, confirmed),
+    ...hostIssues(steps, params, stepTypes.isError ? undefined : stepTypes.data, converted ? [] : query.data?.steps),
+  ];
+  const safeError = (err: unknown) => {
+    const safe = hostError(apiSaveError(err, steps), steps);
+    return legacy && query.data ? legacyFailure(safe, query.data.steps) : safe;
+  };
   const save = useAction(
     (copyName?: string) => {
       // V1 的旧模板 GET 不是完整原件。转换后的草稿只新建本地副本，绝不 PUT 回旧记录。
-      if (readOnly || hasCommon || converted !== !!copyName) throw new Error(G.locked);
+      if (readOnly || stepReadOnly || hasCommon || converted !== !!copyName) throw new Error(G.locked);
+      const problem = issues()[0];
+      if (problem) throw new Error(problem.message);
       return saveTemplate(env, converted ? undefined : id, {
         name: copyName || name.trim(), version: version.trim() || "1.0.0", description: description.trim(), steps, parameters: params,
-      }).catch(err => { throw apiSaveError(err, steps); });
+      }, confirmed).catch(err => { throw safeError(err); });
     },
     {
       invalidate: [appsKeys.templates(env), ...(id ? [appsKeys.template(env, id)] : [])],
@@ -160,6 +181,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
       errorToast: false,
       onSuccess: (saved) => {
         query.accept(saved);
+        setConfirmed([]);
         setBasicDirty(false);
         setBasicError("");
         setName(saved.name);
@@ -176,9 +198,14 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
   const branch = useAction(async (fields: VersionFields) => {
     if (!id || !query.data || !query.canBranch || !query.expectedRevision || opsDirty || containsCommon(steps))
       throw new Error(L.unverified);
+    if (legacy && !mayRemove) throw new Error(W.conflict);
+    const disposition = removal(query.data, steps, confirmed);
     const edit = { ...fields, name: name.trim(), steps, parameters: params,
-      baseVersion: query.data.version, expectedRevision: query.expectedRevision };
-    return createVersion(env, id, edit, intent.key(env, id, edit)).catch(err => { throw apiSaveError(err, steps); });
+      baseVersion: query.data.version, expectedRevision: query.expectedRevision, ...disposition };
+    const problem = issues()[0];
+    if (problem) throw new Error(problem.message);
+    const result = await createVersion(env, id, forWrite(edit), intent.key(env, id, edit, changes(steps))).catch(err => { throw safeError(err); });
+    return checkRemoval(result, steps, disposition);
   }, {
     invalidate: [appsKeys.templates(env), appsKeys.template(env, id ?? "")], success: L.branchSuccess, errorToast: false,
     onSuccess: () => { setParamsDirty(false); setBranchOpen(false); intent.reset(); },
@@ -199,7 +226,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
 
   const saveAs = useAction(
     () => saveAsTemplate(env, id ?? "", { name: `${name || "template"}-copy`, version })
-      .catch(err => { throw apiSaveError(err, steps); }),
+      .catch(err => { throw safeError(err); }),
     {
       invalidate: [appsKeys.templates(env)],
       success: T.savedAs,
@@ -250,7 +277,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
   };
 
   const handleSave = (copyName?: string) => {
-    if (readOnly || hasCommon || save.isPending) return;
+    if (readOnly || stepReadOnly || hasCommon || save.isPending) return;
     setStepErrors([]);
     if (!name.trim()) {
       void message.error(E.required(E.name));
@@ -271,7 +298,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
     }
     if (busy || readOnly) return;
     if (query.common && containsCommon(steps)) { void message.error(L.common); return; }
-    const errors = [...configState.validate(params, false), ...apiState.validate(params)];
+    const errors = [...configState.validate(params, false), ...apiState.validate(params), ...issues()];
     if (!errors.length && id && !query.common) {
       void confirm({ title: name + " · " + version, content: L.overwrite, warning: true, okText: L.confirm })
         .then(ok => { if (ok) save.mutate(undefined, { onError: reject }); });
@@ -299,12 +326,12 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
     else navigate(versionHref(env, id, value));
   };
   const openBranch = () => {
-    if (!query.canBranch || busy) return;
+    if (!query.canBranch || busy || (legacy && stepReadOnly)) return;
     if (opsDirty) { setTab("ops"); void message.error(L.opsDirty); return; }
     if (!name.trim()) { setTab("basic"); setBasicError(E.required(E.name)); return; }
     if (hasDependencyCycle(steps)) { setTab("steps"); void message.error(E.cycleError); return; }
-    if (!readOnly) {
-      const errors = [...configState.validate(params, false), ...apiState.validate(params)];
+    {
+      const errors = stepReadOnly ? issues() : [...configState.validate(params, false), ...apiState.validate(params), ...issues()];
       if (errors.length) { save.reset(); setStepErrors(errors); setTab("steps"); return; }
     }
     setBranchError(undefined);
@@ -321,6 +348,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
     if (busy || query.common) return;
     if (dirty && !await confirm({ title: L.retry, content: L.reloadQuestion, okText: L.discardRead,
       cancelText: msg.common.continueEditing, warning: true })) return;
+    setConfirmed([]);
     setInitialized(false);
     setOpsLoaded(false);
     setInserted(false);
@@ -344,7 +372,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
         sub={dirty ? msg.common.unsavedChanges : undefined}
         line
         extra={
-          readOnly && canWrite && id && !hasCommon ? (
+          readOnly && canWrite && id && !hasCommon && !legacy ? (
             <Button type="primary" loading={saveAs.isPending} onClick={() => saveAs.mutate()}>
               {T.saveAs}
             </Button>
@@ -358,7 +386,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
         extra={id && <>
           <VersionSelect list={query.list} version={version} onChange={select} disabled={busy} frozen={query.frozen} />
           {query.canBranch && !containsCommon(steps) &&
-            <Button onClick={openBranch} disabled={busy || (!readOnly && (configState.unavailable || configState.busy || !!apiState.warning))}>
+            <Button onClick={openBranch} disabled={busy || (legacy && stepReadOnly) || (!stepReadOnly && (configState.unavailable || configState.busy || !!apiState.warning))}>
               {L.branch}
             </Button>}
         </>}
@@ -372,9 +400,17 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
       />
       <CardBody scroll>
         <VStack gap={16}>
+          {legacy && query.data && <LegacyNotice original={query.data.steps} confirmed={confirmed} history={readOnly && mayRemove}
+            remove={mayRemove && !busy ? keys => {
+              setConfirmed(keys);
+              setSteps(current => current.filter(st => !custom(st)));
+              setTab("steps");
+              setStepErrors([]);
+              setInserted(true);
+            } : undefined} />}
           {hasCommon && <Notice type="warning">{G.locked}</Notice>}
           {converted && !hasCommon && <Notice>{G.copyHelp}</Notice>}
-          {readOnly && query.data && <Notice type="info">{canWrite && !hasCommon ? E.readonlyNotice : P.readonly}</Notice>}
+          {readOnly && query.data && !legacy && <Notice type="info">{canWrite && !hasCommon ? E.readonlyNotice : P.readonly}</Notice>}
           {!readOnly && tab !== "steps" && apiState.warning && <Notice type="warning">{apiState.warning}</Notice>}
           {!readOnly && configState.warning && <Notice type="warning">{configState.warning}</Notice>}
           {apiState.hasApi && save.isError && !(isApiError(save.error) && save.error.fieldErrors.some(f => f.field.startsWith("steps["))) &&
@@ -390,7 +426,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
           {query.common && <Notice type="info">{L.common}</Notice>}
           {!apiState.hasApi && !!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
           {!!branchError && !branchOpen && <Notice type="error">{errorText(branchError)}</Notice>}
-          {id && tab === "versions" && query.data && query.canBranch && !readOnly && !converted && !containsCommon(steps) &&
+          {id && tab === "versions" && query.data && query.canBranch && !legacy && !readOnly && !converted && !containsCommon(steps) &&
             <ImportVersion env={env} record={query.data} list={query.list} dirty={dirty} disabled={busy || query.stale}
               reload={() => void reload()} />}
           {id && tab === "versions" && <VersionTable list={query.list} onView={select}
@@ -471,16 +507,16 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
             </FormColumns>
           )}
 
-          {tab === "steps" && <StepOrchestrator env={env}
+          {tab === "steps" && <StepOrchestrator env={env} reserved={confirmed}
             addHostParam={!readOnly && !busy && !hasCommon && !converted && nav.data?.environmentId === env
               ? param => changeParameters([...params, param]) : undefined}
-            onConvert={!readOnly && !save.isPending && id && query.data?.id === id ? next => {
+            onConvert={!legacy && !readOnly && !save.isPending && id && query.data?.id === id ? next => {
               setSteps(next);
               setConverted(true);
               setInserted(true);
               setStepErrors([]);
               if (save.isError) save.reset();
-            } : undefined} steps={steps} params={params} configState={configState} apiState={apiState} readOnly={readOnly || save.isPending}
+            } : undefined} steps={steps} params={params} configState={configState} apiState={apiState} readOnly={stepReadOnly || busy}
             errors={isApiError(save.error) ? save.error.fieldErrors : stepErrors}
             onChange={next => {
               setInserted(true);
@@ -574,7 +610,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
       <CardFoot>
         <Button onClick={() => navigate(envHref(env, "apps/templates"))}>{E.back}</Button>
         {!readOnly && (
-          <Button type="primary" aria-label={converted ? G.copy : E.save} disabled={hasCommon || configState.unavailable || configState.busy || !!apiState.warning} loading={save.isPending} onClick={() => void handleSave()}>
+          <Button type="primary" aria-label={converted ? G.copy : E.save} disabled={stepReadOnly || hasCommon || configState.unavailable || configState.busy || !!apiState.warning} loading={save.isPending} onClick={() => void handleSave()}>
             {converted ? G.copy : E.save}
           </Button>
         )}

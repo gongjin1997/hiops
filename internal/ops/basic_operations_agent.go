@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
-
 	"hiops/internal/deploy/contract"
+	"hiops/internal/deploy/hostaction"
 	"hiops/internal/deploy/stack"
 	execpkg "hiops/internal/exec"
 	"hiops/internal/httpx"
@@ -214,6 +214,19 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 	if e = json.Unmarshal(encoded, &work); e != nil {
 		httpx.InternalError(w, e)
 		return
+	}
+	if strings.HasPrefix(fingerprint, hostaction.Prefix) {
+		var allowed bool
+		work, allowed = hostaction.Claim(ctx, tx, s.CredentialKey, a.project, a.app, a.id, a.name, id, job, fingerprint)
+		if !allowed {
+			out := hostaction.Project(agentproto.OperationResult{})
+			if err := completeBasicTarget(ctx, tx, basicClaim{id: id, job: job, task: task, kind: kind}, a.name, out); err != nil || tx.Commit() != nil {
+				httpx.Fail(w, 503, "主机操作待核对")
+				return
+			}
+			httpx.WriteJSON(w, 200, map[string]any{"work": nil})
+			return
+		}
 	}
 	if strings.HasPrefix(fingerprint, collect.Prefix) {
 		options, err := collect.ClaimOptions(r, tx, a.project, a.app, id)
@@ -696,6 +709,14 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 	} else if out.ServiceCheck != nil {
 		httpx.Fail(w, 422, "本作业不接收服务检查回执")
 		return
+	}
+	if strings.HasPrefix(c.fingerprint, hostaction.Prefix) {
+		if out.Success && out.Canceled {
+			httpx.Fail(w, 422, "主机操作状态冲突")
+			return
+		}
+		// First response and replays must have the same projection as storage.
+		out = hostaction.Project(out)
 	}
 	if c.status != "running" {
 		var prior agentproto.OperationResult

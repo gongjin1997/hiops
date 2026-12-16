@@ -14,6 +14,10 @@ import { changed, configKey, fieldError, isApproved, required, scriptConfig, ste
 import { ScriptParameters } from "../scriptParameters/ScriptParameters";
 import { ScriptPreview } from "../scriptPreview/ScriptPreview";
 import { ManifestChoice, manifestField } from "../manifestChoice/ManifestChoice";
+import { AccountField } from "../hostOperations/AccountFields";
+import { FileFields } from "../hostOperations/FileFields";
+import { fileAction, hostAction } from "../hostOperations/declarations";
+import O from "../hostOperations/messages.json";
 import { StepAccount } from "../executionAccount/StepAccount";
 import { ComponentSQL, FileSource } from "./ComponentSource";
 import { paramKind } from "../parameters";
@@ -214,9 +218,12 @@ export function StepFields({ step, params, addHostParam, ...props }: Props & Hos
   const sql = step.type === "sqlTool";
   const script = step.type === "script";
   const file = step.type === "sendFile";
+  const operation = hostAction(step.type);
   const source = fields.find(f => f.choice === "source");
   const direct = sql && "sqlContent" in config && !config.sqlFile && !config.kittingFile;
   return <VStack gap={12}>
+    {fileAction(step.type) && <Notice type="warning">{O.guard}</Notice>}
+    {(step.type === "delGroup" || step.type === "delUser") && <Notice type="warning">{O.danger}</Notice>}
     {fields.map(field => {
       const { key, type } = field;
       if (container && manifestField(key)) {
@@ -228,6 +235,10 @@ export function StepFields({ step, params, addHostParam, ...props }: Props & Hos
       const error = fieldError(issues, key);
       const write = (v: unknown) => update(changed(config, name, v));
       const locked = readOnly || !!field.unavailableReason;
+      if (operation && key === "fileParams") return <FileFields key={key} type={step.type} params={params}
+        fields={field.fields ?? []} value={val} issues={issues} update={write} locked={locked} />;
+      if (operation && key !== "hosts" && key !== "execUser") return <AccountField key={key} type={step.type}
+        component={!template} field={field} config={config} update={update} error={error} locked={locked} />;
       if (field.choice === "source") {
         if (field !== source) return null;
         if (script) return <ScriptSource key={key} {...props} template={!!template} />;
@@ -239,7 +250,7 @@ export function StepFields({ step, params, addHostParam, ...props }: Props & Hos
       if (script && key === "scriptName" && !val) return null;
       const label = Object.hasOwn(S, key) ? S[key as keyof typeof S] : stepLabel(key);
       return <div key={key} data-field={key}><Field label={label} required={required(field, config)} error={error}>
-        {key === "execUser" && type === "string" && (script || file) && template ?
+        {key === "execUser" && type === "string" && (script || file || operation) && template ?
           <StepAccount env={env} locked={locked || template.params.env !== env} scriptId={script ? text(config.scriptId) : undefined}
             invalid={!!error} value={text(val)} choose={id => {
               const next: Config = { ...config, execUser: id };

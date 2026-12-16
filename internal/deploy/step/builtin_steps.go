@@ -45,7 +45,7 @@ func isExpressionOrMatch(v string, rx *regexp.Regexp) bool {
 	return rx.MatchString(v)
 }
 
-func validateBuiltinPath(p string, destructive bool) (string, error) {
+func BuiltinPath(p string, destructive bool) (string, error) {
 	p = strings.TrimSpace(p)
 	if p == "" || len(p) > 512 || strings.ContainsAny(p, "\x00\r\n") {
 		return "", contract.ModelError("文件路径无效或包含非法字符")
@@ -73,6 +73,26 @@ func validateBuiltinPath(p string, destructive bool) (string, error) {
 // user/group or file steps into a normalized modelScriptSpec document so it
 // executes natively through the platform's Go Agent / Salt 3008.6 pipeline.
 func CompileBuiltinStepToScript(point contract.Document) (contract.Document, []contract.ModelScriptExport, error) {
+	if point["v1HostCredential"] != nil {
+		return nil, nil, contract.ModelError("受保护的主机口令只允许通过原部署模板发起")
+	}
+	return compileBuiltin(point, false)
+}
+
+// CompileRegisteredAction uses the same compiler with a POSIX prologue for
+// the signed Agent's /bin/sh. Legacy registrations keep their original bytes.
+func CompileRegisteredAction(point contract.Document) (string, error) {
+	if point["script"] != nil || point["scriptParams"] != nil || point["exportParams"] != nil || point.String("execUser") == "" || point["hosts"] == nil {
+		return "", contract.ModelError("主机操作不能包含自定义脚本或参数")
+	}
+	spec, _, err := compileBuiltin(point, true)
+	if err != nil {
+		return "", err
+	}
+	return spec.String("script"), nil
+}
+
+func compileBuiltin(point contract.Document, registered bool) (contract.Document, []contract.ModelScriptExport, error) {
 	kind := strings.TrimSpace(point.String("stepType"))
 	if !contract.IsBuiltinScriptStep(kind) {
 		return nil, nil, contract.ModelError("不支持的内置步骤类型: " + kind)
@@ -108,7 +128,11 @@ func CompileBuiltinStepToScript(point contract.Document) (contract.Document, []c
 	}
 
 	var lines []string
-	lines = append(lines, "set -euo pipefail")
+	if registered {
+		lines = append(lines, "set -eu")
+	} else {
+		lines = append(lines, "set -euo pipefail")
+	}
 
 	switch kind {
 	case "addGroup":
@@ -165,7 +189,7 @@ func CompileBuiltinStepToScript(point contract.Document) (contract.Document, []c
 		}
 		homeDir := strings.TrimSpace(point.String("homeDir"))
 		if homeDir != "" {
-			if _, err := validateBuiltinPath(homeDir, false); err != nil {
+			if _, err := BuiltinPath(homeDir, false); err != nil {
 				return nil, nil, err
 			}
 		}
@@ -238,11 +262,11 @@ func CompileBuiltinStepToScript(point contract.Document) (contract.Document, []c
 			}
 			switch kind {
 			case "copyFile":
-				src, err := validateBuiltinPath(contract.FirstNonEmpty(fp.String("srcPath"), fp.String("sourcePath"), fp.String("filePath")), false)
+				src, err := BuiltinPath(contract.FirstNonEmpty(fp.String("srcPath"), fp.String("sourcePath"), fp.String("filePath")), false)
 				if err != nil {
 					return nil, nil, err
 				}
-				dst, err := validateBuiltinPath(contract.FirstNonEmpty(fp.String("destPath"), fp.String("targetPath"), fp.String("dstPath")), false)
+				dst, err := BuiltinPath(contract.FirstNonEmpty(fp.String("destPath"), fp.String("targetPath"), fp.String("dstPath")), false)
 				if err != nil {
 					return nil, nil, err
 				}
@@ -250,19 +274,22 @@ func CompileBuiltinStepToScript(point contract.Document) (contract.Document, []c
 					shellSingleQuote(dst), shellSingleQuote(src), shellSingleQuote(dst)))
 
 			case "deleteFile":
-				target, err := validateBuiltinPath(contract.FirstNonEmpty(fp.String("filePath"), fp.String("targetPath"), fp.String("destPath")), true)
+				target, err := BuiltinPath(contract.FirstNonEmpty(fp.String("filePath"), fp.String("targetPath"), fp.String("destPath")), true)
 				if err != nil {
 					return nil, nil, err
 				}
 				lines = append(lines, fmt.Sprintf("rm -rf -- %s", shellSingleQuote(target)))
 
 			case "sedProfile":
-				target, err := validateBuiltinPath(contract.FirstNonEmpty(fp.String("filePath"), fp.String("targetPath"), fp.String("profilePath")), false)
+				target, err := BuiltinPath(contract.FirstNonEmpty(fp.String("filePath"), fp.String("targetPath"), fp.String("profilePath")), false)
 				if err != nil {
 					return nil, nil, err
 				}
 				oldStr := contract.FirstNonEmpty(fp.String("oldStr"), fp.String("sourceContent"), fp.String("key"))
 				newStr := contract.FirstNonEmpty(fp.String("newStr"), fp.String("targetContent"), fp.String("value"))
+				if registered {
+					newStr = fp.String("newStr")
+				}
 				if oldStr == "" || strings.ContainsAny(oldStr+newStr, "\x00\r\n") {
 					return nil, nil, contract.ModelError("sedProfile 缺少有效的替换内容")
 				}
@@ -270,20 +297,26 @@ func CompileBuiltinStepToScript(point contract.Document) (contract.Document, []c
 					shellSingleQuote(target), shellSingleQuote(oldStr), shellSingleQuote(newStr)))
 
 			case "uncompress":
-				src, err := validateBuiltinPath(contract.FirstNonEmpty(fp.String("filePath"), fp.String("srcPath"), fp.String("sourcePath")), false)
+				src, err := BuiltinPath(contract.FirstNonEmpty(fp.String("filePath"), fp.String("srcPath"), fp.String("sourcePath")), false)
 				if err != nil {
 					return nil, nil, err
 				}
-				dst, err := validateBuiltinPath(contract.FirstNonEmpty(fp.String("destPath"), fp.String("targetPath"), fp.String("uncompressDir")), false)
+				dst, err := BuiltinPath(contract.FirstNonEmpty(fp.String("destPath"), fp.String("targetPath"), fp.String("uncompressDir")), false)
 				if err != nil {
 					return nil, nil, err
+				}
+				// In a registered operation, reject links and special entries before
+				// extraction. Checking realpath alone misses links created by the archive.
+				if registered {
+					lines = append(lines, fmt.Sprintf("mkdir -p %s && python3 -I -c %s %s %s", shellSingleQuote(dst), shellSingleQuote(extractRegularFiles), shellSingleQuote(src), shellSingleQuote(dst)))
+					continue
 				}
 				// Safe extraction with traversal guard (ZipSlip / tar path-escape protection)
 				lines = append(lines, fmt.Sprintf("mkdir -p %s && python3 -c 'import os,sys,tarfile,zipfile; src,dst=sys.argv[1],os.path.realpath(sys.argv[2])\nif zipfile.is_zipfile(src):\n with zipfile.ZipFile(src) as z:\n  for m in z.namelist():\n   t=os.path.realpath(os.path.join(dst,m))\n   if not (t==dst or t.startswith(dst+os.sep)): raise SystemExit(\"unsafe zip path\")\n  z.extractall(dst)\nelse:\n with tarfile.open(src) as tf:\n  for m in tf.getmembers():\n   t=os.path.realpath(os.path.join(dst,m.name))\n   if not (t==dst or t.startswith(dst+os.sep)): raise SystemExit(\"unsafe tar path\")\n  tf.extractall(dst)' %s %s",
 					shellSingleQuote(dst), shellSingleQuote(src), shellSingleQuote(dst)))
 
 			case "updatePermissions":
-				target, err := validateBuiltinPath(contract.FirstNonEmpty(fp.String("filePath"), fp.String("targetPath"), fp.String("destPath")), false)
+				target, err := BuiltinPath(contract.FirstNonEmpty(fp.String("filePath"), fp.String("targetPath"), fp.String("destPath")), false)
 				if err != nil {
 					return nil, nil, err
 				}
@@ -323,6 +356,24 @@ func CompileBuiltinStepToScript(point contract.Document) (contract.Document, []c
 	spec["builtinStepType"] = kind
 	return spec, exports, nil
 }
+
+const extractRegularFiles = `import os,sys,tarfile,zipfile,stat
+src,dst=sys.argv[1],os.path.realpath(sys.argv[2])
+def check(name):
+ if os.path.isabs(name) or ".." in name.split("/") or os.path.commonpath([dst,os.path.realpath(os.path.join(dst,name))])!=dst:
+  raise SystemExit("unsafe archive path")
+if zipfile.is_zipfile(src):
+ with zipfile.ZipFile(src) as z:
+  for m in z.infolist():
+   check(m.filename)
+   if stat.S_ISLNK(m.external_attr>>16): raise SystemExit("unsafe zip entry")
+  z.extractall(dst)
+else:
+ with tarfile.open(src) as tf:
+  for m in tf.getmembers():
+   check(m.name)
+   if not (m.isfile() or m.isdir()): raise SystemExit("unsafe tar entry")
+  tf.extractall(dst)`
 
 func IsRemoteSendAPIStep(point contract.Document) bool {
 	return point != nil &&

@@ -1,3 +1,4 @@
+import { hostAction } from "../../hostOperations/declarations";
 import type { TemplateParam, TemplateStep } from "../../api";
 import V from "../messages.json";
 import L from "./messages.json";
@@ -68,10 +69,11 @@ export function parseTemplate(text: string): Imported {
   if (!object(tpl) || !Array.isArray(tpl.steps) || !tpl.steps.length) throw new Error(L.invalid);
   const steps = tpl.steps;
   for (const step of steps) {
-    if (!object(step)) throw new Error(L.invalid);
+    if (!object(step) || "legacyCustom" in step) throw new Error(L.invalid);
     const type = step.stepType ?? step.type;
     if (typeof type !== "string" || !type.trim() || ("stepType" in step && ("config" in step || "type" in step || "name" in step)) ||
       (step.config != null && !object(step.config))) throw new Error(L.invalid);
+    if (hostAction(type.trim()) && [step, step.config].some(v => object(v) && ("password" in v || "passwordSet" in v))) throw new Error(L.invalid);
     if (type.trim().toLowerCase() === "common") throw new Error(V.common);
   }
   const description = tpl.description ?? tpl.descInfo ?? "";

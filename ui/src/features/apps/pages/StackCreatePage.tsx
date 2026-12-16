@@ -35,6 +35,12 @@ import { checkCurrent, inScope, type StackChoice } from "../stackTemplates/reque
 import M from "../stackTemplates/messages.json";
 import { hasCommon, hasRevision, product, useAppId, useDetail, useIntent, useVersions, versionHref } from "../versions/requests";
 import L from "../versions/messages.json";
+import W from "../legacySteps/messages.json";
+import { containsCustom } from "../legacySteps/model";
+import { fixPath, hostAction } from "../hostOperations/declarations";
+import { unavailable } from "../hostOperations/validate";
+import { hostError } from "../hostOperations/errors";
+import O from "../hostOperations/messages.json";
 import { generateStackName } from "../util";
 import s from "../apps.module.css";
 
@@ -101,12 +107,16 @@ function StackForm({ env, permissions }: { env: string; permissions: string[] })
   const expected = accepted?.id === templateId && accepted.version === version ? accepted.revision : undefined;
   const verified = hasRevision(row?.revision) && row.revision === template?.revision &&
     (expected === undefined || expected === row.revision) && !stale;
-  const blocked = !verified || list.isFetching || templateDetail.isFetching || templateDetail.isError ||
-    !template || hasCommon(template.steps);
   const stepTypes = useStepTypes(env);
   const typeOf = useMemo(() => new Map((stepTypes.data ?? []).map((d) => [d.type, d])), [stepTypes.data]);
   const steps = template?.steps ?? [];
-  const unmetSteps = steps.filter((st) => typeOf.get(st.type)?.available === false);
+  const operations = steps.some(st => hostAction(st.type) && !st.disable);
+  const empty = !steps.some(st => !st.disable);
+  const unknown = !hasCommon(steps) && (unavailable(steps, stepTypes.data) ||
+    (operations && (stepTypes.isError || stepTypes.isFetching)));
+  const blocked = !verified || list.isFetching || templateDetail.isFetching || templateDetail.isError ||
+    !template || hasCommon(template.steps) || empty || unknown;
+  const unmetSteps = steps.filter((st) => !st.disable && typeOf.get(st.type)?.available === false);
   const { rows: localRows, inputs } = stackValues(template?.parameters ?? [], overrides);
   const ordinary = template && !product(template) ? template : undefined;
   const sources = useStackSources(env, envObj?.appId, blocked ? undefined : ordinary, permissions, inputs);
@@ -143,10 +153,22 @@ function StackForm({ env, permissions }: { env: string; permissions: string[] })
       const enriched = sources.submission && {
         ...body, ...sources.submission, parameters: manualInputs(template, inputs),
       };
-      const create = enriched ? api.post<DeployStack>(envApi(env, "/deploy/stacks"), enriched, {
-        idempotencyKey: intent.key(env, enriched), expectedStatus: 202,
+      const request = enriched || body;
+      const create = enriched || operations ? api.post<DeployStack>(envApi(env, "/deploy/stacks"), request, {
+        idempotencyKey: intent.key(env, request), expectedStatus: 202,
       }) : createStack(env, body, intent.key(env, body));
-      return create.then(stack => {
+      return create.catch(err => {
+        if (!operations) throw err;
+        if (!isApiError(err) || !err.status || err.status >= 500 || err.status < 400) throw new Error(O.unknown);
+        if (err.status === 422) throw new Error(O.notAccepted);
+        throw hostError(err, steps);
+      }).then(stack => {
+        if (operations && (typeof stack?.id !== "string" || !stack.id.trim() ||
+          typeof stack.executionRunId !== "string" || !stack.executionRunId.trim() ||
+          (stack.templateId != null && stack.templateId !== templateId) ||
+          (stack.templateRevision != null && stack.templateRevision !== row?.revision) ||
+          (stack.run && (stack.run.id !== stack.executionRunId || stack.run.envId !== env)) ||
+          (stack.templateVersion != null && stack.templateVersion !== version))) throw new Error(O.unknown);
         if (!stack?.id) throw new Error(L.invalidResponse);
         if (enriched) sources.complete();
         return stack;
@@ -286,6 +308,10 @@ function StackForm({ env, permissions }: { env: string; permissions: string[] })
                   />
                 </AsideSection>
                 <AsideSection title={C.asideSteps} extra={<span className={s.muted}>{C.countOf(steps.length)}</span>}>
+                  {empty && <Notice type="warning">{O.emptySteps}</Notice>}
+                  {containsCustom(steps) && <Notice type="warning">{W.warning}</Notice>}
+                  {unknown && !containsCustom(steps) && !stepTypes.isFetching && !unmetSteps.length && <Notice type="warning"
+                    action={<Button size="small" onClick={() => void stepTypes.refetch()}>{msg.common.retry}</Button>}>{O.missing}</Notice>}
                   {unmetSteps.length > 0 && <Notice type="warning">{C.unmetWarn(unmetSteps.length)}</Notice>}
                   {steps.length === 0 ? (
                     <span className={s.muted}>{C.asideNoSteps}</span>
@@ -293,17 +319,18 @@ function StackForm({ env, permissions }: { env: string; permissions: string[] })
                     <NumberedSteps
                       items={steps.map((st) => {
                         const d = typeOf.get(st.type);
+                        const href = d && fixPath(env, d);
                         const title = st.name || st.key;
                         const typeLabel = d?.displayName ?? st.type;
                         return {
                           key: st.key,
                           title,
                           detail: typeLabel !== title ? typeLabel : undefined,
-                          extra: d?.available === false && (
+                          extra: !st.disable && !st.legacyCustom && d?.available === false && (
                             <span className={s.stepWarn}>
                               <TriangleAlert size={12} aria-hidden />
                               <span>{d.unavailableReason}</span>
-                              {d.fixPath && <Link to={d.fixPath}>{C.goConfig}</Link>}
+                              {href && <Link to={href}>{C.goConfig}</Link>}
                             </span>
                           ),
                         };

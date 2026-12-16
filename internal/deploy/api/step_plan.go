@@ -1,14 +1,19 @@
 package api
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
 
+	"hiops/internal/deploy/contract"
+	"hiops/internal/deploy/hostaction"
 	"hiops/internal/deploy/step"
 	"hiops/internal/execution"
+	"hiops/internal/execution/hoststep"
 	"hiops/internal/httpx"
+	"hiops/internal/keyring"
 )
 
 // checkStepWrites is shared by create, update, import, save-as and component
@@ -46,6 +51,10 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 	for i := range steps {
 		st := &steps[i]
 		e := atStep(&fields, st, 0, i)
+		if st.legacyCustom() {
+			e.add("type", legacyCustomReason)
+			continue
+		}
 		e.common()
 		if repositorySource(st.Config) {
 			if st.Type != "sendFile" || c.component || st.SourceComponent != nil || (st.flat && !st.fromStore) {
@@ -66,6 +75,18 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 				k = "stepType"
 			}
 			e.add(k, fmt.Sprintf("步骤类型 %q 为空、停用或尚未支持，请从步骤库重新选择", st.Type))
+			continue
+		}
+		if hoststep.Fields(st.Type) != nil {
+			c.actionInput(e, c.definitions)
+			if _, set := st.Config["password"]; set || st.sealedPassword != "" {
+				switch {
+				case c.component:
+					e.config("password", "组件不能保存或复用口令，请插入普通模板后设置")
+				case keyring.ValidateRequiredCredentialKey(s.ConfigCredentialKey) != nil:
+					e.config("password", hoststep.MissingKey)
+				}
+			}
 			continue
 		}
 		var err error
@@ -229,6 +250,7 @@ func checkStepKeys(fields *httpx.FieldErrors, steps []TemplateStep, member int) 
 // predecessors; implicit order simply follows the previous enabled step.
 func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl TemplateRecord, member int, prefix string, base []string) ([]execution.StepSpec, error) {
 	checkStepKeys(fields, tpl.Steps, member)
+	group := c.definitions
 	c.definitions = tpl.Parameters
 	c.run = true
 	c.env = a.envID
@@ -238,6 +260,16 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 	for i := range tpl.Steps {
 		st := &tpl.Steps[i]
 		e := atStep(fields, st, member, i)
+		// A disabled, supported draft can be skipped. A retired, unknown
+		// or unrepresentable step cannot silently disappear from a run.
+		if st.legacyCustom() {
+			e.add("type", legacyCustomReason)
+			continue
+		}
+		if !a.supported[st.Type] {
+			a.checkStep(fields, member, i, st.Type, nil)
+			continue
+		}
 		e.common()
 		local := stepKey(*st, i)
 		deps := previous
@@ -289,12 +321,21 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 				raw = containerStepInput(e, true)
 			}
 		}
+		if hoststep.Fields(typ) != nil {
+			raw = nil
+			if a.byType[typ].Available {
+				raw, err = c.prepareHost(e, group, tpl, prefix, local)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
 		name := st.Name
 		if member > 0 {
 			name = tpl.Name + "/" + name
 		}
 		sk := prefix + local
-		out = append(out, execution.StepSpec{Key: sk, Name: name, ExecutorType: typ, DependsOn: deps, Input: raw, Policy: st.Policy})
+		out = append(out, execution.StepSpec{Key: sk, Name: name, ExecutorType: typ, PreparedHostAction: hoststep.Fields(typ) != nil && raw != nil, DependsOn: deps, Input: raw, Policy: st.Policy})
 		previous = []string{sk}
 		depsByKey[local] = previous
 	}
@@ -306,4 +347,107 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 		fields.Add(key, "模板未包含已启用的步骤，不能创建部署堆栈")
 	}
 	return out, nil
+}
+
+// Resolve declared, non-sensitive values once. A host parameter in a path
+// must identify a single host. A sibling's sensitive declaration wins.
+func (c stepContext) actionInput(e stepErrors, group []TemplateParam) (contract.Document, []string) {
+	st := e.st
+	resolve := func(key string) (string, bool) {
+		if c.component {
+			return "/reference", true
+		}
+		for _, p := range group {
+			if p.Key == key && (p.Sensitive || p.rawSensitiveInvalid) {
+				return "", false
+			}
+		}
+		for _, p := range c.definitions {
+			if p.Key != key || p.Sensitive || p.rawSensitiveInvalid || (p.Type != ParamTypeString && p.Type != ParamTypeHost) {
+				continue
+			}
+			if !c.run {
+				if p.Type == ParamTypeHost {
+					return "host", true
+				}
+				return "/reference", true
+			}
+			val := c.values[key]
+			if p.Type == ParamTypeHost && !contract.ValidCloudComputeID(val) {
+				return "", false
+			}
+			if c.apiParams != nil {
+				c.apiParams[key] = true
+			}
+			return val, val != ""
+		}
+		return "", false
+	}
+	if _, marker := st.Config["passwordSet"]; marker {
+		e.config("password", "请重新设置口令，保留原口令须同一模板、来源版本、当前修订、步骤、账号及主机")
+	}
+	if st.Policy.TimeoutSeconds > 9999 {
+		e.add("policy.timeoutSeconds", "签名脚本执行超时不能超过 9999 秒")
+	}
+	if st.Policy.RetryCount != 0 {
+		e.add("policy.retryCount", "主机文件或账号操作不能自动重发")
+	}
+	if st.Policy.FailureTolerancePercent != 0 {
+		e.add("policy.failureTolerancePercent", "主机操作需逐台核对，不能设置失败容忍比例")
+	}
+	hosts := c.hosts(e, st.Config["hosts"])
+	point := hostaction.Input(st.Type, st.Config, st.sealedPassword != "", resolve, e.config)
+	if !e.fields.Any() && point != nil {
+		// Validation of a reference does not invent a host. Compile after
+		// resolution or for an already concrete selection.
+		if len(hosts) > 0 {
+			list := make([]any, len(hosts))
+			for i, h := range hosts {
+				list[i] = h
+			}
+			point["hosts"] = list
+			if !c.run {
+				if _, err := step.CompileRegisteredAction(point); err != nil {
+					e.add("type", "该主机操作无法编译，请检查字段和总长度")
+				}
+			}
+		}
+	}
+	return point, hosts
+}
+
+func (c stepContext) prepareHost(e stepErrors, group []TemplateParam, tpl TemplateRecord, prefix, local string) (json.RawMessage, error) {
+	st := e.st
+	if tpl.storedApp != c.app || tpl.ID == "" || tpl.Version == "" || tpl.Revision == "" {
+		e.add("type", "无法确认当前环境模板的固定版本")
+		return nil, nil
+	}
+	point, hosts := c.actionInput(e, group)
+	if e.fields.Any() || len(hosts) == 0 {
+		return nil, nil
+	}
+	script, err := step.CompileRegisteredAction(point)
+	if err != nil {
+		e.add("type", "主机操作编译失败，请检查行数和总长度")
+		return nil, nil
+	}
+	p := hoststep.Plan{Env: c.env, App: c.app, Actor: c.actor, TokenID: c.tokenID, Confirm: c.confirm, Step: prefix + local, Kind: st.Type,
+		Template: tpl.ID, Version: tpl.Version, TemplateRevision: tpl.Revision, Member: strings.TrimSuffix(prefix, ":"),
+		User: point.String("execUser"), Timeout: st.Policy.TimeoutSeconds, Hosts: hosts}
+	if p.Timeout == 0 {
+		p.Timeout = 300
+	}
+	if st.sealedPassword != "" {
+		p.CredentialOwner = hostOwner(c.env, c.app, tpl.ID, *st)
+		p.Password, err = base64.StdEncoding.DecodeString(st.sealedPassword)
+		if keyring.ValidateRequiredCredentialKey(c.key) != nil || err != nil || len(p.Password) == 0 {
+			e.config("password", "原口令不可用，请核对密钥并重新设置")
+			return nil, nil
+		}
+	}
+	if err := hostaction.Prepare(c.ctx, c.db, &p, script); err != nil {
+		e.config("hosts", err.Error())
+		return nil, nil
+	}
+	return json.Marshal(p)
 }

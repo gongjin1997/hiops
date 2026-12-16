@@ -130,7 +130,9 @@ function ImportAction({ env, record, list, dirty, disabled, reload, actor, app }
         else lock(V.stale);
       } else if (isApiError(e) && (e.status === 403 || e.status === 404)) lock(L.denied);
       else if (isApiError(e) && (e.status === 400 || e.status === 422)) {
-        setError(e.fieldErrors.some(f => f.field === "version") ? V.invalid : L.reject);
+        const field = e.fieldErrors.find(f =>
+          /^steps\[\d+\]\.(?:config\.)?(?:fileParams\[\d+\]\.)?(?:hosts|execUser|fileParams|filePath|srcPath|destPath|oldStr|newStr|mode|owner|userName|groupName|gid|password)$/.test(f.field));
+        setError(e.fieldErrors.some(f => f.field === "version") ? V.invalid : field ? L.reject + " · " + field.field : L.reject);
       } else lock(L.failed);
     } finally {
       busy.current = false;

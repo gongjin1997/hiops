@@ -622,13 +622,72 @@ func validVersion(v string) bool {
 }
 
 type versionEdit struct {
-	Name             string          `json:"name"`
-	Version          string          `json:"version"`
-	BaseVersion      string          `json:"baseVersion"`
-	ExpectedRevision string          `json:"expectedRevision"`
-	Description      *string         `json:"description"`
-	Steps            []TemplateStep  `json:"steps"`
-	Parameters       []TemplateParam `json:"parameters"`
+	Name                  string          `json:"name"`
+	Version               string          `json:"version"`
+	BaseVersion           string          `json:"baseVersion"`
+	ExpectedRevision      string          `json:"expectedRevision"`
+	BaseRevision          string          `json:"baseRevision"`
+	RemovedLegacyStepKeys []string        `json:"removedLegacyStepKeys"`
+	Description           *string         `json:"description"`
+	Steps                 []TemplateStep  `json:"steps"`
+	Parameters            []TemplateParam `json:"parameters"`
+}
+
+// Run before stepWriteFields can synthesize missing step keys, then again
+// against the locked source. Only an explicit removal of every original key
+// may introduce a new step. Position, display name and disable are not proof.
+func (edit versionEdit) checkLegacyRemoval(w http.ResponseWriter, source, current templateSnapshot) bool {
+	if edit.BaseRevision != "" && edit.BaseRevision != source.Revision {
+		versionFailure(w, errRevision)
+		return false
+	}
+	legacy := map[string]bool{}
+	counts := map[string]int{}
+	first := -1
+	for i, st := range source.Steps {
+		counts[stepKey(st, i)]++
+		if st.legacyCustom() {
+			if first < 0 {
+				first = i
+			}
+			legacy[st.Key] = true
+		}
+	}
+	if first < 0 {
+		if len(edit.RemovedLegacyStepKeys) > 0 {
+			httpx.FailField(w, "removedLegacyStepKeys", "原版本中没有这些旧自定义操作")
+			return false
+		}
+		return true
+	}
+	reject := func(i int) bool {
+		httpx.FailField(w, "steps["+strconv.Itoa(i)+"].type", legacyCustomReason)
+		return false
+	}
+	if source.ID == "" || source.ID != current.ID || edit.Steps == nil || edit.BaseVersion != source.Version || edit.BaseRevision != source.Revision || edit.ExpectedRevision != current.Revision {
+		return reject(first)
+	}
+	removed := map[string]bool{}
+	for _, key := range edit.RemovedLegacyStepKeys {
+		if key == "" || strings.TrimSpace(key) != key || counts[key] != 1 || !legacy[key] || removed[key] {
+			return reject(first)
+		}
+		removed[key] = true
+	}
+	for i, st := range source.Steps {
+		if st.legacyCustom() && !removed[st.Key] {
+			return reject(i)
+		}
+	}
+	for _, st := range edit.Steps {
+		suffix, prefix := strings.CutPrefix(st.Key, "step-")
+		index, err := strconv.Atoi(suffix)
+		synthesized := prefix && err == nil && index > 0 && counts[st.Key] == 0
+		if st.Key == "" || legacy[st.Key] || synthesized {
+			return reject(first)
+		}
+	}
+	return true
 }
 
 func (s *Service) editTemplate(w http.ResponseWriter, r *http.Request, branch bool) {
@@ -691,6 +750,9 @@ func (s *Service) editTemplate(w http.ResponseWriter, r *http.Request, branch bo
 		versionFailure(w, errReadOnly)
 		return
 	}
+	if !edit.checkLegacyRemoval(w, base, current) {
+		return
+	}
 	req := base.TemplateRecord
 	req.Version = edit.Version
 	if strings.TrimSpace(edit.Name) != "" {
@@ -701,6 +763,9 @@ func (s *Service) editTemplate(w http.ResponseWriter, r *http.Request, branch bo
 	}
 	if edit.Steps != nil {
 		req.Steps = edit.Steps
+		if edit.BaseVersion == base.Version && edit.ExpectedRevision == current.Revision && base.storedApp == app {
+			preserveHostCredentials(req.Steps, base.Steps)
+		}
 	}
 	var fields []httpx.FieldError
 	if edit.Parameters != nil {
@@ -737,6 +802,9 @@ func (s *Service) editTemplate(w http.ResponseWriter, r *http.Request, branch bo
 	}
 	if _, used := h.versions[req.Version]; used && (branch || req.Version != h.current) {
 		versionFailure(w, errRevision)
+		return
+	}
+	if !edit.checkLegacyRemoval(w, source, locked) {
 		return
 	}
 	status, action := 200, "deploy.template.update"
@@ -786,6 +854,9 @@ func (s templateWriter) persist(w http.ResponseWriter, r *http.Request, tx *sql.
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	req.UpdatedAt = now
+	if !s.sealHostCredentials(w, base, req) {
+		return
+	}
 	doc, err := parseDoc(encodeTemplatePayload(s.app, req))
 	if err != nil {
 		versionFailure(w, err)

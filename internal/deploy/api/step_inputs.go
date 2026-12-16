@@ -13,6 +13,7 @@ import (
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/deploy/step"
 	"hiops/internal/execution"
+	"hiops/internal/execution/hoststep"
 	"hiops/internal/httpx"
 )
 
@@ -63,12 +64,13 @@ type containerDeployInput struct {
 }
 
 type inputField struct {
-	Key               string   `json:"key"`
-	Type              string   `json:"type"`
-	Required          bool     `json:"required"`
-	Choice            string   `json:"choice,omitempty"`
-	RequiredFor       []string `json:"requiredFor,omitempty"`
-	UnavailableReason string   `json:"unavailableReason,omitempty"`
+	Fields            []hoststep.Field `json:"fields,omitempty"`
+	Key               string           `json:"key"`
+	Type              string           `json:"type"`
+	Required          bool             `json:"required"`
+	Choice            string           `json:"choice,omitempty"`
+	RequiredFor       []string         `json:"requiredFor,omitempty"`
+	UnavailableReason string           `json:"unavailableReason,omitempty"`
 }
 
 type stepTypeView struct {
@@ -77,6 +79,13 @@ type stepTypeView struct {
 }
 
 func stepFields(typ string) []inputField {
+	if fields := hoststep.Fields(typ); fields != nil {
+		out := make([]inputField, len(fields))
+		for i, f := range fields {
+			out[i] = inputField{Key: f.Key, Type: f.Type, Required: f.Required, Fields: f.Fields}
+		}
+		return out
+	}
 	var schema reflect.Type
 	switch typ {
 	case execution.APICallType:
@@ -172,7 +181,7 @@ func (e stepErrors) common() {
 	if p.OnFailure != "" && p.OnFailure != execution.OnFailureFail && p.OnFailure != execution.OnFailureContinue {
 		e.add("policy.onFailure", "失败策略须为 fail 或 continue")
 	}
-	if st.Type == "script" || st.Type == "sendFile" || st.Type == "sqlTool" {
+	if hoststep.Fields(st.Type) != nil || st.Type == "script" || st.Type == "sendFile" || st.Type == "sqlTool" {
 		if strings.TrimSpace(st.Name) == "" && strings.TrimSpace(st.Key) == "" {
 			key := "name"
 			if st.flat {

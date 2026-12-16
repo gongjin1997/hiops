@@ -48,7 +48,7 @@ func TestW05StepTypesAvailabilityAndLibraryFilteringPostgres(t *testing.T) {
 	}
 
 	// Implemented host/container steps without environment prerequisites must be listed as available=false with reason + fixPath.
-	for _, wantUnavail := range []string{"script", "sendFile", "containerDeploy", "sqlTool"} {
+	for _, wantUnavail := range []string{"script", "sendFile", "containerDeploy", "sqlTool", "copyFile", "deleteFile", "sedProfile", "uncompress", "updatePermissions", "addGroup", "delGroup", "addUser", "delUser", "updateUser"} {
 		d, ok := byType[wantUnavail]
 		if !ok {
 			t.Fatalf("expected implemented step type %q in step-types, got %+v", wantUnavail, resp.Items)

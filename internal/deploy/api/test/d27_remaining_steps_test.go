@@ -49,7 +49,7 @@ func (syntheticUndeclaredExecutor) RevokeCleanup(context.Context, execution.Canc
 }
 
 // TestD27AllExecutableStepLibraryContractsPostgres verifies that GET /deploy/step-types
-// exposes exact inputFields for all 6 executable template types, distinguishes declared
+// exposes exact inputFields for all 16 executable template types, distinguishes declared
 // empty fields (startStep -> "inputFields": []) from undeclared types (key omitted),
 // preserves the existing 3 types unchanged, and keeps all excluded/InternalOnly types out.
 func TestD27AllExecutableStepLibraryContractsPostgres(t *testing.T) {
@@ -79,7 +79,7 @@ func TestD27AllExecutableStepLibraryContractsPostgres(t *testing.T) {
 		}
 	}
 
-	wantListed := []string{"startStep", "sleepStep", "script", "sendFile", "sqlTool", "containerDeploy"}
+	wantListed := []string{"startStep", "sleepStep", "script", "sendFile", "sqlTool", "containerDeploy", "copyFile", "deleteFile", "sedProfile", "uncompress", "updatePermissions", "addGroup", "delGroup", "addUser", "delUser", "updateUser"}
 	if len(rawByType) != len(wantListed) {
 		t.Fatalf("expected exactly %d listed step types, got %d (%v)", len(wantListed), len(rawByType), rawByType)
 	}
@@ -133,6 +133,37 @@ func TestD27AllExecutableStepLibraryContractsPostgres(t *testing.T) {
 		t.Fatalf("containerDeploy inputFields = %+v, want %+v", got, wantContainer)
 	}
 
+	for _, typ := range wantListed[6:] {
+		fields := decodeFields(typ)
+		if len(fields) < 3 || fields[0] != (fieldSpec{Key: "hosts", Type: "hosts", Required: true}) || fields[1] != (fieldSpec{Key: "execUser", Type: "string", Required: true}) {
+			t.Fatalf("%s common fields = %+v", typ, fields)
+		}
+	}
+	for typ, want := range map[string][]fieldSpec{
+		"copyFile":          {{"srcPath", "string", true}, {"destPath", "string", true}},
+		"deleteFile":        {{"filePath", "string", true}},
+		"sedProfile":        {{"filePath", "string", true}, {"oldStr", "string", true}, {"newStr", "string", true}},
+		"uncompress":        {{"filePath", "string", true}, {"destPath", "string", true}},
+		"updatePermissions": {{"filePath", "string", true}, {"mode", "string", false}, {"owner", "string", false}},
+	} {
+		var fields []struct {
+			Fields []fieldSpec `json:"fields"`
+		}
+		if err := json.Unmarshal(rawByType[typ]["inputFields"], &fields); err != nil || len(fields) != 3 || !slices.Equal(fields[2].Fields, want) || decodeFields(typ)[2] != (fieldSpec{"fileParams", "array", true}) {
+			t.Fatalf("invalid %s row contract", typ)
+		}
+	}
+	for typ, want := range map[string][]fieldSpec{
+		"addGroup":   {{"groupName", "string", true}, {"gid", "string", false}},
+		"delGroup":   {{"groupName", "string", true}},
+		"addUser":    {{"userName", "string", true}, {"password", "password", true}, {"groupName", "string", false}},
+		"delUser":    {{"userName", "string", true}},
+		"updateUser": {{"userName", "string", true}, {"groupName", "string", false}, {"password", "password", false}},
+	} {
+		if !slices.Equal(decodeFields(typ)[2:], want) {
+			t.Fatalf("invalid %s account contract", typ)
+		}
+	}
 	// Register a synthetic undeclared executor in this isolated harness to verify that
 	// undeclared step types omit "inputFields" while startStep emits explicit "[]".
 	h.Server.ExecutionService().Registry.Register(syntheticUndeclaredExecutor{})

@@ -4,6 +4,7 @@ import { Skeleton } from "antd";
 import { Notice } from "@/components/Notice/Notice";
 import { ErrorState } from "@/components/States/States";
 import type { RunGroupMember } from "../api";
+import { blocked } from "../legacySteps/model";
 import { groupPreview } from "../groupGraph";
 import { GroupDiagram } from "../sections/GroupDiagram";
 import { hasCommon, hasRevision, templateOptions, useAppId, useVersions } from "./requests";
@@ -37,7 +38,7 @@ export function useGroupPreview(env: string, members: RunGroupMember[], stored =
   const unpinned = records.flatMap((tpl, i) => tpl && pairs[i].templateVersion === undefined ? [tpl] : []);
   const pinned = records.flatMap((tpl, i) => tpl && pairs[i].templateVersion !== undefined ? [tpl] : []);
   const columns = groupPreview(members, pinned, stored, unpinned);
-  const invalid = records.some(t => !hasRevision(t?.revision) || hasCommon(t?.steps));
+  const invalid = records.some(t => !hasRevision(t?.revision) || hasCommon(t?.steps) || blocked(t?.steps ?? []));
   return { columns, loading, invalid };
 }
 

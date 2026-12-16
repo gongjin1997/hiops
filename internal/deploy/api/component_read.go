@@ -10,10 +10,10 @@ import (
 	"regexp"
 	"strings"
 
-	"gopkg.in/yaml.v3"
-
 	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
+
+	"gopkg.in/yaml.v3"
 )
 
 const componentFamily = "dp_component_t"
@@ -218,7 +218,7 @@ func oldSource(raw []byte) *ComponentSource {
 	if json.Unmarshal(raw, &h) == nil && h.Content != nil {
 		src.ContentType, src.Content = h.ContentType, *h.Content
 	}
-	if componentSecret.MatchString(src.Content) || hasCredentialKey(src.Content) || strings.Contains(src.Content, "sendAPI") || strings.Contains(src.Content, storedAPIKey) ||
+	if strings.Contains(src.Content, credentialField) || componentSecret.MatchString(src.Content) || hasCredentialKey(src.Content) || strings.Contains(src.Content, "sendAPI") || strings.Contains(src.Content, storedAPIKey) ||
 		strings.Contains(src.Content, "updateConfig") && strings.Contains(src.Content, "configs") {
 		src.Content = ""
 		src.Redacted = true
@@ -282,6 +282,11 @@ func (s *Service) projectComponent(r *http.Request, row componentRow) (Component
 	}
 	for i := range c.Steps {
 		c.Steps[i].fromStore = true
+		if c.Steps[i].legacyCustom() {
+			c.protect(row.raw, legacyCustomReason)
+			c.LegacySource.Content, c.LegacySource.Redacted = "", true
+			return c, nil
+		}
 		protectLegacyConfig(&c.Steps[i])
 		protectLegacyAPI(&c.Steps[i])
 		if c.Steps[i].Type == "sendAPI" && (c.Steps[i].Config == nil || h.Content != nil) {

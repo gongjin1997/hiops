@@ -14,6 +14,7 @@ import (
 	"time"
 
 	auditpkg "hiops/internal/audit"
+	"hiops/internal/execution/hoststep"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
 )
@@ -206,6 +207,15 @@ func (s *Service) CreateRunTx(ctx context.Context, tx *sql.Tx, req CreateRunRequ
 		req.ActorType = "user"
 	}
 
+	for _, st := range req.Steps {
+		kind := strings.TrimSpace(st.ExecutorType)
+		if hoststep.Fields(kind) != nil {
+			p, err := hoststep.Read(st.Input, kind)
+			if !st.PreparedHostAction || req.Kind != KindTemplate || req.SourceRef == "" || err != nil || p.Actor != req.Actor || p.Env != req.EnvID || p.Step != st.Key || (req.ActorType != "user" && req.ActorType != "personal_token") {
+				return Run{}, hoststep.ErrPlan
+			}
+		}
+	}
 	if err := checkAPIAdmission(req); err != nil {
 		return Run{}, err
 	}
@@ -955,7 +965,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 	var phase3TerminalTargets []string
 
 	for _, o := range dOutcomes {
-		if o.work.step.ExecutorType == APICallType {
+		if o.work.step.ExecutorType == APICallType || hoststep.Fields(o.work.step.ExecutorType) != nil {
 			current, err := currentAPIAttempt(ctx, tx2, o.work.target.ID, o.work.attempt)
 			if err != nil {
 				return true, err
@@ -1043,6 +1053,15 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 	}
 
 	for _, o := range qOutcomes {
+		if hoststep.Fields(o.work.step.ExecutorType) != nil {
+			var current bool
+			if err := tx2.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM exec_targets WHERE id=$1 AND attempt_count=$2 AND external_ref=$3 AND status IN ('running','unconfirmed'))`, o.work.target.ID, o.work.target.AttemptCount, o.work.target.ExternalRef).Scan(&current); err != nil {
+				return true, err
+			}
+			if !current {
+				continue
+			}
+		}
 		if o.err != nil {
 			internalErr = o.err
 			continue

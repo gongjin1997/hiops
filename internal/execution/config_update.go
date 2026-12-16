@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"hiops/internal/execution/hoststep"
 )
 
 // ConfigUpdateTx is strictly local PostgreSQL work. It runs under the kernel's
@@ -113,7 +115,7 @@ const StepRepositoryFile = "file-from-repository"
 // queries or event snapshots. It is meaningful only inside the worker.
 func (s Step) MarshalJSON() ([]byte, error) {
 	type wire Step
-	if s.ExecutorType == "updateConfig" || s.ExecutorType == APICallType ||
+	if hoststep.Fields(s.ExecutorType) != nil || s.ExecutorType == "updateConfig" || s.ExecutorType == APICallType ||
 		(s.ExecutorType == "script" && s.StepKey == StepCommandWithParams) ||
 		(s.ExecutorType == "sendFile" && s.StepKey == StepRepositoryFile) {
 		s.Input = nil
