@@ -2317,6 +2317,19 @@ export interface ScriptNodeStatusPage {
   sha256: string;
 }
 
+export interface ScriptTemplateReference {
+  kinds: string[];
+  templateId: string;
+  templateName: string;
+  templateVersion: string;
+}
+
+export interface ScriptTemplateReferences {
+  items: ScriptTemplateReference[];
+  nextCursor?: string;
+  scriptId: string;
+}
+
 export interface ServiceBinding {
   dynamicGroupId?: string;
   envId?: string;
@@ -3801,6 +3814,9 @@ export interface APIPaths {
   };
   "/environments/{project}/ops/scripts/{scriptId}/node-status": {
     get: { operationId: "listOpsScriptNodeStatus"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/ops/scripts/{scriptId}/template-references": {
+    get: { operationId: "listOpsScriptTemplateReferences"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/overview": {
     get: { operationId: "getEnvironmentsProjectOverview"; scope: "environment"; error: ErrorEnvelope };
