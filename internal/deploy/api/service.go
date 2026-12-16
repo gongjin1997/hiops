@@ -934,9 +934,9 @@ func (s *Service) handleListStacks(w http.ResponseWriter, r *http.Request) {
 		if st.ExecutionRunID != "" && s.ExecutionService != nil {
 			if run, rerr := s.ExecutionService.GetRun(r.Context(), envID, st.ExecutionRunID); rerr == nil {
 				st.Status = run.Status
-				if st.Run == nil {
-					st.Run = &run
-				}
+				// Older rows may still embed the initial run. Use the same
+				// successful read for both the summary and all nested targets.
+				st.Run = &run
 			}
 		}
 		items = append(items, st)

@@ -630,3 +630,68 @@ func TestPlatformAPIUnconfirmedCancellation(t *testing.T) {
 		t.Fatal("late completion overwrote cancellation")
 	}
 }
+
+func TestStackListRefreshesEmbeddedRun(t *testing.T) {
+	f := newAPIFixture(t)
+	// List holds its result set while GetRun performs a separate read.
+	f.db.SetMaxOpenConns(2)
+	mux, _ := f.routes()
+	list := func() []api.StackRecord {
+		t.Helper()
+		raw := invokeAPI(t, mux, "GET", "deploy/stacks", nil, 200)
+		var page struct {
+			Items []api.StackRecord `json:"items"`
+		}
+		if json.Unmarshal(raw, &page) != nil {
+			t.Fatal("invalid list")
+		}
+		return page.Items
+	}
+	for _, embedded := range []bool{true, false} {
+		st := api.StackRecord{ID: "stack", ExecutionRunID: "run", Status: "running"}
+		if embedded {
+			st.Run = &execution.Run{ID: "run", EnvID: apiEnv, Status: "running", Steps: []execution.Step{{ID: "old", Status: "pending"}}}
+		}
+		f.docs["stack"], _ = json.Marshal(st)
+		for _, state := range []string{"succeeded", "failed"} {
+			f.run = execution.Run{ID: "run", EnvID: apiEnv, Status: state, Kind: execution.KindTemplate, Steps: []execution.Step{{ID: "step", ExecutorType: "script", Status: state, Input: json.RawMessage("{}"), Targets: []execution.Target{{ID: "target", TargetKey: "host", TargetKind: "host", Status: state, Receipt: json.RawMessage("{}"), Output: json.RawMessage("{}")}}}}}
+			got := list()
+			if len(got) != 1 || got[0].Status != state || got[0].Run == nil || got[0].Run.ID != st.ExecutionRunID || got[0].Run.Status != state {
+				t.Fatal("stale run", embedded, state)
+			}
+			steps := got[0].Run.Steps
+			if len(steps) != 1 || steps[0].ID != "step" || steps[0].Status != state || len(steps[0].Targets) != 1 || steps[0].Targets[0].ID != "target" || steps[0].Targets[0].Status != state {
+				t.Fatal("stale nested state")
+			}
+		}
+		for _, missing := range []execution.Run{{ID: "run", EnvID: "other", Status: "succeeded"}, {ID: "different", EnvID: apiEnv, Status: "failed"}} {
+			f.run = missing
+			got := list()
+			if len(got) != 1 || got[0].Status != "running" || (got[0].Run != nil) != embedded || embedded && got[0].Run.Status != "running" {
+				t.Fatal("unavailable reference must retain stored projection")
+			}
+		}
+	}
+	for _, raw := range []string{`{"id":"stack","appId":"other"}`, `{"id":"stack","envId":"other"}`, `{"id":"different"}`} {
+		f.docs["stack"] = []byte(raw)
+		if len(list()) != 0 {
+			t.Fatal("foreign row")
+		}
+	}
+	f.docs["stack"] = []byte(`{"id":"stack","status":"pending"}`)
+	if got := list(); len(got) != 1 || got[0].Run != nil || got[0].Status != "pending" {
+		t.Fatal("invented run")
+	}
+	f.docs["stack"] = []byte(`{"id":"stack","executionRunId":"read-error","status":"pending","run":{"id":"read-error","status":"pending"}}`)
+	if got := list(); len(got) != 1 || got[0].Run == nil || got[0].Run.Status != "pending" || got[0].Status != "pending" {
+		t.Fatal("read error must preserve snapshot")
+	}
+	denied := httptest.NewRecorder()
+	mux.ServeHTTP(denied, httptest.NewRequest("GET", "/api/v1/environments/other/deploy/stacks", nil))
+	if denied.Code != 404 || strings.Contains(denied.Body.String(), "read-error") {
+		t.Fatal("wrong scope")
+	}
+	if f.sends.Load() != 0 || f.reserveCount != 0 {
+		t.Fatal("unexpected dispatch")
+	}
+}

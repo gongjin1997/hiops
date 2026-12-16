@@ -166,6 +166,8 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 	case has("SELECT (SELECT payload FROM deploy_template_versions WHERE id=$1") && has("SELECT payload FROM deploy_templates WHERE family='dp_appmodel_t' AND id=$1"):
 		id := arg(1).(string)
 		return singleAPI(c.docs["versions/"+id], c.docs[id])
+	case has("SELECT id, payload FROM deploy_stacks WHERE family='dp_stack_v1'"):
+		return singleAPI("stack", c.docs["stack"])
 	case has("SELECT payload FROM deploy_"):
 		b, ok := c.docs[arg(1).(string)]
 		if !ok {
@@ -191,6 +193,9 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 	case has("SELECT env_id FROM exec_runs"):
 		return singleAPI(r.EnvID)
 	case has("FROM exec_runs WHERE id="):
+		if arg(1) == "read-error" {
+			return nil, errors.New(testMarker)
+		}
 		if arg(1) != r.ID {
 			return none, nil
 		}
