@@ -9,9 +9,9 @@ import { envKeys } from "@/lib/env";
 import { setUnauthenticatedHandler } from "@/lib/request/client";
 import M from "../../../stepMessages.json";
 import { RenderPreview } from "../RenderPreview";
-import { InvalidSource, versionPage } from "../catalog";
-import L from "../messages.json";
-import X from "../candidateMessages.json";
+import { InvalidSource, versionPage } from "@/components/ManifestCandidates/catalog";
+import L from "@/components/ManifestCandidates/messages.json";
+import X from "@/components/ManifestCandidates/candidateMessages.json";
 
 const target = { env: "main", service: "服务 + web", revisionId: "rev-old", namespace: "demo" };
 const root = "/api/v1/environments/main/k8s/manifests/" + encodeURIComponent(target.service);

@@ -11,15 +11,15 @@ import { loginUrl } from "@/lib/auth";
 import { api } from "@/lib/request/client";
 import { isApiError } from "@/lib/request/errors";
 import M from "../../stepMessages.json";
-import { currentScope, usePreviewScope } from "./access";
+import { currentScope, usePreviewScope } from "@/components/ManifestCandidates/access";
 import { checkVersion, manifestPath, snapshotPage, sources, validTarget, versionPage,
-  type Page, type Request, type Snapshot, type Sources, type Target, type Version } from "./catalog";
-import { output, problem, type Output, type Problem } from "./result";
+  type Page, type Request, type Snapshot, type Sources, type Target, type Version } from "@/components/ManifestCandidates/catalog";
+import { output, problem, type Output, type Problem } from "@/components/ManifestCandidates/result";
 import { ResultView } from "./ResultView";
 import { SnapshotChoice } from "./SnapshotChoice";
-import { CandidateSelect } from "./CandidateSelect";
-import X from "./candidateMessages.json";
-import L from "./messages.json";
+import { CandidateSelect } from "@/components/ManifestCandidates/CandidateSelect";
+import X from "@/components/ManifestCandidates/candidateMessages.json";
+import L from "@/components/ManifestCandidates/messages.json";
 
 type Props = Target & { namespace: string };
 

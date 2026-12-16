@@ -3,6 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import { MemoryRouter } from "react-router";
+import { authKeys } from "@/lib/auth";
+import { envKeys } from "@/lib/env";
 import { manifestClusterState } from "@/lib/env/manifestCluster";
 import { containerServices, visibleVersions } from "../manifestCatalog";
 import type { K8sManifestRevision } from "../api";
@@ -54,12 +56,13 @@ describe("集群和服务候选", () => {
   });
 });
 
-const preview = vi.fn<() => Promise<Response>>();
+const preview = vi.fn<(path: string, init: RequestInit) => Promise<Response>>();
 function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
-  client.setQueryData(["lab", "delivery", "projects"], { items: [] });
-  client.setQueryData(["lab", "delivery", "versions"], { items: [local] });
-  client.setQueryData(["platform", "delivery", "version", "v1"], detail);
+  client.setQueryData(authKeys.me, { user: { id: "reader" } });
+  client.setQueryData(envKeys.list, [{ id: "lab", appId: "app" }]);
+  client.setQueryData(authKeys.navigation("lab"), { environmentId: "lab",
+    permissions: ["delivery.project:read", "delivery.param:read", "config.file:read"] });
   render(
     <ConfigProvider theme={{ token: { motion: false } }} button={{ autoInsertSpace: false }}>
       <App><QueryClientProvider client={client}><MemoryRouter>
@@ -70,12 +73,24 @@ function mount() {
   return client;
 }
 
-const run = () => fireEvent.click(screen.getByRole("button", { name: "预览" }));
+async function run() {
+  const button = screen.getByRole("button", { name: "预览" }) as HTMLButtonElement;
+  await waitFor(() => expect(button.disabled).toBe(false));
+  const count = preview.mock.calls.length;
+  fireEvent.click(button);
+  await waitFor(() => expect(preview.mock.calls.length).toBe(count + 1));
+}
 const change = (value: string) => fireEvent.change(screen.getByLabelText("命名空间"), { target: { value } });
 beforeEach(() => {
   const style = window.getComputedStyle.bind(window);
   vi.spyOn(window, "getComputedStyle").mockImplementation((el) => style(el));
-  vi.stubGlobal("fetch", preview);
+  vi.stubGlobal("fetch", (uri: string, init: RequestInit) => {
+    const u = new URL(uri, "http://localhost");
+    if (u.pathname === path + "/versions") return Response.json({ items: [{ ...local, name: "" }] });
+    if (u.pathname === path + "/snapshots") return Response.json({ items: [] });
+    if (u.pathname === "/api/v1/system/product-versions/v1") return Response.json(detail);
+    return preview(uri, init);
+  });
   preview.mockReset();
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -85,7 +100,7 @@ describe("已存清单预览", () => {
     preview.mockResolvedValueOnce(Response.json(answer));
     const client = mount();
     expect(preview).not.toHaveBeenCalled();
-    run();
+    await run();
     await screen.findByText("渲染摘要");
     expect(preview).toHaveBeenCalledWith(path, expect.objectContaining({
       method: "POST", body: JSON.stringify({ revisionId: "r", versionId: "v1", paramsRef: "current" }),
@@ -100,11 +115,11 @@ describe("已存清单预览", () => {
     let finish!: (value: Response) => void;
     const delayed = new Promise<Response>((resolve) => { finish = resolve; });
     preview.mockResolvedValueOnce(Response.json(answer)).mockReturnValueOnce(delayed);
-    mount(); run(); await screen.findByText("渲染摘要");
+    mount(); await run(); await screen.findByText("渲染摘要");
     change("manual");
     expect(screen.queryByText("渲染摘要")).toBeNull();
-    run(); change(""); change("manual");
-    const init = vi.mocked(fetch).mock.calls[1]?.[1];
+    await run(); change(""); change("manual");
+    const init = preview.mock.calls[1]?.[1];
     expect(init?.signal?.aborted).toBe(true);
     await act(async () => { finish(Response.json(answer)); await delayed; });
     expect(screen.queryByText("渲染摘要")).toBeNull();
@@ -115,7 +130,7 @@ describe("已存清单预览", () => {
       fields: [{ field: "paramsRef", message: "缺少变量" }],
       missingParameters: [{ name: "APP_PORT", line: 3, column: 2 }, { name: "APP_PORT", line: 3, column: 15 }],
     } } }, { status: 422 }));
-    mount(); run();
+    mount(); await run();
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("原文第 3 行，第 2 列");
     expect(alert.textContent).toContain("原文第 3 行，第 15 列");
@@ -125,8 +140,8 @@ describe("已存清单预览", () => {
   it.each([403, 200])("不会在拒绝或无效摘要后保留上次结果（%i）", async (status) => {
     preview.mockResolvedValueOnce(Response.json(answer)).mockResolvedValueOnce(Response.json(
       status === 403 ? { error: { message: "已失去权限" } } : { ...answer, renderDigest: "bad" }, { status }));
-    mount(); run(); await screen.findByText("渲染摘要"); run();
-    await waitFor(() => expect(screen.getByText(status === 403 ? "已失去权限" : "预览结果缺少有效的渲染摘要，请重试。")).toBeTruthy());
+    mount(); await run(); await screen.findByText("渲染摘要"); await run();
+    await waitFor(() => expect(screen.getByText(status === 403 ? /缺少本环境的清单、交付工程或工程参数读取权限/ : "预览结果缺少有效的渲染摘要，请重试。")).toBeTruthy());
     expect(screen.queryByText("渲染摘要")).toBeNull();
     expect(screen.queryByText("app")).toBeNull();
   });

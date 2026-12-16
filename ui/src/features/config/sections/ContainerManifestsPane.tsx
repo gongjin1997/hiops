@@ -1,6 +1,6 @@
 // 配置文件 › 容器清单（DESIGN.md 7.10，P5-20 第 4 项 / B24）：按环境和服务维护容器清单修订、对比版本基线提议并采用或忽略。
 // 左栏按服务列出，地址 config/files/manifests/{服务}；左栏顶部的类别切换由配置文件页传入。
-import { useMemo, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { App, Button, Form, Input, Select } from "antd";
 import { FileText, Pencil } from "lucide-react";
@@ -27,7 +27,11 @@ import {
 } from "../api";
 import { isApiError } from "@/lib/request/errors";
 import { LocalTabs } from "@/components/Tabs/Tabs";
-import { useManifestCatalog } from "../manifestCatalog";
+import { useQueryClient } from "@tanstack/react-query";
+import { VersionChoice } from "@/components/VersionChoice/VersionChoice";
+import type { Option } from "@/components/VersionChoice/candidates";
+import { readServices, useCreateScope, useManifestServices } from "../manifestCatalog";
+import P from "../manifestMessages.json";
 import { ManifestPreviewPane } from "./ManifestPreview";
 import s from "../config.module.css";
 
@@ -56,7 +60,8 @@ export function ContainerManifestsPane({ head, ...access }: ManifestAccess & { h
   const list = useK8sManifests(env);
   const [q, setQ] = useState("");
   const [creating, setCreating] = useState(false);
-  const canCreate = canWrite && canReadCatalog && !!list.data && !list.error;
+  const accessScope = useCreateScope(env);
+  const canCreate = !!accessScope.key && canWrite && canReadCatalog && !!list.data && !list.error;
 
   const all = useMemo(() => list.data?.items ?? [], [list.data]);
   const filtered = useMemo(() => {
@@ -68,7 +73,8 @@ export function ContainerManifestsPane({ head, ...access }: ManifestAccess & { h
     { label: M.listLabel, to: active ? envHref(env, "config/files/manifests") : undefined },
     active && { label: active.serviceName },
   ]);
-  const open = (svc: string) => navigate(envHref(env, `config/files/manifests/${encodeURIComponent(svc)}`));
+  const open = (svc: string, revision?: string) => navigate(envHref(env, "config/files/manifests/" +
+    encodeURIComponent(svc) + (revision ? "?rev=" + encodeURIComponent(revision) : "")));
 
   let right;
   if (list.error) right = <ErrorState error={list.error} onRetry={() => void list.refetch()} />;
@@ -113,15 +119,15 @@ export function ContainerManifestsPane({ head, ...access }: ManifestAccess & { h
         />
       </Pane>
       <Pane>{right}</Pane>
-      {canCreate && creating && (
+      {canCreate && creating && accessScope.key && (
         <CreateManifestDrawer
-          env={env}
+          key={accessScope.key} scope={accessScope.key} current={accessScope.current} env={env}
           existing={all}
           onClose={() => setCreating(false)}
-          onCreated={(svc) => {
+          onCreated={(svc, revision) => {
             setCreating(false);
             setQ("");
-            open(svc);
+            open(svc, revision);
           }}
         />
       )}
@@ -141,7 +147,8 @@ function ManifestServiceDetail({ env, summary, canWrite, canReadCatalog, canRead
   const [sp, setSp] = useSearchParams();
   const revId = sp.get("rev");
   const revisions = revs.data?.items ?? [];
-  const viewing = revisions.find((r) => r.id === revId);
+  const selected = revisions.filter(r => r.id === revId && r.envId === env && r.serviceName === summary.serviceName);
+  const viewing = selected.length === 1 ? selected[0] : undefined;
   const setViewing = (r: K8sManifestRevision | null) => setSp((p) => {
     if (r && r.id !== summary.activeRevision?.id) p.set("rev", r.id);
     else p.delete("rev");
@@ -197,7 +204,8 @@ function ManifestServiceDetail({ env, summary, canWrite, canReadCatalog, canRead
   const currentRev = viewing ?? summary.activeRevision ?? summary.latestPending ?? revisions[0];
   if (revs.error) return <ErrorState error={revs.error} onRetry={() => void revs.refetch()} />;
   if (revs.isLoading) return <BlockState title={M.revision} />;
-  if (!currentRev || (revId && !viewing)) return (
+  if (!currentRev || currentRev.envId !== env || currentRev.serviceName !== summary.serviceName ||
+    (revId && !viewing)) return (
     <BlockState title={M.noRevision} action={<Button onClick={() => setViewing(null)}>{F.backCurrent}</Button>} />
   );
 
@@ -323,92 +331,139 @@ function manifestError(error: unknown) {
 
 interface CreateProps {
   env: string;
+  scope: string;
+  current: () => boolean;
   existing: EnvK8sManifestSummary[];
   onClose: () => void;
-  onCreated: (svc: string) => void;
+  onCreated: (svc: string, revision?: string) => void;
 }
 
-function CreateManifestDrawer({ env, existing, onClose, onCreated }: CreateProps) {
+function CreateManifestDrawer({ env, existing, onClose, onCreated, scope, current }: CreateProps) {
   const [form] = Form.useForm<NewManifestInput>();
   const [dirty, setDirty] = useState(false);
-  const [version, setVersion] = useState("");
-  const catalog = useManifestCatalog(env, version);
+  const [version, setVersion] = useState<Option>();
+  const catalog = useManifestServices(env, scope, version);
+  const services = !catalog.error && !catalog.isFetching ? catalog.data ?? [] : [];
+  const client = useQueryClient();
+  const request = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => request.current?.abort(), []);
+  const [saving, setSaving] = useState(false);
+  const editor = useRef<HTMLDivElement>(null);
   const chosen = Form.useWatch("serviceName", form);
   const duplicate = existing.some((item) => item.serviceName === chosen);
   const goToExisting = useCloseGuard(dirty, () => onCreated(chosen));
   const [formError, setFormError] = useState("");
-  const create = useAction(
-    () => {
-      const v = form.getFieldsValue();
-      return k8sManifestApi.create(env, v.serviceName, { content: v.content, summary: v.summary?.trim() });
-    },
-    {
-      invalidate: [configKeys.manifests(env)],
-      errorToast: false,
-      onSuccess: (r) => onCreated(r.serviceName),
-    },
-  );
-  const submit = async () => {
+  const select = (next?: Option) => {
+    if (!current() || saving) return;
+    setVersion(next);
+    form.resetFields(["serviceName"]);
+    setFormError("");
+  };
+  function rejectFields(fields: { name: keyof NewManifestInput; errors: string[] }[]) {
+    form.setFields(fields);
+    const name = fields[0].name;
+    requestAnimationFrame(() => {
+      if (!current()) return;
+      form.scrollToField(name, { block: "center", focus: true });
+      if (name === "content") editor.current?.querySelector<HTMLElement>('[contenteditable="true"]')?.focus();
+    });
+  }
+  const submit = async (values: NewManifestInput) => {
+    if (request.current || !current()) return;
+    const controller = new AbortController();
+    const active = () => !controller.signal.aborted && current();
+    request.current = controller;
+    setSaving(true);
+    setFormError("");
+    let sent = false;
     try {
-      await create.mutateAsync();
-    } catch (err) {
-      if (!isApiError(err)) { setFormError(errorText(err)); return; }
-      const fields: { name: keyof NewManifestInput; errors: string[] }[] = [];
-      for (const { field, message } of err.fieldErrors) {
-        const name = field === "service" ? "serviceName" : field;
-        if (name === "serviceName" || name === "content" || name === "summary") fields.push({ name, errors: [message] });
+      const service = values.serviceName;
+      const names = await readServices(env, version, controller.signal);
+      if (!active()) return;
+      if (!names.includes(service) || existing.some(row => row.serviceName === service)) {
+        rejectFields([{ name: "serviceName", errors: [M.invalidService] }]);
+        void catalog.refetch();
+        return;
       }
-      form.setFields(fields);
-      if (fields[0]) form.scrollToField(fields[0].name, { block: "center" });
-      else setFormError(manifestError(err));
-      if (fields.some((f) => f.name === "serviceName")) catalog.retry();
+      sent = true;
+      const saved = await k8sManifestApi.create(env, service, {
+        content: values.content, summary: values.summary?.trim(),
+      }, controller.signal);
+      if (!active()) return;
+      if (typeof saved?.id !== "string" || !saved.id.trim() || saved.envId !== env || saved.serviceName !== service || saved.status !== "active" ||
+        !Number.isSafeInteger(saved.revision) || saved.revision < 1) throw new Error(P.failed);
+      await client.invalidateQueries({ queryKey: configKeys.manifests(env) });
+      if (!active()) return;
+      const savedList = client.getQueryData<{ items: EnvK8sManifestSummary[] }>(configKeys.manifests(env));
+      const latest = savedList?.items?.find(row => row.serviceName === service)?.activeRevision;
+      onCreated(service, latest?.id === saved.id && latest.revision === saved.revision && latest.envId === env &&
+        latest.serviceName === service ? undefined : saved.id);
+    } catch (err) {
+      if (!active()) return;
+      if (isApiError(err) && err.status === 422) {
+        const fields: { name: keyof NewManifestInput; errors: string[] }[] = [];
+        for (const { field } of err.fieldErrors) {
+          const name = field === "service" ? "serviceName" : field;
+          if (name === "serviceName" || name === "content" || name === "summary") {
+            fields.push({ name, errors: [name === "serviceName" ? M.invalidService : name === "summary" ? P.description : P.content] });
+          }
+        }
+        if (fields.length) rejectFields(fields);
+        else setFormError(P.rejected);
+        if (fields.some(f => f.name === "serviceName")) void catalog.refetch();
+      } else if (isApiError(err) && [401, 403, 404].includes(err.status)) {
+        setFormError(P.expired);
+        setVersion(undefined);
+        form.resetFields(["serviceName"]);
+      } else setFormError(sent ? P.failed : P.changed);
+    } finally {
+      if (active()) setSaving(false);
+      request.current = null;
     }
   };
   return (
     <FormDrawer
       open
       title={M.create}
-      onClose={() => { if (!create.isPending) onClose(); }}
+      onClose={() => { if (!saving) onClose(); }}
       onSubmit={() => form.submit()}
-      submitting={create.isPending}
+      submitting={saving}
       submitText={msg.config.itemForm.create}
       error={formError}
       dirty={dirty}
     >
-      <Form form={form} layout="vertical" disabled={create.isPending} scrollToFirstError
+      <Form form={form} layout="vertical" disabled={saving} scrollToFirstError
         initialValues={{ content: "" }} onFinish={submit} onValuesChange={() => { setDirty(true); setFormError(""); }}>
-        <Form.Item label={M.version} required extra={M.versionHint}>
-          <Select aria-label={M.version} value={catalog.selected?.id} showSearch={{ optionFilterProp: "label" }}
-            placeholder={M.chooseVersion} loading={catalog.loading} options={catalog.options}
-            onChange={(id) => { setVersion(id); form.resetFields(["serviceName"]); setFormError(""); }} />
+        <Form.Item extra={M.versionHint}>
+          <div inert={saving}>
+            <VersionChoice env={env} scope={scope} selected={version} change={select} />
+          </div>
         </Form.Item>
-        {catalog.error ? <ErrorState error={catalog.error} onRetry={catalog.retry} />
-          : !catalog.loading && !catalog.services.length && (
-            <Notice action={<Link to={envHref(env, "delivery/service-catalog")}>{M.catalog}</Link>}>
-              {catalog.options.length ? M.noService : M.noVersion}
-            </Notice>
+        {catalog.error ? <ErrorState error={new Error(P.changed)} onRetry={() => void catalog.refetch()} />
+          : !version ? <Notice>{P.choose}</Notice> : !catalog.isFetching && !services.length && (
+            <Notice action={<Link to={envHref(env, "delivery/service-catalog")}>{M.catalog}</Link>}>{M.noService}</Notice>
           )}
         <Form.Item name="serviceName" label={M.serviceName} rules={[
           { required: true, message: M.serviceRequired },
           { validator: (_, name) => {
-            if (name && !catalog.services.includes(name)) return Promise.reject(new Error(M.invalidService));
+            if (name && !services.includes(name)) return Promise.reject(new Error(M.invalidService));
             if (existing.some((item) => item.serviceName === name)) return Promise.reject(new Error(M.duplicate));
             return Promise.resolve();
           } },
         ]} extra={duplicate && <LinkButton onClick={() => void goToExisting()}>{M.openExisting}</LinkButton>}>
-          <Select showSearch={{ optionFilterProp: "label" }} placeholder={M.servicePlaceholder}
-            loading={catalog.loading} disabled={create.isPending || !catalog.services.length}
-            options={catalog.services.map((name) => ({ label: name, value: name }))} />
+          <Select aria-label={M.serviceName} showSearch={{ optionFilterProp: "label" }} placeholder={M.servicePlaceholder}
+            loading={catalog.isFetching} disabled={saving || !services.length}
+            options={services.map((name) => ({ label: name, value: name }))} />
         </Form.Item>
         <Form.Item name="summary" label={M.summary}>
-          <Input placeholder={M.summaryPlaceholder} maxLength={256} />
+          <Input aria-label={M.summary} placeholder={M.summaryPlaceholder} maxLength={256} />
         </Form.Item>
-        <Form.Item name="content" label={F.content} extra={M.contentHint} rules={[
+        <div ref={editor}><Form.Item name="content" label={F.content} extra={M.contentHint} rules={[
           { required: true, whitespace: true, message: F.contentRequired },
           { validator: (_, v: string) => containsMask(v ?? "") ? Promise.reject(new Error(M.reenter)) : Promise.resolve() },
         ]}>
-          <CodeEditor value="" language="yaml" ariaLabel={F.content} minHeight={320} />
-        </Form.Item>
+          <CodeEditor value="" language="yaml" ariaLabel={F.content} minHeight={320} readOnly={saving} />
+        </Form.Item></div>
       </Form>
     </FormDrawer>
   );

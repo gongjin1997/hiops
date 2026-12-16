@@ -9,9 +9,9 @@ import { msg } from "@/i18n";
 import { appsKeys } from "../../../api";
 import { StepFields } from "../../../sections/StepFields";
 import M from "../../../stepMessages.json";
-import { catalog, snapshots } from "../catalog";
-import { output } from "../result";
-import L from "../messages.json";
+import { catalog, snapshots } from "@/components/ManifestCandidates/catalog";
+import { output } from "@/components/ManifestCandidates/result";
+import L from "@/components/ManifestCandidates/messages.json";
 
 const access = ["deploy.template:read", "config.file:read", "delivery.project:read", "delivery.param:read"];
 const nav = (permissions = access) => ({ environmentId: "lab", permissions });

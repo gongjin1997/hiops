@@ -9,8 +9,8 @@ import { envKeys } from "@/lib/env";
 import { setUnauthenticatedHandler } from "@/lib/request/client";
 import M from "../../../stepMessages.json";
 import { RenderPreview } from "../RenderPreview";
-import { InvalidSource, snapshotPage } from "../catalog";
-import L from "../messages.json";
+import { InvalidSource, snapshotPage } from "@/components/ManifestCandidates/catalog";
+import L from "@/components/ManifestCandidates/messages.json";
 
 const target = { env: "main", service: "web", revisionId: "rev-old", namespace: "sample" };
 const root = "/api/v1/environments/main/k8s/manifests/web";

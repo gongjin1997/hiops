@@ -1,10 +1,10 @@
 import { Select } from "antd";
 import { Sub } from "@/components/Layout/Layout";
 import { msg } from "@/i18n";
-import { CandidateSelect } from "./CandidateSelect";
-import { snapshotPage, type Page, type Snapshot, type Target, type Version } from "./catalog";
-import L from "./messages.json";
-import X from "./candidateMessages.json";
+import { CandidateSelect } from "@/components/ManifestCandidates/CandidateSelect";
+import { snapshotPage, type Page, type Snapshot, type Target, type Version } from "@/components/ManifestCandidates/catalog";
+import L from "@/components/ManifestCandidates/messages.json";
+import X from "@/components/ManifestCandidates/candidateMessages.json";
 
 type Props = {
   target: Target;

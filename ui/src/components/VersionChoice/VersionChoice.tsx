@@ -3,7 +3,6 @@ import { useQuery } from "@tanstack/react-query";
 import { Button, Select } from "antd";
 import { Field, HStack, Sub } from "@/components/Layout/Layout";
 import { msg } from "@/i18n";
-import M from "../stepMessages.json";
 import { failure, readVersions, type Option } from "./candidates";
 import L from "./messages.json";
 
@@ -36,8 +35,8 @@ export function VersionChoice({ env, scope, selected, change }: {
     if (error === L.denied && selected) change();
   }, [error, selected, change]);
 
-  return <Field label={M.kitVersion} required>
-    <Select<Option> aria-label={M.kitVersion} placeholder={L.placeholder} labelInValue
+  return <Field label={L.label} required>
+    <Select<Option> aria-label={L.label} placeholder={L.placeholder} labelInValue
       value={selected} options={options} loading={loading}
       showSearch={{ filterOption: false, onSearch: value => { setQ(value.trim()); setCursors([]); } }}
       onOpenChange={visible => { setOpen(visible); if (!visible) { setQ(""); setCursors([]); } }}

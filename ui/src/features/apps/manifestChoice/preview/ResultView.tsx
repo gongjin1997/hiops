@@ -2,8 +2,8 @@ import { Sub, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
 import { msg } from "@/i18n";
 import M from "../../stepMessages.json";
-import type { Output } from "./result";
-import L from "./messages.json";
+import type { Output } from "@/components/ManifestCandidates/result";
+import L from "@/components/ManifestCandidates/messages.json";
 import s from "./preview.module.css";
 
 export function ResultView({ result }: { result: Output }) {

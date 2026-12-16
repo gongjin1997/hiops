@@ -197,8 +197,9 @@ export function useK8sManifestRevisions(env: string, service: string | undefined
 export const k8sManifestApi = {
   preview: (env: string, service: string, body: ManifestPreviewRequest, signal: AbortSignal) =>
     api.post<ManifestPreview>(envApi(env, `/k8s/manifests/${enc(service)}/preview`), body, { signal }),
-  create: (env: string, service: string, body: { content: string; summary?: string }) =>
-    api.post<K8sManifestRevision>(envApi(env, `/k8s/manifests/${enc(service)}/revisions`), body),
+  create: (env: string, service: string, body: { content: string; summary?: string }, signal?: AbortSignal) =>
+    api.post<K8sManifestRevision>(envApi(env, `/k8s/manifests/${enc(service)}/revisions`), body,
+      signal ? { signal, expectedStatus: 201, get skipAuthRedirect() { return signal.aborted; } } : undefined),
   adopt: (env: string, service: string, id: string) =>
     api.post<K8sManifestRevision>(envApi(env, `/k8s/manifests/${enc(service)}/revisions/${enc(id)}/adopt`), {}),
   ignore: (env: string, service: string, id: string) =>

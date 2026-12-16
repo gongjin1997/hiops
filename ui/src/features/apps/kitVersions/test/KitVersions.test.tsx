@@ -8,7 +8,7 @@ import { authKeys } from "@/lib/auth";
 import { setUnauthenticatedHandler } from "@/lib/request/client";
 import { KitFiles, type KitSelection } from "../../sections/StepCandidates";
 import M from "../../stepMessages.json";
-import L from "../messages.json";
+import L from "@/components/VersionChoice/messages.json";
 
 const env = "环境 +1";
 const prefix = "/api/v1/environments/" + encodeURIComponent(env) + "/product-versions/";
