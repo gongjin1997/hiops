@@ -60,6 +60,63 @@ class AssignTest(unittest.TestCase):
         self.assertEqual([len(s) for s in shards], [1, 3, 3])
 
 
+class SplitTest(unittest.TestCase):
+    source = """package demo
+func TestMain(m *testing.M) {}
+func TestB(t *testing.T) {}
+func TestA(t *testing.T) {}
+func Testlower(t *testing.T) {}
+func Test_x(t *testing.T) {}
+func FuzzF(f *testing.F) {}
+func ExampleE() {}
+func (s *suite) TestMethod(t *testing.T) {}
+func helper() {}
+"""
+
+    def test_names_follow_go_rules(self):
+        self.assertEqual(ci_shard.test_names([self.source, "func TestC(t *testing.T) {}\n"]),
+                         ["ExampleE", "FuzzF", "TestA", "TestB", "TestC", "Test_x"])
+
+    def test_partition_covers_every_name_once_and_balances_weights(self):
+        names = [f"T{i:02d}" for i in range(9)]
+        for parts in (2, 3, 4):
+            groups = ci_shard.partition(names, parts)
+            flat = [n for g in groups for n in g]
+            self.assertEqual(sorted(flat), names)
+            self.assertLessEqual(max(map(len, groups)) - min(map(len, groups)), 1)
+        weights = {"T00": 90, "T01": 50, "T02": 40}
+        groups = ci_shard.partition(["T00", "T01", "T02", "T03"], 2, weights)
+        # Unknown T03 weighs the average of the known ones, 60: 90+40 against 60+50.
+        self.assertEqual(groups, [["T00", "T02"], ["T01", "T03"]])
+
+    def test_part_flags_run_then_skip_the_rest(self):
+        names = ["TestA", "TestB", "TestC", "TestD"]
+        groups = ci_shard.partition(names, 3)
+        self.assertEqual(ci_shard.part_flags(names, 1, 3), ["-run", "^(?:" + "|".join(groups[0]) + ")$"])
+        self.assertEqual(ci_shard.part_flags(names, 2, 3), ["-run", "^(?:" + "|".join(groups[1]) + ")$"])
+        # The last part skips the others, so a test the scan missed still runs there.
+        self.assertEqual(ci_shard.part_flags(names, 3, 3), ["-skip", "^(?:" + "|".join(groups[0] + groups[1]) + ")$"])
+        self.assertEqual(ci_shard.part_flags(["TestA"], 1, 2), ["-run", "^(?:TestA)$"])
+        self.assertEqual(ci_shard.part_flags(["TestA"], 2, 2), ["-skip", "^(?:TestA)$"])
+        self.assertEqual(ci_shard.part_flags([], 1, 2), ["-run", "^$"])
+        self.assertEqual(ci_shard.part_flags([], 2, 2), [])
+
+    def test_units_and_parse_unit(self):
+        self.assertEqual(ci_shard.units({"a": True, "b": True, "c": False}, {"a": 2, "c": 3}),
+                         {"a@1/2": True, "a@2/2": True, "b": True, "c": False})
+        self.assertEqual(ci_shard.parse_unit("hiops/x@2/3"), ("hiops/x", 2, 3))
+        self.assertEqual(ci_shard.parse_unit("hiops/x"), ("hiops/x", None, None))
+        for bad in ["hiops/x@0/2", "hiops/x@3/2", "hiops/x@1/1", "hiops/x@a/2", "hiops/x@1"]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                ci_shard.parse_unit(bad)
+
+    def test_parts_weigh_their_share(self):
+        packages = ci_shard.units({"big": True, "small": True}, {"big": 2})
+        shards, sums = ci_shard.assign(packages, {"big": 300, "small": 100}, 3)
+        self.assertEqual(sorted(sums), [100.0, 150.0, 150.0])
+        self.assertEqual(sorted(p for s in shards for p in s), ["big@1/2", "big@2/2", "small"])
+
+
 class InputTest(unittest.TestCase):
     def test_parse_go_list(self):
         text = "hiops/a 1 0\nhiops/b 0 0\nhiops/c 0 2\n"
@@ -77,11 +134,25 @@ class InputTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     ci_shard.load_timings(f.name)
 
+    def test_load_table_rejects_bad_split_and_tests(self):
+        for extra in ({"split": {"a": 1}}, {"split": {"a": True}}, {"split": {"a": 17}}, {"split": ["a"]},
+                      {"tests": {"a": {"T": -1}}}, {"tests": {"a": ["T"]}}, {"tests": []}):
+            with self.subTest(extra=extra), tempfile.NamedTemporaryFile("w", suffix=".json") as f:
+                json.dump({"seconds": {"a": 1}, **extra}, f)
+                f.flush()
+                with self.assertRaises(ValueError):
+                    ci_shard.load_table(f.name)
+
     def test_committed_timings_file(self):
-        seconds = ci_shard.load_timings(ci_shard.TIMINGS)
+        seconds, split, tests = ci_shard.load_table(ci_shard.TIMINGS)
         self.assertGreater(len(seconds), 50)
         for pkg in seconds:
             self.assertTrue(pkg.startswith("hiops/"), pkg)
+        # Every split package has a recorded time and its own test weights.
+        for pkg in split:
+            self.assertIn(pkg, seconds)
+        for pkg in tests:
+            self.assertIn(pkg, split)
 
 
 if __name__ == "__main__":

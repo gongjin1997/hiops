@@ -175,11 +175,14 @@ if ! want go-test; then
   exit 0
 fi
 
-# 分片时只跑本片的包；分配见 scripts/ci_shard.py。
+# 分片时只跑本片的包；分配见 scripts/ci_shard.py。耗时表里登记拆分的包按测试名分成几份，
+# 每份写成“包路径@K/M”，由 scripts/ci_go_test.py 用 -run/-skip 只跑这一份；--quick 不分份，整包跑。
 go_pkgs=(./...)
 shard_label="all"
 if [[ -n "$shard" ]]; then
-  shard_list="$(python3 -B scripts/ci_shard.py --shard "$shard")"
+  shard_args=(--shard "$shard")
+  if [[ "$quick" == 1 ]]; then shard_args+=(--whole); fi
+  shard_list="$(python3 -B scripts/ci_shard.py "${shard_args[@]}")"
   if [[ -z "$shard_list" ]]; then
     echo "分片 $shard 没有分到包，跳过 Go 测试"
     exit 0

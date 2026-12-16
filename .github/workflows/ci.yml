@@ -3,7 +3,10 @@ name: CI
 # 改了代码才跑。只改 Markdown 文档或 docs 下截图的推送，只跑 docs.yml 里的禁用词和 DESIGN.md 检查。
 # docs/交付清单格式.md 例外：kitting 的测试读它，改了要跑。docs/design/mockups/tokens.css 等其他文件照常触发。
 # 不要再用 [skip ci]：GitHub 只看一次推送的最后一个提交，会把同一批的代码提交一起跳过。
+# 跳过了也不怕漏：ci-catchup.yml 每小时看一次 main 的最新提交，改了代码却没跑过 CI 就补跑。
+# 也可以在 Actions 页面选 CI，点 Run workflow 手动跑。
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths:
