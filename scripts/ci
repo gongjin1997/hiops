@@ -3,7 +3,8 @@
 # 用法：
 #   ./scripts/ci                执行完整提交门禁：docs、checks、frontend、go-test 四个阶段依次执行
 #   ./scripts/ci --only 阶段    只执行列出的阶段，逗号分隔。docs：禁用词、DESIGN.md 接口核对；checks：目录规范、接口类型、Go 编译/vet/静态检查、CI 脚本自测；frontend：前端检查与构建；go-test：单元与临时 PG 集成测试
-#   ./scripts/ci --shard I/N    go-test 阶段只跑第 I 片（共 N 片，按 scripts/ci_go_timings.json 记录的耗时分配，见 scripts/ci_shard.py）
+#   ./scripts/ci --shard I/N    只跑第 I 片（共 N 片）。go-test：按 scripts/ci_go_timings.json 记录的耗时分包，见 scripts/ci_shard.py；
+#                               frontend：vitest --shard 按文件分，lint、构建和产物检查只在第 1 片做
 #   ./scripts/ci --quick        go-test 阶段跳过临时 PostgreSQL 集成测试（仅用于快速本地预检，提交前须跑完整 ./scripts/ci）
 #   ./scripts/ci --e2e          转调 ./scripts/ci-e2e 执行端到端与迁移样本验证
 set -euo pipefail
@@ -138,12 +139,23 @@ end_step "ci script self-tests"
 fi
 
 # 阶段 frontend：前端 lint / test / build 与产物一致性检查（W11 / W14）
+# 分片时只跑本片的测试文件（vitest --shard）；lint、构建和产物检查只在第 1 片做，其余片跑完测试就结束。
 if want frontend; then
-begin_step "frontend lint & build"
-npm run lint --prefix ui
-if node -e 'const p = require("./ui/package.json"); process.exit(p.scripts && p.scripts.test ? 0 : 1)'; then
-  npm test --prefix ui
+frontend_label="frontend lint & build${shard:+ (shard $shard)}"
+vitest_args=()
+frontend_checks=1
+if [[ -n "$shard" ]]; then
+  vitest_args=(-- "--shard=$shard")
+  if [[ "${shard%%/*}" != 1 ]]; then frontend_checks=0; fi
 fi
+begin_step "$frontend_label"
+if [[ "$frontend_checks" == 1 ]]; then
+  npm run lint --prefix ui
+fi
+if node -e 'const p = require("./ui/package.json"); process.exit(p.scripts && p.scripts.test ? 0 : 1)'; then
+  npm test --prefix ui ${vitest_args[@]+"${vitest_args[@]}"}
+fi
+if [[ "$frontend_checks" == 1 ]]; then
 dist_before="$(mktemp)"
 dist_after="$(mktemp)"
 if [[ -d internal/web/dist ]]; then
@@ -166,7 +178,8 @@ if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/n
     fi
   fi
 fi
-end_step "frontend lint & build"
+fi
+end_step "$frontend_label"
 fi
 
 # 阶段 go-test：单元与临时 PG 集成测试

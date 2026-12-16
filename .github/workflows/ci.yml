@@ -48,9 +48,16 @@ jobs:
       - name: Layout, API types, Go build, vet, static checks and CI script tests
         run: ./scripts/ci --only checks
 
+  # 前端测试按 vitest --shard 分两片；lint、构建和产物检查只在第 1 片做。
+  # 12-16 前端用例两天里从 1933 条涨到 4024 条，一个作业要 9 分半，比 Go 测试最慢的一片还慢。
   frontend:
+    name: frontend (${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -61,7 +68,7 @@ jobs:
       - name: Install UI dependencies
         run: npm ci --prefix ui
       - name: Frontend lint, tests, build and embedded dist check
-        run: ./scripts/ci --only frontend
+        run: ./scripts/ci --only frontend --shard ${{ matrix.shard }}/2
 
   # Go 测试按 scripts/ci_go_timings.json 记录的耗时分成 4 片，每片自己起临时 PostgreSQL 和 Registry。
   # 每片两个包并发，大包旁边的包越少，互相拖慢越少；公开仓库的托管机器不收费。
