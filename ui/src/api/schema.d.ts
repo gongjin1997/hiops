@@ -887,6 +887,11 @@ export interface DeliveryAcceptanceReport {
   version?: string;
 }
 
+export interface DeliveryLedgerPage {
+  items: LedgerEntry[];
+  nextCursor?: string;
+}
+
 export interface DeliveryPlan {
   envId?: string;
   executableCount?: number;
@@ -1423,6 +1428,23 @@ export interface KittingSQLFile {
   sha256: string;
   sizeBytes: number;
   versionId: string;
+}
+
+export interface LedgerEntry {
+  acceptedAt?: string;
+  acceptedBy?: string;
+  envId?: string;
+  id?: string;
+  planDigest?: string;
+  product?: string;
+  projectId?: string;
+  projectName?: string;
+  reportDigest?: string;
+  scenario?: string;
+  signedAt?: string;
+  signedBy?: string;
+  status?: string;
+  version?: string;
 }
 
 export interface LiveInventoryEntry {
@@ -3001,6 +3023,11 @@ export interface WorkflowActionRequest {
   useLatestParams?: boolean;
 }
 
+export interface WorkflowDeliveryLedgerPage {
+  items: WorkflowLedgerEntry[];
+  nextCursor?: string;
+}
+
 export interface WorkflowDeliveryPlan {
   envId?: string;
   executableCount?: number;
@@ -3018,6 +3045,23 @@ export interface WorkflowDeliveryPlan {
   targetVersion?: string;
   targetVersionId?: string;
   warnings?: string[];
+}
+
+export interface WorkflowLedgerEntry {
+  acceptedAt?: string;
+  acceptedBy?: string;
+  envId?: string;
+  id?: string;
+  planDigest?: string;
+  product?: string;
+  projectId?: string;
+  projectName?: string;
+  reportDigest?: string;
+  scenario?: string;
+  signedAt?: string;
+  signedBy?: string;
+  status?: string;
+  version?: string;
 }
 
 export interface WorkflowPlanItem {
