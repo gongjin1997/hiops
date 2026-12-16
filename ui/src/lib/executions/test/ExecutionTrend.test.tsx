@@ -29,7 +29,9 @@ function mount(page: string, data: OverviewDay[], allow = true) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   client.setQueryData(authKeys.bootstrap, { site: { timezone: "Asia/Shanghai" } });
   const permissions = ["observe.metric:read", ...(allow ? ["ops.record:read"] : [])];
-  client.setQueryData(authKeys.navigation("lab"), { permissions });
+  // 首页只在导航数据属于当前环境、且有登录用户时展示（4a74ceb7）。
+  client.setQueryData(authKeys.me, { user: { id: "owner", subjectType: "user" } });
+  client.setQueryData(authKeys.navigation("lab"), { environmentId: "lab", permissions });
   vi.stubGlobal("fetch", vi.fn(async (url: string) =>
     Response.json(url.includes("/overview") ? { days: data, total: 500, active: 99 } : { items: [] })));
   render(
@@ -129,7 +131,8 @@ function drill(page: string, control = { zone: "America/New_York" }) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   const permissions = ["observe.metric:read", "ops.record:read"];
   client.setQueryData(authKeys.bootstrap, { site: { timezone: "America/New_York" } });
-  client.setQueryData(authKeys.navigation("lab"), { permissions });
+  client.setQueryData(authKeys.me, { user: { id: "owner", subjectType: "user" } });
+  client.setQueryData(authKeys.navigation("lab"), { environmentId: "lab", permissions });
   const overview: URL[] = [];
   const executions: URL[] = [];
   vi.stubGlobal("fetch", vi.fn(async (path: string) => {

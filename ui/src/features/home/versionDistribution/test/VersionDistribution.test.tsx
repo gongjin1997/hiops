@@ -140,3 +140,17 @@ it.each(["切换环境", "同号切换主体类型", "撤权后恢复"])("%s 后
   expect(screen.queryByText("stale")).toBeNull();
   expect(calls).toEqual([business("a"), business(next)]);
 });
+
+it("同号切换主体类型时丢掉已读到的旧数据，只重读一次", async () => {
+  const { client, calls } = mount(vi.fn()
+    .mockReturnValueOnce(reply("a", row("a", "old")))
+    .mockReturnValueOnce(reply("a", row("a", "current"))));
+  open(L.local);
+  await screen.findByText("old");
+  await act(async () => { client.setQueryData(authKeys.me, user("service_account")); });
+  await screen.findByText("dashboard");
+  open(L.local);
+  await screen.findByText("current");
+  expect(screen.queryByText("old")).toBeNull();
+  expect(calls).toEqual([business("a"), business("a")]);
+});

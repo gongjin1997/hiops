@@ -128,9 +128,10 @@ export function VersionDistribution({ children }: { children: ReactNode }) {
   const previous = useRef({ env, actor, id, local, initialized: ready });
   useLayoutEffect(() => {
     // 首页旧查询键只含主体编号。同号换类型或撤权后恢复时，丢弃旧主体的读取。
+    // 只清空不重读：这时旧页还挂着，借它重读的请求会随旧页卸载被取消；新页挂载后自己读一次。
     const prev = previous.current;
     if (local && prev.initialized && prev.env === env && prev.id === id && (prev.actor !== actor || !prev.local)) {
-      void client.resetQueries({ queryKey: [...homeKeys.business(env), id], exact: true });
+      client.getQueryCache().find({ queryKey: [...homeKeys.business(env), id], exact: true })?.reset();
     }
     previous.current = { env, actor, id, local, initialized: ready || (prev.initialized && prev.env === env && prev.id === id) };
   }, [actor, client, env, id, local, ready]);
