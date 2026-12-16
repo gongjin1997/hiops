@@ -1669,6 +1669,7 @@ export interface NativeRuleInput {
   routerUrl?: string;
   service?: string;
   strictQueryKeys?: boolean;
+  tags?: string[];
   targetUrl?: string;
   upstreamAlias?: string;
   uriVariables?: Record<string, unknown>;
