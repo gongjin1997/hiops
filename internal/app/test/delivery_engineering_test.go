@@ -2872,7 +2872,7 @@ CREATE VIEW depends_on_pause AS SELECT pause_after_services FROM delivery_v2_pro
 		var data string
 		err := db.QueryRowContext(ctx, `SELECT jsonb_build_array(
  (SELECT jsonb_agg(to_jsonb(p)-'pause_after_services' ORDER BY id) FROM delivery_v2_projects p),
- (SELECT jsonb_agg(i ORDER BY id) FROM delivery_v2_plan_items i),
+ (SELECT jsonb_agg(to_jsonb(i)-'template_version' ORDER BY id) FROM delivery_v2_plan_items i),
  (SELECT jsonb_agg(r ORDER BY id) FROM delivery_k8s_manifest_revisions r),
  (SELECT jsonb_agg(e ORDER BY seq) FROM delivery_v2_events e),
  (SELECT jsonb_agg(v ORDER BY version) FROM store_schema_versions v WHERE version<=173))::text`).Scan(&data)
@@ -2901,6 +2901,13 @@ CREATE VIEW depends_on_pause AS SELECT pause_after_services FROM delivery_v2_pro
 	}
 	if snapshot() != before {
 		t.Fatal("upgrade changed other project fields, plan items, manifest revisions, events or published migration records")
+	}
+	// v181 adds a column to plans that predate version snapshots.
+	// Check the original row separately: a missing row or NULL must fail.
+	var emptyVersion bool
+	if err := db.QueryRowContext(ctx, `SELECT template_version IS NOT NULL AND template_version=''
+ FROM delivery_v2_plan_items WHERE id='item' AND project_id='old' AND env_id='before'`).Scan(&emptyVersion); err != nil || !emptyVersion {
+		t.Fatalf("expected the original plan item with an empty template_version after upgrade: %v", err)
 	}
 	// Verify propagation before New or OpenEnvironmentDB can upgrade storage on demand.
 	var version int

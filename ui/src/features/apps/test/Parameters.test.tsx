@@ -31,7 +31,7 @@ const failure = (field: string) => Response.json({ error: { message: "校验失�
 function mount(page: string, handle?: (path: string, method: string) => Response | Promise<Response> | undefined, readonly = false, prod = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   client.setQueryData(envKeys.list, [{ id: "a", name: "甲区", class: prod ? "production" : "staging" }]);
-  client.setQueryData(authKeys.navigation("a"), { permissions: ["deploy.template:read", ...(readonly ? [] :
+  client.setQueryData(authKeys.navigation("a"), { environmentId: "a", permissions: ["deploy.template:read", ...(readonly ? [] :
     ["deploy.template:write", "deploy.stack:execute", "deploy.stack:read"])] });
   vi.stubGlobal("fetch", async (input: string, init: RequestInit) => {
     const path = new URL(input, "http://localhost").pathname;
