@@ -25,6 +25,7 @@ import {
 import { scriptStatusTone } from "../util";
 import { ScriptEditor } from "../scriptParams/ScriptEditor";
 import { useRegistry } from "../scriptParams/registry";
+import { useNodeStatus } from "../scriptStatus/NodeStatus";
 import L from "../scriptParams/messages.json";
 
 const S = msg.ops.scripts;
@@ -42,16 +43,19 @@ export function ScriptsPage() {
     !nav.data.permissions.includes("ops.record:read")) return <Notice type="warning">{L.denied}</Notice>;
   const canWrite = nav.data.permissions.includes("ops.script:write");
   return <Registry key={JSON.stringify([env, app, actor, canWrite])} env={env} app={app} actor={actor}
+    subject={me.data?.user.subjectType} canReadNodes={nav.data.permissions.includes("node.agent:read")}
     canWrite={canWrite} canExec={nav.data.permissions.includes("ops.command:execute")} />;
 }
 
-function Registry({ env, app, actor, canWrite, canExec }: {
+function Registry({ env, app, actor, canWrite, canExec, subject, canReadNodes }: {
+  subject?: string; canReadNodes: boolean;
   env: string; app: string; actor: string; canWrite: boolean; canExec: boolean;
 }) {
   const navigate = useNavigate();
   const confirm = useConfirm();
   const list = useListState({ filterKeys: ["status"] });
   const query = useRegistry(env, app, actor);
+  const nodes = useNodeStatus({ env, app, actor, subject }, canReadNodes, query);
   const [editing, setEditing] = useState<OpsScript | "new" | null>(null);
 
   const revoke = useAction((id: string) => revokeOpsScript(env, id), {
@@ -85,12 +89,13 @@ function Registry({ env, app, actor, canWrite, canExec }: {
       title: S.cols.actions,
       width: 260,
       render: (_, r) => (
-        <RowActions
+        <RowActions max={4}
           actions={[
             canExec && r.status === "approved"
               ? { key: "run", label: S.run, onClick: () => navigate(envHref(env, `ops/commands?scriptId=${enc(r.id)}`)) }
               : false,
             canWrite ? { key: "edit", label: S.edit, onClick: () => setEditing(r) } : false,
+            nodes.action(r),
             canWrite && r.status === "approved"
               ? {
                   key: "rev",
@@ -146,6 +151,7 @@ function Registry({ env, app, actor, canWrite, canExec }: {
         empty={list.filtered ? { title: S.noMatch } : { title: S.empty, description: S.emptyDesc }}
       />
 
+      {nodes.drawer}
       {canWrite && editing && <ScriptEditor key={editing === "new" ? "new" : "edit-" + editing.id} env={env} app={app} initial={editing === "new" ? undefined : editing}
         latest={query.isError ? undefined : query.data} close={() => setEditing(null)} />}
     </Card>

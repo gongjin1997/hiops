@@ -10,6 +10,7 @@ import (
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
+	"hiops/internal/ops/scriptread"
 )
 
 // ScriptRegistryAPI serves the environment-scoped script registry HTTP endpoints.
@@ -28,6 +29,7 @@ func (a ScriptRegistryAPI) RegisterRoutes(m *http.ServeMux) {
 	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{project}/ops/scripts", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.listOpsScripts)
 	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts", Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.createOpsScript)
 	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{project}/ops/scripts/{scriptId}", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.getOpsScript)
+	scriptread.RegisterNodeStatus(reg, a.ProjectAuth, a.OpenEnvScope)
 	reg(httpx.RouteSpec{Method: http.MethodPut, Pattern: "/environments/{project}/ops/scripts/{scriptId}", Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.updateOpsScript)
 	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/{scriptId}/actions/revoke", Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.revokeOpsScript)
 	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/precheck", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.precheckOpsScript)
