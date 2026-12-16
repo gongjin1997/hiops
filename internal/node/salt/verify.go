@@ -2,6 +2,9 @@
 package salt
 
 import (
+	"context"
+	"errors"
+	"net"
 	"path"
 	"strings"
 )
@@ -84,4 +87,53 @@ func NormalizeCheckStatus(status string) string {
 	default:
 		return "unregistered"
 	}
+}
+
+type fileObservationKey struct{}
+type fileObservation struct{ timedOut bool }
+
+// One observation belongs to a single synchronous file check. The normal
+// Salt error mapping intentionally discards transport details.
+func (o *fileObservation) observe(err error) {
+	if o == nil || err == nil || errors.Is(err, context.Canceled) {
+		return
+	}
+	if e, ok := errors.AsType[net.Error](err); ok && e.Timeout() {
+		o.timedOut = true
+	}
+}
+
+// InspectFileDigest never treats an absent or malformed reply as a mismatch.
+// Use the registered read-only path checks and require the exact file digest.
+func (s *SaltBackend) InspectFileDigest(ctx context.Context, t SaltTarget, path, digest string) (bool, error) {
+	if !saltFileDigest.MatchString(digest) {
+		return false, ErrSaltFileInvalid
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	var observation fileObservation
+	match, err := s.inspectDigest(context.WithValue(ctx, fileObservationKey{}, &observation), t, path, digest)
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return false, ctx.Err()
+	}
+	if observation.timedOut {
+		return false, nil
+	}
+	return match, err
+}
+
+func (s *SaltBackend) inspectDigest(ctx context.Context, t SaltTarget, path, digest string) (bool, error) {
+	present, err := s.RegisteredFileExists(ctx, t, path)
+	if err != nil || !present {
+		return false, err
+	}
+	if err = s.checkSaltFileLinks(ctx, t, path); err != nil {
+		return false, err
+	}
+	st, err := s.fileStats(ctx, t, path, false, true)
+	if err != nil || !st.matches(path, "file") || !saltFileDigest.MatchString(st.Sum) {
+		return false, ErrSaltFileLookupUnavailable
+	}
+	return st.Sum == digest, nil
 }

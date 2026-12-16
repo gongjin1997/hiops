@@ -8,6 +8,9 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
+
+	"hiops/internal/keyring"
 	"strings"
 )
 
@@ -31,22 +34,51 @@ func (s *SaltBackend) CheckMinionStatus(ctx context.Context, target SaltTarget) 
 	if !exactSaltMinion.MatchString(target.Minion) {
 		return "unregistered", ErrSaltUpstream
 	}
+	return s.minionStatus(ctx, target, false)
+}
+
+// Inspectable checks the exact registered selector and HTTPS policy, including
+// for a candidate query which does not fetch encrypted credentials.
+func (t SaltTarget) Inspectable() bool { return t.Name != "" && t.IP != "" && validSaltFileTarget(t) }
+
+// InspectMinion uses only the current master registration. Canonical and
+// legacy registrations bind credentials to different owners. Never try a
+// second owner on failure or persist a converted envelope.
+func (s *SaltBackend) InspectMinion(ctx context.Context, t *SaltTarget, v1 bool) (string, error) {
+	if !t.Inspectable() {
+		return "", ErrSaltUpstream
+	}
+	if v1 {
+		pass, err := keyring.OpenCredential(s.key, "salt-master/"+s.environment+"/"+t.Master.ip, t.Master.credential)
+		if err != nil || pass == "" {
+			return "", ErrSaltUpstream
+		}
+		t.Master.credential, err = keyring.SealCredential(s.key, "master/"+s.environment+"/"+strconv.FormatInt(t.Master.ID, 10), pass)
+		if err != nil {
+			return "", ErrSaltUpstream
+		}
+	}
+	return s.minionStatus(ctx, *t, true)
+}
+
+func (s *SaltBackend) minionStatus(ctx context.Context, target SaltTarget, strict bool) (string, error) {
+
 	token, err := s.token(ctx, target.Master, nil)
 	if err != nil {
 		return "unregistered", err
 	}
-	status, code, err := s.checkMinionStatusWithToken(ctx, target, token.value)
+	status, code, err := s.checkMinionStatusWithToken(ctx, target, token.value, strict)
 	if code == http.StatusUnauthorized {
 		token, err = s.token(ctx, target.Master, token)
 		if err != nil {
 			return "unregistered", err
 		}
-		status, _, err = s.checkMinionStatusWithToken(ctx, target, token.value)
+		status, _, err = s.checkMinionStatusWithToken(ctx, target, token.value, strict)
 	}
 	return status, err
 }
 
-func (s *SaltBackend) checkMinionStatusWithToken(ctx context.Context, target SaltTarget, token string) (string, int, error) {
+func (s *SaltBackend) checkMinionStatusWithToken(ctx context.Context, target SaltTarget, token string, strict bool) (string, int, error) {
 	body := []map[string]any{
 		{"client": "local", "fun": "test.ping", "tgt_type": "list", "tgt": []string{target.Minion}},
 		{"client": "wheel", "fun": "key.list_all", "match": target.Minion},
@@ -56,7 +88,7 @@ func (s *SaltBackend) checkMinionStatusWithToken(ctx context.Context, target Sal
 	}
 	code, err := s.request(ctx, target.Master, "/", token, body, &out)
 	if err != nil || code != http.StatusOK || len(out.Return) == 0 {
-		if code == http.StatusUnauthorized {
+		if strict || code == http.StatusUnauthorized {
 			return "unregistered", code, ErrSaltUpstream
 		}
 		// Fallback to direct test.ping in case master restricts wheel calls.
@@ -70,6 +102,10 @@ func (s *SaltBackend) checkMinionStatusWithToken(ctx context.Context, target Sal
 		return "timeout", pCode, nil
 	}
 
+	if strict && len(out.Return) > 2 {
+		return "", code, ErrSaltUpstream
+	}
+	haveKeys := false
 	state := "unregistered"
 	if len(out.Return) >= 2 {
 		var wheelWrap struct {
@@ -83,6 +119,7 @@ func (s *SaltBackend) checkMinionStatusWithToken(ctx context.Context, target Sal
 		}
 		if json.Unmarshal(out.Return[1], &wheelWrap) == nil {
 			r := wheelWrap.Data.Return
+			haveKeys = r.Minions != nil || r.MinionsRejected != nil || r.MinionsDenied != nil
 			hasAccept := slices.Contains(r.Minions, target.Minion)
 			hasReject := slices.Contains(r.MinionsRejected, target.Minion)
 			hasDeny := slices.Contains(r.MinionsDenied, target.Minion)
@@ -100,6 +137,25 @@ func (s *SaltBackend) checkMinionStatusWithToken(ctx context.Context, target Sal
 	}
 
 	var pingMap map[string]any
+	if strict {
+		if json.Unmarshal(out.Return[0], &pingMap) != nil || pingMap == nil || len(pingMap) > 1 {
+			return "", code, ErrSaltUpstream
+		}
+		v, found := pingMap[target.Minion]
+		if len(pingMap) > 0 && !found {
+			return "", code, ErrSaltUpstream
+		}
+		if v == true || v == "true" {
+			return "ok", code, nil
+		}
+		if !haveKeys {
+			return "", code, ErrSaltUpstream
+		}
+		if state == "registered" && (!found || v == false || v == "false") {
+			state = "timeout"
+		}
+		return state, code, nil
+	}
 	if json.Unmarshal(out.Return[0], &pingMap) == nil {
 		if val, ok := pingMap[target.Minion]; ok {
 			switch v := val.(type) {

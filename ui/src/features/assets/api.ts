@@ -553,6 +553,10 @@ export const deleteSaltFile = (env: string, assetId: string, ruleVersion: string
 /** 巡检（只读）：Go Agent 节点的心跳和 Salt 主控的登记状态。 */
 export interface InspectReport {
   envId: string;
+  nodeTotal?: number;
+  onlineTotal?: number;
+  masterTotal?: number;
+  nextCursor?: string;
   totalNodes: number;
   onlineNodes: number;
   saltMasters: number;
@@ -563,9 +567,9 @@ export interface InspectReport {
   masterFindings: { id: number; endpoint: string; address: string; status: string; running: string; detail?: string }[];
 }
 
-export const runInspection = (env: string, signal: AbortSignal, current: () => boolean) =>
+export const runInspection = (env: string, signal: AbortSignal, current: () => boolean, cursor?: string) =>
   request<InspectReport>("POST", envApi(env, "/salt/inspect"), {
-    body: {}, expectedStatus: 200, signal, get skipAuthRedirect() { return !current(); },
+    body: cursor ? { cursor } : {}, expectedStatus: 200, signal, get skipAuthRedirect() { return !current(); },
   });
 
 // ───────────── 已安装服务、本地服务动作 ─────────────

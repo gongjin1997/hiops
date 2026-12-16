@@ -254,8 +254,19 @@ func (s *SaltBackend) requestWithLimit(ctx context.Context, m SaltMaster, suffix
 	if client == nil {
 		client = saltMasterClient(m.endpoint)
 	}
+	// Only the inspection's per-host file observation needs to distinguish
+	// transport timeouts from unavailable evidence. Exclude login and retries
+	// that never reached a request. Other callers keep their original errors.
+	var observation *fileObservation
+	if suffix == "/" {
+		observation, _ = ctx.Value(fileObservationKey{}).(*fileObservation)
+		if observation != nil && ctx.Err() != nil {
+			return 0, ErrSaltUpstream
+		}
+	}
 	resp, err := client.Do(req)
 	if err != nil {
+		observation.observe(err)
 		return 0, ErrSaltUpstream
 	}
 	defer resp.Body.Close()
@@ -263,6 +274,7 @@ func (s *SaltBackend) requestWithLimit(ctx context.Context, m SaltMaster, suffix
 		return resp.StatusCode, ErrSaltUpstream
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	observation.observe(err)
 	if err != nil || int64(len(body)) > limit || json.Unmarshal(body, out) != nil {
 		return resp.StatusCode, ErrSaltUpstream
 	}

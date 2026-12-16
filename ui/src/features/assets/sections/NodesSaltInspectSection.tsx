@@ -39,6 +39,8 @@ import {
 import { downloadCsv, isValidIpAddress, isValidSha256 } from "../util";
 import { canInspect, masterLimit, nodeLimit, useInspection } from "./inspection";
 import I from "./inspection.json";
+import { HostInspection } from "../inspection/HostInspection";
+import H from "../inspection/messages.json";
 import s from "../assets.module.css";
 
 const S = msg.assets.nodes.salt;
@@ -442,12 +444,13 @@ export function NodesInspectionSection({ env }: { env: string }) {
 function Inspection({ env, actor, subject }: { env: string; actor: string; subject?: string }) {
   const [onlyBad, setOnlyBad] = useState(false);
   const inspect = useInspection(env, actor, subject);
+  const [byHost, setByHost] = useState(false);
   const report = inspect.report;
   const nodeRows = (report?.nodeFindings ?? []).filter((n) => !onlyBad || n.status !== "online");
   const masterRows = report?.masterFindings ?? [];
   const view = useNodeView(nodeRows.map(row => row.nodeId));
   const detail = nodeRows.find(row => row.nodeId === view.detail);
-  // 接口只提供节点心跳和主控摘要，没有逐 Minion 结果，主控保持单独表格。
+  // 登记概况按页显示，逐台主机的应答和文件结果只在按主机巡检中显示。
   const counts: Record<string, number> = {};
   const items = nodeRows.map(row => {
     const state = inspectionState(row.status);
@@ -464,15 +467,24 @@ function Inspection({ env, actor, subject }: { env: string; actor: string; subje
     );
   };
 
+  if (byHost) return <HostInspection env={env} allowed={inspect.allowed} back={() => setByHost(false)} />;
+  function read(action: () => void) {
+    view.open("");
+    view.grid.onSelect(new Set());
+    action();
+  }
+  const paged = report?.nodeTotal !== undefined;
   return (
     <div className={s.hexBody}>
+      <div className={s.inlineRow}>
+        <Button type="primary" icon={<Play size={14} aria-hidden />} disabled={inspect.pending}
+          onClick={() => { if (inspect.allowed()) { read(inspect.clear); setByHost(true); } }}>{H.start}</Button>
+        <span className={s.muted}>{H.hostsIntro}</span>
+      </div>
       <div className={s.sectionHead}>
         <div className={s.inlineRow}>
-          <Button type="primary" icon={<Play size={14} aria-hidden />} loading={inspect.pending} onClick={() => {
-            view.open("");
-            view.grid.onSelect(new Set());
-            void inspect.start();
-          }}>
+          <strong>{H.overview}</strong>
+          <Button loading={inspect.pending} onClick={() => read(inspect.start)}>
             {inspect.pending ? INS.running : INS.start}
           </Button>
           {report && <span className={s.muted}>{report.inspectedAt ? INS.inspectedAt(formatTime(report.inspectedAt)) : I.noTime}</span>}
@@ -481,24 +493,32 @@ function Inspection({ env, actor, subject }: { env: string; actor: string; subje
           <div className={s.inlineRow}>
             <span className={s.muted}>{INS.onlyBad}</span>
             <Switch aria-label={INS.onlyBad} size="small" checked={onlyBad} onChange={setOnlyBad} />
-            <Button icon={<Download size={14} aria-hidden />} onClick={exportCsv}>{I.export}</Button>
+            <Button icon={<Download size={14} aria-hidden />} onClick={exportCsv}>{paged ? H.exportPage : I.export}</Button>
           </div>
         )}
       </div>
       <Notice type="info">{I.scope}</Notice>
       {inspect.error && <Notice type="error">{inspect.error}</Notice>}
-      {!report && !inspect.pending && !inspect.error && <EmptyState title={INS.empty} description={INS.emptyDesc} />}
+      {!report && !inspect.pending && !inspect.error && <EmptyState title={H.overviewEmpty} description={H.overviewIntro} />}
       {report && (
         <div className={s.stack}>
-          {(report.totalNodes >= nodeLimit || report.saltMasters >= masterLimit) && (
+          {paged && <div className={s.sectionHead}>
+            <strong>{H.summaryTotal} · {H.nodeTotal} {report.nodeTotal} · {H.active} {report.onlineTotal} · {H.masterTotal} {report.masterTotal}</strong>
+            <div className={s.inlineRow}>
+              <Button size="small" disabled={inspect.page === 1} onClick={() => read(inspect.previous)}>{msg.common.prevPage}</Button>
+              <span>{H.page} {inspect.page}</span>
+              <Button size="small" disabled={!report.nextCursor} onClick={() => read(inspect.next)}>{msg.common.nextPage}</Button>
+            </div>
+          </div>}
+          {!paged && (report.totalNodes >= nodeLimit || report.saltMasters >= masterLimit) && (
             <Notice type="warning">
               {report.totalNodes >= nodeLimit && <div>{I.nodeLimit}</div>}
               {report.saltMasters >= masterLimit && <div>{I.masterLimit}</div>}
             </Notice>
           )}
           <StatRow>
-            <StatTile label={I.online} value={`${report.onlineNodes} / ${report.totalNodes}`} sub={I.nodeScope} />
-            <StatTile label={I.masters} value={report.saltMasters} sub={I.masterScope} />
+            <StatTile label={paged ? H.summaryPage : I.online} value={`${report.onlineNodes} / ${report.totalNodes}`} sub={I.nodeScope} />
+            <StatTile label={paged ? H.summaryMasterPage : I.masters} value={report.saltMasters} sub={I.masterScope} />
             <StatTile label={I.bindings} value={report.saltBindings} sub={I.notProbed} />
             <StatTile label={I.files} value={report.managedFiles} sub={I.notVerified} />
           </StatRow>

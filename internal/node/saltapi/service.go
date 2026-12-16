@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -25,8 +24,13 @@ import (
 )
 
 func init() {
+	fields := map[string]any{}
+	item := openapi.ReflectSchema(SaltInspectionFinding{}, fields)
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "node_salt_v1",
+		Operations: map[string]openapi.OperationOverride{
+			"POST /environments/{project}/salt/inspect": {RequestBodyOptional: true, ResponseSchema: "SaltInspectionReport", Description: "空正文或空对象为原节点、主控分页汇总。candidates 按授权资产编号续取，check 按候选原号和归属逐台检查。文件仅核对本次应答正常且归属未变的 Salt 主机，混入其他通道整批拒绝。"},
+		},
 		Schemas: map[string]any{
 			"SaltMasterView": map[string]any{
 				"type": "object",
@@ -41,10 +45,17 @@ func init() {
 					"hasPassword": map[string]any{"type": "boolean"},
 				},
 			},
+			"SaltInspectionFinding": fields["SaltInspectionFinding"],
 			"SaltInspectionReport": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"envId":          map[string]any{"type": "string"},
+					"nodeTotal":      map[string]any{"type": "integer"},
+					"onlineTotal":    map[string]any{"type": "integer"},
+					"masterTotal":    map[string]any{"type": "integer"},
+					"total":          map[string]any{"type": "integer"},
+					"nextCursor":     map[string]any{"type": "string"},
+					"items":          map[string]any{"type": "array", "items": item},
 					"totalNodes":     map[string]any{"type": "integer"},
 					"onlineNodes":    map[string]any{"type": "integer"},
 					"saltMasters":    map[string]any{"type": "integer"},
@@ -61,7 +72,9 @@ func init() {
 
 // Options configures the canonical Salt /api/v1 service.
 type Options struct {
-	ControlDB         *sql.DB
+	ControlDB *sql.DB
+	// InspectionBackend overrides only the registered read-only inspection transport.
+	InspectionBackend func(environment, key string) *salt.SaltBackend
 	CredentialKey     string
 	Routes            *httpx.RouteRegistry
 	LegacyAPIV1Prefix string
@@ -84,7 +97,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	}
 	p := "/environments/{project}/salt"
 	reg := func(method, sub, permission, summary string, h http.HandlerFunc) {
-		httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		spec := httpx.RouteSpec{
 			Method:     method,
 			Pattern:    p + sub,
 			Permission: permission,
@@ -92,7 +105,11 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 			EnvParam:   "project",
 			Tag:        "node",
 			Summary:    summary,
-		}, h)
+		}
+		if sub == "/inspect" {
+			spec.Request = SaltInspectionRequest{}
+		}
+		httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, spec, h)
 	}
 	reg(http.MethodGet, "/masters", perm.PermNodeAgentRead, "查询环境 Salt 主控列表（凭据脱敏）", s.handleListMasters)
 	reg(http.MethodPost, "/masters", perm.PermNodeSaltWrite, "登记 Salt 主控（凭据加密只写不读）", s.handleCreateMaster)
@@ -524,105 +541,4 @@ func (s *Service) handleDeleteManagedFile(w http.ResponseWriter, r *http.Request
 	}
 	s.recordAudit(r.Context(), envID, actor, "node.salt.managed_file.delete", assetID, map[string]any{"ruleVersion": ruleVer})
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "assetId": assetID})
-}
-
-func (s *Service) handleInspect(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
-	if !ok {
-		return
-	}
-	envID := r.PathValue("project")
-	envDB, appID, err := s.OpenEnvDB(r.Context(), envID)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	now := time.Now().UTC()
-	var totalNodes, onlineNodes int
-	nodeFindings := []map[string]any{}
-	if s.ControlDB != nil {
-		rows, err := s.ControlDB.QueryContext(r.Context(), `SELECT id, name, coalesce(address,''), coalesce(environment,''), last_seen, disabled_at, retired_at
-FROM node_agents WHERE project_id=$1 ORDER BY name ASC LIMIT 200`, envID)
-		if err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		for rows.Next() {
-			var id, name, addr, targetEnv string
-			var seenAt, disabledAt, retiredAt sql.NullTime
-			if err := rows.Scan(&id, &name, &addr, &targetEnv, &seenAt, &disabledAt, &retiredAt); err != nil {
-				rows.Close()
-				httpx.InternalError(w, err)
-				return
-			}
-			totalNodes++
-			status := "offline"
-			detail := "心跳超时或未上报"
-			if retiredAt.Valid {
-				status = "retired"
-				detail = "节点已退服"
-			} else if disabledAt.Valid {
-				status = "disabled"
-				detail = "节点已停用"
-			} else if seenAt.Valid && now.Sub(seenAt.Time) <= 2*time.Minute {
-				status = "online"
-				onlineNodes++
-				detail = fmt.Sprintf("Go Agent 心跳正常（%s）", seenAt.Time.UTC().Format(time.RFC3339))
-			}
-			nodeFindings = append(nodeFindings, map[string]any{
-				"nodeId":            id,
-				"name":              name,
-				"address":           addr,
-				"targetEnvironment": targetEnv,
-				"status":            status,
-				"detail":            detail,
-			})
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			httpx.InternalError(w, err)
-			return
-		}
-		rows.Close()
-	}
-
-	masterFindings := []map[string]any{}
-	mRows, err := envDB.QueryContext(r.Context(), `SELECT id, endpoint, host(address), state, running FROM node_salt_masters ORDER BY id ASC LIMIT 100`)
-	if err == nil {
-		for mRows.Next() {
-			var id int64
-			var ep, addr, st, run string
-			if mRows.Scan(&id, &ep, &addr, &st, &run) == nil {
-				masterFindings = append(masterFindings, map[string]any{
-					"id":       id,
-					"endpoint": ep,
-					"address":  addr,
-					"status":   st,
-					"running":  run,
-				})
-			}
-		}
-		_ = mRows.Err()
-		mRows.Close()
-	}
-	var bindCnt, fileCnt int
-	_ = envDB.QueryRowContext(r.Context(), `SELECT count(*) FROM node_salt_minion_bindings WHERE app_id=$1`, appID).Scan(&bindCnt)
-	_ = envDB.QueryRowContext(r.Context(), `SELECT count(*) FROM node_salt_file_rules WHERE app_id=$1`, appID).Scan(&fileCnt)
-
-	s.recordAudit(r.Context(), envID, actor, "node.salt.inspect", envID, map[string]any{
-		"totalNodes":  totalNodes,
-		"onlineNodes": onlineNodes,
-		"saltMasters": len(masterFindings),
-	})
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"envId":          envID,
-		"totalNodes":     totalNodes,
-		"onlineNodes":    onlineNodes,
-		"saltMasters":    len(masterFindings),
-		"saltBindings":   bindCnt,
-		"managedFiles":   fileCnt,
-		"inspectedAt":    now,
-		"nodeFindings":   nodeFindings,
-		"masterFindings": masterFindings,
-	})
 }
