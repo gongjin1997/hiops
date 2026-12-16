@@ -26,6 +26,7 @@ import { scriptStatusTone } from "../util";
 import { ScriptEditor } from "../scriptParams/ScriptEditor";
 import { useRegistry } from "../scriptParams/registry";
 import { useNodeStatus } from "../scriptStatus/NodeStatus";
+import { useTemplateReferences } from "../scriptReferences/TemplateReferences";
 import L from "../scriptParams/messages.json";
 
 const S = msg.ops.scripts;
@@ -44,11 +45,12 @@ export function ScriptsPage() {
   const canWrite = nav.data.permissions.includes("ops.script:write");
   return <Registry key={JSON.stringify([env, app, actor, canWrite])} env={env} app={app} actor={actor}
     subject={me.data?.user.subjectType} canReadNodes={nav.data.permissions.includes("node.agent:read")}
+    canReadTemplates={nav.data.permissions.includes("deploy.template:read")}
     canWrite={canWrite} canExec={nav.data.permissions.includes("ops.command:execute")} />;
 }
 
-function Registry({ env, app, actor, canWrite, canExec, subject, canReadNodes }: {
-  subject?: string; canReadNodes: boolean;
+function Registry({ env, app, actor, canWrite, canExec, subject, canReadNodes, canReadTemplates }: {
+  subject?: string; canReadNodes: boolean; canReadTemplates: boolean;
   env: string; app: string; actor: string; canWrite: boolean; canExec: boolean;
 }) {
   const navigate = useNavigate();
@@ -56,6 +58,7 @@ function Registry({ env, app, actor, canWrite, canExec, subject, canReadNodes }:
   const list = useListState({ filterKeys: ["status"] });
   const query = useRegistry(env, app, actor);
   const nodes = useNodeStatus({ env, app, actor, subject }, canReadNodes, query);
+  const references = useTemplateReferences({ env, app, actor, subject }, canReadTemplates, query);
   const [editing, setEditing] = useState<OpsScript | "new" | null>(null);
 
   const revoke = useAction((id: string) => revokeOpsScript(env, id), {
@@ -96,6 +99,7 @@ function Registry({ env, app, actor, canWrite, canExec, subject, canReadNodes }:
               : false,
             canWrite ? { key: "edit", label: S.edit, onClick: () => setEditing(r) } : false,
             nodes.action(r),
+            references.action(r),
             canWrite && r.status === "approved"
               ? {
                   key: "rev",
@@ -152,6 +156,7 @@ function Registry({ env, app, actor, canWrite, canExec, subject, canReadNodes }:
       />
 
       {nodes.drawer}
+      {references.drawer}
       {canWrite && editing && <ScriptEditor key={editing === "new" ? "new" : "edit-" + editing.id} env={env} app={app} initial={editing === "new" ? undefined : editing}
         latest={query.isError ? undefined : query.data} close={() => setEditing(null)} />}
     </Card>

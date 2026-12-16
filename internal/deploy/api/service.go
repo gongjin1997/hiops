@@ -232,6 +232,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, spec, h)
 	}
 	base := "/environments/{project}/deploy"
+	listpage.RegisterReferences(reg, s.ProjectAuth, s.OpenEnvDB, visibleScriptVersions)
 
 	// Capability-driven step library (returns registered execution.StepExecutor descriptors!)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/step-types", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "listDeployStepTypes", Summary: "按已注册执行器返回可用步骤类型"}, s.handleStepTypes)

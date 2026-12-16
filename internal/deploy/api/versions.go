@@ -9,6 +9,7 @@ import (
 	"maps"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/audit"
+	"hiops/internal/deploy/api/listpage"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
@@ -257,6 +259,33 @@ func (s templateScope) readHistory(id string, parent, bridge []byte) (*templateH
 		return nil, errHistory
 	}
 	return h, nil
+}
+
+// Use the ordinary template reader for ownership, current-bridge precedence
+// and historical versions. Only the reduced headers from the reference query
+// carry this computed boolean. Archived revisions are not selectable versions.
+func visibleScriptVersions(env, app, id string, parent, bridge []byte) []listpage.ScriptTemplateReference {
+	if strings.TrimSpace(id) == "" {
+		return nil
+	}
+	h, err := (templateScope{env, app}).readHistory(id, parent, bridge)
+	if err != nil {
+		return nil
+	}
+	slices.Sort(h.order)
+	out := make([]listpage.ScriptTemplateReference, 0, len(h.order))
+	for _, v := range h.order {
+		snap := h.versions[v]
+		if !validVersion(v) {
+			continue
+		}
+		item := listpage.ScriptTemplateReference{TemplateID: id, TemplateName: snap.Name, TemplateVersion: v}
+		if snap.doc["directScriptStep"] == true {
+			item.Kinds = []string{"step"}
+		}
+		out = append(out, item)
+	}
+	return out
 }
 
 func (h *templateHistory) selectVersion(v string) (templateSnapshot, error) {
