@@ -1,6 +1,6 @@
 // 命令执行（DESIGN.md 7.10，P5）：仅允许选用脚本仓库中已登记脚本，支持执行前预检与生产环境二次确认。
 // 两栏（D25）：左边选什么脚本、在哪些主机上跑；右边摘要栏写将要执行什么、脚本内容、目标主机在线情况和预检结果。
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ComponentRef, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { Button, Input, InputNumber, Select } from "antd";
 import { msg } from "@/i18n";
@@ -50,6 +50,8 @@ function Registry({ scope }: { scope: Scope }) {
   const [name, setName] = useState("");
   const [scriptId, setScriptId] = useState(() => sp.get("scriptId") ?? "");
   const [hosts, setHosts] = useState<string[]>([]);
+  const [denied, setDenied] = useState(false);
+  const [hostIssue, setHostIssue] = useState(false);
   const [timeout, setTimeoutVal] = useState(300);
 
   // 脚本仓库的预选只在进入时使用，避免切换环境时沿用地址中的同名脚本。
@@ -70,15 +72,19 @@ function Registry({ scope }: { scope: Scope }) {
     previous.current = stamp ? { id: scriptId, stamp } : null;
   }, [stamp, scriptId]);
   const reload = () => { setScriptId(""); void scriptsQuery.refetch(); };
+  if (denied) return <Notice type="warning">{L.denied}</Notice>;
   return <ConfirmProvider key={scriptId}>
     <CommandsForm scope={scope} scripts={approvedScripts} loading={scriptsQuery.isFetching}
       failed={!!scriptsQuery.error} reload={reload} selectedScript={selectedScript} onScript={setScriptId}
+      setDenied={setDenied} hostIssue={hostIssue} setHostIssue={setHostIssue}
       name={name} setName={setName} hosts={hosts} setHosts={setHosts} timeout={timeout} setTimeoutVal={setTimeoutVal} />
   </ConfirmProvider>;
 }
 
 function CommandsForm({ scope, scripts, loading, failed, reload, selectedScript, onScript,
-  name, setName, hosts, setHosts, timeout, setTimeoutVal }: {
+  name, setName, hosts, setHosts, setDenied, hostIssue, setHostIssue, timeout, setTimeoutVal }: {
+  setDenied: (denied: boolean) => void;
+  hostIssue: boolean; setHostIssue: (error: boolean) => void;
   scope: Scope; scripts: OpsScript[]; loading: boolean; failed: boolean; reload: () => void;
   selectedScript?: OpsScript; onScript: (id: string) => void; name: string; setName: (name: string) => void;
   hosts: string[]; setHosts: (hosts: string[]) => void; timeout: number; setTimeoutVal: (n: number) => void;
@@ -88,6 +94,36 @@ function CommandsForm({ scope, scripts, loading, failed, reload, selectedScript,
   const rules = selectedScript ? declaration(selectedScript, env, app) : { fields: [] };
   const scriptId = selectedScript?.id ?? "";
   const job = useCommand(scope, rules.error ? undefined : selectedScript, rules, name, hosts, timeout);
+
+  const scriptSelect = useRef<ComponentRef<typeof Select>>(null);
+  const hostPicker = useRef<HTMLDivElement>(null);
+  const plain = !rules.fields.length;
+  const issues = plain ? job.problem.fields : undefined;
+  const scriptIssue = issues?.includes("scriptDigest");
+  // 换脚本会重建表单。主机选择仍保留，对应的错误也要等用户改了主机再清掉。
+  useLayoutEffect(() => {
+    if (!plain) { setHostIssue(false); return; }
+    if (!issues || job.busy) return;
+    const invalidHosts = issues.includes("hosts");
+    setHostIssue(invalidHosts);
+    if (!scriptIssue && !invalidHosts) return;
+    // 生产确认框退场会把焦点交还给提交按钮，等它关闭后再定位。
+    const closing = Array.from(document.querySelectorAll('[role="dialog"]')).find(el => el.getClientRects().length);
+    let frame: number;
+    function focusIssue() {
+      if (closing?.getClientRects().length) {
+        frame = requestAnimationFrame(focusIssue);
+        return;
+      }
+      if (scriptIssue) scriptSelect.current?.focus();
+      else {
+        const buttons = hostPicker.current?.querySelectorAll("button") ?? [];
+        Array.from(buttons).find(b => b.textContent === msg.assets.hostPicker.change)?.focus();
+      }
+    }
+    focusIssue();
+    return () => cancelAnimationFrame(frame);
+  }, [plain, issues, job.busy, scriptIssue, setHostIssue]);
 
   // 预检结果写在摘要栏里；脚本或主机一变，旧结果作废
   const [checked, setChecked] = useState<ScriptPrecheckResult | null>(null);
@@ -101,6 +137,9 @@ function CommandsForm({ scope, scripts, loading, failed, reload, selectedScript,
     precheck.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scriptId, hostsKey]);
+  useLayoutEffect(() => {
+    if (job.problem.denied) setDenied(true);
+  }, [job.problem.denied, setDenied]);
   const canPrecheck = !!scriptId && !rules.error && !job.problem.reload && hosts.length > 0;
 
   return (
@@ -175,7 +214,12 @@ function CommandsForm({ scope, scripts, loading, failed, reload, selectedScript,
             <VStack gap={4}>
               <Label required>{M.script}</Label>
               <Select
+                ref={scriptSelect}
                 aria-label={M.script}
+                disabled={plain && job.busy}
+                status={scriptIssue ? "error" : undefined}
+                aria-invalid={scriptIssue || undefined}
+                aria-describedby={scriptIssue ? "command-script-error" : undefined}
                 showSearch={{ optionFilterProp: "label" }}
                 placeholder={M.scriptPlaceholder}
                 notFoundContent={M.noScripts}
@@ -184,6 +228,7 @@ function CommandsForm({ scope, scripts, loading, failed, reload, selectedScript,
                 onChange={onScript}
                 options={scripts.map((sc) => ({ value: sc.id, label: `${sc.scriptName} (${sc.type || "shell"})` }))}
               />
+              {scriptIssue && <span role="alert" id="command-script-error" className={s.accountError}>{L.scriptIssue}</span>}
             </VStack>
 
             {(failed || rules.error || job.problem.reload) && <Notice type="error" action={
@@ -196,7 +241,12 @@ function CommandsForm({ scope, scripts, loading, failed, reload, selectedScript,
 
             <VStack gap={4}>
               <Label required>{M.hosts}</Label>
-              <HostPicker env={env} value={hosts} disabled={job.busy} onChange={setHosts} valueKey="hostName" requireAgent />
+              <div ref={hostPicker} role="group" aria-label={M.hosts}
+                aria-invalid={hostIssue || undefined} aria-describedby={hostIssue ? "command-hosts-error" : undefined}>
+                <HostPicker env={env} value={hosts} disabled={job.busy} status={hostIssue ? "error" : undefined}
+                  onChange={next => { setHostIssue(false); setHosts(next); }} valueKey="hostName" requireAgent />
+              </div>
+              {hostIssue && <span role="alert" id="command-hosts-error" className={s.accountError}>{L.hostsIssue}</span>}
             </VStack>
 
             <Grid cols={2}>

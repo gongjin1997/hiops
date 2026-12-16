@@ -11,6 +11,20 @@ type CreateOpsAccountRequest struct {
 	Description string `json:"description,omitempty" label:"说明"`
 }
 
+// OpsCommandRequest is the ordinary registered-script command. Parameterized
+// commands keep their separate schema, admission and execution policy.
+type OpsCommandRequest struct {
+	Name               string        `json:"name,omitempty" label:"作业名称" desc:"留空按脚本名称生成"`
+	Hosts              []string      `json:"hosts" label:"目标主机" required:"true" desc:"至少一个目标，不允许空白主机名"`
+	ScriptName         string        `json:"scriptName,omitempty" label:"脚本名称"`
+	ScriptDigest       string        `json:"scriptDigest" label:"登记脚本摘要" required:"true" minLength:"1"`
+	ScriptType         string        `json:"scriptType,omitempty" label:"脚本语言"`
+	ExecuteUser        string        `json:"executeUser,omitempty" label:"执行账号"`
+	Timeout            int           `json:"timeout,omitempty" label:"超时秒数" minimum:"0"`
+	Policy             OpsStepPolicy `json:"policy,omitempty" label:"执行策略"`
+	ConfirmEnvironment string        `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境执行时须填写当前环境名称"`
+}
+
 // OpsStepPolicy mirrors execution.StepPolicy with G01 Chinese labels and bounds
 // for OpenAPI request schema reflection without changing execution semantics.
 type OpsStepPolicy struct {

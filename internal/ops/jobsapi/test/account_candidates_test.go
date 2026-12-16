@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -448,4 +449,146 @@ func TestOpsAccountCandidatesG03Postgres(t *testing.T) {
 	if len(afterDel.Items) != 0 {
 		t.Fatalf("deleted account still appeared in candidates: %+v", afterDel)
 	}
+}
+
+func TestExecutionAccountPagesPostgres(t *testing.T) {
+	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set HIOPS_TEST_DATABASE_URL")
+	}
+	db := testkit.FreshDB(t, dsn)
+	const password = "Isolated-List-Test-41"
+	srv, err := app.New(t.Context(), db, app.Options{AdminPassword: password, EnvironmentDSN: dsn})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	h := srv.Handler(nil)
+	admin := loginOpsUser(t, h, "admin", password)
+	viewer := createOpsMember(t, h, admin, "main", "list-reader", "只读成员", "Reader-Test!61", "read")
+	var env struct{ ID string }
+	doOpsJSON(t, h, "POST", "/api/v1/system/environments", map[string]string{"name": "account-list-other", "class": "staging"}, admin, nil, 201, &env)
+	if env.ID == "" {
+		t.Fatal("other environment")
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(t.Context(), q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const path = "/api/v1/environments/main/ops/accounts"
+	read := func(label, uri string, cookie *http.Cookie, want int) []byte {
+		t.Helper()
+		r := httptest.NewRequest("GET", uri, nil)
+		if cookie != nil {
+			r.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		raw := w.Body.Bytes()
+		if w.Code != want || !json.Valid(raw) {
+			t.Fatalf("%s got %d expected %d", label, w.Code, want)
+		}
+		for _, private := range []string{"PRIVATE_SENTINEL", `"secret"`, "secret_enc", "ops_execution_accounts", "pq:"} {
+			if bytes.Contains(raw, []byte(private)) {
+				t.Fatal("unsafe response", label)
+			}
+		}
+		if want == 200 && w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("cache", label)
+		}
+		if want == 500 && w.Header().Get(httpx.RequestIDHeader) == "" {
+			t.Fatal("missing request ID")
+		}
+		return raw
+	}
+	get := func(label, query string, page, size, total, rows int) []jobsapi.ExecutionAccountView {
+		t.Helper()
+		var v jobsapi.ExecutionAccountPage
+		raw := read(label, path+query, viewer, 200)
+		if json.Unmarshal(raw, &v) != nil || v.Items == nil || v.Total == nil || *v.Total != int64(total) || v.Page != page || v.PageSize != size || len(v.Items) != rows {
+			t.Fatalf("%s invalid page %d of %d, got %d", label, page, total, len(v.Items))
+		}
+		for _, a := range v.Items {
+			if a.EnvID != "main" || a.ID == "" || a.HasSecret != (a.ID == "record-001") {
+				t.Fatal("identity or secret flag", label)
+			}
+		}
+		return v.Items
+	}
+	get("empty", "?page=1", 1, 20, 0, 0)
+	exec(`INSERT INTO ops_execution_accounts(id,env_id,name,username,auth_kind,secret_enc,description,created_by,created_at,updated_at)
+ SELECT 'record-'||k,'main',CASE WHEN i=1 THEN '边界_100%' ELSE '账号 '||i END,
+ CASE WHEN i<=2 THEN 'shared' ELSE 'user-'||k END,
+ CASE WHEN i=1 THEN 'password' ELSE 'os_user' END, CASE WHEN i=1 THEN 'PRIVATE_SENTINEL' ELSE '' END,
+ 'description-only','lab','2026-12-02T00:00:00.123456Z','2026-12-02T00:00:00Z'
+ FROM generate_series(1,201) i,lateral(SELECT lpad(i::text,3,'0') k)d`)
+	exec(`INSERT INTO ops_execution_accounts(id,env_id,name,username,secret_enc) VALUES ('other',$1,'边界_100%','shared','PRIVATE_SENTINEL')`, env.ID)
+	var legacy jobsapi.ExecutionAccountPage
+	raw := read("legacy", path, viewer, 200)
+	if json.Unmarshal(raw, &legacy) != nil || len(legacy.Items) != 200 || legacy.Total != nil || legacy.Page != 0 || legacy.PageSize != 0 {
+		t.Fatal("compatibility")
+	}
+	first := get("first", "?page=1&pageSize=200", 1, 200, 201, 200)
+	last := get("last", "?page=2&pageSize=200", 2, 200, 201, 1)
+	if !slices.Equal(legacy.Items, first) || first[199].ID != "record-002" || last[0].ID != "record-001" {
+		t.Fatal("200/201")
+	}
+	all := append(first, last...)
+	for j, v := range all {
+		if v.ID != fmt.Sprintf("record-%03d", 201-j) {
+			t.Fatal("unstable order", j)
+		}
+	}
+	for _, size := range []int{10, 20, 50, 100} {
+		var records []jobsapi.ExecutionAccountView
+		for n := 1; (n-1)*size < 201; n++ {
+			label := ""
+			if size == 20 {
+				label = fmt.Sprintf("page%02d", n)
+			}
+			records = append(records, get(label, fmt.Sprintf("?page=%d&pageSize=%d", n, size), n, size, 201, min(size, 201-(n-1)*size))...)
+		}
+		if !slices.Equal(all, records) {
+			t.Fatal("record mismatch", size)
+		}
+	}
+	get("past", "?page=12", 12, 20, 201, 0)
+	if !slices.Equal(get("shared", "?q=SHARED", 1, 20, 2, 2), all[199:]) {
+		t.Fatal("username deduplication")
+	}
+	if page := get("second", "?q=shared&pageSize=1&page=2", 2, 1, 2, 1); page[0].ID != last[0].ID {
+		t.Fatal("filter after paging")
+	}
+	for j, q := range []string{"边界", "_", "%", "100%"} {
+		if !slices.Equal(get(fmt.Sprintf("literal%d", j), "?q="+url.QueryEscape(q), 1, 20, 1, 1), last) {
+			t.Fatal("literal")
+		}
+	}
+	get("none", "?q=description-only", 1, 20, 0, 0)
+	var candidates jobsapi.AccountCandidateListResponse
+	doOpsJSON(t, h, "GET", path+"/candidates?q=shared", nil, viewer, nil, 200, &candidates)
+	if len(candidates.Items) != 1 || candidates.Items[0].ID != "shared" {
+		t.Fatal("candidate contract changed")
+	}
+	for j, q := range []string{"page=0", "page=100001", "pageSize=0", "pageSize=201", "q=%00", "q=x&q=y", "page=1&page=2"} {
+		var body httpx.ErrorEnvelope
+		if json.Unmarshal(read(fmt.Sprintf("invalid%d", j), path+"?"+q, viewer, 400), &body) != nil || body.Error.Code != "BAD_REQUEST" || body.Error.Details["field"] == nil {
+			t.Fatal("invalid query")
+		}
+	}
+	read("anon", path+"?page=0", nil, 401)
+	other := strings.Replace(path, "/main/", "/"+env.ID+"/", 1)
+	read("denied", other+"?page=1", viewer, 404)
+	read("other", other+"?page=1", admin, 200)
+	exec(`DELETE FROM iam_memberships WHERE project_id='main' AND user_id=(SELECT id FROM iam_users WHERE username='list-reader')`)
+	read("revoked", path+"?page=11", viewer, 404)
+	exec(`INSERT INTO iam_memberships(project_id,user_id,role,level) SELECT 'main',id,'viewer','read' FROM iam_users WHERE username='list-reader'`)
+	if !slices.Equal(get("restored", "?page=11", 11, 20, 201, 1), last) {
+		t.Fatal("restoration")
+	}
+	exec("ALTER TABLE ops_execution_accounts RENAME TO unavailable_accounts")
+	read("failure", path+"?page=1", viewer, 500)
+	t.Log("evidence same time 201 rows, 200+1, repeated username, 10/20/50/100, other environment, revocation and restoration")
 }

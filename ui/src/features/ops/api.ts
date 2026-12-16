@@ -2,6 +2,8 @@
 import { useQuery } from "@tanstack/react-query";
 import type { AccountCandidateListResponse } from "@/api/schema";
 import { api, apiUrl, enc, itemsOf, newIdempotencyKey } from "@/lib/request/client";
+import { msg } from "@/i18n";
+import { ApiError, isApiError } from "@/lib/request/errors";
 import { envApi } from "@/lib/env";
 import type { RecordType } from "@/lib/executions/links";
 
@@ -271,6 +273,47 @@ export const useExecutionAccounts = (env: string) =>
     queryFn: () => api.get<{ items: ExecutionAccount[] }>(envApi(env, "/ops/accounts")),
     select: (d) => itemsOf(d),
   });
+
+type AccountPage = { items: ExecutionAccount[]; total: number; page: number; pageSize: number };
+
+// 管理记录按账号编号分页。同名账号不能像作业候选那样按用户名合并。
+export function useExecutionAccountPage(env: string, scope: string, page: number, pageSize: number, q: string) {
+  const query = { page, pageSize, q: q.trim() || undefined };
+  return useQuery({
+    queryKey: [...opsKeys.accounts(env), "management", scope, query],
+    gcTime: 0, staleTime: 0, retry: false,
+    queryFn: async ({ signal }): Promise<AccountPage> => {
+      const fail = msg.ops.accountChoice.failed;
+      const data = await api.get<AccountPage>(envApi(env, "/ops/accounts"), {
+        query, signal, expectedStatus: 200, get skipAuthRedirect() { return signal.aborted; },
+      }).catch(error => {
+        if (!isApiError(error)) throw new Error(fail);
+        const { status, details } = error;
+        if (status === 500) throw new ApiError(status, "", "", details.requestId ? { requestId: details.requestId } : {});
+        if (status === 403) throw new ApiError(status, msg.ops.accountChoice.denied);
+        if (status === 404) throw new ApiError(status, msg.shell.states.envGoneTitle);
+        if (status === 400 && typeof details.field === "string" && ["page", "pageSize", "q"].includes(details.field))
+          throw new ApiError(status, msg.ops.accountChoice.expired);
+        throw new ApiError(status, fail);
+      });
+      if (!Array.isArray(data?.items) || data.page !== page || data.pageSize !== pageSize ||
+        !Number.isSafeInteger(data.total) || data.total < 0 ||
+        data.items.length !== Math.min(pageSize, Math.max(0, data.total - (page - 1) * pageSize)))
+        throw new Error(fail);
+      const ids = new Set<string>();
+      const items = data.items.map(row => {
+        if (!row || typeof row.id !== "string" || !row.id.trim() || ids.has(row.id) || row.envId !== env ||
+          typeof row.name !== "string" || typeof row.username !== "string" || typeof row.authKind !== "string" ||
+          typeof row.hasSecret !== "boolean" || "secret" in row || typeof row.updatedAt !== "string" ||
+          (row.description !== undefined && typeof row.description !== "string")) throw new Error(fail);
+        ids.add(row.id);
+        const { id, envId, name, username, authKind, hasSecret, description, updatedAt } = row;
+        return { id, envId, name, username, authKind, hasSecret, description, updatedAt };
+      });
+      return { items, page, pageSize, total: data.total };
+    },
+  });
+}
 
 export const createExecutionAccount = (
   env: string,

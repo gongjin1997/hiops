@@ -46,12 +46,17 @@ export async function submit(env: string, body: Body, scriptId: string, params: 
 // 只采用本地文案和本次声明中的键，不将错误正文或请求参数交给消息、回执和缓存。
 export function failure(error: unknown, names: string[]): Problem {
   if (!isApiError(error) || !error.status || error.status >= 500 || error.code === "UNEXPECTED_SUCCESS_STATUS")
-    return { message: L.unknown };
-  if (error.status === 401 || error.status === 403) return { message: L.denied, reload: true };
+    return { message: names.length ? L.unknown : L.plainUnknown };
+  if (error.status === 401 || error.status === 403)
+    return names.length ? { message: L.denied, reload: true } : { message: L.denied, denied: true, reload: true };
   if (error.status === 404 || error.status === 405) return { message: names.length ? L.unsupported : L.rejected };
   if (error.status === 409) return error.code === "IDEMPOTENCY_CONFLICT" ? { message: L.conflict } : { message: L.stale, reload: true };
   if (error.code === "production_confirm_required") return { message: L.confirm };
   const keys = new Set(error.fieldErrors.map(f => f.field));
+  if (!names.length && error.status === 422) {
+    const fields = ["scriptDigest", "hosts"].filter(key => keys.has(key));
+    return { fields, message: fields.length && keys.size === fields.length ? undefined : L.rejected };
+  }
   const fields = names.filter(name => keys.has("params." + name));
   if (keys.has("params") || fields.length) return { message: L.group, fields };
   return { message: L.rejected };

@@ -3,7 +3,7 @@ import { readRows, size, type Row } from "../scriptParams/declarations";
 import L from "./messages.json";
 
 export type Declaration = { fields: Row[]; error?: string };
-export type Problem = { message?: string; fields?: string[]; reload?: boolean };
+export type Problem = { message?: string; fields?: string[]; reload?: boolean; denied?: boolean };
 const builtins = new Set(["HIOPS_ACTION", "HIOPS_SERVICE", "HIOPS_VERSION", "HIOPS_FROM_VERSION", "HIOPS_HOST", "HIOPS_ARTIFACT_DIR"]);
 const reserved = new Set(["PATH", "IFS", "ENV", "BASH_ENV", "SHELLOPTS", "BASHOPTS", "CDPATH", "GCONV_PATH",
   "LC_ALL", "LANG", "LOCPATH", "NLSPATH", "TMPDIR"]);

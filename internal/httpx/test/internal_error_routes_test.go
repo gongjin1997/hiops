@@ -108,6 +108,7 @@ func TestE03BusinessResponses(t *testing.T) {
 	const report = p + "/acceptance-report"
 	const create = `{"name":"sample","product":"fixture","scenario":"rollback"}`
 	const validation = "VALIDATION_FAILED"
+	const validRun = `{"kind":"template","steps":[{"stepKey":"first","executorType":"startStep"}]}`
 	cases := []struct {
 		label, method, path, body, mode string
 		status                          int
@@ -122,13 +123,13 @@ func TestE03BusinessResponses(t *testing.T) {
 		{"stream-read", "GET", p + "/events", "", "query", 422, validation, ""},
 		{"report-read", "GET", report, "", "query", 422, validation, ""},
 		{"report-sign", "POST", report + "/signoff", `{"signedBy":"fixture"}`, "query", 422, validation, ""},
-		{"run-create", "POST", "executions", `{}`, "query", 400, validation, ""},
+		{"run-create", "POST", "executions", validRun, "query", 400, validation, ""},
 		{"run-cancel", "POST", "executions/run/actions/cancel", `{}`, "query", 409, "GATE_UNSATISFIED", ""},
-		{"missing-input", "POST", "executions", `{}`, "input", 400, validation, "缺少执行类型"},
-		{"empty-steps", "POST", "executions", `{"kind":"template"}`, "input", 400, validation, "执行步骤不能为空"},
-		{"invalid-delay", "POST", "executions", `{"kind":"template","steps":[{"stepKey":"pause","executorType":"sleepStep","input":{"seconds":-1}}]}`, "input", 400, validation, "延时范围"},
-		{"cycle", "POST", "executions", `{"kind":"template","steps":[{"stepKey":"a","executorType":"startStep","dependsOn":["a"]}]}`, "input", 400, validation, "不能依赖自身"},
-		{"locked", "POST", "executions", `{}`, "locked", 409, "CONFLICT", "existing"},
+		{"missing-input", "POST", "executions", `{}`, "input", 422, validation, "缺少执行类型"},
+		{"empty-steps", "POST", "executions", `{"kind":"template"}`, "input", 422, validation, "执行步骤不能为空"},
+		{"invalid-delay", "POST", "executions", `{"kind":"template","steps":[{"stepKey":"pause","executorType":"sleepStep","input":{"seconds":-1}}]}`, "input", 422, validation, "延时范围"},
+		{"cycle", "POST", "executions", `{"kind":"template","steps":[{"stepKey":"a","executorType":"startStep","dependsOn":["a"]}]}`, "input", 422, validation, "不能依赖自身"},
+		{"locked", "POST", "executions", validRun, "locked", 409, "CONFLICT", "existing"},
 		{"terminal", "POST", "executions/run/actions/cancel", `{}`, "terminal", 409, "GATE_UNSATISFIED", "终态"},
 		{"field", "PATCH", p, `{"selectedServices":[]}`, "draft", 422, validation, `"field":"selectedServices"`},
 		{"gate", "PATCH", p, `{}`, "frozen", 409, "GATE_UNSATISFIED", "plan_frozen"},
@@ -163,6 +164,9 @@ func TestE03BusinessResponses(t *testing.T) {
 			var env httpx.ErrorEnvelope
 			if rec.Code != tc.status || json.Unmarshal(rec.Body.Bytes(), &env) != nil || env.Error.Code != tc.code || rec.Header().Get(httpx.RequestIDHeader) != id {
 				t.Fatalf("unexpected response %d", rec.Code)
+			}
+			if tc.label == "run-create" && (env.Error.Details != nil || c.hits != 1) {
+				t.Fatal("internal transaction failure incorrectly classified as editable input")
 			}
 			if tc.contains == "" && c.hits == 0 {
 				t.Fatal("did not reach fault")

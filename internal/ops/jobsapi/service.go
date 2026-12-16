@@ -12,9 +12,11 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"hiops/internal/audit"
 	"hiops/internal/execution"
@@ -27,6 +29,9 @@ import (
 )
 
 func init() {
+	openapi.RegisterFragment(openapi.Fragment{Name: "ops_command", Schemas: jobSchemas(OpsCommandRequest{}), Operations: map[string]openapi.OperationOverride{
+		"POST /environments/{project}/ops/commands": {RequestSchema: "OpsCommandRequest", SuccessStatus: "202", ResponseSchema: "ExecutionRun"},
+	}})
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "ops_jobs_v1",
 		Schemas: map[string]any{
@@ -47,6 +52,13 @@ func init() {
 			"POST /environments/{project}/ops/file-collect/directories":                    {SuccessStatus: "201"},
 			"POST /environments/{project}/ops/file-collect":                                {SuccessStatus: "202", ResponseSchema: "ExecutionRun", Description: "按主机受理收集。选目录需同时传 directoryId 与 directoryRevision，path 使用单文件相对路径。tailBytes 省略取整份，指定时按源文件末尾截取。目标的 range 给出 mode、sourceSize、offset、length 和可选 tailBytes，摘要和下载按实际返回字节计算。"},
 			"GET /environments/{project}/ops/file-collect/{run}/targets/{target}/download": {Description: "限本环境原发起人在回执确认后 24 小时内下载。成功返回 application/octet-stream，目标不可用时返回 404，过期返回 410。"},
+			"GET /environments/{project}/ops/accounts": {
+				Description: "无分页条件时保留原前 200 条。指定 page、pageSize 或 q 查询管理记录及筛选总数，同用户名按各自编号列出。",
+				QueryParameters: []map[string]any{
+					{"name": "page", "in": "query", "description": "页码", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 100000, "default": 1}},
+					{"name": "pageSize", "in": "query", "description": "每页条数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": httpx.DefaultPageSize}},
+					{"name": "q", "in": "query", "description": "按账号名称或系统用户名匹配字面子串，忽略大小写", "schema": map[string]any{"type": "string"}},
+				}},
 			"GET /environments/{project}/ops/accounts/candidates": {
 				Summary:         "查询本环境执行账号候选列表",
 				QueryParameters: accountCandidateQueryParams(),
@@ -125,10 +137,10 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/file-collect/{run}/targets/{target}/download", Permission: perm.PermOpsCollectExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", OperationID: "downloadOpsCollectedFile", Summary: "下载本人在当前环境收集且仍有效的目标文件"}, s.downloadCollection)
 
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/file-dispatch", Permission: perm.PermOpsDispatchExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "ops", OperationID: "dispatchOpsFile", Summary: "经统一执行内核向目标主机分发文件", Request: FileDispatchRequest{}}, s.handleFileDispatch)
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/commands", Permission: perm.PermOpsCommandExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "ops", OperationID: "executeOpsCommand", Summary: "经统一执行内核在目标主机执行已批准脚本命令"}, s.handleExecuteCommand)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/commands", Permission: perm.PermOpsCommandExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "ops", OperationID: "executeOpsCommand", Request: OpsCommandRequest{}, Summary: "经统一执行内核在目标主机执行已批准脚本命令"}, s.handleExecuteCommand)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/file-collect", Permission: perm.PermOpsCollectExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "ops", OperationID: "collectOpsFile", Summary: "发起目标主机文件反向收集作业", Request: FileCollectRequest{}}, s.handleFileCollect)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/jobs", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", OperationID: "listOpsJobs", Summary: "查询统一执行内核的运维作业记录"}, s.handleListOpsJobs)
-	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/accounts", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", OperationID: "listOpsAccounts", Summary: "查询执行账号列表（凭据脱敏）"}, s.handleListAccounts)
+	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/accounts", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", OperationID: "listOpsAccounts", Response: ExecutionAccountPage{}, Summary: "查询执行账号列表（凭据脱敏）"}, s.handleListAccounts)
 	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: base + "/accounts/candidates", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", OperationID: "listOpsAccountCandidates", Summary: "查询本环境执行账号候选列表", Response: AccountCandidateListResponse{}}, s.handleListAccountCandidates)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/accounts", Permission: perm.PermOpsAccountWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "ops", OperationID: "createOpsAccount", Summary: "新建执行账号（凭据加密存储）", Request: CreateOpsAccountRequest{}}, s.handleCreateAccount)
 	reg(httpx.RouteSpec{Method: "DELETE", Pattern: base + "/accounts/{id}", Permission: perm.PermOpsAccountWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", OperationID: "deleteOpsAccount", Summary: "删除执行账号"}, s.handleDeleteAccount)
@@ -257,17 +269,7 @@ func (s *Service) handleExecuteCommand(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var req struct {
-		Name               string               `json:"name"`
-		Hosts              []string             `json:"hosts"`
-		ScriptName         string               `json:"scriptName"`
-		ScriptDigest       string               `json:"scriptDigest"`
-		ScriptType         string               `json:"scriptType"`
-		ExecuteUser        string               `json:"executeUser"`
-		Timeout            int                  `json:"timeout"`
-		Policy             execution.StepPolicy `json:"policy"`
-		ConfirmEnvironment string               `json:"confirmEnvironment"`
-	}
+	var req OpsCommandRequest
 	if !decodeOpsJobRequest(w, r, &req) {
 		return
 	}
@@ -308,7 +310,7 @@ func (s *Service) handleExecuteCommand(w http.ResponseWriter, r *http.Request) {
 			Name:         name,
 			ExecutorType: "script",
 			Input:        inp,
-			Policy:       req.Policy,
+			Policy:       req.Policy.toExecutionPolicy(),
 		}},
 	})
 	if err != nil {
@@ -380,31 +382,94 @@ FROM exec_runs WHERE env_id=$1 AND kind=$2 ORDER BY created_at DESC, id DESC LIM
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
+// ExecutionAccountPage retains the unpaged items-only envelope. A pointer
+// distinguishes a real zero after filtering from an absent legacy total.
+type ExecutionAccountPage struct {
+	Items    []ExecutionAccountView `json:"items" required:"true" label:"执行账号记录"`
+	Total    *int64                 `json:"total,omitempty" label:"筛选后的记录总数"`
+	Page     int                    `json:"page,omitempty" label:"页码"`
+	PageSize int                    `json:"pageSize,omitempty" label:"每页条数"`
+}
+
 func (s *Service) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	rows, err := s.ControlDB.QueryContext(r.Context(), `SELECT id, env_id, name, username, auth_kind, secret_enc<>'', description, created_by, updated_at
-FROM ops_execution_accounts WHERE env_id=$1 ORDER BY created_at DESC LIMIT 200`, r.PathValue("project"))
+	w.Header().Set("Cache-Control", "no-store")
+	values, err := url.ParseQuery(r.URL.RawQuery)
+	bad := func(field string) {
+		httpx.FailCode(w, 400, httpx.ErrCodeBadRequest, "账号查询参数无效", map[string]any{"field": field})
+	}
+	if err != nil {
+		bad("q")
+		return
+	}
+	for _, key := range []string{"q", "page", "pageSize", "limit"} {
+		v := values.Get(key)
+		if len(values[key]) > 1 || !utf8.ValidString(v) || strings.ContainsRune(v, 0) {
+			bad(key)
+			return
+		}
+	}
+	paged := values.Has("page") || values.Has("pageSize") || values.Has("q")
+	p := httpx.PageParams{Page: 1, PageSize: httpx.MaxPageSize}
+	if paged {
+		var ok bool
+		p, ok = httpx.ReadPageParams(w, r, httpx.DefaultPageSize, httpx.MaxPageSize)
+		if !ok {
+			return
+		}
+	}
+	page, err := s.readAccounts(r.Context(), r.PathValue("project"), p, paged)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
+	httpx.WriteJSON(w, http.StatusOK, page)
+}
+
+// Read the total and rows from one snapshot, even when the requested page
+// is past the end. Candidates intentionally have different identity rules.
+func (s *Service) readAccounts(ctx context.Context, env string, p httpx.PageParams, paged bool) (ExecutionAccountPage, error) {
+	const scope = ` FROM ops_execution_accounts WHERE env_id=$1 AND
+ ($2='' OR strpos(lower(name),lower($2))>0 OR strpos(lower(username),lower($2))>0)`
+	result := ExecutionAccountPage{Items: make([]ExecutionAccountView, 0, p.PageSize)}
+	query := s.ControlDB.QueryContext
+	var tx *sql.Tx
+	if paged {
+		var err error
+		tx, err = s.ControlDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+		if err != nil {
+			return result, err
+		}
+		defer tx.Rollback()
+		query = tx.QueryContext
+		var total int64
+		if err = tx.QueryRowContext(ctx, "SELECT count(*)"+scope, env, p.Query).Scan(&total); err != nil {
+			return result, err
+		}
+		result.Total, result.Page, result.PageSize = &total, p.Page, p.PageSize
+	}
+	rows, err := query(ctx, `SELECT id,env_id,name,username,auth_kind,secret_enc<>'',description,created_by,updated_at`+
+		scope+` ORDER BY created_at DESC,id DESC LIMIT $3 OFFSET $4`, env, p.Query, p.PageSize, p.Offset())
+	if err != nil {
+		return result, err
+	}
 	defer rows.Close()
-	items := make([]ExecutionAccountView, 0)
 	for rows.Next() {
 		var a ExecutionAccountView
-		if err := rows.Scan(&a.ID, &a.EnvID, &a.Name, &a.Username, &a.AuthKind, &a.HasSecret, &a.Description, &a.CreatedBy, &a.UpdatedAt); err != nil {
-			httpx.InternalError(w, err)
-			return
+		if err = rows.Scan(&a.ID, &a.EnvID, &a.Name, &a.Username, &a.AuthKind, &a.HasSecret, &a.Description, &a.CreatedBy, &a.UpdatedAt); err != nil {
+			return result, err
 		}
-		items = append(items, a)
+		result.Items = append(result.Items, a)
 	}
-	if err := rows.Err(); err != nil {
-		httpx.InternalError(w, err)
-		return
+	if err = rows.Err(); err != nil {
+		return result, err
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+	if tx != nil {
+		err = tx.Commit()
+	}
+	return result, err
 }
 
 func (s *Service) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
@@ -413,8 +478,18 @@ func (s *Service) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req CreateOpsAccountRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" || strings.TrimSpace(req.Username) == "" {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "账号名称（name）与系统用户名（username）必填")
+	if !decodeOpsJobRequest(w, r, &req) {
+		return
+	}
+	var fe httpx.FieldErrors
+	if strings.TrimSpace(req.Name) == "" {
+		fe.Add("name", "请填写账号名称")
+	}
+	if strings.TrimSpace(req.Username) == "" {
+		fe.Add("username", "请填写系统用户名")
+	}
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	authKind := strings.TrimSpace(req.AuthKind)

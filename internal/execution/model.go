@@ -87,15 +87,15 @@ func ValidStatus(st string) bool {
 // tolerance, and per-step timeouts (问题 31). Zero values preserve existing strict
 // fail-fast defaults.
 type StepPolicy struct {
-	RetryCount              int    `json:"retryCount,omitempty"`
-	RetryIntervalSeconds    int    `json:"retryIntervalSeconds,omitempty"`
-	StartAfterSeconds       int    `json:"startAfterSeconds,omitempty"` // B17: delay dispatch after step becomes runnable
-	OnFailure               string `json:"onFailure,omitempty"`         // "fail" (default) or "continue"
-	TimeoutSeconds          int    `json:"timeoutSeconds,omitempty"`
-	BatchSize               int    `json:"batchSize,omitempty"`
-	MaxConcurrency          int    `json:"maxConcurrency,omitempty"`
-	FailureTolerancePercent int    `json:"failureTolerancePercent,omitempty"` // 0..100; default 0
-	CancelOthersOnFailure   *bool  `json:"cancelOthersOnFailure,omitempty"`   // nil -> default true
+	RetryCount              int    `json:"retryCount,omitempty" label:"失败重试次数" minimum:"0"`
+	RetryIntervalSeconds    int    `json:"retryIntervalSeconds,omitempty" label:"重试间隔（秒）" minimum:"0"`
+	StartAfterSeconds       int    `json:"startAfterSeconds,omitempty" label:"延迟派发时间（秒）" minimum:"0"`              // B17: delay dispatch after step becomes runnable
+	OnFailure               string `json:"onFailure,omitempty" label:"失败处理策略" desc:"continue 表示失败后继续，其余按 fail 处理"` // "fail" (default) or "continue"
+	TimeoutSeconds          int    `json:"timeoutSeconds,omitempty" label:"单步超时时间（秒）" minimum:"0"`
+	BatchSize               int    `json:"batchSize,omitempty" label:"分批主机数量" minimum:"0"`
+	MaxConcurrency          int    `json:"maxConcurrency,omitempty" label:"最大并发主机数" minimum:"0"`
+	FailureTolerancePercent int    `json:"failureTolerancePercent,omitempty" label:"失败容忍比例（%）" minimum:"0" maximum:"100"` // 0..100; default 0
+	CancelOthersOnFailure   *bool  `json:"cancelOthersOnFailure,omitempty" label:"超容忍后取消其余目标" desc:"留空默认 true"`           // nil -> default true
 }
 
 // EffectiveOnFailure returns the normalized step failure action.
@@ -125,8 +125,8 @@ func (p StepPolicy) EffectiveRetryInterval() time.Duration {
 
 // RunPolicy configures run-level execution limits and error isolation thresholds.
 type RunPolicy struct {
-	OverallTimeoutSeconds int `json:"overallTimeoutSeconds,omitempty"` // 0 = no overall deadline
-	MaxErrorCount         int `json:"maxErrorCount,omitempty"`         // default 5 before manual_intervention
+	OverallTimeoutSeconds int `json:"overallTimeoutSeconds,omitempty" label:"运行超时秒数" minimum:"0" desc:"0 表示不设置总期限"` // 0 = no overall deadline
+	MaxErrorCount         int `json:"maxErrorCount,omitempty" label:"内部错误次数上限" minimum:"0" desc:"默认 5 次后转人工处理"`     // default 5 before manual_intervention
 }
 
 // EffectiveMaxErrors returns the consecutive internal error threshold before isolating to manual_intervention.

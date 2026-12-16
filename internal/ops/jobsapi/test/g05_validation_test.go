@@ -1,13 +1,20 @@
 package jobsapi_test
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"hiops/internal/audit"
+	"hiops/internal/delivery/workflow"
+	"hiops/internal/openapi"
+	"hiops/internal/ops/jobsapi"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"hiops/internal/app"
@@ -372,4 +379,162 @@ func TestOpsJobsG05FieldErrorsZeroWriteAndCompatPostgres(t *testing.T) {
 	}, admin, nil, http.StatusAccepted, nil)
 
 	t.Log("all 49 G05 field/blank/malformed/type cases across 3 ops endpoints returned exact 422 VALIDATION_FAILED with zero echo and zero DB writes; auth, prod-confirm, unknown-field compat, and idempotency replay preserved")
+}
+
+func TestSubmissionContracts(t *testing.T) {
+	doc, specs := app.CollectOpenAPIWithSpecs()
+	wanted := map[string]bool{"ops/accounts": true, "ops/commands": true, "ops/file-dispatch": true, "executions": true, "delivery/projects": true, "delivery/projects/{id}/acceptance-report/signoff": true}
+	count := 0
+	problems := openapi.ValidateDomainWriteContracts(specs, doc, func(s httpx.RouteSpec) bool {
+		if s.Method != "POST" || !wanted[strings.TrimPrefix(s.Pattern, "/environments/{project}/")] {
+			return false
+		}
+		count++
+		if s.Request == nil {
+			t.Fatal("missing request", s.Pattern)
+		}
+		return true
+	})
+	if len(problems) != 0 || count != 6 {
+		t.Fatal(count, problems)
+	}
+	props := func(k string) map[string]any {
+		return doc.Components.Schemas[k].(map[string]any)["properties"].(map[string]any)
+	}
+	for _, n := range []string{"ExecutionCreateRequest", "ExecutionCreateStep"} {
+		for k := range props(n) {
+			switch k {
+			case "envId", "actor", "actorType", "preparedAPI", "preparedConfig", "preparedHostAction":
+				t.Fatal("internal input", k)
+			}
+		}
+	}
+	if len(props("ExecutionCreateRequest")) != 9 || len(props("ExecutionCreateStep")) != 6 ||
+		len(props("ExecutionCreateStepPolicy")) != 9 || len(props("OpsCommandRequest")) != 9 ||
+		props("OpsCommandRequest")["policy"].(map[string]any)["$ref"] != "#/components/schemas/OpsStepPolicy" ||
+		props("CreateOpsAccountRequest")["secret"].(map[string]any)["writeOnly"] != true {
+		t.Fatal("request contract")
+	}
+}
+
+func TestSubmissionFieldsPostgres(t *testing.T) {
+	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set HIOPS_TEST_DATABASE_URL")
+	}
+	ctx := t.Context()
+	db := testkit.FreshDB(t, dsn)
+	const pass = "Public-Form-Lab!27"
+	key := strings.Repeat("7c", 32)
+	srv, err := app.New(ctx, db, app.Options{AdminPassword: pass, EnvironmentDSN: dsn, Delivery: delivwire.Options{CredentialKey: key}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	admin := loginOpsUser(t, srv.Handler(nil), "admin", pass)
+	viewer := createOpsMember(t, srv.Handler(nil), admin, "main", "ops-form-read", "只读成员", "ReadOnly-Form!27", "viewer")
+	iam := srv.IAMService()
+	routes := httpx.NewRouteRegistry("", iam.AuthorizeMiddleware)
+	routes.SetIdempotency(db, httpx.DefaultIdempotencyTTL, func(r *http.Request) string { a, _ := iam.SessionActor(r); return a.ID })
+	mux := http.NewServeMux()
+	registry := execution.NewRegistry()
+	var dispatch atomic.Int32
+	execution.RegisterBuiltins(registry, execution.TemplateStepAdapter{Dispatch: func(_ context.Context, kind string, d execution.DispatchRequest) (execution.DispatchResult, error) {
+		dispatch.Add(1)
+		if kind != "script" || d.EnvID != "main" || d.Actor != "initial-admin" || d.TargetKey != "lab-host" {
+			t.Error("dispatch identity")
+		}
+		return execution.DispatchResult{Done: true, Status: execution.StatusSucceeded, Message: "intercepted"}, nil
+	}})
+	ex := execution.NewService(execution.Options{DB: db, Registry: registry, Routes: routes, ProjectAuth: iam.Project})
+	ex.RegisterRoutes(mux)
+	jobsapi.NewService(jobsapi.Options{ControlDB: db, Routes: routes, ExecutionService: ex, ProjectAuth: iam.Project, CredentialKey: key}).RegisterRoutes(mux)
+	workflow.NewService(workflow.Options{DB: db, Routes: routes, ProjectAuth: iam.Project}).RegisterRoutes(mux)
+	h := audit.RequestContextMiddleware(mux)
+	const base = "/api/v1/environments/main/"
+	const marker = "PRIVATE_FORM_SENTINEL"
+	call := func(label, path, body, idem string, cookie *http.Cookie, want int, fields ...string) []byte {
+		t.Helper()
+		r := httptest.NewRequest("POST", base+path, strings.NewReader(body))
+		if cookie != nil {
+			r.AddCookie(cookie)
+		}
+		if idem != "" {
+			r.Header.Set(httpx.IdempotencyKeyHeader, idem)
+		}
+		r.Header.Set(httpx.RequestIDHeader, "test-form-"+label)
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		raw := w.Body.Bytes()
+		if w.Code != want || bytes.Contains(raw, []byte(marker)) || w.Header().Get(httpx.RequestIDHeader) == "" {
+			t.Fatalf("%s code %d expected %d or unsafe reply", label, w.Code, want)
+		}
+		if want == 422 {
+			assertG05Validation(t, label, w.Code, raw, fields, marker)
+		}
+		return raw
+	}
+	before := snapshotOpsDB(t, ctx, db)
+	const run = "executions"
+	const account = "ops/accounts"
+	const command = "ops/commands"
+	for _, p := range []string{run, account, command} {
+		call("anon", p, "{}", "", nil, 401)
+		call("viewer", p, "{}", "", viewer, 403)
+	}
+	call("account", account, "{}", "", admin, 422, "name", "username")
+	call("name", account, `{"name":" ","username":"runner","secret":"PRIVATE_FORM_SENTINEL"}`, "", admin, 422, "name")
+	call("username", account, `{"name":"lab","secret":"PRIVATE_FORM_SENTINEL"}`, "", admin, 422, "username")
+	call("wrongType", account, `{"name":123,"username":"runner"}`, "", admin, 422, "name")
+	call("command", command, "{}", "", admin, 422, "hosts", "scriptDigest")
+	call("dispatch", "ops/file-dispatch", "{}", "", admin, 422, "hosts", "path")
+	call("project", "delivery/projects", "{}", "", admin, 422, "name", "scenario")
+	call("signoff", "delivery/projects/p/acceptance-report/signoff", "{}", "", admin, 422, "signedBy")
+	call("execution", run, "{}", "", admin, 422, "kind", "steps")
+	call("steps", run, `{"kind":"template","steps":[]}`, "", admin, 422, "steps")
+	call("keys", run, `{"kind":"template","steps":[{},{"stepKey":"x"},{"stepKey":"x"}]}`, "", admin, 422, "steps[0].stepKey", "steps[2].stepKey")
+	call("depends", run, `{"kind":"template","steps":[{"stepKey":"x","dependsOn":["x","PRIVATE_FORM_SENTINEL"]}]}`, "", admin, 422, "steps[0].dependsOn[0]", "steps[0].dependsOn[1]")
+	call("cycle", run, `{"kind":"template","steps":[{"stepKey":"x","dependsOn":["y"]},{"stepKey":"y","dependsOn":["x"]}]}`, "", admin, 422, "steps[0].dependsOn", "steps[1].dependsOn")
+	call("nested", run, `{"kind":"template","steps":[{"stepKey":"x","executorType":"PRIVATE_FORM_SENTINEL"},{"stepKey":"y","executorType":"sleepStep","input":{"seconds":-1},"policy":{"failureTolerancePercent":101}}]}`, "", admin, 422, "steps[0].executorType", "steps[1].input", "steps[1].policy.failureTolerancePercent")
+	call("typed", run, `{"kind":"template","steps":[{},{"policy":{"retryCount":"PRIVATE_FORM_SENTINEL"}}]}`, "", admin, 422, "steps[1].policy.retryCount")
+	call("depType", run, `{"kind":"template","steps":[{"dependsOn":["a",42]}]}`, "", admin, 422, "steps[0].dependsOn[1]")
+	call("prepared", run, `{"kind":"template","steps":[{"stepKey":"x","preparedAPI":true,"executorType":"sendAPI"}]}`, "", admin, 400)
+	call("preflight", run, `{"kind":"template","steps":[{"stepKey":"x","executorType":"updateConfig","input":{"value":"PRIVATE_FORM_SENTINEL"}}]}`, "", admin, 400)
+	call("direct", run, `{"kind":"template","steps":[{"stepKey":"x","executorType":"sendAPI"}]}`, "", admin, 400)
+	var count int
+	if err = db.QueryRow("SELECT count(*) FROM ops_execution_accounts").Scan(&count); err != nil || count != 0 || before != snapshotOpsDB(t, ctx, db) || dispatch.Load() != 0 {
+		t.Fatal("rejection wrote data")
+	}
+	for _, tc := range []struct {
+		label, path, body string
+		want              int
+	}{
+		{"accountOK", account, `{"name":"lab","username":"runner","authKind":"password","secret":"PRIVATE_FORM_SENTINEL","legacy":true}`, 201},
+		{"executionOK", run, `{"envId":"other","actor":"spoof","actorType":"spoof","kind":"template","steps":[{"stepKey":"x","executorType":"startStep"}]}`, 202},
+		{"commandOK", command, `{"hosts":["lab-host"],"scriptDigest":"fixture","policy":{"retryCount":1},"legacy":true}`, 202},
+	} {
+		first := call(tc.label, tc.path, tc.body, "idem-"+tc.label, admin, tc.want)
+		again := call(tc.label+"Again", tc.path, tc.body, "idem-"+tc.label, admin, tc.want)
+		if !bytes.Equal(first, again) {
+			t.Fatal("replay", tc.label)
+		}
+		if tc.path != account {
+			var v execution.Run
+			if json.Unmarshal(first, &v) != nil || v.ID == "" || v.EnvID != "main" || v.Actor != "initial-admin" || v.ActorType != "user" {
+				t.Fatal("actor")
+			}
+		} else {
+			var a jobsapi.ExecutionAccountView
+			var sealed string
+			if json.Unmarshal(first, &a) != nil || !a.HasSecret || a.ID == "" || db.QueryRow("SELECT secret_enc FROM ops_execution_accounts WHERE id=$1", a.ID).Scan(&sealed) != nil || !strings.HasPrefix(sealed, "sealed:") || strings.Contains(sealed, marker) {
+				t.Fatal("account credential")
+			}
+		}
+	}
+	after := snapshotOpsDB(t, ctx, db)
+	if after.Runs != before.Runs+2 || after.Steps != before.Steps+2 || after.Targets != before.Targets+2 || dispatch.Load() != 1 {
+		t.Fatal("duplicate submission", after, dispatch.Load())
+	}
+	t.Log("evidence six field paths, rejected writes zero, two synthetic runs, one intercepted dispatch, three exact replays")
 }

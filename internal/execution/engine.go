@@ -98,39 +98,48 @@ func (s *Service) notifyTargetsTerminalTx(ctx context.Context, tx *sql.Tx, runID
 }
 
 func validateDAG(steps []StepSpec) error {
+	var fields httpx.FieldErrors
 	if len(steps) == 0 {
-		return errors.New("执行步骤不能为空")
+		fields.Add("steps", "执行步骤不能为空")
+		return &fields
 	}
 	seen := make(map[string]int, len(steps))
 	for i, s := range steps {
 		k := strings.TrimSpace(s.Key)
 		if k == "" {
-			return fmt.Errorf("第 %d 个步骤缺少 stepKey", i+1)
+			fields.Add(fmt.Sprintf("steps[%d].stepKey", i), "请填写步骤键")
+			continue
 		}
 		if _, dup := seen[k]; dup {
-			return fmt.Errorf("步骤键 %q 重复", k)
+			fields.Add(fmt.Sprintf("steps[%d].stepKey", i), "步骤键重复")
+			continue
 		}
 		seen[k] = i
+	}
+	if fields.Any() {
+		return &fields
 	}
 	// Kahn's algorithm for deterministic cycle detection and dependency validation.
 	inDeg := make(map[string]int, len(steps))
 	adj := make(map[string][]string, len(steps))
-	for _, s := range steps {
+	for i, s := range steps {
 		k := strings.TrimSpace(s.Key)
 		if _, ok := inDeg[k]; !ok {
 			inDeg[k] = 0
 		}
 		depSeen := make(map[string]struct{}, len(s.DependsOn))
-		for _, dep := range s.DependsOn {
+		for j, dep := range s.DependsOn {
 			dep = strings.TrimSpace(dep)
 			if dep == "" {
 				continue
 			}
 			if dep == k {
-				return fmt.Errorf("步骤 %q 不能依赖自身", k)
+				fields.Add(fmt.Sprintf("steps[%d].dependsOn[%d]", i, j), "步骤不能依赖自身")
+				continue
 			}
 			if _, exists := seen[dep]; !exists {
-				return fmt.Errorf("步骤 %q 依赖不存在的步骤 %q", k, dep)
+				fields.Add(fmt.Sprintf("steps[%d].dependsOn[%d]", i, j), "依赖的步骤不存在")
+				continue
 			}
 			if _, dup := depSeen[dep]; dup {
 				continue
@@ -139,6 +148,9 @@ func validateDAG(steps []StepSpec) error {
 			adj[dep] = append(adj[dep], k)
 			inDeg[k]++
 		}
+	}
+	if fields.Any() {
+		return &fields
 	}
 	queue := make([]string, 0, len(steps))
 	for _, s := range steps {
@@ -160,7 +172,12 @@ func validateDAG(steps []StepSpec) error {
 		}
 	}
 	if visited != len(steps) {
-		return errors.New("执行步骤依赖图存在环")
+		for i, s := range steps {
+			if inDeg[strings.TrimSpace(s.Key)] > 0 {
+				fields.Add(fmt.Sprintf("steps[%d].dependsOn", i), "执行步骤依赖图存在环，请核对依赖")
+			}
+		}
+		return &fields
 	}
 	return nil
 }
@@ -201,7 +218,16 @@ func (s *Service) CreateRunTx(ctx context.Context, tx *sql.Tx, req CreateRunRequ
 		return Run{}, runRejection{errors.New("缺少环境标识 envId")}
 	}
 	if req.Kind == "" {
-		return Run{}, runRejection{errors.New("缺少执行类型 kind")}
+		var fields httpx.FieldErrors
+		fields.Add("kind", "缺少执行类型 kind")
+		if err := validateDAG(req.Steps); err != nil {
+			if dag, ok := httpx.AsFieldErrors(err); ok {
+				for _, f := range dag.List() {
+					fields.Add(f.Field, f.Message)
+				}
+			}
+		}
+		return Run{}, runRejection{&fields}
 	}
 	if req.ActorType == "" {
 		req.ActorType = "user"
@@ -251,7 +277,9 @@ func (s *Service) CreateRunTx(ctx context.Context, tx *sql.Tx, req CreateRunRequ
 	prepared := make([]preparedStep, 0, len(req.Steps))
 	var lockKeys []TargetLockKey
 
-	for _, st := range req.Steps {
+	var fields httpx.FieldErrors
+	for index, st := range req.Steps {
+		field := func(name, msg string) { fields.Add(fmt.Sprintf("steps[%d].%s", index, name), msg) }
 		st.Key = strings.TrimSpace(st.Key)
 		st.ExecutorType = strings.TrimSpace(st.ExecutorType)
 		if st.ExecutorType == "updateConfig" && (!st.PreparedConfig || req.Kind != KindTemplate || req.Actor == "" || req.SourceRef == "") {
@@ -259,15 +287,21 @@ func (s *Service) CreateRunTx(ctx context.Context, tx *sql.Tx, req CreateRunRequ
 		}
 		exec, ok := s.Registry.Get(st.ExecutorType)
 		if !ok {
-			return Run{}, runRejection{fmt.Errorf("未注册的步骤执行器类型: %s", st.ExecutorType)}
-		}
-		if err := exec.Validate(ctx, st.Input); err != nil {
-			// Validate checks the public input. Do not include errors from
-			// target expansion or storage in this rejection.
-			return Run{}, runRejection{fmt.Errorf("步骤 %q 校验失败: %w", st.Key, err)}
+			field("executorType", "未注册的步骤执行器类型")
+		} else if err := exec.Validate(ctx, st.Input); err != nil {
+			// A plugin may include private input in its error. Only expose known
+			// validation guidance. Expansion and storage errors remain internal.
+			message := "步骤输入校验失败，请按执行器要求填写"
+			if _, builtin := exec.(sleepStepExecutor); builtin {
+				message = "请检查延时范围（0..86400 秒）与输入格式"
+			}
+			field("input", message)
 		}
 		if st.Policy.FailureTolerancePercent < 0 || st.Policy.FailureTolerancePercent > 100 {
-			return Run{}, runRejection{fmt.Errorf("步骤 %q 的容错比例须在 0..100 之间", st.Key)}
+			field("policy.failureTolerancePercent", "步骤的容错比例须在 0..100 之间")
+		}
+		if fields.Any() {
+			continue
 		}
 		targets, err := exec.ExpandTargets(ctx, ExpandRequest{
 			EnvID:       req.EnvID,
@@ -300,6 +334,9 @@ func (s *Service) CreateRunTx(ctx context.Context, tx *sql.Tx, req CreateRunRequ
 		}
 	}
 
+	if fields.Any() {
+		return Run{}, runRejection{&fields}
+	}
 	// Lock order Level 1 -> Level 2.
 	if err := LockRunTx(ctx, tx, req.EnvID, runID); err != nil {
 		return Run{}, err

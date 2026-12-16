@@ -55,7 +55,7 @@ func init() {
 		Operations: map[string]openapi.OperationOverride{
 			"POST /environments/{project}/executions": {
 				Summary:        "创建统一执行内核运行实例（异步返回 202）",
-				ResponseSchema: "ExecutionRun",
+				ResponseSchema: "ExecutionRun", SuccessStatus: "202",
 			},
 			"GET /environments/{project}/executions/{id}": {
 				Summary:        "获取统一执行内核运行详情（含步骤 DAG、目标与尝试记录）",
@@ -74,8 +74,8 @@ func init() {
 // (including .../events SSE delegation) are served cooperatively with internal/ops/executions.
 func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
-		Method:     http.MethodPost,
-		Pattern:    "/environments/{project}/executions",
+		Method:  http.MethodPost,
+		Pattern: "/environments/{project}/executions", Request: ExecutionCreateRequest{},
 		Permission: perm.PermDeployStackExecute,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
@@ -138,8 +138,8 @@ func (s *Service) handleCreateRun(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var req CreateRunRequest
-	if !httpx.DecodeLimit(w, r, &req, 2<<20) {
+	req, ok := decodeExecution(w, r)
+	if !ok {
 		return
 	}
 	for _, st := range req.Steps {
@@ -164,6 +164,12 @@ func (s *Service) handleCreateRun(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, ErrTargetLocked) {
 			httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeConflict, AdmissionMessage(err), nil)
 			return
+		}
+		if reason, ok := errors.AsType[runRejection](err); ok {
+			if fields, ok := reason.error.(*httpx.FieldErrors); ok && fields.Any() {
+				httpx.FailFields(w, fields.List())
+				return
+			}
 		}
 		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeValidationFailed, AdmissionMessage(err), nil)
 		return
