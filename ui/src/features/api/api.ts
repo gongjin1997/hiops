@@ -25,6 +25,7 @@ export interface GatewayRule {
   method: string;
   path?: string;
   targetUrl?: string;
+  tags?: string[];
   queryKeys?: string[];
   strictQueryKeys?: boolean;
   parameters?: GatewayParameter[];
@@ -35,6 +36,7 @@ export interface GatewayRule {
   perDay: number;
   needAuthorize: boolean;
   authAppIds?: Record<string, string | null>[];
+  authServiceAccounts?: string[];
   enabled: boolean;
   default: boolean;
   revision: number;
@@ -51,6 +53,9 @@ export interface GatewayRuleInput {
   appId: string;
   method: string;
   path: string;
+  tags?: string[];
+  authAppIds?: GatewayRule["authAppIds"];
+  authServiceAccounts?: string[];
   queryKeys: string[];
   strictQueryKeys: boolean;
   parameters: GatewayParameter[];
@@ -161,10 +166,16 @@ export function useGatewayRules(env: string) {
   });
 }
 
-export function useGatewayRule(env: string, id: string) {
+export function readRule(env: string, id: string, signal: AbortSignal) {
+  return api.get<{ rule: GatewayRule; monitor?: GatewayMonitorStats }>(envApi(env, `/gateway/rules/${enc(id)}`),
+    { signal, expectedStatus: 200, get skipAuthRedirect() { return signal.aborted; } });
+}
+
+export function useGatewayRule(env: string, id: string, session?: string) {
   return useQuery({
-    queryKey: gatewayKeys.rule(env, id),
-    queryFn: () => api.get<{ rule: GatewayRule; monitor?: GatewayMonitorStats }>(envApi(env, `/gateway/rules/${enc(id)}`)),
+    queryKey: session ? [...gatewayKeys.rule(env, id), session] : gatewayKeys.rule(env, id),
+    queryFn: ({ signal }) => readRule(env, id, signal),
+    gcTime: 0, staleTime: 0, retry: false, refetchOnMount: "always",
     enabled: !!id,
   });
 }
@@ -206,8 +217,8 @@ export function useGatewayApps(env: string) {
 }
 
 export const gatewayApi = {
-  createRule: (env: string, body: GatewayRuleInput) => api.post<{ id: string; revision: number }>(envApi(env, "/gateway/rules"), body),
-  updateRule: (env: string, id: string, body: GatewayRuleInput) => api.put<{ id: string; revision: number }>(envApi(env, `/gateway/rules/${enc(id)}`), body),
+  createRule: (env: string, body: GatewayRuleInput, signal?: AbortSignal) => api.post<{ id: string; revision: number }>(envApi(env, "/gateway/rules"), body, { signal, get skipAuthRedirect() { return signal?.aborted; } }),
+  updateRule: (env: string, id: string, body: GatewayRuleInput, signal?: AbortSignal) => api.put<{ id: string; revision: number }>(envApi(env, `/gateway/rules/${enc(id)}`), body, { signal, get skipAuthRedirect() { return signal?.aborted; } }),
   deleteRule: (env: string, id: string) => api.delete<unknown>(envApi(env, `/gateway/rules/${enc(id)}`)),
   updateRuleAuth: (env: string, id: string, body: { needAuthorize: boolean; authAppIds: string[]; authServiceAccounts: string[] }) =>
     api.put<unknown>(envApi(env, `/gateway/rules/${enc(id)}/auth`), body),

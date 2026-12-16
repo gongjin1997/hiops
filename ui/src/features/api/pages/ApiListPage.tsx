@@ -1,5 +1,12 @@
 // 接口列表（DESIGN.md 7.10，P2）：左栏按上游服务分组，右栏为接口规则表格；新建/编辑用 720 宽抽屉，全表单无 JSON 编辑（R1）。
 import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { isApiError } from "@/lib/request/errors";
+import { useSearchParams } from "react-router";
+import { TagFilter } from "../tags/TagFilter";
+import { labels, hasTag, tagInput, trimTag, validTag } from "../tags/value";
+import { preserveGrants, useRuleWrite } from "../tags/save";
+import T from "../tags/messages.json";
 import { Button, Form, Input, InputNumber, Select, Skeleton, Switch } from "antd";
 import { Plus, Trash2 } from "lucide-react";
 import { msg } from "@/i18n";
@@ -16,7 +23,7 @@ import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { useMe, useNavigation } from "@/lib/auth";
 import { ForbiddenState } from "@/components/States/States";
 import { BatchTable } from "../batch/BatchTable";
-import { session, useRuleList, type Session } from "../batch/session";
+import { readRules, session, useRuleList, type Session } from "../batch/session";
 import L from "../batch/messages.json";
 import { envHref, normalizeEnvClass, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
@@ -57,12 +64,24 @@ function Rules({ access }: { access: Session }) {
   const { env: envObj } = useCurrentEnvironment();
   const isProd = normalizeEnvClass(envObj?.class) === "production";
   const confirm = useConfirm();
-  const list = useListState({ filterKeys: ["method", "group", "appId"] });
+  const list = useListState({ filterKeys: ["method", "group", "appId", "tag"] });
   const rules = useRuleList(access);
   const upstreams = useGatewayUpstreams(env);
   const [drawer, setDrawer] = useState<{ rule?: GatewayRule } | null>(null);
 
   const all = useMemo(() => rules.error ? [] : rules.data?.items ?? [], [rules.data, rules.error]);
+  const [params] = useSearchParams();
+  const tags = useMemo(() => [...new Set(all.flatMap(row => labels(row.tags)))].sort(), [all]);
+  const filters = { tag: list.filters.tag, appId: list.filters.appId, method: list.filters.method, q: list.q };
+  const valid = params.getAll("tag").length === 1 && validTag(filters.tag);
+  const badTag = params.has("tag") && !valid;
+  const filtered = useQuery({
+    queryKey: [env, "gateway", "tagged", access.key, filters, rules.dataUpdatedAt],
+    queryFn: ({ signal }) => readRules(access, signal, filters),
+    enabled: valid && rules.isSuccess && !rules.isFetching,
+    gcTime: 0, retry: false, refetchOnWindowFocus: false,
+  });
+  const query = list.filters.tag && valid && rules.isSuccess && !rules.isFetching ? filtered : rules;
   const apps = [...new Set(all.map(row => row.appId).filter((id): id is string => !!id))].sort();
   const upstreamMap = useMemo(() => {
     const m = new Map<string, string>();
@@ -84,18 +103,21 @@ function Rules({ access }: { access: Session }) {
   const rows = useMemo(() => {
     const q = list.q.toLowerCase();
     const m = list.filters.method;
-    return all.filter((r) => {
+    if (badTag || rules.error || filtered.error && list.filters.tag) return [];
+    const visible = list.filters.tag ? filtered.data?.items ?? [] : all;
+    return visible.filter((r) => {
       const grp = r.upstreamAlias || r.service || UNGROUPED;
       if (selectedGroup !== ALL_GROUP && grp !== selectedGroup) return false;
       if (list.filters.appId && r.appId !== list.filters.appId) return false;
       if (m && r.method.toUpperCase() !== m) return false;
+      if (list.filters.tag) return hasTag(r.tags, trimTag(list.filters.tag));
       if (!q) return true;
       return r.name.toLowerCase().includes(q)
         || (r.path ?? "").toLowerCase().includes(q)
         || (r.routerUrl ?? "").toLowerCase().includes(q)
         || (r.upstreamAlias ?? r.service ?? "").toLowerCase().includes(q);
     });
-  }, [all, selectedGroup, list.filters.method, list.filters.appId, list.q]);
+  }, [all, selectedGroup, list.filters, list.q, badTag, rules.error, filtered.error, filtered.data]);
   const page = Math.min(list.page, Math.max(1, Math.ceil(rows.length / list.pageSize)));
   const paged = rows.slice((page - 1) * list.pageSize, page * list.pageSize);
 
@@ -112,6 +134,8 @@ function Rules({ access }: { access: Session }) {
       render: (_, r) => <NameLink to={envHref(env, `api/apis/${encodeURIComponent(r.id)}/overview`)}>{r.name}</NameLink>,
     },
     { key: "app", title: R.form.app, width: 116, render: (_, r) => <Mono>{r.appId || msg.common.empty}</Mono> },
+    { key: "tags", title: T.tags, width: 140, priority: 1,
+      render: (_, r) => r.tags?.length ? <span title={r.tags.join(msg.common.listSep)}>{r.tags.join(msg.common.listSep)}</span> : msg.common.empty },
     { key: "method", title: R.cols.method, width: 88, render: (_, r) => <Tag outline><Mono>{r.method}</Mono></Tag> },
     { key: "path", title: R.cols.path, render: (_, r) => <Mono>{(r.path || r.targetUrl?.replace(/^https?:\/\/[^/]+/i, ""))?.split(/[?#]/)[0] || msg.common.empty}</Mono> },
     {
@@ -170,7 +194,8 @@ function Rules({ access }: { access: Session }) {
       : []),
   ];
 
-  if (revoked) return <ForbiddenState description={L.revoked} />;
+  if (revoked || [rules.error, filtered.error].some(error => isApiError(error) && [401, 403, 404].includes(error.status)))
+    return <ForbiddenState description={L.revoked} />;
   return (
     <SplitCard>
       <Pane width="side">
@@ -195,31 +220,26 @@ function Rules({ access }: { access: Session }) {
             key: "appId", label: R.form.app, value: list.filters.appId,
             onChange: v => list.setFilter("appId", v),
             options: apps.map(id => ({ value: id, label: id })),
-          }, {
-            key: "method",
-            label: R.method,
-            value: list.filters.method,
-            onChange: (v) => list.setFilter("method", v),
-            options: METHODS.map((m) => ({ value: m, label: m })),
           }]}
-          filtered={list.filtered}
+          moreFilters={<TagFilter list={list} tags={tags} methods={METHODS} />}
+          filtered={list.filtered || badTag}
           onReset={list.reset}
-          updatedAt={rules.dataUpdatedAt}
+          updatedAt={query.dataUpdatedAt}
           onRefresh={() => void rules.refetch()}
-          refreshing={rules.isFetching}
+          refreshing={query.isFetching}
           actions={canWrite && (
             <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setDrawer({})}>{R.create}</Button>
           )}
         />
         <BatchTable
-          key={JSON.stringify([list.q, list.filters, rules.errorUpdatedAt, rules.isFetching])}
+          key={JSON.stringify([list.q, list.filters, badTag, query.errorUpdatedAt, rules.isFetching])}
           access={access}
           revoke={() => revoke(true)}
           matches={rows}
           columns={columns}
           rowKey={(r) => r.id}
-          data={rules.data && !rules.error ? paged : undefined}
-          query={rules}
+          data={query.data && !query.error && !rules.isFetching ? paged : undefined}
+          query={query}
           total={rows.length}
           page={page}
           pageSize={list.pageSize}
@@ -229,13 +249,13 @@ function Rules({ access }: { access: Session }) {
             description: R.emptyDesc,
             action: canWrite ? <Button type="primary" onClick={() => setDrawer({})}>{R.create}</Button> : undefined,
           }}
-          noMatch={list.filtered && { title: R.noMatch, onClear: list.reset }}
+          noMatch={(list.filtered || badTag) && { title: badTag ? T.badFilter : R.noMatch, onClear: list.reset }}
           ariaLabel={msg.shell.nav["api.apis"]}
         />
       </Pane>
 
       {canWrite && drawer && (
-        <RuleDrawer key={drawer.rule?.id} env={env} rule={drawer.rule} onClose={() => setDrawer(null)} />
+        <RuleDrawer key={drawer.rule?.id} access={access} revoke={() => revoke(true)} rule={drawer.rule} onClose={() => setDrawer(null)} />
       )}
     </SplitCard>
   );
@@ -250,6 +270,7 @@ interface RuleFormValues {
   path?: string;
   enabled: boolean;
   description?: string;
+  tags?: string[];
   queryKeys?: string[];
   strictQueryKeys: boolean;
   parameters?: GatewayParameter[];
@@ -260,7 +281,11 @@ interface RuleFormValues {
   needAuthorize: boolean;
 }
 
-function RuleDrawer({ env, rule, onClose }: { env: string; rule?: GatewayRule; onClose: () => void }) {
+function RuleDrawer({ access, rule, onClose, revoke }: {
+  access: Session; rule?: GatewayRule; onClose: () => void; revoke: () => void;
+}) {
+  const env = access.env;
+  const { write, uncertain } = useRuleWrite(access, revoke, rule);
   const [form] = Form.useForm<RuleFormValues>();
   const upstreams = useGatewayUpstreams(env);
   const routers = useGatewayRouters(env);
@@ -271,6 +296,8 @@ function RuleDrawer({ env, rule, onClose }: { env: string; rule?: GatewayRule; o
   const save = useGatewaySave(form,
     (v: RuleFormValues) => {
       const body: GatewayRuleInput = {
+        ...preserveGrants(rule),
+        ...tagInput(rule?.tags, v.tags),
         name: v.name.trim(),
         appId: v.appId ?? "",
         service: v.service ?? "",
@@ -295,7 +322,7 @@ function RuleDrawer({ env, rule, onClose }: { env: string; rule?: GatewayRule; o
         default: rule?.default ?? false,
         revision: rule?.revision,
       };
-      return rule ? gatewayApi.updateRule(env, rule.id, body) : gatewayApi.createRule(env, body);
+      return write(body);
     },
     {
       success: editing ? R.saved : R.created,
@@ -312,10 +339,13 @@ function RuleDrawer({ env, rule, onClose }: { env: string; rule?: GatewayRule; o
       size={720}
       title={rule ? R.edit(rule.name) : R.create}
       {...save.drawerProps}
+      readOnly={uncertain}
+      dirty={!uncertain && save.dirty}
       submitText={editing ? A.common.save : A.common.create}
     >
       <Form
         {...save.formProps}
+        disabled={uncertain || save.submitting}
         layout="vertical"
         initialValues={{
           name: rule?.name ?? "",
@@ -326,6 +356,7 @@ function RuleDrawer({ env, rule, onClose }: { env: string; rule?: GatewayRule; o
           path: rule?.path ?? "/",
           enabled: rule?.enabled ?? true,
           description: rule?.description ?? "",
+          tags: labels(rule?.tags),
           queryKeys: rule?.queryKeys ?? [],
           strictQueryKeys: rule?.strictQueryKeys ?? false,
           parameters: (rule?.parameters ?? []).map(p => ({ ...p, type: p?.type ?? "query" })),
@@ -386,6 +417,12 @@ function RuleDrawer({ env, rule, onClose }: { env: string; rule?: GatewayRule; o
                 <Input placeholder={R.form.pathPlaceholder} maxLength={256} spellCheck={false} />
               </Form.Item>
             </Grid>
+            <Form.Item name="tags" label={T.tags} extra={T.hint}
+              normalize={(v: string[]) => v.every(validTag) ? labels(v) : v}
+              rules={[{ validator: (_, v: string[]) => Array.isArray(v) && v.every(validTag)
+                ? Promise.resolve() : Promise.reject(new Error(T.invalid)) }]}>
+              <Select mode="tags" open={false} allowClear placeholder={T.add} />
+            </Form.Item>
             <Form.Item name="enabled" label={R.form.enabled} valuePropName="checked">
               <Switch />
             </Form.Item>

@@ -14,10 +14,13 @@ import { Descriptions, ObjectPanel, StatRow, StatTile } from "@/components/Info/
 import { HStack, SectionTitle, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
 import { FormActions } from "@/components/Overlay/Forms";
-import { PageState } from "@/components/States/States";
+import { ForbiddenState, PageState } from "@/components/States/States";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { CardTabs } from "@/components/Tabs/Tabs";
-import { usePermissions } from "@/lib/auth";
+import { useMe, useNavigation, usePermissions } from "@/lib/auth";
+import { session } from "../batch/session";
+import { validTag } from "../tags/value";
+import T from "../tags/messages.json";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { usePageCrumbs } from "@/lib/page/meta";
 import { useAction, errorText } from "@/lib/query/action";
@@ -39,14 +42,26 @@ const D = A.detail;
 export function ApiDetailPage() {
   const { id = "", tab = "overview" } = useParams();
   const env = useRequiredEnvId();
+  const me = useMe(), nav = useNavigation(env);
+  const access = session(env, me.data, nav.data);
+  if (me.isFetching || nav.isFetching) return null;
+  if (me.error || nav.error || !access) return <ForbiddenState />;
+  return <RuleDetail key={JSON.stringify([id, access.key])} env={env} id={id} tab={tab} actor={access.key} />;
+}
+
+function RuleDetail({ env, id, tab, actor }: { env: string; id: string; tab: string; actor: string }) {
   const perms = usePermissions(env);
-  const detail = useGatewayRule(env, id);
-  const rule = detail.data?.rule;
+  const detail = useGatewayRule(env, id, tab === "overview" ? actor : undefined);
+  const received = detail.error ? undefined : detail.data?.rule;
+  const invalid = received && (received.id !== id ||
+    (received.tags !== undefined && (!Array.isArray(received.tags) || !received.tags.every(validTag))));
+  const rule = invalid ? undefined : received;
   const monitor = detail.data?.monitor;
   usePageCrumbs([rule && { label: rule.name }]);
 
   if (detail.isLoading) return null;
   if (detail.error) return <PageState kind="error" description={errorText(detail.error)} />;
+  if (invalid) return <PageState kind="error" description={T.malformed} />;
   if (!rule) return <ObjectGone what={D.gone} listLabel={D.backList} listTo={envHref(env, "api/apis")} />;
 
   const canWrite = perms.has("gateway.rule:write");
@@ -114,6 +129,7 @@ function OverviewTab({ rule, query }: { rule: GatewayRule; query: { isLoading: b
             { label: A.rules.form.method, value: <Mono>{rule.method}</Mono> },
             { label: A.rules.form.path, value: <Mono>{rule.path || rule.targetUrl || msg.common.empty}</Mono> },
             { label: A.rules.form.upstream, value: rule.upstreamAlias || rule.service || msg.common.empty },
+            { label: T.tags, value: rule.tags?.length ? <HStack>{rule.tags.map(t => <Tag key={t}>{t}</Tag>)}</HStack> : msg.common.empty, span: 2 },
             { label: D.overview.queryKeys, value: rule.queryKeys?.length ? rule.queryKeys.map((k) => <Tag key={k} outline><Mono>{k}</Mono></Tag>) : msg.common.empty },
             { label: D.overview.strictQuery, value: rule.strictQueryKeys ? A.common.yes : A.common.no },
             { label: A.rules.form.description, value: rule.description || msg.common.empty, span: 2 },

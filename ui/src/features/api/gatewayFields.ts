@@ -3,6 +3,8 @@ import { internalError } from "@/components/Notice/RequestError";
 import { msg } from "@/i18n";
 import { isApiError } from "@/lib/request/errors";
 import type { GatewayParameter } from "./api";
+import T from "./tags/messages.json";
+import { TagReadError } from "./tags/value";
 import M from "./gatewayMessages.json";
 
 // 提交和错误定位共用过滤条件。保留草稿中的空行，响应下标只计算真正发出的行。
@@ -20,6 +22,7 @@ type Field = { name: Path; errors: string[] };
 const validation = new Set(M.validation);
 
 function globalError(error: unknown) {
+  if (error instanceof TagReadError) return T.unverified;
   const failure = internalError(error);
   if (failure) return failure.content ?? failure.text;
   if (!isApiError(error)) return M.unavailable;
@@ -47,6 +50,7 @@ export function gatewayErrors(form: FormInstance, error: unknown, submitted: obj
   // 表单仓库也保留了已收起的值，索引以本次 onFinish 的实际快照为准。
   const rows = ruleRows("parameters" in submitted && Array.isArray(submitted.parameters) ? submitted.parameters : []);
   const tags = queryTags("queryKeys" in submitted && Array.isArray(submitted.queryKeys) ? submitted.queryKeys : []);
+  const labels = "tags" in submitted && Array.isArray(submitted.tags) ? submitted.tags : [];
   const apps = "authAppIds" in submitted && Array.isArray(submitted.authAppIds) ? submitted.authAppIds : [];
   let notice: string | undefined;
 
@@ -54,8 +58,9 @@ export function gatewayErrors(form: FormInstance, error: unknown, submitted: obj
     const field = typeof issue?.field === "string" ? issue.field : "";
     let text: string = validation.has(issue?.message) ? issue.message : M.invalid;
     let target: Path | undefined;
+    if (field === "tags" || /^tags\[\d+\]$/.test(field)) text = issue?.message === T.wrong ? T.wrong : T.invalid;
     const param = /^parameters\[(0|[1-9]\d*)\](?:\.(type|source|target|name|value|desc))?$/.exec(field);
-    const tag = /^(queryKeys|authAppIds)\[(0|[1-9]\d*)\]$/.exec(field);
+    const tag = /^(queryKeys|authAppIds|tags)\[(0|[1-9]\d*)\]$/.exec(field);
     if (param) {
       const index = rows[Number(param[1])]?.index;
       if (index !== undefined) {
@@ -67,7 +72,7 @@ export function gatewayErrors(form: FormInstance, error: unknown, submitted: obj
       }
     } else if (tag) {
       const i = Number(tag[2]);
-      const index = tag[1] === "queryKeys" ? tags[i]?.index : i < apps.length ? i : undefined;
+      const index = tag[1] === "queryKeys" ? tags[i]?.index : i < (tag[1] === "tags" ? labels : apps).length ? i : undefined;
       if (index !== undefined) {
         target = controls.get(tag[1]);
         text = M.position.replace("{n}", String(index + 1)) + msg.common.titleSep + text;

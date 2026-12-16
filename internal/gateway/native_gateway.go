@@ -98,8 +98,13 @@ CREATE TABLE gateway_calls(id text PRIMARY KEY,project_id text NOT NULL,rule_id 
 CREATE INDEX gateway_calls_recent ON gateway_calls(project_id,created_at DESC);
 `
 
+// RuleTagsSchema stores explicit display labels independently of forwarding.
+const RuleTagsSchema = `ALTER TABLE gateway_rules
+ ADD COLUMN IF NOT EXISTS tags text[] NOT NULL DEFAULT '{}'::text[];`
+
 // NativeRuleInput is the request payload for creating/updating a unified gateway rule (P5-24 G01/G05).
 type NativeRuleInput struct {
+	Tags                []string             `json:"tags,omitzero" label:"接口标签" desc:"文本标签，省略保留原值，空数组清空。首尾空白去除后按首次出现顺序去重。"`
 	ID                  string               `json:"id" label:"规则编号" desc:"可选规则编号；POST 省略时新建规则，传入已有编号时按 revision 乐观锁更新；PUT 时以路径参数 {id} 为准"`
 	Name                string               `json:"name" label:"接口名称" desc:"环境内唯一接口规则名称，长度 1 至 150 字节" required:"true" minLength:"1" maxLength:"150"`
 	Service             string               `json:"service" label:"上游服务" desc:"已登记且启用的上游服务别名（与 upstreamAlias 等价）；与 routerId 须至少填写一项" maxLength:"64"`
@@ -130,6 +135,7 @@ type NativeRuleInput struct {
 
 // UnifiedRuleView is the unified JSON representation of a gateway API rule.
 type UnifiedRuleView struct {
+	Tags                []string             `json:"tags"`
 	ID                  string               `json:"id"`
 	Name                string               `json:"name"`
 	AppID               string               `json:"appId,omitempty"`
@@ -307,7 +313,7 @@ func scanUnifiedRules(ctx context.Context, db database, where string, args ...an
 SELECT id, name, app_id, app_key, upstream_alias, router_id, router_url, method, target_url, fixed_path,
  query_keys, strict_query_keys, uri_variables, parameters, description, is_limit, per_minute, per_hour, per_day,
  need_authorize, auth_app_ids, auth_service_accounts, enabled, is_default, revision,
- created_by, updated_by, created_at, updated_at
+ created_by, updated_by, created_at, updated_at,tags
 FROM gateway_rules
 WHERE rule_kind = 'api'`+where+`
 ORDER BY COALESCE(NULLIF(name,''), id), id`, args...)
@@ -325,7 +331,7 @@ ORDER BY COALESCE(NULLIF(name,''), id), id`, args...)
 			&qkRaw, &r.StrictQueryKeys, &uvRaw, &pRaw, &r.Description,
 			&r.IsLimit, &r.PerMinute, &r.PerHour, &r.PerDay,
 			&r.NeedAuthorize, &aaRaw, &saRaw, &r.Enabled, &r.Default, &r.Revision,
-			&r.CreatedBy, &r.UpdatedBy, &r.CreatedAt, &r.UpdatedAt,
+			&r.CreatedBy, &r.UpdatedBy, &r.CreatedAt, &r.UpdatedAt, pq.Array(&r.Tags),
 		); err != nil {
 			return nil, err
 		}
@@ -626,6 +632,15 @@ func (s *NativeService) listRules(w http.ResponseWriter, r *http.Request) {
 		n := len(args)
 		preds = append(preds, fmt.Sprintf("(name ILIKE $%d OR description ILIKE $%d OR fixed_path ILIKE $%d OR target_url ILIKE $%d OR app_key ILIKE $%d)", n, n, n, n, n))
 	}
+	if q.Has("tag") {
+		tag := strings.TrimSpace(q.Get("tag"))
+		if len(q["tag"]) != 1 || !validRuleTag(tag) {
+			httpx.Fail(w, 400, "请提供单个有效标签")
+			return
+		}
+		args = append(args, tag)
+		preds = append(preds, fmt.Sprintf("$%d = ANY(tags)", len(args)))
+	}
 	if v := strings.TrimSpace(q.Get("appId")); v != "" {
 		args = append(args, v)
 		preds = append(preds, fmt.Sprintf("app_id = $%d", len(args)))
@@ -895,18 +910,18 @@ INSERT INTO gateway_rules (
  method, target_url, fixed_path, query_keys, strict_query_keys, uri_variables, parameters,
  description, is_limit, per_minute, per_hour, per_day, need_authorize, auth_app_ids,
  auth_service_accounts, enabled, is_default, revision, legacy_payload,
- created_by, updated_by, created_date_text, updated_date_text
+ created_by, updated_by, created_date_text, updated_date_text,tags
 ) VALUES (
  $1,$2,'api',$3,$4,$5,$6,$7,$8,
  $9,$10,$11,$12::jsonb,$13,$14::jsonb,$15::jsonb,
  $16,$17,$18,$19,$20,$21,$22::jsonb,
  $23::jsonb,$24,$25,1,$26::jsonb,
- $27,$27,$28,$28
+ $27,$27,$28,$28,COALESCE($29::text[],'{}'::text[])
 )`,
 				in.ID, p, in.Name, ruleAppID, strings.TrimSpace(in.AppKey), in.Service, in.RouterID, in.RouterURL,
 				in.Method, targetURL, in.Path, string(keysJSON), strictQuery, string(uvJSON), string(paramsJSON),
 				desc, isLimit, in.PerMinute, in.PerHour, in.PerDay, in.NeedAuthorize, string(authAppsJSON),
-				string(authSAsJSON), in.Enabled, in.Default, legRaw, a.ID, nowStr)
+				string(authSAsJSON), in.Enabled, in.Default, legRaw, a.ID, nowStr, pq.Array(in.Tags))
 			return err
 		}
 		var priorPayload []byte
@@ -962,14 +977,14 @@ UPDATE gateway_rules SET
  uri_variables=$13::jsonb, parameters=$14::jsonb, description=$15, is_limit=$16,
  per_minute=$17, per_hour=$18, per_day=$19, need_authorize=$20, auth_app_ids=$21::jsonb,
  auth_service_accounts=$22::jsonb, enabled=$23, is_default=$24, revision=revision+1,
- legacy_payload=$25::jsonb, updated_by=$26, updated_date_text=$27, updated_at=now()
+ legacy_payload=$25::jsonb, updated_by=$26, updated_date_text=$27, updated_at=now(), tags=COALESCE($28::text[],tags)
 WHERE rule_kind='api' AND id=$1
 RETURNING revision`,
 			in.ID, in.Name, ruleAppID, strings.TrimSpace(in.AppKey), in.Service, in.RouterID, in.RouterURL,
 			in.Method, targetURL, in.Path, string(keysJSON), strictQuery,
 			string(uvJSON), string(paramsJSON), desc, isLimit,
 			in.PerMinute, in.PerHour, in.PerDay, in.NeedAuthorize, string(authAppsJSON),
-			string(authSAsJSON), in.Enabled, in.Default, legRaw, a.ID, nowStr).Scan(&rev)
+			string(authSAsJSON), in.Enabled, in.Default, legRaw, a.ID, nowStr, pq.Array(in.Tags)).Scan(&rev)
 	})
 	if refFields.Any() {
 		httpx.FailFields(w, refFields.List())

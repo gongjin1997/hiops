@@ -1,9 +1,10 @@
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { readCandidates } from "@/components/EnvironmentCandidate/api";
 import { authKeys, type Me, type Navigation } from "@/lib/auth";
-import { api } from "@/lib/request/client";
+import { api, type Query } from "@/lib/request/client";
 import { envApi } from "@/lib/env";
 import { gatewayKeys, type GatewayRule } from "../api";
+import { labels } from "../tags/value";
 import { validate, type Receipt, type payload } from "./model";
 import L from "./messages.json";
 
@@ -32,10 +33,12 @@ export async function verify(s: Session, signal: AbortSignal) {
   if (session(s.env, me, nav)?.key !== s.key) throw new Error(L.revoked);
 }
 
-export async function readRules(s: Session, signal: AbortSignal) {
+export async function readRules(s: Session, signal: AbortSignal, query?: Query) {
   const result = await api.get<{ items: GatewayRule[]; total: number }>(envApi(s.env, "/gateway/rules"),
-    { signal, expectedStatus: 200, get skipAuthRedirect() { return signal.aborted; } });
-  return validate(result);
+    { query, signal, expectedStatus: 200, get skipAuthRedirect() { return signal.aborted; } });
+  validate(result);
+  result.items.forEach(row => labels(row.tags));
+  return result;
 }
 
 export function useRuleList(s: Session) {

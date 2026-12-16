@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"hiops/internal/httpx"
 )
@@ -43,6 +45,7 @@ type RuleAuthResult struct {
 }
 
 var allowedRuleFields = map[string]bool{
+	"tags":                true,
 	"id":                  true,
 	"name":                true,
 	"service":             true,
@@ -348,6 +351,12 @@ func decodeNativeRuleInput(w http.ResponseWriter, r *http.Request) (NativeRuleIn
 	decodeOptionalStringField(raw, dups, "method", "请求方法必须为字符串", &in.Method, &fe, meta.skip)
 	decodeOptionalStringField(raw, dups, "path", "固定请求路径必须为字符串", &in.Path, &fe, meta.skip)
 	decodeOptionalStringField(raw, dups, "targetUrl", "目标地址必须为字符串", &in.TargetURL, &fe, meta.skip)
+	if value, present := raw["tags"]; present && isJSONNull(value) {
+		fe.Add("tags", "标签必须为字符串数组，清空请传空数组")
+		meta.skip["tags"] = true
+	} else {
+		decodeOptionalStringArrayField(raw, dups, "tags", "标签必须为字符串数组", "标签必须为文本", &in.Tags, &fe, meta.skip, meta.arrayBadElem)
+	}
 	decodeOptionalStringArrayField(raw, dups, "queryKeys", "允许透传的查询键必须为字符串数组", "查询参数名称必须为字符串", &in.QueryKeys, &fe, meta.skip, meta.arrayBadElem)
 	decodeOptionalBoolPtrField(raw, dups, "strictQueryKeys", "严格校验查询键必须为布尔值", &in.StrictQueryKeys, &fe, meta.skip)
 	decodeRuleURIVariablesField(raw, dups, &in.URIVariables, &fe, meta.skip)
@@ -369,6 +378,10 @@ func decodeNativeRuleInput(w http.ResponseWriter, r *http.Request) (NativeRuleIn
 		meta.usedUpstreamAlias = true
 	}
 	return in, fe, meta, true
+}
+
+func validRuleTag(tag string) bool {
+	return validGatewayLabel(tag) && utf8.ValidString(tag) && strings.IndexFunc(tag, unicode.IsControl) < 0
 }
 
 func validateNativeRuleFields(fe *httpx.FieldErrors, in *NativeRuleInput, pathID string, isPut bool, meta ruleDecodeMeta) *dispatchError {
@@ -507,6 +520,25 @@ func validateNativeRuleFields(fe *httpx.FieldErrors, in *NativeRuleInput, pathID
 		fe.Add("revision", "修订版本不能为负数")
 	}
 
+	if in.Tags != nil && !meta.skip["tags"] {
+		seen := map[string]bool{}
+		tags := make([]string, 0, len(in.Tags))
+		for i, v := range in.Tags {
+			if meta.arrayBadElem["tags"][i] {
+				continue
+			}
+			tag := strings.TrimSpace(v)
+			if !validRuleTag(tag) {
+				fe.Add(fmt.Sprintf("tags[%d]", i), "标签不能为空、包含控制字符或超过 150 字节")
+				continue
+			}
+			if !seen[tag] {
+				tags = append(tags, tag)
+				seen[tag] = true
+			}
+		}
+		in.Tags = tags
+	}
 	if !meta.skip["queryKeys"] {
 		if len(in.QueryKeys) > maxRuleQueryKeys {
 			fe.Add("queryKeys", "允许透传的查询键最多 32 个")
