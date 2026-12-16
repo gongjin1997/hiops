@@ -2308,9 +2308,32 @@ export interface RuleAuthResult {
   needAuthorize?: boolean;
 }
 
+export interface RuleBatchInput {
+  action: "grant" | "delete";
+  authAppIds?: string[];
+  items: RuleSelection[];
+  needAuthorize?: boolean;
+}
+
+export interface RuleBatchItem {
+  changed: boolean;
+  id: string;
+  revision: number;
+}
+
+export interface RuleBatchResult {
+  action: string;
+  items: RuleBatchItem[];
+}
+
 export interface RuleSaveResult {
   id?: string;
   revision?: number;
+}
+
+export interface RuleSelection {
+  id: string;
+  revision: number;
 }
 
 export interface RunGroupMember {
@@ -3762,6 +3785,9 @@ export interface APIPaths {
   "/environments/{project}/gateway/rules": {
     get: { operationId: "getEnvironmentsProjectGatewayRules"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsProjectGatewayRules"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/gateway/rules/batch": {
+    post: { operationId: "postEnvironmentsProjectGatewayRulesBatch"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/gateway/rules/{id}": {
     delete: { operationId: "deleteEnvironmentsProjectGatewayRulesId"; scope: "environment"; error: ErrorEnvelope };
