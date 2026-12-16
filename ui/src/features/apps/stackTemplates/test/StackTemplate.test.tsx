@@ -26,7 +26,7 @@ const writes: Record<string, unknown>[] = [];
 const json = (data: unknown) => Response.json(data);
 
 function reply(u: URL) {
-  if (u.pathname.endsWith("/step-types")) return json({ items: [] });
+  if (u.pathname.endsWith("/step-types")) return json({ items: [{ type: "startStep", displayName: "开始", available: true, inputFields: [] }] });
   if (u.pathname === list) {
     const page = Number(u.searchParams.get("page"));
     const pageSize = Number(u.searchParams.get("pageSize"));
@@ -47,6 +47,7 @@ function reply(u: URL) {
 type Intercept = (url: URL) => Response | Promise<Response> | undefined;
 function mount(search = "", handler?: Intercept, permissions = [read, execute]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  client.setQueryData(authKeys.me, { user: { id: "tester", subjectType: "user" } });
   client.setQueryData(envKeys.list, [{ id: "a", appId: "one", class: "test" }, { id: "b", appId: "two" }]);
   client.setQueryData(authKeys.navigation("a"), { environmentId: "a", permissions });
   client.setQueryData(authKeys.navigation("b"), { environmentId: "b", permissions: [] });
@@ -117,6 +118,7 @@ it("打开才读列表，第 12 页选择末项历史版，确认后卡片、参
   expect(router.state.location.search).toBe(selected);
   expect(screen.getByText("准备步骤v1")).toBeTruthy();
   expect(screen.getByRole("link", { name: "编辑模板" }).getAttribute("href")).toContain("/t-1/versions/v1");
+  await waitFor(() => expect(button("开始部署").disabled).toBe(false));
   fireEvent.click(button("开始部署"));
   fireEvent.click(button("开始部署"));
   await screen.findByText("内存回执");
@@ -202,6 +204,7 @@ it("提交前修订变化阻断创建", async () => {
   mount(selected, u => changed && u.pathname === target + "/v1" ?
     json({ ...row(1, "v1"), revision: "other" }) : undefined);
   await screen.findByDisplayValue("继承v1");
+  await waitFor(() => expect(button("开始部署").disabled).toBe(false));
   changed = true;
   fireEvent.click(button("开始部署"));
   await screen.findByText("该版本已更新，请刷新参数并核对后再部署。");
@@ -215,6 +218,7 @@ it("撤销执行权后提交复核迟回不会继续创建", async () => {
   const pending = new Promise<Response>(resolve => (finish = resolve));
   const { client } = mount(selected, u => held && u.pathname === target + "/v1" ? pending : undefined);
   await screen.findByDisplayValue("继承v1");
+  await waitFor(() => expect(button("开始部署").disabled).toBe(false));
   held = true;
   fireEvent.click(button("开始部署"));
   await waitFor(() => expect(requests.filter(u => u.pathname === target + "/v1")).toHaveLength(2));
@@ -230,4 +234,99 @@ it("缺模板读权时不能取候选、版本或详情", async () => {
   mount(selected, undefined, [execute]);
   await screen.findByText("需要模板读取权限才能选择版本。");
   expect(requests).toEqual([]);
+});
+
+const types = "/api/v1/environments/a/deploy/step-types";
+const valid = { type: "startStep", displayName: "开始", available: true };
+const readyToStart = () => waitFor(() => expect(button("开始部署").disabled).toBe(false));
+const denied = () => Response.json({ error: { message: "unsafe-marker" } }, { status: 403 });
+const typeReads = () => requests.filter(r => r.pathname === types).length;
+
+it.each([
+  ["空表", { items: [] }], ["缺标记", { items: [{ type: valid.type }] }],
+  ["非布尔值", { items: [{ ...valid, available: "true" }] }], ["重复类型", { items: [valid, valid] }],
+  ["错环境", { items: [valid], envId: "b" }], ["错应用", { items: [{ ...valid, appId: "two" }] }],
+  ["停用", { items: [{ ...valid, deprecated: true }] }], ["冲突", { items: [{ ...valid, unavailableReason: "缺条件" }] }],
+  ["不可用", { items: [{ ...valid, available: false }] }], ["拒权", null],
+])("当前步骤声明%s时不可发起，重取成功才能提交", async (_, result) => {
+  let unavailable = true;
+  mount(selected, u => u.pathname === types && unavailable ? result ? json(result) : denied() : undefined);
+  const retry = await screen.findByRole("button", { name: "重试" });
+  expect(button("开始部署").disabled).toBe(true);
+  expect(screen.queryByText("unsafe-marker")).toBeNull();
+  fireEvent.click(button("开始部署"));
+  expect(writes).toEqual([]);
+  unavailable = false;
+  fireEvent.click(retry);
+  await readyToStart();
+  fireEvent.click(button("开始部署"));
+  await screen.findByText("内存回执");
+  expect(typeReads()).toBe(3);
+  expect(writes).toHaveLength(1);
+});
+
+it("未回不提交，修订核对后即使原声明可用也要按当次响应阻断并保留输入", async () => {
+  let finish!: (value: Response) => void;
+  const slow = new Promise<Response>(resolve => (finish = resolve));
+  mount(selected, u => u.pathname === types ? typeReads() === 1 ? slow : denied() : undefined);
+  const input = await screen.findByDisplayValue("继承v1");
+  fireEvent.change(input, { target: { value: "手填" } });
+  expect(button("开始部署").disabled).toBe(true);
+  fireEvent.click(button("开始部署"));
+  expect(writes).toEqual([]);
+  await act(async () => { finish(json({ items: [valid] })); await slow; });
+  await readyToStart();
+  fireEvent.click(button("开始部署"));
+  await screen.findByRole("button", { name: "重试" });
+  expect(screen.getByDisplayValue("手填")).toBeTruthy();
+  expect(button("开始部署").disabled).toBe(true);
+  expect(typeReads()).toBe(2);
+  expect(writes).toEqual([]);
+});
+
+it.each(["撤读", "撤执行", "换环境", "换主体", "换主体类别", "换应用", "生产级别", "切版本"])("最终声明迟回前%s，不沿用已确认的选择", async kind => {
+  let finish!: (value: Response) => void;
+  const slow = new Promise<Response>(resolve => (finish = resolve));
+  const { client, router } = mount(selected, u => u.pathname === types && typeReads() === 2 ? slow : undefined);
+  await readyToStart();
+  fireEvent.click(button("开始部署"));
+  await waitFor(() => expect(typeReads()).toBe(2));
+  await act(async () => {
+    if (kind === "撤读" || kind === "撤执行") client.setQueryData(authKeys.navigation("a"), {
+      environmentId: "a", permissions: [kind === "撤执行" ? read : execute],
+    });
+    if (kind === "换主体" || kind === "换主体类别") client.setQueryData(authKeys.me, { user: {
+      id: kind === "换主体" ? "bob" : "tester", subjectType: "service_account",
+    } });
+    if (kind === "换应用" || kind === "生产级别") client.setQueryData(envKeys.list, [{
+      id: "a", name: "甲", appId: kind === "换应用" ? "two" : "one", class: "production",
+    }]);
+    if (kind === "换环境") await router.navigate("/console/env/b/apps/stacks/new" + selected);
+    if (kind === "切版本") await router.navigate(route + "?templateId=t-1&templateVersion=Build.Tail");
+    finish(json({ items: [valid] })); await slow;
+  });
+  expect(writes).toEqual([]);
+});
+
+it.each(["sendAPI", "updateConfig"])("存量步骤 %s 在本环境缺声明，不推断原因或去配置地址", async type => {
+  const item = row(1, "v1");
+  mount(selected, u => u.pathname === target + "/v1" ? json({
+    ...item, steps: [...item.steps, { type, key: "x", name: "存量" }],
+  }) : undefined);
+  await screen.findByRole("button", { name: "重试" });
+  expect(screen.queryByRole("link", { name: "去配置" })).toBeNull();
+  expect(button("开始部署").disabled).toBe(true);
+  expect(writes).toEqual([]);
+});
+
+it.each(["type", "key", "disable", "legacyCustom"])("版本号及修订相同但步骤 %s 漂移，拒绝提交", async field => {
+  let changed = false;
+  const item = row(1, "v1");
+  mount(selected, u => changed && u.pathname === target + "/v1" ? json({
+    ...item, steps: [{ ...item.steps[0], [field]: field === "type" ? "script" : field === "key" ? "other" : true }],
+  }) : undefined);
+  await readyToStart(); changed = true;
+  fireEvent.click(button("开始部署"));
+  await screen.findByText("该版本已更新，请刷新参数并核对后再部署。");
+  expect(writes).toEqual([]);
 });

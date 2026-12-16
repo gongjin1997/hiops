@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"hiops/internal/deploy/configupdate"
+	"hiops/internal/environment"
 	"hiops/internal/execution"
 	"hiops/internal/execution/hoststep"
 	"hiops/internal/httpx"
@@ -33,10 +34,11 @@ func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB 
 	if s.ControlDB == nil || envDB == nil || s.ExecutionService == nil || s.ExecutionService.Registry == nil {
 		return nil, errors.New("部署步骤可用性检查未初始化")
 	}
-	var agent, salt, script, cluster, synced bool
+	var agent, salt, script, synced bool
+	var clusterConfig []byte
 	err := s.ControlDB.QueryRowContext(ctx, `SELECT
 		EXISTS(SELECT 1 FROM node_agents WHERE project_id=$1 AND disabled_at IS NULL AND retired_at IS NULL AND last_seen >= now() - interval '2 minutes'),
-		EXISTS(SELECT 1 FROM env_integrations WHERE scope=$1 AND kind='k8s_cluster' AND enabled)`, envID).Scan(&agent, &cluster)
+		(SELECT config FROM env_integrations WHERE scope=$1 AND kind='k8s_cluster' AND enabled)`, envID).Scan(&agent, &clusterConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -113,8 +115,8 @@ func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB 
 			}
 		case "containerDeploy":
 			d.Requires = []string{"k8s_cluster"}
-			if !cluster {
-				d.UnavailableReason = "本环境尚未登记容器集群"
+			if !environment.K8sClusterConfigured(clusterConfig) {
+				d.UnavailableReason = "本环境尚未配置并启用容器集群"
 				d.FixPath = "/console/admin/environments/" + envID + "/k8s"
 			}
 		}
@@ -139,6 +141,25 @@ func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB 
 	return a, nil
 }
 
+// These two entries deliberately disappear from the library when their
+// prerequisites cannot be confirmed. A stored step may still refer to them.
+// Only give guidance for that step, never expose rules, items or credentials.
+func conditionalStepReason(typ string, supported bool) string {
+	switch typ {
+	case execution.APICallType:
+		if supported {
+			return "未能确认本环境的接口调用条件，请核对环境管理中的接口调用规则和授权，或替换此步骤"
+		}
+		return "当前未启用受控接口调用能力，请联系管理员核对或替换此步骤"
+	case configupdate.Type:
+		if supported {
+			return "本环境暂不能更新配置，请核对配置中心的普通配置项和授权，或替换此步骤"
+		}
+		return "当前未启用配置更新能力，请联系管理员核对或替换此步骤"
+	}
+	return ""
+}
+
 // Check the same serialized input that will be dispatched, including when
 // the template has been edited or deleted since the stack was created.
 func (a *stepAvailability) checkStep(fields *httpx.FieldErrors, member, index int, typ string, input json.RawMessage) {
@@ -153,7 +174,11 @@ func (a *stepAvailability) checkStep(fields *httpx.FieldErrors, member, index in
 	case typ == "":
 		fields.Add(path+".type", label+" 缺少步骤类型，请先按统一步骤格式适配旧模板")
 	case !listed:
-		fields.Add(path+".type", label+" 的步骤类型已停用或不支持部署，请替换为步骤库中的可用类型")
+		if reason := conditionalStepReason(typ, a.supported[typ]); reason != "" {
+			fields.Add(path+".type", label+" "+reason)
+		} else {
+			fields.Add(path+".type", label+" 的步骤类型已停用或不支持部署，请替换为步骤库中的可用类型")
+		}
 	case typ == "sqlTool":
 		if !legacyDatabaseStep(input) {
 			checkDatabaseStep(fields, path+".config", label, input, a.databases)

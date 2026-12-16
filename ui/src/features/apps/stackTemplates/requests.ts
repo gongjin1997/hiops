@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { envApi } from "@/lib/env";
 import { api } from "@/lib/request/client";
-import { appsKeys, type DeployTemplate } from "../api";
+import { appsKeys, type DeployTemplate, type TemplateStep } from "../api";
 import { hasCommon, hasRevision, templateOptions, useAppId, validVersion } from "../versions/requests";
 import M from "./messages.json";
 
@@ -47,9 +47,14 @@ export function useStackTemplates(env: string, page: number, pageSize: number, q
 }
 
 // 创建接口按版本号取当时的修订。确认有覆盖参数的切换或提交前，复核未固定修订的版本详情。
-export async function checkCurrent(env: string, app: string | undefined, choice: StackChoice, signal: AbortSignal) {
+export async function checkCurrent(env: string, app: string | undefined, choice: StackChoice, signal: AbortSignal, steps?: TemplateStep[]) {
   if (!choice.id || !validVersion(choice.version) || !hasRevision(choice.revision)) return false;
   const options = templateOptions(env, app, choice.id, { version: choice.version });
   const row = await options.queryFn({ signal });
+  if (steps && (row.steps.length !== steps.length || row.steps.some((step, i) => {
+    const original = steps[i];
+    return step.key !== original.key || step.type !== original.type || !!step.disable !== !!original.disable ||
+      !!step.legacyCustom !== !!original.legacyCustom;
+  }))) return false;
   return !signal.aborted && inScope(row, env, app) && row.revision === choice.revision && !hasCommon(row.steps);
 }

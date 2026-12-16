@@ -134,7 +134,16 @@ func (s *Service) configWriteFields(r *http.Request, actor string, steps []Templ
 		}
 		if db == nil {
 			if keyring.ValidateRequiredCredentialKey(s.ConfigCredentialKey) != nil {
-				e.add("type", "当前环境无法保护配置快照")
+				// A missing implementation is already reported by stepWriteFields.
+				// Keep the key guard for an independently registered executor.
+				if s.ExecutionService == nil || s.ExecutionService.Registry == nil {
+					continue
+				}
+				impl, registered := s.ExecutionService.Registry.Get(configupdate.Type)
+				desc, described := impl.(execution.DescribedExecutor)
+				if registered && (!described || listedStep(desc.Descriptor())) {
+					e.add("type", "当前环境无法保护配置快照")
+				}
 				continue
 			}
 			if err := configupdate.CanWrite(r.Context(), s.ControlDB, binding.Env, actor, false); err != nil {

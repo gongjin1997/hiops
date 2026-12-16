@@ -30,7 +30,8 @@ const failure = (field: string) => Response.json({ error: { message: "校验失�
   details: { fields: [{ field, message: "参数值有误" }] } } }, { status: 422 });
 function mount(page: string, handle?: (path: string, method: string) => Response | Promise<Response> | undefined, readonly = false, prod = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  client.setQueryData(envKeys.list, [{ id: "a", name: "甲区", class: prod ? "production" : "staging" }]);
+  client.setQueryData(authKeys.me, { user: { id: "tester", subjectType: "user" } });
+  client.setQueryData(envKeys.list, [{ id: "a", appId: "app", name: "甲区", class: prod ? "production" : "staging" }]);
   client.setQueryData(authKeys.navigation("a"), { environmentId: "a", permissions: ["deploy.template:read", ...(readonly ? [] :
     ["deploy.template:write", "deploy.stack:execute", "deploy.stack:read"])] });
   vi.stubGlobal("fetch", async (input: string, init: RequestInit) => {
@@ -43,6 +44,7 @@ function mount(page: string, handle?: (path: string, method: string) => Response
     }
     const custom = handle?.(path.replace(/\/versions\/v1$/, ""), method);
     if (custom) return custom;
+    if (path === root + "/step-types") return json({ items: [{ type: "startStep", displayName: "开始", available: true, inputFields: [] }] });
     if (path === root + "/templates") return json({ items: [tpl, other] });
     if (path === detail + "/versions/v1") return json(tpl);
     if (path === detail + "2/versions/v1") return json(other);

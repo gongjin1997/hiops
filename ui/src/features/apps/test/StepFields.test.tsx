@@ -243,3 +243,23 @@ it("普通 SQL 文件换直接正文只提交正文和连接配置，取消不�
   expect(screen.queryByText("脚本版本号")).toBeNull();
   expect(screen.queryByText("强制执行")).toBeNull();
 });
+
+it.each(["/console/admin/environments/main/database-connections", "/console/admin/environments/other/database-connections",
+  "/console/admin/environments/main/k8s", "https://example.invalid/"])("SQL 保存要求与同环境登记入口 %s", async fixPath => {
+  const get = mount(step(sql), [{ ...descriptor("sqlTool", database), available: false, fixPath,
+    unavailableReason: "本环境尚未登记数据库连接" }]);
+  await screen.findByText(/保存前请先在当前环境登记数据库连接/);
+  expect(document.body.textContent).not.toContain("可以先编排、保存模板");
+  const link = screen.queryByRole("link", { name: "去配置" });
+  const target = "/console/admin/environments/main/database-connections";
+  expect(link?.getAttribute("href")).toBe(fixPath === target ? target : undefined);
+  expect(get().config).toEqual(sql);
+});
+
+it("缺环境声明时保留旧 SQL 原值，不猜停用或登记入口", async () => {
+  const get = mount(step(sql), []);
+  await screen.findByText("此步骤没有可用的字段声明，已保留原值。");
+  expect(screen.queryByRole("link", { name: "去配置" })).toBeNull();
+  expect(screen.queryByText(/此步骤类型已停用/)).toBeNull();
+  expect(get().config).toEqual(sql);
+});

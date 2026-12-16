@@ -74,7 +74,11 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 			if st.flat {
 				k = "stepType"
 			}
-			e.add(k, fmt.Sprintf("步骤类型 %q 为空、停用或尚未支持，请从步骤库重新选择", st.Type))
+			if reason := conditionalStepReason(st.Type, false); reason != "" {
+				e.add(k, reason)
+			} else {
+				e.add(k, fmt.Sprintf("步骤类型 %q 为空、停用或尚未支持，请从步骤库重新选择", st.Type))
+			}
 			continue
 		}
 		if hoststep.Fields(st.Type) != nil {

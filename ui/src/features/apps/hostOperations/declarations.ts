@@ -50,8 +50,13 @@ export function unique(registry: StepTypeDescriptor[] | undefined, type: string)
 }
 
 export function fixPath(env: string, d: StepTypeDescriptor) {
-  if (!hostAction(d.type)) return d.fixPath;
+  if (!env || env === "." || env === ".." || d.available !== false || d.deprecated || !d.fixPath) return;
   const base = "/console/env/" + encodeURIComponent(env);
-  if (d.fixPath === "/console/admin/environments/" + encodeURIComponent(env)) return d.fixPath;
-  if (d.fixPath === base + "/assets/nodes" || d.fixPath === base + "/ops/scripts") return d.fixPath;
+  const admin = "/console/admin/environments/" + encodeURIComponent(env);
+  if (d.type === "containerDeploy" && d.fixPath === admin + "/k8s") return d.fixPath;
+  if (d.type === "sqlTool" && d.fixPath === admin + "/database-connections") return d.fixPath;
+  if (hostAction(d.type) && d.fixPath === admin) return d.fixPath;
+  if (hostAction(d.type) || d.type === "script" || d.type === "sendFile") {
+    if (d.fixPath === base + "/assets/nodes" || d.fixPath === base + "/ops/scripts") return d.fixPath;
+  }
 }

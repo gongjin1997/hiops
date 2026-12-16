@@ -30,8 +30,12 @@ function mount(path: string, { write = true, routes = true, read = true, admin =
   channels = async (): Promise<unknown> => data } = {}) {
   const permissions = ["system.environment:read", ...(read ? ["system.integration:read"] : []),
     ...(write ? ["system.integration:write", "env.settings:write"] : [])];
-  const get = vi.spyOn(api, "get").mockImplementation(async (url) => {
+  const get = vi.spyOn(api, "get").mockImplementation(async (url, options) => {
     if (url === "/me") return { user: { id: "actor", isAdmin: admin } };
+    if (url === "/me/navigation" && path.endsWith("/k8s")) {
+      const platformPermissions = ["system.environment:read", ...(write ? ["system.environment:write"] : [])];
+      return { environmentId: options?.query?.environment, permissions: platformPermissions, platformPermissions, envPermissions: [] };
+    }
     if (url === "/me/navigation") return { permissions, platformPermissions: permissions };
     if (url === "/environments") return [];
     if (url === "/openapi.json") return { paths: routes ? paths : {} };
@@ -127,7 +131,10 @@ describe("环境集群按环境隔离", () => {
     expect(get.mock.calls.filter(([url]) => url.endsWith("k8s_cluster"))).toHaveLength(3);
   });
   it("集群凭据留空，不缺省覆盖未挂载的参数，地址变化时必须重填", async () => {
-    const put = vi.spyOn(api, "put").mockResolvedValue({});
+    const put = vi.spyOn(api, "put").mockResolvedValue({
+      scope: "a", kind: "k8s_cluster", source: "environment", enabled: true, hasCredentials: true,
+      config: { apiServer: "hidden", namespace: "sample", caCertPem: "hidden" },
+    });
     mount(cluster("a"));
     await screen.findByText("连接测试通过");
     fireEvent.click(await screen.findByText("保存"));

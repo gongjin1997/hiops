@@ -31,7 +31,7 @@ import { StepFields } from "./StepFields";
 import { declaredFields, editableType, fieldPath } from "../stepInputs";
 import M from "../stepMessages.json";
 import { ComponentPicker } from "./ComponentPicker";
-import { Grid, HStack, Label, SectionTitle, VStack } from "@/components/Layout/Layout";
+import { Grid, HStack, Label, SectionTitle, Sub, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
 import { EmptyState } from "@/components/States/States";
 import { Tag } from "@/components/Status/Status";
@@ -81,11 +81,12 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
     return m;
   }, [stepTypes.data]);
   // 本环境暂不满足条件的类型：原因和去配置的地址
+  const reliable = stepTypes.isFetching || stepTypes.isError ? undefined : registry;
   const unmet = useMemo(() => {
     const m = new Map<string, { reason: string; fixPath?: string }>();
-    for (const d of stepTypes.data ?? []) if (d.available === false) m.set(d.type, { reason: d.unavailableReason || S.unmetDefault, fixPath: fixPath(env, d) });
+    for (const d of reliable ?? []) if (!d.deprecated && d.available === false) m.set(d.type, { reason: d.unavailableReason || S.unmetDefault, fixPath: fixPath(env, d) });
     return m;
-  }, [stepTypes.data, env]);
+  }, [reliable, env]);
 
   const activeIdx = steps.length === 0 ? -1 : Math.min(selectedIdx ?? 0, steps.length - 1);
   const activeStep = activeIdx >= 0 ? steps[activeIdx] : undefined;
@@ -136,10 +137,10 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
   };
 
   const libraryMenuItems = useMemo(() => {
-    if (stepTypes.isLoading) return [{ key: "_loading", label: msg.common.loading, disabled: true }];
+    if (stepTypes.isLoading || stepTypes.isFetching) return [{ key: "_loading", label: msg.common.loading, disabled: true }];
     if (stepTypes.isError) return [{ key: "_error", label: S.libraryError, onClick: () => void stepTypes.refetch() }];
     const term = search.trim().toLowerCase();
-    const list = (registry ?? []).filter(d => d.type !== "common" && declaredFields(d) !== undefined &&
+    const list = (reliable ?? []).filter(d => d.type !== "common" && declaredFields(d) !== undefined &&
       (!hostAction(d.type) || (unique(registry, d.type) && (allowInsertComponent || d.type !== "addUser"))) &&
       (d.type !== UPDATE || state.enabled) && (d.type !== SEND || apiReady) &&
       [d.displayName, d.type].some(v => v?.toLowerCase().includes(term)));
@@ -168,7 +169,9 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
             <div className={s.libItem}>
               <div>
                 <div>{name}</div>
-                <div className={s.libItemReason}>{S.unmetHint(d.unavailableReason || S.unmetDefault)}</div>
+                <div className={s.libItemReason}>{d.type === "sqlTool"
+                  ? <>{d.unavailableReason || S.unmetDefault} {M.sqlSave}</>
+                  : S.unmetHint(d.unavailableReason || S.unmetDefault)}</div>
               </div>
               {href && (
                 <Link to={href} className={s.libFixLink} onClick={(ev) => ev.stopPropagation()}>
@@ -181,7 +184,7 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
       }),
     }));
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stepTypes.data, stepTypes.isLoading, stepTypes.isError, steps, state.enabled, apiReady, search, position, allowInsertComponent, env, readOnly]);
+  }, [reliable, stepTypes.isFetching, stepTypes.isLoading, stepTypes.isError, steps, state.enabled, apiReady, search, position, allowInsertComponent, env, readOnly]);
 
   const otherStepOpts = steps
     .slice(0, activeIdx)
@@ -357,9 +360,11 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
                   title={unmet.get(activeStep.type)?.reason}
                   action={unmet.get(activeStep.type)?.fixPath ? <Link to={unmet.get(activeStep.type)!.fixPath!}>{S.goConfig}</Link> : undefined}
                 >
-                  {S.unmetBody}
+                  {activeStep.type === "sqlTool" ? M.sqlSave : S.unmetBody}
                 </Notice>
               )}
+              {activeStep.type === "sqlTool" && reliable && descriptor?.available === true && !descriptor.deprecated &&
+                <Sub>{M.sqlExisting}</Sub>}
               {hostActive && fields && !unmet.has(activeStep.type) && <Notice>{O.agent}</Notice>}
               <Checkbox checked={!!activeStep.disable} disabled={locked} onChange={e => updateActive({ disable: e.target.checked })}>
                 {C.disabledStep}
@@ -397,7 +402,7 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
                   </Notice> :
                 configActive && !fields ? <Notice type="warning">{Q.unavailable}</Notice> :
                 !fields && hostAction(activeStep.type) ? <Notice type="warning">{O.missing}</Notice> :
-                !fields ? <Notice type="warning">{descriptor ? M.missing : M.unsupported}</Notice> :
+                !fields ? <Notice type="warning">{descriptor || editableType(activeStep.type) ? M.missing : M.unsupported}</Notice> :
                 fields.length > 0 && <>
                   <SectionTitle>{S.configSection}</SectionTitle>
                   {apiActive && apiState ?

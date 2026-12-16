@@ -675,6 +675,8 @@ export function useUpgradeLeftovers(includeResolved: boolean) {
 export const deliveryFileDownloadUrl = (envId: string, key: string) =>
   apiUrl(`/system/environments/${enc(envId)}/delivery-files/content`, { key });
 
+const integrationOptions = (signal?: AbortSignal) => signal ? { signal, expectedStatus: 200, skipAuthRedirect: true } : undefined;
+
 export const adminApi = {
   createEnvironment: (body: SystemEnvironmentInput) => api.post<SystemEnvironment>("/system/environments", body),
   updateEnvironment: (id: string, body: SystemEnvironmentInput) =>
@@ -695,12 +697,12 @@ export const adminApi = {
     api.post<{ id: string }>(`/environments/${enc(envId)}/settings/commands`, body, { idempotencyKey: newIdempotencyKey() }),
   saveEnvRegistry: (envId: string, body: RegistrySettingsInput) =>
     api.put<RegistrySettingsView>(`/system/environments/${enc(envId)}/registry`, body),
-  saveEnvIntegration: (envId: string, kind: string, body: { enabled: boolean; config: Record<string, unknown>; credentials?: Record<string, unknown> }) =>
-    api.put<IntegrationView>(`/environments/${enc(envId)}/integrations/${enc(kind)}`, body),
-  deleteEnvIntegration: (envId: string, kind: string) =>
-    api.delete<unknown>(`/environments/${enc(envId)}/integrations/${enc(kind)}`),
-  testEnvIntegration: (envId: string, kind: string) =>
-    api.post<IntegrationTestResult>(`/environments/${enc(envId)}/integrations/${enc(kind)}/test`, {}),
+  saveEnvIntegration: (envId: string, kind: string, body: { enabled: boolean; config: Record<string, unknown>; credentials?: Record<string, unknown> }, signal?: AbortSignal) =>
+    api.put<IntegrationView>(`/environments/${enc(envId)}/integrations/${enc(kind)}`, body, integrationOptions(signal)),
+  deleteEnvIntegration: (envId: string, kind: string, signal?: AbortSignal) =>
+    api.delete<{ deleted: boolean; scope: string; kind: string }>(`/environments/${enc(envId)}/integrations/${enc(kind)}`, integrationOptions(signal)),
+  testEnvIntegration: (envId: string, kind: string, signal?: AbortSignal) =>
+    api.post<IntegrationTestResult>(`/environments/${enc(envId)}/integrations/${enc(kind)}/test`, {}, integrationOptions(signal)),
   createApiCallRule: (envId: string, body: APICallRuleInput) =>
     api.post<APICallRule>(`/environments/${enc(envId)}/api-call-rules`, body),
   updateApiCallRule: (envId: string, ruleId: string, body: APICallRuleInput) =>

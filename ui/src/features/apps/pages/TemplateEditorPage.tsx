@@ -59,6 +59,7 @@ import { useSelection, useTemplate } from "../versions/editor";
 import { ImportVersion } from "../versions/importVersion/ImportVersion";
 import { downloadVersion, VersionDialog, VersionSelect, VersionTable, type VersionFields } from "../versions/VersionControls";
 import L from "../versions/messages.json";
+import Steps from "../stepMessages.json";
 import s from "../apps.module.css";
 
 const T = msg.apps.templates;
@@ -152,10 +153,11 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
   const configState = useConfigUpdates(env, steps, JSON.stringify(["template", id, version]), stepTypes.isError ? undefined : stepTypes.data, stepReadOnly);
   const apiState = useApiStep({ env, steps, registry: stepTypes.isError ? undefined : stepTypes.data,
     scope: JSON.stringify(["template", id, version]), readOnly: stepReadOnly, editing: tab === "steps" });
-  const unmetCount = useMemo(() => {
-    const unmet = new Set((stepTypes.data ?? []).filter((d) => d.available === false).map((d) => d.type));
-    return steps.filter((st) => unmet.has(st.type)).length;
-  }, [stepTypes.data, steps]);
+  const unmet = useMemo(() => {
+    if (stepTypes.isError || stepTypes.isFetching) return [];
+    const missing = new Set((stepTypes.data ?? []).filter(d => !d.deprecated && d.available === false).map(d => d.type));
+    return steps.filter(st => missing.has(st.type));
+  }, [stepTypes.data, stepTypes.isFetching, stepTypes.isError, steps]);
 
   const issues = () => [
     ...removalIssues(query.data, steps, confirmed),
@@ -464,9 +466,9 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
                         ...(query.data?.updatedAt ? [{ label: E.overview.updatedAt, value: formatTime(query.data.updatedAt), span: "all" as const }] : []),
                       ]}
                     />
-                    {unmetCount > 0 && (
+                    {unmet.length > 0 && (
                       <Notice type="warning" action={<LinkButton onClick={() => setTab("steps")}>{E.overview.goSteps}</LinkButton>}>
-                        {E.overview.unmet(unmetCount)}
+                        {unmet.some(st => st.type === "sqlTool") ? Steps.sqlSave : E.overview.unmet(unmet.length)}
                       </Notice>
                     )}
                   </AsideSection>

@@ -1,5 +1,5 @@
 // 环境详情 · 接口调用规则、容器集群与交付文件分区（DESIGN.md 7.7、D1、R1、R2）。
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button, Form, Input, InputNumber, Radio, Select, Skeleton, Switch } from "antd";
 import { Folder, Plus, Upload } from "lucide-react";
 import { msg } from "@/i18n";
@@ -8,7 +8,8 @@ import { Mono, Time } from "@/components/Display/Display";
 import { RowAction } from "@/components/IconButton/IconButton";
 import { CardScroll } from "@/components/Card/Card";
 import { ErrorState, ForbiddenState } from "@/components/States/States";
-import { isApiError } from "@/lib/request/errors";
+import type { ClusterAccess, useClusterQuery } from "../cluster/access";
+import { denied, useClusterAction } from "../cluster/action";
 import { cluster as KC } from "../integrationMessages.json";
 import { Descriptions } from "@/components/Info/Info";
 import { Notice } from "@/components/Notice/Notice";
@@ -16,7 +17,7 @@ import { useConfirm } from "@/components/Overlay/Confirm";
 import { FormActions, FormDrawer, FormModal, useUnsavedGuard } from "@/components/Overlay/Forms";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
-import { useNavigation, usePermissions } from "@/lib/auth";
+import { usePermissions } from "@/lib/auth";
 import { errorText, useAction } from "@/lib/query/action";
 import {
   adminApi,
@@ -249,18 +250,18 @@ export function clusterStatus(envId: string, query: ClusterQuery) {
   return { tone: integrationTone(status), label: C.statusLabels[status] };
 }
 
-export function EnvK8sSection({ envId, query }: { envId: string; query: ClusterQuery }) {
-  const perms = useNavigation(envId);
+export function EnvK8sSection({ access, query }: { access: ClusterAccess; query: ReturnType<typeof useClusterQuery> }) {
+  const action = useClusterAction(access, query);
   const data = query.data;
-  const status = clusterStatus(envId, query);
-  const error = query.error || perms.error;
-  if (query.isLoading || perms.isLoading) return <div className={s.section} aria-busy><Skeleton active /></div>;
-  if (isApiError(error) && error.status === 403) return <ForbiddenState description={KC.denied} />;
-  if (!status || !data || error) return <ErrorState error={null} onRetry={() => {
-    if (perms.error) void perms.refetch();
-    else void query.refetch();
-  }} />;
-  const canWrite = perms.data?.permissions?.some((p) => p === "env.settings:write" || p === "system.environment:write");
+  const status = clusterStatus(access.id, query);
+  if (query.isFetching || query.isLoading) return <div className={s.section} aria-busy><Skeleton active /></div>;
+  if (denied(query.error) || action.denied) return <div className={s.section}>
+    <ForbiddenState description={KC.denied} />
+    <Button onClick={access.refresh}>{msg.common.retry}</Button>
+  </div>;
+  if (action.uncertain) return <ErrorState error={null} title={KC.unconfirmed} onRetry={action.retry} />;
+  if (!status || !data || query.error) return <ErrorState error={null} onRetry={action.retry} />;
+  const canWrite = access.write;
 
   return (
     <CardScroll className={s.section}>
@@ -277,12 +278,12 @@ export function EnvK8sSection({ envId, query }: { envId: string; query: ClusterQ
           { label: C.lastTestMessage, value: data.lastTestStatus === "failed" ? KC.failed : data.lastTestStatus === "passed" ? C.testPassed : undefined },
         ]} />
       ) : !canWrite && <Notice>{KC.missing}</Notice>}
-      {canWrite && <ClusterForm key={data.updatedAt ?? data.source} envId={envId} data={data} />}
+      {canWrite && <ClusterForm key={data.updatedAt ?? data.source} data={data} action={action} />}
     </CardScroll>
   );
 }
 
-function ClusterForm({ envId, data }: { envId: string; data: IntegrationView }) {
+function ClusterForm({ data, action }: { data: IntegrationView; action: ReturnType<typeof useClusterAction> }) {
   const confirm = useConfirm();
   const [form] = Form.useForm<K8sFormVals>();
   const [inputMode, setInputMode] = useState<"kubeconfig" | "manual">("kubeconfig");
@@ -304,64 +305,54 @@ function ClusterForm({ envId, data }: { envId: string; data: IntegrationView }) 
     kubeconfig: "",
   };
 
-  const save = useAction(
-    () => {
-      const vals = form.getFieldsValue();
-      const kubeconfig = inputMode === "kubeconfig" ? vals.kubeconfig?.trim() : "";
-      const bearerToken = inputMode === "manual" ? vals.bearerToken?.trim() : "";
-      const creds = kubeconfig ? { kubeconfig } : bearerToken ? { bearerToken } : undefined;
-      // 后端优先使用 config 内的地址与 CA；上传新的 kubeconfig 时交由后端从新文件提取。
-      return adminApi.saveEnvIntegration(envId, "k8s_cluster", {
-        enabled: vals.enabled,
-        config: {
-          apiServer: kubeconfig ? "" : vals.apiServer?.trim() || cfg.apiServer || "",
-          namespace: vals.namespace.trim(),
-          imageRegistryHost: vals.imageRegistryHost.trim(),
-          rolloutTimeoutSeconds: vals.rolloutTimeoutSeconds || 600,
-          allowInsecureTls: vals.allowInsecureTls ?? initial.allowInsecureTls,
-          caCertPem: kubeconfig ? "" : vals.caCertPem?.trim() || cfg.caCertPem || "",
-        },
-        credentials: creds,
-      });
-    },
-    {
-      invalidate: [adminKeys.envIntegration(envId, "k8s_cluster")],
-      success: K.saved,
-      errorToast: false,
-      onSuccess: () => {
-        setDirty(false);
-        form.resetFields();
+  const reader = useRef<FileReader | null>(null);
+  useLayoutEffect(() => () => reader.current?.abort(), []);
+  const save = () => {
+    reader.current?.abort();
+    const vals = form.getFieldsValue();
+    const kubeconfig = inputMode === "kubeconfig" ? vals.kubeconfig?.trim() : "";
+    const bearerToken = inputMode === "manual" ? vals.bearerToken?.trim() : "";
+    const creds = kubeconfig ? { kubeconfig } : bearerToken ? { bearerToken } : undefined;
+    // 后端优先使用 config 内的地址与 CA；上传新的 kubeconfig 时交由后端从新文件提取。
+    void action.run({
+      enabled: vals.enabled,
+      config: {
+        apiServer: kubeconfig ? "" : vals.apiServer?.trim() || cfg.apiServer || "",
+        namespace: vals.namespace.trim(),
+        imageRegistryHost: vals.imageRegistryHost.trim(),
+        rolloutTimeoutSeconds: vals.rolloutTimeoutSeconds || 600,
+        allowInsecureTls: vals.allowInsecureTls ?? initial.allowInsecureTls,
+        caCertPem: kubeconfig ? "" : vals.caCertPem?.trim() || cfg.caCertPem || "",
       },
-    },
-  );
+      credentials: creds,
+    });
+  };
 
-  const test = useAction(() => adminApi.testEnvIntegration(envId, "k8s_cluster"), {
-    invalidate: [adminKeys.envIntegration(envId, "k8s_cluster")],
-    errorToast: false,
-  });
-
-  const remove = useAction(() => adminApi.deleteEnvIntegration(envId, "k8s_cluster"), {
-    invalidate: [adminKeys.envIntegration(envId, "k8s_cluster")],
-    success: C.deleted,
-    errorToast: false,
-    onSuccess: () => setDirty(false),
-  });
+  const reset = () => {
+    reader.current?.abort();
+    action.reset();
+    form.resetFields();
+    setInputMode("kubeconfig");
+    setDirty(false);
+  };
 
   const onReadKubeconfigFile = (file: File | undefined) => {
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        form.setFieldValue("kubeconfig", reader.result);
+    reader.current?.abort();
+    const next = new FileReader();
+    reader.current = next;
+    next.onload = () => {
+      if (reader.current === next && typeof next.result === "string") {
+        form.setFieldValue("kubeconfig", next.result);
         setDirty(true);
       }
     };
-    reader.readAsText(file);
+    next.readAsText(file);
   };
 
-  const busy = save.isPending || test.isPending || remove.isPending;
-  const error = save.error || test.error || remove.error;
-  if (isApiError(error) && error.status === 403) return <ForbiddenState description={KC.denied} />;
+  const busy = !!action.pending;
+  const error = action.failed;
+  const test = action.test;
 
   return (
     <Form
@@ -372,7 +363,7 @@ function ClusterForm({ envId, data }: { envId: string; data: IntegrationView }) 
       className={s.formNarrow}
       onValuesChange={() => setDirty(true)}
       scrollToFirstError={{ focus: true }}
-      onFinish={() => { if (!busy) save.mutate(); }}
+      onFinish={() => { if (!busy) save(); }}
     >
       <Form.Item name="enabled" label={C.enabled} valuePropName="checked">
         <Switch />
@@ -411,7 +402,7 @@ function ClusterForm({ envId, data }: { envId: string; data: IntegrationView }) 
             <input
               type="file"
               style={{ display: "none" }}
-              onChange={(e) => onReadKubeconfigFile(e.target.files?.[0])}
+              onChange={(e) => { onReadKubeconfigFile(e.target.files?.[0]); e.target.value = ""; }}
             />
             <Button icon={<Upload size={14} aria-hidden />} onClick={(e) => (e.currentTarget.previousElementSibling as HTMLInputElement)?.click()}>
               {K.uploadKubeconfig}
@@ -429,26 +420,27 @@ function ClusterForm({ envId, data }: { envId: string; data: IntegrationView }) 
         <InputNumber min={30} max={7200} style={{ width: "100%" }} />
       </Form.Item>
       {!!error && <Notice type="error">{KC.operationFailed}</Notice>}
-      {!error && !dirty && test.data?.scope === envId && test.data.kind === "k8s_cluster" && test.data.testedAt === data.lastTestedAt && (
-        <Notice type={test.data.ok ? "success" : "error"}>{test.data.ok ? C.testPassed : KC.failed}</Notice>
+      {!error && !dirty && test && test.testedAt === data.lastTestedAt && (
+        <Notice type={test.ok ? "success" : "error"}>{test.ok ? C.testPassed : KC.failed}</Notice>
       )}
       {data.configured && dirty && <Notice>{KC.testSaved}</Notice>}
       <FormActions>
         {data.source === "environment" && (
           <Button
             danger
-            loading={remove.isPending}
+            loading={action.pending === "remove"}
             onClick={async () => {
-              if (await confirm({ title: K.removeTitle, content: K.removeBody, okText: C.remove, danger: true })) remove.mutate();
+              if (await confirm({ title: K.removeTitle, content: K.removeBody, okText: C.remove, danger: true })) void action.run("remove");
             }}
           >
             {C.remove}
           </Button>
         )}
         {data.configured && data.enabled && (
-          <Button loading={test.isPending} disabled={dirty} onClick={() => test.mutate()}>{C.test}</Button>
+          <Button loading={action.pending === "test"} disabled={dirty} onClick={() => void action.run("test")}>{C.test}</Button>
         )}
-        <Button type="primary" htmlType="submit" loading={save.isPending}>{C.save}</Button>
+        {dirty && <Button onClick={reset}>{KC.cancel}</Button>}
+        <Button type="primary" htmlType="submit" loading={action.pending === "save"}>{C.save}</Button>
       </FormActions>
     </Form>
   );

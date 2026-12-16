@@ -326,6 +326,13 @@ func rowToIntegrationView(scope, kind, source string, row integrationRow, found 
 	return view
 }
 
+// K8sClusterConfigured checks only the public configuration of an enabled
+// environment integration. Neither credentials nor a live probe are needed.
+func K8sClusterConfigured(raw []byte) bool {
+	var c K8sClusterConfig
+	return json.Unmarshal(raw, &c) == nil && strings.TrimSpace(c.APIServer) != ""
+}
+
 func integrationConfigNonEmpty(kind string, raw []byte) bool {
 	if len(raw) == 0 {
 		return false
@@ -352,8 +359,7 @@ func integrationConfigNonEmpty(kind string, raw []byte) bool {
 		}
 		return false
 	case IntegrationKindK8sCluster:
-		var c K8sClusterConfig
-		return json.Unmarshal(raw, &c) == nil && strings.TrimSpace(c.APIServer) != ""
+		return K8sClusterConfigured(raw)
 	default:
 		return false
 	}

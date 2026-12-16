@@ -44,6 +44,7 @@ const writes = () => calls.filter(r => r.method !== "GET");
 const read = (path: string) => calls.filter(r => r.method === "GET" && r.path === path);
 function mount(entry = edit, reply?: Reply, permissions = access, head: typeof current & { sourceVersionId?: string } = current) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  qc.setQueryData(authKeys.me, { user: { id: "tester", subjectType: "user" } });
   qc.setQueryData(envKeys.list, [{ id: "a", appId: "service", name: "甲区", class: "staging" }]);
   qc.setQueryData(authKeys.navigation("a"), { environmentId: "a", permissions });
   vi.stubGlobal("fetch", async (input: string, init: RequestInit) => {

@@ -3,9 +3,9 @@ import type {
   CandidateListResponse, ComponentArchive, ComponentExpansion, ComponentInput, ComponentList, ComponentRecord,
   ComponentUpdate, ComponentVersion, TemplateParam as WireParam, TemplateStep as WireStep,
 } from "@/api/schema";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, enc, itemsOf, newIdempotencyKey, request } from "@/lib/request/client";
-import { envApi, useCurrentEnvironment } from "@/lib/env";
+import { envApi, envKeys, useCurrentEnvironment, type Environment } from "@/lib/env";
 import { readHostSteps } from "./hostOperations/accounts";
 import V from "./versions/messages.json";
 import type { Draft } from "./versions/requests";
@@ -216,13 +216,34 @@ export interface RegisteredScriptOption {
   status?: string;
 }
 
-export const useStepTypes = (env: string) =>
-  useQuery({
-    queryKey: appsKeys.stepTypes(env),
-    queryFn: () => api.get<{ items: StepTypeDescriptor[] }>(envApi(env, "/deploy/step-types")),
-    select: (d) => itemsOf(d),
-    staleTime: 60_000,
+export async function readStepTypes(env: string, app: string | undefined, signal: AbortSignal) {
+  type Context = { envId?: string; environmentId?: string; appId?: string };
+  const matches = (value: Context) => (value.envId === undefined || value.envId === env) &&
+    (value.environmentId === undefined || value.environmentId === env) &&
+    (value.appId === undefined || value.appId === app);
+  const data = await api.get<Context & { items: (StepTypeDescriptor & Context)[] }>(envApi(env, "/deploy/step-types"), {
+    signal, expectedStatus: 200, headers: { "Cache-Control": "no-store" }, get skipAuthRedirect() { return signal.aborted; },
   });
+  if (!Array.isArray(data?.items) || !matches(data) || data.items.some(d => !d || !matches(d) ||
+    typeof d.type !== "string" || !d.type.trim() || d.type !== d.type.trim() ||
+    (d.displayName !== undefined && typeof d.displayName !== "string") ||
+    (d.unavailableReason !== undefined && typeof d.unavailableReason !== "string")) ||
+    new Set(data.items.map(d => d.type)).size !== data.items.length) throw new Error(V.unavailable);
+  return { items: data.items };
+}
+
+export function useStepTypes(env: string) {
+  const client = useQueryClient();
+  return useQuery({
+    queryKey: appsKeys.stepTypes(env),
+    queryFn: ({ signal }) => {
+      const current = client.getQueryData<Environment[]>(envKeys.list)?.find(e => e.id === env);
+      return readStepTypes(env, current?.appId, signal);
+    },
+    select: d => d.items,
+    staleTime: 0, gcTime: 0, retry: false, refetchOnWindowFocus: false,
+  });
+}
 
 function useAppKey(env: string, base: readonly string[]) {
   const current = useCurrentEnvironment().env;

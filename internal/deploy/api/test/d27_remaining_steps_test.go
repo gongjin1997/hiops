@@ -447,7 +447,7 @@ func TestD27RemainingStepLegacyAndExecutionPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base := "/api/v1/environments/" + h.EnvID + "/deploy"
 	db := h.EnvDB()
-	writeFixture(t, h.DB, `INSERT INTO env_integrations(scope,kind) VALUES($1,'k8s_cluster')`, h.EnvID)
+	registerAvailabilityCluster(t, h.DB, h.EnvID)
 
 	// 1) Legacy PG16 template combining historical startStep + sleepStep (sleepSecond + default hostInfos placeholder)
 	//    + zero-duration sleepStep + disabled legacy signal sleepStep + full 7-field containerDeploy + disabled draft containerDeploy.

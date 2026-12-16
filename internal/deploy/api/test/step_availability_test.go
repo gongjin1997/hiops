@@ -1,19 +1,24 @@
 package api_test
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 
+	"hiops/internal/app"
 	deployapi "hiops/internal/deploy/api"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -168,6 +173,13 @@ func rejectDeployment(t *testing.T, h *sampleproduct.ClusterHarness, db *sql.DB,
 	t.Logf("HTTP 422 %s, deployment state unchanged", raw)
 }
 
+// An enabled but empty integration is not a configured cluster. Only the
+// synthetic public metadata is used; these fixtures do not contact a cluster.
+func registerAvailabilityCluster(t *testing.T, db *sql.DB, env string) {
+	t.Helper()
+	writeFixture(t, db, `INSERT INTO env_integrations(scope,kind,config) VALUES($1,'k8s_cluster','{"apiServer":"https://cluster.invalid","namespace":"lab"}')`, env)
+}
+
 func registerAvailabilityDatabase(t *testing.T, h *sampleproduct.ClusterHarness, env string) {
 	t.Helper()
 	h.AllowLocalOutbound()
@@ -180,7 +192,7 @@ func TestU02StackUsesCurrentTemplateAndEnvironmentPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 1)
 	registerAvailabilityDatabase(t, h, h.EnvID)
 	// Keep the session on the configured environment while requesting the other one.
-	writeFixture(t, h.DB, `INSERT INTO env_integrations(scope,kind) VALUES($1,'k8s_cluster')`, h.EnvID)
+	registerAvailabilityCluster(t, h.DB, h.EnvID)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/ops/scripts", map[string]string{
 		"scriptName": "ready", "type": "shell", "content": "echo ready",
 	}, http.StatusCreated, nil)
@@ -234,7 +246,7 @@ func TestU02RunGroupPrechecksAllMembersPostgres(t *testing.T) {
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/ops/scripts", map[string]string{
 		"scriptName": "current", "type": "shell", "content": "echo ready",
 	}, http.StatusCreated, nil)
-	writeFixture(t, h.DB, `INSERT INTO env_integrations(scope,kind) VALUES($1,'k8s_cluster')`, h.EnvID)
+	registerAvailabilityCluster(t, h.DB, h.EnvID)
 	stepLibrary(t, h, h.EnvID, true, true, true)
 	h.API(http.MethodPost, base+"/stacks", map[string]string{"templateId": a.ID}, http.StatusAccepted, nil)
 	var stack deployapi.StackRecord
@@ -259,7 +271,7 @@ func TestU02RetryUsesExecutionStepsAndLiveConditionsPostgres(t *testing.T) {
 	h.API(http.MethodPost, env+"/ops/scripts", map[string]string{
 		"scriptName": "ready", "type": "shell", "content": "echo ready",
 	}, http.StatusCreated, &script)
-	writeFixture(t, h.DB, `INSERT INTO env_integrations(scope,kind) VALUES($1,'k8s_cluster')`, h.EnvID)
+	registerAvailabilityCluster(t, h.DB, h.EnvID)
 	stepLibrary(t, h, h.EnvID, true, true, true)
 	var tpl deployapi.TemplateRecord
 	steps := deploymentSteps()
@@ -375,7 +387,7 @@ func TestU02ContainerEnvironmentPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base := "/api/v1/environments/" + h.EnvID + "/deploy"
 	db := h.EnvDB()
-	writeFixture(t, h.DB, `INSERT INTO env_integrations(scope,kind) VALUES($1,'k8s_cluster')`, h.EnvID)
+	registerAvailabilityCluster(t, h.DB, h.EnvID)
 	var other struct{ ID string }
 	h.API(http.MethodPost, "/api/v1/system/environments", map[string]string{
 		"name": "other-" + store.UID()[:8], "class": "staging", "stageRoot": t.TempDir(),
@@ -404,4 +416,121 @@ func TestU02ContainerEnvironmentPostgres(t *testing.T) {
 	writeFixture(t, h.DB, `UPDATE exec_steps SET input_json=jsonb_set(input_json,'{envId}',to_jsonb($2::text))
 		WHERE run_id=$1 AND executor_type='containerDeploy'`, stack.ExecutionRunID, other.ID)
 	rejectDeployment(t, h, db, base+"/stacks/"+stack.ID+"/actions/resume", nil, mismatch)
+}
+
+// An enabled but incomplete environment integration must not bypass U02.
+// Missing local prerequisites for a supported type do not retire the type.
+func TestG02ConditionalChecksPostgres(t *testing.T) {
+	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set HIOPS_TEST_DATABASE_URL")
+	}
+	db := testkit.FreshDB(t, dsn)
+	opts := app.Options{EnvironmentDSN: dsn, AdminPassword: "Isolated-Checks!28"}
+	opts.Delivery.CredentialKey = strings.Repeat("67", 32)
+	srv, err := app.New(t.Context(), db, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	env, err := srv.OpenEnvironmentDB(t.Context(), "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := srv.Handler(nil)
+	var cookie *http.Cookie
+	request := func(method, path string, body any, want int) []byte {
+		t.Helper()
+		data, _ := json.Marshal(body)
+		req := httptest.NewRequest(method, "/api/v1/"+path, bytes.NewReader(data))
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("%s %s returned %d, want %d", method, path, w.Code, want)
+		}
+		if cookie == nil {
+			cookie = w.Result().Cookies()[0]
+		}
+		return w.Body.Bytes()
+	}
+	request("POST", "login", map[string]string{"username": "admin", "password": opts.AdminPassword}, 200)
+	const root = "environments/main/"
+	const base = root + "deploy/"
+	writeFixture(t, db, `INSERT INTO env_integrations(scope,kind) VALUES('main','k8s_cluster')`)
+	for _, tc := range []struct {
+		enabled bool
+		config  string
+		ready   bool
+	}{
+		{true, `{"apiServer":"https://cluster.invalid"}`, true},
+		{false, `{"apiServer":"https://cluster.invalid"}`, false},
+		{true, `{"apiServer":"   "}`, false},
+		{true, `{}`, false},
+	} {
+		writeFixture(t, db, `UPDATE env_integrations SET enabled=$1,config=$2 WHERE scope='main' AND kind='k8s_cluster'`, tc.enabled, tc.config)
+		var status struct{ Configured bool }
+		if json.Unmarshal(request("GET", root+"integrations/k8s_cluster", nil, 200), &status) != nil || status.Configured != tc.ready {
+			t.Fatal("integration state")
+		}
+		var lib struct {
+			Items []execution.ExecutorDescriptor
+		}
+		data := request("GET", base+"step-types", nil, 200)
+		if json.Unmarshal(data, &lib) != nil || bytes.Contains(data, []byte("cluster.invalid")) {
+			t.Fatal("step metadata")
+		}
+		found := false
+		for _, d := range lib.Items {
+			switch d.Type {
+			case "sendAPI", "updateConfig":
+				t.Fatal("conditional type listed without prerequisites")
+			case "containerDeploy":
+				found = true
+				if d.Available != status.Configured || !d.Available && (d.UnavailableReason == "" || d.FixPath != "/console/admin/environments/main/k8s") {
+					t.Fatal("cluster not aligned with environment")
+				}
+			}
+		}
+		if !found {
+			t.Fatal("missing container step")
+		}
+	}
+	// The stored unsupported type stays blocked even when marked disabled.
+	writeFixture(t, env, `INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t','g02',
+ '{"amName":"旧模板","amVersion":"1.0","steps":[
+ {"stepType":"containerDeploy","stepName":"容器","serviceName":"demo","manifestRevisionId":"r1"},
+ {"stepType":"sendAPI","stepName":"调用"},
+ {"stepType":"updateConfig","stepName":"配置"},
+ {"stepType":"containerDeploy","stepName":"跳过","disable":true},
+ {"stepType":"common","stepName":"停用","disable":true}]}')`)
+	body := map[string]string{"templateId": "g02"}
+	var group deployapi.RunGroupRecord
+	if json.Unmarshal(request("POST", base+"run-groups", map[string]any{"name": "步骤条件", "members": []any{body}}, 201), &group) != nil || group.ID == "" {
+		t.Fatal("group")
+	}
+	for _, tt := range []struct {
+		url, pre string
+		body     any
+	}{{"stacks", "", body}, {"run-groups/" + group.ID + "/execute", "members[0].", map[string]any{}}} {
+		before := deploymentState(t, env)
+		raw := request("POST", base+tt.url, tt.body, 422)
+		var rejected struct {
+			Error struct {
+				Code    string
+				Details struct{ Fields []httpx.FieldError }
+			}
+		}
+		if json.Unmarshal(raw, &rejected) != nil || rejected.Error.Code != "VALIDATION_FAILED" || len(rejected.Error.Details.Fields) != 4 || deploymentState(t, env) != before {
+			t.Fatal("admission state or errors")
+		}
+		for j, idx := range []int{0, 1, 2, 4} {
+			v := rejected.Error.Details.Fields[j]
+			if v.Field != fmt.Sprintf("%ssteps[%d].type", tt.pre, idx) || !strings.Contains(v.Message, []string{"容器集群", "接口调用规则", "普通配置项", "停用"}[j]) {
+				t.Fatal("step reason", v)
+			}
+		}
+	}
 }

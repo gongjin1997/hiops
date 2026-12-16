@@ -3,7 +3,7 @@ import { useState, type ReactNode } from "react";
 import { useParams } from "react-router";
 import { Button, Collapse, Skeleton } from "antd";
 import { msg } from "@/i18n";
-import { PageCard, Pane, SplitCard } from "@/components/Card/Card";
+import { CardHead, PageCard, Pane, SplitCard } from "@/components/Card/Card";
 import { NotFound } from "@/components/Guard/Guard";
 import { Descriptions, ObjectPanel, SectionNav } from "@/components/Info/Info";
 import { Notice } from "@/components/Notice/Notice";
@@ -15,6 +15,8 @@ import { usePageCrumbs } from "@/lib/page/meta";
 import { enc } from "@/lib/request/client";
 import { useEnvIntegration, useSystemEnvironment, type SystemEnvironment } from "../api";
 import { EnvApiCallSection, EnvDeliveryFilesSection, EnvK8sSection, clusterStatus } from "../sections/EnvApiK8sFilesSection";
+import { useClusterAccess, useClusterQuery, type ClusterAccess } from "../cluster/access";
+import { cluster as KC } from "../integrationMessages.json";
 import { EnvDatabaseSection, type DatabaseAccess } from "../sections/EnvDatabaseSection";
 import D from "../databaseMessages.json";
 import { CollectionDirectories } from "../fileStores/CollectionDirectories";
@@ -44,6 +46,31 @@ const SECTIONS = [
 ] as const;
 
 type EnvSection = (typeof SECTIONS)[number];
+
+export function EnvironmentClusterPage() {
+  const { id = "" } = useParams();
+  const { loading, failure, access } = useClusterAccess(id);
+  if (loading) return <PageCard><Skeleton active /></PageCard>;
+  if (failure) return <PageCard><ErrorState error={null} onRetry={() => void failure.refetch()} /></PageCard>;
+  if (!access) return <PageCard><ForbiddenState description={KC.denied} /></PageCard>;
+  return <ClusterPage key={access.key} access={access} />;
+}
+
+function ClusterPage({ access }: { access: ClusterAccess }) {
+  const query = useClusterQuery(access);
+  if (access.platform) return <EnvironmentDetailPage clusterPage={{ access, query }} />;
+  return <MemberCluster access={access} query={query} />;
+}
+
+type ClusterProps = { access: ClusterAccess; query: ReturnType<typeof useClusterQuery> };
+
+function MemberCluster({ access, query }: ClusterProps) {
+  usePageCrumbs([{ label: access.name ?? access.id }, { label: E.sections.k8s }]);
+  return <PageCard>
+    <CardHead title={access.name} />
+    <EnvK8sSection access={access} query={query} />
+  </PageCard>;
+}
 
 // 入口权限来自目标环境。仅有环境权限的成员不读取平台环境详情或其它管理分区。
 export function EnvironmentDatabasePage() {
@@ -101,16 +128,18 @@ export function EnvironmentStoragePage() {
   );
 }
 
-export function EnvironmentDetailPage({ database, storage, directories }: {
+export function EnvironmentDetailPage({ database, storage, directories, clusterPage }: {
+  clusterPage?: ClusterProps;
   database?: DatabaseAccess; storage?: StorageAccess | null; directories?: ReactNode;
 }) {
   const { id = "", section = storage === undefined ? "basic" : "storage" } = useParams();
   const envQuery = useSystemEnvironment(id);
   const env = envQuery.data;
-  const cluster = useEnvIntegration(env && !envQuery.error ? env.id : "", "k8s_cluster");
+  const overview = useEnvIntegration(!clusterPage && env && !envQuery.error ? env.id : "", "k8s_cluster");
+  const cluster = clusterPage?.query ?? overview;
   const settings = usePermissions(id);
   const known = SECTIONS.includes(section as EnvSection);
-  const sec = database ? "database-connections" : section as EnvSection;
+  const sec = clusterPage ? "k8s" : database ? "database-connections" : section as EnvSection;
 
   usePageCrumbs([
     env && { label: env.name, to: `/console/admin/environments/${enc(env.id)}/basic` },
@@ -118,6 +147,7 @@ export function EnvironmentDetailPage({ database, storage, directories }: {
   ]);
 
   if (!known) return <NotFound />;
+  if (clusterPage && env && env.id !== id) return <PageCard><ForbiddenState description={KC.denied} /></PageCard>;
   if (envQuery.isLoading) return <PageCard><div className={s.section}><Skeleton active /></div></PageCard>;
   if (envQuery.error || !env) return <PageCard><ErrorState error={envQuery.error} onRetry={() => void envQuery.refetch()} /></PageCard>;
 
@@ -181,7 +211,7 @@ export function EnvironmentDetailPage({ database, storage, directories }: {
         ) : <>{directories}<EnvStorageSection envId={id} /></>)}
         {database && env.id === id && <EnvDatabaseSection env={env} access={database} />}
         {sec === "apicall" && <EnvApiCallSection envId={env.id} />}
-        {sec === "k8s" && <EnvK8sSection key={env.id} envId={env.id} query={cluster} />}
+        {sec === "k8s" && clusterPage && <EnvK8sSection {...clusterPage} />}
         {sec === "files" && <EnvDeliveryFilesSection envId={env.id} />}
       </Pane>
     </SplitCard>

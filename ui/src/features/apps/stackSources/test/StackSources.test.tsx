@@ -65,6 +65,7 @@ function mount(stub: Stub = {}) {
       writes.push(JSON.parse(String(init.body)));
       return stub.write?.() ?? Response.json({ id: "memory" }, { status: 202 });
     }
+    if (path.endsWith("/step-types")) return Response.json({ items: [{ type: "startStep", displayName: "开始", available: true, inputFields: [] }] });
     if (path === choices) return Response.json({ items: candidates });
     if (path.endsWith("/versions")) return Response.json({
       templateId: data.id, currentVersion: data.version, revision: data.revision, items: [{ ...data, current: true }],
