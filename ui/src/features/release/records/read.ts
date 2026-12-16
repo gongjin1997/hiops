@@ -1,0 +1,46 @@
+import { useQuery } from "@tanstack/react-query";
+import { envApi } from "@/lib/env";
+import type { ListState } from "@/lib/list";
+import { api, enc } from "@/lib/request/client";
+import { releaseKeys, type ReleaseRecord } from "../api";
+import type { Access } from "../catalog/access";
+import { belongs, check, fresh, unique, valid } from "../catalog/data";
+import L from "../catalog/messages.json";
+
+type Page = { items: ReleaseRecord[]; next?: string; projectId?: string };
+type Filters = Pick<ListState, "filters" | "before" | "q">;
+export function readPage(s: Access, value: Page, { filters, before }: Filters) {
+  if (!belongs(value, s.env) || !Array.isArray(value.items) ||
+    (value.next !== undefined && (typeof value.next !== "string" || (value.next && value.next === before))) ||
+    value.items.some(r => !belongs(r, s.env) || r.projectId !== s.env ||
+      (filters.application && filters.application !== r.application) ||
+      (filters.environment && filters.environment !== r.environment) ||
+      (filters.status && filters.status !== r.status))) throw new Error(L.invalid);
+  return { items: unique(value.items, r => r.id), next: value.next };
+}
+export function useRecords(s: Access, { filters, q, before }: Filters) {
+  const params = { paged: 1, limit: 20, ...filters, q, before };
+  return useQuery({
+    ...fresh, queryKey: [...releaseKeys.releases(s.env), s.key, params],
+    queryFn: async ({ signal }) => {
+      check(s, signal);
+      const result = await api.get<Page>(envApi(s.env, "/releases"), { query: params, signal, expectedStatus: 200 });
+      check(s, signal);
+      return readPage(s, result, { filters, q, before });
+    },
+  });
+}
+export function useDetail(s: Access, id: string) {
+  return useQuery({
+    ...fresh, queryKey: [...releaseKeys.release(s.env, id), s.key],
+    queryFn: async ({ signal }) => {
+      check(s, signal);
+      if (!valid(id)) throw new Error(L.invalid);
+      const result = await api.get<ReleaseRecord>(envApi(s.env, "/releases/" + enc(id)), { signal, expectedStatus: 200 });
+      check(s, signal);
+      if (!belongs(result, s.env) || result.id !== id || result.projectId !== s.env) throw new Error(L.invalid);
+      return result;
+    },
+    refetchInterval: q => !q.state.error && ["running", "queued"].includes(q.state.data?.status ?? "") ? 3000 : false,
+  });
+}

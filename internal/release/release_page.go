@@ -33,7 +33,7 @@ type releasePage struct {
 	Next  string          `json:"next"`
 }
 
-func loadReleasePage(ctx context.Context, tx *sql.Tx, p string, limit int, before releaseCursor, status, term string) (releasePage, error) {
+func loadReleasePage(ctx context.Context, tx *sql.Tx, p string, limit int, before releaseCursor, status, term, application, environment string) (releasePage, error) {
 	page := releasePage{Items: []ReleaseRecord{}}
 	var at any
 	if !before.Time.IsZero() {
@@ -42,7 +42,8 @@ func loadReleasePage(ctx context.Context, tx *sql.Tx, p string, limit int, befor
 	rows, e := tx.QueryContext(ctx, `SELECT `+releaseColumns+` FROM release_records WHERE project_id=$1 AND ($2='' OR status=$2)
  AND ($3='' OR strpos(lower(name||' '||application||' '||artifact_name||' '||environment),lower($3))>0)
  AND ($4::timestamptz IS NULL OR (created_at,id)<($4::timestamptz,$5::text))
- ORDER BY created_at DESC,id DESC LIMIT $6`, p, status, term, at, before.ID, limit+1)
+ AND ($6='' OR application=$6) AND ($7='' OR environment=$7)
+ ORDER BY created_at DESC,id DESC LIMIT $8`, p, status, term, at, before.ID, application, environment, limit+1)
 	if e != nil {
 		return page, e
 	}

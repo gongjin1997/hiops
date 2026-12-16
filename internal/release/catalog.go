@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"hiops/internal/agentproto"
 	"hiops/internal/audit"
 	"hiops/internal/configcenter"
 	"hiops/internal/httpx"
@@ -103,12 +104,15 @@ type catalogConfig struct {
 }
 
 type catalogArtifact struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Version  string `json:"version"`
-	Filename string `json:"filename"`
-	SHA256   string `json:"sha256"`
-	Size     int64  `json:"size"`
+	CreatedBy     string     `json:"createdBy,omitempty"`
+	CreatedAt     *time.Time `json:"createdAt,omitempty"`
+	PackageFormat string     `json:"packageFormat,omitempty"`
+	ID            string     `json:"id"`
+	Name          string     `json:"name"`
+	Version       string     `json:"version"`
+	Filename      string     `json:"filename"`
+	SHA256        string     `json:"sha256"`
+	Size          int64      `json:"size"`
 }
 
 type CatalogItems[T any] struct {
@@ -581,9 +585,30 @@ func (s *Service) catalogUpdateConfig(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, config)
 }
 
+// Use the same inline content checks as ReadReleasePayloadWithKey. A
+// filename or a generic archive alone cannot establish the package format.
+func (a *catalogArtifact) describe(header []byte, creator string, at time.Time) {
+	// Legacy import wrote "migration" and the import time, not upload history.
+	if creator != "" && creator != "migration" {
+		a.CreatedBy = creator
+		a.CreatedAt = &at
+	}
+	if bytes.HasPrefix(header, []byte("\x7fELF")) {
+		a.PackageFormat = "executable"
+	} else if _, err := agentproto.ParseSoftwareManifest(header); err == nil {
+		a.PackageFormat = "elasticsearch-tar"
+	}
+}
+
 func scanCatalogArtifact(row CatalogScanner) (catalogArtifact, error) {
 	var a catalogArtifact
-	err := row.Scan(&a.ID, &a.Name, &a.Version, &a.Filename, &a.SHA256, &a.Size)
+	var header []byte
+	var creator string
+	var at time.Time
+	err := row.Scan(&a.ID, &a.Name, &a.Version, &a.Filename, &a.SHA256, &a.Size, &creator, &at, &header)
+	if err == nil {
+		a.describe(header, creator, at)
+	}
 	return a, err
 }
 
@@ -600,7 +625,8 @@ func (s *Service) catalogListArtifacts(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	items := make([]catalogArtifact, 0)
 	err = s.withEnvTables(ctx, tx, project, false, func() error {
-		rows, err := tx.QueryContext(ctx, `SELECT id,name,version,filename,digest,coalesce(octet_length(body),size_bytes)
+		rows, err := tx.QueryContext(ctx, `SELECT id,name,version,filename,digest,coalesce(octet_length(body),size_bytes),
+ created_by,created_at,CASE WHEN storage_kind='inline' THEN substring(body from 1 for 4097) END
 		FROM software_artifacts WHERE project_id=$1 AND artifact_type='release' ORDER BY name,version,id`, project)
 		if err != nil {
 			return err
@@ -700,11 +726,15 @@ func (s *Service) catalogStoreArtifact(w http.ResponseWriter, r *http.Request, a
 		return
 	}
 	err = s.withEnvTables(ctx, tx, projectID, true, func() error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO software_artifacts (
+		var created time.Time
+		err := tx.QueryRowContext(ctx, `INSERT INTO software_artifacts (
 			id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,
 			storage_kind,storage_location,source,body,created_by,updated_by
-		) VALUES ($1,$2,$2,'release',$3,$4,$5,$6,$7,'inline','inline://'||$1,'Release',$8,$9,$9)`,
-			item.ID, projectID, item.Name, item.Version, item.Filename, item.SHA256, item.Size, body, actor.ID)
+		) VALUES ($1,$2,$2,'release',$3,$4,$5,$6,$7,'inline','inline://'||$1,'Release',$8,$9,$9) RETURNING created_at`,
+			item.ID, projectID, item.Name, item.Version, item.Filename, item.SHA256, item.Size, body, actor.ID).Scan(&created)
+		if err == nil {
+			item.describe(body, actor.ID, created)
+		}
 		return err
 	})
 	if catalogConflict(err) {

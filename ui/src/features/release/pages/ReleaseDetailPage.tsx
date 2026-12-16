@@ -1,24 +1,28 @@
 // 发布详情（DESIGN.md 7.12，P7）：展示目标节点进度与不确定回执提示、实时事件日志，支持终止、重试与回滚。
-import { useMemo } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { Button, Progress, Skeleton } from "antd";
+import { Button, Progress, Select, Skeleton } from "antd";
 import { msg } from "@/i18n";
 import { CardBody, CardHead, Pane, SplitCard } from "@/components/Card/Card";
 import { DataTable, LOADED, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { Mono, Time } from "@/components/Display/Display";
+import { CopyText, Mono, Time } from "@/components/Display/Display";
 import { ObjectPanel } from "@/components/Info/Info";
 import { HStack, SectionTitle, VStack } from "@/components/Layout/Layout";
 import { LogViewer } from "@/components/Log/LogViewer";
-import { useConfirm } from "@/components/Overlay/Confirm";
+import { ConfirmProvider, useConfirm } from "@/components/Overlay/Confirm";
 import { SegmentBar } from "@/components/Progress/Progress";
-import { EmptyState, ErrorState } from "@/components/States/States";
+import { EmptyState, ErrorState, ForbiddenState } from "@/components/States/States";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { usePermissions } from "@/lib/auth";
 import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
-import { releaseAction, releaseKeys, useRelease, type ReleaseNodeTask } from "../api";
+import { releaseAction, releaseKeys, type ReleaseNodeTask } from "../api";
 import { releaseEventsToLogLines, releaseStatusTone } from "../util";
+import { useAccess, type Access } from "../catalog/access";
+import { useDetail } from "../records/read";
+import { merge, useProgress } from "../records/events";
+import L from "../catalog/messages.json";
 import s from "../release.module.css";
 
 const R = msg.release.releases;
@@ -27,9 +31,16 @@ const ST = msg.release.status;
 
 export function ReleaseDetailPage() {
   const env = useRequiredEnvId();
+  const { id } = useParams<{ id: string }>();
+  const identity = useAccess(env);
+  if (!identity || !id) return <ForbiddenState />;
+  return <ConfirmProvider key={identity.key + id}><Detail access={identity} id={id} /></ConfirmProvider>;
+}
+
+function Detail({ access, id }: { access: Access; id: string }) {
+  const env = access.env;
   const { env: envObj } = useCurrentEnvironment();
   const prod = productionConfirmMeta(envObj, env);
-  const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const perms = usePermissions(env);
   const confirm = useConfirm();
@@ -37,24 +48,32 @@ export function ReleaseDetailPage() {
   const canExec = perms.has("release.release:execute");
   const canRollback = perms.has("release.release:rollback") || canExec;
 
-  const query = useRelease(env, id);
+  const query = useDetail(access, id);
+  const stream = useProgress(access, id, query.isSuccess);
+  const [node, setNode] = useState("");
   const rel = query.data;
 
+  const alive = useRef(true);
+  useLayoutEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
   const act = useAction(
     (payload: "cancel" | "retry" | "rollback" | { action: "cancel" | "retry" | "rollback"; confirmEnvironment?: string }) =>
-      typeof payload === "string"
+      !alive.current || !access.current() ? Promise.reject(new Error(L.denied)) : typeof payload === "string"
         ? releaseAction(env, id ?? "", payload)
         : releaseAction(env, id ?? "", payload.action, { confirmEnvironment: payload.confirmEnvironment }),
     {
       invalidate: [releaseKeys.release(env, id ?? ""), releaseKeys.releases(env)],
       onSuccess: (res, vars) => {
         const action = typeof vars === "string" ? vars : vars.action;
-        if (action !== "cancel" && res?.id && res.id !== id) navigate(envHref(env, `release/releases/${enc(res.id)}`));
+        if (alive.current && access.current() && action !== "cancel" && res?.id && res.id !== id) navigate(envHref(env, `release/releases/${enc(res.id)}`));
       },
     },
   );
 
-  const logLines = useMemo(() => releaseEventsToLogLines(rel?.events ?? []), [rel?.events]);
+  const logLines = useMemo(() => releaseEventsToLogLines(merge(rel?.events ?? [], stream.items)
+    .filter(event => !node || event.nodeId === node)), [rel?.events, stream.items, node]);
   const nodes = useMemo(() => rel?.nodes ?? [], [rel?.nodes]);
 
   if (query.isLoading) {
@@ -67,6 +86,12 @@ export function ReleaseDetailPage() {
   }
   if (query.error || !rel) {
     return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
+  }
+
+  if (stream.status === L.denied || stream.status === L.streamError) {
+    return <ErrorState title={stream.status} error={new Error(stream.status)} onRetry={() => {
+      void query.refetch().then(result => { if (result.isSuccess) stream.retry(); });
+    }} />;
   }
 
   const running = rel.status === "queued" || rel.status === "running";
@@ -104,6 +129,7 @@ export function ReleaseDetailPage() {
             { label: D.facts.app, value: <Mono>{rel.application}</Mono> },
             { label: D.facts.targetEnv, value: <Tag>{rel.environment}</Tag> },
             { label: D.facts.artifact, value: <Mono>{`${rel.artifactName}@${rel.artifactVersion}`}</Mono> },
+            { label: L.configId, value: <CopyText value={rel.configVersionId} /> },
             { label: D.facts.op, value: R.op[rel.operation] ?? rel.operation },
             { label: D.facts.createdAt, value: <Time value={rel.createdAt} /> },
           ]}
@@ -190,7 +216,14 @@ export function ReleaseDetailPage() {
             <SectionTitle>{D.nodesTitle}</SectionTitle>
             <DataTable<ReleaseNodeTask> columns={nodeCols} data={nodes} rowKey={(r) => r.id} query={LOADED} empty={{ title: msg.common.empty }} />
 
-            <SectionTitle>{D.logsTitle}</SectionTitle>
+            <HStack justify="between">
+              <SectionTitle>{D.logsTitle}</SectionTitle>
+              <HStack>
+                {stream.status}
+                <Select aria-label={L.eventSource} value={node} onChange={setNode}
+                  options={[{ label: L.allNodes, value: "" }, ...nodes.map(n => ({ value: n.nodeId, label: n.nodeName }))]} />
+              </HStack>
+            </HStack>
             {logLines.length === 0 ? (
               <EmptyState title={D.noEvents} />
             ) : (

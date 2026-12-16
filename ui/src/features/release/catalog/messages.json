@@ -1,0 +1,19 @@
+{
+ "appFilter":"应用标识（精确）", "targetFilter":"部署目标（精确）",
+ "format":"格式", "operator":"上传者编号", "uploaded":"入库时间", "elf":"Linux 可执行文件", "manifest":"Elasticsearch 安装清单",
+ "title":"应用发布", "records":"发布记录", "artifacts":"制品", "configs":"配置", "upload":"上传制品", "download":"下载并核验",
+ "name":"名称", "artifact":"制品名称", "version":"制品版本", "file":"制品文件", "filename":"文件名", "size":"大小", "digest":"SHA-256",
+ "limit":"请选择 128 MiB 以内的制品文件。", "empty":"当前环境还没有制品", "emptyConfigs":"当前环境还没有发布配置",
+ "uploadSuccess":"制品已上传并核对摘要", "downloaded":"摘要一致，已开始下载", "verifyFailed":"未能核实文件大小或 SHA-256，请核对原记录。",
+ "fileError":"请核对文件名和大小。", "unavailable":"当前环境没有此操作所需的权限。", "missing":"没有可用选项，请核对环境登记和读取权限。",
+ "duplicate":"名称或版本已存在，请核对记录后另选名称或版本。", "unconfirmed":"未能确认提交结果，请先刷新原记录核对。", "failed":"操作未完成，请核对输入和当前权限。",
+ "read":"读取失败，请重新读取当前环境的数据。", "invalid":"当前选择已变化，请刷新后重新选择。", "denied":"没有读取权限，请联系管理员。",
+ "edit":"编辑配置", "add":"新建配置", "history":"修订历史", "compare":"比较修订", "left":"原修订", "right":"对照修订", "revision":"修订",
+ "config":"配置名称", "configId":"配置修订", "target":"部署目标", "body":"配置内容", "contentLimit":"配置最多 1 MiB，不可包含空字符。", "updated":"配置修订已保存并重新读取",
+ "conflict":"数据已被其他人修改。请读取最新修订并核对差异。", "readLatest":"读取最新修订", "compareDraft":"最新修订与当前草稿",
+ "adopt":"以最新修订为基准继续编辑", "preserve":"草稿已保留。确认差异后再保存会生成新修订。",
+ "access":"需要当前环境的制品、配置、执行节点及环境设置读取权限。", "retry":"重新读取", "busy":"正在读取", "save":"保存", "action":"操作",
+ "nameSearch":"搜索发布名称", "application":"应用", "cursor":"翻页位置已失效，请返回首页。", "first":"返回首页", "unknown":"无法确认当前发布，请刷新后核对。",
+ "live":"正在接收事件", "reconnect":"连接中断，正在按事件编号续读", "streamError":"事件流已中断，请重新核对当前发布与权限。", "allNodes":"全部节点",
+ "nodeEvents":"查看事件", "eventSource":"事件范围", "historyEmpty":"暂无修订", "checksumMissing":"浏览器无法在当前连接下核验 SHA-256。请使用安全连接。"
+}

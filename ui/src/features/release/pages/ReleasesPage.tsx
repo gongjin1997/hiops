@@ -1,37 +1,41 @@
 // 发布记录（DESIGN.md 7.12，P1）：应用发布列表、受控发布发起抽屉（含并发下载/安装限流与生产二次确认）、终止/重试/回滚。
-import { useMemo, useState } from "react";
-import { useNavigate } from "react-router";
+import { useLayoutEffect, useRef, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router";
 import { Button, Form, Input, InputNumber, Select } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { Card } from "@/components/Card/Card";
 import { DataTable, NameLink, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { Mono, Time } from "@/components/Display/Display";
+import { CopyText, Mono, Time } from "@/components/Display/Display";
 import { EnvironmentCandidate } from "@/components/EnvironmentCandidate/EnvironmentCandidate";
 import { useCandidateCheck, type Selection } from "@/components/EnvironmentCandidate/api";
 import { Grid } from "@/components/Layout/Layout";
-import { useConfirm } from "@/components/Overlay/Confirm";
+import { ConfirmProvider, useConfirm } from "@/components/Overlay/Confirm";
 import { FormDrawer } from "@/components/Overlay/Forms";
 import { StatusDot, Tag } from "@/components/Status/Status";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
+import { SearchInput, Toolbar } from "@/components/Toolbar/Toolbar";
 import { usePermissions } from "@/lib/auth";
-import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
-import { useListState } from "@/lib/list";
+import { envApi, envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
+import { useCursorPager, useListState, type ListStateApi } from "@/lib/list";
 import { errorText, useAction } from "@/lib/query/action";
-import { enc } from "@/lib/request/client";
+import { api, enc, newIdempotencyKey } from "@/lib/request/client";
 import {
-  createRelease,
   releaseAction,
   releaseKeys,
-  useArtifactOptions,
-  useConfigOptions,
-  useConfigVersionOptions,
-  useNodeOptions,
-  useReleases,
   type ReleaseInput,
   type ReleaseRecord,
 } from "../api";
 import { releaseStatusTone } from "../util";
+
+import { CardTabs } from "@/components/Tabs/Tabs";
+import { Notice } from "@/components/Notice/Notice";
+import { ForbiddenState } from "@/components/States/States";
+import { useAccess, type Access } from "../catalog/access";
+import { Artifacts, Upload } from "../catalog/Artifacts";
+import { Configs } from "../catalog/Configs";
+import { check, formatName, useCatalog, valid, verifyRelease } from "../catalog/data";
+import L from "../catalog/messages.json";
+import { useRecords } from "../records/read";
 
 const R = msg.release.releases;
 const ST = msg.release.status;
@@ -50,16 +54,33 @@ interface ReleaseFormValues {
 
 export function ReleasesPage() {
   const env = useRequiredEnvId();
-  return <EnvironmentReleases key={env} env={env} />;
+  const s = useAccess(env);
+  const [params] = useSearchParams();
+  const list = useListState({ filterKeys: ["status", "application", "environment"] });
+  if (!s) return <ForbiddenState />;
+  const active = params.get("tab") || "records";
+  const tabs = [
+    { key: "records", label: L.records, to: "?tab=records" },
+    ...(s.artifact ? [{ key: "artifacts", label: L.artifacts, to: "?tab=artifacts" }] : []),
+    ...(s.config ? [{ key: "configs", label: L.configs, to: "?tab=configs" }] : []),
+  ];
+  return <ConfirmProvider key={s.key + active}>
+    <Card fill>
+      <CardTabs label={L.title} items={tabs} active={active} />
+      {active === "records" ? <EnvironmentReleases s={s} list={list} key={JSON.stringify([list.q, list.filters])} /> :
+        active === "artifacts" && s.artifact ? <Artifacts s={s} /> :
+        active === "configs" && s.config ? <Configs s={s} /> : <ForbiddenState />}
+    </Card>
+  </ConfirmProvider>;
 }
 
-function EnvironmentReleases({ env }: { env: string }) {
+function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
+  const { env } = s;
   const { env: envObj } = useCurrentEnvironment();
   const prod = productionConfirmMeta(envObj, env);
   const navigate = useNavigate();
   const perms = usePermissions(env);
   const confirm = useConfirm();
-  const list = useListState({ filterKeys: ["status"] });
 
   const canExec = perms.has("release.release:execute");
   const canRollback = perms.has("release.release:rollback") || canExec;
@@ -68,16 +89,34 @@ function EnvironmentReleases({ env }: { env: string }) {
   const [form] = Form.useForm<ReleaseFormValues>();
   const pickedConfigId = Form.useWatch("configId", form);
 
-  const query = useReleases(env);
-  const nodes = useNodeOptions(env);
-  const artifacts = useArtifactOptions(env);
-  const configs = useConfigOptions(env);
-  const configVersions = useConfigVersionOptions(env, pickedConfigId);
-
-  const checkCandidates = useCandidateCheck(env, createOpen && canExec && perms.has("env.settings:read"));
+  const query = useRecords(s, list);
+  const pager = useCursorPager(list, query.error || query.isFetching ? undefined : query.data?.next);
+  const pickedTarget = Form.useWatch("environment", form);
+  const [upload, setUpload] = useState(false);
+  const catalog = useCatalog(s, createOpen, pickedTarget?.id, pickedConfigId);
+  const { a: artifacts, n: nodes, v: configVersions } = catalog;
+  const checkCandidates = useCandidateCheck(env, createOpen && s.create);
+  const request = useRef<AbortController | null>(null);
+  const alive = useRef(true);
+  useLayoutEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
+  const last = useRef<{ body: string; key: string } | null>(null);
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    request.current = controller;
+    return () => controller.abort();
+  }, [createOpen]);
   const submitRelease = useAction(async (v: ReleaseFormValues) => {
+    const signal = request.current?.signal;
+    if (!signal || !createOpen || !s.create || catalog.busy || catalog.failed || v.configId !== catalog.chosen?.id ||
+      !configVersions.data?.some(r => r.versionId === v.configVersionId)) throw new Error(L.invalid);
+    check(s, signal);
     await checkCandidates(v.environment, v.application);
+    const selected = artifacts.data?.find(r => r.id === v.artifactId);
     const payload: ReleaseInput = {
+      ...(selected?.packageFormat ? { packageFormat: selected.packageFormat } : {}),
       name: v.name.trim(),
       application: v.application.id,
       environment: v.environment.id,
@@ -88,13 +127,22 @@ function EnvironmentReleases({ env }: { env: string }) {
       maxConcurrentInstalls: v.maxConcurrentInstalls || undefined,
       confirmEnvironment: prod.confirmEnvironment,
     };
-    return createRelease(env, payload);
+    await verifyRelease(s, payload, catalog.chosen, selected, signal);
+    check(s, signal);
+    const body = JSON.stringify(payload);
+    if (last.current?.body !== body) last.current = { body, key: newIdempotencyKey() };
+    const result = await api.post<ReleaseRecord>(envApi(env, "/releases"), payload, { signal, idempotencyKey: last.current.key });
+    check(s, signal);
+    if (!valid(result?.id) || result.projectId !== env || result.artifactId !== v.artifactId || result.configVersionId !== v.configVersionId ||
+      result.application !== payload.application || result.environment !== payload.environment) throw new Error(L.unknown);
+    return result;
   }, {
     form,
     errorToast: false,
     invalidate: [releaseKeys.releases(env)],
     success: R.created,
     onSuccess: (created) => {
+      if (!s.current() || request.current?.signal.aborted) return;
       setCreateOpen(false);
       form.resetFields();
       navigate(envHref(env, `release/releases/${enc(created.id)}`));
@@ -103,28 +151,16 @@ function EnvironmentReleases({ env }: { env: string }) {
 
   const act = useAction(
     ({ id, action, confirmEnvironment }: { id: string; action: "cancel" | "retry" | "rollback"; confirmEnvironment?: string }) =>
-      releaseAction(env, id, action, { confirmEnvironment }),
+      alive.current && s.current() ? releaseAction(env, id, action, { confirmEnvironment }) : Promise.reject(new Error(L.denied)),
     {
       invalidate: [releaseKeys.releases(env)],
       onSuccess: (res, vars) => {
-        if (vars.action !== "cancel" && res?.id) navigate(envHref(env, `release/releases/${enc(res.id)}`));
+        if (alive.current && s.current() && vars.action !== "cancel" && res?.id) navigate(envHref(env, `release/releases/${enc(res.id)}`));
       },
     },
   );
 
-  const rows = useMemo(() => {
-    const kw = list.q.trim().toLowerCase();
-    return (query.data ?? []).filter((r) => {
-      if (list.filters.status && r.status !== list.filters.status) return false;
-      if (!kw) return true;
-      return (
-        r.name.toLowerCase().includes(kw) ||
-        r.application.toLowerCase().includes(kw) ||
-        r.artifactName.toLowerCase().includes(kw) ||
-        r.artifactVersion.toLowerCase().includes(kw)
-      );
-    });
-  }, [query.data, list.q, list.filters.status]);
+  const rows = query.error ? [] : query.data?.items ?? [];
 
   const handleSubmit = (values: ReleaseFormValues) => {
     if (submitRelease.isPending) return;
@@ -163,6 +199,7 @@ function EnvironmentReleases({ env }: { env: string }) {
         </Mono>
       ),
     },
+    { key: "config", title: L.configId, width: 148, render: (_, r) => <CopyText value={r.configVersionId} head={6} /> },
     { key: "op", title: R.cols.op, width: 88, render: (_, r) => <Tag>{R.op[r.operation] ?? r.operation}</Tag> },
     { key: "cnt", title: R.cols.nodes, width: 84, align: "right", dataIndex: "nodeCount" },
     {
@@ -237,9 +274,13 @@ function EnvironmentReleases({ env }: { env: string }) {
   ];
 
   return (
-    <Card fill>
+    <>
       <Toolbar
-        search={{ value: list.q, onChange: list.setQ, placeholder: R.search }}
+        search={{ value: list.q, onChange: list.setQ, placeholder: L.nameSearch, width: 170 }}
+        moreFilters={<>
+          <SearchInput width={140} value={list.filters.application ?? ""} placeholder={L.appFilter} onChange={v => list.setFilter("application", v.trim())} />
+          <SearchInput width={140} value={list.filters.environment ?? ""} placeholder={L.targetFilter} onChange={v => list.setFilter("environment", v.trim())} />
+        </>}
         filters={[
           {
             key: "status",
@@ -255,11 +296,12 @@ function EnvironmentReleases({ env }: { env: string }) {
         onRefresh={() => void query.refetch()}
         refreshing={query.isFetching}
         actions={
-          canExec ? (
+          s.create ? (
             <Button
               type="primary"
               icon={<Plus size={15} />}
               onClick={() => {
+                last.current = null;
                 form.resetFields();
                 submitRelease.reset();
                 setCreateOpen(true);
@@ -270,7 +312,11 @@ function EnvironmentReleases({ env }: { env: string }) {
           ) : undefined
         }
       />
+      {canExec && !s.create && <Notice>{L.access}</Notice>}
+      {list.before && (query.isError || (!query.isFetching && !rows.length)) &&
+        <Button onClick={() => list.setBefore(undefined)}>{L.first}</Button>}
       <DataTable<ReleaseRecord>
+        cursor={pager}
         columns={cols}
         data={rows}
         rowKey={(r) => r.id}
@@ -286,21 +332,34 @@ function EnvironmentReleases({ env }: { env: string }) {
         submitting={submitRelease.isPending}
         error={submitRelease.isError ? errorText(submitRelease.error) : undefined}
         onClose={() => { if (!submitRelease.isPending) setCreateOpen(false); }}
-        onSubmit={() => form.submit()}
+        onSubmit={() => { if (!catalog.failed && !catalog.busy && !upload) form.submit(); }}
       >
-        <Form form={form} layout="vertical" disabled={submitRelease.isPending} onFinish={handleSubmit} scrollToFirstError={{ focus: true }}>
-          <Form.Item name="name" label={R.name} rules={[{ required: true }]}>
+        <Form form={form} layout="vertical" disabled={submitRelease.isPending} onFinish={handleSubmit} onValuesChange={changed => {
+          if ("environment" in changed) form.setFieldsValue({ configId: undefined, configVersionId: undefined, nodeIds: [] });
+        }} scrollToFirstError={{ focus: true }}>
+          {catalog.failed && <Notice type="error" action={<Button onClick={() => {
+            form.setFieldsValue({ artifactId: undefined, configId: undefined, configVersionId: undefined, nodeIds: [] });
+            void artifacts.refetch();
+            void catalog.c.refetch();
+            if (pickedTarget) void nodes.refetch();
+          }}>{L.retry}</Button>}>{L.read}</Notice>}
+          {catalog.busy && <Notice>{L.busy}</Notice>}
+          {!catalog.busy && !catalog.failed && (!artifacts.data?.length || (pickedTarget && (!catalog.visible.length || !nodes.data?.length))) &&
+            <Notice type="warning">{L.missing}</Notice>}
+          <Form.Item name="name" label={R.name} rules={[{ required: true, whitespace: true }]}>
             <Input />
           </Form.Item>
           <Grid cols={2}>
             <EnvironmentCandidate env={env} field="application" />
             <EnvironmentCandidate env={env} field="environment" />
           </Grid>
-          <Form.Item name="artifactId" label={R.artifact} rules={[{ required: true }]}>
+          <Form.Item name="artifactId" label={R.artifact}
+            extra={s.upload && <Button type="link" disabled={submitRelease.isPending || catalog.failed} onClick={() => setUpload(true)}>{L.upload}</Button>} rules={[{ required: true }]}>
             <Select
               showSearch
               optionFilterProp="label"
-              options={(artifacts.data ?? []).map((a) => ({ value: a.id, label: `${a.name} · ${a.version}` }))}
+              disabled={artifacts.isFetching || artifacts.isError || submitRelease.isPending}
+              options={(artifacts.error ? [] : artifacts.data ?? []).map((a) => ({ value: a.id, label: [a.name, a.version, formatName(a.packageFormat)].filter(Boolean).join(" · ") }))}
             />
           </Form.Item>
           <Grid cols={2}>
@@ -309,15 +368,16 @@ function EnvironmentReleases({ env }: { env: string }) {
                 showSearch
                 optionFilterProp="label"
                 onChange={() => form.setFieldValue("configVersionId", undefined)}
-                options={(configs.data ?? []).map((c) => ({ value: c.id, label: c.name }))}
+                disabled={!pickedTarget || submitRelease.isPending || catalog.c.isFetching}
+                options={catalog.visible.map((c) => ({ value: c.id, label: c.name }))}
               />
             </Form.Item>
             <Form.Item name="configVersionId" label={R.configVersion} rules={[{ required: true }]}>
               <Select
-                disabled={!pickedConfigId || submitRelease.isPending}
+                disabled={!catalog.chosen || configVersions.isFetching || configVersions.isError || submitRelease.isPending}
                 // 历史接口的 id 是配置文件标识，发布需要该行的修订标识。
                 options={(configVersions.data ?? []).map((cv) => ({
-                  value: "versionId" in cv && typeof cv.versionId === "string" ? cv.versionId : cv.id,
+                  value: cv.versionId,
                   label: `v${cv.version}`,
                 }))}
               />
@@ -326,9 +386,11 @@ function EnvironmentReleases({ env }: { env: string }) {
           <Form.Item name="nodeIds" label={R.nodes} rules={[{ required: true, message: R.needNodes }]}>
             <Select
               mode="multiple"
+              maxCount={100}
+              disabled={!pickedTarget || nodes.isError || nodes.isFetching || submitRelease.isPending}
               showSearch
               optionFilterProp="label"
-              options={(nodes.data ?? []).map((n) => ({ value: n.id, label: `${n.name} (${n.address} · ${n.environment})` }))}
+              options={(nodes.error ? [] : nodes.data ?? []).map((n) => ({ value: n.id, label: `${n.name} (${n.address} · ${n.environment})` }))}
             />
           </Form.Item>
           <Grid cols={2}>
@@ -341,6 +403,7 @@ function EnvironmentReleases({ env }: { env: string }) {
           </Grid>
         </Form>
       </FormDrawer>
-    </Card>
+      {upload && <Upload s={s} close={() => setUpload(false)} choose={id => form.setFieldValue("artifactId", id)} />}
+    </>
   );
 }

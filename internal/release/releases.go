@@ -345,6 +345,15 @@ func (s *Service) listReleases(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	application, environment := q.Get("application"), q.Get("environment")
+	if len(q["application"]) > 1 || application != "" && !ApplicationSlug.MatchString(application) {
+		httpx.Fail(w, 400, "发布应用筛选无效")
+		return
+	}
+	if len(q["environment"]) > 1 || environment != "" && !ValidReleaseEnvironment(environment) {
+		httpx.Fail(w, 400, "发布部署目标筛选无效")
+		return
+	}
 	status := q.Get("status")
 	switch status {
 	case "", "running", "queued", "cancelled", "failed", "succeeded":
@@ -364,7 +373,7 @@ func (s *Service) listReleases(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	page, err := loadReleasePage(ctx, tx, r.PathValue("project"), limit, before, status, term)
+	page, err := loadReleasePage(ctx, tx, r.PathValue("project"), limit, before, status, term, application, environment)
 	if err == nil {
 		err = tx.Commit()
 	}

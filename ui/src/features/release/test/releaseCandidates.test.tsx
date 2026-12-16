@@ -13,8 +13,11 @@ let archived = false;
 
 function mount(permissions = ["release.release:execute", "env.settings:read"]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  client.setQueryData(authKeys.navigation("lab"), { permissions });
-  client.setQueryData(envKeys.list, [{ id: "lab", name: "南区验证", class: "production" }]);
+  client.setQueryData(authKeys.me, { user: { id: "tester" } });
+  client.setQueryData(authKeys.navigation("lab"), { environmentId: "lab", permissions: [
+    ...permissions, "release.release:read", "ops.record:read", "config.file:read", "node.agent:read",
+  ] });
+  client.setQueryData(envKeys.list, [{ id: "lab", appId: "shop", name: "南区验证", class: "production" }]);
   render(
     <ConfigProvider theme={{ token: { motion: false } }} button={{ autoInsertSpace: false }}>
       <App><QueryClientProvider client={client}><ConfirmProvider>
@@ -39,10 +42,10 @@ beforeEach(() => {
     const lists: Record<string, object[]> = {
       applications: [{ id: "order-app", name: "订单应用", disabled: archived, disabledReason: archived ? "应用已归档" : "" }],
       "deployment-targets": [{ id: "east", name: "东区集群", disabled: false, description: "受保护目标" }],
-      artifacts: [{ id: "pkg", name: "订单制品", version: "1.0" }],
-      nodes: [{ id: "node", name: "样例节点", environment: "east", address: "192.0.2.9" }],
-      configs: [{ id: "file", name: "订单配置" }],
-      versions: [{ id: "file", versionId: "revision", version: 2 }],
+      artifacts: [{ id: "pkg", name: "订单制品", version: "1.0", filename: "sample", size: 12, sha256: "a".repeat(64) }],
+      nodes: [{ id: "node", projectId: "lab", name: "样例节点", environment: "east", address: "192.0.2.9" }],
+      configs: [{ id: "file", name: "订单配置", environment: "east", version: 2, versionId: "revision" }],
+      versions: [{ id: "file", name: "订单配置", environment: "east", content: "", versionId: "revision", version: 2 }],
     };
     const key = new URL(path, "http://localhost").pathname.split("/").pop()!;
     return Response.json({ items: lists[key] ?? [] });

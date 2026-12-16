@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -586,5 +587,49 @@ func TestZ6ProductionConfirmAcrossAllExecutionEndpointsPostgres(t *testing.T) {
 				t.Fatalf("staging without confirm should pass Z6 guard, got %d %q %q", code, errCode, msg)
 			}
 		})
+	}
+}
+
+func TestReleaseListTargetFiltersPostgres(t *testing.T) {
+	s, h := projectionServer(t, Options{})
+	c := loginProjectionUser(t, h, "admin")
+	_, err := s.DB.Exec(`INSERT INTO env_targets(project_id,slug,name,protected) VALUES('main','alt','其他目标',false) ON CONFLICT DO NOTHING;
+ INSERT INTO env_apps(project_id,slug,name) VALUES('main','demo','demo'),('main','peer','peer') ON CONFLICT DO NOTHING;
+ INSERT INTO release_records(id,project_id,name,application,environment,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,status,requested_by,created_at)
+ SELECT 'r-'||i,'main','样例'||i,CASE WHEN i=2 THEN 'peer' ELSE 'demo' END,CASE WHEN i=3 THEN 'alt' ELSE 'staging' END,'item','catalog','1','sample',repeat('a',64),13,'config','',repeat('b',64),CASE WHEN i=5 THEN 'succeeded' ELSE 'failed' END,'initial-admin',now() FROM generate_series(1,5)i`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const base = "/api/v1/environments/main/releases"
+	const filter = "?paged=1&application=demo&environment=staging&status=failed&limit=1&q="
+	type page struct {
+		Items []struct{ ID string }
+		Next  string
+	}
+	get := func(suffix string) page {
+		t.Helper()
+		var p page
+		identityRequest(t, h, "GET", base+suffix, nil, c, 200, &p)
+		return p
+	}
+	q := filter + url.QueryEscape("样例")
+	p := get(q)
+	if len(p.Items) != 1 || p.Items[0].ID != "r-4" || p.Next == "" {
+		t.Fatal("first page")
+	}
+	last := get(q + "&before=" + url.QueryEscape(p.Next))
+	if len(last.Items) != 1 || last.Items[0].ID != "r-1" || last.Next != "" {
+		t.Fatal("tail")
+	}
+	if len(get("?paged=1&environment=alt").Items) != 1 || len(get("?paged=1&application=peer").Items) != 1 || len(get("?paged=1&application=demo&environment=missing").Items) != 0 {
+		t.Fatal("exact filters")
+	}
+	var old []json.RawMessage
+	identityRequest(t, h, "GET", base, nil, c, 200, &old)
+	if len(old) != 5 {
+		t.Fatal("unfiltered array")
+	}
+	for _, bad := range []string{"?environment=..", "?application=a&application=b", "?application=bad%2Fvalue"} {
+		identityRequest(t, h, "GET", base+bad, nil, c, 400, nil)
 	}
 }
