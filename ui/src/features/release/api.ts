@@ -304,12 +304,16 @@ export const useWorkflows = (env: string, session?: string) =>
     queryFn: ({ signal }) => api.get<{ templates: FlowTemplateRow[]; runs: FlowRunRow[] }>(envApi(env, "/workflows"), { signal }),
   });
 
-export const useWorkflowRun = (env: string, id: string | undefined) =>
+export const useWorkflowRun = (env: string, id: string, session: string, paused: boolean) =>
   useQuery({
-    queryKey: releaseKeys.workflowRun(env, id ?? ""),
-    queryFn: () => api.get<FlowRunDetail>(envApi(env, `/workflows/runs/${enc(id ?? "")}`)),
-    enabled: !!id,
-    refetchInterval: (q) => (q.state.data?.run.state === "running" || q.state.data?.run.state === "cancelling" ? 3_000 : false),
+    queryKey: [...releaseKeys.workflowRun(env, id), session],
+    queryFn: ({ signal }) => api.get<FlowRunDetail>(envApi(env, `/workflows/runs/${enc(id)}`), {
+      signal, expectedStatus: 200, headers: { "Cache-Control": "no-store" },
+      get skipAuthRedirect() { return signal.aborted; },
+    }),
+    enabled: !!id && !!session, retry: false, gcTime: 0, staleTime: 0, refetchOnMount: "always",
+    refetchInterval: (q) => !paused && !q.state.error && q.state.data?.run?.id === id &&
+      (q.state.data.run.state === "running" || q.state.data.run.state === "cancelling") ? 3_000 : false,
   });
 
 export const saveWorkflowTemplate = (env: string, body: { id?: string; expectedRevision: number; spec: FlowSpec }, signal?: AbortSignal) =>
@@ -320,10 +324,22 @@ export const saveWorkflowTemplate = (env: string, body: { id?: string; expectedR
 export const startWorkflowRun = (env: string, body: { template: string; revision: number; changes?: Record<string, string>; confirmEnvironment?: string }) =>
   api.post<{ id: string }>(envApi(env, "/workflows/runs"), body, { idempotencyKey: newIdempotencyKey() });
 
-export const workflowRunAction = (env: string, id: string, action: "cancel" | "retry" | "resume", body: { key?: string; reason: string; confirmEnvironment?: string }) =>
-  action === "cancel"
-    ? api.post<unknown>(envApi(env, `/workflows/runs/${enc(id)}/actions`), { action: "cancel", key: body.key ?? "", reason: body.reason })
-    : api.post<unknown>(envApi(env, `/workflows/runs/${enc(id)}/actions/${action}`), body, { idempotencyKey: newIdempotencyKey() });
+export type FlowAction =
+  | { action: "approve" | "reject"; key: string; reason: string }
+  | { action: "cancel" | "retry" | "resume"; reason: string; confirmEnvironment?: string };
+
+export function workflowRunAction(env: string, id: string, input: FlowAction, signal: AbortSignal) {
+  const path = envApi(env, `/workflows/runs/${enc(id)}/actions`);
+  const options = { signal, expectedStatus: 200, skipAuthRedirect: true };
+  if (input.action === "retry" || input.action === "resume") {
+    return api.post<{ id: string }>(path + "/" + input.action, {
+      reason: input.reason, confirmEnvironment: input.confirmEnvironment,
+    }, { ...options, idempotencyKey: newIdempotencyKey() });
+  }
+  return api.post<{ id: string }>(path, {
+    action: input.action, key: "key" in input ? input.key : "", reason: input.reason,
+  }, options);
+}
 
 // ───────────── 定时任务 ─────────────
 
