@@ -80,8 +80,10 @@ export async function recheck(env: string, rows: { release: ReleaseInput }[], si
     const base = await sources(env, signal);
     for (const { release: r } of rows) {
       if (signal.aborted || !base.targets.some(t => t.id === r.environment)) return L.invalid;
-      if (!targets.has(r.environment)) targets.set(r.environment, await inputs(env, r.environment, signal));
-      if (!validRelease(r, base, targets.get(r.environment)!)) return L.invalid;
+      if (!base.apps.some(a => a.id === r.application)) return L.invalid;
+      const key = JSON.stringify([r.application, r.environment]);
+      if (!targets.has(key)) targets.set(key, await inputs(env, r.environment, signal, r.application));
+      if (!validRelease(r, base, targets.get(key)!)) return L.invalid;
     }
   } catch (e) { return message(e); }
 }

@@ -540,9 +540,10 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
  JOIN config_files f ON f.id = r.file_id
  WHERE r.version_id = $1
    AND (
-     (f.file_kind = 'release' AND f.project_id = $2 AND f.environment = $3)
+     (f.file_kind = 'release' AND f.project_id = $2 AND f.environment = $3
+      AND (f.release_application='' OR f.release_application=$4))
      OR (f.file_kind = 'appcfg' AND (f.project_id = $2 OR f.project_id = '' OR f.appid = $2))
-   )`, input.ConfigVersionID, project, input.Environment).Scan(&fileID, &rawConfig, &encoding)
+   )`, input.ConfigVersionID, project, input.Environment, input.Application).Scan(&fileID, &rawConfig, &encoding)
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return x, &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "找不到当前环境下该部署目标的配置版本"}

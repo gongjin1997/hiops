@@ -71,7 +71,7 @@ it("生产确认后重新核验应用和受保护目标，提交原标识、配�
   await choose("application", "订单应用");
   await choose("environment", "东区集群");
   await choose("artifactId", "订单制品 · 1.0");
-  await choose("configId", "订单配置");
+  await choose("configId", "订单配置 · 未指定应用");
   await choose("configVersionId", "v2");
   await choose("nodeIds", "样例节点 (192.0.2.9 · east)");
   fireEvent.click(screen.getByText("发起发布"));

@@ -1,6 +1,9 @@
 {
  "appFilter":"应用标识（精确）", "targetFilter":"部署目标（精确）",
  "format":"格式", "operator":"上传者编号", "uploaded":"入库时间", "elf":"Linux 可执行文件", "manifest":"Elasticsearch 安装清单",
+ "invalidApplication":"请选择本环境已登记且未归档的应用",
+ "unassigned":"未指定应用", "legacyOnly":"仅看未指定应用", "bind":"绑定当前环境的应用", "configOwner":"所属应用",
+ "ownerHint":"未指定应用的配置可用于同一部署目标下的应用。保存后不能更改归属。",
  "title":"应用发布", "records":"发布记录", "artifacts":"制品", "configs":"配置", "upload":"上传制品", "download":"下载并核验",
  "name":"名称", "artifact":"制品名称", "version":"制品版本", "file":"制品文件", "filename":"文件名", "size":"大小", "digest":"SHA-256",
  "limit":"请选择 128 MiB 以内的制品文件。", "empty":"当前环境还没有制品", "emptyConfigs":"当前环境还没有发布配置",

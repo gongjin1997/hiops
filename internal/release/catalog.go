@@ -94,7 +94,13 @@ type CatalogNodeCredential struct {
 	Token string `json:"token"`
 }
 
+// ReleaseApplicationSchema binds only the native release file. Old files
+// keep an empty binding and existing revisions are never rewritten.
+const ReleaseApplicationSchema = `ALTER TABLE config_files
+ ADD COLUMN IF NOT EXISTS release_application text NOT NULL DEFAULT '';`
+
 type catalogConfig struct {
+	Application string `json:"application,omitempty"`
 	ID          string `json:"id"`
 	Name        string `json:"name"`
 	Environment string `json:"environment"`
@@ -345,7 +351,13 @@ func (s *Service) catalogListConfigs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, projectID := r.Context(), r.PathValue("project")
-	envFilter := strings.TrimSpace(r.URL.Query().Get("environment"))
+	q := r.URL.Query()
+	envFilter := strings.TrimSpace(q.Get("environment"))
+	appFilter := strings.TrimSpace(q.Get("application"))
+	if len(q["application"]) > 1 || len(q["environment"]) > 1 || appFilter != "" && !ApplicationSlug.MatchString(appFilter) {
+		httpx.Fail(w, 400, "配置筛选无效")
+		return
+	}
 	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "配置列表暂不可用")
@@ -354,11 +366,11 @@ func (s *Service) catalogListConfigs(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	items := make([]catalogConfig, 0)
 	err = s.withEnvTables(ctx, tx, projectID, false, func() error {
-		rows, err := tx.QueryContext(ctx, `SELECT f.id, f.file_name, f.environment, r.revision, r.version_id, r.contents, r.content_encoding
+		rows, err := tx.QueryContext(ctx, `SELECT f.id, f.file_name, f.environment, f.release_application, r.revision, r.version_id, r.contents, r.content_encoding
  FROM config_files f
  JOIN config_file_revisions r ON r.file_id=f.id AND r.revision=f.current_version
- WHERE f.file_kind='release' AND f.project_id=$1 AND ($2='' OR f.environment=$2)
- ORDER BY f.environment, f.file_name, f.id`, projectID, envFilter)
+ WHERE f.file_kind='release' AND f.project_id=$1 AND ($2='' OR f.environment=$2) AND ($3='' OR f.release_application=$3)
+ ORDER BY f.environment, f.file_name, f.id`, projectID, envFilter, appFilter)
 		if err != nil {
 			return err
 		}
@@ -367,7 +379,7 @@ func (s *Service) catalogListConfigs(w http.ResponseWriter, r *http.Request) {
 			var c catalogConfig
 			var raw []byte
 			var enc string
-			if err := rows.Scan(&c.ID, &c.Name, &c.Environment, &c.Version, &c.VersionID, &raw, &enc); err != nil {
+			if err := rows.Scan(&c.ID, &c.Name, &c.Environment, &c.Application, &c.Version, &c.VersionID, &raw, &enc); err != nil {
 				return err
 			}
 			c.Content, err = configcenter.DecodeConfigRevisionContent(c.ID, enc, raw, s.CredentialKey)
@@ -398,7 +410,7 @@ func (s *Service) catalogConfigHistory(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	items := make([]catalogConfig, 0)
 	err = s.withEnvTables(ctx, tx, projectID, false, func() error {
-		rows, err := tx.QueryContext(ctx, `SELECT f.id, f.file_name, f.environment, r.revision, r.version_id, r.contents, r.content_encoding
+		rows, err := tx.QueryContext(ctx, `SELECT f.id, f.file_name, f.environment, f.release_application, r.revision, r.version_id, r.contents, r.content_encoding
  FROM config_files f
  JOIN config_file_revisions r ON r.file_id=f.id
  WHERE f.file_kind='release' AND f.project_id=$1 AND f.id=$2
@@ -411,7 +423,7 @@ func (s *Service) catalogConfigHistory(w http.ResponseWriter, r *http.Request) {
 			var c catalogConfig
 			var raw []byte
 			var enc string
-			if err := rows.Scan(&c.ID, &c.Name, &c.Environment, &c.Version, &c.VersionID, &raw, &enc); err != nil {
+			if err := rows.Scan(&c.ID, &c.Name, &c.Environment, &c.Application, &c.Version, &c.VersionID, &raw, &enc); err != nil {
 				return err
 			}
 			c.Content, err = configcenter.DecodeConfigRevisionContent(c.ID, enc, raw, s.CredentialKey)
@@ -452,6 +464,7 @@ func (s *Service) catalogCreateConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	var input struct {
 		Name, Environment string
+		Application       string `json:"application"`
 		Content           *string
 	}
 	if !httpx.DecodeLimit(w, r, &input, 6*maxConfigurationBytes+4096) {
@@ -477,14 +490,27 @@ func (s *Service) catalogCreateConfig(w http.ResponseWriter, r *http.Request) {
 		httpx.ChangeHTTP(w, err)
 		return
 	}
-	config := catalogConfig{ID: store.UID(), Name: input.Name, Environment: input.Environment, Version: 1,
+	input.Application = strings.TrimSpace(input.Application)
+	if input.Application != "" {
+		var active bool
+		err = tx.QueryRowContext(ctx, "SELECT NOT archived FROM env_apps WHERE project_id=$1 AND slug=$2 FOR SHARE", projectID, input.Application).Scan(&active)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			httpx.InternalError(w, err)
+			return
+		}
+		if !active || !ApplicationSlug.MatchString(input.Application) {
+			httpx.FailField(w, "application", "请选择本环境已登记且未归档的应用")
+			return
+		}
+	}
+	config := catalogConfig{ID: store.UID(), Application: input.Application, Name: input.Name, Environment: input.Environment, Version: 1,
 		VersionID: store.UID(), Content: *input.Content}
 	var conflict bool
 	err = s.withEnvTables(ctx, tx, projectID, true, func() error {
 		row, err := tx.ExecContext(ctx, `INSERT INTO config_files
-			(id,appid,project_id,group_name,environment,file_name,file_kind,description,current_version,created_by,updated_by)
-			SELECT $1,$2,$2,$3,$3,$4,'release','',1,$5,$5 WHERE NOT EXISTS
-			(SELECT 1 FROM config_files WHERE appid=$2 AND group_name=$3 AND file_name=$4)`, config.ID, projectID, config.Environment, config.Name, actor.ID)
+			(id,appid,project_id,group_name,environment,file_name,file_kind,description,current_version,created_by,updated_by,release_application)
+			SELECT $1,$2,$2,$3,$3,$4,'release','',1,$5,$5,$6 WHERE NOT EXISTS
+			(SELECT 1 FROM config_files WHERE appid=$2 AND group_name=$3 AND file_name=$4)`, config.ID, projectID, config.Environment, config.Name, actor.ID, config.Application)
 		if catalogConflict(err) {
 			conflict = true
 			return nil
@@ -550,7 +576,7 @@ func (s *Service) catalogUpdateConfig(w http.ResponseWriter, r *http.Request) {
 		err := tx.QueryRowContext(ctx, `UPDATE config_files
 			SET current_version=current_version+1, updated_by=$4, updated_at=now()
 			WHERE file_kind='release' AND project_id=$1 AND id=$2 AND current_version=$3
-			RETURNING file_name,environment,current_version`, projectID, id, input.ExpectedVersion, actor.ID).Scan(&config.Name, &config.Environment, &config.Version)
+			RETURNING file_name,environment,current_version,release_application`, projectID, id, input.ExpectedVersion, actor.ID).Scan(&config.Name, &config.Environment, &config.Version, &config.Application)
 		if errors.Is(err, sql.ErrNoRows) {
 			var current int
 			err = tx.QueryRowContext(ctx, "SELECT current_version FROM config_files WHERE file_kind='release' AND project_id=$1 AND id=$2", projectID, id).Scan(&current)

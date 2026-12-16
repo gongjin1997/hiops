@@ -40,7 +40,7 @@ it.each([{ id: "other" }, { projectId: "foreign" }, { name: "changed" }, { envir
 });
 it("does not send a file id as a revision id", async () => {
   vi.spyOn(api, "get").mockImplementation(async path => ({ items: path.endsWith("/nodes") ? [node] :
-    path.endsWith("/versions") ? [file, newer] : [artifact] }));
+    path.endsWith("/versions") ? [file, newer] : path.endsWith("/configs") ? [newer] : [artifact] }));
   await verifyRelease(s, payload, file, artifact, signal);
   await expect(verifyRelease(s, { ...payload, configVersionId: file.id }, file, artifact, signal)).rejects.toThrow();
 });

@@ -257,6 +257,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 179, Name: "按环境登记和撤销文件收集目录授权", DDL: opscollect.DirectorySchema, PerEnvironment: false},
 		{Version: 180, Name: "通知事件快照与群机器人投递", DDL: notification.SnapshotSchema, PerEnvironment: false},
 		{Version: 181, Name: "交付计划逐项保存模板版本快照", DDL: workflow.PlanTemplateVersionSchema, PerEnvironment: false},
+		{Version: 182, Name: "发布配置文件的可选应用归属", DDL: release.ReleaseApplicationSchema, PerEnvironment: true},
 	}
 }
 

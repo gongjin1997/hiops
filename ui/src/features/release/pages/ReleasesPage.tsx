@@ -34,6 +34,7 @@ import { useAccess, type Access } from "../catalog/access";
 import { Artifacts, Upload } from "../catalog/Artifacts";
 import { Configs } from "../catalog/Configs";
 import { check, formatName, useCatalog, valid, verifyRelease } from "../catalog/data";
+import { ownerLabel } from "../catalog/ownership";
 import L from "../catalog/messages.json";
 import { useRecords } from "../records/read";
 
@@ -91,9 +92,10 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
 
   const query = useRecords(s, list);
   const pager = useCursorPager(list, query.error || query.isFetching ? undefined : query.data?.next);
+  const pickedApplication = Form.useWatch("application", form);
   const pickedTarget = Form.useWatch("environment", form);
   const [upload, setUpload] = useState(false);
-  const catalog = useCatalog(s, createOpen, pickedTarget?.id, pickedConfigId);
+  const catalog = useCatalog(s, createOpen, pickedApplication?.id, pickedTarget?.id, pickedConfigId);
   const { a: artifacts, n: nodes, v: configVersions } = catalog;
   const checkCandidates = useCandidateCheck(env, createOpen && s.create);
   const request = useRef<AbortController | null>(null);
@@ -335,6 +337,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
         onSubmit={() => { if (!catalog.failed && !catalog.busy && !upload) form.submit(); }}
       >
         <Form form={form} layout="vertical" disabled={submitRelease.isPending} onFinish={handleSubmit} onValuesChange={changed => {
+          if ("application" in changed) form.setFieldsValue({ configId: undefined, configVersionId: undefined });
           if ("environment" in changed) form.setFieldsValue({ configId: undefined, configVersionId: undefined, nodeIds: [] });
         }} scrollToFirstError={{ focus: true }}>
           {catalog.failed && <Notice type="error" action={<Button onClick={() => {
@@ -344,7 +347,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
             if (pickedTarget) void nodes.refetch();
           }}>{L.retry}</Button>}>{L.read}</Notice>}
           {catalog.busy && <Notice>{L.busy}</Notice>}
-          {!catalog.busy && !catalog.failed && (!artifacts.data?.length || (pickedTarget && (!catalog.visible.length || !nodes.data?.length))) &&
+          {!catalog.busy && !catalog.failed && (!artifacts.data?.length || (pickedApplication && pickedTarget && (!catalog.visible.length || !nodes.data?.length))) &&
             <Notice type="warning">{L.missing}</Notice>}
           <Form.Item name="name" label={R.name} rules={[{ required: true, whitespace: true }]}>
             <Input />
@@ -368,8 +371,8 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
                 showSearch
                 optionFilterProp="label"
                 onChange={() => form.setFieldValue("configVersionId", undefined)}
-                disabled={!pickedTarget || submitRelease.isPending || catalog.c.isFetching}
-                options={catalog.visible.map((c) => ({ value: c.id, label: c.name }))}
+                disabled={!pickedTarget || !pickedApplication || submitRelease.isPending || catalog.c.isFetching}
+                options={catalog.visible.map((c) => ({ value: c.id, label: [c.name, ownerLabel(c)].join(" · ") }))}
               />
             </Form.Item>
             <Form.Item name="configVersionId" label={R.configVersion} rules={[{ required: true }]}>

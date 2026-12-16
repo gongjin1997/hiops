@@ -7,6 +7,7 @@ import type { FlowTemplateRow, ReleaseInput, ScheduleRecord } from "../api";
 import type { Session } from "../flowProjects/lookup";
 import { inputs, message, sources, validRelease } from "./catalog";
 import { effective, fields, formats, receipt, type Binding } from "./model";
+import { ownerLabel } from "../catalog/ownership";
 import L from "./messages.json";
 
 const labels = [L.binary, "Elasticsearch", L.generic];
@@ -24,9 +25,10 @@ export function DeployFields({ session, value, busy, change, override }: Props) 
   const base = useQuery({ ...fresh, queryKey: [env, "release", "fixed", key], enabled: deploy,
     queryFn: ({ signal }) => sources(env, signal) });
   const target = value.environment;
-  const known = !base.error && base.data?.targets.some(t => t.id === target);
-  const catalog = useQuery({ ...fresh, queryKey: [env, "release", "fixed", key, target], enabled: deploy && !!target && !!known,
-    queryFn: ({ signal }) => inputs(env, target, signal) });
+  const app = value.application;
+  const known = !base.error && base.data?.targets.some(t => t.id === target) && base.data.apps.some(a => a.id === app);
+  const catalog = useQuery({ ...fresh, queryKey: [env, "release", "fixed", key, target, app], enabled: deploy && !!target && !!known,
+    queryFn: ({ signal }) => inputs(env, target, signal, app) });
   if (!deploy) return <Notice type="warning">{L.denied}</Notice>;
   const baseData = !base.error && !base.isFetching ? base.data : undefined;
   const items = known && !catalog.error && !catalog.isFetching ? catalog.data : undefined;
@@ -50,6 +52,7 @@ export function DeployFields({ session, value, busy, change, override }: Props) 
       onChange={() => toggle(field)}>{inherited(field) ? L.inherit : L.override}</Checkbox>
   </HStack> : L[field];
   const blocked = busy || !baseData;
+  const selected = items?.history.find(r => r.versionId === release.configVersionId);
   return <VStack gap={8}>
     {err && <Notice type="error">{message(err)}</Notice>}
     <HStack justify="between">
@@ -64,7 +67,10 @@ export function DeployFields({ session, value, busy, change, override }: Props) 
       <Grid cols={2}>
         <Field required label={L.app}>
           <Select aria-label={L.app} disabled={blocked} value={value.application || undefined} showSearch={search}
-            onChange={application => update({ application })} options={options(baseData?.apps)} />
+            onChange={application => {
+              const previous = items?.history.find(r => r.versionId === value.configVersionId);
+              update({ application, configVersionId: previous && !previous.application ? previous.versionId : "" });
+            }} options={options(baseData?.apps)} />
         </Field>
         <Field required label={L.target}>
           <Select aria-label={L.target} disabled={blocked} value={target || undefined} showSearch={search}
@@ -81,8 +87,8 @@ export function DeployFields({ session, value, busy, change, override }: Props) 
       <Field label={label("configVersionId")} required={!override}>
         <Select aria-label={L.configVersionId} disabled={blocked || !items || inherited("configVersionId")} showSearch={search}
           loading={catalog.isFetching} options={(items?.history ?? []).map(c => ({
-            value: c.versionId, label: [c.name, "v" + c.version, c.versionId].join(" · "),
-          }))} value={release.configVersionId || undefined} onChange={configVersionId => mutate({ configVersionId })} />
+            value: c.versionId, label: [c.name, "v" + c.version, c.versionId, ownerLabel(c)].join(" · "),
+          }))} value={selected?.versionId} onChange={configVersionId => mutate({ configVersionId })} />
       </Field>
     </Grid>
     <Field label={label("nodeIds")} required={!override}>
@@ -92,7 +98,7 @@ export function DeployFields({ session, value, busy, change, override }: Props) 
       <Sub>{L.nodes}</Sub>
     </Field>
     {items && (!items.history.length || !items.nodes.length) ? <Notice type="warning">{L.empty}</Notice> :
-      baseData && target && (!known || (items && release.artifactId && release.configVersionId && release.nodeIds.length > 0 &&
+      baseData && target && app && (!known || (items && release.artifactId && release.configVersionId && release.nodeIds.length > 0 &&
         !validRelease(release, baseData, items))) ? <Notice type="warning">{L.invalid}</Notice> : null}
     {!override && <Grid cols={3}>
       <Field label={L.format}>
