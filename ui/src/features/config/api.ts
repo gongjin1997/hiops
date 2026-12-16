@@ -1,6 +1,9 @@
 // 配置管理分组的接口（只调用 /api/v1；类型对照 Go 处理函数手写，OpenAPI 里只有路径）。
 // 配置中心、基础数据：internal/configcenter/api_v1.go；配置文件：internal/release/catalog.go；
 // 数据字典：internal/configcenter/unified_dictionary.go；部署目标：internal/environment/environment.go（/settings）。
+import type { Access } from "./dictionary/access";
+import { safeItem } from "./dictionary/model";
+import { readSpace } from "./dictionary/service";
 import type { ManifestPreview, ManifestPreviewRequest } from "@/api/schema";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, enc } from "@/lib/request/client";
@@ -247,6 +250,7 @@ export const masterDataApi = {
 export type DictSpace = "platform" | "delivery";
 
 export interface DictItem {
+  encrypted?: boolean;
   id: string;
   dicId: number;
   namespace: DictSpace;
@@ -283,16 +287,18 @@ export interface DictInput {
   extValue4?: string;
 }
 
-/** 一个空间的全部字典项（后端单页上限 500）；分类和分类下的项在前端分组。 */
-export function useDictionary(env: string, ns: DictSpace) {
+export function useDictionary(s: Access) {
   return useQuery({
-    queryKey: configKeys.dictionary(env, ns),
-    queryFn: () => api.get<Listed<DictItem>>(envApi(env, "/dictionaries"), { query: { namespace: ns, limit: 500 } }),
+    queryKey: [...configKeys.dictionary(s.env, s.space), s.key],
+    queryFn: ({ signal }) => readSpace(s, signal),
+    gcTime: 0, staleTime: 0, retry: false, refetchOnWindowFocus: false,
   });
 }
 
 export const dictApi = {
-  create: (env: string, body: DictInput) => api.post<DictItem>(envApi(env, "/dictionaries"), body),
-  update: (env: string, id: string, body: DictInput) => api.put<DictItem>(envApi(env, `/dictionaries/${enc(id)}`), body),
+  create: (env: string, body: DictInput) => api.post<DictItem>(envApi(env, "/dictionaries"), body)
+    .then(row => safeItem(row, env, body.namespace ?? row.namespace)),
+  update: (env: string, id: string, body: DictInput) => api.put<DictItem>(envApi(env, `/dictionaries/${enc(id)}`), body)
+    .then(row => safeItem(row, env, body.namespace ?? row.namespace)),
   remove: (env: string, id: string) => api.delete<unknown>(envApi(env, `/dictionaries/${enc(id)}`)),
 };

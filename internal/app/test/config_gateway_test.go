@@ -10,6 +10,7 @@ import (
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/cmdb"
 	"hiops/internal/configcenter"
+	"hiops/internal/configcenter/dictionarybook"
 
 	"hiops/internal/delivery/artifact"
 	"hiops/internal/delivery/preparation"
@@ -1664,5 +1665,65 @@ INSERT INTO gateway_rules(
 	}
 	if err := envDB.QueryRow(`SELECT count(*) FROM gateway_calls WHERE app_id IN ('billing','partner')`).Scan(&badAppCalls); err != nil || badAppCalls != 0 {
 		t.Fatalf("spoofed X-Caller-App leaked into gateway_calls: count=%d err=%v", badAppCalls, err)
+	}
+}
+
+func TestNativeDictionaryWorkbookPostgres(t *testing.T) {
+	s, h := projectionServer(t, Options{})
+	admin := loginProjectionUser(t, h, "admin")
+	const path = "/api/v1/environments/main/dictionaries"
+	db := mainEnvDB(t, s)
+	for _, ns := range []string{"platform", "delivery"} {
+		if _, err := db.Exec(`INSERT INTO config_dictionaries(id,namespace,parent_id,parent_code,code,name,value,ext_value1,order_num)
+ SELECT $1||i,$1,'0','0','wb-'||i,'data',CASE WHEN i=501 THEN 'AESGCM:masked' ELSE 'plain' END,'copy',1000-i FROM generate_series(1,501)i`, ns); err != nil {
+			t.Fatal(err)
+		}
+		var tail struct {
+			Items []configcenter.UnifiedDictionaryItem
+			Total int
+		}
+		identityRequest(t, h, "GET", path+"?namespace="+ns+"&q=wb-&page=2&limit=500", nil, admin, 200, &tail)
+		if tail.Total != 501 || len(tail.Items) != 1 || !tail.Items[0].Encrypted || tail.Items[0].Value != "" || tail.Items[0].ExtValue1 != "" {
+			t.Fatal(ns, "protected row")
+		}
+		identityRequest(t, h, "PUT", path+"/"+ns+"501", map[string]any{"name": "edited", "value": "", "extValue1": ""}, admin, 200, nil)
+		var preserved bool
+		if err := db.QueryRow("SELECT value='AESGCM:masked' AND ext_value1='copy' FROM config_dictionaries WHERE id=$1", ns+"501").Scan(&preserved); err != nil || !preserved {
+			t.Fatal("protected value changed")
+		}
+		send := func(parent string, want int) {
+			t.Helper()
+			book, err := dictionarybook.Build([]dictionarybook.Row{{Namespace: ns, Code: "child", Name: "child", Parent: parent}, {Namespace: ns, Code: "top", Name: "top", Parent: "0"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var b bytes.Buffer
+			form := multipart.NewWriter(&b)
+			part, err := form.CreateFormFile("file", "test.xlsx")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = part.Write(book); err != nil {
+				t.Fatal(err)
+			}
+			if err = form.Close(); err != nil {
+				t.Fatal(err)
+			}
+			r := httptest.NewRequest("POST", path+"/import?namespace="+ns, &b)
+			r.AddCookie(admin)
+			r.Header.Set("Content-Type", form.FormDataContentType())
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != want {
+				t.Fatalf("%s import status %d", ns, w.Code)
+			}
+		}
+		send("missing", 422)
+		send("top", 201)
+		send("top", 422)
+		var valid bool
+		if err := db.QueryRow(`SELECT CASE WHEN c.namespace='delivery' THEN c.parent_id=p.id ELSE c.parent_code=p.code END FROM config_dictionaries c JOIN config_dictionaries p ON p.namespace=c.namespace AND p.code='top' WHERE c.namespace=$1 AND c.code='child'`, ns).Scan(&valid); err != nil || !valid {
+			t.Fatal("parent resolution")
+		}
 	}
 }
