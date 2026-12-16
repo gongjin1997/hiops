@@ -218,23 +218,30 @@ export interface ArtifactRulesetRecord {
 export interface AttentionCounts {
   manifest_revision: number;
   manual_removal: number;
+  precheck_expired: number;
+  workflow_checkpoint: number;
 }
 
 export interface AttentionItem {
   at: string;
   key: string;
   planItemId?: string;
+  precheckId?: string;
+  product?: string;
   projectId?: string;
   projectName?: string;
   revision?: number;
   revisionId?: string;
+  runId?: string;
   serviceName: string;
   sourceLabel: string;
   statusLabel: string;
   step?: string;
+  stepKey?: string;
   targetKey?: string;
   title: string;
-  type: "manifest_revision" | "manual_removal";
+  type: "manifest_revision" | "manual_removal" | "workflow_checkpoint" | "precheck_expired";
+  versionId?: string;
 }
 
 export interface AuditEntry {
@@ -3740,6 +3747,12 @@ export interface APIPaths {
   "/environments/{project}/dictionaries": {
     get: { operationId: "getEnvironmentsProjectDictionaries"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsProjectDictionaries"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/dictionaries/export": {
+    get: { operationId: "getEnvironmentsProjectDictionariesExport"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/dictionaries/import": {
+    post: { operationId: "postEnvironmentsProjectDictionariesImport"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/dictionaries/{id}": {
     delete: { operationId: "deleteEnvironmentsProjectDictionariesId"; scope: "environment"; error: ErrorEnvelope };
