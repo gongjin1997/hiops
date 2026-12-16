@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"hiops/internal/httpx"
+	"hiops/internal/store"
 )
 
 // SearchService serves the unified signed platform and environment audit search endpoints (方案 6.3).
@@ -32,7 +33,25 @@ type auditFilter struct {
 	From         *time.Time
 	To           *time.Time
 	Before       int64
+	BeforeAt     time.Time
+	UpperID      int64
 	Limit        int
+}
+
+// An environment audit page follows its display order. UpperID excludes
+// later inserts even when the recorded event time is older than this page.
+type auditCursor struct {
+	At      time.Time `json:"at"`
+	ID      int64     `json:"id"`
+	UpperID int64     `json:"upper"`
+	Scope   string    `json:"scope"`
+}
+
+func (f auditFilter) next(project string, actor httpx.Actor, at time.Time, id int64) string {
+	c := auditCursor{At: at.UTC(), ID: id, UpperID: f.UpperID}
+	raw, _ := json.Marshal([]any{"audit-logs", project, actor.SubjectType, actor.ID, f.Actor, f.ActorType, f.ResourceType, f.ResourceID, f.Object, f.Action, f.Outcome, f.Query, f.From, f.To, c})
+	c.Scope = store.TokenDigest(string(raw))
+	return httpx.EncodeCursor(c)
 }
 
 func parseAuditTime(raw string) (*time.Time, error) {
@@ -54,7 +73,7 @@ func parseAuditTime(raw string) (*time.Time, error) {
 	return nil, fmt.Errorf("时间格式无效：%s", raw)
 }
 
-func parseAuditFilter(w http.ResponseWriter, r *http.Request) (auditFilter, bool) {
+func parseAuditFilter(w http.ResponseWriter, r *http.Request, project string, actor httpx.Actor) (auditFilter, bool) {
 	limit, ok := httpx.ReadLimit(w, r, 50, 300)
 	if !ok {
 		return auditFilter{}, false
@@ -76,14 +95,6 @@ func parseAuditFilter(w http.ResponseWriter, r *http.Request) (auditFilter, bool
 		httpx.Fail(w, 400, "筛选参数过长")
 		return auditFilter{}, false
 	}
-	if raw := strings.TrimSpace(q.Get("before")); raw != "" {
-		n, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || n <= 0 {
-			httpx.Fail(w, 400, "审计游标无效")
-			return auditFilter{}, false
-		}
-		f.Before = n
-	}
 	fromRaw := q.Get("from")
 	if fromRaw == "" {
 		fromRaw = q.Get("startTime")
@@ -103,6 +114,26 @@ func parseAuditFilter(w http.ResponseWriter, r *http.Request) (auditFilter, bool
 		return auditFilter{}, false
 	} else {
 		f.To = t
+	}
+	if len(q["before"]) > 1 && project != "" {
+		httpx.Fail(w, 400, "审计游标无效")
+		return auditFilter{}, false
+	}
+	if raw := strings.TrimSpace(q.Get("before")); raw != "" {
+		if n, err := strconv.ParseInt(raw, 10, 64); err == nil && n > 0 {
+			f.Before = n
+		} else {
+			var c auditCursor
+			if project == "" || len(raw) > 1024 || httpx.DecodeCursor(raw, &c) != nil || c.At.IsZero() || c.ID <= 0 || c.ID > c.UpperID {
+				httpx.Fail(w, 400, "审计游标无效")
+				return auditFilter{}, false
+			}
+			f.Before, f.BeforeAt, f.UpperID = c.ID, c.At, c.UpperID
+			if f.next(project, actor, c.At, c.ID) != raw {
+				httpx.Fail(w, 400, "审计游标无效")
+				return auditFilter{}, false
+			}
+		}
 	}
 	return f, true
 }
@@ -130,6 +161,7 @@ func queryAuditTable(ctx context.Context, db *sql.DB, scope, projectID string, f
  e.action, e.resource_type, e.resource_id, e.outcome, e.source_ip, e.request_id,
  e.detail, e.signature, e.sign_algorithm, ` + keyIDExpr
 		add("e.project_id = ?", projectID)
+		add("e.id <= ?", f.UpperID)
 	}
 	if f.Actor != "" {
 		add("(strpos(lower(e.actor_id), lower(?))>0 OR strpos(lower(coalesce(e.actor_name,'')), lower(?))>0 OR strpos(lower(coalesce(u.name,'')), lower(?))>0 OR strpos(lower(coalesce(u.username,'')), lower(?))>0)", f.Actor)
@@ -180,7 +212,12 @@ func queryAuditTable(ctx context.Context, db *sql.DB, scope, projectID string, f
 	pageArgs := append([]any(nil), args...)
 	if f.Before > 0 {
 		pageArgs = append(pageArgs, f.Before)
-		pageConds = append(pageConds, fmt.Sprintf("e.id < $%d", len(pageArgs)))
+		if f.BeforeAt.IsZero() {
+			pageConds = append(pageConds, fmt.Sprintf("e.id < $%d", len(pageArgs)))
+		} else {
+			pageArgs = append(pageArgs, f.BeforeAt)
+			pageConds = append(pageConds, fmt.Sprintf("(e.occurred_at,e.id) < ($%d,$%d)", len(pageArgs), len(pageArgs)-1))
+		}
 	}
 	pageArgs = append(pageArgs, f.Limit+1)
 	query := fmt.Sprintf("SELECT %s FROM %s e LEFT JOIN iam_users u ON u.id=e.actor_id WHERE %s ORDER BY e.occurred_at DESC, e.id DESC LIMIT $%d", selectCols, table, strings.Join(pageConds, " AND "), len(pageArgs))
@@ -224,7 +261,7 @@ func (s SearchService) ListPlatformAuditLogs(w http.ResponseWriter, r *http.Requ
 	if _, ok := s.PlatformAuth(w, r); !ok {
 		return
 	}
-	f, ok := parseAuditFilter(w, r)
+	f, ok := parseAuditFilter(w, r, "", httpx.Actor{})
 	if !ok {
 		return
 	}
@@ -246,14 +283,31 @@ func (s SearchService) ListPlatformAuditLogs(w http.ResponseWriter, r *http.Requ
 
 // ListEnvAuditLogs handles GET /api/v1/environments/{project}/audit-logs.
 func (s SearchService) ListEnvAuditLogs(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
-		return
-	}
-	f, ok := parseAuditFilter(w, r)
+	actor, ok := s.ProjectAuth(w, r, "viewer")
 	if !ok {
 		return
 	}
 	project := r.PathValue("project")
+	f, ok := parseAuditFilter(w, r, project, actor)
+	if !ok {
+		return
+	}
+	if f.UpperID == 0 {
+		// Only first pages and legacy numeric links need a new upper bound.
+		if err := s.DB.QueryRowContext(r.Context(), "SELECT coalesce(max(id),0) FROM audit_env_events WHERE project_id=$1", project).Scan(&f.UpperID); err != nil {
+			httpx.InternalError(w, err)
+			return
+		}
+		if f.Before > 0 {
+			// Resolve the old numeric anchor inside this environment. For a missing
+			// or purged anchor, retain the original numeric upper-bound behavior.
+			err := s.DB.QueryRowContext(r.Context(), "SELECT occurred_at FROM audit_env_events WHERE project_id=$1 AND id=$2 ORDER BY occurred_at DESC LIMIT 1", project, f.Before).Scan(&f.BeforeAt)
+			if err != nil && err != sql.ErrNoRows {
+				httpx.InternalError(w, err)
+				return
+			}
+		}
+	}
 	items, hasMore, total, totalCapped, err := queryAuditTable(r.Context(), s.DB, "environment", project, f)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -264,6 +318,11 @@ func (s SearchService) ListEnvAuditLogs(w http.ResponseWriter, r *http.Request) 
 		"hasMore": hasMore,
 		"total":   total,
 	}
+	if hasMore && len(items) > 0 {
+		last := items[len(items)-1]
+		resp["next"] = f.next(project, actor, last.OccurredAt, last.ID)
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
 	if totalCapped {
 		resp["totalCapped"] = true
 	}

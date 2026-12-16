@@ -1,0 +1,70 @@
+package audit_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"testing"
+
+	"hiops/internal/audit"
+	"hiops/internal/httpx"
+	"hiops/internal/testkit"
+)
+
+func TestEnvironmentAuditContinuationPostgres(t *testing.T) {
+	db := testkit.Postgres(t)
+	if _, err := db.Exec(`CREATE FUNCTION deny_frozen_overwrite() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'immutable'; END $$;` + audit.UnifiedAuditSchema + audit.SignKeyIDSchema); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE iam_users(id text PRIMARY KEY,name text,username text);
+ INSERT INTO audit_env_events(project_id,occurred_at,action)
+ VALUES ('one','2025-01-02','test'), ('one','2025-01-03','test'), ('one','2025-01-02','test'), ('two','2025-01-02','test'), ('one','2025-01-01','test')`); err != nil {
+		t.Fatal(err)
+	}
+	type page struct {
+		Items   []audit.UnifiedAuditEntry
+		Next    string
+		HasMore bool
+		Total   int
+	}
+	actor := "reader"
+	service := audit.SearchService{DB: db, ProjectAuth: func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
+		return httpx.Actor{ID: actor}, true
+	}}
+	get := func(env, query string, status int) page {
+		t.Helper()
+		r := httptest.NewRequest("GET", "/audit-logs?limit=2&"+query, nil)
+		r.SetPathValue("project", env)
+		w := httptest.NewRecorder()
+		service.ListEnvAuditLogs(w, r)
+		var p page
+		if w.Code != status || json.Unmarshal(w.Body.Bytes(), &p) != nil {
+			t.Fatalf("status %d want %d", w.Code, status)
+		}
+		return p
+	}
+	first := get("one", "", 200)
+	if first.Total != 4 || !first.HasMore || first.Next == "" || len(first.Items) != 2 || first.Items[0].ID != 2 || first.Items[1].ID != 3 {
+		t.Fatal("first page")
+	}
+	check := func(p page) {
+		t.Helper()
+		if p.HasMore || p.Next != "" || len(p.Items) != 2 || p.Items[0].ID != 1 || p.Items[1].ID != 5 {
+			t.Fatal("expected remaining tie and older high ID")
+		}
+	}
+	check(get("one", "before="+strconv.FormatInt(first.Items[1].ID, 10), 200))
+	if _, err := db.Exec(`INSERT INTO audit_env_events(project_id,occurred_at,action) VALUES ('one','2025-01-04','test'),('one','2025-01-01','test')`); err != nil {
+		t.Fatal(err)
+	}
+	next := "before=" + url.QueryEscape(first.Next)
+	check(get("one", next, 200))
+	get("one", next+"&action=other", 400)
+	get("one", next+"&before=3", 400)
+	get("one", next+"!", 400)
+	get("two", next, 400)
+	actor = "other"
+	get("one", next, 400)
+}
