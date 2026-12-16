@@ -24,6 +24,8 @@ import {
   useProjects,
   type DeliveryProject,
 } from "../api";
+import { inProgress } from "@/lib/overview/projects";
+import summary from "@/lib/overview/summary.json";
 import { projectStageProgress, projectStatusTone } from "../util";
 import { Ledger } from "../ledger/Ledger";
 import s from "../delivery.module.css";
@@ -58,9 +60,10 @@ export function ProjectsPage({ tab = "projects" }: { tab?: "projects" | "ledger"
 
   const filteredProjects = useMemo(() => {
     const kw = list.q.trim().toLowerCase();
-    return (projects.data ?? []).filter((p) => {
+    return (projects.error ? [] : projects.data ?? []).filter((p) => {
       if (list.filters.scenario && p.scenario !== list.filters.scenario) return false;
-      if (list.filters.status && p.status !== list.filters.status) return false;
+      if (list.filters.status === "in_progress" ? !inProgress(p.status) :
+        list.filters.status && p.status !== list.filters.status) return false;
       if (!kw) return true;
       return (
         p.name.toLowerCase().includes(kw) ||
@@ -68,10 +71,10 @@ export function ProjectsPage({ tab = "projects" }: { tab?: "projects" | "ledger"
         (p.targetVersion ?? "").toLowerCase().includes(kw)
       );
     });
-  }, [projects.data, list.q, list.filters]);
+  }, [projects.data, projects.error, list.q, list.filters]);
 
   const scenarioOptions = Object.entries(D.scenario).map(([value, label]) => ({ value, label }));
-  const statusOptions = Object.entries(D.status).map(([value, label]) => ({ value, label }));
+  const statusOptions = [{ value: "in_progress", label: summary.active }, ...Object.entries(D.status).map(([value, label]) => ({ value, label }))];
 
   const projectCols: Column<DeliveryProject>[] = [
     {
@@ -144,7 +147,7 @@ export function ProjectsPage({ tab = "projects" }: { tab?: "projects" | "ledger"
         label={D.tabs.projects}
         active={tab}
         items={[
-          { key: "projects", label: D.tabs.projects, to: envHref(env, "delivery/projects"), count: projects.data?.length },
+          { key: "projects", label: D.tabs.projects, to: envHref(env, "delivery/projects"), count: projects.error ? undefined : projects.data?.length },
           { key: "ledger", label: D.tabs.ledger, to: envHref(env, "delivery/ledger") },
         ]}
       />
@@ -171,7 +174,7 @@ export function ProjectsPage({ tab = "projects" }: { tab?: "projects" | "ledger"
           />
           <DataTable<DeliveryProject>
             columns={projectCols}
-            data={filteredProjects}
+            data={projects.error || !projects.data ? undefined : filteredProjects}
             rowKey={(r) => r.id}
             query={projects}
             empty={list.filtered ? { title: L.noMatch } : { title: L.empty, description: L.emptyDesc }}

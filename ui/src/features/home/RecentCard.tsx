@@ -19,7 +19,7 @@ import s from "./home.module.css";
 
 const P = msg.home.projects;
 const cols = msg.apps.stacks.cols;
-type Props = { env: string; actor: string; canDelivery: boolean; children: ReactNode };
+type Props = { env: string; actor: string; canDelivery: boolean; refresh?: ReactNode; children: ReactNode };
 
 export function RecentCard(props: Props) {
   const { env, actor, canDelivery, children } = props;
@@ -27,9 +27,12 @@ export function RecentCard(props: Props) {
   const authorized =
     actor && !nav.error && nav.data?.environmentId === env && nav.data.permissions.includes("deploy.stack:read");
   const all = canDelivery && (
+    <>
+    {props.refresh}
     <Link to={envHref(env, "delivery/projects")} className={s.link}>
       {P.viewAll}
     </Link>
+    </>
   );
   if (!authorized)
     return (

@@ -840,3 +840,38 @@ func ownMasterDataSources(resp map[string]any) int {
 	}
 	return n
 }
+
+func TestHostBoundAgentBeforeFirstHeartbeat(t *testing.T) {
+	s, h := projectionServer(t, Options{})
+	c := loginProjectionUser(t, h, "admin")
+	if _, err := mainEnvDB(t, s).Exec(`INSERT INTO cmdb_instances(kind,id,payload)
+ VALUES ('cmdb_host_t','bound','{"id":"bound","appid":"main","host_name":"bound","host_innerip":"192.0.2.1"}'),
+ ('cmdb_host_t','idle','{"id":"idle","appid":"main","host_name":"idle","host_innerip":"192.0.2.2"}')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen,host_asset_id)
+ VALUES('registered','main','agent','staging','192.0.2.3','fixture',NULL,'bound')`); err != nil {
+		t.Fatal(err)
+	}
+	var result struct{ Items []host.HostAssetView }
+	identityRequest(t, h, "GET", "/api/v1/environments/main/hosts", nil, c, 200, &result)
+	seen := map[string]bool{}
+	for _, v := range result.Items {
+		switch v.ID {
+		case "bound":
+			if v.GoNodeID != "registered" || v.GoNodeOnline || v.ChannelType != "agent" {
+				t.Fatal("missing bound offline agent")
+			}
+		case "idle":
+			if v.GoNodeID != "" || v.GoNodeOnline || v.ChannelType != "none" {
+				t.Fatal("unexpected channel")
+			}
+		default:
+			continue
+		}
+		seen[v.ID] = true
+	}
+	if len(seen) != 2 {
+		t.Fatal("missing assets")
+	}
+}

@@ -1,6 +1,6 @@
 // 主机资产（DESIGN.md 7.6、5.36，P2）：左栏业务拓扑/资源分组树 + 右栏表格与蜂窝双视图、接入主机、重新归类、生命周期流转。
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useLocation, useNavigate } from "react-router";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { App, Button, Dropdown, Form, Input, Segmented, Select, Skeleton, Switch } from "antd";
 import { ChevronDown, Plus } from "lucide-react";
@@ -10,7 +10,7 @@ import { AssetSidebar, useAssetTree } from "../sections/AssetSidebar";
 import { ALL } from "../assetTree";
 import { DataTable, NameLink, RowActions, type Column } from "@/components/DataTable/DataTable";
 import { Mono } from "@/components/Display/Display";
-import { HexGrid, HexLegend, hexSizeFor, type HexGroup, type HexItem } from "@/components/Hex/HexGrid";
+import { HexGrid, HexLegend, hexSizeFor } from "@/components/Hex/HexGrid";
 import { ChannelTags, splitHostList } from "@/components/HostPicker/HostPicker";
 import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { FormDrawer } from "@/components/Overlay/Forms";
@@ -31,7 +31,6 @@ import {
   assetKeys,
   createHost,
   masterLevel,
-  useOpenIncidents,
   type Host,
   type HostInput,
 } from "../api";
@@ -39,6 +38,9 @@ import { EnrollDrawer } from "../sections/EnrollDrawer";
 import { ReclassifyModal } from "../sections/ReclassifyModal";
 import { downloadCsv, isValidIpAddress, lifecycleTone } from "../util";
 import s from "../assets.module.css";
+
+import { abnormal, labels, PendingHealth, summarize, useHealth } from "@/lib/overview/health";
+import L from "@/lib/overview/summary.json";
 
 const A = msg.assets;
 const H = A.hosts;
@@ -86,7 +88,7 @@ function EnvironmentHosts({ env }: { env: string }) {
   const { env: envObj } = useCurrentEnvironment();
   const navigate = useNavigate();
   const perms = usePermissions(env);
-  const list = useListState({ filterKeys: ["channel", "lifecycle", "region"] });
+  const list = useListState({ filterKeys: ["channel", "lifecycle", "region", "health"] });
 
   const canWrite = useHostWriteAccess(env);
   const canEnroll = perms.has("node.agent:write");
@@ -94,9 +96,18 @@ function EnvironmentHosts({ env }: { env: string }) {
 
   const state = useAssetTree(env);
   const { hosts, topology, master: masterData, filtered: scoped } = state;
-  const incidents = useOpenIncidents(env);
-
-  const [view, setView] = useState<"table" | "hex">("table");
+  const [params, setParams] = useSearchParams();
+  const view = params.get("view") === "hex" ? "hex" : "table";
+  const setView = (value: string) => {
+    const next = new URLSearchParams(params);
+    if (value === "hex") next.set("view", value);
+    else next.delete("view");
+    setParams(next, { replace: true });
+  };
+  const bad = list.filters.health === "abnormal";
+  const showHealth = view === "hex" || bad;
+  const health = useHealth(env, hosts.error ? undefined : hosts.data, showHealth);
+  const { classify } = health;
   const [groupBy, setGroupBy] = useState<"module" | "region" | "zone" | "channel">("module");
   const [onlyBad, setOnlyBad] = useState(false);
   const [badFirst, setBadFirst] = useState(true);
@@ -128,64 +139,21 @@ function EnvironmentHosts({ env }: { env: string }) {
     const lc = list.filters.lifecycle;
     const reg = list.filters.region;
     return scoped.filter((h) => {
+      if (bad && !abnormal(classify(h).state)) return false;
       if (ch && h.channelType !== ch) return false;
       if (lc && h.lifecycleStatus !== lc) return false;
       if (reg && h.regionId !== reg && h.regionName !== reg) return false;
       if (!terms.length) return true;
       return terms.some((t) => h.hostName.toLowerCase().includes(t) || h.address.includes(t));
     });
-  }, [scoped, list.q, list.filters]);
+  }, [scoped, list.q, list.filters, bad, classify]);
 
-  // 蜂窝图数据
-  const alertCountsByNode = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const inc of incidents.data ?? []) {
-      if (inc.kind === "node") map.set(inc.sourceId, (map.get(inc.sourceId) ?? 0) + 1);
-    }
-    return map;
-  }, [incidents.data]);
-
-  const hexData = useMemo(() => {
-    const counts: Record<string, number> = { ok: 0, warn: 0, err: 0, idle: 0 };
-    const byGrp = new Map<string, HexItem[]>();
-    for (const h of filtered) {
-      let state = "idle";
-      let why = H.whyNone;
-      const alerts = h.goNodeId ? alertCountsByNode.get(h.goNodeId) ?? 0 : 0;
-      if (h.lifecycleStatus === "retired") {
-        state = "idle";
-        why = H.whyRetired;
-      } else if (h.channelType === "agent") {
-        if (!h.goNodeOnline) {
-          state = "err";
-          why = H.whyOffline;
-        } else if (alerts > 0) {
-          state = "warn";
-          why = H.whyWarn(alerts);
-        } else {
-          state = "ok";
-          why = H.whyOnline;
-        }
-      } else if (h.channelType === "salt") {
-        state = h.saltMasterId ? "ok" : "err";
-        why = H.whySalt;
-      }
-      counts[state] = (counts[state] ?? 0) + 1;
-      const key =
-        groupBy === "region"
-          ? h.regionName || H.noGroup
-          : groupBy === "zone"
-            ? h.securityZoneName || H.noGroup
-            : groupBy === "channel"
-              ? A.channel[h.channelType] ?? h.channelType
-              : h.businessGroup || h.topologyNode || H.noGroup;
-      const arr = byGrp.get(key) ?? [];
-      arr.push({ id: h.id, state, name: h.hostName, ip: h.address, why });
-      byGrp.set(key, arr);
-    }
-    const groups: HexGroup[] = [...byGrp.entries()].map(([name, items]) => ({ key: name, name, items }));
-    return { counts, groups };
-  }, [filtered, alertCountsByNode, groupBy]);
+  const hexData = useMemo(() => summarize(filtered, classify, h =>
+    groupBy === "region" ? h.regionName || H.noGroup :
+    groupBy === "zone" ? h.securityZoneName || H.noGroup :
+    groupBy === "channel" ? A.channel[h.channelType] ?? h.channelType :
+    h.businessGroup || h.topologyNode || H.noGroup), [filtered, classify, groupBy]);
+  const uncertain = bad && scoped.some(h => classify(h).state === "unknown");
 
   const exportCsv = () => {
     downloadCsv(
@@ -287,6 +255,13 @@ function EnvironmentHosts({ env }: { env: string }) {
           search={{ value: list.q, onChange: list.setQ, placeholder: H.search }}
           filters={[
             {
+              key: "health",
+              label: L.health,
+              value: list.filters.health,
+              onChange: (v) => list.setFilter("health", v),
+              options: [{ value: "abnormal", label: L.bad }],
+            },
+            {
               key: "channel",
               label: H.channel,
               value: list.filters.channel,
@@ -317,10 +292,11 @@ function EnvironmentHosts({ env }: { env: string }) {
           updatedAt={hosts.dataUpdatedAt || undefined}
           onRefresh={() => {
             void hosts.refetch();
+            health.refresh();
             void topology.refetch();
             if (state.canRead) void masterData.refetch();
           }}
-          refreshing={hosts.isFetching || state.query.isFetching}
+          refreshing={hosts.isFetching || state.query.isFetching || health.loading}
           tools={
             <Segmented
               size="small"
@@ -348,7 +324,11 @@ function EnvironmentHosts({ env }: { env: string }) {
           }
         />
 
-        {filtered.length === 0 ? emptyState() : view === "table" ? (
+        {showHealth && !health.loading && (uncertain || health.hint) && (
+          <div className={s.muted}>{uncertain && L.noHealth} {health.hint}</div>
+        )}
+        {showHealth && (health.loading || hosts.isFetching) ? <Skeleton active /> :
+        filtered.length === 0 ? emptyState() : view === "table" ? (
           <DataTable<Host>
             inset
             rowKey={(r) => r.id}
@@ -376,12 +356,14 @@ function EnvironmentHosts({ env }: { env: string }) {
               counts={hexData.counts}
               hidden={hiddenStates}
               onToggle={(st) => setHiddenStates((p) => (p.includes(st) ? p.filter((x) => x !== st) : [...p, st]))}
-              labels={H.hexLabels}
+              labels={labels}
             />
+            <PendingHealth count={hexData.counts.unknown} hidden={hiddenStates.includes("unknown")}
+              toggle={() => setHiddenStates(p => p.includes("unknown") ? p.filter(x => x !== "unknown") : [...p, "unknown"])} />
             <HexGrid
               mode="node"
               groups={hexData.groups}
-              labels={H.hexLabels}
+              labels={labels}
               hidden={hiddenStates}
               onlyBad={onlyBad}
               badFirst={badFirst}

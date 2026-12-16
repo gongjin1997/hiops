@@ -1,5 +1,5 @@
 // 运维总览（DESIGN.md 7.2，P8）：四张统计卡 + 左宽右窄两列（待我处理、最近工程与部署 / 近 14 天趋势、节点健康蜂窝图）。
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { Button, Skeleton } from "antd";
 import { ClipboardCheck } from "lucide-react";
@@ -8,24 +8,24 @@ import { Card, CardBody, CardHead, CardScroll, Stack } from "@/components/Card/C
 import { MiniBars } from "@/components/Chart/MiniCharts";
 import { DataTable, NameLink, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Time } from "@/components/Display/Display";
-import { HexGrid, HexLegend, hexSizeFor, type HexGroup, type HexItem } from "@/components/Hex/HexGrid";
+import { HexGrid, HexLegend, hexSizeFor } from "@/components/Hex/HexGrid";
 import { StatRow, StatTile, Trend } from "@/components/Info/Info";
 import { StageBar } from "@/components/Progress/Progress";
 import { EmptyState, ErrorState, ForbiddenState } from "@/components/States/States";
 import { StatusDot } from "@/components/Status/Status";
 import { RecentCard } from "../RecentCard";
 import { AttentionCard, AttentionTile, useAttention } from "../AttentionCard";
-import { useMe, usePermissions } from "@/lib/auth";
+import { useMe, usePermissions, useNavigation } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { formatNumber } from "@/lib/format";
 import { enc } from "@/lib/request/client";
+import { RefreshButton } from "@/components/Toolbar/Toolbar";
+import { HStack, Sub } from "@/components/Layout/Layout";
 import type { Tone } from "@/lib/status";
-import {
-  useHomeHosts,
-  useHomeIncidents,
-  useHomeProjects,
-  type HomeProject,
-} from "../api";
+import { inProgress, useProjectIndex } from "@/lib/overview/projects";
+import { summarize, useHealth, labels, PendingHealth } from "@/lib/overview/health";
+import { useHomeHosts, type HomeProject } from "../api";
+import L from "@/lib/overview/summary.json";
 import { activateSpace, dayLink, executionTrend, failedTile, useExecutionOverview } from "@/lib/executions/overview";
 import s from "../home.module.css";
 
@@ -35,14 +35,14 @@ const projectTone = (st: string): Tone => {
   switch (st) {
     case "accepted":
       return "success";
+    case "verify_failed":
     case "failed":
       return "error";
-    case "awaiting_acceptance":
+    case "stopped":
+    case "pending_acceptance":
       return "warning";
     case "running":
     case "verifying":
-    case "prechecking":
-    case "planning":
       return "processing";
     default:
       return "neutral";
@@ -52,7 +52,7 @@ const projectTone = (st: string): Tone => {
 function projectStageDone(p: HomeProject): { done: number; failed: boolean; allOk: boolean } {
   const total = Math.max(1, p.stageCount || 4);
   if (p.status === "accepted") return { done: total, failed: false, allOk: true };
-  if (p.status === "awaiting_acceptance") return { done: Math.max(1, total - 1), failed: false, allOk: false };
+  if (p.status === "pending_acceptance") return { done: Math.max(1, total - 1), failed: false, allOk: false };
   if (p.status === "verifying") return { done: Math.max(1, total - 2), failed: false, allOk: false };
   if (p.status === "running") return { done: Math.max(1, Math.floor(total / 2)), failed: false, allOk: false };
   if (p.status === "failed") return { done: 1, failed: true, allOk: false };
@@ -61,6 +61,16 @@ function projectStageDone(p: HomeProject): { done: number; failed: boolean; allO
 
 export function HomePage() {
   const env = useRequiredEnvId();
+  const nav = useNavigation(env);
+  const me = useMe();
+  if (me.isLoading || nav.isFetching) return <Skeleton active />;
+  if (nav.error || me.error || !me.data?.user?.id || nav.data?.environmentId !== env) return <ForbiddenState />;
+  const actor = me.data.user.id;
+  const scope = JSON.stringify([env, actor, me.data.user.subjectType, nav.data.permissions]);
+  return <Summary key={scope} env={env} actor={actor} scope={scope} />;
+}
+
+function Summary({ env, actor, scope }: { env: string; actor: string; scope: string }) {
   const navigate = useNavigate();
   const perms = usePermissions(env);
   const [hiddenStates, setHiddenStates] = useState<string[]>([]);
@@ -71,67 +81,21 @@ export function HomePage() {
   const canHosts = perms.has("cmdb.asset:read");
   const canHostsWrite = perms.has("cmdb.asset:write");
   const canExecRead = perms.has("ops.record:read");
-  const me = useMe();
-  const actor = me.data?.user?.id ?? "";
-
   const overview = useExecutionOverview(env, canObserve);
-  const projects = useHomeProjects(env, canDelivery);
-  const incidents = useHomeIncidents(env, canObserve, actor);
-  const attention = useAttention(env, actor, perms, incidents);
-  const hosts = useHomeHosts(env, canHosts);
-
-  // 节点健康蜂窝图与统计
-  const alertNodeIds = useMemo(() => {
-    const set = new Set<string>();
-    for (const inc of incidents.data ?? []) {
-      if ((inc.state === "open" || inc.state === "acknowledged") && inc.kind === "node") {
-        set.add(inc.sourceId);
-      }
-    }
-    return set;
-  }, [incidents.data]);
-
-  const hexSummary = useMemo(() => {
-    const list = hosts.data ?? [];
-    const counts: Record<string, number> = { ok: 0, warn: 0, err: 0, idle: 0 };
-    const byGroup = new Map<string, HexItem[]>();
-    for (const h of list) {
-      let state = "idle";
-      let why = H.nodes.whyIdle;
-      const hasChannel = h.channelType === "agent" || h.channelType === "salt";
-      const online = h.channelType === "agent" ? h.goNodeOnline : h.channelType === "salt" ? !!h.saltMasterId : false;
-      if (!hasChannel) {
-        state = "idle";
-        why = H.nodes.whyIdle;
-      } else if (!online) {
-        state = "err";
-        why = H.nodes.whyErr;
-      } else if (h.goNodeId && alertNodeIds.has(h.goNodeId)) {
-        state = "warn";
-        why = H.nodes.whyWarn;
-      } else {
-        state = "ok";
-        why = H.nodes.whyOk;
-      }
-      counts[state] = (counts[state] ?? 0) + 1;
-      const groupKey = h.businessGroup || h.regionName || H.nodes.ungrouped;
-      const arr = byGroup.get(groupKey) ?? [];
-      arr.push({ id: h.id, state, name: h.hostName, ip: h.address, why });
-      byGroup.set(groupKey, arr);
-    }
-    const groups: HexGroup[] = [...byGroup.entries()].map(([name, items]) => ({ key: name, name, items }));
-    return { total: list.length, counts, groups };
-  }, [hosts.data, alertNodeIds]);
-
+  const projects = useProjectIndex<HomeProject>(env, [env, "delivery", "projects"]);
+  const hosts = useHomeHosts(env, canHosts, scope);
+  const list = canHosts && !hosts.error ? hosts.data : undefined;
+  const health = useHealth(env, list);
+  const attention = useAttention(env, actor, perms, health.incidents);
   const trend = executionTrend(canObserve && !overview.error ? overview.data?.days : undefined);
-
-  const runningProjects = useMemo(
-    () => (projects.data ?? []).filter((p) => !["accepted", "abandoned", "cancelled", "failed"].includes(p.status)).length,
-    [projects.data],
-  );
-
-  const abnormalHosts = (hexSummary.counts.err ?? 0) + (hexSummary.counts.warn ?? 0);
-
+  const rows = canDelivery && !projects.error ? projects.data : undefined;
+  const active = rows?.filter(p => inProgress(p.status)).length;
+  const stopped = rows?.filter(p => p.status === "stopped").length;
+  const hexSummary = summarize(list ?? [], health.classify);
+  const { abnormal, counts, total } = hexSummary;
+  const ready = list && !health.loading && !hosts.isFetching;
+  const partial = counts.unknown > 0 || total >= 9999;
+  const refresh = () => { void hosts.refetch(); health.refresh(); };
   const projectCols: Column<HomeProject>[] = [
     {
       key: "name",
@@ -151,16 +115,16 @@ export function HomePage() {
             done={st.done}
             failed={st.failed}
             allOk={st.allOk}
-            label={r.currentStep || H.projects.statuses[r.status] || r.status}
+            label={msg.delivery.status[r.status] ?? r.currentStep}
           />
         );
       },
     },
     {
-      key: "status",
+      key: "status", priority: 1,
       title: H.projects.cols.status,
       width: 104,
-      render: (_, r) => <StatusDot tone={projectTone(r.status)}>{H.projects.statuses[r.status] ?? r.status}</StatusDot>,
+      render: (_, r) => <StatusDot tone={projectTone(r.status)}>{msg.delivery.status[r.status] ?? r.status}</StatusDot>,
     },
     { key: "updated", title: H.projects.cols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
   ];
@@ -173,10 +137,11 @@ export function HomePage() {
       <StatRow>
         <StatTile
           label={H.stats.runningProjects}
-          value={canDelivery ? formatNumber(runningProjects) : msg.common.empty}
+          value={active === undefined ? msg.common.empty : formatNumber(active)}
           unit={H.stats.unitProject}
-          sub={canDelivery ? H.stats.projectsSub(projects.data?.length ?? 0) : msg.common.empty}
-          to={canDelivery ? envHref(env, "delivery/projects") : undefined}
+          sub={rows ? `${L.stopped} ${stopped} · ${H.stats.projectsSub(rows.length)}` :
+            canDelivery && projects.error ? L.failed : msg.common.empty}
+          to={canDelivery ? envHref(env, "delivery/projects?status=in_progress") : undefined}
         />
         <AttentionTile model={attention} />
         <div className={s.failure} onKeyDown={activateSpace}>
@@ -189,18 +154,12 @@ export function HomePage() {
         </div>
         <StatTile
           label={H.stats.abnormalHosts}
-          value={canHosts ? formatNumber(abnormalHosts) : msg.common.empty}
+          value={ready && (abnormal || !partial) ? formatNumber(abnormal) : msg.common.empty}
           unit={H.stats.unitHost}
-          sub={
-            canHosts ? (
-              <Trend bad={abnormalHosts > 0}>
-                {H.stats.hostsSub(hexSummary.counts.err ?? 0, hexSummary.counts.warn ?? 0, hexSummary.total)}
-              </Trend>
-            ) : (
-              msg.common.empty
-            )
-          }
-          to={canHosts ? envHref(env, "assets/hosts") : undefined}
+          sub={ready ? (partial ? `${L.confirmed} ${abnormal} · ${L.missing} ${counts.unknown} · ${L.total} ${total} ${H.stats.unitHost}` :
+            <Trend bad={abnormal > 0}>{H.stats.hostsSub(counts.err, counts.warn, total)}</Trend>) :
+            canHosts && hosts.error ? L.failed : msg.common.empty}
+          to={canHosts ? envHref(env, "assets/hosts?view=hex&health=abnormal") : undefined}
         />
       </StatRow>
 
@@ -208,13 +167,15 @@ export function HomePage() {
         <div className={s.col}>
           <AttentionCard key={attention.scope} model={attention} />
 
-          <RecentCard env={env} actor={me.error ? "" : actor} canDelivery={canDelivery}>
+          <RecentCard env={env} actor={actor} canDelivery={canDelivery}
+            refresh={<RefreshButton onRefresh={() => void projects.refetch()} refreshing={projects.isFetching} />}>
+            {!canDelivery ? <ForbiddenState /> : (
             <DataTable<HomeProject>
               inset
               noFoot
               rowKey={(r) => r.id}
               columns={projectCols}
-              data={canDelivery ? (projects.data ?? []).slice(0, 8) : []}
+              data={rows?.slice(0, 8)}
               query={projects}
               empty={{
                 title: H.projects.emptyTitle,
@@ -226,6 +187,7 @@ export function HomePage() {
                 ) : undefined,
               }}
             />
+            )}
           </RecentCard>
         </div>
 
@@ -269,19 +231,23 @@ export function HomePage() {
           <Card fill>
             <CardHead
               title={H.nodes.title}
-              sub={canHosts && hexSummary.total > 0 ? H.nodes.sub(hexSummary.total) : undefined}
+              sub={ready && hexSummary.total > 0 ? H.nodes.sub(hexSummary.total) : undefined}
               extra={
                 canHosts && (
-                  <Link to={envHref(env, "assets/hosts")} className={s.link}>
-                    {H.nodes.viewAll}
-                  </Link>
+                  <HStack>
+                    <RefreshButton onRefresh={refresh} refreshing={hosts.isFetching || health.loading} />
+                    <Link to={envHref(env, "assets/hosts?view=hex")} className={s.link}>{H.nodes.viewAll}</Link>
+                  </HStack>
                 )
               }
               line
             />
             <CardScroll>
               <CardBody className={s.hexWrap}>
-                {hexSummary.total === 0 ? (
+                {!canHosts ? <ForbiddenState /> :
+                  hosts.error ? <ErrorState error={hosts.error} onRetry={refresh} /> :
+                  !ready ? <Skeleton active /> :
+                  hexSummary.total === 0 ? (
                   <EmptyState
                     title={H.nodes.emptyTitle}
                     description={H.nodes.emptyDesc}
@@ -300,12 +266,14 @@ export function HomePage() {
                       counts={hexSummary.counts}
                       hidden={hiddenStates}
                       onToggle={toggleHexState}
-                      labels={H.nodes.states}
+                      labels={labels}
                     />
+                    <PendingHealth count={counts.unknown} hidden={hiddenStates.includes("unknown")} toggle={() => toggleHexState("unknown")} />
+                    {health.hint && <Sub>{health.hint}</Sub>}
                     <HexGrid
                       mode="node"
                       groups={hexSummary.groups}
-                      labels={H.nodes.states}
+                      labels={labels}
                       hidden={hiddenStates}
                       size={Math.min(20, hexSizeFor(hexSummary.total))}
                       hint={H.nodes.hint}

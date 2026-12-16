@@ -1,6 +1,7 @@
 // 交付管理接口与 React Query 封装（全部直连后端 /api/v1，不编造路径）。
 import type { AccountCandidateListResponse, ImportRequest, OverviewAttention, RegisterVersionScriptsRequest } from "@/api/schema";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useProjectIndex } from "@/lib/overview/projects";
 import { authKeys, type Me, type Navigation } from "@/lib/auth";
 import { access, checkedPage, checkedReport, type Access, type Filters, type Page } from "./ledger/model";
 import M from "./ledger/messages.json";
@@ -239,12 +240,7 @@ export const useScenarios = (env: string) =>
     staleTime: 60_000,
   });
 
-export const useProjects = (env: string) =>
-  useQuery({
-    queryKey: deliveryKeys.projects(env),
-    queryFn: () => api.get<{ items: DeliveryProject[] }>(envApi(env, "/delivery/projects"), { query: { limit: 200 } }),
-    select: (d) => itemsOf(d),
-  });
+export const useProjects = (env: string) => useProjectIndex<DeliveryProject>(env, deliveryKeys.projects(env));
 
 export const useProject = (env: string, id: string | undefined, item?: string) =>
   useQuery({

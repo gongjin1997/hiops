@@ -1,8 +1,11 @@
 // 运维总览分组接口（只调用 /api/v1；按有效权限按需拉取，不产生意外 403）。
 import type { AttentionItem, OverviewAttention } from "@/api/schema";
+import L from "@/lib/overview/summary.json";
+import type { HomeHost } from "@/lib/overview/health";
+export { useHomeIncidents, type HomeIncident } from "@/lib/overview/health";
 import { msg } from "@/i18n";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { api, enc, itemsOf } from "@/lib/request/client";
+import { api, enc } from "@/lib/request/client";
 import { envApi } from "@/lib/env";
 
 export interface FailedPrecheckItem {
@@ -26,6 +29,7 @@ export interface EnvBusinessMetrics {
 
 export interface HomeProject {
   id: string;
+  envId: string;
   name: string;
   product: string;
   scenario: string;
@@ -35,15 +39,6 @@ export interface HomeProject {
   status: string;
   currentStep: string;
   updatedAt: string;
-}
-
-export interface HomeIncident {
-  id: number;
-  kind: string;
-  sourceId: string;
-  name: string;
-  state: string;
-  lastSeen: string;
 }
 
 export interface HomeExecution {
@@ -57,23 +52,8 @@ export interface HomeExecution {
   startedAt: string;
 }
 
-export interface HomeHost {
-  id: string;
-  hostName: string;
-  address: string;
-  lifecycleStatus: string;
-  channelType: string;
-  goNodeId?: string;
-  goNodeOnline: boolean;
-  saltMasterId?: number;
-  businessGroup?: string;
-  regionName?: string;
-}
-
 export const homeKeys = {
   business: (env: string) => [env, "home", "business"] as const,
-  projects: (env: string) => [env, "home", "projects"] as const,
-  incidents: (env: string) => [env, "home", "incidents"] as const,
   executions: (env: string) => [env, "home", "executions"] as const,
   hosts: (env: string) => [env, "home", "hosts"] as const,
 };
@@ -83,27 +63,6 @@ export function useHomeBusiness(env: string, enabled: boolean, actor: string) {
     queryKey: [...homeKeys.business(env), actor],
     gcTime: 0,
     queryFn: () => api.get<EnvBusinessMetrics>(envApi(env, "/metrics/business")),
-    enabled,
-    staleTime: 20_000,
-  });
-}
-
-export function useHomeProjects(env: string, enabled: boolean) {
-  return useQuery({
-    queryKey: homeKeys.projects(env),
-    queryFn: () => api.get<{ items: HomeProject[] }>(envApi(env, "/delivery/projects"), { query: { limit: 12 } }),
-    select: (d) => itemsOf(d),
-    enabled,
-    staleTime: 20_000,
-  });
-}
-
-export function useHomeIncidents(env: string, enabled: boolean, actor: string) {
-  return useQuery({
-    queryKey: [...homeKeys.incidents(env), actor],
-    gcTime: 0,
-    queryFn: () => api.get<HomeIncident[]>(envApi(env, "/incidents")),
-    select: (d) => itemsOf(d),
     enabled,
     staleTime: 20_000,
   });
@@ -152,12 +111,19 @@ export async function pendingRevision(env: string, item: AttentionItem, signal: 
   return data.items.some((r) => r.id === item.revisionId && r.envId === env && r.serviceName === item.serviceName && r.status === "pending");
 }
 
-export function useHomeHosts(env: string, enabled: boolean) {
+export function useHomeHosts(env: string, enabled: boolean, actor: string) {
   return useQuery({
-    queryKey: homeKeys.hosts(env),
-    queryFn: () => api.get<{ items: HomeHost[] }>(envApi(env, "/hosts")),
-    select: (d) => itemsOf(d),
-    enabled,
-    staleTime: 20_000,
+    queryKey: [...homeKeys.hosts(env), actor],
+    queryFn: async ({ signal }) => {
+      const result = await api.get<{ items: HomeHost[]; total?: number }>(envApi(env, "/hosts"), {
+        signal, get skipAuthRedirect() { return signal.aborted; },
+      });
+      const items = result?.items;
+      if (!Array.isArray(items) || (result.total !== undefined && items.length !== result.total) ||
+        items.some(h => !h?.id || typeof h.hostName !== "string") || new Set(items.map(h => h.id)).size !== items.length)
+        throw new Error(L.hostsFailure);
+      return items;
+    },
+    enabled, gcTime: 0, staleTime: 0, retry: false,
   });
 }
