@@ -911,6 +911,11 @@ export interface DeliveryPlan {
   warnings?: string[];
 }
 
+export interface DeliveryProjectPage {
+  items: DeliveryProjectV2[];
+  nextCursor?: string;
+}
+
 export interface DeliveryProjectV2 {
   acceptanceReportId?: string;
   currentStep?: string;
@@ -2276,16 +2281,59 @@ export interface SQLFileCandidates {
   nextCursor?: string;
 }
 
+export interface SaltInspectionFile {
+  path?: string;
+  ruleVersion?: string;
+  sha256?: string;
+}
+
+export interface SaltInspectionFinding {
+  assetId: string;
+  binding?: string;
+  blockedReason?: string;
+  channel: string;
+  fileStatus?: string;
+  hostIp: string;
+  hostName: string;
+  masterId?: number;
+  masterIp?: string;
+  minionId?: string;
+  nodeId?: string;
+  reason?: string;
+  status?: string;
+}
+
 export interface SaltInspectionReport {
   envId?: string;
   inspectedAt?: string;
+  items?: SaltInspectionFinding[];
   managedFiles?: number;
   masterFindings?: Record<string, unknown>[];
+  masterTotal?: number;
+  nextCursor?: string;
   nodeFindings?: Record<string, unknown>[];
+  nodeTotal?: number;
   onlineNodes?: number;
+  onlineTotal?: number;
   saltBindings?: number;
   saltMasters?: number;
+  total?: number;
   totalNodes?: number;
+}
+
+export interface SaltInspectionRequest {
+  channel?: "agent" | "salt";
+  cursor?: string;
+  file?: SaltInspectionFile;
+  limit?: number;
+  masterId?: number;
+  mode?: "candidates" | "check";
+  targets?: SaltInspectionSelection[];
+}
+
+export interface SaltInspectionSelection {
+  assetId: string;
+  binding: string;
 }
 
 export interface SaltMasterView {
