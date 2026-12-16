@@ -1657,6 +1657,21 @@ export interface NotificationTestResult {
   testId: string;
 }
 
+export interface OpsCommandParamsRequest {
+  confirmEnvironment?: string;
+  executeUser?: string;
+  hosts: string[];
+  name?: string;
+  /** @writeOnly */
+  params: Record<string, unknown>;
+  policy?: OpsStepPolicy;
+  scriptDigest: string;
+  scriptId: string;
+  scriptName: string;
+  scriptType: string;
+  timeout?: number;
+}
+
 export interface OpsExecutionAccount {
   authKind?: "os_user" | "password" | "ssh_key";
   description?: string;
@@ -1666,6 +1681,25 @@ export interface OpsExecutionAccount {
   /** @writeOnly */
   secret?: string;
   username?: string;
+}
+
+export interface OpsRepositoryDispatchRequest {
+  confirmEnvironment?: string;
+  executeUser?: string;
+  group?: string;
+  hosts: string[];
+  mode?: number;
+  name?: string;
+  /** @writeOnly */
+  path: string;
+  policy?: OpsStepPolicy;
+  repositoryFileId: string;
+  repositoryFileSha256: string;
+}
+
+export interface OpsRepositoryFilePage {
+  items: DistributionFile[];
+  nextCursor?: string;
 }
 
 export interface OpsStepPolicy {
@@ -2265,6 +2299,22 @@ export interface ScriptEntry {
   service?: string;
   sha256?: string;
   type?: string;
+}
+
+export interface ScriptNodeConfirmation {
+  nodeId: string;
+  nodeName: string;
+  state: "included" | "missing" | "stale" | "unknown";
+  syncedAt?: string;
+  syncedRevision?: number;
+}
+
+export interface ScriptNodeStatusPage {
+  items: ScriptNodeConfirmation[];
+  nextCursor?: string;
+  revision: number;
+  scriptId: string;
+  sha256: string;
 }
 
 export interface ServiceBinding {
@@ -3698,6 +3748,9 @@ export interface APIPaths {
   "/environments/{project}/ops/commands": {
     post: { operationId: "executeOpsCommand"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{project}/ops/commands/with-params": {
+    post: { operationId: "executeOpsCommandWithParams"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{project}/ops/file-collect": {
     post: { operationId: "collectOpsFile"; scope: "environment"; error: ErrorEnvelope };
   };
@@ -3716,6 +3769,12 @@ export interface APIPaths {
   };
   "/environments/{project}/ops/file-dispatch": {
     post: { operationId: "dispatchOpsFile"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/ops/file-dispatch/from-repository": {
+    post: { operationId: "dispatchOpsRepositoryFile"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/ops/file-dispatch/repository-files": {
+    get: { operationId: "listOpsRepositoryFiles"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/ops/jobs": {
     get: { operationId: "listOpsJobs"; scope: "environment"; error: ErrorEnvelope };
@@ -3739,6 +3798,9 @@ export interface APIPaths {
   };
   "/environments/{project}/ops/scripts/{scriptId}/actions/revoke": {
     post: { operationId: "postEnvironmentsProjectOpsScriptsScriptIdActionsRevoke"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/ops/scripts/{scriptId}/node-status": {
+    get: { operationId: "listOpsScriptNodeStatus"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/overview": {
     get: { operationId: "getEnvironmentsProjectOverview"; scope: "environment"; error: ErrorEnvelope };
