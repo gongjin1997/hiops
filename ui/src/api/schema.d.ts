@@ -2551,6 +2551,20 @@ export interface SpecParamView {
   updatedBy?: string;
 }
 
+export interface StackCommandJob {
+  channel?: string;
+  commandId?: string;
+  commandName?: string;
+  finishedAt?: string;
+  hostName?: string;
+  jobId?: string;
+  stackId?: string;
+  status?: string;
+  targetId?: string;
+  templateId?: string;
+  templateVersion?: string;
+}
+
 export interface StackParameterItem {
   issue?: string;
   key: string;
@@ -3489,6 +3503,9 @@ export interface APIPaths {
   };
   "/environments/{project}/deploy/stacks/{stackId}/ops": {
     get: { operationId: "getEnvironmentsProjectDeployStacksStackIdOps"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/deploy/stacks/{stackId}/ops/commands/{commandName}/jobs/{jobId}": {
+    get: { operationId: "getStackCommandJob"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/deploy/stacks/{stackId}/ops/commands/{commandName}/run": {
     post: { operationId: "postEnvironmentsProjectDeployStacksStackIdOpsCommandsCommandNameRun"; scope: "environment"; error: ErrorEnvelope };
