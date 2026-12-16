@@ -1,7 +1,8 @@
 // 系统管理分组的路由（DESIGN.md 2.3、2.8、7.7、7.10、7.17）：/console/admin/…，平台级页面。
-import { Navigate, Route, Routes } from "react-router";
+import { Navigate, Route, Routes, useMatch } from "react-router";
 import { NotFound, RequirePerm } from "@/components/Guard/Guard";
 import { EnvironmentDatabasePage, EnvironmentDetailPage, EnvironmentStoragePage } from "./pages/EnvironmentDetailPage";
+import { MembersEntry } from "./sections/EnvMembersSection";
 import { EnvironmentsPage } from "./pages/EnvironmentsPage";
 import { IntegrationsPage } from "./pages/IntegrationsPage";
 import { NavigationPage } from "./pages/NavigationPage";
@@ -12,6 +13,7 @@ import { UserDetailPage } from "./pages/UserDetailPage";
 import { UsersPage } from "./pages/UsersPage";
 
 export function Component() {
+  const members = useMatch("/console/admin/environments/:id/members");
   return (
     <Routes>
       <Route index element={<Navigate to="environments" replace />} />
@@ -27,7 +29,9 @@ export function Component() {
       <Route path="environments/:id/database-connections" element={<EnvironmentDatabasePage />} />
       <Route
         path="environments/:id/:section"
-        element={<RequirePerm any={["system.environment:read"]}><EnvironmentDetailPage /></RequirePerm>}
+        element={members
+          ? <MembersEntry platform={<EnvironmentDetailPage />} />
+          : <RequirePerm any={["system.environment:read"]}><EnvironmentDetailPage /></RequirePerm>}
       />
       <Route
         path="users"

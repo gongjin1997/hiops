@@ -1,6 +1,7 @@
 // 环境详情 · 成员分区（DESIGN.md 7.7）：管理/实施/只读三档级别、添加成员抽屉、调整级别与气泡移除确认。
-import { useMemo, useState } from "react";
-import { Button, Form, Input, Popconfirm, Radio, Select } from "antd";
+import { useMemo, useState, type ReactNode } from "react";
+import { useParams } from "react-router";
+import { App, Button, Form, Input, Popconfirm, Radio, Select, Skeleton } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { DataTable, type Column } from "@/components/DataTable/DataTable";
@@ -9,11 +10,12 @@ import { Notice } from "@/components/Notice/Notice";
 import { FormDrawer, FormModal } from "@/components/Overlay/Forms";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
-import { useMe, usePermissions } from "@/lib/auth";
-import { errorText, useAction } from "@/lib/query/action";
+import { CardHead, PageCard } from "@/components/Card/Card";
+import { ErrorState, ForbiddenState } from "@/components/States/States";
+import { useMemberAccess, useMemberRequest, type MemberAccess } from "./memberAccess";
 import type { Tone } from "@/lib/status";
-import { adminApi, adminKeys, useAdminAccounts, useEnvMembers, type EnvironmentMember } from "../api";
-import { normalizeEnvRole, type EnvLevelRole } from "../util";
+import { adminApi, useAdminAccounts, useEnvMembers, type EnvironmentMember } from "../api";
+import { envRoleToLevel, normalizeEnvRole, type EnvLevelRole } from "../util";
 import s from "../admin.module.css";
 
 const M = msg.admin.env.members;
@@ -24,13 +26,37 @@ const statusTone = (st: string): Tone =>
 
 const LEVEL_OPTIONS: EnvLevelRole[] = ["admin", "operator", "viewer"];
 
-export function EnvMembersSection({ envId }: { envId: string }) {
-  const me = useMe();
-  const perms = usePermissions(envId);
-  const members = useEnvMembers(envId);
-  const canWrite = perms.has("env.member:write") || perms.has("system.environment:write");
-  const canListAccounts = perms.has("system.user:read");
+// 精确成员路由。平台保留详情，环境管理级只进入目标成员区。
+export function MembersEntry({ platform }: { platform: ReactNode }) {
+  const { id = "" } = useParams();
+  const { loading, access, env } = useMemberAccess(id);
+  if (loading) return <PageCard><Skeleton active /></PageCard>;
+  if (!access || !env) return <PageCard><ForbiddenState /></PageCard>;
+  if (access.platform) return <>{platform}</>;
+  return <PageCard>
+    <CardHead title={msg.admin.env.sections.members} sub={env.name} />
+    <Members key={access.key} access={access} />
+  </PageCard>;
+}
 
+export function EnvMembersSection({ envId }: { envId: string }) {
+  const { id } = useParams();
+  const { access, loading } = useMemberAccess(envId);
+  if (loading) return <Skeleton active />;
+  if (!access || id !== envId) return <ForbiddenState />;
+  return <Members key={access.key} access={access} />;
+}
+
+async function saveLevel(access: MemberAccess, user: string, role: EnvLevelRole, signal: AbortSignal) {
+  if (!user || user === access.actor) throw new Error();
+  const result = await adminApi.setEnvMember(access.id, user, role, signal);
+  if (result?.id !== user || result.role !== role || result.level !== envRoleToLevel(role)) throw new Error();
+  return result;
+}
+
+function Members({ access }: { access: MemberAccess }) {
+  const { message } = App.useApp();
+  const members = useEnvMembers(access.id, access.key, access.allowed);
   const [q, setQ] = useState("");
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<EnvironmentMember | null>(null);
@@ -42,10 +68,21 @@ export function EnvMembersSection({ envId }: { envId: string }) {
     );
   }, [members.data, q]);
 
-  const remove = useAction((userId: string) => adminApi.removeEnvMember(envId, userId), {
-    invalidate: [adminKeys.envMembers(envId)],
-    success: M.removed,
-  });
+  function completed(label: string) {
+    if (!access.allowed()) return;
+    setAdding(false);
+    setEditing(null);
+    void members.refetch();
+    void message.success(label);
+  }
+  const remove = useMemberRequest(access, async (userId: string, signal) => {
+    if (userId === access.actor) throw new Error();
+    const out = await adminApi.removeEnvMember(access.id, userId, signal);
+    if (out?.ok !== true) throw new Error();
+  }, () => completed(M.removed));
+  if (members.isError) return <ErrorState error={members.error} onRetry={() => void members.refetch()} />;
+  if (!members.isSuccess || members.isFetching) return <Skeleton active />;
+  const canWrite = access.write && !remove.busy;
 
   const columns: Column<EnvironmentMember>[] = [
     {
@@ -76,7 +113,7 @@ export function EnvMembersSection({ envId }: { envId: string }) {
       width: canWrite ? 168 : 64,
       render: (_, r) => {
         if (!canWrite) return null;
-        const isSelf = me.data?.user.id === r.id;
+        const isSelf = access.actor === r.id;
         return (
           <div className={s.inlineRow}>
             <RowAction disabled={isSelf} disabledReason={isSelf ? M.selfBlocked : undefined} onClick={() => setEditing(r)}>
@@ -91,7 +128,7 @@ export function EnvMembersSection({ envId }: { envId: string }) {
                 okText={C.remove}
                 cancelText={C.cancel}
                 okButtonProps={{ danger: true }}
-                onConfirm={() => void remove.mutateAsync(r.id)}
+                onConfirm={() => void remove.run(r.id)}
               >
                 <RowAction danger>{C.remove}</RowAction>
               </Popconfirm>
@@ -104,6 +141,7 @@ export function EnvMembersSection({ envId }: { envId: string }) {
 
   return (
     <>
+      {remove.error && <Notice type="error">{remove.error}</Notice>}
       <Toolbar
         search={{ value: q, onChange: setQ, placeholder: M.search }}
         updatedAt={members.dataUpdatedAt || undefined}
@@ -127,57 +165,60 @@ export function EnvMembersSection({ envId }: { envId: string }) {
       />
       {adding && (
         <AddMemberDrawer
-          envId={envId}
-          canListAccounts={canListAccounts}
+          access={access}
+          onSaved={() => completed(M.added)}
           existingIds={new Set((members.data ?? []).map((m) => m.id))}
           onClose={() => setAdding(false)}
         />
       )}
       {editing && (
-        <AdjustLevelModal envId={envId} member={editing} onClose={() => setEditing(null)} />
+        <AdjustLevelModal access={access} onSaved={() => completed(M.levelUpdated)} member={editing} onClose={() => setEditing(null)} />
       )}
     </>
   );
 }
 
 function AddMemberDrawer({
-  envId,
-  canListAccounts,
+  access,
+  onSaved,
   existingIds,
   onClose,
 }: {
-  envId: string;
-  canListAccounts: boolean;
+  access: MemberAccess;
+  onSaved: () => void;
   existingIds: Set<string>;
   onClose: () => void;
 }) {
+  const canListAccounts = access.accounts;
   const accounts = useAdminAccounts(canListAccounts);
   const [selectedUserId, setSelectedUserId] = useState<string>("");
   const [lookupInput, setLookupInput] = useState("");
   const [foundMember, setFoundMember] = useState<EnvironmentMember | null>(null);
   const [role, setRole] = useState<EnvLevelRole>("operator");
 
-  const lookup = useAction((username: string) => adminApi.lookupEnvMember(envId, username), {
-    errorToast: false,
-    onSuccess: (m) => {
-      setFoundMember(m);
-      setSelectedUserId(m.id);
-    },
-  });
+  const lookup = useMemberRequest(access, async (username: string, signal) => {
+    const result = await adminApi.lookupEnvMember(access.id, username, signal);
+    if (!result?.id || result.username !== username.toLowerCase() || result.id === access.actor || existingIds.has(result.id)) throw new Error();
+    return result;
+  }, m => {
+    setFoundMember(m);
+    setSelectedUserId(m.id);
+  }, true);
 
-  const save = useAction(() => adminApi.setEnvMember(envId, selectedUserId, role), {
-    invalidate: [adminKeys.envMembers(envId)],
-    success: M.added,
-    errorToast: false,
-    onSuccess: onClose,
-  });
+  const save = useMemberRequest(access, (_: void, signal) => saveLevel(access, selectedUserId, role, signal), onSaved);
+  function search() {
+    if (!lookupInput.trim() || save.busy || lookup.busy) return;
+    setSelectedUserId("");
+    setFoundMember(null);
+    void lookup.run(lookupInput.trim());
+  }
 
   const availableAccounts = useMemo(
     () =>
       (accounts.data ?? [])
-        .filter((a) => a.status !== "disabled" && !existingIds.has(a.id))
+        .filter((a) => a.id !== access.actor && a.status !== "disabled" && !existingIds.has(a.id))
         .map((a) => ({ value: a.id, label: `${a.name} (${a.username})` })),
-    [accounts.data, existingIds],
+    [accounts.data, existingIds, access.actor],
   );
 
   return (
@@ -186,18 +227,19 @@ function AddMemberDrawer({
       size={480}
       title={M.addTitle}
       submitText={C.save}
-      submitting={save.isPending}
+      submitting={save.busy}
       onClose={onClose}
       onSubmit={() => {
-        if (selectedUserId) save.mutate();
+        if (selectedUserId && !lookup.busy && !existingIds.has(selectedUserId)) void save.run();
       }}
     >
       <Form layout="vertical">
-        {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
-        {!!lookup.error && <Notice type="error">{errorText(lookup.error)}</Notice>}
+        {!!save.error && <Notice type="error">{save.error}</Notice>}
+        {!!lookup.error && <Notice type="error">{lookup.error}</Notice>}
         {canListAccounts ? (
           <Form.Item label={M.selectUser} required>
             <Select
+              disabled={save.busy}
               showSearch
               optionFilterProp="label"
               placeholder={M.selectUserPlaceholder}
@@ -212,11 +254,17 @@ function AddMemberDrawer({
             <div className={s.inlineRow}>
               <Input
                 value={lookupInput}
-                onChange={(e) => setLookupInput(e.target.value)}
+                disabled={save.busy}
+                onChange={e => {
+                  lookup.reset();
+                  setSelectedUserId("");
+                  setFoundMember(null);
+                  setLookupInput(e.target.value);
+                }}
                 placeholder={M.lookupPlaceholder}
-                onPressEnter={() => lookupInput.trim() && lookup.mutate(lookupInput.trim())}
+                onPressEnter={search}
               />
-              <Button loading={lookup.isPending} onClick={() => lookupInput.trim() && lookup.mutate(lookupInput.trim())}>
+              <Button loading={lookup.busy} disabled={save.busy} onClick={search}>
                 {M.lookupBtn}
               </Button>
             </div>
@@ -226,7 +274,7 @@ function AddMemberDrawer({
           </Form.Item>
         )}
         <Form.Item label={M.levelLabel} required>
-          <Radio.Group value={role} onChange={(e) => setRole(e.target.value as EnvLevelRole)}>
+          <Radio.Group disabled={save.busy} value={role} onChange={(e) => setRole(e.target.value as EnvLevelRole)}>
             {LEVEL_OPTIONS.map((lv) => (
               <div key={lv} className={s.radioItem}>
                 <Radio value={lv}>
@@ -243,21 +291,18 @@ function AddMemberDrawer({
 }
 
 function AdjustLevelModal({
-  envId,
+  access,
+  onSaved,
   member,
   onClose,
 }: {
-  envId: string;
+  access: MemberAccess;
+  onSaved: () => void;
   member: EnvironmentMember;
   onClose: () => void;
 }) {
   const [role, setRole] = useState<EnvLevelRole>(normalizeEnvRole(member.role, member.level));
-  const save = useAction(() => adminApi.setEnvMember(envId, member.id, role), {
-    invalidate: [adminKeys.envMembers(envId)],
-    success: M.levelUpdated,
-    errorToast: false,
-    onSuccess: onClose,
-  });
+  const save = useMemberRequest(access, (_: void, signal) => saveLevel(access, member.id, role, signal), onSaved);
 
   return (
     <FormModal
@@ -265,12 +310,12 @@ function AdjustLevelModal({
       width={460}
       title={M.adjustTitle(member.name)}
       submitText={C.save}
-      submitting={save.isPending}
+      submitting={save.busy}
       onClose={onClose}
-      onSubmit={() => save.mutate()}
+      onSubmit={() => void save.run()}
     >
-      {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
-      <Radio.Group value={role} onChange={(e) => setRole(e.target.value as EnvLevelRole)}>
+      {!!save.error && <Notice type="error">{save.error}</Notice>}
+      <Radio.Group disabled={save.busy} value={role} onChange={(e) => setRole(e.target.value as EnvLevelRole)}>
         {LEVEL_OPTIONS.map((lv) => (
           <div key={lv} className={s.radioItem}>
             <Radio value={lv}>

@@ -7,7 +7,7 @@ import { msg } from "@/i18n";
 import { Time } from "@/components/Display/Display";
 import { readPref, writePref } from "@/lib/prefs";
 import { Kbd } from "@/components/IconButton/IconButton";
-import { navHref, type NavGroup, type NavLeaf } from "../nav";
+import { findNav, navHref, type NavGroup, type NavLeaf } from "../nav";
 import s from "./searchPalette.module.css";
 
 const T = msg.shell.searchPanel;
@@ -23,14 +23,32 @@ export interface RecentVisit {
   path: string;
   label: string;
   at: number;
+  owner: string;
+  env: string;
 }
 
 const RECENT_KEY = "recentVisits";
 
+function historyFor(owner: string, env: string) {
+  const rows = readPref<RecentVisit[]>(RECENT_KEY, []);
+  return Array.isArray(rows) ? rows.filter(r => r?.owner === owner && r.env === env &&
+    typeof r.label === "string" && typeof r.path === "string" && Number.isFinite(r.at)) : [];
+}
+
 export function recordVisit(v: Omit<RecentVisit, "at">): void {
-  const list = readPref<RecentVisit[]>(RECENT_KEY, []).filter((r) => r.path !== v.path);
-  list.unshift({ ...v, at: Date.now() });
-  writePref(RECENT_KEY, list.slice(0, 8));
+  const rows = readPref<RecentVisit[]>(RECENT_KEY, []);
+  const prior = Array.isArray(rows) ? rows.filter(r => r?.owner === v.owner && r.path !== v.path) : [];
+  writePref(RECENT_KEY, [{ ...v, at: Date.now() }, ...prior].slice(0, 40));
+}
+
+export function recentPages(owner: string, env: string | undefined, pages: SearchablePage[]) {
+  return historyFor(owner, env ?? "").filter(r => {
+    const path = r.path.split(/[?#]/)[0];
+    const current = findNav(path);
+    if (!current || /[\\]|(?:^|\/)\.{1,2}(?:\/|$)/.test(path)) return false;
+    if (current.group.scope === "env" && (!env || !path.startsWith("/console/env/" + encodeURIComponent(env) + "/"))) return false;
+    return pages.some(p => p.group.key === current.group.key && p.item?.key === current.item?.key);
+  }).slice(0, 5);
 }
 
 function highlight(text: string, q: string): ReactNode {
@@ -55,7 +73,7 @@ interface Row {
   icon?: ReactNode;
 }
 
-export function SearchPalette({ open, onClose, pages, env }: { open: boolean; onClose: () => void; pages: SearchablePage[]; env: string | undefined }) {
+export function SearchPalette({ open, onClose, pages, env, owner }: { owner: string; open: boolean; onClose: () => void; pages: SearchablePage[]; env: string | undefined }) {
   const [q, setQ] = useState("");
   const [active, setActive] = useState(0);
   const navigate = useNavigate();
@@ -79,7 +97,7 @@ export function SearchPalette({ open, onClose, pages, env }: { open: boolean; on
       sub: alias ? T.oldName(alias) : p.item ? p.group.label : undefined,
     });
     if (!kw) {
-      const recent = readPref<RecentVisit[]>(RECENT_KEY, []).slice(0, 5);
+      const recent = recentPages(owner, env, pages);
       if (recent.length) {
         out.push({
           title: T.recent,
@@ -102,7 +120,7 @@ export function SearchPalette({ open, onClose, pages, env }: { open: boolean; on
     }
     if (rows.length) out.push({ title: T.pages, rows });
     return out;
-  }, [q, pages, env]);
+  }, [q, pages, env, owner]);
 
   const flat = sections.flatMap((sec) => sec.rows);
 

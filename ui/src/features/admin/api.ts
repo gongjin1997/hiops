@@ -1,6 +1,6 @@
 // 系统管理分组的接口（只调用 /api/v1；类型逐项对照后端 Go 处理函数编写）。
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { api, apiUrl, enc, newIdempotencyKey, type Query } from "@/lib/request/client";
+import { api, apiUrl, enc, newIdempotencyKey, request, type Query } from "@/lib/request/client";
 import { rangeToQuery } from "@/components/Toolbar/TimeRange";
 import { envRoleToLevel, normalizeEnvRole } from "./util";
 
@@ -502,12 +502,21 @@ export function useSystemEnvironment(id: string) {
   });
 }
 
-export function useEnvMembers(id: string) {
+function memberOptions(signal: AbortSignal, options: { body?: unknown; query?: Query } = {}) {
+  return { ...options, signal, expectedStatus: 200, get skipAuthRedirect() { return signal.aborted; } };
+}
+
+export function useEnvMembers(id: string, owner: string, allowed: () => boolean) {
   return useQuery({
-    queryKey: adminKeys.envMembers(id),
-    queryFn: () => api.get<EnvironmentMember[]>(`/system/environments/${enc(id)}/members`),
-    enabled: !!id,
-    placeholderData: keepPreviousData,
+    queryKey: [...adminKeys.envMembers(id), owner],
+    queryFn: async ({ signal }) => {
+      if (!allowed()) throw new Error();
+      const items = await api.get<EnvironmentMember[]>(`/system/environments/${enc(id)}/members`, memberOptions(signal));
+      if (signal.aborted || !allowed() || !Array.isArray(items) || items.some(m => !m?.id || !m.username) ||
+          new Set(items.map(m => m.id)).size !== items.length) throw new Error();
+      return items;
+    },
+    staleTime: 0, gcTime: 0, retry: false, refetchOnMount: "always",
   });
 }
 
@@ -670,17 +679,15 @@ export const adminApi = {
   createEnvironment: (body: SystemEnvironmentInput) => api.post<SystemEnvironment>("/system/environments", body),
   updateEnvironment: (id: string, body: SystemEnvironmentInput) =>
     api.patch<SystemEnvironment>(`/system/environments/${enc(id)}`, body),
-  lookupEnvMember: (envId: string, username: string) =>
-    api.get<EnvironmentMember>(`/system/environments/${enc(envId)}/members/lookup`, { query: { username } }),
-  setEnvMember: (envId: string, userId: string, role: string) => {
+  lookupEnvMember: (envId: string, username: string, signal: AbortSignal) =>
+    api.get<EnvironmentMember>(`/system/environments/${enc(envId)}/members/lookup`, memberOptions(signal, { query: { username } })),
+  setEnvMember: (envId: string, userId: string, role: string, signal: AbortSignal) => {
     const normalized = normalizeEnvRole(role);
-    return api.put<EnvironmentMember>(`/system/environments/${enc(envId)}/members/${enc(userId)}`, {
-      role: normalized,
-      level: envRoleToLevel(normalized),
-    });
+    return request<EnvironmentMember>("PUT", `/system/environments/${enc(envId)}/members/${enc(userId)}`,
+      memberOptions(signal, { body: { role: normalized, level: envRoleToLevel(normalized) } }));
   },
-  removeEnvMember: (envId: string, userId: string) =>
-    api.delete<unknown>(`/system/environments/${enc(envId)}/members/${enc(userId)}`),
+  removeEnvMember: (envId: string, userId: string, signal: AbortSignal) =>
+    api.delete<{ ok: boolean }>(`/system/environments/${enc(envId)}/members/${enc(userId)}`, memberOptions(signal)),
   settingsCommand: (
     envId: string,
     body: { action: "environment" | "app"; slug: string; name: string; description?: string; archived?: boolean; protected?: boolean; revision: number },

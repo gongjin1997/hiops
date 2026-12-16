@@ -57,9 +57,9 @@ export const admin = {
       auditor: "只读",
     } as Record<string, string>,
     levelHints: {
-      admin: "可管理环境设置、成员、资源与全部业务操作",
+      admin: "可管理环境设置与成员、查看审计日志并执行业务操作",
       operator: "可执行发布、部署与运维作业，不可修改环境设置或成员",
-      viewer: "仅可查看环境内的资源、配置、状态与审计记录",
+      viewer: "可查看环境内的业务数据，不能修改或执行操作",
     } as Record<string, string>,
   },
   opLog: {

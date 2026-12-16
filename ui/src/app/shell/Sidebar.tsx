@@ -23,39 +23,26 @@ interface VisibleGroup {
   children: { item: NavLeaf; label: string; order: number }[];
 }
 
-function flatten(nodes: NavNode[] | undefined): Map<string, NavNode> {
-  const map = new Map<string, NavNode>();
-  const walk = (list: NavNode[] | undefined) => {
-    for (const n of list ?? []) {
-      map.set(n.key, n);
-      walk(n.children);
-    }
-  };
-  walk(nodes);
-  return map;
-}
-
-/** 计算可见的菜单。服务端没有的键（新菜单、旧服务端）按权限项兜底。 */
-export function visibleNav(navItems: NavNode[] | undefined, permissions: Set<string>, knownKeys: Set<string>): VisibleGroup[] {
-  const nodes = flatten(navItems);
-  const allowed = (perms: string[] | undefined) => !perms || perms.length === 0 || perms.some((p) => permissions.has(p));
+/** 菜单须同时在当前导航和授权范围内。缺席的菜单可能已被停用。 */
+export function visibleNav(navItems: NavNode[] | undefined, permissions: Set<string>): VisibleGroup[] {
+  const nodes = new Map(navItems?.map(n => [n.key, n]));
+  const allowed = (perms: string[] | undefined) => perms?.some(p => permissions.has(p));
   const out: VisibleGroup[] = [];
   NAV.forEach((g, gi) => {
-    const gNode = nodes.get(g.backendKey);
+    const root = nodes.get(g.backendKey);
+    if (!root || root.scope !== (g.scope === "env" ? "environment" : "platform")) return;
+    const children: VisibleGroup["children"] = [];
     if (g.children) {
-      const children = g.children
-        .map((c, ci) => {
-          const n = nodes.get(c.backendKey);
-          const visible = n ? true : !knownKeys.has(c.backendKey) && allowed(c.perms);
-          return visible ? { item: c, label: n?.name || c.label, order: n?.showOrder ?? (ci + 1) * 10 } : null;
-        })
-        .filter((x): x is { item: NavLeaf; label: string; order: number } => x !== null)
-        .sort((a, b) => a.order - b.order);
-      if (children.length) out.push({ group: g, label: gNode?.name || g.label, order: gNode?.showOrder ?? (gi + 1) * 10, children });
-    } else {
-      const visible = gNode ? true : !knownKeys.has(g.backendKey) && (g.key === "home" ? permissions.size > 0 : allowed(g.perms));
-      if (visible) out.push({ group: g, label: gNode?.name || g.label, order: gNode?.showOrder ?? (gi + 1) * 10, children: [] });
+      for (const item of g.children) {
+        const n = root.children?.find(c => c.key === item.backendKey && c.scope === root.scope);
+        if (n && allowed(item.perms)) children.push({ item, label: n.name || item.label, order: n.showOrder });
+      }
+      if (!children.length) return;
+      children.sort((a, b) => a.order - b.order);
+    } else if (g.key === "home" ? ![...permissions].some(p => !p.startsWith("system.") && p.endsWith(":read")) : !allowed(g.perms)) {
+      return;
     }
+    out.push({ group: g, label: root.name || g.label, order: root.showOrder ?? (gi + 1) * 10, children });
   });
   return out.sort((a, b) => a.order - b.order);
 }
@@ -63,8 +50,7 @@ export function visibleNav(navItems: NavNode[] | undefined, permissions: Set<str
 export function Sidebar({ env, collapsed, navItems, permissions, onNavigate }: SidebarProps) {
   const { pathname } = useLocation();
   const current = findNav(pathname);
-  const knownKeys = useMemo(() => new Set(flatten(navItems).keys()), [navItems]);
-  const groups = useMemo(() => visibleNav(navItems, permissions, knownKeys), [navItems, permissions, knownKeys]);
+  const groups = useMemo(() => visibleNav(navItems, permissions), [navItems, permissions]);
   const [open, setOpen] = useState<string | null>(current?.group.key ?? null);
 
   // 进入页面时自动展开它所在的分组（手风琴：同一时间只展开一个）
