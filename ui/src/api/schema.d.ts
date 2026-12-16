@@ -1070,6 +1070,58 @@ export interface ErrorEnvelope {
   error: ErrorBody;
 }
 
+export interface ExecutionAccountPage {
+  items: ExecutionAccountView[];
+  page?: number;
+  pageSize?: number;
+  total?: number;
+}
+
+export interface ExecutionAccountView {
+  authKind?: string;
+  createdBy?: string;
+  description?: string;
+  envId?: string;
+  hasSecret?: boolean;
+  id?: string;
+  name?: string;
+  updatedAt?: string;
+  username?: string;
+}
+
+export interface ExecutionCreateRequest {
+  idempotencyKey?: string;
+  inputs?: Record<string, unknown>;
+  kind: string;
+  name?: string;
+  parentRunId?: string;
+  policy?: RunPolicy;
+  serviceName?: string;
+  sourceRef?: string;
+  steps: ExecutionCreateStep[];
+}
+
+export interface ExecutionCreateStep {
+  dependsOn?: string[];
+  executorType: string;
+  input?: Record<string, unknown>;
+  name?: string;
+  policy?: ExecutionCreateStepPolicy;
+  stepKey: string;
+}
+
+export interface ExecutionCreateStepPolicy {
+  batchSize?: number;
+  cancelOthersOnFailure?: boolean;
+  failureTolerancePercent?: number;
+  maxConcurrency?: number;
+  onFailure?: string;
+  retryCount?: number;
+  retryIntervalSeconds?: number;
+  startAfterSeconds?: number;
+  timeoutSeconds?: number;
+}
+
 export interface ExecutionRun {
   actor?: string;
   actorType?: string;
@@ -1699,6 +1751,18 @@ export interface OpsCommandParamsRequest {
   timeout?: number;
 }
 
+export interface OpsCommandRequest {
+  confirmEnvironment?: string;
+  executeUser?: string;
+  hosts: string[];
+  name?: string;
+  policy?: OpsStepPolicy;
+  scriptDigest: string;
+  scriptName?: string;
+  scriptType?: string;
+  timeout?: number;
+}
+
 export interface OpsExecutionAccount {
   authKind?: "os_user" | "password" | "ssh_key";
   description?: string;
@@ -2263,6 +2327,11 @@ export interface RunGroupRecord {
   members?: RunGroupMember[];
   name?: string;
   updatedAt?: string;
+}
+
+export interface RunPolicy {
+  maxErrorCount?: number;
+  overallTimeoutSeconds?: number;
 }
 
 export interface RunPrecheckRequest {
