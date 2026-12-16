@@ -28,8 +28,12 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 	admin := loginProjectionUser(t, handler, "admin")
 	operator := grantProjectionUser(t, handler, admin, "main", "library-operator", "operator")
 	user := loginProjectionUser(t, handler, operator.Username)
+	manager := grantProjectionUser(t, handler, admin, "main", "library-manager", "admin")
+	writerSession := loginProjectionUser(t, handler, manager.Username)
+	viewer := grantProjectionUser(t, handler, admin, "main", "library-reader", "viewer")
+	reader := loginProjectionUser(t, handler, viewer.Username)
 	peer := createProjectionEnvironment(t, handler, admin, "权限对照环境")
-	identityRequest(t, handler, "PUT", testSystemEnvironments+"/"+peer+"/members/"+operator.ID, httpx.PortalInput{"role": "operator"}, admin, 200, nil)
+	identityRequest(t, handler, "PUT", testSystemEnvironments+"/"+peer+"/members/"+manager.ID, httpx.PortalInput{"role": "admin"}, admin, 200, nil)
 
 	const library = httpx.LegacyPrefix + "/api/v1/system/environments/main/delivery-files"
 	const name = "main/check.json"
@@ -70,7 +74,7 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 		}
 		return httpx.PortalText(result, "code")
 	}
-	transfer := func(folder, filename, raw string, want int) {
+	transfer := func(cookie *http.Cookie, folder, filename, raw string, want int) {
 		t.Helper()
 		var data bytes.Buffer
 		form := multipart.NewWriter(&data)
@@ -89,7 +93,7 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 		if err = form.Close(); err != nil {
 			t.Fatal(err)
 		}
-		out := request("POST", software.TransferPrefix+"upLoadFile", user, &data, map[string]string{"Content-Type": form.FormDataContentType()})
+		out := request("POST", software.TransferPrefix+"upLoadFile", cookie, &data, map[string]string{"Content-Type": form.FormDataContentType()})
 		if out.Code != want || want == 200 && legacyCode(out) != "200" {
 			t.Fatalf("legacy upload %d %s want %d", out.Code, out.Body, want)
 		}
@@ -104,8 +108,8 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 	const oldFilePayload = `{"tagerFilePath":"/delivery/main/check.json"}`
 	const oldPreviewPayload = `{"bucketName":"delivery","path":"main/check.json"}`
 
-	put(content, document, user, "", "*", 204)
-	put(library+"/content?key=main/old-check.json", strings.NewReplacer("\"check\"", "\"old-check\"", "受保护拨测脚本", "旧入口拨测脚本").Replace(document), user, "", "*", 204)
+	put(content, document, writerSession, "", "*", 204)
+	put(library+"/content?key=main/old-check.json", strings.NewReplacer("\"check\"", "\"old-check\"", "受保护拨测脚本", "旧入口拨测脚本").Replace(document), writerSession, "", "*", 204)
 	if legacyCode(read("GET", oldList, user, "", 200)) != "200" {
 		t.Fatal("default directory grant")
 	}
@@ -136,9 +140,16 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 	if response := read("POST", oldImport, user, oldImportPayload, 200); legacyCode(response) != "200" {
 		t.Fatal(response.Body.String())
 	}
-	transfer("/delivery/main", "copy.json", document, 200)
+	transfer(user, "/ordinary", "copy.json", document, 200)
+	transfer(writerSession, "/delivery/main", "copy.json", document, 200)
+	for _, session := range []*http.Cookie{user, reader} {
+		transfer(session, "/delivery/main", "copy.json", "denied", 403)
+	}
+	if got := read("GET", library+"/content?key=main/copy.json", user, "", 200).Body.String(); got != document {
+		t.Fatal("denied transfer changed native file")
+	}
 	etag := read("GET", content, user, "", 200).Header().Get("ETag")
-	put(content, document+" ", user, etag, "", 204)
+	put(content, document+" ", writerSession, etag, "", 204)
 	etag = read("GET", content, user, "", 200).Header().Get("ETag")
 
 	// Revoking environment membership mid-stream prevents commit on the revoked environment.
@@ -146,7 +157,7 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 	body := &libraryPausedBody{Reader: pipe, entered: make(chan struct{})}
 	finished := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
-		finished <- request("PUT", content, user, body, map[string]string{"If-Match": etag, "X-File-Size": "11"})
+		finished <- request("PUT", content, writerSession, body, map[string]string{"If-Match": etag, "X-File-Size": "11"})
 	}()
 	select {
 	case <-body.entered:
@@ -157,7 +168,7 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 		_ = writer.Close()
 		t.Fatal("upload did not start staging")
 	}
-	identityRequest(t, handler, "DELETE", testSystemEnvironments+"/main/members/"+operator.ID, nil, admin, 200, nil)
+	identityRequest(t, handler, "DELETE", testSystemEnvironments+"/main/members/"+manager.ID, nil, admin, 200, nil)
 	_, _ = io.WriteString(writer, "new content")
 	_ = writer.Close()
 	select {
@@ -172,15 +183,15 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 		t.Fatal("protected bytes changed")
 	}
 	peerFile := testSystemEnvironments + "/" + peer + "/delivery-files/content?key=" + url.QueryEscape(name)
-	put(peerFile, "other environment", user, "", "*", 204)
-	read("GET", library, user, "", 404)
-	read("GET", peerFile, user, "", 200)
-	if got := read("POST", oldRead, user, oldFilePayload, 200).Body.String(); got != "other environment" {
+	put(peerFile, "other environment", writerSession, "", "*", 204)
+	read("GET", library, writerSession, "", 404)
+	read("GET", peerFile, writerSession, "", 200)
+	if got := read("POST", oldRead, writerSession, oldFilePayload, 200).Body.String(); got != "other environment" {
 		t.Fatal("legacy read after membership removal did not use the remaining environment", got)
 	}
-	// Re-grant operator on main and verify authorized delete succeeds.
-	identityRequest(t, handler, "PUT", testSystemEnvironments+"/main/members/"+operator.ID, httpx.PortalInput{"role": "operator"}, admin, 200, nil)
-	if out := request("DELETE", content, user, nil, map[string]string{"If-Match": etag}); out.Code != 204 {
+	// Re-grant manager on main and verify authorized delete succeeds.
+	identityRequest(t, handler, "PUT", testSystemEnvironments+"/main/members/"+manager.ID, httpx.PortalInput{"role": "admin"}, admin, 200, nil)
+	if out := request("DELETE", content, writerSession, nil, map[string]string{"If-Match": etag}); out.Code != 204 {
 		t.Fatal("authorized delete", out.Code, out.Body)
 	}
 	_ = contract.SyncPrefix

@@ -14,6 +14,7 @@ import { findNav } from "../nav";
 import p from "./envSwitcher.module.css";
 
 const T = msg.shell;
+export const FilesTarget = createContext<string | undefined>(undefined);
 export const MemberTarget = createContext<string | undefined>(undefined);
 
 /** 环境类型标签：只标生产、预发布、开发；“自定义”不带信息，不显示（2026-12-12 改）。 */
@@ -25,6 +26,7 @@ export function EnvClassTag({ cls }: { cls: string }) {
 
 export function EnvSwitcher({ env, platform, canManage }: { env: string | undefined; platform: boolean; canManage: boolean }) {
   const target = useContext(MemberTarget);
+  const files = useContext(FilesTarget);
   const environments = useEnvironments();
   const data = environments.isSuccess ? environments.data : undefined;
   const [open, setOpen] = useState(false);
@@ -140,6 +142,13 @@ export function EnvSwitcher({ env, platform, canManage }: { env: string | undefi
       </div>
       <div className={p.foot}>
         <span className={p.footText}>{platform || !where ? T.envPanel.goHome : T.envPanel.stayHere(where)}</span>
+        {!platform && current && files === current.id && !canManage && (
+          <a className="hi-link" href={`/console/admin/environments/${enc(files)}/files`} onClick={ev => {
+            ev.preventDefault();
+            dismiss();
+            navigate(`/console/admin/environments/${enc(files)}/files`);
+          }}>{msg.admin.env.sections.files}</a>
+        )}
         {!platform && current && target === current.id && !canManage && (
           <a className="hi-link" href={`/console/admin/environments/${enc(target)}/members`} onClick={ev => {
             ev.preventDefault();

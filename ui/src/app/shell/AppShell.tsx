@@ -10,7 +10,7 @@ import { normalizeEnvClass, useEnvId, useEnvironments } from "@/lib/env";
 import { readPref, writePref } from "@/lib/prefs";
 import { api, enc, setUnauthenticatedHandler } from "@/lib/request/client";
 import { allPages, findNav, navHref } from "../nav";
-import { MemberTarget } from "./EnvSwitcher";
+import { FilesTarget, MemberTarget } from "./EnvSwitcher";
 import { Header } from "./Header";
 import { PageMetaProvider, usePageMeta, type Crumb } from "@/lib/page/meta";
 import { recordVisit, SearchPalette } from "./SearchPalette";
@@ -183,18 +183,21 @@ function ShellInner({ scope, memberEnv }: { scope: ShellScope; memberEnv?: strin
   return (
     <div className={collapsed ? s.collapsed : undefined}>
       <MemberTarget.Provider value={currentEnv && !permissions.has("system.environment:read") && granted?.envPermissions?.includes("env.member:write") && permissions.has("env.member:write") ? env : undefined}>
-        <Header
-          crumbs={crumbs}
-          homeHref={homeHref}
-          env={env}
-          platform={platform}
-          production={production}
-          user={me.data?.user}
-          canManageEnvs={searchable.some(p => p.key === "admin.environments")}
-          onToggleNav={toggleNav}
-          onOpenSearch={() => setSearchOpen(true)}
-          narrow={narrow}
-        />
+        <FilesTarget.Provider value={currentEnv && granted?.envPermissions?.includes("env.settings:write") &&
+          permissions.has("env.settings:write") ? env : undefined}>
+          <Header
+            crumbs={crumbs}
+            homeHref={homeHref}
+            env={env}
+            platform={platform}
+            production={production}
+            user={me.data?.user}
+            canManageEnvs={searchable.some(p => p.key === "admin.environments")}
+            onToggleNav={toggleNav}
+            onOpenSearch={() => setSearchOpen(true)}
+            narrow={narrow}
+          />
+        </FilesTarget.Provider>
       </MemberTarget.Provider>
       {routerNav.state === "loading" && <div className={s.progress} role="progressbar" aria-label={msg.common.loading} />}
       {narrow ? (

@@ -49,8 +49,8 @@ func (s *Service) registerDeliveryFiles(mux *http.ServeMux) {
 	const endpoint = "/system/environments/{env}/delivery-files"
 	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: endpoint, Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "env"}, s.listDeliveryFiles)
 	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: endpoint + "/content", Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "env"}, s.downloadDeliveryFile)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "PUT", Pattern: endpoint + "/content", Permission: perm.PermDeliveryProjectWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env"}, s.writeDeliveryFile)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "DELETE", Pattern: endpoint + "/content", Permission: perm.PermDeliveryProjectWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env"}, s.writeDeliveryFile)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "PUT", Pattern: endpoint + "/content", Permission: perm.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env"}, s.writeDeliveryFile)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "DELETE", Pattern: endpoint + "/content", Permission: perm.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env"}, s.writeDeliveryFile)
 }
 
 func deliveryMemberRole(ctx context.Context, db interface {
@@ -64,13 +64,55 @@ func deliveryMemberRole(ctx context.Context, db interface {
 	return role, err
 }
 
-func deliveryFileCanWrite(role string) bool { return role == "operator" || role == "admin" }
+// File management has its own permission. Neither a project write grant
+// nor a role in the session's previously selected environment is sufficient.
+func deliveryFileCanWrite(r *http.Request, q iam.AuthzQueryer, env, actor string) (bool, error) {
+	if _, err := r.Cookie(httpx.SessionCookieName); err != nil {
+		return false, nil
+	}
+	if kind := histore.SubjectTypeFromContext(r.Context()); kind != "" && kind != histore.SubjectTypeUser {
+		return false, nil
+	}
+	d, err := iam.Evaluate(r.Context(), q, iam.AuthzRequest{SubjectType: perm.SubjectUser, SubjectID: actor, Permission: perm.PermEnvSettingsWrite, ScopeType: perm.ScopeEnvironment, EnvID: env})
+	return d.Allowed, err
+}
+
+// The body may have taken minutes to arrive. Recheck the original session
+// and lock the current membership after acquiring the environment lock.
+func lockDeliveryFileWriter(r *http.Request, tx *sql.Tx, env, actor string) error {
+	ctx := r.Context()
+	if err := histore.LockReleaseProject(ctx, tx, env); err != nil {
+		return err
+	}
+	_, admin, err := iam.LockLocalSession(r, tx, actor, false)
+	if err != nil {
+		return err
+	}
+	if !admin {
+		var one int
+		err = tx.QueryRowContext(ctx, `SELECT 1 FROM iam_memberships WHERE project_id=$1 AND user_id=$2 FOR SHARE`, env, actor).Scan(&one)
+		if errors.Is(err, sql.ErrNoRows) {
+			return &httpx.ReleaseError{Status: 404, Message: "环境不存在或尚未授权"}
+		}
+		if err != nil {
+			return err
+		}
+	}
+	allowed, err := deliveryFileCanWrite(r, tx, env, actor)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return &httpx.ReleaseError{Status: 403, Message: "当前环境角色无权修改交付文件"}
+	}
+	return nil
+}
 
 func (s *Service) deliveryFileLocation(w http.ResponseWriter, r *http.Request, actor httpx.Actor, change bool) (deliveryFileLocation, bool) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	ctx, env := r.Context(), r.PathValue("env")
 	scope := deliveryFileLocation{env: env, mode: "unavailable"}
-	role, err := deliveryMemberRole(ctx, s.DB, env, actor.ID, "")
+	_, err := deliveryMemberRole(ctx, s.DB, env, actor.ID, "")
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "环境不存在或尚未授权")
 		return scope, false
@@ -79,9 +121,16 @@ func (s *Service) deliveryFileLocation(w http.ResponseWriter, r *http.Request, a
 		httpx.InternalError(w, err)
 		return scope, false
 	}
-	if change && !deliveryFileCanWrite(role) {
-		httpx.Fail(w, http.StatusForbidden, "当前环境角色无权修改交付文件")
-		return scope, false
+	if change {
+		allowed, err := deliveryFileCanWrite(r, s.DB, env, actor.ID)
+		if err != nil {
+			httpx.InternalError(w, err)
+			return scope, false
+		}
+		if !allowed {
+			httpx.Fail(w, http.StatusForbidden, "当前环境角色无权修改交付文件")
+			return scope, false
+		}
 	}
 	options := s.Delivery
 	scope.db, scope.app = s.DB, s.LegacyAppID()
@@ -116,17 +165,17 @@ func (s *Service) deliveryFileLocation(w http.ResponseWriter, r *http.Request, a
 	return scope, true
 }
 
-func recheckDeliveryReader(w http.ResponseWriter, ctx context.Context, tx *sql.Tx, env, actor string) (string, bool) {
-	role, err := deliveryMemberRole(ctx, tx, env, actor, "")
+func recheckDeliveryReader(w http.ResponseWriter, ctx context.Context, tx *sql.Tx, env, actor string) bool {
+	_, err := deliveryMemberRole(ctx, tx, env, actor, "")
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "环境不存在或尚未授权")
-		return "", false
+		return false
 	}
 	if err != nil {
 		httpx.InternalError(w, err)
-		return "", false
+		return false
 	}
-	return role, true
+	return true
 }
 
 func validDeliveryFileKey(key string, directory bool) bool {
@@ -180,8 +229,12 @@ func (s *Service) listDeliveryFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	role, ok := recheckDeliveryReader(w, ctx, tx, library.env, actor.ID)
-	if !ok {
+	if !recheckDeliveryReader(w, ctx, tx, library.env, actor.ID) {
+		return
+	}
+	canWrite, err := deliveryFileCanWrite(r, tx, library.env, actor.ID)
+	if err != nil {
+		httpx.InternalError(w, err)
 		return
 	}
 	items, err := library.store.WithTx(tx).ListDirectory(ctx, "", prefix)
@@ -196,7 +249,7 @@ func (s *Service) listDeliveryFiles(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, httpx.PortalInput{"mode": "native", "source": library.source, "canWrite": deliveryFileCanWrite(role),
+	httpx.WriteJSON(w, http.StatusOK, httpx.PortalInput{"mode": "native", "source": library.source, "canWrite": canWrite,
 		"prefix": prefix, "entries": result, "page": page, "hasMore": end < len(items), "maxBytes": objectstore.NativeMaxSize})
 }
 
@@ -254,7 +307,7 @@ func (s *Service) downloadDeliveryFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if _, ok := recheckDeliveryReader(w, ctx, tx, library.env, actor.ID); !ok {
+	if !recheckDeliveryReader(w, ctx, tx, library.env, actor.ID) {
 		return
 	}
 	var digest string
@@ -350,25 +403,8 @@ func (s *Service) writeDeliveryFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if _, _, err = iam.LockLocalSession(r, tx, actor.ID, false); err != nil {
+	if err = lockDeliveryFileWriter(r, tx, library.env, actor.ID); err != nil {
 		httpx.ChangeHTTP(w, err)
-		return
-	}
-	if err = histore.LockReleaseProject(ctx, tx, library.env); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	role, err := deliveryMemberRole(ctx, tx, library.env, actor.ID, " FOR SHARE OF u")
-	if errors.Is(err, sql.ErrNoRows) {
-		httpx.Fail(w, http.StatusNotFound, "环境不存在或尚未授权")
-		return
-	}
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if !deliveryFileCanWrite(role) {
-		httpx.Fail(w, http.StatusForbidden, "当前环境角色无权修改交付文件")
 		return
 	}
 	filename := deliveryFileRoot + key

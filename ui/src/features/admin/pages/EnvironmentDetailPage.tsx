@@ -15,6 +15,8 @@ import { usePageCrumbs } from "@/lib/page/meta";
 import { enc } from "@/lib/request/client";
 import { useEnvIntegration, useSystemEnvironment, type SystemEnvironment } from "../api";
 import { EnvApiCallSection, EnvDeliveryFilesSection, EnvK8sSection, clusterStatus } from "../sections/EnvApiK8sFilesSection";
+import { useFilesAccess, type FilesAccess } from "../deliveryFiles/access";
+import Files from "../deliveryFiles/messages.json";
 import { useClusterAccess, useClusterQuery, type ClusterAccess } from "../cluster/access";
 import { cluster as KC } from "../integrationMessages.json";
 import { EnvDatabaseSection, type DatabaseAccess } from "../sections/EnvDatabaseSection";
@@ -46,6 +48,24 @@ const SECTIONS = [
 ] as const;
 
 type EnvSection = (typeof SECTIONS)[number];
+
+export function EnvironmentFilesPage() {
+  const { id = "" } = useParams();
+  const { access, loading, failure } = useFilesAccess(id);
+  if (loading) return <PageCard><Skeleton active /></PageCard>;
+  if (failure) return <PageCard><ErrorState error={null} onRetry={() => void failure.refetch()} /></PageCard>;
+  if (!access) return <PageCard><ForbiddenState description={Files.denied} /></PageCard>;
+  return access.platform ? <EnvironmentDetailPage key={access.key} files={access} /> :
+    <MemberFiles key={access.key} access={access} />;
+}
+
+function MemberFiles({ access }: { access: FilesAccess }) {
+  usePageCrumbs([{ label: access.name ?? access.id }, { label: E.sections.files }]);
+  return <PageCard>
+    <CardHead title={access.name ?? access.id} />
+    <EnvDeliveryFilesSection access={access} />
+  </PageCard>;
+}
 
 export function EnvironmentClusterPage() {
   const { id = "" } = useParams();
@@ -128,7 +148,8 @@ export function EnvironmentStoragePage() {
   );
 }
 
-export function EnvironmentDetailPage({ database, storage, directories, clusterPage }: {
+export function EnvironmentDetailPage({ database, storage, directories, clusterPage, files }: {
+  files?: FilesAccess;
   clusterPage?: ClusterProps;
   database?: DatabaseAccess; storage?: StorageAccess | null; directories?: ReactNode;
 }) {
@@ -139,7 +160,7 @@ export function EnvironmentDetailPage({ database, storage, directories, clusterP
   const cluster = clusterPage?.query ?? overview;
   const settings = usePermissions(id);
   const known = SECTIONS.includes(section as EnvSection);
-  const sec = clusterPage ? "k8s" : database ? "database-connections" : section as EnvSection;
+  const sec = files ? "files" : clusterPage ? "k8s" : database ? "database-connections" : section as EnvSection;
 
   usePageCrumbs([
     env && { label: env.name, to: `/console/admin/environments/${enc(env.id)}/basic` },
@@ -147,6 +168,7 @@ export function EnvironmentDetailPage({ database, storage, directories, clusterP
   ]);
 
   if (!known) return <NotFound />;
+  if (files && env && env.id !== id) return <PageCard><ForbiddenState description={Files.denied} /></PageCard>;
   if (clusterPage && env && env.id !== id) return <PageCard><ForbiddenState description={KC.denied} /></PageCard>;
   if (envQuery.isLoading) return <PageCard><div className={s.section}><Skeleton active /></div></PageCard>;
   if (envQuery.error || !env) return <PageCard><ErrorState error={envQuery.error} onRetry={() => void envQuery.refetch()} /></PageCard>;
@@ -212,7 +234,7 @@ export function EnvironmentDetailPage({ database, storage, directories, clusterP
         {database && env.id === id && <EnvDatabaseSection env={env} access={database} />}
         {sec === "apicall" && <EnvApiCallSection envId={env.id} />}
         {sec === "k8s" && clusterPage && <EnvK8sSection {...clusterPage} />}
-        {sec === "files" && <EnvDeliveryFilesSection envId={env.id} />}
+        {sec === "files" && files && <EnvDeliveryFilesSection access={files} />}
       </Pane>
     </SplitCard>
   );

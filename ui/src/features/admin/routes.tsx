@@ -1,7 +1,7 @@
 // 系统管理分组的路由（DESIGN.md 2.3、2.8、7.7、7.10、7.17）：/console/admin/…，平台级页面。
 import { Navigate, Route, Routes, useMatch } from "react-router";
 import { NotFound, RequirePerm } from "@/components/Guard/Guard";
-import { EnvironmentClusterPage, EnvironmentDatabasePage, EnvironmentDetailPage, EnvironmentStoragePage } from "./pages/EnvironmentDetailPage";
+import { EnvironmentClusterPage, EnvironmentFilesPage, EnvironmentDatabasePage, EnvironmentDetailPage, EnvironmentStoragePage } from "./pages/EnvironmentDetailPage";
 import { MembersEntry } from "./sections/EnvMembersSection";
 import { EnvironmentsPage } from "./pages/EnvironmentsPage";
 import { IntegrationsPage } from "./pages/IntegrationsPage";
@@ -26,6 +26,7 @@ export function Component() {
         element={<RequirePerm any={["system.environment:read"]}><EnvironmentDetailPage /></RequirePerm>}
       />
       <Route path="environments/:id/storage" element={<EnvironmentStoragePage />} />
+      <Route path="environments/:id/files" element={<EnvironmentFilesPage />} />
       <Route path="environments/:id/k8s" element={<EnvironmentClusterPage />} />
       <Route path="environments/:id/database-connections" element={<EnvironmentDatabasePage />} />
       <Route

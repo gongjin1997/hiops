@@ -2,6 +2,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, apiUrl, enc, newIdempotencyKey, request, type Query } from "@/lib/request/client";
 import { rangeToQuery } from "@/components/Toolbar/TimeRange";
+import { directory } from "./deliveryFiles/model";
 import { envRoleToLevel, normalizeEnvRole } from "./util";
 
 /** 统一审计记录（internal/audit UnifiedAuditEntry）。操作日志与环境审计共用。 */
@@ -553,12 +554,19 @@ export function useEnvApiCallRules(id: string) {
   });
 }
 
-export function useEnvDeliveryFiles(id: string, prefix: string, page = 1) {
+export async function readDeliveryFiles(id: string, prefix: string, page: number, signal: AbortSignal) {
+  const data = await api.get<DeliveryFilesView>(`/system/environments/${enc(id)}/delivery-files`, {
+    query: { prefix, page }, expectedStatus: 200, signal, headers: { "Cache-Control": "no-store" },
+    get skipAuthRedirect() { return signal.aborted; },
+  });
+  return directory(data, id, prefix, page);
+}
+
+export function useEnvDeliveryFiles(id: string, prefix: string, page: number, scope: string) {
   return useQuery({
-    queryKey: adminKeys.envFiles(id, prefix, page),
-    queryFn: () => api.get<DeliveryFilesView>(`/system/environments/${enc(id)}/delivery-files`, { query: { prefix, page } }),
-    enabled: !!id,
-    placeholderData: keepPreviousData,
+    queryKey: [...adminKeys.envFiles(id, prefix, page), scope],
+    queryFn: ({ signal }) => readDeliveryFiles(id, prefix, page, signal),
+    enabled: !!id && !!scope, staleTime: 0, gcTime: 0, retry: false, refetchOnWindowFocus: false,
   });
 }
 
@@ -709,21 +717,21 @@ export const adminApi = {
     api.put<APICallRule>(`/environments/${enc(envId)}/api-call-rules/${enc(ruleId)}`, body),
   deleteApiCallRule: (envId: string, ruleId: string) =>
     api.delete<unknown>(`/environments/${enc(envId)}/api-call-rules/${enc(ruleId)}`),
-  uploadDeliveryFile: (envId: string, key: string, file: File) =>
+  uploadDeliveryFile: (envId: string, key: string, file: File, signal: AbortSignal) =>
     api.put<void>(`/system/environments/${enc(envId)}/delivery-files/content`, file, {
-      query: { key },
+      query: { key }, signal, expectedStatus: 204, get skipAuthRedirect() { return signal.aborted; },
       ifNoneMatch: "*",
       headers: { "X-File-Size": String(file.size) },
     }),
-  replaceDeliveryFile: (envId: string, key: string, sha256: string, file: File) =>
+  replaceDeliveryFile: (envId: string, key: string, sha256: string, file: File, signal: AbortSignal) =>
     api.put<void>(`/system/environments/${enc(envId)}/delivery-files/content`, file, {
-      query: { key },
+      query: { key }, signal, expectedStatus: 204, get skipAuthRedirect() { return signal.aborted; },
       ifMatch: `"${sha256}"`,
       headers: { "X-File-Size": String(file.size) },
     }),
-  deleteDeliveryFile: (envId: string, key: string, sha256: string) =>
+  deleteDeliveryFile: (envId: string, key: string, sha256: string, signal: AbortSignal) =>
     api.delete<void>(`/system/environments/${enc(envId)}/delivery-files/content`, {
-      query: { key },
+      query: { key }, signal, expectedStatus: 204, get skipAuthRedirect() { return signal.aborted; },
       ifMatch: `"${sha256}"`,
     }),
   createAccount: (body: { username: string; name: string; email?: string; isAdmin: boolean }) =>

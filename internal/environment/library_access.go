@@ -15,7 +15,18 @@ func (s *Service) AuthorizeLibraryTransfer(r *http.Request, tx *sql.Tx, filename
 	if !s.Delivery.Storage.IsNative() || !strings.HasPrefix(filename, deliveryFileRoot) {
 		return true, nil
 	}
-	return s.AuthorizeLegacyAccess(r, tx, write)
+	if !write {
+		return s.AuthorizeLegacyAccess(r, tx, false)
+	}
+	// The legacy transfer writes the same native object as /delivery-files.
+	// Only this write is a settings operation. Model imports retain the
+	// business authorization in AuthorizeLegacyAccess.
+	err := lockDeliveryFileWriter(r, tx, s.LegacyProject(), r.Header.Get("userid"))
+	var denied *httpx.ReleaseError
+	if errors.As(err, &denied) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func (s *Service) AuthorizeLegacyAccess(r *http.Request, tx *sql.Tx, write bool) (bool, error) {
@@ -38,7 +49,7 @@ func (s *Service) AuthorizeLegacyAccess(r *http.Request, tx *sql.Tx, write bool)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
-	if err != nil || write && !deliveryFileCanWrite(role) {
+	if err != nil || write && role != "operator" && role != "admin" {
 		return false, err
 	}
 	return true, nil

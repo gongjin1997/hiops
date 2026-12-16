@@ -794,7 +794,9 @@ func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {
 		return environment.ID
 	}
 	first, second := adminAdd("文件库第一环境"), adminAdd("文件库第二环境")
-	writerUser := grantProjectionUser(t, handler, admin, first, "files-writer", "operator")
+	writerUser := grantProjectionUser(t, handler, admin, first, "files-writer", "admin")
+	operatorUser := grantProjectionUser(t, handler, admin, first, "files-operator", "operator")
+	operator := loginProjectionUser(t, handler, operatorUser.Username)
 	viewerUser := grantProjectionUser(t, handler, admin, first, "files-viewer", "viewer")
 	writer, viewer := loginProjectionUser(t, handler, writerUser.Username), loginProjectionUser(t, handler, viewerUser.Username)
 	var session environmentView
@@ -870,36 +872,54 @@ func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {
 	if err := json.Unmarshal(raw, &directory); err != nil || !directory.CanWrite || len(directory.Entries) != 1 ||
 		directory.Entries[0].Key != key || directory.Entries[0].Size != int64(len(initial)) ||
 		directory.Entries[0].SHA256 != strings.Trim(firstVersion, `"`) {
-		t.Fatalf("operator directory %s (%v)", raw, err)
+		t.Fatalf("manager directory %s (%v)", raw, err)
 	}
-	r, w := io.Pipe()
-	started := make(chan struct{})
-	blocked := &pausedDeliveryReader{Reader: r, started: started}
-	response := make(chan *httptest.ResponseRecorder, 1)
-	go func() {
-		req := httptest.NewRequest("PUT", file, blocked)
-		req.Header.Set("If-Match", firstVersion)
-		req.ContentLength = 9
-		req.AddCookie(writer)
-		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, req)
-		response <- rec
-	}()
-	select {
-	case <-started:
-	case <-time.After(5 * time.Second):
+	for _, prefix := range []string{"", httpx.LegacyPrefix} {
+		base := prefix + strings.TrimPrefix(firstPath, httpx.LegacyPrefix)
+		for _, session := range []*http.Cookie{operator, viewer} {
+			raw, _ := expect("GET", base, session, nil, "", "", 200)
+			if err := json.Unmarshal(raw, &directory); err != nil || directory.CanWrite {
+				t.Fatalf("unexpected write access %s (%v)", raw, err)
+			}
+			target := item(base, key)
+			expect("GET", target, session, nil, "", "", 200)
+			expect("PUT", target, session, initial, firstVersion, "", 403)
+			expect("DELETE", target, session, nil, firstVersion, "", 403)
+		}
+	}
+	for _, change := range []struct {
+		role   string
+		status int
+	}{{"viewer", 403}, {"operator", 403}, {"", 404}} {
+		r, w := io.Pipe()
+		started := make(chan struct{})
+		blocked := &pausedDeliveryReader{Reader: r, started: started}
+		response := make(chan *httptest.ResponseRecorder, 1)
+		go func() {
+			req := httptest.NewRequest("PUT", file, blocked)
+			req.Header.Set("If-Match", firstVersion)
+			req.ContentLength = 9
+			req.AddCookie(writer)
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			response <- rec
+		}()
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			_ = w.Close()
+			t.Fatal("upload did not reach the byte stream")
+		}
+		setTestEnvRole(t, db, first, writerUser.ID, change.role)
+		if _, err := w.Write([]byte("new bytes")); err != nil {
+			t.Fatal(err)
+		}
 		_ = w.Close()
-		t.Fatal("upload did not reach the byte stream")
+		if reply := <-response; reply.Code != change.status {
+			t.Fatalf("upload after role change to %q returned %d: %s", change.role, reply.Code, reply.Body)
+		}
+		setTestEnvRole(t, db, first, writerUser.ID, "admin")
 	}
-	setTestEnvRole(t, db, first, writerUser.ID, "viewer")
-	if _, err := w.Write([]byte("new bytes")); err != nil {
-		t.Fatal(err)
-	}
-	_ = w.Close()
-	if reply := <-response; reply.Code != 403 {
-		t.Fatalf("revoked upload completed %d: %s", reply.Code, reply.Body)
-	}
-	setTestEnvRole(t, db, first, writerUser.ID, "operator")
 	req := httptest.NewRequest("PUT", file, strings.NewReader("truncated"))
 	req.Header.Set("If-Match", firstVersion)
 	req.ContentLength = 99

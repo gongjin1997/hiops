@@ -34,6 +34,14 @@ import {
 import { formatBytes, integrationTone } from "../util";
 import s from "../admin.module.css";
 
+import { useQueryClient } from "@tanstack/react-query";
+import { ConfirmProvider } from "@/components/Overlay/Confirm";
+import { isApiError } from "@/lib/request/errors";
+import type { FilesAccess } from "../deliveryFiles/access";
+import { ancestors, fingerprint, type Directory, type Position } from "../deliveryFiles/model";
+import { useChange } from "../deliveryFiles/useChange";
+import Files from "../deliveryFiles/messages.json";
+
 const A = msg.admin.env.apicall;
 const K = msg.admin.env.k8s;
 const F = msg.admin.env.files;
@@ -446,261 +454,125 @@ function ClusterForm({ data, action }: { data: IntegrationView; action: ReturnTy
   );
 }
 
-export function EnvDeliveryFilesSection({ envId }: { envId: string }) {
-  const confirm = useConfirm();
-  const [prefix, setPrefix] = useState("");
-  const [page, setPage] = useState(1);
-  const [uploading, setUploading] = useState(false);
-  const [replacing, setReplacing] = useState<DeliveryFileEntry | null>(null);
-  const files = useEnvDeliveryFiles(envId, prefix, page);
-
-  const del = useAction((entry: DeliveryFileEntry) => adminApi.deleteDeliveryFile(envId, entry.key, entry.sha256 ?? ""), {
-    invalidate: [adminKeys.envFiles(envId, prefix, page)],
-    success: F.deleted,
-  });
-
-  const data = files.data;
-  if (data && data.mode !== "native") {
-    return (
-      <div className={s.section}>
-        <h3 className={s.sectionTitle}>{F.title}</h3>
-        <Notice type="info">{data.mode === "external" ? F.externalMode(data.source) : F.unavailableMode}</Notice>
-      </div>
-    );
-  }
-
-  const segments = prefix ? prefix.replace(/\/$/, "").split("/") : [];
-  const entries = data?.entries ?? [];
-
-  const columns: Column<DeliveryFileEntry>[] = [
-    {
-      key: "key",
-      title: F.cols.name,
-      render: (_, r) => {
-        const display = r.key.startsWith(prefix) ? r.key.slice(prefix.length) : r.key;
-        if (r.folder) {
-          return (
-            <button type="button" className={s.crumbBtn} onClick={() => { setPrefix(r.key); setPage(1); }}>
-              <Folder size={14} aria-hidden /> {display}
-            </button>
-          );
-        }
-        return <Mono>{display}</Mono>;
-      },
-    },
-    { key: "size", title: F.cols.size, width: 112, align: "right", render: (_, r) => (r.folder ? msg.common.empty : formatBytes(r.size)) },
-    { key: "mod", title: F.cols.modified, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.modified} /> },
-    {
-      key: "sha",
-      title: F.cols.sha,
-      width: 120,
-      render: (_, r) => (r.sha256 ? <Mono>{r.sha256.slice(0, 12)}</Mono> : msg.common.empty),
-    },
-    {
-      key: "ops",
-      title: F.cols.actions,
-      width: 176,
-      render: (_, r) =>
-        r.folder ? null : (
-          <div className={s.inlineRow}>
-            <a href={deliveryFileDownloadUrl(envId, r.key)} download>
-              <RowAction>{F.download}</RowAction>
-            </a>
-            {data?.canWrite && (
-              <RowActions
-                actions={[
-                  { key: "replace", label: F.replace, onClick: () => setReplacing(r) },
-                  {
-                    key: "del",
-                    label: C.delete,
-                    danger: true,
-                    onClick: () =>
-                      void confirm({
-                        title: F.deleteTitle(r.key),
-                        content: F.deleteBody,
-                        okText: C.delete,
-                        danger: true,
-                        typeToConfirm: r.key.split("/").pop() || r.key,
-                        onOk: () => del.mutateAsync(r),
-                      }),
-                  },
-                ]}
-              />
-            )}
-          </div>
-        ),
-    },
-  ];
-
-  return (
-    <>
-      <Toolbar
-        updatedAt={files.dataUpdatedAt || undefined}
-        onRefresh={() => void files.refetch()}
-        refreshing={files.isFetching}
-        actions={
-          data?.canWrite && (
-            <Button type="primary" icon={<Upload size={16} aria-hidden />} onClick={() => setUploading(true)}>
-              {F.upload}
-            </Button>
-          )
-        }
-      >
-        <div className={s.breadcrumb}>
-          <button type="button" className={s.crumbBtn} onClick={() => { setPrefix(""); setPage(1); }}>
-            {F.rootDir}
-          </button>
-          {segments.map((seg, i) => {
-            const target = `${segments.slice(0, i + 1).join("/")}/`;
-            return (
-              <span key={target}>
-                {" / "}
-                <button type="button" className={s.crumbBtn} onClick={() => { setPrefix(target); setPage(1); }}>
-                  {seg}
-                </button>
-              </span>
-            );
-          })}
-          {data?.maxBytes ? <span className={s.muted}>{F.maxSize(formatBytes(data.maxBytes))}</span> : null}
-        </div>
-      </Toolbar>
-      <DataTable<DeliveryFileEntry>
-        inset
-        rowKey={(r) => r.key}
-        columns={columns}
-        data={entries}
-        query={files}
-        empty={{ title: F.emptyTitle, description: F.emptyDesc }}
-      />
-      {uploading && (
-        <UploadFileModal envId={envId} prefix={prefix} page={page} onClose={() => setUploading(false)} />
-      )}
-      {replacing && (
-        <ReplaceFileModal envId={envId} entry={replacing} prefix={prefix} page={page} onClose={() => setReplacing(null)} />
-      )}
-    </>
-  );
-}
-
-function UploadFileModal({
-  envId,
-  prefix,
-  page,
-  onClose,
-}: {
-  envId: string;
-  prefix: string;
-  page: number;
-  onClose: () => void;
-}) {
-  const [keyPath, setKeyPath] = useState(prefix);
-  const [file, setFile] = useState<File | null>(null);
-  const upload = useAction(
-    async () => {
-      if (!file) throw new Error(F.fileRequired);
-      const cleanKey = keyPath.trim().replace(/^\/+/, "");
-      if (!cleanKey) throw new Error(F.pathRequired);
-      return adminApi.uploadDeliveryFile(envId, cleanKey, file);
-    },
-    {
-      invalidate: [adminKeys.envFiles(envId, prefix, page)],
-      success: F.uploaded,
-      errorToast: false,
-      onSuccess: onClose,
-    },
-  );
-
-  return (
-    <FormModal
-      open
-      width={480}
-      title={F.uploadTitle}
-      submitText={F.upload}
-      submitting={upload.isPending}
-      onClose={onClose}
-      onSubmit={() => upload.mutate()}
-    >
-      <Form layout="vertical">
-        {!!upload.error && <Notice type="error">{errorText(upload.error)}</Notice>}
-        <Form.Item label={F.fileLabel} required>
-          <input
-            type="file"
-            onChange={(e) => {
-              const f = e.target.files?.[0] ?? null;
-              setFile(f);
-              if (f && (!keyPath || keyPath === prefix)) setKeyPath(`${prefix}${f.name}`);
-            }}
-          />
-        </Form.Item>
-        <Form.Item label={F.pathLabel} required>
-          <Input value={keyPath} onChange={(e) => setKeyPath(e.target.value)} placeholder={F.pathPlaceholder} />
-        </Form.Item>
-      </Form>
-    </FormModal>
-  );
-}
-
-function ReplaceFileModal({
-  envId,
-  entry,
-  prefix,
-  page,
-  onClose,
-}: {
-  envId: string;
-  entry: DeliveryFileEntry;
-  prefix: string;
-  page: number;
-  onClose: () => void;
-}) {
-  const confirm = useConfirm();
-  const [file, setFile] = useState<File | null>(null);
-  const replace = useAction(
-    async () => {
-      if (!file) throw new Error(F.fileRequired);
-      return adminApi.replaceDeliveryFile(envId, entry.key, entry.sha256 ?? "", file);
-    },
-    {
-      invalidate: [adminKeys.envFiles(envId, prefix, page)],
-      success: F.replaced,
-      errorToast: false,
-      onSuccess: onClose,
-    },
-  );
-
-  const fileName = entry.key.split("/").pop() || entry.key;
-
-  const onSubmit = () => {
-    if (!file) {
-      replace.mutate();
-      return;
-    }
-    void confirm({
-      title: F.replaceTitle(entry.key),
-      content: F.deleteBody,
-      okText: F.replace,
-      warning: true,
-      typeToConfirm: fileName,
-      onOk: () => replace.mutateAsync(),
-    });
+export function EnvDeliveryFilesSection({ access }: { access: FilesAccess }) {
+  const client = useQueryClient();
+  const [position, setPosition] = useState<Position>({ prefix: "", page: 1 });
+  const parents = useRef(new Map<string, number>());
+  const { prefix, page } = position;
+  const files = useEnvDeliveryFiles(access.id, prefix, page, access.key);
+  const data = !files.isFetching && !files.error && files.isFetchedAfterMount && access.current() ? files.data : undefined;
+  const move = (next: Position) => {
+    if (!access.current()) return;
+    if (next.prefix !== prefix) parents.current.set(prefix, page);
+    setPosition({ prefix: next.prefix, page: next.page });
+  };
+  const refresh = () => { if (access.current()) void files.refetch(); };
+  const home = (path: string) => path === prefix && page === 1 ? refresh() :
+    move({ prefix: path, page: path === prefix ? 1 : parents.current.get(path) ?? 1 });
+  const showResult = (view: Directory) => {
+    client.setQueryData([...adminKeys.envFiles(access.id, view.prefix, view.page), access.key], view);
+    move(view);
   };
 
-  return (
-    <FormModal
-      open
-      width={480}
-      title={F.replaceTitle(entry.key)}
-      submitText={F.replace}
-      submitting={replace.isPending}
-      onClose={onClose}
-      onSubmit={onSubmit}
-    >
-      <Form layout="vertical">
-        {!!replace.error && <Notice type="error">{errorText(replace.error)}</Notice>}
-        <Form.Item label={F.fileLabel} required>
-          <input type="file" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
-        </Form.Item>
-      </Form>
-    </FormModal>
-  );
+  if (files.error) {
+    if (isApiError(files.error) && [401, 403, 404].includes(files.error.status))
+      return <Notice type="warning" action={<Button onClick={access.refresh}>{msg.common.retry}</Button>}>{Files.denied}</Notice>;
+    return <ErrorState error={new Error(Files.failed)} onRetry={refresh} />;
+  }
+  if (!data) return <Skeleton active />;
+  if (data.mode !== "native") return <div className={s.section}>
+    <h3 className={s.sectionTitle}>{F.title}</h3>
+    <Notice action={<Button onClick={refresh}>{msg.common.refresh}</Button>}>
+      {data.mode === "external" ? F.externalMode(data.source) : F.unavailableMode}
+    </Notice>
+  </div>;
+  return <ConfirmProvider key={JSON.stringify([access.key, prefix, page, files.dataUpdatedAt])}>
+    <DirectoryTable access={access} view={data} refresh={refresh} updatedAt={files.dataUpdatedAt}
+      move={move} home={home} showResult={showResult} />
+  </ConfirmProvider>;
+}
+
+function DirectoryTable({ access, view, updatedAt, refresh, move, home, showResult }: {
+  access: FilesAccess; view: Directory; updatedAt: number; refresh: () => void;
+  move: (next: Position) => void; home: (prefix: string) => void; showResult: (view: Directory) => void;
+}) {
+  const { prefix, page, entries, hasMore } = view;
+  const write = view.canWrite && access.write;
+  const change = useChange(access, view, showResult);
+  const columns: Column<DeliveryFileEntry>[] = [
+    {
+      key: "key", title: F.cols.name,
+      render: (_, r) => r.folder ?
+        <button type="button" className={s.crumbBtn} onClick={() => move({ prefix: r.key, page: 1 })}>
+          <Folder size={14} aria-hidden /> {r.key.slice(prefix.length)}
+        </button> : <Mono>{r.key.slice(prefix.length)}</Mono>,
+    },
+    { key: "size", title: F.cols.size, width: 112, align: "right", render: (_, r) => r.folder ? msg.common.empty : formatBytes(r.size) },
+    { key: "mod", title: F.cols.modified, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.modified} /> },
+    { key: "sha", title: F.cols.sha, width: 120,
+      render: (_, r) => r.sha256 ? <Mono>{r.sha256.slice(0, 12)}</Mono> : msg.common.empty },
+    {
+      key: "ops", title: F.cols.actions, width: 176,
+      render: (_, r) => r.folder ? null : <div className={s.inlineRow}>
+        <a href={deliveryFileDownloadUrl(access.id, r.key)} download><RowAction>{F.download}</RowAction></a>
+        {write && fingerprint(r) && <RowActions actions={[
+          { key: "replace", label: F.replace, onClick: () => change.replace(r) },
+          { key: "del", label: C.delete, danger: true, onClick: () => change.remove(r) },
+        ]} />}
+      </div>,
+    },
+  ];
+  return <>
+    <Toolbar updatedAt={updatedAt} onRefresh={refresh}
+      actions={write && <Button type="primary" disabled={change.busy} icon={<Upload size={16} />} onClick={change.upload}>{F.upload}</Button>}>
+      <div className={s.breadcrumb}>
+        <button type="button" className={s.crumbBtn} onClick={() => home("")}>{F.rootDir}</button>
+        {ancestors(prefix).map(segment => <span key={segment.prefix}>{" / "}
+          <button type="button" className={s.crumbBtn} onClick={() => home(segment.prefix)}>{segment.name}</button>
+        </span>)}
+        <span className={s.muted}>{msg.common.pageOf(page)}</span>
+        {view.maxBytes ? <span className={s.muted}>{F.maxSize(formatBytes(view.maxBytes))}</span> : null}
+      </div>
+    </Toolbar>
+    {!write && <Notice>{Files.readOnly}</Notice>}
+    {write && entries.some(r => !r.folder && !fingerprint(r)) && <Notice type="warning">{Files.unverified}</Notice>}
+    <DataTable<DeliveryFileEntry> rowKey={r => r.key} columns={columns} data={entries}
+      query={{ isLoading: false, isFetching: false, error: null, refetch: refresh }}
+      cursor={{ hasPrev: page > 1, hasNext: hasMore,
+        onPrev: () => move({ prefix, page: page - 1 }), onNext: () => move({ prefix, page: page + 1 }) }}
+      empty={{ title: F.emptyTitle, description: write && page === 1 ? F.emptyDesc : undefined }} />
+    {change.draft && <ConfirmProvider><FileDialog change={change} /></ConfirmProvider>}
+  </>;
+}
+
+function FileDialog({ change }: { change: ReturnType<typeof useChange> }) {
+  const confirm = useConfirm();
+  const { draft, issue, latest, busy } = change;
+  if (!draft) return null;
+  const remove = draft.kind === "delete";
+  const create = draft.kind === "upload";
+  return <FormModal open width={520} dirty={change.dirty} readOnly={change.readOnly} danger={remove}
+    title={remove ? F.deleteTitle(draft.key) : create ? F.uploadTitle : F.replaceTitle(draft.key)}
+    submitText={remove ? C.delete : latest?.entry ? Files.overwrite : create ? F.upload : F.replace}
+    submitting={busy} onClose={change.close} onSubmit={() => change.submit(confirm)}>
+    <Form layout="vertical">
+      {!remove && <Form.Item label={F.fileLabel} required>
+        <input type="file" aria-label={F.fileLabel} disabled={busy || (!!issue && issue !== "conflict")}
+          onChange={e => change.choose(e.target.files?.[0])} />
+      </Form.Item>}
+      {create && <Form.Item label={F.pathLabel} required>
+        <Input aria-label={F.pathLabel} value={draft.key} disabled={busy || (!!issue && issue !== "conflict")}
+          onChange={e => change.setPath(e.target.value)} placeholder={F.pathPlaceholder} />
+      </Form.Item>}
+      {issue && <Notice type="warning" action={<Button size="small" disabled={busy} onClick={change.reload}>
+        {issue === "conflict" ? Files.compare : Files.check}
+      </Button>}><span>{Files[issue]}</span></Notice>}
+      {latest && <Descriptions columns={1} items={[
+        { label: F.pathLabel, value: draft.key },
+        { label: Files.before, value: draft.entry?.sha256 ?? msg.common.empty },
+        { label: Files.now, value: latest.entry ? latest.entry.sha256 ?? Files.unverified : create ? Files.absent : Files.missing },
+      ]} />}
+      {change.error && <Notice type="error">{change.error}</Notice>}
+    </Form>
+  </FormModal>;
 }
