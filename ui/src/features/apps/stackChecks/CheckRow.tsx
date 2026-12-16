@@ -1,0 +1,85 @@
+import { useLayoutEffect, useRef } from "react";
+import { Button, Input, Select } from "antd";
+import { Trash2 } from "lucide-react";
+import { Field, Grid, HStack, Sub, VStack } from "@/components/Layout/Layout";
+import { Notice } from "@/components/Notice/Notice";
+import { useConfirm } from "@/components/Overlay/Confirm";
+import { msg } from "@/i18n";
+import { errors, known, numeric, replaceable, switchType, type Draft } from "./model";
+import L from "./messages.json";
+
+const E = msg.apps.editor.ops;
+const types = Object.entries(E.checkTypes).map(([value,label]) => ({ value,label }));
+const text = (v: unknown) => typeof v === "string" || typeof v === "number" ? String(v) : "";
+
+export function CheckRow({ row, rows, locked, change, remove }: {
+  row: Draft; rows: Draft[]; locked: boolean; change: (next: Draft) => void; remove: () => void;
+}) {
+  const confirm = useConfirm();
+  const current = useRef<Draft | undefined>(undefined);
+  useLayoutEffect(() => {
+    current.current = locked ? undefined : row;
+    return () => { current.current = undefined; };
+  }, [row, locked]);
+  if (!known(row)) return <Notice type="warning">{L.unknown}</Notice>;
+  const canSwitch = replaceable(row);
+  const issue = errors(row,rows);
+  const config = row.config;
+  const patch = (key: string, value: string | number) => change({ ...row,config:{ ...config,[key]:value } });
+  const choose = async (next: string) => {
+    if (locked || !canSwitch || next === row.checkType) return;
+    const ok = await confirm({ title:L.replace, content:L.notice, okText:L.ok, warning:true });
+    if (ok && current.current === row) change(switchType(row,next));
+  };
+  const scriptKey = config.scriptId ? "scriptId" : config.scriptDigest ? "scriptDigest" : "scriptName";
+  return <VStack gap={12}>
+    <Grid cols={3}>
+      <Field label={E.checkName} required error={issue.name}>
+        <Input aria-label={E.checkName} disabled={locked} value={row.name} onChange={e=>change({...row,name:e.target.value})} />
+      </Field>
+      <Field label={E.checkType} required>
+        <Select aria-label={E.checkType} disabled={locked || !canSwitch}
+          options={types} value={row.checkType} onChange={v=>void choose(v)} />
+      </Field>
+      <Field label={E.timeout} required error={issue.timeout}>
+        <HStack nowrap>
+          <Input aria-label={E.checksTitle+" "+E.timeout} inputMode="numeric" disabled={locked} value={text(row.timeoutSeconds)}
+            onChange={e=>change({...row,timeoutSeconds:numeric(e.target.value)})} />
+          {!locked && canSwitch && <Button type="text" danger aria-label={L.remove} icon={<Trash2 size={14}/>} onClick={remove}/>}
+        </HStack>
+      </Field>
+    </Grid>
+    {!canSwitch && <Sub>{L.extra}</Sub>}
+    {row.checkType === "tcp" ? <Grid cols={2}>
+      <Field label={L.host} required error={issue.host}>
+        <Input aria-label={L.host} disabled={locked} value={text(config.host)} onChange={e=>patch("host",e.target.value)} />
+      </Field>
+      <Field label={L.port} required error={issue.port}>
+        <Input aria-label={L.port} inputMode="numeric" disabled={locked} value={text(config.port)}
+          onChange={e=>patch("port",numeric(e.target.value))} />
+      </Field>
+    </Grid> : row.checkType === "process" ? <>
+      <Grid cols={3}>
+        <Field label={L.process}>
+          <Input aria-label={L.process} disabled={locked} value={text(config.processName)}
+            onChange={e=>patch("processName",e.target.value)} />
+        </Field>
+        <Field label={L.pattern}>
+          <Input aria-label={L.pattern} disabled={locked} value={text(config.processPattern)}
+            onChange={e=>patch("processPattern",e.target.value)} />
+        </Field>
+        <Field label={L.instances} required error={issue.instances}>
+          <Input aria-label={L.instances} inputMode="numeric" disabled={locked} value={text(config.minInstances)}
+            onChange={e=>patch("minInstances",numeric(e.target.value))} />
+        </Field>
+      </Grid>
+      {issue.process ? <Notice type="error">{issue.process}</Notice> : <Sub>{L.either}</Sub>}
+    </> : row.checkType === "http" ? <Field label={L.address}>
+      <Input aria-label={L.address} disabled={locked} value={text(config.url ?? config.target)}
+        onChange={e=>patch("url",e.target.value)} />
+    </Field> : <Field label={L.script}>
+      <Input aria-label={L.script} disabled={locked || scriptKey !== "scriptName"}
+        value={text(config[scriptKey])} onChange={e=>patch("scriptName",e.target.value)} />
+    </Field>}
+  </VStack>;
+}

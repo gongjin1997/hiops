@@ -1,0 +1,66 @@
+import { expect, it } from "vitest";
+import { act, screen, waitFor } from "@testing-library/react";
+import { msg } from "@/i18n";
+import L from "../messages.json";
+import { change, choose, click, command, E, mount, next, ops, path, rights, save, script } from "../testkit/fixture";
+
+const open=()=>click(L.open);
+const value=L.value+" 1";
+it("从未用声明选择固定文本和字段，只有整组保存时写一次并保留检查",async()=>{
+  const {writes,calls}=await mount();
+  await open();await choose(L.source+" 1",L.field);await choose(L.field+" 1",L.fields.hostIp+" · hostIp");
+  await click(L.add);await choose(L.key+" 2","extra");change(L.value+" 2"," text ");
+  await click(L.apply);expect(writes).toHaveLength(0);await save();
+  await waitFor(()=>expect(writes).toEqual([{templateVersion:"v2",statusChecks:ops.statusChecks,
+    commands:[{...command,paramMappings:{region:"$"+"{hostIp}",extra:" text "}}]}]));
+  expect(calls.filter(c=>!c.startsWith("GET"))).toEqual(["PUT "+path]);
+});
+it("固定值不得伪装堆栈表达式，取消保留先前映射",async()=>{
+  const {writes}=await mount();await open();change(value,"pre-$"+"{port}");await click(L.apply);
+  await screen.findByText(L.expression);await click(msg.common.cancel);await save();
+  await waitFor(()=>expect(writes[0]?.commands).toEqual([command]));
+});
+it("改选脚本时保留值，失效键必须重新选择",async()=>{
+  const {writes}=await mount();await screen.findByText(L.open);
+  await choose(E.script,next.scriptName);await screen.findByText(L.missing);await click(L.apply);
+  expect(writes).toHaveLength(0);await choose(L.key+" 1","target");await click(L.apply);await save();
+  await waitFor(()=>expect(writes[0]?.commands).toEqual([{...command,scriptId:next.id,scriptName:next.scriptName,paramMappings:{target:"blue"}}]));
+});
+it("422 后不重发，重开映射保留修改",async()=>{
+  const {writes}=await mount({put:async()=>Response.json({error:{message:"rejected"}},{status:422})});
+  await open();change(value,"next");await click(L.apply);await save();await screen.findByText(L.rejected);
+  await open();expect(screen.getByLabelText<HTMLTextAreaElement>(value).value).toBe("next");expect(writes).toHaveLength(1);
+});
+it.each([{appId:"other"},{status:"revoked"},{digestMismatch:true}])("失效脚本不允许保存 %#",async patch=>{
+  const {writes}=await mount({items:[{...script,...patch}]});await screen.findByText(L.unavailable);
+  await save();expect(writes).toEqual([]);
+});
+it("缺脚本读权不读候选，原命令禁止覆盖",async()=>{
+  const {calls,writes}=await mount({permissions:rights.slice(0,2)});
+  await screen.findByText(L.denied);await save();expect(writes).toEqual([]);
+  expect(calls.some(c=>c.endsWith("/ops/scripts"))).toBe(false);
+});
+it.each([{product:true},{common:true},{version:"v1"},{permissions:[rights[0],rights[2]]}])("只读入口不改配置 %#",async options=>{
+  const {calls}=await mount(options);
+  await screen.findByDisplayValue(command.commandName);
+  expect(screen.queryByText(L.open)).toBeNull();expect(screen.queryByText(E.saveOps)).toBeNull();
+  expect(calls.some(c=>c.endsWith("/ops/scripts"))).toBe(false);
+});
+it("脚本读取权撤销关闭抽屉，回授后没有未确认值",async()=>{
+  const {grant,writes}=await mount();await open();change(value,"stale");await grant(rights.slice(0,2));
+  await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());await grant(rights);
+  await open();expect(screen.getByLabelText<HTMLTextAreaElement>(value).value).toBe("blue");expect(writes).toEqual([]);
+});
+it("撤销维护权限后旧成功不覆盖运维稿",async()=>{
+  let release!:(v:Response)=>void;
+  const {grant,writes}=await mount({put:()=>new Promise(resolve=>{release=resolve})});
+  await open();await click(msg.common.cancel);change(E.commandName,"kept");await save();
+  await waitFor(()=>expect(writes).toHaveLength(1));await grant([rights[0],rights[2]]);
+  await waitFor(()=>expect(screen.queryByText(E.saveOps)).toBeNull());
+  await act(async()=>release(Response.json(ops)));await screen.findByDisplayValue("kept");
+});
+it("返回其他版本不会接受或自动重发",async()=>{
+  const {writes}=await mount({put:async()=>Response.json({...ops,templateVersion:"v1"})});
+  await screen.findByText(L.open);change(E.commandName,"kept");await save();
+  await screen.findByText(L.savedError);await screen.findByDisplayValue("kept");expect(writes).toHaveLength(1);
+});

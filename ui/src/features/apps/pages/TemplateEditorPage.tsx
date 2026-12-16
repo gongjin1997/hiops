@@ -2,8 +2,8 @@
 // 基础信息页两栏（D25）：右边是模板概况（步骤、参数、运维的数量，缺执行条件的步骤）和接下来要做的事，点一下就切到对应页签。
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { App as AntdApp, Button, Form, Input, InputNumber, Select, Skeleton } from "antd";
-import { Plus, Trash2 } from "lucide-react";
+import { App as AntdApp, Button, Form, Input, Skeleton } from "antd";
+import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { Card, CardBody, CardFoot, CardHead } from "@/components/Card/Card";
 import { LinkButton } from "@/components/IconButton/IconButton";
@@ -25,15 +25,19 @@ import { isApiError, type FieldError } from "@/lib/request/errors";
 import { enc } from "@/lib/request/client";
 import {
   appsKeys,
-  saveTemplateStackOps,
-  useRegisteredScripts,
   useStepTypes,
   useTemplateStackOps,
-  type StackOpsCheck,
   type StackOpsCommand,
   type TemplateParam,
   type TemplateStep,
 } from "../api";
+import { CheckRow } from "../stackChecks/CheckRow";
+import { checked, type Draft as CheckDraft } from "../stackChecks/model";
+import K from "../stackChecks/messages.json";
+import { CommandRow } from "../stackMappings/CommandRow";
+import { useCommands } from "../stackMappings/commands";
+import { sameVersion } from "../stackMappings/model";
+import O from "../stackMappings/messages.json";
 import { common, copyIssue } from "../commonStep/plan";
 import G from "../commonStep/messages.json";
 import { StepOrchestrator } from "../sections/StepOrchestrator";
@@ -57,10 +61,10 @@ export function TemplateEditorPage() {
   const { id } = useParams();
   const { version, revision } = useSelection();
   const app = useAppId(env);
-  return <TemplateEditor key={JSON.stringify([env, app, id, version, revision])} env={env} id={id} />;
+  return <TemplateEditor key={JSON.stringify([env, app, id, version, revision])} env={env} id={id} app={app} />;
 }
 
-function TemplateEditor({ env, id }: { env: string; id?: string }) {
+function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: string }) {
   const navigate = useNavigate();
   const perms = usePermissions(env);
   const nav = useNavigation(env);
@@ -72,7 +76,6 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
   const { saveTemplate, saveAsTemplate } = query;
   const E = { ...msg.apps.editor, readonlyNotice: query.readonlyNotice ?? msg.apps.editor.readonlyNotice };
   const confirm = useConfirm();
-  const scripts = useRegisteredScripts(env);
   const stepTypes = useStepTypes(env);
 
   const [tab, setTab] = useState("basic");
@@ -91,12 +94,16 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
   const [paramsDirty, setParamsDirty] = useState(false);
 
   const [opsCommands, setOpsCommands] = useState<StackOpsCommand[]>([]);
-  const [opsChecks, setOpsChecks] = useState<StackOpsCheck[]>([]);
+  const [opsChecks, setOpsChecks] = useState<CheckDraft[]>([]);
+  const validChecks = checked(opsChecks);
   const [opsLoaded, setOpsLoaded] = useState(false);
 
   const [opsOriginal, setOpsOriginal] = useState("");
   const opsDirty = opsLoaded && opsOriginal !== JSON.stringify([opsCommands, opsChecks]);
-  const stackOpsQuery = useTemplateStackOps(env, query.frozen ? undefined : id, query.data?.version ?? "");
+  const canReadOps = !nav.error && nav.data?.environmentId === env && perms.has("deploy.template:read");
+  const opsVersion = query.data?.version ?? "";
+  const stackOpsQuery = useTemplateStackOps(env, query.frozen || !canReadOps ? undefined : id, opsVersion);
+  const verifiedOps = sameVersion(stackOpsQuery.data,id,opsVersion);
   const [branchOpen, setBranchOpen] = useState(false);
   const intent = useIntent();
   const [branchError, setBranchError] = useState<unknown>();
@@ -116,13 +123,13 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
   }, [query.data, initialized]);
 
   useEffect(() => {
-    if (stackOpsQuery.data && !opsLoaded) {
+    if (stackOpsQuery.data && verifiedOps && !opsLoaded) {
       setOpsOriginal(JSON.stringify([stackOpsQuery.data.commands ?? [], stackOpsQuery.data.statusChecks ?? []]));
       setOpsCommands(stackOpsQuery.data.commands ?? []);
       setOpsChecks(stackOpsQuery.data.statusChecks ?? []);
       setOpsLoaded(true);
     }
-  }, [stackOpsQuery.data, opsLoaded]);
+  }, [stackOpsQuery.data, verifiedOps, opsLoaded]);
 
   const readOnly = !canWrite || !!query.data?.readOnly || !!query.data?.sourceVersionId ||
     ((hasCommon || converted) && (!id || query.data?.id !== id || nav.data?.environmentId !== env));
@@ -196,25 +203,18 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
     },
   );
 
-  const saveOps = useAction(
-    () =>
-      saveTemplateStackOps(env, id ?? "", version, {
-        templateVersion: version,
-        commands: opsCommands,
-        statusChecks: opsChecks,
-      }),
-    {
-      invalidate: [appsKeys.templateStackOps(env, id ?? "", version)],
-      success: E.ops.savedOps,
-      onSuccess: (saved) => {
-        setOpsCommands(saved.commands ?? []);
-        setOpsChecks(saved.statusChecks ?? []);
-        setOpsOriginal(JSON.stringify([saved.commands ?? [], saved.statusChecks ?? []]));
-      },
+  const opsLocked = readOnly || query.common || query.frozen || !canReadOps || query.stale ||
+    !verifiedOps || !!stackOpsQuery.error || version !== opsVersion;
+  const commands = useCommands({
+    env, app: opsCommands.length ? app : undefined, id, version: opsVersion, nav: nav.data, enabled: !opsLocked && opsLoaded,
+    active: tab === "ops", commands: opsCommands, checks: validChecks ?? [],
+    accept: saved => {
+      setOpsCommands(saved.commands);
+      setOpsChecks(saved.statusChecks);
+      setOpsOriginal(JSON.stringify([saved.commands, saved.statusChecks]));
     },
-  );
-
-  const busy = save.isPending || saveAs.isPending || branch.isPending || saveOps.isPending;
+  });
+  const busy = save.isPending || saveAs.isPending || branch.isPending || commands.pending;
   const reject = (err: unknown) => {
     apiState.rejected(err);
     if (!isApiError(err)) return;
@@ -490,13 +490,15 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
             ) : (
               <VStack gap={20}>
               {query.frozen ? <Notice>{L.ops}</Notice> :
+              !canReadOps ? <Notice type="warning">{O.stale}</Notice> :
               stackOpsQuery.error ? <ErrorState error={stackOpsQuery.error} onRetry={() => void stackOpsQuery.refetch()} /> :
+              stackOpsQuery.data && !verifiedOps ? <Notice type="error">{O.stale}</Notice> :
               !opsLoaded ? <Skeleton active /> :
               <VStack gap={20} inert={busy}>
                 <Notice>{L.ops}</Notice>
                 <SectionTitle
                   extra={
-                    !readOnly && !query.common ? (
+                    !opsLocked ? (
                       <Button
                         size="small"
                         icon={<Plus size={14} />}
@@ -509,56 +511,24 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
                 >
                   {E.ops.commandsTitle}
                 </SectionTitle>
-                {opsCommands.length === 0 ? (
-                  <EmptyState title={E.ops.emptyCommands} />
-                ) : (
-                  opsCommands.map((cmd, idx) => (
-                    <div key={idx} className={s.box}>
-                      <Grid cols={3}>
-                        <VStack gap={4}>
-                          <Label>{E.ops.commandName}</Label>
-                          <Input
-                            disabled={readOnly || query.common}
-                            value={cmd.commandName}
-                            onChange={(e) => setOpsCommands((prev) => prev.map((x, i) => (i === idx ? { ...x, commandName: e.target.value } : x)))}
-                          />
-                        </VStack>
-                        <VStack gap={4}>
-                          <Label>{E.ops.script}</Label>
-                          <Select
-                            disabled={readOnly || query.common}
-                            showSearch
-                            optionFilterProp="label"
-                            value={cmd.scriptId || undefined}
-                            onChange={(sid) => setOpsCommands((prev) => prev.map((x, i) => (i === idx ? { ...x, scriptId: sid } : x)))}
-                            options={(scripts.data ?? []).map((sc) => ({ value: sc.id, label: sc.name }))}
-                          />
-                        </VStack>
-                        <VStack gap={4}>
-                          <Label>{E.ops.timeout}</Label>
-                          <HStack>
-                            <InputNumber
-                              disabled={readOnly || query.common}
-                              min={5}
-                              max={3600}
-                              value={cmd.timeoutSeconds}
-                              onChange={(n) => setOpsCommands((prev) => prev.map((x, i) => (i === idx ? { ...x, timeoutSeconds: Number(n ?? 300) } : x)))}
-                            />
-                            {!readOnly && !query.common && (
-                              <Button size="small" type="text" danger icon={<Trash2 size={14} />} onClick={() => setOpsCommands((prev) => prev.filter((_, i) => i !== idx))} />
-                            )}
-                          </HStack>
-                        </VStack>
-                      </Grid>
-                    </div>
-                  ))
-                )}
+                {!opsLocked && !!opsCommands.length && commands.denied && <Notice action={commands.retry &&
+                  <Button size="small" onClick={() => void commands.retry?.()}>{msg.common.retry}</Button>}>
+                  {commands.denied}
+                </Notice>}
+                {opsCommands.length === 0 ? <EmptyState title={E.ops.emptyCommands} /> :
+                  opsCommands.map((cmd,idx) => <div key={cmd.id || idx} className={s.box}>
+                    <CommandRow key={commands.scope} command={cmd} scripts={commands.scripts}
+                      locked={opsLocked} unavailable={commands.denied} current={commands.valid}
+                      change={next => setOpsCommands(prev => prev.map(item => item === cmd ? next : item))}
+                      remove={() => setOpsCommands(prev => prev.filter(item => item !== cmd))} />
+                  </div>)}
 
                 <SectionTitle
                   extra={
-                    !readOnly && !query.common ? (
+                    !opsLocked ? (
                       <Button
                         size="small"
+                        disabled={opsChecks.length >= 64}
                         icon={<Plus size={14} />}
                         onClick={() => setOpsChecks((prev) => [...prev, { name: "", checkType: "http", config: { url: "" }, timeoutSeconds: 10 }])}
                       >
@@ -569,56 +539,21 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
                 >
                   {E.ops.checksTitle}
                 </SectionTitle>
-                {opsChecks.length === 0 ? (
-                  <EmptyState title={E.ops.emptyChecks} />
-                ) : (
-                  opsChecks.map((ck, idx) => (
-                    <div key={idx} className={s.box}>
-                      <Grid cols={3}>
-                        <VStack gap={4}>
-                          <Label>{E.ops.checkName}</Label>
-                          <Input
-                            disabled={readOnly || query.common}
-                            value={ck.name}
-                            onChange={(e) => setOpsChecks((prev) => prev.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x)))}
-                          />
-                        </VStack>
-                        <VStack gap={4}>
-                          <Label>{E.ops.checkType}</Label>
-                          <Select
-                            disabled={readOnly || query.common}
-                            value={ck.checkType}
-                            onChange={(t) => setOpsChecks((prev) => prev.map((x, i) => (i === idx ? { ...x, checkType: t } : x)))}
-                            options={Object.entries(E.ops.checkTypes).map(([value, label]) => ({ value, label }))}
-                          />
-                        </VStack>
-                        <VStack gap={4}>
-                          <Label>{E.ops.checkTarget}</Label>
-                          <HStack>
-                            <Input
-                              disabled={readOnly || query.common}
-                              value={String(ck.config?.url ?? ck.config?.target ?? ck.config?.processPattern ?? "")}
-                              onChange={(e) =>
-                                setOpsChecks((prev) =>
-                                  prev.map((x, i) => (i === idx ? { ...x, config: { ...(x.config ?? {}), target: e.target.value, url: e.target.value } } : x)),
-                                )
-                              }
-                            />
-                            {!readOnly && !query.common && (
-                              <Button size="small" type="text" danger icon={<Trash2 size={14} />} onClick={() => setOpsChecks((prev) => prev.filter((_, i) => i !== idx))} />
-                            )}
-                          </HStack>
-                        </VStack>
-                      </Grid>
-                    </div>
-                  ))
-                )}
+                {opsChecks.length >= 64 && <Notice>{K.limit}</Notice>}
+                {opsChecks.length === 0 ? <EmptyState title={E.ops.emptyChecks} /> :
+                  opsChecks.map((check,idx) => <div key={check.id || idx} className={s.box}>
+                    <CheckRow row={check} rows={opsChecks} locked={opsLocked || busy}
+                      change={next => setOpsChecks(prev => prev.map(item => item === check ? next : item))}
+                      remove={() => setOpsChecks(prev => prev.filter(item => item !== check))} />
+                  </div>)}
 
                 {!readOnly && !query.common && (
                   <HStack justify="end">
                     {opsDirty && <Button onClick={() => void confirm({ title: L.discard, content: msg.common.leaveBody,
                       okText: L.discard, warning: true }).then(ok => { if (ok) setOpsLoaded(false); })}>{L.discard}</Button>}
-                    <Button type="primary" loading={saveOps.isPending} onClick={() => !busy && saveOps.mutate()}>
+                    {commands.error && <Notice type="error">{commands.error}</Notice>}
+                    <Button type="primary" disabled={!validChecks || commands.blocked || opsLocked} loading={commands.pending}
+                      onClick={() => !busy && validChecks && void commands.save()}>
                       {E.ops.saveOps}
                     </Button>
                   </HStack>

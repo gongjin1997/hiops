@@ -1,0 +1,6 @@
+.line { display: grid; grid-template-columns: minmax(0, 1fr) 8rem minmax(0, 1.5fr) auto; gap: var(--hi-space-8); align-items: end; }
+.line > * { min-width: 0; }
+.error { color: var(--hi-color-error); }
+@media (max-width: 40rem) {
+  .line { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}
