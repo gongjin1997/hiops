@@ -11,7 +11,10 @@ export function context(env: string, nav?: Navigation, me?: Me, envs?: Environme
   if (!app || !user?.id || nav?.environmentId !== env || !nav.permissions.includes("flow.workflow:read")) return;
   const write = nav.permissions.includes("flow.workflow:write");
   const read = nav.permissions.includes("delivery.project:read");
-  return { env, write, read, key: JSON.stringify([env, app, user.subjectType, user.id, write, read]) };
+  const deploy = ["env.settings:read", "ops.record:read", "config.file:read", "node.agent:read"].every(k => nav.permissions.includes(k));
+  const schedule = nav.permissions.includes("flow.schedule:write");
+  return { env, write, read, deploy, schedule,
+    key: JSON.stringify([env, app, user.subjectType, user.id, write, read, deploy, schedule]) };
 }
 export type Session = NonNullable<ReturnType<typeof context>>;
 

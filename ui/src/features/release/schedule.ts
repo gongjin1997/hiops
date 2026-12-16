@@ -66,7 +66,7 @@ export function zoneOptions(site: string, selected?: string) {
     .map((value) => ({ value, label: S.zoneOption(S.zoneNames[value] ?? value, value) }));
 }
 
-export function scheduleInput(v: ScheduleFormValues): ScheduleInput {
+export function scheduleInput(v: ScheduleFormValues, bindings: ScheduleInput["bindings"] = {}): ScheduleInput {
   const separator = v.templateKey.lastIndexOf(":");
   return {
     name: v.name.trim(),
@@ -76,6 +76,6 @@ export function scheduleInput(v: ScheduleFormValues): ScheduleInput {
     timezone: v.timezone,
     localStart: v.localStart.format(localFormat),
     missedPolicy: v.missedPolicy,
-    bindings: {},
+    bindings,
   };
 }

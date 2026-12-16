@@ -21,6 +21,9 @@ import { useEnvironments } from "@/lib/env";
 import { context, current, matches, reason, resolveProject, type Session } from "../flowProjects/lookup";
 import { ProjectSelect } from "../flowProjects/ProjectSelect";
 import M from "../flowProjects/messages.json";
+import D from "../deploySteps/messages.json";
+import { DeployFields } from "../deploySteps/Fields";
+import { blank, graphOK, issue as releaseIssue, recheck, sameSteps } from "../deploySteps/model";
 import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
 import { useAction } from "@/lib/query/action";
@@ -72,7 +75,8 @@ function Workspace({ session, tab }: { session: Session; tab: "templates" | "run
   useLayoutEffect(() => () => request.current?.abort(), []);
   useLayoutEffect(() => {
     if (!busy && issue?.index !== undefined) {
-      panel.current?.querySelector<HTMLInputElement>('[data-project="' + issue.index + '"] input')?.focus();
+      panel.current?.querySelector<HTMLInputElement>('[data-project="' + issue.index + '"] input, [data-deploy="' +
+        issue.index + '"] input:not(:disabled)')?.focus();
     }
   }, [issue, busy]);
 
@@ -144,6 +148,14 @@ function Workspace({ session, tab }: { session: Session; tab: "templates" | "run
       void message.error(msg.release.releases.invalidSlug);
       return;
     }
+    if (!hasCycle && !graphOK(steps)) { setIssue({ text: D.graph }); return; }
+    const deployments: { release: NonNullable<FlowNode["release"]> }[] = [];
+    for (const [index, step] of steps.entries()) {
+      if (step.kind !== "deploy") continue;
+      const reason = session.deploy ? releaseIssue(step.release) : D.denied;
+      if (reason || !step.release) { setIssue({ index, text: reason || D.missing }); return; }
+      deployments.push({ release: step.release });
+    }
     const missing = steps.findIndex(st => st.kind === "delivery_plan" && (!session.read || !st.deliveryProjectId));
     if (missing >= 0) {
       setIssue({ index: missing, text: session.read ? W.needDeliveryProject : M.denied });
@@ -172,6 +184,11 @@ function Workspace({ session, tab }: { session: Session; tab: "templates" | "run
         verified.add(step.deliveryProjectId);
       }
       if (!valid()) return;
+      if (deployments.length) {
+        const reason = await recheck(env, deployments, c.signal);
+        if (!valid()) return;
+        if (reason) { setIssue({ text: reason }); return; }
+      }
       const name = tplName.trim();
       sent = true;
       const receipt = await saveWorkflowTemplate(env, {
@@ -184,7 +201,7 @@ function Workspace({ session, tab }: { session: Session; tab: "templates" | "run
       const refreshed = await query.refetch();
       if (!valid()) return;
       const rows = refreshed.data?.templates?.filter(row => row.id === receipt.id && row.revision === receipt.revision);
-      if (refreshed.error || rows?.length !== 1 || rows[0].name !== name || !matches(rows[0], steps))
+      if (refreshed.error || rows?.length !== 1 || rows[0].name !== name || !matches(rows[0], steps) || !sameSteps(steps, rows[0].spec.steps))
         throw new Error(M.discard);
       setDrawer(null);
       void message.success(W.saved);
@@ -193,8 +210,9 @@ function Workspace({ session, tab }: { session: Session; tab: "templates" | "run
       if (isApiError(e) && e.status === 422) {
         const match = e.fieldErrors.map(f => /^(?:spec\.)?steps\[(\d+)\]\.deliveryProjectId$/.exec(f.field))
           .find(m => m && steps[+m[1]]?.kind === "delivery_plan");
-        setIssue(match ? { index: +match[1], text: M.error } : { text: M.invalid });
-      } else setIssue({ text: isApiError(e) && e.status === 409 ? M.conflict :
+        setIssue(match ? { index: +match[1], text: M.error } : { text: deployments.length ? D.failed : M.invalid });
+      } else if (deployments.length && isApiError(e) && e.status === 400) setIssue({ text: D.failed });
+      else setIssue({ text: isApiError(e) && e.status === 409 ? M.conflict :
         isApiError(e) && [401, 403, 404].includes(e.status) ? M.unavailable : sent ? M.discard : M.failure });
     } finally {
       request.current = null;
@@ -336,6 +354,7 @@ function Workspace({ session, tab }: { session: Session; tab: "templates" | "run
                 <VStack gap={4}>
                   <Label required>{W.stepKey}</Label>
                   <Input
+                    aria-label={W.stepKey}
                     value={st.key}
                     onChange={(e) => setSteps((prev) => prev.map((x, i) => (i === idx ? { ...x, key: e.target.value.trim() } : x)))}
                   />
@@ -348,10 +367,11 @@ function Workspace({ session, tab }: { session: Session; tab: "templates" | "run
                       value={st.kind}
                       onChange={kind => {
                         setIssue(undefined);
-                        setSteps(prev => prev.map((x, i) => i === idx ? { ...x, kind, deliveryProjectId: undefined } : x));
+                        setSteps(prev => prev.map((x, i) => i === idx ? { ...x, kind, release: kind === "deploy" ? blank() : undefined, deliveryProjectId: undefined } : x));
                       }}
-                      options={["checkpoint", "delivery_plan"].map(k => ({ value: k, label: W.stepKinds[k],
-                        disabled: k === "delivery_plan" && !session.read, title: k === "delivery_plan" && !session.read ? M.denied : undefined }))}
+                      options={["checkpoint", "delivery_plan", "deploy"].map(k => ({ value: k, label: W.stepKinds[k],
+                        disabled: k === "delivery_plan" && !session.read || k === "deploy" && !session.deploy,
+                        title: k === "delivery_plan" && !session.read ? M.denied : k === "deploy" && !session.deploy ? D.denied : undefined }))}
                     />
                     {steps.length > 1 && (
                       <Button size="small" type="text" danger icon={<Trash2 size={14} />} onClick={() => { setIssue(undefined); setSteps(prev => prev.filter((_, i) => i !== idx)); }} />
@@ -359,6 +379,13 @@ function Workspace({ session, tab }: { session: Session; tab: "templates" | "run
                   </HStack>
                 </VStack>
               </Grid>
+              {drawer && st.kind === "deploy" && <div data-deploy={idx}>
+                {issue?.index === idx && <Notice type="error">{issue.text}</Notice>}
+                <DeployFields session={session} busy={busy} value={st.release ?? blank()} change={release => {
+                  setIssue(undefined);
+                  setSteps(prev => prev.map((x, i) => i === idx ? { ...x, release } : x));
+                }} />
+              </div>}
               {drawer && st.kind === "delivery_plan" && (
                 <ProjectSelect session={session} id={st.deliveryProjectId} index={idx}
                   error={issue?.index === idx ? issue.text : undefined}
@@ -371,6 +398,7 @@ function Workspace({ session, tab }: { session: Session; tab: "templates" | "run
                 <Label optional>{W.stepAfter}</Label>
                 <Select
                   mode="multiple"
+                  aria-label={W.stepAfter}
                   value={st.after ?? []}
                   onChange={(after) => setSteps((prev) => prev.map((x, i) => (i === idx ? { ...x, after } : x)))}
                   options={steps.filter((_, i) => i !== idx).map((x) => ({ value: x.key, label: x.key }))}

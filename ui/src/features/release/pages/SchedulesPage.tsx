@@ -1,5 +1,5 @@
 // 已保存的任务定义不可变，所有调度规则的修改都在提交前完成。
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import { Button, DatePicker, Form, Input, Segmented, Select, Tooltip } from "antd";
 import type { Dayjs } from "dayjs";
@@ -29,12 +29,18 @@ import {
   useScheduleDetail,
   useSchedules,
   useWorkflows,
-  type FlowTemplateRow,
   type ScheduleOccurrence,
   type ScheduleRecord,
 } from "../api";
 import { formatLocalStartDisplay, scheduleStateTone } from "../util";
 import { atWeekday, localFormat, localTimeAt, parseLocalStart, ruleText, scheduleInput, zoneOptions, type ScheduleFormValues } from "../schedule";
+import { useQueryClient } from "@tanstack/react-query";
+import { api } from "@/lib/request/client";
+import { envApi } from "@/lib/env";
+import { current as sameActor, type Session } from "../flowProjects/lookup";
+import { effective, receipt, recheck, sameSteps, schedulable, type Bindings } from "../deploySteps/model";
+import { ScheduleBindings, SchedulePreview, useBindingScope } from "../deploySteps/ScheduleBindings";
+import D from "../deploySteps/messages.json";
 import { useScheduleNotifications } from "../ScheduleNotifications";
 import s from "../release.module.css";
 
@@ -66,10 +72,11 @@ function ScheduleTime({ value, site, plan }: { value?: string | null; site?: str
 
 export function SchedulesPage() {
   const env = useRequiredEnvId();
-  return <EnvironmentSchedules key={env} env={env} />;
+  const session = useBindingScope(env);
+  return <EnvironmentSchedules key={session?.key ?? env} env={env} session={session} />;
 }
 
-function EnvironmentSchedules({ env }: { env: string }) {
+function EnvironmentSchedules({ env, session }: { env: string; session?: Session }) {
   const perms = usePermissions(env);
   const user = useMe().data?.user;
   const current = useCurrentEnvironment();
@@ -80,12 +87,12 @@ function EnvironmentSchedules({ env }: { env: string }) {
   const canWrite = perms.has("flow.schedule:write");
   const canExec = perms.has("flow.workflow:execute");
   const canManage = (r: ScheduleRecord) => user?.isAdmin || current.env?.role === "admin" || user?.id === r.ownerId;
-  const query = useSchedules(env);
+  const query = useSchedules(env, session?.key);
   const notifications = useScheduleNotifications(env, !perms.error && perms.has("flow.workflow:read"), query.data,
     (row) => canWrite && !!user?.id && canManage(row));
   const [createOpen, setCreateOpen] = useState(false);
   const [historyTarget, setHistoryTarget] = useState<ScheduleRecord | null>(null);
-  const detailQuery = useScheduleDetail(env, historyTarget?.id);
+  const detailQuery = useScheduleDetail(env, historyTarget?.id, session?.key);
 
   const [runTarget, setRunTarget] = useState<{ schedule: ScheduleRecord; occId?: string } | null>(null);
 
@@ -205,7 +212,7 @@ function EnvironmentSchedules({ env }: { env: string }) {
         onRefresh={() => { void query.refetch(); notifications.refresh(); }}
         refreshing={query.isFetching}
         actions={
-          canWrite ? (
+          canWrite && session?.schedule ? (
             <Button type="primary" icon={<Plus size={16} />} onClick={() => setCreateOpen(true)}>
               {S.create}
             </Button>
@@ -222,9 +229,9 @@ function EnvironmentSchedules({ env }: { env: string }) {
         empty={list.filtered ? { title: S.noMatch } : { title: S.empty, description: S.emptyDesc }}
       />
 
-      {createOpen && canWrite && (
+      {createOpen && canWrite && session && (
         <ScheduleDrawer
-          env={env}
+          session={session} env={env}
           site={bootstrap.data ? siteTimezone : undefined}
           loadingSite={bootstrap.isPending}
           onClose={() => setCreateOpen(false)}
@@ -255,10 +262,12 @@ function EnvironmentSchedules({ env }: { env: string }) {
             ]} />
           </div>
         )}
+        {historyTarget && session?.deploy && !detailQuery.isFetching && !detailQuery.error &&
+          <SchedulePreview row={historyTarget} detail={detailQuery.data?.schedule} session={session} />}
         <DataTable<ScheduleOccurrence>
           inset
           columns={occCols}
-          data={detailQuery.data?.occurrences}
+          data={detailQuery.error || detailQuery.isFetching ? undefined : detailQuery.data?.occurrences}
           rowKey={(r) => r.id}
           query={detailQuery}
           empty={{ title: S.noOccs }}
@@ -278,14 +287,19 @@ function EnvironmentSchedules({ env }: { env: string }) {
   );
 }
 
-function ScheduleDrawer({ env, site, loadingSite, onClose, onCreated }: {
+function ScheduleDrawer({ env, site, loadingSite, onClose, onCreated, session }: {
+  session: Session;
   env: string;
   site?: string;
   loadingSite: boolean;
   onClose: () => void;
   onCreated: () => void;
 }) {
-  const workflows = useWorkflows(env);
+  const workflows = useWorkflows(env, session.key);
+  const client = useQueryClient();
+  const [bindings, setBindings] = useState<Bindings>({});
+  const active = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => active.current?.abort(), []);
   const [form] = Form.useForm<ScheduleFormValues>();
   const [dirty, setDirty] = useState(false);
   useUnsavedGuard(dirty);
@@ -307,26 +321,40 @@ function ScheduleDrawer({ env, site, loadingSite, onClose, onCreated }: {
     if (!manualStart.current) form.setFieldValue("localStart", localTimeAt(new Date(), site, 30)?.startOf("minute"));
   }, [form, site]);
 
-  const latestTemplates = useMemo(() => {
-    const map = new Map<string, FlowTemplateRow>();
-    for (const t of workflows.data?.templates ?? []) {
-      const cur = map.get(t.id);
-      if (!cur || t.revision > cur.revision) map.set(t.id, t);
-    }
-    return [...map.values()];
-  }, [workflows.data]);
+  const templateKey = Form.useWatch("templateKey", form);
+  const templates = workflows.error ? [] : workflows.data?.templates ?? [];
+  const find = (key: string) => templates.find(t => t.id + ":" + t.revision === key);
+  const selected = find(templateKey);
 
   const create = useAction(
     async (v: ScheduleFormValues) => {
-      const body = scheduleInput(v);
+      const original = find(v.templateKey);
+      if (!original || !schedulable(original) || workflows.isFetching) throw new Error(D.unsupported);
+      const ctrl = new AbortController();
+      active.current = ctrl;
+      const valid = () => !ctrl.signal.aborted && session.schedule && sameActor(client, session);
+      if (!valid()) throw new Error(D.denied);
+      const body = scheduleInput(v, bindings);
+      const rows = effective(original, bindings);
+      if (rows.length) {
+        if (!session.deploy) throw new Error(D.denied);
+        const latest = await workflows.refetch();
+        const exact = latest.data?.templates.filter(t => t.id === body.templateId && t.revision === body.revision);
+        if (!valid() || latest.error || exact?.length !== 1 || !sameSteps(original.spec.steps, exact[0].spec?.steps))
+          throw new Error(D.conflict);
+        const why = await recheck(env, rows, ctrl.signal);
+        if (why || !valid()) throw new Error(why || D.denied);
+      }
       // 同一份输入在无回执后重试复用幂等键；修改请求体再提交使用新键。
       const serialized = JSON.stringify(body);
       if (attempt.current?.body !== serialized) attempt.current = { body: serialized, key: newIdempotencyKey() };
-      const record = await createSchedule(env, body, attempt.current.key);
-      if (!record?.id || record.projectId !== env || record.name !== body.name || record.missedPolicy !== body.missedPolicy ||
-          record.kind !== body.kind || record.localStart !== body.localStart ||
-          record.templateId !== body.templateId || record.revision !== body.revision || record.timezone !== body.timezone) {
-        throw new Error(S.missingReceipt);
+      const record = await createSchedule(env, body, attempt.current.key, ctrl.signal);
+      if (!valid() || !receipt(env, body, record)) throw new Error(S.missingReceipt);
+      if (rows.length) {
+        const result = await api.get<{ schedule: ScheduleRecord }>(envApi(env, "/schedules/" + enc(record.id)), {
+          signal: ctrl.signal, expectedStatus: 200, get skipAuthRedirect() { return ctrl.signal.aborted; },
+        }).catch(() => undefined);
+        if (!valid() || !result || !receipt(env, body, result.schedule, record.id)) throw new Error(D.unconfirmed);
       }
       return record;
     },
@@ -338,6 +366,7 @@ function ScheduleDrawer({ env, site, loadingSite, onClose, onCreated }: {
   function changed(fields: Partial<ScheduleFormValues>) {
     setDirty(true);
     if (create.error) create.reset();
+    if ("templateKey" in fields) setBindings({});
     if (fields.timezone) {
       manualZone.current = true;
       if (!manualStart.current) form.setFieldValue("localStart", localTimeAt(new Date(), fields.timezone, 30)?.startOf("minute"));
@@ -348,7 +377,7 @@ function ScheduleDrawer({ env, site, loadingSite, onClose, onCreated }: {
   const dayOptions = [1, 2, 3, 4, 5, 6, 0].map((value) => ({ value, label: S.weekdays[value] }));
   const templateHelp = workflows.error ? (
     <>{errorText(workflows.error)} <LinkButton onClick={() => void workflows.refetch()}>{msg.common.retry}</LinkButton></>
-  ) : !workflows.isPending && !latestTemplates.length ? (
+  ) : !workflows.isPending && !templates.length ? (
     <>{S.templateMissing}<Link to={envHref(env, "release/workflows/templates")}>{S.goTemplates}</Link></>
   ) : undefined;
 
@@ -356,6 +385,7 @@ function ScheduleDrawer({ env, site, loadingSite, onClose, onCreated }: {
     <FormDrawer
       open
       dirty={dirty}
+      size={720}
       title={S.createTitle}
       submitting={create.isPending}
       error={create.error ? errorText(create.error) : undefined}
@@ -384,9 +414,12 @@ function ScheduleDrawer({ env, site, loadingSite, onClose, onCreated }: {
             showSearch={{ optionFilterProp: "label" }}
             loading={workflows.isPending}
             placeholder={S.templateRequired}
-            options={latestTemplates.map((t) => ({ value: `${t.id}:${t.revision}`, label: S.fixedRevision(t.name, t.revision) }))}
+            options={templates.map(t => ({ value: t.id + ":" + t.revision, label: S.fixedRevision(t.name, t.revision),
+              title: schedulable(t) ? undefined : D.unsupported }))}
           />
         </Form.Item>
+        {selected && <ScheduleBindings session={session} template={selected} busy={create.isPending}
+          value={bindings} update={next => { setDirty(true); setBindings(next); create.reset(); }} />}
         <Grid cols={2}>
           <Form.Item name="kind" label={S.ruleKind} rules={[{ required: true }]}>
             <Segmented block options={Object.entries(S.kind).map(([value, label]) => ({ value, label }))} />

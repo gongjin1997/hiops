@@ -99,6 +99,7 @@ export const readWorkflowProjects = (env: string, q: string, cursor: string, sig
 // ───────────── 发布记录 ─────────────
 
 export interface ReleaseInput {
+  packageFormat?: "generic-tar" | "executable" | "elasticsearch-tar";
   name: string;
   application: string;
   environment: string;
@@ -378,22 +379,32 @@ export interface ScheduleOccurrence {
   createdAt: string;
 }
 
-export const useSchedules = (env: string) =>
+export const useSchedules = (env: string, scope?: string) =>
   useQuery({
-    queryKey: releaseKeys.schedules(env),
-    queryFn: () => api.get<ScheduleRecord[] | { items: ScheduleRecord[] }>(envApi(env, "/schedules")),
+    queryKey: scope ? [...releaseKeys.schedules(env), scope] : releaseKeys.schedules(env),
+    ...(scope && { gcTime: 0, staleTime: 0, retry: false }),
+    queryFn: ({ signal }) => api.get<ScheduleRecord[] | { items: ScheduleRecord[] }>(envApi(env, "/schedules"), { signal }),
     select: (d) => itemsOf(d),
   });
 
-export const useScheduleDetail = (env: string, id: string | undefined) =>
+export const useScheduleDetail = (env: string, id: string | undefined, scope?: string) =>
   useQuery({
-    queryKey: releaseKeys.schedule(env, id ?? ""),
-    queryFn: () => api.get<{ schedule: ScheduleRecord; occurrences: ScheduleOccurrence[] }>(envApi(env, `/schedules/${enc(id ?? "")}`)),
+    queryKey: [...releaseKeys.schedule(env, id ?? ""), scope],
+    gcTime: 0, staleTime: 0, retry: false,
+    queryFn: async ({ signal }) => {
+      const data = await api.get<{ schedule: ScheduleRecord; occurrences: ScheduleOccurrence[] }>(
+        envApi(env, `/schedules/${enc(id ?? "")}`), { signal, expectedStatus: 200 });
+      if (data?.schedule?.id !== id || data.schedule.projectId !== env || !Array.isArray(data.occurrences) ||
+        data.occurrences.some(item => item.scheduleId && item.scheduleId !== id)) throw new Error();
+      return data;
+    },
     enabled: !!id,
   });
 
-export const createSchedule = (env: string, body: ScheduleInput, idempotencyKey: string) =>
-  api.post<ScheduleRecord>(envApi(env, "/schedules"), body, { idempotencyKey });
+export const createSchedule = (env: string, body: ScheduleInput, idempotencyKey: string, signal?: AbortSignal) =>
+  api.post<ScheduleRecord>(envApi(env, "/schedules"), body, {
+    idempotencyKey, signal, get skipAuthRedirect() { return !!signal?.aborted; },
+  });
 
 export const pauseSchedule = (env: string, id: string) => api.post<ScheduleRecord>(envApi(env, `/schedules/${enc(id)}/pause`), {});
 export const resumeSchedule = (env: string, id: string) => api.post<ScheduleRecord>(envApi(env, `/schedules/${enc(id)}/resume`), {});

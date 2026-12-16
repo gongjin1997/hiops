@@ -13,7 +13,8 @@ import type { ScheduleInput, ScheduleRecord } from "../api";
 
 const base = "/api/v1/environments/lab/schedules";
 const all = ["flow.workflow:read", "flow.workflow:execute", "flow.schedule:write"];
-const template = { id: "inspect", name: "节点检查", revision: 5 };
+const template = { id: "inspect", name: "节点检查", revision: 5,
+  spec: { name: "节点检查", steps: [{ key: "gate", kind: "checkpoint", after: [] }] } };
 const once = {
   id: "once", projectId: "lab", ownerId: "operator", name: "月末核对", templateId: template.id, templateName: template.name,
   revision: 2, kind: "once", timezone: "Asia/Tokyo", localStart: "2028-01-31T06:49", missedPolicy: "skip", bindings: {},
@@ -37,9 +38,9 @@ function mount({ permissions = all, site = "Pacific/Kiritimati", post, templates
   templates?: typeof template[];
 } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  client.setQueryData(authKeys.navigation("lab"), { permissions });
+  client.setQueryData(authKeys.navigation("lab"), { environmentId: "lab", permissions });
   client.setQueryData(authKeys.me, { user: { id: "operator" } });
-  client.setQueryData(envKeys.list, [{ id: "lab", role: "operator" }]);
+  client.setQueryData(envKeys.list, [{ id: "lab", appId: "app", role: "operator" }]);
   const rows: ScheduleRecord[] = [once, daily, weekly];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
     if (url === "/api/v1/bootstrap") return typeof site === "string" ? Response.json({ site: { timezone: site } }) : site;
@@ -248,7 +249,7 @@ it("已保存任务不产生更新请求，普通实施成员不能管理其他�
   const tr = within(screen.getByText(weekly.name).closest("tr")!);
   expect(tr.getByText("更多")).toBeTruthy();
   act(() => { client.setQueryData(authKeys.me, { user: { id: "other" } }); });
-  await waitFor(() => expect(tr.queryByText("更多")).toBeNull());
+  await waitFor(() => expect(within(screen.getByText(weekly.name).closest("tr")!).queryByText("更多")).toBeNull());
   expect(screen.queryByText("立即执行")).toBeNull();
   expect(screen.queryByText("编辑")).toBeNull();
   expect(screen.getByRole("button", { name: "新建定时任务" })).toBeTruthy();
