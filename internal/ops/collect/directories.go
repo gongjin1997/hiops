@@ -31,6 +31,14 @@ CREATE UNIQUE INDEX IF NOT EXISTS ops_collection_directories_path
  ON ops_collection_directories(env_id,root_path) WHERE revoked_at IS NULL;
 `
 
+// DirectoryAnywhereSchema drops the two-level rule of v179: any absolute
+// directory, "/" included, can be registered (2026-12-15).
+const DirectoryAnywhereSchema = `
+ALTER TABLE ops_collection_directories DROP CONSTRAINT IF EXISTS ops_collection_directories_root_path_check;
+ALTER TABLE ops_collection_directories ADD CONSTRAINT ops_collection_directories_root_path_check
+ CHECK(root_path LIKE '/%' AND char_length(root_path)<=1024);
+`
+
 var ErrDirectory = errors.New("本环境没有该目录授权")
 var ErrDirectoryRevision = errors.New("目录授权已变化，请刷新后重新选择")
 var ErrOptions = errors.New("节点不支持授权目录或末尾片段，请先升级节点")

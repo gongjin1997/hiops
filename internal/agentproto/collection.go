@@ -24,19 +24,20 @@ const (
 	CollectionStreamMaxBytes = 1 << 30
 )
 
-var collectionAccountName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_.-]{0,63}$`)
+// ValidCollectionUser checks the account name a node program reports. Every
+// account collects, root included: the node reads with its own identity.
+var ValidCollectionUser = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_.-]{0,63}$`).MatchString
 
-func ValidCollectionUser(name string) bool {
-	return name != "root" && collectionAccountName.MatchString(name)
-}
-
+// ValidCollectionPath accepts one canonical file path below the exchange
+// area. Hidden names and any other file name characters are allowed; only
+// empty or space-padded segments and control characters are refused.
 func ValidCollectionPath(file string) bool {
 	const prefix = CollectionRoot + "/"
 	if !strings.HasPrefix(file, prefix) || !utf8.ValidString(file) || !ValidOperationPath(file) || strings.TrimSpace(file) != file || strings.IndexFunc(file, unicode.IsControl) >= 0 {
 		return false
 	}
 	for _, part := range strings.Split(strings.TrimPrefix(file, prefix), "/") {
-		if part == "" || strings.HasPrefix(part, ".") || strings.TrimSpace(part) != part || strings.ContainsAny(part, "%:*?[]") {
+		if part == "" || strings.TrimSpace(part) != part {
 			return false
 		}
 	}

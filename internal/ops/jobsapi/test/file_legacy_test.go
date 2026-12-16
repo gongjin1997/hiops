@@ -16,7 +16,9 @@ func TestFileStorePre178ReceiptsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	backend := h.UseCollectionStore()
 	p, q := newPeer(t, h, "old-pending"), newPeer(t, h, "missing-pin")
-	account := collectAccount(t, h, p.username)
+	// Jobs admitted since 2026-12-15 carry no execution account. The owner
+	// keeps the same slots, with the node account in the user slot.
+	account := ""
 	run := peerRun(t, h, p.host)
 	bad := peerRun(t, h, q.host)
 	w, wrong := p.claim(t), q.claim(t)

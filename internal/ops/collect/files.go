@@ -21,6 +21,7 @@ type binding struct {
 	Range                                                           *agentproto.CollectionRange
 	Env, App, Run, Step, Target, Job, Actor, Node, Host, Credential string
 	Current, Status, Digest, Pin, Stream                            string
+	User, Message                                                   string
 	Size                                                            int64
 	Timely, Valid, Cancel, Verified, Legacy                         bool
 	Expires                                                         time.Time
@@ -31,6 +32,7 @@ func lookup(ctx context.Context, tx *sql.Tx, env, id string) (binding, error) {
 	b := binding{Env: env, Target: id}
 	var raw, rangeData []byte
 	err := tx.QueryRowContext(ctx, `SELECT o.appid,r.id,s.id,j.job,r.actor,t.node_id,t.node_name,t.credential_hash,k.status,t.status,s.input_json,
+ j.parameters->>'user',coalesce(t.receipt->>'message',''),
  j.parameters->'collectionRange',coalesce(j.parameters->>'archivePin',''),coalesce(j.parameters->>'collectionStream',''),
  coalesce(NOT jsonb_exists(j.parameters,'archivePin') AND EXISTS (SELECT 1 FROM store_schema_versions v
  WHERE v.version=178 AND o.created_date<v.applied_at AND j.deadline<=v.applied_at+interval '150 seconds'),false),
@@ -50,8 +52,9 @@ func lookup(ctx context.Context, tx *sql.Tx, env, id string) (binding, error) {
  AND k.target_kind='host' AND k.target_key=t.node_name AND r.id=o.four_name AND j.requester=r.actor
  AND j.fingerprint=$4 AND j.kind='pushfile' AND t.transport='agent'
  AND (j.parameters->'collection') IS NOT DISTINCT FROM (s.input_json->'collection')
- AND o.created_by='execution-kernel' AND j.parameters->>'path'=s.input_json->>'path' AND j.parameters->>'user'=s.input_json->>'executeUser'
- FOR UPDATE OF j`, id, env, execution.OpsCollectType, Prefix+id).Scan(&b.App, &b.Run, &b.Step, &b.Job, &b.Actor, &b.Node, &b.Host, &b.Credential, &b.Current, &b.Status, &raw,
+ AND o.created_by='execution-kernel' AND j.parameters->>'path'=s.input_json->>'path'
+ AND j.parameters->>'user'=coalesce(s.input_json->'nodeUsers'->>t.node_name,s.input_json->>'executeUser')
+ FOR UPDATE OF j`, id, env, execution.OpsCollectType, Prefix+id).Scan(&b.App, &b.Run, &b.Step, &b.Job, &b.Actor, &b.Node, &b.Host, &b.Credential, &b.Current, &b.Status, &raw, &b.User, &b.Message,
 		&rangeData, &b.Pin, &b.Stream, &b.Legacy, &b.Digest, &b.Size, &b.Timely, &b.Cancel, &b.Expires, &b.Verified, &b.Valid)
 	if err != nil {
 		return b, err
@@ -90,7 +93,7 @@ func (b binding) checkAgent(r *http.Request, tx *sql.Tx, app, state string) erro
 		return ErrDenied
 	}
 	if b.Cancel || !b.Valid || !b.Timely || b.Current != "running" || b.Status != state || b.App != app ||
-		!declares(r, b.Plan.User) {
+		!declares(r, b.User) {
 		return ErrDenied
 	}
 	return authorized(r.Context(), tx, b.Env, b.Actor, b.Plan)
@@ -113,7 +116,7 @@ func VerifyRead(r *http.Request, tx *sql.Tx, env, app, environment, id string) (
 	if err != nil {
 		return "", false, err
 	}
-	return agentproto.CollectionReadBinding(id, app, environment, b.Plan.User, b.Plan.Path, options), b.Stream != "", nil
+	return agentproto.CollectionReadBinding(id, app, environment, b.User, b.Plan.Path, options), b.Stream != "", nil
 }
 
 // AllowReplay acknowledges a lost response only while the exact receipt
@@ -122,7 +125,7 @@ func AllowReplay(r *http.Request, tx *sql.Tx, key, env, app, id, digest string) 
 	b, err := lookup(r.Context(), tx, env, id)
 	if err != nil || b.App != app || !b.Timely || b.Digest != digest || !b.matchesTransfer(r) || (b.Stream != "" && r.ContentLength != b.Size) ||
 		(b.Current != execution.StatusRunning && b.Current != execution.StatusSucceeded) ||
-		!declares(r, b.Plan.User) {
+		!declares(r, b.User) {
 		return false
 	}
 	if b.Plan.Collection != nil {
@@ -136,7 +139,9 @@ func AllowReplay(r *http.Request, tx *sql.Tx, key, env, app, id, digest string) 
 }
 
 func (b binding) owner() string {
-	data, _ := json.Marshal([]string{b.Env, b.App, b.Run, b.Step, b.Target, b.Job, b.Node, b.Actor, b.Plan.Account, b.Plan.User, b.Plan.Path, b.Host})
+	// b.User equals the old plan's executeUser for jobs admitted before
+	// per-node accounts, so archives sealed then still open.
+	data, _ := json.Marshal([]string{b.Env, b.App, b.Run, b.Step, b.Target, b.Job, b.Node, b.Actor, b.Plan.Account, b.User, b.Plan.Path, b.Host})
 	if b.Plan.Collection != nil {
 		extra, _ := json.Marshal([]any{b.Plan.Collection, b.Plan.DirectoryHash, b.Range})
 		return Prefix + string(data) + "/" + b.Pin + "/" + string(extra)
@@ -188,7 +193,7 @@ func (b binding) publish(ctx context.Context, tx *sql.Tx, digest string, size in
 	var err error
 	// RefreshBasicJob clears transport buffers. Publish only after it has
 	// finished, in this same transaction, with no plaintext in receipts.
-	if err = complete(agentproto.OperationResult{Success: true, Message: "已核验受管文件", FileUser: b.Plan.User, SHA256: digest}); err != nil {
+	if err = complete(agentproto.OperationResult{Success: true, Message: "已核验受管文件", FileUser: b.User, SHA256: digest}); err != nil {
 		return err
 	}
 	if !b.Legacy {

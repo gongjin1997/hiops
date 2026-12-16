@@ -5,23 +5,32 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 )
 
+// Messages reach the execution detail, so none of them names a local path.
 const (
-	errCollectionFile  = basicFileError("收集文件不在当前账号的受管范围内或文件不可用")
-	errCollectionScope = basicFileError("无法核实文件收集授权、节点身份或交换区")
+	errCollectionMissing    = basicFileError("文件不存在")
+	errCollectionNotFile    = basicFileError("不是普通文件，只能收集普通文件")
+	errCollectionEmpty      = basicFileError("文件为空")
+	errCollectionTooLarge   = basicFileError("文件超过大小上限，可以改为只收集末尾一段")
+	errCollectionLoop       = basicFileError("路径里的符号链接成环")
+	errCollectionUnreadable = basicFileError("文件读取失败")
+	errCollectionScope      = basicFileError("无法核实文件收集授权或节点身份")
 )
 
+// Every Linux node announces the account it runs as. The exchange area is
+// only needed for workspace paths; registered directories work without it.
 func (a *agent) advertiseCollection(headers http.Header) {
-	root, account := a.collectionRoot()
-	if root == nil {
+	account := collectionAccount()
+	if account == "" {
 		return
 	}
-	root.Close()
 	headers.Set(agentproto.CollectionHeader, agentproto.CollectionVersion)
 	headers.Set(agentproto.CollectionUserHeader, account)
 	headers.Set(agentproto.CollectionStreamHeader, agentproto.CollectionStreamVersion)
@@ -47,12 +56,10 @@ func (a *agent) collectScopedFile(ctx context.Context, w *agentproto.OperationWo
 	if !validCollectionWork(w) || a.Base == "" || a.HTTP == nil {
 		return errCollectionScope
 	}
-	root, account := a.collectionRoot()
-	if root == nil {
-		return errCollectionScope
-	}
-	defer root.Close()
-	if account != w.User {
+	// The platform fills User with the account this node reported. A
+	// mismatch means the service account changed since admission.
+	account := collectionAccount()
+	if account == "" || account != w.User {
 		return errCollectionScope
 	}
 	headers := make(http.Header)
@@ -88,20 +95,39 @@ func (a *agent) collectScopedFile(ctx context.Context, w *agentproto.OperationWo
 	default:
 		return errCollectionScope
 	}
-	if w.Collection != nil && w.Collection.DirectoryID != "" {
-		registered, err := a.registeredCollectionRoot(w.Collection.Root)
-		if err != nil {
-			return errCollectionFile
-		}
-		defer registered.Close()
-		root = registered
-	}
-	file, err := openCollectionFile(root, w, limit)
+	path, err := a.collectionFile(w)
 	if err != nil {
-		return errCollectionFile
+		return err
+	}
+	file, err := openCollectionFile(path, account, w, limit)
+	if err != nil {
+		return err
 	}
 	defer file.Close()
 	return a.uploadBasicFile(ctx, file, w, headers, limit)
+}
+
+// collectionFile maps the work to a local path. A registered directory is
+// used as given, anywhere on the host. A workspace path maps below the
+// exchange area as <exchange>/<application>/<environment>/<file>.
+func (a *agent) collectionFile(w *agentproto.OperationWork) (string, error) {
+	if w.Collection != nil && w.Collection.DirectoryID != "" {
+		if !agentproto.ValidCollectionDirectory(w.Collection.Root) || !agentproto.ValidCollectionRelative(w.Path) {
+			return "", errCollectionScope
+		}
+		return filepath.Join(w.Collection.Root, w.Path), nil
+	}
+	if a.Opts.ExchangePrefix != "" && a.Opts.ExchangePrefix != agentproto.CollectionRoot {
+		return "", errCollectionMissing
+	}
+	base := a.Opts.ExchangeRoot
+	if base == "" {
+		base = filepath.Join(a.Opts.Root, "exchange")
+	}
+	if !filepath.IsAbs(base) {
+		return "", errCollectionMissing
+	}
+	return filepath.Join(base, w.Application, w.Environment, strings.TrimPrefix(w.Path, agentproto.CollectionRoot+"/")), nil
 }
 
 type collectionSource struct {

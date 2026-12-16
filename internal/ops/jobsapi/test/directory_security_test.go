@@ -197,11 +197,14 @@ func TestCollectionDirectoryRangeForgeryPostgres(t *testing.T) {
 	t.Log("forged offsets and full-body fallback rejected, replay locked to source size, consistent-looking range substitution failed authenticated decryption")
 }
 
-func TestCollectionDirectoryFilesystemGuardsPostgres(t *testing.T) {
+// A registered directory is read like any path (2026-12-15): links that
+// leave it, hard links, writable files and the node program's own
+// directories are collected. Directories, empty and missing files fail
+// without an object write or a local path in the result.
+func TestCollectionDirectoryReadsOrdinaryFilesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	s := h.UseCollectionStore()
-	p, _ := streamNode(t, h, "guarded-files", 1<<20)
-	collectAccount(t, h, p.username)
+	p, _ := streamNode(t, h, "ordinary-files", 1<<20)
 	servePeer(t, p)
 	base := t.TempDir()
 	dir := filepath.Join(base, "chosen")
@@ -213,38 +216,50 @@ func TestCollectionDirectoryFilesystemGuardsPostgres(t *testing.T) {
 	}
 	must(os.Mkdir(dir, 0700))
 	must(os.Mkdir(filepath.Join(dir, "folder"), 0700))
-	must(os.WriteFile(filepath.Join(base, "outside"), []byte("private-marker-guard"), 0600))
+	must(os.WriteFile(filepath.Join(base, "outside"), []byte("outside-file"), 0600))
 	must(os.Symlink("../outside", filepath.Join(dir, "soft")))
 	must(os.Symlink("..", filepath.Join(dir, "alias")))
 	must(os.Symlink("chosen", filepath.Join(base, "root-alias")))
 	for _, parent := range []string{dir, p.client.Opts.Root, p.client.Opts.ExchangeRoot} {
-		must(os.WriteFile(filepath.Join(parent, "report.txt"), []byte("private-marker"), 0600))
+		must(os.WriteFile(filepath.Join(parent, "report.txt"), []byte("report-file"), 0600))
 	}
 	must(os.Link(filepath.Join(base, "outside"), filepath.Join(dir, "hard")))
 	must(os.WriteFile(filepath.Join(dir, "empty"), nil, 0600))
-	must(os.WriteFile(filepath.Join(dir, "mutable"), []byte("private-marker"), 0600))
-	must(os.Chmod(filepath.Join(dir, "mutable"), 0660))
-	g := grant(t, h, dir, "guarded")
-	failures := 0
-	check := func(gr savedGrant, name string) {
+	must(os.WriteFile(filepath.Join(dir, "mutable"), []byte("mutable-file"), 0600))
+	must(os.Chmod(filepath.Join(dir, "mutable"), 0666))
+	g := grant(t, h, dir, "chosen")
+	collect := func(gr savedGrant, name string) execution.Run {
 		t.Helper()
 		run := admitScoped(t, h, requestFile(p, gr, name, 3))
 		servePeer(t, p)
-		got := refreshCollection(t, h, run.ID)
-		raw, _ := json.Marshal(got)
-		if got.Status != execution.StatusFailed || bytes.Contains(raw, []byte(base)) || bytes.Contains(raw, []byte("private-marker")) || s.Calls("PUT") != 0 {
-			t.Fatal("unsafe filesystem handoff")
-		}
-		failures++
+		return run
 	}
-	for _, file := range []string{"soft", "alias/outside", "hard", "folder", "empty", "mutable", "missing"} {
-		check(g, file)
+	puts := 0
+	for _, tc := range []struct{ file, content string }{
+		{"soft", "outside-file"}, {"alias/outside", "outside-file"}, {"hard", "outside-file"}, {"mutable", "mutable-file"},
+	} {
+		run := collect(g, tc.file)
+		expectBytes(t, h, run, int64(len(tc.content)), 3, []byte(tc.content[len(tc.content)-3:]))
+		if puts++; s.Calls("PUT") != puts {
+			t.Fatalf("%s: object writes %d", tc.file, s.Calls("PUT"))
+		}
 	}
 	for i, root := range []string{filepath.Join(base, "root-alias"), p.client.Opts.Root, p.client.Opts.ExchangeRoot} {
-		gr := grant(t, h, root, fmt.Sprintf("denied-%d", i))
-		check(gr, "report.txt")
+		run := collect(grant(t, h, root, fmt.Sprintf("allowed-%d", i)), "report.txt")
+		expectBytes(t, h, run, int64(len("report-file")), 3, []byte("ile"))
+		if puts++; s.Calls("PUT") != puts {
+			t.Fatalf("root %d: object writes %d", i, s.Calls("PUT"))
+		}
 	}
-	t.Logf("unsafe synthetic sources rejected=%d, no PUT or root disclosure", failures)
+	for _, file := range []string{"folder", "empty", "missing"} {
+		run := collect(g, file)
+		got := refreshCollection(t, h, run.ID)
+		raw, _ := json.Marshal(got)
+		if got.Status != execution.StatusFailed || bytes.Contains(raw, []byte(base)) || s.Calls("PUT") != puts {
+			t.Fatalf("%s: status %s, object writes %d", file, got.Status, s.Calls("PUT"))
+		}
+	}
+	t.Logf("links, hard links, writable files and node directories collected=%d; directory, empty and missing sources failed without a write", puts)
 }
 
 func TestCollectionDirectoryAuditRollbackPostgres(t *testing.T) {

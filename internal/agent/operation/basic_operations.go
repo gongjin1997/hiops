@@ -463,7 +463,7 @@ func (a *agent) uploadBasicFile(ctx context.Context, file *os.File, w *agentprot
 		}
 		selected, ok := agentproto.CollectionWindow(length, w.Collection.TailBytes)
 		if !ok {
-			return errCollectionFile
+			return errCollectionTooLarge
 		}
 		headers.Set(agentproto.CollectionSourceHeader, strconv.FormatInt(length, 10))
 		offset, length = selected.Offset, selected.Length

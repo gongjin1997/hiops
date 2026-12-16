@@ -1,156 +1,66 @@
 package operation
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"os/user"
-	"path/filepath"
-	"strconv"
-	"strings"
 
 	"golang.org/x/sys/unix"
 	"hiops/internal/agentproto"
 )
 
-// Never switch users. Refuse privileged or ambiguous process credentials.
-// The username in a work request is a comparison value, not a local selector.
-func collectionIdentity() string {
-	uid, euid, suid := unix.Getresuid()
-	gid, egid, sgid := unix.Getresgid()
-	if uid <= 0 || uid != euid || uid != suid || gid <= 0 || gid != egid || gid != sgid {
-		return ""
-	}
-	groups, err := os.Getgroups()
-	if err != nil {
-		return ""
-	}
-	for _, group := range groups {
-		if group == 0 {
-			return ""
-		}
-	}
-	hdr := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
-	var caps [2]unix.CapUserData
-	if unix.Capget(&hdr, &caps[0]) != nil {
-		return ""
-	}
-	for _, c := range caps {
-		if c.Effective != 0 || c.Permitted != 0 {
-			return ""
-		}
-	}
+// collectionAccount is the account this node program runs as. Files are read
+// with this identity and never by switching users. Root and privileged
+// services collect like any other account: a system service reads every
+// file, a user service only what its account can read.
+func collectionAccount() string {
 	u, err := user.Current()
-	if err != nil || u.Uid != strconv.Itoa(uid) || u.Gid != strconv.Itoa(gid) || !agentproto.ValidCollectionUser(u.Username) {
+	if err != nil || !agentproto.ValidCollectionUser(u.Username) {
 		return ""
 	}
 	return u.Username
 }
 
-func (a *agent) collectionRoot() (*os.File, string) {
-	if a.Opts.ExchangePrefix != "" && a.Opts.ExchangePrefix != agentproto.CollectionRoot {
-		return nil, ""
-	}
-	base := a.Opts.ExchangeRoot
-	if base == "" {
-		base = filepath.Join(a.Opts.Root, "exchange")
-	}
-	if !filepath.IsAbs(base) || filepath.Clean(base) != base || base == "/" {
-		return nil, ""
-	}
-	account := collectionIdentity()
-	if account == "" {
-		return nil, ""
-	}
-	// A missing root, links anywhere in its path or an unsupported kernel
-	// disable this capability. Collection never creates an exchange directory.
-	fd, err := unix.Openat2(unix.AT_FDCWD, base, &unix.OpenHow{
-		Flags: unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS,
-	})
+// openCollectionFile opens the file like any ordinary read: links are
+// followed, and the directory, mount point, owner and mode bits do not
+// matter. Two rules keep the read correct: the target must be a regular file
+// (O_NONBLOCK keeps a FIFO or device from blocking the open) and must fit the
+// size limit unless only its tail is requested.
+func openCollectionFile(path, account string, w *agentproto.OperationWork, limit int64) (*os.File, error) {
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NONBLOCK|unix.O_NOCTTY, 0)
 	if err != nil {
-		return nil, ""
-	}
-	root := os.NewFile(uintptr(fd), "exchange")
-	if !trustedCollectionDir(root) {
-		root.Close()
-		return nil, ""
-	}
-	return root, account
-}
-
-func trustedCollectionDir(dir *os.File) bool {
-	var info unix.Stat_t
-	return unix.Fstat(int(dir.Fd()), &info) == nil && info.Mode&unix.S_IFMT == unix.S_IFDIR && info.Mode&0022 == 0 && info.Uid == uint32(os.Geteuid())
-}
-
-// Resolve only below the verified directory. Reject mount crossings,
-// symlinks (including intermediate components), hard links, and non-files.
-func openCollectionFile(root *os.File, w *agentproto.OperationWork, limit int64) (*os.File, error) {
-	rel := w.Application + "/" + w.Environment + "/" + strings.TrimPrefix(w.Path, agentproto.CollectionRoot+"/")
-	if w.Collection != nil && w.Collection.DirectoryID != "" {
-		if !agentproto.ValidCollectionRelative(w.Path) {
-			return nil, errCollectionFile
-		}
-		rel = w.Path
-	}
-	const resolve = unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV
-	// Validate directories without following links. Reopen the complete
-	// relative path from the pinned root so a moved directory cannot escape.
-	for i, ch := range rel {
-		if ch != '/' {
-			continue
-		}
-		fd, err := unix.Openat2(int(root.Fd()), rel[:i], &unix.OpenHow{Flags: unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: resolve})
-		if err != nil {
-			return nil, errCollectionFile
-		}
-		dir := os.NewFile(uintptr(fd), "directory")
-		ok := trustedCollectionDir(dir)
-		dir.Close()
-		if !ok {
-			return nil, errCollectionFile
-		}
-	}
-	fd, err := unix.Openat2(int(root.Fd()), rel, &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_CLOEXEC | unix.O_NONBLOCK | unix.O_NOCTTY, Resolve: resolve})
-	if err != nil {
-		return nil, errCollectionFile
+		return nil, collectionOpenError(err, account)
 	}
 	file := os.NewFile(uintptr(fd), "collection")
 	var info unix.Stat_t
-	if unix.Fstat(fd, &info) != nil || info.Mode&unix.S_IFMT != unix.S_IFREG || info.Mode&0022 != 0 || info.Nlink != 1 || info.Uid != uint32(os.Geteuid()) || info.Size < 1 || info.Size > limit && (w.Collection == nil || w.Collection.TailBytes <= 0) {
+	switch {
+	case unix.Fstat(fd, &info) != nil:
+		err = errCollectionUnreadable
+	case info.Mode&unix.S_IFMT != unix.S_IFREG:
+		err = errCollectionNotFile
+	case info.Size < 1:
+		err = errCollectionEmpty
+	case info.Size > limit && (w.Collection == nil || w.Collection.TailBytes <= 0):
+		err = errCollectionTooLarge
+	}
+	if err != nil {
 		file.Close()
-		return nil, errCollectionFile
+		return nil, err
 	}
 	return file, nil
 }
 
-// A directory selected by ID is still subject to local boundaries. Never
-// re-export the agent's workspace or configuration under a different name.
-func (a *agent) registeredCollectionRoot(path string) (*os.File, error) {
-	if !agentproto.ValidCollectionDirectory(path) {
-		return nil, errCollectionFile
+// The message reaches the execution detail. It names the node account but
+// never the local path.
+func collectionOpenError(err error, account string) error {
+	switch {
+	case errors.Is(err, unix.EACCES), errors.Is(err, unix.EPERM):
+		return basicFileError(fmt.Sprintf("节点程序账号 %s 没有读权限", account))
+	case errors.Is(err, unix.ENOENT), errors.Is(err, unix.ENOTDIR):
+		return errCollectionMissing
+	case errors.Is(err, unix.ELOOP):
+		return errCollectionLoop
 	}
-	for _, private := range []string{a.Opts.Root, a.Opts.EnrollmentDir, a.Opts.ExchangeRoot, a.Opts.ServicesFile, a.Opts.OperationsFile, a.Opts.IACOperationsFile, a.Opts.StackStatusFile} {
-		if private == "" {
-			continue
-		}
-		abs, err := filepath.Abs(private)
-		if err != nil || abs == path || strings.HasPrefix(abs, path+"/") || strings.HasPrefix(path, abs+"/") {
-			return nil, errCollectionFile
-		}
-	}
-	// The authorized root itself may be on another mount. Pin it without
-	// following links. openCollectionFile enforces NO_XDEV below this fd.
-	fd, err := unix.Openat2(unix.AT_FDCWD, path, &unix.OpenHow{
-		Flags:   unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC,
-		Resolve: unix.RESOLVE_NO_SYMLINKS,
-	})
-	if err != nil {
-		return nil, errCollectionFile
-	}
-	dir := os.NewFile(uintptr(fd), "authorized-directory")
-	var info unix.Stat_t
-	if unix.Fstat(fd, &info) != nil || info.Mode&0022 != 0 || (info.Uid != 0 && info.Uid != uint32(os.Geteuid())) {
-		dir.Close()
-		return nil, errCollectionFile
-	}
-	return dir, nil
+	return errCollectionUnreadable
 }

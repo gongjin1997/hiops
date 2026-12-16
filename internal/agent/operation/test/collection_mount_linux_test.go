@@ -22,7 +22,7 @@ import (
 func TestCollectionRegisteredRoot(t *testing.T) {
 	u, err := user.Current()
 	if err != nil || !agentproto.ValidCollectionUser(u.Username) {
-		t.Fatal("ordinary account required")
+		t.Fatal("named account required")
 	}
 	// Keep the registered directory independent of the exchange and of TMPDIR.
 	base, err := os.MkdirTemp("/tmp", "collection-")
@@ -81,17 +81,21 @@ func TestCollectionRegisteredRoot(t *testing.T) {
 			}
 		})
 	}
+	// Registered directories are read like any path: links anywhere in the
+	// path, writable directories and the node's own directories are fine.
 	check("ordinary", root, "app/file", "", "fixture", 0)
-	check("root-link", base+"/alias", "app/file", "", "", 0)
-	check("ancestor-link", base+"/alias/app", "file", "", "", 0)
-	check("file-link", root, "app/link", "", "", 0)
-	check("child-link", root, "alias/file", "", "", 0)
-	check("writable-root", base+"/wide", "file", "", "", 0)
-	check("private", root, "app/file", root+"/app", "", 0)
+	check("root-link", base+"/alias", "app/file", "", "fixture", 0)
+	check("ancestor-link", base+"/alias/app", "file", "", "fixture", 0)
+	check("file-link", root, "app/link", "", "fixture", 0)
+	check("child-link", root, "alias/file", "", "fixture", 0)
+	check("writable-root", base+"/wide", "file", "", "fixture", 0)
+	check("node-own-directory", root, "app/file", root+"/app", "fixture", 0)
+	check("missing", root, "app/absent", "", "", 0)
 
 	// The isolated mount fixture binds a read-only tree at /data/logs, then
 	// binds a second directory and a single file inside it. No mount privilege
-	// is needed by this process. Verify the fixture cannot pass as plain files.
+	// is needed by this process. Verify the fixture really crosses mounts, then
+	// collect across them.
 	if os.Getenv("HIOPS_TEST_COLLECTION_MOUNTS") == "1" {
 		const mounted = "/data/logs"
 		assertCross := func(base int, path string) {
@@ -117,9 +121,9 @@ func TestCollectionRegisteredRoot(t *testing.T) {
 		}
 		check("mounted-root", mounted, "app/file", "", "fixture", 0)
 		check("mounted-parent", mounted+"/app", "file", "", "ure", 3)
-		check("nested-mount", mounted, "nested/file", "", "", 0)
-		check("file-mount", mounted, "other", "", "", 0)
-		check("mounted-private", mounted, "app/file", mounted+"/app", "", 0)
-		check("mounted-link", mounted, "app/link", "", "", 0)
+		check("nested-mount", mounted, "nested/file", "", "fixture", 0)
+		check("file-mount", mounted, "other", "", "fixture", 0)
+		check("mounted-node-own", mounted, "app/file", mounted+"/app", "fixture", 0)
+		check("mounted-link", mounted, "app/link", "", "fixture", 0)
 	}
 }

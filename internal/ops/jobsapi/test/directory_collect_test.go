@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -261,14 +262,17 @@ func TestCollectionDirectoryRolesPostgres(t *testing.T) {
 
 func TestCollectionDirectoryInputPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	for _, dir := range []string{"/", "/etc", "/etc/keys", "/proc/1", "/sys/devices", "/dev/shm", "/root/test", "/tmp", "relative", "/opt/hiops/files", "/tmp/a/../b", "/tmp/dir/", "/tmp/a//b", "/tmp/*.log", "/tmp/.hidden", "/tmp/%2e%2e"} {
+	// Any canonical absolute directory can be registered (2026-12-15).
+	for i, dir := range []string{"/", "/etc", "/root", "/home", "/var/log", "/opt/hiops/files", "/tmp/.hidden"} {
+		grant(t, h, dir, fmt.Sprintf("anywhere-%d", i))
+	}
+	for _, dir := range []string{"", "relative", "/tmp/a/../b", "/tmp/dir/", "/tmp/a//b", "/tmp/x\n"} {
 		collectRequest(t, h, "POST", grantURL(h), collectMap{"name": "bad", "path": dir}, nil, 422, nil)
 	}
 	g := grant(t, h, t.TempDir(), "allowed")
 	p := newPeer(t, h, "invalid-request")
-	collectAccount(t, h, p.username)
 	before := snapshotOpsDB(t, t.Context(), h.DB)
-	for _, name := range []string{"", ".", "..", "./test", "../outside", "nested/../file", "//abs", "/absolute", "%2fsecret", "one/", "*.txt", "[ab]", "x?", "a\\b", ".hidden", "a\u0000b", "abc//file", "foo/ .log"} {
+	for _, name := range []string{"", ".", "..", "./test", "../outside", "nested/../file", "//abs", "/absolute", "one/", "a\\b", "a\u0000b", "abc//file", "foo/ .log"} {
 		collectRequest(t, h, "POST", collectURL(h), requestFile(p, g, name, 0), nil, 422, nil)
 	}
 	for _, tail := range []any{0, -1, 1073741825, nil, "3", 1.5, true} {
@@ -287,5 +291,5 @@ func TestCollectionDirectoryInputPostgres(t *testing.T) {
 	if before != snapshotOpsDB(t, t.Context(), h.DB) || p.claim(t) != nil {
 		t.Fatal("malformed inputs admitted work")
 	}
-	t.Log("system roots, aliases, globs, hidden/unclean paths, invalid tail and ambiguous selections rejected before work")
+	t.Log("any absolute directory registered; unclean paths, invalid tail and ambiguous selections rejected before work")
 }

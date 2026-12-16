@@ -1185,7 +1185,7 @@ export interface FileCollectRequest {
   confirmEnvironment?: string;
   directoryId?: string;
   directoryRevision?: number;
-  executeUser: string;
+  executeUser?: string;
   hosts: string[];
   name?: string;
   path: string;

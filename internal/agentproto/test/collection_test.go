@@ -10,17 +10,27 @@ import (
 
 func TestCollectionScopeAndWire(t *testing.T) {
 	root := agentproto.CollectionRoot
-	if !agentproto.ValidCollectionUser("sample-user") || !agentproto.ValidCollectionPath(root+"/collect/report.txt") {
-		t.Fatal("valid scope denied")
-	}
-	for _, user := range []string{"", "0", "root", " sample-user", "sample/user", "sample-user\n", strings.Repeat("x", 65)} {
-		if agentproto.ValidCollectionUser(user) {
-			t.Fatal("invalid service identity accepted")
+	// Every account collects, root included (2026-12-15).
+	for _, user := range []string{"sample-user", "root", "www-data", "_svc"} {
+		if !agentproto.ValidCollectionUser(user) {
+			t.Fatalf("account %q denied", user)
 		}
 	}
-	for _, bad := range []string{"", "/", root, root + "/", root + "2/sample", root + "//sample", root + "/../sample", root + "/.cache/x", root + "/x/./y", root + "/x\\y", root + "/%2e%2e/x", root + "/[abc]", root + "/x\n", root + "/x\xff", root + "/x\x00y"} {
+	for _, user := range []string{"", "0", " sample-user", "sample/user", "sample-user\n", strings.Repeat("x", 65)} {
+		if agentproto.ValidCollectionUser(user) {
+			t.Fatal("malformed account name accepted")
+		}
+	}
+	// File names are not restricted: hidden files and unusual characters are
+	// ordinary names. Only the shape of one canonical path is checked.
+	for _, good := range []string{root + "/collect/report.txt", root + "/.cache/x", root + "/%2e%2e/x", root + "/[abc]", root + "/gc-10:00.log", root + "/a*b?"} {
+		if !agentproto.ValidCollectionPath(good) {
+			t.Fatalf("file name %q denied", good)
+		}
+	}
+	for _, bad := range []string{"", "/", root, root + "/", root + "2/sample", root + "//sample", root + "/../sample", root + "/x/./y", root + "/x\\y", root + "/x\n", root + "/x\xff", root + "/x\x00y", root + "/ x"} {
 		if agentproto.ValidCollectionPath(bad) {
-			t.Fatal("invalid virtual path accepted")
+			t.Fatalf("malformed path %q accepted", bad)
 		}
 	}
 	fields := [5]string{"target", "app", "zone", "user", root + "/collect/report.txt"}

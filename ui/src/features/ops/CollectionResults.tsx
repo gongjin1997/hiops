@@ -54,6 +54,7 @@ function ReceiptInfo({ target, file }: Row) {
       <CopyText value={file.sha256} head={7} />
     </HStack>
     <span className={s.muted}><Time value={file.expiresAt} /></span>
+    {file.nodeUser && <span className={s.muted}>{T.nodeUser.replace("{user}", file.nodeUser)}</span>}
   </VStack>;
 }
 

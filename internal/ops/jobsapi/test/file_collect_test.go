@@ -34,6 +34,7 @@ const (
 type collectionReceipt struct {
 	Size      int64     `json:"size"`
 	SHA256    string    `json:"sha256"`
+	NodeUser  string    `json:"nodeUser"`
 	Download  string    `json:"download"`
 	ExpiresAt time.Time `json:"expiresAt"`
 }
@@ -73,15 +74,16 @@ func TestOpsCollectNoControlSuccessPostgres(t *testing.T) {
 	before := snapshotOpsDB(t, t.Context(), h.DB)
 	var denied g05ErrorEnvelope
 	collectRequest(t, h, http.MethodPost, url, body, nil, 422, &denied)
-	if denied.Error.Code != httpx.ErrCodeValidationFailed || len(denied.Error.Details.Fields) == 0 || denied.Error.Details.Fields[0].Field != "executeUser" {
-		t.Fatal("missing executeUser location")
+	if denied.Error.Code != httpx.ErrCodeValidationFailed || len(denied.Error.Details.Fields) == 0 || denied.Error.Details.Fields[0].Field != "hosts" {
+		t.Fatal("missing hosts location")
 	}
+	// An execution account from an old client is ignored, not checked.
 	body["executeUser"] = "sampleoperator"
 	collectRequest(t, h, "POST", url, body, nil, 422, nil)
 	if before != snapshotOpsDB(t, t.Context(), h.DB) {
 		t.Fatal("rejection created execution or audit")
 	}
-	t.Log("missing identity and unavailable account refused before run creation")
+	t.Log("unregistered host refused before run creation, with or without an old executeUser field")
 }
 
 func TestOpsCollectProductionPostgres(t *testing.T) {
@@ -123,8 +125,6 @@ func TestOpsCollectProductionPostgres(t *testing.T) {
 	local.Agents = []*sampleproduct.ManagedAgent{node}
 	local.StartAgent(node)
 	local.WaitAgentsOnline(20 * time.Second)
-	account := sampleproduct.CurrentOSUser(t)
-	collectAccount(t, &local, account)
 	local.UseCollectionStore()
 	path := filepath.Join(node.ExchangeDir, local.EnvServer().LegacyAppID(), node.Environment, "collect")
 	payload := []byte("private-marker-verified")
@@ -132,7 +132,7 @@ func TestOpsCollectProductionPostgres(t *testing.T) {
 		t.Fatal("fixture unavailable")
 	}
 	before = snapshotOpsDB(t, t.Context(), h.DB)
-	collectRequest(t, &local, "POST", url, collectMap{"hosts": local.AgentNames(), "executeUser": account, "path": collectPath, "confirmEnvironment": "wrong"}, nil, 422, nil)
+	collectRequest(t, &local, "POST", url, collectMap{"hosts": local.AgentNames(), "path": collectPath, "confirmEnvironment": "wrong"}, nil, 422, nil)
 	if before != snapshotOpsDB(t, t.Context(), h.DB) {
 		t.Fatal("wrong confirmation created work")
 	}
@@ -158,21 +158,20 @@ func TestOpsCollectLegacyAgentPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	node := registerPeer(t, h, "legacy-node")
 	user := node.username
-	collectAccount(t, h, user)
 	res, err := node.client.RequestHeaders(t.Context(), "POST", agentproto.OperationPrefix+"claim", "", nil, nil)
 	if err != nil {
 		t.Fatal("legacy operation claim failed")
 	}
 	res.Body.Close()
 	before := snapshotOpsDB(t, t.Context(), h.DB)
-	req := collectMap{"hosts": []string{node.host}, "path": collectPath, "executeUser": user}
+	req := collectMap{"hosts": []string{node.host}, "path": collectPath}
 	// A caller cannot supply the capability through the ops request.
 	var rejection httpx.ErrorEnvelope
 	collectRequest(t, h, "POST", collectURL(h), req, map[string]string{collectionCapability: collectionVersion, collectionUser: user}, 409, &rejection)
 	if rejection.Error.Code != httpx.ErrCodeGateUnsatisfied {
 		t.Fatal("missing capability gate")
 	}
-	for _, path := range []string{"/outside/private-marker", "/opt/hiops/files/../private-marker", "/opt/hiops/files/.private-marker", "/opt/hiops/files//private-marker", "/opt/hiops/files/collect/*.txt", "/opt/hiops/files/collect/%2e%2e/x", "/opt/hiops/files"} {
+	for _, path := range []string{"/outside/private-marker", "/opt/hiops/files/../private-marker", "/opt/hiops/files//private-marker", "/opt/hiops/files/collect/", "/opt/hiops/files"} {
 		req["path"] = path
 		collectRequest(t, h, "POST", collectURL(h), req, nil, 422, nil)
 	}
@@ -308,7 +307,6 @@ func TestOpsCollectPeerFilesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	h.UseCollectionStore()
 	a, b := newPeer(t, h, "sample-one"), newPeer(t, h, "sample-two")
-	acct := collectAccount(t, h, a.username)
 	run := peerRun(t, h, a.host, b.host)
 	files := map[string][]byte{a.host: []byte("private-marker-a\x00\n"), b.host: []byte("private-marker-b\x00\n")}
 	for _, p := range []*collectionPeer{a, b} {
@@ -338,6 +336,13 @@ func TestOpsCollectPeerFilesPostgres(t *testing.T) {
 	if err := h.DB.QueryRow(`SELECT count(*)=1 FROM audit_env_events WHERE project_id=$1 AND resource_id=$2 AND action='ops.file_collect.create'`, h.EnvID, run.ID).Scan(&safe); err != nil || !safe {
 		t.Fatal("unexpected acceptance audit count")
 	}
+	// The acceptance audit names the file, the nodes and the account each node reads with.
+	if err := h.DB.QueryRow(`SELECT bool_and(detail->>'path'=$3 AND detail->'hosts'=jsonb_build_array($4::text,$5::text)
+ AND detail->'nodeUsers'->>$4=$6 AND detail->'nodeUsers'->>$5=$7) FROM audit_env_events
+ WHERE project_id=$1 AND resource_id=$2 AND action='ops.file_collect.create'`,
+		h.EnvID, run.ID, collectPath, a.host, b.host, a.username, b.username).Scan(&safe); err != nil || !safe {
+		t.Fatal("acceptance audit misses the file, nodes or node accounts")
+	}
 	if err := db.QueryRow(`SELECT count(*)=2 AND bool_and(j.kind='pushfile' AND j.payload IS NULL AND j.parameters->>'archivePin'<>'')
  AND NOT EXISTS(SELECT 1 FROM software_transfer_files) FROM ops_basic_jobs j WHERE starts_with(j.fingerprint,$1)`, collectionPrefix).Scan(&safe); err != nil || !safe {
 		t.Fatal("unsafe storage or replay created duplicates")
@@ -353,6 +358,9 @@ func TestOpsCollectPeerFilesPostgres(t *testing.T) {
 		if result.SHA256 != hex.EncodeToString(digest[:]) || result.Size != int64(len(expected)) || !result.ExpiresAt.After(time.Now()) || result.Download != collectURL(h)+"/"+run.ID+"/targets/"+target.ID+"/download" {
 			t.Fatal("digest or ownership mismatch")
 		}
+		if result.NodeUser != a.username {
+			t.Fatalf("node account %q not reported", result.NodeUser)
+		}
 		links[target.TargetKey] = result.Download
 		raw := collectRequest(t, h, "GET", result.Download, nil, map[string]string{"appid": "other"}, 200, nil)
 		if !bytes.Equal(expected, raw) {
@@ -365,14 +373,13 @@ func TestOpsCollectPeerFilesPostgres(t *testing.T) {
 	collectRequest(t, other, "GET", links[a.host], nil, nil, 404, nil)
 	reader := collectionMember(t, h, "collect-reader", "read")
 	collectRequest(t, reader, "GET", links[a.host], nil, nil, 403, nil)
-	collectRequest(t, reader, "POST", collectURL(h), collectMap{"hosts": []string{a.host}, "path": collectPath, "executeUser": a.username}, nil, 403, nil)
+	collectRequest(t, reader, "POST", collectURL(h), collectMap{"hosts": []string{a.host}, "path": collectPath}, nil, 403, nil)
 	if _, err := db.Exec(`UPDATE ops_basic_targets SET finished_at=now()-interval '25 hours' WHERE node_name=$1`, a.host); err != nil {
 		t.Fatal(err)
 	}
 	collectRequest(t, h, "GET", links[a.host], nil, nil, 410, nil)
-	collectRequest(t, h, "DELETE", "/api/v1/environments/"+h.EnvID+"/ops/accounts/"+acct, nil, nil, 200, nil)
-	collectRequest(t, h, "GET", links[b.host], nil, nil, 404, nil)
-	t.Log("local test peers, two files matched per-host digest, bytes and size, bad upload refused, replay stable, cross-run/environment 404, expired 410, removed account 404")
+	collectRequest(t, h, "GET", links[b.host], nil, nil, 200, nil)
+	t.Log("local test peers, two files matched per-host digest, bytes, size and node account, bad upload refused, replay stable, cross-run/environment 404, expired 410")
 }
 
 func collectionMember(t *testing.T, h *sampleproduct.ClusterHarness, name, level string) *sampleproduct.ClusterHarness {
@@ -555,37 +562,25 @@ func TestOpsCollectDamagedArchivePostgres(t *testing.T) {
 func TestOpsCollectStaleAndForeignPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	p := newPeer(t, h, "registered-one")
-	req := collectMap{"hosts": []string{p.host}, "path": collectPath, "executeUser": p.username}
+	req := collectMap{"hosts": []string{p.host}, "path": collectPath}
 	other := *h
 	other.EnvID = "main"
-	collectAccount(t, &other, p.username)
-	// An account in the other environment is not a grant here.
-	collectRequest(t, h, "POST", collectURL(h), req, nil, 422, nil)
-	collectAccount(t, h, p.username)
+	// The node is registered in this environment only.
 	collectRequest(t, &other, "POST", collectURL(&other), req, nil, 422, nil)
 	if _, err := h.DB.Exec(`UPDATE node_agents SET last_seen=now()-interval '10 minutes' WHERE id=$1`, p.client.Opts.NodeID); err != nil {
 		t.Fatal(err)
 	}
 	collectRequest(t, h, "POST", collectURL(h), req, nil, 422, nil)
+	// A claim without the collection declaration clears the capability.
 	if _, err := p.client.Claim(t.Context()); err != nil {
 		t.Fatal("heartbeat failed")
 	}
-	p.username = "unbound-test-service"
-	if p.claim(t) != nil {
-		t.Fatal("unexpected handoff")
-	}
 	collectRequest(t, h, "POST", collectURL(h), req, nil, 409, nil)
-	p.username = sampleproduct.CurrentOSUser(t)
-	if p.claim(t) != nil {
-		t.Fatal("unexpected handoff")
-	}
-	collectRequest(t, h, "POST", "/api/v1/environments/"+h.EnvID+"/ops/accounts", collectMap{"name": "duplicate", "username": p.username, "authKind": "os_user"}, nil, 201, nil)
-	collectRequest(t, h, "POST", collectURL(h), req, nil, 422, nil)
 	var clean bool
 	if err := h.EnvDB().QueryRow(`SELECT NOT EXISTS(SELECT 1 FROM ops_basic_jobs WHERE kind='pushfile') AND NOT EXISTS(SELECT 1 FROM exec_steps WHERE executor_type='opsFileCollect')`).Scan(&clean); err != nil || !clean {
 		t.Fatal("invalid batch created tasks")
 	}
-	t.Log("foreign account, foreign node, stale heartbeat, service identity mismatch and duplicate account create no work")
+	t.Log("foreign node, stale heartbeat and a node without the collection declaration create no work")
 }
 
 func TestOpsCollectExpiredHandoffPostgres(t *testing.T) {
@@ -677,17 +672,10 @@ func submitRealCollection(t *testing.T, h *sampleproduct.ClusterHarness, file st
 func TestOpsCollectRealAgentsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 2)
 	h.UseCollectionStore()
+	// No execution account is registered: each node reads with the account
+	// its node program runs as, root included.
 	user := sampleproduct.CurrentOSUser(t)
 	hosts := h.AgentNames()
-	req := collectMap{"hosts": hosts, "path": collectPath, "executeUser": user}
-	before := snapshotOpsDB(t, t.Context(), h.DB)
-	collectRequest(t, h, "POST", collectURL(h), req, nil, 422, nil)
-	req["executeUser"] = "root"
-	collectRequest(t, h, "POST", collectURL(h), req, nil, 422, nil)
-	if snapshotOpsDB(t, t.Context(), h.DB) != before {
-		t.Fatal("unauthorized request persisted")
-	}
-	collectAccount(t, h, user)
 	expected := map[string][]byte{}
 	dirs := map[string]string{}
 	for _, node := range h.Agents {
@@ -748,19 +736,24 @@ func TestOpsCollectRealAgentsPostgres(t *testing.T) {
 			collectRequest(t, h, "GET", collectURL(h)+"/"+run.ID+"/targets/"+tgt.ID+"/download", nil, nil, 404, nil)
 		}
 	}
-	for _, dir := range dirs {
+	// Links are followed like any ordinary read (2026-12-15).
+	reports := map[string][]byte{}
+	for name, dir := range dirs {
 		if err := os.Symlink("report.txt", filepath.Join(dir, "link.txt")); err != nil {
 			t.Fatal("cannot prepare link sample")
 		}
+		reports[name] = []byte("private-marker-" + name + "\x00\n")
 	}
 	run = submitRealCollection(t, h, "/opt/hiops/files/collect/link.txt")
-	if run.Status != execution.StatusFailed {
-		t.Fatal("link accepted")
+	if run.Status != execution.StatusSucceeded {
+		t.Fatalf("link run %s", run.Status)
 	}
 	for _, tgt := range run.Steps[0].Targets {
-		if tgt.Status != execution.StatusFailed || bytes.Contains(tgt.Output, []byte("download")) {
-			t.Fatal("link produced a receipt")
+		var result collectionReceipt
+		if tgt.Status != execution.StatusSucceeded || json.Unmarshal(tgt.Output, &result) != nil || result.NodeUser != user ||
+			!bytes.Equal(collectRequest(t, h, "GET", result.Download, nil, nil, 200, nil), reports[tgt.TargetKey]) {
+			t.Fatal("link target not collected")
 		}
 	}
-	t.Log("real nodes: unregistered and privileged identity refused, missing file fails run with one valid target, links rejected on both nodes")
+	t.Log("real nodes without an execution account: missing file fails run with one valid target, links followed on both nodes")
 }

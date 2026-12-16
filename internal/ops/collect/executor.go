@@ -64,8 +64,13 @@ func (p Plan) Create(ctx context.Context, tx *sql.Tx, svc *execution.Service, en
 
 func (Executor) Validate(ctx context.Context, input json.RawMessage) error {
 	var p Plan
-	if ctx.Value(admissionKey{}) != true || json.Unmarshal(input, &p) != nil || len(p.Hosts) == 0 || !agentproto.ValidCollectionSelection(p.Path, p.Collection, false) || !agentproto.ValidCollectionUser(p.User) || p.Account == "" || p.App == "" {
+	if ctx.Value(admissionKey{}) != true || json.Unmarshal(input, &p) != nil || len(p.Hosts) == 0 || !agentproto.ValidCollectionSelection(p.Path, p.Collection, false) || p.App == "" {
 		return ErrDenied
+	}
+	for _, host := range p.Hosts {
+		if !agentproto.ValidCollectionUser(p.userFor(host)) {
+			return ErrDenied
+		}
 	}
 	return nil
 }
@@ -90,7 +95,7 @@ func (p Plan) enqueue(ctx context.Context, tx *sql.Tx, run execution.Run, t exec
 	work, err := json.Marshal(struct {
 		agentproto.OperationWork
 		Pin string `json:"archivePin"`
-	}{agentproto.OperationWork{User: p.User, Path: p.Path, Timeout: 120, Collection: p.Collection}, pin})
+	}{agentproto.OperationWork{User: p.userFor(t.TargetKey), Path: p.Path, Timeout: 120, Collection: p.Collection}, pin})
 	if err != nil {
 		return err
 	}
@@ -132,6 +137,7 @@ type Result struct {
 	Range     *agentproto.CollectionRange `json:"range,omitempty"`
 	Size      int64                       `json:"size"`
 	SHA256    string                      `json:"sha256"`
+	NodeUser  string                      `json:"nodeUser,omitempty"`
 	Download  string                      `json:"download"`
 	ExpiresAt time.Time                   `json:"expiresAt"`
 }
@@ -157,8 +163,10 @@ func (e Executor) Query(ctx context.Context, r execution.QueryRequest) (executio
 			if b.Cancel || !b.Timely || b.Current != "running" || !b.Valid {
 				return stop(ctx, tx, b.Job)
 			}
-			if b.Status == "queued" && available(r.EnvID, b.Node, b.Credential, b.Plan.User, b.Plan.Collection != nil) != b.Plan.App {
-				return stop(ctx, tx, b.Job)
+			if b.Status == "queued" {
+				if app, user := available(r.EnvID, b.Node, b.Credential, b.Plan.Collection != nil); app != b.Plan.App || user != b.User {
+					return stop(ctx, tx, b.Job)
+				}
 			}
 			if err := authorized(ctx, tx, r.EnvID, b.Actor, b.Plan); err != nil {
 				return stop(ctx, tx, b.Job)
@@ -170,9 +178,15 @@ func (e Executor) Query(ctx context.Context, r execution.QueryRequest) (executio
 			if _, err := b.read(ctx, tx, e.Key, nil); err != nil {
 				return err
 			}
-			info := Result{Range: b.Range, Size: b.Size, SHA256: b.Digest, ExpiresAt: b.Expires, Download: "/api/v1/environments/" + url.PathEscape(r.EnvID) + "/ops/file-collect/" + r.RunID + "/targets/" + r.TargetID + "/download"}
+			info := Result{Range: b.Range, Size: b.Size, SHA256: b.Digest, ExpiresAt: b.Expires, NodeUser: b.User, Download: "/api/v1/environments/" + url.PathEscape(r.EnvID) + "/ops/file-collect/" + r.RunID + "/targets/" + r.TargetID + "/download"}
 			data, _ := json.Marshal(info)
 			out = execution.QueryResult{Done: true, Status: execution.StatusSucceeded, Output: data, Message: "已收到并核验当前主机文件"}
+		case "fail":
+			// The node's reason, such as a missing read permission for its
+			// account. Node messages never carry the local path.
+			if b.Message != "" {
+				out.Message = fail.Message + "：" + b.Message
+			}
 		}
 		return nil
 	})
