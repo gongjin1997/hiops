@@ -9,6 +9,7 @@ import { msg } from "@/i18n";
 import type { DeployStack } from "../api";
 import { useOpsAccess, type Context } from "./access";
 import { useOperations } from "./useOperations";
+import { CommandJobs } from "./jobs/CommandJobs";
 import { stateOf, type Row } from "./model";
 import L from "./messages.json";
 
@@ -34,7 +35,7 @@ export function StackOperations({env,id,stack}:{env:string;id:string;stack:Deplo
 }
 
 function Panel({access}:{access:Context}) {
-  const {view,problem,pending,notice,verify,refresh,check,command} = useOperations(access);
+  const {view,problem,pending,notice,verify,refresh,check,command,job,commandError,lookup} = useOperations(access);
   if (problem) return <Notice type="warning" action={<Button onClick={()=>void refresh()}>{L.refresh}</Button>}>
     {problem}
   </Notice>;
@@ -48,7 +49,7 @@ function Panel({access}:{access:Context}) {
     </HStack>}>{D.opsStatusTitle}</SectionTitle>
     {view.version && <HStack><Tag>{view.version}</Tag><Sub>{access.stack.name}</Sub></HStack>}
     {notice && <Notice type="warning">{notice}</Notice>}
-    {!view.verified && !view.hasChecks && <Notice type="warning">{L.unavailable}</Notice>}
+    {!view.verified && !view.commandReady && !view.hasChecks && <Notice type="warning">{L.unavailable}</Notice>}
     {!view.hasChecks ? <Notice action={view.link && <Link to={view.link}>{L.open}</Link>}>
       {L.empty}
     </Notice> : <>
@@ -59,17 +60,7 @@ function Panel({access}:{access:Context}) {
       {!!view.rows.length && <DataTable inset noFoot columns={columns} data={view.rows}
         rowKey={r=>r.key} query={LOADED} empty={{title:L.missing}}/>}
     </>}
-    {!!view.commands.length && <>
-      <SectionTitle>{D.opsCommandsTitle}</SectionTitle>
-      {!view.commandReady && <Sub>{L.notSingle}</Sub>}
-      <HStack>
-        {view.commands.map(cmd=><Button key={cmd.name}
-          disabled={!access.execute || !cmd.approved || !!pending || !view.commandReady}
-          title={cmd.approved ? undefined : D.opsNoScriptApproved}
-          loading={pending==="command"} onClick={()=>void command(cmd.name)}>
-          {D.opsRunCmd(cmd.name)}
-        </Button>)}
-      </HStack>
-    </>}
+    {!!view.commands.length && <CommandJobs access={access} view={view} pending={pending}
+      run={command} job={job} error={commandError} lookup={lookup}/>}
   </VStack>;
 }

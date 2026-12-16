@@ -451,7 +451,7 @@ func resolveApprovedScriptTx(ctx context.Context, tx *sql.Tx, app, scriptID, fal
 	var rawStatus sql.NullString
 	var storedDigest sql.NullString
 	if scriptID != "" {
-		err = tx.QueryRowContext(ctx, `SELECT id, lower(coalesce(type,'shell')), coalesce(content,''), script_status, coalesce(sha256,'') FROM ops_scripts WHERE appid=$1 AND id=$2`, app, scriptID).
+		err = tx.QueryRowContext(ctx, `SELECT id, lower(coalesce(type,'shell')), coalesce(content,''), script_status, coalesce(sha256,'') FROM ops_scripts WHERE appid=$1 AND id=$2 FOR SHARE`, app, scriptID).
 			Scan(&id, &scriptType, &content, &rawStatus, &storedDigest)
 	} else if fallbackContent != "" {
 		err = tx.QueryRowContext(ctx, `SELECT id, lower(coalesce(type,'shell')), coalesce(content,''), script_status, coalesce(sha256,'') FROM ops_scripts WHERE appid=$1 AND content=$2 ORDER BY created_date DESC LIMIT 1`, app, fallbackContent).
@@ -504,5 +504,23 @@ func UpdateStackCheckResultTx(ctx context.Context, tx *sql.Tx, app, stackID, ver
  )
  WHERE id=$1 AND payload->>'appId'=$2`,
 		stackID, app, runningStatus, serviceStatus, now, string(rawResults))
+	return err
+}
+
+// LockStackCommand checks the exact command selected before waiting for the
+// writer. A deletion, replacement or mapping change must abort this request.
+func LockStackCommand(ctx context.Context, tx *sql.Tx, app string, c contract.StackOpsCommand) error {
+	mapping, err := json.Marshal(c.ParamMappings)
+	if err != nil {
+		return err
+	}
+	var id string
+	err = tx.QueryRowContext(ctx, `SELECT id FROM deploy_template_stack_commands
+       WHERE app_id=$1 AND template_id=$2 AND template_version=$3 AND template_version<>'' AND id=$4 AND command_name=$5
+         AND script_id=$6 AND exec_user=$7 AND timeout_seconds=$8 AND param_mappings=$9::jsonb FOR SHARE`,
+		app, c.TemplateID, c.TemplateVersion, c.ID, c.CommandName, c.ScriptID, c.ExecUser, c.TimeoutSeconds, string(mapping)).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrCheckChanged
+	}
 	return err
 }

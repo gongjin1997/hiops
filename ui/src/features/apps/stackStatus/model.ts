@@ -4,13 +4,14 @@ import type { Context } from "./access";
 import L from "./messages.json";
 
 type RecordValue = Record<string,unknown>;
-type Binding = Pick<Context,"env"|"id"|"app"|"stack"|"canLink">;
+type Binding = Pick<Context,"env"|"id"|"app"|"stack"|"canLink"> & {execute?:boolean};
 type Check = {id:string;name:string;type:string};
 type Member = {key:string;host:string};
+type CommandTarget = Member & {channel:"agent"|"salt"};
 export type Row = {key:string;member:string;host:string;name:string;type:string;verdict?:string;at?:string};
 export type Sequence = {binding:string;sequence:number;state:string;terminal:boolean};
 export type View = Sequence & {version:string;newer:boolean;link?:string;ready:boolean;commandReady:boolean;stale:boolean;
-  verified:boolean;hasChecks:boolean;rows:Row[];commands:{name:string;approved:boolean}[]};
+  verified:boolean;hasChecks:boolean;rows:Row[];commandTarget?:CommandTarget;commands:{id?:string;name:string;approved:boolean}[]};
 const record = (v:unknown):v is RecordValue=>!!v && typeof v==="object" && !Array.isArray(v);
 const text = (v:unknown):v is string=>typeof v==="string" && v.trim()!=="" && !/[\p{Cc}\p{Cs}]/u.test(v);
 const segment = (v:unknown):v is string=>text(v) && v===v.trim() && v!=="." && v!==".." && !/[\\/?#]/.test(v);
@@ -51,6 +52,18 @@ function members(data:RecordValue,ctx:Binding):Member[] {
   if (ctx.stack.executionRunId==="" && !ctx.stack.run &&
     (targets.length!==1 || targets[0].key!==ctx.id || !matches(data.hostName,targets[0].host))) return [];
   return targets;
+}
+
+// 原 Agent 单成员沿用已验证成员。Salt 只使用服务端单独证明的命令目标，绝不补进检查成员。
+function commandTarget(data:RecordValue,ctx:Binding,targets:Member[]):CommandTarget | undefined {
+  if (data.commandExecutionAvailable!==true) return;
+  const single=data.commandTarget;
+  if (single===undefined) return targets.length===1 ? {...targets[0],channel:"agent"} : undefined;
+  if (!ctx.execute || ctx.stack.executionRunId!=="" || ctx.stack.run || ctx.stack.status!=="unknown" ||
+    data.bindingState!=="unverified" || !Array.isArray(data.members) || data.members.length || data.checkBinding!==undefined ||
+    !record(single) || !belongs(single,ctx) || single.channel!=="salt" || single.memberId!==ctx.id ||
+    !text(single.hostName) || single.hostName!==data.hostName) return;
+  return {key:ctx.id,host:single.hostName,channel:"salt"};
 }
 
 const rowKey = (member:string,id:string)=>JSON.stringify([member,id]);
@@ -119,7 +132,7 @@ export function project(data:unknown,ctx:Binding):View | undefined {
   const commands:View["commands"]=[];
   for (const cmd of data.commands) {
     if (!record(cmd) || !belongs(cmd,ctx) || !text(cmd.commandName) || commands.some(c=>c.name===cmd.commandName)) return;
-    commands.push({name:cmd.commandName,approved:cmd.scriptStatus==="approved"});
+    commands.push({id:text(cmd.id) ? cmd.id : undefined,name:cmd.commandName,approved:cmd.scriptStatus==="approved"});
   }
   const targets=members(data,ctx);
   const items=data.statusCheckResults ?? [];
@@ -136,7 +149,8 @@ export function project(data:unknown,ctx:Binding):View | undefined {
     matches(data.serviceStatus,"unknown") && matches(data.runningStatus,"unknown")));
   const stamp={binding,sequence,state,terminal};
   const summary=results(items,expectedRows(checks,ready ? targets : []),ctx,stamp,finishedAt);
-  return {...summary,...stamp,ready,verified,commandReady:verified && targets.length===1 && data.commandExecutionAvailable===true,
+  const target=bound ? commandTarget(data,ctx,targets) : undefined;
+  return {...summary,...stamp,ready,verified,commandReady:!!target,commandTarget:target,
     commands,hasChecks:!!checks.length,newer:data.hasNewerOpsConfig===true,
     version:templateVersion ?? "",link:canLink && verified ? versionHref(env,templateId,templateVersion)+"?tab=ops" : undefined};
 }

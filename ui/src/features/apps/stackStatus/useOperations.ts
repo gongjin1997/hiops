@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { App } from "antd";
 import { useConfirm } from "@/components/Overlay/Confirm";
 import { msg } from "@/i18n";
 import { authKeys } from "@/lib/auth";
@@ -10,6 +9,8 @@ import { appsKeys, readStackOps, runStackOpsCommand, triggerStackOpsStatusCheck 
 import type { Context } from "./access";
 import { older, project, receipt, type Sequence, type View } from "./model";
 import L from "./messages.json";
+import { accepted, identify, stillBound, validName, type Job } from "./jobs/model";
+import J from "./jobs/messages.json";
 
 const D = msg.apps.stacks.detailPage;
 type Action = "command" | "check" | "read";
@@ -19,7 +20,6 @@ export function useOperations(access:Context) {
   const {env,id,scope,app,current,execute,environment} = access;
   const client = useQueryClient();
   const confirm = useConfirm();
-  const {message} = App.useApp();
   const prod = productionConfirmMeta(environment,env);
   const key = [...appsKeys.stackOps(env,id),app,scope];
   const latest = useRef<Sequence | undefined>(undefined);
@@ -36,6 +36,8 @@ export function useOperations(access:Context) {
       return view;
     },
   });
+  const [job,setJob] = useState<Job>();
+  const [commandError,setCommandError] = useState("");
   const [pending,setPending] = useState<Action>();
   const [notice,setNotice] = useState("");
   const [forbidden,setForbidden] = useState(false);
@@ -47,10 +49,20 @@ export function useOperations(access:Context) {
     return ()=>{ mounted.current=false; intent.current?.abort(); };
   },[]);
   const view = query.data;
-  const canStart = () => {
+  const available = () => {
     const cached = client.getQueryState<View>(key);
     return mounted.current && current() && !intent.current && !forbidden && cached?.fetchStatus==="idle" &&
-      !!view && cached.data===view && !cached.error && execute;
+      !!view && cached.data===view && !cached.error;
+  };
+  const canStart = () => execute && available();
+  const lookup = (name:string,jobId:string) => {
+    if (!available() || !view || !access.canReadJobs) return;
+    const target=identify(access,view,name,jobId);
+    if (!target) return;
+    setCommandError("");
+    if (job?.name===name && job.jobId===jobId && stillBound(job,access,view)) {
+      void client.refetchQueries({queryKey:[...appsKeys.stackOps(env,id),"job",scope,job],exact:true,type:"active"});
+    } else setJob(target);
   };
   const refresh = async () => {
     if (!mounted.current || !current() || intent.current || query.isFetching) return;
@@ -74,8 +86,13 @@ export function useOperations(access:Context) {
     setNotice("");
     try {
       if (name) {
-        await runStackOpsCommand(env,id,name,{confirmEnvironment:prod.confirmEnvironment});
-        if (active()) void message.success(D.opsCmdSubmitted(name));
+        setJob(undefined);
+        setCommandError("");
+        const response=await runStackOpsCommand(env,id,name,{confirmEnvironment:prod.confirmEnvironment},token.signal);
+        if (!active()) return;
+        const target=accepted(response,access,view,name);
+        if (target) setJob(target);
+        else setCommandError(J.unconfirmed);
         return;
       }
       let result = "";
@@ -105,7 +122,14 @@ export function useOperations(access:Context) {
       if (denied(cause)) {
         setForbidden(true);
         void client.invalidateQueries({queryKey:authKeys.navigation(env)});
-      } else setNotice(L.commandFailed);
+      } else if (name) {
+        if (isApiError(cause) && cause.status===409) {
+          setCommandError(J.changed);
+          await query.refetch();
+        } else {
+          setCommandError(isApiError(cause) && [400,422].includes(cause.status) ? J.rejected : J.unconfirmed);
+        }
+      } else setNotice(L.ambiguous);
     } finally {
       if (intent.current===token) {
         intent.current=undefined;
@@ -116,6 +140,7 @@ export function useOperations(access:Context) {
   const problem = forbidden ? L.denied : query.error ? denied(query.error) ? L.denied :
     query.error.message===L.unavailable ? L.unavailable : query.error.message===L.changed ? L.changed : L.readError : undefined;
   return {view:query.isFetching && !pending ? undefined : view, problem,pending,notice,verify,refresh,
+    job:view && job && stillBound(job,access,view) ? job : undefined,commandError,lookup,
     check:()=>view?.ready && view.hasChecks && perform("check"),
-    command:(name:string)=>view?.commandReady && view.commands.some(c=>c.name===name && c.approved) && perform("command",name)};
+    command:(name:string)=>validName(name) && view?.commandReady && view.commands.some(c=>c.name===name && !!c.id && c.approved) && perform("command",name)};
 }

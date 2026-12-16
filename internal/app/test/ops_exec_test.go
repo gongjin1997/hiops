@@ -1632,14 +1632,14 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	}
 
 	// Path 4e: stack.command
-	identityRequest(t, h, "PUT", "/api/v1/environments/main/deploy/templates/"+scriptTplID+"/stack-ops", map[string]any{
+	identityRequest(t, h, "PUT", "/api/v1/environments/main/deploy/templates/"+scriptTplID+"/stack-ops?version=1.0", map[string]any{
 		"commands": []map[string]any{{
 			"commandName": "reload-svc", "scriptId": "p409-script-1", "execUser": "root", "timeoutSeconds": 60,
 		}},
 	}, admin, 200, nil)
 	if _, err := envDB.Exec(`INSERT INTO deploy_stack_entries(id,payload)
  VALUES('p409-stack-1',jsonb_build_object(
-  'stackId','p409-stack-1','appId','main','appModelId',$1::text,'hostName','stg-host-01','hostIp','10.49.0.20','runUser','root'
+  'stackId','p409-stack-1','appId','main','appModelId',$1::text,'amVersion','1.0','hostName','stg-host-01','hostIp','10.49.0.20','runUser','root'
  ))`, scriptTplID); err != nil {
 		t.Fatal(err)
 	}

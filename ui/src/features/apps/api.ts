@@ -190,6 +190,7 @@ export interface StackOpsView {
   checkBinding?: string;
   checkSequence?: number;
   commandExecutionAvailable?: boolean;
+  commandTarget?: {memberId:string;hostName:string;channel:string};
   members?: {memberId:string;hostName:string}[];
   statusCheckResults?: unknown[];
   templateId?: string;
@@ -372,8 +373,17 @@ export const readStackOps = (env: string, stackId: string, signal: AbortSignal) 
   api.get<StackOpsView>(envApi(env, `/deploy/stacks/${enc(stackId)}/ops`),
     { signal, expectedStatus: 200, get skipAuthRedirect() { return signal.aborted; } });
 
-export const runStackOpsCommand = (env: string, stackId: string, commandName: string, body: { confirmEnvironment?: string } = {}) =>
-  api.post<Record<string, unknown>>(envApi(env, `/deploy/stacks/${enc(stackId)}/ops/commands/${enc(commandName)}/run`), body);
+const commandPath = (env: string, stackId: string, commandName: string) =>
+  envApi(env, `/deploy/stacks/${enc(stackId)}/ops/commands/${enc(commandName)}`);
+
+export const runStackOpsCommand = (env: string, stackId: string, commandName: string,
+  body: { confirmEnvironment?: string }, signal: AbortSignal) =>
+  request<unknown>("POST", commandPath(env, stackId, commandName) + "/run",
+    { body, signal, expectedStatus: 200, get skipAuthRedirect() { return signal.aborted; } });
+
+export const readStackCommandJob = (env: string, stackId: string, commandName: string, jobId: string, signal: AbortSignal) =>
+  api.get<unknown>(commandPath(env, stackId, commandName) + "/jobs/" + enc(jobId),
+    { signal, expectedStatus: 200, get skipAuthRedirect() { return signal.aborted; } });
 
 export const triggerStackOpsStatusCheck = (env: string, stackId: string,
   body: {expectedBinding:string;expectedCheckSequence:number;confirmEnvironment?:string}, signal: AbortSignal) =>

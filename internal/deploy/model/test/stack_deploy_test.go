@@ -54,6 +54,9 @@ INSERT INTO ops_scripts(id, appid, script_name, type, content, sha256, script_st
 		StackCommandExec: contract.StackCommandBackend{
 			Queue: func(_ context.Context, _ *sql.Tx, req contract.StackCommandRequest) (exec.Receipt, error) {
 				queueCount.Add(1)
+				if req.ExecUser != "operator" || req.TimeoutSec != 180 || req.ScriptID != "scr-restart" || req.App != "owner" || req.CommandName != "restart" {
+					t.Fatal("unexpected stack command identity, account or timeout")
+				}
 				receivedParams = req.Parameters
 				ch := exec.ChannelAgent
 				if req.HostName == "salt-host" {
@@ -114,12 +117,12 @@ INSERT INTO ops_scripts(id, appid, script_name, type, content, sha256, script_st
 		t.Fatal(err)
 	}
 	// Reject revoked script binding.
-	if _, err := stack.SaveTemplateStackOpsTx(t.Context(), tx, "owner", model, "", "actor", []contract.StackOpsCommand{
+	if _, err := stack.SaveTemplateStackOpsTx(t.Context(), tx, "owner", model, "1", "actor", []contract.StackOpsCommand{
 		{CommandName: "bad", ScriptID: "scr-revoked"},
 	}, nil); err == nil {
 		t.Fatal("expected revoked script binding to fail")
 	}
-	saved, err := stack.SaveTemplateStackOpsTx(t.Context(), tx, "owner", model, "", "actor",
+	saved, err := stack.SaveTemplateStackOpsTx(t.Context(), tx, "owner", model, "1", "actor",
 		[]contract.StackOpsCommand{{
 			CommandName:    "restart",
 			ScriptID:       "scr-restart",
@@ -141,7 +144,7 @@ INSERT INTO ops_scripts(id, appid, script_name, type, content, sha256, script_st
 	}
 
 	group := contract.ObjectField(call("POST", contract.StackPrefix+"/addGroup", "owner", body(contract.Document{
-		"groupName": "堆栈", "appModelId": model, "appStackId": []string{},
+		"groupName": "堆栈", "appModelId": model, "amVersion": "1", "appStackId": []string{},
 	}), "200"), "data")
 
 	agentStack := call("POST", contract.StackPrefix+"/addStack", "owner", body(contract.Document{
@@ -156,6 +159,40 @@ INSERT INTO ops_scripts(id, appid, script_name, type, content, sha256, script_st
 	}), "200").String("data")
 
 	const route = contract.StackPrefix + "/deployStack"
+	var pinned int
+	if err := db.QueryRow(`SELECT count(*) FROM deploy_stack_entries e JOIN deploy_stack_groups g ON g.id=e.payload->>'groupId'
+       WHERE e.id IN ($1,$2) AND e.payload->>'amVersion'='1' AND g.payload->>'amVersion'='1'
+       AND e.payload->>'appModelId'=$3 AND g.payload->>'appModelId'=$3`, agentStack, saltStack, model).Scan(&pinned); err != nil || pinned != 2 {
+		t.Fatal("missing stored version", err)
+	}
+	// Keep an empty-version command present as a negative control.
+	if _, err := db.Exec(`INSERT INTO deploy_template_stack_commands(id,app_id,template_id,template_version,command_name,script_id)
+      VALUES('empty','owner',$1,'','restart','scr-restart')`, model); err != nil {
+		t.Fatal(err)
+	}
+	deny := func() {
+		t.Helper()
+		call("POST", route, "owner", body(contract.Document{"stackId": agentStack, "exceType": "restart"}), "201")
+		if queueCount.Load() != 0 {
+			t.Fatal("unproven version reached the execution channel")
+		}
+	}
+	change := func(query string, id string) {
+		t.Helper()
+		if _, err := db.Exec(query, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	change(`UPDATE deploy_stack_groups SET payload=payload-'amVersion' WHERE id=$1`, group.String("groupId"))
+	change(`UPDATE deploy_stack_entries SET payload=payload-'amVersion' WHERE id=$1`, agentStack)
+	deny()
+	change(`UPDATE deploy_stack_groups SET payload=payload||'{"amVersion":"1"}' WHERE id=$1`, group.String("groupId"))
+	change(`UPDATE deploy_stack_entries SET payload=payload||'{"amVersion":"other"}' WHERE id=$1`, agentStack)
+	deny()
+	change(`UPDATE deploy_stack_entries SET payload=payload||'{"amVersion":"1"}' WHERE id=$1`, agentStack)
+	change(`UPDATE deploy_template_stack_commands SET template_version='2' WHERE template_id=$1 AND template_version='1'`, model)
+	deny()
+	change(`UPDATE deploy_template_stack_commands SET template_version='1' WHERE template_id=$1 AND template_version='2'`, model)
 	// Foreign app or unregistered command rejected cleanly.
 	call("POST", route, "outside", body(contract.Document{"stackId": agentStack, "exceType": "restart"}), "201")
 	call("POST", route, "owner", body(contract.Document{"stackId": agentStack, "exceType": "unregistered"}), "201")
@@ -185,6 +222,10 @@ INSERT INTO ops_scripts(id, appid, script_name, type, content, sha256, script_st
 	if len(saltLogs) != 1 || saltLogs[0].String("status") != "success" || !strings.Contains(fmtJSON(saltLogs[0]), "unified-exec-ok:salt") {
 		t.Fatalf("expected refreshed salt stack log, got %+v", saltLogs)
 	}
+	if queueCount.Load() != 2 {
+		t.Fatal("unexpected queue count")
+	}
+	t.Log("evidence stack group and both members pinned to 1, empty fallback, missing version and conflict denied, both mapped accounts, Agent and Salt synthetic logs preserved")
 }
 
 func fmtJSON(v any) string {

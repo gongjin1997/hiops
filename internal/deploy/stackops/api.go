@@ -5,12 +5,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"time"
 
 	"hiops/internal/agentproto"
 	deploy "hiops/internal/deploy/contract"
+	"hiops/internal/deploy/stack"
 	"hiops/internal/exec"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
@@ -22,6 +24,9 @@ import (
 const stackCommandFingerprintPrefix = "stack-cmd-v1/"
 
 func (s *Service) RegisterRoutes(m *http.ServeMux) {
+	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{project}/deploy/stacks/{stackId}/ops/commands/{commandName}/jobs/{jobId}",
+		Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getStackCommandJob",
+		Summary: "按堆栈版本和作业编号读取单成员命令状态", Response: StackCommandJob{}}, s.getStackCommandJob)
 	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{project}/deploy/templates/{templateId}/stack-ops", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.getTemplateStackOps)
 	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodPut, Pattern: "/environments/{project}/deploy/templates/{templateId}/stack-ops", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.saveTemplateStackOps)
 	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{project}/deploy/stacks/{stackId}/ops", Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.getStackOpsView)
@@ -124,8 +129,12 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ConfirmEnvironment string `json:"confirmEnvironment"`
 	}
-	if r.Body != nil && r.ContentLength != 0 {
-		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body)
+	if r.Body != nil && r.Body != http.NoBody {
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+		if err := decoder.Decode(&body); err != nil && err != io.EOF || decoder.Decode(new(any)) != io.EOF {
+			httpx.Fail(w, 400, "堆栈命令请求格式无效")
+			return
+		}
 	}
 	if err := httpx.RequireProductionConfirm(r.Context(), s.controlDB(), project, body.ConfirmEnvironment); err != nil {
 		httpx.RespondReleaseError(w, err)
@@ -158,17 +167,13 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, 409, "原运维命令需要单个已绑定版本的成员")
 		return
 	}
-	stack, cfg := map[string]any(bound.Doc), bound.Config
-	var chosen *deploy.StackOpsCommand
-	for i := range cfg.Commands {
-		if cfg.Commands[i].CommandName == commandName {
-			c := cfg.Commands[i]
-			chosen = &c
-			break
-		}
-	}
+	chosen := stackCommand(bound, commandName)
 	if chosen == nil {
 		httpx.Fail(w, http.StatusNotFound, "模板堆栈运维配置中不存在命令: "+commandName)
+		return
+	}
+	if err = stack.LockStackCommand(r.Context(), tx, app, *chosen); err != nil {
+		statusError(w, err)
 		return
 	}
 	if chosen.ScriptStatus != "approved" {
@@ -176,7 +181,7 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var scriptType, scriptContent, scriptStatus, storedDigest string
-	err = tx.QueryRowContext(r.Context(), `SELECT lower(coalesce(type,'shell')), coalesce(content,''), coalesce(script_status,''), coalesce(sha256,'') FROM ops_scripts WHERE appid=$1 AND id=$2`, app, chosen.ScriptID).
+	err = tx.QueryRowContext(r.Context(), `SELECT lower(coalesce(type,'shell')), coalesce(content,''), coalesce(script_status,''), coalesce(sha256,'') FROM ops_scripts WHERE appid=$1 AND id=$2 FOR SHARE`, app, chosen.ScriptID).
 		Scan(&scriptType, &scriptContent, &scriptStatus, &storedDigest)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本不存在")
@@ -195,12 +200,12 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本内容与批准时不一致，无法执行")
 		return
 	}
-	user, _ := stack["runUser"].(string)
+	user, _ := bound.Doc["runUser"].(string)
 	if strings.TrimSpace(chosen.ExecUser) != "" {
 		user = strings.TrimSpace(chosen.ExecUser)
 	}
-	hostName, _ := stack["hostName"].(string)
-	hostIP, _ := stack["hostIp"].(string)
+	hostName, _ := bound.Doc["hostName"].(string)
+	hostIP, _ := bound.Doc["hostIp"].(string)
 	jobID := store.UID()
 	timeout := chosen.TimeoutSeconds
 	if timeout <= 0 {
@@ -219,11 +224,11 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 		ScriptType:  scriptType,
 		Script:      scriptContent,
 		Digest:      release.ReleaseHash([]byte(scriptContent)),
-		Parameters:  s.ResolveStackParamMapping(stack, chosen.ParamMappings),
+		Parameters:  s.ResolveStackParamMapping(bound.Doc, chosen.ParamMappings),
 		TimeoutSec:  timeout,
 		Request:     r,
 	}
-	receipt, err := scoped.Service.queueStackCommandTx(r.Context(), tx, req)
+	receipt, err := scoped.Service.queueCommandTx(r.Context(), tx, req, true)
 	if err != nil {
 		var rejected deploy.IACScriptRejection
 		if errors.As(err, &rejected) {
@@ -231,6 +236,11 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		httpx.RespondReleaseError(w, err)
+		return
+	}
+	receipt, err = bindCommandJob(r.Context(), tx, bound, *chosen, jobID, receipt)
+	if err != nil {
+		statusError(w, err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
@@ -263,6 +273,10 @@ func (s *Service) StackCommandBackend() deploy.StackCommandBackend {
 // queueStackCommandTx dispatches a stack ops command through internal/exec
 // (via opsService().DispatchBasicJobTx), transparently routing to Go Agent or Salt.
 func (s *Service) queueStackCommandTx(ctx context.Context, tx *sql.Tx, req deploy.StackCommandRequest) (exec.Receipt, error) {
+	return s.queueCommandTx(ctx, tx, req, false)
+}
+
+func (s *Service) queueCommandTx(ctx context.Context, tx *sql.Tx, req deploy.StackCommandRequest, v1 bool) (exec.Receipt, error) {
 	if err := ops.CheckBasicScriptRules(ctx, tx, req.Script); err != nil {
 		return exec.Receipt{}, deploy.IACScriptRejection(err.Error())
 	}
@@ -286,10 +300,14 @@ func (s *Service) queueStackCommandTx(ctx context.Context, tx *sql.Tx, req deplo
 	if err != nil {
 		return exec.Receipt{}, err
 	}
+	public := string(wire)
+	if v1 {
+		public = "{}"
+	}
 	fp := stackCommandFingerprintPrefix + req.StackID + "/" + req.JobID
 	deadline := time.Now().Add(time.Duration(timeout) * time.Second)
 	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,last_updated_date,start_time)
- VALUES($1,$2,$3,'runscript','running',$4,$5,0,$6,$6,clock_timestamp(),clock_timestamp(),clock_timestamp())`, req.JobID, "堆栈运维:"+req.CommandName, req.App, string(wire), timeout, req.Actor); err != nil {
+ VALUES($1,$2,$3,'runscript','running',$4,$5,0,$6,$6,clock_timestamp(),clock_timestamp(),clock_timestamp())`, req.JobID, "堆栈运维:"+req.CommandName, req.App, public, timeout, req.Actor); err != nil {
 		return exec.Receipt{}, err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_basic_jobs(job,kind,parameters,payload,size_bytes,digest,requester,fingerprint,deadline)
@@ -303,7 +321,11 @@ func (s *Service) queueStackCommandTx(ctx context.Context, tx *sql.Tx, req deplo
 		Mode:    &mode,
 		Servers: []ops.BasicServer{{HostName: req.HostName, Address: req.Address}},
 	}
-	receipts, err := s.OpsService().DispatchBasicJobTx(ctx, tx, env, req.App, req.Actor, req.JobID, "runscript", in, work, true)
+	dispatch := s.DispatchStackTargets
+	if !v1 || dispatch == nil {
+		dispatch = s.OpsService().DispatchBasicJobTx
+	}
+	receipts, err := dispatch(ctx, tx, env, req.App, req.Actor, req.JobID, "runscript", in, work, true)
 	if err != nil {
 		var rejected *httpx.ReleaseError
 		if errors.As(err, &rejected) {

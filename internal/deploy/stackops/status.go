@@ -1,6 +1,7 @@
 package stackops
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -68,7 +69,17 @@ func (s *Service) getStackOpsView(w http.ResponseWriter, r *http.Request) {
 		statusError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, 200, statusView(b))
+	out := statusView(b)
+	available, err := b.SaltCommandAvailable(ctx, tx)
+	if err != nil {
+		statusError(w, err)
+		return
+	}
+	if available {
+		out["commandExecutionAvailable"] = true
+		out["commandTarget"] = map[string]string{"memberId": b.ID, "hostName": b.Doc.String("hostName"), "channel": "salt"}
+	}
+	httpx.WriteJSON(w, 200, out)
 }
 
 func statusView(b *stack.OpsBinding) map[string]any {
@@ -124,10 +135,19 @@ type checkRequest struct {
 }
 
 func decodeCheck(w http.ResponseWriter, r *http.Request, in *checkRequest) bool {
-	if r.Body == nil || r.ContentLength == 0 {
+	if r.Body == nil || r.Body == http.NoBody {
 		return true
 	}
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+	if err != nil {
+		return false
+	}
+	// An absent body and the old client's JSON-encoded nil both mean
+	// no optional expectations. Never accept another value after null.
+	if len(raw) == 0 || bytes.Equal(bytes.Trim(raw, " \t\r\n"), []byte("null")) {
+		return true
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
 	start, err := d.Token()
 	if err != nil || start != json.Delim('{') {
 		return false
@@ -150,9 +170,11 @@ func decodeCheck(w http.ResponseWriter, r *http.Request, in *checkRequest) bool 
 				return false
 			}
 		case "confirmEnvironment":
-			if d.Decode(&in.Confirm) != nil {
+			var confirm *string
+			if d.Decode(&confirm) != nil || confirm == nil {
 				return false
 			}
+			in.Confirm = *confirm
 		default:
 			return false
 		}

@@ -4,7 +4,7 @@ import { envKeys, type Environment } from "@/lib/env";
 import { appsKeys, type DeployStack } from "../api";
 
 export type Context = {env:string; id:string; app:string; stack:DeployStack; environment:Environment;
-  execute:boolean; canLink:boolean; scope:string; current:()=>boolean};
+  execute:boolean; canLink:boolean; canReadJobs:boolean; scope:string; current:()=>boolean};
 
 export function useOpsAccess(env:string, id:string, stack:DeployStack):Context | undefined {
   const nav = useNavigation(env);
@@ -19,7 +19,8 @@ export function useOpsAccess(env:string, id:string, stack:DeployStack):Context |
     !environment || !app || list.error || !user?.id || me.error) return;
   const execute = nav.data.permissions.includes("deploy.stackops:execute");
   const canLink = nav.data.permissions.includes("deploy.template:read");
-  const scope = JSON.stringify([env,app,id,user.id,user.subjectType,environment.class,environment.name,execute,canLink,
+  const canReadJobs = nav.data.permissions.includes("ops.record:read");
+  const scope = JSON.stringify([env,app,id,user.id,user.subjectType,environment.class,environment.name,execute,canLink,canReadJobs,
     stack.templateId,stack.templateVersion,stack.templateRevision,stack.executionRunId]);
   // 同时核对缓存，拦截权限、环境或堆栈已切换但弹窗尚未卸载的间隙。
   const current = () => {
@@ -30,5 +31,5 @@ export function useOpsAccess(env:string, id:string, stack:DeployStack):Context |
     return !grant?.error && grant?.data===nav.data && !actor?.error && actor?.data===me.data &&
       !environments?.error && environments?.data===list.data && !record?.error && record?.data===stack;
   };
-  return {env,id,app,stack,environment,execute,canLink,scope,current};
+  return {env,id,app,stack,environment,execute,canLink,canReadJobs,scope,current};
 }

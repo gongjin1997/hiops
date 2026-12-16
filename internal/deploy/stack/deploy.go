@@ -159,6 +159,19 @@ func (s Service) deployStackCommandUnified(r *http.Request, app, actor string, s
 	timeout := 300
 	var params map[string]string
 	if dbCmd != nil {
+		tpl, version, e := stackTemplateIdentity(ctx, tx, s.ParameterEnvironment, app, current)
+		if e != nil || tpl != dbCmd.TemplateID || version != dbCmd.TemplateVersion || version == "" ||
+			current.String("hostName") != host || current.String("hostIp") != address || current.String("groupId") != stack.String("groupId") ||
+			current.String("runUser") != stack.String("runUser") || current.String("port") != stack.String("port") ||
+			(s.ParameterEnvironment != "" && !sameScope(current, s.ParameterEnvironment, app)) {
+			return contract.Reply{}, contract.ModelError("运维成员或模板版本已变化，请重新读取")
+		}
+		if err = pinLegacyVersion(ctx, tx, s.ParameterEnvironment, app, tpl, version); err != nil {
+			return contract.Reply{}, err
+		}
+		if err = LockStackCommand(ctx, tx, app, *dbCmd); err != nil {
+			return contract.Reply{}, contract.ModelError("运维命令配置已变化，请重新读取")
+		}
 		scriptID = dbCmd.ScriptID
 		if dbCmd.TimeoutSeconds > 0 {
 			timeout = dbCmd.TimeoutSeconds

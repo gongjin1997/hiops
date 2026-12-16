@@ -8,6 +8,7 @@ import (
 
 	"hiops/internal/agentproto"
 	deploy "hiops/internal/deploy/contract"
+	"hiops/internal/exec"
 	"hiops/internal/httpx"
 	"hiops/internal/observe"
 	"hiops/internal/ops"
@@ -34,11 +35,12 @@ type Service struct {
 	OpenEnvScope  func(ctx context.Context, project string) (EnvScope, func(), error)
 	ScopeForEnv   func(env string) *Service
 
-	OpsService          func() *ops.Service
-	AuthorizeIACRoute   func(ctx context.Context, tx *sql.Tx, actor, route string) (bool, error)
-	QueueIACBasicJob    func(ctx context.Context, tx *sql.Tx, plan deploy.IACAgentBatch, work agentproto.OperationWork, kind, name, message, fingerprint string, absoluteDeadline ...time.Time) (map[string]string, error)
-	RunNodeServiceCheck func(ctx context.Context, project, actor string, def observe.CheckDefinition, targetHosts []string, triggerType, triggerRef string) (observe.CheckRun, error)
-	AuditPlatformEvent  func(ctx context.Context, project, actor, action, target string) error
+	OpsService           func() *ops.Service
+	DispatchStackTargets func(context.Context, *sql.Tx, string, string, string, string, string, ops.BasicJobInput, agentproto.OperationWork, bool) ([]exec.Receipt, error)
+	AuthorizeIACRoute    func(ctx context.Context, tx *sql.Tx, actor, route string) (bool, error)
+	QueueIACBasicJob     func(ctx context.Context, tx *sql.Tx, plan deploy.IACAgentBatch, work agentproto.OperationWork, kind, name, message, fingerprint string, absoluteDeadline ...time.Time) (map[string]string, error)
+	RunNodeServiceCheck  func(ctx context.Context, project, actor string, def observe.CheckDefinition, targetHosts []string, triggerType, triggerRef string) (observe.CheckRun, error)
+	AuditPlatformEvent   func(ctx context.Context, project, actor, action, target string) error
 
 	SelectMemberSteps        func(context.Context, *sql.Tx, string, string, string, string, string) (string, map[string][2]string, error)
 	GetTemplateStackOpsTx    func(ctx context.Context, tx *sql.Tx, app, templateID, version string) (deploy.StackOpsConfig, error)
