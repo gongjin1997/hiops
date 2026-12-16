@@ -5,18 +5,41 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
 )
 
+const (
+	envLedgerPath      = "/environments/{project}/delivery/ledger"
+	platformLedgerPath = "/system/delivery/ledger"
+)
+
 func init() {
+	textParam := func(name, description string) map[string]any {
+		return map[string]any{"name": name, "in": "query", "description": description, "schema": map[string]any{"type": "string"}}
+	}
+	ledgerParams := []map[string]any{
+		textParam("q", "产品、版本或工程名的字面子串，忽略大小写"),
+		textParam("product", "产品"),
+		textParam("version", "版本，含回滚版本"),
+		textParam("scenario", "交付场景"),
+		{"name": "limit", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": ledgerDefaultLimit}},
+		textParam("cursor", "同一用户、范围与筛选条件下上一页的 nextCursor"),
+	}
+
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "delivery_workflow",
+		Operations: map[string]openapi.OperationOverride{
+			"GET " + envLedgerPath:      {QueryParameters: ledgerParams},
+			"GET " + platformLedgerPath: {QueryParameters: append(ledgerParams, textParam("envId", "限定本实例内的环境"))},
+		},
 		Schemas: map[string]any{
 			"DeliveryProjectV2": map[string]any{
 				"type": "object",
@@ -140,12 +163,12 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 
 	// P5-18 Delivery history ledger (env + platform, local instance only per D2)
 	reg(httpx.RouteSpec{
-		Method: "GET", Pattern: "/environments/{project}/delivery/ledger",
+		Method: "GET", Pattern: envLedgerPath, Response: DeliveryLedgerPage{},
 		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 		Tag: "delivery", OperationID: "listEnvDeliveryLedger", Summary: "查询环境交付历史台账",
 	}, s.handleEnvLedger)
 	reg(httpx.RouteSpec{
-		Method: "GET", Pattern: "/system/delivery/ledger",
+		Method: "GET", Pattern: platformLedgerPath, Response: DeliveryLedgerPage{},
 		Permission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopePlatform,
 		Tag: "delivery", OperationID: "listPlatformDeliveryLedger", Summary: "查询平台级本实例交付历史台账",
 	}, s.handlePlatformLedger)
@@ -604,31 +627,72 @@ func (s *Service) handleSignoffAcceptanceReport(w http.ResponseWriter, r *http.R
 }
 
 func (s *Service) handleEnvLedger(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	actor, ok := s.ProjectAuth(w, r, "viewer")
+	if !ok {
 		return
 	}
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	items, err := s.ListDeliveryLedger(r.Context(), r.PathValue("project"),
-		r.URL.Query().Get("product"), r.URL.Query().Get("version"), r.URL.Query().Get("scenario"), limit)
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+	env := r.PathValue("project")
+	if env == "" || strings.TrimSpace(env) != env {
+		httpx.Fail(w, 404, "环境不存在")
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+	s.writeLedgerPage(w, r, ledgerFilter{route: envLedgerPath, env: env, actor: actor.ID, subject: actor.SubjectType})
 }
 
 func (s *Service) handlePlatformLedger(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ActorAuth(w, r); !ok {
+	actor, ok := s.ActorAuth(w, r)
+	if !ok {
 		return
 	}
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	items, err := s.ListDeliveryLedger(r.Context(), r.URL.Query().Get("envId"),
-		r.URL.Query().Get("product"), r.URL.Query().Get("version"), r.URL.Query().Get("scenario"), limit)
+	if !actor.IsAdmin {
+		httpx.Fail(w, 403, "无权查看全部环境交付台账")
+		return
+	}
+	s.writeLedgerPage(w, r, ledgerFilter{route: platformLedgerPath, actor: actor.ID, subject: actor.SubjectType})
+}
+
+func (s *Service) writeLedgerPage(w http.ResponseWriter, r *http.Request, q ledgerFilter) {
+	w.Header().Set("Cache-Control", "no-store")
+	bad := func(field string) {
+		httpx.FailCode(w, 400, httpx.ErrCodeBadRequest, "台账查询参数无效，请重新查询", map[string]any{"field": field})
+	}
+	vals, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		if strings.Contains(r.URL.RawQuery, "cursor=") {
+			bad("cursor")
+		} else {
+			bad("q")
+		}
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+	for _, field := range []string{"product", "version", "scenario", "envId", "limit", "q", "cursor"} {
+		value := vals.Get(field)
+		if len(vals[field]) > 1 || !utf8.ValidString(value) || strings.ContainsRune(value, 0) {
+			bad(field)
+			return
+		}
+	}
+	if q.route == platformLedgerPath {
+		q.env = strings.TrimSpace(vals.Get("envId"))
+	}
+	q.product = strings.TrimSpace(vals.Get("product"))
+	q.version = strings.TrimSpace(vals.Get("version"))
+	q.scenario = strings.TrimSpace(vals.Get("scenario"))
+	q.search = strings.TrimSpace(vals.Get("q"))
+	limit, _ := strconv.Atoi(vals.Get("limit"))
+	var after ledgerCursor
+	if raw := vals.Get("cursor"); raw != "" {
+		if len(raw) > 32768 || httpx.DecodeCursor(raw, &after) != nil || after.ID == "" || strings.ContainsRune(after.ID, 0) || q.cursor(after.ID, after.At) != raw {
+			bad("cursor")
+			return
+		}
+	}
+	page, err := s.ledgerPage(r.Context(), q, after, limit)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, 200, page)
 }
 
 func writeWorkflowErr(w http.ResponseWriter, err error) {

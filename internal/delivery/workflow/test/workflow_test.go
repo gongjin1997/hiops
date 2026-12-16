@@ -5,9 +5,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -933,4 +936,275 @@ func TestD4TierBarrierRollbackOrderAndDigestSensitivity(t *testing.T) {
 	if d1 == d2 {
 		t.Fatalf("expected ComputePlanDigest to change when execution order changes (got identical %s)", d1)
 	}
+}
+
+const (
+	envLedgerPath = "/api/v1/environments/main/delivery/ledger"
+	allLedgerPath = "/api/v1/system/delivery/ledger"
+)
+
+type ledgerFixture struct {
+	t      *testing.T
+	s      *app.Server
+	db     *sql.DB
+	h      http.Handler
+	cookie *http.Cookie
+	other  string
+}
+
+func (f *ledgerFixture) sql(q string, args ...any) {
+	f.t.Helper()
+	if _, err := f.db.ExecContext(f.t.Context(), q, args...); err != nil {
+		f.t.Fatal(err)
+	}
+}
+func (f *ledgerFixture) request(method, path string, body any, want int) *httptest.ResponseRecorder {
+	f.t.Helper()
+	raw, err := json.Marshal(body)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	r := httptest.NewRequest(method, "https://example.invalid"+path, bytes.NewReader(raw))
+	if f.cookie != nil {
+		r.AddCookie(f.cookie)
+	}
+	w := httptest.NewRecorder()
+	f.h.ServeHTTP(w, r)
+	if w.Code != want {
+		f.t.Fatalf("%s %s got %d want %d", method, strings.Split(path, "?")[0], w.Code, want)
+	}
+	return w
+}
+
+func setupLedger(t *testing.T) *ledgerFixture {
+	t.Helper()
+	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set HIOPS_TEST_DATABASE_URL")
+	}
+	db := testkit.FreshDB(t, dsn)
+	opts := app.Options{EnvironmentDSN: dsn, AdminPassword: "Isolated-Report-Test-27"}
+	s, err := app.New(t.Context(), db, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	f := &ledgerFixture{t: t, s: s, db: db, h: s.Handler(nil)}
+	const api = httpx.LegacyPrefix + "/api/v1"
+	login := f.request("POST", api+"/login", map[string]string{"username": "admin", "password": opts.AdminPassword}, 200)
+	f.cookie = login.Result().Cookies()[0]
+	create := f.request("POST", api+"/system/environments", map[string]string{"name": "other-ledger", "class": "staging"}, 201)
+	var env struct{ ID string }
+	if json.Unmarshal(create.Body.Bytes(), &env) != nil || env.ID == "" {
+		t.Fatal("environment")
+	}
+	f.other = env.ID
+	// Reports 221..002 deliberately share a timestamp down to the microsecond.
+	f.sql(`INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status)
+ SELECT 'project-'||lpad(i::text,3,'0'),'main',
+ CASE WHEN i=1 THEN '末项工程-Last_100%' ELSE '工程-'||i END,
+ CASE WHEN i=1 THEN 'EdgeProduct' ELSE 'Product' END,
+ CASE WHEN i=1 THEN 'rollback' ELSE 'deploy' END,'accepted'
+ FROM generate_series(1,221) i`)
+	f.sql(`INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status)
+ VALUES('project-other',$1,'另一环境工程','OtherProduct','upgrade','accepted')`, f.other)
+	f.sql(`INSERT INTO delivery_acceptance_reports(id,project_id,env_id,product,version,scenario,report_digest,plan_digest,accepted_at,accepted_by,snapshot_json)
+ SELECT replace(id,'project-','report-'),id,env_id,product,CASE WHEN id='project-001' THEN 'EdgeVersion' ELSE '2.0' END,
+ scenario,repeat('e',64),repeat('b',64),
+ CASE id WHEN 'project-other' THEN '2026-12-03T00:00:00Z'::timestamptz WHEN 'project-001' THEN '2026-12-01T00:00:00Z'::timestamptz ELSE '2026-12-02T00:00:00.123456Z'::timestamptz END,'ledgerFixture',
+ CASE WHEN scenario='rollback' THEN '{"rollbackVersions":[{"version":"old-only"}]}'::jsonb ELSE '{}'::jsonb END
+ FROM delivery_v2_projects WHERE id LIKE 'project-%'`)
+	return f
+}
+
+func (f *ledgerFixture) read(label, path string, want int) []byte {
+	f.t.Helper()
+	raw := f.request(http.MethodGet, path, nil, want).Body.Bytes()
+	if !json.Valid(raw) || bytes.Contains(raw, []byte("delivery_acceptance_reports")) || bytes.Contains(raw, []byte("pq:")) {
+		f.t.Fatalf("invalid public reply %s", label)
+	}
+	return raw
+}
+func (f *ledgerFixture) page(label, path string) workflow.DeliveryLedgerPage {
+	f.t.Helper()
+	raw := f.read(label, path, 200)
+	var p workflow.DeliveryLedgerPage
+	if err := json.Unmarshal(raw, &p); err != nil || p.Items == nil {
+		f.t.Fatalf("page %s: %v", label, err)
+	}
+	if p.NextCursor == "" && bytes.Contains(raw, []byte(`"nextCursor"`)) {
+		f.t.Fatal("last page emitted cursor")
+	}
+	return p
+}
+
+func TestLedgerPagingPostgres(t *testing.T) {
+	f := setupLedger(t)
+	for _, route := range []struct {
+		path, label string
+		total       int
+	}{{envLedgerPath, "env", 221}, {allLedgerPath, "all", 222}, {allLedgerPath + "?envId=main", "scoped", 221}} {
+		path := route.path + "?"
+		if strings.Contains(route.path, "?") {
+			path = route.path + "&"
+		}
+		var ids []string
+		cursor := ""
+		for i := 0; i < 12; i++ {
+			u := path + "limit=20"
+			if cursor != "" {
+				u += "&cursor=" + url.QueryEscape(cursor)
+			}
+			p := f.page(fmt.Sprintf("%s-%02d", route.label, i+1), u)
+			if i < 11 && (len(p.Items) != 20 || p.NextCursor == "") {
+				t.Fatal("missed page", i)
+			}
+			for _, row := range p.Items {
+				ids = append(ids, row.ID)
+				if row.EnvID != "main" && (route.path != allLedgerPath || row.EnvID != f.other || row.ID != "report-other") {
+					t.Fatal("cross-environment row")
+				}
+			}
+			cursor = p.NextCursor
+		}
+		if len(ids) != route.total || cursor != "" {
+			t.Fatal("wrong total or nonterminal", len(ids))
+		}
+		for i := 0; i < 221; i++ {
+			if ids[len(ids)-1-i] != fmt.Sprintf("report-%03d", i+1) {
+				t.Fatal("unstable order", i)
+			}
+		}
+		t.Logf("evidence %s rows %d pages 12 stable same-time boundary, no omissions or duplicates", route.label, len(ids))
+	}
+	first := f.page("first", envLedgerPath+"?limit=200")
+	last := f.page("tail", envLedgerPath+"?limit=200&cursor="+first.NextCursor)
+	if len(first.Items) != 200 || len(last.Items) != 21 || last.NextCursor != "" || last.Items[20].ID != "report-001" {
+		t.Fatal("cap or tail")
+	}
+	for _, limit := range []string{"", "0", "201", "bad"} {
+		if len(f.page("", envLedgerPath+"?limit="+limit).Items) != 50 {
+			t.Fatal("default limit", limit)
+		}
+	}
+	for i, q := range []string{"edgepRODUCt", "EDGEversion", "末项工程", " last_100% ", "%", "_"} {
+		p := f.page(fmt.Sprintf("search-%d", i), envLedgerPath+"?q="+url.QueryEscape(q))
+		if len(p.Items) != 1 || p.Items[0].ID != "report-001" || p.NextCursor != "" {
+			t.Fatal("literal search", i)
+		}
+	}
+	for _, route := range []string{envLedgerPath, allLedgerPath} {
+		p := f.page("", route+"?product=EdgeProduct&scenario=rollback&version=old-only&q=Last&envId=main")
+		if len(p.Items) != 1 || p.Items[0].ID != "report-001" || p.Items[0].Version != "EdgeVersion" {
+			t.Fatal("rollback version filter")
+		}
+		if p := f.page("empty", route+"?q=old-only"); len(p.Items) != 0 || p.NextCursor != "" {
+			t.Fatal("rollback snapshot text leaked into q")
+		}
+		if p := f.page("", route+"?product=Product&q=EdgeVersion"); len(p.Items) != 0 {
+			t.Fatal("filter intersection")
+		}
+	}
+	filtered := f.page("other", allLedgerPath+"?envId="+f.other)
+	if len(filtered.Items) != 1 || filtered.Items[0].ID != "report-other" {
+		t.Fatal("platform env filter")
+	}
+	if p := f.page("", envLedgerPath+"?envId="+f.other+"&q=OtherProduct"); len(p.Items) != 0 {
+		t.Fatal("path override")
+	}
+	row := filtered.Items[0]
+	var report workflow.AcceptanceReport
+	raw := f.read("report", "/api/v1/environments/"+row.EnvID+"/delivery/projects/"+row.ProjectID+"/acceptance-report", 200)
+	if json.Unmarshal(raw, &report) != nil || report.ID != row.ID || report.EnvID != row.EnvID || report.ProjectID != row.ProjectID || report.ReportDigest != row.ReportDigest {
+		t.Fatal("wrong target report")
+	}
+	f.read("wrong", "/api/v1/environments/main/delivery/projects/"+row.ProjectID+"/acceptance-report", 404)
+	t.Log("evidence limit 200 plus 21, default 50, literal product/version/project and wildcard characters, rollback exact version, bound report and wrong env 404")
+}
+
+func TestLedgerCursorPostgres(t *testing.T) {
+	f := setupLedger(t)
+	q := "?q=prod&limit=10"
+	c := f.page("", envLedgerPath+q).NextCursor
+	if c == "" {
+		t.Fatal("no cursor")
+	}
+	for i, path := range []string{envLedgerPath + "?cursor=broken", envLedgerPath + "?cursor=" + c, envLedgerPath + q + "&version=2.0&cursor=" + c, envLedgerPath + q + "&scenario=deploy&cursor=" + c, envLedgerPath + q + "&cursor=" + c + "&cursor=" + c, allLedgerPath + q + "&envId=main&cursor=" + c, envLedgerPath + q + "&cursor=" + c + "x", envLedgerPath + "?cursor=%zz"} {
+		raw := f.read(fmt.Sprintf("invalid-%d", i), path, 400)
+		if !bytes.Contains(raw, []byte(`"field":"cursor"`)) {
+			t.Fatal("cursor field", i)
+		}
+	}
+	// A later acceptance may precede the boundary, without shifting existing pages.
+	f.sql(`INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status) VALUES('new','main','new','Product','deploy','accepted');
+ INSERT INTO delivery_acceptance_reports(id,project_id,env_id,product,scenario,report_digest,snapshot_json,accepted_at)
+ VALUES('new','new','main','Product','deploy','new','{}','2026-12-04T00:00:00Z')`)
+	if p := f.page("", envLedgerPath+q+"&cursor="+c); len(p.Items) != 10 || p.Items[0].ID != "report-211" {
+		t.Fatal("page shifted after new acceptance")
+	}
+	c = f.page("", allLedgerPath+"?limit=1").NextCursor
+	f.read("", allLedgerPath+"?envId=main&cursor="+c, 400)
+	f.read("", envLedgerPath+"?q=%00", 400)
+	f.read("", envLedgerPath+"?q=one&q=two", 400)
+	t.Log("evidence malformed, duplicate, changed scope and changed filters rejected")
+	// Simulate a failing read in this isolated schema; no server exception text.
+	f.sql("ALTER TABLE delivery_acceptance_reports RENAME TO ledgerFixture_unavailable")
+	f.read("failure", envLedgerPath, 500)
+}
+
+func TestLedgerAccessPostgres(t *testing.T) {
+	f := setupLedger(t)
+	cursor := f.page("", allLedgerPath+"?limit=2").NextCursor
+	f.sql("UPDATE iam_users SET is_admin=false WHERE id='initial-admin'")
+	for _, grant := range [][2]string{{"admin", "manage"}, {"operator", "operate"}, {"viewer", "read"}} {
+		f.sql(`INSERT INTO iam_memberships(project_id,user_id,role,level) VALUES('main','initial-admin',$1,$2)
+ ON CONFLICT(project_id,user_id) DO UPDATE SET role=excluded.role,level=excluded.level`, grant[0], grant[1])
+		f.read("forbidden", allLedgerPath+"?cursor="+cursor, 403)
+		f.read("", allLedgerPath+"?envId=main", 403)
+		if p := f.page("", envLedgerPath+"?q=EdgeVersion"); len(p.Items) != 1 || p.Items[0].EnvID != "main" {
+			t.Fatal("environment access")
+		}
+	}
+	f.sql("DELETE FROM iam_memberships WHERE user_id='initial-admin'")
+	f.read("", envLedgerPath, 404)
+	f.read("", "/api/v1/environments/"+f.other+"/delivery/projects/project-other/acceptance-report", 404)
+	t.Log("evidence downgraded platform cursor 403; manage, operate and read environment-only; removed membership denied")
+}
+
+// Current reports require accepted_at. Use a projection in the disposable
+// schema to exercise the nullable, historical sort order without a migration.
+func TestLedgerNullPostgres(t *testing.T) {
+	f := setupLedger(t)
+	f.sql(`ALTER TABLE delivery_acceptance_reports RENAME TO ledgerFixture_reports;
+ CREATE VIEW delivery_acceptance_reports AS
+ SELECT id,project_id,env_id,product,version,scenario,plan_digest,report_digest,accepted_by,signed_by,signed_at,snapshot_json,
+ CASE WHEN id<='report-003' THEN NULL::timestamptz ELSE accepted_at END AS accepted_at
+ FROM ledgerFixture_reports WHERE id<='report-006'`)
+	next := ""
+	count := 0
+	for pageNo := 1; pageNo <= 3; pageNo++ {
+		path := envLedgerPath + "?limit=2"
+		if next != "" {
+			path += "&cursor=" + next
+		}
+		page := f.page("", path)
+		if len(page.Items) != 2 {
+			t.Fatal("nullable tail page", pageNo)
+		}
+		for _, row := range page.Items {
+			if row.ID != fmt.Sprintf("report-%03d", 6-count) || (row.AcceptedAt == nil) != (count >= 3) {
+				t.Fatal("nullable ordering", count)
+			}
+			count++
+		}
+		next = page.NextCursor
+		if (next == "") != (pageNo == 3) {
+			t.Fatal("nullable cursor", pageNo)
+		}
+	}
+	old, err := f.s.WorkflowService().ListDeliveryLedger(t.Context(), "main", "EdgeProduct", "old-only", "rollback", 50)
+	if err != nil || len(old) != 1 || old[0].ID != "report-001" || old[0].AcceptedAt != nil {
+		t.Fatal("old first-page caller", err)
+	}
+	t.Log("evidence 3 dated plus 3 null times, crossing and resuming inside null tail, compatible Go caller")
 }

@@ -1,12 +1,12 @@
 // 交付工程与交付台账（DESIGN.md 7.3，P1）：同一卡片页签切换工程列表和已验收台账。
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
-import { Button, Input, Segmented } from "antd";
+import { Button, Input } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { Card } from "@/components/Card/Card";
 import { DataTable, NameLink, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { CopyText, Mono, Person, Time } from "@/components/Display/Display";
+import { Mono, Person, Time } from "@/components/Display/Display";
 import { FormModal } from "@/components/Overlay/Forms";
 import { StageBar } from "@/components/Progress/Progress";
 import { StatusDot, Tag } from "@/components/Status/Status";
@@ -21,18 +21,15 @@ import {
   acceptanceReportUrl,
   deliveryKeys,
   executeProjectAction,
-  useEnvLedger,
-  usePlatformLedger,
   useProjects,
   type DeliveryProject,
-  type LedgerEntry,
 } from "../api";
 import { projectStageProgress, projectStatusTone } from "../util";
+import { Ledger } from "../ledger/Ledger";
 import s from "../delivery.module.css";
 
 const D = msg.delivery;
 const L = D.list;
-const G = D.ledger;
 
 export function ProjectsPage({ tab = "projects" }: { tab?: "projects" | "ledger" }) {
   const env = useRequiredEnvId();
@@ -42,13 +39,10 @@ export function ProjectsPage({ tab = "projects" }: { tab?: "projects" | "ledger"
   const canExec = perms.has("delivery.project:execute");
   const list = useListState({ filterKeys: ["scenario", "status"] });
 
-  const [ledgerScope, setLedgerScope] = useState<"env" | "all">("env");
   const [abandonTarget, setAbandonTarget] = useState<DeliveryProject | null>(null);
   const [abandonReason, setAbandonReason] = useState("");
 
   const projects = useProjects(env);
-  const envLedger = useEnvLedger(env, tab === "ledger" && ledgerScope === "env");
-  const allLedger = usePlatformLedger(tab === "ledger" && ledgerScope === "all");
 
   const abandon = useAction(
     ({ id, reason }: { id: string; reason: string }) => executeProjectAction(env, id, "abandon", { reason }),
@@ -75,20 +69,6 @@ export function ProjectsPage({ tab = "projects" }: { tab?: "projects" | "ledger"
       );
     });
   }, [projects.data, list.q, list.filters]);
-
-  const ledgerQuery = ledgerScope === "all" ? allLedger : envLedger;
-  const filteredLedger = useMemo(() => {
-    const kw = list.q.trim().toLowerCase();
-    return (ledgerQuery.data ?? []).filter((e) => {
-      if (list.filters.scenario && e.scenario !== list.filters.scenario) return false;
-      if (!kw) return true;
-      return (
-        e.product.toLowerCase().includes(kw) ||
-        e.version.toLowerCase().includes(kw) ||
-        e.projectName.toLowerCase().includes(kw)
-      );
-    });
-  }, [ledgerQuery.data, list.q, list.filters.scenario]);
 
   const scenarioOptions = Object.entries(D.scenario).map(([value, label]) => ({ value, label }));
   const statusOptions = Object.entries(D.status).map(([value, label]) => ({ value, label }));
@@ -158,32 +138,6 @@ export function ProjectsPage({ tab = "projects" }: { tab?: "projects" | "ledger"
     },
   ];
 
-  const ledgerCols: Column<LedgerEntry>[] = [
-    { key: "product", title: G.cols.product, dataIndex: "product", ellipsis: true },
-    { key: "ver", title: G.cols.version, width: 124, render: (_, r) => <Mono>{r.version}</Mono> },
-    { key: "sc", title: G.cols.scenario, width: 108, render: (_, r) => <Tag>{D.scenario[r.scenario] ?? r.scenario}</Tag> },
-    {
-      key: "proj",
-      title: G.cols.project,
-      render: (_, r) =>
-        r.envId === env ? (
-          <NameLink to={envHref(env, `delivery/projects/${enc(r.projectId)}`)}>{r.projectName}</NameLink>
-        ) : (
-          r.projectName
-        ),
-    },
-    ...(ledgerScope === "all" ? [{ key: "env", title: G.cols.env, width: 120, render: (_: unknown, r: LedgerEntry) => <Mono>{r.envId}</Mono> }] : []),
-    { key: "by", title: G.cols.acceptedBy, width: 112, render: (_, r) => <Person name={r.acceptedBy} /> },
-    { key: "at", title: G.cols.acceptedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.acceptedAt} /> },
-    { key: "dig", title: G.cols.report, width: 164, render: (_, r) => <CopyText value={r.reportDigest} /> },
-    {
-      key: "sig",
-      title: G.cols.signed,
-      width: 140,
-      render: (_, r) => (r.signedBy ? <StatusDot tone="success">{G.signedBy(r.signedBy)}</StatusDot> : <span className={s.muted}>{G.notSigned}</span>),
-    },
-  ];
-
   return (
     <Card fill>
       <CardTabs
@@ -223,39 +177,7 @@ export function ProjectsPage({ tab = "projects" }: { tab?: "projects" | "ledger"
             empty={list.filtered ? { title: L.noMatch } : { title: L.empty, description: L.emptyDesc }}
           />
         </>
-      ) : (
-        <>
-          <Toolbar
-            search={{ value: list.q, onChange: list.setQ, placeholder: G.search }}
-            filters={[
-              { key: "scenario", label: L.scenario, value: list.filters.scenario, onChange: (v) => list.setFilter("scenario", v), options: scenarioOptions },
-            ]}
-            filtered={list.filtered}
-            onReset={list.reset}
-            updatedAt={ledgerQuery.dataUpdatedAt}
-            onRefresh={() => void ledgerQuery.refetch()}
-            refreshing={ledgerQuery.isFetching}
-            tools={
-              <Segmented
-                size="small"
-                value={ledgerScope}
-                onChange={(v) => setLedgerScope(v as "env" | "all")}
-                options={[
-                  { value: "env", label: G.scopeEnv },
-                  { value: "all", label: G.scopeAll },
-                ]}
-              />
-            }
-          />
-          <DataTable<LedgerEntry>
-            columns={ledgerCols}
-            data={filteredLedger}
-            rowKey={(r) => r.id}
-            query={ledgerQuery}
-            empty={{ title: G.empty, description: G.emptyDesc }}
-          />
-        </>
-      )}
+      ) : <Ledger env={env} />}
 
       <FormModal
         open={abandonTarget !== null}

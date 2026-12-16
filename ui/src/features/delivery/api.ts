@@ -1,6 +1,9 @@
 // 交付管理接口与 React Query 封装（全部直连后端 /api/v1，不编造路径）。
 import type { AccountCandidateListResponse, ImportRequest, OverviewAttention, RegisterVersionScriptsRequest } from "@/api/schema";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { authKeys, type Me, type Navigation } from "@/lib/auth";
+import { access, checkedPage, checkedReport, type Access, type Filters, type Page } from "./ledger/model";
+import M from "./ledger/messages.json";
 import { msg } from "@/i18n";
 import { api, apiUrl, enc, itemsOf, newIdempotencyKey } from "@/lib/request/client";
 import { isApiError } from "@/lib/request/errors";
@@ -306,14 +309,16 @@ export const executeProjectAction = (
   } = {},
 ) => api.post<DeliveryProject | AcceptanceReport>(envApi(env, `/delivery/projects/${enc(id)}/actions/${enc(action)}`), body, { idempotencyKey: newIdempotencyKey() });
 
+async function readReport(env: string, project: string, signal: AbortSignal) {
+  const report = await api.get<AcceptanceReport>(envApi(env, "/delivery/projects/" + enc(project) + "/acceptance-report"), { signal });
+  if (report.envId !== env || report.projectId !== project) throw new Error(msg.delivery.detail.wrongProject);
+  return report;
+}
+
 export const useAcceptanceReport = (env: string, id: string | undefined, enabled: boolean) =>
   useQuery({
     queryKey: deliveryKeys.report(env, id ?? ""),
-    queryFn: async ({ signal }) => {
-      const report = await api.get<AcceptanceReport>(envApi(env, `/delivery/projects/${enc(id ?? "")}/acceptance-report`), { signal });
-      if (report.envId !== env || report.projectId !== id) throw new Error(msg.delivery.detail.wrongProject);
-      return report;
-    },
+    queryFn: ({ signal }) => readReport(env, id ?? "", signal),
     enabled: enabled && !!id,
     retry: false,
   });
@@ -324,22 +329,52 @@ export const acceptanceReportUrl = (env: string, id: string, format: "json" | "x
 export const signoffAcceptanceReport = (env: string, id: string, body: { signedBy: string; note?: string }) =>
   api.post<AcceptanceReport>(envApi(env, `/delivery/projects/${enc(id)}/acceptance-report/signoff`), body, { idempotencyKey: newIdempotencyKey() });
 
-export const useEnvLedger = (env: string, enabled = true) =>
-  useQuery({
-    queryKey: deliveryKeys.envLedger(env),
-    queryFn: () => api.get<{ items: LedgerEntry[] }>(envApi(env, "/delivery/ledger"), { query: { limit: 200 } }),
-    select: (d) => itemsOf(d),
-    enabled,
-  });
+function currentLedger(client: QueryClient, session: Access, all: boolean) {
+  const me = client.getQueryState<Me>(authKeys.me);
+  const nav = client.getQueryState<Navigation>(authKeys.navigation(session.env));
+  const latest = access(session.env, me?.data, nav?.data);
+  return !me?.error && !nav?.error && latest?.key === session.key && (!all || latest.platform);
+}
 
-export const usePlatformLedger = (enabled = true) =>
-  useQuery({
-    queryKey: deliveryKeys.platformLedger(),
-    queryFn: () => api.get<{ items: LedgerEntry[] }>("/system/delivery/ledger", { query: { limit: 200 } }),
-    select: (d) => itemsOf(d),
-    enabled,
-    retry: false,
+// 台账和工程工作台不共用报告缓存。切换范围、主体或权限后，旧请求不能再提供数据。
+const fresh = { gcTime: 0, staleTime: 0, retry: false, refetchOnMount: "always" } as const;
+export function useLedger(session: Access, filters: Filters, cursors: string[]) {
+  const client = useQueryClient();
+  const { env, key } = session;
+  const { all, q, scenario } = filters;
+  const cursor = cursors.at(-1);
+  const prefix = all ? deliveryKeys.platformLedger() : deliveryKeys.envLedger(env);
+  return useQuery({
+    ...fresh,
+    queryKey: [...prefix, key, filters, cursor],
+    enabled: !all || session.platform,
+    queryFn: async ({ signal }) => {
+      if (!currentLedger(client, session, all)) throw new Error(M.access);
+      const path = all ? "/system/delivery/ledger" : envApi(env, "/delivery/ledger");
+      const data = await api.get<Page>(path, { signal,
+        query: { limit: 20, q: q.trim() || undefined, scenario: scenario || undefined, cursor },
+      });
+      if (signal.aborted || !currentLedger(client, session, all)) throw new Error(M.access);
+      return checkedPage(data, env, all, cursors);
+    },
   });
+}
+
+export function useLedgerReport(session: Access, all: boolean, row: LedgerEntry) {
+  const client = useQueryClient();
+  const { envId, projectId, id } = row;
+  return useQuery({
+    ...fresh,
+    queryKey: [...deliveryKeys.report(envId, projectId), "ledger", session.key, all, id, row.reportDigest],
+    queryFn: async ({ signal }) => {
+      if ((!all && envId !== session.env) || !currentLedger(client, session, all)) throw new Error(M.access);
+      // 目标环境的原报告 GET 逐次核 delivery.project:read，不复用来源环境的读权。
+      const report = await readReport(envId, projectId, signal);
+      if (signal.aborted || !currentLedger(client, session, all)) throw new Error(M.access);
+      return checkedReport(row, report);
+    },
+  });
+}
 
 // ───────────── 产品版本库 ─────────────
 
