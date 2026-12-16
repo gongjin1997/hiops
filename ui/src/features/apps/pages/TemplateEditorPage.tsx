@@ -32,7 +32,8 @@ import {
   type TemplateStep,
 } from "../api";
 import { CheckRow } from "../stackChecks/CheckRow";
-import { checked, type Draft as CheckDraft } from "../stackChecks/model";
+import { scriptSession, useScriptAccess } from "../stackChecks/script/access";
+import { checked, staleScript, type Draft as CheckDraft } from "../stackChecks/model";
 import K from "../stackChecks/messages.json";
 import { CommandRow } from "../stackMappings/CommandRow";
 import { useCommands } from "../stackMappings/commands";
@@ -95,7 +96,6 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
 
   const [opsCommands, setOpsCommands] = useState<StackOpsCommand[]>([]);
   const [opsChecks, setOpsChecks] = useState<CheckDraft[]>([]);
-  const validChecks = checked(opsChecks);
   const [opsLoaded, setOpsLoaded] = useState(false);
 
   const [opsOriginal, setOpsOriginal] = useState("");
@@ -205,8 +205,11 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
 
   const opsLocked = readOnly || query.common || query.frozen || !canReadOps || query.stale ||
     !verifiedOps || !!stackOpsQuery.error || version !== opsVersion;
+  const access = useScriptAccess(env,app,nav.data,!opsLocked && opsLoaded);
+  const stale = opsChecks.some(row=>staleScript(row,access?.session));
+  const validChecks = checked(opsChecks,access?.session);
   const commands = useCommands({
-    env, app: opsCommands.length ? app : undefined, id, version: opsVersion, nav: nav.data, enabled: !opsLocked && opsLoaded,
+    env, app: opsCommands.length ? app : undefined, id, version: opsVersion, nav: nav.data, enabled: !opsLocked && opsLoaded && !stale,
     active: tab === "ops", commands: opsCommands, checks: validChecks ?? [],
     accept: saved => {
       setOpsCommands(saved.commands);
@@ -542,7 +545,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
                 {opsChecks.length >= 64 && <Notice>{K.limit}</Notice>}
                 {opsChecks.length === 0 ? <EmptyState title={E.ops.emptyChecks} /> :
                   opsChecks.map((check,idx) => <div key={check.id || idx} className={s.box}>
-                    <CheckRow row={check} rows={opsChecks} locked={opsLocked || busy}
+                    <CheckRow row={check} rows={opsChecks} access={access} locked={opsLocked || busy}
                       change={next => setOpsChecks(prev => prev.map(item => item === check ? next : item))}
                       remove={() => setOpsChecks(prev => prev.filter(item => item !== check))} />
                   </div>)}
@@ -553,7 +556,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
                       okText: L.discard, warning: true }).then(ok => { if (ok) setOpsLoaded(false); })}>{L.discard}</Button>}
                     {commands.error && <Notice type="error">{commands.error}</Notice>}
                     <Button type="primary" disabled={!validChecks || commands.blocked || opsLocked} loading={commands.pending}
-                      onClick={() => !busy && validChecks && void commands.save()}>
+                      onClick={() => !busy && validChecks && (!opsChecks.some(row=>row[scriptSession]) || access?.valid()) && void commands.save()}>
                       {E.ops.saveOps}
                     </Button>
                   </HStack>

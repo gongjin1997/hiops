@@ -7,13 +7,18 @@ import { useConfirm } from "@/components/Overlay/Confirm";
 import { msg } from "@/i18n";
 import { errors, known, numeric, replaceable, switchType, type Draft } from "./model";
 import L from "./messages.json";
+import { HttpFields } from "./http/HttpFields";
+import { ScriptFields } from "./script/ScriptFields";
+import { scriptSession, type Access } from "./script/access";
+import S from "./script/messages.json";
+import H from "./http/messages.json";
 
 const E = msg.apps.editor.ops;
 const types = Object.entries(E.checkTypes).map(([value,label]) => ({ value,label }));
 const text = (v: unknown) => typeof v === "string" || typeof v === "number" ? String(v) : "";
 
-export function CheckRow({ row, rows, locked, change, remove }: {
-  row: Draft; rows: Draft[]; locked: boolean; change: (next: Draft) => void; remove: () => void;
+export function CheckRow({ row, rows, locked, access, change, remove }: {
+  row: Draft; rows: Draft[]; access?:Access; locked: boolean; change: (next: Draft) => void; remove: () => void;
 }) {
   const confirm = useConfirm();
   const current = useRef<Draft | undefined>(undefined);
@@ -21,7 +26,7 @@ export function CheckRow({ row, rows, locked, change, remove }: {
     current.current = locked ? undefined : row;
     return () => { current.current = undefined; };
   }, [row, locked]);
-  if (!known(row)) return <Notice type="warning">{L.unknown}</Notice>;
+  if (!known(row)) return <Notice type="warning">{row.checkType === "http" ? H.blocked : row.checkType === "script" ? S.protected : L.unknown}</Notice>;
   const canSwitch = replaceable(row);
   const issue = errors(row,rows);
   const config = row.config;
@@ -31,7 +36,6 @@ export function CheckRow({ row, rows, locked, change, remove }: {
     const ok = await confirm({ title:L.replace, content:L.notice, okText:L.ok, warning:true });
     if (ok && current.current === row) change(switchType(row,next));
   };
-  const scriptKey = config.scriptId ? "scriptId" : config.scriptDigest ? "scriptDigest" : "scriptName";
   return <VStack gap={12}>
     <Grid cols={3}>
       <Field label={E.checkName} required error={issue.name}>
@@ -74,12 +78,10 @@ export function CheckRow({ row, rows, locked, change, remove }: {
         </Field>
       </Grid>
       {issue.process ? <Notice type="error">{issue.process}</Notice> : <Sub>{L.either}</Sub>}
-    </> : row.checkType === "http" ? <Field label={L.address}>
-      <Input aria-label={L.address} disabled={locked} value={text(config.url ?? config.target)}
-        onChange={e=>patch("url",e.target.value)} />
-    </Field> : <Field label={L.script}>
-      <Input aria-label={L.script} disabled={locked || scriptKey !== "scriptName"}
-        value={text(config[scriptKey])} onChange={e=>patch("scriptName",e.target.value)} />
-    </Field>}
+    </> : row.checkType === "http" ?
+      <HttpFields config={config} locked={locked} update={next=>change({...row,config:next})} /> :
+      <ScriptFields config={config} access={access} locked={locked}
+        stale={!!row[scriptSession] && row[scriptSession] !== access?.session}
+        update={next=>{ if (access?.valid()) change({...row,config:next,[scriptSession]:access.session}); }}/>}
   </VStack>;
 }
