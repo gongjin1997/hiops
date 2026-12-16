@@ -66,6 +66,18 @@ func TestD27StepLibraryPostgres(t *testing.T) {
 		"startStep":       "",
 		"sleepStep":       "seconds millis",
 		"containerDeploy": "serviceName manifestRevisionId namespace replicas spec registryHost rolloutTimeoutSeconds",
+		// The ten host steps of dd5c4672; their field details are checked by
+		// TestD27AllExecutableStepLibraryContractsPostgres.
+		"copyFile":          "hosts execUser fileParams",
+		"deleteFile":        "hosts execUser fileParams",
+		"sedProfile":        "hosts execUser fileParams",
+		"uncompress":        "hosts execUser fileParams",
+		"updatePermissions": "hosts execUser fileParams",
+		"addGroup":          "hosts execUser groupName gid",
+		"delGroup":          "hosts execUser groupName",
+		"addUser":           "hosts execUser userName password groupName",
+		"delUser":           "hosts execUser userName",
+		"updateUser":        "hosts execUser userName groupName password",
 	}
 	for _, d := range lib.Items {
 		want, known := expected[d.Type]
