@@ -519,7 +519,7 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`,
 
 	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
  VALUES($1,$2,$3,'runscript','running',$4,$5,1,$6,'execution-kernel','execution-kernel',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
-		jobID, "kernel:"+in.ScriptName, appID, string(paramsJSON), timeout, req.RunID,
+		jobID, "kernel:"+in.ScriptName, appID, publicScriptContent(req.StepKey, paramsJSON), timeout, req.RunID,
 	); err != nil {
 		return execution.DispatchResult{}, err
 	}
@@ -553,6 +553,15 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`,
 		ExternalRef: "basic:" + req.EnvID + ":" + targetID,
 		Message:     fmt.Sprintf("已下发脚本 %s 到节点 %s", in.ScriptName, nodeName),
 	}, nil
+}
+
+// Legacy job lists and details return ops_jobs.content. The agent still
+// receives the unmodified work via ops_basic_jobs.parameters.
+func publicScriptContent(step string, work []byte) string {
+	if step == execution.StepCommandWithParams {
+		return "{}"
+	}
+	return string(work)
 }
 
 func (s *Server) dispatchKernelSendFile(ctx context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {

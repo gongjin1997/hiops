@@ -1,0 +1,6 @@
+.expression {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  color: var(--hi-color-text-secondary);
+  font: var(--hi-font-size-sm) var(--hi-font-family-code);
+}

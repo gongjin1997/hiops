@@ -1,8 +1,8 @@
 // 命令执行（DESIGN.md 7.10，P5）：仅允许选用脚本仓库中已登记脚本，支持执行前预检与生产环境二次确认。
 // 两栏（D25）：左边选什么脚本、在哪些主机上跑；右边摘要栏写将要执行什么、脚本内容、目标主机在线情况和预检结果。
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { App as AntdApp, Button, Input, InputNumber, Select } from "antd";
+import { Button, Input, InputNumber, Select } from "antd";
 import { msg } from "@/i18n";
 import { Card, CardBody, CardFoot, CardHead } from "@/components/Card/Card";
 import { CodeViewer } from "@/components/Code/Code";
@@ -11,12 +11,18 @@ import { HostPicker, TargetHostList } from "@/components/HostPicker/HostPicker";
 import { Descriptions } from "@/components/Info/Info";
 import { Grid, Label, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
-import { useMe } from "@/lib/auth";
+import { useMe, useNavigation } from "@/lib/auth";
 import { AsideSection, FormColumns } from "@/components/Overlay/Forms";
-import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
+import { envHref, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { errorText, useAction } from "@/lib/query/action";
-import { useAccountJob } from "../JobAccount";
-import { executeOpsCommand, precheckOpsScript, useOpsScripts, type ScriptPrecheckResult } from "../api";
+import { ConfirmProvider } from "@/components/Overlay/Confirm";
+import { precheckOpsScript, type OpsScript, type ScriptPrecheckResult } from "../api";
+import { useRegistry } from "../scriptParams/registry";
+import { declaration, identity } from "../commandParams/model";
+import { ParameterFields } from "../commandParams/ParameterFields";
+import { useCommand } from "../commandParams/useCommand";
+import type { Scope } from "../commandParams/request";
+import L from "../commandParams/messages.json";
 import { scriptCodeLanguage } from "../util";
 import s from "../ops.module.css";
 
@@ -24,24 +30,23 @@ const M = msg.ops.commands;
 
 export function CommandsPage() {
   const env = useRequiredEnvId();
-  const user = useMe().data?.user.id;
-  return <CommandsForm key={JSON.stringify([user, env])} env={env} />;
+  const me = useMe();
+  const user = me.data?.user;
+  const nav = useNavigation(env);
+  const current = useCurrentEnvironment();
+  const app = current.env?.appId;
+  if (me.isLoading || nav.isLoading || current.loading) return <Notice>{msg.common.loading}</Notice>;
+  if (me.error || nav.error || !user?.id || !app?.trim() || nav.data?.environmentId !== env ||
+    !nav.data.permissions.includes("ops.record:read") || !nav.data.permissions.includes("ops.command:execute"))
+    return <Notice type="warning">{L.denied}</Notice>;
+  const scope = { env, app, actor: user.id, subject: user.subjectType };
+  return <Registry key={JSON.stringify([scope, current.env?.class, current.env?.name])} scope={scope} />;
 }
 
-function CommandsForm({ env }: { env: string }) {
-  const { env: envObj } = useCurrentEnvironment();
-  const prod = productionConfirmMeta(envObj, env);
-  const navigate = useNavigate();
+function Registry({ scope }: { scope: Scope }) {
+  const { env, app, actor } = scope;
   const [sp, setSp] = useSearchParams();
-  const { message } = AntdApp.useApp();
-
-  const scriptsQuery = useOpsScripts(env);
-
-  const approvedScripts = useMemo(
-    () => (scriptsQuery.data ?? []).filter((sc) => sc.status === "approved" && !sc.digestMismatch),
-    [scriptsQuery.data],
-  );
-
+  const scriptsQuery = useRegistry(env, app, actor);
   const [name, setName] = useState("");
   const [scriptId, setScriptId] = useState(() => sp.get("scriptId") ?? "");
   const [hosts, setHosts] = useState<string[]>([]);
@@ -55,7 +60,34 @@ function CommandsForm({ env }: { env: string }) {
     setSp(rest, { replace: true });
   }, [sp, setSp]);
 
-  const selectedScript = approvedScripts.find((sc) => sc.id === scriptId);
+  const approvedScripts = (scriptsQuery.error ? [] : scriptsQuery.data ?? [])
+    .filter(sc => sc.status === "approved" && !sc.digestMismatch);
+  const selectedScript = approvedScripts.find(sc => sc.id === scriptId);
+  const previous = useRef<{ id: string; stamp: string } | null>(null);
+  const stamp = identity(selectedScript);
+  useLayoutEffect(() => {
+    if (previous.current?.id === scriptId && previous.current.stamp !== stamp) setScriptId("");
+    previous.current = stamp ? { id: scriptId, stamp } : null;
+  }, [stamp, scriptId]);
+  const reload = () => { setScriptId(""); void scriptsQuery.refetch(); };
+  return <ConfirmProvider key={scriptId}>
+    <CommandsForm scope={scope} scripts={approvedScripts} loading={scriptsQuery.isFetching}
+      failed={!!scriptsQuery.error} reload={reload} selectedScript={selectedScript} onScript={setScriptId}
+      name={name} setName={setName} hosts={hosts} setHosts={setHosts} timeout={timeout} setTimeoutVal={setTimeoutVal} />
+  </ConfirmProvider>;
+}
+
+function CommandsForm({ scope, scripts, loading, failed, reload, selectedScript, onScript,
+  name, setName, hosts, setHosts, timeout, setTimeoutVal }: {
+  scope: Scope; scripts: OpsScript[]; loading: boolean; failed: boolean; reload: () => void;
+  selectedScript?: OpsScript; onScript: (id: string) => void; name: string; setName: (name: string) => void;
+  hosts: string[]; setHosts: (hosts: string[]) => void; timeout: number; setTimeoutVal: (n: number) => void;
+}) {
+  const navigate = useNavigate();
+  const { env, app } = scope;
+  const rules = selectedScript ? declaration(selectedScript, env, app) : { fields: [] };
+  const scriptId = selectedScript?.id ?? "";
+  const job = useCommand(scope, rules.error ? undefined : selectedScript, rules, name, hosts, timeout);
 
   // 预检结果写在摘要栏里；脚本或主机一变，旧结果作废
   const [checked, setChecked] = useState<ScriptPrecheckResult | null>(null);
@@ -69,43 +101,7 @@ function CommandsForm({ env }: { env: string }) {
     precheck.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scriptId, hostsKey]);
-  const canPrecheck = !!scriptId && hosts.length > 0;
-
-  const job = useAccountJob(env, {
-    bound: selectedScript?.executeUser,
-    dirty: !!name || !!scriptId || !!hosts.length || timeout !== 300,
-    success: M.submitted,
-    send: (executeUser, confirmEnvironment) => {
-      if (!selectedScript) return Promise.reject(new Error(M.needScript));
-      return executeOpsCommand(env, {
-        name: name.trim() || undefined,
-        hosts,
-        scriptName: selectedScript.scriptName,
-        scriptDigest: selectedScript.sha256,
-        scriptType: selectedScript.type || "shell",
-        executeUser,
-        timeout,
-        confirmEnvironment,
-      });
-    },
-  });
-
-  const handleSubmit = async () => {
-    if (!selectedScript) {
-      void message.error(M.needScript);
-      return;
-    }
-    if (hosts.length === 0) {
-      void message.error(M.needHosts);
-      return;
-    }
-    await job.start(prod.isProd ? {
-      title: M.prodConfirmTitle(selectedScript.scriptName),
-      content: M.prodConfirmBody,
-      okText: M.submit,
-      ...prod.confirmProps,
-    } : undefined, prod.confirmEnvironment);
-  };
+  const canPrecheck = !!scriptId && !rules.error && !job.problem.reload && hosts.length > 0;
 
   return (
     <Card fill>
@@ -115,7 +111,7 @@ function CommandsForm({ env }: { env: string }) {
           aside={
             <>
               <AsideSection title={M.asideRun}>
-                {selectedScript ? (
+                {selectedScript && !rules.error ? (
                   <Descriptions
                     columns={2}
                     items={[
@@ -130,7 +126,7 @@ function CommandsForm({ env }: { env: string }) {
                   <span className={s.muted}>{M.asideNoScript}</span>
                 )}
               </AsideSection>
-              {selectedScript?.content && (
+              {!rules.error && selectedScript?.content && (
                 <AsideSection title={M.asideContent}>
                   <CodeViewer value={selectedScript.content} language={scriptCodeLanguage(selectedScript.type)} ariaLabel={M.asideContent} minHeight={160} />
                 </AsideSection>
@@ -141,7 +137,7 @@ function CommandsForm({ env }: { env: string }) {
               <AsideSection
                 title={M.precheck}
                 extra={
-                  <Button size="small" disabled={!canPrecheck} loading={precheck.isPending} onClick={() => precheck.mutate()}>
+                  <Button size="small" disabled={job.busy || !canPrecheck} loading={precheck.isPending} onClick={() => precheck.mutate()}>
                     {checked ? M.precheckAgain : M.precheckRun}
                   </Button>
                 }
@@ -173,36 +169,44 @@ function CommandsForm({ env }: { env: string }) {
 
             <VStack gap={4}>
               <Label optional>{M.name}</Label>
-              <Input value={name} onChange={(e) => setName(e.target.value)} />
+              <Input aria-label={M.name} value={name} disabled={job.busy} onChange={(e) => setName(e.target.value)} />
             </VStack>
 
             <VStack gap={4}>
               <Label required>{M.script}</Label>
               <Select
-                showSearch
-                optionFilterProp="label"
+                aria-label={M.script}
+                showSearch={{ optionFilterProp: "label" }}
                 placeholder={M.scriptPlaceholder}
                 notFoundContent={M.noScripts}
-                loading={scriptsQuery.isLoading}
+                loading={loading}
                 value={scriptId || undefined}
-                onChange={setScriptId}
-                options={approvedScripts.map((sc) => ({ value: sc.id, label: `${sc.scriptName} (${sc.type || "shell"})` }))}
+                onChange={onScript}
+                options={scripts.map((sc) => ({ value: sc.id, label: `${sc.scriptName} (${sc.type || "shell"})` }))}
               />
             </VStack>
 
+            {(failed || rules.error || job.problem.reload) && <Notice type="error" action={
+              <Button size="small" onClick={reload}>{L.retry}</Button>}>
+              <span>{job.problem.message || rules.error || L.invalid}</span>
+            </Notice>}
+            {!job.problem.reload && (rules.fields.length ? <ParameterFields fields={rules.fields} busy={job.busy}
+              problem={job.problem} values={job.values} change={job.change} /> :
+              job.problem.message && <Notice type="error">{job.problem.message}</Notice>)}
+
             <VStack gap={4}>
               <Label required>{M.hosts}</Label>
-              <HostPicker env={env} value={hosts} onChange={setHosts} valueKey="hostName" requireAgent />
+              <HostPicker env={env} value={hosts} disabled={job.busy} onChange={setHosts} valueKey="hostName" requireAgent />
             </VStack>
 
             <Grid cols={2}>
               <VStack gap={4}>
-                <Label optional={!selectedScript?.executeUser?.trim()}>{M.account}</Label>
+                <Label optional={!!rules.error || !selectedScript?.executeUser?.trim()}>{M.account}</Label>
                 {job.field}
               </VStack>
               <VStack gap={4}>
                 <Label required>{M.timeout}</Label>
-                <InputNumber min={5} max={7200} value={timeout} onChange={(v) => setTimeoutVal(Number(v ?? 300))} />
+                <InputNumber disabled={job.busy} min={5} max={7200} value={timeout} onChange={(v) => setTimeoutVal(Number(v ?? 300))} />
               </VStack>
             </Grid>
           </VStack>
@@ -210,7 +214,7 @@ function CommandsForm({ env }: { env: string }) {
       </CardBody>
       <CardFoot>
         <Button onClick={() => navigate(envHref(env, "ops/runs"))}>{msg.common.cancel}</Button>
-        <Button type="primary" loading={job.busy} disabled={job.blocked} onClick={() => void handleSubmit()}>
+        <Button type="primary" aria-label={M.submit} loading={job.busy} disabled={job.blocked || failed || loading} onClick={() => void job.start()}>
           {M.submit}
         </Button>
       </CardFoot>

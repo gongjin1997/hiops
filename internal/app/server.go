@@ -1641,6 +1641,7 @@ func (s *Server) buildHandler() http.Handler {
 		},
 	}).RegisterRoutes(m)
 	jobsapi.NewService(jobsapi.Options{
+		OpenEnvDB:         openEnvDB,
 		ControlDB:         s.DB,
 		CredentialKey:     s.options.Delivery.CredentialKey,
 		ExecutionService:  execSvc,

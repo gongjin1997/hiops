@@ -103,11 +103,15 @@ func (e configUpdateExecutor) apply(ctx context.Context, tx *sql.Tx, run Run, st
 	return appendEventTx(ctx, tx, run.ID, run.EnvID, step.ID, target.ID, "target."+state, state, msg, nil)
 }
 
+// StepCommandWithParams is set by the registered-command endpoint only.
+const StepCommandWithParams = "command-with-params"
+
 // Do not expose the sealed admission envelope through stack detail, live run
 // queries or event snapshots. It is meaningful only inside the worker.
 func (s Step) MarshalJSON() ([]byte, error) {
 	type wire Step
-	if s.ExecutorType == "updateConfig" || s.ExecutorType == APICallType {
+	if s.ExecutorType == "updateConfig" || s.ExecutorType == APICallType ||
+		(s.ExecutorType == "script" && s.StepKey == StepCommandWithParams) {
 		s.Input = nil
 	}
 	return json.Marshal(wire(s))

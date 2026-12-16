@@ -75,6 +75,7 @@ CREATE INDEX IF NOT EXISTS ops_execution_accounts_env_idx ON ops_execution_accou
 
 // Options configures the canonical P5-09 Ops Jobs service.
 type Options struct {
+	OpenEnvDB         func(context.Context, string) (*sql.DB, string, error)
 	ControlDB         *sql.DB
 	CredentialKey     string
 	ExecutionService  *execution.Service
@@ -115,6 +116,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, spec, h)
 	}
 	s.directoryRoutes(reg)
+	s.commandParamsRoute(reg)
 	base := "/environments/{project}/ops"
 	if s.ExecutionService != nil && s.ExecutionService.Registry != nil {
 		s.ExecutionService.Registry.MustRegister(collect.Executor{DB: s.ControlDB, Key: s.CredentialKey})

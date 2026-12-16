@@ -24,9 +24,9 @@ const calls: URL[] = [];
 function mount(read: (url: URL, signal: AbortSignal) => Response | Promise<Response>, path = "commands?scriptId=free",
   permissions = ["ops.record:read", "ops.command:execute", "ops.dispatch:execute"], production = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  client.setQueryData(envKeys.list, [{ id: "a", class: production ? "production" : "staging", name: "甲区" }, { id: "b" }]);
+  client.setQueryData(envKeys.list, [{ id: "a", appId: "app-a", class: production ? "production" : "staging", name: "甲区" }, { id: "b", appId: "app-b" }]);
   client.setQueryData(authKeys.me, { user: { id: "member" } });
-  for (const env of ["a", "b"]) client.setQueryData(authKeys.navigation(env), { permissions });
+  for (const env of ["a", "b"]) client.setQueryData(authKeys.navigation(env), { environmentId: env, permissions });
   vi.stubGlobal("fetch", async (input: string, init: RequestInit) => {
     const u = new URL(input, "http://localhost");
     if (u.pathname.endsWith(endpoint)) {
@@ -37,7 +37,7 @@ function mount(read: (url: URL, signal: AbortSignal) => Response | Promise<Respo
     if (u.pathname.endsWith("/ops/scripts")) return list([
       { id: "free", scriptName: "自由选择", type: "shell", sha256: "digest", status: "approved" },
       { id: "fixed", scriptName: "指定账号", type: "shell", sha256: "fixed", status: "approved", executeUser: "bound" },
-    ]);
+    ].map(row => ({ ...row, appId: u.pathname.includes("/a/") ? "app-a" : "app-b", scriptDesc: "", content: "# sample", grade: "ordinary", paramRules: {}, outputs: [] })));
     if (init.method === "POST") {
       writes.push({ path: u.pathname, body: JSON.parse(String(init.body)) });
       return Response.json({ id: "job-1" }, { status: 202 });
