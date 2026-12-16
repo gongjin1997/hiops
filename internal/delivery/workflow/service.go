@@ -77,14 +77,19 @@ type GateError struct {
 
 func (e *GateError) Error() string { return e.Message }
 
+// Keep the input messages distinct from database and provider errors.
+type projectInputError string
+
+func (e projectInputError) Error() string { return string(e) }
+
 // CreateProject creates a new Track-2 delivery workflow project in draft state.
 func (s *Service) CreateProject(ctx context.Context, envID string, req CreateProjectRequest, actorID, actorName, actorType string) (Project, error) {
 	name := strings.TrimSpace(req.Name)
 	if name == "" || len([]rune(name)) > 256 {
-		return Project{}, errors.New("工程名称不能为空且不超过 256 个字符")
+		return Project{}, projectInputError("工程名称不能为空且不超过 256 个字符")
 	}
 	if !ValidScenario(req.Scenario) {
-		return Project{}, fmt.Errorf("不支持的交付场景: %s", req.Scenario)
+		return Project{}, projectInputError("不支持的交付场景: " + req.Scenario)
 	}
 	normSel, err := ValidateSelectedServices(req.SelectedServices, false)
 	if err != nil {
@@ -104,10 +109,10 @@ func (s *Service) CreateProject(ctx context.Context, envID string, req CreatePro
 		targetVer = pv.Version
 	}
 	if product == "" {
-		return Project{}, errors.New("产品标识（product）或目标版本编号（targetVersionId）必填")
+		return Project{}, projectInputError("产品标识（product）或目标版本编号（targetVersionId）必填")
 	}
 	if req.Scenario != ScenarioDialingTest && req.Scenario != ScenarioRollback && targetVerID == "" {
-		return Project{}, errors.New("该交付场景必须指定目标产品版本（targetVersionId）")
+		return Project{}, projectInputError("该交付场景必须指定目标产品版本（targetVersionId）")
 	}
 
 	selJSON, _ := json.Marshal(nonNilSlice(normSel))

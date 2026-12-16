@@ -198,10 +198,10 @@ func (s *Service) CreateRunTx(ctx context.Context, tx *sql.Tx, req CreateRunRequ
 	req.ServiceName = strings.TrimSpace(req.ServiceName)
 	req.IdempotencyKey = strings.TrimSpace(req.IdempotencyKey)
 	if req.EnvID == "" {
-		return Run{}, errors.New("缺少环境标识 envId")
+		return Run{}, runRejection{errors.New("缺少环境标识 envId")}
 	}
 	if req.Kind == "" {
-		return Run{}, errors.New("缺少执行类型 kind")
+		return Run{}, runRejection{errors.New("缺少执行类型 kind")}
 	}
 	if req.ActorType == "" {
 		req.ActorType = "user"
@@ -228,7 +228,7 @@ func (s *Service) CreateRunTx(ctx context.Context, tx *sql.Tx, req CreateRunRequ
 			// A cache miss after a committed API operation must not start
 			// the same action or associate a new stack with an old run.
 			if strings.HasPrefix(req.IdempotencyKey, "api-run:") {
-				return Run{}, errors.New("接口部署已受理，请先核对原执行记录")
+				return Run{}, runRejection{errors.New("接口部署已受理，请先核对原执行记录")}
 			}
 			return s.loadRunTx(ctx, tx, existingID, true)
 		}
@@ -238,7 +238,7 @@ func (s *Service) CreateRunTx(ctx context.Context, tx *sql.Tx, req CreateRunRequ
 	}
 
 	if err := validateDAG(req.Steps); err != nil {
-		return Run{}, err
+		return Run{}, runRejection{err}
 	}
 
 	runID := store.UID()
@@ -255,17 +255,19 @@ func (s *Service) CreateRunTx(ctx context.Context, tx *sql.Tx, req CreateRunRequ
 		st.Key = strings.TrimSpace(st.Key)
 		st.ExecutorType = strings.TrimSpace(st.ExecutorType)
 		if st.ExecutorType == "updateConfig" && (!st.PreparedConfig || req.Kind != KindTemplate || req.Actor == "" || req.SourceRef == "") {
-			return Run{}, errors.New("更新配置只接受部署模板预检后的输入")
+			return Run{}, runRejection{errors.New("更新配置只接受部署模板预检后的输入")}
 		}
 		exec, ok := s.Registry.Get(st.ExecutorType)
 		if !ok {
-			return Run{}, fmt.Errorf("未注册的步骤执行器类型: %s", st.ExecutorType)
+			return Run{}, runRejection{fmt.Errorf("未注册的步骤执行器类型: %s", st.ExecutorType)}
 		}
 		if err := exec.Validate(ctx, st.Input); err != nil {
-			return Run{}, fmt.Errorf("步骤 %q 校验失败: %w", st.Key, err)
+			// Validate checks the public input. Do not include errors from
+			// target expansion or storage in this rejection.
+			return Run{}, runRejection{fmt.Errorf("步骤 %q 校验失败: %w", st.Key, err)}
 		}
 		if st.Policy.FailureTolerancePercent < 0 || st.Policy.FailureTolerancePercent > 100 {
-			return Run{}, fmt.Errorf("步骤 %q 的容错比例须在 0..100 之间", st.Key)
+			return Run{}, runRejection{fmt.Errorf("步骤 %q 的容错比例须在 0..100 之间", st.Key)}
 		}
 		targets, err := exec.ExpandTargets(ctx, ExpandRequest{
 			EnvID:       req.EnvID,

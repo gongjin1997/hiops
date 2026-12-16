@@ -44,6 +44,8 @@ FROM delivery_acceptance_reports WHERE env_id=$1 AND project_id=$2`, envID, proj
 	return r, nil
 }
 
+var errReportNotSignable = errors.New("验收报告不存在或已完成客户签收")
+
 // RecordReportSignoff records customer sign-off metadata on an immutable acceptance report
 // without mutating snapshot_json (enforced by PostgreSQL trigger).
 func (s *Service) RecordReportSignoff(ctx context.Context, envID, projectID string, req SignoffRequest, actorID, actorName, actorType string) (AcceptanceReport, error) {
@@ -61,7 +63,7 @@ func (s *Service) RecordReportSignoff(ctx context.Context, envID, projectID stri
 	}
 	n, _ := res.RowsAffected()
 	if n == 0 {
-		return AcceptanceReport{}, errors.New("验收报告不存在或已完成客户签收")
+		return AcceptanceReport{}, errReportNotSignable
 	}
 	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "delivery.report.signoff", projectID, map[string]any{
 		"signedBy": signedBy,

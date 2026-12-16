@@ -112,6 +112,27 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	}, s.handleRunAction)
 }
 
+// Only input checks and a typed target conflict may supply public text.
+// Do not format a driver error or an outer wrapper at the HTTP boundary.
+type runRejection struct{ error }
+
+func (r runRejection) Unwrap() error { return r.error }
+
+// AdmissionMessage keeps the existing HTTP status chosen by each caller.
+// The same kernel admission serves deployments and operations.
+func AdmissionMessage(err error) string {
+	if conflict, ok := errors.AsType[TargetLockConflict](err); ok {
+		return conflict.Error()
+	}
+	if errors.Is(err, ErrTargetLocked) {
+		return ErrTargetLocked.Error()
+	}
+	if reason, ok := errors.AsType[runRejection](err); ok {
+		return reason.Error()
+	}
+	return "执行请求未能确认，请先核对执行记录"
+}
+
 func (s *Service) handleCreateRun(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.ProjectAuth(w, r, "operator")
 	if !ok {
@@ -141,10 +162,10 @@ func (s *Service) handleCreateRun(w http.ResponseWriter, r *http.Request) {
 	run, err := s.CreateRun(r.Context(), req)
 	if err != nil {
 		if errors.Is(err, ErrTargetLocked) {
-			httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeConflict, err.Error(), nil)
+			httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeConflict, AdmissionMessage(err), nil)
 			return
 		}
-		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeValidationFailed, err.Error(), nil)
+		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeValidationFailed, AdmissionMessage(err), nil)
 		return
 	}
 	s.recordAudit(r.Context(), project, actor.ID, actor.Name, req.ActorType, "execution.create", run.ID, map[string]any{
@@ -232,7 +253,15 @@ func (s *Service) handleRunAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if errors.Is(err, ErrTargetLocked) {
-			httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeConflict, err.Error(), nil)
+			httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeConflict, AdmissionMessage(err), nil)
+			return
+		}
+		if action == "cancel" {
+			msg := "取消执行未能确认，请核对执行记录"
+			if errors.Is(err, errTerminalCancel) {
+				msg = errTerminalCancel.Error()
+			}
+			httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeGateUnsatisfied, msg, nil)
 			return
 		}
 		httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeGateUnsatisfied, err.Error(), nil)
@@ -267,7 +296,7 @@ func (s *Service) ServeEventsSSE(w http.ResponseWriter, r *http.Request, project
 
 	sse, err := httpx.NewSSEWriter(w)
 	if err != nil {
-		httpx.FailCode(w, http.StatusInternalServerError, httpx.ErrCodeInternal, err.Error(), nil)
+		httpx.InternalError(w, err)
 		return
 	}
 	lastSeq, _ := httpx.LastEventSeq(r)

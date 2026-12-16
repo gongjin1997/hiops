@@ -19,7 +19,7 @@ func checkAPIAdmission(r CreateRunRequest) error {
 		if !s.PreparedAPI || r.Kind != KindTemplate || r.Actor == "" || r.SourceRef == "" ||
 			(r.ActorType != "user" && r.ActorType != "personal_token") || s.Policy.RetryCount != 0 ||
 			s.Policy.TimeoutSeconds <= 0 || s.Policy.TimeoutSeconds > 30 || s.Policy.FailureTolerancePercent != 0 || s.Policy.EffectiveOnFailure() != OnFailureFail {
-			return errors.New("接口调用仅接受部署预检后的单次平台请求")
+			return runRejection{errors.New("接口调用仅接受部署预检后的单次平台请求")}
 		}
 	}
 	return nil

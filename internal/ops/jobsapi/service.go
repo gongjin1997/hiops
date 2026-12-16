@@ -243,7 +243,7 @@ func (s *Service) handleFileDispatch(w http.ResponseWriter, r *http.Request) {
 		}},
 	})
 	if err != nil {
-		httpx.Fail(w, http.StatusConflict, err.Error())
+		httpx.Fail(w, http.StatusConflict, execution.AdmissionMessage(err))
 		return
 	}
 	_, _ = s.ExecutionService.AdvanceRun(r.Context(), run.ID)
@@ -312,7 +312,7 @@ func (s *Service) handleExecuteCommand(w http.ResponseWriter, r *http.Request) {
 		}},
 	})
 	if err != nil {
-		httpx.Fail(w, http.StatusConflict, err.Error())
+		httpx.Fail(w, http.StatusConflict, execution.AdmissionMessage(err))
 		return
 	}
 	_, _ = s.ExecutionService.AdvanceRun(r.Context(), run.ID)
@@ -354,7 +354,7 @@ func (s *Service) handleListOpsJobs(w http.ResponseWriter, r *http.Request) {
 FROM exec_runs WHERE env_id=$1 AND kind=$2 ORDER BY created_at DESC, id DESC LIMIT $3`,
 		r.PathValue("project"), execution.KindOpsJob, limit)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		httpx.InternalError(w, err)
 		return
 	}
 	defer rows.Close()
@@ -364,7 +364,7 @@ FROM exec_runs WHERE env_id=$1 AND kind=$2 ORDER BY created_at DESC, id DESC LIM
 		var createdAt time.Time
 		var finishedAt sql.NullTime
 		if err := rows.Scan(&id, &name, &status, &actor, &createdAt, &finishedAt); err != nil {
-			httpx.Fail(w, http.StatusInternalServerError, err.Error())
+			httpx.InternalError(w, err)
 			return
 		}
 		item := map[string]any{"id": id, "name": name, "status": status, "actor": actor, "createdAt": createdAt}
@@ -374,7 +374,7 @@ FROM exec_runs WHERE env_id=$1 AND kind=$2 ORDER BY created_at DESC, id DESC LIM
 		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		httpx.InternalError(w, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
@@ -387,7 +387,7 @@ func (s *Service) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.ControlDB.QueryContext(r.Context(), `SELECT id, env_id, name, username, auth_kind, secret_enc<>'', description, created_by, updated_at
 FROM ops_execution_accounts WHERE env_id=$1 ORDER BY created_at DESC LIMIT 200`, r.PathValue("project"))
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		httpx.InternalError(w, err)
 		return
 	}
 	defer rows.Close()
@@ -395,13 +395,13 @@ FROM ops_execution_accounts WHERE env_id=$1 ORDER BY created_at DESC LIMIT 200`,
 	for rows.Next() {
 		var a ExecutionAccountView
 		if err := rows.Scan(&a.ID, &a.EnvID, &a.Name, &a.Username, &a.AuthKind, &a.HasSecret, &a.Description, &a.CreatedBy, &a.UpdatedAt); err != nil {
-			httpx.Fail(w, http.StatusInternalServerError, err.Error())
+			httpx.InternalError(w, err)
 			return
 		}
 		items = append(items, a)
 	}
 	if err := rows.Err(); err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		httpx.InternalError(w, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
@@ -431,7 +431,7 @@ func (s *Service) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 		}
 		sealed, err := keyring.SealCredential(s.CredentialKey, "ops_account:"+envID+":"+id, req.Secret)
 		if err != nil {
-			httpx.Fail(w, http.StatusInternalServerError, err.Error())
+			httpx.InternalError(w, err)
 			return
 		}
 		secretEnc = "sealed:" + base64.StdEncoding.EncodeToString(sealed)
@@ -441,7 +441,7 @@ func (s *Service) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
  id, env_id, name, username, auth_kind, secret_enc, description, created_by, created_at, updated_at
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$9)`,
 		id, envID, strings.TrimSpace(req.Name), strings.TrimSpace(req.Username), authKind, secretEnc, strings.TrimSpace(req.Description), actor.ID, now); err != nil {
-		httpx.Fail(w, http.StatusConflict, "执行账号名称已存在或保存失败: "+err.Error())
+		httpx.Fail(w, http.StatusConflict, "执行账号名称已存在或保存失败")
 		return
 	}
 	s.recordEnvAudit(r.Context(), envID, actor, "ops.account.create", id, map[string]any{"name": req.Name, "username": req.Username, "authKind": authKind})
@@ -466,7 +466,7 @@ func (s *Service) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
 	envID, id := r.PathValue("project"), r.PathValue("id")
 	res, err := s.ControlDB.ExecContext(r.Context(), `DELETE FROM ops_execution_accounts WHERE env_id=$1 AND id=$2`, envID, id)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		httpx.InternalError(w, err)
 		return
 	}
 	if n, _ := res.RowsAffected(); n == 0 {

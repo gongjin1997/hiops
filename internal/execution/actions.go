@@ -22,6 +22,8 @@ type ResolutionInput struct {
 	ActorType string `json:"-"`
 }
 
+var errTerminalCancel = errors.New("执行已处于终态，不能取消")
+
 // CancelRun cancels an active execution run, invokes StepExecutor.Cancel on in-flight
 // targets outside DB locks, releases exec_target_locks, and writes audit records.
 func (s *Service) CancelRun(ctx context.Context, envID, runID string, in ResolutionInput) (Run, error) {
@@ -49,7 +51,7 @@ func (s *Service) CancelRun(ctx context.Context, envID, runID string, in Resolut
 		return Run{}, sql.ErrNoRows
 	}
 	if IsTerminalStatus(run.Status) {
-		return Run{}, errors.New("执行已处于终态，不能取消")
+		return Run{}, errTerminalCancel
 	}
 
 	now := time.Now().UTC()

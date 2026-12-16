@@ -189,7 +189,7 @@ func (s *Service) handleListProjects(w http.ResponseWriter, r *http.Request) {
 	items, err := s.ListProjects(r.Context(), r.PathValue("project"),
 		r.URL.Query().Get("q"), r.URL.Query().Get("scenario"), r.URL.Query().Get("status"), limit)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		httpx.InternalError(w, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
@@ -248,10 +248,16 @@ func (s *Service) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if isUniqueViolation(err) {
-			httpx.Fail(w, http.StatusConflict, err.Error())
+			httpx.Fail(w, http.StatusConflict, "创建交付工程失败（名称可能已存在）")
 			return
 		}
-		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
+		msg := "创建交付工程未能确认，请核对目标版本和工程列表"
+		if errors.Is(err, sql.ErrNoRows) && req.TargetVersionID != "" {
+			msg = "目标产品版本不存在"
+		} else if input, ok := errors.AsType[projectInputError](err); ok {
+			msg = input.Error()
+		}
+		httpx.Fail(w, http.StatusUnprocessableEntity, msg)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusCreated, proj)
@@ -267,7 +273,7 @@ func (s *Service) handleGetProject(w http.ResponseWriter, r *http.Request) {
 			httpx.Fail(w, http.StatusNotFound, "交付工程不存在")
 			return
 		}
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		httpx.InternalError(w, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, proj)
@@ -312,7 +318,7 @@ func (s *Service) handleUpdateProjectConfig(w http.ResponseWriter, r *http.Reque
 
 	proj, err := s.UpdateProjectConfig(r.Context(), r.PathValue("project"), r.PathValue("id"), req, actor.ID, actor.Username, actor.SubjectType)
 	if err != nil {
-		writeWorkflowErr(w, err)
+		writeProjectAccessError(w, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, proj)
@@ -528,12 +534,12 @@ func (s *Service) handleStreamEvents(w http.ResponseWriter, r *http.Request) {
 	envID, projectID := r.PathValue("project"), r.PathValue("id")
 	proj, err := s.loadProjectRow(r.Context(), envID, projectID)
 	if err != nil {
-		writeWorkflowErr(w, err)
+		writeProjectAccessError(w, err)
 		return
 	}
 	sse, err := httpx.NewSSEWriter(w)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		httpx.InternalError(w, err)
 		return
 	}
 	var lastSeq int64
@@ -579,14 +585,14 @@ func (s *Service) handleGetAcceptanceReport(w http.ResponseWriter, r *http.Reque
 	}
 	report, err := s.GetAcceptanceReport(r.Context(), r.PathValue("project"), r.PathValue("id"))
 	if err != nil {
-		writeWorkflowErr(w, err)
+		writeProjectAccessError(w, err)
 		return
 	}
 	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format"))) {
 	case "xlsx", "excel":
 		data, err := RenderReportXLSX(report)
 		if err != nil {
-			httpx.Fail(w, http.StatusInternalServerError, err.Error())
+			httpx.InternalError(w, err)
 			return
 		}
 		w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
@@ -620,7 +626,11 @@ func (s *Service) handleSignoffAcceptanceReport(w http.ResponseWriter, r *http.R
 	}
 	report, err := s.RecordReportSignoff(r.Context(), r.PathValue("project"), r.PathValue("id"), req, actor.ID, actor.Username, actor.SubjectType)
 	if err != nil {
-		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
+		msg := "验收报告签收未能确认，请重新读取报告"
+		if errors.Is(err, errReportNotSignable) {
+			msg = errReportNotSignable.Error()
+		}
+		httpx.Fail(w, http.StatusUnprocessableEntity, msg)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, report)
@@ -693,6 +703,17 @@ func (s *Service) writeLedgerPage(w http.ResponseWriter, r *http.Request, q ledg
 		return
 	}
 	httpx.WriteJSON(w, 200, page)
+}
+
+// These operations only have typed public rejections. An unmatched
+// read/write failure may include database text and must not be echoed.
+func writeProjectAccessError(w http.ResponseWriter, err error) {
+	var gate *GateError
+	if _, fields := httpx.AsFieldErrors(err); fields || errors.As(err, &gate) || errors.Is(err, sql.ErrNoRows) {
+		writeWorkflowErr(w, err)
+		return
+	}
+	httpx.Fail(w, http.StatusUnprocessableEntity, "交付工程或报告操作未能确认，请重新读取记录")
 }
 
 func writeWorkflowErr(w http.ResponseWriter, err error) {
