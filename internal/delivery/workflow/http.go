@@ -17,6 +17,7 @@ import (
 )
 
 const (
+	projectsPath       = "/environments/{project}/delivery/projects"
 	envLedgerPath      = "/environments/{project}/delivery/ledger"
 	platformLedgerPath = "/system/delivery/ledger"
 )
@@ -37,10 +38,20 @@ func init() {
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "delivery_workflow",
 		Operations: map[string]openapi.OperationOverride{
+			"GET " + projectsPath: {ResponseSchema: "DeliveryProjectPage", QueryParameters: []map[string]any{
+				textParam("q", "按工程编号、名称、产品或目标版本匹配字面子串，忽略大小写"),
+				textParam("scenario", "交付场景"), textParam("status", "工程状态"),
+				{"name": "limit", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": projectDefaultLimit}},
+				textParam("cursor", "同一主体、环境、场景、状态和检索条件的上一页 nextCursor"),
+			}},
 			"GET " + envLedgerPath:      {QueryParameters: ledgerParams},
 			"GET " + platformLedgerPath: {QueryParameters: append(ledgerParams, textParam("envId", "限定本实例内的环境"))},
 		},
 		Schemas: map[string]any{
+			"DeliveryProjectPage": map[string]any{"type": "object", "required": []string{"items"}, "properties": map[string]any{
+				"items":      map[string]any{"type": "array", "items": map[string]any{"$ref": "#/components/schemas/DeliveryProjectV2"}},
+				"nextCursor": map[string]any{"type": "string"},
+			}},
 			"DeliveryProjectV2": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -96,7 +107,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 
 	// Track-2 delivery projects CRUD (status/stage NEVER writable by client!)
 	reg(httpx.RouteSpec{
-		Method: "GET", Pattern: "/environments/{project}/delivery/projects",
+		Method: "GET", Pattern: projectsPath,
 		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 		Tag: "delivery", OperationID: "listDeliveryProjectsV2", Summary: "查询第 2 轨交付工程列表",
 	}, s.handleListProjects)
@@ -182,17 +193,46 @@ func (s *Service) handleListScenarios(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleListProjects(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	actor, ok := s.ProjectAuth(w, r, "viewer")
+	if !ok {
 		return
 	}
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	items, err := s.ListProjects(r.Context(), r.PathValue("project"),
-		r.URL.Query().Get("q"), r.URL.Query().Get("scenario"), r.URL.Query().Get("status"), limit)
+	w.Header().Set("Cache-Control", "no-store")
+	bad := func(field string) {
+		httpx.FailCode(w, 400, httpx.ErrCodeBadRequest, "工程查询参数无效，请重新查询", map[string]any{"field": field})
+	}
+	vals, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		if strings.Contains(r.URL.RawQuery, "cursor=") {
+			bad("cursor")
+		} else {
+			bad("q")
+		}
+		return
+	}
+	for _, field := range []string{"q", "scenario", "status", "limit", "cursor"} {
+		v := vals.Get(field)
+		if len(vals[field]) > 1 || !utf8.ValidString(v) || strings.ContainsRune(v, 0) {
+			bad(field)
+			return
+		}
+	}
+	q := projectFilter{env: r.PathValue("project"), subject: actor.SubjectType, actor: actor.ID,
+		search: strings.TrimSpace(vals.Get("q")), scenario: strings.TrimSpace(vals.Get("scenario")), status: strings.TrimSpace(vals.Get("status"))}
+	var c projectCursor
+	if raw := vals.Get("cursor"); raw != "" {
+		if len(raw) > 32768 || httpx.DecodeCursor(raw, &c) != nil || c.ID == "" || strings.ContainsRune(c.ID, 0) || c.At.IsZero() || q.cursor(c.ID, c.At) != raw {
+			bad("cursor")
+			return
+		}
+	}
+	limit, _ := strconv.Atoi(vals.Get("limit"))
+	page, err := s.listProjects(r.Context(), q, c, limit)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+	httpx.WriteJSON(w, 200, page)
 }
 
 func (s *Service) handleCreateProject(w http.ResponseWriter, r *http.Request) {

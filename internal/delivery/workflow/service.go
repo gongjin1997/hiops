@@ -184,36 +184,71 @@ func (s *Service) UpdateProjectConfig(ctx context.Context, envID, projectID stri
 	return s.GetProject(ctx, envID, projectID)
 }
 
-// ListProjects returns cursor-paginated Track-2 delivery projects for envID.
+const projectDefaultLimit = 50
+
+type projectFilter struct {
+	env, subject, actor, search, scenario, status string
+}
+type projectCursor struct {
+	ID    string    `json:"id"`
+	At    time.Time `json:"at"`
+	Scope string    `json:"scope"`
+}
+type projectPage struct {
+	Items      []Project `json:"items"`
+	NextCursor string    `json:"nextCursor,omitempty"`
+}
+
+// A continuation carries no authority. Bind it to this user's list, not
+// to any of the ledger routes, and reapply all predicates on each page.
+func (q projectFilter) cursor(id string, at time.Time) string {
+	at = at.UTC()
+	raw, _ := json.Marshal([]any{projectsPath, q.subject, q.actor, q.env, q.search, q.scenario, q.status, id, at})
+	return httpx.EncodeCursor(projectCursor{ID: id, At: at, Scope: store.TokenDigest(string(raw))})
+}
+
+// ListProjects retains the first-page contract for existing Go callers.
 func (s *Service) ListProjects(ctx context.Context, envID, query, scenario, status string, limit int) ([]Project, error) {
-	if limit <= 0 || limit > 200 {
-		limit = 50
+	q := projectFilter{env: envID, search: strings.TrimSpace(query), scenario: strings.TrimSpace(scenario), status: strings.TrimSpace(status)}
+	page, err := s.listProjects(ctx, q, projectCursor{}, limit)
+	return page.Items, err
+}
+
+func (s *Service) listProjects(ctx context.Context, q projectFilter, after projectCursor, limit int) (projectPage, error) {
+	if limit <= 0 || limit > httpx.MaxPageSize {
+		limit = projectDefaultLimit
 	}
-	q := strings.TrimSpace(query)
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+projectColumns+`
 FROM delivery_v2_projects
 WHERE env_id=$1
  AND ($2='' OR scenario=$2)
  AND ($3='' OR status=$3)
- AND ($4='' OR name ILIKE '%'||$4||'%' OR target_version ILIKE '%'||$4||'%' OR product ILIKE '%'||$4||'%')
-ORDER BY created_at DESC, id DESC LIMIT $5`, envID, strings.TrimSpace(scenario), strings.TrimSpace(status), q, limit)
+ AND ($4='' OR strpos(lower(id),lower($4))>0 OR strpos(lower(name),lower($4))>0
+      OR strpos(lower(product),lower($4))>0 OR strpos(lower(target_version),lower($4))>0)
+ AND ($5='' OR (created_at,id)<($6,$5))
+ORDER BY created_at DESC,id DESC LIMIT $7`, q.env, q.scenario, q.status, q.search, after.ID, after.At, limit+1)
 	if err != nil {
-		return nil, err
+		return projectPage{}, err
 	}
 	defer rows.Close()
-	out := make([]Project, 0)
+	page := projectPage{Items: make([]Project, 0, limit)}
 	for rows.Next() {
 		p, err := scanProjectRow(rows)
 		if err != nil {
-			return nil, err
+			return projectPage{}, err
+		}
+		if len(page.Items) == limit {
+			last := page.Items[limit-1]
+			page.NextCursor = q.cursor(last.ID, last.CreatedAt)
+			continue
 		}
 		decorateProjectMeta(&p)
-		out = append(out, p)
+		page.Items = append(page.Items, p)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return projectPage{}, err
 	}
-	return out, nil
+	return page, nil
 }
 
 // GetProject loads the full Track-2 project with synced execution state, evaluated backend

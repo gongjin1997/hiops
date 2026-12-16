@@ -82,12 +82,18 @@ export const useConfigVersionOptions = (env: string, configId: string | undefine
     retry: false,
   });
 
-export const useDeliveryProjectOptions = (env: string) =>
-  useQuery({
-    queryKey: releaseKeys.deliveryProjects(env),
-    queryFn: () => api.get<{ items: { id: string; name: string; product: string }[] }>(envApi(env, "/delivery/projects"), { query: { limit: 100 } }),
-    select: (d) => itemsOf(d),
-    retry: false,
+export interface WorkflowProject {
+  id: string;
+  envId: string;
+  name: string;
+  product: string;
+  targetVersion?: string;
+}
+
+export const readWorkflowProjects = (env: string, q: string, cursor: string, signal: AbortSignal) =>
+  api.get<{ items: WorkflowProject[]; nextCursor?: string }>(envApi(env, "/delivery/projects"), {
+    query: { q: q.trim(), limit: 100, cursor }, signal, expectedStatus: 200,
+    get skipAuthRedirect() { return signal.aborted; },
   });
 
 // ───────────── 发布记录 ─────────────
@@ -291,10 +297,11 @@ export interface FlowRunDetail {
   events: FlowEventRow[];
 }
 
-export const useWorkflows = (env: string) =>
+export const useWorkflows = (env: string, session?: string) =>
   useQuery({
-    queryKey: releaseKeys.workflows(env),
-    queryFn: () => api.get<{ templates: FlowTemplateRow[]; runs: FlowRunRow[] }>(envApi(env, "/workflows")),
+    queryKey: session ? [...releaseKeys.workflows(env), session] : releaseKeys.workflows(env),
+    ...(session && { gcTime: 0, staleTime: 0, refetchOnMount: "always" as const }),
+    queryFn: ({ signal }) => api.get<{ templates: FlowTemplateRow[]; runs: FlowRunRow[] }>(envApi(env, "/workflows"), { signal }),
   });
 
 export const useWorkflowRun = (env: string, id: string | undefined) =>
@@ -305,8 +312,10 @@ export const useWorkflowRun = (env: string, id: string | undefined) =>
     refetchInterval: (q) => (q.state.data?.run.state === "running" || q.state.data?.run.state === "cancelling" ? 3_000 : false),
   });
 
-export const saveWorkflowTemplate = (env: string, body: { id?: string; expectedRevision: number; spec: FlowSpec }) =>
-  api.post<{ id: string; revision: number }>(envApi(env, "/workflows/templates"), body);
+export const saveWorkflowTemplate = (env: string, body: { id?: string; expectedRevision: number; spec: FlowSpec }, signal?: AbortSignal) =>
+  api.post<{ id: string; revision: number }>(envApi(env, "/workflows/templates"), body, {
+    signal, expectedStatus: 201, get skipAuthRedirect() { return !!signal?.aborted; },
+  });
 
 export const startWorkflowRun = (env: string, body: { template: string; revision: number; changes?: Record<string, string>; confirmEnvironment?: string }) =>
   api.post<{ id: string }>(envApi(env, "/workflows/runs"), body, { idempotencyKey: newIdempotencyKey() });

@@ -1,5 +1,5 @@
 // 编排流程（DESIGN.md 7.14，P6-07）：运行记录与编排模板双页签、有向无环图依赖编辑器（带客户端环检测 ISS-03）、一键启动编排。
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { App as AntdApp, Button, Input, Select } from "antd";
 import { Plus, Trash2 } from "lucide-react";
@@ -14,7 +14,13 @@ import { FormDrawer } from "@/components/Overlay/Forms";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { CardTabs } from "@/components/Tabs/Tabs";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
-import { usePermissions } from "@/lib/auth";
+import { useQueryClient } from "@tanstack/react-query";
+import { useMe, useNavigation, usePermissions } from "@/lib/auth";
+import { isApiError } from "@/lib/request/errors";
+import { useEnvironments } from "@/lib/env";
+import { context, current, matches, reason, resolveProject, type Session } from "../flowProjects/lookup";
+import { ProjectSelect } from "../flowProjects/ProjectSelect";
+import M from "../flowProjects/messages.json";
 import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
 import { useAction } from "@/lib/query/action";
@@ -23,7 +29,6 @@ import {
   releaseKeys,
   saveWorkflowTemplate,
   startWorkflowRun,
-  useDeliveryProjectOptions,
   useWorkflows,
   type FlowNode,
   type FlowRunRow,
@@ -37,6 +42,17 @@ const ST = msg.release.status;
 
 export function WorkflowsPage({ tab = "runs" }: { tab?: "runs" | "templates" }) {
   const env = useRequiredEnvId();
+  const nav = useNavigation(env);
+  const me = useMe();
+  const envs = useEnvironments();
+  const session = !me.error && !nav.error && !envs.error && context(env, nav.data, me.data, envs.data);
+  if (!session) return <Notice>{nav.isLoading || me.isLoading || envs.isLoading ? msg.common.loading : M.unavailable}</Notice>;
+  return <Workspace key={session.key} tab={tab} session={session} />;
+}
+
+function Workspace({ session, tab }: { session: Session; tab: "templates" | "runs" }) {
+  const { env } = session;
+  const client = useQueryClient();
   const { env: envObj } = useCurrentEnvironment();
   const prod = productionConfirmMeta(envObj, env);
   const navigate = useNavigate();
@@ -48,22 +64,22 @@ export function WorkflowsPage({ tab = "runs" }: { tab?: "runs" | "templates" }) 
   const canWrite = perms.has("flow.workflow:write");
   const canExec = perms.has("flow.workflow:execute");
 
-  const query = useWorkflows(env);
-  const deliveryProjects = useDeliveryProjectOptions(env);
+  const query = useWorkflows(env, session.key);
+  const [issue, setIssue] = useState<{ index?: number; text: string }>();
+  const [busy, setBusy] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => () => request.current?.abort(), []);
+  useLayoutEffect(() => {
+    if (!busy && issue?.index !== undefined) {
+      panel.current?.querySelector<HTMLInputElement>('[data-project="' + issue.index + '"] input')?.focus();
+    }
+  }, [issue, busy]);
 
   const [drawer, setDrawer] = useState<{ id?: string; expectedRevision: number } | null>(null);
   const [tplName, setTplName] = useState("");
   const [tried, setTried] = useState(false);
   const [steps, setSteps] = useState<FlowNode[]>([]);
-
-  const saveTpl = useAction(
-    () => saveWorkflowTemplate(env, { id: drawer?.id, expectedRevision: drawer?.expectedRevision ?? 0, spec: { name: tplName.trim(), steps } }),
-    {
-      invalidate: [releaseKeys.workflows(env)],
-      success: W.saved,
-      onSuccess: () => setDrawer(null),
-    },
-  );
 
   const startRun = useAction(
     ({ template, revision, confirmEnvironment }: { template: string; revision: number; confirmEnvironment?: string }) =>
@@ -101,6 +117,7 @@ export function WorkflowsPage({ tab = "runs" }: { tab?: "runs" | "templates" }) 
     setTplName("");
     setSteps([{ key: "step-1", kind: "checkpoint", after: [] }]);
     setTried(false);
+    setIssue(undefined);
     setDrawer({ expectedRevision: 0 });
   };
 
@@ -108,10 +125,13 @@ export function WorkflowsPage({ tab = "runs" }: { tab?: "runs" | "templates" }) 
     setTplName(tpl.name);
     setSteps((tpl.spec?.steps ?? []).map((st) => ({ ...st, after: [...(st.after ?? [])] })));
     setTried(false);
+    setIssue(undefined);
     setDrawer({ id: tpl.id, expectedRevision: tpl.revision });
   };
 
   const submitTemplate = async () => {
+    if (request.current || !drawer || !canWrite || !current(client, session)) return;
+    setIssue(undefined);
     if (!tplName.trim()) {
       setTried(true);
       return;
@@ -124,15 +144,62 @@ export function WorkflowsPage({ tab = "runs" }: { tab?: "runs" | "templates" }) 
       void message.error(msg.release.releases.invalidSlug);
       return;
     }
-    if (steps.some((st) => st.kind === "delivery_plan" && !st.deliveryProjectId)) {
-      void message.error(W.needDeliveryProject);
+    const missing = steps.findIndex(st => st.kind === "delivery_plan" && (!session.read || !st.deliveryProjectId));
+    if (missing >= 0) {
+      setIssue({ index: missing, text: session.read ? W.needDeliveryProject : M.denied });
       return;
     }
     if (hasCycle) {
       void message.error(W.cycleError);
       return;
     }
-    await saveTpl.mutateAsync();
+    const c = new AbortController();
+    request.current = c;
+    const valid = () => !c.signal.aborted && current(client, session);
+    setBusy(true);
+    let sent = false;
+    try {
+      const verified = new Set<string>();
+      for (const [index, step] of steps.entries()) {
+        if (step.kind !== "delivery_plan" || !step.deliveryProjectId || verified.has(step.deliveryProjectId)) continue;
+        try {
+          await resolveProject(env, step.deliveryProjectId, c.signal);
+        } catch (e) {
+          if (valid()) setIssue({ index, text: reason(e) });
+          return;
+        }
+        if (!valid()) return;
+        verified.add(step.deliveryProjectId);
+      }
+      if (!valid()) return;
+      const name = tplName.trim();
+      sent = true;
+      const receipt = await saveWorkflowTemplate(env, {
+        id: drawer.id, expectedRevision: drawer.expectedRevision, spec: { name, steps },
+      }, c.signal);
+      if (!valid()) return;
+      if (!receipt?.id || (drawer.id && receipt.id !== drawer.id) || receipt.revision !== drawer.expectedRevision + 1)
+        throw new Error(M.discard);
+      await client.invalidateQueries({ queryKey: releaseKeys.workflows(env), refetchType: "none" });
+      const refreshed = await query.refetch();
+      if (!valid()) return;
+      const rows = refreshed.data?.templates?.filter(row => row.id === receipt.id && row.revision === receipt.revision);
+      if (refreshed.error || rows?.length !== 1 || rows[0].name !== name || !matches(rows[0], steps))
+        throw new Error(M.discard);
+      setDrawer(null);
+      void message.success(W.saved);
+    } catch (e) {
+      if (!valid()) return;
+      if (isApiError(e) && e.status === 422) {
+        const match = e.fieldErrors.map(f => /^(?:spec\.)?steps\[(\d+)\]\.deliveryProjectId$/.exec(f.field))
+          .find(m => m && steps[+m[1]]?.kind === "delivery_plan");
+        setIssue(match ? { index: +match[1], text: M.error } : { text: M.invalid });
+      } else setIssue({ text: isApiError(e) && e.status === 409 ? M.conflict :
+        isApiError(e) && [401, 403, 404].includes(e.status) ? M.unavailable : sent ? M.discard : M.failure });
+    } finally {
+      request.current = null;
+      if (valid()) setBusy(false);
+    }
   };
 
   const runCols: Column<FlowRunRow>[] = [
@@ -242,14 +309,16 @@ export function WorkflowsPage({ tab = "runs" }: { tab?: "runs" | "templates" }) 
         open={drawer !== null}
         title={drawer?.id ? W.editTemplate : W.createTemplate}
         size={720}
-        submitting={saveTpl.isPending}
-        onClose={() => setDrawer(null)}
+        submitting={busy}
+        onClose={() => { if (!request.current) setDrawer(null); }}
         onSubmit={() => void submitTemplate()}
       >
-        <VStack gap={16}>
+        <div ref={panel} inert={busy}>
+        <VStack gap={16} onChange={() => setIssue(undefined)}>
+          {issue && issue.index === undefined && <Notice type="error">{issue.text}</Notice>}
           {hasCycle && <Notice type="error">{W.cycleError}</Notice>}
           <Field label={W.name} required error={tried && !tplName.trim() ? msg.common.fieldRequired(W.name) : undefined}>
-            <Input disabled={!!drawer?.id} value={tplName} status={tried && !tplName.trim() ? "error" : undefined} onChange={(e) => setTplName(e.target.value)} />
+            <Input aria-label={W.name} disabled={!!drawer?.id} value={tplName} status={tried && !tplName.trim() ? "error" : undefined} onChange={(e) => setTplName(e.target.value)} />
           </Field>
           <HStack justify="between">
             <Label required>{W.steps}</Label>
@@ -275,28 +344,28 @@ export function WorkflowsPage({ tab = "runs" }: { tab?: "runs" | "templates" }) 
                   <Label required>{W.stepKind}</Label>
                   <HStack>
                     <Select
-                      className={s.selectMed}
+                      className={s.selectMed} aria-label={W.stepKind}
                       value={st.kind}
-                      onChange={(kind) => setSteps((prev) => prev.map((x, i) => (i === idx ? { ...x, kind, deliveryProjectId: undefined } : x)))}
-                      options={["checkpoint", "delivery_plan"].map((k) => ({ value: k, label: W.stepKinds[k] }))}
+                      onChange={kind => {
+                        setIssue(undefined);
+                        setSteps(prev => prev.map((x, i) => i === idx ? { ...x, kind, deliveryProjectId: undefined } : x));
+                      }}
+                      options={["checkpoint", "delivery_plan"].map(k => ({ value: k, label: W.stepKinds[k],
+                        disabled: k === "delivery_plan" && !session.read, title: k === "delivery_plan" && !session.read ? M.denied : undefined }))}
                     />
                     {steps.length > 1 && (
-                      <Button size="small" type="text" danger icon={<Trash2 size={14} />} onClick={() => setSteps((prev) => prev.filter((_, i) => i !== idx))} />
+                      <Button size="small" type="text" danger icon={<Trash2 size={14} />} onClick={() => { setIssue(undefined); setSteps(prev => prev.filter((_, i) => i !== idx)); }} />
                     )}
                   </HStack>
                 </VStack>
               </Grid>
-              {st.kind === "delivery_plan" && (
-                <VStack gap={4}>
-                  <Label required>{W.deliveryProject}</Label>
-                  <Select
-                    showSearch
-                    optionFilterProp="label"
-                    value={st.deliveryProjectId || undefined}
-                    onChange={(pid) => setSteps((prev) => prev.map((x, i) => (i === idx ? { ...x, deliveryProjectId: pid } : x)))}
-                    options={(deliveryProjects.data ?? []).map((p) => ({ value: p.id, label: `${p.name} (${p.product})` }))}
-                  />
-                </VStack>
+              {drawer && st.kind === "delivery_plan" && (
+                <ProjectSelect session={session} id={st.deliveryProjectId} index={idx}
+                  error={issue?.index === idx ? issue.text : undefined}
+                  change={id => {
+                    setIssue(undefined);
+                    setSteps(prev => prev.map((x, i) => i === idx ? { ...x, deliveryProjectId: id } : x));
+                  }} />
               )}
               <VStack gap={4}>
                 <Label optional>{W.stepAfter}</Label>
@@ -317,6 +386,7 @@ export function WorkflowsPage({ tab = "runs" }: { tab?: "runs" | "templates" }) 
             </div>
           ))}
         </VStack>
+        </div>
       </FormDrawer>
     </Card>
   );

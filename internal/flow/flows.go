@@ -6,17 +6,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hiops/internal/audit"
-	"hiops/internal/httpx"
-
-	"hiops/internal/iam/perm"
-	"hiops/internal/node"
-	"hiops/internal/release"
-	"hiops/internal/store"
 	"net/http"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/lib/pq"
+
+	"hiops/internal/audit"
+	"hiops/internal/httpx"
+	"hiops/internal/iam"
+	"hiops/internal/iam/perm"
+	"hiops/internal/iam/token"
+	"hiops/internal/node"
+	"hiops/internal/release"
+	"hiops/internal/store"
 )
 
 // Service owns DAG workflows and scheduled workflow runs.
@@ -196,6 +200,10 @@ func (s *Service) saveFlow(w http.ResponseWriter, r *http.Request) {
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
+	if fields := deliveryProjectFields(in.Spec, nil); fields.Any() {
+		httpx.FailFields(w, fields.List())
+		return
+	}
 	if err := in.Spec.normalize(); err != nil {
 		httpx.ChangeHTTP(w, err)
 		return
@@ -212,6 +220,14 @@ func (s *Service) saveFlow(w http.ResponseWriter, r *http.Request) {
 	}
 	if e != nil {
 		httpx.InventoryError(w, e)
+		return
+	}
+	if e = checkDeliveryProjects(r, tx, p, a, in.Spec); e != nil {
+		if fields, ok := httpx.AsFieldErrors(e); ok {
+			httpx.FailFields(w, fields.List())
+		} else {
+			httpx.ChangeHTTP(w, e)
+		}
 		return
 	}
 	for _, n := range in.Spec.Steps {
@@ -260,6 +276,96 @@ func (s *Service) saveFlow(w http.ResponseWriter, r *http.Request) {
 	}
 	httpx.WriteJSON(w, 201, map[string]any{"id": in.ID, "revision": rev})
 }
+
+// Before normalization only reject malformed IDs. With an authorized set,
+// report every unavailable reference at its original step, never the ID or
+// whether a delivery project exists in another environment.
+func deliveryProjectFields(spec flowSpec, allowed map[string]bool) *httpx.FieldErrors {
+	var fields httpx.FieldErrors
+	if len(spec.Steps) > 100 {
+		return &fields
+	}
+	for j, n := range spec.Steps {
+		if n.Kind != "delivery_plan" {
+			continue
+		}
+		id := strings.TrimSpace(n.DeliveryProjectID)
+		if id == "" || strings.ContainsRune(id, 0) || allowed != nil && !allowed[id] {
+			fields.Add(fmt.Sprintf("spec.steps[%d].deliveryProjectId", j), "请选择当前环境可用的交付工程")
+		}
+	}
+	return &fields
+}
+
+func checkDeliveryProjects(r *http.Request, tx *sql.Tx, env string, a httpx.Actor, spec flowSpec) error {
+	var ids []string
+	for _, n := range spec.Steps {
+		if n.Kind == "delivery_plan" {
+			ids = append(ids, n.DeliveryProjectID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	ctx := r.Context()
+	// Recheck current privileges after the project lock. Hold the owning
+	// identity and membership until the immutable revision has been written.
+	var admin bool
+	if err := tx.QueryRowContext(ctx, `SELECT is_admin FROM iam_users WHERE id=$1 AND account_status='active' FOR SHARE`, a.ID).Scan(&admin); err != nil {
+		return err
+	}
+	var one int
+	if !admin {
+		if err := tx.QueryRowContext(ctx, `SELECT 1 FROM iam_memberships WHERE project_id=$1 AND user_id=$2 FOR SHARE`, env, a.ID).Scan(&one); err != nil {
+			return err
+		}
+	}
+	for _, permission := range []string{perm.PermFlowWorkflowWrite, perm.PermDeliveryProjectRead} {
+		d, err := iam.Evaluate(ctx, tx, iam.AuthzRequest{SubjectType: perm.SubjectUser, SubjectID: a.ID, Permission: permission, ScopeType: perm.ScopeEnvironment, EnvID: env})
+		if err != nil {
+			return err
+		}
+		if !d.Allowed {
+			return &httpx.ReleaseError{Status: 403, Message: "当前成员级别无此操作权限"}
+		}
+	}
+	var err error
+	if raw, ok := token.IsIAMBearerToken(r.Header.Get("Authorization")); ok {
+		err = tx.QueryRowContext(ctx, `SELECT 1 FROM iam_tokens WHERE token_hash=$1 AND owner_id=$2 AND owner_type='user'
+ AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR SHARE`, store.TokenDigest(raw), a.ID).Scan(&one)
+	} else if cookie, e := r.Cookie(httpx.SessionCookieName); e == nil {
+		err = tx.QueryRowContext(ctx, `SELECT 1 FROM iam_sessions WHERE token_hash=$1 AND user_id=$2 AND expires_at>clock_timestamp()
+ AND last_seen_at>clock_timestamp()-(COALESCE((SELECT idle_timeout_minutes FROM iam_auth_settings WHERE id='default'),30)*interval '1 minute') FOR SHARE`, store.TokenDigest(cookie.Value), a.ID).Scan(&one)
+	} else {
+		err = sql.ErrNoRows
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return &httpx.ReleaseError{Status: 401, Message: "会话已失效，请重新登录"}
+	}
+	if err != nil {
+		return err
+	}
+	// A single lookup checks only the path environment. A concurrent removal
+	// or transfer must be observed before save, or wait until commit.
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM delivery_v2_projects WHERE env_id=$1 AND id=ANY($2::text[]) ORDER BY id FOR SHARE`, env, pq.Array(ids))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	found := make(map[string]bool, len(ids))
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			return err
+		}
+		found[id] = true
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	return deliveryProjectFields(spec, found).Err()
+}
+
 func flowEvent(ctx context.Context, tx *sql.Tx, p, id, step, action, actor, reason string) error {
 	_, e := tx.ExecContext(ctx, "INSERT INTO flow_events(project_id,run_id,step,action,actor,reason) VALUES($1,$2,$3,$4,$5,$6)", p, id, step, action, actor, reason)
 	return e

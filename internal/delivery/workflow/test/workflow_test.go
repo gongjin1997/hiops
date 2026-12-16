@@ -1208,3 +1208,130 @@ func TestLedgerNullPostgres(t *testing.T) {
 	}
 	t.Log("evidence 3 dated plus 3 null times, crossing and resuming inside null tail, compatible Go caller")
 }
+
+const candidatesPath = "/api/v1/environments/main/delivery/projects"
+
+type candidatePage struct {
+	Items      []workflow.Project `json:"items"`
+	NextCursor string             `json:"nextCursor"`
+}
+
+func (f *ledgerFixture) candidates(label, path string) candidatePage {
+	f.t.Helper()
+	raw := f.read(label, path, 200)
+	var page candidatePage
+	if json.Unmarshal(raw, &page) != nil || page.Items == nil || page.NextCursor == "" && bytes.Contains(raw, []byte(`"nextCursor"`)) {
+		f.t.Fatal("candidate page", label)
+	}
+	return page
+}
+
+func TestProjectCandidatesPagingPostgres(t *testing.T) {
+	f := setupLedger(t)
+	f.sql(`UPDATE delivery_v2_projects SET created_at=CASE WHEN id='project-001' THEN '2026-12-01T00:00:00Z'::timestamptz ELSE '2026-12-02T00:00:00.123456Z'::timestamptz END,
+ target_version=CASE WHEN id='project-001' THEN 'EdgeVersion' ELSE '2.0' END`)
+	first := f.candidates("first", candidatesPath+"?limit=100")
+	mid := f.candidates("middle", candidatesPath+"?limit=100&cursor="+first.NextCursor)
+	last := f.candidates("last", candidatesPath+"?limit=100&cursor="+mid.NextCursor)
+	if len(first.Items) != 100 || len(mid.Items) != 100 || len(last.Items) != 21 || last.NextCursor != "" {
+		t.Fatal("page size")
+	}
+	all := append(append(first.Items, mid.Items...), last.Items...)
+	for j, p := range all {
+		if p.ID != fmt.Sprintf("project-%03d", 221-j) || p.EnvID != "main" {
+			t.Fatal("order", j)
+		}
+	}
+	for _, count := range []int{0, 10, 50, 200, 201} {
+		want := count
+		if want < 1 || want > 200 {
+			want = 50
+		}
+		uri := fmt.Sprintf("%s?limit=%d", candidatesPath, count)
+		legacy, err := f.s.WorkflowService().ListProjects(t.Context(), "main", "", "", "", count)
+		if err != nil || len(legacy) != want {
+			t.Fatal("legacy", count)
+		}
+		var got []workflow.Project
+		cursor := ""
+		for part := 0; part < 24; part++ {
+			path := uri
+			if part > 0 {
+				path += "&cursor=" + cursor
+			}
+			page := f.candidates("", path)
+			if part == 0 && len(page.Items) != want {
+				t.Fatal("limit", count)
+			}
+			got = append(got, page.Items...)
+			cursor = page.NextCursor
+			if cursor == "" {
+				break
+			}
+		}
+		expected, _ := json.Marshal(all)
+		actual, _ := json.Marshal(got)
+		if !bytes.Equal(expected, actual) {
+			t.Fatal("full row mismatch", count)
+		}
+	}
+	for j, q := range []string{"PROJECT-001", "末项工程", "EdgePRODUCT", "edgeversion", "%", "_", "Last_100%"} {
+		p := f.candidates(fmt.Sprintf("search%d", j), candidatesPath+"?q="+url.QueryEscape(q))
+		if len(p.Items) != 1 || p.Items[0].ID != "project-001" || p.NextCursor != "" {
+			t.Fatal("literal", j)
+		}
+	}
+	if len(f.candidates("empty", candidatesPath+"?q=project-other").Items) != 0 {
+		t.Fatal("other")
+	}
+	if p := f.candidates("filtered", candidatesPath+"?status=accepted&scenario=rollback&q=edge"); len(p.Items) != 1 || p.Items[0].ID != "project-001" {
+		t.Fatal("intersection")
+	}
+	for _, q := range []string{"?scenario=deploy&q=EdgeProduct", "?status=draft&q=project-001"} {
+		if len(f.candidates("", candidatesPath+q).Items) != 0 {
+			t.Fatal("filter")
+		}
+	}
+	f.sql(`INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,created_at) VALUES ('late','main','new','Product','deploy','accepted','2026-12-03T00:00:00Z')`)
+	if p := f.candidates("later", candidatesPath+"?limit=100&cursor="+first.NextCursor); p.Items[0].ID != "project-121" || p.NextCursor != mid.NextCursor {
+		t.Fatal("boundary shifted")
+	}
+	t.Log("evidence 221 full rows 10/50/100/200, seven literal searches, earlier insertion stable")
+}
+
+func TestProjectCandidatesScopePostgres(t *testing.T) {
+	f := setupLedger(t)
+	other := "/api/v1/environments/" + f.other + "/delivery/projects"
+	if p := f.candidates("other", other); len(p.Items) != 1 || p.Items[0].ID != "project-other" {
+		t.Fatal("other env")
+	}
+	c := f.candidates("", candidatesPath+"?limit=1").NextCursor
+	for _, path := range []string{other + "?cursor=" + c, candidatesPath + "?cursor=bad", candidatesPath + "?status=accepted&cursor=" + c, candidatesPath + "?scenario=deploy&cursor=" + c, candidatesPath + "?q=project&cursor=" + c, candidatesPath + "?cursor=" + c + "&cursor=" + c, candidatesPath + "?cursor=" + f.page("", envLedgerPath+"?limit=1").NextCursor} {
+		raw := f.read("invalid", path, 400)
+		if !bytes.Contains(raw, []byte(`"field":"cursor"`)) {
+			t.Fatal("error location")
+		}
+	}
+	f.read("", candidatesPath+"?q=%00", 400)
+	f.read("", candidatesPath+"?q=x&q=y", 400)
+	f.sql(`UPDATE iam_users SET is_admin=false WHERE id='initial-admin';
+ INSERT INTO iam_memberships(project_id,user_id,role,level) VALUES('main','initial-admin','viewer','read') ON CONFLICT(project_id,user_id) DO UPDATE SET role='viewer',level='read'`)
+	f.read("", candidatesPath+"?cursor="+c, 200)
+	f.sql("DELETE FROM iam_memberships WHERE user_id='initial-admin' AND project_id=$1", f.other)
+	f.read("", other, 404)
+	f.sql(`INSERT INTO iam_users(id,username,name,password_hash) VALUES('reader2','reader2','reader2','fixture');
+ INSERT INTO iam_memberships(project_id,user_id,role,level) VALUES('main','reader2','viewer','read');
+ UPDATE iam_sessions SET user_id='reader2' WHERE user_id='initial-admin'`)
+	f.read("switched", candidatesPath+"?cursor="+c, 400)
+	next := f.candidates("", candidatesPath+"?limit=1").NextCursor
+	if next == "" || next == c {
+		t.Fatal("subject")
+	}
+	f.sql("DELETE FROM iam_memberships WHERE user_id='reader2'")
+	f.read("revoked", candidatesPath+"?cursor="+next, 404)
+	f.sql(`INSERT INTO iam_memberships(project_id,user_id,role,level) VALUES('main','reader2','viewer','read')`)
+	f.read("", candidatesPath+"?cursor="+next, 200)
+	f.sql("ALTER TABLE delivery_v2_projects RENAME TO unavailable_projects")
+	f.read("failure", candidatesPath, 500)
+	t.Log("evidence viewer, switched actor, changed environment, cursor, revoked membership and restoration")
+}
