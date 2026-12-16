@@ -39,7 +39,8 @@ function mount(path: string, answers: (Response | Promise<Response>)[], write = 
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   client.setQueryData(envKeys.list, [{ id: "a", name: "甲区" }, { id: "b", name: "乙区" }]);
   const permissions = ["gateway.rule:read", ...(write ? ["gateway.rule:write", "gateway.upstream:write"] : [])];
-  for (const env of ["a", "b"]) client.setQueryData(authKeys.navigation(env), { permissions });
+  client.setQueryData(authKeys.me, { user: { id: "operator" } });
+  for (const env of ["a", "b"]) client.setQueryData(authKeys.navigation(env), { environmentId: env, permissions });
   vi.stubGlobal("fetch", async (input: string, init: RequestInit) => {
     const path = new URL(input, "http://localhost").pathname;
     if (init.method !== "GET") {

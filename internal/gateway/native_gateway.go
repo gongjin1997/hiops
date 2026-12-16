@@ -285,6 +285,7 @@ func (s *NativeService) RegisterNativeRoutes(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/rules/{id}", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "更新环境接口规则", Request: NativeRuleInput{}, Response: RuleSaveResult{}}, s.updateRuleAPI)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/rules/{id}", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.deleteRuleAPI)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/rules/{id}/auth", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "更新环境接口规则授权", Request: RuleAuthInput{}, Response: RuleAuthResult{}}, s.updateRuleAuthAPI)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/rules/batch", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "按修订批量追加应用授权或删除接口", Request: RuleBatchInput{}, Response: RuleBatchResult{}}, s.batchRules)
 
 	// Routers CRUD
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/routers", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listRoutersAPI)

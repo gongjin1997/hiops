@@ -30,3 +30,6 @@ form :has(> .help) + .extra { display: none; }
 @media (width < 48rem), (height < 40rem) {
   .authPane.authPane, .authPane .authPanel { flex: none; overflow: visible; }
 }
+
+.batchTable { display: contents; }
+.targets { max-height: 28vh; overflow: auto; padding-inline-start: var(--hi-space-24); overflow-wrap: anywhere; }

@@ -1,11 +1,11 @@
 // 接口列表（DESIGN.md 7.10，P2）：左栏按上游服务分组，右栏为接口规则表格；新建/编辑用 720 宽抽屉，全表单无 JSON 编辑（R1）。
 import { useMemo, useState } from "react";
-import { Button, Form, Input, InputNumber, Select, Switch } from "antd";
+import { Button, Form, Input, InputNumber, Select, Skeleton, Switch } from "antd";
 import { Plus, Trash2 } from "lucide-react";
 import { msg } from "@/i18n";
 import { Pane, SplitCard } from "@/components/Card/Card";
 import { SideList } from "@/components/SideList/SideList";
-import { DataTable, NameLink, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
+import { NameLink, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { Mono, Time } from "@/components/Display/Display";
 import { Grid, SectionTitle, VStack } from "@/components/Layout/Layout";
 import { Notice } from "@/components/Notice/Notice";
@@ -13,7 +13,11 @@ import { useConfirm } from "@/components/Overlay/Confirm";
 import { FormDrawer } from "@/components/Overlay/Forms";
 import { StatusDot, Tag } from "@/components/Status/Status";
 import { Toolbar } from "@/components/Toolbar/Toolbar";
-import { usePermissions } from "@/lib/auth";
+import { useMe, useNavigation } from "@/lib/auth";
+import { ForbiddenState } from "@/components/States/States";
+import { BatchTable } from "../batch/BatchTable";
+import { session, useRuleList, type Session } from "../batch/session";
+import L from "../batch/messages.json";
 import { envHref, normalizeEnvClass, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
 import { useAction } from "@/lib/query/action";
@@ -25,7 +29,6 @@ import {
   gatewayKeys,
   useGatewayApps,
   useGatewayRouters,
-  useGatewayRules,
   useGatewayUpstreams,
   type GatewayParameter,
   type GatewayRule,
@@ -41,21 +44,26 @@ const UNGROUPED = "__none__";
 
 export function ApiListPage() {
   const env = useRequiredEnvId();
-  return <Rules key={env} env={env} />;
+  const me = useMe(), nav = useNavigation(env);
+  const access = session(env, me.data, nav.data);
+  if (me.isFetching || nav.isFetching) return <Skeleton active />;
+  if (!access || me.error || nav.error) return <ForbiddenState description={L.revoked} />;
+  return <Rules key={access.key} access={access} />;
 }
 
-function Rules({ env }: { env: string }) {
-  const perms = usePermissions(env);
+function Rules({ access }: { access: Session }) {
+  const { env, write: canWrite } = access;
+  const [revoked, revoke] = useState(false);
   const { env: envObj } = useCurrentEnvironment();
   const isProd = normalizeEnvClass(envObj?.class) === "production";
   const confirm = useConfirm();
-  const list = useListState({ filterKeys: ["method", "group"] });
-  const rules = useGatewayRules(env);
+  const list = useListState({ filterKeys: ["method", "group", "appId"] });
+  const rules = useRuleList(access);
   const upstreams = useGatewayUpstreams(env);
   const [drawer, setDrawer] = useState<{ rule?: GatewayRule } | null>(null);
-  const canWrite = perms.has("gateway.rule:write");
 
-  const all = useMemo(() => rules.data?.items ?? [], [rules.data]);
+  const all = useMemo(() => rules.error ? [] : rules.data?.items ?? [], [rules.data, rules.error]);
+  const apps = [...new Set(all.map(row => row.appId).filter((id): id is string => !!id))].sort();
   const upstreamMap = useMemo(() => {
     const m = new Map<string, string>();
     for (const u of upstreams.data?.items ?? []) m.set(u.alias, u.name || u.alias);
@@ -79,6 +87,7 @@ function Rules({ env }: { env: string }) {
     return all.filter((r) => {
       const grp = r.upstreamAlias || r.service || UNGROUPED;
       if (selectedGroup !== ALL_GROUP && grp !== selectedGroup) return false;
+      if (list.filters.appId && r.appId !== list.filters.appId) return false;
       if (m && r.method.toUpperCase() !== m) return false;
       if (!q) return true;
       return r.name.toLowerCase().includes(q)
@@ -86,8 +95,9 @@ function Rules({ env }: { env: string }) {
         || (r.routerUrl ?? "").toLowerCase().includes(q)
         || (r.upstreamAlias ?? r.service ?? "").toLowerCase().includes(q);
     });
-  }, [all, selectedGroup, list.filters.method, list.q]);
-  const paged = rows.slice((list.page - 1) * list.pageSize, list.page * list.pageSize);
+  }, [all, selectedGroup, list.filters.method, list.filters.appId, list.q]);
+  const page = Math.min(list.page, Math.max(1, Math.ceil(rows.length / list.pageSize)));
+  const paged = rows.slice((page - 1) * list.pageSize, page * list.pageSize);
 
   const remove = useAction((id: string) => gatewayApi.deleteRule(env, id), {
     success: R.deleted,
@@ -101,8 +111,9 @@ function Rules({ env }: { env: string }) {
       title: R.cols.name,
       render: (_, r) => <NameLink to={envHref(env, `api/apis/${encodeURIComponent(r.id)}/overview`)}>{r.name}</NameLink>,
     },
+    { key: "app", title: R.form.app, width: 116, render: (_, r) => <Mono>{r.appId || msg.common.empty}</Mono> },
     { key: "method", title: R.cols.method, width: 88, render: (_, r) => <Tag outline><Mono>{r.method}</Mono></Tag> },
-    { key: "path", title: R.cols.path, render: (_, r) => <Mono>{r.path || r.targetUrl || msg.common.empty}</Mono> },
+    { key: "path", title: R.cols.path, render: (_, r) => <Mono>{(r.path || r.targetUrl?.replace(/^https?:\/\/[^/]+/i, ""))?.split(/[?#]/)[0] || msg.common.empty}</Mono> },
     {
       key: "upstream",
       title: R.cols.upstream,
@@ -118,7 +129,7 @@ function Rules({ env }: { env: string }) {
       render: (_, r) => (r.isLimit ? R.limitText(r.perMinute) : <span className={s.muted}>{R.limitOff}</span>),
     },
     {
-      key: "auth",
+      key: "auth", priority: 1,
       title: R.cols.auth,
       width: 96,
       render: (_, r) => (r.needAuthorize ? <Tag>{R.authRequired}</Tag> : <Tag outline>{R.authOpen}</Tag>),
@@ -159,6 +170,7 @@ function Rules({ env }: { env: string }) {
       : []),
   ];
 
+  if (revoked) return <ForbiddenState description={L.revoked} />;
   return (
     <SplitCard>
       <Pane width="side">
@@ -180,6 +192,10 @@ function Rules({ env }: { env: string }) {
         <Toolbar
           search={{ value: list.q, onChange: list.setQ, placeholder: R.search }}
           filters={[{
+            key: "appId", label: R.form.app, value: list.filters.appId,
+            onChange: v => list.setFilter("appId", v),
+            options: apps.map(id => ({ value: id, label: id })),
+          }, {
             key: "method",
             label: R.method,
             value: list.filters.method,
@@ -195,13 +211,17 @@ function Rules({ env }: { env: string }) {
             <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setDrawer({})}>{R.create}</Button>
           )}
         />
-        <DataTable<GatewayRule>
+        <BatchTable
+          key={JSON.stringify([list.q, list.filters, rules.errorUpdatedAt, rules.isFetching])}
+          access={access}
+          revoke={() => revoke(true)}
+          matches={rows}
           columns={columns}
           rowKey={(r) => r.id}
-          data={rules.data ? paged : undefined}
+          data={rules.data && !rules.error ? paged : undefined}
           query={rules}
           total={rows.length}
-          page={list.page}
+          page={page}
           pageSize={list.pageSize}
           onPageChange={(p, ps) => list.setPage(p, ps)}
           empty={{
