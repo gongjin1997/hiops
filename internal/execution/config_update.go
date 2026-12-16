@@ -106,12 +106,16 @@ func (e configUpdateExecutor) apply(ctx context.Context, tx *sql.Tx, run Run, st
 // StepCommandWithParams is set by the registered-command endpoint only.
 const StepCommandWithParams = "command-with-params"
 
+// StepRepositoryFile identifies a verified repository transfer.
+const StepRepositoryFile = "file-from-repository"
+
 // Do not expose the sealed admission envelope through stack detail, live run
 // queries or event snapshots. It is meaningful only inside the worker.
 func (s Step) MarshalJSON() ([]byte, error) {
 	type wire Step
 	if s.ExecutorType == "updateConfig" || s.ExecutorType == APICallType ||
-		(s.ExecutorType == "script" && s.StepKey == StepCommandWithParams) {
+		(s.ExecutorType == "script" && s.StepKey == StepCommandWithParams) ||
+		(s.ExecutorType == "sendFile" && s.StepKey == StepRepositoryFile) {
 		s.Input = nil
 	}
 	return json.Marshal(wire(s))

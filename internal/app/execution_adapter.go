@@ -564,6 +564,15 @@ func publicScriptContent(step string, work []byte) string {
 	return string(work)
 }
 
+// The operation work and payload stay private. Legacy job content and the
+// initial execution event must not disclose the repository target.
+func fileDispatchProjection(step, hash, host, path string, params []byte) (fingerprint, content, message string) {
+	if step == execution.StepRepositoryFile {
+		return ops.RepositoryFileFingerprint + hash, "{}", "已提交仓库文件分发"
+	}
+	return hash, string(params), fmt.Sprintf("已下发文件到 %s:%s", host, path)
+}
+
 func (s *Server) dispatchKernelSendFile(ctx context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {
 	var in struct {
 		Path    string `json:"path"`
@@ -612,7 +621,7 @@ FROM node_agents WHERE project_id=$1 AND name=$2 AND disabled_at IS NULL AND ret
 	paramsJSON, _ := json.Marshal(work)
 	jobID, taskID, targetID := store.UID(), store.UID(), store.UID()
 	fpSum := sha256.Sum256([]byte("sendfile:" + req.RunID + ":" + req.StepID + ":" + host + ":" + in.Path))
-	fp := hex.EncodeToString(fpSum[:])
+	fp, publicContent, message := fileDispatchProjection(req.StepKey, hex.EncodeToString(fpSum[:]), nodeName, in.Path, paramsJSON)
 
 	tx, err := target.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -621,7 +630,7 @@ FROM node_agents WHERE project_id=$1 AND name=$2 AND disabled_at IS NULL AND ret
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
  VALUES($1,$2,$3,'sendfile','running',$4,$5,1,$6,'execution-kernel','execution-kernel',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
-		jobID, "kernel:sendfile", target.LegacyAppID(), string(paramsJSON), timeout, req.RunID); err != nil {
+		jobID, "kernel:sendfile", target.LegacyAppID(), publicContent, timeout, req.RunID); err != nil {
 		return execution.DispatchResult{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_jobs(job,kind,parameters,payload,size_bytes,digest,requester,request_key,fingerprint,deadline)
@@ -648,7 +657,7 @@ FROM node_agents WHERE project_id=$1 AND name=$2 AND disabled_at IS NULL AND ret
 		Done:        false,
 		Status:      execution.StatusRunning,
 		ExternalRef: "basic:" + req.EnvID + ":" + targetID,
-		Message:     fmt.Sprintf("已下发文件到 %s:%s", nodeName, in.Path),
+		Message:     message,
 	}, nil
 }
 

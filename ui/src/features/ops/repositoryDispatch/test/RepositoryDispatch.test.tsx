@@ -1,0 +1,180 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { App, ConfigProvider } from "antd";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { authKeys } from "@/lib/auth";
+import { envKeys } from "@/lib/env";
+import { msg } from "@/i18n";
+import { ApiError } from "@/lib/request/errors";
+import { setUnauthenticatedHandler } from "@/lib/request/client";
+import { Component } from "../../routes";
+import { validFile } from "../repository";
+import { rejection } from "../useRepository";
+import L from "../messages.json";
+
+const rights = ["ops.record:read", "ops.dispatch:execute"];
+const prefix = "/api/v1/environments/main/ops/file-dispatch";
+const endpoint = prefix + "/from-repository";
+const catalog = prefix + "/repository-files";
+const file = { id: "repo-221", name: "End %_demo.conf", sizeBytes: 11,
+  sha256: "3debe225f3a056bc7c87533886dae7e954b290235801ee292bbfca842673b957" };
+const first = { ...file, id: "repo-001", name: "first.txt", sizeBytes: 0 };
+const cursor = "token+/%_=";
+const page = (item = file, nextCursor?: string) => Response.json({ items: [item], nextCursor });
+const fail = (status: number, field = "repositoryFileId") => Response.json({
+  error: { message: "private-marker", details: { field } },
+}, { status });
+const ok = () => Response.json({ id: "run-demo", envId: "main", kind: "ops_job", status: "pending" }, { status: 202 });
+const calls: { url: URL; init: RequestInit }[] = [];
+const writes = () => calls.filter(c => c.init.method === "POST");
+const reads = () => calls.filter(c => c.url.pathname === catalog);
+const D = msg.ops.dispatch;
+const dialog = () => within(screen.getByRole("dialog"));
+const click = async (name: string) => fireEvent.click(await screen.findByRole("button", { name }));
+const submit = async () => {
+  await click(D.submit);
+  fireEvent.click(await dialog().findByRole("button", { name: D.submit }));
+};
+const set = (field: string, value: string) => fireEvent.change(screen.getByLabelText(field), { target: { value } });
+function mount(get: (q: URLSearchParams) => Response | Promise<Response> = () => page(),
+  send: () => Response | Promise<Response> = ok, permissions = rights) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  client.setQueryData(envKeys.list, [{ id: "main", appId: "app", class: "staging", name: "本环境" }]);
+  client.setQueryData(authKeys.navigation("main"), { environmentId: "main", permissions });
+  client.setQueryData(authKeys.me, { user: { id: "member", subjectType: "user" } });
+  vi.stubGlobal("fetch", async (input: string, init: RequestInit) => {
+    const url = new URL(input, "http://local");
+    calls.push({ url, init });
+    if (url.pathname.endsWith("/hosts")) return Response.json({ items: [
+      { id: "h", hostName: "node-demo", channelType: "agent", goNodeOnline: true },
+    ] });
+    if (url.pathname === catalog) return get(url.searchParams);
+    if (url.pathname === endpoint) return send();
+    return fail(405);
+  });
+  const router = createMemoryRouter([
+    { path: "/console/env/:env/ops/*", element: <Component /> },
+    { path: "/console/env/:env/ops/runs/:id", element: <span>内存回执</span> },
+  ], { initialEntries: ["/console/env/main/ops/dispatch"] });
+  render(<ConfigProvider theme={{ token: { motion: false } }} button={{ autoInsertSpace: false }}><App>
+    <QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>
+  </App></ConfigProvider>);
+  return client;
+}
+
+async function ready() {
+  await click("选择主机");
+  fireEvent.click(await screen.findByRole("checkbox", { name: "选择 node-demo" }));
+  await click("确定");
+  await screen.findByText("更改");
+  set(D.path, "/opt/hiops/files/demo.conf");
+  set(D.group, "ops");
+  set(D.content, "draft-marker");
+  await click(L.open);
+  fireEvent.click(await screen.findByText(file.name));
+  await click(L.apply);
+  await screen.findByText(L.replace);
+}
+beforeEach(() => {
+  calls.length = 0;
+  const style = window.getComputedStyle.bind(window);
+  vi.spyOn(window, "getComputedStyle").mockImplementation(el => style(el));
+});
+afterEach(() => {
+  cleanup();
+  setUnauthenticatedHandler(null);
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  expect(calls.every(c => c.url.pathname.endsWith("/hosts") || c.url.pathname === catalog || c.url.pathname === endpoint)).toBe(true);
+  expect(writes().every(c => c.url.pathname === endpoint && !!new Headers(c.init.headers).get("Idempotency-Key"))).toBe(true);
+});
+
+it("手动选取、换页清选、按名称搜索和取消保稿，仅传原游标和查询", async () => {
+  mount(p => p.has("cursor") || p.has("q") ? page() : page(first, cursor));
+  expect(reads()).toHaveLength(0);
+  set(D.content, "draft-marker");
+  await click(L.open);
+  fireEvent.click(await screen.findByText(first.name));
+  await click(msg.common.nextPage);
+  await screen.findByText(file.name);
+  expect(dialog().getByRole<HTMLButtonElement>("button", { name: L.apply }).disabled).toBe(true);
+  set(L.search, " End %_demo ");
+  await waitFor(() => expect(reads()).toHaveLength(3));
+  expect(reads().map(r => Object.fromEntries(r.url.searchParams))).toEqual([
+    { limit: "20" }, { limit: "20", cursor }, { limit: "20", q: "End %_demo" },
+  ]);
+  expect(reads().every(c => new Headers(c.init.headers).get("Cache-Control") === "no-store")).toBe(true);
+  fireEvent.click(dialog().getByRole("button", { name: msg.common.cancel }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.getByDisplayValue("draft-marker")).toBeTruthy();
+  expect(writes()).toHaveLength(0);
+});
+it("显式二次确认，只传来源编号和摘要，绝不发送草稿或默认作业名", async () => {
+  mount(); await ready();
+  expect(writes()).toHaveLength(0);
+  expect(screen.queryByDisplayValue("draft-marker")).toBeNull();
+  await submit();
+  await screen.findByText("内存回执");
+  expect(writes()).toHaveLength(1);
+  expect(JSON.parse(String(writes()[0].init.body))).toEqual({ hosts: ["node-demo"], path: "/opt/hiops/files/demo.conf",
+    mode: 420, group: "ops", repositoryFileId: file.id, repositoryFileSha256: file.sha256 });
+});
+it.each([400, 403, 404, 409, 422, 500, 200])("仓库提交 %i 不泄漏错误，不降级或自动重发", async status => {
+  mount(undefined, () => fail(status));
+  await ready(); await submit();
+  await waitFor(() => expect(writes()).toHaveLength(1));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const hint = status === 403 || status === 404 ? L.denied : status === 409 ? L.changed :
+    status === 500 || status === 200 ? L.unknown : L.invalid;
+  await waitFor(() => expect(screen.getAllByRole("alert").some(el => el.textContent === hint)).toBe(true));
+  expect(writes()).toHaveLength(1);
+  expect(document.body.innerHTML).not.toContain("private-marker");
+  expect(screen.getByDisplayValue("/opt/hiops/files/demo.conf")).toBeTruthy();
+  expect(screen.getByDisplayValue("ops")).toBeTruthy();
+  if ([403,404,409,422].includes(status)) expect(screen.getByRole<HTMLButtonElement>("button", { name: D.submit }).disabled).toBe(true);
+});
+it.each(["主体", "权限", "应用", "取消", "查询"])("%s 改变后取消在途请求，迟回 401 不跳转", async action => {
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>(resolve => { finish = resolve; });
+  const client = mount(q => q.has("cursor") ? pending : page(first,cursor));
+  const login = vi.fn();
+  setUnauthenticatedHandler(login);
+  await click(L.open); await click(msg.common.nextPage);
+  await waitFor(() => expect(reads()).toHaveLength(2));
+  if (action === "权限") act(() => { client.setQueryData(authKeys.navigation("main"), { environmentId: "main", permissions: [rights[1]] }); });
+  if (action === "主体") act(() => { client.setQueryData(authKeys.me, { user: { id: "next" } }); });
+  if (action === "应用") act(() => { client.setQueryData(envKeys.list, [{ id: "main", appId: "another" }]); });
+  if (action === "取消") fireEvent.click(dialog().getByRole("button", { name: msg.common.cancel }));
+  if (action === "查询") set(L.search, "other");
+  await waitFor(() => expect(reads()[1].init.signal?.aborted).toBe(true));
+  await act(async () => { finish(fail(401)); await pending; });
+  expect(login).not.toHaveBeenCalled();
+  expect(writes()).toHaveLength(0);
+});
+it("撤权取消提交，晚到的 202 不进入详情", async () => {
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>(resolve => { finish = resolve; });
+  const client = mount(undefined, () => pending);
+  await ready(); await submit(); await waitFor(() => expect(writes()).toHaveLength(1));
+  act(() => { client.setQueryData(authKeys.navigation("main"), { environmentId: "main", permissions: [rights[1]] }); });
+  await waitFor(() => expect(writes()[0].init.signal?.aborted).toBe(true));
+  await act(async () => { finish(ok()); await pending; });
+  expect(screen.queryByText("内存回执")).toBeNull();
+  expect(screen.queryByText(file.name)).toBeNull();
+  expect(screen.queryByText(L.open)).toBeNull();
+});
+it.each([{ envId: "other" }, { appId: "other" }, { path: "internal" }, { content: "private" },
+  { name: "../demo" }, { id: "." }, { name: "x\\a" }, { id: "" }, { sha256: "A".repeat(64) },
+  { sizeBytes: 33554433 }, { sizeBytes: -1 }, { sizeBytes: 0.1 }])("无效或越界文件拒绝 %#", patch => {
+    expect(validFile({ ...file, ...patch })).toBe(false);
+  });
+it("0 和 32 MiB 均可选，冲突与字段分别定位", () => {
+  expect(validFile(first)).toBe(true);
+  expect(validFile({ ...file, sizeBytes: 33554432 })).toBe(true);
+  expect(rejection(new ApiError(409,"private","IDEMPOTENCY_CONFLICT"))).toEqual({ source: L.mismatch });
+  const fields = ["path","hosts","group","executeUser","mode","repositoryFileSha256"].map(field => ({ field, message:"private" }));
+  const issues = rejection(new ApiError(422,"private","VALIDATION_FAILED",{fields}));
+  expect(Object.keys(issues).sort()).toEqual(["executeUser","group","hosts","mode","path","source"]);
+  expect(JSON.stringify(issues)).not.toContain("private");
+});

@@ -46,7 +46,27 @@ func loadModelScriptOutputs(ctx context.Context, tx *sql.Tx, job string) ([]stri
 	return LoadModelScriptOutputs(ctx, tx, job)
 }
 
+// RepositoryFileFingerprint separates these sendfile receipts from inline
+// transfers. It is assigned by the server, never supplied by a node.
+const RepositoryFileFingerprint = "ops-repository-file-v1/"
+
 func PublicStackConfigResult(fingerprint string, out agentproto.OperationResult) agentproto.OperationResult {
+	// Called both after digest verification for the first receipt and for
+	// comparing retries with the persisted projection. A node's message can
+	// contain the target path, including on a successful transfer.
+	if strings.HasPrefix(fingerprint, RepositoryFileFingerprint) {
+		if out.Success && out.Canceled {
+			// An inconsistent retry must never match a valid terminal state.
+			return agentproto.OperationResult{Message: "仓库文件分发状态无效"}
+		}
+		if out.Success {
+			return agentproto.OperationResult{Success: true, SHA256: out.SHA256, Message: "仓库文件已分发"}
+		}
+		if out.Canceled {
+			return agentproto.OperationResult{Canceled: true, Message: "仓库文件分发已取消"}
+		}
+		return agentproto.OperationResult{Message: "仓库文件分发失败"}
+	}
 	if !out.Success && strings.HasPrefix(fingerprint, stackConfigFileFingerprintPrefix) {
 		return agentproto.OperationResult{Message: "节点未确认堆栈配置文件落地"}
 	}
