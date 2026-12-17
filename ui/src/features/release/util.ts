@@ -1,7 +1,7 @@
 // 发布与编排纯辅助函数：状态色板、标识校验、DAG 环检测、本地调度时间生成、时区中文名、事件转日志行（零 UI 依赖）。
 import { msg } from "@/i18n";
 import type { LogLine } from "@/components/Log/LogViewer";
-import type { Tone } from "@/lib/status";
+import { labelOf, statusOf, type Tone } from "@/lib/status";
 
 export function releaseStatusTone(status: string): Tone {
   switch (status) {
@@ -112,13 +112,21 @@ export function timezoneLabel(iana: string): string {
   return msg.release.schedules.timezones[tz] ?? tz;
 }
 
+const shortId = (id: string) => (id.length > 12 ? id.slice(0, 8) : id);
+
 export function releaseEventsToLogLines(
   events: { seq: string | number; kind: string; status: string; progress?: number; message: string; nodeId?: string }[],
+  nodeNames?: ReadonlyMap<string, string>,
 ): LogLine[] {
-  return events.map((ev) => ({
-    text: `[#${ev.seq}] [${ev.kind}/${ev.status}${ev.progress ? ` ${ev.progress}%` : ""}] ${ev.nodeId ? `(${ev.nodeId}) ` : ""}${ev.message}`.trim(),
-    level: ev.status === "failed" ? "error" : ev.status === "cancelled" ? "warn" : ev.kind === "release" ? "system" : "info",
-  }));
+  return events.map((ev) => {
+    const kindLabel = labelOf(msg.release.eventKinds, ev.kind, "release.eventKind");
+    const statusLabel = statusOf("release", ev.status).label;
+    const nodeLabel = ev.nodeId ? nodeNames?.get(ev.nodeId) || shortId(ev.nodeId) : "";
+    return {
+      text: `[#${ev.seq}] [${kindLabel} · ${statusLabel}${ev.progress ? ` ${ev.progress}%` : ""}] ${nodeLabel ? `(${nodeLabel}) ` : ""}${ev.message}`.trim(),
+      level: ev.status === "failed" ? "error" : ev.status === "cancelled" ? "warn" : ev.kind === "release" || ev.kind.startsWith("release.") ? "system" : "info",
+    };
+  });
 }
 
 export function flowEventsToLogLines(events: { seq: number; step: string; action: string; actor: string; reason: string }[]): LogLine[] {

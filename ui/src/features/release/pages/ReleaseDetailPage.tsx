@@ -9,20 +9,21 @@ import { usePermissions } from "@/lib/auth";
 import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
+import { isTerminal, labelOf } from "@/lib/status";
 import { releaseAction, releaseKeys } from "../api";
-import { releaseEventsToLogLines, releaseStatusTone } from "../util";
+import { releaseEventsToLogLines } from "../util";
 import { useAccess, type Access } from "../catalog/access";
 import { useDetail } from "../records/read";
-import { merge, useProgress } from "../records/events";
+import { latestSeq, merge, useProgress } from "../records/events";
 import L from "../catalog/messages.json";
 import { NodeProgress, TaskCard } from "../nodeSelection/Progress";
 import { eventsFor, nodeName } from "../nodeSelection/tasks";
 import s from "../release.module.css";
-import { ConfirmProvider, CopyText, EmptyState, ErrorState, ForbiddenState, Mono, ObjectSummary, Panel, SectionTitle, SegmentBar, SplitPanel, StatusDot, Time, useConfirm } from "@/foundation";
+import { ConfirmProvider, CopyText, EmptyState, ErrorState, ForbiddenState, Mono, ObjectSummary, Panel, SectionTitle, SegmentBar, SplitPanel, StatusBadge, Time, useConfirm } from "@/foundation";
 
 const R = msg.release.releases;
 const D = R.detailPage;
-const ST = msg.release.status;
+const ST = msg.status.release;
 
 export function ReleaseDetailPage() {
   const env = useRequiredEnvId();
@@ -44,9 +45,11 @@ function Detail({ access, id }: { access: Access; id: string }) {
   const canRollback = perms.has("release.release:rollback") || canExec;
 
   const query = useDetail(access, id);
-  const stream = useProgress(access, id, query.isSuccess);
-  const [node, setNode] = useState("");
   const rel = query.data;
+  const live = query.isSuccess && !!rel && !isTerminal("release", rel.status);
+  const snapshotAfter = useMemo(() => latestSeq(rel?.events ?? []), [rel?.events]);
+  const stream = useProgress(access, id, live, snapshotAfter);
+  const [node, setNode] = useState("");
   usePageCrumbs([rel && { label: rel.name }]);
 
   const alive = useRef(true);
@@ -70,15 +73,17 @@ function Detail({ access, id }: { access: Access; id: string }) {
 
   const nodes = useMemo(() => [...(rel?.nodes ?? [])].sort((a, b) =>
     a.nodeName.localeCompare(b.nodeName) || a.nodeId.localeCompare(b.nodeId)), [rel?.nodes]);
+  const nodeNameMap = useMemo(() => new Map(nodes.map((n) => [n.nodeId, nodeName(n)])), [nodes]);
   const active = nodes.find(row => row.id === node);
   const logLines = useMemo(() => {
     const events = merge(rel?.events ?? [], stream.items);
-    return releaseEventsToLogLines(active ? eventsFor(events, active) : node ? [] : events);
-  }, [rel?.events, stream.items, node, active]);
+    return releaseEventsToLogLines(active ? eventsFor(events, active) : node ? [] : events, nodeNameMap);
+  }, [rel?.events, stream.items, node, active, nodeNameMap]);
 
   if (query.isLoading) {
     return (
       <SplitPanel
+        sideWidth="wide"
         side={<div className={s.pad}><Skeleton active /></div>}
       >
         <div className={s.pad}><Skeleton active paragraph={{ rows: 8 }} /></div>
@@ -105,16 +110,17 @@ function Detail({ access, id }: { access: Access; id: string }) {
 
   return (
     <SplitPanel
+      sideWidth="wide"
       side={<>
         <ObjectSummary
           name={rel.name}
-          meta={<StatusDot tone={releaseStatusTone(rel.status)}>{ST[rel.status] ?? rel.status}</StatusDot>}
+          meta={<StatusBadge domain="release" value={rel.status} />}
           facts={[
             { label: D.facts.app, value: <Mono>{rel.application}</Mono> },
             { label: D.facts.targetEnv, value: <Tag>{rel.environment}</Tag> },
             { label: D.facts.artifact, value: <Mono>{`${rel.artifactName}@${rel.artifactVersion}`}</Mono> },
-            { label: L.configId, value: <CopyText value={rel.configVersionId} /> },
-            { label: D.facts.op, value: R.op[rel.operation] ?? rel.operation },
+            { label: L.configId, value: <CopyText value={rel.configVersionId} head={8} /> },
+            { label: D.facts.op, value: labelOf(R.op, rel.operation, "release.operation") },
             { label: D.facts.createdAt, value: <Time value={rel.createdAt} /> },
           ]}
         />
@@ -209,7 +215,7 @@ function Detail({ access, id }: { access: Access; id: string }) {
           {logLines.length === 0 ? (
             <EmptyState title={D.noEvents} />
           ) : (
-            <LogViewer key={node} lines={logLines} running={running} bordered filename={`release-${rel.id}.log`} ariaLabel={D.logsTitle} />
+            <LogViewer key={node} lines={logLines} running={running} filename={`release-${rel.id}.log`} ariaLabel={D.logsTitle} />
           )}
         </Flex>
       </Panel>

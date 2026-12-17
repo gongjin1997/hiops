@@ -9,7 +9,8 @@ import { counts, versionGrid } from "./tasks";
 import { useGridView } from "./view";
 import T from "./text.json";
 import s from "./nodes.module.css";
-import { DataTable, FilterSelect, FormDrawer, Hint, LOADED, Mono, SearchInput, type Column } from "@/foundation";
+import { labelOf } from "@/lib/status";
+import { CopyText, DataTable, FilterSelect, FormDrawer, Hint, LOADED, Mono, SearchInput, type Column } from "@/foundation";
 
 type Props = {
   rows: Option[]; artifact: Artifact; application: string; target: string; initial: string[];
@@ -46,14 +47,19 @@ export function NodePicker({ rows, artifact, application, target, initial, cance
   const toggle = (id: string) => change(toggleSelection(selected, [id], !selected.has(id)));
   const columns: Column<Option>[] = [
     { key: "pick", title: <Checkbox aria-label={T.all} checked={all} indeterminate={!all && ids.some(id => selected.has(id))}
-      onChange={e => change(toggleSelection(selected, ids, e.target.checked))} />, width: 50,
+      onChange={e => change(toggleSelection(selected, ids, e.target.checked))} />, width: 48,
       render: (_, n) => <Checkbox aria-label={n.name + " · " + n.id} checked={selected.has(n.id)} onChange={() => toggle(n.id)} /> },
-    { key: "node", title: T.name, render: (_, n) => <Flex vertical gap={4}>
-      <strong>{n.name}</strong><Hint>{n.id} · {n.address}</Hint></Flex> },
-    { key: "state", title: T.status, width: 120, render: (_, n) => labels[status(n)] },
-    { key: "installed", title: T.installed, render: (_, n) => n.installation?.state === "known"
-      ? <Flex vertical gap={4}><Mono>{n.installation.artifactName} · {n.installation.artifactVersion}</Mono><Hint>{n.installation.artifactId}</Hint></Flex>
-      : msg.common.empty },
+    { key: "node", title: T.name, ellipsis: true, render: (_, n) => <span title={n.id}>{n.name}</span> },
+    { key: "address", title: T.address, width: 132, render: (_, n) => <Mono>{n.address}</Mono> },
+    { key: "state", title: T.status, width: 96, render: (_, n) => labelOf(labels, status(n), "release.nodeVersion") },
+    {
+      key: "installed",
+      title: T.installed,
+      ellipsis: true,
+      render: (_, n) => n.installation?.state === "known"
+        ? <span title={`${n.installation.artifactName} · ${n.installation.artifactVersion}`}><Mono>{n.installation.artifactVersion}</Mono> · {n.installation.artifactName}</span>
+        : msg.common.empty,
+    },
   ];
   return <FormDrawer open title={T.choose + " · " + application + " · " + target} size={720} onClose={cancel}
     submitText={msg.common.ok} error={error} onSubmit={() => {
@@ -62,7 +68,10 @@ export function NodePicker({ rows, artifact, application, target, initial, cance
     }} extraFooter={<span className={picker.footCount}>{T.selected} {selected.size} / 100 {T.unit}</span>}>
     <div className={picker.drawerBody}>
       <Flex gap={8} wrap align="center" justify="space-between">
-        <strong>{T.target} · {artifact.name} · {artifact.version} · {artifact.id}</strong>
+        <Flex gap={8} wrap align="center">
+          <strong>{T.target} · {artifact.name} · {artifact.version}</strong>
+          <CopyText value={artifact.id} head={8} />
+        </Flex>
         {view.switcher}
       </Flex>
       <Hint>{T.help}</Hint>

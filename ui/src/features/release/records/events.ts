@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { envApi } from "@/lib/env";
 import { openStream } from "@/lib/request/stream";
 import { enc } from "@/lib/request/client";
@@ -18,21 +18,37 @@ export function progress(data: unknown, seq: string, env: string, id: string) {
   return item;
 }
 
+export function latestSeq(events: ReleaseEvent[]): string {
+  let max = "0";
+  for (const event of events) {
+    if (sequence(event.seq) && compare(event.seq, max) > 0) max = event.seq;
+  }
+  return max;
+}
+
 export function merge(snapshot: ReleaseEvent[], stream: ReleaseEvent[]) {
   const unique = new Map<string, ReleaseEvent>();
   for (const event of [...snapshot, ...stream]) if (sequence(event.seq)) unique.set(event.seq, event);
   return [...unique.values()].sort((a, b) => compare(a.seq, b.seq));
 }
 
-export function useProgress(s: Access, id: string, enabled: boolean) {
+export function useProgress(s: Access, id: string, enabled: boolean, initialAfter = "0") {
   const [status, setStatus] = useState("");
   const [items, setItems] = useState<ReleaseEvent[]>([]);
   const [attempt, setAttempt] = useState(0);
+  const afterRef = useRef("0");
+  if (sequence(initialAfter) && compare(initialAfter, afterRef.current) > 0) {
+    afterRef.current = initialAfter;
+  }
+
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      // 终态停止 SSE 连接并清除进行中状态文案，保留已收事件与历史合并（DESIGN.md 8.5）
+      setStatus(prev => (prev === L.live || prev === L.reconnect ? "" : prev));
+      return;
+    }
     let source: (() => void) | undefined;
     let timer = 0;
-    let after = "0";
     let stopped = false;
     const close = () => {
       clearTimeout(timer);
@@ -51,7 +67,7 @@ export function useProgress(s: Access, id: string, enabled: boolean) {
       const path = envApi(s.env, "/releases/" + enc(id) + "/events");
       let opened = false;
       const current = source = openStream(path, {
-        query: { stream: 1, after },
+        query: { stream: 1, after: afterRef.current },
         events: ["progress", "revoked"],
         onOpen: () => {
           if (current !== source) return;
@@ -64,8 +80,8 @@ export function useProgress(s: Access, id: string, enabled: boolean) {
           if (event.type !== "progress") return;
           try {
             const item = progress(event.data, event.id, s.env, id);
-            if (compare(item.seq, after) <= 0) return;
-            after = item.seq;
+            if (compare(item.seq, afterRef.current) <= 0) return;
+            afterRef.current = item.seq;
             setItems(previous => [...previous, item]);
           } catch { deny(L.streamError); }
         },
@@ -88,5 +104,14 @@ export function useProgress(s: Access, id: string, enabled: boolean) {
       document.removeEventListener("visibilitychange", visibility);
     };
   }, [s, id, enabled, attempt]);
-  return { status, items, retry: () => { setStatus(""); setItems([]); setAttempt(value => value + 1); } };
+  return {
+    status,
+    items,
+    retry: () => {
+      afterRef.current = sequence(initialAfter) ? initialAfter : "0";
+      setStatus("");
+      setItems([]);
+      setAttempt(value => value + 1);
+    },
+  };
 }

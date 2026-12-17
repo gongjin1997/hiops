@@ -8,15 +8,15 @@
 .brand { display: flex; align-items: center; gap: var(--hi-space-8); width: calc(var(--hi-size-sidebar) - var(--hi-space-8)); flex: none; }
 .logo { display: inline-flex; align-items: center; gap: var(--hi-space-8); font-size: var(--hi-font-size-lg); line-height: var(--hi-line-height-lg);
   font-weight: 600; color: var(--hi-color-text); border-radius: var(--hi-radius); white-space: nowrap; }
-.crumb { display: flex; align-items: center; gap: var(--hi-space-8); min-width: 0; padding-left: var(--hi-space-4); color: var(--hi-color-text-tertiary);
+.crumb { display: flex; align-items: center; gap: var(--hi-space-8); flex: 0 1 auto; min-width: 0; padding-left: var(--hi-space-4); color: var(--hi-color-text-tertiary);
   white-space: nowrap; overflow: hidden; }
 .crumb a { color: var(--hi-color-text-tertiary); }
 .crumb a:hover { color: var(--hi-color-text); }
 .crumbText { min-width: 0; max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
 .crumbSep { color: var(--hi-color-border-hover); flex: none; }
-.crumbCurrent { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--hi-color-text); font-size: var(--hi-font-size);
+.crumbCurrent { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--hi-color-text); font-size: var(--hi-font-size);
   line-height: var(--hi-line-height); font-weight: 600; }
-.spacer { display: flex; align-items: center; justify-content: flex-end; flex: 1 1 0%; min-width: var(--hi-size-control); }
+.spacer { display: flex; align-items: center; justify-content: flex-end; flex: 1 0 auto; min-width: var(--hi-size-control); }
 .siteButton { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: var(--hi-size-control); min-width: var(--hi-size-control);
   max-width: min(100%, 344px); padding: 0 var(--hi-space-8); border: 0; border-radius: var(--hi-radius); background: transparent;
   cursor: pointer; color: var(--hi-color-text-secondary); white-space: nowrap; font: inherit; }
