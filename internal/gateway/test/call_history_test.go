@@ -5,13 +5,17 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"hiops/internal/app"
+	"hiops/internal/audit"
 	"hiops/internal/httpx"
+	"hiops/internal/iam"
+	"hiops/internal/iam/token"
 	"hiops/internal/store"
 	"hiops/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -271,6 +275,302 @@ func TestGatewayInvokeOutcomeMatchesMonitorPostgres(t *testing.T) {
 		}
 		if listed.Total != tc.want || len(listed.Items) != tc.want {
 			t.Fatalf("calls %s got total=%d len=%d want %d", tc.query, listed.Total, len(listed.Items), tc.want)
+		}
+	}
+}
+
+func TestCallHistoryValidationRevocationRedactionAndAuditPostgres(t *testing.T) {
+	dsn := os.Getenv(testkit.DatabaseEnv)
+	if dsn == "" {
+		t.Skip("requires isolated Postgres")
+	}
+	db := testkit.FreshDB(t, dsn)
+	signer, err := audit.ParseAuditSigner(strings.Repeat("a", 64), false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { audit.SetActiveAuditSigner(nil) })
+	srv, err := app.New(t.Context(), db, app.Options{EnvironmentDSN: dsn, AdminPassword: rand.Text() + "-Aa2", AuditSigner: signer})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO env_environments(id,name) VALUES('other','其他环境');
+ INSERT INTO iam_users(id,username,name,password_hash,is_admin,account_status,must_change_password) VALUES
+  ('reader-a','reader-a','审计读甲','unused',false,'active',false),
+  ('reader-b','reader-b','审计读乙','unused',false,'active',false)`)
+	grant := func(env, user, role string) {
+		t.Helper()
+		tx, err := db.BeginTx(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if err := iam.SyncLegacyMembershipBindingTx(t.Context(), tx, env, user, role, "test"); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grant("main", "reader-a", "viewer")
+	grant("other", "reader-a", "viewer")
+	grant("main", "reader-b", "viewer")
+
+	adminSess, adminCSRF := rand.Text(), rand.Text()
+	sessA, sessB := rand.Text(), rand.Text()
+	patA := token.PATTokenPrefix + rand.Text()
+	exec(`INSERT INTO iam_sessions(token_hash,csrf_token,user_id,expires_at) VALUES
+ ($1,$2,'initial-admin',now()+interval '1 hour'),
+ ($3,'','reader-a',now()+interval '1 hour'),
+ ($4,'','reader-b',now()+interval '1 hour')`,
+		store.TokenDigest(adminSess), adminCSRF, store.TokenDigest(sessA), store.TokenDigest(sessB))
+	exec(`INSERT INTO iam_tokens(id,name,owner_type,owner_id,token_prefix,token_hash,expires_at,created_by)
+ VALUES ('pat-a','reader-a-pat','user','reader-a','hiops_pat_',$1,now()+interval '1 hour','initial-admin')`,
+		store.TokenDigest(patA))
+
+	mainDB, err := srv.OpenEnvironmentDB(t.Context(), "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherDB, err := srv.OpenEnvironmentDB(t.Context(), "other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mainDB.Exec(`INSERT INTO gateway_rules(id,project_id,rule_kind,name) VALUES ('orders','main','api','订单查询')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := otherDB.Exec(`INSERT INTO gateway_rules(id,project_id,rule_kind,name) VALUES ('orders','other','api','他环境订单')`); err != nil {
+		t.Fatal(err)
+	}
+	// Seed calls inside 2025-02-01 +08:00 (2025-01-31T16:00:00Z .. 2025-02-01T15:59:59Z) plus one before the window and sensitive migrated rows.
+	if _, err := mainDB.Exec(`INSERT INTO gateway_calls(id,rule_id,caller_id,method,request_path,status,outcome,response_info,created_at,elapsed_ms) VALUES
+ ('c-out','orders','u1','GET','/v1/old',200,'success','HTTP 200','2025-01-31T15:59:59Z',5),
+ ('c-1','orders','u1','GET','https://user:secret@example.invalid/v1/orders/1?token=qsec#frag',200,'success','HTTP 200','2025-01-31T16:00:00Z',10),
+ ('c-2','orders','u1','GET','/v1/tokens/hiops_pat_leak123',500,'fail','{"token":"resp-secret"}','2025-01-31T16:00:01Z',20),
+ ('c-3','orders','u1','GET','/v1/sa/hiops_sa_leak123',403,'denied','raw stack password=resp-pw','2025-01-31T16:00:01Z',30),
+ ('c-4','orders','u1','GET','/v1/auth/password=path-secret',200,'success','HTTP 200','2025-01-31T16:00:02Z',0)`); err != nil {
+		t.Fatal(err)
+	}
+
+	h := srv.Handler(nil)
+	req := func(method, fullPath, sess, csrfToken, bearer string, body []byte, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, fullPath, bytes.NewReader(body))
+		if sess != "" {
+			r.AddCookie(&http.Cookie{Name: httpx.SessionCookieName, Value: sess})
+		}
+		if csrfToken != "" {
+			r.AddCookie(&http.Cookie{Name: httpx.CSRFCookieName, Value: csrfToken})
+			r.Header.Set("X-CSRF-Token", csrfToken)
+		}
+		if bearer != "" {
+			r.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		if len(body) > 0 {
+			r.Header.Set("Content-Type", "application/json")
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s %s status=%d want=%d body=%s", method, fullPath, w.Code, want, w.Body.String())
+		}
+		return w
+	}
+
+	type callRow struct {
+		ID           string `json:"id"`
+		RequestPath  string `json:"requestPath"`
+		ResponseInfo string `json:"responseInfo"`
+	}
+	type callPage struct {
+		Items []callRow `json:"items"`
+		Total int       `json:"total"`
+		Next  string    `json:"next"`
+	}
+
+	// 1. Insert between cursor pages under a site-timezone (+08:00) window -> zero duplicates/omissions, refresh shows new head.
+	const envBase = "/api/v1/environments/main/gateway/"
+	windowPlus8 := "ruleId=orders&limit=2&from=" + url.QueryEscape("2025-02-01T00:00:00+08:00") + "&to=" + url.QueryEscape("2025-02-01T23:59:59+08:00")
+	windowUTC := "ruleId=orders&limit=2&from=" + url.QueryEscape("2025-01-31T16:00:00Z") + "&to=" + url.QueryEscape("2025-02-01T15:59:59Z")
+	var p1, p2, pRefresh callPage
+	w1 := req(http.MethodGet, envBase+"calls?"+windowPlus8, sessA, "", "", nil, http.StatusOK)
+	if err := json.Unmarshal(w1.Body.Bytes(), &p1); err != nil || p1.Total != 4 || p1.Next == "" || len(p1.Items) != 2 || p1.Items[0].ID != "c-4" || p1.Items[1].ID != "c-3" {
+		t.Fatalf("unexpected page 1: %+v err=%v", p1, err)
+	}
+	// Insert newer head inside the same window between page 1 and page 2.
+	if _, err := mainDB.Exec(`INSERT INTO gateway_calls(id,rule_id,caller_id,method,request_path,status,outcome,response_info,created_at)
+ VALUES ('c-head','orders','u1','GET','/v1/new',200,'success','HTTP 200','2025-01-31T16:00:05Z')`); err != nil {
+		t.Fatal(err)
+	}
+	// Resume with equivalent UTC timestamps and next cursor.
+	w2 := req(http.MethodGet, envBase+"calls?"+windowUTC+"&before="+url.QueryEscape(p1.Next), sessA, "", "", nil, http.StatusOK)
+	if err := json.Unmarshal(w2.Body.Bytes(), &p2); err != nil || p2.Total != 4 || p2.Next != "" || len(p2.Items) != 2 || p2.Items[0].ID != "c-2" || p2.Items[1].ID != "c-1" {
+		t.Fatalf("unexpected page 2: %+v err=%v", p2, err)
+	}
+	seenIDs := []string{p1.Items[0].ID, p1.Items[1].ID, p2.Items[0].ID, p2.Items[1].ID}
+	if !slices.Equal(seenIDs, []string{"c-4", "c-3", "c-2", "c-1"}) {
+		t.Fatalf("cursor walk mismatch: %v", seenIDs)
+	}
+	wr := req(http.MethodGet, envBase+"calls?"+windowPlus8, sessA, "", "", nil, http.StatusOK)
+	if err := json.Unmarshal(wr.Body.Bytes(), &pRefresh); err != nil || pRefresh.Total != 5 || len(pRefresh.Items) == 0 || pRefresh.Items[0].ID != "c-head" {
+		t.Fatalf("refresh should show new head: %+v err=%v", pRefresh, err)
+	}
+
+	// 2. Strict query parameter & cursor binding validation (no silent ignore or bypass) + NUL byte path defense.
+	validBefore := "&before=" + url.QueryEscape(p1.Next)
+	for _, badQuery := range []string{
+		windowPlus8 + validBefore + "&offset=0",
+		windowPlus8 + validBefore + "&offset=1",
+		windowPlus8 + validBefore + "&offset=abc",
+		windowPlus8 + "&before=",
+		windowPlus8 + "&before=%ZZ",
+		windowPlus8 + validBefore + "&from=not-a-time",
+		windowPlus8 + validBefore + "&status=abc",
+		windowPlus8 + validBefore + "&caller=u1",
+		"from=not-a-time",
+		"to=not-a-time",
+		"from=2025-02-02T00:00:00Z&to=2025-02-01T00:00:00Z",
+		"from=2025-02-01T00:00:00Z&from=2025-02-02T00:00:00Z",
+		"status=abc",
+		"status=99",
+		"status=600",
+		"limit=0",
+		"limit=abc",
+		"offset=-1",
+		"offset=abc",
+		"caller=a%00b",
+		"ruleId=a&ruleId=b",
+	} {
+		req(http.MethodGet, envBase+"calls?"+badQuery, sessA, "", "", nil, http.StatusBadRequest)
+	}
+	for _, nulPath := range []string{envBase + "calls/bad%00id", envBase + "rules/bad%00id", envBase + "rules/bad%00id/monitor"} {
+		req(http.MethodGet, nulPath, sessA, "", "", nil, http.StatusNotFound)
+	}
+
+	// 3. Redaction parity between list and detail by ID.
+	wantSanitized := map[string]callRow{
+		"c-1": {ID: "c-1", RequestPath: "/v1/orders/1", ResponseInfo: "HTTP 200"},
+		"c-2": {ID: "c-2", RequestPath: "", ResponseInfo: "******"},
+		"c-3": {ID: "c-3", RequestPath: "", ResponseInfo: "******"},
+		"c-4": {ID: "c-4", RequestPath: "", ResponseInfo: "HTTP 200"},
+	}
+	listBody := w1.Body.String() + w2.Body.String()
+	for _, secret := range []string{"user:secret", "qsec", "hiops_pat_leak123", "hiops_sa_leak123", "path-secret", "resp-secret", "resp-pw"} {
+		if strings.Contains(listBody, secret) {
+			t.Fatalf("calls list leaked %q", secret)
+		}
+	}
+	for id, want := range wantSanitized {
+		wd := req(http.MethodGet, envBase+"calls/"+id, sessA, "", "", nil, http.StatusOK)
+		var got callRow
+		if err := json.Unmarshal(wd.Body.Bytes(), &got); err != nil || got != want {
+			t.Fatalf("call %s got %+v want %+v err=%v", id, got, want, err)
+		}
+		for _, secret := range []string{"user:secret", "qsec", "hiops_pat_leak123", "hiops_sa_leak123", "path-secret", "resp-secret", "resp-pw"} {
+			if strings.Contains(wd.Body.String(), secret) {
+				t.Fatalf("call %s detail leaked %q", id, secret)
+			}
+		}
+	}
+
+	// 4. Revocation & isolation matrix: cross-user/env/credential cursor replay, PAT revoke, membership revoke, account disable, session revoke.
+	req(http.MethodGet, envBase+"calls?"+windowPlus8+validBefore, sessB, "", "", nil, http.StatusBadRequest)
+	req(http.MethodGet, "/api/v1/environments/other/gateway/calls?"+windowPlus8+validBefore, sessA, "", "", nil, http.StatusBadRequest)
+	req(http.MethodGet, "/api/v1/environments/other/gateway/calls/c-1", sessA, "", "", nil, http.StatusNotFound)
+	// Cookie cursor cannot be replayed via PAT, while PAT's own cursor works until PAT is revoked.
+	req(http.MethodGet, envBase+"calls?"+windowPlus8+validBefore, "", "", patA, nil, http.StatusBadRequest)
+	var patPage callPage
+	wp := req(http.MethodGet, envBase+"calls?"+windowPlus8, "", "", patA, nil, http.StatusOK)
+	if err := json.Unmarshal(wp.Body.Bytes(), &patPage); err != nil || patPage.Next == "" {
+		t.Fatalf("PAT first page failed: %+v err=%v", patPage, err)
+	}
+	patBefore := "&before=" + url.QueryEscape(patPage.Next)
+	req(http.MethodGet, envBase+"calls?"+windowPlus8+patBefore, "", "", patA, nil, http.StatusOK)
+	exec(`UPDATE iam_tokens SET revoked_at=now() WHERE id='pat-a'`)
+	for _, u := range []string{envBase + "calls?" + windowPlus8, envBase + "calls?" + windowPlus8 + patBefore, envBase + "calls/c-1", envBase + "rules/orders/monitor"} {
+		req(http.MethodGet, u, "", "", patA, nil, http.StatusUnauthorized)
+	}
+	// Revoke environment membership -> 404 across list, cursor resume, detail, and monitor.
+	grant("main", "reader-a", "")
+	for _, u := range []string{envBase + "calls?" + windowPlus8, envBase + "calls?" + windowPlus8 + validBefore, envBase + "calls/c-1", envBase + "rules/orders/monitor"} {
+		req(http.MethodGet, u, sessA, "", "", nil, http.StatusNotFound)
+	}
+	// Restore membership then disable account -> 401 across all 4 endpoints.
+	grant("main", "reader-a", "viewer")
+	exec(`UPDATE iam_users SET account_status='disabled' WHERE id='reader-a'`)
+	for _, u := range []string{envBase + "calls?" + windowPlus8, envBase + "calls?" + windowPlus8 + validBefore, envBase + "calls/c-1", envBase + "rules/orders/monitor"} {
+		req(http.MethodGet, u, sessA, "", "", nil, http.StatusUnauthorized)
+	}
+	// Re-enable account then revoke session -> 401 across all 4 endpoints.
+	exec(`UPDATE iam_users SET account_status='active' WHERE id='reader-a'`)
+	req(http.MethodGet, envBase+"calls/c-1", sessA, "", "", nil, http.StatusOK)
+	exec(`DELETE FROM iam_sessions WHERE token_hash=$1`, store.TokenDigest(sessA))
+	for _, u := range []string{envBase + "calls?" + windowPlus8, envBase + "calls?" + windowPlus8 + validBefore, envBase + "calls/c-1", envBase + "rules/orders/monitor"} {
+		req(http.MethodGet, u, sessA, "", "", nil, http.StatusUnauthorized)
+	}
+
+	// 5. Gateway mutation audit completeness & HMAC verification via GET /audit-logs.
+	// Allow registering a synthetic HTTPS upstream without strict outbound failure by turning off outboundStrict first.
+	req(http.MethodPut, "/api/v1/system/settings/security", adminSess, adminCSRF, "", []byte(`{"outboundStrict":false,"outboundAllowlist":[],"auditRetentionDays":180}`), http.StatusOK)
+	var upResp struct {
+		ID string `json:"id"`
+	}
+	wu := req(http.MethodPost, envBase+"upstreams", adminSess, adminCSRF, "", []byte(`{"alias":"audit-svc","name":"审计上游","baseUrl":"https://audit.example.invalid","timeoutMs":5000,"enabled":true}`), http.StatusCreated)
+	_ = json.Unmarshal(wu.Body.Bytes(), &upResp)
+	req(http.MethodPut, envBase+"upstreams/"+upResp.ID, adminSess, adminCSRF, "", []byte(`{"name":"审计上游已改","timeoutMs":6000}`), http.StatusOK)
+	var rtResp struct {
+		ID string `json:"id"`
+	}
+	wrt := req(http.MethodPost, envBase+"routers", adminSess, adminCSRF, "", []byte(`{"name":"审计路由","urlType":"https","domainName":"audit.example.invalid","isDefault":false}`), http.StatusCreated)
+	_ = json.Unmarshal(wrt.Body.Bytes(), &rtResp)
+	req(http.MethodPut, envBase+"routers/"+rtResp.ID, adminSess, adminCSRF, "", []byte(`{"name":"审计路由改","urlType":"https","domainName":"audit.example.invalid","isDefault":false}`), http.StatusOK)
+	var rlResp struct {
+		ID       string `json:"id"`
+		Revision int    `json:"revision"`
+	}
+	wrl := req(http.MethodPost, envBase+"rules", adminSess, adminCSRF, "", []byte(`{"name":"审计接口","service":"audit-svc","routerId":"`+rtResp.ID+`","method":"GET","path":"/v1/audit","perMinute":60,"enabled":true}`), http.StatusOK)
+	_ = json.Unmarshal(wrl.Body.Bytes(), &rlResp)
+	req(http.MethodPut, envBase+"rules/"+rlResp.ID+"/auth", adminSess, adminCSRF, "", []byte(`{"needAuthorize":true,"authAppIds":["app-a"],"authServiceAccounts":[]}`), http.StatusOK)
+	req(http.MethodPost, envBase+"rules/batch", adminSess, adminCSRF, "", []byte(`{"action":"grant","items":[{"id":"`+rlResp.ID+`","revision":2}],"needAuthorize":true,"authAppIds":["app-b"]}`), http.StatusOK)
+	req(http.MethodPost, envBase+"rules/batch", adminSess, adminCSRF, "", []byte(`{"action":"delete","items":[{"id":"`+rlResp.ID+`","revision":3}]}`), http.StatusOK)
+	req(http.MethodDelete, envBase+"routers/"+rtResp.ID, adminSess, adminCSRF, "", nil, http.StatusOK)
+	req(http.MethodDelete, envBase+"upstreams/"+upResp.ID, adminSess, adminCSRF, "", nil, http.StatusOK)
+
+	wa := req(http.MethodGet, "/api/v1/environments/main/audit-logs?limit=50", adminSess, "", "", nil, http.StatusOK)
+	var auditResp struct {
+		Items []struct {
+			Action             string `json:"action"`
+			Signature          string `json:"signature"`
+			Verified           bool   `json:"verified"`
+			VerificationStatus string `json:"verificationStatus"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(wa.Body.Bytes(), &auditResp); err != nil {
+		t.Fatal(err)
+	}
+	seenActions := map[string]bool{}
+	for _, it := range auditResp.Items {
+		if strings.HasPrefix(it.Action, "gateway.") {
+			if !it.Verified || it.VerificationStatus != audit.VerifyStatusVerified || it.Signature == "" {
+				t.Fatalf("gateway audit event %s failed HMAC verify: verified=%v status=%q sig=%q", it.Action, it.Verified, it.VerificationStatus, it.Signature)
+			}
+			seenActions[it.Action] = true
+		}
+	}
+	for _, wantAction := range []string{
+		"gateway.upstream.create", "gateway.upstream.update", "gateway.upstream.delete",
+		"gateway.router.create", "gateway.router.update", "gateway.router.delete",
+		"gateway.rule", "gateway.rule.auth", "gateway.rule.batch.grant", "gateway.rule.batch.delete",
+	} {
+		if !seenActions[wantAction] {
+			t.Fatalf("missing gateway audit action %s; got %v", wantAction, seenActions)
 		}
 	}
 }

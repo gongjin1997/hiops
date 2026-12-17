@@ -72,6 +72,10 @@ func (s *NativeService) getRuleMonitor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, id := r.Context(), r.PathValue("id")
+	if !validGatewayPathID(id) {
+		httpx.Fail(w, 404, "接口规则不存在")
+		return
+	}
 	loc, err := s.monitorLocation(ctx)
 	if err != nil {
 		httpx.InternalError(w, err)
