@@ -16,19 +16,9 @@ import { recordVisit, SearchPalette } from "./SearchPalette";
 import { Sidebar, visibleNav } from "./Sidebar";
 import s from "./shell.module.css";
 import { PageState } from "@/foundation";
+import { useMedia } from "@/lib/compat/useMedia";
 
 export type ShellScope = "env" | "platform";
-
-const useMedia = (query: string) => {
-  const [match, setMatch] = useState(() => typeof window !== "undefined" && window.matchMedia(query).matches);
-  useEffect(() => {
-    const mq = window.matchMedia(query);
-    const on = () => setMatch(mq.matches);
-    mq.addEventListener("change", on);
-    return () => mq.removeEventListener("change", on);
-  }, [query]);
-  return match;
-};
 
 const memberPath = "/console/admin/environments/:id/members";
 

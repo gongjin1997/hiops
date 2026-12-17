@@ -7,6 +7,7 @@ import { ChevronDown, ListFilter, RefreshCw, Search } from "lucide-react";
 import { formatNumber, formatTime, timeHint } from "@/lib/format";
 import { useDisplayTimezone } from "@/lib/format/site";
 import { useElementWidth } from "@/lib/compat/useElementWidth";
+import { usePhone } from "@/lib/compat/useMedia";
 import { msg } from "@/i18n";
 import { IconButton } from "../display/IconButton";
 import s from "./toolbar.module.css";
@@ -240,17 +241,21 @@ export function Toolbar({ search, filters = [], moreFilters, filtered, onReset, 
   const rightWidth = useElementWidth(rightRef);
   // 搜索框、其他控件、重置按钮、两侧内边距和两组之间的间距
   const fixed = 48 + 24 + (search ? (search.width ?? SEARCH_WIDTH) + GAP : 0) + Children.count(children) * CHILD_WIDTH + (moreFilters ? 40 : 0) + (filtered && onReset ? 64 : 0);
-  const inline = useInlineFilters(width, rightWidth, filters, fixed);
+  const fitted = useInlineFilters(width, rightWidth, filters, fixed);
+  // 手机上（3.6）工具栏分两行：第一行搜索框占满，下拉筛选全部收进“更多筛选”；第二行刷新、表格设置和页面级操作，不显示更新时间
+  const phone = usePhone();
+  const inline = phone ? 0 : fitted;
   const shown = filters.slice(0, inline);
   const folded = filters.slice(inline);
+  const cls = [s.bar, batch && s.batch, phone && s.phone].filter(Boolean).join(" ");
   return (
-    <div ref={barRef} className={batch ? `${s.bar} ${s.batch}` : s.bar} role="toolbar">
+    <div ref={barRef} className={cls} role="toolbar">
       <Flex align="center" gap={GAP} className={s.left}>
         {batch ? (
-          <BatchGroup {...batch} available={width ? width - rightWidth - 48 - 16 : 0} />
+          <BatchGroup {...batch} available={phone ? width - 32 : width ? width - rightWidth - 48 - 16 : 0} />
         ) : (
           <>
-            {search && <SearchInput {...search} />}
+            {search && (phone ? <div className={s.search}><SearchInput {...search} width="100%" /></div> : <SearchInput {...search} />)}
             {shown.map(({ key, ...f }) => <FilterSelect key={key} {...f} />)}
             {folded.length > 0 && <MoreFilters filters={folded} />}
             {moreFilters}
@@ -260,7 +265,7 @@ export function Toolbar({ search, filters = [], moreFilters, filtered, onReset, 
         )}
       </Flex>
       <Flex ref={rightRef} align="center" gap={GAP} className={s.right}>
-        <UpdatedAt at={updatedAt} />
+        {!phone && <UpdatedAt at={updatedAt} />}
         {onRefresh && <RefreshButton onRefresh={onRefresh} refreshing={refreshing} />}
         {tools}
         {actions && !batch && (

@@ -12,7 +12,7 @@ import { Sparkline } from "@/components/Chart/MiniCharts";
 import { EnvClassTag } from "../shell/EnvSwitcher";
 import { usePageCrumbs } from "@/lib/page/meta";
 import s from "./showcase.module.css";
-import { CheckList, DataTable, DescriptionList, EmptyState, ErrorState, ForbiddenState, IconButton, LOADED, NameLink, NoMatchState, Notice, OptionCards, Panel, RowActions, SegmentBar, StageBar, StatRow, StatTile, StatusDot, StatusTag, SubTabs, TimeRangeFilter, Trend, type Column } from "@/foundation";
+import { CheckList, DataTable, DescriptionList, EmptyState, ErrorState, ForbiddenState, IconButton, LOADED, NameLink, NoMatchState, Notice, OptionCards, Panel, RowActions, SegmentBar, SplitPanel, StageBar, StatRow, StatTile, StatusDot, StatusTag, SubTabs, TimeRangeFilter, Trend, type Column } from "@/foundation";
 
 const T = msg.showcase;
 const SW: TokenName[] = [
@@ -235,6 +235,17 @@ export function Component() {
         >
           <Typography.Paragraph type="secondary">{T.tableNote}</Typography.Paragraph>
           <TableDemo />
+        </Panel>
+
+        <Panel
+          height="auto"
+          className={s.sec}
+          title={T.phone}
+        >
+          <Typography.Paragraph type="secondary">{T.phoneNote}</Typography.Paragraph>
+          <SplitPanel height="auto" side={<div className={s.demoPane}>{T.phoneSide}</div>}>
+            <div className={s.demoPane}>{T.phoneMain}</div>
+          </SplitPanel>
         </Panel>
 
         <Panel

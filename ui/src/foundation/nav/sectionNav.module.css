@@ -4,3 +4,8 @@
 .link { display: block; color: inherit; }
 .text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .count { flex: none; font-size: var(--hi-font-size-sm); font-weight: 400; color: var(--hi-color-text-tertiary); font-variant-numeric: tabular-nums; }
+
+/* 手机（3.6）：分栏上下排，侧栏由外层限高并滚动；导航按内容高度 */
+@media (max-width: 767px) {
+  .nav { flex: none; overflow: visible; }
+}

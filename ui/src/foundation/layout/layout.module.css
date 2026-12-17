@@ -44,11 +44,33 @@
   .column > .panel:last-child, .fit { flex: none; }
 }
 
-/* 视口太矮时（小于 600）取消填充，内容区整体滚动，卡片按内容高度显示 */
-@media (max-height: 599px) {
+/* 视口太矮（小于 600）或是手机宽度（窄于 768）时取消填充：内容区整体滚动，卡片按内容高度显示（3.4 兜底、3.6）。
+   卡片里原来靠 flex 撑开的卡片体、内容区也改成按内容高度，免得 flex-basis 0 把它们压成 0 */
+@media (max-height: 599px), (max-width: 767px) {
   .fill, .fit, .row { flex: none; }
-  .fill > .body, .fit > .body { overflow: visible; }
+  .fill { min-height: 0; }
+  .fill > .body, .fit > .body { flex: none; overflow: visible; }
+  .fill > .withFooter { overflow: visible; }
+  .content { flex: none; overflow: visible; }
+  .column > .panel:last-child { flex: none; }
 }
+
+/* 手机（窄于 768，3.6）：内边距从 24 收到 16，正文多出 16px；页脚贴在内容区底边，长表单不用滚到底才能提交 */
+@media (max-width: 767px) {
+  .panel.panel > .head { padding-inline: var(--hi-space-16); }
+  .panel.panel > .body:not([style*="padding"]) { padding: var(--hi-space-16); }
+  .content { padding: var(--hi-space-16); }
+  .flushContent { padding: 0; }
+  .footer { position: sticky; bottom: 0; z-index: 2; padding: var(--hi-space-12) var(--hi-space-16); background: var(--hi-color-bg-container);
+    border-radius: 0 0 var(--hi-radius-lg) var(--hi-radius-lg); }
+  .subTabs { padding-inline: var(--hi-space-16); }
+}
+
+/* 手机上的分栏：上下排，侧栏在前（对象摘要、目录树、列表），侧栏最高半屏、自己滚动，下面是主栏 */
+.stack { display: flex; flex-direction: column; min-width: 0; }
+.stackSide { flex: none; max-height: 50vh; overflow: auto; border-bottom: 1px solid var(--hi-color-split); }
+.stackEnd { border-bottom: 0; border-top: 1px solid var(--hi-color-split); }
+.stackMain { flex: none; min-width: 0; }
 
 /* 页签计数：浅底圆角数字，不用徽标（徽标会把数字拆开滚动，0 也不显示） */
 .tabCount { min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--hi-color-fill-3); color: var(--hi-color-text-secondary);

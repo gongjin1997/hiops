@@ -8,6 +8,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { msg } from "@/i18n";
 import { formatNumber } from "@/lib/format";
 import { useElementSize } from "@/lib/compat/useElementWidth";
+import { useFlowLayout, usePhone } from "@/lib/compat/useMedia";
 import { isApiError } from "@/lib/request/errors";
 import { EmptyState, ErrorState, ForbiddenState, NoMatchState } from "../feedback/States";
 import { Panel, type PanelProps } from "../layout/Panel";
@@ -113,6 +114,10 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   const resolved = useMemo(() => resolveColumns(columns, prefs), [columns, prefs]);
   const wrapRef = useRef<HTMLDivElement>(null);
   const { height: wrapH } = useElementSize(wrapRef);
+  // 手机上一屏只有 360 左右宽：首列和操作列再钉住，中间的列就没地方了。手机上不钉列，整表一起横向滚动（3.6）
+  const phone = usePhone();
+  // 卡片按内容高度时（视口矮或手机），表格区不再有固定高度：空态不能再按表格区的高度撑，否则高度越撑越高
+  const flow = useFlowLayout();
 
   const inset = variant === "inset";
   const firstLoad = query.isLoading && !data;
@@ -134,7 +139,8 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
         // 单行显示，放不下用省略号；操作列不省略
         if (col.ellipsis === undefined && !isActionColumn(c)) col.ellipsis = true;
         // 列多到放不下时整表横向滚动：首列（对象名称）钉在左边，操作列钉在右边
-        if (col.fixed === undefined) {
+        if (phone) col.fixed = undefined;
+        else if (col.fixed === undefined) {
           if (isActionColumn(c)) col.fixed = "right";
           else if (i === 0) col.fixed = "left";
         }
@@ -147,7 +153,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
         if (showSkeleton && firstLoad) col.render = () => <span className={s.skeleton} style={{ width: `${40 + ((c.key.length * 13) % 45)}%` }} />;
         return col;
       }),
-    [visible, sort, onSortChange, showSkeleton, firstLoad, edge, selectable, expandable],
+    [visible, sort, onSortChange, showSkeleton, firstLoad, edge, selectable, expandable, phone],
   );
   const scrollX = totalWidth(antColumns, (selectable ? 48 : 0) + (expandable ? 48 : 0));
 
@@ -160,7 +166,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   } else if (!firstLoad && rows.length === 0) {
     emptyNode = noMatch ? <NoMatchState title={noMatch.title} onClear={noMatch.onClear} /> : <EmptyState {...empty} />;
   }
-  const emptyMin = Math.max(160, wrapH - HEADER_HEIGHT);
+  const emptyMin = flow ? 160 : Math.max(160, wrapH - HEADER_HEIGHT);
 
   const onChange: TableProps<T>["onChange"] = (_p, _f, sorter) => {
     if (!onSortChange) return;
@@ -179,11 +185,11 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
       rowKey={(r) => (firstLoad ? String((r as unknown as { __sk: number }).__sk) : rowKey(r))}
       pagination={false}
       size={SIZE[density]}
-      sticky={inset ? undefined : { getContainer: () => wrapRef.current ?? window }}
+      sticky={inset || phone ? undefined : { getContainer: () => wrapRef.current ?? window }}
       tableLayout="fixed"
       scroll={{ x: scrollX }}
       onChange={onChange}
-      expandable={expandable && firstFixed && expandable.fixed === undefined ? { ...expandable, fixed: "left" } : expandable}
+      expandable={expandable && firstFixed && !phone && expandable.fixed === undefined ? { ...expandable, fixed: "left" } : expandable}
       rowClassName={rowClassName}
       onRow={onRow}
       locale={{ emptyText: firstLoad ? (showSkeleton ? null : <div style={{ minHeight: emptyMin }} />) : <div className={s.empty} style={{ minHeight: emptyMin }}>{emptyNode}</div> }}
@@ -193,7 +199,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
               selectedRowKeys: selected,
               onChange: (keys) => selection.onChange(keys),
               columnWidth: 48,
-              fixed: firstFixed,
+              fixed: firstFixed && !phone,
               getCheckboxProps: selection.disabled ? (r) => ({ disabled: selection.disabled?.(r) }) : undefined,
             }
           : undefined
@@ -257,9 +263,10 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
               current={page}
               pageSize={pageSize}
               total={total ?? rows.length}
-              showSizeChanger
+              showSizeChanger={!phone}
               pageSizeOptions={[10, 20, 50, 100]}
-              showQuickJumper={pageCount > 20}
+              showQuickJumper={!phone && pageCount > 20}
+              simple={phone}
               onChange={(p, ps) => {
                 onPageChange(ps !== pageSize ? 1 : p, ps);
                 wrapRef.current?.scrollTo({ top: 0 });

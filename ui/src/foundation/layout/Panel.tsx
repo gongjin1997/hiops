@@ -3,6 +3,7 @@
 import type { ReactNode, Ref } from "react";
 import { useNavigate } from "react-router";
 import { Card, Flex, Splitter, Tabs, Typography } from "antd";
+import { usePhone } from "@/lib/compat/useMedia";
 import { SmallSize } from "./SmallSize";
 import s from "./layout.module.css";
 
@@ -143,7 +144,18 @@ export interface SplitPanelProps extends Omit<PanelProps, "padding" | "children"
 
 /** 一张卡片里左右分栏（主从布局）：栏间是可拖动的分隔线，每栏各自滚动。 */
 export function SplitPanel({ side, sideWidth = "narrow", sidePosition = "start", children, ...panel }: SplitPanelProps) {
+  const phone = usePhone();
   const size = sideWidth === "wide" ? 480 : 280;
+  // 手机上放不下两栏（主栏至少 320）：改成上下排，侧栏在前、最高半屏，没有拖动线（3.6）
+  if (phone) {
+    const sideBox = <div key="side" className={cx(s.stackSide, sidePosition === "end" && s.stackEnd)} data-split-pane="side">{side}</div>;
+    const mainBox = <div key="main" className={s.stackMain} data-split-pane="main">{children}</div>;
+    return (
+      <Panel {...panel} padding="none">
+        <div className={s.stack}>{sidePosition === "start" ? [sideBox, mainBox] : [mainBox, sideBox]}</div>
+      </Panel>
+    );
+  }
   const sidePane = (
     <Splitter.Panel key="side" defaultSize={size} min={200} max="60%" className={s.pane}>
       {side}

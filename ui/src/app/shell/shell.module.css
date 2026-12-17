@@ -118,6 +118,8 @@
   .crumb { padding: 0; }
   .spacer { min-width: 40px; }
   .header button, .siteHeading button { min-width: 40px; height: 40px; }
+  /* 手机：内容区整体滚动（卡片按内容高度，见 foundation/layout），四周和卡片之间收到 12 */
+  .main, .collapsed .main { gap: var(--hi-space-12); padding: var(--hi-space-12); }
 }
 @media (max-width: 559px) {
   .header { gap: var(--hi-space-2); padding-inline: var(--hi-space-4); }

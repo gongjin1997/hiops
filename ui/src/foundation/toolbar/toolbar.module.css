@@ -10,3 +10,11 @@
 .updated.updated { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .more { width: 240px; }
 .moreLabel.moreLabel { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
+/* 手机（3.6）：两行。第一行搜索框占满、筛选收进“更多筛选”；第二行刷新、设置和页面级操作靠右。左右内边距 16 */
+.phone { flex-wrap: wrap; gap: var(--hi-space-8); min-height: 0; padding: var(--hi-space-12) var(--hi-space-16); }
+.phone > .left { flex: 1 1 100%; }
+.phone > .right { flex: 1 1 100%; justify-content: flex-end; flex-wrap: wrap; }
+.phone.batch > .left { flex-wrap: wrap; }
+.search { flex: 1 1 200px; min-width: 0; }
+/* 手机上右侧操作会换行，竖分隔线挂在行首或行尾只是噪音，去掉 */
+.phone .divider.divider { display: none; }

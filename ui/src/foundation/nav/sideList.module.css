@@ -40,3 +40,9 @@
 }
 
 .foot { flex: none; padding: var(--hi-space-12) var(--hi-space-16) var(--hi-space-16); border-top: 1px solid var(--hi-color-split); }
+
+/* 手机（3.6）：分栏上下排，侧栏由外层限高并滚动；列表自身按内容高度，不再撑满（撑满时高度不确定会被压成 0） */
+@media (max-width: 767px) {
+  .root { height: auto; }
+  .scroll { flex: none; overflow: visible; }
+}
