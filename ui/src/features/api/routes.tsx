@@ -18,8 +18,8 @@ export function Component() {
       <Route path="routes" element={<RequirePerm any={READ_RULE}><RoutesPage tab="routers" /></RequirePerm>} />
       <Route path="routes/routers" element={<RequirePerm any={READ_RULE}><RoutesPage tab="routers" /></RequirePerm>} />
       <Route path="routes/upstreams" element={<RequirePerm any={READ_RULE}><RoutesPage tab="upstreams" /></RequirePerm>} />
-      <Route path="calls" element={<RequirePerm any={READ_CALL}><CallsPage /></RequirePerm>} />
-      <Route path="calls/:id" element={<RequirePerm any={READ_CALL}><CallsPage /></RequirePerm>} />
+      {/* 列表和详情是同一个路由：打开、关闭详情不重建列表，翻页记下的游标还在 */}
+      <Route path="calls/:id?" element={<RequirePerm any={READ_CALL}><CallsPage /></RequirePerm>} />
       <Route index element={<Navigate to="apis" replace />} />
       <Route path="*" element={<NotFound />} />
     </Routes>

@@ -1,13 +1,16 @@
-// 调用记录（docs/design/页面设计.md 7.10，P1）：按时间倒序分页列出对外接口与试调请求；敏感字段已脱敏，只读详情抽屉查看响应摘要。
-import { useMemo, useState } from "react";
+// 调用记录（docs/design/页面设计.md 7.10，P1）：按时间倒序分页列出对外接口与试调请求；敏感字段已脱敏。
+// 详情按地址里的编号读取（api/calls/{id}）：刷新、分享、从试调结果点过来都能打开同一条，只读抽屉查看响应摘要。
+import { useMemo } from "react";
+import { useLocation, useNavigate, useParams } from "react-router";
+import { Flex, Skeleton, Tag } from "antd";
 import { msg } from "@/i18n";
 import { CodeViewer } from "@/components/Code/Code";
-import { useRequiredEnvId } from "@/lib/env";
+import { envHref, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
+import { isApiError } from "@/lib/request/errors";
 import type { Tone } from "@/lib/status";
-import { useGatewayCalls, useGatewayRules, type GatewayCall } from "../api";
-import { DataTable, DescriptionList, FormDrawer, Mono, RowActions, SectionTitle, StatusDot, Time, TIME_WIDTH, type Column } from "@/foundation";
-import { Flex, Tag } from "antd";
+import { useGatewayCall, useGatewayCalls, useGatewayRules, type GatewayCall } from "../api";
+import { CopyText, DataTable, DescriptionList, EmptyState, ErrorState, FormDrawer, Mono, RowActions, SectionTitle, StatusDot, Time, TIME_WIDTH, type Column } from "@/foundation";
 
 const A = msg.api;
 const C = A.calls;
@@ -15,8 +18,14 @@ const C = A.calls;
 const outcomeTone = (o?: string): Tone =>
   o === "success" ? "success" : o === "rate_limited" ? "warning" : o ? "error" : "neutral";
 
+/** 从列表点开时记下来，关闭时退回列表那一条历史；直接打开的地址关闭时换成列表地址。 */
+interface OpenedFromList { fromList?: boolean }
+
 export function CallsPage() {
   const env = useRequiredEnvId();
+  const { id = "" } = useParams();
+  const navigate = useNavigate();
+  const location = useLocation();
   const list = useListState({ filterKeys: ["ruleId", "outcome", "range", "from", "to"] });
   const rules = useGatewayRules(env);
   const calls = useGatewayCalls(env, {
@@ -29,13 +38,20 @@ export function CallsPage() {
     limit: list.pageSize,
     offset: (list.page - 1) * list.pageSize,
   });
-  const [open, setOpen] = useState<GatewayCall | null>(null);
 
   const ruleOptions = useMemo(
     () => (rules.data?.items ?? []).map((r) => ({ value: r.id, label: r.name })),
     [rules.data],
   );
   const ruleNameMap = useMemo(() => new Map(ruleOptions.map((o) => [o.value, o.label])), [ruleOptions]);
+
+  const listPath = envHref(env, "api/calls");
+  const openCall = (row: GatewayCall) =>
+    navigate({ pathname: `${listPath}/${encodeURIComponent(row.id)}`, search: location.search }, { state: { fromList: true } satisfies OpenedFromList });
+  const close = () => {
+    if ((location.state as OpenedFromList | null)?.fromList) navigate(-1);
+    else navigate({ pathname: listPath, search: location.search }, { replace: true });
+  };
 
   const columns: Column<GatewayCall>[] = [
     { key: "time", title: C.cols.time, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },
@@ -50,7 +66,7 @@ export function CallsPage() {
       width: 112,
       render: (_, r) => <StatusDot tone={outcomeTone(r.outcome)}>{C.outcomes[r.outcome ?? ""] ?? r.outcome ?? msg.common.empty}</StatusDot>,
     },
-    { key: "ops", title: C.cols.actions, width: 88, render: (_, r) => <RowActions actions={[{ key: "detail", label: A.common.detail, onClick: () => setOpen(r) }]} /> },
+    { key: "ops", title: C.cols.actions, width: 88, render: (_, r) => <RowActions actions={[{ key: "detail", label: A.common.detail, onClick: () => openCall(r) }]} /> },
   ];
 
   return (
@@ -87,39 +103,52 @@ export function CallsPage() {
           refreshing: calls.isFetching,
         }}
       />
-      <FormDrawer open={!!open} title={C.drawerTitle} onClose={() => setOpen(null)} onSubmit={() => setOpen(null)} readOnly>
-        {open && (
-          <Flex vertical gap={24}>
-            <DescriptionList
-              columns={2}
-              items={[
-                { label: C.cols.time, value: <Time value={open.createdAt} /> },
-                { label: C.cols.rule, value: open.name || ruleNameMap.get(open.ruleId) || msg.common.empty },
-                { label: C.callerType, value: C.callerTypes[open.callerType] ?? open.callerType },
-                { label: C.cols.caller, value: <Mono>{open.appId || open.callerId || msg.common.empty}</Mono> },
-                { label: C.cols.method, value: <Mono>{open.method}</Mono> },
-                { label: C.requestPath, value: <Mono>{open.requestPath || msg.common.empty}</Mono> },
-                { label: C.cols.status, value: open.status !== undefined ? <Mono>{open.status}</Mono> : msg.common.empty },
-                { label: C.upstreamStatus, value: open.upstreamStatus !== undefined ? <Mono>{open.upstreamStatus}</Mono> : msg.common.empty },
-                { label: C.cols.elapsed, value: open.elapsedMs !== undefined ? C.ms(open.elapsedMs) : msg.common.empty },
-                { label: C.cols.outcome, value: <StatusDot tone={outcomeTone(open.outcome)}>{C.outcomes[open.outcome ?? ""] ?? open.outcome ?? msg.common.empty}</StatusDot> },
-              ]}
-            />
-            {open.limitUnit && (
-              <DescriptionList
-                columns={2}
-                items={[
-                  { label: C.limitInfo, value: `${open.limitUnit}: ${open.observedLimit ?? 0} / ${open.configuredLimit ?? 0}` },
-                ]}
-              />
-            )}
-            <Flex vertical gap={12}>
-              <SectionTitle>{C.responseInfo}</SectionTitle>
-              <CodeViewer value={open.responseInfo || msg.common.empty} language="text" ariaLabel={C.responseInfo} minHeight={140} />
-            </Flex>
-          </Flex>
-        )}
+      <FormDrawer open={!!id} title={C.drawerTitle} onClose={close} onSubmit={close} readOnly>
+        {id && <CallDetail key={`${env}/${id}`} env={env} id={id} ruleNames={ruleNameMap} />}
       </FormDrawer>
     </>
+  );
+}
+
+/** 只显示地址里这个编号的记录：换了编号或环境，迟到的旧响应不会显示出来。 */
+function CallDetail({ env, id, ruleNames }: { env: string; id: string; ruleNames: Map<string, string> }) {
+  const query = useGatewayCall(env, id);
+  const call = query.data?.id === id ? query.data : undefined;
+  if (query.error) {
+    if (isApiError(query.error) && query.error.status === 404) return <EmptyState title={C.notFound} description={C.notFoundDesc(id)} />;
+    return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
+  }
+  if (!call) return <Skeleton active paragraph={{ rows: 6 }} />;
+  return (
+    <Flex vertical gap={24}>
+      <DescriptionList
+        columns={2}
+        items={[
+          { label: C.callId, value: <CopyText value={call.id} />, span: 2 },
+          { label: C.cols.time, value: <Time value={call.createdAt} /> },
+          { label: C.cols.rule, value: call.name || ruleNames.get(call.ruleId) || msg.common.empty },
+          { label: C.callerType, value: C.callerTypes[call.callerType] ?? call.callerType },
+          { label: C.cols.caller, value: <Mono>{call.appId || call.callerId || msg.common.empty}</Mono> },
+          { label: C.cols.method, value: <Mono>{call.method}</Mono> },
+          { label: C.requestPath, value: <Mono>{call.requestPath || msg.common.empty}</Mono> },
+          { label: C.cols.status, value: call.status !== undefined ? <Mono>{call.status}</Mono> : msg.common.empty },
+          { label: C.upstreamStatus, value: call.upstreamStatus !== undefined ? <Mono>{call.upstreamStatus}</Mono> : msg.common.empty },
+          { label: C.cols.elapsed, value: call.elapsedMs !== undefined ? C.ms(call.elapsedMs) : msg.common.empty },
+          { label: C.cols.outcome, value: <StatusDot tone={outcomeTone(call.outcome)}>{C.outcomes[call.outcome ?? ""] ?? call.outcome ?? msg.common.empty}</StatusDot> },
+        ]}
+      />
+      {call.limitUnit && (
+        <DescriptionList
+          columns={2}
+          items={[
+            { label: C.limitInfo, value: `${call.limitUnit}: ${call.observedLimit ?? 0} / ${call.configuredLimit ?? 0}` },
+          ]}
+        />
+      )}
+      <Flex vertical gap={12}>
+        <SectionTitle>{C.responseInfo}</SectionTitle>
+        <CodeViewer value={call.responseInfo || msg.common.empty} language="text" ariaLabel={C.responseInfo} minHeight={140} />
+      </Flex>
+    </Flex>
   );
 }

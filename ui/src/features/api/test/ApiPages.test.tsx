@@ -1,6 +1,6 @@
 // 接口详情（docs/design/页面设计.md 7.10）：试调页签任何状态码都原样显示，带调用编号，没收到响应单独提示；
-// 监控页签按顶部选的时段读统计，按现场日期补齐没有调用的日子。
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+// 监控页签按顶部选的时段读统计，按现场日期补齐没有调用的日子。调用记录的详情按地址里的编号读取。
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import { createMemoryRouter, RouterProvider } from "react-router";
@@ -33,15 +33,15 @@ type Handler = (url: URL, init: RequestInit) => Response | Promise<Response>;
 
 function mount(path: string, handler: Handler, permissions = READ) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  client.setQueryData(envKeys.list, [{ id: "a", name: "甲区" }]);
+  client.setQueryData(envKeys.list, [{ id: "a", name: "甲区" }, { id: "b", name: "乙区" }]);
   client.setQueryData(authKeys.me, { user: { id: "operator" } });
-  client.setQueryData(authKeys.navigation("a"), { environmentId: "a", permissions });
+  for (const env of ["a", "b"]) client.setQueryData(authKeys.navigation(env), { environmentId: env, permissions });
   const requests: URL[] = [];
   vi.stubGlobal("fetch", async (input: string, init: RequestInit = {}) => {
     const url = new URL(input, "http://localhost");
     requests.push(url);
     if (url.pathname === `${root}/rules/a1`) return Response.json({ rule });
-    if (url.pathname === `${root}/rules`) return Response.json({ items: [rule], total: 1 });
+    if (url.pathname.endsWith("/gateway/rules")) return Response.json({ items: [rule], total: 1 });
     return handler(url, init);
   });
   const router = createMemoryRouter([{ path: "/console/env/:env/api/*", element: <Component /> }],
@@ -207,4 +207,84 @@ it("读不到统计时给出原因和重试，403 显示没有权限；时段选
   expect(await screen.findByText("没有权限查看")).toBeTruthy();
   expect(screen.getByText("没有读取调用统计的权限")).toBeTruthy();
   await waitFor(() => expect(screen.queryByText("统计服务暂不可用")).toBeNull());
+});
+
+// 调用记录：按编号打开 --------------------------------------------------------------------------------------
+
+const call = (id: string, extra: Record<string, unknown> = {}) => ({
+  id, ruleId: "a1", name: "订单明细", callerType: "user", callerId: "operator", method: "GET",
+  status: 200, elapsedMs: 12, outcome: "success", responseInfo: "HTTP 200", createdAt: "2026-12-17T03:00:00Z", ...extra,
+});
+const listed = (...items: ReturnType<typeof call>[]) => Response.json({ items, total: items.length, limit: 50, offset: 0 });
+const missing = () => Response.json({ error: { code: "NOT_FOUND", message: "调用记录不存在" } }, { status: 404 });
+const summary = () => screen.getByLabelText("响应摘要（已脱敏，只读）").textContent;
+const opened = (env = "a") => (url: URL) => url.pathname.match(new RegExp(`^/api/v1/environments/${env}/gateway/calls/(.+)$`))?.[1];
+
+it("直接打开 calls/{id}（刷新、分享、从试调结果点来）：按编号读这一条", async () => {
+  const { requests } = mount("calls/c9", (url) => opened()(url) === "c9"
+    ? Response.json(call("c9", { status: 502, upstreamStatus: 504, outcome: "error", responseInfo: "HTTP 502" }))
+    : listed(call("c1")));
+  await waitFor(() => expect(summary()).toBe("HTTP 502"));
+  const drawer = within(screen.getByRole("dialog"));
+  expect(drawer.getByText("c9")).toBeTruthy();
+  expect(drawer.getByText("504")).toBeTruthy();
+  expect(requests.some(u => u.pathname === `${root}/calls/c9`)).toBe(true);
+});
+
+it("点行打开详情，关闭回到列表并保留筛选；浏览器返回也能关闭", async () => {
+  const { router } = mount("calls?outcome=success", (url) => {
+    const id = opened()(url);
+    return id ? Response.json(call(id, { responseInfo: `HTTP 20${id.slice(-1)}` })) : listed(call("c1"), call("c2", { name: "库存查询" }));
+  });
+  const detail = async (name: string) =>
+    fireEvent.click(within((await screen.findByText(name)).closest("tr")!).getByRole("button", { name: "查看" }));
+  await detail("库存查询");
+  await waitFor(() => expect(router.state.location.pathname).toBe("/console/env/a/api/calls/c2"));
+  expect(router.state.location.search).toBe("?outcome=success");
+  await waitFor(() => expect(summary()).toBe("HTTP 202"));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "关闭" }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/console/env/a/api/calls"));
+  expect(router.state.location.search).toBe("?outcome=success");
+
+  await detail("库存查询");
+  await waitFor(() => expect(router.state.location.pathname).toBe("/console/env/a/api/calls/c2"));
+  await act(() => router.navigate(-1));
+  expect(router.state.location.pathname).toBe("/console/env/a/api/calls");
+  expect(router.state.location.search).toBe("?outcome=success");
+});
+
+it("编号不存在时提示不存在，不显示别的记录", async () => {
+  mount("calls/nope", (url) => opened()(url) ? missing() : listed(call("c1")));
+  expect(await screen.findByText("当前环境里没有编号为 nope 的调用记录。")).toBeTruthy();
+  expect(within(screen.getByRole("dialog")).queryByText("c1")).toBeNull();
+  expect(screen.queryByLabelText("响应摘要（已脱敏，只读）")).toBeNull();
+});
+
+it("换环境：按新环境读同一个编号，读不到就提示不存在，不留旧环境的记录", async () => {
+  const { router, requests } = mount("calls/c1", (url) => {
+    if (opened("b")(url)) return missing();
+    if (url.pathname.startsWith("/api/v1/environments/b/")) return listed();
+    return opened()(url) ? Response.json(call("c1", { responseInfo: "HTTP 201" })) : listed(call("c1"));
+  });
+  await waitFor(() => expect(summary()).toBe("HTTP 201"));
+  await act(() => router.navigate("/console/env/b/api/calls/c1"));
+  expect(await screen.findByText("当前环境里没有编号为 c1 的调用记录。")).toBeTruthy();
+  expect(screen.queryByText("HTTP 201")).toBeNull();
+  expect(requests.some(u => u.pathname === "/api/v1/environments/b/gateway/calls/c1")).toBe(true);
+});
+
+it("响应迟到：先开 c1 再换到 c2，c1 的响应后到也不显示", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const { router } = mount("calls/c1", async (url) => {
+    const id = opened()(url);
+    if (id === "c1") { await gate; return Response.json(call("c1", { responseInfo: "HTTP 500" })); }
+    return id ? Response.json(call(id, { responseInfo: "HTTP 204" })) : listed();
+  });
+  await screen.findByRole("dialog");
+  await act(() => router.navigate("/console/env/a/api/calls/c2"));
+  await waitFor(() => expect(summary()).toBe("HTTP 204"));
+  await act(async () => { release(); await new Promise((r) => setTimeout(r, 20)); });
+  expect(summary()).toBe("HTTP 204");
+  expect(screen.queryByText("HTTP 500")).toBeNull();
 });

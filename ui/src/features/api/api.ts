@@ -175,6 +175,7 @@ export const gatewayKeys = {
   routers: (env: string) => [env, "gateway", "routers"] as const,
   upstreams: (env: string) => [env, "gateway", "upstreams"] as const,
   calls: (env: string, q: Query) => [env, "gateway", "calls", q] as const,
+  call: (env: string, id: string) => [env, "gateway", "call", id] as const,
   settings: (env: string) => [env, "gateway", "settings"] as const,
 };
 
@@ -243,6 +244,16 @@ export function useGatewayCalls(env: string, query: Query & { range?: string; fr
       );
     },
     placeholderData: keepPreviousData,
+  });
+}
+
+/** 按编号读一条调用记录（GET …/gateway/calls/{id}）；不存在或不在当前环境时是 404。 */
+export function useGatewayCall(env: string, id: string) {
+  return useQuery({
+    queryKey: gatewayKeys.call(env, id),
+    queryFn: ({ signal }) => api.get<GatewayCall>(envApi(env, `/gateway/calls/${enc(id)}`), { signal }),
+    enabled: !!id,
+    retry: false,
   });
 }
 
