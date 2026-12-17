@@ -230,6 +230,7 @@ export async function readStepTypes(env: string, app: string | undefined, signal
   if (!Array.isArray(data?.items) || !matches(data) || data.items.some(d => !d || !matches(d) ||
     typeof d.type !== "string" || !d.type.trim() || d.type !== d.type.trim() ||
     (d.displayName !== undefined && typeof d.displayName !== "string") ||
+    (d.description !== undefined && typeof d.description !== "string") ||
     (d.unavailableReason !== undefined && typeof d.unavailableReason !== "string")) ||
     new Set(data.items.map(d => d.type)).size !== data.items.length) throw new Error(V.unavailable);
   return { items: data.items };

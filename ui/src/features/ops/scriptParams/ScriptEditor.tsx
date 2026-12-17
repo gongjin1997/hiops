@@ -6,7 +6,8 @@ import { msg } from "@/i18n";
 import { CodeEditor } from "@/components/Code/Code";
 import { authKeys, loginUrl, type Navigation } from "@/lib/auth";
 import { isApiError } from "@/lib/request/errors";
-import { opsKeys, useExecutionAccounts, type OpsScript } from "../api";
+import { opsKeys, type OpsScript } from "../api";
+import { AccountSelect, type Choice } from "../JobAccount";
 import { scriptCodeLanguage } from "../util";
 import { readRows, rulesForSave, type Row } from "./declarations";
 import { Rules } from "./Rules";
@@ -18,7 +19,6 @@ const S = msg.ops.scripts;
 type Props = { env: string; app: string; initial?: OpsScript; latest?: OpsScript[]; close: () => void };
 
 export function ScriptEditor({ env, app, initial, latest, close }: Props) {
-  const accounts = useExecutionAccounts(env);
   const client = useQueryClient();
   const { message } = App.useApp();
   const location = useLocation();
@@ -27,7 +27,10 @@ export function ScriptEditor({ env, app, initial, latest, close }: Props) {
   const [name, setName] = useState(initial?.scriptName ?? "");
   const [desc, setDesc] = useState(initial?.scriptDesc ?? "");
   const [type, setType] = useState(initial?.type ?? "shell");
-  const [user, setUser] = useState(initial?.executeUser ?? "");
+  const [account, setAccount] = useState<Choice | undefined>(() =>
+    initial?.executeUser ? { id: initial.executeUser, name: initial.executeUser } : undefined,
+  );
+  const [accountInvalid, setAccountInvalid] = useState<string>();
   const [content, setContent] = useState(initial?.content ?? "#!/usr/bin/env bash\nset -euo pipefail\n");
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -47,7 +50,7 @@ export function ScriptEditor({ env, app, initial, latest, close }: Props) {
       ["ops.record:read", "ops.script:write"].every(p => nav.data?.permissions.includes(p));
   };
   const save = async () => {
-    if (pending.current || !allowed()) return;
+    if (pending.current || !allowed() || accountInvalid) return;
     setTried(true);
     setError("");
     const paramRules = rulesForSave(rows);
@@ -58,7 +61,7 @@ export function ScriptEditor({ env, app, initial, latest, close }: Props) {
     setBusy(true);
     try {
       const result = await submitScript(env, initial?.id, {
-        scriptName: name.trim(), scriptDesc: desc, type, content, executeUser: user, paramRules,
+        scriptName: name.trim(), scriptDesc: desc, type, content, executeUser: account?.id ?? "", paramRules,
         grade: initial?.grade ?? "ordinary", outputs: initial?.outputs ?? [],
       }, signal);
       if (signal.aborted || !allowed()) return;
@@ -76,7 +79,13 @@ export function ScriptEditor({ env, app, initial, latest, close }: Props) {
       } else if (isApiError(e) && [403,404].includes(e.status)) {
         setError(L.denied);
         void client.invalidateQueries({ queryKey: authKeys.navigation(env) });
-      } else setError(isApiError(e) && [400,409,422].includes(e.status) ? e.message || L.failed : L.unknown);
+      } else {
+        if (isApiError(e) && e.status === 422) {
+          const field = e.fieldErrors.find(f => f.field === "executeUser");
+          if (field) setAccountInvalid(field.message || msg.ops.accountChoice.invalid);
+        }
+        setError(isApiError(e) && [400,409,422].includes(e.status) ? e.message || L.failed : L.unknown);
+      }
     } finally {
       pending.current = null;
       if (!signal.aborted) setBusy(false);
@@ -97,9 +106,15 @@ export function ScriptEditor({ env, app, initial, latest, close }: Props) {
       </AntRow>
       <AntRow gutter={[24, 16]}>
         <Col xs={24} lg={12}><Field label={S.execUser}>
-          <Select aria-label={S.execUser} disabled={busy} allowClear showSearch optionFilterProp="label"
-            value={user || undefined} onChange={v => setUser(v ?? "")}
-            options={(accounts.data ?? []).map(a => ({ value: a.username, label: a.name + " (" + a.username + ")" }))} />
+          <AccountSelect
+            env={env}
+            label={S.execUser}
+            value={account}
+            onChange={(next) => { setAccount(next); setAccountInvalid(undefined); setError(""); }}
+            invalid={accountInvalid}
+            onInvalid={setAccountInvalid}
+            busy={busy}
+          />
         </Field></Col>
         <Col xs={24} lg={12}><Field label={S.description}>
           <Input aria-label={S.description} disabled={busy} value={desc} onChange={e => setDesc(e.target.value)} />
