@@ -193,7 +193,10 @@ export interface StackOpsView {
   checkBinding?: string;
   checkSequence?: number;
   commandExecutionAvailable?: boolean;
+  commandBinding?: string;
   commandTarget?: {memberId:string;hostName:string;channel:string};
+  commandTargets?: {memberId:string;hostName:string;channel:string}[];
+  commandUnavailableReason?: string;
   members?: {memberId:string;hostName:string}[];
   statusCheckResults?: unknown[];
   templateId?: string;
@@ -402,7 +405,7 @@ const commandPath = (env: string, stackId: string, commandName: string) =>
   envApi(env, `/deploy/stacks/${enc(stackId)}/ops/commands/${enc(commandName)}`);
 
 export const runStackOpsCommand = (env: string, stackId: string, commandName: string,
-  body: { confirmEnvironment?: string }, signal: AbortSignal) =>
+  body: { confirmEnvironment?: string; expectedBinding?: string }, signal: AbortSignal) =>
   request<unknown>("POST", commandPath(env, stackId, commandName) + "/run",
     { body, signal, expectedStatus: 200, get skipAuthRedirect() { return signal.aborted; } });
 

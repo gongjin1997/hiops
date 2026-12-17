@@ -75,7 +75,11 @@ export function useOperations(access:Context) {
   const perform = async (action:"command"|"check", name?:string) => {
     if (!canStart() || !view || (action==="check" && (verify || view.state==="running" || !view.ready))) return;
     if (name || prod.isProd) {
-      const ok = await confirm({title:name ? D.opsCmdConfirm(name) : L.confirm,
+      const content = name && view.commandMode==="modern"
+        ? J.confirmTargets.replace("{count}",String(view.commandTargets.length))
+            .replace("{hosts}",view.commandTargets.map(t=>t.host).join(J.sep))
+        : undefined;
+      const ok = await confirm({title:name ? D.opsCmdConfirm(name) : L.confirm,content,
         okText:name ? D.opsRunCmd(name) : D.opsCheckNow,...prod.confirmProps});
       if (!ok || !canStart()) return;
     }
@@ -88,7 +92,10 @@ export function useOperations(access:Context) {
       if (name) {
         setJob(undefined);
         setCommandError("");
-        const response=await runStackOpsCommand(env,id,name,{confirmEnvironment:prod.confirmEnvironment},token.signal);
+        const body = view.commandMode==="modern"
+          ? {expectedBinding:view.commandBinding,...(prod.confirmEnvironment ? {confirmEnvironment:prod.confirmEnvironment} : {})}
+          : {confirmEnvironment:prod.confirmEnvironment};
+        const response=await runStackOpsCommand(env,id,name,body,token.signal);
         if (!active()) return;
         const target=accepted(response,access,view,name);
         if (target) setJob(target);
