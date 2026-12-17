@@ -515,6 +515,7 @@ function Inspection({ env, actor, subject }: { env: string; actor: string; subje
             title={INS.nodesTitle}
             subtitle={msg.common.totalOf(String(nodeRows.length), msg.assets.nodes.agents.unit)}
             extra={view.switcher}
+            aria-label={INS.nodesTitle}
           >
             {view.hex ? <div className="hi-pad">
               <div className={s.stack}>
@@ -548,8 +549,8 @@ function Inspection({ env, actor, subject }: { env: string; actor: string; subje
               ]} />}
             </FormDrawer>
           </Panel>
-          <DataTable<InspectReport["masterFindings"][number]> variant="inset"
-                        noFoot
+          <DataTable<InspectReport["masterFindings"][number]>
+            noFoot
             rowKey={(r) => String(r.id)}
             columns={[
               { key: "ep", title: INS.cols.endpoint, render: (_, r) => <Mono>{r.endpoint}</Mono> },
@@ -560,7 +561,7 @@ function Inspection({ env, actor, subject }: { env: string; actor: string; subje
             data={masterRows}
             query={{ isLoading: false, isFetching: false, error: null, refetch: () => {} }}
             empty={{ title: I.emptyMasters }}
-            panel={{ title: INS.mastersTitle, subtitle: msg.common.totalOf(String(masterRows.length), msg.assets.nodes.agents.unit), height: "auto" }}
+            panel={{ title: INS.mastersTitle, subtitle: msg.common.totalOf(String(masterRows.length), msg.assets.nodes.agents.unit), height: "auto", "aria-label": INS.mastersTitle }}
           />
         </div>
       )}
