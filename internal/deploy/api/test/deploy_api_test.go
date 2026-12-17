@@ -1,17 +1,25 @@
 package api_test
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 	"unicode"
 
+	"github.com/lib/pq"
 	"hiops/internal/app"
+	"hiops/internal/audit"
 	deployapi "hiops/internal/deploy/api"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
@@ -331,4 +339,288 @@ func TestDeployG01DecodeSemanticsAndG05FieldErrorsOffline(t *testing.T) {
 			t.Fatalf("stack action decode failed: %+v err=%v", act, err)
 		}
 	})
+}
+
+const deployActionSQLCanary = "SYNTHETIC_DEPLOY_STACK_ACTION_SQL_7741"
+
+type stackActionFaultConn struct {
+	mode string // "cancel-db-err", "retry-db-err", "cancel-terminal", "retry-running", "retry-no-failed", "retry-locked"
+	hits int
+}
+
+type stackActionRows struct {
+	cols   []string
+	values [][]driver.Value
+	idx    int
+}
+
+func (r *stackActionRows) Columns() []string { return r.cols }
+func (r *stackActionRows) Close() error      { return nil }
+func (r *stackActionRows) Next(dest []driver.Value) error {
+	if r.idx >= len(r.values) {
+		return io.EOF
+	}
+	copy(dest, r.values[r.idx])
+	r.idx++
+	return nil
+}
+
+func (c *stackActionFaultConn) Connect(context.Context) (driver.Conn, error) { return c, nil }
+func (c *stackActionFaultConn) Driver() driver.Driver                        { return nil }
+func (c *stackActionFaultConn) Close() error                                 { return nil }
+func (c *stackActionFaultConn) Prepare(string) (driver.Stmt, error)          { panic("unused") }
+func (c *stackActionFaultConn) Begin() (driver.Tx, error) {
+	return c.BeginTx(context.Background(), driver.TxOptions{})
+}
+func (c *stackActionFaultConn) BeginTx(_ context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	switch c.mode {
+	case "cancel-db-err":
+		c.hits++
+		return nil, &pq.Error{Code: "XX000", Message: deployActionSQLCanary}
+	case "retry-read-run-err":
+		c.hits++
+		return nil, &pq.Error{Code: "XX000", Message: deployActionSQLCanary}
+	case "retry-db-err":
+		if !opts.ReadOnly {
+			c.hits++
+			return nil, &pq.Error{Code: "XX000", Message: deployActionSQLCanary}
+		}
+	case "retry-locked":
+		if !opts.ReadOnly {
+			c.hits++
+			return nil, fmt.Errorf("pq: %s: %w", deployActionSQLCanary, execution.TargetLockConflict{
+				HolderRunID: "holder-run-1", ServiceName: "order-svc", TargetKey: "host-1",
+			})
+		}
+	}
+	return c, nil
+}
+func (c *stackActionFaultConn) Commit() error   { return nil }
+func (c *stackActionFaultConn) Rollback() error { return nil }
+func (c *stackActionFaultConn) ExecContext(context.Context, string, []driver.NamedValue) (driver.Result, error) {
+	return driver.RowsAffected(0), nil
+}
+
+func (c *stackActionFaultConn) QueryContext(_ context.Context, q string, _ []driver.NamedValue) (driver.Rows, error) {
+	now := time.Unix(1, 0)
+	if strings.Contains(q, "FROM deploy_stacks") {
+		raw := []byte(`{"id":"stk-1","appId":"app-main","name":"stack-demo","executionRunId":"run-1","status":"failed"}`)
+		return &stackActionRows{cols: []string{"payload"}, values: [][]driver.Value{{raw}}}, nil
+	}
+	if strings.Contains(q, "FROM node_agents") && strings.Contains(q, "env_integrations") {
+		return &stackActionRows{cols: []string{"agent", "config"}, values: [][]driver.Value{{false, nil}}}, nil
+	}
+	if strings.Contains(q, "FROM node_salt_masters") {
+		return &stackActionRows{cols: []string{"salt", "script"}, values: [][]driver.Value{{false, false}}}, nil
+	}
+	if strings.Contains(q, "FROM env_integrations") {
+		return &stackActionRows{cols: []string{"name", "config"}}, nil
+	}
+	if strings.Contains(q, "FROM env_environments") {
+		return &stackActionRows{cols: []string{"name", "environment_class"}, values: [][]driver.Value{{"staging", "development"}}}, nil
+	}
+	if strings.Contains(q, "FROM exec_runs ") {
+		status := execution.StatusFailed
+		switch c.mode {
+		case "cancel-terminal", "retry-no-failed":
+			status = execution.StatusSucceeded
+		case "retry-running":
+			status = execution.StatusRunning
+		}
+		b := []byte("{}")
+		return &stackActionRows{
+			cols: make([]string, 22),
+			values: [][]driver.Value{{
+				"run-1", "main", "template", "stack-demo", "order-svc", "tpl-1", "", "op", "user", status,
+				b, b, b, "", int64(0), "", "", nil, now, nil, nil, now,
+			}},
+		}, nil
+	}
+	if strings.Contains(q, "FROM exec_steps ") || strings.Contains(q, "FROM exec_targets ") || strings.Contains(q, "FROM exec_attempts ") {
+		return &stackActionRows{cols: make([]string, 16)}, nil
+	}
+	if strings.Contains(q, "to_regclass") {
+		return &stackActionRows{cols: []string{"ok"}, values: [][]driver.Value{{false}}}, nil
+	}
+	if strings.Contains(q, "COUNT(") || strings.Contains(q, "count(") {
+		return &stackActionRows{cols: []string{"c"}, values: [][]driver.Value{{int64(0)}}}, nil
+	}
+	return &stackActionRows{cols: []string{"id"}}, nil
+}
+
+func TestDeployStackActionSafeErrorsOffline(t *testing.T) {
+	var logBuf bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&logBuf)
+	t.Cleanup(func() { log.SetOutput(prev) })
+
+	cases := []struct {
+		name       string
+		action     string
+		mode       string
+		wantStatus int
+		wantCode   string
+		wantSubstr string
+		wantLogged bool
+	}{
+		{
+			name:       "cancelDBFaultSanitized",
+			action:     "cancel",
+			mode:       "cancel-db-err",
+			wantStatus: http.StatusConflict,
+			wantCode:   httpx.ErrCodeConflict,
+			wantSubstr: "取消部署堆栈执行未能确认",
+			wantLogged: true,
+		},
+		{
+			name:       "retryReadRunDBFaultSanitized",
+			action:     "retry",
+			mode:       "retry-read-run-err",
+			wantStatus: http.StatusConflict,
+			wantCode:   httpx.ErrCodeConflict,
+			wantSubstr: "无法读取当前环境的堆栈执行记录",
+			wantLogged: true,
+		},
+		{
+			name:       "retryDBFaultSanitized",
+			action:     "retry",
+			mode:       "retry-db-err",
+			wantStatus: http.StatusConflict,
+			wantCode:   httpx.ErrCodeConflict,
+			wantSubstr: "重试部署堆栈执行未能确认",
+			wantLogged: true,
+		},
+		{
+			name:       "cancelTerminalBusinessRejectionPreserved",
+			action:     "cancel",
+			mode:       "cancel-terminal",
+			wantStatus: http.StatusConflict,
+			wantCode:   httpx.ErrCodeConflict,
+			wantSubstr: "执行已处于终态，不能取消",
+		},
+		{
+			name:       "retryRunningBusinessRejectionPreserved",
+			action:     "retry",
+			mode:       "retry-running",
+			wantStatus: http.StatusConflict,
+			wantCode:   httpx.ErrCodeConflict,
+			wantSubstr: "执行尚在运行中，不能重复重试",
+		},
+		{
+			name:       "retryNoFailedStepsBusinessRejectionPreserved",
+			action:     "retry",
+			mode:       "retry-no-failed",
+			wantStatus: http.StatusConflict,
+			wantCode:   httpx.ErrCodeConflict,
+			wantSubstr: "没有可重试的失败步骤",
+		},
+		{
+			name:       "retryWrappedLockConflictPreservesInnerMessageOnly",
+			action:     "retry",
+			mode:       "retry-locked",
+			wantStatus: http.StatusConflict,
+			wantCode:   httpx.ErrCodeConflict,
+			wantSubstr: "holder-run-1",
+		},
+		{
+			name:       "unsupportedActionReturns400",
+			action:     "unknown",
+			mode:       "cancel-terminal",
+			wantStatus: http.StatusBadRequest,
+			wantCode:   httpx.ErrCodeBadRequest,
+			wantSubstr: "不支持的堆栈操作",
+		},
+	}
+
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			logBuf.Reset()
+			conn := &stackActionFaultConn{mode: tc.mode}
+			db := sql.OpenDB(conn)
+			defer db.Close()
+
+			routes := httpx.NewRouteRegistry("", nil)
+			auth := func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
+				return httpx.Actor{ID: "op-1", Username: "op", SubjectType: "user", IsAdmin: true}, true
+			}
+			ex := execution.NewService(execution.Options{DB: db, Routes: routes, ProjectAuth: auth})
+			svc := deployapi.NewService(deployapi.Options{
+				ControlDB:        db,
+				Routes:           routes,
+				ExecutionService: ex,
+				ProjectAuth:      auth,
+				OpenEnvDB: func(context.Context, string) (*sql.DB, string, error) {
+					return db, "app-main", nil
+				},
+			})
+			mux := http.NewServeMux()
+			svc.RegisterRoutes(mux)
+
+			reqID := fmt.Sprintf("deploy-action-e03-%03d", i)
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/environments/main/deploy/stacks/stk-1/actions/"+tc.action, strings.NewReader(`{}`))
+			req.Header.Set(httpx.RequestIDHeader, reqID)
+			w := httptest.NewRecorder()
+			audit.RequestContextMiddleware(mux).ServeHTTP(w, req)
+
+			if w.Code != tc.wantStatus {
+				t.Fatalf("status=%d want=%d body=%s", w.Code, tc.wantStatus, w.Body.String())
+			}
+			if gotID := w.Header().Get(httpx.RequestIDHeader); gotID != reqID {
+				t.Fatalf("X-Request-Id=%q want=%q", gotID, reqID)
+			}
+			var env httpx.ErrorEnvelope
+			if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil {
+				t.Fatalf("unmarshal: %v body=%s", err, w.Body.String())
+			}
+			if env.Error.Code != tc.wantCode || !deployHasHan(env.Error.Message) || !strings.Contains(env.Error.Message, tc.wantSubstr) {
+				t.Fatalf("unexpected error: %+v want code=%s substr=%q", env, tc.wantCode, tc.wantSubstr)
+			}
+			if tc.wantLogged && !strings.Contains(logBuf.String(), "id="+reqID) {
+				t.Fatalf("expected request ID %q in log, got %q", reqID, logBuf.String())
+			}
+			if strings.Contains(w.Body.String()+logBuf.String()+fmt.Sprint(w.Header()), deployActionSQLCanary) || strings.Contains(w.Body.String(), "pq:") {
+				t.Fatalf("leaked private diagnostics: body=%s log=%s", w.Body.String(), logBuf.String())
+			}
+		})
+	}
+}
+
+func TestDeployStackActionBusinessAndNormalPostgres(t *testing.T) {
+	ctx := context.Background()
+	h := sampleproduct.NewClusterHarness(t, 0)
+
+	var tpl deployapi.TemplateRecord
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/deploy/templates", map[string]any{
+		"name":    "action-tpl",
+		"version": "1.0.0",
+		"steps": []map[string]any{
+			{"key": "s1", "name": "准备", "type": "startStep"},
+		},
+	}, http.StatusCreated, &tpl)
+
+	var st deployapi.StackRecord
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/deploy/stacks", map[string]any{
+		"name":        "action-stack",
+		"templateId":  tpl.ID,
+		"serviceName": "action-svc",
+	}, http.StatusAccepted, &st)
+	for range 4 {
+		_, _ = h.Server.ExecutionService().AdvanceRun(ctx, st.ExecutionRunID)
+	}
+
+	// Terminal cancel -> 409 business rejection preserved.
+	cancelResp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/deploy/stacks/"+st.ID+"/actions/cancel", map[string]any{}, nil)
+	cancelBody, _ := io.ReadAll(cancelResp.Body)
+	_ = cancelResp.Body.Close()
+	if cancelResp.StatusCode != http.StatusConflict || !strings.Contains(string(cancelBody), "执行已处于终态，不能取消") {
+		t.Fatalf("expected 409 terminal cancel rejection, got %d %s", cancelResp.StatusCode, string(cancelBody))
+	}
+
+	// Retry on succeeded stack -> 409 business rejection preserved.
+	retryResp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/deploy/stacks/"+st.ID+"/actions/retry", map[string]any{}, nil)
+	retryBody, _ := io.ReadAll(retryResp.Body)
+	_ = retryResp.Body.Close()
+	if retryResp.StatusCode != http.StatusConflict || !strings.Contains(string(retryBody), "没有可重试的失败步骤") {
+		t.Fatalf("expected 409 no failed steps rejection, got %d %s", retryResp.StatusCode, string(retryBody))
+	}
 }

@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/lib/pq"
 	"hiops/internal/agentproto"
 	deploy "hiops/internal/deploy/contract"
 	"hiops/internal/deploy/stack"
@@ -76,6 +78,48 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/deploy/stacks/{stackId}/ops/status/check", Permission: perm.PermDeployStackOpsExec, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", Summary: "触发部署堆栈状态检查", Request: DeployStackOpsStatusCheckRequest{}}, s.triggerStackOpsStatusCheck)
 }
 
+func stackOpsRequestID(w http.ResponseWriter, r *http.Request) string {
+	src := w.Header()
+	if src.Get(httpx.RequestIDHeader) == "" && r != nil {
+		src = r.Header
+	}
+	return httpx.SetRequestID(w.Header(), src)
+}
+
+// writeTemplateStackOpsError separates typed validation/sentinel rejections
+// from database/driver/wrapped internal errors while keeping the original
+// HTTP status code and recording a safe request-ID log entry.
+func writeTemplateStackOpsError(w http.ResponseWriter, r *http.Request, op, fallback string, err error) {
+	if fe, ok := httpx.AsFieldErrors(err); ok {
+		httpx.FailFields(w, fe.List())
+		return
+	}
+	var re *httpx.ReleaseError
+	if errors.As(err, &re) {
+		httpx.RespondReleaseError(w, re)
+		return
+	}
+	switch {
+	case errors.Is(err, stack.ErrCheckConfig):
+		httpx.Fail(w, http.StatusUnprocessableEntity, stack.ErrCheckConfig.Error())
+		return
+	case errors.Is(err, stack.ErrStackOpsNotInitialized):
+		httpx.Fail(w, http.StatusUnprocessableEntity, stack.ErrStackOpsNotInitialized.Error())
+		return
+	case errors.Is(err, stack.ErrInvalidTemplateID):
+		httpx.Fail(w, http.StatusUnprocessableEntity, stack.ErrInvalidTemplateID.Error())
+		return
+	}
+	var pqErr *pq.Error
+	if errors.As(err, &pqErr) && pqErr.Code == "23505" {
+		httpx.Fail(w, http.StatusUnprocessableEntity, "同一模板版本内的堆栈运维命令或状态检查名称不能重复")
+		return
+	}
+	reqID := stackOpsRequestID(w, r)
+	log.Printf("request failed id=%s: %s (type=%T)", reqID, op, err)
+	httpx.Fail(w, http.StatusUnprocessableEntity, fallback)
+}
+
 func (s *Service) getTemplateStackOps(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
@@ -95,13 +139,13 @@ func (s *Service) getTemplateStackOps(w http.ResponseWriter, r *http.Request) {
 	defer cleanup()
 	tx, err := scoped.DB.BeginTx(r.Context(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "读取堆栈运维配置失败")
+		httpx.InternalError(w, err)
 		return
 	}
 	defer tx.Rollback()
 	cfg, err := s.GetTemplateStackOpsTx(r.Context(), tx, scoped.AppID, templateID, version)
 	if err != nil {
-		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
+		writeTemplateStackOpsError(w, r, "get template stack ops", "读取堆栈运维配置失败，请稍后重试或联系管理员", err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, cfg)
@@ -135,21 +179,17 @@ func (s *Service) saveTemplateStackOps(w http.ResponseWriter, r *http.Request) {
 	defer cleanup()
 	tx, err := scoped.DB.BeginTx(r.Context(), nil)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "保存堆栈运维配置失败")
+		httpx.InternalError(w, err)
 		return
 	}
 	defer tx.Rollback()
 	saved, err := s.SaveTemplateStackOpsTx(r.Context(), tx, scoped.AppID, templateID, version, actor.ID, body.Commands, body.StatusChecks)
 	if err != nil {
-		if fe, ok := httpx.AsFieldErrors(err); ok {
-			httpx.FailFields(w, fe.List())
-			return
-		}
-		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
+		writeTemplateStackOpsError(w, r, "save template stack ops", "保存堆栈运维配置失败，请稍后重试或联系管理员", err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "提交堆栈运维配置失败")
+		httpx.InternalError(w, err)
 		return
 	}
 	_ = s.AuditPlatformEvent(r.Context(), project, actor.ID, "deploy.template.stack_ops.save", templateID)
@@ -188,7 +228,7 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 	defer cleanup()
 	tx, err := scoped.DB.BeginTx(r.Context(), nil)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "启动堆栈运维命令失败")
+		httpx.InternalError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -228,7 +268,7 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "查询命令脚本失败")
+		httpx.InternalError(w, err)
 		return
 	}
 	if ops.NormalizeScriptStatus(scriptStatus) != ops.ScriptStatusApproved {
@@ -284,7 +324,7 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "提交堆栈运维作业失败")
+		httpx.InternalError(w, err)
 		return
 	}
 	if s.RecordExternalChange != nil && strings.TrimSpace(hostName) != "" {
@@ -318,7 +358,11 @@ func (s *Service) queueStackCommandTx(ctx context.Context, tx *sql.Tx, req deplo
 
 func (s *Service) queueCommandTx(ctx context.Context, tx *sql.Tx, req deploy.StackCommandRequest, v1 bool) (exec.Receipt, error) {
 	if err := ops.CheckBasicScriptRules(ctx, tx, req.Script); err != nil {
-		return exec.Receipt{}, deploy.IACScriptRejection(err.Error())
+		var rejected *httpx.ReleaseError
+		if errors.As(err, &rejected) {
+			return exec.Receipt{}, deploy.IACScriptRejection(rejected.Message)
+		}
+		return exec.Receipt{}, err
 	}
 	env := s.LegacyProject()
 	timeout := req.TimeoutSec

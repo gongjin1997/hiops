@@ -12,7 +12,20 @@ import (
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/group"
 	"hiops/internal/deploy/model"
+	"hiops/internal/httpx"
 )
+
+func deliveryProtectedTargetError(err error) error {
+	var re *httpx.ReleaseError
+	if errors.As(err, &re) {
+		return contract.ModelError(re.Message)
+	}
+	var business contract.ModelError
+	if errors.As(err, &business) {
+		return business
+	}
+	return err
+}
 
 type DeliveryRuntimeScope struct {
 	IACInstallMinion              contract.IACInstallMinionBackend
@@ -129,7 +142,7 @@ func RunDeliveryModelWithRuntime(ctx context.Context, tx *sql.Tx, app, actor, mo
 		hosts, hasHostSteps, hasDynamicHosts := group.CollectPlanDeploymentHosts([]*contract.DeploymentJob{plan})
 		resolvedTarget, verifiedChange, err := scope.AuthorizeProtectedTarget(ctx, tx, scope.DeclaredTarget, scope.ChangePlanID, hosts, !hasHostSteps, hasDynamicHosts)
 		if err != nil {
-			return "", "", contract.ModelError(err.Error())
+			return "", "", deliveryProtectedTargetError(err)
 		}
 		if resolvedTarget != "" || verifiedChange != "" {
 			if resolvedTarget != "" {
@@ -170,7 +183,7 @@ func RunDeliveryGroupWithRuntime(ctx context.Context, tx *sql.Tx, app, actor, gr
 		hosts, hasHostSteps, hasDynamicHosts := group.CollectPlanDeploymentHosts(jobs)
 		resolvedTarget, verifiedChange, err := scope.AuthorizeProtectedTarget(ctx, tx, scope.DeclaredTarget, scope.ChangePlanID, hosts, !hasHostSteps, hasDynamicHosts)
 		if err != nil {
-			return "", "", contract.ModelError(err.Error())
+			return "", "", deliveryProtectedTargetError(err)
 		}
 		if resolvedTarget != "" || verifiedChange != "" {
 			if resolvedTarget != "" {

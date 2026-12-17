@@ -522,7 +522,7 @@ func ErrorReply(err error) Reply {
 	if errors.As(err, &business) {
 		return Reply{Code: "201", Message: business.Error()}
 	}
-	log.Printf("hiops application templates: %v", err)
+	log.Printf("hiops application templates: operation failed (type=%T)", err)
 	return Reply{Code: "201", Message: "应用模板操作失败，请稍后重试"}
 }
 

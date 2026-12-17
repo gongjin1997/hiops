@@ -100,7 +100,11 @@ func modelScriptBuiltinCheck(order deploy.ModelScriptOrder) string {
 
 func (s *Service) authorizeModelScriptContent(ctx context.Context, tx *sql.Tx, order deploy.ModelScriptOrder) (bool, error) {
 	if err := ops.CheckBasicScriptRules(ctx, tx, order.Script); err != nil {
-		return false, deploy.IACScriptRejection(err.Error())
+		var rejected *httpx.ReleaseError
+		if errors.As(err, &rejected) {
+			return false, deploy.IACScriptRejection(rejected.Message)
+		}
+		return false, err
 	}
 	if modelScriptBuiltinCheck(order) != "" {
 		return true, nil

@@ -172,14 +172,19 @@ func lookupStackScriptStatusTx(ctx context.Context, tx *sql.Tx, app, scriptID st
 	}
 }
 
+var (
+	ErrStackOpsNotInitialized = contract.ModelError("当前环境尚未初始化堆栈运维配置表")
+	ErrInvalidTemplateID      = contract.ModelError("部署模板标识无效")
+)
+
 // SaveTemplateStackOpsTx validates and atomically replaces the "堆栈运维"
 // commands and status checks for a deployment template version.
 func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, templateVersion, actor string, commands []contract.StackOpsCommand, checks []contract.StackOpsCheck) (contract.StackOpsConfig, error) {
 	if !stackOpsTablesExist(ctx, tx) {
-		return contract.StackOpsConfig{}, contract.ModelError("当前环境尚未初始化堆栈运维配置表")
+		return contract.StackOpsConfig{}, ErrStackOpsNotInitialized
 	}
 	if strings.TrimSpace(templateID) == "" || !contract.ValidCloudComputeID(templateID) {
-		return contract.StackOpsConfig{}, contract.ModelError("部署模板标识无效")
+		return contract.StackOpsConfig{}, ErrInvalidTemplateID
 	}
 	if len(commands) > 64 {
 		var fe httpx.FieldErrors
@@ -314,9 +319,13 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, te
 			Status:               observe.CheckStatusActive,
 		}
 		if err := observe.NormalizeAndValidateCheck(&def, false); err != nil {
-			var fe httpx.FieldErrors
-			fe.Add(prefix+".config", fmt.Sprintf("状态检查[%s]配置无效: %s", name, err.Error()))
-			return contract.StackOpsConfig{}, fe.Err()
+			var validationErr *observe.CheckValidationError
+			if errors.As(err, &validationErr) {
+				var fe httpx.FieldErrors
+				fe.Add(prefix+".config", fmt.Sprintf("状态检查[%s]配置无效: %s", name, validationErr.Message))
+				return contract.StackOpsConfig{}, fe.Err()
+			}
+			return contract.StackOpsConfig{}, err
 		}
 		id := strings.TrimSpace(chk.ID)
 		if id == "" {

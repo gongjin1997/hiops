@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -1354,6 +1355,82 @@ func (s *Service) handleGetStackLogs(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"stackId": id, "executionRunId": st.ExecutionRunID, "events": events})
 }
 
+func deployAPIRequestID(w http.ResponseWriter, r *http.Request) string {
+	src := w.Header()
+	if src.Get(httpx.RequestIDHeader) == "" && r != nil {
+		src = r.Header
+	}
+	return httpx.SetRequestID(w.Header(), src)
+}
+
+// stackActionPublicMessage extracts only typed, sentinel, or known unwrapped
+// business rejections from CancelRun/RetryRun. Database, driver, or wrapped
+// internal errors are never forwarded.
+func stackActionPublicMessage(action string, err error) (string, bool) {
+	var conflict execution.TargetLockConflict
+	if errors.As(err, &conflict) {
+		return conflict.Error(), true
+	}
+	if errors.Is(err, execution.ErrTargetLocked) {
+		return execution.ErrTargetLocked.Error(), true
+	}
+	if errors.Is(err, execution.ErrAPICallUnknown) {
+		return execution.ErrAPICallUnknown.Error(), true
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return "当前环境的堆栈执行记录不存在", true
+	}
+	if errors.Unwrap(err) != nil {
+		return "", false
+	}
+	msg := err.Error()
+	if action == "cancel" {
+		if msg == "执行已处于终态，不能取消" {
+			return msg, true
+		}
+		return "", false
+	}
+	switch msg {
+	case "文件收集请重新选择目标并确认授权后新建作业",
+		"执行尚在运行中，不能重复重试",
+		"接口请求已有发送记录，不能重发，请先核对上游结果",
+		"请核对主机操作原回执，不能重复执行",
+		"接口调用的原授权、规则或能力已变化，请重新核对",
+		"没有可重试的失败步骤":
+		return msg, true
+	}
+	if strings.HasPrefix(msg, "目标 ") && strings.HasSuffix(msg, " 处于待核对状态，先对待核对项做核对、确认成功或放弃") {
+		return "存在处于待核对状态的目标，请先核对、确认成功或放弃", true
+	}
+	if strings.HasPrefix(msg, "目标 ") && strings.HasSuffix(msg, "仍在运行中，拒绝重复重试") {
+		return "目标上一次关联作业仍在运行中，拒绝重复重试", true
+	}
+	return "", false
+}
+
+func writeStackActionError(w http.ResponseWriter, r *http.Request, action string, err error) {
+	if fe, ok := httpx.AsFieldErrors(err); ok {
+		httpx.FailFields(w, fe.List())
+		return
+	}
+	var re *httpx.ReleaseError
+	if errors.As(err, &re) {
+		httpx.RespondReleaseError(w, re)
+		return
+	}
+	if msg, ok := stackActionPublicMessage(action, err); ok {
+		httpx.Fail(w, http.StatusConflict, msg)
+		return
+	}
+	reqID := deployAPIRequestID(w, r)
+	log.Printf("request failed id=%s: deploy stack action=%s (type=%T)", reqID, action, err)
+	if action == "cancel" {
+		httpx.Fail(w, http.StatusConflict, "取消部署堆栈执行未能确认，请核对执行记录")
+		return
+	}
+	httpx.Fail(w, http.StatusConflict, "重试部署堆栈执行未能确认，请核对执行记录")
+}
+
 func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.ProjectAuth(w, r, "operator")
 	if !ok {
@@ -1367,6 +1444,10 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 	}
 	var raw []byte
 	if err := envDB.QueryRowContext(r.Context(), `SELECT payload FROM deploy_stacks WHERE family='dp_stack_v1' AND id=$1`, id).Scan(&raw); err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			reqID := deployAPIRequestID(w, r)
+			log.Printf("request failed id=%s: deploy stack lookup (type=%T)", reqID, err)
+		}
 		httpx.Fail(w, http.StatusNotFound, "部署堆栈不存在")
 		return
 	}
@@ -1399,6 +1480,10 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 	case "retry", "resume":
 		current, readErr := s.ExecutionService.GetRun(r.Context(), envID, st.ExecutionRunID)
 		if readErr != nil {
+			if !errors.Is(readErr, sql.ErrNoRows) {
+				reqID := deployAPIRequestID(w, r)
+				log.Printf("request failed id=%s: deploy stack action=%s read run (type=%T)", reqID, action, readErr)
+			}
 			httpx.Fail(w, http.StatusConflict, "无法读取当前环境的堆栈执行记录")
 			return
 		}
@@ -1421,7 +1506,7 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		httpx.Fail(w, http.StatusConflict, err.Error())
+		writeStackActionError(w, r, action, err)
 		return
 	}
 	st.Status = run.Status
@@ -1778,6 +1863,8 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, db *sql.DB,
 		Inputs: binding, Steps: plan.steps, IdempotencyKey: key,
 	})
 	if err != nil {
+		reqID := deployAPIRequestID(w, r)
+		log.Printf("request failed id=%s: deploy stack admit run (type=%T)", reqID, err)
 		httpx.Fail(w, 409, "部署执行未受理，请核对依赖、执行状态与重复请求")
 		return
 	}
