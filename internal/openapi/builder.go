@@ -131,6 +131,7 @@ func Build(specs []httpx.RouteSpec, extraFragments ...Fragment) Document {
 		request  any
 		override string
 		optional bool
+		media    string
 	}
 	var deletes []bodySpec
 	var deleteOverrides map[string]bool
@@ -156,9 +157,12 @@ func Build(specs []httpx.RouteSpec, extraFragments ...Fragment) Document {
 				}
 			}
 		}
+		if body.media == "application/octet-stream" && schema["type"] == "string" {
+			schema["format"] = "binary"
+		}
 		body.op["requestBody"] = map[string]any{
 			"required": required && !body.optional,
-			"content":  map[string]any{"application/json": map[string]any{"schema": schema}},
+			"content":  map[string]any{body.media: map[string]any{"schema": schema}},
 		}
 	}
 	for _, spec := range sortedSpecs {
@@ -307,8 +311,8 @@ func Build(specs []httpx.RouteSpec, extraFragments ...Fragment) Document {
 		if spec.Scope == httpx.ScopePublic {
 			op["security"] = []map[string][]string{}
 		}
-		if usesRequestBody(methodLower, spec.Request != nil || strings.TrimSpace(ov.RequestSchema) != "") {
-			body := bodySpec{op: op, request: spec.Request, override: ov.RequestSchema, optional: ov.RequestBodyOptional}
+		if !spec.NoRequestBody && usesRequestBody(methodLower, spec.Request != nil || strings.TrimSpace(ov.RequestSchema) != "") {
+			body := bodySpec{op: op, request: spec.Request, override: ov.RequestSchema, optional: spec.RequestOptional || ov.RequestBodyOptional, media: requestMedia(spec)}
 			if methodLower == "delete" {
 				// A DELETE may sort before an existing POST that uses the same
 				// request. Resolve these last to keep existing component names stable.

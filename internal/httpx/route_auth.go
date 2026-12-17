@@ -39,7 +39,10 @@ type RouteSpec struct {
 	Idempotent         bool      // True when execution-creating POST supports/requires Idempotency-Key
 	AsyncAccepted      bool      // True when handler returns 202 Accepted for background scheduler execution
 	StreamSSE          bool      // True when handler streams text/event-stream events with Last-Event-ID
-	Request            any       // Optional Go struct zero-value for OpenAPI requestBody schema reflection (G01)
+	Request            any       // Go value reflecting the actual payload, without server-derived fields.
+	NoRequestBody      bool      // Explicit action without a payload (not a missing contract).
+	RequestMediaType   string    // Defaults to application/json.
+	RequestOptional    bool      // Allows omission of a declared payload.
 	Response           any       // Optional Go struct zero-value for OpenAPI response schema reflection (G01)
 }
 
