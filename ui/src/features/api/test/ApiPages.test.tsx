@@ -1,5 +1,6 @@
-// 接口详情的试调页签（docs/design/页面设计.md 7.10）：任何状态码都原样显示，带调用编号；没收到响应单独提示。
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+// 接口详情（docs/design/页面设计.md 7.10）：试调页签任何状态码都原样显示，带调用编号，没收到响应单独提示；
+// 监控页签按顶部选的时段读统计，按现场日期补齐没有调用的日子。
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import { createMemoryRouter, RouterProvider } from "react-router";
@@ -8,6 +9,13 @@ import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import { Component } from "../routes";
 
+vi.mock("@/components/Chart/TimeSeries", () => ({
+  TimeSeries: ({ x, series, ariaLabel }: { x: string[]; series: { name: string; data: (number | null)[] }[]; ariaLabel: string }) => (
+    <table aria-label={ariaLabel}><tbody>
+      {x.map((day, i) => <tr key={day}><th>{day}</th>{series.map(sr => <td key={sr.name}>{String(sr.data[i])}</td>)}</tr>)}
+    </tbody></table>
+  ),
+}));
 vi.mock("@/components/Code/Code", () => ({
   CodeViewer: ({ value, language, ariaLabel }: { value: string; language: string; ariaLabel: string }) =>
     <pre aria-label={ariaLabel} data-language={language}>{value}</pre>,
@@ -48,7 +56,7 @@ beforeEach(() => {
   const style = window.getComputedStyle.bind(window);
   vi.spyOn(window, "getComputedStyle").mockImplementation(el => style(el));
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
 const send = async () => fireEvent.click(await screen.findByRole("button", { name: /发起测试/ }));
 const body = () => screen.getByLabelText("响应内容（只读）");
@@ -116,4 +124,87 @@ it("没有调用记录的查看权限时，调用编号只显示不链接", asyn
   await send();
   expect(await screen.findByText("call-201")).toBeTruthy();
   expect(screen.queryByRole("link", { name: "call-201" })).toBeNull();
+});
+
+// 监控页签 ------------------------------------------------------------------------------------------------
+
+const NOW = "2026-12-17T04:00:00.000Z"; // 现场（Asia/Shanghai）12 月 17 日 12:00
+const metrics = (callCount: number, successCount: number, failureCount: number, avgElapsedMs?: number, elapsedCount = 0) =>
+  ({ callCount, successCount, failureCount, elapsedCount, ...(avgElapsedMs === undefined ? {} : { avgElapsedMs }) });
+const rows = (label: string) => within(screen.getByRole("table", { name: label })).getAllByRole("row")
+  .map(r => [r.querySelector("th")!.textContent, ...Array.from(r.querySelectorAll("td"), c => c.textContent)]);
+const monitorCalls = (requests: URL[]) => requests.filter(u => u.pathname === `${root}/rules/a1/monitor`);
+
+function frozen() {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(NOW));
+}
+
+it("监控默认近 7 天：只带起点，数字来自按时段的接口，没调用的日子补 0，没有耗时写明", async () => {
+  frozen();
+  const { requests } = mount("apis/a1/monitor", () => Response.json({
+    ruleId: "a1", timezone: "Asia/Shanghai", ...metrics(5, 3, 1),
+    trend: [{ day: "2026-12-12", ...metrics(2, 1, 1) }, { day: "2026-12-17", ...metrics(3, 2, 0) }],
+  }));
+  expect(await screen.findByText("按现场时区 Asia/Shanghai 分日")).toBeTruthy();
+  const [first] = monitorCalls(requests);
+  expect(first.searchParams.get("from")).toBe("2026-12-10T04:00:00.000Z");
+  expect(first.searchParams.has("to")).toBe(false);
+  expect(screen.getByText("其中 1 次没有结果")).toBeTruthy();
+  expect(screen.getByText("没有耗时记录")).toBeTruthy();
+  const daily = rows("每日调用");
+  expect(daily.map(r => r[0])).toEqual(["2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13", "2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17"]);
+  expect(daily[1]).toEqual(["2026-12-11", "0", "0"]);
+  expect(daily[2]).toEqual(["2026-12-12", "2", "1"]);
+  expect(rows("每日平均耗时")[2]).toEqual(["2026-12-12", "null"]);
+});
+
+it("换时段：选“近 30 天”后按新起点重读并写进地址；平均 0 毫秒照样显示，和没有耗时分开", async () => {
+  frozen();
+  const { requests, router } = mount("apis/a1/monitor", (url) => {
+    const month = url.searchParams.get("from") === "2026-11-17T04:00:00.000Z";
+    return Response.json({
+      ruleId: "a1", timezone: "Asia/Shanghai", ...(month ? metrics(9, 9, 0, 0.2, 9) : metrics(0, 0, 0)),
+      trend: month ? [{ day: "2026-11-20", ...metrics(9, 9, 0, 0.2, 9) }] : [],
+    });
+  });
+  await screen.findByText("没有耗时记录");
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: "时间" }));
+  fireEvent.click((await screen.findAllByText("近 30 天")).at(-1)!);
+  expect(await screen.findByText("按 9 次有耗时的调用计算")).toBeTruthy();
+  expect(router.state.location.search).toBe("?range=30d");
+  expect(monitorCalls(requests).map(u => u.searchParams.get("from"))).toEqual(["2026-12-10T04:00:00.000Z", "2026-11-17T04:00:00.000Z"]);
+  const tile = screen.getByText("平均耗时").closest(".ant-statistic")!;
+  expect(tile.textContent).toContain("0");
+  expect(tile.textContent).toContain("ms");
+  expect(screen.queryByText("没有耗时记录")).toBeNull();
+  const daily = rows("每日调用");
+  expect(daily).toHaveLength(31);
+  expect(daily.find(r => r[0] === "2026-11-20")).toEqual(["2026-11-20", "9", "0"]);
+  expect(rows("每日平均耗时").find(r => r[0] === "2026-11-20")).toEqual(["2026-11-20", "0"]);
+});
+
+it("地址里的自定义时段原样传给接口，日期按现场时区补齐", async () => {
+  frozen();
+  const from = "2026-12-01T16:00:00.000Z", to = "2026-12-03T15:59:59.000Z"; // 现场 12-02 00:00 到 12-03 23:59:59
+  const { requests } = mount(`apis/a1/monitor?range=custom&from=${from}&to=${to}`, () => Response.json({
+    ruleId: "a1", timezone: "Asia/Shanghai", ...metrics(1, 1, 0, 12, 1), trend: [{ day: "2026-12-03", ...metrics(1, 1, 0, 12, 1) }],
+  }));
+  await screen.findByText("按 1 次有耗时的调用计算");
+  const [first] = monitorCalls(requests);
+  expect([first.searchParams.get("from"), first.searchParams.get("to")]).toEqual([from, to]);
+  expect(rows("每日调用").map(r => r[0])).toEqual(["2026-12-02", "2026-12-03"]);
+});
+
+it("读不到统计时给出原因和重试，403 显示没有权限；时段选择一直可用", async () => {
+  let status = 503;
+  mount("apis/a1/monitor", () => Response.json(
+    { error: { code: "", message: status === 403 ? "没有读取调用统计的权限" : "统计服务暂不可用" } }, { status }));
+  expect(await screen.findByText("统计服务暂不可用")).toBeTruthy();
+  expect(screen.getByRole("combobox", { name: "时间" })).toBeTruthy();
+  status = 403;
+  fireEvent.click(screen.getByRole("button", { name: /重试/ }));
+  expect(await screen.findByText("没有权限查看")).toBeTruthy();
+  expect(screen.getByText("没有读取调用统计的权限")).toBeTruthy();
+  await waitFor(() => expect(screen.queryByText("统计服务暂不可用")).toBeNull());
 });

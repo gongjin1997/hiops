@@ -82,6 +82,23 @@ export interface GatewayMonitorStats {
   oneYearChartPara?: Record<string, number>;
 }
 
+/** 调用统计（internal/gateway/rule_monitor.go 的 CallMetrics）：没结束的调用只计入调用数；平均耗时只按有耗时的调用算。 */
+export interface GatewayCallMetrics {
+  callCount: number;
+  successCount: number;
+  failureCount: number;
+  elapsedCount: number;
+  /** 没有耗时样本时没有这个字段，和 0 毫秒不同 */
+  avgElapsedMs?: number;
+}
+
+/** GET …/gateway/rules/{id}/monitor：按现场时区分日（day 是现场日期 YYYY-MM-DD），只返回有调用的日子。 */
+export interface GatewayRuleMonitor extends GatewayCallMetrics {
+  ruleId: string;
+  timezone: string;
+  trend: (GatewayCallMetrics & { day: string })[];
+}
+
 export interface GatewayRouter {
   id: string;
   name: string;
@@ -179,6 +196,24 @@ export function useGatewayRule(env: string, id: string, session?: string) {
     queryKey: session ? [...gatewayKeys.rule(env, id), session] : gatewayKeys.rule(env, id),
     queryFn: ({ signal }) => readRule(env, id, signal),
     gcTime: 0, staleTime: 0, retry: false, refetchOnMount: "always",
+    enabled: !!id,
+  });
+}
+
+/**
+ * 按时段读一条接口的调用统计。起止只在发请求时换算（rangeToQuery），查询键里放快捷项本身；
+ * 返回里带上这次实际用的起止和读取时间，页面按它们补齐没有调用的日子。
+ */
+export function useGatewayRuleMonitor(env: string, id: string, range: { range?: string; from?: string; to?: string }) {
+  return useQuery({
+    queryKey: [...gatewayKeys.rule(env, id), "monitor", range] as const,
+    queryFn: async ({ signal }) => {
+      const window = rangeToQuery(range.range, range.from, range.to);
+      const readAt = Date.now();
+      const data = await api.get<GatewayRuleMonitor>(envApi(env, `/gateway/rules/${enc(id)}/monitor`), { query: window, signal });
+      return { ...data, window, readAt };
+    },
+    placeholderData: keepPreviousData,
     enabled: !!id,
   });
 }
