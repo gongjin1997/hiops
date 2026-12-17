@@ -31,7 +31,7 @@ import (
 var gatewaySlug = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 
 // ErrEnvNotInitialized indicates a sibling environment has not yet materialized its schema.
-var ErrEnvNotInitialized = errors.New("environment gateway schema not initialized")
+var ErrEnvNotInitialized = errors.New("当前环境的网关存储尚未初始化")
 
 func gatewayDBError(w http.ResponseWriter, e error) {
 	var p *pq.Error

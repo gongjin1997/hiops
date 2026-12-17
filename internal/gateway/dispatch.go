@@ -275,7 +275,7 @@ func (d dispatcher) prepare(r *http.Request, mode string) (dispatchRequest, erro
 	} else {
 		key := r.Header.Get("appKey")
 		if key == "" {
-			return out, dispatchError{400, "required parameter [appKey] is blank."}
+			return out, dispatchError{400, "请提供请求头 appKey"}
 		}
 		var rule resolvedRule
 		rule, target, e = d.rule(r, key)

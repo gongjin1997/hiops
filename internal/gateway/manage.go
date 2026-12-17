@@ -158,7 +158,7 @@ func decodeLimit(raw rawObject) (LimitConfig, *string, error) {
 	for _, prop := range configStrings {
 		value, valid := coerceText(raw[prop])
 		if !valid {
-			return row, nil, fmt.Errorf("invalid %s", prop)
+			return row, nil, fmt.Errorf("字段 %s 的格式无效", prop)
 		}
 		if value != nil {
 			known[prop], _ = json.Marshal(*value)
@@ -167,7 +167,7 @@ func decodeLimit(raw rawObject) (LimitConfig, *string, error) {
 	for _, prop := range []string{"isLimit", "needAuthorize"} {
 		value, valid := coerceBoolean(raw[prop])
 		if !valid {
-			return row, nil, fmt.Errorf("invalid %s", prop)
+			return row, nil, fmt.Errorf("字段 %s 的格式无效", prop)
 		}
 		if value != nil {
 			known[prop], _ = json.Marshal(*value)
@@ -189,7 +189,7 @@ func decodeLimit(raw rawObject) (LimitConfig, *string, error) {
 		for key, value := range levels {
 			n, valid := coerceBucket(value)
 			if !valid {
-				return row, nil, fmt.Errorf("invalid limit bucket")
+				return row, nil, fmt.Errorf("限流周期的配额必须为整数")
 			}
 			ints[key] = n
 		}
@@ -239,9 +239,9 @@ func (m manager) saveRule(w http.ResponseWriter, r *http.Request) {
 	var outcome result
 	switch {
 	case !presentText(row.AppID):
-		outcome = failed(400, "required parameter appid is blank.")
+		outcome = failed(400, "请填写应用标识")
 	case !presentText(row.URL):
-		outcome = failed(400, "required parameter url is blank.")
+		outcome = failed(400, "请填写请求地址")
 	default:
 		outcome = m.createRule(r.Context(), row, requestActor(r))
 	}
@@ -251,7 +251,7 @@ func (m manager) saveRule(w http.ResponseWriter, r *http.Request) {
 func (m manager) createRule(ctx context.Context, row LimitConfig, actor *string) result {
 	if row.CreateBy == nil {
 		if actor == nil {
-			return failed(-1, "userid in headers or createBy in uploadFile is null")
+			return failed(-1, "请提供操作人或导入文件中的创建人")
 		}
 		row.CreateBy = actor
 	}
@@ -276,7 +276,7 @@ func (m manager) createRule(ctx context.Context, row LimitConfig, actor *string)
 			return failed(-1, "查找失败")
 		}
 		if exists {
-			return failed(-1, fmt.Sprintf("appKey:%s is exists.", *row.AppKey))
+			return failed(-1, "接口调用键已存在")
 		}
 		if err := s.SaveLimitConfig(ctx, row); err != nil {
 			return failed(-1, "保存失败")
@@ -295,7 +295,7 @@ func (m manager) updateRule(w http.ResponseWriter, r *http.Request) {
 		auxiliaryError(w, "api请求数据解析失败")
 		return
 	}
-	outcome := failed(-1, "value cannot be null")
+	outcome := failed(-1, "请填写规则编号")
 	if id != nil {
 		outcome = m.applyRuleUpdate(r.Context(), row, requestActor(r))
 	}
@@ -307,7 +307,7 @@ func (m manager) applyRuleUpdate(ctx context.Context, row LimitConfig, actor *st
 		var original []byte
 		err := s.db.QueryRowContext(ctx, `SELECT legacy_payload FROM gateway_rules WHERE rule_kind='api' AND id=$1`, row.ID).Scan(&original)
 		if err == sql.ErrNoRows {
-			return failed(-1, "invalid params.")
+			return failed(-1, "未找到要更新的接口规则")
 		}
 		if err != nil {
 			return failed(-1, "查找失败")
@@ -316,7 +316,7 @@ func (m manager) applyRuleUpdate(ctx context.Context, row LimitConfig, actor *st
 		if row.AuthAppIDs != nil {
 			for _, app := range *row.AuthAppIDs {
 				if app == nil {
-					return failed(-1, "")
+					return failed(-1, "授权应用条目不能为空")
 				}
 				if _, exists := app["createdTime"]; !exists {
 					app["createdTime"] = &now
@@ -396,7 +396,7 @@ func (m manager) deleteRule(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	app, key := strings.Join(values["appid"], ","), strings.Join(values["appKey"], ",")
-	outcome := failed(400, "The appid or appkey cannot be null!")
+	outcome := failed(400, "请填写应用标识和接口调用键")
 	if app != "" && key != "" {
 		outcome = m.transact(r.Context(), "删除失败", func(s *Store) result {
 			_, err := s.db.ExecContext(r.Context(), `DELETE FROM gateway_rules WHERE rule_kind='api' AND app_id=$1 AND app_key=$2`, app, key)
@@ -428,17 +428,17 @@ func (m manager) uploadRules(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !strings.HasSuffix(meta.Filename, ".json") {
-		m.audit(w, r, "import runtime api", failed(-1, "file type must be json"))
+		m.audit(w, r, "import runtime api", failed(-1, "请上传 JSON 文件"))
 		return
 	}
 	var raw []rawObject
 	d := json.NewDecoder(file)
 	if err := d.Decode(&raw); err != nil {
-		m.audit(w, r, "import runtime api", failed(-1, "syntax error"))
+		m.audit(w, r, "import runtime api", failed(-1, "导入文件的 JSON 格式不正确"))
 		return
 	}
 	if raw == nil {
-		m.audit(w, r, "import runtime api", failed(-1, ""))
+		m.audit(w, r, "import runtime api", failed(-1, "导入文件须包含规则列表"))
 		return
 	}
 	rules := make([]*LimitConfig, 0, len(raw))
@@ -449,7 +449,7 @@ func (m manager) uploadRules(w http.ResponseWriter, r *http.Request) {
 		}
 		row, _, err := decodeLimit(item)
 		if err != nil {
-			m.audit(w, r, "import runtime api", failed(-1, "syntax error"))
+			m.audit(w, r, "import runtime api", failed(-1, "导入文件的 JSON 格式不正确"))
 			return
 		}
 		rules = append(rules, &row)
@@ -457,7 +457,7 @@ func (m manager) uploadRules(w http.ResponseWriter, r *http.Request) {
 	outcome := ok(nil, 0, nil)
 	for _, row := range rules {
 		if row == nil {
-			outcome = failed(-1, "")
+			outcome = failed(-1, "导入的规则条目不能为空")
 			break
 		}
 		missing := ""
@@ -470,7 +470,7 @@ func (m manager) uploadRules(w http.ResponseWriter, r *http.Request) {
 			missing = "url"
 		}
 		if missing != "" {
-			outcome = failed(400, "required parameter "+missing+" is blank.")
+			outcome = failed(400, "缺少必填参数 "+missing)
 			continue
 		}
 		if saved := m.createRule(r.Context(), *row, requestActor(r)); saved.Status != 200 {
@@ -512,9 +512,9 @@ func (m manager) batchAuth(w http.ResponseWriter, r *http.Request) {
 	var outcome result
 	switch {
 	case len(ids) == 0 && len(keys) == 0:
-		outcome = failed(400, "required parameter appid ids/appkey blank.")
+		outcome = failed(400, "请选择规则编号或接口调用键")
 	case !presentText(app):
-		outcome = failed(400, "required parameter appid is blank.")
+		outcome = failed(400, "请填写应用标识")
 	default:
 		remove := deleteText != nil && strings.EqualFold(strings.TrimSpace(*deleteText), "true")
 		if !presentText(actor) {
