@@ -71,22 +71,23 @@ func (s *Service) RegisterV1Routes(m *http.ServeMux, routes *httpx.RouteRegistry
 	if routes == nil {
 		return
 	}
-	reg := func(method, pattern string, idemp bool, summary string, h http.HandlerFunc) {
+	reg := func(method, pattern string, idemp, noBody bool, summary string, h http.HandlerFunc) {
 		httpx.RegisterAPI(m, routes, legacyPrefix, httpx.RouteSpec{
-			Method: method, NoRequestBody: method == http.MethodPost,
-			Pattern:    pattern,
-			Permission: perm.PermSystemUpgradeExecute,
-			Scope:      httpx.ScopePlatform,
-			Idempotent: idemp,
-			Tag:        "system",
-			Summary:    summary,
+			Method:        method,
+			NoRequestBody: noBody,
+			Pattern:       pattern,
+			Permission:    perm.PermSystemUpgradeExecute,
+			Scope:         httpx.ScopePlatform,
+			Idempotent:    idemp,
+			Tag:           "system",
+			Summary:       summary,
 		}, h)
 	}
-	reg(http.MethodGet, "/system/upgrades", false, "获取平台当前版本、离线升级候选包及升级历史列表", s.handleV1UpgradeList)
-	reg(http.MethodGet, "/system/upgrades/{id}", false, "获取指定平台升级记录详情与阶段日志", s.handleV1UpgradeDetail)
-	reg(http.MethodPost, "/system/upgrades/actions/start", true, "启动离线平台升级候选包准备流程", s.handleV1UpgradeStart)
-	reg(http.MethodPost, "/system/upgrades/{id}/actions/confirm", true, "确认平台升级阶段并推进安装队列", s.handleV1UpgradeConfirm)
-	reg(http.MethodDelete, "/system/upgrades/{id}", false, "清理已完成的平台升级可见历史记录", s.handleV1UpgradeClear)
+	reg(http.MethodGet, "/system/upgrades", false, false, "获取平台当前版本、离线升级候选包及升级历史列表", s.handleV1UpgradeList)
+	reg(http.MethodGet, "/system/upgrades/{id}", false, false, "获取指定平台升级记录详情与阶段日志", s.handleV1UpgradeDetail)
+	reg(http.MethodPost, "/system/upgrades/actions/start", true, true, "启动离线平台升级候选包准备流程", s.handleV1UpgradeStart)
+	reg(http.MethodPost, "/system/upgrades/{id}/actions/confirm", true, true, "确认平台升级阶段并推进安装队列", s.handleV1UpgradeConfirm)
+	reg(http.MethodDelete, "/system/upgrades/{id}", false, false, "清理已完成的平台升级可见历史记录", s.handleV1UpgradeClear)
 }
 
 func (s *Service) handleV1UpgradeList(w http.ResponseWriter, r *http.Request) {
