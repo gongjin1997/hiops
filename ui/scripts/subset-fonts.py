@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """生成思源黑体（Noto Sans SC）常用字子集（DESIGN.md 4.2）。
 
-字表 = GB2312 一级字（3,755 个）+ 界面文案与状态字典用到的字 + DESIGN.md 用到的字 + 中文标点。
+字表 = GB2312 一级字（3,755 个）+ 界面文案用到的全部非 ASCII 字符 + 设计文档用到的汉字和符号 + 中文标点。
+界面文案指 src/i18n、src/lib/status 和各分组的 messages.json，与 scripts/check-glyphs.mjs 检查的范围相同。
 输出两个字重的 woff2 和字表文件 noto-sans-sc-subset.txt；三者都提交进仓库，构建时不重新生成，
-所以离线构建不需要字体工具。scripts/check-glyphs.mjs 在 CI 里检查界面文案的每个字都在字表里。
+所以离线构建不需要字体工具。字表只写两个字重的子集里都有字形的字符，源字体没有的字符会打印出来、不进字表，
+这样 scripts/check-glyphs.mjs 在 CI 里能查出界面文案里字体显示不了的字。
 
 用法（需要 fontTools 和 brotli，建议放在独立的虚拟环境里）：
   python3 -m venv /tmp/fontenv && /tmp/fontenv/bin/pip install fonttools brotli
@@ -46,16 +48,25 @@ def is_cjk(ch: str) -> bool:
             or 0x2190 <= o <= 0x21FF or 0x25A0 <= o <= 0x25FF or 0x2600 <= o <= 0x27BF)
 
 
-def collect_text_chars() -> set[str]:
-    chars: set[str] = set()
-    sources = [REPO / "DESIGN.md", REPO / "docs" / "design" / "页面设计.md", REPO / "docs" / "design" / "决策记录.md"]
+def ui_text_files() -> list[pathlib.Path]:
+    """界面文案文件，范围与 scripts/check-glyphs.mjs 相同。"""
+    files: list[pathlib.Path] = []
     for sub in ("i18n", "lib/status"):
         root = UI / "src" / sub
         if root.exists():
-            sources += sorted(p for p in root.rglob("*.ts") if not p.name.endswith(".test.ts"))
-    for path in sources:
-        text = path.read_text(encoding="utf-8")
-        chars.update(ch for ch in text if is_cjk(ch))
+            files += sorted(p for p in root.rglob("*") if p.suffix in (".ts", ".tsx")
+                            and not re.search(r"\.test\.tsx?$", p.name) and "test" not in p.relative_to(root).parts[:-1])
+    files += sorted(p for p in (UI / "src").rglob("messages.json") if "test" not in p.parts)
+    return files
+
+
+def collect_text_chars() -> set[str]:
+    # 界面文案：全部非 ASCII 字符（汉字、标点、⌘ 这类符号）；设计文档：只收汉字和常用符号段。
+    chars: set[str] = set()
+    for path in ui_text_files():
+        chars.update(ch for ch in path.read_text(encoding="utf-8") if ord(ch) > 0x7F)
+    for path in (REPO / "DESIGN.md", REPO / "docs" / "design" / "页面设计.md", REPO / "docs" / "design" / "决策记录.md"):
+        chars.update(ch for ch in path.read_text(encoding="utf-8") if is_cjk(ch))
     return chars
 
 
@@ -71,7 +82,7 @@ def main() -> int:
     charset = level1 | extra | set(PUNCT)
     FONTS.mkdir(parents=True, exist_ok=True)
     text = "".join(sorted(charset))
-    (FONTS / "noto-sans-sc-subset.txt").write_text(text + "\n", encoding="utf-8")
+    covered = set(charset)
 
     for weight, src in (("regular", args.regular), ("bold", args.bold)):
         coll = TTCollection(src)
@@ -88,13 +99,20 @@ def main() -> int:
         sub = subset.Subsetter(options=opts)
         sub.populate(text=text)
         sub.subset(font)
+        cmap = font.getBestCmap()
+        covered &= {ch for ch in charset if ord(ch) in cmap}
         out = FONTS / f"noto-sans-sc-{weight}-subset.woff2"
         font.flavor = "woff2"
         font.save(out)
         print(f"{out.relative_to(UI)}: {out.stat().st_size / 1024:.0f} KiB")
 
+    (FONTS / "noto-sans-sc-subset.txt").write_text("".join(sorted(covered)) + "\n", encoding="utf-8")
+    absent = "".join(sorted(charset - covered))
+    if absent:
+        print(f"源字体没有这些字符，不写进字表：{absent}")
+
     beyond = sorted(ch for ch in extra if ch not in level1 and re.match(r"[㐀-鿿]", ch))
-    print(f"字表 {len(charset)} 个字符：一级字 {len(level1)}，文案用字中不在一级字里的 {len(beyond)} 个：{''.join(beyond)}")
+    print(f"字表 {len(covered)} 个字符：一级字 {len(level1)}，文案用字中不在一级字里的 {len(beyond)} 个：{''.join(beyond)}")
     return 0
 
 
