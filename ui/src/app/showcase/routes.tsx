@@ -63,6 +63,7 @@ function TableDemo() {
     {
       key: "ops", title: C.ops, width: 200, render: (_, r) => (
         <RowActions
+          max={2}
           actions={[
             { key: "view", label: T.tableView, onClick: () => message.info(r.name) },
             { key: "exec", label: T.tableExec, onClick: () => message.info(r.name), disabled: r.tone === "error", disabledReason: T.tableOffline },

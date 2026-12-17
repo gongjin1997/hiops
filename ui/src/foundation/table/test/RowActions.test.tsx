@@ -1,0 +1,193 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { App, Button, ConfigProvider } from "antd";
+import { createMemoryRouter, RouterProvider, useNavigate } from "react-router";
+import { msg } from "@/i18n";
+import { ConfirmProvider, DataTable, LOADED, RowActions, useConfirm, type Column } from "@/foundation";
+
+interface RowItem {
+  id: string;
+  name: string;
+}
+
+const ROWS: RowItem[] = [
+  { id: "r1", name: "失败堆栈一" },
+  { id: "r2", name: "失败堆栈二" },
+];
+
+function keydown(target: Element, key: "Enter" | "Tab" | "ArrowDown" | "Escape", codeMap = { Enter: 13, Tab: 9, ArrowDown: 40, Escape: 27 }) {
+  const code = codeMap[key];
+  fireEvent.keyDown(target, { key, code: key, keyCode: code, which: code });
+}
+
+function Harness({ onDeploy, onRetry }: { onDeploy: (id: string) => void; onRetry: (id: string) => void }) {
+  const confirm = useConfirm();
+  const navigate = useNavigate();
+
+  const cols: Column<RowItem>[] = [
+    { key: "name", title: "名称", dataIndex: "name" },
+    {
+      key: "ops",
+      title: "操作",
+      width: 196,
+      render: (_, r) => (
+        <RowActions
+          max={2}
+          actions={[
+            { key: "detail", label: "详情", onClick: () => undefined },
+            {
+              key: "choose",
+              label: "选择版本后部署",
+              onClick: () => {
+                onDeploy(r.id);
+                void navigate(`/deploy/${r.id}`);
+              },
+            },
+            {
+              key: "retry",
+              label: "重试失败步骤",
+              onClick: () => {
+                void confirm({
+                  title: `确认重试 ${r.name}`,
+                  content: "将重新执行失败步骤",
+                  okText: "确认重试",
+                  onOk: () => onRetry(r.id),
+                });
+              },
+            },
+          ]}
+        />
+      ),
+    },
+  ];
+
+  return (
+    <div>
+      <Button>外部按钮</Button>
+      <DataTable<RowItem>
+        columns={cols}
+        rowKey={(r) => r.id}
+        data={ROWS}
+        query={LOADED}
+        variant="inset"
+        noFoot
+        empty={{ title: "空" }}
+      />
+    </div>
+  );
+}
+
+function NextRoute() {
+  return (
+    <div>
+      <Button autoFocus>目标页首按钮</Button>
+      <span>已进入部署页</span>
+    </div>
+  );
+}
+
+function mount(handlers = { onDeploy: vi.fn(), onRetry: vi.fn() }) {
+  const router = createMemoryRouter([
+    { path: "/", element: <Harness onDeploy={handlers.onDeploy} onRetry={handlers.onRetry} /> },
+    { path: "/deploy/:id", element: <NextRoute /> },
+  ], { initialEntries: ["/"] });
+  const view = render(
+    <ConfigProvider theme={{ token: { motion: false } }} button={{ autoInsertSpace: false }}>
+      <App>
+        <ConfirmProvider>
+          <RouterProvider router={router} />
+        </ConfirmProvider>
+      </App>
+    </ConfigProvider>,
+  );
+  return { ...view, router, ...handlers };
+}
+
+function rowMore(name: string) {
+  const row = screen.getByText(name).closest("tr")!;
+  return within(row).getByRole<HTMLButtonElement>("button", { name: msg.common.more });
+}
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe("RowActions 行内更多菜单键盘回焦与不抢焦回归", () => {
+  it("多行触发器支持直接 Esc 与进入菜单项后 Esc 均回到同一行触发器", async () => {
+    const { onDeploy, onRetry } = mount();
+
+    for (const rowName of ["失败堆栈一", "失败堆栈二"]) {
+      const trigger = rowMore(rowName);
+      expect(trigger.getAttribute("aria-haspopup")).toBe("menu");
+      expect(trigger.getAttribute("aria-expanded")).toBe("false");
+
+      // 1. 直接打开后按 Esc，保持焦点在同一行触发器
+      trigger.focus();
+      fireEvent.click(trigger);
+      const menu1 = await screen.findByRole("menu");
+      expect(trigger.getAttribute("aria-expanded")).toBe("true");
+      expect(trigger.getAttribute("aria-controls")).toBe(menu1.id);
+      keydown(trigger, "Escape");
+      await waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("false"));
+      expect(document.activeElement).toBe(trigger);
+
+      // 2. 打开后焦点进入菜单并移到下一项，按 Esc 关闭菜单并回到同一行触发器
+      fireEvent.click(trigger);
+      const menu2 = await screen.findByRole("menu");
+      const firstItem = within(menu2).getByRole("menuitem", { name: "选择版本后部署" });
+      const secondItem = within(menu2).getByRole("menuitem", { name: "重试失败步骤" });
+      firstItem.focus();
+      expect(document.activeElement).toBe(firstItem);
+      secondItem.focus();
+      expect(document.activeElement).toBe(secondItem);
+      keydown(secondItem, "Escape");
+      await waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("false"));
+      expect(document.activeElement).toBe(trigger);
+    }
+
+    expect(onDeploy).not.toHaveBeenCalled();
+    expect(onRetry).not.toHaveBeenCalled();
+  });
+
+  it("触发确认弹窗、路由跳转和外部点击关闭菜单时均不向触发器抢焦", async () => {
+    const { onDeploy, onRetry, router } = mount();
+
+    // 1. 外部点击关闭菜单：焦点留在被点击的外部按钮
+    const row1More = rowMore("失败堆栈一");
+    row1More.focus();
+    fireEvent.click(row1More);
+    await screen.findByRole("menu");
+    const outside = screen.getByRole("button", { name: "外部按钮" });
+    fireEvent.mouseDown(outside);
+    outside.focus();
+    fireEvent.click(outside);
+    await waitFor(() => expect(row1More.getAttribute("aria-expanded")).toBe("false"));
+    expect(document.activeElement).toBe(outside);
+
+    // 2. 菜单项触发确认弹窗：焦点进入弹窗，不被触发器抢回
+    row1More.focus();
+    fireEvent.click(row1More);
+    const menuForConfirm = await screen.findByRole("menu");
+    fireEvent.click(within(menuForConfirm).getByRole("menuitem", { name: "重试失败步骤" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("确认重试 失败堆栈一")).toBeTruthy();
+    const okBtn = within(dialog).getByRole("button", { name: "确认重试" });
+    okBtn.focus();
+    await waitFor(() => expect(row1More.getAttribute("aria-expanded")).toBe("false"));
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    fireEvent.click(okBtn);
+    await waitFor(() => expect(onRetry).toHaveBeenCalledWith("r1"));
+
+    // 3. 菜单项触发路由跳转：跳到目标页且焦点不丢失/不被旧触发器抢走
+    const row2More = rowMore("失败堆栈二");
+    row2More.focus();
+    fireEvent.click(row2More);
+    const menuForNav = await screen.findByRole("menu");
+    fireEvent.click(within(menuForNav).getByRole("menuitem", { name: "选择版本后部署" }));
+    expect(await screen.findByText("已进入部署页")).toBeTruthy();
+    expect(onDeploy).toHaveBeenCalledWith("r2");
+    expect(router.state.location.pathname).toBe("/deploy/r2");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "目标页首按钮" }));
+  });
+});
