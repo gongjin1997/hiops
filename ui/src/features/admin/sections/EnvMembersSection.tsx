@@ -6,7 +6,7 @@ import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { usePageCrumbs } from "@/lib/page/meta";
 import { useMemberAccess, useMemberRequest, type MemberAccess } from "./memberAccess";
-import type { Tone } from "@/lib/status";
+import { labelOf, statusOf } from "@/lib/status";
 import { adminApi, useAdminAccounts, useEnvMembers, type EnvironmentMember } from "../api";
 import { envRoleToLevel, normalizeEnvRole, type EnvLevelRole } from "../util";
 import s from "../admin.module.css";
@@ -14,9 +14,6 @@ import { DataTable, ErrorState, ForbiddenState, FormDrawer, FormModal, Notice, P
 
 const M = msg.admin.env.members;
 const C = msg.admin.common;
-
-const statusTone = (st: string): Tone =>
-  st === "active" ? "success" : st === "pending" ? "warning" : "neutral";
 
 const LEVEL_OPTIONS: EnvLevelRole[] = ["admin", "operator", "viewer"];
 
@@ -104,13 +101,13 @@ function Members({ access }: { access: MemberAccess }) {
       key: "level",
       title: M.cols.level,
       width: 120,
-      render: (_, r) => <Tag variant="outlined">{C.levels[normalizeEnvRole(r.role, r.level)] ?? r.role}</Tag>,
+      render: (_, r) => <Tag variant="outlined">{labelOf(C.levels, normalizeEnvRole(r.role, r.level), "admin.envLevel")}</Tag>,
     },
     {
       key: "status",
       title: M.cols.status,
       width: 120,
-      render: (_, r) => <StatusDot tone={statusTone(r.status)}>{M.accountStatus[r.status] ?? r.status}</StatusDot>,
+      render: (_, r) => <StatusDot tone={statusOf("account", r.status).tone}>{labelOf(M.accountStatus, r.status, "admin.memberStatus")}</StatusDot>,
     },
     {
       key: "ops",

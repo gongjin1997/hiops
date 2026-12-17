@@ -12,9 +12,9 @@ import {
   type IntegrationView,
 } from "../api";
 import { ObjectStores } from "../fileStores/ObjectStores";
-import { integrationTone, parseLineList } from "../util";
+import { parseLineList } from "../util";
 import s from "../admin.module.css";
-import { FormActions, Notice, SectionTitle, StatusDot } from "@/foundation";
+import { FormActions, Notice, SectionTitle, Status } from "@/foundation";
 
 const I = msg.admin.integrations;
 const ST = msg.admin.env.storage;
@@ -132,7 +132,7 @@ function ObjectStoreEditor({
 
   return (
     <div className={s.formCard}>
-      <SectionTitle extra={item && <StatusDot tone={integrationTone(item.status)}>{C.statusLabels[item.status] ?? item.statusLabel}</StatusDot>}>{title}</SectionTitle>
+      <SectionTitle extra={item && <Status domain="integration" value={item.status} />}>{title}</SectionTitle>
       <span className={s.muted}>{desc}</span>
       {testRes && (
         <Notice type={testRes.ok ? "success" : "error"}>
@@ -280,7 +280,7 @@ export function IntegrationsRegistrySection() {
   return (
     <div className={s.section}>
       <div className={s.formCard}>
-        <SectionTitle extra={item && <StatusDot tone={integrationTone(item.status)}>{C.statusLabels[item.status] ?? item.statusLabel}</StatusDot>}>{I.registry.title}</SectionTitle>
+        <SectionTitle extra={item && <Status domain="integration" value={item.status} />}>{I.registry.title}</SectionTitle>
         <span className={s.muted}>{I.registry.desc}</span>
         {testRes && (
           <Notice type={testRes.ok ? "success" : "error"}>
@@ -407,7 +407,7 @@ export function IntegrationsDeliverySection() {
   return (
     <div className={s.section}>
       <div className={s.formCard}>
-        <SectionTitle extra={item && <StatusDot tone={integrationTone(item.status)}>{C.statusLabels[item.status] ?? item.statusLabel}</StatusDot>}>{I.delivery.title}</SectionTitle>
+        <SectionTitle extra={item && <Status domain="integration" value={item.status} />}>{I.delivery.title}</SectionTitle>
         <span className={s.muted}>{I.delivery.desc}</span>
         {testRes && (
           <Notice type={testRes.ok ? "success" : "error"}>

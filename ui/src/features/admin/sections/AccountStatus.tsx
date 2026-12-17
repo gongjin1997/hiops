@@ -1,6 +1,7 @@
 // 账号状态（docs/design/页面设计.md 7.17）：圆点写正常、待设密码、已锁定、已停用，后面的标签写须改密或临时密码已过期。用户列表和用户详情共用。
 import { msg } from "@/i18n";
-import { accountDisplayStatus, accountPasswordTag, accountStatusTone, type AccountState } from "../util";
+import { labelOf, statusOf } from "@/lib/status";
+import { accountDisplayStatus, accountPasswordTag, type AccountState } from "../util";
 import s from "../admin.module.css";
 import { StatusDot, StatusTag } from "@/foundation";
 
@@ -11,7 +12,7 @@ export function AccountStatus({ account, now }: { account: AccountState; now?: n
   const tag = accountPasswordTag(account, now);
   return (
     <div className={s.inlineRow}>
-      <StatusDot tone={accountStatusTone(st)}>{U.statuses[st] ?? st}</StatusDot>
+      <StatusDot tone={statusOf("account", st).tone}>{labelOf(U.statuses, st, "admin.accountStatus")}</StatusDot>
       {tag && (
         <StatusTag tone={tag === "tempExpired" ? "error" : "warning"} icon={false}>
           {tag === "tempExpired" ? U.tempExpiredTag : U.mustChangeTag}

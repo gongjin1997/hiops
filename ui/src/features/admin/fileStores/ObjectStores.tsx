@@ -109,22 +109,22 @@ function Registry({ actor, write }: { actor: string; write: boolean }) {
   }
 
   const columns: Column<Store>[] = [
-    { key: "name", title: L.name, render: (_, row) => <div className={s.nameCell}>
-      <Button type="link" className={s.channelName} title={row.name} disabled={blocked}
+    { key: "name", title: L.name, width: 136, render: (_, row) => <Flex align="center" gap={4} wrap={false}>
+      <Button type="link" size="small" className={s.channelName} title={row.name} disabled={blocked}
         onClick={() => setPanel({ row, view: true })}><span>{row.name}</span></Button>
       <Hint>{L.revision} {row.revision}</Hint>
-    </div> },
-    { key: "env", title: L.env, width: 158, render: (_, row) => envLabel(row.envId) },
-    { key: "bucket", title: msg.admin.env.storage.bucket, render: (_, row) => row.config.bucket },
-    { key: "credential", title: L.credentials, width: 96, render: (_, row) => row.hasCredentials ? C.configured : C.unconfigured },
-    { key: "test", title: L.test, width: 108, render: (_, row) => {
+    </Flex> },
+    { key: "env", title: L.env, width: 112, render: (_, row) => envLabel(row.envId) },
+    { key: "bucket", title: msg.admin.env.storage.bucket, width: 120, render: (_, row) => row.config.bucket },
+    { key: "credential", title: L.credentials, width: 80, render: (_, row) => row.hasCredentials ? C.configured : C.unconfigured },
+    { key: "test", title: L.test, width: 92, render: (_, row) => {
       const attempt = attempts.get(row.id);
       if (attempt?.revision !== row.revision) return <Hint>{L.untested}</Hint>;
       if (attempt.passed === undefined) return <StatusDot tone="processing">{C.testing}</StatusDot>;
       return <StatusDot tone={attempt.passed ? "success" : "error"}>{attempt.passed ? L.passed : L.failed}</StatusDot>;
     } },
   ];
-  if (write) columns.push({ key: "ops", title: C.actions, width: 200, render: (_, row) => (
+  if (write) columns.push({ key: "ops", title: C.actions, width: 156, render: (_, row) => (
     <RowActions actions={[
       { key: "edit", label: C.edit, disabled: blocked, disabledReason: L.busy, onClick: () => setPanel({ row, view: false }) },
       { key: "test", label: C.test, disabled: blocked, disabledReason: L.busy, onClick: () => test(row) },

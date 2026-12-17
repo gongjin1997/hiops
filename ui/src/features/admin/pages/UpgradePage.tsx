@@ -6,7 +6,7 @@ import { msg } from "@/i18n";
 import { authKeys, useMe, useNavigation, type Me, type Navigation } from "@/lib/auth";
 import { isApiError } from "@/lib/request/errors";
 import { errorText, useAction } from "@/lib/query/action";
-import type { Tone } from "@/lib/status";
+import { statusOf as libStatusOf } from "@/lib/status";
 import {
   adminApi,
   adminKeys,
@@ -20,27 +20,11 @@ import {
 } from "../api";
 import L from "../upgradeMessages.json";
 import s from "../admin.module.css";
-import { type Column, ConfirmProvider, CopyText, DataTable, DescriptionList, FormDrawer, FormModal, Mono, Notice, PageLoading, Panel, RowActions, SectionTitle, StatusDot, Time, TIME_WIDTH, useConfirm } from "@/foundation";
+import { type Column, ConfirmProvider, CopyText, DataTable, DescriptionList, FormDrawer, FormModal, Hint, Mono, Notice, PageLoading, Panel, RowActions, SectionTitle, StatusDot, Time, TIME_WIDTH, useConfirm } from "@/foundation";
 
 const UP = msg.admin.upgrade;
 const LF = UP.leftovers;
 const C = msg.admin.common;
-
-const upgradeTone = (st?: string): Tone => {
-  switch (st) {
-    case "success":
-      return "success";
-    case "fail":
-      return "error";
-    case "waiting":
-      return "warning";
-    case "queued":
-    case "running":
-      return "processing";
-    default:
-      return "neutral";
-  }
-};
 
 type Info = UpgradeDetailResponse["info"];
 type RecordData = UpgradeHistoryItem | Info;
@@ -189,7 +173,7 @@ function readError(error: unknown) {
 
 function Status({ row }: { row: RecordData }) {
   const status = statusOf(row);
-  return <StatusDot tone={upgradeTone(status)}>{UP.statuses[status] ?? L.unknown}</StatusDot>;
+  return <StatusDot tone={libStatusOf("upgrade", status).tone}>{Object.hasOwn(UP.statuses, status) ? UP.statuses[status] : L.unknown}</StatusDot>;
 }
 
 function Build({ value }: { value?: string }) {
@@ -341,22 +325,22 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
   }
 
   const historyCols: Column<UpgradeHistoryItem>[] = [
-    { key: "ver", title: L.version, width: 158, render: (_, row) =>
-      <div className={s.nameCell}>
+    { key: "ver", title: L.version, width: 172, render: (_, row) =>
+      <Flex align="center" gap={4} wrap={false}>
         <Mono>{recordVersion(row, legacy).version}</Mono>
-        <span className={s.muted}>{eventLabel(row, legacy)}{statusOf(row) !== "success" && " · " + L.target}</span>
-      </div> },
-    { key: "status", title: L.state, width: 136, render: (_, row) =>
-      <div className={s.nameCell}>
+        <Hint>{eventLabel(row, legacy)}{statusOf(row) !== "success" && " · " + L.target}</Hint>
+      </Flex> },
+    { key: "status", title: L.state, width: 156, render: (_, row) =>
+      <Flex align="center" gap={4} wrap={false}>
         <Status row={row} />
-        <span className={s.muted}>{stageLabel(row.stage)}</span>
-      </div> },
-    { key: "schema", title: UP.cols.schema, width: 100, render: (_, row) => <Mono>{schema(row.schemaVersion)}</Mono> },
-    { key: "msg", title: UP.cols.message, ellipsis: false, render: (_, row) =>
-      <span className={s.channelLabel}>{description(row, legacy)}</span> },
+        <Hint>{stageLabel(row.stage)}</Hint>
+      </Flex> },
+    { key: "schema", title: UP.cols.schema, width: 88, render: (_, row) => <Mono>{schema(row.schemaVersion)}</Mono> },
+    { key: "msg", title: UP.cols.message, render: (_, row) =>
+      <span title={description(row, legacy)}>{description(row, legacy)}</span> },
     { key: "created", title: UP.cols.createdAt, width: TIME_WIDTH, 
       render: (_, row) => <Time value={row.createdAt} /> },
-    { key: "finished", title: UP.cols.finishedAt, width: TIME_WIDTH, 
+    { key: "finished", title: UP.cols.finishedAt, width: TIME_WIDTH, defaultHidden: true,
       render: (_, row) => <Time value={row.finishedAt} /> },
     { key: "ops", title: UP.cols.actions, width: 146, render: (_, row) => validId(row.id) && (
       <RowActions actions={[
@@ -518,7 +502,7 @@ function RecordDetails({ info, logs, legacy, mismatch }: UpgradeDetailResponse &
           {logs.map(lg => (
             <div key={lg.id} className={s.logItem}>
               <div className={s.logMeta}>
-                <StatusDot tone={upgradeTone(lg.status)}>{UP.statuses[lg.status] ?? L.unknown}</StatusDot>
+                <StatusDot tone={libStatusOf("upgrade", lg.status).tone}>{Object.hasOwn(UP.statuses, lg.status) ? UP.statuses[lg.status] : L.unknown}</StatusDot>
                 <Time value={lg.createTime} />
               </div>
               <div className={s.channelLabel}>{lg.logText}</div>

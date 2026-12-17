@@ -19,7 +19,7 @@ import { parseLineList, TIMEZONE_OPTIONS } from "../util";
 import s from "../admin.module.css";
 import { FormActions, Notice, SectionTitle } from "@/foundation";
 
-const tzLabel = (tz: string) => msg.release.schedules.timezones[tz] ?? tz;
+const tzLabel = (tz: string) => (Object.hasOwn(msg.release.schedules.timezones, tz) ? msg.release.schedules.timezones[tz]! : tz);
 
 const I = msg.admin.integrations;
 const C = msg.admin.common;

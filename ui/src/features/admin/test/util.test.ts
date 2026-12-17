@@ -1,16 +1,14 @@
 // @vitest-environment node
 // 系统管理分组纯辅助函数单测：环境三档级别映射、账号状态、令牌健康度、多行列表与字节格式化。
 import { describe, expect, it } from "vitest";
+import { statusOf } from "@/lib/status";
 import {
   accountDisplayStatus,
   accountPasswordTag,
-  accountStatusTone,
   computeTokenHealth,
   formatBytes,
-  integrationTone,
   normalizeEnvRole,
   parseLineList,
-  tokenHealthTone,
 } from "../util";
 
 describe("系统管理辅助函数", () => {
@@ -29,10 +27,10 @@ describe("系统管理辅助函数", () => {
     expect(accountDisplayStatus({ status: "active", lockedUntil: later }, now)).toBe("locked");
     expect(accountDisplayStatus({ status: "active", lockedUntil: earlier }, now)).toBe("active");
     expect(accountDisplayStatus({ status: "disabled", lockedUntil: later }, now)).toBe("disabled");
-    expect(accountStatusTone("locked")).toBe("warning");
-    expect(accountStatusTone("pending")).toBe("warning");
-    expect(accountStatusTone("active")).toBe("success");
-    expect(accountStatusTone("disabled")).toBe("neutral");
+    expect(statusOf("account", "locked").tone).toBe("warning");
+    expect(statusOf("account", "pending").tone).toBe("warning");
+    expect(statusOf("account", "active").tone).toBe("success");
+    expect(statusOf("account", "disabled").tone).toBe("neutral");
     expect(accountPasswordTag({ status: "active", mustChangePassword: true, tempPasswordExpiresAt: earlier }, now)).toBe("tempExpired");
     expect(accountPasswordTag({ status: "active", mustChangePassword: true, tempPasswordExpiresAt: later }, now)).toBe("mustChange");
     expect(accountPasswordTag({ status: "pending" }, now)).toBe("mustChange");
@@ -41,10 +39,10 @@ describe("系统管理辅助函数", () => {
   });
 
   it("正确映射集成状态到视觉语义色", () => {
-    expect(integrationTone("configured_tested")).toBe("success");
-    expect(integrationTone("configured_untested")).toBe("warning");
-    expect(integrationTone("test_failed")).toBe("error");
-    expect(integrationTone("unconfigured")).toBe("neutral");
+    expect(statusOf("integration", "configured_tested").tone).toBe("success");
+    expect(statusOf("integration", "configured_untested").tone).toBe("warning");
+    expect(statusOf("integration", "test_failed").tone).toBe("error");
+    expect(statusOf("integration", "unconfigured").tone).toBe("neutral");
   });
 
   it("正确判定访问令牌的有效、即将到期、已过期与已吊销状态", () => {
@@ -53,8 +51,8 @@ describe("系统管理辅助函数", () => {
     expect(computeTokenHealth("2026-12-11T00:00:00Z", null, now)).toBe("expired");
     expect(computeTokenHealth("2026-12-15T00:00:00Z", null, now)).toBe("expiring");
     expect(computeTokenHealth("2027-06-01T00:00:00Z", null, now)).toBe("active");
-    expect(tokenHealthTone("expiring")).toBe("warning");
-    expect(tokenHealthTone("expired")).toBe("error");
+    expect(statusOf("tokenHealth", "expiring").tone).toBe("warning");
+    expect(statusOf("tokenHealth", "expired").tone).toBe("error");
   });
 
   it("多行列表解析自动去空白与去重", () => {
