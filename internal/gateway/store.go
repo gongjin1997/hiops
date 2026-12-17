@@ -436,27 +436,6 @@ func (s *Store) configurations(ctx context.Context, filters map[string]string, b
 	return result, err
 }
 
-func (s *Store) samples(ctx context.Context, apiID string) ([]RequestMonitor, error) {
-	rows, err := s.db.QueryContext(ctx, `
-SELECT id, NULLIF(rule_id,''), monitor_day, NULLIF(outcome,''), response_info
-FROM gateway_calls
-WHERE has_monitor AND rule_id=$1
-ORDER BY monitor_day DESC NULLS LAST,id LIMIT 9999`, apiID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]RequestMonitor, 0)
-	for rows.Next() {
-		var row RequestMonitor
-		if err := rows.Scan(&row.DataID, &row.APIID, &row.CreateDate, &row.Status, &row.ResponseInfo); err != nil {
-			return nil, err
-		}
-		out = append(out, row)
-	}
-	return out, rows.Err()
-}
-
 func readDocuments[T any](ctx context.Context, db database, query string, args ...any) ([]T, error) {
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {

@@ -287,6 +287,7 @@ func (s *NativeService) RegisterNativeRoutes(m *http.ServeMux) {
 	// Unified rules & external API authorization
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/rules", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listRules)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/rules/{id}", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.getRule)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/rules/{id}/monitor", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "按时段查询接口调用统计与每日趋势", Response: RuleMonitor{}}, s.getRuleMonitor)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/rules", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "保存环境接口规则", Request: NativeRuleInput{}, Response: RuleSaveResult{}}, s.gatewaySave)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/rules/{id}", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "更新环境接口规则", Request: NativeRuleInput{}, Response: RuleSaveResult{}}, s.updateRuleAPI)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/rules/{id}", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.deleteRuleAPI)
@@ -697,7 +698,12 @@ func (s *NativeService) getRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, p, id := r.Context(), r.PathValue("project"), r.PathValue("id")
-	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	loc, e := s.monitorLocation(ctx)
+	if e != nil {
+		httpx.InternalError(w, e)
+		return
+	}
+	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if e != nil {
 		httpx.InternalError(w, e)
 		return
@@ -713,11 +719,8 @@ func (s *NativeService) getRule(w http.ResponseWriter, r *http.Request) {
 		}
 		item = list[0]
 		found = true
-		samples, err := WithTx(tx).samples(ctx, id)
-		if err == nil {
-			monitor = countMonitor(time.Now(), samples)
-		}
-		return nil
+		monitor, err = ruleHistory(ctx, tx, id, time.Now().In(loc))
+		return err
 	})
 	if errors.Is(e, ErrEnvNotInitialized) || (!found && e == nil) {
 		httpx.Fail(w, 404, "接口规则不存在")

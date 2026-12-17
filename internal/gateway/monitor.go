@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"strconv"
 	"strings"
@@ -51,13 +52,13 @@ func (c orderedCounts) MarshalJSON() ([]byte, error) {
 	return append(out, '}'), nil
 }
 
-func countMonitor(today time.Time, samples []RequestMonitor) *MonitorStats {
+func newMonitorStats(today time.Time) *MonitorStats {
 	year, month, day := today.Date()
 	today = time.Date(year, month, day, 0, 0, 0, 0, today.Location())
 	monthStart := time.Date(year, month, 1, 0, 0, 0, 0, today.Location())
-	weekBoundary, yearBoundary := today.AddDate(0, 0, -7), monthStart.AddDate(-1, 0, 0)
+
 	stats := MonitorStats{
-		HistoryCount: len(samples), SevenDayChart: newOrderedCounts(), OneYearChart: newOrderedCounts(),
+		SevenDayChart: newOrderedCounts(), OneYearChart: newOrderedCounts(),
 	}
 	const layout = "20060102"
 	for offset := 0; offset < 7; offset++ {
@@ -66,34 +67,52 @@ func countMonitor(today time.Time, samples []RequestMonitor) *MonitorStats {
 	for offset := 0; offset < 12; offset++ {
 		stats.OneYearChart.add(monthStart.AddDate(0, -offset, 0).Format(layout), 0)
 	}
+	return &stats
+}
+
+// Only the legacy controller uses the original monitor day strings. Some
+// migrated records have no event timestamp beyond that published day.
+func (s *Store) legacyMonitor(ctx context.Context, id string, today time.Time) (*MonitorStats, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT monitor_day, count(*), count(*) FILTER(WHERE outcome='success')
+ FROM gateway_calls WHERE has_monitor AND rule_id=$1
+ GROUP BY monitor_day ORDER BY monitor_day DESC NULLS LAST`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	stats := newMonitorStats(today)
+	midnight := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, today.Location())
+	weekBoundary := midnight.AddDate(0, 0, -7)
+	yearBoundary := time.Date(today.Year()-1, today.Month(), 1, 0, 0, 0, 0, today.Location())
+	const layout = "20060102"
 	todayKey := today.Format(layout)
-	for _, sample := range samples {
-		if sample.CreateDate == nil {
-			return nil
+	for rows.Next() {
+		var raw *string
+		var n, success int
+		if err := rows.Scan(&raw, &n, &success); err != nil {
+			return nil, err
 		}
-		date, ok := monitorDay(*sample.CreateDate, today.Location())
+		if raw == nil {
+			return nil, nil
+		}
+		date, ok := monitorDay(*raw, today.Location())
 		if !ok {
-			return nil
+			return nil, nil
 		}
-		success := sample.Status != nil && *sample.Status == "success"
-		if success {
-			stats.HistorySuccessCount++
-		}
-		if strings.Contains(todayKey, *sample.CreateDate) {
-			stats.TodayCount++
-			if success {
-				stats.SuccessCount++
-			}
+		stats.HistoryCount += n
+		stats.HistorySuccessCount += success
+		if strings.Contains(todayKey, *raw) {
+			stats.TodayCount += n
+			stats.SuccessCount += success
 		}
 		if date.After(weekBoundary) {
-			stats.SevenDayChart.add(date.Format(layout), 1)
+			stats.SevenDayChart.add(date.Format(layout), n)
 		}
 		if date.After(yearBoundary) {
-			start := time.Date(date.Year(), date.Month(), 1, 0, 0, 0, 0, date.Location())
-			stats.OneYearChart.add(start.Format(layout), 1)
+			stats.OneYearChart.add(date.Format("200601")+"01", n)
 		}
 	}
-	return &stats
+	return stats, rows.Err()
 }
 
 // Adjacent year/month tokens take four and two characters. The last day token

@@ -225,13 +225,8 @@ func (s handlers) queryMonitor(w http.ResponseWriter, r *http.Request) {
 		write(w, failed(400, "required parameter apiId is blank."))
 		return
 	}
-	rows, err := s.store.samples(r.Context(), apiID)
-	if err != nil {
-		w.WriteHeader(http.StatusOK)
-		return
-	}
-	stats := countMonitor(s.Now(), rows)
-	if stats == nil {
+	stats, err := s.store.legacyMonitor(r.Context(), apiID, s.Now())
+	if err != nil || stats == nil {
 		w.WriteHeader(http.StatusOK)
 		return
 	}
