@@ -1,6 +1,7 @@
 package gateway_test
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/json"
 	"hiops/internal/app"
@@ -11,7 +12,10 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestCallHistoryPostgres(t *testing.T) {
@@ -94,5 +98,179 @@ func TestCallHistoryPostgres(t *testing.T) {
 	for _, bad := range []string{after + "&status=200", after + "&offset=1", after + after, "&before=invalid"} {
 		var problem map[string]any
 		get(path+bad, 400, &problem)
+	}
+}
+
+func TestGatewayInvokeOutcomeMatchesMonitorPostgres(t *testing.T) {
+	dsn := os.Getenv(testkit.DatabaseEnv)
+	if dsn == "" {
+		t.Skip("requires isolated Postgres")
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/ok":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true,"secret":"top-secret-body"}`))
+		case "/v1/empty":
+			w.WriteHeader(http.StatusNoContent)
+		case "/v1/reject":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = w.Write([]byte(`{"error":"invalid","password":"body-secret"}`))
+		case "/v1/boom":
+			w.Header().Set("Content-Type", "text/plain")
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte("internal-body-secret"))
+		case "/v1/redir":
+			w.Header().Set("Location", "/elsewhere")
+			w.WriteHeader(http.StatusFound)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer upstream.Close()
+	origins, err := json.Marshal(map[string]string{"fixture": upstream.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := testkit.FreshDB(t, dsn)
+	srv, err := app.New(t.Context(), db, app.Options{
+		EnvironmentDSN: dsn,
+		AdminPassword:  rand.Text() + "-Aa2",
+		Upstreams:      string(origins),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	session := rand.Text()
+	csrf := rand.Text()
+	if _, err = db.Exec(`INSERT INTO iam_sessions(token_hash,csrf_token,user_id,expires_at) VALUES($1,$2,'initial-admin',now()+interval '1 hour')`,
+		store.TokenDigest(session), csrf); err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler(nil)
+	do := func(method, path string, body []byte, extra map[string]string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, "/api/v1/environments/main/"+path, bytes.NewReader(body))
+		r.AddCookie(&http.Cookie{Name: httpx.SessionCookieName, Value: session})
+		r.AddCookie(&http.Cookie{Name: httpx.CSRFCookieName, Value: csrf})
+		if method != http.MethodGet {
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("X-CSRF-Token", csrf)
+		}
+		for k, v := range extra {
+			r.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s %s status=%d want=%d body=%s", method, path, w.Code, want, w.Body.String())
+		}
+		return w
+	}
+
+	var created struct {
+		ID string `json:"id"`
+	}
+	w := do(http.MethodPost, "gateway/rules", []byte(`{
+		"name":"试调结果口径核对",
+		"service":"fixture",
+		"method":"GET",
+		"path":"/v1/{action}",
+		"strictQueryKeys":false,
+		"isLimit":false,
+		"enabled":true
+	}`), nil, http.StatusOK)
+	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil || created.ID == "" {
+		t.Fatalf("create rule: %v body=%s", err, w.Body.String())
+	}
+
+	windowStart := time.Now().UTC().Add(-time.Second)
+	cases := []struct {
+		action      string
+		wantStatus  int
+		wantUp      int
+		wantOutcome string
+	}{
+		{"ok", http.StatusOK, http.StatusOK, "success"},
+		{"empty", http.StatusNoContent, http.StatusNoContent, "success"},
+		{"reject", http.StatusUnprocessableEntity, http.StatusUnprocessableEntity, "fail"},
+		{"boom", http.StatusInternalServerError, http.StatusInternalServerError, "fail"},
+		{"redir", http.StatusBadGateway, http.StatusFound, "fail"},
+	}
+	type callDetail struct {
+		ID             string `json:"id"`
+		RuleID         string `json:"ruleId"`
+		RequestPath    string `json:"requestPath"`
+		Status         *int   `json:"status"`
+		UpstreamStatus *int   `json:"upstreamStatus"`
+		ElapsedMs      *int64 `json:"elapsedMs"`
+		Outcome        string `json:"outcome"`
+		ResponseInfo   string `json:"responseInfo"`
+	}
+	for _, tc := range cases {
+		res := do(http.MethodGet, "gateway/invoke/"+created.ID+"?token=query-secret", nil, map[string]string{"action": tc.action}, tc.wantStatus)
+		callID := res.Header().Get(httpx.CanonicalCallIDHeader)
+		if callID == "" || callID != res.Header().Get("X-Relay-Call") {
+			t.Fatalf("%s missing call ID headers: canonical=%q relay=%q", tc.action, callID, res.Header().Get("X-Relay-Call"))
+		}
+		dw := do(http.MethodGet, "gateway/calls/"+callID, nil, nil, http.StatusOK)
+		var detail callDetail
+		if err := json.Unmarshal(dw.Body.Bytes(), &detail); err != nil {
+			t.Fatalf("%s decode call detail: %v", tc.action, err)
+		}
+		if detail.ID != callID || detail.RuleID != created.ID || detail.RequestPath != "/v1/"+tc.action {
+			t.Fatalf("%s unexpected call identity/path: %+v", tc.action, detail)
+		}
+		if detail.Status == nil || *detail.Status != tc.wantStatus || detail.UpstreamStatus == nil || *detail.UpstreamStatus != tc.wantUp {
+			t.Fatalf("%s unexpected status: %+v", tc.action, detail)
+		}
+		if detail.Outcome != tc.wantOutcome || detail.ElapsedMs == nil || detail.ResponseInfo != "HTTP "+strconv.Itoa(tc.wantStatus) {
+			t.Fatalf("%s unexpected outcome/summary: %+v", tc.action, detail)
+		}
+		for _, leaked := range []string{"query-secret", "top-secret-body", "body-secret", "internal-body-secret"} {
+			if strings.Contains(dw.Body.String(), leaked) {
+				t.Fatalf("%s call detail leaked %q: %s", tc.action, leaked, dw.Body.String())
+			}
+		}
+	}
+	windowEnd := time.Now().UTC().Add(time.Second)
+	period := "from=" + url.QueryEscape(windowStart.Format(time.RFC3339Nano)) + "&to=" + url.QueryEscape(windowEnd.Format(time.RFC3339Nano))
+
+	var mon struct {
+		CallCount    int      `json:"callCount"`
+		SuccessCount int      `json:"successCount"`
+		FailureCount int      `json:"failureCount"`
+		ElapsedCount int      `json:"elapsedCount"`
+		AvgElapsedMs *float64 `json:"avgElapsedMs"`
+	}
+	mw := do(http.MethodGet, "gateway/rules/"+created.ID+"/monitor?"+period, nil, nil, http.StatusOK)
+	if err := json.Unmarshal(mw.Body.Bytes(), &mon); err != nil {
+		t.Fatal(err)
+	}
+	if mon.CallCount != 5 || mon.SuccessCount != 2 || mon.FailureCount != 3 || mon.ElapsedCount != 5 || mon.AvgElapsedMs == nil {
+		t.Fatalf("monitor mismatch: %+v", mon)
+	}
+
+	for _, tc := range []struct {
+		query string
+		want  int
+	}{
+		{"ruleId=" + created.ID + "&" + period, 5},
+		{"ruleId=" + created.ID + "&outcome=success&" + period, 2},
+		{"ruleId=" + created.ID + "&outcome=fail&" + period, 3},
+	} {
+		lw := do(http.MethodGet, "gateway/calls?"+tc.query, nil, nil, http.StatusOK)
+		var listed struct {
+			Total int          `json:"total"`
+			Items []callDetail `json:"items"`
+		}
+		if err := json.Unmarshal(lw.Body.Bytes(), &listed); err != nil {
+			t.Fatal(err)
+		}
+		if listed.Total != tc.want || len(listed.Items) != tc.want {
+			t.Fatalf("calls %s got total=%d len=%d want %d", tc.query, listed.Total, len(listed.Items), tc.want)
+		}
 	}
 }

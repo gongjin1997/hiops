@@ -1799,7 +1799,7 @@ func (s *NativeService) finishGatewayCall(ctx context.Context, environment, rule
 	defer tx.Rollback()
 	err = s.runEnvTx(ctx, tx, environment, true, func(_ string) error {
 		statusText := "fail"
-		if delivered {
+		if delivered && code >= 200 && code < 400 {
 			statusText = "success"
 		}
 		summary := "HTTP " + strconv.Itoa(code)
