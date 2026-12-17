@@ -151,6 +151,19 @@ func GetTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, tem
 	return cfg, chkRows.Err()
 }
 
+func normalizeStackScriptStatus(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "approved":
+		return "approved"
+	case "revoked", "disabled":
+		return "revoked"
+	case "draft", "pending_approval":
+		return strings.ToLower(strings.TrimSpace(raw))
+	default:
+		return "unconfirmed"
+	}
+}
+
 func lookupStackScriptStatusTx(ctx context.Context, tx *sql.Tx, app, scriptID string) (status string, name string, err error) {
 	var rawStatus sql.NullString
 	err = tx.QueryRowContext(ctx, `SELECT coalesce(script_name,''), script_status FROM ops_scripts WHERE appid=$1 AND id=$2`, app, scriptID).Scan(&name, &rawStatus)
@@ -160,16 +173,7 @@ func lookupStackScriptStatusTx(ctx context.Context, tx *sql.Tx, app, scriptID st
 	if err != nil {
 		return "", "", err
 	}
-	switch strings.ToLower(strings.TrimSpace(rawStatus.String)) {
-	case "approved":
-		return "approved", name, nil
-	case "revoked", "disabled":
-		return "revoked", name, nil
-	case "draft", "pending_approval":
-		return strings.ToLower(strings.TrimSpace(rawStatus.String)), name, nil
-	default:
-		return "unconfirmed", name, nil
-	}
+	return normalizeStackScriptStatus(rawStatus.String), name, nil
 }
 
 var (
@@ -196,7 +200,15 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, te
 		fe.Add("statusChecks", "堆栈运维命令或状态检查数量超出上限")
 		return contract.StackOpsConfig{}, fe.Err()
 	}
+	if err := contract.LockModelWrites(ctx, tx); err != nil {
+		return contract.StackOpsConfig{}, err
+	}
 	hasScripts := contract.ScriptTableExists(ctx, tx)
+	if hasScripts {
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))`, "basic-script:"+app); err != nil {
+			return contract.StackOpsConfig{}, err
+		}
+	}
 	seenCmd := map[string]bool{}
 	cleanCmds := make([]contract.StackOpsCommand, 0, len(commands))
 	for i, cmd := range commands {

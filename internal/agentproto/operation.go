@@ -299,6 +299,7 @@ type OperationHeartbeatResponse struct {
 type OperationResult struct {
 	Success              bool                `json:"success"`
 	Canceled             bool                `json:"canceled,omitempty"`
+	ExitCode             *int                `json:"exitCode,omitempty"`
 	FileMode             string              `json:"fileMode,omitempty"`
 	FileUser             string              `json:"fileUser,omitempty"`
 	OwnerPrimaryGroup    bool                `json:"ownerPrimaryGroup,omitempty"`
@@ -311,6 +312,13 @@ type OperationResult struct {
 }
 
 func (r OperationResult) Equal(other OperationResult) bool {
+	if (r.ExitCode == nil) != (other.ExitCode == nil) {
+		return false
+	}
+	if r.ExitCode != nil && *r.ExitCode != *other.ExitCode {
+		return false
+	}
+	r.ExitCode, other.ExitCode = nil, nil
 	leftCheck, rightCheck := r.ServiceCheck, other.ServiceCheck
 	if leftCheck == nil && rightCheck != nil || leftCheck != nil && rightCheck == nil {
 		return false

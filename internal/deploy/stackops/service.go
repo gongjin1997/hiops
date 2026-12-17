@@ -43,6 +43,7 @@ type Service struct {
 	AuditPlatformEvent   func(ctx context.Context, project, actor, action, target string) error
 
 	SelectMemberSteps        func(context.Context, *sql.Tx, string, string, string, string, string) (string, map[string][2]string, error)
+	ReadStackSharedParams    func(context.Context, *sql.Tx, string, string, string, string, string, string) (map[string]string, error)
 	GetTemplateStackOpsTx    func(ctx context.Context, tx *sql.Tx, app, templateID, version string) (deploy.StackOpsConfig, error)
 	SaveTemplateStackOpsTx   func(ctx context.Context, tx *sql.Tx, app, templateID, version, actor string, commands []deploy.StackOpsCommand, checks []deploy.StackOpsCheck) (deploy.StackOpsConfig, error)
 	ResolveStackOpsForStack  func(ctx context.Context, tx *sql.Tx, app, stackID string) (map[string]any, deploy.StackOpsConfig, error)

@@ -505,9 +505,12 @@ func (s *Service) runFoundationSaltScript(ctx context.Context, w foundationSaltO
 			combined = "Salt 脚本执行完成"
 		}
 		return s.withFoundationSaltOp(ctx, w, func(tx *sql.Tx, _ salt.SaltTarget) error {
-			return finishFoundationSaltOp(ctx, tx, w, agentproto.OperationResult{
-				Success: true, Message: combined,
-			})
+			out := agentproto.OperationResult{Success: true, Message: combined}
+			if res.RetCode == 0 {
+				rc := 0
+				out.ExitCode = &rc
+			}
+			return finishFoundationSaltOp(ctx, tx, w, out)
 		})
 	default:
 		if combined == "" {
@@ -518,6 +521,9 @@ func (s *Service) runFoundationSaltScript(ctx context.Context, w foundationSaltO
 			if w.requested.IACScript != nil {
 				rc := res.RetCode
 				out.IACScript = &agentproto.IACScriptResult{Digest: w.requested.ScriptDigest, User: w.requested.User, ExitCode: &rc}
+			} else if res.RetCode > 0 && res.RetCode <= 255 {
+				rc := res.RetCode
+				out.ExitCode = &rc
 			}
 			return finishFoundationSaltOp(ctx, tx, w, out)
 		})

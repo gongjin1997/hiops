@@ -123,7 +123,9 @@ func TestBoundStackAccessPostgres(t *testing.T) {
 	}
 	f.expect(t, "PUT", cfgURL, commandOnly, 200)
 	job := f.read(t, newURL)
-	if len(job["commands"].([]any)) != 1 || len(job["statusChecks"].([]any)) != 0 || job["commandExecutionAvailable"] != false {
+	targets, _ := job["commandTargets"].([]any)
+	binding, _ := job["commandBinding"].(string)
+	if len(job["commands"].([]any)) != 1 || len(job["statusChecks"].([]any)) != 0 || job["commandExecutionAvailable"] != true || len(targets) != 2 || len(binding) != 64 || job["checkBinding"] != nil {
 		t.Fatal("only commands")
 	}
 	f.expect(t, "POST", newURL+checkSuffix, "{}", 422)

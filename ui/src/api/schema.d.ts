@@ -602,6 +602,12 @@ export interface CommandResult {
   status: string;
 }
 
+export interface CommandTarget {
+  channel?: "agent" | "salt";
+  hostName?: string;
+  memberId?: string;
+}
+
 export interface ComponentArchive {
   component: ComponentRecord;
   formatVersion: number;
@@ -1103,6 +1109,16 @@ export interface DeployStackCreateRequest {
 
 export interface DeployStackOpsCommandRunRequest {
   confirmEnvironment?: string;
+  expectedBinding?: string;
+}
+
+export interface DeployStackOpsCommandRunResponse {
+  commandBinding?: string;
+  commandName?: string;
+  jobId?: string;
+  receipt?: StackCommandReceipt;
+  receipts?: StackCommandReceipt[];
+  stackId?: string;
 }
 
 export interface DeployStackOpsSaveRequest {
@@ -3347,14 +3363,36 @@ export interface StackCommandJob {
   channel?: string;
   commandId?: string;
   commandName?: string;
+  exitCode?: number;
   finishedAt?: string;
   hostName?: string;
   jobId?: string;
   stackId?: string;
   status?: string;
   targetId?: string;
+  targets?: StackCommandJobTarget[];
   templateId?: string;
   templateVersion?: string;
+}
+
+export interface StackCommandJobTarget {
+  channel?: "agent" | "salt";
+  diagnostic?: string;
+  exitCode?: number;
+  finishedAt?: string;
+  hostName?: string;
+  memberId?: string;
+  status?: "queued" | "running" | "success" | "fail" | "canceled" | "timeout" | "unknown";
+  targetId?: string;
+}
+
+export interface StackCommandReceipt {
+  channel?: "agent" | "salt";
+  hostName?: string;
+  jobId?: string;
+  memberId?: string;
+  status?: string;
+  targetId?: string;
 }
 
 export interface StackOpsCheck {
