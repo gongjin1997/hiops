@@ -1,7 +1,7 @@
 // 交付管理纯辅助函数：状态色板、步骤树转换与导航、层级排序、规格数值单位解析、规则变量校验（零 UI 依赖）。
 import type { StepState, StepTreeItem } from "@/components/StepTree/StepTree";
 import { msg } from "@/i18n";
-import { statusOf, type Tone } from "@/lib/status";
+import { labelOf, statusOf, type Tone } from "@/lib/status";
 import type { AcceptanceReport, DeliveryProject, PlanItem } from "./api";
 
 export interface RawStepNode {
@@ -15,93 +15,6 @@ export interface RawStepNode {
   gateSatisfied: boolean;
   gateReason?: string;
   children?: RawStepNode[];
-}
-
-export function projectStatusTone(status: string): Tone {
-  switch (status) {
-    case "accepted":
-      return "success";
-    case "running":
-    case "verifying":
-      return "processing";
-    case "stopped":
-    case "pending_acceptance":
-      return "warning";
-    case "failed":
-    case "verify_failed":
-      return "error";
-    default:
-      return "neutral";
-  }
-}
-
-export function execStatusTone(status: string): Tone {
-  switch (status) {
-    case "success":
-    case "waived":
-      return "success";
-    case "held":
-    case "pending_manual_confirm":
-      return "warning";
-    default:
-      return statusOf("execution", status).tone;
-  }
-}
-
-export function checkStatusTone(status: string): Tone {
-  switch (status) {
-    case "passed":
-      return "success";
-    case "running":
-      return "processing";
-    case "warning":
-    case "unconfigured":
-      return "warning";
-    case "failed":
-      return "error";
-    default:
-      return "neutral";
-  }
-}
-
-export function precheckStatusTone(status: string): Tone {
-  switch (status) {
-    case "passed":
-    case "waived":
-      return "success";
-    case "warning":
-      return "warning";
-    case "failed":
-      return "error";
-    default:
-      return "neutral";
-  }
-}
-
-export function certStatusTone(status: string): Tone {
-  switch (status) {
-    case "ok":
-      return "success";
-    case "expiring_soon":
-      return "warning";
-    case "expired":
-      return "error";
-    default:
-      return "neutral";
-  }
-}
-
-export function diffActionTone(action: string): Tone {
-  switch (action) {
-    case "added":
-      return "success";
-    case "changed":
-      return "warning";
-    case "removed":
-      return "error";
-    default:
-      return "neutral";
-  }
 }
 
 export function mapStepState(status: string): StepState {
@@ -386,7 +299,7 @@ export function planRows(project: DeliveryProject) {
     let status = item.executionStatus;
     if (item.action === "skip") status = skippedDB || missingService ? "skipped" : "unchanged";
     const label = status === "unchanged" ? run.action.skip : run.exec[status] ?? statusOf("execution", status).label;
-    const actionLabel = item.action === "skip" && status === "skipped" ? msg.delivery.detail.actions.skip : run.action[item.action] ?? item.action;
+    const actionLabel = item.action === "skip" && status === "skipped" ? msg.delivery.detail.actions.skip : labelOf(run.action, item.action, "delivery.action");
     const remark = planItemRemark(item);
     const source = item.action === "remove"
       ? run.removeSource(item.fromVersion || msg.common.empty, item.scriptName, status === "pending" || status === "pending_manual_confirm")
@@ -394,7 +307,7 @@ export function planRows(project: DeliveryProject) {
     const target = missingService ? undefined : item.targetKey;
     const targetVersion = item.action === "remove" || missingService ? undefined : item.toVersion;
     const hexState = executionHexStates[status] ?? status;
-    return { ...item, actionLabel, target, targetVersion, status, label, tone: execStatusTone(status), hexState, source, remark };
+    return { ...item, actionLabel, target, targetVersion, status, label, tone: status === "unchanged" ? "neutral" as const : statusOf("execution", status).tone, hexState, source, remark };
   });
 }
 

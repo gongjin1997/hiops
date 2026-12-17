@@ -61,6 +61,11 @@ describe("statusOf 与 labelOf（W08 / DESIGN.md 5.11）", () => {
 
     expect(labelOf(map, "constructor", "ops.scriptType")).toBe("constructor");
     expect(warn).toHaveBeenCalledTimes(2);
+
+    // 交付台账对象形态含 database/external/k8s，避免 UI 透出英文原码
+    expect(labelOf(msg.delivery.catalog.kind, "database", "delivery.targetKind")).toBe("数据库");
+    expect(labelOf(msg.delivery.catalog.kind, "external", "delivery.targetKind")).toBe("外部");
+    expect(labelOf(msg.delivery.catalog.kind, "k8s", "delivery.targetKind")).toBe("容器");
   });
 
   it("statusOptions 按字典生成筛选选项，isTerminal 正确区分终态与等待人工状态", () => {

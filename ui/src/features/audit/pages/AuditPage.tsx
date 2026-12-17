@@ -1,6 +1,5 @@
 // 环境审计日志（docs/design/页面设计.md 7.10、7.16，P1）：环境内全部业务写操作审计，游标翻页、只读、敏感字段服务端脱敏、展示签名校验状态。
 import { useMemo, useState } from "react";
-import { useSearchParams } from "react-router";
 import { Button, Flex } from "antd";
 import { useMe, useNavigation, useSiteTimezone } from "@/lib/auth";
 import { isApiError } from "@/lib/request/errors";
@@ -10,7 +9,7 @@ import L from "../messages.json";
 import { msg } from "@/i18n";
 import { CodeViewer } from "@/components/Code/Code";
 import { useRequiredEnvId } from "@/lib/env";
-import { useCursorPager, useListState } from "@/lib/list";
+import { useCursorPager, useListState, useWindowQuery } from "@/lib/list";
 import { labelOf, statusOptions } from "@/lib/status";
 import { formatAuditAction, formatAuditActor, formatAuditObject, formatAuditResourceType, isLongAuditId } from "@/lib/audit/format";
 import { identity, useEnvAuditLogs, type EnvAuditEntry, type Scope } from "../api";
@@ -46,7 +45,6 @@ function AuditScope({ scope }: { scope: Scope }) {
 type Props = { scope: Scope; zone: string; generation: number; list: ReturnType<typeof useListState>; reload: () => void; revoke: () => void };
 
 function Results({ list, scope, zone, generation, reload, revoke }: Props) {
-  const [params, setParams] = useSearchParams();
   const { range, from, to, ...fields } = list.filters;
   const relative = range !== "custom" && (!!range || !(from || to));
   // 首次读取冻结相对时间。游标链接同时记录边界，刷新和换条件再建立新范围。
@@ -57,18 +55,7 @@ function Results({ list, scope, zone, generation, reload, revoke }: Props) {
     return { from: start, to: new Date().toJSON() };
   });
   const query = { q: list.q || undefined, ...fields, ...window };
-  const change = (changes: Record<string, string | undefined>, paging = false) => {
-    const next = new URLSearchParams(params);
-    if (!paging) {
-      next.delete("before");
-      if (relative) { next.delete("from"); next.delete("to"); }
-    }
-    for (const [name, value] of Object.entries(changes)) {
-      if (value) next.set(name, value);
-      else next.delete(name);
-    }
-    setParams(next, { replace: true });
-  };
+  const change = useWindowQuery(relative);
   const logs = useEnvAuditLogs(scope, query, list.before, generation);
   const data = logs.error || logs.isFetching ? undefined : logs.data;
   const next = data?.next;

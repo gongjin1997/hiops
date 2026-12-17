@@ -71,7 +71,7 @@ export function EnvironmentsPage() {
         const cls = normalizeEnvClass(r.class);
         return (
           <StatusTag tone={ENV_CLASS_TONE[cls]} icon={false}>
-            {E.classes[cls] ?? r.class}
+            {labelOf(E.classes, cls, "admin.envClass")}
           </StatusTag>
         );
       },

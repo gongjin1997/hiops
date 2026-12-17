@@ -19,10 +19,10 @@ import L from "../planMessages.json";
 import { ProjectStepBody } from "../sections/ProjectStepBody";
 import {
   awaitingManualRemoval, findStepNode, flattenStepTree, leafStepKeys, neighborSteps,
-  planRows, projectAllows, projectPrechecks, projectReadOnly, projectStatusTone,
+  planRows, projectAllows, projectPrechecks, projectReadOnly,
 } from "../util";
 import s from "../delivery.module.css";
-import { ConfirmProvider, ErrorState, FormModal, Mono, Notice, ObjectSummary, PageLoading, Panel, Person, SplitPanel, StatusDot, Time, useConfirm } from "@/foundation";
+import { ConfirmProvider, ErrorState, FormModal, Mono, Notice, ObjectSummary, PageLoading, Panel, Person, SplitPanel, Status, StatusDot, Time, useConfirm } from "@/foundation";
 
 const D = msg.delivery;
 const DT = D.detail;
@@ -268,7 +268,7 @@ function ProjectWorkspace({ env, id, step, item }: { env: string; id: string; st
             meta={
               <Flex wrap align="center" gap={4}>
                 <Tag>{D.scenario[project.scenario] ?? project.scenarioLabel}</Tag>
-                <StatusDot tone={projectStatusTone(project.status)}>{D.status[project.status] ?? project.status}</StatusDot>
+                <Status domain="project" value={project.status} />
               </Flex>
             }
             facts={[

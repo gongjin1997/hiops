@@ -22,9 +22,10 @@ import {
   type LiveInventoryEntry,
   type ServiceSpec,
 } from "../api";
-import { checkStatusTone, tierOrder } from "../util";
+import { labelOf } from "@/lib/status";
+import { tierOrder } from "../util";
 import s from "../delivery.module.css";
-import { CopyText, DataTable, DescriptionList, EmptyState, ErrorState, Mono, PageLoading, Panel, RowActions, SideList, SplitPanel, StatusDot, StatusTag, Time, useConfirm, type Column, type SideGroup } from "@/foundation";
+import { CopyText, DataTable, DescriptionList, EmptyState, ErrorState, Mono, PageLoading, Panel, RowActions, SideList, SplitPanel, Status, StatusTag, Time, useConfirm, type Column, type SideGroup } from "@/foundation";
 
 const C = msg.delivery.catalog;
 const V = msg.delivery.versions;
@@ -92,8 +93,8 @@ export function ServiceCatalogPage() {
 
   const checkCols: Column<CheckSpec>[] = [
     { key: "n", title: C.checkCols.name, dataIndex: "name" },
-    { key: "k", title: C.checkCols.kind, width: 100, render: (_, r) => <Tag>{C.checkKind[r.kind] ?? r.kind}</Tag> },
-    { key: "ex", title: C.checkCols.execution, width: 96, render: (_, r) => C.execution[r.execution] ?? r.execution },
+    { key: "k", title: C.checkCols.kind, width: 100, render: (_, r) => <Tag>{labelOf(C.checkKind, r.kind, "delivery.checkKind")}</Tag> },
+    { key: "ex", title: C.checkCols.execution, width: 96, render: (_, r) => labelOf(C.execution, r.execution, "delivery.checkExec") },
     { key: "t", title: C.checkCols.target, render: (_, r) => <Mono>{r.target}</Mono> },
     { key: "exp", title: C.checkCols.expect, width: 120, render: (_, r) => (r.expectedCode ? <Mono>{String(r.expectedCode)}</Mono> : r.expectedContent || msg.common.empty) },
     {
@@ -106,7 +107,7 @@ export function ServiceCatalogPage() {
 
   const instCols: Column<LiveInventoryEntry>[] = [
     { key: "tgt", title: C.instanceCols.target, render: (_, r) => <Mono>{r.targetKey}</Mono> },
-    { key: "kind", title: C.instanceCols.kind, width: 80, render: (_, r) => <Tag>{C.kind[r.targetKind] ?? r.targetKind}</Tag> },
+    { key: "kind", title: C.instanceCols.kind, width: 80, render: (_, r) => <Tag>{labelOf(C.kind, r.targetKind, "delivery.targetKind")}</Tag> },
     { key: "ver", title: C.instanceCols.version, width: 108, render: (_, r) => <Mono>{r.version}</Mono> },
     { key: "tpl", title: C.instanceCols.template, width: 132, render: (_, r) => (r.templateRef ? <Mono>{r.templateRef}</Mono> : msg.common.empty) },
     { key: "art", title: C.instanceCols.artifact, width: 150, render: (_, r) => <CopyText value={r.artifactDigest} /> },
@@ -116,7 +117,7 @@ export function ServiceCatalogPage() {
       width: 140,
       render: (_, r) =>
         r.lastCheckStatus ? (
-          <StatusDot tone={checkStatusTone(r.lastCheckStatus)}>{msg.delivery.run.check[r.lastCheckStatus] ?? r.lastCheckStatus}</StatusDot>
+          <Status domain="check" value={r.lastCheckStatus} />
         ) : (
           <Time value={r.lastCheckAt} />
         ),
@@ -127,14 +128,14 @@ export function ServiceCatalogPage() {
       width: 170,
       render: (_, r) => (
         <Flex wrap align="center" gap={8}>
-          <StatusDot tone={r.sourceStatus === "verified" ? "success" : "warning"}>{C.source[r.sourceStatus] ?? r.sourceStatus}</StatusDot>
+          <Status domain="sourceVerification" value={r.sourceStatus} />
           {(r.externalChanges ?? 0) > 0 && (
             <Tooltip
               title={
                 <Flex vertical gap={4}>
                   {(r.recentExternalEvents ?? []).slice(0, 3).map((ev) => (
                     <span key={ev.id}>
-                      {C.externalEventLine(C.externalSource[ev.sourceKind] ?? ev.sourceKind, formatTime(ev.at), ev.actor || msg.common.empty)}
+                      {C.externalEventLine(labelOf(C.externalSource, ev.sourceKind, "delivery.externalSource"), formatTime(ev.at), ev.actor || msg.common.empty)}
                     </span>
                   ))}
                 </Flex>
@@ -245,7 +246,7 @@ export function ServiceCatalogPage() {
                     { label: C.facts.name, value: activeSpec.name },
                     { label: C.facts.app, value: <Mono>{activeSpec.app}</Mono> },
                     { label: C.facts.tier, value: <Tag>{activeSpec.tier}</Tag> },
-                    ...(activeSpec.deployMode !== "container" || showContainer ? [{ label: C.facts.mode, value: V.mode[activeSpec.deployMode] ?? activeSpec.deployMode }] : []),
+                    ...(activeSpec.deployMode !== "container" || showContainer ? [{ label: C.facts.mode, value: labelOf(V.mode, activeSpec.deployMode, "delivery.deployMode") }] : []),
                     { label: C.facts.template, value: activeSpec.templateRef ? <Mono>{activeSpec.templateRef}</Mono> : msg.common.empty },
                     { label: C.facts.replicas, value: String(activeSpec.defaultReplicas) },
                     { label: C.facts.timeout, value: C.seconds(activeSpec.deployTimeoutSeconds) },

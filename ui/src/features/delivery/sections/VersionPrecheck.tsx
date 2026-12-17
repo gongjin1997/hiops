@@ -8,9 +8,10 @@ import { errorText } from "@/lib/query/action";
 import { isApiError } from "@/lib/request/errors";
 import { deliveryKeys, runSitePrecheck, useLatestPrecheck, waivePrecheckItem, type PrecheckItem } from "../api";
 import { commandError, rejectedCommand } from "../projectActions";
-import { isPrecheckWaivable, precheckStatusTone } from "../util";
+import { labelOf } from "@/lib/status";
+import { isPrecheckWaivable } from "../util";
 import s from "../delivery.module.css";
-import { DataTable, EmptyState, ErrorState, Mono, Notice, ReasonModal, RowActions, SectionTitle, StatusDot, Time } from "@/foundation";
+import { DataTable, EmptyState, ErrorState, Mono, Notice, ReasonModal, RowActions, SectionTitle, Status, StatusDot, Time } from "@/foundation";
 
 const D = msg.delivery;
 
@@ -85,7 +86,7 @@ export function VersionPrecheck({ env, projectId, versionId, label, blocked, can
   const hexGroups = useMemo<HexGroup[]>(() => {
     const map = new Map<string, HexGroup>();
     for (const it of items) {
-      const cat = D.precheck.category[it.category] ?? it.category;
+      const cat = labelOf(D.precheck.category, it.category, "delivery.precheckCategory");
       const g = map.get(cat) ?? { key: it.category, name: cat, items: [] };
       const st = it.status === "passed" || it.status === "waived" ? "ok" : it.status === "warning" ? "warn" : it.status === "failed" ? "err" : "idle";
       g.items.push({ id: it.id, state: st, name: it.targetHost || it.serviceName || it.checkName, why: it.message });
@@ -156,12 +157,12 @@ export function VersionPrecheck({ env, projectId, versionId, label, blocked, can
             // 步骤里的结果表没有列设置：默认列在 1280 宽的右栏里放得下，单元格单行；检查时间写在上方的“上次检查”里
             { key: "host", title: D.precheck.cols.host, width: 128, render: (_, r) => (r.targetHost ? <span title={r.targetHost}><Mono>{r.targetHost}</Mono></span> : msg.common.empty) },
             { key: "svc", title: D.precheck.cols.service, width: 104, render: (_, r) => r.serviceName || msg.common.empty },
-            { key: "cat", title: D.precheck.cols.category, width: 104, render: (_, r) => D.precheck.category[r.category] ?? r.category },
+            { key: "cat", title: D.precheck.cols.category, width: 104, render: (_, r) => labelOf(D.precheck.category, r.category, "delivery.precheckCategory") },
             {
               key: "st",
               title: D.precheck.cols.status,
               width: 88,
-              render: (_, r) => <StatusDot tone={precheckStatusTone(r.status)}>{D.precheck.status[r.status] ?? r.status}</StatusDot>,
+              render: (_, r) => <Status domain="precheck" value={r.status} />,
             },
             { key: "msg", title: D.precheck.cols.message, render: (_, r) => (r.message ? <span title={r.message}>{r.message}</span> : msg.common.empty) },
             {
