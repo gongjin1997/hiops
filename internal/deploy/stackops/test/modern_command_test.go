@@ -3,11 +3,14 @@ package stackops_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -16,6 +19,8 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/deploy/contract"
+	"hiops/internal/deploy/stack"
 	"hiops/internal/deploy/stackops"
 	"hiops/internal/exec"
 	"hiops/internal/ops"
@@ -336,14 +341,24 @@ func TestModernStackCommandInputValidationSaltAndAuthPostgres(t *testing.T) {
 		f.expect(t, "POST", modernRunURL, conflictBody, 409)
 	}
 
-	// 3. Execution user & script rules -> 422.
+	// 3. Execution user & script rules: stale expectedBinding -> 409; refreshed binding -> 422.
+	freshRunBody := func() string {
+		b := f.read(t, newURL)["commandBinding"].(string)
+		if b == binding {
+			t.Fatalf("expected commandBinding to drift from %s after command config mutation", binding)
+		}
+		return fmt.Sprintf(`{"expectedBinding":%q}`, b)
+	}
 	seed(t, f.db, "UPDATE deploy_template_stack_commands SET exec_user='' WHERE id='cmd-modern-1'")
-	f.expect(t, "POST", modernRunURL, validBody, 422)
+	f.expect(t, "POST", modernRunURL, validBody, 409)
+	f.expect(t, "POST", modernRunURL, freshRunBody(), 422)
 	seed(t, f.db, "UPDATE deploy_template_stack_commands SET exec_user='wronguser' WHERE id='cmd-modern-1'")
-	f.expect(t, "POST", modernRunURL, validBody, 422)
+	f.expect(t, "POST", modernRunURL, validBody, 409)
+	f.expect(t, "POST", modernRunURL, freshRunBody(), 422)
 	seed(t, f.db, "UPDATE deploy_template_stack_commands SET exec_user='runner' WHERE id='cmd-modern-1'")
 
-	// 4. Forbidden legacy per-host placeholders, sensitive params, host params, undeclared params, malformed expr, param_rules mismatch -> 422.
+	// 4. Forbidden legacy per-host placeholders, sensitive params, host params, undeclared params, malformed expr, param_rules mismatch:
+	//    stale expectedBinding -> 409; refreshed binding -> 422.
 	for _, badMapping := range []string{
 		`{"zone":"${hostName}","fixed":"steady","sid":"${stackId}"}`,
 		`{"zone":"${hostIp}","fixed":"steady","sid":"${stackId}"}`,
@@ -359,7 +374,8 @@ func TestModernStackCommandInputValidationSaltAndAuthPostgres(t *testing.T) {
 		`{"zone":"staging-1","fixed":"steady","sid":"${stackId}","extra":"1"}`,
 	} {
 		seed(t, f.db, "UPDATE deploy_template_stack_commands SET param_mappings=$1::jsonb WHERE id='cmd-modern-1'", badMapping)
-		f.expect(t, "POST", modernRunURL, validBody, 422)
+		f.expect(t, "POST", modernRunURL, validBody, 409)
+		f.expect(t, "POST", modernRunURL, freshRunBody(), 422)
 	}
 	seed(t, f.db, `UPDATE deploy_template_stack_commands SET param_mappings='{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"}'::jsonb WHERE id='cmd-modern-1'`)
 
@@ -741,6 +757,356 @@ func TestModernStackCommandDualRealGoAgentEndToEndPostgres(t *testing.T) {
 	if err := json.Unmarshal(storedReceipt, &parsed); err != nil || !parsed.Success || parsed.ExitCode != nil {
 		t.Fatalf("old agent stored receipt must keep ExitCode=nil: %s", string(storedReceipt))
 	}
+}
+
+func TestModernStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) {
+	f := modernCommandFixture(t, 60)
+	var expWork struct {
+		user, zone, digest, scriptType string
+		timeout                        int
+	}
+	f.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, app, actor, job, kind string, in ops.BasicJobInput, work agentproto.OperationWork, allowSalt bool) ([]exec.Receipt, error) {
+		if env != "main" || app != "app-demo" || kind != "runscript" || allowSalt {
+			return nil, fmt.Errorf("unexpected dispatch args: env=%s app=%s kind=%s allowSalt=%v", env, app, kind, allowSalt)
+		}
+		if len(in.Servers) != 2 || in.Servers[0].HostName != "host-1" || in.Servers[1].HostName != "host-2" {
+			return nil, fmt.Errorf("unexpected servers: %+v", in.Servers)
+		}
+		if work.User != expWork.user || work.Timeout != expWork.timeout || work.ScriptDigest != expWork.digest ||
+			work.ScriptType != expWork.scriptType || work.Parameters["zone"] != expWork.zone ||
+			work.Parameters["fixed"] != "steady" || work.Parameters["sid"] != "stack-new" {
+			return nil, fmt.Errorf("dispatched work mismatch: got=%+v want=%+v", work, expWork)
+		}
+		f.calls.Add(1)
+		taskID := "task-" + job
+		if _, err := tx.ExecContext(ctx, "INSERT INTO ops_tasks VALUES($1,$2,'runscript')", taskID, job); err != nil {
+			return nil, err
+		}
+		receipts := make([]exec.Receipt, len(in.Servers))
+		for i, srv := range in.Servers {
+			nodeID := fmt.Sprintf("node-%d", i+1)
+			targetID := fmt.Sprintf("mtgt-%s-%d", job, i+1)
+			if _, err := tx.ExecContext(ctx, "INSERT INTO ops_task_hosts VALUES($1,$2)", taskID, srv.HostName); err != nil {
+				return nil, err
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,transport,status)
+				VALUES($1,$2,$3,$4,$5,$6,'site','fixture','agent','queued')`, targetID, job, taskID, nodeID, srv.HostName, srv.Address); err != nil {
+				return nil, err
+			}
+			receipts[i] = exec.Receipt{
+				JobID: job, TargetID: targetID, HostID: nodeID,
+				HostName: srv.HostName, Address: srv.Address,
+				Channel: exec.ChannelAgent, Status: "queued",
+				Message: "PRIVATE_MARK", Outputs: map[string]string{"private": "PRIVATE_MARK"},
+			}
+		}
+		return receipts, nil
+	}
+
+	altContent := "#!/bin/sh\necho alt-script-v1\n"
+	altSum := sha256.Sum256([]byte(altContent))
+	altDigest := hex.EncodeToString(altSum[:])
+
+	user2Content := "#!/bin/sh\necho runner2-script-v1\n"
+	user2Sum := sha256.Sum256([]byte(user2Content))
+	user2Digest := hex.EncodeToString(user2Sum[:])
+
+	seed(t, f.db, `INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,script_status,execute_user,param_rules,registry_revision)
+		VALUES
+		('script-alt','app-demo','alt','shell',$1,$2,'approved','runner','{"zone":"[a-z0-9-]+","fixed":"steady","sid":"[a-z0-9-]+"}'::jsonb,8),
+		('script-runner2','app-demo','runner2','shell',$3,$4,'approved','runner2','{"zone":"[a-z0-9-]+","fixed":"steady","sid":"[a-z0-9-]+"}'::jsonb,9)`,
+		altContent, altDigest, user2Content, user2Digest)
+
+	queuedCount := func() int {
+		var n int
+		if err := f.db.QueryRow(`SELECT (SELECT count(*) FROM ops_jobs WHERE created_by='operator')+
+			(SELECT count(*) FROM ops_basic_jobs WHERE requester='operator')+
+			(SELECT count(*) FROM ops_basic_targets WHERE id LIKE 'mtgt-%')+
+			(SELECT count(*) FROM ops_job_logs)`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	finishJob := func(receipts []any) {
+		for _, r := range receipts {
+			tid := r.(map[string]any)["targetId"].(string)
+			f.finishTarget(t, tid, "success", `{"success":true,"exitCode":0}`)
+		}
+	}
+
+	view0 := f.read(t, newURL)
+	bind0 := view0["commandBinding"].(string)
+
+	// 1. Saving ONLY statusChecks via PUT /stack-ops WITHOUT passing command IDs rewrites row UUIDs and updated_at,
+	//    but MUST keep commandBinding byte-for-byte identical while changing checkBinding.
+	f.expect(t, "PUT", cfgURL, `{"templateVersion":"v1","commands":[{"commandName":"restart","scriptId":"script-demo","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":60,"execUser":"runner"}],"statusChecks":[{"name":"A TCP","checkType":"tcp","timeoutSeconds":5,"config":{"host":"localhost","port":8123}}]}`, 200)
+	viewChk1 := f.read(t, newURL)
+	chkBind1 := viewChk1["checkBinding"].(string)
+	if viewChk1["commandBinding"] != bind0 || chkBind1 == "" || chkBind1 == bind0 {
+		t.Fatalf("statusChecks-only save must preserve commandBinding despite regenerated row ID/timestamp: before=%s after=%v chk=%s", bind0, viewChk1["commandBinding"], chkBind1)
+	}
+	f.expect(t, "PUT", cfgURL, `{"templateVersion":"v1","commands":[{"commandName":"restart","scriptId":"script-demo","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":60,"execUser":"runner"}],"statusChecks":[{"name":"A TCP","checkType":"tcp","timeoutSeconds":10,"config":{"host":"localhost","port":8124}}]}`, 200)
+	viewChk2 := f.read(t, newURL)
+	if viewChk2["commandBinding"] != bind0 || viewChk2["checkBinding"] == chkBind1 {
+		t.Fatalf("second statusChecks-only edit must change checkBinding only: cmdBefore=%s cmdAfter=%v chk1=%s chk2=%v", bind0, viewChk2["commandBinding"], chkBind1, viewChk2["checkBinding"])
+	}
+
+	// 2. Semantic replacement of the same command ("restart") on the SAME template version v1 via PUT /stack-ops:
+	//    scriptId, execUser, paramMappings, timeoutSeconds, and sibling command list.
+	//    Every change MUST alter commandBinding, reject stale expectedBinding with 409 + ZERO enqueued rows,
+	//    and succeed with exact new parameters/script/account/timeout only after refreshing expectedBinding.
+	semanticCases := []struct {
+		name        string
+		putBody     string
+		wantDigest  string
+		wantUser    string
+		wantZone    string
+		wantTimeout int
+	}{
+		{
+			name:        "replace-scriptId",
+			putBody:     `{"templateVersion":"v1","commands":[{"commandName":"restart","scriptId":"script-alt","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":60,"execUser":"runner"}],"statusChecks":[]}`,
+			wantDigest:  altDigest,
+			wantUser:    "runner",
+			wantZone:    "staging-1",
+			wantTimeout: 60,
+		},
+		{
+			name:        "change-execUser",
+			putBody:     `{"templateVersion":"v1","commands":[{"commandName":"restart","scriptId":"script-runner2","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":60,"execUser":"runner2"}],"statusChecks":[]}`,
+			wantDigest:  user2Digest,
+			wantUser:    "runner2",
+			wantZone:    "staging-1",
+			wantTimeout: 60,
+		},
+		{
+			name:        "change-paramMappings",
+			putBody:     `{"templateVersion":"v1","commands":[{"commandName":"restart","scriptId":"script-runner2","paramMappings":{"zone":"fixed-zone-2","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":60,"execUser":"runner2"}],"statusChecks":[]}`,
+			wantDigest:  user2Digest,
+			wantUser:    "runner2",
+			wantZone:    "fixed-zone-2",
+			wantTimeout: 60,
+		},
+		{
+			name:        "change-timeoutSeconds",
+			putBody:     `{"templateVersion":"v1","commands":[{"commandName":"restart","scriptId":"script-runner2","paramMappings":{"zone":"fixed-zone-2","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":120,"execUser":"runner2"}],"statusChecks":[]}`,
+			wantDigest:  user2Digest,
+			wantUser:    "runner2",
+			wantZone:    "fixed-zone-2",
+			wantTimeout: 120,
+		},
+		{
+			name:        "add-sibling-command",
+			putBody:     `{"templateVersion":"v1","commands":[{"commandName":"restart","scriptId":"script-runner2","paramMappings":{"zone":"fixed-zone-2","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":120,"execUser":"runner2"},{"commandName":"reload","scriptId":"script-alt","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":45,"execUser":"runner"}],"statusChecks":[]}`,
+			wantDigest:  user2Digest,
+			wantUser:    "runner2",
+			wantZone:    "fixed-zone-2",
+			wantTimeout: 120,
+		},
+	}
+
+	prevBind := bind0
+	for _, tc := range semanticCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f.expect(t, "PUT", cfgURL, tc.putBody, 200)
+			curBind := f.read(t, newURL)["commandBinding"].(string)
+			if len(curBind) != 64 || curBind == prevBind {
+				t.Fatalf("%s: commandBinding did not change after drift: prev=%s cur=%s", tc.name, prevBind, curBind)
+			}
+			beforeRows := queuedCount()
+			beforeCalls := f.calls.Load()
+			// Stale confirmation MUST fail 409 with zero enqueued rows.
+			f.expect(t, "POST", modernRunURL, fmt.Sprintf(`{"expectedBinding":%q}`, prevBind), 409)
+			if queuedCount() != beforeRows || f.calls.Load() != beforeCalls {
+				t.Fatalf("%s: stale expectedBinding enqueued rows or dispatched", tc.name)
+			}
+			// Refreshed binding succeeds and persists exact new script digest, execUser, mapping, and timeout.
+			expWork.user = tc.wantUser
+			expWork.zone = tc.wantZone
+			expWork.digest = tc.wantDigest
+			expWork.scriptType = "shell"
+			expWork.timeout = tc.wantTimeout
+			ack := f.expect(t, "POST", modernRunURL, fmt.Sprintf(`{"expectedBinding":%q}`, curBind), 200)
+			jobID := ack["jobId"].(string)
+			var gotDigest, gotUser, gotZone string
+			var gotTimeout int
+			if err := f.db.QueryRow(`SELECT j.digest, j.parameters->>'user', j.parameters#>>'{parameters,zone}', o.timeout
+				FROM ops_jobs o JOIN ops_basic_jobs j ON j.job=o.job_oid WHERE j.job=$1`, jobID).
+				Scan(&gotDigest, &gotUser, &gotZone, &gotTimeout); err != nil {
+				t.Fatal(err)
+			}
+			if gotDigest != tc.wantDigest || gotUser != tc.wantUser || gotZone != tc.wantZone || gotTimeout != tc.wantTimeout {
+				t.Fatalf("%s persisted mismatch: digest=%s user=%s zone=%s timeout=%d", tc.name, gotDigest, gotUser, gotZone, gotTimeout)
+			}
+			finishJob(ack["receipts"].([]any))
+			if jv := f.read(t, modernJobsURL+jobID); jv["status"] != "success" {
+				t.Fatalf("%s job readback unexpected: %+v", tc.name, jv)
+			}
+			prevBind = curBind
+		})
+	}
+
+	// 3. Direct ops_scripts registration drift on the same scriptId (WITHOUT touching deploy_template_stack_commands):
+	//    content+sha256+registry_revision, type, execute_user, param_rules, and script revocation.
+	v2Content := "#!/bin/sh\necho runner2-script-v2\n"
+	v2Sum := sha256.Sum256([]byte(v2Content))
+	v2Digest := hex.EncodeToString(v2Sum[:])
+	seed(t, f.db, `UPDATE ops_scripts SET content=$1, sha256=$2, registry_revision=10 WHERE id='script-runner2'`, v2Content, v2Digest)
+	bindAfterScriptV2 := f.read(t, newURL)["commandBinding"].(string)
+	if bindAfterScriptV2 == prevBind {
+		t.Fatal("commandBinding did not change after ops_scripts content/revision update")
+	}
+	beforeRows := queuedCount()
+	f.expect(t, "POST", modernRunURL, fmt.Sprintf(`{"expectedBinding":%q}`, prevBind), 409)
+	if queuedCount() != beforeRows {
+		t.Fatal("stale binding after script update enqueued rows")
+	}
+	expWork.user = "runner2"
+	expWork.zone = "fixed-zone-2"
+	expWork.digest = v2Digest
+	expWork.scriptType = "shell"
+	expWork.timeout = 120
+	ackV2 := f.expect(t, "POST", modernRunURL, fmt.Sprintf(`{"expectedBinding":%q}`, bindAfterScriptV2), 200)
+	var dispatchedDigest string
+	if err := f.db.QueryRow(`SELECT digest FROM ops_basic_jobs WHERE job=$1`, ackV2["jobId"].(string)).Scan(&dispatchedDigest); err != nil || dispatchedDigest != v2Digest {
+		t.Fatalf("expected updated script digest %s, got %s err=%v", v2Digest, dispatchedDigest, err)
+	}
+	finishJob(ackV2["receipts"].([]any))
+	prevBind = bindAfterScriptV2
+
+	// Changing script type / param_rules / execute_user / revoking script each change commandBinding -> old binding 409.
+	for _, scriptDrift := range []struct {
+		name      string
+		sql       string
+		afterCode int
+	}{
+		{"script-type-drift", `UPDATE ops_scripts SET type='python', registry_revision=11 WHERE id='script-runner2'`, 200},
+		{"script-param-rules-drift", `UPDATE ops_scripts SET param_rules='{"zone":"only-new","fixed":"steady","sid":"[a-z0-9-]+"}'::jsonb, registry_revision=12 WHERE id='script-runner2'`, 422},
+		{"script-exec-user-drift", `UPDATE ops_scripts SET execute_user='runner3', registry_revision=13 WHERE id='script-runner2'`, 422},
+		{"script-revoked", `UPDATE ops_scripts SET script_status='revoked', registry_revision=14 WHERE id='script-runner2'`, 422},
+	} {
+		t.Run(scriptDrift.name, func(t *testing.T) {
+			seed(t, f.db, scriptDrift.sql)
+			driftedBind := f.read(t, newURL)["commandBinding"].(string)
+			if driftedBind == prevBind {
+				t.Fatalf("%s: commandBinding did not change", scriptDrift.name)
+			}
+			rowsBefore := queuedCount()
+			f.expect(t, "POST", modernRunURL, fmt.Sprintf(`{"expectedBinding":%q}`, prevBind), 409)
+			if queuedCount() != rowsBefore {
+				t.Fatalf("%s: stale binding enqueued rows", scriptDrift.name)
+			}
+			if scriptDrift.afterCode == 200 {
+				expWork.scriptType = "python"
+			}
+			resp := f.expect(t, "POST", modernRunURL, fmt.Sprintf(`{"expectedBinding":%q}`, driftedBind), scriptDrift.afterCode)
+			if scriptDrift.afterCode == 200 {
+				finishJob(resp["receipts"].([]any))
+			} else if queuedCount() != rowsBefore {
+				t.Fatalf("%s: rejected refreshed run enqueued rows", scriptDrift.name)
+			}
+			prevBind = driftedBind
+		})
+	}
+
+	// Restore valid state on script-runner2 for concurrency tests.
+	seed(t, f.db, `UPDATE ops_scripts SET type='shell', script_status='approved', execute_user='runner2',
+		param_rules='{"zone":"[a-z0-9-]+","fixed":"steady","sid":"[a-z0-9-]+"}'::jsonb, registry_revision=15 WHERE id='script-runner2'`)
+	concBind1 := f.read(t, newURL)["commandBinding"].(string)
+
+	// 4. Concurrency consistency A: SaveTemplateStackOpsTx holds LockModelWrites while POST /run waits on lock;
+	//    once SaveTemplateStackOpsTx commits a replacement for "restart", the waiting POST /run MUST reject 409 with zero queued rows.
+	waitForWaitingAdvisorLock := func() {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			var waiting int
+			if err := f.db.QueryRow(`SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND NOT granted`).Scan(&waiting); err == nil && waiting > 0 {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("timed out waiting for POST /run to block on advisory lock")
+	}
+
+	tx1, err := f.db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stack.SaveTemplateStackOpsTx(t.Context(), tx1, "app-demo", "tpl-demo", "v1", "admin", []contract.StackOpsCommand{{
+		CommandName:    "restart",
+		ScriptID:       "script-alt",
+		ParamMappings:  map[string]string{"zone": "${envTag}", "fixed": "steady", "sid": "${stackId}"},
+		TimeoutSeconds: 60,
+		ExecUser:       "runner",
+	}}, nil); err != nil {
+		_ = tx1.Rollback()
+		t.Fatal(err)
+	}
+	rowsBeforeConc1 := queuedCount()
+	callsBeforeConc1 := f.calls.Load()
+	done1 := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		done1 <- f.send("POST", modernRunURL, fmt.Sprintf(`{"expectedBinding":%q}`, concBind1))
+	}()
+	waitForWaitingAdvisorLock()
+	if err := tx1.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	rec1 := <-done1
+	if rec1.Code != 409 || queuedCount() != rowsBeforeConc1 || f.calls.Load() != callsBeforeConc1 {
+		t.Fatalf("concurrent SaveTemplateStackOpsTx drift must reject waiting POST /run with 409 and zero enqueue: code=%d body=%s", rec1.Code, rec1.Body.String())
+	}
+
+	// 5. Concurrency consistency B: concurrent ops_scripts update holds basic-script advisory lock while POST /run waits;
+	//    once script update commits, waiting POST /run with pre-update expectedBinding MUST reject 409 with zero queued rows,
+	//    and refreshed expectedBinding succeeds with the new script digest.
+	concBind2 := f.read(t, newURL)["commandBinding"].(string)
+	altV2Content := "#!/bin/sh\necho alt-script-v2-concurrent\n"
+	altV2Sum := sha256.Sum256([]byte(altV2Content))
+	altV2Digest := hex.EncodeToString(altV2Sum[:])
+
+	tx2, err := f.db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx2.ExecContext(t.Context(), `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "basic-script:app-demo"); err != nil {
+		_ = tx2.Rollback()
+		t.Fatal(err)
+	}
+	if _, err := tx2.ExecContext(t.Context(), `UPDATE ops_scripts SET content=$1, sha256=$2, registry_revision=16 WHERE appid='app-demo' AND id='script-alt'`, altV2Content, altV2Digest); err != nil {
+		_ = tx2.Rollback()
+		t.Fatal(err)
+	}
+	rowsBeforeConc2 := queuedCount()
+	callsBeforeConc2 := f.calls.Load()
+	done2 := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		done2 <- f.send("POST", modernRunURL, fmt.Sprintf(`{"expectedBinding":%q}`, concBind2))
+	}()
+	waitForWaitingAdvisorLock()
+	if err := tx2.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	rec2 := <-done2
+	if rec2.Code != 409 || queuedCount() != rowsBeforeConc2 || f.calls.Load() != callsBeforeConc2 {
+		t.Fatalf("concurrent script update must reject waiting POST /run with 409 and zero enqueue: code=%d body=%s", rec2.Code, rec2.Body.String())
+	}
+	concBind3 := f.read(t, newURL)["commandBinding"].(string)
+	if concBind3 == concBind2 {
+		t.Fatal("commandBinding did not change after concurrent script update")
+	}
+	expWork.user = "runner"
+	expWork.zone = "staging-1"
+	expWork.digest = altV2Digest
+	expWork.scriptType = "shell"
+	expWork.timeout = 60
+	ackConc := f.expect(t, "POST", modernRunURL, fmt.Sprintf(`{"expectedBinding":%q}`, concBind3), 200)
+	var concDigest string
+	if err := f.db.QueryRow(`SELECT digest FROM ops_basic_jobs WHERE job=$1`, ackConc["jobId"].(string)).Scan(&concDigest); err != nil || concDigest != altV2Digest {
+		t.Fatalf("expected post-concurrent digest %s, got %s err=%v", altV2Digest, concDigest, err)
+	}
+	finishJob(ackConc["receipts"].([]any))
 }
 
 type bytesBuf struct {
