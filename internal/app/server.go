@@ -1694,6 +1694,17 @@ func (s *Server) buildHandler() http.Handler {
 				CredentialKey: scoped.options.Delivery.CredentialKey,
 			}, cleanup, nil
 		},
+		ReadOutboundPolicy: func(ctx context.Context) (outbound.Policy, error) {
+			settings, err := environment.ReadOutboundPolicyStrict(ctx, s.platformServer().DB)
+			if err != nil {
+				return outbound.StrictDefault, err
+			}
+			allow, err := outbound.ParseAllowlist(settings.Allowlist)
+			if err != nil {
+				return outbound.StrictDefault, err
+			}
+			return outbound.Policy{Strict: true, Allowlist: allow}, nil
+		},
 		AuditPlatformEvent: s.auditPlatformEvent,
 	}.RegisterRoutes(m)
 	configcenter.BearerFetchAPI{
