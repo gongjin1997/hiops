@@ -353,6 +353,10 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
           ) : (
             <div ref={panel} className={s.stepPanel}>
               <SectionTitle extra={<Tag>{typeLabelMap.get(activeStep.type) ?? activeStep.type}</Tag>}>{activeStep.name}</SectionTitle>
+              {hostActive && fields && (activeStep.type === "sedProfile" || activeStep.type === "uncompress") &&
+                descriptor?.description?.includes("/usr/bin/python3") && (
+                  <Hint>{descriptor.description.trim()}</Hint>
+                )}
               {unmet.has(activeStep.type) && (
                 <Notice
                   type="warning"

@@ -9,6 +9,7 @@ import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import { ConfirmProvider } from "@/foundation";
 import { StackCreatePage } from "../../pages/StackCreatePage";
+import { StepOrchestrator } from "../../sections/StepOrchestrator";
 import { HostActionNotice } from "../RegistrationGuidance";
 import O from "../messages.json";
 
@@ -190,5 +191,112 @@ describe("G02/P6-08 F2：内置主机步骤登记引导、权限门控与建栈 
     expect(container.textContent).not.toContain("SECRET_INTERNAL_MSG");
     expect(screen.getAllByRole("link", { name: O.goScriptsRegister }).length).toBeGreaterThanOrEqual(2);
     expect(requests.some(r => r.path.endsWith("/ops/scripts") && r.method === "POST")).toBe(false);
+  });
+
+  it("sedProfile 与 uncompress 展示步骤描述中的受限 PATH 与 python3 依赖说明，无此依赖的步骤不扩大显示", async () => {
+    const sedDesc = "在已同步登记脚本的目标节点上执行文本替换（节点受限 PATH=/usr/bin:/bin 需具备 /usr/bin/python3）";
+    const uncompressDesc = "在已同步登记脚本的目标节点上执行解压（节点受限 PATH=/usr/bin:/bin 需具备 /usr/bin/python3）";
+    const copyDesc = "在已同步登记脚本的目标节点上执行复制文件";
+
+    const descriptors = [
+      { ...copyFileDescriptor, description: copyDesc, available: true },
+      {
+        type: "sedProfile",
+        displayName: "文本替换",
+        category: "host",
+        targetsHosts: true,
+        available: true,
+        requires: ["host_channel", "registered_script"],
+        description: sedDesc,
+        inputFields: [
+          { key: "hosts", type: "hosts", required: true },
+          { key: "execUser", type: "string", required: true },
+          {
+            key: "fileParams",
+            type: "array",
+            required: true,
+            fields: [
+              { key: "filePath", type: "string", required: true },
+              { key: "oldStr", type: "string", required: true },
+              { key: "newStr", type: "string", required: true },
+            ],
+          },
+        ],
+      },
+      {
+        type: "uncompress",
+        displayName: "解压",
+        category: "host",
+        targetsHosts: true,
+        available: false,
+        unavailableReason: "本环境还没有在线的 Go Agent",
+        requires: ["host_channel", "registered_script"],
+        description: uncompressDesc,
+        inputFields: [
+          { key: "hosts", type: "hosts", required: true },
+          { key: "execUser", type: "string", required: true },
+          {
+            key: "fileParams",
+            type: "array",
+            required: true,
+            fields: [
+              { key: "filePath", type: "string", required: true },
+              { key: "destPath", type: "string", required: true },
+            ],
+          },
+        ],
+      },
+    ];
+
+    vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+      const url = new URL(input, "http://localhost");
+      if (url.pathname.endsWith("/deploy/step-types")) {
+        return Response.json({ items: descriptors });
+      }
+      return Response.json({ items: [] });
+    }));
+
+    const permissions = ["deploy.template:write", "ops.record:read", "ops.script:write", "node.agent:read"];
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(envKeys.list, [{ id: "lab", appId: "app-lab", name: "实施验证", class: "staging", role: "operator", selected: true }]);
+    client.setQueryData(authKeys.navigation("lab"), { environmentId: "lab", items: [], permissions, envPermissions: permissions, platformPermissions: [] });
+
+    const steps = [
+      { key: "s-sed", name: "文本替换步骤", type: "sedProfile", config: { hosts: [], execUser: "", fileParams: [{ filePath: "", oldStr: "", newStr: "" }] } },
+      { key: "s-unc", name: "解压步骤", type: "uncompress", config: { hosts: [], execUser: "", fileParams: [{ srcPath: "", destPath: "" }] } },
+      { key: "s-copy", name: "复制步骤", type: "copyFile", config: { hosts: [], execUser: "", fileParams: [{ srcPath: "", destPath: "" }] } },
+    ];
+    const router = createMemoryRouter([{
+      path: "/test",
+      element: <StepOrchestrator env="lab" steps={steps} onChange={() => undefined} />,
+    }], { initialEntries: ["/test"] });
+
+    render(
+      <ConfigProvider theme={{ token: { motion: false } }}>
+        <App>
+          <QueryClientProvider client={client}>
+            <ConfirmProvider>
+              <RouterProvider router={router} />
+            </ConfirmProvider>
+          </QueryClientProvider>
+        </App>
+      </ConfigProvider>,
+    );
+
+    // 默认选中 sedProfile（available=true）：既展示受限 PATH / python3 依赖说明，也保留原有登记引导与权限链接
+    expect(await screen.findByText(sedDesc)).toBeTruthy();
+    expect(screen.getByText(O.agent)).toBeTruthy();
+    expect(screen.getByRole("link", { name: O.goScriptsRegister })).toBeTruthy();
+
+    // 切换到 uncompress（available=false）：仍展示后端返回的受限 PATH / python3 依赖说明
+    fireEvent.click(screen.getByText("解压步骤"));
+    expect(await screen.findByText(uncompressDesc)).toBeTruthy();
+    expect(screen.queryByText(sedDesc)).toBeNull();
+
+    // 切换到 copyFile（无此依赖）：不展示通用 description，保持原有登记引导不变
+    fireEvent.click(screen.getByText("复制步骤"));
+    await waitFor(() => expect(screen.queryByText(uncompressDesc)).toBeNull());
+    expect(screen.queryByText(copyDesc)).toBeNull();
+    expect(screen.getByText(O.agent)).toBeTruthy();
   });
 });
