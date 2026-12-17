@@ -1,19 +1,16 @@
 // 执行记录（docs/design/页面设计.md 7.10，P1）：统一汇聚运维作业、应用堆栈、发布、交付与编排的跨引擎执行记录。
 import { useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { DatePicker, Skeleton, Tag } from "antd";
-import dayjs from "dayjs";
+import { Skeleton, Tag } from "antd";
 import { msg } from "@/i18n";
 import { useBootstrapInfo, usePermissions } from "@/lib/auth";
 import { useRequiredEnvId } from "@/lib/env";
-import { formatDate } from "@/lib/format";
-import { calendarDay, dateLabel, executionBoundary, siteTimezone, zoneId } from "@/lib/format/calendar";
+import { siteTimezone, zoneId } from "@/lib/format/calendar";
 import { useListState } from "@/lib/list";
 import { executionHref } from "@/lib/executions/links";
 import { useUnifiedExecutions, type UnifiedExecutionRecord } from "../api";
 import { execStatusTone } from "../util";
-import s from "../ops.module.css";
-import { DataTable, ErrorState, Mono, NameLink, Panel, Person, RowActions, StatusDot, Time, TIME_WIDTH, type Column } from "@/foundation";
+import { DataTable, ErrorState, Mono, NameLink, Panel, Person, rangeToQuery, RowActions, StatusDot, Time, TIME_WIDTH, TimeRangeFilter, type Column } from "@/foundation";
 
 const R = msg.ops.runs;
 const ST = msg.ops.execStatus;
@@ -42,20 +39,12 @@ function RunList({ env, zone }: { env: string; zone: string }) {
   const navigate = useNavigate();
   const { has } = usePermissions(env);
   const [params, setParams] = useSearchParams();
-  const list = useListState({ filterKeys: ["type", "status", "from", "to"] });
-  const { type, status, from, to } = list.filters;
-  const bounds = useMemo(() => ({
-    from: executionBoundary(from, zone, false),
-    to: executionBoundary(to, zone, true),
-  }), [zone, from, to]);
+  const list = useListState({ filterKeys: ["type", "status", "range", "from", "to"] });
+  const { type, status, range, from, to } = list.filters;
+  const bounds = useMemo(() => rangeToQuery(range, from, to, "all", zone), [zone, range, from, to]);
   const query = useUnifiedExecutions(env, {
     type, status, ...bounds, q: list.q || undefined, limit: list.pageSize, offset: (list.page - 1) * list.pageSize,
   }, zone);
-  const pickerDay = (value?: string) => {
-    if (!value) return null;
-    const label = dateLabel.test(value) ? calendarDay(value) : formatDate(value, zone);
-    return label && calendarDay(label) ? dayjs(label) : null;
-  };
   // 筛选成对更新，避免产生只有一个日期或沿用原页码的中间请求。每次导航都能前进、后退。
   function change(values: Record<string, string | undefined>) {
     const next = new URLSearchParams(params);
@@ -67,7 +56,7 @@ function RunList({ env, zone }: { env: string; zone: string }) {
     }
     setParams(next);
   }
-  const reset = () => change({ type: undefined, status: undefined, from: undefined, to: undefined, q: undefined });
+  const reset = () => change({ type: undefined, status: undefined, range: undefined, from: undefined, to: undefined, q: undefined });
   const targetHref = (record: UnifiedExecutionRecord) => executionHref(env, record, has);
 
   const cols: Column<UnifiedExecutionRecord>[] = [
@@ -137,13 +126,17 @@ function RunList({ env, zone }: { env: string; zone: string }) {
             options: Object.entries(ST).map(([value, label]) => ({ value, label })),
           },
         ],
-        moreFilters: <DatePicker.RangePicker
-          className={s.dates}
-          format="YYYY-MM-DD"
-          value={[pickerDay(from), pickerDay(to)]}
-          allowEmpty={[true, true]}
-          onChange={(_, dates) => change({ from: dates?.[0], to: dates?.[1] })}
-        />,
+        children: (
+          <TimeRangeFilter
+            allowAll
+            defaultRange="all"
+            timezone={zone}
+            range={range}
+            from={from}
+            to={to}
+            onChange={(v) => change({ range: v.range, from: v.from, to: v.to })}
+          />
+        ),
         filtered: list.filtered,
         onReset: reset,
         updatedAt: query.dataUpdatedAt,

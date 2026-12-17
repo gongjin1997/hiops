@@ -12,7 +12,7 @@ import { Sparkline } from "@/components/Chart/MiniCharts";
 import { EnvClassTag } from "../shell/EnvSwitcher";
 import { usePageCrumbs } from "@/lib/page/meta";
 import s from "./showcase.module.css";
-import { CheckList, DataTable, DescriptionList, EmptyState, ErrorState, ForbiddenState, IconButton, LOADED, NameLink, NoMatchState, Notice, OptionCards, Panel, RowActions, SegmentBar, StageBar, StatRow, StatTile, StatusDot, StatusTag, SubTabs, Trend, type Column } from "@/foundation";
+import { CheckList, DataTable, DescriptionList, EmptyState, ErrorState, ForbiddenState, IconButton, LOADED, NameLink, NoMatchState, Notice, OptionCards, Panel, RowActions, SegmentBar, StageBar, StatRow, StatTile, StatusDot, StatusTag, SubTabs, TimeRangeFilter, Trend, type Column } from "@/foundation";
 
 const T = msg.showcase;
 const SW: TokenName[] = [
@@ -115,6 +115,7 @@ export function Component() {
   const [code, setCode] = useState(T.sqlSample);
   const [hidden, setHidden] = useState<Record<string, string[]>>({});
   const [tab, setTab] = useState("basic");
+  const [timeRange, setTimeRange] = useState<{ range?: string; from?: string; to?: string }>({});
   const logLines = useMemo(() => toLogLines(T.logSample, (l) => l.startsWith("==>")), []);
   const modes: HexMode[] = ["node", "run", "check", "version"];
 
@@ -267,6 +268,7 @@ export function Component() {
             <Select style={{ width: 160 }} defaultValue={T.scenes[0]} options={T.scenes.map((v) => ({ value: v, label: v }))}
               labelRender={(it) => msg.common.filterValue(T.scene, it.label)} />
             <Select mode="multiple" style={{ width: 280 }} defaultValue={T.scenes.slice(0, 2)} options={T.scenes.map((v) => ({ value: v, label: v }))} maxTagCount={3} />
+            <TimeRangeFilter allowAll range={timeRange.range} from={timeRange.from} to={timeRange.to} onChange={setTimeRange} />
             <Button icon={<MoreHorizontal size={16} aria-hidden />}>{msg.common.more}</Button>
           </div>
         </Panel>

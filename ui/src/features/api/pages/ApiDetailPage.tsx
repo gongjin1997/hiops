@@ -9,7 +9,7 @@ import { tokens } from "@/design/tokens";
 import { formatNumber } from "@/lib/format";
 import { calendarDay, dateLabel, wallTime, zoneId } from "@/lib/format/calendar";
 import { CodeViewer } from "@/components/Code/Code";
-import { useMe, useNavigation, usePermissions } from "@/lib/auth";
+import { useMe, useNavigation, usePermissions, useSiteTimezone } from "@/lib/auth";
 import { session } from "../batch/session";
 import { validTag } from "../tags/value";
 import T from "../tags/messages.json";
@@ -232,8 +232,9 @@ function trendDays(m: GatewayRuleMonitor & { window: { from?: string; to?: strin
 
 function MonitorTab({ env, rule }: { env: string; rule: GatewayRule }) {
   const [params, setParams] = useSearchParams();
+  const zone = useSiteTimezone();
   const range = { range: params.get("range") || undefined, from: params.get("from") || undefined, to: params.get("to") || undefined };
-  const monitor = useGatewayRuleMonitor(env, rule.id, range);
+  const monitor = useGatewayRuleMonitor(env, rule.id, range, zone);
   const [asTable, setAsTable] = useState(false);
   const data = monitor.data;
   const days = useMemo(() => (data ? trendDays(data) : []), [data]);
@@ -256,7 +257,7 @@ function MonitorTab({ env, rule }: { env: string; rule: GatewayRule }) {
     <Flex vertical gap={24}>
       <Flex wrap align="center" justify="space-between" gap={12}>
         <Flex align="center" gap={8}>
-          <TimeRangeFilter allowAll range={range.range} from={range.from} to={range.to} onChange={change} />
+          <TimeRangeFilter allowAll timezone={zone} range={range.range} from={range.from} to={range.to} onChange={change} />
         </Flex>
         {data && <Hint>{D.monitor.zone(data.timezone)}</Hint>}
       </Flex>

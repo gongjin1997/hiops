@@ -2,6 +2,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, enc, requestRaw, type Query } from "@/lib/request/client";
 import { envApi } from "@/lib/env";
+import { currentSiteTimezone } from "@/lib/format/site";
 import { rangeToQuery } from "@/foundation";
 
 /** 转发到上游的调用在响应头里带调用记录编号（internal/httpx 的 CanonicalCallIDHeader）；平台直接拒绝的请求没有。 */
@@ -205,11 +206,16 @@ export function useGatewayRule(env: string, id: string, session?: string) {
  * 按时段读一条接口的调用统计。起止只在发请求时换算（rangeToQuery），查询键里放快捷项本身；
  * 返回里带上这次实际用的起止和读取时间，页面按它们补齐没有调用的日子。
  */
-export function useGatewayRuleMonitor(env: string, id: string, range: { range?: string; from?: string; to?: string }) {
+export function useGatewayRuleMonitor(
+  env: string,
+  id: string,
+  range: { range?: string; from?: string; to?: string },
+  zone: string = currentSiteTimezone(),
+) {
   return useQuery({
-    queryKey: [...gatewayKeys.rule(env, id), "monitor", range] as const,
+    queryKey: [...gatewayKeys.rule(env, id), "monitor", range, zone] as const,
     queryFn: async ({ signal }) => {
-      const window = rangeToQuery(range.range, range.from, range.to);
+      const window = rangeToQuery(range.range, range.from, range.to, "7d", zone);
       const readAt = Date.now();
       const data = await api.get<GatewayRuleMonitor>(envApi(env, `/gateway/rules/${enc(id)}/monitor`), { query: window, signal });
       return { ...data, window, readAt };
@@ -238,11 +244,18 @@ export function useGatewayUpstreams(env: string) {
  * 所以第一页按快捷项现算起止，带 before 的页沿用第一页实际用的起止：页面翻页时把它写进地址，这里直接用地址里的 from、to。
  * 返回里带上这一页实际用的起止。
  */
-export function useGatewayCalls(env: string, query: Query & { before?: string }, time: { range?: string; from?: string; to?: string }) {
+export function useGatewayCalls(
+  env: string,
+  query: Query & { before?: string },
+  time: { range?: string; from?: string; to?: string },
+  zone: string = currentSiteTimezone(),
+) {
   return useQuery({
-    queryKey: gatewayKeys.calls(env, { ...query, ...time }),
+    queryKey: gatewayKeys.calls(env, { ...query, ...time, zone }),
     queryFn: async ({ signal }) => {
-      const window = query.before ? { from: time.from, to: time.to } : rangeToQuery(time.range, time.from, time.to);
+      const window = query.before
+        ? rangeToQuery("custom", time.from, time.to, "7d", zone)
+        : rangeToQuery(time.range, time.from, time.to, "7d", zone);
       const page = await api.get<Listed<GatewayCall> & { limit: number; next?: string }>(
         envApi(env, "/gateway/calls"),
         { query: { ...query, ...window }, signal },

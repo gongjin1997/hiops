@@ -2,7 +2,7 @@
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import { Button, Flex } from "antd";
-import { useMe, useNavigation } from "@/lib/auth";
+import { useMe, useNavigation, useSiteTimezone } from "@/lib/auth";
 import { isApiError } from "@/lib/request/errors";
 import { MoreFilters } from "../MoreFilters";
 import { ExportButton } from "../ExportButton";
@@ -34,26 +34,27 @@ const filterKeys = ["actor", "actorType", "action", "object", "resourceType", "o
 
 function AuditScope({ scope }: { scope: Scope }) {
   const list = useListState({ filterKeys });
+  const zone = useSiteTimezone();
   const [generation, refresh] = useState(0);
   const [revoked, revoke] = useState(false);
   const { range, from, to, ...fields } = list.filters;
   const fixed = range === "custom" || !range && !!(from || to);
-  const key = JSON.stringify([list.q, fields, range ?? (fixed ? "custom" : "7d"), fixed && from, fixed && to, generation]);
+  const key = JSON.stringify([list.q, fields, range ?? (fixed ? "custom" : "7d"), fixed && from, fixed && to, zone, generation]);
   if (revoked) return <ForbiddenState description={L.denied} />;
-  return <Results key={key} list={list} scope={scope} generation={generation} reload={() => refresh(n => n + 1)} revoke={() => revoke(true)} />;
+  return <Results key={key} list={list} scope={scope} zone={zone} generation={generation} reload={() => refresh(n => n + 1)} revoke={() => revoke(true)} />;
 }
 
-type Props = { scope: Scope; generation: number; list: ReturnType<typeof useListState>; reload: () => void; revoke: () => void };
+type Props = { scope: Scope; zone: string; generation: number; list: ReturnType<typeof useListState>; reload: () => void; revoke: () => void };
 
-function Results({ list, scope, generation, reload, revoke }: Props) {
+function Results({ list, scope, zone, generation, reload, revoke }: Props) {
   const [params, setParams] = useSearchParams();
   const { range, from, to, ...fields } = list.filters;
   const relative = range !== "custom" && (!!range || !(from || to));
   // 首次读取冻结相对时间。游标链接同时记录边界，刷新和换条件再建立新范围。
   const [window] = useState(() => {
-    if (!relative || (list.before && from && to)) return { from, to };
+    if (!relative || (list.before && from && to)) return rangeToQuery("custom", from, to, "7d", zone);
     if (range === "all") return {};
-    const start = rangeToQuery(range).from;
+    const start = rangeToQuery(range, undefined, undefined, "7d", zone).from;
     return { from: start, to: new Date().toJSON() };
   });
   const query = { q: list.q || undefined, ...fields, ...window };
@@ -126,6 +127,7 @@ function Results({ list, scope, generation, reload, revoke }: Props) {
           refreshing: logs.isFetching,
           children: <TimeRangeFilter
             allowAll
+            timezone={zone}
             range={relative ? range : "custom"}
             from={list.filters.from}
             to={list.filters.to}

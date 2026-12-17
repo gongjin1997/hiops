@@ -32,10 +32,11 @@ const READ = ["gateway.rule:read", "gateway.call:read"];
 
 type Handler = (url: URL, init: RequestInit) => Response | Promise<Response>;
 
-function mount(path: string, handler: Handler, permissions = READ) {
+function mount(path: string, handler: Handler, permissions = READ, timezone = "Asia/Shanghai") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   client.setQueryData(envKeys.list, [{ id: "a", name: "甲区" }, { id: "b", name: "乙区" }]);
   client.setQueryData(authKeys.me, { user: { id: "operator" } });
+  client.setQueryData(authKeys.bootstrap, { site: { timezone, name: "现场", version: "dev" } });
   for (const env of ["a", "b"]) client.setQueryData(authKeys.navigation(env), { environmentId: env, permissions });
   const requests: URL[] = [];
   vi.stubGlobal("fetch", async (input: string, init: RequestInit = {}) => {
@@ -373,4 +374,37 @@ it("地址里的游标失效（换了账号或条件）：写明原因，点“�
   expect(router.state.location.search).toBe("");
   expect(screen.queryByText("这一页的翻页位置已失效，请回到第一页重新读取。")).toBeNull();
   expect(listReads(requests)).toEqual([["stale", "2026-12-01T00:00:00.000Z", null], [null, WEEK_AGO, null]]);
+});
+
+it("监控与调用记录选“今天”按现场时区换算起点、不传 to，且翻页固定起点回首页清除", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  // UTC 2026-12-17T15:30:00Z：东京已是 12-18 00:30，上海仍是 12-17 23:30，上海今天起点为 2026-12-16T16:00:00.000Z
+  vi.setSystemTime(new Date("2026-12-17T15:30:00.000Z"));
+  const shanghaiToday = "2026-12-16T16:00:00.000Z";
+
+  const mon = mount("apis/a1/monitor?range=today", () => Response.json({
+    ruleId: "a1", timezone: "Asia/Shanghai", ...metrics(1, 1, 0, 5, 1),
+    trend: [{ day: "2026-12-17", ...metrics(1, 1, 0, 5, 1) }],
+  }), READ, "Asia/Shanghai");
+  await screen.findByText("按 1 次有耗时的调用计算");
+  const [monReq] = monitorCalls(mon.requests);
+  expect(monReq.searchParams.get("from")).toBe(shanghaiToday);
+  expect(monReq.searchParams.has("to")).toBe(false);
+
+  cleanup();
+  const { requests, router } = mount("calls?range=today", paged, READ, "Asia/Shanghai");
+  expect(await screen.findByText("alice")).toBeTruthy();
+  vi.setSystemTime(new Date("2026-12-17T16:30:00.000Z")); // 越过上海午夜
+  page("下一页");
+  expect(await screen.findByText("bob")).toBeTruthy();
+  expect(router.state.location.search).toBe(`?range=today&before=n1&from=${encodeURIComponent(shanghaiToday)}`);
+  page("上一页");
+  expect(await screen.findByText("alice")).toBeTruthy();
+  expect(router.state.location.search).toBe("?range=today");
+  fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+  await waitFor(() => expect(listReads(requests)).toEqual([
+    [null, shanghaiToday, null],
+    ["n1", shanghaiToday, null],
+    [null, "2026-12-17T16:00:00.000Z", null],
+  ]));
 });

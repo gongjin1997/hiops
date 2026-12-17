@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { Button, Flex, Skeleton, Tag } from "antd";
 import { msg } from "@/i18n";
+import { useSiteTimezone } from "@/lib/auth";
 import { CodeViewer } from "@/components/Code/Code";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { useCursorPager, useListState } from "@/lib/list";
@@ -24,6 +25,7 @@ interface OpenedFromList { fromList?: boolean }
 
 export function CallsPage() {
   const env = useRequiredEnvId();
+  const zone = useSiteTimezone();
   const { id = "" } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
@@ -32,7 +34,7 @@ export function CallsPage() {
   const { ruleId, outcome, range, from, to } = list.filters;
   const relative = range !== "custom";
   const rules = useGatewayRules(env);
-  const calls = useGatewayCalls(env, { caller: list.q || undefined, ruleId, outcome, limit: PAGE_SIZE, before: list.before || undefined }, { range, from, to });
+  const calls = useGatewayCalls(env, { caller: list.q || undefined, ruleId, outcome, limit: PAGE_SIZE, before: list.before || undefined }, { range, from, to }, zone);
   const fresh = calls.error || calls.isFetching ? undefined : calls.data;
 
   // 几个查询参数一次写进地址。换条件、回到第一页时去掉游标，相对时段的起止也去掉，下一次请求重新现算；
@@ -121,7 +123,7 @@ export function CallsPage() {
           updatedAt: calls.dataUpdatedAt,
           onRefresh: () => void calls.refetch(),
           refreshing: calls.isFetching,
-          children: <TimeRangeFilter allowAll range={range} from={from} to={to} onChange={(v) => change({ range: v.range, from: v.from, to: v.to })} />,
+          children: <TimeRangeFilter allowAll timezone={zone} range={range} from={from} to={to} onChange={(v) => change({ range: v.range, from: v.from, to: v.to })} />,
         }}
       />
       <FormDrawer open={!!id} title={C.drawerTitle} onClose={close} onSubmit={close} readOnly>
