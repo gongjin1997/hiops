@@ -171,3 +171,23 @@ it("height=auto 卡片内的 panel 与 bare 表格按内容展开不加 fill 塌
   expect(fillPanel.querySelector(`.${s.frame}`)?.className).toContain(s.fill);
   expect(container.querySelectorAll(".hi-table-card")).toHaveLength(3);
 });
+
+it("variant=inset 空态表格采用紧凑 160px 最小高度，不随容器测量高度反复撑高", () => {
+  const { container } = render(
+    <ConfigProvider theme={{ token: { motion: false } }} button={{ autoInsertSpace: false }}>
+      <DataTable<Host>
+        variant="inset"
+        noFoot
+        columns={COLUMNS}
+        rowKey={(r) => r.id}
+        data={[]}
+        query={LOADED}
+        empty={{ title: "暂无登记记录" }}
+        ariaLabel="内嵌空表"
+      />
+    </ConfigProvider>,
+  );
+  expect(screen.getByText("暂无登记记录")).toBeTruthy();
+  const emptyWrap = container.querySelector(`.${s.empty}`) as HTMLElement | null;
+  expect(emptyWrap?.style.minHeight).toBe("160px");
+});

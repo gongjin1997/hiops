@@ -118,10 +118,9 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   const phone = usePhone();
   const parentHeight = useContext(PanelHeightContext);
   const autoHeight = variant === "panel" ? panel?.height === "auto" : variant === "bare" && parentHeight === "auto";
-  // 卡片按内容高度时（视口矮、手机或外层/自身 Panel 为 height="auto"），表格区不再有固定高度：不加 flex-basis 0 填充，也不按表格区高度撑空态
-  const flow = useFlowLayout() || autoHeight;
-
   const inset = variant === "inset";
+  // 卡片按内容高度或内嵌表格时（视口矮、手机、外层/自身 Panel 为 height="auto" 或 variant="inset"），表格区没有固定高度：不按 wrapH 反向撑高空态，避免 ResizeObserver 反馈循环
+  const flow = useFlowLayout() || autoHeight || inset;
   const firstLoad = query.isLoading && !data;
   const showSkeleton = useDelayed(firstLoad);
   const rows = data ?? [];
