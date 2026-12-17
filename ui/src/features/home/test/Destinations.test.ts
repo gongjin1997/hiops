@@ -69,4 +69,35 @@ describe("预检与人工检查点定位", () => {
     expect(sealed({ ...project, readOnly: true })).toBe(true);
     expect(sealed({ ...project, status: "accepted" })).toBe(true);
   });
+
+  it("总览待我处理副标题过滤 32 位 hex/UUID 内部编号但保留真实跳转所需标识（DEF-FE-B2-09）", () => {
+    const hexVersion = "0123456789abcdef0123456789abcdef";
+    const hexPrecheck = "fedcba9876543210fedcba9876543210";
+    const hexRun = "11112222-3333-4444-5555-666677778888";
+    const result = mergeAttention(env, () => true, {
+      tasks: [{
+        envId: env,
+        items: [
+          { ...old, precheckId: hexPrecheck, versionId: hexVersion, key: "precheck_expired:" + hexPrecheck },
+          { ...task, runId: hexRun, key: "workflow_checkpoint:" + hexRun + ":gate" },
+        ],
+        total: 2,
+        nextCursor: "",
+        countsByType: { manifest_revision: 0, manual_removal: 0, workflow_checkpoint: 1, precheck_expired: 1 },
+      }],
+      prechecks: [{ ...failed, id: hexPrecheck, versionId: hexVersion }],
+      incidents: [],
+      executions: [],
+    });
+    const expRow = result.rows.find(row => row.key === "precheck_expired:" + hexPrecheck);
+    expect(expRow?.source).toBe("交付工程");
+    expect(expRow?.source).not.toContain(hexVersion);
+    expect(expRow?.source).not.toContain(hexPrecheck);
+    expect(expRow?.check).toMatchObject({ id: hexPrecheck, versionId: hexVersion });
+
+    const cpRow = result.rows.find(row => row.key === "workflow_checkpoint:" + hexRun + ":gate");
+    expect(cpRow?.source).toBe("编排运行 · gate");
+    expect(cpRow?.source).not.toContain(hexRun);
+    expect(cpRow?.to).toContain(hexRun);
+  });
 });
