@@ -163,7 +163,7 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 		}
 	}
 	if req.Product == "" {
-		return SitePlanView{}, errors.New("缺少产品标识 product 或 versionId")
+		return SitePlanView{}, httpx.Rejection("缺少产品标识 product 或 versionId")
 	}
 	if err := ValidateBindingsSpec(req.Bindings); err != nil {
 		return SitePlanView{}, err
@@ -188,7 +188,7 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 	for _, b := range req.Bindings {
 		b.ServiceName = strings.TrimSpace(b.ServiceName)
 		if b.ServiceName == "" {
-			return SitePlanView{}, errors.New("服务绑定缺少 serviceName")
+			return SitePlanView{}, httpx.Rejection("服务绑定缺少 serviceName")
 		}
 		if b.TargetEnvironment == "" {
 			b.TargetEnvironment = "staging"
@@ -225,7 +225,7 @@ ON CONFLICT(env_id, product, service_name) DO UPDATE SET
 	for _, p := range req.Parameters {
 		p.Key = strings.TrimSpace(p.Key)
 		if p.Key == "" {
-			return SitePlanView{}, errors.New("参数取值缺少 key")
+			return SitePlanView{}, httpx.Rejection("参数取值缺少 key")
 		}
 		scope := p.Scope
 		if scope != "service" {
@@ -293,7 +293,7 @@ ON CONFLICT(env_id, product, scope, service_name, param_key) DO UPDATE SET
 			return SitePlanView{}, perr
 		}
 		if errs := ValidateParamValues(pv.Parameters, plainMap); len(errs) > 0 {
-			return SitePlanView{}, fmt.Errorf("参数校验不通过：%s", strings.Join(errs, "；"))
+			return SitePlanView{}, httpx.Rejection("参数校验不通过：" + strings.Join(errs, "；"))
 		}
 	}
 
@@ -515,7 +515,7 @@ FROM delivery_site_param_values WHERE env_id=$1 AND ($2='' OR product=$2) ORDER 
 func (s *Service) UpsertCertificate(ctx context.Context, envID string, in SiteCertificate, actorID, actorName, actorType string) (SiteCertificate, error) {
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" || in.ExpiresAt.IsZero() {
-		return SiteCertificate{}, errors.New("证书名称与到期时间（expiresAt）必填")
+		return SiteCertificate{}, httpx.Rejection("证书名称与到期时间（expiresAt）必填")
 	}
 	id := store.UID()
 	if _, err := s.DB.ExecContext(ctx, `INSERT INTO delivery_site_certificates(id, env_id, name, service_name, subject, expires_at, updated_by, updated_at)

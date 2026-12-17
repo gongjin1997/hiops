@@ -45,7 +45,7 @@ func (o ObjectStore) ListDirectory(ctx context.Context, bucket, prefix string) (
 	err := o.listDirectoryPages(ctx, bucket, prefix, func(page rootPage) error {
 		for _, key := range page.Prefixes {
 			if !directoryChild(key, prefix, true) {
-				return errors.New("invalid object listing prefix")
+				return errors.New("对象列表前缀无效")
 			}
 			entries = append(entries, DirectoryEntry{Key: key, Folder: true})
 		}
@@ -54,7 +54,7 @@ func (o ObjectStore) ListDirectory(ctx context.Context, bucket, prefix string) (
 				continue
 			}
 			if !directoryChild(item.Key, prefix, false) {
-				return errors.New("invalid object listing key")
+				return errors.New("对象列表中的键无效")
 			}
 			entries = append(entries, DirectoryEntry{Key: item.Key, Modified: item.LastModified})
 		}
@@ -98,13 +98,13 @@ func (o ObjectStore) ListCopyPrefix(ctx context.Context, bucket, prefix string) 
 	err := o.listObjectPages(ctx, bucket, query, func(page rootPage) error {
 		for _, item := range page.Objects {
 			if !strings.HasPrefix(item.Key, prefix) {
-				return errors.New("object listing escaped its registered prefix")
+				return errors.New("对象列表超出登记的前缀范围")
 			}
 			if strings.HasSuffix(item.Key, "/") {
 				continue
 			}
 			if seen[item.Key] {
-				return errors.New("duplicate object in copy listing")
+				return errors.New("复制清单中存在重复对象")
 			}
 			seen[item.Key] = true
 			keys = append(keys, item.Key)
@@ -133,7 +133,7 @@ func (o ObjectStore) listObjectPages(ctx context.Context, bucket string, query u
 			return nil
 		}
 		if page.Next == "" || seen[page.Next] {
-			return errors.New("invalid object listing continuation")
+			return errors.New("对象列表续页标记无效")
 		}
 		seen[page.Next] = true
 		query.Set("continuation-token", page.Next)
@@ -159,13 +159,13 @@ func (o ObjectStore) listRootPage(ctx context.Context, bucket string, query url.
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return page, errors.New("object listing failed")
+		return page, errors.New("读取对象列表失败")
 	}
 	if err := xml.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&page); err != nil {
 		return page, err
 	}
 	if page.Truncated == nil {
-		return page, errors.New("incomplete object listing")
+		return page, errors.New("对象列表不完整")
 	}
 	return page, nil
 }

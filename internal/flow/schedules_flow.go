@@ -61,11 +61,14 @@ VALUES($1,$2,$3,$4,'pending',NULLIF($5,''))`, p, id, n.Key, n.Kind, changes[n.Ke
 	return id, nil
 }
 
-type scheduleBinding struct {
-	ArtifactID      *string  `json:"artifactId,omitempty"`
-	ConfigVersionID *string  `json:"configVersionId,omitempty"`
-	NodeIDs         []string `json:"nodeIds,omitempty"`
+// FlowScheduleBinding overrides fixed deploy step parameters for a scheduled workflow run (G01).
+type FlowScheduleBinding struct {
+	ArtifactID      *string  `json:"artifactId,omitempty" label:"覆盖制品编号" minLength:"1" maxLength:"128"`
+	ConfigVersionID *string  `json:"configVersionId,omitempty" label:"覆盖配置版本编号" minLength:"1" maxLength:"128"`
+	NodeIDs         []string `json:"nodeIds,omitempty" label:"覆盖目标节点编号列表" desc:"最多绑定 100 个节点"`
 }
+
+type scheduleBinding = FlowScheduleBinding
 
 func bindScheduledTemplate(raw []byte, bindings map[string]scheduleBinding) (flowSpec, error) {
 	var spec flowSpec

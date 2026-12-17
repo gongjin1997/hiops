@@ -41,8 +41,8 @@ type SaltSettingsView struct {
 
 // SaltSettingsInput is the request payload for PUT /api/v1/system/settings/salt.
 type SaltSettingsInput struct {
-	ErrorKeywords     []string `json:"errorKeywords"`
-	ErrorKeywordsText *string  `json:"errorKeywordsText,omitempty"`
+	ErrorKeywords     []string `json:"errorKeywords" label:"Salt 错误关键字列表"`
+	ErrorKeywordsText *string  `json:"errorKeywordsText,omitempty" label:"Salt 错误关键字文本"`
 }
 
 // RuntimeSettingsView describes platform runtime settings maintained in system_settings
@@ -59,11 +59,11 @@ type RuntimeSettingsView struct {
 
 // RuntimeSettingsInput is the partial-update payload for PUT /api/v1/system/settings/runtime.
 type RuntimeSettingsInput struct {
-	ExternalURL            *string `json:"externalUrl,omitempty"`
-	ParameterArchiveMonths *int    `json:"parameterArchiveMonths,omitempty"`
-	ManualUpload           *bool   `json:"manualUpload,omitempty"`
-	MaintenanceTimezone    *string `json:"maintenanceTimezone,omitempty"`
-	OperationLogDays       *int    `json:"operationLogDays,omitempty"`
+	ExternalURL            *string `json:"externalUrl,omitempty" label:"平台对外地址"`
+	ParameterArchiveMonths *int    `json:"parameterArchiveMonths,omitempty" label:"工程参数归档月数" minimum:"0" maximum:"1200"`
+	ManualUpload           *bool   `json:"manualUpload,omitempty" label:"启用软件包手工上传"`
+	MaintenanceTimezone    *string `json:"maintenanceTimezone,omitempty" label:"定时维护时区"`
+	OperationLogDays       *int    `json:"operationLogDays,omitempty" label:"历史操作日志保留天数" minimum:"0" maximum:"36500"`
 }
 
 // RuntimeSettingsPresence tracks which runtime keys have explicit DB rows.
@@ -299,7 +299,9 @@ func (s *Service) updateSaltSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var keywords []string
+	keywordField := "errorKeywords"
 	if in.ErrorKeywordsText != nil {
+		keywordField = "errorKeywordsText"
 		keywords = normalizeKeywordList(strings.Split(*in.ErrorKeywordsText, ","), true)
 	} else if in.ErrorKeywords != nil {
 		keywords = normalizeKeywordList(in.ErrorKeywords, true)
@@ -316,7 +318,7 @@ func (s *Service) updateSaltSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, kw := range keywords {
 		if len(kw) > 128 {
-			httpx.Fail(w, 422, "单条 Salt 错误关键字长度不能超过 128 个字符")
+			httpx.FailField(w, keywordField, "单条 Salt 错误关键字长度不能超过 128 个字符")
 			return
 		}
 	}
@@ -384,6 +386,37 @@ func (s *Service) updateRuntimeSettings(w http.ResponseWriter, r *http.Request) 
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
+	var fe httpx.FieldErrors
+	var extURL string
+	if in.ExternalURL != nil {
+		extURL = strings.TrimSpace(*in.ExternalURL)
+		if extURL != "" {
+			u, err := url.Parse(extURL)
+			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || strings.TrimSpace(u.Host) == "" {
+				fe.Add("externalUrl", "平台对外地址必须为空或合法的 http/https 地址")
+			}
+		}
+	}
+	if in.ParameterArchiveMonths != nil && (*in.ParameterArchiveMonths < 0 || *in.ParameterArchiveMonths > MaxParameterArchiveMonths) {
+		fe.Add("parameterArchiveMonths", "工程参数归档月数须介于 0 与 1200 之间")
+	}
+	var maintTZ string
+	if in.MaintenanceTimezone != nil {
+		maintTZ = strings.TrimSpace(*in.MaintenanceTimezone)
+		if maintTZ == "" {
+			maintTZ = DefaultMaintenanceTimezone
+		}
+		if _, err := time.LoadLocation(maintTZ); err != nil {
+			fe.Add("maintenanceTimezone", "定时维护时区无效")
+		}
+	}
+	if in.OperationLogDays != nil && (*in.OperationLogDays < 0 || *in.OperationLogDays > MaxOperationLogDays) {
+		fe.Add("operationLogDays", "历史操作日志保留天数须介于 0 与 36500 之间")
+	}
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
+		return
+	}
 	cur, _, err := ReadRuntimeSettings(r.Context(), s.DB)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -391,42 +424,18 @@ func (s *Service) updateRuntimeSettings(w http.ResponseWriter, r *http.Request) 
 	}
 	next := cur
 	if in.ExternalURL != nil {
-		ext := strings.TrimSpace(*in.ExternalURL)
-		if ext != "" {
-			u, err := url.Parse(ext)
-			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || strings.TrimSpace(u.Host) == "" {
-				httpx.Fail(w, 422, "平台对外地址必须为空或合法的 http/https 地址")
-				return
-			}
-		}
-		next.ExternalURL = ext
+		next.ExternalURL = extURL
 	}
 	if in.ParameterArchiveMonths != nil {
-		if *in.ParameterArchiveMonths < 0 || *in.ParameterArchiveMonths > MaxParameterArchiveMonths {
-			httpx.Fail(w, 422, "工程参数归档月数须介于 0 与 1200 之间")
-			return
-		}
 		next.ParameterArchiveMonths = *in.ParameterArchiveMonths
 	}
 	if in.ManualUpload != nil {
 		next.ManualUpload = *in.ManualUpload
 	}
 	if in.MaintenanceTimezone != nil {
-		tz := strings.TrimSpace(*in.MaintenanceTimezone)
-		if tz == "" {
-			tz = DefaultMaintenanceTimezone
-		}
-		if _, err := time.LoadLocation(tz); err != nil {
-			httpx.Fail(w, 422, "定时维护时区无效："+tz)
-			return
-		}
-		next.MaintenanceTimezone = tz
+		next.MaintenanceTimezone = maintTZ
 	}
 	if in.OperationLogDays != nil {
-		if *in.OperationLogDays < 0 || *in.OperationLogDays > MaxOperationLogDays {
-			httpx.Fail(w, 422, "历史操作日志保留天数须介于 0 与 36500 之间")
-			return
-		}
 		next.OperationLogDays = *in.OperationLogDays
 	}
 

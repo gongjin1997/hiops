@@ -14,7 +14,7 @@ import (
 
 // The 500 envelope discards the supplied message. Reject constructing it
 // from diagnostics anyway, including direct writes that bypass the envelope.
-func raw500Calls(name string, src any) ([]token.Position, error) {
+func rawHTTPCalls(name string, src any, includeRejections bool) ([]token.Position, error) {
 	set := token.NewFileSet()
 	f, err := parser.ParseFile(set, name, src, 0)
 	if err != nil {
@@ -138,7 +138,32 @@ func raw500Calls(name string, src any) ([]token.Position, error) {
 					}
 				}
 			}
-			if raw(values) {
+			// Also detect the raw err.Error() pattern from the 4xx/502 audit,
+			// including concatenation, multiline expressions and import aliases.
+			// Explicit package sentinels (ErrName) are public business messages.
+			unsafe := raw(values)
+			if includeRejections && len(args) >= 3 {
+				switch key {
+				case "hiops/internal/httpx.Fail", "hiops/internal/httpx.FailCode", "hiops/internal/httpx.FailGate", "hiops/internal/httpx.FailField":
+					for _, arg := range args[2:] {
+						ast.Inspect(arg, func(n ast.Node) bool {
+							call, ok := n.(*ast.CallExpr)
+							if !ok || len(call.Args) != 0 {
+								return true
+							}
+							sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+							if ok && sel.Sel.Name == "Error" {
+								receiver := strings.ToLower(ident(sel.X))
+								if strings.HasSuffix(receiver, "err") || receiver == "cause" {
+									unsafe = true
+								}
+							}
+							return !unsafe
+						})
+					}
+				}
+			}
+			if unsafe {
 				hits = append(hits, set.Position(c.Pos()))
 			}
 			return true
@@ -164,12 +189,12 @@ func TestE03NoRawInternalErrors(t *testing.T) {
 			if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 				return nil
 			}
-			hits, err := raw500Calls(path, nil)
+			hits, err := rawHTTPCalls(path, nil, true)
 			if err != nil {
 				return err
 			}
 			for _, pos := range hits {
-				t.Errorf("%s: 500 响应不能直接写入错误原文，请使用 httpx.InternalError", pos)
+				t.Errorf("%s: 响应不能直接写入原始错误，请使用安全的业务提示或 httpx.InternalError", pos)
 			}
 			return nil
 		})
@@ -214,10 +239,33 @@ func run(w, other h.ResponseWriter, err error, status int){
 		{"comment", `/* x.Fail(w,500,err.Error()) */ fmt.Print(err.Error())`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			hits, err := raw500Calls("sample.go", prefix+tc.body+"\n}")
+			hits, err := rawHTTPCalls("sample.go", prefix+tc.body+"\n}", false)
 			if err != nil || len(hits) > 1 || (len(hits) == 1) != tc.hit {
 				t.Fatalf("hits=%v err=%v", hits, err)
 			}
 		})
+	}
+}
+
+func TestE03GuardRejections(t *testing.T) {
+	const prefix = `package example
+import x "hiops/internal/httpx"
+func run() {
+`
+	for _, tc := range []struct {
+		body string
+		hit  bool
+	}{
+		{`x.Fail(w, 422, err.Error())`, true},
+		{`x.FailCode(w, 502, "UPSTREAM", "请求失败"+upstreamErr.Error(), nil)`, true},
+		{`x.FailField(w, "endpoint",
+			oerr.Error())`, true},
+		{`x.Fail(w, 403, stack.ErrCheckDenied.Error())`, false},
+		{`x.Fail(w, 409, x.PublicMessage(w, err, "发生冲突"))`, false},
+	} {
+		hits, err := rawHTTPCalls("example.go", prefix+tc.body+"\n}", true)
+		if err != nil || (len(hits) != 0) != tc.hit {
+			t.Fatalf("body=%s hits=%v err=%v", tc.body, hits, err)
+		}
 	}
 }

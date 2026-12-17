@@ -187,7 +187,7 @@ func postEnrollment(ctx context.Context, origin, path, node, secret string, body
 		case http.StatusGone:
 			reason = "接入票据已过期或撤销，请从所属环境重新签发"
 		}
-		return receipt, fmt.Errorf("%s（HTTP %d）", reason, res.StatusCode)
+		return receipt, fmt.Errorf("%s（响应状态码 HTTP %d）", reason, res.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, 16<<10+1))
 	if err != nil || len(data) > 16<<10 || json.Unmarshal(data, &receipt) != nil {

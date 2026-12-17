@@ -207,7 +207,7 @@ func (s *Service) deploymentSpecs(r *http.Request, builder stepContext, fields *
 		if !allowed {
 			err := configupdate.CanWrite(builder.ctx, s.ControlDB, a.envID, builder.actor, true)
 			if errors.Is(err, configupdate.ErrPermission) {
-				e.add("type", err.Error())
+				e.add("type", configupdate.ErrPermission.Error())
 				continue
 			}
 			if err != nil {

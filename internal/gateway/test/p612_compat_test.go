@@ -93,7 +93,8 @@ INSERT INTO iam_users (id, is_admin, account_status) VALUES
  ('outsider', false, 'active');
 INSERT INTO iam_memberships (project_id, user_id, role) VALUES ('main', 'viewer', 'viewer');
 ` + audit.UnifiedAuditSchema + "\n" + audit.PartitionRetentionSchema + "\n" + audit.SignKeyIDSchema + "\n" +
-		gateway.Schema + gateway.ManageSchema + gateway.DispatchSchema + gateway.RequestInfoSchema + gateway.UnifiedGatewayEnvSchema
+		gateway.Schema + gateway.ManageSchema + gateway.DispatchSchema + gateway.RequestInfoSchema + gateway.UnifiedGatewayEnvSchema +
+		gateway.RuleTagsSchema
 	if _, err := db.Exec(bootstrapDDL); err != nil {
 		t.Fatalf("bootstrap p612 PG16 schema: %v", err)
 	}

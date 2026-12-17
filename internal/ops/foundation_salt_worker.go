@@ -232,7 +232,7 @@ func (s *Service) ProcessFoundationSalt(ctx context.Context) (bool, error) {
 	case "attributes":
 		err = s.foundationSaltAttributes(call, w)
 	default:
-		err = fmt.Errorf("unexpected Foundation file phase %q", w.phase)
+		err = fmt.Errorf("未知的基础文件处理阶段 %q", w.phase)
 	}
 	cancel()
 	save, stop := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)

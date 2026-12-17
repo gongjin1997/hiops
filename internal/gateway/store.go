@@ -147,7 +147,7 @@ func extractLimitFields(row LimitConfig) (isLimit bool, perMin, perHour, perDay 
 // SaveLimitConfig persists a rule document into the unified gateway_rules table.
 func (s *Store) SaveLimitConfig(ctx context.Context, row LimitConfig) error {
 	if !hasText(row.ID) {
-		return fmt.Errorf("limit config id is blank")
+		return fmt.Errorf("限流规则编号不能为空")
 	}
 	payload, err := json.Marshal(row)
 	if err != nil {
@@ -229,7 +229,7 @@ ON CONFLICT (id) DO UPDATE SET
 
 func (s *Store) SaveRouter(ctx context.Context, row Router) error {
 	if !hasText(row.ID) {
-		return fmt.Errorf("router id is blank")
+		return fmt.Errorf("路由编号不能为空")
 	}
 	isDefault := row.IsDefault != nil && *row.IsDefault
 	_, err := s.db.ExecContext(ctx, `
@@ -298,7 +298,7 @@ ON CONFLICT (id) DO UPDATE SET
 // Observe stores one completed routing attempt in the unified gateway_calls table.
 func (s *Store) Observe(ctx context.Context, apiID, dataID, status string, responseInfo *string, observedAt time.Time) (string, error) {
 	if !hasText(apiID) {
-		return "", fmt.Errorf("monitor apiId is blank")
+		return "", fmt.Errorf("接口监控需要接口编号")
 	}
 	day := observedAt.Format("20060102")
 	return s.SaveRequestMonitor(ctx, RequestMonitor{DataID: dataID, APIID: &apiID, Status: &status, ResponseInfo: responseInfo, CreateDate: &day})
@@ -418,7 +418,7 @@ func (s *Store) configurations(ctx context.Context, filters map[string]string, b
 	if page != nil {
 		size, offset = min(page.PageSize, searchLimit), max(page.Start, 0)
 		if int64(offset)+int64(size) > maxResultWindow {
-			return nil, fmt.Errorf("result window exceeds %d", maxResultWindow)
+			return nil, fmt.Errorf("查询范围超过 %d 条，请缩小范围", maxResultWindow)
 		}
 		if err := s.db.QueryRowContext(ctx, `SELECT LEAST(count(*),10000)`+query, args...).Scan(&page.TotalSize); err != nil {
 			return nil, err
@@ -434,27 +434,6 @@ func (s *Store) configurations(ctx context.Context, filters map[string]string, b
 		}
 	}
 	return result, err
-}
-
-func (s *Store) samples(ctx context.Context, apiID string) ([]RequestMonitor, error) {
-	rows, err := s.db.QueryContext(ctx, `
-SELECT id, NULLIF(rule_id,''), monitor_day, NULLIF(outcome,''), response_info
-FROM gateway_calls
-WHERE has_monitor AND rule_id=$1
-ORDER BY monitor_day DESC NULLS LAST,id LIMIT 9999`, apiID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]RequestMonitor, 0)
-	for rows.Next() {
-		var row RequestMonitor
-		if err := rows.Scan(&row.DataID, &row.APIID, &row.CreateDate, &row.Status, &row.ResponseInfo); err != nil {
-			return nil, err
-		}
-		out = append(out, row)
-	}
-	return out, rows.Err()
 }
 
 func readDocuments[T any](ctx context.Context, db database, query string, args ...any) ([]T, error) {

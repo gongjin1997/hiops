@@ -80,13 +80,13 @@ VALUES($1, $2, $3, $4, true, 'active', true, now())`, adminID, username, display
 		return AdminInitResult{}, err
 	}
 	if err := SeedBuiltinRolesTx(ctx, tx); err != nil {
-		return AdminInitResult{}, fmt.Errorf("seed builtin iam roles: %w", err)
+		return AdminInitResult{}, fmt.Errorf("初始化内置身份角色失败：%w", err)
 	}
 	if err := SyncLegacyPlatformAdminBindingTx(ctx, tx, adminID, true, "cli-admin"); err != nil {
-		return AdminInitResult{}, fmt.Errorf("bind platform_admin role: %w", err)
+		return AdminInitResult{}, fmt.Errorf("绑定平台管理角色失败：%w", err)
 	}
 	if err := SyncLegacyMembershipBindingTx(ctx, tx, installedProject, adminID, "admin", "cli-admin"); err != nil {
-		return AdminInitResult{}, fmt.Errorf("bind env_admin role: %w", err)
+		return AdminInitResult{}, fmt.Errorf("绑定环境管理角色失败：%w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO iam_password_history(id, user_id, password_hash) VALUES($1, $2, $3)`, store.UID(), adminID, hash); err != nil {
 		return AdminInitResult{}, err

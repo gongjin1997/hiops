@@ -99,7 +99,7 @@ func (s *SaltBackend) ScanHostInventory(ctx context.Context, target SaltTarget) 
 		}
 	}
 	if out.OSInfo == "" && out.Uname == "" && out.CPU == 0 && out.MemoryMB == 0 {
-		return out, fmt.Errorf("empty Salt inventory: %w", ErrSaltFileLookupUnavailable)
+		return out, fmt.Errorf("Salt 清单为空：%w", ErrSaltFileLookupUnavailable)
 	}
 	return out, nil
 }

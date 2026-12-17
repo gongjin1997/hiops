@@ -204,8 +204,9 @@ func assertOpsPostDocContracts(t *testing.T, doc openapi.Document) {
 	if len(collectProps) != 8 {
 		t.Fatalf("FileCollectRequest expected 8 properties, got %d: %#v", len(collectProps), collectProps)
 	}
-	if req := asStrings(collectSchema["required"]); !slices.Equal(req, []string{"hosts", "path", "executeUser"}) {
-		t.Fatalf("FileCollectRequest required = %v, want [hosts path executeUser]", req)
+	// executeUser stays accepted for old clients but is ignored (2026-12-15).
+	if req := asStrings(collectSchema["required"]); !slices.Equal(req, []string{"hosts", "path"}) {
+		t.Fatalf("FileCollectRequest required = %v, want [hosts path]", req)
 	}
 
 	// Existing #69 candidate route & legacy OpsExecutionAccount schema remain intact.
@@ -477,15 +478,16 @@ func TestOpsPostContractsRuntimeAndWriteCompatPostgres(t *testing.T) {
 	}, admin, nil, http.StatusAccepted, nil)
 
 	// The former collection control step returned immediate success even
-	// without a managed host or an account. Keep both legacy inputs as
-	// regression cases and verify that neither starts an execution.
+	// without a managed host. Keep both legacy inputs as regression cases and
+	// verify that neither starts an execution. No account is required since
+	// 2026-12-15; the path outside the exchange area is what is refused.
 	beforeCollect := snapshotOpsDB(t, ctx, db)
 	for _, body := range []map[string]any{
 		{"hosts": []string{"sample-local-host-1"}, "path": "/var/log/sample/app.log"},
 		{"name": "日志收集验证", "hosts": []string{"sample-local-host-1", "sample-local-host-2"}, "path": "/var/log/sample/error.log"},
 	} {
 		data := doOpsJSON(t, h, http.MethodPost, "/api/v1/environments/main/ops/file-collect", body, admin, nil, 422, nil)
-		assertG05Validation(t, "old-collect", 422, data, []string{"executeUser", "path"})
+		assertG05Validation(t, "old-collect", 422, data, []string{"path"})
 	}
 	if snapshotOpsDB(t, ctx, db) != beforeCollect {
 		t.Fatal("unsafe collection admitted")

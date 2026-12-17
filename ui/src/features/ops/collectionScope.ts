@@ -46,7 +46,7 @@ export function scopeFailure(error: unknown) {
 }
 
 export type CollectErrors = Partial<Record<
-  "name" | "hosts" | "path" | "executeUser" | "directory" | "tailBytes" | "form", string
+  "name" | "hosts" | "path" | "directory" | "tailBytes" | "form", string
 >>;
 
 export function collectErrors(err: ApiError, directory: boolean, tail: boolean): CollectErrors {
@@ -65,9 +65,9 @@ export function collectErrors(err: ApiError, directory: boolean, tail: boolean):
   for (const { field, message } of err.fieldErrors) {
     if (field === "directoryId" || field === "directoryRevision") errors.directory = T.revisionChanged;
     else if (field === "tailBytes" && tail) errors.tailBytes = T.tailError;
-    else if (field === "executeUser" || field === "path" || field === "hosts" || field === "name") {
-      const fallback = { executeUser: T.invalid, path: directory ? T.relativeError : T.pathError,
-        hosts: T.hostError, name: T.nameError };
+    else if (field === "executeUser") continue;
+    else if (field === "path" || field === "hosts" || field === "name") {
+      const fallback = { path: directory ? T.relativeError : T.pathError, hosts: T.hostError, name: T.nameError };
       const text = directory || tail || !message || /[\\/]/.test(message) ? fallback[field] : message;
       errors[field] = [errors[field], text].filter(Boolean).join(" ");
     } else errors.form = T.rejected;

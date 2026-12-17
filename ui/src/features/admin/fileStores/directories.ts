@@ -9,11 +9,12 @@ const url = (env: string) => envApi(env, "/ops/file-collect/directories");
 export const validDirectoryName = (name: string) =>
   !!name && name.trim() === name && [...name].length <= 128 && !/[\p{Cc}/\\]/u.test(name);
 
-// 只检查路径格式。受限目录和节点账号访问条件仍由服务端判定。
+// 只检查是一条规范的绝对路径。目录不限位置：/、/etc、/root、/home 都能登记。
 export function validDirectoryPath(path: string) {
+  if (path === "/") return true;
   const parts = path.slice(1).split("/");
-  return path.startsWith("/") && parts.length >= 2 && !/[\p{Cc}\\%:*?[\]]/u.test(path)
-    && parts.every(part => part && !part.startsWith(".") && part.trim() === part)
+  return path.startsWith("/") && !/[\p{Cc}\p{Cs}\\]/u.test(path)
+    && parts.every(part => part && part !== "." && part !== ".." && part.trim() === part)
     && new TextEncoder().encode("/opt/hiops/files" + path).length <= 1024;
 }
 

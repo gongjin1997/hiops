@@ -10,8 +10,46 @@ import (
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
+	"hiops/internal/openapi"
 	"hiops/internal/ops/scriptread"
 )
+
+// OpsScriptRevokeRequest is the optional request payload for POST
+// /environments/{project}/ops/scripts/{scriptId}/actions/revoke (P5-24 G01).
+type OpsScriptRevokeRequest struct {
+	Comment string `json:"comment,omitempty" label:"撤销说明" desc:"撤销脚本登记的原因说明"`
+}
+
+// OpsScriptPrecheckRequest is the request payload for POST
+// /environments/{project}/ops/scripts/precheck (P5-24 G01).
+type OpsScriptPrecheckRequest struct {
+	ScriptID    string   `json:"scriptId,omitempty" label:"脚本编号" desc:"按脚本仓库编号预检；与脚本内容二选一"`
+	ScriptType  string   `json:"scriptType,omitempty" label:"脚本类型" desc:"按脚本文本预检时的脚本类型" enum:"shell,python"`
+	Content     string   `json:"content,omitempty" label:"脚本内容" desc:"按脚本内容匹配已登记记录时传入"`
+	TargetHosts []string `json:"targetHosts" label:"目标主机列表" desc:"待核对签名缓存同步状态的目标主机名列表"`
+}
+
+// OpsLegacyScriptImportRequest is the request payload for POST
+// /environments/{project}/ops/scripts/import-legacy (P5-24 G01).
+type OpsLegacyScriptImportRequest struct {
+	Entries []OpsLegacyScriptEntry `json:"entries" label:"历史脚本登记条目" desc:"待迁移导入的历史节点脚本登记数组，单次最多 256 条" required:"true"`
+}
+
+func init() {
+	schemas := map[string]any{}
+	openapi.ReflectSchema(OpsScriptMutationRequest{}, schemas)
+	openapi.ReflectSchema(OpsScriptRevokeRequest{}, schemas)
+	const base = "/environments/{project}/ops/scripts"
+	openapi.RegisterFragment(openapi.Fragment{
+		Name:    "ops_script_registry_v1",
+		Schemas: schemas,
+		Operations: map[string]openapi.OperationOverride{
+			"POST " + base:                                {RequestSchema: "OpsScriptMutationRequest", SuccessStatus: "201"},
+			"PUT " + base + "/{scriptId}":                 {RequestSchema: "OpsScriptMutationRequest"},
+			"POST " + base + "/{scriptId}/actions/revoke": {RequestSchema: "OpsScriptRevokeRequest", RequestBodyOptional: true},
+		},
+	})
+}
 
 // ScriptRegistryAPI serves the environment-scoped script registry HTTP endpoints.
 type ScriptRegistryAPI struct {
@@ -26,15 +64,15 @@ func (a ScriptRegistryAPI) RegisterRoutes(m *http.ServeMux) {
 	reg := func(spec httpx.RouteSpec, h http.HandlerFunc) {
 		httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, spec, h)
 	}
-	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{project}/ops/scripts", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.listOpsScripts)
-	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts", Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.createOpsScript)
-	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{project}/ops/scripts/{scriptId}", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.getOpsScript)
+	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{project}/ops/scripts", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", Summary: "查询脚本仓库列表"}, a.listOpsScripts)
+	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts", Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", Summary: "新建并登记脚本", Request: OpsScriptMutationRequest{}}, a.createOpsScript)
+	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{project}/ops/scripts/{scriptId}", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", Summary: "查询脚本详情"}, a.getOpsScript)
 	scriptread.RegisterNodeStatus(reg, a.ProjectAuth, a.OpenEnvScope)
-	reg(httpx.RouteSpec{Method: http.MethodPut, Pattern: "/environments/{project}/ops/scripts/{scriptId}", Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.updateOpsScript)
-	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/{scriptId}/actions/revoke", Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.revokeOpsScript)
-	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/precheck", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.precheckOpsScript)
-	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/import-legacy", Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.importLegacyOpsScripts)
-	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/nodes/{nodeId}/rotate-key", Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.rotateNodeScriptSigningKey)
+	reg(httpx.RouteSpec{Method: http.MethodPut, Pattern: "/environments/{project}/ops/scripts/{scriptId}", Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", Summary: "更新并重新登记脚本", Request: OpsScriptMutationRequest{}}, a.updateOpsScript)
+	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/{scriptId}/actions/revoke", Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", Summary: "撤销已登记脚本", Request: OpsScriptRevokeRequest{}}, a.revokeOpsScript)
+	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/precheck", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", Summary: "预检目标主机脚本同步状态", Request: OpsScriptPrecheckRequest{}}, a.precheckOpsScript)
+	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/import-legacy", Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", Summary: "导入节点历史登记脚本", Request: OpsLegacyScriptImportRequest{}}, a.importLegacyOpsScripts)
+	reg(httpx.RouteSpec{NoRequestBody: true, Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/nodes/{nodeId}/rotate-key", Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", Summary: "轮换节点脚本签名密钥"}, a.rotateNodeScriptSigningKey)
 }
 
 func (a ScriptRegistryAPI) listOpsScripts(w http.ResponseWriter, r *http.Request) {
@@ -94,9 +132,13 @@ func (a ScriptRegistryAPI) createOpsScript(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	project := r.PathValue("project")
-	var in ScriptMutationInput
+	var in OpsScriptMutationRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
 		httpx.Fail(w, http.StatusBadRequest, "脚本请求格式无效")
+		return
+	}
+	if fe := validateScriptMutationFields(in); fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	db, appID, cleanup, err := a.OpenEnvScope(r.Context(), project)
@@ -134,9 +176,13 @@ func (a ScriptRegistryAPI) updateOpsScript(w http.ResponseWriter, r *http.Reques
 	}
 	project := r.PathValue("project")
 	scriptID := strings.TrimSpace(r.PathValue("scriptId"))
-	var in ScriptMutationInput
+	var in OpsScriptMutationRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
 		httpx.Fail(w, http.StatusBadRequest, "脚本更新格式无效")
+		return
+	}
+	if fe := validateScriptMutationFields(in); fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	db, appID, cleanup, err := a.OpenEnvScope(r.Context(), project)
@@ -183,9 +229,7 @@ func (a ScriptRegistryAPI) runOpsScriptTransition(
 	}
 	project := r.PathValue("project")
 	scriptID := strings.TrimSpace(r.PathValue("scriptId"))
-	var body struct {
-		Comment string `json:"comment"`
-	}
+	var body OpsScriptRevokeRequest
 	if r.Body != nil {
 		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body)
 	}
@@ -222,12 +266,7 @@ func (a ScriptRegistryAPI) precheckOpsScript(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	project := r.PathValue("project")
-	var body struct {
-		ScriptID    string   `json:"scriptId"`
-		ScriptType  string   `json:"scriptType"`
-		Content     string   `json:"content"`
-		TargetHosts []string `json:"targetHosts"`
-	}
+	var body OpsScriptPrecheckRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
 		httpx.Fail(w, http.StatusBadRequest, "预检请求格式无效")
 		return

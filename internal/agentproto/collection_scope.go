@@ -5,8 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"strings"
-
-	"hiops/internal/httpx"
 )
 
 const (
@@ -46,33 +44,11 @@ func CollectionWindow(source, tail int64) (CollectionRange, bool) {
 	return out, out.Length <= CollectionStreamMaxBytes
 }
 
-// Require a canonical absolute application directory. The managed workspace,
-// system, credential and virtual filesystem roots cannot be re-registered.
+// ValidCollectionDirectory accepts any canonical absolute directory, "/"
+// included. Collection is not limited by location: /etc, /root and /home
+// can be registered like any application or log directory.
 func ValidCollectionDirectory(root string) bool {
-	if !ValidOperationPath(root) || !ValidCollectionPath(CollectionRoot+root) {
-		return false
-	}
-	parts := strings.Split(root[1:], "/")
-	if len(parts) < 2 {
-		return false
-	}
-	switch parts[0] {
-	case "etc", "proc", "sys", "dev", "run", "boot", "root", "home", "usr", "bin", "sbin", "lib", "lib64", "lost+found":
-		return false
-	case "var":
-		if parts[1] != "log" && parts[1] != "opt" && parts[1] != "lib" {
-			return false
-		}
-		if parts[1] != "log" && len(parts) < 3 {
-			return false
-		}
-	}
-	for _, blocked := range []string{"/opt/hiops", "/var/lib/hiops", "/var/lib/" + httpx.LegacyPathSegment, "/opt/" + httpx.LegacyPathSegment} {
-		if root == blocked || strings.HasPrefix(root, blocked+"/") {
-			return false
-		}
-	}
-	return true
+	return root == "/" || ValidOperationPath(root) && ValidCollectionPath(CollectionRoot+root)
 }
 
 func ValidCollectionRelative(file string) bool {

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import { opsKeys, type KernelRun } from "../api";
-import { collectionRows, parseTail, validCollectionPath, validCollectionUser, validHosts, validRelativeFile } from "../collection";
+import { collectionRows, parseTail, validCollectionPath, validHosts, validRelativeFile } from "../collection";
 import { Component } from "../routes";
 import T from "../i18n/zh-CN/collect.json";
 import { ConfirmProvider } from "@/foundation";
@@ -17,7 +17,6 @@ const page = "/console/env/lab/ops/";
 const path = "/opt/hiops/files/demo.txt";
 const read = "ops.record:read";
 const execute = "ops.collect:execute";
-const candidate = { id: "svc", name: "值班" };
 const dir = { id: "a1".repeat(16), name: "运行日志", revision: 3 };
 const selected = { directoryId: dir.id, directoryRevision: dir.revision };
 const relative = "app/error.log";
@@ -37,14 +36,16 @@ function run(status = "succeeded", output: unknown = file): KernelRun {
 }
 
 const hosts = Array.from({ length: 200 }, (_, i) => "host-" + i);
-it("用户名、主机数量、重复与字节上限和收发工作区严格对齐", () => {
+it("主机数量、重复与字节上限和收发工作区严格对齐，文件名不设额外限制", () => {
   expect(validHosts(hosts)).toBe(true);
   for (const h of [[], [...hosts, "last"], ["a", "a"], [" a"], ["中".repeat(43)], ["h\n2"]]) expect(validHosts(h)).toBe(false);
-  for (const user of ["root", "", "svc ", "a/b", "2x", "a".repeat(65)]) expect(validCollectionUser(user)).toBe(false);
-  for (const user of ["_ops-1.a", "a".repeat(64)]) expect(validCollectionUser(user)).toBe(true);
   const root = "/opt/hiops/files/";
-  for (const p of ["", ".a", "a/../b", "a//b", "a/", " a", "a /b", "a ", "a\u0000", "a\u009f", "a\\b", "a:b", "a%2fb", "a?", "a*", "a[b]"]) {
+  for (const p of ["", ".", "..", "a/./b", "a/../b", "a//b", "a/", " a", "a /b", "a ", "a\u0000", "a\u009f", "a\\b"]) {
     expect(validCollectionPath(root + p), p).toBe(false);
+  }
+  for (const p of [".a", "a/.env", "a:b", "a%2fb", "a?", "a*", "a[b]", "..a", "a..b"]) {
+    expect(validCollectionPath(root + p), p).toBe(true);
+    expect(validRelativeFile(p), p).toBe(true);
   }
   expect(validCollectionPath("/var/log/demo")).toBe(false);
   expect(validCollectionPath("/opt/hiops/files2/a")).toBe(false);
@@ -61,6 +62,20 @@ it("回执到期日按原始日期核对闰日、跨时区和非法日期", () =
   for (const date of ["2100-02-29T23:00:00Z", "2099-04-31T08:00:00+09:00", "2099-13-01T00:00:00Z"]) {
     expect(receipt(date)).toBeUndefined();
   }
+});
+
+it("回执带节点程序账号时保留，root 也可以，格式不对只丢这一项", () => {
+  const receipt = (nodeUser: unknown) => collectionRows("lab", "r", run("succeeded", { ...file, nodeUser }))[0].file;
+  for (const user of ["root", "_svc-1.a"]) expect(receipt(user)?.nodeUser).toBe(user);
+  for (const bad of ["", "a b", "a/b", "2x", "a".repeat(65), 3, null]) {
+    expect(receipt(bad)?.sha256, String(bad)).toBe(file.sha256);
+    expect(receipt(bad)?.nodeUser, String(bad)).toBeUndefined();
+  }
+});
+
+it("逐机回执显示节点程序账号", async () => {
+  mount({ detail: run("succeeded", { ...file, nodeUser: "root" }) });
+  await screen.findByText(T.nodeUser.replace("{user}", "root"));
 });
 
 it("只认目标 output 与当前环境、执行和逐机绑定，不信任其他路径或异常元数据", () => {
@@ -95,7 +110,6 @@ it("只认目标 output 与当前环境、执行和逐机绑定，不信任其�
 type Options = {
   detail?: KernelRun; prod?: boolean; actor?: string; subject?: string; permissions?: string[];
   choices?: (call: number, signal: AbortSignal) => Response | Promise<Response>;
-  verify?: (signal: AbortSignal) => Response | Promise<Response>;
   post?: () => Response | Promise<Response>;
   download?: (signal: AbortSignal) => Response | Promise<Response>;
 };
@@ -108,7 +122,7 @@ function mount(opts: Options = {}) {
   const postKeys: (string | null)[] = [];
   const posts: unknown[] = [];
   const downloads: string[] = [];
-  const queries: string[] = [];
+  const accountReads: string[] = [];
   vi.stubGlobal("fetch", async (input: string, init: RequestInit) => {
     const url = new URL(input, "http://localhost");
     if (url.pathname.endsWith("/hosts")) return Response.json({ items: [{ id: "id", hostName: "demo", channelType: "agent", goNodeOnline: true },
@@ -118,10 +132,10 @@ function mount(opts: Options = {}) {
       if (init.method !== "GET" || ![candidates, candidates.replace("/lab/", "/other/")].includes(input)) throw new Error(input);
       return opts.choices ? opts.choices(directoryReads.length, init.signal!) : Response.json({ items: [dir] });
     }
+    // 收集页不再选执行账号，任何账号候选读取都算回归。
     if (url.pathname.endsWith("/ops/accounts/candidates")) {
-      queries.push(url.search);
-      if (url.searchParams.has("q") && opts.verify) return opts.verify(init.signal!);
-      return Response.json({ items: [{ id: "root", name: "root" }, candidate] });
+      accountReads.push(url.search);
+      return Response.json({ items: [] });
     }
     if (input === base + "/ops/file-collect" && init.method === "POST") {
       postKeys.push(new Headers(init.headers).get("Idempotency-Key"));
@@ -142,11 +156,10 @@ function mount(opts: Options = {}) {
       <RouterProvider router={router} />
     </ConfirmProvider></QueryClientProvider></App>
   </ConfigProvider>);
-  return { client, posts, postKeys, downloads, queries, directoryReads, router };
+  return { client, posts, postKeys, downloads, accountReads, directoryReads, router };
 }
 
 const submit = () => screen.getByRole("button", { name: "发起收集" });
-const select = () => screen.getByRole("combobox", { name: "执行账号" });
 const download = () => screen.queryByRole("button", { name: "下载 demo" });
 const textPath = () => screen.getByRole("textbox", { name: "待收集绝对路径" });
 const failure = (status: number, details: unknown = {}, code = "VALIDATION_FAILED") =>
@@ -157,8 +170,6 @@ async function fill() {
   fireEvent.click(await screen.findByRole("checkbox", { name: "选择 demo" }));
   fireEvent.click(screen.getByText("确定"));
   await screen.findByText("更改");
-  fireEvent.mouseDown(select());
-  fireEvent.click(await screen.findByText("值班 (svc)"));
   fireEvent.change(textPath(), { target: { value: path } });
 }
 
@@ -169,17 +180,18 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-it("未选账号、空主机和无效路径就地阻断，不送请求", async () => {
-  const { posts } = mount();
+it("空主机和无效路径就地阻断，不送请求，也没有执行账号可选", async () => {
+  const { posts, accountReads } = mount();
   fireEvent.click(submit());
-  await screen.findByText(T.invalid);
-  expect(screen.getByText(T.pathError)).toBeTruthy();
+  await screen.findByText(T.pathError);
+  expect(screen.queryByRole("combobox", { name: "执行账号" })).toBeNull();
+  expect(accountReads).toEqual([]);
   expect(screen.getByText(T.hostError)).toBeTruthy();
   expect(posts).toEqual([]);
 });
 
-it("完整生产名确认后传用户名与主机名，202 即使成功仍只看详情回执", async () => {
-  const { posts, queries, router } = mount({ prod: true });
+it("完整生产名确认后只传主机名和路径，202 即使成功仍只看详情回执", async () => {
+  const { posts, accountReads, router } = mount({ prod: true });
   await fill();
   fireEvent.click(submit());
   const modal = within(await screen.findByRole("dialog"));
@@ -190,8 +202,8 @@ it("完整生产名确认后传用户名与主机名，202 即使成功仍只看
   fireEvent.change(modal.getByRole("textbox"), { target: { value: "甲区" } });
   fireEvent.click(ok);
   await screen.findByText(T.waiting);
-  expect(posts).toEqual([{ executeUser: "svc", hosts: ["demo"], path, confirmEnvironment: "甲区" }]);
-  expect(queries.at(-1)).toContain("q=svc");
+  expect(posts).toEqual([{ hosts: ["demo"], path, confirmEnvironment: "甲区" }]);
+  expect(accountReads).toEqual([]);
   expect(router.state.location.pathname).toBe(page + "runs/r");
   expect(download()).toBeNull();
   expect(screen.queryByText(T.verified)).toBeNull();
@@ -203,45 +215,34 @@ it("非生产不传确认名，能力不足不跳转、不清空、不重复提�
   fireEvent.click(submit());
   fireEvent.click(submit());
   await screen.findByText(T.unavailable);
-  expect(posts).toEqual([{ executeUser: "svc", hosts: ["demo"], path }]);
+  expect(posts).toEqual([{ hosts: ["demo"], path }]);
   expect(router.state.location.pathname).toBe(page + "collect");
   expect(screen.getByDisplayValue(path)).toBeTruthy();
 });
 
-it("服务端多字段拒绝后保留输入，必须改选账号", async () => {
+it("服务端多字段拒绝后保留输入并逐项定位，旧版账号字段的拒绝不再显示", async () => {
   const { posts } = mount({ post: () => failure(422, { fields: [
     { field: "executeUser", message: "重复登记" }, { field: "hosts", message: "已离线" }, { field: "path", message: "路径失效" },
   ] }) });
   await fill();
   fireEvent.click(submit());
-  await screen.findByText("重复登记");
-  expect(screen.getByText("已离线")).toBeTruthy();
+  await screen.findByText("已离线");
   expect(screen.getByText("路径失效")).toBeTruthy();
-  expect(submit().hasAttribute("disabled")).toBe(true);
+  expect(screen.queryByText("重复登记")).toBeNull();
+  expect(screen.getByDisplayValue(path)).toBeTruthy();
   expect(posts).toHaveLength(1);
 });
 
-it("账号复核不可用时不提交", async () => {
-  const { posts } = mount({ verify: () => Response.json({ items: [{ ...candidate, disabled: true }] }) });
+it("切环境后不复用路径或主机", async () => {
+  const { router, posts } = mount();
   await fill();
-  fireEvent.click(submit());
-  await screen.findByText(T.invalid);
-  expect(posts).toHaveLength(0);
-});
-
-it("切环境后不复用同名账号、路径或迟回的候选复核", async () => {
-  let done!: (res: Response) => void;
-  const { router, posts } = mount({ verify: () => new Promise<Response>(resolve => { done = resolve; }) });
-  await fill();
-  fireEvent.click(submit());
-  await waitFor(() => expect(done).toBeTruthy());
   await act(async () => { void router.navigate("/console/env/other/ops/collect"); });
   fireEvent.click(await screen.findByText("离开"));
   await waitFor(() => expect(router.state.location.pathname).toContain("/other/"));
-  await act(async () => done(Response.json({ items: [candidate] })));
+  await screen.findByText("选择主机");
   expect(posts).toEqual([]);
   expect(screen.queryByDisplayValue(path)).toBeNull();
-  expect(screen.queryByText("值班 (svc)")).toBeNull();
+  expect(screen.queryByText("更改")).toBeNull();
 });
 
 it("响应归属异常时停止重发并提示核对", async () => {
@@ -261,10 +262,10 @@ it.each(["personal_token", "service_account"])("%s 不能发起收集", async su
 });
 
 it("只有执行权不能读取候选或提交", async () => {
-  const { posts, queries, directoryReads } = mount({ permissions: [execute] });
-  expect(select().hasAttribute("disabled")).toBe(true);
+  const { posts, accountReads, directoryReads } = mount({ permissions: [execute] });
+  expect(directoryBox().hasAttribute("disabled")).toBe(true);
   expect(submit().hasAttribute("disabled")).toBe(true);
-  expect([queries, posts, directoryReads]).toEqual([[], [], []]);
+  expect([accountReads, posts, directoryReads]).toEqual([[], [], []]);
 });
 
 it("旧控制步骤成功但无逐机文件时不显示成功或下载", async () => {
@@ -510,11 +511,10 @@ async function chooseTail(value = "13") {
   type(tailBox(), value);
 }
 
-it("相对路径复用节点字节限制，拒绝绝对、隐藏、跳转、目录、通配符和空段", () => {
-  for (const p of ["", path, "/a", ".env", "a/../b", "a/.", "a//b", "a/", "a\\b", "a/*", "a%2Fb",
-    "a/ b", "a:1", "a?#", "a\n", "a\u0000", "中".repeat(336)]) expect(validRelativeFile(p), p).toBe(false);
-  expect(validRelativeFile("中".repeat(335) + ".a")).toBe(true);
-  expect(validRelativeFile(relative)).toBe(true);
+it("相对路径复用节点字节限制，拒绝绝对、跳转、目录和空段，隐藏文件和特殊字符照收", () => {
+  for (const p of ["", path, "/a", "a/../b", "a/.", "a//b", "a/", "a\\b",
+    "a/ b", "a\n", "a\u0000", "中".repeat(336)]) expect(validRelativeFile(p), p).toBe(false);
+  for (const p of [".env", "a/*", "a%2Fb", "a:1", "a?#", "中".repeat(335) + ".a", relative]) expect(validRelativeFile(p), p).toBe(true);
 });
 
 it("只接受 1 至 1 GiB 的十进制整数字节", () => {
@@ -542,7 +542,7 @@ it("授权目录生产确认显示路径、目录修订与尾长，仅用候选�
   type(modal.getByRole("textbox"), "甲区");
   fireEvent.click(modal.getByRole("button", { name: "发起收集" }));
   await screen.findByText(T.waiting);
-  expect(posts).toEqual([{ hosts: ["demo"], executeUser: "svc", path: relative, ...selected, tailBytes: 13, confirmEnvironment: "甲区" }]);
+  expect(posts).toEqual([{ hosts: ["demo"], path: relative, ...selected, tailBytes: 13, confirmEnvironment: "甲区" }]);
   expect(directoryReads).toEqual(["GET " + candidates, "GET " + candidates]);
   expect(postKeys).toEqual([expect.stringMatching(/.+/)]);
 });
@@ -555,7 +555,7 @@ it("从末尾主动切回整份才省略 tailBytes，保留授权编号与修订
   fireEvent.click(screen.getByRole("radio", { name: T.full }));
   fireEvent.click(submit());
   await screen.findByText(T.waiting);
-  expect(posts).toEqual([{ hosts: ["demo"], executeUser: "svc", path: relative, ...selected }]);
+  expect(posts).toEqual([{ hosts: ["demo"], path: relative, ...selected }]);
 });
 
 it.each(["1", "1073741824"])("无登记项时工作区也能取末尾 %s，不发送任何目录字段", async bytes => {
@@ -564,7 +564,7 @@ it.each(["1", "1073741824"])("无登记项时工作区也能取末尾 %s，不�
   await chooseTail(bytes);
   fireEvent.click(submit());
   await screen.findByText(T.waiting);
-  expect(posts).toEqual([{ hosts: ["demo"], executeUser: "svc", path, tailBytes: Number(bytes) }]);
+  expect(posts).toEqual([{ hosts: ["demo"], path, tailBytes: Number(bytes) }]);
   expect(directoryReads).toEqual(["GET " + candidates, "GET " + candidates]);
 });
 
@@ -595,7 +595,7 @@ it("旧服务无候选仅保留原工作区整份请求", async () => {
   expect(screen.getByText(T.scopeMissing)).toBeTruthy();
   fireEvent.click(submit());
   await screen.findByText(T.waiting);
-  expect(posts).toEqual([{ hosts: ["demo"], executeUser: "svc", path }]);
+  expect(posts).toEqual([{ hosts: ["demo"], path }]);
   expect(directoryReads).toHaveLength(1);
 });
 
@@ -641,7 +641,7 @@ it.each([
   fireEvent.click(submit());
   fireEvent.click(submit());
   await screen.findByText(label);
-  expect(posts).toEqual([{ hosts: ["demo"], executeUser: "svc", path: relative, ...selected, tailBytes: 13 }]);
+  expect(posts).toEqual([{ hosts: ["demo"], path: relative, ...selected, tailBytes: 13 }]);
   expect(toggleTail().checked).toBe(true);
   expect(screen.getByDisplayValue(relative)).toBeTruthy();
   expect(screen.getByDisplayValue("13")).toBeTruthy();
@@ -680,7 +680,7 @@ it("只在明确重选新修订后重新提交，仍是原尾长，使用新幂�
   fireEvent.click(submit());
   await screen.findByText(T.waiting);
   expect(posts).toEqual([3, 4].map(directoryRevision => ({
-    hosts: ["demo"], executeUser: "svc", path: relative, ...selected, directoryRevision, tailBytes: 13,
+    hosts: ["demo"], path: relative, ...selected, directoryRevision, tailBytes: 13,
   })));
   expect(postKeys[0]).not.toBe(postKeys[1]);
 });
@@ -730,7 +730,8 @@ it("复核时读取权限被撤销，候选迟到也不能提交", async () => {
     client.setQueryData(authKeys.navigation("lab"), { permissions: [execute] });
     finish(Response.json({ items: [dir] }));
   });
-  await waitFor(() => expect(select().hasAttribute("disabled")).toBe(true));
+  await waitFor(() => expect(directoryBox().hasAttribute("disabled")).toBe(true));
+  expect(submit().hasAttribute("disabled")).toBe(true);
   expect(posts).toEqual([]);
 });
 

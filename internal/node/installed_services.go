@@ -76,17 +76,21 @@ type installedServiceOperation struct {
 	FinishedAt  *time.Time `json:"finishedAt"`
 }
 
-type installedServiceInput struct {
-	Application string `json:"application"`
-	ReleaseID   string `json:"releaseId"`
-	TaskID      string `json:"taskId"`
-	Action      string `json:"action"`
+// NodeInstalledServiceOperationRequest is the request payload for POST
+// /environments/{project}/host-services/{node}/operations (P5-24 G01).
+type NodeInstalledServiceOperationRequest struct {
+	Application string `json:"application" label:"应用标识" desc:"已安装服务所属应用标识" required:"true" minLength:"1" maxLength:"64" pattern:"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"`
+	ReleaseID   string `json:"releaseId" label:"发布编号" desc:"当前已确认安装的发布编号" required:"true" minLength:"1" maxLength:"128"`
+	TaskID      string `json:"taskId" label:"节点任务编号" desc:"当前已确认安装的节点任务编号" required:"true" minLength:"1" maxLength:"128"`
+	Action      string `json:"action" label:"服务动作" desc:"对已安装服务执行的控制动作" required:"true" enum:"start,stop,restart,status"`
 }
 
+type installedServiceInput = NodeInstalledServiceOperationRequest
+
 func (s *Service) registerInstalledServices(mux *http.ServeMux) {
-	s.registerEnvironmentAlias(mux, "GET", "/host-services", perm.PermNodeAgentRead, s.listInstalledServices)
-	s.registerEnvironmentAlias(mux, "GET", "/host-services/{node}/operations", perm.PermNodeAgentRead, s.listInstalledServiceOperations)
-	s.registerEnvironmentAlias(mux, "POST", "/host-services/{node}/operations", perm.PermNodeServiceControl, s.submitInstalledServiceOperation)
+	s.registerEnvironmentAlias(mux, "GET", "/host-services", perm.PermNodeAgentRead, "查询环境已安装主机服务列表", nil, s.listInstalledServices)
+	s.registerEnvironmentAlias(mux, "GET", "/host-services/{node}/operations", perm.PermNodeAgentRead, "查询节点已安装服务操作记录", nil, s.listInstalledServiceOperations)
+	s.registerEnvironmentAlias(mux, "POST", "/host-services/{node}/operations", perm.PermNodeServiceControl, "提交已安装主机服务操作", NodeInstalledServiceOperationRequest{}, s.submitInstalledServiceOperation)
 	s.handleAgentRoute(mux, "POST", agentproto.InstalledServicesClaimPath, s.claimInstalledServiceOperation)
 }
 

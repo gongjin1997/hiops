@@ -15,8 +15,28 @@ import (
 	"hiops/internal/configcenter/dictionarybook"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/token"
+	"hiops/internal/openapi"
 	"hiops/internal/store"
 )
+
+func init() {
+	schemas := map[string]any{}
+	openapi.ReflectSchema(ConfigDictionaryCreateRequest{}, schemas)
+	openapi.ReflectSchema(ConfigDictionaryUpdateRequest{}, schemas)
+	const base = "/environments/{project}/dictionaries"
+	openapi.RegisterFragment(openapi.Fragment{
+		Name:    "config_dictionaries_v1",
+		Schemas: schemas,
+		Operations: map[string]openapi.OperationOverride{
+			"GET " + base:              {Tag: "config", Summary: "查询数据字典列表"},
+			"GET " + base + "/export":  {Tag: "config", Summary: "导出数据字典工作簿"},
+			"POST " + base + "/import": {Tag: "config", Summary: "导入数据字典工作簿", SuccessStatus: "201"},
+			"POST " + base:             {Tag: "config", Summary: "新建数据字典项", RequestSchema: "ConfigDictionaryCreateRequest", SuccessStatus: "201"},
+			"PUT " + base + "/{id}":    {Tag: "config", Summary: "更新数据字典项", RequestSchema: "ConfigDictionaryUpdateRequest"},
+			"DELETE " + base + "/{id}": {Tag: "config", Summary: "删除数据字典项"},
+		},
+	})
+}
 
 const (
 	DictionaryNamespacePlatform = "platform"
@@ -212,6 +232,11 @@ type UnifiedDictionaryItem struct {
 }
 
 // UnifiedDictionaryService serves /api/v1/environments/{project}/dictionaries* backed by config_dictionaries.
+// DictionaryWorkbookUpload describes the multipart field read by dictionarybook.Upload.
+type DictionaryWorkbookUpload struct {
+	File string `json:"file" label:"字典工作簿" format:"binary" required:"true" desc:"单个 .xlsx 文件，最大 16 MiB"`
+}
+
 type UnifiedDictionaryService struct {
 	ControlDB   *sql.DB
 	EnvDB       func(ctx context.Context, project string) (*sql.DB, func(), error)
@@ -365,21 +390,42 @@ func (s UnifiedDictionaryService) List(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-type unifiedDictInput struct {
-	Namespace   string  `json:"namespace"`
-	ParentID    string  `json:"parentId"`
-	ParentCode  string  `json:"parentCode"`
-	ItemType    string  `json:"type"`
-	Code        string  `json:"code"`
-	Name        string  `json:"name"`
-	Value       *string `json:"value"`
-	OrderNum    *int    `json:"orderNum"`
-	Description *string `json:"description"`
-	ExtValue1   *string `json:"extValue1"`
-	ExtValue2   *string `json:"extValue2"`
-	ExtValue3   *string `json:"extValue3"`
-	ExtValue4   *string `json:"extValue4"`
-	Remark      *string `json:"remark"`
+// ConfigDictionaryCreateRequest is the request payload for POST
+// /environments/{project}/dictionaries (P5-24 G01/G05).
+type ConfigDictionaryCreateRequest struct {
+	Namespace   string  `json:"namespace" label:"字典空间" desc:"所属字典空间，支持 platform 或 delivery" required:"true" enum:"platform,delivery"`
+	ParentID    string  `json:"parentId,omitempty" label:"父项编号" desc:"交付空间下可选的父字典项编号，留空默认为 0"`
+	ParentCode  string  `json:"parentCode,omitempty" label:"父项编码" desc:"平台空间下可选的父字典项编码，留空默认为 0"`
+	ItemType    string  `json:"type,omitempty" label:"字典项类型" desc:"字典项类型，交付空间留空默认为 text"`
+	Code        string  `json:"code" label:"字典编码" desc:"同一空间内唯一的字典编码，不可为 0" required:"true" minLength:"1" maxLength:"512"`
+	Name        string  `json:"name,omitempty" label:"字典名称" desc:"字典显示名称，留空时默认与编码相同" maxLength:"255"`
+	Value       *string `json:"value,omitempty" label:"字典值" desc:"字典项内容值"`
+	OrderNum    *int    `json:"orderNum,omitempty" label:"排序号" desc:"列表排序权重数值"`
+	Description *string `json:"description,omitempty" label:"说明" desc:"字典项说明"`
+	ExtValue1   *string `json:"extValue1,omitempty" label:"扩展字段 1" desc:"可选扩展值 1"`
+	ExtValue2   *string `json:"extValue2,omitempty" label:"扩展字段 2" desc:"可选扩展值 2"`
+	ExtValue3   *string `json:"extValue3,omitempty" label:"扩展字段 3" desc:"可选扩展值 3"`
+	ExtValue4   *string `json:"extValue4,omitempty" label:"扩展字段 4" desc:"可选扩展值 4"`
+	Remark      *string `json:"remark,omitempty" label:"备注" desc:"备注信息"`
+}
+
+// ConfigDictionaryUpdateRequest is the request payload for PUT
+// /environments/{project}/dictionaries/{id} (P5-24 G01/G05).
+type ConfigDictionaryUpdateRequest struct {
+	Namespace   string  `json:"namespace,omitempty" label:"字典空间" desc:"字典所属空间，若传入须与原记录一致" enum:"platform,delivery"`
+	ParentID    string  `json:"parentId,omitempty" label:"父项编号" desc:"交付空间下可选更新的父字典项编号"`
+	ParentCode  string  `json:"parentCode,omitempty" label:"父项编码" desc:"兼容字段，更新时不修改平台空间父项编码"`
+	ItemType    string  `json:"type,omitempty" label:"字典项类型" desc:"字典项类型"`
+	Code        string  `json:"code,omitempty" label:"字典编码" desc:"兼容字段，更新时不修改字典编码" maxLength:"512"`
+	Name        string  `json:"name,omitempty" label:"字典名称" desc:"字典显示名称" maxLength:"255"`
+	Value       *string `json:"value,omitempty" label:"字典值" desc:"字典项内容值"`
+	OrderNum    *int    `json:"orderNum,omitempty" label:"排序号" desc:"列表排序权重数值"`
+	Description *string `json:"description,omitempty" label:"说明" desc:"字典项说明"`
+	ExtValue1   *string `json:"extValue1,omitempty" label:"扩展字段 1" desc:"可选扩展值 1"`
+	ExtValue2   *string `json:"extValue2,omitempty" label:"扩展字段 2" desc:"可选扩展值 2"`
+	ExtValue3   *string `json:"extValue3,omitempty" label:"扩展字段 3" desc:"可选扩展值 3"`
+	ExtValue4   *string `json:"extValue4,omitempty" label:"扩展字段 4" desc:"可选扩展值 4"`
+	Remark      *string `json:"remark,omitempty" label:"备注" desc:"备注信息"`
 }
 
 func (s UnifiedDictionaryService) Create(w http.ResponseWriter, r *http.Request) {
@@ -388,19 +434,22 @@ func (s UnifiedDictionaryService) Create(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	project := r.PathValue("project")
-	var in unifiedDictInput
+	var in ConfigDictionaryCreateRequest
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
 	in.Namespace = strings.TrimSpace(in.Namespace)
-	if !validDictionaryNamespace(in.Namespace) {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "字典空间必须为 platform 或 delivery")
-		return
-	}
 	in.Code = strings.TrimSpace(in.Code)
 	in.Name = strings.TrimSpace(in.Name)
+	var fe httpx.FieldErrors
+	if !validDictionaryNamespace(in.Namespace) {
+		fe.Add("namespace", "字典空间必须为 platform 或 delivery")
+	}
 	if in.Code == "" || len(in.Code) > 512 || in.Code == "0" {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "字典编码无效")
+		fe.Add("code", "字典编码无效")
+	}
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	if in.Name == "" {
@@ -459,7 +508,7 @@ func (s UnifiedDictionaryService) Create(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		if !parentExists {
-			httpx.Fail(w, http.StatusUnprocessableEntity, "父项不存在")
+			httpx.FailField(w, "parentCode", "父项不存在")
 			return
 		}
 	}
@@ -470,7 +519,7 @@ func (s UnifiedDictionaryService) Create(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		if !parentExists {
-			httpx.Fail(w, http.StatusUnprocessableEntity, "父项不存在")
+			httpx.FailField(w, "parentId", "父项不存在")
 			return
 		}
 		parentCode = parentID
@@ -520,7 +569,7 @@ func (s UnifiedDictionaryService) Update(w http.ResponseWriter, r *http.Request)
 	}
 	project := r.PathValue("project")
 	idParam := strings.TrimSpace(r.PathValue("id"))
-	var in unifiedDictInput
+	var in ConfigDictionaryUpdateRequest
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
@@ -571,7 +620,7 @@ func (s UnifiedDictionaryService) Update(w http.ResponseWriter, r *http.Request)
 		in.Value, in.ExtValue1, in.ExtValue2, in.ExtValue3, in.ExtValue4, in.Description, in.Remark = nil, nil, nil, nil, nil, nil, nil
 	}
 	if in.Namespace != "" && in.Namespace != curNS {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "不允许修改字典所属空间")
+		httpx.FailField(w, "namespace", "不允许修改字典所属空间")
 		return
 	}
 	name := strings.TrimSpace(in.Name)
@@ -602,7 +651,7 @@ func (s UnifiedDictionaryService) Update(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		if cycle {
-			httpx.Fail(w, http.StatusUnprocessableEntity, "数据字典父级不能循环引用")
+			httpx.FailField(w, "parentId", "数据字典父级不能循环引用")
 			return
 		}
 	}

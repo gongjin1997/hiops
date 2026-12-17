@@ -14,8 +14,8 @@ import (
 	"strings"
 )
 
-var ErrObjectVersionChanged = errors.New("object version changed")
-var ErrObjectConditionUnsupported = errors.New("object provider does not accept write condition")
+var ErrObjectVersionChanged = errors.New("对象版本已变更")
+var ErrObjectConditionUnsupported = errors.New("对象存储服务不支持此写入条件")
 
 // ObjectVersion is a snapshot of the object that an authorized write may replace.
 type ObjectVersion struct {

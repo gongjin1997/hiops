@@ -13,10 +13,21 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/lib/pq"
 	"hiops/internal/deploy/urlrule"
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
 	"hiops/internal/store"
+)
+
+var (
+	ErrAPICallRulesNotInitialized = errors.New("接口调用规则表尚未初始化")
+	ErrAPICallRuleNotFound        = errors.New("接口调用规则不存在")
+	ErrAPICallRuleDeleted         = errors.New("接口调用规则不存在或已被删除")
+	ErrCredentialSealFailed       = errors.New("凭据加密失败：请确认已配置有效的 64 位十六进制凭据加密密钥")
+	ErrCredentialCiphertext       = errors.New("接口调用规则凭据密文损坏")
+	ErrCredentialDecryptFailed    = errors.New("无法解密接口调用规则凭据，请核对凭据加密密钥")
+	ErrCredentialInvalid          = errors.New("接口调用规则凭据结构无效")
 )
 
 const (
@@ -52,32 +63,32 @@ CREATE INDEX IF NOT EXISTS deploy_api_call_rules_app_prefix ON deploy_api_call_r
 // APICallCredentials holds secret auth material for an API call rule.
 // Credentials are encrypted at rest and never returned in API responses or written to logs.
 type APICallCredentials struct {
-	Token    string `json:"token,omitempty"`
-	Username string `json:"username,omitempty"`
-	Password string `json:"password,omitempty"`
-	Secret   string `json:"secret,omitempty"`
+	Token    string `json:"token,omitempty" label:"Bearer 令牌" writeOnly:"true"`
+	Username string `json:"username,omitempty" label:"基本认证账号"`
+	Password string `json:"password,omitempty" label:"基本认证密码" writeOnly:"true"`
+	Secret   string `json:"secret,omitempty" label:"HMAC-SHA256 签名密钥" writeOnly:"true"`
 }
 
 // APICallRule is the sanitized view of a stored API call rule.
 type APICallRule struct {
-	ID             string `json:"id"`
-	AppID          string `json:"appId"`
-	Name           string `json:"name"`
-	HTTPSPrefix    string `json:"httpsPrefix"`
-	AuthType       string `json:"authType"`
-	HasCredentials bool   `json:"hasCredentials"`
-	CreatedBy      string `json:"createdBy,omitempty"`
-	CreatedAt      string `json:"createdAt,omitempty"`
-	UpdatedBy      string `json:"updatedBy,omitempty"`
-	UpdatedAt      string `json:"updatedAt,omitempty"`
+	ID             string `json:"id" label:"规则编号"`
+	AppID          string `json:"appId" label:"环境应用标识"`
+	Name           string `json:"name" label:"规则名称"`
+	HTTPSPrefix    string `json:"httpsPrefix" label:"HTTPS 地址前缀"`
+	AuthType       string `json:"authType" label:"认证方式" enum:"none,bearer,basic,hmac_sha256"`
+	HasCredentials bool   `json:"hasCredentials" label:"是否已配置凭据"`
+	CreatedBy      string `json:"createdBy,omitempty" label:"创建人"`
+	CreatedAt      string `json:"createdAt,omitempty" label:"创建时间"`
+	UpdatedBy      string `json:"updatedBy,omitempty" label:"更新人"`
+	UpdatedAt      string `json:"updatedAt,omitempty" label:"更新时间"`
 }
 
 // APICallRuleInput is the request payload for creating or updating an API call rule.
 type APICallRuleInput struct {
-	Name        string             `json:"name"`
-	HTTPSPrefix string             `json:"httpsPrefix"`
-	AuthType    string             `json:"authType"`
-	Credentials APICallCredentials `json:"credentials"`
+	Name        string             `json:"name" label:"规则名称" required:"true" minLength:"1" maxLength:"64"`
+	HTTPSPrefix string             `json:"httpsPrefix" label:"HTTPS 地址前缀" required:"true"`
+	AuthType    string             `json:"authType" label:"认证方式" enum:"none,bearer,basic,hmac_sha256" desc:"留空默认 none"`
+	Credentials APICallCredentials `json:"credentials" label:"认证凭据"`
 }
 
 func apiCallRulesTableExists(ctx context.Context, tx *sql.Tx) bool {
@@ -92,17 +103,27 @@ func apiCallRuleAAD(app, ruleID string) string {
 	return "hiops-api-call-rule-v1:" + app + ":" + ruleID
 }
 
+func sanitizeRuleURLReason(err error) string {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return "地址格式不正确"
+	}
+	return err.Error()
+}
+
 // NormalizeInput validates and normalizes an API call rule payload.
 func NormalizeInput(in *APICallRuleInput, requireCreds bool) error {
+	var fe httpx.FieldErrors
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" || utf8.RuneCountInString(in.Name) > 64 {
-		return errors.New("接口调用规则名称不能为空且不超过 64 个字符")
+		fe.Add("name", "接口调用规则名称不能为空且不超过 64 个字符")
 	}
 	prefix, err := urlrule.ParseHTTPSPrefix(in.HTTPSPrefix)
 	if err != nil {
-		return errors.New("接口调用规则前缀无效：" + err.Error())
+		fe.Add("httpsPrefix", "接口调用规则前缀无效："+sanitizeRuleURLReason(err))
+	} else {
+		in.HTTPSPrefix = prefix.String()
 	}
-	in.HTTPSPrefix = prefix.String()
 	in.AuthType = strings.ToLower(strings.TrimSpace(in.AuthType))
 	if in.AuthType == "" {
 		in.AuthType = AuthTypeNone
@@ -113,34 +134,38 @@ func NormalizeInput(in *APICallRuleInput, requireCreds bool) error {
 	case AuthTypeBearer:
 		in.Credentials = APICallCredentials{Token: strings.TrimSpace(in.Credentials.Token)}
 		if requireCreds && in.Credentials.Token == "" {
-			return errors.New("Bearer 令牌认证必须提供有效令牌")
-		}
-		if strings.ContainsAny(in.Credentials.Token, "\r\n\x00") {
-			return errors.New("Bearer 令牌格式无效")
+			fe.Add("credentials.token", "Bearer 令牌认证必须提供有效令牌")
+		} else if strings.ContainsAny(in.Credentials.Token, "\r\n\x00") {
+			fe.Add("credentials.token", "Bearer 令牌格式无效")
 		}
 	case AuthTypeBasic:
 		in.Credentials = APICallCredentials{
 			Username: strings.TrimSpace(in.Credentials.Username),
 			Password: in.Credentials.Password,
 		}
-		if requireCreds && (in.Credentials.Username == "" || in.Credentials.Password == "") {
-			return errors.New("基本认证必须提供账号与密码")
+		if requireCreds && in.Credentials.Username == "" {
+			fe.Add("credentials.username", "基本认证必须提供账号与密码")
 		}
-		if strings.ContainsAny(in.Credentials.Username+in.Credentials.Password, "\r\n\x00") {
-			return errors.New("基本认证账号或密码包含非法字符")
+		if requireCreds && in.Credentials.Password == "" {
+			fe.Add("credentials.password", "基本认证必须提供账号与密码")
+		}
+		if strings.ContainsAny(in.Credentials.Username, "\r\n\x00") {
+			fe.Add("credentials.username", "基本认证账号或密码包含非法字符")
+		}
+		if strings.ContainsAny(in.Credentials.Password, "\r\n\x00") {
+			fe.Add("credentials.password", "基本认证账号或密码包含非法字符")
 		}
 	case AuthTypeHMACSHA256:
 		in.Credentials = APICallCredentials{Secret: in.Credentials.Secret}
 		if requireCreds && in.Credentials.Secret == "" {
-			return errors.New("HMAC-SHA256 认证必须提供签名密钥")
-		}
-		if strings.ContainsRune(in.Credentials.Secret, '\x00') {
-			return errors.New("HMAC-SHA256 密钥格式无效")
+			fe.Add("credentials.secret", "HMAC-SHA256 认证必须提供签名密钥")
+		} else if strings.ContainsRune(in.Credentials.Secret, '\x00') {
+			fe.Add("credentials.secret", "HMAC-SHA256 密钥格式无效")
 		}
 	default:
-		return errors.New("认证方式仅支持 none、bearer、basic、hmac_sha256")
+		fe.Add("authType", "认证方式仅支持 none、bearer、basic、hmac_sha256")
 	}
-	return nil
+	return fe.Err()
 }
 
 // SealCredentials encrypts rule auth material with app+rule AAD.
@@ -154,7 +179,7 @@ func SealCredentials(credentialKey, app, ruleID, authType string, creds APICallC
 	}
 	sealed, err := keyring.SealCredential(credentialKey, apiCallRuleAAD(app, ruleID), string(raw))
 	if err != nil {
-		return "", errors.New("凭据加密失败：请确认已配置有效的 64 位十六进制凭据加密密钥")
+		return "", ErrCredentialSealFailed
 	}
 	return base64.StdEncoding.EncodeToString(sealed), nil
 }
@@ -167,14 +192,14 @@ func OpenCredentials(credentialKey, app, ruleID, authType, encoded string) (APIC
 	}
 	rawSealed, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
-		return creds, errors.New("接口调用规则凭据密文损坏")
+		return creds, ErrCredentialCiphertext
 	}
 	clearJSON, err := keyring.OpenCredential(credentialKey, apiCallRuleAAD(app, ruleID), rawSealed)
 	if err != nil {
-		return creds, errors.New("无法解密接口调用规则凭据，请核对凭据加密密钥")
+		return creds, ErrCredentialDecryptFailed
 	}
 	if err := json.Unmarshal([]byte(clearJSON), &creds); err != nil {
-		return creds, errors.New("接口调用规则凭据结构无效")
+		return creds, ErrCredentialInvalid
 	}
 	return creds, nil
 }
@@ -210,7 +235,7 @@ func GetAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, ruleID string) (APIC
  FROM env_api_call_rules WHERE app_id=$1 AND id=$2`, app, ruleID).
 		Scan(&r.ID, &r.AppID, &r.Name, &r.HTTPSPrefix, &r.AuthType, &r.HasCredentials, &r.CreatedBy, &createdAt, &r.UpdatedBy, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
-		return r, errors.New("接口调用规则不存在")
+		return r, ErrAPICallRuleNotFound
 	}
 	if err != nil {
 		return r, err
@@ -222,7 +247,7 @@ func GetAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, ruleID string) (APIC
 
 func CreateAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, actor, credentialKey string, in APICallRuleInput) (APICallRule, error) {
 	if !apiCallRulesTableExists(ctx, tx) {
-		return APICallRule{}, errors.New("接口调用规则表尚未初始化")
+		return APICallRule{}, ErrAPICallRulesNotInitialized
 	}
 	if err := NormalizeInput(&in, true); err != nil {
 		return APICallRule{}, err
@@ -232,7 +257,9 @@ func CreateAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, actor, credential
 		return APICallRule{}, err
 	}
 	if duplicate {
-		return APICallRule{}, errors.New("同应用内接口调用规则名称已存在: " + in.Name)
+		var fe httpx.FieldErrors
+		fe.Add("name", "同应用内接口调用规则名称已存在: "+in.Name)
+		return APICallRule{}, fe.Err()
 	}
 	id := store.UID()
 	sealed, err := SealCredentials(credentialKey, app, id, in.AuthType, in.Credentials)
@@ -242,6 +269,12 @@ func CreateAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, actor, credential
 	if _, err := tx.ExecContext(ctx, `INSERT INTO env_api_call_rules
  (id, app_id, name, https_prefix, auth_type, credentials_encrypted, created_by, updated_by)
  VALUES($1,$2,$3,$4,$5,$6,$7,$7)`, id, app, in.Name, in.HTTPSPrefix, in.AuthType, sealed, actor); err != nil {
+		var pqErr *pq.Error
+		if errors.As(err, &pqErr) && pqErr.Code == "23505" {
+			var fe httpx.FieldErrors
+			fe.Add("name", "同应用内接口调用规则名称已存在: "+in.Name)
+			return APICallRule{}, fe.Err()
+		}
 		return APICallRule{}, err
 	}
 	return GetAPICallRuleTx(ctx, tx, app, id)
@@ -249,13 +282,13 @@ func CreateAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, actor, credential
 
 func UpdateAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, ruleID, actor, credentialKey string, in APICallRuleInput) (APICallRule, error) {
 	if !apiCallRulesTableExists(ctx, tx) {
-		return APICallRule{}, errors.New("接口调用规则表尚未初始化")
+		return APICallRule{}, ErrAPICallRulesNotInitialized
 	}
 	var existingAuth, existingEnc string
 	err := tx.QueryRowContext(ctx, `SELECT auth_type, credentials_encrypted FROM env_api_call_rules WHERE app_id=$1 AND id=$2`, app, ruleID).
 		Scan(&existingAuth, &existingEnc)
 	if errors.Is(err, sql.ErrNoRows) {
-		return APICallRule{}, errors.New("接口调用规则不存在")
+		return APICallRule{}, ErrAPICallRuleNotFound
 	}
 	if err != nil {
 		return APICallRule{}, err
@@ -270,7 +303,9 @@ func UpdateAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, ruleID, actor, cr
 		return APICallRule{}, err
 	}
 	if duplicate {
-		return APICallRule{}, errors.New("同应用内接口调用规则名称已存在: " + in.Name)
+		var fe httpx.FieldErrors
+		fe.Add("name", "同应用内接口调用规则名称已存在: "+in.Name)
+		return APICallRule{}, fe.Err()
 	}
 	sealed := existingEnc
 	if in.AuthType == AuthTypeNone {
@@ -284,6 +319,12 @@ func UpdateAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, ruleID, actor, cr
 	if _, err := tx.ExecContext(ctx, `UPDATE env_api_call_rules
  SET name=$3, https_prefix=$4, auth_type=$5, credentials_encrypted=$6, updated_by=$7, updated_at=now()
  WHERE app_id=$1 AND id=$2`, app, ruleID, in.Name, in.HTTPSPrefix, in.AuthType, sealed, actor); err != nil {
+		var pqErr *pq.Error
+		if errors.As(err, &pqErr) && pqErr.Code == "23505" {
+			var fe httpx.FieldErrors
+			fe.Add("name", "同应用内接口调用规则名称已存在: "+in.Name)
+			return APICallRule{}, fe.Err()
+		}
 		return APICallRule{}, err
 	}
 	return GetAPICallRuleTx(ctx, tx, app, ruleID)
@@ -291,7 +332,7 @@ func UpdateAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, ruleID, actor, cr
 
 func DeleteAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, ruleID string) error {
 	if !apiCallRulesTableExists(ctx, tx) {
-		return errors.New("接口调用规则表尚未初始化")
+		return ErrAPICallRulesNotInitialized
 	}
 	res, err := tx.ExecContext(ctx, `DELETE FROM env_api_call_rules WHERE app_id=$1 AND id=$2`, app, ruleID)
 	if err != nil {
@@ -302,7 +343,7 @@ func DeleteAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, ruleID string) er
 		return err
 	}
 	if n == 0 {
-		return errors.New("接口调用规则不存在")
+		return ErrAPICallRuleNotFound
 	}
 	return nil
 }
@@ -346,7 +387,7 @@ func ValidateSendAPIStepRuleAtSaveTx(ctx context.Context, tx *sql.Tx, app, apiUR
 		return errors.New("sendAPI 步骤缺少有效 apiUrl")
 	}
 	if err := urlrule.ValidateTemplateSyntax(apiURL, true); err != nil {
-		return errors.New(err.Error())
+		return errors.New(sanitizeRuleURLReason(err))
 	}
 	rules, err := ListAPICallRulesTx(ctx, tx, app)
 	if err != nil {
@@ -373,7 +414,7 @@ func LoadAPICallRuleAuthTx(ctx context.Context, tx *sql.Tx, app, ruleID, credent
 	err = tx.QueryRowContext(ctx, `SELECT auth_type, credentials_encrypted FROM env_api_call_rules WHERE app_id=$1 AND id=$2`, app, ruleID).
 		Scan(&authType, &enc)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", APICallCredentials{}, errors.New("接口调用规则不存在或已被删除")
+		return "", APICallCredentials{}, ErrAPICallRuleDeleted
 	}
 	if err != nil {
 		return "", APICallCredentials{}, err

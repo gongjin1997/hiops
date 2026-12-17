@@ -214,6 +214,14 @@ WHERE id=$1`, work.TaskID, work.Attempt, ReleaseHash([]byte(lease)), previous, w
 	return &work, refreshRelease(ctx, tx, work.ReleaseID)
 }
 
+func releaseRequestID(w http.ResponseWriter, r *http.Request) string {
+	src := w.Header()
+	if src.Get(httpx.RequestIDHeader) == "" && r != nil {
+		src = r.Header
+	}
+	return httpx.SetRequestID(w.Header(), src)
+}
+
 func (s *Service) downloadReleaseArtifact(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	task := r.PathValue("task")
@@ -267,7 +275,15 @@ AND t.lease_hash=$5 AND t.lease_until>clock_timestamp() AND NOT r.cancel_request
 			_ = readTx.Commit()
 		}
 	}
-	if err != nil || storedSize != size || (storedDigest != "" && storedDigest != strings.ToLower(expected)) {
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			reqID := releaseRequestID(w, r)
+			log.Printf("request failed id=%s: release artifact lookup (type=%T)", reqID, err)
+		}
+		httpx.Fail(w, http.StatusConflict, "制品内容与发布快照不一致")
+		return
+	}
+	if storedSize != size || (storedDigest != "" && storedDigest != strings.ToLower(expected)) {
 		httpx.Fail(w, http.StatusConflict, "制品内容与发布快照不一致")
 		return
 	}
@@ -278,7 +294,9 @@ AND t.lease_hash=$5 AND t.lease_until>clock_timestamp() AND NOT r.cancel_request
 		}
 		rc, oerr := s.OpenObjectStoreArtifact(ctx, agent.Project, storageLocation)
 		if oerr != nil {
-			httpx.Fail(w, http.StatusConflict, "无法从对象存储读取制品流: "+oerr.Error())
+			reqID := releaseRequestID(w, r)
+			log.Printf("request failed id=%s: release artifact object store stream (type=%T)", reqID, oerr)
+			httpx.Fail(w, http.StatusConflict, "无法从对象存储读取制品流")
 			return
 		}
 		defer rc.Close()
@@ -295,12 +313,18 @@ AND t.lease_hash=$5 AND t.lease_until>clock_timestamp() AND NOT r.cancel_request
 		localPath := strings.TrimPrefix(storageLocation, "file://")
 		f, oerr := os.Open(localPath)
 		if oerr != nil {
+			reqID := releaseRequestID(w, r)
+			log.Printf("request failed id=%s: release artifact local file open (type=%T)", reqID, oerr)
 			httpx.Fail(w, http.StatusConflict, "无法读取本地制品文件")
 			return
 		}
 		defer f.Close()
 		info, serr := f.Stat()
 		if serr != nil || !info.Mode().IsRegular() || info.Size() != size {
+			if serr != nil {
+				reqID := releaseRequestID(w, r)
+				log.Printf("request failed id=%s: release artifact local file stat (type=%T)", reqID, serr)
+			}
 			httpx.Fail(w, http.StatusConflict, "本地制品文件大小与发布快照不一致")
 			return
 		}
@@ -537,7 +561,7 @@ func (s *Service) RunWorker(ctx context.Context) {
 	defer ticker.Stop()
 	for ctx.Err() == nil {
 		if err := s.sweepReleases(ctx); err != nil && ctx.Err() == nil {
-			log.Print("release worker: ", err)
+			log.Printf("release worker: sweep failed (type=%T)", err)
 		}
 		select {
 		case <-ctx.Done():

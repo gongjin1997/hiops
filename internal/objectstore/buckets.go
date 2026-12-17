@@ -20,7 +20,7 @@ func (o ObjectStore) ListBuckets(ctx context.Context) ([]string, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, errors.New("bucket listing failed")
+		return nil, errors.New("读取存储桶列表失败")
 	}
 	var data struct {
 		XMLName xml.Name `xml:"ListAllMyBucketsResult"`
@@ -32,12 +32,12 @@ func (o ObjectStore) ListBuckets(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	if data.Buckets == nil {
-		return nil, errors.New("incomplete bucket listing")
+		return nil, errors.New("存储桶列表不完整")
 	}
 	names := make([]string, 0, len(data.Buckets.Items))
 	for _, bucket := range data.Buckets.Items {
 		if bucket.Name == "" {
-			return nil, errors.New("bucket name missing")
+			return nil, errors.New("缺少存储桶名称")
 		}
 		names = append(names, bucket.Name)
 	}

@@ -3,8 +3,8 @@ package execution
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
+	"hiops/internal/httpx"
 	"strings"
 	"time"
 
@@ -14,15 +14,15 @@ import (
 // ResolutionInput carries actor identity and optional target selector + mandatory rationale
 // for audited manual intervention actions (方案 6.7 / P5-15).
 type ResolutionInput struct {
-	TargetID  string `json:"targetId,omitempty"`
-	StepID    string `json:"stepId,omitempty"`
-	Rationale string `json:"rationale,omitempty"`
+	TargetID  string `json:"targetId,omitempty" label:"目标编号"`
+	StepID    string `json:"stepId,omitempty" label:"步骤编号"`
+	Rationale string `json:"rationale,omitempty" label:"处理依据"`
 	ActorID   string `json:"-"`
 	ActorName string `json:"-"`
 	ActorType string `json:"-"`
 }
 
-var errTerminalCancel = errors.New("执行已处于终态，不能取消")
+var errTerminalCancel = httpx.Rejection("执行已处于终态，不能取消")
 
 // CancelRun cancels an active execution run, invokes StepExecutor.Cancel on in-flight
 // targets outside DB locks, releases exec_target_locks, and writes audit records.
@@ -233,10 +233,10 @@ func (s *Service) RetryRun(ctx context.Context, envID, runID string, in Resoluti
 		return Run{}, err
 	}
 	if cur.Kind == KindOpsJob && isFileCollection(cur) {
-		return Run{}, errors.New("文件收集请重新选择目标并确认授权后新建作业")
+		return Run{}, httpx.Rejection("文件收集请重新选择目标并确认授权后新建作业")
 	}
 	if cur.Status == StatusRunning || cur.Status == StatusPending {
-		return Run{}, errors.New("执行尚在运行中，不能重复重试")
+		return Run{}, httpx.Rejection("执行尚在运行中，不能重复重试")
 	}
 	for _, st := range cur.Steps {
 		if in.StepID != "" && st.ID != in.StepID && st.StepKey != in.StepID {
@@ -245,13 +245,13 @@ func (s *Service) RetryRun(ctx context.Context, envID, runID string, in Resoluti
 		exec, ok := s.Registry.Get(st.ExecutorType)
 		for _, tgt := range st.Targets {
 			if tgt.Status == StatusUnconfirmed || tgt.Status == StatusManualIntervention {
-				return Run{}, fmt.Errorf("目标 %s 处于待核对状态，先对待核对项做核对、确认成功或放弃", tgt.TargetKey)
+				return Run{}, httpx.Rejection(fmt.Sprintf("目标 %s 处于待核对状态，先对待核对项做核对、确认成功或放弃", tgt.TargetKey))
 			}
 			if tgt.Status != StatusFailed && tgt.Status != StatusCancelled {
 				continue
 			}
 			if st.ExecutorType == APICallType && tgt.ExternalRef != "" {
-				return Run{}, errors.New("接口请求已有发送记录，不能重发，请先核对上游结果")
+				return Run{}, httpx.Rejection("接口请求已有发送记录，不能重发，请先核对上游结果")
 			}
 			if ok && tgt.ExternalRef != "" {
 				qRes, qErr := exec.Query(ctx, QueryRequest{
@@ -269,10 +269,10 @@ func (s *Service) RetryRun(ctx context.Context, envID, runID string, in Resoluti
 					StepInput:   st.Input,
 				})
 				if hoststep.Fields(st.ExecutorType) != nil && (qErr != nil || qRes.Status == StatusSucceeded) {
-					return Run{}, errors.New("请核对主机操作原回执，不能重复执行")
+					return Run{}, httpx.Rejection("请核对主机操作原回执，不能重复执行")
 				}
 				if qErr == nil && !qRes.Done {
-					return Run{}, fmt.Errorf("目标 %s 上一次关联作业（%s）仍在运行中，拒绝重复重试", tgt.TargetKey, tgt.ExternalRef)
+					return Run{}, httpx.Rejection(fmt.Sprintf("目标 %s 上一次关联作业（%s）仍在运行中，拒绝重复重试", tgt.TargetKey, tgt.ExternalRef))
 				}
 			}
 		}
@@ -321,7 +321,7 @@ func (s *Service) RetryRun(ctx context.Context, envID, runID string, in Resoluti
 		}
 	}
 	if len(retryStepIDs) == 0 {
-		return Run{}, errors.New("没有可重试的失败步骤")
+		return Run{}, httpx.Rejection("没有可重试的失败步骤")
 	}
 	if err := AcquireTargetLocksTx(ctx, tx, runID, run.Kind, lockKeys); err != nil {
 		return Run{}, err
@@ -493,7 +493,7 @@ func (s *Service) ReconcileTarget(ctx context.Context, envID, runID string, in R
 func (s *Service) ConfirmSucceeded(ctx context.Context, envID, runID string, in ResolutionInput) (Run, error) {
 	rationale := strings.TrimSpace(in.Rationale)
 	if rationale == "" {
-		return Run{}, errors.New("确认成功必须填写依据（rationale）")
+		return Run{}, httpx.Rejection("确认成功必须填写依据（rationale）")
 	}
 
 	tx, err := s.DB.BeginTx(ctx, nil)
@@ -512,7 +512,7 @@ func (s *Service) ConfirmSucceeded(ctx context.Context, envID, runID string, in 
 		return Run{}, sql.ErrNoRows
 	}
 	if run.Kind == KindOpsJob && isFileCollection(run) {
-		return Run{}, errors.New("文件收集必须取得已核实的文件，不能人工确认成功")
+		return Run{}, httpx.Rejection("文件收集必须取得已核实的文件，不能人工确认成功")
 	}
 	var hasUnconfirmedTarget bool
 	for _, st := range run.Steps {
@@ -524,7 +524,7 @@ func (s *Service) ConfirmSucceeded(ctx context.Context, envID, runID string, in 
 		}
 	}
 	if !hasUnconfirmedTarget && run.Status != StatusUnconfirmed && run.Status != StatusManualIntervention && run.Status != StatusRunning {
-		return Run{}, errors.New("仅待核对或需人工处理的执行允许确认成功")
+		return Run{}, httpx.Rejection("仅待核对或需人工处理的执行允许确认成功")
 	}
 
 	now := time.Now().UTC()
@@ -540,7 +540,7 @@ func (s *Service) ConfirmSucceeded(ctx context.Context, envID, runID string, in 
 			}
 			if tgt.Status == StatusUnconfirmed || tgt.Status == StatusManualIntervention {
 				if hoststep.Fields(st.ExecutorType) != nil {
-					return Run{}, errors.New("主机操作须取得对应节点回执，不能人工确认成功")
+					return Run{}, httpx.Rejection("主机操作须取得对应节点回执，不能人工确认成功")
 				}
 				if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, error_message='', finished_at=$3, updated_at=$3 WHERE id=$1`, tgt.ID, StatusSucceeded, now); err != nil {
 					return Run{}, err
@@ -552,7 +552,7 @@ func (s *Service) ConfirmSucceeded(ctx context.Context, envID, runID string, in 
 		}
 	}
 	if confirmed == 0 && run.Status != StatusManualIntervention {
-		return Run{}, errors.New("未找到待核对或需人工处理的目标")
+		return Run{}, httpx.Rejection("未找到待核对或需人工处理的目标")
 	}
 	if run.Status == StatusManualIntervention {
 		if _, err := tx.ExecContext(ctx, `UPDATE exec_runs SET status=$2, error_count=0, error_message='', manual_reason=$3, due=$4, updated_at=$4 WHERE id=$1`,
@@ -568,7 +568,7 @@ func (s *Service) ConfirmSucceeded(ctx context.Context, envID, runID string, in 
 				for _, tgt := range st.Targets {
 					if tgt.Status == StatusPending || tgt.Status == StatusRunning || tgt.Status == StatusUnconfirmed || tgt.Status == StatusManualIntervention {
 						if hoststep.Fields(st.ExecutorType) != nil {
-							return Run{}, errors.New("主机操作须取得对应节点回执，不能整次确认成功")
+							return Run{}, httpx.Rejection("主机操作须取得对应节点回执，不能整次确认成功")
 						}
 						confirmedTargets = append(confirmedTargets, tgt.ID)
 					}
@@ -611,7 +611,7 @@ func (s *Service) ConfirmSucceeded(ctx context.Context, envID, runID string, in 
 func (s *Service) AbandonTarget(ctx context.Context, envID, runID string, in ResolutionInput) (Run, error) {
 	rationale := strings.TrimSpace(in.Rationale)
 	if rationale == "" {
-		return Run{}, errors.New("放弃处理必须填写理由（rationale）")
+		return Run{}, httpx.Rejection("放弃处理必须填写理由（rationale）")
 	}
 
 	tx, err := s.DB.BeginTx(ctx, nil)
@@ -639,7 +639,7 @@ func (s *Service) AbandonTarget(ctx context.Context, envID, runID string, in Res
 		}
 	}
 	if !hasUnconfirmedTarget && run.Status != StatusUnconfirmed && run.Status != StatusManualIntervention && run.Status != StatusRunning {
-		return Run{}, errors.New("仅待核对或需人工处理的执行允许放弃")
+		return Run{}, httpx.Rejection("仅待核对或需人工处理的执行允许放弃")
 	}
 
 	now := time.Now().UTC()
@@ -665,7 +665,7 @@ func (s *Service) AbandonTarget(ctx context.Context, envID, runID string, in Res
 		}
 	}
 	if abandoned == 0 && run.Status != StatusManualIntervention {
-		return Run{}, errors.New("未找到待核对或需人工处理的目标")
+		return Run{}, httpx.Rejection("未找到待核对或需人工处理的目标")
 	}
 	if run.Status == StatusManualIntervention {
 		for _, st := range run.Steps {

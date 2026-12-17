@@ -24,7 +24,7 @@ var (
 	ErrIACInstallClaimExpired = errors.New("IaC 节点安装工单已过截止时间")
 )
 
-type NodeEnrollmentInput = nodeEnrollmentInput
+type NodeEnrollmentInput = NodeEnrollmentRequest
 
 type Service struct {
 	DB                       *sql.DB
@@ -70,13 +70,16 @@ func (s *Service) handleAgentRoute(m *http.ServeMux, method, path string, h http
 	httpx.HandleAgentRoute(m, s.LegacyAgentPrefix, method, path, h)
 }
 
-func (s *Service) registerEnvironmentAlias(m *http.ServeMux, method, suffix, perm string, h http.HandlerFunc) {
+func (s *Service) registerEnvironmentAlias(m *http.ServeMux, method, suffix, perm, summary string, req any, h http.HandlerFunc) {
 	httpx.RegisterEnvAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
 		Method:     method,
 		Pattern:    suffix,
 		Permission: perm,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
+		Tag:        "node",
+		Summary:    summary,
+		Request:    req,
 	}, h)
 }
 

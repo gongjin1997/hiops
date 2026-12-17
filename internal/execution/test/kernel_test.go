@@ -619,6 +619,11 @@ func TestFailurePoliciesRetryToleranceOnFailureContinuePostgres(t *testing.T) {
 	if gotStrict.Status != execution.StatusFailed || gotStrict.Steps[1].Status != execution.StatusCancelled {
 		t.Fatalf("expected strict fail-fast to fail run and cancel downstream step, got %+v", gotStrict)
 	}
+	downstream := gotStrict.Steps[1]
+	if len(downstream.Targets) != 1 || !strings.Contains(downstream.ErrorMessage, "默认严格失败") || downstream.Targets[0].ErrorMessage != downstream.ErrorMessage || downstream.Targets[0].AttemptCount != 0 {
+		t.Fatalf("dependent step and target should report the failed prerequisite without executing: %+v", downstream)
+	}
+
 }
 
 // TestUnconfirmedLateWritebackAndAuditedManualActionsPostgres verifies Issues 25, 26, 27

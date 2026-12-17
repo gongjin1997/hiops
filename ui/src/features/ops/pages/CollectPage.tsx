@@ -1,4 +1,4 @@
-// 文件收集以当前环境、本人会话和远程账号为边界。受理后只读执行详情。
+// 文件收集以当前环境和本人会话为边界，每台节点用节点程序自己的账号读文件。受理后只读执行详情。
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router";
@@ -11,17 +11,15 @@ import { validRunId } from "@/lib/executions/links";
 import { enc, itemsOf } from "@/lib/request/client";
 import { isApiError } from "@/lib/request/errors";
 import { collectOpsFile } from "../api";
-import { parseTail, validCollectionPath, validCollectionUser, validHosts, validRelativeFile } from "../collection";
+import { parseTail, validCollectionPath, validHosts, validRelativeFile } from "../collection";
 import {
   collectErrors, currentChoice, scopeFailure, useCollectionChoices, type CollectErrors, type DirectoryChoice,
 } from "../collectionScope";
-import { AccountSelect, verifyAccount, type Choice } from "../JobAccount";
 import T from "../i18n/zh-CN/collect.json";
 import s from "../ops.module.css";
 import { AsideSection, ConfirmProvider, DescriptionList, Field, FormPage, Mono, Notice, useConfirm, useUnsavedGuard } from "@/foundation";
 
 const C = msg.ops.collect;
-const required = { accepts: validCollectionUser, invalid: T.invalid };
 const directoryLabel = (d?: DirectoryChoice) => d
   ? T.registered.replace("{revision}", String(d.revision)).replace("{name}", () => d.name) : T.workspace;
 
@@ -51,7 +49,6 @@ function CollectForm({ env, actor, prod, canRead }: {
   const [name, setName] = useState("");
   const [hosts, setHosts] = useState<string[]>([]);
   const [path, setPath] = useState("");
-  const [choice, setChoice] = useState<Choice>();
   const directories = useCollectionChoices(env, actor, canRead);
   const [directory, setDirectory] = useState<DirectoryChoice>();
   const [tail, setTail] = useState(false);
@@ -70,9 +67,9 @@ function CollectForm({ env, actor, prod, canRead }: {
     const op = new AbortController();
     active.current = op;
     return () => op.abort();
-  }, [canRead, choice, hosts, path, name, directory, tail, bytes]);
+  }, [canRead, hosts, path, name, directory, tail, bytes]);
 
-  useUnsavedGuard(!accepted && !unknown && !!(name || path || hosts.length || choice || directory || tail), () => active.current?.abort());
+  useUnsavedGuard(!accepted && !unknown && !!(name || path || hosts.length || directory || tail), () => active.current?.abort());
   useEffect(() => {
     if (accepted) navigate(envHref(env, `ops/runs/${enc(accepted)}`), { state: { collection: accepted } });
   }, [accepted, env, navigate]);
@@ -88,7 +85,7 @@ function CollectForm({ env, actor, prod, canRead }: {
   const clear = (field: keyof CollectErrors) => setErrors(old => ({ ...old, [field]: undefined, form: undefined }));
   const disabled = busy || unknown || !!accepted;
   const denied = isApiError(directories.error) && [401, 403].includes(directories.error.status);
-  const blocked = !canRead || denied || disabled || !!errors.executeUser || !!directoryError ||
+  const blocked = !canRead || denied || disabled || !!directoryError ||
     (scoped && (!available || directories.isFetching));
   // Move focus once per rejected submission, never while the user corrects another field.
   const report = (issues: CollectErrors) => {
@@ -115,16 +112,15 @@ function CollectForm({ env, actor, prod, canRead }: {
     const signal = active.current?.signal;
     if (locked.current || blocked || !signal || signal.aborted) return;
     const fields: CollectErrors = {};
-    // HostPicker 只要求有通道。提交前排除当前快照中的离线项，服务端再核账号、节点和能力。
+    // HostPicker 只要求有通道。提交前排除当前快照中的离线项，服务端再核节点和能力。
     const snapshot = client.getQueryData<{ items: PickerHost[] }>([env, "assets", "hosts"]);
     const online = new Set(itemsOf(snapshot).filter(h => h.goNodeOnline && h.lifecycleStatus !== "retired" &&
       (h.goNodeId || h.channelType === "agent")).map(h => h.hostName));
     if (!validHosts(hosts) || hosts.some(h => !online.has(h))) fields.hosts = T.hostError;
     if (directory ? !validRelativeFile(path) : !validCollectionPath(path)) fields.path = directory ? T.relativeError : T.pathError;
     if (tail && tailBytes === undefined) fields.tailBytes = T.tailError;
-    if (!choice || !validCollectionUser(choice.id)) fields.executeUser = T.invalid;
     report(fields);
-    if (!choice || Object.keys(fields).length || !stillAuthorized()) return;
+    if (Object.keys(fields).length || !stillAuthorized()) return;
 
     locked.current = true;
     let sent = false;
@@ -132,14 +128,12 @@ function CollectForm({ env, actor, prod, canRead }: {
       if (prod.isProd && !await confirm({
         ...prod.confirmProps, title: C.prodConfirmTitle(path), okText: C.submit,
         content: <Flex vertical gap={8}>
-          <span>{T.confirm.replace("{count}", String(hosts.length)).replace("{user}", choice.id)}</span>
+          <span>{T.confirm.replace("{count}", String(hosts.length))}</span>
           <span>{directoryLabel(directory)} · {rangeLabel}</span>
         </Flex>,
       })) return;
       signal.throwIfAborted();
       setBusy(true);
-      await verifyAccount(env, choice.id, signal);
-      signal.throwIfAborted();
       // Recheck support even for workspace tails. Old servers may ignore unknown fields.
       if (scoped) {
         const latest = await directories.refetch();
@@ -153,7 +147,7 @@ function CollectForm({ env, actor, prod, canRead }: {
       }
       if (!stillAuthorized()) return;
       const request = {
-        name: name.trim() || undefined, hosts, path, executeUser: choice.id, confirmEnvironment: prod.confirmEnvironment,
+        name: name.trim() || undefined, hosts, path, confirmEnvironment: prod.confirmEnvironment,
         ...(directory && { directoryId: directory.id, directoryRevision: directory.revision }),
         ...(tail && { tailBytes }),
       };
@@ -169,9 +163,7 @@ function CollectForm({ env, actor, prod, canRead }: {
     } catch (err) {
       if (signal.aborted) return;
       if (!sent) {
-        if (isApiError(err) && [403, 404, 422].includes(err.status)) {
-          setErrors({ executeUser: err.status === 403 ? msg.ops.accountChoice.denied : T.invalid });
-        } else setErrors({ form: msg.ops.accountChoice.failed });
+        setErrors({ form: T.rejected });
       } else if (!isApiError(err) || !err.status || err.status >= 500 || err.status === 408) {
         setUnknown(true);
       } else {
@@ -197,7 +189,7 @@ function CollectForm({ env, actor, prod, canRead }: {
         <>
           <AsideSection title={C.asideRun}>
             <DescriptionList columns={1} items={[
-              { label: msg.ops.commands.account, value: choice ? <Mono>{choice.id}</Mono> : msg.common.empty },
+              { label: T.reader, value: T.readerValue },
               { label: T.directory, value: directoryLabel(directory) },
               { label: pathLabel, value: path ? <Mono>{path}</Mono> : C.asideNoPath },
               { label: T.range, value: rangeLabel },
@@ -219,12 +211,6 @@ function CollectForm({ env, actor, prod, canRead }: {
         <Field required label={C.hosts} error={errors.hosts}>
           <HostPicker env={env} value={hosts} disabled={disabled} status={errors.hosts ? "error" : undefined}
             onChange={v => { setHosts(v); clear("hosts"); }} valueKey="hostName" requireAgent />
-        </Field>
-        <Field required label={msg.ops.commands.account}>
-          <AccountSelect env={env} value={choice} required={required} busy={disabled} invalid={errors.executeUser}
-            onChange={v => { setChoice(v); clear("executeUser"); }}
-            onInvalid={issue => setErrors(old => old.executeUser === issue ? old : { ...old, executeUser: issue })} />
-          <span className={s.muted}>{T.account}</span>
         </Field>
         <Field required label={T.directory} error={directoryError}>
           <Select ref={directoryInput} aria-label={T.directory} aria-invalid={!!directoryError} disabled={!canRead || disabled || directories.isFetching}

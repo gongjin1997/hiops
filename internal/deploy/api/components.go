@@ -20,10 +20,10 @@ const componentBase = "/environments/{project}/deploy/components"
 // ComponentOrigin is a display snapshot. Neither admission nor dispatch follows
 // this link; later component edits or removal cannot change a saved template.
 type ComponentOrigin struct {
-	ID       string `json:"id" required:"true"`
-	Name     string `json:"name" required:"true"`
-	Code     string `json:"code"`
-	Revision int64  `json:"revision" required:"true"`
+	ID       string `json:"id" label:"来源组件编号" required:"true"`
+	Name     string `json:"name" label:"来源组件名称" required:"true"`
+	Code     string `json:"code" label:"来源组件编码"`
+	Revision int64  `json:"revision" label:"来源组件修订" required:"true"`
 }
 
 type ComponentInput struct {
@@ -48,43 +48,43 @@ type ComponentUpdate struct {
 // Keep the original record fields directly addressable in Go composite literals.
 // Old arrays can lack a code. New ComponentInput writes always require one.
 type ComponentRecord struct {
-	Name           string           `json:"name" required:"true"`
-	Code           string           `json:"code"`
-	Category       string           `json:"category,omitempty"`
-	Description    string           `json:"description,omitempty"`
-	Disabled       bool             `json:"disabled" required:"true"`
-	Steps          []TemplateStep   `json:"steps" required:"true"`
-	Revision       int64            `json:"revision" required:"true"`
-	ID             string           `json:"id" required:"true"`
-	StepCount      int              `json:"stepCount" required:"true"`
-	UpdatedBy      string           `json:"updatedBy"`
-	UpdatedAt      string           `json:"updatedAt"`
-	ReadOnly       bool             `json:"readOnly" required:"true"`
-	Insertable     bool             `json:"insertable" required:"true"`
-	DisabledReason string           `json:"disabledReason"`
-	LegacySource   *ComponentSource `json:"legacySource,omitempty"`
+	Name           string           `json:"name" label:"组件名称" required:"true"`
+	Code           string           `json:"code" label:"组件编码"`
+	Category       string           `json:"category,omitempty" label:"分组"`
+	Description    string           `json:"description,omitempty" label:"描述"`
+	Disabled       bool             `json:"disabled" label:"已停用" required:"true"`
+	Steps          []TemplateStep   `json:"steps" label:"组件步骤" required:"true"`
+	Revision       int64            `json:"revision" label:"组件修订" required:"true"`
+	ID             string           `json:"id" label:"组件编号" required:"true"`
+	StepCount      int              `json:"stepCount" label:"步骤数量" required:"true"`
+	UpdatedBy      string           `json:"updatedBy" label:"更新人"`
+	UpdatedAt      string           `json:"updatedAt" label:"更新时间"`
+	ReadOnly       bool             `json:"readOnly" label:"是否只读" required:"true"`
+	Insertable     bool             `json:"insertable" label:"是否可插入" required:"true"`
+	DisabledReason string           `json:"disabledReason" label:"停用或不可插入原因"`
+	LegacySource   *ComponentSource `json:"legacySource,omitempty" label:"旧组件原始内容"`
 }
 
 type ComponentSource struct {
-	ContentType string `json:"contentType"`
-	Content     string `json:"content"`
-	Redacted    bool   `json:"redacted"`
+	ContentType string `json:"contentType" label:"旧内容格式"`
+	Content     string `json:"content" label:"旧内容正文"`
+	Redacted    bool   `json:"redacted" label:"是否已脱敏隐藏"`
 }
 
 type ComponentList struct {
-	Items    []ComponentRecord `json:"items" required:"true"`
-	Total    int               `json:"total" required:"true"`
-	Page     int               `json:"page" required:"true"`
-	PageSize int               `json:"pageSize" required:"true"`
+	Items    []ComponentRecord `json:"items" label:"组件列表" required:"true"`
+	Total    int               `json:"total" label:"总数" required:"true"`
+	Page     int               `json:"page" label:"页码" required:"true"`
+	PageSize int               `json:"pageSize" label:"每页条数" required:"true"`
 }
 
 type ComponentArchive struct {
-	FormatVersion int             `json:"formatVersion" required:"true"`
-	Component     ComponentRecord `json:"component" required:"true"`
+	FormatVersion int             `json:"formatVersion" label:"导出格式版本" required:"true" minimum:"1"`
+	Component     ComponentRecord `json:"component" label:"组件内容" required:"true"`
 }
 
 type ComponentExpansion struct {
-	Steps []TemplateStep `json:"steps" required:"true"`
+	Steps []TemplateStep `json:"steps" label:"展开后的步骤列表" required:"true"`
 }
 
 func init() {

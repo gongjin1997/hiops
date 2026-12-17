@@ -17,7 +17,8 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import ci_go_test  # noqa: E402
+import ci_go_test
+import ci_shard  # noqa: E402
 import ci_pg_isolation  # noqa: E402
 
 
@@ -398,6 +399,98 @@ sys.exit(90)
         self.assertEqual(audits[1]["totals"]["top_pass"], 3)
         self.assertEqual(audits[1]["totals"]["top_skip"], 0)
         self.assertEqual(audits[1]["totals"]["subtest_skip"], 0)
+
+    def _write_split_fake_go(self, root, state, pkgs, test_dir):
+        go_bin = root / "go"
+        go_bin.write_text(
+            f'''#!{sys.executable}
+import json, os, sys
+from pathlib import Path
+from urllib.parse import urlsplit
+
+state = Path({str(state)!r})
+args = sys.argv[1:]
+if args[0] == "list":
+    if "-f" in args:
+        for pkg in args[args.index("--") + 1:]:
+            print(pkg + "\\t" + {str(test_dir)!r} + "\\tdemo_test.go\\tdemo_x_test.go")
+    else:
+        for p in {pkgs!r}:
+            print(p)
+    sys.exit(0)
+if args[0] == "test":
+    db = urlsplit(os.environ["HIOPS_TEST_DATABASE_URL"]).path.lstrip("/")
+    with open(state / "seen.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps({{"args": args, "db": db}}) + "\\n")
+    print("--- PASS: TestOk (0.01s)")
+    print("ok  \\t" + args[-1] + "\\t0.020s")
+    sys.exit(0)
+sys.exit(90)
+''',
+            encoding="utf-8",
+        )
+        go_bin.chmod(0o700)
+
+    def test_split_package_parts_run_with_own_db_and_disjoint_filters(self):
+        app, alpha = "hiops/internal/app/test", "hiops/internal/alpha/test"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state = root / "state"
+            state.mkdir()
+            test_dir = root / "src"
+            test_dir.mkdir()
+            (test_dir / "demo_test.go").write_text(
+                "package demo\nfunc TestMain(m *testing.M) {}\nfunc TestA(t *testing.T) {}\nfunc TestB(t *testing.T) {}\n",
+                encoding="utf-8")
+            (test_dir / "demo_x_test.go").write_text("package demo_test\nfunc TestC(t *testing.T) {}\n", encoding="utf-8")
+            self._write_fake_docker(root, state)
+            self._write_split_fake_go(root, state, [app, alpha], test_dir)
+            audit_path = root / "audit.json"
+            res = subprocess.run(
+                self._base_cmd(2, audit_path=audit_path,
+                               go_args=["-p", "1", "-count=1", "-timeout=20m", app + "@2/2", alpha, app + "@1/2"]),
+                env=self._base_env(root), capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            audit = json.loads(audit_path.read_text(encoding="utf-8"))
+            self.assertEqual(audit["enumerated_packages"], [app + "@2/2", app + "@1/2", alpha])
+            self.assertEqual(set(audit["completed_packages"]), set(audit["enumerated_packages"]))
+            self.assertEqual(audit["missing_packages"], [])
+            self.assertEqual(audit["cleanup"]["residual_dbs"], [])
+            rows = [json.loads(line) for line in (state / "seen.jsonl").read_text().splitlines()]
+            self.assertEqual(len({r["db"] for r in rows}), 3)
+            by_filter = {}
+            for r in rows:
+                args = r["args"]
+                self.assertEqual(args[-1], app if "-run" in args or "-skip" in args else alpha)
+                for flag in ("-run", "-skip"):
+                    if flag in args:
+                        by_filter[flag] = args[args.index(flag) + 1]
+            groups = ci_shard.partition(["TestA", "TestB", "TestC"], 2)
+            self.assertEqual(by_filter["-run"], "^(?:" + "|".join(groups[0]) + ")$")
+            self.assertEqual(by_filter["-skip"], "^(?:" + "|".join(groups[0]) + ")$")
+
+    def test_split_package_rejects_mixed_or_filtered_runs(self):
+        app = "hiops/internal/app/test"
+        cases = [
+            [app, app + "@1/2"],
+            [app + "@1/2", app + "@1/3"],
+            ["-run", "TestA", app + "@1/2"],
+            [app + "@3/2"],
+        ]
+        for patterns in cases:
+            with self.subTest(patterns=patterns), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                state = root / "state"
+                state.mkdir()
+                self._write_fake_docker(root, state)
+                self._write_split_fake_go(root, state, [app], root)
+                res = subprocess.run(
+                    self._base_cmd(1, go_args=["-p", "1", "-count=1", *patterns]),
+                    env=self._base_env(root), capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(res.returncode, 2, res.stderr)
+                self.assertFalse((state / "seen.jsonl").exists())
 
     def test_preexisting_same_name_db_is_preserved_on_create_collision(self):
         target = f"hiops_ci_{self.RUN_ID}_p0001"

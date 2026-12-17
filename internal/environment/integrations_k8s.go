@@ -83,7 +83,7 @@ type kubeconfigDoc struct {
 func ParseKubeconfigYAML(raw string) (K8sClusterConfig, K8sClusterSecret, error) {
 	var doc kubeconfigDoc
 	if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
-		return K8sClusterConfig{}, K8sClusterSecret{}, fmt.Errorf("kubeconfig YAML 解析失败: %w", err)
+		return K8sClusterConfig{}, K8sClusterSecret{}, newEnvValidationError("credentials", "kubeconfig YAML 格式无效")
 	}
 	var cfg K8sClusterConfig
 	var sec K8sClusterSecret
@@ -115,7 +115,7 @@ func ParseKubeconfigYAML(raw string) (K8sClusterConfig, K8sClusterSecret, error)
 		}
 	}
 	if cfg.APIServer == "" {
-		return K8sClusterConfig{}, K8sClusterSecret{}, errors.New("kubeconfig 中缺少 clusters[0].cluster.server")
+		return K8sClusterConfig{}, K8sClusterSecret{}, newEnvValidationError("credentials", "kubeconfig 中缺少 clusters[0].cluster.server")
 	}
 	return cfg, sec, nil
 }
@@ -130,20 +130,20 @@ func validateK8sClusterIntegration(
 	credKey string,
 ) ([]byte, []byte, error) {
 	if strings.TrimSpace(scope) == "" || scope == IntegrationScopePlatform {
-		return nil, nil, errors.New("容器集群只按环境登记，不支持平台级配置")
+		return nil, nil, newEnvValidationError("", "容器集群只按环境登记，不支持平台级配置")
 	}
 	for _, forbidden := range []string{"bearerToken", "clientKeyPem", "kubeconfig"} {
 		if v, ok := rawConfig[forbidden]; ok && strings.TrimSpace(fmt.Sprint(v)) != "" {
-			return nil, nil, fmt.Errorf("容器集群凭据字段 %s 必须通过 credentials 提交，不能写入 config", forbidden)
+			return nil, nil, newEnvValidationError("config."+forbidden, fmt.Sprintf("容器集群凭据字段 %s 必须通过 credentials 提交，不能写入 config", forbidden))
 		}
 	}
 	b, err := json.Marshal(rawConfig)
 	if err != nil {
-		return nil, nil, errors.New("容器集群配置格式无效")
+		return nil, nil, newEnvValidationError("config", "容器集群配置格式无效")
 	}
 	var cfg K8sClusterConfig
 	if err := json.Unmarshal(b, &cfg); err != nil {
-		return nil, nil, errors.New("容器集群配置格式无效")
+		return nil, nil, newEnvValidationError("config", "容器集群配置格式无效")
 	}
 	cfg.APIServer = strings.TrimRight(strings.TrimSpace(cfg.APIServer), "/")
 	cfg.Namespace = strings.TrimSpace(cfg.Namespace)
@@ -155,7 +155,7 @@ func validateK8sClusterIntegration(
 	if hasNewCreds {
 		cb, _ := json.Marshal(rawCreds)
 		if err := json.Unmarshal(cb, &sec); err != nil {
-			return nil, nil, errors.New("Kubernetes 集群凭据格式无效")
+			return nil, nil, newEnvValidationError("credentials", "Kubernetes 集群凭据格式无效")
 		}
 		if strings.TrimSpace(sec.Kubeconfig) != "" {
 			kCfg, kSec, perr := ParseKubeconfigYAML(sec.Kubeconfig)
@@ -192,21 +192,21 @@ func validateK8sClusterIntegration(
 	if cfg.CACertPEM != "" {
 		pool := x509.NewCertPool()
 		if !pool.AppendCertsFromPEM([]byte(cfg.CACertPEM)) {
-			return nil, nil, errors.New("Kubernetes CA 证书 PEM 格式无效")
+			return nil, nil, newEnvValidationError("config.caCertPem", "Kubernetes CA 证书 PEM 格式无效")
 		}
 	}
 
 	if enabled || cfg.APIServer != "" {
 		u, err := url.Parse(cfg.APIServer)
 		if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") || u.RawQuery != "" || u.Fragment != "" {
-			return nil, nil, errors.New("Kubernetes API Server 地址无效")
+			return nil, nil, newEnvValidationError("config.apiServer", "Kubernetes API Server 地址无效")
 		}
 		purpose := outbound.Purpose{Name: "k8s-cluster", PlatformPurpose: "k8s_cluster"}
 		if scope == IntegrationScopePlatform {
 			purpose.Registered = []string{cfg.APIServer}
 		}
 		if err := outbound.CheckPurposeURLForSave(ctx, nil, purpose, cfg.APIServer); err != nil {
-			return nil, nil, fmt.Errorf("Kubernetes API Server 地址未通过出站安全校验：%w", err)
+			return nil, nil, newEnvValidationError("config.apiServer", "Kubernetes API Server 地址未通过出站安全策略校验，请核对地址与平台白名单")
 		}
 	}
 
@@ -216,11 +216,11 @@ func validateK8sClusterIntegration(
 		sec.ClientCertPEM = strings.TrimSpace(sec.ClientCertPEM)
 		sec.ClientKeyPEM = strings.TrimSpace(sec.ClientKeyPEM)
 		if sec.BearerToken == "" && (sec.ClientCertPEM == "" || sec.ClientKeyPEM == "") {
-			return nil, nil, errors.New("Kubernetes 集群凭据必须提供 bearerToken、客户端证书或 kubeconfig")
+			return nil, nil, newEnvValidationError("credentials", "Kubernetes 集群凭据必须提供 bearerToken、客户端证书或 kubeconfig")
 		}
 		if sec.ClientCertPEM != "" && sec.ClientKeyPEM != "" {
 			if _, err := tls.X509KeyPair([]byte(sec.ClientCertPEM), []byte(sec.ClientKeyPEM)); err != nil {
-				return nil, nil, fmt.Errorf("Kubernetes 客户端证书与私钥不匹配: %w", err)
+				return nil, nil, newEnvValidationError("credentials", "Kubernetes 客户端证书与私钥格式无效或不匹配")
 			}
 		}
 		plain, err := json.Marshal(sec)
@@ -229,17 +229,17 @@ func validateK8sClusterIntegration(
 		}
 		sealed, err = keyring.SealCredential(credKey, integrationSecretOwner(scope, kind), string(plain))
 		if err != nil {
-			return nil, nil, errors.New("凭据加密密钥未配置，无法保存 Kubernetes 集群凭据")
+			return nil, nil, newEnvValidationError("", "凭据加密密钥未配置，无法保存 Kubernetes 集群凭据")
 		}
 	} else if hasExisting && len(existingSecret) > 0 {
 		var oldCfg K8sClusterConfig
 		_ = json.Unmarshal(existingConfig, &oldCfg)
 		if strings.TrimRight(strings.TrimSpace(oldCfg.APIServer), "/") != cfg.APIServer {
-			return nil, nil, errors.New("修改 Kubernetes API Server 地址后，必须重新填写集群凭据")
+			return nil, nil, newEnvValidationError("credentials", "修改 Kubernetes API Server 地址后，必须重新填写集群凭据")
 		}
 		sealed = existingSecret
 	} else if enabled {
-		return nil, nil, errors.New("启用 Kubernetes 集群集成时必须提供访问凭据")
+		return nil, nil, newEnvValidationError("credentials", "启用 Kubernetes 集群集成时必须提供访问凭据")
 	}
 
 	outJSON, err := json.Marshal(cfg)
@@ -249,7 +249,7 @@ func validateK8sClusterIntegration(
 func resolveK8sFromRow(row integrationRow, credKey string) (ResolvedK8sCluster, error) {
 	var cfg K8sClusterConfig
 	if err := json.Unmarshal(row.configRaw, &cfg); err != nil {
-		return ResolvedK8sCluster{}, errors.New("Kubernetes 集群配置损坏")
+		return ResolvedK8sCluster{}, newIntegrationProbeError("Kubernetes 集群配置损坏")
 	}
 	res := ResolvedK8sCluster{
 		Scope:                 row.scope,
@@ -269,11 +269,11 @@ func resolveK8sFromRow(row integrationRow, credKey string) (ResolvedK8sCluster, 
 	if len(row.secretEnc) > 0 {
 		plain, err := keyring.OpenCredential(credKey, integrationSecretOwner(row.scope, row.kind), row.secretEnc)
 		if err != nil {
-			return ResolvedK8sCluster{}, errors.New("无法解密 Kubernetes 集群凭据")
+			return ResolvedK8sCluster{}, newIntegrationProbeError("无法解密 Kubernetes 集群凭据")
 		}
 		var sec K8sClusterSecret
 		if err := json.Unmarshal([]byte(plain), &sec); err != nil {
-			return ResolvedK8sCluster{}, errors.New("Kubernetes 集群凭据格式损坏")
+			return ResolvedK8sCluster{}, newIntegrationProbeError("Kubernetes 集群凭据格式损坏")
 		}
 		res.BearerToken = sec.BearerToken
 		res.ClientCertPEM = sec.ClientCertPEM
@@ -306,14 +306,14 @@ func ResolveK8sCluster(ctx context.Context, db *sql.DB, credKey, envID string) (
 	// If imageRegistryHost is unset on the cluster, fall back to env/platform OCI registry host.
 	if resolved.ImageRegistryHost == "" {
 		if regRow, rok, _ := loadIntegrationRow(ctx, db, env, IntegrationKindOCIRegistry); rok && regRow.enabled {
-			var rc registryConfiguration
+			var rc EnvRegistryConfiguration
 			if json.Unmarshal(regRow.configRaw, &rc) == nil && strings.TrimSpace(rc.URL) != "" {
 				resolved.ImageRegistryHost = normalizeRegistryHost(rc.URL, rc.Namespace)
 			}
 		}
 		if resolved.ImageRegistryHost == "" {
 			if regRow, rok, _ := loadIntegrationRow(ctx, db, IntegrationScopePlatform, IntegrationKindOCIRegistry); rok && regRow.enabled {
-				var rc registryConfiguration
+				var rc EnvRegistryConfiguration
 				if json.Unmarshal(regRow.configRaw, &rc) == nil && strings.TrimSpace(rc.URL) != "" {
 					resolved.ImageRegistryHost = normalizeRegistryHost(rc.URL, rc.Namespace)
 				}
@@ -350,14 +350,14 @@ func BuildK8sHTTPClient(cluster ResolvedK8sCluster, timeout time.Duration) (*htt
 	if cluster.CACertPEM != "" {
 		pool := x509.NewCertPool()
 		if !pool.AppendCertsFromPEM([]byte(cluster.CACertPEM)) {
-			return nil, errors.New("Kubernetes CA 证书无效")
+			return nil, newIntegrationProbeError("Kubernetes CA 证书无效")
 		}
 		tlsCfg.RootCAs = pool
 	}
 	if cluster.ClientCertPEM != "" && cluster.ClientKeyPEM != "" {
 		cert, err := tls.X509KeyPair([]byte(cluster.ClientCertPEM), []byte(cluster.ClientKeyPEM))
 		if err != nil {
-			return nil, fmt.Errorf("加载 Kubernetes 客户端证书失败: %w", err)
+			return nil, newIntegrationProbeError("Kubernetes 客户端证书或私钥无效")
 		}
 		tlsCfg.Certificates = []tls.Certificate{cert}
 	}
@@ -376,18 +376,21 @@ func ProbeK8sCluster(ctx context.Context, cluster ResolvedK8sCluster) error {
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cluster.APIServer+"/version", nil)
 	if err != nil {
-		return err
+		return newIntegrationProbeError("Kubernetes API Server 地址无效")
 	}
 	if cluster.BearerToken != "" {
 		req.Header.Set("Authorization", "Bearer "+cluster.BearerToken)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("无法连接 Kubernetes API Server: %w", err)
+		if errors.Is(err, outbound.ErrDenied) || errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
+		return newIntegrationProbeError("无法连接 Kubernetes API Server，请核对地址、证书和网络")
 	}
 	_ = resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("Kubernetes API Server 返回异常状态码 HTTP %d", resp.StatusCode)
+		return newIntegrationProbeError(fmt.Sprintf("Kubernetes API Server 返回异常状态码 HTTP %d", resp.StatusCode))
 	}
 	return nil
 }

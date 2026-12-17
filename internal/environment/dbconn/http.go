@@ -87,7 +87,7 @@ func RespondError(w http.ResponseWriter, err error) {
 	case errors.As(err, &release):
 		httpx.ChangeHTTP(w, release)
 	default:
-		httpx.FailCode(w, 500, httpx.ErrCodeInternal, "无法处理数据库连接，请检查凭据密钥或稍后重试", map[string]any{"requestId": store.UID()})
+		httpx.InternalError(w, err)
 	}
 }
 

@@ -17,13 +17,36 @@ import (
 
 const nodeProvisionPath = "/nodes/{node}/provision"
 
+// NodeProvisionRequest is the request payload for POST
+// /environments/{project}/nodes/{node}/provision (P5-24 G01/G05).
+type NodeProvisionRequest struct {
+	Action  string `json:"action" label:"维护动作" desc:"Agent 安装、升级或卸载动作" required:"true" enum:"install,upgrade,uninstall"`
+	Version string `json:"version,omitempty" label:"目标发行版本" desc:"安装或升级时可选指定的候选发行版本，卸载时必须留空" maxLength:"64" pattern:"^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$"`
+}
+
 func (s *Service) RegisterProvision(m *http.ServeMux) {
-	s.registerEnvironmentAlias(m, "POST", nodeProvisionPath, perm.PermNodeAgentWrite, s.submitNodeProvision)
-	s.registerEnvironmentAlias(m, "GET", nodeProvisionPath+"/{id}", perm.PermNodeAgentRead, s.readNodeProvision)
+	s.registerEnvironmentAlias(m, "POST", nodeProvisionPath, perm.PermNodeAgentWrite, "提交节点 Agent 安装维护任务", NodeProvisionRequest{}, s.submitNodeProvision)
+	s.registerEnvironmentAlias(m, "GET", nodeProvisionPath+"/{id}", perm.PermNodeAgentRead, "查询节点 Agent 安装维护任务状态", nil, s.readNodeProvision)
 	s.handleAgentRoute(m, "POST", agentproto.ProvisionCandidatePath, s.receiveNodeAgentCandidate)
 	s.handleAgentRoute(m, "POST", agentproto.ProvisionClaimPath, s.claimNodeProvision)
 	s.handleAgentRoute(m, "POST", agentproto.ProvisionObservePath, s.observeNodeAgentBoot)
 	s.handleAgentRoute(m, "POST", agentproto.ProvisionResultPath+"{id}", s.finishNodeProvision)
+}
+
+// ValidateNodeProvisionRequest validates POST /nodes/{node}/provision form fields (P5-24 G05).
+func ValidateNodeProvisionRequest(node string, in NodeProvisionRequest) *httpx.FieldErrors {
+	var fe httpx.FieldErrors
+	if !release.ValidReleaseText(node, 128) {
+		fe.Add("node", "节点编号无效")
+	}
+	if !agentproto.ValidProvisionAction(in.Action) {
+		fe.Add("action", "节点维护动作仅支持 install、upgrade 或 uninstall")
+	} else if in.Action == "uninstall" && in.Version != "" {
+		fe.Add("version", "卸载操作不能指定目标版本")
+	} else if in.Action != "uninstall" && in.Version != "" && !agentproto.ValidProvisionVersion(in.Version) {
+		fe.Add("version", "目标发行版本格式无效")
+	}
+	return &fe
 }
 
 func (s *Service) submitNodeProvision(w http.ResponseWriter, r *http.Request) {
@@ -31,14 +54,16 @@ func (s *Service) submitNodeProvision(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var input struct {
-		Action  string `json:"action"`
-		Version string `json:"version"`
-	}
+	var input NodeProvisionRequest
 	if !httpx.Decode(w, r, &input) {
 		return
 	}
-	id, err := s.queueNodeProvision(r, r.PathValue("project"), actor.ID, r.PathValue("node"), input.Action, input.Version)
+	nodeID := r.PathValue("node")
+	if fe := ValidateNodeProvisionRequest(nodeID, input); fe.Any() {
+		httpx.FailFields(w, fe.List())
+		return
+	}
+	id, err := s.queueNodeProvision(r, r.PathValue("project"), actor.ID, nodeID, input.Action, input.Version)
 	if err != nil {
 		httpx.ChangeHTTP(w, err)
 		return

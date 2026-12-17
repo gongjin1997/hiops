@@ -129,7 +129,7 @@ func (s *Service) changeDirectory(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !agentproto.ValidCollectionDirectory(in.Path) {
-			httpx.FailField(w, "path", "请填写受限账号可读的规范应用目录或日志目录")
+			httpx.FailField(w, "path", "请填写规范的绝对路径，例如 /var/log 或 /etc，结尾不带斜杠")
 			return
 		}
 	} else {

@@ -36,9 +36,9 @@ type Binding struct {
 }
 
 var (
-	errPermission = errors.New("stack parameter read denied")
-	errChanged    = errors.New("stack parameter selection changed")
-	errManual     = errors.New("unknown manual key")
+	errPermission = errors.New("没有堆栈参数读取权限")
+	errChanged    = errors.New("堆栈参数选择已变更")
+	errManual     = errors.New("未知的手动登记键")
 	// Installations without a shared credential key require refresh on restart.
 	processKey = rand.Text()
 )

@@ -34,7 +34,7 @@ func AccessPoliciesSchema() string {
 type (
 	NativeAccount     = nativeAccount
 	AccountCredential = accountCredential
-	AccountUpdate     = accountUpdate
+	AccountUpdate     = IAMAccountUpdateRequest
 )
 
 type loginLimiter struct {

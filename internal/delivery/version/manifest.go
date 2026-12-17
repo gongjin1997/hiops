@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"hiops/internal/environment/dbconn"
+	"hiops/internal/httpx"
 )
 
 var (
@@ -143,7 +144,7 @@ var BuiltinPlanningParams = map[string]bool{
 // optional Ed25519 signature (Decision D3 & D4).
 func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig bool) (ManifestV2, string, bool, error) {
 	if len(raw) == 0 || len(raw) > 8<<20 {
-		return ManifestV2{}, "", false, errors.New("清单文件为空或超出 8 MiB 上限")
+		return ManifestV2{}, "", false, httpx.Rejection("清单文件为空或超出 8 MiB 上限")
 	}
 	// Reject legacy original vendor 3-level manifest keys immediately (方案 5.8).
 	var top map[string]json.RawMessage
@@ -152,7 +153,7 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 	}
 	for _, forbidden := range []string{"KittingID", "Product", "Artifacts"} {
 		if _, exists := top[forbidden]; exists {
-			return ManifestV2{}, "", false, errors.New("不支持的清单格式")
+			return ManifestV2{}, "", false, httpx.Rejection("不支持的清单格式")
 		}
 	}
 	if rawType, ok := top["Type"]; ok {
@@ -160,7 +161,7 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		if json.Unmarshal(rawType, &t) == nil {
 			switch strings.TrimSpace(t) {
 			case "Solution", "Product", "Service-Product":
-				return ManifestV2{}, "", false, errors.New("不支持的清单格式")
+				return ManifestV2{}, "", false, httpx.Rejection("不支持的清单格式")
 			}
 		}
 	}
@@ -170,21 +171,21 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		return ManifestV2{}, "", false, fmt.Errorf("解析清单第 2 版失败: %w", err)
 	}
 	if m.FormatVersion != 2 {
-		return ManifestV2{}, "", false, errors.New("清单 formatVersion 必须为 2")
+		return ManifestV2{}, "", false, httpx.Rejection("清单 formatVersion 必须为 2")
 	}
 	m.Product = strings.TrimSpace(m.Product)
 	m.Version = strings.TrimSpace(m.Version)
 	if m.Product == "" || !versionStrPattern.MatchString(m.Product) {
-		return ManifestV2{}, "", false, errors.New("清单缺少合法的产品标识 product")
+		return ManifestV2{}, "", false, httpx.Rejection("清单缺少合法的产品标识 product")
 	}
 	if !versionStrPattern.MatchString(m.Version) {
-		return ManifestV2{}, "", false, errors.New("清单版本号 version 格式无效")
+		return ManifestV2{}, "", false, httpx.Rejection("清单版本号 version 格式无效")
 	}
 	if len(m.Artifactory) == 0 {
-		return ManifestV2{}, "", false, errors.New("清单 artifactory 不能为空")
+		return ManifestV2{}, "", false, httpx.Rejection("清单 artifactory 不能为空")
 	}
 	if len(m.Services) == 0 {
-		return ManifestV2{}, "", false, errors.New("清单 services 不能为空")
+		return ManifestV2{}, "", false, httpx.Rejection("清单 services 不能为空")
 	}
 
 	// Validate mandatory SHA-256 on every artifact and unique artifact IDs.
@@ -328,6 +329,10 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 	var badParamKeys []string
 	seenBadKey := map[string]bool{}
 	recordBadKey := func(k string) {
+		// Only echo an environment identifier, never arbitrary manifest text.
+		if !envParamKeyRegex.MatchString(k) {
+			k = "格式无效的参数键"
+		}
 		if !seenBadKey[k] {
 			seenBadKey[k] = true
 			badParamKeys = append(badParamKeys, k)
@@ -348,7 +353,7 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		}
 	}
 	if len(badParamKeys) > 0 {
-		return ManifestV2{}, "", false, fmt.Errorf("清单参数键不能作为环境变量名或属于保留键: %s", strings.Join(badParamKeys, ", "))
+		return ManifestV2{}, "", false, httpx.Rejection("清单参数键不能作为环境变量名或属于保留键：" + strings.Join(badParamKeys, "、"))
 	}
 
 	// B02 第 1 步: Host services with deployMode template/release must ship an executable deployment script.
@@ -368,16 +373,16 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 	signedVerified := false
 	if m.Signature != "" || requireSig {
 		if m.Signature == "" {
-			return ManifestV2{}, "", false, errors.New("当前策略要求产品版本清单必须带有效签名")
+			return ManifestV2{}, "", false, httpx.Rejection("当前策略要求产品版本清单必须带有效签名")
 		}
 		if len(pubKey) != ed25519.PublicKeySize {
 			if requireSig {
-				return ManifestV2{}, "", false, errors.New("未配置用于验签的 Ed25519 公钥")
+				return ManifestV2{}, "", false, httpx.Rejection("未配置用于验签的 Ed25519 公钥")
 			}
 		} else {
 			var rawM ManifestV2
 			if err := json.Unmarshal(raw, &rawM); err != nil || !VerifyManifestSignature(rawM, pubKey) {
-				return ManifestV2{}, "", false, errors.New("产品版本清单签名校验失败（清单可能已被篡改）")
+				return ManifestV2{}, "", false, httpx.Rejection("产品版本清单签名校验失败（清单可能已被篡改）")
 			}
 			signedVerified = true
 		}
@@ -722,7 +727,7 @@ func streamFileSHA256(path string, maxBytes int64) (string, int64, error) {
 		return "", 0, err
 	}
 	if maxBytes > 0 && n > maxBytes {
-		return "", 0, errors.New("file exceeds configured limit")
+		return "", 0, httpx.Rejection("文件超出配置的大小上限")
 	}
 	return hex.EncodeToString(h.Sum(nil)), n, nil
 }
@@ -744,7 +749,7 @@ func streamRootFileSHA256(root *os.Root, rel string, maxBytes int64) (string, in
 		return "", 0, err
 	}
 	if maxBytes > 0 && n > maxBytes {
-		return "", 0, errors.New("file exceeds configured limit")
+		return "", 0, httpx.Rejection("文件超出配置的大小上限")
 	}
 	return hex.EncodeToString(h.Sum(nil)), n, nil
 }

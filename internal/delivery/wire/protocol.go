@@ -167,7 +167,7 @@ func DecodeDoc(v string) (Object, error) {
 	raw, problem := ParseJSON(v, '{')
 	o := AsObject(raw)
 	if problem != "" || o == nil {
-		return nil, errors.New("invalid stored object")
+		return nil, errors.New("已存储的对象无效")
 	}
 	return o, nil
 }

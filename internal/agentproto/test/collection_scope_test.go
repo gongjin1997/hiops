@@ -9,14 +9,16 @@ import (
 )
 
 func TestCollectionSelectionContract(t *testing.T) {
-	for _, root := range []string{"/var/log", "/var/log/application", "/opt/shop/reports", "/srv/sample", "/tmp/fixture"} {
+	// Any canonical absolute directory can be registered (2026-12-15).
+	for _, root := range []string{"/", "/etc", "/root", "/home", "/opt", "/var/log", "/var/log/application", "/opt/shop/reports", "/srv/sample", "/tmp/fixture",
+		"/proc/self/fd", "/run/secrets", "/var/lib/hiops/config", "/var/lib/" + httpx.LegacyPathSegment + "/config", "/opt/" + httpx.LegacyPathSegment, "/tmp/.private"} {
 		if !agentproto.ValidCollectionDirectory(root) {
-			t.Fatal("canonical directory rejected")
+			t.Fatalf("directory %q rejected", root)
 		}
 	}
-	for _, root := range []string{"/", "/opt", "/proc/self/fd", "/etc/keys", "/run/secrets", "/var/lib/hiops/config", "/var/lib/" + httpx.LegacyPathSegment + "/config", "/opt/" + httpx.LegacyPathSegment, "/data/../keys", "/var//log", "/tmp/.private", "/var/log/"} {
+	for _, root := range []string{"", "var/log", "/data/../keys", "/var//log", "/var/log/", "/var/./log", "/var/log\n", "/var\\log"} {
 		if agentproto.ValidCollectionDirectory(root) {
-			t.Fatal("unsafe directory accepted")
+			t.Fatalf("malformed directory %q accepted", root)
 		}
 	}
 	opt := agentproto.CollectionOptions{DirectoryID: strings.Repeat("a", 32), Revision: 1, TailBytes: 3}

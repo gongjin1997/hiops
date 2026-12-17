@@ -7,19 +7,17 @@ export const collectionLimit = 1024 * 1024 * 1024;
 const root = "/opt/hiops/files/";
 const bytes = new TextEncoder();
 
+// 文件名不设限：隐藏文件、冒号、方括号都是普通名字。只核对是一条规范路径。
 export function validCollectionPath(path: string) {
-  return path.startsWith(root) && bytes.encode(path).length <= 1024 &&
-    !/[\p{Cc}\p{Cs}\\%:*?[\]]/u.test(path) &&
-    path.slice(root.length).split("/").every(part => !!part && part.trim() === part && !part.startsWith("."));
+  return path.startsWith(root) && bytes.encode(path).length <= 1024 && !/[\p{Cc}\p{Cs}\\]/u.test(path) &&
+    path.slice(root.length).split("/").every(part => !!part && part !== "." && part !== ".." && part.trim() === part);
 }
 
 export function validRelativeFile(path: string) {
   return validCollectionPath(root + path);
 }
 
-export function validCollectionUser(id: string) {
-  return id !== "root" && /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/.test(id);
-}
+const accountName = /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/;
 
 export function validHosts(hosts: string[]) {
   return hosts.length > 0 && hosts.length <= 200 && new Set(hosts).size === hosts.length &&
@@ -49,6 +47,8 @@ export interface FileReceipt {
   sha256: string;
   expiresAt: string;
   range?: FileRange;
+  // 节点程序读文件用的账号，root 也可以。旧回执没有这一项。
+  nodeUser?: string;
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -90,7 +90,8 @@ function receipt(env: string, run: string, target: KernelRunTarget, plan: unknow
   if (!("sha256" in file) || typeof file.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(file.sha256)) return;
   if (!("expiresAt" in file) || typeof file.expiresAt !== "string" || !validExpiry(file.expiresAt)) return;
   if (!("download" in file) || file.download !== apiUrl(collectionPath(env, run, target.id))) return;
-  const result = { size: file.size, sha256: file.sha256, expiresAt: file.expiresAt };
+  const result: FileReceipt = { size: file.size, sha256: file.sha256, expiresAt: file.expiresAt };
+  if ("nodeUser" in file && typeof file.nodeUser === "string" && accountName.test(file.nodeUser)) result.nodeUser = file.nodeUser;
   // 只有旧工作区整份收集可以没有 range，不能把无效范围当作旧回执。
   if (!("range" in file) && plan === undefined) return result;
   const range = verifiedRange("range" in file ? file.range : undefined, file.size, plan);

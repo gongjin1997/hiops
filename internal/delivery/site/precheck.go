@@ -193,7 +193,7 @@ ORDER BY service_name, revision`, envID)
 // version script approval readiness, and parameter completeness) (问题 41 / P5-17).
 func (s *Service) RunPrecheck(ctx context.Context, envID, versionID, actorID, actorName, actorType string) (PrecheckRun, error) {
 	if s.VersionService == nil {
-		return PrecheckRun{}, errors.New("未挂载产品版本服务")
+		return PrecheckRun{}, httpx.Rejection("未挂载产品版本服务")
 	}
 	pv, err := s.VersionService.GetVersion(ctx, versionID)
 	if err != nil {
@@ -479,7 +479,7 @@ FROM node_agents WHERE project_id=$1`, envID)
 			return PrecheckRun{}, err
 		}
 		if !unchanged {
-			return PrecheckRun{}, errors.New("数据库连接已更新，请重新执行部署前检查")
+			return PrecheckRun{}, httpx.Rejection("数据库连接已更新，请重新执行部署前检查")
 		}
 	}
 	// Compute summary counters & gate satisfaction.
@@ -560,7 +560,7 @@ func recomputePrecheckRun(run *PrecheckRun) {
 func (s *Service) WaivePrecheckItem(ctx context.Context, envID, runID, itemID, reason, actorID, actorName, actorType string) (PrecheckRun, error) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
-		return PrecheckRun{}, errors.New("豁免预检项必须填写理由（reason）")
+		return PrecheckRun{}, httpx.Rejection("豁免预检项必须填写理由（reason）")
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -578,12 +578,12 @@ func (s *Service) WaivePrecheckItem(ctx context.Context, envID, runID, itemID, r
 	var itemCategory string
 	if err := tx.QueryRowContext(ctx, `SELECT category FROM delivery_precheck_items WHERE id=$1 AND run_id=$2 AND status='failed'`, itemID, runID).Scan(&itemCategory); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return PrecheckRun{}, errors.New("未找到可豁免的失败预检项")
+			return PrecheckRun{}, httpx.Rejection("未找到可豁免的失败预检项")
 		}
 		return PrecheckRun{}, err
 	}
 	if !IsWaivablePrecheckCategory(itemCategory) {
-		return PrecheckRun{}, errors.New("该项不能豁免")
+		return PrecheckRun{}, httpx.Rejection("该项不能豁免")
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE delivery_precheck_items SET status='waived', waived_by=$3, waive_reason=$4, waived_at=now()
  WHERE id=$1 AND run_id=$2 AND status='failed'`, itemID, runID, actorID, reason)
@@ -592,7 +592,7 @@ func (s *Service) WaivePrecheckItem(ctx context.Context, envID, runID, itemID, r
 	}
 	n, _ := res.RowsAffected()
 	if n == 0 {
-		return PrecheckRun{}, errors.New("未找到可豁免的失败预检项")
+		return PrecheckRun{}, httpx.Rejection("未找到可豁免的失败预检项")
 	}
 	run, err := s.loadPrecheckRunTx(ctx, tx, runID)
 	if err != nil {

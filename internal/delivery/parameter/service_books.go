@@ -71,7 +71,7 @@ func openServiceParameterSheet(book *excelize.File, source preparation.BookSourc
 			return file.Open()
 		}
 	}
-	return nil, errors.New("service parameter worksheet part not found")
+	return nil, errors.New("未找到服务参数工作表")
 }
 
 func serviceParameterRelationship(book *excelize.File, part, id string) (string, error) {
@@ -100,7 +100,7 @@ func serviceParameterRelationship(book *excelize.File, part, id string) (string,
 			}
 		}
 	}
-	return "", errors.New("service parameter workbook relationship not found")
+	return "", errors.New("未找到服务参数工作簿关联")
 }
 
 // EasyExcel applies String.trim to the final workbook text. Its inline

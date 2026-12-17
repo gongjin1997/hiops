@@ -611,7 +611,7 @@ SELECT
 FROM legacy_limit_config
 ON CONFLICT (id) DO NOTHING`, strings.TrimSpace(projectID))
 		if err != nil {
-			return report, fmt.Errorf("migrate legacy_limit_config: %w", err)
+			return report, fmt.Errorf("迁移旧版限流配置失败，%w", err)
 		}
 		report.RulesMigrated, _ = res.RowsAffected()
 	}
@@ -626,7 +626,7 @@ SELECT id, $1, 'router', coalesce(name,''), coalesce(url_type,''), coalesce(doma
 		}
 		res, err := tx.ExecContext(ctx, q, strings.TrimSpace(projectID))
 		if err != nil {
-			return report, fmt.Errorf("migrate legacy_runtime_router: %w", err)
+			return report, fmt.Errorf("迁移旧版路由失败，%w", err)
 		}
 		report.RoutersMigrated, _ = res.RowsAffected()
 	}
@@ -644,7 +644,7 @@ SELECT
 FROM legacy_runtime_request_info
 ON CONFLICT (id) DO NOTHING`, strings.TrimSpace(projectID))
 		if err != nil {
-			return report, fmt.Errorf("migrate legacy_runtime_request_info: %w", err)
+			return report, fmt.Errorf("迁移旧版请求回执失败，%w", err)
 		}
 		n, _ := res.RowsAffected()
 		report.CallsMigrated += n
@@ -660,7 +660,7 @@ ON CONFLICT (id) DO UPDATE SET
  outcome = CASE WHEN EXCLUDED.outcome <> '' THEN EXCLUDED.outcome ELSE gateway_calls.outcome END,
  response_info = COALESCE(EXCLUDED.response_info, gateway_calls.response_info)`, strings.TrimSpace(projectID))
 		if err != nil {
-			return report, fmt.Errorf("migrate legacy_request_monitor: %w", err)
+			return report, fmt.Errorf("迁移旧版监控记录失败，%w", err)
 		}
 		n, _ := res.RowsAffected()
 		report.CallsMigrated += n
@@ -682,7 +682,7 @@ ON CONFLICT (id) DO UPDATE SET
  preview_date = EXCLUDED.preview_date,
  preview_payload = EXCLUDED.preview_payload`, strings.TrimSpace(projectID))
 		if err != nil {
-			return report, fmt.Errorf("migrate legacy_request_data: %w", err)
+			return report, fmt.Errorf("迁移旧版请求预览失败，%w", err)
 		}
 		n, _ := res.RowsAffected()
 		report.CallsMigrated += n
@@ -693,7 +693,7 @@ INSERT INTO gateway_rate_counters (rule_id, caller_key, unit, period, hits)
 SELECT api_id, app_id, unit, period, hits FROM legacy_runtime_rate
 ON CONFLICT (rule_id, caller_key, unit) DO NOTHING`)
 		if err != nil {
-			return report, fmt.Errorf("migrate legacy_runtime_rate: %w", err)
+			return report, fmt.Errorf("迁移旧版限流计数失败，%w", err)
 		}
 		report.RatesMigrated, _ = res.RowsAffected()
 	}

@@ -279,8 +279,12 @@ it.each([list({ ...original, envId: "foreign" } as Directory), list(original, or
 it("目录名称按字符计数，路径检查不折叠、截断或改写", () => {
   expect(validDirectoryName("项".repeat(128))).toBe(true);
   for (const t of ["", "目录/日志", "目录\\日志", "项".repeat(129), " 目录 "]) expect(validDirectoryName(t)).toBe(false);
-  for (const t of ["/opt/demo", "/var/log", "/srv/订单/日志"]) expect(validDirectoryPath(t)).toBe(true);
-  for (const t of ["app/log", "/var/log/", "/var//log", "/srv/app/../logs", "/srv/.hidden", "/srv/app/*", "/srv/app "]) expect(validDirectoryPath(t)).toBe(false);
+  for (const t of ["/", "/etc", "/root", "/home", "/opt/demo", "/var/log", "/srv/订单/日志", "/srv/.hidden", "/srv/app/*", "/srv/a:b"]) {
+    expect(validDirectoryPath(t), t).toBe(true);
+  }
+  for (const t of ["", "app/log", "//", "/var/log/", "/var//log", "/srv/app/../logs", "/srv/./logs", "/srv/app ", "/srv/a\\b", "/srv/a\u0000"]) {
+    expect(validDirectoryPath(t), t).toBe(false);
+  }
 });
 
 it("撤销结果未知时先回读，原修订手工重试复用键，返回编号错误不报成功", async () => {

@@ -29,6 +29,46 @@ func init() {
 			},
 		},
 	})
+	schemas := map[string]any{}
+	openapi.ReflectSchema(struct {
+		ReleaseCreate ReleaseInput
+		ReleaseAction ReleaseActionConfirmRequest
+		NodeCreate    ReleaseNodeCreateRequest
+		ConfigCreate  ReleaseConfigCreateRequest
+		ConfigUpdate  ReleaseConfigUpdateRequest
+	}{}, schemas)
+	openapi.RegisterFragment(openapi.Fragment{
+		Name:    "release_api_v1",
+		Schemas: schemas,
+		Operations: map[string]openapi.OperationOverride{
+			"POST /environments/{project}/releases": {
+				RequestSchema: "ReleaseInput",
+				SuccessStatus: "201",
+			},
+			"POST /environments/{project}/releases/{release}/retry": {
+				RequestSchema:       "ReleaseActionConfirmRequest",
+				RequestBodyOptional: true,
+			},
+			"POST /environments/{project}/releases/{release}/rollback": {
+				RequestSchema:       "ReleaseActionConfirmRequest",
+				RequestBodyOptional: true,
+			},
+			"GET /environments/{project}/releases/{release}/events": {
+				Summary: "获取软件发布事件列表或事件流",
+			},
+			"POST /environments/{project}/nodes": {
+				RequestSchema: "ReleaseNodeCreateRequest",
+				SuccessStatus: "201",
+			},
+			"POST /environments/{project}/configs": {
+				RequestSchema: "ReleaseConfigCreateRequest",
+				SuccessStatus: "201",
+			},
+			"PUT /environments/{project}/configs/{config}": {
+				RequestSchema: "ReleaseConfigUpdateRequest",
+			},
+		},
+	})
 }
 
 // PlanApprovalSchema defines Migration v150:

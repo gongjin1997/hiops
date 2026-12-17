@@ -15,6 +15,7 @@ import (
 func init() {
 	schemas := map[string]any{}
 	openapi.ReflectSchema(CheckDefinition{}, schemas)
+	openapi.ReflectSchema(ObserveCheckRunRequest{}, schemas)
 	def := schemas["CheckDefinition"].(map[string]any)
 	cfg := schemas["CheckConfig"].(map[string]any)
 	def["additionalProperties"] = false
@@ -39,8 +40,9 @@ func init() {
 		Name:    "observe_check_writes",
 		Schemas: schemas,
 		Operations: map[string]openapi.OperationOverride{
-			"POST " + base:               {RequestSchema: model, ResponseSchema: model, SuccessStatus: "201"},
-			"PUT " + base + "/{checkId}": {RequestSchema: model, ResponseSchema: model},
+			"POST " + base:                    {RequestSchema: model, ResponseSchema: model, SuccessStatus: "201"},
+			"PUT " + base + "/{checkId}":      {RequestSchema: model, ResponseSchema: model},
+			"POST " + base + "/{checkId}/run": {RequestSchema: "ObserveCheckRunRequest", RequestBodyOptional: true},
 		},
 	})
 }

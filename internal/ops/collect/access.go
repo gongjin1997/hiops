@@ -74,14 +74,16 @@ func Observe(env, app, node, credential string, r *http.Request) string {
 	return user
 }
 
-func available(env, node, credential, user string, options bool) string {
+// available returns the node's application and the account its node
+// program announced. The node reads files with that account, root included.
+func available(env, node, credential string, options bool) (app, user string) {
 	capabilities.Lock()
 	defer capabilities.Unlock()
 	c := capabilities.nodes[registration{env, node}]
-	if options && !c.options || c.binding != store.TokenDigest(credential) || c.user != user || !time.Now().Before(c.expires) {
-		return ""
+	if options && !c.options || c.binding != store.TokenDigest(credential) || !time.Now().Before(c.expires) {
+		return "", ""
 	}
-	return c.app
+	return c.app, c.user
 }
 
 // The scoped transaction sees environment data first and control tables
@@ -103,17 +105,31 @@ type Plan struct {
 	storage       filestore.Ref                 // resolved inside the admission transaction, never from JSON
 	Hosts         []string                      `json:"hosts"`
 	Path          string                        `json:"path"`
-	User          string                        `json:"executeUser"`
-	Account       string                        `json:"accountId"`
-	App           string                        `json:"appId"`
-	Confirm       string                        `json:"confirmEnvironment,omitempty"`
+	// Jobs admitted before 2026-12-15 read every host as one registered
+	// execution account. Newer jobs keep the node account of each host.
+	User    string            `json:"executeUser,omitempty"`
+	Account string            `json:"accountId,omitempty"`
+	Users   map[string]string `json:"nodeUsers,omitempty"`
+	App     string            `json:"appId"`
+	Confirm string            `json:"confirmEnvironment,omitempty"`
 }
 
+// userFor is the account the host's node program reported at admission.
+func (p Plan) userFor(host string) string {
+	if user, ok := p.Users[host]; ok {
+		return user
+	}
+	return p.User
+}
+
+// Control stays with the permission, the operator's own session, the
+// production confirmation and the registered directory. No execution account
+// is chosen: each node reads with the account its node program runs as.
 func authorized(ctx context.Context, tx *sql.Tx, env, actor string, p Plan) error {
 	if _, err := p.resolved(ctx, tx, env, false); err != nil {
 		return err
 	}
-	if !agentproto.ValidCollectionUser(p.User) || p.Account == "" || p.App == "" {
+	if p.App == "" {
 		return ErrDenied
 	}
 	dec, err := iam.Evaluate(ctx, tx, iam.AuthzRequest{SubjectID: actor, EnvID: env, ScopeType: perm.ScopeEnvironment, Permission: perm.PermOpsCollectExecute})
@@ -124,14 +140,6 @@ func authorized(ctx context.Context, tx *sql.Tx, env, actor string, p Plan) erro
 		return ErrDenied
 	}
 	if err = httpx.RequireProductionConfirm(ctx, tx, env, p.Confirm); err != nil {
-		return ErrDenied
-	}
-	var ok bool
-	err = tx.QueryRowContext(ctx, `SELECT count(*)=1 AND bool_and(id=$3 AND auth_kind='os_user') FROM ops_execution_accounts WHERE env_id=$1 AND username=$2`, env, p.User, p.Account).Scan(&ok)
-	if err != nil {
-		return err
-	}
-	if !ok {
 		return ErrDenied
 	}
 	return nil
@@ -145,14 +153,7 @@ func (p *Plan) Check(ctx context.Context, tx *sql.Tx, env, actor, key string, fi
 	if root != "" {
 		p.DirectoryHash = store.TokenDigest(root)
 	}
-	var count int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*),coalesce(min(id) FILTER(WHERE auth_kind='os_user'),'') FROM ops_execution_accounts WHERE env_id=$1 AND username=$2`, env, p.User).Scan(&count, &p.Account); err != nil {
-		return err
-	}
-	if count != 1 || p.Account == "" {
-		fields.Add("executeUser", "请选择当前环境唯一登记的系统执行账号")
-		return nil
-	}
+	p.User, p.Account = "", ""
 	if keyring.ValidateRequiredCredentialKey(key) != nil {
 		return ErrStorage
 	}
@@ -169,6 +170,7 @@ func (p *Plan) Check(ctx context.Context, tx *sql.Tx, env, actor, key string, fi
 		if err != nil {
 			return err
 		}
+		p.Users = make(map[string]string, len(targets))
 		for _, node := range targets {
 			var online bool
 			err := tx.QueryRowContext(ctx, `SELECT coalesce(last_seen>clock_timestamp()-interval '2 minutes',false) FROM node_agents WHERE project_id=$1 AND id=$2`, env, node.NodeID).Scan(&online)
@@ -179,7 +181,7 @@ func (p *Plan) Check(ctx context.Context, tx *sql.Tx, env, actor, key string, fi
 				fields.Add("hosts", "所选节点当前不在线")
 				return nil
 			}
-			app := available(env, node.NodeID, node.CredentialHash, p.User, p.Collection != nil)
+			app, user := available(env, node.NodeID, node.CredentialHash, p.Collection != nil)
 			if app == "" && p.Collection != nil {
 				return ErrOptions
 			}
@@ -187,6 +189,7 @@ func (p *Plan) Check(ctx context.Context, tx *sql.Tx, env, actor, key string, fi
 				return ErrDenied
 			}
 			p.App = app
+			p.Users[node.HostName] = user
 		}
 		if err := authorized(ctx, tx, env, actor, *p); err != nil {
 			return err

@@ -679,12 +679,12 @@ func positiveInt(raw any, fallback int) int {
 func parsePositiveDecimal(s string) (int, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
-		return 0, errors.New("empty")
+		return 0, errors.New("输入为空")
 	}
 	n := 0
 	for i := 0; i < len(s); i++ {
 		if s[i] < '0' || s[i] > '9' {
-			return 0, errors.New("non-digit")
+			return 0, errors.New("包含非数字字符")
 		}
 		n = n*10 + int(s[i]-'0')
 	}

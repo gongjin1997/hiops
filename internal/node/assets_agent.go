@@ -19,7 +19,7 @@ func (s *Service) RecordReleaseAgentInventory(w http.ResponseWriter, r *http.Req
 	decoder.DisallowUnknownFields()
 	var snapshot agentproto.InventorySnapshot
 	if decoder.Decode(&snapshot) != nil || decoder.Decode(new(any)) != io.EOF {
-		httpx.Fail(w, http.StatusBadRequest, "节点资产数据无效")
+		httpx.Fail(w, http.StatusBadRequest, collect.InvalidInventoryMessage)
 		return
 	}
 	ctx := r.Context()
@@ -43,7 +43,7 @@ func (s *Service) RecordReleaseAgentInventory(w http.ResponseWriter, r *http.Req
 		err = tx.Commit()
 	}
 	if errors.Is(err, collect.ErrInvalidInventory) {
-		httpx.Fail(w, http.StatusBadRequest, err.Error())
+		httpx.Fail(w, http.StatusBadRequest, collect.InvalidInventoryMessage)
 		return
 	}
 	if err != nil {

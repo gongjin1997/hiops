@@ -190,8 +190,8 @@ func (s service) ReportHosts(w http.ResponseWriter, r *http.Request) {
 			}
 			row, created, err := receiveHostReport(ctx, tx, r.PathValue("project"), app, actor, item, single)
 			if err != nil {
-				if catalog.IsBusinessError(err) {
-					return catalog.Result{}, hostReportFailure{err, item.Str("host_name"), append(data, item)}
+				if msg, ok := catalog.BusinessErrorMessage(err); ok {
+					return catalog.Result{}, hostReportFailure{catalog.Invalid(msg), item.Str("host_name"), append(data, item)}
 				}
 				return catalog.Result{}, err
 			}
@@ -211,7 +211,8 @@ func (s service) ReportHosts(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		out = catalog.Failure(err)
 		if report, ok := err.(hostReportFailure); ok {
-			detail, _ := json.Marshal(catalog.Doc{"code": "201", "hostname": report.host, "message": report.err.Error()})
+			msg, _ := catalog.BusinessErrorMessage(report.err)
+			detail, _ := json.Marshal(catalog.Doc{"code": "201", "hostname": report.host, "message": msg})
 			out = catalog.Result{Status: -1, Ret: -1, Message: string(detail), Data: report.data}
 		}
 	} else {

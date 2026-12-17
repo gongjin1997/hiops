@@ -35,7 +35,7 @@ func composeCredentialKeySpec(activeRaw, prevRaw, activeID, prevID string) (stri
 			return "", errors.New("security.credential_key_file 已为密钥环 JSON 时不能同时设置 security.credential_key_previous_file")
 		}
 		if _, err := keyring.ParseSpec(activeRaw); err != nil {
-			return "", fmt.Errorf("HIOPS_SECURITY_CREDENTIAL_KEY_FILE: %w", err)
+			return "", fmt.Errorf("读取 HIOPS_SECURITY_CREDENTIAL_KEY_FILE 失败：%w", err)
 		}
 		return activeRaw, nil
 	}

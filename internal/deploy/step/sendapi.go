@@ -325,7 +325,18 @@ func (s Service) SendModelAPI(ctx context.Context, call contract.DeploymentStepC
 		authType, creds, lerr := apicall.LoadAPICallRuleAuthTx(netCtx, rtx, call.App, reqSpec.RuleID, s.CredentialKey)
 		_ = rtx.Rollback()
 		if lerr != nil {
-			return s.finishModelSendAPI(context.WithoutCancel(ctx), call, "fail", lerr.Error(), nil)
+			msg := "读取接口调用认证规则失败"
+			switch {
+			case errors.Is(lerr, apicall.ErrAPICallRuleDeleted):
+				msg = apicall.ErrAPICallRuleDeleted.Error()
+			case errors.Is(lerr, apicall.ErrCredentialCiphertext):
+				msg = apicall.ErrCredentialCiphertext.Error()
+			case errors.Is(lerr, apicall.ErrCredentialDecryptFailed):
+				msg = apicall.ErrCredentialDecryptFailed.Error()
+			case errors.Is(lerr, apicall.ErrCredentialInvalid):
+				msg = apicall.ErrCredentialInvalid.Error()
+			}
+			return s.finishModelSendAPI(context.WithoutCancel(ctx), call, "fail", msg, nil)
 		}
 		if aerr := apicall.ApplyAPICallAuth(httpReq, []byte(reqSpec.Body), authType, creds, time.Now().UTC()); aerr != nil {
 			return s.finishModelSendAPI(context.WithoutCancel(ctx), call, "fail", "应用接口调用认证失败", nil)

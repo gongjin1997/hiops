@@ -140,7 +140,7 @@ func updateDeploymentConfigValues(ctx context.Context, db dbRunner, opts Options
 		return err
 	}
 	if applied != int64(len(staged)) {
-		return errors.New("configuration update did not apply every prepared row")
+		return errors.New("部分待更新的配置未生效")
 	}
 	return nil
 }

@@ -258,10 +258,10 @@ func (s menuService) writeMenu(r *http.Request, v httpx.PortalViewer, in jsonMap
 	} else {
 		item, ok := in["menuItem"].(map[string]any)
 		if !ok {
-			return nil, errors.New("menu item required")
+			return nil, errors.New("缺少菜单项")
 		}
 		if href := stringVal(item["url"]); strings.HasPrefix(href, "//") || strings.ContainsAny(href, "\\\r\n") || strings.Contains(strings.SplitN(href, "/", 2)[0], ":") {
-			return nil, errors.New("menu URL must be local")
+			return nil, errors.New("菜单地址必须指向本站")
 		}
 		// ISS-18 (方案 7.5): menu management only edits order, enabled, and display name;
 		// visibility/permission is no longer configurable in menu management.

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -118,10 +119,27 @@ func (s *NativeConfig) RegisterRegionRuleRoutes(m *http.ServeMux) {
 	s.registerRegionRuleRoutes(m)
 }
 
-type InvField struct {
-	Key      string `json:"key"`
-	Type     string `json:"type"`
-	Required bool   `json:"required"`
+// CMDBInventoryField defines one custom attribute field of an inventory model (P5-24 G01).
+type CMDBInventoryField struct {
+	Key      string `json:"key" label:"字段键名" desc:"模型内唯一的字段键名" required:"true" minLength:"1" maxLength:"64" pattern:"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"`
+	Type     string `json:"type" label:"字段类型" desc:"字段数据类型" required:"true" enum:"text,number,boolean"`
+	Required bool   `json:"required" label:"是否必填" desc:"资产录入时该字段是否必填"`
+}
+
+// InvField preserves backwards compatibility for callers referencing catalog.InvField.
+type InvField = CMDBInventoryField
+
+func isStandardSQLState(code string) bool {
+	if len(code) != 5 {
+		return false
+	}
+	for i := 0; i < 5; i++ {
+		c := code[i]
+		if !((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z')) {
+			return false
+		}
+	}
+	return true
 }
 
 func InventoryError(w http.ResponseWriter, e error) {
@@ -129,9 +147,17 @@ func InventoryError(w http.ResponseWriter, e error) {
 	if errors.As(e, &p) {
 		switch p.Code {
 		case "23505":
+			id := httpx.SetRequestID(w.Header(), w.Header())
+			if isStandardSQLState(string(p.Code)) {
+				log.Printf("request failed id=%s op=cmdb.inventory status=409 (type=%T sqlstate=%s)", id, e, p.Code)
+			}
 			httpx.Fail(w, 409, "名称、资产标识或独占分配发生冲突")
 			return
 		case "23503", "23514":
+			id := httpx.SetRequestID(w.Header(), w.Header())
+			if isStandardSQLState(string(p.Code)) {
+				log.Printf("request failed id=%s op=cmdb.inventory status=422 (type=%T sqlstate=%s)", id, e, p.Code)
+			}
 			httpx.Fail(w, 422, "引用的对象、拓扑树或输入无效")
 			return
 		}
@@ -172,8 +198,18 @@ type rejected struct {
 func (e rejected) Error() string               { return e.message }
 func NewRejected(status int, msg string) error { return rejected{status: status, message: msg} }
 func IsBusinessError(err error) bool           { var r rejected; return errors.As(err, &r) }
-func Invalid(msg string) error                 { return rejected{-1, msg} }
-func invalid(msg string) error                 { return rejected{-1, msg} }
+
+// BusinessErrorMessage extracts the trusted business rejection message from err
+// without forwarding any outer wrapped error context.
+func BusinessErrorMessage(err error) (string, bool) {
+	var r rejected
+	if errors.As(err, &r) {
+		return r.message, true
+	}
+	return "", false
+}
+func Invalid(msg string) error { return rejected{-1, msg} }
+func invalid(msg string) error { return rejected{-1, msg} }
 
 func Failure(err error) result {
 	e := rejected{-1, "CMDB storage operation failed."}
@@ -274,7 +310,7 @@ func Bind(kind string, input doc) (doc, error) {
 			case bool:
 				out[key] = strconv.FormatBool(value)
 			default:
-				problem = errors.New("invalid string")
+				problem = errors.New("字符串无效")
 			}
 		case "i":
 			if v == "" {
@@ -290,12 +326,12 @@ func Bind(kind string, input doc) (doc, error) {
 			out[key] = b
 		case "o":
 			if _, ok := v.(map[string]any); !ok {
-				problem = errors.New("invalid object")
+				problem = errors.New("对象格式无效")
 			}
 			out[key] = v
 		case "a":
 			if _, ok := v.([]any); !ok {
-				problem = errors.New("invalid array")
+				problem = errors.New("数组格式无效")
 			}
 			out[key] = v
 		}
@@ -343,7 +379,7 @@ func DecodeJSON(w http.ResponseWriter, r *http.Request, out any) error {
 		return err
 	}
 	if decoder.Decode(new(any)) != io.EOF {
-		return errors.New("extra input")
+		return errors.New("存在多余输入")
 	}
 	return nil
 }

@@ -6,7 +6,6 @@ package urlrule
 
 import (
 	"errors"
-	"fmt"
 	"net"
 	"net/url"
 	"strconv"
@@ -186,7 +185,7 @@ func (p Prefix) CheckTemplate(template string) error {
 func parseAbsolute(raw string) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
-		return nil, fmt.Errorf("地址格式不正确：%w", err)
+		return nil, errors.New("地址格式不正确")
 	}
 	u.Scheme = strings.ToLower(u.Scheme)
 	if u.Scheme != "http" && u.Scheme != "https" {

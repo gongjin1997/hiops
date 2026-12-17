@@ -302,3 +302,22 @@ func writeInternalError(w http.ResponseWriter, code string, err error) {
 		Details: map[string]any{"requestId": id},
 	}})
 }
+
+// Rejection is an explicitly public business reason. Only construct it from
+// application-controlled text. Never convert a storage or provider error.
+type Rejection string
+
+func (r Rejection) Error() string { return string(r) }
+
+// PublicMessage preserves the safe reason but never exposes its diagnostic
+// wrapper. Keep the request identifier and concrete error type for correlation,
+// following the same logging rule as InternalError.
+func PublicMessage(w http.ResponseWriter, err error, fallback string) string {
+	var reason Rejection
+	if errors.As(err, &reason) && strings.TrimSpace(string(reason)) != "" {
+		return string(reason)
+	}
+	id := SetRequestID(w.Header(), w.Header())
+	log.Printf("request rejected id=%s: cause type=%T", id, err)
+	return fallback
+}

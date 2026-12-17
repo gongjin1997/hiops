@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -121,13 +122,29 @@ type ssoProviderRecord struct {
 	UpdatedAt     time.Time
 }
 
+// IAMSSOProviderUpsertRequest is the request payload for PUT /api/v1/system/sso/{kind}.
+type IAMSSOProviderUpsertRequest struct {
+	Name          string            `json:"name,omitempty" label:"提供商名称"`
+	Enabled       bool              `json:"enabled" label:"是否启用"`
+	AutoProvision bool              `json:"autoProvision" label:"自动开通本地账号"`
+	Config        map[string]any    `json:"config,omitempty" label:"提供商连接配置"`
+	Secret        *string           `json:"secret,omitempty" label:"客户端密钥或绑定密码" writeOnly:"true"`
+	GroupMapping  map[string]string `json:"groupMapping,omitempty" label:"外部用户组映射"`
+}
+
+// IAMLDAPLoginRequest is the request payload for POST /api/v1/sso/ldap/login.
+type IAMLDAPLoginRequest struct {
+	Username string `json:"username" label:"LDAP 账号" required:"true"`
+	Password string `json:"password" label:"密码" required:"true" writeOnly:"true"`
+}
+
 func (s Service) registerSSORoutes(m *http.ServeMux) {
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/sso", Permission: perm.PermSystemUserRead, Scope: httpx.ScopePlatform}, s.handleListSSOProviders)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/sso/{kind}", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform}, s.handleUpsertSSOProvider)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/sso/providers", Scope: httpx.ScopePublic}, s.handlePublicSSOProviders)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/sso/oidc/start", Scope: httpx.ScopePublic}, s.handleOIDCStart)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/sso/oidc/callback", Scope: httpx.ScopePublic}, s.handleOIDCCallback)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/sso/ldap/login", Scope: httpx.ScopePublic}, s.handleLDAPLogin)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/sso", Permission: perm.PermSystemUserRead, Scope: httpx.ScopePlatform, Summary: "查询平台单点登录提供商配置列表"}, s.handleListSSOProviders)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/sso/{kind}", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "保存平台单点登录提供商配置", Request: IAMSSOProviderUpsertRequest{}}, s.handleUpsertSSOProvider)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/sso/providers", Scope: httpx.ScopePublic, Summary: "查询当前已启用的单点登录入口"}, s.handlePublicSSOProviders)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/sso/oidc/start", Scope: httpx.ScopePublic, Summary: "发起 OIDC 单点登录认证跳转"}, s.handleOIDCStart)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/sso/oidc/callback", Scope: httpx.ScopePublic, Summary: "处理 OIDC 单点登录认证回调"}, s.handleOIDCCallback)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/sso/ldap/login", Scope: httpx.ScopePublic, Summary: "使用 LDAP 账号登录平台", Request: IAMLDAPLoginRequest{}}, s.handleLDAPLogin)
 }
 
 func (s Service) loadSSOProvider(ctx context.Context, kind string) (*ssoProviderRecord, error) {
@@ -150,7 +167,7 @@ FROM iam_sso_providers WHERE kind=$1`, kind).
 	if len(secretCipher) > 0 {
 		plain, err := s.openSecret(ssoSecretOwner(kind), secretCipher)
 		if err != nil {
-			return nil, fmt.Errorf("decrypt sso secret: %w", err)
+			return nil, fmt.Errorf("解密单点登录凭据失败：%w", err)
 		}
 		rec.Secret = string(plain)
 	}
@@ -192,14 +209,7 @@ func (s Service) handleUpsertSSOProvider(w http.ResponseWriter, r *http.Request)
 		fail(w, http.StatusUnprocessableEntity, "仅支持配置 oidc 或 ldap 单点登录")
 		return
 	}
-	var in struct {
-		Name          string            `json:"name"`
-		Enabled       bool              `json:"enabled"`
-		AutoProvision bool              `json:"autoProvision"`
-		Config        map[string]any    `json:"config"`
-		Secret        *string           `json:"secret"`
-		GroupMapping  map[string]string `json:"groupMapping"`
-	}
+	var in IAMSSOProviderUpsertRequest
 	if !decodeLimit(w, r, &in, 64<<10) {
 		return
 	}
@@ -214,22 +224,22 @@ func (s Service) handleUpsertSSOProvider(w http.ResponseWriter, r *http.Request)
 		name = strings.ToUpper(kind)
 	}
 	if in.Enabled {
-		if errMsg := validateSSOConfig(kind, in.Config); errMsg != "" {
-			fail(w, http.StatusUnprocessableEntity, errMsg)
+		if field, errMsg := validateSSOConfig(kind, in.Config); errMsg != "" {
+			httpx.FailField(w, field, errMsg)
 			return
 		}
 	} else {
 		if kind == "ldap" {
 			if uf := cfgString(in.Config, "userFilter", ""); uf != "" {
 				if err := ldap.ValidateLDAPUserFilter(uf); err != nil {
-					fail(w, http.StatusUnprocessableEntity, "LDAP 用户过滤条件无效: "+err.Error())
+					httpx.FailField(w, "config.userFilter", ldapUserFilterErrorMessage(err))
 					return
 				}
 			}
 		} else if kind == "oidc" {
 			if cfgString(in.Config, "idTokenSigningAlg", cfgString(in.Config, "signatureAlg", "")) != "" &&
 				resolveConfiguredOIDCAlg(in.Config, false) == "" {
-				fail(w, http.StatusUnprocessableEntity, "OIDC 签名算法仅支持 RS256、ES256 或 HS256")
+				httpx.FailField(w, "config.idTokenSigningAlg", "OIDC 签名算法仅支持 RS256、ES256 或 HS256")
 				return
 			}
 		}
@@ -305,14 +315,28 @@ RETURNING updated_at`,
 	})
 }
 
-func validateSSOConfig(kind string, cfg map[string]any) string {
+func ldapUserFilterErrorMessage(err error) string {
+	var fe *ldap.FilterValidationError
+	if errors.As(err, &fe) && strings.TrimSpace(fe.Message) != "" {
+		return fe.Message
+	}
+	return "LDAP 用户过滤条件无效"
+}
+
+func validateSSOConfig(kind string, cfg map[string]any) (string, string) {
 	str := func(k string) string {
 		v, _ := cfg[k].(string)
 		return strings.TrimSpace(v)
 	}
 	if kind == "oidc" {
-		if str("issuer") == "" || str("clientId") == "" || str("redirectUri") == "" {
-			return "OIDC 配置必须提供 issuer、clientId 与 redirectUri"
+		if str("issuer") == "" {
+			return "config.issuer", "OIDC 配置必须提供 issuer、clientId 与 redirectUri"
+		}
+		if str("clientId") == "" {
+			return "config.clientId", "OIDC 配置必须提供 issuer、clientId 与 redirectUri"
+		}
+		if str("redirectUri") == "" {
+			return "config.redirectUri", "OIDC 配置必须提供 issuer、clientId 与 redirectUri"
 		}
 		for _, field := range []string{"issuer", "redirectUri", "authorizationEndpoint", "tokenEndpoint", "jwksUri"} {
 			raw := str(field)
@@ -321,26 +345,26 @@ func validateSSOConfig(kind string, cfg map[string]any) string {
 			}
 			u, err := url.Parse(raw)
 			if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-				return "OIDC 配置地址无效: " + field
+				return "config." + field, "OIDC 配置地址无效: " + field
 			}
 		}
 		if alg := resolveConfiguredOIDCAlg(cfg, false); alg == "" {
-			return "OIDC 签名算法仅支持 RS256、ES256 或 HS256"
+			return "config.idTokenSigningAlg", "OIDC 签名算法仅支持 RS256、ES256 或 HS256"
 		}
-		return ""
+		return "", ""
 	}
 	if str("url") == "" {
-		return "LDAP 配置必须提供服务器地址 url"
+		return "config.url", "LDAP 配置必须提供服务器地址 url"
 	}
 	if str("userDnTemplate") == "" && str("baseDn") == "" {
-		return "LDAP 配置必须提供 baseDn 或 userDnTemplate"
+		return "config.baseDn", "LDAP 配置必须提供 baseDn 或 userDnTemplate"
 	}
 	if uf := str("userFilter"); uf != "" {
 		if err := ldap.ValidateLDAPUserFilter(uf); err != nil {
-			return "LDAP 用户过滤条件无效: " + err.Error()
+			return "config.userFilter", ldapUserFilterErrorMessage(err)
 		}
 	}
-	return ""
+	return "", ""
 }
 
 func resolveConfiguredOIDCAlg(cfg map[string]any, defaultRS256 bool) string {
@@ -420,11 +444,11 @@ func (s Service) resolveOIDCEndpoints(ctx context.Context, rec *ssoProviderRecor
 	}, 8*time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
-		return doc, fmt.Errorf("fetch oidc discovery: %w", err)
+		return doc, fmt.Errorf("获取 OIDC 发现文档失败：%w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return doc, fmt.Errorf("oidc discovery returned %d", resp.StatusCode)
+		return doc, fmt.Errorf("OIDC 发现请求返回状态码 %d", resp.StatusCode)
 	}
 	var fetched oidcDiscoveryDoc
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 256<<10)).Decode(&fetched); err != nil {
@@ -477,6 +501,10 @@ func (s Service) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 	}
 	disc, err := s.resolveOIDCEndpoints(r.Context(), rec)
 	if err != nil || disc.AuthorizationEndpoint == "" {
+		if err != nil {
+			reqID := httpx.SetRequestID(w.Header(), w.Header())
+			log.Printf("sso oidc discovery failed id=%s type=%T", reqID, err)
+		}
 		fail(w, http.StatusBadGateway, "无法获取 OIDC 认证端点")
 		return
 	}
@@ -584,6 +612,10 @@ RETURNING nonce, verifier, browser_hash`, tokenDigest(state)).Scan(&nonce, &veri
 
 	disc, err := s.resolveOIDCEndpoints(r.Context(), rec)
 	if err != nil || disc.TokenEndpoint == "" {
+		if err != nil {
+			reqID := httpx.SetRequestID(w.Header(), w.Header())
+			log.Printf("sso oidc token endpoint discovery failed id=%s type=%T", reqID, err)
+		}
 		fail(w, http.StatusBadGateway, "无法解析 OIDC 令牌端点")
 		return
 	}
@@ -608,6 +640,8 @@ RETURNING nonce, verifier, browser_hash`, tokenDigest(state)).Scan(&nonce, &veri
 	}, 8*time.Second)
 	tokenResp, err := client.Do(tokenReq)
 	if err != nil {
+		reqID := httpx.SetRequestID(w.Header(), w.Header())
+		log.Printf("sso oidc token exchange request failed id=%s type=%T", reqID, err)
 		fail(w, http.StatusBadGateway, "请求 OIDC 令牌端点失败")
 		return
 	}
@@ -625,7 +659,9 @@ RETURNING nonce, verifier, browser_hash`, tokenDigest(state)).Scan(&nonce, &veri
 	expectedAlg := resolveConfiguredOIDCAlg(rec.Config, true)
 	claims, err := verifyOIDCIDToken(r.Context(), client, tokenPayload.IDToken, disc.Issuer, cfgString(rec.Config, "clientId", ""), nonce, disc.JWKSURI, rec.Secret, expectedAlg)
 	if err != nil {
-		fail(w, http.StatusUnauthorized, "OIDC 身份令牌校验失败: "+err.Error())
+		reqID := httpx.SetRequestID(w.Header(), w.Header())
+		log.Printf("sso oidc id_token verification failed id=%s type=%T", reqID, err)
+		fail(w, http.StatusUnauthorized, "OIDC 身份令牌校验失败")
 		return
 	}
 
@@ -861,48 +897,48 @@ func claimStringSlice(claims map[string]any, key string) []string {
 func verifyOIDCIDToken(ctx context.Context, client *http.Client, rawToken, expectedIssuer, expectedAudience, expectedNonce, jwksURI, clientSecret, expectedAlg string) (map[string]any, error) {
 	expectedAlg = strings.ToUpper(strings.TrimSpace(expectedAlg))
 	if expectedAlg != "RS256" && expectedAlg != "ES256" && expectedAlg != "HS256" {
-		return nil, fmt.Errorf("invalid pinned jwt alg %q", expectedAlg)
+		return nil, fmt.Errorf("指定的 JWT 算法 %q 无效", expectedAlg)
 	}
 	parts := strings.Split(rawToken, ".")
 	if len(parts) != 3 {
-		return nil, errors.New("malformed jwt")
+		return nil, errors.New("JWT 格式错误")
 	}
 	headerBytes, err := base64.RawURLEncoding.DecodeString(parts[0])
 	if err != nil {
-		return nil, errors.New("invalid jwt header")
+		return nil, errors.New("JWT 头部无效")
 	}
 	payloadBytes, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
-		return nil, errors.New("invalid jwt payload")
+		return nil, errors.New("JWT 载荷无效")
 	}
 	sigBytes, err := base64.RawURLEncoding.DecodeString(parts[2])
 	if err != nil {
-		return nil, errors.New("invalid jwt signature")
+		return nil, errors.New("JWT 签名无效")
 	}
 	var hdr struct {
 		Alg string `json:"alg"`
 		Kid string `json:"kid"`
 	}
 	if err := json.Unmarshal(headerBytes, &hdr); err != nil {
-		return nil, errors.New("invalid jwt header json")
+		return nil, errors.New("JWT 头部的 JSON 格式无效")
 	}
 	if hdr.Alg != expectedAlg {
-		return nil, fmt.Errorf("jwt alg %q does not match provider configured alg %q", hdr.Alg, expectedAlg)
+		return nil, fmt.Errorf("JWT 算法 %q 与身份提供方配置的算法 %q 不一致", hdr.Alg, expectedAlg)
 	}
 	signingInput := []byte(parts[0] + "." + parts[1])
 	switch expectedAlg {
 	case "HS256":
 		if clientSecret == "" {
-			return nil, errors.New("missing client secret for HS256")
+			return nil, errors.New("HS256 缺少客户端密钥")
 		}
 		mac := hmac.New(sha256.New, []byte(clientSecret))
 		mac.Write(signingInput)
 		if subtle.ConstantTimeCompare(mac.Sum(nil), sigBytes) != 1 {
-			return nil, errors.New("invalid HS256 signature")
+			return nil, errors.New("HS256 签名无效")
 		}
 	case "RS256", "ES256":
 		if jwksURI == "" {
-			return nil, errors.New("missing jwks_uri")
+			return nil, errors.New("缺少签名密钥集地址 jwks_uri")
 		}
 		if err := VerifyJWKS(ctx, client, jwksURI, expectedAlg, hdr.Kid, signingInput, sigBytes); err != nil {
 			return nil, err
@@ -911,22 +947,22 @@ func verifyOIDCIDToken(ctx context.Context, client *http.Client, rawToken, expec
 
 	var claims map[string]any
 	if err := json.Unmarshal(payloadBytes, &claims); err != nil {
-		return nil, errors.New("invalid jwt claims")
+		return nil, errors.New("JWT 声明无效")
 	}
 	iss, _ := claims["iss"].(string)
 	if expectedIssuer != "" && strings.TrimRight(iss, "/") != strings.TrimRight(expectedIssuer, "/") {
-		return nil, errors.New("issuer mismatch")
+		return nil, errors.New("令牌签发方不匹配")
 	}
 	if !audienceMatches(claims["aud"], expectedAudience) {
-		return nil, errors.New("audience mismatch")
+		return nil, errors.New("令牌受众不匹配")
 	}
 	expFloat, ok := claims["exp"].(float64)
 	if !ok || time.Now().Unix() >= int64(expFloat)+30 {
-		return nil, errors.New("token expired")
+		return nil, errors.New("令牌已过期")
 	}
 	nonceClaim, _ := claims["nonce"].(string)
 	if expectedNonce != "" && subtle.ConstantTimeCompare([]byte(nonceClaim), []byte(expectedNonce)) != 1 {
-		return nil, errors.New("nonce mismatch")
+		return nil, errors.New("一次性随机值不匹配")
 	}
 	return claims, nil
 }
@@ -985,11 +1021,11 @@ func fetchJWKS(ctx context.Context, client *http.Client, jwksURI string) ([]jwkK
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("fetch jwks: %w", err)
+		return nil, fmt.Errorf("读取签名密钥集失败：%w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("jwks returned %d", resp.StatusCode)
+		return nil, fmt.Errorf("签名密钥集请求返回状态码 %d", resp.StatusCode)
 	}
 	var set struct {
 		Keys []jwkKey `json:"keys"`
@@ -1058,7 +1094,7 @@ func VerifyJWKS(ctx context.Context, client *http.Client, jwksURI, alg, kid stri
 		}
 		// Unknown or rotated kid: rate-limit forced refresh to avoid hammering IdP.
 		if now.Sub(entry.lastRefresh) < jwksRefreshWait {
-			return errors.New("signature verification failed against jwks")
+			return errors.New("使用签名密钥集验证签名失败")
 		}
 	}
 
@@ -1076,7 +1112,7 @@ func VerifyJWKS(ctx context.Context, client *http.Client, jwksURI, alg, kid stri
 	if verifySignatureWithKeys(keys, alg, kid, signingInput, sig) {
 		return nil
 	}
-	return errors.New("signature verification failed against jwks")
+	return errors.New("使用签名密钥集验证签名失败")
 }
 
 func (s Service) handleLDAPLogin(w http.ResponseWriter, r *http.Request) {
@@ -1093,11 +1129,19 @@ func (s Service) handleLDAPLogin(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound, "LDAP 单点登录未启用")
 		return
 	}
-	var in struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
-	}
+	var in IAMLDAPLoginRequest
 	if !decodeLimit(w, r, &in, 16<<10) {
+		return
+	}
+	var fe httpx.FieldErrors
+	if strings.TrimSpace(in.Username) == "" {
+		fe.Add("username", "LDAP 账号不能为空")
+	}
+	if in.Password == "" {
+		fe.Add("password", "密码不能为空")
+	}
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	insecureTLS, _ := rec.Config["insecureTls"].(bool)
@@ -1118,10 +1162,16 @@ func (s Service) handleLDAPLogin(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var re *releaseError
 		if errors.As(err, &re) {
-			changeHTTP(w, err)
+			changeHTTP(w, re)
 			return
 		}
-		fail(w, http.StatusBadGateway, "LDAP 认证服务不可用: "+err.Error())
+		reqID := httpx.SetRequestID(w.Header(), w.Header())
+		log.Printf("sso ldap authenticate failed id=%s type=%T", reqID, err)
+		if errors.Is(err, outbound.ErrDenied) {
+			fail(w, http.StatusBadGateway, "LDAP 认证连接被出站安全策略拒绝，请联系管理员核对平台配置")
+			return
+		}
+		fail(w, http.StatusBadGateway, "LDAP 认证服务不可用，请稍后重试或联系管理员")
 		return
 	}
 	actor, err := s.completeSSOLogin(w, r, rec, ext)

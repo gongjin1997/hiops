@@ -121,7 +121,7 @@ func parsePreviewQuery(w http.ResponseWriter, r *http.Request, actor httpx.Actor
 	return q, true
 }
 
-var errPreviewAccess = errors.New("manifest preview membership or read permission missing")
+var errPreviewAccess = errors.New("预览清单需要环境成员身份和读取权限")
 
 // All three grants and the actual membership must be verified in the same
 // read snapshot as the metadata. An administrator alone is not a member.

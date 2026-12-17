@@ -269,7 +269,7 @@ func readSaltBindingView(ctx context.Context, tx *sql.Tx, v httpx.PortalViewer, 
 		return nil, configError("当前应用未找到此 CMDB 主机")
 	}
 	if errors.Is(err, ErrSaltTargetAmbiguous) {
-		return nil, configError(err.Error())
+		return nil, configError("主机的 Salt 绑定有歧义")
 	}
 	if err != nil {
 		return nil, err

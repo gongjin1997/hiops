@@ -163,13 +163,13 @@ func (s *Store) Import(ctx context.Context, index string, record map[string]any)
 			return insert(ctx, s.db, kind, record)
 		}
 	}
-	return fmt.Errorf("unknown config-center index %q", index)
+	return fmt.Errorf("配置中心索引 %q 无效", index)
 }
 
 func insert(ctx context.Context, db dbRunner, kind collection, row document) error {
 	id := text(row[kind.idField])
 	if id == "" {
-		return errors.New("missing document id")
+		return errors.New("缺少文档编号")
 	}
 	raw, err := json.Marshal(row)
 	if err != nil {
@@ -279,7 +279,7 @@ func find(ctx context.Context, db dbRunner, kind collection, filter document, as
 func remove(ctx context.Context, db dbRunner, kind collection, filter document) error {
 	where, args := whereClause(kind, filter)
 	if len(args) < 1 {
-		return errors.New("missing delete identifier")
+		return errors.New("缺少待删除项的标识")
 	}
 	_, err := db.ExecContext(ctx, `DELETE FROM `+kind.table+where, args...)
 	return err

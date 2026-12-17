@@ -69,10 +69,10 @@ func (s templateScope) owns(d templateDoc) bool {
 }
 
 var (
-	errHistory  = errors.New("ambiguous template version history")
-	errScope    = errors.New("template outside environment")
-	errRevision = errors.New("version changed")
-	errReadOnly = errors.New("product template")
+	errHistory  = errors.New("无法唯一确定模板的历史版本")
+	errScope    = errors.New("模板不属于当前环境")
+	errRevision = errors.New("版本已变更")
+	errReadOnly = errors.New("产品模板")
 )
 
 func versionFailure(w http.ResponseWriter, err error) {
@@ -595,7 +595,7 @@ func (w versionWriter) ExecContext(ctx context.Context, query string, args ...an
 			return nil, e
 		}
 		if n != 1 {
-			return nil, errors.New("deployment write did not affect one record")
+			return nil, errors.New("部署写入影响的记录数不等于一")
 		}
 	}
 	return result, err
@@ -621,22 +621,36 @@ func validVersion(v string) bool {
 	return strings.TrimSpace(v) == v && v != "" && v != "." && v != ".." && utf8.RuneCountInString(v) <= 64 && !strings.ContainsAny(v, "/\\?#") && strings.IndexFunc(v, unicode.IsControl) < 0
 }
 
-type versionEdit struct {
-	Name                  string          `json:"name"`
-	Version               string          `json:"version"`
-	BaseVersion           string          `json:"baseVersion"`
-	ExpectedRevision      string          `json:"expectedRevision"`
-	BaseRevision          string          `json:"baseRevision"`
-	RemovedLegacyStepKeys []string        `json:"removedLegacyStepKeys"`
-	Description           *string         `json:"description"`
-	Steps                 []TemplateStep  `json:"steps"`
-	Parameters            []TemplateParam `json:"parameters"`
+// DeployTemplateUpdateRequest is the request payload for PUT /environments/{project}/deploy/templates/{id} (G01).
+type DeployTemplateUpdateRequest struct {
+	Name                  string          `json:"name,omitempty" label:"模板名称"`
+	Version               string          `json:"version,omitempty" label:"模板版本号" maxLength:"64" desc:"省略时沿用当前版本"`
+	BaseVersion           string          `json:"baseVersion,omitempty" label:"基础版本号" maxLength:"64"`
+	ExpectedRevision      string          `json:"expectedRevision,omitempty" label:"期望当前修订" desc:"用于并发编辑乐观锁校验"`
+	BaseRevision          string          `json:"baseRevision,omitempty" label:"基础版本修订"`
+	RemovedLegacyStepKeys []string        `json:"removedLegacyStepKeys,omitempty" label:"确认移除的旧步骤标识列表"`
+	Description           *string         `json:"description,omitempty" label:"模板描述"`
+	Steps                 []TemplateStep  `json:"steps,omitempty" label:"部署步骤列表"`
+	Parameters            []TemplateParam `json:"parameters,omitempty" label:"模板参数列表"`
+}
+
+// DeployTemplateVersionCreateRequest is the request payload for POST /environments/{project}/deploy/templates/{id}/versions (G01).
+type DeployTemplateVersionCreateRequest struct {
+	Name                  string          `json:"name,omitempty" label:"模板名称"`
+	Version               string          `json:"version" label:"新模板版本号" required:"true" minLength:"1" maxLength:"64"`
+	BaseVersion           string          `json:"baseVersion,omitempty" label:"基础版本号" maxLength:"64"`
+	ExpectedRevision      string          `json:"expectedRevision,omitempty" label:"期望当前修订" desc:"用于并发编辑乐观锁校验"`
+	BaseRevision          string          `json:"baseRevision,omitempty" label:"基础版本修订"`
+	RemovedLegacyStepKeys []string        `json:"removedLegacyStepKeys,omitempty" label:"确认移除的旧步骤标识列表"`
+	Description           *string         `json:"description,omitempty" label:"模板描述"`
+	Steps                 []TemplateStep  `json:"steps,omitempty" label:"部署步骤列表"`
+	Parameters            []TemplateParam `json:"parameters,omitempty" label:"模板参数列表"`
 }
 
 // Run before stepWriteFields can synthesize missing step keys, then again
 // against the locked source. Only an explicit removal of every original key
 // may introduce a new step. Position, display name and disable are not proof.
-func (edit versionEdit) checkLegacyRemoval(w http.ResponseWriter, source, current templateSnapshot) bool {
+func (edit DeployTemplateUpdateRequest) checkLegacyRemoval(w http.ResponseWriter, source, current templateSnapshot) bool {
 	if edit.BaseRevision != "" && edit.BaseRevision != source.Revision {
 		versionFailure(w, errRevision)
 		return false
@@ -712,7 +726,7 @@ func (s *Service) editTemplate(w http.ResponseWriter, r *http.Request, branch bo
 		versionFailure(w, errReadOnly)
 		return
 	}
-	var edit versionEdit
+	var edit DeployTemplateUpdateRequest
 	if !deploymentBody(w, r, &edit, false) {
 		return
 	}

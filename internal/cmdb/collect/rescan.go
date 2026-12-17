@@ -301,7 +301,7 @@ func (s service) RescanHostAccounts(w http.ResponseWriter, r *http.Request) {
 				link := catalog.Doc{"name": name, "uid": local.UID, "gid": local.GID, "home_dir": local.Home, "node_id": target.node, "observed_at": catalog.Stamp()}
 				catalog.AssetChanges(link, actor, true)
 				if err := setObservedRelation(ctx, tx, catalog.SystemUserHost, app, "system_user_oid", id, target.host.Str("host_name"), link); err != nil {
-					return catalog.Result{}, fmt.Errorf("store observed account relation: %w", err)
+					return catalog.Result{}, fmt.Errorf("保存已发现的账号关联失败：%w", err)
 				}
 			}
 		}

@@ -9,6 +9,8 @@ Supports two modes:
    empty database with all 3 HIOPS_TEST_* DSNs aligned, preserves per-package -p 1,
    streams each package atomically without line interleaving, reaps child process groups
    before DB cleanup on signal/error, and fails if any residual DB remains.
+   A pattern IMPORT_PATH@K/M (from scripts/ci_shard.py) runs part K of M of a split
+   package with its own empty database: -run for parts 1..M-1, -skip for part M.
 """
 import json
 import os
@@ -22,6 +24,7 @@ import tempfile
 import threading
 import time
 
+import ci_shard
 from ci_pg_isolation import (
     DisposablePGManager,
     IsolationError,
@@ -309,10 +312,74 @@ def enumerate_packages(list_flags, patterns, manager=None, stop_event=None):
     return pkgs
 
 
+def split_part_patterns(patterns):
+    """Strip IMPORT_PATH@K/M units to their packages.
+
+    Returns (patterns for go list, {package: [units in given order]}).
+    """
+    plain, parts, bare = [], {}, set()
+    for pattern in patterns:
+        try:
+            pkg, _, total = ci_shard.parse_unit(pattern)
+        except ValueError as exc:
+            raise IsolationError(str(exc)) from exc
+        if total is None:
+            bare.add(pattern)
+            if pattern not in plain:
+                plain.append(pattern)
+            continue
+        units = parts.setdefault(pkg, [])
+        if units and ci_shard.parse_unit(units[0])[2] != total:
+            raise IsolationError(f"同一个包的拆分份数不一致：{pkg}")
+        if pattern not in units:
+            units.append(pattern)
+        if pkg not in plain:
+            plain.append(pkg)
+    both = sorted(bare & set(parts))
+    if both:
+        raise IsolationError(f"包不能既整包运行又分份运行：{', '.join(both)}")
+    return plain, parts
+
+
+def part_filters(parts, list_flags):
+    """go test flags of every IMPORT_PATH@K/M unit, from the package's test sources."""
+    if not parts:
+        return {}
+    try:
+        _, _, weights = ci_shard.load_table(ci_shard.TIMINGS)
+    except (OSError, ValueError) as exc:
+        raise IsolationError(f"读取测试耗时表失败: {exc}") from exc
+    fmt = '{{.ImportPath}}\t{{.Dir}}\t{{join .TestGoFiles ","}}\t{{join .XTestGoFiles ","}}'
+    res = subprocess.run(
+        ["go", "list", *list_flags, "-f", fmt, "--", *parts],
+        capture_output=True, text=True, check=False,
+    )
+    if res.returncode != 0:
+        raise IsolationError(f"go list 读取拆分包的测试文件失败（退出码 {res.returncode}）: {redact_secrets(res.stderr.strip())}")
+    flags = {}
+    for line in res.stdout.splitlines():
+        fields = line.split("\t")
+        if len(fields) != 4 or fields[0] not in parts:
+            raise IsolationError(f"无法解析 go list 输出：{line!r}")
+        pkg, directory, files, xfiles = fields
+        sources = []
+        for name in (files + "," + xfiles).split(","):
+            if name:
+                sources.append(Path(directory, name).read_text(encoding="utf-8", errors="replace"))
+        names = ci_shard.test_names(sources)
+        for unit in parts[pkg]:
+            _, index, total = ci_shard.parse_unit(unit)
+            flags[unit] = ci_shard.part_flags(names, index, total, weights.get(pkg))
+    missing = [u for units in parts.values() for u in units if u not in flags]
+    if missing:
+        raise IsolationError(f"拆分包没有读到测试文件：{', '.join(missing)}")
+    return flags
+
+
 def order_packages_heavy_first(packages):
     """Stable heavy-first sort: reorders ONLY, preserving exact enumerated set."""
     indexed = list(enumerate(packages))
-    indexed.sort(key=lambda item: (HEAVY_PACKAGE_PRIORITY.get(item[1], 10_000), item[0]))
+    indexed.sort(key=lambda item: (HEAVY_PACKAGE_PRIORITY.get(item[1].split("@", 1)[0], 10_000), item[0]))
     ordered = [pkg for _, pkg in indexed]
     if len(ordered) != len(packages) or set(ordered) != set(packages):
         raise IsolationError("重包排序前后包集合不一致")
@@ -523,6 +590,9 @@ def run_owned_packages(opts, go_args, stop_event, sig_state):
         os.environ,
     )
     go_flags, list_flags, patterns = split_go_test_args(go_args)
+    patterns, parts = split_part_patterns(patterns)
+    if parts and any(f in ("-run", "-skip") or f.startswith(("-run=", "-skip=")) for f in go_flags):
+        raise IsolationError("分份运行的包已经按测试名选好了用例，不能再加 -run 或 -skip")
     verbose_enabled, json_enabled = has_verbose_or_json_flag(go_flags)
     pkg_hard_timeout = None
     if opts.get("pkg_hard_timeout"):
@@ -551,6 +621,9 @@ def run_owned_packages(opts, go_args, stop_event, sig_state):
         enumerated = [] if stop_event.is_set() else enumerate_packages(
             list_flags, patterns, manager=manager, stop_event=stop_event
         )
+        # A split package stands for its parts, in the order given.
+        enumerated = [unit for pkg in enumerated for unit in parts.get(pkg, [pkg])]
+        unit_flags = part_filters(parts, list_flags) if enumerated and sig_state["signum"] is None else {}
         if sig_state["signum"] is not None:
             manager.begin_shutdown_and_reap(grace_seconds=2.5)
             cleanup_info = manager.cleanup_and_verify_zero_residual()
@@ -622,7 +695,7 @@ def run_owned_packages(opts, go_args, stop_event, sig_state):
                     if not db_created or stop_event.is_set():
                         continue
                     pkg_env = manager.build_package_env(base_env, db_name)
-                    cmd = ["go", "test", *go_flags, pkg]
+                    cmd = ["go", "test", *go_flags, *unit_flags.get(pkg, []), pkg.split("@", 1)[0]]
                     with open(log_path, "wb") as log_f:
                         os.chmod(log_path, 0o600)
                         err_f = None

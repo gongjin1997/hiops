@@ -79,7 +79,7 @@ func (x distributionRow) verified() (DistributionFile, bool) {
 // limits bytes buffered by the driver while invalid rows are skipped.
 func ListDistributionFiles(ctx context.Context, tx *sql.Tx, app, q, after string, count, maxBytes int) ([]DistributionFile, error) {
 	if strings.TrimSpace(app) == "" || count <= 0 || count > 201 {
-		return nil, errors.New("invalid repository query")
+		return nil, errors.New("仓库查询条件无效")
 	}
 	_, err := tx.ExecContext(ctx, `DECLARE repository_files NO SCROLL CURSOR FOR `+distributionRows+`
  AND a.id COLLATE "C">$3 AND ($4='' OR strpos(lower(a.filename),lower($4))>0 OR strpos(lower(a.id),lower($4))>0)

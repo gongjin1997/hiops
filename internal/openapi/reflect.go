@@ -174,6 +174,9 @@ func applyFieldTags(f reflect.StructField, prop map[string]any, jsonName string,
 	if label := strings.TrimSpace(f.Tag.Get("label")); label != "" {
 		prop["title"] = label
 	}
+	if f.Tag.Get("format") == "binary" && prop["type"] == "string" {
+		prop["format"] = "binary"
+	}
 	if desc := strings.TrimSpace(f.Tag.Get("desc")); desc != "" {
 		prop["description"] = desc
 	}
@@ -242,6 +245,31 @@ func usesRequestBody(method string, declared bool) bool {
 	return false
 }
 
+func requestMedia(spec httpx.RouteSpec) string {
+	if spec.RequestMediaType != "" {
+		return spec.RequestMediaType
+	}
+	return "application/json"
+}
+
+// ValidateAPIContracts applies the write rules to every registered operation
+// and requires a human-readable Chinese summary on reads and bodyless deletes.
+func ValidateAPIContracts(specs []httpx.RouteSpec, doc Document) []string {
+	problems := ValidateDomainWriteContracts(specs, doc, nil)
+	for _, spec := range specs {
+		method := strings.ToLower(spec.Method)
+		op, _ := doc.Paths[spec.Pattern][method].(map[string]any)
+		if _, hasBody := op["requestBody"]; usesRequestBody(method, spec.Request != nil || doc.deleteBodyOverrides[spec.Pattern] || hasBody) {
+			continue
+		}
+		summary, _ := op["summary"].(string)
+		if !containsHan(summary) {
+			problems = append(problems, fmt.Sprintf("%s %s 缺少中文摘要", spec.Method, spec.Pattern))
+		}
+	}
+	return problems
+}
+
 // ValidateDomainWriteContracts checks POST/PUT/PATCH and body-bearing DELETE
 // routes for a Chinese summary, a schema reference or object properties,
 // and a non-empty title on every request field, including nested fields.
@@ -273,17 +301,26 @@ func ValidateDomainWriteContracts(specs []httpx.RouteSpec, doc Document, match f
 		if strings.TrimSpace(summary) == "" || summary == method+" "+spec.Pattern || !containsHan(summary) {
 			problems = append(problems, fmt.Sprintf("%s %s 缺少中文摘要 summary（当前：%q）", method, spec.Pattern, summary))
 		}
+		if spec.NoRequestBody {
+			if spec.Request != nil || spec.RequestOptional || spec.RequestMediaType != "" || len(spec.AdditionalMediaTypes) != 0 || hasBody {
+				problems = append(problems, fmt.Sprintf("%s %s 无正文声明与请求结构冲突", method, spec.Pattern))
+			}
+			continue
+		}
 		rb, _ := op["requestBody"].(map[string]any)
 		content, _ := rb["content"].(map[string]any)
-		appJSON, _ := content["application/json"].(map[string]any)
-		reqSchema, _ := appJSON["schema"].(map[string]any)
+		media, _ := content[requestMedia(spec)].(map[string]any)
+		reqSchema, _ := media["schema"].(map[string]any)
 		if len(reqSchema) == 0 {
 			problems = append(problems, fmt.Sprintf("%s %s 缺少请求体结构 schema", method, spec.Pattern))
 			continue
 		}
 		resolved := resolveSchemaRef(reqSchema, doc.Components.Schemas)
 		props, _ := resolved["properties"].(map[string]any)
-		if _, hasRef := reqSchema["$ref"]; !hasRef && len(props) == 0 {
+		if spec.RequestMediaType == "application/octet-stream" && resolved["type"] == "string" && resolved["format"] == "binary" {
+			continue
+		}
+		if _, missing := resolved["$ref"]; missing || (len(props) == 0 && !dynamicRequest(resolved)) {
 			problems = append(problems, fmt.Sprintf("%s %s 未声明请求结构（Request 结构体）", method, spec.Pattern))
 			continue
 		}
@@ -291,6 +328,38 @@ func ValidateDomainWriteContracts(specs []httpx.RouteSpec, doc Document, match f
 		validateSchemaPropertyTitles(method+" "+spec.Pattern, "", reqSchema, doc.Components.Schemas, visited, &problems)
 	}
 	return problems
+}
+
+// Dynamic inputs are real maps (additionalProperties) or JSON alternatives
+// (oneOf). A closed empty object and an empty union describe neither.
+func dynamicRequest(schema map[string]any) bool {
+	switch extra := schema["additionalProperties"].(type) {
+	case bool:
+		if extra {
+			return true
+		}
+	case map[string]any:
+		if len(extra) != 0 {
+			return true
+		}
+	}
+	return len(schemaChoices(schema)) != 0
+}
+
+func schemaChoices(schema map[string]any) []map[string]any {
+	switch choices := schema["oneOf"].(type) {
+	case []map[string]any:
+		return choices
+	case []any: // decoded /openapi.json
+		var result []map[string]any
+		for _, choice := range choices {
+			if option, ok := choice.(map[string]any); ok {
+				result = append(result, option)
+			}
+		}
+		return result
+	}
+	return nil
 }
 
 func resolveSchemaRef(schema map[string]any, schemas map[string]any) map[string]any {
@@ -318,6 +387,19 @@ func validateSchemaPropertyTitles(route, prefix string, schema map[string]any, s
 		}
 		visited[ref] = true
 		schema = resolveSchemaRef(schema, schemas)
+		if _, missing := schema["$ref"]; missing {
+			*problems = append(*problems, fmt.Sprintf("%s 字段 %s 缺少引用的结构 %s", route, prefix, ref))
+			return
+		}
+	}
+	if extra, ok := schema["additionalProperties"].(map[string]any); ok {
+		validateSchemaPropertyTitles(route, prefix+"{}", extra, schemas, visited, problems)
+	}
+	for _, option := range schemaChoices(schema) {
+		validateSchemaPropertyTitles(route, prefix, option, schemas, visited, problems)
+	}
+	if items, ok := schema["items"].(map[string]any); ok {
+		validateSchemaPropertyTitles(route, prefix+"[]", items, schemas, visited, problems)
 	}
 	props, ok := schema["properties"].(map[string]any)
 	if !ok {
@@ -333,15 +415,9 @@ func validateSchemaPropertyTitles(route, prefix string, schema map[string]any, s
 			fieldPath = prefix + "." + name
 		}
 		title, _ := propMap["title"].(string)
-		if strings.TrimSpace(title) == "" {
+		if !containsHan(title) {
 			*problems = append(*problems, fmt.Sprintf("%s 字段 %s 缺少 title（请补充 label 标签）", route, fieldPath))
 		}
-		if _, hasRef := propMap["$ref"]; hasRef {
-			validateSchemaPropertyTitles(route, fieldPath, propMap, schemas, visited, problems)
-		} else if items, ok := propMap["items"].(map[string]any); ok {
-			validateSchemaPropertyTitles(route, fieldPath+"[]", items, schemas, visited, problems)
-		} else if _, hasSub := propMap["properties"].(map[string]any); hasSub {
-			validateSchemaPropertyTitles(route, fieldPath, propMap, schemas, visited, problems)
-		}
+		validateSchemaPropertyTitles(route, fieldPath, propMap, schemas, visited, problems)
 	}
 }

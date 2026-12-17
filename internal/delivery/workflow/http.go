@@ -792,5 +792,10 @@ func writeWorkflowErr(w http.ResponseWriter, err error) {
 		httpx.Fail(w, http.StatusNotFound, "交付工程或计划项不存在")
 		return
 	}
-	httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
+	var input projectInputError
+	if errors.As(err, &input) {
+		httpx.Fail(w, http.StatusUnprocessableEntity, string(input))
+		return
+	}
+	httpx.Fail(w, http.StatusUnprocessableEntity, httpx.PublicMessage(w, err, "交付工程操作未完成，请重新读取计划及执行状态"))
 }

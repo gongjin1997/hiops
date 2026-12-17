@@ -33,6 +33,8 @@ func (a BearerFetchAPI) RegisterRoutes(m *http.ServeMux) {
 		Permission: a.ReadPermission,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
+		Tag:        "config",
+		Summary:    "按配置分组获取解密后的配置文件内容",
 	}, a.handleFetchConfigFiles)
 }
 

@@ -120,9 +120,9 @@ func requireEnvironment(ctx context.Context, tx *sql.Tx, p, env string) (bool, e
 func (s *Service) RegisterEnvironment(m *http.ServeMux) {
 	s.registerDatabaseConnections(m)
 	p := "/environments/{project}/settings"
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermEnvSettingsRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.settingsRead)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: p + "/commands", Permission: perm.PermEnvSettingsWrite, AnyOf: []string{perm.PermConfigItemWrite}, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.settingsCommand)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: p + "/parameters/{environment}/{tag}", Permission: perm.PermConfigItemRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.settingsHistory)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermEnvSettingsRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询当前环境部署目标、应用与参数组设置"}, s.settingsRead)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: p + "/commands", Permission: perm.PermEnvSettingsWrite, AnyOf: []string{perm.PermConfigItemWrite}, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "执行当前环境目标、应用与参数配置命令", Request: EnvSettingsCommandRequest{}}, s.settingsCommand)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: p + "/parameters/{environment}/{tag}", Permission: perm.PermConfigItemRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询指定环境参数组的修订历史"}, s.settingsHistory)
 	s.registerDeclared(m, httpx.RouteSpec{
 		Method:     http.MethodGet,
 		Pattern:    "/environments/{project}/applications",
@@ -412,11 +412,20 @@ func (s *Service) settingsHistory(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, 200, rows)
 }
 
-type settingsInput struct {
-	Action, Slug, Name, Description, Environment, Tag, SourceVersion string
-	Revision, SourceRevision                                         int
-	Protected, Archived                                              bool
-	Body                                                             map[string]any
+// EnvSettingsCommandRequest is the request payload for POST /api/v1/environments/{project}/settings/commands.
+type EnvSettingsCommandRequest struct {
+	Action         string         `json:"action" label:"配置操作类型" required:"true" enum:"environment,app,parameters,materialize,promote"`
+	Slug           string         `json:"slug" label:"目标或应用标识" maxLength:"64"`
+	Name           string         `json:"name" label:"显示名称" maxLength:"150"`
+	Description    string         `json:"description" label:"说明" maxLength:"1500"`
+	Environment    string         `json:"environment" label:"目标环境标识"`
+	Tag            string         `json:"tag" label:"参数组标签"`
+	SourceVersion  string         `json:"sourceVersion" label:"来源配置版本编号"`
+	Revision       int            `json:"revision" label:"当前修订号" minimum:"0"`
+	SourceRevision int            `json:"sourceRevision" label:"来源参数修订号" minimum:"0"`
+	Protected      bool           `json:"protected" label:"是否受保护"`
+	Archived       bool           `json:"archived" label:"是否归档"`
+	Body           map[string]any `json:"body" label:"参数内容"`
 }
 
 func validParameters(v map[string]any) error {
@@ -440,7 +449,7 @@ func validParameters(v map[string]any) error {
 	return nil
 }
 func (s *Service) settingsCommand(w http.ResponseWriter, r *http.Request) {
-	var in settingsInput
+	var in EnvSettingsCommandRequest
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
@@ -450,7 +459,7 @@ func (s *Service) settingsCommand(w http.ResponseWriter, r *http.Request) {
 	case "parameters", "materialize", "promote":
 		role = "operator"
 	default:
-		httpx.Fail(w, 422, "未知配置操作")
+		httpx.FailField(w, "action", "未知配置操作")
 		return
 	}
 	a, ok := s.IAM.Project(w, r, role)
@@ -497,8 +506,18 @@ func (s *Service) settingsCommand(w http.ResponseWriter, r *http.Request) {
 	in.Name = strings.TrimSpace(in.Name)
 	switch in.Action {
 	case "environment", "app":
-		if !release.ApplicationSlug.MatchString(in.Slug) || !httpx.ValidLabel(in.Name) || len(in.Description) > 1500 {
-			httpx.Fail(w, 422, "名称、说明或标识无效")
+		var fe httpx.FieldErrors
+		if !release.ApplicationSlug.MatchString(in.Slug) {
+			fe.Add("slug", "标识无效")
+		}
+		if !httpx.ValidLabel(in.Name) {
+			fe.Add("name", "名称不能为空或超过 150 个字符")
+		}
+		if len(in.Description) > 1500 {
+			fe.Add("description", "说明不能超过 1500 个字符")
+		}
+		if fe.Any() {
+			httpx.FailFields(w, fe.List())
 			return
 		}
 		id = in.Slug

@@ -99,23 +99,23 @@ func OpenProjectFile(ctx context.Context, opts wire.Options, bucket, key string)
 func OpenProjectFileFrom(ctx context.Context, opts wire.Options, bucket, key, sourceID string) (io.ReadCloser, int64, error) {
 	opts = opts.Resolved(ctx)
 	if !wire.ValidTemplatePath(key) {
-		return nil, 0, errors.New("invalid file path")
+		return nil, 0, errors.New("文件路径无效")
 	}
 	if opts.VersionSourceDir == "" {
 		if bucket == "" {
 			bucket = opts.Storage.DefaultBucket
 		}
 		if !wire.TemplateBucketAllowed(opts, bucket) {
-			return nil, 0, errors.New("unregistered bucket")
+			return nil, 0, errors.New("存储桶未登记")
 		}
 		return opts.Storage.OpenObject(ctx, bucket, key)
 	}
 	if !filepath.IsAbs(opts.VersionSourceDir) {
-		return nil, 0, errors.New("invalid storage location")
+		return nil, 0, errors.New("存储位置无效")
 	}
 	if bucket != "" {
 		if !wire.ValidTemplatePath(bucket) || strings.Contains(bucket, "/") {
-			return nil, 0, errors.New("invalid directory")
+			return nil, 0, errors.New("目录无效")
 		}
 		key = path.Join(bucket, key)
 	}
@@ -139,7 +139,7 @@ func OpenProjectFileFrom(ctx context.Context, opts wire.Options, bucket, key, so
 	info, e := f.Stat()
 	if e != nil || !info.Mode().IsRegular() {
 		f.Close()
-		return nil, 0, errors.New("not a regular file")
+		return nil, 0, errors.New("需要普通文件")
 	}
 	return f, info.Size(), nil
 }

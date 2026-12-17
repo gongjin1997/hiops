@@ -128,6 +128,33 @@ func (p *copyProcess) kill(t *testing.T) {
 	}
 }
 
+// Waiting for the OS process does not wait for PostgreSQL to see the
+// disconnected socket. A live session lock must prevent recovery. Observe
+// the actual owner before the fault and its release before a single cleanup.
+func (p *copyProcess) ownsImportLock(t *testing.T, ctx context.Context, db *sql.DB) bool {
+	t.Helper()
+	var held bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM pg_locks WHERE pid=$1 AND locktype='advisory' AND granted
+	)`, p.pid).Scan(&held); err != nil {
+		t.Fatal(err)
+	}
+	return held
+}
+
+func (p *copyProcess) waitImportUnlock(t *testing.T, ctx context.Context, db *sql.DB) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	for p.ownsImportLock(t, ctx, db) {
+		select {
+		case <-ctx.Done():
+			t.Fatalf("importer backend %d still owns the session lock: %v", p.pid, ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
 func (p *copyProcess) resume(t *testing.T) {
 	t.Helper()
 	if _, err := p.gate.Write([]byte{1}); err != nil {
@@ -159,6 +186,9 @@ func TestB16ProcessRecoveryPostgres(t *testing.T) {
 			defer cancel()
 			req := recoveryManifest(t, h.KitRoot, tc.ver)
 			child := pauseImport(t, importInputs{h.DSN, h.KitRoot, root, req})
+			if !child.ownsImportLock(t, ctx, h.DB) {
+				t.Fatalf("importer backend %d did not hold the session lock during copy", child.pid)
+			}
 			var id string
 			if err := h.DB.QueryRowContext(ctx, `SELECT id FROM delivery_product_versions
                 WHERE product=$1 AND version=$2 AND status='importing' AND created_at > now()-interval '1 minute'`, recoveryProduct, tc.ver).Scan(&id); err != nil {
@@ -262,6 +292,9 @@ func TestB16ProcessRecoveryPostgres(t *testing.T) {
 			default:
 				child.kill(t)
 			}
+			// A killed backend blocked on the second-phase INSERT can only
+			// finish disconnecting after the table lock above is released.
+			child.waitImportUnlock(t, ctx, h.DB)
 			if tc.name == "cleanupRollback" {
 				// Fail the actual DELETE after the filesystem cleanup. The next
 				// attempt must still recognize the fresh row without its directory.

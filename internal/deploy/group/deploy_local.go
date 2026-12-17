@@ -21,7 +21,20 @@ import (
 	"hiops/internal/deploy/stack"
 	steppkg "hiops/internal/deploy/step"
 	"hiops/internal/execution"
+	"hiops/internal/httpx"
 )
+
+func protectedTargetError(err error) error {
+	var re *httpx.ReleaseError
+	if errors.As(err, &re) {
+		return contract.ModelError(re.Message)
+	}
+	var business contract.ModelError
+	if errors.As(err, &business) {
+		return business
+	}
+	return err
+}
 
 func (s Service) deployApp(r *http.Request, in contract.Document) (contract.Reply, error) {
 	if strings.TrimSpace(in.String("jobName")) == "" {
@@ -60,7 +73,7 @@ func (s Service) deployApp(r *http.Request, in contract.Document) (contract.Repl
 			hosts, hasHostSteps, hasDynamicHosts := CollectPlanDeploymentHosts([]*contract.DeploymentJob{plan})
 			resolvedTarget, verifiedChange, err = s.AuthorizeProtectedTarget(ctx, tx, targetEnv, changePlanID, hosts, !hasHostSteps, hasDynamicHosts)
 			if err != nil {
-				return nil, contract.ModelError(err.Error())
+				return nil, protectedTargetError(err)
 			}
 		}
 		if resolvedTarget != "" || verifiedChange != "" {
@@ -961,7 +974,7 @@ func acquireTemplateTargetLocksTx(ctx context.Context, tx *sql.Tx, app string, p
 
 	if err := execution.AcquireTargetLocksTx(ctx, tx, jobID, execution.KindTemplate, keys); err != nil {
 		if errors.Is(err, execution.ErrTargetLocked) {
-			return contract.ModelError(err.Error())
+			return contract.ModelError(execution.AdmissionMessage(err))
 		}
 		return err
 	}

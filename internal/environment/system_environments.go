@@ -3,7 +3,6 @@ package environment
 import (
 	"database/sql"
 	"errors"
-	"log/slog"
 	"net/http"
 	"strings"
 
@@ -80,17 +79,43 @@ type systemEnvironmentView struct {
 	Revision                  int    `json:"revision"`
 }
 
-type systemEnvironmentInput struct {
-	LocalDeploymentParameters *bool   `json:"localDeploymentParameters"`
-	Protected                 *bool   `json:"protected"`
-	MaintenanceReadOnly       *bool   `json:"maintenanceReadOnly"`
-	ChangeApprovalRequired    *bool   `json:"changeApprovalRequired"`
-	DefaultTarget             *string `json:"defaultTarget"`
-	Name                      *string `json:"name"`
-	Class                     *string `json:"class"`
-	Description               *string `json:"description"`
-	StageRoot                 *string `json:"stageRoot"`
-	Revision                  *int    `json:"revision"`
+// EnvSessionSelectRequest is the request payload for POST /api/v1/session/environment.
+type EnvSessionSelectRequest struct {
+	EnvironmentID string `json:"environmentId" label:"环境编号" required:"true" minLength:"1" maxLength:"128"`
+}
+
+// EnvSystemCreateRequest is the request payload for POST /api/v1/system/environments.
+type EnvSystemCreateRequest struct {
+	LocalDeploymentParameters *bool   `json:"localDeploymentParameters,omitempty" label:"启用本地部署参数"`
+	Protected                 *bool   `json:"protected,omitempty" label:"默认目标受保护"`
+	MaintenanceReadOnly       *bool   `json:"maintenanceReadOnly,omitempty" label:"维护只读模式"`
+	ChangeApprovalRequired    *bool   `json:"changeApprovalRequired,omitempty" label:"变更审批开关（已停用兼容字段）"`
+	DefaultTarget             *string `json:"defaultTarget,omitempty" label:"默认部署目标" enum:"development,staging,production,default"`
+	Name                      *string `json:"name" label:"环境名称" required:"true" minLength:"1" maxLength:"150"`
+	Class                     *string `json:"class,omitempty" label:"环境类型" enum:"development,staging,production,custom"`
+	Description               *string `json:"description,omitempty" label:"环境说明" maxLength:"1500"`
+	StageRoot                 *string `json:"stageRoot,omitempty" label:"制品暂存根目录" maxLength:"256"`
+	Revision                  *int    `json:"revision,omitempty" label:"环境修订号" minimum:"1"`
+}
+
+// EnvSystemUpdateRequest is the request payload for PATCH /api/v1/system/environments/{env}.
+type EnvSystemUpdateRequest struct {
+	LocalDeploymentParameters *bool   `json:"localDeploymentParameters,omitempty" label:"启用本地部署参数"`
+	Protected                 *bool   `json:"protected,omitempty" label:"默认目标受保护"`
+	MaintenanceReadOnly       *bool   `json:"maintenanceReadOnly,omitempty" label:"维护只读模式"`
+	ChangeApprovalRequired    *bool   `json:"changeApprovalRequired,omitempty" label:"变更审批开关（已停用兼容字段）"`
+	DefaultTarget             *string `json:"defaultTarget,omitempty" label:"默认部署目标" enum:"development,staging,production,default"`
+	Name                      *string `json:"name,omitempty" label:"环境名称" minLength:"1" maxLength:"150"`
+	Class                     *string `json:"class,omitempty" label:"环境类型" enum:"development,staging,production,custom"`
+	Description               *string `json:"description,omitempty" label:"环境说明" maxLength:"1500"`
+	StageRoot                 *string `json:"stageRoot,omitempty" label:"制品暂存根目录" maxLength:"256"`
+	Revision                  *int    `json:"revision,omitempty" label:"环境修订号" minimum:"1"`
+}
+
+// EnvMemberSetRequest is the request payload for PUT /api/v1/system/environments/{env}/members/{user}.
+type EnvMemberSetRequest struct {
+	Role  string `json:"role,omitempty" label:"兼容成员角色" enum:"admin,operator,viewer,auditor"`
+	Level string `json:"level,omitempty" label:"成员权限级别" enum:"manage,operate,read"`
 }
 
 type environmentMember struct {
@@ -127,16 +152,16 @@ func (s *Service) RegisterSystemEnvironments(mux *http.ServeMux) {
 	s.registerRegistrySettings(mux)
 	s.registerDeliveryFiles(mux)
 	s.registerSystemIntegrations(mux)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: "/environments", Scope: httpx.ScopeAuthenticated}, s.listEnvironments)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "POST", Pattern: "/session/environment", Scope: httpx.ScopeAuthenticated}, s.selectEnvironment)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system, Permission: perm.PermSystemEnvironmentRead, AnyOf: []string{perm.PermEnvSettingsWrite}, Scope: httpx.ScopePlatform}, s.readSystemEnvironments)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "POST", Pattern: system, Permission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopePlatform}, s.createSystemEnvironment)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system + "/{env}", Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404}, s.readSystemEnvironments)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "PATCH", Pattern: system + "/{env}", Permission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopePlatform}, s.updateSystemEnvironment)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system + "/{env}/members", Permission: perm.PermEnvMemberWrite, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404}, s.readSystemEnvironmentMembers)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system + "/{env}/members/lookup", Permission: perm.PermEnvMemberWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404}, s.lookupSystemEnvironmentMember)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "PUT", Pattern: system + "/{env}/members/{user}", Permission: perm.PermEnvMemberWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404}, s.writeSystemEnvironmentMember)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "DELETE", Pattern: system + "/{env}/members/{user}", Permission: perm.PermEnvMemberWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404}, s.writeSystemEnvironmentMember)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: "/environments", Scope: httpx.ScopeAuthenticated, Summary: "查询当前用户可访问的环境列表"}, s.listEnvironments)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "POST", Pattern: "/session/environment", Scope: httpx.ScopeAuthenticated, Summary: "切换当前登录会话的默认环境", Request: EnvSessionSelectRequest{}}, s.selectEnvironment)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system, Permission: perm.PermSystemEnvironmentRead, AnyOf: []string{perm.PermEnvSettingsWrite}, Scope: httpx.ScopePlatform, Summary: "查询系统环境列表"}, s.readSystemEnvironments)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "POST", Pattern: system, Permission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopePlatform, Summary: "创建系统环境", Request: EnvSystemCreateRequest{}}, s.createSystemEnvironment)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system + "/{env}", Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404, Summary: "查询指定系统环境详情"}, s.readSystemEnvironments)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "PATCH", Pattern: system + "/{env}", Permission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopePlatform, Summary: "更新指定系统环境配置", Request: EnvSystemUpdateRequest{}}, s.updateSystemEnvironment)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system + "/{env}/members", Permission: perm.PermEnvMemberWrite, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404, Summary: "查询指定系统环境的成员列表"}, s.readSystemEnvironmentMembers)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system + "/{env}/members/lookup", Permission: perm.PermEnvMemberWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404, Summary: "按登录名查找可授权的环境成员账号"}, s.lookupSystemEnvironmentMember)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "PUT", Pattern: system + "/{env}/members/{user}", Permission: perm.PermEnvMemberWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404, Summary: "设置指定系统环境的成员权限级别", Request: EnvMemberSetRequest{}}, s.writeSystemEnvironmentMember)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "DELETE", Pattern: system + "/{env}/members/{user}", Permission: perm.PermEnvMemberWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404, Summary: "移除指定系统环境的成员权限"}, s.writeSystemEnvironmentMember)
 }
 
 func environmentSessionKey(r *http.Request) string {
@@ -217,14 +242,12 @@ func (s *Service) selectEnvironment(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var in struct {
-		EnvironmentID string `json:"environmentId"`
-	}
+	var in EnvSessionSelectRequest
 	if !httpx.DecodeLimit(w, r, &in, 4<<10) {
 		return
 	}
 	if !release.ValidReleaseText(in.EnvironmentID, 128) {
-		httpx.Fail(w, 422, "请选择环境")
+		httpx.FailField(w, "environmentId", "请选择环境")
 		return
 	}
 	ctx := r.Context()
@@ -335,7 +358,8 @@ func environmentTarget(class string) string {
 	}
 }
 
-func (in systemEnvironmentInput) apply(v *systemEnvironmentView) error {
+func (in EnvSystemUpdateRequest) apply(v *systemEnvironmentView) error {
+	var fe httpx.FieldErrors
 	if in.LocalDeploymentParameters != nil {
 		v.LocalDeploymentParameters = *in.LocalDeploymentParameters
 	}
@@ -359,7 +383,7 @@ func (in systemEnvironmentInput) apply(v *systemEnvironmentView) error {
 		case "development", "staging", "production", "default":
 			v.DefaultTarget = t
 		default:
-			return &httpx.ReleaseError{Status: 422, Message: "默认部署目标无效"}
+			fe.Add("defaultTarget", "默认部署目标无效")
 		}
 	}
 	if in.Description != nil {
@@ -371,11 +395,12 @@ func (in systemEnvironmentInput) apply(v *systemEnvironmentView) error {
 			sr = DefaultStageRoot
 		} else {
 			if !strings.HasPrefix(sr, "/") || strings.Contains(sr, "..") || strings.ContainsAny(sr, "\\\x00") || len(sr) > 256 {
-				return &httpx.ReleaseError{Status: 422, Message: "制品暂存根目录必须为合法的绝对路径"}
-			}
-			sr = strings.TrimRight(sr, "/")
-			if sr == "" {
-				return &httpx.ReleaseError{Status: 422, Message: "制品暂存根目录不能为系统根目录 /"}
+				fe.Add("stageRoot", "制品暂存根目录必须为合法的绝对路径")
+			} else {
+				sr = strings.TrimRight(sr, "/")
+				if sr == "" {
+					fe.Add("stageRoot", "制品暂存根目录不能为系统根目录 /")
+				}
 			}
 		}
 		v.StageRoot = sr
@@ -384,18 +409,18 @@ func (in systemEnvironmentInput) apply(v *systemEnvironmentView) error {
 		v.StageRoot = DefaultStageRoot
 	}
 	if !httpx.ValidLabel(v.Name) || strings.ContainsRune(v.Name, 0) {
-		return &httpx.ReleaseError{Status: 422, Message: "请填写有效的环境名称"}
+		fe.Add("name", "请填写有效的环境名称")
 	}
 	if environmentTarget(v.Class) == "" {
-		return &httpx.ReleaseError{Status: 422, Message: "环境类型无效"}
+		fe.Add("class", "环境类型无效")
 	}
 	if v.Class == "production" {
 		v.Protected = true
 	}
 	if len(v.Description) > 1500 || strings.ContainsRune(v.Description, 0) {
-		return &httpx.ReleaseError{Status: 422, Message: "环境说明无效或过长"}
+		fe.Add("description", "环境说明无效或过长")
 	}
-	return nil
+	return fe.Err()
 }
 
 func environmentWriteError(w http.ResponseWriter, err error) {
@@ -418,12 +443,17 @@ func (s *Service) createSystemEnvironment(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	var in systemEnvironmentInput
-	if !httpx.DecodeLimit(w, r, &in, 20<<10) {
+	var rawIn EnvSystemCreateRequest
+	if !httpx.DecodeLimit(w, r, &rawIn, 20<<10) {
 		return
 	}
+	in := EnvSystemUpdateRequest(rawIn)
 	v := systemEnvironmentView{environmentView: environmentView{ID: store.UID(), Class: "custom", Role: "admin"}, Revision: 1}
 	if err := in.apply(&v); err != nil {
+		if fe, ok := httpx.AsFieldErrors(err); ok {
+			httpx.FailFields(w, fe.List())
+			return
+		}
 		httpx.ChangeHTTP(w, err)
 		return
 	}
@@ -462,8 +492,7 @@ func (s *Service) createSystemEnvironment(w http.ResponseWriter, r *http.Request
 				continue
 			}
 			if hookErr := hook(ctx, tx, v.ID); hookErr != nil {
-				slog.Error("environment creation hook failed", "environment", v.ID, "error", hookErr)
-				httpx.FailCode(w, http.StatusInternalServerError, httpx.ErrCodeInternal, "初始化环境资产模型失败，请稍后重试", nil)
+				httpx.InternalError(w, hookErr)
 				return
 			}
 		}
@@ -483,7 +512,7 @@ func (s *Service) updateSystemEnvironment(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	var in systemEnvironmentInput
+	var in EnvSystemUpdateRequest
 	if !httpx.DecodeLimit(w, r, &in, 20<<10) {
 		return
 	}
@@ -521,6 +550,10 @@ func (s *Service) updateSystemEnvironment(w http.ResponseWriter, r *http.Request
 	previousClass := v.Class
 	previousProtected := v.Protected
 	if err = in.apply(&v); err != nil {
+		if fe, ok := httpx.AsFieldErrors(err); ok {
+			httpx.FailFields(w, fe.List())
+			return
+		}
 		httpx.ChangeHTTP(w, err)
 		return
 	}
@@ -628,10 +661,7 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return
 	}
-	var in struct {
-		Role  string `json:"role"`
-		Level string `json:"level"`
-	}
+	var in EnvMemberSetRequest
 	var targetLevel perm.Level
 	remove := r.Method == http.MethodDelete
 	if !remove {
@@ -645,7 +675,7 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 		var valid bool
 		targetLevel, valid = perm.LegacyRoleToLevel(rawLevel)
 		if !valid {
-			httpx.Fail(w, 422, "环境成员级别无效（仅支持 manage/operate/read）")
+			httpx.FailField(w, "level", "环境成员级别无效（仅支持 manage/operate/read）")
 			return
 		}
 		in.Role = perm.LevelToLegacyRole(targetLevel)

@@ -66,6 +66,10 @@ func writeSchemaInterface(b *strings.Builder, name string, raw any) {
 		fmt.Fprintf(b, "export type %s = Record<string, unknown>;\n", name)
 		return
 	}
+	if len(schemaChoices(obj)) > 0 {
+		fmt.Fprintf(b, "export type %s = %s;\n", name, schemaToTS(obj))
+		return
+	}
 	props, _ := obj["properties"].(map[string]any)
 	reqSet := map[string]bool{}
 	if reqs, ok := obj["required"].([]string); ok {
@@ -110,6 +114,13 @@ func schemaToTS(schema map[string]any) string {
 			return strings.TrimPrefix(ref, prefix)
 		}
 	}
+	if choices := schemaChoices(schema); len(choices) != 0 {
+		types := make([]string, 0, len(choices))
+		for _, choice := range choices {
+			types = append(types, schemaToTS(choice))
+		}
+		return strings.Join(types, " | ")
+	}
 	if enumStrs, ok := schema["enum"].([]string); ok && len(enumStrs) > 0 {
 		quoted := make([]string, len(enumStrs))
 		for i, v := range enumStrs {
@@ -133,12 +144,21 @@ func schemaToTS(schema map[string]any) string {
 		return "string"
 	case "integer", "number":
 		return "number"
+	case "null":
+		return "null"
 	case "boolean":
 		return "boolean"
 	case "array":
 		itemMap, _ := schema["items"].(map[string]any)
-		return schemaToTS(itemMap) + "[]"
+		item := schemaToTS(itemMap)
+		if strings.Contains(item, " | ") {
+			item = "(" + item + ")"
+		}
+		return item + "[]"
 	case "object":
+		if extra, ok := schema["additionalProperties"].(map[string]any); ok && extra["$ref"] != nil {
+			return "{ [key: string]: " + schemaToTS(extra) + " }"
+		}
 		return "Record<string, unknown>"
 	default:
 		return "unknown"

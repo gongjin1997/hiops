@@ -17,7 +17,7 @@ import (
 )
 
 func (s *Service) registerSystemIntegrations(m *http.ServeMux) {
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/integrations/status", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.readSystemIntegrationsStatus)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/integrations/status", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform, Summary: "查询平台全部集成配置的运行状态总览"}, s.readSystemIntegrationsStatus)
 	s.registerIntegrationCRUD(m)
 	s.registerSystemSettings(m)
 }
@@ -99,7 +99,7 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 	ssoEnabledCount, ssoKind := s.readSSOIntegrationState(ctx)
 	notifyEnabledCount, notifyLastStatus, notifyLastMsg, notifyLastAt, err := notification.IntegrationState(ctx, s.controlDB())
 	if err != nil {
-		httpx.Fail(w, 500, "读取通知渠道状态失败，请稍后重试")
+		httpx.InternalError(w, err)
 		return
 	}
 

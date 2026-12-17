@@ -109,3 +109,36 @@ func TestTemplateCheckRejectsDynamicHostAndFullVarURL(t *testing.T) {
 		t.Errorf("expected /v1?id=${id} to match /v1 path rule, got %v", err)
 	}
 }
+
+func TestParsePrefixAndTemplateSyntaxNoURLLeak(t *testing.T) {
+	const (
+		secretPass = "SYNTHETIC_URL_PASS_9981"
+		secretHost = "private-upstream-canary.invalid"
+		secretTok  = "SYNTHETIC_QUERY_TOK_7721"
+	)
+	malformed := "https://svc:" + secretPass + "@" + secretHost + ":badport/v1?token=" + secretTok
+	for name, err := range map[string]error{
+		"ParsePrefix":            func() error { _, err := urlrule.ParsePrefix(malformed); return err }(),
+		"ParseHTTPSPrefix":       func() error { _, err := urlrule.ParseHTTPSPrefix(malformed); return err }(),
+		"ValidateTemplateSyntax": urlrule.ValidateTemplateSyntax(malformed, true),
+	} {
+		if err == nil {
+			t.Fatalf("%s unexpectedly accepted malformed URL", name)
+		}
+		msg := err.Error()
+		for _, forbidden := range []string{secretPass, secretHost, secretTok, "badport", "parse ", "invalid port"} {
+			if len(msg) == 0 || contains(msg, forbidden) {
+				t.Fatalf("%s leaked %q in error %q", name, forbidden, msg)
+			}
+		}
+	}
+}
+
+func contains(s, sub string) bool {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return true
+		}
+	}
+	return false
+}

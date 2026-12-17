@@ -15,8 +15,30 @@ import (
 	iampassword "hiops/internal/iam/password"
 	"hiops/internal/iam/perm"
 	"hiops/internal/iam/token"
+	"hiops/internal/openapi"
 	"hiops/internal/store"
 )
+
+func init() {
+	schemas := map[string]any{}
+	openapi.ReflectSchema(IAMPasswordChangeRequest{}, schemas)
+	openapi.RegisterFragment(openapi.Fragment{
+		Name:    "iam_shared_requests",
+		Schemas: schemas,
+		Operations: map[string]openapi.OperationOverride{
+			"POST /account/password": {RequestSchema: "IAMPasswordChangeRequest"},
+			"POST /me/password":      {RequestSchema: "IAMPasswordChangeRequest"},
+		},
+	})
+}
+
+// IAMLoginRequest is the request payload for POST /api/v1/login.
+type IAMLoginRequest struct {
+	Username     string `json:"username" label:"登录名" required:"true" maxLength:"48"`
+	Password     string `json:"password" label:"密码" required:"true" writeOnly:"true"`
+	TOTPCode     string `json:"totpCode,omitempty" label:"双因素动态验证码" maxLength:"16"`
+	RecoveryCode string `json:"recoveryCode,omitempty" label:"双因素恢复码" writeOnly:"true" maxLength:"32"`
+}
 
 const activeLocalAccount = `u.account_status='active' AND u.id<>'demo-user'
 AND u.password_hash NOT IN ('external-only','pending-activation','pending-reset','disabled')`
@@ -33,7 +55,7 @@ func ValidPassword(v string) bool { return len(v) >= 12 && len(v) <= 72 }
 func validLabel(v string) bool    { return strings.TrimSpace(v) != "" && len(v) <= 150 }
 
 func (s *Service) RegisterIdentity(m *http.ServeMux) {
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/bootstrap", Scope: httpx.ScopePublic}, func(w http.ResponseWriter, r *http.Request) {
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/bootstrap", Scope: httpx.ScopePublic, Summary: "获取平台引导信息、当前会话与现场配置"}, func(w http.ResponseWriter, r *http.Request) {
 		var current *httpx.Actor
 		a, err := s.SessionActor(r)
 		if err == nil {
@@ -59,11 +81,11 @@ func (s *Service) RegisterIdentity(m *http.ServeMux) {
 		}
 		httpx.WriteJSON(w, 200, resp)
 	})
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/login", Scope: httpx.ScopePublic}, s.login)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/logout", Scope: httpx.ScopePublic}, s.logout)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/account/password", Scope: httpx.ScopeAuthenticated}, s.changePassword)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/account/revoke", Scope: httpx.ScopeAuthenticated}, s.revokeSessions)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/session", Scope: httpx.ScopeAuthenticated}, func(w http.ResponseWriter, r *http.Request) {
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/login", Scope: httpx.ScopePublic, Summary: "本地账号密码登录", Request: IAMLoginRequest{}}, s.login)
+	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/logout", Scope: httpx.ScopePublic, Summary: "退出当前登录会话"}, s.logout)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/account/password", Scope: httpx.ScopeAuthenticated, Summary: "修改当前账号登录密码（兼容路径）", Request: IAMPasswordChangeRequest{}}, s.changePassword)
+	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/account/revoke", Scope: httpx.ScopeAuthenticated, Summary: "吊销当前账号全部登录会话"}, s.revokeSessions)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/session", Scope: httpx.ScopeAuthenticated, Summary: "查询当前登录会话与密码策略状态"}, func(w http.ResponseWriter, r *http.Request) {
 		a, ok := s.Actor(w, r)
 		if !ok {
 			return
@@ -78,8 +100,8 @@ func (s *Service) RegisterIdentity(m *http.ServeMux) {
 			PasswordStatus
 		}{Actor: a, PasswordStatus: st})
 	})
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/audit", Permission: perm.PermAuditLogRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listAudit)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/members", Permission: perm.PermEnvMemberRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listMembers)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/audit", Permission: perm.PermAuditLogRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询当前环境近期审计记录"}, s.listAudit)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/members", Permission: perm.PermEnvMemberRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询当前环境成员列表"}, s.listMembers)
 }
 
 func (s *Service) SessionActor(r *http.Request) (httpx.Actor, error) {
@@ -349,12 +371,7 @@ WHERE user_id=$1 AND token_hash NOT IN (
 	return actor, nil
 }
 func (s *Service) login(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Username     string `json:"username"`
-		Password     string `json:"password"`
-		TOTPCode     string `json:"totpCode"`
-		RecoveryCode string `json:"recoveryCode"`
-	}
+	var in IAMLoginRequest
 	if !httpx.DecodeLimit(w, r, &in, 16<<10) {
 		return
 	}

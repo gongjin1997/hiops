@@ -299,7 +299,7 @@ func (s service) MachineView(w http.ResponseWriter, r *http.Request) {
 		attachSourceChildren(levels["m_region"], levels["m_security_area"])
 		attachSourceChildren(levels["m_tenant"], levels["m_region"])
 		if err := tx.Commit(); err != nil {
-			return catalog.Result{}, fmt.Errorf("read machine view: %w", err)
+			return catalog.Result{}, fmt.Errorf("读取主机视图失败：%w", err)
 		}
 		return catalog.Success(levels["m_tenant"]), nil
 	})

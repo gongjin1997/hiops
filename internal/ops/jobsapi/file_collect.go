@@ -30,9 +30,6 @@ func (s *Service) startCollection(w http.ResponseWriter, r *http.Request, actor 
 	if strings.ContainsRune(req.Name, 0) {
 		fe.Add("name", "请输入有效的作业名称")
 	}
-	if !agentproto.ValidCollectionUser(req.ExecuteUser) {
-		fe.Add("executeUser", "请选择本环境的非特权执行账号")
-	}
 	options := collectionOptions(req, &fe)
 	seen := map[string]bool{}
 	for _, host := range req.Hosts {
@@ -52,7 +49,9 @@ func (s *Service) startCollection(w http.ResponseWriter, r *http.Request, actor 
 		return
 	}
 	defer tx.Rollback()
-	p := collect.Plan{Collection: options, Hosts: req.Hosts, User: req.ExecuteUser, Path: req.Path, Confirm: req.ConfirmEnvironment}
+	// executeUser from older clients is ignored. Each node reads with the
+	// account its node program runs as (2026-12-15).
+	p := collect.Plan{Collection: options, Hosts: req.Hosts, Path: req.Path, Confirm: req.ConfirmEnvironment}
 	err = p.Check(ctx, tx, env, actor.ID, s.CredentialKey, &fe)
 	switch {
 	case errors.Is(err, collect.ErrDirectory):
@@ -70,7 +69,7 @@ func (s *Service) startCollection(w http.ResponseWriter, r *http.Request, actor 
 		return
 	}
 	if errors.Is(err, collect.ErrDenied) {
-		httpx.FailGate(w, 409, "无法核验文件收集能力", []httpx.GateViolation{{Gate: "file_collect", Code: "collection_unavailable", Message: "节点必须支持当前账号及收发工作区核验，并已启用安全存储"}})
+		httpx.FailGate(w, 409, "无法核验文件收集能力", []httpx.GateViolation{{Gate: "file_collect", Code: "collection_unavailable", Message: "所选节点要在线、属于同一应用，并且节点程序支持文件收集"}})
 		return
 	}
 	if err != nil {
@@ -90,7 +89,8 @@ func (s *Service) startCollection(w http.ResponseWriter, r *http.Request, actor 
 	}
 	run, err := p.Create(ctx, tx, s.ExecutionService, env, actor.ID, actor.SubjectType, name)
 	if err == nil {
-		detail := map[string]any{"targets": len(req.Hosts)}
+		// Who collected which file, from which nodes, read by which node account.
+		detail := map[string]any{"targets": len(req.Hosts), "hosts": req.Hosts, "path": req.Path, "nodeUsers": p.Users}
 		if options != nil {
 			if options.DirectoryID != "" {
 				detail["directoryId"] = options.DirectoryID
@@ -210,13 +210,13 @@ func collectionOptions(req FileCollectRequest, fe *httpx.FieldErrors) *agentprot
 			opt.Revision = *req.DirectoryRevision
 		}
 		if !agentproto.ValidCollectionRelative(req.Path) {
-			fe.Add("path", "请输入目录内单个文件的相对路径")
+			fe.Add("path", "请输入目录内单个文件的相对路径，例如 app/error.log")
 		}
 		if !fe.Any() && !agentproto.ValidCollectionSelection(req.Path, &opt, false) {
 			fe.Add("directoryId", "目录编号无效")
 		}
 	} else if !agentproto.ValidCollectionPath(req.Path) {
-		fe.Add("path", "请输入收发工作区 /opt/hiops/files/ 内的单个文件路径")
+		fe.Add("path", "请输入收发工作区 /opt/hiops/files/ 内的单个文件路径，或先选择登记的目录")
 	}
 	if req.DirectoryID == nil && req.TailBytes == nil {
 		return nil

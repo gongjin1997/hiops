@@ -159,7 +159,7 @@ func (s handlers) listData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !hasText(apiID) {
-		write(w, failed(400, "required parameter apiId is blank."))
+		write(w, failed(400, "请填写接口编号"))
 		return
 	}
 	rows, err := s.store.requestData(r.Context(), false, apiID)
@@ -193,7 +193,7 @@ func (s handlers) queryData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(rows) == 0 {
-		write(w, failed(-1, "Index: 0, Size: 0"))
+		write(w, failed(-1, "未找到调用记录"))
 		return
 	}
 	write(w, ok(rows[0], 1, nil))
@@ -210,7 +210,7 @@ func (s handlers) queryOne(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !found {
-		write(w, failed(-1, "Index: 0, Size: 0"))
+		write(w, failed(-1, "未找到接口规则"))
 		return
 	}
 	write(w, ok(row, 1, nil))
@@ -222,16 +222,11 @@ func (s handlers) queryMonitor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !hasText(apiID) {
-		write(w, failed(400, "required parameter apiId is blank."))
+		write(w, failed(400, "请填写接口编号"))
 		return
 	}
-	rows, err := s.store.samples(r.Context(), apiID)
-	if err != nil {
-		w.WriteHeader(http.StatusOK)
-		return
-	}
-	stats := countMonitor(s.Now(), rows)
-	if stats == nil {
+	stats, err := s.store.legacyMonitor(r.Context(), apiID, s.Now())
+	if err != nil || stats == nil {
 		w.WriteHeader(http.StatusOK)
 		return
 	}
@@ -256,7 +251,7 @@ func listFilters(w http.ResponseWriter, q url.Values) (map[string]string, map[st
 			case "false", "off", "no", "0":
 				boolFilters[field] = false
 			default:
-				auxiliaryError(w, fmt.Sprintf("参数 %s 不是有效的布尔值: %s", field, val))
+				auxiliaryError(w, fmt.Sprintf("参数 %s 必须为布尔值", field))
 				return nil, nil, false
 			}
 		}
@@ -270,7 +265,7 @@ func runtimePage(w http.ResponseWriter, q url.Values) *pagination {
 			clean := strings.Join(strings.Fields(v[0]), "")
 			n, err := strconv.ParseInt(clean, 10, 32)
 			if err != nil {
-				auxiliaryError(w, fmt.Sprintf("Failed to convert property value of type 'java.lang.String' to required type 'int' for property '%s'; nested exception is java.lang.NumberFormatException: For input string: %q", field, clean))
+				auxiliaryError(w, fmt.Sprintf("分页参数 %s 必须为整数", field))
 				return 0, false
 			}
 			if n >= 1 {

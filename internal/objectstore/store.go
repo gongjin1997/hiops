@@ -135,7 +135,7 @@ func (o ObjectStore) remoteEndpoint() (*url.URL, error) {
 	return u, nil
 }
 
-var ErrStoreConfiguration = errors.New("object store configuration missing or invalid")
+var ErrStoreConfiguration = errors.New("对象存储配置缺失或无效")
 
 func (o ObjectStore) send(ctx context.Context, method, bucket, key string) (*http.Response, error) {
 	return o.sendRequest(ctx, method, bucket, key, nil)
@@ -149,7 +149,7 @@ func (o ObjectStore) sendRequest(ctx context.Context, method, bucket, key string
 		return nil, ErrStoreConfiguration
 	}
 	if key == "" && len(query) == 0 {
-		return nil, errors.New("object key missing")
+		return nil, errors.New("缺少对象键")
 	}
 	return o.sendResource(ctx, method, "/"+bucket+"/"+key, query)
 }
@@ -210,11 +210,11 @@ func (o ObjectStore) sendObjectRequest(ctx context.Context, method, path string,
 		keys := make([]string, 0, len(metadata[0]))
 		for key, value := range metadata[0] {
 			if key == "" || strings.ContainsAny(value, "\r\n\x00") {
-				return nil, errors.New("object metadata is invalid")
+				return nil, errors.New("对象元数据无效")
 			}
 			for _, ch := range key {
 				if !(ch >= 'a' && ch <= 'z' || ch >= '0' && ch <= '9' || ch == '-') {
-					return nil, errors.New("object metadata key is invalid")
+					return nil, errors.New("对象元数据键无效")
 				}
 			}
 			keys = append(keys, key)
@@ -280,7 +280,7 @@ func (o ObjectStore) GetWithLimit(ctx context.Context, bucket, key string, maxBy
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return nil, errors.New("object download failed")
+		return nil, errors.New("对象下载失败")
 	}
 	if maxBytes <= 0 {
 		return io.ReadAll(res.Body)
@@ -290,7 +290,7 @@ func (o ObjectStore) GetWithLimit(ctx context.Context, bucket, key string, maxBy
 		return nil, err
 	}
 	if int64(len(data)) > maxBytes {
-		return nil, errors.New("object exceeds size limit")
+		return nil, errors.New("对象大小超过限制")
 	}
 	return data, nil
 }
@@ -300,7 +300,7 @@ func (o ObjectStore) Put(ctx context.Context, bucket, key, contentType string, c
 	o = o.Resolve(ctx)
 	if o.IsNative() {
 		if strings.ContainsAny(contentType, "\r\n") {
-			return errors.New("object content type invalid")
+			return errors.New("对象内容类型无效")
 		}
 		return o.nativePut(ctx, bucket, key, bytes.NewReader(contents), int64(len(contents)))
 	}
@@ -311,7 +311,7 @@ func (o ObjectStore) Put(ctx context.Context, bucket, key, contentType string, c
 		return ErrStoreConfiguration
 	}
 	if key == "" || strings.ContainsAny(contentType, "\r\n") {
-		return errors.New("object key or content type invalid")
+		return errors.New("对象键或内容类型无效")
 	}
 	res, err := o.sendResourceBody(ctx, http.MethodPut, "/"+bucket+"/"+key, nil, bytes.NewReader(contents), contentType)
 	if err != nil {
@@ -319,7 +319,7 @@ func (o ObjectStore) Put(ctx context.Context, bucket, key, contentType string, c
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return errors.New("object upload failed")
+		return errors.New("对象上传失败")
 	}
 	return nil
 }

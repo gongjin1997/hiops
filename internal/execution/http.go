@@ -102,8 +102,8 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	}, s.handleGetRun)
 
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
-		Method:     http.MethodPost,
-		Pattern:    "/environments/{project}/executions/{id}/actions/{action}",
+		Method:  http.MethodPost,
+		Pattern: "/environments/{project}/executions/{id}/actions/{action}", Request: ResolutionInput{}, RequestOptional: true,
 		Permission: perm.PermDeployStackExecute,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
@@ -270,7 +270,7 @@ func (s *Service) handleRunAction(w http.ResponseWriter, r *http.Request) {
 			httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeGateUnsatisfied, msg, nil)
 			return
 		}
-		httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeGateUnsatisfied, err.Error(), nil)
+		httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeGateUnsatisfied, httpx.PublicMessage(w, err, "执行操作未完成，请先核对当前状态"), nil)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, httpx.CommandResult{

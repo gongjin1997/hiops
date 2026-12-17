@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -31,71 +32,82 @@ import (
 )
 
 func init() {
-	openapi.RegisterFragment(openapi.Fragment{
-		Name: "deploy_api_v1",
-		Schemas: map[string]any{
-			"DeployStackCreateRequest": stackparams.CreateSchema(),
-			"DeployTemplate": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"id":              map[string]any{"type": "string"},
-					"name":            map[string]any{"type": "string"},
-					"version":         map[string]any{"type": "string"},
-					"revision":        map[string]any{"type": "string"},
-					"description":     map[string]any{"type": "string"},
-					"readOnly":        map[string]any{"type": "boolean"},
-					"sourceVersionId": map[string]any{"type": "string"},
-					"parameters": map[string]any{
-						"type":  "array",
-						"items": map[string]any{"$ref": "#/components/schemas/TemplateParam"},
-					},
-					"updatedAt": map[string]any{"type": "string"},
-				},
+	schemas := map[string]any{}
+	openapi.ReflectSchema(struct {
+		TemplateList    DeployTemplateList
+		RunGroupList    DeployRunGroupList
+		TemplateCreate  DeployTemplateCreateRequest
+		TemplateUpdate  DeployTemplateUpdateRequest
+		TemplateVersion DeployTemplateVersionCreateRequest
+		TemplateSaveAs  DeployTemplateSaveAsRequest
+		TemplateImport  DeployTemplateImportRequest
+		RunGroupCreate  DeployRunGroupCreateRequest
+		RunGroupExecute DeployRunGroupExecuteRequest
+		StackAction     DeployStackActionRequest
+	}{}, schemas)
+	tplListOp := listpage.Operation("按模板名或当前版本搜索")
+	tplListOp.ResponseSchema = "DeployTemplateList"
+	rgListOp := listpage.Operation("按运行组名搜索")
+	rgListOp.ResponseSchema = "DeployRunGroupList"
+	schemas["DeployStackCreateRequest"] = stackparams.CreateSchema()
+	schemas["DeployTemplate"] = map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"id":              map[string]any{"type": "string"},
+			"name":            map[string]any{"type": "string"},
+			"version":         map[string]any{"type": "string"},
+			"revision":        map[string]any{"type": "string"},
+			"description":     map[string]any{"type": "string"},
+			"readOnly":        map[string]any{"type": "boolean"},
+			"sourceVersionId": map[string]any{"type": "string"},
+			"parameters": map[string]any{
+				"type":  "array",
+				"items": map[string]any{"$ref": "#/components/schemas/TemplateParam"},
 			},
-			"TemplateParam": map[string]any{
-				"type":     "object",
-				"required": []string{"key", "type"},
-				"properties": map[string]any{
-					"key":          map[string]any{"type": "string", "title": "参数名"},
-					"label":        map[string]any{"type": "string", "title": "显示名称"},
-					"type":         map[string]any{"type": "string", "title": "参数类型", "enum": []string{ParamTypeString, ParamTypeHost, ParamTypeBool}},
-					"defaultValue": map[string]any{"type": "string", "title": "默认值", "description": "未设置默认值时省略；布尔参数显式默认值以 \"true\" 或 \"false\" 表示"},
-					"description":  map[string]any{"type": "string", "title": "说明"},
-					"required":     map[string]any{"type": "boolean", "title": "是否必填"},
-					"sensitive":    map[string]any{"type": "boolean", "title": "是否敏感"},
-				},
-			},
-			"DeployStack": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"id":               map[string]any{"type": "string"},
-					"name":             map[string]any{"type": "string"},
-					"templateId":       map[string]any{"type": "string"},
-					"templateVersion":  map[string]any{"type": "string"},
-					"templateRevision": map[string]any{"type": "string"},
-					"templateName":     map[string]any{"type": "string"},
-					"sourceVersionId":  map[string]any{"type": "string"},
-					"members": map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{"key": map[string]any{"type": "string"},
-						"templateId":       map[string]any{"type": "string"},
-						"templateName":     map[string]any{"type": "string"},
-						"templateVersion":  map[string]any{"type": "string"},
-						"templateRevision": map[string]any{"type": "string"},
-						"sourceVersionId":  map[string]any{"type": "string"}}}},
-					"status":         map[string]any{"type": "string"},
-					"executionRunId": map[string]any{"type": "string"},
-					"createdAt":      map[string]any{"type": "string"},
-				},
-			},
+			"updatedAt": map[string]any{"type": "string"},
 		},
+	}
+	schemas["DeployStack"] = map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"id":               map[string]any{"type": "string"},
+			"name":             map[string]any{"type": "string"},
+			"templateId":       map[string]any{"type": "string"},
+			"templateVersion":  map[string]any{"type": "string"},
+			"templateRevision": map[string]any{"type": "string"},
+			"templateName":     map[string]any{"type": "string"},
+			"sourceVersionId":  map[string]any{"type": "string"},
+			"members": map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{"key": map[string]any{"type": "string"},
+				"templateId":       map[string]any{"type": "string"},
+				"templateName":     map[string]any{"type": "string"},
+				"templateVersion":  map[string]any{"type": "string"},
+				"templateRevision": map[string]any{"type": "string"},
+				"sourceVersionId":  map[string]any{"type": "string"}}}},
+			"status":         map[string]any{"type": "string"},
+			"executionRunId": map[string]any{"type": "string"},
+			"createdAt":      map[string]any{"type": "string"},
+		},
+	}
+	openapi.RegisterFragment(openapi.Fragment{
+		Name:    "deploy_api_v1",
+		Schemas: schemas,
 		Operations: map[string]openapi.OperationOverride{
-			"POST " + stackparams.Route:                     {Description: "仅预览普通模板的参数来源，不传手填值。需 deploy.template:read 和 deploy.stack:execute。具体标签另需 config.item:read，读取环境全局参数另需 delivery.param:read。"},
-			"POST /environments/{project}/deploy/stacks":    {RequestSchema: "DeployStackCreateRequest", SuccessStatus: "202", Description: "可选来源核对需同时提交模板版本和修订、configLabelIds 与 parameterSourceRevision。parameters 只传手填键值。来源变化时 409，请刷新后重新确认。"},
-			"GET " + sqlfiles.KittingRoute:                  sqlfiles.KittingOperation(),
-			"GET " + sqlfiles.Route:                         sqlFileOperation(),
-			"GET /environments/{project}/deploy/templates":  listpage.Operation("按模板名或当前版本搜索"),
-			"GET /environments/{project}/deploy/run-groups": listpage.Operation("按运行组名搜索"),
-			"GET " + attachmentCandidatesPath:               fileCandidateOperation("选择当前环境文件分发可用的已有文本附件。保存 filePath 为所选 id，执行时重新校验。"),
-			"GET " + repositoryCandidatesPath:               fileCandidateOperation("须同时具有 deploy.template:write 与 ops.record:read。普通模板 sendFile.config 成对保存 repositoryFileId 与 repositoryFileSha256，准备时重新核验文件和仓库读权。"),
+			"POST " + stackparams.Route:                                        {Description: "仅预览普通模板的参数来源，不传手填值。需 deploy.template:read 和 deploy.stack:execute。具体标签另需 config.item:read，读取环境全局参数另需 delivery.param:read。"},
+			"POST /environments/{project}/deploy/templates":                    {RequestSchema: "DeployTemplateCreateRequest", SuccessStatus: "201"},
+			"PUT /environments/{project}/deploy/templates/{id}":                {RequestSchema: "DeployTemplateUpdateRequest"},
+			"POST /environments/{project}/deploy/templates/{id}/versions":      {RequestSchema: "DeployTemplateVersionCreateRequest", SuccessStatus: "201"},
+			"POST /environments/{project}/deploy/templates/{id}/save-as":       {RequestSchema: "DeployTemplateSaveAsRequest", SuccessStatus: "201", RequestBodyOptional: true},
+			"POST /environments/{project}/deploy/templates/import":             {RequestSchema: "DeployTemplateImportRequest", SuccessStatus: "201"},
+			"POST /environments/{project}/deploy/run-groups":                   {RequestSchema: "DeployRunGroupCreateRequest", SuccessStatus: "201"},
+			"POST /environments/{project}/deploy/run-groups/{id}/execute":      {RequestSchema: "DeployRunGroupExecuteRequest", SuccessStatus: "202", RequestBodyOptional: true},
+			"POST /environments/{project}/deploy/stacks":                       {RequestSchema: "DeployStackCreateRequest", SuccessStatus: "202", Description: "可选来源核对需同时提交模板版本和修订、configLabelIds 与 parameterSourceRevision。parameters 只传手填键值。来源变化时 409，请刷新后重新确认。"},
+			"POST /environments/{project}/deploy/stacks/{id}/actions/{action}": {RequestSchema: "DeployStackActionRequest", RequestBodyOptional: true},
+			"GET " + sqlfiles.KittingRoute:                                     sqlfiles.KittingOperation(),
+			"GET " + sqlfiles.Route:                                            sqlFileOperation(),
+			"GET /environments/{project}/deploy/templates":                     tplListOp,
+			"GET /environments/{project}/deploy/run-groups":                    rgListOp,
+			"GET " + attachmentCandidatesPath:                                  fileCandidateOperation("选择当前环境文件分发可用的已有文本附件。保存 filePath 为所选 id，执行时重新校验。"),
+			"GET " + repositoryCandidatesPath:                                  fileCandidateOperation("须同时具有 deploy.template:write 与 ops.record:read。普通模板 sendFile.config 成对保存 repositoryFileId 与 repositoryFileSha256，准备时重新核验文件和仓库读权。"),
 		},
 	})
 }
@@ -125,14 +137,14 @@ func NewService(opts Options) *Service {
 
 // TemplateStep represents one normalized template step in clean /api/v1 schema.
 type TemplateStep struct {
-	Key             string               `json:"key"`
-	Name            string               `json:"name"`
-	Type            string               `json:"type"`
-	DependsOn       []string             `json:"dependsOn,omitempty"`
-	Config          map[string]any       `json:"config,omitempty"`
-	Policy          execution.StepPolicy `json:"policy,omitempty"`
-	Disable         bool                 `json:"disable"`
-	SourceComponent *ComponentOrigin     `json:"sourceComponent,omitempty"`
+	Key             string               `json:"key" label:"步骤标识"`
+	Name            string               `json:"name" label:"步骤名称"`
+	Type            string               `json:"type" label:"步骤类型" required:"true"`
+	DependsOn       []string             `json:"dependsOn,omitempty" label:"前置依赖步骤标识列表"`
+	Config          map[string]any       `json:"config,omitempty" label:"步骤配置属性"`
+	Policy          execution.StepPolicy `json:"policy,omitempty" label:"步骤执行策略"`
+	Disable         bool                 `json:"disable" label:"是否禁用"`
+	SourceComponent *ComponentOrigin     `json:"sourceComponent,omitempty" label:"来源组件快照"`
 
 	sealedPassword string
 	fromStore      bool
@@ -146,13 +158,13 @@ type TemplateStep struct {
 // DefaultValue is the single lossless wire representation: omitted when unset,
 // and "true" or "false" when explicitly set on a boolean parameter.
 type TemplateParam struct {
-	Key          string `json:"key"`
-	Label        string `json:"label,omitempty"`
-	Type         string `json:"type,omitempty"`
-	DefaultValue string `json:"defaultValue,omitempty"`
-	Description  string `json:"description,omitempty"`
-	Required     bool   `json:"required,omitempty"`
-	Sensitive    bool   `json:"sensitive,omitempty"`
+	Key          string `json:"key" label:"参数名" required:"true" minLength:"1" maxLength:"128"`
+	Label        string `json:"label,omitempty" label:"显示名称" maxLength:"128"`
+	Type         string `json:"type,omitempty" label:"参数类型" required:"true" enum:"string,host,bool"`
+	DefaultValue string `json:"defaultValue,omitempty" label:"默认值" desc:"未设置默认值时省略；布尔参数显式默认值以 \"true\" 或 \"false\" 表示"`
+	Description  string `json:"description,omitempty" label:"说明" maxLength:"2000"`
+	Required     bool   `json:"required,omitempty" label:"是否必填"`
+	Sensitive    bool   `json:"sensitive,omitempty" label:"是否敏感"`
 
 	rawType             json.RawMessage
 	hasRawType          bool
@@ -173,6 +185,98 @@ type TemplateParam struct {
 	rawSensitiveInvalid bool
 }
 
+// DeployTemplateCreateRequest is the request payload for POST /environments/{project}/deploy/templates (G01).
+type DeployTemplateCreateRequest struct {
+	Name            string          `json:"name" label:"模板名称" required:"true" minLength:"1"`
+	Version         string          `json:"version,omitempty" label:"模板版本号" maxLength:"64" desc:"留空默认 1.0.0"`
+	Description     string          `json:"description,omitempty" label:"模板描述"`
+	ReadOnly        bool            `json:"readOnly,omitempty" label:"是否只读模板" desc:"产品版本来源模板标记为只读"`
+	SourceVersionID string          `json:"sourceVersionId,omitempty" label:"来源产品版本编号"`
+	Parameters      []TemplateParam `json:"parameters,omitempty" label:"模板参数列表"`
+	Steps           []TemplateStep  `json:"steps" label:"部署步骤列表" required:"true"`
+}
+
+// DeployTemplateSaveAsRequest is the optional request payload for POST /environments/{project}/deploy/templates/{id}/save-as (G01).
+type DeployTemplateSaveAsRequest struct {
+	Name        string `json:"name,omitempty" label:"新模板名称" desc:"留空时在原模板名称后追加“-本地副本”"`
+	Version     string `json:"version,omitempty" label:"新模板版本号" maxLength:"64" desc:"留空时沿用原模板版本号"`
+	Description string `json:"description,omitempty" label:"模板描述" desc:"留空时沿用原模板描述"`
+}
+
+// DeployLegacyStepParam covers legacy stepParams items accepted by template import.
+type DeployLegacyStepParam struct {
+	Name         string `json:"name,omitempty" label:"参数名"`
+	Key          string `json:"key,omitempty" label:"参数键"`
+	Type         string `json:"type,omitempty" label:"参数类型"`
+	VarType      string `json:"varType,omitempty" label:"变量类型"`
+	Desc         string `json:"desc,omitempty" label:"参数说明"`
+	Description  string `json:"description,omitempty" label:"参数描述"`
+	DefaultValue any    `json:"defaultValue,omitempty" label:"默认值"`
+	DefaultVal   any    `json:"defaultVal,omitempty" label:"旧默认值"`
+	Value        any    `json:"value,omitempty" label:"参数值"`
+}
+
+// DeployLegacyDeclaredVar covers legacy declaredVars items accepted by template import.
+type DeployLegacyDeclaredVar struct {
+	VarName      string `json:"varName,omitempty" label:"变量名"`
+	Key          string `json:"key,omitempty" label:"变量键"`
+	Name         string `json:"name,omitempty" label:"名称"`
+	VarType      string `json:"varType,omitempty" label:"变量类型"`
+	Type         string `json:"type,omitempty" label:"参数类型"`
+	Desc         string `json:"desc,omitempty" label:"变量说明"`
+	Description  string `json:"description,omitempty" label:"变量描述"`
+	DefaultVal   any    `json:"defaultVal,omitempty" label:"旧默认值"`
+	DefaultValue any    `json:"defaultValue,omitempty" label:"默认值"`
+}
+
+// DeployTemplateImportPayload is the template object inside POST /environments/{project}/deploy/templates/import (G01).
+type DeployTemplateImportPayload struct {
+	ID              string                    `json:"id,omitempty" label:"原模板编号" desc:"导入时忽略并重新生成"`
+	Revision        string                    `json:"revision,omitempty" label:"原模板修订" desc:"导入时忽略并重新计算"`
+	Name            string                    `json:"name,omitempty" label:"模板名称" desc:"与旧字段 amName 至少填写一项"`
+	Version         string                    `json:"version,omitempty" label:"模板版本号" maxLength:"64" desc:"留空时兼容旧字段 amVersion 或默认 1.0.0"`
+	Description     string                    `json:"description,omitempty" label:"模板描述" desc:"留空时兼容旧字段 descInfo"`
+	ReadOnly        bool                      `json:"readOnly,omitempty" label:"原只读标记" desc:"导入后统一生成可编辑的环境本地模板"`
+	SourceVersionID string                    `json:"sourceVersionId,omitempty" label:"原来源产品版本编号" desc:"导入后清空归属"`
+	Parameters      []TemplateParam           `json:"parameters,omitempty" label:"模板参数列表"`
+	Steps           []TemplateStep            `json:"steps" label:"部署步骤列表" required:"true"`
+	CreatedBy       string                    `json:"createdBy,omitempty" label:"原创建人" desc:"导入时以当前操作人为准"`
+	UpdatedAt       string                    `json:"updatedAt,omitempty" label:"原更新时间" desc:"导入时以当前时间为准"`
+	AMName          string                    `json:"amName,omitempty" label:"旧版模板名称" desc:"兼容旧版导出文件"`
+	AMVersion       string                    `json:"amVersion,omitempty" label:"旧版模板版本号" desc:"兼容旧版导出文件"`
+	DescInfo        string                    `json:"descInfo,omitempty" label:"旧版模板描述" desc:"兼容旧版导出文件"`
+	StepParams      []DeployLegacyStepParam   `json:"stepParams,omitempty" label:"旧版步骤参数列表" desc:"未传 parameters 时生效"`
+	DeclaredVars    []DeployLegacyDeclaredVar `json:"declaredVars,omitempty" label:"旧版声明变量列表" desc:"未传 parameters 时生效"`
+}
+
+// DeployTemplateImportRequest is the request payload for POST /environments/{project}/deploy/templates/import (G01).
+type DeployTemplateImportRequest struct {
+	FormatVersion int                         `json:"formatVersion,omitempty" label:"导出格式版本" minimum:"1"`
+	Template      DeployTemplateImportPayload `json:"template" label:"部署模板内容" required:"true"`
+}
+
+// DeployRunGroupCreateRequest is the request payload for POST /environments/{project}/deploy/run-groups (G01).
+type DeployRunGroupCreateRequest struct {
+	Name        string           `json:"name" label:"运行组名称" required:"true" minLength:"1"`
+	Description string           `json:"description,omitempty" label:"运行组描述"`
+	Members     []RunGroupMember `json:"members" label:"模板成员列表" required:"true"`
+}
+
+// DeployRunGroupExecuteRequest is the optional request payload for POST /environments/{project}/deploy/run-groups/{id}/execute (G01).
+type DeployRunGroupExecuteRequest struct {
+	Name               string                     `json:"name,omitempty" label:"堆栈名称" desc:"留空时自动按运行组名称与时间生成"`
+	ServiceName        string                     `json:"serviceName,omitempty" label:"服务名称"`
+	Parameters         map[string]json.RawMessage `json:"parameters,omitempty" label:"部署参数值" desc:"按成员模板声明的参数键提供字符串、布尔或主机列表值"`
+	ConfirmEnvironment string                     `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境执行含主机或接口调用步骤时须填写当前环境名称"`
+}
+
+// DeployStackActionRequest is the optional request payload for POST /environments/{project}/deploy/stacks/{id}/actions/{action} (G01).
+type DeployStackActionRequest struct {
+	StepID             string `json:"stepId,omitempty" label:"目标步骤标识" desc:"重试或续跑时可选指定单个失败步骤"`
+	Rationale          string `json:"rationale,omitempty" label:"操作原因"`
+	ConfirmEnvironment string `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境执行重试或续跑时须填写当前环境名称"`
+}
+
 // TemplateRecord is the clean ISS-24-compliant /api/v1 deployment template object.
 type TemplateRecord struct {
 	storedApp       string
@@ -191,20 +295,20 @@ type TemplateRecord struct {
 
 // RunGroupMember references one template inside a composite run group.
 type RunGroupMember struct {
-	Key             string   `json:"key"`
-	TemplateID      string   `json:"templateId"`
-	TemplateVersion string   `json:"templateVersion,omitempty"`
-	Name            string   `json:"name,omitempty"`
-	DependsOn       []string `json:"dependsOn,omitempty"`
+	Key             string   `json:"key" label:"成员标识" desc:"留空时按顺序默认 m1、m2..."`
+	TemplateID      string   `json:"templateId" label:"成员模板编号" required:"true" minLength:"1"`
+	TemplateVersion string   `json:"templateVersion,omitempty" label:"成员模板版本" maxLength:"64"`
+	Name            string   `json:"name,omitempty" label:"成员名称"`
+	DependsOn       []string `json:"dependsOn,omitempty" label:"前置依赖成员标识列表"`
 }
 
 // RunGroupRecord represents a composite run group executed as one kernel DAG run.
 type RunGroupRecord struct {
-	ID          string           `json:"id"`
-	Name        string           `json:"name"`
-	Description string           `json:"description,omitempty"`
-	Members     []RunGroupMember `json:"members"`
-	UpdatedAt   string           `json:"updatedAt,omitempty"`
+	ID          string           `json:"id" label:"运行组编号"`
+	Name        string           `json:"name" label:"运行组名称" required:"true"`
+	Description string           `json:"description,omitempty" label:"运行组描述"`
+	Members     []RunGroupMember `json:"members" label:"模板成员列表" required:"true"`
+	UpdatedAt   string           `json:"updatedAt,omitempty" label:"更新时间"`
 }
 
 // StackRecord represents a deployment stack executed on the P5-15 Execution Kernel.
@@ -270,25 +374,25 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 
 	// Templates (version-owned templates read-only; save-as creates editable env-local copy)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "listDeployTemplates", Summary: "查询部署模板列表", Response: DeployTemplateList{}}, s.handleListTemplates)
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/templates", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "createDeployTemplate", Summary: "新建环境本地部署模板"}, s.handleCreateTemplate)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/templates", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "createDeployTemplate", Summary: "新建环境本地部署模板", Request: DeployTemplateCreateRequest{}}, s.handleCreateTemplate)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates/{id}", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployTemplate", Summary: "获取部署模板详情"}, s.handleGetTemplate)
-	reg(httpx.RouteSpec{Method: "PUT", Pattern: base + "/templates/{id}", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "updateDeployTemplate", Summary: "修改环境本地部署模板（版本归属只读模板拒绝修改）"}, s.handleUpdateTemplate)
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/templates/{id}/save-as", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "saveAsDeployTemplate", Summary: "将只读版本模板另存为可编辑的环境本地模板"}, s.handleSaveAsTemplate)
+	reg(httpx.RouteSpec{Method: "PUT", Pattern: base + "/templates/{id}", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "updateDeployTemplate", Summary: "修改环境本地部署模板（版本归属只读模板拒绝修改）", Request: DeployTemplateUpdateRequest{}}, s.handleUpdateTemplate)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/templates/{id}/save-as", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "saveAsDeployTemplate", Summary: "将只读版本模板另存为可编辑的环境本地模板", Request: DeployTemplateSaveAsRequest{}}, s.handleSaveAsTemplate)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates/{id}/export", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "exportDeployTemplate", Summary: "导出部署模板 JSON"}, s.handleExportTemplate)
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/templates/import", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "importDeployTemplate", Summary: "导入部署模板 JSON"}, s.handleImportTemplate)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/templates/import", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "importDeployTemplate", Summary: "导入部署模板 JSON", Request: DeployTemplateImportRequest{}}, s.handleImportTemplate)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates/{id}/graph", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployTemplateGraph", Summary: "获取部署模板步骤编排图数据"}, s.handleTemplateGraph)
 
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates/{id}/versions", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "listDeployTemplateVersions", Summary: "查询模板版本、部署次数及运行组引用"}, s.handleTemplateVersions)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates/{id}/versions/{version}", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployTemplateVersion", Summary: "按版本读取模板"}, s.handleGetTemplate)
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/templates/{id}/versions", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "createDeployTemplateVersion", Summary: "另存新版本并切换当前版本"}, s.handleUpdateTemplate)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/templates/{id}/versions", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "createDeployTemplateVersion", Summary: "另存新版本并切换当前版本", Request: DeployTemplateVersionCreateRequest{}}, s.handleUpdateTemplate)
 
 	s.registerComponentRoutes(reg)
 
 	// Run groups (composite kernel execution)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/run-groups", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "listDeployRunGroups", Summary: "查询运行组列表", Response: DeployRunGroupList{}}, s.handleListRunGroups)
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/run-groups", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "createDeployRunGroup", Summary: "新建运行组"}, s.handleCreateRunGroup)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/run-groups", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "createDeployRunGroup", Summary: "新建运行组", Request: DeployRunGroupCreateRequest{}}, s.handleCreateRunGroup)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/run-groups/{id}/graph", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployRunGroupGraph", Summary: "获取运行组编排图数据"}, s.handleRunGroupGraph)
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/run-groups/{id}/execute", Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "executeDeployRunGroup", Summary: "在统一执行内核上作为组合执行启动运行组"}, s.handleExecuteRunGroup)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/run-groups/{id}/execute", Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "executeDeployRunGroup", Summary: "在统一执行内核上作为组合执行启动运行组", Request: DeployRunGroupExecuteRequest{}}, s.handleExecuteRunGroup)
 
 	reg(httpx.RouteSpec{
 		Method: http.MethodPost, Pattern: stackparams.Route, Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy",
@@ -297,10 +401,10 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 
 	// Stacks (backed by Execution Kernel with retry failed steps & logs)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/stacks", Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "listDeployStacks", Summary: "查询部署堆栈列表"}, s.handleListStacks)
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/stacks", Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "createDeployStack", Summary: "创建并经统一执行内核启动部署堆栈"}, s.handleCreateStack)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/stacks", Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "createDeployStack", Summary: "创建并经统一执行内核启动部署堆栈", Request: stackparams.CreateInput{}}, s.handleCreateStack)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/stacks/{id}", Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployStack", Summary: "获取部署堆栈详情与内核运行状态"}, s.handleGetStack)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/stacks/{id}/logs", Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployStackLogs", Summary: "查询部署堆栈事件与步骤日志"}, s.handleGetStackLogs)
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/stacks/{id}/actions/{action}", Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "executeDeployStackAction", Summary: "执行部署堆栈命令（终止 cancel、重试失败步骤 retry、续跑 resume）"}, s.handleStackAction)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/stacks/{id}/actions/{action}", Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "executeDeployStackAction", Summary: "执行部署堆栈命令（终止 cancel、重试失败步骤 retry、续跑 resume）", Request: DeployStackActionRequest{}}, s.handleStackAction)
 }
 
 func (s *Service) handleStepTypes(w http.ResponseWriter, r *http.Request) {
@@ -469,13 +573,22 @@ func (s *Service) handleCreateTemplate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var req TemplateRecord
-	if !deploymentBody(w, r, &req, false) {
+	var in DeployTemplateCreateRequest
+	if !deploymentBody(w, r, &in, false) {
 		return
 	}
-	if strings.TrimSpace(req.Name) == "" {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "模板名称不能为空")
+	if strings.TrimSpace(in.Name) == "" {
+		httpx.FailField(w, "name", "模板名称不能为空")
 		return
+	}
+	req := TemplateRecord{
+		Name:            in.Name,
+		Version:         in.Version,
+		Description:     in.Description,
+		ReadOnly:        in.ReadOnly,
+		SourceVersionID: in.SourceVersionID,
+		Parameters:      in.Parameters,
+		Steps:           in.Steps,
 	}
 	normParams, paramFields := ValidateAndNormalizeTemplateParams(req.Parameters)
 	if len(paramFields) > 0 {
@@ -549,11 +662,7 @@ func (s *Service) handleSaveAsTemplate(w http.ResponseWriter, r *http.Request) {
 	}
 	src := selected.TemplateRecord
 	src.Parameters = normParams
-	var in struct {
-		Name        string `json:"name"`
-		Version     string `json:"version"`
-		Description string `json:"description"`
-	}
+	var in DeployTemplateSaveAsRequest
 	if !deploymentBody(w, r, &in, true) {
 		return
 	}
@@ -724,9 +833,14 @@ func (s *Service) handleCreateRunGroup(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var req RunGroupRecord
-	if !deploymentBody(w, r, &req, false) {
+	var in DeployRunGroupCreateRequest
+	if !deploymentBody(w, r, &in, false) {
 		return
+	}
+	req := RunGroupRecord{
+		Name:        in.Name,
+		Description: in.Description,
+		Members:     in.Members,
 	}
 	var fields httpx.FieldErrors
 	ValidateRunGroupCreate(&fields, req)
@@ -824,12 +938,7 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 		httpx.FailFields(w, fields.List())
 		return
 	}
-	var in struct {
-		Name               string                     `json:"name"`
-		ServiceName        string                     `json:"serviceName"`
-		Parameters         map[string]json.RawMessage `json:"parameters"`
-		ConfirmEnvironment string                     `json:"confirmEnvironment"`
-	}
+	var in DeployRunGroupExecuteRequest
 	if !deploymentBody(w, r, &in, true) {
 		return
 	}
@@ -1246,6 +1355,82 @@ func (s *Service) handleGetStackLogs(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"stackId": id, "executionRunId": st.ExecutionRunID, "events": events})
 }
 
+func deployAPIRequestID(w http.ResponseWriter, r *http.Request) string {
+	src := w.Header()
+	if src.Get(httpx.RequestIDHeader) == "" && r != nil {
+		src = r.Header
+	}
+	return httpx.SetRequestID(w.Header(), src)
+}
+
+// stackActionPublicMessage extracts only typed, sentinel, or known unwrapped
+// business rejections from CancelRun/RetryRun. Database, driver, or wrapped
+// internal errors are never forwarded.
+func stackActionPublicMessage(action string, err error) (string, bool) {
+	var conflict execution.TargetLockConflict
+	if errors.As(err, &conflict) {
+		return conflict.Error(), true
+	}
+	if errors.Is(err, execution.ErrTargetLocked) {
+		return execution.ErrTargetLocked.Error(), true
+	}
+	if errors.Is(err, execution.ErrAPICallUnknown) {
+		return execution.ErrAPICallUnknown.Error(), true
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return "当前环境的堆栈执行记录不存在", true
+	}
+	if errors.Unwrap(err) != nil {
+		return "", false
+	}
+	msg := err.Error()
+	if action == "cancel" {
+		if msg == "执行已处于终态，不能取消" {
+			return msg, true
+		}
+		return "", false
+	}
+	switch msg {
+	case "文件收集请重新选择目标并确认授权后新建作业",
+		"执行尚在运行中，不能重复重试",
+		"接口请求已有发送记录，不能重发，请先核对上游结果",
+		"请核对主机操作原回执，不能重复执行",
+		"接口调用的原授权、规则或能力已变化，请重新核对",
+		"没有可重试的失败步骤":
+		return msg, true
+	}
+	if strings.HasPrefix(msg, "目标 ") && strings.HasSuffix(msg, " 处于待核对状态，先对待核对项做核对、确认成功或放弃") {
+		return "存在处于待核对状态的目标，请先核对、确认成功或放弃", true
+	}
+	if strings.HasPrefix(msg, "目标 ") && strings.HasSuffix(msg, "仍在运行中，拒绝重复重试") {
+		return "目标上一次关联作业仍在运行中，拒绝重复重试", true
+	}
+	return "", false
+}
+
+func writeStackActionError(w http.ResponseWriter, r *http.Request, action string, err error) {
+	if fe, ok := httpx.AsFieldErrors(err); ok {
+		httpx.FailFields(w, fe.List())
+		return
+	}
+	var re *httpx.ReleaseError
+	if errors.As(err, &re) {
+		httpx.RespondReleaseError(w, re)
+		return
+	}
+	if msg, ok := stackActionPublicMessage(action, err); ok {
+		httpx.Fail(w, http.StatusConflict, msg)
+		return
+	}
+	reqID := deployAPIRequestID(w, r)
+	log.Printf("request failed id=%s: deploy stack action=%s (type=%T)", reqID, action, err)
+	if action == "cancel" {
+		httpx.Fail(w, http.StatusConflict, "取消部署堆栈执行未能确认，请核对执行记录")
+		return
+	}
+	httpx.Fail(w, http.StatusConflict, "重试部署堆栈执行未能确认，请核对执行记录")
+}
+
 func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.ProjectAuth(w, r, "operator")
 	if !ok {
@@ -1259,6 +1444,10 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 	}
 	var raw []byte
 	if err := envDB.QueryRowContext(r.Context(), `SELECT payload FROM deploy_stacks WHERE family='dp_stack_v1' AND id=$1`, id).Scan(&raw); err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			reqID := deployAPIRequestID(w, r)
+			log.Printf("request failed id=%s: deploy stack lookup (type=%T)", reqID, err)
+		}
 		httpx.Fail(w, http.StatusNotFound, "部署堆栈不存在")
 		return
 	}
@@ -1267,12 +1456,10 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, 404, "部署堆栈不存在")
 		return
 	}
-	var body struct {
-		StepID             string `json:"stepId"`
-		Rationale          string `json:"rationale"`
-		ConfirmEnvironment string `json:"confirmEnvironment"`
+	var body DeployStackActionRequest
+	if !deploymentBody(w, r, &body, true) {
+		return
 	}
-	_ = json.NewDecoder(r.Body).Decode(&body)
 	if action == "retry" || action == "resume" {
 		if err := httpx.RequireProductionConfirm(r.Context(), s.ControlDB, envID, body.ConfirmEnvironment); err != nil {
 			httpx.RespondReleaseError(w, err)
@@ -1293,6 +1480,10 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 	case "retry", "resume":
 		current, readErr := s.ExecutionService.GetRun(r.Context(), envID, st.ExecutionRunID)
 		if readErr != nil {
+			if !errors.Is(readErr, sql.ErrNoRows) {
+				reqID := deployAPIRequestID(w, r)
+				log.Printf("request failed id=%s: deploy stack action=%s read run (type=%T)", reqID, action, readErr)
+			}
 			httpx.Fail(w, http.StatusConflict, "无法读取当前环境的堆栈执行记录")
 			return
 		}
@@ -1315,7 +1506,7 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		httpx.Fail(w, http.StatusConflict, err.Error())
+		writeStackActionError(w, r, action, err)
 		return
 	}
 	st.Status = run.Status
@@ -1421,6 +1612,13 @@ type StackMember struct {
 // An omitted selector chooses the current version. Null, blank, or a
 // duplicate selector may not accidentally turn a pinned request into one.
 func deploymentBody(w http.ResponseWriter, r *http.Request, dst any, optional bool) bool {
+	if r.Body == nil || r.Body == http.NoBody {
+		if optional {
+			return true
+		}
+		httpx.Fail(w, 400, "请求体 JSON 格式无效")
+		return false
+	}
 	dec := json.NewDecoder(r.Body)
 	var raw json.RawMessage
 	err := dec.Decode(&raw)
@@ -1665,6 +1863,8 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, db *sql.DB,
 		Inputs: binding, Steps: plan.steps, IdempotencyKey: key,
 	})
 	if err != nil {
+		reqID := deployAPIRequestID(w, r)
+		log.Printf("request failed id=%s: deploy stack admit run (type=%T)", reqID, err)
 		httpx.Fail(w, 409, "部署执行未受理，请核对依赖、执行状态与重复请求")
 		return
 	}

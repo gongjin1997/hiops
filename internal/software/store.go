@@ -96,7 +96,7 @@ type File struct {
 // or unified software_artifacts catalog import.
 func (s *Store) SaveFile(ctx context.Context, file File) error {
 	if file.ID == "" || file.URL == "" {
-		return errors.New("software file id and url are required")
+		return errors.New("软件文件编号和地址不能为空")
 	}
 	var date *time.Time
 	if !file.CreatedDate.IsZero() {

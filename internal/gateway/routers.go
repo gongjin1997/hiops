@@ -211,7 +211,7 @@ func (m manager) deleteRouter(w http.ResponseWriter, r *http.Request) {
 			return failed(-1, "查找失败")
 		}
 		if len(rules) > 0 {
-			return failed(400, fmt.Sprintf("router is used by %s.", javaString(rules[0].URL)))
+			return failed(400, "路由仍被接口规则引用，无法删除")
 		}
 		if _, err := s.db.ExecContext(r.Context(), `DELETE FROM gateway_rules WHERE rule_kind='router' AND id=$1`, id); err != nil {
 			return failed(-1, "删除失败")

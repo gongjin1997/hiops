@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/httpx"
 	"regexp"
 	"sort"
 	"strings"
@@ -789,7 +790,7 @@ FROM delivery_k8s_manifest_revisions WHERE id=$1 AND env_id=$2 AND service_name=
 		return ManifestRevision{}, err
 	}
 	if target.Status != RevisionStatusPending {
-		return ManifestRevision{}, errors.New("只能忽略处于待确认状态的容器清单提议")
+		return ManifestRevision{}, httpx.Rejection("只能忽略处于待确认状态的容器清单提议")
 	}
 	updated, err := scanManifestRevision(tx.QueryRowContext(ctx, `UPDATE delivery_k8s_manifest_revisions
  SET status='ignored', decided_by=$4, decided_at=now()

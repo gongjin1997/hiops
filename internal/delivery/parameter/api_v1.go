@@ -356,7 +356,7 @@ func actorDisplayName(actor httpx.Actor) string {
 
 func (a API) sealValue(owner, plain string) (string, error) {
 	if strings.TrimSpace(a.CredentialKey) == "" {
-		return "", errors.New("加密参数需要本地凭据密钥")
+		return "", httpx.Rejection("加密参数需要本地凭据密钥")
 	}
 	raw, err := keyring.SealCredential(a.CredentialKey, owner, plain)
 	if err != nil {
@@ -368,7 +368,7 @@ func (a API) sealValue(owner, plain string) (string, error) {
 func (a API) openValue(owner, stored, encryptTag string) (string, error) {
 	clear, problem := wire.VisibleParameterValue(stored, encryptTag, owner, a.CredentialKey, true)
 	if problem != "" {
-		return "", errors.New(problem)
+		return "", httpx.Rejection(problem)
 	}
 	return clear, nil
 }
@@ -563,7 +563,7 @@ func (a API) handleCreateGlobal(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	view, action, oldHist, err := a.upsertGlobalTx(r.Context(), tx, project, actor, "", in)
 	if err != nil {
-		httpx.FailField(w, "value", err.Error())
+		httpx.FailField(w, "value", httpx.PublicMessage(w, err, "保存环境参数失败，请检查参数值"))
 		return
 	}
 	if err := tx.Commit(); err != nil {
@@ -615,7 +615,7 @@ func (a API) handleUpdateGlobal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		httpx.FailField(w, "value", err.Error())
+		httpx.FailField(w, "value", httpx.PublicMessage(w, err, "更新环境参数失败，请检查参数值"))
 		return
 	}
 	if err := tx.Commit(); err != nil {
@@ -715,7 +715,7 @@ func (a API) handleImportGlobal(w http.ResponseWriter, r *http.Request) {
 	for _, item := range req.Items {
 		view, _, oldHist, err := a.upsertGlobalTx(r.Context(), tx, project, actor, "", item)
 		if err != nil {
-			httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
+			httpx.Fail(w, http.StatusUnprocessableEntity, httpx.PublicMessage(w, err, "环境参数导入失败，请检查参数及重复项"))
 			return
 		}
 		newHist := item.Value
@@ -768,7 +768,7 @@ func (a API) handleRevealGlobal(w http.ResponseWriter, r *http.Request) {
 	}
 	plain, err := a.openValue(appID+"/"+key, rawVal, encTag)
 	if err != nil {
-		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
+		httpx.Fail(w, http.StatusUnprocessableEntity, httpx.PublicMessage(w, err, "无法读取环境参数明文"))
 		return
 	}
 	a.recordAudit(r.Context(), project, actor, "delivery.param.reveal", appID+"/"+key, map[string]any{"category": "global", "id": id, "reason": strings.TrimSpace(req.Reason)})
@@ -965,7 +965,7 @@ func (a API) handleCreateService(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	view, action, oldHist, err := a.upsertServiceTx(r.Context(), tx, actor, "", in)
 	if err != nil {
-		httpx.FailField(w, "value", err.Error())
+		httpx.FailField(w, "value", httpx.PublicMessage(w, err, "保存服务参数失败，请检查参数值"))
 		return
 	}
 	if err := tx.Commit(); err != nil {
@@ -1017,7 +1017,7 @@ func (a API) handleUpdateService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		httpx.FailField(w, "value", err.Error())
+		httpx.FailField(w, "value", httpx.PublicMessage(w, err, "更新服务参数失败，请检查参数值"))
 		return
 	}
 	if err := tx.Commit(); err != nil {
@@ -1117,7 +1117,7 @@ func (a API) handleImportService(w http.ResponseWriter, r *http.Request) {
 	for _, item := range req.Items {
 		view, _, oldHist, err := a.upsertServiceTx(r.Context(), tx, actor, "", item)
 		if err != nil {
-			httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
+			httpx.Fail(w, http.StatusUnprocessableEntity, httpx.PublicMessage(w, err, "服务参数导入失败，请检查参数及重复项"))
 			return
 		}
 		newHist := item.Value
@@ -1170,7 +1170,7 @@ func (a API) handleRevealService(w http.ResponseWriter, r *http.Request) {
 	}
 	plain, err := a.openValue(mapping+"/"+key, rawVal, encTag)
 	if err != nil {
-		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
+		httpx.Fail(w, http.StatusUnprocessableEntity, httpx.PublicMessage(w, err, "无法读取服务参数明文"))
 		return
 	}
 	a.recordAudit(r.Context(), project, actor, "delivery.param.reveal", mapping+"/"+key, map[string]any{"category": "service", "id": id, "reason": strings.TrimSpace(req.Reason)})

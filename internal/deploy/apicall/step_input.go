@@ -282,7 +282,7 @@ func decodeStrictJSONObject(raw []byte) (strictJSONObject, error) {
 	}
 	delim, ok := tok.(json.Delim)
 	if !ok || delim != '{' {
-		return strictJSONObject{}, fmt.Errorf("expected JSON object")
+		return strictJSONObject{}, fmt.Errorf("应为 JSON 对象")
 	}
 	out := strictJSONObject{vals: map[string]json.RawMessage{}}
 	seen := map[string]bool{}
@@ -293,7 +293,7 @@ func decodeStrictJSONObject(raw []byte) (strictJSONObject, error) {
 		}
 		key, ok := kt.(string)
 		if !ok {
-			return strictJSONObject{}, fmt.Errorf("expected string key")
+			return strictJSONObject{}, fmt.Errorf("键必须为字符串")
 		}
 		var val json.RawMessage
 		if err := dec.Decode(&val); err != nil {
@@ -312,11 +312,11 @@ func decodeStrictJSONObject(raw []byte) (strictJSONObject, error) {
 		return strictJSONObject{}, err
 	}
 	if endDelim, ok := endTok.(json.Delim); !ok || endDelim != '}' {
-		return strictJSONObject{}, fmt.Errorf("expected closing brace")
+		return strictJSONObject{}, fmt.Errorf("缺少右花括号")
 	}
 	var trailing any
 	if err := dec.Decode(&trailing); err != io.EOF {
-		return strictJSONObject{}, fmt.Errorf("unexpected trailing JSON token")
+		return strictJSONObject{}, fmt.Errorf("JSON 末尾存在多余内容")
 	}
 	return out, nil
 }
@@ -329,7 +329,7 @@ func decodeStrictJSONArray(raw []byte) ([]json.RawMessage, error) {
 	}
 	delim, ok := tok.(json.Delim)
 	if !ok || delim != '[' {
-		return nil, fmt.Errorf("expected JSON array")
+		return nil, fmt.Errorf("应为 JSON 数组")
 	}
 	var items []json.RawMessage
 	for dec.More() {
@@ -344,11 +344,11 @@ func decodeStrictJSONArray(raw []byte) ([]json.RawMessage, error) {
 		return nil, err
 	}
 	if endDelim, ok := endTok.(json.Delim); !ok || endDelim != ']' {
-		return nil, fmt.Errorf("expected closing bracket")
+		return nil, fmt.Errorf("缺少右方括号")
 	}
 	var trailing any
 	if err := dec.Decode(&trailing); err != io.EOF {
-		return nil, fmt.Errorf("unexpected trailing JSON token")
+		return nil, fmt.Errorf("JSON 末尾存在多余内容")
 	}
 	return items, nil
 }

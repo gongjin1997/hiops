@@ -128,13 +128,14 @@ func statusView(b *stack.OpsBinding) map[string]any {
 	return out
 }
 
-type checkRequest struct {
-	Confirm  string `json:"confirmEnvironment"`
-	Expected string `json:"expectedBinding"`
-	Sequence *int64 `json:"expectedCheckSequence"`
+// DeployStackOpsStatusCheckRequest is the optional request payload for POST /environments/{project}/deploy/stacks/{stackId}/ops/status/check (G01).
+type DeployStackOpsStatusCheckRequest struct {
+	Confirm  string `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境触发状态检查时须填写当前环境名称"`
+	Expected string `json:"expectedBinding,omitempty" label:"期望检查绑定摘要" minLength:"64" maxLength:"64" desc:"64 位检查绑定指纹，用于校验堆栈绑定未变更"`
+	Sequence *int64 `json:"expectedCheckSequence,omitempty" label:"期望检查序号" minimum:"0" desc:"用于并发控制的状态检查序号"`
 }
 
-func decodeCheck(w http.ResponseWriter, r *http.Request, in *checkRequest) bool {
+func decodeCheck(w http.ResponseWriter, r *http.Request, in *DeployStackOpsStatusCheckRequest) bool {
 	if r.Body == nil || r.Body == http.NoBody {
 		return true
 	}
@@ -189,7 +190,7 @@ func (s *Service) triggerStackOpsStatusCheck(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	var req checkRequest
+	var req DeployStackOpsStatusCheckRequest
 	if !decodeCheck(w, r, &req) {
 		httpx.Fail(w, 400, "堆栈检查请求格式无效")
 		return

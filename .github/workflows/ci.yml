@@ -3,7 +3,10 @@ name: CI
 # 改了代码才跑。只改 Markdown 文档或 docs 下截图的推送，只跑 docs.yml 里的禁用词和 DESIGN.md 检查。
 # docs/交付清单格式.md 例外：kitting 的测试读它，改了要跑。docs/design/mockups/tokens.css 等其他文件照常触发。
 # 不要再用 [skip ci]：GitHub 只看一次推送的最后一个提交，会把同一批的代码提交一起跳过。
+# 跳过了也不怕漏：ci-catchup.yml 每小时看一次 main 的最新提交，改了代码却没跑过 CI 就补跑。
+# 也可以在 Actions 页面选 CI，点 Run workflow 手动跑。
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths:
@@ -45,9 +48,16 @@ jobs:
       - name: Layout, API types, Go build, vet, static checks and CI script tests
         run: ./scripts/ci --only checks
 
+  # 前端测试按 vitest --shard 分两片；lint、构建和产物检查只在第 1 片做。
+  # 12-16 前端用例两天里从 1933 条涨到 4024 条，一个作业要 9 分半，比 Go 测试最慢的一片还慢。
   frontend:
+    name: frontend (${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -58,18 +68,19 @@ jobs:
       - name: Install UI dependencies
         run: npm ci --prefix ui
       - name: Frontend lint, tests, build and embedded dist check
-        run: ./scripts/ci --only frontend
+        run: ./scripts/ci --only frontend --shard ${{ matrix.shard }}/2
 
-  # Go 测试按 scripts/ci_go_timings.json 记录的耗时分成 4 片，每片自己起临时 PostgreSQL 和 Registry。
+  # Go 测试按 scripts/ci_go_timings.json 记录的耗时分成 6 片，每片自己起临时 PostgreSQL 和 Registry。
+  # 12-16 从 4 片改成 6 片：前端分片以后，4 片的 Go 测试成了最慢的作业。改片数只改这里的三处。
   # 每片两个包并发，大包旁边的包越少，互相拖慢越少；公开仓库的托管机器不收费。
   go-test:
-    name: go-test (${{ matrix.shard }}/4)
+    name: go-test (${{ matrix.shard }}/6)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -77,7 +88,7 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Go unit and PostgreSQL integration tests
-        run: ./scripts/ci --only go-test --shard ${{ matrix.shard }}/4
+        run: ./scripts/ci --only go-test --shard ${{ matrix.shard }}/6
 
   vulncheck:
     runs-on: ubuntu-latest

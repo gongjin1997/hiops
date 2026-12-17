@@ -151,7 +151,7 @@ type registration struct {
 	approved         sql.NullTime
 }
 
-var errChanged = errors.New("script registration changed")
+var errChanged = errors.New("脚本登记信息已变更")
 
 func (q nodeQuery) registered(ctx context.Context, tx *sql.Tx) (registration, string, error) {
 	var s registration

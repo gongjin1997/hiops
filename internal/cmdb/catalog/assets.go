@@ -302,8 +302,10 @@ func (s service) NamedAsset(c assetCatalog, w http.ResponseWriter, r *http.Reque
 			}
 			d["id"], d["appid"] = id, app
 			if err := validateNamedAsset(ctx, tx, c, app, d); err != nil {
-				if creating && IsBusinessError(err) {
-					return result{}, rejected{400, err.Error()}
+				if creating {
+					if msg, ok := BusinessErrorMessage(err); ok {
+						return result{}, rejected{400, msg}
+					}
 				}
 				return result{}, err
 			}

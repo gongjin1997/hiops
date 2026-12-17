@@ -376,10 +376,11 @@ func (s service) ImportHostWorkbook(w http.ResponseWriter, r *http.Request) {
 			}
 			saved, err := SaveManagedHostWithSource(ctx, tx, project, app, actor, in, catalog.FieldSourceImported)
 			if err != nil {
-				if !catalog.IsBusinessError(err) {
+				msg, ok := catalog.BusinessErrorMessage(err)
+				if !ok {
 					return catalog.Result{}, err
 				}
-				in["error"] = err.Error()
+				in["error"] = msg
 			} else {
 				in = saved
 			}

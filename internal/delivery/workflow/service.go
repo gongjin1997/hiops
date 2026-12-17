@@ -2129,7 +2129,7 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, 
 	}
 
 	if s.ExecutionService == nil {
-		return Project{}, errors.New("未挂载统一执行内核，无法执行异步服务验证")
+		return Project{}, httpx.Rejection("未挂载统一执行内核，无法执行异步服务验证")
 	}
 	run, err := s.ExecutionService.CreateRunTx(ctx, tx, execution.CreateRunRequest{
 		EnvID:       envID,
@@ -2386,7 +2386,7 @@ func (s *Service) ResolvePlanItem(ctx context.Context, envID, projectID, mode, p
 		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "核对、确认成功或放弃待核对项必须填写理由（reason）"}
 	}
 	if s.ExecutionService == nil {
-		return Project{}, errors.New("未挂载统一执行内核")
+		return Project{}, httpx.Rejection("未挂载统一执行内核")
 	}
 
 	proj, err := s.loadProjectRow(ctx, envID, projectID)
@@ -2548,7 +2548,7 @@ func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode, p
 		}
 	}
 	if strings.TrimSpace(planItemID) == "" {
-		return Project{}, errors.New("planItemId 不能为空")
+		return Project{}, httpx.Rejection("planItemId 不能为空")
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -2768,7 +2768,7 @@ func (s *Service) ConfirmItemRemoved(ctx context.Context, envID, projectID, plan
 		}
 	}
 	if strings.TrimSpace(planItemID) == "" {
-		return Project{}, errors.New("planItemId 不能为空")
+		return Project{}, httpx.Rejection("planItemId 不能为空")
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -2810,7 +2810,7 @@ func (s *Service) ConfirmItemRemoved(ctx context.Context, envID, projectID, plan
 		who = actorID
 	}
 	if s.SiteService == nil {
-		return Project{}, errors.New("未挂载现场服务，无法归档下线记录")
+		return Project{}, httpx.Rejection("未挂载现场服务，无法归档下线记录")
 	}
 	if err := s.SiteService.DeleteLiveInventoryWithAuditTx(ctx, tx, envID, svcName, targetKey, proj.ExecutionRunID, "人工确认已下线："+reason, who); err != nil {
 		return Project{}, err

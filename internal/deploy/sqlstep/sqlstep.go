@@ -66,7 +66,7 @@ func TargetDSN(raw, username, password, caFile string) (string, []string, error)
 	lower := strings.ToLower(decoded)
 	for _, prop := range riskyJDBCProps {
 		if strings.Contains(lower, prop) {
-			return "", nil, errors.New("connectionUrl contains risk properties")
+			return "", nil, errors.New("连接地址包含不安全的属性")
 		}
 	}
 	var pgURL string

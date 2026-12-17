@@ -612,7 +612,12 @@ func (s *Service) ProcessOriginalSaltOps(ctx context.Context) (bool, error) {
 	})
 	_ = tx.Rollback()
 	if err != nil {
-		return true, settle("failed", err.Error(), 0, nil, "", "", salt.SaltFileJob{})
+		msg := "读取主机 Salt 归属或主控配置失败"
+		var re *httpx.ReleaseError
+		if errors.As(err, &re) {
+			msg = re.Message
+		}
+		return true, settle("failed", msg, 0, nil, "", "", salt.SaltFileJob{})
 	}
 
 	callCtx, cancel := context.WithTimeout(ctx, 25*time.Second)

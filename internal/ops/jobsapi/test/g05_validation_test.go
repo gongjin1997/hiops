@@ -344,7 +344,7 @@ func TestOpsJobsG05FieldErrorsZeroWriteAndCompatPostgres(t *testing.T) {
 		if tc.url == collectURL {
 			for range 2 {
 				raw := doOpsJSON(t, h, http.MethodPost, tc.url, tc.body, admin, hdr, 422, nil)
-				assertG05Validation(t, tc.label, 422, raw, []string{"executeUser", "path"})
+				assertG05Validation(t, tc.label, 422, raw, []string{"path"})
 			}
 			if snapshotOpsDB(t, ctx, db) != snapBefore {
 				t.Fatal("denied replay left collection state")

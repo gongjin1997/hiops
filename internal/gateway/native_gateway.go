@@ -31,7 +31,7 @@ import (
 var gatewaySlug = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 
 // ErrEnvNotInitialized indicates a sibling environment has not yet materialized its schema.
-var ErrEnvNotInitialized = errors.New("environment gateway schema not initialized")
+var ErrEnvNotInitialized = errors.New("当前环境的网关存储尚未初始化")
 
 func gatewayDBError(w http.ResponseWriter, e error) {
 	var p *pq.Error
@@ -41,12 +41,12 @@ func gatewayDBError(w http.ResponseWriter, e error) {
 			httpx.Fail(w, 409, "名称、别名或默认规则发生冲突")
 			return
 		case "23503", "23514":
-			httpx.Fail(w, 422, "引用的对象或输入参数无效")
+			httpx.FailField(w, "body", "引用的对象或输入参数无效")
 			return
 		}
 	}
 	if errors.Is(e, ErrUpstreamInUse) {
-		httpx.Fail(w, 409, e.Error())
+		httpx.Fail(w, 409, "上游服务仍被接口规则引用，无法删除或修改别名")
 		return
 	}
 	if fe, ok := httpx.AsFieldErrors(e); ok {
@@ -54,7 +54,7 @@ func gatewayDBError(w http.ResponseWriter, e error) {
 		return
 	}
 	if errors.Is(e, ErrUpstreamInvalid) {
-		httpx.Fail(w, 422, e.Error())
+		httpx.FailField(w, "body", "上游服务别名、地址、超时或健康检查路径无效")
 		return
 	}
 	httpx.ChangeHTTP(w, e)
@@ -276,36 +276,37 @@ func (s *NativeService) runEnvTx(ctx context.Context, tx *sql.Tx, env string, cr
 
 func (s *NativeService) RegisterNativeRoutes(m *http.ServeMux) {
 	p := "/environments/{project}/gateway"
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.gatewayRead)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "查看环境接口网关概况"}, s.gatewayRead)
 
 	// Upstreams CRUD
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/upstreams", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listUpstreams)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/upstreams", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "查询环境上游服务列表"}, s.listUpstreams)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/upstreams", Permission: perm.PermGatewayUpstreamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "新建环境上游服务", Request: UpstreamInput{}, Response: Upstream{}}, s.createUpstream)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/upstreams/{id}", Permission: perm.PermGatewayUpstreamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "更新环境上游服务", Request: UpstreamUpdateInput{}, Response: Upstream{}}, s.updateUpstream)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/upstreams/{id}", Permission: perm.PermGatewayUpstreamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.deleteUpstream)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/upstreams/{id}", Permission: perm.PermGatewayUpstreamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "删除环境上游服务"}, s.deleteUpstream)
 
 	// Unified rules & external API authorization
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/rules", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listRules)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/rules/{id}", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.getRule)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/rules", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "查询环境接口规则列表"}, s.listRules)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/rules/{id}", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "查看接口规则及历史统计"}, s.getRule)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/rules/{id}/monitor", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "按时段查询接口调用统计与每日趋势", Response: RuleMonitor{}}, s.getRuleMonitor)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/rules", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "保存环境接口规则", Request: NativeRuleInput{}, Response: RuleSaveResult{}}, s.gatewaySave)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/rules/{id}", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "更新环境接口规则", Request: NativeRuleInput{}, Response: RuleSaveResult{}}, s.updateRuleAPI)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/rules/{id}", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.deleteRuleAPI)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/rules/{id}", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "删除环境接口规则"}, s.deleteRuleAPI)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/rules/{id}/auth", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "更新环境接口规则授权", Request: RuleAuthInput{}, Response: RuleAuthResult{}}, s.updateRuleAuthAPI)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/rules/batch", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "按修订批量追加应用授权或删除接口", Request: RuleBatchInput{}, Response: RuleBatchResult{}}, s.batchRules)
 
 	// Routers CRUD
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/routers", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listRoutersAPI)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/routers", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "查询环境接口路由列表"}, s.listRoutersAPI)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/routers", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "新建环境接口路由", Request: RouterInput{}, Response: UnifiedRouterView{}}, s.createRouterAPI)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/routers/{id}", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "更新环境接口路由", Request: RouterInput{}, Response: UnifiedRouterView{}}, s.updateRouterAPI)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/routers/{id}", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.deleteRouterAPI)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/routers/{id}", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "删除环境接口路由"}, s.deleteRouterAPI)
 
 	// Unified calls
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/calls", Permission: perm.PermGatewayCallRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listCallsAPI)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/calls/{id}", Permission: perm.PermGatewayCallRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.getCallAPI)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/calls", Permission: perm.PermGatewayCallRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "按条件查询接口调用记录"}, s.listCallsAPI)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/calls/{id}", Permission: perm.PermGatewayCallRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "按编号查看接口调用记录"}, s.getCallAPI)
 
 	// Unified invoke
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/invoke/{rule}", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.gatewayInvoke)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/invoke/{rule}", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.gatewayInvoke)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/invoke/{rule}", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "使用 GET 调用环境接口"}, s.gatewayInvoke)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/invoke/{rule}", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "gateway", Summary: "提交 JSON 调用环境接口", Request: json.RawMessage{}}, s.gatewayInvoke)
 }
 
 func scanUnifiedRules(ctx context.Context, db database, where string, args ...any) ([]UnifiedRuleView, error) {
@@ -697,7 +698,12 @@ func (s *NativeService) getRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, p, id := r.Context(), r.PathValue("project"), r.PathValue("id")
-	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	loc, e := s.monitorLocation(ctx)
+	if e != nil {
+		httpx.InternalError(w, e)
+		return
+	}
+	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if e != nil {
 		httpx.InternalError(w, e)
 		return
@@ -713,11 +719,8 @@ func (s *NativeService) getRule(w http.ResponseWriter, r *http.Request) {
 		}
 		item = list[0]
 		found = true
-		samples, err := WithTx(tx).samples(ctx, id)
-		if err == nil {
-			monitor = countMonitor(time.Now(), samples)
-		}
-		return nil
+		monitor, err = ruleHistory(ctx, tx, id, time.Now().In(loc))
+		return err
 	})
 	if errors.Is(e, ErrEnvNotInitialized) || (!found && e == nil) {
 		httpx.Fail(w, 404, "接口规则不存在")
@@ -819,7 +822,7 @@ func (s *NativeService) saveUnifiedRule(w http.ResponseWriter, r *http.Request, 
 	}
 	rev := 1
 	var refFields httpx.FieldErrors
-	var conflictErr error
+	var conflictMessage string
 	e = s.runEnvTx(ctx, tx, p, true, func(appID string) error {
 		resolved, err := ResolveUpstreams(ctx, tx, fallback)
 		if err != nil {
@@ -869,7 +872,7 @@ func (s *NativeService) saveUnifiedRule(w http.ResponseWriter, r *http.Request, 
 		}
 		if in.ID == "" {
 			if in.Revision != 0 {
-				conflictErr = errors.New("新规则的修订须为零")
+				conflictMessage = "新规则的修订须为零"
 				return nil
 			}
 			in.ID = store.UID()
@@ -929,14 +932,14 @@ INSERT INTO gateway_rules (
 		var curRev int
 		err = tx.QueryRowContext(ctx, `SELECT legacy_payload, revision FROM gateway_rules WHERE rule_kind='api' AND id=$1 FOR UPDATE`, in.ID).Scan(&priorPayload, &curRev)
 		if errors.Is(err, sql.ErrNoRows) {
-			conflictErr = errors.New("规则不存在或修订已变化")
+			conflictMessage = "规则不存在或修订已变化"
 			return nil
 		}
 		if err != nil {
 			return err
 		}
 		if (!allowUpdateWithoutRev || in.Revision > 0) && curRev != in.Revision {
-			conflictErr = errors.New("规则不存在或修订已变化")
+			conflictMessage = "规则不存在或修订已变化"
 			return nil
 		}
 		if in.Default {
@@ -991,8 +994,8 @@ RETURNING revision`,
 		httpx.FailFields(w, refFields.List())
 		return
 	}
-	if conflictErr != nil {
-		httpx.Fail(w, 409, conflictErr.Error())
+	if conflictMessage != "" {
+		httpx.Fail(w, 409, conflictMessage)
 		return
 	}
 	if e != nil {
@@ -1567,12 +1570,12 @@ func (s *NativeService) gatewayInvoke(w http.ResponseWriter, r *http.Request) {
 	ctx, p, ruleRef := r.Context(), r.PathValue("project"), r.PathValue("rule")
 	callerType := iam.RequestSubjectType(ctx)
 	callerApp := strings.TrimSpace(r.Header.Get("X-Caller-App"))
-	var body []byte
+	var body json.RawMessage
 	var e error
 	if r.Method == "POST" {
 		body, e = io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 		if e != nil || !json.Valid(body) {
-			httpx.Fail(w, 422, "调用需要 1 MiB 以内的 JSON")
+			httpx.FailField(w, "body", "调用需要 1 MiB 以内的 JSON")
 			return
 		}
 	}
@@ -1594,6 +1597,7 @@ func (s *NativeService) gatewayInvoke(w http.ResponseWriter, r *http.Request) {
 	var callID string
 	var callHeaders http.Header
 	var httpErr error
+	var validation httpx.FieldErrors
 	var rateLimited bool
 	var allowHeader string
 
@@ -1676,7 +1680,7 @@ ORDER BY (id=$1) DESC LIMIT 1`, ruleRef).Scan(
 		}
 		params, err := url.ParseQuery(r.URL.RawQuery)
 		if err != nil {
-			httpErr = &httpx.ReleaseError{Status: 422, Message: "查询参数无效"}
+			validation.Add("query", "查询参数无效")
 			return nil
 		}
 		if rule.StrictQueryKeys {
@@ -1686,7 +1690,7 @@ ORDER BY (id=$1) DESC LIMIT 1`, ruleRef).Scan(
 			}
 			for k, v := range params {
 				if !allowed[k] || len(v) != 1 || len(v[0]) > 2048 {
-					httpErr = &httpx.ReleaseError{Status: 422, Message: "请求含未登记或重复的参数"}
+					validation.Add("query", "请求含未登记、重复或过长的查询参数")
 					return nil
 				}
 			}
@@ -1703,6 +1707,10 @@ ORDER BY (id=$1) DESC LIMIT 1`, ruleRef).Scan(
 			if err != nil {
 				var de dispatchError
 				if errors.As(err, &de) {
+					if de.status == http.StatusUnprocessableEntity {
+						validation.Add("parameters", de.message)
+						return nil
+					}
 					httpErr = &httpx.ReleaseError{Status: de.status, Message: de.message}
 					return nil
 				}
@@ -1739,6 +1747,10 @@ ORDER BY (id=$1) DESC LIMIT 1`, ruleRef).Scan(
 	})
 	if e != nil {
 		httpx.InternalError(w, e)
+		return
+	}
+	if validation.Any() {
+		httpx.FailFields(w, validation.List())
 		return
 	}
 	if rateLimited {

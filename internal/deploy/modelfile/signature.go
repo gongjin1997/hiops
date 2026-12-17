@@ -126,7 +126,7 @@ func CheckModelFileSignatureWithTransport(ctx context.Context, app, actor, s3Fil
 }
 
 func decodeModelFileSignatureObject(raw []byte) (map[string]json.RawMessage, error) {
-	invalid := errors.New("invalid file signature object")
+	invalid := errors.New("文件签名对象无效")
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	start, err := decoder.Token()
 	if err != nil || start != json.Delim('{') {

@@ -277,7 +277,7 @@ func maskTask(task httpx.JSONMap) {
 func (s opsService) expandJob(r *http.Request, app string, job httpx.JSONMap, ancestors map[string]bool) error {
 	id := httpx.StringVal(job["jobId"])
 	if ancestors[id] {
-		return fmt.Errorf("cyclic application job")
+		return fmt.Errorf("应用作业存在循环依赖")
 	}
 	ancestors[id] = true
 	defer delete(ancestors, id)

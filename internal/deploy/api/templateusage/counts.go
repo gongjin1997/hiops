@@ -45,7 +45,7 @@ func StackCounts(ctx context.Context, tx *sql.Tx, env, app string, current map[s
 		return counts, nil
 	}
 	if strings.TrimSpace(env) == "" || strings.TrimSpace(app) == "" {
-		return nil, errors.New("missing template scope")
+		return nil, errors.New("缺少模板范围")
 	}
 	pairs, err := json.Marshal(current)
 	if err != nil {
@@ -63,7 +63,7 @@ func StackCounts(ctx context.Context, tx *sql.Tx, env, app string, current map[s
 			return nil, err
 		}
 		if _, ok := current[id]; !ok || count < 0 {
-			return nil, errors.New("invalid template usage")
+			return nil, errors.New("模板引用无效")
 		}
 		counts[id] = count
 	}
@@ -71,7 +71,7 @@ func StackCounts(ctx context.Context, tx *sql.Tx, env, app string, current map[s
 		return nil, err
 	}
 	if len(counts) != len(current) {
-		return nil, errors.New("incomplete template usage")
+		return nil, errors.New("模板引用信息不完整")
 	}
 	return counts, nil
 }

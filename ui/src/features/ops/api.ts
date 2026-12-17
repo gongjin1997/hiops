@@ -66,7 +66,7 @@ export const dispatchOpsFile = (
 
 export const collectOpsFile = (
   env: string,
-  body: { name?: string; hosts: string[]; path: string; executeUser: string; confirmEnvironment?: string },
+  body: { name?: string; hosts: string[]; path: string; confirmEnvironment?: string },
   signal: AbortSignal,
 ) => api.post<KernelRun>(envApi(env, "/ops/file-collect"), body, { signal, idempotencyKey: newIdempotencyKey() });
 

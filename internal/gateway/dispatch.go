@@ -275,7 +275,7 @@ func (d dispatcher) prepare(r *http.Request, mode string) (dispatchRequest, erro
 	} else {
 		key := r.Header.Get("appKey")
 		if key == "" {
-			return out, dispatchError{400, "required parameter [appKey] is blank."}
+			return out, dispatchError{400, "请提供请求头 appKey"}
 		}
 		var rule resolvedRule
 		rule, target, e = d.rule(r, key)
@@ -748,7 +748,7 @@ ORDER BY (app_id = $2) DESC NULLS LAST, id LIMIT 1`
 		if errors.As(err, &re) {
 			return row, "", dispatchError{re.Status, re.Message}
 		}
-		return row, "", dispatchError{403, err.Error()}
+		return row, "", dispatchError{403, "无法确认接口调用权限"}
 	}
 	address, err := resolveRuleAddress(ctx, d.db, row)
 	if err != nil {

@@ -57,7 +57,7 @@ func BuildAgentBinary(t testing.TB) string {
 		cmd.Dir = repoRoot
 		out, err := cmd.CombinedOutput()
 		if err != nil {
-			agentBinErr = fmt.Errorf("build hiops-agent: %w\n%s", err, string(out))
+			agentBinErr = fmt.Errorf("构建节点程序失败：%w\n%s", err, string(out))
 			return
 		}
 		agentBinPath = bin
