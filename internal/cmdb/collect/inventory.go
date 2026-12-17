@@ -241,7 +241,9 @@ func collectedHostFieldsFromSnapshot(snapshot agentproto.InventorySnapshot) map[
 	return collected
 }
 
-var ErrInvalidInventory = errors.New("节点资产数据无效")
+const InvalidInventoryMessage = "节点资产数据无效"
+
+var ErrInvalidInventory = errors.New(InvalidInventoryMessage)
 
 func InventoryText(value string, maximum int) bool {
 	return strings.TrimSpace(value) != "" && len(value) <= maximum &&

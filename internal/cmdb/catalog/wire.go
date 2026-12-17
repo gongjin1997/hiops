@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -128,14 +129,35 @@ type CMDBInventoryField struct {
 // InvField preserves backwards compatibility for callers referencing catalog.InvField.
 type InvField = CMDBInventoryField
 
+func isStandardSQLState(code string) bool {
+	if len(code) != 5 {
+		return false
+	}
+	for i := 0; i < 5; i++ {
+		c := code[i]
+		if !((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z')) {
+			return false
+		}
+	}
+	return true
+}
+
 func InventoryError(w http.ResponseWriter, e error) {
 	var p *pq.Error
 	if errors.As(e, &p) {
 		switch p.Code {
 		case "23505":
+			id := httpx.SetRequestID(w.Header(), w.Header())
+			if isStandardSQLState(string(p.Code)) {
+				log.Printf("request failed id=%s op=cmdb.inventory status=409 (type=%T sqlstate=%s)", id, e, p.Code)
+			}
 			httpx.Fail(w, 409, "名称、资产标识或独占分配发生冲突")
 			return
 		case "23503", "23514":
+			id := httpx.SetRequestID(w.Header(), w.Header())
+			if isStandardSQLState(string(p.Code)) {
+				log.Printf("request failed id=%s op=cmdb.inventory status=422 (type=%T sqlstate=%s)", id, e, p.Code)
+			}
 			httpx.Fail(w, 422, "引用的对象、拓扑树或输入无效")
 			return
 		}
@@ -176,8 +198,18 @@ type rejected struct {
 func (e rejected) Error() string               { return e.message }
 func NewRejected(status int, msg string) error { return rejected{status: status, message: msg} }
 func IsBusinessError(err error) bool           { var r rejected; return errors.As(err, &r) }
-func Invalid(msg string) error                 { return rejected{-1, msg} }
-func invalid(msg string) error                 { return rejected{-1, msg} }
+
+// BusinessErrorMessage extracts the trusted business rejection message from err
+// without forwarding any outer wrapped error context.
+func BusinessErrorMessage(err error) (string, bool) {
+	var r rejected
+	if errors.As(err, &r) {
+		return r.message, true
+	}
+	return "", false
+}
+func Invalid(msg string) error { return rejected{-1, msg} }
+func invalid(msg string) error { return rejected{-1, msg} }
 
 func Failure(err error) result {
 	e := rejected{-1, "CMDB storage operation failed."}

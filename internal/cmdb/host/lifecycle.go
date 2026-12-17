@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"regexp"
 	"sort"
@@ -1549,11 +1550,7 @@ func (s *NativeService) handleCreateHost(w http.ResponseWriter, r *http.Request)
 	}
 	created, err := SaveManagedHostWithSource(ctx, tx, project, appID, actor.ID, payload, catalog.FieldSourceManual)
 	if err != nil {
-		if catalog.IsBusinessError(err) {
-			httpx.Fail(w, 422, err.Error())
-			return
-		}
-		httpx.InternalError(w, err)
+		writeCreateHostSaveError(w, r, err)
 		return
 	}
 	if err = tx.Commit(); err != nil {
@@ -1835,4 +1832,66 @@ func (s *NativeService) handleReturnHostRequest(w http.ResponseWriter, r *http.R
 	}
 	rv.RequesterName = actor.Name
 	httpx.WriteJSON(w, 200, rv)
+}
+
+func isStandardHostSQLState(code string) bool {
+	if len(code) != 5 {
+		return false
+	}
+	for i := 0; i < 5; i++ {
+		c := code[i]
+		if !((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z')) {
+			return false
+		}
+	}
+	return true
+}
+
+func logSafeHostError(w http.ResponseWriter, r *http.Request, op string, status int, err error) {
+	src := w.Header()
+	if src.Get(httpx.RequestIDHeader) == "" && r != nil {
+		src = r.Header
+	}
+	reqID := httpx.SetRequestID(w.Header(), src)
+	var pgErr *pq.Error
+	if errors.As(err, &pgErr) && isStandardHostSQLState(string(pgErr.Code)) {
+		log.Printf("request failed id=%s op=%s status=%d (type=%T sqlstate=%s)", reqID, op, status, err, pgErr.Code)
+		return
+	}
+	log.Printf("request failed id=%s op=%s status=%d (type=%T)", reqID, op, status, err)
+}
+
+func writeCreateHostSaveError(w http.ResponseWriter, r *http.Request, err error) {
+	if msg, ok := catalog.BusinessErrorMessage(err); ok {
+		switch msg {
+		case "required param host_innerip is blank or is not valid.":
+			httpx.FailField(w, "address", "请输入有效的 IP 地址")
+		case "required param host_name is blank contains more than 32 characters.":
+			httpx.FailField(w, "hostName", "主机名不能为空且长度不能超过 32 个字符")
+		case "required param host_name is not valid.":
+			httpx.FailField(w, "hostName", "主机名只能由字母、数字、点、下划线和短横线组成")
+		case "The host(host_name or host_innerip) already exists!":
+			httpx.Fail(w, http.StatusConflict, "主机名或 IP 地址在当前环境已存在")
+		default:
+			if strings.TrimSpace(msg) == "" {
+				msg = "主机资产信息校验未通过"
+			}
+			httpx.Fail(w, http.StatusUnprocessableEntity, msg)
+		}
+		return
+	}
+	var pgErr *pq.Error
+	if errors.As(err, &pgErr) {
+		switch pgErr.Code {
+		case "23505":
+			logSafeHostError(w, r, "cmdb.host.create", http.StatusConflict, err)
+			httpx.Fail(w, http.StatusConflict, "主机名或 IP 地址在当前环境已存在")
+			return
+		case "23503", "23514":
+			logSafeHostError(w, r, "cmdb.host.create", http.StatusUnprocessableEntity, err)
+			httpx.Fail(w, http.StatusUnprocessableEntity, "主机引用的对象或输入参数无效")
+			return
+		}
+	}
+	httpx.InternalError(w, err)
 }

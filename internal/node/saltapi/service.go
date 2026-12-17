@@ -7,12 +7,15 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/lib/pq"
 
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
@@ -244,7 +247,7 @@ func (s *Service) handleCreateMaster(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Address == "" {
 		fe.Add("address", "请填写 Salt 主控 IP 地址")
-	} else if _, err := netip.ParseAddr(in.Address); err != nil {
+	} else if addr, err := netip.ParseAddr(in.Address); err != nil || addr.Zone() != "" {
 		fe.Add("address", "Salt 主控 IP 地址无效")
 	}
 	if len(in.Username) < 3 {
@@ -258,11 +261,15 @@ func (s *Service) handleCreateMaster(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := outbound.CheckPurposeURLForSave(r.Context(), nil, outbound.Purpose{Name: "salt-master"}, in.Endpoint); err != nil {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "Salt 主控地址未通过出站安全校验："+err.Error())
+		if !errors.Is(err, outbound.ErrDenied) {
+			logSafeError(w, r, "salt.master.outbound", http.StatusUnprocessableEntity, err)
+		}
+		httpx.FailField(w, "endpoint", "Salt 主控地址未通过出站安全校验")
 		return
 	}
 	sealed, err := keyring.SealCredential(s.CredentialKey, "salt-master/"+envID+"/"+in.Address, in.Password)
 	if err != nil {
+		logSafeError(w, r, "salt.master.seal", http.StatusUnprocessableEntity, err)
 		httpx.Fail(w, http.StatusUnprocessableEntity, "加密 Salt 主控凭据失败")
 		return
 	}
@@ -271,7 +278,7 @@ func (s *Service) handleCreateMaster(w http.ResponseWriter, r *http.Request) {
 	if err := envDB.QueryRowContext(r.Context(), `INSERT INTO node_salt_masters(endpoint, address, username, secret, properties, state, running, creator, updater)
 VALUES($1, $2::inet, $3, $4, $5::jsonb, 'configured', 'unknown', $6, $6) RETURNING id`,
 		in.Endpoint, in.Address, in.Username, sealed, string(propsRaw), actor.ID).Scan(&id); err != nil {
-		httpx.Fail(w, http.StatusConflict, "登记 Salt 主控失败（地址可能已存在）："+err.Error())
+		writeSaltMasterCreateError(w, r, err)
 		return
 	}
 	s.recordAudit(r.Context(), envID, actor, "node.salt.master.create", strconv.FormatInt(id, 10), map[string]any{"address": in.Address, "endpoint": in.Endpoint})
@@ -405,7 +412,7 @@ ON CONFLICT(app_id, asset_id) DO UPDATE SET
  host_name=EXCLUDED.host_name, host_ip=EXCLUDED.host_ip, master_id=EXCLUDED.master_id, minion_id=EXCLUDED.minion_id,
  grant_id=gen_random_uuid(), actor=EXCLUDED.actor, updated_at=clock_timestamp()
 RETURNING grant_id::text`, appID, in.AssetID, in.HostName, in.HostIP, in.MasterID, in.MinionID, actor.ID).Scan(&grantID); err != nil {
-		httpx.Fail(w, http.StatusConflict, "保存 Salt Minion 归属绑定失败："+err.Error())
+		writeSaltBindingUpsertError(w, r, err)
 		return
 	}
 	s.recordAudit(r.Context(), envID, actor, "node.salt.binding.save", in.AssetID, map[string]any{"masterId": in.MasterID, "minionId": in.MinionID})
@@ -593,4 +600,71 @@ func (s *Service) handleDeleteManagedFile(w http.ResponseWriter, r *http.Request
 	}
 	s.recordAudit(r.Context(), envID, actor, "node.salt.managed_file.delete", assetID, map[string]any{"ruleVersion": ruleVer})
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "assetId": assetID})
+}
+
+func isStandardSQLState(code string) bool {
+	if len(code) != 5 {
+		return false
+	}
+	for i := 0; i < 5; i++ {
+		c := code[i]
+		if !((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z')) {
+			return false
+		}
+	}
+	return true
+}
+
+func logSafeError(w http.ResponseWriter, r *http.Request, op string, status int, err error) {
+	src := w.Header()
+	if src.Get(httpx.RequestIDHeader) == "" && r != nil {
+		src = r.Header
+	}
+	reqID := httpx.SetRequestID(w.Header(), src)
+	var pgErr *pq.Error
+	if errors.As(err, &pgErr) && isStandardSQLState(string(pgErr.Code)) {
+		log.Printf("request failed id=%s op=%s status=%d (type=%T sqlstate=%s)", reqID, op, status, err, pgErr.Code)
+		return
+	}
+	log.Printf("request failed id=%s op=%s status=%d (type=%T)", reqID, op, status, err)
+}
+
+func writeSaltMasterCreateError(w http.ResponseWriter, r *http.Request, err error) {
+	var pgErr *pq.Error
+	if errors.As(err, &pgErr) {
+		switch pgErr.Code {
+		case "23505":
+			logSafeError(w, r, "salt.master.create", http.StatusConflict, err)
+			httpx.Fail(w, http.StatusConflict, "登记 Salt 主控失败，该主控地址已存在")
+			return
+		case "23503", "23514", "22P02":
+			logSafeError(w, r, "salt.master.create", http.StatusConflict, err)
+			httpx.Fail(w, http.StatusConflict, "登记 Salt 主控失败，主控地址或参数不符合数据约束")
+			return
+		}
+	}
+	logSafeError(w, r, "salt.master.create", http.StatusConflict, err)
+	httpx.Fail(w, http.StatusConflict, "登记 Salt 主控失败，请检查主控地址或稍后重试")
+}
+
+func writeSaltBindingUpsertError(w http.ResponseWriter, r *http.Request, err error) {
+	var pgErr *pq.Error
+	if errors.As(err, &pgErr) {
+		switch pgErr.Code {
+		case "23505":
+			logSafeError(w, r, "salt.binding.upsert", http.StatusConflict, err)
+			httpx.Fail(w, http.StatusConflict, "保存 Salt Minion 归属绑定失败，该 Minion 标识已绑定当前环境的其他主机")
+			return
+		case "23503":
+			logSafeError(w, r, "salt.binding.upsert", http.StatusConflict, err)
+			httpx.Fail(w, http.StatusConflict, "保存 Salt Minion 归属绑定失败，指定的 Salt 主控不存在或已被删除")
+			return
+		case "23514", "22P02":
+			logSafeError(w, r, "salt.binding.upsert", http.StatusConflict, err)
+			httpx.Fail(w, http.StatusConflict, "保存 Salt Minion 归属绑定失败，绑定参数不符合数据约束")
+			return
+		}
+	}
+	logSafeError(w, r, "salt.binding.upsert", http.StatusConflict, err)
+	httpx.Fail(w, http.StatusConflict, "保存 Salt Minion 归属绑定失败，请核对主控与绑定状态后重试")
 }

@@ -95,10 +95,11 @@ func (s service) TransferHosts(w http.ResponseWriter, r *http.Request) {
 					names = append(names, host.Str("host_name"))
 					continue
 				}
-				if !catalog.IsBusinessError(err) {
+				msg, ok := catalog.BusinessErrorMessage(err)
+				if !ok {
 					return err
 				}
-				duplicates = append(duplicates, fmt.Sprintf("第%d行 %s: %s", i+1, host.Str("host_name"), err))
+				duplicates = append(duplicates, fmt.Sprintf("第%d行 %s: %s", i+1, host.Str("host_name"), msg))
 			}
 			if len(names) != 0 {
 				_, err := collect.RefreshAssetHosts(ctx, tx, targetProject, targetApp, actor, names)
