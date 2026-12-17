@@ -1,0 +1,77 @@
+// @vitest-environment node
+// W08 状态字典与公共取标签函数单测：核对已知值、大小写归并、空值、原型属性安全及缺值回退与开发环境控制台提示。
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { msg } from "@/i18n";
+import { isTerminal, labelOf, statusOf, statusOptions, type StatusDomain } from "..";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("statusOf 与 labelOf（W08 / DESIGN.md 5.11）", () => {
+  it("所有状态域的文案键均有明确定义且不触发缺值提示", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    for (const domain of Object.keys(msg.status) as StatusDomain[]) {
+      const labels = msg.status[domain] as Record<string, string>;
+      for (const [key, expectedLabel] of Object.entries(labels)) {
+        const info = statusOf(domain, key);
+        expect(info.label).toBe(expectedLabel);
+        expect(["neutral", "processing", "success", "warning", "error"]).toContain(info.tone);
+      }
+    }
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("状态字典缺值时按中性显示原值，并在开发环境控制台提示缺失域与编码", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(statusOf("execution", "brand_new_state")).toEqual({ tone: "neutral", label: "brand_new_state" });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]?.[0]).toContain("status.execution");
+    expect(warn.mock.calls[0]?.[0]).toContain("brand_new_state");
+
+    // 原型属性名不能误命中字典
+    expect(statusOf("gatewayCall", "toString")).toEqual({ tone: "neutral", label: "toString" });
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+
+  it("空值或空白返回占位符且不触发缺值提示；已知值支持大小写归并", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(statusOf("gatewayCall", "")).toEqual({ tone: "neutral", label: msg.common.empty });
+    expect(statusOf("gatewayCall", "   ")).toEqual({ tone: "neutral", label: msg.common.empty });
+    expect(statusOf("gatewayCall", undefined)).toEqual({ tone: "neutral", label: msg.common.empty });
+    expect(statusOf("gatewayCall", null)).toEqual({ tone: "neutral", label: msg.common.empty });
+    expect(statusOf("gatewayCall", "FAIL")).toEqual({ tone: "error", label: "失败" });
+    expect(statusOf("gatewayCall", "error")).toEqual({ tone: "error", label: "错误" });
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("labelOf 对动作/类型/来源映射已知值，缺值原样返回并在开发环境控制台提示", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const map = { shell: "Shell", python: "Python" } as const;
+    expect(labelOf(map, "shell", "ops.scriptType")).toBe("Shell");
+    expect(labelOf(map, "PYTHON", "ops.scriptType")).toBe("Python");
+    expect(labelOf(map, "", "ops.scriptType")).toBe(msg.common.empty);
+    expect(labelOf(map, undefined, "ops.scriptType")).toBe(msg.common.empty);
+    expect(warn).not.toHaveBeenCalled();
+
+    expect(labelOf(map, "powershell", "ops.scriptType")).toBe("powershell");
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]?.[0]).toContain("ops.scriptType");
+    expect(warn.mock.calls[0]?.[0]).toContain("powershell");
+
+    expect(labelOf(map, "constructor", "ops.scriptType")).toBe("constructor");
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+
+  it("statusOptions 按字典生成筛选选项，isTerminal 正确区分终态与等待人工状态", () => {
+    expect(statusOptions("auditOutcome", ["success", "failure", "denied"])).toEqual([
+      { value: "success", label: "成功" },
+      { value: "failure", label: "失败" },
+      { value: "denied", label: "已拒绝" },
+    ]);
+    expect(isTerminal("execution", "succeeded")).toBe(true);
+    expect(isTerminal("execution", "running")).toBe(false);
+    expect(isTerminal("execution", "pending_manual_confirm")).toBe(false);
+    expect(isTerminal("upgrade", "waiting")).toBe(false);
+  });
+});
