@@ -1,45 +1,5 @@
-// 资产管理纯辅助函数：主机蜂窝状态判定、生命周期色板、CSV 导出、校验与字节格式化（零 UI 依赖）。
+// 资产管理纯辅助函数：主机蜂窝状态判定、CSV 导出、校验与字节格式化（零 UI 依赖）。
 import type { Enrollment } from "./api";
-import type { Tone } from "@/lib/status";
-
-export function lifecycleTone(status: string): Tone {
-  switch (status) {
-    case "active":
-      return "success";
-    case "maintenance":
-      return "warning";
-    case "planned":
-      return "processing";
-    default:
-      return "neutral";
-  }
-}
-
-export function enrollmentTone(status: string): Tone {
-  switch (status) {
-    case "online":
-      return "success";
-    case "claimed":
-      return "processing";
-    case "issued":
-      return "warning";
-    default:
-      return "neutral";
-  }
-}
-
-export function agentTone(status: string): Tone {
-  switch (status) {
-    case "online":
-      return "success";
-    case "offline":
-      return "error";
-    case "registered":
-      return "warning";
-    default:
-      return "neutral";
-  }
-}
 
 /** 校验简单 IPv4 或 IPv6 地址。 */
 export function isValidIpAddress(raw: string): boolean {

@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { msg } from "@/i18n";
 import { errorText, useAction } from "@/lib/query/action";
+import { labelOf } from "@/lib/status";
 import { assetKeys, reclassify, type ReclassifyItem, type ReclassifyReport } from "../api";
 import s from "../assets.module.css";
 import { DataTable, FormModal, Notice, type Column } from "@/foundation";
@@ -43,7 +44,7 @@ export function ReclassifyModal({
   const formatMap = (m: Record<string, string>) =>
     Object.entries(m)
       .filter(([, v]) => !!v)
-      .map(([k, v]) => `${R.fields[k] ?? k}: ${v}`)
+      .map(([k, v]) => `${labelOf(R.fields, k, "assets.reclassifyField")}: ${v}`)
       .join(msg.common.listSep) || msg.common.empty;
 
   const cols: Column<ReclassifyItem>[] = [

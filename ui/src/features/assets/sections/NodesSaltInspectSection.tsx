@@ -31,10 +31,11 @@ import I from "./inspection.json";
 import { HostInspection } from "../inspection/HostInspection";
 import H from "../inspection/messages.json";
 import s from "../assets.module.css";
-import { DataTable, DescriptionList, EmptyState, ForbiddenState, FormDrawer, Mono, Notice, Panel, RowActions, StatRow, StatTile, StatusDot, SubTabs, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
+import { DataTable, DescriptionList, EmptyState, ForbiddenState, FormDrawer, Mono, NameLink, Notice, Panel, RowActions, StatRow, StatTile, Status, StatusDot, SubTabs, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const S = msg.assets.nodes.salt;
 const INS = msg.assets.nodes.inspection;
+const inspectNodeLabel = (status: string) => (Object.hasOwn(INS.status, status) ? INS.status[status]! : I.unknown);
 
 export function NodesSaltSection({ env }: { env: string }) {
   const [sub, setSub] = useState<"masters" | "bindings" | "files">("masters");
@@ -85,7 +86,7 @@ function SaltMastersTab({ env }: { env: string }) {
     { key: "ep", title: M.cols.endpoint, render: (_, r) => <Mono>{r.endpoint}</Mono> },
     { key: "addr", title: M.cols.address, width: 140, render: (_, r) => <Mono>{r.address}</Mono> },
     { key: "user", title: M.cols.user, width: 120, render: (_, r) => r.username },
-    { key: "st", title: M.cols.status, width: 120, render: (_, r) => <StatusDot tone={r.running === "success" ? "success" : "warning"}>{r.running || r.status}</StatusDot> },
+    { key: "st", title: M.cols.status, width: 120, render: (_, r) => <Status domain="execution" value={r.running || r.status} /> },
     { key: "upd", title: M.cols.updated, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
@@ -450,7 +451,7 @@ function Inspection({ env, actor, subject }: { env: string; actor: string; subje
     downloadCsv(
       INS.exportFile,
       [INS.cols.name, INS.cols.address, INS.cols.target, INS.cols.status, INS.cols.detail],
-      report.nodeFindings.map((n) => [n.name, n.address, n.targetEnvironment, INS.status[n.status] ?? I.unknown, n.detail]),
+      report.nodeFindings.map((n) => [n.name, n.address, n.targetEnvironment, inspectNodeLabel(n.status), n.detail]),
     );
   };
 
@@ -530,10 +531,10 @@ function Inspection({ env, actor, subject }: { env: string; actor: string; subje
               noFoot
               rowKey={(r) => r.nodeId}
               columns={[
-                { key: "name", title: INS.cols.name, render: (_, r) => <Button type="link" size="small" onClick={() => view.open(r.nodeId)}>{r.name}</Button> },
+                { key: "name", title: INS.cols.name, render: (_, r) => <NameLink onClick={() => view.open(r.nodeId)} pressed={view.detail === r.nodeId}>{r.name}</NameLink> },
                 { key: "addr", title: INS.cols.address, width: 140, render: (_, r) => <Mono>{r.address}</Mono> },
                 { key: "target", title: INS.cols.target, width: 120, render: (_, r) => r.targetEnvironment || msg.common.empty },
-                { key: "st", title: INS.cols.status, width: 108, render: (_, r) => <StatusDot tone={r.status === "online" ? "success" : r.status === "offline" ? "error" : "neutral"}>{INS.status[r.status] ?? I.unknown}</StatusDot> },
+                { key: "st", title: INS.cols.status, width: 108, render: (_, r) => <StatusDot tone={r.status === "online" ? "success" : r.status === "offline" ? "error" : "neutral"}>{inspectNodeLabel(r.status)}</StatusDot> },
                 { key: "detail", title: INS.cols.detail, render: (_, r) => r.detail || msg.common.empty },
               ]}
               data={nodeRows}
@@ -544,7 +545,7 @@ function Inspection({ env, actor, subject }: { env: string; actor: string; subje
               {detail && <DescriptionList columns={1} items={[
                 { label: INS.cols.address, value: <Mono>{detail.address}</Mono> },
                 { label: INS.cols.target, value: detail.targetEnvironment },
-                { label: INS.cols.status, value: INS.status[detail.status] ?? I.unknown },
+                { label: INS.cols.status, value: inspectNodeLabel(detail.status) },
                 { label: INS.cols.detail, value: detail.detail },
               ]} />}
             </FormDrawer>
@@ -555,7 +556,7 @@ function Inspection({ env, actor, subject }: { env: string; actor: string; subje
             columns={[
               { key: "ep", title: INS.cols.endpoint, render: (_, r) => <Mono>{r.endpoint}</Mono> },
               { key: "addr", title: INS.cols.address, width: 140, render: (_, r) => <Mono>{r.address}</Mono> },
-              { key: "run", title: INS.cols.running, width: 120, render: (_, r) => <StatusDot tone={r.running === "success" ? "success" : "warning"}>{r.running || r.status}</StatusDot> },
+              { key: "run", title: INS.cols.running, width: 120, render: (_, r) => <Status domain="execution" value={r.running || r.status} /> },
               { key: "detail", title: INS.cols.detail, render: (_, r) => r.detail || msg.common.empty },
             ]}
             data={masterRows}

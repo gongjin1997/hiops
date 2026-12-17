@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { App, Button, Dropdown, Flex, Form, Input, Segmented, Select, Skeleton, Switch } from "antd";
+import { App, Button, Dropdown, Flex, Form, Input, Segmented, Select, Skeleton, Space, Switch } from "antd";
 import { ChevronDown, Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { AssetSidebar, useAssetTree } from "../sections/AssetSidebar";
@@ -26,14 +26,15 @@ import {
   type Host,
   type HostInput,
 } from "../api";
+import { labelOf, statusOf, statusOptions } from "@/lib/status";
 import { EnrollDrawer } from "../sections/EnrollDrawer";
 import { ReclassifyModal } from "../sections/ReclassifyModal";
-import { downloadCsv, isValidIpAddress, lifecycleTone } from "../util";
+import { downloadCsv, isValidIpAddress } from "../util";
 import s from "../assets.module.css";
 
 import { abnormal, labels, PendingHealth, summarize, useHealth } from "@/lib/overview/health";
 import L from "@/lib/overview/summary.json";
-import { ConfirmProvider, DataTable, Hint, EmptyState, ErrorState, ForbiddenState, FormDrawer, Mono, NameLink, NoMatchState, RowActions, SplitPanel, StatusDot, Toolbar, type Column, type ToolbarProps } from "@/foundation";
+import { ConfirmProvider, DataTable, Hint, EmptyState, ErrorState, ForbiddenState, FormDrawer, Mono, NameLink, NoMatchState, RowActions, SplitPanel, Status, Toolbar, type Column, type ToolbarProps } from "@/foundation";
 
 const A = msg.assets;
 const H = A.hosts;
@@ -144,7 +145,7 @@ function EnvironmentHosts({ env }: { env: string }) {
   const hexData = useMemo(() => summarize(filtered, classify, h =>
     groupBy === "region" ? h.regionName || H.noGroup :
     groupBy === "zone" ? h.securityZoneName || H.noGroup :
-    groupBy === "channel" ? A.channel[h.channelType] ?? h.channelType :
+    groupBy === "channel" ? labelOf(A.channel, h.channelType, "assets.channel") :
     h.businessGroup || h.topologyNode || H.noGroup), [filtered, classify, groupBy]);
   const uncertain = bad && scoped.some(h => classify(h).state === "unknown");
 
@@ -158,8 +159,8 @@ function EnvironmentHosts({ env }: { env: string }) {
         h.businessGroup || h.topologyNode || "",
         h.regionName || "",
         h.securityZoneName || "",
-        A.lifecycle[h.lifecycleStatus] ?? h.lifecycleStatus,
-        A.channel[h.channelType] ?? h.channelType,
+        statusOf("hostLifecycle", h.lifecycleStatus).label,
+        labelOf(A.channel, h.channelType, "assets.channel"),
         h.osInfo || "",
       ]),
     );
@@ -171,17 +172,17 @@ function EnvironmentHosts({ env }: { env: string }) {
       title: H.cols.name,
       render: (_, r) => <NameLink to={envHref(env, `assets/hosts/${enc(r.id)}`)}>{r.hostName}</NameLink>,
     },
-    { key: "ip", title: H.cols.ip, width: 140, render: (_, r) => <Mono>{r.address}</Mono> },
-    { key: "mod", title: H.cols.module, width: 140, render: (_, r) => r.businessGroup || r.topologyNode || msg.common.empty },
-    { key: "reg", title: H.cols.region, width: 120, render: (_, r) => r.regionName || msg.common.empty },
-    { key: "zone", title: H.cols.zone, width: 120, render: (_, r) => r.securityZoneName || msg.common.empty },
+    { key: "ip", title: H.cols.ip, width: 132, render: (_, r) => <Mono>{r.address}</Mono> },
+    { key: "mod", title: H.cols.module, width: 140, defaultHidden: true, render: (_, r) => r.businessGroup || r.topologyNode || msg.common.empty },
+    { key: "reg", title: H.cols.region, width: 120, defaultHidden: true, render: (_, r) => r.regionName || msg.common.empty },
+    { key: "zone", title: H.cols.zone, width: 120, defaultHidden: true, render: (_, r) => r.securityZoneName || msg.common.empty },
     {
       key: "lc",
       title: H.cols.lifecycle,
-      width: 104,
-      render: (_, r) => <StatusDot tone={lifecycleTone(r.lifecycleStatus)}>{A.lifecycle[r.lifecycleStatus] ?? r.lifecycleStatus}</StatusDot>,
+      width: 96,
+      render: (_, r) => <Status domain="hostLifecycle" value={r.lifecycleStatus} />,
     },
-    { key: "ch", title: H.cols.channel, width: 152, render: (_, r) => <ChannelTags host={r} /> },
+    { key: "ch", title: H.cols.channel, width: 148, render: (_, r) => <ChannelTags host={r} /> },
     {
       key: "ops",
       title: H.cols.actions,
@@ -238,7 +239,7 @@ function EnvironmentHosts({ env }: { env: string }) {
   ].filter(Boolean) as { key: string; label: string; onClick: () => void }[];
 
   const toolbar: ToolbarProps = {
-    search: { value: list.q, onChange: list.setQ, placeholder: H.search },
+    search: { value: list.q, width: 184, onChange: list.setQ, placeholder: H.search },
     filters: [
       {
         key: "health",
@@ -259,7 +260,7 @@ function EnvironmentHosts({ env }: { env: string }) {
         label: H.lifecycle,
         value: list.filters.lifecycle,
         onChange: (v) => list.setFilter("lifecycle", v),
-        options: Object.entries(A.lifecycle).map(([value, label]) => ({ value, label })),
+        options: statusOptions("hostLifecycle"),
       },
       ...(regions.length > 0
         ? [
@@ -275,7 +276,6 @@ function EnvironmentHosts({ env }: { env: string }) {
     ],
     filtered: list.filtered,
     onReset: list.reset,
-    updatedAt: hosts.dataUpdatedAt || undefined,
     onRefresh: () => {
       void hosts.refetch();
       health.refresh();
@@ -292,18 +292,22 @@ function EnvironmentHosts({ env }: { env: string }) {
           { value: "hex", label: H.viewHex },
         ]}
       />,
-    actions: <>
+    actions: canWrite ? (
+      <Space.Compact>
+        <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setAddOpen(true)}>
+          {H.add}
+        </Button>
         <Dropdown menu={{ items: moreMenu }} trigger={["click"]}>
-          <Button>
-            {H.more} <ChevronDown size={14} aria-hidden />
-          </Button>
+          <Button aria-label={H.more} title={H.more} icon={<ChevronDown size={14} aria-hidden />} />
         </Dropdown>
-        {canWrite && (
-          <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setAddOpen(true)}>
-            {H.add}
-          </Button>
-        )}
-      </>,
+      </Space.Compact>
+    ) : (
+      <Dropdown menu={{ items: moreMenu }} trigger={["click"]}>
+        <Button>
+          {H.more} <ChevronDown size={14} aria-hidden />
+        </Button>
+      </Dropdown>
+    ),
   };
   const hint = showHealth && !health.loading && (uncertain || health.hint) ? <Hint>{uncertain && L.noHealth} {health.hint}</Hint> : null;
 

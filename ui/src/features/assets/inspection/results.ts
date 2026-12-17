@@ -1,5 +1,5 @@
 import type { HexGroup } from "@/components/Hex/HexGrid";
-import type { Tone } from "@/lib/status";
+import { statusOf } from "@/lib/status";
 import { msg } from "@/i18n";
 import { channelOf, type Target } from "./scope";
 import L from "./messages.json";
@@ -20,21 +20,17 @@ export function category(row: Row): Category | undefined {
   }
 }
 
-export function status(row: Row) {
-  const key = row.outcome === "rejected" && !row.master ? "disabled" :
+function outcomeKey(row: Row) {
+  return row.outcome === "rejected" && !row.master ? "disabled" :
     row.outcome === "denied" && !row.master ? "forbidden" : row.outcome;
-  return L.statusText[key];
 }
 
-export function tone(row: Row): Tone {
-  switch (row.outcome) {
-    case "ok": return "success";
-    case "working": return "processing";
-    case "unregistered": case "duplicateReg": return "warning";
-    case "rejected": return row.master ? "error" : "neutral";
-    case "timeout": case "denied": case "failed": return "error";
-    default: return "neutral";
-  }
+export function status(row: Row) {
+  return L.statusText[outcomeKey(row)];
+}
+
+export function tone(row: Row) {
+  return statusOf("inspectionOutcome", outcomeKey(row)).tone;
 }
 
 export const fileLabel = (r: Row) => r.master ? L[r.file ?? "unchecked"] : msg.common.empty;

@@ -8,10 +8,12 @@ import { HostActionModal, useHostWriteAccess, type HostAction } from "../hostFor
 import M from "../hostMessages.json";
 import { usePermissions } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
+import { formatActorName } from "@/lib/format";
 import { usePageCrumbs } from "@/lib/page/meta";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
 import { isApiError } from "@/lib/request/errors";
+import { labelOf, statusOf } from "@/lib/status";
 import {
   agentStatus,
   assetKeys,
@@ -34,9 +36,9 @@ import {
   type ProcessDef,
 } from "../api";
 import { EnrollDrawer } from "../sections/EnrollDrawer";
-import { agentTone, formatMemoryBytes, lifecycleTone } from "../util";
+import { formatMemoryBytes } from "../util";
 import s from "../assets.module.css";
-import { ConfirmProvider, DataTable, DescriptionList, ErrorState, Mono, NotFound, Notice, ObjectSummary, OneTimeSecret, Panel, RowActions, SectionNav, SectionTitle, SplitPanel, StatusDot, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
+import { ConfirmProvider, DataTable, DescriptionList, ErrorState, Mono, NotFound, Notice, ObjectSummary, OneTimeSecret, Panel, RowActions, SectionNav, SectionTitle, SplitPanel, Status, StatusDot, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const A = msg.assets;
 const D = A.hostDetail;
@@ -80,7 +82,7 @@ export function HostDetailPage() {
           name={host.hostName}
           meta={<Mono>{host.address}</Mono>}
           facts={[
-            { label: D.overview.lifecycle, value: <StatusDot tone={lifecycleTone(host.lifecycleStatus)}>{A.lifecycle[host.lifecycleStatus] ?? host.lifecycleStatus}</StatusDot> },
+            { label: D.overview.lifecycle, value: <Status domain="hostLifecycle" value={host.lifecycleStatus} /> },
             { label: A.hosts.cols.channel, value: <ChannelTags host={host} /> },
             { label: D.overview.region, value: host.regionName || msg.common.empty },
           ]}
@@ -114,7 +116,7 @@ function OverviewTab({ host }: { host: Host }) {
         columns={2}
         items={[
           { label: O.ip, value: <Mono>{host.address}</Mono> },
-          { label: O.lifecycle, value: <StatusDot tone={lifecycleTone(host.lifecycleStatus)}>{A.lifecycle[host.lifecycleStatus] ?? host.lifecycleStatus}</StatusDot> },
+          { label: O.lifecycle, value: <Status domain="hostLifecycle" value={host.lifecycleStatus} /> },
           { label: O.module, value: host.businessGroup || host.topologyNode },
           { label: O.region, value: host.regionName },
           { label: O.zone, value: host.securityZoneName },
@@ -153,8 +155,7 @@ function ChannelsTab({ env, host }: { env: string; host: Host }) {
     key: string;
     channel: string;
     id: string;
-    status: string;
-    tone: "success" | "error" | "warning" | "neutral";
+    status: React.ReactNode;
     seen?: string | null;
     master?: string;
     kind: "agent" | "salt";
@@ -165,8 +166,7 @@ function ChannelsTab({ env, host }: { env: string; host: Host }) {
       key: "agent",
       channel: CH.agent,
       id: agent?.name ?? CH.notEnrolled,
-      status: agent ? agentStatus(agent) : CH.notEnrolled,
-      tone: agent ? (agentTone(agentStatus(agent)) as "success" | "error" | "warning" | "neutral") : "neutral",
+      status: agent ? <Status domain="agent" value={agentStatus(agent)} /> : <StatusDot tone="neutral">{CH.notEnrolled}</StatusDot>,
       seen: agent?.lastSeen,
       kind: "agent",
     },
@@ -174,8 +174,7 @@ function ChannelsTab({ env, host }: { env: string; host: Host }) {
       key: "salt",
       channel: CH.salt,
       id: binding?.minionId ?? CH.notEnrolled,
-      status: binding ? CH.saltStatus : CH.notEnrolled,
-      tone: binding ? "success" : "neutral",
+      status: <StatusDot tone={binding ? "success" : "neutral"}>{binding ? CH.saltStatus : CH.notEnrolled}</StatusDot>,
       master: binding ? CH.saltMaster(binding.masterIp) : undefined,
       kind: "salt",
     },
@@ -184,7 +183,7 @@ function ChannelsTab({ env, host }: { env: string; host: Host }) {
   const cols: Column<ChannelRow>[] = [
     { key: "ch", title: CH.cols.channel, width: 132, render: (_, r) => <span className={s.strong}>{r.channel}</span> },
     { key: "id", title: CH.cols.id, render: (_, r) => <Mono>{r.id}</Mono> },
-    { key: "st", title: CH.cols.status, width: 132, render: (_, r) => <StatusDot tone={r.tone}>{r.status}</StatusDot> },
+    { key: "st", title: CH.cols.status, width: 132, render: (_, r) => r.status },
     { key: "seen", title: CH.cols.seen, width: TIME_WIDTH, render: (_, r) => (r.seen ? <Time value={r.seen} /> : msg.common.empty) },
     { key: "master", title: CH.cols.master, width: 148, render: (_, r) => r.master || msg.common.empty },
     {
@@ -346,8 +345,8 @@ function ServiceLastOp({ env, node, app }: { env: string; node: string; app: str
   const ops = useServiceOperations(env, node, app, true);
   const latest = ops.data?.[0];
   if (!latest) return <span className={s.muted}>{msg.common.empty}</span>;
-  const label = D.services.actions[latest.action] ?? latest.action;
-  return <span>{D.services.opState(label, latest.status)}</span>;
+  const label = labelOf(D.services.actions, latest.action, "assets.serviceAction");
+  return <span>{D.services.opState(label, statusOf("nodeJob", latest.status).label)}</span>;
 }
 
 function ProcessesTab({ env, host }: { env: string; host: Host }) {
@@ -371,10 +370,10 @@ function RunsTab({ env, host }: { env: string; host: Host }) {
   const perms = usePermissions(env);
   const runs = useExecutionsFor(env, host.hostName, perms.has("ops.record:read"));
   const cols: Column<ExecutionRecord>[] = [
-    { key: "type", title: R.cols.type, width: 112, render: (_, r) => <Tag variant="outlined">{r.typeLabel || r.type}</Tag> },
+    { key: "type", title: R.cols.type, width: 112, render: (_, r) => <Tag variant="outlined">{r.typeLabel || labelOf(msg.ops.execType, r.type, "ops.execType")}</Tag> },
     { key: "name", title: R.cols.name, render: (_, r) => <span className={s.strong}>{r.name}</span> },
-    { key: "status", title: R.cols.status, width: 112, render: (_, r) => r.status },
-    { key: "actor", title: R.cols.actor, width: 120, render: (_, r) => r.actor || msg.common.empty },
+    { key: "status", title: R.cols.status, width: 112, render: (_, r) => <Status domain="execution" value={r.status} /> },
+    { key: "actor", title: R.cols.actor, width: 120, render: (_, r) => formatActorName(r.actor) || msg.common.empty },
     { key: "time", title: R.cols.time, width: TIME_WIDTH, render: (_, r) => <Time value={r.startedAt} /> },
   ];
   return (
@@ -410,7 +409,7 @@ function UsageContent({ env, host, canWrite, readError, retry }: UsageProps & { 
       key: "state",
       title: U.cols.state,
       width: 112,
-      render: (_, r) => <Tag variant="outlined">{(msg.status.resourceRequest as Record<string, string>)[r.state] ?? r.state}</Tag>,
+      render: (_, r) => <Status domain="resourceRequest" value={r.state} />,
     },
     { key: "updated", title: U.cols.updated, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
   ];

@@ -1,16 +1,14 @@
 // 资产管理纯辅助函数的单元测试。
 import { describe, expect, it } from "vitest";
+import { statusOf } from "@/lib/status";
 import {
-  agentTone,
   buildCsv,
   buildEnrollCommand,
   buildEnrollTicket,
-  enrollmentTone,
   formatMemoryBytes,
   isValidIpAddress,
   isValidModelCode,
   isValidSha256,
-  lifecycleTone,
   splitLines,
 } from "../util";
 
@@ -42,14 +40,14 @@ describe("assets/util", () => {
     expect(formatMemoryBytes(4 * 1024 * 1024 * 1024)).toBe("4.0 GiB");
     expect(formatMemoryBytes(32 * 1024 * 1024 * 1024)).toBe("32 GiB");
 
-    expect(lifecycleTone("active")).toBe("success");
-    expect(lifecycleTone("maintenance")).toBe("warning");
-    expect(lifecycleTone("planned")).toBe("processing");
-    expect(lifecycleTone("retired")).toBe("neutral");
+    expect(statusOf("hostLifecycle", "active").tone).toBe("success");
+    expect(statusOf("hostLifecycle", "maintenance").tone).toBe("warning");
+    expect(statusOf("hostLifecycle", "planned").tone).toBe("processing");
+    expect(statusOf("hostLifecycle", "retired").tone).toBe("neutral");
 
-    expect(agentTone("online")).toBe("success");
-    expect(agentTone("offline")).toBe("error");
-    expect(enrollmentTone("claimed")).toBe("processing");
+    expect(statusOf("agent", "online").tone).toBe("success");
+    expect(statusOf("agent", "offline").tone).toBe("error");
+    expect(statusOf("enrollment", "claimed").tone).toBe("processing");
   });
 
   it("escapes CSV cells and mitigates spreadsheet formula injection", () => {
