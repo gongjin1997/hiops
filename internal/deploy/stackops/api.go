@@ -43,6 +43,9 @@ func init() {
 		CommandRun DeployStackOpsCommandRunRequest
 		StatusChk  DeployStackOpsStatusCheckRequest
 	}{}, schemas)
+	// StackOpsCheck.Config uses observe.CheckConfig. Preserve the strict
+	// definition, defaults and bounds registered by observe_check_writes.
+	delete(schemas, "CheckConfig")
 	openapi.RegisterFragment(openapi.Fragment{
 		Name:    "deploy_stackops_v1",
 		Schemas: schemas,
