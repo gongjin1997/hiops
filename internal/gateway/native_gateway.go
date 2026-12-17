@@ -1575,7 +1575,7 @@ func (s *NativeService) gatewayInvoke(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "POST" {
 		body, e = io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 		if e != nil || !json.Valid(body) {
-			httpx.Fail(w, 422, "调用需要 1 MiB 以内的 JSON")
+			httpx.FailField(w, "body", "调用需要 1 MiB 以内的 JSON")
 			return
 		}
 	}
@@ -1597,6 +1597,7 @@ func (s *NativeService) gatewayInvoke(w http.ResponseWriter, r *http.Request) {
 	var callID string
 	var callHeaders http.Header
 	var httpErr error
+	var validation httpx.FieldErrors
 	var rateLimited bool
 	var allowHeader string
 
@@ -1679,7 +1680,7 @@ ORDER BY (id=$1) DESC LIMIT 1`, ruleRef).Scan(
 		}
 		params, err := url.ParseQuery(r.URL.RawQuery)
 		if err != nil {
-			httpErr = &httpx.ReleaseError{Status: 422, Message: "查询参数无效"}
+			validation.Add("query", "查询参数无效")
 			return nil
 		}
 		if rule.StrictQueryKeys {
@@ -1689,7 +1690,7 @@ ORDER BY (id=$1) DESC LIMIT 1`, ruleRef).Scan(
 			}
 			for k, v := range params {
 				if !allowed[k] || len(v) != 1 || len(v[0]) > 2048 {
-					httpErr = &httpx.ReleaseError{Status: 422, Message: "请求含未登记或重复的参数"}
+					validation.Add("query", "请求含未登记、重复或过长的查询参数")
 					return nil
 				}
 			}
@@ -1706,6 +1707,10 @@ ORDER BY (id=$1) DESC LIMIT 1`, ruleRef).Scan(
 			if err != nil {
 				var de dispatchError
 				if errors.As(err, &de) {
+					if de.status == http.StatusUnprocessableEntity {
+						validation.Add("parameters", de.message)
+						return nil
+					}
 					httpErr = &httpx.ReleaseError{Status: de.status, Message: de.message}
 					return nil
 				}
@@ -1742,6 +1747,10 @@ ORDER BY (id=$1) DESC LIMIT 1`, ruleRef).Scan(
 	})
 	if e != nil {
 		httpx.InternalError(w, e)
+		return
+	}
+	if validation.Any() {
+		httpx.FailFields(w, validation.List())
 		return
 	}
 	if rateLimited {

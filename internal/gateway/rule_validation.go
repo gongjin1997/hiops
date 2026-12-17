@@ -715,6 +715,10 @@ func validateRuleAuthFields(fe *httpx.FieldErrors, id string, in RuleAuthInput, 
 	if strings.TrimSpace(id) == "" {
 		fe.Add("id", "规则编号不能为空")
 	}
+	validateRulePrincipals(fe, in, skip, badElems)
+}
+
+func validateRulePrincipals(fe *httpx.FieldErrors, in RuleAuthInput, skip map[string]bool, badElems map[string]map[int]bool) {
 	if !skip["authAppIds"] {
 		if len(in.AuthAppIDs) > maxRuleAuthPrincipals {
 			fe.Add("authAppIds", "已授权应用数量不能超过 200 个")

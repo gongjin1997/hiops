@@ -38,39 +38,78 @@ type RuleBatchResult struct {
 	Items  []RuleBatchItem `json:"items" label:"按选择顺序返回的结果" required:"true"`
 }
 
-func (in RuleBatchInput) validate() *httpx.FieldErrors {
-	var fe httpx.FieldErrors
-	if len(in.Items) < 1 || len(in.Items) > 200 {
-		fe.Add("items", "请选择 1 至 200 个接口")
-		return &fe
+// Decode selections before taking write locks so invalid nested fields can be
+// reported by their original index without partially applying the batch.
+func decodeRuleSelections(raw json.RawMessage, duplicate bool, fe *httpx.FieldErrors) []RuleSelection {
+	if duplicate {
+		fe.Add("items", "请求包含重复字段")
+		return nil
 	}
-	seen := map[string]bool{}
-	for i, item := range in.Items {
-		if item.ID == "" || strings.TrimSpace(item.ID) != item.ID || strings.ContainsAny(item.ID, "\r\n\x00") || seen[item.ID] {
-			fe.Add(fmt.Sprintf("items[%d].id", i), "规则编号无效或重复")
+	var entries []json.RawMessage
+	if json.Unmarshal(raw, &entries) != nil || len(entries) < 1 || len(entries) > 200 {
+		fe.Add("items", "请选择 1 至 200 个接口")
+		return nil
+	}
+	items := make([]RuleSelection, len(entries))
+	seen := make(map[string]bool, len(entries))
+	allowed := map[string]bool{"id": true, "revision": true}
+	for i, entry := range entries {
+		prefix := fmt.Sprintf("items[%d]", i)
+		fields, dups, ok := parseJSONObjectMembers(entry)
+		if !ok {
+			fe.Add(prefix, "请选择接口并提供修订号")
+			continue
 		}
-		if item.Revision < 1 {
-			fe.Add(fmt.Sprintf("items[%d].revision", i), "请选择当前修订")
+		rejectUnknownNestedFields(prefix, fields, allowed, fe)
+		item := &items[i]
+		if dups["id"] || json.Unmarshal(fields["id"], &item.ID) != nil || item.ID == "" || strings.TrimSpace(item.ID) != item.ID || strings.ContainsAny(item.ID, "\r\n\x00") || seen[item.ID] {
+			fe.Add(prefix+".id", "规则编号无效或重复")
+		}
+		if dups["revision"] || json.Unmarshal(fields["revision"], &item.Revision) != nil || item.Revision < 1 {
+			fe.Add(prefix+".revision", "修订号须为正整数且不能重复填写")
 		}
 		seen[item.ID] = true
 	}
+	return items
+}
+
+func decodeRuleBatchInput(w http.ResponseWriter, r *http.Request) (RuleBatchInput, bool) {
+	var in RuleBatchInput
+	raw, dups, ok := decodeStrictJSONObject(w, r)
+	if !ok {
+		return in, false
+	}
+	var fe httpx.FieldErrors
+	skip := map[string]bool{}
+	badElems := map[string]map[int]bool{}
+	rejectUnknownObjectFields(raw, map[string]bool{"action": true, "items": true, "authAppIds": true, "needAuthorize": true}, &fe)
+	decodeOptionalStringField(raw, dups, "action", "操作必须为字符串", &in.Action, &fe, skip)
+	decodeOptionalBoolPtrField(raw, dups, "needAuthorize", "开启调用授权必须为布尔值", &in.NeedAuthorize, &fe, skip)
+	decodeOptionalStringArrayField(raw, dups, "authAppIds", "已授权应用必须为字符串数组", "已授权应用标识必须为字符串", &in.AuthAppIDs, &fe, skip, badElems)
+	in.Items = decodeRuleSelections(raw["items"], dups["items"], &fe)
 	switch in.Action {
 	case "grant":
-		if in.NeedAuthorize == nil || !*in.NeedAuthorize {
+		if !skip["needAuthorize"] && (in.NeedAuthorize == nil || !*in.NeedAuthorize) {
 			fe.Add("needAuthorize", "请确认启用调用授权")
 		}
-		if len(in.AuthAppIDs) == 0 {
+		if !skip["authAppIds"] && len(in.AuthAppIDs) == 0 {
 			fe.Add("authAppIds", "请指定需要追加授权的应用")
 		}
-		validateRuleAuthFields(&fe, in.Items[0].ID, RuleAuthInput{AuthAppIDs: in.AuthAppIDs}, nil, nil)
+		validateRulePrincipals(&fe, RuleAuthInput{AuthAppIDs: in.AuthAppIDs}, skip, badElems)
 	case "delete":
 		if in.NeedAuthorize != nil || in.AuthAppIDs != nil {
 			fe.Add("action", "删除不能同时修改授权")
 		}
 	default:
-		fe.Add("action", "请选择追加授权或删除")
+		if !skip["action"] {
+			fe.Add("action", "请选择追加授权或删除")
+		}
 	}
-	return &fe
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
+		return in, false
+	}
+	return in, true
 }
 
 // Recheck the original credential after waiting for the write locks.
@@ -96,12 +135,8 @@ func (s *NativeService) batchRules(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var in RuleBatchInput
-	if !httpx.Decode(w, r, &in) {
-		return
-	}
-	if fe := in.validate(); fe.Any() {
-		httpx.FailFields(w, fe.List())
+	in, ok := decodeRuleBatchInput(w, r)
+	if !ok {
 		return
 	}
 	ctx, env := r.Context(), r.PathValue("project")

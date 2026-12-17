@@ -1,0 +1,42 @@
+package gateway_test
+
+import (
+	"net/http"
+	"testing"
+)
+
+func TestGatewayBatchAndInvokeFieldsPostgres(t *testing.T) {
+	h := newP612Harness(t)
+	if _, err := h.db.Exec(`INSERT INTO gateway_rules(id,project_id,rule_kind,name,upstream_alias,method,fixed_path,strict_query_keys)
+ VALUES ('sample','main','api','查询样例','demo68','GET','/orders',true);
+ INSERT INTO gateway_rules(id,project_id,rule_kind,name,upstream_alias,method,fixed_path,parameters)
+ VALUES ('bad-map','main','api','旧参数样例','demo68','GET','/orders','[{"type":"private-marker"}]')`); err != nil {
+		t.Fatal(err)
+	}
+	const root = "/api/v1/environments/main/gateway/"
+	const batch = root + "rules/batch"
+	for _, tc := range []struct {
+		path, method, data string
+		fields             []string
+	}{
+		{batch, "POST", `{"items":[{"id":false,"revision":"private-marker"}],"action":17,"needAuthorize":[],"authAppIds":[{},null]}`, []string{"items[0].id", "items[0].revision", "action", "needAuthorize", "authAppIds[0]", "authAppIds[1]"}},
+		{batch, "POST", `{"action":"delete","items":[{"id":"sample","revision":1,"revision":1}]}`, []string{"items[0].revision"}},
+		{batch, "POST", `{"action":"delete","items":[{"id":"sample","revision":1}],"action":"delete"}`, []string{"action"}},
+		{batch, "POST", `{"action":"grant","items":[null,{"id":"sample","revision":1,"extra":true}]}`, []string{"items[0]", "items[1].extra"}},
+		{batch, "POST", `{"action":"grant","items":[{"id":"sample","revision":0}],"needAuthorize":false,"authAppIds":[" "]}`, []string{"items[0].revision", "needAuthorize", "authAppIds[0]"}},
+		{batch, "POST", `[]`, []string{"body"}},
+		{root + "invoke/sample", "POST", `{"key":"private-marker"`, []string{"body"}},
+		{root + "invoke/bad-map", "GET", "", []string{"parameters"}},
+		{root + "invoke/sample?missing=private-marker", "GET", "", []string{"query"}},
+	} {
+		status, raw := h.doJSON(tc.method, tc.path, tc.data, nil)
+		assertG05Fields(t, status, raw, []string{"private-marker", "pq:", "SELECT"}, tc.fields...)
+	}
+	if status, _ := h.doJSON("POST", batch, "{", nil); status != http.StatusBadRequest {
+		t.Fatalf("malformed batch %d", status)
+	}
+	var n int
+	if err := h.db.QueryRow("SELECT count(*) FROM gateway_rules WHERE id='sample' AND revision=1").Scan(&n); err != nil || n != 1 || h.hitCount() != 0 {
+		t.Fatal("rejected input changed rule or reached upstream", err)
+	}
+}
