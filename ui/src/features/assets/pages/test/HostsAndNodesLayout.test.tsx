@@ -68,6 +68,9 @@ describe("主机资产与执行节点布局和状态字典回归（DEF-FE-B2-05 
     const toolbar = within(screen.getByRole("toolbar"));
     expect(toolbar.getByRole("button", { name: msg.assets.hosts.add })).toBeTruthy();
     expect(toolbar.getByRole("button", { name: msg.assets.hosts.more })).toBeTruthy();
+    expect(toolbar.getByRole("button", { name: msg.common.moreFilters })).toBeTruthy();
+    fireEvent.click(toolbar.getByRole("button", { name: msg.common.moreFilters }));
+    expect(await screen.findByRole("combobox", { name: msg.assets.hosts.lifecycle })).toBeTruthy();
     // 业务模块/区域/安全域默认隐藏避免分栏右宽横溢
     expect(screen.queryByRole("columnheader", { name: msg.assets.hosts.cols.module })).toBeNull();
     expect(screen.queryByRole("columnheader", { name: msg.assets.hosts.cols.region })).toBeNull();

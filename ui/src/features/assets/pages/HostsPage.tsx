@@ -2,8 +2,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { App, Button, Dropdown, Flex, Form, Input, Segmented, Select, Skeleton, Space, Switch } from "antd";
-import { ChevronDown, Plus } from "lucide-react";
+import { App, Badge, Button, Dropdown, Flex, Form, Input, Popover, Segmented, Select, Skeleton, Space, Switch } from "antd";
+import { ChevronDown, ListFilter, Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { AssetSidebar, useAssetTree } from "../sections/AssetSidebar";
 import { ALL } from "../assetTree";
@@ -34,7 +34,7 @@ import s from "../assets.module.css";
 
 import { abnormal, labels, PendingHealth, summarize, useHealth } from "@/lib/overview/health";
 import L from "@/lib/overview/summary.json";
-import { ConfirmProvider, DataTable, Hint, EmptyState, ErrorState, ForbiddenState, FormDrawer, Mono, NameLink, NoMatchState, RowActions, SplitPanel, Status, Toolbar, type Column, type ToolbarProps } from "@/foundation";
+import { ConfirmProvider, DataTable, FilterSelect, Hint, IconButton, EmptyState, ErrorState, ForbiddenState, FormDrawer, Mono, NameLink, NoMatchState, RowActions, SplitPanel, Status, Toolbar, type Column, type ToolbarProps } from "@/foundation";
 
 const A = msg.assets;
 const H = A.hosts;
@@ -107,6 +107,7 @@ function EnvironmentHosts({ env }: { env: string }) {
   const [badFirst, setBadFirst] = useState(true);
   const [hiddenStates, setHiddenStates] = useState<string[]>([]);
 
+  const [filterOpen, setFilterOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [enrollOpen, setEnrollOpen] = useState(false);
   const [reclassifyOpen, setReclassifyOpen] = useState(false);
@@ -238,42 +239,56 @@ function EnvironmentHosts({ env }: { env: string }) {
     { key: "export", label: H.exportAll, onClick: exportCsv },
   ].filter(Boolean) as { key: string; label: string; onClick: () => void }[];
 
+  const activeFilterCount = [list.filters.health, list.filters.channel, list.filters.lifecycle, list.filters.region].filter(Boolean).length;
+
   const toolbar: ToolbarProps = {
     search: { value: list.q, width: 184, onChange: list.setQ, placeholder: H.search },
-    filters: [
-      {
-        key: "health",
-        label: L.health,
-        value: list.filters.health,
-        onChange: (v) => list.setFilter("health", v),
-        options: [{ value: "abnormal", label: L.bad }],
-      },
-      {
-        key: "channel",
-        label: H.channel,
-        value: list.filters.channel,
-        onChange: (v) => list.setFilter("channel", v),
-        options: Object.entries(A.channel).map(([value, label]) => ({ value, label })),
-      },
-      {
-        key: "lifecycle",
-        label: H.lifecycle,
-        value: list.filters.lifecycle,
-        onChange: (v) => list.setFilter("lifecycle", v),
-        options: statusOptions("hostLifecycle"),
-      },
-      ...(regions.length > 0
-        ? [
-            {
-              key: "region",
-              label: H.region,
-              value: list.filters.region,
-              onChange: (v: string | undefined) => list.setFilter("region", v),
-              options: regions.map((r) => ({ value: r.id, label: r.sourceName || r.code || r.id })),
-            },
-          ]
-        : []),
-    ],
+    moreFilters: (
+      <Popover
+        trigger="click"
+        open={filterOpen}
+        onOpenChange={setFilterOpen}
+        placement="bottomLeft"
+        content={(
+          <Flex vertical gap={12} onKeyDown={(event) => { if (event.key === "Escape") setFilterOpen(false); }}>
+            <FilterSelect
+              label={L.health}
+              width={240}
+              value={list.filters.health}
+              onChange={(v) => list.setFilter("health", v)}
+              options={[{ value: "abnormal", label: L.bad }]}
+            />
+            <FilterSelect
+              label={H.channel}
+              width={240}
+              value={list.filters.channel}
+              onChange={(v) => list.setFilter("channel", v)}
+              options={Object.entries(A.channel).map(([value, label]) => ({ value, label }))}
+            />
+            <FilterSelect
+              label={H.lifecycle}
+              width={240}
+              value={list.filters.lifecycle}
+              onChange={(v) => list.setFilter("lifecycle", v)}
+              options={statusOptions("hostLifecycle")}
+            />
+            {regions.length > 0 && (
+              <FilterSelect
+                label={H.region}
+                width={240}
+                value={list.filters.region}
+                onChange={(v) => list.setFilter("region", v)}
+                options={regions.map((r) => ({ value: r.id, label: r.sourceName || r.code || r.id }))}
+              />
+            )}
+          </Flex>
+        )}
+      >
+        <Badge count={activeFilterCount}>
+          <IconButton label={msg.common.moreFilters} active={activeFilterCount > 0} icon={<ListFilter size={16} aria-hidden />} />
+        </Badge>
+      </Popover>
+    ),
     filtered: list.filtered,
     onReset: list.reset,
     onRefresh: () => {
