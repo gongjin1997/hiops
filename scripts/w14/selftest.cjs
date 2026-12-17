@@ -10,10 +10,11 @@ function expect(ok, name) {
   names.push(name)
 }
 async function main() {
+  const extraArgs = (process.env.CHROME_ARGS || '').split(/\s+/).filter(Boolean)
   const browser = await chromium.launch({
     executablePath: process.env.CHROME_BIN,
     headless: true,
-    args: ['--disable-dev-shm-usage'],
+    args: ['--disable-dev-shm-usage', ...extraArgs],
   })
   try {
     const p = await browser.newPage({ viewport: { width: 1280, height: 720 } })
@@ -116,6 +117,13 @@ async function main() {
     )
     expect(!wording(['/console/env/{env}/home'], 'system.menus').hits.length, 'menu path field')
     expect(!wording(['/var/log/app/error.log'], 'ops.collect').hits.length, 'collect placeholder')
+    expect(!wording(['/opt/hiops/files/app/error.log'], 'ops.collect').hits.length, 'collect hiops placeholder')
+    expect(
+      wording(['/opt/hiops/files/app/error.log error: forbidden'], 'ops.collect').hits.some(
+        (x) => x.type === 'englishMessage',
+      ),
+      'suffix after hiops path',
+    )
     expect(!wording(['/etc/app/config.ini'], 'ops.dispatch').hits.length, 'dispatch placeholder')
     expect(
       wording(['/var/log/app/error.log error: forbidden'], 'ops.collect').hits.some(

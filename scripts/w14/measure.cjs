@@ -6,10 +6,20 @@ module.exports = function measure() {
   const header = document.querySelector('header')
   const nav = document.querySelector('nav[aria-label="主导航"]')
   const style = (el) => getComputedStyle(el)
-  const defined = (e) =>
-    e &&
-    e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) &&
-    !e.closest('[hidden],[aria-hidden="true"],[inert]')
+  const elementVisible = (e) => {
+    if (typeof e.checkVisibility === 'function') {
+      return e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+    }
+    if (!e.isConnected) return false
+    const cs = style(e)
+    if (cs.visibility === 'hidden' || cs.visibility === 'collapse') return false
+    for (let p = e; p; p = p.parentElement) {
+      const ps = style(p)
+      if (ps.display === 'none' || ps.contentVisibility === 'hidden' || parseFloat(ps.opacity) === 0) return false
+    }
+    return true
+  }
+  const defined = (e) => e && elementVisible(e) && !e.closest('[hidden],[aria-hidden="true"],[inert]')
   const rect = (el) => el.getBoundingClientRect()
   const size = (el) => {
     const r = rect(el)
@@ -72,7 +82,7 @@ module.exports = function measure() {
   for (const group of items.filter((e) => isClass(e, ['rowFill']))) {
     const ends = [...group.children].filter(visible).map((c) => {
       const children = outer.filter((s) => c.contains(s) && visible(s))
-      return size(children.at(-1) || c).bottomGap
+      return size((children.length ? children[children.length - 1] : null) || c).bottomGap
     })
     if (ends.length > 1 && Math.max(...ends) - Math.min(...ends) > 1) unaligned.push(ends)
   }

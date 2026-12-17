@@ -497,6 +497,7 @@ async function main() {
     '非临时回环实例',
   )
   fs.mkdirSync(path.join(root, 'shots'))
+  const extraArgs = (process.env.CHROME_ARGS || '').split(/\s+/).filter(Boolean)
   const browser = await chromium.launch({
     executablePath: process.env.CHROME_BIN,
     headless: true,
@@ -505,6 +506,7 @@ async function main() {
       '--disable-background-networking',
       '--disable-component-update',
       '--no-first-run',
+      ...extraArgs,
     ],
   })
   state.browser = browser.version()

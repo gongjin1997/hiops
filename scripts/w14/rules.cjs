@@ -42,7 +42,7 @@ function wording(lines, key = '') {
     // Never remove the rest of a line (e.g. an error following a filename).
     if (['ops.collect', 'ops.dispatch'].includes(key) && (line.startsWith('例如 ') || line.startsWith('/'))) {
       line = line.replace(
-        /\/(?:var\/log\/app\/error\.log|etc\/app\/config\.ini|opt\/app\/env\.sh)(?=\s|$|，|。)/g,
+        /\/(?:opt\/hiops\/files\/app\/error\.log|var\/log\/app\/error\.log|etc\/app\/config\.ini|opt\/app\/env\.sh)(?=\s|$|，|。)/g,
         ' ',
       )
     }
