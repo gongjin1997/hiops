@@ -62,6 +62,8 @@ export const status = {
   check: { passed: "通过", warning: "警告", failed: "不通过", pending: "待配置", unchecked: "未检查", running: "检查中", error: "检查出错" },
   /** 告警事件 */
   alert: { open: "未处理", acknowledged: "已接手", resolved: "已关闭", silenced: "已静默" },
+  /** 接口调用结果（保留 fail 与 error 的独立语义） */
+  gatewayCall: { success: "成功", fail: "失败", error: "错误", denied: "已拒绝", rate_limited: "触发限流" },
   /** 通用的启停 */
   toggle: { enabled: "已启用", disabled: "已停用" },
   /** 在线与连通 */

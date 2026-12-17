@@ -52,6 +52,7 @@ const tones: { [D in StatusDomain]: Partial<Record<keyof Labels[D], Tone>> } = {
   cert: { valid: S, expiring: W, expired: E },
   check: { passed: S, warning: W, failed: E, pending: W, unchecked: N, running: P, error: E },
   alert: { open: E, acknowledged: W, resolved: S, silenced: N },
+  gatewayCall: { success: S, fail: E, error: E, denied: E, rate_limited: W },
   toggle: { enabled: S, disabled: N },
   online: { online: S, offline: E, unknown: N },
 };

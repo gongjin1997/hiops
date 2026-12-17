@@ -201,7 +201,6 @@ export const apiMsg = {
     search: "搜索调用方",
     rule: "接口规则",
     outcome: "调用结果",
-    outcomes: { success: "成功", error: "错误", denied: "已拒绝", rate_limited: "触发限流" } as Record<string, string>,
     cols: { time: "时间", rule: "接口", caller: "调用方", method: "方法", status: "状态码", elapsed: "耗时", outcome: "结果", actions: "操作" },
     emptyTitle: "近 7 天没有调用记录",
     emptyDesc: "通过接口管理转发的外部和试调请求会按时间记录在此，敏感字段已脱敏。更早的记录在时间筛选里选更长的范围查看。",

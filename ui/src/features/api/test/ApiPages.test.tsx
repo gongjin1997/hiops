@@ -408,3 +408,69 @@ it("监控与调用记录选“今天”按现场时区换算起点、不传 to�
     [null, "2026-12-17T16:00:00.000Z", null],
   ]));
 });
+
+it("调用结果字典区分 fail（失败）与 error（错误）：列表和详情不显示英文，切筛选发精确参数并清游标", async () => {
+  frozen();
+  const failCall = call("cf1", { callerId: "fail-caller", outcome: "fail", status: 502, responseInfo: "HTTP 502" });
+  const errCall = call("ce1", { callerId: "err-caller", outcome: "error", status: 500, responseInfo: "HTTP 500" });
+  const { requests, router } = mount("calls", (url) => {
+    const id = opened()(url);
+    if (id === "cf1") return Response.json(failCall);
+    if (id === "ce1") return Response.json(errCall);
+    const out = url.searchParams.get("outcome");
+    const before = url.searchParams.get("before");
+    if (out === "fail") {
+      return Response.json({
+        items: [before ? call("cf2", { callerId: "fail-page2", outcome: "fail" }) : failCall],
+        total: 2,
+        limit: 50,
+        ...(before ? {} : { next: "nf1" }),
+      });
+    }
+    if (out === "error") {
+      return Response.json({ items: [errCall], total: 1, limit: 50 });
+    }
+    return Response.json({ items: [failCall, errCall], total: 2, limit: 50, next: "n1" });
+  });
+
+  expect(await screen.findByText("fail-caller")).toBeTruthy();
+  const failRow = screen.getByText("fail-caller").closest("tr")!;
+  const errRow = screen.getByText("err-caller").closest("tr")!;
+  expect(within(failRow).getByText("失败")).toBeTruthy();
+  expect(within(failRow).queryByText("fail")).toBeNull();
+  expect(within(errRow).getByText("错误")).toBeTruthy();
+
+  // 打开 fail 记录详情核对中文显示
+  fireEvent.click(within(failRow).getByRole("button", { name: "查看" }));
+  const drawer = await screen.findByRole("dialog");
+  await waitFor(() => expect(within(drawer).getByText("cf1")).toBeTruthy());
+  expect(within(drawer).getByText("失败")).toBeTruthy();
+  expect(within(drawer).queryByText("fail")).toBeNull();
+  fireEvent.click(within(drawer).getByRole("button", { name: "关闭" }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/console/env/a/api/calls"));
+
+  // 先翻到下一页，再切结果筛选为 fail：必须清游标并精确传 outcome=fail
+  page("下一页");
+  await waitFor(() => expect(router.state.location.search).toContain("before=n1"));
+
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: "调用结果" }));
+  fireEvent.click((await screen.findAllByText("失败")).at(-1)!);
+  await waitFor(() => expect(router.state.location.search).toBe("?outcome=fail"));
+  await waitFor(() => expect(screen.queryByText("err-caller")).toBeNull());
+  expect(requests.filter((u) => u.pathname === `${root}/calls`).at(-1)!.searchParams.get("outcome")).toBe("fail");
+  expect(requests.filter((u) => u.pathname === `${root}/calls`).at(-1)!.searchParams.get("before")).toBeNull();
+
+  // 在 outcome=fail 下翻页，保持固定起点与 outcome=fail
+  page("下一页");
+  expect(await screen.findByText("fail-page2")).toBeTruthy();
+  expect(router.state.location.search).toBe(`?outcome=fail&before=nf1&${pinned}`);
+
+  // 再切结果筛选为 error：必须清游标并精确传 outcome=error
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: "调用结果" }));
+  fireEvent.click((await screen.findAllByText("错误")).at(-1)!);
+  await waitFor(() => expect(router.state.location.search).toBe("?outcome=error"));
+  const lastErrReq = requests.filter((u) => u.pathname === `${root}/calls`).at(-1)!;
+  expect(lastErrReq.searchParams.get("outcome")).toBe("error");
+  expect(lastErrReq.searchParams.get("before")).toBeNull();
+  expect(lastErrReq.searchParams.has("offset")).toBe(false);
+});

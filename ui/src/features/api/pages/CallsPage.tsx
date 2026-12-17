@@ -9,16 +9,12 @@ import { CodeViewer } from "@/components/Code/Code";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { useCursorPager, useListState } from "@/lib/list";
 import { isApiError } from "@/lib/request/errors";
-import type { Tone } from "@/lib/status";
 import { useGatewayCall, useGatewayCalls, useGatewayRules, type GatewayCall } from "../api";
-import { CopyText, DataTable, DescriptionList, EmptyState, ErrorState, FormDrawer, Mono, Notice, RowActions, SectionTitle, StatusDot, Time, TIME_WIDTH, TimeRangeFilter, type Column } from "@/foundation";
+import { CopyText, DataTable, DescriptionList, EmptyState, ErrorState, FormDrawer, Mono, Notice, RowActions, SectionTitle, Status, Time, TIME_WIDTH, TimeRangeFilter, type Column } from "@/foundation";
 
 const A = msg.api;
 const C = A.calls;
 const PAGE_SIZE = 50;
-
-const outcomeTone = (o?: string): Tone =>
-  o === "success" ? "success" : o === "rate_limited" ? "warning" : o ? "error" : "neutral";
 
 /** 从列表点开时记下来，关闭时退回列表那一条历史；直接打开的地址关闭时换成列表地址。 */
 interface OpenedFromList { fromList?: boolean }
@@ -88,7 +84,7 @@ export function CallsPage() {
       key: "outcome",
       title: C.cols.outcome,
       width: 112,
-      render: (_, r) => <StatusDot tone={outcomeTone(r.outcome)}>{C.outcomes[r.outcome ?? ""] ?? r.outcome ?? msg.common.empty}</StatusDot>,
+      render: (_, r) => <Status domain="gatewayCall" value={r.outcome} />,
     },
     { key: "ops", title: C.cols.actions, width: 88, render: (_, r) => <RowActions actions={[{ key: "detail", label: A.common.detail, onClick: () => openCall(r) }]} /> },
   ];
@@ -115,7 +111,7 @@ export function CallsPage() {
               label: C.outcome,
               value: outcome,
               onChange: (v) => change({ outcome: v }),
-              options: Object.entries(C.outcomes).map(([value, label]) => ({ value, label })),
+              options: Object.entries(msg.status.gatewayCall).map(([value, label]) => ({ value, label })),
             },
           ],
           filtered,
@@ -157,7 +153,7 @@ function CallDetail({ env, id, ruleNames }: { env: string; id: string; ruleNames
           { label: C.cols.status, value: call.status !== undefined ? <Mono>{call.status}</Mono> : msg.common.empty },
           { label: C.upstreamStatus, value: call.upstreamStatus !== undefined ? <Mono>{call.upstreamStatus}</Mono> : msg.common.empty },
           { label: C.cols.elapsed, value: call.elapsedMs !== undefined ? C.ms(call.elapsedMs) : msg.common.empty },
-          { label: C.cols.outcome, value: <StatusDot tone={outcomeTone(call.outcome)}>{C.outcomes[call.outcome ?? ""] ?? call.outcome ?? msg.common.empty}</StatusDot> },
+          { label: C.cols.outcome, value: <Status domain="gatewayCall" value={call.outcome} /> },
         ]}
       />
       {call.limitUnit && (
