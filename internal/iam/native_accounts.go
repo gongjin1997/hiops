@@ -57,10 +57,25 @@ type nativeAccount struct {
 
 const accountColumns = `id,username,name,is_admin,account_status`
 
-type accountUpdate struct {
-	Name    *string `json:"name"`
-	IsAdmin *bool   `json:"isAdmin"`
-	Enabled *bool   `json:"enabled"`
+// IAMAccountCreateRequest is the request payload for POST /api/v1/accounts.
+type IAMAccountCreateRequest struct {
+	Username string `json:"username" label:"登录名" required:"true" minLength:"2" maxLength:"48" pattern:"^[a-zA-Z0-9][a-zA-Z0-9_.-]{1,47}$"`
+	Name     string `json:"name" label:"姓名" required:"true" minLength:"1" maxLength:"150"`
+	Email    string `json:"email,omitempty" label:"邮箱" maxLength:"254"`
+	IsAdmin  bool   `json:"isAdmin" label:"平台管理员"`
+}
+
+// IAMAccountUpdateRequest is the request payload for PATCH /api/v1/accounts/{account}.
+type IAMAccountUpdateRequest struct {
+	Name    *string `json:"name,omitempty" label:"姓名" minLength:"1" maxLength:"150"`
+	IsAdmin *bool   `json:"isAdmin,omitempty" label:"平台管理员"`
+	Enabled *bool   `json:"enabled,omitempty" label:"是否启用"`
+}
+
+// IAMPasswordChangeRequest is the request payload for POST /api/v1/me/password and POST /api/v1/account/password.
+type IAMPasswordChangeRequest struct {
+	Current string `json:"current" label:"当前密码" required:"true" writeOnly:"true"`
+	New     string `json:"new" label:"新密码" required:"true" minLength:"12" maxLength:"128" writeOnly:"true"`
 }
 
 // accountCredential is returned once when a temporary password is issued (DESIGN.md 5.32、7.17).
@@ -76,10 +91,10 @@ func readAccount(row interface{ Scan(...any) error }) (v nativeAccount, err erro
 	return
 }
 func (s *Service) RegisterNativeAccounts(m *http.ServeMux) {
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/accounts", Permission: perm.PermSystemUserRead, Scope: httpx.ScopePlatform}, s.listNativeAccounts)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/accounts", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform}, s.createNativeAccount)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PATCH", Pattern: "/accounts/{account}", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform}, s.patchNativeAccount)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/accounts/{account}/credential", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform}, s.resetNativeAccount)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/accounts", Permission: perm.PermSystemUserRead, Scope: httpx.ScopePlatform, Summary: "查询平台本地用户账号列表"}, s.listNativeAccounts)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/accounts", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "创建平台本地用户账号并签发临时密码", Request: IAMAccountCreateRequest{}}, s.createNativeAccount)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PATCH", Pattern: "/accounts/{account}", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "更新平台本地用户账号信息或启停状态", Request: IAMAccountUpdateRequest{}}, s.patchNativeAccount)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/accounts/{account}/credential", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "重设平台本地用户临时密码"}, s.resetNativeAccount)
 }
 func (s *Service) AccountAdmin(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool) {
 	if ac, ok := authorizedFromContext(r.Context()); ok && ac.decision.Allowed && ac.scope == httpx.ScopePlatform {
@@ -161,17 +176,23 @@ func (s *Service) createNativeAccount(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var in struct {
-		Username string `json:"username"`
-		Name     string `json:"name"`
-		Email    string `json:"email"`
-		IsAdmin  bool   `json:"isAdmin"`
-	}
+	var in IAMAccountCreateRequest
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
+	var fe httpx.FieldErrors
+	normUser := strings.ToLower(strings.TrimSpace(in.Username))
+	if !usernamePattern.MatchString(normUser) || normUser == "demo" {
+		fe.Add("username", "请输入有效的本地账号（2 至 48 位字母、数字或 _.-）")
+	}
+	if !validLabel(strings.TrimSpace(in.Name)) {
+		fe.Add("name", "请输入有效的姓名")
+	}
 	if len(strings.TrimSpace(in.Email)) > 254 {
-		httpx.Fail(w, 422, "邮箱过长")
+		fe.Add("email", "邮箱过长")
+	}
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	tx, err := s.AccountTransaction(r, actor)
@@ -234,7 +255,7 @@ func retainAccountAdmin(ctx context.Context, tx *sql.Tx, actor string, a nativeA
 	}
 	return err
 }
-func (s *Service) modifyNativeAccount(w http.ResponseWriter, r *http.Request, update *accountUpdate) {
+func (s *Service) modifyNativeAccount(w http.ResponseWriter, r *http.Request, update *IAMAccountUpdateRequest) {
 	actor, ok := s.AccountAdmin(w, r)
 	if !ok {
 		return
@@ -288,7 +309,7 @@ func (s *Service) modifyNativeAccount(w http.ResponseWriter, r *http.Request, up
 	}
 	httpx.WriteJSON(w, 200, result)
 }
-func updateLocalAccount(ctx context.Context, tx *sql.Tx, actor string, a nativeAccount, update *accountUpdate) (nativeAccount, string, error) {
+func updateLocalAccount(ctx context.Context, tx *sql.Tx, actor string, a nativeAccount, update *IAMAccountUpdateRequest) (nativeAccount, string, error) {
 	action := "account.update"
 	var err error
 	if (update.Enabled != nil && !*update.Enabled) || (update.IsAdmin != nil && !(*update.IsAdmin) && a.IsAdmin) {
@@ -326,12 +347,16 @@ func updateLocalAccount(ctx context.Context, tx *sql.Tx, actor string, a nativeA
 	return a, action, err
 }
 func (s *Service) patchNativeAccount(w http.ResponseWriter, r *http.Request) {
-	var in accountUpdate
+	var in IAMAccountUpdateRequest
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
 	if in.Name == nil && in.IsAdmin == nil && in.Enabled == nil {
 		httpx.Fail(w, 422, "缺少变更字段")
+		return
+	}
+	if in.Name != nil && !validLabel(strings.TrimSpace(*in.Name)) {
+		httpx.FailField(w, "name", "姓名不能为空或过长")
 		return
 	}
 	s.modifyNativeAccount(w, r, &in)
@@ -375,12 +400,12 @@ func (s *Service) changePassword(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var in struct{ Current, New string }
+	var in IAMPasswordChangeRequest
 	if !httpx.DecodeLimit(w, r, &in, 16<<10) {
 		return
 	}
 	if !iampassword.ValidPolicy(in.New) || in.Current == in.New {
-		httpx.Fail(w, 422, "新密码须至少 12 位、包含至少三类字符，且不能与当前密码相同")
+		httpx.FailField(w, "new", "新密码须至少 12 位、包含至少三类字符，且不能与当前密码相同")
 		return
 	}
 	if !s.allowPasswordAttempt(r) {

@@ -284,14 +284,24 @@ ON CONFLICT(user_id) DO UPDATE SET secret_ciphertext=EXCLUDED.secret_ciphertext,
 	})
 }
 
+// IAMMFAEnableRequest is the request payload for POST /api/v1/me/mfa/enable.
+type IAMMFAEnableRequest struct {
+	Code string `json:"code" label:"双因素动态验证码" required:"true" minLength:"6" maxLength:"6"`
+}
+
+// IAMMFADisableRequest is the request payload for POST /api/v1/me/mfa/disable.
+type IAMMFADisableRequest struct {
+	Password     string `json:"password,omitempty" label:"当前密码" writeOnly:"true"`
+	Code         string `json:"code,omitempty" label:"双因素动态验证码" maxLength:"16"`
+	RecoveryCode string `json:"recoveryCode,omitempty" label:"双因素恢复码" writeOnly:"true" maxLength:"32"`
+}
+
 func (s Service) HandleEnableMyMFA(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.ActorAuth(w, r)
 	if !ok {
 		return
 	}
-	var in struct {
-		Code string `json:"code"`
-	}
+	var in IAMMFAEnableRequest
 	if !httpx.DecodeLimit(w, r, &in, 4<<10) {
 		return
 	}
@@ -318,7 +328,7 @@ func (s Service) HandleEnableMyMFA(w http.ResponseWriter, r *http.Request) {
 	}
 	matchedStep, valid := verifyTOTPWithStep(string(secretBytes), in.Code, time.Now())
 	if !valid {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "动态验证码无效或已过期")
+		httpx.FailField(w, "code", "动态验证码无效或已过期")
 		return
 	}
 	plainCodes, hashes, err := generateRecoveryCodes()
@@ -362,11 +372,7 @@ func (s Service) HandleDisableMyMFA(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusForbidden, "当前平台策略要求平台管理员必须开启双因素认证")
 		return
 	}
-	var in struct {
-		Password     string `json:"password"`
-		Code         string `json:"code"`
-		RecoveryCode string `json:"recoveryCode"`
-	}
+	var in IAMMFADisableRequest
 	if !httpx.DecodeLimit(w, r, &in, 8<<10) {
 		return
 	}

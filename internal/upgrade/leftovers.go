@@ -15,7 +15,24 @@ import (
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
+	"hiops/internal/openapi"
 )
+
+func init() {
+	openapi.RegisterFragment(openapi.Fragment{
+		Name: "system_upgrade_leftovers",
+		Operations: map[string]openapi.OperationOverride{
+			"POST /system/upgrade-leftovers/{id}/resolve": {
+				RequestBodyOptional: true,
+			},
+		},
+	})
+}
+
+// UpgradeLeftoverResolveRequest is the optional request payload for POST /api/v1/system/upgrade-leftovers/{id}/resolve.
+type UpgradeLeftoverResolveRequest struct {
+	Note string `json:"note,omitempty" label:"处理说明" maxLength:"1000"`
+}
 
 // UpgradeLeftoversSchema extends upgrade_leftovers (created in v143) with category,
 // environment_id, and resolution tracking columns and creates upgrade_migration_checkpoints
@@ -314,12 +331,17 @@ func (a LeftoverAPI) RegisterRoutes(m *http.ServeMux) {
 		Pattern:    "/system/upgrade-leftovers",
 		Permission: perm.PermSystemUpgradeExecute,
 		Scope:      httpx.ScopePlatform,
+		Tag:        "system",
+		Summary:    "获取平台升级遗留事项列表",
 	}, a.handleList)
 	a.RegisterDeclared(m, httpx.RouteSpec{
 		Method:     "POST",
 		Pattern:    "/system/upgrade-leftovers/{id}/resolve",
 		Permission: perm.PermSystemUpgradeExecute,
 		Scope:      httpx.ScopePlatform,
+		Tag:        "system",
+		Summary:    "标记平台升级遗留事项为已处理",
+		Request:    UpgradeLeftoverResolveRequest{},
 	}, a.handleResolve)
 }
 
@@ -332,7 +354,7 @@ func (a LeftoverAPI) handleList(w http.ResponseWriter, r *http.Request) {
 	if raw := strings.TrimSpace(q.Get("before")); raw != "" {
 		v, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || v < 0 {
-			httpx.Fail(w, http.StatusUnprocessableEntity, "游标 before 参数无效")
+			httpx.FailField(w, "before", "游标 before 参数无效")
 			return
 		}
 		before = v
@@ -341,7 +363,7 @@ func (a LeftoverAPI) handleList(w http.ResponseWriter, r *http.Request) {
 	if raw := strings.TrimSpace(q.Get("limit")); raw != "" {
 		v, err := strconv.Atoi(raw)
 		if err != nil || v < 1 || v > 200 {
-			httpx.Fail(w, http.StatusUnprocessableEntity, "limit 参数必须在 1 至 200 之间")
+			httpx.FailField(w, "limit", "limit 参数必须在 1 至 200 之间")
 			return
 		}
 		limit = v
@@ -371,15 +393,17 @@ func (a LeftoverAPI) handleResolve(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "无效的升级遗留记录编号")
 		return
 	}
-	var req struct {
-		Note string `json:"note"`
-	}
+	var req UpgradeLeftoverResolveRequest
 	if r.Body != nil {
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
 		if err := dec.Decode(&req); err != nil && !errors.Is(err, io.EOF) {
 			httpx.Fail(w, http.StatusUnprocessableEntity, "请求体 JSON 无效")
 			return
 		}
+	}
+	if len(strings.TrimSpace(req.Note)) > 1000 {
+		httpx.FailField(w, "note", "处理说明不能超过 1000 字")
+		return
 	}
 	tx, err := a.DB.BeginTx(r.Context(), nil)
 	if err != nil {

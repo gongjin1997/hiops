@@ -16,6 +16,7 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/iam/password"
 	"hiops/internal/iam/perm"
+	"hiops/internal/iam/totp"
 	"hiops/internal/keyring"
 	"hiops/internal/store"
 )
@@ -46,6 +47,16 @@ type AuthSettings struct {
 	MaxConcurrentSessions int  `json:"maxConcurrentSessions"`
 	IdleTimeoutMinutes    int  `json:"idleTimeoutMinutes"`
 	AbsoluteTimeoutHours  int  `json:"absoluteTimeoutHours"`
+}
+
+// IAMAuthSettingsUpdateRequest is the request payload for PUT /api/v1/system/auth/settings.
+type IAMAuthSettingsUpdateRequest struct {
+	EnforceAdminMFA       *bool `json:"enforceAdminMfa,omitempty" label:"强制管理员开启双因素认证"`
+	PasswordExpiryDays    *int  `json:"passwordExpiryDays,omitempty" label:"密码有效期（天）" minimum:"1" maximum:"3650"`
+	PasswordNoticeDays    *int  `json:"passwordNoticeDays,omitempty" label:"密码到期提醒天数" minimum:"0" maximum:"90"`
+	MaxConcurrentSessions *int  `json:"maxConcurrentSessions,omitempty" label:"单人并发会话上限" minimum:"1" maximum:"50"`
+	IdleTimeoutMinutes    *int  `json:"idleTimeoutMinutes,omitempty" label:"会话空闲超时（分钟）" minimum:"1" maximum:"1440"`
+	AbsoluteTimeoutHours  *int  `json:"absoluteTimeoutHours,omitempty" label:"会话绝对有效期（小时）" minimum:"1" maximum:"168"`
 }
 
 func defaultAuthSettings() AuthSettings {
@@ -140,8 +151,17 @@ func clientIP(r *http.Request) string {
 }
 
 func checkPasswordHistoryTx(ctx context.Context, tx *sql.Tx, userID, currentHash, candidate string) error {
+	const reusedMsg = "新密码不能与最近 5 次使用过的密码相同"
+	reusedErr := func() error {
+		return &httpx.ReleaseError{
+			Status:  http.StatusUnprocessableEntity,
+			Code:    httpx.ErrCodeValidationFailed,
+			Message: reusedMsg,
+			Details: map[string]any{"fields": []httpx.FieldError{{Field: "new", Message: reusedMsg}}},
+		}
+	}
 	if currentHash != "" && password.Matches(currentHash, candidate) {
-		return &httpx.ReleaseError{Status: http.StatusUnprocessableEntity, Message: "新密码不能与最近 5 次使用过的密码相同"}
+		return reusedErr()
 	}
 	rows, err := tx.QueryContext(ctx, `
 SELECT password_hash FROM iam_password_history
@@ -156,7 +176,7 @@ WHERE user_id=$1 ORDER BY created_at DESC, id DESC LIMIT $2`, userID, passwordHi
 			return err
 		}
 		if password.Matches(prev, candidate) {
-			return &httpx.ReleaseError{Status: http.StatusUnprocessableEntity, Message: "新密码不能与最近 5 次使用过的密码相同"}
+			return reusedErr()
 		}
 	}
 	return rows.Err()
@@ -355,26 +375,26 @@ func isCSRFExemptPath(p string) bool {
 // /system/auth/settings, and /system/sso* + /sso/*.
 func (s *Service) RegisterAuthSecurity(m *http.ServeMux) {
 	// Self password & sessions
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/me/password", Scope: httpx.ScopeAuthenticated}, s.changePassword)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/me/sessions", Scope: httpx.ScopeAuthenticated}, s.handleListMySessions)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/me/sessions/{session}", Scope: httpx.ScopeAuthenticated}, s.handleRevokeMySession)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/me/password", Scope: httpx.ScopeAuthenticated, Summary: "修改当前用户登录密码", Request: IAMPasswordChangeRequest{}}, s.changePassword)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/me/sessions", Scope: httpx.ScopeAuthenticated, Summary: "查询当前用户的活跃登录会话列表"}, s.handleListMySessions)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/me/sessions/{session}", Scope: httpx.ScopeAuthenticated, Summary: "注销当前用户的指定登录会话"}, s.handleRevokeMySession)
 
 	// Self TOTP MFA
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/me/mfa", Scope: httpx.ScopeAuthenticated}, s.totpService().HandleGetMyMFA)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/me/mfa/setup", Scope: httpx.ScopeAuthenticated}, s.totpService().HandleSetupMyMFA)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/me/mfa/enable", Scope: httpx.ScopeAuthenticated}, s.totpService().HandleEnableMyMFA)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/me/mfa/disable", Scope: httpx.ScopeAuthenticated}, s.totpService().HandleDisableMyMFA)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/me/mfa", Scope: httpx.ScopeAuthenticated, Summary: "查询当前用户双因素认证状态"}, s.totpService().HandleGetMyMFA)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/me/mfa/setup", Scope: httpx.ScopeAuthenticated, Summary: "生成当前用户双因素认证初始密钥"}, s.totpService().HandleSetupMyMFA)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/me/mfa/enable", Scope: httpx.ScopeAuthenticated, Summary: "验证并启用当前用户双因素认证", Request: totp.IAMMFAEnableRequest{}}, s.totpService().HandleEnableMyMFA)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/me/mfa/disable", Scope: httpx.ScopeAuthenticated, Summary: "停用当前用户双因素认证", Request: totp.IAMMFADisableRequest{}}, s.totpService().HandleDisableMyMFA)
 
 	// Admin account unlock, session management, MFA reset
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/accounts/{account}/unlock", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform}, s.handleUnlockAccount)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/accounts/{account}/sessions", Permission: perm.PermSystemUserRead, Scope: httpx.ScopePlatform}, s.handleAdminListSessions)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/accounts/{account}/sessions", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform}, s.handleAdminRevokeAllSessions)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/accounts/{account}/sessions/{session}", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform}, s.handleAdminRevokeSession)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/accounts/{account}/mfa/reset", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform}, s.totpService().HandleAdminResetMFA)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/accounts/{account}/unlock", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "解除指定本地用户账号登录锁定"}, s.handleUnlockAccount)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/accounts/{account}/sessions", Permission: perm.PermSystemUserRead, Scope: httpx.ScopePlatform, Summary: "查询指定用户的活跃登录会话列表"}, s.handleAdminListSessions)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/accounts/{account}/sessions", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "强制注销指定用户的全部登录会话"}, s.handleAdminRevokeAllSessions)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/accounts/{account}/sessions/{session}", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "强制注销指定用户的单个登录会话"}, s.handleAdminRevokeSession)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/accounts/{account}/mfa/reset", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "管理员重置指定用户双因素认证并注销其会话"}, s.totpService().HandleAdminResetMFA)
 
 	// Platform authentication policy settings
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/auth/settings", Permission: perm.PermSystemUserRead, Scope: httpx.ScopePlatform}, s.handleGetAuthSettings)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/auth/settings", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform}, s.handleUpdateAuthSettings)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/auth/settings", Permission: perm.PermSystemUserRead, Scope: httpx.ScopePlatform, Summary: "查询平台认证与会话安全策略"}, s.handleGetAuthSettings)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/auth/settings", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "更新平台认证与会话安全策略", Request: IAMAuthSettingsUpdateRequest{}}, s.handleUpdateAuthSettings)
 
 	// Optional SSO (OIDC & LDAP)
 	s.ssoService().RegisterRoutes(m)
@@ -534,54 +554,52 @@ func (s *Service) handleUpdateAuthSettings(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	cur := s.loadAuthSettings(r.Context(), s.DB)
-	var in struct {
-		EnforceAdminMFA       *bool `json:"enforceAdminMfa"`
-		PasswordExpiryDays    *int  `json:"passwordExpiryDays"`
-		PasswordNoticeDays    *int  `json:"passwordNoticeDays"`
-		MaxConcurrentSessions *int  `json:"maxConcurrentSessions"`
-		IdleTimeoutMinutes    *int  `json:"idleTimeoutMinutes"`
-		AbsoluteTimeoutHours  *int  `json:"absoluteTimeoutHours"`
-	}
+	var in IAMAuthSettingsUpdateRequest
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
+	var fe httpx.FieldErrors
 	if in.EnforceAdminMFA != nil {
 		cur.EnforceAdminMFA = *in.EnforceAdminMFA
 	}
 	if in.PasswordExpiryDays != nil {
 		if *in.PasswordExpiryDays < 1 || *in.PasswordExpiryDays > 3650 {
-			httpx.Fail(w, http.StatusUnprocessableEntity, "密码有效期须为 1 至 3650 天")
-			return
+			fe.Add("passwordExpiryDays", "密码有效期须为 1 至 3650 天")
+		} else {
+			cur.PasswordExpiryDays = *in.PasswordExpiryDays
 		}
-		cur.PasswordExpiryDays = *in.PasswordExpiryDays
 	}
 	if in.PasswordNoticeDays != nil {
 		if *in.PasswordNoticeDays < 0 || *in.PasswordNoticeDays > 90 {
-			httpx.Fail(w, http.StatusUnprocessableEntity, "密码到期提醒天数须为 0 至 90 天")
-			return
+			fe.Add("passwordNoticeDays", "密码到期提醒天数须为 0 至 90 天")
+		} else {
+			cur.PasswordNoticeDays = *in.PasswordNoticeDays
 		}
-		cur.PasswordNoticeDays = *in.PasswordNoticeDays
 	}
 	if in.MaxConcurrentSessions != nil {
 		if *in.MaxConcurrentSessions < 1 || *in.MaxConcurrentSessions > 50 {
-			httpx.Fail(w, http.StatusUnprocessableEntity, "单人并发会话上限须为 1 至 50")
-			return
+			fe.Add("maxConcurrentSessions", "单人并发会话上限须为 1 至 50")
+		} else {
+			cur.MaxConcurrentSessions = *in.MaxConcurrentSessions
 		}
-		cur.MaxConcurrentSessions = *in.MaxConcurrentSessions
 	}
 	if in.IdleTimeoutMinutes != nil {
 		if *in.IdleTimeoutMinutes < 1 || *in.IdleTimeoutMinutes > 1440 {
-			httpx.Fail(w, http.StatusUnprocessableEntity, "会话空闲超时须为 1 至 1440 分钟")
-			return
+			fe.Add("idleTimeoutMinutes", "会话空闲超时须为 1 至 1440 分钟")
+		} else {
+			cur.IdleTimeoutMinutes = *in.IdleTimeoutMinutes
 		}
-		cur.IdleTimeoutMinutes = *in.IdleTimeoutMinutes
 	}
 	if in.AbsoluteTimeoutHours != nil {
 		if *in.AbsoluteTimeoutHours < 1 || *in.AbsoluteTimeoutHours > 168 {
-			httpx.Fail(w, http.StatusUnprocessableEntity, "会话绝对有效期须为 1 至 168 小时")
-			return
+			fe.Add("absoluteTimeoutHours", "会话绝对有效期须为 1 至 168 小时")
+		} else {
+			cur.AbsoluteTimeoutHours = *in.AbsoluteTimeoutHours
 		}
-		cur.AbsoluteTimeoutHours = *in.AbsoluteTimeoutHours
+	}
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
+		return
 	}
 	tx, err := s.DB.BeginTx(r.Context(), nil)
 	if err != nil {

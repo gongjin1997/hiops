@@ -3,6 +3,7 @@ package menu
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net/http"
 	"slices"
 	"sort"
@@ -353,6 +354,19 @@ func (s NavService) HandleListSystemMenus(w http.ResponseWriter, r *http.Request
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": out})
 }
 
+// IAMMenuSettingItemInput describes one editable menu presentation item in PUT /api/v1/system/menus.
+type IAMMenuSettingItemInput struct {
+	Key         string `json:"key" label:"菜单标识" required:"true"`
+	DisplayName string `json:"displayName" label:"显示名称" maxLength:"16"`
+	Enabled     *bool  `json:"enabled" label:"是否启用"`
+	ShowOrder   int    `json:"showOrder" label:"展示顺序"`
+}
+
+// IAMMenuSettingsUpdateRequest is the request payload for PUT /api/v1/system/menus.
+type IAMMenuSettingsUpdateRequest struct {
+	Items []IAMMenuSettingItemInput `json:"items" label:"菜单设置列表" required:"true"`
+}
+
 func (s NavService) HandleUpdateSystemMenus(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.ActorAuth(w, r)
 	if !ok {
@@ -360,24 +374,36 @@ func (s NavService) HandleUpdateSystemMenus(w http.ResponseWriter, r *http.Reque
 	}
 	// Strict JSON decoding (DisallowUnknownFields): ONLY key, displayName, enabled, showOrder are accepted.
 	// Visibility/permission fields are rejected (ISS-18, 方案 7.5).
-	var req struct {
-		Items []struct {
-			Key         string `json:"key"`
-			DisplayName string `json:"displayName"`
-			Enabled     *bool  `json:"enabled"`
-			ShowOrder   int    `json:"showOrder"`
-		} `json:"items"`
-	}
+	var req IAMMenuSettingsUpdateRequest
 	if !httpx.Decode(w, r, &req) {
 		return
 	}
 	if len(req.Items) == 0 || len(req.Items) > 100 {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "菜单设置条目数量无效")
+		httpx.FailField(w, "items", "菜单设置条目数量无效")
 		return
 	}
 	validKeys := map[string]NavigationItemDef{}
 	for _, d := range CanonicalNavigationDefs() {
 		validKeys[d.Key] = d
+	}
+	var fe httpx.FieldErrors
+	for i, item := range req.Items {
+		def, exists := validKeys[item.Key]
+		if !exists {
+			fe.Add(fmt.Sprintf("items[%d].key", i), "未知的菜单标识："+item.Key)
+			continue
+		}
+		displayName := strings.TrimSpace(item.DisplayName)
+		if displayName == "" {
+			displayName = def.DefaultName
+		}
+		if len([]rune(displayName)) > 16 {
+			fe.Add(fmt.Sprintf("items[%d].displayName", i), "菜单显示名称过长")
+		}
+	}
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
+		return
 	}
 	tx, err := s.DB.BeginTx(r.Context(), nil)
 	if err != nil {
@@ -386,18 +412,10 @@ func (s NavService) HandleUpdateSystemMenus(w http.ResponseWriter, r *http.Reque
 	}
 	defer tx.Rollback()
 	for _, item := range req.Items {
-		def, exists := validKeys[item.Key]
-		if !exists {
-			httpx.Fail(w, http.StatusUnprocessableEntity, "未知的菜单标识："+item.Key)
-			return
-		}
+		def := validKeys[item.Key]
 		displayName := strings.TrimSpace(item.DisplayName)
 		if displayName == "" {
 			displayName = def.DefaultName
-		}
-		if len([]rune(displayName)) > 16 {
-			httpx.Fail(w, http.StatusUnprocessableEntity, "菜单显示名称过长")
-			return
 		}
 		enabled := true
 		if item.Enabled != nil {

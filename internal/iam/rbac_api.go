@@ -7,6 +7,7 @@ import (
 
 	"github.com/lib/pq"
 	"hiops/internal/httpx"
+	"hiops/internal/iam/menu"
 	"hiops/internal/iam/perm"
 )
 
@@ -66,9 +67,11 @@ func (s *Service) RegisterRBAC(m *http.ServeMux) {
 	// Self endpoints (authenticated)
 	s.registerDeclared(m, httpx.RouteSpec{
 		Method: "GET", Pattern: "/me", Scope: httpx.ScopeAuthenticated,
+		Summary: "查询当前登录用户信息、权限与安全状态",
 	}, s.handleMeProfile)
 	s.registerDeclared(m, httpx.RouteSpec{
 		Method: "GET", Pattern: "/me/navigation", Scope: httpx.ScopeAuthenticated,
+		Summary: "查询当前用户可见导航菜单与有效权限",
 	}, s.navService().HandleMeNavigation)
 	s.registerDeclared(m, httpx.RouteSpec{
 		Method: "GET", Pattern: "/me/permissions", Scope: httpx.ScopeAuthenticated,
@@ -78,17 +81,22 @@ func (s *Service) RegisterRBAC(m *http.ServeMux) {
 	// Permission catalog & built-in roles (read-only per Z7; custom roles/groups/bindings/policies removed)
 	s.registerDeclared(m, httpx.RouteSpec{
 		Method: "GET", Pattern: "/system/permissions", Permission: perm.PermSystemRoleRead, Scope: httpx.ScopePlatform,
+		Summary: "查询平台全部内置权限项目录",
 	}, s.handleListPermissions)
 	s.registerDeclared(m, httpx.RouteSpec{
 		Method: "GET", Pattern: "/system/roles", Permission: perm.PermSystemRoleRead, Scope: httpx.ScopePlatform,
+		Summary: "查询平台内置角色列表",
 	}, s.handleListRoles)
 
 	// Menu presentation management (order / enabled / displayName ONLY, no visibility, ISS-18)
 	s.registerDeclared(m, httpx.RouteSpec{
 		Method: "GET", Pattern: "/system/menus", Permission: perm.PermSystemMenuWrite, AnyOf: []string{perm.PermSystemEnvironmentRead}, Scope: httpx.ScopePlatform,
+		Summary: "查询平台菜单展示配置列表",
 	}, s.navService().HandleListSystemMenus)
 	s.registerDeclared(m, httpx.RouteSpec{
 		Method: "PUT", Pattern: "/system/menus", Permission: perm.PermSystemMenuWrite, Scope: httpx.ScopePlatform,
+		Summary: "批量更新平台菜单展示配置",
+		Request: menu.IAMMenuSettingsUpdateRequest{},
 	}, s.navService().HandleUpdateSystemMenus)
 }
 

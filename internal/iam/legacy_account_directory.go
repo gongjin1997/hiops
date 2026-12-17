@@ -177,7 +177,7 @@ func (s *Service) changeDirectoryAccount(tx *sql.Tx, r *http.Request, actor http
 		if username != "" && username != a.Username {
 			return nil, &httpx.ReleaseError{Status: 422, Message: "登录名不可修改"}
 		}
-		update := &accountUpdate{}
+		update := &IAMAccountUpdateRequest{}
 		if r.Method == "DELETE" {
 			enabled := false
 			update.Enabled = &enabled

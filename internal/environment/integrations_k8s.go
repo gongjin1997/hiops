@@ -306,14 +306,14 @@ func ResolveK8sCluster(ctx context.Context, db *sql.DB, credKey, envID string) (
 	// If imageRegistryHost is unset on the cluster, fall back to env/platform OCI registry host.
 	if resolved.ImageRegistryHost == "" {
 		if regRow, rok, _ := loadIntegrationRow(ctx, db, env, IntegrationKindOCIRegistry); rok && regRow.enabled {
-			var rc registryConfiguration
+			var rc EnvRegistryConfiguration
 			if json.Unmarshal(regRow.configRaw, &rc) == nil && strings.TrimSpace(rc.URL) != "" {
 				resolved.ImageRegistryHost = normalizeRegistryHost(rc.URL, rc.Namespace)
 			}
 		}
 		if resolved.ImageRegistryHost == "" {
 			if regRow, rok, _ := loadIntegrationRow(ctx, db, IntegrationScopePlatform, IntegrationKindOCIRegistry); rok && regRow.enabled {
-				var rc registryConfiguration
+				var rc EnvRegistryConfiguration
 				if json.Unmarshal(regRow.configRaw, &rc) == nil && strings.TrimSpace(rc.URL) != "" {
 					resolved.ImageRegistryHost = normalizeRegistryHost(rc.URL, rc.Namespace)
 				}

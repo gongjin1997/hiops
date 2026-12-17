@@ -27,8 +27,22 @@ import (
 	"hiops/internal/iam/perm"
 	"hiops/internal/keyring"
 	"hiops/internal/objectstore"
+	"hiops/internal/openapi"
 	"hiops/internal/outbound"
 )
+
+func init() {
+	schemas := map[string]any{}
+	openapi.ReflectSchema(EnvIntegrationWriteRequest{}, schemas)
+	openapi.RegisterFragment(openapi.Fragment{
+		Name:    "environment_integration_requests",
+		Schemas: schemas,
+		Operations: map[string]openapi.OperationOverride{
+			"PUT /system/integrations/{kind}":                 {RequestSchema: "EnvIntegrationWriteRequest"},
+			"PUT /environments/{project}/integrations/{kind}": {RequestSchema: "EnvIntegrationWriteRequest"},
+		},
+	})
+}
 
 const (
 	IntegrationScopePlatform = "platform"
@@ -123,10 +137,12 @@ type integrationRow struct {
 	updatedAt       time.Time
 }
 
-type integrationWriteInput struct {
-	Enabled     *bool          `json:"enabled"`
-	Config      map[string]any `json:"config"`
-	Credentials map[string]any `json:"credentials"`
+// EnvIntegrationWriteRequest is the request payload for PUT /api/v1/system/integrations/{kind}
+// and PUT /api/v1/environments/{project}/integrations/{kind}.
+type EnvIntegrationWriteRequest struct {
+	Enabled     *bool          `json:"enabled,omitempty" label:"是否启用"`
+	Config      map[string]any `json:"config,omitempty" label:"集成连接配置"`
+	Credentials map[string]any `json:"credentials,omitempty" label:"集成认证凭据" writeOnly:"true"`
 }
 
 type objectStoreIntegrationConfig struct {
@@ -190,18 +206,18 @@ func (s *Service) registerIntegrationCRUD(m *http.ServeMux) {
 	api.Register(func(spec httpx.RouteSpec, h http.HandlerFunc) { s.registerDeclared(m, spec, h) })
 
 	// Platform-level default integrations (系统管理 › 集成配置).
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/integrations", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.listPlatformIntegrations)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/integrations/{kind}", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.getPlatformIntegration)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/integrations/{kind}", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform}, s.putPlatformIntegration)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/system/integrations/{kind}", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform}, s.deletePlatformIntegration)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/system/integrations/{kind}/test", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform}, s.testPlatformIntegration)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/integrations", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform, Summary: "查询平台级默认集成配置列表"}, s.listPlatformIntegrations)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/integrations/{kind}", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform, Summary: "查询指定类型的平台级默认集成配置"}, s.getPlatformIntegration)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/integrations/{kind}", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform, Summary: "保存指定类型的平台级默认集成配置", Request: EnvIntegrationWriteRequest{}}, s.putPlatformIntegration)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/system/integrations/{kind}", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform, Summary: "删除指定类型的平台级默认集成配置"}, s.deletePlatformIntegration)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/system/integrations/{kind}/test", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform, Summary: "测试已保存的平台级默认集成连接"}, s.testPlatformIntegration)
 
 	// Per-environment integration overrides (环境管理 › 资源).
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/integrations", Permission: perm.PermEnvSettingsRead, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listEnvIntegrations)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/integrations/{kind}", Permission: perm.PermEnvSettingsRead, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.getEnvIntegration)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{project}/integrations/{kind}", Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.putEnvIntegration)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/integrations/{kind}", Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.deleteEnvIntegration)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/integrations/{kind}/test", Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.testEnvIntegration)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/integrations", Permission: perm.PermEnvSettingsRead, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询当前环境的集成配置列表"}, s.listEnvIntegrations)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/integrations/{kind}", Permission: perm.PermEnvSettingsRead, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询当前环境指定类型的集成配置"}, s.getEnvIntegration)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{project}/integrations/{kind}", Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "保存当前环境指定类型的集成配置", Request: EnvIntegrationWriteRequest{}}, s.putEnvIntegration)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/integrations/{kind}", Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "删除当前环境指定类型的集成配置"}, s.deleteEnvIntegration)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/integrations/{kind}/test", Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "测试当前环境已保存的集成连接"}, s.testEnvIntegration)
 }
 
 func (s *Service) credentialKey() string {
@@ -342,7 +358,7 @@ func integrationConfigNonEmpty(kind string, raw []byte) bool {
 		var c objectStoreIntegrationConfig
 		return json.Unmarshal(raw, &c) == nil && strings.TrimSpace(c.Endpoint) != "" && strings.TrimSpace(c.Bucket) != ""
 	case IntegrationKindOCIRegistry:
-		var c registryConfiguration
+		var c EnvRegistryConfiguration
 		return json.Unmarshal(raw, &c) == nil && strings.TrimSpace(c.URL) != ""
 	case IntegrationKindDeliveryStorage:
 		var c deliveryStorageIntegrationConfig
@@ -517,7 +533,7 @@ func (s *Service) serveIntegrationPut(w http.ResponseWriter, r *http.Request, ac
 		httpx.Fail(w, 422, "容器集群只按环境登记，不支持平台级配置")
 		return
 	}
-	var in integrationWriteInput
+	var in EnvIntegrationWriteRequest
 	if !httpx.DecodeLimit(w, r, &in, 128<<10) {
 		return
 	}
@@ -887,7 +903,7 @@ func validateOCIRegistryIntegration(
 	if err != nil {
 		return nil, nil, errors.New("镜像仓库配置格式无效")
 	}
-	var cfg registryConfiguration
+	var cfg EnvRegistryConfiguration
 	if err := json.Unmarshal(b, &cfg); err != nil {
 		return nil, nil, errors.New("镜像仓库配置格式无效")
 	}
@@ -932,7 +948,7 @@ func validateOCIRegistryIntegration(
 		sealed = nil
 	} else if rawCreds != nil {
 		cb, _ := json.Marshal(rawCreds)
-		var sec registrySecret
+		var sec EnvRegistryCredentialsInput
 		if err := json.Unmarshal(cb, &sec); err != nil {
 			return nil, nil, errors.New("镜像仓库凭据格式无效")
 		}
@@ -945,7 +961,7 @@ func validateOCIRegistryIntegration(
 			return nil, nil, errors.New("凭据加密密钥未配置，无法保存镜像仓库凭据")
 		}
 	} else if hasExisting && len(existingSecret) > 0 {
-		var oldCfg registryConfiguration
+		var oldCfg EnvRegistryConfiguration
 		_ = json.Unmarshal(existingConfig, &oldCfg)
 		if strings.TrimRight(strings.TrimSpace(oldCfg.URL), "/") != strings.TrimRight(cfg.URL, "/") ||
 			strings.TrimRight(strings.TrimSpace(oldCfg.TokenRealm), "/") != strings.TrimRight(cfg.TokenRealm, "/") ||
@@ -1074,7 +1090,7 @@ func (s *Service) runIntegrationProbe(ctx context.Context, row integrationRow) e
 		}
 		return st.Probe(ctx)
 	case IntegrationKindOCIRegistry:
-		var cfg registryConfiguration
+		var cfg EnvRegistryConfiguration
 		if err := json.Unmarshal(row.configRaw, &cfg); err != nil {
 			return errors.New("镜像仓库配置损坏")
 		}
@@ -1249,15 +1265,15 @@ func ResolveOCIRegistry(ctx context.Context, db IntegrationQuerier, credKey, env
 	if err != nil || !found || !row.enabled {
 		return wire.EnvironmentRegistry{}, RegistrySettingsView{}, false
 	}
-	var cfg registryConfiguration
+	var cfg EnvRegistryConfiguration
 	if err := json.Unmarshal(row.configRaw, &cfg); err != nil || strings.TrimSpace(cfg.URL) == "" {
 		return wire.EnvironmentRegistry{}, RegistrySettingsView{}, false
 	}
 	target := wire.RegistryTarget{URL: cfg.URL, Namespace: cfg.Namespace}
 	view := RegistrySettingsView{
-		registryConfiguration: cfg,
-		HasCredentials:        len(row.secretEnc) > 0,
-		Source:                source,
+		EnvRegistryConfiguration: cfg,
+		HasCredentials:           len(row.secretEnc) > 0,
+		Source:                   source,
 	}
 	envReg := wire.EnvironmentRegistry{
 		Target:            target,
@@ -1380,7 +1396,7 @@ func PlatformRegisteredEndpoints(ctx context.Context, db *sql.DB, purpose string
 	case "oci_registry":
 		row, ok, err := loadIntegrationRow(ctx, db, IntegrationScopePlatform, IntegrationKindOCIRegistry)
 		if err == nil && ok && row.enabled {
-			var cfg registryConfiguration
+			var cfg EnvRegistryConfiguration
 			if json.Unmarshal(row.configRaw, &cfg) == nil {
 				if strings.TrimSpace(cfg.URL) != "" {
 					out = append(out, strings.TrimSpace(cfg.URL))

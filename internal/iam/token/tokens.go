@@ -56,7 +56,7 @@ func clientIP(r *http.Request) string {
 	return strings.TrimSpace(r.RemoteAddr)
 }
 
-type TokenCreateInput = tokenCreateInput
+type TokenCreateInput = IAMTokenCreateRequest
 type BearerTokenIdentity = bearerTokenIdentity
 
 func ParseTokenExpiry(in TokenCreateInput, now time.Time) (time.Time, string) {
@@ -234,24 +234,25 @@ WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at > clock_timestamp()`, 
 // RegisterTokens mounts PAT and platform token administration endpoints (Z7: service accounts hidden / 404).
 func (s Service) RegisterTokens(m *http.ServeMux) {
 	// Personal access tokens (PAT)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/me/tokens", Scope: httpx.ScopeAuthenticated}, s.handleListMyTokens)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/me/tokens", Scope: httpx.ScopeAuthenticated}, s.handleCreateMyToken)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/me/tokens/{token}", Scope: httpx.ScopeAuthenticated}, s.handleRevokeMyToken)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/me/tokens", Scope: httpx.ScopeAuthenticated, Summary: "查询当前用户的个人访问令牌列表"}, s.handleListMyTokens)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/me/tokens", Scope: httpx.ScopeAuthenticated, Summary: "创建当前用户的个人访问令牌", Request: IAMTokenCreateRequest{}}, s.handleCreateMyToken)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/me/tokens/{token}", Scope: httpx.ScopeAuthenticated, Summary: "吊销当前用户的指定个人访问令牌"}, s.handleRevokeMyToken)
 
 	// Platform token administration
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/tokens", Permission: perm.PermSystemUserRead, Scope: httpx.ScopePlatform}, s.handleListAllTokens)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/system/tokens/{token}", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform}, s.handleAdminRevokeToken)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/tokens", Permission: perm.PermSystemUserRead, Scope: httpx.ScopePlatform, Summary: "查询全平台访问令牌列表"}, s.handleListAllTokens)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/system/tokens/{token}", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "管理员吊销指定访问令牌"}, s.handleAdminRevokeToken)
 }
 
-type tokenCreateInput struct {
-	Name             string   `json:"name"`
-	ExpiresInDays    int      `json:"expiresInDays"`
-	ExpiresAt        string   `json:"expiresAt"`
-	ScopeEnvs        []string `json:"scopeEnvs"`
-	ScopePermissions []string `json:"scopePermissions"`
+// IAMTokenCreateRequest is the request payload for POST /api/v1/me/tokens.
+type IAMTokenCreateRequest struct {
+	Name             string   `json:"name" label:"令牌名称" required:"true" minLength:"1" maxLength:"150"`
+	ExpiresInDays    int      `json:"expiresInDays,omitempty" label:"有效天数" minimum:"1" maximum:"365"`
+	ExpiresAt        string   `json:"expiresAt,omitempty" label:"过期时间（RFC3339）"`
+	ScopeEnvs        []string `json:"scopeEnvs,omitempty" label:"限定环境列表"`
+	ScopePermissions []string `json:"scopePermissions,omitempty" label:"限定权限列表"`
 }
 
-func parseTokenExpiry(in tokenCreateInput, now time.Time) (time.Time, string) {
+func parseTokenExpiry(in IAMTokenCreateRequest, now time.Time) (time.Time, string) {
 	maxExpiry := now.Add(time.Duration(maxTokenLifetimeDays) * 24 * time.Hour)
 	if strings.TrimSpace(in.ExpiresAt) != "" {
 		t, err := time.Parse(time.RFC3339, strings.TrimSpace(in.ExpiresAt))
@@ -296,18 +297,25 @@ func (s Service) handleCreateMyToken(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusForbidden, "服务账号不能创建个人访问令牌")
 		return
 	}
-	var in tokenCreateInput
+	var in IAMTokenCreateRequest
 	if !decodeLimit(w, r, &in, 32<<10) {
 		return
 	}
 	in.Name = strings.TrimSpace(in.Name)
+	var fe httpx.FieldErrors
 	if !validLabel(in.Name) {
-		fail(w, http.StatusUnprocessableEntity, "令牌名称无效")
-		return
+		fe.Add("name", "令牌名称无效")
 	}
 	expiresAt, errMsg := parseTokenExpiry(in, time.Now())
 	if errMsg != "" {
-		fail(w, http.StatusUnprocessableEntity, errMsg)
+		if strings.TrimSpace(in.ExpiresAt) != "" {
+			fe.Add("expiresAt", errMsg)
+		} else {
+			fe.Add("expiresInDays", errMsg)
+		}
+	}
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	// 任务书 2.2 / Z3：个人令牌继承本人权限，不再单独收窄环境或权限范围。

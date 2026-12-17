@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -50,24 +51,36 @@ type SecuritySettingsView struct {
 
 // SecuritySettingsInput is the request payload for PUT /api/v1/system/settings/security.
 type SecuritySettingsInput struct {
-	OutboundStrict     *bool    `json:"outboundStrict"`
-	OutboundAllowlist  []string `json:"outboundAllowlist"`
-	AllowlistText      *string  `json:"allowlistText,omitempty"`
-	SensitiveWords     []string `json:"sensitiveWords"`
-	SensitiveWordsText *string  `json:"sensitiveWordsText,omitempty"`
-	AuditRetentionDays *int     `json:"auditRetentionDays,omitempty"`
+	OutboundStrict     *bool    `json:"outboundStrict" label:"严格模式（仅允许白名单外链）"`
+	OutboundAllowlist  []string `json:"outboundAllowlist" label:"允许外链白名单"`
+	AllowlistText      *string  `json:"allowlistText,omitempty" label:"外链白名单文本"`
+	SensitiveWords     []string `json:"sensitiveWords" label:"日志脱敏关键词列表"`
+	SensitiveWordsText *string  `json:"sensitiveWordsText,omitempty" label:"日志脱敏关键词文本"`
+	AuditRetentionDays *int     `json:"auditRetentionDays,omitempty" label:"审计日志保留天数" minimum:"180" maximum:"36500"`
+}
+
+// EnvRetentionSettingsInput is the partial-update request payload for PUT /api/v1/system/settings/retention.
+type EnvRetentionSettingsInput struct {
+	AuditRetentionDays       *int `json:"auditRetentionDays,omitempty" label:"审计日志保留天数" minimum:"180" maximum:"36500"`
+	ExecutionLogDays         *int `json:"executionLogDays,omitempty" label:"执行日志保留天数" minimum:"1" maximum:"36500"`
+	GatewayCallDays          *int `json:"gatewayCallDays,omitempty" label:"接口调用记录保留天数" minimum:"1" maximum:"36500"`
+	CheckRunDays             *int `json:"checkRunDays,omitempty" label:"服务检查运行记录保留天数" minimum:"1" maximum:"36500"`
+	WebhookDeliveryDays      *int `json:"webhookDeliveryDays,omitempty" label:"审批 Webhook 投递记录保留天数" minimum:"1" maximum:"36500"`
+	InventorySnapshotDays    *int `json:"inventorySnapshotDays,omitempty" label:"资产采集快照保留天数" minimum:"1" maximum:"36500"`
+	ManualUploadTimeoutHours *int `json:"manualUploadTimeoutHours,omitempty" label:"手工上传未完成分片超时（小时）" minimum:"1" maximum:"8760"`
+	NotificationDays         *int `json:"notificationDays,omitempty" label:"站内通知保留天数" minimum:"1" maximum:"36500"`
 }
 
 func (s *Service) registerSystemSettings(m *http.ServeMux) {
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.readAllSystemSettings)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings/security", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.readSecuritySettings)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/settings/security", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform}, s.updateSecuritySettings)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings/salt", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.readSaltSettings)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/settings/salt", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform}, s.updateSaltSettings)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings/runtime", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.readRuntimeSettings)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/settings/runtime", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform}, s.updateRuntimeSettings)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings/retention", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.readRetentionSettings)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/settings/retention", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform}, s.updateRetentionSettings)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform, Summary: "获取平台全部系统设置"}, s.readAllSystemSettings)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings/security", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform, Summary: "获取平台安全设置"}, s.readSecuritySettings)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/settings/security", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform, Summary: "保存平台安全设置", Request: SecuritySettingsInput{}}, s.updateSecuritySettings)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings/salt", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform, Summary: "获取平台 Salt 执行设置"}, s.readSaltSettings)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/settings/salt", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform, Summary: "保存平台 Salt 执行设置", Request: SaltSettingsInput{}}, s.updateSaltSettings)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings/runtime", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform, Summary: "获取平台运行参数设置"}, s.readRuntimeSettings)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/settings/runtime", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform, Summary: "保存平台运行参数设置", Request: RuntimeSettingsInput{}}, s.updateRuntimeSettings)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings/retention", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform, Summary: "获取平台数据保留策略设置"}, s.readRetentionSettings)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/settings/retention", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform, Summary: "保存平台数据保留策略设置", Request: EnvRetentionSettingsInput{}}, s.updateRetentionSettings)
 	s.registerSiteSettingsRoutes(m)
 }
 
@@ -378,6 +391,69 @@ func (s *Service) updateSecuritySettings(w http.ResponseWriter, r *http.Request)
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
+	var fe httpx.FieldErrors
+	var parsedAllowlist []string
+	hasAllowlistUpdate := false
+	if in.AllowlistText != nil {
+		parsed, err := outbound.ParseOutboundAllowlist(*in.AllowlistText)
+		if err != nil {
+			fe.Add("allowlistText", err.Error())
+		} else {
+			parsedAllowlist = parsed
+			hasAllowlistUpdate = true
+		}
+	} else if in.OutboundAllowlist != nil {
+		clean := make([]string, 0, len(in.OutboundAllowlist))
+		seen := make(map[string]bool, len(in.OutboundAllowlist))
+		valid := true
+		for _, item := range in.OutboundAllowlist {
+			trimmed := strings.TrimSpace(item)
+			if trimmed == "" {
+				continue
+			}
+			if err := outbound.ValidateOutboundAllowlistEntry(trimmed); err != nil {
+				fe.Add("outboundAllowlist", err.Error())
+				valid = false
+				break
+			}
+			if !seen[trimmed] {
+				seen[trimmed] = true
+				clean = append(clean, trimmed)
+			}
+		}
+		if valid {
+			parsedAllowlist = clean
+			hasAllowlistUpdate = true
+		}
+	}
+	var parsedSensitiveWords []string
+	hasSensitiveWordsUpdate := false
+	sensitiveField := "sensitiveWords"
+	if in.SensitiveWordsText != nil {
+		sensitiveField = "sensitiveWordsText"
+		parsedSensitiveWords = normalizeKeywordList(strings.Split(*in.SensitiveWordsText, ","), false)
+		hasSensitiveWordsUpdate = true
+	} else if in.SensitiveWords != nil {
+		parsedSensitiveWords = normalizeKeywordList(in.SensitiveWords, false)
+		hasSensitiveWordsUpdate = true
+	}
+	if hasSensitiveWordsUpdate {
+		for _, wItem := range parsedSensitiveWords {
+			if len(wItem) > 64 {
+				fe.Add(sensitiveField, "单条日志脱敏词长度不能超过 64 个字符")
+				break
+			}
+		}
+	}
+	if in.AuditRetentionDays != nil {
+		if err := auditpkg.ValidateAuditRetentionDays(*in.AuditRetentionDays); err != nil {
+			fe.Add("auditRetentionDays", err.Error())
+		}
+	}
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
+		return
+	}
 	cur, err := s.loadSecuritySettingsView(r.Context())
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -388,47 +464,22 @@ func (s *Service) updateSecuritySettings(w http.ResponseWriter, r *http.Request)
 		strict = *in.OutboundStrict
 	}
 	allowlist := cur.OutboundAllowlist
-	if in.AllowlistText != nil {
-		parsed, err := outbound.ParseOutboundAllowlist(*in.AllowlistText)
-		if err != nil {
-			httpx.Fail(w, 422, err.Error())
-			return
-		}
-		allowlist = parsed
-	} else if in.OutboundAllowlist != nil {
-		clean := make([]string, 0, len(in.OutboundAllowlist))
-		seen := make(map[string]bool, len(in.OutboundAllowlist))
-		for _, item := range in.OutboundAllowlist {
-			trimmed := strings.TrimSpace(item)
-			if trimmed == "" {
-				continue
-			}
-			if err := outbound.ValidateOutboundAllowlistEntry(trimmed); err != nil {
-				httpx.Fail(w, 422, err.Error())
-				return
-			}
-			if !seen[trimmed] {
-				seen[trimmed] = true
-				clean = append(clean, trimmed)
-			}
-		}
-		allowlist = clean
+	if hasAllowlistUpdate {
+		allowlist = parsedAllowlist
 	}
 	if allowlist == nil {
 		allowlist = []string{}
 	}
 	sensitiveWords := cur.SensitiveWords
-	if in.SensitiveWordsText != nil {
-		sensitiveWords = normalizeKeywordList(strings.Split(*in.SensitiveWordsText, ","), false)
-	} else if in.SensitiveWords != nil {
-		sensitiveWords = normalizeKeywordList(in.SensitiveWords, false)
+	if hasSensitiveWordsUpdate {
+		sensitiveWords = parsedSensitiveWords
 	}
 	if len(sensitiveWords) == 0 {
 		sensitiveWords = append([]string(nil), httpx.DefaultSensitiveLogWords...)
 	}
 	for _, wItem := range sensitiveWords {
 		if len(wItem) > 64 {
-			httpx.Fail(w, 422, "单条日志脱敏词长度不能超过 64 个字符")
+			httpx.FailField(w, sensitiveField, "单条日志脱敏词长度不能超过 64 个字符")
 			return
 		}
 	}
@@ -438,10 +489,6 @@ func (s *Service) updateSecuritySettings(w http.ResponseWriter, r *http.Request)
 		auditDays = auditpkg.DefaultAuditRetentionDays
 	}
 	if in.AuditRetentionDays != nil {
-		if err := auditpkg.ValidateAuditRetentionDays(*in.AuditRetentionDays); err != nil {
-			httpx.Fail(w, 422, err.Error())
-			return
-		}
 		auditDays = *in.AuditRetentionDays
 	}
 
@@ -527,9 +574,43 @@ func (s *Service) updateRetentionSettings(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	var patch retention.PolicyPatch
-	if !httpx.Decode(w, r, &patch) {
+	var in EnvRetentionSettingsInput
+	if !httpx.Decode(w, r, &in) {
 		return
+	}
+	var fe httpx.FieldErrors
+	if in.AuditRetentionDays != nil {
+		if err := auditpkg.ValidateAuditRetentionDays(*in.AuditRetentionDays); err != nil {
+			fe.Add("auditRetentionDays", err.Error())
+		}
+	}
+	checkDays := func(field, label string, ptr *int) {
+		if ptr != nil && (*ptr < retention.MinRetentionDays || *ptr > retention.MaxRetentionDays) {
+			fe.Add(field, fmt.Sprintf("%s须介于 %d 与 %d 天之间", label, retention.MinRetentionDays, retention.MaxRetentionDays))
+		}
+	}
+	checkDays("executionLogDays", "执行日志保留天数", in.ExecutionLogDays)
+	checkDays("gatewayCallDays", "接口调用记录保留天数", in.GatewayCallDays)
+	checkDays("checkRunDays", "服务检查运行记录保留天数", in.CheckRunDays)
+	checkDays("webhookDeliveryDays", "审批 Webhook 投递记录保留天数", in.WebhookDeliveryDays)
+	checkDays("inventorySnapshotDays", "资产采集快照保留天数", in.InventorySnapshotDays)
+	if in.ManualUploadTimeoutHours != nil && (*in.ManualUploadTimeoutHours < retention.MinManualUploadTimeoutHours || *in.ManualUploadTimeoutHours > retention.MaxManualUploadTimeoutHours) {
+		fe.Add("manualUploadTimeoutHours", fmt.Sprintf("手工上传未完成分片超时须介于 %d 与 %d 小时之间", retention.MinManualUploadTimeoutHours, retention.MaxManualUploadTimeoutHours))
+	}
+	checkDays("notificationDays", "站内通知保留天数", in.NotificationDays)
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
+		return
+	}
+	patch := retention.PolicyPatch{
+		AuditRetentionDays:       in.AuditRetentionDays,
+		ExecutionLogDays:         in.ExecutionLogDays,
+		GatewayCallDays:          in.GatewayCallDays,
+		CheckRunDays:             in.CheckRunDays,
+		WebhookDeliveryDays:      in.WebhookDeliveryDays,
+		InventorySnapshotDays:    in.InventorySnapshotDays,
+		ManualUploadTimeoutHours: in.ManualUploadTimeoutHours,
+		NotificationDays:         in.NotificationDays,
 	}
 	cur, err := retention.LoadPolicy(r.Context(), s.DB)
 	if err != nil {

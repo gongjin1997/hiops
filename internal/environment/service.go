@@ -27,8 +27,8 @@ type (
 	EnvironmentMember     = environmentMember
 	DeliveryFileEntry     = deliveryFileEntry
 	RegistrySettingsView  = registrySettingsView
-	RegistryConfig        = registryConfiguration
-	RegistrySecret        = registrySecret
+	RegistryConfig        = EnvRegistryConfiguration
+	RegistrySecret        = EnvRegistryCredentialsInput
 )
 
 type Service struct {
