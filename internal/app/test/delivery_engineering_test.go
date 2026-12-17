@@ -134,7 +134,8 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 	const batch = "/start/deploy/batch?" + project + "&deployLevel=M2&finishStopIds=one"
 	identityRequest(t, h, "POST", engineeringAPI+batch, []string{"one", "two"}, viewer, 403, nil)
 	call("POST", batch, []string{"one", "foreign"}, admin, false)
-	call("POST", batch, []string{"one", "two"}, admin, true)
+	// Repeated and blank service ids are dropped instead of rejecting the batch.
+	call("POST", batch, []string{"one", " two", "one", ""}, admin, true)
 	call("POST", batch, []string{"one", "two"}, admin, false)
 	if v := call("GET", "/ifrun/batch?"+project, nil, viewer, true); v != true {
 		t.Fatal(v)
