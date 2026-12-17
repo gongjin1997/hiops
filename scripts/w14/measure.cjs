@@ -52,7 +52,11 @@ module.exports = function measure() {
     ? [main, ...main.querySelectorAll('*')].filter((e) => e instanceof HTMLElement && defined(e))
     : []
   const isClass = (e, keys) => [...e.classList].some((x) => keys.includes(x.replace(/^_([^_]+)_.+$/, '$1')))
-  const card = (e) => isClass(e, ['card']) && (e.localName === 'section' || isClass(e, ['split', 'fill']))
+  const isLegacyCard = (e) => isClass(e, ['card']) && (e.localName === 'section' || isClass(e, ['split', 'fill']))
+  const isPanel = (e) => e.classList.contains('ant-card') && isClass(e, ['panel']) && !isClass(e, ['plain'])
+  const isPanelRow = (e) => e.classList.contains('ant-flex') && isClass(e, ['row']) && !isClass(e, ['auto'])
+  const isPanelBody = (e) => e.classList.contains('ant-card-body') && isClass(e, ['body'])
+  const card = (e) => isLegacyCard(e) || isPanel(e)
   const cards = items.filter(
     (e) => card(e) || isClass(e, ['pane', 'rowFill', 'paneSide', 'paneFill', 'paneWide']),
   )
@@ -79,9 +83,9 @@ module.exports = function measure() {
   }
   const bottoms = [...new Set(outer.filter(visible).map(boundary))].map((e) => size(e).bottomGap)
   const unaligned = []
-  for (const group of items.filter((e) => isClass(e, ['rowFill']))) {
+  for (const group of items.filter((e) => isClass(e, ['rowFill']) || isPanelRow(e))) {
     const ends = [...group.children].filter(visible).map((c) => {
-      const children = outer.filter((s) => c.contains(s) && visible(s))
+      const children = outer.filter((s) => (s === c || c.contains(s)) && visible(s))
       return size((children.length ? children[children.length - 1] : null) || c).bottomGap
     })
     if (ends.length > 1 && Math.max(...ends) - Math.min(...ends) > 1) unaligned.push(ends)
@@ -108,9 +112,14 @@ module.exports = function measure() {
       if (style(n).overflowX !== 'visible') return false
     return true
   })
-  const clipped = cards.filter(
+  const clipTargets = items.filter(
     (e) =>
-      isClass(e, ['split', 'pane', 'fill']) &&
+      (card(e) && isClass(e, ['split', 'fill', 'fit', 'panel'])) ||
+      isClass(e, ['split', 'pane', 'paneSide', 'paneFill', 'paneWide']) ||
+      isPanelBody(e),
+  )
+  const clipped = clipTargets.filter(
+    (e) =>
       e.clientHeight > 0 &&
       ((style(e).overflowX === 'hidden' && e.scrollWidth > e.clientWidth + 1) ||
         (style(e).overflowY === 'hidden' && e.scrollHeight > e.clientHeight + 1)),

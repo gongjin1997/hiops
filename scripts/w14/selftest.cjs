@@ -19,7 +19,7 @@ async function main() {
   try {
     const p = await browser.newPage({ viewport: { width: 1280, height: 720 } })
     await p.route('**/*', (route) => route.abort())
-    const probe = async (markup, css = '') => {
+    const probeRaw = async (markup, css = '') => {
       await p.setContent(
         '<html lang="zh-CN"><style>*{box-sizing:border-box}body{margin:0}header{height:48px}nav{position:fixed;width:220px}main{position:fixed;inset:48px 0 0 220px;padding:16px;display:flex;overflow:auto}.card{flex:1;display:flex;min-height:0;overflow:hidden}.pane{overflow:auto;flex:1;min-width:0}' +
           css +
@@ -27,8 +27,11 @@ async function main() {
           markup +
           '</main></html>',
       )
-      return layout(await p.evaluate(measure))
+      return p.evaluate(measure)
     }
+    const foundationCss =
+      'main{flex-direction:column;gap:16px}._panel_abc_3{min-width:0}._fill_abc_5{flex:1 1 0;min-height:240px;display:flex;flex-direction:column}._auto_abc_6{flex:none}._body_abc_13{min-width:0}._fill_abc_5>._body_abc_13{flex:1 1 0;min-height:0;overflow:auto}._fill_abc_5>._withFooter_abc_18{display:flex;flex-direction:column;overflow:hidden}._content_abc_19{flex:1 1 0;min-height:0;overflow:auto}._footer_abc_21{flex:none;height:56px}._row_abc_30{display:flex;gap:16px;flex:1 1 0;min-height:0}._column_abc_33{display:flex;flex-direction:column;gap:16px;flex:1 1 0;min-width:0;min-height:0}._split_abc_37{display:flex;height:100%}._pane_abc_38{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column}'
+    const probe = async (markup, css = '') => layout(await probeRaw(markup, css))
     expect(
       (
         await probe(
@@ -99,6 +102,100 @@ async function main() {
         )
       ).includes('cardBottom'),
       'report scroll container owns bottom',
+    )
+    // Foundation Panel positive & negative layout checks
+    expect(
+      (
+        await probe(
+          '<div class="ant-card _panel_abc_3 _fill_abc_5"><div class="ant-card-body _body_abc_13"><div style="height:960px">底座卡片滚动</div></div></div>',
+          foundationCss,
+        )
+      ).length === 0,
+      'foundation Panel fill allowed',
+    )
+    expect(
+      (
+        await probe(
+          '<div class="ant-card _panel_abc_3 _fill_abc_5"><div class="ant-card-body _body_abc_13 _withFooter_abc_18"><div class="_content_abc_19"><div style="height:900px">表单内容</div></div><div class="_footer_abc_21"><button>保存</button></div></div></div>',
+          foundationCss,
+        )
+      ).length === 0,
+      'foundation Panel withFooter allowed',
+    )
+    expect(
+      (
+        await probe(
+          '<div class="ant-card _panel_abc_3 _fill_abc_5"><div class="ant-card-body _body_abc_13"><div class="ant-splitter _split_abc_37"><div class="ant-splitter-panel _pane_abc_38"><div style="height:920px">左侧</div></div><div class="ant-splitter-panel _pane_abc_38"><div style="height:960px">右侧</div></div></div></div></div>',
+          foundationCss,
+        )
+      ).length === 0,
+      'foundation SplitPanel parallel panes allowed',
+    )
+    expect(
+      (
+        await probe(
+          '<div class="ant-flex _row_abc_30"><div class="ant-flex _column_abc_33"><div class="ant-card _panel_abc_3 _auto_abc_6" style="height:160px"><div class="ant-card-body _body_abc_13">上卡</div></div><div class="ant-card _panel_abc_3 _fill_abc_5"><div class="ant-card-body _body_abc_13">下卡</div></div></div><div class="ant-card _panel_abc_3 _fill_abc_5" style="flex:1"><div class="ant-card-body _body_abc_13">右卡</div></div></div>',
+          foundationCss,
+        )
+      ).length === 0,
+      'foundation PanelRow aligned columns allowed',
+    )
+    expect(
+      (
+        await probe(
+          '<div class="ant-card _panel_abc_3 _plain_abc_4 _fill_abc_5"><div class="ant-card-body _body_abc_13">无外框卡片</div></div>',
+          foundationCss,
+        )
+      ).includes('cardMissing'),
+      'plain Panel alone fails cardMissing',
+    )
+    expect(
+      (await probe('<div>裸容器内容</div>', foundationCss)).includes('cardMissing'),
+      'missing Panel fails cardMissing',
+    )
+    expect(
+      (
+        await probe(
+          '<div class="ant-card _panel_abc_3 _auto_abc_6" style="height:370px"><div class="ant-card-body _body_abc_13">短卡片</div></div>',
+          foundationCss,
+        )
+      ).includes('cardBottom'),
+      'short foundation Panel fails cardBottom',
+    )
+    expect(
+      (
+        await probe(
+          '<div class="ant-card _panel_abc_3 _fill_abc_5" style="min-height:0;height:0;flex:none"><div class="ant-card-body _body_abc_13">零高面板</div></div>',
+          foundationCss,
+        )
+      ).includes('collapsed'),
+      'collapsed foundation Panel fails collapsed',
+    )
+    expect(
+      (
+        await probe(
+          '<div class="ant-card _panel_abc_3 _fill_abc_5"><div class="ant-card-body _body_abc_13"><div class="ant-splitter _split_abc_37"><div class="ant-splitter-panel _pane_abc_38">左</div><div class="ant-splitter-panel _pane_abc_38" style="height:0;flex:none">右</div></div></div></div>',
+          foundationCss,
+        )
+      ).includes('collapsed'),
+      'collapsed foundation SplitPanel pane fails collapsed',
+    )
+    expect(
+      (
+        await probe(
+          '<div class="ant-flex _row_abc_30"><div class="ant-flex _column_abc_33"><div class="ant-card _panel_abc_3 _auto_abc_6" style="height:260px"><div class="ant-card-body _body_abc_13">左短卡</div></div></div><div class="ant-card _panel_abc_3 _fill_abc_5" style="flex:1"><div class="ant-card-body _body_abc_13">右满卡</div></div></div>',
+          foundationCss,
+        )
+      ).includes('columnBottom'),
+      'unaligned foundation PanelRow fails columnBottom',
+    )
+    const clippedPanel = await probeRaw(
+      '<div class="ant-card _panel_abc_3 _fill_abc_5"><div class="ant-card-body _body_abc_13 _withFooter_abc_18"><div style="flex:none;height:900px">过长内容</div><div class="_footer_abc_21"><button>保存</button></div></div></div>',
+      foundationCss,
+    )
+    expect(
+      layout(clippedPanel).includes('clipped') && clippedPanel.occluded.some((x) => x.action === '保存'),
+      'clipped foundation Panel body catches occluded action',
     )
     expect(!wording(['例如 /var/log/app/error.log'], 'ops.collect').hits.length, 'file example')
     expect(
