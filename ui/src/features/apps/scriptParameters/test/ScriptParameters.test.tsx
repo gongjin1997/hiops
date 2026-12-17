@@ -158,3 +158,12 @@ it("混存旧值不进入选择器，不写回任何格式",()=>{
   expect(screen.queryByText(L.choose)).toBeNull();
   expect(update).not.toHaveBeenCalled();
 });
+it("F1 模板变量按文本原样保存不自行展开，抽屉明确提示建栈期按登记规则校验",async()=>{
+  const {fetch,update}=mount({...base,params:{zone:"demo"}});
+  await click(L.choose);
+  expect(panel().getByText(L.hint)).toBeTruthy();
+  input(1,"${envTag}-v1");
+  await click(L.apply);
+  expect(update).toHaveBeenCalledWith({...base,params:{zone:"${envTag}-v1"}});
+  expect(fetch).not.toHaveBeenCalled();
+});
