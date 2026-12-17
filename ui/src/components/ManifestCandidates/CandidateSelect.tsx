@@ -1,10 +1,8 @@
-import { useLayoutEffect, useRef, useState } from "react";
-import { Button, Select, Flex } from "antd";
-import { msg } from "@/i18n";
+import { useId } from "react";
 import { isApiError } from "@/lib/request/errors";
 import { InvalidSource, type Page, type Request } from "./catalog";
 import X from "./candidateMessages.json";
-import { Hint } from "@/foundation";
+import { RemoteSelect, type CandidateLike } from "@/foundation";
 
 type Option = { label: string; value: string };
 type Props<T> = {
@@ -13,79 +11,39 @@ type Props<T> = {
   read: (q: string, cursor: string, request: Request) => Promise<Page<T>>;
   authorized: () => boolean; choose: (value: T) => void; reject: (error: unknown) => void;
 };
-const C = msg.common;
+type Row<T> = CandidateLike & { raw: T };
 
+// 来源不可用（错属、无权、不存在、请求本身不合法）交给页面整体处理；游标失效可从头读；搜索条件无效只能改搜索词。
+const rejected = (e: unknown) => e instanceof InvalidSource || (isApiError(e) && [400, 401, 403, 404].includes(e.status) &&
+  !(e.status === 400 && ["cursor", "q"].includes(String(e.details.field))));
+const badQuery = (e: unknown) => isApiError(e) && e.status === 400 && e.details.field === "q";
+
+// 清单预览的版本和参数来源：底座的远程下拉。页面已读的首页直接显示；fixed（如“当前参数”）排在无搜索的首页最前。
+// 每次读取和选中都先确认授权仍然有效，迟到的结果不用。
 export function CandidateSelect<T>({ busy, label, placeholder, empty, noMatch, initial, fixed, value, option, read,
   authorized, choose, reject }: Props<T>) {
-  const [open, setOpen] = useState(false);
-  const [page, setPage] = useState<Page<T> | undefined>(initial);
-  const [q, setQ] = useState("");
-  const [history, setHistory] = useState<string[]>([]);
-  const [error, setError] = useState("");
-  const controller = useRef<AbortController | null>(null);
-  useLayoutEffect(() => () => controller.current?.abort(), []);
-
-  async function load(query: string, cursors: string[]) {
-    if (!authorized()) return;
-    controller.current?.abort();
-    const active = new AbortController();
-    controller.current = active;
-    const { signal } = active;
-    const current = () => !signal.aborted && authorized();
-    setPage(undefined);
-    setError("");
-    setQ(query);
-    setHistory(cursors);
-    try {
-      const result = await read(query, cursors.at(-1) ?? "", { current, signal });
-      if (!current()) return;
-      if (result.nextCursor && cursors.includes(result.nextCursor)) setError(X.cursor);
-      else setPage(result);
-    } catch (reason) {
-      if (!current()) return;
-      if (isApiError(reason) && reason.status === 400 && reason.details.field === "cursor") setError(X.cursor);
-      else if (isApiError(reason) && reason.status === 400 && reason.details.field === "q") setError(X.query);
-      else if (reason instanceof InvalidSource || (isApiError(reason) && [400, 401, 403, 404].includes(reason.status))) reject(reason);
-      else setError(X.failed);
-    }
-  }
-
-  const next = page?.nextCursor;
-  const back = () => void load(q, history.slice(0, -1));
-  const forward = () => { if (next) void load(q, [...history, next]); };
-  const loading = open && !page && !error;
-  const rows = page && fixed && !q && !history.length ? [fixed, ...page.items] : page?.items ?? [];
-  const options = rows.map(option);
-  return <Select<Option> aria-label={label} placeholder={placeholder} labelInValue
-    value={value ? option(value) : undefined} options={options} loading={loading || busy}
-    showSearch={{ filterOption: false, onSearch: text => void load(text.trim(), []) }}
-    onOpenChange={visible => {
-      setOpen(visible);
-      if (visible) { if (!page) void load("", []); }
-      else { controller.current?.abort(); setPage(undefined); setError(""); setHistory([]); setQ(""); }
+  const instance = useId();
+  const row = (item: T): Row<T> => {
+    const { value: id, label: name } = option(item);
+    return { id, name, raw: item };
+  };
+  const withFixed = (items: T[], first: boolean) => (fixed && first ? [fixed, ...items] : items).map(row);
+  const current = value ? option(value) : undefined;
+  return <RemoteSelect<Row<T>> aria-label={label} placeholder={placeholder} allowClear={false} loading={busy}
+    queryKey={["manifest-candidates", instance]}
+    initialPage={{ items: withFixed(initial.items, true), nextCursor: initial.nextCursor }}
+    fetchPage={async (q, cursor, signal) => {
+      const live = () => !signal.aborted && authorized();
+      if (!live()) throw new Error(X.failed);
+      const page = await read(q, cursor, { current: live, signal });
+      if (!live()) throw new Error(X.failed);
+      return { items: withFixed(page.items, !q && !cursor), nextCursor: page.nextCursor };
     }}
-    onSelect={selected => {
-      const row = rows.find(item => option(item).value === selected.value);
-      if (row && authorized()) choose(row);
-    }}
-    onInputKeyDown={e => {
-      if (e.currentTarget.getAttribute("aria-expanded") !== "true" || !page) return;
-      if (e.key === "PageUp" && history.length) { e.preventDefault(); back(); }
-      if (e.key === "PageDown" && next) { e.preventDefault(); forward(); }
-    }}
-    notFoundContent={loading ? C.loading : error || (q ? noMatch : empty)}
-    popupRender={menu => <>
-      {menu}
-      <Flex gap={8} wrap align="center" justify="space-between" aria-live="polite" onMouseDown={e => e.preventDefault()}>
-        {error && error !== X.query && <Button type="text" size="small"
-          onClick={() => void load(q, error === X.cursor ? [] : history)}>
-          {error === X.cursor ? X.restart : C.retry}
-        </Button>}
-        {page && (!!history.length || next) && <>
-          <Button type="text" size="small" disabled={!history.length} onClick={back}>{C.prevPage}</Button>
-          <Hint>{C.pageOf(history.length + 1)}</Hint>
-          <Button type="text" size="small" disabled={!next} onClick={forward}>{C.nextPage}</Button>
-        </>}
-      </Flex>
-    </>} />;
+    deniedText={e => (badQuery(e) ? X.query : rejected(e) ? X.failed : undefined)}
+    texts={{ noMatch, failed: X.failed, expired: X.cursor, restart: X.restart }}
+    emptyHint={empty}
+    value={current?.value}
+    labels={current ? { [current.value]: current.label } : undefined}
+    onChange={(_, item) => { if (item && authorized()) choose(item.raw); }}
+    onLoad={({ error }) => { if (error && rejected(error)) reject(error); }} />;
 }

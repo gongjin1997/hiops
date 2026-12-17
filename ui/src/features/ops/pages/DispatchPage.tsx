@@ -132,25 +132,21 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
         <Notice type="info">{D.intro}</Notice>
 
         <Field label={D.name}>
-          
           <Input aria-label={D.name} disabled={job.busy} value={name} onChange={e => setName(e.target.value)} />
         </Field>
 
         <Field label={D.hosts} required>
-          
           <HostPicker env={env} disabled={job.busy} value={hosts} onChange={v => { setHosts(v); clear("hosts"); }} valueKey="hostName" requireAgent />
           {issues.hosts && <span role="alert" className={s.accountError}>{issues.hosts}</span>}
         </Field>
 
         <Row gutter={[24, 16]}>
           <Col xs={24} lg={12}><Field label={D.path} required>
-            
             <Input aria-label={D.path} disabled={job.busy} value={path} onChange={e => { setPath(e.target.value); clear("path"); }} placeholder="/etc/app/config.ini" />
             {issues.path && <span role="alert" className={s.accountError}>{issues.path}</span>}
             <span className={s.muted}>{D.pathHelp}</span>
           </Field></Col>
           <Col xs={24} lg={12}><Field label={D.mode} required>
-            
             <Select
               aria-label={D.mode} disabled={job.busy}
               className={s.selectShort}
@@ -164,13 +160,11 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
 
         <Row gutter={[24, 16]}>
           <Col xs={24} lg={12}><Field label={D.account}>
-            
             {job.field}
             {issues.executeUser && !job.username && <span role="alert" className={s.accountError}>{issues.executeUser}</span>}
             <span className={s.muted}>{msg.ops.accountChoice.owner}</span>
           </Field></Col>
           <Col xs={24} lg={12}><Field label={D.group}>
-            
             <Input aria-label={D.group} disabled={job.busy} value={group} onChange={e => { setGroup(e.target.value); clear("group"); }} />
             {issues.group && <span role="alert" className={s.accountError}>{issues.group}</span>}
           </Field></Col>

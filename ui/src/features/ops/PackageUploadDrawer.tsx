@@ -159,9 +159,7 @@ export function PackageUploadDrawer({ env, read, onClose, onSaved }: Props) {
         <Form.Item name="version" label={P.version} required rules={[metadataRule("version", 64)]}>
           <Input disabled={busy || !!previous.current?.receipt} />
         </Form.Item>
-        <Field label={P.file} required>
-          
-          <span className={s.muted}>{t.tip}</span>
+        <Field label={P.file} required error={missing ? P.needFile : undefined} help={t.tip}>
           <div className={s.picker} hidden={!!ready}>
             <FileUpload<SoftwareArtifact> key={picker} multiple={false} maxBytes={128 * 1024 * 1024}
               upload={upload} onChange={update} />
@@ -173,7 +171,6 @@ export function PackageUploadDrawer({ env, read, onClose, onSaved }: Props) {
             </Flex>
             <Button type="link" size="small" aria-label={`${msg.common.remove} ${ready.file.name}`} onClick={removeSelection}>{msg.common.remove}</Button>
           </Flex>}
-          {missing && <span role="alert" className={s.error}>{P.needFile}</span>}
           {failure && <Notice type="error">{failure.content ?? failure.text}</Notice>}
           {row?.status === "stopped" && <Notice type="warning">{t.stop}</Notice>}
         </Field>

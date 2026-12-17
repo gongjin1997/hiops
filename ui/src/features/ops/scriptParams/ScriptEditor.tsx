@@ -91,20 +91,17 @@ export function ScriptEditor({ env, app, initial, latest, close }: Props) {
           <Input aria-label={S.name} value={name} disabled={busy} onChange={e => setName(e.target.value)} />
         </Field></Col>
         <Col xs={24} lg={12}><Field label={S.type} required>
-          
           <Select aria-label={S.type} disabled={busy} value={type} onChange={setType}
             options={Object.entries(S.types).map(([value, label]) => ({ value, label }))} />
         </Field></Col>
       </AntRow>
       <AntRow gutter={[24, 16]}>
         <Col xs={24} lg={12}><Field label={S.execUser}>
-          
           <Select aria-label={S.execUser} disabled={busy} allowClear showSearch optionFilterProp="label"
             value={user || undefined} onChange={v => setUser(v ?? "")}
             options={(accounts.data ?? []).map(a => ({ value: a.username, label: a.name + " (" + a.username + ")" }))} />
         </Field></Col>
         <Col xs={24} lg={12}><Field label={S.description}>
-          
           <Input aria-label={S.description} disabled={busy} value={desc} onChange={e => setDesc(e.target.value)} />
         </Field></Col>
       </AntRow>

@@ -1,5 +1,6 @@
 {
   "search": "搜索本环境的 SQL 文件路径",
+  "list": "可选的 SQL 文件",
   "current": "当前文件",
   "selected": "已选择",
   "pick": "请先选择本环境的对象文件。",

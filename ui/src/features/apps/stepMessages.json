@@ -23,6 +23,7 @@
   "kittingFile": "齐套文件",
   "kitVersion": "产品版本",
   "kitSearch": "搜索相对路径",
+  "kitList": "可选的产品文件",
   "more": "加载更多",
   "noAccess": "缺少本环境产品版本读取权限。",
   "noHash": "文件摘要无效，无法选择。",

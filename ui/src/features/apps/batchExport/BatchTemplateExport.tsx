@@ -161,7 +161,6 @@ function BatchDialog({ env, rows, close }: { env: string; rows: ExportChoice[]; 
                 key: "version",
                 title: V.title,
                 width: 120,
-                
                 ellipsis: false,
                 render: (_, row) => <Mono>{row.version}</Mono>,
               },
@@ -169,14 +168,12 @@ function BatchDialog({ env, rows, close }: { env: string; rows: ExportChoice[]; 
                 key: "revision",
                 title: V.revision,
                 width: 174,
-                
                 render: (_, row) => <CopyText value={row.revision} head={7} />,
               },
               {
                 key: "state",
                 title: M.state,
                 width: 170,
-                
                 ellipsis: false,
                 render: (_, __, i) => {
                   const state = states[i];

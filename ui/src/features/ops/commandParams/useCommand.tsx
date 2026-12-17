@@ -44,7 +44,7 @@ export function useCommand(scope: Scope, script: OpsScript | undefined, rules: D
     active.current?.abort();
     intent.current = null;
   }, []);
-  useUnsavedGuard(!accepted && !!(name || script || hosts.length || choice || timeout !== 300));
+  useUnsavedGuard(!accepted && !!(name || script || hosts.length || choice || timeout !== 300), () => active.current?.abort());
   useEffect(() => {
     if (accepted) navigate(envHref(env, "ops/runs/" + enc(accepted)));
   }, [env, accepted, navigate]);

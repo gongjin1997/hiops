@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { Button, Input, Select, Flex } from "antd";
+import { Input, Flex } from "antd";
 import type { VersionFileCandidate, VersionFileCandidates } from "@/api/schema";
 import { msg } from "@/i18n";
 import { useNavigation } from "@/lib/auth";
@@ -13,62 +13,46 @@ import { useKitScope } from "../kitVersions/candidates";
 import D from "./connectionMessages.json";
 import { readConnections } from "../api";
 import M from "../stepMessages.json";
-import s from "../apps.module.css";
-import { Hint, Notice } from "@/foundation";
+import { Hint, Notice, PickList, RemoteSelect, type CandidateLike } from "@/foundation";
 
 const C = msg.common;
 const nextCursor = (page: { nextCursor?: string }, _: unknown, _last: string, cursors: string[]) =>
   page.nextCursor && !cursors.includes(page.nextCursor) ? page.nextCursor : undefined;
 
+// 连接按名称引用：候选的值是名称。名称为空或回执残缺按读取失败处理。
+async function readConnectionNames(env: string, q: string, cursor: string, signal: AbortSignal) {
+  const page = await readConnections(env, q, cursor, signal);
+  if (!Array.isArray(page?.items) || page.items.some(row => typeof row?.name !== "string" || !row.name.trim()) ||
+      (page.nextCursor !== undefined && typeof page.nextCursor !== "string")) throw new Error(C.errors.readFailed);
+  return {
+    items: page.items.map(({ name, disabled, disabledReason }): CandidateLike => ({ id: name, name, disabled, disabledReason })),
+    nextCursor: page.nextCursor,
+  };
+}
+
 export function ConnectionChoice({ env, value, disabled, onSelect }: {
   env: string; value: string; disabled?: boolean; onSelect: (name: string) => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const [q, setQ] = useState("");
   const nav = useNavigation(env);
   const grants = nav.data?.permissions ?? [];
   const sameEnv = nav.data?.environmentId === env;
   const canRead = !nav.error && (!nav.data?.environmentId || sameEnv) && grants.includes("deploy.template:read");
   const canRegister = sameEnv && !nav.isFetching && grants.includes("env.settings:read") && grants.includes("env.settings:write");
-  const enabled = open && !disabled && canRead;
-  const choices = useInfiniteQuery({
-    queryKey: [env, "apps", "connections", enabled ? q : null],
-    enabled, gcTime: 0, retry: false, initialPageParam: "",
-    queryFn: async ({ signal, pageParam }) => {
-      const page = await readConnections(env, q, pageParam, signal);
-      if (!Array.isArray(page?.items) || page.items.some(row => typeof row?.name !== "string" || !row.name.trim()) ||
-          (page.nextCursor !== undefined && typeof page.nextCursor !== "string")) throw new Error(C.errors.readFailed);
-      return page;
-    },
-    getNextPageParam: nextCursor,
-  });
-  const denied = isApiError(choices.error) && [401, 403].includes(choices.error.status);
-  const pages = enabled && !choices.error ? choices.data?.pages : undefined;
-  const items = new Map(pages?.flatMap(p => p.items).map(x => [x.name, x]));
-  // 只有无搜索条件的完整首屏可以判定本环境确无连接。禁用项、分页空页、重读中的旧结果都不算。
-  const empty = !q && !choices.isFetching && pages?.length === 1 && !pages[0].items.length && !pages[0].nextCursor;
-  const hint = nav.isLoading ? C.loading : nav.error ? C.errors.readFailed : !canRead || denied ? D.denied :
-    choices.isFetching ? C.loading : choices.isError ? C.errors.readFailed :
-    empty ? (canRegister ? D.empty : D.ask) : q ? C.noMatch : C.noOptions;
-  return <Select aria-label={msg.apps.components.connection} disabled={disabled}
-    value={value || undefined} placeholder={M.connectionHint}
-    onOpenChange={visible => { setOpen(visible); if (!visible) setQ(""); }}
-    loading={choices.isFetching} showSearch={{ filterOption: false, onSearch: setQ }}
-    notFoundContent={hint}
-    options={[...items.values()].map(x => ({ value: x.name, label: x.name, disabled: x.disabled }))}
-    onSelect={name => { const item = items.get(name); if (item && !item.disabled) onSelect(item.name); }}
-    popupRender={menu => <>
-      {menu}
-      <div onMouseDown={e => e.preventDefault()}>
-        {empty && <Flex wrap align="center" gap={12}>
-          {canRegister && <a href={`/console/admin/environments/${enc(env)}/database-connections`}
-            target="_blank" rel="noopener noreferrer" title={D.newTab}>{D.register}</a>}
-          <Button type="link" onClick={() => void choices.refetch()}>{D.refresh}</Button>
-        </Flex>}
-        {choices.isError ? !denied && enabled && <Button type="link" onClick={() => void choices.refetch()}>{C.retry}</Button> :
-          choices.hasNextPage && <Button type="link" disabled={choices.isFetching} onClick={() => void choices.fetchNextPage()}>{M.more}</Button>}
-      </div>
-    </>} />;
+  // 只有无搜索条件、读完且确实为空时才提示去登记；禁用项照常列出，不算空
+  const empty = <Flex vertical gap={4}>
+    <span>{canRegister ? D.empty : D.ask}</span>
+    {canRegister && <a href={`/console/admin/environments/${enc(env)}/database-connections`}
+      target="_blank" rel="noopener noreferrer" title={D.newTab}>{D.register}</a>}
+  </Flex>;
+  return <RemoteSelect aria-label={msg.apps.components.connection} placeholder={M.connectionHint} allowClear={false}
+    disabled={disabled} value={value || undefined}
+    queryKey={[env, "apps", "connections"]}
+    fetchPage={(q, cursor, signal) => readConnectionNames(env, q, cursor, signal)}
+    blockedText={nav.isLoading ? C.loading : nav.error ? C.errors.readFailed : !canRead ? D.denied : undefined}
+    deniedText={e => isApiError(e) && [401, 403].includes(e.status) ? D.denied : undefined}
+    texts={{ failed: C.errors.readFailed, refresh: D.refresh }}
+    emptyHint={empty}
+    onChange={(name, item) => { if (name && item && !item.disabled) onSelect(name); }} />;
 }
 
 export type KitSelection = { version: string; item: VersionFileCandidate };
@@ -112,26 +96,22 @@ function KitPicker({ env, scope, selected, select, validation }: KitProps & { sc
     {version && <>
       <Input aria-label={M.kitSearch} placeholder={M.kitSearch} value={q}
         onChange={e => { select(undefined); setQ(e.target.value); }} />
-      <Flex vertical gap={8} className={s.fileChoices}>
-        {files.isLoading ? <Hint>{C.loading}</Hint> : !files.isError && !items.size && <Hint>{C.noOptions}</Hint>}
-        {!files.isError && [...items.values()].map(item => {
+      <PickList label={M.kitList} loading={files.isLoading}
+        error={files.isError ? C.errors.readFailed : undefined} onRetry={() => void files.refetch()}
+        empty={C.noOptions}
+        items={[...items.values()].map(item => {
           const reason = validation?.blocked(item);
           const invalid = !!reason || item.disabled || !/^[a-f\d]{64}$/i.test(item.sha256) || item.id !== item.relPath;
-          return <div key={item.relPath} className={s.choice}>
-            <Flex vertical gap={4}>
-              <span>{item.relPath}</span>
-              <Hint>{invalid ? reason || item.disabledReason || M.noHash : item.sha256}</Hint>
-              {item.sizeBytes != null && <Hint>{item.sizeBytes} {M.bytes}</Hint>}
-            </Flex>
-            <Button size="small" disabled={invalid}
-              loading={validation?.pending === item.relPath} aria-pressed={selected?.item.relPath === item.relPath}
-              type={selected?.item.relPath === item.relPath ? "primary" : "default"}
-              onClick={() => select({ version, item })}>{M.select}</Button>
-          </div>;
+          return {
+            key: item.relPath, title: item.relPath, disabled: invalid,
+            meta: [invalid ? reason || item.disabledReason || M.noHash : item.sha256,
+              ...(item.sizeBytes != null ? [`${item.sizeBytes} ${M.bytes}`] : [])],
+          };
         })}
-        {files.isError ? <Notice type="error" action={<Button type="link" onClick={() => void files.refetch()}>{C.retry}</Button>}>{C.errors.readFailed}</Notice> :
-          files.hasNextPage && <Button loading={files.isFetching} onClick={() => void files.fetchNextPage()}>{M.more}</Button>}
-      </Flex>
+        selected={selected?.item.relPath} pending={validation?.pending}
+        onPick={key => { const item = items.get(key); if (item) select({ version, item }); }}
+        onMore={files.hasNextPage ? () => void files.fetchNextPage() : undefined}
+        loadingMore={files.isFetching} />
     </>}
     <Hint>{validation?.note ?? M.versionNote}</Hint>
   </Flex>;

@@ -485,7 +485,6 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
             <Input value={rgName} status={rgTried && !rgName.trim() ? "error" : undefined} onChange={(e) => setRgName(e.target.value)} />
           </Field>
           <Field label={T.groupDesc}>
-            
             <Input.TextArea rows={2} value={rgDesc} onChange={(e) => setRgDesc(e.target.value)} />
           </Field>
           <Flex gap={8} wrap align="center" justify="space-between">

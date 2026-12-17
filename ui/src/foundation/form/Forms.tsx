@@ -1,13 +1,14 @@
 // 表单（DESIGN.md 5.4）：页面表单、抽屉表单、对话框表单三种容器，以及未保存修改的离开确认。
 // 字段一律用组件库的 Form 和 Form.Item（竖排，标签在字段上方）；这里只放组件库没有的容器和守卫。
-import { useEffect, useRef, type ReactNode, type Ref } from "react";
+import { cloneElement, isValidElement, useEffect, useId, useRef, type ReactElement, type ReactNode, type Ref } from "react";
 import { useBlocker } from "react-router";
-import { Button, ConfigProvider, Drawer, Flex, Form, Input, Modal, Steps, Typography } from "antd";
+import { AutoComplete, Button, Cascader, ConfigProvider, DatePicker, Drawer, Flex, Form, Input, InputNumber, Modal, Select, Steps, TimePicker, TreeSelect, Typography } from "antd";
 import { msg } from "@/i18n";
 import { useElementWidth } from "@/lib/compat/useElementWidth";
 import { useConfirm } from "../feedback/Confirm";
 import { Notice } from "../feedback/Notice";
 import { Panel, type PanelProps } from "../layout/Panel";
+import { RemoteSelect } from "../select/RemoteSelect";
 import s from "./form.module.css";
 
 /** 保存中锁定一块表单：里面的组件库控件全部禁用，防止重复提交（替代 Chrome 102 才有的 inert）。
@@ -18,13 +19,20 @@ export function FormLock({ locked, children }: { locked: boolean; children: Reac
 }
 
 /** 有未保存的修改时，离开（点导航、浏览器后退、刷新）要确认。 */
-export function useUnsavedGuard(dirty: boolean) {
+export function useUnsavedGuard(dirty: boolean, onLeave?: () => void) {
   const confirm = useConfirm();
   const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname);
+  // 确认离开时先让页面取消在途的请求：地址切换到页面卸载之间还有一次渲染，迟到的结果不能再往旧环境提交
+  const leave = useRef(onLeave);
+  leave.current = onLeave;
   useEffect(() => {
     if (blocker.state !== "blocked") return;
     void confirm({ title: msg.common.leaveTitle, content: msg.common.leaveBody, okText: msg.common.leave, cancelText: msg.common.continueEditing, warning: true }).then(
-      (ok) => (ok ? blocker.proceed() : blocker.reset()),
+      (ok) => {
+        if (!ok) return blocker.reset();
+        leave.current?.();
+        blocker.proceed();
+      },
     );
   }, [blocker, confirm]);
   useEffect(() => {
@@ -156,6 +164,12 @@ export function NumberedSteps({ items }: { items: { key: string; title: ReactNod
  * 受控字段：值由页面自己的状态管理、不经 Form 实例收集时用它。它就是组件库 Form.Item（标签在上、必填星号、错误标红并显示在控件下方），
  * 只是下边距为 0，字段之间的间距由外层 Flex 的 gap 给出。经 Form 实例收集的字段直接写 Form.Item。
  */
+/** 能接住 id 的单个输入控件：Field 自动把标签和它关联（label for = 控件 id），读屏念得出字段名。 */
+const LABELABLE = new Set<unknown>([
+  Input, Input.TextArea, Input.Password, Input.Search, InputNumber, Select, AutoComplete,
+  DatePicker, DatePicker.RangePicker, TimePicker, TreeSelect, Cascader, RemoteSelect,
+]);
+
 export function Field({ label, required, error, help, htmlFor, children, ...data }: {
   label?: ReactNode;
   required?: boolean;
@@ -163,12 +177,24 @@ export function Field({ label, required, error, help, htmlFor, children, ...data
   error?: ReactNode;
   /** 没有错误时控件下方的说明 */
   help?: ReactNode;
-  /** 标签关联的控件 id（控件要写同一个 id） */
+  /** 标签关联的控件 id（控件要写同一个 id）。不写时，子元素是单个输入控件就自动生成并关联；
+   *  子元素是组合（输入框加按钮）时写在里面的输入框上 */
   htmlFor?: string;
   children: ReactNode;
   /** data-field 等定位用的属性，原样写到字段上 */
   [data: `data-${string}`]: string | undefined;
 }) {
+  const auto = useId();
+  const errorId = auto + "-error";
+  const single = !htmlFor && isValidElement<{ id?: string }>(children) && LABELABLE.has(children.type) && !children.props.id;
+  // 单个输入控件：标签用 id 关联；有错误时错误文字也关联到控件（aria-describedby），读屏在控件上就能念出原因
+  const control = single
+    ? cloneElement(children as ReactElement<Record<string, unknown>>, {
+        id: auto,
+        "aria-invalid": error ? true : undefined,
+        "aria-describedby": error ? errorId : undefined,
+      })
+    : children;
   return (
     <Form.Item
       {...data}
@@ -176,11 +202,11 @@ export function Field({ label, required, error, help, htmlFor, children, ...data
       className={s.field}
       label={label}
       required={required}
-      htmlFor={htmlFor}
+      htmlFor={htmlFor ?? (single ? auto : undefined)}
       validateStatus={error ? "error" : undefined}
-      help={error ? <span role="alert">{error}</span> : help || undefined}
+      help={error ? <span role="alert" id={errorId}>{error}</span> : help || undefined}
     >
-      {children}
+      {control}
     </Form.Item>
   );
 }

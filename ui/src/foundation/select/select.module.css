@@ -7,3 +7,10 @@
   border-top: 1px solid var(--hi-color-split); color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
 .picked { min-height: 32px; }
 .pickedCount { margin-right: auto; }
+/* 列表点选：高度有上限，超出在列表里滚动；每项左边名称和说明，右边“选择” */
+.pickList { display: flex; flex-direction: column; gap: var(--hi-space-8); max-height: 18rem; overflow: auto; overflow-wrap: anywhere; }
+.pickItem { display: flex; align-items: center; justify-content: space-between; gap: var(--hi-space-12); padding: var(--hi-space-12);
+  border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius-md); }
+.pickItem > button { flex: none; }
+.pickBody { display: flex; flex-direction: column; gap: var(--hi-space-4); min-width: 0; }
+.pickMeta.pickMeta { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }

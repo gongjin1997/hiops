@@ -10,6 +10,7 @@ import { Component } from "../../routes";
 import M from "../../stepMessages.json";
 import L from "../messages.json";
 import { ConfirmProvider } from "@/foundation";
+import { findOption } from "@/testing/select";
 
 const record = "ops.record:read";
 const write = "deploy.template:write";
@@ -84,7 +85,7 @@ const steps = async () => {
 };
 const box = () => screen.getByRole<HTMLInputElement>("combobox", { name: label });
 const open = () => fireEvent.mouseDown(box());
-const pick = async (id: string) => fireEvent.click(await screen.findByText("名称-" + id + " (" + id + ")"));
+const pick = async (id: string) => fireEvent.click(await findOption("名称-" + id + " (" + id + ")"));
 const save = async () => { await click("保存模板"); await click("确认保存"); await screen.findByText("模板已保存"); };
 
 for (const type of ["script", "sendFile"]) {

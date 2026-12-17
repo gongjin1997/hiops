@@ -367,18 +367,15 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
               </Checkbox>
               <Row gutter={[24, 16]}>
                 <Col xs={24} lg={12}><Field label={S.name}>
-                  
                   <Input aria-label={S.name} disabled={locked} value={activeStep.name} onChange={(e) => updateActive({ name: e.target.value })} />
                 </Field></Col>
                 <Col xs={24} lg={12}><Field label={S.key} data-field="key">
-                  
                   <Input aria-label={S.key} disabled={locked || !!activeStep.sourceComponent || keyReferenced}
                     title={keyReferenced ? C.lockedKeys : undefined} value={activeStep.key} onChange={(e) => updateActive({ key: e.target.value.trim() })} />
                 </Field></Col>
               </Row>
 
               <Field label={S.dependsOn} data-field="dependsOn">
-                
                 <Select
                   mode="multiple"
                   aria-label={S.dependsOn}
@@ -421,7 +418,6 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
               </Notice>}
               <Row gutter={[24, 16]}>
                 <Col xs={24} lg={12}><Field label={S.retryCount} data-field="policy.retryCount">
-                  
                   <InputNumber
                     disabled={locked || singleAttempt}
                     min={0}
@@ -431,7 +427,6 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
                   />
                 </Field></Col>
                 <Col xs={24} lg={12}><Field label={S.retryInterval}>
-                  
                   <InputNumber
                     disabled={locked || singleAttempt}
                     min={1}
@@ -441,7 +436,6 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
                   />
                 </Field></Col>
                 <Col xs={24} lg={12}><Field label={S.timeout} data-field="policy.timeoutSeconds">
-                  
                   <InputNumber
                     disabled={locked}
                     aria-label={S.timeout}
@@ -453,7 +447,6 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
                   {hostActive && <span className={s.muted}>{O.timeout}</span>}
                 </Field></Col>
                 <Col xs={24} lg={12}><Field label={S.onFailure}>
-                  
                   <Select
                     disabled={locked || singleAttempt}
                     value={activeStep.policy?.onFailure === "continue" ? "continue" : "fail"}

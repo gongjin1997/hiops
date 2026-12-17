@@ -339,7 +339,6 @@ function Workspace({ session, tab }: { session: Session; tab: "templates" | "run
             <div key={idx} className={s.box}>
               <Row gutter={[24, 16]}>
                 <Col xs={24} lg={12}><Field label={W.stepKey} required>
-                  
                   <Input
                     aria-label={W.stepKey}
                     value={st.key}
@@ -347,7 +346,6 @@ function Workspace({ session, tab }: { session: Session; tab: "templates" | "run
                   />
                 </Field></Col>
                 <Col xs={24} lg={12}><Field label={W.stepKind} required>
-                  
                   <Flex gap={8} wrap align="center">
                     <Select
                       className={s.selectMed} aria-label={W.stepKind}
@@ -382,7 +380,6 @@ function Workspace({ session, tab }: { session: Session; tab: "templates" | "run
                   }} />
               )}
               <Field label={W.stepAfter}>
-                
                 <Select
                   mode="multiple"
                   aria-label={W.stepAfter}

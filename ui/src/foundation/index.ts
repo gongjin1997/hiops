@@ -34,11 +34,13 @@ export type { FileButtonProps, FileFieldProps } from "./form/File";
 export { CheckList, OptionCards } from "./form/Choice";
 export type { CheckOption, OptionCard } from "./form/Choice";
 
-// 选择器：远程下拉、对象选择器
+// 选择器：远程下拉、对象选择器、列表点选
 export { RemoteSelect } from "./select/RemoteSelect";
 export type { CandidateLike, CandidatePage, RemoteSelectProps } from "./select/RemoteSelect";
 export { ObjectPicker } from "./select/ObjectPicker";
 export type { ObjectPickerProps } from "./select/ObjectPicker";
+export { PickList } from "./select/PickList";
+export type { PickItem, PickListProps } from "./select/PickList";
 
 // 表格与工具栏
 export { DataTable, LOADED } from "./table/DataTable";

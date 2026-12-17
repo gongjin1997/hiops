@@ -70,12 +70,14 @@ async function open() {
   await screen.findByTitle("sample · release-221");
 }
 
-it("旧修订的来源不在首屏，版本与名称字面搜索和换页使用同修订、独立游标", async () => {
+it("旧修订的来源不在首屏，版本与名称字面搜索和加载更多使用同修订、独立游标", async () => {
   mount(q => q.has("cursor") || q.has("q") ? Response.json({ items: [source] }) : first());
   await open();
-  await click(msg.common.nextPage);
+  await click(msg.common.select.more);
   await screen.findByTitle("sample · Build.Tail · End %_Note");
-  expect(screen.getByRole<HTMLButtonElement>("button", { name: msg.common.nextPage }).disabled).toBe(true);
+  // 下一页接在首屏后面，读完不再给加载更多
+  expect(screen.getByTitle("sample · release-221")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: msg.common.select.more })).toBeNull();
   search(" End %_Note ");
   await waitFor(() => expect(pages()).toHaveLength(3));
   await screen.findByTitle("sample · Build.Tail · End %_Note");
@@ -92,7 +94,7 @@ it("旧修订的来源不在首屏，版本与名称字面搜索和换页使用�
 it.each(["repeated", "expired"])("游标 %s 不再翻页，可重回第一页", async kind => {
   mount(q => q.has("cursor") && kind === "expired" ? fail(400) : first());
   await open();
-  await click(msg.common.nextPage);
+  await click(msg.common.select.more);
   await screen.findByText(X.cursor);
   expect(screen.queryByTitle("sample · release-221")).toBeNull();
   await click(X.restart);
@@ -107,7 +109,7 @@ it.each(["关闭", "撤权", "主体", "修订", "搜索"])("%s 取消旧候选�
   setUnauthenticatedHandler(login);
   const { change, client } = mount(q => q.has("cursor") ? pending : first());
   await open();
-  await click(msg.common.nextPage);
+  await click(msg.common.select.more);
   await waitFor(() => expect(pages()).toHaveLength(2));
   if (kind === "关闭") fireEvent.click(screen.getAllByRole("button", { name: msg.common.close }).at(-1)!);
   if (kind === "主体") act(() => { client.setQueryData(authKeys.me, { user: { id: "other" } }); });
@@ -123,7 +125,7 @@ it.each(["关闭", "撤权", "主体", "修订", "搜索"])("%s 取消旧候选�
 it.each([403, 404])("续页拒绝 %i 清空候选并隐藏原错误", async status => {
   mount(q => q.has("cursor") ? fail(status) : first());
   await open();
-  await click(msg.common.nextPage);
+  await click(msg.common.select.more);
   await screen.findByText(status === 404 ? L.product : L.denied);
   expect(screen.queryByRole("combobox", { name: M.kitVersion })).toBeNull();
   expect(document.body.innerHTML).not.toContain("private-error");

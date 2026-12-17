@@ -65,7 +65,6 @@ export function StacksPage({ tab = "app" }: { tab?: "app" | "run-groups" }) {
     {
       key: "tpl",
       title: tab === "app" ? L.version : S.cols.template,
-      
       render: (_, r) => <>
         {r.runGroupId && <strong>{rgNameMap.get(r.runGroupId) || L.group}</strong>}
         <Bindings env={env} stack={r} />

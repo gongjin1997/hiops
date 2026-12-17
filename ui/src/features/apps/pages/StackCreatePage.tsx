@@ -2,7 +2,7 @@
 // 两栏（D25）：右边摘要栏列出模板会执行的步骤（缺执行条件的步骤标出原因和去配置）和目标主机；有步骤缺条件时不启动。
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { App as AntdApp, Button, Checkbox, Input, Skeleton, Flex, Row, Col } from "antd";
+import { App as AntdApp, Button, Checkbox, Input, Skeleton, Space, Flex, Row, Col } from "antd";
 import { RefreshCw, TriangleAlert } from "lucide-react";
 import { msg } from "@/i18n";
 import { TargetHostList } from "@/components/HostPicker/HostPicker";
@@ -355,21 +355,18 @@ function StackForm({ env, app, scope, permissions }: { env: string; app: string;
     >
     <FormLock locked={checking || submitMutation.isPending}><Flex vertical gap={20}>
       <Row gutter={[24, 16]}>
-        <Col xs={24} lg={12}><Field label={C.name}>
-          
-          <Flex gap={8} align="center">
-            <Input value={name} onChange={(e) => setName(e.target.value)} />
+        <Col xs={24} lg={12}><Field label={C.name} htmlFor="stack-name">
+          <Space.Compact block>
+            <Input id="stack-name" value={name} onChange={(e) => setName(e.target.value)} />
             <Button icon={<RefreshCw size={14} />} aria-label={C.regenerate} onClick={() => setName(generateStackName())} />
-          </Flex>
+          </Space.Compact>
         </Field></Col>
         <Col xs={24} lg={12}><Field label={C.serviceName}>
-          
           <Input value={serviceName} onChange={(e) => setServiceName(e.target.value)} />
         </Field></Col>
       </Row>
 
       <Field label={M.title} required>
-        
         <StackTemplateCard env={env} id={templateId} version={version} versions={list} manual={manual}
           template={verified ? template : undefined} loading={list.isLoading || templateDetail.isLoading}
           busy={checking || submitMutation.isPending} change={changeTemplate} />

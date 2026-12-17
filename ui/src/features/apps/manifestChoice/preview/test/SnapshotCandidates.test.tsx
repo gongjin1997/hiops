@@ -86,7 +86,7 @@ it("核对版本详情后才读取工程快照，检索保留修订与版本，�
   mount(q => q.has("cursor") || q.has("q") ? Response.json({ items: [last] }) : initial());
   await search();
   expect(calls.map(c => c.uri.pathname)).toEqual([root + "/revisions", root + "/preview/versions", detail, url]);
-  await click(msg.common.nextPage);
+  await click(msg.common.select.more);
   const title = "工程快照 · End %_Project · snap-001";
   await screen.findByTitle(title);
   fireEvent.change(source(), { target: { value: " End %_Project " } });
@@ -120,7 +120,7 @@ it.each(["关闭", "撤权", "主体", "修订", "搜索"])("%s 清除旧快照�
   setUnauthenticatedHandler(login);
   const { change, client } = mount(q => q.has("cursor") ? pending : initial());
   await search();
-  await click(msg.common.nextPage);
+  await click(msg.common.select.more);
   await waitFor(() => expect(snapshots()).toHaveLength(2));
   if (action === "关闭") fireEvent.click(screen.getAllByRole("button", { name: msg.common.close }).at(-1)!);
   if (action === "撤权") act(() => { client.setQueryData(authKeys.navigation("main"), { environmentId: "main", permissions: [] }); });
@@ -136,7 +136,7 @@ it.each(["关闭", "撤权", "主体", "修订", "搜索"])("%s 清除旧快照�
 it.each([403, 404])("快照 %i 拒绝时清空选择，不能生成", async status => {
   mount(q => q.has("cursor") ? fail(status) : initial());
   await search();
-  await click(msg.common.nextPage);
+  await click(msg.common.select.more);
   await screen.findByText(status === 403 ? L.denied : L.unavailable);
   expect(screen.queryByRole("combobox", { name: L.source })).toBeNull();
   expect(document.body.innerHTML).not.toContain("private-error");

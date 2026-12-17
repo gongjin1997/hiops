@@ -206,19 +206,14 @@ function CommandsForm({ scope, scripts, loading, failed, reload, selectedScript,
         </Notice>
 
         <Field label={M.name}>
-          
           <Input aria-label={M.name} value={name} disabled={job.busy} onChange={(e) => setName(e.target.value)} />
         </Field>
 
-        <Field label={M.script} required>
-          
+        <Field label={M.script} required error={scriptIssue && L.scriptIssue}>
           <Select
             ref={scriptSelect}
             aria-label={M.script}
             disabled={plain && job.busy}
-            status={scriptIssue ? "error" : undefined}
-            aria-invalid={scriptIssue || undefined}
-            aria-describedby={scriptIssue ? "command-script-error" : undefined}
             showSearch={{ optionFilterProp: "label" }}
             placeholder={M.scriptPlaceholder}
             notFoundContent={M.noScripts}
@@ -227,7 +222,6 @@ function CommandsForm({ scope, scripts, loading, failed, reload, selectedScript,
             onChange={onScript}
             options={scripts.map((sc) => ({ value: sc.id, label: `${sc.scriptName} (${sc.type || "shell"})` }))}
           />
-          {scriptIssue && <span role="alert" id="command-script-error" className={s.accountError}>{L.scriptIssue}</span>}
         </Field>
 
         {(failed || rules.error || job.problem.reload) && <Notice type="error" action={
@@ -239,7 +233,6 @@ function CommandsForm({ scope, scripts, loading, failed, reload, selectedScript,
           job.problem.message && <Notice type="error">{job.problem.message}</Notice>)}
 
         <Field label={M.hosts} required>
-          
           <div ref={hostPicker} role="group" aria-label={M.hosts}
             aria-invalid={hostIssue || undefined} aria-describedby={hostIssue ? "command-hosts-error" : undefined}>
             <HostPicker env={env} value={hosts} disabled={job.busy} status={hostIssue ? "error" : undefined}
@@ -250,11 +243,9 @@ function CommandsForm({ scope, scripts, loading, failed, reload, selectedScript,
 
         <Row gutter={[24, 16]}>
           <Col xs={24} lg={12}><Field label={M.account}>
-            
             {job.field}
           </Field></Col>
           <Col xs={24} lg={12}><Field label={M.timeout} required>
-            
             <InputNumber disabled={job.busy} min={5} max={7200} value={timeout} onChange={(v) => setTimeoutVal(Number(v ?? 300))} />
           </Field></Col>
         </Row>

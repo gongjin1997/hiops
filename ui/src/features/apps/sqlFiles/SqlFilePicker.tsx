@@ -1,14 +1,13 @@
 import { useState } from "react";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Input, Flex } from "antd";
+import { Input, Flex } from "antd";
 import { msg } from "@/i18n";
 import { formatNumber } from "@/lib/format";
 import { isApiError } from "@/lib/request/errors";
-import s from "../apps.module.css";
 import M from "../stepMessages.json";
 import { candidates, currentSqlScope, type SqlFile } from "./candidates";
 import L from "./messages.json";
-import { Hint, Notice } from "@/foundation";
+import { Hint, PickList } from "@/foundation";
 
 function failure(error: Error | null) {
   if (!isApiError(error)) return L.invalid;
@@ -41,27 +40,20 @@ export function SqlFilePicker({ env, scope, selected, select }: {
   return <Flex vertical gap={8}>
     <Input allowClear aria-label={L.search} placeholder={L.search} value={search}
       onChange={e => { select(); setSearch(e.target.value); }} />
-    <Flex vertical gap={8} className={s.fileChoices}>
-      {files.isPending ? <Hint>{msg.common.loading}</Hint> : error ?
-        <Notice type="error" action={error === L.failed &&
-          <Button size="small" onClick={() => { select(); void files.refetch(); }}>{msg.common.retry}</Button>}>{error}</Notice> :
-        !items.length && !files.hasNextPage ? <Hint>{q ? L.noMatch : L.empty}</Hint> :
-        items.map(file => {
-          const active = selected?.sqlFile === file.sqlFile && selected.sha256 === file.sha256;
-          return <div className={s.choice} key={file.sqlFile}>
-            <Flex vertical gap={4}>
-              <Flex gap={8} wrap align="center"><span>{file.path}</span><Hint>{formatNumber(file.sizeBytes)} {M.bytes}</Hint></Flex>
-              <Hint>{L.digest}{msg.common.colon}{file.sha256}</Hint>
-            </Flex>
-            <Button size="small" disabled={files.isFetching} aria-pressed={active} type={active ? "primary" : "default"}
-              onClick={() => { if (currentSqlScope(client, env) === scope) select(file); }}>
-              {active ? L.selected : M.select}
-            </Button>
-          </div>;
-        })}
-      {!error && files.hasNextPage && <Button loading={files.isFetchingNextPage}
-        onClick={() => { select(); void files.fetchNextPage(); }}>{M.more}</Button>}
-    </Flex>
+    <PickList label={L.list} loading={files.isPending} busy={files.isFetching}
+      error={error} onRetry={error === L.failed ? () => { select(); void files.refetch(); } : undefined}
+      empty={q ? L.noMatch : L.empty}
+      items={items.map(file => ({
+        key: file.sqlFile, title: file.path,
+        meta: [`${formatNumber(file.sizeBytes)} ${M.bytes}`, <>{L.digest}{msg.common.colon}{file.sha256}</>],
+      }))}
+      selected={selected && items.some(f => f.sqlFile === selected.sqlFile && f.sha256 === selected.sha256) ? selected.sqlFile : undefined}
+      onPick={key => {
+        const file = items.find(f => f.sqlFile === key);
+        if (file && currentSqlScope(client, env) === scope) select(file);
+      }}
+      onMore={files.hasNextPage ? () => { select(); void files.fetchNextPage(); } : undefined}
+      loadingMore={files.isFetchingNextPage} />
     <Hint>{L.hint}</Hint>
   </Flex>;
 }

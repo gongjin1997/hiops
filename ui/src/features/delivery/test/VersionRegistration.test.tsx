@@ -238,7 +238,7 @@ it("候选禁用、空值和越界用户名不可选，32 位用户名和 UID �
   await screen.findByText(max);
   expect(document.querySelectorAll(".ant-select-item-option")).toHaveLength(5);
   for (const id of ids.filter(Boolean)) {
-    const option = screen.getByText(id, { selector: ".ant-select-item-option-content > div" }).closest(".ant-select-item-option");
+    const option = screen.getByText(id, { selector: ".ant-select-item-option-content span" }).closest(".ant-select-item-option");
     expect(option?.classList.contains("ant-select-item-option-disabled")).toBe(id !== max && id !== "1002");
   }
   fireEvent.click(screen.getByText("1002"));

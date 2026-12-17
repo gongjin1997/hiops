@@ -467,24 +467,19 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
             }
           >
             <Row gutter={[24, 16]}>
-              <Col xs={24} lg={12}><Field label={E.name} required={!readOnly}>
-                
-                <Input aria-label={E.name} disabled={readOnly || busy} value={name}
+              <Col xs={24} lg={12}><Field label={E.name} required={!readOnly} error={basicError || fieldError("name")}>
+                <Input aria-label={E.name} disabled={readOnly || busy} value={name} status={basicError || fieldError("name") ? "error" : undefined}
                   onChange={e => { markBasic(); setName(e.target.value); }} />
-                {(basicError || fieldError("name")) && <Notice type="error">{basicError || fieldError("name")}</Notice>}
               </Field></Col>
-              <Col xs={24} lg={12}><Field label={E.version}>
-                
-                <Input aria-label={E.version} disabled={!isNew || readOnly || busy} value={version}
+              <Col xs={24} lg={12}><Field label={E.version} error={fieldError("version")}>
+                <Input aria-label={E.version} disabled={!isNew || readOnly || busy} value={version} status={fieldError("version") ? "error" : undefined}
                   onChange={e => { markBasic(); setVersion(e.target.value); }} />
-                {fieldError("version") && <Notice type="error">{fieldError("version")}</Notice>}
               </Field></Col>
             </Row>
-            <Field label={E.description}>
-              
+            <Field label={E.description} error={fieldError("description")}>
               <Input.TextArea aria-label={E.description} disabled={readOnly || busy} rows={4} value={description}
+                status={fieldError("description") ? "error" : undefined}
                 onChange={e => { markBasic(); setDescription(e.target.value); }} />
-              {fieldError("description") && <Notice type="error">{fieldError("description")}</Notice>}
             </Field>
           </FormColumns>
         )}

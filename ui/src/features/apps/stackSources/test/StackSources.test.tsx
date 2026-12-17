@@ -8,6 +8,7 @@ import { envKeys } from "@/lib/env";
 import { Component } from "../../routes";
 import { readPreview, type PreviewRequest } from "../model";
 import { ConfirmProvider } from "@/foundation";
+import { findOption } from "@/testing/select";
 
 const base = "/api/v1/environments/a";
 const choices = base + "/config-center/labels/candidates";
@@ -101,7 +102,7 @@ const setRegion = (value: string) => fireEvent.change(region(), { target: { valu
 async function select(name: string) {
   const box = await screen.findByRole("combobox", { name: "搜索配置标签" });
   if (box.getAttribute("aria-expanded") !== "true") fireEvent.mouseDown(box);
-  fireEvent.click(await screen.findByText(name, { selector: "div[title] > div" }));
+  fireEvent.click(await findOption(name));
 }
 async function firstLabel() {
   await screen.findByDisplayValue("global-east");

@@ -76,7 +76,6 @@ function VersionList({ env, isAdmin, canBind }: { env: string; isAdmin: boolean;
     {
       key: "svc",
       title: V.cols.services,
-      
       width: 96,
       align: "right",
       render: (_, r) => <span className="hi-num">{formatNumber(versionServiceCount(r))}</span>,
@@ -84,7 +83,6 @@ function VersionList({ env, isAdmin, canBind }: { env: string; isAdmin: boolean;
     {
       key: "deployment",
       title: L.title,
-      
       width: compact ? 136 : 184,
       render: (_, row) => <VersionDeployment env={env} row={row} total={versionServiceCount(row)} />,
     },

@@ -1,7 +1,4 @@
-import { useEffect, useState } from "react";
-import { Radio, Select, Flex, Button } from "antd";
-import { useInfiniteQuery } from "@tanstack/react-query";
-import { msg } from "@/i18n";
+import { Flex, Radio } from "antd";
 import { envApi } from "@/lib/env";
 import { api } from "@/lib/request/client";
 import { isApiError } from "@/lib/request/errors";
@@ -10,63 +7,44 @@ import { inScope } from "../stackTemplates/requests";
 import { protectedData, type Label, type Mode } from "./model";
 import type { useStackSources } from "./useStackSources";
 import M from "./messages.json";
-import { Field, Hint, Notice } from "@/foundation";
+import { Field, Hint, Notice, RemoteSelect } from "@/foundation";
 
 type State = ReturnType<typeof useStackSources>;
 type Props = { env: string; app?: string; state: State; clearError: () => void; labelError?: string };
 
-function Labels({ env, app, state, clearError, labelError }: Props) {
-  const [q, setQ] = useState("");
-  const options = useInfiniteQuery({
-    queryKey: [env, "apps", "stack-labels", app, q],
-    initialPageParam: "", retry: false, gcTime: 0, refetchOnWindowFocus: false,
-    queryFn: async ({ pageParam, signal }) => {
-      const result = await api.get<{ items: Candidate[]; nextCursor?: string }>(envApi(env, "/config-center/labels/candidates"),
-        { query: { q, limit: 20, cursor: pageParam }, signal });
-      if (!Array.isArray(result?.items) || !inScope(result, env, app)) throw new Error(M.labelError);
-      const items = result.items.filter(row => safeLabel(row) && row.id.toLowerCase() !== "global" && inScope(row, env, app) && !protectedData({ ...row }))
-        .map(({ id, name }) => ({ id, name }));
-      return { items, next: result.nextCursor };
-    },
-    getNextPageParam: (last, _pages, _previous, used) =>
-      last.next && !used.includes(last.next) ? last.next : undefined,
-  });
-  const denied = isApiError(options.error) && [401, 403, 404].includes(options.error.status);
-  const { denyLabels } = state;
-  useEffect(() => {
-    if (denied && state.labels.length) denyLabels();
-  }, [denied, denyLabels, state.labels.length]);
+// 只列本环境、本应用可读的标签；global 和受保护的数据不进候选。
+async function readLabels(env: string, app: string | undefined, q: string, cursor: string, signal: AbortSignal) {
+  const result = await api.get<{ items: Candidate[]; nextCursor?: string }>(envApi(env, "/config-center/labels/candidates"),
+    { query: { q, limit: 20, cursor }, signal });
+  if (!Array.isArray(result?.items) || !inScope(result, env, app)) throw new Error(M.labelError);
+  const items = result.items.filter(row => safeLabel(row) && row.id.toLowerCase() !== "global" && inScope(row, env, app) && !protectedData({ ...row }))
+    .map(({ id, name }): Label => ({ id, name }));
+  return { items, nextCursor: result.nextCursor };
+}
+const deniedError = (e: unknown) => isApiError(e) && [401, 403, 404].includes(e.status);
 
-  const available = new Map<string, Label>();
-  for (const page of options.data?.pages ?? []) for (const item of page.items) available.set(item.id, item);
+function Labels({ env, app, state, clearError, labelError }: Props) {
+  const { denyLabels } = state;
   const selected = new Map(state.labels.map(l => [l.id, l]));
-  return <Field label={M.labels} required error={labelError}>
-    <Flex vertical gap={4}>
-      <Select mode="multiple" maxTagCount={3} allowClear aria-label={M.search} placeholder={M.placeholder}
-        showSearch={{ filterOption: false, onSearch: value => setQ(value.trim()) }}
-        loading={options.isFetching} disabled={denied}
-        notFoundContent={options.isFetching ? msg.common.loading : M.empty}
-        value={denied ? [] : state.labels.map(l => l.id)}
-        options={[...new Map([...selected, ...available]).values()].map(l => ({ value: l.id, label: l.name }))}
-        onPopupScroll={e => {
-          const node = e.currentTarget;
-          if (node.scrollHeight - node.clientHeight - node.scrollTop < 32 && options.hasNextPage && !options.isFetching)
-            void options.fetchNextPage();
-        }}
-        onChange={(ids: string[]) => {
-          if (denied) return;
-          const rows = ids.map(id => available.get(id) ?? selected.get(id));
-          if (rows.every((row): row is Label => !!row)) {
-            clearError();
-            setQ("");
-            state.changeLabels(rows);
-          }
-        }} />
-      {options.isError ? <Notice type="error" action={<Button type="link" onClick={() => void options.refetch()}>{msg.common.retry}</Button>}>
-        {denied ? M.denied : M.labelError}
-      </Notice> : options.hasNextPage && <Button type="link" onClick={() => void options.fetchNextPage()}>{M.more}</Button>}
-      <Hint>{state.empty ? M.pick : M.labelsHint}</Hint>
-    </Flex>
+  return <Field label={M.labels} required error={labelError} help={state.empty ? M.pick : M.labelsHint}>
+    <RemoteSelect<Label> multiple aria-label={M.search} placeholder={M.placeholder}
+      queryKey={[env, "apps", "stack-labels", app]}
+      fetchPage={(q, cursor, signal) => readLabels(env, app, q, cursor, signal)}
+      deniedText={e => deniedError(e) ? M.denied : undefined}
+      texts={{ failed: M.labelError }}
+      emptyHint={M.empty}
+      labels={Object.fromEntries(state.labels.map(l => [l.id, l.name]))}
+      value={state.labels.map(l => l.id)}
+      // 读取被拒说明已经没有权限读这些标签：清掉已选的，交给来源核对去提示
+      onLoad={({ error }) => { if (deniedError(error) && state.labels.length) denyLabels(); }}
+      onChange={(ids, items) => {
+        const loaded = new Map(items.map(item => [item.id, item]));
+        const rows = ids.map(id => loaded.get(id) ?? selected.get(id));
+        if (rows.every((row): row is Label => !!row)) {
+          clearError();
+          state.changeLabels(rows.map(({ id, name }) => ({ id, name })));
+        }
+      }} />
   </Field>;
 }
 

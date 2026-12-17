@@ -6,7 +6,8 @@
 /* 表单两栏：左表单最宽 640；右摘要栏至少 280，占满余下宽度，随内容滚动时吸顶 */
 .columns { display: grid; grid-template-columns: minmax(0, 640px) minmax(280px, 1fr); gap: var(--hi-space-24); align-items: start; min-width: 0; }
 .stacked { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--hi-space-24); min-width: 0; }
-.main { min-width: 0; }
+/* 表单栏：直接放进来的字段、行、提示之间统一隔 24，页面不必再包一层 Flex */
+.main { min-width: 0; display: flex; flex-direction: column; gap: var(--hi-space-24); }
 .aside { position: sticky; top: 0; min-width: 0; display: flex; flex-direction: column; gap: var(--hi-space-24);
   padding: var(--hi-space-20) var(--hi-space-24); border-radius: var(--hi-radius-lg); background: var(--hi-color-fill-1); }
 .stacked > .aside { position: static; }

@@ -405,7 +405,6 @@ function PrecheckStep({ env, project, canWrite, canExec, scope }: Pick<StepBodyP
             key: "diff",
             title: D.precheck.planCols.diff,
             width: 148,
-            
             render: (_, r) => ((r.diffCategories ?? []).length > 0 ? (r.diffCategories ?? []).join(msg.common.listSep) : msg.common.empty),
           },
           { key: "script", title: D.precheck.planCols.script, width: 150, ellipsis: false, render: (_, r) => <PathText value={r.scriptName} /> },
@@ -590,7 +589,6 @@ function DeployRunStep({ env, project, canExec, requestedItem, checking }: Pick<
             {
               key: "ck",
               title: D.run.cols.check,
-              
               width: 112,
               render: (_, r) => checkResult(r),
             },

@@ -1,6 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useInfiniteQuery } from "@tanstack/react-query";
-import { Form, Radio, Select, Flex, Button } from "antd";
+import { useLayoutEffect, useRef } from "react";
+import { Flex, Form, Radio } from "antd";
 import type { AccountCandidateItem, ImportScriptRegistration } from "@/api/schema";
 import { msg } from "@/i18n";
 import { candidates as C } from "@/i18n/zh-CN/features/candidates";
@@ -9,7 +8,7 @@ import { errorText } from "@/lib/query/action";
 import { ApiError, isApiError } from "@/lib/request/errors";
 import { readRegistrationAccounts } from "../api";
 import R from "../registrationMessages.json";
-import { Hint } from "@/foundation";
+import { Hint, RemoteSelect } from "@/foundation";
 
 const T = msg.ops.accountChoice;
 const valid = (id: string) => typeof id === "string" && /^[a-zA-Z0-9._-]{1,32}$/.test(id);
@@ -53,74 +52,21 @@ export function useRegistrationCheck(env: string, field: Field) {
   };
 }
 
+// 名称和用户名不同时写“名称 (用户名)”。接口说可选（disabled 明确为 false）且用户名合法的才能选。
 function AccountSelect({ env, value, onChange }: { env: string; value: string; onChange: (id: string) => void }) {
-  const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState("");
-  const [q, setQ] = useState("");
-  useEffect(() => {
-    const timer = setTimeout(() => setQ(search.trim()), 200);
-    return () => clearTimeout(timer);
-  }, [search]);
-
-  const enabled = open && q === search.trim();
-  const list = useInfiniteQuery({
-    queryKey: [env, "delivery", "registration-accounts", enabled ? q : null],
-    enabled, retry: false, gcTime: 0, initialPageParam: "",
-    queryFn: ({ pageParam, signal }) => readRegistrationAccounts(env, q, pageParam, signal),
-    getNextPageParam: (page, _pages, _cursor, used) =>
-      page.nextCursor && !used.includes(page.nextCursor) ? page.nextCursor : undefined,
-  });
-  const loading = !enabled || list.isPending || list.isRefetching;
-  const byId = new Map<string, AccountCandidateItem>();
-  if (!loading && !list.error) {
-    for (const page of list.data.pages) for (const item of page.items) if (item.id) byId.set(item.id, item);
-  }
-  const more = () => {
-    if (list.hasNextPage && !list.isFetching) void list.fetchNextPage({ cancelRefetch: false });
-  };
-  const denied = accessError(list.error);
-  const empty = denied || (loading ? msg.common.loading : list.error ? T.failed : q ? T.noMatch : T.empty);
-
   return (
-    <Select
+    <RemoteSelect<AccountCandidateItem>
       aria-label={R.account}
       placeholder={T.placeholder}
+      queryKey={[env, "delivery", "registration-accounts"]}
+      fetchPage={(q, cursor, signal) => readRegistrationAccounts(env, q, cursor, signal)}
+      itemLabel={item => item.name && item.name !== item.id ? `${item.name} (${item.id})` : item.id}
+      itemDisabled={item => item.disabled === true ? undefined : item.disabled !== false ? C.unavailable : valid(item.id) ? undefined : R.invalid}
+      deniedText={accessError}
+      texts={{ noMatch: T.noMatch, failed: T.failed }}
+      emptyHint={<Flex vertical gap={4}><span>{T.empty}</span><span>{T.contact}</span></Flex>}
       value={value || undefined}
-      allowClear
-      defaultActiveFirstOption={false}
-      onClear={() => onChange("")}
-      onSelect={id => {
-        const item = byId.get(id);
-        if (item && available(item)) onChange(id);
-      }}
-      showSearch={{ searchValue: search, onSearch: setSearch, filterOption: false }}
-      onOpenChange={visible => {
-        setOpen(visible);
-        if (!visible) { setSearch(""); setQ(""); }
-      }}
-      options={Array.from(byId.values(), item => ({
-        label: item.name && item.name !== item.id ? `${item.name} (${item.id})` : item.id,
-        value: item.id, disabled: !available(item),
-        reason: item.disabled ? item.disabledReason || C.unavailable : valid(item.id) ? "" : R.invalid,
-      }))}
-      optionRender={({ data }) => <Flex gap={8} wrap align="center">{data.label}{data.reason && <Hint>{data.reason}</Hint>}</Flex>}
-      loading={open && (loading || list.isFetching)}
-      notFoundContent={<span role="status">{empty}</span>}
-      onPopupScroll={event => {
-        const el = event.currentTarget;
-        if (!list.error && el.scrollTop + el.clientHeight >= el.scrollHeight - 1) more();
-      }}
-      onInputKeyDown={event => {
-        if (event.key === "PageDown" && list.hasNextPage && !list.error) { event.preventDefault(); more(); }
-      }}
-      popupRender={menu => <>
-        {menu}
-        {!loading && !denied && <div onMouseDown={e => e.preventDefault()}>
-          {list.error ? <Button type="link" onClick={() => void list.refetch()}>{msg.common.retry}</Button>
-            : list.isFetchingNextPage ? C.loadingMore : list.hasNextPage ? <Button type="link" onClick={more}>{C.more}</Button>
-            : byId.size ? <Hint>{C.end(byId.size)}</Hint> : !q && <Hint>{T.contact}</Hint>}
-        </div>}
-      </>}
+      onChange={(id, item) => onChange(id && item && !item.disabled ? id : "")}
     />
   );
 }

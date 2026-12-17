@@ -1,11 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { Input, Select, Button, Flex } from "antd";
-import { Check } from "lucide-react";
+import { Button, Flex, Input, Typography } from "antd";
 import type { AccountCandidateItem } from "@/api/schema";
 import { msg } from "@/i18n";
-import { candidates as C } from "@/i18n/zh-CN/features/candidates";
 import { usePermissions } from "@/lib/auth";
 import { envHref } from "@/lib/env";
 import { useAction } from "@/lib/query/action";
@@ -13,7 +10,7 @@ import { enc } from "@/lib/request/client";
 import { ApiError, isApiError } from "@/lib/request/errors";
 import { readAccountCandidates, type KernelRun } from "./api";
 import s from "./ops.module.css";
-import { CopyText, useConfirm, useUnsavedGuard, type ConfirmOptions } from "@/foundation";
+import { RemoteSelect, useConfirm, useUnsavedGuard, type ConfirmOptions } from "@/foundation";
 
 const T = msg.ops.accountChoice;
 export type Choice = Pick<AccountCandidateItem, "id" | "name">;
@@ -43,11 +40,6 @@ export async function verifyAccount(env: string, id: string, signal: AbortSignal
   throw new ApiError(422, T.invalid, "VALIDATION_FAILED", { field: "executeUser" });
 }
 
-function match(text: string, q: string) {
-  const start = q ? text.toLowerCase().indexOf(q.toLowerCase()) : -1;
-  return start < 0 ? text : <>{text.slice(0, start)}<strong>{text.slice(start, start + q.length)}</strong>{text.slice(start + q.length)}</>;
-}
-
 export function AccountSelect({ env, value, onChange, invalid, onInvalid, busy, required }: {
   required?: { invalid: string; accepts: (id: string) => boolean };
   env: string; value?: Choice; onChange: (v?: Choice) => void;
@@ -55,118 +47,37 @@ export function AccountSelect({ env, value, onChange, invalid, onInvalid, busy, 
 }) {
   const perms = usePermissions(env);
   const allowed = !perms.error && perms.has("ops.record:read");
-  const client = useQueryClient();
-  const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState("");
-  const [q, setQ] = useState("");
-  const term = search.trim();
-  useEffect(() => {
-    const timer = setTimeout(() => setQ(term), 200);
-    return () => clearTimeout(timer);
-  }, [term]);
-
-  const enabled = open && allowed && q === term;
-  const queryKey = [env, "ops", "accountCandidates", enabled ? q : null];
-  const list = useInfiniteQuery({
-    queryKey, enabled, gcTime: 0, retry: false,
-    initialPageParam: "",
-    queryFn: ({ pageParam, signal }) => readAccountCandidates(env, q, pageParam, signal),
-    getNextPageParam: (page, _pages, _cursor, used) =>
-      page.nextCursor && !used.includes(page.nextCursor) ? page.nextCursor : undefined,
-  });
-  const denied = allowed ? accessError(list.error) : T.denied;
-  const expired = list.isFetchNextPageError && isApiError(list.error) && list.error.status === 400;
-  const loading = !enabled || list.isPending || list.isRefetching;
-  const byId = new Map<string, AccountCandidateItem>();
-  if (!denied && !loading && !expired) {
-    for (const page of list.data?.pages ?? []) {
-      for (const item of page.items) {
-        if (!item.id?.trim()) continue;
-        byId.set(item.id, required && !required.accepts(item.id)
-          ? { ...item, disabled: true, disabledReason: required.invalid } : item);
-      }
-    }
-  }
-  const disabled = value && byId.get(value.id)?.disabled;
-  useEffect(() => {
-    if (value && (denied || disabled)) onInvalid(denied || required?.invalid || T.invalid);
-  }, [denied, disabled, value, onInvalid, required]);
-
-  const options = Array.from(byId.values(), item => ({
-    value: item.id, label: label(item), disabled: item.disabled,
-    note: item.disabled ? item.disabledReason || C.unavailable : item.description,
-  }));
-  const more = () => {
-    if (list.hasNextPage && !list.isFetching) void list.fetchNextPage({ cancelRefetch: false });
-  };
-  const retry = () => {
-    if (expired) void client.resetQueries({ queryKey, exact: true });
-    else if (list.isFetchNextPageError) more();
-    else void list.refetch({ cancelRefetch: false });
-  };
-  const clearSearch = () => { setSearch(""); setQ(""); };
-  const requestId = isApiError(list.error) ? list.error.details.requestId ?? list.error.body.requestId : undefined;
-  const empty = denied || (loading ? msg.common.loading : expired ? T.expired : list.isError ? T.failed : q ? T.noMatch : T.empty);
-  let footer: ReactNode;
-  if (list.isFetchingNextPage) footer = C.loadingMore;
-  else if (list.isError) footer = <>
-    {!!options.length && T.failed}
-    {typeof requestId === "string" && /^[\w-]{1,80}$/.test(requestId) && <>{T.requestId} <CopyText value={requestId} /></>}
-    <Button type="link" onClick={retry}>{expired ? T.restart : msg.common.retry}</Button>
-  </>;
-  else if (list.hasNextPage) footer = <Button type="link" onClick={more}>{C.more}</Button>;
-  else if (options.length) footer = C.end(options.length);
-  else if (q) footer = <Button type="link" onClick={clearSearch}>{T.clearSearch}</Button>;
-  else footer = perms.has("ops.account:write") ? <Link to={envHref(env, "ops/accounts")}>{T.manage}</Link> : T.contact;
-
   return (
     <>
-      <Select
+      <RemoteSelect<AccountCandidateItem>
         aria-label={msg.ops.commands.account}
+        queryKey={[env, "ops", "accountCandidates"]}
+        fetchPage={(q, cursor, signal) => readAccountCandidates(env, q, cursor, signal)}
+        itemLabel={label}
+        itemDisabled={item => (required && !required.accepts(item.id) ? required.invalid : undefined)}
+        deniedText={accessError}
+        texts={{ noMatch: T.noMatch, failed: T.failed }}
+        emptyHint={<Flex vertical gap={4}>
+          <span>{T.empty}</span>
+          {perms.has("ops.account:write") ? <Link to={envHref(env, "ops/accounts")}>{T.manage}</Link> : <span>{T.contact}</span>}
+        </Flex>}
         disabled={!allowed || busy}
         placeholder={T.placeholder}
-        allowClear
         status={invalid ? "error" : undefined}
         value={value?.id}
-        labelRender={() => value && label(value)}
-        onClear={() => onChange()}
-        onSelect={id => {
-          const item = byId.get(id);
-          if (item && !item.disabled) onChange({ id: item.id, name: item.name });
+        labels={value ? { [value.id]: label(value) } : undefined}
+        onChange={(id, item) => {
+          if (!id) onChange();
+          else if (item && !item.disabled) onChange({ id: item.id, name: item.name });
         }}
-        showSearch={{ searchValue: search, onSearch: setSearch, filterOption: false }}
-        onOpenChange={visible => { setOpen(visible); if (!visible) clearSearch(); }}
-        options={options}
-        loading={open && (loading || list.isFetching)}
-        menuItemSelectedIcon={<Check size={16} aria-hidden />}
-        notFoundContent={<span role="status">{empty}</span>}
-        optionRender={({ data }) => (
-          <Flex gap={8} align="center">
-            <span className={s.accountName} title={data.label}>{match(data.label, q)}</span>
-            {data.note && <span className={s.accountNote} title={data.note}>{match(data.note, q)}</span>}
-          </Flex>
-        )}
-        onPopupScroll={event => {
-          const el = event.currentTarget;
-          if (!list.isError && el.scrollTop + el.clientHeight >= el.scrollHeight - 1) more();
+        onLoad={({ items, error }) => {
+          if (!value) return;
+          const denied = accessError(error);
+          if (denied || items.find(item => item.id === value.id)?.disabled) onInvalid(denied || required?.invalid || T.invalid);
         }}
-        onInputKeyDown={event => {
-          if (!enabled || denied || list.isFetching) return;
-          if (event.key === "PageDown" && list.hasNextPage && !list.isError) {
-            event.preventDefault();
-            more();
-          } else if (event.key === "Enter" && list.isError && !options.length) {
-            event.preventDefault();
-            retry();
-          }
-        }}
-        popupRender={menu => <>
-          {menu}
-          {!denied && !loading && <div role="status" className={s.accountFooter} onMouseDown={e => e.preventDefault()}>{footer}</div>}
-        </>}
       />
       {(!allowed || invalid) && <Flex gap={8} wrap align="center">
-        <span role="alert" className={s.accountError}>{!allowed ? T.denied : invalid}</span>
+        <Typography.Text type="danger" role="alert">{!allowed ? T.denied : invalid}</Typography.Text>
         {value && !required && <Button type="link" disabled={busy} onClick={() => onChange()}>{T.restore}</Button>}
       </Flex>}
     </>
@@ -212,7 +123,7 @@ export function useAccountJob(env: string, options: {
     return options.send(username, confirmEnvironment);
   }, { success: options.success });
 
-  useUnsavedGuard((options.dirty || !!choice) && !submit.isSuccess);
+  useUnsavedGuard((options.dirty || !!choice) && !submit.isSuccess, () => active.current?.abort());
   useEffect(() => {
     if (submit.data) navigate(envHref(env, `ops/runs/${enc(submit.data.id)}`));
   }, [env, navigate, submit.data]);

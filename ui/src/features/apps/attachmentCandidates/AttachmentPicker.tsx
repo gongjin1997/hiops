@@ -1,15 +1,14 @@
 import { useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { Button, Input, Flex } from "antd";
+import { Input, Flex } from "antd";
 import { msg } from "@/i18n";
 import { envApi } from "@/lib/env";
 import { formatNumber } from "@/lib/format";
 import { api } from "@/lib/request/client";
 import { isApiError } from "@/lib/request/errors";
-import s from "../apps.module.css";
 import M from "../stepMessages.json";
 import L from "./messages.json";
-import { Hint, Notice } from "@/foundation";
+import { Hint, PickList } from "@/foundation";
 
 type Attachment = { id: string; name: string; sha256: string; sizeBytes: number };
 type Page = { items: Attachment[]; nextCursor?: string };
@@ -49,27 +48,17 @@ export function AttachmentPicker({ env, scope, value, select }: Props) {
   return <Flex vertical gap={8}>
     <Input aria-label={L.search} placeholder={L.search} value={q} allowClear
       onChange={e => { select(""); setQ(e.target.value); }} />
-    <Flex vertical gap={8} className={s.fileChoices}>
-      {files.isLoading ? <Hint>{msg.common.loading}</Hint> : files.isError ?
-        <Notice type="error" action={status !== 403 && status !== 404 &&
-          <Button type="link" onClick={() => void files.refetch()}>{msg.common.retry}</Button>}>
-          {status === 403 ? L.denied : status === 404 ? L.missing : L.bad}
-        </Notice> :
-        !items.size ? <Hint>{q ? L.noMatch : L.empty}</Hint> :
-        [...items.values()].map(file => <div className={s.choice} key={file.id}>
-          <Flex vertical gap={4}>
-            <span>{file.name}</span>
-            <Flex gap={8} wrap align="center"><Hint>{L.id}{msg.common.colon}{file.id}</Hint><Hint>{formatNumber(file.sizeBytes)} {M.bytes}</Hint></Flex>
-            <Hint>{file.sha256}</Hint>
-          </Flex>
-          <Button size="small" disabled={files.isFetching} aria-pressed={value === file.id}
-            type={value === file.id ? "primary" : "default"} onClick={() => select(file.id)}>
-            {value === file.id ? L.chosen : M.select}
-          </Button>
-        </div>)}
-      {!files.isError && files.hasNextPage &&
-        <Button loading={files.isFetchingNextPage} onClick={() => { select(""); void files.fetchNextPage(); }}>{M.more}</Button>}
-    </Flex>
+    <PickList label={L.list} loading={files.isLoading} busy={files.isFetching}
+      error={files.isError ? status === 403 ? L.denied : status === 404 ? L.missing : L.bad : undefined}
+      onRetry={status !== 403 && status !== 404 ? () => void files.refetch() : undefined}
+      empty={q ? L.noMatch : L.empty}
+      items={[...items.values()].map(file => ({
+        key: file.id, title: file.name,
+        meta: [<>{L.id}{msg.common.colon}{file.id}</>, `${formatNumber(file.sizeBytes)} ${M.bytes}`, file.sha256],
+      }))}
+      selected={value || undefined} onPick={select}
+      onMore={files.hasNextPage ? () => { select(""); void files.fetchNextPage(); } : undefined}
+      loadingMore={files.isFetchingNextPage} />
     <Hint>{L.hint}</Hint>
   </Flex>;
 }

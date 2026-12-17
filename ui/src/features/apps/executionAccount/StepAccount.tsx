@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
-import { skipToken, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Select, Flex, Button } from "antd";
+import { useState } from "react";
+import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Flex, Select } from "antd";
 import type { AccountCandidateItem, AccountCandidateListResponse } from "@/api/schema";
 import { msg } from "@/i18n";
 import { authKeys, useNavigation, type Me, type Navigation } from "@/lib/auth";
@@ -9,9 +9,8 @@ import { api, itemsOf } from "@/lib/request/client";
 import { isApiError } from "@/lib/request/errors";
 import { appsKeys, type RegisteredScriptOption } from "../api";
 import { isApproved } from "../stepInputs";
-import M from "../stepMessages.json";
 import L from "./messages.json";
-import { Hint } from "@/foundation";
+import { Hint, RemoteSelect } from "@/foundation";
 
 const T = msg.ops.accountChoice;
 const label = msg.apps.editor.steps.fields.execUser;
@@ -50,79 +49,55 @@ export function StepAccount(props: Props) {
 // 与部署步骤保存校验 IACFileUserRegex 一致。候选 id 已经是用户名。
 const valid = (id: string) => /^([A-Za-z_][A-Za-z0-9_.-]{0,31}|[0-9]{1,10})$/.test(id);
 
+// 候选只取 id、名称和禁用信息，其余字段（记录号、口令等）不进页面。
+async function readAccounts(env: string, q: string, cursor: string, signal: AbortSignal) {
+  const data = await api.get<AccountCandidateListResponse>(envApi(env, "/ops/accounts/candidates"), {
+    signal, query: { q, limit: 20, cursor },
+  });
+  if (!Array.isArray(data?.items) || (data.nextCursor != null && typeof data.nextCursor !== "string")) throw new Error(T.failed);
+  return {
+    items: data.items.filter(item => typeof item?.id === "string" && item.id.trim())
+      .map(({ id, name, disabled, disabledReason }): AccountCandidateItem => ({
+        id, name: typeof name === "string" ? name : "", disabled: disabled !== false,
+        disabledReason: typeof disabledReason === "string" ? disabledReason : undefined,
+      })),
+    nextCursor: data.nextCursor,
+  };
+}
+const accessError = (e: unknown) => isApiError(e) && e.status === 403 ? T.denied : isApiError(e) && e.status === 404 ? T.missing : undefined;
+
 function AccountChoice({ env, value, scriptId, access, account, invalid, choose }: Props & { access: string; account: string }) {
   const client = useQueryClient();
-  const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState("");
-  const [q, setQ] = useState("");
-  const term = search.trim();
-  useEffect(() => {
-    const timer = setTimeout(() => setQ(term), 200);
-    return () => clearTimeout(timer);
-  }, [term]);
-  const enabled = open && term === q;
-  const query = useInfiniteQuery({
-    queryKey: [env, "apps", "step-account", access, enabled ? q : null], enabled,
-    initialPageParam: "", gcTime: 0, retry: false, refetchOnWindowFocus: false,
-    queryFn: async ({ signal, pageParam }) => {
-      const data = await api.get<AccountCandidateListResponse>(envApi(env, "/ops/accounts/candidates"), {
-        signal, query: { q, limit: 20, cursor: pageParam },
-      });
-      if (!Array.isArray(data?.items) || (data.nextCursor != null && typeof data.nextCursor !== "string")) throw new Error(T.failed);
-      return {
-        items: data.items.filter(item => typeof item?.id === "string" && item.id.trim())
-          .map(({ id, name, disabled }) => ({ id, name: typeof name === "string" ? name : "", disabled: disabled !== false })),
-        nextCursor: data.nextCursor,
-      };
-    },
-    getNextPageParam: (page, _, _cursor, used) => page.nextCursor && !used.includes(page.nextCursor) ? page.nextCursor : undefined,
-  });
-  const status = isApiError(query.error) ? query.error.status : undefined;
-  const denied = status === 403 ? T.denied : status === 404 ? T.missing : undefined;
-  const expired = query.isFetchNextPageError && status === 400;
-  const loading = !enabled || query.isPending || query.isRefetching;
-  const items = new Map<string, AccountCandidateItem>();
-  if (!loading && !query.error) {
-    for (const page of query.data.pages) for (const item of page.items) items.set(item.id, item);
-  }
-  const available = (item: AccountCandidateItem) => !item.disabled && valid(item.id) && (!account || item.id === account);
-  const more = () => {
-    if (query.hasNextPage && !query.isFetching && !query.error) void query.fetchNextPage({ cancelRefetch: false });
-  };
-  function select(id: string) {
-    const item = items.get(id);
+  // 原值在候选里但已不可选时提示；按值记，改选后自然消失
+  const [stale, setStale] = useState<string>();
+  // 选中前按缓存里的最新权限、环境和脚本绑定再核对一次：打开下拉后这些可能已经变了
+  function select(id: string, item?: AccountCandidateItem) {
     const nav = client.getQueryState<Navigation>(authKeys.navigation(env));
     const envs = client.getQueryState<Environment[]>(envKeys.list);
     const me = client.getQueryState<Me>(authKeys.me);
     const scripts = client.getQueryState<Scripts>(appsKeys.scripts(env));
-    if (!item || !available(item) || nav?.error || envs?.error || me?.error || (scriptId && scripts?.error) ||
+    if (!item || item.disabled || nav?.error || envs?.error || me?.error || (scriptId && scripts?.error) ||
       scope(env, nav?.data, envs?.data, me?.data) !== access || binding(scriptId, scripts?.data) !== account) return;
-    choose(item.id);
+    choose(id);
   }
   return <Flex vertical gap={4}>
-    <Select aria-label={label} placeholder={T.placeholder} value={value || undefined} onSelect={select}
-      defaultActiveFirstOption={false} status={invalid || account ? "error" : undefined}
-      showSearch={{ searchValue: search, onSearch: setSearch, filterOption: false }}
-      onOpenChange={visible => { setOpen(visible); if (!visible) { setQ(""); setSearch(""); } }}
-      loading={open && (loading || query.isFetching)}
-      notFoundContent={<span role="status">{denied || (loading ? msg.common.loading :
-        expired ? T.expired : query.error ? T.failed : q ? T.noMatch : T.empty)}</span>}
-      options={[...items.values()].map(item => ({
-        value: item.id, disabled: !available(item),
-        label: item.name && item.name !== item.id ? item.name + " (" + item.id + ")" : item.id,
-      }))}
-      onPopupScroll={event => {
-        const el = event.currentTarget;
-        if (el.scrollTop + el.clientHeight >= el.scrollHeight - 1) more();
-      }}
-      popupRender={menu => <>
-        {menu}
-        <div onMouseDown={e => e.preventDefault()}>
-          {query.error && !denied ? <Button type="link" onClick={() => void query.refetch()}>{expired ? T.restart : msg.common.retry}</Button> :
-            !query.error && query.hasNextPage && <Button type="link" disabled={query.isFetching} onClick={more}>{M.more}</Button>}
-        </div>
-      </>} />
+    <RemoteSelect<AccountCandidateItem>
+      aria-label={label} placeholder={T.placeholder} allowClear={false}
+      queryKey={[env, "apps", "step-account", access]}
+      fetchPage={(q, cursor, signal) => readAccounts(env, q, cursor, signal)}
+      itemLabel={item => item.name && item.name !== item.id ? item.name + " (" + item.id + ")" : item.id}
+      itemDisabled={item => item.disabled ? undefined : !valid(item.id) ? L.unavailable : account && item.id !== account ? L.boundOnly : undefined}
+      deniedText={accessError}
+      texts={{ noMatch: T.noMatch, failed: T.failed }}
+      emptyHint={T.empty}
+      status={invalid || account ? "error" : undefined}
+      value={value || undefined}
+      onChange={(id, item) => { if (id) select(id, item); }}
+      onLoad={({ items }) => {
+        const current = items.find(item => item.id === value);
+        if (current) setStale(current.disabled ? value : undefined);
+      }} />
     {account && <Hint>{L.mismatch} {account}</Hint>}
-    {items.has(value) && !available(items.get(value)!) && <Hint>{L.invalid}</Hint>}
+    {stale === value && <Hint>{L.invalid}</Hint>}
   </Flex>;
 }

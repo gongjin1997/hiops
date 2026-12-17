@@ -12,6 +12,7 @@ import M from "../../../stepMessages.json";
 import { catalog, snapshots } from "@/components/ManifestCandidates/catalog";
 import { output } from "@/components/ManifestCandidates/result";
 import L from "@/components/ManifestCandidates/messages.json";
+import { findOption } from "@/testing/select";
 
 const access = ["deploy.template:read", "config.file:read", "delivery.project:read", "delivery.param:read"];
 const nav = (permissions = access) => ({ environmentId: "lab", permissions });
@@ -92,7 +93,7 @@ const choose = async (field: string, value: string) => {
   const input = await screen.findByRole<HTMLInputElement>("combobox", { name: field });
   await waitFor(() => expect(input.disabled).toBe(false));
   fireEvent.mouseDown(input);
-  fireEvent.click(await screen.findByText(value, { selector: ".ant-select-item-option-content" }));
+  fireEvent.click(await findOption(value));
 };
 const selectVersion = (v: typeof v1 | typeof v2 = v1) => choose(M.kitVersion, v.product + " · " + v.version);
 const snapshot = L.snapshot + " · " + project.name + " · snap";

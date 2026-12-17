@@ -72,7 +72,7 @@ function CollectForm({ env, actor, prod, canRead }: {
     return () => op.abort();
   }, [canRead, choice, hosts, path, name, directory, tail, bytes]);
 
-  useUnsavedGuard(!accepted && !unknown && !!(name || path || hosts.length || choice || directory || tail));
+  useUnsavedGuard(!accepted && !unknown && !!(name || path || hosts.length || choice || directory || tail), () => active.current?.abort());
   useEffect(() => {
     if (accepted) navigate(envHref(env, `ops/runs/${enc(accepted)}`), { state: { collection: accepted } });
   }, [accepted, env, navigate]);

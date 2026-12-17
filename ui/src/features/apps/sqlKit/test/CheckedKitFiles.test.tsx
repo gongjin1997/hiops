@@ -196,7 +196,7 @@ it("另一文件失败后不得沿用旧成功", async () => {
   await ready();
   fireEvent.click(screen.getAllByText(M.select)[0]);
   await checked();
-  fireEvent.click(screen.getAllByText(M.select)[1]);
+  fireEvent.click(screen.getAllByRole("button", { name: M.select }).at(-1)!);
   await screen.findByText(L.changed);
   await replace();
   await screen.findByText(L.required);
@@ -288,7 +288,7 @@ it("另选文件可替换在途核验，旧成功不得覆盖新文件", async (
   await ready();
   fireEvent.click(screen.getAllByText(M.select)[0]);
   await screen.findByText(L.waiting);
-  fireEvent.click(screen.getAllByText(M.select)[1]);
+  fireEvent.click(screen.getAllByRole("button", { name: M.select }).at(-1)!);
   await checked();
   await act(async () => finish(replyOk()));
   await replace();

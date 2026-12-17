@@ -25,7 +25,7 @@ const box = () => screen.getByRole("combobox", { name: M.kitVersion });
 const open = () => fireEvent.mouseDown(box());
 const search = (value: string) => fireEvent.change(box(), { target: { value } });
 const click = async (name: string) => fireEvent.click(await screen.findByRole("button", { name }));
-const next = () => click(msg.common.nextPage);
+const more = () => click(msg.common.select.more);
 const calls: { url: URL; init: RequestInit }[] = [];
 const queries = () => calls.filter(c => c.url.pathname === prefix + "candidates")
   .map(c => Object.fromEntries(c.url.searchParams));
@@ -70,22 +70,21 @@ afterEach(() => {
   }
 });
 
-it("按环境检索与翻页，原样续传游标，选末项只读取该版文件", async () => {
+it("按环境检索与加载更多，原样续传游标，选末项只读取该版文件", async () => {
   mount(p => p.has("cursor") ? page(last) : page(first, cursor));
   expect(calls).toHaveLength(0);
   open();
   await screen.findByTitle("sample · release-221");
   search("  End %_Note  ");
   await waitFor(() => expect(queries()).toHaveLength(2));
-  await next();
+  await more();
   await screen.findByTitle(title);
   expect(queries()).toEqual([{ limit: "20" }, { q: last.name, limit: "20" }, { q: last.name, limit: "20", cursor }]);
-  expect(screen.getByRole<HTMLButtonElement>("button", { name: msg.common.nextPage }).disabled).toBe(true);
-  await click(msg.common.prevPage);
-  await screen.findByTitle("sample · release-221");
-  expect(queries().at(-1)).toEqual({ q: last.name, limit: "20" });
-  await next();
-  fireEvent.click(await screen.findByTitle(title));
+  // 下一页接在首屏后面，读完不再给加载更多
+  expect(screen.getByTitle("sample · release-221")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: msg.common.select.more })).toBeNull();
+  await screen.findByText(msg.common.select.allShown(2));
+  fireEvent.click(screen.getByTitle(title));
   await screen.findByText(file.relPath);
   expect(calls.at(-1)?.url.pathname).toBe(prefix + "v-001/files");
   await click(M.select);
@@ -111,7 +110,7 @@ it("清空查询回到首屏，空列表与未命中不同", async () => {
 it("已过期游标不再尝试，可从首屏重查", async () => {
   mount(p => p.has("cursor") ? deny(400, "cursor") : page(first, cursor));
   open();
-  await next();
+  await more();
   await screen.findByText(L.cursor);
   expect(screen.queryByTitle("sample · release-221")).toBeNull();
   await click(L.restart);
@@ -119,10 +118,10 @@ it("已过期游标不再尝试，可从首屏重查", async () => {
   expect(queries()).toEqual([{ limit: "20" }, { limit: "20", cursor }, { limit: "20" }]);
 });
 
-it("重复游标不可继续或点选异常页", async () => {
+it("重复游标按翻页失效处理，不可继续或点选异常页", async () => {
   mount(() => page(first, cursor));
   open();
-  await next();
+  await more();
   await screen.findByText(L.cursor);
   expect(screen.queryByTitle("sample · release-221")).toBeNull();
   expect(queries()).toHaveLength(2);
