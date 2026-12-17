@@ -23,7 +23,8 @@
 
 /* 有“更多”菜单的项：悬停、聚焦或选中时，计数的位置换成“更多”按钮 */
 .more {
-  flex: none; display: none; align-items: center; justify-content: center; width: 28px; height: 28px; margin-right: 2px;
+  flex: none; display: none; align-items: center; justify-content: center;
+  width: var(--hi-size-control-sm); height: var(--hi-size-control-sm); margin-right: 2px;
   border: 0; border-radius: var(--hi-radius-sm); background: transparent; color: var(--hi-color-text-secondary); cursor: pointer;
 }
 .more:hover { background: var(--hi-color-fill-1); color: var(--hi-color-text); }

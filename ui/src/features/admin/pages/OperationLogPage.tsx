@@ -3,15 +3,14 @@ import { useMemo, useState } from "react";
 import { msg } from "@/i18n";
 import { CodeViewer } from "@/components/Code/Code";
 import { useCursorPager, useListState } from "@/lib/list";
-import type { Tone } from "@/lib/status";
+import { labelOf, statusOptions } from "@/lib/status";
+import { formatAuditAction, formatAuditActor, formatAuditObject, formatAuditResourceType, isLongAuditId } from "@/lib/audit/format";
 import { useOperationLogs, type AuditEntry } from "../api";
-import { CopyText, DataTable, DescriptionList, FormDrawer, Mono, Notice, Person, RowActions, SectionTitle, StatusDot, StatusTag, Time, TIME_WIDTH, type Column } from "@/foundation";
+import { CopyText, DataTable, DescriptionList, FormDrawer, Mono, Notice, Person, RowActions, SectionTitle, Status, StatusBadge, Time, TIME_WIDTH, type Column } from "@/foundation";
 import { Flex } from "antd";
 
 const T = msg.admin.opLog;
-
-const outcomeTone = (o: string): Tone => (o === "success" ? "success" : o === "denied" || o === "failure" || o === "failed" ? "error" : "neutral");
-const signTone = (v: string): Tone => (v === "verified" ? "success" : v === "invalid" ? "error" : "warning");
+const OUTCOME_OPTIONS = statusOptions("auditOutcome", ["success", "failure", "denied"]);
 
 export function OperationLogPage() {
   const list = useListState({ filterKeys: ["outcome", "range", "from", "to"] });
@@ -32,12 +31,30 @@ export function OperationLogPage() {
   const columns: Column<AuditEntry>[] = useMemo(
     () => [
       { key: "time", title: T.cols.time, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.occurredAt} /> },
-      { key: "actor", title: T.cols.actor, render: (_, r) => <Person name={r.actorName || r.actorId} username={r.actorType !== "user" ? T.actorType[r.actorType] ?? r.actorType : undefined} /> },
-      { key: "action", title: T.cols.action, render: (_, r) => <Mono>{r.action}</Mono> },
-      { key: "object", title: T.cols.object, render: (_, r) => (r.resourceType || r.resourceId ? <Mono>{[r.resourceType, r.resourceId].filter(Boolean).join(" / ")}</Mono> : msg.common.empty) },
-      { key: "outcome", title: T.cols.outcome, width: 120, render: (_, r) => <StatusDot tone={outcomeTone(r.outcome)}>{T.outcomes[r.outcome] ?? r.outcome}</StatusDot> },
-      { key: "source", title: T.cols.source, render: (_, r) => <Mono>{r.sourceIp || msg.common.empty}</Mono> },
-      { key: "ops", title: T.cols.actions, render: (_, r) => <RowActions actions={[{ key: "detail", label: T.detail, onClick: () => setOpen(r) }]} /> },
+      {
+        key: "actor",
+        title: T.cols.actor,
+        width: 140,
+        render: (_, r) => <Person name={formatAuditActor(r.actorName, r.actorId)} username={r.actorType !== "user" ? labelOf(T.actorType, r.actorType, "admin.opLog.actorType") : undefined} />,
+      },
+      {
+        key: "eventAction",
+        title: T.cols.action,
+        width: 180,
+        render: (_, r) => <span title={r.action}>{formatAuditAction(r.action)}</span>,
+      },
+      {
+        key: "object",
+        title: T.cols.object,
+        width: 180,
+        render: (_, r) => {
+          const obj = formatAuditObject(r.resourceType, r.resourceId);
+          return obj.title ? <span title={obj.title}>{obj.text}</span> : msg.common.empty;
+        },
+      },
+      { key: "outcome", title: T.cols.outcome, width: 96, render: (_, r) => <Status domain="auditOutcome" value={r.outcome} /> },
+      { key: "source", title: T.cols.source, width: 136, defaultHidden: true, render: (_, r) => <Mono>{r.sourceIp || msg.common.empty}</Mono> },
+      { key: "ops", title: T.cols.actions, width: 76, render: (_, r) => <RowActions actions={[{ key: "detail", label: T.detail, onClick: () => setOpen(r) }]} /> },
     ],
     [],
   );
@@ -59,7 +76,7 @@ export function OperationLogPage() {
           filters: [
             {
               key: "outcome", label: T.outcome, value: list.filters.outcome, onChange: (v) => list.setFilter("outcome", v),
-              options: Object.entries(T.outcomes).map(([value, label]) => ({ value, label })),
+              options: OUTCOME_OPTIONS,
             },
           ],
           filtered: list.filtered,
@@ -69,20 +86,40 @@ export function OperationLogPage() {
           refreshing: logs.isFetching,
         }}
       />
-      <FormDrawer open={!!open} title={open ? T.drawerTitle(open.action) : ""} onClose={() => setOpen(null)} onSubmit={() => setOpen(null)} readOnly>
+      <FormDrawer open={!!open} title={open ? T.drawerTitle(formatAuditAction(open.action)) : ""} onClose={() => setOpen(null)} onSubmit={() => setOpen(null)} readOnly>
         {open && (
           <Flex vertical gap={24}>
             <DescriptionList
               columns={2}
               items={[
                 { label: T.cols.time, value: <Time value={open.occurredAt} /> },
-                { label: T.cols.actor, value: <Person name={open.actorName || open.actorId} username={open.actorId} /> },
-                { label: T.cols.action, value: <Mono>{open.action}</Mono> },
-                { label: T.cols.outcome, value: <StatusDot tone={outcomeTone(open.outcome)}>{T.outcomes[open.outcome] ?? open.outcome}</StatusDot> },
-                { label: T.cols.object, value: <Mono>{[open.resourceType, open.resourceId].filter(Boolean).join(" / ") || msg.common.empty}</Mono> },
+                { label: T.cols.actor, value: <Person name={formatAuditActor(open.actorName, open.actorId)} username={open.actorId} /> },
+                {
+                  label: T.cols.action,
+                  value: (
+                    <Flex gap={8} wrap align="center">
+                      <span>{formatAuditAction(open.action)}</span>
+                      <Mono>{open.action}</Mono>
+                    </Flex>
+                  ),
+                },
+                { label: T.cols.outcome, value: <Status domain="auditOutcome" value={open.outcome} /> },
+                {
+                  label: T.cols.object,
+                  value: open.resourceType || open.resourceId ? (
+                    <Flex gap={8} wrap align="center">
+                      {open.resourceType && <span>{formatAuditResourceType(open.resourceType)}</span>}
+                      {open.resourceId && (
+                        isLongAuditId(open.resourceId)
+                          ? <CopyText value={open.resourceId} head={8} />
+                          : <Mono>{open.resourceId}</Mono>
+                      )}
+                    </Flex>
+                  ) : msg.common.empty,
+                },
                 { label: T.cols.source, value: <Mono>{open.sourceIp}</Mono> },
-                { label: T.requestId, value: <CopyText value={open.requestId} /> },
-                { label: T.sign, value: <StatusTag tone={signTone(open.verificationStatus)}>{T.signStatus[open.verificationStatus] ?? open.verificationStatus}</StatusTag> },
+                { label: T.requestId, value: open.requestId ? <CopyText value={open.requestId} head={isLongAuditId(open.requestId) ? 8 : undefined} /> : msg.common.empty },
+                { label: T.sign, value: <StatusBadge domain="auditSign" value={open.verificationStatus} /> },
               ]}
             />
             <Flex vertical gap={12}>

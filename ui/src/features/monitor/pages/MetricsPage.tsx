@@ -1,12 +1,13 @@
-// 运行指标（docs/design/页面设计.md 7.16，P8）：关键指标卡 + 接口调用量与近 14 天趋势图（可切数据表）+ 路由统计与现网版本分布。
+// 运行指标（docs/design/页面设计.md 7.16，P8）：关键指标卡 + 两列（接口趋势与路由统计、近 14 天执行趋势与现网版本分布）。
 import { lazy, Suspense, useMemo, useState } from "react";
-import { Segmented, Skeleton, Tag } from "antd";
+import { Flex, Segmented, Select, Skeleton, Tag, Tooltip } from "antd";
 import { msg } from "@/i18n";
 import { TimeSeries } from "@/components/Chart/TimeSeries";
 import { executionTrend, failedTile, useExecutionOverview } from "@/lib/executions/overview";
 import { usePermissions } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { formatNumber, formatTime } from "@/lib/format";
+import { labelOf } from "@/lib/status";
 import {
   useBusinessMetrics,
   useTelemetry,
@@ -14,11 +15,42 @@ import {
   type VersionDistributionItem,
 } from "../api";
 import s from "../monitor.module.css";
-import { DataTable, EmptyState, ErrorState, Mono, Panel, PanelRow, StatTile, Toolbar, Trend, type Column } from "@/foundation";
+import { DataTable, EmptyState, ErrorState, Mono, Panel, PanelColumn, PanelRow, RefreshButton, StatTile, Trend, type Column } from "@/foundation";
 
 const ExecutionBars = lazy(() => import("./ExecutionBars"));
 const M = msg.monitor;
 const K = M.metrics;
+
+function own(map: Record<string, string>, key: string): string | undefined {
+  return Object.hasOwn(map, key) ? map[key] : undefined;
+}
+
+export function formatMetricRoute(route: string): string {
+  const trimmed = route.trim();
+  const match = /^(GET|POST|PUT|PATCH|DELETE)\s+(\S+)$/i.exec(trimmed);
+  const method = match ? match[1].toUpperCase() : "";
+  const rawPath = match ? match[2] : trimmed;
+  const cleaned = rawPath
+    .replace(/^\/api\/v\d+\//, "")
+    .replace(/^environments\/[^/]+\//, "")
+    .split("/")
+    .filter((seg) => seg && !seg.startsWith("{") && !seg.startsWith(":"));
+  let resource: string | undefined;
+  for (let len = Math.min(2, cleaned.length); len >= 1; len--) {
+    const candidate = cleaned.slice(0, len).join("/");
+    resource = own(K.routeResources, candidate);
+    if (resource) break;
+  }
+  if (!resource) {
+    for (let i = cleaned.length - 1; i >= 0; i--) {
+      resource = own(K.routeResources, cleaned[i]);
+      if (resource) break;
+    }
+  }
+  const methodLabel = method ? own(K.routeMethods, method) : undefined;
+  const target = resource ?? K.routeFallback;
+  return methodLabel ? `${methodLabel} · ${target}` : target;
+}
 
 export function MetricsPage() {
   const env = useRequiredEnvId();
@@ -51,27 +83,34 @@ export function MetricsPage() {
     };
   }, [telemetry.data, overview.zone]);
 
+  const apiChartEmpty = !apiChart.x.length || apiChart.series.every((sr) => sr.data.every((v) => v === null || v === 0));
+
   const routeCols: Column<TelemetryRoute>[] = [
-    { key: "route", title: K.routeCols.route, render: (_, r) => <Mono>{r.route}</Mono> },
-    { key: "calls", title: K.routeCols.calls, width: 112, align: "right", render: (_, r) => formatNumber(r.calls) },
-    { key: "cErr", title: K.routeCols.clientErrors, width: 112, align: "right", render: (_, r) => formatNumber(r.clientErrors) },
-    { key: "sErr", title: K.routeCols.serverErrors, width: 112, align: "right", render: (_, r) => formatNumber(r.serverErrors) },
-    { key: "avg", title: K.routeCols.averageMs, width: 112, align: "right", render: (_, r) => K.ms(Math.round(r.averageMs)) },
-    { key: "max", title: K.routeCols.maxMs, width: 112, align: "right", render: (_, r) => K.ms(Math.round(r.maxMs)) },
+    {
+      key: "route",
+      title: K.routeCols.route,
+      width: 168,
+      render: (_, r) => <Tooltip title={r.route}><span>{formatMetricRoute(r.route)}</span></Tooltip>,
+    },
+    { key: "calls", title: K.routeCols.calls, width: 72, align: "right", render: (_, r) => formatNumber(r.calls) },
+    { key: "cErr", title: K.routeCols.clientErrors, width: 96, align: "right", defaultHidden: true, render: (_, r) => formatNumber(r.clientErrors) },
+    { key: "sErr", title: K.routeCols.serverErrors, width: 88, align: "right", render: (_, r) => formatNumber(r.serverErrors) },
+    { key: "avg", title: K.routeCols.averageMs, width: 84, align: "right", render: (_, r) => K.ms(Math.round(r.averageMs)) },
+    { key: "max", title: K.routeCols.maxMs, width: 88, align: "right", defaultHidden: true, render: (_, r) => K.ms(Math.round(r.maxMs)) },
   ];
 
   const versionCols: Column<VersionDistributionItem>[] = [
-    { key: "product", title: K.versionCols.product, width: 160, render: (_, r) => <span className={s.strong}>{r.product}</span> },
-    { key: "service", title: K.versionCols.service, render: (_, r) => r.serviceName },
-    { key: "version", title: K.versionCols.version, width: 160, render: (_, r) => <Mono>{r.version}</Mono> },
+    { key: "service", title: K.versionCols.service, width: 148, render: (_, r) => r.serviceName },
+    { key: "product", title: K.versionCols.product, width: 120, defaultHidden: true, render: (_, r) => <span className={s.strong}>{r.product}</span> },
+    { key: "version", title: K.versionCols.version, width: 112, render: (_, r) => <Mono>{r.version}</Mono> },
     {
       key: "kind",
       title: K.versionCols.kind,
-      width: 108,
-      render: (_, r) => <Tag variant="outlined">{K.targetKinds[r.targetKind] ?? r.targetKind}</Tag>,
+      width: 80,
+      render: (_, r) => <Tag variant="outlined">{labelOf(K.targetKinds, r.targetKind, "monitor.targetKind")}</Tag>,
     },
-    { key: "instances", title: K.versionCols.instances, width: 96, align: "right", render: (_, r) => formatNumber(r.instanceCount) },
-    { key: "replicas", title: K.versionCols.replicas, width: 96, align: "right", render: (_, r) => formatNumber(r.totalReplicas) },
+    { key: "instances", title: K.versionCols.instances, width: 76, align: "right", render: (_, r) => formatNumber(r.instanceCount) },
+    { key: "replicas", title: K.versionCols.replicas, width: 76, align: "right", defaultHidden: true, render: (_, r) => formatNumber(r.totalReplicas) },
   ];
 
   const ov = overview.data;
@@ -82,35 +121,6 @@ export function MetricsPage() {
 
   return (
     <>
-      <Panel height="auto" padding="none">
-        <Toolbar
-          filters={[
-            {
-              key: "hours",
-              label: K.hoursLabel,
-              value: String(hours),
-              width: 188,
-              onChange: (v) => setHours(Number(v ?? 24) || 24),
-              options: Object.entries(K.hoursOptions).map(([value, label]) => ({ value, label })),
-            },
-          ]}
-          updatedAt={Math.max(overview.dataUpdatedAt, business.dataUpdatedAt, telemetry.dataUpdatedAt) || undefined}
-          onRefresh={refreshAll}
-          refreshing={refreshing}
-          tools={
-            <Segmented
-              size="small"
-              value={view}
-              onChange={(v) => setView(v as "chart" | "table")}
-              options={[
-                { value: "chart", label: M.common.asChart },
-                { value: "table", label: M.common.asTable },
-              ]}
-            />
-          }
-        />
-      </Panel>
-
       <div className={s.stats}>
         <StatTile
           label={K.statOnline}
@@ -154,46 +164,41 @@ export function MetricsPage() {
         />
       </div>
 
-      <PanelRow height="auto">
-            <Panel height="auto" title={K.chartApiTitle} subtitle={K.hoursOptions[String(hours)]}>
-              <div className={view === "table" ? s.tableBody : undefined}>
+      <PanelRow>
+        <PanelColumn>
+          <Panel
+            height="fit"
+            title={K.chartApiTitle}
+            extra={
+              <Flex gap={8} align="center">
+                <Select
+                  aria-label={K.hoursLabel}
+                  className={s.hoursSelect}
+                  value={String(hours)}
+                  onChange={(v) => setHours(Number(v) || 24)}
+                  options={Object.entries(K.hoursOptions).map(([value, label]) => ({ value, label }))}
+                />
+                <RefreshButton onRefresh={refreshAll} refreshing={refreshing} />
+              </Flex>
+            }
+          >
+            <div className={view === "table" ? s.tableBody : undefined}>
+              {apiChartEmpty ? (
+                <EmptyState compact title={msg.common.chartEmpty} />
+              ) : (
                 <TimeSeries
                   x={apiChart.x}
                   series={apiChart.series}
                   unit={K.unitCall}
                   ariaLabel={K.chartApiTitle}
                   asTable={view === "table"}
+                  height={136}
                 />
-              </div>
-            </Panel>
-            <Panel height="auto" title={K.chartReleaseTitle}>
-              <div className={view === "table" ? s.tableBody : undefined}>
-                {overview.isLoading ? <Skeleton active title={false} paragraph={{ rows: 2 }} /> :
-                  overview.error ? <ErrorState error={overview.error} onRetry={() => void overview.refetch()} /> :
-                  !trend.days.length ? <EmptyState title={msg.common.chartEmpty} /> :
-                  !trend.total ? <EmptyState title={msg.home.trend.emptyTitle} /> :
-                  view === "table" ? (
-                    <TimeSeries
-                      x={trend.days.map((d) => d.day)}
-                      series={[
-                        { name: K.chartTotal, data: trend.days.map((d) => d.total) },
-                        { name: K.chartDone, data: trend.days.map((d) => d.done ?? null) },
-                        { name: K.chartFailed, data: trend.days.map((d) => d.failed ?? null) },
-                      ]}
-                      ariaLabel={K.chartReleaseTitle}
-                      asTable
-                    />
-                  ) : (
-                    <Suspense fallback={<Skeleton active />}>
-                      <ExecutionBars env={env} days={trend.days} canRead={canRead} />
-                    </Suspense>
-                  )}
-              </div>
-            </Panel>
-      </PanelRow>
-
-      <PanelRow>
+              )}
+            </div>
+          </Panel>
           <DataTable<TelemetryRoute>
+            id="monitor.metrics.routes"
             panel={{ title: K.routesTitle, subtitle: K.hoursOptions[String(hours)] }}
             noFoot
             rowKey={(r) => r.route}
@@ -202,7 +207,49 @@ export function MetricsPage() {
             query={telemetry}
             empty={{ title: K.emptyRoutes }}
           />
+        </PanelColumn>
+
+        <PanelColumn>
+          <Panel
+            height="fit"
+            title={K.chartReleaseTitle}
+            extra={
+              <Segmented
+                size="small"
+                value={view}
+                onChange={(v) => setView(v as "chart" | "table")}
+                options={[
+                  { value: "chart", label: M.common.asChart },
+                  { value: "table", label: M.common.asTable },
+                ]}
+              />
+            }
+          >
+            <div className={view === "table" ? s.tableBody : undefined}>
+              {overview.isLoading ? <Skeleton active title={false} paragraph={{ rows: 2 }} /> :
+                overview.error ? <ErrorState compact error={overview.error} onRetry={() => void overview.refetch()} /> :
+                !trend.days.length ? <EmptyState compact title={msg.common.chartEmpty} /> :
+                !trend.total ? <EmptyState compact title={msg.home.trend.emptyTitle} /> :
+                view === "table" ? (
+                  <TimeSeries
+                    x={trend.days.map((d) => d.day)}
+                    series={[
+                      { name: K.chartTotal, data: trend.days.map((d) => d.total) },
+                      { name: K.chartDone, data: trend.days.map((d) => d.done ?? null) },
+                      { name: K.chartFailed, data: trend.days.map((d) => d.failed ?? null) },
+                    ]}
+                    ariaLabel={K.chartReleaseTitle}
+                    asTable
+                  />
+                ) : (
+                  <Suspense fallback={<Skeleton active />}>
+                    <ExecutionBars env={env} days={trend.days} canRead={canRead} />
+                  </Suspense>
+                )}
+            </div>
+          </Panel>
           <DataTable<VersionDistributionItem>
+            id="monitor.metrics.versions"
             panel={{ title: K.versionsTitle }}
             noFoot
             rowKey={(r) => `${r.product}:${r.serviceName}:${r.version}:${r.targetKind}`}
@@ -211,6 +258,7 @@ export function MetricsPage() {
             query={business}
             empty={{ title: K.emptyVersions }}
           />
+        </PanelColumn>
       </PanelRow>
     </>
   );

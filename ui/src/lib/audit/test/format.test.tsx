@@ -1,0 +1,123 @@
+// DEF-FE-06 回归测试：审计日志与操作日志中文化动作/对象、短 ID、动作列不误归操作列且默认隐藏来源地址。
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { ConfigProvider } from "antd";
+import { authKeys } from "@/lib/auth";
+import { envKeys } from "@/lib/env";
+import { AuditPage } from "@/features/audit/pages/AuditPage";
+import { OperationLogPage } from "@/features/admin/pages/OperationLogPage";
+import { formatAuditAction, formatAuditActor, formatAuditObject } from "../format";
+
+const LONG_ID = "4796dbbe289b0ddc80c977745c220a11";
+const PERMS = ["audit.log:read", "audit.log:export", "admin.oplog:read"];
+
+function mountAudit() {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+    items: [{
+      id: 1,
+      projectId: "lab",
+      occurredAt: "2026-12-17T12:00:00Z",
+      actorId: "initial-admin",
+      actorName: "initial-admin",
+      actorType: "user",
+      action: "ops.command.execute",
+      resourceType: "ops_job",
+      resourceId: LONG_ID,
+      outcome: "success",
+      sourceIp: "192.168.2.20",
+      requestId: LONG_ID,
+      verificationStatus: "verified",
+      detail: { command: "uptime" },
+    }],
+    total: 1,
+    hasMore: false,
+  })));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(authKeys.bootstrap, { site: { timezone: "Asia/Shanghai" } });
+  client.setQueryData(authKeys.me, {
+    user: { id: "u1", name: "管理员", username: "admin", isAdmin: true, subjectType: "user" },
+    platformPermissions: PERMS,
+    envPermissions: PERMS,
+  });
+  client.setQueryData(envKeys.list, [{ id: "lab", appId: "app-lab", name: "实施验证", class: "staging", role: "admin", selected: true }]);
+  client.setQueryData(authKeys.navigation("lab"), { environmentId: "lab", items: [], permissions: PERMS, envPermissions: PERMS, platformPermissions: PERMS });
+  const router = createMemoryRouter([{ path: "/console/env/:env/audit", element: <AuditPage /> }], { initialEntries: ["/console/env/lab/audit"] });
+  return render(
+    <ConfigProvider theme={{ token: { motion: false } }}>
+      <QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>
+    </ConfigProvider>,
+  );
+}
+
+function mountOpLog() {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+    items: [{
+      id: 2,
+      occurredAt: "2026-12-17T12:00:00Z",
+      actorId: "initial-admin",
+      actorName: "平台管理员",
+      actorType: "user",
+      action: "auth.login",
+      resourceType: "auth",
+      resourceId: "initial-admin",
+      outcome: "success",
+      sourceIp: "127.0.0.1",
+      requestId: LONG_ID,
+      verificationStatus: "verified",
+      detail: {},
+    }],
+    hasMore: false,
+  })));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const router = createMemoryRouter([{ path: "/console/admin/operation-log", element: <OperationLogPage /> }], { initialEntries: ["/console/admin/operation-log"] });
+  return render(
+    <ConfigProvider theme={{ token: { motion: false } }}>
+      <QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>
+    </ConfigProvider>,
+  );
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("DEF-FE-06：审计与操作日志格式化与表格列宽收口", () => {
+  it("将内部动作码、资源类型、initial-admin 与 32 位 ID 转为可读中文并保留完整原始标题", () => {
+    expect(formatAuditAction("auth.login")).toBe("登录平台");
+    expect(formatAuditAction("ops.command.execute")).toBe("执行运维命令");
+    expect(formatAuditAction("node.salt.inspect")).toBe("节点 Salt 巡检");
+    expect(formatAuditAction("delivery.project.start")).toBe("交付 / 交付工程 · 启动");
+    expect(formatAuditActor("initial-admin", "initial-admin")).toBe("初始管理员");
+    const obj = formatAuditObject("ops_job", LONG_ID);
+    expect(obj.text).toBe("运维作业 · 4796dbbe…");
+    expect(obj.title).toBe(`ops_job / ${LONG_ID}`);
+    expect(formatAuditObject("auth", "initial-admin").text).toBe("账号会话 · 初始管理员");
+  });
+
+  it("审计日志动作列排在对象列之前（不再被误钉右侧）、默认隐藏来源地址且不裸显 32 位 ID", async () => {
+    const { container } = mountAudit();
+    expect(await screen.findByText("执行运维命令")).toBeTruthy();
+    const headers = Array.from(container.querySelectorAll("thead th")).map((th) => th.textContent?.trim());
+    expect(headers).toEqual(["时间", "主体", "动作", "对象", "结果", "操作"]);
+    expect(headers).not.toContain("来源地址");
+    expect(container.textContent).not.toContain(LONG_ID);
+    expect(container.textContent).toContain("初始管理员");
+
+    fireEvent.click(screen.getByRole("button", { name: "详情" }));
+    expect(await screen.findByText("签名有效")).toBeTruthy();
+    expect(screen.getByText("ops.command.execute")).toBeTruthy();
+  });
+
+  it("操作日志默认隐藏来源地址、动作列顺序正常且中文显示登录与对象", async () => {
+    const { container } = mountOpLog();
+    expect(await screen.findByText("登录平台")).toBeTruthy();
+    const headers = Array.from(container.querySelectorAll("thead th")).map((th) => th.textContent?.trim());
+    expect(headers).toEqual(["时间", "主体", "动作", "对象", "结果", "操作"]);
+    expect(headers).not.toContain("来源地址");
+    expect(container.textContent).toContain("账号会话 · 初始管理员");
+  });
+});
