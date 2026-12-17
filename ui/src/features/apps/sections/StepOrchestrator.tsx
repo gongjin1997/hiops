@@ -21,6 +21,7 @@ import { CommonPanel } from "../commonStep/Panel";
 import { common } from "../commonStep/plan";
 import G from "../commonStep/messages.json";
 import { fixPath, hostAction, initialConfig, unique } from "../hostOperations/declarations";
+import { HostActionNotice } from "../hostOperations/RegistrationGuidance";
 import { group } from "../hostOperations/validate";
 import O from "../hostOperations/messages.json";
 import lib from "../hostOperations/library.module.css";
@@ -69,6 +70,7 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
   const protectedStep = (st: TemplateStep) => custom(st) || common(st) || state.protectedStep(st) || st.type === SEND && (!apiState || !!apiState.guard(st));
   const panel = useRef<HTMLDivElement>(null);
   const canInsert = allowInsertComponent && !readOnly && !perms.error && perms.has("deploy.template:write");
+  const guidePerms = perms.error ? [] : ["ops.record:read", "ops.script:write", "node.agent:read"].filter(p => perms.has(p));
 
 
   const typeLabelMap = useMemo(() => {
@@ -361,7 +363,9 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
               )}
               {activeStep.type === "sqlTool" && reliable && descriptor?.available === true && !descriptor.deprecated &&
                 <Hint>{M.sqlExisting}</Hint>}
-              {hostActive && fields && !unmet.has(activeStep.type) && <Notice>{O.agent}</Notice>}
+              {hostActive && fields && !unmet.has(activeStep.type) && (
+                <HostActionNotice env={env} permissions={guidePerms} body={O.agent} />
+              )}
               <Checkbox checked={!!activeStep.disable} disabled={locked} onChange={e => updateActive({ disable: e.target.checked })}>
                 {C.disabledStep}
               </Checkbox>
