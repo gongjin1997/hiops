@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/stack"
 	"hiops/internal/exec"
@@ -18,20 +19,38 @@ import (
 	"hiops/internal/store"
 )
 
-// StackCommandJob is a projection for one server-selected stack member.
-// Ordinary runscript receipts do not carry a typed exit code or safe stdout.
+// StackCommandJobTarget is a safe per-member execution projection for a modern
+// whole-stack command job. Raw node messages, parameters, scripts, credentials
+// and unverified stdout/stderr are never exposed.
+type StackCommandJobTarget struct {
+	MemberID   string `json:"memberId" label:"成员编号"`
+	TargetID   string `json:"targetId" label:"目标作业编号"`
+	HostName   string `json:"hostName" label:"主机名"`
+	Channel    string `json:"channel" label:"执行通道" enum:"agent,salt"`
+	Status     string `json:"status" label:"执行状态" enum:"queued,running,success,fail,canceled,timeout,unknown"`
+	FinishedAt string `json:"finishedAt,omitempty" label:"完成时间"`
+	ExitCode   *int   `json:"exitCode,omitempty" label:"退出码"`
+	Diagnostic string `json:"diagnostic,omitempty" label:"安全诊断说明"`
+}
+
+// StackCommandJob is the job readback projection for stack ops commands.
+// Legacy single-member jobs retain the flat 11-field contract; modern whole-stack
+// jobs populate targets[] with per-member status, optional trusted exitCode, and
+// closed-set diagnostics without exposing raw node output.
 type StackCommandJob struct {
-	JobID           string `json:"jobId"`
-	StackID         string `json:"stackId"`
-	TemplateID      string `json:"templateId"`
-	TemplateVersion string `json:"templateVersion"`
-	CommandID       string `json:"commandId"`
-	CommandName     string `json:"commandName"`
-	TargetID        string `json:"targetId"`
-	HostName        string `json:"hostName"`
-	Channel         string `json:"channel"`
-	Status          string `json:"status"`
-	FinishedAt      string `json:"finishedAt,omitempty"`
+	JobID           string                  `json:"jobId" label:"作业编号"`
+	StackID         string                  `json:"stackId" label:"堆栈编号"`
+	TemplateID      string                  `json:"templateId" label:"模板编号"`
+	TemplateVersion string                  `json:"templateVersion" label:"模板版本"`
+	CommandID       string                  `json:"commandId" label:"命令编号"`
+	CommandName     string                  `json:"commandName" label:"运维命令名称"`
+	TargetID        string                  `json:"targetId,omitempty" label:"目标作业编号"`
+	HostName        string                  `json:"hostName,omitempty" label:"主机名"`
+	Channel         string                  `json:"channel,omitempty" label:"执行通道"`
+	Status          string                  `json:"status" label:"执行状态"`
+	FinishedAt      string                  `json:"finishedAt,omitempty" label:"完成时间"`
+	ExitCode        *int                    `json:"exitCode,omitempty" label:"退出码"`
+	Targets         []StackCommandJobTarget `json:"targets,omitempty" label:"逐机执行结果"`
 }
 
 func (s *Service) getStackCommandJob(w http.ResponseWriter, r *http.Request) {
@@ -82,7 +101,15 @@ func (s *Service) getStackCommandJob(w http.ResponseWriter, r *http.Request) {
 		commandReadError(w, sql.ErrNoRows)
 		return
 	}
-	jobView, fp, expected, err := readCommandJob(ctx, tx, b, *cmd, job, "")
+	var (
+		jobView      StackCommandJob
+		fp, expected string
+	)
+	if b.Legacy {
+		jobView, fp, expected, err = readCommandJob(ctx, tx, b, *cmd, job, "")
+	} else {
+		jobView, fp, expected, err = s.readModernCommandJob(ctx, tx, b, *cmd, job)
+	}
 	if err != nil {
 		commandReadError(w, err)
 		return
@@ -103,11 +130,17 @@ func commandReadError(w http.ResponseWriter, err error) {
 }
 
 func stackCommand(b *stack.OpsBinding, name string) *contract.StackOpsCommand {
-	if !b.Legacy || b.Config.TemplateVersion == "" || b.Config.TemplateID == "" {
+	if b.Config.TemplateVersion == "" || b.Config.TemplateID == "" {
 		return nil
 	}
-	for key, want := range map[string]string{"id": b.ID, "templateId": b.Config.TemplateID, "templateVersion": b.Config.TemplateVersion} {
-		if v := b.Doc[key]; v != nil && v != "" && v != want {
+	if b.Legacy {
+		for key, want := range map[string]string{"id": b.ID, "templateId": b.Config.TemplateID, "templateVersion": b.Config.TemplateVersion} {
+			if v := b.Doc[key]; v != nil && v != "" && v != want {
+				return nil
+			}
+		}
+	} else {
+		if b.Doc.String("id") != b.ID || b.Doc.String("templateId") != b.Config.TemplateID || b.Doc.String("templateVersion") != b.Config.TemplateVersion {
 			return nil
 		}
 	}
@@ -123,12 +156,7 @@ func stackCommand(b *stack.OpsBinding, name string) *contract.StackOpsCommand {
 // Both the admission and the read path use the same ownership proof. Include
 // immutable transport identity and configuration, never mutable job status.
 // Only a digest of private input leaves PostgreSQL.
-const commandJobSQL = `SELECT j.fingerprint,t.id,t.node_name,t.transport,t.status,t.finished_at,j.deadline<=clock_timestamp(),
- CASE t.status
-  WHEN 'success' THEN coalesce(t.receipt->'success'='true'::jsonb AND NOT coalesce(t.receipt->'canceled'='true'::jsonb,false),false)
-  WHEN 'fail' THEN coalesce(t.receipt->'success'='false'::jsonb AND NOT coalesce(t.receipt->'canceled'='true'::jsonb,false),false)
-  WHEN 'canceled' THEN coalesce(t.receipt->'canceled'='true'::jsonb AND t.receipt->'success'='false'::jsonb,false)
-  ELSE false END,
+const commandJobSQL = `SELECT j.fingerprint,t.id,t.node_name,t.transport,t.status,t.finished_at,coalesce(t.receipt,'{}'::jsonb),j.deadline<=clock_timestamp(),
  encode(sha256(convert_to(jsonb_build_array(j.requester,j.digest,j.parameters,extract(epoch from j.deadline),
     x.registry_revision,x.execute_user,x.type,t.task,t.node_id,t.address,t.environment,t.credential_hash,
     a.asset_id,a.grant_id,a.master_id,a.master_revision,a.minion_id)::text,'UTF8')),'hex')
@@ -157,9 +185,10 @@ func readCommandJob(ctx context.Context, tx *sql.Tx, b *stack.OpsBinding, cmd co
 		return view, "", "", sql.ErrNoRows
 	}
 	var finished sql.NullTime
-	var expired, confirmed bool
+	var receiptRaw []byte
+	var expired bool
 	err := tx.QueryRowContext(ctx, commandJobSQL, job, b.App, "堆栈运维:"+cmd.CommandName, host, addr, cmd.ScriptID, node, b.Env, hostID).
-		Scan(&fp, &view.TargetID, &view.HostName, &view.Channel, &view.Status, &finished, &expired, &confirmed, &proof)
+		Scan(&fp, &view.TargetID, &view.HostName, &view.Channel, &view.Status, &finished, &receiptRaw, &expired, &proof)
 	if err != nil {
 		return view, "", "", err
 	}
@@ -183,21 +212,81 @@ func readCommandJob(ctx context.Context, tx *sql.Tx, b *stack.OpsBinding, cmd co
 		return view, "", "", err
 	}
 	expected := stackCommandFingerprintPrefix + b.ID + "/" + job + "/" + store.TokenDigest(string(stamp))
-	switch view.Status {
+	projStatus, projFinished, projExitCode, _ := projectCommandReceipt(view.Status, receiptRaw, finished, expired)
+	view.Status = projStatus
+	view.FinishedAt = projFinished
+	view.ExitCode = projExitCode
+	return view, fp, expected, nil
+}
+
+func projectCommandReceipt(rawStatus string, receiptRaw []byte, finished sql.NullTime, expired bool) (status, finishedAt string, exitCode *int, diagnostic string) {
+	switch rawStatus {
 	case "queued", "running":
 		if expired {
-			view.Status = "timeout"
+			return "timeout", "", nil, "目标节点执行超时，未获得可靠退出码"
 		}
+		return rawStatus, "", nil, ""
 	case "success", "fail", "canceled":
-		if confirmed && finished.Valid {
-			view.FinishedAt = finished.Time.UTC().Format(time.RFC3339Nano)
-		} else {
-			view.Status = "unknown"
+		var res agentproto.OperationResult
+		if !finished.Valid || json.Unmarshal(receiptRaw, &res) != nil {
+			return "unknown", "", nil, "未收到可核验的节点执行回执"
+		}
+		var stateOK bool
+		switch rawStatus {
+		case "success":
+			stateOK = res.Success && !res.Canceled
+		case "fail":
+			stateOK = !res.Success && !res.Canceled
+		case "canceled":
+			stateOK = !res.Success && res.Canceled
+		}
+		if !stateOK {
+			return "unknown", "", nil, "未收到可核验的节点执行回执"
+		}
+		var credibleCode *int
+		if res.ExitCode != nil {
+			code := *res.ExitCode
+			valid := code >= 0 && code <= 255 &&
+				((rawStatus == "success" && code == 0) || (rawStatus == "fail" && code > 0))
+			if !valid {
+				return "unknown", "", nil, "未收到可核验的节点执行回执"
+			}
+			credibleCode = &code
+		}
+		at := finished.Time.UTC().Format(time.RFC3339Nano)
+		switch rawStatus {
+		case "success":
+			return "success", at, credibleCode, ""
+		case "canceled":
+			return "canceled", at, nil, "目标节点作业已取消"
+		default:
+			if credibleCode != nil {
+				return "fail", at, credibleCode, "已登记脚本非零退出"
+			}
+			return "fail", at, nil, closedSetFailureDiagnostic(res.Message)
 		}
 	default:
-		view.Status = "unknown"
+		return "unknown", "", nil, "未收到可核验的节点执行回执"
 	}
-	return view, fp, expected, nil
+}
+
+func closedSetFailureDiagnostic(msg string) string {
+	lower := strings.ToLower(msg)
+	switch {
+	case strings.Contains(msg, "缺少 /usr/bin/python3") ||
+		strings.Contains(lower, "python3: not found") ||
+		strings.Contains(lower, "python3: command not found") ||
+		strings.Contains(lower, "\"/usr/bin/python3\": no such file or directory"):
+		return "目标节点受限环境缺少 /usr/bin/python3"
+	case strings.Contains(msg, "超时"):
+		return "目标节点执行超时，未获得可靠退出码"
+	case strings.Contains(msg, "未登记") || strings.Contains(msg, "摘要"):
+		return "目标节点脚本登记或摘要校验未通过"
+	case strings.Contains(msg, "参数"):
+		return "目标节点脚本参数规则校验未通过"
+	default:
+		return "目标节点执行失败（未回报进程退出码）"
+	}
 }
 
 // The new v1 job is still private to this transaction. A mismatch rolls back

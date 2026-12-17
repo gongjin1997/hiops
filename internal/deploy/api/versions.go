@@ -1063,3 +1063,77 @@ func StackOpsMemberSteps(ctx context.Context, tx *sql.Tx, env, app, id, version,
 	}
 	return host, steps, nil
 }
+
+// StackOpsSharedParams returns the stack's verified, non-sensitive, non-host
+// shared parameter values declared in the pinned creation template revision and
+// recorded in deploy_stacks.payload->'parameters'.
+func StackOpsSharedParams(ctx context.Context, tx *sql.Tx, env, app, stackID, id, version, revision string) (map[string]string, error) {
+	scope := templateScope{env, app}
+	h, err := scope.history(ctx, tx, id, false)
+	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, errScope) || errors.Is(err, errHistory) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	x, err := h.selectVersion(version)
+	if err != nil || revision == "" || version == "" {
+		return nil, nil
+	}
+	if x.Revision != revision {
+		doc, ok := h.archived[revision].(map[string]any)
+		if !ok {
+			return nil, nil
+		}
+		x, err = scope.snapshot(id, doc, h.parent)
+		if err != nil || x.Version != version || x.Revision != revision {
+			return nil, nil
+		}
+	}
+	if x.storedApp != app || x.ReadOnly || x.SourceVersionID != "" {
+		return nil, nil
+	}
+	allowed := map[string]bool{}
+	for _, p := range x.Parameters {
+		if p.Key == "" || p.Sensitive || p.Type == ParamTypeHost || p.Key == "hostName" || p.Key == "hostIp" || p.Key == "stackId" {
+			continue
+		}
+		allowed[p.Key] = true
+	}
+	out := map[string]string{}
+	if len(allowed) == 0 {
+		return out, nil
+	}
+	var raw []byte
+	err = tx.QueryRowContext(ctx, `SELECT payload->'parameters' FROM deploy_stacks WHERE family='dp_stack_v1' AND id=$1 AND payload->>'appId'=$2`, stackID, app).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) || len(raw) == 0 || string(raw) == "null" {
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var stored map[string]any
+	if json.Unmarshal(raw, &stored) != nil || stored == nil {
+		return out, nil
+	}
+	for k := range allowed {
+		v, ok := stored[k]
+		if !ok || v == nil {
+			continue
+		}
+		switch val := v.(type) {
+		case string:
+			if strings.ContainsRune(val, 0) {
+				continue
+			}
+			out[k] = val
+		case bool:
+			out[k] = strconv.FormatBool(val)
+		case float64:
+			if !math.IsNaN(val) && !math.IsInf(val, 0) {
+				out[k] = strconv.FormatFloat(val, 'f', -1, 64)
+			}
+		}
+	}
+	return out, nil
+}
