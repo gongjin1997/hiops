@@ -154,14 +154,14 @@ func (s *Service) RegisterCatalog(mux *http.ServeMux) {
 	const base = "/environments/{project}"
 	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: base + "/nodes", Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询环境执行节点列表"}, s.catalogListNodes)
 	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: base + "/nodes", Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "登记环境执行节点", Request: ReleaseNodeCreateRequest{}}, s.catalogCreateNode)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: base + "/nodes/{node}/offline", Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "停用环境执行节点"}, s.catalogOfflineNode)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: base + "/nodes/{node}/rotate", Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "轮换执行节点访问密钥"}, s.catalogRotateNode)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: base + "/nodes/{node}/offline", Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "停用环境执行节点"}, s.catalogOfflineNode)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: base + "/nodes/{node}/rotate", Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "轮换执行节点访问密钥"}, s.catalogRotateNode)
 	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: base + "/configs", Permission: perm.PermConfigFileRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询发布配置文件列表"}, s.catalogListConfigs)
 	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: base + "/configs", Permission: perm.PermConfigFileWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "新建发布配置文件", Request: ReleaseConfigCreateRequest{}}, s.catalogCreateConfig)
 	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: base + "/configs/{config}", Permission: perm.PermConfigFileWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "更新发布配置文件并生成新修订", Request: ReleaseConfigUpdateRequest{}}, s.catalogUpdateConfig)
 	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: base + "/configs/{config}/versions", Permission: perm.PermConfigFileRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询发布配置文件修订历史"}, s.catalogConfigHistory)
 	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: base + "/artifacts", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询发布制品列表"}, s.catalogListArtifacts)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: base + "/artifacts", Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "上传发布软件制品"}, s.catalogUploadArtifact)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Request: ReleaseArtifactUpload{}, RequestMediaType: "multipart/form-data", Method: "POST", Pattern: base + "/artifacts", Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "上传发布软件制品"}, s.catalogUploadArtifact)
 	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: base + "/artifacts/{artifact}/download", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "下载发布软件制品"}, s.catalogDownloadArtifact)
 }
 
@@ -699,6 +699,13 @@ func (s *Service) catalogListArtifacts(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = tx.Commit()
 	httpx.WriteJSON(w, http.StatusOK, CatalogItems[catalogArtifact]{Items: items})
+}
+
+// ReleaseArtifactUpload documents the fields parsed by catalogStoreArtifact.
+type ReleaseArtifactUpload struct {
+	Name    string `json:"name" label:"软件名称" required:"true" desc:"最多 128 字节"`
+	Version string `json:"version" label:"软件版本" required:"true" desc:"最多 64 字节"`
+	File    string `json:"file" label:"软件文件" required:"true" format:"binary" desc:"单个文件，最大 128 MiB"`
 }
 
 func (s *Service) catalogUploadArtifact(w http.ResponseWriter, r *http.Request) {

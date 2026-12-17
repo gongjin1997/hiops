@@ -177,9 +177,8 @@ func TestNodeDomainG01ContractsAndTitlesOffline(t *testing.T) {
 
 	// Verify genuinely bodyless route does NOT attach a fabricated schema $ref.
 	revokeOp := doc.Paths["/environments/{project}/node-enrollments/{id}/revoke"]["post"].(map[string]any)
-	revokeSchema := revokeOp["requestBody"].(map[string]any)["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)
-	if _, hasRef := revokeSchema["$ref"]; hasRef {
-		t.Fatalf("bodyless revoke route must not declare a fabricated request schema: %#v", revokeSchema)
+	if _, exists := revokeOp["requestBody"]; exists {
+		t.Fatal("bodyless command must omit requestBody")
 	}
 
 	// Verify struct JSON keys stay 1:1 aligned with OpenAPI properties.

@@ -151,9 +151,8 @@ func TestOpsDomainG01ContractsAndTitlesOffline(t *testing.T) {
 
 	// Verify genuinely bodyless rotate-key route has no fabricated schema $ref.
 	rotateOp := doc.Paths["/environments/{project}/ops/scripts/nodes/{nodeId}/rotate-key"]["post"].(map[string]any)
-	rotateSchema := rotateOp["requestBody"].(map[string]any)["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)
-	if _, hasRef := rotateSchema["$ref"]; hasRef {
-		t.Fatalf("bodyless rotate-key route must not declare a fabricated schema: %#v", rotateSchema)
+	if _, exists := rotateOp["requestBody"]; exists {
+		t.Fatal("bodyless command must omit requestBody")
 	}
 }
 

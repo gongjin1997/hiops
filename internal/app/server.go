@@ -1727,6 +1727,11 @@ func (s *Server) buildHandler() http.Handler {
 	if err := s.routes.Validate(perm.ValidPermission); err != nil {
 		panic("hiops route registry validation failed: " + err.Error())
 	}
+	// Validate the registry built for this handler before accepting requests.
+	specs := s.routes.Specs()
+	if problems := openapi.ValidateAPIContracts(specs, openapi.Build(specs)); len(problems) > 0 {
+		panic("接口声明校验失败：" + strings.Join(problems, "\n"))
+	}
 	notFoundAPI := func(w http.ResponseWriter, r *http.Request) { httpx.Fail(w, 404, "接口不存在") }
 	m.HandleFunc("/api/", notFoundAPI)
 	m.HandleFunc("/agent/", notFoundAPI)

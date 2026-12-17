@@ -115,7 +115,7 @@ func TestReleaseG01OpenAPIContractsAndTitles(t *testing.T) {
 				t.Fatalf("%s request schema = %#v, want %s", key, schema, want.schema)
 			}
 		}
-		if noJSONBody[key] && spec.Request != nil {
+		if noJSONBody[key] && spec.Request != nil && spec.RequestMediaType == "" {
 			t.Fatalf("%s is a no-body/non-JSON endpoint and must not fabricate spec.Request", key)
 		}
 	}

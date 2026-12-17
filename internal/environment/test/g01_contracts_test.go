@@ -222,7 +222,7 @@ func TestEnvironmentOpenAPIContractsAndTitlesG01(t *testing.T) {
 		}
 		if nonJSONOrBodylessWriteRoutes[key] {
 			seenNonJSON[key] = true
-			if s.Request != nil {
+			if s.Request != nil && s.RequestMediaType != "application/octet-stream" {
 				t.Fatalf("non-JSON/bodyless route %s must not fabricate RouteSpec.Request, got %T", key, s.Request)
 			}
 			op := doc.Paths[s.Pattern][strings.ToLower(s.Method)].(map[string]any)

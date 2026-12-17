@@ -116,9 +116,15 @@ func TestConfigCenterDomainG01ContractsAndTitlesOffline(t *testing.T) {
 		"/environments/{project}/dictionaries/import",
 	} {
 		op := doc.Paths[p]["post"].(map[string]any)
-		schema := op["requestBody"].(map[string]any)["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)
-		if _, hasRef := schema["$ref"]; hasRef {
-			t.Fatalf("bodyless/multipart route %s must not declare a fabricated JSON schema: %#v", p, schema)
+		if strings.HasSuffix(p, "/reveal") {
+			if _, ok := op["requestBody"]; ok {
+				t.Fatal("reveal must not have a request body")
+			}
+			continue
+		}
+		content := op["requestBody"].(map[string]any)["content"].(map[string]any)
+		if content["application/json"] != nil || content["multipart/form-data"] == nil {
+			t.Fatalf("unexpected workbook media: %v", content)
 		}
 	}
 }

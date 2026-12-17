@@ -23,27 +23,28 @@ const (
 
 // RouteSpec declares the authorization and OpenAPI metadata for a single /api/v1 or legacy route (方案 3.4, 7.3).
 type RouteSpec struct {
-	Method             string
-	Pattern            string    // Canonical suffix under /api/v1 (e.g. "/environments/{project}/releases")
-	Permission         string    // Required permission code (e.g. "release.release:read")
-	AnyOf              []string  // Optional OR-list of permission codes (any single match permits)
-	PlatformPermission string    // Optional platform-level permission that also authorizes this route (e.g. system.environment:write)
-	Scope              ScopeKind // public, authenticated, platform, environment, application, resource
-	EnvParam           string    // Path value name for environment ID (defaults to "project" for env/app/resource scopes)
-	ScopeParam         string    // Path value name for application slug or resource ID
-	DenyStatus         int       // Optional HTTP status when denied (defaults to 403)
-	LegacyActiveEnv    bool      // True for legacy routes whose environment scope comes from the active session scope
-	OperationID        string    // Optional OpenAPI operationId override
-	Tag                string    // Optional OpenAPI domain tag override
-	Summary            string    // Optional OpenAPI summary override
-	Idempotent         bool      // True when execution-creating POST supports/requires Idempotency-Key
-	AsyncAccepted      bool      // True when handler returns 202 Accepted for background scheduler execution
-	StreamSSE          bool      // True when handler streams text/event-stream events with Last-Event-ID
-	Request            any       // Go value reflecting the actual payload, without server-derived fields.
-	NoRequestBody      bool      // Explicit action without a payload (not a missing contract).
-	RequestMediaType   string    // Defaults to application/json.
-	RequestOptional    bool      // Allows omission of a declared payload.
-	Response           any       // Optional Go struct zero-value for OpenAPI response schema reflection (G01)
+	Method               string
+	Pattern              string    // Canonical suffix under /api/v1 (e.g. "/environments/{project}/releases")
+	Permission           string    // Required permission code (e.g. "release.release:read")
+	AnyOf                []string  // Optional OR-list of permission codes (any single match permits)
+	PlatformPermission   string    // Optional platform-level permission that also authorizes this route (e.g. system.environment:write)
+	Scope                ScopeKind // public, authenticated, platform, environment, application, resource
+	EnvParam             string    // Path value name for environment ID (defaults to "project" for env/app/resource scopes)
+	ScopeParam           string    // Path value name for application slug or resource ID
+	DenyStatus           int       // Optional HTTP status when denied (defaults to 403)
+	LegacyActiveEnv      bool      // True for legacy routes whose environment scope comes from the active session scope
+	OperationID          string    // Optional OpenAPI operationId override
+	Tag                  string    // Optional OpenAPI domain tag override
+	Summary              string    // Optional OpenAPI summary override
+	Idempotent           bool      // True when execution-creating POST supports/requires Idempotency-Key
+	AsyncAccepted        bool      // True when handler returns 202 Accepted for background scheduler execution
+	StreamSSE            bool      // True when handler streams text/event-stream events with Last-Event-ID
+	Request              any       // Go value reflecting the actual payload, without server-derived fields.
+	NoRequestBody        bool      // Explicit action without a payload (not a missing contract).
+	RequestMediaType     string    // Defaults to application/json.
+	AdditionalMediaTypes []string  // Alternative content types sharing the same schema.
+	RequestOptional      bool      // Allows omission of a declared payload.
+	Response             any       // Optional Go struct zero-value for OpenAPI response schema reflection (G01)
 }
 
 // EffectivePermissions returns all permission codes declared on the route.
