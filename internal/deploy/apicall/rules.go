@@ -87,8 +87,8 @@ type APICallRule struct {
 type APICallRuleInput struct {
 	Name        string             `json:"name" label:"规则名称" required:"true" minLength:"1" maxLength:"64"`
 	HTTPSPrefix string             `json:"httpsPrefix" label:"HTTPS 地址前缀" required:"true"`
-	AuthType    string             `json:"authType,omitempty" label:"认证方式" enum:"none,bearer,basic,hmac_sha256" desc:"留空默认 none"`
-	Credentials APICallCredentials `json:"credentials,omitempty" label:"认证凭据"`
+	AuthType    string             `json:"authType" label:"认证方式" enum:"none,bearer,basic,hmac_sha256" desc:"留空默认 none"`
+	Credentials APICallCredentials `json:"credentials" label:"认证凭据"`
 }
 
 func apiCallRulesTableExists(ctx context.Context, tx *sql.Tx) bool {

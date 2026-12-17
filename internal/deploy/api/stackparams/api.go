@@ -43,15 +43,15 @@ type StackParameterItem struct {
 }
 
 type CreateInput struct {
-	Name                    string                     `json:"name,omitempty" label:"堆栈名称"`
+	Name                    string                     `json:"name" label:"堆栈名称"`
 	TemplateID              string                     `json:"templateId" required:"true" label:"模板编号"`
-	TemplateVersion         string                     `json:"templateVersion,omitempty" label:"模板版本"`
-	ServiceName             string                     `json:"serviceName,omitempty" label:"服务名称"`
-	Parameters              map[string]json.RawMessage `json:"parameters,omitempty" label:"部署参数值"`
-	ConfirmEnvironment      string                     `json:"confirmEnvironment,omitempty" label:"生产环境确认名称"`
-	TemplateRevision        string                     `json:"templateRevision,omitempty" label:"模板修订"`
-	ConfigLabelIDs          []string                   `json:"configLabelIds,omitempty" label:"配置标签编号列表"`
-	ParameterSourceRevision string                     `json:"parameterSourceRevision,omitempty" label:"参数来源修订"`
+	TemplateVersion         string                     `json:"templateVersion" label:"模板版本"`
+	ServiceName             string                     `json:"serviceName" label:"服务名称"`
+	Parameters              map[string]json.RawMessage `json:"parameters" label:"部署参数值"`
+	ConfirmEnvironment      string                     `json:"confirmEnvironment" label:"生产环境确认名称"`
+	TemplateRevision        string                     `json:"templateRevision" label:"模板修订"`
+	ConfigLabelIDs          []string                   `json:"configLabelIds" label:"配置标签编号列表"`
+	ParameterSourceRevision string                     `json:"parameterSourceRevision" label:"参数来源修订"`
 	WithSources             bool                       `json:"-"`
 }
 

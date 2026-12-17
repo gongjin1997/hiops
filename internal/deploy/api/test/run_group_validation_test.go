@@ -10,6 +10,9 @@ import (
 	"testing"
 
 	deployapi "hiops/internal/deploy/api"
+	"hiops/internal/deploy/api/stackparams"
+	"hiops/internal/deploy/apicall"
+	"hiops/internal/deploy/contract"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
@@ -69,6 +72,35 @@ func fieldMessageByPath(items []httpx.FieldError, path string) string {
 		}
 	}
 	return ""
+}
+
+// Optional inputs may still be mandatory output keys. In particular,
+// PostgreSQL distinguishes a stored empty run-group key from a missing key.
+func TestDeploymentZeroValueJSONCompatibility(t *testing.T) {
+	for _, tc := range []struct {
+		value    any
+		original map[string]string
+	}{
+		{deployapi.RunGroupMember{}, map[string]string{"key": `""`}},
+		{contract.StackOpsCommand{}, map[string]string{"timeoutSeconds": "0", "paramMappings": "null", "id": `""`}},
+		{contract.StackOpsCheck{}, map[string]string{"timeoutSeconds": "0", "templateVersion": `""`}},
+		{stackparams.CreateInput{}, map[string]string{"parameters": "null", "configLabelIds": "null", "parameterSourceRevision": `""`}},
+		{apicall.APICallRuleInput{}, map[string]string{"authType": `""`, "credentials": "{}"}},
+	} {
+		data, err := json.Marshal(tc.value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(data, &fields); err != nil {
+			t.Fatal(err)
+		}
+		for key, want := range tc.original {
+			if got := string(fields[key]); got != want {
+				t.Errorf("%T.%s: got %q, want %q", tc.value, key, got, want)
+			}
+		}
+	}
 }
 
 // TestRunGroupValidationUnit verifies all run-group member key, empty-key mN

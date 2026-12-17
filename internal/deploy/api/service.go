@@ -295,7 +295,7 @@ type TemplateRecord struct {
 
 // RunGroupMember references one template inside a composite run group.
 type RunGroupMember struct {
-	Key             string   `json:"key,omitempty" label:"成员标识" desc:"留空时按顺序默认 m1、m2..."`
+	Key             string   `json:"key" label:"成员标识" desc:"留空时按顺序默认 m1、m2..."`
 	TemplateID      string   `json:"templateId" label:"成员模板编号" required:"true" minLength:"1"`
 	TemplateVersion string   `json:"templateVersion,omitempty" label:"成员模板版本" maxLength:"64"`
 	Name            string   `json:"name,omitempty" label:"成员名称"`
