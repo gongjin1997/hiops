@@ -1425,7 +1425,9 @@ func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) er
 			nextStep = "deploy_run"
 		case execution.StatusSucceeded, execution.StatusSucceededWithWarnings:
 			var hasManualConfirm bool
-			_ = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM delivery_v2_plan_items WHERE project_id=$1 AND execution_status=$2)`, projectID, ExecStatusPendingManualConfirm).Scan(&hasManualConfirm)
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM delivery_v2_plan_items WHERE project_id=$1 AND execution_status=$2)`, projectID, ExecStatusPendingManualConfirm).Scan(&hasManualConfirm); err != nil {
+				return err
+			}
 			if hasManualConfirm {
 				nextStatus = StatusRunning
 				nextStep = "deploy_run"
@@ -1585,7 +1587,9 @@ func (s *Service) ApplyRunTerminalTx(ctx context.Context, tx *sql.Tx, run execut
 	switch run.Status {
 	case execution.StatusSucceeded, execution.StatusSucceededWithWarnings:
 		var hasManualConfirm bool
-		_ = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM delivery_v2_plan_items WHERE project_id=$1 AND execution_status=$2)`, run.SourceRef, ExecStatusPendingManualConfirm).Scan(&hasManualConfirm)
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM delivery_v2_plan_items WHERE project_id=$1 AND execution_status=$2)`, run.SourceRef, ExecStatusPendingManualConfirm).Scan(&hasManualConfirm); err != nil {
+			return err
+		}
 		if hasManualConfirm {
 			nextStatus = StatusRunning
 			nextStep = "deploy_run"

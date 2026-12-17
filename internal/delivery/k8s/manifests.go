@@ -669,7 +669,9 @@ ORDER BY revision DESC LIMIT 1`, envID, serviceName, digest))
 	}
 
 	var maxRev int
-	_ = tx.QueryRowContext(ctx, `SELECT coalesce(max(revision), 0) FROM delivery_k8s_manifest_revisions WHERE env_id=$1 AND service_name=$2`, envID, serviceName).Scan(&maxRev)
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce(max(revision), 0) FROM delivery_k8s_manifest_revisions WHERE env_id=$1 AND service_name=$2`, envID, serviceName).Scan(&maxRev); err != nil {
+		return ManifestRevision{}, false, err
+	}
 	nextRev := maxRev + 1
 	id := store.UID()
 	summary := fmt.Sprintf("产品版本 %s 基线容器清单提议（待环境确认）", versionStr)
