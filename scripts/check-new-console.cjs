@@ -18,6 +18,7 @@ async function maybeShot(page, filename) {
 const desktop = { width: 1440, height: 900 };
 const compact = { width: 1280, height: 720 };
 const named = (root, role, name) => root.getByRole(role, { name, exact: true });
+const formText = (root, label) => root.getByRole("textbox", { name: new RegExp(`^\\*?\\s*${label}$`) });
 const sidebar = (page) => named(page, "navigation", "主导航");
 const header = (page) => page.getByRole("banner");
 const retired = /审批中心|角色权限|角色管理|切换角色|\/(approvals|roles)(?:[/?#]|$)/;
@@ -42,17 +43,18 @@ function expectedMenus(env) {
     role, marker, shot, crumbs: [name],
   });
   return [
-    direct("overview", "运维总览", "home", "heading", "节点健康", "02-overview.png"),
+    direct("overview", "运维总览", "home", "panel", "节点健康", "02-overview.png"),
     group("delivery", "交付管理", "delivery", [
       leaf("projects", "交付工程", "columnheader", "工程名称", { shot: "03-delivery-projects.png" }),
+      leaf("ledger", "交付台账", "columnheader", "验收时间"),
       leaf("versions", "产品版本", "columnheader", "版本号", { shot: "04-delivery-versions.png" }),
       leaf("params", "工程参数", "tab", "部署规划"),
       leaf("rules", "制品规则", "textbox", "搜索规则组", { route: "artifact-rules" }),
-      leaf("catalog", "服务目录", "combobox", "产品版本", { route: "service-catalog" }),
+      leaf("catalog", "服务目录", "combobox", "产品版本", { route: "service-catalog", altRole: "button", altMarker: "去导入产品版本" }),
     ]),
     group("release", "发布管理", "release", [
       leaf("releases", "发布记录", "columnheader", "发布名称", { shot: "05-releases.png" }),
-      leaf("changes", "变更管理", "columnheader", "批次进度"),
+      leaf("changes", "变更管理", "columnheader", "计划批次"),
       leaf("workflows", "编排流程", "textbox", "搜索编排名称"),
       leaf("schedules", "定时任务", "columnheader", "执行规则"),
     ]),
@@ -62,7 +64,7 @@ function expectedMenus(env) {
       leaf("stacks", "部署堆栈", "columnheader", "堆栈名称"),
     ]),
     group("assets", "资产管理", "assets", [
-      leaf("hosts", "主机资产", "combobox", "执行通道", { shot: "07-assets-hosts.png" }),
+      leaf("hosts", "主机资产", "radio", "业务拓扑", { shot: "07-assets-hosts.png" }),
       leaf("nodes", "执行节点", "tab", "Go Agent", { section: "Go Agent", shot: "08-assets-nodes.png" }),
       leaf("topology", "业务拓扑", "tab", "业务树", { section: "业务树" }),
       leaf("processes", "进程管理", "columnheader", "进程名称"),
@@ -71,7 +73,7 @@ function expectedMenus(env) {
     ]),
     group("config", "配置管理", "config", [
       leaf("items", "配置中心", "textbox", "搜索数据 ID 或说明", { shot: "09-config-center.png" }),
-      leaf("files", "配置文件", "tab", "普通配置文件"),
+      leaf("files", "配置文件", "textbox", "搜索文件名"),
       leaf("masterdata", "基础数据", "combobox", "层级", { route: "master-data" }),
       leaf("dictionaries", "数据字典", "radio", "平台空间", { route: "dictionary" }),
     ]),
@@ -91,7 +93,7 @@ function expectedMenus(env) {
     ]),
     group("observe", "监控告警", "monitor", [
       leaf("alerts", "告警事件", "columnheader", "最近发生"),
-      leaf("metrics", "运行指标", "heading", "接口路由统计", { shot: "12-monitor-metrics.png" }),
+      leaf("metrics", "运行指标", "panel", "接口路由统计", { shot: "12-monitor-metrics.png" }),
       leaf("checks", "服务检查", "columnheader", "检查目标"),
     ]),
     direct("audit", "审计日志", "audit", "textbox", "搜索操作人、动作或对象", "13-audit.png"),
@@ -100,9 +102,9 @@ function expectedMenus(env) {
       leaf("users", "用户管理", "columnheader", "登录名"),
       leaf("tokens", "访问令牌", "columnheader", "令牌前缀"),
       leaf("menus", "菜单管理", "columnheader", "页面地址", { route: "navigation" }),
-      leaf("integrations", "集成配置", "heading", "平台默认对象存储", { section: "对象存储", shot: "15-admin-integrations.png" }),
+      leaf("integrations", "集成配置", "heading", "文件收集对象存储", { section: "对象存储", shot: "15-admin-integrations.png" }),
       leaf("oplogs", "操作日志", "textbox", "搜索动作、对象或操作人", { route: "operation-log" }),
-      leaf("upgrade", "平台升级", "heading", "升级历史"),
+      leaf("upgrade", "平台升级", "panel", "安装与升级记录"),
     ]),
   ];
 }
@@ -126,7 +128,7 @@ async function assertMenus(page, envId, menus) {
   const { items, environmentId } = await getJSON(page, `/me/navigation?environment=${encodeURIComponent(envId)}`);
   assert.equal(environmentId, envId);
   assert.equal(items.length, 11, "一级菜单数量");
-  assert.equal(items.flatMap((g) => g.children ?? []).length, 42, "二级菜单数量");
+  assert.equal(items.flatMap((g) => g.children ?? []).length, 43, "二级菜单数量");
   const tree = (nodes) => nodes.map(({ key, name, scope, path, children }) => {
     assert.match(name, /^\p{Script=Han}{4}$/u, `${key} must be four Chinese characters`);
     assert.doesNotMatch(name, retired);
@@ -178,13 +180,18 @@ async function assertLayoutInvariants(page, label, width = 220) {
 }
 
 async function assertPage(page, entry, environment) {
-  const { href, crumbs, role, marker, section } = entry;
+  const { href, crumbs, role, marker, altRole, altMarker, section } = entry;
   await page.waitForURL((u) => u.pathname === href);
   const main = page.getByRole("main");
   if (role === "radio") {
     // 分段控件把原生 input 隐藏在可见标签内，分别验证标签和选中状态。
     await main.getByText(marker, { exact: true }).waitFor();
     assert.ok(await named(main, role, marker).isChecked(), marker);
+  } else if (role === "panel") {
+    await main.locator(".ant-card-head-title").getByText(marker, { exact: true }).waitFor();
+  } else if (altRole && altMarker) {
+    await main.getByRole(role, { name: marker, exact: true, selected: role === "tab" ? true : undefined })
+      .or(main.getByRole(altRole, { name: altMarker, exact: true })).waitFor();
   } else {
     await main.getByRole(role, { name: marker, exact: true, selected: role === "tab" ? true : undefined }).waitFor();
   }
@@ -228,17 +235,25 @@ async function assertOverview(page, entry, environment) {
   await assertPage(page, entry, environment);
   const main = page.getByRole("main");
   const root = `/console/env/${encodeURIComponent(environment.id)}`;
-  for (const [label, target] of [
-    ["进行中的工程", "delivery/projects"], ["待我处理", "ops/runs"],
-    ["近 7 天失败作业", "ops/runs"], ["异常主机", "assets/hosts"],
+  for (const [label, check] of [
+    ["进行中的工程", (href) => assert.equal(href, `${root}/delivery/projects?status=in_progress`, "进行中的工程")],
+    ["待我处理", (href) => assert.equal(href, `${root}/home?attention=all`, "待我处理")],
+    ["近 7 天失败执行", (href) => {
+      const u = new URL(href, base);
+      assert.equal(u.pathname, `${root}/ops/runs`, "近 7 天失败执行路径");
+      assert.equal(u.searchParams.get("status"), "failed", "近 7 天失败执行筛选");
+      assert.ok(u.searchParams.get("from") && u.searchParams.get("to"), "近 7 天失败执行时间窗");
+    }],
+    ["异常主机", (href) => assert.equal(href, `${root}/assets/hosts?view=hex&health=abnormal`, "异常主机")],
   ]) {
     const stat = main.getByRole("link", { name: new RegExp(`^${label}\\s*\\d`) });
     await stat.waitFor();
-    assert.equal(await stat.getAttribute("href"), `${root}/${target}`, label);
+    check(await stat.getAttribute("href"));
   }
-  for (const title of ["待我处理", "最近的工程", "近 14 天部署次数", "节点健康"]) {
-    await named(main, "heading", title).waitFor();
+  for (const title of ["待我处理", "近 14 天执行次数", "节点健康"]) {
+    await main.locator(".ant-card-head-title").getByText(title, { exact: true }).waitFor();
   }
+  await main.getByRole("tab", { name: "最近的工程", exact: true, selected: true }).waitFor();
 }
 
 async function checkSearch(page, hosts, environment) {
@@ -290,8 +305,8 @@ async function checkProduction(page, environments, home) {
   await assertPage(page, environments);
   await named(page.getByRole("main"), "button", "新建环境").click();
   const drawer = named(page, "dialog", "新建环境");
-  await named(drawer, "textbox", "环境名称").fill(prodName);
-  await selectOption(page, drawer.getByRole("combobox", { name: /^环境类型/ }), "生产");
+  await formText(drawer, "环境名称").fill(prodName);
+  await selectOption(page, drawer.getByRole("combobox", { name: /^\*?\s*环境类型/ }), "生产");
   assert.doesNotMatch(await drawer.innerText(), /审批|受保护/);
   const res = await submit(page, named(drawer, "button", "新建"), "/system/environments", 201);
   const created = await res.json();
@@ -331,7 +346,7 @@ async function prepareSample(page, versions, env) {
     await assertPage(page, versions, env);
     await named(page, "button", "引入版本").click();
     const dialog = named(page, "dialog", "引入产品版本");
-    await named(dialog, "textbox", "清单路径").fill(`${path.basename(dir)}/manifest-v2.json`);
+    await formText(dialog, "清单路径").fill(`${path.basename(dir)}/manifest-v2.json`);
     const res = await submit(page, named(dialog, "button", "开始引入"), "/system/product-versions/import", 201);
     const saved = await res.json();
     assert.equal(saved.product, product);
@@ -349,12 +364,12 @@ async function checkDelivery(page, projects, versions, env) {
   const main = page.getByRole("main");
   const projName = `验收调测工程-${randomUUID().slice(0, 6)}`;
   await page.goto(`${base}${projects.href}/new`);
-  await named(main, "heading", "新建工程").waitFor();
-  await named(main, "textbox", "工程名称").fill(projName);
+  await named(header(page), "heading", "新建工程").waitFor();
+  await formText(main, "工程名称").fill(projName);
   const scenario = named(main, "radiogroup", "场景").getByRole("radio", { name: /^服务调测/ });
   await scenario.click();
-  assert.equal(await scenario.getAttribute("aria-checked"), "true");
-  await selectOption(page, main.getByRole("combobox", { name: /^产品/ }), product);
+  assert.ok(await scenario.isChecked(), "服务调测场景应已选中");
+  await selectOption(page, main.getByRole("combobox", { name: /^\*?\s*产品/ }), product);
 
   const api = `/environments/${encodeURIComponent(env.id)}/delivery/projects`;
   const res = await submit(page, named(main, "button", "创建工程"), api, 201);
@@ -366,7 +381,7 @@ async function checkDelivery(page, projects, versions, env) {
   assert.equal(project.scenario, "dialingTest");
   assert.equal(project.status, "draft");
   const href = `${projects.href}/${encodeURIComponent(project.id)}`;
-  await assertPage(page, { ...projects, href, menuHref: projects.href, role: "navigation", marker: "工程步骤" }, env);
+  await assertPage(page, { ...projects, href, menuHref: projects.href, section: projName, role: "navigation", marker: "工程步骤" }, env);
   await main.getByText(projName, { exact: true }).waitFor();
   const tree = named(main, "navigation", "工程步骤");
   assert.equal(project.currentStep, "scene_confirm");
@@ -379,11 +394,101 @@ async function checkDelivery(page, projects, versions, env) {
   const current = tree.locator('a[aria-current="step"]');
   await current.getByText("场景确认", { exact: true }).waitFor();
   assert.equal(await current.getAttribute("href"), `${href}/${project.currentStep}`);
-  await named(main, "heading", "场景确认").waitFor();
+  await main.locator(".ant-card-head-title").getByText("场景确认", { exact: true }).waitFor();
   await maybeShot(page, "18-delivery-project-detail.png");
   await page.goto(base + projects.href);
   await named(main, "link", projName).waitFor();
   assert.equal(await named(main, "link", projName).getAttribute("href"), href);
+}
+
+async function measureVisibleInAncestors(locator, stopAtEl) {
+  return locator.evaluate((el, stop) => {
+    const r = el.getBoundingClientRect();
+    let left = r.left, right = r.right, top = r.top, bottom = r.bottom;
+    let styleVisible = r.width >= 10 && r.height >= 10;
+    for (let p = el; p && styleVisible; p = p.parentElement) {
+      const cs = getComputedStyle(p);
+      if (cs.display === "none" || cs.visibility !== "visible" || parseFloat(cs.opacity) === 0) {
+        styleVisible = false;
+        break;
+      }
+      if (p !== el) {
+        const clipX = cs.overflowX && cs.overflowX !== "visible";
+        const clipY = cs.overflowY && cs.overflowY !== "visible";
+        if (clipX || clipY) {
+          const pr = p.getBoundingClientRect();
+          if (clipX) {
+            left = Math.max(left, pr.left);
+            right = Math.min(right, pr.right);
+          }
+          if (clipY) {
+            top = Math.max(top, pr.top);
+            bottom = Math.min(bottom, pr.bottom);
+          }
+        }
+      }
+      if (stop && p === stop) break;
+    }
+    const clippedWidth = Math.max(0, right - left);
+    const clippedHeight = Math.max(0, bottom - top);
+    return {
+      width: r.width,
+      height: r.height,
+      clippedWidth,
+      clippedHeight,
+      visible: styleVisible && clippedWidth >= 10 && clippedHeight >= 10,
+    };
+  }, stopAtEl || null);
+}
+
+async function assertVisibleSectionTitle(root, title, timeout = 30000) {
+  // 必须同时存在具名 region 与卡片头部内真实可见的标题文本（不能只查 aria-label），
+  // 防止 variant="inset" 丢弃 panel.title 或仅设 aria-label 无可见标题的回归。
+  const region = named(root, "region", title);
+  await region.waitFor({ state: "visible", timeout });
+  const heading = region.locator(".ant-card-head-title").getByText(title, { exact: true });
+  await heading.waitFor({ state: "visible", timeout });
+  const regionHandle = await region.elementHandle();
+  try {
+    const metrics = await measureVisibleInAncestors(heading, regionHandle);
+    assert.ok(metrics.visible, `expected visible section title for ${title}, got ${JSON.stringify(metrics)}`);
+  } finally {
+    await regionHandle?.dispose();
+  }
+  return region;
+}
+
+async function assertVisibleTableBody(region, contentLocator, label, timeout = 30000) {
+  // 同时核验卡片表体与表格包裹区未塌陷（防 height="auto" 卡片内 flex-basis:0 将表体压成 0px 仅余 57px 卡片头），
+  // 以及表体行或空态在所有滚动/裁剪祖先内具备真实可见几何尺寸。
+  await contentLocator.waitFor({ state: "visible", timeout });
+  const regionHandle = await region.elementHandle();
+  try {
+    const frameMetrics = await region.evaluate((card) => {
+      const cardRect = card.getBoundingClientRect();
+      const body = card.querySelector(".ant-card-body");
+      const wrap = card.querySelector(".hi-table-card, .hi-table-inset, .ant-table-wrapper");
+      const bodyRect = body ? body.getBoundingClientRect() : null;
+      const wrapRect = wrap ? wrap.getBoundingClientRect() : null;
+      return {
+        cardHeight: Math.round(cardRect.height),
+        bodyHeight: bodyRect ? Math.round(bodyRect.height) : 0,
+        wrapHeight: wrapRect ? Math.round(wrapRect.height) : 0,
+      };
+    });
+    assert.ok(
+      frameMetrics.bodyHeight >= 40 && frameMetrics.wrapHeight >= 40,
+      `expected non-collapsed table body for ${label}, got ${JSON.stringify(frameMetrics)}`,
+    );
+    const contentMetrics = await measureVisibleInAncestors(contentLocator, regionHandle);
+    assert.ok(
+      contentMetrics.visible,
+      `expected unclipped visible table content for ${label}, got ${JSON.stringify(contentMetrics)}`,
+    );
+    return { frameMetrics, contentMetrics };
+  } finally {
+    await regionHandle?.dispose();
+  }
 }
 
 async function checkInspection(page, nodes, env) {
@@ -391,20 +496,39 @@ async function checkInspection(page, nodes, env) {
   await page.goto(base + href);
   await assertPage(page, { ...nodes, href, menuHref: nodes.href, section: "巡检", marker: "巡检" }, env);
   const main = page.getByRole("main");
-  await main.getByText("还没有巡检结果", { exact: true }).waitFor();
+  await main.getByText("还没有登记概况", { exact: true }).waitFor();
   const res = await submit(page, named(main, "button", "开始巡检"), `/environments/${encodeURIComponent(env.id)}/salt/inspect`, 200);
   const report = await res.json();
   assert.equal(report.envId, env.id);
   assert.ok(Number.isFinite(Date.parse(report.inspectedAt)));
   await main.getByText(/^巡检于 \d{4}-\d{2}-\d{2} /).waitFor();
-  await named(main, "heading", "Go Agent 节点").waitFor();
-  await named(main, "heading", "Salt 主控").waitFor();
+  await assertVisibleSectionTitle(main, "Go Agent 节点");
+  const masters = await assertVisibleSectionTitle(main, "Salt 主控");
+  const epCol = named(masters, "columnheader", "API 地址");
+  const runCol = named(masters, "columnheader", "运行状态");
+  await assertVisibleTableBody(masters, epCol, "Salt 主控 列头 API 地址");
+  await assertVisibleTableBody(masters, runCol, "Salt 主控 列头 运行状态");
+  if (report.saltMasters === 0) {
+    await assertVisibleTableBody(
+      masters,
+      masters.getByText("本次未返回 Salt 主控。", { exact: true }),
+      "Salt 主控 空态",
+    );
+  } else {
+    await assertVisibleTableBody(
+      masters,
+      masters.locator(".ant-table-tbody tr").first(),
+      "Salt 主控 数据行",
+    );
+  }
   assert.ok(Number.isInteger(report.onlineNodes) && Number.isInteger(report.totalNodes));
   assert.ok(report.onlineNodes >= 0 && report.totalNodes >= report.onlineNodes);
-  await main.getByText(`在线 ${report.onlineNodes} / ${report.totalNodes}`, { exact: true }).waitFor();
-  for (const [label, count] of [["Salt 主控", report.saltMasters], ["Minion 归属", report.saltBindings], ["受管文件", report.managedFiles]]) {
+  const paged = report.nodeTotal !== undefined;
+  const stat = (label) => main.locator(".ant-statistic").filter({ has: page.locator(".ant-statistic-title").getByText(label, { exact: true }) });
+  await stat(paged ? "本页在线节点" : "本次在线节点").locator(".ant-statistic-content-value").getByText(`${report.onlineNodes} / ${report.totalNodes}`, { exact: true }).waitFor();
+  for (const [label, count] of [[paged ? "本页主控" : "本次返回主控", report.saltMasters], ["Minion 归属记录", report.saltBindings], ["受管文件记录", report.managedFiles]]) {
     assert.ok(Number.isInteger(count) && count >= 0, label);
-    await main.getByText(label, { exact: true }).locator("..").getByText(String(count), { exact: true }).waitFor();
+    await stat(label).locator(".ant-statistic-content-value").getByText(String(count), { exact: true }).waitFor();
   }
 }
 
@@ -430,8 +554,8 @@ async function checkAccount(page, userPage, users) {
   await assertPage(page, users);
   await named(page, "button", "新建用户").click();
   const drawer = named(page, "dialog", "新建用户");
-  await named(drawer, "textbox", "登录名").fill(username);
-  await named(drawer, "textbox", "姓名").fill("前端验收用户");
+  await formText(drawer, "登录名").fill(username);
+  await formText(drawer, "姓名").fill("前端验收用户");
   assert.doesNotMatch(await drawer.innerText(), retired);
   const created = await submit(page, named(drawer, "button", "新建"), "/accounts", 201);
   const issued = await created.json();
@@ -440,7 +564,7 @@ async function checkAccount(page, userPage, users) {
   assert.equal(issued.account.isAdmin, false);
   const dialog = named(page, "dialog", "前端验收用户 的临时密码");
   const secret = dialog.getByLabel("一次性凭证", { exact: true });
-  const temporary = (await secret.innerText()).trim();
+  const temporary = (await secret.inputValue()).trim();
   passwords.add(temporary);
   assert.ok(temporary.length >= 12 && temporary === issued.temporaryPassword, "must show the issued temporary password once");
   await named(dialog, "button", "已交给本人，关闭").click();
@@ -485,9 +609,10 @@ async function checkAccount(page, userPage, users) {
   await userPage.context().close();
 
   await named(header(page), "button", "账号").click();
-  await named(page, "menuitem", "基本资料").waitFor();
-  assert.equal(await page.getByRole("menuitem", { name: retired }).count(), 0);
-  await submit(page, named(page, "menuitem", "退出登录"), "/logout", 200);
+  const menu = page.locator(".ant-dropdown-menu");
+  await named(menu, "menuitem", "基本资料").waitFor();
+  assert.equal(await menu.getByRole("menuitem", { name: retired }).count(), 0);
+  await submit(page, named(menu, "menuitem", "退出登录"), "/logout", 200);
   await page.waitForURL((u) => u.pathname === "/login");
   await field(page, "登录名", "username").waitFor();
   assert.equal((await page.request.get(`${base}/api/v1/session`)).status(), 401);
@@ -497,9 +622,11 @@ async function main() {
   if (!base || !adminPassword) {
     throw new Error("HIOPS_TEST_URL and HIOPS_ADMIN_PASSWORD are required");
   }
+  const extraArgs = (process.env.CHROME_ARGS || "").split(/\s+/).filter(Boolean);
   const browser = await chromium.launch({
     executablePath: process.env.CHROME_BIN || undefined,
-    args: ["--no-sandbox", "--disable-dev-shm-usage"],
+    headless: true,
+    args: ["--no-sandbox", "--disable-dev-shm-usage", ...extraArgs],
   });
   try {
     const pageErrors = [];
@@ -546,11 +673,11 @@ async function main() {
     await sidebar(page).getByRole("button", { name: "交付管理", expanded: false }).waitFor();
     await assertOverview(page, home, env);
     await checkSearch(page, byKey["assets.hosts"], env);
-    console.log("PASS login, overview, 11+42 API and sidebar menus, collapse/expand, Ctrl+K and Esc");
+    console.log("PASS login, overview, 11+43 API and sidebar menus, collapse/expand, Ctrl+K and Esc");
 
     const extras = [
       // 组件总览展示 ErrorState 和 ForbiddenState 两个示例，其余页面不能出现这些状态。
-      { href: "/console/components", crumbs: ["组件总览"], role: "heading", marker: "颜色", scope: "platform",
+      { href: "/console/components", crumbs: ["组件总览"], role: "panel", marker: "颜色", scope: "platform",
         demoStates: ["读取失败", "没有权限查看"], shot: "16-components.png" },
       { href: "/account/profile", crumbs: ["个人账号", "基本资料"], role: "navigation", marker: "个人账号分区", scope: "platform" },
     ];
@@ -586,17 +713,21 @@ async function main() {
     assert.deepEqual(pageErrors, [], "unexpected page errors");
     assert.deepEqual(badRequests, [], "unexpected 5xx responses");
     assert.deepEqual(nonV1ApiCalls, [], "new SPA must ONLY call /api/v1/*");
-    console.log("PASS P6 new console SPA E2E (11+42 menus, temporary password first login, zero default access, logout, zero page errors/5xx/legacy APIs)");
+    console.log("PASS P6 new console SPA E2E (11+43 menus, temporary password first login, zero default access, logout, zero page errors/5xx/legacy APIs)");
   } finally {
     await browser.close();
   }
 }
 
-main().catch((err) => {
-  let message = (err.stack || String(err)).replace(/^.*\b(?:cookie|authorization|x-csrf-token):.*$/gim, "[redacted header]");
-  for (const password of passwords) {
-    if (password) message = message.replaceAll(password, "[redacted]");
-  }
-  console.error(message);
-  process.exitCode = 1;
-});
+module.exports = { assertVisibleSectionTitle, assertVisibleTableBody };
+
+if (require.main === module) {
+  main().catch((err) => {
+    let message = (err.stack || String(err)).replace(/^.*\b(?:cookie|authorization|x-csrf-token):.*$/gim, "[redacted header]");
+    for (const password of passwords) {
+      if (password) message = message.replaceAll(password, "[redacted]");
+    }
+    console.error(message);
+    process.exitCode = 1;
+  });
+}
