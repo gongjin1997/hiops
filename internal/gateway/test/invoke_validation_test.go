@@ -6,7 +6,7 @@ import (
 )
 
 func TestGatewayBatchAndInvokeFieldsPostgres(t *testing.T) {
-	h := newP612Harness(t)
+	h := newGatewayFixture(t)
 	if _, err := h.db.Exec(`INSERT INTO gateway_rules(id,project_id,rule_kind,name,upstream_alias,method,fixed_path,strict_query_keys)
  VALUES ('sample','main','api','查询样例','demo68','GET','/orders',true);
  INSERT INTO gateway_rules(id,project_id,rule_kind,name,upstream_alias,method,fixed_path,parameters)
@@ -29,14 +29,14 @@ func TestGatewayBatchAndInvokeFieldsPostgres(t *testing.T) {
 		{root + "invoke/bad-map", "GET", "", []string{"parameters"}},
 		{root + "invoke/sample?missing=private-marker", "GET", "", []string{"query"}},
 	} {
-		status, raw := h.doJSON(tc.method, tc.path, tc.data, nil)
-		assertG05Fields(t, status, raw, []string{"private-marker", "pq:", "SELECT"}, tc.fields...)
+		w := h.send(tc.method, tc.path, tc.data)
+		assertG05Fields(t, w.Code, w.Body.Bytes(), []string{"private-marker", "pq:", "SELECT"}, tc.fields...)
 	}
-	if status, _ := h.doJSON("POST", batch, "{", nil); status != http.StatusBadRequest {
+	if status := h.send("POST", batch, "{").Code; status != http.StatusBadRequest {
 		t.Fatalf("malformed batch %d", status)
 	}
 	var n int
-	if err := h.db.QueryRow("SELECT count(*) FROM gateway_rules WHERE id='sample' AND revision=1").Scan(&n); err != nil || n != 1 || h.hitCount() != 0 {
+	if err := h.db.QueryRow("SELECT count(*) FROM gateway_rules WHERE id='sample' AND revision=1").Scan(&n); err != nil || n != 1 || h.attempts != 0 {
 		t.Fatal("rejected input changed rule or reached upstream", err)
 	}
 }

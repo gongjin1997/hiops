@@ -124,20 +124,20 @@ func TestGatewayAllRouteContracts(t *testing.T) {
 }
 
 func TestGatewayInvokeJSONPostgres(t *testing.T) {
-	h := newP612Harness(t)
+	h := newGatewayFixture(t)
 	// Valid JSON reaches rule lookup. A missing rule never contacts an upstream.
 	const path = "/api/v1/environments/main/gateway/invoke/absent"
 	for _, payload := range []string{`{"n":1}`, `[1,null]`, `"hello"`, "3.14", "true", "null"} {
-		if status, _ := h.doJSON("POST", path, payload, nil); status != http.StatusNotFound {
+		if status := h.send("POST", path, payload).Code; status != http.StatusNotFound {
 			t.Errorf("JSON %s status=%d", payload, status)
 		}
 	}
 	for _, payload := range []string{"", "{}{}", "{", `"` + strings.Repeat("a", 1<<20) + `"`} {
-		if status, _ := h.doJSON("POST", path, payload, nil); status != http.StatusUnprocessableEntity {
+		if status := h.send("POST", path, payload).Code; status != http.StatusUnprocessableEntity {
 			t.Errorf("bad JSON of length %d status=%d", len(payload), status)
 		}
 	}
-	if h.hitCount() != 0 {
+	if h.attempts != 0 {
 		t.Fatal("unexpected forwarding")
 	}
 }
