@@ -125,7 +125,6 @@ function Directory({ scope }: { scope: Access }) {
     search: category && !list.filters.entry ? { value: list.q, onChange: list.setQ, placeholder: D.search, width: 180 } : undefined,
     filtered: list.filtered,
     onReset: list.reset,
-    updatedAt: dict.dataUpdatedAt,
     onRefresh: () => void dict.refetch(),
     refreshing: dict.isFetching,
     actions: (

@@ -192,7 +192,7 @@ export function MetricsPage() {
                   unit={K.unitCall}
                   ariaLabel={K.chartApiTitle}
                   asTable={view === "table"}
-                  height={136}
+                  height={144}
                 />
               )}
             </div>

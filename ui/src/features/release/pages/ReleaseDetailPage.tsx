@@ -192,7 +192,7 @@ function Detail({ access, id }: { access: Access; id: string }) {
           </Flex>
         }
       >
-        <Flex vertical gap={16}>
+        <div className={s.detailBody}>
           <SegmentBar
             total={nodes.length}
             parts={[
@@ -217,7 +217,7 @@ function Detail({ access, id }: { access: Access; id: string }) {
           ) : (
             <LogViewer key={node} lines={logLines} running={running} filename={`release-${rel.id}.log`} ariaLabel={D.logsTitle} />
           )}
-        </Flex>
+        </div>
       </Panel>
     </SplitPanel>
   );
