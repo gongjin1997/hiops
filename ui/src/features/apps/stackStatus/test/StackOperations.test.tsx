@@ -84,13 +84,15 @@ it("按需读取，两成员同一次只提交一次，刷新以后仍按 GET �
   await click(L.refresh);await waitFor(()=>expect(reads()).toBe(3));await screen.findByText(L.passed);expect(posts).toHaveLength(1);
 });
 it("普通部署执行权不能执行运维检查或命令",async()=>{
-  const {posts}=mount({permissions:["deploy.stack:read","deploy.stack:execute"],get:()=>json({...start,members:members.slice(0,1),
+  const {posts}=mount({permissions:["deploy.stack:read","deploy.stack:execute"],get:()=>json({...start,
+    commandBinding:"b".repeat(64),commandTargets:members.map(m=>({...m,channel:"agent"})),
     commands:[{id:"one",commandName:"sample",scriptStatus:"approved"}],commandExecutionAvailable:true})});
   await enter();const btn=await screen.findByRole<HTMLButtonElement>("button",{name:D.opsRunCmd("sample")});
   expect(btn.disabled).toBe(true);expect(screen.queryByText(D.opsCheckNow)).toBeNull();expect(posts).toEqual([]);
 });
 it("仅有命令时仍可返回原版运维页签，历史版本只读",async()=>{
-  const {router,calls}=mount({get:()=>json({...start,members:members.slice(0,1),statusChecks:[],
+  const {router,calls}=mount({get:()=>json({...start,statusChecks:[],
+    commandBinding:"b".repeat(64),commandTargets:members.map(m=>({...m,channel:"agent"})),
     commands:[{id:"one",commandName:"sample",scriptStatus:"approved"}],commandExecutionAvailable:true})});
   await enter();await screen.findByText(L.empty);
   expect(screen.queryByText(D.opsCheckNow)).toBeNull();expect(screen.getByText(D.opsRunCmd("sample"))).toBeTruthy();
