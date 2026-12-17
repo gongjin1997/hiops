@@ -118,3 +118,35 @@ export function useCursorPager(list: ListStateApi, next: string | undefined) {
     },
   };
 }
+
+/**
+ * 游标翻页与时间窗查询串批量更新（DESIGN.md 5.8）：
+ * - 切换筛选条件或回到第一页（paging=false）时清理 before/page；若处于相对时段，一并清理为翻页冻结的 from/to，下次请求重新现算；
+ * - 翻到后续页（paging=true）时在同一条 URL 历史里写入冻结后的起止时间与游标，保证刷新与分享链接命中同一时间窗口。
+ */
+export function useWindowQuery(relative: boolean) {
+  const [, setParams] = useSearchParams();
+  return useCallback(
+    (changes: Record<string, string | undefined>, paging = false) =>
+      setParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (!paging) {
+            next.delete("before");
+            next.delete("page");
+            if (relative) {
+              next.delete("from");
+              next.delete("to");
+            }
+          }
+          for (const [key, value] of Object.entries(changes)) {
+            if (value) next.set(key, value);
+            else next.delete(key);
+          }
+          return next;
+        },
+        { replace: true },
+      ),
+    [relative, setParams],
+  );
+}

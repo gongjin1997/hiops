@@ -1,13 +1,13 @@
 // 调用记录（docs/design/页面设计.md 7.10，P1）：按时间倒序列出对外接口与试调请求，游标翻页（DESIGN.md 5.8）；敏感字段已脱敏。
 // 详情按地址里的编号读取（api/calls/{id}）：刷新、分享、从试调结果点过来都能打开同一条，只读抽屉查看响应摘要。
 import { useMemo } from "react";
-import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
+import { useLocation, useNavigate, useParams } from "react-router";
 import { Button, Flex, Skeleton, Tag } from "antd";
 import { msg } from "@/i18n";
 import { useSiteTimezone } from "@/lib/auth";
 import { CodeViewer } from "@/components/Code/Code";
 import { envHref, useRequiredEnvId } from "@/lib/env";
-import { useCursorPager, useListState } from "@/lib/list";
+import { useCursorPager, useListState, useWindowQuery } from "@/lib/list";
 import { labelOf } from "@/lib/status";
 import { isApiError } from "@/lib/request/errors";
 import { useGatewayCall, useGatewayCalls, useGatewayRules, type GatewayCall } from "../api";
@@ -26,7 +26,6 @@ export function CallsPage() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const [, setParams] = useSearchParams();
   const list = useListState({ filterKeys: ["ruleId", "outcome", "range", "from", "to"] });
   const { ruleId, outcome, range, from, to } = list.filters;
   const relative = range !== "custom";
@@ -34,24 +33,8 @@ export function CallsPage() {
   const calls = useGatewayCalls(env, { caller: list.q || undefined, ruleId, outcome, limit: PAGE_SIZE, before: list.before || undefined }, { range, from, to }, zone);
   const fresh = calls.error || calls.isFetching ? undefined : calls.data;
 
-  // 几个查询参数一次写进地址。换条件、回到第一页时去掉游标，相对时段的起止也去掉，下一次请求重新现算；
-  // 翻到后面的页时把这一页实际用的起止写进地址：后端的游标和起止绑定，刷新和分享出去的链接也读同一段。
-  const change = (changes: Record<string, string | undefined>, paging = false) => setParams((prev) => {
-    const next = new URLSearchParams(prev);
-    if (!paging) {
-      next.delete("before");
-      next.delete("page");
-      if (relative) {
-        next.delete("from");
-        next.delete("to");
-      }
-    }
-    for (const [key, value] of Object.entries(changes)) {
-      if (value) next.set(key, value);
-      else next.delete(key);
-    }
-    return next;
-  }, { replace: true });
+  // 几个查询参数一次写进地址：换条件/回第一页清游标并释放相对时段冻结的起止，翻页时把实际起止随游标写入地址。
+  const change = useWindowQuery(relative);
   const pager = useCursorPager({
     ...list,
     setBefore: (before) => change(!before ? {} : fresh ? { before, from: fresh.window.from, to: fresh.window.to } : { before }, !!before),
