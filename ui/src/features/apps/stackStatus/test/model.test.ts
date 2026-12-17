@@ -54,12 +54,26 @@ it("无检查时只链接已证同版，缺权限或归属时保留提示",()=>{
   expect(project({...noChecks,bindingState:"unverified"},ctx)?.link).toBeUndefined();
   expect(project(noChecks,{...ctx,stack:{...stack,templateVersion:undefined}})).toBeUndefined();
 });
-it("只有明确可执行的单成员启用命令，绑定脚本状态仍独立核对",()=>{
+it("现代堆栈只采信独立 commandBinding 与整组 Go Agent commandTargets，绝不借用检查成员",()=>{
   const command={id:"cmd",commandName:"demo",scriptStatus:"approved"};
+  const cmdBinding="b".repeat(64);
+  const cmdTargets=members.map(m=>({...m,channel:"agent"}));
   const one={...data,members:members.slice(0,1),commands:[command],statusChecks:[]};
   expect(project(one,ctx)?.commandReady).toBe(false);
-  expect(project({...one,commandExecutionAvailable:true},ctx)?.commandReady).toBe(true);
-  expect(project({...one,commandExecutionAvailable:true,members},ctx)?.commandReady).toBe(false);
+  // 即使 commandExecutionAvailable=true 且 members 只有 1 个，缺独立 commandBinding/commandTargets 也不能借用检查成员
+  expect(project({...one,commandExecutionAvailable:true},ctx)?.commandReady).toBe(false);
+  const modernReady=project({...one,commandExecutionAvailable:true,commandBinding:cmdBinding,commandTargets:cmdTargets},ctx)!;
+  expect(modernReady.commandReady).toBe(true);
+  expect(modernReady.commandMode).toBe("modern");
+  expect(modernReady.commandBinding).toBe(cmdBinding);
+  expect(modernReady.commandTargets).toEqual(members.map(m=>({key:m.memberId,host:m.hostName,channel:"agent"})));
+  // 含 Salt 通道或混合组整组不可用，并保留闭集原因
+  const saltReason=L.unavailableReasons[0];
+  const mixed=project({...one,commandExecutionAvailable:true,commandBinding:cmdBinding,
+    commandTargets:[{...members[0],channel:"agent"},{...members[1],channel:"salt"}],
+    commandUnavailableReason:saltReason},ctx)!;
+  expect(mixed.commandReady).toBe(false);
+  expect(mixed.commandUnavailableReason).toBe(saltReason);
   expect(project({...one,commands:[{...command,scriptStatus:"revoked"}]},ctx)?.commands[0].approved).toBe(false);
 });
 it("只接收同栈递增序号，旧轮和同轮回退均失效",()=>{
