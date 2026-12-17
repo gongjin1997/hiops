@@ -1,7 +1,7 @@
 // 数据表格（DESIGN.md 5.6）：工具栏、表格、表脚（合计与分页）、批量操作和四种状态。业务页面只给列、数据和工具栏。
 // 列表页的表格独占一张填满的卡片；表格区在卡片里滚动，表头吸顶，表脚贴着卡片底边。
 // 写了 id 的表格在工具栏右侧有“行高”和“列设置”，偏好按 id 存在本机。
-import { useEffect, useMemo, useRef, useState, type Key, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type Key, type ReactNode } from "react";
 import { Button, Flex, Pagination, Table, Typography, type TableProps } from "antd";
 import type { ColumnType, SorterResult } from "antd/es/table/interface";
 import { ChevronLeft, ChevronRight } from "lucide-react";
@@ -11,7 +11,7 @@ import { useElementSize } from "@/lib/compat/useElementWidth";
 import { useFlowLayout, usePhone } from "@/lib/compat/useMedia";
 import { isApiError } from "@/lib/request/errors";
 import { EmptyState, ErrorState, ForbiddenState, NoMatchState } from "../feedback/States";
-import { Panel, type PanelProps } from "../layout/Panel";
+import { Panel, PanelHeightContext, type PanelProps } from "../layout/Panel";
 import { Toolbar, type BatchAction, type ToolbarBatch, type ToolbarProps } from "../toolbar/Toolbar";
 import { isActionColumn, resolveColumns, totalWidth, type Column } from "./columns";
 import { useTablePrefs, type Density } from "./prefs";
@@ -116,8 +116,10 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   const { height: wrapH } = useElementSize(wrapRef);
   // 手机上一屏只有 360 左右宽：首列和操作列再钉住，中间的列就没地方了。手机上不钉列，整表一起横向滚动（3.6）
   const phone = usePhone();
-  // 卡片按内容高度时（视口矮或手机），表格区不再有固定高度：空态不能再按表格区的高度撑，否则高度越撑越高
-  const flow = useFlowLayout();
+  const parentHeight = useContext(PanelHeightContext);
+  const autoHeight = variant === "panel" ? panel?.height === "auto" : variant === "bare" && parentHeight === "auto";
+  // 卡片按内容高度时（视口矮、手机或外层/自身 Panel 为 height="auto"），表格区不再有固定高度：不加 flex-basis 0 填充，也不按表格区高度撑空态
+  const flow = useFlowLayout() || autoHeight;
 
   const inset = variant === "inset";
   const firstLoad = query.isLoading && !data;
@@ -185,7 +187,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
       rowKey={(r) => (firstLoad ? String((r as unknown as { __sk: number }).__sk) : rowKey(r))}
       pagination={false}
       size={SIZE[density]}
-      sticky={inset || phone ? undefined : { getContainer: () => wrapRef.current ?? window }}
+      sticky={inset || phone || autoHeight ? undefined : { getContainer: () => wrapRef.current ?? window }}
       tableLayout="fixed"
       scroll={{ x: scrollX }}
       onChange={onChange}
@@ -279,7 +281,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   );
 
   const frame = (
-    <div className={cx(s.frame, inset ? s.inset : s.fill)}>
+    <div className={cx(s.frame, inset ? s.inset : !autoHeight && s.fill)}>
       {head}
       {notice && <div className={s.notice}>{notice}</div>}
       <div ref={wrapRef} className={cx(s.wrap, inset ? "hi-table-inset" : "hi-table-card")}>

@@ -131,6 +131,8 @@ export const showcase = {
   } as Record<string, Record<string, string>>,
   hexGroup: "核心交易",
   table: "数据表格",
+  tableAutoTitle: "自动高度卡片表格（height=auto）",
+  tableAutoNote: "用于巡检或遗留项等单页多表卡片：表体按内容高度展开不塌陷",
   tableNote: "勾选行后工具栏左边换成批量操作，刷新、行高和列设置留在右端；行高和列设置按表格记在本机；“系统”列默认隐藏，可在列设置里打开",
   tableSearch: "搜索主机名",
   phone: "手机布局",

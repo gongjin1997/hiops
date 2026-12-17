@@ -239,6 +239,21 @@ export function Component() {
         >
           <Typography.Paragraph type="secondary">{T.tableNote}</Typography.Paragraph>
           <TableDemo />
+          <div className={s.block}>
+            <DataTable<DemoHost>
+              noFoot
+              columns={[
+                { key: "name", title: T.tableCols.name, width: 200, dataIndex: "name" },
+                { key: "ip", title: T.tableCols.ip, width: 140, render: (_, r) => <span className="hi-num">{r.ip}</span> },
+                { key: "status", title: T.tableCols.status, width: 120, render: (_, r) => <StatusDot tone={r.tone}>{r.status}</StatusDot> },
+              ]}
+              rowKey={(r) => r.id}
+              data={T.tableRows.slice(0, 2)}
+              query={LOADED}
+              empty={{ title: T.emptyTitle }}
+              panel={{ height: "auto", title: T.tableAutoTitle, subtitle: T.tableAutoNote, "aria-label": T.tableAutoTitle }}
+            />
+          </div>
         </Panel>
 
         <Panel

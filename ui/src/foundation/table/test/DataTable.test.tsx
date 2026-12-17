@@ -3,7 +3,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { useState, type Key } from "react";
 import { Button, ConfigProvider } from "antd";
 import { msg } from "@/i18n";
-import { DataTable, LOADED, type BatchAction, type Column } from "@/foundation";
+import { DataTable, LOADED, Panel, type BatchAction, type Column } from "@/foundation";
+import s from "../dataTable.module.css";
 
 interface Host {
   id: string;
@@ -134,4 +135,39 @@ it("没有 id 的表格不出现行高和列设置", () => {
   render(<Hosts />);
   expect(screen.queryByRole("button", { name: msg.common.rowHeight })).toBeNull();
   expect(screen.queryByRole("button", { name: msg.common.columnSettings })).toBeNull();
+});
+
+it("height=auto 卡片内的 panel 与 bare 表格按内容展开不加 fill 塌陷类，默认 fill 表格保持填充", () => {
+  const { container } = render(
+    <ConfigProvider theme={{ token: { motion: false } }} button={{ autoInsertSpace: false }}>
+      <DataTable<Host>
+        noFoot
+        columns={COLUMNS}
+        rowKey={(r) => r.id}
+        data={HOSTS}
+        query={LOADED}
+        empty={{ title: "没有主机" }}
+        panel={{ height: "auto", title: "自动高度面板表", "aria-label": "自动高度面板表" }}
+      />
+      <Panel height="auto" padding="none" title="自动高度外层卡片" aria-label="自动高度外层卡片">
+        <DataTable<Host> variant="bare" noFoot columns={COLUMNS} rowKey={(r) => r.id} data={HOSTS} query={LOADED} empty={{ title: "没有主机" }} />
+      </Panel>
+      <DataTable<Host>
+        noFoot
+        columns={COLUMNS}
+        rowKey={(r) => r.id}
+        data={HOSTS}
+        query={LOADED}
+        empty={{ title: "没有主机" }}
+        panel={{ title: "默认填充面板表", "aria-label": "默认填充面板表" }}
+      />
+    </ConfigProvider>,
+  );
+  const autoPanel = screen.getByRole("region", { name: "自动高度面板表" });
+  const autoBare = screen.getByRole("region", { name: "自动高度外层卡片" });
+  const fillPanel = screen.getByRole("region", { name: "默认填充面板表" });
+  expect(autoPanel.querySelector(`.${s.frame}`)?.className).not.toContain(s.fill);
+  expect(autoBare.querySelector(`.${s.frame}`)?.className).not.toContain(s.fill);
+  expect(fillPanel.querySelector(`.${s.frame}`)?.className).toContain(s.fill);
+  expect(container.querySelectorAll(".hi-table-card")).toHaveLength(3);
 });
