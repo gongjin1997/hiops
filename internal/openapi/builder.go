@@ -102,7 +102,7 @@ func Build(specs []httpx.RouteSpec, extraFragments ...Fragment) Document {
 			}
 		}
 		for name, s := range f.Schemas {
-			schemas[name] = s
+			schemas[name] = cloneSchemaNode(s)
 		}
 		for key, ov := range f.Operations {
 			opOverrides[normalizeOperationKey(key)] = ov
@@ -493,6 +493,26 @@ func isSecretFieldName(name string) bool {
 		}
 	}
 	return low == "token" || low == "credential" || low == "credentials"
+}
+
+// Fragment maps are registered globally. Secret annotations added by Build
+// must not mutate those shared maps when handlers start concurrently.
+func cloneSchemaNode(node any) any {
+	switch x := node.(type) {
+	case map[string]any:
+		m := make(map[string]any, len(x))
+		for k, v := range x {
+			m[k] = cloneSchemaNode(v)
+		}
+		return m
+	case []any:
+		a := make([]any, len(x))
+		for i, v := range x {
+			a[i] = cloneSchemaNode(v)
+		}
+		return a
+	}
+	return node
 }
 
 func enforceWriteOnlySecrets(schemas map[string]any) {

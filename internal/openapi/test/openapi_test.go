@@ -158,3 +158,16 @@ func TestOpenAPIOperationOverrideStatusAndQueryParameters(t *testing.T) {
 		t.Errorf("expected product query parameter, got %+v", getOp["parameters"])
 	}
 }
+
+func TestBuildKeepsSharedFragmentUnmodified(t *testing.T) {
+	password := map[string]any{"type": "string"}
+	fragment := openapi.Fragment{Schemas: map[string]any{
+		"CredentialForm": map[string]any{"type": "object", "properties": map[string]any{"password": password}},
+	}}
+	doc := openapi.Build(nil, fragment)
+	model := doc.Components.Schemas["CredentialForm"].(map[string]any)
+	props := model["properties"].(map[string]any)
+	if props["password"].(map[string]any)["writeOnly"] != true || password["writeOnly"] != nil {
+		t.Fatal("secret annotations should be local to the generated document")
+	}
+}
