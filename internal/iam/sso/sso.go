@@ -166,7 +166,7 @@ FROM iam_sso_providers WHERE kind=$1`, kind).
 	if len(secretCipher) > 0 {
 		plain, err := s.openSecret(ssoSecretOwner(kind), secretCipher)
 		if err != nil {
-			return nil, fmt.Errorf("decrypt sso secret: %w", err)
+			return nil, fmt.Errorf("解密单点登录凭据失败：%w", err)
 		}
 		rec.Secret = string(plain)
 	}
@@ -435,11 +435,11 @@ func (s Service) resolveOIDCEndpoints(ctx context.Context, rec *ssoProviderRecor
 	}, 8*time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
-		return doc, fmt.Errorf("fetch oidc discovery: %w", err)
+		return doc, fmt.Errorf("获取 OIDC 发现文档失败：%w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return doc, fmt.Errorf("oidc discovery returned %d", resp.StatusCode)
+		return doc, fmt.Errorf("OIDC 发现请求返回状态码 %d", resp.StatusCode)
 	}
 	var fetched oidcDiscoveryDoc
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 256<<10)).Decode(&fetched); err != nil {
@@ -876,48 +876,48 @@ func claimStringSlice(claims map[string]any, key string) []string {
 func verifyOIDCIDToken(ctx context.Context, client *http.Client, rawToken, expectedIssuer, expectedAudience, expectedNonce, jwksURI, clientSecret, expectedAlg string) (map[string]any, error) {
 	expectedAlg = strings.ToUpper(strings.TrimSpace(expectedAlg))
 	if expectedAlg != "RS256" && expectedAlg != "ES256" && expectedAlg != "HS256" {
-		return nil, fmt.Errorf("invalid pinned jwt alg %q", expectedAlg)
+		return nil, fmt.Errorf("指定的 JWT 算法 %q 无效", expectedAlg)
 	}
 	parts := strings.Split(rawToken, ".")
 	if len(parts) != 3 {
-		return nil, errors.New("malformed jwt")
+		return nil, errors.New("JWT 格式错误")
 	}
 	headerBytes, err := base64.RawURLEncoding.DecodeString(parts[0])
 	if err != nil {
-		return nil, errors.New("invalid jwt header")
+		return nil, errors.New("JWT 头部无效")
 	}
 	payloadBytes, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
-		return nil, errors.New("invalid jwt payload")
+		return nil, errors.New("JWT 载荷无效")
 	}
 	sigBytes, err := base64.RawURLEncoding.DecodeString(parts[2])
 	if err != nil {
-		return nil, errors.New("invalid jwt signature")
+		return nil, errors.New("JWT 签名无效")
 	}
 	var hdr struct {
 		Alg string `json:"alg"`
 		Kid string `json:"kid"`
 	}
 	if err := json.Unmarshal(headerBytes, &hdr); err != nil {
-		return nil, errors.New("invalid jwt header json")
+		return nil, errors.New("JWT 头部的 JSON 格式无效")
 	}
 	if hdr.Alg != expectedAlg {
-		return nil, fmt.Errorf("jwt alg %q does not match provider configured alg %q", hdr.Alg, expectedAlg)
+		return nil, fmt.Errorf("JWT 算法 %q 与身份提供方配置的算法 %q 不一致", hdr.Alg, expectedAlg)
 	}
 	signingInput := []byte(parts[0] + "." + parts[1])
 	switch expectedAlg {
 	case "HS256":
 		if clientSecret == "" {
-			return nil, errors.New("missing client secret for HS256")
+			return nil, errors.New("HS256 缺少客户端密钥")
 		}
 		mac := hmac.New(sha256.New, []byte(clientSecret))
 		mac.Write(signingInput)
 		if subtle.ConstantTimeCompare(mac.Sum(nil), sigBytes) != 1 {
-			return nil, errors.New("invalid HS256 signature")
+			return nil, errors.New("HS256 签名无效")
 		}
 	case "RS256", "ES256":
 		if jwksURI == "" {
-			return nil, errors.New("missing jwks_uri")
+			return nil, errors.New("缺少签名密钥集地址 jwks_uri")
 		}
 		if err := VerifyJWKS(ctx, client, jwksURI, expectedAlg, hdr.Kid, signingInput, sigBytes); err != nil {
 			return nil, err
@@ -926,22 +926,22 @@ func verifyOIDCIDToken(ctx context.Context, client *http.Client, rawToken, expec
 
 	var claims map[string]any
 	if err := json.Unmarshal(payloadBytes, &claims); err != nil {
-		return nil, errors.New("invalid jwt claims")
+		return nil, errors.New("JWT 声明无效")
 	}
 	iss, _ := claims["iss"].(string)
 	if expectedIssuer != "" && strings.TrimRight(iss, "/") != strings.TrimRight(expectedIssuer, "/") {
-		return nil, errors.New("issuer mismatch")
+		return nil, errors.New("令牌签发方不匹配")
 	}
 	if !audienceMatches(claims["aud"], expectedAudience) {
-		return nil, errors.New("audience mismatch")
+		return nil, errors.New("令牌受众不匹配")
 	}
 	expFloat, ok := claims["exp"].(float64)
 	if !ok || time.Now().Unix() >= int64(expFloat)+30 {
-		return nil, errors.New("token expired")
+		return nil, errors.New("令牌已过期")
 	}
 	nonceClaim, _ := claims["nonce"].(string)
 	if expectedNonce != "" && subtle.ConstantTimeCompare([]byte(nonceClaim), []byte(expectedNonce)) != 1 {
-		return nil, errors.New("nonce mismatch")
+		return nil, errors.New("一次性随机值不匹配")
 	}
 	return claims, nil
 }
@@ -1000,11 +1000,11 @@ func fetchJWKS(ctx context.Context, client *http.Client, jwksURI string) ([]jwkK
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("fetch jwks: %w", err)
+		return nil, fmt.Errorf("读取签名密钥集失败：%w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("jwks returned %d", resp.StatusCode)
+		return nil, fmt.Errorf("签名密钥集请求返回状态码 %d", resp.StatusCode)
 	}
 	var set struct {
 		Keys []jwkKey `json:"keys"`
@@ -1073,7 +1073,7 @@ func VerifyJWKS(ctx context.Context, client *http.Client, jwksURI, alg, kid stri
 		}
 		// Unknown or rotated kid: rate-limit forced refresh to avoid hammering IdP.
 		if now.Sub(entry.lastRefresh) < jwksRefreshWait {
-			return errors.New("signature verification failed against jwks")
+			return errors.New("使用签名密钥集验证签名失败")
 		}
 	}
 
@@ -1091,7 +1091,7 @@ func VerifyJWKS(ctx context.Context, client *http.Client, jwksURI, alg, kid stri
 	if verifySignatureWithKeys(keys, alg, kid, signingInput, sig) {
 		return nil
 	}
-	return errors.New("signature verification failed against jwks")
+	return errors.New("使用签名密钥集验证签名失败")
 }
 
 func (s Service) handleLDAPLogin(w http.ResponseWriter, r *http.Request) {

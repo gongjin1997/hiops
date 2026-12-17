@@ -327,7 +327,7 @@ func (s *Service) ProcessFoundationSaltOp(ctx context.Context) (bool, error) {
 	case "pushfile":
 		err = s.runFoundationSaltPush(call, w)
 	default:
-		err = fmt.Errorf("unexpected Foundation Salt op kind %q", w.kind)
+		err = fmt.Errorf("未知的 Salt 基础操作类型 %q", w.kind)
 	}
 	cancel()
 	save, stop := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)

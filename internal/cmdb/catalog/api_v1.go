@@ -622,7 +622,7 @@ func (a V1API) handleDeleteModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if n != 1 {
-		httpx.InternalError(w, fmt.Errorf("unexpected model delete row count: %d", n))
+		httpx.InternalError(w, fmt.Errorf("删除模型影响的行数异常：%d", n))
 		return
 	}
 	if err := tx.Commit(); err != nil {

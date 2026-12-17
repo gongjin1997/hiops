@@ -7,14 +7,14 @@ import (
 	"net/http"
 )
 
-var ErrObjectTooLarge = errors.New("object exceeds configured byte limit")
-var ErrObjectNotFound = errors.New("object does not exist")
+var ErrObjectTooLarge = errors.New("对象大小超过配置的字节数上限")
+var ErrObjectNotFound = errors.New("对象不存在")
 
 // GetLimited reads one object and rejects a download larger than maxBytes.
 func (o ObjectStore) GetLimited(ctx context.Context, bucket, key string, maxBytes int64) ([]byte, error) {
 	o = o.Resolve(ctx)
 	if maxBytes < 1 {
-		return nil, errors.New("object size limit must be positive")
+		return nil, errors.New("对象大小上限必须大于零")
 	}
 	if o.IsNative() {
 		return o.nativeGet(ctx, bucket, key, maxBytes)
@@ -28,7 +28,7 @@ func (o ObjectStore) GetLimited(ctx context.Context, bucket, key string, maxByte
 		return nil, ErrObjectNotFound
 	}
 	if res.StatusCode != http.StatusOK {
-		return nil, errors.New("object download failed")
+		return nil, errors.New("对象下载失败")
 	}
 	if res.ContentLength > maxBytes {
 		return nil, ErrObjectTooLarge

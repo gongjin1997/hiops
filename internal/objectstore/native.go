@@ -20,9 +20,9 @@ const NativeMaxSize = software.MaxFileBytes
 const nativeRoot = "/" + NativeBucket + "/"
 const nativeChunk = 512 << 10
 
-var ErrInvalidObjectKey = errors.New("invalid environment object key")
-var ErrObjectSizeMismatch = errors.New("object stream length differs from declared size")
-var ErrNativeMetadataUnsupported = errors.New("object user metadata requires an S3-compatible object repository")
+var ErrInvalidObjectKey = errors.New("环境对象键无效")
+var ErrObjectSizeMismatch = errors.New("对象流长度与声明的大小不一致")
+var ErrNativeMetadataUnsupported = errors.New("自定义对象元数据需要兼容 S3 的对象仓库")
 var nativeSequence atomic.Uint64
 
 type nativeStore struct {
@@ -211,7 +211,7 @@ func (o ObjectStore) DeleteObject(ctx context.Context, bucket, key string) (bool
 			return false, nil
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return false, errors.New("object deletion failed")
+			return false, errors.New("对象删除失败")
 		}
 		return true, nil
 	}

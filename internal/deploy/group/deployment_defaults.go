@@ -12,7 +12,7 @@ import (
 	"hiops/internal/deploy/runconfig"
 )
 
-var errReadDeploymentDefaults = errors.New("read deployment defaults outside the transaction")
+var errReadDeploymentDefaults = errors.New("在事务外读取了部署默认值")
 
 const protectedDefaultDenied = "读取受保护的全局默认值需要本环境解密权限"
 

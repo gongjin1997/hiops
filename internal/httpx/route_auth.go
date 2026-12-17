@@ -206,12 +206,12 @@ func (r *RouteRegistry) Validate(validPerm func(string) bool) error {
 			perms = append(perms, spec.PlatformPermission)
 		}
 		if len(perms) == 0 {
-			return fmt.Errorf("route %s %s has no declared permission", spec.Method, spec.Pattern)
+			return fmt.Errorf("路由 %s %s 未声明权限", spec.Method, spec.Pattern)
 		}
 		if validPerm != nil {
 			for _, p := range perms {
 				if !validPerm(p) {
-					return fmt.Errorf("route %s %s declares unknown permission %q", spec.Method, spec.Pattern, p)
+					return fmt.Errorf("路由 %s %s 声明了未知权限 %q", spec.Method, spec.Pattern, p)
 				}
 			}
 		}

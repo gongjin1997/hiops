@@ -348,7 +348,7 @@ func deleteWhereFKTreeTx(ctx context.Context, tx *sql.Tx, schema, parentTable, w
 	var count int
 	countQ := fmt.Sprintf(`SELECT count(*) FROM %s.%s WHERE %s`, pq.QuoteIdentifier(schema), pq.QuoteIdentifier(parentTable), whereSQL)
 	if err := tx.QueryRowContext(ctx, countQ).Scan(&count); err != nil {
-		return fmt.Errorf("count %s.%s: %w", schema, parentTable, err)
+		return fmt.Errorf("统计 %s.%s 失败：%w", schema, parentTable, err)
 	}
 	if count == 0 {
 		return nil
@@ -414,14 +414,14 @@ ORDER BY child.relname`, schema, parentTable)
 	// Temporarily suspend user-defined freeze triggers (never audit tables) inside this transaction
 	// while removing retired demo environment/account rows that were already exported in Step 1.
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE %s.%s DISABLE TRIGGER USER`, pq.QuoteIdentifier(schema), pq.QuoteIdentifier(parentTable))); err != nil {
-		return fmt.Errorf("disable trigger on %s.%s: %w", schema, parentTable, err)
+		return fmt.Errorf("禁用 %s.%s 上的触发器失败：%w", schema, parentTable, err)
 	}
 	delQ := fmt.Sprintf(`DELETE FROM %s.%s WHERE %s`, pq.QuoteIdentifier(schema), pq.QuoteIdentifier(parentTable), whereSQL)
 	if _, err := tx.ExecContext(ctx, delQ); err != nil {
-		return fmt.Errorf("delete %s.%s: %w", schema, parentTable, err)
+		return fmt.Errorf("删除 %s.%s 的数据失败：%w", schema, parentTable, err)
 	}
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE %s.%s ENABLE TRIGGER USER`, pq.QuoteIdentifier(schema), pq.QuoteIdentifier(parentTable))); err != nil {
-		return fmt.Errorf("enable trigger on %s.%s: %w", schema, parentTable, err)
+		return fmt.Errorf("启用 %s.%s 上的触发器失败：%w", schema, parentTable, err)
 	}
 	return nil
 }

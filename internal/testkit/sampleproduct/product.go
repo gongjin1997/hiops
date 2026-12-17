@@ -181,7 +181,7 @@ func VerifyManifestV2Signature(m ManifestV2, pub ed25519.PublicKey) bool {
 // Large artifacts are streamed directly to disk while computing SHA-256 so memory stays O(1).
 func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, error) {
 	if version != "1.0.0" && version != "1.1.0" {
-		return nil, fmt.Errorf("unsupported sample product version %q (supported: 1.0.0, 1.1.0)", version)
+		return nil, fmt.Errorf("不支持样例产品版本 %q（支持 1.0.0 和 1.1.0）", version)
 	}
 	if opts.LargeArtifactBytes <= 0 {
 		opts.LargeArtifactBytes = 1 << 20 // 1 MiB default for fast tests

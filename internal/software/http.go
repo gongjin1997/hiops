@@ -139,7 +139,7 @@ func pageValues(args values) (int32, int32, error) {
 		}
 		n, err := strconv.ParseInt(strings.ReplaceAll(raw, ",", ""), 10, 32)
 		if err != nil {
-			return 0, 0, fmt.Errorf("For input string: %q", raw)
+			return 0, 0, fmt.Errorf("输入值 %q 无法转换为整数", raw)
 		}
 		if n > 0 {
 			if key == "pageNum" {

@@ -278,7 +278,7 @@ func Bind(kind string, input doc) (doc, error) {
 			case bool:
 				out[key] = strconv.FormatBool(value)
 			default:
-				problem = errors.New("invalid string")
+				problem = errors.New("字符串无效")
 			}
 		case "i":
 			if v == "" {
@@ -294,12 +294,12 @@ func Bind(kind string, input doc) (doc, error) {
 			out[key] = b
 		case "o":
 			if _, ok := v.(map[string]any); !ok {
-				problem = errors.New("invalid object")
+				problem = errors.New("对象格式无效")
 			}
 			out[key] = v
 		case "a":
 			if _, ok := v.([]any); !ok {
-				problem = errors.New("invalid array")
+				problem = errors.New("数组格式无效")
 			}
 			out[key] = v
 		}
@@ -347,7 +347,7 @@ func DecodeJSON(w http.ResponseWriter, r *http.Request, out any) error {
 		return err
 	}
 	if decoder.Decode(new(any)) != io.EOF {
-		return errors.New("extra input")
+		return errors.New("存在多余输入")
 	}
 	return nil
 }

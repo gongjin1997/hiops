@@ -67,7 +67,7 @@ func ComputeTOTPAt(secretBase32 string, t time.Time) (string, error) {
 	if err != nil {
 		key, err = base32.StdEncoding.DecodeString(clean)
 		if err != nil {
-			return "", fmt.Errorf("invalid base32 totp secret: %w", err)
+			return "", fmt.Errorf("动态口令密钥的 Base32 编码无效：%w", err)
 		}
 	}
 	counter := uint64(t.Unix() / totpPeriodSeconds)

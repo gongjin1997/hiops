@@ -556,7 +556,7 @@ func fileCandidateOperation(description string) openapi.OperationOverride {
 	}
 }
 
-var errRepositoryAccess = errors.New("repository access denied")
+var errRepositoryAccess = errors.New("没有仓库访问权限")
 
 func repositoryStepError(w http.ResponseWriter, err error) {
 	if errors.Is(err, errRepositoryAccess) {

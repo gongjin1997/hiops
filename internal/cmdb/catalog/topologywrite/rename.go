@@ -77,7 +77,7 @@ func (s Scope) Rename(ctx context.Context, tx *sql.Tx, id, expected, name, updat
 		return err
 	}
 	if stored != name {
-		return errors.New("topology name update mismatch")
+		return errors.New("拓扑名称更新结果不一致")
 	}
 	return s.record(ctx, tx, "cmdb.topology.rename", id, map[string]any{"oldName": current, "name": name})
 }

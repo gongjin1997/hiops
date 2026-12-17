@@ -55,7 +55,7 @@ type CreateInput struct {
 	WithSources             bool                       `json:"-"`
 }
 
-var badJSON = errors.New("invalid parameter selection")
+var badJSON = errors.New("参数选择无效")
 
 // Require a single unambiguous spelling for all fields on opt-in requests.
 // Legacy stack bodies still use their original permissive decoder.

@@ -69,10 +69,10 @@ func (s templateScope) owns(d templateDoc) bool {
 }
 
 var (
-	errHistory  = errors.New("ambiguous template version history")
-	errScope    = errors.New("template outside environment")
-	errRevision = errors.New("version changed")
-	errReadOnly = errors.New("product template")
+	errHistory  = errors.New("无法唯一确定模板的历史版本")
+	errScope    = errors.New("模板不属于当前环境")
+	errRevision = errors.New("版本已变更")
+	errReadOnly = errors.New("产品模板")
 )
 
 func versionFailure(w http.ResponseWriter, err error) {
@@ -595,7 +595,7 @@ func (w versionWriter) ExecContext(ctx context.Context, query string, args ...an
 			return nil, e
 		}
 		if n != 1 {
-			return nil, errors.New("deployment write did not affect one record")
+			return nil, errors.New("部署写入影响的记录数不等于一")
 		}
 	}
 	return result, err

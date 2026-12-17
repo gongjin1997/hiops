@@ -156,11 +156,11 @@ func NewRegistry() *Registry {
 // Register registers a StepExecutor under its Type() key.
 func (r *Registry) Register(exec StepExecutor) error {
 	if exec == nil {
-		return errors.New("step executor is nil")
+		return errors.New("步骤执行器未初始化")
 	}
 	typ := strings.TrimSpace(exec.Type())
 	if typ == "" {
-		return errors.New("step executor type is empty")
+		return errors.New("步骤执行器类型为空")
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()

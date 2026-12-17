@@ -311,10 +311,10 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 		return nil, err
 	}
 	if err = ApplySchema(ctx, tx); err != nil {
-		return nil, fmt.Errorf("initialize schema: %w", err)
+		return nil, fmt.Errorf("初始化数据库结构失败：%w", err)
 	}
 	if err = iam.SeedBuiltinRolesTx(ctx, tx); err != nil {
-		return nil, fmt.Errorf("seed builtin iam roles: %w", err)
+		return nil, fmt.Errorf("初始化内置身份角色失败：%w", err)
 	}
 	var exists bool
 	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM iam_users WHERE is_admin)").Scan(&exists); err != nil {
@@ -335,17 +335,17 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 			return nil, err
 		}
 		if err = iam.SyncLegacyPlatformAdminBindingTx(ctx, tx, "initial-admin", true, "system"); err != nil {
-			return nil, fmt.Errorf("bind initial platform admin: %w", err)
+			return nil, fmt.Errorf("绑定初始平台管理员失败：%w", err)
 		}
 		if err = iam.SyncLegacyMembershipBindingTx(ctx, tx, "main", "initial-admin", "admin", "system"); err != nil {
-			return nil, fmt.Errorf("bind initial env admin: %w", err)
+			return nil, fmt.Errorf("绑定初始环境管理员失败：%w", err)
 		}
 		if err = auditpkg.Record(ctx, tx, "main", "initial-admin", "environment.create", "默认环境"); err != nil {
 			return nil, err
 		}
 	}
 	if err = upgradeRegisteredEnvironmentStoragesTx(ctx, tx); err != nil {
-		return nil, fmt.Errorf("upgrade environment storages: %w", err)
+		return nil, fmt.Errorf("升级环境存储失败：%w", err)
 	}
 	var hasInstalledEnv bool
 	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM env_environments WHERE id=$1)", installed).Scan(&hasInstalledEnv); err != nil {
@@ -354,14 +354,14 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 	if hasInstalledEnv {
 		_, instNS, err := prepareEnvironmentStorage(ctx, tx, installed)
 		if err != nil {
-			return nil, fmt.Errorf("prepare installed environment storage: %w", err)
+			return nil, fmt.Errorf("准备已有环境存储失败：%w", err)
 		}
 		if err = store.WithEnvironmentScope(ctx, tx, instNS, func() error {
 			if _, err := observe.MigrateLegacyServiceChecksTx(ctx, tx, installed, "system"); err != nil {
-				return fmt.Errorf("migrate legacy service checks: %w", err)
+				return fmt.Errorf("迁移旧服务检查失败：%w", err)
 			}
 			if _, err := model.MigrateComponentTemplatesTx(ctx, tx); err != nil {
-				return fmt.Errorf("migrate component templates: %w", err)
+				return fmt.Errorf("迁移组件模板失败：%w", err)
 			}
 			return nil
 		}); err != nil {
@@ -369,13 +369,13 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 		}
 	}
 	if err = s.backfillEnvironmentAssetCatalogsTx(ctx, tx); err != nil {
-		return nil, fmt.Errorf("seed environment asset catalogs: %w", err)
+		return nil, fmt.Errorf("初始化环境资产目录失败：%w", err)
 	}
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
 	if err = auditpkg.InitAuditStorage(ctx, db); err != nil {
-		return nil, fmt.Errorf("initialize audit partitions: %w", err)
+		return nil, fmt.Errorf("初始化审计分区失败：%w", err)
 	}
 	environment.SyncRuntimeSettingsFromDB(ctx, db)
 	if cleaned, cerr := s.ProductVersionService().CleanupStaleImports(ctx); cerr != nil {
@@ -701,7 +701,7 @@ func (s *Server) backfillEnvironmentAssetCatalogsTx(ctx context.Context, tx *sql
 	for _, envID := range envIDs {
 		seeded, err := s.seedEnvironmentAssetCatalogTx(ctx, tx, envID)
 		if err != nil {
-			return fmt.Errorf("env %s: %w", envID, err)
+			return fmt.Errorf("环境 %s 出错：%w", envID, err)
 		}
 		if seeded {
 			slog.Info("initialized environment asset catalog", "environment", envID)
@@ -1307,13 +1307,13 @@ func MigrateSchema(ctx context.Context, db *sql.DB, installedEnv string) error {
 		return err
 	}
 	if err = ApplySchema(ctx, tx); err != nil {
-		return fmt.Errorf("initialize schema: %w", err)
+		return fmt.Errorf("初始化数据库结构失败：%w", err)
 	}
 	if err = iam.SeedBuiltinRolesTx(ctx, tx); err != nil {
-		return fmt.Errorf("seed builtin iam roles: %w", err)
+		return fmt.Errorf("初始化内置身份角色失败：%w", err)
 	}
 	if err = upgradeRegisteredEnvironmentStoragesTx(ctx, tx); err != nil {
-		return fmt.Errorf("upgrade environment storages: %w", err)
+		return fmt.Errorf("升级环境存储失败：%w", err)
 	}
 	var hasInstalledEnv bool
 	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM env_environments WHERE id=$1)", installedEnv).Scan(&hasInstalledEnv); err != nil {
@@ -1322,14 +1322,14 @@ func MigrateSchema(ctx context.Context, db *sql.DB, installedEnv string) error {
 	if hasInstalledEnv {
 		_, instNS, err := prepareEnvironmentStorage(ctx, tx, installedEnv)
 		if err != nil {
-			return fmt.Errorf("prepare installed environment storage: %w", err)
+			return fmt.Errorf("准备已有环境存储失败：%w", err)
 		}
 		if err = store.WithEnvironmentScope(ctx, tx, instNS, func() error {
 			if _, err := observe.MigrateLegacyServiceChecksTx(ctx, tx, installedEnv, "system"); err != nil {
-				return fmt.Errorf("migrate legacy service checks: %w", err)
+				return fmt.Errorf("迁移旧服务检查失败：%w", err)
 			}
 			if _, err := model.MigrateComponentTemplatesTx(ctx, tx); err != nil {
-				return fmt.Errorf("migrate component templates: %w", err)
+				return fmt.Errorf("迁移组件模板失败：%w", err)
 			}
 			return nil
 		}); err != nil {
@@ -1340,7 +1340,7 @@ func MigrateSchema(ctx context.Context, db *sql.DB, installedEnv string) error {
 		return err
 	}
 	if err = auditpkg.InitAuditStorage(ctx, db); err != nil {
-		return fmt.Errorf("initialize audit partitions: %w", err)
+		return fmt.Errorf("初始化审计分区失败：%w", err)
 	}
 	return nil
 }

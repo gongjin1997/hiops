@@ -204,7 +204,7 @@ func InvalidateOutboundPolicyCache(db *sql.DB) {
 // error on DB failure so callers can fail closed rather than silently relaxing strict mode.
 func ReadOutboundPolicyStrict(ctx context.Context, db *sql.DB) (outbound.OutboundPolicy, error) {
 	if db == nil {
-		return outbound.OutboundPolicy{Strict: true}, errors.New("database handle is nil")
+		return outbound.OutboundPolicy{Strict: true}, errors.New("数据库连接未初始化")
 	}
 	return readOutboundPolicyStrict(ctx, db)
 }
@@ -212,7 +212,7 @@ func ReadOutboundPolicyStrict(ctx context.Context, db *sql.DB) (outbound.Outboun
 // ReadOutboundPolicyTx uses the caller's connection during an atomic save.
 func ReadOutboundPolicyTx(ctx context.Context, tx *sql.Tx) (outbound.OutboundPolicy, error) {
 	if tx == nil {
-		return outbound.OutboundPolicy{Strict: true}, errors.New("database transaction is nil")
+		return outbound.OutboundPolicy{Strict: true}, errors.New("数据库事务未初始化")
 	}
 	return readOutboundPolicyStrict(ctx, tx)
 }

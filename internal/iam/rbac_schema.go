@@ -265,7 +265,7 @@ ON CONFLICT(code) DO UPDATE SET
  description=EXCLUDED.description,
  updated_by='system',
  updated_at=now()`, r.ID, r.Code, r.Name, r.ScopeType, r.Description); err != nil {
-			return fmt.Errorf("seed builtin role %s: %w", r.Code, err)
+			return fmt.Errorf("初始化内置角色 %s 失败：%w", r.Code, err)
 		}
 		var roleID string
 		if err := tx.QueryRowContext(ctx, `SELECT id FROM iam_roles WHERE code=$1`, r.Code).Scan(&roleID); err != nil {
@@ -289,7 +289,7 @@ ON CONFLICT(code) DO UPDATE SET
  WHERE n.nspname=current_schema() AND c.relname='iam_memberships' AND c.relkind='r'
    AND NOT EXISTS(SELECT 1 FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attname='level' AND NOT a.attisdropped)
 )`).Scan(&isLegacyTable); err != nil {
-		return fmt.Errorf("check iam_memberships relkind: %w", err)
+		return fmt.Errorf("检查成员关系表类型失败：%w", err)
 	}
 	if isLegacyTable {
 		if _, err := tx.ExecContext(ctx, `
@@ -298,7 +298,7 @@ SELECT 'bind-pa-'||u.id,'user',u.id,r.id,'platform','','','system'
 FROM iam_users u CROSS JOIN iam_roles r
 WHERE u.is_admin AND u.id<>'demo-user' AND r.code=$1
 ON CONFLICT(subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id) DO NOTHING`, iamperm.RolePlatformAdmin); err != nil {
-			return fmt.Errorf("backfill platform_admin bindings: %w", err)
+			return fmt.Errorf("补录平台管理员绑定失败：%w", err)
 		}
 		if _, err := tx.ExecContext(ctx, `
 INSERT INTO iam_bindings(id,subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id,created_by)
@@ -317,7 +317,7 @@ WHERE m.user_id<>'demo-user'
   )
 ON CONFLICT(subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id) DO NOTHING`,
 			iamperm.RoleEnvAdmin, iamperm.RoleEnvOperator, iamperm.RoleEnvAuditor, iamperm.RoleEnvViewer); err != nil {
-			return fmt.Errorf("backfill membership bindings: %w", err)
+			return fmt.Errorf("补录成员绑定失败：%w", err)
 		}
 	}
 

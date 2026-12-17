@@ -10,8 +10,8 @@ import (
 	"strings"
 )
 
-var ErrObjectCopyUnconfirmed = errors.New("object copy result is unconfirmed")
-var ErrObjectCopyRejected = errors.New("object copy was rejected")
+var ErrObjectCopyUnconfirmed = errors.New("无法确认对象复制结果")
+var ErrObjectCopyRejected = errors.New("对象复制请求被拒绝")
 
 // SameRemoteRepository checks that CopyObject can use the same registered
 // connection to read and write. Independent credentials require streaming.

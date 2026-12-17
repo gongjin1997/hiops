@@ -126,7 +126,7 @@ func UpsertLeftoverTx(ctx context.Context, tx *sql.Tx, in LeftoverInput) error {
 	itemKey := strings.TrimSpace(in.ItemKey)
 	reason := strings.TrimSpace(in.Reason)
 	if source == "" || itemKey == "" {
-		return errors.New("upgrade leftover requires source and itemKey")
+		return errors.New("升级遗留项需要提供来源与条目标识")
 	}
 	var payloadRaw []byte
 	if in.Payload == nil {

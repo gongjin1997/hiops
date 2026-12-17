@@ -116,7 +116,7 @@ func (in SaltInspectionRequest) invalid() string {
 func (i inspection) authorize(r *http.Request) error {
 	ctx := r.Context()
 	if i.ControlDB == nil {
-		return errors.New("inspection control database unavailable")
+		return errors.New("巡检控制库不可用")
 	}
 	if i.actor.ID == "" || i.env == "" || i.actor.SubjectType == store.SubjectTypeServiceAccount || store.SubjectTypeFromContext(ctx) == store.SubjectTypeServiceAccount {
 		return denied

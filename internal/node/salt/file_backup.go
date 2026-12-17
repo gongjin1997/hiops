@@ -90,8 +90,8 @@ func (s *SaltBackend) VerifyRegisteredFileBackup(ctx context.Context, target Sal
 }
 
 var (
-	errSaltFileBackupPresent         = errors.New("Salt file backup version is already verified")
-	errSaltFileBackupVersionMismatch = errors.New("existing Salt file backup version has a different SHA-256")
+	errSaltFileBackupPresent         = errors.New("该 Salt 文件备份版本已核验")
+	errSaltFileBackupVersionMismatch = errors.New("已有 Salt 文件备份版本的 SHA-256 摘要不同")
 )
 
 // BackupRegisteredFile makes the fixed two-argument file.copy call. The

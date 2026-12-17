@@ -75,7 +75,7 @@ const (
 // printed by "hiops admin init" / "hiops admin reset-password".
 func Generate(length int) (string, error) {
 	if length < 12 || length > 128 {
-		return "", errors.New("generated password length must be between 12 and 128")
+		return "", errors.New("生成的密码长度必须在 12 到 128 之间")
 	}
 	pick := func(set string) (byte, error) {
 		n, err := rand.Int(rand.Reader, big.NewInt(int64(len(set))))
@@ -107,7 +107,7 @@ func Generate(length int) (string, error) {
 		buf[i], buf[j.Int64()] = buf[j.Int64()], buf[i]
 	}
 	if !ValidPolicy(string(buf)) {
-		return "", errors.New("generated password does not satisfy the password policy")
+		return "", errors.New("生成的密码不符合密码策略")
 	}
 	return string(buf), nil
 }

@@ -29,8 +29,8 @@ const (
 )
 
 var (
-	ErrDenied      = errors.New("delivery member required")
-	ErrUnavailable = errors.New("native SQL source unavailable")
+	ErrDenied      = errors.New("需要交付成员权限")
+	ErrUnavailable = errors.New("原生 SQL 来源不可用")
 )
 
 // Native is injected by the application which owns the open environment.

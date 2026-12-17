@@ -111,7 +111,7 @@ func AuthenticateLDAP(ctx context.Context, cfg LDAPConfig, username, password st
 	} else {
 		// Service bind (anonymous if BindDN == "") followed by user search.
 		if err := ldapSimpleBind(conn, msgID, cfg.BindDN, cfg.BindPassword); err != nil {
-			return Identity{}, fmt.Errorf("ldap service bind: %w", err)
+			return Identity{}, fmt.Errorf("LDAP 服务账号绑定失败：%w", err)
 		}
 		msgID++
 		filterAttr := strings.TrimSpace(cfg.UsernameAttr)
@@ -124,7 +124,7 @@ func AuthenticateLDAP(ctx context.Context, cfg LDAPConfig, username, password st
 		}
 		filterBER, err := EncodeLDAPFilterBER(filterTemplate, username)
 		if err != nil {
-			return Identity{}, fmt.Errorf("ldap user filter: %w", err)
+			return Identity{}, fmt.Errorf("LDAP 用户筛选条件无效：%w", err)
 		}
 		dn, foundAttrs, err := ldapSearchFilter(conn, msgID, cfg.BaseDN, filterBER)
 		if err != nil {
@@ -620,7 +620,7 @@ func berReadElement(r io.Reader) (byte, []byte, error) {
 	} else {
 		nBytes := int(hdr[1] & 0x7f)
 		if nBytes == 0 || nBytes > 4 {
-			return 0, nil, errors.New("invalid BER length")
+			return 0, nil, errors.New("BER 长度无效")
 		}
 		lenBuf := make([]byte, nBytes)
 		if _, err := io.ReadFull(r, lenBuf); err != nil {
@@ -631,7 +631,7 @@ func berReadElement(r io.Reader) (byte, []byte, error) {
 		}
 	}
 	if length > 4<<20 {
-		return 0, nil, errors.New("BER element exceeds limit")
+		return 0, nil, errors.New("BER 数据超过长度限制")
 	}
 	val := make([]byte, length)
 	if _, err := io.ReadFull(r, val); err != nil {
@@ -657,7 +657,7 @@ func ldapSimpleBind(conn net.Conn, msgID int, dn, password string) error {
 		return err
 	}
 	if tag != 0x30 {
-		return errors.New("unexpected LDAP response envelope")
+		return errors.New("LDAP 响应结构异常")
 	}
 	r := bytes.NewReader(val)
 	if _, _, err := berReadElement(r); err != nil { // messageID
@@ -665,15 +665,15 @@ func ldapSimpleBind(conn net.Conn, msgID int, dn, password string) error {
 	}
 	opTag, opVal, err := berReadElement(r)
 	if err != nil || opTag != 0x61 { // BindResponse [APPLICATION 1]
-		return errors.New("expected LDAP BindResponse")
+		return errors.New("未收到 LDAP 绑定响应")
 	}
 	opR := bytes.NewReader(opVal)
 	resTag, resVal, err := berReadElement(opR)
 	if err != nil || resTag != 0x0a || len(resVal) == 0 {
-		return errors.New("malformed LDAP BindResponse resultCode")
+		return errors.New("LDAP 绑定响应中的结果码格式错误")
 	}
 	if resVal[0] != 0 {
-		return fmt.Errorf("ldap bind failed with result code %d", resVal[0])
+		return fmt.Errorf("LDAP 绑定失败，结果码为 %d", resVal[0])
 	}
 	return nil
 }
@@ -704,7 +704,7 @@ func ldapSearchFilter(conn net.Conn, msgID int, baseDN string, filter []byte) (s
 			return "", nil, err
 		}
 		if tag != 0x30 {
-			return "", nil, errors.New("unexpected LDAP search envelope")
+			return "", nil, errors.New("LDAP 搜索响应结构异常")
 		}
 		r := bytes.NewReader(val)
 		if _, _, err := berReadElement(r); err != nil { // msgID
