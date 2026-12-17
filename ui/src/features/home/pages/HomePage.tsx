@@ -12,34 +12,15 @@ import { useMe, usePermissions, useNavigation } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { formatNumber } from "@/lib/format";
 import { enc } from "@/lib/request/client";
-import type { Tone } from "@/lib/status";
 import { inProgress, useProjectIndex } from "@/lib/overview/projects";
 import { summarize, useHealth, labels, PendingHealth } from "@/lib/overview/health";
 import { useHomeHosts, type HomeProject } from "../api";
 import L from "@/lib/overview/summary.json";
 import { dayLink, executionTrend, failedTile, useExecutionOverview } from "@/lib/executions/overview";
 import s from "../home.module.css";
-import { type Column, DataTable, EmptyState, ErrorState, ForbiddenState, Hint, NameLink, PageLoading, Panel, PanelColumn, PanelRow, RefreshButton, StageBar, StatRow, StatTile, StatusDot, Time, Trend } from "@/foundation";
+import { type Column, DataTable, EmptyState, ErrorState, ForbiddenState, Hint, NameLink, PageLoading, Panel, PanelColumn, PanelRow, RefreshButton, StageBar, StatRow, StatTile, Status, Time, Trend } from "@/foundation";
 
 const H = msg.home;
-
-const projectTone = (st: string): Tone => {
-  switch (st) {
-    case "accepted":
-      return "success";
-    case "verify_failed":
-    case "failed":
-      return "error";
-    case "stopped":
-    case "pending_acceptance":
-      return "warning";
-    case "running":
-    case "verifying":
-      return "processing";
-    default:
-      return "neutral";
-  }
-};
 
 function projectStageDone(p: HomeProject): { done: number; failed: boolean; allOk: boolean } {
   const total = Math.max(1, p.stageCount || 4);
@@ -108,7 +89,7 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
       key: "status",
       title: H.projects.cols.status,
       width: 96,
-      render: (_, r) => <StatusDot tone={projectTone(r.status)}>{msg.delivery.status[r.status] ?? r.status}</StatusDot>,
+      render: (_, r) => <Status domain="project" value={r.status} />,
     },
     // 总览只看“最近”：今天、昨天写相对时间，更早的写完整时间，悬停看完整时间
     { key: "updated", title: H.projects.cols.updatedAt, width: 132, render: (_, r) => <Time value={r.updatedAt} relative /> },

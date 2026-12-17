@@ -2,15 +2,14 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { statusOf } from "@/lib/status";
 import {
-  changeStateTone,
   defaultLocalStart,
   flowEventsToLogLines,
   formatLocalStartDisplay,
   hasWorkflowCycle,
   isValidSlug,
   releaseEventsToLogLines,
-  releaseStatusTone,
   timezoneLabel,
 } from "../util";
 
@@ -46,9 +45,9 @@ describe("release/util", () => {
   });
 
   it("maps status tones and release/workflow events to log lines", () => {
-    expect(releaseStatusTone("succeeded")).toBe("success");
-    expect(releaseStatusTone("failed")).toBe("error");
-    expect(changeStateTone("paused")).toBe("warning");
+    expect(statusOf("release", "succeeded").tone).toBe("success");
+    expect(statusOf("release", "failed").tone).toBe("error");
+    expect(statusOf("change", "paused").tone).toBe("warning");
 
     const rLines = releaseEventsToLogLines([{ seq: "1", kind: "task", status: "failed", progress: 50, message: "timeout", nodeId: "n1" }]);
     expect(rLines[0]?.level).toBe("error");

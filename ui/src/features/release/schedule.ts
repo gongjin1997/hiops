@@ -51,7 +51,7 @@ export function atWeekday(start: Dayjs, weekday: number, now: Dayjs): Dayjs {
 
 export function ruleText(kind: ScheduleInput["kind"], localStart: string): string {
   const date = parseLocalStart(localStart);
-  if (!date) return S.kind[kind] ?? msg.common.empty;
+  if (!date) return Object.hasOwn(S.kind, kind) ? S.kind[kind]! : msg.common.empty;
   const time = date.format("HH:mm");
   switch (kind) {
     case "weekly": return S.weeklyRule(S.weekdays[date.day()], time);
@@ -61,9 +61,13 @@ export function ruleText(kind: ScheduleInput["kind"], localStart: string): strin
   }
 }
 
+export function zoneName(zone: string): string {
+  return Object.hasOwn(S.zoneNames, zone) ? S.zoneNames[zone]! : zone;
+}
+
 export function zoneOptions(site: string, selected?: string) {
   return [...new Set([site, ...Object.keys(S.zoneNames), selected])].filter((z): z is string => !!z)
-    .map((value) => ({ value, label: S.zoneOption(S.zoneNames[value] ?? value, value) }));
+    .map((value) => ({ value, label: S.zoneOption(zoneName(value), value) }));
 }
 
 export function scheduleInput(v: ScheduleFormValues, bindings: ScheduleInput["bindings"] = {}): ScheduleInput {

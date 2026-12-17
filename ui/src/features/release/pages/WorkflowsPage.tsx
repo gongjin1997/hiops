@@ -27,12 +27,11 @@ import {
   type FlowRunRow,
   type FlowTemplateRow,
 } from "../api";
-import { flowStateTone, hasWorkflowCycle, isValidSlug } from "../util";
+import { hasWorkflowCycle, isValidSlug } from "../util";
 import s from "../release.module.css";
-import { DataTable, Field, FormDrawer, Mono, NameLink, Notice, Panel, Person, RowActions, StatusDot, Time, TIME_WIDTH, Toolbar, useConfirm, type Column } from "@/foundation";
+import { DataTable, Field, FormDrawer, Mono, NameLink, Notice, Panel, Person, RowActions, Status, Time, TIME_WIDTH, Toolbar, useConfirm, type Column } from "@/foundation";
 
 const W = msg.release.workflows;
-const ST = msg.release.status;
 
 export function WorkflowsPage({ tab = "runs" }: { tab?: "runs" | "templates" }) {
   const env = useRequiredEnvId();
@@ -222,7 +221,7 @@ function Workspace({ session, tab }: { session: Session; tab: "templates" | "run
       key: "st",
       title: W.runCols.state,
       width: 112,
-      render: (_, r) => <StatusDot tone={flowStateTone(r.state)}>{ST[r.state] ?? r.state}</StatusDot>,
+      render: (_, r) => <Status domain="workflowRun" value={r.state} />,
     },
     { key: "own", title: W.runCols.owner, width: 120, render: (_, r) => <Person name={r.owner} /> },
     { key: "at", title: W.runCols.createdAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },

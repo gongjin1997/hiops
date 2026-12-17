@@ -1,71 +1,7 @@
-// 发布与编排纯辅助函数：状态色板、标识校验、DAG 环检测、本地调度时间生成、时区中文名、事件转日志行（零 UI 依赖）。
+// 发布与编排纯辅助函数：标识校验、DAG 环检测、本地调度时间生成、时区中文名、事件转日志行（零 UI 依赖）。
 import { msg } from "@/i18n";
 import type { LogLine } from "@/components/Log/LogViewer";
-import { labelOf, statusOf, type Tone } from "@/lib/status";
-
-export function releaseStatusTone(status: string): Tone {
-  switch (status) {
-    case "succeeded":
-      return "success";
-    case "running":
-    case "queued":
-      return "processing";
-    case "failed":
-      return "error";
-    default:
-      return "neutral";
-  }
-}
-
-export function changeStateTone(state: string): Tone {
-  switch (state) {
-    case "accepted":
-    case "approved":
-      return "success";
-    case "running":
-      return "processing";
-    case "paused":
-    case "review":
-    case "submitted":
-      return "warning";
-    case "failed":
-    case "rejected":
-      return "error";
-    default:
-      return "neutral";
-  }
-}
-
-export function flowStateTone(state: string): Tone {
-  switch (state) {
-    case "succeeded":
-      return "success";
-    case "running":
-      return "processing";
-    case "waiting":
-    case "cancelling":
-      return "warning";
-    case "failed":
-      return "error";
-    default:
-      return "neutral";
-  }
-}
-
-export function scheduleStateTone(state: string): Tone {
-  switch (state) {
-    case "active":
-    case "started":
-      return "success";
-    case "paused":
-    case "skipped":
-      return "warning";
-    case "blocked":
-      return "error";
-    default:
-      return "neutral";
-  }
-}
+import { labelOf, statusOf } from "@/lib/status";
 
 /** 校验发布应用/步骤标识（^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$）。 */
 export function isValidSlug(raw: string): boolean {
@@ -106,10 +42,12 @@ export function formatLocalStartDisplay(raw: string): string {
   return (raw ?? "").trim().replace("T", " ");
 }
 
-/** 时区 IANA 标识转中文显示名（W07 / F08）。 */
+/** 时区 IANA 标识转中文显示名（W07 / F08）：IANA 为开放标准集，未收录时区保留标准标识。 */
 export function timezoneLabel(iana: string): string {
   const tz = (iana ?? "").trim();
-  return msg.release.schedules.timezones[tz] ?? tz;
+  if (!tz) return "";
+  const map = msg.release.schedules.timezones as Record<string, string>;
+  return Object.hasOwn(map, tz) ? map[tz]! : tz;
 }
 
 const shortId = (id: string) => (id.length > 12 ? id.slice(0, 8) : id);

@@ -23,8 +23,9 @@ import {
   type ScheduleOccurrence,
   type ScheduleRecord,
 } from "../api";
-import { formatLocalStartDisplay, scheduleStateTone } from "../util";
-import { atWeekday, localFormat, localTimeAt, parseLocalStart, ruleText, scheduleInput, zoneOptions, type ScheduleFormValues } from "../schedule";
+import { labelOf, statusOf } from "@/lib/status";
+import { formatLocalStartDisplay } from "../util";
+import { atWeekday, localFormat, localTimeAt, parseLocalStart, ruleText, scheduleInput, zoneName, zoneOptions, type ScheduleFormValues } from "../schedule";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/request/client";
 import { envApi } from "@/lib/env";
@@ -34,11 +35,9 @@ import { ScheduleBindings, SchedulePreview, useBindingScope } from "../deploySte
 import D from "../deploySteps/messages.json";
 import { useScheduleNotifications } from "../ScheduleNotifications";
 import s from "../release.module.css";
-import { DataTable, DescriptionList, FormDrawer, Mono, ReasonModal, RowActions, StatusDot, TIME_WIDTH, useUnsavedGuard, type Column } from "@/foundation";
+import { DataTable, DescriptionList, FormDrawer, Mono, ReasonModal, RowActions, Status, TIME_WIDTH, useUnsavedGuard, type Column } from "@/foundation";
 
 const S = msg.release.schedules;
-const ST = msg.release.scheduleState;
-const OST = msg.release.occState;
 
 const DISPLAY = "YYYY-MM-DD HH:mm:ss";
 
@@ -126,8 +125,8 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
       ),
     },
     {
-      key: "tz", title: S.cols.timezone, width: 100, 
-      render: (_, r) => <Tooltip title={r.timezone}><span>{S.zoneNames[r.timezone] ?? r.timezone}</span></Tooltip>,
+      key: "tz", title: S.cols.timezone, width: 100, defaultHidden: true,
+      render: (_, r) => <Tooltip title={r.timezone}><span>{zoneName(r.timezone)}</span></Tooltip>,
     },
     {
       key: "next", title: site ? <Tooltip title={S.siteAt(site)}><span>{S.cols.nextRun}</span></Tooltip> : S.utcNextRun, width: TIME_WIDTH, 
@@ -137,7 +136,7 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
       key: "st",
       title: S.cols.state,
       width: 104,
-      render: (_, r) => <StatusDot tone={scheduleStateTone(r.state)}>{ST[r.state] ?? r.state}</StatusDot>,
+      render: (_, r) => <Status domain="schedule" value={r.state} />,
     },
     {
       key: "ops",
@@ -159,7 +158,7 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
   ];
 
   const occCols: Column<ScheduleOccurrence>[] = [
-    { key: "tr", title: S.occCols.trigger, width: 100, render: (_, r) => <Tag>{S.triggerKind[r.trigger] ?? r.trigger}</Tag> },
+    { key: "tr", title: S.occCols.trigger, width: 100, render: (_, r) => <Tag>{labelOf(S.triggerKind, r.trigger, "schedule.trigger")}</Tag> },
     {
       key: "at", title: site ? S.occCols.scheduledAt : S.utcScheduledAt, width: TIME_WIDTH, 
       render: (_, r) => <ScheduleTime value={r.scheduledAt} site={site} plan={historyTarget?.timezone ?? "UTC"} />,
@@ -168,7 +167,7 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
       key: "st",
       title: S.occCols.state,
       width: 100,
-      render: (_, r) => <StatusDot tone={scheduleStateTone(r.state)}>{OST[r.state] ?? r.state}</StatusDot>,
+      render: (_, r) => <Status domain="scheduleOccurrence" value={r.state} />,
     },
     {
       key: "run",
@@ -245,9 +244,9 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
               { label: S.template, value: S.fixedRevision(historyTarget.templateName, historyTarget.revision) },
               { label: S.cols.rule, value: ruleText(historyTarget.kind, historyTarget.localStart) },
               { label: S.localStart, value: formatLocalStartDisplay(historyTarget.localStart) },
-              { label: S.cols.timezone, value: S.zoneOption(S.zoneNames[historyTarget.timezone] ?? historyTarget.timezone, historyTarget.timezone) },
-              { label: S.missedPolicy, value: S.missed[historyTarget.missedPolicy] },
-              { label: S.cols.state, value: ST[historyTarget.state] },
+              { label: S.cols.timezone, value: S.zoneOption(zoneName(historyTarget.timezone), historyTarget.timezone) },
+              { label: S.missedPolicy, value: labelOf(S.missed, historyTarget.missedPolicy, "schedule.missed") },
+              { label: S.cols.state, value: statusOf("schedule", historyTarget.state).label },
             ]} />
           </div>
         )}
@@ -445,7 +444,7 @@ function ScheduleDrawer({ env, site, loadingSite, onClose, onCreated, session }:
           name="localStart" label={S.localStart}
           extra={
             <span aria-live="polite">{kind === "weekly" && start && zone
-              ? S.weeklyHelp(ruleText("weekly", start.format(localFormat)), S.zoneNames[zone] ?? zone)
+              ? S.weeklyHelp(ruleText("weekly", start.format(localFormat)), zoneName(zone))
               : S.localStartHelp}</span>
           }
           dependencies={["timezone"]}
