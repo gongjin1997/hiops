@@ -110,15 +110,15 @@ func (s *Service) staleImportingTTL() time.Duration {
 //  4. Persists immutable delivery_product_versions + child tables (never fails for unapproved scripts!).
 func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actorID, actorName, actorType string) (ProductVersion, error) {
 	if strings.TrimSpace(s.KitRoot) == "" {
-		return ProductVersion{}, errors.New("平台尚未配置交付齐套源目录（delivery.kit_root）")
+		return ProductVersion{}, httpx.Rejection("平台尚未配置交付齐套源目录（delivery.kit_root）")
 	}
 	storeBase := strings.TrimSpace(s.ArtifactStoreRoot)
 	if storeBase == "" {
-		return ProductVersion{}, errors.New("未配置版本制品库目录（software.package_root）")
+		return ProductVersion{}, httpx.Rejection("未配置版本制品库目录（software.package_root）")
 	}
 	relManifest := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(req.ManifestRelPath)), "/")
 	if relManifest == "" || strings.Contains(relManifest, "..") || strings.ContainsAny(relManifest, "\x00\\") {
-		return ProductVersion{}, errors.New("manifestRelPath 路径无效")
+		return ProductVersion{}, httpx.Rejection("manifestRelPath 路径无效")
 	}
 
 	kitRoot, err := os.OpenRoot(s.KitRoot)
@@ -136,7 +136,7 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	if strings.TrimSpace(req.PublicKeyBase64) != "" {
 		decoded, decErr := base64.StdEncoding.DecodeString(strings.TrimSpace(req.PublicKeyBase64))
 		if decErr != nil || len(decoded) != ed25519.PublicKeySize {
-			return ProductVersion{}, errors.New("publicKeyBase64 不是有效的 Ed25519 公钥")
+			return ProductVersion{}, httpx.Rejection("publicKeyBase64 不是有效的 Ed25519 公钥")
 		}
 		pubKey = ed25519.PublicKey(decoded)
 	}
@@ -272,7 +272,7 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	); err != nil {
 		var pqErr *pq.Error
 		if errors.As(err, &pqErr) && pqErr.Code == "23505" {
-			return ProductVersion{}, fmt.Errorf("产品版本 %s@%s 已存在（版本不可变，禁止覆盖）", manifest.Product, manifest.Version)
+			return ProductVersion{}, httpx.Rejection("产品版本已存在（版本不可变，禁止覆盖）")
 		}
 		return ProductVersion{}, err
 	}
@@ -503,11 +503,11 @@ WHERE id=$1 AND status='importing' RETURNING id`, verID).Scan(&verID); err != ni
 // existing delivery_services catalog as a read-only "env_local" ProductVersion (方案 5.8 / P5-16).
 func (s *Service) ImportEnvLocalV1(ctx context.Context, envID string, req ImportV1Request, actorID, actorName, actorType string) (ProductVersion, error) {
 	if strings.TrimSpace(s.KitRoot) == "" {
-		return ProductVersion{}, errors.New("平台尚未配置交付齐套源目录（delivery.kit_root）")
+		return ProductVersion{}, httpx.Rejection("平台尚未配置交付齐套源目录（delivery.kit_root）")
 	}
 	rel := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(req.ManifestRelPath)), "/")
 	if rel == "" || strings.Contains(rel, "..") || strings.ContainsAny(rel, "\x00\\") {
-		return ProductVersion{}, errors.New("manifestRelPath 路径无效")
+		return ProductVersion{}, httpx.Rejection("manifestRelPath 路径无效")
 	}
 	kitRoot, err := os.OpenRoot(s.KitRoot)
 	if err != nil {
@@ -526,7 +526,7 @@ func (s *Service) ImportEnvLocalV1(ctx context.Context, envID string, req Import
 		Artifactory []ArtifactEntry `json:"artifactory"`
 	}
 	if err := json.Unmarshal(raw, &v1); err != nil || strings.TrimSpace(v1.Version) == "" || len(v1.Artifactory) == 0 {
-		return ProductVersion{}, errors.New("不支持的清单格式（v1 清单缺少 version 或 artifactory）")
+		return ProductVersion{}, httpx.Rejection("不支持的清单格式（v1 清单缺少 version 或 artifactory）")
 	}
 	product := strings.TrimSpace(req.Product)
 	if product == "" {

@@ -4,8 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"hiops/internal/httpx"
 	"reflect"
 	"strings"
 	"time"
@@ -44,7 +44,7 @@ func RunK8sDriftCheck(ctx context.Context, db *sql.DB, credKey, envID, serviceFi
 		return K8sDriftReport{}, err
 	}
 	if !ok {
-		return K8sDriftReport{}, errors.New("当前环境尚未配置已启用的 Kubernetes 集群集成（k8s_cluster）")
+		return K8sDriftReport{}, httpx.Rejection("当前环境尚未配置已启用的 Kubernetes 集群集成（k8s_cluster）")
 	}
 	client, err := environment.BuildK8sHTTPClient(cluster, 20*time.Second)
 	if err != nil {

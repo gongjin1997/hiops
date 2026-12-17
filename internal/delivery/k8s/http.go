@@ -190,7 +190,7 @@ func (a API) handleGetLiveWorkload(w http.ResponseWriter, r *http.Request) {
 	}
 	live, err := ReadLiveWorkload(r.Context(), cluster, kind, ns, name)
 	if err != nil {
-		httpx.Fail(w, http.StatusBadGateway, err.Error())
+		httpx.Fail(w, http.StatusBadGateway, httpx.PublicMessage(w, err, "读取集群工作负载失败，请检查集群连接和读取权限"))
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, live)
@@ -307,7 +307,7 @@ func (a API) handleIgnoreProposal(w http.ResponseWriter, r *http.Request) {
 			httpx.Fail(w, http.StatusNotFound, "容器清单修订不存在")
 			return
 		}
-		httpx.Fail(w, http.StatusConflict, err.Error())
+		httpx.Fail(w, http.StatusConflict, httpx.PublicMessage(w, err, "无法忽略此容器清单提议，请刷新后重试"))
 		return
 	}
 	a.recordAudit(r.Context(), envID, actor, "k8s.manifest.ignore", rev.ID, map[string]any{
@@ -332,7 +332,7 @@ func (a API) handleDriftCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	report, err := RunK8sDriftCheck(r.Context(), a.DB, a.CredentialKey, envID, strings.TrimSpace(req.ServiceName), actor.ID)
 	if err != nil {
-		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
+		httpx.Fail(w, http.StatusUnprocessableEntity, httpx.PublicMessage(w, err, "容器漂移检查未完成，请核对目标服务与集群配置"))
 		return
 	}
 	a.recordAudit(r.Context(), envID, actor, "k8s.drift_check", envID, map[string]any{

@@ -100,7 +100,7 @@ func parseAuditFilter(w http.ResponseWriter, r *http.Request, project string, ac
 		fromRaw = q.Get("startTime")
 	}
 	if t, err := parseAuditTime(fromRaw); err != nil {
-		httpx.Fail(w, 400, err.Error())
+		httpx.Fail(w, 400, "开始时间格式无效")
 		return auditFilter{}, false
 	} else {
 		f.From = t
@@ -110,7 +110,7 @@ func parseAuditFilter(w http.ResponseWriter, r *http.Request, project string, ac
 		toRaw = q.Get("endTime")
 	}
 	if t, err := parseAuditTime(toRaw); err != nil {
-		httpx.Fail(w, 400, err.Error())
+		httpx.Fail(w, 400, "结束时间格式无效")
 		return auditFilter{}, false
 	} else {
 		f.To = t

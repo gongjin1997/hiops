@@ -293,7 +293,7 @@ func (s *Service) handleImportPlatformVersion(w http.ResponseWriter, r *http.Req
 		if registrationFailure(w, err, "scriptRegistration") {
 			return
 		}
-		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, err.Error(), nil)
+		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, httpx.PublicMessage(w, err, "产品版本引入失败，请检查清单格式、服务依赖和制品完整性"), nil)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusCreated, pv)
@@ -371,7 +371,7 @@ func (s *Service) handleImportEnvV1(w http.ResponseWriter, r *http.Request) {
 	}
 	pv, err := s.ImportEnvLocalV1(r.Context(), r.PathValue("project"), req, actor.ID, actor.Name, actorSubjectType(r))
 	if err != nil {
-		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, err.Error(), nil)
+		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, httpx.PublicMessage(w, err, "环境本地版本引入失败，请核对清单及版本是否重复"), nil)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusCreated, pv)
@@ -441,13 +441,13 @@ func (s *Service) handleRegisterEnvArtifacts(w http.ResponseWriter, r *http.Requ
 func registrationFailure(w http.ResponseWriter, err error, field string) bool {
 	switch err {
 	case errIdentity:
-		httpx.FailField(w, field, err.Error())
+		httpx.FailField(w, field, errIdentity.Error())
 	case errRegistrationDenied:
-		httpx.FailCode(w, http.StatusForbidden, httpx.ErrCodeForbidden, err.Error(), nil)
+		httpx.FailCode(w, http.StatusForbidden, httpx.ErrCodeForbidden, errRegistrationDenied.Error(), nil)
 	case errRegistrationConflict:
-		httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeConflict, err.Error(), nil)
+		httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeConflict, errRegistrationConflict.Error(), nil)
 	case errInvalidScript:
-		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, err.Error(), nil)
+		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, errInvalidScript.Error(), nil)
 	case errRegistrationStorage:
 		httpx.InternalError(w, err)
 	default:

@@ -237,7 +237,7 @@ func (s *Service) handleSaveSitePlan(w http.ResponseWriter, r *http.Request) {
 			httpx.FailFields(w, fe.List())
 			return
 		}
-		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, err.Error(), nil)
+		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, httpx.PublicMessage(w, err, "部署规划保存失败，请检查产品版本和绑定"), nil)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, view)
@@ -283,7 +283,7 @@ func (s *Service) handleUpsertCertificate(w http.ResponseWriter, r *http.Request
 		ExpiresAt:   in.ExpiresAt,
 	}, actor.ID, actor.Name, actorSubj(r))
 	if err != nil {
-		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, err.Error(), nil)
+		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, httpx.PublicMessage(w, err, "证书登记失败，请检查名称与有效期"), nil)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusCreated, cert)
@@ -304,7 +304,7 @@ func (s *Service) handleRunPrecheck(w http.ResponseWriter, r *http.Request) {
 	}
 	run, err := s.RunPrecheck(r.Context(), r.PathValue("project"), strings.TrimSpace(req.VersionID), actor.ID, actor.Name, actorSubj(r))
 	if err != nil {
-		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, err.Error(), nil)
+		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, httpx.PublicMessage(w, err, "预检未完成，请核对产品版本和环境配置"), nil)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusCreated, run)
@@ -345,7 +345,7 @@ func (s *Service) handleWaivePrecheckItem(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if err != nil {
-		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, err.Error(), nil)
+		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, httpx.PublicMessage(w, err, "预检项豁免失败，请刷新后核对"), nil)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, run)
@@ -452,7 +452,7 @@ func (s *Service) handleRunDriftCheck(w http.ResponseWriter, r *http.Request) {
 	report, err := s.RunDriftCheck(r.Context(), r.PathValue("project"), strings.TrimSpace(req.Product), actor.ID, actor.Name, actorSubj(r))
 	if err != nil {
 		if errors.Is(err, ErrDriftCheckDisabled) {
-			httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeConflict, err.Error(), nil)
+			httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeConflict, ErrDriftCheckDisabled.Error(), nil)
 			return
 		}
 		httpx.InternalError(w, err)
