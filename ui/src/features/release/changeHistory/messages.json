@@ -7,5 +7,6 @@
   "planned":"计划节点", "task":"任务编号", "node":"节点编号", "result":"原始回执", "events":"节点事件", "event":"事件", "step":"阶段",
   "artifact":"制品编号", "config":"配置修订", "state":"原单状态", "release":"发布编号", "batchTotal":"计划批次", "nodeTotal":"计划节点数",
   "all":"全部操作记录", "details":"变更详情", "type":"计划类型", "time":"提交时间", "reason":"理由",
+  "planKinds":{"release":"应用发布","delivery_plan":"交付计划","workflow_run":"编排执行","ops_job":"运维作业","deploy":"应用发布","rollback":"应用回滚","workflow":"编排发布"},
   "actions":{"submit":"提交","approve":"批准","reject":"退回","start":"开始批次","check":"批次核对","pause":"暂停","accept":"验收","cancel":"取消","resume":"继续"}
 }

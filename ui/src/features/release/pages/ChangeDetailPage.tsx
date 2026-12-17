@@ -3,6 +3,7 @@ import { useParams, useSearchParams } from "react-router";
 import { Flex, Skeleton, Timeline } from "antd";
 import { msg } from "@/i18n";
 import { usePageCrumbs } from "@/lib/page/meta";
+import { labelOf } from "@/lib/status";
 import { StepTree } from "@/components/StepTree/StepTree";
 import { useRequiredEnvId } from "@/lib/env";
 import type { ChangeDecision } from "../api";
@@ -11,13 +12,11 @@ import { BatchPanel } from "../changeHistory/BatchPanel";
 import { decisions, title } from "../changeHistory/model";
 import { useArchive } from "../changeHistory/read";
 import M from "../changeHistory/messages.json";
-import { changeStateTone } from "../util";
 import s from "../release.module.css";
-import { CopyText, DescriptionList, ErrorState, ForbiddenState, Hint, Mono, Notice, ObjectSummary, Panel, Person, SectionTitle, SplitPanel, StatusDot, Time } from "@/foundation";
+import { CopyText, DescriptionList, ErrorState, ForbiddenState, Hint, Notice, ObjectSummary, Panel, Person, SectionTitle, SplitPanel, StatusBadge, Time } from "@/foundation";
 
 const C = msg.release.changes;
 const D = C.detailPage;
-const ST = msg.release.changeState;
 const empty = msg.common.empty;
 
 function Records({ rows, missing }: { rows: ChangeDecision[]; missing: string }) {
@@ -65,9 +64,9 @@ function Archive({ access, id }: { access: Access; id: string }) {
   return <SplitPanel
     side={<>
       <ObjectSummary name={spec?.name || plan.id}
-        meta={plan.state && <StatusDot tone={changeStateTone(plan.state)}>{M.state} · {ST[plan.state] ?? plan.state}</StatusDot>}
+        meta={plan.state && <StatusBadge domain="change" value={plan.state} />}
         facts={[
-          { label: M.id, value: <CopyText value={plan.id} /> },
+          { label: M.id, value: <CopyText value={plan.id} head={8} /> },
           { label: D.facts.app, value: spec?.application },
           { label: D.facts.targetEnv, value: spec?.environment },
           { label: D.facts.requester, value: <Person name={plan.requesterName || plan.requester} /> },
@@ -82,7 +81,7 @@ function Archive({ access, id }: { access: Access; id: string }) {
     <Panel
       variant="plain"
       title={stage?.label || M.details}
-      extra={<Mono>{plan.id}</Mono>}
+      extra={<CopyText value={plan.id} head={8} />}
     >
       <Flex vertical gap={20}>
         <Notice>{D.readOnlyNote}</Notice>
@@ -91,10 +90,10 @@ function Archive({ access, id }: { access: Access; id: string }) {
           active === "submit" ? <>
             <DescriptionList columns={2} items={[
               { label: M.rationale, value: spec?.rationale, span: "all" },
-              { label: M.artifact, value: <CopyText value={spec?.artifactId} /> },
-              { label: M.config, value: <CopyText value={spec?.configVersionId} /> },
+              { label: M.artifact, value: spec?.artifactId ? <CopyText value={spec.artifactId} head={8} /> : empty },
+              { label: M.config, value: spec?.configVersionId ? <CopyText value={spec.configVersionId} head={8} /> : empty },
               { label: M.batchTotal, value: spec?.batches?.length ?? empty },
-              { label: M.type, value: plan.planKind },
+              { label: M.type, value: labelOf(M.planKinds, plan.planKind, "release.planKind") },
             ]} />
             <Records rows={decisions(history, "submit")} missing={M.noSubmit} />
           </> : active === "approval" ? <>
