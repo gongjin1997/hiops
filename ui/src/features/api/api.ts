@@ -233,15 +233,21 @@ export function useGatewayUpstreams(env: string) {
   });
 }
 
-export function useGatewayCalls(env: string, query: Query & { range?: string; from?: string; to?: string }) {
+/**
+ * 调用记录按游标翻页（DESIGN.md 5.8）。后端的游标和筛选条件绑定（internal/gateway/call_history.go），
+ * 所以第一页按快捷项现算起止，带 before 的页沿用第一页实际用的起止：页面翻页时把它写进地址，这里直接用地址里的 from、to。
+ * 返回里带上这一页实际用的起止。
+ */
+export function useGatewayCalls(env: string, query: Query & { before?: string }, time: { range?: string; from?: string; to?: string }) {
   return useQuery({
-    queryKey: gatewayKeys.calls(env, query),
-    queryFn: () => {
-      const { range, from, to, ...rest } = query;
-      return api.get<Listed<GatewayCall> & { limit: number; offset: number }>(
+    queryKey: gatewayKeys.calls(env, { ...query, ...time }),
+    queryFn: async ({ signal }) => {
+      const window = query.before ? { from: time.from, to: time.to } : rangeToQuery(time.range, time.from, time.to);
+      const page = await api.get<Listed<GatewayCall> & { limit: number; next?: string }>(
         envApi(env, "/gateway/calls"),
-        { query: { ...rest, ...rangeToQuery(range, from, to) } },
+        { query: { ...query, ...window }, signal },
       );
+      return { ...page, window };
     },
     placeholderData: keepPreviousData,
   });

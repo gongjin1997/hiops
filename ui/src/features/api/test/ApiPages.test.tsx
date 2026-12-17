@@ -1,5 +1,6 @@
 // 接口详情（docs/design/页面设计.md 7.10）：试调页签任何状态码都原样显示，带调用编号，没收到响应单独提示；
-// 监控页签按顶部选的时段读统计，按现场日期补齐没有调用的日子。调用记录的详情按地址里的编号读取。
+// 监控页签按顶部选的时段读统计，按现场日期补齐没有调用的日子。调用记录的详情按地址里的编号读取，
+// 列表按游标翻页（DESIGN.md 5.8），翻页时沿用第一页实际用的起止。
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
@@ -287,4 +288,89 @@ it("响应迟到：先开 c1 再换到 c2，c1 的响应后到也不显示", asy
   await act(async () => { release(); await new Promise((r) => setTimeout(r, 20)); });
   expect(summary()).toBe("HTTP 204");
   expect(screen.queryByText("HTTP 500")).toBeNull();
+});
+
+// 调用记录：游标翻页 --------------------------------------------------------------------------------------
+
+const PAGES: Record<string, { items: ReturnType<typeof call>[]; next?: string }> = {
+  "": { items: [call("c1", { callerId: "alice" })], next: "n1" },
+  n1: { items: [call("c2", { callerId: "bob" })], next: "n2" },
+  n2: { items: [call("c3", { callerId: "carol" })] },
+};
+const paged = (url: URL) => {
+  const page = PAGES[url.searchParams.get("before") ?? ""];
+  return page
+    ? Response.json({ ...page, total: 3, limit: 50, offset: 0 })
+    : Response.json({ error: { code: "", message: "调用记录游标无效" } }, { status: 400 });
+};
+const listReads = (requests: URL[]) => requests.filter(u => u.pathname === `${root}/calls`)
+  .map(u => [u.searchParams.get("before"), u.searchParams.get("from"), u.searchParams.get("to")]);
+const WEEK_AGO = "2026-12-10T04:00:00.000Z";
+const pinned = `from=${encodeURIComponent(WEEK_AGO)}`;
+const page = (name: "上一页" | "下一页") => fireEvent.click(screen.getByRole("button", { name }));
+
+it("按游标翻页：下一页带游标和第一页的起点，过了一小时也不变，不带 offset；回到第一页去掉起点", async () => {
+  frozen();
+  const { requests, router } = mount("calls", paged);
+  expect(await screen.findByText("alice")).toBeTruthy();
+  vi.setSystemTime(new Date(Date.parse(NOW) + 3_600_000));
+  page("下一页");
+  expect(await screen.findByText("bob")).toBeTruthy();
+  expect(router.state.location.search).toBe(`?before=n1&${pinned}`);
+  expect(screen.queryByRole("button", { name: "重置" })).toBeNull();
+  page("下一页");
+  expect(await screen.findByText("carol")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "下一页" }).hasAttribute("disabled")).toBe(true);
+  page("上一页");
+  expect(await screen.findByText("bob")).toBeTruthy();
+  expect(router.state.location.search).toBe(`?before=n1&${pinned}`);
+  page("上一页");
+  expect(await screen.findByText("alice")).toBeTruthy();
+  expect(router.state.location.search).toBe("");
+  expect(listReads(requests)).toEqual([[null, WEEK_AGO, null], ["n1", WEEK_AGO, null], ["n2", WEEK_AGO, null]]);
+  expect(requests.filter(u => u.pathname === `${root}/calls`).every(u => !u.searchParams.has("offset") && u.searchParams.get("limit") === "50")).toBe(true);
+});
+
+it("换时段去掉游标：选“全部时间”后不带起止，翻页也不带；重置回到近 7 天", async () => {
+  frozen();
+  const { requests, router } = mount("calls", paged);
+  await screen.findByText("alice");
+  page("下一页");
+  await screen.findByText("bob");
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: "时间" }));
+  fireEvent.click((await screen.findAllByText("全部时间")).at(-1)!);
+  expect(await screen.findByText("alice")).toBeTruthy();
+  expect(router.state.location.search).toBe("?range=all");
+  page("下一页");
+  expect(await screen.findByText("bob")).toBeTruthy();
+  expect(router.state.location.search).toBe("?range=all&before=n1");
+  fireEvent.click(screen.getByRole("button", { name: "重置" }));
+  await waitFor(() => expect(router.state.location.search).toBe(""));
+  expect(listReads(requests)).toEqual([[null, WEEK_AGO, null], ["n1", WEEK_AGO, null], [null, null, null], ["n1", null, null]]);
+});
+
+it("自定义时段：起止原样带上，翻页和回到第一页都保留", async () => {
+  const from = "2026-12-01T16:00:00.000Z", to = "2026-12-03T15:59:59.000Z";
+  const custom = `?range=custom&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
+  const { requests, router } = mount(`calls${custom}`, paged);
+  await screen.findByText("alice");
+  page("下一页");
+  expect(await screen.findByText("bob")).toBeTruthy();
+  expect(router.state.location.search).toBe(`${custom}&before=n1`);
+  page("上一页");
+  expect(await screen.findByText("alice")).toBeTruthy();
+  expect(router.state.location.search).toBe(custom);
+  expect(listReads(requests)).toEqual([[null, from, to], ["n1", from, to]]);
+});
+
+it("地址里的游标失效（换了账号或条件）：写明原因，点“回到第一页”按近 7 天重新读", async () => {
+  frozen();
+  const { requests, router } = mount("calls?before=stale&from=2026-12-01T00%3A00%3A00.000Z", paged);
+  expect(await screen.findByText("这一页的翻页位置已失效，请回到第一页重新读取。")).toBeTruthy();
+  expect(screen.getByText("调用记录游标无效")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "回到第一页" }));
+  expect(await screen.findByText("alice")).toBeTruthy();
+  expect(router.state.location.search).toBe("");
+  expect(screen.queryByText("这一页的翻页位置已失效，请回到第一页重新读取。")).toBeNull();
+  expect(listReads(requests)).toEqual([["stale", "2026-12-01T00:00:00.000Z", null], [null, WEEK_AGO, null]]);
 });

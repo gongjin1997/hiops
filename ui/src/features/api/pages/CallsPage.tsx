@@ -1,19 +1,20 @@
-// 调用记录（docs/design/页面设计.md 7.10，P1）：按时间倒序分页列出对外接口与试调请求；敏感字段已脱敏。
+// 调用记录（docs/design/页面设计.md 7.10，P1）：按时间倒序列出对外接口与试调请求，游标翻页（DESIGN.md 5.8）；敏感字段已脱敏。
 // 详情按地址里的编号读取（api/calls/{id}）：刷新、分享、从试调结果点过来都能打开同一条，只读抽屉查看响应摘要。
 import { useMemo } from "react";
-import { useLocation, useNavigate, useParams } from "react-router";
-import { Flex, Skeleton, Tag } from "antd";
+import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
+import { Button, Flex, Skeleton, Tag } from "antd";
 import { msg } from "@/i18n";
 import { CodeViewer } from "@/components/Code/Code";
 import { envHref, useRequiredEnvId } from "@/lib/env";
-import { useListState } from "@/lib/list";
+import { useCursorPager, useListState } from "@/lib/list";
 import { isApiError } from "@/lib/request/errors";
 import type { Tone } from "@/lib/status";
 import { useGatewayCall, useGatewayCalls, useGatewayRules, type GatewayCall } from "../api";
-import { CopyText, DataTable, DescriptionList, EmptyState, ErrorState, FormDrawer, Mono, RowActions, SectionTitle, StatusDot, Time, TIME_WIDTH, type Column } from "@/foundation";
+import { CopyText, DataTable, DescriptionList, EmptyState, ErrorState, FormDrawer, Mono, Notice, RowActions, SectionTitle, StatusDot, Time, TIME_WIDTH, TimeRangeFilter, type Column } from "@/foundation";
 
 const A = msg.api;
 const C = A.calls;
+const PAGE_SIZE = 50;
 
 const outcomeTone = (o?: string): Tone =>
   o === "success" ? "success" : o === "rate_limited" ? "warning" : o ? "error" : "neutral";
@@ -26,18 +27,39 @@ export function CallsPage() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
+  const [, setParams] = useSearchParams();
   const list = useListState({ filterKeys: ["ruleId", "outcome", "range", "from", "to"] });
+  const { ruleId, outcome, range, from, to } = list.filters;
+  const relative = range !== "custom";
   const rules = useGatewayRules(env);
-  const calls = useGatewayCalls(env, {
-    caller: list.q || undefined,
-    ruleId: list.filters.ruleId,
-    outcome: list.filters.outcome,
-    range: list.filters.range,
-    from: list.filters.from,
-    to: list.filters.to,
-    limit: list.pageSize,
-    offset: (list.page - 1) * list.pageSize,
-  });
+  const calls = useGatewayCalls(env, { caller: list.q || undefined, ruleId, outcome, limit: PAGE_SIZE, before: list.before || undefined }, { range, from, to });
+  const fresh = calls.error || calls.isFetching ? undefined : calls.data;
+
+  // 几个查询参数一次写进地址。换条件、回到第一页时去掉游标，相对时段的起止也去掉，下一次请求重新现算；
+  // 翻到后面的页时把这一页实际用的起止写进地址：后端的游标和起止绑定，刷新和分享出去的链接也读同一段。
+  const change = (changes: Record<string, string | undefined>, paging = false) => setParams((prev) => {
+    const next = new URLSearchParams(prev);
+    if (!paging) {
+      next.delete("before");
+      next.delete("page");
+      if (relative) {
+        next.delete("from");
+        next.delete("to");
+      }
+    }
+    for (const [key, value] of Object.entries(changes)) {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    }
+    return next;
+  }, { replace: true });
+  const pager = useCursorPager({
+    ...list,
+    setBefore: (before) => change(!before ? {} : fresh ? { before, from: fresh.window.from, to: fresh.window.to } : { before }, !!before),
+  }, fresh?.next);
+  const expired = !!list.before && isApiError(calls.error) && calls.error.status === 400;
+  // 起止写进地址只是为了翻页，不算筛选条件
+  const filtered = !!(list.q || ruleId || outcome || range);
 
   const ruleOptions = useMemo(
     () => (rules.data?.items ?? []).map((r) => ({ value: r.id, label: r.name })),
@@ -77,30 +99,29 @@ export function CallsPage() {
         rowKey={(r) => r.id}
         data={calls.data?.items}
         query={calls}
-        total={calls.data?.total ?? 0}
-        page={list.page}
-        pageSize={list.pageSize}
-        onPageChange={(p, ps) => list.setPage(p, ps)}
+        cursor={pager}
+        notice={expired && <Notice type="warning" action={<Button size="small" onClick={() => change({})}>{C.fromStart}</Button>}>{C.cursorExpired}</Notice>}
         empty={{ title: C.emptyTitle, description: C.emptyDesc }}
-        noMatch={list.filtered && { title: C.noMatch, onClear: list.reset }}
+        noMatch={filtered && { title: C.noMatch, onClear: list.reset }}
         ariaLabel={msg.shell.nav["api.calls"]}
         toolbar={{
-          search: { value: list.q, onChange: list.setQ, placeholder: C.search },
+          search: { value: list.q, onChange: (q) => change({ q: q.trim() }), placeholder: C.search },
           filters: [
-            { key: "ruleId", label: C.rule, value: list.filters.ruleId, onChange: (v) => list.setFilter("ruleId", v), options: ruleOptions, showSearch: true },
+            { key: "ruleId", label: C.rule, value: ruleId, onChange: (v) => change({ ruleId: v }), options: ruleOptions, showSearch: true },
             {
               key: "outcome",
               label: C.outcome,
-              value: list.filters.outcome,
-              onChange: (v) => list.setFilter("outcome", v),
+              value: outcome,
+              onChange: (v) => change({ outcome: v }),
               options: Object.entries(C.outcomes).map(([value, label]) => ({ value, label })),
             },
           ],
-          filtered: list.filtered,
+          filtered,
           onReset: list.reset,
           updatedAt: calls.dataUpdatedAt,
           onRefresh: () => void calls.refetch(),
           refreshing: calls.isFetching,
+          children: <TimeRangeFilter allowAll range={range} from={from} to={to} onChange={(v) => change({ range: v.range, from: v.from, to: v.to })} />,
         }}
       />
       <FormDrawer open={!!id} title={C.drawerTitle} onClose={close} onSubmit={close} readOnly>
