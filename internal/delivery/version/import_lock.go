@@ -11,11 +11,13 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"hiops/internal/httpx"
 )
 
-var (
-	errImportBusy     = errors.New("正在引入中，请勿重复提交")
-	errImportLockLost = errors.New("版本引入已失去制品库锁")
+const (
+	errImportBusy     = httpx.Rejection("正在引入中，请勿重复提交")
+	errImportLockLost = httpx.Rejection("版本引入已失去制品库锁")
 )
 
 // A session lock spans both commits without holding a transaction over a

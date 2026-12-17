@@ -10,11 +10,13 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"hiops/internal/httpx"
 )
 
-var (
-	errUnknownStage  = errors.New("无法确认版本暂存目录的归属，已保留现场，请管理员核实后再试。")
-	errUnknownTarget = errors.New("无法确认版本目标目录的归属，已保留现场，请管理员核实后再试。")
+const (
+	errUnknownStage  = httpx.Rejection("无法确认版本暂存目录的归属，已保留现场，请管理员核实后再试。")
+	errUnknownTarget = httpx.Rejection("无法确认版本目标目录的归属，已保留现场，请管理员核实后再试。")
 )
 
 // CleanupStaleImports is also called on startup. The scan only finds
