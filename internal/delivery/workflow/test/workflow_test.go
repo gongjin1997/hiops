@@ -650,14 +650,15 @@ func TestTrack2Scenarios1235RealMultiAgentEndToEndAndReportsPostgres(t *testing.
 	if projDT.Summary == nil || !projDT.Summary.CanAccept {
 		t.Fatalf("expected dialingTest to complete checks cleanly, got %+v", projDT.Summary)
 	}
-	// Empty waive rationale MUST fail (422).
+	// A waive without a reason is no longer rejected for the missing reason; this item
+	// succeeded, so the waive is refused for its state instead (409).
 	badWaive := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projDT.ID+"/actions/waive", map[string]any{
 		"planItemId": projDT.PlanItems[0].ID,
 		"reason":     "",
 	}, nil)
 	_ = badWaive.Body.Close()
-	if badWaive.StatusCode != http.StatusUnprocessableEntity {
-		t.Fatalf("expected empty waive reason rejected (422), got %d", badWaive.StatusCode)
+	if badWaive.StatusCode != http.StatusConflict {
+		t.Fatalf("expected waive of a succeeded item refused for its state (409), got %d", badWaive.StatusCode)
 	}
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projDT.ID+"/actions/accept", map[string]any{}, http.StatusOK, nil)
 

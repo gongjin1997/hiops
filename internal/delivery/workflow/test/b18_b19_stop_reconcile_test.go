@@ -256,11 +256,11 @@ func TestB19RetryGuardsUnconfirmedReconcileAndReuseRunPostgres(t *testing.T) {
 		t.Fatalf("B19 Case 1: expected 409 listing unconfirmed b19-svc, got %d: %s", retry409.StatusCode, string(retry409Body))
 	}
 
-	// Empty reason on reconcile MUST return 422!
-	rec422 := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projA.ID+"/actions/reconcile", map[string]any{"planItemId": itemAID}, nil)
+	// The reason is optional, but the plan item is not: reconcile without planItemId MUST return 422!
+	rec422 := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projA.ID+"/actions/reconcile", map[string]any{"reason": "核对"}, nil)
 	_ = rec422.Body.Close()
 	if rec422.StatusCode != http.StatusUnprocessableEntity {
-		t.Fatalf("B19: expected 422 on reconcile without reason, got %d", rec422.StatusCode)
+		t.Fatalf("B19: expected 422 on reconcile without planItemId, got %d", rec422.StatusCode)
 	}
 
 	// 2) Simulate node actually succeeded -> call /actions/reconcile -> item becomes succeeded without re-dispatch!

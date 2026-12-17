@@ -199,7 +199,7 @@ func TestB12PerInstanceRollbackAndDatabaseRollbackScriptPostgres(t *testing.T) {
 // 2) Removing 1 host from site plan:
 //   - scaleOut emits a warning without removing it;
 //   - full deploy generates 1 ActionRemove item; without uninstall script it enters pending_manual_confirm,
-//     confirm-removed with mandatory reason archives a delivery_remove event, deletes from delivery_live_inventory
+//     confirm-removed (reason optional) archives a delivery_remove event, deletes from delivery_live_inventory
 //     (count 3 -> 2), and advances the project to pending_acceptance;
 //
 // 3) The target version's uninstall must never run on a host still on 1.0.0.
@@ -347,14 +347,6 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 		t.Fatalf("B13 Case 2: expected remove item status=pending_manual_confirm, got %q", manualStatus)
 	}
 
-	// Empty reason MUST fail 422!
-	badConfirm := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRemoveManual.ID+"/actions/confirm-removed", map[string]any{
-		"planItemId": remItemID, "reason": "",
-	}, nil)
-	_ = badConfirm.Body.Close()
-	if badConfirm.StatusCode != http.StatusUnprocessableEntity {
-		t.Fatalf("B13 Case 2: expected 422 for empty confirm-removed reason, got %d", badConfirm.StatusCode)
-	}
 	checkRemovalState(t, h, "web-svc", hosts[2], v100.ID, 0)
 
 	// Inject a failure after the inventory event and delete, at the final
@@ -380,10 +372,11 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 		t.Error("confirmation failure left a partial result")
 	}
 
-	// Confirm removed with reason -> inventory drops 3 -> 2, delivery_remove event archived, project -> pending_acceptance!
+	// Confirm removed without a reason (the reason is optional) -> inventory drops 3 -> 2,
+	// delivery_remove event archived, project -> pending_acceptance!
 	var afterConfirm workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRemoveManual.ID+"/actions/confirm-removed", map[string]any{
-		"planItemId": remItemID, "reason": "已在节点停止进程并清理目录",
+		"planItemId": remItemID, "reason": "",
 	}, http.StatusOK, &afterConfirm)
 	if afterConfirm.Status != workflow.StatusPendingAcceptance {
 		t.Fatalf("B13 Case 2: expected pending_acceptance after confirming removal, got %s", afterConfirm.Status)

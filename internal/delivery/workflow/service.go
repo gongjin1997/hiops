@@ -2382,9 +2382,7 @@ func (s *Service) ResolvePlanItem(ctx context.Context, envID, projectID, mode, p
 	if planItemID == "" {
 		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "必须指定要处理的计划项（planItemId）"}
 	}
-	if reason == "" {
-		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "核对、确认成功或放弃待核对项必须填写理由（reason）"}
-	}
+	reason = reasonOrDefault(reason)
 	if s.ExecutionService == nil {
 		return Project{}, httpx.Rejection("未挂载统一执行内核")
 	}
@@ -2536,17 +2534,7 @@ ORDER BY a.attempt_no ASC, a.started_at ASC`, pq.Array(stepIDs))
 	}
 }
 func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode, planItemID, stepKey, reason, actorID, actorName, actorType string) (Project, error) {
-	reason = strings.TrimSpace(reason)
-	if reason == "" {
-		return Project{}, &GateError{
-			Status:  http.StatusUnprocessableEntity,
-			Message: "跳过或豁免必须填写理由（reason）",
-			Violations: []httpx.GateViolation{{
-				Code:    "reason_required",
-				Message: "reason 不能为空",
-			}},
-		}
-	}
+	reason = reasonOrDefault(reason)
 	if strings.TrimSpace(planItemID) == "" {
 		return Project{}, httpx.Rejection("planItemId 不能为空")
 	}
@@ -2756,17 +2744,7 @@ FROM delivery_v2_plan_items WHERE project_id=$1 ORDER BY seq ASC FOR UPDATE`, pr
 // archives the removed instance into delivery_live_inventory_events (source_kind='delivery_remove'),
 // deletes it from delivery_live_inventory, and advances the project if all items are finished (B13).
 func (s *Service) ConfirmItemRemoved(ctx context.Context, envID, projectID, planItemID, reason, actorID, actorName, actorType string) (Project, error) {
-	reason = strings.TrimSpace(reason)
-	if reason == "" {
-		return Project{}, &GateError{
-			Status:  http.StatusUnprocessableEntity,
-			Message: "确认已下线必须填写理由（reason）",
-			Violations: []httpx.GateViolation{{
-				Code:    "reason_required",
-				Message: "reason 不能为空",
-			}},
-		}
-	}
+	reason = reasonOrDefault(reason)
 	if strings.TrimSpace(planItemID) == "" {
 		return Project{}, httpx.Rejection("planItemId 不能为空")
 	}
@@ -3595,4 +3573,15 @@ func nonNilMap(m map[string]string) map[string]string {
 func isUniqueViolation(err error) bool {
 	var pqErr *pq.Error
 	return errors.As(err, &pqErr) && pqErr.Code == "23505"
+}
+
+// defaultActionReason is recorded when an operator skips, waives or resolves a plan item
+// without writing a reason. The reason is helpful context, not a gate on the action.
+const defaultActionReason = "未填写理由"
+
+func reasonOrDefault(reason string) string {
+	if reason = strings.TrimSpace(reason); reason != "" {
+		return reason
+	}
+	return defaultActionReason
 }
