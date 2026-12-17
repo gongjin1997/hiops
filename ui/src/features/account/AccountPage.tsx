@@ -13,10 +13,10 @@ import { usePageCrumbs } from "@/lib/page/meta";
 import { useEnvironments } from "@/lib/env";
 import { useAction, errorText } from "@/lib/query/action";
 import { isApiError } from "@/lib/request/errors";
-import type { Tone } from "@/lib/status";
+import { labelOf } from "@/lib/status";
 import { accountApi, accountKeys, deviceName, tokenState, useMfa, useSessions, useTokens, type SessionItem, type TokenItem } from "./api";
 import s from "./account.module.css";
-import { CopyText, DataTable, DescriptionList, FormActions, FormModal, Mono, NotFound, Notice, ObjectSummary, OneTimeSecret, RowActions, SectionNav, SectionTitle, SplitPanel, StatusDot, StatusTag, Time, useConfirm, type Column } from "@/foundation";
+import { CopyText, DataTable, DescriptionList, FormActions, FormModal, Mono, NotFound, Notice, ObjectSummary, OneTimeSecret, RowActions, SectionNav, SectionTitle, SplitPanel, Status, StatusDot, StatusTag, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const T = msg.account;
 const SECTIONS = ["profile", "security", "sessions", "tokens"] as const;
@@ -68,7 +68,7 @@ function Profile() {
             label: T.environments,
             value: envs.data?.length ? (
               <span className={s.envList}>
-                {envs.data.map((e) => <Tag key={e.id}>{`${e.name}${msg.common.titleSep}${T.level[e.role] ?? e.role}`}</Tag>)}
+                {envs.data.map((e) => <Tag key={e.id}>{`${e.name}${msg.common.titleSep}${labelOf(T.level, e.role, "account.level")}`}</Tag>)}
               </span>
             ) : T.noEnvironments,
           },
@@ -252,13 +252,13 @@ function Sessions() {
   const items = sessions.data?.items ?? [];
   const others = items.filter((x) => !x.current);
   const columns: Column<SessionItem>[] = [
-    { key: "device", title: T.cols.device, render: (_, r) => <span>{deviceName(r.userAgent) || T.unknownDevice}{r.current && <> <StatusTag tone="success" icon={false}>{T.current}</StatusTag></>}</span> },
-    { key: "ip", title: T.cols.ip, render: (_, r) => <Mono>{r.ipAddress || msg.common.empty}</Mono> },
-    { key: "createdAt", title: T.cols.createdAt, render: (_, r) => <Time value={r.createdAt} /> },
-    { key: "lastSeenAt", title: T.cols.lastSeenAt, render: (_, r) => <Time value={r.lastSeenAt} relative /> },
-    { key: "expiresAt", title: T.cols.expiresAt, render: (_, r) => <Time value={r.expiresAt} /> },
+    { key: "device", title: T.cols.device, width: 220, ellipsis: true, render: (_, r) => <span>{deviceName(r.userAgent) || T.unknownDevice}{r.current && <> <StatusTag tone="success" icon={false}>{T.current}</StatusTag></>}</span> },
+    { key: "ip", title: T.cols.ip, width: 132, render: (_, r) => <Mono>{r.ipAddress || msg.common.empty}</Mono> },
+    { key: "createdAt", title: T.cols.createdAt, width: TIME_WIDTH, defaultHidden: true, render: (_, r) => <Time value={r.createdAt} /> },
+    { key: "lastSeenAt", title: T.cols.lastSeenAt, width: 136, render: (_, r) => <Time value={r.lastSeenAt} relative /> },
+    { key: "expiresAt", title: T.cols.expiresAt, width: TIME_WIDTH, defaultHidden: true, render: (_, r) => <Time value={r.expiresAt} /> },
     {
-      key: "ops", title: T.cols.actions, render: (_, r) => r.current ? null : (
+      key: "ops", title: T.cols.actions, width: 96, render: (_, r) => r.current ? null : (
         <Popconfirm title={T.revokeSessionTitle} description={T.revokeSessionBody} okText={T.revokeSession} okButtonProps={{ danger: true }} onConfirm={() => revoke.mutateAsync(r.id)}>
           <Button type="link" size="small">{T.revokeSession}</Button>
         </Popconfirm>
@@ -291,22 +291,20 @@ function Sessions() {
   );
 }
 
-const TOKEN_TONE: Record<string, Tone> = { active: "success", expiring: "warning", expired: "neutral", revoked: "neutral" };
-
 function Tokens() {
   const tokens = useTokens();
   const confirm = useConfirm();
   const [createOpen, setCreateOpen] = useState(false);
   const revoke = useAction((id: string) => accountApi.revokeToken(id), { invalidate: [accountKeys.tokens], success: T.revoked });
   const columns: Column<TokenItem>[] = useMemo(() => [
-    { key: "name", title: T.cols.name, render: (_, r) => <b>{r.name}</b> },
-    { key: "prefix", title: T.cols.prefix, render: (_, r) => <Mono>{r.tokenPrefix}</Mono> },
-    { key: "created", title: T.cols.tokenCreated, render: (_, r) => <Time value={r.createdAt} /> },
-    { key: "expires", title: T.cols.tokenExpires, render: (_, r) => <Time value={r.expiresAt} /> },
-    { key: "used", title: T.cols.lastUsed, render: (_, r) => r.lastUsedAt ? <span><Time value={r.lastUsedAt} relative />{r.lastUsedIp ? ` ${T.usedFrom(r.lastUsedIp)}` : ""}</span> : <span className="hi-muted">{T.never}</span> },
-    { key: "status", title: T.cols.status, render: (_, r) => { const st = tokenState(r); return <StatusDot tone={TOKEN_TONE[st] ?? "neutral"}>{T.tokenStatus[st]}</StatusDot>; } },
+    { key: "name", title: T.cols.name, width: 152, ellipsis: true, render: (_, r) => <b>{r.name}</b> },
+    { key: "prefix", title: T.cols.prefix, width: 116, render: (_, r) => <Mono>{r.tokenPrefix}</Mono> },
+    { key: "created", title: T.cols.tokenCreated, width: TIME_WIDTH, defaultHidden: true, render: (_, r) => <Time value={r.createdAt} /> },
+    { key: "expires", title: T.cols.tokenExpires, width: TIME_WIDTH, defaultHidden: true, render: (_, r) => <Time value={r.expiresAt} /> },
+    { key: "used", title: T.cols.lastUsed, width: 176, ellipsis: true, render: (_, r) => r.lastUsedAt ? <span><Time value={r.lastUsedAt} relative />{r.lastUsedIp ? ` ${T.usedFrom(r.lastUsedIp)}` : ""}</span> : <span className="hi-muted">{T.never}</span> },
+    { key: "status", title: T.cols.status, width: 96, render: (_, r) => <Status domain="tokenHealth" value={tokenState(r)} /> },
     {
-      key: "ops", title: T.cols.actions, render: (_, r) => r.revokedAt ? null : (
+      key: "ops", title: T.cols.actions, width: 88, render: (_, r) => r.revokedAt ? null : (
         <RowActions actions={[{
           key: "revoke", label: T.revoke, danger: true,
           onClick: () => void confirm({ title: T.revokeTitle(r.name), content: T.revokeBody, okText: T.revoke, danger: true, onOk: () => revoke.mutateAsync(r.id) }),
