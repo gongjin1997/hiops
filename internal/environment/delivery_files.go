@@ -49,7 +49,7 @@ func (s *Service) registerDeliveryFiles(mux *http.ServeMux) {
 	const endpoint = "/system/environments/{env}/delivery-files"
 	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: endpoint, Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "env", Summary: "查询指定环境内置交付文件目录列表"}, s.listDeliveryFiles)
 	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: endpoint + "/content", Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "env", Summary: "下载指定环境内置交付文件内容"}, s.downloadDeliveryFile)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "PUT", Pattern: endpoint + "/content", Permission: perm.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", Summary: "上传或替换指定环境内置交付文件内容"}, s.writeDeliveryFile)
+	s.registerDeclared(mux, httpx.RouteSpec{Request: []byte{}, RequestMediaType: "application/octet-stream", Method: "PUT", Pattern: endpoint + "/content", Permission: perm.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", Summary: "上传或替换指定环境内置交付文件内容"}, s.writeDeliveryFile)
 	s.registerDeclared(mux, httpx.RouteSpec{Method: "DELETE", Pattern: endpoint + "/content", Permission: perm.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", Summary: "删除指定环境内置交付文件"}, s.writeDeliveryFile)
 }
 

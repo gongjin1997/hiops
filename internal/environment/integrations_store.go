@@ -210,14 +210,14 @@ func (s *Service) registerIntegrationCRUD(m *http.ServeMux) {
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/integrations/{kind}", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform, Summary: "查询指定类型的平台级默认集成配置"}, s.getPlatformIntegration)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/integrations/{kind}", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform, Summary: "保存指定类型的平台级默认集成配置", Request: EnvIntegrationWriteRequest{}}, s.putPlatformIntegration)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/system/integrations/{kind}", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform, Summary: "删除指定类型的平台级默认集成配置"}, s.deletePlatformIntegration)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/system/integrations/{kind}/test", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform, Summary: "测试已保存的平台级默认集成连接"}, s.testPlatformIntegration)
+	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/system/integrations/{kind}/test", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform, Summary: "测试已保存的平台级默认集成连接"}, s.testPlatformIntegration)
 
 	// Per-environment integration overrides (环境管理 › 资源).
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/integrations", Permission: perm.PermEnvSettingsRead, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询当前环境的集成配置列表"}, s.listEnvIntegrations)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/integrations/{kind}", Permission: perm.PermEnvSettingsRead, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询当前环境指定类型的集成配置"}, s.getEnvIntegration)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{project}/integrations/{kind}", Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "保存当前环境指定类型的集成配置", Request: EnvIntegrationWriteRequest{}}, s.putEnvIntegration)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/integrations/{kind}", Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "删除当前环境指定类型的集成配置"}, s.deleteEnvIntegration)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/integrations/{kind}/test", Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "测试当前环境已保存的集成连接"}, s.testEnvIntegration)
+	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/environments/{project}/integrations/{kind}/test", Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "测试当前环境已保存的集成连接"}, s.testEnvIntegration)
 }
 
 func (s *Service) credentialKey() string {

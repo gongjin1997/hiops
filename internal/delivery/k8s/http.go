@@ -135,8 +135,8 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 	}, a.handleCreateRevision)
 
 	httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, httpx.RouteSpec{
-		Method:      http.MethodPost,
-		Pattern:     "/environments/{project}/k8s/manifests/{service}/revisions/{id}/adopt",
+		Method:  http.MethodPost,
+		Pattern: "/environments/{project}/k8s/manifests/{service}/revisions/{id}/adopt", NoRequestBody: true,
 		Permission:  perm.PermConfigFileWrite,
 		Scope:       httpx.ScopeEnvironment,
 		EnvParam:    "project",
@@ -147,8 +147,8 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 	}, a.handleAdoptRevision)
 
 	httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, httpx.RouteSpec{
-		Method:      http.MethodPost,
-		Pattern:     "/environments/{project}/k8s/manifests/{service}/revisions/{id}/ignore",
+		Method:  http.MethodPost,
+		Pattern: "/environments/{project}/k8s/manifests/{service}/revisions/{id}/ignore", NoRequestBody: true,
 		Permission:  perm.PermConfigFileWrite,
 		Scope:       httpx.ScopeEnvironment,
 		EnvParam:    "project",

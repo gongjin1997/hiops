@@ -232,6 +232,11 @@ type UnifiedDictionaryItem struct {
 }
 
 // UnifiedDictionaryService serves /api/v1/environments/{project}/dictionaries* backed by config_dictionaries.
+// DictionaryWorkbookUpload describes the multipart field read by dictionarybook.Upload.
+type DictionaryWorkbookUpload struct {
+	File string `json:"file" label:"字典工作簿" format:"binary" required:"true" desc:"单个 .xlsx 文件，最大 16 MiB"`
+}
+
 type UnifiedDictionaryService struct {
 	ControlDB   *sql.DB
 	EnvDB       func(ctx context.Context, project string) (*sql.DB, func(), error)

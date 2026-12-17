@@ -169,8 +169,8 @@ func (a V1API) RegisterRoutes(m *http.ServeMux) {
 			EnvParam:   "project",
 			Tag:        "config",
 			Summary:    summary,
-			Request:    request,
-			Response:   response,
+			Request:    request, NoRequestBody: sub == "/config-center/items/{id}/reveal",
+			Response: response,
 		}, h)
 	}
 	reg := func(method, sub, permission, summary string, h http.HandlerFunc) {

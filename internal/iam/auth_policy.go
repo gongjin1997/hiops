@@ -381,16 +381,16 @@ func (s *Service) RegisterAuthSecurity(m *http.ServeMux) {
 
 	// Self TOTP MFA
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/me/mfa", Scope: httpx.ScopeAuthenticated, Summary: "查询当前用户双因素认证状态"}, s.totpService().HandleGetMyMFA)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/me/mfa/setup", Scope: httpx.ScopeAuthenticated, Summary: "生成当前用户双因素认证初始密钥"}, s.totpService().HandleSetupMyMFA)
+	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/me/mfa/setup", Scope: httpx.ScopeAuthenticated, Summary: "生成当前用户双因素认证初始密钥"}, s.totpService().HandleSetupMyMFA)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/me/mfa/enable", Scope: httpx.ScopeAuthenticated, Summary: "验证并启用当前用户双因素认证", Request: totp.IAMMFAEnableRequest{}}, s.totpService().HandleEnableMyMFA)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/me/mfa/disable", Scope: httpx.ScopeAuthenticated, Summary: "停用当前用户双因素认证", Request: totp.IAMMFADisableRequest{}}, s.totpService().HandleDisableMyMFA)
 
 	// Admin account unlock, session management, MFA reset
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/accounts/{account}/unlock", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "解除指定本地用户账号登录锁定"}, s.handleUnlockAccount)
+	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/accounts/{account}/unlock", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "解除指定本地用户账号登录锁定"}, s.handleUnlockAccount)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/accounts/{account}/sessions", Permission: perm.PermSystemUserRead, Scope: httpx.ScopePlatform, Summary: "查询指定用户的活跃登录会话列表"}, s.handleAdminListSessions)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/accounts/{account}/sessions", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "强制注销指定用户的全部登录会话"}, s.handleAdminRevokeAllSessions)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/accounts/{account}/sessions/{session}", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "强制注销指定用户的单个登录会话"}, s.handleAdminRevokeSession)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/accounts/{account}/mfa/reset", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "管理员重置指定用户双因素认证并注销其会话"}, s.totpService().HandleAdminResetMFA)
+	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/accounts/{account}/mfa/reset", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "管理员重置指定用户双因素认证并注销其会话"}, s.totpService().HandleAdminResetMFA)
 
 	// Platform authentication policy settings
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/auth/settings", Permission: perm.PermSystemUserRead, Scope: httpx.ScopePlatform, Summary: "查询平台认证与会话安全策略"}, s.handleGetAuthSettings)

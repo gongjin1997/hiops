@@ -73,7 +73,7 @@ func (s *Service) RegisterV1Routes(m *http.ServeMux, routes *httpx.RouteRegistry
 	}
 	reg := func(method, pattern string, idemp bool, summary string, h http.HandlerFunc) {
 		httpx.RegisterAPI(m, routes, legacyPrefix, httpx.RouteSpec{
-			Method:     method,
+			Method: method, NoRequestBody: method == http.MethodPost,
 			Pattern:    pattern,
 			Permission: perm.PermSystemUpgradeExecute,
 			Scope:      httpx.ScopePlatform,

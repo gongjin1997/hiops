@@ -102,8 +102,8 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	}, s.handleGetRun)
 
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
-		Method:     http.MethodPost,
-		Pattern:    "/environments/{project}/executions/{id}/actions/{action}",
+		Method:  http.MethodPost,
+		Pattern: "/environments/{project}/executions/{id}/actions/{action}", Request: ResolutionInput{}, RequestOptional: true,
 		Permission: perm.PermDeployStackExecute,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
