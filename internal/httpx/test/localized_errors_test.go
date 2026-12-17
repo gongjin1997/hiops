@@ -41,7 +41,8 @@ func TestLocalizedErrorLiterals(t *testing.T) {
 				return true
 			}
 			pkg, ok := sel.X.(*ast.Ident)
-			if !ok || !(pkg.Name == "errors" && sel.Sel.Name == "New" || pkg.Name == "fmt" && sel.Sel.Name == "Errorf") {
+			if !ok || !(pkg.Name == "errors" && sel.Sel.Name == "New" || pkg.Name == "fmt" && sel.Sel.Name == "Errorf" ||
+				pkg.Name == "httpx" && sel.Sel.Name == "Rejection") {
 				return true
 			}
 			lit, ok := call.Args[0].(*ast.BasicLit)

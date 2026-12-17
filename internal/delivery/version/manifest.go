@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hiops/internal/httpx"
 	"io"
 	"os"
 	"path/filepath"
@@ -16,6 +15,7 @@ import (
 	"strings"
 
 	"hiops/internal/environment/dbconn"
+	"hiops/internal/httpx"
 )
 
 var (
@@ -329,6 +329,10 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 	var badParamKeys []string
 	seenBadKey := map[string]bool{}
 	recordBadKey := func(k string) {
+		// Only echo an environment identifier, never arbitrary manifest text.
+		if !envParamKeyRegex.MatchString(k) {
+			k = "格式无效的参数键"
+		}
 		if !seenBadKey[k] {
 			seenBadKey[k] = true
 			badParamKeys = append(badParamKeys, k)
@@ -349,7 +353,7 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		}
 	}
 	if len(badParamKeys) > 0 {
-		return ManifestV2{}, "", false, fmt.Errorf("清单参数键不能作为环境变量名或属于保留键: %s", strings.Join(badParamKeys, ", "))
+		return ManifestV2{}, "", false, httpx.Rejection("清单参数键不能作为环境变量名或属于保留键：" + strings.Join(badParamKeys, "、"))
 	}
 
 	// B02 第 1 步: Host services with deployMode template/release must ship an executable deployment script.
@@ -723,7 +727,7 @@ func streamFileSHA256(path string, maxBytes int64) (string, int64, error) {
 		return "", 0, err
 	}
 	if maxBytes > 0 && n > maxBytes {
-		return "", 0, httpx.Rejection("file exceeds configured limit")
+		return "", 0, httpx.Rejection("文件超出配置的大小上限")
 	}
 	return hex.EncodeToString(h.Sum(nil)), n, nil
 }
@@ -745,7 +749,7 @@ func streamRootFileSHA256(root *os.Root, rel string, maxBytes int64) (string, in
 		return "", 0, err
 	}
 	if maxBytes > 0 && n > maxBytes {
-		return "", 0, httpx.Rejection("file exceeds configured limit")
+		return "", 0, httpx.Rejection("文件超出配置的大小上限")
 	}
 	return hex.EncodeToString(h.Sum(nil)), n, nil
 }
