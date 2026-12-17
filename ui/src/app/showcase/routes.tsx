@@ -12,7 +12,7 @@ import { Sparkline } from "@/components/Chart/MiniCharts";
 import { EnvClassTag } from "../shell/EnvSwitcher";
 import { usePageCrumbs } from "@/lib/page/meta";
 import s from "./showcase.module.css";
-import { CheckList, DataTable, DescriptionList, EmptyState, ErrorState, ForbiddenState, IconButton, LOADED, NameLink, NoMatchState, Notice, OptionCards, Panel, RowActions, SegmentBar, SplitPanel, StageBar, StatRow, StatTile, StatusDot, StatusTag, SubTabs, TimeRangeFilter, Trend, type Column } from "@/foundation";
+import { CheckList, DataTable, DescriptionList, EmptyState, ErrorState, ForbiddenState, IconButton, LOADED, NameLink, NoMatchState, Notice, OptionCards, Panel, RemoteSelect, RowActions, SegmentBar, SplitPanel, StageBar, StatRow, StatTile, StatusDot, StatusTag, SubTabs, TimeRangeFilter, Trend, type Column } from "@/foundation";
 
 const T = msg.showcase;
 const SW: TokenName[] = [
@@ -116,6 +116,8 @@ export function Component() {
   const [hidden, setHidden] = useState<Record<string, string[]>>({});
   const [tab, setTab] = useState("basic");
   const [timeRange, setTimeRange] = useState<{ range?: string; from?: string; to?: string }>({});
+  const [remoteA, setRemoteA] = useState<string | undefined>("order-service");
+  const [remoteB, setRemoteB] = useState<string | undefined>(T.scenes[0]);
   const logLines = useMemo(() => toLogLines(T.logSample, (l) => l.startsWith("==>")), []);
   const modes: HexMode[] = ["node", "run", "check", "version"];
 
@@ -281,6 +283,24 @@ export function Component() {
             <Select mode="multiple" style={{ width: 280 }} defaultValue={T.scenes.slice(0, 2)} options={T.scenes.map((v) => ({ value: v, label: v }))} maxTagCount={3} />
             <TimeRangeFilter allowAll range={timeRange.range} from={timeRange.from} to={timeRange.to} onChange={setTimeRange} />
             <Button icon={<MoreHorizontal size={16} aria-hidden />}>{msg.common.more}</Button>
+          </div>
+          <div className={s.grid2}>
+            <RemoteSelect
+              aria-label={T.chips[0]}
+              queryKey={["showcase", "remote-a"]}
+              initialPage={{ items: T.chips.map((id) => ({ id, name: id })) }}
+              fetchPage={async (q) => ({ items: T.chips.filter((id) => !q || id.includes(q)).map((id) => ({ id, name: id })) })}
+              value={remoteA}
+              onChange={(v) => setRemoteA(v)}
+            />
+            <RemoteSelect
+              aria-label={T.scene}
+              queryKey={["showcase", "remote-b"]}
+              initialPage={{ items: T.scenes.map((id) => ({ id, name: id })) }}
+              fetchPage={async (q) => ({ items: T.scenes.filter((id) => !q || id.includes(q)).map((id) => ({ id, name: id })) })}
+              value={remoteB}
+              onChange={(v) => setRemoteB(v)}
+            />
           </div>
         </Panel>
 

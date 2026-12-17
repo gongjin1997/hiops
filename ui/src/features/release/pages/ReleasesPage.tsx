@@ -424,10 +424,10 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
           </Form.Item>
           <Row gutter={[24, 16]}>
             <Col xs={24} lg={12}><Form.Item name="maxConcurrentDownloads" label={R.maxDownloads}>
-              <InputNumber controls={false} min={1} max={100} />
+              <InputNumber controls={false} min={1} max={100} style={{ width: "100%" }} />
             </Form.Item></Col>
             <Col xs={24} lg={12}><Form.Item name="maxConcurrentInstalls" label={R.maxInstalls}>
-              <InputNumber controls={false} min={1} max={100} />
+              <InputNumber controls={false} min={1} max={100} style={{ width: "100%" }} />
             </Form.Item></Col>
           </Row>
         </Form>

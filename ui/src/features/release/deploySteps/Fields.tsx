@@ -104,9 +104,9 @@ export function DeployFields({ session, value, busy, change, override }: Props) 
         <Select aria-label={L.format} allowClear placeholder={L.auto} value={value.packageFormat || undefined} disabled={busy}
           options={formats.map((v, i) => ({ value: v, label: labels[i] }))} onChange={packageFormat => update({ packageFormat })} />
       </Field></Col>
-      <Col xs={24} lg={8}><Field label={R.maxDownloads}><InputNumber controls={false} aria-label={L.downloads} min={0} precision={0} disabled={busy}
+      <Col xs={24} lg={8}><Field label={R.maxDownloads}><InputNumber controls={false} aria-label={L.downloads} min={0} precision={0} disabled={busy} style={{ width: "100%" }}
         value={value.maxConcurrentDownloads} onChange={n => update({ maxConcurrentDownloads: n ?? undefined })} /></Field></Col>
-      <Col xs={24} lg={8}><Field label={R.maxInstalls}><InputNumber controls={false} aria-label={L.installs} min={0} precision={0} disabled={busy}
+      <Col xs={24} lg={8}><Field label={R.maxInstalls}><InputNumber controls={false} aria-label={L.installs} min={0} precision={0} disabled={busy} style={{ width: "100%" }}
         value={value.maxConcurrentInstalls} onChange={n => update({ maxConcurrentInstalls: n ?? undefined })} /></Field></Col>
     </Row>}
   </Flex>;
