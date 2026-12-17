@@ -60,13 +60,12 @@ export function StacksPage({ tab = "app" }: { tab?: "app" | "run-groups" }) {
     {
       key: "name",
       title: S.cols.name,
-      width: 200,
       render: (_, r) => <NameLink to={envHref(env, `apps/stacks/${enc(r.id)}`)}>{r.name}</NameLink>,
     },
     {
       key: "tpl",
       title: tab === "app" ? L.version : S.cols.template,
-      width: 210,
+      width: 240,
       render: (_, r) => <Bindings env={env} stack={r} compact groupName={r.runGroupId ? (rgNameMap.get(r.runGroupId) || L.group) : undefined} />,
     },
     { key: "svc", title: S.cols.service, width: 140, defaultHidden: true, render: (_, r) => r.serviceName || msg.common.empty },
@@ -81,9 +80,10 @@ export function StacksPage({ tab = "app" }: { tab?: "app" | "run-groups" }) {
     {
       key: "ops",
       title: S.cols.actions,
-      width: 220,
+      width: 196,
       render: (_, r) => (
         <RowActions
+          max={2}
           actions={[
             { key: "detail", label: S.detail, onClick: () => navigate(envHref(env, `apps/stacks/${enc(r.id)}`)) },
             canExec && canRead && r.templateId && r.templateVersion
