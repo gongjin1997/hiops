@@ -1,15 +1,17 @@
 package stackops
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
-	"hiops/internal/agentproto"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/stack"
 	"hiops/internal/exec"
@@ -156,7 +158,7 @@ func stackCommand(b *stack.OpsBinding, name string) *contract.StackOpsCommand {
 // Both the admission and the read path use the same ownership proof. Include
 // immutable transport identity and configuration, never mutable job status.
 // Only a digest of private input leaves PostgreSQL.
-const commandJobSQL = `SELECT j.fingerprint,t.id,t.node_name,t.transport,t.status,t.finished_at,coalesce(t.receipt,'{}'::jsonb),j.deadline<=clock_timestamp(),
+const commandJobSQL = `SELECT j.fingerprint,t.id,t.node_name,t.transport,t.status,t.finished_at,t.receipt,j.deadline<=clock_timestamp(),
  encode(sha256(convert_to(jsonb_build_array(j.requester,j.digest,j.parameters,extract(epoch from j.deadline),
     x.registry_revision,x.execute_user,x.type,t.task,t.node_id,t.address,t.environment,t.credential_hash,
     a.asset_id,a.grant_id,a.master_id,a.master_revision,a.minion_id)::text,'UTF8')),'hex')
@@ -212,14 +214,52 @@ func readCommandJob(ctx context.Context, tx *sql.Tx, b *stack.OpsBinding, cmd co
 		return view, "", "", err
 	}
 	expected := stackCommandFingerprintPrefix + b.ID + "/" + job + "/" + store.TokenDigest(string(stamp))
-	projStatus, projFinished, projExitCode, _ := projectCommandReceipt(view.Status, receiptRaw, finished, expired)
+	projStatus, projFinished, projExitCode, _ := ProjectCommandReceipt(view.Status, receiptRaw, finished, expired)
 	view.Status = projStatus
 	view.FinishedAt = projFinished
 	view.ExitCode = projExitCode
 	return view, fp, expected, nil
 }
 
-func projectCommandReceipt(rawStatus string, receiptRaw []byte, finished sql.NullTime, expired bool) (status, finishedAt string, exitCode *int, diagnostic string) {
+// receiptEnvelope checks explicit presence of boolean fields so NULL, {},
+// JSON null, or missing/null "success" can never default to false and be
+// misclassified as a confirmed failure.
+type receiptEnvelope struct {
+	Success  *bool           `json:"success"`
+	Canceled *bool           `json:"canceled"`
+	ExitCode json.RawMessage `json:"exitCode"`
+	Message  string          `json:"message"`
+}
+
+func parseReceiptExitCode(raw json.RawMessage) (int, bool, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return 0, false, true
+	}
+	// Reject JSON null, strings, floats, booleans, or non-decimal tokens.
+	if bytes.Equal(trimmed, []byte("null")) {
+		return 0, true, false
+	}
+	for i, b := range trimmed {
+		if i == 0 && b == '-' {
+			continue
+		}
+		if b < '0' || b > '9' {
+			return 0, true, false
+		}
+	}
+	code, err := strconv.Atoi(string(trimmed))
+	if err != nil {
+		return 0, true, false
+	}
+	return code, true, true
+}
+
+// ProjectCommandReceipt projects a stored ops_basic_targets receipt into safe
+// terminal status, trusted finish timestamp, optional credible exitCode and
+// closed-set diagnostic. Missing, NULL, empty, or non-boolean success receipts
+// always project to unknown with no finish timestamp and no exitCode.
+func ProjectCommandReceipt(rawStatus string, receiptRaw []byte, finished sql.NullTime, expired bool) (status, finishedAt string, exitCode *int, diagnostic string) {
 	switch rawStatus {
 	case "queued", "running":
 		if expired {
@@ -227,26 +267,32 @@ func projectCommandReceipt(rawStatus string, receiptRaw []byte, finished sql.Nul
 		}
 		return rawStatus, "", nil, ""
 	case "success", "fail", "canceled":
-		var res agentproto.OperationResult
-		if !finished.Valid || json.Unmarshal(receiptRaw, &res) != nil {
+		trimmed := bytes.TrimSpace(receiptRaw)
+		if !finished.Valid || len(trimmed) == 0 || trimmed[0] != '{' {
 			return "unknown", "", nil, "未收到可核验的节点执行回执"
 		}
+		var env receiptEnvelope
+		dec := json.NewDecoder(bytes.NewReader(trimmed))
+		if dec.Decode(&env) != nil || dec.Decode(new(any)) != io.EOF || env.Success == nil {
+			return "unknown", "", nil, "未收到可核验的节点执行回执"
+		}
+		canceled := env.Canceled != nil && *env.Canceled
 		var stateOK bool
 		switch rawStatus {
 		case "success":
-			stateOK = res.Success && !res.Canceled
+			stateOK = *env.Success && !canceled
 		case "fail":
-			stateOK = !res.Success && !res.Canceled
+			stateOK = !*env.Success && !canceled
 		case "canceled":
-			stateOK = !res.Success && res.Canceled
+			stateOK = !*env.Success && env.Canceled != nil && *env.Canceled
 		}
 		if !stateOK {
 			return "unknown", "", nil, "未收到可核验的节点执行回执"
 		}
 		var credibleCode *int
-		if res.ExitCode != nil {
-			code := *res.ExitCode
-			valid := code >= 0 && code <= 255 &&
+		code, present, okInt := parseReceiptExitCode(env.ExitCode)
+		if present {
+			valid := okInt && code >= 0 && code <= 255 &&
 				((rawStatus == "success" && code == 0) || (rawStatus == "fail" && code > 0))
 			if !valid {
 				return "unknown", "", nil, "未收到可核验的节点执行回执"
@@ -263,7 +309,7 @@ func projectCommandReceipt(rawStatus string, receiptRaw []byte, finished sql.Nul
 			if credibleCode != nil {
 				return "fail", at, credibleCode, "已登记脚本非零退出"
 			}
-			return "fail", at, nil, closedSetFailureDiagnostic(res.Message)
+			return "fail", at, nil, closedSetFailureDiagnostic(env.Message)
 		}
 	default:
 		return "unknown", "", nil, "未收到可核验的节点执行回执"

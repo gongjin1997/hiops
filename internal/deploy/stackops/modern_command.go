@@ -416,7 +416,7 @@ func (s *Service) queueMultiCommandTx(ctx context.Context, tx *sql.Tx, req moder
 }
 
 const multiCommandJobSQL = `SELECT j.fingerprint, t.id, t.node_id, t.node_name, t.address, t.transport, t.status, t.finished_at,
- coalesce(t.receipt,'{}'::jsonb), j.deadline<=clock_timestamp(),
+ t.receipt, j.deadline<=clock_timestamp(),
  encode(sha256(convert_to(jsonb_build_array(
    j.requester, j.digest, j.parameters, extract(epoch from j.deadline),
    x.registry_revision, x.execute_user, x.type,
@@ -512,7 +512,7 @@ func readMultiCommandJob(ctx context.Context, tx *sql.Tx, b *stack.OpsBinding, c
 			return view, "", "", sql.ErrNoRows
 		}
 		targetProofs[i] = []string{m.MemberID, r.targetID, r.nodeName, r.channel, r.proof}
-		st, fin, code, diag := projectCommandReceipt(r.status, r.receipt, r.finished, r.expired)
+		st, fin, code, diag := ProjectCommandReceipt(r.status, r.receipt, r.finished, r.expired)
 		targets[i] = StackCommandJobTarget{
 			MemberID:   m.MemberID,
 			TargetID:   r.targetID,
