@@ -47,6 +47,7 @@ func init() {
 	schemas := map[string]any{}
 	openapi.ReflectSchema(RegionRuleInput{}, schemas)
 	openapi.ReflectSchema(RegionRule{}, schemas)
+	openapi.ReflectSchema(CMDBRegionReclassifyRequest{}, schemas)
 	if inSchema, ok := schemas["RegionRuleInput"].(map[string]any); ok {
 		if props, ok := inSchema["properties"].(map[string]any); ok {
 			for field, baseType := range map[string]string{
@@ -75,6 +76,14 @@ func init() {
 				RequestSchema:  "RegionRuleInput",
 				ResponseSchema: "RegionRule",
 				Description:    "按路径参数 {ruleId} 更新当前环境已有区域自动归类规则，保留原创建人与创建时间；至少需配置一项匹配条件与一项归类目标。优先级省略、为 null 或为 0 时默认 100，启用状态省略或为 null 时默认 true。",
+			},
+			"POST " + p + "/reclassify/preview": {
+				RequestSchema:       "CMDBRegionReclassifyRequest",
+				RequestBodyOptional: true,
+			},
+			"POST " + p + "/reclassify/apply": {
+				RequestSchema:       "CMDBRegionReclassifyRequest",
+				RequestBodyOptional: true,
 			},
 		},
 	})
@@ -612,7 +621,7 @@ func cloneHostDoc(src doc) doc {
 
 func (s *NativeService) registerRegionRuleRoutes(m *http.ServeMux) {
 	const p = "/environments/{project}/region-rules"
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleListRegionRules)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "cmdb", Summary: "查询区域自动归类规则列表"}, s.handleListRegionRules)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
 		Method:     "POST",
 		Pattern:    p,
@@ -635,9 +644,9 @@ func (s *NativeService) registerRegionRuleRoutes(m *http.ServeMux) {
 		Request:    RegionRuleInput{},
 		Response:   RegionRule{},
 	}, s.handleUpdateRegionRule)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/{ruleId}", Permission: perm.PermCMDBRegionWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleDeleteRegionRule)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/reclassify/preview", Permission: perm.PermCMDBRegionWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleReclassifyPreview)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/reclassify/apply", Permission: perm.PermCMDBRegionWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleReclassifyApply)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/{ruleId}", Permission: perm.PermCMDBRegionWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "cmdb", Summary: "删除区域自动归类规则"}, s.handleDeleteRegionRule)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/reclassify/preview", Permission: perm.PermCMDBRegionWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "cmdb", Summary: "预览区域规则批量重分类", Request: CMDBRegionReclassifyRequest{}}, s.handleReclassifyPreview)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/reclassify/apply", Permission: perm.PermCMDBRegionWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "cmdb", Summary: "应用区域规则批量重分类", Request: CMDBRegionReclassifyRequest{}}, s.handleReclassifyApply)
 }
 
 var allowedRegionRuleFields = map[string]bool{
@@ -1354,10 +1363,14 @@ func (s *NativeService) handleDeleteRegionRule(w http.ResponseWriter, r *http.Re
 	httpx.WriteJSON(w, 200, map[string]any{"deleted": ruleID})
 }
 
-type reclassifyRequest struct {
-	HostIDs       []string `json:"hostIds"`
-	IncludeManual bool     `json:"includeManual"`
+// CMDBRegionReclassifyRequest is the optional request payload for POST
+// /environments/{project}/region-rules/reclassify/{preview,apply} (P5-24 G01).
+type CMDBRegionReclassifyRequest struct {
+	HostIDs       []string `json:"hostIds,omitempty" label:"指定主机编号列表" desc:"可选的待重分类主机资产编号列表，留空时覆盖当前环境全部主机"`
+	IncludeManual bool     `json:"includeManual,omitempty" label:"覆盖人工维护字段" desc:"是否覆盖已有人工维护标记的区域、安全域和业务拓扑字段"`
 }
+
+type reclassifyRequest = CMDBRegionReclassifyRequest
 
 func (s *NativeService) handleReclassifyPreview(w http.ResponseWriter, r *http.Request) {
 	s.runReclassify(w, r, true)

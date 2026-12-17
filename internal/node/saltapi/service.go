@@ -90,13 +90,41 @@ type Service struct {
 // NewService constructs a Salt API service.
 func NewService(opts Options) *Service { return &Service{Options: opts} }
 
+// NodeSaltMasterCreateRequest is the request payload for POST
+// /environments/{project}/salt/masters (P5-24 G01/G05).
+type NodeSaltMasterCreateRequest struct {
+	Endpoint string `json:"endpoint" label:"Salt 主控接口地址" desc:"Salt API 的 HTTP 或 HTTPS 接口地址" required:"true"`
+	Address  string `json:"address" label:"Salt 主控 IP 地址" desc:"Salt 主控节点的 IPv4 或 IPv6 地址" required:"true"`
+	Username string `json:"username" label:"主控认证用户名" desc:"Salt API 登录用户名，至少 3 个字符" required:"true" minLength:"3"`
+	Password string `json:"password" label:"主控认证密码" desc:"Salt API 登录密码，加密存储且只写不读" required:"true" writeOnly:"true"`
+}
+
+// NodeSaltBindingUpsertRequest is the request payload for PUT
+// /environments/{project}/salt/bindings (P5-24 G01/G05).
+type NodeSaltBindingUpsertRequest struct {
+	AssetID  string `json:"assetId" label:"主机资产编号" desc:"当前环境的主机资产编号" required:"true" minLength:"1"`
+	HostName string `json:"hostName" label:"主机名" desc:"主机名称" required:"true" minLength:"1"`
+	HostIP   string `json:"hostIp" label:"主机 IP 地址" desc:"主机内网或管理 IP 地址" required:"true" minLength:"1"`
+	MasterID int64  `json:"masterId" label:"Salt 主控编号" desc:"已登记的 Salt 主控编号" required:"true" minimum:"1"`
+	MinionID string `json:"minionId" label:"Salt Minion 标识" desc:"主机在 Salt 主控上的 Minion 标识" required:"true" minLength:"1"`
+}
+
+// NodeSaltManagedFileUpsertRequest is the request payload for PUT
+// /environments/{project}/salt/managed-files (P5-24 G01/G05).
+type NodeSaltManagedFileUpsertRequest struct {
+	AssetID     string `json:"assetId" label:"主机资产编号" desc:"已配置 Salt 归属的主机资产编号" required:"true" minLength:"1"`
+	Source      string `json:"source" label:"受管源文件路径" desc:"位于 salt://file/ 下的受管源文件路径" required:"true" minLength:"1" maxLength:"512"`
+	Destination string `json:"destination" label:"受管目标文件路径" desc:"位于 /opt/hiops/files/ 下的受管目标文件路径" required:"true" minLength:"1" maxLength:"512"`
+	SHA256      string `json:"sha256" label:"文件 SHA-256 摘要" desc:"64 位小写十六进制 SHA-256 文件摘要" required:"true" minLength:"64" maxLength:"64" pattern:"^[a-f0-9]{64}$"`
+}
+
 // RegisterRoutes mounts canonical Salt masters, bindings, managed-files, and inspection endpoints.
 func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	if s.Routes == nil {
 		return
 	}
 	p := "/environments/{project}/salt"
-	reg := func(method, sub, permission, summary string, h http.HandlerFunc) {
+	reg := func(method, sub, permission, summary string, req any, h http.HandlerFunc) {
 		spec := httpx.RouteSpec{
 			Method:     method,
 			Pattern:    p + sub,
@@ -105,22 +133,20 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 			EnvParam:   "project",
 			Tag:        "node",
 			Summary:    summary,
-		}
-		if sub == "/inspect" {
-			spec.Request = SaltInspectionRequest{}
+			Request:    req,
 		}
 		httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, spec, h)
 	}
-	reg(http.MethodGet, "/masters", perm.PermNodeAgentRead, "查询环境 Salt 主控列表（凭据脱敏）", s.handleListMasters)
-	reg(http.MethodPost, "/masters", perm.PermNodeSaltWrite, "登记 Salt 主控（凭据加密只写不读）", s.handleCreateMaster)
-	reg(http.MethodDelete, "/masters/{id}", perm.PermNodeSaltWrite, "删除 Salt 主控登记", s.handleDeleteMaster)
-	reg(http.MethodGet, "/bindings", perm.PermNodeAgentRead, "查询主机与 Salt Minion 归属绑定列表", s.handleListBindings)
-	reg(http.MethodPut, "/bindings", perm.PermNodeSaltWrite, "保存主机与 Salt Minion 归属绑定", s.handleUpsertBinding)
-	reg(http.MethodDelete, "/bindings", perm.PermNodeSaltWrite, "解除主机 Salt Minion 归属绑定", s.handleDeleteBinding)
-	reg(http.MethodGet, "/managed-files", perm.PermNodeAgentRead, "查询 Salt 受管配置文件规则列表", s.handleListManagedFiles)
-	reg(http.MethodPut, "/managed-files", perm.PermNodeSaltWrite, "保存 Salt 受管配置文件规则（强制 /opt/hiops/files/ 根目录）", s.handleUpsertManagedFile)
-	reg(http.MethodDelete, "/managed-files", perm.PermNodeSaltWrite, "删除 Salt 受管配置文件规则", s.handleDeleteManagedFile)
-	reg(http.MethodPost, "/inspect", perm.PermNodeInspectExecute, "执行环境节点与 Salt 主控只读健康巡检", s.handleInspect)
+	reg(http.MethodGet, "/masters", perm.PermNodeAgentRead, "查询环境 Salt 主控列表（凭据脱敏）", nil, s.handleListMasters)
+	reg(http.MethodPost, "/masters", perm.PermNodeSaltWrite, "登记 Salt 主控（凭据加密只写不读）", NodeSaltMasterCreateRequest{}, s.handleCreateMaster)
+	reg(http.MethodDelete, "/masters/{id}", perm.PermNodeSaltWrite, "删除 Salt 主控登记", nil, s.handleDeleteMaster)
+	reg(http.MethodGet, "/bindings", perm.PermNodeAgentRead, "查询主机与 Salt Minion 归属绑定列表", nil, s.handleListBindings)
+	reg(http.MethodPut, "/bindings", perm.PermNodeSaltWrite, "保存主机与 Salt Minion 归属绑定", NodeSaltBindingUpsertRequest{}, s.handleUpsertBinding)
+	reg(http.MethodDelete, "/bindings", perm.PermNodeSaltWrite, "解除主机 Salt Minion 归属绑定", nil, s.handleDeleteBinding)
+	reg(http.MethodGet, "/managed-files", perm.PermNodeAgentRead, "查询 Salt 受管配置文件规则列表", nil, s.handleListManagedFiles)
+	reg(http.MethodPut, "/managed-files", perm.PermNodeSaltWrite, "保存 Salt 受管配置文件规则（强制 /opt/hiops/files/ 根目录）", NodeSaltManagedFileUpsertRequest{}, s.handleUpsertManagedFile)
+	reg(http.MethodDelete, "/managed-files", perm.PermNodeSaltWrite, "删除 Salt 受管配置文件规则", nil, s.handleDeleteManagedFile)
+	reg(http.MethodPost, "/inspect", perm.PermNodeInspectExecute, "执行环境节点与 Salt 主控只读健康巡检", SaltInspectionRequest{}, s.handleInspect)
 }
 
 func (s *Service) recordAudit(ctx context.Context, envID string, actor httpx.Actor, action, resourceID string, detail map[string]any) {
@@ -203,29 +229,32 @@ func (s *Service) handleCreateMaster(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	var in struct {
-		Endpoint string `json:"endpoint"`
-		Address  string `json:"address"`
-		Username string `json:"username"`
-		Password string `json:"password"`
-	}
+	var in NodeSaltMasterCreateRequest
 	if !httpx.DecodeLimit(w, r, &in, 32<<10) {
 		return
 	}
 	in.Endpoint = strings.TrimRight(strings.TrimSpace(in.Endpoint), "/")
 	in.Address = strings.TrimSpace(in.Address)
 	in.Username = strings.TrimSpace(in.Username)
-	if in.Endpoint == "" || in.Address == "" || len(in.Username) < 3 || in.Password == "" {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "Salt 主控地址、IP、用户名和密码必填")
-		return
+	var fe httpx.FieldErrors
+	if in.Endpoint == "" {
+		fe.Add("endpoint", "请填写 Salt 主控接口地址")
+	} else if u, err := url.Parse(in.Endpoint); err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		fe.Add("endpoint", "Salt 主控接口地址格式无效")
 	}
-	u, err := url.Parse(in.Endpoint)
-	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "Salt 主控接口地址格式无效")
-		return
+	if in.Address == "" {
+		fe.Add("address", "请填写 Salt 主控 IP 地址")
+	} else if _, err := netip.ParseAddr(in.Address); err != nil {
+		fe.Add("address", "Salt 主控 IP 地址无效")
 	}
-	if _, err := netip.ParseAddr(in.Address); err != nil {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "Salt 主控 IP 地址无效")
+	if len(in.Username) < 3 {
+		fe.Add("username", "Salt 主控认证用户名至少 3 个字符")
+	}
+	if in.Password == "" {
+		fe.Add("password", "请填写 Salt 主控认证密码")
+	}
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	if err := outbound.CheckPurposeURLForSave(r.Context(), nil, outbound.Purpose{Name: "salt-master"}, in.Endpoint); err != nil {
@@ -341,13 +370,7 @@ func (s *Service) handleUpsertBinding(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	var in struct {
-		AssetID  string `json:"assetId"`
-		HostName string `json:"hostName"`
-		HostIP   string `json:"hostIp"`
-		MasterID int64  `json:"masterId"`
-		MinionID string `json:"minionId"`
-	}
+	var in NodeSaltBindingUpsertRequest
 	if !httpx.DecodeLimit(w, r, &in, 32<<10) {
 		return
 	}
@@ -355,8 +378,24 @@ func (s *Service) handleUpsertBinding(w http.ResponseWriter, r *http.Request) {
 	in.HostName = strings.TrimSpace(in.HostName)
 	in.HostIP = strings.TrimSpace(in.HostIP)
 	in.MinionID = strings.TrimSpace(in.MinionID)
-	if in.AssetID == "" || in.HostName == "" || in.HostIP == "" || in.MasterID <= 0 || in.MinionID == "" {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "资产编号、主机名、IP、主控编号和 Minion 标识必填")
+	var fe httpx.FieldErrors
+	if in.AssetID == "" {
+		fe.Add("assetId", "请填写主机资产编号")
+	}
+	if in.HostName == "" {
+		fe.Add("hostName", "请填写主机名")
+	}
+	if in.HostIP == "" {
+		fe.Add("hostIp", "请填写主机 IP 地址")
+	}
+	if in.MasterID <= 0 {
+		fe.Add("masterId", "请选择有效的 Salt 主控编号")
+	}
+	if in.MinionID == "" {
+		fe.Add("minionId", "请填写 Salt Minion 标识")
+	}
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	var grantID string
@@ -464,17 +503,30 @@ func (s *Service) handleUpsertManagedFile(w http.ResponseWriter, r *http.Request
 		httpx.InternalError(w, err)
 		return
 	}
-	var in struct {
-		AssetID     string `json:"assetId"`
-		Source      string `json:"source"`
-		Destination string `json:"destination"`
-		SHA256      string `json:"sha256"`
-	}
+	var in NodeSaltManagedFileUpsertRequest
 	if !httpx.DecodeLimit(w, r, &in, 32<<10) {
 		return
 	}
 	in.AssetID = strings.TrimSpace(in.AssetID)
-	if in.AssetID == "" || !salt.ValidSaltFileRule(in.Source, in.Destination, in.SHA256) {
+	const sampleDigest = "0000000000000000000000000000000000000000000000000000000000000000"
+	var fe httpx.FieldErrors
+	if in.AssetID == "" {
+		fe.Add("assetId", "请填写主机资产编号")
+	}
+	if !salt.ValidSaltFileRule(in.Source, "/opt/hiops/files/placeholder", sampleDigest) {
+		fe.Add("source", "受管源文件路径须位于 salt://file/ 下且路径段合法")
+	}
+	if !salt.ValidSaltFileRule("salt://file/placeholder", in.Destination, sampleDigest) {
+		fe.Add("destination", "受管目标文件路径须位于 /opt/hiops/files/ 下且路径段合法")
+	}
+	if !salt.ValidSaltFileRule("salt://file/placeholder", "/opt/hiops/files/placeholder", in.SHA256) {
+		fe.Add("sha256", "文件摘要须为 64 位小写十六进制 SHA-256")
+	}
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
+		return
+	}
+	if !salt.ValidSaltFileRule(in.Source, in.Destination, in.SHA256) {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "请填写有效资产编号、/opt/hiops/files/ 下的受管源/目标路径及 64 位 SHA-256 摘要")
 		return
 	}

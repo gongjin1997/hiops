@@ -31,13 +31,15 @@ func (s *Service) controlDB() *sql.DB {
 	return s.DB
 }
 
-func (s *Service) registerEnvironmentAlias(m *http.ServeMux, method, suffix, perm string, h http.HandlerFunc) {
+func (s *Service) registerEnvironmentAlias(m *http.ServeMux, method, suffix, perm, summary string, h http.HandlerFunc) {
 	httpx.RegisterEnvAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
 		Method:     method,
 		Pattern:    suffix,
 		Permission: perm,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
+		Tag:        "node",
+		Summary:    summary,
 	}, h)
 }
 

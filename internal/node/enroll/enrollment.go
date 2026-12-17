@@ -26,13 +26,17 @@ const enrollmentPath = "/environments/{project}/node-enrollments"
 
 var enrollmentHostName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,252}$`)
 
-type nodeEnrollmentInput struct {
-	Name              string `json:"name"`
-	Address           string `json:"address"`
-	Environment       string `json:"environment"`
-	NodeID            string `json:"nodeId,omitempty"`
-	ReplaceCredential bool   `json:"replaceCredential,omitempty"`
+// NodeEnrollmentRequest is the request payload for POST
+// /environments/{project}/node-enrollments (P5-24 G01/G05).
+type NodeEnrollmentRequest struct {
+	Name              string `json:"name" label:"主机名" desc:"待接入节点的主机名，须以字母或数字开头" required:"true" minLength:"1" maxLength:"253" pattern:"^[A-Za-z0-9][A-Za-z0-9_.-]{0,252}$"`
+	Address           string `json:"address" label:"主机 IP 地址" desc:"待接入节点的确切 IPv4 或 IPv6 地址" required:"true"`
+	Environment       string `json:"environment" label:"部署目标" desc:"目标部署目标标识；当前环境仅有唯一非受保护部署目标时可省略" maxLength:"80"`
+	NodeID            string `json:"nodeId,omitempty" label:"已有节点编号" desc:"重新签发已有节点接入票据时指定" maxLength:"128"`
+	ReplaceCredential bool   `json:"replaceCredential,omitempty" label:"更换节点凭据" desc:"接入已登记节点时明确确认更换节点凭据"`
 }
+
+type nodeEnrollmentInput = NodeEnrollmentRequest
 
 type enrollmentNode struct {
 	id, name, address, environment, version, credential string
@@ -46,13 +50,37 @@ type enrollmentBinding struct {
 }
 
 func (s *Service) RegisterEnrollment(m *http.ServeMux) {
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: enrollmentPath, Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.createNodeEnrollment)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: enrollmentPath, Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listNodeEnrollments)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: enrollmentPath + "/{id}", Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.getNodeEnrollment)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: enrollmentPath + "/{id}/revoke", Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.revokeNodeEnrollment)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: enrollmentPath + "/agent", Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.downloadEnrollmentAgent)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: enrollmentPath, Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "node", Summary: "签发节点首次接入票据", Request: NodeEnrollmentRequest{}}, s.createNodeEnrollment)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: enrollmentPath, Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "node", Summary: "查询节点首次接入票据列表"}, s.listNodeEnrollments)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: enrollmentPath + "/{id}", Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "node", Summary: "查询节点首次接入票据详情"}, s.getNodeEnrollment)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: enrollmentPath + "/{id}/revoke", Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "node", Summary: "撤销节点首次接入票据"}, s.revokeNodeEnrollment)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: enrollmentPath + "/agent", Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "node", Summary: "下载节点首次接入 Go Agent 程序"}, s.downloadEnrollmentAgent)
 	s.handleAgentRoute(m, "POST", agentproto.EnrollClaimPath, s.claimNodeEnrollment)
 	s.handleAgentRoute(m, "POST", agentproto.EnrollObservePath, s.observeNodeEnrollment)
+}
+
+// ValidateNodeEnrollmentRequest validates POST /node-enrollments form fields (P5-24 G05).
+func ValidateNodeEnrollmentRequest(in NodeEnrollmentRequest) *httpx.FieldErrors {
+	var fe httpx.FieldErrors
+	name := strings.TrimSpace(in.Name)
+	address := strings.TrimSpace(in.Address)
+	env := strings.TrimSpace(in.Environment)
+	if !enrollmentHostName.MatchString(name) {
+		fe.Add("name", "请提供有效的主机名")
+	}
+	if _, ok := enrollmentIP(address); !ok {
+		fe.Add("address", "请提供确切的主机 IP 地址")
+	}
+	if env != "" && !release.ValidReleaseEnvironment(env) {
+		fe.Add("environment", "部署目标格式无效")
+	}
+	if in.NodeID != "" && !release.ValidReleaseText(in.NodeID, 128) {
+		fe.Add("nodeId", "已有节点编号格式无效")
+	}
+	if in.ReplaceCredential && in.NodeID == "" {
+		fe.Add("nodeId", "更换节点凭据时必须指定已有节点编号")
+	}
+	return &fe
 }
 
 func (s *Service) createNodeEnrollment(w http.ResponseWriter, r *http.Request) {
@@ -60,8 +88,12 @@ func (s *Service) createNodeEnrollment(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var input nodeEnrollmentInput
+	var input NodeEnrollmentRequest
 	if !httpx.DecodeLimit(w, r, &input, 4<<10) {
+		return
+	}
+	if fe := ValidateNodeEnrollmentRequest(input); fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	record, err := s.issueNodeEnrollment(r, actor.ID, input, "")

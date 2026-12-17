@@ -313,15 +313,19 @@ func (s *Service) reportNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"accepted": true})
 }
 
+// NodeLifecycleOperationRequest is the request payload for POST
+// /environments/{project}/node-lifecycle (P5-24 G01).
+type NodeLifecycleOperationRequest struct {
+	NodeID string `json:"nodeId" label:"节点编号" desc:"目标执行节点编号" required:"true" minLength:"1" maxLength:"128"`
+	Action string `json:"action" label:"服务动作" desc:"节点本地服务控制动作" required:"true" enum:"start,stop,reload,status"`
+}
+
 func (s *Service) submitNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 	member, ok := s.IAM.Project(w, r, "operator")
 	if !ok {
 		return
 	}
-	var input struct {
-		NodeID string `json:"nodeId"`
-		Action string `json:"action"`
-	}
+	var input NodeLifecycleOperationRequest
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF ||
@@ -378,7 +382,7 @@ func (s *Service) RegisterNodeLifecycle(mux *http.ServeMux) {
 	s.handleAgentRoute(mux, "POST", agentproto.LifecycleClaimPath, s.claimNodeLifecycle)
 	s.registerInstalledServices(mux)
 	s.handleAgentRoute(mux, "POST", agentproto.LifecycleResultPath+"{id}", s.reportNodeLifecycle)
-	s.registerEnvironmentAlias(mux, "POST", "/node-lifecycle", perm.PermNodeServiceControl, s.submitNodeLifecycle)
-	s.registerEnvironmentAlias(mux, "GET", "/node-lifecycle/{id}", perm.PermNodeAgentRead, s.readNodeLifecycle)
-	s.registerEnvironmentAlias(mux, "GET", "/nodes/{node}/managed-files", perm.PermNodeAgentRead, s.readManagedNodeFiles)
+	s.registerEnvironmentAlias(mux, "POST", "/node-lifecycle", perm.PermNodeServiceControl, "提交节点本地服务控制动作", NodeLifecycleOperationRequest{}, s.submitNodeLifecycle)
+	s.registerEnvironmentAlias(mux, "GET", "/node-lifecycle/{id}", perm.PermNodeAgentRead, "查询节点本地服务控制动作状态", nil, s.readNodeLifecycle)
+	s.registerEnvironmentAlias(mux, "GET", "/nodes/{node}/managed-files", perm.PermNodeAgentRead, "查询节点近期受管文件状态", nil, s.readManagedNodeFiles)
 }

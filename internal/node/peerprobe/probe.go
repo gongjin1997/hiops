@@ -42,7 +42,7 @@ func (s *Service) RegisterAPI(m *http.ServeMux) {
 		Request:    PeerProbePermitRequest{},
 		Response:   PeerProbePermitView{},
 	}, s.changePeerProbePermit)
-	s.registerEnvironmentAlias(m, "GET", peerProbeStatusPath, perm.PermNodeAgentRead, s.readPeerProbe)
+	s.registerEnvironmentAlias(m, "GET", peerProbeStatusPath, perm.PermNodeAgentRead, "查询节点间连通性探测结果", s.readPeerProbe)
 	s.handleAgentRoute(m, "POST", agentproto.PeerProbeClaimPath, s.claimPeerProbe)
 	s.handleAgentRoute(m, "POST", agentproto.PeerProbeResultPath+"{id}", s.reportPeerProbe)
 }

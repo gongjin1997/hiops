@@ -29,41 +29,57 @@ func init() {
 	registerModelContracts()
 	registerTopologyCreateContract()
 	registerTopologyRenameContract()
-	openapi.RegisterFragment(openapi.Fragment{
-		Name: "cmdb_assets_v1",
-		Schemas: map[string]any{
-			"CMDBModelItem": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"id":          map[string]any{"type": "string"},
-					"code":        map[string]any{"type": "string"},
-					"name":        map[string]any{"type": "string"},
-					"groupName":   map[string]any{"type": "string"},
-					"description": map[string]any{"type": "string"},
-				},
-			},
-			"CMDBDynamicGroup": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"id":           map[string]any{"type": "string"},
-					"name":         map[string]any{"type": "string"},
-					"matchField":   map[string]any{"type": "string"},
-					"matchPattern": map[string]any{"type": "string"},
-					"matchedHosts": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-				},
-			},
-			"CMDBSystemAccount": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"id":            map[string]any{"type": "string"},
-					"username":      map[string]any{"type": "string"},
-					"authType":      map[string]any{"type": "string"},
-					"hasCredential": map[string]any{"type": "boolean"},
-					"password":      map[string]any{"type": "string", "writeOnly": true},
-				},
+	acctSchemas := map[string]any{
+		"CMDBModelItem": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"id":          map[string]any{"type": "string"},
+				"code":        map[string]any{"type": "string"},
+				"name":        map[string]any{"type": "string"},
+				"groupName":   map[string]any{"type": "string"},
+				"description": map[string]any{"type": "string"},
 			},
 		},
+		"CMDBDynamicGroup": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"id":           map[string]any{"type": "string"},
+				"name":         map[string]any{"type": "string"},
+				"matchField":   map[string]any{"type": "string"},
+				"matchPattern": map[string]any{"type": "string"},
+				"matchedHosts": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+			},
+		},
+		"CMDBSystemAccount": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"id":            map[string]any{"type": "string"},
+				"username":      map[string]any{"type": "string"},
+				"authType":      map[string]any{"type": "string"},
+				"hasCredential": map[string]any{"type": "boolean"},
+				"password":      map[string]any{"type": "string", "writeOnly": true},
+			},
+		},
+	}
+	openapi.ReflectSchema(CMDBSystemAccountRequest{}, acctSchemas)
+	const sysAcctPath = "/environments/{project}/cmdb/system-accounts"
+	openapi.RegisterFragment(openapi.Fragment{
+		Name:    "cmdb_assets_v1",
+		Schemas: acctSchemas,
+		Operations: map[string]openapi.OperationOverride{
+			"POST " + sysAcctPath:          {RequestSchema: "CMDBSystemAccountRequest", SuccessStatus: "201"},
+			"PUT " + sysAcctPath + "/{id}": {RequestSchema: "CMDBSystemAccountRequest"},
+		},
 	})
+}
+
+// CMDBSystemAccountRequest is the request payload for POST/PUT
+// /environments/{project}/cmdb/system-accounts (P5-24 G01/G05).
+type CMDBSystemAccountRequest struct {
+	Username    string `json:"username" label:"系统账号用户名" desc:"主机系统账号登录名" required:"true" minLength:"1"`
+	AuthType    string `json:"authType,omitempty" label:"认证方式" desc:"账号认证方式，留空默认为 ssh_key"`
+	Password    string `json:"password,omitempty" label:"账号密码或凭据" desc:"系统账号密码或凭据，加密存储且只写不读" writeOnly:"true"`
+	Description string `json:"description,omitempty" label:"说明" desc:"系统账号用途说明"`
 }
 
 // These writes describe assets only. Membership is resolved separately on list.
@@ -198,8 +214,8 @@ func (a V1API) RegisterRoutes(m *http.ServeMux) {
 
 	// System accounts
 	reg(http.MethodGet, "/system-accounts", perm.PermCMDBAssetRead, "查询环境资产系统账号（凭据脱敏）", a.handleListSystemAccounts)
-	reg(http.MethodPost, "/system-accounts", perm.PermCMDBAssetWrite, "新建资产系统账号（凭据加密只写不读）", a.handleUpsertSystemAccount)
-	reg(http.MethodPut, "/system-accounts/{id}", perm.PermCMDBAssetWrite, "更新资产系统账号", a.handleUpsertSystemAccount)
+	register(http.MethodPost, "/system-accounts", perm.PermCMDBAssetWrite, "新建资产系统账号（凭据加密只写不读）", a.handleUpsertSystemAccount, CMDBSystemAccountRequest{}, nil)
+	register(http.MethodPut, "/system-accounts/{id}", perm.PermCMDBAssetWrite, "更新资产系统账号", a.handleUpsertSystemAccount, CMDBSystemAccountRequest{}, nil)
 	reg(http.MethodDelete, "/system-accounts/{id}", perm.PermCMDBAssetWrite, "删除资产系统账号", a.handleDeleteSystemAccount)
 }
 
@@ -1201,18 +1217,13 @@ func (a V1API) handleUpsertSystemAccount(w http.ResponseWriter, r *http.Request)
 		httpx.InternalError(w, err)
 		return
 	}
-	var in struct {
-		Username    string `json:"username"`
-		AuthType    string `json:"authType"`
-		Password    string `json:"password"`
-		Description string `json:"description"`
-	}
+	var in CMDBSystemAccountRequest
 	if !httpx.DecodeLimit(w, r, &in, 64<<10) {
 		return
 	}
 	in.Username = strings.TrimSpace(in.Username)
 	if in.Username == "" {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "系统账号用户名必填")
+		httpx.FailField(w, "username", "系统账号用户名必填")
 		return
 	}
 	if strings.TrimSpace(in.AuthType) == "" {

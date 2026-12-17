@@ -163,16 +163,21 @@ type ScriptRecord struct {
 	UpdatedAt       string            `json:"updatedAt,omitempty"`
 }
 
-type ScriptMutationInput struct {
-	Name        string            `json:"scriptName"`
-	Description string            `json:"scriptDesc"`
-	Type        string            `json:"type"`
-	Content     string            `json:"content"`
-	ExecuteUser string            `json:"executeUser"`
-	Grade       string            `json:"grade"`
-	ParamRules  map[string]string `json:"paramRules"`
-	Outputs     []string          `json:"outputs"`
+// OpsScriptMutationRequest is the request payload for POST /ops/scripts and
+// PUT /ops/scripts/{scriptId} (P5-24 G01/G05).
+type OpsScriptMutationRequest struct {
+	Name        string            `json:"scriptName" label:"脚本名称" desc:"1 至 32 位中文、字母、数字或 . _ -" required:"true" minLength:"1" maxLength:"32"`
+	Description string            `json:"scriptDesc" label:"脚本说明" desc:"脚本用途与备注说明"`
+	Type        string            `json:"type" label:"脚本类型" desc:"脚本解释器类型，支持 shell 或 python" required:"true" enum:"shell,python"`
+	Content     string            `json:"content" label:"脚本内容" desc:"脚本文本内容，非空且不超过 64 KiB" required:"true" minLength:"1" maxLength:"65536"`
+	ExecuteUser string            `json:"executeUser" label:"默认执行账号" desc:"可选的默认系统执行账号名" maxLength:"32"`
+	Grade       string            `json:"grade" label:"脚本等级" desc:"脚本风险等级，留空默认为 ordinary" enum:"ordinary,danger,update"`
+	ParamRules  map[string]string `json:"paramRules" label:"参数校验规则" desc:"参数名到正则表达式的校验规则映射，最多 64 项"`
+	Outputs     []string          `json:"outputs" label:"公开输出变量" desc:"脚本允许公开提取的输出变量名列表"`
 }
+
+// ScriptMutationInput preserves backwards compatibility for existing callers.
+type ScriptMutationInput = OpsScriptMutationRequest
 
 type ScriptNodeSyncStatus struct {
 	HostName   string `json:"hostName"`
@@ -260,6 +265,51 @@ func currentScriptRegistryRevisionTx(ctx context.Context, tx *sql.Tx, app string
 		return 1, nil
 	}
 	return rev, err
+}
+
+func validateScriptMutationFields(in OpsScriptMutationRequest) *httpx.FieldErrors {
+	var fe httpx.FieldErrors
+	name := strings.TrimSpace(in.Name)
+	if !dictName.MatchString(name) {
+		fe.Add("scriptName", "脚本名称无效（1-32 位中文、字母、数字或 ._ -）")
+	}
+	st := agentproto.CanonicalScriptType(in.Type)
+	if st != "shell" && st != "python" {
+		fe.Add("type", "脚本类型仅支持 shell 或 python")
+	}
+	if strings.TrimSpace(in.Content) == "" || len(in.Content) > 64<<10 || strings.ContainsRune(in.Content, '\x00') {
+		fe.Add("content", "脚本内容不能为空且不超过 64KB")
+	}
+	execUser := strings.TrimSpace(in.ExecuteUser)
+	if execUser != "" && (!basicIdentity.MatchString(execUser) || len(execUser) > 32) {
+		fe.Add("executeUser", "执行账号格式无效")
+	}
+	grade := in.Grade
+	if grade == "" {
+		grade = "ordinary"
+	}
+	if grade != "ordinary" && grade != "danger" && grade != "update" {
+		fe.Add("grade", "脚本等级无效")
+	}
+	if len(in.ParamRules) > 64 {
+		fe.Add("paramRules", "脚本参数规则数量超出上限")
+	} else {
+		for k, expr := range in.ParamRules {
+			k = strings.TrimSpace(k)
+			if !agentproto.ValidScriptParamName(k) || len(expr) == 0 || len(expr) > 256 {
+				fe.Add("paramRules", "脚本参数名或正则规则无效")
+				break
+			}
+			if _, err := regexp.Compile("^(?:" + expr + ")$"); err != nil {
+				fe.Add("paramRules", "脚本参数正则表达式无效")
+				break
+			}
+		}
+	}
+	if len(in.Outputs) > 0 && !agentproto.ValidIACScriptNames(in.Outputs) {
+		fe.Add("outputs", "脚本公开输出变量名无效")
+	}
+	return &fe
 }
 
 func validateScriptMutation(in *ScriptMutationInput) error {
@@ -790,18 +840,22 @@ func PrecheckScriptTargetsTx(ctx context.Context, tx *sql.Tx, project, app, scri
 	return res, nil
 }
 
-type legacyNodeOperationEntry struct {
-	Application string            `json:"application"`
-	Environment string            `json:"environment"`
-	ExecuteUser string            `json:"executeUser"`
-	Digest      string            `json:"sha256"`
-	ScriptType  string            `json:"scriptType"`
-	File        string            `json:"file"`
-	Content     string            `json:"content,omitempty"`
-	ScriptName  string            `json:"scriptName,omitempty"`
-	Parameters  map[string]string `json:"parameters,omitempty"`
-	Outputs     []string          `json:"outputs,omitempty"`
+// OpsLegacyScriptEntry describes one legacy host-local script registration entry
+// decoded by POST /environments/{project}/ops/scripts/import-legacy (P5-24 G01).
+type OpsLegacyScriptEntry struct {
+	Application string            `json:"application,omitempty" label:"应用标识" desc:"历史登记条目所属应用标识"`
+	Environment string            `json:"environment,omitempty" label:"部署目标" desc:"历史登记条目所属部署目标"`
+	ExecuteUser string            `json:"executeUser,omitempty" label:"执行账号" desc:"脚本执行系统账号"`
+	Digest      string            `json:"sha256,omitempty" label:"内容摘要" desc:"可选的 64 位 SHA-256 校验摘要" maxLength:"64"`
+	ScriptType  string            `json:"scriptType" label:"脚本类型" desc:"脚本类型，支持 shell 或 python" required:"true" enum:"shell,python"`
+	File        string            `json:"file,omitempty" label:"历史文件路径" desc:"仅离线文件导入使用，HTTP 导入不读取服务端本地文件"`
+	Content     string            `json:"content,omitempty" label:"脚本内容" desc:"HTTP 导入时提供的脚本正文内容"`
+	ScriptName  string            `json:"scriptName,omitempty" label:"脚本名称" desc:"可选的脚本名称，留空时自动生成" maxLength:"32"`
+	Parameters  map[string]string `json:"parameters,omitempty" label:"参数校验规则" desc:"参数名到正则规则的映射"`
+	Outputs     []string          `json:"outputs,omitempty" label:"公开输出变量" desc:"脚本公开输出变量名列表"`
 }
+
+type legacyNodeOperationEntry = OpsLegacyScriptEntry
 
 // ImportLegacyNodeScriptRegistryTx imports legacy host-local JSON registration files
 // into ops_script_t as approved scripts during migration (P3-07, 方案 3.7).

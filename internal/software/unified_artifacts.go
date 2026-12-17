@@ -11,8 +11,43 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+	"hiops/internal/openapi"
 	"hiops/internal/store"
 )
+
+func init() {
+	schemas := map[string]any{}
+	openapi.ReflectSchema(SoftwareArtifactCreateRequest{}, schemas)
+	const base = "/environments/{project}/software-artifacts"
+	openapi.RegisterFragment(openapi.Fragment{
+		Name:    "software_artifacts_v1",
+		Schemas: schemas,
+		Operations: map[string]openapi.OperationOverride{
+			"GET " + base:              {Tag: "ops", Summary: "查询软件仓库制品列表"},
+			"GET " + base + "/{id}":    {Tag: "ops", Summary: "查询软件仓库制品详情"},
+			"POST " + base:             {Tag: "ops", Summary: "登记软件仓库制品", RequestSchema: "SoftwareArtifactCreateRequest", SuccessStatus: "201"},
+			"DELETE " + base + "/{id}": {Tag: "ops", Summary: "删除软件仓库制品"},
+		},
+	})
+}
+
+// SoftwareArtifactCreateRequest is the request payload for POST
+// /environments/{project}/software-artifacts (P5-24 G01).
+type SoftwareArtifactCreateRequest struct {
+	ArtifactType    string         `json:"artifactType,omitempty" label:"制品类型" desc:"制品分类，留空默认为 repository（发布制品请通过 /artifacts 上传）" enum:"repository,manual_upload,kitting,template_attachment,software_version"`
+	Name            string         `json:"name" label:"制品名称" desc:"软件制品名称" required:"true" minLength:"1"`
+	Version         string         `json:"version,omitempty" label:"制品版本" desc:"软件制品版本号"`
+	Filename        string         `json:"filename,omitempty" label:"文件名" desc:"制品文件名，留空默认使用制品名称"`
+	Digest          string         `json:"digest,omitempty" label:"文件摘要" desc:"制品内容校验摘要"`
+	SizeBytes       int64          `json:"sizeBytes,omitempty" label:"文件大小（字节）" desc:"制品字节大小" minimum:"0"`
+	StorageKind     string         `json:"storageKind,omitempty" label:"存储方式" desc:"制品存储后端类型，留空按来源自动推导" enum:"object_store,local,inline,registry"`
+	StorageLocation string         `json:"storageLocation" label:"存储位置" desc:"制品在存储后端中的路径或键" required:"true" minLength:"1"`
+	Source          string         `json:"source,omitempty" label:"制品来源" desc:"制品来源标识，留空按存储方式自动填充"`
+	FileType        string         `json:"fileType,omitempty" label:"文件分类" desc:"制品或版本文件分类"`
+	ReleaseNotes    string         `json:"releaseNotes,omitempty" label:"版本说明" desc:"制品发布或变更说明"`
+	AppID           string         `json:"appId,omitempty" label:"所属应用编号" desc:"可选应用编号，留空默认为当前环境"`
+	Metadata        map[string]any `json:"metadata,omitempty" label:"扩展元数据" desc:"可选的键值扩展元数据"`
+}
 
 const (
 	ArtifactTypeRepository         = "repository"
@@ -672,21 +707,7 @@ func (s UnifiedArtifactService) Create(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var in struct {
-		ArtifactType    string         `json:"artifactType"`
-		Name            string         `json:"name"`
-		Version         string         `json:"version"`
-		Filename        string         `json:"filename"`
-		Digest          string         `json:"digest"`
-		SizeBytes       int64          `json:"sizeBytes"`
-		StorageKind     string         `json:"storageKind"`
-		StorageLocation string         `json:"storageLocation"`
-		Source          string         `json:"source"`
-		FileType        string         `json:"fileType"`
-		ReleaseNotes    string         `json:"releaseNotes"`
-		AppID           string         `json:"appId"`
-		Metadata        map[string]any `json:"metadata"`
-	}
+	var in SoftwareArtifactCreateRequest
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err := dec.Decode(&in); err != nil {
 		writeUnifiedError(w, http.StatusBadRequest, "请求内容须为 JSON")

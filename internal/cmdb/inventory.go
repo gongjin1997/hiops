@@ -63,24 +63,29 @@ CREATE TABLE IF NOT EXISTS inventory_history(seq bigserial PRIMARY KEY,project_i
 CREATE INDEX IF NOT EXISTS inventory_history_object ON inventory_history(project_id,object_id,seq);
 `
 
-type invCommand struct {
-	Action      string             `json:"action"`
-	ID          string             `json:"id"`
-	Name        string             `json:"name"`
-	Tree        string             `json:"tree"`
-	Parent      string             `json:"parent"`
-	Revision    int                `json:"revision"`
-	Model       string             `json:"model"`
-	Fields      []catalog.InvField `json:"fields"`
-	Key         string             `json:"key"`
-	Environment string             `json:"environment"`
-	Business    string             `json:"business"`
-	Resource    string             `json:"resource"`
-	Node        string             `json:"node"`
-	Attrs       map[string]any     `json:"attrs"`
-	Asset       string             `json:"asset"`
-	Reason      string             `json:"reason"`
+// CMDBInventoryCommandRequest is the request payload for POST
+// /environments/{project}/inventory/commands (P5-24 G01).
+// Keep exact JSON field tags without omitempty so the idempotency fingerprint stays unchanged.
+type CMDBInventoryCommandRequest struct {
+	Action      string             `json:"action" label:"资产操作动作" desc:"资产清单命令动作类型" required:"true" enum:"group.create,group.move,model.create,asset.create,asset.update,asset.retire,request.create,request.assign,request.reject,request.return,request.withdraw"`
+	ID          string             `json:"id" label:"对象编号" desc:"更新、移动、退役或变更申请状态时的目标对象编号"`
+	Name        string             `json:"name" label:"名称" desc:"分组、模型或资产名称"`
+	Tree        string             `json:"tree" label:"拓扑树类型" desc:"新建分组时的拓扑树类型" enum:"business,resource"`
+	Parent      string             `json:"parent" label:"父级分组编号" desc:"新建或移动分组时的父级分组编号"`
+	Revision    int                `json:"revision" label:"修订版本号" desc:"并发控制修订版本号"`
+	Model       string             `json:"model" label:"资产模型编号" desc:"新建或更新资产时引用的模型编号"`
+	Fields      []catalog.InvField `json:"fields" label:"模型字段定义" desc:"新建资产模型时的字段定义列表，最多 64 项"`
+	Key         string             `json:"key" label:"外部资产标识" desc:"资产外部唯一标识" maxLength:"160"`
+	Environment string             `json:"environment" label:"部署目标" desc:"资产所属部署目标"`
+	Business    string             `json:"business" label:"业务分组编号" desc:"资产归属的业务分组编号"`
+	Resource    string             `json:"resource" label:"资源分组编号" desc:"资产归属的资源分组编号"`
+	Node        string             `json:"node" label:"关联节点编号" desc:"可选关联的已启用执行节点编号"`
+	Attrs       map[string]any     `json:"attrs" label:"资产自定义属性" desc:"按资产模型字段定义填写的属性键值"`
+	Asset       string             `json:"asset" label:"资产编号" desc:"发起主机使用登记时的目标资产编号"`
+	Reason      string             `json:"reason" label:"操作依据" desc:"操作原因与审计依据" required:"true"`
 }
+
+type invCommand = CMDBInventoryCommandRequest
 
 func inventoryFields(fields []catalog.InvField) error {
 	if len(fields) > 64 {
@@ -131,10 +136,10 @@ func inventoryValues(fields []catalog.InvField, v map[string]any) error {
 }
 func (s *NativeService) RegisterNativeRoutes(m *http.ServeMux) {
 	const p = "/environments/{project}/inventory"
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeResource, EnvParam: "project"}, s.inventoryRead)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/commands", AnyOf: []string{perm.PermCMDBAssetWrite, perm.PermCMDBModelWrite, perm.PermCMDBRequestCreate}, Scope: httpx.ScopeResource, EnvParam: "project"}, s.inventoryCommand)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/{object}/history", Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "object"}, s.inventoryHistory)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/operations", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.operationsRead)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeResource, EnvParam: "project", Tag: "cmdb", Summary: "查询环境资产清单"}, s.inventoryRead)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/commands", AnyOf: []string{perm.PermCMDBAssetWrite, perm.PermCMDBModelWrite, perm.PermCMDBRequestCreate}, Scope: httpx.ScopeResource, EnvParam: "project", Tag: "cmdb", Summary: "执行资产清单变更命令", Request: CMDBInventoryCommandRequest{}}, s.inventoryCommand)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/{object}/history", Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "object", Tag: "cmdb", Summary: "查询资产对象变更历史"}, s.inventoryHistory)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/operations", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询环境运行异常汇总"}, s.operationsRead)
 	cfg := &catalog.NativeConfig{
 		DB:                s.DB,
 		Routes:            s.Routes,
@@ -288,7 +293,7 @@ func (s *NativeService) inventoryCommand(w http.ResponseWriter, r *http.Request)
 		role = "admin"
 	case "asset.create", "asset.update", "request.create", "request.return", "request.withdraw":
 	default:
-		httpx.Fail(w, 422, "不支持此资产操作")
+		httpx.FailField(w, "action", "不支持此资产操作")
 		return
 	}
 	a, ok := s.ProjectAuth(w, r, role)
@@ -301,7 +306,7 @@ func (s *NativeService) inventoryCommand(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if !httpx.ChangeReason(c.Reason) {
-		httpx.Fail(w, 422, "请填写操作依据")
+		httpx.FailField(w, "reason", "请填写操作依据")
 		return
 	}
 	ctx, p := r.Context(), r.PathValue("project")
@@ -339,14 +344,14 @@ func (s *NativeService) inventoryCommand(w http.ResponseWriter, r *http.Request)
 	c.Name = strings.TrimSpace(c.Name)
 	if c.Action == "group.create" || c.Action == "model.create" || c.Action == "asset.create" || c.Action == "asset.update" {
 		if !httpx.ValidLabel(c.Name) {
-			httpx.Fail(w, 422, "名称无效")
+			httpx.FailField(w, "name", "名称无效")
 			return
 		}
 	}
 	switch c.Action {
 	case "group.create":
 		if c.Tree != "resource" && c.Tree != "business" {
-			httpx.Fail(w, 422, "拓扑树类型无效")
+			httpx.FailField(w, "tree", "拓扑树类型无效")
 			return
 		}
 		_, e = tx.ExecContext(ctx, "INSERT INTO cmdb_inventory_groups(project_id,id,tree,parent_id,name) VALUES($1,$2,$3,NULLIF($4,''),$5)", p, id, c.Tree, c.Parent, c.Name)

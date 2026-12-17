@@ -118,11 +118,15 @@ func (s *NativeConfig) RegisterRegionRuleRoutes(m *http.ServeMux) {
 	s.registerRegionRuleRoutes(m)
 }
 
-type InvField struct {
-	Key      string `json:"key"`
-	Type     string `json:"type"`
-	Required bool   `json:"required"`
+// CMDBInventoryField defines one custom attribute field of an inventory model (P5-24 G01).
+type CMDBInventoryField struct {
+	Key      string `json:"key" label:"字段键名" desc:"模型内唯一的字段键名" required:"true" minLength:"1" maxLength:"64" pattern:"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"`
+	Type     string `json:"type" label:"字段类型" desc:"字段数据类型" required:"true" enum:"text,number,boolean"`
+	Required bool   `json:"required" label:"是否必填" desc:"资产录入时该字段是否必填"`
 }
+
+// InvField preserves backwards compatibility for callers referencing catalog.InvField.
+type InvField = CMDBInventoryField
 
 func InventoryError(w http.ResponseWriter, e error) {
 	var p *pq.Error

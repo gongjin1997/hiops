@@ -154,6 +154,8 @@ func (s Service) RegisterRoutes(m *http.ServeMux) {
 		Permission: perm.PermOpsRecordRead,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
+		Tag:        "ops",
+		Summary:    "查询统一执行记录列表",
 	}, s.listUnifiedExecutions)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
 		Method:     http.MethodGet,
@@ -161,6 +163,8 @@ func (s Service) RegisterRoutes(m *http.ServeMux) {
 		Permission: perm.PermOpsRecordRead,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
+		Tag:        "ops",
+		Summary:    "查询统一执行记录详情",
 	}, s.getUnifiedExecutionDetail)
 }
 
