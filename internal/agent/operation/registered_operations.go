@@ -209,6 +209,9 @@ func (a *agent) RunRegisteredOperation(ctx context.Context, w *agentproto.Operat
 		if message != "" {
 			return "", basicFileError("节点运维脚本失败 " + message)
 		}
+		if interpreter == "/usr/bin/python3" && errors.Is(runErr, os.ErrNotExist) {
+			return "", basicFileError("节点受限环境缺少 /usr/bin/python3 解释器")
+		}
 		return "", basicFileError("节点运维脚本未成功退出")
 	}
 	return strings.TrimSpace(strings.ToValidUTF8(output.data.String(), "")), nil
