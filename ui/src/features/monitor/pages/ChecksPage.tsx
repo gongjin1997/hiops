@@ -9,15 +9,16 @@ import { useNavigation } from "@/lib/auth";
 import { normalizeEnvClass, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
 import { useAction } from "@/lib/query/action";
+import { labelOf } from "@/lib/status";
 import { monitorApi, monitorKeys, useChecks, type CheckDefinition } from "../api";
-import { CheckDetail, verdictLabel, verdictTone } from "../checks/CheckDetail";
+import { CheckDetail } from "../checks/CheckDetail";
 import { checkSelection, indexChecks, useCheckLink } from "../checks/checkLink";
 import { useCheckNotifications } from "../CheckNotifications";
 import { CheckEditorPanel, mayEditChecks, useCheckEditor } from "../checks/CheckEditor";
 import { initialCheck } from "../checks/definition";
 import L from "../checks/messages.json";
 import s from "../monitor.module.css";
-import { ConfirmProvider, DataTable, Mono, NameLink, PageState, RowActions, StatusDot, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
+import { ConfirmProvider, DataTable, Mono, NameLink, PageState, RowActions, Status, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const M = msg.monitor;
 const C = M.checks;
@@ -83,22 +84,22 @@ function EnvironmentChecks({ env, canWrite, canRead }: { env: string; canWrite: 
   const columns: Column<CheckDefinition>[] = [
     { key: "name", title: C.cols.name, render: (_, r) => canRead
       ? <NameLink to={link.href(r.id)}>{r.name}</NameLink> : <span className={s.strong}>{r.name}</span> },
-    { key: "type", title: C.cols.type, width: 92, render: (_, r) => <Tag variant="outlined">{C.types[r.checkType] ?? r.checkType}</Tag> },
-    { key: "executor", title: C.cols.executor, width: 96, render: (_, r) => C.executors[r.executor] ?? r.executor },
+    { key: "type", title: C.cols.type, width: 88, render: (_, r) => <Tag variant="outlined">{labelOf(C.types, r.checkType, "monitor.checkType")}</Tag> },
+    { key: "executor", title: C.cols.executor, width: 92, defaultHidden: true, render: (_, r) => labelOf(C.executors, r.executor, "monitor.executor") },
     { key: "target", title: C.cols.target, render: (_, r) => <Mono>{targetSummary(r) || msg.common.empty}</Mono> },
-    { key: "period", title: C.cols.period, width: 104, render: (_, r) => C.periodSec(r.periodSeconds) },
+    { key: "period", title: C.cols.period, width: 96, defaultHidden: true, render: (_, r) => C.periodSec(r.periodSeconds) },
     {
       key: "verdict",
       title: C.cols.verdict,
-      width: 100,
-      render: (_, r) => <StatusDot tone={verdictTone(r.lastVerdict)}>{verdictLabel(r.lastVerdict)}</StatusDot>,
+      width: 96,
+      render: (_, r) => <Status domain="checkVerdict" value={r.lastVerdict || "pending"} />,
     },
-    { key: "failures", title: C.cols.failures, width: 120, render: (_, r) => <Mono>{C.failurePair(r.consecutiveFailures, r.alertAfterFailures)}</Mono> },
+    { key: "failures", title: C.cols.failures, width: 112, defaultHidden: true, render: (_, r) => <Mono>{C.failurePair(r.consecutiveFailures, r.alertAfterFailures)}</Mono> },
     { key: "lastRun", title: C.cols.lastRun, width: TIME_WIDTH, render: (_, r) => <Time value={r.lastRunAt} /> },
     {
       key: "ops",
       title: C.cols.actions,
-      width: editable ? 210 : notifications.available ? 148 : 100,
+      width: editable ? 220 : notifications.available ? 148 : 100,
       render: (_, r) => (
         <RowActions
           actions={[

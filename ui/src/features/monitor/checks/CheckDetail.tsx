@@ -1,20 +1,12 @@
 import { Button, Drawer, Grid, Skeleton, Flex } from "antd";
 import { msg } from "@/i18n";
 import { isApiError } from "@/lib/request/errors";
-import type { Tone } from "@/lib/status";
 import { useCheckRuns, type CheckDefinition, type CheckRun, type useChecks } from "../api";
 import { useCheckSwitch } from "./checkLink";
 import L from "./detailMessages.json";
-import { DataTable, DescriptionList, FormDrawer, Mono, Notice, SectionTitle, StatusDot, TIME_WIDTH, Time, internalError, type Column } from "@/foundation";
+import { DataTable, DescriptionList, FormDrawer, Mono, Notice, SectionTitle, Status, TIME_WIDTH, Time, internalError, type Column } from "@/foundation";
 
 const C = msg.monitor.checks;
-
-export function verdictTone(value?: string): Tone {
-  if (value === "pass" || value === "passed" || value === "succeeded") return "success";
-  if (value === "fail" || value === "failed" || value === "error" || value === "timeout") return "error";
-  if (value === "pending_config") return "warning";
-  return value === "running" ? "processing" : "neutral";
-}
 
 function label(labels: Record<string, string>, value: string) {
   if (typeof value !== "string" || !value) return L.unknown;
@@ -22,12 +14,6 @@ function label(labels: Record<string, string>, value: string) {
 }
 
 const triggers = { ...C.triggers, delivery_start: L.deliveryStart, delivery_test: L.deliveryTest, stack: L.stack };
-const verdicts = { ...C.verdicts, passed: C.verdicts.pass, succeeded: C.verdicts.pass, failed: C.verdicts.fail,
-  timeout: L.timeout, pending_config: C.statuses.pending_config, running: L.running };
-
-export function verdictLabel(value?: string) {
-  return label(verdicts, value || "pending");
-}
 
 function failure(error: unknown, retry: () => void, runs = false) {
   const status = isApiError(error) ? error.status : undefined;
@@ -40,8 +26,7 @@ function failure(error: unknown, retry: () => void, runs = false) {
 const columns: Column<CheckRun>[] = [
   { key: "startedAt", title: C.runCols.startedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.startedAt} /> },
   { key: "trigger", title: C.runCols.trigger, width: 96, render: (_, r) => label(triggers, r.triggerType) },
-  { key: "status", title: C.runCols.status, width: 96, render: (_, r) =>
-    <StatusDot tone={verdictTone(r.status)}>{label(verdicts, r.status)}</StatusDot> },
+  { key: "status", title: C.runCols.status, width: 96, render: (_, r) => <Status domain="checkVerdict" value={r.status} /> },
   { key: "passRate", title: C.runCols.passRate, width: 96, render: (_, r) => Number.isFinite(r.passRate) ? `${r.passRate}%` : msg.common.empty },
   { key: "summary", title: C.runCols.summary, render: (_, r) => typeof r.summary === "string" && r.summary ? r.summary : msg.common.empty },
 ];
@@ -65,7 +50,7 @@ function Facts({ check, compact, longName }: { check: CheckDefinition; compact: 
     { label: C.form.status, value: label(C.statuses, check.status) },
     { label: C.cols.type, value: label(C.types, check.checkType) },
     { label: C.cols.executor, value: label(C.executors, check.executor) },
-    { label: C.cols.verdict, value: <StatusDot tone={verdictTone(verdict)}>{verdictLabel(verdict)}</StatusDot> },
+    { label: C.cols.verdict, value: <Status domain="checkVerdict" value={verdict} /> },
     { label: C.cols.lastRun, value: <Time value={check.lastRunAt} /> },
     { label: C.cols.period, value: Number.isFinite(check.periodSeconds) ? C.periodSec(check.periodSeconds) : msg.common.empty },
     { label: C.cols.failures, value: Number.isFinite(check.consecutiveFailures) && Number.isFinite(check.alertAfterFailures)

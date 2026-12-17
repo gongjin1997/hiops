@@ -9,6 +9,7 @@ import type { ConfigLabelCreateRequest } from "@/api/schema";
 import { msg } from "@/i18n";
 import { DiffViewer } from "@/components/Code/Code";
 import { envHref } from "@/lib/env";
+import { formatActorName } from "@/lib/format";
 import { useListState } from "@/lib/list";
 import { useAction, errorText } from "@/lib/query/action";
 import {
@@ -100,6 +101,8 @@ export function ConfigCenterPage({ tab }: { tab?: "items" | "groups" }) {
     {
       key: "key",
       title: T.items.cols.key,
+      width: 176,
+      ellipsis: true,
       render: (_, r) => (
         <NameLink to={envHref(env, `config/items/${encodeURIComponent(r.id)}`)}>
           <Mono>{r.key}</Mono>
@@ -109,11 +112,14 @@ export function ConfigCenterPage({ tab }: { tab?: "items" | "groups" }) {
     selectedLabel === ALL_LABEL && {
       key: "group",
       title: T.items.cols.group,
+      width: 112,
+      defaultHidden: true,
       render: (_, r) => labelName(r.labelId),
     },
     {
       key: "value",
       title: T.items.cols.value,
+      width: 240,
       render: (_, r) => {
         if (!r.sensitive) {
           return <span className={s.preview} title={r.value}><Mono>{r.value || msg.common.empty}</Mono></span>;
@@ -141,13 +147,13 @@ export function ConfigCenterPage({ tab }: { tab?: "items" | "groups" }) {
         );
       },
     },
-    { key: "description", title: T.groups.cols.description, render: (_, r) => r.description || msg.common.empty },
-    { key: "updatedBy", title: T.items.cols.updatedBy, render: (_, r) => <Person name={r.updatedBy} /> },
-    { key: "updatedAt", title: T.items.cols.updatedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "description", title: T.groups.cols.description, width: 160, defaultHidden: true, render: (_, r) => r.description || msg.common.empty },
+    { key: "updatedBy", title: T.items.cols.updatedBy, width: 116, defaultHidden: true, render: (_, r) => <Person name={formatActorName(r.updatedBy)} /> },
+    { key: "updatedAt", title: T.items.cols.updatedAt, width: TIME_WIDTH, defaultHidden: true, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
       title: T.items.cols.actions,
-      width: canWrite ? 160 : 88,
+      width: canWrite ? 184 : 88,
       render: (_, r) => (
         <RowActions
           actions={compact([
