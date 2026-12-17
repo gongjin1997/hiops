@@ -267,13 +267,6 @@ export interface ExecutionAccount {
   updatedAt: string;
 }
 
-export const useExecutionAccounts = (env: string) =>
-  useQuery({
-    queryKey: opsKeys.accounts(env),
-    queryFn: () => api.get<{ items: ExecutionAccount[] }>(envApi(env, "/ops/accounts")),
-    select: (d) => itemsOf(d),
-  });
-
 type AccountPage = { items: ExecutionAccount[]; total: number; page: number; pageSize: number };
 
 // 管理记录按账号编号分页。同名账号不能像作业候选那样按用户名合并。
