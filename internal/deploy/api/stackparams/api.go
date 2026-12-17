@@ -43,15 +43,15 @@ type StackParameterItem struct {
 }
 
 type CreateInput struct {
-	Name                    string                     `json:"name"`
-	TemplateID              string                     `json:"templateId"`
-	TemplateVersion         string                     `json:"templateVersion"`
-	ServiceName             string                     `json:"serviceName"`
-	Parameters              map[string]json.RawMessage `json:"parameters"`
-	ConfirmEnvironment      string                     `json:"confirmEnvironment"`
-	TemplateRevision        string                     `json:"templateRevision"`
-	ConfigLabelIDs          []string                   `json:"configLabelIds"`
-	ParameterSourceRevision string                     `json:"parameterSourceRevision"`
+	Name                    string                     `json:"name,omitempty" label:"堆栈名称"`
+	TemplateID              string                     `json:"templateId" required:"true" label:"模板编号"`
+	TemplateVersion         string                     `json:"templateVersion,omitempty" label:"模板版本"`
+	ServiceName             string                     `json:"serviceName,omitempty" label:"服务名称"`
+	Parameters              map[string]json.RawMessage `json:"parameters,omitempty" label:"部署参数值"`
+	ConfirmEnvironment      string                     `json:"confirmEnvironment,omitempty" label:"生产环境确认名称"`
+	TemplateRevision        string                     `json:"templateRevision,omitempty" label:"模板修订"`
+	ConfigLabelIDs          []string                   `json:"configLabelIds,omitempty" label:"配置标签编号列表"`
+	ParameterSourceRevision string                     `json:"parameterSourceRevision,omitempty" label:"参数来源修订"`
 	WithSources             bool                       `json:"-"`
 }
 
@@ -153,11 +153,20 @@ func (in StackParameterPreviewRequest) Validate(w http.ResponseWriter) bool {
 // Keep it open here rather than modeling its RawMessage values as objects.
 func CreateSchema() map[string]any {
 	fields := map[string]any{
-		"parameters":     map[string]any{"type": "object", "additionalProperties": true, "description": "参数来源启用时只传手填值"},
-		"configLabelIds": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "空数组选全局，与模板版本、模板修订、来源修订一起传入"},
+		"parameters":     map[string]any{"type": "object", "title": "部署参数值", "additionalProperties": true, "description": "参数来源启用时只传手填值"},
+		"configLabelIds": map[string]any{"type": "array", "title": "配置标签编号列表", "items": map[string]any{"type": "string"}, "description": "空数组选全局，与模板版本、模板修订、来源修订一起传入"},
+	}
+	titles := map[string]string{
+		"templateId":              "模板编号",
+		"templateVersion":         "模板版本",
+		"templateRevision":        "模板修订",
+		"parameterSourceRevision": "参数来源修订",
+		"name":                    "堆栈名称",
+		"serviceName":             "服务名称",
+		"confirmEnvironment":      "生产环境确认名称",
 	}
 	for _, k := range []string{"templateId", "templateVersion", "templateRevision", "parameterSourceRevision", "name", "serviceName", "confirmEnvironment"} {
-		fields[k] = map[string]any{"type": "string"}
+		fields[k] = map[string]any{"type": "string", "title": titles[k]}
 	}
 	return map[string]any{"type": "object", "properties": fields, "required": []string{"templateId"}}
 }

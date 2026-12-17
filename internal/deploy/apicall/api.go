@@ -9,7 +9,31 @@ import (
 
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
+	"hiops/internal/openapi"
 )
+
+func init() {
+	schemas := map[string]any{}
+	openapi.ReflectSchema(struct {
+		Input APICallRuleInput
+		View  APICallRule
+	}{}, schemas)
+	openapi.RegisterFragment(openapi.Fragment{
+		Name:    "deploy_apicall_v1",
+		Schemas: schemas,
+		Operations: map[string]openapi.OperationOverride{
+			"POST /environments/{project}/api-call-rules": {
+				RequestSchema:  "APICallRuleInput",
+				ResponseSchema: "APICallRule",
+				SuccessStatus:  "201",
+			},
+			"PUT /environments/{project}/api-call-rules/{ruleId}": {
+				RequestSchema:  "APICallRuleInput",
+				ResponseSchema: "APICallRule",
+			},
+		},
+	})
+}
 
 // EnvScope captures the environment database, legacy app identifier, and credential key.
 type EnvScope struct {
@@ -28,10 +52,10 @@ type APIService struct {
 }
 
 func (s APIService) RegisterRoutes(m *http.ServeMux) {
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{project}/api-call-rules", Permission: perm.PermEnvSettingsRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listAPICallRules)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/api-call-rules", Permission: perm.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.createAPICallRule)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: http.MethodPut, Pattern: "/environments/{project}/api-call-rules/{ruleId}", Permission: perm.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.updateAPICallRule)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: http.MethodDelete, Pattern: "/environments/{project}/api-call-rules/{ruleId}", Permission: perm.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.deleteAPICallRule)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{project}/api-call-rules", Permission: perm.PermEnvSettingsRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", Summary: "查询接口调用规则列表"}, s.listAPICallRules)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/api-call-rules", Permission: perm.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", Summary: "新建接口调用规则", Request: APICallRuleInput{}, Response: APICallRule{}}, s.createAPICallRule)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: http.MethodPut, Pattern: "/environments/{project}/api-call-rules/{ruleId}", Permission: perm.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", Summary: "更新接口调用规则", Request: APICallRuleInput{}, Response: APICallRule{}}, s.updateAPICallRule)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: http.MethodDelete, Pattern: "/environments/{project}/api-call-rules/{ruleId}", Permission: perm.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", Summary: "删除接口调用规则"}, s.deleteAPICallRule)
 }
 
 func (s APIService) listAPICallRules(w http.ResponseWriter, r *http.Request) {
@@ -70,6 +94,14 @@ func (s APIService) createAPICallRule(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "接口调用规则请求格式无效")
 		return
 	}
+	if err := NormalizeInput(&in, true); err != nil {
+		if fe, ok := httpx.AsFieldErrors(err); ok {
+			httpx.FailFields(w, fe.List())
+			return
+		}
+		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
 	scoped, cleanup, err := s.OpenEnvScope(r.Context(), project)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
@@ -84,6 +116,10 @@ func (s APIService) createAPICallRule(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	rule, err := CreateAPICallRuleTx(r.Context(), tx, scoped.AppID, actor.ID, scoped.CredentialKey, in)
 	if err != nil {
+		if fe, ok := httpx.AsFieldErrors(err); ok {
+			httpx.FailFields(w, fe.List())
+			return
+		}
 		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
@@ -107,6 +143,14 @@ func (s APIService) updateAPICallRule(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "接口调用规则请求格式无效")
 		return
 	}
+	if err := NormalizeInput(&in, false); err != nil {
+		if fe, ok := httpx.AsFieldErrors(err); ok {
+			httpx.FailFields(w, fe.List())
+			return
+		}
+		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
 	scoped, cleanup, err := s.OpenEnvScope(r.Context(), project)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
@@ -121,6 +165,10 @@ func (s APIService) updateAPICallRule(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	rule, err := UpdateAPICallRuleTx(r.Context(), tx, scoped.AppID, ruleID, actor.ID, scoped.CredentialKey, in)
 	if err != nil {
+		if fe, ok := httpx.AsFieldErrors(err); ok {
+			httpx.FailFields(w, fe.List())
+			return
+		}
 		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}

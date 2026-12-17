@@ -19,9 +19,48 @@ import (
 	"hiops/internal/iam/perm"
 	"hiops/internal/iam/token"
 	"hiops/internal/node"
+	"hiops/internal/openapi"
 	"hiops/internal/release"
 	"hiops/internal/store"
 )
+
+func init() {
+	schemas := map[string]any{}
+	openapi.ReflectSchema(struct {
+		TemplateSave   FlowTemplateSaveRequest
+		RunStart       FlowRunStartRequest
+		RunAction      FlowRunActionRequest
+		RunNamedAction FlowRunNamedActionRequest
+		ScheduleCreate FlowScheduleCreateRequest
+	}{}, schemas)
+	openapi.RegisterFragment(openapi.Fragment{
+		Name:    "flow_api_v1",
+		Schemas: schemas,
+		Operations: map[string]openapi.OperationOverride{
+			"POST /environments/{project}/workflows/templates": {
+				RequestSchema: "FlowTemplateSaveRequest",
+				SuccessStatus: "201",
+			},
+			"POST /environments/{project}/workflows/runs": {
+				RequestSchema: "FlowRunStartRequest",
+				SuccessStatus: "201",
+			},
+			"POST /environments/{project}/workflows/runs/{run}/actions": {
+				RequestSchema: "FlowRunActionRequest",
+			},
+			"POST /environments/{project}/workflows/runs/{run}/actions/retry": {
+				RequestSchema: "FlowRunNamedActionRequest",
+			},
+			"POST /environments/{project}/workflows/runs/{run}/actions/resume": {
+				RequestSchema: "FlowRunNamedActionRequest",
+			},
+			"POST /environments/{project}/schedules": {
+				RequestSchema: "FlowScheduleCreateRequest",
+				SuccessStatus: "201",
+			},
+		},
+	})
+}
 
 // Service owns DAG workflows and scheduled workflow runs.
 type Service struct {
@@ -55,17 +94,55 @@ CREATE TABLE IF NOT EXISTS flow_events(seq bigserial PRIMARY KEY,project_id text
 CREATE INDEX IF NOT EXISTS flow_events_run ON flow_events(project_id,run_id,seq);
 `
 
-type flowNode struct {
-	Key               string                `json:"key"`
-	Kind              string                `json:"kind"`
-	After             []string              `json:"after"`
-	Release           *release.ReleaseInput `json:"release,omitempty"`
-	DeliveryProjectID string                `json:"deliveryProjectId,omitempty"`
+// FlowStepSpec defines one DAG step inside a workflow template (G01).
+type FlowStepSpec struct {
+	Key               string                `json:"key" label:"步骤标识" required:"true" minLength:"1" maxLength:"64" pattern:"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"`
+	Kind              string                `json:"kind" label:"步骤类型" required:"true" enum:"deploy,delivery_plan,checkpoint,change"`
+	After             []string              `json:"after" label:"前置依赖步骤标识列表"`
+	Release           *release.ReleaseInput `json:"release,omitempty" label:"部署发布输入"`
+	DeliveryProjectID string                `json:"deliveryProjectId,omitempty" label:"关联交付工程编号"`
 }
-type flowSpec struct {
-	Name  string     `json:"name"`
-	Steps []flowNode `json:"steps"`
+
+// FlowTemplateSpec defines a DAG workflow template revision (G01).
+type FlowTemplateSpec struct {
+	Name  string         `json:"name" label:"编排模板名称" required:"true" minLength:"1" maxLength:"150"`
+	Steps []FlowStepSpec `json:"steps" label:"编排步骤列表" required:"true"`
 }
+
+// FlowTemplateSaveRequest is the request payload for POST /environments/{project}/workflows/templates (G01).
+type FlowTemplateSaveRequest struct {
+	ID               string           `json:"id,omitempty" label:"编排模板编号" desc:"新建模板时留空，更新已有模板时填写模板编号"`
+	ExpectedRevision int              `json:"expectedRevision,omitempty" label:"期望修订号" minimum:"0" desc:"新建模板时为 0，更新模板时须匹配当前最新修订号"`
+	Spec             FlowTemplateSpec `json:"spec" label:"编排模板定义" required:"true"`
+}
+
+// FlowRunStartRequest is the request payload for POST /environments/{project}/workflows/runs (G01).
+type FlowRunStartRequest struct {
+	Template           string            `json:"template" label:"编排模板编号" required:"true" minLength:"1"`
+	Revision           int               `json:"revision" label:"编排模板修订号" required:"true" minimum:"1"`
+	Changes            map[string]string `json:"changes,omitempty" label:"变更步骤关联变更单映射" desc:"键为 change 类型步骤标识，值为同环境有效变更单编号"`
+	ConfirmEnvironment string            `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境启动编排运行时须填写当前环境名称"`
+}
+
+// FlowRunActionRequest is the request payload for POST /environments/{project}/workflows/runs/{run}/actions (G01).
+type FlowRunActionRequest struct {
+	Action             string `json:"action" label:"控制操作类型" required:"true" enum:"cancel,retry,resume,approve,reject"`
+	Key                string `json:"key,omitempty" label:"目标步骤标识" desc:"检查点确认或单步骤重试时指定步骤标识"`
+	Reason             string `json:"reason" label:"操作依据" required:"true" minLength:"3" maxLength:"2400"`
+	ConfirmEnvironment string `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境执行 retry 或 resume 时须填写当前环境名称"`
+}
+
+// FlowRunNamedActionRequest is the request payload for POST /environments/{project}/workflows/runs/{run}/actions/{retry|resume} (G01).
+type FlowRunNamedActionRequest struct {
+	Key                string `json:"key,omitempty" label:"目标步骤标识" desc:"可选指定要重试的失败步骤标识"`
+	Reason             string `json:"reason" label:"操作依据" required:"true" minLength:"3" maxLength:"2400"`
+	ConfirmEnvironment string `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境执行重试或续跑时须填写当前环境名称"`
+}
+
+type (
+	flowNode = FlowStepSpec
+	flowSpec = FlowTemplateSpec
+)
 
 func (f *flowSpec) normalize() error {
 	f.Name = strings.TrimSpace(f.Name)
@@ -139,15 +216,16 @@ func (f *flowSpec) normalize() error {
 }
 func (s *Service) RegisterFlows(m *http.ServeMux) {
 	p := "/environments/{project}/workflows"
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listFlows)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/templates", Permission: perm.PermFlowWorkflowWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.saveFlow)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/runs", Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.startFlow)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/runs/{run}", Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.readFlow)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/runs/{run}/actions", Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.flowAction)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询编排模板与运行列表"}, s.listFlows)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/templates", Permission: perm.PermFlowWorkflowWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "保存编排模板及新修订", Request: FlowTemplateSaveRequest{}}, s.saveFlow)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/runs", Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "启动编排运行", Request: FlowRunStartRequest{}}, s.startFlow)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/runs/{run}", Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "获取编排运行详情"}, s.readFlow)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/runs/{run}/actions", Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "执行编排运行控制或检查点决定", Request: FlowRunActionRequest{}}, s.flowAction)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
 		Method: "POST", Pattern: p + "/runs/{run}/actions/retry",
 		Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 		Idempotent: true, Tag: "flow", OperationID: "retryWorkflowRun", Summary: "重试编排失败步骤并恢复依赖它的下游步骤（问题 30b）",
+		Request: FlowRunNamedActionRequest{},
 	}, func(w http.ResponseWriter, r *http.Request) {
 		s.flowNamedAction(w, r, "retry")
 	})
@@ -155,6 +233,7 @@ func (s *Service) RegisterFlows(m *http.ServeMux) {
 		Method: "POST", Pattern: p + "/runs/{run}/actions/resume",
 		Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 		Idempotent: true, Tag: "flow", OperationID: "resumeWorkflowRun", Summary: "从失败处续跑编排运行（保留已成功步骤，问题 30b）",
+		Request: FlowRunNamedActionRequest{},
 	}, func(w http.ResponseWriter, r *http.Request) {
 		s.flowNamedAction(w, r, "resume")
 	})
@@ -192,11 +271,7 @@ func (s *Service) saveFlow(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var in struct {
-		ID               string
-		ExpectedRevision int
-		Spec             flowSpec
-	}
+	var in FlowTemplateSaveRequest
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
@@ -375,12 +450,7 @@ func (s *Service) startFlow(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var in struct {
-		Template           string
-		Revision           int
-		Changes            map[string]string
-		ConfirmEnvironment string `json:"confirmEnvironment"`
-	}
+	var in FlowRunStartRequest
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
@@ -480,12 +550,7 @@ func (s *Service) readFlow(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, 200, map[string]any{"run": run[0], "steps": steps, "events": events})
 }
 func (s *Service) flowAction(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Action             string
-		Key                string
-		Reason             string
-		ConfirmEnvironment string `json:"confirmEnvironment"`
-	}
+	var in FlowRunActionRequest
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
@@ -493,11 +558,7 @@ func (s *Service) flowAction(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) flowNamedAction(w http.ResponseWriter, r *http.Request, action string) {
-	var in struct {
-		Key                string `json:"key"`
-		Reason             string `json:"reason"`
-		ConfirmEnvironment string `json:"confirmEnvironment"`
-	}
+	var in FlowRunNamedActionRequest
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
@@ -509,11 +570,11 @@ func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, acti
 	switch in.Action {
 	case "cancel", "retry", "resume", "approve", "reject":
 	default:
-		httpx.Fail(w, 422, "未知操作")
+		httpx.FailField(w, "action", "未知操作")
 		return
 	}
 	if !httpx.ChangeReason(in.Reason) {
-		httpx.Fail(w, 422, "需要操作依据")
+		httpx.FailField(w, "reason", "需要操作依据")
 		return
 	}
 	// Z4 #5.1: workflow checkpoints and actions all run at operator (实施) level.

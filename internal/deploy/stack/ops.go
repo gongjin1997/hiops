@@ -14,6 +14,7 @@ import (
 
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/runconfig"
+	"hiops/internal/httpx"
 	"hiops/internal/observe"
 )
 
@@ -180,24 +181,38 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, te
 	if strings.TrimSpace(templateID) == "" || !contract.ValidCloudComputeID(templateID) {
 		return contract.StackOpsConfig{}, contract.ModelError("部署模板标识无效")
 	}
-	if len(commands) > 64 || len(checks) > 64 {
-		return contract.StackOpsConfig{}, contract.ModelError("堆栈运维命令或状态检查数量超出上限")
+	if len(commands) > 64 {
+		var fe httpx.FieldErrors
+		fe.Add("commands", "堆栈运维命令或状态检查数量超出上限")
+		return contract.StackOpsConfig{}, fe.Err()
+	}
+	if len(checks) > 64 {
+		var fe httpx.FieldErrors
+		fe.Add("statusChecks", "堆栈运维命令或状态检查数量超出上限")
+		return contract.StackOpsConfig{}, fe.Err()
 	}
 	hasScripts := contract.ScriptTableExists(ctx, tx)
 	seenCmd := map[string]bool{}
 	cleanCmds := make([]contract.StackOpsCommand, 0, len(commands))
-	for _, cmd := range commands {
+	for i, cmd := range commands {
+		prefix := fmt.Sprintf("commands[%d]", i)
 		name := strings.TrimSpace(cmd.CommandName)
 		if name == "" || utf8.RuneCountInString(name) > 64 {
-			return contract.StackOpsConfig{}, contract.ModelError("堆栈运维命令名不能为空且不超过 64 个字符")
+			var fe httpx.FieldErrors
+			fe.Add(prefix+".commandName", "堆栈运维命令名不能为空且不超过 64 个字符")
+			return contract.StackOpsConfig{}, fe.Err()
 		}
 		if seenCmd[name] {
-			return contract.StackOpsConfig{}, contract.ModelError("同一模板版本内的堆栈运维命令名不能重复: " + name)
+			var fe httpx.FieldErrors
+			fe.Add(prefix+".commandName", "同一模板版本内的堆栈运维命令名不能重复: "+name)
+			return contract.StackOpsConfig{}, fe.Err()
 		}
 		seenCmd[name] = true
 		scriptID := strings.TrimSpace(cmd.ScriptID)
 		if scriptID == "" || len(scriptID) > 128 {
-			return contract.StackOpsConfig{}, contract.ModelError("命令[" + name + "]必须绑定脚本仓库中的已批准脚本")
+			var fe httpx.FieldErrors
+			fe.Add(prefix+".scriptId", "命令["+name+"]必须绑定脚本仓库中的已批准脚本")
+			return contract.StackOpsConfig{}, fe.Err()
 		}
 		scriptName := strings.TrimSpace(cmd.ScriptName)
 		if hasScripts {
@@ -206,10 +221,14 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, te
 				return contract.StackOpsConfig{}, err
 			}
 			if status == "missing" {
-				return contract.StackOpsConfig{}, contract.ModelError("命令[" + name + "]绑定的脚本不存在，请前往「运维作业 › 脚本仓库」新建并提交批准")
+				var fe httpx.FieldErrors
+				fe.Add(prefix+".scriptId", "命令["+name+"]绑定的脚本不存在，请前往「运维作业 › 脚本仓库」新建并提交批准")
+				return contract.StackOpsConfig{}, fe.Err()
 			}
 			if status != "approved" {
-				return contract.StackOpsConfig{}, contract.ModelError("命令[" + name + "]绑定的脚本未处于已批准状态(" + status + ")，请前往「运维作业 › 脚本仓库」提交并完成批准")
+				var fe httpx.FieldErrors
+				fe.Add(prefix+".scriptId", "命令["+name+"]绑定的脚本未处于已批准状态("+status+")，请前往「运维作业 › 脚本仓库」提交并完成批准")
+				return contract.StackOpsConfig{}, fe.Err()
 			}
 			if foundName != "" {
 				scriptName = foundName
@@ -220,17 +239,23 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, te
 			timeout = 300
 		}
 		if timeout > 86400 {
-			return contract.StackOpsConfig{}, contract.ModelError("命令[" + name + "]超时时间须在 1 至 86400 秒之间")
+			var fe httpx.FieldErrors
+			fe.Add(prefix+".timeoutSeconds", "命令["+name+"]超时时间须在 1 至 86400 秒之间")
+			return contract.StackOpsConfig{}, fe.Err()
 		}
 		execUser := strings.TrimSpace(cmd.ExecUser)
 		if execUser != "" && (!contract.SaltVariableRegex.MatchString(execUser) || len(execUser) > 32) {
-			return contract.StackOpsConfig{}, contract.ModelError("命令[" + name + "]执行账号格式无效")
+			var fe httpx.FieldErrors
+			fe.Add(prefix+".execUser", "命令["+name+"]执行账号格式无效")
+			return contract.StackOpsConfig{}, fe.Err()
 		}
 		mappings := map[string]string{}
 		for k, v := range cmd.ParamMappings {
 			k = strings.TrimSpace(k)
 			if k == "" || len(k) > 64 || strings.ContainsRune(v, '\x00') || len(v) > 2048 {
-				return contract.StackOpsConfig{}, contract.ModelError("命令[" + name + "]参数映射无效")
+				var fe httpx.FieldErrors
+				fe.Add(prefix+".paramMappings", "命令["+name+"]参数映射无效")
+				return contract.StackOpsConfig{}, fe.Err()
 			}
 			mappings[k] = v
 		}
@@ -253,13 +278,18 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, te
 
 	seenChk := map[string]bool{}
 	cleanChecks := make([]contract.StackOpsCheck, 0, len(checks))
-	for _, chk := range checks {
+	for i, chk := range checks {
+		prefix := fmt.Sprintf("statusChecks[%d]", i)
 		name := strings.TrimSpace(chk.Name)
 		if name == "" || utf8.RuneCountInString(name) > 64 {
-			return contract.StackOpsConfig{}, contract.ModelError("状态检查名称不能为空且不超过 64 个字符")
+			var fe httpx.FieldErrors
+			fe.Add(prefix+".name", "状态检查名称不能为空且不超过 64 个字符")
+			return contract.StackOpsConfig{}, fe.Err()
 		}
 		if seenChk[name] {
-			return contract.StackOpsConfig{}, contract.ModelError("同一模板版本内的状态检查名称不能重复: " + name)
+			var fe httpx.FieldErrors
+			fe.Add(prefix+".name", "同一模板版本内的状态检查名称不能重复: "+name)
+			return contract.StackOpsConfig{}, fe.Err()
 		}
 		seenChk[name] = true
 		timeout := chk.TimeoutSeconds
@@ -267,7 +297,9 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, te
 			timeout = 15
 		}
 		if timeout > 300 {
-			return contract.StackOpsConfig{}, contract.ModelError("状态检查[" + name + "]超时时间须在 1 至 300 秒之间")
+			var fe httpx.FieldErrors
+			fe.Add(prefix+".timeoutSeconds", "状态检查["+name+"]超时时间须在 1 至 300 秒之间")
+			return contract.StackOpsConfig{}, fe.Err()
 		}
 		def := observe.CheckDefinition{
 			ScopeType:            observe.ScopeStack,
@@ -282,7 +314,9 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, te
 			Status:               observe.CheckStatusActive,
 		}
 		if err := observe.NormalizeAndValidateCheck(&def, false); err != nil {
-			return contract.StackOpsConfig{}, contract.ModelError(fmt.Sprintf("状态检查[%s]配置无效: %s", name, err.Error()))
+			var fe httpx.FieldErrors
+			fe.Add(prefix+".config", fmt.Sprintf("状态检查[%s]配置无效: %s", name, err.Error()))
+			return contract.StackOpsConfig{}, fe.Err()
 		}
 		id := strings.TrimSpace(chk.ID)
 		if id == "" {

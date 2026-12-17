@@ -129,19 +129,40 @@ type CatalogScanner interface {
 	Scan(dest ...any) error
 }
 
+// ReleaseNodeCreateRequest is the request payload for POST /environments/{project}/nodes (G01).
+type ReleaseNodeCreateRequest struct {
+	Name        string `json:"name" label:"节点名称" required:"true" minLength:"1" maxLength:"128"`
+	Environment string `json:"environment" label:"所属部署环境" required:"true" minLength:"1" maxLength:"64"`
+	Address     string `json:"address" label:"节点地址" required:"true" minLength:"1" maxLength:"512"`
+}
+
+// ReleaseConfigCreateRequest is the request payload for POST /environments/{project}/configs (G01).
+type ReleaseConfigCreateRequest struct {
+	Name        string  `json:"name" label:"配置名称" required:"true" minLength:"1" maxLength:"128"`
+	Environment string  `json:"environment" label:"所属部署环境" required:"true" minLength:"1" maxLength:"64"`
+	Application string  `json:"application,omitempty" label:"绑定应用标识" maxLength:"64" pattern:"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"`
+	Content     *string `json:"content" label:"配置内容" required:"true" maxLength:"1048576"`
+}
+
+// ReleaseConfigUpdateRequest is the request payload for PUT /environments/{project}/configs/{config} (G01).
+type ReleaseConfigUpdateRequest struct {
+	ExpectedVersion int     `json:"expectedVersion" label:"当前期望修订号" required:"true" minimum:"1"`
+	Content         *string `json:"content" label:"配置内容" required:"true" maxLength:"1048576"`
+}
+
 func (s *Service) RegisterCatalog(mux *http.ServeMux) {
 	const base = "/environments/{project}"
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: base + "/nodes", Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.catalogListNodes)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: base + "/nodes", Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.catalogCreateNode)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: base + "/nodes/{node}/offline", Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.catalogOfflineNode)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: base + "/nodes/{node}/rotate", Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.catalogRotateNode)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: base + "/configs", Permission: perm.PermConfigFileRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.catalogListConfigs)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: base + "/configs", Permission: perm.PermConfigFileWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.catalogCreateConfig)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: base + "/configs/{config}", Permission: perm.PermConfigFileWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.catalogUpdateConfig)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: base + "/configs/{config}/versions", Permission: perm.PermConfigFileRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.catalogConfigHistory)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: base + "/artifacts", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.catalogListArtifacts)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: base + "/artifacts", Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.catalogUploadArtifact)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: base + "/artifacts/{artifact}/download", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.catalogDownloadArtifact)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: base + "/nodes", Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询环境执行节点列表"}, s.catalogListNodes)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: base + "/nodes", Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "登记环境执行节点", Request: ReleaseNodeCreateRequest{}}, s.catalogCreateNode)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: base + "/nodes/{node}/offline", Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "停用环境执行节点"}, s.catalogOfflineNode)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: base + "/nodes/{node}/rotate", Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "轮换执行节点访问密钥"}, s.catalogRotateNode)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: base + "/configs", Permission: perm.PermConfigFileRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询发布配置文件列表"}, s.catalogListConfigs)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: base + "/configs", Permission: perm.PermConfigFileWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "新建发布配置文件", Request: ReleaseConfigCreateRequest{}}, s.catalogCreateConfig)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: base + "/configs/{config}", Permission: perm.PermConfigFileWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "更新发布配置文件并生成新修订", Request: ReleaseConfigUpdateRequest{}}, s.catalogUpdateConfig)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: base + "/configs/{config}/versions", Permission: perm.PermConfigFileRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询发布配置文件修订历史"}, s.catalogConfigHistory)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: base + "/artifacts", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询发布制品列表"}, s.catalogListArtifacts)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: base + "/artifacts", Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "上传发布软件制品"}, s.catalogUploadArtifact)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: base + "/artifacts/{artifact}/download", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "下载发布软件制品"}, s.catalogDownloadArtifact)
 }
 
 const CatalogNodeColumns = "id, project_id, name, environment, address, last_seen, disabled_at"
@@ -234,7 +255,7 @@ func (s *Service) catalogCreateNode(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var input struct{ Name, Environment, Address string }
+	var input ReleaseNodeCreateRequest
 	if !httpx.Decode(w, r, &input) {
 		return
 	}
@@ -474,11 +495,7 @@ func (s *Service) catalogCreateConfig(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var input struct {
-		Name, Environment string
-		Application       string `json:"application"`
-		Content           *string
-	}
+	var input ReleaseConfigCreateRequest
 	if !httpx.DecodeLimit(w, r, &input, 6*maxConfigurationBytes+4096) {
 		return
 	}
@@ -559,10 +576,7 @@ func (s *Service) catalogUpdateConfig(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var input struct {
-		ExpectedVersion int     `json:"expectedVersion"`
-		Content         *string `json:"content"`
-	}
+	var input ReleaseConfigUpdateRequest
 	if !httpx.DecodeLimit(w, r, &input, 6*maxConfigurationBytes+4096) {
 		return
 	}

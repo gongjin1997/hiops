@@ -2,11 +2,20 @@ package api_test
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
+	"unicode"
 
+	"hiops/internal/app"
 	deployapi "hiops/internal/deploy/api"
 	"hiops/internal/execution"
+	"hiops/internal/httpx"
+	"hiops/internal/openapi"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -129,4 +138,197 @@ func TestDeployAPIV1TemplatesReadOnlySaveAsRunGroupAndStacksPostgres(t *testing.
 	if len(logs.Events) == 0 {
 		t.Fatalf("expected execution kernel events in stack logs")
 	}
+}
+
+func deployHasHan(s string) bool {
+	for _, r := range s {
+		if unicode.Is(unicode.Han, r) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestDeployG01OpenAPIContractsAndTitles(t *testing.T) {
+	doc, specs := app.CollectOpenAPIWithSpecs()
+	match := func(spec httpx.RouteSpec) bool {
+		return strings.Contains(spec.Pattern, "/deploy/")
+	}
+
+	var matched []httpx.RouteSpec
+	for _, spec := range specs {
+		if match(spec) {
+			matched = append(matched, spec)
+		}
+	}
+	if len(matched) == 0 {
+		t.Fatal("expected deploy routes to be registered")
+	}
+
+	if problems := openapi.ValidateDomainWriteContracts(specs, doc, match); len(problems) > 0 {
+		t.Fatalf("deploy write contract problems:\n%s", strings.Join(problems, "\n"))
+	}
+
+	wantWrite := map[string]struct {
+		schema   string
+		required bool
+	}{
+		"POST /environments/{project}/deploy/templates":                    {schema: "DeployTemplateCreateRequest", required: true},
+		"PUT /environments/{project}/deploy/templates/{id}":                {schema: "DeployTemplateUpdateRequest", required: true},
+		"POST /environments/{project}/deploy/templates/{id}/versions":      {schema: "DeployTemplateVersionCreateRequest", required: true},
+		"POST /environments/{project}/deploy/templates/{id}/save-as":       {schema: "DeployTemplateSaveAsRequest", required: false},
+		"POST /environments/{project}/deploy/templates/import":             {schema: "DeployTemplateImportRequest", required: true},
+		"POST /environments/{project}/deploy/run-groups":                   {schema: "DeployRunGroupCreateRequest", required: true},
+		"POST /environments/{project}/deploy/run-groups/{id}/execute":      {schema: "DeployRunGroupExecuteRequest", required: false},
+		"POST /environments/{project}/deploy/stacks":                       {schema: "DeployStackCreateRequest", required: true},
+		"POST /environments/{project}/deploy/stacks/{id}/actions/{action}": {schema: "DeployStackActionRequest", required: false},
+	}
+
+	for _, spec := range matched {
+		key := spec.Method + " " + spec.Pattern
+		item, ok := doc.Paths[spec.Pattern]
+		if !ok {
+			t.Fatalf("missing OpenAPI path %s", spec.Pattern)
+		}
+		op, ok := item[strings.ToLower(spec.Method)].(map[string]any)
+		if !ok {
+			t.Fatalf("missing OpenAPI operation %s", key)
+		}
+		summary, _ := op["summary"].(string)
+		if strings.TrimSpace(summary) == "" || summary == key || !deployHasHan(summary) {
+			t.Fatalf("%s missing Chinese summary: %q", key, summary)
+		}
+		if want, ok := wantWrite[key]; ok {
+			rb, _ := op["requestBody"].(map[string]any)
+			req, _ := rb["required"].(bool)
+			if req != want.required {
+				t.Fatalf("%s requestBody.required = %v, want %v", key, req, want.required)
+			}
+			content, _ := rb["content"].(map[string]any)
+			appJSON, _ := content["application/json"].(map[string]any)
+			schema, _ := appJSON["schema"].(map[string]any)
+			if schema["$ref"] != "#/components/schemas/"+want.schema {
+				t.Fatalf("%s request schema = %#v, want %s", key, schema, want.schema)
+			}
+		}
+	}
+
+	for name := range doc.Components.Schemas {
+		if strings.HasPrefix(name, "ApiDeploy") || strings.HasPrefix(name, "ApiTemplate") || strings.HasPrefix(name, "ApiComponent") || strings.HasPrefix(name, "ApiRunGroup") {
+			t.Fatalf("unexpected duplicate prefixed schema %q", name)
+		}
+	}
+	if typos := openapi.CheckISS24Typos(doc); len(typos) > 0 {
+		t.Fatalf("ISS-24 typos found: %v", typos)
+	}
+}
+
+func TestDeployG01DecodeSemanticsAndG05FieldErrorsOffline(t *testing.T) {
+	mux := http.NewServeMux()
+	sentinel := errors.New("synthetic-envdb-stop")
+	svc := deployapi.NewService(deployapi.Options{
+		Routes: httpx.NewRouteRegistry("", nil),
+		ProjectAuth: func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool) {
+			return httpx.Actor{ID: "synthetic-op", Username: "op"}, true
+		},
+		OpenEnvDB: func(ctx context.Context, envID string) (*sql.DB, string, error) {
+			return nil, "", sentinel
+		},
+	})
+	svc.RegisterRoutes(mux)
+
+	t.Run("createTemplateEmptyNameReturns422FieldError", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/environments/main/deploy/templates", strings.NewReader(`{"name":"  ","steps":[]}`))
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		if w.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("got %d, want 422: %s", w.Code, w.Body.String())
+		}
+		var env apiErrorEnvelope
+		if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil {
+			t.Fatal(err)
+		}
+		if env.Error.Code != httpx.ErrCodeValidationFailed || !hasFieldError(env.Error.Details.Fields, "name") {
+			t.Fatalf("unexpected 422 payload: %+v", env)
+		}
+	})
+
+	t.Run("createTemplateMalformedJSONReturns400", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/environments/main/deploy/templates", strings.NewReader("{"))
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("got %d, want 400: %s", w.Code, w.Body.String())
+		}
+	})
+
+	t.Run("importTemplateMissingPayloadReturns400", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/environments/main/deploy/templates/import", strings.NewReader(`{"formatVersion":2}`))
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("got %d, want 400: %s", w.Code, w.Body.String())
+		}
+	})
+
+	t.Run("importTemplateInvalidParamReturns422FieldError", func(t *testing.T) {
+		body := `{"formatVersion":2,"template":{"name":"imp-1","parameters":[{"key":"flag","type":"bool","defaultValue":"not-a-bool"}],"steps":[]}}`
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/environments/main/deploy/templates/import", strings.NewReader(body))
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		if w.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("got %d, want 422: %s", w.Code, w.Body.String())
+		}
+		var env apiErrorEnvelope
+		if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil {
+			t.Fatal(err)
+		}
+		if env.Error.Code != httpx.ErrCodeValidationFailed || !hasFieldError(env.Error.Details.Fields, "parameters[0].defaultValue") {
+			t.Fatalf("unexpected import 422 payload: %+v", env)
+		}
+	})
+
+	t.Run("createRunGroupEmptyReturns422FieldErrors", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/environments/main/deploy/run-groups", strings.NewReader(`{"name":"","members":[]}`))
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		if w.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("got %d, want 422: %s", w.Code, w.Body.String())
+		}
+		var env apiErrorEnvelope
+		if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil {
+			t.Fatal(err)
+		}
+		if env.Error.Code != httpx.ErrCodeValidationFailed || !hasFieldError(env.Error.Details.Fields, "name") || !hasFieldError(env.Error.Details.Fields, "members") {
+			t.Fatalf("unexpected run-group 422 payload: %+v", env)
+		}
+	})
+
+	t.Run("createRunGroupMalformedJSONReturns400", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/environments/main/deploy/run-groups", strings.NewReader("{"))
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("got %d, want 400: %s", w.Code, w.Body.String())
+		}
+	})
+
+	t.Run("exportedRequestStructsDecodeExpectedFields", func(t *testing.T) {
+		var saveAs deployapi.DeployTemplateSaveAsRequest
+		if err := json.Unmarshal([]byte(`{"name":"copy","version":"1.0.1","description":"desc"}`), &saveAs); err != nil || saveAs.Name != "copy" || saveAs.Version != "1.0.1" {
+			t.Fatalf("saveAs decode failed: %+v err=%v", saveAs, err)
+		}
+		var ver deployapi.DeployTemplateVersionCreateRequest
+		if err := json.Unmarshal([]byte(`{"version":"2.0.0","name":"tpl","description":"d"}`), &ver); err != nil || ver.Version != "2.0.0" {
+			t.Fatalf("version create decode failed: %+v err=%v", ver, err)
+		}
+		var rgExec deployapi.DeployRunGroupExecuteRequest
+		if err := json.Unmarshal([]byte(`{"name":"st","serviceName":"svc","parameters":{"k":"v"},"confirmEnvironment":"prod"}`), &rgExec); err != nil || rgExec.ConfirmEnvironment != "prod" || string(rgExec.Parameters["k"]) != `"v"` {
+			t.Fatalf("run-group execute decode failed: %+v err=%v", rgExec, err)
+		}
+		var act deployapi.DeployStackActionRequest
+		if err := json.Unmarshal([]byte(`{"confirmEnvironment":"prod"}`), &act); err != nil || act.ConfirmEnvironment != "prod" {
+			t.Fatalf("stack action decode failed: %+v err=%v", act, err)
+		}
+	})
 }

@@ -52,16 +52,19 @@ CREATE TABLE IF NOT EXISTS schedule_occurrences (
 CREATE INDEX IF NOT EXISTS schedule_occurrences_history ON schedule_occurrences(project_id,schedule_id,created_at DESC,id DESC);
 `
 
-type scheduleInput struct {
-	Name         string                     `json:"name"`
-	TemplateID   string                     `json:"templateId"`
-	Revision     int                        `json:"revision"`
-	Kind         string                     `json:"kind"`
-	Timezone     string                     `json:"timezone"`
-	LocalStart   string                     `json:"localStart"`
-	MissedPolicy string                     `json:"missedPolicy"`
-	Bindings     map[string]scheduleBinding `json:"bindings"`
+// FlowScheduleCreateRequest is the request payload for POST /environments/{project}/schedules (G01).
+type FlowScheduleCreateRequest struct {
+	Name         string                         `json:"name" label:"定时任务名称" required:"true" minLength:"1" maxLength:"150"`
+	TemplateID   string                         `json:"templateId" label:"编排模板编号" required:"true" minLength:"1" maxLength:"128"`
+	Revision     int                            `json:"revision" label:"编排模板修订号" required:"true" minimum:"1"`
+	Kind         string                         `json:"kind" label:"调度频率类型" required:"true" enum:"once,daily,weekly"`
+	Timezone     string                         `json:"timezone" label:"IANA 时区" required:"true" minLength:"1" maxLength:"100" desc:"明确 IANA 时区名称，例如 Asia/Shanghai，不能为 Local"`
+	LocalStart   string                         `json:"localStart" label:"首次当地执行时间" required:"true" pattern:"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$" desc:"精确到分钟的当地时间，格式 YYYY-MM-DDTHH:MM"`
+	MissedPolicy string                         `json:"missedPolicy" label:"错过触发处理策略" required:"true" enum:"skip,latest"`
+	Bindings     map[string]FlowScheduleBinding `json:"bindings" label:"部署步骤参数覆盖绑定" desc:"按部署步骤标识覆盖制品、配置版本或目标节点，可选"`
 }
+
+type scheduleInput = FlowScheduleCreateRequest
 
 type ScheduleRecord struct {
 	scheduleInput
@@ -94,13 +97,13 @@ type scheduleOccurrence struct {
 
 func (s *Service) RegisterSchedules(m *http.ServeMux) {
 	path := "/environments/{project}/schedules"
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: path, Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listSchedules)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: path, Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.createSchedule)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: path + "/{schedule}", Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.getSchedule)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: path + "/{schedule}/pause", Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.pauseSchedule)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: path + "/{schedule}/resume", Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.resumeSchedule)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: path + "/{schedule}/runs", Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.manuallyRunSchedule)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: path + "/{schedule}/runs/{occurrence}/replay", Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.replaySchedule)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: path, Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询定时任务列表"}, s.listSchedules)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: path, Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "创建编排定时任务", Request: FlowScheduleCreateRequest{}}, s.createSchedule)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: path + "/{schedule}", Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "获取定时任务详情与触发记录"}, s.getSchedule)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: path + "/{schedule}/pause", Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "暂停定时任务"}, s.pauseSchedule)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: path + "/{schedule}/resume", Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "恢复定时任务"}, s.resumeSchedule)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: path + "/{schedule}/runs", Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "手动触发一次定时任务"}, s.manuallyRunSchedule)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: path + "/{schedule}/runs/{occurrence}/replay", Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "重放被阻塞的定时任务触发记录"}, s.replaySchedule)
 }
 
 const scheduleFields = `s.id,s.project_id,s.owner_id,s.name,s.template_id,t.name,s.revision,s.kind,s.timezone,s.local_start,s.missed_policy,
