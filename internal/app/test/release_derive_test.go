@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"hiops/internal/release"
+
 	_ "github.com/lib/pq"
 )
 
@@ -131,5 +133,51 @@ func TestReleaseRetrySkipsBlockedNodesPostgres(t *testing.T) {
 	var conflict *releaseError
 	if !errors.As(err, &conflict) || conflict.Status != 409 || !strings.Contains(conflict.Message, "node two（节点已有更新的同应用发布）") {
 		t.Fatalf("expected a conflict that names the blocked nodes, got %v", err)
+	}
+}
+
+// TestReleaseTargetsNameRejectedNodesPostgres checks that a release naming nodes that cannot
+// take part reports each node and why, instead of one generic rejection.
+func TestReleaseTargetsNameRejectedNodesPostgres(t *testing.T) {
+	dsn := os.Getenv("HIOPS_TEST_RELEASE_DSN")
+	if dsn == "" {
+		t.Skip("HIOPS_TEST_RELEASE_DSN not set")
+	}
+	db := freshIntegrationDB(t, dsn)
+	ctx := context.Background()
+	s, err := New(ctx, db, Options{AdminPassword: "release-fixture-password", EnvironmentDSN: dsn})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := db.ExecContext(ctx, `INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES
+ ('t-ok','main','good node','staging','fixture',$1),('t-dev','main','dev node','development','fixture',$2),('t-off','main','off node','staging','fixture',$3)`,
+		releaseHash([]byte("t1")), releaseHash([]byte("t2")), releaseHash([]byte("t3"))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE node_agents SET disabled_at=clock_timestamp() WHERE id='t-off'`); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	targets, err := release.ReadReleaseTargets(ctx, tx, "main", "staging", []string{"t-ok"})
+	if err != nil || len(targets) != 1 || targets[0].Name != "good node" {
+		t.Fatalf("valid node rejected: %+v %v", targets, err)
+	}
+	_, err = release.ReadReleaseTargets(ctx, tx, "main", "staging", []string{"t-ok", "t-dev", "t-off", "t-missing"})
+	var rejected *releaseError
+	if !errors.As(err, &rejected) || rejected.Status != 400 {
+		t.Fatalf("expected a 400 rejection, got %v", err)
+	}
+	for _, want := range []string{"dev node（属于 development 环境）", "off node（已停用）", "t-missing（节点不存在）"} {
+		if !strings.Contains(rejected.Message, want) {
+			t.Errorf("rejection %q does not mention %q", rejected.Message, want)
+		}
+	}
+	if strings.Contains(rejected.Message, "good node") {
+		t.Errorf("rejection names a valid node: %q", rejected.Message)
 	}
 }

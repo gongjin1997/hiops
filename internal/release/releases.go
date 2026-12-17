@@ -18,7 +18,9 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -421,19 +423,36 @@ func NormalizeReleaseInput(input *ReleaseInput) error {
 	input.Name = strings.TrimSpace(input.Name)
 	input.Application = strings.TrimSpace(input.Application)
 	input.Environment = strings.TrimSpace(input.Environment)
-	if !ValidReleaseText(input.Name, 160) || !ApplicationSlug.MatchString(input.Application) || !ValidReleaseEnvironment(input.Environment) {
-		return &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "请提供发布名称、有效的应用标识和环境"}
+	input.ArtifactID = strings.TrimSpace(input.ArtifactID)
+	input.ConfigVersionID = strings.TrimSpace(input.ConfigVersionID)
+	switch {
+	case !ValidReleaseText(input.Name, 160):
+		return &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "请填写发布名称（不超过 160 字节，不含控制字符）"}
+	case !ApplicationSlug.MatchString(input.Application):
+		return &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "应用标识须以字母或数字开头，只含字母、数字、下划线和短横线，最长 64 个字符"}
+	case !ValidReleaseEnvironment(input.Environment):
+		return &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "请选择有效的部署目标环境"}
+	case !ValidReleaseText(input.ArtifactID, 128):
+		return &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "请选择要发布的制品"}
+	case !ValidReleaseText(input.ConfigVersionID, 128):
+		return &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "请选择配置版本"}
 	}
-	if !ValidReleaseText(input.ArtifactID, 128) || !ValidReleaseText(input.ConfigVersionID, 128) {
-		return &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "请指定制品和配置版本"}
+	// Blank entries and repeated nodes are dropped rather than rejected: selecting a node twice
+	// means the same thing as selecting it once.
+	nodes := make([]string, 0, len(input.NodeIDs))
+	for _, id := range input.NodeIDs {
+		if id = strings.TrimSpace(id); id != "" {
+			nodes = append(nodes, id)
+		}
 	}
+	sort.Strings(nodes)
+	input.NodeIDs = slices.Compact(nodes)
 	if len(input.NodeIDs) == 0 || len(input.NodeIDs) > MaxReleaseNodes {
-		return &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "请选择 1 至 100 个节点"}
+		return &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "请选择 1 至 " + strconv.Itoa(MaxReleaseNodes) + " 个节点"}
 	}
-	sort.Strings(input.NodeIDs)
-	for i, id := range input.NodeIDs {
-		if !ValidReleaseText(id, 128) || i > 0 && id == input.NodeIDs[i-1] {
-			return &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "节点标识无效或重复"}
+	for _, id := range input.NodeIDs {
+		if !ValidReleaseText(id, 128) {
+			return &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "节点标识无效：" + id}
 		}
 	}
 	return nil
@@ -562,18 +581,60 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 	return x, nil
 }
 
+// ReadReleaseTargets resolves the selected nodes in one query and, when some cannot take part,
+// names each of them with the reason instead of a single generic rejection.
 func ReadReleaseTargets(ctx context.Context, tx *sql.Tx, project, environment string, ids []string) ([]ReleaseTarget, error) {
-	targets := make([]ReleaseTarget, 0, len(ids))
-	for _, id := range ids {
-		target := ReleaseTarget{ID: id}
-		err := tx.QueryRowContext(ctx, `SELECT name FROM node_agents WHERE project_id=$1 AND id=$2 AND environment=$3 AND disabled_at IS NULL AND retired_at IS NULL AND NOT EXISTS(SELECT 1 FROM cmdb_inventory_assets a WHERE a.project_id=$1 AND a.node_id=$2 AND a.retired_at IS NOT NULL)`, project, id, environment).Scan(&target.Name)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "所选节点必须属于当前环境和部署目标"}
-		}
-		if err != nil {
+	rows, err := tx.QueryContext(ctx, `SELECT n.id,n.name,n.environment,n.disabled_at IS NOT NULL,n.retired_at IS NOT NULL,
+ EXISTS(SELECT 1 FROM cmdb_inventory_assets a WHERE a.project_id=$1 AND a.node_id=n.id AND a.retired_at IS NOT NULL)
+ FROM node_agents n WHERE n.project_id=$1 AND n.id=ANY($2)`, project, pq.Array(ids))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	type nodeState struct {
+		name, environment               string
+		disabled, retired, assetRetired bool
+	}
+	found := make(map[string]nodeState, len(ids))
+	for rows.Next() {
+		var id string
+		var st nodeState
+		if err := rows.Scan(&id, &st.name, &st.environment, &st.disabled, &st.retired, &st.assetRetired); err != nil {
 			return nil, err
 		}
-		targets = append(targets, target)
+		found[id] = st
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	targets := make([]ReleaseTarget, 0, len(ids))
+	var problems []string
+	for _, id := range ids {
+		st, ok := found[id]
+		reason := ""
+		switch {
+		case !ok:
+			problems = append(problems, id+"（节点不存在）")
+			continue
+		case st.environment != environment:
+			reason = "属于 " + st.environment + " 环境"
+		case st.disabled:
+			reason = "已停用"
+		case st.retired || st.assetRetired:
+			reason = "已退役"
+		}
+		if reason != "" {
+			problems = append(problems, st.name+"（"+reason+"）")
+			continue
+		}
+		targets = append(targets, ReleaseTarget{ID: id, Name: st.name})
+	}
+	if len(problems) > 0 {
+		const shown = 10
+		if len(problems) > shown {
+			problems = append(problems[:shown], "等 "+strconv.Itoa(len(problems))+" 个节点")
+		}
+		return nil, &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "以下节点不能参与本次发布：" + strings.Join(problems, "、")}
 	}
 	return targets, nil
 }
