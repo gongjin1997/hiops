@@ -3,8 +3,6 @@ import { useLocation, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { App, Button, Form, Input, Select } from "antd";
 import { msg } from "@/i18n";
-import { Notice } from "@/components/Notice/Notice";
-import { FormModal } from "@/components/Overlay/Forms";
 import { loginUrl } from "@/lib/auth";
 import { envApi } from "@/lib/env";
 import { api } from "@/lib/request/client";
@@ -14,6 +12,7 @@ import { loadTreePages } from "../treePages";
 import { createdId, currentRows, currentTarget, requestBody, trim, type NodeInput, type Target } from "./create";
 import { fields, problemFor, type Problem } from "./feedback";
 import L from "./messages.json";
+import { FormModal, Notice } from "@/foundation";
 
 const B = msg.assets.topology.business;
 type Props = {

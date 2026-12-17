@@ -1,11 +1,5 @@
 import { useState } from "react";
-import { Button, Modal } from "antd";
-import { DataTable, type Column } from "@/components/DataTable/DataTable";
-import { Mono } from "@/components/Display/Display";
-import { HStack, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { ErrorState } from "@/components/States/States";
-import { SearchInput } from "@/components/Toolbar/Toolbar";
+import { Button, Modal, Flex } from "antd";
 import { msg } from "@/i18n";
 import type { DeployTemplate } from "../api";
 import { VersionSelect } from "../versions/VersionControls";
@@ -14,6 +8,7 @@ import { selectable, useCandidates } from "./candidates";
 import type { DraftMember } from "./draft";
 import M from "./messages.json";
 import s from "./memberTemplates.module.css";
+import { DataTable, ErrorState, Mono, Notice, SearchInput, type Column } from "@/foundation";
 
 interface Props {
   env: string;
@@ -56,7 +51,7 @@ export function MemberPicker({ env, member, cancel, confirm }: Props) {
   };
   const columns: Column<DeployTemplate>[] = [
     { key: "name", title: msg.apps.templates.cols.name, render: (_, t) => <span title={t.name}>{t.name}</span> },
-    { key: "version", title: M.current, width: 156, priority: 1, render: (_, t) => <Mono>{t.version}</Mono> },
+    { key: "version", title: M.current, width: 156, render: (_, t) => <Mono>{t.version}</Mono> },
     { key: "ops", width: 100, title: msg.apps.templates.cols.actions, render: (_, t) =>
       <Button size="small" disabled={!selectable(t) || query.isFetching} onClick={() => choose(t)}
         title={selectable(t) ? undefined : M.unavailable} aria-pressed={visible === t}>
@@ -67,17 +62,17 @@ export function MemberPicker({ env, member, cancel, confirm }: Props) {
   return <Modal open title={M.title} width={744} centered onCancel={cancel} cancelText={msg.common.cancel}
     okText={M.apply} okButtonProps={{ disabled: !ready }}
     onOk={() => { if (ready) confirm(detail.data); }}>
-    <VStack gap={12}>
-      <HStack justify="between">
+    <Flex vertical gap={12}>
+      <Flex gap={8} wrap align="center" justify="space-between">
         <SearchInput value={q} onChange={reset} placeholder={M.search} />
         <Button onClick={() => void query.refetch()} loading={query.isFetching}>
           {msg.common.refresh}
         </Button>
-      </HStack>
+      </Flex>
       {data && data.total === undefined && <Notice action={page > 1 &&
         <Button size="small" onClick={() => reset(q)}>{M.first}</Button>}>{M.limited}</Notice>}
       <div className={s.list}>
-        <DataTable key={JSON.stringify([page, pageSize, q])} columns={columns} rowKey={t => t.id}
+        <DataTable variant="inset" key={JSON.stringify([page, pageSize, q])} columns={columns} rowKey={t => t.id}
           query={query} data={data?.items} page={page} pageSize={pageSize} total={data?.total}
           noFoot={data?.total === undefined} density="compact"
           onPageChange={(p, size) => { setPage(p); setPageSize(size); }}
@@ -96,6 +91,6 @@ export function MemberPicker({ env, member, cancel, confirm }: Props) {
         </div>}
       {row && versions.error && <ErrorState error={versions.error} onRetry={() => void versions.refetch()} />}
       {eligible && detail.error && <ErrorState error={detail.error} onRetry={() => void detail.refetch()} />}
-    </VStack>
+    </Flex>
   </Modal>;
 }

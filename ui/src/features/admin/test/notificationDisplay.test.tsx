@@ -3,7 +3,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import { notify as N } from "../integrationMessages.json";
@@ -13,6 +12,7 @@ import {
   testSummary, validAddress, type Channel, type ChannelKind, type ChannelList, type Draft,
 } from "../notifications";
 import { Component } from "../routes";
+import { ConfirmProvider } from "@/foundation";
 
 const kinds: ChannelKind[] = ["webhook", "wecom", "dingtalk", "feishu"];
 const robots = ["wecom", "dingtalk", "feishu"] as const;

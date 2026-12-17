@@ -1,13 +1,7 @@
 // 环境详情 · 镜像仓库、对象存储与数据库连接分区（DESIGN.md 7.7、F09、D26）。
 import { useEffect, useState } from "react";
-import { Button, Collapse, Form, Input, Select, Switch } from "antd";
+import { Button, Collapse, Form, Input, Select, Switch, Tag } from "antd";
 import { msg } from "@/i18n";
-import { Time } from "@/components/Display/Display";
-import { Descriptions } from "@/components/Info/Info";
-import { Notice } from "@/components/Notice/Notice";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { FormActions } from "@/components/Overlay/Forms";
-import { StatusDot, Tag } from "@/components/Status/Status";
 import { usePermissions } from "@/lib/auth";
 import { errorText, useAction } from "@/lib/query/action";
 import {
@@ -20,6 +14,7 @@ import {
 } from "../api";
 import { integrationTone } from "../util";
 import s from "../admin.module.css";
+import { DescriptionList, FormActions, Notice, SectionTitle, StatusDot, Time, useConfirm } from "@/foundation";
 
 const R = msg.admin.env.registry;
 const ST = msg.admin.env.storage;
@@ -86,15 +81,14 @@ export function EnvRegistrySection({ envId }: { envId: string }) {
 
   return (
     <div className={s.section}>
-      <div className={s.sectionHead}>
-        <h3 className={s.sectionTitle}>{R.title}</h3>
+      <SectionTitle extra={<>
         {reg.data && (
           <div className={s.inlineRow}>
-            <Tag outline>{C.sourceTag(R.sourceLabel, C.sourceLabels[reg.data.source] ?? reg.data.source)}</Tag>
+            <Tag variant="outlined">{C.sourceTag(R.sourceLabel, C.sourceLabels[reg.data.source] ?? reg.data.source)}</Tag>
             {reg.data.hasCredentials && <Tag>{C.configured}</Tag>}
           </div>
         )}
-      </div>
+      </>}>{R.title}</SectionTitle>
       {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
       <Form
         form={form}
@@ -221,17 +215,16 @@ export function EnvStorageSection({ envId }: { envId: string }) {
 
   return (
     <div className={s.section}>
-      <div className={s.sectionHead}>
-        <h3 className={s.sectionTitle}>{ST.title}</h3>
+      <SectionTitle extra={<>
         {data && (
           <div className={s.inlineRow}>
             <StatusDot tone={integrationTone(data.status)}>{C.statusLabels[data.status] ?? data.statusLabel}</StatusDot>
-            <Tag outline>{C.sourceLabels[data.source] ?? data.source}</Tag>
+            <Tag variant="outlined">{C.sourceLabels[data.source] ?? data.source}</Tag>
           </div>
         )}
-      </div>
+      </>}>{ST.title}</SectionTitle>
       {data && (
-        <Descriptions
+        <DescriptionList
           columns={3}
           items={[
             { label: C.lastTestedAt, value: <Time value={data.lastTestedAt} /> },

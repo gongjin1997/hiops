@@ -1,11 +1,8 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
-import { App, Button, Form, Input } from "antd";
+import { App, Button, Form, Input, Flex } from "antd";
 import { Upload } from "lucide-react";
-import { HStack, Sub, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { FormModal } from "@/components/Overlay/Forms";
 import { authKeys, loginUrl, type Me, type Navigation } from "@/lib/auth";
 import { envKeys, type Environment } from "@/lib/env";
 import { isApiError } from "@/lib/request/errors";
@@ -14,6 +11,7 @@ import { createVersion, product, useAppId, useIntent, validVersion, versionHref,
 import V from "../messages.json";
 import { parseTemplate, type Imported } from "./parse";
 import L from "./messages.json";
+import { FileButton, FormModal, Hint, Notice } from "@/foundation";
 
 type Props = {
   env: string; record: DeployTemplate; list: ReturnType<typeof useVersions>;
@@ -43,7 +41,6 @@ function ImportAction({ env, record, list, dirty, disabled, reload, actor, app }
   const [locked, setLocked] = useState(false);
   const [saving, setSaving] = useState(false);
   const [reading, setReading] = useState(false);
-  const input = useRef<HTMLInputElement>(null);
   const sequence = useRef(0);
   const busy = useRef(false);
   const { id, name, revision, version: baseVersion } = record;
@@ -140,21 +137,20 @@ function ImportAction({ env, record, list, dirty, disabled, reload, actor, app }
     }
   }
 
-  return <HStack>
+  return <Flex gap={8} wrap align="center">
     <Button icon={<Upload size={15} />} disabled={disabled || dirty || !!list.error || list.isFetching}
       onClick={() => setOpen(true)}>{L.title}</Button>
-    {dirty && <Sub>{L.dirty}</Sub>}
+    {dirty && <Hint>{L.dirty}</Hint>}
     {open && <FormModal open title={L.title} onClose={close} readOnly={locked} submitting={saving}
       submitText={L.submit} onSubmit={() => void submit()}>
-      <VStack gap={12}>
+      <Flex vertical gap={12}>
         <Notice>{L.info}</Notice>
-        <HStack>{L.target} <strong>{name}</strong>{L.from} <strong>{baseVersion}</strong></HStack>
-        <input hidden type="file" aria-label={L.file} accept=".json,application/json" ref={input} disabled={saving || locked}
-          onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; void choose(f); }} />
-        <HStack>
-          <Button disabled={saving || locked} loading={reading} onClick={() => input.current?.click()}>{file ? L.change : L.pick}</Button>
-          {file && <Sub>{L.summary.replace("{steps}", String(file.steps.length)).replace("{params}", String(file.parameters.length))}</Sub>}
-        </HStack>
+        <Flex gap={8} wrap align="center">{L.target} <strong>{name}</strong>{L.from} <strong>{baseVersion}</strong></Flex>
+        <Flex gap={8} wrap align="center">
+          <FileButton inputLabel={L.file} accept=".json,application/json" disabled={saving || locked} loading={reading}
+            onPick={f => void choose(f)}>{file ? L.change : L.pick}</FileButton>
+          {file && <Hint>{L.summary.replace("{steps}", String(file.steps.length)).replace("{params}", String(file.parameters.length))}</Hint>}
+        </Flex>
         <Form layout="vertical" component={false}>
           <Form.Item label={V.branchName} htmlFor="import-version" required>
             <Input id="import-version" value={version} disabled={!file || reading || saving || locked}
@@ -164,7 +160,7 @@ function ImportAction({ env, record, list, dirty, disabled, reload, actor, app }
         {error && <Notice type="error" action={locked && <Button size="small" onClick={() => { close(); reload(); }}>{L.reload}</Button>}>
           {error}
         </Notice>}
-      </VStack>
+      </Flex>
     </FormModal>}
-  </HStack>;
+  </Flex>;
 }

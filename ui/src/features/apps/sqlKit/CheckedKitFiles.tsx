@@ -1,7 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
 import { envApi } from "@/lib/env";
 import { api } from "@/lib/request/client";
 import { isApiError } from "@/lib/request/errors";
@@ -10,6 +8,8 @@ import { currentSqlScope } from "../sqlFiles/candidates";
 import M from "../stepMessages.json";
 import { blocked, receipt } from "./verify";
 import L from "./messages.json";
+import { Notice } from "@/foundation";
+import { Flex } from "antd";
 
 function failure(error: unknown) {
   if (!isApiError(error)) return L.failed;
@@ -67,9 +67,9 @@ export function CheckedKitFiles({ env, scope, selected, select }: {
     }
   }
 
-  return <VStack gap={8}>
+  return <Flex vertical gap={8}>
     <KitFiles env={env} selected={selected} select={v => void check(v)} validation={{ scope, pending, blocked, note: L.note }} />
     {pending ? <Notice>{L.waiting}</Notice> : error ? <Notice type="error">{error}</Notice> :
       selected && <Notice>{L.checked} · {selected.item.relPath} · {selected.item.sizeBytes} {M.bytes}</Notice>}
-  </VStack>;
+  </Flex>;
 }

@@ -1,20 +1,19 @@
 // 页头（DESIGN.md 3.2）：菜单按钮、标志与产品名、面包屑（兼作页面标题）……搜索、环境切换、帮助、账号。
 import { Fragment, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { Dropdown, Modal, Tooltip, type MenuProps } from "antd";
+import { Dropdown, Modal, Tooltip, type MenuProps, Typography } from "antd";
 import { ChevronDown, CircleHelp, Menu, Search } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { msg } from "@/i18n";
 import { Logo } from "@/components/Logo/Logo";
-import { IconButton, Kbd } from "@/components/IconButton/IconButton";
 import { authApi, useBootstrapInfo, type Actor } from "@/lib/auth";
-import { Time } from "@/components/Display/Display";
 import { orEmpty } from "@/lib/format";
 import { SiteInfo } from "./SiteInfo";
 import { EnvSwitcher } from "./EnvSwitcher";
 import type { Crumb } from "@/lib/page/meta";
 import { NAV } from "../nav";
 import s from "./shell.module.css";
+import { IconButton, Time } from "@/foundation";
 
 const H = msg.shell.header;
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -74,7 +73,7 @@ export function Header({ crumbs, homeHref, env, platform, production, user, canM
   return (
     <header className={[s.header, production ? s.production : ""].join(" ")}>
       <div className={s.brand}>
-        <IconButton canvas label={narrow ? H.openNav : H.toggleNav} icon={<Menu size={20} aria-hidden />} onClick={onToggleNav} />
+        <IconButton label={narrow ? H.openNav : H.toggleNav} icon={<Menu size={20} aria-hidden />} onClick={onToggleNav} />
         <Link to={homeHref} className={s.logo} aria-label={H.home}>
           <Logo size={24} />
           <span>{msg.common.product}</span>
@@ -97,13 +96,13 @@ export function Header({ crumbs, homeHref, env, platform, production, user, canM
       <button type="button" className={s.search} onClick={onOpenSearch} aria-label={H.search} aria-keyshortcuts={isMac ? "Meta+K" : "Control+K"}>
         <Search size={16} aria-hidden />
         <span>{H.search}</span>
-        <Kbd>{isMac ? H.searchShortcutMac : H.searchShortcut}</Kbd>
+        <Typography.Text keyboard>{isMac ? H.searchShortcutMac : H.searchShortcut}</Typography.Text>
       </button>
       <EnvSwitcher env={env} platform={platform} canManage={canManageEnvs} />
       <div className={s.tools}>
         <Dropdown menu={{ items: helpItems }} trigger={["click"]} placement="bottomRight">
           <span>
-            <IconButton canvas label={H.help} icon={<CircleHelp size={20} aria-hidden />} />
+            <IconButton label={H.help} icon={<CircleHelp size={20} aria-hidden />} />
           </span>
         </Dropdown>
         <Dropdown menu={{ items: accountItems }} trigger={["click"]} placement="bottomRight">
@@ -119,7 +118,7 @@ export function Header({ crumbs, homeHref, env, platform, production, user, canM
           <tbody>
             {msg.shell.shortcuts.items.map(([k, v]) => (
               <tr key={k}>
-                <td><Kbd>{k}</Kbd></td>
+                <td><Typography.Text keyboard>{k}</Typography.Text></td>
                 <td>{v}</td>
               </tr>
             ))}

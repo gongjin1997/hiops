@@ -1,15 +1,12 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { Button, Input, Select } from "antd";
-import { Field, Grid, HStack, Sub, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { FormDrawer } from "@/components/Overlay/Forms";
+import { Button, Input, Select, Flex, Row, Col } from "antd";
 import { bytes } from "../../apiStep/rules";
 import { numeric, type Draft } from "../model";
 import { credential, headerError, headers, httpErrors, methods, safeAddress, type Header } from "./model";
 import M from "../messages.json";
 import L from "./messages.json";
 import s from "./http.module.css";
+import { Field, FormDrawer, Hint, Notice, useConfirm } from "@/foundation";
 
 type Config = Draft["config"];
 type Props = { config: Config; locked: boolean; update: (cfg: Config) => void };
@@ -38,11 +35,11 @@ export function HttpFields({ config, locked, update }: Props) {
       if (await confirm({ title:L.removeBody, okText:L.confirmHead, warning:true })) patch({method:value,expectBodyContains:undefined});
     } else patch({method:value});
   };
-  const range = (key: string, label: string, error?: string) => <Field label={label} optional error={error}>
+  const range = (key: string, label: string, error?: string) => <Field label={label} error={error}>
     <Input aria-label={label} inputMode="numeric" disabled={locked} value={String(config[key] ?? "")}
       onChange={e=>patch({[key]:e.target.value === "" ? undefined : numeric(e.target.value)})} />
   </Field>;
-  return <VStack gap={12}>
+  return <Flex vertical gap={12}>
     <div className={s.target}>
       <Field label={L.method} error={issue.method}>
         <Select aria-label={L.method} disabled={locked} value={method} options={options} onChange={v=>void changeMethod(v)} />
@@ -53,20 +50,20 @@ export function HttpFields({ config, locked, update }: Props) {
       </Field>
     </div>
     {refused && <Notice type="error">{L.sensitive}</Notice>}
-    <Grid cols={2}>
-      {range("expectStatusMin",L.min,issue.range)}
-      {range("expectStatusMax",L.max)}
-    </Grid>
-    <Sub>{L.help}</Sub>
+    <Row gutter={[24, 16]}>
+      <Col xs={24} lg={12}>{range("expectStatusMin",L.min,issue.range)}</Col>
+      <Col xs={24} lg={12}>{range("expectStatusMax",L.max)}</Col>
+    </Row>
+    <Hint>{L.help}</Hint>
     {method === "HEAD" ? body ? <Notice type="warning" action={!locked && <Button size="small"
-      onClick={()=>patch({expectBodyContains:undefined})}>{L.clear}</Button>}>{L.conflict}</Notice> : <Sub>{L.head}</Sub> :
-      <Field label={L.body} optional error={issue.body}>
+      onClick={()=>patch({expectBodyContains:undefined})}>{L.clear}</Button>}>{L.conflict}</Notice> : <Hint>{L.head}</Hint> :
+      <Field label={L.body} error={issue.body}>
         <Input.TextArea aria-label={L.body} disabled={locked} value={body} autoSize={{minRows:1,maxRows:6}}
           onChange={e=>credential(e.target.value) ? setRefused(true) : patch({expectBodyContains:e.target.value || undefined})} />
-        <Sub>{bytes(body)} / 1024 {L.unit}</Sub>
+        <Hint>{bytes(body)} / 1024 {L.unit}</Hint>
       </Field>}
     <Headers config={config} locked={locked} update={patch} />
-  </VStack>;
+  </Flex>;
 }
 
 function Headers({config,locked,update}:Props) {
@@ -83,14 +80,14 @@ function Headers({config,locked,update}:Props) {
     update({headers:Object.fromEntries(rows.map(row=>[row.name,row.value]))});
     close();
   };
-  return <HStack>
+  return <Flex gap={8} wrap align="center">
     <strong>{L.headers}</strong>
-    <Sub>{original.length ? original.map(h=>h.name).join(", ") : L.empty}</Sub>
+    <Hint>{original.length ? original.map(h=>h.name).join(", ") : L.empty}</Hint>
     {!locked && <Button size="small" onClick={()=>change(original)}>{L.edit}</Button>}
     {!locked && draft?.initial === config && <FormDrawer open title={L.edit} onSubmit={save} onClose={close}
       submitText={L.apply} error={error}>
-      <VStack gap={12}>
-        <Sub>{L.noAuth}</Sub>
+      <Flex vertical gap={12}>
+        <Hint>{L.noAuth}</Hint>
         {rows.map((row,i)=>{
           const edit = (value: Partial<Header>) => {
             const next = {...row,...value};
@@ -111,11 +108,11 @@ function Headers({config,locked,update}:Props) {
               onClick={()=>change(rows.filter((_,n)=>n!==i))}>{L.remove}</Button>
           </div>;
         })}
-        <HStack>
+        <Flex gap={8} wrap align="center">
           <Button disabled={rows.length>=32} onClick={()=>change([...rows,{name:"",value:""}])}>{L.add}</Button>
-          <Sub>{rows.length} / 32</Sub>
-        </HStack>
-      </VStack>
+          <Hint>{rows.length} / 32</Hint>
+        </Flex>
+      </Flex>
     </FormDrawer>}
-  </HStack>;
+  </Flex>;
 }

@@ -4,7 +4,6 @@ import { Navigate, Outlet, useMatch, useLocation, useNavigate, useNavigation as 
 import { useQuery } from "@tanstack/react-query";
 import { Button, Drawer } from "antd";
 import { msg } from "@/i18n";
-import { PageState } from "@/components/States/States";
 import { authKeys, loginUrl, useMe, type Navigation } from "@/lib/auth";
 import { normalizeEnvClass, useEnvId, useEnvironments } from "@/lib/env";
 import { readPref, writePref } from "@/lib/prefs";
@@ -16,6 +15,7 @@ import { PageMetaProvider, usePageMeta, type Crumb } from "@/lib/page/meta";
 import { recordVisit, SearchPalette } from "./SearchPalette";
 import { Sidebar, visibleNav } from "./Sidebar";
 import s from "./shell.module.css";
+import { PageState } from "@/foundation";
 
 export type ShellScope = "env" | "platform";
 

@@ -1,11 +1,11 @@
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Button, Popover, Tooltip } from "antd";
 import { CircleAlert, MapPin, X } from "lucide-react";
-import { IconButton } from "@/components/IconButton/IconButton";
 import { msg } from "@/i18n";
 import { useBootstrapInfo } from "@/lib/auth";
 import { describeSite } from "./site";
 import s from "./shell.module.css";
+import { IconButton } from "@/foundation";
 
 const T = msg.shell.site;
 

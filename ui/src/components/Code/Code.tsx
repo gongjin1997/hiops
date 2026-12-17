@@ -3,11 +3,11 @@ import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } fr
 import { App } from "antd";
 import { Copy, Maximize, Minimize } from "lucide-react";
 import { msg } from "@/i18n";
-import { IconButton } from "@/components/IconButton/IconButton";
 import type { CodeLanguage } from "./languages";
 import M from "./resizeMessages.json";
 import s from "./code.module.css";
 import { copyText } from "@/lib/compat/clipboard";
+import { IconButton } from "@/foundation";
 
 const EditorImpl = lazy(() => import("./CodeEditorImpl"));
 const DiffImpl = lazy(() => import("./DiffViewerImpl"));
@@ -73,8 +73,8 @@ function Frame({ children, readOnly, fill, language, text, ariaLabel, minHeight 
     >
       <div className={s.tools}>
         <span className={s.lang}>{LANG_NAME[language]}</span>
-        <IconButton size="sm" label={msg.common.copy} icon={<Copy size={14} aria-hidden />} onClick={() => void copy(text)} />
-        <IconButton size="sm" label={full ? msg.common.exitFullscreen : msg.common.fullscreen} icon={full ? <Minimize size={14} aria-hidden /> : <Maximize size={14} aria-hidden />} onClick={() => setFull((v) => !v)} />
+        <IconButton size="small" label={msg.common.copy} icon={<Copy size={14} aria-hidden />} onClick={() => void copy(text)} />
+        <IconButton size="small" label={full ? msg.common.exitFullscreen : msg.common.fullscreen} icon={full ? <Minimize size={14} aria-hidden /> : <Maximize size={14} aria-hidden />} onClick={() => setFull((v) => !v)} />
       </div>
       <div id={editorId} className={s.editor} style={adjustable ? { height } : undefined}>{children}</div>
       {adjustable && (
@@ -172,7 +172,7 @@ export function CodeBlock({ children, copyText }: { children: string; copyText?:
     <pre className={s.block}>
       {children}
       <span className={s.blockCopy}>
-        <IconButton size="sm" label={msg.common.copy} icon={<Copy size={14} aria-hidden />} onClick={() => void copy(copyText ?? children)} />
+        <IconButton size="small" label={msg.common.copy} icon={<Copy size={14} aria-hidden />} onClick={() => void copy(copyText ?? children)} />
       </span>
     </pre>
   );

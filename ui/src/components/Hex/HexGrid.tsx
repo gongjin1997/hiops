@@ -2,12 +2,12 @@
 import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { msg } from "@/i18n";
 import { cssVar } from "@/design/tokens";
-import { StatusDot } from "@/components/Status/Status";
 import type { Tone } from "@/lib/status";
 import { GROUP_THRESHOLD, KEYBOARD_LIMIT, summarize } from "./aggregate";
 import { GroupTip, groupDescription } from "./GroupTip";
 import t from "./i18n/zh-CN/hex.json";
 import s from "./hex.module.css";
+import { StatusDot } from "@/foundation";
 
 export type HexMode = "node" | "run" | "check" | "version";
 type Kind = "ok" | "run" | "warn" | "err" | "idle" | "skip" | "c1" | "c2" | "c3";

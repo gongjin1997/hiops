@@ -1,20 +1,16 @@
-import { DataTable, LOADED, type Column } from "@/components/DataTable/DataTable";
-import { Mono } from "@/components/Display/Display";
-import { Notice } from "@/components/Notice/Notice";
-import { EmptyState } from "@/components/States/States";
-import { StatusDot } from "@/components/Status/Status";
 import { msg } from "@/i18n";
 import type { VersionDiff } from "../api";
 import { diffActionTone } from "../util";
 import L from "../versionScriptDiff.json";
+import { DataTable, EmptyState, LOADED, Mono, Notice, StatusDot, type Column } from "@/foundation";
 
 const V = msg.delivery.versions;
 type Change = { key: string; service: string; action: keyof typeof L.action };
 const columns: Column<Change>[] = [
   { key: "key", title: V.scriptCols.name, render: (_, row) => <Mono>{row.key}</Mono> },
-  { key: "service", title: V.diffCols.service, priority: 1, dataIndex: "service" },
+  { key: "service", title: V.diffCols.service, dataIndex: "service" },
   {
-    key: "change", title: V.diffCols.action, priority: 1, width: 110,
+    key: "change", title: V.diffCols.action, width: 110,
     render: (_, row) => <StatusDot tone={diffActionTone(row.action)}>{L.action[row.action]}</StatusDot>,
   },
 ];
@@ -40,7 +36,7 @@ export function VersionScriptDiff({ scripts }: { scripts?: VersionDiff["scripts"
   if (!changes.length && !incomplete) return <EmptyState title={L.unchanged} />;
   return <>
     {incomplete && <Notice type="warning">{L.incomplete}</Notice>}
-    {changes.length > 0 && <DataTable inset noFoot ariaLabel={V.diffSections.scripts} columns={columns}
+    {changes.length > 0 && <DataTable variant="inset" noFoot ariaLabel={V.diffSections.scripts} columns={columns}
       data={changes} empty={{ title: L.unchanged }} rowKey={row => JSON.stringify([row.service, row.key])} query={LOADED} />}
   </>;
 }

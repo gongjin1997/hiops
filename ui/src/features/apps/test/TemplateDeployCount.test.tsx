@@ -3,10 +3,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App, ConfigProvider } from "antd";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryRouter, RouterProvider } from "react-router";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import { Component } from "../routes";
+import { ConfirmProvider } from "@/foundation";
 
 const enabled = ["deploy.template:read"];
 const root = "/api/v1/environments/";

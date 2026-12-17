@@ -1,8 +1,5 @@
 import { useState } from "react";
-import { Button, Checkbox, Input, Segmented, Select } from "antd";
-import { Field, HStack, Sub, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { FormModal } from "@/components/Overlay/Forms";
+import { Button, Checkbox, Input, Segmented, Select, Flex } from "antd";
 import { msg } from "@/i18n";
 import { isValidSha256 } from "../util";
 import { Picker } from "./Picker";
@@ -10,6 +7,7 @@ import { selectTargets, type Scope, type Target } from "./scope";
 import type { FileCheck } from "./requests";
 import { useScope, type Access } from "./useScope";
 import L from "./messages.json";
+import { Field, FormModal, Hint, Notice } from "@/foundation";
 
 type Props = Access & { onClose: () => void; onRun: (targets: Target[], file?: FileCheck) => void };
 type Method = "manual" | "rule";
@@ -74,11 +72,11 @@ export function Setup({ env, allowed, onClose, onRun }: Props) {
   return <FormModal open title={L.start} onClose={onClose} onSubmit={submit}
     readOnly={!!scope.loading || !!scope.error || !hosts.length}
     submitText={chosen.length && !ready.length ? L.blockedSubmit : L.submit} error={scope.error ? undefined : error}>
-    <VStack>
-      {scope.error ? <VStack gap={8}>
+    <Flex vertical gap={16}>
+      {scope.error ? <Flex vertical gap={8}>
         <Notice type="error">{scope.error}</Notice>
         <Button onClick={() => reset("all")}>{L.scopeRefresh}</Button>
-      </VStack> : <>
+      </Flex> : <>
         <Field label={L.scope} required>
           <Segmented<Scope> block value={mode} onChange={reset}
             options={[{ value: "all", label: L.all }, { value: "channel", label: L.channel }, { value: "selected", label: L.selected }]} />
@@ -94,43 +92,43 @@ export function Setup({ env, allowed, onClose, onRun }: Props) {
         </Field>
         {scope.loading ? <span role="status">{scope.loading}</span> :
           !hosts.length ? <Notice>{mode === "channel" ? L.noMatch : L.none}</Notice> :
-          <VStack gap={4}>
-            <HStack><strong>{L.planCount} {chosen.length} {L.count}</strong>
-              <Sub>{L.targetsReady} {ready.length} {L.count}</Sub>
-              {!!blocked && <Sub>{L.unconfirmed} {blocked} {L.count}</Sub>}
-            </HStack>
-            {!!blocked && <Sub>{L.blockedHint}</Sub>}
-          </VStack>}
+          <Flex vertical gap={4}>
+            <Flex gap={8} wrap align="center"><strong>{L.planCount} {chosen.length} {L.count}</strong>
+              <Hint>{L.targetsReady} {ready.length} {L.count}</Hint>
+              {!!blocked && <Hint>{L.unconfirmed} {blocked} {L.count}</Hint>}
+            </Flex>
+            {!!blocked && <Hint>{L.blockedHint}</Hint>}
+          </Flex>}
         {!!ready.length && <Field label={L.check} required>
-          <HStack><Checkbox checked disabled>{L.reply}</Checkbox>
+          <Flex gap={8} wrap align="center"><Checkbox checked disabled>{L.reply}</Checkbox>
             <Checkbox checked={!!method} disabled={!salt.length} onChange={e => changeFile(e.target.checked ? "manual" : undefined)}>{L.digest}</Checkbox>
-          </HStack>
-          <Sub>{salt.length ? L.digestHint : L.noSalt}</Sub>
+          </Flex>
+          <Hint>{salt.length ? L.digestHint : L.noSalt}</Hint>
         </Field>}
-        {method && !!salt.length && <VStack gap={8}>
+        {method && !!salt.length && <Flex vertical gap={8}>
           <Segmented<Method> block value={method} onChange={changeFile}
             options={[{ value: "manual", label: L.manual }, { value: "rule", label: L.rule, disabled: !owner }]} />
-          {!owner && <Sub>{L.ruleHint}</Sub>}
+          {!owner && <Hint>{L.ruleHint}</Hint>}
           {method === "manual" ? <>
             <Field label={L.filePath} required><Input aria-label={L.filePath} value={path} placeholder={L.pathLabel}
               onChange={e => { setPath(e.target.value); setError(undefined); }} /></Field>
             <Field label={L.sha} required><Input aria-label={L.sha} value={sha} placeholder={L.checksumLabel}
               onChange={e => { setSha(e.target.value); setError(undefined); }} /></Field>
           </> : owner && <>
-            <Sub>{owner.name} · {owner.address} · {owner.id}</Sub>
+            <Hint>{owner.name} · {owner.address} · {owner.id}</Hint>
             {files.loading && <span role="status">{L.loadingRules}</span>}
-            {files.error && <HStack><Notice type="error">{files.error}</Notice>
-              <Button onClick={() => changeFile("rule")}>{msg.common.retry}</Button></HStack>}
+            {files.error && <Flex gap={8} wrap align="center"><Notice type="error">{files.error}</Notice>
+              <Button onClick={() => changeFile("rule")}>{msg.common.retry}</Button></Flex>}
             {files.items && (files.items.length ? <>
               <Select aria-label={L.rule} value={rule} placeholder={L.noChoice} onChange={v => { setRule(v); setError(undefined); }}
                 options={files.items.map(r => ({ value: r.ruleVersion, label: r.destination }))} />
-              {files.items.length === 200 && <Sub>{L.limitRules}</Sub>}
+              {files.items.length === 200 && <Hint>{L.limitRules}</Hint>}
             </> : <Notice>{L.noRule}</Notice>)}
           </>}
-        </VStack>}
-        <Sub>{L.plan}</Sub>
+        </Flex>}
+        <Hint>{L.plan}</Hint>
       </>}
-    </VStack>
+    </Flex>
     {picking && !scope.error && <Picker hosts={hosts} value={marked} onClose={() => pick(false)}
       onConfirm={ids => { setMarked(ids); changeFile(); pick(false); }} />}
   </FormModal>;

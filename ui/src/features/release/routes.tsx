@@ -1,6 +1,5 @@
 // 发布与编排分组路由（DESIGN.md 2.3、7.12、7.14）：/console/env/{env}/release/…
 import { Navigate, Route, Routes } from "react-router";
-import { NotFound, RequirePerm } from "@/components/Guard/Guard";
 import { ReleasesPage } from "./pages/ReleasesPage";
 import { ReleaseDetailPage } from "./pages/ReleaseDetailPage";
 import { ChangesPage } from "./pages/ChangesPage";
@@ -8,6 +7,7 @@ import { ChangeDetailPage } from "./pages/ChangeDetailPage";
 import { WorkflowsPage } from "./pages/WorkflowsPage";
 import { WorkflowRunDetailPage } from "./pages/WorkflowRunDetailPage";
 import { SchedulesPage } from "./pages/SchedulesPage";
+import { NotFound, RequirePerm } from "@/foundation";
 
 const READ_REL = ["release.release:read"];
 const READ_FLOW = ["flow.workflow:read"];

@@ -1,0 +1,50 @@
+/* 页面布局（DESIGN.md 3.2）：内容区是一列卡片，最后一张（或一行）填满剩余高度，滚动只发生在卡片内部。
+   卡片用组件库 Card；这里只给它加“填充”和“内部滚动”，不改它的外观。 */
+.panel { min-width: 0; }
+.plain { border-radius: 0; box-shadow: none; }
+.fill { flex: 1 1 0; min-height: 240px; display: flex; flex-direction: column; }
+.auto { flex: none; }
+.side { flex: none; width: 320px; }
+.wide { flex: none; width: 480px; }
+.head { flex: none; }
+.body { min-width: 0; }
+.fill > .body { flex: 1 1 0; min-height: 0; overflow: auto; }
+/* 带页脚：内容区滚动，页脚贴底，按钮靠右（取消在左、主操作在右） */
+.fill > .withFooter { display: flex; flex-direction: column; overflow: hidden; }
+.content { flex: 1 1 0; min-height: 0; overflow: auto; padding: var(--hi-space-24); }
+.flushContent { padding: 0; }
+.footer { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--hi-space-8); min-height: 56px;
+  padding: var(--hi-space-12) var(--hi-space-24); border-top: 1px solid var(--hi-color-border); }
+.footerStatus { margin-right: auto; font-size: var(--hi-font-size-sm); }
+.subtitle { font-weight: 400; font-size: var(--hi-font-size-sm); }
+
+/* 二级页签：与卡片内容左右对齐（组件库 Tabs 的导航条外边距在 overrides.css 里统一） */
+.subTabs { flex: none; padding-inline: var(--hi-space-24); }
+
+/* 一行并排的卡片：这一行填满剩余高度；卡片等高 */
+.row { flex: 1 1 0; min-height: 0; }
+.row.auto { flex: none; }
+/* 并排的一列卡片：在一行里纵向排，最后一张填满 */
+.column { flex: 1 1 0; min-width: 0; min-height: 0; }
+.column > .panel:last-child { flex: 1 1 0; }
+
+/* 卡片内分栏：栏间是一条可拖动的竖线，每栏各自滚动 */
+.split { height: 100%; }
+.pane { min-height: 0; overflow: auto; display: flex; flex-direction: column; }
+
+/* 窄于 992：并排的卡片改成上下排，内容区整体滚动 */
+@media (max-width: 991px) {
+  .row { flex-direction: column; flex: none; }
+  .row > .column, .row > .panel { flex: none; width: auto; }
+  .column > .panel:last-child { flex: none; }
+}
+
+/* 视口太矮时（小于 600）取消填充，内容区整体滚动，卡片按内容高度显示 */
+@media (max-height: 599px) {
+  .fill, .row { flex: none; }
+  .fill > .body { overflow: visible; }
+}
+
+/* 页签计数：浅底圆角数字，不用徽标（徽标会把数字拆开滚动，0 也不显示） */
+.tabCount { min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--hi-color-fill-3); color: var(--hi-color-text-secondary);
+  font-size: var(--hi-font-size-sm); line-height: 20px; text-align: center; font-variant-numeric: tabular-nums; }

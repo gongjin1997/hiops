@@ -3,13 +3,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import { gatewayKeys } from "../api";
 import M from "../gatewayMessages.json";
 import { queryTags, ruleRows } from "../gatewayFields";
 import { Component } from "../routes";
+import { ConfirmProvider } from "@/foundation";
 
 const route = { id: "r1", name: "示例路由", urlType: "https", domainName: "orders.example.test", enabled: true };
 const service = { id: "s1", name: "示例上游", alias: "orders", baseUrl: "https://orders.example.test", timeoutMs: 15000, enabled: true };

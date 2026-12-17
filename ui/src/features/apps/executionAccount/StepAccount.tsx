@@ -1,9 +1,7 @@
 import { useEffect, useState } from "react";
 import { skipToken, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Select } from "antd";
+import { Select, Flex, Button } from "antd";
 import type { AccountCandidateItem, AccountCandidateListResponse } from "@/api/schema";
-import { LinkButton } from "@/components/IconButton/IconButton";
-import { Sub, VStack } from "@/components/Layout/Layout";
 import { msg } from "@/i18n";
 import { authKeys, useNavigation, type Me, type Navigation } from "@/lib/auth";
 import { envApi, envKeys, type Environment } from "@/lib/env";
@@ -13,6 +11,7 @@ import { appsKeys, type RegisteredScriptOption } from "../api";
 import { isApproved } from "../stepInputs";
 import M from "../stepMessages.json";
 import L from "./messages.json";
+import { Hint } from "@/foundation";
 
 const T = msg.ops.accountChoice;
 const label = msg.apps.editor.steps.fields.execUser;
@@ -40,10 +39,10 @@ export function StepAccount(props: Props) {
   const key = !nav.error && !me.error && !envs.error && scope(env, nav.data, envs.data, me.data);
   const account = scriptId && scripts.error ? undefined : binding(scriptId, scripts.data);
   if (locked || !key || account === undefined || (account && value === account)) {
-    return <VStack gap={4}>
+    return <Flex vertical gap={4}>
       <Select aria-label={label} disabled value={value || undefined} placeholder={T.placeholder} />
-      {!locked && <Sub>{!key ? T.denied : account === undefined ? L.unverified : T.bound}</Sub>}
-    </VStack>;
+      {!locked && <Hint>{!key ? T.denied : account === undefined ? L.unverified : T.bound}</Hint>}
+    </Flex>;
   }
   return <AccountChoice {...props} key={JSON.stringify([key, scriptId, account])} access={key} account={account} />;
 }
@@ -100,7 +99,7 @@ function AccountChoice({ env, value, scriptId, access, account, invalid, choose 
       scope(env, nav?.data, envs?.data, me?.data) !== access || binding(scriptId, scripts?.data) !== account) return;
     choose(item.id);
   }
-  return <VStack gap={4}>
+  return <Flex vertical gap={4}>
     <Select aria-label={label} placeholder={T.placeholder} value={value || undefined} onSelect={select}
       defaultActiveFirstOption={false} status={invalid || account ? "error" : undefined}
       showSearch={{ searchValue: search, onSearch: setSearch, filterOption: false }}
@@ -119,11 +118,11 @@ function AccountChoice({ env, value, scriptId, access, account, invalid, choose 
       popupRender={menu => <>
         {menu}
         <div onMouseDown={e => e.preventDefault()}>
-          {query.error && !denied ? <LinkButton onClick={() => void query.refetch()}>{expired ? T.restart : msg.common.retry}</LinkButton> :
-            !query.error && query.hasNextPage && <LinkButton disabled={query.isFetching} onClick={more}>{M.more}</LinkButton>}
+          {query.error && !denied ? <Button type="link" onClick={() => void query.refetch()}>{expired ? T.restart : msg.common.retry}</Button> :
+            !query.error && query.hasNextPage && <Button type="link" disabled={query.isFetching} onClick={more}>{M.more}</Button>}
         </div>
       </>} />
-    {account && <Sub>{L.mismatch} {account}</Sub>}
-    {items.has(value) && !available(items.get(value)!) && <Sub>{L.invalid}</Sub>}
-  </VStack>;
+    {account && <Hint>{L.mismatch} {account}</Hint>}
+    {items.has(value) && !available(items.get(value)!) && <Hint>{L.invalid}</Hint>}
+  </Flex>;
 }

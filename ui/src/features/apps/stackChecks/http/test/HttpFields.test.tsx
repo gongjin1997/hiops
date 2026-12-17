@@ -2,12 +2,12 @@ import { useState } from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { App, ConfigProvider } from "antd";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { msg } from "@/i18n";
 import { CheckRow } from "../../CheckRow";
 import { checked, type Draft } from "../../model";
 import M from "../../messages.json";
 import L from "../messages.json";
+import { ConfirmProvider } from "@/foundation";
 
 const addr="https://fixture.invalid/check";
 function mount(extra:Record<string,unknown>={},locked=false) {

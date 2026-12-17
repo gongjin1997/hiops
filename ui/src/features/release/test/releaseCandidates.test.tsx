@@ -3,10 +3,10 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import { MemoryRouter, Route, Routes } from "react-router";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import { ReleasesPage } from "../pages/ReleasesPage";
+import { ConfirmProvider } from "@/foundation";
 
 const posts: RequestInit[] = [];
 let archived = false;

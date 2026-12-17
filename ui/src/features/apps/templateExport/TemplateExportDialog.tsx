@@ -1,8 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { Modal, Radio } from "antd";
-import { Field, Sub, VStack } from "@/components/Layout/Layout";
-import { LinkButton } from "@/components/IconButton/IconButton";
-import { Notice } from "@/components/Notice/Notice";
+import { Modal, Radio, Flex, Button } from "antd";
 import { msg } from "@/i18n";
 import { isApiError } from "@/lib/request/errors";
 import { errorText } from "@/lib/query/action";
@@ -13,6 +10,7 @@ import { VersionSelect } from "../versions/VersionControls";
 import { hasRevision, useVersions, validVersion } from "../versions/requests";
 import V from "../versions/messages.json";
 import M from "./templateExportMessages.json";
+import { Field, Hint, Notice } from "@/foundation";
 
 type Props = { env: string; template: Pick<DeployTemplate, "id" | "name">; onClose: () => void };
 
@@ -103,7 +101,7 @@ export function TemplateExportDialog({ env, template, onClose }: Props) {
       onOk={() => void download()}
       okButtonProps={{ loading: pending, disabled: !ready }}
     >
-      <VStack gap={16}>
+      <Flex vertical gap={16}>
         <Field label={msg.apps.templates.cols.name}>{template.name}</Field>
         <Field label={V.title} required>
           <VersionSelect
@@ -118,7 +116,7 @@ export function TemplateExportDialog({ env, template, onClose }: Props) {
         </Field>
         <Field label={M.format}>
           <Radio.Group aria-label={M.format} value="json" options={[{ value: "json", label: M.json }]} />
-          <Sub>{M.scope}</Sub>
+          <Hint>{M.scope}</Hint>
         </Field>
         {denied ? (
           <Notice type="warning">{M.denied}</Notice>
@@ -126,7 +124,7 @@ export function TemplateExportDialog({ env, template, onClose }: Props) {
           <Notice
             type="error"
             action={
-              <LinkButton
+              <Button type="link"
                 onClick={() => {
                   setFailure(undefined);
                   setVersion(undefined);
@@ -134,13 +132,13 @@ export function TemplateExportDialog({ env, template, onClose }: Props) {
                 }}
               >
                 {V.retry}
-              </LinkButton>
+              </Button>
             }
           >
             {error ? errorText(error) : data?.items.length === 0 ? V.empty : V.unavailable}
           </Notice>
         ) : null}
-      </VStack>
+      </Flex>
     </Modal>
   );
 }

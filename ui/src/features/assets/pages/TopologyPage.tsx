@@ -1,24 +1,13 @@
 // 业务拓扑（DESIGN.md 7.10，P2）：业务树、资源分组、区域规则与重新归类预览。
 import { useState } from "react";
 import { useParams } from "react-router";
-import { Button, Grid } from "antd";
+import { Button, Grid, Tag } from "antd";
 import { Plus, RefreshCw } from "lucide-react";
 import { msg } from "@/i18n";
-import { PageCard, Pane, SplitCard } from "@/components/Card/Card";
-import { DataTable, NameLink, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { Mono, Time } from "@/components/Display/Display";
-import { NotFound } from "@/components/Guard/Guard";
 import { ChannelTags } from "@/components/HostPicker/HostPicker";
-import { Descriptions } from "@/components/Info/Info";
-import { Notice } from "@/components/Notice/Notice";
-import { ConfirmProvider, useConfirm } from "@/components/Overlay/Confirm";
 import { AssetSidebar, useAssetTree } from "../sections/AssetSidebar";
 import { ALL, levelName, UNASSIGNED, type TreeKind } from "../assetTree";
 import M from "../treeMessages.json";
-import { EmptyState } from "@/components/States/States";
-import { StatusDot, Tag } from "@/components/Status/Status";
-import { CardTabs } from "@/components/Tabs/Tabs";
-import { RefreshButton, Toolbar, UpdatedAt } from "@/components/Toolbar/Toolbar";
 import { useNavigation } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { usePageCrumbs } from "@/lib/page/meta";
@@ -39,6 +28,7 @@ import { RuleDrawer } from "../region/RuleDrawer";
 import { canManage, ruleDefaults, validRule } from "../region/rules";
 import L from "../region/messages.json";
 import s from "../assets.module.css";
+import { ConfirmProvider, DataTable, DescriptionList, EmptyState, Mono, NameLink, NotFound, Notice, Panel, RefreshButton, RowActions, SectionTitle, SplitPanel, StatusDot, Time, TIME_WIDTH, UpdatedAt, useConfirm, type Column } from "@/foundation";
 
 const T = msg.assets.topology;
 const TABS = ["business", "resource", "rules"] as const;
@@ -54,15 +44,13 @@ export function TopologyPage() {
   if (!known) return <NotFound />;
 
   return (
-    <PageCard>
-      <CardTabs
-        label={msg.shell.nav["assets.topology"]}
-        active={active}
-        items={TABS.map((k) => ({ key: k, label: T.tabs[k], to: envHref(env, `assets/topology/${k}`) }))}
-      />
+    <Panel
+      padding="none"
+      tabs={{ active, items: TABS.map((k) => ({ key: k, label: T.tabs[k], to: envHref(env, `assets/topology/${k}`) })) }}
+    >
       {active !== "rules" && <TreeTab key={JSON.stringify([env, active])} env={env} tab={active} />}
       {active === "rules" && <RegionRulesTab env={env} />}
-    </PageCard>
+    </Panel>
   );
 }
 
@@ -76,41 +64,39 @@ function TreeTab({ env, tab }: { env: string; tab: TreeKind }) {
   const resource = selected?.resource;
   const empty = !tree.nodes.length && !query.isLoading && !query.isError;
   return (
-    <SplitCard>
-      <Pane width="side"><AssetSidebar state={state} /></Pane>
-      <Pane>
-        <div className={s.pad}>
-          <div className={s.sectionHead}>
-            <h3 className={s.sectionTitle}>{selected?.label || T.tabs[tab]}</h3>
-            {!state.denied && <Button size="small" icon={<RefreshCw size={14} />} loading={query.isFetching || hosts.isFetching}
-              onClick={() => { void query.refetch(); void hosts.refetch(); }}>{msg.common.refresh}</Button>}
-          </div>
-          {regular && <Descriptions columns={3} items={[
-            { label: B.facts.level, value: levelName(selected) },
-            { label: B.facts.parent, value: selected.unresolved ? M.unresolved : parent ? parent.label : B.root },
-            { label: B.facts.hosts, value: B.hostCount(filtered.length) },
-            { label: B.facts.children, value: String(selected.children.length) },
-            ...(resource ? [{ label: R.code, value: <Mono>{resource.code || msg.common.empty}</Mono> }] : []),
-            { label: B.description, value: selected.description },
-          ]} />}
-        </div>
-        {state.denied || state.missing || (query.isError && key !== ALL) ? null :
-          empty && !filtered.length && !hosts.isLoading && !hosts.isError ?
-            <EmptyState title={T[tab].empty} description={T[tab].emptyDesc} /> :
-            <DataTable<Host>
-              inset
-              rowKey={r => r.id}
-              columns={[
-                { key: "name", title: msg.assets.hosts.cols.name, render: (_, r) => <NameLink to={envHref(env, `assets/hosts/${enc(r.id)}`)}>{r.hostName}</NameLink> },
-                { key: "ip", title: msg.assets.hosts.cols.ip, width: 148, render: (_, r) => <Mono>{r.address}</Mono> },
-                { key: "ch", title: msg.assets.hosts.cols.channel, width: 160, render: (_, r) => <ChannelTags host={r} /> },
-              ]}
-              data={filtered}
-              query={hosts}
-              empty={{ title: B.noHosts }}
-            />}
-      </Pane>
-    </SplitCard>
+    <SplitPanel
+      side={<AssetSidebar state={state} />}
+    >
+      <div className={s.pad}>
+        <SectionTitle extra={<>
+          {!state.denied && <Button size="small" icon={<RefreshCw size={14} />} loading={query.isFetching || hosts.isFetching}
+            onClick={() => { void query.refetch(); void hosts.refetch(); }}>{msg.common.refresh}</Button>}
+        </>}>{selected?.label || T.tabs[tab]}</SectionTitle>
+        {regular && <DescriptionList columns={3} items={[
+          { label: B.facts.level, value: levelName(selected) },
+          { label: B.facts.parent, value: selected.unresolved ? M.unresolved : parent ? parent.label : B.root },
+          { label: B.facts.hosts, value: B.hostCount(filtered.length) },
+          { label: B.facts.children, value: String(selected.children.length) },
+          ...(resource ? [{ label: R.code, value: <Mono>{resource.code || msg.common.empty}</Mono> }] : []),
+          { label: B.description, value: selected.description },
+        ]} />}
+      </div>
+      {state.denied || state.missing || (query.isError && key !== ALL) ? null :
+        empty && !filtered.length && !hosts.isLoading && !hosts.isError ?
+          <EmptyState title={T[tab].empty} description={T[tab].emptyDesc} /> :
+          <DataTable<Host>
+            variant="inset"
+            rowKey={r => r.id}
+            columns={[
+              { key: "name", title: msg.assets.hosts.cols.name, render: (_, r) => <NameLink to={envHref(env, `assets/hosts/${enc(r.id)}`)}>{r.hostName}</NameLink> },
+              { key: "ip", title: msg.assets.hosts.cols.ip, width: 148, render: (_, r) => <Mono>{r.address}</Mono> },
+              { key: "ch", title: msg.assets.hosts.cols.channel, width: 160, render: (_, r) => <ChannelTags host={r} /> },
+            ]}
+            data={filtered}
+            query={hosts}
+            empty={{ title: B.noHosts }}
+          />}
+    </SplitPanel>
   );
 }
 
@@ -159,7 +145,7 @@ function RuleList({ env, canWrite }: { env: string; canWrite: boolean }) {
       key: "target",
       title: R.cols.target,
       render: (_, r) =>
-        [r.targetRegion, r.targetSecurityZone, r.targetTopologyNode].filter(Boolean).map((x) => <Tag key={x} outline>{x}</Tag>),
+        [r.targetRegion, r.targetSecurityZone, r.targetTopologyNode].filter(Boolean).map((x) => <Tag key={x} variant="outlined">{x}</Tag>),
     },
     {
       key: "en",
@@ -167,7 +153,7 @@ function RuleList({ env, canWrite }: { env: string; canWrite: boolean }) {
       width: 84,
       render: (_, r) => <StatusDot tone={r.enabled !== false ? "success" : "neutral"}>{r.enabled !== false ? msg.admin.common.enabled : msg.admin.common.disabled}</StatusDot>,
     },
-    { key: "upd", title: R.cols.updated, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "upd", title: R.cols.updated, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
       title: R.cols.actions,
@@ -203,26 +189,26 @@ function RuleList({ env, canWrite }: { env: string; canWrite: boolean }) {
 
   return (
     <>
-      <Toolbar
-        updatedAt={compact ? undefined : rules.dataUpdatedAt}
-        onRefresh={compact ? undefined : refresh}
-        refreshing={rules.isFetching}
-        actions={
-          canWrite && (
+      <DataTable<RegionRule>
+        id="assets.topologyRules"
+        toolbar={{
+          updatedAt: compact ? undefined : rules.dataUpdatedAt,
+          onRefresh: compact ? undefined : refresh,
+          refreshing: rules.isFetching,
+          actions: canWrite && (
             <>
               <Button icon={<RefreshCw size={14} aria-hidden />} onClick={() => setReclassifyOpen(true)}>{R.reclassify}</Button>
               <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setEditing("new")}>{R.add}</Button>
             </>
-          )
-        }
-      >
-        {compact && <>
-          <UpdatedAt at={rules.dataUpdatedAt} />
-          <RefreshButton onRefresh={refresh} refreshing={rules.isFetching} />
-        </>}
-      </Toolbar>
-      {rules.data && rows.length !== rules.data.length && <Notice type="error">{L.invalidRow}</Notice>}
-      <DataTable<RegionRule> inset rowKey={(r) => r.id} columns={cols} data={rows} query={rules} empty={{ title: R.empty, description: R.emptyDesc }} />
+          ),
+          children: compact && (
+            <>
+              <UpdatedAt at={rules.dataUpdatedAt} />
+              <RefreshButton onRefresh={refresh} refreshing={rules.isFetching} />
+            </>
+          ),
+        }}
+        notice={rules.data && rows.length !== rules.data.length && <Notice type="error">{L.invalidRow}</Notice>} variant="inset" rowKey={(r) => r.id} columns={cols} data={rows} query={rules} empty={{ title: R.empty, description: R.emptyDesc }} />
       {canWrite && editing && <RuleDrawer env={env} editing={editing === "new" ? null : editing}
         regions={options("region")} zones={options("zone")} nodes={nodes} onClose={() => setEditing(null)} />}
       <ReclassifyModal env={env} open={reclassifyOpen} onClose={() => setReclassifyOpen(false)} />

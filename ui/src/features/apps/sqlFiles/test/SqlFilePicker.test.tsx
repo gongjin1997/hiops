@@ -3,7 +3,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import { msg } from "@/i18n";
@@ -12,6 +11,7 @@ import M from "../../stepMessages.json";
 import { validFile } from "../candidates";
 import { setUnauthenticatedHandler } from "@/lib/request/client";
 import L from "../messages.json";
+import { ConfirmProvider } from "@/foundation";
 
 const record = "delivery.project:read";
 const write = "deploy.template:write";

@@ -2,15 +2,12 @@ import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { App, Button, Form, Input, Modal, type FormInstance } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 import { msg } from "@/i18n";
-import { Notice } from "@/components/Notice/Notice";
-import { internalError } from "@/components/Notice/RequestError";
-import { useCloseGuard } from "@/components/Overlay/Forms";
-import { StatusTag } from "@/components/Status/Status";
 import { useNavigation } from "@/lib/auth";
 import { isApiError } from "@/lib/request/errors";
 import { assetKeys, closeHostUse, registerHostUse, setHostLifecycle, type Host, type HostRequest } from "./api";
 import M from "./hostMessages.json";
 import s from "./hostForms.module.css";
+import { Notice, StatusTag, internalError, useCloseGuard } from "@/foundation";
 
 const H = msg.assets.hosts;
 const U = msg.assets.hostDetail.usage;

@@ -1,18 +1,9 @@
 // 用户管理列表（DESIGN.md 7.17，P1）：仅用户列表，不显示已下线的用户组、服务账号和角色权限（D24）。
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { Button, Form, Input, Modal, Switch } from "antd";
+import { Button, Form, Input, Modal, Switch, Tag } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
-import { PageCard } from "@/components/Card/Card";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
-import { Mono } from "@/components/Display/Display";
-import { Notice } from "@/components/Notice/Notice";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { FormDrawer } from "@/components/Overlay/Forms";
-import { OneTimeSecret } from "@/components/Overlay/OneTimeSecret";
-import { StatusTag, Tag } from "@/components/Status/Status";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { useMe, usePermissions } from "@/lib/auth";
 import { useListState } from "@/lib/list";
 import { errorText, useAction } from "@/lib/query/action";
@@ -22,6 +13,7 @@ import { adminApi, adminKeys, useAdminAccounts, type AccountCredentialResult, ty
 import { AccountStatus } from "../sections/AccountStatus";
 import { accountDisplayStatus } from "../util";
 import s from "../admin.module.css";
+import { DataTable, FormDrawer, Mono, Notice, OneTimeSecret, RowActions, StatusTag, useConfirm, type Column } from "@/foundation";
 
 const U = msg.admin.users;
 const C = msg.admin.common;
@@ -105,7 +97,7 @@ export function UsersPage() {
       key: "source",
       title: U.cols.source,
       width: 108,
-      render: (_, r) => <Tag outline>{U.sources[r.credentialType] ?? r.credentialType}</Tag>,
+      render: (_, r) => <Tag variant="outlined">{U.sources[r.credentialType] ?? r.credentialType}</Tag>,
     },
     {
       key: "isAdmin",
@@ -176,43 +168,9 @@ export function UsersPage() {
   ];
 
   return (
-    <PageCard>
-      <Toolbar
-        search={{ value: list.q, onChange: list.setQ, placeholder: U.search }}
-        filters={[
-          {
-            key: "status",
-            label: U.statusFilter,
-            value: list.filters.status,
-            onChange: (v) => list.setFilter("status", v),
-            options: Object.entries(U.statuses).map(([value, label]) => ({ value, label })),
-          },
-          {
-            key: "role",
-            label: U.roleFilter,
-            value: list.filters.role,
-            onChange: (v) => list.setFilter("role", v),
-            options: [
-              { value: "admin", label: U.platformAdmin },
-              { value: "member", label: U.member },
-            ],
-          },
-        ]}
-        filtered={list.filtered}
-        onReset={list.reset}
-        updatedAt={accounts.dataUpdatedAt || undefined}
-        onRefresh={() => void accounts.refetch()}
-        refreshing={accounts.isFetching}
-        actions={
-          canWrite && (
-            <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setDrawer({ open: true, editing: null })}>
-              {U.create}
-            </Button>
-          )
-        }
-      />
+    <>
       <DataTable<AdminAccount>
-        inset
+        id="admin.users"
         rowKey={(r) => r.id}
         columns={columns}
         data={rows}
@@ -222,6 +180,38 @@ export function UsersPage() {
             ? { title: U.noMatch, action: <Button size="small" onClick={list.reset}>{msg.common.reset}</Button> }
             : { title: U.emptyTitle }
         }
+        toolbar={{
+          search: { value: list.q, onChange: list.setQ, placeholder: U.search },
+          filters: [
+            {
+              key: "status",
+              label: U.statusFilter,
+              value: list.filters.status,
+              onChange: (v) => list.setFilter("status", v),
+              options: Object.entries(U.statuses).map(([value, label]) => ({ value, label })),
+            },
+            {
+              key: "role",
+              label: U.roleFilter,
+              value: list.filters.role,
+              onChange: (v) => list.setFilter("role", v),
+              options: [
+                { value: "admin", label: U.platformAdmin },
+                { value: "member", label: U.member },
+              ],
+            },
+          ],
+          filtered: list.filtered,
+          onReset: list.reset,
+          updatedAt: accounts.dataUpdatedAt || undefined,
+          onRefresh: () => void accounts.refetch(),
+          refreshing: accounts.isFetching,
+          actions: canWrite && (
+            <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setDrawer({ open: true, editing: null })}>
+              {U.create}
+            </Button>
+          ),
+        }}
       />
       <UserFormDrawer
         open={drawer.open}
@@ -242,7 +232,7 @@ export function UsersPage() {
           <OneTimeSecret secret={issuedSecret.secret} warning={U.tempSecretWarning(formatTime(issuedSecret.expiresAt))} />
         )}
       </Modal>
-    </PageCard>
+    </>
   );
 }
 

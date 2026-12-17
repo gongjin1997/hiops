@@ -1,8 +1,6 @@
 import { useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { Button, Input } from "antd";
-import { HStack, Sub, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
+import { Button, Input, Flex } from "antd";
 import { msg } from "@/i18n";
 import { envApi } from "@/lib/env";
 import { formatNumber } from "@/lib/format";
@@ -11,6 +9,7 @@ import { isApiError } from "@/lib/request/errors";
 import s from "../apps.module.css";
 import M from "../stepMessages.json";
 import L from "./messages.json";
+import { Hint, Notice } from "@/foundation";
 
 export type RepositoryChoice = { id: string; sha256: string };
 type Candidate = RepositoryChoice & { name: string; sizeBytes: number };
@@ -44,31 +43,31 @@ export function RepositoryPicker({ env, scope, chosen, onChange }: {
   });
   const status = isApiError(files.error) ? files.error.status : undefined;
   const items = new Map(files.data?.pages.flatMap(page => page.items).map(item => [item.id, item]));
-  return <VStack gap={8}>
+  return <Flex vertical gap={8}>
     <Input aria-label={L.search} placeholder={L.search} value={q} allowClear
       onChange={e => { onChange(); setQ(e.target.value); }} />
-    <VStack gap={8} className={s.fileChoices}>
-      {files.isLoading ? <Sub>{msg.common.loading}</Sub> : files.isError ?
+    <Flex vertical gap={8} className={s.fileChoices}>
+      {files.isLoading ? <Hint>{msg.common.loading}</Hint> : files.isError ?
         <Notice type="error" action={status !== 403 && status !== 404 &&
           <Button size="small" onClick={() => void files.refetch()}>{msg.common.retry}</Button>}>
           {status === 403 ? L.denied : status === 404 ? L.gone : L.bad}
         </Notice> :
-        !items.size ? <Sub>{q ? L.noMatch : L.empty}</Sub> :
+        !items.size ? <Hint>{q ? L.noMatch : L.empty}</Hint> :
         [...items.values()].map(({ id, name, sha256, sizeBytes }) => {
           const active = chosen?.id === id && chosen.sha256 === sha256;
           return <div className={s.choice} key={id}>
-            <VStack gap={4}>
+            <Flex vertical gap={4}>
               <span>{name}</span>
-              <HStack><Sub>{L.id}{msg.common.colon}{id}</Sub><Sub>{formatNumber(sizeBytes)} {M.bytes}</Sub></HStack>
-              <Sub>{L.sha}{msg.common.colon}{sha256}</Sub>
-            </VStack>
+              <Flex gap={8} wrap align="center"><Hint>{L.id}{msg.common.colon}{id}</Hint><Hint>{formatNumber(sizeBytes)} {M.bytes}</Hint></Flex>
+              <Hint>{L.sha}{msg.common.colon}{sha256}</Hint>
+            </Flex>
             <Button size="small" disabled={files.isFetching} aria-pressed={active} type={active ? "primary" : "default"}
               onClick={() => onChange({ id, sha256 })}>{active ? L.selected : M.select}</Button>
           </div>;
         })}
       {!files.isError && files.hasNextPage && <Button loading={files.isFetchingNextPage}
         onClick={() => { onChange(); void files.fetchNextPage(); }}>{M.more}</Button>}
-    </VStack>
-    <Sub>{L.note}</Sub>
-  </VStack>;
+    </Flex>
+    <Hint>{L.note}</Hint>
+  </Flex>;
 }

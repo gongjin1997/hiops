@@ -1,16 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { Button, Skeleton } from "antd";
+import { Button, Flex, List, Skeleton } from "antd";
 import { AlertTriangle, ClipboardCheck, ShieldAlert } from "lucide-react";
-import { Card, CardHead } from "@/components/Card/Card";
-import { Time } from "@/components/Display/Display";
-import { ListRow, StatTile, Trend } from "@/components/Info/Info";
-import { Notice } from "@/components/Notice/Notice";
-import { FormDrawer } from "@/components/Overlay/Forms";
-import { EmptyState } from "@/components/States/States";
-import { StatusTag } from "@/components/Status/Status";
-import { RefreshButton } from "@/components/Toolbar/Toolbar";
 import { msg } from "@/i18n";
 import { authApi, authKeys, type usePermissions } from "@/lib/auth";
 import { envHref } from "@/lib/env";
@@ -23,7 +15,10 @@ import { locate } from "./destinations";
 import { PrecheckRecord } from "./PrecheckRecord";
 import L from "./taskMessages.json";
 import s from "./home.module.css";
+import { EmptyState, FormDrawer, Notice, Panel, RefreshButton, StatTile, StatusTag, Time, Trend } from "@/foundation";
 
+
+const LEAD: Partial<Record<string, string>> = { warning: s.leadWarning, error: s.leadError, processing: s.leadProcessing, success: s.leadSuccess };
 const H = msg.home.attention;
 
 export function useAttention(env: string, actor: string, perms: ReturnType<typeof usePermissions>, incidents: ReturnType<typeof useHomeIncidents>) {
@@ -159,28 +154,45 @@ export function AttentionCard({ model: m }: { model: Model }) {
         : notice && <Notice type="warning">{notice}</Notice>}
       {m.loading ? <Skeleton active paragraph={{ rows: 2 }} /> :
         !m.rows.length && !m.error && !m.hasMore ? <EmptyState title={H.emptyTitle} description={H.emptyDesc} /> :
-        m.rows.slice(0, all ? undefined : 5).map((row) => (
-          <ListRow key={row.key} tone={row.tone}
-            icon={row.task ? <ClipboardCheck size={16} aria-hidden /> : row.tone === "error" ? <ShieldAlert size={16} aria-hidden /> : <AlertTriangle size={16} aria-hidden />}
-            title={<span title={row.title} className={all ? s.fullTitle : s.shortTitle}>
-              <b>{!all && row.task?.type === "manual_removal"
-                ? H.removalTitle(row.task.serviceName ?? "", row.task.targetKey ?? "", row.task.projectName ?? "")
-                : row.title}</b><StatusTag tone={row.tone} icon={false}>{row.label}</StatusTag>
-            </span>}
-            meta={<>{row.source && <span>{row.source}</span>}<Time value={row.at} relative /></>}
-            trail={(row.to || row.check) && <Button size="small" loading={pending === row.key} disabled={!!pending && pending !== row.key}
-              onClick={() => void open(row)}>{m.mine ? H.handle : H.view}</Button>} />
-        ))}
+        <List
+          dataSource={m.rows.slice(0, all ? undefined : 5)}
+          rowKey="key"
+          renderItem={(row) => (
+            <List.Item
+              className={all ? undefined : s.attentionItem}
+              actions={(row.to || row.check) ? [<Button key="open" size="small" loading={pending === row.key} disabled={!!pending && pending !== row.key}
+                onClick={() => void open(row)}>{m.mine ? H.handle : H.view}</Button>] : undefined}
+            >
+              <List.Item.Meta
+                avatar={<span className={[s.lead, LEAD[row.tone] ?? ""].join(" ")}>
+                  {row.task ? <ClipboardCheck size={16} aria-hidden /> : row.tone === "error" ? <ShieldAlert size={16} aria-hidden /> : <AlertTriangle size={16} aria-hidden />}
+                </span>}
+                title={<span title={row.title} className={all ? s.fullTitle : s.shortTitle}>
+                  <b>{!all && row.task?.type === "manual_removal"
+                    ? H.removalTitle(row.task.serviceName ?? "", row.task.targetKey ?? "", row.task.projectName ?? "")
+                    : row.title}</b><StatusTag tone={row.tone} icon={false}>{row.label}</StatusTag>
+                </span>}
+                description={<Flex gap={8} wrap>{row.source && <span>{row.source}</span>}<Time value={row.at} relative /></Flex>}
+              />
+            </List.Item>
+          )}
+        />}
     </>
   );
 
   return <>
-    <Card className={s.attention} aria-label={m.title}>
-      <CardHead title={m.title} sub={m.available ? H.all(m.total) : msg.common.empty}
-        extra={<><RefreshButton refreshing={m.fetching} onRefresh={() => { setNotice(""); void m.refresh(); }} />
-          <Link to={m.all} className={s.link}>{H.viewAll}</Link></>} />
+    <Panel
+      height="auto"
+      padding="none"
+      className={s.attention}
+      aria-label={m.title}
+      title={m.title}
+      subtitle={m.available ? H.all(m.total) : msg.common.empty}
+      extra={<><RefreshButton refreshing={m.fetching} onRefresh={() => { setNotice(""); void m.refresh(); }} />
+        <Link to={m.all} className={s.link}>{H.viewAll}</Link></>}
+    >
       <div className={s.listWrap}>{list(false)}</div>
-    </Card>
+    </Panel>
     {showAll && <FormDrawer open readOnly title={m.available ? `${m.title} · ${H.all(m.total)}` : m.title} onClose={close} onSubmit={close}
       extraFooter={m.hasMore && !m.error && <Button loading={m.fetching} onClick={m.more}>{H.more}</Button>}>
       {m.available && <div className={s.counts}>

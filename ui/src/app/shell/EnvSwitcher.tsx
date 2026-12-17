@@ -5,13 +5,13 @@ import { App, Input, Popover, type InputRef } from "antd";
 import { Check, ChevronDown, Globe, Search } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { msg } from "@/i18n";
-import { StatusTag } from "@/components/Status/Status";
 import {
   ENV_CLASS_TONE, envKeys, normalizeEnvClass, selectSessionEnvironment, sortEnvironments, switchEnvPath, useEnvironments, type Environment,
 } from "@/lib/env";
 import { enc } from "@/lib/request/client";
 import { findNav } from "../nav";
 import p from "./envSwitcher.module.css";
+import { StatusTag } from "@/foundation";
 
 const T = msg.shell;
 export const FilesTarget = createContext<string | undefined>(undefined);

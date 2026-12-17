@@ -3,13 +3,6 @@ import { useMemo, useState } from "react";
 import { Button, Grid } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
-import { Card } from "@/components/Card/Card";
-import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { Mono, Time } from "@/components/Display/Display";
-import { Notice } from "@/components/Notice/Notice";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
-import { PageState } from "@/components/States/States";
-import { RefreshButton, Toolbar, UpdatedAt } from "@/components/Toolbar/Toolbar";
 import { useMe, useNavigation } from "@/lib/auth";
 import { useEnvironments, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
@@ -17,6 +10,7 @@ import { useModels, type AssetModel } from "../api";
 import { access, normalize, subjectKey, writable, type Operation } from "../model/contract";
 import { ModelDialog } from "../model/ModelDialog";
 import L from "../model/messages.json";
+import { ConfirmProvider, DataTable, Mono, Notice, PageState, RowActions, Time, TIME_WIDTH, type Column } from "@/foundation";
 
 const M = msg.assets.models;
 
@@ -68,7 +62,7 @@ function Models({ env, appId, subject, canWrite }: { env: string; appId: string;
     { key: "code", title: M.cols.code, width: 180, render: (_, r) => <Mono>{r.code}</Mono> },
     { key: "grp", title: M.cols.group, width: 140, render: (_, r) => r.groupName || msg.common.empty },
     { key: "desc", title: M.cols.description, dataIndex: "description", ellipsis: true, render: (v) => v || msg.common.empty },
-    { key: "upd", title: M.cols.updated, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "upd", title: M.cols.updated, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
   ];
   if (canWrite) cols.push({
     key: "ops", title: M.cols.actions, width: compact ? 112 : 140,
@@ -80,31 +74,27 @@ function Models({ env, appId, subject, canWrite }: { env: string; appId: string;
   });
 
   return (
-    <Card fill>
-      <Toolbar
-        search={{ value: list.q, onChange: list.setQ, placeholder: M.search, width: compact ? 200 : undefined }}
-        filtered={list.filtered}
-        onReset={list.reset}
-        updatedAt={compact ? undefined : query.dataUpdatedAt}
-        onRefresh={compact ? undefined : refresh}
-        refreshing={query.isFetching}
-        actions={canWrite && !query.error && <Button type="primary" disabled={blocked}
-          icon={<Plus size={15} aria-hidden />} onClick={() => setOperation({ kind: "create" })}>{M.add}</Button>}
-      >
-        {compact && <>
-          <UpdatedAt at={query.dataUpdatedAt} />
-          <RefreshButton onRefresh={refresh} refreshing={query.isFetching} />
-        </>}
-      </Toolbar>
-      {invalid && <Notice type="error">{L.invalid}</Notice>}
+    <>
       <DataTable<AssetModel>
+        id="assets.models"
         columns={cols}
         data={query.data && !query.error ? rows : undefined}
         rowKey={r => r.id}
         query={query}
         empty={list.q.trim() ? { title: M.noMatch } : { title: M.empty, description: M.emptyDesc }}
+        toolbar={{
+          search: { value: list.q, onChange: list.setQ, placeholder: M.search, width: compact ? 200 : undefined },
+          filtered: list.filtered,
+          onReset: list.reset,
+          updatedAt: compact ? undefined : query.dataUpdatedAt,
+          onRefresh: compact ? undefined : refresh,
+          refreshing: query.isFetching,
+          actions: canWrite && !query.error && <Button type="primary" disabled={blocked}
+            icon={<Plus size={15} aria-hidden />} onClick={() => setOperation({ kind: "create" })}>{M.add}</Button>,
+        }}
+        notice={invalid && <Notice type="error">{L.invalid}</Notice>}
       />
       {canWrite && operation && <ModelDialog env={env} appId={appId} subject={subject} operation={operation} onClose={() => setOperation(undefined)} />}
-    </Card>
+    </>
   );
 }

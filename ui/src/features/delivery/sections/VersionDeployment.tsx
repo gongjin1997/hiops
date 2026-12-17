@@ -1,7 +1,7 @@
-import { StatusDot } from "@/components/Status/Status";
 import { formatNumber } from "@/lib/format";
 import type { ProductVersionListItem } from "../api";
 import L from "../versionDeployment.json";
+import { StatusDot } from "@/foundation";
 
 // 仅用于环境列表。部署数和在途证据可以分别缺省，不从版本详情或其他台账推算。
 type EnvironmentVersion = ProductVersionListItem & {

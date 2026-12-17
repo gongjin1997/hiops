@@ -1,10 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Checkbox, Form, Input, Select, Switch } from "antd";
-import { CopyText, Time } from "@/components/Display/Display";
-import { Descriptions } from "@/components/Info/Info";
-import { Notice } from "@/components/Notice/Notice";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { FormDrawer, useUnsavedGuard } from "@/components/Overlay/Forms";
 import { msg } from "@/i18n";
 import { isApiError } from "@/lib/request/errors";
 import F from "../notificationMessages.json";
@@ -15,13 +10,14 @@ import {
 } from "../notifications";
 import type { NotificationModel } from "../useNotificationChannels";
 import s from "../admin.module.css";
+import { CopyText, DescriptionList, FormDrawer, Notice, Time, useConfirm, useUnsavedGuard } from "@/foundation";
 
 const C = msg.admin.common;
 export const purposeText = (purposes: Purpose[]) => purposes.map((p) => N[p]).join(msg.common.listSep) || msg.common.empty;
 
 export function ChannelDetails({ item }: { item: Channel }) {
   const test = item.lastTest;
-  return <Descriptions columns={2} items={[
+  return <DescriptionList columns={2} items={[
     { label: N.name, value: item.name },
     { label: N.kind, value: F.kinds[item.kind] },
     { label: N.purposes, value: purposeText(item.purposes) },
@@ -114,7 +110,7 @@ export function NotificationDrawer({ original, list, model, onClose, onSaved }: 
       if (conflict && !(await confirm({
         title: N.compare, danger: true, okText: N.overwrite, width: 720,
         content: <div className={s.formCard}>
-          <Descriptions columns={2} items={[
+          <DescriptionList columns={2} items={[
             { label: N.latest, value: <b>{conflict.name}</b> },
             { label: N.draft, value: <b>{body.name}</b> },
             { label: N.purposes, value: conflict.enabled ? purposeText(conflict.purposes) : C.disabled },

@@ -1,8 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Button } from "antd";
+import { Button, Flex } from "antd";
 import { msg } from "@/i18n";
-import { Notice } from "@/components/Notice/Notice";
-import { VStack } from "@/components/Layout/Layout";
 import { useMe, useNavigation } from "@/lib/auth";
 import { useEnvironments } from "@/lib/env";
 import { context, current, type Session } from "../flowProjects/lookup";
@@ -11,6 +9,7 @@ import { DeployFields, EffectiveBindings } from "./Fields";
 import { schedulable, type Bindings } from "./model";
 import L from "./messages.json";
 import s from "../release.module.css";
+import { Notice } from "@/foundation";
 
 export function useBindingScope(env: string) {
   const nav = useNavigation(env);
@@ -26,7 +25,7 @@ export function ScheduleBindings({ session, template, value, update, busy }: {
   const rows = template.spec.steps.filter(st => st.kind === "deploy");
   if (!rows.length) return null;
   if (!session.deploy) return <Notice type="warning">{L.denied}</Notice>;
-  return <VStack gap={8}>
+  return <Flex vertical gap={8}>
     <strong>{L.bound}</strong>
     <Notice>{L.overrideTip}</Notice>
     {rows.map(st => <div key={st.key} className={s.box} role="group" aria-label={st.key}>
@@ -41,7 +40,7 @@ export function ScheduleBindings({ session, template, value, update, busy }: {
         },
       }} />
     </div>)}
-  </VStack>;
+  </Flex>;
 }
 
 export function SchedulePreview({ row, detail, session }: {

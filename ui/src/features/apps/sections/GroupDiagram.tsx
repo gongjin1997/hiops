@@ -1,14 +1,14 @@
 import { useEffect, useId, useRef, useState, type PointerEvent } from "react";
-import { Button, Drawer, Tooltip } from "antd";
+import { Button, Drawer, Flex, Tooltip, Typography } from "antd";
 import {
   Circle, CircleCheck, CircleX, Clock, Database, FileOutput, Hourglass, LoaderCircle,
   Maximize2, Minimize2, Minus, Package, Play, Plus, Scan, Square, Terminal,
 } from "lucide-react";
 import { msg } from "@/i18n";
-import { IconButton } from "@/components/IconButton/IconButton";
 import type { GraphColumn, GraphStep } from "../groupGraph";
 import L from "../groupText.json";
 import s from "./groupDiagram.module.css";
+import { DataTable, IconButton, LOADED, NameLink } from "@/foundation";
 
 const width = 168, height = 40, pitch = 216, line = 56, gutter = 24, top = 120;
 const startY = (line - height) / 2, headerY = line + 10;
@@ -101,15 +101,17 @@ export function GroupDiagram({ columns, selected, onSelect, live }: Props) {
       {columns.map((c, i) => c.error && <div className={s.error} role="alert" key={i}>{c.label} · {c.error}</div>)}
       {list ? (
         <div className={s.viewport}>
-          <table className={s.table}>
-            <caption>{live ? L.live : L.title}</caption>
-            <thead><tr><th>{L.member}</th><th>{L.name}</th><th>{L.type}</th><th>{L.state}</th><th>{L.before}</th></tr></thead>
-            <tbody>{points.map((p, i) => <tr key={i}>
-              <td>{columns[p.col].label}<br />{columns[p.col].source}</td>
-              <td><Button type="link" onClick={() => show(p)}>{p.step.label}</Button></td>
-              <td>{typeName(p.step)}</td><td>{text(p.step)}</td><td>{p.step.deps.join(" · ") || msg.common.empty}</td>
-            </tr>)}</tbody>
-          </table>
+          <DataTable<(typeof points)[number]> variant="inset" noFoot density="compact" ariaLabel={live ? L.live : L.title}
+            query={LOADED} data={points} rowKey={p => p.col + ":" + p.step.key} empty={{ title: L.title }}
+            columns={[
+              { key: "member", title: L.member, width: 180, render: (_, p) => <Flex vertical>
+                <span>{columns[p.col].label}</span><Typography.Text type="secondary">{columns[p.col].source}</Typography.Text>
+              </Flex> },
+              { key: "name", title: L.name, render: (_, p) => <NameLink onClick={() => show(p)}>{p.step.label}</NameLink> },
+              { key: "type", title: L.type, width: 120, render: (_, p) => typeName(p.step) },
+              { key: "state", title: L.state, width: 120, render: (_, p) => text(p.step) },
+              { key: "before", title: L.before, render: (_, p) => p.step.deps.join(" · ") || msg.common.empty },
+            ]} />
         </div>
       ) : (
         <div className={s.frame}>
@@ -144,6 +146,7 @@ export function GroupDiagram({ columns, selected, onSelect, live }: Props) {
                   const st = p.step;
                   const Icon = st.status ? state[st.status] ?? Circle : kind[st.type] ?? Circle;
                   return <Tooltip key={i} title={[st.label, typeName(st), text(st)].join(" · ")} getPopupContainer={e => root.current ?? e.ownerDocument.body}>
+                    {/* eslint-disable-next-line hiops/no-raw-control -- 图上的节点按绝对坐标摆放，键盘操作走列表视图 */}
                     <button type="button" tabIndex={-1} className={s.node} data-active={p === focus}
                       data-status={columns[p.col].error ? "failed" : st.status} style={{ left: p.x, top: p.y, width, height }} onClick={() => show(p)}>
                       <Icon size={16} aria-hidden /><span>{st.label}</span>

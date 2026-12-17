@@ -1,10 +1,9 @@
 import { useRef, useState } from "react";
-import { Input, type InputRef } from "antd";
-import { Field, Sub, VStack } from "@/components/Layout/Layout";
-import { FormModal } from "@/components/Overlay/Forms";
+import { Input, type InputRef, Flex } from "antd";
 import { msg } from "@/i18n";
 import type { TemplateParam } from "../api";
 import H from "./hostParamMessages.json";
+import { Field, FormModal, Hint } from "@/foundation";
 
 const cols = msg.apps.editor.params.cols;
 const trim = (value: string) => value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
@@ -42,8 +41,8 @@ export function NewHostParameter({ params, replacing, onCancel, onCreate }: Prop
   };
   return (
     <FormModal open title={H.title} onClose={onCancel} onSubmit={submit} submitText={H.submit}>
-      <VStack gap={12}>
-        <Sub>{H.hint}</Sub>
+      <Flex vertical gap={12}>
+        <Hint>{H.hint}</Hint>
         <Field label={cols.key} required error={tried && invalidKey}>
           <Input
             ref={nameInput}
@@ -54,7 +53,7 @@ export function NewHostParameter({ params, replacing, onCancel, onCreate }: Prop
             status={tried && invalidKey ? "error" : undefined}
           />
         </Field>
-        <Field label={cols.label} optional error={tried && invalidLabel}>
+        <Field label={cols.label} error={tried && invalidLabel}>
           <Input
             ref={labelInput}
             aria-label={cols.label}
@@ -63,8 +62,8 @@ export function NewHostParameter({ params, replacing, onCancel, onCreate }: Prop
             status={tried && invalidLabel ? "error" : undefined}
           />
         </Field>
-        {replacing && <Sub>{H.replace}</Sub>}
-      </VStack>
+        {replacing && <Hint>{H.replace}</Hint>}
+      </Flex>
     </FormModal>
   );
 }

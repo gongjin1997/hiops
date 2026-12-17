@@ -1,22 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Button, Segmented, Skeleton } from "antd";
+import { Button, Segmented, Skeleton, Flex } from "antd";
 import { msg } from "@/i18n";
-import { DataTable, RowActions, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { Mono, Time } from "@/components/Display/Display";
 import { HexGrid, HexLegend, hexSizeFor, type HexGroup } from "@/components/Hex/HexGrid";
-import { HStack, SectionTitle, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { ReasonModal } from "@/components/Overlay/Forms";
-import { EmptyState, ErrorState } from "@/components/States/States";
-import { StatusDot } from "@/components/Status/Status";
 import { errorText } from "@/lib/query/action";
 import { isApiError } from "@/lib/request/errors";
 import { deliveryKeys, runSitePrecheck, useLatestPrecheck, waivePrecheckItem, type PrecheckItem } from "../api";
 import { commandError, rejectedCommand } from "../projectActions";
 import { isPrecheckWaivable, precheckStatusTone } from "../util";
 import s from "../delivery.module.css";
+import { DataTable, EmptyState, ErrorState, Mono, Notice, ReasonModal, RowActions, SectionTitle, StatusDot, TIME_WIDTH, Time } from "@/foundation";
 
 const D = msg.delivery;
 
@@ -103,13 +97,13 @@ export function VersionPrecheck({ env, projectId, versionId, label, blocked, can
   const checkLabels = { ok: D.precheck.status.passed, warn: D.precheck.status.warning, err: D.precheck.status.failed, idle: D.precheck.status.pending };
 
   return (
-    <VStack gap={12} role="region" aria-label={label} aria-busy={busy}>
+    <Flex vertical gap={12} role="region" aria-label={label} aria-busy={busy}>
       {inspect && !precheck.isFetching && (exact
         ? <div ref={marker} tabIndex={-1}><Notice type="info">{D.precheck.lastRun} · {versionId} · {run.id}</Notice></div>
         : <Notice type="warning">{D.precheck.wrongRun}</Notice>)}
       <SectionTitle
         extra={
-          <HStack justify="end">
+          <Flex gap={8} wrap align="center" justify="flex-end">
             {run && !precheck.error && (
               <Segmented
                 size="small"
@@ -126,18 +120,18 @@ export function VersionPrecheck({ env, projectId, versionId, label, blocked, can
                 {run || expired ? D.precheck.rerun : D.precheck.run}
               </Button>
             )}
-          </HStack>
+          </Flex>
         }
       >
         {label}
       </SectionTitle>
       {error && !waiveItem && <Notice type="error">{error}</Notice>}
       {run && !precheck.error && (
-        <HStack>
+        <Flex gap={8} wrap align="center">
           {blocked && run.gateSatisfied && <StatusDot tone="warning">{D.precheck.historyOnly}</StatusDot>}
           <span className={s.muted}>{D.precheck.lastRun} <Time value={run.createdAt} /></span>
           <span>{D.precheck.summary(run.passedCount, run.warningCount, run.failedCount, run.waivedCount)}</span>
-        </HStack>
+        </Flex>
       )}
       {precheck.isPending ? (
         <Skeleton active paragraph={{ rows: 2 }} />
@@ -146,7 +140,7 @@ export function VersionPrecheck({ env, projectId, versionId, label, blocked, can
       ) : !run ? (
         <EmptyState title={D.precheck.noRun} description={canExec ? D.precheck.noRunDesc : undefined} />
       ) : view === "hex" ? (
-        <VStack gap={12}>
+        <Flex vertical gap={12}>
           <HexLegend
             mode="check"
             counts={countHexStates(hexGroups)}
@@ -155,21 +149,21 @@ export function VersionPrecheck({ env, projectId, versionId, label, blocked, can
             onToggle={(st) => setHidden((prev) => (prev.includes(st) ? prev.filter((x) => x !== st) : [...prev, st]))}
           />
           <HexGrid mode="check" groups={hexGroups} hidden={hidden} labels={checkLabels} ariaLabel={label} size={hexSizeFor(items.length)} />
-        </VStack>
+        </Flex>
       ) : (
         <DataTable<PrecheckItem>
           columns={[
             { key: "host", title: D.precheck.cols.host, width: 150, render: (_, r) => (r.targetHost ? <Mono>{r.targetHost}</Mono> : msg.common.empty) },
             { key: "svc", title: D.precheck.cols.service, width: 140, render: (_, r) => r.serviceName || msg.common.empty },
-            { key: "cat", title: D.precheck.cols.category, width: 130, priority: 1, render: (_, r) => D.precheck.category[r.category] ?? r.category },
+            { key: "cat", title: D.precheck.cols.category, width: 130, render: (_, r) => D.precheck.category[r.category] ?? r.category },
             {
               key: "st",
-              title: D.precheck.cols.status, priority: 1,
+              title: D.precheck.cols.status, 
               width: 108,
               render: (_, r) => <StatusDot tone={precheckStatusTone(r.status)}>{D.precheck.status[r.status] ?? r.status}</StatusDot>,
             },
-            { key: "msg", title: D.precheck.cols.message, dataIndex: "message", priority: 1, ellipsis: false },
-            { key: "at", title: D.precheck.cols.checkedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.checkedAt} /> },
+            { key: "msg", title: D.precheck.cols.message, dataIndex: "message", ellipsis: false },
+            { key: "at", title: D.precheck.cols.checkedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.checkedAt} /> },
             {
               key: "ops",
               title: D.precheck.cols.actions,
@@ -190,7 +184,7 @@ export function VersionPrecheck({ env, projectId, versionId, label, blocked, can
           ]}
           data={items}
           rowKey={(r) => r.id}
-          query={precheck} ariaLabel={label} inset noFoot
+          query={precheck} ariaLabel={label} variant="inset" noFoot
           empty={{ title: D.precheck.noItems }}
         />
       )}
@@ -210,6 +204,6 @@ export function VersionPrecheck({ env, projectId, versionId, label, blocked, can
         <p>{D.precheck.waiveBody}</p>
         {error && <Notice type="error">{error}</Notice>}
       </ReasonModal>
-    </VStack>
+    </Flex>
   );
 }

@@ -1,14 +1,8 @@
 // DESIGN 7.12. Only persisted decisions, batch links and release task results carry evidence.
 import { useParams, useSearchParams } from "react-router";
-import { Skeleton } from "antd";
+import { Flex, Skeleton, Timeline } from "antd";
 import { msg } from "@/i18n";
-import { CardBody, CardHead, Pane, SplitCard } from "@/components/Card/Card";
-import { CopyText, Mono, Person, Time } from "@/components/Display/Display";
-import { Descriptions, ObjectPanel, Timeline } from "@/components/Info/Info";
-import { SectionTitle, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { ErrorState, ForbiddenState } from "@/components/States/States";
-import { StatusDot } from "@/components/Status/Status";
+import { usePageCrumbs } from "@/lib/page/meta";
 import { StepTree } from "@/components/StepTree/StepTree";
 import { useRequiredEnvId } from "@/lib/env";
 import type { ChangeDecision } from "../api";
@@ -19,6 +13,7 @@ import { useArchive } from "../changeHistory/read";
 import M from "../changeHistory/messages.json";
 import { changeStateTone } from "../util";
 import s from "../release.module.css";
+import { CopyText, DescriptionList, ErrorState, ForbiddenState, Hint, Mono, Notice, ObjectSummary, Panel, Person, SectionTitle, SplitPanel, StatusDot, Time } from "@/foundation";
 
 const C = msg.release.changes;
 const D = C.detailPage;
@@ -28,12 +23,12 @@ const empty = msg.common.empty;
 function Records({ rows, missing }: { rows: ChangeDecision[]; missing: string }) {
   return rows.length ? <Timeline items={rows.map(h => ({
     key: String(h.revision),
-    what: <VStack gap={4}>
-      <strong>{title(h.action) || empty} · {h.actor || empty}</strong>
+    title: `${title(h.action) || empty} · ${h.actor || empty}`,
+    content: <Flex vertical gap={4}>
       <span>{M.reason} · {h.reason || empty}</span>
-    </VStack>,
-    when: <>r{h.revision} · <Time value={h.at} /></>,
-    tone: h.action === "reject" || h.action === "cancel" ? "error" : "neutral",
+      <Hint>r{h.revision} · <Time value={h.at} /></Hint>
+    </Flex>,
+    color: h.action === "reject" || h.action === "cancel" ? "red" : "gray",
   }))} /> : <Notice>{missing}</Notice>;
 }
 
@@ -48,12 +43,15 @@ export function ChangeDetailPage() {
 function Archive({ access, id }: { access: Access; id: string }) {
   const query = useArchive(access, id);
   const [params] = useSearchParams();
+  const named = query.data?.plan;
+  usePageCrumbs([named && { label: named.spec?.name || named.id }]);
   const active = params.get("stage") || "submit";
   if (query.error) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
-  if (!query.data) return <SplitCard>
-    <Pane width="side"><div className={s.pad}><Skeleton active /></div></Pane>
-    <Pane><div className={s.pad}><Skeleton active paragraph={{ rows: 8 }} /></div></Pane>
-  </SplitCard>;
+  if (!query.data) return <SplitPanel
+    side={<div className={s.pad}><Skeleton active /></div>}
+  >
+    <div className={s.pad}><Skeleton active paragraph={{ rows: 8 }} /></div>
+  </SplitPanel>;
   const { plan, history, planned } = query.data;
   const { spec } = plan;
   const stages = [
@@ -64,9 +62,9 @@ function Archive({ access, id }: { access: Access; id: string }) {
     { key: "history", label: M.all },
   ];
   const stage = stages.find(item => item.key === active);
-  return <SplitCard>
-    <Pane width="side">
-      <ObjectPanel name={spec?.name || plan.id}
+  return <SplitPanel
+    side={<>
+      <ObjectSummary name={spec?.name || plan.id}
         meta={plan.state && <StatusDot tone={changeStateTone(plan.state)}>{M.state} · {ST[plan.state] ?? plan.state}</StatusDot>}
         facts={[
           { label: M.id, value: <CopyText value={plan.id} /> },
@@ -79,33 +77,35 @@ function Archive({ access, id }: { access: Access; id: string }) {
       <StepTree active={active} label={M.scope} items={stages.map(item => ({
         key: item.key, label: item.label, level: 1, state: "available", to: "?stage=" + item.key,
       }))} />
-    </Pane>
-    <Pane>
-      <CardHead title={stage?.label || M.details} line extra={<Mono>{plan.id}</Mono>} />
-      <CardBody scroll key={active}>
-        <VStack gap={20}>
-          <Notice>{D.readOnlyNote}</Notice>
-          {!stage ? <Notice type="warning">{M.missingPhase}</Notice> :
-            "batch" in stage ? <BatchPanel access={access} plan={plan} batch={stage.batch} /> :
-            active === "submit" ? <>
-              <Descriptions columns={2} items={[
-                { label: M.rationale, value: spec?.rationale, span: "all" },
-                { label: M.artifact, value: <CopyText value={spec?.artifactId} /> },
-                { label: M.config, value: <CopyText value={spec?.configVersionId} /> },
-                { label: M.batchTotal, value: spec?.batches?.length ?? empty },
-                { label: M.type, value: plan.planKind },
-              ]} />
-              <Records rows={decisions(history, "submit")} missing={M.noSubmit} />
-            </> : active === "approval" ? <>
-              <SectionTitle>{M.review}</SectionTitle>
-              <Records rows={decisions(history, "approval")} missing={M.noDecision} />
-            </> : active === "acceptance" ? <>
-              <Descriptions columns={1} items={[{ label: M.criteria, value: spec?.acceptance }]} />
-              <SectionTitle>{M.actual}</SectionTitle>
-              <Records rows={decisions(history, "acceptance")} missing={M.noAcceptance} />
-            </> : <Records rows={history} missing={D.noHistory} />}
-        </VStack>
-      </CardBody>
-    </Pane>
-  </SplitCard>;
+    </>}
+  >
+    <Panel
+      variant="plain"
+      title={stage?.label || M.details}
+      extra={<Mono>{plan.id}</Mono>}
+    >
+      <Flex vertical gap={20}>
+        <Notice>{D.readOnlyNote}</Notice>
+        {!stage ? <Notice type="warning">{M.missingPhase}</Notice> :
+          "batch" in stage ? <BatchPanel access={access} plan={plan} batch={stage.batch} /> :
+          active === "submit" ? <>
+            <DescriptionList columns={2} items={[
+              { label: M.rationale, value: spec?.rationale, span: "all" },
+              { label: M.artifact, value: <CopyText value={spec?.artifactId} /> },
+              { label: M.config, value: <CopyText value={spec?.configVersionId} /> },
+              { label: M.batchTotal, value: spec?.batches?.length ?? empty },
+              { label: M.type, value: plan.planKind },
+            ]} />
+            <Records rows={decisions(history, "submit")} missing={M.noSubmit} />
+          </> : active === "approval" ? <>
+            <SectionTitle>{M.review}</SectionTitle>
+            <Records rows={decisions(history, "approval")} missing={M.noDecision} />
+          </> : active === "acceptance" ? <>
+            <DescriptionList columns={1} items={[{ label: M.criteria, value: spec?.acceptance }]} />
+            <SectionTitle>{M.actual}</SectionTitle>
+            <Records rows={decisions(history, "acceptance")} missing={M.noAcceptance} />
+          </> : <Records rows={history} missing={D.noHistory} />}
+      </Flex>
+    </Panel>
+  </SplitPanel>;
 }

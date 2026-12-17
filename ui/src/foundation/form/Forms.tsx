@@ -1,0 +1,331 @@
+// 表单（DESIGN.md 5.4）：页面表单、抽屉表单、对话框表单三种容器，以及未保存修改的离开确认。
+// 字段一律用组件库的 Form 和 Form.Item（竖排，标签在字段上方）；这里只放组件库没有的容器和守卫。
+import { useEffect, useRef, type ReactNode, type Ref } from "react";
+import { useBlocker } from "react-router";
+import { Button, ConfigProvider, Drawer, Flex, Form, Input, Modal, Steps, Typography } from "antd";
+import { msg } from "@/i18n";
+import { useElementWidth } from "@/lib/compat/useElementWidth";
+import { useConfirm } from "../feedback/Confirm";
+import { Notice } from "../feedback/Notice";
+import { Panel, type PanelProps } from "../layout/Panel";
+import s from "./form.module.css";
+
+/** 保存中锁定一块表单：里面的组件库控件全部禁用，防止重复提交（替代 Chrome 102 才有的 inert）。
+ *  始终渲染同一层包装，切换时不会让表单重新挂载丢失输入；外层已禁用时保持禁用。 */
+export function FormLock({ locked, children }: { locked: boolean; children: ReactNode }) {
+  const { componentDisabled } = ConfigProvider.useConfig();
+  return <ConfigProvider componentDisabled={!!(componentDisabled || locked)}>{children}</ConfigProvider>;
+}
+
+/** 有未保存的修改时，离开（点导航、浏览器后退、刷新）要确认。 */
+export function useUnsavedGuard(dirty: boolean) {
+  const confirm = useConfirm();
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname);
+  useEffect(() => {
+    if (blocker.state !== "blocked") return;
+    void confirm({ title: msg.common.leaveTitle, content: msg.common.leaveBody, okText: msg.common.leave, cancelText: msg.common.continueEditing, warning: true }).then(
+      (ok) => (ok ? blocker.proceed() : blocker.reset()),
+    );
+  }, [blocker, confirm]);
+  useEffect(() => {
+    if (!dirty) return;
+    const onBefore = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener("beforeunload", onBefore);
+    return () => window.removeEventListener("beforeunload", onBefore);
+  }, [dirty]);
+}
+
+/** 关闭抽屉或对话框前：有修改时先确认。 */
+export function useCloseGuard(dirty: boolean, onClose: () => void) {
+  const confirm = useConfirm();
+  return async () => {
+    if (!dirty) return onClose();
+    const ok = await confirm({ title: msg.common.leaveTitle, content: msg.common.leaveBody, okText: msg.common.leave, cancelText: msg.common.continueEditing, warning: true });
+    if (ok) onClose();
+  };
+}
+
+/**
+ * 卡片里内联表单的操作行：跟在最后一个字段后面（离字段 32），靠右，主按钮在最右，
+ * 危险的次要操作放在这一组的最左。整页表单的操作在页脚（FormPage），抽屉和对话框在页脚，排法相同。
+ */
+export function FormActions({ children }: { children: ReactNode }) {
+  return (
+    <Flex className={s.actions} align="center" justify="flex-end" gap={8} wrap>
+      {children}
+    </Flex>
+  );
+}
+
+/**
+ * 表单两栏：左边表单（最宽 640），右边摘要栏占满余下的宽度（至少 280），
+ * 写“将要做什么”（对象、关键参数、目标主机、预检结果、流程预览），随表单滚动时吸顶。
+ * 宽度不够两栏（不到 784）时摘要栏排到表单下面。右侧不留空白。
+ */
+export function FormColumns({ children, aside }: { children: ReactNode; aside: ReactNode }) {
+  const host = useRef<HTMLDivElement>(null);
+  const width = useElementWidth(host);
+  const stacked = width > 0 && width < 784;
+  return (
+    <div ref={host} className={stacked ? s.stacked : s.columns}>
+      <div className={s.main}>{children}</div>
+      <aside className={s.aside}>{aside}</aside>
+    </div>
+  );
+}
+
+export interface FormPageProps extends Pick<PanelProps, "extra" | "tabs" | "status" | "aria-label"> {
+  /** 表单本身：组件库 Form，竖排 */
+  children: ReactNode;
+  /** 摘要栏（必填）：页面表单总有“将要做什么”可写；写不出摘要的表单改用抽屉 */
+  aside: ReactNode;
+  /** 页脚的操作：取消在左，主操作在最右 */
+  actions: ReactNode;
+  /** 服务端返回的非字段错误，显示在页脚左侧 */
+  error?: ReactNode;
+  /** 错误提示右侧的操作（如“去执行记录核对”） */
+  errorAction?: ReactNode;
+  /** 错误提示的容器：保存失败后把焦点移过去，读屏会读出错误 */
+  errorRef?: Ref<HTMLDivElement>;
+  /** 分步表单的步骤条：放在表单上方 */
+  steps?: { current: number; items: { key?: string; title: ReactNode; content?: ReactNode }[] };
+}
+
+/** 页面表单：一张填满的卡片，表单和摘要栏两栏，操作贴着卡片底边，内容在卡片里滚动。 */
+export function FormPage({ children, aside, actions, error, errorAction, errorRef, steps, status, ...panel }: FormPageProps) {
+  return (
+    <Panel
+      {...panel}
+      status={error ? undefined : status}
+      footer={
+        <>
+          {error && (
+            <div className={s.footError} ref={errorRef} tabIndex={errorRef ? -1 : undefined}>
+              <Notice type="error" action={errorAction}>{error}</Notice>
+            </div>
+          )}
+          {actions}
+        </>
+      }
+    >
+      {steps && <Steps className={s.steps} size="small" current={steps.current} items={steps.items} />}
+      <FormColumns aside={aside}>{children}</FormColumns>
+    </Panel>
+  );
+}
+
+/** 摘要栏里的一节：小标题（右侧可带计数或链接）和内容。 */
+export function AsideSection({ title, extra, children }: { title: ReactNode; extra?: ReactNode; children: ReactNode }) {
+  return (
+    <section className={s.asideSection}>
+      <Flex align="center" justify="space-between" gap={8}>
+        <Typography.Title level={5} className={s.asideTitle}>{title}</Typography.Title>
+        {extra}
+      </Flex>
+      {children}
+    </section>
+  );
+}
+
+/** 摘要栏里的编号步骤（流程预览）：组件库的竖排步骤条，序号、名称、一行说明，可再带一行提示。 */
+export function NumberedSteps({ items }: { items: { key: string; title: ReactNode; detail?: ReactNode; extra?: ReactNode }[] }) {
+  return (
+    <Steps
+      orientation="vertical"
+      size="small"
+      current={-1}
+      items={items.map((it) => ({
+        key: it.key,
+        title: it.title,
+        status: "wait",
+        content: it.detail || it.extra ? (
+          <>
+            {it.detail}
+            {it.extra}
+          </>
+        ) : undefined,
+      }))}
+    />
+  );
+}
+
+/** 表单分组标题：16/24、600；上方 32、下方 16，第一个分组上方不留。 */
+/**
+ * 受控字段：值由页面自己的状态管理、不经 Form 实例收集时用它。它就是组件库 Form.Item（标签在上、必填星号、错误标红并显示在控件下方），
+ * 只是下边距为 0，字段之间的间距由外层 Flex 的 gap 给出。经 Form 实例收集的字段直接写 Form.Item。
+ */
+export function Field({ label, required, error, help, htmlFor, children, ...data }: {
+  label?: ReactNode;
+  required?: boolean;
+  /** 校验错误：控件外框标红，文字显示在控件下方（role="alert"） */
+  error?: ReactNode;
+  /** 没有错误时控件下方的说明 */
+  help?: ReactNode;
+  /** 标签关联的控件 id（控件要写同一个 id） */
+  htmlFor?: string;
+  children: ReactNode;
+  /** data-field 等定位用的属性，原样写到字段上 */
+  [data: `data-${string}`]: string | undefined;
+}) {
+  return (
+    <Form.Item
+      {...data}
+      layout="vertical"
+      className={s.field}
+      label={label}
+      required={required}
+      htmlFor={htmlFor}
+      validateStatus={error ? "error" : undefined}
+      help={error ? <span role="alert">{error}</span> : help || undefined}
+    >
+      {children}
+    </Form.Item>
+  );
+}
+
+export function FormSection({ children }: { children: ReactNode }) {
+  return <Typography.Title level={5} className={s.section}>{children}</Typography.Title>;
+}
+
+interface OverlayFormProps {
+  open: boolean;
+  title: ReactNode;
+  onClose: () => void;
+  onSubmit: () => void;
+  submitting?: boolean;
+  submitText?: ReactNode;
+  cancelText?: ReactNode;
+  error?: ReactNode;
+  dirty?: boolean;
+  danger?: boolean;
+  children: ReactNode;
+  /** 只读查看时不显示保存 */
+  readOnly?: boolean;
+  /** 页脚里取消前面的次要操作（如“测试连接”） */
+  extraFooter?: ReactNode;
+}
+
+/** 抽屉表单：6–15 个字段的新建和编辑。宽 720；选择器和简单详情 480；带编辑器或表格的 960。 */
+export function FormDrawer({ open, title, onClose, onSubmit, submitting, submitText, cancelText, error, dirty, danger, children, readOnly, extraFooter, size = 720 }: OverlayFormProps & { size?: 480 | 720 | 960 }) {
+  const guardedClose = useCloseGuard(!!dirty && !submitting, onClose);
+  return (
+    <Drawer
+      open={open}
+      title={title}
+      size={size}
+      onClose={() => void guardedClose()}
+      mask={{ closable: true }}
+      keyboard={!submitting}
+      destroyOnHidden
+      footer={
+        <Flex align="center" justify="flex-end" gap={8} wrap>
+          {error && (
+            <div className={s.footError}>
+              <Notice type="error">{error}</Notice>
+            </div>
+          )}
+          {extraFooter}
+          <Button onClick={() => void guardedClose()} disabled={submitting}>{cancelText ?? (readOnly ? msg.common.close : msg.common.cancel)}</Button>
+          {!readOnly && (
+            <Button type="primary" danger={danger} loading={submitting} onClick={onSubmit}>
+              {submitText ?? msg.common.save}
+            </Button>
+          )}
+        </Flex>
+      }
+    >
+      <FormLock locked={!!submitting}>{children}</FormLock>
+    </Drawer>
+  );
+}
+
+/** 对话框表单：不超过 5 个字段的简单输入。宽 520；导入、对比 800。 */
+export function FormModal({ open, title, onClose, onSubmit, submitting, submitText, cancelText, error, dirty, danger, children, readOnly, extraFooter, width = 520 }: OverlayFormProps & { width?: 520 | 800 }) {
+  const guardedClose = useCloseGuard(!!dirty && !submitting, onClose);
+  return (
+    <Modal
+      open={open}
+      title={title}
+      width={width}
+      onCancel={() => void guardedClose()}
+      mask={{ closable: !dirty }}
+      keyboard={!submitting}
+      destroyOnHidden
+      footer={
+        <Flex align="center" justify="flex-end" gap={8} wrap>
+          {extraFooter}
+          <Button onClick={() => void guardedClose()} disabled={submitting}>{cancelText ?? (readOnly ? msg.common.close : msg.common.cancel)}</Button>
+          {!readOnly && (
+            <Button type="primary" danger={danger} loading={submitting} onClick={onSubmit}>
+              {submitText ?? msg.common.save}
+            </Button>
+          )}
+        </Flex>
+      }
+    >
+      <FormLock locked={!!submitting}>{children}</FormLock>
+      {error && (
+        <div className={s.modalError}>
+          <Notice type="error">{error}</Notice>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+/**
+ * 填写理由的对话框（终止、跳过、豁免、立即执行、回放……）：理由必填，至少 min 个字，
+ * 没填够时在输入框下面直接说明。成功后由调用方的动作关掉对话框（onSuccess 里把打开状态清掉）。
+ */
+export function ReasonModal({
+  open, title, label, placeholder, submitText, danger, min = 2, submitting, onClose, onSubmit, children,
+}: {
+  open: boolean;
+  title: ReactNode;
+  label?: string;
+  placeholder?: string;
+  submitText?: ReactNode;
+  danger?: boolean;
+  min?: number;
+  submitting?: boolean;
+  onClose: () => void;
+  onSubmit: (reason: string) => unknown;
+  /** 理由上方的说明（影响范围等） */
+  children?: ReactNode;
+}) {
+  const [form] = Form.useForm<{ reason: string }>();
+  useEffect(() => {
+    if (open) form.resetFields();
+  }, [open, form]);
+  const submit = () =>
+    void form
+      .validateFields()
+      .then((v) => onSubmit(v.reason.trim()))
+      .catch(() => undefined);
+  return (
+    <FormModal open={open} title={title} submitText={submitText ?? msg.common.ok} submitting={submitting} danger={danger} onClose={onClose} onSubmit={submit}>
+      {children}
+      <Form form={form} layout="vertical" onFinish={submit}>
+        <Form.Item
+          name="reason"
+          label={label ?? msg.common.reason}
+          rules={[
+            {
+              validator: (_, v: string | undefined) => {
+                const n = (v ?? "").trim().length;
+                if (n === 0) return Promise.reject(new Error(msg.common.reasonRequired));
+                if (n < min) return Promise.reject(new Error(msg.common.reasonMin(min)));
+                return Promise.resolve();
+              },
+            },
+          ]}
+          required
+        >
+          <Input.TextArea rows={3} placeholder={placeholder ?? msg.common.reasonPlaceholder} showCount maxLength={500} autoFocus />
+        </Form.Item>
+      </Form>
+    </FormModal>
+  );
+}

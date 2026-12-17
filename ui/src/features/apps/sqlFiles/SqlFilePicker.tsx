@@ -1,8 +1,6 @@
 import { useState } from "react";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Input } from "antd";
-import { HStack, Sub, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
+import { Button, Input, Flex } from "antd";
 import { msg } from "@/i18n";
 import { formatNumber } from "@/lib/format";
 import { isApiError } from "@/lib/request/errors";
@@ -10,6 +8,7 @@ import s from "../apps.module.css";
 import M from "../stepMessages.json";
 import { candidates, currentSqlScope, type SqlFile } from "./candidates";
 import L from "./messages.json";
+import { Hint, Notice } from "@/foundation";
 
 function failure(error: Error | null) {
   if (!isApiError(error)) return L.invalid;
@@ -39,21 +38,21 @@ export function SqlFilePicker({ env, scope, selected, select }: {
   const conflict = new Set(items.map(item => item.sqlFile)).size !== items.length ||
     new Set(items.map(item => item.path)).size !== items.length;
   const error = conflict ? L.invalid : files.isError ? failure(files.error) : undefined;
-  return <VStack gap={8}>
+  return <Flex vertical gap={8}>
     <Input allowClear aria-label={L.search} placeholder={L.search} value={search}
       onChange={e => { select(); setSearch(e.target.value); }} />
-    <VStack gap={8} className={s.fileChoices}>
-      {files.isPending ? <Sub>{msg.common.loading}</Sub> : error ?
+    <Flex vertical gap={8} className={s.fileChoices}>
+      {files.isPending ? <Hint>{msg.common.loading}</Hint> : error ?
         <Notice type="error" action={error === L.failed &&
           <Button size="small" onClick={() => { select(); void files.refetch(); }}>{msg.common.retry}</Button>}>{error}</Notice> :
-        !items.length && !files.hasNextPage ? <Sub>{q ? L.noMatch : L.empty}</Sub> :
+        !items.length && !files.hasNextPage ? <Hint>{q ? L.noMatch : L.empty}</Hint> :
         items.map(file => {
           const active = selected?.sqlFile === file.sqlFile && selected.sha256 === file.sha256;
           return <div className={s.choice} key={file.sqlFile}>
-            <VStack gap={4}>
-              <HStack><span>{file.path}</span><Sub>{formatNumber(file.sizeBytes)} {M.bytes}</Sub></HStack>
-              <Sub>{L.digest}{msg.common.colon}{file.sha256}</Sub>
-            </VStack>
+            <Flex vertical gap={4}>
+              <Flex gap={8} wrap align="center"><span>{file.path}</span><Hint>{formatNumber(file.sizeBytes)} {M.bytes}</Hint></Flex>
+              <Hint>{L.digest}{msg.common.colon}{file.sha256}</Hint>
+            </Flex>
             <Button size="small" disabled={files.isFetching} aria-pressed={active} type={active ? "primary" : "default"}
               onClick={() => { if (currentSqlScope(client, env) === scope) select(file); }}>
               {active ? L.selected : M.select}
@@ -62,7 +61,7 @@ export function SqlFilePicker({ env, scope, selected, select }: {
         })}
       {!error && files.hasNextPage && <Button loading={files.isFetchingNextPage}
         onClick={() => { select(); void files.fetchNextPage(); }}>{M.more}</Button>}
-    </VStack>
-    <Sub>{L.hint}</Sub>
-  </VStack>;
+    </Flex>
+    <Hint>{L.hint}</Hint>
+  </Flex>;
 }

@@ -1,12 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { DataTable, LOADED, type Column } from "@/components/DataTable/DataTable";
-import { Bytes, CopyText, Mono, Time } from "@/components/Display/Display";
-import { RowAction } from "@/components/IconButton/IconButton";
-import { HStack, SectionTitle, VStack } from "@/components/Layout/Layout";
-import { internalError } from "@/components/Notice/RequestError";
-import { Notice } from "@/components/Notice/Notice";
-import { StatusDot } from "@/components/Status/Status";
 import { msg } from "@/i18n";
 import { authKeys, useMe, useNavigation, type Me, type Navigation } from "@/lib/auth";
 import { isApiError } from "@/lib/request/errors";
@@ -16,6 +9,8 @@ import { capability, VerificationError, verifyCollection } from "./collectionDow
 import T from "./i18n/zh-CN/collect.json";
 import { execStatusTone } from "./util";
 import s from "./ops.module.css";
+import { Bytes, CopyText, DataTable, LOADED, Mono, Notice, SectionTitle, StatusDot, Time, internalError, type Column } from "@/foundation";
+import { Button, Flex, Tooltip } from "antd";
 
 type Row = ReturnType<typeof collectionRows>[number];
 
@@ -38,23 +33,23 @@ function ReceiptInfo({ target, file }: Row) {
     return error && /[\\/]/.test(error) ? T.failed : error || msg.common.empty;
   }
   const range = file.range;
-  return <VStack gap={2}>
+  return <Flex vertical gap={2}>
     {range && <>
       <span className={s.strong}>{range.mode === "tail"
         ? T.tailSummary.replace("{bytes}", String(range.tailBytes)) : T.full}</span>
-      <HStack gap={4} className={s.muted}>
+      <Flex wrap align="center" gap={4} className={s.muted}>
         <span>{T.source.replace("{source}", String(range.sourceSize))}</span>
         <span>{T.offset.replace("{offset}", String(range.offset))}</span>
-      </HStack>
+      </Flex>
       {range.mode === "tail" && range.sourceSize < range.tailBytes && <span className={s.muted}>{T.short}</span>}
     </>}
-    <HStack>
+    <Flex gap={8} wrap align="center">
       {range ? <span>{T.actual.replace("{bytes}", String(file.size))}</span> :
         <span title={file.size + " B"}><Bytes value={file.size} /></span>}
       <CopyText value={file.sha256} head={7} />
-    </HStack>
+    </Flex>
     <span className={s.muted}><Time value={file.expiresAt} /></span>
-  </VStack>;
+  </Flex>;
 }
 
 export function CollectionResults({ env, run, rows, controls }: {
@@ -74,10 +69,10 @@ export function CollectionResults({ env, run, rows, controls }: {
   const columns: Column<Row>[] = [
     { key: "host", title: msg.ops.runs.detailPage.targetCols.target, render: (_, { target }) =>
       <span title={target.targetKey}><Mono>{target.targetKey}</Mono></span> },
-    { key: "status", title: msg.ops.runs.detailPage.targetCols.status, priority: 1, width: 124, keepWidth: true, ellipsis: false,
+    { key: "status", title: msg.ops.runs.detailPage.targetCols.status, width: 124, ellipsis: false,
       render: (_, row) => <TargetStatus {...row} /> },
     {
-      key: "digest", title: T.fileInfo, priority: 1, width: 260, ellipsis: false,
+      key: "digest", title: T.fileInfo, width: 260, ellipsis: false,
       render: (_, row) => <ReceiptInfo {...row} />,
     },
     { key: "ops", title: msg.ops.runs.cols.actions, width: 112, render: (_, { target, file }) => {
@@ -90,14 +85,14 @@ export function CollectionResults({ env, run, rows, controls }: {
     } },
   ];
 
-  return <VStack gap={12}>
+  return <Flex vertical gap={12}>
     {waiting && <Notice>{T.waiting}</Notice>}
     {authorized && user.id === run.actor && rows.some(row => row.file && row.file.size > legacyCollectionLimit) &&
       <Notice>{T.large}</Notice>}
     <SectionTitle extra={T.total.replace("{count}", String(count)).replace("{total}", String(rows.length))}>{T.receipt}</SectionTitle>
-    <DataTable columns={columns} data={rows} rowKey={row => row.target.id} query={LOADED}
+    <DataTable variant="inset" columns={columns} data={rows} rowKey={row => row.target.id} query={LOADED}
       ariaLabel={T.receipt} empty={{ title: T.missing }} />
-  </VStack>;
+  </Flex>;
 }
 
 function Download({ env, run, target, file, onDenied, onLarge, blocked }: {
@@ -197,16 +192,18 @@ function Download({ env, run, target, file, onDenied, onLarge, blocked }: {
     }
   }
 
-  return <VStack gap={2}>
+  return <Flex vertical gap={2}>
     {busy ? <>
       <span role="status">{percent === undefined ? T.downloading : T.checking + " " + percent + "%"}</span>
-      <RowAction aria-label={T.cancel + " " + target.targetKey} onClick={() => {
+      <Button type="link" size="small" aria-label={T.cancel + " " + target.targetKey} onClick={() => {
         active.current?.abort();
         setNotice(T.cancelled);
-      }}>{T.cancel}</RowAction>
-    </> : <RowAction aria-label={T.download + " " + target.targetKey} disabled={blocked} disabledReason={T.oneAtTime}
-      onClick={() => void save()}>{T.download}</RowAction>}
+      }}>{T.cancel}</Button>
+    </> : <Tooltip title={blocked ? T.oneAtTime : undefined}>
+      <span><Button type="link" size="small" aria-label={T.download + " " + target.targetKey} disabled={blocked}
+        onClick={() => void save()}>{T.download}</Button></span>
+    </Tooltip>}
     {notice && <span className={s.muted} role="status">{notice}</span>}
     {failed && <span className={s.accountError} role="alert">{failed}</span>}
-  </VStack>;
+  </Flex>;
 }

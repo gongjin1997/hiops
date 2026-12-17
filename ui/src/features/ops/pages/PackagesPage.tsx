@@ -3,17 +3,13 @@ import { useMemo, useState } from "react";
 import { App as AntdApp, Button } from "antd";
 import { Upload } from "lucide-react";
 import { msg } from "@/i18n";
-import { Card } from "@/components/Card/Card";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
-import { Bytes, CopyText, Mono } from "@/components/Display/Display";
-import { Notice } from "@/components/Notice/Notice";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { useMe, usePermissions } from "@/lib/auth";
 import { useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
 import { softwareDownloadUrl, useSoftwarePackages, type SoftwareArtifact } from "../api";
 import { PackageUploadDrawer } from "../PackageUploadDrawer";
 import t from "../i18n/zh-CN/packageUpload.json";
+import { Bytes, CopyText, DataTable, Mono, Notice, RowActions, type Column } from "@/foundation";
 
 const P = msg.ops.packages;
 
@@ -59,34 +55,32 @@ function Warehouse({ env, canWrite }: { env: string; canWrite: boolean }) {
   ];
 
   return (
-    <Card fill>
-      <Toolbar
-        search={{ value: list.q, onChange: list.setQ, placeholder: P.search }}
-        filtered={list.filtered}
-        onReset={list.reset}
-        updatedAt={query.dataUpdatedAt}
-        onRefresh={() => void query.refetch()}
-        refreshing={query.isFetching}
-        actions={
-          canWrite ? (
-            <Button type="primary" icon={<Upload size={15} />} onClick={() => { message.destroy("package-upload"); setUploadOpen(true); }}>
-              {P.upload}
-            </Button>
-          ) : undefined
-        }
-      />
-      {list.filtered && saved?.filter === list.q && !rows.some(row => row.id === saved.id) &&
-        <Notice action={<Button type="link" size="small" onClick={list.reset}>{msg.common.clearFilters}</Button>}>
-          {t.hidden}
-        </Notice>}
+    <>
       <DataTable<SoftwareArtifact>
+        id="ops.packages"
         columns={cols}
         data={rows}
         rowKey={(r) => r.id}
         query={query}
         empty={list.filtered ? { title: P.noMatch } : { title: P.empty, description: P.emptyDesc }}
+        toolbar={{
+          search: { value: list.q, onChange: list.setQ, placeholder: P.search },
+          filtered: list.filtered,
+          onReset: list.reset,
+          updatedAt: query.dataUpdatedAt,
+          onRefresh: () => void query.refetch(),
+          refreshing: query.isFetching,
+          actions: canWrite ? (
+            <Button type="primary" icon={<Upload size={15} />} onClick={() => { message.destroy("package-upload"); setUploadOpen(true); }}>
+              {P.upload}
+            </Button>
+          ) : undefined,
+        }}
+        notice={list.filtered && saved?.filter === list.q && !rows.some(row => row.id === saved.id) &&
+          <Notice action={<Button type="link" size="small" onClick={list.reset}>{msg.common.clearFilters}</Button>}>
+            {t.hidden}
+          </Notice>}
       />
-
       {canWrite && uploadOpen && <PackageUploadDrawer env={env} onClose={() => setUploadOpen(false)}
         read={async () => (await query.refetch({ throwOnError: true })).data ?? []}
         onSaved={artifact => {
@@ -94,6 +88,6 @@ function Warehouse({ env, canWrite }: { env: string; canWrite: boolean }) {
           setUploadOpen(false);
           void message.success({ key: "package-upload", content: P.uploaded });
         }} />}
-    </Card>
+    </>
   );
 }

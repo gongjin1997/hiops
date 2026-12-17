@@ -2,17 +2,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Checkbox, Form, InputNumber, Skeleton } from "antd";
+import { Button, Checkbox, Form, InputNumber, Skeleton, Flex, Tag } from "antd";
 import { msg } from "@/i18n";
-import { CardBody, CardFoot, CardHead, Pane, SplitCard } from "@/components/Card/Card";
-import { Mono, Person, Time } from "@/components/Display/Display";
-import { ObjectPanel } from "@/components/Info/Info";
-import { HStack, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { ConfirmProvider, useConfirm } from "@/components/Overlay/Confirm";
-import { FormModal } from "@/components/Overlay/Forms";
-import { ErrorState } from "@/components/States/States";
-import { StatusDot, Tag } from "@/components/Status/Status";
+import { usePageCrumbs } from "@/lib/page/meta";
 import { StepTree } from "@/components/StepTree/StepTree";
 import { authApi, authKeys, usePermissions } from "@/lib/auth";
 import { envApi, envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
@@ -30,6 +22,7 @@ import {
   planRows, projectAllows, projectPrechecks, projectReadOnly, projectStatusTone,
 } from "../util";
 import s from "../delivery.module.css";
+import { ConfirmProvider, ErrorState, FormModal, Mono, Notice, ObjectSummary, PageLoading, Panel, Person, SplitPanel, StatusDot, Time, useConfirm } from "@/foundation";
 
 const D = msg.delivery;
 const DT = D.detail;
@@ -52,7 +45,7 @@ function RemovalEntry({ env, id, item }: { env: string; id: string; item: string
   const nav = useQuery({
     queryKey: authKeys.navigation(env), queryFn: () => authApi.navigation(env), refetchOnMount: "always",
   });
-  if (nav.isFetching) return <Skeleton active />;
+  if (nav.isFetching) return <PageLoading />;
   if (nav.error) return <ErrorState error={nav.error} onRetry={() => void nav.refetch()} />;
   if (nav.data?.environmentId !== env || !nav.data.permissions.includes("delivery.project:read")) {
     return <Notice type="warning">{D.run.itemGone}</Notice>;
@@ -74,6 +67,7 @@ function ProjectWorkspace({ env, id, step, item }: { env: string; id: string; st
   const scope = useProjectScope(env, id);
   const query = useProject(env, id, item);
   const project = query.data;
+  usePageCrumbs([project && { label: project.name }]);
   const qc = useQueryClient();
   const [startOpen, setStartOpen] = useState(false);
   const [startTimeoutSec, setStartTimeoutSec] = useState<number>(3600);
@@ -182,10 +176,11 @@ function ProjectWorkspace({ env, id, step, item }: { env: string; id: string; st
 
   if (query.isLoading) {
     return (
-      <SplitCard>
-        <Pane width="side"><div className={s.pad}><Skeleton active /></div></Pane>
-        <Pane><div className={s.pad}><Skeleton active paragraph={{ rows: 8 }} /></div></Pane>
-      </SplitCard>
+      <SplitPanel
+        side={<div className={s.pad}><Skeleton active /></div>}
+      >
+        <div className={s.pad}><Skeleton active paragraph={{ rows: 8 }} /></div>
+      </SplitPanel>
     );
   }
   if (query.error || !project || !checks) {
@@ -197,7 +192,7 @@ function ProjectWorkspace({ env, id, step, item }: { env: string; id: string; st
   const formError = !prod.isProd && act.isError && typeof act.variables !== "string" &&
     (act.variables.action === "start" ? startOpen || !canStart : retryOpen || !canRetry) ? errorText(act.error) : undefined;
   const primaryActions = (
-    <HStack>
+    <Flex gap={8} wrap align="center">
       {project.acceptanceReportId && (
         <Button onClick={() => window.open(acceptanceReportUrl(env, project.id, "pdf"), "_blank", "noopener,noreferrer")}>
           {DT.exportReport}
@@ -266,37 +261,58 @@ function ProjectWorkspace({ env, id, step, item }: { env: string; id: string; st
           {DT.actions.start}
         </Button>
       )}
-    </HStack>
+    </Flex>
   );
 
   return (
-    <SplitCard>
-      <Pane width="side">
-        <ObjectPanel
-          name={project.name}
-          meta={
-            <HStack gap={4}>
-              <Tag>{D.scenario[project.scenario] ?? project.scenarioLabel}</Tag>
-              <StatusDot tone={projectStatusTone(project.status)}>{D.status[project.status] ?? project.status}</StatusDot>
-            </HStack>
+    <>
+      <SplitPanel
+        side={<>
+          <ObjectSummary
+            name={project.name}
+            meta={
+              <Flex wrap align="center" gap={4}>
+                <Tag>{D.scenario[project.scenario] ?? project.scenarioLabel}</Tag>
+                <StatusDot tone={projectStatusTone(project.status)}>{D.status[project.status] ?? project.status}</StatusDot>
+              </Flex>
+            }
+            facts={[
+              { label: DT.facts.product, value: project.product },
+              { label: DT.facts.version, value: project.targetVersion ? <Mono>{project.targetVersion}</Mono> : msg.common.empty },
+              ...(project.paramSnapshotId ? [{ label: DT.facts.paramSnapshot, value: <Tag>{DT.paramSnapshotFrozen}</Tag> }] : []),
+              { label: DT.facts.creator, value: <Person name={project.createdBy} /> },
+              { label: DT.facts.createdAt, value: <Time value={project.createdAt} /> },
+            ]}
+          />
+          <div className={s.scroll}>
+            <StepTree items={treeItems} active={activeKey} label={DT.stepsLabel} />
+          </div>
+        </>}
+      >
+        <Panel
+          variant="plain"
+          title={activeNode?.label ?? project.name}
+          subtitle={readOnly ? undefined : activeNode?.description}
+          extra={primaryActions}
+          footer={
+            <>
+              <Button
+                disabled={!neighbors.prev}
+                onClick={() => neighbors.prev && navigate(envHref(env, `delivery/projects/${enc(project.id)}/${enc(neighbors.prev)}`))}
+              >
+                {DT.prev}
+              </Button>
+              <Button
+                type="primary"
+                disabled={!neighbors.next}
+                onClick={() => neighbors.next && navigate(envHref(env, `delivery/projects/${enc(project.id)}/${enc(neighbors.next)}`))}
+              >
+                {DT.next}
+              </Button>
+            </>
           }
-          facts={[
-            { label: DT.facts.product, value: project.product },
-            { label: DT.facts.version, value: project.targetVersion ? <Mono>{project.targetVersion}</Mono> : msg.common.empty },
-            ...(project.paramSnapshotId ? [{ label: DT.facts.paramSnapshot, value: <Tag>{DT.paramSnapshotFrozen}</Tag> }] : []),
-            { label: DT.facts.creator, value: <Person name={project.createdBy} /> },
-            { label: DT.facts.createdAt, value: <Time value={project.createdAt} /> },
-          ]}
-        />
-        <div className={s.scroll}>
-          <StepTree items={treeItems} active={activeKey} label={DT.stepsLabel} />
-        </div>
-      </Pane>
-
-      <Pane>
-        <CardHead title={activeNode?.label ?? project.name} sub={readOnly ? undefined : activeNode?.description} extra={primaryActions} line />
-        <CardBody scroll>
-          <VStack gap={16}>
+        >
+          <Flex vertical gap={16}>
             {readOnly && <Notice type="info">{DT.readOnlyNote}</Notice>}
             {formError && !(startOpen && canStart) && !(retryOpen && canRetry) && <Notice type="error">{formError}</Notice>}
             {!readOnly && missing.length > 0 && (
@@ -327,25 +343,9 @@ function ProjectWorkspace({ env, id, step, item }: { env: string; id: string; st
               canExec={canExec}
               canRegisterScript={canRegisterScript}
             />
-          </VStack>
-        </CardBody>
-        <CardFoot>
-          <Button
-            disabled={!neighbors.prev}
-            onClick={() => neighbors.prev && navigate(envHref(env, `delivery/projects/${enc(project.id)}/${enc(neighbors.prev)}`))}
-          >
-            {DT.prev}
-          </Button>
-          <Button
-            type="primary"
-            disabled={!neighbors.next}
-            onClick={() => neighbors.next && navigate(envHref(env, `delivery/projects/${enc(project.id)}/${enc(neighbors.next)}`))}
-          >
-            {DT.next}
-          </Button>
-        </CardFoot>
-      </Pane>
-
+          </Flex>
+        </Panel>
+      </SplitPanel>
       <FormModal
         open={startOpen && canStart}
         title={DT.startTitle(project.name)}
@@ -378,7 +378,7 @@ function ProjectWorkspace({ env, id, step, item }: { env: string; id: string; st
           act.mutate(payload);
         }}
       >
-        <VStack gap={12}>
+        <Flex vertical gap={12}>
           <p>{DT.startBody(project.summary?.executableItems ?? project.planItems?.length ?? 0)}</p>
           {(project.reinstallItems ?? []).length > 0 && (
             <Notice type="warning">{DT.reinstallNotice((project.reinstallItems ?? []).length, project.reinstallItems ?? [])}</Notice>
@@ -406,9 +406,8 @@ function ProjectWorkspace({ env, id, step, item }: { env: string; id: string; st
               <InputNumber min={0} max={100} value={startFailTol} onChange={(v) => setStartFailTol(typeof v === "number" ? v : undefined)} />
             </Form.Item>
           </Form>
-        </VStack>
+        </Flex>
       </FormModal>
-
       <FormModal
         open={retryOpen && canRetry}
         title={DT.retryTitle}
@@ -435,14 +434,14 @@ function ProjectWorkspace({ env, id, step, item }: { env: string; id: string; st
           act.mutate({ action: "retry", useLatestParams: retryUseLatest });
         }}
       >
-        <VStack gap={12}>
+        <Flex vertical gap={12}>
           <p>{DT.retryBody(project.summary?.failedItems ?? 0)}</p>
           <Checkbox checked={retryUseLatest} onChange={(e) => setRetryUseLatest(e.target.checked)}>
             {DT.retryUseLatestParams}
           </Checkbox>
           <span className={s.muted}>{DT.retryUseLatestParamsHelp}</span>
-        </VStack>
+        </Flex>
       </FormModal>
-    </SplitCard>
+    </>
   );
 }

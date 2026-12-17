@@ -2,18 +2,10 @@
 // 左栏按服务列出，地址 config/files/manifests/{服务}；左栏顶部的类别切换由配置文件页传入。
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import { App, Button, Form, Input, Select } from "antd";
+import { App, Button, Flex, Form, Input, Select, Tag, Typography } from "antd";
 import { FileText, Pencil } from "lucide-react";
 import { msg } from "@/i18n";
-import { Pane, SplitCard } from "@/components/Card/Card";
 import { CodeEditor, CodeViewer, DiffViewer } from "@/components/Code/Code";
-import { LinkButton } from "@/components/IconButton/IconButton";
-import { Notice } from "@/components/Notice/Notice";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { FormDrawer, FormModal, useCloseGuard, useUnsavedGuard } from "@/components/Overlay/Forms";
-import { SideList } from "@/components/SideList/SideList";
-import { BlockState, EmptyState, ErrorState } from "@/components/States/States";
-import { StatusDot, Tag } from "@/components/Status/Status";
 import { envHref } from "@/lib/env";
 import { usePageCrumbs } from "@/lib/page/meta";
 import { errorText, useAction } from "@/lib/query/action";
@@ -26,7 +18,6 @@ import {
   type K8sManifestRevision,
 } from "../api";
 import { isApiError } from "@/lib/request/errors";
-import { LocalTabs } from "@/components/Tabs/Tabs";
 import { useQueryClient } from "@tanstack/react-query";
 import { VersionChoice } from "@/components/VersionChoice/VersionChoice";
 import type { Option } from "@/components/VersionChoice/candidates";
@@ -34,6 +25,7 @@ import { readServices, useCreateScope, useManifestServices } from "../manifestCa
 import P from "../manifestMessages.json";
 import { ManifestPreviewPane } from "./ManifestPreview";
 import s from "../config.module.css";
+import { BlockState, EmptyState, ErrorState, FormDrawer, FormModal, Notice, Panel, SideList, SplitPanel, StatusDot, useCloseGuard, useConfirm, useUnsavedGuard } from "@/foundation";
 
 const F = msg.config.files;
 const M = F.manifests;
@@ -94,9 +86,9 @@ export function ContainerManifestsPane({ head, ...access }: ManifestAccess & { h
   }
 
   return (
-    <SplitCard>
-      <Pane width="side">
-        <SideList
+    <>
+      <SplitPanel
+        side={<SideList
           label={M.listLabel}
           head={head}
           search={{ value: q, onChange: setQ, placeholder: M.search }}
@@ -116,9 +108,10 @@ export function ContainerManifestsPane({ head, ...access }: ManifestAccess & { h
           onSelect={open}
           empty={list.isLoading ? undefined : all.length > 0 ? M.noMatch : M.emptyTitle}
           create={canCreate ? { label: M.create, onClick: () => setCreating(true) } : undefined}
-        />
-      </Pane>
-      <Pane>{right}</Pane>
+        />}
+      >
+        {right}
+      </SplitPanel>
       {canCreate && creating && accessScope.key && (
         <CreateManifestDrawer
           key={accessScope.key} scope={accessScope.key} current={accessScope.current} env={env}
@@ -131,7 +124,7 @@ export function ContainerManifestsPane({ head, ...access }: ManifestAccess & { h
           }}
         />
       )}
-    </SplitCard>
+    </>
   );
 }
 
@@ -210,12 +203,18 @@ function ManifestServiceDetail({ env, summary, canWrite, canReadCatalog, canRead
   );
 
   return (
-    <>
-      <div className={s.paneHead}>
-        <span className={s.paneTitle}>{summary.serviceName}</span>
-        <Tag>{M.revLabel(currentRev.revision)} · {M.status[currentRev.status]}</Tag>
-        {summary.pendingCount > 0 && <StatusDot tone="warning">{M.pendingBadge(summary.pendingCount)}</StatusDot>}
-        <div className={s.paneTools}>
+    <Panel
+      variant="plain"
+      padding="none"
+      title={
+        <Flex align="center" gap={12}>
+          <Typography.Text strong ellipsis>{summary.serviceName}</Typography.Text>
+          <Tag>{M.revLabel(currentRev.revision)} · {M.status[currentRev.status]}</Tag>
+          {summary.pendingCount > 0 && <StatusDot tone="warning">{M.pendingBadge(summary.pendingCount)}</StatusDot>}
+        </Flex>
+      }
+      extra={
+        <Flex align="center" gap={8}>
           {canWrite && !editing && !viewing && tab === "content" && (
             <Button icon={<Pencil size={16} aria-hidden />} onClick={() => { setDraft(activeContent); setEditing(true); save.reset(); }}>
               {F.edit}
@@ -231,15 +230,18 @@ function ManifestServiceDetail({ env, summary, canWrite, canReadCatalog, canRead
               </Button>
             </>
           )}
-        </div>
-      </div>
-      {!editing && (
-        <LocalTabs label={M.listLabel} active={tab} onChange={setTab} items={[
+        </Flex>
+      }
+      tabs={editing ? undefined : {
+        active: tab,
+        onChange: setTab,
+        items: [
           { key: "content", label: M.content },
           { key: "preview", label: M.preview },
           { key: "history", label: F.revisions, count: revisions.length },
-        ]} />
-      )}
+        ],
+      }}
+    >
       {tab === "preview" && (canReadCatalog && canReadParams ? (
         <ManifestPreviewPane key={currentRev.id} env={env} revision={currentRev} revisions={revisions}
           onSelect={setViewing} namespace={namespace} failedTest={failedTest} />
@@ -248,7 +250,7 @@ function ManifestServiceDetail({ env, summary, canWrite, canReadCatalog, canRead
         {editing && masked && <Notice type="warning">{M.reenter}</Notice>}
         {summary.pendingCount > 0 && <Notice type="warning">{M.pendingNotice(summary.pendingCount)}</Notice>}
         {viewing && (
-          <Notice type="info" action={<LinkButton onClick={() => setViewing(null)}>{F.backCurrent}</LinkButton>}>
+          <Notice type="info" action={<Button type="link" onClick={() => setViewing(null)}>{F.backCurrent}</Button>}>
             {M.revLabel(viewing.revision)}
           </Notice>
         )}
@@ -268,17 +270,17 @@ function ManifestServiceDetail({ env, summary, canWrite, canReadCatalog, canRead
             <div key={r.id} className={[s.revRow, on ? s.revOn : ""].join(" ")}>
               <span className={s.revName}>{M.revLabel(r.revision)}</span>
               <StatusDot tone={statusTone(r.status)}>{M.status[r.status] ?? r.status}</StatusDot>
-              <Tag outline>{M.source[r.sourceKind] ?? r.sourceKind}</Tag>
-              {r.sourceVersion && <span className={s.paneTitle} title={r.sourceVersion}>{r.sourceVersion}</span>}
+              <Tag variant="outlined">{M.source[r.sourceKind] ?? r.sourceKind}</Tag>
+              {r.sourceVersion && <Typography.Text ellipsis={{ tooltip: r.sourceVersion }}>{r.sourceVersion}</Typography.Text>}
               {!isActive && (
                 <span className={s.revActions}>
-                  <LinkButton onClick={() => { setViewing(r); setTab("content"); }}>{F.viewRevision}</LinkButton>
-                  {summary.activeRevision && <LinkButton onClick={() => setCompare(r)}>{F.compare}</LinkButton>}
+                  <Button type="link" onClick={() => { setViewing(r); setTab("content"); }}>{F.viewRevision}</Button>
+                  {summary.activeRevision && <Button type="link" onClick={() => setCompare(r)}>{F.compare}</Button>}
                   {canWrite && !editing && r.status !== "ignored" && (
-                    <LinkButton onClick={() => confirmAdopt(r)}>{M.adopt}</LinkButton>
+                    <Button type="link" onClick={() => confirmAdopt(r)}>{M.adopt}</Button>
                   )}
                   {canWrite && !editing && r.status === "pending" && (
-                    <LinkButton onClick={() => confirmIgnore(r)}>{M.ignore}</LinkButton>
+                    <Button type="link" onClick={() => confirmIgnore(r)}>{M.ignore}</Button>
                   )}
                 </span>
               )}
@@ -310,7 +312,7 @@ function ManifestServiceDetail({ env, summary, canWrite, canReadCatalog, canRead
       >
         {compare && summary.activeRevision && <DiffViewer before={summary.activeRevision.content} after={compare.content} language="yaml" />}
       </FormModal>
-    </>
+    </Panel>
   );
 }
 
@@ -448,7 +450,7 @@ function CreateManifestDrawer({ env, existing, onClose, onCreated, scope, curren
             if (existing.some((item) => item.serviceName === name)) return Promise.reject(new Error(M.duplicate));
             return Promise.resolve();
           } },
-        ]} extra={duplicate && <LinkButton onClick={() => void goToExisting()}>{M.openExisting}</LinkButton>}>
+        ]} extra={duplicate && <Button type="link" onClick={() => void goToExisting()}>{M.openExisting}</Button>}>
           <Select aria-label={M.serviceName} showSearch={{ optionFilterProp: "label" }} placeholder={M.servicePlaceholder}
             loading={catalog.isFetching} disabled={saving || !services.length}
             options={services.map((name) => ({ label: name, value: name }))} />

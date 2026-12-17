@@ -9,6 +9,7 @@ import { authKeys } from "@/lib/auth";
 import { Component } from "../routes";
 import { adminKeys, type UpgradeHistoryItem, type UpgradeDetailResponse, type UpgradeListResponse } from "../api";
 import L from "../upgradeMessages.json";
+import { descCell, descValue } from "@/testing/descriptions";
 
 const UP = msg.admin.upgrade;
 const C = msg.admin.common;
@@ -94,9 +95,10 @@ const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", {
 const click = (name: string) => fireEvent.click(button(name));
 const row = (id: string) => within(document.querySelector('[data-row-key="' + id + '"]') as HTMLElement);
 const action = (id: string, name: string) => fireEvent.click(row(id).getByRole("button", { name }));
-const box = () => within(screen.getAllByRole("dialog").at(-1)!);
+const top = () => screen.getAllByRole("dialog").at(-1)!;
+const box = () => within(top());
 const inDialog = (name: string) => box().getByRole<HTMLButtonElement>("button", { name });
-const field = (label: string) => screen.getByText(label, { selector: "dt" }).nextElementSibling!.textContent;
+const field = (label: string) => descValue(label);
 async function open(id: string) {
   await ready();
   action(id, C.detail);
@@ -148,7 +150,7 @@ describe("版本来源与历史", () => {
     expect(row("bad").getByText(/升级失败.*目标/)).toBeTruthy();
     await open("bad");
     expect(box().getByText(L.target)).toBeTruthy();
-    expect(box().getByText(L.build).nextElementSibling?.textContent).toBe(L.unknown);
+    expect(descValue(L.build, top())).toBe(L.unknown);
     expect(box().getByText(L.attempt)).toBeTruthy();
     expect(writes).toHaveLength(0);
   });
@@ -164,12 +166,12 @@ describe("版本来源与历史", () => {
     buildButton.focus();
     await user.keyboard("{Enter}");
     expect(copy).toHaveBeenLastCalledWith(build);
-    const hash = box().getByText(UP.currentDigest).nextElementSibling as HTMLElement;
+    const hash = descCell(UP.currentDigest, top())!;
     within(hash).getByRole("button").focus();
     await user.keyboard(" ");
     expect(copy).toHaveBeenLastCalledWith(digest);
     expect(box().getByText("合成日志")).toBeTruthy();
-    expect(box().getByText(L.product).nextElementSibling?.textContent).toBe(L.unknown);
+    expect(descValue(L.product, top())).toBe(L.unknown);
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(writes).toHaveLength(0);
@@ -182,8 +184,8 @@ describe("版本来源与历史", () => {
     expect(box().getByText(L.old)).toBeTruthy();
     expect(box().getByText(old.message)).toBeTruthy();
     expect(box().getByText(old.version)).toBeTruthy();
-    expect(box().getByText(UP.currentDigest).nextElementSibling?.textContent).toContain(digest.slice(0, 20));
-    expect(box().getByText(UP.cols.createdAt).nextElementSibling?.querySelector("time")).toBeTruthy();
+    expect(descValue(UP.currentDigest, top())).toContain(digest.slice(0, 20));
+    expect(descCell(UP.cols.createdAt, top())?.querySelector("time")).toBeTruthy();
     expect(box().getByText(UP.clear)).toBeTruthy();
     expect(writes).toHaveLength(0);
   });
@@ -250,7 +252,7 @@ describe("升级操作与服务端约束", () => {
     const { writes } = mount({ old: true, rows: [before] });
     await open(before.id);
     expect(box().getByText(UP.stages.manualConfirm)).toBeTruthy();
-    expect(box().getByText(UP.cols.status).nextElementSibling?.textContent).toBe(UP.statuses.waiting);
+    expect(descValue(UP.cols.status, top())).toBe(UP.statuses.waiting);
     fireEvent.click(inDialog(UP.confirmInstall));
     await screen.findByText(UP.confirmInstallBody);
     fireEvent.click(inDialog(C.cancel));
@@ -307,7 +309,7 @@ describe("升级操作与服务端约束", () => {
     const { writes } = mount({ old: older, rows: [queued] });
     await open(queued.id);
     expect(box().getByText(UP.stages.install)).toBeTruthy();
-    expect(box().getByText(UP.cols.status).nextElementSibling?.textContent).toBe(UP.statuses.queued);
+    expect(descValue(UP.cols.status, top())).toBe(UP.statuses.queued);
     expect(box().queryByText(UP.confirmInstall)).toBeNull();
     expect(box().queryByText(UP.clear)).toBeNull();
     expect(writes).toHaveLength(0);

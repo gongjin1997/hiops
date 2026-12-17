@@ -3,6 +3,3 @@
 .hint { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
 .drawerError { flex: 0 0 100%; min-width: 0; }
 .context { margin-bottom: var(--hi-space-16); overflow-wrap: anywhere; }
-@media (max-width: 47.99rem), (max-height: 39.99rem) {
-  .usagePane.usagePane, .listPane.listPane { flex: none; overflow: visible; }
-}

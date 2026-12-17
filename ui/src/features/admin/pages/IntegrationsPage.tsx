@@ -2,9 +2,6 @@
 // 不另设“状态总览”：状态直接挂在导航上，测试连接和结果在各分区里；旧地址 overview 转到对象存储。
 import { Navigate, useLocation, useParams } from "react-router";
 import { Button, Skeleton } from "antd";
-import { Notice } from "@/components/Notice/Notice";
-import { BlockState, ForbiddenState } from "@/components/States/States";
-import { CopyText } from "@/components/Display/Display";
 import { isApiError } from "@/lib/request/errors";
 import { notify as N } from "../integrationMessages.json";
 import { useNotificationChannels } from "../useNotificationChannels";
@@ -12,9 +9,6 @@ import { errorNumber, summaryStatus } from "../notifications";
 import { NotificationSection } from "../sections/NotificationSection";
 import s from "../admin.module.css";
 import { msg } from "@/i18n";
-import { Pane, SplitCard } from "@/components/Card/Card";
-import { NotFound } from "@/components/Guard/Guard";
-import { SectionNav } from "@/components/Info/Info";
 import type { Tone } from "@/lib/status";
 import { usePageCrumbs } from "@/lib/page/meta";
 import { useIntegrationsStatus } from "../api";
@@ -33,6 +27,7 @@ import {
   IntegrationsRegistrySection,
   IntegrationsStorageSection,
 } from "../sections/IntegrationsStorageSection";
+import { BlockState, CopyText, ForbiddenState, NotFound, Notice, SectionNav, SplitPanel } from "@/foundation";
 
 const T = msg.admin.integrations.tabs;
 const SL = msg.admin.common.statusLabels;
@@ -92,8 +87,8 @@ export function IntegrationsPage() {
   const retry = <Button size="small" onClick={() => void model.refresh()} loading={model.refreshing}>{msg.common.retry}</Button>;
   const requestId = errorNumber(model.error);
   return (
-    <SplitCard>
-      <Pane width="side">
+    <SplitPanel
+      side={<>
         <SectionNav
           label={msg.shell.nav["admin.integrations"]}
           active={sec}
@@ -103,24 +98,23 @@ export function IntegrationsPage() {
           ]}
         />
         {!notify && !denied && !!model.error && <Notice type="error" action={retry}>{N.unavailable}</Notice>}
-      </Pane>
-      <Pane key={sec} className={notify ? undefined : s.integrationPane}>
-        {sec === "storage" && state?.notifyClosed && <Notice>{N.closed}</Notice>}
-        {notify && (
-          denied ? <ForbiddenState description={N.denied} /> :
-          model.list ? <NotificationSection model={model} list={model.list} summary={summary} statusError={!!status.error} /> :
-          model.error ? <BlockState title={msg.common.errors.readFailed} description={<>{N.unavailable} {requestId && <CopyText value={requestId} />}</>} action={retry} /> :
-          <div className={s.section} aria-busy aria-label={msg.common.loading}><Skeleton active paragraph={{ rows: 5 }} /></div>
-        )}
-        {sec === "storage" && <IntegrationsStorageSection />}
-        {sec === "registry" && <IntegrationsRegistrySection />}
-        {sec === "delivery" && <IntegrationsDeliverySection />}
-        {sec === "salt" && <IntegrationsSaltSection />}
-        {sec === "upstreams" && <IntegrationsUpstreamsSection />}
-        {sec === "sso" && <IntegrationsSSOSection />}
-        {sec === "security" && <IntegrationsSecuritySection />}
-        {sec === "runtime" && <IntegrationsRuntimeSection />}
-      </Pane>
-    </SplitCard>
+      </>}
+    >
+      {sec === "storage" && state?.notifyClosed && <Notice>{N.closed}</Notice>}
+      {notify && (
+        denied ? <ForbiddenState description={N.denied} /> :
+        model.list ? <NotificationSection model={model} list={model.list} summary={summary} statusError={!!status.error} /> :
+        model.error ? <BlockState title={msg.common.errors.readFailed} description={<>{N.unavailable} {requestId && <CopyText value={requestId} />}</>} action={retry} /> :
+        <div className={s.section} aria-busy aria-label={msg.common.loading}><Skeleton active paragraph={{ rows: 5 }} /></div>
+      )}
+      {sec === "storage" && <IntegrationsStorageSection />}
+      {sec === "registry" && <IntegrationsRegistrySection />}
+      {sec === "delivery" && <IntegrationsDeliverySection />}
+      {sec === "salt" && <IntegrationsSaltSection />}
+      {sec === "upstreams" && <IntegrationsUpstreamsSection />}
+      {sec === "sso" && <IntegrationsSSOSection />}
+      {sec === "security" && <IntegrationsSecuritySection />}
+      {sec === "runtime" && <IntegrationsRuntimeSection />}
+    </SplitPanel>
   );
 }

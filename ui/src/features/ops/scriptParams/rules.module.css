@@ -1,7 +1,0 @@
-.table { width: 100%; table-layout: fixed; border-collapse: collapse; }
-.table td, .table th { padding: var(--hi-space-8); text-align: left; vertical-align: top; }
-.table th { background: var(--hi-color-fill-1); }
-.table th:first-child { width: 35%; }
-.table th:last-child { width: 3.5rem; }
-.table td { border-bottom: 1px solid var(--hi-color-border); }
-.table [role="alert"] { color: var(--hi-color-error); font-size: var(--hi-font-size-sm); }

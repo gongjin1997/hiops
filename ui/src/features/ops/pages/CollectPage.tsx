@@ -2,17 +2,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router";
-import { App as AntdApp, Button, Input, Radio, Select, type InputRef } from "antd";
+import { App as AntdApp, Button, Input, Radio, Select, type InputRef, Flex, Row, Col } from "antd";
 import { msg } from "@/i18n";
-import { Card, CardBody, CardFoot, CardHead } from "@/components/Card/Card";
-import { Mono } from "@/components/Display/Display";
 import { HostPicker, TargetHostList, type PickerHost } from "@/components/HostPicker/HostPicker";
-import { LinkButton } from "@/components/IconButton/IconButton";
-import { Descriptions } from "@/components/Info/Info";
-import { Field, Grid, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { ConfirmProvider, useConfirm } from "@/components/Overlay/Confirm";
-import { AsideSection, FormColumns, useUnsavedGuard } from "@/components/Overlay/Forms";
 import { authKeys, useMe, useNavigation, type Me, type Navigation } from "@/lib/auth";
 import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { validRunId } from "@/lib/executions/links";
@@ -26,6 +18,7 @@ import {
 import { AccountSelect, verifyAccount, type Choice } from "../JobAccount";
 import T from "../i18n/zh-CN/collect.json";
 import s from "../ops.module.css";
+import { AsideSection, ConfirmProvider, DescriptionList, Field, FormPage, Mono, Notice, useConfirm, useUnsavedGuard } from "@/foundation";
 
 const C = msg.ops.collect;
 const required = { accepts: validCollectionUser, invalid: T.invalid };
@@ -138,10 +131,10 @@ function CollectForm({ env, actor, prod, canRead }: {
     try {
       if (prod.isProd && !await confirm({
         ...prod.confirmProps, title: C.prodConfirmTitle(path), okText: C.submit,
-        content: <VStack gap={8}>
+        content: <Flex vertical gap={8}>
           <span>{T.confirm.replace("{count}", String(hosts.length)).replace("{user}", choice.id)}</span>
           <span>{directoryLabel(directory)} · {rangeLabel}</span>
-        </VStack>,
+        </Flex>,
       })) return;
       signal.throwIfAborted();
       setBusy(true);
@@ -191,95 +184,91 @@ function CollectForm({ env, actor, prod, canRead }: {
   };
 
   return (
-    <Card fill>
-      <CardHead title={C.title} line />
-      <CardBody form scroll>
-        <FormColumns
-          aside={
-            <>
-              <AsideSection title={C.asideRun}>
-                <Descriptions columns={1} items={[
-                  { label: msg.ops.commands.account, value: choice ? <Mono>{choice.id}</Mono> : msg.common.empty },
-                  { label: T.directory, value: directoryLabel(directory) },
-                  { label: pathLabel, value: path ? <Mono>{path}</Mono> : C.asideNoPath },
-                  { label: T.range, value: rangeLabel },
-                  { label: C.result, value: T.result },
-                ]} />
-              </AsideSection>
-              <AsideSection title={C.hosts}>
-                <TargetHostList env={env} value={hosts} valueKey="hostName" />
-              </AsideSection>
-            </>
-          }
-        >
-          <VStack gap={16}>
-            <Notice>{T.intro}</Notice>
-            <Field optional label={C.name} error={errors.name}>
-              <Input aria-label={C.name} disabled={disabled} value={name} status={errors.name ? "error" : undefined}
-                onChange={e => { setName(e.target.value); clear("name"); }} />
-            </Field>
-            <Field required label={C.hosts} error={errors.hosts}>
-              <HostPicker env={env} value={hosts} disabled={disabled} status={errors.hosts ? "error" : undefined}
-                onChange={v => { setHosts(v); clear("hosts"); }} valueKey="hostName" requireAgent />
-            </Field>
-            <Field required label={msg.ops.commands.account}>
-              <AccountSelect env={env} value={choice} required={required} busy={disabled} invalid={errors.executeUser}
-                onChange={v => { setChoice(v); clear("executeUser"); }}
-                onInvalid={issue => setErrors(old => old.executeUser === issue ? old : { ...old, executeUser: issue })} />
-              <span className={s.muted}>{T.account}</span>
-            </Field>
-            <Field required label={T.directory} error={directoryError}>
-              <Select ref={directoryInput} aria-label={T.directory} aria-invalid={!!directoryError} disabled={!canRead || disabled || directories.isFetching}
-                loading={directories.isFetching} status={directoryError ? "error" : undefined}
-                value={stale || errors.directory ? "invalid" : directory?.id ?? "workspace"}
-                labelRender={() => directoryLabel(directory)}
-                options={[{ value: "workspace", label: T.workspace },
-                  ...choices.map(d => ({ value: d.id, label: directoryLabel(d) }))]}
-                onSelect={id => {
-                  const next = choices.find(d => d.id === id);
-                  if (!next && id !== "workspace") return;
-                  if (directory?.id !== next?.id) setPath("");
-                  setDirectory(next);
-                  setErrors(old => ({ ...old, directory: undefined, path: undefined, form: undefined }));
-                }} />
-              {canRead && <span className={s.muted} role="status">
-                {directories.isError ? scopeFailure(directories.error) : available && !choices.length ? T.empty : null}
-                <LinkButton disabled={disabled || directories.isFetching}
-                  onClick={() => { clear("form"); void directories.refetch(); }}>{T.refresh}</LinkButton>
-              </span>}
-            </Field>
-            <Field required label={pathLabel} error={errors.path}>
-              <Input ref={pathInput} aria-label={pathLabel} aria-invalid={!!errors.path} disabled={disabled} value={path} status={errors.path ? "error" : undefined}
-                onChange={e => { setPath(e.target.value); clear("path"); }}
-                placeholder={directory ? "app/error.log" : "/opt/hiops/files/app/error.log"} />
-              <span className={s.muted}>{directory ? T.relativeHelp : T.pathHelp}</span>
-            </Field>
-            <Grid>
-              <Field required label={T.range}>
-                <Radio.Group aria-label={T.range} value={tail} disabled={!canRead || disabled}
-                  onChange={e => { setTail(e.target.value); clear("tailBytes"); }}>
-                  <Radio value={false}>{T.full}</Radio>
-                  <Radio value={true} disabled={!available || directories.isFetching}>{T.tail}</Radio>
-                </Radio.Group>
-                {directory && !tail && <span className={s.muted}>{T.fullHelp}</span>}
-              </Field>
-              {tail && <Field required label={T.tailLabel} error={errors.tailBytes}>
-                <Input ref={tailInput} aria-label={T.tailLabel} aria-invalid={!!errors.tailBytes} inputMode="numeric" disabled={disabled} value={bytes}
-                  status={errors.tailBytes ? "error" : undefined} placeholder="1 – 1073741824"
-                  onChange={e => { setBytes(e.target.value); clear("tailBytes"); }} />
-              </Field>}
-            </Grid>
-            {tail && <span className={s.muted}>{T.tailHelp}</span>}
-          </VStack>
-        </FormColumns>
-      </CardBody>
-      {(unknown || errors.form) && <Notice type="error" action={unknown && <Link to={envHref(env, "ops/runs")}>{T.review}</Link>}>
-        {unknown ? T.unknown : errors.form}
-      </Notice>}
-      <CardFoot>
-        <Button disabled={busy} onClick={() => navigate(envHref(env, "ops/runs"))}>{msg.common.cancel}</Button>
-        <Button type="primary" aria-label={C.submit} aria-busy={busy} disabled={blocked} loading={busy} onClick={() => void handleSubmit()}>{C.submit}</Button>
-      </CardFoot>
-    </Card>
+    <FormPage
+      error={unknown ? T.unknown : errors.form}
+      errorAction={unknown && <Link to={envHref(env, "ops/runs")}>{T.review}</Link>}
+      actions={
+        <>
+          <Button disabled={busy} onClick={() => navigate(envHref(env, "ops/runs"))}>{msg.common.cancel}</Button>
+          <Button type="primary" aria-label={C.submit} aria-busy={busy} disabled={blocked} loading={busy} onClick={() => void handleSubmit()}>{C.submit}</Button>
+        </>
+      }
+      aside={
+        <>
+          <AsideSection title={C.asideRun}>
+            <DescriptionList columns={1} items={[
+              { label: msg.ops.commands.account, value: choice ? <Mono>{choice.id}</Mono> : msg.common.empty },
+              { label: T.directory, value: directoryLabel(directory) },
+              { label: pathLabel, value: path ? <Mono>{path}</Mono> : C.asideNoPath },
+              { label: T.range, value: rangeLabel },
+              { label: C.result, value: T.result },
+            ]} />
+          </AsideSection>
+          <AsideSection title={C.hosts}>
+            <TargetHostList env={env} value={hosts} valueKey="hostName" />
+          </AsideSection>
+        </>
+      }
+    >
+      <Flex vertical gap={16}>
+        <Notice>{T.intro}</Notice>
+        <Field label={C.name} error={errors.name}>
+          <Input aria-label={C.name} disabled={disabled} value={name} status={errors.name ? "error" : undefined}
+            onChange={e => { setName(e.target.value); clear("name"); }} />
+        </Field>
+        <Field required label={C.hosts} error={errors.hosts}>
+          <HostPicker env={env} value={hosts} disabled={disabled} status={errors.hosts ? "error" : undefined}
+            onChange={v => { setHosts(v); clear("hosts"); }} valueKey="hostName" requireAgent />
+        </Field>
+        <Field required label={msg.ops.commands.account}>
+          <AccountSelect env={env} value={choice} required={required} busy={disabled} invalid={errors.executeUser}
+            onChange={v => { setChoice(v); clear("executeUser"); }}
+            onInvalid={issue => setErrors(old => old.executeUser === issue ? old : { ...old, executeUser: issue })} />
+          <span className={s.muted}>{T.account}</span>
+        </Field>
+        <Field required label={T.directory} error={directoryError}>
+          <Select ref={directoryInput} aria-label={T.directory} aria-invalid={!!directoryError} disabled={!canRead || disabled || directories.isFetching}
+            loading={directories.isFetching} status={directoryError ? "error" : undefined}
+            value={stale || errors.directory ? "invalid" : directory?.id ?? "workspace"}
+            labelRender={() => directoryLabel(directory)}
+            options={[{ value: "workspace", label: T.workspace },
+              ...choices.map(d => ({ value: d.id, label: directoryLabel(d) }))]}
+            onSelect={id => {
+              const next = choices.find(d => d.id === id);
+              if (!next && id !== "workspace") return;
+              if (directory?.id !== next?.id) setPath("");
+              setDirectory(next);
+              setErrors(old => ({ ...old, directory: undefined, path: undefined, form: undefined }));
+            }} />
+          {canRead && <span className={s.muted} role="status">
+            {directories.isError ? scopeFailure(directories.error) : available && !choices.length ? T.empty : null}
+            <Button type="link" disabled={disabled || directories.isFetching}
+              onClick={() => { clear("form"); void directories.refetch(); }}>{T.refresh}</Button>
+          </span>}
+        </Field>
+        <Field required label={pathLabel} error={errors.path}>
+          <Input ref={pathInput} aria-label={pathLabel} aria-invalid={!!errors.path} disabled={disabled} value={path} status={errors.path ? "error" : undefined}
+            onChange={e => { setPath(e.target.value); clear("path"); }}
+            placeholder={directory ? "app/error.log" : "/opt/hiops/files/app/error.log"} />
+          <span className={s.muted}>{directory ? T.relativeHelp : T.pathHelp}</span>
+        </Field>
+        <Row gutter={[24, 16]}>
+          <Col xs={24} lg={12}><Field required label={T.range}>
+            <Radio.Group aria-label={T.range} value={tail} disabled={!canRead || disabled}
+              onChange={e => { setTail(e.target.value); clear("tailBytes"); }}>
+              <Radio value={false}>{T.full}</Radio>
+              <Radio value={true} disabled={!available || directories.isFetching}>{T.tail}</Radio>
+            </Radio.Group>
+            {directory && !tail && <span className={s.muted}>{T.fullHelp}</span>}
+          </Field></Col>
+          <Col xs={24} lg={12}>{tail && <Field required label={T.tailLabel} error={errors.tailBytes}>
+            <Input ref={tailInput} aria-label={T.tailLabel} aria-invalid={!!errors.tailBytes} inputMode="numeric" disabled={disabled} value={bytes}
+              status={errors.tailBytes ? "error" : undefined} placeholder="1 – 1073741824"
+              onChange={e => { setBytes(e.target.value); clear("tailBytes"); }} />
+          </Field>}</Col>
+        </Row>
+        {tail && <span className={s.muted}>{T.tailHelp}</span>}
+      </Flex>
+    </FormPage>
   );
 }

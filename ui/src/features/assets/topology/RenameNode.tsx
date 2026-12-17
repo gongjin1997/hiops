@@ -2,8 +2,6 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { App, Button, Form, Input, type InputRef } from "antd";
-import { Notice } from "@/components/Notice/Notice";
-import { FormModal } from "@/components/Overlay/Forms";
 import { msg } from "@/i18n";
 import { loginUrl } from "@/lib/auth";
 import { envApi } from "@/lib/env";
@@ -14,6 +12,7 @@ import { loadTreePages } from "../treePages";
 import { allowsRename, currentRows, currentTarget, nestedIds, trim, validUpdatedAt, type Target } from "./create";
 import L from "./messages.json";
 import R from "./rename.json";
+import { FormModal, Notice } from "@/foundation";
 
 const fields = ["id", "appid", "name", "updatedBy", "updatedAt"];
 function confirmed(reply: unknown, id: string, name: string, target: Target) {

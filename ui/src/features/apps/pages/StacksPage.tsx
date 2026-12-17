@@ -4,13 +4,6 @@ import { useNavigate } from "react-router";
 import { Button } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
-import { Card } from "@/components/Card/Card";
-import { DataTable, NameLink, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { Person, Time } from "@/components/Display/Display";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { StatusDot } from "@/components/Status/Status";
-import { CardTabs } from "@/components/Tabs/Tabs";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { usePermissions } from "@/lib/auth";
 import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
@@ -21,6 +14,7 @@ import { Bindings } from "../versions/Bindings";
 import { deployHref } from "../versions/requests";
 import L from "../versions/messages.json";
 import { runStatusTone } from "../util";
+import { DataTable, NameLink, Person, RowActions, StatusDot, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const S = msg.apps.stacks;
 const ST = msg.apps.status;
@@ -71,7 +65,7 @@ export function StacksPage({ tab = "app" }: { tab?: "app" | "run-groups" }) {
     {
       key: "tpl",
       title: tab === "app" ? L.version : S.cols.template,
-      priority: 1,
+      
       render: (_, r) => <>
         {r.runGroupId && <strong>{rgNameMap.get(r.runGroupId) || L.group}</strong>}
         <Bindings env={env} stack={r} />
@@ -85,7 +79,7 @@ export function StacksPage({ tab = "app" }: { tab?: "app" | "run-groups" }) {
       render: (_, r) => <StatusDot tone={runStatusTone(r.status)}>{ST[r.status] ?? r.status}</StatusDot>,
     },
     { key: "by", title: S.cols.creator, width: 120, render: (_, r) => <Person name={r.createdBy} /> },
-    { key: "at", title: S.cols.createdAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.createdAt} /> },
+    { key: "at", title: S.cols.createdAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },
     {
       key: "ops",
       title: S.cols.actions,
@@ -142,18 +136,16 @@ export function StacksPage({ tab = "app" }: { tab?: "app" | "run-groups" }) {
   ];
 
   return (
-    <Card fill>
-      <CardTabs
-        label={S.tabs.app}
-        active={tab}
-        items={[
-          { key: "app", label: S.tabs.app, to: envHref(env, "apps/stacks"), count: appStacks.length },
-          { key: "run-groups", label: S.tabs.runGroups, to: envHref(env, "apps/stacks/run-groups"), count: rgStacks.length },
-        ]}
-      />
-      <Toolbar
-        search={{ value: list.q, onChange: list.setQ, placeholder: S.search }}
-        filters={[
+    <DataTable<DeployStack>
+      id="apps.stacks"
+      columns={cols}
+      data={rows}
+      rowKey={(r) => r.id}
+      query={stacks}
+      empty={list.filtered ? { title: S.noMatch } : { title: S.empty, description: S.emptyDesc }}
+      toolbar={{
+        search: { value: list.q, onChange: list.setQ, placeholder: S.search },
+        filters: [
           {
             key: "status",
             label: S.cols.status,
@@ -161,27 +153,22 @@ export function StacksPage({ tab = "app" }: { tab?: "app" | "run-groups" }) {
             onChange: (v) => list.setFilter("status", v),
             options: Object.entries(ST).map(([value, label]) => ({ value, label })),
           },
-        ]}
-        filtered={list.filtered}
-        onReset={list.reset}
-        updatedAt={stacks.dataUpdatedAt}
-        onRefresh={() => void stacks.refetch()}
-        refreshing={stacks.isFetching}
-        actions={
-          canExec ? (
-            <Button type="primary" icon={<Plus size={15} />} onClick={() => navigate(envHref(env, "apps/stacks/new"))}>
-              {S.create}
-            </Button>
-          ) : undefined
-        }
-      />
-      <DataTable<DeployStack>
-        columns={cols}
-        data={rows}
-        rowKey={(r) => r.id}
-        query={stacks}
-        empty={list.filtered ? { title: S.noMatch } : { title: S.empty, description: S.emptyDesc }}
-      />
-    </Card>
+        ],
+        filtered: list.filtered,
+        onReset: list.reset,
+        updatedAt: stacks.dataUpdatedAt,
+        onRefresh: () => void stacks.refetch(),
+        refreshing: stacks.isFetching,
+        actions: canExec ? (
+          <Button type="primary" icon={<Plus size={15} />} onClick={() => navigate(envHref(env, "apps/stacks/new"))}>
+            {S.create}
+          </Button>
+        ) : undefined,
+      }}
+      panel={{ tabs: { active: tab, items: [
+          { key: "app", label: S.tabs.app, to: envHref(env, "apps/stacks"), count: appStacks.length },
+          { key: "run-groups", label: S.tabs.runGroups, to: envHref(env, "apps/stacks/run-groups"), count: rgStacks.length },
+        ] } }}
+    />
   );
 }

@@ -3,21 +3,11 @@
 // 支持“批量粘贴”（每行 键=值 解析进表格，保存前以 DiffViewer 展示差异），不提供整段代码编辑（D26）。
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
-import { Button, Form, Input, Select, Switch } from "antd";
+import { Button, Form, Input, Select, Switch, Flex, Tag } from "antd";
 import { ClipboardPaste, Eye, EyeOff, Plus } from "lucide-react";
 import type { ConfigLabelCreateRequest } from "@/api/schema";
 import { msg } from "@/i18n";
-import { Pane, SplitCard } from "@/components/Card/Card";
-import { SideList } from "@/components/SideList/SideList";
 import { DiffViewer } from "@/components/Code/Code";
-import { DataTable, NameLink, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { Mono, Person, Time } from "@/components/Display/Display";
-import { HStack, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
-import { FormDrawer, FormModal } from "@/components/Overlay/Forms";
-import { Tag } from "@/components/Status/Status";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { envHref } from "@/lib/env";
 import { useListState } from "@/lib/list";
 import { useAction, errorText } from "@/lib/query/action";
@@ -35,6 +25,7 @@ import { labelBody, useCatalogEditor, useCatalogSave } from "../catalogForms";
 import F from "../catalogMessages.json";
 import { compact, parseKeyValueLines, useDeleteConfirm, useEnvAccess, type ParsedKV } from "../util";
 import s from "../config.module.css";
+import { ConfirmProvider, DataTable, FormDrawer, FormModal, Mono, NameLink, Notice, Person, RowActions, SideList, SplitPanel, Time, TIME_WIDTH, type Column } from "@/foundation";
 
 const T = msg.config;
 const ALL_LABEL = "__all__";
@@ -129,7 +120,7 @@ export function ConfigCenterPage({ tab }: { tab?: "items" | "groups" }) {
         }
         const plain = revealed[r.id];
         return (
-          <HStack gap={8} nowrap>
+          <Flex align="center" gap={8}>
             <Tag>{T.items.encrypted}</Tag>
             {plain !== undefined ? (
               <span className={s.preview} title={plain}><Mono>{plain}</Mono></span>
@@ -146,13 +137,13 @@ export function ConfigCenterPage({ tab }: { tab?: "items" | "groups" }) {
                   aria-label={T.itemDetail.hide} />
               )
             )}
-          </HStack>
+          </Flex>
         );
       },
     },
     { key: "description", title: T.groups.cols.description, render: (_, r) => r.description || msg.common.empty },
     { key: "updatedBy", title: T.items.cols.updatedBy, render: (_, r) => <Person name={r.updatedBy} /> },
-    { key: "updatedAt", title: T.items.cols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "updatedAt", title: T.items.cols.updatedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
       title: T.items.cols.actions,
@@ -183,9 +174,9 @@ export function ConfigCenterPage({ tab }: { tab?: "items" | "groups" }) {
   const targetLabelId = selectedLabel !== ALL_LABEL && selectedLabel !== DEFAULT_LABEL ? selectedLabel : "";
 
   return (
-    <SplitCard>
-      <Pane width="side">
-        <SideList
+    <>
+      <SplitPanel
+        side={<SideList
           label={T.items.group}
           groups={[
             {
@@ -219,29 +210,11 @@ export function ConfigCenterPage({ tab }: { tab?: "items" | "groups" }) {
           selected={selectedLabel}
           onSelect={(k) => list.setFilter("label", k === ALL_LABEL ? undefined : k)}
           create={label.allowed ? { label: T.groups.create, onClick: () => label.show(true) } : undefined}
-        />
-      </Pane>
-
-      <Pane>
-        <Toolbar
-          search={{ value: list.q, onChange: list.setQ, placeholder: T.items.search }}
-          filtered={list.filtered}
-          onReset={list.reset}
-          updatedAt={items.dataUpdatedAt}
-          onRefresh={() => { void items.refetch(); void labels.refetch(); }}
-          refreshing={items.isFetching}
-          actions={canWrite && (
-            <HStack gap={8} nowrap>
-              <Button icon={<ClipboardPaste size={16} aria-hidden />} onClick={() => setPasteOpen(true)}>
-                {T.paste.action}
-              </Button>
-              <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setItemDrawer({})}>
-                {T.items.create}
-              </Button>
-            </HStack>
-          )}
-        />
+        />}
+      >
         <DataTable<ConfigItem>
+          id="config.items"
+          variant="bare"
           columns={columns}
           rowKey={(r) => r.id}
           data={items.data ? paged : undefined}
@@ -257,9 +230,26 @@ export function ConfigCenterPage({ tab }: { tab?: "items" | "groups" }) {
           }}
           noMatch={list.filtered && { title: T.items.noMatch, onClear: list.reset }}
           ariaLabel={msg.shell.nav["config.items"]}
+          toolbar={{
+            search: { value: list.q, onChange: list.setQ, placeholder: T.items.search },
+            filtered: list.filtered,
+            onReset: list.reset,
+            updatedAt: items.dataUpdatedAt,
+            onRefresh: () => { void items.refetch(); void labels.refetch(); },
+            refreshing: items.isFetching,
+            actions: canWrite && (
+              <Flex align="center" gap={8}>
+                <Button icon={<ClipboardPaste size={16} aria-hidden />} onClick={() => setPasteOpen(true)}>
+                  {T.paste.action}
+                </Button>
+                <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setItemDrawer({})}>
+                  {T.items.create}
+                </Button>
+              </Flex>
+            ),
+          }}
         />
-      </Pane>
-
+      </SplitPanel>
       {label.current && (
         <ConfirmProvider><CreateLabelModal env={env} onClose={label.close} /></ConfirmProvider>
       )}
@@ -281,7 +271,7 @@ export function ConfigCenterPage({ tab }: { tab?: "items" | "groups" }) {
           onClose={() => setPasteOpen(false)}
         />
       )}
-    </SplitCard>
+    </>
   );
 }
 
@@ -498,7 +488,7 @@ function BatchPasteModal({
   return (
     <FormModal
       open
-      width={720}
+      width={800}
       title={T.paste.title(labelName)}
       onClose={onClose}
       onSubmit={() => {
@@ -515,7 +505,7 @@ function BatchPasteModal({
       error={apply.error ? errorText(apply.error) : undefined}
       dirty={raw.trim().length > 0}
     >
-      <VStack gap={12}>
+      <Flex vertical gap={12}>
         {step === "input" ? (
           <>
             <Notice type="info">{T.paste.hint}</Notice>
@@ -532,14 +522,14 @@ function BatchPasteModal({
           </>
         ) : (
           <>
-            <HStack gap={12}>
+            <Flex wrap align="center" gap={12}>
               <Notice type="info">{T.paste.summary(plan.adds.length, plan.updates.length)}</Notice>
               <Button onClick={() => setStep("input")} disabled={apply.isPending}>{T.paste.backEdit}</Button>
-            </HStack>
+            </Flex>
             <DiffViewer before={beforeText} after={afterText} language="text" />
           </>
         )}
-      </VStack>
+      </Flex>
     </FormModal>
   );
 }

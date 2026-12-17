@@ -1,17 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
-import { App, Button, ConfigProvider } from "antd";
+import { App, Button, ConfigProvider, Tag } from "antd";
 import { Plus } from "lucide-react";
-import { DataTable, LOADED, RowActions, TIME_WIDTH, type Column } from "@/components/DataTable/DataTable";
-import { CopyText, Time } from "@/components/Display/Display";
-import { RowAction } from "@/components/IconButton/IconButton";
-import { Descriptions } from "@/components/Info/Info";
-import { Notice } from "@/components/Notice/Notice";
-import { ConfirmProvider, useConfirm } from "@/components/Overlay/Confirm";
-import { FormDrawer } from "@/components/Overlay/Forms";
-import { StatusDot, Tag } from "@/components/Status/Status";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { msg } from "@/i18n";
 import { useMe } from "@/lib/auth";
 import { adminKeys } from "../api";
@@ -22,6 +13,7 @@ import type { NotificationModel } from "../useNotificationChannels";
 import { integrationTone } from "../util";
 import { ChannelDetails, NotificationDrawer, purposeText } from "./NotificationDrawer";
 import s from "../admin.module.css";
+import { ConfirmProvider, CopyText, DataTable, DescriptionList, FormDrawer, LOADED, Notice, RowActions, StatusDot, TIME_WIDTH, Time, Toolbar, useConfirm, type Column } from "@/foundation";
 
 const C = msg.admin.common;
 
@@ -97,7 +89,7 @@ function ChannelSection({ model, list, summary, statusError, userId }: Props & {
       title: N.send + msg.common.titleSep + item.name, okText: N.send,
       content: <div className={s.formCard}>
         <span>{N.sendHint}</span>
-        <Descriptions columns={1} items={[{ label: N.kind, value: F.kinds[item.kind] }, { label: N.host, value: item.urlHost }]} />
+        <DescriptionList columns={1} items={[{ label: N.kind, value: F.kinds[item.kind] }, { label: N.host, value: item.urlHost }]} />
       </div>,
     });
     if (ok) await model.test(item);
@@ -110,17 +102,17 @@ function ChannelSection({ model, list, summary, statusError, userId }: Props & {
   };
   const columns: Column<Channel>[] = [
     { key: "name", title: N.name, render: (_, c) => (
-      <RowAction className={s.channelName} title={c.name} onClick={() => show(c, true)}>
+      <Button type="link" size="small" className={s.channelName} title={c.name} onClick={() => show(c, true)}>
         <span ref={saved === c.id ? row : undefined}>{c.name}</span>
-      </RowAction>
+      </Button>
     ) },
-    { key: "kind", title: N.kind, width: 148, keepWidth: true, priority: 1, render: (_, c) => <Tag outline>{F.kinds[c.kind]}</Tag> },
+    { key: "kind", title: N.kind, width: 148, render: (_, c) => <Tag variant="outlined">{F.kinds[c.kind]}</Tag> },
     { key: "purposes", width: 124, title: N.purposes, render: (_, c) => purposeText(c.purposes) },
-    { key: "status", width: 152, keepWidth: true, title: N.test, render: (_, c) => {
+    { key: "status", width: 152, title: N.test, render: (_, c) => {
       const local = attemptFor(c);
       return testLabel(c, resultOf(c), !!local && (local.busy || !!local.message));
     } },
-    { key: "time", width: TIME_WIDTH, keepWidth: true, priority: 3, title: C.lastTestedAt, render: (_, c) => {
+    { key: "time", width: TIME_WIDTH, title: C.lastTestedAt, render: (_, c) => {
       const result = resultOf(c);
       return <Time value={result?.finishedAt ?? result?.createdAt} />;
     } },
@@ -161,20 +153,20 @@ function ChannelSection({ model, list, summary, statusError, userId }: Props & {
         <Notice type="warning">
           <div className={s.inlineRow}>
             <span style={{ textWrap: "balance" }}>{F.missing}</span>
-            {write && <Link className={s.crumbBtn} to="/console/admin/integrations/runtime"><u>{F.runtime}</u></Link>}
+            {write && <Link to="/console/admin/integrations/runtime">{F.runtime}</Link>}
           </div>
         </Notice>
       </div>
     )}
     {!address.isFetching && (address.data === "unknown" || address.data === "denied") && (
       <div className={s.noticePad}>
-        <Notice action={address.data === "unknown" && <RowAction onClick={() => void address.refetch()}>{F.retry}</RowAction>}>
+        <Notice action={address.data === "unknown" && <Button type="link" size="small" onClick={() => void address.refetch()}>{F.retry}</Button>}>
           {address.data === "denied" ? F.noAccess : F.unknown}
         </Notice>
       </div>
     )}
     {(!!model.error || statusError) && (
-      <div className={s.noticePad}><Notice type="error" action={<RowAction onClick={() => void model.refresh()}>{N.retry}</RowAction>}>{N.unavailable}</Notice></div>
+      <div className={s.noticePad}><Notice type="error" action={<Button type="link" size="small" onClick={() => void model.refresh()}>{N.retry}</Button>}>{N.unavailable}</Notice></div>
     )}
     {issue && <div className={s.noticePad}>
       <Notice type={attempt?.busy ? "info" : received ? "success" : failed ? "error" : "warning"} title={<span className={s.channelLabel}>{issue.name}</span>}>
@@ -184,7 +176,7 @@ function ChannelSection({ model, list, summary, statusError, userId }: Props & {
         {number && <> <span className={s.channelNumber}>{N.requestId} <CopyText value={number} /></span></>}
       </Notice>
     </div>}
-    <DataTable<Channel> ariaLabel={N.title} data={list.items} columns={columns} query={{ ...LOADED, isFetching: refreshing }}
+    <DataTable<Channel> variant="inset" ariaLabel={N.title} data={list.items} columns={columns} query={{ ...LOADED, isFetching: refreshing }}
       rowKey={(c) => c.id} empty={{ title: N.empty, description: write ? F.empty : N.readOnly, action: add }} />
     {/* 确认层与抽屉同寿命，避免重开时旧确认层被新抽屉挡住。 */}
     {write && editor && <ConfirmProvider><NotificationDrawer original={editor === "new" ? undefined : editor} list={list}

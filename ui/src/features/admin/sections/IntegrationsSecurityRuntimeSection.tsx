@@ -1,10 +1,7 @@
 // 集成配置 · 安全策略与运行保留分区（DESIGN.md 7.10）：出站白名单/脱敏词/审计保留>=180天、认证会话策略、运行参数与保留策略。
 import { useEffect } from "react";
-import { Button, Form, Input, InputNumber, Select, Switch } from "antd";
+import { Button, Form, Input, InputNumber, Select, Switch, Tag } from "antd";
 import { msg } from "@/i18n";
-import { Notice } from "@/components/Notice/Notice";
-import { FormActions } from "@/components/Overlay/Forms";
-import { Tag } from "@/components/Status/Status";
 import { authKeys, usePermissions } from "@/lib/auth";
 import { errorText, useAction } from "@/lib/query/action";
 import {
@@ -20,6 +17,7 @@ import {
 } from "../api";
 import { parseLineList, TIMEZONE_OPTIONS } from "../util";
 import s from "../admin.module.css";
+import { FormActions, Notice, SectionTitle } from "@/foundation";
 
 const tzLabel = (tz: string) => msg.release.schedules.timezones[tz] ?? tz;
 
@@ -86,7 +84,7 @@ export function IntegrationsSecuritySection() {
     <div className={s.section}>
       {posture && (
         <div className={s.formCard}>
-          <h3 className={s.sectionTitle}>{I.security.baseline}</h3>
+          <SectionTitle>{I.security.baseline}</SectionTitle>
           <span className={s.muted}>{I.security.baselineDesc}</span>
           <div className={s.inlineRow}>
             {posture.sshPasswordExecDisabled && <Tag>{I.security.sshDisabled}</Tag>}
@@ -96,7 +94,7 @@ export function IntegrationsSecuritySection() {
         </div>
       )}
       <div className={s.formCard}>
-        <h3 className={s.sectionTitle}>{I.security.outboundTitle}</h3>
+        <SectionTitle>{I.security.outboundTitle}</SectionTitle>
         <Form form={secForm} layout="vertical" disabled={!canWriteSec} onFinish={(v) => saveSec.mutate(v)}>
           {!!saveSec.error && <Notice type="error">{errorText(saveSec.error)}</Notice>}
           <Form.Item name="outboundStrict" label={I.security.outboundStrict} valuePropName="checked" extra={I.security.outboundStrictHelp}>
@@ -125,7 +123,7 @@ export function IntegrationsSecuritySection() {
         <>
           <div className={s.divider} />
           <div className={s.formCard}>
-            <h3 className={s.sectionTitle}>{I.security.authTitle}</h3>
+            <SectionTitle>{I.security.authTitle}</SectionTitle>
             <Form form={authForm} layout="vertical" disabled={!canWriteAuth} onFinish={(v) => saveAuth.mutate(v)}>
               {!!saveAuth.error && <Notice type="error">{errorText(saveAuth.error)}</Notice>}
               <Form.Item name="enforceAdminMfa" label={I.security.enforceMfa} valuePropName="checked">
@@ -219,7 +217,7 @@ export function IntegrationsRuntimeSection() {
   return (
     <div className={s.section}>
       <div className={s.formCard}>
-        <h3 className={s.sectionTitle}>{I.runtime.siteTitle}</h3>
+        <SectionTitle>{I.runtime.siteTitle}</SectionTitle>
         <Form form={siteForm} layout="vertical" disabled={!canWrite} onFinish={(v) => saveSite.mutate(v)}>
           {!!saveSite.error && <Notice type="error">{errorText(saveSite.error)}</Notice>}
           <Form.Item name="name" label={I.runtime.siteName} rules={[{ required: true }]}>
@@ -241,7 +239,7 @@ export function IntegrationsRuntimeSection() {
       <div className={s.divider} />
 
       <div className={s.formCard}>
-        <h3 className={s.sectionTitle}>{I.runtime.runtimeTitle}</h3>
+        <SectionTitle>{I.runtime.runtimeTitle}</SectionTitle>
         <Form form={rtForm} layout="vertical" disabled={!canWrite} onFinish={(v) => saveRt.mutate(v)}>
           {!!saveRt.error && <Notice type="error">{errorText(saveRt.error)}</Notice>}
           <Form.Item name="externalUrl" label={I.runtime.externalUrl}>
@@ -272,7 +270,7 @@ export function IntegrationsRuntimeSection() {
       <div className={s.divider} />
 
       <div className={s.formCard}>
-        <h3 className={s.sectionTitle}>{I.runtime.retentionTitle}</h3>
+        <SectionTitle>{I.runtime.retentionTitle}</SectionTitle>
         <Form form={retForm} layout="vertical" disabled={!canWrite} onFinish={(v) => saveRet.mutate(v)}>
           {!!saveRet.error && <Notice type="error">{errorText(saveRet.error)}</Notice>}
           <Form.Item name="auditRetentionDays" label={I.runtime.auditDays}>

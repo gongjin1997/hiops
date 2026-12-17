@@ -73,3 +73,6 @@
 .ant-message .ant-message-notice-icon.ant-message-notice-icon-loading { color: var(--hi-color-info-on-dark); }
 .ant-message .ant-message-notice-icon.ant-message-notice-icon-warning { color: var(--hi-color-warning-on-dark); }
 .ant-message .ant-message-notice-icon.ant-message-notice-icon-error { color: var(--hi-color-error-on-dark); }
+
+/* 9. 弹性布局（Flex）默认可以收缩到比内容窄：组件库的 Flex 不写 min-width，长文字会把一行撑出卡片，省略号也不生效（3.2） */
+.ant-flex { min-width: 0; }

@@ -7,9 +7,9 @@ import { LucideProvider } from "lucide-react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "react-router";
 import { theme } from "@/design/theme";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { appQueryClient } from "@/lib/query";
 import { router } from "./router";
+import { ConfirmProvider } from "@/foundation";
 
 dayjs.locale("zh-cn");
 

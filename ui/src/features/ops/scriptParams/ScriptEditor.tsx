@@ -1,12 +1,9 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router";
-import { App, Input, Select } from "antd";
+import { App, Input, Select, Flex, Row as AntRow, Col } from "antd";
 import { msg } from "@/i18n";
 import { CodeEditor } from "@/components/Code/Code";
-import { Field, Grid, Label, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { FormDrawer } from "@/components/Overlay/Forms";
 import { authKeys, loginUrl, type Navigation } from "@/lib/auth";
 import { isApiError } from "@/lib/request/errors";
 import { opsKeys, useExecutionAccounts, type OpsScript } from "../api";
@@ -15,6 +12,7 @@ import { readRows, rulesForSave, type Row } from "./declarations";
 import { Rules } from "./Rules";
 import { submitScript } from "./registry";
 import L from "./messages.json";
+import { Field, FormDrawer, Notice } from "@/foundation";
 
 const S = msg.ops.scripts;
 type Props = { env: string; app: string; initial?: OpsScript; latest?: OpsScript[]; close: () => void };
@@ -87,34 +85,34 @@ export function ScriptEditor({ env, app, initial, latest, close }: Props) {
   const display = content.replace(/\r\n?/g, "\n");
   return <FormDrawer open title={title} size={720} submitting={busy} error={error}
     onClose={close} onSubmit={() => void save()}>
-    <VStack gap={16}>
-      <Grid cols={2}>
-        <Field label={S.name} required error={tried && !name.trim() ? msg.common.fieldRequired(S.name) : undefined}>
+    <Flex vertical gap={16}>
+      <AntRow gutter={[24, 16]}>
+        <Col xs={24} lg={12}><Field label={S.name} required error={tried && !name.trim() ? msg.common.fieldRequired(S.name) : undefined}>
           <Input aria-label={S.name} value={name} disabled={busy} onChange={e => setName(e.target.value)} />
-        </Field>
-        <VStack gap={4}>
-          <Label required>{S.type}</Label>
+        </Field></Col>
+        <Col xs={24} lg={12}><Field label={S.type} required>
+          
           <Select aria-label={S.type} disabled={busy} value={type} onChange={setType}
             options={Object.entries(S.types).map(([value, label]) => ({ value, label }))} />
-        </VStack>
-      </Grid>
-      <Grid cols={2}>
-        <VStack gap={4}>
-          <Label optional>{S.execUser}</Label>
+        </Field></Col>
+      </AntRow>
+      <AntRow gutter={[24, 16]}>
+        <Col xs={24} lg={12}><Field label={S.execUser}>
+          
           <Select aria-label={S.execUser} disabled={busy} allowClear showSearch optionFilterProp="label"
             value={user || undefined} onChange={v => setUser(v ?? "")}
             options={(accounts.data ?? []).map(a => ({ value: a.username, label: a.name + " (" + a.username + ")" }))} />
-        </VStack>
-        <VStack gap={4}>
-          <Label optional>{S.description}</Label>
+        </Field></Col>
+        <Col xs={24} lg={12}><Field label={S.description}>
+          
           <Input aria-label={S.description} disabled={busy} value={desc} onChange={e => setDesc(e.target.value)} />
-        </VStack>
-      </Grid>
+        </Field></Col>
+      </AntRow>
       <Rules rows={rows} change={next => { setRows(next); setError(""); }} tried={tried} busy={busy} />
       <Field label={S.content} required error={tried && !content.trim() ? msg.common.fieldRequired(S.content) : undefined}>
         <CodeEditor value={display} onChange={v => { if (!busy && v !== display) setContent(v); }}
           language={scriptCodeLanguage(type)} readOnly={busy} ariaLabel={S.content} minHeight={320} />
       </Field>
-    </VStack>
+    </Flex>
   </FormDrawer>;
 }

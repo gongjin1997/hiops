@@ -1,5 +1,6 @@
 // DESIGN.md 7.9、D31。只跟随显示偏好与会话检查，不订阅认证步骤或表单内容。
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Button } from "antd";
 import { Pause, Play, RotateCcw } from "lucide-react";
 import { msg } from "@/i18n";
 import { attachPlayer, type Status } from "./media/playback";
@@ -71,10 +72,9 @@ function Player() {
       <span className="hi-visually-hidden">{T.overview}</span>
       <div ref={host} className={s.frame} aria-hidden data-loading={status === "loading"} />
       <div className={s.controls} style={{ visibility: status === "loading" ? "hidden" : "visible" }}>
-        <button type="button" className={s.action} onClick={() => player.current?.toggle()}>
-          <Icon size={16} aria-hidden />
+        <Button shape="round" icon={<Icon size={16} aria-hidden />} onClick={() => player.current?.toggle()}>
           {playing ? T.pause : ended ? T.replay : T.play}
-        </button>
+        </Button>
         <div className={s.track} aria-hidden>
           <span ref={bar} />
         </div>

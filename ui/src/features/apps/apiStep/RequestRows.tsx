@@ -1,8 +1,6 @@
 import { useRef, type ReactNode } from "react";
-import { Button, Input, InputNumber, Select, Switch } from "antd";
+import { Button, Input, InputNumber, Select, Switch, Flex } from "antd";
 import { Plus, Trash2 } from "lucide-react";
-import { SectionTitle, Sub, VStack } from "@/components/Layout/Layout";
-import { useConfirm } from "@/components/Overlay/Confirm";
 import { msg } from "@/i18n";
 import { useElementWidth } from "@/lib/compat/useElementWidth";
 import type { TemplateParam } from "../api";
@@ -11,6 +9,7 @@ import { managedHeader } from "./rules";
 import { bodyTypes, references, type BodyRow, type Pair, type RequestData } from "./input";
 import L from "./messages.json";
 import s from "./editor.module.css";
+import { Hint, SectionTitle, useConfirm } from "@/foundation";
 
 export type Options = ReturnType<typeof references>;
 export function InsertRef({ name, options, append }: { name: string; options: Options; append: (value: string) => void }) {
@@ -49,12 +48,12 @@ export function RequestRows({ block, data, params, issues, patch }: Props) {
   };
   const grid = single ? s.text : body ? s.body : s.pairs;
   const error = fieldError(issues, block, ...(body ? ["body"] : []));
-  return <VStack gap={8} className={s.block} data-field={block} ref={box} data-narrow={width && width <= 432 ? "" : undefined}>
+  return <Flex vertical gap={8} className={s.block} data-field={block} ref={box} data-narrow={width && width <= 432 ? "" : undefined}>
     <SectionTitle extra={<Button size="small" disabled={rows.length >= limit || (body && !!data.body)} icon={<Plus size={14} />}
       onClick={() => change(rows.length, single ? "" : body ? { key: "", type: "string", value: "" } : { key: "", value: "" })}>
       {L.add + title}
     </Button>}>{title}</SectionTitle>
-    {block === "receiveParams" && !!rows.length && <Sub>{L.changedSource}</Sub>}
+    {block === "receiveParams" && !!rows.length && <Hint>{L.changedSource}</Hint>}
     {error && <div role="alert" className={s.error}>{error}</div>}
     {!single && !!rows.length && <div className={grid + " " + s.header}>
       <span>{L.key}</span>{body && <span>{L.type}</span>}<span>{L.value}</span><span />
@@ -101,16 +100,16 @@ export function RequestRows({ block, data, params, issues, patch }: Props) {
               typed && row.type === "ref" ?
                 <Select aria-label={valueLabel} className={s.full} options={refs} showSearch={{ optionFilterProp: "label" }}
                   value={row.value || undefined} placeholder={L.chooseRef} notFoundContent={L.noRef} onChange={edit} /> :
-                <VStack gap={4}>
+                <Flex vertical gap={4}>
                   <Input aria-label={valueLabel} disabled={block === "header" && managedHeader(row.key)} placeholder={L.emptyText} autoComplete="off" value={String(row.value ?? "")}
                     onChange={e => edit(e.target.value)} />
                   {!typed && <InsertRef name={name} options={refs} append={ref => edit(row.value + ref)} />}
-                </VStack>}
+                </Flex>}
           </Cell>
           {remove}
         </div>
         {rowError && <div role="alert" className={s.error}>{rowError}</div>}
       </div>;
     })}
-  </VStack>;
+  </Flex>;
 }

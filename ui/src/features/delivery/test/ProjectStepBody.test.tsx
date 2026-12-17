@@ -7,6 +7,7 @@ import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import { deliveryKeys, type DeliveryProject, type PlanItem } from "../api";
 import { ProjectDetailPage } from "../pages/ProjectDetailPage";
+import { descValue } from "@/testing/descriptions";
 
 const url = "/api/v1/environments/lab/delivery/projects/p1";
 const noRollback = "数据库不自动回退：版本未提供回退脚本";
@@ -125,8 +126,8 @@ describe("交付工程计划项", () => {
     expect(row(/db-middle/).textContent).not.toMatch(/不变|成功|已取消|未开始/);
     expect(row(/unchanged/).textContent).toContain("不变");
     expect(row(/waiting/).textContent).toContain("undo-current.sql");
-    expect(screen.getByText("不变", { selector: "dt" }).nextElementSibling?.textContent).toBe("1");
-    expect(screen.getByText("已跳过", { selector: "dt" }).nextElementSibling?.textContent).toBe("2");
+    expect(descValue("不变")).toBe("1");
+    expect(descValue("已跳过")).toBe("2");
 
     fireEvent.click(screen.getByRole("link", { name: /deploy_run/ }));
     const progress = await screen.findByRole("img", { name: /已跳过 2/ });

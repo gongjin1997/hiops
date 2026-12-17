@@ -1,15 +1,8 @@
 // 运行指标（DESIGN.md 7.16，P8）：关键指标卡 + 接口调用量与近 14 天趋势图（可切数据表）+ 路由统计与现网版本分布。
 import { lazy, Suspense, useMemo, useState } from "react";
-import { Segmented, Skeleton } from "antd";
+import { Segmented, Skeleton, Tag } from "antd";
 import { msg } from "@/i18n";
-import { Card, CardBody, CardHead, CardScroll, Col, Row, Stack } from "@/components/Card/Card";
 import { TimeSeries } from "@/components/Chart/TimeSeries";
-import { DataTable, type Column } from "@/components/DataTable/DataTable";
-import { Mono } from "@/components/Display/Display";
-import { StatTile, Trend } from "@/components/Info/Info";
-import { Tag } from "@/components/Status/Status";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
-import { EmptyState, ErrorState } from "@/components/States/States";
 import { activateSpace, executionTrend, failedTile, useExecutionOverview } from "@/lib/executions/overview";
 import { usePermissions } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
@@ -21,6 +14,7 @@ import {
   type VersionDistributionItem,
 } from "../api";
 import s from "../monitor.module.css";
+import { DataTable, EmptyState, ErrorState, Mono, Panel, PanelRow, StatTile, Toolbar, Trend, type Column } from "@/foundation";
 
 const ExecutionBars = lazy(() => import("./ExecutionBars"));
 const M = msg.monitor;
@@ -74,7 +68,7 @@ export function MetricsPage() {
       key: "kind",
       title: K.versionCols.kind,
       width: 108,
-      render: (_, r) => <Tag outline>{K.targetKinds[r.targetKind] ?? r.targetKind}</Tag>,
+      render: (_, r) => <Tag variant="outlined">{K.targetKinds[r.targetKind] ?? r.targetKind}</Tag>,
     },
     { key: "instances", title: K.versionCols.instances, width: 96, align: "right", render: (_, r) => formatNumber(r.instanceCount) },
     { key: "replicas", title: K.versionCols.replicas, width: 96, align: "right", render: (_, r) => formatNumber(r.totalReplicas) },
@@ -87,33 +81,35 @@ export function MetricsPage() {
   const openAlerts = bm?.openIncidentsCount ?? 0;
 
   return (
-    <Stack>
-      <Toolbar
-        filters={[
-          {
-            key: "hours",
-            label: K.hoursLabel,
-            value: String(hours),
-            width: 188,
-            onChange: (v) => setHours(Number(v ?? 24) || 24),
-            options: Object.entries(K.hoursOptions).map(([value, label]) => ({ value, label })),
-          },
-        ]}
-        updatedAt={Math.max(overview.dataUpdatedAt, business.dataUpdatedAt, telemetry.dataUpdatedAt) || undefined}
-        onRefresh={refreshAll}
-        refreshing={refreshing}
-        tools={
-          <Segmented
-            size="small"
-            value={view}
-            onChange={(v) => setView(v as "chart" | "table")}
-            options={[
-              { value: "chart", label: M.common.asChart },
-              { value: "table", label: M.common.asTable },
-            ]}
-          />
-        }
-      />
+    <>
+      <Panel height="auto" padding="none">
+        <Toolbar
+          filters={[
+            {
+              key: "hours",
+              label: K.hoursLabel,
+              value: String(hours),
+              width: 188,
+              onChange: (v) => setHours(Number(v ?? 24) || 24),
+              options: Object.entries(K.hoursOptions).map(([value, label]) => ({ value, label })),
+            },
+          ]}
+          updatedAt={Math.max(overview.dataUpdatedAt, business.dataUpdatedAt, telemetry.dataUpdatedAt) || undefined}
+          onRefresh={refreshAll}
+          refreshing={refreshing}
+          tools={
+            <Segmented
+              size="small"
+              value={view}
+              onChange={(v) => setView(v as "chart" | "table")}
+              options={[
+                { value: "chart", label: M.common.asChart },
+                { value: "table", label: M.common.asTable },
+              ]}
+            />
+          }
+        />
+      </Panel>
 
       <div className={s.stats}>
         <StatTile
@@ -160,12 +156,9 @@ export function MetricsPage() {
         />
       </div>
 
-      <CardScroll className={s.reports}>
-        <Row>
-          <Col>
-            <Card>
-              <CardHead title={K.chartApiTitle} sub={K.hoursOptions[String(hours)]} />
-              <CardBody className={view === "table" ? s.tableBody : undefined}>
+      <PanelRow height="auto">
+            <Panel height="auto" title={K.chartApiTitle} subtitle={K.hoursOptions[String(hours)]}>
+              <div className={view === "table" ? s.tableBody : undefined}>
                 <TimeSeries
                   x={apiChart.x}
                   series={apiChart.series}
@@ -173,13 +166,10 @@ export function MetricsPage() {
                   ariaLabel={K.chartApiTitle}
                   asTable={view === "table"}
                 />
-              </CardBody>
-            </Card>
-          </Col>
-          <Col>
-            <Card>
-              <CardHead title={K.chartReleaseTitle} />
-              <CardBody className={view === "table" ? s.tableBody : undefined}>
+              </div>
+            </Panel>
+            <Panel height="auto" title={K.chartReleaseTitle}>
+              <div className={view === "table" ? s.tableBody : undefined}>
                 {overview.isLoading ? <Skeleton active title={false} paragraph={{ rows: 2 }} /> :
                   overview.error ? <ErrorState error={overview.error} onRetry={() => void overview.refetch()} /> :
                   !trend.days.length ? <EmptyState title={msg.common.chartEmpty} /> :
@@ -200,15 +190,13 @@ export function MetricsPage() {
                       <ExecutionBars env={env} days={trend.days} canRead={canRead} />
                     </Suspense>
                   )}
-              </CardBody>
-            </Card>
-          </Col>
-        </Row>
+              </div>
+            </Panel>
+      </PanelRow>
 
-        <Card>
-          <CardHead title={K.routesTitle} sub={K.hoursOptions[String(hours)]} line />
+      <PanelRow>
           <DataTable<TelemetryRoute>
-            inset
+            panel={{ title: K.routesTitle, subtitle: K.hoursOptions[String(hours)] }}
             noFoot
             rowKey={(r) => r.route}
             columns={routeCols}
@@ -216,12 +204,8 @@ export function MetricsPage() {
             query={telemetry}
             empty={{ title: K.emptyRoutes }}
           />
-        </Card>
-
-        <Card>
-          <CardHead title={K.versionsTitle} line />
           <DataTable<VersionDistributionItem>
-            inset
+            panel={{ title: K.versionsTitle }}
             noFoot
             rowKey={(r) => `${r.product}:${r.serviceName}:${r.version}:${r.targetKind}`}
             columns={versionCols}
@@ -229,8 +213,7 @@ export function MetricsPage() {
             query={business}
             empty={{ title: K.emptyVersions }}
           />
-        </Card>
-      </CardScroll>
-    </Stack>
+      </PanelRow>
+    </>
   );
 }

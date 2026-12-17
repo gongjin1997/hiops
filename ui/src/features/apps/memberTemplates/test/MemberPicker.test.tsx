@@ -5,9 +5,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { Component } from "../../routes";
 import { memberPayload } from "../draft";
+import { ConfirmProvider } from "@/foundation";
 
 const read = "deploy.template:read";
 const write = "deploy.template:write";

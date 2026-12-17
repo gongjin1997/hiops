@@ -1,15 +1,9 @@
 // 执行记录（DESIGN.md 7.10，P1）：统一汇聚运维作业、应用堆栈、发布、交付与编排的跨引擎执行记录。
 import { useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { DatePicker, Skeleton } from "antd";
+import { DatePicker, Skeleton, Tag } from "antd";
 import dayjs from "dayjs";
 import { msg } from "@/i18n";
-import { Card } from "@/components/Card/Card";
-import { DataTable, NameLink, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { Mono, Person, Time } from "@/components/Display/Display";
-import { ErrorState } from "@/components/States/States";
-import { StatusDot, Tag } from "@/components/Status/Status";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { useBootstrapInfo, usePermissions } from "@/lib/auth";
 import { useRequiredEnvId } from "@/lib/env";
 import { formatDate } from "@/lib/format";
@@ -19,6 +13,7 @@ import { executionHref } from "@/lib/executions/links";
 import { useUnifiedExecutions, type UnifiedExecutionRecord } from "../api";
 import { execStatusTone } from "../util";
 import s from "../ops.module.css";
+import { DataTable, ErrorState, Mono, NameLink, Panel, Person, RowActions, StatusDot, Time, TIME_WIDTH, type Column } from "@/foundation";
 
 const R = msg.ops.runs;
 const ST = msg.ops.execStatus;
@@ -28,9 +23,17 @@ export function RunsPage() {
   const env = useRequiredEnvId();
   const boot = useBootstrapInfo();
   const zone = siteTimezone(boot.data?.site?.timezone);
-  if (boot.isPending || boot.isFetching) return <Card fill><Skeleton active /></Card>;
+  if (boot.isPending || boot.isFetching) return <Panel
+    padding="none"
+  >
+    <Skeleton active />
+  </Panel>;
   if (boot.error || !zoneId(zone)) {
-    return <Card fill><ErrorState error={boot.error ?? new Error(msg.shell.site.invalidHint)} onRetry={() => void boot.refetch()} /></Card>;
+    return <Panel
+      padding="none"
+    >
+      <ErrorState error={boot.error ?? new Error(msg.shell.site.invalidHint)} onRetry={() => void boot.refetch()} />
+    </Panel>;
   }
   return <RunList key={JSON.stringify([env, zone])} env={env} zone={zone} />;
 }
@@ -85,8 +88,8 @@ function RunList({ env, zone }: { env: string; zone: string }) {
       render: (_, r) => <StatusDot tone={execStatusTone(r.status)}>{ST[r.status] ?? r.status}</StatusDot>,
     },
     { key: "actor", title: R.cols.actor, width: 120, render: (_, r) => <Person name={r.actor} /> },
-    { key: "start", title: R.cols.startedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.startedAt} /> },
-    { key: "end", title: R.cols.finishedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.finishedAt} /> },
+    { key: "start", title: R.cols.startedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.startedAt} /> },
+    { key: "end", title: R.cols.finishedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.finishedAt} /> },
     {
       key: "ops",
       title: R.cols.actions,
@@ -99,10 +102,24 @@ function RunList({ env, zone }: { env: string; zone: string }) {
   ];
 
   return (
-    <Card fill>
-      <Toolbar
-        search={{ value: list.q, width: 208, onChange: (q) => change({ q: q.trim() }), placeholder: R.search }}
-        filters={[
+    <DataTable<UnifiedExecutionRecord>
+      id="ops.runs"
+      columns={cols}
+      data={query.data?.items}
+      total={query.data?.total}
+      page={list.page}
+      pageSize={list.pageSize}
+      onPageChange={(page, size) => change({
+        page: page > 1 ? String(page) : undefined,
+        pageSize: size !== 20 ? String(size) : undefined,
+      })}
+      rowKey={(r) => `${r.type}:${r.id}:${r.detailPath}`}
+      query={query}
+      empty={{ title: R.empty, description: R.emptyDesc }}
+      noMatch={list.filtered && { title: R.noMatch, onClear: reset }}
+      toolbar={{
+        search: { value: list.q, width: 208, onChange: (q) => change({ q: q.trim() }), placeholder: R.search },
+        filters: [
           {
             key: "type",
             width: 132,
@@ -119,37 +136,20 @@ function RunList({ env, zone }: { env: string; zone: string }) {
             onChange: (v) => change({ status: v }),
             options: Object.entries(ST).map(([value, label]) => ({ value, label })),
           },
-        ]}
-        moreFilters={
-          <DatePicker.RangePicker
-            className={s.dates}
-            format="YYYY-MM-DD"
-            value={[pickerDay(from), pickerDay(to)]}
-            allowEmpty={[true, true]}
-            onChange={(_, dates) => change({ from: dates?.[0], to: dates?.[1] })}
-          />
-        }
-        filtered={list.filtered}
-        onReset={reset}
-        updatedAt={query.dataUpdatedAt}
-        onRefresh={() => void query.refetch()}
-        refreshing={query.isFetching}
-      />
-      <DataTable<UnifiedExecutionRecord>
-        columns={cols}
-        data={query.data?.items}
-        total={query.data?.total}
-        page={list.page}
-        pageSize={list.pageSize}
-        onPageChange={(page, size) => change({
-          page: page > 1 ? String(page) : undefined,
-          pageSize: size !== 20 ? String(size) : undefined,
-        })}
-        rowKey={(r) => `${r.type}:${r.id}:${r.detailPath}`}
-        query={query}
-        empty={{ title: R.empty, description: R.emptyDesc }}
-        noMatch={list.filtered && { title: R.noMatch, onClear: reset }}
-      />
-    </Card>
+        ],
+        moreFilters: <DatePicker.RangePicker
+          className={s.dates}
+          format="YYYY-MM-DD"
+          value={[pickerDay(from), pickerDay(to)]}
+          allowEmpty={[true, true]}
+          onChange={(_, dates) => change({ from: dates?.[0], to: dates?.[1] })}
+        />,
+        filtered: list.filtered,
+        onReset: reset,
+        updatedAt: query.dataUpdatedAt,
+        onRefresh: () => void query.refetch(),
+        refreshing: query.isFetching,
+      }}
+    />
   );
 }

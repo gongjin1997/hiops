@@ -1,14 +1,12 @@
 import { useRef, useState } from "react";
-import { Button } from "antd";
+import { Button, Flex } from "antd";
 import { CodeEditor } from "@/components/Code/Code";
-import { HStack, SectionTitle, Sub, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { FormDrawer } from "@/components/Overlay/Forms";
 import type { RequestData } from "../input";
 import { bytes } from "../rules";
 import L from "../messages.json";
 import { jsonProblem, limit } from "./check";
 import J from "./messages.json";
+import { FormDrawer, Hint, Notice, SectionTitle } from "@/foundation";
 
 type Props = {
   data: RequestData; matched: boolean; apply: (body: string) => void; table: () => void;
@@ -17,18 +15,18 @@ type Props = {
 export function RawJson({ data, matched, apply, table }: Props) {
   const [editing, setEditing] = useState<RequestData>();
   const close = () => setEditing(undefined);
-  return <VStack gap={8} data-field="body">
+  return <Flex vertical gap={8} data-field="body">
     <SectionTitle>{J.advanced}</SectionTitle>
-    <HStack>
+    <Flex gap={8} wrap align="center">
       <Button disabled={!matched} onClick={() => setEditing(data)}>{data.body ? J.edit : J.open}</Button>
       {data.body && <Button onClick={table}>{J.table}</Button>}
-      {data.body && matched && <Sub>UTF-8 · {bytes(data.body)} {J.bytes}</Sub>}
-    </HStack>
-    {!matched && <Sub>{J.match}</Sub>}
-    {data.body && <Sub>{J.readOnly}</Sub>}
+      {data.body && matched && <Hint>UTF-8 · {bytes(data.body)} {J.bytes}</Hint>}
+    </Flex>
+    {!matched && <Hint>{J.match}</Hint>}
+    {data.body && <Hint>{J.readOnly}</Hint>}
     {editing === data && matched && <Editor initial={data.body ?? ""} replacing={!!data.bodyFields?.length}
       close={close} apply={value => { apply(value); close(); }} />}
-  </VStack>;
+  </Flex>;
 }
 
 const display = (value: string) => value.replace(/\r\n?/g, "\n");
@@ -76,9 +74,9 @@ function Editor({ initial, replacing, close, apply }: {
     apply(body);
   };
   return <FormDrawer open title={J.open} submitText={J.apply} dirty={body !== initial} onClose={close} onSubmit={submit}>
-    <VStack>
+    <Flex vertical gap={16}>
       {replacing && <Notice type="warning">{J.replace}</Notice>}
-      <Sub>{J.fixed}</Sub>
+      <Hint>{J.fixed}</Hint>
       <div onPasteCapture={event => {
         const text = event.clipboardData.getData("text/plain");
         if (jsonProblem(text) === L.protected) {
@@ -89,8 +87,8 @@ function Editor({ initial, replacing, close, apply }: {
       }}>
         <CodeEditor key={reset} ariaLabel={J.open} value={display(body)} language="json" minHeight={320} onChange={edit} />
       </div>
-      <Sub>UTF-8 · {bytes(body)} / {limit} {J.bytes}</Sub>
+      <Hint>UTF-8 · {bytes(body)} / {limit} {J.bytes}</Hint>
       {issue && <Notice type="error">{issue}</Notice>}
-    </VStack>
+    </Flex>
   </FormDrawer>;
 }

@@ -1,15 +1,8 @@
 import { hostIssues } from "../hostOperations/validate";
 import { hostError } from "../hostOperations/errors";
 import { useEffect, useRef, useState } from "react";
-import { Button, Input, Skeleton, Switch } from "antd";
+import { Button, Col, Flex, Input, Row, Skeleton, Switch, Typography } from "antd";
 import { msg } from "@/i18n";
-import { Card, CardBody, CardFoot, CardHead } from "@/components/Card/Card";
-import { Mono, Person, Time } from "@/components/Display/Display";
-import { Descriptions } from "@/components/Info/Info";
-import { Field, Grid, HStack, Label, Sub, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { FormDrawer, useCloseGuard, useUnsavedGuard, FormLock } from "@/components/Overlay/Forms";
-import { ErrorState } from "@/components/States/States";
 import { errorText, useAction } from "@/lib/query/action";
 import { isApiError, type FieldError } from "@/lib/request/errors";
 import { remainingIssues } from "../stepInputs";
@@ -19,6 +12,8 @@ import { useConfigUpdates } from "../configUpdates";
 import { appsKeys, saveComponent, useComponent, useStepTypes, type ComponentTemplate, type TemplateStep } from "../api";
 import { StepOrchestrator } from "./StepOrchestrator";
 import s from "../apps.module.css";
+import { usePageCrumbs } from "@/lib/page/meta";
+import { DescriptionList, ErrorState, Field, FormDrawer, FormLock, Hint, Mono, Notice, Panel, Person, Time, useCloseGuard, useUnsavedGuard } from "@/foundation";
 
 const C = msg.apps.components;
 const T = msg.common;
@@ -30,8 +25,8 @@ export function ComponentDetails({ env, id, close }: { env: string; id: string; 
   return (
     <FormDrawer title={item ? C.viewTitle(item.name) : T.detail} open size={720} readOnly onClose={close} onSubmit={close}>
       {detail.error ? <ErrorState error={detail.error} onRetry={() => void detail.refetch()} /> : !item ? <Skeleton active /> :
-        <VStack>
-          <Descriptions columns={2} items={[
+        <Flex vertical gap={16}>
+          <DescriptionList columns={2} items={[
             { label: C.code, value: <Mono>{item.code || T.empty}</Mono> },
             { label: C.state, value: [C.revision(item.revision), item.disabled ? T.disabled : T.enabled].join(T.titleSep) },
             { label: C.category, value: item.category || T.empty },
@@ -48,7 +43,7 @@ export function ComponentDetails({ env, id, close }: { env: string; id: string; 
           {!!item.steps.length && <div className={s.preview}>
             <StepOrchestrator env={env} steps={item.steps} onChange={() => undefined} readOnly allowInsertComponent={false} />
           </div>}
-        </VStack>}
+        </Flex>}
     </FormDrawer>
   );
 }
@@ -57,15 +52,21 @@ type EditorProps = { env: string; id?: string; copy?: boolean; close: () => void
 
 export function ComponentEditor(props: EditorProps) {
   const query = useComponent(props.env, props.id ?? "");
+  // 编辑器占满整页而地址不变：面包屑补上“组件 / 编辑”，页面不另放标题
+  usePageCrumbs(props.id
+    ? [query.data && { label: query.data.name }, { label: props.copy ? C.copyTitle : C.editTitle }]
+    : [{ label: C.addTitle }]);
   if (props.id && (query.error || !query.data || query.data.readOnly)) {
-    return <Card fill>
-      <CardHead title={C.editTitle} line />
-      <CardBody scroll>
-        {query.error ? <ErrorState error={query.error} onRetry={() => void query.refetch()} /> :
-          query.data ? <Notice type="warning">{query.data.disabledReason || C.readOnly}</Notice> : <Skeleton active />}
-      </CardBody>
-      <CardFoot><Button onClick={props.close}>{T.back}</Button></CardFoot>
-    </Card>;
+    return <Panel
+      footer={
+        <>
+          <Button onClick={props.close}>{T.back}</Button>
+        </>
+      }
+    >
+      {query.error ? <ErrorState error={query.error} onRetry={() => void query.refetch()} /> :
+        query.data ? <Notice type="warning">{query.data.disabledReason || C.readOnly}</Notice> : <Skeleton active />}
+    </Panel>;
   }
   return <EditForm {...props} initial={query.data} />;
 }
@@ -119,51 +120,50 @@ function EditForm({ env, initial, copy, close }: EditorProps & { initial?: Compo
   useEffect(() => { if (issue) feedback.current?.scrollIntoView?.({ block: "nearest" }); }, [issue]);
 
   return (
-    <Card fill>
-      <CardHead title={original ? C.editTitle : copy ? C.copyTitle : C.addTitle} line
-        sub={original && C.revision(original.revision)}
-        extra={dirty && <Sub>{T.unsavedChanges}</Sub>} />
-      <CardBody scroll form>
-        <FormLock locked={save.isPending}><VStack>
-          {copy && <Notice>{C.copyHint}</Notice>}
-          {original && !original.code && <Notice>{C.legacyHint}</Notice>}
-          <Grid cols={3}>
-            <Field label={C.name} required error={nameError}>
-              <Input aria-label={C.name} value={name} maxLength={64} status={nameError ? "error" : undefined}
-                onChange={e => { setName(e.target.value); change(); }} />
-            </Field>
-            <Field label={C.code} required error={codeError}>
-              <Input className={s.code} aria-label={C.code} value={code} maxLength={64} status={codeError ? "error" : undefined}
-                onChange={e => { setCode(e.target.value); change(); }} />
-            </Field>
-            <Field label={C.category} optional error={field("category")}>
-              <Input aria-label={C.category} value={category} maxLength={64} onChange={e => { setCategory(e.target.value); change(); }} />
-            </Field>
-          </Grid>
-          <Field label={C.description} optional error={field("description")}>
-            <Input.TextArea rows={2} aria-label={C.description} maxLength={5000} value={description}
-              onChange={e => { setDescription(e.target.value); change(); }} />
-          </Field>
-          <HStack>
-            <Switch aria-label={T.disable} checked={disabled} onChange={value => { setDisabled(value); change(); }} />
-            {T.disable}<Sub>{C.stateHint}</Sub>
-          </HStack>
-          <Label required>{C.steps}</Label>
-          <div ref={feedback}>
-            {issue && <Notice type="error" action={conflict && <Button size="small" onClick={() => setLatest(true)}>{C.latest}</Button>}>
-              {issue}
-            </Notice>}
-          </div>
-          {configState.warning && <Notice type="warning">{configState.warning}</Notice>}
-          <StepOrchestrator env={env} steps={steps} configState={configState} apiState={apiState} errors={errors} allowInsertComponent={false}
-            onChange={value => { setLocalErrors(remainingIssues(errors, steps, value)); setSteps(value); change(); }} />
-        </VStack></FormLock>
-      </CardBody>
-      <CardFoot>
-        <Button disabled={save.isPending} onClick={() => void cancel()}>{T.cancel}</Button>
-        <Button type="primary" disabled={conflict || configState.unavailable || configState.busy || !!apiState.warning} loading={save.isPending} onClick={submit}>{C.save}</Button>
-      </CardFoot>
+    <Panel
+      status={[original && C.revision(original.revision), dirty && T.unsavedChanges].filter(Boolean).join(T.titleSep) || undefined}
+      footer={
+        <>
+          <Button disabled={save.isPending} onClick={() => void cancel()}>{T.cancel}</Button>
+          <Button type="primary" disabled={conflict || configState.unavailable || configState.busy || !!apiState.warning} loading={save.isPending} onClick={submit}>{C.save}</Button>
+        </>
+      }
+    >
+      <FormLock locked={save.isPending}><Flex vertical gap={16}>
+        {copy && <Notice>{C.copyHint}</Notice>}
+        {original && !original.code && <Notice>{C.legacyHint}</Notice>}
+        <Row gutter={[24, 16]}>
+          <Col xs={24} lg={8}><Field label={C.name} required error={nameError}>
+            <Input aria-label={C.name} value={name} maxLength={64} status={nameError ? "error" : undefined}
+              onChange={e => { setName(e.target.value); change(); }} />
+          </Field></Col>
+          <Col xs={24} lg={8}><Field label={C.code} required error={codeError}>
+            <Input className={s.code} aria-label={C.code} value={code} maxLength={64} status={codeError ? "error" : undefined}
+              onChange={e => { setCode(e.target.value); change(); }} />
+          </Field></Col>
+          <Col xs={24} lg={8}><Field label={C.category} error={field("category")}>
+            <Input aria-label={C.category} value={category} maxLength={64} onChange={e => { setCategory(e.target.value); change(); }} />
+          </Field></Col>
+        </Row>
+        <Field label={C.description} error={field("description")}>
+          <Input.TextArea rows={2} aria-label={C.description} maxLength={5000} value={description}
+            onChange={e => { setDescription(e.target.value); change(); }} />
+        </Field>
+        <Flex gap={8} wrap align="center">
+          <Switch aria-label={T.disable} checked={disabled} onChange={value => { setDisabled(value); change(); }} />
+          {T.disable}<Hint>{C.stateHint}</Hint>
+        </Flex>
+        <Typography.Text strong>{C.steps}</Typography.Text>
+        <div ref={feedback}>
+          {issue && <Notice type="error" action={conflict && <Button size="small" onClick={() => setLatest(true)}>{C.latest}</Button>}>
+            {issue}
+          </Notice>}
+        </div>
+        {configState.warning && <Notice type="warning">{configState.warning}</Notice>}
+        <StepOrchestrator env={env} steps={steps} configState={configState} apiState={apiState} errors={errors} allowInsertComponent={false}
+          onChange={value => { setLocalErrors(remainingIssues(errors, steps, value)); setSteps(value); change(); }} />
+      </Flex></FormLock>
       {original && latest && <ComponentDetails env={env} id={original.id} close={() => setLatest(false)} />}
-    </Card>
+    </Panel>
   );
 }

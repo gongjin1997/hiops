@@ -1,18 +1,9 @@
 // 执行记录详情（DESIGN.md 7.10，P7）：展示统一执行内核的步骤与目标主机状态，支持终止、重试与待核对目标的人工确认/放弃。
 import { useState } from "react";
 import { useLocation, useParams, useSearchParams } from "react-router";
-import { Button, Skeleton } from "antd";
+import { Button, Skeleton, Tag, Flex } from "antd";
 import { msg } from "@/i18n";
-import { NotFound, RequirePerm } from "@/components/Guard/Guard";
-import { CardBody, CardHead, Pane, SplitCard } from "@/components/Card/Card";
-import { DataTable, LOADED, RowActions, type Column } from "@/components/DataTable/DataTable";
-import { Mono, Person, Time } from "@/components/Display/Display";
-import { ObjectPanel } from "@/components/Info/Info";
-import { HStack, SectionTitle, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { ReasonModal } from "@/components/Overlay/Forms";
-import { ErrorState } from "@/components/States/States";
-import { StatusDot, Tag } from "@/components/Status/Status";
+import { usePageCrumbs } from "@/lib/page/meta";
 import { usePermissions } from "@/lib/auth";
 import { useRequiredEnvId } from "@/lib/env";
 import { useAction } from "@/lib/query/action";
@@ -24,6 +15,7 @@ import { collectionRows, isCollection } from "../collection";
 import { CollectionResults } from "../CollectionResults";
 import T from "../i18n/zh-CN/collect.json";
 import s from "../ops.module.css";
+import { DataTable, ErrorState, LOADED, Mono, NotFound, Notice, ObjectSummary, Panel, Person, ReasonModal, RequirePerm, RowActions, SectionTitle, SplitPanel, StatusDot, Time, type Column } from "@/foundation";
 
 const D = msg.ops.runs.detailPage;
 const ST = msg.ops.execStatus;
@@ -51,6 +43,7 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
 
   const query = useExecutionRun(env, id);
   const run = query.data;
+  usePageCrumbs([run && { label: run.name }]);
 
   const [modal, setModal] = useState<{ action: KernelAction; label: string; targetId?: string; stepId?: string } | null>(null);
 
@@ -66,10 +59,11 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
 
   if (query.isLoading) {
     return (
-      <SplitCard>
-        <Pane width="side"><div className={s.pad}><Skeleton active /></div></Pane>
-        <Pane><div className={s.pad}><Skeleton active paragraph={{ rows: 8 }} /></div></Pane>
-      </SplitCard>
+      <SplitPanel
+        side={<div className={s.pad}><Skeleton active /></div>}
+      >
+        <div className={s.pad}><Skeleton active paragraph={{ rows: 8 }} /></div>
+      </SplitPanel>
     );
   }
   if (query.error || !run) {
@@ -86,9 +80,9 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
   const needsHuman = run.status === "unconfirmed" || run.status === "manual_intervention";
 
   return (
-    <SplitCard>
-      <Pane width="side">
-        <ObjectPanel
+    <>
+      <SplitPanel
+        side={<ObjectSummary
           name={run.name}
           meta={missing ? <StatusDot tone="warning">{T.incomplete}</StatusDot>
             : <StatusDot tone={execStatusTone(run.status)}>{ST[run.status] ?? run.status}</StatusDot>}
@@ -98,16 +92,13 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
             { label: D.facts.createdAt, value: <Time value={run.createdAt} /> },
             { label: D.facts.finishedAt, value: <Time value={run.finishedAt} /> },
           ]}
-        />
-      </Pane>
-
-      <Pane>
-        <CardHead
-          title={run.name}
-          line
+        />}
+      >
+        <Panel
+          variant="plain"
           extra={
             canControl ? (
-              <HStack>
+              <Flex gap={8} wrap align="center">
                 {running && (
                   <Button danger loading={act.isPending} onClick={() => setModal({ action: "cancel", label: D.actions.cancel })}>
                     {D.actions.cancel}
@@ -118,13 +109,11 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
                     {D.actions.retry}
                   </Button>
                 )}
-              </HStack>
+              </Flex>
             ) : undefined
           }
-        />
-
-        <CardBody scroll>
-          <VStack gap={20}>
+        >
+          <Flex vertical gap={20}>
             {!collecting && needsHuman && <Notice type="warning">{D.unconfirmedHint}</Notice>}
             {run.errorMessage && <Notice type="error">{run.errorMessage}</Notice>}
 
@@ -183,24 +172,23 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
               ];
 
               return (
-                <VStack key={st.id} gap={8}>
+                <Flex vertical key={st.id} gap={8}>
                   <SectionTitle extra={<StatusDot tone={execStatusTone(st.status)}>{ST[st.status] ?? st.status}</StatusDot>}>
                     {st.name}
                   </SectionTitle>
-                  <DataTable<KernelRunTarget>
+                  <DataTable<KernelRunTarget> variant="inset"
                     columns={targetCols}
                     data={st.targets ?? []}
                     rowKey={(r) => r.id}
                     query={LOADED}
                     empty={{ title: msg.common.empty }}
                   />
-                </VStack>
+                </Flex>
               );
             })}
-          </VStack>
-        </CardBody>
-      </Pane>
-
+          </Flex>
+        </Panel>
+      </SplitPanel>
       <ReasonModal
         open={modal !== null}
         title={modal ? D.rationaleTitle(modal.label) : ""}
@@ -212,6 +200,6 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
         onClose={() => setModal(null)}
         onSubmit={(text) => modal && act.mutateAsync({ action: modal.action, targetId: modal.targetId, stepId: modal.stepId, text })}
       />
-    </SplitCard>
+    </>
   );
 }

@@ -1,19 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Button, Checkbox, Form, Select, Skeleton } from "antd";
+import { Button, Checkbox, Form, Select, Skeleton, Flex } from "antd";
 import type { NotificationBinding as Binding, NotificationOptions } from "@/api/schema";
-import { CopyText } from "@/components/Display/Display";
-import { Descriptions } from "@/components/Info/Info";
-import { Sub, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { ConfirmProvider, useConfirm } from "@/components/Overlay/Confirm";
-import { FormModal, useUnsavedGuard } from "@/components/Overlay/Forms";
 import { msg } from "@/i18n";
 import { envApi } from "@/lib/env";
 import { api, enc, newIdempotencyKey } from "@/lib/request/client";
 import { isApiError } from "@/lib/request/errors";
 import type { ScheduleRecord } from "./api";
 import N from "./notificationMessages.json";
+import { ConfirmProvider, CopyText, DescriptionList, FormModal, Hint, Notice, useConfirm, useUnsavedGuard } from "@/foundation";
 
 const events = [{ value: "succeeded", label: N.succeeded }, { value: "failed", label: N.failed }];
 const C = msg.common;
@@ -132,7 +127,7 @@ function BindingDialog({ env, row, editable, close }: {
     const { signal } = controller;
     try {
       if (conflict && !await confirm({
-        title: N.confirm, content: <VStack gap={8}><b>{row.name}</b>{unlink ? N.stop : N.replace}</VStack>,
+        title: N.confirm, content: <Flex vertical gap={8}><b>{row.name}</b>{unlink ? N.stop : N.replace}</Flex>,
         warning: true, okText: N.overwrite,
       })) return;
       if (signal.aborted) return;
@@ -158,7 +153,7 @@ function BindingDialog({ env, row, editable, close }: {
     }
   }
 
-  const summary = latest && <Descriptions columns={1} items={[
+  const summary = latest && <DescriptionList columns={1} items={[
     { label: N.channels, value: latest.channelIds.map((id) => names.get(id) ?? N.unavailable).join(N.sep) || N.empty },
     { label: N.events, value: events.filter((e) => latest.events.includes(e.value)).map((e) => e.label).join(N.sep) },
   ]} />;
@@ -176,20 +171,20 @@ function BindingDialog({ env, row, editable, close }: {
       const verified = saved.revision === latest.revision && sameSelection(saved, latest);
       if (!verified && latest.revision <= saved.revision) return problem(null, reload, N.unconfirmed);
       return (
-        <VStack>
+        <Flex vertical gap={16}>
           <Notice type={verified ? "success" : "warning"}>{verified ? (saved.channelIds.length ? N.saved : N.removed) : N.changed}</Notice>
           {summary}
-        </VStack>
+        </Flex>
       );
     }
-    if (!editable) return <VStack><Notice>{N.readonly}</Notice>{summary}</VStack>;
+    if (!editable) return <Flex vertical gap={16}><Notice>{N.readonly}</Notice>{summary}</Flex>;
     return (
-      <VStack>
+      <Flex vertical gap={16}>
         {conflict && <><Notice type="warning" title={C.errors.conflict}>{N.compare}</Notice>{summary}</>}
         <Form layout="vertical" disabled={pending}>
           <Form.Item label={N.channels} required={!unlink} help={channelError} validateStatus={channelError ? "error" : undefined}>
             <Select mode="multiple" aria-label={N.channels} autoFocus placeholder={N.choose} showSearch={{ optionFilterProp: "label" }}
-              options={items} optionRender={({ data }) => <><span>{data.label}</span> <Sub>{data.channelType}{C.titleSep}{data.status}</Sub></>}
+              options={items} optionRender={({ data }) => <><span>{data.label}</span> <Hint>{data.channelType}{C.titleSep}{data.status}</Hint></>}
               labelRender={({ value: id }) => names.get(String(id)) ?? N.unavailable}
               value={value.channelIds} onChange={(channelIds) => change({ ...value, channelIds })} />
           </Form.Item>
@@ -203,7 +198,7 @@ function BindingDialog({ env, row, editable, close }: {
         {attempted && !dirty && !channelError && !eventError && <Notice>{N.unchanged}</Notice>}
         {!!failure && status(failure) !== 409 && status(failure) !== 422 && (isApiError(failure) ?
           problem(failure, undefined, N.saveError) : problem(failure, reload, N.unconfirmed))}
-      </VStack>
+      </Flex>
     );
   }
 

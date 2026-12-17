@@ -4,18 +4,10 @@
 // 地址：config/files、config/files/{id}（查看旧修订用 ?rev=）；config/files/manifests、config/files/manifests/{服务}。
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
-import { App, Button, Form, Input, Segmented, Select } from "antd";
+import { App, Button, Flex, Form, Input, Segmented, Select, Tag, Typography } from "antd";
 import { FileText, Pencil } from "lucide-react";
 import { msg } from "@/i18n";
-import { PageCard, Pane, SplitCard } from "@/components/Card/Card";
-import { SideList } from "@/components/SideList/SideList";
 import { CodeEditor, CodeViewer, DiffViewer } from "@/components/Code/Code";
-import { LinkButton } from "@/components/IconButton/IconButton";
-import { Notice } from "@/components/Notice/Notice";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { FormDrawer, FormModal, useUnsavedGuard } from "@/components/Overlay/Forms";
-import { BlockState, EmptyState, ErrorState } from "@/components/States/States";
-import { Tag } from "@/components/Status/Status";
 import { envHref } from "@/lib/env";
 import { usePageCrumbs } from "@/lib/page/meta";
 import { useAction, errorText } from "@/lib/query/action";
@@ -25,6 +17,7 @@ import { useManifestCluster } from "@/lib/env/manifestCluster";
 import { ContainerManifestsPane } from "../sections/ContainerManifestsPane";
 import { languageOf, useEnvAccess } from "../util";
 import s from "../config.module.css";
+import { BlockState, EmptyState, ErrorState, FormDrawer, FormModal, Notice, Panel, SideList, SplitPanel, useConfirm, useUnsavedGuard } from "@/foundation";
 
 const F = msg.config.files;
 const NAME_RULE = /\.(properties|ya?ml)$/i;
@@ -38,14 +31,20 @@ export function ConfigFilesPage({ section = "files" }: { section?: "files" | "ma
   const M = F.manifests;
   const files = envHref(env, "config/files");
   if (section === "manifests" && !cluster.ready) {
-    if (cluster.loading) return <PageCard><BlockState title={M.clusterLoading} /></PageCard>;
+    if (cluster.loading) return <Panel
+      padding="none"
+    >
+      <BlockState title={M.clusterLoading} />
+    </Panel>;
     if (cluster.state !== "unknown") return <Navigate replace to={files} state={{ fromManifest: env }} />;
     return (
-      <PageCard>
+      <Panel
+        padding="none"
+      >
         <BlockState title={M.clusterError} action={
           <><Button onClick={cluster.retry}>{msg.common.retry}</Button> <Link to={files}>{F.sections.files}</Link></>
         } />
-      </PageCard>
+      </Panel>
     );
   }
   const head = cluster.ready ? (
@@ -60,7 +59,7 @@ export function ConfigFilesPage({ section = "files" }: { section?: "files" | "ma
       aria-label={F.sectionLabel}
     />
   ) : cluster.loading ? null : cluster.state === "unknown" ? (
-    <Notice type="error" action={<LinkButton onClick={cluster.retry}>{msg.common.retry}</LinkButton>}>{M.clusterError}</Notice>
+    <Notice type="error" action={<Button type="link" onClick={cluster.retry}>{msg.common.retry}</Button>}>{M.clusterError}</Notice>
   ) : location.state?.fromManifest === env ? (
     <Notice action={can("system.environment:read") && <Link to={`/console/admin/environments/${encodeURIComponent(env)}/k8s`}>{M.manageCluster}</Link>}>
       {cluster.state === "denied" ? M.clusterDenied : cluster.state === "disabled" ? M.clusterDisabled : M.clusterMissing}
@@ -112,9 +111,9 @@ function ConfigFileList({ env, canWrite, head }: { env: string; canWrite: boolea
   }
 
   return (
-    <SplitCard>
-      <Pane width="side">
-        <SideList
+    <>
+      <SplitPanel
+        side={<SideList
           label={F.listLabel}
           head={head}
           search={{ value: q, onChange: setQ, placeholder: F.search }}
@@ -126,9 +125,10 @@ function ConfigFileList({ env, canWrite, head }: { env: string; canWrite: boolea
           onSelect={(fid) => { const f = all.find((x) => x.id === fid); if (f) open(f); }}
           empty={files.isLoading ? undefined : all.length > 0 ? F.noMatch : F.emptyTitle}
           create={canWrite ? { label: F.create, onClick: () => setCreating(true) } : undefined}
-        />
-      </Pane>
-      <Pane>{right}</Pane>
+        />}
+      >
+        {right}
+      </SplitPanel>
       {canWrite && (
         <CreateFileDrawer
           env={env}
@@ -138,7 +138,7 @@ function ConfigFileList({ env, canWrite, head }: { env: string; canWrite: boolea
           onCreated={(f) => { setCreating(false); open(f); }}
         />
       )}
-    </SplitCard>
+    </>
   );
 }
 
@@ -185,12 +185,18 @@ function FileDetail({ env, file, targetName, canWrite }: { env: string; file: Co
     });
 
   return (
-    <>
-      <div className={s.paneHead}>
-        <span className={s.paneTitle}>{file.name}</span>
-        <Tag outline>{targetName}</Tag>
-        <Tag>{F.revision(file.version)}</Tag>
-        <div className={s.paneTools}>
+    <Panel
+      variant="plain"
+      padding="none"
+      title={
+        <Flex align="center" gap={12}>
+          <Typography.Text strong ellipsis>{file.name}</Typography.Text>
+          <Tag variant="outlined">{targetName}</Tag>
+          <Tag>{F.revision(file.version)}</Tag>
+        </Flex>
+      }
+      extra={
+        <Flex align="center" gap={8}>
           {canWrite && !editing && !viewing && (
             <Button icon={<Pencil size={16} aria-hidden />} onClick={() => { setDraft(file.content); setEditing(true); save.reset(); }}>{F.edit}</Button>
           )}
@@ -200,11 +206,12 @@ function FileDetail({ env, file, targetName, canWrite }: { env: string; file: Co
               <Button type="primary" disabled={!dirty} onClick={() => setReviewing(true)}>{F.save}</Button>
             </>
           )}
-        </div>
-      </div>
+        </Flex>
+      }
+    >
       <div className={s.paneBody}>
         {viewing && (
-          <Notice type="info" action={<LinkButton onClick={() => setSp((p) => { p.delete("rev"); return p; }, { replace: true })}>{F.backCurrent}</LinkButton>}>
+          <Notice type="info" action={<Button type="link" onClick={() => setSp((p) => { p.delete("rev"); return p; }, { replace: true })}>{F.backCurrent}</Button>}>
             {F.viewing(viewing.version)}
           </Notice>
         )}
@@ -225,9 +232,9 @@ function FileDetail({ env, file, targetName, canWrite }: { env: string; file: Co
               {isCurrent && <Tag>{F.current}</Tag>}
               {!isCurrent && (
                 <span className={s.revActions}>
-                  <LinkButton onClick={() => setSp((p) => { p.set("rev", String(v.version)); return p; }, { replace: true })}>{F.viewRevision}</LinkButton>
-                  <LinkButton onClick={() => setCompare(v)}>{F.compare}</LinkButton>
-                  {canWrite && !editing && <LinkButton onClick={() => restore(v)}>{F.restore}</LinkButton>}
+                  <Button type="link" onClick={() => setSp((p) => { p.set("rev", String(v.version)); return p; }, { replace: true })}>{F.viewRevision}</Button>
+                  <Button type="link" onClick={() => setCompare(v)}>{F.compare}</Button>
+                  {canWrite && !editing && <Button type="link" onClick={() => restore(v)}>{F.restore}</Button>}
                 </span>
               )}
             </div>
@@ -250,7 +257,7 @@ function FileDetail({ env, file, targetName, canWrite }: { env: string; file: Co
       <FormModal open={!!compare} title={compare ? `${F.revision(compare.version)} · ${F.revision(file.version)}` : ""} width={800} onClose={() => setCompare(null)} onSubmit={() => setCompare(null)} readOnly>
         {compare && <DiffViewer before={compare.content} after={file.content} language={lang} />}
       </FormModal>
-    </>
+    </Panel>
   );
 }
 

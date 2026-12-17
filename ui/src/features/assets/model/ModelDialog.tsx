@@ -1,11 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { App, Button, Form, Input, Modal } from "antd";
+import { App, Button, Form, Input, Modal, Flex } from "antd";
 import { msg } from "@/i18n";
-import { HStack, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { FormModal } from "@/components/Overlay/Forms";
 import { authKeys, loginUrl, type Me, type Navigation } from "@/lib/auth";
 import { envKeys, type Environment } from "@/lib/env";
 import { itemsOf } from "@/lib/request/client";
@@ -14,6 +11,7 @@ import { assetKeys, type AssetModel, type AssetModelInput } from "../api";
 import { access, confirmed, fieldError, fields, initial, normalize, payload, subjectKey, unchanged, writable, writeModel, type Field, type Operation } from "./contract";
 import { issues, type Issues } from "./feedback";
 import L from "./messages.json";
+import { FormModal, Notice } from "@/foundation";
 
 const M = msg.assets.models;
 
@@ -144,7 +142,7 @@ export function ModelDialog({ env, appId, subject, operation, onClose }: Props) 
   } }];
   const multiline = (value?: string) => !!value && /[\r\n]/.test(value);
   const close = () => { if (!lock.current) onClose(); };
-  const content = <VStack>
+  const content = <Flex vertical gap={16}>
       {issue?.top && <div tabIndex={-1} ref={notice}><Notice type="error">{issue.top}</Notice></div>}
       {deleting ? M.removeBody :
         <Form form={form} layout="vertical" initialValues={initial(row)} disabled={pending || !!issue?.locked}
@@ -174,16 +172,16 @@ export function ModelDialog({ env, appId, subject, operation, onClose }: Props) 
       </div>}
       {issue?.uncertain && issue.failure !== L.uncertain && <Notice type="warning">{L.uncertain}</Notice>}
       {readback && <Notice type={readback === L.readFailed ? "error" : "info"}>{readback}</Notice>}
-    </VStack>;
+    </Flex>;
 
   if (operation.kind === "delete") {
     return <Modal open title={M.removeTitle(operation.row.name)} width={440} onCancel={close}
       afterOpenChange={open => { if (open) (notice.current ?? cancel.current)?.focus(); }}
       keyboard={!pending} closable={!pending} mask={{ closable: !pending }}
-      footer={<HStack justify="end">
+      footer={<Flex gap={8} wrap align="center" justify="flex-end">
         <Button ref={cancel} disabled={pending} onClick={close}>{issue?.locked ? msg.common.close : msg.common.cancel}</Button>
         {!issue?.locked && <Button danger type="primary" loading={pending} onClick={requestSubmit}>{M.remove}</Button>}
-      </HStack>}>
+      </Flex>}>
       {content}
     </Modal>;
   }

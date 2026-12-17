@@ -1,17 +1,8 @@
 // 产品版本详情（DESIGN.md 7.10，P3）：左栏只读版本摘要，右栏按页签查看服务与依赖、参数定义、脚本登记、制品与版本差异。
 import { useState } from "react";
 import { useParams } from "react-router";
-import { Select, Skeleton } from "antd";
+import { Select, Skeleton, Tag, Flex } from "antd";
 import { msg } from "@/i18n";
-import { CardBody, Pane, SplitCard } from "@/components/Card/Card";
-import { DataTable, type Column } from "@/components/DataTable/DataTable";
-import { Bytes, CopyText, Mono, Person, Time } from "@/components/Display/Display";
-import { ObjectPanel } from "@/components/Info/Info";
-import { HStack, SectionTitle, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { EmptyState, ErrorState, ForbiddenState } from "@/components/States/States";
-import { StatusDot, Tag } from "@/components/Status/Status";
-import { CardTabs } from "@/components/Tabs/Tabs";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { enc } from "@/lib/request/client";
 import { isApiError } from "@/lib/request/errors";
@@ -29,6 +20,7 @@ import L from "../versionScriptDiff.json";
 import { VersionScripts } from "../sections/VersionScripts";
 import { diffActionTone } from "../util";
 import s from "../delivery.module.css";
+import { Bytes, CopyText, DataTable, EmptyState, ErrorState, ForbiddenState, Mono, Notice, ObjectSummary, Panel, Person, SectionTitle, SplitPanel, StatusDot, Time, type Column } from "@/foundation";
 
 const D = msg.delivery;
 const V = D.versions;
@@ -45,10 +37,11 @@ export function VersionDetailPage() {
 
   if (ver.isLoading) {
     return (
-      <SplitCard>
-        <Pane width="side"><div className={s.pad}><Skeleton active /></div></Pane>
-        <Pane><div className={s.pad}><Skeleton active paragraph={{ rows: 8 }} /></div></Pane>
-      </SplitCard>
+      <SplitPanel
+        side={<div className={s.pad}><Skeleton active /></div>}
+      >
+        <div className={s.pad}><Skeleton active paragraph={{ rows: 8 }} /></div>
+      </SplitPanel>
     );
   }
   if (ver.error || !ver.data) {
@@ -100,15 +93,15 @@ export function VersionDetailPage() {
   const otherVersions = (allVersions.data ?? []).filter((x) => x.id !== pv.id);
 
   return (
-    <SplitCard>
-      <Pane width="side">
-        <ObjectPanel
+    <SplitPanel
+      side={<>
+        <ObjectSummary
           name={<Mono>{pv.version}</Mono>}
           meta={
-            <HStack gap={4}>
+            <Flex wrap align="center" gap={4}>
               <Tag>{pv.product}</Tag>
               <StatusDot tone={pv.signedVerified ? "success" : "neutral"}>{pv.signedVerified ? V.signed : V.unsigned}</StatusDot>
-            </HStack>
+            </Flex>
           }
           facts={[
             { label: V.facts.product, value: pv.product },
@@ -121,135 +114,131 @@ export function VersionDetailPage() {
         <div className={s.sidePad}>
           <Notice type="info">{V.immutable}</Notice>
         </div>
-      </Pane>
-
-      <Pane>
-        <CardTabs
-          label={V.tabs.services}
-          active={tab}
-          items={[
+      </>}
+    >
+      <Panel
+        variant="plain"
+        tabs={{ active: tab, items: [
             { key: "services", label: V.tabs.services, to: `${base}/services`, count: pv.services?.length },
             { key: "params", label: V.tabs.params, to: `${base}/params`, count: pv.parameters?.length },
             { key: "scripts", label: V.tabs.scripts, to: `${base}/scripts`, count: pv.scripts?.length },
             { key: "artifacts", label: V.tabs.artifacts, to: `${base}/artifacts`, count: pv.artifacts?.length },
             { key: "diff", label: V.tabs.diff, to: `${base}/diff` },
-          ]}
-        />
-        <CardBody scroll>
-          {tab === "services" && (
-            <DataTable<ServiceSpec> columns={serviceCols} data={pv.services ?? []} rowKey={(r) => r.name} query={ver} empty={{ title: D.scene.noServices }} />
-          )}
-          {tab === "params" && (
-            <DataTable<ParamDefinition> columns={paramCols} data={pv.parameters ?? []} rowKey={(r) => `${r.scope}:${r.service ?? ""}:${r.key}`} query={ver} empty={{ title: D.params.empty }} />
-          )}
-          {tab === "scripts" && <VersionScripts env={env} versionId={pv.id} manifest={pv.scripts ?? []} />}
-          {tab === "artifacts" && (
-            <VStack gap={16}>
-              <DataTable<ArtifactEntry> columns={artifactCols} data={pv.artifacts ?? []} rowKey={(r) => r.id || `${r.service_name}:${r.name}`} query={ver} empty={{ title: msg.common.empty }} />
-              <SectionTitle>{V.filesTitle}</SectionTitle>
-              <DataTable<VersionFile> columns={fileCols} data={pv.files ?? []} rowKey={(r) => r.id || `${r.serviceName}:${r.kind}`} query={ver} empty={{ title: V.filesEmpty }} />
-            </VStack>
-          )}
-          {tab === "diff" && (
-            <VStack gap={16}>
-              <HStack>
-                <span className={s.strong}>{V.diffWith}</span>
-                <Select
-                  className={s.selectWide}
-                  aria-label={V.diffWith}
-                  placeholder={V.diffPick}
-                  value={compareId}
-                  onChange={setCompareId}
-                  options={otherVersions.map((x) => ({ value: x.id, label: `${x.product} · ${x.version}` }))}
+          ] }}
+      >
+        {tab === "services" && (
+          <DataTable<ServiceSpec> variant="inset" columns={serviceCols} data={pv.services ?? []} rowKey={(r) => r.name} query={ver} empty={{ title: D.scene.noServices }} />
+        )}
+        {tab === "params" && (
+          <DataTable<ParamDefinition> variant="inset" columns={paramCols} data={pv.parameters ?? []} rowKey={(r) => `${r.scope}:${r.service ?? ""}:${r.key}`} query={ver} empty={{ title: D.params.empty }} />
+        )}
+        {tab === "scripts" && <VersionScripts env={env} versionId={pv.id} manifest={pv.scripts ?? []} />}
+        {tab === "artifacts" && (
+          <Flex vertical gap={16}>
+            <DataTable<ArtifactEntry> variant="inset" columns={artifactCols} data={pv.artifacts ?? []} rowKey={(r) => r.id || `${r.service_name}:${r.name}`} query={ver} empty={{ title: msg.common.empty }} />
+            <SectionTitle>{V.filesTitle}</SectionTitle>
+            <DataTable<VersionFile> variant="inset" columns={fileCols} data={pv.files ?? []} rowKey={(r) => r.id || `${r.serviceName}:${r.kind}`} query={ver} empty={{ title: V.filesEmpty }} />
+          </Flex>
+        )}
+        {tab === "diff" && (
+          <Flex vertical gap={16}>
+            <Flex gap={8} wrap align="center">
+              <span className={s.strong}>{V.diffWith}</span>
+              <Select
+                className={s.selectWide}
+                aria-label={V.diffWith}
+                placeholder={V.diffPick}
+                value={compareId}
+                onChange={setCompareId}
+                options={otherVersions.map((x) => ({ value: x.id, label: `${x.product} · ${x.version}` }))}
+              />
+              {compareId && <span className={s.muted}>{L.direction}</span>}
+            </Flex>
+            {allVersions.isLoading ? (
+              <Skeleton active />
+            ) : allVersions.error ? (
+              <ErrorState error={allVersions.error} onRetry={() => void allVersions.refetch()} />
+            ) : !otherVersions.length ? (
+              <EmptyState title={L.noSource} />
+            ) : !compareId ? (
+              <EmptyState title={V.diffPick} description={V.diffHint} />
+            ) : diff.isLoading ? (
+              <Skeleton active />
+            ) : isApiError(diff.error) && diff.error.status === 403 ? (
+              <ForbiddenState />
+            ) : diff.error || !diff.data ? (
+              <ErrorState title={L.failed} error={isApiError(diff.error) && diff.error.status === 500 ? diff.error : new Error(L.invalid)}
+                onRetry={() => void diff.refetch()} />
+            ) : diff.data.fromVersionId !== compareId || diff.data.toVersionId !== id ? (
+              <ErrorState title={L.failed} error={new Error(L.mismatch)} onRetry={() => void diff.refetch()} />
+            ) : (
+              <Flex vertical gap={16}>
+                <SectionTitle>{V.diffSections.services}</SectionTitle>
+                <DataTable variant="inset"
+                  columns={[
+                    { key: "k", title: V.diffCols.key, dataIndex: "serviceName" },
+                    {
+                      key: "a",
+                      title: V.diffCols.action,
+                      width: 110,
+                      render: (_, r) => <StatusDot tone={diffActionTone(r.action)}>{V.diffAction[r.action] ?? r.action}</StatusDot>,
+                    },
+                    {
+                      key: "c",
+                      title: V.diffCols.category,
+                      width: 160,
+                      render: (_, r) => (r.categories ?? []).join(msg.common.listSep) || msg.common.empty,
+                    },
+                    { key: "d", title: V.diffCols.detail, render: (_, r) => (r.reasons ?? []).join(msg.common.listSep) || msg.common.empty },
+                  ]}
+                  data={(diff.data.services ?? []).filter((x) => x.action !== "unchanged")}
+                  rowKey={(r) => r.serviceName}
+                  query={diff}
+                  empty={{ title: L.sameServices }}
                 />
-                {compareId && <span className={s.muted}>{L.direction}</span>}
-              </HStack>
-              {allVersions.isLoading ? (
-                <Skeleton active />
-              ) : allVersions.error ? (
-                <ErrorState error={allVersions.error} onRetry={() => void allVersions.refetch()} />
-              ) : !otherVersions.length ? (
-                <EmptyState title={L.noSource} />
-              ) : !compareId ? (
-                <EmptyState title={V.diffPick} description={V.diffHint} />
-              ) : diff.isLoading ? (
-                <Skeleton active />
-              ) : isApiError(diff.error) && diff.error.status === 403 ? (
-                <ForbiddenState />
-              ) : diff.error || !diff.data ? (
-                <ErrorState title={L.failed} error={isApiError(diff.error) && diff.error.status === 500 ? diff.error : new Error(L.invalid)}
-                  onRetry={() => void diff.refetch()} />
-              ) : diff.data.fromVersionId !== compareId || diff.data.toVersionId !== id ? (
-                <ErrorState title={L.failed} error={new Error(L.mismatch)} onRetry={() => void diff.refetch()} />
-              ) : (
-                <VStack gap={16}>
-                  <SectionTitle>{V.diffSections.services}</SectionTitle>
-                  <DataTable
-                    columns={[
-                      { key: "k", title: V.diffCols.key, dataIndex: "serviceName" },
-                      {
-                        key: "a",
-                        title: V.diffCols.action,
-                        width: 110,
-                        render: (_, r) => <StatusDot tone={diffActionTone(r.action)}>{V.diffAction[r.action] ?? r.action}</StatusDot>,
-                      },
-                      {
-                        key: "c",
-                        title: V.diffCols.category,
-                        width: 160,
-                        render: (_, r) => (r.categories ?? []).join(msg.common.listSep) || msg.common.empty,
-                      },
-                      { key: "d", title: V.diffCols.detail, render: (_, r) => (r.reasons ?? []).join(msg.common.listSep) || msg.common.empty },
-                    ]}
-                    data={(diff.data.services ?? []).filter((x) => x.action !== "unchanged")}
-                    rowKey={(r) => r.serviceName}
-                    query={diff}
-                    empty={{ title: L.sameServices }}
-                  />
-                  <SectionTitle>{V.diffSections.artifacts}</SectionTitle>
-                  <DataTable
-                    columns={[
-                      { key: "k", title: V.diffCols.key, dataIndex: "key" },
-                      { key: "s", title: V.diffCols.service, dataIndex: "service" },
-                      {
-                        key: "a",
-                        title: V.diffCols.action,
-                        width: 110,
-                        render: (_, r) => <StatusDot tone={diffActionTone(r.action)}>{V.diffAction[r.action] ?? r.action}</StatusDot>,
-                      },
-                      { key: "d", title: V.diffCols.detail, dataIndex: "detail" },
-                    ]}
-                    data={(diff.data.artifacts ?? []).filter((x) => x.action !== "unchanged")}
-                    rowKey={(r) => `${r.service ?? ""}:${r.key}`}
-                    query={diff}
-                    empty={{ title: L.sameArtifacts }}
-                  />
-                  <SectionTitle>{V.diffSections.scripts}</SectionTitle>
-                  <VersionScriptDiff scripts={diff.data.scripts} />
-                  <SectionTitle>{V.diffSections.parameters}</SectionTitle>
-                  <DataTable
-                    columns={[
-                      { key: "k", title: V.diffCols.key, render: (_, r) => <Mono>{r.key}</Mono> },
-                      { key: "s", title: V.diffCols.service, dataIndex: "service" },
-                      {
-                        key: "a",
-                        title: V.diffCols.action,
-                        width: 110,
-                        render: (_, r) => <StatusDot tone={diffActionTone(r.action)}>{V.diffAction[r.action] ?? r.action}</StatusDot>,
-                      },
-                      { key: "d", title: V.diffCols.detail, dataIndex: "detail" },
-                    ]}
-                    data={(diff.data.parameters ?? []).filter((x) => x.action !== "unchanged")}
-                    rowKey={(r) => `${r.service ?? ""}:${r.key}`}
-                    query={diff}
-                    empty={{ title: L.sameParams }}
-                  />
-                </VStack>
-              )}
-            </VStack>
-          )}
-        </CardBody>
-      </Pane>
-    </SplitCard>
+                <SectionTitle>{V.diffSections.artifacts}</SectionTitle>
+                <DataTable variant="inset"
+                  columns={[
+                    { key: "k", title: V.diffCols.key, dataIndex: "key" },
+                    { key: "s", title: V.diffCols.service, dataIndex: "service" },
+                    {
+                      key: "a",
+                      title: V.diffCols.action,
+                      width: 110,
+                      render: (_, r) => <StatusDot tone={diffActionTone(r.action)}>{V.diffAction[r.action] ?? r.action}</StatusDot>,
+                    },
+                    { key: "d", title: V.diffCols.detail, dataIndex: "detail" },
+                  ]}
+                  data={(diff.data.artifacts ?? []).filter((x) => x.action !== "unchanged")}
+                  rowKey={(r) => `${r.service ?? ""}:${r.key}`}
+                  query={diff}
+                  empty={{ title: L.sameArtifacts }}
+                />
+                <SectionTitle>{V.diffSections.scripts}</SectionTitle>
+                <VersionScriptDiff scripts={diff.data.scripts} />
+                <SectionTitle>{V.diffSections.parameters}</SectionTitle>
+                <DataTable variant="inset"
+                  columns={[
+                    { key: "k", title: V.diffCols.key, render: (_, r) => <Mono>{r.key}</Mono> },
+                    { key: "s", title: V.diffCols.service, dataIndex: "service" },
+                    {
+                      key: "a",
+                      title: V.diffCols.action,
+                      width: 110,
+                      render: (_, r) => <StatusDot tone={diffActionTone(r.action)}>{V.diffAction[r.action] ?? r.action}</StatusDot>,
+                    },
+                    { key: "d", title: V.diffCols.detail, dataIndex: "detail" },
+                  ]}
+                  data={(diff.data.parameters ?? []).filter((x) => x.action !== "unchanged")}
+                  rowKey={(r) => `${r.service ?? ""}:${r.key}`}
+                  query={diff}
+                  empty={{ title: L.sameParams }}
+                />
+              </Flex>
+            )}
+          </Flex>
+        )}
+      </Panel>
+    </SplitPanel>
   );
 }

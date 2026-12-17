@@ -1,17 +1,9 @@
 // 产品版本（DESIGN.md 7.10，P1）：不可变产品版本库，支持从交付对象存储引入清单第 2 版。
 import { useMemo, useState } from "react";
-import { Button, Checkbox, Form, Grid as AntGrid, Input, Radio, message } from "antd";
+import { Button, Checkbox, Form, Grid as AntGrid, Input, Radio, message, Tag, Row, Col } from "antd";
 import { Plus } from "lucide-react";
 import type { ImportRequest } from "@/api/schema";
 import { msg } from "@/i18n";
-import { Card } from "@/components/Card/Card";
-import { DataTable, NameLink, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { Mono, Person, Time } from "@/components/Display/Display";
-import { Grid } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { FormModal } from "@/components/Overlay/Forms";
-import { StatusDot, Tag } from "@/components/Status/Status";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { usePermissions } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { formatNumber } from "@/lib/format";
@@ -24,6 +16,7 @@ import { VersionDeployment } from "../sections/VersionDeployment";
 import R from "../registrationMessages.json";
 import L from "../versionDeployment.json";
 import s from "../delivery.module.css";
+import { DataTable, FormModal, Mono, NameLink, Notice, Person, StatusDot, Time, TIME_WIDTH, type Column } from "@/foundation";
 
 const V = msg.delivery.versions;
 
@@ -73,7 +66,7 @@ function VersionList({ env, isAdmin, canBind }: { env: string; isAdmin: boolean;
         </div>
       ),
     },
-    { key: "prod", title: V.cols.product, dataIndex: "product", width: compact ? 80 : 160, priority: 1 },
+    { key: "prod", title: V.cols.product, dataIndex: "product", width: compact ? 80 : 160 },
     {
       key: "sig",
       title: V.cols.signature,
@@ -83,7 +76,7 @@ function VersionList({ env, isAdmin, canBind }: { env: string; isAdmin: boolean;
     {
       key: "svc",
       title: V.cols.services,
-      priority: 1,
+      
       width: 96,
       align: "right",
       render: (_, r) => <span className="hi-num">{formatNumber(versionServiceCount(r))}</span>,
@@ -91,7 +84,7 @@ function VersionList({ env, isAdmin, canBind }: { env: string; isAdmin: boolean;
     {
       key: "deployment",
       title: L.title,
-      priority: 1,
+      
       width: compact ? 136 : 184,
       render: (_, row) => <VersionDeployment env={env} row={row} total={versionServiceCount(row)} />,
     },
@@ -108,37 +101,35 @@ function VersionList({ env, isAdmin, canBind }: { env: string; isAdmin: boolean;
       render: (_, r) => <Tag>{V.scope[r.scope] ?? r.scope}</Tag>,
     },
     { key: "by", title: V.cols.creator, width: 112, render: (_, r) => <Person name={r.createdBy} /> },
-    { key: "at", title: V.cols.createdAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.createdAt} /> },
+    { key: "at", title: V.cols.createdAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },
   ];
 
   return (
-    <Card fill>
-      <Toolbar
-        search={{ value: list.q, onChange: list.setQ, placeholder: V.search }}
-        filtered={list.filtered}
-        onReset={list.reset}
-        updatedAt={query.dataUpdatedAt}
-        onRefresh={() => void query.refetch()}
-        refreshing={query.isFetching}
-        actions={
-          isAdmin ? (
-            <Button type="primary" icon={<Plus size={15} />} onClick={() => setImportOpen(true)}>
-              {V.import}
-            </Button>
-          ) : undefined
-        }
-      />
+    <>
       <DataTable<ProductVersionListItem>
+        id="delivery.versions"
         columns={cols}
         data={query.isError ? undefined : rows}
         noFoot={!query.isSuccess}
         rowKey={(r) => r.id}
         query={query}
         empty={list.filtered ? { title: V.noMatch } : { title: V.empty, description: V.emptyDesc }}
+        toolbar={{
+          search: { value: list.q, onChange: list.setQ, placeholder: V.search },
+          filtered: list.filtered,
+          onReset: list.reset,
+          updatedAt: query.dataUpdatedAt,
+          onRefresh: () => void query.refetch(),
+          refreshing: query.isFetching,
+          actions: isAdmin ? (
+            <Button type="primary" icon={<Plus size={15} />} onClick={() => setImportOpen(true)}>
+              {V.import}
+            </Button>
+          ) : undefined,
+        }}
       />
-
       {importOpen && <ImportDialog env={env} canBind={canBind} onClose={() => setImportOpen(false)} />}
-    </Card>
+    </>
   );
 }
 
@@ -198,19 +189,19 @@ function ImportDialog({ env, canBind, onClose }: { env: string; canBind: boolean
           <Notice type="info">{V.importUploadUnavailable}</Notice>
         ) : (
           <>
-            <Grid>
-              <Form.Item
+            <Row gutter={[24, 16]}>
+              <Col xs={24} lg={12}><Form.Item
                 name="manifestRelPath"
                 label={V.manifestPath}
                 extra={V.manifestPathHelp}
                 rules={[{ required: true, whitespace: true, message: V.manifestRequired }]}
               >
                 <Input />
-              </Form.Item>
-              <Form.Item name="publicKeyBase64" label={V.publicKey} extra={V.publicKeyHelp}>
+              </Form.Item></Col>
+              <Col xs={24} lg={12}><Form.Item name="publicKeyBase64" label={V.publicKey} extra={V.publicKeyHelp}>
                 <Input />
-              </Form.Item>
-            </Grid>
+              </Form.Item></Col>
+            </Row>
             <Form.Item name="requireSignature" valuePropName="checked">
               <Checkbox>{V.requireSignature}</Checkbox>
             </Form.Item>

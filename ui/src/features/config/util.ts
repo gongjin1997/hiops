@@ -1,8 +1,8 @@
 // 配置管理分组内部的小工具：权限、删除确认的级别、代码语言。
 import { useCallback, type ReactNode } from "react";
-import { useConfirm } from "@/components/Overlay/Confirm";
 import { usePermissions } from "@/lib/auth";
 import { normalizeEnvClass, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
+import { useConfirm } from "@/foundation";
 
 export { compact, languageOf, parseKeyValueLines, type ParsedKV } from "./kv";
 

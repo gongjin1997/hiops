@@ -1,12 +1,12 @@
 import { envApi } from "@/lib/env";
 import { api, request } from "@/lib/request/client";
 import { isApiError } from "@/lib/request/errors";
-import { internalError } from "@/components/Notice/RequestError";
 import type { SaltFileRule } from "../api";
 import { batchSize } from "./batches";
 import { channelOf, type Target } from "./scope";
 import type { ResponseCode, Row } from "./results";
 import L from "./messages.json";
+import { internalError } from "@/foundation";
 
 export type FileCheck = { path: string; sha256: string } | { ruleVersion: string; assetId: string };
 export type Context = { env: string; signal: AbortSignal; current: () => boolean };

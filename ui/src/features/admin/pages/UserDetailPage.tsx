@@ -1,17 +1,7 @@
 // 用户详情（DESIGN.md 7.17，P3）：基本资料、活跃会话、访问令牌（不含已下线的用户组/服务账号/角色）。
 import { useParams } from "react-router";
-import { Button, Skeleton } from "antd";
+import { Button, Skeleton, Tag } from "antd";
 import { msg } from "@/i18n";
-import { PageCard, Pane, SplitCard } from "@/components/Card/Card";
-import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { Mono, Time } from "@/components/Display/Display";
-import { NotFound } from "@/components/Guard/Guard";
-import { Descriptions, ObjectPanel, SectionNav } from "@/components/Info/Info";
-import { Notice } from "@/components/Notice/Notice";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { ErrorState } from "@/components/States/States";
-import { StatusDot, Tag } from "@/components/Status/Status";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { useMe, usePermissions } from "@/lib/auth";
 import { usePageCrumbs } from "@/lib/page/meta";
 import { useAction } from "@/lib/query/action";
@@ -29,6 +19,7 @@ import {
 import { AccountStatus } from "../sections/AccountStatus";
 import { computeTokenHealth, tokenHealthTone } from "../util";
 import s from "../admin.module.css";
+import { DataTable, DescriptionList, ErrorState, Mono, NotFound, Notice, ObjectSummary, Panel, RowActions, SectionNav, SectionTitle, SplitPanel, StatusDot, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const U = msg.admin.users;
 const TK = msg.admin.tokens;
@@ -49,16 +40,24 @@ export function UserDetailPage() {
   ]);
 
   if (!known) return <NotFound />;
-  if (accounts.isLoading) return <PageCard><div className={s.section}><Skeleton active /></div></PageCard>;
-  if (accounts.error) return <PageCard><ErrorState error={accounts.error} onRetry={() => void accounts.refetch()} /></PageCard>;
+  if (accounts.isLoading) return <Panel
+    padding="none"
+  >
+    <div className={s.section}><Skeleton active /></div>
+  </Panel>;
+  if (accounts.error) return <Panel
+    padding="none"
+  >
+    <ErrorState error={accounts.error} onRetry={() => void accounts.refetch()} />
+  </Panel>;
   if (!user) return <NotFound />;
 
   const base = `/console/admin/users/${enc(user.id)}`;
 
   return (
-    <SplitCard>
-      <Pane width="side">
-        <ObjectPanel
+    <SplitPanel
+      side={<>
+        <ObjectSummary
           name={user.name}
           meta={<Mono>{user.username}</Mono>}
           facts={[
@@ -76,13 +75,12 @@ export function UserDetailPage() {
             },
           ]}
         />
-      </Pane>
-      <Pane>
-        {sec === "profile" && <UserProfileSection user={user} />}
-        {sec === "sessions" && <UserSessionsSection user={user} />}
-        {sec === "tokens" && <UserTokensSection user={user} />}
-      </Pane>
-    </SplitCard>
+      </>}
+    >
+      {sec === "profile" && <UserProfileSection user={user} />}
+      {sec === "sessions" && <UserSessionsSection user={user} />}
+      {sec === "tokens" && <UserTokensSection user={user} />}
+    </SplitPanel>
   );
 }
 
@@ -109,8 +107,7 @@ function UserProfileSection({ user }: { user: AdminAccount }) {
 
   return (
     <div className={s.section}>
-      <div className={s.sectionHead}>
-        <h3 className={s.sectionTitle}>{U.sections.profile}</h3>
+      <SectionTitle extra={<>
         {canWrite && (
           <div className={s.inlineRow}>
             <Button onClick={() => unlock.mutate()} loading={unlock.isPending}>
@@ -148,8 +145,8 @@ function UserProfileSection({ user }: { user: AdminAccount }) {
             )}
           </div>
         )}
-      </div>
-      <Descriptions
+      </>}>{U.sections.profile}</SectionTitle>
+      <DescriptionList
         columns={2}
         items={[
           { label: U.cols.name, value: user.name },
@@ -158,7 +155,7 @@ function UserProfileSection({ user }: { user: AdminAccount }) {
             label: U.cols.status,
             value: <AccountStatus account={user} />,
           },
-          { label: U.cols.source, value: <Tag outline>{U.sources[user.credentialType] ?? user.credentialType}</Tag> },
+          { label: U.cols.source, value: <Tag variant="outlined">{U.sources[user.credentialType] ?? user.credentialType}</Tag> },
           { label: U.cols.isAdmin, value: user.isAdmin ? U.platformAdmin : U.member },
         ]}
       />
@@ -186,9 +183,9 @@ function UserSessionsSection({ user }: { user: AdminAccount }) {
   const columns: Column<AdminSessionView>[] = [
     { key: "ua", title: U.sessionCols.device, render: (_, r) => r.userAgent || msg.common.empty },
     { key: "ip", title: U.sessionCols.ip, width: 148, render: (_, r) => <Mono>{r.ipAddress || msg.common.empty}</Mono> },
-    { key: "created", title: U.sessionCols.createdAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.createdAt} /> },
-    { key: "seen", title: U.sessionCols.lastSeenAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.lastSeenAt} /> },
-    { key: "exp", title: U.sessionCols.expiresAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.expiresAt} /> },
+    { key: "created", title: U.sessionCols.createdAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },
+    { key: "seen", title: U.sessionCols.lastSeenAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.lastSeenAt} /> },
+    { key: "exp", title: U.sessionCols.expiresAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.expiresAt} /> },
     {
       key: "ops",
       title: U.sessionCols.actions,
@@ -206,12 +203,13 @@ function UserSessionsSection({ user }: { user: AdminAccount }) {
 
   return (
     <>
-      <Toolbar
-        updatedAt={sessions.dataUpdatedAt || undefined}
-        onRefresh={() => void sessions.refetch()}
-        refreshing={sessions.isFetching}
-        actions={
-          canWrite && items.length > 0 && (
+      <DataTable<AdminSessionView>
+        id="admin.userSessions"
+        toolbar={{
+          updatedAt: sessions.dataUpdatedAt || undefined,
+          onRefresh: () => void sessions.refetch(),
+          refreshing: sessions.isFetching,
+          actions: canWrite && items.length > 0 && (
             <Button
               danger
               onClick={() =>
@@ -226,11 +224,9 @@ function UserSessionsSection({ user }: { user: AdminAccount }) {
             >
               {U.revokeSessions}
             </Button>
-          )
-        }
-      />
-      <DataTable<AdminSessionView>
-        inset
+          ),
+        }}
+        variant="inset"
         rowKey={(r) => r.id}
         columns={columns}
         data={items}
@@ -255,8 +251,8 @@ function UserTokensSection({ user }: { user: AdminAccount }) {
   const columns: Column<AdminTokenView>[] = [
     { key: "name", title: TK.cols.name, render: (_, r) => <span className={s.strong}>{r.name}</span> },
     { key: "prefix", title: TK.cols.prefix, width: 176, render: (_, r) => <Mono>{r.tokenPrefix}</Mono> },
-    { key: "created", title: TK.cols.createdAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.createdAt} /> },
-    { key: "expires", title: TK.cols.expiresAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.expiresAt} /> },
+    { key: "created", title: TK.cols.createdAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },
+    { key: "expires", title: TK.cols.expiresAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.expiresAt} /> },
     {
       key: "status",
       title: TK.cols.status,
@@ -295,13 +291,14 @@ function UserTokensSection({ user }: { user: AdminAccount }) {
 
   return (
     <>
-      <Toolbar
-        updatedAt={tokens.dataUpdatedAt || undefined}
-        onRefresh={() => void tokens.refetch()}
-        refreshing={tokens.isFetching}
-      />
       <DataTable<AdminTokenView>
-        inset
+        id="admin.userTokens"
+        toolbar={{
+          updatedAt: tokens.dataUpdatedAt || undefined,
+          onRefresh: () => void tokens.refetch(),
+          refreshing: tokens.isFetching,
+        }}
+        variant="inset"
         rowKey={(r) => r.id}
         columns={columns}
         data={tokens.data?.items ?? []}

@@ -1,10 +1,5 @@
 import { useLayoutEffect, useRef, useState, type Key } from "react";
-import { Button, Modal } from "antd";
-import { DataTable, LOADED, type DataTableProps } from "@/components/DataTable/DataTable";
-import { CopyText, Mono } from "@/components/Display/Display";
-import { VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { StatusDot } from "@/components/Status/Status";
+import { Button, Modal, Flex } from "antd";
 import { msg } from "@/i18n";
 import { useNavigation } from "@/lib/auth";
 import type { DeployTemplate } from "../api";
@@ -20,6 +15,7 @@ import {
   type ExportState,
 } from "./templateArchive";
 import s from "../apps.module.css";
+import { CopyText, DataTable, LOADED, Mono, Notice, StatusDot, type DataTableProps } from "@/foundation";
 
 type TableProps = DataTableProps<DeployTemplate> & { env: string; allowed: boolean };
 
@@ -139,7 +135,7 @@ function BatchDialog({ env, rows, close }: { env: string; rows: ExportChoice[]; 
       onOk={() => void run()}
       okButtonProps={{ loading: !!states.length }}
     >
-      <VStack gap={12}>
+      <Flex vertical gap={12}>
         {!result ? (
           <Notice>{M.hint}</Notice>
         ) : packed ? (
@@ -151,7 +147,7 @@ function BatchDialog({ env, rows, close }: { env: string; rows: ExportChoice[]; 
         )}
         <div className={s.fileChoices}>
           <DataTable<ExportChoice>
-            inset
+            variant="inset"
             noFoot
             ariaLabel={M.title}
             data={rows}
@@ -159,13 +155,13 @@ function BatchDialog({ env, rows, close }: { env: string; rows: ExportChoice[]; 
             query={LOADED}
             empty={{ title: V.empty }}
             columns={[
-              { key: "order", title: M.order, width: 64, priority: 1, render: (_, __, i) => i + 1 },
-              { key: "name", title: msg.apps.templates.cols.name, priority: 1, ellipsis: false, dataIndex: "name" },
+              { key: "order", title: M.order, width: 64, render: (_, __, i) => i + 1 },
+              { key: "name", title: msg.apps.templates.cols.name, ellipsis: false, dataIndex: "name" },
               {
                 key: "version",
                 title: V.title,
                 width: 120,
-                priority: 1,
+                
                 ellipsis: false,
                 render: (_, row) => <Mono>{row.version}</Mono>,
               },
@@ -173,14 +169,14 @@ function BatchDialog({ env, rows, close }: { env: string; rows: ExportChoice[]; 
                 key: "revision",
                 title: V.revision,
                 width: 174,
-                priority: 1,
+                
                 render: (_, row) => <CopyText value={row.revision} head={7} />,
               },
               {
                 key: "state",
                 title: M.state,
                 width: 170,
-                priority: 1,
+                
                 ellipsis: false,
                 render: (_, __, i) => {
                   const state = states[i];
@@ -192,7 +188,7 @@ function BatchDialog({ env, rows, close }: { env: string; rows: ExportChoice[]; 
             ]}
           />
         </div>
-      </VStack>
+      </Flex>
     </Modal>
   );
 }

@@ -2,8 +2,8 @@ import { useState } from "react";
 import { Badge, Button, Form, Input, Popover, Select } from "antd";
 import { Filter } from "lucide-react";
 import { msg } from "@/i18n";
-import { IconButton } from "@/components/IconButton/IconButton";
 import L from "./messages.json";
+import { IconButton } from "@/foundation";
 
 const fields = ["actor", "actorType", "resourceType", "object", "action"] as const;
 type Filters = Record<string, string | undefined>;

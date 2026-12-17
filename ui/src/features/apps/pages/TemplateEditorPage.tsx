@@ -2,17 +2,9 @@
 // 基础信息页两栏（D25）：右边是模板概况（步骤、参数、运维的数量，缺执行条件的步骤）和接下来要做的事，点一下就切到对应页签。
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
-import { App as AntdApp, Button, Form, Input, Skeleton } from "antd";
+import { App as AntdApp, Button, Form, Input, Skeleton, Flex, Row, Col } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
-import { Card, CardBody, CardFoot, CardHead } from "@/components/Card/Card";
-import { LinkButton } from "@/components/IconButton/IconButton";
-import { Descriptions } from "@/components/Info/Info";
-import { Grid, HStack, Label, SectionTitle, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { AsideSection, FormColumns, FormModal, NumberedSteps, useUnsavedGuard, FormLock } from "@/components/Overlay/Forms";
-import { EmptyState, ErrorState } from "@/components/States/States";
-import { LocalTabs } from "@/components/Tabs/Tabs";
 import { useNavigation, usePermissions } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { formatTime } from "@/lib/format";
@@ -52,8 +44,6 @@ import { hasDependencyCycle } from "../util";
 import { ParameterFields } from "../sections/ParameterFields";
 import { parameterError } from "../parameters";
 import P from "../parameterMessages.json";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { CopyText } from "@/components/Display/Display";
 import { createVersion, hasCommon as containsCommon, useAppId, useIntent, versionHref } from "../versions/requests";
 import { useSelection, useTemplate } from "../versions/editor";
 import { ImportVersion } from "../versions/importVersion/ImportVersion";
@@ -61,6 +51,8 @@ import { downloadVersion, VersionDialog, VersionSelect, VersionTable, type Versi
 import L from "../versions/messages.json";
 import Steps from "../stepMessages.json";
 import s from "../apps.module.css";
+import { AsideSection, CopyText, DescriptionList, EmptyState, ErrorState, Field, FormColumns, FormLock, FormModal, Notice, NumberedSteps, PageLoading, Panel, SectionTitle, useConfirm, useUnsavedGuard } from "@/foundation";
+import { usePageCrumbs } from "@/lib/page/meta";
 
 const T = msg.apps.templates;
 
@@ -81,6 +73,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
 
   const isNew = !id;
   const query = useTemplate(env, id);
+  usePageCrumbs([isNew ? { label: msg.apps.editor.newTitle } : query.data && { label: query.data.name }]);
   const { saveTemplate, saveAsTemplate } = query;
   const E = { ...msg.apps.editor, readonlyNotice: query.readonlyNotice ?? msg.apps.editor.readonlyNotice };
   const confirm = useConfirm();
@@ -260,13 +253,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
     else if (err.fieldErrors.length) setTab("basic");
   };
 
-  if (!isNew && (query.isLoading || (query.data && !initialized))) {
-    return (
-      <Card fill>
-        <div className={s.pad}><Skeleton active paragraph={{ rows: 8 }} /></div>
-      </Card>
-    );
-  }
+  if (!isNew && (query.isLoading || (query.data && !initialized))) return <PageLoading />;
   if (!isNew && query.error) {
     return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
   }
@@ -365,262 +352,245 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
   };
   const conflict = query.stale || [save.error, branchError].some(e => isApiError(e) && e.status === 409);
   const fieldError = (key: string) => isApiError(save.error) ? save.error.fieldErrors.find(f => f.field === key)?.message : undefined;
-  const title = isNew ? E.newTitle : readOnly ? E.viewTitle(name || query.data?.name || "") : E.editTitle(name || query.data?.name || "");
-
   return (
-    <Card fill>
-      <CardHead
-        title={title}
-        sub={dirty ? msg.common.unsavedChanges : undefined}
-        line
-        extra={
-          readOnly && canWrite && id && !hasCommon && !legacy ? (
-            <Button type="primary" loading={saveAs.isPending} onClick={() => saveAs.mutate()}>
-              {T.saveAs}
-            </Button>
-          ) : undefined
-        }
-      />
-      <LocalTabs
-        label={E.tabs.basic}
-        active={tab}
-        onChange={setTab}
-        extra={id && <>
+    <Panel
+      status={dirty ? msg.common.unsavedChanges : undefined}
+      tabs={{ active: tab, onChange: setTab, extra: id && <>
+          {readOnly && canWrite && !hasCommon && !legacy &&
+            <Button type="primary" loading={saveAs.isPending} onClick={() => saveAs.mutate()}>{T.saveAs}</Button>}
           <VersionSelect list={query.list} version={version} onChange={select} disabled={busy} frozen={query.frozen} />
           {query.canBranch && !containsCommon(steps) &&
             <Button onClick={openBranch} disabled={busy || (legacy && stepReadOnly) || (!stepReadOnly && (configState.unavailable || configState.busy || !!apiState.warning))}>
               {L.branch}
             </Button>}
-        </>}
-        items={[
+        </>, items: [
           { key: "basic", label: E.tabs.basic },
           { key: "steps", label: E.tabs.steps, count: steps.length },
           { key: "params", label: E.tabs.params, count: params.length },
           { key: "ops", label: E.tabs.ops, count: opsLoaded ? opsCommands.length + opsChecks.length : undefined },
           ...(id ? [{ key: "versions", label: L.title, count: query.list.data?.items.length }] : []),
-        ]}
-      />
-      <CardBody scroll>
-        <VStack gap={16}>
-          {legacy && query.data && <LegacyNotice original={query.data.steps} confirmed={confirmed} history={readOnly && mayRemove}
-            remove={mayRemove && !busy ? keys => {
-              setConfirmed(keys);
-              setSteps(current => current.filter(st => !custom(st)));
-              setTab("steps");
-              setStepErrors([]);
-              setInserted(true);
-            } : undefined} />}
-          {hasCommon && <Notice type="warning">{G.locked}</Notice>}
-          {converted && !hasCommon && <Notice>{G.copyHelp}</Notice>}
-          {readOnly && query.data && !legacy && <Notice type="info">{canWrite && !hasCommon ? E.readonlyNotice : P.readonly}</Notice>}
-          {!readOnly && tab !== "steps" && apiState.warning && <Notice type="warning">{apiState.warning}</Notice>}
-          {!readOnly && configState.warning && <Notice type="warning">{configState.warning}</Notice>}
-          {apiState.hasApi && save.isError && !(isApiError(save.error) && save.error.fieldErrors.some(f => f.field.startsWith("steps["))) &&
-            <Notice type="error">{errorText(save.error)}</Notice>}
-          {!!saveAs.error && <Notice type="error">{parameterError(saveAs.error)}</Notice>}
+        ] }}
+      footer={
+        <>
+          <Button onClick={() => navigate(envHref(env, "apps/templates"))}>{E.back}</Button>
+          {!readOnly && (
+            <Button type="primary" aria-label={converted ? G.copy : E.save} disabled={stepReadOnly || hasCommon || configState.unavailable || configState.busy || !!apiState.warning} loading={save.isPending} onClick={() => void handleSave()}>
+              {converted ? G.copy : E.save}
+            </Button>
+          )}
+        </>
+      }
+    >
+      <Flex vertical gap={16}>
+        {legacy && query.data && <LegacyNotice original={query.data.steps} confirmed={confirmed} history={readOnly && mayRemove}
+          remove={mayRemove && !busy ? keys => {
+            setConfirmed(keys);
+            setSteps(current => current.filter(st => !custom(st)));
+            setTab("steps");
+            setStepErrors([]);
+            setInserted(true);
+          } : undefined} />}
+        {hasCommon && <Notice type="warning">{G.locked}</Notice>}
+        {converted && !hasCommon && <Notice>{G.copyHelp}</Notice>}
+        {readOnly && query.data && !legacy && <Notice type="info">{canWrite && !hasCommon ? E.readonlyNotice : P.readonly}</Notice>}
+        {!readOnly && tab !== "steps" && apiState.warning && <Notice type="warning">{apiState.warning}</Notice>}
+        {!readOnly && configState.warning && <Notice type="warning">{configState.warning}</Notice>}
+        {apiState.hasApi && save.isError && !(isApiError(save.error) && save.error.fieldErrors.some(f => f.field.startsWith("steps["))) &&
+          <Notice type="error">{errorText(save.error)}</Notice>}
+        {!!saveAs.error && <Notice type="error">{parameterError(saveAs.error)}</Notice>}
 
-          {id && !query.expectedRevision && !query.common && !dirty && <Notice type="warning" action={
-            <LinkButton onClick={() => void reload()}>{L.retry}</LinkButton>
-          }>{query.list.error ? errorText(query.list.error) : L.unverified}</Notice>}
-          {conflict && !query.common && <Notice type="warning" action={
-            <LinkButton onClick={() => void reload()}>{L.retry}</LinkButton>
-          }>{L.stale}</Notice>}
-          {query.common && <Notice type="info">{L.common}</Notice>}
-          {!apiState.hasApi && !!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
-          {!!branchError && !branchOpen && <Notice type="error">{errorText(branchError)}</Notice>}
-          {id && tab === "versions" && query.data && query.canBranch && !legacy && !readOnly && !converted && !containsCommon(steps) &&
-            <ImportVersion env={env} record={query.data} list={query.list} dirty={dirty} disabled={busy || query.stale}
-              reload={() => void reload()} />}
-          {id && tab === "versions" && <VersionTable list={query.list} onView={select}
-            onExport={row => void downloadVersion(env, id, row.version, row.revision).catch(err => message.error(errorText(err)))} />}
-          {id && branchOpen && query.canBranch && <VersionDialog list={query.list} description={description}
-            previous={previousBranch} onEdit={() => { if (branch.isError) branch.reset(); }}
-            pending={branch.isPending} error={branch.error} onClose={() => { setBranchOpen(false); setPreviousBranch(undefined); }}
-            onSubmit={fields => {
-              if (!busy) branch.mutate(fields, { onError: err => {
-                setBranchError(err);
-                reject(err);
-                if (isApiError(err) && err.fieldErrors.some(f => /^(steps|parameters)/.test(f.field))) {
-                  setPreviousBranch(fields);
-                  save.reset();
-                  setStepErrors(err.fieldErrors);
-                  setBranchOpen(false);
-                }
-              } });
-            }} />}
+        {id && !query.expectedRevision && !query.common && !dirty && <Notice type="warning" action={
+          <Button type="link" onClick={() => void reload()}>{L.retry}</Button>
+        }>{query.list.error ? errorText(query.list.error) : L.unverified}</Notice>}
+        {conflict && !query.common && <Notice type="warning" action={
+          <Button type="link" onClick={() => void reload()}>{L.retry}</Button>
+        }>{L.stale}</Notice>}
+        {query.common && <Notice type="info">{L.common}</Notice>}
+        {!apiState.hasApi && !!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
+        {!!branchError && !branchOpen && <Notice type="error">{errorText(branchError)}</Notice>}
+        {id && tab === "versions" && query.data && query.canBranch && !legacy && !readOnly && !converted && !containsCommon(steps) &&
+          <ImportVersion env={env} record={query.data} list={query.list} dirty={dirty} disabled={busy || query.stale}
+            reload={() => void reload()} />}
+        {id && tab === "versions" && <VersionTable list={query.list} onView={select}
+          onExport={row => void downloadVersion(env, id, row.version, row.revision).catch(err => message.error(errorText(err)))} />}
+        {id && branchOpen && query.canBranch && <VersionDialog list={query.list} description={description}
+          previous={previousBranch} onEdit={() => { if (branch.isError) branch.reset(); }}
+          pending={branch.isPending} error={branch.error} onClose={() => { setBranchOpen(false); setPreviousBranch(undefined); }}
+          onSubmit={fields => {
+            if (!busy) branch.mutate(fields, { onError: err => {
+              setBranchError(err);
+              reject(err);
+              if (isApiError(err) && err.fieldErrors.some(f => /^(steps|parameters)/.test(f.field))) {
+                setPreviousBranch(fields);
+                save.reset();
+                setStepErrors(err.fieldErrors);
+                setBranchOpen(false);
+              }
+            } });
+          }} />}
 
-          {tab === "basic" && (
-            <FormColumns
-              aside={
-                <>
-                  <AsideSection title={E.overview.title}>
-                    <Descriptions
-                      columns={2}
+        {tab === "basic" && (
+          <FormColumns
+            aside={
+              <>
+                <AsideSection title={E.overview.title}>
+                  <DescriptionList
+                    columns={2}
+                    items={[
+                      { label: E.overview.steps, value: E.overview.count(steps.length) },
+                      { label: E.overview.params, value: E.overview.count(params.length) },
+                      { label: E.overview.ops, value: isNew || opsLoaded ? E.overview.count(opsCommands.length + opsChecks.length) : msg.common.empty },
+                      { label: E.overview.source, value: query.product ? E.overview.sourceVersion : E.overview.sourceLocal },
+                      ...(query.data?.sourceVersionId ? [{ label: L.source, value: <CopyText value={query.data.sourceVersionId} />, span: "all" as const }] : []),
+                      ...(query.data?.revision ? [{ label: L.revision, value: <CopyText value={query.data.revision} />, span: "all" as const }] : []),
+                      ...(query.data?.updatedAt ? [{ label: E.overview.updatedAt, value: formatTime(query.data.updatedAt), span: "all" as const }] : []),
+                    ]}
+                  />
+                  {unmet.length > 0 && (
+                    <Notice type="warning" action={<Button type="link" onClick={() => setTab("steps")}>{E.overview.goSteps}</Button>}>
+                      {unmet.some(st => st.type === "sqlTool") ? Steps.sqlSave : E.overview.unmet(unmet.length)}
+                    </Notice>
+                  )}
+                </AsideSection>
+                {!readOnly && (
+                  <AsideSection title={E.overview.next}>
+                    <NumberedSteps
                       items={[
-                        { label: E.overview.steps, value: E.overview.count(steps.length) },
-                        { label: E.overview.params, value: E.overview.count(params.length) },
-                        { label: E.overview.ops, value: isNew || opsLoaded ? E.overview.count(opsCommands.length + opsChecks.length) : msg.common.empty },
-                        { label: E.overview.source, value: query.product ? E.overview.sourceVersion : E.overview.sourceLocal },
-                        ...(query.data?.sourceVersionId ? [{ label: L.source, value: <CopyText value={query.data.sourceVersionId} />, span: "all" as const }] : []),
-                        ...(query.data?.revision ? [{ label: L.revision, value: <CopyText value={query.data.revision} />, span: "all" as const }] : []),
-                        ...(query.data?.updatedAt ? [{ label: E.overview.updatedAt, value: formatTime(query.data.updatedAt), span: "all" as const }] : []),
+                        { key: "steps", title: <Button type="link" onClick={() => setTab("steps")}>{E.tabs.steps}</Button>, detail: E.overview.nextSteps },
+                        { key: "params", title: <Button type="link" onClick={() => setTab("params")}>{E.tabs.params}</Button>, detail: E.overview.nextParams },
+                        { key: "ops", title: <Button type="link" onClick={() => setTab("ops")}>{E.tabs.ops}</Button>, detail: E.overview.nextOps },
                       ]}
                     />
-                    {unmet.length > 0 && (
-                      <Notice type="warning" action={<LinkButton onClick={() => setTab("steps")}>{E.overview.goSteps}</LinkButton>}>
-                        {unmet.some(st => st.type === "sqlTool") ? Steps.sqlSave : E.overview.unmet(unmet.length)}
-                      </Notice>
-                    )}
                   </AsideSection>
-                  {!readOnly && (
-                    <AsideSection title={E.overview.next}>
-                      <NumberedSteps
-                        items={[
-                          { key: "steps", title: <LinkButton onClick={() => setTab("steps")}>{E.tabs.steps}</LinkButton>, detail: E.overview.nextSteps },
-                          { key: "params", title: <LinkButton onClick={() => setTab("params")}>{E.tabs.params}</LinkButton>, detail: E.overview.nextParams },
-                          { key: "ops", title: <LinkButton onClick={() => setTab("ops")}>{E.tabs.ops}</LinkButton>, detail: E.overview.nextOps },
-                        ]}
-                      />
-                    </AsideSection>
-                  )}
-                </>
-              }
-            >
-              <Grid cols={2}>
-                <VStack gap={4}>
-                  <Label required={!readOnly}>{E.name}</Label>
-                  <Input aria-label={E.name} disabled={readOnly || busy} value={name}
-                    onChange={e => { markBasic(); setName(e.target.value); }} />
-                  {(basicError || fieldError("name")) && <Notice type="error">{basicError || fieldError("name")}</Notice>}
-                </VStack>
-                <VStack gap={4}>
-                  <Label optional={isNew}>{E.version}</Label>
-                  <Input aria-label={E.version} disabled={!isNew || readOnly || busy} value={version}
-                    onChange={e => { markBasic(); setVersion(e.target.value); }} />
-                  {fieldError("version") && <Notice type="error">{fieldError("version")}</Notice>}
-                </VStack>
-              </Grid>
-              <VStack gap={4}>
-                <Label optional={!readOnly}>{E.description}</Label>
-                <Input.TextArea aria-label={E.description} disabled={readOnly || busy} rows={4} value={description}
-                  onChange={e => { markBasic(); setDescription(e.target.value); }} />
-                {fieldError("description") && <Notice type="error">{fieldError("description")}</Notice>}
-              </VStack>
-            </FormColumns>
-          )}
-
-          {tab === "steps" && <StepOrchestrator env={env} reserved={confirmed}
-            addHostParam={!readOnly && !busy && !hasCommon && !converted && nav.data?.environmentId === env
-              ? param => changeParameters([...params, param]) : undefined}
-            onConvert={!legacy && !readOnly && !save.isPending && id && query.data?.id === id ? next => {
-              setSteps(next);
-              setConverted(true);
-              setInserted(true);
-              setStepErrors([]);
-              if (save.isError) save.reset();
-            } : undefined} steps={steps} params={params} configState={configState} apiState={apiState} readOnly={stepReadOnly || busy}
-            errors={isApiError(save.error) ? save.error.fieldErrors : stepErrors}
-            onChange={next => {
-              setInserted(true);
-              setStepErrors(remainingIssues(isApiError(save.error) ? save.error.fieldErrors : stepErrors, steps, next));
-              if (save.isError) save.reset();
-              setSteps(next);
-            }} />}
-
-          {tab === "params" && <ParameterFields env={env} params={params} readOnly={readOnly || save.isPending}
-            error={save.error ?? branchError} onChange={changeParameters} />}
-
-          {tab === "ops" &&
-            (converted ? <Notice>{G.operation}</Notice> : isNew ? (
-              <Notice type="info">{E.ops.needSaveFirst}</Notice>
-            ) : (
-              <VStack gap={20}>
-              {query.frozen ? <Notice>{L.ops}</Notice> :
-              !canReadOps ? <Notice type="warning">{O.stale}</Notice> :
-              stackOpsQuery.error ? <ErrorState error={stackOpsQuery.error} onRetry={() => void stackOpsQuery.refetch()} /> :
-              stackOpsQuery.data && !verifiedOps ? <Notice type="error">{O.stale}</Notice> :
-              !opsLoaded ? <Skeleton active /> :
-              <FormLock locked={busy}><VStack gap={20}>
-                <Notice>{L.ops}</Notice>
-                <SectionTitle
-                  extra={
-                    !opsLocked ? (
-                      <Button
-                        size="small"
-                        icon={<Plus size={14} />}
-                        onClick={() => setOpsCommands((prev) => [...prev, { commandName: "", scriptId: "", timeoutSeconds: 300 }])}
-                      >
-                        {E.ops.addCommand}
-                      </Button>
-                    ) : undefined
-                  }
-                >
-                  {E.ops.commandsTitle}
-                </SectionTitle>
-                {!opsLocked && !!opsCommands.length && commands.denied && <Notice action={commands.retry &&
-                  <Button size="small" onClick={() => void commands.retry?.()}>{msg.common.retry}</Button>}>
-                  {commands.denied}
-                </Notice>}
-                {opsCommands.length === 0 ? <EmptyState title={E.ops.emptyCommands} /> :
-                  opsCommands.map((cmd,idx) => <div key={cmd.id || idx} className={s.box}>
-                    <CommandRow key={commands.scope} command={cmd} scripts={commands.scripts}
-                      locked={opsLocked} unavailable={commands.denied} current={commands.valid}
-                      change={next => setOpsCommands(prev => prev.map(item => item === cmd ? next : item))}
-                      remove={() => setOpsCommands(prev => prev.filter(item => item !== cmd))} />
-                  </div>)}
-
-                <SectionTitle
-                  extra={
-                    !opsLocked ? (
-                      <Button
-                        size="small"
-                        disabled={opsChecks.length >= 64}
-                        icon={<Plus size={14} />}
-                        onClick={() => setOpsChecks((prev) => [...prev, { name: "", checkType: "http", config: { url: "" }, timeoutSeconds: 10 }])}
-                      >
-                        {E.ops.addCheck}
-                      </Button>
-                    ) : undefined
-                  }
-                >
-                  {E.ops.checksTitle}
-                </SectionTitle>
-                {opsChecks.length >= 64 && <Notice>{K.limit}</Notice>}
-                {opsChecks.length === 0 ? <EmptyState title={E.ops.emptyChecks} /> :
-                  opsChecks.map((check,idx) => <div key={check.id || idx} className={s.box}>
-                    <CheckRow row={check} rows={opsChecks} access={access} locked={opsLocked || busy}
-                      change={next => setOpsChecks(prev => prev.map(item => item === check ? next : item))}
-                      remove={() => setOpsChecks(prev => prev.filter(item => item !== check))} />
-                  </div>)}
-
-                {!readOnly && !query.common && (
-                  <HStack justify="end">
-                    {opsDirty && <Button onClick={() => void confirm({ title: L.discard, content: msg.common.leaveBody,
-                      okText: L.discard, warning: true }).then(ok => { if (ok) setOpsLoaded(false); })}>{L.discard}</Button>}
-                    {commands.error && <Notice type="error">{commands.error}</Notice>}
-                    <Button type="primary" disabled={!validChecks || commands.blocked || opsLocked} loading={commands.pending}
-                      onClick={() => !busy && validChecks && (!opsChecks.some(row=>row[scriptSession]) || access?.valid()) && void commands.save()}>
-                      {E.ops.saveOps}
-                    </Button>
-                  </HStack>
                 )}
-              </VStack></FormLock>}
-              </VStack>
-            ))}
-        </VStack>
-      </CardBody>
-      <CardFoot>
-        <Button onClick={() => navigate(envHref(env, "apps/templates"))}>{E.back}</Button>
-        {!readOnly && (
-          <Button type="primary" aria-label={converted ? G.copy : E.save} disabled={stepReadOnly || hasCommon || configState.unavailable || configState.busy || !!apiState.warning} loading={save.isPending} onClick={() => void handleSave()}>
-            {converted ? G.copy : E.save}
-          </Button>
+              </>
+            }
+          >
+            <Row gutter={[24, 16]}>
+              <Col xs={24} lg={12}><Field label={E.name} required={!readOnly}>
+                
+                <Input aria-label={E.name} disabled={readOnly || busy} value={name}
+                  onChange={e => { markBasic(); setName(e.target.value); }} />
+                {(basicError || fieldError("name")) && <Notice type="error">{basicError || fieldError("name")}</Notice>}
+              </Field></Col>
+              <Col xs={24} lg={12}><Field label={E.version}>
+                
+                <Input aria-label={E.version} disabled={!isNew || readOnly || busy} value={version}
+                  onChange={e => { markBasic(); setVersion(e.target.value); }} />
+                {fieldError("version") && <Notice type="error">{fieldError("version")}</Notice>}
+              </Field></Col>
+            </Row>
+            <Field label={E.description}>
+              
+              <Input.TextArea aria-label={E.description} disabled={readOnly || busy} rows={4} value={description}
+                onChange={e => { markBasic(); setDescription(e.target.value); }} />
+              {fieldError("description") && <Notice type="error">{fieldError("description")}</Notice>}
+            </Field>
+          </FormColumns>
         )}
-      </CardFoot>
+
+        {tab === "steps" && <StepOrchestrator env={env} reserved={confirmed}
+          addHostParam={!readOnly && !busy && !hasCommon && !converted && nav.data?.environmentId === env
+            ? param => changeParameters([...params, param]) : undefined}
+          onConvert={!legacy && !readOnly && !save.isPending && id && query.data?.id === id ? next => {
+            setSteps(next);
+            setConverted(true);
+            setInserted(true);
+            setStepErrors([]);
+            if (save.isError) save.reset();
+          } : undefined} steps={steps} params={params} configState={configState} apiState={apiState} readOnly={stepReadOnly || busy}
+          errors={isApiError(save.error) ? save.error.fieldErrors : stepErrors}
+          onChange={next => {
+            setInserted(true);
+            setStepErrors(remainingIssues(isApiError(save.error) ? save.error.fieldErrors : stepErrors, steps, next));
+            if (save.isError) save.reset();
+            setSteps(next);
+          }} />}
+
+        {tab === "params" && <ParameterFields env={env} params={params} readOnly={readOnly || save.isPending}
+          error={save.error ?? branchError} onChange={changeParameters} />}
+
+        {tab === "ops" &&
+          (converted ? <Notice>{G.operation}</Notice> : isNew ? (
+            <Notice type="info">{E.ops.needSaveFirst}</Notice>
+          ) : (
+            <Flex vertical gap={20}>
+            {query.frozen ? <Notice>{L.ops}</Notice> :
+            !canReadOps ? <Notice type="warning">{O.stale}</Notice> :
+            stackOpsQuery.error ? <ErrorState error={stackOpsQuery.error} onRetry={() => void stackOpsQuery.refetch()} /> :
+            stackOpsQuery.data && !verifiedOps ? <Notice type="error">{O.stale}</Notice> :
+            !opsLoaded ? <Skeleton active /> :
+            <FormLock locked={busy}><Flex vertical gap={20}>
+              <Notice>{L.ops}</Notice>
+              <SectionTitle
+                extra={
+                  !opsLocked ? (
+                    <Button
+                      size="small"
+                      icon={<Plus size={14} />}
+                      onClick={() => setOpsCommands((prev) => [...prev, { commandName: "", scriptId: "", timeoutSeconds: 300 }])}
+                    >
+                      {E.ops.addCommand}
+                    </Button>
+                  ) : undefined
+                }
+              >
+                {E.ops.commandsTitle}
+              </SectionTitle>
+              {!opsLocked && !!opsCommands.length && commands.denied && <Notice action={commands.retry &&
+                <Button size="small" onClick={() => void commands.retry?.()}>{msg.common.retry}</Button>}>
+                {commands.denied}
+              </Notice>}
+              {opsCommands.length === 0 ? <EmptyState title={E.ops.emptyCommands} /> :
+                opsCommands.map((cmd,idx) => <div key={cmd.id || idx} className={s.box}>
+                  <CommandRow key={commands.scope} command={cmd} scripts={commands.scripts}
+                    locked={opsLocked} unavailable={commands.denied} current={commands.valid}
+                    change={next => setOpsCommands(prev => prev.map(item => item === cmd ? next : item))}
+                    remove={() => setOpsCommands(prev => prev.filter(item => item !== cmd))} />
+                </div>)}
+
+              <SectionTitle
+                extra={
+                  !opsLocked ? (
+                    <Button
+                      size="small"
+                      disabled={opsChecks.length >= 64}
+                      icon={<Plus size={14} />}
+                      onClick={() => setOpsChecks((prev) => [...prev, { name: "", checkType: "http", config: { url: "" }, timeoutSeconds: 10 }])}
+                    >
+                      {E.ops.addCheck}
+                    </Button>
+                  ) : undefined
+                }
+              >
+                {E.ops.checksTitle}
+              </SectionTitle>
+              {opsChecks.length >= 64 && <Notice>{K.limit}</Notice>}
+              {opsChecks.length === 0 ? <EmptyState title={E.ops.emptyChecks} /> :
+                opsChecks.map((check,idx) => <div key={check.id || idx} className={s.box}>
+                  <CheckRow row={check} rows={opsChecks} access={access} locked={opsLocked || busy}
+                    change={next => setOpsChecks(prev => prev.map(item => item === check ? next : item))}
+                    remove={() => setOpsChecks(prev => prev.filter(item => item !== check))} />
+                </div>)}
+
+              {!readOnly && !query.common && (
+                <Flex gap={8} wrap align="center" justify="flex-end">
+                  {opsDirty && <Button onClick={() => void confirm({ title: L.discard, content: msg.common.leaveBody,
+                    okText: L.discard, warning: true }).then(ok => { if (ok) setOpsLoaded(false); })}>{L.discard}</Button>}
+                  {commands.error && <Notice type="error">{commands.error}</Notice>}
+                  <Button type="primary" disabled={!validChecks || commands.blocked || opsLocked} loading={commands.pending}
+                    onClick={() => !busy && validChecks && (!opsChecks.some(row=>row[scriptSession]) || access?.valid()) && void commands.save()}>
+                    {E.ops.saveOps}
+                  </Button>
+                </Flex>
+              )}
+            </Flex></FormLock>}
+            </Flex>
+          ))}
+      </Flex>
       {converted && copyOpen && !readOnly && !hasCommon && <SaveCopy original={query.data?.name ?? name}
         onClose={() => setCopyOpen(false)} onSave={handleSave} />}
-
-    </Card>
+    </Panel>
   );
 }
 
@@ -628,7 +598,7 @@ function SaveCopy({ original, onClose, onSave }: { original: string; onClose: ()
   const [form] = Form.useForm<{ name: string }>();
   return (
     <FormModal open title={G.copyTitle} onClose={onClose} onSubmit={() => form.submit()} submitText={G.copy}>
-      <VStack gap={16}>
+      <Flex vertical gap={16}>
         <Notice>{G.copyHelp}</Notice>
         <Form form={form} layout="vertical" onFinish={v => onSave(v.name.trim())}>
           <Form.Item name="name" label={G.copyName} rules={[{ required: true, whitespace: true, message: G.distinct },
@@ -636,7 +606,7 @@ function SaveCopy({ original, onClose, onSave }: { original: string; onClose: ()
             <Input />
           </Form.Item>
         </Form>
-      </VStack>
+      </Flex>
     </FormModal>
   );
 }

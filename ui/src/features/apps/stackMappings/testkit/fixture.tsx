@@ -3,12 +3,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, vi } from "vitest";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import { msg } from "@/i18n";
 import { Component } from "../../routes";
 import type { StackOpsConfig } from "../../api";
+import { ConfirmProvider } from "@/foundation";
 
 export const E = msg.apps.editor.ops;
 export const rights = ["deploy.template:read","deploy.template:write","ops.record:read"];

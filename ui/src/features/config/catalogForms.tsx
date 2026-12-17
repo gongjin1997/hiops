@@ -2,11 +2,11 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode }
 import { useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { App, type FormInstance } from "antd";
 import type { ConfigLabelCreateRequest, MasterDataWriteRequest } from "@/api/schema";
-import { internalError } from "@/components/Notice/RequestError";
 import { useMe, useNavigation } from "@/lib/auth";
 import { isApiError } from "@/lib/request/errors";
 import type { MasterDataInput, MasterDataNode } from "./api";
 import T from "./catalogMessages.json";
+import { internalError } from "@/foundation";
 
 type Field = keyof typeof T.fields;
 const text = (v: unknown) => typeof v === "string" ? v : "";

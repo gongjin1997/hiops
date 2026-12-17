@@ -1,26 +1,17 @@
 // 运维总览（DESIGN.md 7.2，P8）：四张统计卡 + 左宽右窄两列（待我处理、最近工程与部署 / 近 14 天趋势、节点健康蜂窝图）。
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { Button, Skeleton } from "antd";
+import { Button, Skeleton, Flex } from "antd";
 import { ClipboardCheck } from "lucide-react";
 import { msg } from "@/i18n";
-import { Card, CardBody, CardHead, CardScroll, Stack } from "@/components/Card/Card";
 import { MiniBars } from "@/components/Chart/MiniCharts";
-import { DataTable, NameLink, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { Time } from "@/components/Display/Display";
 import { HexGrid, HexLegend, hexSizeFor } from "@/components/Hex/HexGrid";
-import { StatRow, StatTile, Trend } from "@/components/Info/Info";
-import { StageBar } from "@/components/Progress/Progress";
-import { EmptyState, ErrorState, ForbiddenState } from "@/components/States/States";
-import { StatusDot } from "@/components/Status/Status";
 import { RecentCard } from "../RecentCard";
 import { AttentionCard, AttentionTile, useAttention } from "../AttentionCard";
 import { useMe, usePermissions, useNavigation } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { formatNumber } from "@/lib/format";
 import { enc } from "@/lib/request/client";
-import { RefreshButton } from "@/components/Toolbar/Toolbar";
-import { HStack, Sub } from "@/components/Layout/Layout";
 import type { Tone } from "@/lib/status";
 import { inProgress, useProjectIndex } from "@/lib/overview/projects";
 import { summarize, useHealth, labels, PendingHealth } from "@/lib/overview/health";
@@ -28,6 +19,7 @@ import { useHomeHosts, type HomeProject } from "../api";
 import L from "@/lib/overview/summary.json";
 import { activateSpace, dayLink, executionTrend, failedTile, useExecutionOverview } from "@/lib/executions/overview";
 import s from "../home.module.css";
+import { type Column, DataTable, EmptyState, ErrorState, ForbiddenState, Hint, NameLink, PageLoading, Panel, PanelColumn, PanelRow, RefreshButton, StageBar, StatRow, StatTile, StatusDot, Time, TIME_WIDTH, Trend } from "@/foundation";
 
 const H = msg.home;
 
@@ -63,7 +55,7 @@ export function HomePage() {
   const env = useRequiredEnvId();
   const nav = useNavigation(env);
   const me = useMe();
-  if (me.isLoading || nav.isFetching) return <Skeleton active />;
+  if (me.isLoading || nav.isFetching) return <PageLoading />;
   if (nav.error || me.error || !me.data?.user?.id || nav.data?.environmentId !== env) return <ForbiddenState />;
   const actor = me.data.user.id;
   const scope = JSON.stringify([env, actor, me.data.user.subjectType, nav.data.permissions]);
@@ -121,19 +113,19 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
       },
     },
     {
-      key: "status", priority: 1,
+      key: "status", 
       title: H.projects.cols.status,
       width: 104,
       render: (_, r) => <StatusDot tone={projectTone(r.status)}>{msg.delivery.status[r.status] ?? r.status}</StatusDot>,
     },
-    { key: "updated", title: H.projects.cols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "updated", title: H.projects.cols.updatedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
   ];
 
   const toggleHexState = (st: string) =>
     setHiddenStates((prev) => (prev.includes(st) ? prev.filter((x) => x !== st) : [...prev, st]));
 
   return (
-    <Stack>
+    <>
       <StatRow>
         <StatTile
           label={H.stats.runningProjects}
@@ -163,15 +155,15 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
         />
       </StatRow>
 
-      <div className={s.grid}>
-        <div className={s.col}>
+      <PanelRow>
+        <PanelColumn grow={17}>
           <AttentionCard key={attention.scope} model={attention} />
 
           <RecentCard env={env} actor={actor} canDelivery={canDelivery}
             refresh={<RefreshButton onRefresh={() => void projects.refetch()} refreshing={projects.isFetching} />}>
             {!canDelivery ? <ForbiddenState /> : (
             <DataTable<HomeProject>
-              inset
+              variant="inset"
               noFoot
               rowKey={(r) => r.id}
               columns={projectCols}
@@ -189,106 +181,100 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
             />
             )}
           </RecentCard>
-        </div>
+        </PanelColumn>
 
-        <div className={s.col}>
-          <Card>
-            <CardHead
-              title={H.trend.title}
-              extra={
-                trend.days.length > 0 && trend.done !== undefined && (
-                  <span className={s.link}>{H.trend.summary(trend.total, trend.done)}</span>
-                )
-              }
-            />
-            <CardBody>
-              {!canObserve ? <ForbiddenState /> :
-                overview.isLoading ? <Skeleton active title={false} paragraph={{ rows: 2 }} /> :
-                overview.error ? <ErrorState error={overview.error} onRetry={() => void overview.refetch()} /> :
-                !trend.days.length ? <EmptyState title={msg.common.chartEmpty} /> :
-                !trend.total ? <EmptyState title={msg.home.trend.emptyTitle} /> : (
-                <div className={s.bars}>
-                  <MiniBars
-                    values={trend.days.map((d) => d.total)}
-                    label={H.trend.aria}
-                    startLabel={trend.days[0]?.day.slice(5)}
-                    endLabel={trend.days.at(-1)?.day.slice(5)}
-                  />
-                  {canExecRead && (
-                    <div className={s.dayLinks}>
-                      {trend.days.map((day) => {
-                        if (!day.total) return <span key={day.day} />;
-                        const link = dayLink(env, day);
-                        return <Link key={day.day} {...link} title={link["aria-label"]} />;
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-            </CardBody>
-          </Card>
-
-          <Card fill>
-            <CardHead
-              title={H.nodes.title}
-              sub={ready && hexSummary.total > 0 ? H.nodes.sub(hexSummary.total) : undefined}
-              extra={
-                canHosts && (
-                  <HStack>
-                    <RefreshButton onRefresh={refresh} refreshing={hosts.isFetching || health.loading} />
-                    <Link to={envHref(env, "assets/hosts?view=hex")} className={s.link}>{H.nodes.viewAll}</Link>
-                  </HStack>
-                )
-              }
-              line
-            />
-            <CardScroll>
-              <CardBody className={s.hexWrap}>
-                {!canHosts ? <ForbiddenState /> :
-                  hosts.error ? <ErrorState error={hosts.error} onRetry={refresh} /> :
-                  !ready ? <Skeleton active /> :
-                  hexSummary.total === 0 ? (
-                  <EmptyState
-                    title={H.nodes.emptyTitle}
-                    description={H.nodes.emptyDesc}
-                    action={
-                      canHostsWrite ? (
-                        <Button size="small" type="primary" onClick={() => navigate(envHref(env, "assets/hosts"))}>
-                          {H.nodes.addHost}
-                        </Button>
-                      ) : undefined
-                    }
-                  />
-                ) : (
-                  <>
-                    <HexLegend
-                      mode="node"
-                      counts={hexSummary.counts}
-                      hidden={hiddenStates}
-                      onToggle={toggleHexState}
-                      labels={labels}
-                    />
-                    <PendingHealth count={counts.unknown} hidden={hiddenStates.includes("unknown")} toggle={() => toggleHexState("unknown")} />
-                    {health.hint && <Sub>{health.hint}</Sub>}
-                    <HexGrid
-                      mode="node"
-                      groups={hexSummary.groups}
-                      labels={labels}
-                      hidden={hiddenStates}
-                      size={Math.min(20, hexSizeFor(hexSummary.total))}
-                      hint={H.nodes.hint}
-                      badLabel={H.nodes.badLabel}
-                      warnLabel={H.nodes.warnLabel}
-                      ariaLabel={H.nodes.aria}
-                      onOpen={(item) => navigate(envHref(env, `assets/hosts/${enc(item.id)}`))}
-                    />
-                  </>
+        <PanelColumn grow={10}>
+          <Panel
+            height="auto"
+            title={H.trend.title}
+            extra={
+              trend.days.length > 0 && trend.done !== undefined && (
+                <span className={s.link}>{H.trend.summary(trend.total, trend.done)}</span>
+              )
+            }
+          >
+            {!canObserve ? <ForbiddenState /> :
+              overview.isLoading ? <Skeleton active title={false} paragraph={{ rows: 2 }} /> :
+              overview.error ? <ErrorState error={overview.error} onRetry={() => void overview.refetch()} /> :
+              !trend.days.length ? <EmptyState title={msg.common.chartEmpty} /> :
+              !trend.total ? <EmptyState title={msg.home.trend.emptyTitle} /> : (
+              <div className={s.bars}>
+                <MiniBars
+                  values={trend.days.map((d) => d.total)}
+                  label={H.trend.aria}
+                  startLabel={trend.days[0]?.day.slice(5)}
+                  endLabel={trend.days.at(-1)?.day.slice(5)}
+                />
+                {canExecRead && (
+                  <div className={s.dayLinks}>
+                    {trend.days.map((day) => {
+                      if (!day.total) return <span key={day.day} />;
+                      const link = dayLink(env, day);
+                      return <Link key={day.day} {...link} title={link["aria-label"]} />;
+                    })}
+                  </div>
                 )}
-              </CardBody>
-            </CardScroll>
-          </Card>
-        </div>
-      </div>
-    </Stack>
+              </div>
+            )}
+          </Panel>
+
+          <Panel
+            title={H.nodes.title}
+            subtitle={ready && hexSummary.total > 0 ? H.nodes.sub(hexSummary.total) : undefined}
+            extra={
+              canHosts && (
+                <Flex gap={8} wrap align="center">
+                  <RefreshButton onRefresh={refresh} refreshing={hosts.isFetching || health.loading} />
+                  <Link to={envHref(env, "assets/hosts?view=hex")} className={s.link}>{H.nodes.viewAll}</Link>
+                </Flex>
+              )
+            }
+          >
+            <Flex vertical gap={12} className={s.hexWrap}>
+              {!canHosts ? <ForbiddenState /> :
+                hosts.error ? <ErrorState error={hosts.error} onRetry={refresh} /> :
+                !ready ? <Skeleton active /> :
+                hexSummary.total === 0 ? (
+                <EmptyState
+                  title={H.nodes.emptyTitle}
+                  description={H.nodes.emptyDesc}
+                  action={
+                    canHostsWrite ? (
+                      <Button size="small" type="primary" onClick={() => navigate(envHref(env, "assets/hosts"))}>
+                        {H.nodes.addHost}
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              ) : (
+                <>
+                  <HexLegend
+                    mode="node"
+                    counts={hexSummary.counts}
+                    hidden={hiddenStates}
+                    onToggle={toggleHexState}
+                    labels={labels}
+                  />
+                  <PendingHealth count={counts.unknown} hidden={hiddenStates.includes("unknown")} toggle={() => toggleHexState("unknown")} />
+                  {health.hint && <Hint>{health.hint}</Hint>}
+                  <HexGrid
+                    mode="node"
+                    groups={hexSummary.groups}
+                    labels={labels}
+                    hidden={hiddenStates}
+                    size={Math.min(20, hexSizeFor(hexSummary.total))}
+                    hint={H.nodes.hint}
+                    badLabel={H.nodes.badLabel}
+                    warnLabel={H.nodes.warnLabel}
+                    ariaLabel={H.nodes.aria}
+                    onOpen={(item) => navigate(envHref(env, `assets/hosts/${enc(item.id)}`))}
+                  />
+                </>
+              )}
+            </Flex>
+          </Panel>
+        </PanelColumn>
+      </PanelRow>
+    </>
   );
 }

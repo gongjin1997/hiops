@@ -1,6 +1,5 @@
 // 资产管理分组路由（DESIGN.md 2.3、7.10）：/console/env/{env}/assets/…
 import { Navigate, Route, Routes } from "react-router";
-import { NotFound, RequirePerm } from "@/components/Guard/Guard";
 import { HostsPage } from "./pages/HostsPage";
 import { HostDetailPage } from "./pages/HostDetailPage";
 import { NodesPage } from "./pages/NodesPage";
@@ -8,6 +7,7 @@ import { TopologyPage } from "./pages/TopologyPage";
 import { ProcessesPage } from "./pages/ProcessesPage";
 import { GroupsPage } from "./pages/GroupsPage";
 import { ModelsPage } from "./pages/ModelsPage";
+import { NotFound, RequirePerm } from "@/foundation";
 
 const READ_ASSET = ["cmdb.asset:read"];
 const READ_NODE = ["node.agent:read"];

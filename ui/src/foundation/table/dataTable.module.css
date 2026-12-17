@@ -1,0 +1,50 @@
+/* 数据表格（DESIGN.md 5.3）：工具栏、表格区、表脚自上而下。表格区在卡片里滚动，表头吸顶，表脚贴着卡片底边。
+   表格本身是组件库 Table，这里不改它的外观，只排它外面的这一列。 */
+.frame { display: flex; flex-direction: column; min-width: 0; }
+/* 列表页、分栏里：填满所在的卡片或栏 */
+.fill { height: 100%; flex: 1 1 0; min-height: 0; }
+.fill > .wrap { flex: 1 1 0; min-height: 0; overflow: auto; }
+/* 嵌在表单、抽屉、详情里的小表格：1px 外框、圆角 8，按内容高度 */
+.inset { border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius); overflow: hidden; }
+.wrap { position: relative; min-width: 0; }
+
+.notice { flex: none; padding: 0 var(--hi-space-24) var(--hi-space-16); }
+.inset > .notice { padding: var(--hi-space-12) var(--hi-space-16) 0; }
+
+.foot { flex: none; min-height: 56px; padding: var(--hi-space-12) var(--hi-space-24); border-top: 1px solid var(--hi-color-border); }
+.inset > .foot { min-height: 48px; padding: var(--hi-space-8) var(--hi-space-16); }
+.pager { margin-left: auto; }
+
+.skeleton { display: block; height: 12px; border-radius: var(--hi-radius-sm); background: var(--hi-color-fill-2); }
+.empty { display: flex; flex-direction: column; justify-content: center; }
+
+/* 批量操作：顶替工具栏那一行，高度相同，浅色底提示“正在批量选择” */
+.batch { flex: none; min-height: 48px; padding: var(--hi-space-8) var(--hi-space-24); background: var(--hi-color-fill-selected); }
+.inset > .batch { padding: var(--hi-space-8) var(--hi-space-16); }
+.batchActions { margin-left: auto; }
+
+/* 名称列：正文色、600，平时不带下划线，悬停时出现下划线 */
+.name { color: var(--hi-color-text); font-weight: 600; }
+.name:hover { text-decoration: underline; text-decoration-color: var(--hi-color-link-underline); text-underline-offset: 3px; }
+.nameButton.nameButton { height: auto; padding: 0; gap: var(--hi-space-4); color: var(--hi-color-text); font-weight: 600; text-align: left; white-space: normal; }
+.nameButton.nameButton:hover { color: var(--hi-color-text); text-decoration: underline; text-decoration-color: var(--hi-color-link-underline); text-underline-offset: 3px; }
+.nameButton[aria-pressed="true"] { color: var(--hi-color-primary); }
+/* 行内操作：小号链接按钮自带左右 7 的内边距，第一个按钮的文字与列头对齐；按钮高 24，上下各收 1 保持行高不变 */
+.actions { margin-block: -1px; margin-inline-start: -7px; white-space: nowrap; }
+.disabledWrap { display: inline-flex; cursor: not-allowed; }
+/* “更多”菜单里不可用的项：名称下面一行写原因 */
+.moreItem { max-width: 240px; white-space: normal; }
+.moreReason { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
+
+/* 列设置 */
+.columnMenu { width: 264px; }
+.columnMenuHead { padding-bottom: var(--hi-space-8); border-bottom: 1px solid var(--hi-color-split); }
+.columnList { max-height: 360px; overflow: auto; margin: 0; padding: var(--hi-space-4) 0; list-style: none; }
+.columnItem { display: flex; align-items: center; gap: var(--hi-space-4); min-height: 32px; padding-right: var(--hi-space-8); border-radius: var(--hi-radius-sm); }
+.columnItem[draggable="true"] { cursor: grab; }
+.columnItem:hover { background: var(--hi-color-fill-1); }
+.columnDragging { opacity: 0.5; }
+.columnGrip { display: inline-flex; color: var(--hi-color-text-tertiary); }
+.columnGripOff { display: inline-flex; visibility: hidden; }
+.columnFixed.columnFixed { margin-left: auto; font-size: var(--hi-font-size-sm); }
+.columnHint.columnHint { padding-top: var(--hi-space-8); border-top: 1px solid var(--hi-color-split); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }

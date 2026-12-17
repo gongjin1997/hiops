@@ -2,9 +2,6 @@
 import { useEffect, useState } from "react";
 import { Button, Collapse, Form, Input, InputNumber, Select, Switch } from "antd";
 import { msg } from "@/i18n";
-import { Notice } from "@/components/Notice/Notice";
-import { FormActions } from "@/components/Overlay/Forms";
-import { StatusDot } from "@/components/Status/Status";
 import { usePermissions } from "@/lib/auth";
 import { errorText, useAction } from "@/lib/query/action";
 import {
@@ -17,6 +14,7 @@ import {
 import { ObjectStores } from "../fileStores/ObjectStores";
 import { integrationTone, parseLineList } from "../util";
 import s from "../admin.module.css";
+import { FormActions, Notice, SectionTitle, StatusDot } from "@/foundation";
 
 const I = msg.admin.integrations;
 const ST = msg.admin.env.storage;
@@ -134,10 +132,7 @@ function ObjectStoreEditor({
 
   return (
     <div className={s.formCard}>
-      <div className={s.sectionHead}>
-        <h3 className={s.sectionTitle}>{title}</h3>
-        {item && <StatusDot tone={integrationTone(item.status)}>{C.statusLabels[item.status] ?? item.statusLabel}</StatusDot>}
-      </div>
+      <SectionTitle extra={item && <StatusDot tone={integrationTone(item.status)}>{C.statusLabels[item.status] ?? item.statusLabel}</StatusDot>}>{title}</SectionTitle>
       <span className={s.muted}>{desc}</span>
       {testRes && (
         <Notice type={testRes.ok ? "success" : "error"}>
@@ -285,10 +280,7 @@ export function IntegrationsRegistrySection() {
   return (
     <div className={s.section}>
       <div className={s.formCard}>
-        <div className={s.sectionHead}>
-          <h3 className={s.sectionTitle}>{I.registry.title}</h3>
-          {item && <StatusDot tone={integrationTone(item.status)}>{C.statusLabels[item.status] ?? item.statusLabel}</StatusDot>}
-        </div>
+        <SectionTitle extra={item && <StatusDot tone={integrationTone(item.status)}>{C.statusLabels[item.status] ?? item.statusLabel}</StatusDot>}>{I.registry.title}</SectionTitle>
         <span className={s.muted}>{I.registry.desc}</span>
         {testRes && (
           <Notice type={testRes.ok ? "success" : "error"}>
@@ -415,10 +407,7 @@ export function IntegrationsDeliverySection() {
   return (
     <div className={s.section}>
       <div className={s.formCard}>
-        <div className={s.sectionHead}>
-          <h3 className={s.sectionTitle}>{I.delivery.title}</h3>
-          {item && <StatusDot tone={integrationTone(item.status)}>{C.statusLabels[item.status] ?? item.statusLabel}</StatusDot>}
-        </div>
+        <SectionTitle extra={item && <StatusDot tone={integrationTone(item.status)}>{C.statusLabels[item.status] ?? item.statusLabel}</StatusDot>}>{I.delivery.title}</SectionTitle>
         <span className={s.muted}>{I.delivery.desc}</span>
         {testRes && (
           <Notice type={testRes.ok ? "success" : "error"}>

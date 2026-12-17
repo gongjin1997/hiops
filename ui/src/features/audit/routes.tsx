@@ -1,7 +1,7 @@
 // 审计日志分组路由（DESIGN.md 2.3、7.10、7.16）：/console/env/{env}/audit
 import { Route, Routes } from "react-router";
-import { NotFound, RequirePerm } from "@/components/Guard/Guard";
 import { AuditPage } from "./pages/AuditPage";
+import { NotFound, RequirePerm } from "@/foundation";
 
 export function Component() {
   return (

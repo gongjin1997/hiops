@@ -1,0 +1,303 @@
+// 数据表格（DESIGN.md 5.3）：工具栏、表格、表脚（合计与分页）、批量操作和四种状态。业务页面只给列、数据和工具栏。
+// 列表页的表格独占一张填满的卡片；表格区在卡片里滚动，表头吸顶，表脚贴着卡片底边。
+// 写了 id 的表格在工具栏右侧有“行高”和“列设置”，偏好按 id 存在本机。
+import { useEffect, useMemo, useRef, useState, type Key, type ReactNode } from "react";
+import { Button, Flex, Pagination, Table, Typography, type TableProps } from "antd";
+import type { ColumnType, SorterResult } from "antd/es/table/interface";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { msg } from "@/i18n";
+import { formatNumber } from "@/lib/format";
+import { useElementSize } from "@/lib/compat/useElementWidth";
+import { isApiError } from "@/lib/request/errors";
+import { EmptyState, ErrorState, ForbiddenState, NoMatchState } from "../feedback/States";
+import { Panel, type PanelProps } from "../layout/Panel";
+import { Toolbar, type ToolbarProps } from "../toolbar/Toolbar";
+import { isActionColumn, resolveColumns, totalWidth, type Column } from "./columns";
+import { useTablePrefs, type Density } from "./prefs";
+import { ColumnMenu, DensityMenu } from "./TableSettings";
+import s from "./dataTable.module.css";
+
+export interface QueryLike {
+  isLoading: boolean;
+  isFetching: boolean;
+  error: unknown;
+  refetch: () => unknown;
+}
+
+/** 表格数据已经由上层查询读好（详情里的子表）时传这个：不显示加载、刷新和重试。 */
+export const LOADED: QueryLike = { isLoading: false, isFetching: false, error: null, refetch: () => undefined };
+
+export interface BatchAction {
+  key: string;
+  label: ReactNode;
+  onClick: () => void;
+  danger?: boolean;
+  disabled?: boolean;
+}
+
+export interface DataTableProps<T> {
+  /** 表格偏好（显示的列、列顺序、行高）按 id 存在本机，写了 id 才有“行高”和“列设置”。
+   *  列表页的主表格、带工具栏的子表都要写；只有几列的小表、选择器里的表格不写 */
+  id?: string;
+  columns: Column<T>[];
+  rowKey: (row: T) => string;
+  data: T[] | undefined;
+  query: QueryLike;
+  /** 工具栏：搜索、筛选、刷新、页面级操作。行高和列设置自动加在刷新右边 */
+  toolbar?: ToolbarProps;
+  /** 工具栏和表头之间的一条提示（如“刚保存的对象被筛选条件隐藏了”） */
+  notice?: ReactNode;
+  /**
+   * panel：独占一张卡片，卡片填满剩余高度（列表页，默认）；
+   * bare：没有卡片外框，填满所在的卡片或分栏（卡片已经有页签、分栏时用）；
+   * inset：嵌在表单、抽屉、详情分节里的小表格，1px 外框，按内容高度。
+   */
+  variant?: "panel" | "bare" | "inset";
+  /** panel 变体的卡片头：页签、分区标题、右侧操作、高度 */
+  panel?: Pick<PanelProps, "title" | "subtitle" | "extra" | "tabs" | "height" | "aria-label" | "ref" | "tabIndex">;
+  total?: number;
+  page?: number;
+  pageSize?: number;
+  onPageChange?: (page: number, pageSize: number) => void;
+  /** 游标翻页（审计、执行记录、调用记录）：上一页、下一页，不显示总页数 */
+  cursor?: { hasPrev: boolean; hasNext: boolean; onPrev: () => void; onNext: () => void };
+  sort?: string;
+  onSortChange?: (sort: string) => void;
+  empty: { title: ReactNode; description?: ReactNode; action?: ReactNode };
+  noMatch?: { title: ReactNode; onClear: () => void } | false;
+  selection?: {
+    selected: Key[];
+    onChange: (keys: Key[]) => void;
+    /** 批量操作：按钮，危险的排在最后 */
+    actions: BatchAction[];
+    unit?: string;
+    disabled?: (row: T) => boolean;
+  };
+  /** 默认行高；用户在“行高”里选过的优先 */
+  density?: Density;
+  expandable?: TableProps<T>["expandable"];
+  /** 不显示表脚（嵌入的小表格） */
+  noFoot?: boolean;
+  /** 表脚合计后面的补充（图例、说明） */
+  footExtra?: ReactNode;
+  rowClassName?: (row: T) => string;
+  onRow?: TableProps<T>["onRow"];
+  ariaLabel?: string;
+}
+
+const SIZE = { compact: "small", default: "middle", loose: "large" } as const;
+/** 表头高 40 含底线 */
+const HEADER_HEIGHT = 41;
+
+const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
+
+function useDelayed(flag: boolean, ms = 300) {
+  const [v, setV] = useState(false);
+  useEffect(() => {
+    if (!flag) {
+      setV(false);
+      return;
+    }
+    const t = window.setTimeout(() => setV(true), ms);
+    return () => window.clearTimeout(t);
+  }, [flag, ms]);
+  return v;
+}
+
+function toAntSort(sort: string | undefined, key: string | undefined): "ascend" | "descend" | null {
+  if (!sort || !key) return null;
+  if (sort === key) return "ascend";
+  if (sort === `-${key}`) return "descend";
+  return null;
+}
+
+export function DataTable<T extends object>(props: DataTableProps<T>) {
+  const { id, columns, rowKey, data, query, toolbar, notice, variant = "panel", panel, total, page = 1, pageSize = 20, onPageChange, cursor,
+    sort, onSortChange, empty, noMatch, selection, density: defaultDensity = "default", expandable, noFoot, footExtra, rowClassName, onRow, ariaLabel } = props;
+  const { prefs, update, resetColumns } = useTablePrefs(id);
+  const density = prefs.density ?? defaultDensity;
+  const resolved = useMemo(() => resolveColumns(columns, prefs), [columns, prefs]);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const { height: wrapH } = useElementSize(wrapRef);
+
+  const inset = variant === "inset";
+  const firstLoad = query.isLoading && !data;
+  const showSkeleton = useDelayed(firstLoad);
+  const rows = data ?? [];
+  const selectable = !!selection && !firstLoad;
+  const visible = resolved.visible;
+  const firstFixed = visible.length > 0 && !isActionColumn(visible[0]);
+
+  const antColumns = useMemo(
+    () =>
+      visible.map((c, i) => {
+        const { sortKey, hideable: _h, defaultHidden: _d, label: _l, ...rest } = c;
+        const col: ColumnType<T> = { ...rest, key: c.key, title: c.title };
+        // 单行显示，放不下用省略号；操作列不省略
+        if (col.ellipsis === undefined && !isActionColumn(c)) col.ellipsis = true;
+        // 列多到放不下时整表横向滚动：首列（对象名称）钉在左边，操作列钉在右边
+        if (col.fixed === undefined) {
+          if (isActionColumn(c)) col.fixed = "right";
+          else if (i === 0) col.fixed = "left";
+        }
+        if (sortKey && onSortChange) {
+          col.sorter = true;
+          col.sortOrder = toAntSort(sort, sortKey);
+          col.sortDirections = ["descend", "ascend"];
+          col.showSorterTooltip = false;
+        }
+        if (showSkeleton && firstLoad) col.render = () => <span className={s.skeleton} style={{ width: `${40 + ((c.key.length * 13) % 45)}%` }} />;
+        return col;
+      }),
+    [visible, sort, onSortChange, showSkeleton, firstLoad],
+  );
+  const scrollX = totalWidth(visible, (selectable ? 48 : 0) + (expandable ? 48 : 0));
+
+  // 空、筛选无结果、出错、无权限：表头照常显示，状态在表体中央
+  let emptyNode: ReactNode = null;
+  if (query.error && !data) {
+    emptyNode = isApiError(query.error) && query.error.status === 403
+      ? <ForbiddenState description={query.error.message} />
+      : <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
+  } else if (!firstLoad && rows.length === 0) {
+    emptyNode = noMatch ? <NoMatchState title={noMatch.title} onClear={noMatch.onClear} /> : <EmptyState {...empty} />;
+  }
+  const emptyMin = Math.max(160, wrapH - HEADER_HEIGHT);
+
+  const onChange: TableProps<T>["onChange"] = (_p, _f, sorter) => {
+    if (!onSortChange) return;
+    const one = (Array.isArray(sorter) ? sorter[0] : sorter) as SorterResult<T> | undefined;
+    const col = columns.find((c) => c.key === one?.columnKey);
+    if (!one?.order || !col?.sortKey) onSortChange("");
+    else onSortChange(one.order === "descend" ? `-${col.sortKey}` : col.sortKey);
+  };
+
+  const selected = selection?.selected ?? [];
+  const tableNode = (
+    <Table<T>
+      aria-label={ariaLabel}
+      columns={antColumns}
+      dataSource={firstLoad ? (showSkeleton ? (Array.from({ length: 5 }, (_, i) => ({ __sk: i }) as unknown as T)) : []) : rows}
+      rowKey={(r) => (firstLoad ? String((r as unknown as { __sk: number }).__sk) : rowKey(r))}
+      pagination={false}
+      size={SIZE[density]}
+      sticky={inset ? undefined : { getContainer: () => wrapRef.current ?? window }}
+      tableLayout="fixed"
+      scroll={{ x: scrollX }}
+      onChange={onChange}
+      expandable={expandable && firstFixed && expandable.fixed === undefined ? { ...expandable, fixed: "left" } : expandable}
+      rowClassName={rowClassName}
+      onRow={onRow}
+      locale={{ emptyText: firstLoad ? (showSkeleton ? null : <div style={{ minHeight: emptyMin }} />) : <div className={s.empty} style={{ minHeight: emptyMin }}>{emptyNode}</div> }}
+      rowSelection={
+        selectable
+          ? {
+              selectedRowKeys: selected,
+              onChange: (keys) => selection.onChange(keys),
+              columnWidth: 48,
+              fixed: firstFixed,
+              getCheckboxProps: selection.disabled ? (r) => ({ disabled: selection.disabled?.(r) }) : undefined,
+            }
+          : undefined
+      }
+    />
+  );
+
+  const settings = id ? (
+    <>
+      <DensityMenu value={density} onChange={(d) => update({ density: d })} />
+      <ColumnMenu
+        resolved={resolved}
+        onToggle={(key, shown) => update({ columns: { ...prefs.columns, [key]: shown } })}
+        onMove={(order) => update({ order })}
+        onReset={resetColumns}
+      />
+    </>
+  ) : null;
+
+  // 选中行时批量操作条出现在工具栏下面，搜索、筛选和刷新仍然可用
+  const head: ReactNode = toolbar || settings ? (
+    <Toolbar
+      {...toolbar}
+      tools={(toolbar?.tools || settings) && (
+        <>
+          {toolbar?.tools}
+          {settings}
+        </>
+      )}
+    />
+  ) : null;
+  const batch = selection && selected.length > 0
+    ? <BatchBar count={selected.length} unit={selection.unit} actions={selection.actions} onClear={() => selection.onChange([])} />
+    : null;
+
+  const pageCount = total ? Math.ceil(total / pageSize) : 0;
+  const foot = noFoot ? null : (
+    <Flex align="center" gap={16} className={s.foot}>
+      {cursor ? (
+        <Flex gap={8} className={s.pager}>
+          <Button icon={<ChevronLeft size={16} aria-hidden />} disabled={!cursor.hasPrev} onClick={cursor.onPrev}>{msg.common.prevPage}</Button>
+          <Button icon={<ChevronRight size={16} aria-hidden />} iconPlacement="end" disabled={!cursor.hasNext} onClick={cursor.onNext}>{msg.common.nextPage}</Button>
+        </Flex>
+      ) : (
+        <>
+          <Typography.Text type="secondary" className="hi-num">{msg.common.total(formatNumber(total ?? rows.length))}</Typography.Text>
+          {footExtra}
+          {onPageChange && (
+            <Pagination
+              className={s.pager}
+              current={page}
+              pageSize={pageSize}
+              total={total ?? rows.length}
+              showSizeChanger
+              pageSizeOptions={[10, 20, 50, 100]}
+              showQuickJumper={pageCount > 20}
+              onChange={(p, ps) => {
+                onPageChange(ps !== pageSize ? 1 : p, ps);
+                wrapRef.current?.scrollTo({ top: 0 });
+              }}
+            />
+          )}
+        </>
+      )}
+    </Flex>
+  );
+
+  const frame = (
+    <div className={cx(s.frame, inset ? s.inset : s.fill)}>
+      {head}
+      {batch}
+      {notice && <div className={s.notice}>{notice}</div>}
+      <div ref={wrapRef} className={cx(s.wrap, inset ? "hi-table-inset" : "hi-table-card")}>
+        {tableNode}
+      </div>
+      {foot}
+    </div>
+  );
+  if (variant !== "panel") return frame;
+  return (
+    <Panel {...panel} padding="none">
+      {frame}
+    </Panel>
+  );
+}
+
+/** 批量操作：勾选后顶替工具栏这一行——左边“已选 N 条”和“取消选择”，右边是批量操作按钮，危险的在最后。 */
+function BatchBar({ count, unit, actions, onClear }: { count: number; unit?: string; actions: BatchAction[]; onClear: () => void }) {
+  const ordered = [...actions.filter((a) => !a.danger), ...actions.filter((a) => a.danger)];
+  return (
+    <Flex align="center" gap={8} wrap className={s.batch} role="region" aria-live="polite" aria-label={msg.common.selectedAnnounce(formatNumber(count), unit)}>
+      <Typography.Text>
+        {msg.common.selectedPrefix} <Typography.Text strong className="hi-num">{formatNumber(count)}</Typography.Text> {unit ?? msg.common.defaultUnit}
+      </Typography.Text>
+      <Button type="link" size="small" onClick={onClear}>{msg.common.clearSelection}</Button>
+      <Flex align="center" gap={8} wrap className={s.batchActions}>
+        {ordered.map((a) => (
+          <Button key={a.key} danger={a.danger} disabled={a.disabled} onClick={a.onClick}>
+            {a.label}
+          </Button>
+        ))}
+      </Flex>
+    </Flex>
+  );
+}

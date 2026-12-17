@@ -1,23 +1,16 @@
 // 执行账号（DESIGN.md 7.10，P1）：管理环境执行账号，凭据加密保存只写不读。
 import { useLayoutEffect, useRef, useState } from "react";
-import { App, Button, Form, Input, Select, Skeleton } from "antd";
+import { App, Button, Form, Input, Select, Tag } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
-import { Card } from "@/components/Card/Card";
-import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { Mono, Time } from "@/components/Display/Display";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { FormDrawer } from "@/components/Overlay/Forms";
-import { StatusDot, Tag } from "@/components/Status/Status";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { useQueryClient } from "@tanstack/react-query";
-import { Notice } from "@/components/Notice/Notice";
 import { authKeys, useMe, useNavigation, type Me, type Navigation } from "@/lib/auth";
 import { envKeys, useEnvironments, useRequiredEnvId, type Environment } from "@/lib/env";
 import { ApiError, isApiError } from "@/lib/request/errors";
 import { useListState } from "@/lib/list";
 import { useAction, errorText } from "@/lib/query/action";
 import { createExecutionAccount, deleteExecutionAccount, opsKeys, useExecutionAccountPage, type ExecutionAccount } from "../api";
+import { type Column, DataTable, FormDrawer, Mono, Notice, PageLoading, RowActions, StatusDot, Time, TIME_WIDTH, useConfirm } from "@/foundation";
 
 const A = msg.ops.accounts;
 
@@ -65,7 +58,7 @@ export function AccountsPage() {
   const envs = useEnvironments();
   const session = !nav.error && !me.error && !envs.error && access(env, nav.data, me.data, envs.data);
   if (!session) {
-    if (me.isLoading || nav.isLoading || envs.isLoading) return <Skeleton active />;
+    if (me.isLoading || nav.isLoading || envs.isLoading) return <PageLoading />;
     return <Notice type="warning">{msg.ops.accountChoice.denied}</Notice>;
   }
   return <Accounts key={session.key} env={env} scope={session.key} canWrite={session.canWrite} />;
@@ -180,7 +173,7 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
       render: (_, r) => <StatusDot tone={r.hasSecret ? "success" : "neutral"}>{r.hasSecret ? A.hasSecret : A.noSecret}</StatusDot>,
     },
     { key: "desc", title: A.cols.description, dataIndex: "description", ellipsis: true, render: (v) => (v ? String(v) : msg.common.empty) },
-    { key: "upd", title: A.cols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "upd", title: A.cols.updatedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
       title: A.cols.actions,
@@ -210,31 +203,9 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
   ];
 
   return (
-    <Card fill>
-      <Toolbar
-        search={{ value: list.q, onChange: q => { if (current()) list.setQ(q); }, placeholder: A.search }}
-        filtered={list.filtered || invalidPage}
-        onReset={list.reset}
-        updatedAt={query.dataUpdatedAt}
-        onRefresh={() => void query.refetch()}
-        refreshing={query.isFetching}
-        actions={
-          canWrite && data ? (
-            <Button
-              type="primary"
-              icon={<Plus size={15} />}
-              onClick={() => {
-                setBanner("");
-                create.reset();
-                setOpen(true);
-              }}
-            >
-              {A.add}
-            </Button>
-          ) : undefined
-        }
-      />
+    <>
       <DataTable<ExecutionAccount>
+        id="ops.accounts"
         columns={cols}
         data={data?.items}
         total={data?.total}
@@ -246,8 +217,28 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
           refetch: invalidPage ? list.reset : query.refetch }}
         noFoot={!data}
         empty={list.filtered ? { title: A.noMatch } : { title: A.empty, description: A.emptyDesc }}
+        toolbar={{
+          search: { value: list.q, onChange: q => { if (current()) list.setQ(q); }, placeholder: A.search },
+          filtered: list.filtered || invalidPage,
+          onReset: list.reset,
+          updatedAt: query.dataUpdatedAt,
+          onRefresh: () => void query.refetch(),
+          refreshing: query.isFetching,
+          actions: canWrite && data ? (
+            <Button
+              type="primary"
+              icon={<Plus size={15} />}
+              onClick={() => {
+                setBanner("");
+                create.reset();
+                setOpen(true);
+              }}
+            >
+              {A.add}
+            </Button>
+          ) : undefined,
+        }}
       />
-
       <FormDrawer
         open={open && canWrite && !denied}
         title={A.addTitle}
@@ -288,6 +279,6 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
           </Form.Item>
         </Form>
       </FormDrawer>
-    </Card>
+    </>
   );
 }

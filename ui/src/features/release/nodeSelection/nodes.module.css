@@ -1,13 +1,3 @@
-.name {
-  padding: 0;
-  background: transparent;
-  color: var(--hi-color-link);
-  border: 0;
-  text-align: left;
-  overflow-wrap: anywhere;
-  cursor: pointer;
-}
-.name[aria-pressed="true"] { font-weight: 600; text-decoration: underline; }
 .detail {
   display: flex;
   flex-direction: column;
@@ -17,5 +7,5 @@
   border-radius: var(--hi-radius);
   overflow-wrap: anywhere;
 }
-.scroll { min-height: 0; overflow-y: auto; }
+
 .grid { min-height: 0; overflow: auto; flex: 1; }

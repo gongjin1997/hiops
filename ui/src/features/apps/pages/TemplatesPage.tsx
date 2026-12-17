@@ -1,24 +1,14 @@
 // 部署模板与运行组（DESIGN.md 7.4，P1）：模板导入导出、产品版本只读另存为、运行组编排与一键启动部署。
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router";
-import { App as AntdApp, Button, Form, Input, Select, Tooltip } from "antd";
+import { App as AntdApp, Button, Flex, Form, Input, Select, Tag, Tooltip, Typography } from "antd";
 import { Plus, Trash2, Upload } from "lucide-react";
 import { msg } from "@/i18n";
 import { formatNumber } from "@/lib/format";
 import D from "./deployCountMessages.json";
 import U from "./templateUpdaterMessages.json";
 import S from "./templateVisibilityMessages.json";
-import { Card } from "@/components/Card/Card";
-import { DataTable, NameLink, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { Mono, Person, Time } from "@/components/Display/Display";
-import { Field, HStack, Label, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { FormDrawer, FormModal } from "@/components/Overlay/Forms";
-import { Tag } from "@/components/Status/Status";
-import { CardTabs } from "@/components/Tabs/Tabs";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { useNavigation, usePermissions } from "@/lib/auth";
-import { ErrorState, ForbiddenState } from "@/components/States/States";
 import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useTemplateLists } from "./templateLists";
 import P from "./templateListMessages.json";
@@ -36,7 +26,6 @@ import {
 import { parameterError } from "../parameters";
 import { nextMemberKey, removeMember, renameMember } from "../groupGraph";
 import { GroupDiagram } from "../sections/GroupDiagram";
-import { useConfirm } from "@/components/Overlay/Confirm";
 import { isApiError } from "@/lib/request/errors";
 import { blocked, containsCustom } from "../legacySteps/model";
 import W from "../legacySteps/messages.json";
@@ -50,6 +39,7 @@ import { deployHref, hasCommon, hasRevision, product, useAppId, useIntent, valid
 import V from "../versions/messages.json";
 import L from "../groupText.json";
 import s from "../apps.module.css";
+import { DataTable, ErrorState, Field, FileButton, ForbiddenState, FormDrawer, FormModal, Mono, NameLink, Notice, Panel, Person, RowActions, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const T = msg.apps.templates;
 
@@ -134,7 +124,9 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
   const canWrite = !perms.error && perms.has("deploy.template:write");
   const canExec = !perms.error && perms.has("deploy.stack:execute");
   const { templates, groups, list, search, pagination, denied, limited } = useTemplateLists(env, current?.appId, tab === "basic", canWrite);
-  const fileRef = useRef<HTMLInputElement>(null);
+  // 读文件期间切换页签、环境或离开页面，丢弃这次导入
+  const importing = useRef(0);
+  useEffect(() => () => { importing.current++; }, [tab, env]);
 
   const [exportTarget, setExportTarget] = useState<DeployTemplate>();
   const [saveAsTarget, setSaveAsTarget] = useState<DeployTemplate | null>(null);
@@ -218,10 +210,10 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
   const handleImportFile = async (file: File | undefined) => {
     if (!canWrite || !file || doImport.isPending) return;
     doImport.reset();
+    const seq = ++importing.current;
     try {
-      const input = fileRef.current;
       const text = await file.text();
-      if (!input || fileRef.current !== input || !input.isConnected) return;
+      if (seq !== importing.current) return;
       // 兼容旧 amName / declaredVars / stepParams。导入原始字段，由后端统一校验和规范化。
       const parsed = JSON.parse(text);
       const tpl = parsed?.template ?? parsed;
@@ -232,8 +224,6 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
       doImport.mutate(tpl);
     } catch {
       void message.error(T.importInvalid);
-    } finally {
-      if (fileRef.current) fileRef.current.value = "";
     }
   };
 
@@ -248,13 +238,13 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
       title: T.cols.name,
       render: (_, r) => <NameLink to={envHref(env, `apps/templates/${enc(r.id)}/edit`)}>{r.name}</NameLink>,
     },
-    { key: "ver", title: V.current + T.cols.version, width: 100, priority: 1, render: (_, r) => <Mono>{r.version || msg.common.empty}</Mono> },
+    { key: "ver", title: V.current + T.cols.version, width: 100, render: (_, r) => <Mono>{r.version || msg.common.empty}</Mono> },
     {
       key: "visibilityScope",
       title: <Tooltip trigger={["hover", "focus"]} title={S.environment + " · " + S.description}>
         <span tabIndex={0}>{S.title}</span>
       </Tooltip>,
-      width: 100, priority: 1,
+      width: 100, 
       render: (_, row) => visibility(env, current?.appId, row),
     },
     {
@@ -263,16 +253,16 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
       width: 140,
       render: (_, r) => <Tag>{r.readOnly || r.sourceVersionId ? T.sourceVersion : T.sourceLocal}</Tag>,
     },
-    { key: "steps", title: T.cols.steps, width: 80, priority: 1, align: "right", render: (_, r) => String(r.steps?.length ?? 0) },
+    { key: "steps", title: T.cols.steps, width: 80, align: "right", render: (_, r) => String(r.steps?.length ?? 0) },
     {
       key: "deployCount", title: <span title={D.scope}>{V.count}</span>,
-      align: "right", width: 100, priority: 1,
+      align: "right", width: 100, 
       render: (_, row) => currentDeployCount(env, row),
     },
     { key: "params", title: T.cols.params, width: 88, align: "right", render: (_, r) => String(r.parameters?.length ?? 0) },
-    { key: "updatedByName", title: U.title, width: 120, priority: 1,
+    { key: "updatedByName", title: U.title, width: 120, 
       render: (_, row) => currentUpdater(env, row) },
-    { key: "upd", title: T.cols.updatedAt, width: TIME_WIDTH, keepWidth: true, priority: 1, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "upd", title: T.cols.updatedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
       title: T.cols.actions,
@@ -311,11 +301,11 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
   const newMember = (key: string) => ({ key, templateId: initial?.id ?? "", label: initial?.name, dependsOn: [] });
   const groupCols: Column<RunGroup>[] = [
     { key: "name", title: T.groupCols.name, render: (_, r) => (
-      <button type="button" className="hi-link" onClick={() => setDetailId(r.id)}>{r.name}</button>
+      <NameLink onClick={() => setDetailId(r.id)}>{r.name}</NameLink>
     ) },
     { key: "cnt", title: T.groupCols.members, width: 100, align: "right", render: (_, r) => String(r.members?.length ?? 0) },
     { key: "desc", title: T.groupCols.description, dataIndex: "description", ellipsis: true, render: (v) => (v ? String(v) : msg.common.empty) },
-    { key: "upd", title: T.groupCols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "upd", title: T.groupCols.updatedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
       title: T.groupCols.actions,
@@ -363,49 +353,40 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
   };
 
   return (
-    <Card fill>
-      <CardTabs
-        label={T.tabs.basic}
-        active={tab}
-        items={[
+    <Panel
+      padding="none"
+      tabs={{ active: tab, items: [
           { key: "basic", label: T.tabs.basic, to: envHref(env, "apps/templates"), count: denied ? undefined : templates.data?.tabTotal },
           { key: "run-groups", label: T.tabs.runGroups, to: envHref(env, "apps/templates/run-groups"), count: denied ? undefined : groups.data?.tabTotal },
-        ]}
-      />
-
+        ] }}
+    >
       {tab === "basic" ? (
         <>
-          {canWrite && <input
-            ref={fileRef}
-            type="file"
-            accept=".json,application/json"
-            className={s.hiddenInput}
-            onChange={(e) => void handleImportFile(e.target.files?.[0])}
-          />}
-          <Toolbar
-            search={{ ...search, placeholder: T.search }}
-            filtered={list.filtered}
-            onReset={list.reset}
-            updatedAt={templates.query.dataUpdatedAt}
-            onRefresh={() => void templates.query.refetch()}
-            refreshing={templates.query.isFetching}
-            actions={
-              canWrite ? (
-                <HStack>
-                  <Button icon={<Upload size={15} />} loading={doImport.isPending} onClick={() => fileRef.current?.click()}>
-                    {T.import}
-                  </Button>
+          <TemplateBatchTable
+            toolbar={{
+              search: { ...search, placeholder: T.search },
+              filtered: list.filtered,
+              onReset: list.reset,
+              updatedAt: templates.query.dataUpdatedAt,
+              onRefresh: () => void templates.query.refetch(),
+              refreshing: templates.query.isFetching,
+              actions: canWrite ? (
+                <Flex gap={8} wrap align="center">
+                  <FileButton icon={<Upload size={15} />} loading={doImport.isPending} accept=".json,application/json"
+                    onPick={f => void handleImportFile(f)}>{T.import}</FileButton>
                   <Button type="primary" icon={<Plus size={15} />} onClick={() => navigate(envHref(env, "apps/templates/new"))}>
                     {T.add}
                   </Button>
-                </HStack>
-              ) : undefined
-            }
-          />
-          {canWrite && !!doImport.error && <Notice type="error" action={<Button size="small"
-            onClick={() => doImport.reset()}>{msg.common.close}</Button>}>{parameterError(doImport.error)}</Notice>}
-          {rangeHint}
-          <TemplateBatchTable
+                </Flex>
+              ) : undefined,
+            }}
+            id="apps.templates"
+            variant="bare"
+            notice={(canWrite && !!doImport.error) || rangeHint ? <>
+              {canWrite && !!doImport.error && <Notice type="error" action={<Button size="small"
+                onClick={() => doImport.reset()}>{msg.common.close}</Button>}>{parameterError(doImport.error)}</Notice>}
+              {rangeHint}
+            </> : undefined}
             key={JSON.stringify([list.q, list.page, list.pageSize, canExport, templates.query.dataUpdatedAt])}
             {...pagination}
             env={env}
@@ -420,15 +401,16 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
         </>
       ) : (
         <>
-          <Toolbar
-            search={{ ...search, placeholder: T.searchGroup }}
-            filtered={list.filtered}
-            onReset={list.reset}
-            updatedAt={groups.query.dataUpdatedAt}
-            onRefresh={() => void groups.query.refetch()}
-            refreshing={groups.query.isFetching}
-            actions={
-              canWrite ? (
+          <DataTable<RunGroup>
+            id="apps.runGroups"
+            toolbar={{
+              search: { ...search, placeholder: T.searchGroup },
+              filtered: list.filtered,
+              onReset: list.reset,
+              updatedAt: groups.query.dataUpdatedAt,
+              onRefresh: () => void groups.query.refetch(),
+              refreshing: groups.query.isFetching,
+              actions: canWrite ? (
                 <Button
                   type="primary"
                   icon={<Plus size={15} />}
@@ -443,11 +425,9 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
                 >
                   {T.addGroup}
                 </Button>
-              ) : undefined
-            }
-          />
-          {rangeHint}
-          <DataTable<RunGroup>
+              ) : undefined,
+            }}
+            notice={rangeHint} variant="bare"
             key={JSON.stringify([list.q, list.page, list.pageSize])}
             {...pagination}
             columns={groupCols}
@@ -459,11 +439,9 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
           />
         </>
       )}
-
       {tab === "basic" && canExport && exportTarget && templates.data?.items.includes(exportTarget) && (
         <TemplateExportDialog key={exportTarget.id} env={env} template={exportTarget} onClose={() => setExportTarget(undefined)} />
       )}
-
       <FormModal
         open={canWrite && saveAsTarget !== null}
         title={saveAsTarget ? T.saveAsTitle(saveAsTarget.name) : ""}
@@ -488,7 +466,6 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
           </Form.Item>
         </Form>
       </FormModal>
-
       <FormDrawer open={!!detail} title={detail?.name || L.title} readOnly size={720}
         onClose={() => setDetailId(undefined)} onSubmit={() => setDetailId(undefined)}>
         {detail && <StoredGroup key={detail.id} env={env} members={detail.members ?? []} />}
@@ -502,17 +479,17 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
         onClose={() => setRgOpen(false)}
         onSubmit={() => void submitGroup()}
       >
-        <VStack gap={16}>
+        <Flex vertical gap={16}>
           <Notice>{V.groupRule}</Notice>
           <Field label={T.groupName} required error={rgTried && !rgName.trim() ? msg.common.fieldRequired(T.groupName) : undefined}>
             <Input value={rgName} status={rgTried && !rgName.trim() ? "error" : undefined} onChange={(e) => setRgName(e.target.value)} />
           </Field>
-          <VStack gap={4}>
-            <Label optional>{T.groupDesc}</Label>
+          <Field label={T.groupDesc}>
+            
             <Input.TextArea rows={2} value={rgDesc} onChange={(e) => setRgDesc(e.target.value)} />
-          </VStack>
-          <HStack justify="between">
-            <Label required>{T.groupMembers}</Label>
+          </Field>
+          <Flex gap={8} wrap align="center" justify="space-between">
+            <Typography.Text strong>{T.groupMembers}</Typography.Text>
             <Button
               size="small"
               icon={<Plus size={14} />}
@@ -522,10 +499,10 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
             >
               {T.groupAddMember}
             </Button>
-          </HStack>
+          </Flex>
           {rgMembers.map((mem, idx) => (
             <div key={idx} ref={el => { memberRows.current[idx] = el; }} className={s.box}>
-              <HStack justify="between">
+              <Flex gap={8} wrap align="center" justify="space-between">
                 <Input
                   className={s.selectShort}
                   value={mem.key}
@@ -544,7 +521,7 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
                   aria-label={msg.common.remove}
                   onClick={() => setRgMembers((prev) => removeMember(prev, idx))}
                 />
-              </HStack>
+              </Flex>
               {isApiError(doCreateGroup.error) && doCreateGroup.error.fieldErrors.filter(f => f.field.startsWith("members[" + idx + "]"))
                 .map(f => <Notice type="error" key={f.field}>{f.message}</Notice>)}
               <Select
@@ -562,9 +539,8 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
             row?.scrollIntoView({ block: "nearest" });
             row?.querySelector("input")?.focus({ preventScroll: true });
           }} />}
-        </VStack>
+        </Flex>
       </FormDrawer>
-
       <FormModal
         open={canExec && execTarget !== null}
         readOnly={groupLocked}
@@ -596,6 +572,6 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
           </Form.Item>
         </Form>
       </FormModal>
-    </Card>
+    </Panel>
   );
 }

@@ -1,10 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "react-router";
-import { Button, Select } from "antd";
-import { Field, Grid, HStack, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { FormModal } from "@/components/Overlay/Forms";
+import { Button, Select, Flex, Row, Col } from "antd";
 import { msg } from "@/i18n";
 import { appsKeys, type StepInputField, type StepTypeDescriptor } from "../api";
 import { fieldError, text, type Config, type Issue } from "../stepInputs";
@@ -13,6 +10,7 @@ import { currentScope, useManifestScope } from "./access";
 import { failure, readCatalog, type Service, type Revision } from "./catalog";
 import M from "../stepMessages.json";
 import L from "./messages.json";
+import { Field, FormModal, Notice } from "@/foundation";
 
 type Props = {
   env: string; config: Config; fields: StepInputField[]; issues: Issue[];
@@ -34,24 +32,24 @@ export function ManifestChoice({ env, config, fields, issues, readOnly, update }
     !scope ? L.denied : undefined);
   const service = text(config.serviceName);
   const id = text(config.manifestRevisionId);
-  return <VStack gap={8} role="group" aria-label={L.choose}>
-    <Grid cols={2}>
-      <div data-field="serviceName"><Field label={M.serviceName} required error={fieldError(issues, "serviceName")}>
+  return <Flex vertical gap={8} role="group" aria-label={L.choose}>
+    <Row gutter={[24, 16]}>
+      <Col xs={24} lg={12}><div data-field="serviceName"><Field label={M.serviceName} required error={fieldError(issues, "serviceName")}>
         <span>{service || L.none}</span>
-      </Field></div>
-      <div data-field="manifestRevisionId"><Field label={M.manifestRevisionId} required error={fieldError(issues, "manifestRevisionId")}>
+      </Field></div></Col>
+      <Col xs={24} lg={12}><div data-field="manifestRevisionId"><Field label={M.manifestRevisionId} required error={fieldError(issues, "manifestRevisionId")}>
         <span>{id || L.none}</span>
-      </Field></div>
-    </Grid>
+      </Field></div></Col>
+    </Row>
     {!readOnly && reason && <Notice type="warning">{reason}</Notice>}
-    <HStack>
+    <Flex gap={8} wrap align="center">
       {!readOnly && !reason && scope &&
         <Picker key={JSON.stringify([location.key, scope, service, id])} env={env} scope={scope} service={service} id={id}
           apply={(serviceName, manifestRevisionId) => update({ ...config, serviceName, manifestRevisionId })} />}
       {!wrongEnv && !unavailable && complete && !types.error && type?.available !== false && service && id &&
         <RenderPreview env={env} service={service} revisionId={id} namespace={text(config.namespace)} />}
-    </HStack>
-  </VStack>;
+    </Flex>
+  </Flex>;
 }
 
 function Picker({ env, scope, service, id, apply }: {
@@ -115,10 +113,10 @@ function Picker({ env, scope, service, id, apply }: {
   };
   const missing = !selected && chosen?.name === service && id && !items.some(r => r.id === id);
   return <>
-    <HStack><Button size="small" onClick={() => void load()}>{L.choose}</Button></HStack>
+    <Flex gap={8} wrap align="center"><Button size="small" onClick={() => void load()}>{L.choose}</Button></Flex>
     {open && <FormModal open title={L.choose} onClose={close} submitText={L.confirm} onSubmit={confirm}
       error={error || (tried && !busy && !selected ? L.required : undefined)}>
-      <VStack>
+      <Flex vertical gap={16}>
         <Field label={M.serviceName} required>
           <Select aria-label={M.serviceName} placeholder={L.service} showSearch={{ optionFilterProp: "label" }}
             loading={busy && !chosen} value={chosen?.name} options={options.map(s => ({ label: s.name, value: s.name }))}
@@ -133,7 +131,7 @@ function Picker({ env, scope, service, id, apply }: {
         </Field>
         {chosen && !busy && !error && (missing ? <Notice type="warning">{L.missing}</Notice> :
           !chosen.active && !selected && <Notice>{L.noActive}</Notice>)}
-      </VStack>
+      </Flex>
     </FormModal>}
   </>;
 }

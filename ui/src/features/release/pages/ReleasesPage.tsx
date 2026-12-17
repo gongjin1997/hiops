@@ -1,19 +1,11 @@
 // 发布记录（DESIGN.md 7.12，P1）：应用发布列表、受控发布发起抽屉（含并发下载/安装限流与生产二次确认）、终止/重试/回滚。
 import { useLayoutEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { Button, Form, Input, InputNumber, Select } from "antd";
+import { Button, Form, Input, InputNumber, Select, Tag, Row, Col } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
-import { Card } from "@/components/Card/Card";
-import { DataTable, NameLink, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { CopyText, Mono, Time } from "@/components/Display/Display";
 import { EnvironmentCandidate } from "@/components/EnvironmentCandidate/EnvironmentCandidate";
 import { useCandidateCheck, type Selection } from "@/components/EnvironmentCandidate/api";
-import { Grid } from "@/components/Layout/Layout";
-import { ConfirmProvider, useConfirm } from "@/components/Overlay/Confirm";
-import { FormDrawer } from "@/components/Overlay/Forms";
-import { StatusDot, Tag } from "@/components/Status/Status";
-import { SearchInput, Toolbar } from "@/components/Toolbar/Toolbar";
 import { usePermissions } from "@/lib/auth";
 import { envApi, envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useCursorPager, useListState, type ListStateApi } from "@/lib/list";
@@ -27,9 +19,6 @@ import {
 } from "../api";
 import { releaseStatusTone } from "../util";
 
-import { CardTabs } from "@/components/Tabs/Tabs";
-import { Notice } from "@/components/Notice/Notice";
-import { ForbiddenState } from "@/components/States/States";
 import { useAccess, type Access } from "../catalog/access";
 import { Artifacts, Upload } from "../catalog/Artifacts";
 import { Configs } from "../catalog/Configs";
@@ -39,6 +28,7 @@ import L from "../catalog/messages.json";
 import { NodePicker } from "../nodeSelection/Picker";
 import T from "../nodeSelection/text.json";
 import { useRecords } from "../records/read";
+import { ConfirmProvider, CopyText, DataTable, ForbiddenState, FormDrawer, Mono, NameLink, Notice, Panel, RowActions, SearchInput, StatusDot, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const R = msg.release.releases;
 const ST = msg.release.status;
@@ -68,12 +58,14 @@ export function ReleasesPage() {
     ...(s.config ? [{ key: "configs", label: L.configs, to: "?tab=configs" }] : []),
   ];
   return <ConfirmProvider key={s.key + active}>
-    <Card fill>
-      <CardTabs label={L.title} items={tabs} active={active} />
+    <Panel
+      padding="none"
+      tabs={{ items: tabs, active }}
+    >
       {active === "records" ? <EnvironmentReleases s={s} list={list} key={JSON.stringify([list.q, list.filters])} /> :
         active === "artifacts" && s.artifact ? <Artifacts s={s} /> :
         active === "configs" && s.config ? <Configs s={s} /> : <ForbiddenState />}
-    </Card>
+    </Panel>
   </ConfirmProvider>;
 }
 
@@ -226,7 +218,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
       width: 112,
       render: (_, r) => <StatusDot tone={releaseStatusTone(r.status)}>{ST[r.status] ?? r.status}</StatusDot>,
     },
-    { key: "at", title: R.cols.createdAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.createdAt} /> },
+    { key: "at", title: R.cols.createdAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },
     {
       key: "ops",
       title: R.cols.actions,
@@ -293,28 +285,30 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
 
   return (
     <>
-      <Toolbar
-        search={{ value: list.q, onChange: list.setQ, placeholder: L.nameSearch, width: 170 }}
-        moreFilters={<>
-          <SearchInput width={140} value={list.filters.application ?? ""} placeholder={L.appFilter} onChange={v => list.setFilter("application", v.trim())} />
-          <SearchInput width={140} value={list.filters.environment ?? ""} placeholder={L.targetFilter} onChange={v => list.setFilter("environment", v.trim())} />
-        </>}
-        filters={[
-          {
-            key: "status",
-            label: R.cols.status,
-            value: list.filters.status,
-            onChange: (v) => list.setFilter("status", v),
-            options: ["queued", "running", "succeeded", "failed", "cancelled"].map((v) => ({ value: v, label: ST[v] })),
-          },
-        ]}
-        filtered={list.filtered}
-        onReset={list.reset}
-        updatedAt={query.dataUpdatedAt}
-        onRefresh={() => void query.refetch()}
-        refreshing={query.isFetching}
-        actions={
-          s.create ? (
+      <DataTable<ReleaseRecord>
+        id="release.releases"
+        variant="bare"
+        toolbar={{
+          search: { value: list.q, onChange: list.setQ, placeholder: L.nameSearch, width: 170 },
+          moreFilters: <>
+            <SearchInput width={140} value={list.filters.application ?? ""} placeholder={L.appFilter} onChange={v => list.setFilter("application", v.trim())} />
+            <SearchInput width={140} value={list.filters.environment ?? ""} placeholder={L.targetFilter} onChange={v => list.setFilter("environment", v.trim())} />
+          </>,
+          filters: [
+            {
+              key: "status",
+              label: R.cols.status,
+              value: list.filters.status,
+              onChange: (v) => list.setFilter("status", v),
+              options: ["queued", "running", "succeeded", "failed", "cancelled"].map((v) => ({ value: v, label: ST[v] })),
+            },
+          ],
+          filtered: list.filtered,
+          onReset: list.reset,
+          updatedAt: query.dataUpdatedAt,
+          onRefresh: () => void query.refetch(),
+          refreshing: query.isFetching,
+          actions: s.create ? (
             <Button
               type="primary"
               icon={<Plus size={15} />}
@@ -329,13 +323,15 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
             >
               {R.create}
             </Button>
-          ) : undefined
+          ) : undefined,
+        }}
+        notice={
+          <>
+            {canExec && !s.create && <Notice>{L.access}</Notice>}
+            {list.before && (query.isError || (!query.isFetching && !rows.length)) &&
+              <Button onClick={() => list.setBefore(undefined)}>{L.first}</Button>}
+          </>
         }
-      />
-      {canExec && !s.create && <Notice>{L.access}</Notice>}
-      {list.before && (query.isError || (!query.isFetching && !rows.length)) &&
-        <Button onClick={() => list.setBefore(undefined)}>{L.first}</Button>}
-      <DataTable<ReleaseRecord>
         cursor={pager}
         columns={cols}
         data={rows}
@@ -376,10 +372,10 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
           <Form.Item name="name" label={R.name} rules={[{ required: true, whitespace: true }]}>
             <Input />
           </Form.Item>
-          <Grid cols={2}>
-            <EnvironmentCandidate env={env} field="application" />
-            <EnvironmentCandidate env={env} field="environment" />
-          </Grid>
+          <Row gutter={[24, 16]}>
+            <Col xs={24} lg={12}><EnvironmentCandidate env={env} field="application" /></Col>
+            <Col xs={24} lg={12}><EnvironmentCandidate env={env} field="environment" /></Col>
+          </Row>
           <Form.Item name="artifactId" label={R.artifact}
             extra={s.upload && <Button type="link" disabled={submitRelease.isPending || catalog.failed} onClick={() => setUpload(true)}>{L.upload}</Button>} rules={[{ required: true }]}>
             <Select
@@ -389,8 +385,8 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
               options={(artifacts.error ? [] : artifacts.data ?? []).map((a) => ({ value: a.id, label: [a.name, a.version, formatName(a.packageFormat)].filter(Boolean).join(" · ") }))}
             />
           </Form.Item>
-          <Grid cols={2}>
-            <Form.Item name="configId" label={R.config} rules={[{ required: true }]}>
+          <Row gutter={[24, 16]}>
+            <Col xs={24} lg={12}><Form.Item name="configId" label={R.config} rules={[{ required: true }]}>
               <Select
                 showSearch
                 optionFilterProp="label"
@@ -398,8 +394,8 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
                 disabled={!pickedTarget || !pickedApplication || submitRelease.isPending || catalog.c.isFetching}
                 options={catalog.visible.map((c) => ({ value: c.id, label: [c.name, ownerLabel(c)].join(" · ") }))}
               />
-            </Form.Item>
-            <Form.Item name="configVersionId" label={R.configVersion} rules={[{ required: true }]}>
+            </Form.Item></Col>
+            <Col xs={24} lg={12}><Form.Item name="configVersionId" label={R.configVersion} rules={[{ required: true }]}>
               <Select
                 disabled={!catalog.chosen || configVersions.isFetching || configVersions.isError || submitRelease.isPending}
                 // 历史接口的 id 是配置文件标识，发布需要该行的修订标识。
@@ -408,8 +404,8 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
                   label: `v${cv.version}`,
                 }))}
               />
-            </Form.Item>
-          </Grid>
+            </Form.Item></Col>
+          </Row>
           <Form.Item name="nodeIds" label={R.nodes} rules={[{ required: true, type: "array", min: 1, max: 100, message: T.limit }]}
             extra={<>
               <Button type="link" disabled={!canPick || submitRelease.isPending} onClick={() => setChooser(true)}>{T.choose}</Button>
@@ -426,14 +422,14 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
               options={(outdated || nodes.error || nodes.isFetching ? [] : nodes.data ?? []).map((n) => ({ value: n.id, label: `${n.name} (${n.address} · ${n.environment})` }))}
             />
           </Form.Item>
-          <Grid cols={2}>
-            <Form.Item name="maxConcurrentDownloads" label={R.maxDownloads}>
+          <Row gutter={[24, 16]}>
+            <Col xs={24} lg={12}><Form.Item name="maxConcurrentDownloads" label={R.maxDownloads}>
               <InputNumber min={1} max={100} />
-            </Form.Item>
-            <Form.Item name="maxConcurrentInstalls" label={R.maxInstalls}>
+            </Form.Item></Col>
+            <Col xs={24} lg={12}><Form.Item name="maxConcurrentInstalls" label={R.maxInstalls}>
               <InputNumber min={1} max={100} />
-            </Form.Item>
-          </Grid>
+            </Form.Item></Col>
+          </Row>
         </Form>
       </FormDrawer>
       {upload && <Upload s={s} close={() => setUpload(false)} choose={id => form.setFieldsValue({ artifactId: id, nodeIds: [] })} />}

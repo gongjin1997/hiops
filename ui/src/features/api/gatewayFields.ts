@@ -1,11 +1,11 @@
 import type { FormInstance } from "antd";
-import { internalError } from "@/components/Notice/RequestError";
 import { msg } from "@/i18n";
 import { isApiError } from "@/lib/request/errors";
 import type { GatewayParameter } from "./api";
 import T from "./tags/messages.json";
 import { TagReadError } from "./tags/value";
 import M from "./gatewayMessages.json";
+import { internalError } from "@/foundation";
 
 // 提交和错误定位共用过滤条件。保留草稿中的空行，响应下标只计算真正发出的行。
 export function ruleRows(parameters: GatewayParameter[] = []) {

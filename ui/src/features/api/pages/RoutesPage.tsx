@@ -1,16 +1,8 @@
 // 接口路由与上游服务（DESIGN.md 7.10，P1）：两页签“路由”“上游服务”；上游写操作需 gateway.upstream:write 且修改/删除走 L2 确认。
 import { useMemo, useState } from "react";
-import { Button, Form, Input, InputNumber, Select, Switch } from "antd";
+import { Button, Form, Input, InputNumber, Select, Switch, Tag } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
-import { PageCard } from "@/components/Card/Card";
-import { CardTabs } from "@/components/Tabs/Tabs";
-import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { Mono, Time } from "@/components/Display/Display";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { FormDrawer } from "@/components/Overlay/Forms";
-import { StatusDot, Tag } from "@/components/Status/Status";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { usePermissions } from "@/lib/auth";
 import { envHref, normalizeEnvClass, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
@@ -27,6 +19,7 @@ import {
   type GatewayUpstreamInput,
 } from "../api";
 import s from "../api.module.css";
+import { DataTable, FormDrawer, Mono, Panel, RowActions, StatusDot, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const A = msg.api;
 const RT = A.routes;
@@ -35,17 +28,15 @@ export function RoutesPage({ tab }: { tab: "routers" | "upstreams" }) {
   const env = useRequiredEnvId();
   const base = envHref(env, "api/routes");
   return (
-    <PageCard>
-      <CardTabs
-        label={msg.shell.nav["api.routes"]}
-        active={tab}
-        items={[
+    <Panel
+      padding="none"
+      tabs={{ active: tab, items: [
           { key: "routers", label: RT.tabs.routers, to: `${base}/routers` },
           { key: "upstreams", label: RT.tabs.upstreams, to: `${base}/upstreams` },
-        ]}
-      />
+        ] }}
+    >
       {tab === "routers" ? <RoutersTab key={env} env={env} /> : <UpstreamsTab key={env} env={env} />}
-    </PageCard>
+    </Panel>
   );
 }
 
@@ -72,11 +63,11 @@ function RoutersTab({ env }: { env: string }) {
 
   const columns: Column<GatewayRouter>[] = [
     { key: "name", title: RT.routers.cols.name, render: (_, r) => <span className={s.strong}>{r.name}</span> },
-    { key: "urlType", title: RT.routers.cols.urlType, width: 100, render: (_, r) => <Tag outline><Mono>{r.urlType}</Mono></Tag> },
+    { key: "urlType", title: RT.routers.cols.urlType, width: 100, render: (_, r) => <Tag variant="outlined"><Mono>{r.urlType}</Mono></Tag> },
     { key: "domain", title: RT.routers.cols.domain, render: (_, r) => <Mono>{r.domainName}</Mono> },
     { key: "isDefault", title: RT.routers.cols.isDefault, width: 96, render: (_, r) => (r.isDefault ? <Tag>{A.common.yes}</Tag> : msg.common.empty) },
     { key: "status", title: RT.routers.cols.status, width: 96, render: (_, r) => <StatusDot tone={r.enabled ? "success" : "neutral"}>{r.enabled ? A.common.enabled : A.common.disabled}</StatusDot> },
-    { key: "updatedAt", title: RT.routers.cols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "updatedAt", title: RT.routers.cols.updatedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
     ...(canWrite
       ? [{
         key: "ops",
@@ -108,16 +99,18 @@ function RoutersTab({ env }: { env: string }) {
 
   return (
     <>
-      <Toolbar
-        search={{ value: list.q, onChange: list.setQ, placeholder: RT.routers.search }}
-        filtered={list.filtered}
-        onReset={list.reset}
-        updatedAt={routers.dataUpdatedAt}
-        onRefresh={() => void routers.refetch()}
-        refreshing={routers.isFetching}
-        actions={canWrite && <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setDrawer({})}>{RT.routers.create}</Button>}
-      />
       <DataTable<GatewayRouter>
+        id="api.routes"
+        variant="bare"
+        toolbar={{
+          search: { value: list.q, onChange: list.setQ, placeholder: RT.routers.search },
+          filtered: list.filtered,
+          onReset: list.reset,
+          updatedAt: routers.dataUpdatedAt,
+          onRefresh: () => void routers.refetch(),
+          refreshing: routers.isFetching,
+          actions: canWrite && <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setDrawer({})}>{RT.routers.create}</Button>,
+        }}
         columns={columns}
         rowKey={(r) => r.id}
         data={routers.data ? rows.slice((list.page - 1) * list.pageSize, list.page * list.pageSize) : undefined}
@@ -225,16 +218,18 @@ function UpstreamsTab({ env }: { env: string }) {
 
   return (
     <>
-      <Toolbar
-        search={{ value: list.q, onChange: list.setQ, placeholder: RT.upstreams.search }}
-        filtered={list.filtered}
-        onReset={list.reset}
-        updatedAt={upstreams.dataUpdatedAt}
-        onRefresh={() => void upstreams.refetch()}
-        refreshing={upstreams.isFetching}
-        actions={canWrite && <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setDrawer({})}>{RT.upstreams.create}</Button>}
-      />
       <DataTable<GatewayUpstream>
+        id="api.upstreams"
+        variant="bare"
+        toolbar={{
+          search: { value: list.q, onChange: list.setQ, placeholder: RT.upstreams.search },
+          filtered: list.filtered,
+          onReset: list.reset,
+          updatedAt: upstreams.dataUpdatedAt,
+          onRefresh: () => void upstreams.refetch(),
+          refreshing: upstreams.isFetching,
+          actions: canWrite && <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setDrawer({})}>{RT.upstreams.create}</Button>,
+        }}
         columns={columns}
         rowKey={(r) => r.id}
         data={upstreams.data ? rows.slice((list.page - 1) * list.pageSize, list.page * list.pageSize) : undefined}

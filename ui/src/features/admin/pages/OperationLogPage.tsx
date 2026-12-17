@@ -1,20 +1,12 @@
 // 操作日志（DESIGN.md 7.10，P1）：全平台的系统操作日志、登录与账号事件；敏感字段已脱敏；游标翻页；只对平台管理员显示。
 import { useMemo, useState } from "react";
 import { msg } from "@/i18n";
-import { PageCard } from "@/components/Card/Card";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
-import { TimeRangeFilter } from "@/components/Toolbar/TimeRange";
-import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { StatusDot, StatusTag } from "@/components/Status/Status";
-import { Mono, Time, CopyText, Person } from "@/components/Display/Display";
-import { Descriptions } from "@/components/Info/Info";
-import { FormDrawer } from "@/components/Overlay/Forms";
 import { CodeViewer } from "@/components/Code/Code";
-import { Notice } from "@/components/Notice/Notice";
-import { SectionTitle, VStack } from "@/components/Layout/Layout";
 import { useCursorPager, useListState } from "@/lib/list";
 import type { Tone } from "@/lib/status";
 import { useOperationLogs, type AuditEntry } from "../api";
+import { CopyText, DataTable, DescriptionList, FormDrawer, Mono, Notice, Person, RowActions, SectionTitle, StatusDot, StatusTag, Time, TIME_WIDTH, type Column } from "@/foundation";
+import { Flex } from "antd";
 
 const T = msg.admin.opLog;
 
@@ -51,29 +43,9 @@ export function OperationLogPage() {
   );
 
   return (
-    <PageCard>
-      <Toolbar
-        search={{ value: list.q, onChange: list.setQ, placeholder: T.search }}
-        filters={[
-          {
-            key: "outcome", label: T.outcome, value: list.filters.outcome, onChange: (v) => list.setFilter("outcome", v),
-            options: Object.entries(T.outcomes).map(([value, label]) => ({ value, label })),
-          },
-        ]}
-        filtered={list.filtered}
-        onReset={list.reset}
-        updatedAt={logs.dataUpdatedAt}
-        onRefresh={() => void logs.refetch()}
-        refreshing={logs.isFetching}
-      >
-        <TimeRangeFilter
-          range={list.filters.range}
-          from={list.filters.from}
-          to={list.filters.to}
-          onChange={(v) => { list.setFilter("range", v.range); list.setFilter("from", v.from); list.setFilter("to", v.to); }}
-        />
-      </Toolbar>
+    <>
       <DataTable<AuditEntry>
+        id="admin.operationLog"
         columns={columns}
         rowKey={(r) => String(r.id)}
         data={logs.data?.items}
@@ -82,11 +54,25 @@ export function OperationLogPage() {
         empty={{ title: T.emptyTitle, description: T.emptyDesc }}
         noMatch={list.filtered && { title: T.noMatch, onClear: list.reset }}
         ariaLabel={msg.shell.nav["admin.operationLog"]}
+        toolbar={{
+          search: { value: list.q, onChange: list.setQ, placeholder: T.search },
+          filters: [
+            {
+              key: "outcome", label: T.outcome, value: list.filters.outcome, onChange: (v) => list.setFilter("outcome", v),
+              options: Object.entries(T.outcomes).map(([value, label]) => ({ value, label })),
+            },
+          ],
+          filtered: list.filtered,
+          onReset: list.reset,
+          updatedAt: logs.dataUpdatedAt,
+          onRefresh: () => void logs.refetch(),
+          refreshing: logs.isFetching,
+        }}
       />
       <FormDrawer open={!!open} title={open ? T.drawerTitle(open.action) : ""} onClose={() => setOpen(null)} onSubmit={() => setOpen(null)} readOnly>
         {open && (
-          <VStack gap={24}>
-            <Descriptions
+          <Flex vertical gap={24}>
+            <DescriptionList
               columns={2}
               items={[
                 { label: T.cols.time, value: <Time value={open.occurredAt} /> },
@@ -99,14 +85,14 @@ export function OperationLogPage() {
                 { label: T.sign, value: <StatusTag tone={signTone(open.verificationStatus)}>{T.signStatus[open.verificationStatus] ?? open.verificationStatus}</StatusTag> },
               ]}
             />
-            <VStack gap={12}>
+            <Flex vertical gap={12}>
               <SectionTitle>{T.data}</SectionTitle>
               <Notice type="info">{T.redactedNote}</Notice>
               <CodeViewer value={JSON.stringify(open.detail ?? {}, null, 2)} language="json" ariaLabel={T.data} minHeight={160} />
-            </VStack>
-          </VStack>
+            </Flex>
+          </Flex>
         )}
       </FormDrawer>
-    </PageCard>
+    </>
   );
 }

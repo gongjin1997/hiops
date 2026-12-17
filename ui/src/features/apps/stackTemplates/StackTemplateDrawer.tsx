@@ -1,12 +1,5 @@
 import { useState } from "react";
-import { Button } from "antd";
-import { DataTable, TIME_WIDTH, type Column } from "@/components/DataTable/DataTable";
-import { Mono, Time } from "@/components/Display/Display";
-import { HStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { FormDrawer } from "@/components/Overlay/Forms";
-import { ErrorState } from "@/components/States/States";
-import { RefreshButton, SearchInput } from "@/components/Toolbar/Toolbar";
+import { Button, Flex } from "antd";
 import { msg } from "@/i18n";
 import type { DeployTemplate } from "../api";
 import { VersionSelect } from "../versions/VersionControls";
@@ -15,6 +8,7 @@ import L from "../versions/messages.json";
 import { inScope, useStackTemplates, type StackChoice } from "./requests";
 import M from "./messages.json";
 import s from "./stackTemplates.module.css";
+import { DataTable, ErrorState, FormDrawer, Mono, Notice, RefreshButton, SearchInput, TIME_WIDTH, Time, type Column } from "@/foundation";
 
 const T = msg.apps.templates;
 type Props = {
@@ -61,9 +55,9 @@ export function StackTemplateDrawer({ env, id, version, manual, bound, close, ap
   };
   const columns: Column<DeployTemplate>[] = [
     { key: "name", title: T.cols.name, render: (_, t) => <span title={t.name}>{t.name}</span> },
-    { key: "version", title: M.current, width: 128, priority: 1, render: (_, t) => <Mono>{t.version}</Mono> },
+    { key: "version", title: M.current, width: 128, render: (_, t) => <Mono>{t.version}</Mono> },
     { key: "steps", title: T.cols.steps, width: 82, align: "right", render: (_, t) => t.steps?.length ?? M.unknown },
-    { key: "time", title: T.cols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, t) => <Time value={t.updatedAt} /> },
+    { key: "time", title: T.cols.updatedAt, width: TIME_WIDTH, render: (_, t) => <Time value={t.updatedAt} /> },
     { key: "ops", title: T.cols.actions, width: 80, render: (_, t) =>
       <Button size="small" aria-pressed={item === t} onClick={() => pick(t)}
         disabled={query.isFetching || typeof t.version !== "string" || !validVersion(t.version)}>
@@ -74,14 +68,14 @@ export function StackTemplateDrawer({ env, id, version, manual, bound, close, ap
   return <FormDrawer open size={720} readOnly title={M.choose} onClose={close} onSubmit={close}
     cancelText={msg.common.cancel} extraFooter={<Button type="primary" disabled={!ready} onClick={submit}>{M.confirm}</Button>}>
     <div className={s.panel}>
-      <HStack justify="between">
+      <Flex gap={8} wrap align="center" justify="space-between">
         <SearchInput value={q} onChange={search} placeholder={M.search} />
         <RefreshButton refreshing={query.isFetching} onRefresh={() => { setChoice(undefined); void query.refetch(); }} />
-      </HStack>
+      </Flex>
       {data && data.total === undefined && <Notice action={page > 1 &&
         <Button size="small" onClick={() => search(q)}>{M.first}</Button>}>{M.scope}</Notice>}
       <div className={s.list}>
-        <DataTable key={JSON.stringify([page, pageSize, q])} columns={columns} rowKey={t => t.id} data={data?.items}
+        <DataTable variant="inset" key={JSON.stringify([page, pageSize, q])} columns={columns} rowKey={t => t.id} data={data?.items}
           query={query} page={page} pageSize={pageSize} total={data?.total} noFoot={data?.total === undefined}
           onPageChange={(next, size) => { setChoice(undefined); setPage(next); setPageSize(size); }}
           empty={{ title: T.empty, action: page > 1 && <Button onClick={() => search(q)}>{M.first}</Button> }}

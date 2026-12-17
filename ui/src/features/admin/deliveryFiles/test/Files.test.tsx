@@ -3,7 +3,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import type { DeliveryFileEntry } from "../../api";
 import L from "../messages.json";
 import { authKeys } from "@/lib/auth";
@@ -11,6 +10,7 @@ import { envKeys } from "@/lib/env";
 import { setUnauthenticatedHandler } from "@/lib/request/client";
 import { directory, validKey } from "../model";
 import { Component } from "../../routes";
+import { ConfirmProvider } from "@/foundation";
 
 const read = "env.settings:read", write = "env.settings:write";
 const nav = (environmentId: string, permissions = [read, write]) =>
@@ -151,7 +151,7 @@ it.each([412, 428])("替换遇到 %i 保留原文件，仅查看差异不重发"
   mount(c => c.method === "PUT" ? fail(status) : c.path === target("b") && writes().length ? Response.json(view([newer])) : undefined);
   fireEvent.click(await replace());
   await screen.findByText(L.conflict);
-  expect((screen.getByLabelText("选择本地文件") as HTMLInputElement).files?.[0].name).toBe("picked.dat");
+  expect(screen.getByText("picked.dat")).toBeTruthy();
   await click("查看差异");await screen.findByText(newer.sha256);
   expect(writes()).toHaveLength(1);
   expect(writes()[0].headers.get("if-match")).toBe('"' + file("app.txt").sha256 + '"');

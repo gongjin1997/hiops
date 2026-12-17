@@ -1,0 +1,9 @@
+/* 远程下拉与对象选择器（DESIGN.md 5.5） */
+.option { min-width: 0; }
+.optionName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.optionNote.optionNote { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
+/* 下拉底部的状态行：正在加载、读取失败、已显示全部 */
+.status { display: flex; align-items: center; gap: var(--hi-space-4); min-height: 32px; padding: var(--hi-space-4) var(--hi-space-12);
+  border-top: 1px solid var(--hi-color-split); color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
+.picked { min-height: 32px; }
+.pickedCount { margin-right: auto; }

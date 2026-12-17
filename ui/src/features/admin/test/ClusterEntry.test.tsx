@@ -3,13 +3,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { msg } from "@/i18n";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import { setUnauthenticatedHandler } from "@/lib/request/client";
 import { cluster as KC } from "../integrationMessages.json";
 import { Component } from "../routes";
+import { ConfirmProvider } from "@/foundation";
+import { WithCrumbs } from "@/testing/crumbs";
 
 const K = msg.admin.env.k8s;
 const C = msg.admin.common;
@@ -53,7 +54,7 @@ function mount(respond?: (c: Call) => Response | Promise<Response> | undefined, 
   });
   const router = createMemoryRouter([{ path: "/console/admin/*", element: <Component /> }], { initialEntries: [start] });
   render(<ConfigProvider theme={{ token: { motion: false } }} button={{ autoInsertSpace: false }}><App>
-    <QueryClientProvider client={client}><ConfirmProvider><RouterProvider router={router} /></ConfirmProvider></QueryClientProvider>
+    <QueryClientProvider client={client}><ConfirmProvider><WithCrumbs><RouterProvider router={router} /></WithCrumbs></ConfirmProvider></QueryClientProvider>
   </App></ConfigProvider>);
   return { client, router };
 }

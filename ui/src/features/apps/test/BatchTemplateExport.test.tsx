@@ -4,11 +4,11 @@ import { App, ConfigProvider } from "antd";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { unzipSync } from "three/addons/libs/fflate.module.js";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import { Component } from "../routes";
 import { entryName, exportable, readExport } from "../batchExport/templateArchive";
+import { ConfirmProvider } from "@/foundation";
 
 const env = "lab";
 const read = "deploy.template:read";

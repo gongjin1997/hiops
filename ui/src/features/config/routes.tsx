@@ -1,12 +1,12 @@
 // 配置管理分组的路由（DESIGN.md 2.3、7.10）：/console/env/{env}/config/…
 import { Navigate, Route, Routes } from "react-router";
-import { NotFound, RequirePerm } from "@/components/Guard/Guard";
 import { ConfigCenterPage } from "./pages/ConfigCenterPage";
 import { ConfigItemDetailPage } from "./pages/ConfigItemDetailPage";
 import { ConfigItemFormPage } from "./pages/ConfigItemFormPage";
 import { ConfigFilesPage } from "./pages/ConfigFilesPage";
 import { MasterDataPage } from "./pages/MasterDataPage";
 import { DictionaryPage } from "./pages/DictionaryPage";
+import { NotFound, RequirePerm } from "@/foundation";
 
 const READ_ITEM = ["config.item:read"];
 const WRITE_ITEM = ["config.item:write"];

@@ -1,20 +1,14 @@
 import { useState } from "react";
-import { Button, Form, Input, Select } from "antd";
+import { Button, Form, Input, Select, Flex, Tag } from "antd";
 import { Download } from "lucide-react";
 import { msg } from "@/i18n";
-import { DataTable, TIME_WIDTH, type Column } from "@/components/DataTable/DataTable";
-import { CopyText, Mono, Person, Time } from "@/components/Display/Display";
-import { LinkButton } from "@/components/IconButton/IconButton";
-import { HStack, Sub, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { FormModal } from "@/components/Overlay/Forms";
-import { Tag } from "@/components/Status/Status";
 import { errorText } from "@/lib/query/action";
 import { isApiError } from "@/lib/request/errors";
 import { exportTemplate } from "../api";
 import { product, validVersion, type TemplateVersion, type useVersions } from "./requests";
 import L from "./messages.json";
 import s from "./versions.module.css";
+import { CopyText, DataTable, FormModal, Hint, Mono, Notice, Person, TIME_WIDTH, Time, type Column } from "@/foundation";
 
 type Versions = ReturnType<typeof useVersions>;
 const T = msg.apps.templates;
@@ -47,24 +41,24 @@ export function VersionTable({ list, onView, onExport }: {
   list: Versions; onView: (version: string) => void; onExport: (row: TemplateVersion) => void;
 }) {
   const columns: Column<TemplateVersion>[] = [
-    { key: "name", title: L.title, render: (_, r) => <VStack gap={4}>
-      <HStack><Mono>{r.version}</Mono>{r.current && <Tag>{L.current}</Tag>}</HStack>
-      <Sub>{product(r) ? T.sourceVersion : T.sourceLocal}</Sub>
+    { key: "name", title: L.title, render: (_, r) => <Flex vertical gap={4}>
+      <Flex gap={8} wrap align="center"><Mono>{r.version}</Mono>{r.current && <Tag>{L.current}</Tag>}</Flex>
+      <Hint>{product(r) ? T.sourceVersion : T.sourceLocal}</Hint>
       <CopyText value={r.revision} head={8} />
-    </VStack> },
+    </Flex> },
     { key: "description", title: msg.apps.editor.description, render: (_, r) => r.description || msg.common.empty },
     { key: "steps", title: T.cols.steps, width: 82, align: "right", render: (_, r) => r.stepCount ?? msg.common.empty },
     { key: "count", title: L.count, width: 96, align: "right", render: (_, r) => r.deployCount ?? msg.common.empty },
-    { key: "groups", title: L.groups, priority: 1, render: (_, r) => r.runGroups?.length ?
+    { key: "groups", title: L.groups, render: (_, r) => r.runGroups?.length ?
       r.runGroups.map(g => <div key={JSON.stringify([g.id, g.version])}>{[g.name || L.group, g.version].filter(Boolean).join(" · ")}</div>) : msg.common.empty },
-    { key: "time", title: L.by + " / " + T.cols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) =>
-      <VStack gap={4}><Person name={r.updatedBy} /><Time value={r.updatedAt} /></VStack> },
-    { key: "ops", title: T.cols.actions, width: 96, render: (_, r) => <HStack>
-      <LinkButton onClick={() => onView(r.version)}>{L.view}</LinkButton>
+    { key: "time", title: L.by + " / " + T.cols.updatedAt, width: TIME_WIDTH, render: (_, r) =>
+      <Flex vertical gap={4}><Person name={r.updatedBy} /><Time value={r.updatedAt} /></Flex> },
+    { key: "ops", title: T.cols.actions, width: 96, render: (_, r) => <Flex gap={8} wrap align="center">
+      <Button type="link" onClick={() => onView(r.version)}>{L.view}</Button>
       <Button type="text" size="small" aria-label={T.export + " " + r.version} icon={<Download size={14} />} onClick={() => onExport(r)} />
-    </HStack> },
+    </Flex> },
   ];
-  return <DataTable columns={columns} data={list.data?.items} query={list} rowKey={r => r.version} empty={{ title: L.empty }} />;
+  return <DataTable variant="inset" columns={columns} data={list.data?.items} query={list} rowKey={r => r.version} empty={{ title: L.empty }} />;
 }
 
 export type VersionFields = { version: string; description: string };
@@ -79,7 +73,7 @@ export function VersionDialog({ description, previous, list, error, pending, onC
   const issue = field ? field.message : duplicate ? errorText(error) : undefined;
   return <FormModal open title={L.branch} onClose={onClose} onSubmit={() => form.submit()} dirty={dirty}
     submitText={L.branchSubmit} submitting={pending} error={error && !issue ? errorText(error) : undefined}>
-    <VStack gap={16}>
+    <Flex vertical gap={16}>
       <Notice>{L.branchInfo}</Notice>
       <Form form={form} layout="vertical" initialValues={previous ?? { description }} disabled={pending}
         onValuesChange={() => { setDirty(true); onEdit(); }}
@@ -94,6 +88,6 @@ export function VersionDialog({ description, previous, list, error, pending, onC
         </Form.Item>
         <Form.Item name="description" label={msg.apps.editor.description}><Input.TextArea rows={3} /></Form.Item>
       </Form>
-    </VStack>
+    </Flex>
   </FormModal>;
 }

@@ -1,15 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import { Skeleton } from "antd";
+import { Skeleton, Tag } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Card, Stack } from "@/components/Card/Card";
-import { DataTable, type Column, type QueryLike } from "@/components/DataTable/DataTable";
-import { Mono } from "@/components/Display/Display";
-import { Notice } from "@/components/Notice/Notice";
-import { ErrorState, ForbiddenState } from "@/components/States/States";
-import { Tag } from "@/components/Status/Status";
-import { LocalTabs } from "@/components/Tabs/Tabs";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { msg } from "@/i18n";
 import { authApi, useMe, useNavigation } from "@/lib/auth";
 import { envHref, useEnvironments, useRequiredEnvId, type Environment } from "@/lib/env";
@@ -18,22 +10,23 @@ import { isApiError } from "@/lib/request/errors";
 import { homeKeys, useHomeBusiness } from "../api";
 import { count, distribution, permitsMetrics, type Report, type Row } from "./distribution";
 import L from "./messages.json";
+import { DataTable, ErrorState, ForbiddenState, Mono, Notice, Panel, type Column, type QueryLike } from "@/foundation";
 
 const M = msg.monitor.metrics;
 const titles = M.versionCols;
 const columns: Column<Row>[] = [
   { key: "environment", title: L.env, dataIndex: "environment", width: 156 },
-  { key: "product", title: titles.product, priority: 1, width: 148, render: (_, r) => r.product ?? L.unknown },
-  { key: "service", title: titles.service, priority: 1, render: (_, r) => r.serviceName ?? L.unknown },
-  { key: "version", title: titles.version, priority: 1, width: 148, render: (_, r) => <Mono>{r.version ?? L.unknown}</Mono> },
+  { key: "product", title: titles.product, width: 148, render: (_, r) => r.product ?? L.unknown },
+  { key: "service", title: titles.service, render: (_, r) => r.serviceName ?? L.unknown },
+  { key: "version", title: titles.version, width: 148, render: (_, r) => <Mono>{r.version ?? L.unknown}</Mono> },
   {
-    key: "kind", title: titles.kind, priority: 1, width: 108,
+    key: "kind", title: titles.kind, width: 108,
     render: (_, { targetKind }) => targetKind
-      ? <Tag outline>{Object.hasOwn(M.targetKinds, targetKind) ? M.targetKinds[targetKind] : targetKind}</Tag>
+      ? <Tag variant="outlined">{Object.hasOwn(M.targetKinds, targetKind) ? M.targetKinds[targetKind] : targetKind}</Tag>
       : L.unknown,
   },
-  { key: "instances", title: titles.instances, priority: 1, width: 96, align: "right", render: (_, r) => count(r.instanceCount) },
-  { key: "replicas", title: titles.replicas, priority: 1, width: 96, align: "right", render: (_, r) => count(r.totalReplicas) },
+  { key: "instances", title: titles.instances, width: 96, align: "right", render: (_, r) => count(r.instanceCount) },
+  { key: "replicas", title: titles.replicas, width: 96, align: "right", render: (_, r) => count(r.totalReplicas) },
 ];
 
 // 只在用户选中某个目标环境时核对详情权限。平台汇总权限不能代替目标环境权限。
@@ -69,15 +62,20 @@ function VersionTable({ env, envs, actor, query, across }: Context & { query: Re
     return <ErrorState error={new Error(L.unavailable)} onRetry={() => void query.refetch()} />;
   }
   return <>
-    <Toolbar
-      search={{ value: search, onChange: setSearch, placeholder: L.search }}
-      filters={across ? [{ key: "env", label: L.env, value: selected, onChange: setFilter, options: envs.map(e => ({ value: e.id, label: e.name })) }] : []}
-      filtered={!!term || !!filter} onReset={reset} updatedAt={query.dataUpdatedAt}
-      onRefresh={() => void query.refetch()} refreshing={query.isFetching}
-      actions={selected ? <MetricsLink key={selected} target={selected} current={env} actor={actor} /> : <span>{L.choose}</span>}
-    />
-    {view?.hidden && <Notice type="warning">{L.mismatch}</Notice>}
-    <DataTable ariaLabel={L.title} columns={columns} query={query} data={rows}
+    <DataTable
+      id="home.versionDistribution"
+      variant="bare"
+      toolbar={{
+        search: { value: search, onChange: setSearch, placeholder: L.search },
+        filters: across ? [{ key: "env", label: L.env, value: selected, onChange: setFilter, options: envs.map(e => ({ value: e.id, label: e.name })) }] : [],
+        filtered: !!term || !!filter,
+        onReset: reset,
+        updatedAt: query.dataUpdatedAt,
+        onRefresh: () => void query.refetch(),
+        refreshing: query.isFetching,
+        actions: selected ? <MetricsLink key={selected} target={selected} current={env} actor={actor} /> : <span>{L.choose}</span>,
+      }}
+      notice={view?.hidden && <Notice type="warning">{L.mismatch}</Notice>} ariaLabel={L.title} columns={columns} query={query} data={rows}
       rowKey={r => JSON.stringify([r.envId, r.product, r.serviceName, r.version, r.targetKind])}
       empty={{ title: view?.hidden && !view.rows.length ? L.unavailable : L.empty }}
       noMatch={term || (selected && across) ? { title: L.match, onClear: reset } : undefined} />
@@ -103,13 +101,13 @@ function HomeViews({ env, envs, actor, id, local, platform, children }: Props) {
   const items = [{ key: "overview", label: L.overview }];
   if (local) items.push({ key: "local", label: L.local });
   if (platform) items.push({ key: "platform", label: L.platform });
-  return <Stack>
-    <Card><LocalTabs label={L.tabs} items={items} active={tab} onChange={setTab} /></Card>
-    {tab === "overview" ? children : <Card fill>
+  return <>
+    <Panel height="auto" padding="none" tabs={{ items, active: tab, onChange: setTab }} />
+    {tab === "overview" ? children : <Panel padding="none">
       <VersionTable key={tab} env={env} envs={envs} actor={actor} across={tab === "platform"}
         query={tab === "platform" ? system : current} />
-    </Card>}
-  </Stack>;
+    </Panel>}
+  </>;
 }
 
 export function VersionDistribution({ children }: { children: ReactNode }) {

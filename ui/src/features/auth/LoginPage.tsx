@@ -11,14 +11,13 @@ import { Button, Form, Input, Spin } from "antd";
 import { Lock, ShieldCheck, User } from "lucide-react";
 import { msg } from "@/i18n";
 import { Logo } from "@/components/Logo/Logo";
-import { Notice } from "@/components/Notice/Notice";
-import { LinkButton } from "@/components/IconButton/IconButton";
 import { PasswordRules, passwordValid } from "@/components/Password/PasswordRules";
 import { api } from "@/lib/request/client";
 import { isApiError } from "@/lib/request/errors";
 import { authApi, safeReturnTo, type Me, type SsoProvider } from "@/lib/auth";
 import { LoginStage } from "./stage/LoginStage";
 import s from "./auth.module.css";
+import { Notice } from "@/foundation";
 
 const T = msg.auth;
 
@@ -273,8 +272,8 @@ function MfaStep({ onBack, onSubmit }: { onBack: () => void; onSubmit: (code: { 
         <Button className={s.submit} type="primary" size="large" htmlType="submit" block loading={busy}>{T.verify}</Button>
       </Form>
       <div className={s.links}>
-        <LinkButton onClick={onBack}>{T.backToLogin}</LinkButton>
-        <LinkButton onClick={() => { setRecovery(!recovery); setError(""); }}>{recovery ? T.useTotp : T.useRecovery}</LinkButton>
+        <Button type="link" onClick={onBack}>{T.backToLogin}</Button>
+        <Button type="link" onClick={() => { setRecovery(!recovery); setError(""); }}>{recovery ? T.useTotp : T.useRecovery}</Button>
       </div>
     </Card>
   );
@@ -317,7 +316,7 @@ function PasswordStep({ username, expired, prefill, onDone, onLogout }: {
           <p>{T.afterSave}</p>
           <p>
             {T.notYou}
-            <LinkButton onClick={() => void onLogout()}>{T.logout}</LinkButton>
+            <Button type="link" onClick={() => void onLogout()}>{T.logout}</Button>
           </p>
         </>
       }
@@ -326,7 +325,7 @@ function PasswordStep({ username, expired, prefill, onDone, onLogout }: {
       <p className={s.cardDesc}>{desc[0]}<b>{desc[1]}</b>{desc[2]}<br />{desc[3]}</p>
       {error && <div className={s.notice}><Notice type="error">{error}</Notice></div>}
       <Form form={form} layout="vertical" requiredMark={false} initialValues={{ current: prefill }} onFinish={(v) => void submit(v)}>
-        {/* 让浏览器的密码管理器把新密码记到这个账号上 */}
+        {/* eslint-disable-next-line hiops/no-raw-control -- 让浏览器的密码管理器把新密码记到这个账号上，不可见也不可聚焦 */}
         <input type="text" name="username" autoComplete="username" value={username} readOnly className="hi-visually-hidden" tabIndex={-1} aria-hidden />
         <Form.Item name="current" label={expired ? T.currentPassword : T.tempPassword} rules={[{ required: true, message: T.currentRequired }]}>
           <Input.Password size="large" prefix={<Lock size={16} aria-hidden />} autoComplete="current-password" autoFocus={!prefill} />

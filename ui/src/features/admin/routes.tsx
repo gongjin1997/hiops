@@ -1,6 +1,5 @@
 // 系统管理分组的路由（DESIGN.md 2.3、2.8、7.7、7.10、7.17）：/console/admin/…，平台级页面。
 import { Navigate, Route, Routes, useMatch } from "react-router";
-import { NotFound, RequirePerm } from "@/components/Guard/Guard";
 import { EnvironmentClusterPage, EnvironmentFilesPage, EnvironmentDatabasePage, EnvironmentDetailPage, EnvironmentStoragePage } from "./pages/EnvironmentDetailPage";
 import { MembersEntry } from "./sections/EnvMembersSection";
 import { EnvironmentsPage } from "./pages/EnvironmentsPage";
@@ -11,6 +10,7 @@ import { TokensPage } from "./pages/TokensPage";
 import { UpgradePage } from "./pages/UpgradePage";
 import { UserDetailPage } from "./pages/UserDetailPage";
 import { UsersPage } from "./pages/UsersPage";
+import { NotFound, RequirePerm } from "@/foundation";
 
 export function Component() {
   const members = useMatch("/console/admin/environments/:id/members");

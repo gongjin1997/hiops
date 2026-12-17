@@ -1,0 +1,6 @@
+/* 分区导航（DESIGN.md 5.2）：组件库 Menu，竖排，左右留 8 */
+.nav { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: var(--hi-space-12) var(--hi-space-8); }
+.menu.menu { border-inline-end: 0; background: transparent; }
+.link { display: block; color: inherit; }
+.text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.count { flex: none; font-size: var(--hi-font-size-sm); font-weight: 400; color: var(--hi-color-text-tertiary); font-variant-numeric: tabular-nums; }

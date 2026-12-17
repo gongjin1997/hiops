@@ -3,18 +3,14 @@ import { useMemo, useState } from "react";
 import { Button, Form, Input, InputNumber } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
-import { Card } from "@/components/Card/Card";
-import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { Mono, Time } from "@/components/Display/Display";
 import { HostPicker } from "@/components/HostPicker/HostPicker";
-import { ConfirmProvider, useConfirm } from "@/components/Overlay/Confirm";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { DefinitionDrawer, hostList, useDefinitionForm, useDefinitionWrite } from "../definitionForm";
 import L from "../definitionMessages.json";
 import { useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
 import { useAction } from "@/lib/query/action";
 import { assetKeys, deleteProcess, saveProcess, useProcesses, type ProcessDef, type ProcessInput } from "../api";
+import { ConfirmProvider, DataTable, Mono, RowActions, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const P = msg.assets.processes;
 
@@ -48,7 +44,7 @@ function ProcessList({ env, canWrite }: { env: string; canWrite: boolean }) {
     { key: "port", title: P.cols.port, width: 100, align: "right", render: (_, r) => (r.port ? <Mono>{String(r.port)}</Mono> : msg.common.empty) },
     { key: "dir", title: P.cols.dir, ellipsis: true, render: (_, r) => (r.workDir ? <Mono>{r.workDir}</Mono> : msg.common.empty) },
     { key: "hosts", title: P.cols.hosts, width: 110, align: "right", render: (_, r) => P.hostsCount(hostList(r.hostNames).length) },
-    { key: "upd", title: P.cols.updated, width: TIME_WIDTH, keepWidth: true, render: (_, r) => (r.updatedAt ? <Time value={r.updatedAt} /> : msg.common.empty) },
+    { key: "upd", title: P.cols.updated, width: TIME_WIDTH, render: (_, r) => (r.updatedAt ? <Time value={r.updatedAt} /> : msg.common.empty) },
     {
       key: "ops",
       title: P.cols.actions,
@@ -77,26 +73,27 @@ function ProcessList({ env, canWrite }: { env: string; canWrite: boolean }) {
   ];
 
   return (
-    <Card fill>
-      <Toolbar
-        search={{ value: list.q, onChange: list.setQ, placeholder: P.search }}
-        filtered={list.filtered}
-        onReset={list.reset}
-        updatedAt={query.dataUpdatedAt}
-        onRefresh={() => void query.refetch()}
-        refreshing={query.isFetching}
-        actions={canWrite ? <Button type="primary" icon={<Plus size={15} />} onClick={() => setEditing("new")}>{P.add}</Button> : undefined}
-      />
+    <>
       <DataTable<ProcessDef>
+        id="assets.processes"
         columns={cols}
         data={rows}
         rowKey={(r) => r.id}
         query={query}
         empty={list.q.trim() ? { title: P.noMatch } : { title: P.empty, description: P.emptyDesc }}
+        toolbar={{
+          search: { value: list.q, onChange: list.setQ, placeholder: P.search },
+          filtered: list.filtered,
+          onReset: list.reset,
+          updatedAt: query.dataUpdatedAt,
+          onRefresh: () => void query.refetch(),
+          refreshing: query.isFetching,
+          actions: canWrite ? <Button type="primary" icon={<Plus size={15} />} onClick={() => setEditing("new")}>{P.add}</Button> : undefined,
+        }}
       />
       {canWrite && editing && <ProcessEditor env={env} record={editing === "new" ? undefined : editing}
         close={() => setEditing(null)} />}
-    </Card>
+    </>
   );
 }
 

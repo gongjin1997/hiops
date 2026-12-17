@@ -4,13 +4,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import { opsKeys, type KernelRun } from "../api";
 import { collectionRows, parseTail, validCollectionPath, validCollectionUser, validHosts, validRelativeFile } from "../collection";
 import { Component } from "../routes";
 import T from "../i18n/zh-CN/collect.json";
+import { ConfirmProvider } from "@/foundation";
 
 const base = "/api/v1/environments/lab";
 const page = "/console/env/lab/ops/";

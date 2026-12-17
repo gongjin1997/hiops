@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useConfirm } from "@/components/Overlay/Confirm";
 import { msg } from "@/i18n";
 import { authKeys } from "@/lib/auth";
 import { productionConfirmMeta } from "@/lib/env";
@@ -11,6 +10,7 @@ import { older, project, receipt, type Sequence, type View } from "./model";
 import L from "./messages.json";
 import { accepted, identify, stillBound, validName, type Job } from "./jobs/model";
 import J from "./jobs/messages.json";
+import { useConfirm } from "@/foundation";
 
 const D = msg.apps.stacks.detailPage;
 type Action = "command" | "check" | "read";

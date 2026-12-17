@@ -6,10 +6,10 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { App, ConfigProvider } from "antd";
 import { msg } from "@/i18n";
 import { authKeys } from "@/lib/auth";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { Component } from "../routes";
 import L from "../fileStores/messages.json";
 import type { Binding, Store } from "../fileStores/api";
+import { ConfirmProvider } from "@/foundation";
 
 const C = msg.admin.common;
 const ST = msg.admin.env.storage;

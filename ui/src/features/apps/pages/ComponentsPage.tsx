@@ -1,17 +1,9 @@
 // 组件模板（DESIGN.md 7.4）。维护组件与将它展开到模板是两项独立权限。
 import { useEffect, useRef, useState } from "react";
-import { Button } from "antd";
+import { Button, Tag, Flex } from "antd";
 import { Plus } from "lucide-react";
 import type { ComponentArchive, ComponentRecord } from "@/api/schema";
 import { msg } from "@/i18n";
-import { Card } from "@/components/Card/Card";
-import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { Mono, Person, Time } from "@/components/Display/Display";
-import { HStack } from "@/components/Layout/Layout";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { FormModal } from "@/components/Overlay/Forms";
-import { Tag } from "@/components/Status/Status";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { usePermissions } from "@/lib/auth";
 import { useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
@@ -20,6 +12,7 @@ import { isApiError } from "@/lib/request/errors";
 import { appsKeys, deleteComponent, exportComponent, importComponent, useComponents } from "../api";
 import { ComponentDetails, ComponentEditor } from "../sections/ComponentEditor";
 import { ComponentPicker } from "../sections/ComponentPicker";
+import { DataTable, FileField, FormModal, Mono, Person, RowActions, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const C = msg.apps.components;
 const T = msg.common;
@@ -62,14 +55,14 @@ function Components({ env }: { env: string }) {
 
   const cols: Column<ComponentRecord>[] = [
     { key: "name", title: C.name, render: (_, r) => <span title={r.name}>{r.name}</span> },
-    { key: "code", title: C.code, width: 144, priority: 1, render: (_, r) => <Mono>{r.code || T.empty}</Mono> },
+    { key: "code", title: C.code, width: 144, render: (_, r) => <Mono>{r.code || T.empty}</Mono> },
     { key: "revision", title: msg.apps.editor.version, width: 96, render: (_, r) => C.revision(r.revision) },
     { key: "steps", title: C.cols.steps, width: 80, align: "right", render: (_, r) => r.stepCount },
-    { key: "category", title: C.category, width: 108, priority: 3, render: (_, r) => r.category || T.empty },
-    { key: "state", title: C.state, width: 104, priority: 1, render: (_, r) =>
+    { key: "category", title: C.category, width: 108, render: (_, r) => r.category || T.empty },
+    { key: "state", title: C.state, width: 104, render: (_, r) =>
       <span title={r.disabledReason}><Tag>{r.disabled ? T.disabled : T.enabled}</Tag></span> },
-    { key: "by", title: C.updatedBy, width: 128, priority: 3, render: (_, r) => <Person name={r.updatedBy} /> },
-    { key: "updated", title: C.cols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "by", title: C.updatedBy, width: 128, render: (_, r) => <Person name={r.updatedBy} /> },
+    { key: "updated", title: C.cols.updatedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
     { key: "ops", title: C.cols.actions, width: canWrite ? 184 : 120, render: (_, row) => {
       const writable = canWrite && !row.readOnly;
       return <RowActions actions={[
@@ -86,23 +79,37 @@ function Components({ env }: { env: string }) {
   ];
 
   return (
-    <Card fill>
-      <Toolbar search={{ value: list.q, onChange: list.setQ, placeholder: C.search }}
-        filtered={list.filtered} onReset={list.reset} updatedAt={query.dataUpdatedAt}
-        onRefresh={() => void query.refetch()} refreshing={query.isFetching}
-        actions={<HStack>
-          {canWrite && <Button onClick={() => setImporting(true)}>{T.import}</Button>}
-          <Button onClick={() => setExporting(true)}>{T.export}</Button>
-          {canWrite && <Button type="primary" icon={<Plus size={15} />} onClick={() => setEditor({})}>{C.add}</Button>}
-        </HStack>} />
-      <DataTable<ComponentRecord> columns={cols} data={query.error ? undefined : query.data?.items}
-        rowKey={r => r.id} query={query} total={query.data?.total} page={list.page} pageSize={list.pageSize}
-        onPageChange={list.setPage} empty={{ title: C.empty, description: C.emptyDesc }}
-        noMatch={list.filtered && { title: C.noMatch, onClear: list.reset }} />
+    <>
+      <DataTable<ComponentRecord>
+        id="apps.components"
+        columns={cols}
+        data={query.error ? undefined : query.data?.items}
+        rowKey={r => r.id}
+        query={query}
+        total={query.data?.total}
+        page={list.page}
+        pageSize={list.pageSize}
+        onPageChange={list.setPage}
+        empty={{ title: C.empty, description: C.emptyDesc }}
+        noMatch={list.filtered && { title: C.noMatch, onClear: list.reset }}
+        toolbar={{
+          search: { value: list.q, onChange: list.setQ, placeholder: C.search },
+          filtered: list.filtered,
+          onReset: list.reset,
+          updatedAt: query.dataUpdatedAt,
+          onRefresh: () => void query.refetch(),
+          refreshing: query.isFetching,
+          actions: <Flex gap={8} wrap align="center">
+            {canWrite && <Button onClick={() => setImporting(true)}>{T.import}</Button>}
+            <Button onClick={() => setExporting(true)}>{T.export}</Button>
+            {canWrite && <Button type="primary" icon={<Plus size={15} />} onClick={() => setEditor({})}>{C.add}</Button>}
+          </Flex>,
+        }}
+      />
       {view && <ComponentDetails env={env} id={view} close={() => setView("")} />}
       {canWrite && importing && <ImportDialog env={env} close={() => setImporting(false)} />}
       {exporting && <ComponentPicker env={env} download={row => download.mutateAsync(row)} close={() => setExporting(false)} />}
-    </Card>
+    </>
   );
 }
 
@@ -124,8 +131,8 @@ function ImportDialog({ env, close }: { env: string; close: () => void }) {
     <FormModal open title={C.importTitle} onClose={close} onSubmit={() => upload.mutate()}
       submitText={T.import} submitting={upload.isPending} error={reason}>
       <p>{C.importHint}</p>
-      <input type="file" aria-label={C.importTitle} disabled={upload.isPending} accept=".json,application/json"
-        onChange={e => { upload.reset(); setFile(e.target.files?.[0]); }} />
+      <FileField aria-label={C.importTitle} disabled={upload.isPending} accept=".json,application/json" value={file}
+        onChange={f => { upload.reset(); setFile(f); }} />
     </FormModal>
   );
 }

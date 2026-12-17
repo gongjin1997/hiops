@@ -1,16 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { Form, InputNumber, Select } from "antd";
+import { Form, InputNumber, Select, Flex } from "antd";
 import { msg } from "@/i18n";
-import { VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { FormDrawer } from "@/components/Overlay/Forms";
-import { useConfirm } from "@/components/Overlay/Confirm";
 import { errorText, useAction } from "@/lib/query/action";
 import { isApiError } from "@/lib/request/errors";
 import { deliveryKeys, saveSitePlan, type ServiceBinding } from "../api";
 import { quantities, readSpec, specErrors, writeSpec, type SpecErrors, type SpecValues } from "../specFields";
 import L from "../planMessages.json";
 import s from "../delivery.module.css";
+import { FormDrawer, Notice, useConfirm } from "@/foundation";
 
 const P = msg.delivery.params;
 const cpu = [{ value: "m", label: P.unitMilli }, { value: "core", label: P.unitCore }];
@@ -84,7 +81,7 @@ export function SpecEditor({ draft, close, stale }: { draft: SpecDraft; close: (
         const changed = quantities.find(f => f.name in delta || f.unit in delta);
         if (changed) form.setFields([{ name: changed.name, errors: [] }]);
       }}>
-      <VStack gap={12}>
+      <Flex vertical gap={12}>
         {invalidInput && <Notice type="warning">{L.invalidStored}</Notice>}
         {useDefaults && <Notice>{L.defaults}</Notice>}
         {quantities.map(f => {
@@ -103,7 +100,7 @@ export function SpecEditor({ draft, close, stale }: { draft: SpecDraft; close: (
             </div>
           </Form.Item>;
         })}
-      </VStack>
+      </Flex>
     </Form>
   </FormDrawer>;
 }

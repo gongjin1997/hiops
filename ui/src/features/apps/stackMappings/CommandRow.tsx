@@ -1,14 +1,12 @@
 import { useState } from "react";
-import { Button, Input, InputNumber, Select } from "antd";
+import { Button, Input, InputNumber, Select, Flex, Row, Col } from "antd";
 import { Trash2 } from "lucide-react";
-import { Field, Grid, HStack, Sub, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { FormDrawer } from "@/components/Overlay/Forms";
 import { msg } from "@/i18n";
 import type { StackOpsCommand } from "../api";
 import { encode, issue, problem, read, stackFields, type Mapping, type Script } from "./model";
 import L from "./messages.json";
 import s from "./mapping.module.css";
+import { Field, FormDrawer, Hint, Notice } from "@/foundation";
 
 const E = msg.apps.editor.ops;
 const fields = stackFields.map(value => ({ value, label: L.fields[value as keyof typeof L.fields] + " · " + value }));
@@ -43,13 +41,13 @@ export function CommandRow({ command, scripts, locked, unavailable, current, cha
     change(next);
     close();
   }
-  return <VStack gap={12}>
-    <Grid cols={3}>
-      <Field label={E.commandName}>
+  return <Flex vertical gap={12}>
+    <Row gutter={[24, 16]}>
+      <Col xs={24} lg={8}><Field label={E.commandName}>
         <Input aria-label={E.commandName} disabled={locked} value={command.commandName}
           onChange={e => change({ ...command, commandName:e.target.value })} />
-      </Field>
-      <Field label={E.script}>
+      </Field></Col>
+      <Col xs={24} lg={8}><Field label={E.script}>
         <Select aria-label={E.script} disabled={locked || !!unavailable || !rows} showSearch={{optionFilterProp:"label"}}
           value={command.scriptId || undefined} options={scripts.map(sc => ({value:sc.id,label:sc.name}))}
           onChange={id => {
@@ -58,34 +56,34 @@ export function CommandRow({ command, scripts, locked, unavailable, current, cha
             if (command.scriptId || rows.length) switchTo(script);
             else change({ ...command, scriptId:id });
           }} />
-      </Field>
-      <Field label={E.timeout}>
-        <HStack>
+      </Field></Col>
+      <Col xs={24} lg={8}><Field label={E.timeout}>
+        <Flex gap={8} wrap align="center">
           <InputNumber aria-label={E.timeout} disabled={locked} value={command.timeoutSeconds} min={5} max={3600}
             onChange={n => change({ ...command, timeoutSeconds:Number(n ?? 300) })} />
           {!locked && !unavailable && <Button size="small" type="text" danger aria-label={msg.common.remove + E.commandName}
             icon={<Trash2 size={14} />} onClick={remove} />}
-        </HStack>
-      </Field>
-    </Grid>
-    <HStack>
+        </Flex>
+      </Field></Col>
+    </Row>
+    <Flex gap={8} wrap align="center">
       <strong>{L.title}</strong>
-      <Sub>{rows?.length ? rows.map(r => r.key).join(", ") : L.none}</Sub>
+      <Hint>{rows?.length ? rows.map(r => r.key).join(", ") : L.none}</Hint>
       {!locked && selected && rows && <Button size="small" disabled={!!unavailable}
         onClick={() => switchTo(selected)}>{L.open}</Button>}
-    </HStack>
+    </Flex>
     {error && <Notice type="warning">{error}</Notice>}
     {active && <FormDrawer open title={L.title} onClose={close} onSubmit={confirm} submitText={L.apply}>
-      <VStack gap={12}>
+      <Flex vertical gap={12}>
         <strong>{active.script.name}</strong>
         {active.script.id !== command.scriptId && <Notice>{L.changed}</Notice>}
         {active.rows.some(r => r.source === "legacy") && <Notice>{L.keep}</Notice>}
-        {!active.script.keys.length && <Sub>{L.empty}</Sub>}
+        {!active.script.keys.length && <Hint>{L.empty}</Hint>}
         <MappingRows script={active.script} rows={active.rows} command={command}
           change={next => setEdit({...active,rows:next})} />
-      </VStack>
+      </Flex>
     </FormDrawer>}
-  </VStack>;
+  </Flex>;
 }
 
 function MappingRows({ script, rows, command, change }: {
@@ -97,7 +95,7 @@ function MappingRows({ script, rows, command, change }: {
       const patch = (value: Partial<Mapping>) => change(rows.map((v,j) => i === j ? {...v,...value} : v));
       const problem = issue(r,i,rows,script,command);
       const legacy = r.source === "legacy";
-      return <VStack key={i} gap={4}>
+      return <Flex vertical key={i} gap={4}>
         <div className={s.line}>
           <Field label={L.key}>
             <Select aria-label={L.key+" "+(i+1)} showSearch={{optionFilterProp:"label"}} disabled={legacy}
@@ -119,10 +117,10 @@ function MappingRows({ script, rows, command, change }: {
             onClick={()=>change(rows.filter((_,j)=>j!==i))} />
         </div>
         {problem && <div className={s.error} role="alert">{problem}</div>}
-      </VStack>;
+      </Flex>;
     })}
     {rows.length > 64 && <Notice type="error">{L.limit}</Notice>}
-    <HStack><Button disabled={rows.length >= 64 || !names(-1).length || rows.some(r => !r.key)}
-      onClick={() => change([...rows,{key:"",source:"fixed",value:""}])}>{L.add}</Button></HStack>
+    <Flex gap={8} wrap align="center"><Button disabled={rows.length >= 64 || !names(-1).length || rows.some(r => !r.key)}
+      onClick={() => change([...rows,{key:"",source:"fixed",value:""}])}>{L.add}</Button></Flex>
   </>;
 }

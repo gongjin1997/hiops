@@ -7,21 +7,10 @@ import { TagFilter } from "../tags/TagFilter";
 import { labels, hasTag, tagInput, trimTag, validTag } from "../tags/value";
 import { preserveGrants, useRuleWrite } from "../tags/save";
 import T from "../tags/messages.json";
-import { Button, Form, Input, InputNumber, Select, Skeleton, Switch } from "antd";
+import { Button, Form, Input, InputNumber, Select, Switch, Tag, Flex, Row, Col } from "antd";
 import { Plus, Trash2 } from "lucide-react";
 import { msg } from "@/i18n";
-import { Pane, SplitCard } from "@/components/Card/Card";
-import { SideList } from "@/components/SideList/SideList";
-import { NameLink, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { Mono, Time } from "@/components/Display/Display";
-import { Grid, SectionTitle, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { FormDrawer } from "@/components/Overlay/Forms";
-import { StatusDot, Tag } from "@/components/Status/Status";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { useMe, useNavigation } from "@/lib/auth";
-import { ForbiddenState } from "@/components/States/States";
 import { BatchTable } from "../batch/BatchTable";
 import { readRules, session, useRuleList, type Session } from "../batch/session";
 import L from "../batch/messages.json";
@@ -42,6 +31,7 @@ import {
   type GatewayRuleInput,
 } from "../api";
 import s from "../api.module.css";
+import { type Column, ForbiddenState, FormDrawer, Mono, NameLink, Notice, PageLoading, RowActions, SectionTitle, SideList, SplitPanel, StatusDot, Time, TIME_WIDTH, useConfirm } from "@/foundation";
 
 const A = msg.api;
 const R = A.rules;
@@ -53,7 +43,7 @@ export function ApiListPage() {
   const env = useRequiredEnvId();
   const me = useMe(), nav = useNavigation(env);
   const access = session(env, me.data, nav.data);
-  if (me.isFetching || nav.isFetching) return <Skeleton active />;
+  if (me.isFetching || nav.isFetching) return <PageLoading />;
   if (!access || me.error || nav.error) return <ForbiddenState description={L.revoked} />;
   return <Rules key={access.key} access={access} />;
 }
@@ -134,9 +124,9 @@ function Rules({ access }: { access: Session }) {
       render: (_, r) => <NameLink to={envHref(env, `api/apis/${encodeURIComponent(r.id)}/overview`)}>{r.name}</NameLink>,
     },
     { key: "app", title: R.form.app, width: 116, render: (_, r) => <Mono>{r.appId || msg.common.empty}</Mono> },
-    { key: "tags", title: T.tags, width: 140, priority: 1,
+    { key: "tags", title: T.tags, width: 140, 
       render: (_, r) => r.tags?.length ? <span title={r.tags.join(msg.common.listSep)}>{r.tags.join(msg.common.listSep)}</span> : msg.common.empty },
-    { key: "method", title: R.cols.method, width: 88, render: (_, r) => <Tag outline><Mono>{r.method}</Mono></Tag> },
+    { key: "method", title: R.cols.method, width: 88, render: (_, r) => <Tag variant="outlined"><Mono>{r.method}</Mono></Tag> },
     { key: "path", title: R.cols.path, render: (_, r) => <Mono>{(r.path || r.targetUrl?.replace(/^https?:\/\/[^/]+/i, ""))?.split(/[?#]/)[0] || msg.common.empty}</Mono> },
     {
       key: "upstream",
@@ -153,10 +143,10 @@ function Rules({ access }: { access: Session }) {
       render: (_, r) => (r.isLimit ? R.limitText(r.perMinute) : <span className={s.muted}>{R.limitOff}</span>),
     },
     {
-      key: "auth", priority: 1,
+      key: "auth", 
       title: R.cols.auth,
       width: 96,
-      render: (_, r) => (r.needAuthorize ? <Tag>{R.authRequired}</Tag> : <Tag outline>{R.authOpen}</Tag>),
+      render: (_, r) => (r.needAuthorize ? <Tag>{R.authRequired}</Tag> : <Tag variant="outlined">{R.authOpen}</Tag>),
     },
     {
       key: "status",
@@ -164,7 +154,7 @@ function Rules({ access }: { access: Session }) {
       width: 96,
       render: (_, r) => <StatusDot tone={r.enabled ? "success" : "neutral"}>{r.enabled ? A.common.enabled : A.common.disabled}</StatusDot>,
     },
-    { key: "updatedAt", title: R.cols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "updatedAt", title: R.cols.updatedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
     ...(canWrite
       ? [{
         key: "ops",
@@ -197,9 +187,9 @@ function Rules({ access }: { access: Session }) {
   if (revoked || [rules.error, filtered.error].some(error => isApiError(error) && [401, 403, 404].includes(error.status)))
     return <ForbiddenState description={L.revoked} />;
   return (
-    <SplitCard>
-      <Pane width="side">
-        <SideList
+    <>
+      <SplitPanel
+        side={<SideList
           label={R.groupsLabel}
           groups={[{
             label: R.groupsLabel,
@@ -210,28 +200,28 @@ function Rules({ access }: { access: Session }) {
           }]}
           selected={selectedGroup}
           onSelect={(k) => list.setFilter("group", k === ALL_GROUP ? undefined : k)}
-        />
-      </Pane>
-
-      <Pane>
-        <Toolbar
-          search={{ value: list.q, onChange: list.setQ, placeholder: R.search }}
-          filters={[{
+        />}
+      >
+        <BatchTable
+          toolbar={{
+            search: { value: list.q, onChange: list.setQ, placeholder: R.search },
+            filters: [{
             key: "appId", label: R.form.app, value: list.filters.appId,
             onChange: v => list.setFilter("appId", v),
             options: apps.map(id => ({ value: id, label: id })),
-          }]}
-          moreFilters={<TagFilter list={list} tags={tags} methods={METHODS} />}
-          filtered={list.filtered || badTag}
-          onReset={list.reset}
-          updatedAt={query.dataUpdatedAt}
-          onRefresh={() => void rules.refetch()}
-          refreshing={query.isFetching}
-          actions={canWrite && (
+          }],
+            moreFilters: <TagFilter list={list} tags={tags} methods={METHODS} />,
+            filtered: list.filtered || badTag,
+            onReset: list.reset,
+            updatedAt: query.dataUpdatedAt,
+            onRefresh: () => void rules.refetch(),
+            refreshing: query.isFetching,
+            actions: canWrite && (
             <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setDrawer({})}>{R.create}</Button>
-          )}
-        />
-        <BatchTable
+          ),
+          }}
+          id="api.rules"
+          variant="bare"
           key={JSON.stringify([list.q, list.filters, badTag, query.errorUpdatedAt, rules.isFetching])}
           access={access}
           revoke={() => revoke(true)}
@@ -252,12 +242,11 @@ function Rules({ access }: { access: Session }) {
           noMatch={(list.filtered || badTag) && { title: badTag ? T.badFilter : R.noMatch, onClear: list.reset }}
           ariaLabel={msg.shell.nav["api.apis"]}
         />
-      </Pane>
-
+      </SplitPanel>
       {canWrite && drawer && (
         <RuleDrawer key={drawer.rule?.id} access={access} revoke={() => revoke(true)} rule={drawer.rule} onClose={() => setDrawer(null)} />
       )}
-    </SplitCard>
+    </>
   );
 }
 
@@ -367,17 +356,17 @@ function RuleDrawer({ access, rule, onClose, revoke }: {
           needAuthorize: rule?.needAuthorize ?? false,
         }}
       >
-        <VStack gap={20}>
-          <VStack gap={8}>
+        <Flex vertical gap={20}>
+          <Flex vertical gap={8}>
             <SectionTitle>{R.form.secBasic}</SectionTitle>
             {!upstreams.isLoading && upstreamList.length === 0 && (
               <Notice type="warning">{R.form.upstreamEmptyHint}</Notice>
             )}
-            <Grid cols={2}>
-              <Form.Item name="name" label={R.form.name} rules={[{ required: true, whitespace: true, message: R.form.nameRequired }]}>
+            <Row gutter={[24, 16]}>
+              <Col xs={24} lg={12}><Form.Item name="name" label={R.form.name} rules={[{ required: true, whitespace: true, message: R.form.nameRequired }]}>
                 <Input maxLength={150} autoFocus={!editing} />
-              </Form.Item>
-              <Form.Item name="appId" label={R.form.app}>
+              </Form.Item></Col>
+              <Col xs={24} lg={12}><Form.Item name="appId" label={R.form.app}>
                 <Select
                   allowClear
                   showSearch
@@ -385,8 +374,8 @@ function RuleDrawer({ access, rule, onClose, revoke }: {
                   placeholder={R.form.appPlaceholder}
                   options={(apps.data?.applications ?? []).map((a) => ({ value: a.slug, label: a.name || a.slug }))}
                 />
-              </Form.Item>
-              <Form.Item name="service" label={R.form.upstream} dependencies={["routerId"]}
+              </Form.Item></Col>
+              <Col xs={24} lg={12}><Form.Item name="service" label={R.form.upstream} dependencies={["routerId"]}
                 rules={[({ getFieldValue }) => ({
                   validator: (_, value) => value || getFieldValue("routerId")
                     ? Promise.resolve() : Promise.reject(new Error(R.form.needUpstreamOrRouter)),
@@ -399,8 +388,8 @@ function RuleDrawer({ access, rule, onClose, revoke }: {
                   placeholder={R.form.upstreamPlaceholder}
                   options={upstreamList.map((u) => ({ value: u.alias, label: u.name || u.alias }))}
                 />
-              </Form.Item>
-              <Form.Item name="routerId" label={R.form.router}>
+              </Form.Item></Col>
+              <Col xs={24} lg={12}><Form.Item name="routerId" label={R.form.router}>
                 <Select
                   allowClear
                   showSearch
@@ -409,14 +398,14 @@ function RuleDrawer({ access, rule, onClose, revoke }: {
                   placeholder={R.form.routerPlaceholder}
                   options={(routers.data?.items ?? []).map((rt) => ({ value: rt.id, label: rt.name }))}
                 />
-              </Form.Item>
-              <Form.Item name="method" label={R.form.method} rules={[{ required: true }]}>
+              </Form.Item></Col>
+              <Col xs={24} lg={12}><Form.Item name="method" label={R.form.method} rules={[{ required: true }]}>
                 <Select options={METHODS.map((m) => ({ value: m, label: m }))} />
-              </Form.Item>
-              <Form.Item name="path" label={R.form.path} rules={[{ required: true, whitespace: true, message: R.form.pathRequired }]}>
+              </Form.Item></Col>
+              <Col xs={24} lg={12}><Form.Item name="path" label={R.form.path} rules={[{ required: true, whitespace: true, message: R.form.pathRequired }]}>
                 <Input placeholder={R.form.pathPlaceholder} maxLength={256} spellCheck={false} />
-              </Form.Item>
-            </Grid>
+              </Form.Item></Col>
+            </Row>
             <Form.Item name="tags" label={T.tags} extra={T.hint}
               normalize={(v: string[]) => v.every(validTag) ? labels(v) : v}
               rules={[{ validator: (_, v: string[]) => Array.isArray(v) && v.every(validTag)
@@ -429,9 +418,9 @@ function RuleDrawer({ access, rule, onClose, revoke }: {
             <Form.Item name="description" label={R.form.description}>
               <Input.TextArea autoSize={{ minRows: 2, maxRows: 4 }} maxLength={512} />
             </Form.Item>
-          </VStack>
+          </Flex>
 
-          <VStack gap={8}>
+          <Flex vertical gap={8}>
             <SectionTitle>{R.form.secParams}</SectionTitle>
             <Form.Item name="queryKeys" label={R.form.queryKeys}>
               <Select mode="tags" tokenSeparators={[","]} placeholder={R.form.queryKeysPlaceholder} maxCount={32} />
@@ -441,7 +430,7 @@ function RuleDrawer({ access, rule, onClose, revoke }: {
             </Form.Item>
             <Form.List name="parameters">
               {(fields, { add, remove: removeRow }, { errors }) => (
-                <VStack gap={8}>
+                <Flex vertical gap={8}>
                   {fields.map(({ key, name }) => (
                     <div key={key} className={s.paramRow} role="group" aria-label={M.row.replace("{n}", String(name + 1))}>
                       <Form.Item name={[name, "type"]} label={R.form.paramType}>
@@ -463,38 +452,38 @@ function RuleDrawer({ access, rule, onClose, revoke }: {
                     </Button>
                     {!!errors.length && <div id="mapping-errors" role="alert" className={s.listError}>{errors}</div>}
                   </div>
-                </VStack>
+                </Flex>
               )}
             </Form.List>
-          </VStack>
+          </Flex>
 
-          <VStack gap={8}>
+          <Flex vertical gap={8}>
             <SectionTitle>{R.form.secLimit}</SectionTitle>
             <Form.Item name="isLimit" label={R.form.isLimit} valuePropName="checked">
               <Switch />
             </Form.Item>
             {isLimit !== false && (
-              <Grid cols={3}>
-                <Form.Item name="perMinute" label={R.form.perMinute} rules={[{ required: true }]}>
+              <Row gutter={[24, 16]}>
+                <Col xs={24} lg={8}><Form.Item name="perMinute" label={R.form.perMinute} rules={[{ required: true }]}>
                   <InputNumber min={1} max={6000} style={{ width: "100%" }} />
-                </Form.Item>
-                <Form.Item name="perHour" label={R.form.perHour}>
+                </Form.Item></Col>
+                <Col xs={24} lg={8}><Form.Item name="perHour" label={R.form.perHour}>
                   <InputNumber min={0} max={360000} style={{ width: "100%" }} />
-                </Form.Item>
-                <Form.Item name="perDay" label={R.form.perDay}>
+                </Form.Item></Col>
+                <Col xs={24} lg={8}><Form.Item name="perDay" label={R.form.perDay}>
                   <InputNumber min={0} max={8640000} style={{ width: "100%" }} />
-                </Form.Item>
-              </Grid>
+                </Form.Item></Col>
+              </Row>
             )}
-          </VStack>
+          </Flex>
 
-          <VStack gap={8}>
+          <Flex vertical gap={8}>
             <SectionTitle>{R.form.secAuth}</SectionTitle>
             <Form.Item name="needAuthorize" label={R.form.needAuthorize} valuePropName="checked">
               <Switch />
             </Form.Item>
-          </VStack>
-        </VStack>
+          </Flex>
+        </Flex>
       </Form>
     </FormDrawer>
   );

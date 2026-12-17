@@ -1,11 +1,11 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { authKeys, type Me, type Navigation } from "@/lib/auth";
-import { internalError } from "@/components/Notice/RequestError";
 import { isApiError } from "@/lib/request/errors";
 import { runInspection, type InspectReport } from "../api";
 import L from "./inspection.json";
 import H from "../inspection/messages.json";
+import { internalError } from "@/foundation";
 
 export const nodeLimit = 200;
 export const masterLimit = 100;

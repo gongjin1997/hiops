@@ -1,10 +1,7 @@
 import { useEffect, useState } from "react";
-import { Radio, Select } from "antd";
+import { Radio, Select, Flex, Button } from "antd";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { msg } from "@/i18n";
-import { Field, Sub, VStack } from "@/components/Layout/Layout";
-import { LinkButton } from "@/components/IconButton/IconButton";
-import { Notice } from "@/components/Notice/Notice";
 import { envApi } from "@/lib/env";
 import { api } from "@/lib/request/client";
 import { isApiError } from "@/lib/request/errors";
@@ -13,6 +10,7 @@ import { inScope } from "../stackTemplates/requests";
 import { protectedData, type Label, type Mode } from "./model";
 import type { useStackSources } from "./useStackSources";
 import M from "./messages.json";
+import { Field, Hint, Notice } from "@/foundation";
 
 type State = ReturnType<typeof useStackSources>;
 type Props = { env: string; app?: string; state: State; clearError: () => void; labelError?: string };
@@ -43,7 +41,7 @@ function Labels({ env, app, state, clearError, labelError }: Props) {
   for (const page of options.data?.pages ?? []) for (const item of page.items) available.set(item.id, item);
   const selected = new Map(state.labels.map(l => [l.id, l]));
   return <Field label={M.labels} required error={labelError}>
-    <VStack gap={4}>
+    <Flex vertical gap={4}>
       <Select mode="multiple" maxTagCount={3} allowClear aria-label={M.search} placeholder={M.placeholder}
         showSearch={{ filterOption: false, onSearch: value => setQ(value.trim()) }}
         loading={options.isFetching} disabled={denied}
@@ -64,18 +62,18 @@ function Labels({ env, app, state, clearError, labelError }: Props) {
             state.changeLabels(rows);
           }
         }} />
-      {options.isError ? <Notice type="error" action={<LinkButton onClick={() => void options.refetch()}>{msg.common.retry}</LinkButton>}>
+      {options.isError ? <Notice type="error" action={<Button type="link" onClick={() => void options.refetch()}>{msg.common.retry}</Button>}>
         {denied ? M.denied : M.labelError}
-      </Notice> : options.hasNextPage && <LinkButton onClick={() => void options.fetchNextPage()}>{M.more}</LinkButton>}
-      <Sub>{state.empty ? M.pick : M.labelsHint}</Sub>
-    </VStack>
+      </Notice> : options.hasNextPage && <Button type="link" onClick={() => void options.fetchNextPage()}>{M.more}</Button>}
+      <Hint>{state.empty ? M.pick : M.labelsHint}</Hint>
+    </Flex>
   </Field>;
 }
 
 export function SourceFields(props: Props) {
   const { state, clearError } = props;
   if (!state.config && !state.global && !state.enabled) return null;
-  return <VStack gap={8}>
+  return <Flex vertical gap={8}>
     <Field label={M.heading}>
       <Radio.Group aria-label={M.heading} value={state.mode} onChange={e => {
         clearError();
@@ -86,9 +84,9 @@ export function SourceFields(props: Props) {
         {state.config && <Radio value="labels">{M.labels}</Radio>}
       </Radio.Group>
     </Field>
-    {state.mode === "global" && state.permitted && <Sub>{M.globalHint}</Sub>}
+    {state.mode === "global" && state.permitted && <Hint>{M.globalHint}</Hint>}
     {state.mode === "labels" && state.permitted && <Labels {...props} />}
     {state.loading && <span className="hi-hint" role="status">{M.loading}</span>}
     {state.error && <Notice type="error">{state.error}</Notice>}
-  </VStack>;
+  </Flex>;
 }

@@ -1,10 +1,6 @@
 import { useState } from "react";
-import { App, Button, Form, Select, Skeleton } from "antd";
+import { App, Button, Form, Select, Skeleton, Flex } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { HStack, SectionTitle, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { ConfirmProvider, useConfirm } from "@/components/Overlay/Confirm";
-import { FormActions } from "@/components/Overlay/Forms";
 import { usePageCrumbs } from "@/lib/page/meta";
 import { msg } from "@/i18n";
 import { authKeys } from "@/lib/auth";
@@ -13,6 +9,7 @@ import { bindingKey, fileStores, problem, type Binding, type Candidate, type Sel
 import { useOperation } from "./useOperation";
 import L from "./messages.json";
 import s from "../admin.module.css";
+import { ConfirmProvider, FormActions, Notice, SectionTitle, useConfirm } from "@/foundation";
 
 export interface StorageAccess { actor: string; write: boolean }
 interface Props { env: string; name: string; access: StorageAccess; standalone?: boolean }
@@ -96,12 +93,12 @@ function BindingForm({ binding, write, locked, saving, save }: {
   }
 
   return (
-    <VStack>
-      <HStack>
+    <Flex vertical gap={16}>
+      <Flex gap={8} wrap align="center">
         <strong>{L.current}</strong>
         <span className={s.channelLabel}>{current?.name ?? L.none}</span>
         <span className={s.muted}>{L.selectionRevision} {binding.revision}</span>
-      </HStack>
+      </Flex>
       {!write && <span className={s.muted}>{L.noWrite}</span>}
       {!options.length && <Notice>{L.noOptions}</Notice>}
       {write && options.length > 0 && (
@@ -119,6 +116,6 @@ function BindingForm({ binding, write, locked, saving, save }: {
           </FormActions>
         </Form>
       )}
-    </VStack>
+    </Flex>
   );
 }

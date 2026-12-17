@@ -3,7 +3,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import { msg } from "@/i18n";
@@ -13,6 +12,7 @@ import M from "../../stepMessages.json";
 import type { Config } from "../../stepInputs";
 import { applyParams, issues, options, readParams, selection } from "../model";
 import L from "../messages.json";
+import { ConfirmProvider } from "@/foundation";
 
 const sha = "a".repeat(64);
 const row = { id: "s", appId: "app", status: "approved", name: "登记脚本", scriptName: "登记脚本",

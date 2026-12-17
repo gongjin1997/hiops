@@ -3,8 +3,8 @@ import { useId } from "react";
 import { App, type FormInstance } from "antd";
 import { useMutation, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { applyFormFieldErrors, isApiError } from "@/lib/request/errors";
-import { internalError } from "@/components/Notice/RequestError";
 import { msg } from "@/i18n";
+import { internalError } from "@/foundation";
 
 export interface ActionOptions<V, R, F = unknown> {
   /** 成功提示；不给则不提示 */

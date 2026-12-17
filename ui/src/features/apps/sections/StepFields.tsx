@@ -1,12 +1,8 @@
 import { useState } from "react";
 import { useMatch } from "react-router";
-import { Button, Checkbox, Input, InputNumber, Select } from "antd";
+import { Button, Checkbox, Input, InputNumber, Select, Flex } from "antd";
 import { CodeEditor } from "@/components/Code/Code";
-import { Field, HStack, Sub, VStack } from "@/components/Layout/Layout";
 import { HostPicker } from "@/components/HostPicker/HostPicker";
-import { Notice } from "@/components/Notice/Notice";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { FormModal } from "@/components/Overlay/Forms";
 import { msg } from "@/i18n";
 import { useRegisteredScripts, type StepInputField, type TemplateParam, type TemplateStep } from "../api";
 import { changed, configKey, fieldError, isApproved, required, scriptConfig, stepLabel, text,
@@ -25,6 +21,7 @@ import { NewHostParameter } from "./NewHostParameter";
 import H from "./hostParamMessages.json";
 import M from "../stepMessages.json";
 import s from "../apps.module.css";
+import { Field, FormModal, Hint, Notice, useConfirm } from "@/foundation";
 
 const C = msg.apps.components;
 const S = msg.apps.editor.steps.fields;
@@ -51,11 +48,11 @@ function ScriptSource({ env, fields, config, update, issues, readOnly, template 
     const script = choices.find(x => x.id === id);
     if (readOnly || (id && !script) || (id && id === config.scriptId && !mismatch && !direct)) return;
     if ((config.scriptId || config.scriptName || digest || direct) && !await confirm({
-      title: C.replace, content: <VStack gap={8}>
+      title: C.replace, content: <Flex vertical gap={8}>
         {id ? C.scriptChanged : M.directChange}
-        {script?.executeUser && <Sub>{S.execUser} · {script.executeUser}</Sub>}
-        {showNames && script?.paramRules && <Sub>{M.params} · {Object.keys(script.paramRules).join(", ") || msg.common.empty}</Sub>}
-      </VStack>, okText: C.replace, warning: true,
+        {script?.executeUser && <Hint>{S.execUser} · {script.executeUser}</Hint>}
+        {showNames && script?.paramRules && <Hint>{M.params} · {Object.keys(script.paramRules).join(", ") || msg.common.empty}</Hint>}
+      </Flex>, okText: C.replace, warning: true,
     })) return;
     update(scriptConfig(config, script));
   };
@@ -67,26 +64,26 @@ function ScriptSource({ env, fields, config, update, issues, readOnly, template 
     if (readOnly || value === content) return;
     update({ ...scriptConfig(config), scriptType: config.scriptType || "shell", scriptContent: value });
   };
-  return <VStack gap={8} data-field="script-source">
+  return <Flex vertical gap={8} data-field="script-source">
     {has(fields, "scriptId") && <Field label={S.scriptId} error={!direct && error} required={!direct}>
-      <HStack nowrap>
-        <VStack fill>
+      <Flex gap={8} align="center">
+        <Flex vertical gap={16} className="hi-fill">
           <Select aria-label={S.scriptId} disabled={readOnly} showSearch={{ optionFilterProp: "label" }}
             value={text(config.scriptId) || undefined} onSelect={id => void change(id)}
             loading={scripts.isLoading} notFoundContent={scripts.isError ? msg.common.errors.readFailed : msg.common.noOptions}
             options={choices.map(sc => ({ value: sc.id, label: (sc.scriptName || sc.name || sc.id) + " (" + (sc.type || "shell") + ")" }))} />
-        </VStack>
+        </Flex>
         {template && !direct && current && !scripts.isError &&
           <ScriptPreview env={env} id={current.id} pinned={config.scriptDigest} />}
-      </HStack>
+      </Flex>
       {scripts.isError && !readOnly && <Button size="small" onClick={() => void scripts.refetch()}>{msg.common.retry}</Button>}
     </Field>}
-    {!!config.scriptId && !current && !scripts.isLoading && <Sub>{M.unverified}</Sub>}
-    {!!digest && <Sub>{M.scriptDigest} · {digest}</Sub>}
+    {!!config.scriptId && !current && !scripts.isLoading && <Hint>{M.unverified}</Hint>}
+    {!!digest && <Hint>{M.scriptDigest} · {digest}</Hint>}
     {mismatch && <Notice type="warning" action={!readOnly && <Button size="small"
       onClick={() => void change(current.id)}>{M.reselect}</Button>}>{M.mismatch}</Notice>}
-    {!!current && !digest && <Sub>{M.pending}</Sub>}
-    {rules && <Sub>{M.params} · {Object.keys(rules).join(", ") || msg.common.empty}</Sub>}
+    {!!current && !digest && <Hint>{M.pending}</Hint>}
+    {rules && <Hint>{M.params} · {Object.keys(rules).join(", ") || msg.common.empty}</Hint>}
     {!!invalidParams?.length && <Notice type="warning">{M.rules} {invalidParams.join(", ")}</Notice>}
     {has(fields, "scriptContent") && (direct ? <>
       {has(fields, "scriptType") && <Field label={M.scriptType}>
@@ -97,10 +94,10 @@ function ScriptSource({ env, fields, config, update, issues, readOnly, template 
         {template ?
           <CodeEditor ariaLabel={M.scriptContent} value={content} language={language} readOnly={readOnly} onChange={edit} /> :
           <Input.TextArea aria-label={M.scriptContent} value={body} rows={5} disabled={readOnly} onChange={e => edit(e.target.value)} />}
-        <Sub>{M.inline}</Sub>
+        <Hint>{M.inline}</Hint>
       </Field>
-    </> : !readOnly && <HStack><Button size="small" onClick={() => void change()}>{M.direct}</Button></HStack>)}
-  </VStack>;
+    </> : !readOnly && <Flex gap={8} wrap align="center"><Button size="small" onClick={() => void change()}>{M.direct}</Button></Flex>)}
+  </Flex>;
 }
 
 type HostCreation = { addHostParam?: (param: TemplateParam) => void };
@@ -126,17 +123,17 @@ function Hosts({ env, readOnly, params, value, onChange, error, addHostParam }: 
   };
   const names = Array.isArray(value) ? value.map(v => text(v?.hostName ?? v)).filter(Boolean) :
     text(value).split(",").map(v => v.trim()).filter(Boolean);
-  return <VStack gap={4}>
+  return <Flex vertical gap={4}>
     {ref || expr ? <Select aria-label={M.hostRef} disabled={readOnly} value={text(value) || null}
       placeholder={addHostParam ? H.choose : M.hostRef} status={error ? "error" : undefined}
       onChange={v => v === createHostKey ? setCreating(true) : onChange(v)} options={options} /> :
       <HostPicker env={env} value={names} onChange={onChange} disabled={readOnly} valueKey="hostName" status={error ? "error" : undefined} />}
-    {!readOnly && (!!choices.length || ref || expr || addHostParam) && <HStack>
+    {!readOnly && (!!choices.length || ref || expr || addHostParam) && <Flex gap={8} wrap align="center">
       {(!!choices.length || ref || expr || !filled) &&
         <Button size="small" onClick={() => void toggle()}>{ref || expr ? M.specific : M.hostRef}</Button>}
       {addHostParam && !ref && !expr && filled &&
         <Button size="small" onClick={() => setCreating(true)}>{H.title}</Button>}
-    </HStack>}
+    </Flex>}
     {creating && addHostParam && <NewHostParameter params={params} replacing={filled} onCancel={() => setCreating(false)}
       onCreate={param => {
         addHostParam(param);
@@ -144,7 +141,7 @@ function Hosts({ env, readOnly, params, value, onChange, error, addHostParam }: 
         setRef(true);
         setCreating(false);
       }} />}
-  </VStack>;
+  </Flex>;
 }
 
 function OctalMode({ value, disabled, onChange }: { value: unknown; disabled?: boolean; onChange: (v?: number) => void }) {
@@ -170,22 +167,22 @@ type Pair = { key: string; value: string };
 function PairRows({ rows, name, readOnly, update, issues }: {
   rows: Pair[]; name: string; readOnly?: boolean; update: (rows: Pair[]) => void; issues: Issue[];
 }) {
-  return <VStack gap={8}>
+  return <Flex vertical gap={8}>
     {rows.map((row, i) => <div className={s.inputRow} key={i}>
       {(["key", "value"] as const).map(k => {
         const path = name + "[" + i + "]." + k;
         const error = fieldError(issues, path, name + "." + row?.key);
-        return <VStack key={k} gap={4} data-field={path}>
+        return <Flex vertical key={k} gap={4} data-field={path}>
           <Input disabled={readOnly} aria-label={stepLabel(name) + " " + (i + 1) + " " + M[k]} placeholder={M[k]}
             value={text(row?.[k])} status={error ? "error" : undefined}
             onChange={e => update(rows.map((item, j) => i === j ? { ...item, [k]: e.target.value } : item))} />
           {error && <span role="alert" className={s.invalid}>{error}</span>}
-        </VStack>;
+        </Flex>;
       })}
       {!readOnly && <Button onClick={() => update(rows.filter((_, j) => i !== j))}>{msg.common.remove}</Button>}
     </div>)}
-    {!readOnly && <HStack><Button size="small" onClick={() => update([...rows, { key: "", value: "" }])}>{M.addRow}</Button></HStack>}
-  </VStack>;
+    {!readOnly && <Flex gap={8} wrap align="center"><Button size="small" onClick={() => update([...rows, { key: "", value: "" }])}>{M.addRow}</Button></Flex>}
+  </Flex>;
 }
 
 // 字符串映射独立暂存，重复键不能覆盖已填的另一行。旧数组按原行结构更新。
@@ -196,9 +193,9 @@ function Pairs({ name, value, array, readOnly, issues, update }: {
   if (array) return <PairRows rows={Array.isArray(value) ? value : []} name={name} issues={issues} update={update} readOnly={readOnly} />;
   const rows = Object.entries(value ?? {}).map(([key, v]) => ({ key, value: text(v) }));
   const invalid = draft && (draft.some(r => !r.key.trim()) || new Set(draft.map(r => r.key)).size !== draft.length);
-  return <VStack gap={8}>
+  return <Flex vertical gap={8}>
     {!!rows.length && <PairRows rows={rows} name={name} issues={issues} readOnly update={() => undefined} />}
-    {!readOnly && <HStack><Button size="small" onClick={() => setDraft(rows)}>{M.editParams}</Button></HStack>}
+    {!readOnly && <Flex gap={8} wrap align="center"><Button size="small" onClick={() => setDraft(rows)}>{M.editParams}</Button></Flex>}
     {draft && !readOnly && <FormModal open title={stepLabel(name)} submitText={msg.common.save}
       onClose={() => setDraft(undefined)} error={invalid ? M.keyDuplicate : undefined}
       onSubmit={() => {
@@ -208,7 +205,7 @@ function Pairs({ name, value, array, readOnly, issues, update }: {
       }}>
       <PairRows rows={draft} name={name} issues={issues} update={setDraft} />
     </FormModal>}
-  </VStack>;
+  </Flex>;
 }
 
 export function StepFields({ step, params, addHostParam, ...props }: Props & HostCreation & { step: TemplateStep; params: TemplateParam[] }) {
@@ -221,7 +218,7 @@ export function StepFields({ step, params, addHostParam, ...props }: Props & Hos
   const operation = hostAction(step.type);
   const source = fields.find(f => f.choice === "source");
   const direct = sql && "sqlContent" in config && !config.sqlFile && !config.kittingFile;
-  return <VStack gap={12}>
+  return <Flex vertical gap={12}>
     {fileAction(step.type) && <Notice type="warning">{O.guard}</Notice>}
     {(step.type === "delGroup" || step.type === "delUser") && <Notice type="warning">{O.danger}</Notice>}
     {fields.map(field => {
@@ -273,9 +270,9 @@ export function StepFields({ step, params, addHostParam, ...props }: Props & Hos
             value={typeof val === "number" ? val : null} onChange={write} /> :
           type === "string" ? <Input aria-label={label} disabled={locked || key === "scriptName"} value={text(val)}
             status={error ? "error" : undefined} onChange={e => write(e.target.value)} /> :
-          <Sub>{M.unknown}</Sub>}
-        {field.unavailableReason && <Sub>{field.unavailableReason}</Sub>}
+          <Hint>{M.unknown}</Hint>}
+        {field.unavailableReason && <Hint>{field.unavailableReason}</Hint>}
       </Field></div>;
     })}
-  </VStack>;
+  </Flex>;
 }

@@ -78,7 +78,7 @@ it.each([["hosts"], ["scriptDigest"], ["unknown"]])("仅收到 %s 时只提示�
   await ready();
   await screen.findByText(key === "hosts" ? L.hostsIssue : key === "scriptDigest" ? L.scriptIssue : L.rejected);
   expect(screen.getAllByRole("alert")).toHaveLength(1);
-  if (key !== "unknown") expect(document.activeElement).toBe(key === "hosts" ? screen.getByText("更改") : script());
+  if (key !== "unknown") expect(document.activeElement).toBe(key === "hosts" ? screen.getByRole("button", { name: "更改" }) : script());
   expect(screen.getByDisplayValue("草稿")).toBeTruthy();
   expect(posts).toHaveLength(1);
 });

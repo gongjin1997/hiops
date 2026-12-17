@@ -1,18 +1,11 @@
-import { Button, Drawer, Grid, Skeleton } from "antd";
+import { Button, Drawer, Grid, Skeleton, Flex } from "antd";
 import { msg } from "@/i18n";
-import { DataTable, TIME_WIDTH, type Column } from "@/components/DataTable/DataTable";
-import { Mono, Time } from "@/components/Display/Display";
-import { Descriptions } from "@/components/Info/Info";
-import { HStack, SectionTitle, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { internalError } from "@/components/Notice/RequestError";
-import { FormDrawer } from "@/components/Overlay/Forms";
-import { StatusDot } from "@/components/Status/Status";
 import { isApiError } from "@/lib/request/errors";
 import type { Tone } from "@/lib/status";
 import { useCheckRuns, type CheckDefinition, type CheckRun, type useChecks } from "../api";
 import { useCheckSwitch } from "./checkLink";
 import L from "./detailMessages.json";
+import { DataTable, DescriptionList, FormDrawer, Mono, Notice, SectionTitle, StatusDot, TIME_WIDTH, Time, internalError, type Column } from "@/foundation";
 
 const C = msg.monitor.checks;
 
@@ -45,9 +38,9 @@ function failure(error: unknown, retry: () => void, runs = false) {
 }
 
 const columns: Column<CheckRun>[] = [
-  { key: "startedAt", title: C.runCols.startedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.startedAt} /> },
+  { key: "startedAt", title: C.runCols.startedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.startedAt} /> },
   { key: "trigger", title: C.runCols.trigger, width: 96, render: (_, r) => label(triggers, r.triggerType) },
-  { key: "status", title: C.runCols.status, priority: 1, width: 96, render: (_, r) =>
+  { key: "status", title: C.runCols.status, width: 96, render: (_, r) =>
     <StatusDot tone={verdictTone(r.status)}>{label(verdicts, r.status)}</StatusDot> },
   { key: "passRate", title: C.runCols.passRate, width: 96, render: (_, r) => Number.isFinite(r.passRate) ? `${r.passRate}%` : msg.common.empty },
   { key: "summary", title: C.runCols.summary, render: (_, r) => typeof r.summary === "string" && r.summary ? r.summary : msg.common.empty },
@@ -60,13 +53,13 @@ function History({ env, id }: { env: string; id: string }) {
     !r || r.checkId !== id || (r.projectId !== undefined && r.projectId !== env))))) {
     return failure(runs.error, () => void runs.refetch(), true);
   }
-  return <DataTable<CheckRun> inset noFoot columns={columns} rowKey={r => r.id} data={items}
+  return <DataTable<CheckRun> variant="inset" noFoot columns={columns} rowKey={r => r.id} data={items}
     query={runs} empty={{ title: C.noRuns }} ariaLabel={C.runsHistory} />;
 }
 
 function Facts({ check, compact, longName }: { check: CheckDefinition; compact: boolean; longName: boolean }) {
   const verdict = check.lastVerdict || "pending";
-  return <Descriptions columns={compact ? 1 : 2} items={[
+  return <DescriptionList columns={compact ? 1 : 2} items={[
     longName && { label: C.cols.name, value: check.name, span: "all" },
     { label: L.id, value: <Mono>{check.id}</Mono> },
     { label: C.form.status, value: label(C.statuses, check.status) },
@@ -130,15 +123,15 @@ export function CheckDetail({ env, id, checks, row, onClose }: Props) {
     // The header does not wrap unbroken names. Keep the full value in the facts instead.
     const longName = Array.from(row.name).length > (compact ? 14 : 32);
     if (!longName) title = C.runsDrawerTitle(row.name);
-    content = <VStack gap={24}>
+    content = <Flex vertical gap={24}>
       <Facts check={row} compact={compact} longName={longName} />
       <SectionTitle>{C.runsHistory}</SectionTitle>
       <History env={env} id={row.id} />
-    </VStack>;
+    </Flex>;
   }
   const body = <div ref={focusDetail}>{content}</div>;
   if (compact) return <Drawer open size="100%" title={title} onClose={onClose}
-    footer={<HStack justify="end"><Button onClick={onClose}>{msg.common.close}</Button></HStack>}>
+    footer={<Flex gap={8} wrap align="center" justify="flex-end"><Button onClick={onClose}>{msg.common.close}</Button></Flex>}>
     {body}
   </Drawer>;
   return <FormDrawer open title={title} readOnly onClose={onClose} onSubmit={onClose}>{body}</FormDrawer>;

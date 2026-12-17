@@ -2,26 +2,17 @@
 // 加密内容默认只显示“已设置”；有 config.item:reveal 的人可以“显示明文”，服务端记审计，明文不缓存、离开即清除。
 import { useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { Button } from "antd";
+import { Button, Tag, Flex } from "antd";
 import { Eye, EyeOff, Pencil, Trash2 } from "lucide-react";
 import { msg } from "@/i18n";
-import { Pane, SplitCard } from "@/components/Card/Card";
 import { CodeViewer, DiffViewer } from "@/components/Code/Code";
-import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { Mono, Person, Time } from "@/components/Display/Display";
-import { ObjectGone } from "@/components/Guard/Guard";
-import { ObjectPanel } from "@/components/Info/Info";
-import { HStack, SectionTitle, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { FormModal } from "@/components/Overlay/Forms";
-import { PageState } from "@/components/States/States";
-import { Tag } from "@/components/Status/Status";
 import { envHref } from "@/lib/env";
 import { usePageCrumbs } from "@/lib/page/meta";
 import { useAction, errorText } from "@/lib/query/action";
 import { configApi, configKeys, useConfigItemHistory, useConfigItems, useConfigLabels, type ConfigItemRevision } from "../api";
 import { compact, useDeleteConfirm, useEnvAccess } from "../util";
 import s from "../config.module.css";
+import { DataTable, FormModal, Mono, Notice, ObjectGone, ObjectSummary, PageState, Person, RowActions, SectionTitle, SplitPanel, Time, TIME_WIDTH, type Column } from "@/foundation";
 
 const T = msg.config;
 const D = T.itemDetail;
@@ -63,7 +54,7 @@ export function ConfigItemDetailPage() {
       render: (_, r) => (r.body.sensitive ? <span className={s.muted}>{D.secretInRevision}</span> : <span className={s.preview}><Mono>{r.body.value || msg.common.empty}</Mono></span>),
     },
     { key: "actor", title: T.items.cols.updatedBy, render: (_, r) => <Person name={r.actor} /> },
-    { key: "at", title: T.items.cols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.createdAt} /> },
+    { key: "at", title: T.items.cols.updatedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },
     {
       key: "ops", title: T.items.cols.actions, width: 112,
       render: (_, r) => (
@@ -78,33 +69,34 @@ export function ConfigItemDetailPage() {
   ]);
 
   return (
-    <SplitCard>
-      <Pane width="side">
-        <ObjectPanel
-          name={<Mono>{item.key}</Mono>}
-          meta={item.sensitive ? <Tag>{T.items.encrypted}</Tag> : <Tag outline>{T.items.plain}</Tag>}
-          facts={[
-            { label: D.facts.group, value: label },
-            { label: D.facts.app, value: item.appId ? <Mono>{item.appId}</Mono> : msg.common.empty },
-            { label: D.facts.updatedBy, value: item.updatedBy || msg.common.empty },
-            { label: D.facts.updatedAt, value: <Time value={item.updatedAt} /> },
-          ]}
-        />
-        {canWrite && (
-          <div className={s.side}>
-            <HStack gap={8}>
-              <Button icon={<Pencil size={16} aria-hidden />} onClick={() => navigate(envHref(env, `config/items/${encodeURIComponent(item.id)}/edit`))}>{D.edit}</Button>
-              <Button danger icon={<Trash2 size={16} aria-hidden />}
-                onClick={() => void confirmDelete({ title: T.items.deleteTitle(item.key), content: T.items.deleteBody, name: item.key, okText: D.delete, onOk: () => remove.mutateAsync() })}>
-                {D.delete}
-              </Button>
-            </HStack>
-          </div>
-        )}
-      </Pane>
-      <Pane>
-        <VStack gap={24} pad="content" scroll fill>
-          <VStack gap={12}>
+    <>
+      <SplitPanel
+        side={<>
+          <ObjectSummary
+            name={<Mono>{item.key}</Mono>}
+            meta={item.sensitive ? <Tag>{T.items.encrypted}</Tag> : <Tag variant="outlined">{T.items.plain}</Tag>}
+            facts={[
+              { label: D.facts.group, value: label },
+              { label: D.facts.app, value: item.appId ? <Mono>{item.appId}</Mono> : msg.common.empty },
+              { label: D.facts.updatedBy, value: item.updatedBy || msg.common.empty },
+              { label: D.facts.updatedAt, value: <Time value={item.updatedAt} /> },
+            ]}
+          />
+          {canWrite && (
+            <div className={s.side}>
+              <Flex wrap align="center" gap={8}>
+                <Button icon={<Pencil size={16} aria-hidden />} onClick={() => navigate(envHref(env, `config/items/${encodeURIComponent(item.id)}/edit`))}>{D.edit}</Button>
+                <Button danger icon={<Trash2 size={16} aria-hidden />}
+                  onClick={() => void confirmDelete({ title: T.items.deleteTitle(item.key), content: T.items.deleteBody, name: item.key, okText: D.delete, onOk: () => remove.mutateAsync() })}>
+                  {D.delete}
+                </Button>
+              </Flex>
+            </div>
+          )}
+        </>}
+      >
+        <Flex vertical className="hi-fill hi-scroll hi-pad" gap={24}>
+          <Flex vertical gap={12}>
             <SectionTitle
               extra={item.sensitive && item.hasValue && canReveal && (
                 plain === null
@@ -118,11 +110,11 @@ export function ConfigItemDetailPage() {
             {item.sensitive && shown === null
               ? <Notice type="info">{item.hasValue ? T.items.hasValue : T.items.noValue}</Notice>
               : <CodeViewer value={shown ?? ""} language="text" ariaLabel={D.value} minHeight={120} />}
-          </VStack>
-          <VStack gap={12}>
+          </Flex>
+          <Flex vertical gap={12}>
             <SectionTitle>{D.revisions}</SectionTitle>
             <DataTable<ConfigItemRevision>
-              inset
+              variant="inset"
               noFoot
               columns={revColumns}
               rowKey={(r) => String(r.revision)}
@@ -131,12 +123,12 @@ export function ConfigItemDetailPage() {
               empty={{ title: D.noRevisions }}
               ariaLabel={D.revisions}
             />
-          </VStack>
-        </VStack>
-      </Pane>
+          </Flex>
+        </Flex>
+      </SplitPanel>
       <FormModal open={!!compare} title={compare ? D.comparing(compare.revision) : ""} onClose={() => setCompare(null)} onSubmit={() => setCompare(null)} readOnly width={800}>
         {compare && <DiffViewer before={compare.body.value ?? ""} after={item.value} language="text" />}
       </FormModal>
-    </SplitCard>
+    </>
   );
 }

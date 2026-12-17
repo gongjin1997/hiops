@@ -1,16 +1,10 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
-import { App, Button, Checkbox, Form, Input, Select, Spin } from "antd";
+import { App, Button, Checkbox, Form, Input, Select, Spin, Flex, Row, Col } from "antd";
 import { DiffViewer } from "@/components/Code/Code";
-import { DataTable, type Column } from "@/components/DataTable/DataTable";
-import { CopyText } from "@/components/Display/Display";
 import { EnvironmentCandidate } from "@/components/EnvironmentCandidate/EnvironmentCandidate";
 import { useCandidateCheck, type Selection } from "@/components/EnvironmentCandidate/api";
-import { Grid, HStack, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { FormDrawer, useUnsavedGuard } from "@/components/Overlay/Forms";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { useListState } from "@/lib/list";
 import { isApiError } from "@/lib/request/errors";
 import type { Access } from "./access";
@@ -19,6 +13,7 @@ import { contentOK, saveConfig } from "./configuration";
 import { useOperation } from "./operation";
 import { ownerLabel } from "./ownership";
 import L from "./messages.json";
+import { CopyText, DataTable, FormDrawer, Notice, useUnsavedGuard, type Column } from "@/foundation";
 
 type Drawer = { file?: Revision; readOnly?: boolean };
 type Entry = { name: string; application?: Selection; environment: Selection; content?: string };
@@ -34,8 +29,8 @@ function Compare({ rows }: { rows: Configuration[] }) {
       <CopyText value={current.versionId} />
     </Form.Item>;
   return <>
-    <HStack>{L.configOwner} · {ownerLabel(right)} · {right.environment}</HStack>
-    <Grid cols={2}>{select(L.left, left, setLeft)}{select(L.right, right, setRight)}</Grid>
+    <Flex gap={8} wrap align="center">{L.configOwner} · {ownerLabel(right)} · {right.environment}</Flex>
+    <Row gutter={[24, 16]}><Col xs={24} lg={12}>{select(L.left, left, setLeft)}</Col><Col xs={24} lg={12}>{select(L.right, right, setRight)}</Col></Row>
     <DiffViewer before={left.content} after={right.content} />
   </>;
 }
@@ -100,10 +95,10 @@ function Editor({ s, view: { file, readOnly }, close }: { s: Access; view: Drawe
     {loading ? failure ? <Notice type="error" action={<Button onClick={() => { setFailure(""); setReload(v => v + 1); }}>{L.retry}</Button>}>{failure}</Notice> : <Spin /> :
       readOnly ? <Compare rows={rows} /> :
       <Form layout="vertical" form={form} disabled={busy} onValuesChange={() => setDirty(true)} onFinish={save}>
-        {before ? <Grid cols={2}>
-          <Form.Item label={L.configOwner}>{ownerLabel(before)}</Form.Item>
-          <Form.Item label={L.target}><HStack>{before.environment} · v{before.version}<CopyText value={before.versionId} /></HStack></Form.Item>
-        </Grid> : <>
+        {before ? <Row gutter={[24, 16]}>
+          <Col xs={24} lg={12}><Form.Item label={L.configOwner}>{ownerLabel(before)}</Form.Item></Col>
+          <Col xs={24} lg={12}><Form.Item label={L.target}><Flex gap={8} wrap align="center">{before.environment} · v{before.version}<CopyText value={before.versionId} /></Flex></Form.Item></Col>
+        </Row> : <>
           <Form.Item name="name" label={L.config} rules={[{ required: true, whitespace: true }]}><Input maxLength={128} /></Form.Item>
           <Form.Item extra={L.ownerHint}>
             <Checkbox checked={bind} onChange={e => {
@@ -112,15 +107,15 @@ function Editor({ s, view: { file, readOnly }, close }: { s: Access; view: Drawe
               setDirty(true);
             }}>{L.bind}</Checkbox>
           </Form.Item>
-          <Grid cols={2}>
-            {bind && <EnvironmentCandidate env={s.env} field="application" />}
-            <EnvironmentCandidate env={s.env} field="environment" />
-          </Grid>
+          <Row gutter={[24, 16]}>
+            <Col xs={24} lg={12}>{bind && <EnvironmentCandidate env={s.env} field="application" />}</Col>
+            <Col xs={24} lg={12}><EnvironmentCandidate env={s.env} field="environment" /></Col>
+          </Row>
         </>}
         <Form.Item label={L.body} name="content" rules={[{ validator: (_, v) => contentOK(v ?? "") ? Promise.resolve() : Promise.reject(L.contentLimit) }]}>
           <Input.TextArea rows={10} autoComplete="off" spellCheck={false} />
         </Form.Item>
-        {conflict && before && <VStack gap={12}>
+        {conflict && before && <Flex vertical gap={12}>
           <Notice type="warning" title={L.conflict}>{L.preserve}</Notice>
           {!latest ? <Button loading={busy} onClick={() => void run(async signal => {
             const current = (await history(s, before, signal))[0];
@@ -128,11 +123,11 @@ function Editor({ s, view: { file, readOnly }, close }: { s: Access; view: Drawe
             setLatest(current);
           })}>{L.readLatest}</Button> :
           <>
-            <HStack>{L.compareDraft} · v{latest.version}<CopyText value={latest.versionId} /></HStack>
+            <Flex gap={8} wrap align="center">{L.compareDraft} · v{latest.version}<CopyText value={latest.versionId} /></Flex>
             <DiffViewer before={latest.content} after={content} />
             <Button onClick={() => { setBefore(latest); setConflict(false); }}>{L.adopt}</Button>
           </>}
-        </VStack>}
+        </Flex>}
       </Form>}
   </FormDrawer>;
 }
@@ -159,34 +154,43 @@ export function Configs({ s }: { s: Access }) {
   const { message } = App.useApp();
   const columns: Column<Revision>[] = [
     { key: "name", title: L.config, dataIndex: "name", ellipsis: true },
-    { key: "owner", title: L.configOwner, priority: 1, render: (_, r) => ownerLabel(r) },
+    { key: "owner", title: L.configOwner, render: (_, r) => ownerLabel(r) },
     { key: "target", title: L.target, dataIndex: "environment" },
     { key: "revision", title: L.revision, width: 96, render: (_, r) => "v" + r.version },
     { key: "id", title: L.configId, render: (_, r) => <CopyText value={r.versionId} /> },
-    { key: "actions", title: L.action, width: 214, render: (_, file) => <HStack gap={4}>
+    { key: "actions", title: L.action, width: 214, render: (_, file) => <Flex wrap align="center" gap={4}>
       <Button type="link" disabled={query.isFetching} onClick={() => setView({ file, readOnly: true })}>{L.history}</Button>
       {s.edit && <Button type="link" disabled={query.isFetching} onClick={() => setView({ file })}>{L.edit}</Button>}
-    </HStack> },
+    </Flex> },
   ];
   return <>
-    <Toolbar filters={[
-      ...(!legacy ? [{ key: "application", label: L.application, value: application, options: choices("application"),
-        onChange: (value?: string) => list.setFilter("application", value) }] : []),
-      { key: "environment", label: L.target, value: target, options: choices("environment"),
-        onChange: value => list.setFilter("environment", value) },
-    ]} moreFilters={<Checkbox checked={legacy} onChange={event => {
-      const on = event.target.checked;
-      setParams(prev => {
-        const next = new URLSearchParams(prev);
-        next.delete("application");
-        if (on) next.set("unassigned", "1");
-        else next.delete("unassigned");
-        return next;
-      }, { replace: true });
-    }}>{L.legacyOnly}</Checkbox>} filtered={list.filtered} onReset={list.reset} onRefresh={refresh}
-      refreshing={query.isFetching || directory.isFetching} updatedAt={query.dataUpdatedAt}
-      actions={s.edit && s.settings && <Button type="primary" disabled={query.isFetching || query.isError} onClick={() => setView({})}>{L.add}</Button>} />
-    <DataTable columns={columns} data={legacy ? rows.filter(r => !r.application) : rows} rowKey={r => r.id} query={query} empty={{ title: list.filtered ? L.missing : L.emptyConfigs }} />
+    <DataTable
+      id="release.configs"
+      variant="bare"
+      toolbar={{
+        filters: [
+          ...(!legacy ? [{ key: "application", label: L.application, value: application, options: choices("application"),
+            onChange: (value?: string) => list.setFilter("application", value) }] : []),
+          { key: "environment", label: L.target, value: target, options: choices("environment"),
+            onChange: value => list.setFilter("environment", value) },
+        ],
+        moreFilters: <Checkbox checked={legacy} onChange={event => {
+          const on = event.target.checked;
+          setParams(prev => {
+            const next = new URLSearchParams(prev);
+            next.delete("application");
+            if (on) next.set("unassigned", "1");
+            else next.delete("unassigned");
+            return next;
+          }, { replace: true });
+        }}>{L.legacyOnly}</Checkbox>,
+        filtered: list.filtered,
+        onReset: list.reset,
+        onRefresh: refresh,
+        refreshing: query.isFetching || directory.isFetching,
+        updatedAt: query.dataUpdatedAt,
+        actions: s.edit && s.settings && <Button type="primary" disabled={query.isFetching || query.isError} onClick={() => setView({})}>{L.add}</Button>,
+      }} columns={columns} data={legacy ? rows.filter(r => !r.application) : rows} rowKey={r => r.id} query={query} empty={{ title: list.filtered ? L.missing : L.emptyConfigs }} />
     {view && <Editor s={s} view={view} close={saved => {
       setView(undefined);
       if (saved) {

@@ -1,0 +1,33 @@
+/* 信息展示（DESIGN.md 5.6）。描述列表、统计卡用组件库，这里只补它没有的。 */
+.desc { min-width: 0; }
+.descHorizontal { min-width: 0; }
+/* 对象摘要：侧栏顶部，下面一条分隔线和分区导航隔开 */
+.object { flex: none; padding: var(--hi-space-16) var(--hi-space-16) var(--hi-space-12); border-bottom: 1px solid var(--hi-color-border); }
+.objectName.objectName { margin: 0; overflow-wrap: anywhere; }
+.objectFacts { margin-top: var(--hi-space-4); }
+.hint.hint { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
+
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--hi-space-16); flex: none; }
+@media (max-width: 991px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.stat { position: relative; height: 100%; }
+.statLink { display: block; color: inherit; }
+.statGo { position: absolute; top: var(--hi-space-16); right: var(--hi-space-16); color: var(--hi-color-text-disabled); }
+.statLink:hover .statGo { color: var(--hi-color-text-secondary); }
+.statButton { display: block; width: 100%; height: 100%; padding: 0; border: 0; border-radius: var(--hi-radius-lg); background: none;
+  font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.statButton:focus-visible { outline: 2px solid var(--hi-color-primary); outline-offset: 2px; }
+.statOn.statOn { border-color: var(--hi-color-primary); box-shadow: inset 0 0 0 1px var(--hi-color-primary); }
+.statSub { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm);
+  color: var(--hi-color-text-secondary); }
+
+.stage { white-space: nowrap; }
+
+.segWrap { min-width: 0; }
+.seg { display: flex; height: 6px; gap: 2px; border-radius: 3px; overflow: hidden; background: var(--hi-color-fill-3); }
+.seg i { display: block; height: 100%; }
+.segOk { background: var(--hi-color-success-icon); }
+.segRun { background: var(--hi-color-info-icon); }
+.segWarn { background: var(--hi-color-warning-icon); }
+.segErr { background: var(--hi-color-error); }
+.legend { margin-top: var(--hi-space-8); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
+.legend b { margin-left: var(--hi-space-4); font-weight: 600; font-variant-numeric: tabular-nums; }

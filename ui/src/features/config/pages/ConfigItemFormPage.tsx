@@ -4,15 +4,6 @@ import { useNavigate, useParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Button, Form, Input, Select, Spin, Switch } from "antd";
 import { msg } from "@/i18n";
-import { Card, CardBody, CardFoot, CardHead } from "@/components/Card/Card";
-import { Mono } from "@/components/Display/Display";
-import { ObjectGone } from "@/components/Guard/Guard";
-import { Descriptions } from "@/components/Info/Info";
-import { Notice } from "@/components/Notice/Notice";
-import { internalError } from "@/components/Notice/RequestError";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
-import { AsideSection, FormColumns } from "@/components/Overlay/Forms";
-import { PageState } from "@/components/States/States";
 import { useMe, useNavigation } from "@/lib/auth";
 import { envApi, envHref, useRequiredEnvId } from "@/lib/env";
 import { usePageCrumbs } from "@/lib/page/meta";
@@ -22,6 +13,7 @@ import { configKeys, type ConfigLabel, type ConfigItemRevision } from "../api";
 import { readItem, keyError, trim, type Draft } from "../itemForm";
 import M from "../itemFormMessages.json";
 import { itemScope, useItemSave } from "../useItemSave";
+import { AsideSection, ConfirmProvider, DescriptionList, FormPage, internalError, Mono, Notice, ObjectGone, PageState } from "@/foundation";
 
 const T = msg.config;
 const F = T.itemForm;
@@ -130,150 +122,143 @@ function ItemForm({ env, id, scope, initial, canRead, version }: Context & { ini
   const latest = save.latest;
   const disabled = save.busy || save.locked;
   return (
-    <Card fill>
-      <CardHead title={id ? T.itemDetail.edit : F.newTitle} sub={original?.key} line />
-      {/* 窄屏与低视口按内容撑开，避免滚动区尺寸归零而使操作行盖住表单。 */}
-      <CardBody form scroll style={{ flexBasis: "auto" }}>
-        <FormColumns
-          aside={
-            <>
-              <AsideSection title={F.summary}>
-                <Descriptions
-                  columns={1}
-                  items={[
-                    { label: F.key, value: trim(key) ? <Mono>{trim(key)}</Mono> : msg.common.empty },
-                    { label: F.group, value: labelName(selectedLabel) },
-                    { label: T.items.cols.attrs, value: sensitive ? T.items.encrypted : T.items.plain },
-                    !!id && {
-                      label: T.itemDetail.revisions,
-                      value: nextRev ? T.itemDetail.revision(nextRev) : msg.common.empty,
-                    },
-                  ]}
-                />
-                <Notice type="info">{id ? F.revisionNext : F.summaryHint}</Notice>
-              </AsideSection>
-              {latest && (
-                <AsideSection title={M.latest}>
-                  <Descriptions
-                    columns={1}
-                    items={[
-                      { label: F.key, value: <Mono>{latest.key}</Mono> },
-                      { label: F.group, value: labelName(latest.labelId) },
-                      { label: T.items.cols.attrs, value: latest.sensitive ? T.items.encrypted : T.items.plain },
-                      { label: F.value, value: latest.sensitive ? T.items.secretMask : latest.value },
-                      { label: F.description, value: latest.description },
-                    ]}
-                  />
-                </AsideSection>
-              )}
-            </>
-          }
-        >
-          {labels.error && (
-            <Notice
-              type="warning"
-              action={
-                <Button size="small" onClick={() => void labels.refetch()}>
-                  {msg.common.retry}
-                </Button>
-              }
-            >
-              {M.labelsFailed}
-            </Notice>
-          )}
-          <Form
-            form={form}
-            layout="vertical"
-            style={{ maxWidth: "calc(var(--hi-space-48) * 13 + var(--hi-space-16))" }}
-            initialValues={original ?? { key: "", value: "", description: "", sensitive: false, secretValue: "" }}
-            disabled={disabled}
-            onFinish={save.submit}
-            onValuesChange={save.change}
-            scrollToFirstError={{ focus: true, block: "center" }}
-            validateTrigger="onBlur"
+    <FormPage
+      error={save.notice}
+      errorRef={save.alert}
+      actions={
+        <>
+          <Button
+            onClick={() => (save.locked ? navigate(envHref(env, canRead ? "config/items" : "home")) : navigate(-1))}
+            disabled={save.busy}
           >
-            <Form.Item
-              name="labelId"
-              label={F.group}
-              extra={save.hasError("labelId") ? undefined : canRead ? F.groupHint : M.noLabels}
-            >
-              <Select
-                allowClear
-                showSearch
-                optionFilterProp="label"
-                loading={labels.isLoading}
-                options={options}
-                disabled={disabled || !canRead}
-                placeholder={T.items.defaultGroup}
-              />
-            </Form.Item>
-            <Form.Item
-              name="key"
-              label={F.key}
-              required
-              rules={[
-                {
-                  validator: (_, v) => {
-                    const error = keyError(v);
-                    return error ? Promise.reject(new Error(error)) : Promise.resolve();
-                  },
+            {save.locked ? M.back : msg.common.cancel}
+          </Button>
+          {save.inspect && (
+            <Button type="primary" loading={save.busy} onClick={save.inspect}>
+              {M.inspect}
+            </Button>
+          )}
+          {!save.locked && (
+            <Button type="primary" loading={save.busy} onClick={() => form.submit()}>
+              {save.action}
+            </Button>
+          )}
+        </>
+      }
+      aside={
+        <>
+          <AsideSection title={F.summary}>
+            <DescriptionList
+              columns={1}
+              items={[
+                { label: F.key, value: trim(key) ? <Mono>{trim(key)}</Mono> : msg.common.empty },
+                { label: F.group, value: labelName(selectedLabel) },
+                { label: T.items.cols.attrs, value: sensitive ? T.items.encrypted : T.items.plain },
+                !!id && {
+                  label: T.itemDetail.revisions,
+                  value: nextRev ? T.itemDetail.revision(nextRev) : msg.common.empty,
                 },
               ]}
-            >
-              <Input placeholder={F.keyPlaceholder} autoFocus={!id} spellCheck={false} onPressEnter={enter} />
-            </Form.Item>
-            <Form.Item
-              name="sensitive"
-              label={F.sensitive}
-              valuePropName="checked"
-              extra={save.hasError("sensitive") ? undefined : keep ? M.secret : F.sensitiveHint}
-            >
-              <Switch />
-            </Form.Item>
-            {sensitive ? (
-              <Form.Item
-                key="secretValue"
-                name="secretValue"
-                label={F.value}
-                preserve={false}
-                extra={save.hasError("secretValue") ? undefined : valueHint}
-              >
-                <Input type="password" autoComplete="new-password" spellCheck={false} onPressEnter={enter} />
-              </Form.Item>
-            ) : (
-              <Form.Item key="value" name="value" label={F.value} extra={save.hasError("value") ? undefined : valueHint}>
-                <Input spellCheck={false} onPressEnter={enter} />
-              </Form.Item>
-            )}
-            <Form.Item name="description" label={F.description}>
-              <Input.TextArea autoSize={{ minRows: 2, maxRows: 5 }} />
-            </Form.Item>
-          </Form>
-        </FormColumns>
-      </CardBody>
-      {save.notice && (
-        <div tabIndex={-1} ref={save.alert}>
-          <Notice type="error">{save.notice}</Notice>
-        </div>
-      )}
-      <CardFoot>
-        <Button
-          onClick={() => (save.locked ? navigate(envHref(env, canRead ? "config/items" : "home")) : navigate(-1))}
-          disabled={save.busy}
+            />
+            <Notice type="info">{id ? F.revisionNext : F.summaryHint}</Notice>
+          </AsideSection>
+          {latest && (
+            <AsideSection title={M.latest}>
+              <DescriptionList
+                columns={1}
+                items={[
+                  { label: F.key, value: <Mono>{latest.key}</Mono> },
+                  { label: F.group, value: labelName(latest.labelId) },
+                  { label: T.items.cols.attrs, value: latest.sensitive ? T.items.encrypted : T.items.plain },
+                  { label: F.value, value: latest.sensitive ? T.items.secretMask : latest.value },
+                  { label: F.description, value: latest.description },
+                ]}
+              />
+            </AsideSection>
+          )}
+        </>
+      }
+    >
+      {labels.error && (
+        <Notice
+          type="warning"
+          action={
+            <Button size="small" onClick={() => void labels.refetch()}>
+              {msg.common.retry}
+            </Button>
+          }
         >
-          {save.locked ? M.back : msg.common.cancel}
-        </Button>
-        {save.inspect && (
-          <Button type="primary" loading={save.busy} onClick={save.inspect}>
-            {M.inspect}
-          </Button>
+          {M.labelsFailed}
+        </Notice>
+      )}
+      <Form
+        form={form}
+        layout="vertical"
+        style={{ maxWidth: "calc(var(--hi-space-48) * 13 + var(--hi-space-16))" }}
+        initialValues={original ?? { key: "", value: "", description: "", sensitive: false, secretValue: "" }}
+        disabled={disabled}
+        onFinish={save.submit}
+        onValuesChange={save.change}
+        scrollToFirstError={{ focus: true, block: "center" }}
+        validateTrigger="onBlur"
+      >
+        <Form.Item
+          name="labelId"
+          label={F.group}
+          extra={save.hasError("labelId") ? undefined : canRead ? F.groupHint : M.noLabels}
+        >
+          <Select
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            loading={labels.isLoading}
+            options={options}
+            disabled={disabled || !canRead}
+            placeholder={T.items.defaultGroup}
+          />
+        </Form.Item>
+        <Form.Item
+          name="key"
+          label={F.key}
+          required
+          rules={[
+            {
+              validator: (_, v) => {
+                const error = keyError(v);
+                return error ? Promise.reject(new Error(error)) : Promise.resolve();
+              },
+            },
+          ]}
+        >
+          <Input placeholder={F.keyPlaceholder} autoFocus={!id} spellCheck={false} onPressEnter={enter} />
+        </Form.Item>
+        <Form.Item
+          name="sensitive"
+          label={F.sensitive}
+          valuePropName="checked"
+          extra={save.hasError("sensitive") ? undefined : keep ? M.secret : F.sensitiveHint}
+        >
+          <Switch />
+        </Form.Item>
+        {sensitive ? (
+          <Form.Item
+            key="secretValue"
+            name="secretValue"
+            label={F.value}
+            preserve={false}
+            extra={save.hasError("secretValue") ? undefined : valueHint}
+          >
+            <Input type="password" autoComplete="new-password" spellCheck={false} onPressEnter={enter} />
+          </Form.Item>
+        ) : (
+          <Form.Item key="value" name="value" label={F.value} extra={save.hasError("value") ? undefined : valueHint}>
+            <Input spellCheck={false} onPressEnter={enter} />
+          </Form.Item>
         )}
-        {!save.locked && (
-          <Button type="primary" loading={save.busy} onClick={() => form.submit()}>
-            {save.action}
-          </Button>
-        )}
-      </CardFoot>
-    </Card>
+        <Form.Item name="description" label={F.description}>
+          <Input.TextArea autoSize={{ minRows: 2, maxRows: 5 }} />
+        </Form.Item>
+      </Form>
+    </FormPage>
   );
 }

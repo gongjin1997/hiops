@@ -20,14 +20,6 @@
   height: var(--hi-space-48); display: flex; align-items: center;
   margin: var(--hi-space-8) 5.36% 0; gap: var(--hi-space-16);
 }
-.action {
-  background: var(--hi-color-bg-container); color: var(--hi-color-text-secondary);
-  border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius-full);
-  display: inline-flex; align-items: center; gap: var(--hi-space-8); cursor: pointer;
-  font: inherit; font-size: var(--hi-font-size-sm); padding: var(--hi-space-8) var(--hi-space-16);
-}
-.action:hover { color: var(--hi-color-text); border-color: var(--hi-color-border-strong); }
-.action:focus-visible { outline: 2px solid var(--hi-color-accent); outline-offset: var(--hi-space-4); }
 .track { height: var(--hi-space-4); border-radius: var(--hi-radius-full); overflow:hidden; flex: 1; background:var(--hi-color-border); }
 .track > span { display:block; height:100%; background:var(--hi-color-accent); transform-origin:left; transform:scaleX(0); }
 @media (max-width: 63.99em) { .stage { display: none; } }

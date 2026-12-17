@@ -1,11 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
-import { App, Input } from "antd";
+import { App, Input, Flex } from "antd";
 import { msg } from "@/i18n";
-import { Sub, VStack } from "@/components/Layout/Layout";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { useUnsavedGuard } from "@/components/Overlay/Forms";
 import { envHref, productionConfirmMeta, useCurrentEnvironment } from "@/lib/env";
 import { enc } from "@/lib/request/client";
 import { isApiError } from "@/lib/request/errors";
@@ -13,6 +10,7 @@ import { AccountSelect, verifyAccount, type Choice } from "../JobAccount";
 import type { OpsScript } from "../api";
 import { parameters, type Declaration, type Problem } from "./model";
 import { authorized, failure, submit, type Intent, type Scope } from "./request";
+import { Hint, useConfirm, useUnsavedGuard } from "@/foundation";
 
 const M = msg.ops.commands;
 const T = msg.ops.accountChoice;
@@ -97,10 +95,10 @@ export function useCommand(scope: Scope, script: OpsScript | undefined, rules: D
     }
   }
 
-  const field = bound ? <VStack gap={4}>
+  const field = bound ? <Flex vertical gap={4}>
     <Input aria-label={M.account} value={bound} readOnly />
-    <Sub>{T.bound}</Sub>
-  </VStack> : <AccountSelect env={env} value={choice} busy={busy} invalid={invalid} onInvalid={setInvalid}
+    <Hint>{T.bound}</Hint>
+  </Flex> : <AccountSelect env={env} value={choice} busy={busy} invalid={invalid} onInvalid={setInvalid}
     onChange={item => { setChoice(item); setInvalid(undefined); }} />;
   return { start, busy, blocked, username, field, values, problem, change: (key: string, text: string) => {
     setProblem({});

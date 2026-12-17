@@ -1,9 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { Form, Radio, Select } from "antd";
+import { Form, Radio, Select, Flex, Button } from "antd";
 import type { AccountCandidateItem, ImportScriptRegistration } from "@/api/schema";
-import { LinkButton } from "@/components/IconButton/IconButton";
-import { HStack, Sub, VStack } from "@/components/Layout/Layout";
 import { msg } from "@/i18n";
 import { candidates as C } from "@/i18n/zh-CN/features/candidates";
 import { useCurrentEnvironment } from "@/lib/env";
@@ -11,6 +9,7 @@ import { errorText } from "@/lib/query/action";
 import { ApiError, isApiError } from "@/lib/request/errors";
 import { readRegistrationAccounts } from "../api";
 import R from "../registrationMessages.json";
+import { Hint } from "@/foundation";
 
 const T = msg.ops.accountChoice;
 const valid = (id: string) => typeof id === "string" && /^[a-zA-Z0-9._-]{1,32}$/.test(id);
@@ -104,7 +103,7 @@ function AccountSelect({ env, value, onChange }: { env: string; value: string; o
         value: item.id, disabled: !available(item),
         reason: item.disabled ? item.disabledReason || C.unavailable : valid(item.id) ? "" : R.invalid,
       }))}
-      optionRender={({ data }) => <HStack>{data.label}{data.reason && <Sub>{data.reason}</Sub>}</HStack>}
+      optionRender={({ data }) => <Flex gap={8} wrap align="center">{data.label}{data.reason && <Hint>{data.reason}</Hint>}</Flex>}
       loading={open && (loading || list.isFetching)}
       notFoundContent={<span role="status">{empty}</span>}
       onPopupScroll={event => {
@@ -117,9 +116,9 @@ function AccountSelect({ env, value, onChange }: { env: string; value: string; o
       popupRender={menu => <>
         {menu}
         {!loading && !denied && <div onMouseDown={e => e.preventDefault()}>
-          {list.error ? <LinkButton onClick={() => void list.refetch()}>{msg.common.retry}</LinkButton>
-            : list.isFetchingNextPage ? C.loadingMore : list.hasNextPage ? <LinkButton onClick={more}>{C.more}</LinkButton>
-            : byId.size ? <Sub>{C.end(byId.size)}</Sub> : !q && <Sub>{T.contact}</Sub>}
+          {list.error ? <Button type="link" onClick={() => void list.refetch()}>{msg.common.retry}</Button>
+            : list.isFetchingNextPage ? C.loadingMore : list.hasNextPage ? <Button type="link" onClick={more}>{C.more}</Button>
+            : byId.size ? <Hint>{C.end(byId.size)}</Hint> : !q && <Hint>{T.contact}</Hint>}
         </div>}
       </>}
     />
@@ -133,15 +132,15 @@ function Choice({ env, importing, value, onChange }: {
   const current = useCurrentEnvironment().env;
   const choose = (executeUser: string) => onChange?.({ environmentId: env, executeUser });
   return (
-    <VStack gap={8}>
+    <Flex vertical gap={8}>
       <Radio.Group aria-label={R.account} value={value !== undefined} onChange={e => e.target.value ? choose("") : onChange?.(undefined)}
         options={[{ label: importing ? R.defaultImport : R.defaultRegister, value: false }, { label: R.choose, value: true }]} />
       {value ? <>
-        <Sub>{R.target} · {current?.id === env ? current.name : env}</Sub>
+        <Hint>{R.target} · {current?.id === env ? current.name : env}</Hint>
         <AccountSelect env={env} value={value.executeUser} onChange={choose} />
-        <Sub>{importing && R.shared}{R.explicitHelp}</Sub>
-      </> : <Sub>{importing ? R.importDefaultHelp : R.registerDefaultHelp}</Sub>}
-    </VStack>
+        <Hint>{importing && R.shared}{R.explicitHelp}</Hint>
+      </> : <Hint>{importing ? R.importDefaultHelp : R.registerDefaultHelp}</Hint>}
+    </Flex>
   );
 }
 

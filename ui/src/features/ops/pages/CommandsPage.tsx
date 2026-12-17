@@ -2,20 +2,13 @@
 // 两栏（D25）：左边选什么脚本、在哪些主机上跑；右边摘要栏写将要执行什么、脚本内容、目标主机在线情况和预检结果。
 import { type ComponentRef, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { Button, Input, InputNumber, Select } from "antd";
+import { Button, Input, InputNumber, Select, Flex, Row, Col } from "antd";
 import { msg } from "@/i18n";
-import { Card, CardBody, CardFoot, CardHead } from "@/components/Card/Card";
 import { CodeViewer } from "@/components/Code/Code";
-import { CopyText } from "@/components/Display/Display";
 import { HostPicker, TargetHostList } from "@/components/HostPicker/HostPicker";
-import { Descriptions } from "@/components/Info/Info";
-import { Grid, Label, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
 import { useMe, useNavigation } from "@/lib/auth";
-import { AsideSection, FormColumns } from "@/components/Overlay/Forms";
 import { envHref, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { errorText, useAction } from "@/lib/query/action";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { precheckOpsScript, type OpsScript, type ScriptPrecheckResult } from "../api";
 import { useRegistry } from "../scriptParams/registry";
 import { declaration, identity } from "../commandParams/model";
@@ -25,6 +18,7 @@ import type { Scope } from "../commandParams/request";
 import L from "../commandParams/messages.json";
 import { scriptCodeLanguage } from "../util";
 import s from "../ops.module.css";
+import { AsideSection, ConfirmProvider, CopyText, DescriptionList, Field, FormPage, Notice } from "@/foundation";
 
 const M = msg.ops.commands;
 
@@ -143,131 +137,128 @@ function CommandsForm({ scope, scripts, loading, failed, reload, selectedScript,
   const canPrecheck = !!scriptId && !rules.error && !job.problem.reload && hosts.length > 0;
 
   return (
-    <Card fill>
-      <CardHead title={M.title} line />
-      <CardBody form scroll>
-        <FormColumns
-          aside={
-            <>
-              <AsideSection title={M.asideRun}>
-                {selectedScript && !rules.error ? (
-                  <Descriptions
-                    columns={2}
-                    items={[
-                      { label: M.script, value: selectedScript.scriptName, span: "all" },
-                      { label: M.scriptType, value: selectedScript.type || "shell" },
-                      { label: M.account, value: job.username || M.defaultAccount },
-                      { label: M.timeout, value: M.seconds(timeout) },
-                      { label: M.digest, value: <CopyText value={selectedScript.sha256} /> },
-                    ]}
-                  />
-                ) : (
-                  <span className={s.muted}>{M.asideNoScript}</span>
-                )}
-              </AsideSection>
-              {!rules.error && selectedScript?.content && (
-                <AsideSection title={M.asideContent}>
-                  <CodeViewer value={selectedScript.content} language={scriptCodeLanguage(selectedScript.type)} ariaLabel={M.asideContent} minHeight={160} />
-                </AsideSection>
-              )}
-              <AsideSection title={M.hosts}>
-                <TargetHostList env={env} value={hosts} valueKey="hostName" />
-              </AsideSection>
-              <AsideSection
-                title={M.precheck}
-                extra={
-                  <Button size="small" disabled={job.busy || !canPrecheck} loading={precheck.isPending} onClick={() => precheck.mutate()}>
-                    {checked ? M.precheckAgain : M.precheckRun}
-                  </Button>
-                }
-              >
-                {!canPrecheck ? (
-                  <span className={s.muted}>{M.precheckNeed}</span>
-                ) : precheck.error ? (
-                  <Notice type="error">{errorText(precheck.error)}</Notice>
-                ) : checked ? (
-                  checked.ready ? (
-                    <Notice type="success">{M.precheckReady}</Notice>
-                  ) : (
-                    <Notice type="warning" title={M.precheckNotReady(checked.reason || "")}>
-                      {checked.actionHint}
-                      {checked.missingNodes?.length ? <div>{M.missingNodes(checked.missingNodes.join(msg.common.listSep))}</div> : null}
-                    </Notice>
-                  )
-                ) : (
-                  <span className={s.muted}>{M.precheckIdle}</span>
-                )}
-              </AsideSection>
-            </>
-          }
-        >
-          <VStack gap={16}>
-            <Notice type="info" action={<Link to={envHref(env, "ops/scripts")}>{M.goScripts}</Link>}>
-              {M.intro}
-            </Notice>
-
-            <VStack gap={4}>
-              <Label optional>{M.name}</Label>
-              <Input aria-label={M.name} value={name} disabled={job.busy} onChange={(e) => setName(e.target.value)} />
-            </VStack>
-
-            <VStack gap={4}>
-              <Label required>{M.script}</Label>
-              <Select
-                ref={scriptSelect}
-                aria-label={M.script}
-                disabled={plain && job.busy}
-                status={scriptIssue ? "error" : undefined}
-                aria-invalid={scriptIssue || undefined}
-                aria-describedby={scriptIssue ? "command-script-error" : undefined}
-                showSearch={{ optionFilterProp: "label" }}
-                placeholder={M.scriptPlaceholder}
-                notFoundContent={M.noScripts}
-                loading={loading}
-                value={scriptId || undefined}
-                onChange={onScript}
-                options={scripts.map((sc) => ({ value: sc.id, label: `${sc.scriptName} (${sc.type || "shell"})` }))}
+    <FormPage
+      actions={
+        <>
+          <Button onClick={() => navigate(envHref(env, "ops/runs"))}>{msg.common.cancel}</Button>
+          <Button type="primary" aria-label={M.submit} loading={job.busy} disabled={job.blocked || failed || loading} onClick={() => void job.start()}>
+            {M.submit}
+          </Button>
+        </>
+      }
+      aside={
+        <>
+          <AsideSection title={M.asideRun}>
+            {selectedScript && !rules.error ? (
+              <DescriptionList
+                columns={2}
+                items={[
+                  { label: M.script, value: selectedScript.scriptName, span: "all" },
+                  { label: M.scriptType, value: selectedScript.type || "shell" },
+                  { label: M.account, value: job.username || M.defaultAccount },
+                  { label: M.timeout, value: M.seconds(timeout) },
+                  { label: M.digest, value: <CopyText value={selectedScript.sha256} /> },
+                ]}
               />
-              {scriptIssue && <span role="alert" id="command-script-error" className={s.accountError}>{L.scriptIssue}</span>}
-            </VStack>
+            ) : (
+              <span className={s.muted}>{M.asideNoScript}</span>
+            )}
+          </AsideSection>
+          {!rules.error && selectedScript?.content && (
+            <AsideSection title={M.asideContent}>
+              <CodeViewer value={selectedScript.content} language={scriptCodeLanguage(selectedScript.type)} ariaLabel={M.asideContent} minHeight={160} />
+            </AsideSection>
+          )}
+          <AsideSection title={M.hosts}>
+            <TargetHostList env={env} value={hosts} valueKey="hostName" />
+          </AsideSection>
+          <AsideSection
+            title={M.precheck}
+            extra={
+              <Button size="small" disabled={job.busy || !canPrecheck} loading={precheck.isPending} onClick={() => precheck.mutate()}>
+                {checked ? M.precheckAgain : M.precheckRun}
+              </Button>
+            }
+          >
+            {!canPrecheck ? (
+              <span className={s.muted}>{M.precheckNeed}</span>
+            ) : precheck.error ? (
+              <Notice type="error">{errorText(precheck.error)}</Notice>
+            ) : checked ? (
+              checked.ready ? (
+                <Notice type="success">{M.precheckReady}</Notice>
+              ) : (
+                <Notice type="warning" title={M.precheckNotReady(checked.reason || "")}>
+                  {checked.actionHint}
+                  {checked.missingNodes?.length ? <div>{M.missingNodes(checked.missingNodes.join(msg.common.listSep))}</div> : null}
+                </Notice>
+              )
+            ) : (
+              <span className={s.muted}>{M.precheckIdle}</span>
+            )}
+          </AsideSection>
+        </>
+      }
+    >
+      <Flex vertical gap={16}>
+        <Notice type="info" action={<Link to={envHref(env, "ops/scripts")}>{M.goScripts}</Link>}>
+          {M.intro}
+        </Notice>
 
-            {(failed || rules.error || job.problem.reload) && <Notice type="error" action={
-              <Button size="small" onClick={reload}>{L.retry}</Button>}>
-              <span>{job.problem.message || rules.error || L.invalid}</span>
-            </Notice>}
-            {!job.problem.reload && (rules.fields.length ? <ParameterFields fields={rules.fields} busy={job.busy}
-              problem={job.problem} values={job.values} change={job.change} /> :
-              job.problem.message && <Notice type="error">{job.problem.message}</Notice>)}
+        <Field label={M.name}>
+          
+          <Input aria-label={M.name} value={name} disabled={job.busy} onChange={(e) => setName(e.target.value)} />
+        </Field>
 
-            <VStack gap={4}>
-              <Label required>{M.hosts}</Label>
-              <div ref={hostPicker} role="group" aria-label={M.hosts}
-                aria-invalid={hostIssue || undefined} aria-describedby={hostIssue ? "command-hosts-error" : undefined}>
-                <HostPicker env={env} value={hosts} disabled={job.busy} status={hostIssue ? "error" : undefined}
-                  onChange={next => { setHostIssue(false); setHosts(next); }} valueKey="hostName" requireAgent />
-              </div>
-              {hostIssue && <span role="alert" id="command-hosts-error" className={s.accountError}>{L.hostsIssue}</span>}
-            </VStack>
+        <Field label={M.script} required>
+          
+          <Select
+            ref={scriptSelect}
+            aria-label={M.script}
+            disabled={plain && job.busy}
+            status={scriptIssue ? "error" : undefined}
+            aria-invalid={scriptIssue || undefined}
+            aria-describedby={scriptIssue ? "command-script-error" : undefined}
+            showSearch={{ optionFilterProp: "label" }}
+            placeholder={M.scriptPlaceholder}
+            notFoundContent={M.noScripts}
+            loading={loading}
+            value={scriptId || undefined}
+            onChange={onScript}
+            options={scripts.map((sc) => ({ value: sc.id, label: `${sc.scriptName} (${sc.type || "shell"})` }))}
+          />
+          {scriptIssue && <span role="alert" id="command-script-error" className={s.accountError}>{L.scriptIssue}</span>}
+        </Field>
 
-            <Grid cols={2}>
-              <VStack gap={4}>
-                <Label optional={!!rules.error || !selectedScript?.executeUser?.trim()}>{M.account}</Label>
-                {job.field}
-              </VStack>
-              <VStack gap={4}>
-                <Label required>{M.timeout}</Label>
-                <InputNumber disabled={job.busy} min={5} max={7200} value={timeout} onChange={(v) => setTimeoutVal(Number(v ?? 300))} />
-              </VStack>
-            </Grid>
-          </VStack>
-        </FormColumns>
-      </CardBody>
-      <CardFoot>
-        <Button onClick={() => navigate(envHref(env, "ops/runs"))}>{msg.common.cancel}</Button>
-        <Button type="primary" aria-label={M.submit} loading={job.busy} disabled={job.blocked || failed || loading} onClick={() => void job.start()}>
-          {M.submit}
-        </Button>
-      </CardFoot>
-    </Card>
+        {(failed || rules.error || job.problem.reload) && <Notice type="error" action={
+          <Button size="small" onClick={reload}>{L.retry}</Button>}>
+          <span>{job.problem.message || rules.error || L.invalid}</span>
+        </Notice>}
+        {!job.problem.reload && (rules.fields.length ? <ParameterFields fields={rules.fields} busy={job.busy}
+          problem={job.problem} values={job.values} change={job.change} /> :
+          job.problem.message && <Notice type="error">{job.problem.message}</Notice>)}
+
+        <Field label={M.hosts} required>
+          
+          <div ref={hostPicker} role="group" aria-label={M.hosts}
+            aria-invalid={hostIssue || undefined} aria-describedby={hostIssue ? "command-hosts-error" : undefined}>
+            <HostPicker env={env} value={hosts} disabled={job.busy} status={hostIssue ? "error" : undefined}
+              onChange={next => { setHostIssue(false); setHosts(next); }} valueKey="hostName" requireAgent />
+          </div>
+          {hostIssue && <span role="alert" id="command-hosts-error" className={s.accountError}>{L.hostsIssue}</span>}
+        </Field>
+
+        <Row gutter={[24, 16]}>
+          <Col xs={24} lg={12}><Field label={M.account}>
+            
+            {job.field}
+          </Field></Col>
+          <Col xs={24} lg={12}><Field label={M.timeout} required>
+            
+            <InputNumber disabled={job.busy} min={5} max={7200} value={timeout} onChange={(v) => setTimeoutVal(Number(v ?? 300))} />
+          </Field></Col>
+        </Row>
+      </Flex>
+    </FormPage>
   );
 }

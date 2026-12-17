@@ -8,6 +8,7 @@ import { envKeys } from "@/lib/env";
 import { deliveryKeys, type DeliveryProject, type PlanItem, type PrecheckItem, type PrecheckRun } from "../api";
 import { ProjectDetailPage } from "../pages/ProjectDetailPage";
 import { projectPrechecks } from "../util";
+import { descValue } from "@/testing/descriptions";
 
 const prefix = "/api/v1/environments/lab";
 const checks = prefix + "/site/prechecks";
@@ -478,8 +479,8 @@ describe("已验收回滚和封存报告", () => {
   ])("历史验收版本显示 $expected，缺失也不从工程或当前台账补猜", async ({ version, snapshot, expected }) => {
     vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...report, version, snapshot }));
     mount({ ...sealed, targetVersion: "2.0" }, "accept");
-    const label = await screen.findByText("验收版本");
-    expect(label.nextElementSibling?.textContent).toBe(expected);
+    await screen.findByText("验收版本");
+    expect(descValue("验收版本")).toBe(expected);
     expect(calls("GET")).toEqual([reportURL]);
   });
 

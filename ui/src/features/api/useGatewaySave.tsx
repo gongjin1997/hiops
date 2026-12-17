@@ -1,10 +1,9 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { FormInstance } from "antd";
-import { Notice } from "@/components/Notice/Notice";
-import { useConfirm, type ConfirmOptions } from "@/components/Overlay/Confirm";
 import { useAction, type ActionOptions } from "@/lib/query/action";
 import { gatewayErrors } from "./gatewayFields";
 import s from "./api.module.css";
+import { Notice, useConfirm, type ConfirmOptions } from "@/foundation";
 
 type Options<V, R> = Pick<ActionOptions<V, R>, "invalidate"> & {
   success: string;

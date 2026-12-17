@@ -73,6 +73,13 @@ a.hi-link:hover, .hi-prose a:hover { text-decoration-color: currentColor; }
 .hi-muted { color: var(--hi-color-text-secondary); }
 .hi-hint { color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
 .hi-strong { font-weight: 600; }
+/* 布局工具类（DESIGN.md 3.2）：只有这四个；能用 Panel 的填充和内边距时不用它们 */
+.hi-fill { flex: 1 1 0; min-height: 0; }
+/* 页面直接返回的空、错、无权限（区块状态不在任何卡片里）：显示成一张填满内容区的卡片（DESIGN.md 5.13） */
+#hi-main > .hi-state { background: var(--hi-color-bg-container); border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius-lg); }
+.hi-scroll { overflow: auto; min-height: 0; }
+.hi-pad { padding: var(--hi-space-20) var(--hi-space-24); }
+.hi-pad-form { padding: var(--hi-space-24); }
 .hi-visually-hidden {
   position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
   clip: rect(0 0 0 0); white-space: nowrap; border: 0;
@@ -86,3 +93,7 @@ a.hi-link:hover, .hi-prose a:hover { text-decoration-color: currentColor; }
   /* 环境面板和空态菜单仅保留淡入淡出。 */
   .hi-env-popup { transform: none !important; }
 }
+/* 转圈（加载中、进行中状态的图标） */
+.hi-spin { animation: hi-spin 1s linear infinite; }
+@keyframes hi-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .hi-spin { animation: none; } }

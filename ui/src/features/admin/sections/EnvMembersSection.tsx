@@ -1,22 +1,16 @@
 // 环境详情 · 成员分区（DESIGN.md 7.7）：管理/实施/只读三档级别、添加成员抽屉、调整级别与气泡移除确认。
 import { useMemo, useState, type ReactNode } from "react";
 import { useParams } from "react-router";
-import { App, Button, Form, Input, Popconfirm, Radio, Select, Skeleton } from "antd";
+import { App, Button, Form, Input, Popconfirm, Radio, Select, Skeleton, Tag } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
-import { DataTable, type Column } from "@/components/DataTable/DataTable";
-import { RowAction } from "@/components/IconButton/IconButton";
-import { Notice } from "@/components/Notice/Notice";
-import { FormDrawer, FormModal } from "@/components/Overlay/Forms";
-import { StatusDot, Tag } from "@/components/Status/Status";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
-import { CardHead, PageCard } from "@/components/Card/Card";
-import { ErrorState, ForbiddenState } from "@/components/States/States";
+import { usePageCrumbs } from "@/lib/page/meta";
 import { useMemberAccess, useMemberRequest, type MemberAccess } from "./memberAccess";
 import type { Tone } from "@/lib/status";
 import { adminApi, useAdminAccounts, useEnvMembers, type EnvironmentMember } from "../api";
 import { envRoleToLevel, normalizeEnvRole, type EnvLevelRole } from "../util";
 import s from "../admin.module.css";
+import { DataTable, ErrorState, ForbiddenState, FormDrawer, FormModal, Notice, Panel, RowActionButton, StatusDot, type Column } from "@/foundation";
 
 const M = msg.admin.env.members;
 const C = msg.admin.common;
@@ -30,13 +24,24 @@ const LEVEL_OPTIONS: EnvLevelRole[] = ["admin", "operator", "viewer"];
 export function MembersEntry({ platform }: { platform: ReactNode }) {
   const { id = "" } = useParams();
   const { loading, access, env } = useMemberAccess(id);
-  if (loading) return <PageCard><Skeleton active /></PageCard>;
-  if (!access || !env) return <PageCard><ForbiddenState /></PageCard>;
+  if (loading) return <Panel
+    padding="none"
+  >
+    <Skeleton active />
+  </Panel>;
+  if (!access || !env) return <Panel
+    padding="none"
+  >
+    <ForbiddenState />
+  </Panel>;
   if (access.platform) return <>{platform}</>;
-  return <PageCard>
-    <CardHead title={msg.admin.env.sections.members} sub={env.name} />
-    <Members key={access.key} access={access} />
-  </PageCard>;
+  return <MemberPage name={env.name}><Members key={access.key} access={access} /></MemberPage>;
+}
+
+/** 只有环境权限的成员进入的成员页：面包屑写“环境 / 成员”，页面不另放标题。 */
+function MemberPage({ name, children }: { name: string; children: ReactNode }) {
+  usePageCrumbs([{ label: name }, { label: msg.admin.env.sections.members }]);
+  return <Panel padding="none">{children}</Panel>;
 }
 
 export function EnvMembersSection({ envId }: { envId: string }) {
@@ -99,7 +104,7 @@ function Members({ access }: { access: MemberAccess }) {
       key: "level",
       title: M.cols.level,
       width: 120,
-      render: (_, r) => <Tag outline>{C.levels[normalizeEnvRole(r.role, r.level)] ?? r.role}</Tag>,
+      render: (_, r) => <Tag variant="outlined">{C.levels[normalizeEnvRole(r.role, r.level)] ?? r.role}</Tag>,
     },
     {
       key: "status",
@@ -116,11 +121,11 @@ function Members({ access }: { access: MemberAccess }) {
         const isSelf = access.actor === r.id;
         return (
           <div className={s.inlineRow}>
-            <RowAction disabled={isSelf} disabledReason={isSelf ? M.selfBlocked : undefined} onClick={() => setEditing(r)}>
-              {M.adjustLevel}
-            </RowAction>
+            <RowActionButton action={isSelf
+              ? { key: "level", label: M.adjustLevel, onClick: () => setEditing(r), disabled: true, disabledReason: M.selfBlocked }
+              : { key: "level", label: M.adjustLevel, onClick: () => setEditing(r) }} />
             {isSelf ? (
-              <RowAction disabled disabledReason={M.selfBlocked} danger>{C.remove}</RowAction>
+              <RowActionButton action={{ key: "remove", label: C.remove, danger: true, onClick: () => undefined, disabled: true, disabledReason: M.selfBlocked }} />
             ) : (
               <Popconfirm
                 title={M.removeTitle(r.name)}
@@ -130,7 +135,7 @@ function Members({ access }: { access: MemberAccess }) {
                 okButtonProps={{ danger: true }}
                 onConfirm={() => void remove.run(r.id)}
               >
-                <RowAction danger>{C.remove}</RowAction>
+                <Button type="link" size="small" danger>{C.remove}</Button>
               </Popconfirm>
             )}
           </div>
@@ -142,21 +147,20 @@ function Members({ access }: { access: MemberAccess }) {
   return (
     <>
       {remove.error && <Notice type="error">{remove.error}</Notice>}
-      <Toolbar
-        search={{ value: q, onChange: setQ, placeholder: M.search }}
-        updatedAt={members.dataUpdatedAt || undefined}
-        onRefresh={() => void members.refetch()}
-        refreshing={members.isFetching}
-        actions={
-          canWrite && (
+      <DataTable<EnvironmentMember>
+        id="admin.members"
+        toolbar={{
+          search: { value: q, onChange: setQ, placeholder: M.search },
+          updatedAt: members.dataUpdatedAt || undefined,
+          onRefresh: () => void members.refetch(),
+          refreshing: members.isFetching,
+          actions: canWrite && (
             <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setAdding(true)}>
               {M.add}
             </Button>
-          )
-        }
-      />
-      <DataTable<EnvironmentMember>
-        inset
+          ),
+        }}
+        variant="inset"
         rowKey={(r) => r.id}
         columns={columns}
         data={rows}
@@ -307,7 +311,7 @@ function AdjustLevelModal({
   return (
     <FormModal
       open
-      width={460}
+      width={520}
       title={M.adjustTitle(member.name)}
       submitText={C.save}
       submitting={save.busy}

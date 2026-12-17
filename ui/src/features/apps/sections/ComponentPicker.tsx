@@ -1,17 +1,12 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { Button, Pagination, Skeleton } from "antd";
+import { Button, Pagination, Skeleton, Flex } from "antd";
 import type { ComponentRecord } from "@/api/schema";
-import { Mono } from "@/components/Display/Display";
-import { HStack, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { FormDrawer, FormLock } from "@/components/Overlay/Forms";
-import { EmptyState, ErrorState } from "@/components/States/States";
-import { SearchInput } from "@/components/Toolbar/Toolbar";
 import { msg } from "@/i18n";
 import { errorText } from "@/lib/query/action";
 import { isApiError } from "@/lib/request/errors";
 import { expandComponent, useComponents, type TemplateStep } from "../api";
 import s from "../apps.module.css";
+import { EmptyState, ErrorState, FormDrawer, FormLock, Mono, Notice, SearchInput } from "@/foundation";
 
 const C = msg.apps.components;
 const S = msg.apps.editor.steps;
@@ -82,7 +77,7 @@ export function ComponentPicker(props: Props) {
     <FormDrawer open readOnly size={480} title={inserting ? S.componentTitle : C.exportTitle} onClose={close} onSubmit={close}
       extraFooter={<Pagination simple={{ readOnly: true }} current={page} pageSize={pageSize} showSizeChanger={false}
         total={query.data?.total ?? 0} hideOnSinglePage disabled={!!busy} onChange={setPage} />}>
-      <VStack>
+      <Flex vertical gap={16}>
         <FormLock locked={!!busy}>
           <SearchInput value={q} placeholder={C.search} width="100%" onChange={value => {
             setQ(value.trim()); setPage(1); setError(""); setStale(false);
@@ -99,17 +94,17 @@ export function ComponentPicker(props: Props) {
             action={page > 1 && <Button onClick={() => setPage(1)}>{msg.common.reset}</Button>} /> :
           query.data.items.map(item => (
             <div key={item.id} className={s.choice}>
-              <VStack gap={4}>
-                <HStack><b>{item.name}</b><span className={s.muted}>{C.revision(item.revision)}</span></HStack>
-                <HStack><Mono>{item.code || msg.common.empty}</Mono>{C.count(item.stepCount)}</HStack>
+              <Flex vertical gap={4}>
+                <Flex gap={8} wrap align="center"><b>{item.name}</b><span className={s.muted}>{C.revision(item.revision)}</span></Flex>
+                <Flex gap={8} wrap align="center"><Mono>{item.code || msg.common.empty}</Mono>{C.count(item.stepCount)}</Flex>
                 <span className={s.muted}>{item.disabledReason || item.steps.map(st => st.name || st.type).join(" → ")}</span>
-              </VStack>
+              </Flex>
               <Button size="small" type="primary" loading={busy === item.id}
                 disabled={!!busy || stale || (inserting && (!item.insertable || item.disabled || item.readOnly))}
                 onClick={() => void choose(item)}>{inserting ? C.insert : msg.common.export}</Button>
             </div>
           ))}
-      </VStack>
+      </Flex>
     </FormDrawer>
   );
 }

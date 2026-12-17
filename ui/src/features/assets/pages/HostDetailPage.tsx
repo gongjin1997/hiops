@@ -1,22 +1,11 @@
 // 主机详情（DESIGN.md 7.6、7.13，P3）：左栏对象面板 + 7 分区导航（概览、执行通道、软件与服务、进程、执行记录、使用登记、变更历史）。
 import { useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { Button, Modal, Skeleton } from "antd";
+import { Button, Modal, Skeleton, Tag } from "antd";
 import { msg } from "@/i18n";
-import { PageCard, Pane, SplitCard } from "@/components/Card/Card";
-import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { Mono, Time } from "@/components/Display/Display";
-import { NotFound } from "@/components/Guard/Guard";
 import { ChannelTags } from "@/components/HostPicker/HostPicker";
-import { Descriptions, ObjectPanel, SectionNav } from "@/components/Info/Info";
-import { Notice } from "@/components/Notice/Notice";
-import { ConfirmProvider, useConfirm } from "@/components/Overlay/Confirm";
 import { HostActionModal, useHostWriteAccess, type HostAction } from "../hostForms";
-import fieldStyle from "../hostForms.module.css";
 import M from "../hostMessages.json";
-import { OneTimeSecret } from "@/components/Overlay/OneTimeSecret";
-import { ErrorState } from "@/components/States/States";
-import { StatusDot, Tag } from "@/components/Status/Status";
 import { usePermissions } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { usePageCrumbs } from "@/lib/page/meta";
@@ -47,6 +36,7 @@ import {
 import { EnrollDrawer } from "../sections/EnrollDrawer";
 import { agentTone, formatMemoryBytes, lifecycleTone } from "../util";
 import s from "../assets.module.css";
+import { ConfirmProvider, DataTable, DescriptionList, ErrorState, Mono, NotFound, Notice, ObjectSummary, OneTimeSecret, Panel, RowActions, SectionNav, SectionTitle, SplitPanel, StatusDot, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const A = msg.assets;
 const D = A.hostDetail;
@@ -67,18 +57,26 @@ export function HostDetailPage() {
   ]);
 
   if (!known) return <NotFound />;
-  if (hostQ.isLoading) return <PageCard><div className={s.pad}><Skeleton active /></div></PageCard>;
+  if (hostQ.isLoading) return <Panel
+    padding="none"
+  >
+    <div className={s.pad}><Skeleton active /></div>
+  </Panel>;
   const canKeepUsage = sec === "usage" && !!host && isApiError(hostQ.error)
     && (hostQ.error.status === 0 || hostQ.error.status >= 500);
-  if (hostQ.error && !canKeepUsage) return <PageCard><ErrorState error={hostQ.error} onRetry={() => void hostQ.refetch()} /></PageCard>;
+  if (hostQ.error && !canKeepUsage) return <Panel
+    padding="none"
+  >
+    <ErrorState error={hostQ.error} onRetry={() => void hostQ.refetch()} />
+  </Panel>;
   if (!host || host.id !== id) return <NotFound />;
 
   const base = envHref(env, `assets/hosts/${enc(host.id)}`);
 
   return (
-    <SplitCard>
-      <Pane width="side">
-        <ObjectPanel
+    <SplitPanel
+      side={<>
+        <ObjectSummary
           name={host.hostName}
           meta={<Mono>{host.address}</Mono>}
           facts={[
@@ -94,17 +92,16 @@ export function HostDetailPage() {
             { items: SECTIONS.map((k) => ({ key: k, label: D.tabs[k], to: `${base}/${k}` })) },
           ]}
         />
-      </Pane>
-      <Pane className={sec === "usage" ? fieldStyle.usagePane : undefined}>
-        {sec === "overview" && <OverviewTab host={host} />}
-        {sec === "channels" && <ChannelsTab env={env} host={host} />}
-        {sec === "services" && <ServicesTab env={env} host={host} />}
-        {sec === "processes" && <ProcessesTab env={env} host={host} />}
-        {sec === "runs" && <RunsTab env={env} host={host} />}
-        {sec === "usage" && <UsageTab key={JSON.stringify([env, id, host.id])} env={env} host={host} readError={!!hostQ.error} retry={() => void hostQ.refetch()} />}
-        {sec === "history" && <HistoryTab env={env} host={host} />}
-      </Pane>
-    </SplitCard>
+      </>}
+    >
+      {sec === "overview" && <OverviewTab host={host} />}
+      {sec === "channels" && <ChannelsTab env={env} host={host} />}
+      {sec === "services" && <ServicesTab env={env} host={host} />}
+      {sec === "processes" && <ProcessesTab env={env} host={host} />}
+      {sec === "runs" && <RunsTab env={env} host={host} />}
+      {sec === "usage" && <UsageTab key={JSON.stringify([env, id, host.id])} env={env} host={host} readError={!!hostQ.error} retry={() => void hostQ.refetch()} />}
+      {sec === "history" && <HistoryTab env={env} host={host} />}
+    </SplitPanel>
   );
 }
 
@@ -113,7 +110,7 @@ function OverviewTab({ host }: { host: Host }) {
   return (
     <div className={s.pad}>
       {host.lifecycleStatus === "retired" && <Notice type="warning">{A.hosts.retiredNote}</Notice>}
-      <Descriptions
+      <DescriptionList
         columns={2}
         items={[
           { label: O.ip, value: <Mono>{host.address}</Mono> },
@@ -188,7 +185,7 @@ function ChannelsTab({ env, host }: { env: string; host: Host }) {
     { key: "ch", title: CH.cols.channel, width: 132, render: (_, r) => <span className={s.strong}>{r.channel}</span> },
     { key: "id", title: CH.cols.id, render: (_, r) => <Mono>{r.id}</Mono> },
     { key: "st", title: CH.cols.status, width: 132, render: (_, r) => <StatusDot tone={r.tone}>{r.status}</StatusDot> },
-    { key: "seen", title: CH.cols.seen, width: TIME_WIDTH, keepWidth: true, render: (_, r) => (r.seen ? <Time value={r.seen} /> : msg.common.empty) },
+    { key: "seen", title: CH.cols.seen, width: TIME_WIDTH, render: (_, r) => (r.seen ? <Time value={r.seen} /> : msg.common.empty) },
     { key: "master", title: CH.cols.master, width: 148, render: (_, r) => r.master || msg.common.empty },
     {
       key: "ops",
@@ -228,7 +225,7 @@ function ChannelsTab({ env, host }: { env: string; host: Host }) {
   return (
     <div className={s.pad}>
       <DataTable<ChannelRow>
-        inset
+        variant="inset"
         noFoot
         rowKey={(r) => r.key}
         columns={cols}
@@ -280,7 +277,7 @@ function ServicesTab({ env, host }: { env: string; host: Host }) {
     { key: "app", title: SV.cols.app, render: (_, r) => <span className={s.strong}>{r.application}</span> },
     { key: "ver", title: SV.cols.version, width: 140, render: (_, r) => <Mono>{r.version}</Mono> },
     { key: "target", title: SV.cols.target, width: 120, render: (_, r) => r.environment || msg.common.empty },
-    { key: "fmt", title: SV.cols.format, width: 100, render: (_, r) => <Tag outline>{r.packageFormat}</Tag> },
+    { key: "fmt", title: SV.cols.format, width: 100, render: (_, r) => <Tag variant="outlined">{r.packageFormat}</Tag> },
     {
       key: "last",
       title: SV.cols.last,
@@ -334,7 +331,7 @@ function ServicesTab({ env, host }: { env: string; host: Host }) {
 
   return (
     <DataTable<InstalledService>
-      inset
+      variant="inset"
       noFoot
       rowKey={(r) => `${r.nodeId}:${r.application}:${r.releaseId}`}
       columns={cols}
@@ -366,7 +363,7 @@ function ProcessesTab({ env, host }: { env: string; host: Host }) {
     { key: "port", title: P.cols.port, width: 96, align: "right", render: (_, r) => r.port || msg.common.empty },
     { key: "dir", title: P.cols.dir, render: (_, r) => <Mono>{r.workDir || msg.common.empty}</Mono> },
   ];
-  return <DataTable<ProcessDef> inset noFoot rowKey={(r) => r.id} columns={cols} data={list} query={procs} empty={{ title: P.empty }} />;
+  return <DataTable<ProcessDef> variant="inset" noFoot rowKey={(r) => r.id} columns={cols} data={list} query={procs} empty={{ title: P.empty }} />;
 }
 
 function RunsTab({ env, host }: { env: string; host: Host }) {
@@ -374,16 +371,16 @@ function RunsTab({ env, host }: { env: string; host: Host }) {
   const perms = usePermissions(env);
   const runs = useExecutionsFor(env, host.hostName, perms.has("ops.record:read"));
   const cols: Column<ExecutionRecord>[] = [
-    { key: "type", title: R.cols.type, width: 112, render: (_, r) => <Tag outline>{r.typeLabel || r.type}</Tag> },
+    { key: "type", title: R.cols.type, width: 112, render: (_, r) => <Tag variant="outlined">{r.typeLabel || r.type}</Tag> },
     { key: "name", title: R.cols.name, render: (_, r) => <span className={s.strong}>{r.name}</span> },
     { key: "status", title: R.cols.status, width: 112, render: (_, r) => r.status },
     { key: "actor", title: R.cols.actor, width: 120, render: (_, r) => r.actor || msg.common.empty },
-    { key: "time", title: R.cols.time, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.startedAt} /> },
+    { key: "time", title: R.cols.time, width: TIME_WIDTH, render: (_, r) => <Time value={r.startedAt} /> },
   ];
   return (
     <div className={s.pad}>
       <Notice type="info">{R.note}</Notice>
-      <DataTable<ExecutionRecord> inset noFoot rowKey={(r) => r.id} columns={cols} data={runs.data ?? []} query={runs} empty={{ title: R.empty }} />
+      <DataTable<ExecutionRecord> variant="inset" noFoot rowKey={(r) => r.id} columns={cols} data={runs.data ?? []} query={runs} empty={{ title: R.empty }} />
     </div>
   );
 }
@@ -413,15 +410,14 @@ function UsageContent({ env, host, canWrite, readError, retry }: UsageProps & { 
       key: "state",
       title: U.cols.state,
       width: 112,
-      render: (_, r) => <Tag outline>{(msg.status.resourceRequest as Record<string, string>)[r.state] ?? r.state}</Tag>,
+      render: (_, r) => <Tag variant="outlined">{(msg.status.resourceRequest as Record<string, string>)[r.state] ?? r.state}</Tag>,
     },
-    { key: "updated", title: U.cols.updated, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "updated", title: U.cols.updated, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
   ];
 
   return (
     <div className={s.pad}>
-      <div className={s.sectionHead}>
-        <h3 className={s.sectionTitle}>{U.current}</h3>
+      <SectionTitle extra={<>
         {canWrite && ready && host.lifecycleStatus !== "retired" && !active && (
           <Button type="primary" onClick={() => setAction({ kind: "use" })}>{U.register}</Button>
         )}
@@ -430,11 +426,11 @@ function UsageContent({ env, host, canWrite, readError, retry }: UsageProps & { 
             {active.state === "requested" ? U.withdraw : U.giveBack}
           </Button>
         )}
-      </div>
+      </>}>{U.current}</SectionTitle>
       {readError && !action && <Notice type="error" action={<Button size="small" onClick={retry}>{M.load}</Button>}>{M.readError}</Notice>}
       {records && records.length !== reqs.data?.length && <Notice type="error">{M.changed}</Notice>}
       {active ? (
-        <Descriptions
+        <DescriptionList
           items={[
             { label: U.user, value: active.requesterName || active.requester },
             { label: U.purpose, value: active.purpose },
@@ -444,7 +440,7 @@ function UsageContent({ env, host, canWrite, readError, retry }: UsageProps & { 
       ) : (
         ready && <Notice type="info">{U.none}</Notice>
       )}
-      <DataTable<HostRequest> inset noFoot rowKey={(r) => r.id} columns={cols} data={records} query={reqs} empty={{ title: U.empty }} />
+      <DataTable<HostRequest> variant="inset" noFoot rowKey={(r) => r.id} columns={cols} data={records} query={reqs} empty={{ title: U.empty }} />
       {canWrite && action && <ConfirmProvider>
         <HostActionModal env={env} host={host} action={action} stale={stale} onClose={() => setAction(undefined)} />
       </ConfirmProvider>}
@@ -456,11 +452,11 @@ function HistoryTab({ env, host }: { env: string; host: Host }) {
   const H = D.history;
   const hist = useObjectHistory(env, host.id);
   const cols: Column<HistoryEntry>[] = [
-    { key: "time", title: H.cols.time, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.at} /> },
+    { key: "time", title: H.cols.time, width: TIME_WIDTH, render: (_, r) => <Time value={r.at} /> },
     { key: "actor", title: H.cols.actor, width: 132, render: (_, r) => r.actor },
     { key: "action", title: H.cols.action, width: 160, render: (_, r) => <Mono>{r.action}</Mono> },
     { key: "reason", title: H.cols.reason, render: (_, r) => r.reason || msg.common.empty },
     { key: "rev", title: H.cols.revision, width: 84, render: (_, r) => `V${r.revision}` },
   ];
-  return <DataTable<HistoryEntry> inset noFoot rowKey={(r) => String(r.seq)} columns={cols} data={hist.data ?? []} query={hist} empty={{ title: H.empty }} />;
+  return <DataTable<HistoryEntry> variant="inset" noFoot rowKey={(r) => String(r.seq)} columns={cols} data={hist.data ?? []} query={hist} empty={{ title: H.empty }} />;
 }

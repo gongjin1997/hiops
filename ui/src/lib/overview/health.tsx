@@ -2,13 +2,13 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "antd";
 import type { HexGroup } from "@/components/Hex/HexGrid";
-import { Sub } from "@/components/Layout/Layout";
 import { msg } from "@/i18n";
 import { useMe, useNavigation } from "@/lib/auth";
 import { envApi } from "@/lib/env";
 import { api } from "@/lib/request/client";
 
 import L from "./summary.json";
+import { Hint } from "@/foundation";
 
 export interface HomeHost {
   id: string;
@@ -132,5 +132,5 @@ export function useHealth(env: string, hosts: HomeHost[] | undefined, enabled = 
 }
 
 export function PendingHealth({ count, hidden, toggle }: { count: number; hidden: boolean; toggle: () => void }) {
-  return count ? <Button size="small" aria-pressed={!hidden} onClick={toggle}><Sub>{L.missing} {count}</Sub></Button> : null;
+  return count ? <Button size="small" aria-pressed={!hidden} onClick={toggle}><Hint>{L.missing} {count}</Hint></Button> : null;
 }

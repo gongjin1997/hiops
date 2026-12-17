@@ -1,8 +1,8 @@
 import { msg } from "@/i18n";
-import { internalError } from "@/components/Notice/RequestError";
 import { isApiError } from "@/lib/request/errors";
 import type { RuleForm, submission } from "./rules";
 import L from "./messages.json";
+import { internalError } from "@/foundation";
 
 const before = ["name", "priority", "enabled", "cidrsText", "patternsText"] as const;
 const after = ["targetRegion", "targetSecurityZone", "targetTopologyNode", "description"] as const;

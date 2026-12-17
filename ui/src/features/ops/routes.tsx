@@ -1,6 +1,5 @@
 // 运维作业分组路由（DESIGN.md 2.3、7.10）：/console/env/{env}/ops/…
 import { Navigate, Route, Routes } from "react-router";
-import { NotFound, RequirePerm } from "@/components/Guard/Guard";
 import { DispatchPage } from "./pages/DispatchPage";
 import { CollectPage } from "./pages/CollectPage";
 import { CommandsPage } from "./pages/CommandsPage";
@@ -9,6 +8,7 @@ import { RunDetailPage } from "./pages/RunDetailPage";
 import { ScriptsPage } from "./pages/ScriptsPage";
 import { PackagesPage } from "./pages/PackagesPage";
 import { AccountsPage } from "./pages/AccountsPage";
+import { NotFound, RequirePerm } from "@/foundation";
 
 const EXEC_DISPATCH = ["ops.dispatch:execute"];
 const EXEC_COLLECT = ["ops.collect:execute"];

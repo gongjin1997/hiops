@@ -1,10 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { App, Segmented } from "antd";
-import { SideTree } from "@/components/SideTree/SideTree";
-import { Notice } from "@/components/Notice/Notice";
-import { LinkButton } from "@/components/IconButton/IconButton";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
+import { App, Segmented, Button } from "antd";
 import { msg } from "@/i18n";
 import { useMe, useNavigation, usePermissions } from "@/lib/auth";
 import { envHref, useEnvironments } from "@/lib/env";
@@ -16,6 +12,7 @@ import { RenameNode } from "../topology/RenameNode";
 import R from "../topology/rename.json";
 import { ALL, assetTree, type TreeKind } from "../assetTree";
 import M from "../treeMessages.json";
+import { ConfirmProvider, Notice, SideTree } from "@/foundation";
 
 const T = msg.assets.topology;
 const B = T.business;
@@ -103,7 +100,7 @@ export function AssetSidebar({ state }: { state: TreeState }) {
       placeholder={business ? B.search : T.resource.search}
       noMatch={business ? B.noMatch : T.resource.noMatch}
       notice={denied ? <Notice type="warning">{M.noRead}</Notice> : query.isError ?
-        <Notice type="error" action={<LinkButton onClick={() => void query.refetch()}>{msg.common.retry}</LinkButton>}>{M.retry}</Notice> :
+        <Notice type="error" action={<Button type="link" onClick={() => void query.refetch()}>{msg.common.retry}</Button>}>{M.retry}</Notice> :
         <>
           {missing && <Notice type="warning">{M.missing}</Notice>}
           {tree.unresolved && <Notice type="warning">{M.disconnected}</Notice>}

@@ -1,7 +1,7 @@
-import type { TreeItem } from "@/components/SideTree/SideTree";
 import { msg } from "@/i18n";
 import { masterLevel, type Host, type MasterDataItem, type TopologyBranch, type TopologyNode } from "./api";
 import M from "./treeMessages.json";
+import { type TreeItem } from "@/foundation";
 
 export type TreeKind = "business" | "resource";
 export const ALL = "all";

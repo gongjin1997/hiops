@@ -3,17 +3,11 @@ import { useEffect, useState } from "react";
 import { Button, Form, Input } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
-import { Mono } from "@/components/Display/Display";
-import { Notice } from "@/components/Notice/Notice";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { FormDrawer } from "@/components/Overlay/Forms";
-import { StatusDot } from "@/components/Status/Status";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { usePermissions } from "@/lib/auth";
 import { errorText, useAction } from "@/lib/query/action";
 import { adminApi, adminKeys, useEnvSettings, type EnvApp, type EnvTarget } from "../api";
 import s from "../admin.module.css";
+import { DataTable, FormDrawer, Mono, Notice, RowActions, StatusDot, useConfirm, type Column } from "@/foundation";
 
 const T = msg.admin.env.targets;
 const AP = msg.admin.env.apps;
@@ -44,20 +38,19 @@ export function EnvTargetsSection({ envId }: { envId: string }) {
 
   return (
     <>
-      <Toolbar
-        updatedAt={settings.dataUpdatedAt || undefined}
-        onRefresh={() => void settings.refetch()}
-        refreshing={settings.isFetching}
-        actions={
-          canWrite && (
+      <DataTable<EnvTarget>
+        id="admin.envTargets"
+        toolbar={{
+          updatedAt: settings.dataUpdatedAt || undefined,
+          onRefresh: () => void settings.refetch(),
+          refreshing: settings.isFetching,
+          actions: canWrite && (
             <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setDrawer({ open: true, editing: null })}>
               {T.add}
             </Button>
-          )
-        }
-      />
-      <DataTable<EnvTarget>
-        inset
+          ),
+        }}
+        variant="inset"
         rowKey={(r) => r.slug}
         columns={columns}
         data={settings.data?.environments ?? []}
@@ -196,20 +189,19 @@ export function EnvAppsSection({ envId }: { envId: string }) {
 
   return (
     <>
-      <Toolbar
-        updatedAt={settings.dataUpdatedAt || undefined}
-        onRefresh={() => void settings.refetch()}
-        refreshing={settings.isFetching}
-        actions={
-          canWrite && (
+      <DataTable<EnvApp>
+        id="admin.envApps"
+        toolbar={{
+          updatedAt: settings.dataUpdatedAt || undefined,
+          onRefresh: () => void settings.refetch(),
+          refreshing: settings.isFetching,
+          actions: canWrite && (
             <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setDrawer({ open: true, editing: null })}>
               {AP.add}
             </Button>
-          )
-        }
-      />
-      <DataTable<EnvApp>
-        inset
+          ),
+        }}
+        variant="inset"
         rowKey={(r) => r.slug}
         columns={columns}
         data={settings.data?.applications ?? []}

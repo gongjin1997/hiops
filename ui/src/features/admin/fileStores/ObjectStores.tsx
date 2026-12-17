@@ -1,13 +1,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { App, Button, Skeleton } from "antd";
+import { App, Button, Skeleton, Flex } from "antd";
 import { Plus } from "lucide-react";
-import { DataTable, LOADED, RowActions, type Column } from "@/components/DataTable/DataTable";
-import { LinkButton } from "@/components/IconButton/IconButton";
-import { HStack, SectionTitle, Sub, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { ConfirmProvider, useConfirm } from "@/components/Overlay/Confirm";
-import { StatusDot } from "@/components/Status/Status";
 import { msg } from "@/i18n";
 import { authKeys, useMe, useNavigation } from "@/lib/auth";
 import { useEnvironments } from "@/lib/env";
@@ -17,6 +11,7 @@ import { StoreEditor } from "./StoreEditor";
 import { useOperation } from "./useOperation";
 import L from "./messages.json";
 import s from "../admin.module.css";
+import { ConfirmProvider, DataTable, Hint, LOADED, Notice, RowActions, SectionTitle, StatusDot, useConfirm, type Column } from "@/foundation";
 
 const C = msg.admin.common;
 type Panel = { row?: Store; view: boolean };
@@ -104,8 +99,8 @@ function Registry({ actor, write }: { actor: string; write: boolean }) {
     if (!write || blocked) return;
     const ok = await confirm({
       title: <span className={s.channelLabel}>{L.remove} · {row.name}</span>, danger: true, okText: L.confirmRemove,
-      content: <VStack gap={8}><strong>{envLabel(row.envId)} · {L.revision} {row.revision}</strong>
-        <span>{L.removeHint}{L.protected}</span></VStack>,
+      content: <Flex vertical gap={8}><strong>{envLabel(row.envId)} · {L.revision} {row.revision}</strong>
+        <span>{L.removeHint}{L.protected}</span></Flex>,
     });
     if (!ok) return;
     setError("");
@@ -115,16 +110,16 @@ function Registry({ actor, write }: { actor: string; write: boolean }) {
 
   const columns: Column<Store>[] = [
     { key: "name", title: L.name, render: (_, row) => <div className={s.nameCell}>
-      <LinkButton className={s.channelName} title={row.name} disabled={blocked}
-        onClick={() => setPanel({ row, view: true })}><span>{row.name}</span></LinkButton>
-      <Sub>{L.revision} {row.revision}</Sub>
+      <Button type="link" className={s.channelName} title={row.name} disabled={blocked}
+        onClick={() => setPanel({ row, view: true })}><span>{row.name}</span></Button>
+      <Hint>{L.revision} {row.revision}</Hint>
     </div> },
-    { key: "env", title: L.env, width: 158, priority: 1, render: (_, row) => envLabel(row.envId) },
-    { key: "bucket", title: msg.admin.env.storage.bucket, priority: 2, render: (_, row) => row.config.bucket },
-    { key: "credential", title: L.credentials, width: 96, priority: 2, render: (_, row) => row.hasCredentials ? C.configured : C.unconfigured },
-    { key: "test", title: L.test, width: 108, priority: 1, render: (_, row) => {
+    { key: "env", title: L.env, width: 158, render: (_, row) => envLabel(row.envId) },
+    { key: "bucket", title: msg.admin.env.storage.bucket, render: (_, row) => row.config.bucket },
+    { key: "credential", title: L.credentials, width: 96, render: (_, row) => row.hasCredentials ? C.configured : C.unconfigured },
+    { key: "test", title: L.test, width: 108, render: (_, row) => {
       const attempt = attempts.get(row.id);
-      if (attempt?.revision !== row.revision) return <Sub>{L.untested}</Sub>;
+      if (attempt?.revision !== row.revision) return <Hint>{L.untested}</Hint>;
       if (attempt.passed === undefined) return <StatusDot tone="processing">{C.testing}</StatusDot>;
       return <StatusDot tone={attempt.passed ? "success" : "error"}>{attempt.passed ? L.passed : L.failed}</StatusDot>;
     } },
@@ -139,27 +134,27 @@ function Registry({ actor, write }: { actor: string; write: boolean }) {
 
   const issue = query.error ? problem(query.error, L.readError) : error;
   return (
-    <VStack gap={12}>
+    <Flex vertical gap={12}>
       <SectionTitle extra={
-        <HStack>
+        <Flex gap={8} wrap align="center">
           <Button loading={query.isFetching} disabled={operation.busy} onClick={() => void refresh()}>
             {issue ? L.reread : C.refresh}
           </Button>
           {write && rows && !!options.length && <Button type="primary" icon={<Plus size={15} aria-hidden />}
             disabled={blocked} onClick={() => setPanel({ view: false })}>{L.add}</Button>}
-        </HStack>
+        </Flex>
       }>{L.registry}</SectionTitle>
       <span>{L.intro}</span>
-      <Sub>{L.protected}</Sub>
+      <Hint>{L.protected}</Hint>
       {write && !envs.isLoading && !options.length && <Notice type="warning">{envs.error ? L.envError : L.envEmpty}</Notice>}
       {issue && <Notice type="error">{issue}</Notice>}
       {query.isLoading && <Skeleton active paragraph={{ rows: 2 }} />}
-      {rows && <DataTable ariaLabel={L.registry} inset noFoot columns={columns} data={rows}
+      {rows && <DataTable ariaLabel={L.registry} variant="inset" noFoot columns={columns} data={rows}
         query={LOADED} rowKey={row => row.id} empty={{ title: L.empty }} />}
-      {attempts.size > 0 && <Sub>{L.probeHint}</Sub>}
+      {attempts.size > 0 && <Hint>{L.probeHint}</Hint>}
       {rows && panel && <StoreEditor {...panel} options={options} close={() => setPanel(undefined)}
         stale={!!panel.row && !rows.some(row => row.id === panel.row?.id && row.revision === panel.row.revision)}
         saved={row => changed(row, C.saved)} reload={reload} />}
-    </VStack>
+    </Flex>
   );
 }

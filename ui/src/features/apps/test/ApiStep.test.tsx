@@ -3,7 +3,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import { ApiError } from "@/lib/request/errors";
@@ -14,6 +13,7 @@ import { declaredFields, remainingIssues } from "../stepInputs";
 import { apiRegistered, matchRule, scopedRules, sensitiveKey, type APICallRule } from "../apiStep/rules";
 import { apiSaveError, initialRequest, protectedRequest, references, requestData, validateRequest, type RequestData } from "../apiStep/input";
 import L from "../apiStep/messages.json";
+import { ConfirmProvider } from "@/foundation";
 
 const keys = ["execMachine", "apiUrl", "apiType", "ruleId", "authType", "header", "receiveParams",
   "bodyFormat", "bodyFields", "body", "timeoutSeconds", "successCode", "successTexts"];

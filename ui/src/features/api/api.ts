@@ -2,7 +2,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, enc, type Query } from "@/lib/request/client";
 import { envApi } from "@/lib/env";
-import { rangeToQuery } from "@/components/Toolbar/TimeRange";
+import { rangeToQuery } from "@/foundation";
 
 export interface GatewayParameter {
   type?: string;

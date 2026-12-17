@@ -3,7 +3,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import type { StepTypeDescriptor, TemplateStep } from "../api";
@@ -11,6 +10,7 @@ import { Component } from "../routes";
 import { copyIssue, previewCommon } from "../commonStep/plan";
 import { readCommon } from "../commonStep/read";
 import L from "../commonStep/messages.json";
+import { ConfirmProvider } from "@/foundation";
 
 const registry = [
   { type: "startStep", displayName: "流程控制", inputFields: [] },

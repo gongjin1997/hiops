@@ -1,14 +1,12 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { Button, Form, Select } from "antd";
+import { Button, Form, Select, Flex } from "antd";
 import { msg } from "@/i18n";
-import { HStack, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { FormDrawer } from "@/components/Overlay/Forms";
 import type { DictItem } from "../api";
 import { check, type Access } from "./access";
 import { confirmRows, denied, rejection, type Imported } from "./model";
 import { exportBook, importBook, validFile } from "./service";
 import L from "./messages.json";
+import { FileField, FormDrawer, Notice } from "@/foundation";
 
 type Props = {
   access: Access;
@@ -27,7 +25,7 @@ export function Workbook({ access, disabled, reload, locate }: Props) {
   const [selected, setSelected] = useState<string>();
   const [file, setFile] = useState<File>();
   const task = useRef<AbortController | null>(null);
-  const input = useRef<HTMLInputElement>(null);
+  const input = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => () => task.current?.abort(), []);
   const began = () => {
     setBusy(true);
@@ -76,14 +74,12 @@ export function Workbook({ access, disabled, reload, locate }: Props) {
       if (denied(err)) {
         setError(L.denied);
         setFile(undefined);
-        if (input.current) input.current.value = "";
       } else if (items) setError(L.readback);
       else {
         const lines = rejection(err);
         setErrors(lines);
         setError(lines.length ? L.rejected : L.failed);
         setFile(undefined);
-        if (input.current) input.current.value = "";
         input.current?.focus();
       }
     } finally { done(); }
@@ -105,23 +101,22 @@ export function Workbook({ access, disabled, reload, locate }: Props) {
     {open && <FormDrawer open title={L.import + " · " + D.spaces[access.space]} onClose={close}
       onSubmit={() => void submit()} submitting={busy} readOnly={!!selected || blocked} size={480}
       submitText={receipt ? L.again : L.add}>
-      <VStack gap={16}>
+      <Flex vertical gap={16}>
         {receipt ? (selected && <>
             <Notice type="success">{L.complete} {receipt.length} {L.rows}</Notice>
             <Select aria-label={L.result} showSearch optionFilterProp="label" value={selected} onChange={setSelected}
               options={receipt.map(r => ({ label: [L.row, r.row, L.line, r.code].join(" "), value: r.id }))} />
-            <HStack><Button type="primary" disabled={disabled || blocked} onClick={() => {
+            <Flex gap={8} wrap align="center"><Button type="primary" disabled={disabled || blocked} onClick={() => {
               if (!access.current()) { setError(L.denied); return; }
               locate(selected);
               close();
-            }}>{L.locate}</Button></HStack>
+            }}>{L.locate}</Button></Flex>
           </>) : <>
           <Notice title={L.help}>{L.scope}</Notice>
           {access.space === "platform" && <Notice type="warning">{D.riskNotice}</Notice>}
           <Form.Item label={L.file} required htmlFor="dictionary-workbook">
-            <input id="dictionary-workbook" ref={input} type="file" accept=".xlsx" disabled={busy || blocked}
-              onChange={event => {
-                const chosen = event.target.files?.[0];
+            <FileField id="dictionary-workbook" ref={input} aria-label={L.file} accept=".xlsx" disabled={busy || blocked} value={file}
+              onChange={chosen => {
                 setFile(chosen);
                 setError(validFile(chosen) ? "" : L.select);
                 setErrors([]);
@@ -131,7 +126,7 @@ export function Workbook({ access, disabled, reload, locate }: Props) {
         {error && <Notice type="error" title={error}>
           {errors.map((line, index) => <div key={index}>{line}</div>)}
         </Notice>}
-      </VStack>
+      </Flex>
     </FormDrawer>}
   </>;
 }

@@ -1,12 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { App, Button, Modal, Pagination } from "antd";
+import { App, Button, Modal, Pagination, Flex, Tag } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 import { Download, Upload } from "lucide-react";
-import { DataTable, LOADED } from "@/components/DataTable/DataTable";
-import { Bytes, Mono } from "@/components/Display/Display";
-import { HStack, SectionTitle, Sub, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { Tag } from "@/components/Status/Status";
 import { msg } from "@/i18n";
 import { newIdempotencyKey } from "@/lib/request/client";
 import { deliveryKeys } from "../api";
@@ -15,6 +10,7 @@ import { count, fileLimit, readLocalFile, sample, type FileFormat } from "./file
 import { conflicts, parseParameters, type Batch, type Existing, type ParamKind } from "./validate";
 import L from "./messages.json";
 import s from "./paramImport.module.css";
+import { Bytes, DataTable, FileButton, Hint, LOADED, Mono, Notice, SectionTitle } from "@/foundation";
 
 const P = msg.delivery.params;
 const pageSize = 10;
@@ -29,12 +25,12 @@ function Preview({ batch, kind, format }: { batch: Batch; kind: ParamKind; forma
     protection: r.sensitive ? L.encrypted : L.plain, masked: r.value ? L.mask : L.emptyValue,
   }));
   return (
-    <VStack gap={8}>
+    <Flex vertical gap={8}>
       <SectionTitle extra={<span role="status">{count(L.count, batch.items.length)} · {count(L.all, all)}</span>}>
         {L.preview}
       </SectionTitle>
       <Notice type="warning">{kind === "global" ? L.replaceGlobal : L.replaceService}{L.overwrite}</Notice>
-      <DataTable ariaLabel={L.preview} query={LOADED} data={rows} inset noFoot density="compact"
+      <DataTable ariaLabel={L.preview} query={LOADED} data={rows} variant="inset" noFoot density="compact"
         rowKey={r => r.source} empty={{ title: L.empty }} columns={[
           { key: "source", title: format === "csv" ? L.line : L.index, dataIndex: "source", width: 104 },
           { key: "key", title: P.paramKey, ellipsis: false, render: (_, r) => <Mono>{r.key}</Mono> },
@@ -45,7 +41,7 @@ function Preview({ batch, kind, format }: { batch: Batch; kind: ParamKind; forma
         ]} />
       <Pagination size="small" current={page} onChange={setPage} total={batch.items.length}
         pageSize={pageSize} showSizeChanger={false} hideOnSinglePage />
-    </VStack>
+    </Flex>
   );
 }
 
@@ -57,12 +53,12 @@ function Issues({ title, issues }: { title: string; issues?: string[] }) {
   const current = Math.min(page, Math.max(1, Math.ceil(rows.length / pageSize)));
   return (
     <Notice type="error">
-      <VStack gap={4}>
+      <Flex vertical gap={4}>
         <strong ref={summary} tabIndex={-1}>{title}</strong>
         {rows.slice((current - 1) * pageSize, current * pageSize).map((issue, i) => <span key={i}>{issue}</span>)}
         <Pagination size="small" current={current} onChange={setPage} total={rows.length}
           pageSize={pageSize} showSizeChanger={false} hideOnSinglePage />
-      </VStack>
+      </Flex>
     </Notice>
   );
 }
@@ -84,7 +80,6 @@ export function ParamImport({ env, kind, existing, unavailable, onImported }: Pr
   const [draft, setDraft] = useState<{ batch: Batch; format: FileFormat; key: string; name: string; size: number }>();
   const [errors, setErrors] = useState<string[]>([]);
   const [failure, setFailure] = useState<Refusal>();
-  const input = useRef<HTMLInputElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const choose = useRef<HTMLButtonElement>(null);
   const task = useRef<AbortController | null>(null);
@@ -176,38 +171,31 @@ export function ParamImport({ env, kind, existing, unavailable, onImported }: Pr
         onCancel={close} cancelText={msg.common.cancel} cancelButtonProps={{ disabled: pending }}
         okText={confirmLabel} okButtonProps={{ disabled: !ready, "aria-label": confirmLabel, "aria-busy": pending }}
         onOk={() => void submit()} confirmLoading={pending}>
-        <VStack gap={12} className={s.content}>
-          <HStack><strong>{L.source}</strong><Tag>{env}</Tag></HStack>
-          <VStack gap={4}>
-            <HStack>
-              <input type="file" hidden ref={input} accept=".csv,.json" aria-label={L.file} disabled={pending}
-                onChange={event => {
-                  const file = event.currentTarget.files?.[0];
-                  event.currentTarget.value = "";
-                  if (file) void select(file);
-                }} />
-              <Button ref={choose} onClick={() => input.current?.click()} disabled={pending}>
-                {failure?.issues ? L.reselect : L.choose}
-              </Button>
+        <Flex vertical gap={12} className={s.content}>
+          <Flex gap={8} wrap align="center"><strong>{L.source}</strong><Tag>{env}</Tag></Flex>
+          <Flex vertical gap={4}>
+            <Flex gap={8} wrap align="center">
+              <FileButton ref={choose} accept=".csv,.json" inputLabel={L.file} disabled={pending}
+                onPick={file => void select(file)}>{failure?.issues ? L.reselect : L.choose}</FileButton>
               <Button type="link" icon={<Download size={15} aria-hidden />} download={kind + "-params.csv"}
                 href={"data:text/csv;charset=utf-8," + encodeURIComponent(sample(kind))}>{L.sample}</Button>
               {reading && <span role="status">{L.read}</span>}
               {draft && <span><bdi>{draft.name}</bdi> · <Bytes value={draft.size} /></span>}
-            </HStack>
-            <Sub>{L.formats}</Sub>
-          </VStack>
-          <VStack gap={4}>
+            </Flex>
+            <Hint>{L.formats}</Hint>
+          </Flex>
+          <Flex vertical gap={4}>
             <span>{L.columns}</span>
             <span>{L.fields}{kind === "service" && L.mapping}</span>
             <span>{L.sensitive}{kind === "global" && L.alias}</span>
-          </VStack>
+          </Flex>
           {unavailable ? <Notice type="error">{L.listUnavailable}</Notice> : !existing ? <Notice>{L.loading}</Notice>
             : existing.length >= 500 && <Notice type="warning">{L.partial}</Notice>}
           {!!issues.length && <Issues title={count(L.blocked, issues.length)} issues={issues} />}
           {draft && !issues.length && <Preview key={draft.key} batch={draft.batch} kind={kind} format={draft.format} />}
           {failure?.internal && <Notice type="error">{failure.internal}</Notice>}
           {failure && <Issues title={failure.message} issues={failure.issues} />}
-        </VStack>
+        </Flex>
       </Modal>
     </>
   );

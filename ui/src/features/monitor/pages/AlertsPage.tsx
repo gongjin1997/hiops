@@ -1,18 +1,8 @@
 // 告警事件（DESIGN.md 7.16，P1）：来源、对象、首次/最近发生时间、状态；行操作接手/关闭（带处置说明）；详情抽屉展示时间线。
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { App, Form, Input } from "antd";
+import { App, Flex, Form, Input, Tag, Timeline, type TimelineItemProps } from "antd";
 import { msg } from "@/i18n";
-import { PageCard } from "@/components/Card/Card";
-import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { Time } from "@/components/Display/Display";
-import { Descriptions, Timeline, type TimelineItem } from "@/components/Info/Info";
-import { SectionTitle, VStack } from "@/components/Layout/Layout";
-import { internalError } from "@/components/Notice/RequestError";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
-import { FormDrawer, FormModal } from "@/components/Overlay/Forms";
-import { StatusDot, Tag } from "@/components/Status/Status";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { useMe, useNavigation } from "@/lib/auth";
 import { useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
@@ -22,6 +12,7 @@ import { allowsIncidentAction, incidentProblem, incidentReasonError, type Incide
 import T from "../incidentMessages.json";
 import { monitorApi, monitorKeys, useIncidentDetail, useIncidents, type Incident } from "../api";
 import s from "../monitor.module.css";
+import { ConfirmProvider, DataTable, DescriptionList, FormDrawer, FormModal, internalError, RowActions, SectionTitle, StatusDot, Time, TIME_WIDTH, type Column } from "@/foundation";
 
 const M = msg.monitor;
 const A = M.alerts;
@@ -61,11 +52,11 @@ function EnvironmentAlerts({ env, canHandle }: { env: string; canHandle: boolean
 
   const columns: Column<Incident>[] = [
     { key: "name", title: A.cols.name, render: (_, r) => <span className={s.strong}>{r.name}</span> },
-    { key: "kind", title: A.cols.kind, width: 132, render: (_, r) => <Tag outline>{A.kinds[r.kind] ?? r.kind}</Tag> },
+    { key: "kind", title: A.cols.kind, width: 132, render: (_, r) => <Tag variant="outlined">{A.kinds[r.kind] ?? r.kind}</Tag> },
     { key: "state", title: A.cols.state, width: 108, render: (_, r) => <StatusDot tone={stateTone(r.state)}>{A.states[r.state] ?? r.state}</StatusDot> },
-    { key: "firstSeen", title: A.cols.firstSeen, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.firstSeen} /> },
-    { key: "lastSeen", title: A.cols.lastSeen, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.lastSeen} /> },
-    { key: "resolvedAt", title: A.cols.resolvedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.sourceResolvedAt} /> },
+    { key: "firstSeen", title: A.cols.firstSeen, width: TIME_WIDTH, render: (_, r) => <Time value={r.firstSeen} /> },
+    { key: "lastSeen", title: A.cols.lastSeen, width: TIME_WIDTH, render: (_, r) => <Time value={r.lastSeen} /> },
+    { key: "resolvedAt", title: A.cols.resolvedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.sourceResolvedAt} /> },
     {
       key: "ops",
       title: A.cols.actions,
@@ -83,32 +74,9 @@ function EnvironmentAlerts({ env, canHandle }: { env: string; canHandle: boolean
   ];
 
   return (
-    <PageCard>
-      <Toolbar
-        search={{ value: list.q, onChange: list.setQ, placeholder: A.search }}
-        filters={[
-          {
-            key: "kind",
-            label: A.kind,
-            value: list.filters.kind,
-            onChange: (v) => list.setFilter("kind", v),
-            options: Object.entries(A.kinds).map(([value, label]) => ({ value, label })),
-          },
-          {
-            key: "state",
-            label: A.state,
-            value: list.filters.state,
-            onChange: (v) => list.setFilter("state", v),
-            options: Object.entries(A.states).map(([value, label]) => ({ value, label })),
-          },
-        ]}
-        filtered={list.filtered}
-        onReset={list.reset}
-        updatedAt={incidents.dataUpdatedAt}
-        onRefresh={() => void incidents.refetch()}
-        refreshing={incidents.isFetching}
-      />
+    <>
       <DataTable<Incident>
+        id="monitor.alerts"
         columns={columns}
         rowKey={(r) => String(r.id)}
         data={incidents.data ? rows.slice((list.page - 1) * list.pageSize, list.page * list.pageSize) : undefined}
@@ -120,6 +88,30 @@ function EnvironmentAlerts({ env, canHandle }: { env: string; canHandle: boolean
         empty={{ title: A.emptyTitle, description: A.emptyDesc }}
         noMatch={list.filtered && { title: A.noMatch, onClear: list.reset }}
         ariaLabel={msg.shell.nav["monitor.alerts"]}
+        toolbar={{
+          search: { value: list.q, onChange: list.setQ, placeholder: A.search },
+          filters: [
+            {
+              key: "kind",
+              label: A.kind,
+              value: list.filters.kind,
+              onChange: (v) => list.setFilter("kind", v),
+              options: Object.entries(A.kinds).map(([value, label]) => ({ value, label })),
+            },
+            {
+              key: "state",
+              label: A.state,
+              value: list.filters.state,
+              onChange: (v) => list.setFilter("state", v),
+              options: Object.entries(A.states).map(([value, label]) => ({ value, label })),
+            },
+          ],
+          filtered: list.filtered,
+          onReset: list.reset,
+          updatedAt: incidents.dataUpdatedAt,
+          onRefresh: () => void incidents.refetch(),
+          refreshing: incidents.isFetching,
+        }}
       />
       {detailId !== null && <IncidentDrawer env={env} id={detailId} onClose={() => setDetailId(null)} />}
       {canHandle && acting && (
@@ -128,7 +120,7 @@ function EnvironmentAlerts({ env, canHandle }: { env: string; canHandle: boolean
             current={incidents.data?.find(row => row.id === acting.item.id)} readError={incidents.error} />
         </ConfirmProvider>
       )}
-    </PageCard>
+    </>
   );
 }
 
@@ -137,18 +129,18 @@ function IncidentDrawer({ env, id, onClose }: { env: string; id: number; onClose
   const inc = detail.data?.incident;
   const history = detail.data?.history ?? [];
 
-  const items: TimelineItem[] = history.map((h): TimelineItem => ({
+  const items: TimelineItemProps[] = history.map((h): TimelineItemProps => ({
     key: String(h.revision),
-    what: A.historyEntry(A.historyActions[h.action] ?? h.action, h.actor, h.reason),
-    when: <Time value={h.at} />,
-    tone: h.action === "resolve" || h.action === "close" ? "success" : "current",
+    title: A.historyEntry(A.historyActions[h.action] ?? h.action, h.actor, h.reason),
+    content: <Time value={h.at} />,
+    color: h.action === "resolve" || h.action === "close" ? "green" : "blue",
   })).reverse();
 
   return (
     <FormDrawer open title={A.drawerTitle} onClose={onClose} onSubmit={onClose} readOnly>
       {inc && (
-        <VStack gap={24}>
-          <Descriptions
+        <Flex vertical gap={24}>
+          <DescriptionList
             columns={2}
             items={[
               { label: A.cols.name, value: inc.name, span: 2 },
@@ -159,11 +151,11 @@ function IncidentDrawer({ env, id, onClose }: { env: string; id: number; onClose
               { label: A.cols.resolvedAt, value: <Time value={inc.sourceResolvedAt} /> },
             ]}
           />
-          <VStack gap={12}>
+          <Flex vertical gap={12}>
             <SectionTitle>{A.timeline}</SectionTitle>
             <Timeline items={items} />
-          </VStack>
-        </VStack>
+          </Flex>
+        </Flex>
       )}
     </FormDrawer>
   );

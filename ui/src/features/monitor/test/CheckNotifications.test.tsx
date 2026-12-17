@@ -3,10 +3,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import { ChecksPage } from "../pages/ChecksPage";
+import { ConfirmProvider } from "@/foundation";
 
 const option = { id: "duty", name: "值班组", kind: "webhook", available: true, enabled: true };
 const initial = { revision: 0, events: [], channelIds: [] };

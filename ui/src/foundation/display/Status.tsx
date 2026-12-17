@@ -1,0 +1,42 @@
+// 状态显示（DESIGN.md 5.10）：表格和列表里用状态点（组件库 Badge），对象标题旁、确认框里用状态标签（组件库 Tag）。
+// 文字一律要有；颜色和文案来自状态字典（lib/status），页面不写颜色。分类（没有好坏之分）直接用组件库 Tag。
+import type { ReactNode } from "react";
+import { Badge, Tag } from "antd";
+import { CircleCheck, CircleX, Info, LoaderCircle, TriangleAlert } from "lucide-react";
+import { statusOf, type StatusDomain, type Tone } from "@/lib/status";
+
+const BADGE = { neutral: "default", success: "success", warning: "warning", error: "error", processing: "processing" } as const;
+const TAG = { neutral: "default", success: "success", warning: "warning", error: "error", processing: "processing" } as const;
+const ICON: Record<Tone, ReactNode> = {
+  neutral: <Info size={12} aria-hidden />,
+  success: <CircleCheck size={12} aria-hidden />,
+  warning: <TriangleAlert size={12} aria-hidden />,
+  error: <CircleX size={12} aria-hidden />,
+  processing: <LoaderCircle size={12} aria-hidden className="hi-spin" />,
+};
+
+/** 状态点：表格单元格、列表项。 */
+export function StatusDot({ tone, children }: { tone: Tone; children: ReactNode }) {
+  return <Badge status={BADGE[tone]} text={children} />;
+}
+
+/** 按状态字典显示状态点：<Status domain="stack" value="running" /> */
+export function Status({ domain, value }: { domain: StatusDomain; value: string | null | undefined }) {
+  const st = statusOf(domain, value);
+  return <StatusDot tone={st.tone}>{st.label}</StatusDot>;
+}
+
+/** 状态标签：对象标题旁、确认框、摘要栏。 */
+export function StatusTag({ tone, children, icon = true }: { tone: Tone; children: ReactNode; icon?: boolean }) {
+  return (
+    <Tag color={TAG[tone]} variant="filled" icon={icon ? ICON[tone] : undefined}>
+      {children}
+    </Tag>
+  );
+}
+
+/** 按状态字典显示状态标签。 */
+export function StatusBadge({ domain, value }: { domain: StatusDomain; value: string | null | undefined }) {
+  const st = statusOf(domain, value);
+  return <StatusTag tone={st.tone}>{st.label}</StatusTag>;
+}

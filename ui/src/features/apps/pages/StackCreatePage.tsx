@@ -2,18 +2,10 @@
 // 两栏（D25）：右边摘要栏列出模板会执行的步骤（缺执行条件的步骤标出原因和去配置）和目标主机；有步骤缺条件时不启动。
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { App as AntdApp, Button, Checkbox, Input, Skeleton } from "antd";
+import { App as AntdApp, Button, Checkbox, Input, Skeleton, Flex, Row, Col } from "antd";
 import { RefreshCw, TriangleAlert } from "lucide-react";
 import { msg } from "@/i18n";
-import { Card, CardBody, CardFoot, CardHead } from "@/components/Card/Card";
 import { TargetHostList } from "@/components/HostPicker/HostPicker";
-import { Descriptions } from "@/components/Info/Info";
-import { Field, Grid, HStack, Label, SectionTitle, Sub, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { LinkButton } from "@/components/IconButton/IconButton";
-import { ErrorState } from "@/components/States/States";
-import { AsideSection, FormColumns, NumberedSteps, useUnsavedGuard, FormLock } from "@/components/Overlay/Forms";
 import { envApi, envHref, productionConfirmMeta, useCurrentEnvironment, useEnvironments, useRequiredEnvId } from "@/lib/env";
 import { formatTime } from "@/lib/format";
 import { useAction } from "@/lib/query/action";
@@ -43,17 +35,20 @@ import { hostError } from "../hostOperations/errors";
 import O from "../hostOperations/messages.json";
 import { generateStackName } from "../util";
 import s from "../apps.module.css";
+import { AsideSection, DescriptionList, ErrorState, Field, FormLock, FormPage, Hint, Notice, NumberedSteps, PageLoading, SectionTitle, useConfirm, useUnsavedGuard } from "@/foundation";
+import { usePageCrumbs } from "@/lib/page/meta";
 
 const C = msg.apps.stacks.createPage;
 
 export function StackCreatePage() {
   const env = useRequiredEnvId();
+  usePageCrumbs([{ label: C.title }]);
   const envs = useEnvironments();
   const nav = useNavigation(env);
   const me = useQuery<Me>({ queryKey: authKeys.me, queryFn: skipToken });
   const target = envs.data?.find(e => e.id === env);
   const scope = stackScope(env, target, me.data?.user, nav.data);
-  if (nav.isLoading || envs.isLoading) return <Skeleton active />;
+  if (nav.isLoading || envs.isLoading) return <PageLoading />;
   if (me.error || nav.error || envs.error || !target || !scope || !nav.data)
     return <Notice type="warning">{L.noAccess}</Notice>;
   return <StackForm key={scope} scope={scope} env={env} app={target.appId} permissions={nav.data.permissions} />;
@@ -286,173 +281,170 @@ function StackForm({ env, app, scope, permissions }: { env: string; app: string;
   };
 
   return (
-    <Card fill>
-      <CardHead title={C.title} line />
-      <CardBody form scroll>
-        <FormColumns
-          aside={
-            !template ? (
-              <AsideSection title={C.asideSteps}>
-                <span className={s.muted}>{C.asideNoTemplate}</span>
+    <FormPage
+      actions={
+        <>
+          <Button onClick={() => navigate(envHref(env, "apps/stacks"))}>{msg.common.cancel}</Button>
+          <Button type="primary" disabled={checking || sources.blocked || (!!templateId && (blocked || stepTypes.isFetching))} loading={submitMutation.isPending} onClick={() => void handleSubmit()}>
+            {C.submit}
+          </Button>
+        </>
+      }
+      aside={
+        !template ? (
+          <AsideSection title={C.asideSteps}>
+            <span className={s.muted}>{C.asideNoTemplate}</span>
+          </AsideSection>
+        ) : (
+          <>
+            <AsideSection
+              title={C.asideTemplate}
+              extra={<Link to={versionHref(env, template.id, template.version)}>{C.editTemplate}</Link>}
+            >
+              <DescriptionList
+                columns={2}
+                items={[
+                  { label: C.facts.version, value: template.version },
+                  { label: C.facts.source, value: product(template) ? C.facts.sourceVersion : C.facts.sourceLocal },
+                  { label: C.facts.params, value: C.countOf(template.parameters?.length ?? 0) },
+                  { label: C.facts.updatedAt, value: template.updatedAt ? formatTime(template.updatedAt) : msg.common.empty },
+                ]}
+              />
+            </AsideSection>
+            <AsideSection title={C.asideSteps} extra={<span className={s.muted}>{C.countOf(steps.length)}</span>}>
+              {empty && <Notice type="warning">{O.emptySteps}</Notice>}
+              {containsCustom(steps) && <Notice type="warning">{W.warning}</Notice>}
+              {verified && !containsCustom(steps) && (stepTypes.isFetching ? <Notice>{M.loadingSteps}</Notice> :
+                (unknown || unmetSteps.length > 0) && <Notice type="warning"
+                  action={<Button size="small" disabled={checking} onClick={() => void stepTypes.refetch()}>{msg.common.retry}</Button>}>
+                  {unmetSteps.length ? C.unmetWarn(unmetSteps.length) : operations ? O.missing : M.unknownSteps}
+                </Notice>)}
+              {steps.length === 0 ? (
+                <span className={s.muted}>{C.asideNoSteps}</span>
+              ) : (
+                <NumberedSteps
+                  items={steps.map((st) => {
+                    const d = stepTypes.isFetching ? undefined : typeOf.get(st.type);
+                    const href = d && fixPath(env, d);
+                    const title = st.name || st.key;
+                    const typeLabel = d?.displayName ?? st.type;
+                    return {
+                      key: st.key,
+                      title,
+                      detail: typeLabel !== title ? typeLabel : undefined,
+                      extra: !st.disable && !st.legacyCustom && d?.available === false && (
+                        <span className={s.stepWarn}>
+                          <TriangleAlert size={12} aria-hidden />
+                          <span>{d.unavailableReason}</span>
+                          {href && <Link to={href}>{C.goConfig}</Link>}
+                        </span>
+                      ),
+                    };
+                  })}
+                />
+              )}
+            </AsideSection>
+            {(template.parameters ?? []).some((p) => paramKind(p) === "host") && (
+              <AsideSection title={C.asideHosts}>
+                <TargetHostList env={env} value={targetHosts} valueKey="hostName" />
               </AsideSection>
-            ) : (
-              <>
-                <AsideSection
-                  title={C.asideTemplate}
-                  extra={<Link to={versionHref(env, template.id, template.version)}>{C.editTemplate}</Link>}
-                >
-                  <Descriptions
-                    columns={2}
-                    items={[
-                      { label: C.facts.version, value: template.version },
-                      { label: C.facts.source, value: product(template) ? C.facts.sourceVersion : C.facts.sourceLocal },
-                      { label: C.facts.params, value: C.countOf(template.parameters?.length ?? 0) },
-                      { label: C.facts.updatedAt, value: template.updatedAt ? formatTime(template.updatedAt) : msg.common.empty },
-                    ]}
-                  />
-                </AsideSection>
-                <AsideSection title={C.asideSteps} extra={<span className={s.muted}>{C.countOf(steps.length)}</span>}>
-                  {empty && <Notice type="warning">{O.emptySteps}</Notice>}
-                  {containsCustom(steps) && <Notice type="warning">{W.warning}</Notice>}
-                  {verified && !containsCustom(steps) && (stepTypes.isFetching ? <Notice>{M.loadingSteps}</Notice> :
-                    (unknown || unmetSteps.length > 0) && <Notice type="warning"
-                      action={<Button size="small" disabled={checking} onClick={() => void stepTypes.refetch()}>{msg.common.retry}</Button>}>
-                      {unmetSteps.length ? C.unmetWarn(unmetSteps.length) : operations ? O.missing : M.unknownSteps}
-                    </Notice>)}
-                  {steps.length === 0 ? (
-                    <span className={s.muted}>{C.asideNoSteps}</span>
-                  ) : (
-                    <NumberedSteps
-                      items={steps.map((st) => {
-                        const d = stepTypes.isFetching ? undefined : typeOf.get(st.type);
-                        const href = d && fixPath(env, d);
-                        const title = st.name || st.key;
-                        const typeLabel = d?.displayName ?? st.type;
-                        return {
-                          key: st.key,
-                          title,
-                          detail: typeLabel !== title ? typeLabel : undefined,
-                          extra: !st.disable && !st.legacyCustom && d?.available === false && (
-                            <span className={s.stepWarn}>
-                              <TriangleAlert size={12} aria-hidden />
-                              <span>{d.unavailableReason}</span>
-                              {href && <Link to={href}>{C.goConfig}</Link>}
-                            </span>
-                          ),
-                        };
-                      })}
-                    />
-                  )}
-                </AsideSection>
-                {(template.parameters ?? []).some((p) => paramKind(p) === "host") && (
-                  <AsideSection title={C.asideHosts}>
-                    <TargetHostList env={env} value={targetHosts} valueKey="hostName" />
-                  </AsideSection>
-                )}
-              </>
-            )
-          }
-        >
-        <FormLock locked={checking || submitMutation.isPending}><VStack gap={20}>
-          <Grid cols={2}>
-            <VStack gap={4}>
-              <Label optional>{C.name}</Label>
-              <HStack nowrap>
-                <Input value={name} onChange={(e) => setName(e.target.value)} />
-                <Button icon={<RefreshCw size={14} />} aria-label={C.regenerate} onClick={() => setName(generateStackName())} />
-              </HStack>
-            </VStack>
-            <VStack gap={4}>
-              <Label optional>{C.serviceName}</Label>
-              <Input value={serviceName} onChange={(e) => setServiceName(e.target.value)} />
-            </VStack>
-          </Grid>
-
-          <VStack gap={4}>
-            <Label required>{M.title}</Label>
-            <StackTemplateCard env={env} id={templateId} version={version} versions={list} manual={manual}
-              template={verified ? template : undefined} loading={list.isLoading || templateDetail.isLoading}
-              busy={checking || submitMutation.isPending} change={changeTemplate} />
-          </VStack>
-
-          {templateId && <VStack gap={4}>
-            <Sub>{L.stackRule}</Sub>
-            {manual && !version && <Notice>{L.choose}</Notice>}
-            {list.error ? <ErrorState error={list.error} onRetry={() => void list.refetch()} /> :
-              !list.isFetching && !list.data?.items.length ? <Notice>{L.empty}</Notice> : null}
-            {!scopeOK && <Notice type="error">{M.unavailable}</Notice>}
-            {template && !verified && <Notice type="warning">{L.changed}</Notice>}
-            {hasCommon(template?.steps) && <Notice type="warning">{L.common}</Notice>}
-          </VStack>}
-          {verified && !!ordinary?.parameters.length && <SourceFields env={env} app={envObj?.appId} state={sources}
-            clearError={() => submitMutation.reset()}
-            labelError={errors.some(f => f.field.startsWith("configLabelIds")) ||
-              sources.fields.some(field => field.startsWith("configLabelIds")) ? S.labelError : undefined} />}
-          <SectionTitle extra={templateId && <Button size="small" icon={<RefreshCw size={14} />}
-            onClick={() => { submitMutation.reset(); sources.refresh(); setDropped(false); setStale(false); setAccepted(undefined); void list.refetch(); if (version !== undefined) void templateDetail.refetch(); }}
-            loading={templateDetail.isFetching}>{P.refresh}</Button>}>{C.paramsTitle}</SectionTitle>
-          {dropped && <Notice type="warning">{P.badType}</Notice>}
-          {!templateId ? <Notice>{C.selectTemplateFirst}</Notice> : templateDetail.isLoading || list.isLoading ? <Skeleton active /> :
-            templateDetail.isError ? <ErrorState error={templateDetail.error} onRetry={() => void templateDetail.refetch()} /> :
-            !template ? null : !rows.length ? <Notice>{C.paramsEmpty}</Notice> : (
-              <div ref={fields}>
-                <HStack justify="between">
-                  <Checkbox checked={onlyMissing} onChange={e => setOnlyMissing(e.target.checked)}>
-                    {P.onlyMissing} ({missing.length})
-                  </Checkbox>
-                  <Sub>{sources.enabled ? S.priority : P.keep}</Sub>
-                </HStack>
-                {sources.enabled && !!sources.preview && sources.blocked && <Notice type="error">{S.blocked}</Notice>}
-                {missingRequired.length > 0 && !sources.loading && !sources.blocked && <Notice type="warning">{C.missingParams(missingRequired.length)}</Notice>}
-                {onlyMissing && !visibleRows.length && <Notice>{P.noneMissing}</Notice>}
-                {visibleRows.map(({ param, value, override, missing }) => {
-                  const label = param.label || param.key;
-                  const server = errors.find(e => e.field === "parameters." + param.key)?.message;
-                  const source = sources.preview?.items.get(param.key);
-                  const previewError = sources.fields.includes("parameters." + param.key) ? S.field : source?.issue;
-                  const error = server || previewError || (tried && param.required && missing ? P.missingRequired : undefined);
-                  const change = (next?: string) => {
-                    if (submitMutation.isError) submitMutation.reset();
-                    setOverrides(prev => {
-                      const updated = new Map(prev);
-                      if (next === undefined || (sources.enabled && next === "")) updated.delete(param.key);
-                      else updated.set(param.key, { type: paramKind(param), value: next });
-                      return updated;
-                    });
-                  };
-                  return (
-                    <div className={styles.stackRow} role="group" aria-label={param.key} key={param.key}
-                      onFocus={() => setEditingKey(param.key)}
-                      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setEditingKey(undefined); }}>
-                      <Field label={<span className={styles.paramLabel}>
-                        {label}
-                        {param.label && param.label !== param.key && <Sub>{param.key}</Sub>}
-                        {sources.enabled ? <Sub>{override ? S.manual : sourceName(source)}</Sub> :
-                          (!missing || paramKind(param) !== "bool") && <Sub>{override === "" && param.defaultValue ? P.clearOverride :
-                          missing ? P.unset : override === undefined ? P.default : P.override}</Sub>}
-                      </span>} required={param.required} error={error}>
-                        <HStack nowrap>
-                          <ParameterValue env={env} param={param} label={label} value={value} error={!!error} onChange={change} />
-                          {override !== undefined && <LinkButton className={styles.reset}
-                            onClick={() => change()}>{sources.enabled ? S.clear : param.defaultValue ? msg.common.restoreDefault : P.reset}</LinkButton>}
-                        </HStack>
-                        {param.description && <Sub>{param.description}</Sub>}
-                      </Field>
-                    </div>
-                  );
-                })}
-              </div>
             )}
-          {!!submitMutation.error && !sources.error && <Notice type="error">{parameterError(submitMutation.error)}</Notice>}
-        </VStack></FormLock>
-        </FormColumns>
-      </CardBody>
-      <CardFoot>
-        <Button onClick={() => navigate(envHref(env, "apps/stacks"))}>{msg.common.cancel}</Button>
-        <Button type="primary" disabled={checking || sources.blocked || (!!templateId && (blocked || stepTypes.isFetching))} loading={submitMutation.isPending} onClick={() => void handleSubmit()}>
-          {C.submit}
-        </Button>
-      </CardFoot>
-    </Card>
+          </>
+        )
+      }
+    >
+    <FormLock locked={checking || submitMutation.isPending}><Flex vertical gap={20}>
+      <Row gutter={[24, 16]}>
+        <Col xs={24} lg={12}><Field label={C.name}>
+          
+          <Flex gap={8} align="center">
+            <Input value={name} onChange={(e) => setName(e.target.value)} />
+            <Button icon={<RefreshCw size={14} />} aria-label={C.regenerate} onClick={() => setName(generateStackName())} />
+          </Flex>
+        </Field></Col>
+        <Col xs={24} lg={12}><Field label={C.serviceName}>
+          
+          <Input value={serviceName} onChange={(e) => setServiceName(e.target.value)} />
+        </Field></Col>
+      </Row>
+
+      <Field label={M.title} required>
+        
+        <StackTemplateCard env={env} id={templateId} version={version} versions={list} manual={manual}
+          template={verified ? template : undefined} loading={list.isLoading || templateDetail.isLoading}
+          busy={checking || submitMutation.isPending} change={changeTemplate} />
+      </Field>
+
+      {templateId && <Flex vertical gap={4}>
+        <Hint>{L.stackRule}</Hint>
+        {manual && !version && <Notice>{L.choose}</Notice>}
+        {list.error ? <ErrorState error={list.error} onRetry={() => void list.refetch()} /> :
+          !list.isFetching && !list.data?.items.length ? <Notice>{L.empty}</Notice> : null}
+        {!scopeOK && <Notice type="error">{M.unavailable}</Notice>}
+        {template && !verified && <Notice type="warning">{L.changed}</Notice>}
+        {hasCommon(template?.steps) && <Notice type="warning">{L.common}</Notice>}
+      </Flex>}
+      {verified && !!ordinary?.parameters.length && <SourceFields env={env} app={envObj?.appId} state={sources}
+        clearError={() => submitMutation.reset()}
+        labelError={errors.some(f => f.field.startsWith("configLabelIds")) ||
+          sources.fields.some(field => field.startsWith("configLabelIds")) ? S.labelError : undefined} />}
+      <SectionTitle extra={templateId && <Button size="small" icon={<RefreshCw size={14} />}
+        onClick={() => { submitMutation.reset(); sources.refresh(); setDropped(false); setStale(false); setAccepted(undefined); void list.refetch(); if (version !== undefined) void templateDetail.refetch(); }}
+        loading={templateDetail.isFetching}>{P.refresh}</Button>}>{C.paramsTitle}</SectionTitle>
+      {dropped && <Notice type="warning">{P.badType}</Notice>}
+      {!templateId ? <Notice>{C.selectTemplateFirst}</Notice> : templateDetail.isLoading || list.isLoading ? <Skeleton active /> :
+        templateDetail.isError ? <ErrorState error={templateDetail.error} onRetry={() => void templateDetail.refetch()} /> :
+        !template ? null : !rows.length ? <Notice>{C.paramsEmpty}</Notice> : (
+          <div ref={fields}>
+            <Flex gap={8} wrap align="center" justify="space-between">
+              <Checkbox checked={onlyMissing} onChange={e => setOnlyMissing(e.target.checked)}>
+                {P.onlyMissing} ({missing.length})
+              </Checkbox>
+              <Hint>{sources.enabled ? S.priority : P.keep}</Hint>
+            </Flex>
+            {sources.enabled && !!sources.preview && sources.blocked && <Notice type="error">{S.blocked}</Notice>}
+            {missingRequired.length > 0 && !sources.loading && !sources.blocked && <Notice type="warning">{C.missingParams(missingRequired.length)}</Notice>}
+            {onlyMissing && !visibleRows.length && <Notice>{P.noneMissing}</Notice>}
+            {visibleRows.map(({ param, value, override, missing }) => {
+              const label = param.label || param.key;
+              const server = errors.find(e => e.field === "parameters." + param.key)?.message;
+              const source = sources.preview?.items.get(param.key);
+              const previewError = sources.fields.includes("parameters." + param.key) ? S.field : source?.issue;
+              const error = server || previewError || (tried && param.required && missing ? P.missingRequired : undefined);
+              const change = (next?: string) => {
+                if (submitMutation.isError) submitMutation.reset();
+                setOverrides(prev => {
+                  const updated = new Map(prev);
+                  if (next === undefined || (sources.enabled && next === "")) updated.delete(param.key);
+                  else updated.set(param.key, { type: paramKind(param), value: next });
+                  return updated;
+                });
+              };
+              return (
+                <div className={styles.stackRow} role="group" aria-label={param.key} key={param.key}
+                  onFocus={() => setEditingKey(param.key)}
+                  onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setEditingKey(undefined); }}>
+                  <Field label={<span className={styles.paramLabel}>
+                    {label}
+                    {param.label && param.label !== param.key && <Hint>{param.key}</Hint>}
+                    {sources.enabled ? <Hint>{override ? S.manual : sourceName(source)}</Hint> :
+                      (!missing || paramKind(param) !== "bool") && <Hint>{override === "" && param.defaultValue ? P.clearOverride :
+                      missing ? P.unset : override === undefined ? P.default : P.override}</Hint>}
+                  </span>} required={param.required} error={error}>
+                    <Flex gap={8} align="center">
+                      <ParameterValue env={env} param={param} label={label} value={value} error={!!error} onChange={change} />
+                      {override !== undefined && <Button type="link" className={styles.reset}
+                        onClick={() => change()}>{sources.enabled ? S.clear : param.defaultValue ? msg.common.restoreDefault : P.reset}</Button>}
+                    </Flex>
+                    {param.description && <Hint>{param.description}</Hint>}
+                  </Field>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      {!!submitMutation.error && !sources.error && <Notice type="error">{parameterError(submitMutation.error)}</Notice>}
+    </Flex></FormLock>
+    </FormPage>
   );
 }

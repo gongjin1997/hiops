@@ -3,20 +3,14 @@
 // 每台主机显示执行通道。已退役的主机不能选（7.6）。
 // 数据来自 GET /api/v1/environments/{env}/hosts（主机资产，平台里唯一的主机身份）。
 import { useMemo, useState } from "react";
-import { Button, Checkbox, Input } from "antd";
+import { Button, Checkbox, Input, Tag } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { ClipboardList, X } from "lucide-react";
 import { msg } from "@/i18n";
 import { api, itemsOf } from "@/lib/request/client";
 import { envApi } from "@/lib/env";
-import { DataTable, type Column } from "@/components/DataTable/DataTable";
-import { FormDrawer } from "@/components/Overlay/Forms";
-import { LinkButton } from "@/components/IconButton/IconButton";
-import { FilterSelect, SearchInput } from "@/components/Toolbar/Toolbar";
-import { Notice } from "@/components/Notice/Notice";
-import { Tag } from "@/components/Status/Status";
-import { Mono } from "@/components/Display/Display";
 import s from "./hostPicker.module.css";
+import { DataTable, FilterSelect, FormDrawer, Mono, Notice, SearchInput, type Column } from "@/foundation";
 
 const T = msg.assets.hostPicker;
 
@@ -142,8 +136,8 @@ export function HostPicker({ env, value, onChange, valueKey = "id", requireAgent
         </span>
       )}
       <span className={s.actions}>
-        <LinkButton onClick={() => setOpen(true)} disabled={disabled}>{value.length ? T.change : T.choose}</LinkButton>
-        {value.length > 1 && !disabled && <LinkButton onClick={() => onChange([])}>{T.clearAll}</LinkButton>}
+        <Button type="link" onClick={() => setOpen(true)} disabled={disabled}>{value.length ? T.change : T.choose}</Button>
+        {value.length > 1 && !disabled && <Button type="link" onClick={() => onChange([])}>{T.clearAll}</Button>}
       </span>
       {open && (
         <PickerDrawer
@@ -291,7 +285,7 @@ function PickerDrawer({ hosts, query, initial, valueKey, requireAgent, onCancel,
           page={page}
           pageSize={pageSize}
           onPageChange={(p, ps) => { setPage(p); setPageSize(ps); }}
-          inset
+          variant="inset"
           density="compact"
           empty={{ title: T.empty, description: T.emptyDesc }}
           noMatch={(q || channel) ? { title: T.noMatch, onClear: () => { setQ(""); setChannel(undefined); } } : false}

@@ -1,11 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useMatch } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { Button, Input, Radio } from "antd";
-import { Field, HStack, Sub, VStack } from "@/components/Layout/Layout";
-import { FormModal } from "@/components/Overlay/Forms";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { Notice } from "@/components/Notice/Notice";
+import { Button, Input, Radio, Flex } from "antd";
 import { msg } from "@/i18n";
 import type { StepInputField } from "../api";
 import { authKeys, usePermissions, type Navigation } from "@/lib/auth";
@@ -23,6 +19,7 @@ import M from "../stepMessages.json";
 import { AttachmentPicker } from "../attachmentCandidates/AttachmentPicker";
 import { currentScope, useAttachmentScope } from "../attachmentCandidates/scope";
 import A from "../attachmentCandidates/messages.json";
+import { Field, FormModal, Hint, Notice, useConfirm } from "@/foundation";
 
 const C = msg.apps.components;
 type Props = {
@@ -154,29 +151,29 @@ function SourceEditor({ env, config, readOnly, update, sql, fields, issues, temp
   return <div data-field="file-source"><Field label={stored ? W.title : direct ? C.sqlText : kit && !file ? C.kit : label} required error={error}>
     {stored ? !warehouse ? <Notice type="warning">{W.denied}</Notice> :
       !validChoice(savedFile) || file || kit || inline ? <Notice type="warning">{W.changed}</Notice> :
-      <VStack gap={4}>
+      <Flex vertical gap={4}>
         <span>{savedFile.id}</span>
-        <Sub>{savedFile.sha256}</Sub>
-      </VStack> : direct && templateSql ?
+        <Hint>{savedFile.sha256}</Hint>
+      </Flex> : direct && templateSql ?
       <InlineSql value={text(config.sqlContent)} readOnly={readOnly}
         onChange={value => update(replaceSource(config, true, "sqlContent", value))} /> : direct ?
       <Input.TextArea rows={5} aria-label={C.sqlText} disabled={readOnly} maxLength={2000}
         value={text(config.sqlContent)} onChange={e => update({ ...config, sqlContent: e.target.value })} /> :
-      displayed ? <VStack gap={4}><span>{displayed.path}</span><Sub>{F.digest}{msg.common.colon}{displayed.sha256}</Sub></VStack> :
-      <HStack>{file || (inline ? C.inline : kit || M.missingSource)}</HStack>}
-    {kit && file && <Sub>{C.kit}{msg.common.titleSep}{kit}</Sub>}
-    {kit && !file && unavailable && <Sub>{unavailable}</Sub>}
-    {picked && picked.item.relPath === kit && <Sub>{templateSql && K.checked + msg.common.titleSep}{picked.item.sha256}</Sub>}
-    {!readOnly && <HStack>
+      displayed ? <Flex vertical gap={4}><span>{displayed.path}</span><Hint>{F.digest}{msg.common.colon}{displayed.sha256}</Hint></Flex> :
+      <Flex gap={8} wrap align="center">{file || (inline ? C.inline : kit || M.missingSource)}</Flex>}
+    {kit && file && <Hint>{C.kit}{msg.common.titleSep}{kit}</Hint>}
+    {kit && !file && unavailable && <Hint>{unavailable}</Hint>}
+    {picked && picked.item.relPath === kit && <Hint>{templateSql && K.checked + msg.common.titleSep}{picked.item.sha256}</Hint>}
+    {!readOnly && <Flex gap={8} wrap align="center">
       <Button size="small" onClick={() => {
         const key = stored && warehouse ? repositoryId : templateSql ? source : direct ? "sqlContent" : fileKey;
         setDraft({ key, value: direct ? text(config.sqlContent) : template || templateSql ? "" : file });
       }}>{C.replaceFile}</Button>
-    </HStack>}
+    </Flex>}
     {!readOnly && draft && <FormModal open title={C.replaceFile} onClose={close}
       width={templateSql ? 800 : undefined}
       onSubmit={replace} submitText={C.replace} error={tried ? checkKit ? K.required : object ? F.pick : repository ? W.pick : attachment ? A.pick : msg.common.fieldRequired(stepLabel(draft.key)) : undefined}>
-      <VStack gap={12}>
+      <Flex vertical gap={12}>
         {!!(file || kit || inline || direct || stored) && <Notice type="warning">{sql ? M.replaceSql : warehouse || stored ? W.replace : C.sourceChanged}</Notice>}
         <Radio.Group aria-label={M.source} value={draft.key}
           options={[
@@ -185,7 +182,7 @@ function SourceEditor({ env, config, readOnly, update, sql, fields, issues, temp
           ]}
           onChange={e => { setChoice(undefined); setTried(false); setDraft({ key: e.target.value, value: "" }); }} />
         {object ? <>
-          {file && <Sub>{F.current}{msg.common.colon}{displayed?.path ?? file}</Sub>}
+          {file && <Hint>{F.current}{msg.common.colon}{displayed?.path ?? file}</Hint>}
           {!scope ? <Notice type="warning">{F.denied}</Notice> :
             !objectField || objectField.unavailableReason ? <Notice type="warning">{F.unavailable}</Notice> :
             <SqlFilePicker env={env} scope={scope} selected={draft.object}
@@ -193,7 +190,7 @@ function SourceEditor({ env, config, readOnly, update, sql, fields, issues, temp
         </> : repository ? warehouse && scope && <RepositoryPicker env={env} scope={scope} chosen={draft.repository}
           onChange={value => { setDraft({ key: repositoryId, value: "", repository: value }); setTried(false); }} /> :
           attachment ? <>
-          {file && <Sub>{A.current}{msg.common.colon}{file}</Sub>}
+          {file && <Hint>{A.current}{msg.common.colon}{file}</Hint>}
           {!scope ? <Notice type="warning">{A.denied}</Notice> :
             !attachmentSource || attachmentSource.unavailableReason ? <Notice type="warning">{A.missing}</Notice> :
             <AttachmentPicker env={env} scope={scope} value={draft.value}
@@ -213,7 +210,7 @@ function SourceEditor({ env, config, readOnly, update, sql, fields, issues, temp
           </Field> :
           <Field label={label} required><Input aria-label={label} value={draft.value}
             onChange={e => { setDraft({ ...draft, value: e.target.value }); setTried(false); }} /></Field>}
-      </VStack>
+      </Flex>
     </FormModal>}
   </Field></div>;
 }

@@ -1,10 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { Button, Input, Select } from "antd";
+import { Button, Input, Select, Flex } from "antd";
 import type { VersionFileCandidate, VersionFileCandidates } from "@/api/schema";
-import { HStack, Sub, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { LinkButton } from "@/components/IconButton/IconButton";
 import { msg } from "@/i18n";
 import { useNavigation } from "@/lib/auth";
 import { envApi } from "@/lib/env";
@@ -17,6 +14,7 @@ import D from "./connectionMessages.json";
 import { readConnections } from "../api";
 import M from "../stepMessages.json";
 import s from "../apps.module.css";
+import { Hint, Notice } from "@/foundation";
 
 const C = msg.common;
 const nextCursor = (page: { nextCursor?: string }, _: unknown, _last: string, cursors: string[]) =>
@@ -62,13 +60,13 @@ export function ConnectionChoice({ env, value, disabled, onSelect }: {
     popupRender={menu => <>
       {menu}
       <div onMouseDown={e => e.preventDefault()}>
-        {empty && <HStack gap={12}>
+        {empty && <Flex wrap align="center" gap={12}>
           {canRegister && <a href={`/console/admin/environments/${enc(env)}/database-connections`}
             target="_blank" rel="noopener noreferrer" title={D.newTab}>{D.register}</a>}
-          <LinkButton onClick={() => void choices.refetch()}>{D.refresh}</LinkButton>
-        </HStack>}
-        {choices.isError ? !denied && enabled && <LinkButton onClick={() => void choices.refetch()}>{C.retry}</LinkButton> :
-          choices.hasNextPage && <LinkButton disabled={choices.isFetching} onClick={() => void choices.fetchNextPage()}>{M.more}</LinkButton>}
+          <Button type="link" onClick={() => void choices.refetch()}>{D.refresh}</Button>
+        </Flex>}
+        {choices.isError ? !denied && enabled && <Button type="link" onClick={() => void choices.refetch()}>{C.retry}</Button> :
+          choices.hasNextPage && <Button type="link" disabled={choices.isFetching} onClick={() => void choices.fetchNextPage()}>{M.more}</Button>}
       </div>
     </>} />;
 }
@@ -108,33 +106,33 @@ function KitPicker({ env, scope, selected, select, validation }: KitProps & { sc
     if (files.isError && (selected || validation?.pending)) select(undefined);
   }, [files.isError, selected, validation?.pending, select]);
 
-  return <VStack gap={8}>
+  return <Flex vertical gap={8}>
     <VersionChoice env={env} scope={scope} selected={option}
       change={next => { select(undefined); setQ(""); setOption(next); }} />
     {version && <>
       <Input aria-label={M.kitSearch} placeholder={M.kitSearch} value={q}
         onChange={e => { select(undefined); setQ(e.target.value); }} />
-      <VStack gap={8} className={s.fileChoices}>
-        {files.isLoading ? <Sub>{C.loading}</Sub> : !files.isError && !items.size && <Sub>{C.noOptions}</Sub>}
+      <Flex vertical gap={8} className={s.fileChoices}>
+        {files.isLoading ? <Hint>{C.loading}</Hint> : !files.isError && !items.size && <Hint>{C.noOptions}</Hint>}
         {!files.isError && [...items.values()].map(item => {
           const reason = validation?.blocked(item);
           const invalid = !!reason || item.disabled || !/^[a-f\d]{64}$/i.test(item.sha256) || item.id !== item.relPath;
           return <div key={item.relPath} className={s.choice}>
-            <VStack gap={4}>
+            <Flex vertical gap={4}>
               <span>{item.relPath}</span>
-              <Sub>{invalid ? reason || item.disabledReason || M.noHash : item.sha256}</Sub>
-              {item.sizeBytes != null && <Sub>{item.sizeBytes} {M.bytes}</Sub>}
-            </VStack>
+              <Hint>{invalid ? reason || item.disabledReason || M.noHash : item.sha256}</Hint>
+              {item.sizeBytes != null && <Hint>{item.sizeBytes} {M.bytes}</Hint>}
+            </Flex>
             <Button size="small" disabled={invalid}
               loading={validation?.pending === item.relPath} aria-pressed={selected?.item.relPath === item.relPath}
               type={selected?.item.relPath === item.relPath ? "primary" : "default"}
               onClick={() => select({ version, item })}>{M.select}</Button>
           </div>;
         })}
-        {files.isError ? <Notice type="error" action={<LinkButton onClick={() => void files.refetch()}>{C.retry}</LinkButton>}>{C.errors.readFailed}</Notice> :
+        {files.isError ? <Notice type="error" action={<Button type="link" onClick={() => void files.refetch()}>{C.retry}</Button>}>{C.errors.readFailed}</Notice> :
           files.hasNextPage && <Button loading={files.isFetching} onClick={() => void files.fetchNextPage()}>{M.more}</Button>}
-      </VStack>
+      </Flex>
     </>}
-    <Sub>{validation?.note ?? M.versionNote}</Sub>
-  </VStack>;
+    <Hint>{validation?.note ?? M.versionNote}</Hint>
+  </Flex>;
 }

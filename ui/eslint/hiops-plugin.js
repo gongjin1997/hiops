@@ -5,7 +5,7 @@ const HEX = /(^|[^\w&])#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/;
 
 const norm = (file) => file.replaceAll("\\", "/");
 const inDir = (file, dir) => norm(file).includes(`/src/${dir}/`);
-const isTest = (file) => /\.test\.(ts|tsx)$/.test(file) || inDir(file, "test");
+const isTest = (file) => /\.test\.(ts|tsx)$/.test(file) || inDir(file, "test") || inDir(file, "testing");
 
 /** 组件里不写中文字面量：文案放在 src/i18n 的消息目录里（9.6）。 */
 const noCjkLiteral = {
@@ -132,6 +132,26 @@ const noAntClass = {
   },
 };
 
+/** 页面不写原生控件和表格：统一用组件库和底座（DESIGN.md 5）。图形里的节点、给密码管理器的隐藏字段等确需原生元素时，
+ *  用 eslint-disable-next-line 并在 -- 后面写明原因。 */
+const RAW = new Set(["button", "input", "select", "textarea", "table"]);
+const noRawControl = {
+  meta: {
+    type: "problem",
+    messages: { raw: "页面里不写原生 <{{name}}>：按钮用 Button、IconButton、NameLink，输入用组件库输入组件或 FileButton、FileField，表格用 DataTable。" },
+    schema: [],
+  },
+  create(context) {
+    const file = context.filename;
+    if (isTest(file) || !inDir(file, "features")) return {};
+    return {
+      JSXOpeningElement(node) {
+        if (node.name.type === "JSXIdentifier" && RAW.has(node.name.name)) context.report({ node, messageId: "raw", data: { name: node.name.name } });
+      },
+    };
+  },
+};
+
 export default {
   meta: { name: "hiops" },
   rules: {
@@ -140,5 +160,6 @@ export default {
     "no-direct-fetch": noDirectFetch,
     "no-cross-feature-import": noCrossFeatureImport,
     "no-ant-class": noAntClass,
+    "no-raw-control": noRawControl,
   },
 };

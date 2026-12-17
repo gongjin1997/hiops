@@ -3,7 +3,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import { setUnauthenticatedHandler } from "@/lib/request/client";
@@ -12,6 +11,7 @@ import { Component } from "../routes";
 import { releaseKeys, type FlowRunDetail } from "../api";
 import { bytes, confirmed, currentChoice, reasonError, waiting, type Choice } from "../checkpoint/rules";
 import L from "../checkpoint/messages.json";
+import { ConfirmProvider } from "@/foundation";
 
 const read = "flow.workflow:read";
 const execute = "flow.workflow:execute";

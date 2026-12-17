@@ -2,11 +2,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { readSpec, specErrors, writeSpec, type SpecValues } from "../specFields";
 import { SpecEditor } from "../sections/SpecEditor";
 import { parseSpecQuantity } from "../util";
 import L from "../planMessages.json";
+import { ConfirmProvider } from "@/foundation";
 
 const original = { cpuApply: "0.500", cpuLimit: "1", memoryApply: "0.50Gi", memoryLimit: "1024Mi", ext: "keep" };
 const prefix = "bindings[0].spec.";

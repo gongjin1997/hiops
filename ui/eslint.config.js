@@ -31,6 +31,7 @@ export default tseslint.config(
       "hiops/no-direct-fetch": "error",
       "hiops/no-cross-feature-import": "error",
       "hiops/no-ant-class": "error",
+      "hiops/no-raw-control": "error",
     },
   },
 );

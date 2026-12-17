@@ -4,16 +4,13 @@ import { useParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { App, Button, Form, Input, Select, Switch } from "antd";
 import { msg } from "@/i18n";
-import { FormDrawer } from "@/components/Overlay/Forms";
-import { ConfirmProvider, useConfirm } from "@/components/Overlay/Confirm";
-import { Notice } from "@/components/Notice/Notice";
-import { internalError } from "@/components/Notice/RequestError";
 import { authKeys, useMe, useNavigation, type Navigation, type Me } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import { api, enc, type RequestOptions } from "@/lib/request/client";
 import { isApiError } from "@/lib/request/errors";
 import { adminKeys, type SystemEnvironment, type SystemEnvironmentInput } from "../api";
 import M from "../stageRootMessages.json";
+import { ConfirmProvider, FormDrawer, Notice, internalError, useConfirm } from "@/foundation";
 
 const E = msg.admin.env,
   C = msg.admin.common;

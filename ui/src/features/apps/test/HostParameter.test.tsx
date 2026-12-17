@@ -3,12 +3,12 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import { MemoryRouter } from "react-router";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { envKeys } from "@/lib/env";
 import { StepFields } from "../sections/StepFields";
 import { NewHostParameter } from "../sections/NewHostParameter";
 import { stackValues } from "../parameters";
 import type { TemplateParam } from "../api";
+import { ConfirmProvider } from "@/foundation";
 
 beforeEach(() => {
   const style = window.getComputedStyle.bind(window);

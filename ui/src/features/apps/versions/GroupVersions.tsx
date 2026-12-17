@@ -1,8 +1,6 @@
 import { useEffect } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { Skeleton } from "antd";
-import { Notice } from "@/components/Notice/Notice";
-import { ErrorState } from "@/components/States/States";
 import type { RunGroupMember } from "../api";
 import { blocked } from "../legacySteps/model";
 import { groupPreview } from "../groupGraph";
@@ -10,6 +8,7 @@ import { GroupDiagram } from "../sections/GroupDiagram";
 import { hasCommon, hasRevision, templateOptions, useAppId, useVersions } from "./requests";
 import { VersionSelect } from "./VersionControls";
 import L from "./messages.json";
+import { ErrorState, Notice } from "@/foundation";
 
 export function MemberVersion({ env, member, onChange }: {
   env: string; member: RunGroupMember; onChange: (value: string) => void;

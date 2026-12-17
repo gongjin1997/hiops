@@ -1,10 +1,10 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { Button, Select } from "antd";
-import { HStack, Sub } from "@/components/Layout/Layout";
+import { Button, Select, Flex } from "antd";
 import { msg } from "@/i18n";
 import { isApiError } from "@/lib/request/errors";
 import { InvalidSource, type Page, type Request } from "./catalog";
 import X from "./candidateMessages.json";
+import { Hint } from "@/foundation";
 
 type Option = { label: string; value: string };
 type Props<T> = {
@@ -76,16 +76,16 @@ export function CandidateSelect<T>({ busy, label, placeholder, empty, noMatch, i
     notFoundContent={loading ? C.loading : error || (q ? noMatch : empty)}
     popupRender={menu => <>
       {menu}
-      <HStack justify="between" aria-live="polite" onMouseDown={e => e.preventDefault()}>
+      <Flex gap={8} wrap align="center" justify="space-between" aria-live="polite" onMouseDown={e => e.preventDefault()}>
         {error && error !== X.query && <Button type="text" size="small"
           onClick={() => void load(q, error === X.cursor ? [] : history)}>
           {error === X.cursor ? X.restart : C.retry}
         </Button>}
         {page && (!!history.length || next) && <>
           <Button type="text" size="small" disabled={!history.length} onClick={back}>{C.prevPage}</Button>
-          <Sub>{C.pageOf(history.length + 1)}</Sub>
+          <Hint>{C.pageOf(history.length + 1)}</Hint>
           <Button type="text" size="small" disabled={!next} onClick={forward}>{C.nextPage}</Button>
         </>}
-      </HStack>
+      </Flex>
     </>} />;
 }

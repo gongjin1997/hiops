@@ -3,10 +3,10 @@ import { useMemo, useRef, useState, type ReactNode } from "react";
 import { App, Button, Input, Switch } from "antd";
 import { Copy, Download, Maximize, Minimize, Search } from "lucide-react";
 import { msg } from "@/i18n";
-import { IconButton } from "@/components/IconButton/IconButton";
 import { useLogWindow } from "./useLogWindow";
 import s from "./log.module.css";
 import { copyText } from "@/lib/compat/clipboard";
+import { IconButton } from "@/foundation";
 
 export type LogLevel = "error" | "warn" | "system" | "info";
 export interface LogLine {
@@ -149,19 +149,19 @@ export function LogViewer({
         )}
         <div className={s.right}>
           <IconButton
-            size="sm"
+            size="small"
             label={msg.common.copy}
             icon={<Copy size={14} aria-hidden />}
             onClick={() => void copy()}
           />
           <IconButton
-            size="sm"
+            size="small"
             label={msg.common.logDownload}
             icon={<Download size={14} aria-hidden />}
             onClick={download}
           />
           <IconButton
-            size="sm"
+            size="small"
             label={full ? msg.common.exitFullscreen : msg.common.fullscreen}
             icon={full ? <Minimize size={14} aria-hidden /> : <Maximize size={14} aria-hidden />}
             onClick={() => setFull((v) => !v)}

@@ -1,14 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router";
-import { Input, Select } from "antd";
+import { Input, Select, Button, Flex } from "antd";
 import { Check } from "lucide-react";
 import type { AccountCandidateItem } from "@/api/schema";
-import { CopyText } from "@/components/Display/Display";
-import { LinkButton } from "@/components/IconButton/IconButton";
-import { HStack, VStack } from "@/components/Layout/Layout";
-import { useConfirm, type ConfirmOptions } from "@/components/Overlay/Confirm";
-import { useUnsavedGuard } from "@/components/Overlay/Forms";
 import { msg } from "@/i18n";
 import { candidates as C } from "@/i18n/zh-CN/features/candidates";
 import { usePermissions } from "@/lib/auth";
@@ -18,6 +13,7 @@ import { enc } from "@/lib/request/client";
 import { ApiError, isApiError } from "@/lib/request/errors";
 import { readAccountCandidates, type KernelRun } from "./api";
 import s from "./ops.module.css";
+import { CopyText, useConfirm, useUnsavedGuard, type ConfirmOptions } from "@/foundation";
 
 const T = msg.ops.accountChoice;
 export type Choice = Pick<AccountCandidateItem, "id" | "name">;
@@ -116,11 +112,11 @@ export function AccountSelect({ env, value, onChange, invalid, onInvalid, busy, 
   else if (list.isError) footer = <>
     {!!options.length && T.failed}
     {typeof requestId === "string" && /^[\w-]{1,80}$/.test(requestId) && <>{T.requestId} <CopyText value={requestId} /></>}
-    <LinkButton onClick={retry}>{expired ? T.restart : msg.common.retry}</LinkButton>
+    <Button type="link" onClick={retry}>{expired ? T.restart : msg.common.retry}</Button>
   </>;
-  else if (list.hasNextPage) footer = <LinkButton onClick={more}>{C.more}</LinkButton>;
+  else if (list.hasNextPage) footer = <Button type="link" onClick={more}>{C.more}</Button>;
   else if (options.length) footer = C.end(options.length);
-  else if (q) footer = <LinkButton onClick={clearSearch}>{T.clearSearch}</LinkButton>;
+  else if (q) footer = <Button type="link" onClick={clearSearch}>{T.clearSearch}</Button>;
   else footer = perms.has("ops.account:write") ? <Link to={envHref(env, "ops/accounts")}>{T.manage}</Link> : T.contact;
 
   return (
@@ -145,10 +141,10 @@ export function AccountSelect({ env, value, onChange, invalid, onInvalid, busy, 
         menuItemSelectedIcon={<Check size={16} aria-hidden />}
         notFoundContent={<span role="status">{empty}</span>}
         optionRender={({ data }) => (
-          <HStack nowrap>
+          <Flex gap={8} align="center">
             <span className={s.accountName} title={data.label}>{match(data.label, q)}</span>
             {data.note && <span className={s.accountNote} title={data.note}>{match(data.note, q)}</span>}
-          </HStack>
+          </Flex>
         )}
         onPopupScroll={event => {
           const el = event.currentTarget;
@@ -169,10 +165,10 @@ export function AccountSelect({ env, value, onChange, invalid, onInvalid, busy, 
           {!denied && !loading && <div role="status" className={s.accountFooter} onMouseDown={e => e.preventDefault()}>{footer}</div>}
         </>}
       />
-      {(!allowed || invalid) && <HStack>
+      {(!allowed || invalid) && <Flex gap={8} wrap align="center">
         <span role="alert" className={s.accountError}>{!allowed ? T.denied : invalid}</span>
-        {value && !required && <LinkButton disabled={busy} onClick={() => onChange()}>{T.restore}</LinkButton>}
-      </HStack>}
+        {value && !required && <Button type="link" disabled={busy} onClick={() => onChange()}>{T.restore}</Button>}
+      </Flex>}
     </>
   );
 }
@@ -237,10 +233,10 @@ export function useAccountJob(env: string, options: {
     }
   };
   const field = bound ? (
-    <VStack gap={4}>
+    <Flex vertical gap={4}>
       <Input aria-label={msg.ops.commands.account} value={bound} readOnly />
       <span className={s.muted}>{T.bound}</span>
-    </VStack>
+    </Flex>
   ) : (
     <AccountSelect env={env} value={choice} onChange={choose} invalid={invalid} onInvalid={setInvalid} busy={submit.isPending} />
   );

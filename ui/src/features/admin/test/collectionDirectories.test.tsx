@@ -5,11 +5,11 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { Component } from "../routes";
 import { validDirectoryName, validDirectoryPath, type Directory } from "../fileStores/directories";
 import D from "../fileStores/directories.json";
 import L from "../fileStores/messages.json";
+import { ConfirmProvider } from "@/foundation";
 
 const route = (env: string) => "/console/admin/environments/" + env + "/storage";
 const path = (env: string) => "/api/v1/environments/" + env + "/ops/file-collect/directories";

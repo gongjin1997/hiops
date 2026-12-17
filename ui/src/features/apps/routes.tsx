@@ -1,12 +1,12 @@
 // 应用部署分组路由（DESIGN.md 2.3、7.4、7.5）：/console/env/{env}/apps/…
 import { Navigate, Route, Routes } from "react-router";
-import { NotFound, RequirePerm } from "@/components/Guard/Guard";
 import { TemplatesPage } from "./pages/TemplatesPage";
 import { TemplateEditorPage } from "./pages/TemplateEditorPage";
 import { ComponentsPage } from "./pages/ComponentsPage";
 import { StacksPage } from "./pages/StacksPage";
 import { StackCreatePage } from "./pages/StackCreatePage";
 import { StackDetailPage } from "./pages/StackDetailPage";
+import { NotFound, RequirePerm } from "@/foundation";
 
 const READ_TPL = ["deploy.template:read"];
 const WRITE_TPL = ["deploy.template:write"];

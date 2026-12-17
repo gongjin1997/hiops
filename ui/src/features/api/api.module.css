@@ -1,9 +1,8 @@
 /* 接口管理分组样式：仅用令牌（DESIGN.md 4.8）。 */
 .strong { font-weight: 600; }
 .muted { color: var(--hi-color-text-tertiary); }
-.section { display: flex; flex-direction: column; gap: var(--hi-space-12); }
+
 .kvRow { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: var(--hi-space-8); align-items: center; }
-.sidePad { padding: var(--hi-space-16) var(--hi-space-24); }
 
 .paramRow {
   display: grid;
@@ -25,9 +24,6 @@
 .drawerNotice { flex: 0 0 100%; min-width: 0; }
 .feedback { display: block; overflow-wrap: anywhere; border-radius: var(--hi-radius-xs); }
 .help, .extra { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
-@media (max-width: 47.99rem), (max-height: 39.99rem) {
-  .authPane.authPane, .authPane .authPanel { flex: none; overflow: visible; }
-}
 
 .batchTable { display: contents; }
 .targets { max-height: 28vh; overflow: auto; padding-inline-start: var(--hi-space-24); overflow-wrap: anywhere; }

@@ -1,18 +1,10 @@
 // 服务检查（DESIGN.md 7.16，P1）：周期性 HTTP/TCP/进程/脚本检查列表、720 抽屉结构化表单（R1 无 JSON）、试运行与运行记录。
 import { useMemo, useState } from "react";
 import { useLocation } from "react-router";
-import { App, Button, Form, Input, InputNumber, Select } from "antd";
+import { App, Button, Form, Input, InputNumber, Select, Tag, Row, Col } from "antd";
 import { Plus } from "lucide-react";
 import type { CheckConfig as WireConfig } from "@/api/schema";
 import { msg } from "@/i18n";
-import { PageCard } from "@/components/Card/Card";
-import { DataTable, NameLink, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { Mono, Time } from "@/components/Display/Display";
-import { Grid } from "@/components/Layout/Layout";
-import { ConfirmProvider, useConfirm } from "@/components/Overlay/Confirm";
-import { PageState } from "@/components/States/States";
-import { StatusDot, Tag } from "@/components/Status/Status";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { useNavigation } from "@/lib/auth";
 import { normalizeEnvClass, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
@@ -25,6 +17,7 @@ import { CheckEditorPanel, mayEditChecks, useCheckEditor } from "../checks/Check
 import { initialCheck } from "../checks/definition";
 import L from "../checks/messages.json";
 import s from "../monitor.module.css";
+import { ConfirmProvider, DataTable, Mono, NameLink, PageState, RowActions, StatusDot, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const M = msg.monitor;
 const C = M.checks;
@@ -90,7 +83,7 @@ function EnvironmentChecks({ env, canWrite, canRead }: { env: string; canWrite: 
   const columns: Column<CheckDefinition>[] = [
     { key: "name", title: C.cols.name, render: (_, r) => canRead
       ? <NameLink to={link.href(r.id)}>{r.name}</NameLink> : <span className={s.strong}>{r.name}</span> },
-    { key: "type", title: C.cols.type, width: 92, render: (_, r) => <Tag outline>{C.types[r.checkType] ?? r.checkType}</Tag> },
+    { key: "type", title: C.cols.type, width: 92, render: (_, r) => <Tag variant="outlined">{C.types[r.checkType] ?? r.checkType}</Tag> },
     { key: "executor", title: C.cols.executor, width: 96, render: (_, r) => C.executors[r.executor] ?? r.executor },
     { key: "target", title: C.cols.target, render: (_, r) => <Mono>{targetSummary(r) || msg.common.empty}</Mono> },
     { key: "period", title: C.cols.period, width: 104, render: (_, r) => C.periodSec(r.periodSeconds) },
@@ -101,7 +94,7 @@ function EnvironmentChecks({ env, canWrite, canRead }: { env: string; canWrite: 
       render: (_, r) => <StatusDot tone={verdictTone(r.lastVerdict)}>{verdictLabel(r.lastVerdict)}</StatusDot>,
     },
     { key: "failures", title: C.cols.failures, width: 120, render: (_, r) => <Mono>{C.failurePair(r.consecutiveFailures, r.alertAfterFailures)}</Mono> },
-    { key: "lastRun", title: C.cols.lastRun, width: TIME_WIDTH, keepWidth: true, priority: 1, render: (_, r) => <Time value={r.lastRunAt} /> },
+    { key: "lastRun", title: C.cols.lastRun, width: TIME_WIDTH, render: (_, r) => <Time value={r.lastRunAt} /> },
     {
       key: "ops",
       title: C.cols.actions,
@@ -135,23 +128,24 @@ function EnvironmentChecks({ env, canWrite, canRead }: { env: string; canWrite: 
   ];
 
   return (
-    <PageCard ref={link.card} tabIndex={-1} aria-label={msg.shell.nav["monitor.checks"]}>
-      <Toolbar
-        search={{ value: list.q, onChange: list.setQ, placeholder: C.search }}
-        filters={[
-          { key: "checkType", label: C.type, value: list.filters.checkType, onChange: (v) => list.setFilter("checkType", v), options: Object.entries(C.types).map(([value, label]) => ({ value, label })) },
-          { key: "executor", label: C.executor, value: list.filters.executor, onChange: (v) => list.setFilter("executor", v), options: Object.entries(C.executors).map(([value, label]) => ({ value, label })) },
-        ]}
-        filtered={list.filtered}
-        onReset={list.reset}
-        updatedAt={checks.dataUpdatedAt}
-        onRefresh={() => { void checks.refetch(); notifications.refresh(); }}
-        refreshing={checks.isFetching}
-        actions={editable && <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setDrawer({})}>{C.create}</Button>}
-      />
-      {notifications.feedback}
-      {notifications.dialog}
+    <>
       <DataTable<CheckDefinition>
+        panel={{ "aria-label": msg.shell.nav["monitor.checks"], ref: link.card, tabIndex: -1 }}
+        id="monitor.checks"
+        toolbar={{
+          search: { value: list.q, onChange: list.setQ, placeholder: C.search },
+          filters: [
+            { key: "checkType", label: C.type, value: list.filters.checkType, onChange: (v) => list.setFilter("checkType", v), options: Object.entries(C.types).map(([value, label]) => ({ value, label })) },
+            { key: "executor", label: C.executor, value: list.filters.executor, onChange: (v) => list.setFilter("executor", v), options: Object.entries(C.executors).map(([value, label]) => ({ value, label })) },
+          ],
+          filtered: list.filtered,
+          onReset: list.reset,
+          updatedAt: checks.dataUpdatedAt,
+          onRefresh: () => { void checks.refetch(); notifications.refresh(); },
+          refreshing: checks.isFetching,
+          actions: editable && <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setDrawer({})}>{C.create}</Button>,
+        }}
+        notice={notifications.feedback}
         columns={columns}
         rowKey={(r) => r.id}
         data={items ? rows.slice((list.page - 1) * list.pageSize, list.page * list.pageSize) : undefined}
@@ -164,11 +158,12 @@ function EnvironmentChecks({ env, canWrite, canRead }: { env: string; canWrite: 
         noMatch={list.filtered && { title: C.noMatch, onClear: list.reset }}
         ariaLabel={msg.shell.nav["monitor.checks"]}
       />
+      {notifications.dialog}
       {editable && drawer && <ConfirmProvider>
         <CheckDrawer env={env} item={drawer.item} onClose={() => setDrawer(null)} />
       </ConfirmProvider>}
       {link.id !== null && <CheckDetail key={link.id} env={env} id={link.id} row={byId.get(link.id)} checks={checks} onClose={link.close} />}
-    </PageCard>
+    </>
   );
 }
 
@@ -186,42 +181,42 @@ function CheckDrawer({ env, item, onClose }: { env: string; item?: CheckDefiniti
   return (
     <CheckEditorPanel {...panel}>
       <Form {...formProps} layout="vertical" initialValues={initial}>
-        <Grid cols={2}>
-          <Form.Item name="name" label={C.form.name} rules={[{ required: true, whitespace: true, message: C.form.nameRequired }]}>
+        <Row gutter={[24, 16]}>
+          <Col xs={24} lg={12}><Form.Item name="name" label={C.form.name} rules={[{ required: true, whitespace: true, message: C.form.nameRequired }]}>
             <Input maxLength={128} autoFocus={!item} />
-          </Form.Item>
-          <Form.Item name="status" label={C.form.status}>
+          </Form.Item></Col>
+          <Col xs={24} lg={12}><Form.Item name="status" label={C.form.status}>
             <Select options={["active", "disabled", "pending_config"].map((k) => ({ value: k, label: C.statuses[k] }))} />
-          </Form.Item>
-          <Form.Item name="checkType" label={C.form.checkType} rules={[{ required: true }]}>
+          </Form.Item></Col>
+          <Col xs={24} lg={12}><Form.Item name="checkType" label={C.form.checkType} rules={[{ required: true }]}>
             <Select options={Object.entries(C.types).map(([value, label]) => ({ value, label }))} />
-          </Form.Item>
-          <Form.Item name="executor" label={C.form.executor}>
+          </Form.Item></Col>
+          <Col xs={24} lg={12}><Form.Item name="executor" label={C.form.executor}>
             <Select
               disabled={panel.pending || checkType === "process" || checkType === "script"}
               options={Object.entries(C.executors).map(([value, label]) => ({ value, label }))}
             />
-          </Form.Item>
-        </Grid>
+          </Form.Item></Col>
+        </Row>
 
         {checkType === "http" && (
           <>
-            <Grid cols={2}>
-              <Form.Item name="method" label={C.form.method}>
+            <Row gutter={[24, 16]}>
+              <Col xs={24} lg={12}><Form.Item name="method" label={C.form.method}>
                 <Select options={["GET", "HEAD", "POST"].map((m) => ({ value: m, label: m }))} />
-              </Form.Item>
-              <Form.Item name="url" label={C.form.url} rules={[{ required: !pendingConfig, whitespace: !pendingConfig, message: C.form.urlRequired }]}>
+              </Form.Item></Col>
+              <Col xs={24} lg={12}><Form.Item name="url" label={C.form.url} rules={[{ required: !pendingConfig, whitespace: !pendingConfig, message: C.form.urlRequired }]}>
                 <Input placeholder={C.form.urlPlaceholder} maxLength={512} spellCheck={false} />
-              </Form.Item>
-              <Form.Item name="expectStatusMin" label={C.form.expectMin} validateTrigger="onBlur"
+              </Form.Item></Col>
+              <Col xs={24} lg={12}><Form.Item name="expectStatusMin" label={C.form.expectMin} validateTrigger="onBlur"
                 rules={[{ type: "integer", min: 0, max: 599, message: L.httpRange }]}>
                 <InputNumber changeOnBlur={false} style={{ width: "100%" }} />
-              </Form.Item>
-              <Form.Item name="expectStatusMax" label={C.form.expectMax} validateTrigger="onBlur"
+              </Form.Item></Col>
+              <Col xs={24} lg={12}><Form.Item name="expectStatusMax" label={C.form.expectMax} validateTrigger="onBlur"
                 rules={[{ type: "integer", min: 0, max: 599, message: L.httpRange }]}>
                 <InputNumber changeOnBlur={false} style={{ width: "100%" }} />
-              </Form.Item>
-            </Grid>
+              </Form.Item></Col>
+            </Row>
             <Form.Item name="expectBodyContains" label={C.form.expectBody}>
               <Input maxLength={256} spellCheck={false} />
             </Form.Item>
@@ -229,69 +224,69 @@ function CheckDrawer({ env, item, onClose }: { env: string; item?: CheckDefiniti
         )}
 
         {checkType === "tcp" && (
-          <Grid cols={2}>
-            <Form.Item name="host" label={C.form.host} rules={[{ required: !pendingConfig, whitespace: !pendingConfig, message: C.form.hostRequired }]}>
+          <Row gutter={[24, 16]}>
+            <Col xs={24} lg={12}><Form.Item name="host" label={C.form.host} rules={[{ required: !pendingConfig, whitespace: !pendingConfig, message: C.form.hostRequired }]}>
               <Input placeholder={C.form.hostPlaceholder} maxLength={256} spellCheck={false} />
-            </Form.Item>
-            <Form.Item name="port" label={C.form.port} validateTrigger="onBlur"
+            </Form.Item></Col>
+            <Col xs={24} lg={12}><Form.Item name="port" label={C.form.port} validateTrigger="onBlur"
               rules={[{ required: !pendingConfig, type: "integer", min: pendingConfig ? 0 : 1, max: 65535, message: L.fields.port }]}>
               <InputNumber changeOnBlur={false} style={{ width: "100%" }} />
-            </Form.Item>
-          </Grid>
+            </Form.Item></Col>
+          </Row>
         )}
 
         {checkType === "process" && (
-          <Grid cols={3}>
-            <Form.Item name="processName" label={C.form.processName} rules={[{ required: needsProcess, whitespace: needsProcess, message: L.fields.processName }]}>
+          <Row gutter={[24, 16]}>
+            <Col xs={24} lg={8}><Form.Item name="processName" label={C.form.processName} rules={[{ required: needsProcess, whitespace: needsProcess, message: L.fields.processName }]}>
               <Input maxLength={128} spellCheck={false} />
-            </Form.Item>
-            <Form.Item name="processPattern" label={C.form.processPattern}>
+            </Form.Item></Col>
+            <Col xs={24} lg={8}><Form.Item name="processPattern" label={C.form.processPattern}>
               <Input maxLength={256} spellCheck={false} />
-            </Form.Item>
-            <Form.Item name="minInstances" label={C.form.minInstances} validateTrigger="onBlur"
+            </Form.Item></Col>
+            <Col xs={24} lg={8}><Form.Item name="minInstances" label={C.form.minInstances} validateTrigger="onBlur"
               rules={[{ type: "integer", min: 0, max: 1000, message: L.fields.minInstances }]}>
               <InputNumber changeOnBlur={false} style={{ width: "100%" }} />
-            </Form.Item>
-          </Grid>
+            </Form.Item></Col>
+          </Row>
         )}
 
         {checkType === "script" && (
-          <Grid cols={2}>
-            <Form.Item name="scriptName" label={C.form.scriptName} rules={[{ required: needsScript, whitespace: needsScript, message: L.fields.scriptName }]}>
+          <Row gutter={[24, 16]}>
+            <Col xs={24} lg={12}><Form.Item name="scriptName" label={C.form.scriptName} rules={[{ required: needsScript, whitespace: needsScript, message: L.fields.scriptName }]}>
               <Input maxLength={128} spellCheck={false} />
-            </Form.Item>
-            <Form.Item name="executeUser" label={C.form.executeUser}>
+            </Form.Item></Col>
+            <Col xs={24} lg={12}><Form.Item name="executeUser" label={C.form.executeUser}>
               <Input maxLength={64} spellCheck={false} />
-            </Form.Item>
-          </Grid>
+            </Form.Item></Col>
+          </Row>
         )}
 
-        <Grid cols={3}>
-          <Form.Item name="periodSeconds" label={C.form.periodSeconds} validateTrigger="onBlur"
+        <Row gutter={[24, 16]}>
+          <Col xs={24} lg={8}><Form.Item name="periodSeconds" label={C.form.periodSeconds} validateTrigger="onBlur"
             rules={[{ type: "integer", min: 0, max: 86400, message: L.fields.periodSeconds }]}>
             <InputNumber changeOnBlur={false} style={{ width: "100%" }} />
-          </Form.Item>
-          <Form.Item name="timeoutSeconds" label={C.form.timeoutSeconds} validateTrigger="onBlur"
+          </Form.Item></Col>
+          <Col xs={24} lg={8}><Form.Item name="timeoutSeconds" label={C.form.timeoutSeconds} validateTrigger="onBlur"
             rules={[{ type: "integer", min: 0, max: 120, message: L.fields.timeoutSeconds }]}>
             <InputNumber changeOnBlur={false} style={{ width: "100%" }} />
-          </Form.Item>
-          <Form.Item name="alertAfterFailures" label={C.form.alertAfterFailures} validateTrigger="onBlur"
+          </Form.Item></Col>
+          <Col xs={24} lg={8}><Form.Item name="alertAfterFailures" label={C.form.alertAfterFailures} validateTrigger="onBlur"
             rules={[{ type: "integer", min: 0, max: 100, message: L.fields.alertAfterFailures }]}>
             <InputNumber changeOnBlur={false} style={{ width: "100%" }} />
-          </Form.Item>
-          <Form.Item name="attempts" label={C.form.attempts} validateTrigger="onBlur"
+          </Form.Item></Col>
+          <Col xs={24} lg={8}><Form.Item name="attempts" label={C.form.attempts} validateTrigger="onBlur"
             rules={[{ type: "integer", min: 0, max: 20, message: L.fields.attempts }]}>
             <InputNumber changeOnBlur={false} style={{ width: "100%" }} />
-          </Form.Item>
-          <Form.Item name="intervalSeconds" label={C.form.intervalSeconds} validateTrigger="onBlur"
+          </Form.Item></Col>
+          <Col xs={24} lg={8}><Form.Item name="intervalSeconds" label={C.form.intervalSeconds} validateTrigger="onBlur"
             rules={[{ type: "integer", min: 0, max: 300, message: L.fields.intervalSeconds }]}>
             <InputNumber changeOnBlur={false} style={{ width: "100%" }} />
-          </Form.Item>
-          <Form.Item name="passThresholdPercent" label={C.form.passThreshold} validateTrigger="onBlur"
+          </Form.Item></Col>
+          <Col xs={24} lg={8}><Form.Item name="passThresholdPercent" label={C.form.passThreshold} validateTrigger="onBlur"
             rules={[{ type: "integer", min: 0, max: 100, message: L.fields.passThresholdPercent }]}>
             <InputNumber changeOnBlur={false} style={{ width: "100%" }} />
-          </Form.Item>
-        </Grid>
+          </Form.Item></Col>
+        </Row>
       </Form>
     </CheckEditorPanel>
   );

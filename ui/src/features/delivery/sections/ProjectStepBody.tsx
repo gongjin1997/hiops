@@ -1,20 +1,9 @@
 // 交付工程步骤工作台右侧内容（DESIGN.md 7.3）：按当前步骤键渲染场景确认、脚本核对、现场规划、部署前检查、分层部署、服务调测和验收报告。
 import { useEffect, useId, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { Button, Checkbox, Form, Input, Segmented } from "antd";
+import { Button, Checkbox, Form, Input, Segmented, Flex, Tag } from "antd";
 import { msg } from "@/i18n";
-import { DataTable, LOADED, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { CopyText, Duration, Mono, PathText, Person, Time } from "@/components/Display/Display";
 import { HexGrid, HexLegend, hexSizeFor, hexStates, type HexGroup } from "@/components/Hex/HexGrid";
-import { Descriptions, KeyValueStrip } from "@/components/Info/Info";
-import { HStack, SectionTitle, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { FormDrawer, FormModal, ReasonModal } from "@/components/Overlay/Forms";
-import { SegmentBar } from "@/components/Progress/Progress";
-import { EmptyState, ErrorState } from "@/components/States/States";
-import { StatusDot, Tag } from "@/components/Status/Status";
-import { SearchInput } from "@/components/Toolbar/Toolbar";
 import { usePermissions } from "@/lib/auth";
 import { envHref } from "@/lib/env";
 import { outsideDependencies, type ProjectScope } from "../projectScope";
@@ -43,6 +32,7 @@ import {
   planProgress, planRows, tierOrder, verifyPassRate, type PlanRow,
 } from "../util";
 import s from "../delivery.module.css";
+import { CopyText, DataTable, DescriptionList, Duration, EmptyState, ErrorState, FormDrawer, FormModal, LOADED, Mono, Notice, PathText, Person, ReasonModal, RowActions, SearchInput, SectionTitle, SegmentBar, StatusDot, TIME_WIDTH, Time, useConfirm, type Column } from "@/foundation";
 
 const D = msg.delivery;
 
@@ -117,12 +107,12 @@ function SceneConfirmStep({ env, project, canWrite, scope }: Pick<StepBodyProps,
 
   if (rollback && projectReadOnly(project)) {
     return (
-      <DataTable
+      <DataTable variant="inset"
         columns={[
           { key: "svc", title: D.scene.rollbackCols.service, dataIndex: "serviceName" },
-          { key: "tgt", title: D.run.cols.target, priority: 1, render: (_, r) => <PathText value={r.target} /> },
-          { key: "cur", title: D.precheck.planCols.from, width: 120, priority: 1, render: (_, r) => <Mono>{r.fromVersion || msg.common.empty}</Mono> },
-          { key: "to", title: D.scene.rollbackCols.target, width: 120, priority: 1, render: (_, r) => <Mono>{r.targetVersion || msg.common.empty}</Mono> },
+          { key: "tgt", title: D.run.cols.target, render: (_, r) => <PathText value={r.target} /> },
+          { key: "cur", title: D.precheck.planCols.from, width: 120, render: (_, r) => <Mono>{r.fromVersion || msg.common.empty}</Mono> },
+          { key: "to", title: D.scene.rollbackCols.target, width: 120, render: (_, r) => <Mono>{r.targetVersion || msg.common.empty}</Mono> },
           planNote,
         ]}
         data={planRows(project)}
@@ -144,14 +134,14 @@ function SceneConfirmStep({ env, project, canWrite, scope }: Pick<StepBodyProps,
       rollbackTo: explicit || planned.get(instanceKey(it)) || (project.targetVersionId ? msg.common.empty : it.previousVersion),
     })).filter((it) => it.rollbackTo);
     return (
-      <VStack gap={16}>
+      <Flex vertical gap={16}>
         <Notice type="info">{D.scene.rollbackIntro}</Notice>
-        <DataTable
+        <DataTable variant="inset"
           columns={[
             { key: "svc", title: D.scene.rollbackCols.service, dataIndex: "serviceName" },
-            { key: "tgt", title: D.run.cols.target, priority: 1, ellipsis: false, render: (_, r) => <PathText value={r.targetKey} /> },
-            { key: "cur", title: D.scene.rollbackCols.current, width: 120, priority: 1, render: (_, r) => <Mono>{r.version}</Mono> },
-            { key: "to", title: D.scene.rollbackCols.target, width: 120, priority: 1, render: (_, r) => <Mono>{r.rollbackTo}</Mono> },
+            { key: "tgt", title: D.run.cols.target, ellipsis: false, render: (_, r) => <PathText value={r.targetKey} /> },
+            { key: "cur", title: D.scene.rollbackCols.current, width: 120, render: (_, r) => <Mono>{r.version}</Mono> },
+            { key: "to", title: D.scene.rollbackCols.target, width: 120, render: (_, r) => <Mono>{r.rollbackTo}</Mono> },
           ]}
           data={rows}
           rowKey={instanceKey}
@@ -159,18 +149,18 @@ function SceneConfirmStep({ env, project, canWrite, scope }: Pick<StepBodyProps,
           empty={{ title: D.scene.rollbackNone }}
         />
         {canWrite && !project.readOnly && (
-          <HStack justify="end">
+          <Flex gap={8} wrap align="center" justify="flex-end">
             <Button type="primary" loading={scope.generating} disabled={scope.blocked} onClick={scope.plan}>
               {D.detail.actions.plan}
             </Button>
-          </HStack>
+          </Flex>
         )}
-      </VStack>
+      </Flex>
     );
   }
 
   return (
-    <VStack gap={16}>
+    <Flex vertical gap={16}>
       <Notice type="info">{D.scene.intro}{!saved?.length && scope.draft === null && <div>{L.defaultScope}</div>}</Notice>
       {scope.notice && <Notice type={scope.error ? "error" : "info"}
         action={editable && !scope.busy && <Button size="small" onClick={() => scope.select(null)}>{L.restore}</Button>}>
@@ -179,9 +169,9 @@ function SceneConfirmStep({ env, project, canWrite, scope }: Pick<StepBodyProps,
       {missing.length > 0 && !projectReadOnly(project) && <Notice type="warning" title={L.missingDraft}>
         {missing.map(({ name, deps }) => <div key={name}>{name} {L.requires} {deps.join(msg.common.listSep)}</div>)}
       </Notice>}
-      <HStack justify="between">
+      <Flex gap={8} wrap align="center" justify="space-between">
         <SearchInput value={search} onChange={setSearch} placeholder={D.scene.search} />
-        <HStack>
+        <Flex gap={8} wrap align="center">
           <span className={s.muted}>{D.scene.selected(selected.length, allNames.length)}</span>
           {editable && allNames.length > 0 && (
             <Button
@@ -192,18 +182,18 @@ function SceneConfirmStep({ env, project, canWrite, scope }: Pick<StepBodyProps,
               {hasAll ? L.clearAll : D.scene.selectAll}
             </Button>
           )}
-        </HStack>
-      </HStack>
+        </Flex>
+      </Flex>
 
       {grouped.length === 0 ? (
         <EmptyState title={D.scene.noServices} />
       ) : (
         grouped.map(([tier, names]) => (
           <div key={tier} className={s.tierCard}>
-            <HStack justify="between">
+            <Flex gap={8} wrap align="center" justify="space-between">
               <span className={s.strong}>{tier}</span>
               <span className={s.muted}>{D.scene.tierDesc[tier] ?? ""}</span>
-            </HStack>
+            </Flex>
             <div className={s.tierGrid}>
               {names.map((name) => (
                 <Checkbox
@@ -221,9 +211,9 @@ function SceneConfirmStep({ env, project, canWrite, scope }: Pick<StepBodyProps,
       )}
 
       {canWrite && !project.readOnly && (
-        <HStack justify="between">
+        <Flex gap={8} wrap align="center" justify="space-between">
           <span className={s.muted}>{selected.length > 0 && D.scene.consequence(selected.length)}</span>
-          <HStack>
+          <Flex gap={8} wrap align="center">
             {editable && allNames.length > 0 && (
               <Button loading={scope.saving} disabled={!selected.length || scope.busy} onClick={() => scope.persist(selected)}>
                 {D.scene.save}
@@ -232,10 +222,10 @@ function SceneConfirmStep({ env, project, canWrite, scope }: Pick<StepBodyProps,
             <Button type="primary" loading={scope.generating} disabled={scope.blocked} onClick={scope.plan}>
               {D.detail.actions.plan}
             </Button>
-          </HStack>
-        </HStack>
+          </Flex>
+        </Flex>
       )}
-    </VStack>
+    </Flex>
   );
 }
 
@@ -277,7 +267,7 @@ function SitePlanVerifyStep({ env, project }: { env: string; project: DeliveryPr
   const errors = plan.data?.validationErrors ?? [];
 
   return (
-    <VStack gap={16}>
+    <Flex vertical gap={16}>
       <Notice
         type={errors.length > 0 ? "warning" : "success"}
         action={<Link to={envHref(env, "delivery/params")}>{D.sitePlan.openParams}</Link>}
@@ -293,7 +283,7 @@ function SitePlanVerifyStep({ env, project }: { env: string; project: DeliveryPr
           ))}
         </div>
       )}
-      <DataTable
+      <DataTable variant="inset"
         columns={[
           { key: "svc", title: D.sitePlan.cols.service, dataIndex: "serviceName" },
           { key: "env", title: D.sitePlan.cols.target, width: 120, render: (_, r) => <Tag>{r.targetEnvironment}</Tag> },
@@ -310,7 +300,7 @@ function SitePlanVerifyStep({ env, project }: { env: string; project: DeliveryPr
         query={plan}
         empty={{ title: D.sitePlan.noBinding }}
       />
-    </VStack>
+    </Flex>
   );
 }
 
@@ -334,14 +324,14 @@ function checkResult(item: PlanItem) {
 
 const planColumns: Column<PlanRow>[] = [
   { key: "svc", title: D.run.cols.service, width: 136, dataIndex: "serviceName" },
-  { key: "tgt", title: D.run.cols.target, width: 108, priority: 1, ellipsis: false, render: (_, r) => <PathText value={r.target} /> },
-  { key: "planAction", title: D.run.cols.action, width: 80, priority: 1, render: (_, r) => <Tag>{r.actionLabel}</Tag> },
-  { key: "ex", title: D.run.cols.exec, width: 140, priority: 1, render: (_, r) => <StatusDot tone={r.tone}>{r.label}</StatusDot> },
+  { key: "tgt", title: D.run.cols.target, width: 108, ellipsis: false, render: (_, r) => <PathText value={r.target} /> },
+  { key: "planAction", title: D.run.cols.action, width: 80, render: (_, r) => <Tag>{r.actionLabel}</Tag> },
+  { key: "ex", title: D.run.cols.exec, width: 140, render: (_, r) => <StatusDot tone={r.tone}>{r.label}</StatusDot> },
 ];
 
 // 下线项的版本和脚本始终和主机一起保留，不能依赖窄栏会收起的版本列。
 const planNote: Column<PlanRow> = {
-  key: "remark", title: D.run.cols.remark, priority: 1, width: 160,
+  key: "remark", title: D.run.cols.remark, width: 160,
   render: (_, r) => r.source || (r.action === "skip" && r.status === "skipped") ? (
     <span className={s.planNote}>
       {r.source && <PathText value={r.source} />}
@@ -363,7 +353,7 @@ function PrecheckStep({ env, project, canWrite, canExec, scope }: Pick<StepBodyP
   const skipped = rows.filter((r) => r.status === "skipped").length;
 
   return (
-    <VStack gap={16}>
+    <Flex vertical gap={16}>
       {canCheck && !missing.length && targets.length > 0 && <Notice type="info">{D.precheck.intro}</Notice>}
 
       {!readOnly && !project.selectedServices?.length && scope.draft === null && project.scenario !== "rollback" &&
@@ -380,7 +370,8 @@ function PrecheckStep({ env, project, canWrite, canExec, scope }: Pick<StepBodyP
         {D.precheck.planPreview}
       </SectionTitle>
       {project.planDigest && (
-        <KeyValueStrip
+        <DescriptionList
+          columns={4}
           items={[
             { label: D.precheck.digest, value: <CopyText value={project.planDigest} /> },
             { label: D.precheck.executable, value: project.summary?.executableItems ?? rows.filter((r) => r.action !== "skip" && r.action !== "check").length },
@@ -390,7 +381,8 @@ function PrecheckStep({ env, project, canWrite, canExec, scope }: Pick<StepBodyP
         />
       )}
       {(project.rolloutPolicies ?? []).length > 0 && (
-        <KeyValueStrip
+        <DescriptionList
+          columns={4}
           items={(project.rolloutPolicies ?? []).map((rp) => ({
             label: `${rp.serviceName} (${rp.tier})`,
             value: rp.summary,
@@ -401,11 +393,11 @@ function PrecheckStep({ env, project, canWrite, canExec, scope }: Pick<StepBodyP
       {(project.reinstallItems ?? []).length > 0 && (
         <Notice type="warning">{D.detail.reinstallNotice((project.reinstallItems ?? []).length, project.reinstallItems ?? [])}</Notice>
       )}
-      <DataTable<PlanRow>
+      <DataTable<PlanRow> variant="inset"
         expandable={planItemExpansion}
         columns={[
           ...planColumns,
-          { key: "dependencies", title: L.dependency, priority: 1, ellipsis: false, width: 136,
+          { key: "dependencies", title: L.dependency, ellipsis: false, width: 136,
             render: (_, r) => [...new Set(r.dependsOn)].join(msg.common.listSep) || msg.common.empty },
           { key: "seq", title: D.precheck.planCols.seq, width: 68, dataIndex: "seq" },
           { key: "tier", title: D.precheck.planCols.tier, width: 80, render: (_, r) => <Tag>{r.tier}</Tag> },
@@ -413,7 +405,7 @@ function PrecheckStep({ env, project, canWrite, canExec, scope }: Pick<StepBodyP
             key: "diff",
             title: D.precheck.planCols.diff,
             width: 148,
-            priority: 3,
+            
             render: (_, r) => ((r.diffCategories ?? []).length > 0 ? (r.diffCategories ?? []).join(msg.common.listSep) : msg.common.empty),
           },
           { key: "script", title: D.precheck.planCols.script, width: 150, ellipsis: false, render: (_, r) => <PathText value={r.scriptName} /> },
@@ -442,7 +434,7 @@ function PrecheckStep({ env, project, canWrite, canExec, scope }: Pick<StepBodyP
         />
       ))}
       {!readOnly && targets.length > 0 && <span className={s.muted}>{D.precheck.notCheckedNote}</span>}
-    </VStack>
+    </Flex>
   );
 }
 
@@ -527,7 +519,7 @@ function DeployRunStep({ env, project, canExec, requestedItem, checking }: Pick<
   const toggle = (state: string) => setHidden((prev) => prev.includes(state) ? prev.filter((x) => x !== state) : [...prev, state]);
 
   return (
-    <VStack gap={16}>
+    <Flex vertical gap={16}>
       {requestedItem !== undefined && (
         <Notice type={selected || eligibility.isLoading ? "info" : "warning"}
           action={<Link to={envHref(env, "home")}>{D.run.backHome}</Link>}>
@@ -541,7 +533,8 @@ function DeployRunStep({ env, project, canExec, requestedItem, checking }: Pick<
       )}
       {!manualOnly && !projectReadOnly(project) && tier !== "ALL" && D.run.intro[tier] && <Notice type="info">{D.run.intro[tier]}</Notice>}
       <PlanWarnings project={project} />
-      <KeyValueStrip
+      <DescriptionList
+          columns={4}
         items={[
           checking ? { label: D.verify.passRate, value: verifyPassRate(project.summary) ?? msg.common.empty }
             : { label: D.run.facts.mode, value: manualOnly ? D.run.exec.pending_manual_confirm : tier === "M3" ? D.run.mode.parallel : D.run.mode.serial },
@@ -552,7 +545,7 @@ function DeployRunStep({ env, project, canExec, requestedItem, checking }: Pick<
       />
       {!checking && progress.length > 0 && <SegmentBar parts={progress} legend={view === "table"} />}
 
-      <HStack justify="between">
+      <Flex gap={8} wrap align="center" justify="space-between">
         <Segmented
           size="small"
           value={tier}
@@ -573,31 +566,31 @@ function DeployRunStep({ env, project, canExec, requestedItem, checking }: Pick<
             { value: "hex", label: D.precheck.viewHex },
           ]}
         />}
-      </HStack>
+      </Flex>
 
       {checking && checks.drawer}
       {checking && checks.grid ? checks.grid : !checking && view === "hex" ? (
-        <VStack gap={12}>
-          <HStack gap={4}>
+        <Flex vertical gap={12}>
+          <Flex wrap align="center" gap={4}>
             {!manualOnly && <HexLegend mode="run" counts={runCounts} hidden={hidden} labels={runLabels} onToggle={toggle} />}
             {/* 共享执行图例只有五态。额外状态使用独立的键和开关，格子按中性空心显示。 */}
             {progress.filter((p) => manualOnly || !hexStates("run").some(([key]) => p.state === key)).map((p) => (
               <Button key={p.state} className={s.planFilter} size="small" type="text" aria-pressed={!hidden.includes(p.state)} onClick={() => toggle(p.state)}>
-                <StatusDot tone={p.tone} small>{p.label} <b>{p.count}</b></StatusDot>
+                <StatusDot tone={p.tone}>{p.label} <b>{p.count}</b></StatusDot>
               </Button>
             ))}
-          </HStack>
+          </Flex>
           <HexGrid mode="run" groups={hexGroups} hidden={hidden} labels={runLabels} ariaLabel={D.run.allTiers} size={hexSizeFor(filtered.length)} unit={msg.common.defaultUnit} />
-        </VStack>
+        </Flex>
       ) : (
-        <DataTable<PlanRow>
+        <DataTable<PlanRow> variant="inset"
           columns={[
             ...(checking ? planColumns.filter(c => c.key === "svc" || c.key === "tgt") : planColumns),
             { key: "seq", title: D.run.cols.seq, width: 68, dataIndex: "seq" },
             {
               key: "ck",
               title: D.run.cols.check,
-              priority: checking ? 1 : 2,
+              
               width: 112,
               render: (_, r) => checkResult(r),
             },
@@ -674,12 +667,12 @@ function DeployRunStep({ env, project, canExec, requestedItem, checking }: Pick<
         {reasonModal?.action === "skip" && (() => {
           const downstream = findDownstreamServices(items, reasonModal.item.serviceName);
           return (
-            <VStack gap={8}>
+            <Flex vertical gap={8}>
               <p>{D.detail.skipBody}</p>
               {downstream.length > 0 && (
                 <Notice type="warning">{D.detail.skipDownstreamWarn(downstream)}</Notice>
               )}
-            </VStack>
+            </Flex>
           );
         })()}
         {reasonModal?.action === "waive" && <p>{D.detail.waiveBody}</p>}
@@ -696,7 +689,7 @@ function DeployRunStep({ env, project, canExec, requestedItem, checking }: Pick<
         onSubmit={() => setAttemptsItem(null)}
         readOnly
       >
-        <DataTable
+        <DataTable variant="inset"
           columns={[
             { key: "no", title: D.detail.attemptCols.no, width: 84, render: (_, a) => D.detail.attemptNoLabel(a.attemptNo) },
             {
@@ -705,8 +698,8 @@ function DeployRunStep({ env, project, canExec, requestedItem, checking }: Pick<
               width: 112,
               render: (_, a) => <StatusDot tone={execStatusTone(a.status)}>{D.run.exec[a.status] ?? a.status}</StatusDot>,
             },
-            { key: "start", title: D.detail.attemptCols.startedAt, width: TIME_WIDTH, keepWidth: true, render: (_, a) => <Time value={a.startedAt} /> },
-            { key: "end", title: D.detail.attemptCols.finishedAt, width: TIME_WIDTH, keepWidth: true, render: (_, a) => <Time value={a.finishedAt} /> },
+            { key: "start", title: D.detail.attemptCols.startedAt, width: TIME_WIDTH, render: (_, a) => <Time value={a.startedAt} /> },
+            { key: "end", title: D.detail.attemptCols.finishedAt, width: TIME_WIDTH, render: (_, a) => <Time value={a.finishedAt} /> },
             { key: "msg", title: D.detail.attemptCols.message, ellipsis: true, render: (_, a) => a.message || msg.common.empty },
           ]}
           data={attemptsItem?.attempts ?? []}
@@ -715,7 +708,7 @@ function DeployRunStep({ env, project, canExec, requestedItem, checking }: Pick<
           empty={{ title: msg.common.empty }}
         />
       </FormDrawer>
-    </VStack>
+    </Flex>
   );
 }
 
@@ -744,8 +737,8 @@ function CheckDetail({ item, close }: { item?: PlanRow; close: () => void }) {
     ? value.checks : [];
   return (
     <FormDrawer title={D.verify.details} open={!!item} size={480} readOnly onSubmit={() => {}} onClose={close}>
-      {item && <VStack>
-        <Descriptions columns={1} items={[
+      {item && <Flex vertical gap={16}>
+        <DescriptionList columns={1} items={[
           { label: D.run.cols.service, value: item.serviceName },
           { label: D.run.cols.target, value: <Mono>{item.target}</Mono> },
           { label: D.run.cols.check, value: checkResult(item) },
@@ -756,13 +749,13 @@ function CheckDetail({ item, close }: { item?: PlanRow; close: () => void }) {
             !("passed" in c) || typeof c.passed !== "boolean") return null;
           const ms = "latencyMs" in c && typeof c.latencyMs === "number" && Number.isFinite(c.latencyMs) && c.latencyMs >= 0
             ? c.latencyMs : null;
-          return <Descriptions key={index} columns={1} items={[
+          return <DescriptionList key={index} columns={1} items={[
             { label: D.precheck.cols.category, value: c.name },
             { label: D.precheck.cols.status, value: c.passed ? checkLabels.ok : checkLabels.err },
             { label: D.run.cols.duration, value: ms === null ? msg.common.empty : `${ms} ms` },
           ]} />;
         })}
-      </VStack>}
+      </Flex>}
     </FormDrawer>
   );
 }
@@ -816,19 +809,19 @@ function useCheckView(items: PlanRow[]) {
       selected: [...selected], actions: [], onChange: (keys: React.Key[]) => setMarked(new Set(keys.map(String))),
     },
   };
-  const grid = hex && <VStack gap={12}>
-    <HStack justify="between">
+  const grid = hex && <Flex vertical gap={12}>
+    <Flex gap={8} wrap align="center" justify="space-between">
       <HexLegend mode="check" counts={counts} labels={checkLabels} hidden={hidden}
         onToggle={st => change("hide", (hidden.includes(st) ? hidden.filter(x => x !== st) : [...hidden, st]).join(","))} />
       {!!selected.size && <Button size="small" onClick={() => setMarked(new Set())}>
         {msg.common.clearSelection} ({selected.size})
       </Button>}
-    </HStack>
+    </Flex>
     <HexGrid mode="check" groups={groups} hidden={hidden} labels={checkLabels} selected={selected} onSelect={setMarked}
       onOpen={it => open(it.id)} ariaLabel={D.verify.details} size={hexSizeFor(items.length)} unit={msg.common.defaultUnit}
       hint={msg.common.hexHint} />
     <span className={s.muted}>{msg.common.total(String(items.length))}</span>
-  </VStack>;
+  </Flex>;
   return { grid, table, switcher, open, drawer: <CheckDetail item={current} close={() => open("")} /> };
 }
 
@@ -842,24 +835,25 @@ function VerifyStep({ env, project, canExec }: { env: string; project: DeliveryP
   const rate = verifyPassRate(project.summary) ?? msg.common.empty;
 
   return (
-    <VStack gap={16}>
+    <Flex vertical gap={16}>
       <Notice
         type="info"
         action={
-          <HStack>
+          <Flex gap={8} wrap align="center">
             <Link to={envHref(env, "delivery/service-catalog")}>{D.run.configureChecks}</Link>
             {canExec && projectAllows(project, "verify") && (
               <Button size="small" type="primary" loading={verify.isPending} onClick={() => verify.mutate()}>
                 {D.detail.actions.verify}
               </Button>
             )}
-          </HStack>
+          </Flex>
         }
       >
         {D.verify.intro}
       </Notice>
 
-      <KeyValueStrip
+      <DescriptionList
+          columns={4}
         items={[
           { label: D.verify.passRate, value: rate },
           { label: D.accept.summary.checksPassed, value: String(project.summary?.checksPassed ?? 0) },
@@ -870,7 +864,7 @@ function VerifyStep({ env, project, canExec }: { env: string; project: DeliveryP
 
       <SectionTitle extra={checks.switcher}>{D.verify.details}</SectionTitle>
       {checks.drawer}
-      {checks.grid || <DataTable<PlanRow>
+      {checks.grid || <DataTable<PlanRow> variant="inset"
         columns={[
           { key: "svc", title: D.run.cols.service, dataIndex: "serviceName" },
           { key: "tgt", title: D.run.cols.target, render: (_, r) => <Mono>{r.target}</Mono> },
@@ -889,7 +883,7 @@ function VerifyStep({ env, project, canExec }: { env: string; project: DeliveryP
         query={LOADED}
         empty={{ title: D.run.empty }}
       />}
-    </VStack>
+    </Flex>
   );
 }
 
@@ -918,7 +912,7 @@ function AcceptStep({ env, project, canExec }: { env: string; project: DeliveryP
   const canSign = canExec && project.status === "accepted" && !!report.data && !report.data.signedBy;
 
   return (
-    <VStack gap={16}>
+    <Flex vertical gap={16}>
       <Notice type={sum?.canAccept || project.status === "accepted" ? "success" : "warning"}>
         {sum?.acceptBlocker && !projectReadOnly(project) ? D.accept.blocker(sum.acceptBlocker) : D.accept.intro}
       </Notice>
@@ -934,7 +928,7 @@ function AcceptStep({ env, project, canExec }: { env: string; project: DeliveryP
       )}
 
       {canAccept && (
-        <HStack justify="end">
+        <Flex gap={8} wrap align="center" justify="flex-end">
           <Button
             type="primary"
             loading={accept.isPending}
@@ -949,7 +943,7 @@ function AcceptStep({ env, project, canExec }: { env: string; project: DeliveryP
           >
             {D.accept.accept}
           </Button>
-        </HStack>
+        </Flex>
       )}
 
       {report.error && <ErrorState error={report.error} onRetry={() => void report.refetch()} />}
@@ -957,7 +951,7 @@ function AcceptStep({ env, project, canExec }: { env: string; project: DeliveryP
         <div className={s.tierCard}>
           <SectionTitle
             extra={
-              <HStack>
+              <Flex gap={8} wrap align="center">
                 <Button size="small" onClick={() => window.open(acceptanceReportUrl(env, project.id, "json"), "_blank", "noopener,noreferrer")}>
                   {D.accept.exportJson}
                 </Button>
@@ -972,12 +966,12 @@ function AcceptStep({ env, project, canExec }: { env: string; project: DeliveryP
                     {D.accept.signoff}
                   </Button>
                 )}
-              </HStack>
+              </Flex>
             }
           >
             {D.accept.report}
           </SectionTitle>
-          <Descriptions
+          <DescriptionList
             items={[
               { label: D.accept.reportVersion, value: <Mono>{acceptanceVersion(report.data)}</Mono>, span: 2 },
               { label: D.accept.reportDigest, value: <CopyText value={report.data.reportDigest} /> },
@@ -992,13 +986,13 @@ function AcceptStep({ env, project, canExec }: { env: string; project: DeliveryP
       {(project.waivers ?? []).length > 0 && (
         <>
           <SectionTitle>{D.accept.waivers}</SectionTitle>
-          <DataTable
+          <DataTable variant="inset"
             columns={[
               { key: "step", title: D.accept.waiverCols.step, dataIndex: "stepKey", width: 140 },
               { key: "item", title: D.accept.waiverCols.item, render: (_, r) => <Mono>{r.planItemId || msg.common.empty}</Mono>, width: 150 },
               { key: "reason", title: D.accept.waiverCols.reason, dataIndex: "reason" },
               { key: "actor", title: D.accept.waiverCols.actor, width: 120, render: (_, r) => <Person name={r.actorName || r.actorId} /> },
-              { key: "at", title: D.accept.waiverCols.at, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.createdAt} /> },
+              { key: "at", title: D.accept.waiverCols.at, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },
             ]}
             data={project.waivers ?? []}
             rowKey={(r) => r.id}
@@ -1025,6 +1019,6 @@ function AcceptStep({ env, project, canExec }: { env: string; project: DeliveryP
           </Form.Item>
         </Form>
       </FormModal>
-    </VStack>
+    </Flex>
   );
 }

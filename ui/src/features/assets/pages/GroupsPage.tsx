@@ -1,16 +1,9 @@
 // 动态分组（DESIGN.md 7.10，P1）：按规则自动圈定主机并实时预览命中前 20 台。
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
-import { Button, Form, Input, Select } from "antd";
+import { Button, Flex, Form, Input, Select, Tag, Typography } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
-import { Card } from "@/components/Card/Card";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
-import { Mono } from "@/components/Display/Display";
-import { ConfirmProvider, useConfirm } from "@/components/Overlay/Confirm";
-import { EmptyState } from "@/components/States/States";
-import { Tag } from "@/components/Status/Status";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { DefinitionDrawer, hostList, useDefinitionForm, useDefinitionWrite } from "../definitionForm";
 import L from "../definitionMessages.json";
 import { envHref, useRequiredEnvId } from "@/lib/env";
@@ -27,6 +20,7 @@ import {
   type DynamicGroupInput,
 } from "../api";
 import s from "../assets.module.css";
+import { ConfirmProvider, DataTable, EmptyState, Mono, RowActions, useConfirm, type Column } from "@/foundation";
 
 const G = msg.assets.groups;
 
@@ -123,27 +117,26 @@ function GroupList({ env, canWrite }: { env: string; canWrite: boolean }) {
   ];
 
   return (
-    <Card fill>
-      <Toolbar
-        search={{ value: list.q, onChange: list.setQ, placeholder: G.search }}
-        filtered={list.filtered}
-        onReset={list.reset}
-        updatedAt={query.dataUpdatedAt}
-        onRefresh={() => void query.refetch()}
-        refreshing={query.isFetching}
-        actions={canWrite ? <Button type="primary" icon={<Plus size={15} />} onClick={() => setEditing("new")}>{G.add}</Button> : undefined}
-      />
+    <>
       <DataTable<DynamicGroup>
+        id="assets.groups"
         columns={cols}
         data={rows}
         rowKey={(r) => r.id}
         query={query}
         empty={list.q.trim() ? { title: G.noMatch } : { title: G.empty, description: G.emptyDesc }}
+        toolbar={{
+          search: { value: list.q, onChange: list.setQ, placeholder: G.search },
+          filtered: list.filtered,
+          onReset: list.reset,
+          updatedAt: query.dataUpdatedAt,
+          onRefresh: () => void query.refetch(),
+          refreshing: query.isFetching,
+          actions: canWrite ? <Button type="primary" icon={<Plus size={15} />} onClick={() => setEditing("new")}>{G.add}</Button> : undefined,
+        }}
       />
-
       {canWrite && editing && <GroupEditor env={env} record={editing === "new" ? undefined : editing}
         hosts={hosts.data ?? []} close={() => setEditing(null)} />}
-
       {viewing && <DefinitionDrawer
         open
         title={G.hostsTitle(viewing.name)}
@@ -167,7 +160,7 @@ function GroupList({ env, canWrite }: { env: string; canWrite: boolean }) {
           </div>
         )}
       </DefinitionDrawer>}
-    </Card>
+    </>
   );
 }
 
@@ -210,12 +203,10 @@ function GroupEditor({ env, record, hosts, close }: {
         </Form.Item>
       </Form>
       <div className={s.previewBox}>
-        <div className={s.sectionHead}>
-          <span className={s.strong}>{G.preview}</span>
-          <span className={s.muted}>
-            {G.previewCount(previewHosts.total)} · {G.previewTop}
-          </span>
-        </div>
+        <Flex justify="space-between" align="center" gap={8} wrap>
+          <Typography.Text strong>{G.preview}</Typography.Text>
+          <Typography.Text type="secondary">{G.previewCount(previewHosts.total)} · {G.previewTop}</Typography.Text>
+        </Flex>
         {previewHosts.top.length === 0 ? (
           <span className={s.muted}>{G.previewEmpty}</span>
         ) : (

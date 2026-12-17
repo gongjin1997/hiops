@@ -1,14 +1,7 @@
 import { useState, type ReactNode } from "react";
-import { Button, Form } from "antd";
+import { Button, Form, Flex, Tag } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 import type { ImportScriptRegistration } from "@/api/schema";
-import { DataTable, LOADED, type Column } from "@/components/DataTable/DataTable";
-import { CopyText, Mono, PathText } from "@/components/Display/Display";
-import { HStack, Sub, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { FormModal } from "@/components/Overlay/Forms";
-import { ErrorState } from "@/components/States/States";
-import { StatusDot, Tag } from "@/components/Status/Status";
 import { msg } from "@/i18n";
 import { usePermissions } from "@/lib/auth";
 import { useAction } from "@/lib/query/action";
@@ -16,6 +9,7 @@ import { deliveryKeys, registerVersionScripts, useVersionScripts, type ScriptEnt
 import s from "../delivery.module.css";
 import R from "../registrationMessages.json";
 import { RegistrationAccount, registrationError, useRegistrationCheck } from "./RegistrationAccount";
+import { CopyText, DataTable, ErrorState, FormModal, Hint, LOADED, Mono, Notice, PathText, StatusDot, type Column } from "@/foundation";
 
 const D = msg.delivery.scripts;
 type Scope = { env: string; versionId: string; projectId?: string };
@@ -61,10 +55,10 @@ type Row = ScriptEntry & { registration?: VersionScriptStatus };
 function identity(row?: VersionScriptStatus) {
   if (!row || row.status !== "approved") return msg.common.empty;
   if (row.executeUserSource === "registered" && row.executeUser) {
-    return <div className={s.cellStack}><Mono>{row.executeUser}</Mono><Sub>{R.registered}</Sub></div>;
+    return <div className={s.cellStack}><Mono>{row.executeUser}</Mono><Hint>{R.registered}</Hint></div>;
   }
   if (row.executeUserSource === "agent_process" && row.executeUser === "") {
-    return <div className={s.cellStack}>{R.agent}<Sub>{R.unknownRights}</Sub></div>;
+    return <div className={s.cellStack}>{R.agent}<Hint>{R.unknownRights}</Hint></div>;
   }
   return R.unknown;
 }
@@ -73,16 +67,16 @@ function status(row?: VersionScriptStatus) {
   if (!row) return R.statusUnknown;
   const st = row.status;
   return (
-    <VStack gap={2}>
-      <HStack gap={4}>
+    <Flex vertical gap={2}>
+      <Flex wrap align="center" gap={4}>
         <StatusDot tone={st === "approved" ? "success" : st === "rejected" ? "error" : "warning"}>
           {st === "unregistered" ? R.unregistered : D.status[st] ?? R.statusUnknown}
         </StatusDot>
         {row.reusedExisting && <Tag>{D.reused}</Tag>}
         {row.changedFromPrev && <Tag>{D.changed}</Tag>}
-      </HStack>
-      {st === "approved" && row.opsScriptName && <Sub><CopyText value={row.opsScriptName} head={8} /></Sub>}
-    </VStack>
+      </Flex>
+      {st === "approved" && row.opsScriptName && <Hint><CopyText value={row.opsScriptName} head={8} /></Hint>}
+    </Flex>
   );
 }
 
@@ -90,15 +84,15 @@ const columns: Column<Row>[] = [
   { key: "name", title: D.cols.name, width: 162, ellipsis: false, render: (_, row) => (
     <div className={s.cellStack}>
       <span className={s.planNote}>{row.name}</span>
-      {row.path && <Sub><PathText value={row.path} /></Sub>}
+      {row.path && <Hint><PathText value={row.path} /></Hint>}
     </div>
   ) },
   { key: "svc", title: D.cols.service, width: 108, ellipsis: false, render: (_, row) => (
-    <VStack gap={2} className={s.planNote}>{row.service}<Sub>{row.type}</Sub></VStack>
+    <Flex vertical gap={2} className={s.planNote}>{row.service}<Hint>{row.type}</Hint></Flex>
   ) },
-  { key: "sha", title: D.cols.digest, width: 130, keepWidth: true, render: (_, row) => <CopyText value={row.sha256} head={5} tail={3} /> },
-  { key: "st", title: msg.common.withNote(D.cols.status, R.repository), priority: 1, width: 194, ellipsis: false, render: (_, row) => status(row.registration) },
-  { key: "account", title: R.account, priority: 1, width: 182, ellipsis: false,
+  { key: "sha", title: D.cols.digest, width: 130, render: (_, row) => <CopyText value={row.sha256} head={5} tail={3} /> },
+  { key: "st", title: msg.common.withNote(D.cols.status, R.repository), width: 194, ellipsis: false, render: (_, row) => status(row.registration) },
+  { key: "account", title: R.account, width: 182, ellipsis: false,
     render: (_, row) => <div className={s.planNote}>{identity(row.registration)}</div> },
 ];
 
@@ -121,23 +115,23 @@ export function VersionScripts({ env, versionId, projectId, manifest, canRegiste
   const pending = view?.allApproved === false && !!view.items.length && (!manifest ||
     (view.items.length === rows?.length && rows.every(row => row.registration)));
   return (
-    <VStack gap={16}>
+    <Flex vertical gap={16}>
       <Notice type="info">
         {canRead ? R.intro : R.noRead}
         {pending && artifacts && R.artifactHelp}
       </Notice>
       {view && (artifacts || (writable && pending)) && (
-        <HStack justify="end">
+        <Flex gap={8} wrap align="center" justify="flex-end">
           {artifacts}
           {writable && pending && (
             <RegisterButton key={JSON.stringify([env, versionId, projectId])} env={env} versionId={versionId} projectId={projectId} />
           )}
-        </HStack>
+        </Flex>
       )}
-      <DataTable<Row>
+      <DataTable<Row> variant="inset"
         columns={columns} data={canRead && !view ? undefined : rows}
         rowKey={r => `${r.service}:${r.name}`} query={canRead ? scripts : LOADED} empty={{ title: msg.common.empty }}
       />
-    </VStack>
+    </Flex>
   );
 }

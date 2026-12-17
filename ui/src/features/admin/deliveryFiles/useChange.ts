@@ -2,14 +2,13 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { App } from "antd";
 import { msg } from "@/i18n";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { useUnsavedGuard } from "@/components/Overlay/Forms";
 import { isApiError } from "@/lib/request/errors";
 import { adminApi, adminKeys, type DeliveryFileEntry } from "../api";
 import type { FilesAccess } from "./access";
 import { fingerprint, validKey, type Directory } from "./model";
 import { locate, type Located } from "./lookup";
 import L from "./messages.json";
+import { useConfirm, useUnsavedGuard } from "@/foundation";
 
 const F = msg.admin.env.files;
 type Draft = { kind: "upload" | "replace" | "delete"; key: string; entry?: DeliveryFileEntry; file?: File };

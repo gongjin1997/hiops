@@ -1,9 +1,6 @@
 import { useState } from "react";
-import { Button, InputNumber } from "antd";
+import { Button, InputNumber, Flex } from "antd";
 import { Plus, Trash2 } from "lucide-react";
-import { Field, HStack, Sub, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { useConfirm } from "@/components/Overlay/Confirm";
 import { msg } from "@/i18n";
 import type { TemplateParam, TemplateStep } from "../api";
 import { fieldError, type Config, type Issue } from "../stepInputs";
@@ -12,6 +9,7 @@ import { ConfigTarget } from "./ConfigTarget";
 import { ConfigValue } from "./ConfigValue";
 import M from "../configMessages.json";
 import s from "./configUpdates.module.css";
+import { Field, Hint, Notice, useConfirm } from "@/foundation";
 
 type Props = {
   env: string; step: TemplateStep; state: ConfigState; params: TemplateParam[];
@@ -44,18 +42,18 @@ export function ConfigUpdateFields({ env, step, state, params, readOnly, issues,
   };
   const last = new Map(rows.map((row, i) => [row.pid, i]));
   const repeated = new Set(rows.filter((r, i) => last.get(r.pid) !== i).map(r => r.pid));
-  return <VStack gap={12} data-field="configs">
+  return <Flex vertical gap={12} data-field="configs">
     <Notice>{M.atomic} {M.policy}</Notice>
-    {!writable ? <Sub>{readOnly ? M.protected : M.forbidden}</Sub> :
-      <HStack justify="between">
+    {!writable ? <Hint>{readOnly ? M.protected : M.forbidden}</Hint> :
+      <Flex gap={8} wrap align="center" justify="space-between">
         <Button size="small" icon={<Plus size={14} />} disabled={blocked || rows.length >= 200}
           onClick={() => setEditing(rows.length)}>{M.add}</Button>
         {!!rows.length && <Button size="small" loading={state.busy} onClick={state.retry}>{M.check}</Button>}
-      </HStack>}
+      </Flex>}
     {!!error && <Notice type="error">{error}</Notice>}
-    {state.failed && <Sub>{M.retryCheck}</Sub>}
-    {rows.length >= 200 && <Sub>{M.limit}</Sub>}
-    {writable && <Sub>{M.valuesHint} {M.pin}</Sub>}
+    {state.failed && <Hint>{M.retryCheck}</Hint>}
+    {rows.length >= 200 && <Hint>{M.limit}</Hint>}
+    {writable && <Hint>{M.valuesHint} {M.pin}</Hint>}
     {rows.map((row, i) => {
       const number = M.row + " " + (i + 1);
       const path = "configs[" + i + "]";
@@ -69,20 +67,20 @@ export function ConfigUpdateFields({ env, step, state, params, readOnly, issues,
         update({ configs: rows.map((old, n) => i === n ? value : old) });
       };
       return <div key={i + ":" + row.pid} className={s.row} role="group" aria-label={number} data-field={path}>
-        <HStack justify="between">
+        <Flex gap={8} wrap align="center" justify="space-between">
           <strong>{number}</strong>
-          {writable && <HStack>
+          {writable && <Flex gap={8} wrap align="center">
             <Button size="small" disabled={blocked} onClick={() => setEditing(i)}>{M.change}</Button>
             <Button type="text" size="small" danger disabled={blocked} aria-label={C.remove + number}
               icon={<Trash2 size={14} />} onClick={() => void remove(i)} />
-          </HStack>}
-        </HStack>
+          </Flex>}
+        </Flex>
         <div className={s.columns}>
           <div data-field={path + ".confId"}><Field label={M.label} error={rowError("confId")}>
             <span>{verified ? target.labelName : M.unconfirmed}</span>
           </Field></div>
           <div data-field={path + ".pid"}><Field label={M.item} error={identityError}>
-            <span>{row.name}</span><Sub>{row.key} · {typeName(row.type)}</Sub>
+            <span>{row.name}</span><Hint>{row.key} · {typeName(row.type)}</Hint>
           </Field></div>
         </div>
         {repeated.has(row.pid) && <Notice type="warning">{M.duplicate} {last.get(row.pid)! + 1} {M.last}</Notice>}
@@ -91,9 +89,9 @@ export function ConfigUpdateFields({ env, step, state, params, readOnly, issues,
           <div data-field={path + ".value"}><Field label={M.value} required error={rowError("value")}>
             {!blocked && verified ?
               <ConfigValue env={env} row={row} label={number + " " + M.value} params={params} change={value => patch({ value })} /> :
-              <Sub>{state.busy ? M.busy : M.protected}</Sub>}
+              <Hint>{state.busy ? M.busy : M.protected}</Hint>}
           </Field></div>
-          <div data-field={path + ".revision"}><Field label={M.revision} optional error={rowError("revision")}>
+          <div data-field={path + ".revision"}><Field label={M.revision} error={rowError("revision")}>
             <InputNumber aria-label={number + " " + M.revision} disabled={blocked || !verified} min={0}
               precision={0} max={Number.MAX_SAFE_INTEGER} value={row.revision ?? null}
               onChange={revision => patch({ revision: revision ?? undefined })} />
@@ -103,5 +101,5 @@ export function ConfigUpdateFields({ env, step, state, params, readOnly, issues,
     })}
     {editing !== undefined && !blocked && <ConfigTarget env={env} scope={JSON.stringify([state.context, step.key, editing, rows[editing]?.pid])} old={rows[editing]}
       onChoose={choose} deny={state.deny} close={() => setEditing(undefined)} />}
-  </VStack>;
+  </Flex>;
 }

@@ -1,11 +1,8 @@
 import { ChevronDown, ChevronRight } from "lucide-react";
-import type { DataTableProps } from "@/components/DataTable/DataTable";
-import { CopyText, Mono } from "@/components/Display/Display";
-import { IconButton } from "@/components/IconButton/IconButton";
-import { Descriptions } from "@/components/Info/Info";
 import { msg } from "@/i18n";
 import type { PlanRow } from "../util";
 import M from "./planItemMessages.json";
+import { CopyText, DescriptionList, IconButton, Mono, type DataTableProps } from "@/foundation";
 
 const valueOf = (v?: string) => (typeof v === "string" ? v.trim() : "");
 const missing = (applicable = true) => <span className="hi-muted">{applicable ? M.unknown : M.notApplicable}</span>;
@@ -22,7 +19,7 @@ function PlanItemDetails({ row }: { row: PlanRow }) {
 
   return (
     <div role="group" aria-label={M.detail + " · " + identity(row)}>
-      <Descriptions
+      <DescriptionList
         items={[
           {
             label: M.sequence,
@@ -52,7 +49,7 @@ export const planItemExpansion: DataTableProps<PlanRow>["expandable"] = {
   columnWidth: 48,
   expandIcon: ({ expanded, record, onExpand }) => (
     <IconButton
-      size="sm"
+      size="small"
       label={(expanded ? M.hide : M.show) + " · " + identity(record)}
       aria-expanded={!!expanded}
       icon={expanded ? <ChevronDown size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}

@@ -1,13 +1,12 @@
 import { useRef, useState } from "react";
 import { Form, Input, Select } from "antd";
-import { Notice } from "@/components/Notice/Notice";
-import { FormDrawer } from "@/components/Overlay/Forms";
 import { msg } from "@/i18n";
 import { newIdempotencyKey } from "@/lib/request/client";
 import { isApiError } from "@/lib/request/errors";
 import { fileStores, problem, type SaveStore, type Store } from "./api";
 import { useOperation } from "./useOperation";
 import L from "./messages.json";
+import { FormDrawer, Notice } from "@/foundation";
 
 const ST = msg.admin.env.storage;
 const C = msg.admin.common;

@@ -5,8 +5,8 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { AccountsPage } from "../pages/AccountsPage";
+import { ConfirmProvider } from "@/foundation";
 
 const env = "main";
 const home = "/console/env/main/ops/accounts";

@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { CodeEditor } from "@/components/Code/Code";
-import { HStack, Sub, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
 import { msg } from "@/i18n";
 import L from "./messages.json";
+import { Hint, Notice } from "@/foundation";
+import { Flex } from "antd";
 
 const limit = 2000;
 // 与数据库脚本保存校验 utf8.RuneCountInString 一致，计入空白及换行。
@@ -30,14 +30,14 @@ export function InlineSql({ value, readOnly, draft, onChange }: Props) {
     onChange(next);
     setRejected(undefined);
   };
-  return <VStack gap={8}>
-    <HStack justify="between">
-      <Sub>{L.note}</Sub>
-      <Sub>{size} / {limit}</Sub>
-    </HStack>
+  return <Flex vertical gap={8}>
+    <Flex gap={8} wrap align="center" justify="space-between">
+      <Hint>{L.note}</Hint>
+      <Hint>{size} / {limit}</Hint>
+    </Flex>
     {size > limit ? <Notice type="error">{L.exceeded}</Notice> :
       rejected === value && <Notice type="error">{L.rejected}</Notice>}
     <CodeEditor key={reset} ariaLabel={msg.apps.components.sqlText} language="sql" readOnly={readOnly}
       value={display} onChange={edit} />
-  </VStack>;
+  </Flex>;
 }

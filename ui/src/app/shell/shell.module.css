@@ -43,7 +43,7 @@
   transition: border-color var(--hi-motion-fast); }
 .search:hover { border-color: var(--hi-color-border-strong); }
 .search > span:first-of-type { flex: 1; }
-.searchIcon { display: none; }
+
 .tools { display: flex; align-items: center; gap: var(--hi-space-4); flex: none; }
 .account { display: inline-flex; align-items: center; gap: var(--hi-space-8); height: var(--hi-size-control); padding: 0 var(--hi-space-8) 0 var(--hi-space-4);
   border: 0; border-radius: var(--hi-radius); background: transparent; cursor: pointer; font: inherit; color: var(--hi-color-text); white-space: nowrap; }
@@ -74,9 +74,6 @@
 .sub .active::before { content: ""; position: absolute; left: 24px; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%;
   background: var(--hi-color-accent); }
 .divider { height: 1px; margin: var(--hi-space-8) var(--hi-space-12); background: var(--hi-color-border); }
-.count { min-width: 20px; height: 20px; padding: 0 6px; flex: none; border-radius: var(--hi-radius-full); background: var(--hi-color-primary);
-  color: var(--hi-color-text-inverse); font-size: var(--hi-font-size-sm); line-height: 20px; font-weight: 600; text-align: center;
-  font-variant-numeric: tabular-nums; }
 
 /* 折叠：宽 56，只显示一级图标；悬停或聚焦一级图标时右侧弹出子项菜单 */
 .collapsed .sidebar { width: var(--hi-size-sidebar-collapsed); }

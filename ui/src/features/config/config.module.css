@@ -3,10 +3,7 @@
 .strong { font-weight: 600; }
 .preview { display: inline-block; max-width: 48ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .side { display: flex; flex-direction: column; gap: var(--hi-space-16); padding: var(--hi-space-24); overflow: auto; }
-.sideTitle { font-weight: 600; }
-.paneHead { display: flex; align-items: center; gap: var(--hi-space-12); min-height: calc(var(--hi-space-48) + var(--hi-space-8)); padding: 0 var(--hi-space-24); border-bottom: 1px solid var(--hi-color-border); flex: none; }
-.paneTitle { font-weight: 600; font-size: var(--hi-font-size-lg); line-height: var(--hi-line-height-lg); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.paneTools { margin-left: auto; display: flex; align-items: center; gap: var(--hi-space-8); flex: none; }
+
 .paneBody { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: var(--hi-space-16); padding: var(--hi-space-20) var(--hi-space-24); overflow: auto; }
 .editorFill { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
 .revList { flex: none; max-height: 40%; overflow: auto; border-top: 1px solid var(--hi-color-border); }
@@ -16,4 +13,4 @@
 .revOn { background: var(--hi-color-fill-selected); }
 .revActions { margin-left: auto; display: flex; gap: var(--hi-space-12); }
 .listHead { padding: var(--hi-space-12) var(--hi-space-12) var(--hi-space-8); flex: none; }
-.dictCount { margin-left: auto; font-size: var(--hi-font-size-sm); color: var(--hi-color-text-tertiary); }
+

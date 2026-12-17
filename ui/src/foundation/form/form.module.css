@@ -1,0 +1,28 @@
+/* 表单容器（DESIGN.md 5.4）。字段的排布交给组件库 Form（竖排，字段间距 24）；这里只排容器。 */
+
+/* 内联表单的操作行：上边距 32 与最后一个字段的下边距 24 合并，离字段正好 32 */
+.actions { margin-top: var(--hi-space-32); }
+
+/* 表单两栏：左表单最宽 640；右摘要栏至少 280，占满余下宽度，随内容滚动时吸顶 */
+.columns { display: grid; grid-template-columns: minmax(0, 640px) minmax(280px, 1fr); gap: var(--hi-space-24); align-items: start; min-width: 0; }
+.stacked { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--hi-space-24); min-width: 0; }
+.main { min-width: 0; }
+.aside { position: sticky; top: 0; min-width: 0; display: flex; flex-direction: column; gap: var(--hi-space-24);
+  padding: var(--hi-space-20) var(--hi-space-24); border-radius: var(--hi-radius-lg); background: var(--hi-color-fill-1); }
+.stacked > .aside { position: static; }
+.asideSection { display: flex; flex-direction: column; gap: var(--hi-space-8); min-width: 0; }
+.asideTitle.asideTitle { margin: 0; font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text-secondary); }
+
+/* 分步表单的步骤条与表单之间 24 */
+.steps { margin-bottom: var(--hi-space-24); }
+
+/* 分组标题：上 32、下 16；第一个分组上方不留 */
+.section.section { margin: var(--hi-space-32) 0 var(--hi-space-16); }
+.section.section:first-child { margin-top: 0; }
+
+/* 页脚和抽屉页脚里的错误提示：占满按钮左边的空间 */
+.footError { flex: 1 1 240px; min-width: 0; margin-right: auto; }
+.modalError { margin-top: var(--hi-space-24); }
+
+/* 受控字段：组件库 Form.Item，去掉下边距，由外层的 gap 控制间距 */
+.field.field { margin-bottom: 0; }

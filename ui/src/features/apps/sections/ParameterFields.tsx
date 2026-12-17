@@ -1,19 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { Button, Checkbox, Input, Select, Switch } from "antd";
+import { Button, Checkbox, Input, Select, Switch, Flex } from "antd";
 import { Plus, Trash2 } from "lucide-react";
 import { HostPicker } from "@/components/HostPicker/HostPicker";
-import { LinkButton } from "@/components/IconButton/IconButton";
-import { HStack, Sub, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { FormModal } from "@/components/Overlay/Forms";
-import { EmptyState } from "@/components/States/States";
 import { msg } from "@/i18n";
 import { isApiError } from "@/lib/request/errors";
 import type { TemplateParam } from "../api";
 import { booleanValue, paramKind, previewParameters, withDefault } from "../parameters";
 import P from "../parameterMessages.json";
 import s from "./parameters.module.css";
+import { EmptyState, FormModal, Hint, Notice, useConfirm } from "@/foundation";
 
 const E = msg.apps.editor.params;
 const C = msg.common;
@@ -29,17 +24,17 @@ export function ParameterValue({ env, param, label, value, readOnly, onChange, e
   if (kind === "bool") {
     const v = booleanValue(value);
     if (v == null) return (
-      <HStack gap={4}>
-        {v === null ? <span role="alert" className={s.error}>{P.boolInvalid}</span> : <Sub>{P.unset}</Sub>}
+      <Flex wrap align="center" gap={4}>
+        {v === null ? <span role="alert" className={s.error}>{P.boolInvalid}</span> : <Hint>{P.unset}</Hint>}
         {!readOnly && <>
           {(["false", "true"] as const).map(option => {
             const title = option === "true" ? C.yes : C.no;
             return <Button key={option} size="small" aria-label={label + C.titleSep + title}
               onClick={() => onChange(option)}>{title}</Button>;
           })}
-          {v === null && <LinkButton onClick={() => onChange()}>{C.clear}</LinkButton>}
+          {v === null && <Button type="link" onClick={() => onChange()}>{C.clear}</Button>}
         </>}
-      </HStack>
+      </Flex>
     );
     return <Switch aria-label={label} checkedChildren={C.yes} unCheckedChildren={C.no}
       checked={v === "true"} disabled={readOnly} onChange={checked => onChange(checked ? "true" : "false")} />;
@@ -73,8 +68,8 @@ function BulkParameters({ params, onChange, close }: ParamsProps & { close: () =
   return (
     <FormModal open title={E.bulkTitle} submitText={E.bulkApply} onClose={close} onSubmit={apply}
       error={tried && !lines.length ? P.bulkEmpty : tried && conflict && !accepted ? P.confirm : undefined}>
-      <VStack gap={8}>
-        <Sub>{E.bulkHint}</Sub>
+      <Flex vertical gap={8}>
+        <Hint>{E.bulkHint}</Hint>
         <Input.TextArea rows={6} aria-label={E.bulkTitle} value={text} placeholder="APP_PORT=8080"
           onChange={e => { setText(e.target.value); setAccepted(false); setTried(false); }} />
         {!!lines.length && <div className={s.preview}>
@@ -83,7 +78,7 @@ function BulkParameters({ params, onChange, close }: ParamsProps & { close: () =
           </div>)}
         </div>}
         {conflict && <Checkbox checked={accepted} onChange={e => setAccepted(e.target.checked)}>{P.confirm}</Checkbox>}
-      </VStack>
+      </Flex>
     </FormModal>
   );
 }
@@ -104,11 +99,11 @@ export function ParameterFields({ env, params, onChange, readOnly, error }: Para
     replace(i, incompatible ? withDefault({ ...p, type }) : { ...p, type });
   };
   return (
-    <VStack>
-      {!readOnly && <HStack>
+    <Flex vertical gap={16}>
+      {!readOnly && <Flex gap={8} wrap align="center">
         <Button type="primary" icon={<Plus size={15} />} onClick={() => onChange([...params, { key: "", type: "string" }])}>{E.add}</Button>
         <Button onClick={() => setBulk(true)}>{E.bulkPaste}</Button>
-      </HStack>}
+      </Flex>}
       {!params.length ? <EmptyState title={E.empty} description={E.emptyDesc} /> :
         <div ref={table} className={s.grid}>
           <div className={s.header} aria-hidden>
@@ -130,12 +125,12 @@ export function ParameterFields({ env, params, onChange, readOnly, error }: Para
                 <Select aria-label={E.cols.type} disabled={readOnly} value={kind} status={status("type")}
                   options={kinds.map(value => ({ value, label: E.types[value] }))}
                   onChange={v => void changeType(p, i, v)} />
-                <HStack gap={8}>
+                <Flex wrap align="center" gap={8}>
                   <ParameterValue env={env} param={p} label={E.cols.defaultValue} readOnly={readOnly}
                     value={p.defaultValue} onChange={value => replace(i, withDefault(p, value))} error={!!status("defaultValue")} />
                   {!readOnly && kind === "bool" && booleanValue(p.defaultValue) != null &&
-                    <LinkButton aria-label={P.clear} onClick={() => replace(i, withDefault(p))}>{C.clear}</LinkButton>}
-                </HStack>
+                    <Button type="link" aria-label={P.clear} onClick={() => replace(i, withDefault(p))}>{C.clear}</Button>}
+                </Flex>
                 <Input aria-label={E.cols.label} disabled={readOnly} status={status("label")}
                   value={p.label ?? ""} onChange={e => update({ label: e.target.value })} />
                 <Input aria-label={P.description} disabled={readOnly} status={status("description")}
@@ -154,6 +149,6 @@ export function ParameterFields({ env, params, onChange, readOnly, error }: Para
           })}
         </div>}
       {!readOnly && bulk && <BulkParameters params={params} onChange={onChange} close={() => setBulk(false)} />}
-    </VStack>
+    </Flex>
   );
 }

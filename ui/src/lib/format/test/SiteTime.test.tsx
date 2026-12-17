@@ -3,10 +3,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { authKeys } from "@/lib/auth";
 import { appQueryClient } from "@/lib/query";
-import { Time } from "@/components/Display/Display";
-import { UpdatedAt } from "@/components/Toolbar/Toolbar";
 import { calendarDay, executionBoundary, siteTimezone } from "../calendar";
 import { EMPTY, formatDate, formatRelative, formatTime, secondsBetween, timeHint } from "../index";
+import { Time, UpdatedAt } from "@/foundation";
 
 afterEach(() => { cleanup(); appQueryClient.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 

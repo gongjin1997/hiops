@@ -1,17 +1,10 @@
 // 发布详情（DESIGN.md 7.12，P7）：展示目标节点进度与不确定回执提示、实时事件日志，支持终止、重试与回滚。
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { Button, Select, Skeleton } from "antd";
+import { Button, Select, Skeleton, Tag, Flex } from "antd";
 import { msg } from "@/i18n";
-import { CardBody, CardHead, Pane, SplitCard } from "@/components/Card/Card";
-import { CopyText, Mono, Time } from "@/components/Display/Display";
-import { ObjectPanel } from "@/components/Info/Info";
-import { HStack, SectionTitle, VStack } from "@/components/Layout/Layout";
+import { usePageCrumbs } from "@/lib/page/meta";
 import { LogViewer } from "@/components/Log/LogViewer";
-import { ConfirmProvider, useConfirm } from "@/components/Overlay/Confirm";
-import { SegmentBar } from "@/components/Progress/Progress";
-import { EmptyState, ErrorState, ForbiddenState } from "@/components/States/States";
-import { StatusDot, Tag } from "@/components/Status/Status";
 import { usePermissions } from "@/lib/auth";
 import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useAction } from "@/lib/query/action";
@@ -24,8 +17,8 @@ import { merge, useProgress } from "../records/events";
 import L from "../catalog/messages.json";
 import { NodeProgress, TaskCard } from "../nodeSelection/Progress";
 import { eventsFor, nodeName } from "../nodeSelection/tasks";
-import styles from "../nodeSelection/nodes.module.css";
 import s from "../release.module.css";
+import { ConfirmProvider, CopyText, EmptyState, ErrorState, ForbiddenState, Mono, ObjectSummary, Panel, SectionTitle, SegmentBar, SplitPanel, StatusDot, Time, useConfirm } from "@/foundation";
 
 const R = msg.release.releases;
 const D = R.detailPage;
@@ -54,6 +47,7 @@ function Detail({ access, id }: { access: Access; id: string }) {
   const stream = useProgress(access, id, query.isSuccess);
   const [node, setNode] = useState("");
   const rel = query.data;
+  usePageCrumbs([rel && { label: rel.name }]);
 
   const alive = useRef(true);
   useLayoutEffect(() => {
@@ -84,10 +78,11 @@ function Detail({ access, id }: { access: Access; id: string }) {
 
   if (query.isLoading) {
     return (
-      <SplitCard>
-        <Pane width="side"><div className={s.pad}><Skeleton active /></div></Pane>
-        <Pane><div className={s.pad}><Skeleton active paragraph={{ rows: 8 }} /></div></Pane>
-      </SplitCard>
+      <SplitPanel
+        side={<div className={s.pad}><Skeleton active /></div>}
+      >
+        <div className={s.pad}><Skeleton active paragraph={{ rows: 8 }} /></div>
+      </SplitPanel>
     );
   }
   if (query.error || !rel) {
@@ -109,9 +104,9 @@ function Detail({ access, id }: { access: Access; id: string }) {
 
 
   return (
-    <SplitCard>
-      <Pane className={styles.scroll}>
-        <ObjectPanel
+    <SplitPanel
+      side={<>
+        <ObjectSummary
           name={rel.name}
           meta={<StatusDot tone={releaseStatusTone(rel.status)}>{ST[rel.status] ?? rel.status}</StatusDot>}
           facts={[
@@ -126,103 +121,98 @@ function Detail({ access, id }: { access: Access; id: string }) {
         <div className={s.pad}>
           <NodeProgress nodes={nodes} group={[rel.application, rel.environment].join(" · ")} active={active} choose={setNode} />
         </div>
-      </Pane>
-
-      <Pane>
-        <CardHead
-          title={rel.name}
-          line
-          extra={
-            <HStack>
-              {canExec && running && (
-                <Button
-                  danger
-                  loading={act.isPending}
-                  onClick={() =>
-                    void confirm({
-                      title: R.cancelTitle(rel.name),
-                      content: R.cancelBody,
-                      okText: R.cancel,
-                      danger: true,
-                      onOk: () => act.mutateAsync("cancel"),
-                    })
-                  }
-                >
-                  {R.cancel}
-                </Button>
-              )}
-              {canExec && (rel.status === "failed" || rel.status === "cancelled") && (
-                <Button
-                  type="primary"
-                  loading={act.isPending}
-                  onClick={() => {
-                    if (prod.isProd) {
-                      void confirm({
-                        title: R.prodRetryTitle(rel.name),
-                        content: R.prodRetryBody,
-                        okText: R.retry,
-                        ...prod.confirmProps,
-                        onOk: () => act.mutateAsync({ action: "retry", confirmEnvironment: prod.confirmEnvironment }),
-                      });
-                      return;
-                    }
-                    void act.mutateAsync("retry");
-                  }}
-                >
-                  {R.retry}
-                </Button>
-              )}
-              {canRollback && rel.status === "succeeded" && (
-                <Button
-                  danger
-                  loading={act.isPending}
-                  onClick={() =>
-                    void confirm({
-                      title: prod.isProd ? R.prodRollbackTitle(rel.name) : R.rollbackTitle(rel.name),
-                      content: prod.isProd ? R.prodRollbackBody : R.rollbackBody,
-                      okText: R.rollback,
-                      danger: true,
-                      ...prod.confirmProps,
-                      onOk: () => act.mutateAsync({ action: "rollback", confirmEnvironment: prod.confirmEnvironment }),
-                    })
-                  }
-                >
-                  {R.rollback}
-                </Button>
-              )}
-            </HStack>
-          }
-        />
-
-        <CardBody scroll>
-          <VStack gap={16}>
-            <SegmentBar
-              total={nodes.length}
-              parts={[
-                { tone: "success", label: ST.succeeded, count: okCount },
-                { tone: "processing", label: ST.running, count: runCount },
-                { tone: "error", label: ST.failed, count: failCount },
-                { tone: "neutral", label: ST.queued, count: waitCount },
-                { tone: "neutral", label: ST.cancelled, count: cancelled },
-              ]}
-            />
-            {active && <TaskCard task={active} clear={() => setNode("")} />}
-            <HStack justify="between">
-              <SectionTitle>{D.logsTitle}</SectionTitle>
-              <HStack>
-                {stream.status}
-                <Select aria-label={L.eventSource} value={node} onChange={setNode}
-                  options={[{ label: L.allNodes, value: "" }, ...nodes.map(n => ({ value: n.id, label: nodeName(n) }))]} />
-              </HStack>
-            </HStack>
-            {logLines.length === 0 ? (
-              <EmptyState title={D.noEvents} />
-            ) : (
-              <LogViewer key={node} lines={logLines} running={running} bordered filename={`release-${rel.id}.log`} ariaLabel={D.logsTitle} />
+      </>}
+    >
+      <Panel
+        variant="plain"
+        extra={
+          <Flex gap={8} wrap align="center">
+            {canExec && running && (
+              <Button
+                danger
+                loading={act.isPending}
+                onClick={() =>
+                  void confirm({
+                    title: R.cancelTitle(rel.name),
+                    content: R.cancelBody,
+                    okText: R.cancel,
+                    danger: true,
+                    onOk: () => act.mutateAsync("cancel"),
+                  })
+                }
+              >
+                {R.cancel}
+              </Button>
             )}
-          </VStack>
-        </CardBody>
-      </Pane>
-    </SplitCard>
+            {canExec && (rel.status === "failed" || rel.status === "cancelled") && (
+              <Button
+                type="primary"
+                loading={act.isPending}
+                onClick={() => {
+                  if (prod.isProd) {
+                    void confirm({
+                      title: R.prodRetryTitle(rel.name),
+                      content: R.prodRetryBody,
+                      okText: R.retry,
+                      ...prod.confirmProps,
+                      onOk: () => act.mutateAsync({ action: "retry", confirmEnvironment: prod.confirmEnvironment }),
+                    });
+                    return;
+                  }
+                  void act.mutateAsync("retry");
+                }}
+              >
+                {R.retry}
+              </Button>
+            )}
+            {canRollback && rel.status === "succeeded" && (
+              <Button
+                danger
+                loading={act.isPending}
+                onClick={() =>
+                  void confirm({
+                    title: prod.isProd ? R.prodRollbackTitle(rel.name) : R.rollbackTitle(rel.name),
+                    content: prod.isProd ? R.prodRollbackBody : R.rollbackBody,
+                    okText: R.rollback,
+                    danger: true,
+                    ...prod.confirmProps,
+                    onOk: () => act.mutateAsync({ action: "rollback", confirmEnvironment: prod.confirmEnvironment }),
+                  })
+                }
+              >
+                {R.rollback}
+              </Button>
+            )}
+          </Flex>
+        }
+      >
+        <Flex vertical gap={16}>
+          <SegmentBar
+            total={nodes.length}
+            parts={[
+              { tone: "success", label: ST.succeeded, count: okCount },
+              { tone: "processing", label: ST.running, count: runCount },
+              { tone: "error", label: ST.failed, count: failCount },
+              { tone: "neutral", label: ST.queued, count: waitCount },
+              { tone: "neutral", label: ST.cancelled, count: cancelled },
+            ]}
+          />
+          {active && <TaskCard task={active} clear={() => setNode("")} />}
+          <Flex gap={8} wrap align="center" justify="space-between">
+            <SectionTitle>{D.logsTitle}</SectionTitle>
+            <Flex gap={8} wrap align="center">
+              {stream.status}
+              <Select aria-label={L.eventSource} value={node} onChange={setNode}
+                options={[{ label: L.allNodes, value: "" }, ...nodes.map(n => ({ value: n.id, label: nodeName(n) }))]} />
+            </Flex>
+          </Flex>
+          {logLines.length === 0 ? (
+            <EmptyState title={D.noEvents} />
+          ) : (
+            <LogViewer key={node} lines={logLines} running={running} bordered filename={`release-${rel.id}.log`} ariaLabel={D.logsTitle} />
+          )}
+        </Flex>
+      </Panel>
+    </SplitPanel>
   );
 }

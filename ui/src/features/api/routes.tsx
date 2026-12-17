@@ -1,10 +1,10 @@
 // 接口管理分组路由（DESIGN.md 2.3、7.10）：/console/env/{env}/api/…
 import { Navigate, Route, Routes } from "react-router";
-import { NotFound, RequirePerm } from "@/components/Guard/Guard";
 import { ApiListPage } from "./pages/ApiListPage";
 import { ApiDetailPage } from "./pages/ApiDetailPage";
 import { RoutesPage } from "./pages/RoutesPage";
 import { CallsPage } from "./pages/CallsPage";
+import { NotFound, RequirePerm } from "@/foundation";
 
 const READ_RULE = ["gateway.rule:read"];
 const READ_CALL = ["gateway.call:read"];

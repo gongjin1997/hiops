@@ -1,14 +1,5 @@
 import { useState } from "react";
-import { Button, Segmented, Skeleton } from "antd";
-import { DataTable, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { CopyText, Mono, Person, Time } from "@/components/Display/Display";
-import { LinkButton } from "@/components/IconButton/IconButton";
-import { Descriptions } from "@/components/Info/Info";
-import { HStack, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { FormDrawer } from "@/components/Overlay/Forms";
-import { StatusDot, Tag } from "@/components/Status/Status";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
+import { Button, Segmented, Skeleton, Tag, Flex } from "antd";
 import { msg } from "@/i18n";
 import { useMe, useNavigation } from "@/lib/auth";
 import { useListState } from "@/lib/list";
@@ -18,6 +9,7 @@ import { acceptanceVersion } from "../util";
 import s from "../delivery.module.css";
 import { access, type Access } from "./model";
 import M from "./messages.json";
+import { type Column, CopyText, DataTable, DescriptionList, FormDrawer, Mono, Notice, PageLoading, Person, StatusDot, Time, TIME_WIDTH, Toolbar } from "@/foundation";
 
 const D = msg.delivery;
 const G = D.ledger;
@@ -28,7 +20,7 @@ export function Ledger({ env }: { env: string }) {
   const me = useMe();
   const nav = useNavigation(env);
   const session = !me.error && !nav.error && access(env, me.data, nav.data);
-  if (me.isLoading || nav.isLoading) return <Skeleton active />;
+  if (me.isLoading || nav.isLoading) return <PageLoading />;
   if (!session) return <Notice type="warning" action={<Button onClick={() => {
     void me.refetch();
     void nav.refetch();
@@ -65,16 +57,16 @@ function LedgerTable({ session }: { session: Access }) {
     {
       key: "proj",
       title: G.cols.project,
-      render: (_, r) => <LinkButton title={M.report} onClick={() => setSelected(r.id)}>
+      render: (_, r) => <Button type="link" title={M.report} onClick={() => setSelected(r.id)}>
         {r.projectName || r.projectId}
-      </LinkButton>,
+      </Button>,
     },
     ...(all ? [{ key: "env", title: G.cols.env, width: 120, render: (_: unknown, r: LedgerEntry) => <Mono>{r.envId}</Mono> }] : []),
     { key: "by", title: G.cols.acceptedBy, width: 112, render: (_, r) => <Person name={r.acceptedBy} /> },
-    { key: "at", title: G.cols.acceptedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.acceptedAt} /> },
-    { key: "dig", priority: 1, title: G.cols.report, width: 164, render: (_, r) => <CopyText value={r.reportDigest} /> },
+    { key: "at", title: G.cols.acceptedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.acceptedAt} /> },
+    { key: "dig", title: G.cols.report, width: 164, render: (_, r) => <CopyText value={r.reportDigest} /> },
     {
-      key: "sig", priority: 2,
+      key: "sig", 
       title: G.cols.signed,
       width: 140,
       render: (_, r) => (r.signedBy ? <StatusDot tone="success">{G.signedBy(r.signedBy)}</StatusDot> : <span className={s.muted}>{G.notSigned}</span>),
@@ -90,13 +82,13 @@ function LedgerTable({ session }: { session: Access }) {
       tools={session.platform && <Segmented aria-label={G.scope} size="small" value={all ? "all" : "env"}
         onChange={value => setGlobal(value === "all")}
         options={[{ value: "env", label: G.scopeEnv }, { value: "all", label: G.scopeAll }]} />} />
-    {query.error && !query.isFetching ? <VStack pad="content">
-      <Notice type={denied(query.error) ? "warning" : "error"} action={<HStack>
+    {query.error && !query.isFetching ? <Flex vertical gap={16} className="hi-pad">
+      <Notice type={denied(query.error) ? "warning" : "error"} action={<Flex gap={8} wrap align="center">
         {all && <Button onClick={() => setGlobal(false)}>{M.local}</Button>}
         {cursors.length > 0 && <Button onClick={() => move([])}>{M.first}</Button>}
         {(!cursorError || !cursors.length) && <Button onClick={refresh}>{msg.common.retry}</Button>}
-      </HStack>}>{denied(query.error) ? M.denied : cursorError ? M.invalidCursor : M.failed}</Notice>
-    </VStack> : <DataTable<LedgerEntry> columns={ledgerCols} data={page?.items} rowKey={r => r.id}
+      </Flex>}>{denied(query.error) ? M.denied : cursorError ? M.invalidCursor : M.failed}</Notice>
+    </Flex> : <DataTable<LedgerEntry> variant="bare" columns={ledgerCols} data={page?.items} rowKey={r => r.id}
       query={{ ...query, isLoading: !page, error: null }} empty={{ title: G.empty, description: M.emptyHint }}
       noMatch={list.filtered && { title: M.none, onClear: list.reset }}
       cursor={{
@@ -117,7 +109,7 @@ function LedgerReport({ session, all, row, close }: {
     {query.error && !query.isFetching ? <Notice type="warning"
       action={<Button onClick={() => void query.refetch()}>{msg.common.retry}</Button>}>
       {denied(query.error) ? M.reportDenied : M.reportFailed}
-    </Notice> : !report ? <Skeleton active /> : <Descriptions columns={2} items={[
+    </Notice> : !report ? <Skeleton active /> : <DescriptionList columns={2} items={[
       { label: G.cols.env, value: <Mono>{report.envId}</Mono> },
       { label: G.cols.project, value: row.projectName },
       { label: M.projectId, value: <CopyText value={report.projectId} /> },

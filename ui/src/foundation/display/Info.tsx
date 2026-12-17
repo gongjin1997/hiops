@@ -1,0 +1,168 @@
+// 信息展示（DESIGN.md 5.6）：描述列表、统计卡、辅助说明、阶段条、分段进度条。
+// 描述列表是组件库 Descriptions 的统一配置（标签在上、空值“—”、按宽度 4/3/2/1 列）；统计卡是 Card 加 Statistic。
+import type { ReactNode } from "react";
+import { Link } from "react-router";
+import { Card, Descriptions, Flex, Progress, Statistic, Typography, type DescriptionsProps } from "antd";
+import { ChevronRight } from "lucide-react";
+import { msg } from "@/i18n";
+import { EMPTY } from "@/lib/format";
+import type { Tone } from "@/lib/status";
+import { StatusDot } from "./Status";
+import s from "./info.module.css";
+
+const val = (v: ReactNode) => (v === null || v === undefined || v === "" ? EMPTY : v);
+
+export interface DescItem {
+  label: ReactNode;
+  value: ReactNode;
+  /** 占几列：all 占满一行 */
+  span?: 1 | 2 | "all";
+  key?: string;
+}
+
+export interface DescriptionListProps {
+  items: (DescItem | false | null | undefined)[];
+  /** 固定列数；不写则按宽度 4/3/2/1 列 */
+  columns?: number;
+  /** vertical：标签在值上方（默认）；horizontal：标签在左（侧栏的对象概要） */
+  layout?: "vertical" | "horizontal";
+  /** 分节标题和右侧操作 */
+  title?: ReactNode;
+  extra?: ReactNode;
+}
+
+/** 描述列表：组件库 Descriptions，空值显示“—”。 */
+export function DescriptionList({ items, columns, layout = "vertical", title, extra }: DescriptionListProps) {
+  const list = items.filter(Boolean) as DescItem[];
+  const antItems: DescriptionsProps["items"] = list.map((it, i) => ({
+    key: it.key ?? String(i),
+    label: it.label,
+    children: val(it.value),
+    span: it.span === "all" ? "filled" : it.span,
+  }));
+  return (
+    <Descriptions
+      className={layout === "horizontal" ? s.descHorizontal : s.desc}
+      items={antItems}
+      layout={layout}
+      colon={false}
+      size="small"
+      title={title}
+      extra={extra}
+      column={columns ?? (layout === "horizontal" ? 1 : { xs: 1, sm: 2, md: 2, lg: 3, xl: 4, xxl: 4 })}
+    />
+  );
+}
+
+/** 详情页侧栏顶部的对象摘要：名称（可换行）、一行状态和类型、几项关键属性（标签在左）。 */
+export function ObjectSummary({ name, meta, facts }: { name: ReactNode; meta?: ReactNode; facts?: { label: ReactNode; value: ReactNode }[] }) {
+  return (
+    <Flex vertical gap={8} className={s.object}>
+      <Typography.Title level={5} className={s.objectName}>{name}</Typography.Title>
+      {meta && <Flex wrap align="center" gap={8}>{meta}</Flex>}
+      {facts && facts.length > 0 && (
+        <Descriptions
+          className={s.objectFacts}
+          items={facts.map((f, i) => ({ key: String(i), label: f.label, children: val(f.value) }))}
+          column={1}
+          colon={false}
+          size="small"
+        />
+      )}
+    </Flex>
+  );
+}
+
+/** 辅助说明：12/20、辅助色（字段下的提示、列表项的第二行、单元格里的补充）。 */
+export function Hint({ children }: { children: ReactNode }) {
+  return <Typography.Text type="secondary" className={s.hint}>{children}</Typography.Text>;
+}
+
+/** 补充行里“变坏的方向”（错误色）与“变好的方向”（成功色）。 */
+export function Trend({ bad, children }: { bad?: boolean; children: ReactNode }) {
+  return <Typography.Text strong type={bad ? "danger" : "success"}>{children}</Typography.Text>;
+}
+
+/** 统计卡：整张卡是链接，跳到带筛选条件的列表；或者是本页的筛选开关（onClick + pressed）。
+ *  数字一律正文色，问题由补充行的文字和颜色来说。 */
+export function StatTile({ label, value, unit, sub, to, spark, onClick, pressed }: {
+  label: ReactNode; value: ReactNode; unit?: ReactNode; sub?: ReactNode; to?: string; spark?: ReactNode;
+  onClick?: () => void; pressed?: boolean;
+}) {
+  const body = (
+    <Card hoverable={!!to || !!onClick} className={[s.stat, pressed ? s.statOn : ""].join(" ")} styles={{ body: { padding: "16px 20px 16px 24px" } }}>
+      {to && <ChevronRight size={16} aria-hidden className={s.statGo} />}
+      <Statistic
+        title={label}
+        value={value as string | number}
+        formatter={typeof value === "number" || typeof value === "string" ? undefined : () => value}
+        suffix={unit}
+      />
+      {sub && <div className={s.statSub}>{sub}</div>}
+      {spark}
+    </Card>
+  );
+  if (to) return <Link to={to} className={s.statLink}>{body}</Link>;
+  if (onClick) return <button type="button" className={s.statButton} aria-pressed={!!pressed} onClick={onClick}>{body}</button>;
+  return body;
+}
+
+/** 一行统计卡：宽屏 4 列，窄屏 2 列。 */
+export function StatRow({ children }: { children: ReactNode }) {
+  return <div className={s.stats}>{children}</div>;
+}
+
+/**
+ * 阶段条：段数等于场景的一级阶段数（组件库 Progress 的分段样式）。已完成的段墨色，失败的段错误色，
+ * 全部完成且成功时全部成功色，未到的段浅底。done：已完成的阶段数；failed：停在第 done 段失败；allOk：全部完成且成功。
+ */
+export function StageBar({ total, done, failed, allOk, label }: { total: number; done: number; failed?: boolean; allOk?: boolean; label: string }) {
+  const steps = Math.max(1, total);
+  const colors = Array.from({ length: steps }, (_, i) => {
+    if (allOk) return "var(--hi-color-success-icon)";
+    if (i < done) return "var(--hi-color-primary)";
+    if (i === done && failed) return "var(--hi-color-error)";
+    return "var(--hi-color-fill-3)";
+  });
+  const current = Math.min(total, failed ? done + 1 : Math.max(1, done + (allOk ? 0 : 1)));
+  const filled = allOk ? steps : Math.min(steps, done + (failed ? 1 : 0));
+  return (
+    <Flex align="center" gap={8} className={s.stage} role="img" aria-label={msg.common.stageOf(current, total, label)}>
+      <Progress steps={steps} percent={(filled / steps) * 100} strokeColor={colors} showInfo={false} size={[14, 4]} aria-hidden />
+      <span>{label}</span>
+    </Flex>
+  );
+}
+
+export interface SegmentPart {
+  tone: Extract<Tone, "success" | "processing" | "warning" | "error" | "neutral">;
+  label: string;
+  count: number;
+}
+
+const SEG: Record<SegmentPart["tone"], string> = { success: s.segOk, processing: s.segRun, warning: s.segWarn, error: s.segErr, neutral: "" };
+
+/** 分段进度条：一批服务或主机的执行情况；成功、进行中、失败几段，等待的留底槽色；下方是图例（组件库没有多段进度条）。 */
+export function SegmentBar({ parts, total, legend = true }: { parts: SegmentPart[]; total?: number; legend?: boolean }) {
+  const sum = total ?? parts.reduce((a, p) => a + p.count, 0);
+  const summary = parts.map((p) => `${p.label} ${p.count}`).join(msg.common.listSep);
+  return (
+    <div className={s.segWrap}>
+      <div className={s.seg} role="img" aria-label={summary}>
+        {parts.filter((p) => p.tone !== "neutral" && p.count > 0).map((p) => (
+          <i key={p.label} className={SEG[p.tone]} style={{ width: `${sum ? (p.count / sum) * 100 : 0}%` }} />
+        ))}
+      </div>
+      {legend && (
+        <Flex wrap gap="8px 20px" className={s.legend}>
+          {parts.map((p) => (
+            <StatusDot key={p.label} tone={p.tone}>
+              {p.label}
+              <b>{p.count}</b>
+            </StatusDot>
+          ))}
+        </Flex>
+      )}
+    </div>
+  );
+}

@@ -3,11 +3,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import { booleanValue, previewParameters, stackValues } from "../parameters";
 import { Component } from "../routes";
+import { ConfirmProvider } from "@/foundation";
 
 const origin = { id: "c", name: "旧组件", revision: 3, code: "c-1" };
 const step = { type: "startStep", key: "a", name: "入口", config: { retained: false }, sourceComponent: origin };

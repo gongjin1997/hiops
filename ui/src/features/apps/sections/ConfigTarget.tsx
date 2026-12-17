@@ -1,15 +1,12 @@
 import { useEffect, useState } from "react";
-import { Button, Input } from "antd";
+import { Button, Input, Flex } from "antd";
 import { Link } from "react-router";
-import { Field, HStack, Sub, VStack } from "@/components/Layout/Layout";
-import { LinkButton } from "@/components/IconButton/IconButton";
-import { FormModal } from "@/components/Overlay/Forms";
-import { Notice } from "@/components/Notice/Notice";
 import { msg } from "@/i18n";
 import { envHref } from "@/lib/env";
 import { accessDenied, eligible, safeLabel, typeName, problem, sameTarget, useConfigOptions, type ConfigRow, type Label, type Item } from "../configUpdates";
 import M from "../configMessages.json";
 import s from "./configUpdates.module.css";
+import { Field, FormModal, Hint, Notice, OptionCards } from "@/foundation";
 
 const C = msg.common;
 type Props = { env: string; scope: string; old?: ConfigRow; deny?: (message: string) => void; onChoose: (item: Item) => void; close: () => void };
@@ -47,29 +44,31 @@ export function ConfigTarget({ env, scope, old, deny, onChoose, close }: Props) 
     return <Field label={isLabel ? M.label : M.item} required>
       <Input allowClear aria-label={placeholder} placeholder={placeholder} maxLength={256} value={value}
         onChange={e => update(e.target.value)} />
-      {list.isError ? <Notice type="error" action={<LinkButton onClick={() => void list.refetch()}>{C.retry}</LinkButton>}>
+      {list.isError ? <Notice type="error" action={<Button type="link" onClick={() => void list.refetch()}>{C.retry}</Button>}>
         {problem(list.error)}
-      </Notice> : list.isLoading ? <Sub>{C.loading}</Sub> : <VStack gap={4} className={s.options}>
-        {!choices.size && <Sub>{value ? C.noMatch : isLabel ? M.emptyLabels : M.empty}{" "}
-          {value ? <LinkButton onClick={() => update("")}>{M.clearFilter}</LinkButton> :
-            <Link target="_blank" rel="noopener" to={envHref(env, "config/items")}>{M.manage}</Link>}</Sub>}
-        {[...choices.values()].map(entry => {
-          const item = !isLabel && "labelId" in entry ? entry as Item : undefined;
-          const disabled = isLabel ? !safeLabel(entry) : !item || !eligible(item, current?.id) || item.labelName !== current?.name;
-          const selectedId = isLabel ? current?.id : selected;
-          return <button key={entry.id} type="button" aria-pressed={selectedId === entry.id}
-            className={s.option} disabled={disabled || busy} onClick={() => {
-              setConfirm(false);
-              setTried(false);
-              if (isLabel) { if (current?.id !== entry.id) { setLabel(entry); search(""); } }
-              else setSelected(entry.id);
-            }}>
-            {entry.name || C.empty}
-            {disabled ? <Sub>{M.invalidChoice}</Sub> : item && <Sub>{item.key} · {typeName(item.type)}</Sub>}
-          </button>;
-        })}
+      </Notice> : list.isLoading ? <Hint>{C.loading}</Hint> : <Flex vertical gap={4} className={s.options}>
+        {!choices.size && <Hint>{value ? C.noMatch : isLabel ? M.emptyLabels : M.empty}{" "}
+          {value ? <Button type="link" onClick={() => update("")}>{M.clearFilter}</Button> :
+            <Link target="_blank" rel="noopener" to={envHref(env, "config/items")}>{M.manage}</Link>}</Hint>}
+        {!!choices.size && <OptionCards columns={1} label={isLabel ? M.label : M.item} value={isLabel ? current?.id : selected}
+          onChange={id => {
+            const entry = choices.get(id);
+            if (!entry) return;
+            setConfirm(false);
+            setTried(false);
+            if (isLabel) { if (current?.id !== entry.id) { setLabel(entry); search(""); } }
+            else setSelected(entry.id);
+          }}
+          options={[...choices.values()].map(entry => {
+            const item = !isLabel && "labelId" in entry ? entry as Item : undefined;
+            const disabled = isLabel ? !safeLabel(entry) : !item || !eligible(item, current?.id) || item.labelName !== current?.name;
+            return {
+              value: entry.id, title: entry.name || C.empty, disabled: disabled || busy,
+              description: disabled ? M.invalidChoice : item && <>{item.key} · {typeName(item.type)}</>,
+            };
+          })} />}
         {list.hasNextPage && <Button loading={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>{M.more}</Button>}
-      </VStack>}
+      </Flex>}
     </Field>;
   };
   const submit = () => {
@@ -77,16 +76,16 @@ export function ConfigTarget({ env, scope, old, deny, onChoose, close }: Props) 
     if (changed && !confirm) { setConfirm(true); return; }
     onChoose(target);
   };
-  return <FormModal open width={720} title={M.select} onClose={close} onSubmit={submit}
+  return <FormModal open width={800} title={M.select} onClose={close} onSubmit={submit}
     submitText={confirm ? M.replace : M.apply} error={tried && !valid ? M.noChoice : undefined}>
-    <VStack>
-      <Sub>{M.unsupported}</Sub>
+    <Flex vertical gap={16}>
+      <Hint>{M.unsupported}</Hint>
       <div className={s.columns}>
         {options(true)}
-        {current && !labels.isError ? options(false) : <Sub>{M.noChoice}</Sub>}
+        {current && !labels.isError ? options(false) : <Hint>{M.noChoice}</Hint>}
       </div>
-      {valid && <HStack><span>{current.name}</span><span>{target.name}</span><Sub>{target.key} · {typeName(target.type)}</Sub></HStack>}
-      {confirm ? <Notice type="warning">{M.clear}</Notice> : old && <Sub>{M.unchanged}</Sub>}
-    </VStack>
+      {valid && <Flex gap={8} wrap align="center"><span>{current.name}</span><span>{target.name}</span><Hint>{target.key} · {typeName(target.type)}</Hint></Flex>}
+      {confirm ? <Notice type="warning">{M.clear}</Notice> : old && <Hint>{M.unchanged}</Hint>}
+    </Flex>
   </FormModal>;
 }

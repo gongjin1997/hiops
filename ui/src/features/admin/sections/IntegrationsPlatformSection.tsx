@@ -3,13 +3,6 @@ import { useEffect, useState } from "react";
 import { Button, Form, Input, InputNumber, Select, Switch } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
-import { Mono } from "@/components/Display/Display";
-import { Notice } from "@/components/Notice/Notice";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { FormActions, FormDrawer } from "@/components/Overlay/Forms";
-import { StatusDot } from "@/components/Status/Status";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { usePermissions } from "@/lib/auth";
 import { errorText, useAction } from "@/lib/query/action";
 import {
@@ -23,6 +16,7 @@ import {
 } from "../api";
 import { parseLineList } from "../util";
 import s from "../admin.module.css";
+import { DataTable, FormActions, FormDrawer, Mono, Notice, RowActions, SectionTitle, StatusDot, useConfirm, type Column } from "@/foundation";
 
 const I = msg.admin.integrations;
 const C = msg.admin.common;
@@ -50,7 +44,7 @@ export function IntegrationsSaltSection() {
   return (
     <div className={s.section}>
       <div className={s.formCard}>
-        <h3 className={s.sectionTitle}>{I.salt.title}</h3>
+        <SectionTitle>{I.salt.title}</SectionTitle>
         <Notice type="info">{I.salt.desc}</Notice>
         {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
         <Form layout="vertical" disabled={!canWrite}>
@@ -141,23 +135,20 @@ export function IntegrationsUpstreamsSection() {
 
   return (
     <>
-      <Toolbar
-        updatedAt={list.dataUpdatedAt || undefined}
-        onRefresh={() => void list.refetch()}
-        refreshing={list.isFetching}
-        actions={
-          canWrite && (
+      <DataTable<UpstreamDefaultItem>
+        id="admin.platformUpstreams"
+        toolbar={{
+          updatedAt: list.dataUpdatedAt || undefined,
+          onRefresh: () => void list.refetch(),
+          refreshing: list.isFetching,
+          actions: canWrite && (
             <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setDrawer({ open: true, editing: null })}>
               {I.upstreams.add}
             </Button>
-          )
-        }
-      />
-      <div className={s.noticePad}>
-        <Notice type="info">{I.upstreams.desc}</Notice>
-      </div>
-      <DataTable<UpstreamDefaultItem>
-        inset
+          ),
+        }}
+        notice={<Notice type="info">{I.upstreams.desc}</Notice>}
+        variant="inset"
         noFoot
         rowKey={(r) => r.alias}
         columns={columns}
@@ -255,7 +246,7 @@ export function IntegrationsSSOSection() {
 
   return (
     <div className={s.section}>
-      <h3 className={s.sectionTitle}>{I.sso.title}</h3>
+      <SectionTitle>{I.sso.title}</SectionTitle>
       <Notice type="info">{I.sso.desc}</Notice>
       <OIDCForm item={oidc} canWrite={canWrite} />
       <div className={s.divider} />
@@ -326,7 +317,7 @@ function OIDCForm({ item, canWrite }: { item?: SSOProviderView; canWrite: boolea
 
   return (
     <div className={s.formCard}>
-      <h4 className={s.sectionTitle}>{I.sso.oidc}</h4>
+      <SectionTitle>{I.sso.oidc}</SectionTitle>
       <Form form={form} layout="vertical" disabled={!canWrite} onFinish={(v) => save.mutate(v)}>
         {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
         <Form.Item name="enabled" label={I.sso.enabled} valuePropName="checked">
@@ -430,7 +421,7 @@ function LDAPForm({ item, canWrite }: { item?: SSOProviderView; canWrite: boolea
 
   return (
     <div className={s.formCard}>
-      <h4 className={s.sectionTitle}>{I.sso.ldap}</h4>
+      <SectionTitle>{I.sso.ldap}</SectionTitle>
       <Form form={form} layout="vertical" disabled={!canWrite} onFinish={(v) => save.mutate(v)}>
         {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
         <Form.Item name="enabled" label={I.sso.enabled} valuePropName="checked">

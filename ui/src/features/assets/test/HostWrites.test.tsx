@@ -3,12 +3,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { App, ConfigProvider } from "antd";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { envKeys } from "@/lib/env";
 import { authKeys } from "@/lib/auth";
 import { msg } from "@/i18n";
 import { Component } from "../routes";
 import M from "../hostMessages.json";
+import { ConfirmProvider } from "@/foundation";
 
 const H = msg.assets.hosts;
 const U = msg.assets.hostDetail.usage;

@@ -1,20 +1,13 @@
 // 调用记录（DESIGN.md 7.10，P1）：按时间倒序分页列出对外接口与试调请求；敏感字段已脱敏，只读详情抽屉查看响应摘要。
 import { useMemo, useState } from "react";
 import { msg } from "@/i18n";
-import { PageCard } from "@/components/Card/Card";
 import { CodeViewer } from "@/components/Code/Code";
-import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { Mono, Time } from "@/components/Display/Display";
-import { Descriptions } from "@/components/Info/Info";
-import { SectionTitle, VStack } from "@/components/Layout/Layout";
-import { FormDrawer } from "@/components/Overlay/Forms";
-import { StatusDot, Tag } from "@/components/Status/Status";
-import { TimeRangeFilter } from "@/components/Toolbar/TimeRange";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
 import type { Tone } from "@/lib/status";
 import { useGatewayCalls, useGatewayRules, type GatewayCall } from "../api";
+import { DataTable, DescriptionList, FormDrawer, Mono, RowActions, SectionTitle, StatusDot, Time, TIME_WIDTH, type Column } from "@/foundation";
+import { Flex, Tag } from "antd";
 
 const A = msg.api;
 const C = A.calls;
@@ -45,10 +38,10 @@ export function CallsPage() {
   const ruleNameMap = useMemo(() => new Map(ruleOptions.map((o) => [o.value, o.label])), [ruleOptions]);
 
   const columns: Column<GatewayCall>[] = [
-    { key: "time", title: C.cols.time, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.createdAt} /> },
+    { key: "time", title: C.cols.time, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },
     { key: "rule", title: C.cols.rule, render: (_, r) => r.name || ruleNameMap.get(r.ruleId) || msg.common.empty },
     { key: "caller", title: C.cols.caller, render: (_, r) => <Mono>{r.appId || r.callerId || msg.common.empty}</Mono> },
-    { key: "method", title: C.cols.method, width: 88, render: (_, r) => <Tag outline><Mono>{r.method}</Mono></Tag> },
+    { key: "method", title: C.cols.method, width: 88, render: (_, r) => <Tag variant="outlined"><Mono>{r.method}</Mono></Tag> },
     { key: "status", title: C.cols.status, width: 96, render: (_, r) => (r.status !== undefined ? <Mono>{r.status}</Mono> : msg.common.empty) },
     { key: "elapsed", title: C.cols.elapsed, width: 100, render: (_, r) => (r.elapsedMs !== undefined ? C.ms(r.elapsedMs) : msg.common.empty) },
     {
@@ -61,33 +54,9 @@ export function CallsPage() {
   ];
 
   return (
-    <PageCard>
-      <Toolbar
-        search={{ value: list.q, onChange: list.setQ, placeholder: C.search }}
-        filters={[
-          { key: "ruleId", label: C.rule, value: list.filters.ruleId, onChange: (v) => list.setFilter("ruleId", v), options: ruleOptions, showSearch: true },
-          {
-            key: "outcome",
-            label: C.outcome,
-            value: list.filters.outcome,
-            onChange: (v) => list.setFilter("outcome", v),
-            options: Object.entries(C.outcomes).map(([value, label]) => ({ value, label })),
-          },
-        ]}
-        filtered={list.filtered}
-        onReset={list.reset}
-        updatedAt={calls.dataUpdatedAt}
-        onRefresh={() => void calls.refetch()}
-        refreshing={calls.isFetching}
-      >
-        <TimeRangeFilter
-          range={list.filters.range}
-          from={list.filters.from}
-          to={list.filters.to}
-          onChange={(v) => { list.setFilter("range", v.range); list.setFilter("from", v.from); list.setFilter("to", v.to); }}
-        />
-      </Toolbar>
+    <>
       <DataTable<GatewayCall>
+        id="api.calls"
         columns={columns}
         rowKey={(r) => r.id}
         data={calls.data?.items}
@@ -99,11 +68,29 @@ export function CallsPage() {
         empty={{ title: C.emptyTitle, description: C.emptyDesc }}
         noMatch={list.filtered && { title: C.noMatch, onClear: list.reset }}
         ariaLabel={msg.shell.nav["api.calls"]}
+        toolbar={{
+          search: { value: list.q, onChange: list.setQ, placeholder: C.search },
+          filters: [
+            { key: "ruleId", label: C.rule, value: list.filters.ruleId, onChange: (v) => list.setFilter("ruleId", v), options: ruleOptions, showSearch: true },
+            {
+              key: "outcome",
+              label: C.outcome,
+              value: list.filters.outcome,
+              onChange: (v) => list.setFilter("outcome", v),
+              options: Object.entries(C.outcomes).map(([value, label]) => ({ value, label })),
+            },
+          ],
+          filtered: list.filtered,
+          onReset: list.reset,
+          updatedAt: calls.dataUpdatedAt,
+          onRefresh: () => void calls.refetch(),
+          refreshing: calls.isFetching,
+        }}
       />
       <FormDrawer open={!!open} title={C.drawerTitle} onClose={() => setOpen(null)} onSubmit={() => setOpen(null)} readOnly>
         {open && (
-          <VStack gap={24}>
-            <Descriptions
+          <Flex vertical gap={24}>
+            <DescriptionList
               columns={2}
               items={[
                 { label: C.cols.time, value: <Time value={open.createdAt} /> },
@@ -119,20 +106,20 @@ export function CallsPage() {
               ]}
             />
             {open.limitUnit && (
-              <Descriptions
+              <DescriptionList
                 columns={2}
                 items={[
                   { label: C.limitInfo, value: `${open.limitUnit}: ${open.observedLimit ?? 0} / ${open.configuredLimit ?? 0}` },
                 ]}
               />
             )}
-            <VStack gap={12}>
+            <Flex vertical gap={12}>
               <SectionTitle>{C.responseInfo}</SectionTitle>
               <CodeViewer value={open.responseInfo || msg.common.empty} language="text" ariaLabel={C.responseInfo} minHeight={140} />
-            </VStack>
-          </VStack>
+            </Flex>
+          </Flex>
         )}
       </FormDrawer>
-    </PageCard>
+    </>
   );
 }

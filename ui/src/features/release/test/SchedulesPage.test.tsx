@@ -5,11 +5,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import zhCN from "antd/locale/zh_CN";
 import { createMemoryRouter, RouterProvider } from "react-router";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import { Component } from "../routes";
 import type { ScheduleInput, ScheduleRecord } from "../api";
+import { ConfirmProvider } from "@/foundation";
 
 const base = "/api/v1/environments/lab/schedules";
 const all = ["flow.workflow:read", "flow.workflow:execute", "flow.schedule:write"];

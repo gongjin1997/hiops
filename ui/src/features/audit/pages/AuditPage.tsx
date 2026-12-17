@@ -1,29 +1,19 @@
 // 环境审计日志（DESIGN.md 7.10、7.16，P1）：环境内全部业务写操作审计，游标翻页、只读、敏感字段服务端脱敏、展示签名校验状态。
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
-import { Button, Skeleton } from "antd";
+import { Button, Flex } from "antd";
 import { useMe, useNavigation } from "@/lib/auth";
 import { isApiError } from "@/lib/request/errors";
-import { ForbiddenState } from "@/components/States/States";
 import { MoreFilters } from "../MoreFilters";
 import { ExportButton } from "../ExportButton";
 import L from "../messages.json";
 import { msg } from "@/i18n";
-import { PageCard } from "@/components/Card/Card";
 import { CodeViewer } from "@/components/Code/Code";
-import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { CopyText, Mono, Person, Time } from "@/components/Display/Display";
-import { Descriptions } from "@/components/Info/Info";
-import { SectionTitle, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { FormDrawer } from "@/components/Overlay/Forms";
-import { StatusDot, StatusTag } from "@/components/Status/Status";
-import { rangeToQuery, TimeRangeFilter } from "@/components/Toolbar/TimeRange";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { useRequiredEnvId } from "@/lib/env";
 import { useCursorPager, useListState } from "@/lib/list";
 import type { Tone } from "@/lib/status";
 import { identity, useEnvAuditLogs, type EnvAuditEntry, type Scope } from "../api";
+import { type Column, CopyText, DataTable, DescriptionList, ForbiddenState, FormDrawer, Mono, Notice, PageLoading, Person, rangeToQuery, RowActions, SectionTitle, StatusDot, StatusTag, Time, TIME_WIDTH, TimeRangeFilter } from "@/foundation";
 
 const T = msg.audit;
 
@@ -35,7 +25,7 @@ export function AuditPage() {
   const me = useMe();
   const nav = useNavigation(env);
   const actor = identity(env, me.data, nav.data);
-  if (me.isFetching || nav.isFetching) return <Skeleton active />;
+  if (me.isFetching || nav.isFetching) return <PageLoading />;
   if (!actor || me.error || nav.error) return <ForbiddenState description={L.denied} />;
   return <AuditScope scope={{ env, actor }} key={actor} />;
 }
@@ -114,36 +104,40 @@ function Results({ list, scope, generation, reload, revoke }: Props) {
   const refresh = () => { change({}); reload(); };
   if (denied) return <ForbiddenState description={L.denied} />;
   return (
-    <PageCard>
-      <Toolbar
-        search={{ value: list.q, onChange: q => change({ q: q.trim() }), placeholder: T.search }}
-        filters={[{
-          key: "outcome",
-          label: T.outcome,
-          value: list.filters.outcome,
-          onChange: outcome => change({ outcome }),
-          options: Object.entries(T.outcomes).map(([value, label]) => ({ value, label })),
-        }]}
-        moreFilters={<MoreFilters values={fields} change={change} />}
-        actions={<ExportButton key={list.before} scope={scope} query={query} revoke={revoke}
-          disabled={!data?.items.length || !!incomplete} />}
-        filtered={list.filtered}
-        onReset={list.reset}
-        updatedAt={logs.dataUpdatedAt}
-        onRefresh={refresh}
-        refreshing={logs.isFetching}
-      >
-        <TimeRangeFilter
-          allowAll
-          range={relative ? range : "custom"}
-          from={list.filters.from}
-          to={list.filters.to}
-          onChange={v => change({ range: v.range, from: v.from, to: v.to })}
-        />
-      </Toolbar>
-      {incomplete && <Notice type="warning">{L.legacy}</Notice>}
-      {logs.error && list.before && <Button onClick={refresh}>{L.firstPage}</Button>}
+    <>
       <DataTable<EnvAuditEntry>
+        id="audit.logs"
+        toolbar={{
+          search: { value: list.q, onChange: q => change({ q: q.trim() }), placeholder: T.search },
+          filters: [{
+            key: "outcome",
+            label: T.outcome,
+            value: list.filters.outcome,
+            onChange: outcome => change({ outcome }),
+            options: Object.entries(T.outcomes).map(([value, label]) => ({ value, label })),
+          }],
+          moreFilters: <MoreFilters values={fields} change={change} />,
+          actions: <ExportButton key={list.before} scope={scope} query={query} revoke={revoke}
+            disabled={!data?.items.length || !!incomplete} />,
+          filtered: list.filtered,
+          onReset: list.reset,
+          updatedAt: logs.dataUpdatedAt,
+          onRefresh: refresh,
+          refreshing: logs.isFetching,
+          children: <TimeRangeFilter
+            allowAll
+            range={relative ? range : "custom"}
+            from={list.filters.from}
+            to={list.filters.to}
+            onChange={v => change({ range: v.range, from: v.from, to: v.to })}
+          />,
+        }}
+        notice={
+          <>
+            {incomplete && <Notice type="warning">{L.legacy}</Notice>}
+            {logs.error && list.before && <Button onClick={refresh}>{L.firstPage}</Button>}
+          </>
+        }
         columns={columns}
         rowKey={(r) => String(r.id)}
         data={data?.items}
@@ -155,8 +149,8 @@ function Results({ list, scope, generation, reload, revoke }: Props) {
       />
       <FormDrawer open={!!open} title={open ? T.drawerTitle(open.action) : ""} onClose={() => setDetail(undefined)} onSubmit={() => setDetail(undefined)} readOnly>
         {open && (
-          <VStack gap={24}>
-            <Descriptions
+          <Flex vertical gap={24}>
+            <DescriptionList
               columns={2}
               items={[
                 { label: T.cols.time, value: <Time value={open.occurredAt} /> },
@@ -169,14 +163,14 @@ function Results({ list, scope, generation, reload, revoke }: Props) {
                 { label: T.sign, value: <StatusTag tone={signTone(open.verificationStatus)}>{T.signStatus[open.verificationStatus] ?? open.verificationStatus}</StatusTag> },
               ]}
             />
-            <VStack gap={12}>
+            <Flex vertical gap={12}>
               <SectionTitle>{T.data}</SectionTitle>
               <Notice type="info">{T.redactedNote}</Notice>
               <CodeViewer value={JSON.stringify(open.detail ?? {}, null, 2)} language="json" ariaLabel={T.data} minHeight={160} />
-            </VStack>
-          </VStack>
+            </Flex>
+          </Flex>
         )}
       </FormDrawer>
-    </PageCard>
+    </>
   );
 }

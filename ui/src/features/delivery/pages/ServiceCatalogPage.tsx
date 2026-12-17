@@ -2,18 +2,8 @@
 // 左栏是侧栏列表（版本下拉 + 搜索 + 按层级分组）；没有版本或服务时只在右栏放一个空态，带下一步。
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
-import { App as AntdApp, Button, Select, Tooltip } from "antd";
+import { App as AntdApp, Button, Select, Tooltip, Tag, Flex } from "antd";
 import { msg } from "@/i18n";
-import { CardBody, CardHead, Pane, SplitCard } from "@/components/Card/Card";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
-import { CopyText, Mono, Time } from "@/components/Display/Display";
-import { Descriptions } from "@/components/Info/Info";
-import { HStack, VStack } from "@/components/Layout/Layout";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { EmptyState } from "@/components/States/States";
-import { StatusDot, StatusTag, Tag } from "@/components/Status/Status";
-import { LocalTabs } from "@/components/Tabs/Tabs";
-import { SideList, type SideGroup } from "@/components/SideList/SideList";
 import { useManifestCluster } from "@/lib/env/manifestCluster";
 import { usePermissions } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
@@ -34,6 +24,7 @@ import {
 } from "../api";
 import { checkStatusTone, tierOrder } from "../util";
 import s from "../delivery.module.css";
+import { CopyText, DataTable, DescriptionList, EmptyState, Mono, Panel, RowActions, SideList, SplitPanel, StatusDot, StatusTag, Time, useConfirm, type Column, type SideGroup } from "@/foundation";
 
 const C = msg.delivery.catalog;
 const V = msg.delivery.versions;
@@ -135,18 +126,18 @@ export function ServiceCatalogPage() {
       title: C.instanceCols.source,
       width: 170,
       render: (_, r) => (
-        <HStack gap={8}>
+        <Flex wrap align="center" gap={8}>
           <StatusDot tone={r.sourceStatus === "verified" ? "success" : "warning"}>{C.source[r.sourceStatus] ?? r.sourceStatus}</StatusDot>
           {(r.externalChanges ?? 0) > 0 && (
             <Tooltip
               title={
-                <VStack gap={4}>
+                <Flex vertical gap={4}>
                   {(r.recentExternalEvents ?? []).slice(0, 3).map((ev) => (
                     <span key={ev.id}>
                       {C.externalEventLine(C.externalSource[ev.sourceKind] ?? ev.sourceKind, formatTime(ev.at), ev.actor || msg.common.empty)}
                     </span>
                   ))}
-                </VStack>
+                </Flex>
               }
             >
               <span>
@@ -154,7 +145,7 @@ export function ServiceCatalogPage() {
               </span>
             </Tooltip>
           )}
-        </HStack>
+        </Flex>
       ),
     },
     {
@@ -195,107 +186,105 @@ export function ServiceCatalogPage() {
   ];
 
   return (
-    <SplitCard>
-      <Pane width="side">
-        <SideList
-          label={C.listLabel}
-          head={
-            <Select
-              placeholder={C.version}
-              aria-label={C.version}
-              value={activeVersionId || undefined}
-              onChange={(v) => { setSelectedVersionId(v); setSelectedService(""); }}
-              options={(versions.data ?? []).map((v) => ({ value: v.id, label: `${v.product} · ${v.version}` }))}
-              notFoundContent={C.noVersionShort}
+    <SplitPanel
+      side={<SideList
+        label={C.listLabel}
+        head={
+          <Select
+            placeholder={C.version}
+            aria-label={C.version}
+            value={activeVersionId || undefined}
+            onChange={(v) => { setSelectedVersionId(v); setSelectedService(""); }}
+            options={(versions.data ?? []).map((v) => ({ value: v.id, label: `${v.product} · ${v.version}` }))}
+            notFoundContent={C.noVersionShort}
+          />
+        }
+        search={{ value: q, onChange: setQ, placeholder: C.search }}
+        groups={tierGroups}
+        selected={activeSpec?.name}
+        onSelect={setSelectedService}
+        empty={!activeVersionId ? C.noVersionShort : q ? C.noMatch : C.empty}
+      />}
+    >
+      {!activeSpec ? (
+        <div className={s.pad}>
+          {!activeVersionId ? (
+            <EmptyState
+              title={C.noVersionShort}
+              description={C.noVersion}
+              action={<Button type="primary" onClick={() => navigate(envHref(env, "delivery/versions"))}>{C.goVersions}</Button>}
             />
-          }
-          search={{ value: q, onChange: setQ, placeholder: C.search }}
-          groups={tierGroups}
-          selected={activeSpec?.name}
-          onSelect={setSelectedService}
-          empty={!activeVersionId ? C.noVersionShort : q ? C.noMatch : C.empty}
-        />
-      </Pane>
-
-      <Pane>
-        {!activeSpec ? (
-          <div className={s.pad}>
-            {!activeVersionId ? (
-              <EmptyState
-                title={C.noVersionShort}
-                description={C.noVersion}
-                action={<Button type="primary" onClick={() => navigate(envHref(env, "delivery/versions"))}>{C.goVersions}</Button>}
-              />
-            ) : (
-              <EmptyState title={q ? C.noMatch : C.empty} description={q ? undefined : C.emptyDesc} />
+          ) : (
+            <EmptyState title={q ? C.noMatch : C.empty} description={q ? undefined : C.emptyDesc} />
+          )}
+        </div>
+      ) : (
+        <Panel
+          variant="plain"
+          title={activeSpec.name}
+          subtitle={activeSpec.app}
+          tabs={{
+            active: detailTab,
+            onChange: setDetailTab,
+            items: [
+              { key: "basic", label: C.tabs.basic },
+              { key: "checks", label: C.tabs.checks, count: activeSpec.checks?.length },
+              { key: "instances", label: C.tabs.instances, count: svcInstances.length },
+            ],
+          }}
+        >
+            {detailTab === "basic" && (
+              <Flex vertical gap={16}>
+                <DescriptionList
+                  items={[
+                    { label: C.facts.name, value: activeSpec.name },
+                    { label: C.facts.app, value: <Mono>{activeSpec.app}</Mono> },
+                    { label: C.facts.tier, value: <Tag>{activeSpec.tier}</Tag> },
+                    ...(activeSpec.deployMode !== "container" || showContainer ? [{ label: C.facts.mode, value: V.mode[activeSpec.deployMode] ?? activeSpec.deployMode }] : []),
+                    { label: C.facts.template, value: activeSpec.templateRef ? <Mono>{activeSpec.templateRef}</Mono> : msg.common.empty },
+                    { label: C.facts.replicas, value: String(activeSpec.defaultReplicas) },
+                    { label: C.facts.timeout, value: C.seconds(activeSpec.deployTimeoutSeconds) },
+                    { label: C.cols.depends, value: (activeSpec.dependsOn ?? []).join(", ") || msg.common.empty },
+                  ]}
+                />
+              </Flex>
             )}
-          </div>
-        ) : (
-          <>
-            <CardHead title={activeSpec.name} sub={activeSpec.app} line />
-            <LocalTabs
-              label={C.tabs.basic}
-              active={detailTab}
-              onChange={setDetailTab}
-              items={[
-                { key: "basic", label: C.tabs.basic },
-                { key: "checks", label: C.tabs.checks, count: activeSpec.checks?.length },
-                { key: "instances", label: C.tabs.instances, count: svcInstances.length },
-              ]}
-            />
-            <CardBody scroll>
-              {detailTab === "basic" && (
-                <VStack gap={16}>
-                  <Descriptions
-                    items={[
-                      { label: C.facts.name, value: activeSpec.name },
-                      { label: C.facts.app, value: <Mono>{activeSpec.app}</Mono> },
-                      { label: C.facts.tier, value: <Tag>{activeSpec.tier}</Tag> },
-                      ...(activeSpec.deployMode !== "container" || showContainer ? [{ label: C.facts.mode, value: V.mode[activeSpec.deployMode] ?? activeSpec.deployMode }] : []),
-                      { label: C.facts.template, value: activeSpec.templateRef ? <Mono>{activeSpec.templateRef}</Mono> : msg.common.empty },
-                      { label: C.facts.replicas, value: String(activeSpec.defaultReplicas) },
-                      { label: C.facts.timeout, value: C.seconds(activeSpec.deployTimeoutSeconds) },
-                      { label: C.cols.depends, value: (activeSpec.dependsOn ?? []).join(", ") || msg.common.empty },
-                    ]}
-                  />
-                </VStack>
-              )}
-              {detailTab === "checks" && (
-                <DataTable<CheckSpec>
-                  columns={checkCols}
-                  data={activeSpec.checks ?? []}
-                  rowKey={(r) => `${r.kind}:${r.name}`}
-                  query={version}
-                  empty={{ title: C.checksEmpty }}
-                />
-              )}
-              {detailTab === "instances" && (canWrite || (canExec && showContainer)) && (
-                <HStack justify="end" className={s.tabTools}>
-                  {canWrite && (
-                    <Button loading={bootstrap.isPending} onClick={() => void bootstrap.mutateAsync()}>
-                      {C.bootstrap}
-                    </Button>
-                  )}
-                  {canExec && showContainer && (
-                    <Button loading={k8sDrift.isPending} onClick={() => void k8sDrift.mutateAsync(activeSpec.name)}>
-                      {C.k8sDriftCheck}
-                    </Button>
-                  )}
-                </HStack>
-              )}
-              {detailTab === "instances" && (
-                <DataTable<LiveInventoryEntry>
-                  columns={instCols}
-                  data={svcInstances}
-                  rowKey={(r) => `${r.serviceName}:${r.targetKey}`}
-                  query={inventory}
-                  empty={{ title: C.instancesEmpty }}
-                />
-              )}
-            </CardBody>
-          </>
-        )}
-      </Pane>
-    </SplitCard>
+            {detailTab === "checks" && (
+              <DataTable<CheckSpec>
+                variant="inset"
+                columns={checkCols}
+                data={activeSpec.checks ?? []}
+                rowKey={(r) => `${r.kind}:${r.name}`}
+                query={version}
+                empty={{ title: C.checksEmpty }}
+              />
+            )}
+            {detailTab === "instances" && (canWrite || (canExec && showContainer)) && (
+              <Flex gap={8} wrap align="center" justify="flex-end" className={s.tabTools}>
+                {canWrite && (
+                  <Button loading={bootstrap.isPending} onClick={() => void bootstrap.mutateAsync()}>
+                    {C.bootstrap}
+                  </Button>
+                )}
+                {canExec && showContainer && (
+                  <Button loading={k8sDrift.isPending} onClick={() => void k8sDrift.mutateAsync(activeSpec.name)}>
+                    {C.k8sDriftCheck}
+                  </Button>
+                )}
+              </Flex>
+            )}
+            {detailTab === "instances" && (
+              <DataTable<LiveInventoryEntry>
+                variant="inset"
+                columns={instCols}
+                data={svcInstances}
+                rowKey={(r) => `${r.serviceName}:${r.targetKey}`}
+                query={inventory}
+                empty={{ title: C.instancesEmpty }}
+              />
+            )}
+        </Panel>
+      )}
+    </SplitPanel>
   );
 }

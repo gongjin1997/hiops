@@ -3,15 +3,8 @@ import { useLayoutEffect, useState } from "react";
 import { App, Button, Form, Input, Steps } from "antd";
 import { Copy, Download } from "lucide-react";
 import { msg } from "@/i18n";
-import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
 import { EnvironmentCandidate } from "@/components/EnvironmentCandidate/EnvironmentCandidate";
 import { useCandidateCheck, type Selection } from "@/components/EnvironmentCandidate/api";
-import { Mono, Time } from "@/components/Display/Display";
-import { Notice } from "@/components/Notice/Notice";
-import { ConfirmProvider, useConfirm } from "@/components/Overlay/Confirm";
-import { FormDrawer } from "@/components/Overlay/Forms";
-import { OneTimeSecret } from "@/components/Overlay/OneTimeSecret";
-import { StatusDot } from "@/components/Status/Status";
 import { usePermissions } from "@/lib/auth";
 import { formatTime } from "@/lib/format";
 import { errorText, useAction } from "@/lib/query/action";
@@ -26,6 +19,7 @@ import {
 import { buildEnrollCommand, buildEnrollTicket, enrollmentFilename, enrollmentTone, isValidIpAddress } from "../util";
 import s from "../assets.module.css";
 import { copyText } from "@/lib/compat/clipboard";
+import { ConfirmProvider, DataTable, FormDrawer, Mono, Notice, OneTimeSecret, RowActions, SectionTitle, StatusDot, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const E = msg.assets.enroll;
 
@@ -58,10 +52,7 @@ function TargetCommand() {
   };
   return (
     <>
-      <div className={s.sectionHead}>
-        <h4 className={s.sectionTitle}>{E.steps}</h4>
-        <Button size="small" icon={<Copy size={14} aria-hidden />} onClick={() => void copy()}>{E.copyCommand}</Button>
-      </div>
+      <SectionTitle extra={<Button size="small" icon={<Copy size={14} aria-hidden />} onClick={() => void copy()}>{E.copyCommand}</Button>}>{E.steps}</SectionTitle>
       <pre className={s.cmdBox} tabIndex={0} aria-label={E.steps}>{command}</pre>
     </>
   );
@@ -149,7 +140,7 @@ function EnvironmentEnrollment({ env, open, prefill, onClose }: EnrollProps) {
     { key: "addr", title: E.cols.address, width: 140, render: (_, r) => <Mono>{r.address}</Mono> },
     { key: "target", title: E.cols.target, width: 112, render: (_, r) => r.environment || msg.common.empty },
     { key: "status", title: E.cols.status, width: 100, render: (_, r) => <StatusDot tone={enrollmentTone(r.status)}>{r.status}</StatusDot> },
-    { key: "exp", title: E.cols.expires, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.expiresAt} /> },
+    { key: "exp", title: E.cols.expires, width: TIME_WIDTH, render: (_, r) => <Time value={r.expiresAt} /> },
     {
       key: "ops",
       title: E.cols.actions,
@@ -236,11 +227,9 @@ function EnvironmentEnrollment({ env, open, prefill, onClose }: EnrollProps) {
           </div>
         )}
 
-        <div className={s.sectionHead}>
-          <h4 className={s.sectionTitle}>{E.records}</h4>
-        </div>
+        <SectionTitle>{E.records}</SectionTitle>
         <DataTable<Enrollment>
-          inset
+          variant="inset"
           noFoot
           density="compact"
           rowKey={(r) => r.id}

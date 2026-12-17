@@ -7,7 +7,7 @@ import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import { deliveryKeys, type DeliveryPlan, type DeliveryProject, type PlanItem } from "../api";
 import { ProjectDetailPage } from "../pages/ProjectDetailPage";
-import { RequirePerm } from "@/components/Guard/Guard";
+import { RequirePerm } from "@/foundation";
 
 function item(seq: number, fields: Partial<PlanItem> = {}): PlanItem {
   return {

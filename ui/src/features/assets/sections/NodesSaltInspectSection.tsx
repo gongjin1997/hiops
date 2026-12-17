@@ -1,21 +1,10 @@
 // 执行节点 · Salt 分区（主控/Minion 归属/受管文件）与双通道巡检分区（DESIGN.md 7.15）。
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
-import { Button, Form, Input, Segmented, Select, Switch } from "antd";
+import { Button, Flex, Form, Input, Segmented, Select, Switch, Typography } from "antd";
 import { Download, Play, Plus } from "lucide-react";
 import { msg } from "@/i18n";
-import { Card, CardHead, CardBody } from "@/components/Card/Card";
-import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { Mono, Time } from "@/components/Display/Display";
 import { HexGrid, HexLegend, hexSizeFor, type HexItem } from "@/components/Hex/HexGrid";
-import { Descriptions, StatRow, StatTile } from "@/components/Info/Info";
-import { Notice } from "@/components/Notice/Notice";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { FormDrawer } from "@/components/Overlay/Forms";
-import { EmptyState, ForbiddenState } from "@/components/States/States";
-import { StatusDot } from "@/components/Status/Status";
-import { LocalTabs } from "@/components/Tabs/Tabs";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { useMe, useNavigation, usePermissions } from "@/lib/auth";
 import { formatTime } from "@/lib/format";
 import { errorText, useAction } from "@/lib/query/action";
@@ -42,6 +31,7 @@ import I from "./inspection.json";
 import { HostInspection } from "../inspection/HostInspection";
 import H from "../inspection/messages.json";
 import s from "../assets.module.css";
+import { DataTable, DescriptionList, EmptyState, ForbiddenState, FormDrawer, Mono, Notice, Panel, RowActions, StatRow, StatTile, StatusDot, SubTabs, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const S = msg.assets.nodes.salt;
 const INS = msg.assets.nodes.inspection;
@@ -50,8 +40,8 @@ export function NodesSaltSection({ env }: { env: string }) {
   const [sub, setSub] = useState<"masters" | "bindings" | "files">("masters");
   return (
     <>
-      <LocalTabs
-        label={msg.assets.nodes.tabs.salt}
+      <SubTabs
+        aria-label={msg.assets.nodes.tabs.salt}
         active={sub}
         onChange={(k) => setSub(k as "masters" | "bindings" | "files")}
         items={[
@@ -96,7 +86,7 @@ function SaltMastersTab({ env }: { env: string }) {
     { key: "addr", title: M.cols.address, width: 140, render: (_, r) => <Mono>{r.address}</Mono> },
     { key: "user", title: M.cols.user, width: 120, render: (_, r) => r.username },
     { key: "st", title: M.cols.status, width: 120, render: (_, r) => <StatusDot tone={r.running === "success" ? "success" : "warning"}>{r.running || r.status}</StatusDot> },
-    { key: "upd", title: M.cols.updated, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "upd", title: M.cols.updated, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
       title: M.cols.actions,
@@ -126,19 +116,18 @@ function SaltMastersTab({ env }: { env: string }) {
 
   return (
     <>
-      <Toolbar
-        updatedAt={masters.dataUpdatedAt || undefined}
-        onRefresh={() => void masters.refetch()}
-        refreshing={masters.isFetching}
-        actions={
-          canWrite && (
+      <DataTable<SaltMaster>
+        id="assets.saltMasters"
+        toolbar={{
+          updatedAt: masters.dataUpdatedAt || undefined,
+          onRefresh: () => void masters.refetch(),
+          refreshing: masters.isFetching,
+          actions: canWrite && (
             <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setOpen(true)}>
               {M.add}
             </Button>
-          )
-        }
-      />
-      <DataTable<SaltMaster> inset rowKey={(r) => String(r.id)} columns={cols} data={masters.data ?? []} query={masters} empty={{ title: M.empty, description: M.emptyDesc }} />
+          ),
+        }} variant="inset" rowKey={(r) => String(r.id)} columns={cols} data={masters.data ?? []} query={masters} empty={{ title: M.empty, description: M.emptyDesc }} />
       <FormDrawer open={open} size={480} title={M.addTitle} submitText={M.add} submitting={add.isPending} onClose={() => setOpen(false)} onSubmit={() => void form.validateFields().then((v) => add.mutate(v))}>
         <Form form={form} layout="vertical">
           {!!add.error && <Notice type="error">{errorText(add.error)}</Notice>}
@@ -209,7 +198,7 @@ function SaltBindingsTab({ env }: { env: string }) {
     { key: "ip", title: B.cols.ip, width: 140, render: (_, r) => <Mono>{r.hostIp}</Mono> },
     { key: "master", title: B.cols.master, width: 140, render: (_, r) => <Mono>{r.masterIp}</Mono> },
     { key: "minion", title: B.cols.minion, render: (_, r) => <Mono>{r.minionId}</Mono> },
-    { key: "upd", title: B.cols.updated, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "upd", title: B.cols.updated, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
       title: B.cols.actions,
@@ -240,19 +229,18 @@ function SaltBindingsTab({ env }: { env: string }) {
 
   return (
     <>
-      <Toolbar
-        updatedAt={bindings.dataUpdatedAt || undefined}
-        onRefresh={() => void bindings.refetch()}
-        refreshing={bindings.isFetching}
-        actions={
-          canWrite && (
+      <DataTable<SaltBinding>
+        id="assets.saltBindings"
+        toolbar={{
+          updatedAt: bindings.dataUpdatedAt || undefined,
+          onRefresh: () => void bindings.refetch(),
+          refreshing: bindings.isFetching,
+          actions: canWrite && (
             <Button type="primary" icon={<Plus size={16} aria-hidden />} disabled={(masters.data?.length ?? 0) === 0} onClick={() => { setEditing(null); setOpen(true); }}>
               {B.add}
             </Button>
-          )
-        }
-      />
-      <DataTable<SaltBinding> inset rowKey={(r) => r.assetId} columns={cols} data={bindings.data ?? []} query={bindings} empty={{ title: B.empty, description: B.emptyDesc }} />
+          ),
+        }} variant="inset" rowKey={(r) => r.assetId} columns={cols} data={bindings.data ?? []} query={bindings} empty={{ title: B.empty, description: B.emptyDesc }} />
       <FormDrawer open={open} size={480} title={editing ? B.editTitle : B.addTitle} submitText={msg.common.save} submitting={save.isPending} onClose={() => { setOpen(false); setEditing(null); }} onSubmit={() => void form.validateFields().then((v) => save.mutate(v))}>
         <Form form={form} layout="vertical">
           {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
@@ -333,19 +321,18 @@ function SaltFilesTab({ env }: { env: string }) {
 
   return (
     <>
-      <Toolbar
-        updatedAt={files.dataUpdatedAt || undefined}
-        onRefresh={() => void files.refetch()}
-        refreshing={files.isFetching}
-        actions={
-          canWrite && (
+      <DataTable<SaltFileRule>
+        id="assets.saltFiles"
+        toolbar={{
+          updatedAt: files.dataUpdatedAt || undefined,
+          onRefresh: () => void files.refetch(),
+          refreshing: files.isFetching,
+          actions: canWrite && (
             <Button type="primary" icon={<Plus size={16} aria-hidden />} disabled={(bindings.data?.length ?? 0) === 0} onClick={() => setOpen(true)}>
               {F.add}
             </Button>
-          )
-        }
-      />
-      <DataTable<SaltFileRule> inset rowKey={(r) => `${r.assetId}:${r.ruleVersion}`} columns={cols} data={files.data ?? []} query={files} empty={{ title: F.empty }} />
+          ),
+        }} variant="inset" rowKey={(r) => `${r.assetId}:${r.ruleVersion}`} columns={cols} data={files.data ?? []} query={files} empty={{ title: F.empty }} />
       <FormDrawer open={open} size={480} title={F.addTitle} submitText={msg.common.save} submitting={save.isPending} onClose={() => setOpen(false)} onSubmit={() => void form.validateFields().then((v) => save.mutate(v))}>
         <Form form={form} layout="vertical">
           {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
@@ -481,35 +468,35 @@ function Inspection({ env, actor, subject }: { env: string; actor: string; subje
           onClick={() => { if (inspect.allowed()) { read(inspect.clear); setByHost(true); } }}>{H.start}</Button>
         <span className={s.muted}>{H.hostsIntro}</span>
       </div>
-      <div className={s.sectionHead}>
-        <div className={s.inlineRow}>
-          <strong>{H.overview}</strong>
+      <Flex justify="space-between" align="center" gap={12} wrap>
+        <Flex wrap align="center" gap={8}>
+          <Typography.Text strong>{H.overview}</Typography.Text>
           <Button loading={inspect.pending} onClick={() => read(inspect.start)}>
             {inspect.pending ? INS.running : INS.start}
           </Button>
-          {report && <span className={s.muted}>{report.inspectedAt ? INS.inspectedAt(formatTime(report.inspectedAt)) : I.noTime}</span>}
-        </div>
+          {report && <Typography.Text type="secondary">{report.inspectedAt ? INS.inspectedAt(formatTime(report.inspectedAt)) : I.noTime}</Typography.Text>}
+        </Flex>
         {!!report?.nodeFindings.length && (
-          <div className={s.inlineRow}>
-            <span className={s.muted}>{INS.onlyBad}</span>
+          <Flex wrap align="center" gap={8}>
+            <Typography.Text type="secondary">{INS.onlyBad}</Typography.Text>
             <Switch aria-label={INS.onlyBad} size="small" checked={onlyBad} onChange={setOnlyBad} />
             <Button icon={<Download size={14} aria-hidden />} onClick={exportCsv}>{paged ? H.exportPage : I.export}</Button>
-          </div>
+          </Flex>
         )}
-      </div>
+      </Flex>
       <Notice type="info">{I.scope}</Notice>
       {inspect.error && <Notice type="error">{inspect.error}</Notice>}
       {!report && !inspect.pending && !inspect.error && <EmptyState title={H.overviewEmpty} description={H.overviewIntro} />}
       {report && (
         <div className={s.stack}>
-          {paged && <div className={s.sectionHead}>
-            <strong>{H.summaryTotal} · {H.nodeTotal} {report.nodeTotal} · {H.active} {report.onlineTotal} · {H.masterTotal} {report.masterTotal}</strong>
-            <div className={s.inlineRow}>
+          {paged && <Flex justify="space-between" align="center" gap={12} wrap>
+            <Typography.Text strong>{H.summaryTotal} · {H.nodeTotal} {report.nodeTotal} · {H.active} {report.onlineTotal} · {H.masterTotal} {report.masterTotal}</Typography.Text>
+            <Flex wrap align="center" gap={8}>
               <Button size="small" disabled={inspect.page === 1} onClick={() => read(inspect.previous)}>{msg.common.prevPage}</Button>
               <span>{H.page} {inspect.page}</span>
               <Button size="small" disabled={!report.nextCursor} onClick={() => read(inspect.next)}>{msg.common.nextPage}</Button>
-            </div>
-          </div>}
+            </Flex>
+          </Flex>}
           {!paged && (report.totalNodes >= nodeLimit || report.saltMasters >= masterLimit) && (
             <Notice type="warning">
               {report.totalNodes >= nodeLimit && <div>{I.nodeLimit}</div>}
@@ -522,18 +509,23 @@ function Inspection({ env, actor, subject }: { env: string; actor: string; subje
             <StatTile label={I.bindings} value={report.saltBindings} sub={I.notProbed} />
             <StatTile label={I.files} value={report.managedFiles} sub={I.notVerified} />
           </StatRow>
-          <Card>
-            <CardHead title={INS.nodesTitle} sub={msg.common.totalOf(String(nodeRows.length), msg.assets.nodes.agents.unit)} extra={view.switcher} line />
-            {view.hex ? <CardBody>
+          <Panel
+            height="auto"
+            padding="none"
+            title={INS.nodesTitle}
+            subtitle={msg.common.totalOf(String(nodeRows.length), msg.assets.nodes.agents.unit)}
+            extra={view.switcher}
+          >
+            {view.hex ? <div className="hi-pad">
               <div className={s.stack}>
                 <HexLegend mode="check" counts={counts} labels={inspectionLabels} hidden={view.grid.hidden} onToggle={view.toggle} />
                 <HexGrid {...view.grid} mode="check" groups={[{ key: "agent", name: msg.assets.nodes.tabs.agents, items }]}
                   labels={inspectionLabels} ariaLabel={INS.nodesTitle} />
                 {view.summary}
               </div>
-            </CardBody> : <DataTable<InspectReport["nodeFindings"][number]>
+            </div> : <DataTable<InspectReport["nodeFindings"][number]>
               selection={view.selection}
-              inset
+              variant="bare"
               noFoot
               rowKey={(r) => r.nodeId}
               columns={[
@@ -548,31 +540,28 @@ function Inspection({ env, actor, subject }: { env: string; actor: string; subje
               empty={{ title: report.totalNodes ? I.noProblems : I.emptyNodes }}
             />}
             <FormDrawer title={detail?.name ?? ""} size={480} open={!!detail} readOnly onClose={() => view.open("")} onSubmit={() => {}}>
-              {detail && <Descriptions columns={1} items={[
+              {detail && <DescriptionList columns={1} items={[
                 { label: INS.cols.address, value: <Mono>{detail.address}</Mono> },
                 { label: INS.cols.target, value: detail.targetEnvironment },
                 { label: INS.cols.status, value: INS.status[detail.status] ?? I.unknown },
                 { label: INS.cols.detail, value: detail.detail },
               ]} />}
             </FormDrawer>
-          </Card>
-          <Card>
-            <CardHead title={INS.mastersTitle} sub={msg.common.totalOf(String(masterRows.length), msg.assets.nodes.agents.unit)} line />
-            <DataTable<InspectReport["masterFindings"][number]>
-              inset
-              noFoot
-              rowKey={(r) => String(r.id)}
-              columns={[
-                { key: "ep", title: INS.cols.endpoint, render: (_, r) => <Mono>{r.endpoint}</Mono> },
-                { key: "addr", title: INS.cols.address, width: 140, render: (_, r) => <Mono>{r.address}</Mono> },
-                { key: "run", title: INS.cols.running, width: 120, render: (_, r) => <StatusDot tone={r.running === "success" ? "success" : "warning"}>{r.running || r.status}</StatusDot> },
-                { key: "detail", title: INS.cols.detail, render: (_, r) => r.detail || msg.common.empty },
-              ]}
-              data={masterRows}
-              query={{ isLoading: false, isFetching: false, error: null, refetch: () => {} }}
-              empty={{ title: I.emptyMasters }}
-            />
-          </Card>
+          </Panel>
+          <DataTable<InspectReport["masterFindings"][number]> variant="inset"
+                        noFoot
+            rowKey={(r) => String(r.id)}
+            columns={[
+              { key: "ep", title: INS.cols.endpoint, render: (_, r) => <Mono>{r.endpoint}</Mono> },
+              { key: "addr", title: INS.cols.address, width: 140, render: (_, r) => <Mono>{r.address}</Mono> },
+              { key: "run", title: INS.cols.running, width: 120, render: (_, r) => <StatusDot tone={r.running === "success" ? "success" : "warning"}>{r.running || r.status}</StatusDot> },
+              { key: "detail", title: INS.cols.detail, render: (_, r) => r.detail || msg.common.empty },
+            ]}
+            data={masterRows}
+            query={{ isLoading: false, isFetching: false, error: null, refetch: () => {} }}
+            empty={{ title: I.emptyMasters }}
+            panel={{ title: INS.mastersTitle, subtitle: msg.common.totalOf(String(masterRows.length), msg.assets.nodes.agents.unit), height: "auto" }}
+          />
         </div>
       )}
     </div>

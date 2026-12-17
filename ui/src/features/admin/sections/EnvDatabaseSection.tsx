@@ -1,18 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { App, Button, Skeleton } from "antd";
+import { App, Button, Skeleton, Flex } from "antd";
 import { Plus } from "lucide-react";
-import { DataTable, RowActions, TIME_WIDTH, type Column } from "@/components/DataTable/DataTable";
-import { CopyText, Time } from "@/components/Display/Display";
-import { LinkButton } from "@/components/IconButton/IconButton";
-import { Descriptions } from "@/components/Info/Info";
-import { VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
-import { FormDrawer } from "@/components/Overlay/Forms";
-import { ErrorState } from "@/components/States/States";
-import { StatusDot } from "@/components/Status/Status";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { msg } from "@/i18n";
 import { authKeys } from "@/lib/auth";
 import { usePageCrumbs } from "@/lib/page/meta";
@@ -21,6 +10,7 @@ import { databases, initialFields, receiptFor, requestError, sslOptions, type Re
 import D from "../databaseMessages.json";
 import { DatabaseEditor } from "./DatabaseEditor";
 import s from "../admin.module.css";
+import { ConfirmProvider, CopyText, DataTable, DescriptionList, ErrorState, FormDrawer, Notice, RowActions, StatusDot, TIME_WIDTH, Time, type Column } from "@/foundation";
 
 export interface DatabaseAccess { actor: string; write: boolean }
 export interface DatabaseEnvironment { id: string; name: string; class: string }
@@ -122,13 +112,13 @@ export function EnvDatabaseSection({ env, access: { actor, write }, standalone }
   const active = rows?.find(sameRow);
   const columns: Column<Summary>[] = [
     { key: "name", title: D.name, render: (_, r) =>
-      <LinkButton className={s.channelName} title={r.name} onClick={() => setPanel({ mode: "view", item: r })}><span>{r.name}</span></LinkButton> },
+      <Button type="link" className={s.channelName} title={r.name} onClick={() => setPanel({ mode: "view", item: r })}><span>{r.name}</span></Button> },
     { key: "dbname", title: D.dbname, dataIndex: "dbname", width: 130 },
-    { key: "status", title: D.recent, width: 116, priority: 1, render: (_, r) =>
+    { key: "status", title: D.recent, width: 116, render: (_, r) =>
       sameRow(r) && busy ? <StatusDot tone="processing">{D.testing}</StatusDot> :
       sameRow(r) && attempt?.error === D.unconfirmed ? <StatusDot tone="warning">{D.waiting}</StatusDot> :
       <Status result={receiptFor(r)} /> },
-    { key: "time", title: D.time, width: TIME_WIDTH, priority: 1, keepWidth: true,
+    { key: "time", title: D.time, width: TIME_WIDTH, 
       render: (_, r) => <Time value={receiptFor(r)?.time} /> },
     { key: "ops", title: D.options, width: write ? 132 : 96, render: (_, r) =>
       <RowActions actions={write ? [
@@ -141,18 +131,21 @@ export function EnvDatabaseSection({ env, access: { actor, write }, standalone }
 
   return <>
     {standalone && <MemberCrumbs name={env.name} />}
-    <Toolbar search={{ value: q, onChange: reset, placeholder: D.search, width: 240 }}
-      onRefresh={() => { setAttempt(busy ? attempt : undefined); void list.refetch(); }} refreshing={list.isFetching}
-      actions={write && <Button type="primary" disabled={busy || !!list.error} icon={<Plus size={16} aria-hidden />} onClick={() => setPanel({ mode: "new" })}>{D.add}</Button>} />
-    <div className={s.noticePad}>
-      {attempt?.result && active && receiptFor(active)?.requestId === attempt.result.requestId
+    <DataTable<Summary>
+      id="admin.envDatabases"
+      variant="bare"
+      toolbar={{
+        search: { value: q, onChange: reset, placeholder: D.search, width: 240 },
+        onRefresh: () => { setAttempt(busy ? attempt : undefined); void list.refetch(); },
+        refreshing: list.isFetching,
+        actions: write && <Button type="primary" disabled={busy || !!list.error} icon={<Plus size={16} aria-hidden />} onClick={() => setPanel({ mode: "new" })}>{D.add}</Button>,
+      }}
+      notice={attempt?.result && active && receiptFor(active)?.requestId === attempt.result.requestId
         ? <TestReceipt name={active.name} result={attempt.result} />
         : attempt?.error && (active || attempt.error === D.conflict)
           ? <Notice type="warning" title={attempt.row.name} action={attempt.error === D.unconfirmed &&
-            <LinkButton onClick={() => void test(attempt.row, true)}>{D.refresh}</LinkButton>}>{attempt.error}</Notice>
-          : <Notice><strong className={s.channelLabel}>{env.name}</strong> · {write ? D.help : D.readOnly}</Notice>}
-    </div>
-    <DataTable<Summary> ariaLabel={D.title} columns={columns} query={list} data={rows} rowKey={(r) => r.id}
+            <Button type="link" onClick={() => void test(attempt.row, true)}>{D.refresh}</Button>}>{attempt.error}</Notice>
+          : <Notice><strong className={s.channelLabel}>{env.name}</strong> · {write ? D.help : D.readOnly}</Notice>} ariaLabel={D.title} columns={columns} query={list} data={rows} rowKey={(r) => r.id}
       empty={{ title: D.empty, description: write ? D.first : undefined }}
       noMatch={q ? { title: D.noMatch, onClear: () => reset("") } : false}
       cursor={{ hasPrev: !!cursor, hasNext: !!next, onPrev: () => reset(q, cursors.slice(0, -1)), onNext: () => next && reset(q, [...cursors, next]) }} />
@@ -201,8 +194,8 @@ function ConnectionPanel({ env, actor, write, panel, onClose, onDenied, onSaved 
   return (
     <FormDrawer open readOnly size={480} title={write ? D.detail : D.summary} onClose={onClose} onSubmit={onClose}>
       {query.error ? <ErrorState error={query.error} onRetry={() => void query.refetch()} /> : !row ? <Skeleton active /> : (
-        <VStack>
-          <Descriptions columns={2} items={[
+        <Flex vertical gap={16}>
+          <DescriptionList columns={2} items={[
             { label: D.environment, value: env.name }, { label: D.name, value: row.name },
             { label: D.dbname, value: row.dbname }, { label: D.revision, value: row.revision },
             detail && { label: D.host, value: detail.host }, detail && { label: D.port, value: detail.port },
@@ -214,7 +207,7 @@ function ConnectionPanel({ env, actor, write, panel, onClose, onDenied, onSaved 
             { label: D.recent, value: <Status result={result} /> },
           ]} />
           {result && <TestReceipt result={result} />}
-        </VStack>
+        </Flex>
       )}
     </FormDrawer>
   );

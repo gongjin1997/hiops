@@ -1,11 +1,8 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation, useMatch, useNavigate } from "react-router";
-import { Button, Input } from "antd";
+import { Button, Input, Flex, Row, Col } from "antd";
 import type { ManifestPreviewRequest } from "@/api/schema";
-import { Field, Grid, HStack, Sub, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { FormDrawer } from "@/components/Overlay/Forms";
 import { msg } from "@/i18n";
 import { loginUrl } from "@/lib/auth";
 import { api } from "@/lib/request/client";
@@ -20,6 +17,7 @@ import { SnapshotChoice } from "./SnapshotChoice";
 import { CandidateSelect } from "@/components/ManifestCandidates/CandidateSelect";
 import X from "@/components/ManifestCandidates/candidateMessages.json";
 import L from "@/components/ManifestCandidates/messages.json";
+import { Field, FormDrawer, Hint, Notice } from "@/foundation";
 
 type Props = Target & { namespace: string };
 
@@ -132,13 +130,13 @@ function Action({ target, permission, scope }: { target: Props; permission: stri
       void run("sources", req => sources(target, req), setCatalog);
     }}>{L.open}</Button>
     {open && <FormDrawer open readOnly title={L.title} onSubmit={close} onClose={close}>
-      <VStack>
+      <Flex vertical gap={16}>
         <Notice>{L.notice}</Notice>
-        <Grid cols={2}>
-          <Field label={M.serviceName}>{target.service}</Field>
-          <Field label={M.manifestRevisionId}>{target.revisionId}</Field>
-        </Grid>
-        {busy === "sources" && <Sub>{L.loading}</Sub>}
+        <Row gutter={[24, 16]}>
+          <Col xs={24} lg={12}><Field label={M.serviceName}>{target.service}</Field></Col>
+          <Col xs={24} lg={12}><Field label={M.manifestRevisionId}>{target.revisionId}</Field></Col>
+        </Row>
+        {busy === "sources" && <Hint>{L.loading}</Hint>}
         {catalog && <>
           <Field label={M.kitVersion} required error={field("versionId")}>
             <CandidateSelect label={M.kitVersion} placeholder={X.versions} empty={L.versions} noMatch={X.noMatch}
@@ -150,16 +148,16 @@ function Action({ target, permission, scope }: { target: Props; permission: stri
             <SnapshotChoice target={target} version={version} initial={snapshots} selected={source}
               busy={busy === "version"} authorized={authorized} reject={reject}
               choose={choice => { reset(); setSource(choice); }} />
-            {error?.missing?.map((m, i) => <Sub key={i}>{m.name} · {L.location} {m.line}, {m.column}</Sub>)}
+            {error?.missing?.map((m, i) => <Hint key={i}>{m.name} · {L.location} {m.line}, {m.column}</Hint>)}
           </Field>
           <Field label={M.namespace} error={invalidNs ? L.namespace : field("namespace")}>
             <Input aria-label={M.namespace} placeholder={L.defaultNamespace} value={ns}
               onChange={e => { if (busy === "preview" || snapshots) reset(); setNs(e.target.value); }} />
           </Field>
-          <HStack>
+          <Flex gap={8} wrap align="center">
             <Button type="primary" aria-label={L.render} disabled={!ready || !!busy} loading={busy === "preview"} onClick={preview}>{L.render}</Button>
-            {busy === "preview" && <Sub>{L.waiting}</Sub>}
-          </HStack>
+            {busy === "preview" && <Hint>{L.waiting}</Hint>}
+          </Flex>
         </>}
         {error?.message && <Notice type="error" action={!busy && (!catalog || (version && !snapshots)) &&
           <Button size="small" onClick={() => version && catalog ? choose(version) :
@@ -167,7 +165,7 @@ function Action({ target, permission, scope }: { target: Props; permission: stri
           <span>{error.message}</span>
         </Notice>}
         {result && <ResultView result={result} />}
-      </VStack>
+      </Flex>
     </FormDrawer>}
   </>;
 }

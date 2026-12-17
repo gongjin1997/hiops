@@ -4,22 +4,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { App, Button, Form, Input, InputNumber, Popconfirm } from "antd";
+import { App, Button, Form, Input, InputNumber, Popconfirm, Tag } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
-import { SplitCard, Pane } from "@/components/Card/Card";
-import { ObjectPanel, SectionNav, Descriptions } from "@/components/Info/Info";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
-import { StatusDot, StatusTag, Tag } from "@/components/Status/Status";
-import { Time, Mono, CopyText } from "@/components/Display/Display";
-import { Notice } from "@/components/Notice/Notice";
-import { RowAction } from "@/components/IconButton/IconButton";
-import { FormActions, FormModal } from "@/components/Overlay/Forms";
-import { OneTimeSecret } from "@/components/Overlay/OneTimeSecret";
-import { useConfirm } from "@/components/Overlay/Confirm";
 import { PasswordRules, passwordValid } from "@/components/Password/PasswordRules";
-import { NotFound } from "@/components/Guard/Guard";
 import { authApi, useMe } from "@/lib/auth";
 import { usePageCrumbs } from "@/lib/page/meta";
 import { useEnvironments } from "@/lib/env";
@@ -28,6 +16,7 @@ import { isApiError } from "@/lib/request/errors";
 import type { Tone } from "@/lib/status";
 import { accountApi, accountKeys, deviceName, tokenState, useMfa, useSessions, useTokens, type SessionItem, type TokenItem } from "./api";
 import s from "./account.module.css";
+import { CopyText, DataTable, DescriptionList, FormActions, FormModal, Mono, NotFound, Notice, ObjectSummary, OneTimeSecret, RowActions, SectionNav, SectionTitle, SplitPanel, StatusDot, StatusTag, Time, useConfirm, type Column } from "@/foundation";
 
 const T = msg.account;
 const SECTIONS = ["profile", "security", "sessions", "tokens"] as const;
@@ -41,9 +30,9 @@ export function AccountPage() {
   usePageCrumbs([known && { label: T.sections[section as Section] }]);
   if (!known) return <NotFound />;
   return (
-    <SplitCard>
-      <Pane width="side">
-        <ObjectPanel
+    <SplitPanel
+      side={<>
+        <ObjectSummary
           name={user?.name ?? msg.common.empty}
           meta={<Mono>{user?.username}</Mono>}
           facts={[{ label: T.platformRole, value: user?.isAdmin ? T.platformAdmin : T.member }]}
@@ -53,14 +42,13 @@ export function AccountPage() {
           active={section}
           groups={[{ items: SECTIONS.map((k) => ({ key: k, label: T.sections[k], to: `/account/${k}` })) }]}
         />
-      </Pane>
-      <Pane>
-        {section === "profile" && <Profile />}
-        {section === "security" && <Security />}
-        {section === "sessions" && <Sessions />}
-        {section === "tokens" && <Tokens />}
-      </Pane>
-    </SplitCard>
+      </>}
+    >
+      {section === "profile" && <Profile />}
+      {section === "security" && <Security />}
+      {section === "sessions" && <Sessions />}
+      {section === "tokens" && <Tokens />}
+    </SplitPanel>
   );
 }
 
@@ -70,7 +58,7 @@ function Profile() {
   const u = me.data?.user;
   return (
     <div className={s.section}>
-      <Descriptions
+      <DescriptionList
         columns={1}
         items={[
           { label: T.name, value: u?.name },
@@ -127,10 +115,11 @@ function PasswordBlock({ username }: { username: string }) {
   };
   return (
     <section className={s.block} aria-labelledby="pw-title">
-      <div className={s.blockHead}><h2 className={s.blockTitle} id="pw-title">{T.password}</h2></div>
+      <SectionTitle id="pw-title">{T.password}</SectionTitle>
       <p className="hi-muted">{T.passwordDesc}</p>
       {error && <Notice type="error">{error}</Notice>}
       <Form form={form} layout="vertical" requiredMark={false} className={s.form} onFinish={submit}>
+        {/* eslint-disable-next-line hiops/no-raw-control -- 给密码管理器识别账号的隐藏字段，不可见也不可聚焦 */}
         <input type="text" name="username" autoComplete="username" value={username} readOnly className="hi-visually-hidden" tabIndex={-1} aria-hidden />
         <Form.Item name="current" label={T.currentPassword} rules={[{ required: true, message: msg.auth.currentRequired }]}>
           <Input.Password autoComplete="current-password" />
@@ -162,14 +151,13 @@ function MfaBlock() {
   const st = mfa.data;
   return (
     <section className={s.block} aria-labelledby="mfa-title">
-      <div className={s.blockHead}>
-        <h2 className={s.blockTitle} id="mfa-title">{T.mfa}</h2>
-        {st && <StatusDot tone={st.enabled ? "success" : st.required ? "warning" : "neutral"}>{st.enabled ? T.mfaOn : st.required ? T.mfaRequired : T.mfaOff}</StatusDot>}
-      </div>
+      <SectionTitle id="mfa-title" extra={st && <StatusDot tone={st.enabled ? "success" : st.required ? "warning" : "neutral"}>{st.enabled ? T.mfaOn : st.required ? T.mfaRequired : T.mfaOff}</StatusDot>}>
+        {T.mfa}
+      </SectionTitle>
       <p className="hi-muted">{T.mfaDesc}</p>
       {st?.enabled ? (
         <>
-          <Descriptions columns={2} items={[
+          <DescriptionList columns={2} items={[
             { label: T.mfaVerifiedAt, value: <Time value={st.verifiedAt} /> },
             { label: T.mfaRecovery, value: T.mfaRecoveryLeft(st.recoveryRemaining) },
           ]} />
@@ -215,7 +203,7 @@ function MfaSetupModal({ onClose }: { onClose: () => void }) {
       onSubmit={() => void form.validateFields().then((v) => { setError(""); enable.mutate(v.code.trim(), { onError: (e) => setError(errorText(e)) }); })}>
       <p>{T.mfaStep1}</p>
       {setup && (
-        <Descriptions columns={1} items={[
+        <DescriptionList columns={1} items={[
           { label: T.mfaSecret, value: <CopyText value={setup.secret} head={64} tail={0} /> },
           { label: T.mfaUri, value: <span className={s.uri}><CopyText value={setup.otpauthUri} head={36} tail={8} /></span> },
         ]} />
@@ -272,7 +260,7 @@ function Sessions() {
     {
       key: "ops", title: T.cols.actions, render: (_, r) => r.current ? null : (
         <Popconfirm title={T.revokeSessionTitle} description={T.revokeSessionBody} okText={T.revokeSession} okButtonProps={{ danger: true }} onConfirm={() => revoke.mutateAsync(r.id)}>
-          <RowAction>{T.revokeSession}</RowAction>
+          <Button type="link" size="small">{T.revokeSession}</Button>
         </Popconfirm>
       ),
     },
@@ -290,13 +278,15 @@ function Sessions() {
   });
   return (
     <>
-      <Toolbar
-        updatedAt={sessions.dataUpdatedAt}
-        onRefresh={() => void sessions.refetch()}
-        refreshing={sessions.isFetching}
-        actions={<Button danger disabled={others.length === 0} onClick={revokeOthers}>{T.revokeOthers}</Button>}
-      />
-      <DataTable<SessionItem> columns={columns} rowKey={(r) => r.id} data={sessions.data?.items} query={sessions} empty={{ title: T.sessionsEmpty }} ariaLabel={T.sections.sessions} />
+      <DataTable<SessionItem>
+        id="account.sessions"
+        variant="bare"
+        toolbar={{
+          updatedAt: sessions.dataUpdatedAt,
+          onRefresh: () => void sessions.refetch(),
+          refreshing: sessions.isFetching,
+          actions: <Button danger disabled={others.length === 0} onClick={revokeOthers}>{T.revokeOthers}</Button>,
+        }} columns={columns} rowKey={(r) => r.id} data={sessions.data?.items} query={sessions} empty={{ title: T.sessionsEmpty }} ariaLabel={T.sections.sessions} />
     </>
   );
 }
@@ -326,13 +316,15 @@ function Tokens() {
   ], [confirm, revoke]);
   return (
     <>
-      <Toolbar
-        updatedAt={tokens.dataUpdatedAt}
-        onRefresh={() => void tokens.refetch()}
-        refreshing={tokens.isFetching}
-        actions={<Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setCreateOpen(true)}>{T.newToken}</Button>}
-      />
-      <DataTable<TokenItem> columns={columns} rowKey={(r) => r.id} data={tokens.data?.items} query={tokens}
+      <DataTable<TokenItem>
+        id="account.tokens"
+        variant="bare"
+        toolbar={{
+          updatedAt: tokens.dataUpdatedAt,
+          onRefresh: () => void tokens.refetch(),
+          refreshing: tokens.isFetching,
+          actions: <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setCreateOpen(true)}>{T.newToken}</Button>,
+        }} columns={columns} rowKey={(r) => r.id} data={tokens.data?.items} query={tokens}
         empty={{ title: T.tokensEmpty, description: T.tokensEmptyDesc, action: <Button type="primary" onClick={() => setCreateOpen(true)}>{T.newToken}</Button> }}
         ariaLabel={T.sections.tokens} />
       {createOpen && <CreateTokenModal onClose={() => setCreateOpen(false)} />}

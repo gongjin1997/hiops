@@ -1,6 +1,6 @@
-import { internalError } from "@/components/Notice/RequestError";
 import { isApiError } from "@/lib/request/errors";
 import L from "./messages.json";
+import { internalError } from "@/foundation";
 
 export const fields = ["name", "parentId", "level", "hostIds", "description"] as const;
 type Field = typeof fields[number];

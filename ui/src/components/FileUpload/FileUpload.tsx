@@ -1,7 +1,6 @@
 import { useId, useRef, useState, type CSSProperties, type DragEvent } from "react";
 import { Button } from "antd";
 import { CircleAlert, CircleCheck, CircleStop, FileText, LoaderCircle, Upload } from "lucide-react";
-import { RowAction } from "@/components/IconButton/IconButton";
 import { msg } from "@/i18n";
 import { formatBytes } from "@/lib/format";
 import { useElementWidth, widthBand } from "@/lib/compat/useElementWidth";
@@ -113,25 +112,25 @@ export function FileUpload<T = unknown>(props: FileUploadProps<T>) {
                 <FileState item={item} />
                 <div className={s.actions}>
                   {sending ? (
-                    <RowAction aria-label={`${t.abort} ${file.name}`} onClick={event => {
+                    <Button type="link" size="small" aria-label={`${t.abort} ${file.name}`} onClick={event => {
                       event.currentTarget.closest("li")?.focus();
                       abort(item);
-                    }}>{t.abort}</RowAction>
+                    }}>{t.abort}</Button>
                   ) : (
                     <>
                       {(status === "failed" || status === "stopped") && (
-                        <RowAction aria-label={`${msg.common.retry} ${file.name}`} disabled={!!disabled}
+                        <Button type="link" size="small" aria-label={`${msg.common.retry} ${file.name}`} disabled={!!disabled}
                           onClick={event => {
                             event.currentTarget.closest("li")?.focus();
                             retry(item);
-                          }}>{msg.common.retry}</RowAction>
+                          }}>{msg.common.retry}</Button>
                       )}
-                      <RowAction aria-label={`${msg.common.remove} ${file.name}`} onClick={event => {
+                      <Button type="link" size="small" aria-label={`${msg.common.remove} ${file.name}`} onClick={event => {
                         const row = event.currentTarget.closest("li");
                         const adjacent = row?.nextElementSibling ?? row?.previousElementSibling;
                         (adjacent?.querySelector<HTMLButtonElement>("button:enabled") ?? trigger.current)?.focus();
                         remove(item);
-                      }}>{msg.common.remove}</RowAction>
+                      }}>{msg.common.remove}</Button>
                     </>
                   )}
                 </div>

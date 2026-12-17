@@ -1,12 +1,6 @@
 import { useLayoutEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Input } from "antd";
-import { DataTable, LOADED, TIME_WIDTH, type Column } from "@/components/DataTable/DataTable";
-import { CopyText, Time } from "@/components/Display/Display";
-import { HStack, Sub, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { FormDrawer } from "@/components/Overlay/Forms";
-import { StatusDot } from "@/components/Status/Status";
+import { Button, Input, Flex } from "antd";
 import { msg } from "@/i18n";
 import { authKeys, type Me, type Navigation } from "@/lib/auth";
 import { envKeys, type Environment } from "@/lib/env";
@@ -15,16 +9,17 @@ import { opsKeys, type OpsScript } from "../api";
 import type { useRegistry } from "../scriptParams/registry";
 import { loadNodes, registration, type RecordRow, type Registration } from "./records";
 import L from "./messages.json";
+import { CopyText, DataTable, FormDrawer, Hint, LOADED, Notice, StatusDot, TIME_WIDTH, Time, type Column } from "@/foundation";
 
 const C = msg.common;
 const tones: Record<RecordRow["state"], Tone> = { included: "success", missing: "error", stale: "warning", unknown: "neutral" };
 const columns: Column<RecordRow>[] = [
-  { key: "node", title: L.node, render: (_, r) => <VStack gap={4}>
-    <strong>{r.nodeName}</strong><Sub>{r.nodeId}</Sub>
-  </VStack> },
-  { key: "state", title: L.state, width: 144, priority: 1, render: (_, r) => <StatusDot tone={tones[r.state]}>{L[r.state]}</StatusDot> },
-  { key: "revision", title: L.package, width: 112, priority: 1, render: (_, r) => r.syncedRevision ?? C.empty },
-  { key: "time", title: L.time, width: TIME_WIDTH, priority: 1, keepWidth: true, render: (_, r) => <Time value={r.syncedAt} /> },
+  { key: "node", title: L.node, render: (_, r) => <Flex vertical gap={4}>
+    <strong>{r.nodeName}</strong><Hint>{r.nodeId}</Hint>
+  </Flex> },
+  { key: "state", title: L.state, width: 144, render: (_, r) => <StatusDot tone={tones[r.state]}>{L[r.state]}</StatusDot> },
+  { key: "revision", title: L.package, width: 112, render: (_, r) => r.syncedRevision ?? C.empty },
+  { key: "time", title: L.time, width: TIME_WIDTH, render: (_, r) => <Time value={r.syncedAt} /> },
 ];
 
 type Scope = { env: string; app: string; actor: string; subject?: string };
@@ -83,28 +78,28 @@ function NodeStatus({ env, script, allowed, close, reload }: {
     else void query.refetch();
   };
   return <FormDrawer open readOnly title={L.title} onClose={close} onSubmit={close}
-    extraFooter={items && (!!history.length || next) && <HStack>
+    extraFooter={items && (!!history.length || next) && <Flex gap={8} wrap align="center">
       <Button disabled={!history.length} onClick={() => setHistory(history.slice(0, -1))}>{C.prevPage}</Button>
-      <Sub>{C.pageOf(history.length + 1)}</Sub>
+      <Hint>{C.pageOf(history.length + 1)}</Hint>
       <Button disabled={!next} onClick={() => next && setHistory([...history, next])}>{C.nextPage}</Button>
-    </HStack>}>
-    <VStack gap={12}>
-      <HStack justify="between"><strong>{script.name}</strong><Sub>{L.revision}{C.colon}{script.revision}</Sub></HStack>
-      <HStack><Sub>{msg.ops.scripts.cols.digest}</Sub><CopyText value={script.sha256} /></HStack>
+    </Flex>}>
+    <Flex vertical gap={12}>
+      <Flex gap={8} wrap align="center" justify="space-between"><strong>{script.name}</strong><Hint>{L.revision}{C.colon}{script.revision}</Hint></Flex>
+      <Flex gap={8} wrap align="center"><Hint>{msg.ops.scripts.cols.digest}</Hint><CopyText value={script.sha256} /></Flex>
       <Notice>{L.hint}</Notice>
-      <HStack nowrap>
+      <Flex gap={8} align="center">
         <Input aria-label={L.search} placeholder={L.search} allowClear value={term}
           disabled={error === L.changed || error === L.denied}
           onChange={event => { setTerm(event.target.value); setHistory([]); }} />
         {!error && <Button disabled={query.isFetching} onClick={retry}>{C.refresh}</Button>}
-      </HStack>
-      {query.isFetching ? <Sub>{C.loading}</Sub> : error ?
+      </Flex>
+      {query.isFetching ? <Hint>{C.loading}</Hint> : error ?
         <Notice type="error" action={error !== L.denied && error !== L.query &&
           <Button size="small" onClick={retry}>{error === L.changed ? L.reload : error === L.cursor ? L.restart : C.retry}</Button>}>
           <span>{error}</span>
         </Notice> :
-        <DataTable<RecordRow> inset noFoot ariaLabel={L.title} rowKey={r => r.nodeId}
+        <DataTable<RecordRow> variant="inset" noFoot ariaLabel={L.title} rowKey={r => r.nodeId}
           columns={columns} data={items} query={LOADED} empty={{ title: q ? L.noMatch : L.empty }} />}
-    </VStack>
+    </Flex>
   </FormDrawer>;
 }

@@ -1,7 +1,5 @@
 import { useEffect, useState } from "react";
 import { Button } from "antd";
-import { ErrorState } from "@/components/States/States";
-import { Notice } from "@/components/Notice/Notice";
 import { VersionSelect } from "../versions/VersionControls";
 import { hasRevision, useVersions, validVersion } from "../versions/requests";
 import V from "../versions/messages.json";
@@ -9,6 +7,7 @@ import { MemberPicker } from "./MemberPicker";
 import type { DraftMember } from "./draft";
 import M from "./messages.json";
 import s from "./memberTemplates.module.css";
+import { ErrorState, Notice } from "@/foundation";
 
 type Props = { env: string; member: DraftMember; onChange: (value: DraftMember) => void };
 

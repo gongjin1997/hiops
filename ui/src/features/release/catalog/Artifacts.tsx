@@ -1,18 +1,14 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { App, Button, Form, Input } from "antd";
-import { DataTable, type Column } from "@/components/DataTable/DataTable";
 import { msg } from "@/i18n";
-import { CopyText, Mono, Time } from "@/components/Display/Display";
-import { Notice } from "@/components/Notice/Notice";
-import { FormDrawer, useUnsavedGuard } from "@/components/Overlay/Forms";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { formatBytes } from "@/lib/format";
 import type { Access } from "./access";
 import { artifacts, base, check, formatName, fresh, type Artifact } from "./data";
 import { useOperation } from "./operation";
 import { acceptable, download, upload } from "./transfers";
 import L from "./messages.json";
+import { CopyText, DataTable, FileField, FormDrawer, Mono, Notice, Time, useUnsavedGuard, type Column } from "@/foundation";
 
 export function Upload({ s, close, choose }: { s: Access; close: () => void; choose?: (id: string) => void }) {
   const [form] = Form.useForm<{ name: string; version: string }>();
@@ -38,9 +34,9 @@ export function Upload({ s, close, choose }: { s: Access; close: () => void; cho
       }, true)}>
       <Form.Item label={L.artifact} name="name" rules={[{ required: true, whitespace: true }]}><Input maxLength={128} /></Form.Item>
       <Form.Item label={L.version} name="version" rules={[{ required: true, whitespace: true }]}><Input maxLength={64} /></Form.Item>
-      <Form.Item label={L.file} name="file" extra={L.limit} getValueProps={() => ({})}
-        getValueFromEvent={e => e.target.files?.[0]} rules={[{ required: true }, { validator: (_, f) => acceptable(f) ? Promise.resolve() : Promise.reject(L.fileError) }]}>
-        <input type="file" disabled={busy} aria-label={L.file} onChange={e => setFile(e.target.files?.[0])} />
+      <Form.Item label={L.file} name="file" extra={L.limit}
+        rules={[{ required: true }, { validator: (_, f) => acceptable(f) ? Promise.resolve() : Promise.reject(L.fileError) }]}>
+        <FileField disabled={busy} aria-label={L.file} value={file} onChange={setFile} />
       </Form.Item>
     </Form>
   </FormDrawer>;
@@ -54,10 +50,10 @@ export function Artifacts({ s }: { s: Access }) {
   const columns: Column<Artifact>[] = [
     { key: "name", title: L.artifact, dataIndex: "name", ellipsis: true },
     { key: "version", title: L.version, render: (_, r) => <Mono>{r.version}</Mono> },
-    { key: "format", title: L.format, width: 190, priority: 1, render: (_, r) => formatName(r.packageFormat) ?? msg.common.empty },
-    { key: "filename", title: L.filename, dataIndex: "filename", ellipsis: true, priority: 3 },
+    { key: "format", title: L.format, width: 190, render: (_, r) => formatName(r.packageFormat) ?? msg.common.empty },
+    { key: "filename", title: L.filename, dataIndex: "filename", ellipsis: true },
     { key: "size", title: L.size, width: 106, render: (_, r) => formatBytes(r.size) },
-    { key: "digest", title: L.digest, priority: 1, width: 184, render: (_, r) => <CopyText value={r.sha256} head={8} /> },
+    { key: "digest", title: L.digest, width: 184, render: (_, r) => <CopyText value={r.sha256} head={8} /> },
     { key: "operator", title: L.operator, width: 148, render: (_, r) => <CopyText value={r.createdBy} head={5} /> },
     { key: "at", title: L.uploaded, width: 188, render: (_, r) => r.createdAt ? <Time value={r.createdAt} /> : msg.common.empty },
     { key: "actions", title: L.action, width: 140, render: (_, r) =>
@@ -67,10 +63,16 @@ export function Artifacts({ s }: { s: Access }) {
       })}>{L.download}</Button> },
   ];
   return <>
-    <Toolbar onRefresh={() => void query.refetch()} refreshing={query.isFetching} updatedAt={query.dataUpdatedAt}
-      actions={s.upload && <Button type="primary" disabled={busy || query.isFetching || query.isError} onClick={() => setOpen(true)}>{L.upload}</Button>} />
-    {error && <Notice type="error">{error}</Notice>}
-    <DataTable columns={columns} data={query.error ? [] : query.data ?? []} rowKey={r => r.id} query={query} empty={{ title: L.empty }} />
+    <DataTable
+      id="release.artifacts"
+      variant="bare"
+      toolbar={{
+        onRefresh: () => void query.refetch(),
+        refreshing: query.isFetching,
+        updatedAt: query.dataUpdatedAt,
+        actions: s.upload && <Button type="primary" disabled={busy || query.isFetching || query.isError} onClick={() => setOpen(true)}>{L.upload}</Button>,
+      }}
+      notice={error && <Notice type="error">{error}</Notice>} columns={columns} data={query.error ? [] : query.data ?? []} rowKey={r => r.id} query={query} empty={{ title: L.empty }} />
     {open && <Upload s={s} close={() => setOpen(false)} />}
   </>;
 }

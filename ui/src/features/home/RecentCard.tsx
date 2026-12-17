@@ -2,13 +2,6 @@ import { useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { Tooltip } from "antd";
 import { Info } from "lucide-react";
-import { Card, CardHead } from "@/components/Card/Card";
-import { DataTable, NameLink, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { Time } from "@/components/Display/Display";
-import { ForbiddenState } from "@/components/States/States";
-import { StatusDot } from "@/components/Status/Status";
-import { LocalTabs } from "@/components/Tabs/Tabs";
-import { RefreshButton, UpdatedAt } from "@/components/Toolbar/Toolbar";
 import { msg } from "@/i18n";
 import { useNavigation } from "@/lib/auth";
 import { envHref, useCurrentEnvironment } from "@/lib/env";
@@ -16,6 +9,7 @@ import { isApiError } from "@/lib/request/errors";
 import { useRecentDeployments } from "./recentDeployments";
 import M from "./deploymentMessages.json";
 import s from "./home.module.css";
+import { DataTable, ForbiddenState, NameLink, Panel, RefreshButton, StatusDot, Time, TIME_WIDTH, UpdatedAt } from "@/foundation";
 
 const P = msg.home.projects;
 const cols = msg.apps.stacks.cols;
@@ -36,10 +30,13 @@ export function RecentCard(props: Props) {
   );
   if (!authorized)
     return (
-      <Card fill>
-        <CardHead title={P.title} extra={all} line />
+      <Panel
+        padding="none"
+        title={P.title}
+        extra={all}
+      >
         {children}
-      </Card>
+      </Panel>
     );
   return <WithDeployments key={JSON.stringify([env, actor])} {...props} all={all} />;
 }
@@ -67,28 +64,28 @@ function WithDeployments({ env, actor, canDelivery, children, all }: Props & { a
       )
     : all;
   return (
-    <Card fill aria-label={M.recent}>
-      {canDelivery ? (
-        <LocalTabs
-          label={M.recent}
-          items={[
-            { key: "projects", label: P.title },
-            { key: "deployments", label: M.title },
-          ]}
-          active={tab}
-          onChange={setTab}
-          extra={extra}
-        />
-      ) : (
-        <CardHead title={M.title} line extra={extra} />
-      )}
+    <Panel
+      padding="none"
+      aria-label={M.recent}
+      title={canDelivery ? undefined : M.title}
+      extra={canDelivery ? undefined : extra}
+      tabs={canDelivery ? {
+        items: [
+          { key: "projects", label: P.title },
+          { key: "deployments", label: M.title },
+        ],
+        active: tab,
+        onChange: setTab,
+        extra,
+      } : undefined}
+    >
       {!active ? (
         children
       ) : denied ? (
         <ForbiddenState />
       ) : (
         <DataTable
-          inset
+          variant="bare"
           noFoot
           ariaLabel={M.title}
           rowKey={(r) => r.key}
@@ -97,20 +94,17 @@ function WithDeployments({ env, actor, canDelivery, children, all }: Props & { a
           columns={[
             { key: "name", title: cols.name, render: (_, r) => <NameLink to={r.to}>{r.title}</NameLink> },
             { key: "kind", title: M.kind, width: 120, dataIndex: "kind" },
-            { key: "service", title: cols.service, width: 120, dataIndex: "service", priority: 3 },
+            { key: "service", title: cols.service, width: 120, dataIndex: "service" },
             {
               key: "status",
               title: cols.status,
               width: 136,
-              priority: 1,
               render: (_, r) => <StatusDot tone={r.tone}>{r.label}</StatusDot>,
             },
             {
               key: "start",
               title: M.started,
               width: TIME_WIDTH,
-              keepWidth: true,
-              priority: 1,
               render: (_, r) => <Time value={r.at} />,
             },
           ]}
@@ -120,6 +114,6 @@ function WithDeployments({ env, actor, canDelivery, children, all }: Props & { a
           }}
         />
       )}
-    </Card>
+    </Panel>
   );
 }

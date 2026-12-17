@@ -1,22 +1,11 @@
 // 环境详情 · 接口调用规则、容器集群与交付文件分区（DESIGN.md 7.7、D1、R1、R2）。
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Button, Form, Input, InputNumber, Radio, Select, Skeleton, Switch } from "antd";
+import { Breadcrumb, Button, Flex, Form, Input, InputNumber, Radio, Select, Skeleton, Switch, Tag, Typography } from "antd";
 import { Folder, Plus, Upload } from "lucide-react";
 import { msg } from "@/i18n";
-import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { Mono, Time } from "@/components/Display/Display";
-import { RowAction } from "@/components/IconButton/IconButton";
-import { CardScroll } from "@/components/Card/Card";
-import { ErrorState, ForbiddenState } from "@/components/States/States";
 import type { ClusterAccess, useClusterQuery } from "../cluster/access";
 import { denied, useClusterAction } from "../cluster/action";
 import { cluster as KC } from "../integrationMessages.json";
-import { Descriptions } from "@/components/Info/Info";
-import { Notice } from "@/components/Notice/Notice";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { FormActions, FormDrawer, FormModal, useUnsavedGuard } from "@/components/Overlay/Forms";
-import { StatusDot, Tag } from "@/components/Status/Status";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { usePermissions } from "@/lib/auth";
 import { errorText, useAction } from "@/lib/query/action";
 import {
@@ -35,12 +24,12 @@ import { formatBytes, integrationTone } from "../util";
 import s from "../admin.module.css";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { isApiError } from "@/lib/request/errors";
 import type { FilesAccess } from "../deliveryFiles/access";
 import { ancestors, fingerprint, type Directory, type Position } from "../deliveryFiles/model";
 import { useChange } from "../deliveryFiles/useChange";
 import Files from "../deliveryFiles/messages.json";
+import { ConfirmProvider, DataTable, DescriptionList, ErrorState, FileButton, FileField, ForbiddenState, FormActions, FormDrawer, FormModal, Mono, NameLink, Notice, RowActions, SectionTitle, StatusDot, Time, TIME_WIDTH, useConfirm, useUnsavedGuard, type Column } from "@/foundation";
 
 const A = msg.admin.env.apicall;
 const K = msg.admin.env.k8s;
@@ -62,14 +51,14 @@ export function EnvApiCallSection({ envId }: { envId: string }) {
   const columns: Column<APICallRule>[] = [
     { key: "name", title: A.cols.name, render: (_, r) => <span className={s.strong}>{r.name}</span> },
     { key: "prefix", title: A.cols.prefix, render: (_, r) => <Mono>{r.httpsPrefix}</Mono> },
-    { key: "auth", title: A.cols.auth, width: 148, render: (_, r) => <Tag outline>{A.authTypes[r.authType] ?? r.authType}</Tag> },
+    { key: "auth", title: A.cols.auth, width: 148, render: (_, r) => <Tag variant="outlined">{A.authTypes[r.authType] ?? r.authType}</Tag> },
     {
       key: "creds",
       title: A.cols.creds,
       width: 96,
       render: (_, r) => (r.authType === "none" ? msg.common.empty : r.hasCredentials ? C.configured : C.unconfigured),
     },
-    { key: "updated", title: A.cols.updated, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "updated", title: A.cols.updated, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
       title: A.cols.actions,
@@ -100,23 +89,20 @@ export function EnvApiCallSection({ envId }: { envId: string }) {
 
   return (
     <>
-      <Toolbar
-        updatedAt={rules.dataUpdatedAt || undefined}
-        onRefresh={() => void rules.refetch()}
-        refreshing={rules.isFetching}
-        actions={
-          canWrite && (
+      <DataTable<APICallRule>
+        id="admin.envApiCalls"
+        toolbar={{
+          updatedAt: rules.dataUpdatedAt || undefined,
+          onRefresh: () => void rules.refetch(),
+          refreshing: rules.isFetching,
+          actions: canWrite && (
             <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setDrawer({ open: true, editing: null })}>
               {A.add}
             </Button>
-          )
-        }
-      />
-      <div className={s.noticePad}>
-        <Notice type="info">{A.desc}</Notice>
-      </div>
-      <DataTable<APICallRule>
-        inset
+          ),
+        }}
+        notice={<Notice type="info">{A.desc}</Notice>}
+        variant="inset"
         rowKey={(r) => r.id}
         columns={columns}
         data={rules.data?.items ?? []}
@@ -272,14 +258,11 @@ export function EnvK8sSection({ access, query }: { access: ClusterAccess; query:
   const canWrite = access.write;
 
   return (
-    <CardScroll className={s.section}>
-      <div className={s.sectionHead}>
-        <h3 className={s.sectionTitle}>{K.title}</h3>
-        <StatusDot tone={status.tone}>{status.label}</StatusDot>
-      </div>
+    <div className={s.section}>
+      <SectionTitle extra={<StatusDot tone={status.tone}>{status.label}</StatusDot>}>{K.title}</SectionTitle>
       <Notice>{K.desc}</Notice>
       {data.source === "environment" ? (
-        <Descriptions columns={2} items={[
+        <DescriptionList columns={2} items={[
           { label: KC.credential, value: data.hasCredentials ? C.configured : C.unconfigured },
           { label: C.updatedAt, value: <Time value={data.updatedAt} /> },
           { label: C.lastTestedAt, value: <Time value={data.lastTestedAt} /> },
@@ -287,7 +270,7 @@ export function EnvK8sSection({ access, query }: { access: ClusterAccess; query:
         ]} />
       ) : !canWrite && <Notice>{KC.missing}</Notice>}
       {canWrite && <ClusterForm key={data.updatedAt ?? data.source} data={data} action={action} />}
-    </CardScroll>
+    </div>
   );
 }
 
@@ -406,16 +389,7 @@ function ClusterForm({ data, action }: { data: IntegrationView; action: ReturnTy
       )}
       {inputMode === "kubeconfig" && (
         <Form.Item>
-          <label>
-            <input
-              type="file"
-              style={{ display: "none" }}
-              onChange={(e) => { onReadKubeconfigFile(e.target.files?.[0]); e.target.value = ""; }}
-            />
-            <Button icon={<Upload size={14} aria-hidden />} onClick={(e) => (e.currentTarget.previousElementSibling as HTMLInputElement)?.click()}>
-              {K.uploadKubeconfig}
-            </Button>
-          </label>
+          <FileButton onPick={onReadKubeconfigFile}>{K.uploadKubeconfig}</FileButton>
         </Form.Item>
       )}
       <Form.Item name="namespace" label={K.namespace}>
@@ -481,7 +455,7 @@ export function EnvDeliveryFilesSection({ access }: { access: FilesAccess }) {
   }
   if (!data) return <Skeleton active />;
   if (data.mode !== "native") return <div className={s.section}>
-    <h3 className={s.sectionTitle}>{F.title}</h3>
+    <SectionTitle>{F.title}</SectionTitle>
     <Notice action={<Button onClick={refresh}>{msg.common.refresh}</Button>}>
       {data.mode === "external" ? F.externalMode(data.source) : F.unavailableMode}
     </Notice>
@@ -503,18 +477,18 @@ function DirectoryTable({ access, view, updatedAt, refresh, move, home, showResu
     {
       key: "key", title: F.cols.name,
       render: (_, r) => r.folder ?
-        <button type="button" className={s.crumbBtn} onClick={() => move({ prefix: r.key, page: 1 })}>
-          <Folder size={14} aria-hidden /> {r.key.slice(prefix.length)}
-        </button> : <Mono>{r.key.slice(prefix.length)}</Mono>,
+        <NameLink icon={<Folder size={14} aria-hidden />} onClick={() => move({ prefix: r.key, page: 1 })}>
+          {r.key.slice(prefix.length)}
+        </NameLink> : <Mono>{r.key.slice(prefix.length)}</Mono>,
     },
     { key: "size", title: F.cols.size, width: 112, align: "right", render: (_, r) => r.folder ? msg.common.empty : formatBytes(r.size) },
-    { key: "mod", title: F.cols.modified, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.modified} /> },
+    { key: "mod", title: F.cols.modified, width: TIME_WIDTH, render: (_, r) => <Time value={r.modified} /> },
     { key: "sha", title: F.cols.sha, width: 120,
       render: (_, r) => r.sha256 ? <Mono>{r.sha256.slice(0, 12)}</Mono> : msg.common.empty },
     {
       key: "ops", title: F.cols.actions, width: 176,
       render: (_, r) => r.folder ? null : <div className={s.inlineRow}>
-        <a href={deliveryFileDownloadUrl(access.id, r.key)} download><RowAction>{F.download}</RowAction></a>
+        <a href={deliveryFileDownloadUrl(access.id, r.key)} download><Button type="link" size="small">{F.download}</Button></a>
         {write && fingerprint(r) && <RowActions actions={[
           { key: "replace", label: F.replace, onClick: () => change.replace(r) },
           { key: "del", label: C.delete, danger: true, onClick: () => change.remove(r) },
@@ -523,20 +497,28 @@ function DirectoryTable({ access, view, updatedAt, refresh, move, home, showResu
     },
   ];
   return <>
-    <Toolbar updatedAt={updatedAt} onRefresh={refresh}
-      actions={write && <Button type="primary" disabled={change.busy} icon={<Upload size={16} />} onClick={change.upload}>{F.upload}</Button>}>
-      <div className={s.breadcrumb}>
-        <button type="button" className={s.crumbBtn} onClick={() => home("")}>{F.rootDir}</button>
-        {ancestors(prefix).map(segment => <span key={segment.prefix}>{" / "}
-          <button type="button" className={s.crumbBtn} onClick={() => home(segment.prefix)}>{segment.name}</button>
-        </span>)}
-        <span className={s.muted}>{msg.common.pageOf(page)}</span>
-        {view.maxBytes ? <span className={s.muted}>{F.maxSize(formatBytes(view.maxBytes))}</span> : null}
-      </div>
-    </Toolbar>
-    {!write && <Notice>{Files.readOnly}</Notice>}
-    {write && entries.some(r => !r.folder && !fingerprint(r)) && <Notice type="warning">{Files.unverified}</Notice>}
-    <DataTable<DeliveryFileEntry> rowKey={r => r.key} columns={columns} data={entries}
+    <DataTable<DeliveryFileEntry>
+      id="admin.envFileDirectories"
+      variant="bare"
+      toolbar={{
+        updatedAt,
+        onRefresh: refresh,
+        actions: write && <Button type="primary" disabled={change.busy} icon={<Upload size={16} />} onClick={change.upload}>{F.upload}</Button>,
+        children: (
+          <Flex wrap align="center" gap={8}>
+            <Breadcrumb items={[{ key: "", prefix: "", name: F.rootDir }, ...ancestors(prefix).map(a => ({ key: a.prefix, ...a }))]
+              .map(c => ({ key: c.key, title: <Button type="link" size="small" onClick={() => home(c.prefix)}>{c.name}</Button> }))} />
+            <Typography.Text type="secondary">{msg.common.pageOf(page)}</Typography.Text>
+            {view.maxBytes ? <Typography.Text type="secondary">{F.maxSize(formatBytes(view.maxBytes))}</Typography.Text> : null}
+          </Flex>
+        ),
+      }}
+      notice={
+        <>
+          {!write && <Notice>{Files.readOnly}</Notice>}
+          {write && entries.some(r => !r.folder && !fingerprint(r)) && <Notice type="warning">{Files.unverified}</Notice>}
+        </>
+      } rowKey={r => r.key} columns={columns} data={entries}
       query={{ isLoading: false, isFetching: false, error: null, refetch: refresh }}
       cursor={{ hasPrev: page > 1, hasNext: hasMore,
         onPrev: () => move({ prefix, page: page - 1 }), onNext: () => move({ prefix, page: page + 1 }) }}
@@ -557,8 +539,8 @@ function FileDialog({ change }: { change: ReturnType<typeof useChange> }) {
     submitting={busy} onClose={change.close} onSubmit={() => change.submit(confirm)}>
     <Form layout="vertical">
       {!remove && <Form.Item label={F.fileLabel} required>
-        <input type="file" aria-label={F.fileLabel} disabled={busy || (!!issue && issue !== "conflict")}
-          onChange={e => change.choose(e.target.files?.[0])} />
+        <FileField aria-label={F.fileLabel} disabled={busy || (!!issue && issue !== "conflict")}
+          value={draft.file} onChange={change.choose} />
       </Form.Item>}
       {create && <Form.Item label={F.pathLabel} required>
         <Input aria-label={F.pathLabel} value={draft.key} disabled={busy || (!!issue && issue !== "conflict")}
@@ -567,7 +549,7 @@ function FileDialog({ change }: { change: ReturnType<typeof useChange> }) {
       {issue && <Notice type="warning" action={<Button size="small" disabled={busy} onClick={change.reload}>
         {issue === "conflict" ? Files.compare : Files.check}
       </Button>}><span>{Files[issue]}</span></Notice>}
-      {latest && <Descriptions columns={1} items={[
+      {latest && <DescriptionList columns={1} items={[
         { label: F.pathLabel, value: draft.key },
         { label: Files.before, value: draft.entry?.sha256 ?? msg.common.empty },
         { label: Files.now, value: latest.entry ? latest.entry.sha256 ?? Files.unverified : create ? Files.absent : Files.missing },

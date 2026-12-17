@@ -343,7 +343,7 @@ it("500 只显示短编号并允许复制，重读失败不重复提交", async 
   submit();
   await panel().findByText(msg.common.errors.requestFailed("3f9c2a1e"));
   expect(document.body.textContent).not.toContain(key);
-  const copy = panel().getByText(msg.common.errors.copyRequestId);
+  const copy = panel().getByRole("button", { name: msg.common.errors.copyRequestId });
   copy.focus();
   await user.keyboard("{Enter}");
   expect(writeText).toHaveBeenCalledWith(key);

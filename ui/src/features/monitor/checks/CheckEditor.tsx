@@ -1,15 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { App, Button, Drawer, Form } from "antd";
-import { HStack, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { FormDrawer, useCloseGuard } from "@/components/Overlay/Forms";
+import { App, Button, Drawer, Form, Flex } from "antd";
 import { msg } from "@/i18n";
 import { authKeys, type Navigation } from "@/lib/auth";
 import { monitorApi, monitorKeys, type CheckDefinition } from "../api";
 import { checkRequest, configFields, type CheckFormValues } from "./definition";
 import { checkIssues } from "./feedback";
 import L from "./messages.json";
+import { FormDrawer, Notice, useCloseGuard } from "@/foundation";
 
 const C = msg.monitor.checks;
 type Props = { env: string; item?: CheckDefinition; onClose: () => void };
@@ -124,14 +122,14 @@ export function CheckEditorPanel({ children, title, submitText, pending, dirty, 
   ReturnType<typeof useCheckEditor>["panel"] & { children: ReactNode }) {
   const [compact] = useState(() => window.innerWidth < 736);
   const close = useCloseGuard(dirty && !pending, onClose);
-  const content = <VStack gap={16}>{summary}{children}{failure}</VStack>;
+  const content = <Flex vertical gap={16}>{summary}{children}{failure}</Flex>;
   if (!compact) return <FormDrawer open title={title} size={720} submitting={pending} dirty={dirty}
     submitText={submitText} onClose={onClose} onSubmit={save}>{content}</FormDrawer>;
   return <Drawer open title={title} size="100%" keyboard={!pending} closable={!pending}
-    onClose={() => void close()} footer={<HStack justify="end">
+    onClose={() => void close()} footer={<Flex gap={8} wrap align="center" justify="flex-end">
       <Button disabled={pending} onClick={() => void close()}>{msg.common.cancel}</Button>
       <Button type="primary" loading={pending} onClick={save}>{submitText}</Button>
-    </HStack>}>
+    </Flex>}>
     {content}
   </Drawer>;
 }

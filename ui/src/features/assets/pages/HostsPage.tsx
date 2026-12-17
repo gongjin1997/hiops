@@ -2,21 +2,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { App, Button, Dropdown, Form, Input, Segmented, Select, Skeleton, Switch } from "antd";
+import { App, Button, Dropdown, Flex, Form, Input, Segmented, Select, Skeleton, Switch } from "antd";
 import { ChevronDown, Plus } from "lucide-react";
 import { msg } from "@/i18n";
-import { Pane, SplitCard } from "@/components/Card/Card";
 import { AssetSidebar, useAssetTree } from "../sections/AssetSidebar";
 import { ALL } from "../assetTree";
-import { DataTable, NameLink, RowActions, type Column } from "@/components/DataTable/DataTable";
-import { Mono } from "@/components/Display/Display";
 import { HexGrid, HexLegend, hexSizeFor } from "@/components/Hex/HexGrid";
 import { ChannelTags, splitHostList } from "@/components/HostPicker/HostPicker";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
-import { FormDrawer } from "@/components/Overlay/Forms";
-import { EmptyState, ErrorState, ForbiddenState, NoMatchState } from "@/components/States/States";
-import { StatusDot } from "@/components/Status/Status";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { usePermissions } from "@/lib/auth";
 import { envHref, envKeys, normalizeEnvClass, selectSessionEnvironment, sortEnvironments, switchEnvPath,
   useCurrentEnvironment, useEnvironments, useRequiredEnvId } from "@/lib/env";
@@ -41,6 +33,7 @@ import s from "../assets.module.css";
 
 import { abnormal, labels, PendingHealth, summarize, useHealth } from "@/lib/overview/health";
 import L from "@/lib/overview/summary.json";
+import { ConfirmProvider, DataTable, Hint, EmptyState, ErrorState, ForbiddenState, FormDrawer, Mono, NameLink, NoMatchState, RowActions, SplitPanel, StatusDot, Toolbar, type Column, type ToolbarProps } from "@/foundation";
 
 const A = msg.assets;
 const H = A.hosts;
@@ -244,93 +237,87 @@ function EnvironmentHosts({ env }: { env: string }) {
     { key: "export", label: H.exportAll, onClick: exportCsv },
   ].filter(Boolean) as { key: string; label: string; onClick: () => void }[];
 
-  return (
-    <SplitCard>
-      <Pane width="side">
-        <AssetSidebar key={state.kind} state={state} />
-      </Pane>
-
-      <Pane className={fieldStyle.listPane}>
-        <Toolbar
-          search={{ value: list.q, onChange: list.setQ, placeholder: H.search }}
-          filters={[
+  const toolbar: ToolbarProps = {
+    search: { value: list.q, onChange: list.setQ, placeholder: H.search },
+    filters: [
+      {
+        key: "health",
+        label: L.health,
+        value: list.filters.health,
+        onChange: (v) => list.setFilter("health", v),
+        options: [{ value: "abnormal", label: L.bad }],
+      },
+      {
+        key: "channel",
+        label: H.channel,
+        value: list.filters.channel,
+        onChange: (v) => list.setFilter("channel", v),
+        options: Object.entries(A.channel).map(([value, label]) => ({ value, label })),
+      },
+      {
+        key: "lifecycle",
+        label: H.lifecycle,
+        value: list.filters.lifecycle,
+        onChange: (v) => list.setFilter("lifecycle", v),
+        options: Object.entries(A.lifecycle).map(([value, label]) => ({ value, label })),
+      },
+      ...(regions.length > 0
+        ? [
             {
-              key: "health",
-              label: L.health,
-              value: list.filters.health,
-              onChange: (v) => list.setFilter("health", v),
-              options: [{ value: "abnormal", label: L.bad }],
+              key: "region",
+              label: H.region,
+              value: list.filters.region,
+              onChange: (v: string | undefined) => list.setFilter("region", v),
+              options: regions.map((r) => ({ value: r.id, label: r.sourceName || r.code || r.id })),
             },
-            {
-              key: "channel",
-              label: H.channel,
-              value: list.filters.channel,
-              onChange: (v) => list.setFilter("channel", v),
-              options: Object.entries(A.channel).map(([value, label]) => ({ value, label })),
-            },
-            {
-              key: "lifecycle",
-              label: H.lifecycle,
-              value: list.filters.lifecycle,
-              onChange: (v) => list.setFilter("lifecycle", v),
-              options: Object.entries(A.lifecycle).map(([value, label]) => ({ value, label })),
-            },
-            ...(regions.length > 0
-              ? [
-                  {
-                    key: "region",
-                    label: H.region,
-                    value: list.filters.region,
-                    onChange: (v: string | undefined) => list.setFilter("region", v),
-                    options: regions.map((r) => ({ value: r.id, label: r.sourceName || r.code || r.id })),
-                  },
-                ]
-              : []),
-          ]}
-          filtered={list.filtered}
-          onReset={list.reset}
-          updatedAt={hosts.dataUpdatedAt || undefined}
-          onRefresh={() => {
-            void hosts.refetch();
-            health.refresh();
-            void topology.refetch();
-            if (state.canRead) void masterData.refetch();
-          }}
-          refreshing={hosts.isFetching || state.query.isFetching || health.loading}
-          tools={
-            <Segmented
-              size="small"
-              value={view}
-              onChange={(v) => setView(v as "table" | "hex")}
-              options={[
-                { value: "table", label: H.viewTable },
-                { value: "hex", label: H.viewHex },
-              ]}
-            />
-          }
-          actions={
-            <>
-              <Dropdown menu={{ items: moreMenu }} trigger={["click"]}>
-                <Button>
-                  {H.more} <ChevronDown size={14} aria-hidden />
-                </Button>
-              </Dropdown>
-              {canWrite && (
-                <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setAddOpen(true)}>
-                  {H.add}
-                </Button>
-              )}
-            </>
-          }
-        />
-
-        {showHealth && !health.loading && (uncertain || health.hint) && (
-          <div className={s.muted}>{uncertain && L.noHealth} {health.hint}</div>
+          ]
+        : []),
+    ],
+    filtered: list.filtered,
+    onReset: list.reset,
+    updatedAt: hosts.dataUpdatedAt || undefined,
+    onRefresh: () => {
+      void hosts.refetch();
+      health.refresh();
+      void topology.refetch();
+      if (state.canRead) void masterData.refetch();
+    },
+    refreshing: hosts.isFetching || state.query.isFetching || health.loading,
+    tools: <Segmented
+        size="small"
+        value={view}
+        onChange={(v) => setView(v as "table" | "hex")}
+        options={[
+          { value: "table", label: H.viewTable },
+          { value: "hex", label: H.viewHex },
+        ]}
+      />,
+    actions: <>
+        <Dropdown menu={{ items: moreMenu }} trigger={["click"]}>
+          <Button>
+            {H.more} <ChevronDown size={14} aria-hidden />
+          </Button>
+        </Dropdown>
+        {canWrite && (
+          <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setAddOpen(true)}>
+            {H.add}
+          </Button>
         )}
-        {showHealth && (health.loading || hosts.isFetching) ? <Skeleton active /> :
-        filtered.length === 0 ? emptyState() : view === "table" ? (
+      </>,
+  };
+  const hint = showHealth && !health.loading && (uncertain || health.hint) ? <Hint>{uncertain && L.noHealth} {health.hint}</Hint> : null;
+
+  return (
+    <>
+      <SplitPanel
+        side={<AssetSidebar key={state.kind} state={state} />}
+      >
+        {view === "table" && !(showHealth && (health.loading || hosts.isFetching)) && filtered.length > 0 ? (
           <DataTable<Host>
-            inset
+            id="assets.hosts"
+            variant="bare"
+            toolbar={toolbar}
+            notice={hint}
             rowKey={(r) => r.id}
             columns={columns}
             data={filtered}
@@ -338,46 +325,52 @@ function EnvironmentHosts({ env }: { env: string }) {
             empty={{ title: H.emptyTitle }}
           />
         ) : (
-          <div className={s.hexBody}>
-            <div className={s.inlineRow}>
-              <Select
-                size="small"
-                value={groupBy}
-                onChange={(v) => setGroupBy(v)}
-                options={Object.entries(H.groupBy).map(([value, label]) => ({ value, label }))}
-              />
-              <span className={s.muted}>{H.badFirst}</span>
-              <Switch size="small" checked={badFirst} onChange={setBadFirst} />
-              <span className={s.muted}>{H.onlyBad}</span>
-              <Switch size="small" checked={onlyBad} onChange={setOnlyBad} />
-            </div>
-            <HexLegend
-              mode="node"
-              counts={hexData.counts}
-              hidden={hiddenStates}
-              onToggle={(st) => setHiddenStates((p) => (p.includes(st) ? p.filter((x) => x !== st) : [...p, st]))}
-              labels={labels}
-            />
-            <PendingHealth count={hexData.counts.unknown} hidden={hiddenStates.includes("unknown")}
-              toggle={() => setHiddenStates(p => p.includes("unknown") ? p.filter(x => x !== "unknown") : [...p, "unknown"])} />
-            <HexGrid
-              mode="node"
-              groups={hexData.groups}
-              labels={labels}
-              hidden={hiddenStates}
-              onlyBad={onlyBad}
-              badFirst={badFirst}
-              size={hexSizeFor(filtered.length)}
-              unit={H.unit}
-              badLabel={H.hexBad}
-              warnLabel={H.hexWarn}
-              ariaLabel={H.hexAria}
-              onOpen={(it) => navigate(envHref(env, `assets/hosts/${enc(it.id)}`))}
-            />
-          </div>
+          <Flex vertical className="hi-fill">
+            <Toolbar {...toolbar} />
+            {hint && <div className={s.hintPad}>{hint}</div>}
+            {showHealth && (health.loading || hosts.isFetching) ? <div className="hi-pad"><Skeleton active /></div> :
+            filtered.length === 0 ? emptyState() : (
+              <div className={s.hexBody}>
+                <div className={s.inlineRow}>
+                  <Select
+                    size="small"
+                    value={groupBy}
+                    onChange={(v) => setGroupBy(v)}
+                    options={Object.entries(H.groupBy).map(([value, label]) => ({ value, label }))}
+                  />
+                  <span className={s.muted}>{H.badFirst}</span>
+                  <Switch size="small" checked={badFirst} onChange={setBadFirst} />
+                  <span className={s.muted}>{H.onlyBad}</span>
+                  <Switch size="small" checked={onlyBad} onChange={setOnlyBad} />
+                </div>
+                <HexLegend
+                  mode="node"
+                  counts={hexData.counts}
+                  hidden={hiddenStates}
+                  onToggle={(st) => setHiddenStates((p) => (p.includes(st) ? p.filter((x) => x !== st) : [...p, st]))}
+                  labels={labels}
+                />
+                <PendingHealth count={hexData.counts.unknown} hidden={hiddenStates.includes("unknown")}
+                  toggle={() => setHiddenStates(p => p.includes("unknown") ? p.filter(x => x !== "unknown") : [...p, "unknown"])} />
+                <HexGrid
+                  mode="node"
+                  groups={hexData.groups}
+                  labels={labels}
+                  hidden={hiddenStates}
+                  onlyBad={onlyBad}
+                  badFirst={badFirst}
+                  size={hexSizeFor(filtered.length)}
+                  unit={H.unit}
+                  badLabel={H.hexBad}
+                  warnLabel={H.hexWarn}
+                  ariaLabel={H.hexAria}
+                  onOpen={(it) => navigate(envHref(env, `assets/hosts/${enc(it.id)}`))}
+                />
+              </div>
+            )}
+          </Flex>
         )}
-      </Pane>
-
+      </SplitPanel>
       {canWrite && addOpen && <ConfirmProvider><AddHostDrawer
         env={env}
         regions={regions.map((r) => ({ value: r.id, label: r.sourceName || r.code || r.id }))}
@@ -390,7 +383,7 @@ function EnvironmentHosts({ env }: { env: string }) {
       {canWrite && edit && <ConfirmProvider key={JSON.stringify([edit.host.id, edit.action.kind])}>
         <HostActionModal env={env} host={edit.host} action={edit.action} stale={stale} onClose={() => setEdit(undefined)} />
       </ConfirmProvider>}
-    </SplitCard>
+    </>
   );
 }
 

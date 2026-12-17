@@ -5,12 +5,12 @@ import { App, ConfigProvider } from "antd";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { CodeEditor } from "@/components/Code/Code";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { msg } from "@/i18n";
 import { appsKeys } from "../api";
 import { StepFields } from "../sections/StepFields";
 import type { Config } from "../stepInputs";
 import M from "../stepMessages.json";
+import { ConfirmProvider } from "@/foundation";
 
 vi.mock("@/components/Code/Code", () => ({
   CodeEditor: ({ value, language, onChange, readOnly, ariaLabel }: ComponentProps<typeof CodeEditor>) =>

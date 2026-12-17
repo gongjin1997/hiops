@@ -2,16 +2,9 @@
 import { useMemo, useState } from "react";
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
-import { Button } from "antd";
+import { Button, Tag } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
-import { Card } from "@/components/Card/Card";
-import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { CopyText, Mono, Time } from "@/components/Display/Display";
-import { Notice } from "@/components/Notice/Notice";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { StatusDot, Tag } from "@/components/Status/Status";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { authKeys, useNavigation, type Me } from "@/lib/auth";
 import { envHref, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
@@ -28,6 +21,7 @@ import { useRegistry } from "../scriptParams/registry";
 import { useNodeStatus } from "../scriptStatus/NodeStatus";
 import { useTemplateReferences } from "../scriptReferences/TemplateReferences";
 import L from "../scriptParams/messages.json";
+import { CopyText, DataTable, Mono, Notice, RowActions, StatusDot, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const S = msg.ops.scripts;
 const ST = msg.ops.scriptStatus;
@@ -86,7 +80,7 @@ function Registry({ env, app, actor, canWrite, canExec, subject, canReadNodes, c
       width: 112,
       render: (_, r) => <StatusDot tone={scriptStatusTone(r.status)}>{ST[r.status] ?? r.statusLabel ?? r.status}</StatusDot>,
     },
-    { key: "upd", title: S.cols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "upd", title: S.cols.updatedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
       title: S.cols.actions,
@@ -122,43 +116,41 @@ function Registry({ env, app, actor, canWrite, canExec, subject, canReadNodes, c
   ];
 
   return (
-    <Card fill>
-      <Toolbar
-        search={{ value: list.q, onChange: list.setQ, placeholder: S.search }}
-        filters={[
-          {
-            key: "status",
-            label: S.status,
-            value: list.filters.status,
-            onChange: (v) => list.setFilter("status", v),
-            options: Object.entries(ST).map(([value, label]) => ({ value, label })),
-          },
-        ]}
-        filtered={list.filtered}
-        onReset={list.reset}
-        updatedAt={query.dataUpdatedAt}
-        onRefresh={() => void query.refetch()}
-        refreshing={query.isFetching}
-        actions={
-          canWrite ? (
-            <Button type="primary" icon={<Plus size={15} />} onClick={() => setEditing("new")}>
-              {S.add}
-            </Button>
-          ) : undefined
-        }
-      />
+    <>
       <DataTable<OpsScript>
+        id="ops.scripts"
         columns={cols}
         data={query.isError || !query.data ? undefined : rows}
         rowKey={(r) => r.id}
         query={query}
         empty={list.filtered ? { title: S.noMatch } : { title: S.empty, description: S.emptyDesc }}
+        toolbar={{
+          search: { value: list.q, onChange: list.setQ, placeholder: S.search },
+          filters: [
+            {
+              key: "status",
+              label: S.status,
+              value: list.filters.status,
+              onChange: (v) => list.setFilter("status", v),
+              options: Object.entries(ST).map(([value, label]) => ({ value, label })),
+            },
+          ],
+          filtered: list.filtered,
+          onReset: list.reset,
+          updatedAt: query.dataUpdatedAt,
+          onRefresh: () => void query.refetch(),
+          refreshing: query.isFetching,
+          actions: canWrite ? (
+            <Button type="primary" icon={<Plus size={15} />} onClick={() => setEditing("new")}>
+              {S.add}
+            </Button>
+          ) : undefined,
+        }}
       />
-
       {nodes.drawer}
       {references.drawer}
       {canWrite && editing && <ScriptEditor key={editing === "new" ? "new" : "edit-" + editing.id} env={env} app={app} initial={editing === "new" ? undefined : editing}
         latest={query.isError ? undefined : query.data} close={() => setEditing(null)} />}
-    </Card>
+    </>
   );
 }

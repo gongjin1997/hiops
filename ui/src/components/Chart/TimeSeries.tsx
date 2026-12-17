@@ -1,9 +1,9 @@
 // 时间序列图（DESIGN.md 5.30）：每张图有等价的数据表视图；没有数据时显示空态，不画空坐标轴。
 import { lazy, Suspense } from "react";
 import { msg } from "@/i18n";
-import { EmptyState } from "@/components/States/States";
 import type { Series } from "./TimeSeriesImpl";
 import s from "./chart.module.css";
+import { EmptyState } from "@/foundation";
 
 const Impl = lazy(() => import("./TimeSeriesImpl"));
 export type { Series };

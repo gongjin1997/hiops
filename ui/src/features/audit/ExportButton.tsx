@@ -1,13 +1,13 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Button, Tooltip } from "antd";
+import { Button, Tooltip, Flex } from "antd";
 import { Download } from "lucide-react";
-import { HStack, Sub } from "@/components/Layout/Layout";
 import { isApiError } from "@/lib/request/errors";
 import type { Query } from "@/lib/request/client";
 import { current, type Scope } from "./api";
 import { collect, download } from "./export";
 import L from "./messages.json";
+import { Hint } from "@/foundation";
 
 type Props = { scope: Scope; query: Query; revoke: () => void; disabled: boolean };
 
@@ -39,8 +39,8 @@ export function ExportButton({ scope, query, revoke, disabled }: Props) {
       if (request.current === work) { request.current = null; setBusy(false); }
     }
   };
-  return <HStack>
-    <span role="status"><Sub>{status}</Sub></span>
+  return <Flex gap={8} wrap align="center">
+    <span role="status"><Hint>{status}</Hint></span>
     {busy ? <Button onClick={() => {
       request.current?.abort();
       request.current = null;
@@ -49,5 +49,5 @@ export function ExportButton({ scope, query, revoke, disabled }: Props) {
     }}>{L.cancel}</Button> :
       <Tooltip title={L.exportHint}><Button icon={<Download size={16} aria-hidden />} disabled={disabled}
         onClick={() => void run()}>{L.export}</Button></Tooltip>}
-  </HStack>;
+  </Flex>;
 }

@@ -75,7 +75,7 @@ describe.each(["home", "monitor/metrics"])("%s 按总览现场日期下钻", (pa
     cleanup();
     mount(page, days.map((d) => ({ ...d, total: 0, failed: undefined, done: 0 })));
     await screen.findByText("近 14 天暂无执行记录");
-    expect(screen.getByText(tile).parentElement?.textContent).toContain("—");
+    expect(screen.getByText(tile).closest(".ant-statistic")?.textContent).toContain("—");
     expect(screen.getByText(tile).closest("a")).toBeNull();
     expect(screen.queryByText("与前 7 天持平")).toBeNull();
   });
@@ -101,7 +101,7 @@ it("首页非空日期各有入口，空格打开成功当天且不继承失败�
 
 it.each(["home", "monitor/metrics"])("%s 日期断档不合成完整的 7 天", async (page) => {
   mount(page, days.filter((_, i) => i !== 9));
-  await waitFor(() => expect(screen.getByText(tile).parentElement?.textContent).toContain("—"));
+  await waitFor(() => expect(screen.getByText(tile).closest(".ant-statistic")?.textContent).toContain("—"));
   expect(screen.getByText(tile).closest("a")).toBeNull();
   expect(screen.queryByText("与前 7 天持平")).toBeNull();
 });

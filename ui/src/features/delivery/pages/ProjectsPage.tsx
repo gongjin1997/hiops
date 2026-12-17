@@ -1,17 +1,9 @@
 // 交付工程与交付台账（DESIGN.md 7.3，P1）：同一卡片页签切换工程列表和已验收台账。
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
-import { Button, Input } from "antd";
+import { Button, Input, Tag } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
-import { Card } from "@/components/Card/Card";
-import { DataTable, NameLink, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { Mono, Person, Time } from "@/components/Display/Display";
-import { FormModal } from "@/components/Overlay/Forms";
-import { StageBar } from "@/components/Progress/Progress";
-import { StatusDot, Tag } from "@/components/Status/Status";
-import { CardTabs } from "@/components/Tabs/Tabs";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { usePermissions } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
@@ -29,6 +21,7 @@ import summary from "@/lib/overview/summary.json";
 import { projectStageProgress, projectStatusTone } from "../util";
 import { Ledger } from "../ledger/Ledger";
 import s from "../delivery.module.css";
+import { DataTable, FormModal, Mono, NameLink, Panel, Person, RowActions, StageBar, StatusDot, Time, TIME_WIDTH, type Column } from "@/foundation";
 
 const D = msg.delivery;
 const L = D.list;
@@ -116,7 +109,7 @@ export function ProjectsPage({ tab = "projects" }: { tab?: "projects" | "ledger"
       render: (_, r) => <StatusDot tone={projectStatusTone(r.status)}>{D.status[r.status] ?? r.status}</StatusDot>,
     },
     { key: "creator", title: L.cols.creator, width: 120, render: (_, r) => <Person name={r.createdBy} /> },
-    { key: "at", title: L.cols.createdAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.createdAt} /> },
+    { key: "at", title: L.cols.createdAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },
     {
       key: "ops",
       title: L.cols.actions,
@@ -142,37 +135,34 @@ export function ProjectsPage({ tab = "projects" }: { tab?: "projects" | "ledger"
   ];
 
   return (
-    <Card fill>
-      <CardTabs
-        label={D.tabs.projects}
-        active={tab}
-        items={[
+    <Panel
+      padding="none"
+      tabs={{ active: tab, items: [
           { key: "projects", label: D.tabs.projects, to: envHref(env, "delivery/projects"), count: projects.error ? undefined : projects.data?.length },
           { key: "ledger", label: D.tabs.ledger, to: envHref(env, "delivery/ledger") },
-        ]}
-      />
+        ] }}
+    >
       {tab === "projects" ? (
         <>
-          <Toolbar
-            search={{ value: list.q, onChange: list.setQ, placeholder: L.search }}
-            filters={[
-              { key: "scenario", label: L.scenario, value: list.filters.scenario, onChange: (v) => list.setFilter("scenario", v), options: scenarioOptions },
-              { key: "status", label: L.status, value: list.filters.status, onChange: (v) => list.setFilter("status", v), options: statusOptions },
-            ]}
-            filtered={list.filtered}
-            onReset={list.reset}
-            updatedAt={projects.dataUpdatedAt}
-            onRefresh={() => void projects.refetch()}
-            refreshing={projects.isFetching}
-            actions={
-              canWrite ? (
+          <DataTable<DeliveryProject>
+            id="delivery.projects"
+            toolbar={{
+              search: { value: list.q, onChange: list.setQ, placeholder: L.search },
+              filters: [
+                { key: "scenario", label: L.scenario, value: list.filters.scenario, onChange: (v) => list.setFilter("scenario", v), options: scenarioOptions },
+                { key: "status", label: L.status, value: list.filters.status, onChange: (v) => list.setFilter("status", v), options: statusOptions },
+              ],
+              filtered: list.filtered,
+              onReset: list.reset,
+              updatedAt: projects.dataUpdatedAt,
+              onRefresh: () => void projects.refetch(),
+              refreshing: projects.isFetching,
+              actions: canWrite ? (
                 <Button type="primary" icon={<Plus size={15} />} onClick={() => navigate(envHref(env, "delivery/projects/new"))}>
                   {L.newProject}
                 </Button>
-              ) : undefined
-            }
-          />
-          <DataTable<DeliveryProject>
+              ) : undefined,
+            }} variant="bare"
             columns={projectCols}
             data={projects.error || !projects.data ? undefined : filteredProjects}
             rowKey={(r) => r.id}
@@ -181,7 +171,6 @@ export function ProjectsPage({ tab = "projects" }: { tab?: "projects" | "ledger"
           />
         </>
       ) : <Ledger env={env} />}
-
       <FormModal
         open={abandonTarget !== null}
         title={abandonTarget ? L.abandonTitle(abandonTarget.name) : ""}
@@ -206,6 +195,6 @@ export function ProjectsPage({ tab = "projects" }: { tab?: "projects" | "ledger"
           />
         </div>
       </FormModal>
-    </Card>
+    </Panel>
   );
 }

@@ -3,11 +3,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import type { CheckDefinition } from "../api";
 import { ChecksPage } from "../pages/ChecksPage";
+import { ConfirmProvider } from "@/foundation";
 
 const root = "/api/v1/environments/a";
 const checks = root + "/checks";

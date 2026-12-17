@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Select } from "antd";
-import { Field, HStack, Sub } from "@/components/Layout/Layout";
+import { Button, Select, Flex } from "antd";
 import { msg } from "@/i18n";
 import { releaseKeys } from "../api";
 import { current, label, page, reason, resolveProject, type Session } from "./lookup";
 import M from "./messages.json";
+import { Field, Hint } from "@/foundation";
 
 const W = msg.release.workflows;
 const C = msg.common;
@@ -66,17 +66,17 @@ export function ProjectSelect({ session, id, index, error, change }: {
         notFoundContent={list.isFetching ? C.loading : failure || (q ? M.noMatch : M.empty)}
         popupRender={menu => <>
           {menu}
-          <HStack justify="between" aria-live="polite" onMouseDown={e => e.preventDefault()}>
+          <Flex gap={8} wrap align="center" justify="space-between" aria-live="polite" onMouseDown={e => e.preventDefault()}>
             {failure && <Button type="text" size="small" onClick={() => {
               if (failure === M.expired && history.length) setHistory([]);
               else void list.refetch();
             }}>{failure === M.expired ? M.restart : C.retry}</Button>}
             {data && (history.length > 0 || data.next) && <>
               <Button type="text" size="small" disabled={!history.length} onClick={back}>{C.prevPage}</Button>
-              <Sub>{C.pageOf(history.length + 1)}</Sub>
+              <Hint>{C.pageOf(history.length + 1)}</Hint>
               <Button type="text" size="small" disabled={!data.next} onClick={more}>{C.nextPage}</Button>
             </>}
-          </HStack>
+          </Flex>
         </>} />
       {enabled && selected.error && <Button size="small" onClick={() => void selected.refetch()}>{C.retry}</Button>}
     </Field>

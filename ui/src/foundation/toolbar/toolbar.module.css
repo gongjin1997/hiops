@@ -1,0 +1,8 @@
+/* 工具栏（DESIGN.md 5.3）：卡片顶部一行，上下 16、左右 24，下面紧接表头，中间没有分割线。 */
+.bar { flex: none; display: flex; align-items: center; gap: var(--hi-space-16); min-height: 64px; padding: var(--hi-space-16) var(--hi-space-24); }
+.left { flex: 1 1 auto; min-width: 0; flex-wrap: wrap; }
+.right { flex: none; margin-left: auto; }
+.divider.divider { height: 16px; margin: 0 var(--hi-space-4); }
+.updated.updated { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.more { width: 240px; }
+.moreLabel.moreLabel { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }

@@ -3,14 +3,13 @@ import { useEffect, useState } from "react";
 import { Navigate, Outlet, useLocation, useNavigate, useRouteError } from "react-router";
 import { Button, Spin } from "antd";
 import { msg } from "@/i18n";
-import { PageState } from "@/components/States/States";
 import { loginUrl, useMe, usePermissions } from "@/lib/auth";
-import { NotFound } from "@/components/Guard/Guard";
 import { useEnvironments } from "@/lib/env";
 import { isApiError } from "@/lib/request/errors";
 import { enc } from "@/lib/request/client";
 import s from "./app.module.css";
 import { copyText } from "@/lib/compat/clipboard";
+import { NotFound, PageState } from "@/foundation";
 
 /** 未登录跳登录页并带返回地址。 */
 export function RequireSession() {

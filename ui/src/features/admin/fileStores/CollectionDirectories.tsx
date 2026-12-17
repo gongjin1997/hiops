@@ -1,14 +1,8 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { App, Button, Form, Input, Skeleton } from "antd";
+import { App, Button, Form, Input, Skeleton, Flex } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
-import { Mono } from "@/components/Display/Display";
-import { HStack, SectionTitle } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { internalError } from "@/components/Notice/RequestError";
-import { ConfirmProvider, useConfirm } from "@/components/Overlay/Confirm";
-import { FormModal } from "@/components/Overlay/Forms";
 import { authKeys } from "@/lib/auth";
 import { newIdempotencyKey } from "@/lib/request/client";
 import { isApiError } from "@/lib/request/errors";
@@ -18,6 +12,7 @@ import D from "./directories.json";
 import L from "./messages.json";
 import s from "./directories.module.css";
 import shared from "../admin.module.css";
+import { ConfirmProvider, FormModal, Mono, Notice, SectionTitle, internalError, useConfirm } from "@/foundation";
 
 interface Props { env: string; name: string; production: boolean }
 
@@ -119,14 +114,13 @@ function DirectoryPanel({ env, name, production }: Props) {
   const locked = remove.busy || adding;
   return (
     <section className={s.panel} aria-label={D.title}>
-      <div className={shared.sectionHead}>
-        <SectionTitle>{D.title} · {name}</SectionTitle>
-        <HStack gap={8}>
+      <SectionTitle extra={<>
+        <Flex wrap align="center" gap={8}>
           <Button disabled={locked} loading={loading} onClick={() => { setWarning(undefined); refresh(); }}>{D.read}</Button>
           <Button disabled={!rows || locked} icon={<Plus size={16} aria-hidden />}
             onClick={() => { message.destroy(listId); setWarning(undefined); setAdding(true); }}>{D.add}</Button>
-        </HStack>
-      </div>
+        </Flex>
+      </>}>{D.title} · {name}</SectionTitle>
       <span className={shared.muted}>{D.intro}</span>
       {warning && <Notice type="error">{warning}</Notice>}
       {readError && <Notice type="error">{readError}</Notice>}
@@ -137,10 +131,10 @@ function DirectoryPanel({ env, name, production }: Props) {
           {rows.map((row, index) => (
             <li className={s.row} key={row.id}>
               <div className={s.summary}>
-                <HStack gap={8} id={listId + index}>
+                <Flex wrap align="center" gap={8} id={listId + index}>
                   <strong>{row.name}</strong>
                   <span className={shared.muted}>{L.revision} {row.revision}</span>
-                </HStack>
+                </Flex>
                 <Mono>{row.path}</Mono>
               </div>
               <Button danger aria-describedby={listId + index} disabled={locked} onClick={() => void revoke(row)}>{D.revoke}</Button>

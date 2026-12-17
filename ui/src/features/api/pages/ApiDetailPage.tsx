@@ -1,22 +1,11 @@
 // 接口详情（DESIGN.md 7.10，P3）：左栏对象面板，右栏四页签“概览”“授权”“监控”“测试”；测试请求用表格式键值输入（R1）。
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router";
-import { Button, Form, Input, Select, Switch } from "antd";
+import { Button, Form, Input, Select, Switch, Flex, Tag } from "antd";
 import { Play, Plus, Trash2 } from "lucide-react";
 import { msg } from "@/i18n";
-import { Pane, SplitCard } from "@/components/Card/Card";
 import { TimeSeries } from "@/components/Chart/TimeSeries";
 import { CodeViewer } from "@/components/Code/Code";
-import { DataTable, type Column } from "@/components/DataTable/DataTable";
-import { Mono, Time } from "@/components/Display/Display";
-import { ObjectGone } from "@/components/Guard/Guard";
-import { Descriptions, ObjectPanel, StatRow, StatTile } from "@/components/Info/Info";
-import { HStack, SectionTitle, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { FormActions } from "@/components/Overlay/Forms";
-import { ForbiddenState, PageState } from "@/components/States/States";
-import { StatusDot, Tag } from "@/components/Status/Status";
-import { CardTabs } from "@/components/Tabs/Tabs";
 import { useMe, useNavigation, usePermissions } from "@/lib/auth";
 import { session } from "../batch/session";
 import { validTag } from "../tags/value";
@@ -35,6 +24,7 @@ import {
 } from "../api";
 import { useGatewaySave } from "../useGatewaySave";
 import s from "../api.module.css";
+import { DataTable, DescriptionList, ForbiddenState, FormActions, Mono, Notice, ObjectGone, ObjectSummary, PageState, Panel, SectionTitle, SplitPanel, StatRow, StatTile, StatusDot, Time, type Column } from "@/foundation";
 
 const A = msg.api;
 const D = A.detail;
@@ -69,44 +59,42 @@ function RuleDetail({ env, id, tab, actor }: { env: string; id: string; tab: str
   const active = (["overview", "auth", "monitor", "test"] as const).includes(tab as "overview") ? tab : "overview";
 
   return (
-    <SplitCard>
-      <Pane width="side">
-        <ObjectPanel
-          name={rule.name}
-          meta={(
-            <HStack gap={8}>
-              <Tag outline><Mono>{rule.method}</Mono></Tag>
-              <StatusDot tone={rule.enabled ? "success" : "neutral"}>{rule.enabled ? A.common.enabled : A.common.disabled}</StatusDot>
-            </HStack>
-          )}
-          facts={[
-            { label: D.facts.upstream, value: rule.upstreamAlias || rule.service || msg.common.empty },
-            { label: D.facts.path, value: <Mono>{rule.path || rule.targetUrl || msg.common.empty}</Mono> },
-            { label: D.facts.router, value: rule.routerUrl || msg.common.empty },
-            { label: D.facts.revision, value: `V${rule.revision}` },
-            { label: D.facts.updatedAt, value: <Time value={rule.updatedAt} /> },
-          ]}
-        />
-      </Pane>
-      <Pane className={active === "auth" ? s.authPane : undefined}>
-        <CardTabs
-          label={rule.name}
-          active={active}
-          items={[
+    <SplitPanel
+      side={<ObjectSummary
+        name={rule.name}
+        meta={(
+          <Flex wrap align="center" gap={8}>
+            <Tag variant="outlined"><Mono>{rule.method}</Mono></Tag>
+            <StatusDot tone={rule.enabled ? "success" : "neutral"}>{rule.enabled ? A.common.enabled : A.common.disabled}</StatusDot>
+          </Flex>
+        )}
+        facts={[
+          { label: D.facts.upstream, value: rule.upstreamAlias || rule.service || msg.common.empty },
+          { label: D.facts.path, value: <Mono>{rule.path || rule.targetUrl || msg.common.empty}</Mono> },
+          { label: D.facts.router, value: rule.routerUrl || msg.common.empty },
+          { label: D.facts.revision, value: `V${rule.revision}` },
+          { label: D.facts.updatedAt, value: <Time value={rule.updatedAt} /> },
+        ]}
+      />}
+    >
+      <Panel
+        variant="plain"
+        padding="none"
+        tabs={{ active, items: [
             { key: "overview", label: D.tabs.overview, to: `${base}/overview` },
             { key: "auth", label: D.tabs.auth, to: `${base}/auth` },
             { key: "monitor", label: D.tabs.monitor, to: `${base}/monitor` },
             { key: "test", label: D.tabs.test, to: `${base}/test` },
-          ]}
-        />
-        <VStack gap={24} pad="content" scroll fill className={active === "auth" ? s.authPanel : undefined}>
+          ] }}
+      >
+        <Flex vertical gap={24} className="hi-fill hi-scroll hi-pad">
           {active === "overview" && <OverviewTab rule={rule} query={detail} />}
           {active === "auth" && <AuthTab key={JSON.stringify([env, id, canWrite])} env={env} rule={rule} canWrite={canWrite} />}
           {active === "monitor" && <MonitorTab monitor={monitor} />}
           {active === "test" && <TestTab env={env} rule={rule} />}
-        </VStack>
-      </Pane>
-    </SplitCard>
+        </Flex>
+      </Panel>
+    </SplitPanel>
   );
 }
 
@@ -119,27 +107,27 @@ function OverviewTab({ rule, query }: { rule: GatewayRule; query: { isLoading: b
   ];
 
   return (
-    <VStack gap={24}>
-      <VStack gap={12}>
+    <Flex vertical gap={24}>
+      <Flex vertical gap={12}>
         <SectionTitle>{D.overview.basic}</SectionTitle>
-        <Descriptions
+        <DescriptionList
           columns={2}
           items={[
             { label: A.rules.form.name, value: rule.name },
             { label: A.rules.form.method, value: <Mono>{rule.method}</Mono> },
             { label: A.rules.form.path, value: <Mono>{rule.path || rule.targetUrl || msg.common.empty}</Mono> },
             { label: A.rules.form.upstream, value: rule.upstreamAlias || rule.service || msg.common.empty },
-            { label: T.tags, value: rule.tags?.length ? <HStack>{rule.tags.map(t => <Tag key={t}>{t}</Tag>)}</HStack> : msg.common.empty, span: 2 },
-            { label: D.overview.queryKeys, value: rule.queryKeys?.length ? rule.queryKeys.map((k) => <Tag key={k} outline><Mono>{k}</Mono></Tag>) : msg.common.empty },
+            { label: T.tags, value: rule.tags?.length ? <Flex gap={8} wrap align="center">{rule.tags.map(t => <Tag key={t}>{t}</Tag>)}</Flex> : msg.common.empty, span: 2 },
+            { label: D.overview.queryKeys, value: rule.queryKeys?.length ? rule.queryKeys.map((k) => <Tag key={k} variant="outlined"><Mono>{k}</Mono></Tag>) : msg.common.empty },
             { label: D.overview.strictQuery, value: rule.strictQueryKeys ? A.common.yes : A.common.no },
             { label: A.rules.form.description, value: rule.description || msg.common.empty, span: 2 },
           ]}
         />
-      </VStack>
+      </Flex>
 
-      <VStack gap={12}>
+      <Flex vertical gap={12}>
         <SectionTitle>{D.overview.limits}</SectionTitle>
-        <Descriptions
+        <DescriptionList
           columns={4}
           items={[
             { label: A.rules.form.isLimit, value: rule.isLimit ? A.common.enabled : A.rules.limitOff },
@@ -148,12 +136,12 @@ function OverviewTab({ rule, query }: { rule: GatewayRule; query: { isLoading: b
             { label: A.rules.form.perDay, value: rule.isLimit ? rule.perDay : msg.common.empty },
           ]}
         />
-      </VStack>
+      </Flex>
 
-      <VStack gap={12}>
+      <Flex vertical gap={12}>
         <SectionTitle>{D.overview.params}</SectionTitle>
         <DataTable<GatewayParameter>
-          inset
+          variant="inset"
           noFoot
           columns={paramCols}
           rowKey={(r) => `${r.type ?? ""}:${r.source ?? r.name ?? ""}:${r.target ?? ""}:${r.value ?? ""}`}
@@ -162,8 +150,8 @@ function OverviewTab({ rule, query }: { rule: GatewayRule; query: { isLoading: b
           empty={{ title: D.overview.noParams }}
           ariaLabel={D.overview.params}
         />
-      </VStack>
-    </VStack>
+      </Flex>
+    </Flex>
   );
 }
 
@@ -191,7 +179,7 @@ function AuthTab({ env, rule, canWrite }: { env: string; rule: GatewayRule; canW
   const needAuth = Form.useWatch("needAuthorize", form);
 
   return (
-    <VStack gap={16}>
+    <Flex vertical gap={16}>
       <Form {...save.formProps} layout="vertical" disabled={!canWrite || save.submitting}
         onFinish={canWrite ? save.formProps.onFinish : undefined}>
         <Form.Item name="needAuthorize" label={D.auth.needAuthorize} valuePropName="checked" extra={D.auth.needAuthorizeHint}>
@@ -209,7 +197,7 @@ function AuthTab({ env, rule, canWrite }: { env: string; rule: GatewayRule; canW
           </FormActions>
         )}
       </Form>
-    </VStack>
+    </Flex>
   );
 }
 
@@ -223,20 +211,20 @@ function MonitorTab({ monitor }: { monitor?: GatewayMonitorStats }) {
   const vals = entries.map(([, v]) => v);
 
   return (
-    <VStack gap={24}>
+    <Flex vertical gap={24}>
       <StatRow>
         <StatTile label={D.monitor.historyCount} value={monitor?.historyCount ?? 0} unit={D.monitor.unit} />
         <StatTile label={D.monitor.historySuccess} value={histRate} />
         <StatTile label={D.monitor.todayCount} value={monitor?.todayCount ?? 0} unit={D.monitor.unit} />
         <StatTile label={D.monitor.todaySuccess} value={todayRate} />
       </StatRow>
-      <VStack gap={12}>
+      <Flex vertical gap={12}>
         <SectionTitle extra={<Button size="small" onClick={() => setAsTable((v) => !v)}>{asTable ? D.monitor.asChart : D.monitor.asTable}</Button>}>
           {D.monitor.sevenDay}
         </SectionTitle>
         <TimeSeries x={x} series={[{ name: D.monitor.sevenDay, data: vals }]} kind="bar" unit={D.monitor.unit} ariaLabel={D.monitor.sevenDay} asTable={asTable} />
-      </VStack>
-    </VStack>
+      </Flex>
+    </Flex>
   );
 }
 
@@ -272,10 +260,10 @@ function TestTab({ env, rule }: { env: string; rule: GatewayRule }) {
   );
 
   return (
-    <VStack gap={16}>
+    <Flex vertical gap={16}>
       <Notice type="info">{D.test.hint}</Notice>
       <SectionTitle>{D.test.paramsTitle}</SectionTitle>
-      <VStack gap={8}>
+      <Flex vertical gap={8}>
         {fields.map((f, idx) => (
           <div key={idx} className={s.kvRow}>
             <Input
@@ -298,24 +286,24 @@ function TestTab({ env, rule }: { env: string; rule: GatewayRule }) {
             <Button type="text" danger icon={<Trash2 size={14} aria-hidden />} onClick={() => setFields((prev) => prev.filter((_, i) => i !== idx))} aria-label={A.common.delete} />
           </div>
         ))}
-        <HStack gap={8} justify="between">
+        <Flex wrap align="center" gap={8} justify="space-between">
           <Button size="small" icon={<Plus size={14} aria-hidden />} onClick={() => setFields((prev) => [...prev, { key: "", value: "", type: "string" }])}>
             {D.test.addField}
           </Button>
           <Button type="primary" icon={<Play size={14} aria-hidden />} loading={invoke.isPending} onClick={() => invoke.mutate()}>
             {D.test.send}
           </Button>
-        </HStack>
-      </VStack>
+        </Flex>
+      </Flex>
 
       {!!invoke.error && <Notice type="error">{errorText(invoke.error)}</Notice>}
       {result && (
-        <VStack gap={12}>
+        <Flex vertical gap={12}>
           <SectionTitle>{D.test.resultTitle}</SectionTitle>
-          <Descriptions columns={2} items={[{ label: D.test.elapsed, value: D.test.ms(result.elapsed) }]} />
+          <DescriptionList columns={2} items={[{ label: D.test.elapsed, value: D.test.ms(result.elapsed) }]} />
           <CodeViewer value={result.body} language="json" ariaLabel={D.test.responseBody} minHeight={180} />
-        </VStack>
+        </Flex>
       )}
-    </VStack>
+    </Flex>
   );
 }

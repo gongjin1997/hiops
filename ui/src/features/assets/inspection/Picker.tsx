@@ -1,14 +1,10 @@
 import { useState } from "react";
-import { Button, Checkbox } from "antd";
-import { DataTable, LOADED, type Column } from "@/components/DataTable/DataTable";
-import { Mono } from "@/components/Display/Display";
-import { HStack, Sub, VStack } from "@/components/Layout/Layout";
-import { FormDrawer } from "@/components/Overlay/Forms";
-import { FilterSelect, SearchInput } from "@/components/Toolbar/Toolbar";
+import { Button, Checkbox, Flex } from "antd";
 import { msg } from "@/i18n";
 import { changePageSelection, channels, filterHosts, type Target } from "./scope";
 import { channelLabel } from "./results";
 import L from "./messages.json";
+import { DataTable, FilterSelect, FormDrawer, Hint, LOADED, Mono, SearchInput, type Column } from "@/foundation";
 
 interface Props {
   hosts: Target[];
@@ -39,24 +35,24 @@ export function Picker({ hosts, value, onClose, onConfirm }: Props) {
   const slice = filtered.slice((page - 1) * size, page * size);
   const cols: Column<Target>[] = [
     selectColumn(slice, selected, setSelected, r => !!r.binding && !r.blocked),
-    { key: "host", title: L.host, priority: 1, render: (_, r) => <VStack gap={2}><strong>{r.name}</strong><Sub><Mono>{r.address}</Mono></Sub><Sub>{r.id}</Sub>
-      {r.blocked && <Sub>{r.blocked}</Sub>}</VStack> },
-    { key: "channel", title: L.channelName, priority: 1, render: (_, r) => channelLabel(r) },
+    { key: "host", title: L.host, render: (_, r) => <Flex vertical gap={2}><strong>{r.name}</strong><Hint><Mono>{r.address}</Mono></Hint><Hint>{r.id}</Hint>
+      {r.blocked && <Hint>{r.blocked}</Hint>}</Flex> },
+    { key: "channel", title: L.channelName, render: (_, r) => channelLabel(r) },
     { key: "minion", title: L.minion, render: (_, r) => r.master?.minion ?? msg.common.empty },
   ];
   return <FormDrawer open title={L.choose} onClose={onClose} onSubmit={() => onConfirm(selected)} submitText={msg.common.ok}
-    extraFooter={<HStack><Sub>{msg.common.selected(String(selected.size), L.count)}</Sub>
+    extraFooter={<Flex gap={8} wrap align="center"><Hint>{msg.common.selected(String(selected.size), L.count)}</Hint>
       {!!selected.size && <Button type="link" onClick={() => setSelected(new Set())}>{msg.common.clearSelection}</Button>}
-    </HStack>}>
-    <VStack gap={12}>
-      <HStack>
+    </Flex>}>
+    <Flex vertical gap={12}>
+      <Flex gap={8} wrap align="center">
         <SearchInput placeholder={L.query} value={term} onChange={q => { setTerm(q); setPage(1); }} />
         <FilterSelect label={L.channelName} options={channels(hosts)} width={208} value={channel}
           onChange={v => { setChannel(v); setPage(1); }} />
-      </HStack>
-      <DataTable<Target> inset columns={cols} query={LOADED} data={slice} rowKey={r => r.id}
+      </Flex>
+      <DataTable<Target> variant="inset" columns={cols} query={LOADED} data={slice} rowKey={r => r.id}
         total={filtered.length} page={page} pageSize={size} ariaLabel={L.choose}
         onPageChange={(n, next) => { setPage(n); setSize(next); }} empty={{ title: L.noMatch }} />
-    </VStack>
+    </Flex>
   </FormDrawer>;
 }

@@ -1,9 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { Button, Input, InputNumber, Segmented, Select } from "antd";
+import { Button, Input, InputNumber, Segmented, Select, Flex, Row, Col } from "antd";
 import { Link } from "react-router";
-import { Field, Grid, HStack, SectionTitle, Sub, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { useConfirm } from "@/components/Overlay/Confirm";
 import { msg } from "@/i18n";
 import type { TemplateParam, TemplateStep } from "../api";
 import { fieldError, type Issue } from "../stepInputs";
@@ -15,6 +12,7 @@ import L from "./messages.json";
 import { RawJson } from "./rawJson/RawJson";
 import J from "./rawJson/messages.json";
 import s from "./editor.module.css";
+import { Field, Hint, Notice, SectionTitle, useConfirm } from "@/foundation";
 
 type Props = {
   state: ApiStepState; step: TemplateStep; params: TemplateParam[]; issues: Issue[];
@@ -24,10 +22,10 @@ const formats = [{ value: "none", label: L.noBody }, { value: "json", label: L.j
 
 export function RuleActions({ state }: { state: ApiStepState }) {
   if (!state.canRead || !state.canWrite) return null;
-  return <HStack>
+  return <Flex gap={8} wrap align="center">
     <Button type="link" size="small" loading={state.loading} onClick={state.retry}>{L.refresh}</Button>
     {state.manage && <Link to={state.manage} target="_blank" rel="noopener noreferrer">{L.manage}</Link>}
-  </HStack>;
+  </Flex>;
 }
 
 export function ApiFields({ state, step, params, issues, update }: Props) {
@@ -78,7 +76,7 @@ export function ApiFields({ state, step, params, issues, update }: Props) {
   };
   const configError = fieldError(issues, "config", "type", "execMachine", "outParam", "authMigrationStatus");
   const rows = { data, params, issues, patch };
-  return <VStack gap={16} data-api-request="" data-field="config">
+  return <Flex vertical gap={16} data-api-request="" data-field="config">
     <Notice>{L.scope} {L.privacy}</Notice>
     {refused && <Notice type="error">{L.protected}</Notice>}
     {configError && <Notice type="error">{configError}</Notice>}
@@ -100,21 +98,21 @@ export function ApiFields({ state, step, params, issues, update }: Props) {
       <Input aria-label={L.url} autoComplete="off" spellCheck={false} value={data.apiUrl}
         onChange={e => patch({ apiUrl: e.target.value })} />
       <InsertRef name={L.url} options={references(params, data.receiveParams)} append={ref => patch({ apiUrl: data.apiUrl + ref })} />
-      {rule && !address && !ruleIssue && <HStack>
-        <Sub>{data.apiUrl.includes("${") ? L.preMatch : L.match} · {rule.name} · {L.auth} {authLabels[rule.authType]}</Sub>
-      </HStack>}
+      {rule && !address && !ruleIssue && <Flex gap={8} wrap align="center">
+        <Hint>{data.apiUrl.includes("${") ? L.preMatch : L.match} · {rule.name} · {L.auth} {authLabels[rule.authType]}</Hint>
+      </Flex>}
       {rule && mismatch && <Button size="small" onClick={() => void selectRule(rule)}>{L.useMatch}</Button>}
     </Field></div>
-    <Grid cols={2}>
-      <div data-field="apiType"><Field label={L.method} required error={fieldError(issues, "apiType")}>
+    <Row gutter={[24, 16]}>
+      <Col xs={24} lg={12}><div data-field="apiType"><Field label={L.method} required error={fieldError(issues, "apiType")}>
         <Select aria-label={L.method} className={s.full} value={data.apiType} options={methods.map(value => ({ value, label: value }))}
           onChange={method => method === "GET" ? void changeFormat("none", method) : patch({ apiType: method })} />
-      </Field></div>
-      <div data-field="timeoutSeconds"><Field label={L.timeout} optional error={fieldError(issues, "timeoutSeconds")}>
+      </Field></div></Col>
+      <Col xs={24} lg={12}><div data-field="timeoutSeconds"><Field label={L.timeout} error={fieldError(issues, "timeoutSeconds")}>
         <InputNumber aria-label={L.timeout} className={s.full} placeholder={L.defaultTimeout} controls={false}
           value={data.timeoutSeconds ?? null} onChange={value => patch({ timeoutSeconds: value ?? undefined })} />
-      </Field></div>
-    </Grid>
+      </Field></div></Col>
+    </Row>
     <RequestRows {...rows} block="receiveParams" />
     <RequestRows {...rows} block="header" />
     <div data-field="bodyFormat"><Field label={L.format} error={fieldError(issues, "bodyFormat")}>
@@ -126,11 +124,11 @@ export function ApiFields({ state, step, params, issues, update }: Props) {
       apply={body => patch({ bodyFormat: "json", body, bodyFields: undefined })}
       table={() => void changeFormat("json")} />}
     <SectionTitle>{L.response}</SectionTitle>
-    <div data-field="successCode"><Field label={L.successCode} optional error={fieldError(issues, "successCode")}>
+    <div data-field="successCode"><Field label={L.successCode} error={fieldError(issues, "successCode")}>
       <Input aria-label={L.successCode} inputMode="numeric" placeholder={L.defaultCode} value={data.successCode ?? ""}
         onChange={e => patch({ successCode: e.target.value || undefined })} />
     </Field></div>
     <RequestRows {...rows} block="successTexts" />
-    <Sub>{L.matchAll}</Sub>
-  </VStack>;
+    <Hint>{L.matchAll}</Hint>
+  </Flex>;
 }

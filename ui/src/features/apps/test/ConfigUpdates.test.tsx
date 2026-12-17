@@ -3,7 +3,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import type { StepTypeDescriptor, TemplateStep } from "../api";
@@ -13,6 +12,7 @@ import M from "../configMessages.json";
 import { ComponentEditor } from "../sections/ComponentEditor";
 import { TemplateEditorPage } from "../pages/TemplateEditorPage";
 import { remainingIssues } from "../stepInputs";
+import { ConfirmProvider } from "@/foundation";
 
 const schema: StepTypeDescriptor = { type: "updateConfig", displayName: "更新配置", category: "config",
   targetsHosts: false, available: true, inputFields: [{ key: "configs", required: true, type: "configUpdates" }] };
@@ -71,6 +71,7 @@ async function tabs() {
 }
 const row = (i = 1) => within(screen.getByRole("group", { name: "配置行 " + i }));
 const click = async (name: string) => fireEvent.click(await screen.findByRole("button", { name }));
+const option = async (name: string) => fireEvent.click(await screen.findByRole("radio", { name }));
 const change = (node: HTMLElement, value: string) => fireEvent.change(node, { target: { value } });
 const field = "配置行 1 新值";
 const rev = "配置行 1 指定修订";
@@ -78,7 +79,7 @@ const input = async () => await screen.findByLabelText<HTMLInputElement>(field);
 const disabled = (name: string) => screen.getByRole("button", { name }).hasAttribute("disabled");
 const writes = async () => waitFor(() => expect(sent.length).toBe(1));
 const pick = async (target: Item) => {
-  await click(label.name);
+  await option(label.name);
   const dialog = within(await screen.findByRole("dialog"));
   fireEvent.click(await dialog.findByText(target.name));
   await click(M.apply);
@@ -142,12 +143,12 @@ it("先选标签再按标签检索参数，游标翻页去重，未知项禁用�
   await click(M.add);
   expect(screen.queryByLabelText(M.queryItem) === null).toBe(true);
   change(screen.getByLabelText(M.queryLabel), label.name);
-  await click(label.name);
+  await option(label.name);
   change(await screen.findByLabelText(M.queryItem), "参数");
-  expect((await screen.findByText(unknown.name)).closest("button")?.disabled).toBe(true);
+  expect((await screen.findByText(unknown.name)).closest("label")?.querySelector("input")?.disabled).toBe(true);
   await click(M.more);
   fireEvent.click(await screen.findByText(b.name));
-  expect(screen.getAllByRole("button", { name: /参数甲/ }).length).toBe(1);
+  expect(screen.getAllByRole("radio", { name: /参数甲/ }).length).toBe(1);
   await click(M.apply);
   await input();
   await click("保存模板");
@@ -315,7 +316,7 @@ it("变量只列非敏感标量，取消替换保留原稿", async () => {
 it("改选时发生撤权，隐藏已填内容并禁止沿用原核对保存", async () => {
   const v = draft();
   await open(step(v), { reply: url => url.searchParams.has("labelId") ? error(403) : undefined });
-  await input(); await click(M.change); await click(label.name);
+  await input(); await click(M.change); await option(label.name);
   await screen.findByText(M.noAccess);
   expect(screen.queryByRole("dialog") === null && screen.queryByLabelText(field) === null && disabled("保存模板")).toBe(true);
   await click(M.check);

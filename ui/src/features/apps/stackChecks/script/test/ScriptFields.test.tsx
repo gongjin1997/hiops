@@ -2,12 +2,12 @@ import { useState } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { App, ConfigProvider } from "antd";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { msg } from "@/i18n";
 import { CheckRow } from "../../CheckRow";
 import { checked, type Draft } from "../../model";
 import { scriptSession, type Access } from "../access";
 import L from "../messages.json";
+import { ConfirmProvider } from "@/foundation";
 
 const first={appId:"a",id:"s",scriptName:"demo",status:"approved",sha256:"a".repeat(64),type:"shell",
   executeUser:"svc",paramRules:{hostName:".*",zone:".*"}};

@@ -1,10 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Checkbox, Form, Select } from "antd";
-import { DataTable } from "@/components/DataTable/DataTable";
-import { Notice } from "@/components/Notice/Notice";
-import { ConfirmProvider, useConfirm } from "@/components/Overlay/Confirm";
-import { FormDrawer } from "@/components/Overlay/Forms";
 import { productionConfirmMeta, useCurrentEnvironment } from "@/lib/env";
 import { isApiError } from "@/lib/request/errors";
 import { msg } from "@/i18n";
@@ -13,6 +9,7 @@ import { applications, current, listKey, readRules, submit, verify, type Session
 import { confirmed, item, matching, mergePage, payload, save, type Action, type Item } from "./model";
 import L from "./messages.json";
 import s from "../api.module.css";
+import { ConfirmProvider, DataTable, FormDrawer, Notice, useConfirm } from "@/foundation";
 
 type Props = ComponentProps<typeof DataTable<GatewayRule>> & {
   access: Session; matches: GatewayRule[]; revoke: () => void;

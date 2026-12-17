@@ -1,10 +1,7 @@
 import { useState } from "react";
-import { Button, Input, Select, Switch } from "antd";
+import { Button, Input, Select, Switch, Flex } from "antd";
 import { useQuery } from "@tanstack/react-query";
-import { HStack, Sub, VStack } from "@/components/Layout/Layout";
-import { FormModal } from "@/components/Overlay/Forms";
 import { HostPicker, type PickerHost } from "@/components/HostPicker/HostPicker";
-import { useConfirm } from "@/components/Overlay/Confirm";
 import { usePermissions } from "@/lib/auth";
 import { msg } from "@/i18n";
 import { envApi } from "@/lib/env";
@@ -13,6 +10,7 @@ import type { TemplateParam } from "../api";
 import { scalarParams, type ConfigRow } from "../configUpdates";
 import M from "../configMessages.json";
 import s from "./configUpdates.module.css";
+import { FormModal, Hint, useConfirm } from "@/foundation";
 
 const C = msg.common;
 type Props = { env: string; row: ConfigRow; label: string; params: TemplateParam[]; change: (value: string) => void };
@@ -44,14 +42,14 @@ function ObjectEditor({ original, apply, close }: Editor) {
   };
   const edit = (next: Property[]) => { setRows(next); setDirty(true); setReplace(false); };
   return <FormModal open title={M.objectEdit} onClose={close} onSubmit={submit} submitText={replace ? M.confirmNew : M.apply}
-    error={tried && !valid ? M.invalidObject : undefined} width={720}>
-    <VStack gap={8}>
-      {replace && <Sub>{M.normalize}</Sub>}
+    error={tried && !valid ? M.invalidObject : undefined} width={800}>
+    <Flex vertical gap={8}>
+      {replace && <Hint>{M.normalize}</Hint>}
       {rows.map((r, i) => {
         const update = (patch: Partial<Property>) => edit(rows.map((v, j) => i === j ? { ...v, ...patch } : v));
         return <div key={i} className={s.props}>
           <Input aria-label={M.property + (i + 1)} placeholder={M.property} value={r.key} onChange={e => update({ key: e.target.value })} />
-          {r.kind === "nested" ? <Sub>{M.frozen}</Sub> : <Select aria-label={M.kind + (i + 1)} value={r.kind}
+          {r.kind === "nested" ? <Hint>{M.frozen}</Hint> : <Select aria-label={M.kind + (i + 1)} value={r.kind}
             options={[{ value: "string", label: M.ordinary }, { value: "number", label: M.number },
               { value: "boolean", label: M.boolean }, { value: "null", label: M.emptyVal }]}
             onChange={kind => update({ kind, value: kind === "null" ? null : kind === "boolean" ? false : "" })} />}
@@ -63,7 +61,7 @@ function ObjectEditor({ original, apply, close }: Editor) {
         </div>;
       })}
       <Button onClick={() => edit([...rows, fresh()])}>{M.addProp}</Button>
-    </VStack>
+    </Flex>
   </FormModal>;
 }
 
@@ -106,17 +104,17 @@ export function ConfigValue({ env, row, label, params, change }: Props) {
     if (next === value) return;
     if (!value || await confirm({ title: M.reset, okText: M.confirmNew, warning: true })) change(next);
   };
-  return <VStack gap={4} data-config-input="">
-    {variable ? <HStack><Sub>{options.find(p => p.key === variable)?.label || variable}</Sub>
-      <Button size="small" onClick={() => void replace("")}>{M.manual}</Button></HStack> :
+  return <Flex vertical gap={4} data-config-input="">
+    {variable ? <Flex gap={8} wrap align="center"><Hint>{options.find(p => p.key === variable)?.label || variable}</Hint>
+      <Button size="small" onClick={() => void replace("")}>{M.manual}</Button></Flex> :
       row.type === "string" ? <Input.TextArea aria-label={label} autoSize={{ minRows: 1, maxRows: 4 }} value={value}
         onChange={e => change(e.target.value)} /> :
-        noHosts ? <Sub>{M.noHosts}</Sub> :
+        noHosts ? <Hint>{M.noHosts}</Hint> :
         <Button aria-label={label} onClick={() => setEdit(true)}>{row.type === "hosts" ? M.hostEdit : M.objectEdit}{value && " · " + M.configured}</Button>}
     {!!options.length && <Select aria-label={M.variable + " · " + label} placeholder={M.variable}
       value={null} options={options.map(p => ({ label: p.label || p.key, value: p.key }))}
       onSelect={key => void replace("${" + key + "}")} />}
     {edit && !noHosts && (row.type === "hosts" ? <HostEditor env={env} original={value} apply={apply} close={close} /> :
       <ObjectEditor original={value} apply={apply} close={close} />)}
-  </VStack>;
+  </Flex>;
 }

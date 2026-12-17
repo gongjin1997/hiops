@@ -1,10 +1,7 @@
 import { useState } from "react";
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "react-router";
-import { Button, Input, Select } from "antd";
-import { HStack, Sub, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { FormDrawer } from "@/components/Overlay/Forms";
+import { Button, Input, Select, Flex } from "antd";
 import { authKeys, type Me, type Navigation } from "@/lib/auth";
 import { envKeys, type Environment } from "@/lib/env";
 import { appsKeys, type RegisteredScriptOption } from "../api";
@@ -13,6 +10,7 @@ import { applyParams, issues, options, readParams, selection, type Row } from ".
 import L from "./messages.json";
 import M from "../stepMessages.json";
 import s from "./parameters.module.css";
+import { FormDrawer, Hint, Notice } from "@/foundation";
 
 type List = { items: RegisteredScriptOption[] };
 type Props = { env: string; config: Config; errors: Issue[]; locked: boolean; update: (next: Config) => void };
@@ -44,24 +42,24 @@ export function ScriptParameters({ env, config, errors, locked, update }: Props)
       grants(env, client.getQueryData<Navigation>(authKeys.navigation(env))) &&
       client.getQueryData(authKeys.me) === me.data && client.getQueryData(envKeys.list) === envs.data;
   };
-  return <VStack gap={8}>
+  return <Flex vertical gap={8}>
     {rows.map((row, index) => {
       const path = "params[" + index + "]";
       const error = fieldError(errors, path, path + ".key", path + ".value", "params." + row.key);
-      return <VStack key={index} gap={4} data-field={path}>
+      return <Flex vertical key={index} gap={4} data-field={path}>
         <div className={s.row}>
           <Input readOnly aria-label={L.name + " " + (index + 1)} value={row.key} />
           <Input.TextArea readOnly autoSize aria-label={L.value + " " + (index + 1)} value={row.value} />
         </div>
         {error && <div role="alert" className={s.error}>{error}</div>}
-      </VStack>;
+      </Flex>;
     })}
     {invalid && <Notice type="warning">{M.rules}</Notice>}
-    {!locked && status && <Sub>{status}</Sub>}
+    {!locked && status && <Hint>{status}</Hint>}
     {source && (!!names.length || !!rows.length) && <Editor
       key={JSON.stringify([location.key, env, app, actor.id, actor.subjectType, config.scriptId, source, scripts.dataUpdatedAt])}
       config={config} rows={rows} names={names} current={current} update={update} />}
-  </VStack>;
+  </Flex>;
 }
 
 function Editor({ config, rows, names, current, update }: {
@@ -78,41 +76,41 @@ function Editor({ config, rows, names, current, update }: {
     const next = applyParams(config, list, names);
     if (next) { update(next); close(); }
   };
-  return <HStack>
+  return <Flex gap={8} wrap align="center">
     <Button size="small" onClick={() => { if (current()) change(rows); }}>{L.choose}</Button>
     {draft?.initial === config && <FormDrawer open title={L.choose} submitText={L.apply} onSubmit={apply} onClose={close}>
-      <VStack gap={12}>
-        <Sub>{L.hint}</Sub>
+      <Flex vertical gap={12}>
+        <Hint>{L.hint}</Hint>
         {list.length > 64 && <Notice type="error">{L.maximum}</Notice>}
         {list.map((row, index) => {
           const available = options(names, list, index);
           const patch = (values: Partial<Row>) => change(list.map((item, i) => i === index ? { ...item, ...values } : item));
           const error = problems[index];
           return <div className={s.row} key={index}>
-            <VStack gap={4}>
+            <Flex vertical gap={4}>
               <Select aria-label={L.name + " " + (index + 1)} placeholder={L.placeholder} value={row.key || undefined}
                 status={error.name ? "error" : undefined} showSearch={{ optionFilterProp: "label" }}
                 options={available.map(value => ({ value, label: value }))}
                 onChange={key => { if (available.includes(key)) patch({ key }); }} />
               {error.name && <div role="alert" className={s.error}>{error.name}</div>}
-            </VStack>
-            <VStack gap={4}>
+            </Flex>
+            <Flex vertical gap={4}>
               <Input.TextArea aria-label={L.value + " " + (index + 1)} placeholder={L.value} value={row.value}
                 status={error.value ? "error" : undefined} autoSize={{ minRows: 1, maxRows: 4 }}
                 onChange={e => patch({ value: e.target.value })} />
               {error.value && <div role="alert" className={s.error}>{error.value}</div>}
-            </VStack>
+            </Flex>
             <Button aria-label={L.remove + " " + (index + 1)} onClick={() => change(list.filter((_, i) => i !== index))}>
               {L.remove}
             </Button>
           </div>;
         })}
-        <HStack>
+        <Flex gap={8} wrap align="center">
           <Button disabled={!remaining.length || list.length >= 64 || list.some(r => !r.key)}
             onClick={() => change([...list, { key: "", value: "" }])}>{L.add}</Button>
-          {!remaining.length && <Sub>{names.length ? L.used : L.none}</Sub>}
-        </HStack>
-      </VStack>
+          {!remaining.length && <Hint>{names.length ? L.used : L.none}</Hint>}
+        </Flex>
+      </Flex>
     </FormDrawer>}
-  </HStack>;
+  </Flex>;
 }

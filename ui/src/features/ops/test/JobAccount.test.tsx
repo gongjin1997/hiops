@@ -3,10 +3,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import { Component } from "../routes";
+import { ConfirmProvider } from "@/foundation";
 
 const endpoint = "/ops/accounts/candidates";
 const original = { id: "appsvc", name: "应用维护", description: "值班", disabled: false };
@@ -91,7 +91,7 @@ it("加载更多使用原游标，同用户名只保留一个选项，改词重�
   click("清除搜索");
   await screen.findByText("加载更多");
   fireEvent.keyDown(account(), { key: "Escape", keyCode: 27 });
-  expect(screen.getByText("appsvc", { selector: "dd" })).toBeTruthy();
+  expect(screen.getByText("appsvc", { selector: ".ant-descriptions-item-content, .ant-descriptions-item-content *" })).toBeTruthy();
 });
 
 it("命令复核遍历模糊匹配项，别名变化后提交用户名，受理后进入同环境详情", async () => {

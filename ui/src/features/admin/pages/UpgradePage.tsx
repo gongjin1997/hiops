@@ -1,16 +1,8 @@
 // 平台升级（DESIGN.md 7.10，P3/P7）：升级遗留卡片、当前版本与候选包检测、L3 启动升级、详情确认与日志、升级历史。
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Button, Form, Input, Modal, Skeleton, Switch } from "antd";
+import { Button, Flex, Form, Input, Modal, Skeleton, Switch, Tag, Typography } from "antd";
 import { msg } from "@/i18n";
-import { Card, CardBody, CardHead, CardScroll, Stack } from "@/components/Card/Card";
-import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { CopyText, Mono, Time } from "@/components/Display/Display";
-import { Descriptions } from "@/components/Info/Info";
-import { Notice } from "@/components/Notice/Notice";
-import { ConfirmProvider, useConfirm } from "@/components/Overlay/Confirm";
-import { FormDrawer, FormModal } from "@/components/Overlay/Forms";
-import { StatusDot, Tag } from "@/components/Status/Status";
 import { authKeys, useMe, useNavigation, type Me, type Navigation } from "@/lib/auth";
 import { isApiError } from "@/lib/request/errors";
 import { errorText, useAction } from "@/lib/query/action";
@@ -28,6 +20,7 @@ import {
 } from "../api";
 import L from "../upgradeMessages.json";
 import s from "../admin.module.css";
+import { type Column, ConfirmProvider, CopyText, DataTable, DescriptionList, FormDrawer, FormModal, Mono, Notice, PageLoading, Panel, RowActions, SectionTitle, StatusDot, Time, TIME_WIDTH, useConfirm } from "@/foundation";
 
 const UP = msg.admin.upgrade;
 const LF = UP.leftovers;
@@ -208,7 +201,7 @@ export function UpgradePage() {
   const nav = useNavigation(undefined);
   const me = useMe();
   const actor = me.data?.user;
-  if (nav.isLoading || me.isLoading) return <Skeleton active />;
+  if (nav.isLoading || me.isLoading) return <PageLoading />;
   if (nav.error || me.error || !actor?.id ||
     !(nav.data?.platformPermissions ?? nav.data?.permissions ?? []).includes("system.upgrade:execute")) {
     return <Notice type="error">{L.denied}</Notice>;
@@ -353,17 +346,17 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
         <Mono>{recordVersion(row, legacy).version}</Mono>
         <span className={s.muted}>{eventLabel(row, legacy)}{statusOf(row) !== "success" && " · " + L.target}</span>
       </div> },
-    { key: "status", title: L.state, width: 136, priority: 1, render: (_, row) =>
+    { key: "status", title: L.state, width: 136, render: (_, row) =>
       <div className={s.nameCell}>
         <Status row={row} />
         <span className={s.muted}>{stageLabel(row.stage)}</span>
       </div> },
-    { key: "schema", title: UP.cols.schema, width: 100, priority: 3, render: (_, row) => <Mono>{schema(row.schemaVersion)}</Mono> },
-    { key: "msg", title: UP.cols.message, priority: 1, ellipsis: false, render: (_, row) =>
+    { key: "schema", title: UP.cols.schema, width: 100, render: (_, row) => <Mono>{schema(row.schemaVersion)}</Mono> },
+    { key: "msg", title: UP.cols.message, ellipsis: false, render: (_, row) =>
       <span className={s.channelLabel}>{description(row, legacy)}</span> },
-    { key: "created", title: UP.cols.createdAt, width: TIME_WIDTH, priority: 1, keepWidth: true,
+    { key: "created", title: UP.cols.createdAt, width: TIME_WIDTH, 
       render: (_, row) => <Time value={row.createdAt} /> },
-    { key: "finished", title: UP.cols.finishedAt, width: TIME_WIDTH, keepWidth: true,
+    { key: "finished", title: UP.cols.finishedAt, width: TIME_WIDTH, 
       render: (_, row) => <Time value={row.finishedAt} /> },
     { key: "ops", title: UP.cols.actions, width: 146, render: (_, row) => validId(row.id) && (
       <RowActions actions={[
@@ -375,11 +368,11 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
   ];
 
   const leftoverCols: Column<UpgradeLeftoverItem>[] = [
-    { key: "cat", title: LF.cols.category, width: 176, render: (_, r) => <Tag outline>{LF.categories[r.category] ?? (r.category || LF.categories.general)}</Tag> },
+    { key: "cat", title: LF.cols.category, width: 176, render: (_, r) => <Tag variant="outlined">{LF.categories[r.category] ?? (r.category || LF.categories.general)}</Tag> },
     { key: "src", title: LF.cols.source, width: 148, render: (_, r) => <Mono>{r.source}</Mono> },
     { key: "key", title: LF.cols.itemKey, width: 180, render: (_, r) => <Mono>{r.itemKey}</Mono> },
     { key: "reason", title: LF.cols.reason, render: (_, r) => r.reason },
-    { key: "at", title: LF.cols.recordedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.recordedAt} /> },
+    { key: "at", title: LF.cols.recordedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.recordedAt} /> },
     {
       key: "st",
       title: LF.cols.status,
@@ -400,49 +393,36 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
   ];
 
   return (
-    <CardScroll>
-      <Stack>
+    <>
         {showLeftovers && (
-          <Card>
-            <CardHead
-              title={LF.title(leftoverData?.unresolvedCount ?? 0)}
-              sub={LF.desc}
-              extra={
-                <div className={s.inlineRow}>
-                  <span className={s.muted}>{LF.showResolved}</span>
-                  <Switch aria-label={LF.showResolved} size="small" checked={includeResolved} onChange={setIncludeResolved} />
-                </div>
-              }
-              line
-            />
-            <DataTable<UpgradeLeftoverItem>
-              inset
-              noFoot
-              rowKey={(r) => String(r.id)}
-              columns={leftoverCols}
-              data={leftoverData?.items ?? []}
-              query={leftovers}
-              empty={{ title: LF.resolved }}
-            />
-          </Card>
+          <DataTable<UpgradeLeftoverItem>
+            panel={{ height: "auto", title: LF.title(leftoverData?.unresolvedCount ?? 0), subtitle: LF.desc, extra: <Flex align="center" gap={8}>
+                <Typography.Text type="secondary">{LF.showResolved}</Typography.Text>
+                <Switch aria-label={LF.showResolved} size="small" checked={includeResolved} onChange={setIncludeResolved} />
+              </Flex> }}
+            noFoot
+            rowKey={(r) => String(r.id)}
+            columns={leftoverCols}
+            data={leftoverData?.items ?? []}
+            query={leftovers}
+            empty={{ title: LF.resolved }}
+          />
         )}
 
         {leftovers.error && <Notice type="error" action={<Button onClick={() => void leftovers.refetch()}>{L.retry}</Button>}>
           {readError(leftovers.error)}
         </Notice>}
-        <Card>
-          <CardHead title={UP.currentTitle} line extra={
-            <div className={s.inlineRow}>
-              <Button loading={upgrades.isFetching} onClick={() => void upgrades.refetch()}>{UP.checkNow}</Button>
-              {canWrite && data && startable(data) && (
-                <Button type="primary" loading={startUpgrade.isPending} onClick={() => start(startable(data))}>{UP.start}</Button>
-              )}
-            </div>
-          } />
-          <CardBody>
+        <Panel height="auto" title={UP.currentTitle} extra={
+          <Flex align="center" gap={8}>
+            <Button loading={upgrades.isFetching} onClick={() => void upgrades.refetch()}>{UP.checkNow}</Button>
+            {canWrite && data && startable(data) && (
+              <Button type="primary" loading={startUpgrade.isPending} onClick={() => start(startable(data))}>{UP.start}</Button>
+            )}
+          </Flex>
+        }>
             {upgrades.isLoading ? <Skeleton active paragraph={{ rows: 2 }} /> :
               !data ? <Notice type="error">{readError(upgrades.error)}</Notice> :
-              <Descriptions items={[
+              <DescriptionList items={[
                 { label: L.current, value: <Mono>{current.version}</Mono> },
                 { label: L.source, value: current.source },
                 { label: L.build, value: <Build value={data.currentBuild} /> },
@@ -458,14 +438,10 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
                   {data.candidateAvailable ? L.badCandidate : text(data.candidateMessage) || L.notFound}
                 </span> },
               ]} />}
-          </CardBody>
-        </Card>
+        </Panel>
 
-        {data && <Card>
-          <CardHead title={L.history} line />
-          <DataTable<UpgradeHistoryItem> inset noFoot ariaLabel={L.history} rowKey={r => r.id}
-            columns={historyCols} data={history} query={upgrades} empty={{ title: L.noHistory }} />
-        </Card>}
+        {data && <DataTable<UpgradeHistoryItem> id="admin.upgradeHistory" panel={{ title: L.history }} noFoot ariaLabel={L.history} rowKey={r => r.id}
+          columns={historyCols} data={history} query={upgrades} empty={{ title: L.noHistory }} />}
 
         {detailId && !upgrades.error && (
           <FormDrawer open readOnly size={720} title={L.detail} onClose={() => setDetailId(null)} onSubmit={() => undefined}
@@ -509,8 +485,7 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
         {resolving && write && data && !leftovers.error && (
           <ResolveLeftoverModal item={resolving} includeResolved={includeResolved} onClose={() => setResolving(null)} />
         )}
-      </Stack>
-    </CardScroll>
+    </>
   );
 }
 
@@ -521,7 +496,7 @@ function RecordDetails({ info, logs, legacy, mismatch }: UpgradeDetailResponse &
   return (
     <div className={s.formCard}>
       {mismatch && <Notice type="warning">{L.incomplete}</Notice>}
-      <Descriptions columns={2} items={[
+      <DescriptionList columns={2} items={[
         { label: L.event, value: <Tag>{eventLabel(info, legacy)}</Tag> },
         { label: UP.cols.status, value: <Status row={info} /> },
         { label: status === "success" && !legacy ? L.product : L.target, value: <Mono>{version}</Mono> },
@@ -537,7 +512,7 @@ function RecordDetails({ info, logs, legacy, mismatch }: UpgradeDetailResponse &
       ]} />
       {status !== "success" && <Notice>{L.attempt}</Notice>}
       <div className={s.divider} />
-      <h4 className={s.sectionTitle}>{UP.logsTitle}</h4>
+      <SectionTitle>{UP.logsTitle}</SectionTitle>
       {logs.length === 0 ? <span className={s.muted}>{UP.noLogs}</span> :
         <div>
           {logs.map(lg => (
@@ -574,7 +549,7 @@ function ResolveLeftoverModal({
   return (
     <FormModal
       open
-      width={480}
+      width={520}
       title={LF.resolveTitle}
       submitText={LF.resolve}
       submitting={resolve.isPending}

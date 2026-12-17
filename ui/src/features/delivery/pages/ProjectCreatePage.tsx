@@ -4,19 +4,15 @@ import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { Button, Form, Input, Select } from "antd";
 import { msg } from "@/i18n";
-import { Card, CardBody, CardFoot, CardHead } from "@/components/Card/Card";
-import { OptionCards } from "@/components/Choice/Choice";
-import { Descriptions } from "@/components/Info/Info";
-import { Notice } from "@/components/Notice/Notice";
-import { AsideSection, FormColumns, NumberedSteps } from "@/components/Overlay/Forms";
-import { StatusDot } from "@/components/Status/Status";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { formatTime } from "@/lib/format";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
+import { usePageCrumbs } from "@/lib/page/meta";
 import { createProject, deliveryKeys, useEnvVersions, useLiveInventory, useProductVersion, useScenarios } from "../api";
 import { tierOrder } from "../util";
 import s from "../delivery.module.css";
+import { AsideSection, DescriptionList, FormPage, Notice, NumberedSteps, OptionCards, StatusDot } from "@/foundation";
 
 const D = msg.delivery;
 const C = D.create;
@@ -30,6 +26,7 @@ interface CreateFormValues {
 
 export function ProjectCreatePage() {
   const env = useRequiredEnvId();
+  usePageCrumbs([{ label: D.list.newProject }]);
   const navigate = useNavigate();
   const [form] = Form.useForm<CreateFormValues>();
   const [scenario, setScenario] = useState("deploy");
@@ -108,132 +105,129 @@ export function ProjectCreatePage() {
   );
 
   return (
-    <Card fill>
-      <CardHead title={D.list.newProject} line />
-      <CardBody form scroll>
-        <FormColumns
-          aside={
-            <>
-              <AsideSection title={C.flowTitle}>
-                <NumberedSteps items={(C.flow[scenario] ?? []).map(([stage, detail]) => ({ key: stage, title: stage, detail }))} />
-                <span className={s.muted}>{C.flowNote}</span>
-              </AsideSection>
-              {needsVersion ? (
-                <AsideSection title={C.versionTitle}>
-                  {picked.data ? (
-                    <Descriptions
-                      columns={2}
-                      items={[
-                        { label: C.versionFacts.product, value: picked.data.product },
-                        { label: C.versionFacts.version, value: picked.data.version },
-                        {
-                          label: C.versionFacts.signature,
-                          value: (
-                            <StatusDot tone={picked.data.signedVerified ? "success" : "neutral"} small>
-                              {picked.data.signedVerified ? C.signed : C.unsigned}
-                            </StatusDot>
-                          ),
-                        },
-                        { label: C.versionFacts.importedAt, value: formatTime(picked.data.createdAt) },
-                        {
-                          label: C.versionFacts.services,
-                          value: tierCounts.length ? tierCounts.map(([t, n]) => C.tierCount(t, n)).join(msg.common.listSep) : msg.common.empty,
-                          span: "all",
-                        },
-                        { label: C.versionFacts.artifacts, value: C.countOf(picked.data.artifacts?.length ?? 0) },
-                        { label: C.versionFacts.params, value: C.countOf(picked.data.parameters?.length ?? 0) },
-                      ]}
-                    />
-                  ) : (
-                    <span className={s.muted}>{C.versionPick}</span>
-                  )}
-                </AsideSection>
-              ) : (
-                <AsideSection title={C.versionSourceTitle}>
-                  <span className={s.muted}>{scenario === "rollback" ? C.versionRollback : C.versionFromLedger}</span>
-                </AsideSection>
-              )}
-            </>
-          }
-        >
-          <Notice
-            type="info"
-            action={<Link to={envHref(env, "delivery/versions")}>{C.importVersion}</Link>}
-          >
-            {C.notice}
-          </Notice>
-
-          <Form form={form} layout="vertical" onFinish={(values) => create.mutate(values)}>
-            <Form.Item label={C.scenario}>
-              <OptionCards label={C.scenario} columns={3} options={scenarioCards} value={scenario} onChange={setScenario} />
-            </Form.Item>
-
-            <Form.Item
-              name="name"
-              label={C.name}
-              rules={[
-                { required: true, message: C.nameRequired },
-                { max: 256, message: C.nameTooLong },
-              ]}
-            >
-              <Input />
-            </Form.Item>
-
-            {needsVersion ? (
-              <Form.Item
-                name="targetVersionId"
-                label={C.version}
-                rules={[{ required: true, message: C.versionRequired }]}
-              >
-                <Select
-                  showSearch
-                  optionFilterProp="label"
-                  placeholder={C.versionPlaceholder}
-                  loading={versions.isLoading}
-                  notFoundContent={C.noVersions}
-                  options={versionOptions.map((o) => ({
-                    value: o.value,
-                    label: o.label,
-                    disabled: o.disabled,
-                  }))}
-                  optionRender={(opt) => {
-                    const item = versionOptions.find((x) => x.value === opt.value);
-                    if (!item) return opt.label;
-                    return (
-                      <div>
-                        <div className={s.strong}>
-                          {item.meta.product} · {item.meta.version}
-                        </div>
-                        <div className={s.muted}>
-                          <StatusDot tone={item.meta.signedVerified ? "success" : "neutral"} small>
-                            {item.meta.signedVerified ? C.signed : C.unsigned}
-                          </StatusDot>{" "}
-                          · {C.importedAt(formatTime(item.meta.createdAt))}
-                          {item.upgradeBlocked && ` · ${C.cannotUpgrade}`}
-                        </div>
-                      </div>
-                    );
-                  }}
+    <FormPage
+      actions={
+        <>
+          <Button onClick={() => navigate(envHref(env, "delivery/projects"))}>{msg.common.cancel}</Button>
+          <Button type="primary" loading={create.isPending} onClick={() => form.submit()}>
+            {C.submit}
+          </Button>
+        </>
+      }
+      aside={
+        <>
+          <AsideSection title={C.flowTitle}>
+            <NumberedSteps items={(C.flow[scenario] ?? []).map(([stage, detail]) => ({ key: stage, title: stage, detail }))} />
+            <span className={s.muted}>{C.flowNote}</span>
+          </AsideSection>
+          {needsVersion ? (
+            <AsideSection title={C.versionTitle}>
+              {picked.data ? (
+                <DescriptionList
+                  columns={2}
+                  items={[
+                    { label: C.versionFacts.product, value: picked.data.product },
+                    { label: C.versionFacts.version, value: picked.data.version },
+                    {
+                      label: C.versionFacts.signature,
+                      value: (
+                        <StatusDot tone={picked.data.signedVerified ? "success" : "neutral"}>
+                          {picked.data.signedVerified ? C.signed : C.unsigned}
+                        </StatusDot>
+                      ),
+                    },
+                    { label: C.versionFacts.importedAt, value: formatTime(picked.data.createdAt) },
+                    {
+                      label: C.versionFacts.services,
+                      value: tierCounts.length ? tierCounts.map(([t, n]) => C.tierCount(t, n)).join(msg.common.listSep) : msg.common.empty,
+                      span: "all",
+                    },
+                    { label: C.versionFacts.artifacts, value: C.countOf(picked.data.artifacts?.length ?? 0) },
+                    { label: C.versionFacts.params, value: C.countOf(picked.data.parameters?.length ?? 0) },
+                  ]}
                 />
-              </Form.Item>
-            ) : (
-              <Form.Item name="product" label={C.product}>
-                <Select allowClear showSearch options={liveProducts.map((p) => ({ value: p, label: p }))} />
-              </Form.Item>
-            )}
+              ) : (
+                <span className={s.muted}>{C.versionPick}</span>
+              )}
+            </AsideSection>
+          ) : (
+            <AsideSection title={C.versionSourceTitle}>
+              <span className={s.muted}>{scenario === "rollback" ? C.versionRollback : C.versionFromLedger}</span>
+            </AsideSection>
+          )}
+        </>
+      }
+    >
+      <Notice
+        type="info"
+        action={<Link to={envHref(env, "delivery/versions")}>{C.importVersion}</Link>}
+      >
+        {C.notice}
+      </Notice>
 
-            <Form.Item name="description" label={C.description}>
-              <Input.TextArea rows={3} />
-            </Form.Item>
-          </Form>
-        </FormColumns>
-      </CardBody>
-      <CardFoot>
-        <Button onClick={() => navigate(envHref(env, "delivery/projects"))}>{msg.common.cancel}</Button>
-        <Button type="primary" loading={create.isPending} onClick={() => form.submit()}>
-          {C.submit}
-        </Button>
-      </CardFoot>
-    </Card>
+      <Form form={form} layout="vertical" onFinish={(values) => create.mutate(values)}>
+        <Form.Item label={C.scenario}>
+          <OptionCards label={C.scenario} columns={3} options={scenarioCards} value={scenario} onChange={setScenario} />
+        </Form.Item>
+
+        <Form.Item
+          name="name"
+          label={C.name}
+          rules={[
+            { required: true, message: C.nameRequired },
+            { max: 256, message: C.nameTooLong },
+          ]}
+        >
+          <Input />
+        </Form.Item>
+
+        {needsVersion ? (
+          <Form.Item
+            name="targetVersionId"
+            label={C.version}
+            rules={[{ required: true, message: C.versionRequired }]}
+          >
+            <Select
+              showSearch
+              optionFilterProp="label"
+              placeholder={C.versionPlaceholder}
+              loading={versions.isLoading}
+              notFoundContent={C.noVersions}
+              options={versionOptions.map((o) => ({
+                value: o.value,
+                label: o.label,
+                disabled: o.disabled,
+              }))}
+              optionRender={(opt) => {
+                const item = versionOptions.find((x) => x.value === opt.value);
+                if (!item) return opt.label;
+                return (
+                  <div>
+                    <div className={s.strong}>
+                      {item.meta.product} · {item.meta.version}
+                    </div>
+                    <div className={s.muted}>
+                      <StatusDot tone={item.meta.signedVerified ? "success" : "neutral"}>
+                        {item.meta.signedVerified ? C.signed : C.unsigned}
+                      </StatusDot>{" "}
+                      · {C.importedAt(formatTime(item.meta.createdAt))}
+                      {item.upgradeBlocked && ` · ${C.cannotUpgrade}`}
+                    </div>
+                  </div>
+                );
+              }}
+            />
+          </Form.Item>
+        ) : (
+          <Form.Item name="product" label={C.product}>
+            <Select allowClear showSearch options={liveProducts.map((p) => ({ value: p, label: p }))} />
+          </Form.Item>
+        )}
+
+        <Form.Item name="description" label={C.description}>
+          <Input.TextArea rows={3} />
+        </Form.Item>
+      </Form>
+    </FormPage>
   );
 }

@@ -1,7 +1,7 @@
-import { internalError } from "@/components/Notice/RequestError";
 import { isApiError } from "@/lib/request/errors";
 import { fields, type Field } from "./contract";
 import L from "./messages.json";
+import { internalError } from "@/foundation";
 
 export interface Issues {
   fields?: { name: Field; errors: string[] }[];

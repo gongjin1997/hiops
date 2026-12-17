@@ -1,17 +1,12 @@
 import { useRef, useState } from "react";
-import { Form, Input } from "antd";
-import { Bytes } from "@/components/Display/Display";
+import { Form, Input, Flex, Button } from "antd";
 import { FileUpload, type UploadItem, type UploadRequest } from "@/components/FileUpload/FileUpload";
-import { RowAction } from "@/components/IconButton/IconButton";
-import { HStack, Label, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { internalError } from "@/components/Notice/RequestError";
-import { FormDrawer } from "@/components/Overlay/Forms";
 import { msg } from "@/i18n";
 import { ApiError, isApiError } from "@/lib/request/errors";
 import { uploadSoftwarePackage, type SoftwareArtifact } from "./api";
 import t from "./i18n/zh-CN/packageUpload.json";
 import s from "./packageUpload.module.css";
+import { Bytes, Field, FormDrawer, internalError, Notice } from "@/foundation";
 
 const P = msg.ops.packages;
 const bytes = new TextEncoder();
@@ -164,24 +159,24 @@ export function PackageUploadDrawer({ env, read, onClose, onSaved }: Props) {
         <Form.Item name="version" label={P.version} required rules={[metadataRule("version", 64)]}>
           <Input disabled={busy || !!previous.current?.receipt} />
         </Form.Item>
-        <VStack gap={8}>
-          <Label required>{P.file}</Label>
+        <Field label={P.file} required>
+          
           <span className={s.muted}>{t.tip}</span>
           <div className={s.picker} hidden={!!ready}>
             <FileUpload<SoftwareArtifact> key={picker} multiple={false} maxBytes={128 * 1024 * 1024}
               upload={upload} onChange={update} />
           </div>
-          {ready && <HStack justify="between" className={s.packageSelection}>
-            <VStack gap={4}>
+          {ready && <Flex gap={8} wrap align="center" justify="space-between" className={s.packageSelection}>
+            <Flex vertical gap={4}>
               <bdi>{ready.file.name}</bdi>
-              <HStack><Bytes value={ready.file.size} /><span role="status">{t.ready}</span></HStack>
-            </VStack>
-            <RowAction aria-label={`${msg.common.remove} ${ready.file.name}`} onClick={removeSelection}>{msg.common.remove}</RowAction>
-          </HStack>}
+              <Flex gap={8} wrap align="center"><Bytes value={ready.file.size} /><span role="status">{t.ready}</span></Flex>
+            </Flex>
+            <Button type="link" size="small" aria-label={`${msg.common.remove} ${ready.file.name}`} onClick={removeSelection}>{msg.common.remove}</Button>
+          </Flex>}
           {missing && <span role="alert" className={s.error}>{P.needFile}</span>}
           {failure && <Notice type="error">{failure.content ?? failure.text}</Notice>}
           {row?.status === "stopped" && <Notice type="warning">{t.stop}</Notice>}
-        </VStack>
+        </Field>
       </Form>
     </FormDrawer>
   );

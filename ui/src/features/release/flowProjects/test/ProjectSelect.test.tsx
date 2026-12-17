@@ -3,11 +3,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import { WorkflowsPage } from "../../pages/WorkflowsPage";
 import { matches, page, resolveProject } from "../lookup";
+import { ConfirmProvider } from "@/foundation";
 
 const perms = ["delivery.project:read", "flow.workflow:read", "flow.workflow:write"];
 const env = "main";

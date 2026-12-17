@@ -1,19 +1,10 @@
 // 部署堆栈详情（DESIGN.md 7.5，P7）：左栏对象面板与步骤列表，右栏执行目标与日志、堆栈运维（状态检查与运维命令）、执行参数。
 import { useMemo, useState } from "react";
 import { useParams } from "react-router";
-import { Button, Skeleton } from "antd";
+import { Button, Skeleton, Tag, Flex } from "antd";
 import { msg } from "@/i18n";
-import { CardBody, CardHead, Pane, SplitCard } from "@/components/Card/Card";
-import { DataTable, LOADED, type Column } from "@/components/DataTable/DataTable";
-import { CopyText, Mono, Person, Time } from "@/components/Display/Display";
-import { ObjectPanel } from "@/components/Info/Info";
-import { HStack, SectionTitle, VStack } from "@/components/Layout/Layout";
+import { usePageCrumbs } from "@/lib/page/meta";
 import { LogViewer } from "@/components/Log/LogViewer";
-import { Notice } from "@/components/Notice/Notice";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { EmptyState, ErrorState } from "@/components/States/States";
-import { StatusDot, Tag } from "@/components/Status/Status";
-import { LocalTabs } from "@/components/Tabs/Tabs";
 import { usePermissions } from "@/lib/auth";
 import { productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useAction } from "@/lib/query/action";
@@ -32,6 +23,7 @@ import { eventsToLogLines, runStatusTone } from "../util";
 import { GroupDiagram } from "../sections/GroupDiagram";
 import { executionGraph } from "../groupGraph";
 import s from "../apps.module.css";
+import { CopyText, DataTable, EmptyState, ErrorState, LOADED, Mono, Notice, ObjectSummary, Panel, Person, SectionTitle, SideList, SplitPanel, StatusDot, Time, useConfirm, type Column } from "@/foundation";
 
 const S = msg.apps.stacks;
 const D = S.detailPage;
@@ -52,6 +44,7 @@ export function StackDetailPage() {
 
   const stackQuery = useStack(env, id);
   const stack = stackQuery.data;
+  usePageCrumbs([stack && { label: stack.name }]);
   const running = stack?.status === "running" || stack?.status === "pending";
   const logId = !stackQuery.error && stack?.id === id && (stack?.executionRunId || stack?.run || stack?.runGroupId) ? id : undefined;
   const logsQuery = useStackLogs(env, logId, running);
@@ -74,10 +67,11 @@ export function StackDetailPage() {
 
   if (stackQuery.isLoading) {
     return (
-      <SplitCard>
-        <Pane width="side"><div className={s.pad}><Skeleton active /></div></Pane>
-        <Pane><div className={s.pad}><Skeleton active paragraph={{ rows: 8 }} /></div></Pane>
-      </SplitCard>
+      <SplitPanel
+        side={<div className={s.pad}><Skeleton active /></div>}
+      >
+        <div className={s.pad}><Skeleton active paragraph={{ rows: 8 }} /></div>
+      </SplitPanel>
     );
   }
   if (stackQuery.error || !stack) {
@@ -102,9 +96,9 @@ export function StackDetailPage() {
   ];
 
   return (
-    <SplitCard>
-      <Pane width="side">
-        <ObjectPanel
+    <SplitPanel
+      side={<>
+        <ObjectSummary
           name={stack.name}
           meta={<StatusDot tone={runStatusTone(stack.status)}>{opsOnly ? Ops.unknown : ST[stack.status] ?? stack.status}</StatusDot>}
           facts={opsOnly ? [
@@ -117,134 +111,111 @@ export function StackDetailPage() {
             { label: D.facts.runId, value: <CopyText value={stack.executionRunId} /> },
           ]}
         />
-        {opsOnly ? <div className={s.sidePad}><Notice>{Ops.noRun}</Notice></div> : <div className={s.sidePad}>
-          <span className={s.muted}>{D.stepsTitle}</span>
-          <div className={s.scroll}>
-            {steps.map((st) => (
-              <button
-                key={st.id}
-                type="button"
-                className={[s.stepBtn, activeStep?.id === st.id ? s.stepBtnActive : ""].join(" ")}
-                onClick={() => setSelectedStepId(st.id)}
-              >
-                <span>{st.name}</span>
-                <StatusDot tone={runStatusTone(st.status)} small>{ST[st.status] ?? st.status}</StatusDot>
-              </button>
-            ))}
-          </div>
-        </div>}
-      </Pane>
-
-      <Pane>
-        <CardHead
-          title={activeStep?.name ?? stack.name}
-          sub={activeStep?.executorType}
-          line
-          extra={
-            <HStack>
-              {canExec && (stack.status === "failed" || stack.status === "cancelled") && (
-                <Button
-                  type="primary"
-                  loading={act.isPending}
-                  onClick={() => {
-                    if (prod.isProd) {
-                      void confirm({
-                        title: S.prodRetryTitle(stack.name),
-                        content: S.prodRetryBody,
-                        okText: S.retry,
-                        ...prod.confirmProps,
-                        onOk: () => act.mutateAsync({ action: "retry", confirmEnvironment: prod.confirmEnvironment }),
-                      });
-                      return;
-                    }
-                    void act.mutateAsync("retry");
-                  }}
-                >
-                  {S.retry}
-                </Button>
-              )}
-              {canExec && running && (
-                <Button
-                  danger
-                  loading={act.isPending}
-                  onClick={() =>
+        {opsOnly ? <div className={s.sidePad}><Notice>{Ops.noRun}</Notice></div> :
+          <SideList label={D.stepsTitle} selected={activeStep?.id} onSelect={setSelectedStepId}
+            groups={[{ label: D.stepsTitle, items: steps.map((st) => ({
+              key: st.id, label: st.name, hint: <StatusDot tone={runStatusTone(st.status)}>{ST[st.status] ?? st.status}</StatusDot>,
+            })) }]} />}
+      </>}
+    >
+      <Panel
+        variant="plain"
+        title={activeStep?.name ?? stack.name}
+        subtitle={activeStep?.executorType}
+        extra={
+          <Flex gap={8} wrap align="center">
+            {canExec && (stack.status === "failed" || stack.status === "cancelled") && (
+              <Button
+                type="primary"
+                loading={act.isPending}
+                onClick={() => {
+                  if (prod.isProd) {
                     void confirm({
-                      title: S.cancelTitle(stack.name),
-                      content: S.cancelBody,
-                      okText: S.cancel,
-                      danger: true,
-                      onOk: () => act.mutateAsync("cancel"),
-                    })
+                      title: S.prodRetryTitle(stack.name),
+                      content: S.prodRetryBody,
+                      okText: S.retry,
+                      ...prod.confirmProps,
+                      onOk: () => act.mutateAsync({ action: "retry", confirmEnvironment: prod.confirmEnvironment }),
+                    });
+                    return;
                   }
-                >
-                  {S.cancel}
-                </Button>
-              )}
-            </HStack>
-          }
-        />
-
-        <LocalTabs
-          label={opsOnly ? D.tabs.ops : D.tabs.execution}
-          active={tab}
-          onChange={setTab}
-          items={opsOnly ? [{ key: "ops", label: D.tabs.ops }] : [
+                  void act.mutateAsync("retry");
+                }}
+              >
+                {S.retry}
+              </Button>
+            )}
+            {canExec && running && (
+              <Button
+                danger
+                loading={act.isPending}
+                onClick={() =>
+                  void confirm({
+                    title: S.cancelTitle(stack.name),
+                    content: S.cancelBody,
+                    okText: S.cancel,
+                    danger: true,
+                    onOk: () => act.mutateAsync("cancel"),
+                  })
+                }
+              >
+                {S.cancel}
+              </Button>
+            )}
+          </Flex>
+        }
+        tabs={{ active: tab, onChange: setTab, items: opsOnly ? [{ key: "ops", label: D.tabs.ops }] : [
             { key: "execution", label: D.tabs.execution },
             ...(!stack.runGroupId ? [{ key: "ops", label: D.tabs.ops }] : []),
             { key: "params", label: D.tabs.params, count: paramEntries.length },
-          ]}
-        />
-
-        <CardBody scroll>
-          {tab === "execution" && (
-            <VStack gap={16}>
-              {stack.runGroupId && <><SectionTitle>{L.members}</SectionTitle><Bindings env={env} stack={stack} /></>}
-              {stack.run?.errorMessage && <Notice type="error">{stack.run.errorMessage}</Notice>}
-              {!!runDiagram.length && <GroupDiagram columns={runDiagram} live selected={activeStep?.id}
-                onSelect={(_, stepId) => setSelectedStepId(stepId)} />}
-              {activeStep && (
-                <>
-                  <SectionTitle>{D.targetsTitle}</SectionTitle>
-                  <DataTable<ExecTarget>
-                    columns={targetCols}
-                    data={activeStep.targets ?? []}
-                    rowKey={(r) => r.id}
-                    query={LOADED}
-                    empty={{ title: msg.common.empty }}
-                  />
-                </>
-              )}
-              <SectionTitle>{D.logsTitle}</SectionTitle>
-              {logLines.length === 0 ? (
-                <EmptyState title={D.noLogs} />
-              ) : (
-                <LogViewer
-                  lines={logLines}
-                  running={running}
-                  bordered
-                  filename={`stack-${stack.id}.log`}
-                  ariaLabel={D.logsTitle}
+          ] }}
+      >
+        {tab === "execution" && (
+          <Flex vertical gap={16}>
+            {stack.runGroupId && <><SectionTitle>{L.members}</SectionTitle><Bindings env={env} stack={stack} /></>}
+            {stack.run?.errorMessage && <Notice type="error">{stack.run.errorMessage}</Notice>}
+            {!!runDiagram.length && <GroupDiagram columns={runDiagram} live selected={activeStep?.id}
+              onSelect={(_, stepId) => setSelectedStepId(stepId)} />}
+            {activeStep && (
+              <>
+                <SectionTitle>{D.targetsTitle}</SectionTitle>
+                <DataTable<ExecTarget> variant="inset"
+                  columns={targetCols}
+                  data={activeStep.targets ?? []}
+                  rowKey={(r) => r.id}
+                  query={LOADED}
+                  empty={{ title: msg.common.empty }}
                 />
-              )}
-            </VStack>
-          )}
-
-          {tab === "ops" && !stack.runGroupId && id && <StackOperations env={env} id={id} stack={stack} />}
-
-          {tab === "params" && (
-            <DataTable
-              columns={[
-                { key: "k", title: D.paramCols.key, render: (_, r) => <Mono>{r.key}</Mono> },
-                { key: "v", title: D.paramCols.value, render: (_, r) => <Mono>{r.value}</Mono> },
-              ]}
-              data={paramEntries}
-              rowKey={(r) => r.key}
-              query={LOADED}
-              empty={{ title: D.noParams }}
-            />
-          )}
-        </CardBody>
-      </Pane>
-    </SplitCard>
+              </>
+            )}
+            <SectionTitle>{D.logsTitle}</SectionTitle>
+            {logLines.length === 0 ? (
+              <EmptyState title={D.noLogs} />
+            ) : (
+              <LogViewer
+                lines={logLines}
+                running={running}
+                bordered
+                filename={`stack-${stack.id}.log`}
+                ariaLabel={D.logsTitle}
+              />
+            )}
+          </Flex>
+        )}
+        {tab === "ops" && !stack.runGroupId && id && <StackOperations env={env} id={id} stack={stack} />}
+        {tab === "params" && (
+          <DataTable variant="inset"
+            columns={[
+              { key: "k", title: D.paramCols.key, render: (_, r) => <Mono>{r.key}</Mono> },
+              { key: "v", title: D.paramCols.value, render: (_, r) => <Mono>{r.value}</Mono> },
+            ]}
+            data={paramEntries}
+            rowKey={(r) => r.key}
+            query={LOADED}
+            empty={{ title: D.noParams }}
+          />
+        )}
+      </Panel>
+    </SplitPanel>
   );
 }

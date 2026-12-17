@@ -3,12 +3,6 @@ import { useState, type ReactNode } from "react";
 import { useParams } from "react-router";
 import { Button, Collapse, Skeleton } from "antd";
 import { msg } from "@/i18n";
-import { CardHead, PageCard, Pane, SplitCard } from "@/components/Card/Card";
-import { NotFound } from "@/components/Guard/Guard";
-import { Descriptions, ObjectPanel, SectionNav } from "@/components/Info/Info";
-import { Notice } from "@/components/Notice/Notice";
-import { ErrorState, ForbiddenState } from "@/components/States/States";
-import { StatusTag } from "@/components/Status/Status";
 import { useMe, useNavigation, usePermissions } from "@/lib/auth";
 import { ENV_CLASS_TONE, normalizeEnvClass, useEnvironments } from "@/lib/env";
 import { usePageCrumbs } from "@/lib/page/meta";
@@ -22,7 +16,6 @@ import { cluster as KC } from "../integrationMessages.json";
 import { EnvDatabaseSection, type DatabaseAccess } from "../sections/EnvDatabaseSection";
 import D from "../databaseMessages.json";
 import { CollectionDirectories } from "../fileStores/CollectionDirectories";
-import directoryStyles from "../fileStores/directories.module.css";
 import { CollectionStorage, type StorageAccess } from "../fileStores/CollectionStorage";
 import L from "../fileStores/messages.json";
 import { EnvEditDrawer } from "../sections/EnvEditDrawer";
@@ -31,6 +24,7 @@ import { EnvRegistrySection, EnvStorageSection } from "../sections/EnvRegistrySt
 import { EnvAppsSection, EnvTargetsSection } from "../sections/EnvTargetsAppsSection";
 import { normalizeEnvRole } from "../util";
 import s from "../admin.module.css";
+import { DescriptionList, ErrorState, ForbiddenState, NotFound, Notice, ObjectSummary, Panel, SectionNav, SectionTitle, SplitPanel, StatusTag } from "@/foundation";
 
 const E = msg.admin.env;
 const C = msg.admin.common;
@@ -52,27 +46,52 @@ type EnvSection = (typeof SECTIONS)[number];
 export function EnvironmentFilesPage() {
   const { id = "" } = useParams();
   const { access, loading, failure } = useFilesAccess(id);
-  if (loading) return <PageCard><Skeleton active /></PageCard>;
-  if (failure) return <PageCard><ErrorState error={null} onRetry={() => void failure.refetch()} /></PageCard>;
-  if (!access) return <PageCard><ForbiddenState description={Files.denied} /></PageCard>;
+  if (loading) return <Panel
+    padding="none"
+  >
+    <Skeleton active />
+  </Panel>;
+  if (failure) return <Panel
+    padding="none"
+  >
+    <ErrorState error={null} onRetry={() => void failure.refetch()} />
+  </Panel>;
+  if (!access) return <Panel
+    padding="none"
+  >
+    <ForbiddenState description={Files.denied} />
+  </Panel>;
   return access.platform ? <EnvironmentDetailPage key={access.key} files={access} /> :
     <MemberFiles key={access.key} access={access} />;
 }
 
 function MemberFiles({ access }: { access: FilesAccess }) {
   usePageCrumbs([{ label: access.name ?? access.id }, { label: E.sections.files }]);
-  return <PageCard>
-    <CardHead title={access.name ?? access.id} />
+  return <Panel
+    padding="none"
+  >
     <EnvDeliveryFilesSection access={access} />
-  </PageCard>;
+  </Panel>;
 }
 
 export function EnvironmentClusterPage() {
   const { id = "" } = useParams();
   const { loading, failure, access } = useClusterAccess(id);
-  if (loading) return <PageCard><Skeleton active /></PageCard>;
-  if (failure) return <PageCard><ErrorState error={null} onRetry={() => void failure.refetch()} /></PageCard>;
-  if (!access) return <PageCard><ForbiddenState description={KC.denied} /></PageCard>;
+  if (loading) return <Panel
+    padding="none"
+  >
+    <Skeleton active />
+  </Panel>;
+  if (failure) return <Panel
+    padding="none"
+  >
+    <ErrorState error={null} onRetry={() => void failure.refetch()} />
+  </Panel>;
+  if (!access) return <Panel
+    padding="none"
+  >
+    <ForbiddenState description={KC.denied} />
+  </Panel>;
   return <ClusterPage key={access.key} access={access} />;
 }
 
@@ -86,10 +105,11 @@ type ClusterProps = { access: ClusterAccess; query: ReturnType<typeof useCluster
 
 function MemberCluster({ access, query }: ClusterProps) {
   usePageCrumbs([{ label: access.name ?? access.id }, { label: E.sections.k8s }]);
-  return <PageCard>
-    <CardHead title={access.name} />
+  return <Panel
+    padding="none"
+  >
     <EnvK8sSection access={access} query={query} />
-  </PageCard>;
+  </Panel>;
 }
 
 // 入口权限来自目标环境。仅有环境权限的成员不读取平台环境详情或其它管理分区。
@@ -101,20 +121,38 @@ export function EnvironmentDatabasePage() {
   const perms = nav.data?.permissions ?? [];
   const actor = me.data?.user.id;
   const env = envs.data?.find((item) => item.id === id);
-  if (nav.isLoading || me.isLoading || envs.isLoading) return <PageCard><Skeleton active /></PageCard>;
+  if (nav.isLoading || me.isLoading || envs.isLoading) return <Panel
+    padding="none"
+  >
+    <Skeleton active />
+  </Panel>;
   const failure = [nav, me, envs].find((q) => q.error);
-  if (failure) return <PageCard><ErrorState error={failure.error} title={D.readError} onRetry={() => void failure.refetch()} /></PageCard>;
+  if (failure) return <Panel
+    padding="none"
+  >
+    <ErrorState error={failure.error} title={D.readError} onRetry={() => void failure.refetch()} />
+  </Panel>;
   if (!actor || !id || nav.data?.environmentId !== id || !perms.includes("env.settings:read")) {
-    return <PageCard><ForbiddenState description={D.noPermission} /></PageCard>;
+    return <Panel
+      padding="none"
+    >
+      <ForbiddenState description={D.noPermission} />
+    </Panel>;
   }
   const access = { actor, write: perms.includes("env.settings:write") };
   const key = JSON.stringify([actor, id, access.write]);
   if (perms.includes("system.environment:read")) return <EnvironmentDetailPage key={key} database={access} />;
-  if (!env) return <PageCard><ForbiddenState description={D.noPermission} /></PageCard>;
+  if (!env) return <Panel
+    padding="none"
+  >
+    <ForbiddenState description={D.noPermission} />
+  </Panel>;
   return (
-    <PageCard>
+    <Panel
+      padding="none"
+    >
       <EnvDatabaseSection key={key} env={env} access={access} standalone />
-    </PageCard>
+    </Panel>
   );
 }
 
@@ -131,20 +169,34 @@ export function EnvironmentStoragePage() {
   const access = actor && id && nav.data?.environmentId === id && permissions.includes("env.settings:read")
     ? { actor, write: permissions.includes("env.settings:write") } : null;
   const key = JSON.stringify([id, actor, access?.write]);
-  if (nav.isLoading || me.isLoading || envs.isLoading) return <PageCard><Skeleton active /></PageCard>;
-  if (nav.error || me.error || !actor) return <PageCard><ForbiddenState description={L.denied} /></PageCard>;
+  if (nav.isLoading || me.isLoading || envs.isLoading) return <Panel
+    padding="none"
+  >
+    <Skeleton active />
+  </Panel>;
+  if (nav.error || me.error || !actor) return <Panel
+    padding="none"
+  >
+    <ForbiddenState description={L.denied} />
+  </Panel>;
   // 目录包含物理路径，只采用目标环境的明确授权。平台权限不能代替本人会话和环境写权限。
   const directories = id && env && !envs.error && me.data?.user.subjectType === "user" && nav.data?.environmentId === id
     && Array.isArray(nav.data.envPermissions) && nav.data.envPermissions.includes("env.settings:write")
     ? <CollectionDirectories key={"directories:" + key} env={id} name={env.name} production={normalizeEnvClass(env.class) === "production"} />
     : null;
   if (platform) return <EnvironmentDetailPage key={key} storage={access} directories={directories} />;
-  if (!env || envs.error || (!access && !directories)) return <PageCard><ForbiddenState description={L.denied} /></PageCard>;
+  if (!env || envs.error || (!access && !directories)) return <Panel
+    padding="none"
+  >
+    <ForbiddenState description={L.denied} />
+  </Panel>;
   return (
-    <PageCard className={s.integrationPane}>
+    <Panel
+      padding="none"
+    >
       {access && <CollectionStorage key={key} standalone env={id} name={env.name} access={access} />}
       {directories}
-    </PageCard>
+    </Panel>
   );
 }
 
@@ -168,18 +220,34 @@ export function EnvironmentDetailPage({ database, storage, directories, clusterP
   ]);
 
   if (!known) return <NotFound />;
-  if (files && env && env.id !== id) return <PageCard><ForbiddenState description={Files.denied} /></PageCard>;
-  if (clusterPage && env && env.id !== id) return <PageCard><ForbiddenState description={KC.denied} /></PageCard>;
-  if (envQuery.isLoading) return <PageCard><div className={s.section}><Skeleton active /></div></PageCard>;
-  if (envQuery.error || !env) return <PageCard><ErrorState error={envQuery.error} onRetry={() => void envQuery.refetch()} /></PageCard>;
+  if (files && env && env.id !== id) return <Panel
+    padding="none"
+  >
+    <ForbiddenState description={Files.denied} />
+  </Panel>;
+  if (clusterPage && env && env.id !== id) return <Panel
+    padding="none"
+  >
+    <ForbiddenState description={KC.denied} />
+  </Panel>;
+  if (envQuery.isLoading) return <Panel
+    padding="none"
+  >
+    <div className={s.section}><Skeleton active /></div>
+  </Panel>;
+  if (envQuery.error || !env) return <Panel
+    padding="none"
+  >
+    <ErrorState error={envQuery.error} onRetry={() => void envQuery.refetch()} />
+  </Panel>;
 
   const cls = normalizeEnvClass(env.class);
   const base = `/console/admin/environments/${enc(env.id)}`;
 
   return (
-    <SplitCard>
-      <Pane width="side">
-        <ObjectPanel
+    <SplitPanel
+      side={<>
+        <ObjectSummary
           name={env.name}
           meta={
             <StatusTag tone={ENV_CLASS_TONE[cls]} icon={false}>
@@ -217,26 +285,25 @@ export function EnvironmentDetailPage({ database, storage, directories, clusterP
             },
           ]}
         />
-      </Pane>
-      <Pane className={sec === "storage" ? [s.integrationPane, directories && directoryStyles.storage].filter(Boolean).join(" ") : undefined}>
-        {sec === "basic" && <EnvBasicSection env={env} />}
-        {sec === "members" && <EnvMembersSection envId={env.id} />}
-        {sec === "targets" && <EnvTargetsSection envId={env.id} />}
-        {sec === "apps" && <EnvAppsSection envId={env.id} />}
-        {sec === "registry" && <EnvRegistrySection envId={env.id} />}
-        {sec === "storage" && env.id === id && (storage ? (
-          <>
-            <CollectionStorage env={id} name={env.name} access={storage} />
-            {directories}
-            <Collapse ghost items={[{ key: "legacy", label: L.legacy, children: <EnvStorageSection envId={id} /> }]} />
-          </>
-        ) : <>{directories}<EnvStorageSection envId={id} /></>)}
-        {database && env.id === id && <EnvDatabaseSection env={env} access={database} />}
-        {sec === "apicall" && <EnvApiCallSection envId={env.id} />}
-        {sec === "k8s" && clusterPage && <EnvK8sSection {...clusterPage} />}
-        {sec === "files" && files && <EnvDeliveryFilesSection access={files} />}
-      </Pane>
-    </SplitCard>
+      </>}
+    >
+      {sec === "basic" && <EnvBasicSection env={env} />}
+      {sec === "members" && <EnvMembersSection envId={env.id} />}
+      {sec === "targets" && <EnvTargetsSection envId={env.id} />}
+      {sec === "apps" && <EnvAppsSection envId={env.id} />}
+      {sec === "registry" && <EnvRegistrySection envId={env.id} />}
+      {sec === "storage" && env.id === id && (storage ? (
+        <>
+          <CollectionStorage env={id} name={env.name} access={storage} />
+          {directories}
+          <Collapse ghost items={[{ key: "legacy", label: L.legacy, children: <EnvStorageSection envId={id} /> }]} />
+        </>
+      ) : <>{directories}<EnvStorageSection envId={id} /></>)}
+      {database && env.id === id && <EnvDatabaseSection env={env} access={database} />}
+      {sec === "apicall" && <EnvApiCallSection envId={env.id} />}
+      {sec === "k8s" && clusterPage && <EnvK8sSection {...clusterPage} />}
+      {sec === "files" && files && <EnvDeliveryFilesSection access={files} />}
+    </SplitPanel>
   );
 }
 
@@ -248,16 +315,15 @@ function EnvBasicSection({ env }: { env: SystemEnvironment }) {
 
   return (
     <div className={s.section}>
-      <div className={s.sectionHead}>
-        <h3 className={s.sectionTitle}>{E.basic.title}</h3>
+      <SectionTitle extra={<>
         {canWrite && (
           <Button type="primary" onClick={() => setEditing(true)}>
             {C.edit}
           </Button>
         )}
-      </div>
+      </>}>{E.basic.title}</SectionTitle>
       {cls === "production" && <Notice type="warning">{E.basic.prodHint}</Notice>}
-      <Descriptions
+      <DescriptionList
         columns={2}
         items={[
           { label: E.basic.name, value: env.name },

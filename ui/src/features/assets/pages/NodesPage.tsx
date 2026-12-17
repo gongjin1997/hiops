@@ -1,24 +1,10 @@
 // 执行节点（DESIGN.md 7.15，P1）：三页签（Go Agent、Salt、巡检）；支持表格与蜂窝视图、凭据轮换、Agent 维护与受管文件查看。
 import { useMemo, useState } from "react";
 import { useParams } from "react-router";
-import { Button, Form, Input, Modal, Select } from "antd";
+import { Button, Flex, Form, Input, Modal, Select } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
-import { PageCard } from "@/components/Card/Card";
-import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { Mono, Time } from "@/components/Display/Display";
-import { NotFound } from "@/components/Guard/Guard";
 import { HexGrid, type HexGroup, type HexItem } from "@/components/Hex/HexGrid";
-import { Notice } from "@/components/Notice/Notice";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { FormDrawer, FormModal } from "@/components/Overlay/Forms";
-import { OneTimeSecret } from "@/components/Overlay/OneTimeSecret";
-import { Descriptions } from "@/components/Info/Info";
-import { LinkButton } from "@/components/IconButton/IconButton";
-import { EmptyState } from "@/components/States/States";
-import { StatusDot } from "@/components/Status/Status";
-import { CardTabs } from "@/components/Tabs/Tabs";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { usePermissions } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { formatTime } from "@/lib/format";
@@ -40,6 +26,7 @@ import { EnrollDrawer } from "../sections/EnrollDrawer";
 import { NodesInspectionSection, NodesSaltSection, useNodeView } from "../sections/NodesSaltInspectSection";
 import { agentTone } from "../util";
 import s from "../assets.module.css";
+import { DataTable, DescriptionList, EmptyState, FormDrawer, FormModal, Mono, NotFound, Notice, OneTimeSecret, Panel, RowActions, StatusDot, Time, TIME_WIDTH, Toolbar, useConfirm, type Column, type ToolbarProps } from "@/foundation";
 
 const N = msg.assets.nodes;
 const AG = N.agents;
@@ -56,16 +43,14 @@ export function NodesPage() {
   if (!known) return <NotFound />;
 
   return (
-    <PageCard>
-      <CardTabs
-        label={msg.shell.nav["assets.nodes"]}
-        active={active}
-        items={TABS.map((k) => ({ key: k, label: N.tabs[k], to: envHref(env, `assets/nodes/${k}`) }))}
-      />
+    <Panel
+      padding="none"
+      tabs={{ active, items: TABS.map((k) => ({ key: k, label: N.tabs[k], to: envHref(env, `assets/nodes/${k}`) })) }}
+    >
       {active === "agents" && <AgentsTab key={env} env={env} />}
       {active === "salt" && <NodesSaltSection env={env} />}
       {active === "inspection" && <NodesInspectionSection key={env} env={env} />}
-    </PageCard>
+    </Panel>
   );
 }
 
@@ -137,7 +122,7 @@ function AgentsTab({ env }: { env: string }) {
   });
 
   const cols: Column<AgentNode>[] = [
-    { key: "name", title: AG.cols.name, render: (_, r) => <LinkButton onClick={() => view.open(r.id)}>{r.name}</LinkButton> },
+    { key: "name", title: AG.cols.name, render: (_, r) => <Button type="link" onClick={() => view.open(r.id)}>{r.name}</Button> },
     { key: "addr", title: AG.cols.address, width: 148, render: (_, r) => <Mono>{r.address}</Mono> },
     { key: "target", title: AG.cols.target, width: 120, render: (_, r) => r.environment || msg.common.empty },
     {
@@ -149,7 +134,7 @@ function AgentsTab({ env }: { env: string }) {
         return <StatusDot tone={agentTone(st)}>{agentLabel(st)}</StatusDot>;
       },
     },
-    { key: "seen", title: AG.cols.seen, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.lastSeen} /> },
+    { key: "seen", title: AG.cols.seen, width: TIME_WIDTH, render: (_, r) => <Time value={r.lastSeen} /> },
     {
       key: "ops",
       title: AG.cols.actions,
@@ -190,36 +175,32 @@ function AgentsTab({ env }: { env: string }) {
     },
   ];
 
+  const toolbar: ToolbarProps = {
+    search: { value: list.q, onChange: list.setQ, placeholder: AG.search },
+    filters: [{
+      key: "status",
+      label: AG.status,
+      value: list.filters.status,
+      onChange: (v) => list.setFilter("status", v),
+      options: ["online", "offline", "registered", "disabled"].map(value => ({ value, label: agentLabel(value) })),
+    }],
+    filtered: list.filtered,
+    onReset: list.reset,
+    updatedAt: nodes.dataUpdatedAt || undefined,
+    onRefresh: () => void nodes.refetch(),
+    refreshing: nodes.isFetching,
+    tools: view.switcher,
+    actions: canWrite && <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setEnrollOpen(true)}>{msg.assets.hosts.enroll}</Button>,
+  };
+
   return (
     <>
-      <Toolbar
-        search={{ value: list.q, onChange: list.setQ, placeholder: AG.search }}
-        filters={[
-          {
-            key: "status",
-            label: AG.status,
-            value: list.filters.status,
-            onChange: (v) => list.setFilter("status", v),
-            options: ["online", "offline", "registered", "disabled"].map(value => ({ value, label: agentLabel(value) })),
-          },
-        ]}
-        filtered={list.filtered}
-        onReset={list.reset}
-        updatedAt={nodes.dataUpdatedAt || undefined}
-        onRefresh={() => void nodes.refetch()}
-        refreshing={nodes.isFetching}
-        tools={view.switcher}
-        actions={
-          canWrite && (
-            <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setEnrollOpen(true)}>
-              {msg.assets.hosts.enroll}
-            </Button>
-          )
-        }
-      />
 
       {!view.hex ? (
         <DataTable<AgentNode>
+          id="assets.agents"
+          variant="bare"
+          toolbar={toolbar}
           selection={view.selection}
           rowKey={(r) => r.id}
           columns={cols}
@@ -233,7 +214,9 @@ function AgentsTab({ env }: { env: string }) {
           }
         />
       ) : (
-        <div className={s.hexBody}>
+        <Flex vertical className="hi-fill">
+          <Toolbar {...toolbar} />
+          <div className={s.hexBody}>
           {rows.length === 0 ? (
             <EmptyState title={AG.empty} description={AG.emptyDesc} />
           ) : (
@@ -253,10 +236,11 @@ function AgentsTab({ env }: { env: string }) {
             </>
           )}
         </div>
+        </Flex>
       )}
 
       <FormDrawer title={detail?.name ?? ""} size={480} open={!!detail} readOnly onClose={() => view.open("")} onSubmit={() => {}}>
-        {detail && <Descriptions columns={1} items={[
+        {detail && <DescriptionList columns={1} items={[
           { label: AG.cols.address, value: <Mono>{detail.address}</Mono> },
           { label: AG.cols.target, value: detail.environment || AG.noTarget },
           { label: AG.cols.status, value: agentLabel(agentStatus(detail)) },
@@ -294,7 +278,7 @@ function MaintainModal({ env, node, onClose }: { env: string; node: AgentNode; o
   return (
     <FormModal
       open
-      width={480}
+      width={520}
       title={M.title(node.name)}
       submitText={M.submit}
       submitting={submit.isPending}
@@ -325,7 +309,7 @@ function NodeFilesDrawer({ env, node, onClose }: { env: string; node: AgentNode;
   return (
     <FormDrawer open size={720} title={AG.filesTitle(node.name)} readOnly onClose={onClose} onSubmit={onClose}>
       <DataTable<ManagedNodeFile>
-        inset
+        variant="inset"
         noFoot
         rowKey={(r) => String(r.destination ?? r.path ?? Math.random())}
         columns={[

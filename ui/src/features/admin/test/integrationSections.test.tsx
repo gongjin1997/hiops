@@ -3,12 +3,12 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { App, ConfigProvider } from "antd";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { api } from "@/lib/request/client";
 import { ApiError } from "@/lib/request/errors";
 import { Component } from "../routes";
 import { notifications } from "../notifications";
 import { notify as N } from "../integrationMessages.json";
+import { ConfirmProvider } from "@/foundation";
 
 const base = "/console/admin/";
 const notify = base + "integrations/notify";

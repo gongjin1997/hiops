@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
 import { msg } from "@/i18n";
-import { internalError } from "@/components/Notice/RequestError";
 import { isApiError } from "@/lib/request/errors";
 import type { Incident } from "./api";
 import T from "./incidentMessages.json";
+import { internalError } from "@/foundation";
 
 export type IncidentAction = "ack" | "close";
 const utf8 = new TextEncoder();

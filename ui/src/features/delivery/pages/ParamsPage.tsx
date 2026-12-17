@@ -1,21 +1,11 @@
 // 工程参数（DESIGN.md 7.10，P1）：部署规划（使用共享 HostPicker）、环境参数、服务参数、结构化规格参数（D26）、证书到期、参数历史。
 import { useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { App, Button, DatePicker, Form, Input, InputNumber, Select, Skeleton, Switch } from "antd";
+import { App, Button, DatePicker, Form, Input, InputNumber, Select, Skeleton, Switch, Tag } from "antd";
 import type { Dayjs } from "dayjs";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
-import { Card, CardBody } from "@/components/Card/Card";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { CopyText, Mono, Time } from "@/components/Display/Display";
 import { HostPicker } from "@/components/HostPicker/HostPicker";
-import { Notice } from "@/components/Notice/Notice";
-import { FormDrawer } from "@/components/Overlay/Forms";
-import { EmptyState } from "@/components/States/States";
-import { StatusDot, Tag } from "@/components/Status/Status";
-import { CardTabs } from "@/components/Tabs/Tabs";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { usePermissions } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { useAction } from "@/lib/query/action";
@@ -50,6 +40,7 @@ import { ParamImport } from "../paramImport/ParamImport";
 import { certStatusTone } from "../util";
 import { SpecEditor, type SpecDraft } from "../sections/SpecEditor";
 import s from "../delivery.module.css";
+import { CopyText, DataTable, EmptyState, FormDrawer, Mono, Notice, Panel, RowActions, StatusDot, Time, TIME_WIDTH, Toolbar, useConfirm, type Column } from "@/foundation";
 
 const P = msg.delivery.params;
 const V = msg.delivery.versions;
@@ -302,7 +293,7 @@ function ParamsWorkspace({ env }: { env: string }) {
       width: 132,
       render: (_, r) => (r.generated ? <Tag>{P.generated}</Tag> : msg.common.empty),
     },
-    { key: "upd", title: P.paramCols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "upd", title: P.paramCols.updatedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
       title: P.paramCols.actions,
@@ -392,7 +383,7 @@ function ParamsWorkspace({ env }: { env: string }) {
         ),
     },
     { key: "desc", title: P.paramDesc, ellipsis: true, render: (_, r) => r.description || msg.common.empty },
-    { key: "upd", title: P.paramCols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "upd", title: P.paramCols.updatedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
       title: P.paramCols.actions,
@@ -449,7 +440,7 @@ function ParamsWorkspace({ env }: { env: string }) {
         ),
     },
     { key: "desc", title: P.paramDesc, ellipsis: true, render: (_, r) => r.description || msg.common.empty },
-    { key: "upd", title: P.paramCols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "upd", title: P.paramCols.updatedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
       title: P.paramCols.actions,
@@ -485,7 +476,7 @@ function ParamsWorkspace({ env }: { env: string }) {
   ];
 
   const historyCols: Column<ParamHistoryEntry>[] = [
-    { key: "at", title: P.historyCols.at, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.createdAt} /> },
+    { key: "at", title: P.historyCols.at, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },
     { key: "cat", title: P.historyCols.category, width: 96, render: (_, r) => <Tag>{P.historyCategory[r.category] ?? r.category}</Tag> },
     {
       key: "sc",
@@ -504,7 +495,7 @@ function ParamsWorkspace({ env }: { env: string }) {
     { key: "n", title: P.certCols.name, dataIndex: "name" },
     { key: "svc", title: P.certCols.service, width: 140, render: (_, r) => r.serviceName || msg.common.empty },
     { key: "sub", title: P.certCols.subject, ellipsis: true, render: (_, r) => (r.subject ? <Mono>{r.subject}</Mono> : msg.common.empty) },
-    { key: "exp", title: P.certCols.expiresAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.expiresAt} /> },
+    { key: "exp", title: P.certCols.expiresAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.expiresAt} /> },
     { key: "days", title: P.certCols.days, width: 100, align: "right", dataIndex: "daysRemaining" },
     {
       key: "st",
@@ -512,47 +503,45 @@ function ParamsWorkspace({ env }: { env: string }) {
       width: 112,
       render: (_, r) => <StatusDot tone={certStatusTone(r.expiryStatus)}>{P.certStatus[r.expiryStatus] ?? r.expiryStatus}</StatusDot>,
     },
-    { key: "upd", title: P.certCols.updatedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "upd", title: P.certCols.updatedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
   ];
 
   return (
-    <Card fill>
-      <CardTabs
-        label={P.tabs.plan}
-        active={tab}
-        items={[
+    <Panel
+      padding="none"
+      tabs={{ active: tab, items: [
           { key: "plan", label: P.tabs.plan, to: `${base}/plan` },
           { key: "environment", label: P.tabs.environment, to: `${base}/environment` },
           { key: "service", label: P.tabs.service, to: `${base}/service` },
           { key: "spec", label: P.tabs.spec, to: `${base}/spec` },
           { key: "certs", label: P.tabs.certs, to: `${base}/certs`, count: certs.data?.length },
           { key: "history", label: P.tabs.history, to: `${base}/history` },
-        ]}
-      />
-
+        ] }}
+    >
       {tab === "history" ? (
         <>
-          <Toolbar
-            search={{ value: histQ, onChange: setHistQ, placeholder: P.search }}
-            filters={[
-              {
-                key: "cat",
-                label: P.historyCols.category,
-                value: histCat || undefined,
-                onChange: (v) => setHistCat(v ?? ""),
-                options: [
-                  { value: "site_plan", label: P.historyCategory.site_plan },
-                  { value: "global", label: P.historyCategory.global },
-                  { value: "service", label: P.historyCategory.service },
-                  { value: "spec", label: P.historyCategory.spec },
-                ],
-              },
-            ]}
-            updatedAt={paramHistory.dataUpdatedAt}
-            onRefresh={() => void paramHistory.refetch()}
-            refreshing={paramHistory.isFetching}
-          />
           <DataTable<ParamHistoryEntry>
+            id="delivery.paramHistory"
+            toolbar={{
+              search: { value: histQ, onChange: setHistQ, placeholder: P.search },
+              filters: [
+                {
+                  key: "cat",
+                  label: P.historyCols.category,
+                  value: histCat || undefined,
+                  onChange: (v) => setHistCat(v ?? ""),
+                  options: [
+                    { value: "site_plan", label: P.historyCategory.site_plan },
+                    { value: "global", label: P.historyCategory.global },
+                    { value: "service", label: P.historyCategory.service },
+                    { value: "spec", label: P.historyCategory.spec },
+                  ],
+                },
+              ],
+              updatedAt: paramHistory.dataUpdatedAt,
+              onRefresh: () => void paramHistory.refetch(),
+              refreshing: paramHistory.isFetching,
+            }} variant="bare"
             columns={historyCols}
             data={paramHistory.data ?? []}
             rowKey={(r) => r.id}
@@ -562,22 +551,21 @@ function ParamsWorkspace({ env }: { env: string }) {
         </>
       ) : tab === "certs" ? (
         <>
-          <Toolbar
-            updatedAt={certs.dataUpdatedAt}
-            onRefresh={() => void certs.refetch()}
-            refreshing={certs.isFetching}
-            actions={
-              canWrite ? (
+          <DataTable<SiteCertificate>
+            id="delivery.certificates"
+            toolbar={{
+              updatedAt: certs.dataUpdatedAt,
+              onRefresh: () => void certs.refetch(),
+              refreshing: certs.isFetching,
+              actions: canWrite ? (
                 <Button type="primary" icon={<Plus size={15} />} onClick={() => setCertOpen(true)}>
                   {P.addCert}
                 </Button>
-              ) : undefined
-            }
-          />
-          <DataTable<SiteCertificate> columns={certCols} data={certs.data ?? []} rowKey={(r) => r.id} query={certs} empty={{ title: msg.common.empty }} />
+              ) : undefined,
+            }} variant="bare" columns={certCols} data={certs.data ?? []} rowKey={(r) => r.id} query={certs} empty={{ title: msg.common.empty }} />
         </>
       ) : !activeVersionId && !customParams ? (
-        <CardBody>
+        <div className="hi-pad">
           {versions.isLoading ? (
             <Skeleton active paragraph={{ rows: 6 }} />
           ) : (
@@ -591,7 +579,7 @@ function ParamsWorkspace({ env }: { env: string }) {
               }
             />
           )}
-        </CardBody>
+        </div>
       ) : (
         <>
           <Toolbar
@@ -642,7 +630,7 @@ function ParamsWorkspace({ env }: { env: string }) {
           )}
 
           {tab === "plan" && (
-            <DataTable
+            <DataTable variant="bare"
               columns={[
                 { key: "svc", title: P.planCols.service, dataIndex: "name" },
                 { key: "tier", title: P.planCols.tier, width: 76, render: (_, r) => <Tag>{r.tier}</Tag> },
@@ -700,7 +688,7 @@ function ParamsWorkspace({ env }: { env: string }) {
           {(tab === "environment" || tab === "service") && (
             <>
               {activeVersionId && (
-                <DataTable<ParamValueView>
+                <DataTable<ParamValueView> variant="bare"
                   columns={paramCols}
                   data={mergedParams}
                   rowKey={(r) => `${r.scope}:${r.service ?? ""}:${r.key}`}
@@ -709,7 +697,7 @@ function ParamsWorkspace({ env }: { env: string }) {
                 />
               )}
               {tab === "environment" && (!activeVersionId || filteredGlobalParams.length > 0 || !!globalParams.error) && (
-                <DataTable<GlobalParamItem>
+                <DataTable<GlobalParamItem> variant="bare"
                   columns={globalCols}
                   data={globalParams.data && filteredGlobalParams}
                   rowKey={(r) => r.id}
@@ -718,7 +706,7 @@ function ParamsWorkspace({ env }: { env: string }) {
                 />
               )}
               {tab === "service" && (!activeVersionId || filteredServiceParams.length > 0 || !!serviceParams.error) && (
-                <DataTable<ServiceParamItem>
+                <DataTable<ServiceParamItem> variant="bare"
                   columns={serviceParamCols}
                   data={serviceParams.data && filteredServiceParams}
                   rowKey={(r) => r.id}
@@ -730,7 +718,7 @@ function ParamsWorkspace({ env }: { env: string }) {
           )}
 
           {tab === "spec" && (
-            <DataTable
+            <DataTable variant="bare"
               columns={[
                 { key: "svc", title: P.specCols.service, dataIndex: "name" },
                 {
@@ -771,7 +759,6 @@ function ParamsWorkspace({ env }: { env: string }) {
           )}
         </>
       )}
-
       <FormDrawer
         open={editBinding !== null}
         title={editBinding ? P.bindingTitle(editBinding.serviceName) : ""}
@@ -801,7 +788,6 @@ function ParamsWorkspace({ env }: { env: string }) {
           </Form.Item>
         </Form>
       </FormDrawer>
-
       <FormDrawer
         open={editParam !== null}
         title={editParam ? P.editTitle(editParam.key) : ""}
@@ -824,13 +810,11 @@ function ParamsWorkspace({ env }: { env: string }) {
           </Form.Item>
         </Form>
       </FormDrawer>
-
       {editSpec && canWrite && !perms.error && tab === "spec" && env === editSpec.env &&
         product === editSpec.product && activeVersionId === editSpec.versionId && (
           <SpecEditor draft={editSpec} close={() => setEditSpec(null)}
             stale={!!plan.error || editSpec.current?.updatedAt !== bindingBySvc.get(editSpec.serviceName)?.updatedAt} />
         )}
-
       <FormDrawer
         open={editCustom !== null}
         title={
@@ -900,7 +884,6 @@ function ParamsWorkspace({ env }: { env: string }) {
           </Form.Item>
         </Form>
       </FormDrawer>
-
       <FormDrawer
         open={certOpen}
         title={P.addCert}
@@ -932,6 +915,6 @@ function ParamsWorkspace({ env }: { env: string }) {
           </Form.Item>
         </Form>
       </FormDrawer>
-    </Card>
+    </Panel>
   );
 }

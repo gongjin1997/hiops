@@ -1,12 +1,10 @@
 // 区域规则重新归类预览与确认弹窗（DESIGN.md 7.10 业务拓扑 › 区域规则）。
 import { useEffect, useState } from "react";
 import { msg } from "@/i18n";
-import { DataTable, type Column } from "@/components/DataTable/DataTable";
-import { Notice } from "@/components/Notice/Notice";
-import { FormModal } from "@/components/Overlay/Forms";
 import { errorText, useAction } from "@/lib/query/action";
 import { assetKeys, reclassify, type ReclassifyItem, type ReclassifyReport } from "../api";
 import s from "../assets.module.css";
+import { DataTable, FormModal, Notice, type Column } from "@/foundation";
 
 const R = msg.assets.topology.rules;
 
@@ -58,7 +56,7 @@ export function ReclassifyModal({
   return (
     <FormModal
       open={open}
-      width={760}
+      width={800}
       title={R.previewTitle}
       submitText={R.apply}
       readOnly={changedItems.length === 0}
@@ -73,7 +71,7 @@ export function ReclassifyModal({
           <Notice type="info">{R.previewIntro(report.totalHosts, report.matchedHosts, changedItems.length)}</Notice>
         )}
         <DataTable<ReclassifyItem>
-          inset
+          variant="inset"
           noFoot
           density="compact"
           rowKey={(r) => r.hostId}

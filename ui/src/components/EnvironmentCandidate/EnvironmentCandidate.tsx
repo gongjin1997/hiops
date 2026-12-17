@@ -1,9 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { Form, Select } from "antd";
+import { Form, Select, Button, Flex } from "antd";
 import { Check } from "lucide-react";
-import { LinkButton } from "@/components/IconButton/IconButton";
-import { HStack } from "@/components/Layout/Layout";
 import { msg } from "@/i18n";
 import { candidates as T } from "@/i18n/zh-CN/features/candidates";
 import { usePermissions } from "@/lib/auth";
@@ -84,10 +82,10 @@ function CandidateSelect({ env, field, value, onChange, ...control }: Props & {
   else if (list.isError) footer = (
     <>
       {list.isFetchNextPageError && T.failed}
-      <LinkButton onClick={retry}>{msg.common.retry}</LinkButton>
+      <Button type="link" onClick={retry}>{msg.common.retry}</Button>
     </>
   );
-  else if (list.hasNextPage) footer = <LinkButton onClick={next}>{T.more}</LinkButton>;
+  else if (list.hasNextPage) footer = <Button type="link" onClick={next}>{T.more}</Button>;
   else if (options.length) footer = T.end(options.length);
 
   return (
@@ -113,10 +111,10 @@ function CandidateSelect({ env, field, value, onChange, ...control }: Props & {
       }}
       options={options}
       optionRender={({ data }) => (
-        <HStack nowrap justify="between">
+        <Flex gap={8} align="center" justify="space-between">
           <span className={s.name} title={data.label}>{highlight(data.label, q)}</span>
           {data.note && <span className={s.note} title={data.note}>{data.note}</span>}
-        </HStack>
+        </Flex>
       )}
       menuItemSelectedIcon={<Check size={16} aria-hidden />}
       loading={open && (pending || list.isFetching)}

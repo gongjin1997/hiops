@@ -1,9 +1,9 @@
 // 系统管理分组的接口（只调用 /api/v1；类型逐项对照后端 Go 处理函数编写）。
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, apiUrl, enc, newIdempotencyKey, request, type Query } from "@/lib/request/client";
-import { rangeToQuery } from "@/components/Toolbar/TimeRange";
 import { directory } from "./deliveryFiles/model";
 import { envRoleToLevel, normalizeEnvRole } from "./util";
+import { rangeToQuery } from "@/foundation";
 
 /** 统一审计记录（internal/audit UnifiedAuditEntry）。操作日志与环境审计共用。 */
 export interface AuditEntry {

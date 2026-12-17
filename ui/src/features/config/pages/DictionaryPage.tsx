@@ -3,19 +3,9 @@
 // 高危脚本规则在平台空间的 script_risk_patterns 分类里维护，改动前提示影响范围。地址：config/dictionary?space=&category=
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
-import { Button, Form, Input, InputNumber, Segmented } from "antd";
+import { Button, Form, Input, InputNumber, Segmented, Flex, Row, Col } from "antd";
 import { FolderTree, Plus } from "lucide-react";
 import { msg } from "@/i18n";
-import { Pane, SplitCard } from "@/components/Card/Card";
-import { SideList } from "@/components/SideList/SideList";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
-import { Mono } from "@/components/Display/Display";
-import { Grid, HStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { FormDrawer, FormModal } from "@/components/Overlay/Forms";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
-import { BlockState, ErrorState, ForbiddenState } from "@/components/States/States";
 import { useListState } from "@/lib/list";
 import { useAction, errorText } from "@/lib/query/action";
 import { configKeys, dictApi, useDictionary, type DictInput, type DictItem } from "../api";
@@ -26,6 +16,7 @@ import { useAccess, check, type Access } from "../dictionary/access";
 import { hierarchy } from "../dictionary/model";
 import L from "../dictionary/messages.json";
 import s from "../config.module.css";
+import { BlockState, ConfirmProvider, DataTable, ErrorState, ForbiddenState, FormDrawer, FormModal, Mono, Notice, RowActions, SideList, SplitPanel, Toolbar, type Column } from "@/foundation";
 
 const D = msg.config.dictionary;
 const RISK_CATEGORY = "script_risk_patterns";
@@ -97,7 +88,7 @@ function Directory({ scope }: { scope: Access }) {
     { key: "code", title: D.cols.code, render: (_, r) => countOf(r) && !branch.includes(r)
       ? <Button type="link" onClick={() => setParam("category", r.id)}>{r.code} · {L.nested} {countOf(r)}</Button>
       : <Mono>{r.code}</Mono> },
-    { key: "encrypted", title: L.fields.encrypted, priority: 1, width: 108, render: (_, r) => r.encrypted ? L.yes : L.no },
+    { key: "encrypted", title: L.fields.encrypted, width: 108, render: (_, r) => r.encrypted ? L.yes : L.no },
     { key: "name", title: D.cols.name, render: (_, r) => r.name || msg.common.empty },
     { key: "value", title: D.cols.value, render: (_, r) => (r.value ? <span className={s.preview}><Mono>{r.value}</Mono></span> : msg.common.empty) },
     { key: "description", title: D.cols.description, render: (_, r) => r.description || msg.common.empty },
@@ -128,9 +119,9 @@ function Directory({ scope }: { scope: Access }) {
   const risk = space === "platform" && branch.some(c => c.code === RISK_CATEGORY);
 
   return (
-    <SplitCard>
-      <Pane width="side">
-        <SideList
+    <>
+      <SplitPanel
+        side={<SideList
           label={D.categories}
           head={
             <Segmented
@@ -168,9 +159,8 @@ function Directory({ scope }: { scope: Access }) {
           onSelect={(k) => setParam("category", k)}
           empty={dict.isLoading ? undefined : D.categoryEmpty}
           create={canWrite ? { label: D.createCategory, onClick: () => setCatModal(true) } : undefined}
-        />
-      </Pane>
-      <Pane>
+        />}
+      >
         <Toolbar
           search={category && !list.filters.entry ? { value: list.q, onChange: list.setQ, placeholder: D.search, width: 200 } : undefined}
           filtered={list.filtered}
@@ -178,23 +168,23 @@ function Directory({ scope }: { scope: Access }) {
           updatedAt={dict.dataUpdatedAt}
           onRefresh={() => void dict.refetch()}
           refreshing={dict.isFetching}
-          actions={<HStack>
+          actions={<Flex gap={8} wrap align="center">
             <Workbook access={scope} disabled={!ready} locate={locate}
               reload={async () => {
                 const result = await dict.refetch({ throwOnError: true });
                 return result.data?.items ?? [];
               }} />
             {category && canWrite && <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setItemDrawer({ parent: category.id })}>{D.createItem}</Button>}
-          </HStack>}
+          </Flex>}
         />
         {dict.isError ? <ErrorState error={dict.error} onRetry={() => void dict.refetch()} /> : category ? (
           <>
-            {parent && <div className={s.listHead}><HStack>
+            {parent && <div className={s.listHead}><Flex gap={8} wrap align="center">
               <Button onClick={() => setParam("category", parent.id)}>{L.back}</Button>
               {L.current} · {category.name || category.code}
-            </HStack></div>}
+            </Flex></div>}
             {risk && <div className={s.listHead}><Notice type="warning">{D.riskNotice}</Notice></div>}
-            <DataTable<DictItem>
+            <DataTable<DictItem> variant="bare"
               columns={columns}
               rowKey={(r) => r.id}
               data={dict.data ? children.slice((list.page - 1) * list.pageSize, list.page * list.pageSize) : undefined}
@@ -211,12 +201,12 @@ function Directory({ scope }: { scope: Access }) {
         ) : (
           <BlockState icon={<FolderTree size={40} strokeWidth={1.2} aria-hidden />} title={dict.isLoading ? L.reading : catId ? L.missing : D.pickCategory} />
         )}
-      </Pane>
+      </SplitPanel>
       {catModal && scope.write && <CategoryModal access={scope} onClose={() => setCatModal(false)} onCreated={(c) => { if (scope.current()) { setCatModal(false); setParam("category", c.id); } }} />}
       {itemDrawer && category && itemDrawer.parent === category.id && (
         <ItemDrawer key={category.id} access={scope} category={category} item={itemDrawer.item} risk={risk} onClose={() => setItemDrawer(null)} />
       )}
-    </SplitCard>
+    </>
   );
 }
 
@@ -290,14 +280,14 @@ function ItemDrawer({ access, category, item, risk, onClose }: { access: Access;
       {risk && <Notice type="warning">{D.riskNotice}</Notice>}
       <Form form={form} layout="vertical" onFinish={(v) => save.mutate(v)} onValuesChange={() => setDirty(true)}
         initialValues={item ? { code: item.code, name: item.name, value: item.value, description: item.description, orderNum: item.orderNum, extValue2: item.extValue2, extValue3: item.extValue3, extValue4: item.extValue4 } : {}}>
-        <Grid cols={2}>
-          <Form.Item name="code" label={D.code} rules={[{ required: true, whitespace: true, message: D.codeRequired }]}>
+        <Row gutter={[24, 16]}>
+          <Col xs={24} lg={12}><Form.Item name="code" label={D.code} rules={[{ required: true, whitespace: true, message: D.codeRequired }]}>
             <Input maxLength={512} autoFocus={!item} spellCheck={false} />
-          </Form.Item>
-          <Form.Item name="name" label={D.name}>
+          </Form.Item></Col>
+          <Col xs={24} lg={12}><Form.Item name="name" label={D.name}>
             <Input maxLength={512} />
-          </Form.Item>
-        </Grid>
+          </Form.Item></Col>
+        </Row>
         {item?.encrypted ? <Notice>{L.protected}</Notice> : <>
         <Form.Item name="value" label={D.value}>
           <Input.TextArea autoSize={{ minRows: 2, maxRows: 8 }} spellCheck={false} />
@@ -306,11 +296,11 @@ function ItemDrawer({ access, category, item, risk, onClose }: { access: Access;
           <Input.TextArea autoSize={{ minRows: 2, maxRows: 5 }} />
         </Form.Item>
         </>}
-        <Grid cols={2}>
-          <Form.Item name="orderNum" label={D.orderNum}>
+        <Row gutter={[24, 16]}>
+          <Col xs={24} lg={12}><Form.Item name="orderNum" label={D.orderNum}>
             <InputNumber min={0} max={100000} precision={0} />
-          </Form.Item>
-          {!item?.encrypted && <>
+          </Form.Item></Col>
+          <Col xs={24} lg={12}>{!item?.encrypted && <>
           <Form.Item name="extValue2" label={D.ext(2)}>
             <Input />
           </Form.Item>
@@ -320,8 +310,8 @@ function ItemDrawer({ access, category, item, risk, onClose }: { access: Access;
           <Form.Item name="extValue4" label={D.ext(4)}>
             <Input />
           </Form.Item>
-          </>}
-        </Grid>
+          </>}</Col>
+        </Row>
       </Form>
     </FormDrawer>
   );

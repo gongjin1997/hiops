@@ -1,18 +1,12 @@
 // 菜单管理（DESIGN.md 7.10，P1）：仅调整显示名称（<=4 字）、启用状态与同级顺序，不含权限/可见性设置（ISS-18）。
 import { useEffect, useMemo, useState } from "react";
-import { Button, Input, Switch } from "antd";
+import { Button, Input, Switch, Tag } from "antd";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { msg } from "@/i18n";
-import { PageCard } from "@/components/Card/Card";
-import { DataTable, type Column } from "@/components/DataTable/DataTable";
-import { Mono } from "@/components/Display/Display";
-import { IconButton } from "@/components/IconButton/IconButton";
-import { Notice } from "@/components/Notice/Notice";
-import { Tag } from "@/components/Status/Status";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { errorText, useAction } from "@/lib/query/action";
 import { adminApi, adminKeys, useSystemMenus, type SystemMenuSetting } from "../api";
 import s from "../admin.module.css";
+import { DataTable, IconButton, Mono, Notice, type Column } from "@/foundation";
 
 const N = msg.admin.nav;
 
@@ -129,7 +123,7 @@ export function NavigationPage() {
       key: "scope",
       title: N.cols.scope,
       width: 108,
-      render: (_, r) => <Tag outline>{N.scopes[r.scope] ?? r.scope}</Tag>,
+      render: (_, r) => <Tag variant="outlined">{N.scopes[r.scope] ?? r.scope}</Tag>,
     },
     { key: "path", title: N.cols.path, render: (_, r) => <Mono>{r.path}</Mono> },
     {
@@ -146,43 +140,41 @@ export function NavigationPage() {
       width: 112,
       render: (_, r) => (
         <div className={s.orderBtns}>
-          <IconButton size="sm" label={N.moveUp} icon={<ArrowUp size={14} aria-hidden />} onClick={() => moveSibling(r, -1)} />
-          <IconButton size="sm" label={N.moveDown} icon={<ArrowDown size={14} aria-hidden />} onClick={() => moveSibling(r, 1)} />
+          <IconButton size="small" label={N.moveUp} icon={<ArrowUp size={14} aria-hidden />} onClick={() => moveSibling(r, -1)} />
+          <IconButton size="small" label={N.moveDown} icon={<ArrowDown size={14} aria-hidden />} onClick={() => moveSibling(r, 1)} />
         </div>
       ),
     },
   ];
 
   return (
-    <PageCard>
-      <Toolbar
-        updatedAt={menus.dataUpdatedAt || undefined}
-        onRefresh={() => void menus.refetch()}
-        refreshing={menus.isFetching}
-        actions={
-          <>
-            {dirty && <span className={s.muted}>{N.unsaved}</span>}
-            <Button onClick={restoreDefaults}>{N.restore}</Button>
-            <Button type="primary" disabled={!dirty || invalidName} loading={save.isPending} onClick={() => save.mutate()}>
-              {N.save}
-            </Button>
-          </>
-        }
-      />
-      <div className={s.noticePad}>
-        <Notice type={invalidName ? "error" : "info"}>{invalidName ? N.nameTooLong : N.desc}</Notice>
-        {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
-      </div>
-      <DataTable<MenuTreeRow>
-        inset
-        noFoot
-        rowKey={(r) => r.key}
-        columns={columns}
-        data={treeRows}
-        query={menus}
-        empty={{ title: N.title }}
-        expandable={{ defaultExpandAllRows: true }}
-      />
-    </PageCard>
+    <DataTable<MenuTreeRow>
+      id="admin.navigation"
+      toolbar={{
+        updatedAt: menus.dataUpdatedAt || undefined,
+        onRefresh: () => void menus.refetch(),
+        refreshing: menus.isFetching,
+        actions: <>
+          {dirty && <span className={s.muted}>{N.unsaved}</span>}
+          <Button onClick={restoreDefaults}>{N.restore}</Button>
+          <Button type="primary" disabled={!dirty || invalidName} loading={save.isPending} onClick={() => save.mutate()}>
+            {N.save}
+          </Button>
+        </>,
+      }}
+      notice={
+        <>
+          <Notice type={invalidName ? "error" : "info"}>{invalidName ? N.nameTooLong : N.desc}</Notice>
+          {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
+        </>
+      }
+      noFoot
+      rowKey={(r) => r.key}
+      columns={columns}
+      data={treeRows}
+      query={menus}
+      empty={{ title: N.title }}
+      expandable={{ defaultExpandAllRows: true }}
+    />
   );
 }

@@ -1,15 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { App, Button, Drawer, Form, Input, InputNumber, Select, Switch } from "antd";
+import { App, Button, Drawer, Form, Input, InputNumber, Select, Switch, Flex, Row, Col } from "antd";
 import { msg } from "@/i18n";
-import { Grid, HStack, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { FormDrawer, FormSection, useCloseGuard } from "@/components/Overlay/Forms";
 import { authKeys, type Navigation } from "@/lib/auth";
 import { assetKeys, saveRegionRule, type RegionRule } from "../api";
 import { feedback, fieldPaths, type Issue } from "./feedback";
 import { canManage, draft, labelError, ruleDefaults, submission, validRule, type RuleForm } from "./rules";
 import L from "./messages.json";
+import { FormDrawer, FormSection, Notice, useCloseGuard } from "@/foundation";
 
 const R = msg.assets.topology.rules;
 const focusOptions = { block: "center", scrollMode: "always", focus: true } as const;
@@ -116,7 +114,7 @@ export function RuleDrawer({ env, editing, regions, zones, nodes, onClose }: Pro
   const alert = (text: string) => <div tabIndex={-1} ref={notice}><Notice type="error">{text}</Notice></div>;
   const hint = (field: "priority" | "cidrsText" | "patternsText", text: string) =>
     <Form.Item noStyle shouldUpdate>{() => form.getFieldError(field).length ? null : text}</Form.Item>;
-  const content = <VStack>
+  const content = <Flex vertical gap={16}>
     {issue?.top && alert(issue.top)}
     <Form form={form} layout="vertical" initialValues={draft(editing)} disabled={pending} validateTrigger="onBlur"
       scrollToFirstError={focusOptions} onValuesChange={change} onKeyDown={keyDown} onFinish={save}>
@@ -144,16 +142,16 @@ export function RuleDrawer({ env, editing, regions, zones, nodes, onClose }: Pro
       <Form.List name="labels" rules={[{ validator: (_, rows) => check(rows.length > 32 ? L.labelError : undefined) }]}>
         {(fields, { add, remove }, { errors }) => <>
           {fields.map(({ key, name }) => <div key={key}>
-            <Grid>
-              <Form.Item name={[name, "key"]} label={L.labelKey} required rules={[{ validator: (_, value: string) =>
+            <Row gutter={[24, 16]}>
+              <Col xs={24} lg={12}><Form.Item name={[name, "key"]} label={L.labelKey} required rules={[{ validator: (_, value: string) =>
                 check(labelError(value, true, form.getFieldsValue().labels.map(pair => pair.key))) }]}>
                 <Input />
-              </Form.Item>
-              <Form.Item name={[name, "value"]} label={L.labelValue} required
+              </Form.Item></Col>
+              <Col xs={24} lg={12}><Form.Item name={[name, "value"]} label={L.labelValue} required
                 rules={[{ validator: (_, value: string) => check(labelError(value, false)) }]}>
                 <Input />
-              </Form.Item>
-            </Grid>
+              </Form.Item></Col>
+            </Row>
             <Button type="link" onClick={() => remove(name)}>{L.removeLabel.replace("{n}", String(name + 1))}</Button>
           </div>)}
           <Form.ErrorList errors={errors} />
@@ -173,13 +171,13 @@ export function RuleDrawer({ env, editing, regions, zones, nodes, onClose }: Pro
       </Form.Item>
     </Form>
     {issue?.failure && alert(issue.failure)}
-  </VStack>;
+  </Flex>;
 
   if (!compact) return <FormDrawer open title={title} submitting={pending} dirty={dirty}
     onClose={close} onSubmit={submit}>{content}</FormDrawer>;
   return <Drawer open size="100%" title={title} keyboard={!pending} closable={!pending}
-    onClose={() => void guardedClose()} footer={<HStack justify="end">
+    onClose={() => void guardedClose()} footer={<Flex gap={8} wrap align="center" justify="flex-end">
       <Button onClick={() => void guardedClose()} disabled={pending}>{msg.common.cancel}</Button>
       <Button type="primary" onClick={submit} loading={pending}>{msg.common.save}</Button>
-    </HStack>}>{content}</Drawer>;
+    </Flex>}>{content}</Drawer>;
 }

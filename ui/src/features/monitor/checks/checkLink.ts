@@ -52,7 +52,7 @@ export function useCheckLink() {
   const navigate = useNavigate();
   const id = checkSelection(location.search);
   const open = id !== null;
-  const card = useRef<HTMLElement>(null);
+  const card = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     if (open) {

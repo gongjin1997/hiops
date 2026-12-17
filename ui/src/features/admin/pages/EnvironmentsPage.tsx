@@ -1,13 +1,9 @@
 // 环境管理列表（DESIGN.md 7.7，P1）：环境名称、类型、我的角色、参数来源、说明、操作（编辑、成员、设为默认环境）。
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { Button } from "antd";
+import { Button, Tag } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
-import { PageCard } from "@/components/Card/Card";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
-import { StatusTag, Tag } from "@/components/Status/Status";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { usePermissions } from "@/lib/auth";
 import { ENV_CLASS_TONE, envKeys, normalizeEnvClass, selectSessionEnvironment } from "@/lib/env";
 import { useListState } from "@/lib/list";
@@ -17,6 +13,7 @@ import { adminKeys, useSystemEnvironments, type SystemEnvironment } from "../api
 import { EnvEditDrawer } from "../sections/EnvEditDrawer";
 import { normalizeEnvRole } from "../util";
 import s from "../admin.module.css";
+import { DataTable, RowActions, StatusTag, type Column } from "@/foundation";
 
 const E = msg.admin.env;
 const C = msg.admin.common;
@@ -82,7 +79,7 @@ export function EnvironmentsPage() {
       key: "role",
       title: E.cols.myRole,
       width: 108,
-      render: (_, r) => (r.role ? <Tag outline>{C.levels[normalizeEnvRole(r.role)] ?? r.role}</Tag> : msg.common.empty),
+      render: (_, r) => (r.role ? <Tag variant="outlined">{C.levels[normalizeEnvRole(r.role)] ?? r.role}</Tag> : msg.common.empty),
     },
     {
       key: "params",
@@ -113,33 +110,9 @@ export function EnvironmentsPage() {
   ];
 
   return (
-    <PageCard>
-      <Toolbar
-        search={{ value: list.q, onChange: list.setQ, placeholder: E.search }}
-        filters={[
-          {
-            key: "class",
-            label: E.classFilter,
-            value: list.filters.class,
-            onChange: (v) => list.setFilter("class", v),
-            options: Object.entries(E.classes).map(([value, label]) => ({ value, label })),
-          },
-        ]}
-        filtered={list.filtered}
-        onReset={list.reset}
-        updatedAt={envs.dataUpdatedAt || undefined}
-        onRefresh={() => void envs.refetch()}
-        refreshing={envs.isFetching}
-        actions={
-          canWrite && (
-            <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setDrawer({ open: true, editing: null })}>
-              {E.create}
-            </Button>
-          )
-        }
-      />
+    <>
       <DataTable<SystemEnvironment>
-        inset
+        id="admin.environments"
         rowKey={(r) => r.id}
         columns={columns}
         data={rows}
@@ -149,12 +122,34 @@ export function EnvironmentsPage() {
             ? { title: E.noMatch, action: <Button size="small" onClick={list.reset}>{msg.common.reset}</Button> }
             : { title: E.emptyTitle, description: E.emptyDesc }
         }
+        toolbar={{
+          search: { value: list.q, onChange: list.setQ, placeholder: E.search },
+          filters: [
+            {
+              key: "class",
+              label: E.classFilter,
+              value: list.filters.class,
+              onChange: (v) => list.setFilter("class", v),
+              options: Object.entries(E.classes).map(([value, label]) => ({ value, label })),
+            },
+          ],
+          filtered: list.filtered,
+          onReset: list.reset,
+          updatedAt: envs.dataUpdatedAt || undefined,
+          onRefresh: () => void envs.refetch(),
+          refreshing: envs.isFetching,
+          actions: canWrite && (
+            <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setDrawer({ open: true, editing: null })}>
+              {E.create}
+            </Button>
+          ),
+        }}
       />
       <EnvEditDrawer
         open={drawer.open}
         editing={drawer.editing}
         onClose={() => setDrawer({ open: false, editing: null })}
       />
-    </PageCard>
+    </>
   );
 }

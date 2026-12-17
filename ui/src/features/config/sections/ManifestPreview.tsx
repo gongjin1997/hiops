@@ -1,12 +1,8 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { Button, Input, Select } from "antd";
+import { Button, Flex, Input, Select, Typography } from "antd";
 import type { ManifestPreview, ManifestPreviewRequest } from "@/api/schema";
 import { CodeViewer } from "@/components/Code/Code";
-import { CopyText, Mono, PathText } from "@/components/Display/Display";
-import { Notice } from "@/components/Notice/Notice";
-import { FormModal } from "@/components/Overlay/Forms";
-import { StatusDot } from "@/components/Status/Status";
 import { msg } from "@/i18n";
 import { envHref } from "@/lib/env";
 import { isApiError } from "@/lib/request/errors";
@@ -19,6 +15,7 @@ import X from "@/components/ManifestCandidates/candidateMessages.json";
 import { usePreviewChoices, verifySnapshot } from "../manifestChoices/preview";
 import P from "../manifestMessages.json";
 import s from "./manifestPreview.module.css";
+import { CopyText, DataTable, FormModal, LOADED, Mono, Notice, PathText, StatusDot } from "@/foundation";
 
 const M = msg.config.files.manifests;
 
@@ -158,6 +155,8 @@ function PreviewError({ env, error }: { env: string; error: unknown }) {
   </Notice>;
 }
 
+type ObjectRow = ManifestPreview["objects"][number] & { index: number };
+
 function Objects({ data }: { data: ManifestPreview }) {
   const spec = Object.entries(data.effectiveSpec ?? {}).filter(([, v]) => typeof v === "string");
   return (
@@ -167,29 +166,23 @@ function Objects({ data }: { data: ManifestPreview }) {
         {!!spec.length && <span>{M.spec} <Mono>{spec.map(([k, v]) => `${k}=${v}`).join(" · ")}</Mono></span>}
       </div>
       {!!data.warnings.length && <Notice type="warning">{M.warningCount(data.warnings.length)}</Notice>}
-      <table className={s.objects} aria-label={M.objectCount(data.objects.length)}>
-        <thead><tr><th>{M.kind}</th><th>{M.objectName} / {M.namespace}</th><th>{M.replicas}</th><th>{M.images}</th></tr></thead>
-        <tbody>
-          {data.objects.map((obj, index) => (
-            <tr key={index}>
-              <td>{obj.kind}</td>
-              <td>{obj.name}<div className={s.hint}>{obj.namespace || msg.common.empty}</div></td>
-              <td>{obj.replicas ?? msg.common.empty}</td>
-              <td>{obj.images.length ? obj.images.map((image, i) => {
-                const warning = data.warnings.find((w) => w.objectIndex === index && w.imageIndex === i);
-                return (
-                  <div className={s.image} key={i}>
-                    <PathText value={image} />
-                    {warning && <div title={warning.message}><StatusDot tone="warning">
-                      {warning.code === "IMAGE_ARTIFACT_UNMATCHED" ? M.unmatched : warning.message}
-                    </StatusDot></div>}
-                  </div>
-                );
-              }) : msg.common.empty}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <DataTable<ObjectRow> variant="inset" noFoot density="compact" ariaLabel={M.objectCount(data.objects.length)}
+        query={LOADED} data={data.objects.map((obj, index) => ({ ...obj, index }))} rowKey={r => String(r.index)}
+        empty={{ title: M.objectCount(0) }}
+        columns={[
+          { key: "kind", title: M.kind, width: 140, render: (_, r) => r.kind },
+          { key: "name", title: M.objectName + " / " + M.namespace, width: 200, render: (_, r) => <Flex vertical>
+            <span>{r.name}</span><Typography.Text type="secondary">{r.namespace || msg.common.empty}</Typography.Text>
+          </Flex> },
+          { key: "replicas", title: M.replicas, width: 88, render: (_, r) => r.replicas ?? msg.common.empty },
+          { key: "images", title: M.images, render: (_, r) => r.images.length ? <Flex vertical gap={8}>{r.images.map((image, i) => {
+            const warning = data.warnings.find((w) => w.objectIndex === r.index && w.imageIndex === i);
+            return <Flex key={i} gap={8} wrap align="center" title={warning?.message}>
+              <PathText value={image} />
+              {warning && <StatusDot tone="warning">{warning.code === "IMAGE_ARTIFACT_UNMATCHED" ? M.unmatched : warning.message}</StatusDot>}
+            </Flex>;
+          })}</Flex> : msg.common.empty },
+        ]} />
     </>
   );
 }

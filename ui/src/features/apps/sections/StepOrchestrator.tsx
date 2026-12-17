@@ -3,7 +3,7 @@
 // 模板先于节点上线编排是常态。步骤卡片和属性面板标出缺的条件和“去配置”，部署时由预检和执行器拦下。
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
-import { App as AntdApp, Button, Checkbox, Dropdown, Input, InputNumber, Select } from "antd";
+import { App as AntdApp, Button, Checkbox, Dropdown, Input, InputNumber, Select, Flex, Tag, Row, Col } from "antd";
 import { ArrowDown, ArrowUp, Boxes, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { msg } from "@/i18n";
 import type { ComponentRecord } from "@/api/schema";
@@ -17,7 +17,6 @@ import type { ApiStepState } from "../apiStep/useApiStep";
 import L from "../apiStep/messages.json";
 import { ConfigUpdateFields } from "./ConfigUpdateFields";
 import Q from "../configMessages.json";
-import { useConfirm } from "@/components/Overlay/Confirm";
 import { CommonPanel } from "../commonStep/Panel";
 import { common } from "../commonStep/plan";
 import G from "../commonStep/messages.json";
@@ -31,13 +30,10 @@ import { StepFields } from "./StepFields";
 import { declaredFields, editableType, fieldPath } from "../stepInputs";
 import M from "../stepMessages.json";
 import { ComponentPicker } from "./ComponentPicker";
-import { Grid, HStack, Label, SectionTitle, Sub, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { EmptyState } from "@/components/States/States";
-import { Tag } from "@/components/Status/Status";
 import { useStepTypes, type TemplateParam, type TemplateStep } from "../api";
 import { moveItem } from "../util";
 import s from "../apps.module.css";
+import { EmptyState, Field, Hint, Notice, SectionTitle, useConfirm } from "@/foundation";
 
 const C = msg.apps.components;
 const S = msg.apps.editor.steps;
@@ -217,9 +213,9 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
   }, [jump, apiActive]);
 
   return (
-    <VStack gap={16}>
+    <Flex vertical gap={16}>
       {!readOnly && (
-        <HStack>
+        <Flex gap={8} wrap align="center">
           <Dropdown menu={{ items: libraryMenuItems }} trigger={["click"]} onOpenChange={() => setSearch("")}
             popupRender={items => <div className={lib.popup}>
               <Input aria-label={O.search} placeholder={O.search} allowClear value={search} onChange={e => setSearch(e.target.value)} />
@@ -234,7 +230,7 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
               {S.fromComponent}
             </Button>
           )}
-        </HStack>
+        </Flex>
       )}
 
       {!readOnly && apiState?.warning && !apiActive &&
@@ -269,7 +265,7 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
                   }
                 }}
               >
-                <HStack gap={8} nowrap>
+                <Flex align="center" gap={8}>
                   <span className={s.stepIdx}>{idx + 1}</span>
                   <div className={s.stepText}>
                     <div className={s.strong}>{st.name || st.key}</div>
@@ -288,9 +284,9 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
                       </div>
                     )}
                   </div>
-                </HStack>
+                </Flex>
                 {!readOnly && !protectedStep(st) && (
-                  <HStack gap={4} nowrap>
+                  <Flex align="center" gap={4}>
                     <Button
                       size="small"
                       type="text"
@@ -330,7 +326,7 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
                         setSelectedIdx(Math.max(0, Math.min(activeIdx, next.length - 1)));
                       }}
                     />
-                  </HStack>
+                  </Flex>
                 )}
               </div>
             ))}
@@ -364,25 +360,25 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
                 </Notice>
               )}
               {activeStep.type === "sqlTool" && reliable && descriptor?.available === true && !descriptor.deprecated &&
-                <Sub>{M.sqlExisting}</Sub>}
+                <Hint>{M.sqlExisting}</Hint>}
               {hostActive && fields && !unmet.has(activeStep.type) && <Notice>{O.agent}</Notice>}
               <Checkbox checked={!!activeStep.disable} disabled={locked} onChange={e => updateActive({ disable: e.target.checked })}>
                 {C.disabledStep}
               </Checkbox>
-              <Grid cols={2}>
-                <VStack gap={4}>
-                  <Label>{S.name}</Label>
+              <Row gutter={[24, 16]}>
+                <Col xs={24} lg={12}><Field label={S.name}>
+                  
                   <Input aria-label={S.name} disabled={locked} value={activeStep.name} onChange={(e) => updateActive({ name: e.target.value })} />
-                </VStack>
-                <VStack gap={4} data-field="key">
-                  <Label>{S.key}</Label>
+                </Field></Col>
+                <Col xs={24} lg={12}><Field label={S.key} data-field="key">
+                  
                   <Input aria-label={S.key} disabled={locked || !!activeStep.sourceComponent || keyReferenced}
                     title={keyReferenced ? C.lockedKeys : undefined} value={activeStep.key} onChange={(e) => updateActive({ key: e.target.value.trim() })} />
-                </VStack>
-              </Grid>
+                </Field></Col>
+              </Row>
 
-              <VStack gap={4} data-field="dependsOn">
-                <Label>{S.dependsOn}</Label>
+              <Field label={S.dependsOn} data-field="dependsOn">
+                
                 <Select
                   mode="multiple"
                   aria-label={S.dependsOn}
@@ -391,7 +387,7 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
                   onChange={(vals) => updateActive({ dependsOn: vals })}
                   options={otherStepOpts}
                 />
-              </VStack>
+              </Field>
 
               {stepTypes.isError ? <Notice type="error" action={<Button size="small"
                 onClick={() => void stepTypes.refetch()}>{msg.common.retry}</Button>}>{S.libraryError}</Notice> :
@@ -423,9 +419,9 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
                 <Button size="small" onClick={() => updatePolicy({ retryCount: 0, failureTolerancePercent: 0, onFailure: "fail" })}>{apiActive ? L.fixPolicy : Q.fixPolicy}</Button>}>
                 {apiActive ? L.invalidPolicy : Q.invalidPolicy}
               </Notice>}
-              <Grid cols={2}>
-                <VStack gap={4} data-field="policy.retryCount">
-                  <Label>{S.retryCount}</Label>
+              <Row gutter={[24, 16]}>
+                <Col xs={24} lg={12}><Field label={S.retryCount} data-field="policy.retryCount">
+                  
                   <InputNumber
                     disabled={locked || singleAttempt}
                     min={0}
@@ -433,9 +429,9 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
                     value={activeStep.policy?.retryCount ?? 0}
                     onChange={(n) => updatePolicy({ retryCount: Number(n ?? 0) })}
                   />
-                </VStack>
-                <VStack gap={4}>
-                  <Label>{S.retryInterval}</Label>
+                </Field></Col>
+                <Col xs={24} lg={12}><Field label={S.retryInterval}>
+                  
                   <InputNumber
                     disabled={locked || singleAttempt}
                     min={1}
@@ -443,9 +439,9 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
                     value={activeStep.policy?.retryIntervalSeconds ?? 5}
                     onChange={(n) => updatePolicy({ retryIntervalSeconds: Number(n ?? 5) })}
                   />
-                </VStack>
-                <VStack gap={4} data-field="policy.timeoutSeconds">
-                  <Label>{S.timeout}</Label>
+                </Field></Col>
+                <Col xs={24} lg={12}><Field label={S.timeout} data-field="policy.timeoutSeconds">
+                  
                   <InputNumber
                     disabled={locked}
                     aria-label={S.timeout}
@@ -455,9 +451,9 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
                     onChange={(n) => updatePolicy({ timeoutSeconds: Number(n ?? (hostActive ? 300 : 600)) })}
                   />
                   {hostActive && <span className={s.muted}>{O.timeout}</span>}
-                </VStack>
-                <VStack gap={4}>
-                  <Label>{S.onFailure}</Label>
+                </Field></Col>
+                <Col xs={24} lg={12}><Field label={S.onFailure}>
+                  
                   <Select
                     disabled={locked || singleAttempt}
                     value={activeStep.policy?.onFailure === "continue" ? "continue" : "fail"}
@@ -467,8 +463,8 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
                       { value: "continue", label: S.onFailureContinue },
                     ]}
                   />
-                </VStack>
-              </Grid>
+                </Field></Col>
+              </Row>
             </div>
           )}
         </div>
@@ -476,6 +472,6 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
 
       {canInsert && compOpen && <ComponentPicker env={env} steps={steps} position={position}
         insert={insertComponent} close={() => setCompOpen(false)} />}
-    </VStack>
+    </Flex>
   );
 }

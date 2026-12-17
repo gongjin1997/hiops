@@ -1,15 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { App, Button, Drawer, Form } from "antd";
+import { App, Button, Drawer, Form, Flex } from "antd";
 import { msg } from "@/i18n";
-import { HStack, VStack } from "@/components/Layout/Layout";
-import { FormDrawer, useCloseGuard } from "@/components/Overlay/Forms";
-import { Notice } from "@/components/Notice/Notice";
-import { internalError } from "@/components/Notice/RequestError";
 import { authKeys, useNavigation, type Navigation } from "@/lib/auth";
 import { isApiError } from "@/lib/request/errors";
 import { assetKeys, type DynamicGroupInput, type ProcessInput } from "./api";
 import L from "./definitionMessages.json";
+import { FormDrawer, Notice, internalError, useCloseGuard } from "@/foundation";
 
 type Kind = "processes" | "groups";
 const order = {
@@ -28,13 +25,13 @@ export function DefinitionDrawer(props: DrawerProps) {
   const [compact] = useState(() => window.innerWidth < (props.size ?? 720) + 16);
   const { open, title, submitting, dirty, readOnly, onClose, onSubmit, children } = props;
   const close = useCloseGuard(!!dirty && !submitting, onClose);
-  const content = <VStack gap={16}>{props.unmatched}{children}{props.failure}</VStack>;
+  const content = <Flex vertical gap={16}>{props.unmatched}{children}{props.failure}</Flex>;
   if (!compact) return <FormDrawer {...props}>{content}</FormDrawer>;
   return <Drawer open={open} title={title} size="100%" keyboard={!submitting} closable={!submitting}
-    onClose={() => void close()} footer={<HStack justify="end">
+    onClose={() => void close()} footer={<Flex gap={8} wrap align="center" justify="flex-end">
       <Button onClick={() => void close()} disabled={submitting}>{readOnly ? msg.common.close : msg.common.cancel}</Button>
       {!readOnly && <Button type="primary" onClick={onSubmit} loading={submitting}>{msg.common.save}</Button>}
-    </HStack>}>
+    </Flex>}>
     {content}
   </Drawer>;
 }

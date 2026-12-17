@@ -1,10 +1,10 @@
 import { useLayoutEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Button, Select } from "antd";
-import { Field, HStack, Sub } from "@/components/Layout/Layout";
+import { Button, Select, Flex } from "antd";
 import { msg } from "@/i18n";
 import { failure, readVersions, type Option } from "./candidates";
 import L from "./messages.json";
+import { Field, Hint } from "@/foundation";
 
 const C = msg.common;
 
@@ -52,15 +52,15 @@ export function VersionChoice({ env, scope, selected, change }: {
       notFoundContent={loading ? C.loading : error || (q ? L.noMatch : L.empty)}
       popupRender={menu => <>
         {menu}
-        <HStack justify="between" aria-live="polite" onMouseDown={e => e.preventDefault()}>
+        <Flex gap={8} wrap align="center" justify="space-between" aria-live="polite" onMouseDown={e => e.preventDefault()}>
           {error ? error !== L.query && <Button type="text" size="small" onClick={retry}>
             {error === L.cursor && cursor ? L.restart : C.retry}
           </Button> : (cursor || next) && <>
             <Button type="text" size="small" disabled={!cursor || loading} onClick={previous}>{C.prevPage}</Button>
-            <Sub>{C.pageOf(cursors.length + 1)}</Sub>
+            <Hint>{C.pageOf(cursors.length + 1)}</Hint>
             <Button type="text" size="small" disabled={!next || loading} onClick={forward}>{C.nextPage}</Button>
           </>}
-        </HStack>
+        </Flex>
       </>} />
   </Field>;
 }

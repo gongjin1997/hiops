@@ -1,7 +1,7 @@
 import { isApiError } from "@/lib/request/errors";
-import { internalError } from "@/components/Notice/RequestError";
 import { configFields, type CheckFormValues, type CheckKind } from "./definition";
 import L from "./messages.json";
+import { internalError } from "@/foundation";
 
 type Field = keyof CheckFormValues;
 const before = ["name", "status", "checkType", "executor"] as const;

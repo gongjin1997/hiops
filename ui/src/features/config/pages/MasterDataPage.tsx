@@ -1,17 +1,10 @@
 // 基础数据（DESIGN.md 7.10，P1）：企业 › 区域 › 安全域的树形表格，是这三级数据的唯一来源，主机和区域规则直接引用。
 // 行操作：新增子数据、复制、编辑、删除（有子节点时不能删，旁边说明子节点数）。
 import { useEffect, useMemo, useState } from "react";
-import { Button, Form, Input, Select } from "antd";
+import { Button, Form, Input, Select, Tag } from "antd";
 import { Plus } from "lucide-react";
 import type { MasterDataWriteRequest } from "@/api/schema";
 import { msg } from "@/i18n";
-import { PageCard } from "@/components/Card/Card";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
-import { Mono } from "@/components/Display/Display";
-import { Tag } from "@/components/Status/Status";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
-import { FormModal } from "@/components/Overlay/Forms";
 import { useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
 import { useAction } from "@/lib/query/action";
@@ -20,6 +13,7 @@ import { catalogRow, masterBody, useCatalogEditor, useCatalogSave } from "../cat
 import F from "../catalogMessages.json";
 import { compact, useDeleteConfirm } from "../util";
 import s from "../config.module.css";
+import { ConfirmProvider, DataTable, FormModal, Mono, RowActions, type Column } from "@/foundation";
 
 const M = msg.config.masterData;
 const LEVELS = ["enterprise", "region", "security_domain"] as const;
@@ -100,7 +94,7 @@ export function MasterDataPage() {
 
   const columns = compact<Column<Row>>([
     { key: "name", title: M.cols.name, render: (_, r) => <span className={s.strong}>{r.sourceName}</span> },
-    { key: "type", title: M.cols.type, width: 120, render: (_, r) => <Tag outline>{typeLabel(r.sourceType)}</Tag> },
+    { key: "type", title: M.cols.type, width: 120, render: (_, r) => <Tag variant="outlined">{typeLabel(r.sourceType)}</Tag> },
     { key: "code", title: M.cols.code, render: (_, r) => (r.code ? <Mono>{r.code}</Mono> : msg.common.empty) },
     { key: "description", title: M.cols.description, render: (_, r) => r.description || msg.common.empty },
     canWrite && {
@@ -126,21 +120,9 @@ export function MasterDataPage() {
   ]);
 
   return (
-    <PageCard>
-      <Toolbar
-        search={{ value: list.q, onChange: list.setQ, placeholder: M.search }}
-        filters={[{
-          key: "type", label: M.type, value: list.filters.type, onChange: (v) => list.setFilter("type", v),
-          options: LEVELS.map((l) => ({ value: l, label: M.types[l] })),
-        }]}
-        filtered={list.filtered}
-        onReset={list.reset}
-        updatedAt={data.dataUpdatedAt}
-        onRefresh={() => void data.refetch()}
-        refreshing={data.isFetching}
-        actions={canWrite && <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setEditing({ mode: "new" })}>{M.create}</Button>}
-      />
+    <>
       <DataTable<Row>
+        id="config.masterData"
         columns={columns}
         rowKey={(r) => r.id}
         data={data.data ? tree : undefined}
@@ -150,9 +132,22 @@ export function MasterDataPage() {
         empty={{ title: M.emptyTitle, description: M.emptyDesc, action: canWrite ? <Button type="primary" onClick={() => setEditing({ mode: "new" })}>{M.create}</Button> : undefined }}
         noMatch={list.filtered && { title: M.noMatch, onClear: list.reset }}
         ariaLabel={msg.shell.nav["config.masterdata"]}
+        toolbar={{
+          search: { value: list.q, onChange: list.setQ, placeholder: M.search },
+          filters: [{
+            key: "type", label: M.type, value: list.filters.type, onChange: (v) => list.setFilter("type", v),
+            options: LEVELS.map((l) => ({ value: l, label: M.types[l] })),
+          }],
+          filtered: list.filtered,
+          onReset: list.reset,
+          updatedAt: data.dataUpdatedAt,
+          onRefresh: () => void data.refetch(),
+          refreshing: data.isFetching,
+          actions: canWrite && <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setEditing({ mode: "new" })}>{M.create}</Button>,
+        }}
       />
       {editing && <ConfirmProvider><NodeModal env={env} editing={editing} nodes={nodes} onClose={close} /></ConfirmProvider>}
-    </PageCard>
+    </>
   );
 }
 

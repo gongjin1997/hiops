@@ -1,19 +1,9 @@
 // 编排流程（DESIGN.md 7.14，P6-07）：运行记录与编排模板双页签、有向无环图依赖编辑器（带客户端环检测 ISS-03）、一键启动编排。
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { App as AntdApp, Button, Input, Select } from "antd";
+import { App as AntdApp, Button, Col, Flex, Input, Row, Select, Tag, Typography } from "antd";
 import { Plus, Trash2 } from "lucide-react";
 import { msg } from "@/i18n";
-import { Card } from "@/components/Card/Card";
-import { DataTable, NameLink, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { Mono, Person, Time } from "@/components/Display/Display";
-import { Field, Grid, HStack, Label, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { FormDrawer } from "@/components/Overlay/Forms";
-import { StatusDot, Tag } from "@/components/Status/Status";
-import { CardTabs } from "@/components/Tabs/Tabs";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { useQueryClient } from "@tanstack/react-query";
 import { useMe, useNavigation, usePermissions } from "@/lib/auth";
 import { isApiError } from "@/lib/request/errors";
@@ -39,6 +29,7 @@ import {
 } from "../api";
 import { flowStateTone, hasWorkflowCycle, isValidSlug } from "../util";
 import s from "../release.module.css";
+import { DataTable, Field, FormDrawer, Mono, NameLink, Notice, Panel, Person, RowActions, StatusDot, Time, TIME_WIDTH, Toolbar, useConfirm, type Column } from "@/foundation";
 
 const W = msg.release.workflows;
 const ST = msg.release.status;
@@ -234,8 +225,8 @@ function Workspace({ session, tab }: { session: Session; tab: "templates" | "run
       render: (_, r) => <StatusDot tone={flowStateTone(r.state)}>{ST[r.state] ?? r.state}</StatusDot>,
     },
     { key: "own", title: W.runCols.owner, width: 120, render: (_, r) => <Person name={r.owner} /> },
-    { key: "at", title: W.runCols.createdAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.createdAt} /> },
-    { key: "end", title: W.runCols.endedAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.endedAt} /> },
+    { key: "at", title: W.runCols.createdAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },
+    { key: "end", title: W.runCols.endedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.endedAt} /> },
     {
       key: "ops",
       title: W.runCols.actions,
@@ -250,7 +241,7 @@ function Workspace({ session, tab }: { session: Session; tab: "templates" | "run
     { key: "name", title: W.tplCols.name, dataIndex: "name" },
     { key: "rev", title: W.tplCols.revision, width: 100, render: (_, r) => <Mono>v{r.revision}</Mono> },
     { key: "cnt", title: W.tplCols.steps, width: 88, align: "right", render: (_, r) => String(r.spec?.steps?.length ?? 0) },
-    { key: "at", title: W.tplCols.createdAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.createdAt} /> },
+    { key: "at", title: W.tplCols.createdAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },
     {
       key: "ops",
       title: W.tplCols.actions,
@@ -280,15 +271,13 @@ function Workspace({ session, tab }: { session: Session; tab: "templates" | "run
   ];
 
   return (
-    <Card fill>
-      <CardTabs
-        label={W.tabs.runs}
-        active={tab}
-        items={[
+    <Panel
+      padding="none"
+      tabs={{ active: tab, items: [
           { key: "runs", label: W.tabs.runs, to: envHref(env, "release/workflows"), count: query.data?.runs?.length },
           { key: "templates", label: W.tabs.templates, to: envHref(env, "release/workflows/templates"), count: latestTemplates.length },
-        ]}
-      />
+        ] }}
+    >
       <Toolbar
         search={{ value: list.q, onChange: list.setQ, placeholder: W.search }}
         filtered={list.filtered}
@@ -304,9 +293,8 @@ function Workspace({ session, tab }: { session: Session; tab: "templates" | "run
           ) : undefined
         }
       />
-
       {tab === "runs" ? (
-        <DataTable<FlowRunRow>
+        <DataTable<FlowRunRow> variant="bare"
           columns={runCols}
           data={filteredRuns}
           rowKey={(r) => r.id}
@@ -314,7 +302,7 @@ function Workspace({ session, tab }: { session: Session; tab: "templates" | "run
           empty={{ title: W.emptyRuns, description: W.emptyRunsDesc }}
         />
       ) : (
-        <DataTable<FlowTemplateRow>
+        <DataTable<FlowTemplateRow> variant="bare"
           columns={tplCols}
           data={filteredTemplates}
           rowKey={(r) => `${r.id}:${r.revision}`}
@@ -322,7 +310,6 @@ function Workspace({ session, tab }: { session: Session; tab: "templates" | "run
           empty={{ title: W.emptyTemplates, description: W.emptyTemplatesDesc }}
         />
       )}
-
       <FormDrawer
         open={drawer !== null}
         title={drawer?.id ? W.editTemplate : W.createTemplate}
@@ -332,14 +319,14 @@ function Workspace({ session, tab }: { session: Session; tab: "templates" | "run
         onSubmit={() => void submitTemplate()}
       >
         <div ref={panel}>
-        <VStack gap={16} onChange={() => setIssue(undefined)}>
+        <Flex vertical gap={16} onChange={() => setIssue(undefined)}>
           {issue && issue.index === undefined && <Notice type="error">{issue.text}</Notice>}
           {hasCycle && <Notice type="error">{W.cycleError}</Notice>}
           <Field label={W.name} required error={tried && !tplName.trim() ? msg.common.fieldRequired(W.name) : undefined}>
             <Input aria-label={W.name} disabled={!!drawer?.id} value={tplName} status={tried && !tplName.trim() ? "error" : undefined} onChange={(e) => setTplName(e.target.value)} />
           </Field>
-          <HStack justify="between">
-            <Label required>{W.steps}</Label>
+          <Flex gap={8} wrap align="center" justify="space-between">
+            <Typography.Text strong>{W.steps}</Typography.Text>
             <Button
               size="small"
               icon={<Plus size={14} />}
@@ -347,21 +334,21 @@ function Workspace({ session, tab }: { session: Session; tab: "templates" | "run
             >
               {W.addStep}
             </Button>
-          </HStack>
+          </Flex>
           {steps.map((st, idx) => (
             <div key={idx} className={s.box}>
-              <Grid cols={2}>
-                <VStack gap={4}>
-                  <Label required>{W.stepKey}</Label>
+              <Row gutter={[24, 16]}>
+                <Col xs={24} lg={12}><Field label={W.stepKey} required>
+                  
                   <Input
                     aria-label={W.stepKey}
                     value={st.key}
                     onChange={(e) => setSteps((prev) => prev.map((x, i) => (i === idx ? { ...x, key: e.target.value.trim() } : x)))}
                   />
-                </VStack>
-                <VStack gap={4}>
-                  <Label required>{W.stepKind}</Label>
-                  <HStack>
+                </Field></Col>
+                <Col xs={24} lg={12}><Field label={W.stepKind} required>
+                  
+                  <Flex gap={8} wrap align="center">
                     <Select
                       className={s.selectMed} aria-label={W.stepKind}
                       value={st.kind}
@@ -376,9 +363,9 @@ function Workspace({ session, tab }: { session: Session; tab: "templates" | "run
                     {steps.length > 1 && (
                       <Button size="small" type="text" danger icon={<Trash2 size={14} />} onClick={() => { setIssue(undefined); setSteps(prev => prev.filter((_, i) => i !== idx)); }} />
                     )}
-                  </HStack>
-                </VStack>
-              </Grid>
+                  </Flex>
+                </Field></Col>
+              </Row>
               {drawer && st.kind === "deploy" && <div data-deploy={idx}>
                 {issue?.index === idx && <Notice type="error">{issue.text}</Notice>}
                 <DeployFields session={session} busy={busy} value={st.release ?? blank()} change={release => {
@@ -394,8 +381,8 @@ function Workspace({ session, tab }: { session: Session; tab: "templates" | "run
                     setSteps(prev => prev.map((x, i) => i === idx ? { ...x, deliveryProjectId: id } : x));
                   }} />
               )}
-              <VStack gap={4}>
-                <Label optional>{W.stepAfter}</Label>
+              <Field label={W.stepAfter}>
+                
                 <Select
                   mode="multiple"
                   aria-label={W.stepAfter}
@@ -403,19 +390,19 @@ function Workspace({ session, tab }: { session: Session; tab: "templates" | "run
                   onChange={(after) => setSteps((prev) => prev.map((x, i) => (i === idx ? { ...x, after } : x)))}
                   options={steps.filter((_, i) => i !== idx).map((x) => ({ value: x.key, label: x.key }))}
                 />
-              </VStack>
+              </Field>
               {st.after.length > 0 && (
-                <HStack gap={4}>
+                <Flex wrap align="center" gap={4}>
                   {st.after.map((d) => (
                     <Tag key={d}>{d}</Tag>
                   ))}
-                </HStack>
+                </Flex>
               )}
             </div>
           ))}
-        </VStack>
+        </Flex>
         </div>
       </FormDrawer>
-    </Card>
+    </Panel>
   );
 }

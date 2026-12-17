@@ -3,9 +3,6 @@ import { useLocation, useNavigate } from "react-router";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { App, type FormInstance } from "antd";
 import { msg } from "@/i18n";
-import { internalError } from "@/components/Notice/RequestError";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { useUnsavedGuard } from "@/components/Overlay/Forms";
 import { authKeys, loginUrl, type Me, type Navigation } from "@/lib/auth";
 import { envHref, envKeys, type Environment } from "@/lib/env";
 import { isApiError } from "@/lib/request/errors";
@@ -23,6 +20,7 @@ import {
   type FieldIssue,
 } from "./itemForm";
 import M from "./itemFormMessages.json";
+import { internalError, useConfirm, useUnsavedGuard } from "@/foundation";
 
 export function itemScope(env: string, id: string | undefined, me?: Me, nav?: Navigation) {
   if (

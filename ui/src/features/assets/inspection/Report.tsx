@@ -1,15 +1,7 @@
 import { useState } from "react";
-import { Button, Segmented, Switch } from "antd";
+import { Button, Segmented, Switch, Flex, Tag } from "antd";
 import { useSearchParams } from "react-router";
-import { DataTable, LOADED, type Column } from "@/components/DataTable/DataTable";
-import { Mono, Time } from "@/components/Display/Display";
 import { HexGrid, HexLegend, hexSizeFor } from "@/components/Hex/HexGrid";
-import { RowAction } from "@/components/IconButton/IconButton";
-import { Descriptions, StatRow } from "@/components/Info/Info";
-import { HStack, Sub, VStack } from "@/components/Layout/Layout";
-import { FormDrawer } from "@/components/Overlay/Forms";
-import { StatusDot, Tag } from "@/components/Status/Status";
-import { FilterSelect, SearchInput } from "@/components/Toolbar/Toolbar";
 import { msg } from "@/i18n";
 import { formatTime } from "@/lib/format";
 import { downloadCsv } from "../util";
@@ -17,7 +9,7 @@ import { selectColumn } from "./Picker";
 import { channels, filterHosts, type Target } from "./scope";
 import { advice, categories, category, channelLabel, fileLabel, groupHosts, statistics, status, tone, type Category, type Row } from "./results";
 import L from "./messages.json";
-import s from "./inspection.module.css";
+import { DataTable, DescriptionList, FilterSelect, FormDrawer, Hint, LOADED, Mono, NameLink, SearchInput, StatRow, StatTile, StatusDot, Time, type Column, RowActionButton } from "@/foundation";
 
 const C = msg.common;
 const labels = { ok: msg.status.check.passed, warn: msg.status.check.warning, err: msg.status.check.failed, idle: msg.status.check.unchecked };
@@ -29,7 +21,7 @@ export function exportRows(rows: Row[]) {
 }
 
 function Channel({ host }: { host: Target }) {
-  return host.master ? <VStack gap={2}><HStack><Tag>Salt</Tag></HStack><Sub>{host.master.name}</Sub></VStack> : <Tag>{L.agent}</Tag>;
+  return host.master ? <Flex vertical gap={2}><Flex gap={8} wrap align="center"><Tag>Salt</Tag></Flex><Hint>{host.master.name}</Hint></Flex> : <Tag>{L.agent}</Tag>;
 }
 
 function Summary({ rows, active, select }: { rows: Row[]; active?: Category; select: (key: Category) => void }) {
@@ -41,11 +33,9 @@ function Summary({ rows, active, select }: { rows: Row[]; active?: Category; sel
     different: L.fileCount + " " + files + " " + L.count,
   };
   return <StatRow>
-    {categories.map(key => <button key={key} type="button" aria-label={L[key] + " " + counts[key]} aria-pressed={key === active} onClick={() => select(key)} className={s.stat}>
-      <StatusDot tone={key === "ok" ? "success" : key === "registration" ? "warning" : "error"}>{L[key]}</StatusDot>
-      <b>{counts[key]}</b>
-      <Sub>{detail[key]}</Sub>
-    </button>)}
+    {categories.map(key => <StatTile key={key} pressed={key === active} onClick={() => select(key)} value={counts[key]}
+      label={<StatusDot tone={key === "ok" ? "success" : key === "registration" ? "warning" : "error"}>{L[key]}</StatusDot>}
+      sub={detail[key] || undefined} />)}
   </StatRow>;
 }
 
@@ -117,44 +107,46 @@ export function Report({ rows, busy, recheck }: ReportProps) {
 
   const columns: Column<Row>[] = [
     selectColumn(slice, selected, mark),
-    { key: "name", title: L.host, render: (_, r) => <VStack gap={2}><HStack><RowAction onClick={() => open(r.id)}>{r.name}</RowAction></HStack><Sub>{r.id}</Sub></VStack> },
+    { key: "name", title: L.host, render: (_, r) => <Flex vertical gap={2}><Flex gap={8} wrap align="center"><NameLink onClick={() => open(r.id)}>{r.name}</NameLink></Flex><Hint>{r.id}</Hint></Flex> },
     { key: "address", width: 144, title: L.address, render: (_, r) => <Mono>{r.address}</Mono> },
-    { key: "channel", width: 164, title: L.channelName, priority: 1, render: (_, r) => <Channel host={r} /> },
-    { key: "minion", title: L.minion, width: 124, priority: 3, render: (_, r) => r.master?.minion ?? C.empty },
-    { key: "status", title: L.status, width: 116, priority: 1, render: (_, r) => <StatusDot tone={tone(r)}>{status(r)}</StatusDot> },
-    { key: "file", title: L.file, width: 96, priority: 1, render: (_, r) => fileLabel(r) },
-    { key: "tip", title: L.tip, width: 206, priority: 3, render: (_, r) => advice(r) },
+    { key: "channel", width: 164, title: L.channelName, render: (_, r) => <Channel host={r} /> },
+    { key: "minion", title: L.minion, width: 124, render: (_, r) => r.master?.minion ?? C.empty },
+    { key: "status", title: L.status, width: 116, render: (_, r) => <StatusDot tone={tone(r)}>{status(r)}</StatusDot> },
+    { key: "file", title: L.file, width: 96, render: (_, r) => fileLabel(r) },
+    { key: "tip", title: L.tip, width: 206, render: (_, r) => advice(r) },
     { key: "ops", title: L.action, width: 80, render: (_, r) =>
-      <RowAction disabled={busy || !r.binding} disabledReason={r.blocked} onClick={() => check(r)}>{L.recheck}</RowAction> },
+      <RowActionButton action={busy || !r.binding
+        ? { key: "recheck", label: L.recheck, onClick: () => check(r), disabled: true, disabledReason: r.blocked ?? "" }
+        : { key: "recheck", label: L.recheck, onClick: () => check(r) }} /> },
   ];
-  return <VStack>
-    {reviewed && <HStack role="status">
+  return <Flex vertical gap={16}>
+    {reviewed && <Flex gap={8} wrap align="center" role="status">
       <strong>{L.recheck} · {reviewed.name} · {reviewed.id}</strong>
       <StatusDot tone={tone(reviewed)}>{status(reviewed)}</StatusDot>
-      {reviewed.master && <Sub>{L.file} · {fileLabel(reviewed)}</Sub>}
+      {reviewed.master && <Hint>{L.file} · {fileLabel(reviewed)}</Hint>}
       <Button size="small" onClick={() => open(reviewed.id)}>{L.detail}</Button>
-    </HStack>}
+    </Flex>}
     <Summary rows={rows} active={filter} select={select} />
-    <HStack justify="between">
-      <HStack>
+    <Flex gap={8} wrap align="center" justify="space-between">
+      <Flex gap={8} wrap align="center">
         <SearchInput value={term} onChange={v => { setTerm(v); setPage(1); }} placeholder={L.query} width={240} />
         <FilterSelect label={L.channelName} options={channels(rows)} value={channel}
           onChange={k => { setChannel(k); setPage(1); }} width={180} />
-        <HStack gap={4}><Switch size="small" checked={onlyBad} aria-label={L.onlyBad}
-          onChange={v => { setFilter(undefined); setOnlyBad(v); setPage(1); }} />{L.onlyBad}</HStack>
+        <Flex wrap align="center" gap={4}><Switch size="small" checked={onlyBad} aria-label={L.onlyBad}
+          onChange={v => { setFilter(undefined); setOnlyBad(v); setPage(1); }} />{L.onlyBad}</Flex>
         {(term || channel || filter || onlyBad || selectedOnly) && <Button type="link" size="small" onClick={reset}>{L.showAll}</Button>}
-      </HStack>
+      </Flex>
       {candidates.length >= 20 && <Segmented value={hex ? "hex" : "table"}
         options={[{ value: "table", label: msg.assets.hosts.viewTable }, { value: "hex", label: msg.assets.hosts.viewHex }]}
         onChange={switchView} />}
-    </HStack>
-    {!!selected.size && <HStack>
-      <Sub>{C.selected(String(selected.size), L.count)}</Sub>
+    </Flex>
+    {!!selected.size && <Flex gap={8} wrap align="center">
+      <Hint>{C.selected(String(selected.size), L.count)}</Hint>
       <Button size="small" onClick={locate}>{L.showSelection}</Button>
       <Button size="small" onClick={() => { mark(new Set()); limit(false); }}>{C.clearSelection}</Button>
-    </HStack>}
-    {hex ? <VStack gap={12}>
-      <HStack gap={4}><Switch size="small" checked={badFirst} aria-label={L.badFirst} onChange={prioritize} />{L.badFirst}</HStack>
+    </Flex>}
+    {hex ? <Flex vertical gap={12}>
+      <Flex wrap align="center" gap={4}><Switch size="small" checked={badFirst} aria-label={L.badFirst} onChange={prioritize} />{L.badFirst}</Flex>
       <HexLegend mode="check" counts={counts} labels={labels} hidden={hidden}
         onToggle={key => change("hide", (hidden.includes(key) ? hidden.filter(k => k !== key) : [...hidden, key]).join(","))} />
       {/* 点击远端格子时不让外框先滚回首格，键盘仍由蜂窝本身接收焦点。 */}
@@ -164,14 +156,14 @@ export function Report({ rows, busy, recheck }: ReportProps) {
         <HexGrid mode="check" badFirst={badFirst} selected={selected} onSelect={mark} hint={C.hexHint} groups={groups} labels={labels} hidden={onlyBad ? [...hidden, "ok"] : hidden}
           size={hexSizeFor(candidates.length)} onOpen={item => open(item.id)} ariaLabel={L.allTargets} />
       </div>
-      <Sub>{C.totalOf(String(candidates.length), L.count)}</Sub>
-    </VStack> : <DataTable<Row> inset ariaLabel={L.allTargets} columns={columns} rowKey={r => r.id} query={LOADED}
+      <Hint>{C.totalOf(String(candidates.length), L.count)}</Hint>
+    </Flex> : <DataTable<Row> variant="inset" ariaLabel={L.allTargets} columns={columns} rowKey={r => r.id} query={LOADED}
       data={slice} total={matched.length} page={current} pageSize={size}
       onPageChange={(next, nextSize) => { setPage(next); setSize(nextSize); }}
       empty={{ title: onlyBad && scoped.length ? L.noProblems : L.noMatch }} />}
     {detail && <FormDrawer open readOnly title={detail.name} size={480} onClose={() => open(undefined)} onSubmit={() => open(undefined)}
       extraFooter={<Button type="primary" disabled={busy || !detail.binding} onClick={() => check(detail)}>{L.recheck}</Button>}>
-      <Descriptions columns={1} items={[
+      <DescriptionList columns={1} items={[
         { label: L.asset, value: <Mono>{detail.id}</Mono> },
         ...(detail.nodeId ? [{ label: L.nodeId, value: <Mono>{detail.nodeId}</Mono> }] : []),
         { label: L.address, value: <Mono>{detail.address}</Mono> },
@@ -183,5 +175,5 @@ export function Report({ rows, busy, recheck }: ReportProps) {
         { label: L.checkedAt, value: <Time value={detail.checkedAt} /> },
       ]} />
     </FormDrawer>}
-  </VStack>;
+  </Flex>;
 }

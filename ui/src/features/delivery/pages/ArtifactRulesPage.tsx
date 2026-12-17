@@ -1,19 +1,9 @@
 // 制品规则（DESIGN.md 7.10，P2 主从页）：左栏规则组（侧栏列表，组的编辑、删除在组的“更多”菜单里），
 // 右栏一行工具栏（搜索、刷新、新建规则）和规则表；路径列等宽换行显示全文，不截断。
 import { useMemo, useState } from "react";
-import { Button, Form, Input } from "antd";
+import { Button, Form, Input, Flex, Tag } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
-import { Pane, SplitCard } from "@/components/Card/Card";
-import { DataTable, RowActions, type Column } from "@/components/DataTable/DataTable";
-import { PathText } from "@/components/Display/Display";
-import { HStack } from "@/components/Layout/Layout";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { FormDrawer } from "@/components/Overlay/Forms";
-import { SideList } from "@/components/SideList/SideList";
-import { EmptyState } from "@/components/States/States";
-import { StatusDot, Tag } from "@/components/Status/Status";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { usePermissions } from "@/lib/auth";
 import { useRequiredEnvId } from "@/lib/env";
 import { useAction } from "@/lib/query/action";
@@ -30,6 +20,7 @@ import {
 } from "../api";
 import { parseVariableNames, unresolvedRuleVariables } from "../util";
 import s from "../delivery.module.css";
+import { DataTable, EmptyState, FormDrawer, PathText, RowActions, SideList, SplitPanel, StatusDot, useConfirm, type Column } from "@/foundation";
 
 const R = msg.delivery.rules;
 
@@ -154,12 +145,12 @@ export function ArtifactRulesPage() {
         const declared = parseVariableNames(r.variables);
         const missing = unresolvedRuleVariables(r.storageRule, r.registryRule, declared);
         return (
-          <HStack gap={4}>
+          <Flex wrap align="center" gap={4}>
             {declared.map((v) => (
               <Tag key={v}>{v}</Tag>
             ))}
             {missing.length > 0 && <StatusDot tone="warning">{R.unresolved}</StatusDot>}
-          </HStack>
+          </Flex>
         );
       },
     },
@@ -202,9 +193,9 @@ export function ArtifactRulesPage() {
     });
 
   return (
-    <SplitCard>
-      <Pane width="side">
-        <SideList
+    <>
+      <SplitPanel
+        side={<SideList
           label={R.setsLabel}
           search={{ value: setQ, onChange: setSetQ, placeholder: R.search }}
           groups={[{
@@ -225,10 +216,8 @@ export function ArtifactRulesPage() {
           onSelect={setSelectedId}
           empty={setQ ? R.noSetMatch : R.noSet}
           create={canWrite ? { label: R.newSet, onClick: openNewSet } : undefined}
-        />
-      </Pane>
-
-      <Pane>
+        />}
+      >
         {!activeSet ? (
           <div className={s.pad}>
             <EmptyState
@@ -239,20 +228,20 @@ export function ArtifactRulesPage() {
           </div>
         ) : (
           <>
-            <Toolbar
-              search={{ value: ruleQ, onChange: setRuleQ, placeholder: R.ruleSearch }}
-              updatedAt={rules.dataUpdatedAt}
-              onRefresh={() => void rules.refetch()}
-              refreshing={rules.isFetching}
-              actions={
-                canWrite ? (
+            <DataTable<ArtifactRule>
+              id="delivery.artifactRules"
+              variant="bare"
+              toolbar={{
+                search: { value: ruleQ, onChange: setRuleQ, placeholder: R.ruleSearch },
+                updatedAt: rules.dataUpdatedAt,
+                onRefresh: () => void rules.refetch(),
+                refreshing: rules.isFetching,
+                actions: canWrite ? (
                   <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={openNewRule}>
                     {R.newRule}
                   </Button>
-                ) : undefined
-              }
-            />
-            <DataTable<ArtifactRule>
+                ) : undefined,
+              }}
               columns={cols}
               data={shownRules}
               rowKey={(r) => r.id}
@@ -266,8 +255,7 @@ export function ArtifactRulesPage() {
             />
           </>
         )}
-      </Pane>
-
+      </SplitPanel>
       <FormDrawer
         open={editSet !== null}
         title={editSet === "new" ? R.newSet : R.editSet}
@@ -288,7 +276,6 @@ export function ArtifactRulesPage() {
           </Form.Item>
         </Form>
       </FormDrawer>
-
       <FormDrawer
         open={editRule !== null}
         title={editRule === "new" ? R.newRule : R.editRule}
@@ -318,6 +305,6 @@ export function ArtifactRulesPage() {
           </Form.Item>
         </Form>
       </FormDrawer>
-    </SplitCard>
+    </>
   );
 }

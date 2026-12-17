@@ -94,7 +94,10 @@ function mount(options: Options = {}) {
     props = { ...props, ...next };
     rerender(view());
   }
-  const shown = () => !!document.querySelector('[aria-label="一次性凭证"]')?.textContent?.includes(marker);
+  const shown = () => {
+    const box = document.querySelector<HTMLInputElement>('[aria-label="一次性凭证"]');
+    return !!(box?.value ?? box?.textContent)?.includes(marker);
+  };
   function clean() {
     inspect();
     expect(result.cached || result.leaked || includes([location.href, localStorage, sessionStorage])).toBe(false);

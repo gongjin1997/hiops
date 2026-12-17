@@ -1,10 +1,10 @@
 import type { GlobalParamImportRequest, ServiceParamImportRequest } from "@/api/schema";
-import { internalError } from "@/components/Notice/RequestError";
 import { envApi } from "@/lib/env";
 import { api } from "@/lib/request/client";
 import { isApiError } from "@/lib/request/errors";
 import type { Batch, ParamKind } from "./validate";
 import L from "./messages.json";
+import { internalError } from "@/foundation";
 
 export async function importParameters(env: string, kind: ParamKind, batch: Batch, idempotencyKey: string, signal: AbortSignal) {
   const body: GlobalParamImportRequest | ServiceParamImportRequest = { items: batch.items };

@@ -1,9 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
-import { Button, Input, Select } from "antd";
+import { Button, Input, Select, Flex, Row, Col } from "antd";
 import { Trash2 } from "lucide-react";
-import { Field, Grid, HStack, Sub, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { useConfirm } from "@/components/Overlay/Confirm";
 import { msg } from "@/i18n";
 import { errors, known, numeric, replaceable, switchType, type Draft } from "./model";
 import L from "./messages.json";
@@ -12,6 +9,7 @@ import { ScriptFields } from "./script/ScriptFields";
 import { scriptSession, type Access } from "./script/access";
 import S from "./script/messages.json";
 import H from "./http/messages.json";
+import { Field, Hint, Notice, useConfirm } from "@/foundation";
 
 const E = msg.apps.editor.ops;
 const types = Object.entries(E.checkTypes).map(([value,label]) => ({ value,label }));
@@ -36,52 +34,52 @@ export function CheckRow({ row, rows, locked, access, change, remove }: {
     const ok = await confirm({ title:L.replace, content:L.notice, okText:L.ok, warning:true });
     if (ok && current.current === row) change(switchType(row,next));
   };
-  return <VStack gap={12}>
-    <Grid cols={3}>
-      <Field label={E.checkName} required error={issue.name}>
+  return <Flex vertical gap={12}>
+    <Row gutter={[24, 16]}>
+      <Col xs={24} lg={8}><Field label={E.checkName} required error={issue.name}>
         <Input aria-label={E.checkName} disabled={locked} value={row.name} onChange={e=>change({...row,name:e.target.value})} />
-      </Field>
-      <Field label={E.checkType} required>
+      </Field></Col>
+      <Col xs={24} lg={8}><Field label={E.checkType} required>
         <Select aria-label={E.checkType} disabled={locked || !canSwitch}
           options={types} value={row.checkType} onChange={v=>void choose(v)} />
-      </Field>
-      <Field label={E.timeout} required error={issue.timeout}>
-        <HStack nowrap>
+      </Field></Col>
+      <Col xs={24} lg={8}><Field label={E.timeout} required error={issue.timeout}>
+        <Flex gap={8} align="center">
           <Input aria-label={E.checksTitle+" "+E.timeout} inputMode="numeric" disabled={locked} value={text(row.timeoutSeconds)}
             onChange={e=>change({...row,timeoutSeconds:numeric(e.target.value)})} />
           {!locked && canSwitch && <Button type="text" danger aria-label={L.remove} icon={<Trash2 size={14}/>} onClick={remove}/>}
-        </HStack>
-      </Field>
-    </Grid>
-    {!canSwitch && <Sub>{L.extra}</Sub>}
-    {row.checkType === "tcp" ? <Grid cols={2}>
-      <Field label={L.host} required error={issue.host}>
+        </Flex>
+      </Field></Col>
+    </Row>
+    {!canSwitch && <Hint>{L.extra}</Hint>}
+    {row.checkType === "tcp" ? <Row gutter={[24, 16]}>
+      <Col xs={24} lg={12}><Field label={L.host} required error={issue.host}>
         <Input aria-label={L.host} disabled={locked} value={text(config.host)} onChange={e=>patch("host",e.target.value)} />
-      </Field>
-      <Field label={L.port} required error={issue.port}>
+      </Field></Col>
+      <Col xs={24} lg={12}><Field label={L.port} required error={issue.port}>
         <Input aria-label={L.port} inputMode="numeric" disabled={locked} value={text(config.port)}
           onChange={e=>patch("port",numeric(e.target.value))} />
-      </Field>
-    </Grid> : row.checkType === "process" ? <>
-      <Grid cols={3}>
-        <Field label={L.process}>
+      </Field></Col>
+    </Row> : row.checkType === "process" ? <>
+      <Row gutter={[24, 16]}>
+        <Col xs={24} lg={8}><Field label={L.process}>
           <Input aria-label={L.process} disabled={locked} value={text(config.processName)}
             onChange={e=>patch("processName",e.target.value)} />
-        </Field>
-        <Field label={L.pattern}>
+        </Field></Col>
+        <Col xs={24} lg={8}><Field label={L.pattern}>
           <Input aria-label={L.pattern} disabled={locked} value={text(config.processPattern)}
             onChange={e=>patch("processPattern",e.target.value)} />
-        </Field>
-        <Field label={L.instances} required error={issue.instances}>
+        </Field></Col>
+        <Col xs={24} lg={8}><Field label={L.instances} required error={issue.instances}>
           <Input aria-label={L.instances} inputMode="numeric" disabled={locked} value={text(config.minInstances)}
             onChange={e=>patch("minInstances",numeric(e.target.value))} />
-        </Field>
-      </Grid>
-      {issue.process ? <Notice type="error">{issue.process}</Notice> : <Sub>{L.either}</Sub>}
+        </Field></Col>
+      </Row>
+      {issue.process ? <Notice type="error">{issue.process}</Notice> : <Hint>{L.either}</Hint>}
     </> : row.checkType === "http" ?
       <HttpFields config={config} locked={locked} update={next=>change({...row,config:next})} /> :
       <ScriptFields config={config} access={access} locked={locked}
         stale={!!row[scriptSession] && row[scriptSession] !== access?.session}
         update={next=>{ if (access?.valid()) change({...row,config:next,[scriptSession]:access.session}); }}/>}
-  </VStack>;
+  </Flex>;
 }

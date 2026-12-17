@@ -2,13 +2,13 @@ import { act,cleanup,fireEvent,render,screen,waitFor,within } from "@testing-lib
 import { QueryClient,QueryClientProvider } from "@tanstack/react-query";
 import { App,ConfigProvider } from "antd";
 import { afterEach,beforeEach,expect,it,vi } from "vitest";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { msg } from "@/i18n";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import { appsKeys } from "../../../api";
 import { StackOperations } from "../../StackOperations";
 import L from "../messages.json";
+import { ConfirmProvider } from "@/foundation";
 
 const D=msg.apps.stacks.detailPage;
 const read="deploy.stack:read",execute="deploy.stackops:execute",jobRead="ops.record:read";

@@ -36,8 +36,6 @@
 .hint { margin: var(--hi-space-8) 0 0; font-size: var(--hi-font-size-sm); color: var(--hi-color-text-secondary); }
 .fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--hi-space-12); overflow-wrap: anywhere; }
 .fields dt { color: var(--hi-color-text-tertiary); }
-.table { width: 100%; border-collapse: collapse; }
-.table td, .table th, .table caption { text-align: left; padding: var(--hi-space-8); border-bottom: 1px solid var(--hi-color-border); }
 .map { width: 8rem; height: 5rem; position: absolute; right: var(--hi-space-16); bottom: var(--hi-space-16);
   background: var(--hi-color-bg-container); border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius); fill: var(--hi-color-border-hover); cursor: pointer; }
 .here { fill: var(--hi-color-primary); }

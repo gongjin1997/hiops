@@ -4,12 +4,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ConfirmProvider } from "@/components/Overlay/Confirm";
 import { authKeys } from "@/lib/auth";
 import type { RegisteredScriptOption, StepInputField, StepTypeDescriptor, TemplateStep } from "../api";
 import { StepOrchestrator } from "../sections/StepOrchestrator";
 import { changed, configKey, declaredFields, fieldPath, isApproved, remainingIssues, replaceSource,
   required, scriptConfig, type Config } from "../stepInputs";
+import { ConfirmProvider } from "@/foundation";
 
 const field = (key: string, type = "string", choice?: string): StepInputField => ({ key, type, required: false, choice });
 const source = (key: string) => field(key, "string", "source");

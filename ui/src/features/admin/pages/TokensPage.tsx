@@ -3,12 +3,6 @@ import { useMemo } from "react";
 import { Link } from "react-router";
 import { Button } from "antd";
 import { msg } from "@/i18n";
-import { PageCard } from "@/components/Card/Card";
-import { DataTable, RowActions, type Column, TIME_WIDTH } from "@/components/DataTable/DataTable";
-import { Mono, Time } from "@/components/Display/Display";
-import { useConfirm } from "@/components/Overlay/Confirm";
-import { StatusDot } from "@/components/Status/Status";
-import { Toolbar } from "@/components/Toolbar/Toolbar";
 import { usePermissions } from "@/lib/auth";
 import { useListState } from "@/lib/list";
 import { useAction } from "@/lib/query/action";
@@ -16,6 +10,7 @@ import { enc } from "@/lib/request/client";
 import { adminApi, adminKeys, useAdminAccounts, useAdminTokens, type AdminTokenView } from "../api";
 import { computeTokenHealth, tokenHealthTone } from "../util";
 import s from "../admin.module.css";
+import { DataTable, Mono, RowActions, StatusDot, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const TK = msg.admin.tokens;
 
@@ -76,8 +71,8 @@ export function TokensPage() {
       },
     },
     { key: "prefix", title: TK.cols.prefix, width: 176, render: (_, r) => <Mono>{r.tokenPrefix}</Mono> },
-    { key: "created", title: TK.cols.createdAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.createdAt} /> },
-    { key: "expires", title: TK.cols.expiresAt, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.expiresAt} /> },
+    { key: "created", title: TK.cols.createdAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },
+    { key: "expires", title: TK.cols.expiresAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.expiresAt} /> },
     {
       key: "lastUsed",
       title: TK.cols.lastUsed,
@@ -129,10 +124,20 @@ export function TokensPage() {
   ];
 
   return (
-    <PageCard>
-      <Toolbar
-        search={{ value: list.q, onChange: list.setQ, placeholder: TK.search }}
-        filters={[
+    <DataTable<AdminTokenView>
+      id="admin.tokens"
+      rowKey={(r) => r.id}
+      columns={columns}
+      data={rows}
+      query={tokens}
+      empty={
+        list.filtered
+          ? { title: TK.noMatch, action: <Button size="small" onClick={list.reset}>{msg.common.reset}</Button> }
+          : { title: TK.emptyTitle, description: TK.emptyDesc }
+      }
+      toolbar={{
+        search: { value: list.q, onChange: list.setQ, placeholder: TK.search },
+        filters: [
           {
             key: "status",
             label: TK.statusFilter,
@@ -140,25 +145,13 @@ export function TokensPage() {
             onChange: (v) => list.setFilter("status", v),
             options: Object.entries(TK.statuses).map(([value, label]) => ({ value, label })),
           },
-        ]}
-        filtered={list.filtered}
-        onReset={list.reset}
-        updatedAt={tokens.dataUpdatedAt || undefined}
-        onRefresh={() => void tokens.refetch()}
-        refreshing={tokens.isFetching}
-      />
-      <DataTable<AdminTokenView>
-        inset
-        rowKey={(r) => r.id}
-        columns={columns}
-        data={rows}
-        query={tokens}
-        empty={
-          list.filtered
-            ? { title: TK.noMatch, action: <Button size="small" onClick={list.reset}>{msg.common.reset}</Button> }
-            : { title: TK.emptyTitle, description: TK.emptyDesc }
-        }
-      />
-    </PageCard>
+        ],
+        filtered: list.filtered,
+        onReset: list.reset,
+        updatedAt: tokens.dataUpdatedAt || undefined,
+        onRefresh: () => void tokens.refetch(),
+        refreshing: tokens.isFetching,
+      }}
+    />
   );
 }

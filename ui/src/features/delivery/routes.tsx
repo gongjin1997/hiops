@@ -1,6 +1,5 @@
 // 交付管理分组路由（DESIGN.md 2.3、7.3、7.10）：/console/env/{env}/delivery/…
 import { Navigate, Route, Routes } from "react-router";
-import { NotFound, RequirePerm } from "@/components/Guard/Guard";
 import { ProjectsPage } from "./pages/ProjectsPage";
 import { ProjectCreatePage } from "./pages/ProjectCreatePage";
 import { ProjectDetailPage } from "./pages/ProjectDetailPage";
@@ -9,6 +8,7 @@ import { VersionDetailPage } from "./pages/VersionDetailPage";
 import { ParamsPage } from "./pages/ParamsPage";
 import { ArtifactRulesPage } from "./pages/ArtifactRulesPage";
 import { ServiceCatalogPage } from "./pages/ServiceCatalogPage";
+import { NotFound, RequirePerm } from "@/foundation";
 
 const READ_PROJECT = ["delivery.project:read"];
 const WRITE_PROJECT = ["delivery.project:write"];

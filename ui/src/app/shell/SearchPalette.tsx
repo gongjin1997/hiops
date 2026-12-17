@@ -1,14 +1,13 @@
 // 搜索面板（DESIGN.md 5.31、2.10 第 5 条）：按名称和别名（含重构前的菜单名）匹配页面；空输入显示最近访问和常用页面。
 import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useNavigate } from "react-router";
-import { Modal } from "antd";
+import { Modal, Typography } from "antd";
 import { CornerDownLeft, History, Search } from "lucide-react";
 import { msg } from "@/i18n";
-import { Time } from "@/components/Display/Display";
 import { readPref, writePref } from "@/lib/prefs";
-import { Kbd } from "@/components/IconButton/IconButton";
 import { findNav, navHref, type NavGroup, type NavLeaf } from "../nav";
 import s from "./searchPalette.module.css";
+import { Time } from "@/foundation";
 
 const T = msg.shell.searchPanel;
 
@@ -178,7 +177,7 @@ export function SearchPalette({ open, onClose, pages, env, owner }: { owner: str
           onCompositionEnd={() => { composing.current = false; }}
           onKeyDown={onKeyDown}
         />
-        <Kbd>{T.esc}</Kbd>
+        <Typography.Text keyboard>{T.esc}</Typography.Text>
       </div>
       <div className={s.results} id="hi-search-results" role="listbox">
         {flat.length === 0 && q.trim() && (

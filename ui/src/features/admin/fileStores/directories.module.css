@@ -17,6 +17,5 @@
 .summary { display: flex; flex-direction: column; gap: var(--hi-space-4); min-width: 0; }
 .summary > span { color: var(--hi-color-text-secondary); white-space: normal; }
 @media (max-width: 47.99rem), (max-height: 39.99rem) {
-  .storage.storage { flex: none; overflow: visible; }
   .row { align-items: start; flex-direction: column; gap: var(--hi-space-8); }
 }

@@ -1,11 +1,8 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useMatch, useNavigate } from "react-router";
-import { Button, Skeleton } from "antd";
+import { Button, Skeleton, Flex } from "antd";
 import { CodeViewer } from "@/components/Code/Code";
-import { Sub, VStack } from "@/components/Layout/Layout";
-import { Notice } from "@/components/Notice/Notice";
-import { FormDrawer } from "@/components/Overlay/Forms";
 import { msg } from "@/i18n";
 import { authKeys, loginUrl, type Me, type Navigation } from "@/lib/auth";
 import { envApi, envKeys, type Environment } from "@/lib/env";
@@ -16,6 +13,7 @@ import M from "../stepMessages.json";
 import { currentTarget, target, verify, type Candidates, type Selection, type Target } from "./check";
 import L from "./messages.json";
 import s from "./preview.module.css";
+import { FormDrawer, Hint, Notice } from "@/foundation";
 
 export function ScriptPreview(selection: Selection) {
   const { env } = selection;
@@ -71,11 +69,11 @@ function Preview({ selected, selection }: { selected: Target; selection: Selecti
     <Button onClick={() => void open()}>{msg.common.view}</Button>
     {view && <FormDrawer title={L.title} open readOnly onClose={close} onSubmit={close}>
       {view === "loading" ? <Skeleton active /> : "error" in view ? <Notice type="error">{view.error}</Notice> :
-        <VStack gap={12} className={s.preview}>
+        <Flex vertical gap={12} className={s.preview}>
           <strong>{selected.name}</strong>
-          <Sub>{selected.fixed ? L.fixed : L.current}{msg.common.titleSep}{selected.digest}</Sub>
+          <Hint>{selected.fixed ? L.fixed : L.current}{msg.common.titleSep}{selected.digest}</Hint>
           <CodeViewer ariaLabel={M.scriptContent} language={view.language} value={view.content} minHeight={240} fill />
-        </VStack>}
+        </Flex>}
     </FormDrawer>}
   </>;
 }

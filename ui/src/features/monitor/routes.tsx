@@ -1,9 +1,9 @@
 // 监控告警分组路由（DESIGN.md 2.3、7.16）：/console/env/{env}/monitor/…
 import { Navigate, Route, Routes } from "react-router";
-import { NotFound, RequirePerm } from "@/components/Guard/Guard";
 import { AlertsPage } from "./pages/AlertsPage";
 import { MetricsPage } from "./pages/MetricsPage";
 import { ChecksPage } from "./pages/ChecksPage";
+import { NotFound, RequirePerm } from "@/foundation";
 
 const READ = ["observe.metric:read"];
 
