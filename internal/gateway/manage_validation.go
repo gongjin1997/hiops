@@ -41,10 +41,35 @@ func init() {
 	openapi.ReflectSchema(RuleSaveResult{}, schemas)
 	openapi.ReflectSchema(RuleAuthInput{}, schemas)
 	openapi.ReflectSchema(RuleAuthResult{}, schemas)
+	// gatewayInvoke validates the raw body with json.Valid. The schema must
+	// describe an arbitrary JSON value without adding a wrapper property.
+	schemas["GatewayInvokeJSON"] = map[string]any{
+		"title":       "接口调用请求正文",
+		"description": "必填，最多 1 MiB。允许单个合法 JSON 值，具体内容由目标接口约定。",
+		"oneOf": []map[string]any{
+			{"type": "object", "additionalProperties": true},
+			{"type": "array", "items": map[string]any{"$ref": "#/components/schemas/GatewayInvokeJSON"}},
+			{"type": "string"}, {"type": "number"}, {"type": "boolean"}, {"type": "null"},
+		},
+	}
 	openapi.RegisterFragment(openapi.Fragment{
 		Name:    "gateway_manage_v1",
 		Schemas: schemas,
 		Operations: map[string]openapi.OperationOverride{
+			"POST " + base + "/invoke/{rule}": {
+				RequestSchema: "GatewayInvokeJSON",
+				Description:   "按规则转发 JSON 请求。成功取得上游响应时返回原状态码和 JSON 或纯文本正文，204 无正文。",
+			},
+			"GET " + base + "/invoke/{rule}": {
+				Description: "按规则转发查询参数。成功取得上游响应时返回原状态码和 JSON 或纯文本正文，204 无正文。",
+			},
+			"GET " + base + "/rules/{id}/monitor": {
+				Description: "在现场时区按日统计已记录的调用，包含起止时刻。缺少结果的调用只计入调用量。平均耗时只用非负的已记录毫秒数。",
+				QueryParameters: []map[string]any{
+					{"in": "query", "name": "from", "description": "调用起始时间（含），省略时不限制起点", "schema": map[string]any{"type": "string", "format": "date-time"}},
+					{"in": "query", "name": "to", "description": "调用结束时间（含），省略时不限制终点", "schema": map[string]any{"type": "string", "format": "date-time"}},
+				},
+			},
 			"POST " + base + "/routers": {
 				SuccessStatus:  "201",
 				RequestSchema:  "RouterInput",
