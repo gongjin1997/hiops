@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
 import { App, Button, Checkbox, Form, Input, Select, Spin, Flex, Row, Col } from "antd";
+import { msg } from "@/i18n";
 import { DiffViewer } from "@/components/Code/Code";
 import { EnvironmentCandidate } from "@/components/EnvironmentCandidate/EnvironmentCandidate";
 import { useCandidateCheck, type Selection } from "@/components/EnvironmentCandidate/api";
@@ -13,7 +14,7 @@ import { contentOK, saveConfig } from "./configuration";
 import { useOperation } from "./operation";
 import { ownerLabel } from "./ownership";
 import L from "./messages.json";
-import { CopyText, DataTable, FormDrawer, Notice, useUnsavedGuard, type Column } from "@/foundation";
+import { CopyText, DataTable, FormDrawer, Notice, RowActions, useUnsavedGuard, type Column } from "@/foundation";
 
 type Drawer = { file?: Revision; readOnly?: boolean };
 type Entry = { name: string; application?: Selection; environment: Selection; content?: string };
@@ -24,15 +25,19 @@ function Compare({ rows }: { rows: Configuration[] }) {
   const options = rows.map(r => ({ value: r.versionId, label: "v" + r.version }));
   const select = (label: string, current: Configuration, change: (value: Configuration) => void) =>
     <Form.Item label={label}>
-      <Select aria-label={label} value={current.versionId} options={options}
-        onChange={id => change(rows.find(r => r.versionId === id)!)} />
-      <CopyText value={current.versionId} />
+      <Flex vertical gap={4}>
+        <Select aria-label={label} value={current.versionId} options={options}
+          onChange={id => change(rows.find(r => r.versionId === id)!)} />
+        <CopyText value={current.versionId} head={8} />
+      </Flex>
     </Form.Item>;
-  return <>
+  return <Flex vertical gap={16}>
     <Flex gap={8} wrap align="center">{L.configOwner} · {ownerLabel(right)} · {right.environment}</Flex>
-    <Row gutter={[24, 16]}><Col xs={24} lg={12}>{select(L.left, left, setLeft)}</Col><Col xs={24} lg={12}>{select(L.right, right, setRight)}</Col></Row>
+    <Form layout="vertical">
+      <Row gutter={[24, 16]}><Col xs={24} lg={12}>{select(L.left, left, setLeft)}</Col><Col xs={24} lg={12}>{select(L.right, right, setRight)}</Col></Row>
+    </Form>
     <DiffViewer before={left.content} after={right.content} />
-  </>;
+  </Flex>;
 }
 
 function Editor({ s, view: { file, readOnly }, close }: { s: Access; view: Drawer; close: (saved?: Revision) => void }) {
@@ -154,14 +159,23 @@ export function Configs({ s }: { s: Access }) {
   const { message } = App.useApp();
   const columns: Column<Revision>[] = [
     { key: "name", title: L.config, dataIndex: "name", ellipsis: true },
-    { key: "owner", title: L.configOwner, render: (_, r) => ownerLabel(r) },
-    { key: "target", title: L.target, dataIndex: "environment" },
-    { key: "revision", title: L.revision, width: 96, render: (_, r) => "v" + r.version },
-    { key: "id", title: L.configId, render: (_, r) => <CopyText value={r.versionId} /> },
-    { key: "actions", title: L.action, width: 214, render: (_, file) => <Flex wrap align="center" gap={4}>
-      <Button type="link" disabled={query.isFetching} onClick={() => setView({ file, readOnly: true })}>{L.history}</Button>
-      {s.edit && <Button type="link" disabled={query.isFetching} onClick={() => setView({ file })}>{L.edit}</Button>}
-    </Flex> },
+    { key: "owner", title: L.configOwner, width: 160, render: (_, r) => ownerLabel(r) },
+    { key: "target", title: L.target, width: 120, dataIndex: "environment" },
+    { key: "revision", title: L.revision, width: 88, render: (_, r) => "v" + r.version },
+    { key: "id", title: L.configId, width: 168, defaultHidden: true, render: (_, r) => <CopyText value={r.versionId} head={8} /> },
+    {
+      key: "actions",
+      title: L.action,
+      width: 144,
+      render: (_, file) => (
+        <RowActions
+          actions={[
+            { key: "history", label: L.history, disabled: query.isFetching, disabledReason: msg.common.loading, onClick: () => setView({ file, readOnly: true }) },
+            s.edit ? { key: "edit", label: L.edit, disabled: query.isFetching, disabledReason: msg.common.loading, onClick: () => setView({ file }) } : false,
+          ]}
+        />
+      ),
+    },
   ];
   return <>
     <DataTable

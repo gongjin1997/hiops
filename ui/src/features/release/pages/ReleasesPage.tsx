@@ -1,8 +1,8 @@
 // 发布记录（docs/design/页面设计.md 7.12，P1）：应用发布列表、受控发布发起抽屉（含并发下载/安装限流与生产二次确认）、终止/重试/回滚。
 import { useLayoutEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { Button, Form, Input, InputNumber, Select, Tag, Row, Col } from "antd";
-import { Plus } from "lucide-react";
+import { Badge, Button, Col, Flex, Form, Input, InputNumber, Popover, Row, Select, Tag, Typography } from "antd";
+import { ListFilter, Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { EnvironmentCandidate } from "@/components/EnvironmentCandidate/EnvironmentCandidate";
 import { useCandidateCheck, type Selection } from "@/components/EnvironmentCandidate/api";
@@ -11,13 +11,13 @@ import { envApi, envHref, productionConfirmMeta, useCurrentEnvironment, useRequi
 import { useCursorPager, useListState, type ListStateApi } from "@/lib/list";
 import { errorText, useAction } from "@/lib/query/action";
 import { api, enc, newIdempotencyKey } from "@/lib/request/client";
+import { labelOf, statusOptions } from "@/lib/status";
 import {
   releaseAction,
   releaseKeys,
   type ReleaseInput,
   type ReleaseRecord,
 } from "../api";
-import { releaseStatusTone } from "../util";
 
 import { useAccess, type Access } from "../catalog/access";
 import { Artifacts, Upload } from "../catalog/Artifacts";
@@ -28,10 +28,9 @@ import L from "../catalog/messages.json";
 import { NodePicker } from "../nodeSelection/Picker";
 import T from "../nodeSelection/text.json";
 import { useRecords } from "../records/read";
-import { ConfirmProvider, CopyText, DataTable, ForbiddenState, FormDrawer, Mono, NameLink, Notice, Panel, RowActions, SearchInput, StatusDot, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
+import { ConfirmProvider, CopyText, DataTable, ForbiddenState, FormDrawer, Mono, NameLink, Notice, Panel, RowActions, SearchInput, Status, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const R = msg.release.releases;
-const ST = msg.release.status;
 
 interface ReleaseFormValues {
   name: string;
@@ -196,33 +195,36 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
     {
       key: "name",
       title: R.cols.name,
+      ellipsis: true,
       render: (_, r) => <NameLink to={envHref(env, `release/releases/${enc(r.id)}`)}>{r.name}</NameLink>,
     },
-    { key: "app", title: R.cols.app, width: 140, render: (_, r) => <Mono>{r.application}</Mono> },
-    { key: "env", title: R.cols.targetEnv, width: 112, render: (_, r) => <Tag>{r.environment}</Tag> },
+    { key: "app", title: R.cols.app, width: 120, render: (_, r) => <Mono>{r.application}</Mono> },
+    { key: "env", title: R.cols.targetEnv, width: 104, render: (_, r) => <Tag>{r.environment}</Tag> },
     {
       key: "art",
       title: R.cols.artifact,
+      width: 180,
+      defaultHidden: true,
       render: (_, r) => (
         <Mono>
           {r.artifactName}@{r.artifactVersion}
         </Mono>
       ),
     },
-    { key: "config", title: L.configId, width: 148, render: (_, r) => <CopyText value={r.configVersionId} head={6} /> },
-    { key: "op", title: R.cols.op, width: 88, render: (_, r) => <Tag>{R.op[r.operation] ?? r.operation}</Tag> },
-    { key: "cnt", title: R.cols.nodes, width: 84, align: "right", dataIndex: "nodeCount" },
+    { key: "config", title: L.configId, width: 148, defaultHidden: true, render: (_, r) => <CopyText value={r.configVersionId} head={6} /> },
+    { key: "op", title: R.cols.op, width: 88, defaultHidden: true, render: (_, r) => <Tag>{labelOf(R.op, r.operation, "release.operation")}</Tag> },
+    { key: "cnt", title: R.cols.nodes, width: 72, align: "right", dataIndex: "nodeCount" },
     {
       key: "st",
       title: R.cols.status,
-      width: 112,
-      render: (_, r) => <StatusDot tone={releaseStatusTone(r.status)}>{ST[r.status] ?? r.status}</StatusDot>,
+      width: 108,
+      render: (_, r) => <Status domain="release" value={r.status} />,
     },
     { key: "at", title: R.cols.createdAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },
     {
       key: "ops",
       title: R.cols.actions,
-      width: 210,
+      width: 172,
       render: (_, r) => (
         <RowActions
           actions={[
@@ -283,24 +285,46 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
     },
   ];
 
+  const extraFilterCount = (list.filters.application ? 1 : 0) + (list.filters.environment ? 1 : 0);
+
   return (
     <>
       <DataTable<ReleaseRecord>
         id="release.releases"
         variant="bare"
         toolbar={{
-          search: { value: list.q, onChange: list.setQ, placeholder: L.nameSearch, width: 170 },
-          moreFilters: <>
-            <SearchInput width={140} value={list.filters.application ?? ""} placeholder={L.appFilter} onChange={v => list.setFilter("application", v.trim())} />
-            <SearchInput width={140} value={list.filters.environment ?? ""} placeholder={L.targetFilter} onChange={v => list.setFilter("environment", v.trim())} />
-          </>,
+          search: { value: list.q, onChange: list.setQ, placeholder: L.nameSearch, width: 200 },
+          moreFilters: (
+            <Popover
+              trigger="click"
+              placement="bottomLeft"
+              arrow={false}
+              content={
+                <Flex vertical gap={12}>
+                  <Flex vertical gap={4}>
+                    <Typography.Text type="secondary">{R.cols.app}</Typography.Text>
+                    <SearchInput width="100%" value={list.filters.application ?? ""} placeholder={L.appFilter} onChange={v => list.setFilter("application", v.trim())} />
+                  </Flex>
+                  <Flex vertical gap={4}>
+                    <Typography.Text type="secondary">{R.cols.targetEnv}</Typography.Text>
+                    <SearchInput width="100%" value={list.filters.environment ?? ""} placeholder={L.targetFilter} onChange={v => list.setFilter("environment", v.trim())} />
+                  </Flex>
+                </Flex>
+              }
+            >
+              <Button icon={<ListFilter size={16} aria-hidden />}>
+                {msg.common.moreFilters}
+                {extraFilterCount > 0 && <Badge count={extraFilterCount} size="small" color="var(--hi-color-primary)" />}
+              </Button>
+            </Popover>
+          ),
           filters: [
             {
               key: "status",
               label: R.cols.status,
               value: list.filters.status,
               onChange: (v) => list.setFilter("status", v),
-              options: ["queued", "running", "succeeded", "failed", "cancelled"].map((v) => ({ value: v, label: ST[v] })),
+              options: statusOptions("release", ["queued", "running", "succeeded", "failed", "cancelled"]),
             },
           ],
           filtered: list.filtered,
