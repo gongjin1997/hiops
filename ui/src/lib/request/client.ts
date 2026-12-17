@@ -76,7 +76,8 @@ const isBodyInit = (b: unknown): b is FormData | Blob | ArrayBuffer | URLSearchP
   b instanceof ArrayBuffer ||
   (typeof URLSearchParams !== "undefined" && b instanceof URLSearchParams);
 
-export async function request<T>(method: string, path: string, opts: RequestOptions = {}): Promise<T> {
+// 组装请求头（CSRF、幂等键、条件请求）并发出请求；只把“没收到响应”统一成 ApiError(0)。
+async function send(method: string, path: string, opts: RequestOptions): Promise<Response> {
   const headers: Record<string, string> = { Accept: "application/json", ...opts.headers };
   let body: BodyInit | undefined;
   if (opts.body !== undefined) {
@@ -87,8 +88,7 @@ export async function request<T>(method: string, path: string, opts: RequestOpti
       body = JSON.stringify(opts.body);
     }
   }
-  const upper = method.toUpperCase();
-  if (upper !== "GET" && upper !== "HEAD") {
+  if (method !== "GET" && method !== "HEAD") {
     const csrf = readCookie(CSRF_COOKIE);
     if (csrf) headers[CSRF_HEADER] = csrf;
   }
@@ -96,10 +96,9 @@ export async function request<T>(method: string, path: string, opts: RequestOpti
   if (opts.ifMatch) headers["If-Match"] = opts.ifMatch;
   if (opts.ifNoneMatch) headers["If-None-Match"] = opts.ifNoneMatch;
 
-  let res: Response;
   try {
-    res = await fetch(apiUrl(path, opts.query), {
-      method: upper,
+    return await fetch(apiUrl(path, opts.query), {
+      method,
       headers,
       body,
       credentials: "same-origin",
@@ -109,6 +108,11 @@ export async function request<T>(method: string, path: string, opts: RequestOpti
     if (e instanceof DOMException && e.name === "AbortError") throw e;
     throw new ApiError(0, msg.common.errors.network);
   }
+}
+
+export async function request<T>(method: string, path: string, opts: RequestOptions = {}): Promise<T> {
+  const upper = method.toUpperCase();
+  const res = await send(upper, path, opts);
 
   if (!res.ok) {
     let parsed: unknown = null;
@@ -139,6 +143,32 @@ export async function request<T>(method: string, path: string, opts: RequestOpti
   } catch {
     return text as T;
   }
+}
+
+/** 原样的响应：状态码、响应头和正文文本。 */
+export interface RawResponse {
+  status: number;
+  headers: Headers;
+  text: string;
+}
+
+/**
+ * 原样读响应（接口试调用）：任何 HTTP 状态码都返回，不当成错误抛出，也不因 401 跳登录页。
+ * 没收到完整的响应（断网，或正文读到一半连接断了）时抛 ApiError(0)。
+ */
+export async function requestRaw(method: string, path: string, opts: Omit<RequestOptions, "expectedStatus" | "responseType" | "skipAuthRedirect"> = {}): Promise<RawResponse> {
+  const upper = method.toUpperCase();
+  const res = await send(upper, path, opts);
+  let text = "";
+  if (upper !== "HEAD") {
+    try {
+      text = await res.text();
+    } catch (e) {
+      if (e instanceof DOMException && e.name === "AbortError") throw e;
+      throw new ApiError(0, msg.common.errors.network);
+    }
+  }
+  return { status: res.status, headers: res.headers, text };
 }
 
 export const api = {

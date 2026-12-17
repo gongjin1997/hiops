@@ -1,8 +1,11 @@
 // 接口管理分组的接口封装（只调用 /api/v1；类型严格对照 internal/gateway/{native_gateway,upstreams,monitor,store}.go）。
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { api, enc, type Query } from "@/lib/request/client";
+import { api, enc, requestRaw, type Query } from "@/lib/request/client";
 import { envApi } from "@/lib/env";
 import { rangeToQuery } from "@/foundation";
+
+/** 转发到上游的调用在响应头里带调用记录编号（internal/httpx 的 CanonicalCallIDHeader）；平台直接拒绝的请求没有。 */
+export const CALL_ID_HEADER = "X-HiOPS-Call-ID";
 
 export interface GatewayParameter {
   type?: string;
@@ -222,10 +225,11 @@ export const gatewayApi = {
   deleteRule: (env: string, id: string) => api.delete<unknown>(envApi(env, `/gateway/rules/${enc(id)}`)),
   updateRuleAuth: (env: string, id: string, body: { needAuthorize: boolean; authAppIds: string[]; authServiceAccounts: string[] }) =>
     api.put<unknown>(envApi(env, `/gateway/rules/${enc(id)}/auth`), body),
+  /** 试调：任何状态码都原样返回（requestRaw），页面显示状态码、调用编号和正文。 */
   invokeRule: (env: string, ruleRef: string, method: string, params: Record<string, unknown>) =>
     method.toUpperCase() === "GET"
-      ? api.get<unknown>(envApi(env, `/gateway/invoke/${enc(ruleRef)}`), { query: params as Query })
-      : api.post<unknown>(envApi(env, `/gateway/invoke/${enc(ruleRef)}`), params),
+      ? requestRaw("GET", envApi(env, `/gateway/invoke/${enc(ruleRef)}`), { query: params as Query })
+      : requestRaw("POST", envApi(env, `/gateway/invoke/${enc(ruleRef)}`), { body: params }),
   createRouter: (env: string, body: GatewayRouterInput) => api.post<GatewayRouter>(envApi(env, "/gateway/routers"), body),
   updateRouter: (env: string, id: string, body: GatewayRouterInput) => api.put<GatewayRouter>(envApi(env, `/gateway/routers/${enc(id)}`), body),
   deleteRouter: (env: string, id: string) => api.delete<unknown>(envApi(env, `/gateway/routers/${enc(id)}`)),

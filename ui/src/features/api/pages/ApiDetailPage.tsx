@@ -1,6 +1,6 @@
 // 接口详情（docs/design/页面设计.md 7.10，P3）：左栏对象面板，右栏四页签“概览”“授权”“监控”“测试”；测试请求用表格式键值输入（R1）。
 import { useEffect, useMemo, useState } from "react";
-import { useParams } from "react-router";
+import { Link, useParams } from "react-router";
 import { Button, Form, Input, Select, Switch, Flex, Tag } from "antd";
 import { Play, Plus, Trash2 } from "lucide-react";
 import { msg } from "@/i18n";
@@ -13,7 +13,9 @@ import T from "../tags/messages.json";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { usePageCrumbs } from "@/lib/page/meta";
 import { useAction, errorText } from "@/lib/query/action";
+import { isApiError } from "@/lib/request/errors";
 import {
+  CALL_ID_HEADER,
   gatewayApi,
   gatewayKeys,
   useGatewayApps,
@@ -24,7 +26,7 @@ import {
 } from "../api";
 import { useGatewaySave } from "../useGatewaySave";
 import s from "../api.module.css";
-import { DataTable, DescriptionList, ForbiddenState, FormActions, Mono, Notice, ObjectGone, ObjectSummary, PageState, Panel, SectionTitle, SplitPanel, StatRow, StatTile, StatusDot, Time, type Column } from "@/foundation";
+import { CopyText, DataTable, DescriptionList, ForbiddenState, FormActions, Hint, Mono, Notice, ObjectGone, ObjectSummary, PageState, Panel, SectionTitle, SplitPanel, StatRow, StatTile, StatusDot, Time, type Column } from "@/foundation";
 
 const A = msg.api;
 const D = A.detail;
@@ -91,7 +93,7 @@ function RuleDetail({ env, id, tab, actor }: { env: string; id: string; tab: str
           {active === "overview" && <OverviewTab rule={rule} query={detail} />}
           {active === "auth" && <AuthTab key={JSON.stringify([env, id, canWrite])} env={env} rule={rule} canWrite={canWrite} />}
           {active === "monitor" && <MonitorTab monitor={monitor} />}
-          {active === "test" && <TestTab env={env} rule={rule} />}
+          {active === "test" && <TestTab env={env} rule={rule} canReadCalls={perms.has("gateway.call:read")} />}
         </Flex>
       </Panel>
     </SplitPanel>
@@ -234,12 +236,32 @@ interface TestField {
   type: "string" | "number" | "boolean";
 }
 
-function TestTab({ env, rule }: { env: string; rule: GatewayRule }) {
+interface TestResult {
+  status: number;
+  /** 响应头 X-HiOPS-Call-ID；平台没有转发（鉴权、校验、限流、停用）时没有 */
+  callId?: string;
+  elapsed: number;
+  body: string;
+  json: boolean;
+}
+
+/** 正文是 JSON 时缩进显示，其他原样显示。 */
+function responseView(text: string): Pick<TestResult, "body" | "json"> {
+  if (!text.trim()) return { body: "", json: false };
+  try {
+    return { body: JSON.stringify(JSON.parse(text), null, 2), json: true };
+  } catch {
+    return { body: text, json: false };
+  }
+}
+
+function TestTab({ env, rule, canReadCalls }: { env: string; rule: GatewayRule; canReadCalls: boolean }) {
   const [fields, setFields] = useState<TestField[]>(() =>
     (rule.queryKeys ?? []).map((k) => ({ key: k, value: "", type: "string" })),
   );
-  const [result, setResult] = useState<{ elapsed: number; body: string } | null>(null);
+  const [result, setResult] = useState<TestResult | null>(null);
 
+  // 任何状态码都是一次完成的试调，原样显示；只有没收到响应才进 invoke.error。
   const invoke = useAction(
     async () => {
       const payload: Record<string, unknown> = {};
@@ -250,14 +272,16 @@ function TestTab({ env, rule }: { env: string; rule: GatewayRule }) {
         else if (f.type === "boolean") payload[k] = f.value === "true" || f.value === "1";
         else payload[k] = f.value;
       }
+      setResult(null);
       const start = performance.now();
       const res = await gatewayApi.invokeRule(env, rule.id, rule.method, payload);
       const elapsed = Math.round(performance.now() - start);
-      setResult({ elapsed, body: typeof res === "string" ? res : JSON.stringify(res, null, 2) });
+      setResult({ status: res.status, callId: res.headers.get(CALL_ID_HEADER) || undefined, elapsed, ...responseView(res.text) });
       return res;
     },
-    { success: D.test.success, errorToast: false },
+    { errorToast: false },
   );
+  const lost = isApiError(invoke.error) && invoke.error.status === 0;
 
   return (
     <Flex vertical gap={16}>
@@ -296,12 +320,26 @@ function TestTab({ env, rule }: { env: string; rule: GatewayRule }) {
         </Flex>
       </Flex>
 
-      {!!invoke.error && <Notice type="error">{errorText(invoke.error)}</Notice>}
+      {!!invoke.error && <Notice type="error" title={lost ? D.test.noResponse : undefined}>{errorText(invoke.error)}</Notice>}
       {result && (
         <Flex vertical gap={12}>
           <SectionTitle>{D.test.resultTitle}</SectionTitle>
-          <DescriptionList columns={2} items={[{ label: D.test.elapsed, value: D.test.ms(result.elapsed) }]} />
-          <CodeViewer value={result.body} language="json" ariaLabel={D.test.responseBody} minHeight={180} />
+          <DescriptionList
+            columns={3}
+            items={[
+              { label: D.test.status, value: <Mono>{result.status}</Mono> },
+              { label: D.test.elapsed, value: D.test.ms(result.elapsed) },
+              {
+                label: D.test.callId,
+                value: !result.callId ? D.test.noCall
+                  : canReadCalls ? <Link to={envHref(env, `api/calls/${encodeURIComponent(result.callId)}`)}><Mono>{result.callId}</Mono></Link>
+                  : <CopyText value={result.callId} />,
+              },
+            ]}
+          />
+          {result.body
+            ? <CodeViewer value={result.body} language={result.json ? "json" : "text"} ariaLabel={D.test.responseBody} minHeight={180} />
+            : <Hint>{D.test.noBody}</Hint>}
         </Flex>
       )}
     </Flex>
