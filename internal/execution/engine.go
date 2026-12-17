@@ -630,36 +630,25 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 		}
 		// Check DAG dependencies.
 		depsReady := true
-		depBlocked := false
+		var blocker *Step
 		for _, depKey := range st.DependsOn {
 			dep, ok := stepByKey[depKey]
 			if !ok {
 				continue
 			}
 			if dep.Status == StatusFailed || dep.Status == StatusCancelled {
-				depBlocked = true
+				blocker = dep
 				break
 			}
 			if !IsSuccessLikeStatus(dep.Status) {
 				depsReady = false
 			}
 		}
-		if depBlocked {
-			for ti := range st.Targets {
-				if st.Targets[ti].Status == StatusPending {
-					phase1TerminalTargets = append(phase1TerminalTargets, st.Targets[ti].ID)
-					st.Targets[ti].Status = StatusCancelled
-				}
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE exec_steps SET status=$2, error_message='前置依赖步骤未成功，已取消', finished_at=$3, updated_at=$3 WHERE id=$1`, st.ID, StatusCancelled, now); err != nil {
+		if blocker != nil {
+			if err := cancelDependentTx(ctx, tx, run.EnvID, st, blocker, now, &phase1TerminalTargets); err != nil {
 				return false, err
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, finished_at=$3, updated_at=$3 WHERE step_id=$1 AND status='pending'`, st.ID, StatusCancelled, now); err != nil {
-				return false, err
-			}
-			st.Status = StatusCancelled
 			stateChanged = true
-			_ = appendEventTx(ctx, tx, runID, run.EnvID, st.ID, "", "step.cancelled", StatusCancelled, "前置步骤失败导致跳过取消", nil)
 			continue
 		}
 		if !depsReady {
@@ -1223,6 +1212,37 @@ func (s *Service) recordRunInternalErrorTx(ctx context.Context, tx *sql.Tx, run 
 	return err
 }
 
+// cancelDependentTx persists the same explanation on the step and on each
+// newly cancelled target. Delivery reads the target, including in the pass
+// where the prerequisite itself first becomes terminal.
+func cancelDependentTx(ctx context.Context, tx *sql.Tx, envID string, st, dep *Step, now time.Time, terminal *[]string) error {
+	name := strings.TrimSpace(dep.Name)
+	if name == "" {
+		name = dep.StepKey
+	}
+	cause := "失败"
+	if dep.Status == StatusCancelled {
+		cause = "已取消"
+	}
+	reason := fmt.Sprintf("前置步骤『%s』%s，未执行", name, cause)
+	if _, err := tx.ExecContext(ctx, `UPDATE exec_steps SET status=$2, error_message=$4, finished_at=$3, updated_at=$3 WHERE id=$1`, st.ID, StatusCancelled, now, reason); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, error_message=$4, finished_at=$3, updated_at=$3 WHERE step_id=$1 AND status='pending'`, st.ID, StatusCancelled, now, reason); err != nil {
+		return err
+	}
+	st.Status, st.ErrorMessage = StatusCancelled, reason
+	for i := range st.Targets {
+		t := &st.Targets[i]
+		if t.Status != StatusPending {
+			continue
+		}
+		t.Status, t.ErrorMessage = StatusCancelled, reason
+		*terminal = append(*terminal, t.ID)
+	}
+	return appendEventTx(ctx, tx, st.RunID, envID, st.ID, "", "step.cancelled", StatusCancelled, reason, nil)
+}
+
 // recomputeStepAndRunStatusTx derives step statuses from their targets and run status
 // from all steps, releasing exec_target_locks atomically upon reaching any terminal status.
 func (s *Service) recomputeStepAndRunStatusTx(ctx context.Context, tx *sql.Tx, runID string, now time.Time) error {
@@ -1381,38 +1401,33 @@ func (s *Service) recomputeStepAndRunStatusTx(ctx context.Context, tx *sql.Tx, r
 	}
 
 	if rPending > 0 {
-		// Check whether all remaining pending steps are blocked by failed/cancelled deps;
-		// if so, cancel them immediately instead of waiting for another round.
-		stepByKey := make(map[string]Step, len(run.Steps))
-		for _, st := range run.Steps {
-			stepByKey[st.StepKey] = st
-		}
-		allBlocked := true
+		stepByKey := make(map[string]*Step, len(run.Steps))
 		for i := range run.Steps {
-			if run.Steps[i].Status != StatusPending {
+			stepByKey[run.Steps[i].StepKey] = &run.Steps[i]
+		}
+		var cancelled []string
+		for i := range run.Steps {
+			st := &run.Steps[i]
+			if st.Status != StatusPending {
 				continue
 			}
-			blocked := false
-			for _, dep := range run.Steps[i].DependsOn {
-				if d, ok := stepByKey[dep]; ok && (d.Status == StatusFailed || d.Status == StatusCancelled) {
-					blocked = true
-					break
+			for _, key := range st.DependsOn {
+				dep := stepByKey[key]
+				if dep == nil || (dep.Status != StatusFailed && dep.Status != StatusCancelled) {
+					continue
 				}
-			}
-			if blocked {
-				if _, err := tx.ExecContext(ctx, `UPDATE exec_steps SET status=$2, error_message='前置依赖步骤失败，已取消', finished_at=$3, updated_at=$3 WHERE id=$1`, run.Steps[i].ID, StatusCancelled, now); err != nil {
-					return err
-				}
-				if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, finished_at=$3, updated_at=$3 WHERE step_id=$1 AND status='pending'`, run.Steps[i].ID, StatusCancelled, now); err != nil {
+				if err := cancelDependentTx(ctx, tx, run.EnvID, st, dep, now, &cancelled); err != nil {
 					return err
 				}
 				rPending--
 				rCancel++
-			} else {
-				allBlocked = false
+				break
 			}
 		}
-		if !allBlocked && rPending > 0 {
+		if err := s.notifyTargetsTerminalTx(ctx, tx, runID, cancelled); err != nil {
+			return err
+		}
+		if rPending > 0 {
 			considerDue(now)
 		}
 	}
