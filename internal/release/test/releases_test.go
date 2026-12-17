@@ -5,6 +5,7 @@ import (
 	"hiops/internal/release"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestReleaseAggregate(t *testing.T) {
@@ -77,5 +78,22 @@ func TestReleaseInputNamesTheInvalidField(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("want error naming %q, got %v", tc.want, err)
 		}
+	}
+}
+
+func TestConciseReleaseMessageKeepsReportsAcceptable(t *testing.T) {
+	if got := release.ConciseReleaseMessage("  安装失败:\n\texit status 1\r\n  "); got != "安装失败: exit status 1" {
+		t.Fatalf("multi-line message not folded: %q", got)
+	}
+	if got := release.ConciseReleaseMessage("\n\t "); got != "节点已上报状态" {
+		t.Fatalf("blank message not replaced: %q", got)
+	}
+	long := strings.Repeat("错误", 300)
+	got := release.ConciseReleaseMessage(long)
+	if len(got) > 400 || !utf8.ValidString(got) || !strings.HasSuffix(got, "…") {
+		t.Fatalf("long message not cut cleanly: %d bytes, valid=%v", len(got), utf8.ValidString(got))
+	}
+	if !release.ValidReleaseText(release.ConciseReleaseMessage("bad\xffbyte\x00end"), 400) {
+		t.Fatal("tidied message still fails release text validation")
 	}
 }

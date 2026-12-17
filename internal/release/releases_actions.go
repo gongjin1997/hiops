@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -320,10 +321,27 @@ func releaseConflictIfMissing(err error, message string) error {
 	return err
 }
 
-func conciseReleaseMessage(message string) string {
-	message = strings.TrimSpace(message)
+// maxReleaseReportMessage is the longest progress message kept for a node report, in bytes.
+const maxReleaseReportMessage = 400
+
+// ConciseReleaseMessage turns a node's progress message into one short line: line breaks, tabs
+// and other control characters become spaces, invalid UTF-8 is dropped and the text is cut to
+// 400 bytes on a character boundary. A long or multi-line error must not stop the node from
+// reporting the result, so the message is tidied rather than rejected.
+func ConciseReleaseMessage(message string) string {
+	message = strings.ToValidUTF8(message, "")
+	message = strings.Join(strings.FieldsFunc(message, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}), " ")
 	if message == "" {
 		return "节点已上报状态"
+	}
+	if len(message) > maxReleaseReportMessage {
+		cut := maxReleaseReportMessage - len("…")
+		for cut > 0 && !utf8.RuneStart(message[cut]) {
+			cut--
+		}
+		message = message[:cut] + "…"
 	}
 	return message
 }

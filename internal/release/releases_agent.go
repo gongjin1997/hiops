@@ -354,8 +354,9 @@ func (s *Service) reportReleaseTask(w http.ResponseWriter, r *http.Request) {
 	if !httpx.Decode(w, r, &report) {
 		return
 	}
-	report.Message = conciseReleaseMessage(report.Message)
-	if len(report.LeaseToken) != 64 || !ValidReleaseText(report.Message, 400) || report.Progress < 0 || report.Progress > 100 ||
+	report.Message = ConciseReleaseMessage(report.Message)
+	report.Progress = min(max(report.Progress, 0), 100)
+	if len(report.LeaseToken) != 64 ||
 		(report.Status != "running" && report.Status != "succeeded" && report.Status != "failed" && report.Status != "cancelled") {
 		httpx.Fail(w, http.StatusBadRequest, "回报格式无效")
 		return
