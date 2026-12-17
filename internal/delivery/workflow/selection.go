@@ -33,8 +33,9 @@ func hasInvalidSelectionChars(s string) bool {
 //   - non-nil empty slice ([]string{}) or whitespace-only entries means "explicitly
 //     cleared": rejected with G05 422 VALIDATION_FAILED on field "selectedServices"
 //     to prevent silently expanding back to all services during planning.
-//   - non-empty slice: trims, rejects blank/control/invalid-UTF-8/oversized entries,
-//     and deduplicates while preserving order.
+//   - non-empty slice: trims, drops blank entries, rejects control/invalid-UTF-8/oversized
+//     entries, and deduplicates while preserving order. A list whose entries are all blank
+//     counts as explicitly cleared.
 func ValidateSelectedServices(raw []string, isUpdate bool) ([]string, error) {
 	if raw == nil {
 		return nil, nil
@@ -51,7 +52,6 @@ func ValidateSelectedServices(raw []string, isUpdate bool) ([]string, error) {
 
 	seen := make(map[string]bool, len(raw))
 	out := make([]string, 0, len(raw))
-	hasBlank := false
 	for _, item := range raw {
 		if hasInvalidSelectionChars(item) {
 			fe.Add("selectedServices", "所选服务名称包含无效字符")
@@ -59,7 +59,6 @@ func ValidateSelectedServices(raw []string, isUpdate bool) ([]string, error) {
 		}
 		name := strings.TrimSpace(item)
 		if name == "" {
-			hasBlank = true
 			continue
 		}
 		if len([]rune(name)) > maxSelectedServiceRunes {
@@ -74,10 +73,6 @@ func ValidateSelectedServices(raw []string, isUpdate bool) ([]string, error) {
 	}
 	if len(out) == 0 {
 		fe.Add("selectedServices", emptyMsg)
-		return nil, fe.Err()
-	}
-	if hasBlank {
-		fe.Add("selectedServices", "所选服务列表不能包含空白服务名称")
 		return nil, fe.Err()
 	}
 	return out, nil

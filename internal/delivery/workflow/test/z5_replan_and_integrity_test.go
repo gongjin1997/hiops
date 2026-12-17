@@ -387,7 +387,8 @@ func loginWorkflowUser(t *testing.T, h *sampleproduct.ClusterHarness, username s
 
 // TestSelectedServicesValidationContract verifies the pure selection contract (#160 e1471):
 //   - nil (omitted) preserves unspecified/default-all semantics;
-//   - non-nil empty, blank-only, partial-blank, control/NUL/UTF-8, and >256-rune entries fail with G05 field "selectedServices";
+//   - non-nil empty, blank-only, control/NUL/UTF-8, and >256-rune entries fail with G05 field "selectedServices";
+//   - blank entries beside real services are dropped;
 //   - valid entries are trimmed and deduplicated preserving order without echoing invalid values.
 func TestSelectedServicesValidationContract(t *testing.T) {
 	for _, isUpdate := range []bool{false, true} {
@@ -398,6 +399,11 @@ func TestSelectedServicesValidationContract(t *testing.T) {
 		if err != nil || !slices.Equal(got, []string{"cfg-core", "auth-svc", "order-api"}) {
 			t.Fatalf("valid normalize (isUpdate=%v) = (%v, %v)", isUpdate, got, err)
 		}
+		// Blank entries beside real services are dropped, not rejected.
+		got, err = workflow.ValidateSelectedServices([]string{"cfg-core", "   ", "", "auth-svc"}, isUpdate)
+		if err != nil || !slices.Equal(got, []string{"cfg-core", "auth-svc"}) {
+			t.Fatalf("partial-blank (isUpdate=%v) = (%v, %v), want blanks dropped", isUpdate, got, err)
+		}
 		for _, tc := range []struct {
 			name   string
 			in     []string
@@ -405,7 +411,6 @@ func TestSelectedServicesValidationContract(t *testing.T) {
 		}{
 			{"empty", []string{}, ""},
 			{"blank-only", []string{"", "   "}, ""},
-			{"partial-blank", []string{"cfg-core", "   "}, ""},
 			{"nul-byte", []string{"cfg-core\x00SECRET_160"}, "SECRET_160"},
 			{"newline", []string{"cfg-core\nSECRET_160"}, "SECRET_160"},
 			{"invalid-utf8", []string{string([]byte{0xff, 0xfe})}, ""},
@@ -484,7 +489,6 @@ func TestDeliveryProjectSelectionEmptyPartialOmittedAndPreviewPostgres(t *testin
 		{"empty-array", []string{}, ""},
 		{"explicit-null", nil, ""},
 		{"blank-only", []string{"", "   "}, ""},
-		{"partial-blank", []string{svcA, ""}, ""},
 		{"wrong-type", svcA, ""},
 		{"nul-secret", []string{svcA + "\x00SECRET_CREATE"}, "SECRET_CREATE"},
 	} {
@@ -544,7 +548,6 @@ func TestDeliveryProjectSelectionEmptyPartialOmittedAndPreviewPostgres(t *testin
 		{"patch-empty-array", map[string]any{"selectedServices": []string{}, "description": "must-not-write"}},
 		{"patch-explicit-null", map[string]any{"selectedServices": nil, "description": "must-not-write"}},
 		{"patch-blank-only", map[string]any{"selectedServices": []string{"", "  "}, "description": "must-not-write"}},
-		{"patch-partial-blank", map[string]any{"selectedServices": []string{svcA, ""}, "description": "must-not-write"}},
 		{"patch-wrong-type", map[string]any{"selectedServices": svcA}},
 	} {
 		raw := doWFRequest(t, op, http.MethodPatch, base+"/"+omittedProj.ID, tc.body, http.StatusUnprocessableEntity)
