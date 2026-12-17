@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { ConfigProvider } from "antd";
+import { msg } from "@/i18n";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import * as streamMod from "@/lib/request/stream";
@@ -176,5 +177,202 @@ describe("DEF-FE-03：发布详情终态停 SSE、续读游标、节点标识与
     await waitFor(() => expect(screen.queryByText(L.live)).toBeNull());
     expect(screen.getByRole("log").textContent).toContain("节点安装完成");
     expect(openSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("超 500 条事件的终态发布不连 SSE，仅早期有记录的节点可按需分批回看且不做无界自动回拉", async () => {
+    const EARLY_NODE = "11111111222222223333333344444444";
+    const EARLY_TASK = "55555555666666667777777788888888";
+    const allEvents = Array.from({ length: 650 }, (_, idx) => {
+      const seq = String(idx + 1);
+      const isEarly = idx < 20;
+      return {
+        seq,
+        releaseId: "rel-1",
+        projectId: "lab",
+        taskId: isEarly ? EARLY_TASK : TASK_ID,
+        nodeId: isEarly ? EARLY_NODE : NODE_ID,
+        kind: isEarly ? "task.claimed" : "task.running",
+        status: "running",
+        progress: isEarly ? 5 : 50,
+        message: isEarly ? `早期节点日志-#${seq}#` : `后期节点日志-#${seq}#`,
+        createdAt: "2026-12-17T08:00:01Z",
+      };
+    });
+    const snapshot = {
+      ...releaseData("succeeded"),
+      nodeCount: 2,
+      nodes: [
+        {
+          id: EARLY_TASK,
+          releaseId: "rel-1",
+          projectId: "lab",
+          nodeId: EARLY_NODE,
+          nodeName: "early-node-01",
+          status: "succeeded",
+          progress: 100,
+          attempt: 1,
+          updatedAt: "2026-12-17T08:00:30Z",
+        },
+        ...releaseData("succeeded").nodes,
+      ],
+      events: allEvents.slice(150), // 模拟 loadReleaseEvents 只返最近 500 条（seq 151..650）
+    };
+    const batchCalls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+      const url = new URL(input, "http://localhost");
+      if (url.pathname.endsWith("/releases/rel-1")) return Response.json(snapshot);
+      if (url.pathname.endsWith("/releases/rel-1/events")) {
+        const after = Number(url.searchParams.get("after") ?? "0");
+        batchCalls.push(`${url.searchParams.get("stream") ?? ""}:${after}`);
+        const batch = allEvents.filter((e) => Number(e.seq) > after).slice(0, 100);
+        const next = batch.length ? batch[batch.length - 1]!.seq : String(after);
+        return Response.json({ items: batch, next, latest: "650", hasMore: Number(next) < 650 });
+      }
+      return Response.json({ items: [] });
+    }));
+    const openSpy = vi.spyOn(streamMod, "openStream").mockImplementation(() => () => {});
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(authKeys.me, {
+      user: { id: "u1", name: "管理员", username: "admin", isAdmin: true, subjectType: "user" },
+      platformPermissions: PERMS,
+      envPermissions: PERMS,
+      security: { mustChangePassword: false, passwordExpired: false, passwordExpiringSoon: false, passwordExpiresInDays: 90, mfaEnabled: false, mfaEnrollmentRequired: false },
+    });
+    client.setQueryData(envKeys.list, [{ id: "lab", appId: "app-lab", name: "实施验证", class: "staging", role: "admin", defaultTarget: "east", legacyDelivery: false, selected: true }]);
+    client.setQueryData(authKeys.navigation("lab"), { environmentId: "lab", items: [], platformPermissions: PERMS, envPermissions: PERMS, permissions: PERMS });
+    const router = createMemoryRouter([{ path: "/console/env/:env/release/releases/:id", element: <ReleaseDetailPage /> }], {
+      initialEntries: ["/console/env/lab/release/releases/rel-1"],
+    });
+    render(
+      <ConfigProvider theme={{ token: { motion: false } }}>
+        <QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>
+      </ConfigProvider>,
+    );
+
+    expect(await screen.findByText("订单服务回滚")).toBeTruthy();
+    // 终态不连 SSE，也不自动回拉 /events
+    expect(openSpy).not.toHaveBeenCalled();
+    expect(batchCalls).toEqual([]);
+
+    // 切到仅早期有记录的节点，空态提示快照 500 上限并提供按需加载入口
+    fireEvent.click(screen.getByRole("button", { name: "early-node-01" }));
+    expect(await screen.findByText(L.earlierHint)).toBeTruthy();
+
+    // 显式点击一次，只发 1 批（after=0，100 条），不自动继续翻页
+    const loadBtns = screen.getAllByRole("button", { name: L.loadEarlier });
+    fireEvent.click(loadBtns[0]!);
+    await waitFor(() => expect(batchCalls).toEqual([":0"]));
+    expect(await screen.findByRole("log")).toBeTruthy();
+    expect(screen.getByRole("log").textContent).toContain("早期节点日志-#1#");
+    expect(screen.getByRole("log").textContent).toContain("早期节点日志-#20#");
+
+    // 仍有 101..150 缺口，按钮切为“继续加载早期事件”；点击第二次桥接至 151 后结束回看
+    fireEvent.click(screen.getByRole("button", { name: "全部事件" }));
+    fireEvent.click(screen.getByRole("button", { name: L.loadMoreEarlier }));
+    await waitFor(() => expect(batchCalls).toEqual([":0", ":100"]));
+    expect(await screen.findByText(L.earlierLoaded)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: L.loadMoreEarlier })).toBeNull();
+    // LogViewer 按可视窗口虚拟渲染，通过内置日志搜索逐段核对早期(1)、缺口中段(150)与快照末尾(650)均已无重合并（唯一命中 1 / 1）
+    const search = screen.getByRole("textbox", { name: msg.common.logSearch });
+    for (const needle of ["早期节点日志-#1#", "后期节点日志-#150#", "后期节点日志-#650#"]) {
+      fireEvent.change(search, { target: { value: needle } });
+      expect(await screen.findByText("1 / 1")).toBeTruthy();
+      if (needle === "早期节点日志-#1#") {
+        expect(screen.getByRole("log").textContent).toContain("早期节点日志-#1#");
+      }
+    }
+    expect(openSpy).not.toHaveBeenCalled();
+  });
+
+  it("超 500 条事件的进行中发布：断线重开保住实时游标，按需回看互不串号，403 失权时清理已加载早期事件", async () => {
+    const allEvents = Array.from({ length: 650 }, (_, idx) => {
+      const seq = String(idx + 1);
+      return {
+        seq,
+        releaseId: "rel-1",
+        projectId: "lab",
+        taskId: TASK_ID,
+        nodeId: NODE_ID,
+        kind: "task.running",
+        status: "running",
+        progress: 50,
+        message: `运行事件-${seq}`,
+        createdAt: "2026-12-17T08:00:01Z",
+      };
+    });
+    const snapshot = { ...releaseData("running"), events: allEvents.slice(150) };
+    let revokeSecondBatch = false;
+    vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+      const url = new URL(input, "http://localhost");
+      if (url.pathname.endsWith("/releases/rel-1")) return Response.json(snapshot);
+      if (url.pathname.endsWith("/releases/rel-1/events")) {
+        if (revokeSecondBatch) return Response.json({ error: { message: "forbidden" } }, { status: 403 });
+        const after = Number(url.searchParams.get("after") ?? "0");
+        const batch = allEvents.filter((e) => Number(e.seq) > after).slice(0, 100);
+        const next = batch.length ? batch[batch.length - 1]!.seq : String(after);
+        return Response.json({ items: batch, next, latest: "650", hasMore: Number(next) < 650 });
+      }
+      return Response.json({ items: [] });
+    }));
+    const openCalls: Array<{ query?: Record<string, unknown>; opts: Parameters<typeof streamMod.openStream>[1] }> = [];
+    vi.spyOn(streamMod, "openStream").mockImplementation((_path, opts) => {
+      openCalls.push({ query: opts.query as Record<string, unknown>, opts });
+      return () => {};
+    });
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(authKeys.me, {
+      user: { id: "u1", name: "管理员", username: "admin", isAdmin: true, subjectType: "user" },
+      platformPermissions: PERMS,
+      envPermissions: PERMS,
+      security: { mustChangePassword: false, passwordExpired: false, passwordExpiringSoon: false, passwordExpiresInDays: 90, mfaEnabled: false, mfaEnrollmentRequired: false },
+    });
+    client.setQueryData(envKeys.list, [{ id: "lab", appId: "app-lab", name: "实施验证", class: "staging", role: "admin", defaultTarget: "east", legacyDelivery: false, selected: true }]);
+    client.setQueryData(authKeys.navigation("lab"), { environmentId: "lab", items: [], platformPermissions: PERMS, envPermissions: PERMS, permissions: PERMS });
+    const router = createMemoryRouter([{ path: "/console/env/:env/release/releases/:id", element: <ReleaseDetailPage /> }], {
+      initialEntries: ["/console/env/lab/release/releases/rel-1"],
+    });
+    render(
+      <ConfigProvider theme={{ token: { motion: false } }}>
+        <QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>
+      </ConfigProvider>,
+    );
+
+    expect(await screen.findByText("订单服务回滚")).toBeTruthy();
+    await waitFor(() => expect(openCalls).toHaveLength(1));
+    expect(openCalls[0]?.query).toEqual({ stream: 1, after: "650" });
+
+    // 收到 651 后模拟切后台/回前台断线重开，游标必须保持在 651
+    act(() => {
+      openCalls[0]?.opts.onOpen?.();
+      openCalls[0]?.opts.onEvent?.({
+        type: "progress",
+        id: "651",
+        data: { seq: "651", releaseId: "rel-1", projectId: "lab", taskId: TASK_ID, nodeId: NODE_ID, kind: "task.running", status: "running", progress: 80, message: "实时事件-651", createdAt: "2026-12-17T08:02:00Z" },
+      });
+    });
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await waitFor(() => expect(openCalls).toHaveLength(2));
+    expect(openCalls[1]?.query).toEqual({ stream: 1, after: "651" });
+
+    // 按需加载第一批早期事件，不重置 SSE 游标，早/中/实时三段合并展示
+    fireEvent.click(screen.getByRole("button", { name: L.loadEarlier }));
+    expect(await screen.findByRole("button", { name: L.loadMoreEarlier })).toBeTruthy();
+    expect(screen.getByRole("log").textContent).toContain("实时事件-651");
+    const search = screen.getByRole("textbox", { name: msg.common.logSearch });
+    fireEvent.change(search, { target: { value: "运行事件-1" } });
+    await waitFor(() => expect(screen.getByRole("log").textContent).toContain("运行事件-1"));
+    expect(openCalls).toHaveLength(2);
+
+    // 下一批回看遭遇 403 失权：立即切失权错误态并清空早期事件展示
+    revokeSecondBatch = true;
+    fireEvent.click(screen.getByRole("button", { name: L.loadMoreEarlier }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(L.denied);
+    expect(screen.queryByRole("log")).toBeNull();
+    expect(document.body.textContent).not.toContain("运行事件-1");
   });
 });

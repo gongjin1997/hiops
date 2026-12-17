@@ -1,5 +1,5 @@
 // 发布详情（docs/design/页面设计.md 7.12，P7）：展示目标节点进度与不确定回执提示、实时事件日志，支持终止、重试与回滚。
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { Button, Select, Skeleton, Tag, Flex } from "antd";
 import { msg } from "@/i18n";
@@ -14,12 +14,12 @@ import { releaseAction, releaseKeys } from "../api";
 import { releaseEventsToLogLines } from "../util";
 import { useAccess, type Access } from "../catalog/access";
 import { useDetail } from "../records/read";
-import { latestSeq, merge, useProgress } from "../records/events";
+import { latestSeq, merge, useEarlierEvents, useProgress } from "../records/events";
 import L from "../catalog/messages.json";
 import { NodeProgress, TaskCard } from "../nodeSelection/Progress";
 import { eventsFor, nodeName } from "../nodeSelection/tasks";
 import s from "../release.module.css";
-import { ConfirmProvider, CopyText, EmptyState, ErrorState, ForbiddenState, Mono, ObjectSummary, Panel, SectionTitle, SegmentBar, SplitPanel, StatusBadge, Time, useConfirm } from "@/foundation";
+import { ConfirmProvider, CopyText, EmptyState, ErrorState, ForbiddenState, Hint, Mono, Notice, ObjectSummary, Panel, SectionTitle, SegmentBar, SplitPanel, StatusBadge, Time, useConfirm } from "@/foundation";
 
 const R = msg.release.releases;
 const D = R.detailPage;
@@ -47,8 +47,14 @@ function Detail({ access, id }: { access: Access; id: string }) {
   const query = useDetail(access, id);
   const rel = query.data;
   const live = query.isSuccess && !!rel && !isTerminal("release", rel.status);
-  const snapshotAfter = useMemo(() => latestSeq(rel?.events ?? []), [rel?.events]);
+  const snapshotEvents = useMemo(() => rel?.events ?? [], [rel?.events]);
+  const snapshotAfter = useMemo(() => latestSeq(snapshotEvents), [snapshotEvents]);
   const stream = useProgress(access, id, live, snapshotAfter);
+  const earlier = useEarlierEvents(access, id, snapshotEvents);
+  const clearEarlier = earlier.clear;
+  useEffect(() => {
+    if (stream.status === L.denied) clearEarlier();
+  }, [stream.status, clearEarlier]);
   const [node, setNode] = useState("");
   usePageCrumbs([rel && { label: rel.name }]);
 
@@ -76,9 +82,9 @@ function Detail({ access, id }: { access: Access; id: string }) {
   const nodeNameMap = useMemo(() => new Map(nodes.map((n) => [n.nodeId, nodeName(n)])), [nodes]);
   const active = nodes.find(row => row.id === node);
   const logLines = useMemo(() => {
-    const events = merge(rel?.events ?? [], stream.items);
+    const events = merge(earlier.items, snapshotEvents, stream.items);
     return releaseEventsToLogLines(active ? eventsFor(events, active) : node ? [] : events, nodeNameMap);
-  }, [rel?.events, stream.items, node, active, nodeNameMap]);
+  }, [earlier.items, snapshotEvents, stream.items, node, active, nodeNameMap]);
 
   if (query.isLoading) {
     return (
@@ -94,9 +100,15 @@ function Detail({ access, id }: { access: Access; id: string }) {
     return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
   }
 
-  if (stream.status === L.denied || stream.status === L.streamError) {
-    return <ErrorState title={stream.status} error={new Error(stream.status)} onRetry={() => {
-      void query.refetch().then(result => { if (result.isSuccess) stream.retry(); });
+  if (earlier.error === "denied" || stream.status === L.denied || stream.status === L.streamError) {
+    const title = earlier.error === "denied" ? L.denied : stream.status;
+    return <ErrorState title={title} error={new Error(title)} onRetry={() => {
+      void query.refetch().then(result => {
+        if (result.isSuccess) {
+          earlier.clear();
+          stream.retry(latestSeq(result.data?.events ?? []));
+        }
+      });
     }} />;
   }
 
@@ -208,14 +220,42 @@ function Detail({ access, id }: { access: Access; id: string }) {
             <SectionTitle>{D.logsTitle}</SectionTitle>
             <Flex gap={8} wrap align="center">
               {stream.status}
+              {earlier.canLoad && (
+                <Button size="small" loading={earlier.loading} onClick={() => void earlier.load()}>
+                  {earlier.loaded > 0 ? L.loadMoreEarlier : L.loadEarlier}
+                </Button>
+              )}
+              {earlier.complete && <Hint>{L.earlierLoaded}</Hint>}
               <Select aria-label={L.eventSource} value={node} onChange={setNode}
                 options={[{ label: L.allNodes, value: "" }, ...nodes.map(n => ({ value: n.id, label: nodeName(n) }))]} />
             </Flex>
           </Flex>
+          {earlier.error === "error" && (
+            <Notice type="error" action={<Button size="small" type="link" onClick={() => void earlier.load()}>{L.retry}</Button>}>
+              {L.earlierError}
+            </Notice>
+          )}
           {logLines.length === 0 ? (
-            <EmptyState title={D.noEvents} />
+            <EmptyState
+              title={D.noEvents}
+              description={earlier.canLoad ? L.earlierHint : undefined}
+              action={earlier.canLoad ? (
+                <Button size="small" loading={earlier.loading} onClick={() => void earlier.load()}>
+                  {earlier.loaded > 0 ? L.loadMoreEarlier : L.loadEarlier}
+                </Button>
+              ) : undefined}
+            />
           ) : (
-            <LogViewer key={node} lines={logLines} running={running} filename={`release-${rel.id}.log`} ariaLabel={D.logsTitle} />
+            <LogViewer
+              key={node}
+              lines={logLines}
+              running={running}
+              hasEarlier={earlier.canLoad}
+              onLoadEarlier={() => void earlier.load()}
+              loadingEarlier={earlier.loading}
+              filename={`release-${rel.id}.log`}
+              ariaLabel={D.logsTitle}
+            />
           )}
         </div>
       </Panel>

@@ -1,11 +1,15 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { envApi } from "@/lib/env";
 import { openStream } from "@/lib/request/stream";
-import { enc } from "@/lib/request/client";
+import { api, enc } from "@/lib/request/client";
+import { isApiError } from "@/lib/request/errors";
 import type { ReleaseEvent } from "../api";
 import type { Access } from "../catalog/access";
 import { belongs } from "../catalog/data";
 import L from "../catalog/messages.json";
+
+/** 服务端 GET /releases/{id} 的 loadReleaseEvents 快照上限（internal/release/releases.go）。 */
+export const SNAPSHOT_EVENT_LIMIT = 500;
 
 const sequence = (seq: string) => typeof seq === "string" && /^[1-9]\d{0,18}$/.test(seq);
 const compare = (a: string, b: string) => a.length - b.length || (a === b ? 0 : a < b ? -1 : 1);
@@ -26,10 +30,154 @@ export function latestSeq(events: ReleaseEvent[]): string {
   return max;
 }
 
-export function merge(snapshot: ReleaseEvent[], stream: ReleaseEvent[]) {
+export function earliestSeq(events: ReleaseEvent[]): string {
+  let min = "";
+  for (const event of events) {
+    if (sequence(event.seq) && (!min || compare(event.seq, min) < 0)) min = event.seq;
+  }
+  return min || "0";
+}
+
+export function merge(...groups: ReleaseEvent[][]) {
   const unique = new Map<string, ReleaseEvent>();
-  for (const event of [...snapshot, ...stream]) if (sequence(event.seq)) unique.set(event.seq, event);
+  for (const group of groups) {
+    for (const event of group) if (sequence(event.seq)) unique.set(event.seq, event);
+  }
   return [...unique.values()].sort((a, b) => compare(a.seq, b.seq));
+}
+
+interface EventBatchResponse {
+  items?: unknown;
+  next?: unknown;
+  latest?: unknown;
+  hasMore?: unknown;
+}
+
+export function parseEventBatch(data: unknown, after: string, env: string, id: string) {
+  const raw = data as EventBatchResponse | null | undefined;
+  if (!raw || typeof raw !== "object" || !Array.isArray(raw.items) || typeof raw.hasMore !== "boolean") {
+    throw new Error(L.streamError);
+  }
+  if (raw.next !== "0" && (typeof raw.next !== "string" || !sequence(raw.next))) {
+    throw new Error(L.streamError);
+  }
+  const items: ReleaseEvent[] = [];
+  let prev = after;
+  for (const entry of raw.items) {
+    const candidate = entry as { seq?: unknown };
+    const seq = typeof candidate?.seq === "string" ? candidate.seq : "";
+    const item = progress(entry, seq, env, id);
+    if (prev !== "0" && compare(item.seq, prev) <= 0) throw new Error(L.streamError);
+    prev = item.seq;
+    items.push(item);
+  }
+  const expectedNext = items.length > 0 ? items[items.length - 1]!.seq : after;
+  if (raw.next !== expectedNext || (items.length === 0 && raw.hasMore)) {
+    throw new Error(L.streamError);
+  }
+  return { items, next: raw.next, hasMore: raw.hasMore };
+}
+
+/**
+ * 按需有界回看早期发布事件：复用原非流式 GET /releases/{id}/events?after= 接口（每次最多 100 条），
+ * 仅在快照命中 500 条上限且尚未与快照最早 seq 衔接时由用户显式触发，不做无界自动回拉。
+ */
+export function useEarlierEvents(s: Access, id: string, snapshotEvents: ReleaseEvent[]) {
+  const [items, setItems] = useState<ReleaseEvent[]>([]);
+  const [cursor, setCursor] = useState("0");
+  const [exhausted, setExhausted] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<"" | "denied" | "error">("");
+  const ctrlRef = useRef<AbortController | null>(null);
+  const cursorRef = useRef("0");
+  const loadingRef = useRef(false);
+
+  const earliest = earliestSeq(snapshotEvents);
+  const maybeTruncated = snapshotEvents.length >= SNAPSHOT_EVENT_LIMIT && sequence(earliest);
+  const bridged = sequence(cursor) && sequence(earliest) && compare(cursor, earliest) >= 0;
+  const canLoad = maybeTruncated && !exhausted && !bridged;
+  const complete = maybeTruncated && (exhausted || bridged);
+
+  useEffect(() => {
+    return () => {
+      ctrlRef.current?.abort();
+      ctrlRef.current = null;
+      loadingRef.current = false;
+    };
+  }, [s, id]);
+
+  const clear = useCallback(() => {
+    ctrlRef.current?.abort();
+    ctrlRef.current = null;
+    loadingRef.current = false;
+    cursorRef.current = "0";
+    setItems([]);
+    setCursor("0");
+    setExhausted(false);
+    setLoading(false);
+    setError("");
+  }, []);
+
+  const load = useCallback(async () => {
+    if (loadingRef.current || !canLoad) return;
+    if (!s.current()) {
+      ctrlRef.current?.abort();
+      setItems([]);
+      setError("denied");
+      return;
+    }
+    ctrlRef.current?.abort();
+    const ctrl = new AbortController();
+    ctrlRef.current = ctrl;
+    loadingRef.current = true;
+    setLoading(true);
+    setError("");
+    const after = cursorRef.current;
+    try {
+      const res = await api.get<EventBatchResponse>(envApi(s.env, "/releases/" + enc(id) + "/events"), {
+        query: { after },
+        signal: ctrl.signal,
+        expectedStatus: 200,
+      });
+      if (ctrl.signal.aborted) return;
+      if (!s.current()) {
+        setItems([]);
+        setError("denied");
+        return;
+      }
+      const batch = parseEventBatch(res, after, s.env, id);
+      cursorRef.current = batch.next;
+      setCursor(batch.next);
+      if (batch.items.length > 0) setItems((prev) => merge(prev, batch.items));
+      if (!batch.hasMore || batch.items.length === 0) setExhausted(true);
+    } catch (err) {
+      if (ctrl.signal.aborted) return;
+      if (!s.current() || (isApiError(err) && [401, 403, 404].includes(err.status))) {
+        setItems([]);
+        setError("denied");
+      } else {
+        setError("error");
+      }
+    } finally {
+      if (ctrlRef.current === ctrl) {
+        ctrlRef.current = null;
+        loadingRef.current = false;
+        setLoading(false);
+      }
+    }
+  }, [s, id, canLoad]);
+
+  return {
+    items,
+    loaded: items.length,
+    loading,
+    error,
+    canLoad,
+    complete,
+    maybeTruncated,
+    load,
+    clear,
+  };
 }
 
 export function useProgress(s: Access, id: string, enabled: boolean, initialAfter = "0") {
@@ -107,8 +255,9 @@ export function useProgress(s: Access, id: string, enabled: boolean, initialAfte
   return {
     status,
     items,
-    retry: () => {
-      afterRef.current = sequence(initialAfter) ? initialAfter : "0";
+    retry: (nextAfter?: string) => {
+      const seed = nextAfter ?? initialAfter;
+      afterRef.current = sequence(seed) ? seed : "0";
       setStatus("");
       setItems([]);
       setAttempt(value => value + 1);
