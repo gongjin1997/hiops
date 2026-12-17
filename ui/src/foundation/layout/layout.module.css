@@ -4,6 +4,9 @@
 .plain { border-radius: 0; box-shadow: none; }
 .fill { flex: 1 1 0; min-height: 240px; display: flex; flex-direction: column; }
 .auto { flex: none; }
+/* fit：按内容高度；放不下时先收它（填满的卡片 flex-basis 是 0、不收），卡片体滚动。至少留卡片头加一行 */
+.fit { flex: 0 1 auto; min-height: 112px; display: flex; flex-direction: column; }
+.fit > .body { flex: 0 1 auto; min-height: 0; overflow: auto; }
 .side { flex: none; width: 320px; }
 .wide { flex: none; width: 480px; }
 .head { flex: none; }
@@ -36,13 +39,13 @@
 @media (max-width: 991px) {
   .row { flex-direction: column; flex: none; }
   .row > .column, .row > .panel { flex: none; width: auto; }
-  .column > .panel:last-child { flex: none; }
+  .column > .panel:last-child, .fit { flex: none; }
 }
 
 /* 视口太矮时（小于 600）取消填充，内容区整体滚动，卡片按内容高度显示 */
 @media (max-height: 599px) {
-  .fill, .row { flex: none; }
-  .fill > .body { overflow: visible; }
+  .fill, .fit, .row { flex: none; }
+  .fill > .body, .fit > .body { overflow: visible; }
 }
 
 /* 页签计数：浅底圆角数字，不用徽标（徽标会把数字拆开滚动，0 也不显示） */

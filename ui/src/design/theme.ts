@@ -137,6 +137,8 @@ export const theme: ThemeConfig = {
       headerBg: t["color-bg-container"],
       headerColor: t["color-text-tertiary"],
       headerSplitColor: "transparent",
+      // 表头不画圆角：表格总是放在卡片、抽屉里，再有一个圆角就像又套了一层框
+      headerBorderRadius: 0,
       borderColor: t["color-split"],
       rowHoverBg: t["color-fill-1"],
       rowSelectedBg: t["color-fill-selected"],
@@ -234,6 +236,15 @@ export const theme: ThemeConfig = {
     Tooltip: { maxWidth: 320 },
     Dropdown: { paddingBlock: 6 },
     Tree: { nodeSelectedBg: t["color-fill-selected"], nodeHoverBg: t["color-fill-2"], titleHeight: 32 },
-    Alert: { withDescriptionPadding: "8px 12px", defaultPadding: "8px 12px" },
+    // 提示条只用状态色浅底，不画边框、圆角 8（比卡片小一档）：放在卡片里不像又套了一层框（DESIGN.md 5.12、D39）
+    Alert: {
+      withDescriptionPadding: "8px 12px",
+      defaultPadding: "8px 12px",
+      borderRadiusLG: px(t["radius"]),
+      colorInfoBorder: t["color-info-bg"],
+      colorSuccessBorder: t["color-success-bg"],
+      colorWarningBorder: t["color-warning-bg"],
+      colorErrorBorder: t["color-error-bg"],
+    },
   },
 };

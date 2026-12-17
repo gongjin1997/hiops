@@ -8,6 +8,7 @@ import { envKeys } from "@/lib/env";
 import { evidence, summarize, type HomeHost, type HomeIncident } from "@/lib/overview/health";
 import { inProgress, readProjects } from "@/lib/overview/projects";
 import { HomePage } from "../pages/HomePage";
+import { Component } from "../routes";
 
 const host = (id: string, online: boolean): HomeHost => ({
   id, hostName: id, address: "192.0.2.1", lifecycleStatus: "active", channelType: "agent", goNodeId: id, goNodeOnline: online,
@@ -119,4 +120,28 @@ it.each(["权限", "环境", "身份", "错属"])("切换%s中断请求，迟回
   expect(screen.queryByText("late")).toBeNull();
   expect(screen.queryByRole("gridcell", { name: /late/ })).toBeNull();
   expect(requests.some(url => url.includes("cursor="))).toBe(false);
+});
+
+it("运维总览直接是统计卡和两列卡片：没有视图页签，平台管理员也不读跨环境指标（页面设计 7.2）", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  client.setQueryData(authKeys.me, { user: { id: "u", subjectType: "user" } });
+  client.setQueryData(authKeys.bootstrap, { site: { timezone: "Asia/Shanghai" } });
+  client.setQueryData(envKeys.list, [{ id: "a", name: "甲区" }]);
+  client.setQueryData(authKeys.navigation("a"), {
+    environmentId: "a", permissions: ["observe.metric:read", "delivery.project:read", "cmdb.asset:read"],
+    platformPermissions: ["system.environment:read"],
+  });
+  const requests: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    requests.push(url);
+    return Response.json(url.includes("/hosts") ? { items: [], total: 0 } : url.endsWith("/incidents") ? [] : { items: [] });
+  }));
+  const router = createMemoryRouter([{ path: "/console/env/:env/home/*", element: <Component /> }], { initialEntries: ["/console/env/a/home"] });
+  render(<ConfigProvider theme={{ token: { motion: false } }}><App><QueryClientProvider client={client}>
+    <RouterProvider router={router} />
+  </QueryClientProvider></App></ConfigProvider>);
+  expect(await screen.findByText("进行中的工程")).toBeTruthy();
+  for (const name of ["运行概况", "本环境版本分布", "跨环境版本分布"]) expect(screen.queryByRole("tab", { name })).toBeNull();
+  await waitFor(() => expect(requests.length).toBeGreaterThan(0));
+  expect(requests.some((url) => url.includes("/system/metrics/business"))).toBe(false);
 });

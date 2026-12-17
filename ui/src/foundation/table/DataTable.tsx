@@ -122,11 +122,15 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   const visible = resolved.visible;
   const firstFixed = visible.length > 0 && !isActionColumn(visible[0]);
 
+  // 填满卡片的表格首末列外侧内边距是 24（单元格默认 12，见 overrides.css），这两列的宽度补上多出的 12，内容宽度不变
+  const edge = inset ? 0 : 12;
   const antColumns = useMemo(
     () =>
       visible.map((c, i) => {
         const { sortKey, hideable: _h, defaultHidden: _d, label: _l, ...rest } = c;
         const col: ColumnType<T> = { ...rest, key: c.key, title: c.title };
+        const outer = (i === 0 && !selectable && !expandable) || i === visible.length - 1;
+        if (edge && outer && typeof col.width === "number") col.width += edge;
         // 单行显示，放不下用省略号；操作列不省略
         if (col.ellipsis === undefined && !isActionColumn(c)) col.ellipsis = true;
         // 列多到放不下时整表横向滚动：首列（对象名称）钉在左边，操作列钉在右边
@@ -143,9 +147,9 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
         if (showSkeleton && firstLoad) col.render = () => <span className={s.skeleton} style={{ width: `${40 + ((c.key.length * 13) % 45)}%` }} />;
         return col;
       }),
-    [visible, sort, onSortChange, showSkeleton, firstLoad],
+    [visible, sort, onSortChange, showSkeleton, firstLoad, edge, selectable, expandable],
   );
-  const scrollX = totalWidth(visible, (selectable ? 48 : 0) + (expandable ? 48 : 0));
+  const scrollX = totalWidth(antColumns, (selectable ? 48 : 0) + (expandable ? 48 : 0));
 
   // 空、筛选无结果、出错、无权限：表头照常显示，状态在表体中央
   let emptyNode: ReactNode = null;

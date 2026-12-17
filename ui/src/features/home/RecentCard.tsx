@@ -8,7 +8,6 @@ import { envHref, useCurrentEnvironment } from "@/lib/env";
 import { isApiError } from "@/lib/request/errors";
 import { useRecentDeployments } from "./recentDeployments";
 import M from "./deploymentMessages.json";
-import s from "./home.module.css";
 import { DataTable, ForbiddenState, NameLink, Panel, RefreshButton, StatusDot, Time, TIME_WIDTH, UpdatedAt } from "@/foundation";
 
 const P = msg.home.projects;
@@ -23,7 +22,7 @@ export function RecentCard(props: Props) {
   const all = canDelivery && (
     <>
     {props.refresh}
-    <Link to={envHref(env, "delivery/projects")} className={s.link}>
+    <Link to={envHref(env, "delivery/projects")} className="hi-link">
       {P.viewAll}
     </Link>
     </>
@@ -57,7 +56,7 @@ function WithDeployments({ env, actor, canDelivery, children, all }: Props & { a
           </Tooltip>
           {!query.error && <UpdatedAt at={query.dataUpdatedAt} />}
           <RefreshButton onRefresh={() => void query.refetch()} refreshing={query.isFetching} />
-          <Link to={envHref(env, "apps/stacks")} className={s.link}>
+          <Link to={envHref(env, "apps/stacks")} className="hi-link">
             {M.list}
           </Link>
         </>

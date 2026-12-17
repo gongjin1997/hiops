@@ -5,6 +5,7 @@ import { Alert, Typography } from "antd";
 import { CircleAlert, CircleCheck, Info, TriangleAlert } from "lucide-react";
 import { msg } from "@/i18n";
 import { readPref, writePref } from "@/lib/prefs";
+import { SmallSize } from "../layout/SmallSize";
 import { renderErrorText } from "./RequestError";
 
 export type NoticeType = "info" | "success" | "warning" | "error";
@@ -21,7 +22,7 @@ export interface NoticeProps {
   /** 加粗的引导语，和正文在同一行 */
   title?: ReactNode;
   children?: ReactNode;
-  /** 右侧的操作：链接按钮或小号按钮 */
+  /** 右侧的操作：链接按钮或按钮（自动是小号，5.1） */
   action?: ReactNode;
   /** 可关闭的提示（仅 info、success）：关闭后按这个键记住，不再显示 */
   dismissKey?: string;
@@ -47,7 +48,7 @@ export function Notice({ type = "info", title, children, action, dismissKey }: N
           </>
         ) : body
       }
-      action={action}
+      action={action && <SmallSize>{action}</SmallSize>}
       closable={closable ? { "aria-label": msg.common.close, onClose: () => { writePref(`notice.${dismissKey}`, true); setHidden(true); } } : false}
     />
   );

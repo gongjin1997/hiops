@@ -113,7 +113,7 @@ export const common = {
   selectedAnnounce: (n: string, unit = "条") => `已选 ${n} ${unit}，可以批量操作`,
   selectAllOf: (n: string) => `选择全部 ${n} 条`,
   clearSelection: "取消选择",
-  stageOf: (n: number, total: number, label: string) => `第 ${n} 阶段，共 ${total} 阶段：${label}`,
+  stageOf: (n: number, total: number, stage?: string) => `第 ${n} 阶段，共 ${total} 阶段${stage ? "：" + stage : ""}`,
   listSep: "、",
   codePlaceholder: "在此输入脚本内容",
   logSearch: "查找日志",

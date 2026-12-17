@@ -3,7 +3,7 @@ import { lazy, Suspense, useMemo, useState } from "react";
 import { Segmented, Skeleton, Tag } from "antd";
 import { msg } from "@/i18n";
 import { TimeSeries } from "@/components/Chart/TimeSeries";
-import { activateSpace, executionTrend, failedTile, useExecutionOverview } from "@/lib/executions/overview";
+import { executionTrend, failedTile, useExecutionOverview } from "@/lib/executions/overview";
 import { usePermissions } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { formatNumber, formatTime } from "@/lib/format";
@@ -119,14 +119,12 @@ export function MetricsPage() {
           sub={ov ? K.onlineSub(ov.artifacts, ov.configs) : msg.common.empty}
           to={envHref(env, "assets/hosts")}
         />
-        <div className={s.failure} onKeyDown={activateSpace}>
-          <StatTile
-            {...failedTile(env, trend, canRead)}
-            sub={trend.delta !== undefined
-              ? <Trend bad={trend.delta > 0}>{msg.home.stats.failedCompare(trend.delta)}</Trend>
-              : msg.common.empty}
-          />
-        </div>
+        <StatTile
+          {...failedTile(env, trend, canRead)}
+          sub={trend.delta !== undefined
+            ? <Trend bad={trend.delta > 0}>{msg.home.stats.failedCompare(trend.delta)}</Trend>
+            : msg.common.empty}
+        />
         <StatTile
           label={K.statQueue}
           value={bm ? formatNumber(queueTotal) : msg.common.empty}

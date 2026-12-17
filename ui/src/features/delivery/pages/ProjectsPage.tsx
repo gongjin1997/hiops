@@ -98,8 +98,7 @@ export function ProjectsPage({ tab = "projects" }: { tab?: "projects" | "ledger"
       width: 210,
       render: (_, r) => {
         const prog = projectStageProgress(r.stageCount, r.status, r.currentStep, r.stepTree);
-        const stepLabel = r.status === "accepted" ? L.stageDone : D.status[r.status] ?? r.currentStep;
-        return <StageBar total={prog.total} done={prog.done} failed={prog.failed} allOk={prog.allOk} label={stepLabel} />;
+        return <StageBar total={prog.total} done={prog.done} failed={prog.failed} allOk={prog.allOk} />;
       },
     },
     {

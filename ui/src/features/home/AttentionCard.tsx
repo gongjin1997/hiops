@@ -150,16 +150,16 @@ export function AttentionCard({ model: m }: { model: Model }) {
 
   const list = (all: boolean) => (
     <>
-      {m.error ? <Notice type="error" action={<Button size="small" onClick={() => void m.refresh()}>{msg.common.retry}</Button>}>{H.loadError}</Notice>
+      {m.error ? <Notice type="error" action={<Button onClick={() => void m.refresh()}>{msg.common.retry}</Button>}>{H.loadError}</Notice>
         : notice && <Notice type="warning">{notice}</Notice>}
       {m.loading ? <Skeleton active paragraph={{ rows: 2 }} /> :
-        !m.rows.length && !m.error && !m.hasMore ? <EmptyState title={H.emptyTitle} description={H.emptyDesc} /> :
+        // 卡片里只写一行（没有图标）：没有待办时把高度让给下面的“最近的工程”
+        !m.rows.length && !m.error && !m.hasMore ? <EmptyState compact={!all} title={H.emptyTitle} description={H.emptyDesc} /> :
         <List
           dataSource={m.rows.slice(0, all ? undefined : 5)}
           rowKey="key"
           renderItem={(row) => (
             <List.Item
-              className={all ? undefined : s.attentionItem}
               actions={(row.to || row.check) ? [<Button key="open" size="small" loading={pending === row.key} disabled={!!pending && pending !== row.key}
                 onClick={() => void open(row)}>{m.mine ? H.handle : H.view}</Button>] : undefined}
             >
@@ -182,16 +182,14 @@ export function AttentionCard({ model: m }: { model: Model }) {
 
   return <>
     <Panel
-      height="auto"
-      padding="none"
-      className={s.attention}
+      height="fit"
       aria-label={m.title}
       title={m.title}
       subtitle={m.available ? H.all(m.total) : msg.common.empty}
       extra={<><RefreshButton refreshing={m.fetching} onRefresh={() => { setNotice(""); void m.refresh(); }} />
-        <Link to={m.all} className={s.link}>{H.viewAll}</Link></>}
+        <Link to={m.all} className="hi-link">{H.viewAll}</Link></>}
     >
-      <div className={s.listWrap}>{list(false)}</div>
+      {list(false)}
     </Panel>
     {showAll && <FormDrawer open readOnly title={m.available ? `${m.title} · ${H.all(m.total)}` : m.title} onClose={close} onSubmit={close}
       extraFooter={m.hasMore && !m.error && <Button loading={m.fetching} onClick={m.more}>{H.more}</Button>}>

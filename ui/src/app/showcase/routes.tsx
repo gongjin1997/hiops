@@ -324,11 +324,11 @@ export function Component() {
           </StatRow>
           <div className={s.grid2}>
             <div className={s.block}>
-              <StageBar total={4} done={2} label={T.stage} />
+              <StageBar total={4} done={2} stage={T.stage} />
               <div className={s.gap8} />
-              <StageBar total={4} done={1} failed label={T.stage} />
+              <StageBar total={4} done={1} failed />
               <div className={s.gap8} />
-              <StageBar total={4} done={4} allOk label={msg.status.project.accepted} />
+              <StageBar total={4} done={4} allOk />
             </div>
             <div className={s.block}>
               <SegmentBar parts={[

@@ -3,6 +3,7 @@
 import type { ReactNode, Ref } from "react";
 import { useNavigate } from "react-router";
 import { Card, Flex, Splitter, Tabs, Typography } from "antd";
+import { SmallSize } from "./SmallSize";
 import s from "./layout.module.css";
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ") || undefined;
@@ -22,7 +23,7 @@ export interface PanelProps {
   title?: ReactNode;
   /** 标题后的补充说明（辅助色、小一号） */
   subtitle?: ReactNode;
-  /** 卡片头右侧：链接或按钮 */
+  /** 卡片头右侧：链接或按钮（自动是小号，5.1） */
   extra?: ReactNode;
   /** 卡片头的页签（组件库 Card 的 tabList）。页签写了 to 而没写 onChange 时，切换就是换地址 */
   tabs?: { items: PanelTab[]; active: string; onChange?: (key: string) => void; extra?: ReactNode };
@@ -30,8 +31,9 @@ export interface PanelProps {
   footer?: ReactNode;
   /** 页脚左侧的一句状态（如“有未保存的修改”）；只在有页脚时显示 */
   status?: ReactNode;
-  /** fill：填满剩余高度、内容在卡片里滚动（默认）；auto：高度随内容 */
-  height?: "fill" | "auto";
+  /** fill：填满剩余高度、内容在卡片里滚动（默认）；auto：高度随内容；
+   *  fit：高度随内容，但空间不够时让出高度、内容在卡片里滚动，保证下面填满的卡片不小于最小高度（运维总览的“待我处理”） */
+  height?: "fill" | "auto" | "fit";
   /** 并排时的宽度：side 320、wide 480；不写则平分剩余宽度 */
   width?: "side" | "wide";
   /** none：内容自带内边距（表格、分栏、列表、编辑器） */
@@ -90,14 +92,14 @@ function PanelView({ title, subtitle, extra, tabs, footer, status, height = "fil
       {...rest}
       role={rest["aria-label"] ? "region" : undefined}
       title={head}
-      extra={extra}
+      extra={extra && <SmallSize>{extra}</SmallSize>}
       tabList={tabs && tabItems(tabs.items)}
       activeTabKey={tabs?.active}
       onTabChange={tabs?.onChange}
-      tabBarExtraContent={tabs?.extra}
+      tabBarExtraContent={tabs?.extra && <SmallSize>{tabs.extra}</SmallSize>}
       loading={loading}
       variant={variant === "plain" ? "borderless" : "outlined"}
-      className={cx(s.panel, variant === "plain" && s.plain, height === "fill" ? s.fill : s.auto, width === "side" && s.side, width === "wide" && s.wide, className)}
+      className={cx(s.panel, variant === "plain" && s.plain, s[height], width === "side" && s.side, width === "wide" && s.wide, className)}
       classNames={{ header: s.head, body: cx(s.body, !!footer && s.withFooter) }}
       styles={{ body: flush || footer ? { padding: 0 } : undefined }}
     >

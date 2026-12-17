@@ -32,7 +32,6 @@ export const delivery = {
     empty: "还没有交付工程",
     emptyDesc: "交付工程把一个产品版本部署、升级或回滚到本环境，按步骤完成准备、执行和验收。",
     noMatch: "未找到匹配的工程",
-    stageDone: "已验收",
   },
   ledger: {
     search: "搜索产品或版本",

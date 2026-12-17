@@ -5,6 +5,7 @@ import { Button, Empty, Result, Skeleton, Typography } from "antd";
 import { CircleAlert, FileQuestion, Inbox, Lock, RotateCw, SearchX, ServerCrash, Unplug } from "lucide-react";
 import { msg } from "@/i18n";
 import { Panel } from "../layout/Panel";
+import { SmallSize } from "../layout/SmallSize";
 import { internalError, renderErrorText } from "./RequestError";
 import { isApiError } from "@/lib/request/errors";
 import s from "./states.module.css";
@@ -16,19 +17,21 @@ interface BlockProps {
   action?: ReactNode;
   /** 出错时是 alert，其余是 status */
   role?: "status" | "alert";
+  /** 小卡片里（图表卡片等内容高度固定的地方）：不要图标，上下少留白，状态和内容差不多高，卡片不会因为没数据变高 */
+  compact?: boolean;
 }
 
 /**
- * 区块级状态：48px 圆底里的 24px 线性图标、标题、一行说明、可选的一个小号按钮。
+ * 区块级状态：48px 圆底里的 24px 线性图标、标题、一行说明、可选的一个按钮（自动是小号，5.1）。
  * 放在卡片里时在所在区域垂直居中；页面直接返回它（不在任何卡片里）时，
  * 全局样式 hi-state 让它显示成一张填满内容区的卡片，不会露出半页背景。
  */
-export function BlockState({ icon, title, description, action, role = "status" }: BlockProps) {
+export function BlockState({ icon, title, description, action, role = "status", compact }: BlockProps) {
   return (
-    <div role={role} className={`${s.block} hi-state`}>
+    <div role={role} className={`${s.block}${compact ? " " + s.compact : ""} hi-state`}>
     <Empty
-      image={<span className={s.blockIcon}>{icon ?? <Inbox size={24} aria-hidden />}</span>}
-      styles={{ image: { height: "auto", marginBottom: 8 } }}
+      image={compact ? false : <span className={s.blockIcon}>{icon ?? <Inbox size={24} aria-hidden />}</span>}
+      styles={{ image: compact ? { display: "none" } : { height: "auto", marginBottom: 8 } }}
       description={
         <>
           <Typography.Text strong>{title}</Typography.Text>
@@ -36,15 +39,15 @@ export function BlockState({ icon, title, description, action, role = "status" }
         </>
       }
     >
-      {action}
+      {action && <SmallSize>{action}</SmallSize>}
     </Empty>
     </div>
   );
 }
 
 /** 还没有数据：“暂无工程”加下一步；有权限时附主操作。 */
-export function EmptyState({ title, description, action }: Omit<BlockProps, "icon">) {
-  return <BlockState icon={<Inbox size={24} aria-hidden />} title={title} description={description} action={action} />;
+export function EmptyState({ title, description, action, compact }: Omit<BlockProps, "icon" | "role">) {
+  return <BlockState icon={<Inbox size={24} aria-hidden />} title={title} description={description} action={action} compact={compact} />;
 }
 
 /** 筛选无结果：“未找到匹配的工程”，附“清除筛选”。 */
@@ -53,16 +56,16 @@ export function NoMatchState({ title, onClear }: { title: ReactNode; onClear?: (
     <BlockState
       icon={<SearchX size={24} aria-hidden />}
       title={title}
-      action={onClear && <Button size="small" onClick={onClear}>{msg.common.clearFilters}</Button>}
+      action={onClear && <Button onClick={onClear}>{msg.common.clearFilters}</Button>}
     />
   );
 }
 
 /** 读取失败：错误原因和状态码，附“重试”。 */
-export function ErrorState({ error, onRetry, title }: { error: unknown; onRetry?: () => void; title?: ReactNode }) {
+export function ErrorState({ error, onRetry, title, compact }: { error: unknown; onRetry?: () => void; title?: ReactNode; compact?: boolean }) {
   let desc: ReactNode = msg.common.errors.network;
   if (isApiError(error)) {
-    if (error.status === 403) return <ForbiddenState description={error.message} />;
+    if (error.status === 403) return <ForbiddenState description={error.message} compact={compact} />;
     const failure = internalError(error);
     desc = failure?.content ?? failure?.text
       ?? (error.status >= 500 && !error.message ? msg.common.errors.serviceUnavailable(error.status) : error.message);
@@ -72,18 +75,20 @@ export function ErrorState({ error, onRetry, title }: { error: unknown; onRetry?
   return (
     <BlockState
       role="alert"
+      compact={compact}
       icon={<CircleAlert size={24} aria-hidden />}
       title={title ?? msg.common.errors.readFailed}
       description={desc}
-      action={onRetry && <Button size="small" icon={<RotateCw size={14} aria-hidden />} onClick={onRetry}>{msg.common.retry}</Button>}
+      action={onRetry && <Button icon={<RotateCw size={14} aria-hidden />} onClick={onRetry}>{msg.common.retry}</Button>}
     />
   );
 }
 
 /** 无权限（区块）：需要什么角色、找谁开通。 */
-export function ForbiddenState({ description }: { description?: ReactNode }) {
+export function ForbiddenState({ description, compact }: { description?: ReactNode; compact?: boolean }) {
   return (
     <BlockState
+      compact={compact}
       icon={<Lock size={24} aria-hidden />}
       title={msg.shell.states.forbiddenBlockTitle}
       description={description ?? msg.shell.states.forbiddenPageBody}

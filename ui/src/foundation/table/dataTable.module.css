@@ -4,15 +4,16 @@
 /* 列表页、分栏里：填满所在的卡片或栏 */
 .fill { height: 100%; flex: 1 1 0; min-height: 0; }
 .fill > .wrap { flex: 1 1 0; min-height: 0; overflow: auto; }
-/* 嵌在表单、抽屉、详情里的小表格：1px 外框、圆角 8，按内容高度 */
-.inset { border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius); overflow: hidden; }
+/* 嵌在卡片内容、表单、抽屉里的表格：不画外框（卡片已经是框，不再套一层），按内容高度。
+   左右各伸出一个单元格内边距（12）：首列文字与周围内容左对齐，悬停底色伸到文字外 */
+.inset { margin-inline: calc(-1 * var(--hi-space-12)); }
 .wrap { position: relative; min-width: 0; }
 
 .notice { flex: none; padding: 0 var(--hi-space-24) var(--hi-space-16); }
-.inset > .notice { padding: var(--hi-space-12) var(--hi-space-16) 0; }
+.inset > .notice { padding: 0 var(--hi-space-12) var(--hi-space-12); }
 
 .foot { flex: none; min-height: 56px; padding: var(--hi-space-12) var(--hi-space-24); border-top: 1px solid var(--hi-color-border); }
-.inset > .foot { min-height: 48px; padding: var(--hi-space-8) var(--hi-space-16); }
+.inset > .foot { min-height: 48px; padding: var(--hi-space-8) var(--hi-space-12); }
 .pager { margin-left: auto; }
 
 .skeleton { display: block; height: 12px; border-radius: var(--hi-radius-sm); background: var(--hi-color-fill-2); }

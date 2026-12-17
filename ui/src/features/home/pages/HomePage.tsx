@@ -1,7 +1,7 @@
 // 运维总览（docs/design/页面设计.md 7.2，P8）：四张统计卡 + 左宽右窄两列（待我处理、最近工程与部署 / 近 14 天趋势、节点健康蜂窝图）。
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { Button, Skeleton, Flex } from "antd";
+import { Button, Flex, Skeleton, Typography } from "antd";
 import { ClipboardCheck } from "lucide-react";
 import { msg } from "@/i18n";
 import { MiniBars } from "@/components/Chart/MiniCharts";
@@ -17,9 +17,9 @@ import { inProgress, useProjectIndex } from "@/lib/overview/projects";
 import { summarize, useHealth, labels, PendingHealth } from "@/lib/overview/health";
 import { useHomeHosts, type HomeProject } from "../api";
 import L from "@/lib/overview/summary.json";
-import { activateSpace, dayLink, executionTrend, failedTile, useExecutionOverview } from "@/lib/executions/overview";
+import { dayLink, executionTrend, failedTile, useExecutionOverview } from "@/lib/executions/overview";
 import s from "../home.module.css";
-import { type Column, DataTable, EmptyState, ErrorState, ForbiddenState, Hint, NameLink, PageLoading, Panel, PanelColumn, PanelRow, RefreshButton, StageBar, StatRow, StatTile, StatusDot, Time, TIME_WIDTH, Trend } from "@/foundation";
+import { type Column, DataTable, EmptyState, ErrorState, ForbiddenState, Hint, NameLink, PageLoading, Panel, PanelColumn, PanelRow, RefreshButton, StageBar, StatRow, StatTile, StatusDot, Time, Trend } from "@/foundation";
 
 const H = msg.home;
 
@@ -94,31 +94,24 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
       title: H.projects.cols.name,
       render: (_, r) => <NameLink to={envHref(env, `delivery/projects/${enc(r.id)}`)}>{r.name}</NameLink>,
     },
-    { key: "scenario", title: H.projects.cols.scenario, width: 108, render: (_, r) => r.scenarioLabel || r.scenario },
+    { key: "scenario", title: H.projects.cols.scenario, width: 96, render: (_, r) => r.scenarioLabel || r.scenario },
     {
       key: "stage",
       title: H.projects.cols.stage,
-      width: 176,
+      width: 112,
       render: (_, r) => {
         const st = projectStageDone(r);
-        return (
-          <StageBar
-            total={Math.max(1, r.stageCount || 4)}
-            done={st.done}
-            failed={st.failed}
-            allOk={st.allOk}
-            label={msg.delivery.status[r.status] ?? r.currentStep}
-          />
-        );
+        return <StageBar total={Math.max(1, r.stageCount || 4)} done={st.done} failed={st.failed} allOk={st.allOk} />;
       },
     },
     {
-      key: "status", 
+      key: "status",
       title: H.projects.cols.status,
-      width: 104,
+      width: 96,
       render: (_, r) => <StatusDot tone={projectTone(r.status)}>{msg.delivery.status[r.status] ?? r.status}</StatusDot>,
     },
-    { key: "updated", title: H.projects.cols.updatedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
+    // 总览只看“最近”：今天、昨天写相对时间，更早的写完整时间，悬停看完整时间
+    { key: "updated", title: H.projects.cols.updatedAt, width: 132, render: (_, r) => <Time value={r.updatedAt} relative /> },
   ];
 
   const toggleHexState = (st: string) =>
@@ -136,14 +129,12 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
           to={canDelivery ? envHref(env, "delivery/projects?status=in_progress") : undefined}
         />
         <AttentionTile model={attention} />
-        <div className={s.failure} onKeyDown={activateSpace}>
-          <StatTile
-            {...failedTile(env, trend, canExecRead)}
-            sub={trend.delta !== undefined
-              ? <Trend bad={trend.delta > 0}>{msg.home.stats.failedCompare(trend.delta)}</Trend>
-              : msg.common.empty}
-          />
-        </div>
+        <StatTile
+          {...failedTile(env, trend, canExecRead)}
+          sub={trend.delta !== undefined
+            ? <Trend bad={trend.delta > 0}>{msg.home.stats.failedCompare(trend.delta)}</Trend>
+            : msg.common.empty}
+        />
         <StatTile
           label={H.stats.abnormalHosts}
           value={ready && (abnormal || !partial) ? formatNumber(abnormal) : msg.common.empty}
@@ -163,7 +154,7 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
             refresh={<RefreshButton onRefresh={() => void projects.refetch()} refreshing={projects.isFetching} />}>
             {!canDelivery ? <ForbiddenState /> : (
             <DataTable<HomeProject>
-              variant="inset"
+              variant="bare"
               noFoot
               rowKey={(r) => r.id}
               columns={projectCols}
@@ -173,7 +164,7 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
                 title: H.projects.emptyTitle,
                 description: H.projects.emptyDesc,
                 action: canDeliveryWrite ? (
-                  <Button size="small" type="primary" icon={<ClipboardCheck size={14} aria-hidden />} onClick={() => navigate(envHref(env, "delivery/projects/new"))}>
+                  <Button type="primary" icon={<ClipboardCheck size={14} aria-hidden />} onClick={() => navigate(envHref(env, "delivery/projects/new"))}>
                     {H.projects.create}
                   </Button>
                 ) : undefined,
@@ -188,16 +179,16 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
             height="auto"
             title={H.trend.title}
             extra={
-              trend.days.length > 0 && trend.done !== undefined && (
-                <span className={s.link}>{H.trend.summary(trend.total, trend.done)}</span>
+              trend.total > 0 && trend.done !== undefined && (
+                <Typography.Text type="secondary">{H.trend.summary(trend.total, trend.done)}</Typography.Text>
               )
             }
           >
-            {!canObserve ? <ForbiddenState /> :
+            {!canObserve ? <ForbiddenState compact /> :
               overview.isLoading ? <Skeleton active title={false} paragraph={{ rows: 2 }} /> :
-              overview.error ? <ErrorState error={overview.error} onRetry={() => void overview.refetch()} /> :
-              !trend.days.length ? <EmptyState title={msg.common.chartEmpty} /> :
-              !trend.total ? <EmptyState title={msg.home.trend.emptyTitle} /> : (
+              overview.error ? <ErrorState compact error={overview.error} onRetry={() => void overview.refetch()} /> :
+              !trend.days.length ? <EmptyState compact title={msg.common.chartEmpty} /> :
+              !trend.total ? <EmptyState compact title={msg.home.trend.emptyTitle} /> : (
               <div className={s.bars}>
                 <MiniBars
                   values={trend.days.map((d) => d.total)}
@@ -225,29 +216,28 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
               canHosts && (
                 <Flex gap={8} wrap align="center">
                   <RefreshButton onRefresh={refresh} refreshing={hosts.isFetching || health.loading} />
-                  <Link to={envHref(env, "assets/hosts?view=hex")} className={s.link}>{H.nodes.viewAll}</Link>
+                  <Link to={envHref(env, "assets/hosts?view=hex")} className="hi-link">{H.nodes.viewAll}</Link>
                 </Flex>
               )
             }
           >
-            <Flex vertical gap={12} className={s.hexWrap}>
-              {!canHosts ? <ForbiddenState /> :
-                hosts.error ? <ErrorState error={hosts.error} onRetry={refresh} /> :
-                !ready ? <Skeleton active /> :
-                hexSummary.total === 0 ? (
+            {!canHosts ? <ForbiddenState /> :
+              hosts.error ? <ErrorState error={hosts.error} onRetry={refresh} /> :
+              !ready ? <Skeleton active /> :
+              hexSummary.total === 0 ? (
                 <EmptyState
                   title={H.nodes.emptyTitle}
                   description={H.nodes.emptyDesc}
                   action={
                     canHostsWrite ? (
-                      <Button size="small" type="primary" onClick={() => navigate(envHref(env, "assets/hosts"))}>
+                      <Button type="primary" onClick={() => navigate(envHref(env, "assets/hosts"))}>
                         {H.nodes.addHost}
                       </Button>
                     ) : undefined
                   }
                 />
               ) : (
-                <>
+                <Flex vertical gap={12}>
                   <HexLegend
                     mode="node"
                     counts={hexSummary.counts}
@@ -269,9 +259,8 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
                     ariaLabel={H.nodes.aria}
                     onOpen={(item) => navigate(envHref(env, `assets/hosts/${enc(item.id)}`))}
                   />
-                </>
+                </Flex>
               )}
-            </Flex>
           </Panel>
         </PanelColumn>
       </PanelRow>
