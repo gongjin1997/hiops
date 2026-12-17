@@ -407,7 +407,7 @@ func (s *Service) updateRuntimeSettings(w http.ResponseWriter, r *http.Request) 
 			maintTZ = DefaultMaintenanceTimezone
 		}
 		if _, err := time.LoadLocation(maintTZ); err != nil {
-			fe.Add("maintenanceTimezone", "定时维护时区无效："+maintTZ)
+			fe.Add("maintenanceTimezone", "定时维护时区无效")
 		}
 	}
 	if in.OperationLogDays != nil && (*in.OperationLogDays < 0 || *in.OperationLogDays > MaxOperationLogDays) {

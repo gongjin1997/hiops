@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -382,6 +383,30 @@ func (s *Service) readSecuritySettings(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, 200, sec)
 }
 
+func safeOutboundAllowlistError(entry string) string {
+	entry = strings.TrimSpace(entry)
+	if entry == "" {
+		return "出站白名单项不能为空"
+	}
+	if strings.Contains(entry, "/") {
+		if _, _, err := net.ParseCIDR(entry); err != nil {
+			return "出站白名单 CIDR 格式无效"
+		}
+		return "出站白名单不允许放行受保护地址"
+	}
+	if net.ParseIP(entry) == nil {
+		return "出站白名单 IP 格式无效"
+	}
+	return "出站白名单不允许放行受保护地址"
+}
+
+func safeAuditRetentionDaysError(days int) string {
+	if days < auditpkg.MinAuditRetentionDays {
+		return fmt.Sprintf("审计日志保留天数不能少于 %d 天（《网络安全法》第二十一条要求网络日志留存不少于六个月）", auditpkg.MinAuditRetentionDays)
+	}
+	return fmt.Sprintf("审计日志保留天数不能超过 %d 天", auditpkg.MaxAuditRetentionDays)
+}
+
 func (s *Service) updateSecuritySettings(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.IAM.Actor(w, r)
 	if !ok {
@@ -395,12 +420,34 @@ func (s *Service) updateSecuritySettings(w http.ResponseWriter, r *http.Request)
 	var parsedAllowlist []string
 	hasAllowlistUpdate := false
 	if in.AllowlistText != nil {
-		parsed, err := outbound.ParseOutboundAllowlist(*in.AllowlistText)
-		if err != nil {
-			fe.Add("allowlistText", err.Error())
-		} else {
-			parsedAllowlist = parsed
+		raw := strings.TrimSpace(*in.AllowlistText)
+		if raw == "" {
+			parsedAllowlist = []string{}
 			hasAllowlistUpdate = true
+		} else {
+			parts := strings.Split(raw, ",")
+			clean := make([]string, 0, len(parts))
+			seen := make(map[string]bool, len(parts))
+			valid := true
+			for _, item := range parts {
+				entry := strings.TrimSpace(item)
+				if entry == "" {
+					continue
+				}
+				if err := outbound.ValidateOutboundAllowlistEntry(entry); err != nil {
+					fe.Add("allowlistText", safeOutboundAllowlistError(entry))
+					valid = false
+					break
+				}
+				if !seen[entry] {
+					seen[entry] = true
+					clean = append(clean, entry)
+				}
+			}
+			if valid {
+				parsedAllowlist = clean
+				hasAllowlistUpdate = true
+			}
 		}
 	} else if in.OutboundAllowlist != nil {
 		clean := make([]string, 0, len(in.OutboundAllowlist))
@@ -412,7 +459,7 @@ func (s *Service) updateSecuritySettings(w http.ResponseWriter, r *http.Request)
 				continue
 			}
 			if err := outbound.ValidateOutboundAllowlistEntry(trimmed); err != nil {
-				fe.Add("outboundAllowlist", err.Error())
+				fe.Add("outboundAllowlist", safeOutboundAllowlistError(trimmed))
 				valid = false
 				break
 			}
@@ -447,7 +494,7 @@ func (s *Service) updateSecuritySettings(w http.ResponseWriter, r *http.Request)
 	}
 	if in.AuditRetentionDays != nil {
 		if err := auditpkg.ValidateAuditRetentionDays(*in.AuditRetentionDays); err != nil {
-			fe.Add("auditRetentionDays", err.Error())
+			fe.Add("auditRetentionDays", safeAuditRetentionDaysError(*in.AuditRetentionDays))
 		}
 	}
 	if fe.Any() {
@@ -581,7 +628,7 @@ func (s *Service) updateRetentionSettings(w http.ResponseWriter, r *http.Request
 	var fe httpx.FieldErrors
 	if in.AuditRetentionDays != nil {
 		if err := auditpkg.ValidateAuditRetentionDays(*in.AuditRetentionDays); err != nil {
-			fe.Add("auditRetentionDays", err.Error())
+			fe.Add("auditRetentionDays", safeAuditRetentionDaysError(*in.AuditRetentionDays))
 		}
 	}
 	checkDays := func(field, label string, ptr *int) {
@@ -621,7 +668,11 @@ func (s *Service) updateRetentionSettings(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		var ve *retention.ValidationError
 		if errors.As(err, &ve) {
-			httpx.Fail(w, 422, ve.Error())
+			msg := strings.TrimSpace(ve.Message)
+			if msg == "" {
+				msg = "数据保留策略参数无效"
+			}
+			httpx.Fail(w, 422, msg)
 			return
 		}
 		httpx.InternalError(w, err)
@@ -636,7 +687,11 @@ func (s *Service) updateRetentionSettings(w http.ResponseWriter, r *http.Request
 	if err := retention.SavePolicyTx(r.Context(), tx, actor.ID, actor.Name, next); err != nil {
 		var ve *retention.ValidationError
 		if errors.As(err, &ve) {
-			httpx.Fail(w, 422, ve.Error())
+			msg := strings.TrimSpace(ve.Message)
+			if msg == "" {
+				msg = "数据保留策略参数无效"
+			}
+			httpx.Fail(w, 422, msg)
 			return
 		}
 		httpx.InternalError(w, err)

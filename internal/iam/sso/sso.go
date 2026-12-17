@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -231,7 +232,7 @@ func (s Service) handleUpsertSSOProvider(w http.ResponseWriter, r *http.Request)
 		if kind == "ldap" {
 			if uf := cfgString(in.Config, "userFilter", ""); uf != "" {
 				if err := ldap.ValidateLDAPUserFilter(uf); err != nil {
-					httpx.FailField(w, "config.userFilter", "LDAP 用户过滤条件无效: "+err.Error())
+					httpx.FailField(w, "config.userFilter", ldapUserFilterErrorMessage(err))
 					return
 				}
 			}
@@ -314,6 +315,14 @@ RETURNING updated_at`,
 	})
 }
 
+func ldapUserFilterErrorMessage(err error) string {
+	var fe *ldap.FilterValidationError
+	if errors.As(err, &fe) && strings.TrimSpace(fe.Message) != "" {
+		return fe.Message
+	}
+	return "LDAP 用户过滤条件无效"
+}
+
 func validateSSOConfig(kind string, cfg map[string]any) (string, string) {
 	str := func(k string) string {
 		v, _ := cfg[k].(string)
@@ -352,7 +361,7 @@ func validateSSOConfig(kind string, cfg map[string]any) (string, string) {
 	}
 	if uf := str("userFilter"); uf != "" {
 		if err := ldap.ValidateLDAPUserFilter(uf); err != nil {
-			return "config.userFilter", "LDAP 用户过滤条件无效: " + err.Error()
+			return "config.userFilter", ldapUserFilterErrorMessage(err)
 		}
 	}
 	return "", ""
@@ -492,6 +501,10 @@ func (s Service) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 	}
 	disc, err := s.resolveOIDCEndpoints(r.Context(), rec)
 	if err != nil || disc.AuthorizationEndpoint == "" {
+		if err != nil {
+			reqID := httpx.SetRequestID(w.Header(), w.Header())
+			log.Printf("sso oidc discovery failed id=%s type=%T", reqID, err)
+		}
 		fail(w, http.StatusBadGateway, "无法获取 OIDC 认证端点")
 		return
 	}
@@ -599,6 +612,10 @@ RETURNING nonce, verifier, browser_hash`, tokenDigest(state)).Scan(&nonce, &veri
 
 	disc, err := s.resolveOIDCEndpoints(r.Context(), rec)
 	if err != nil || disc.TokenEndpoint == "" {
+		if err != nil {
+			reqID := httpx.SetRequestID(w.Header(), w.Header())
+			log.Printf("sso oidc token endpoint discovery failed id=%s type=%T", reqID, err)
+		}
 		fail(w, http.StatusBadGateway, "无法解析 OIDC 令牌端点")
 		return
 	}
@@ -623,6 +640,8 @@ RETURNING nonce, verifier, browser_hash`, tokenDigest(state)).Scan(&nonce, &veri
 	}, 8*time.Second)
 	tokenResp, err := client.Do(tokenReq)
 	if err != nil {
+		reqID := httpx.SetRequestID(w.Header(), w.Header())
+		log.Printf("sso oidc token exchange request failed id=%s type=%T", reqID, err)
 		fail(w, http.StatusBadGateway, "请求 OIDC 令牌端点失败")
 		return
 	}
@@ -640,7 +659,9 @@ RETURNING nonce, verifier, browser_hash`, tokenDigest(state)).Scan(&nonce, &veri
 	expectedAlg := resolveConfiguredOIDCAlg(rec.Config, true)
 	claims, err := verifyOIDCIDToken(r.Context(), client, tokenPayload.IDToken, disc.Issuer, cfgString(rec.Config, "clientId", ""), nonce, disc.JWKSURI, rec.Secret, expectedAlg)
 	if err != nil {
-		fail(w, http.StatusUnauthorized, "OIDC 身份令牌校验失败: "+err.Error())
+		reqID := httpx.SetRequestID(w.Header(), w.Header())
+		log.Printf("sso oidc id_token verification failed id=%s type=%T", reqID, err)
+		fail(w, http.StatusUnauthorized, "OIDC 身份令牌校验失败")
 		return
 	}
 
@@ -1112,6 +1133,17 @@ func (s Service) handleLDAPLogin(w http.ResponseWriter, r *http.Request) {
 	if !decodeLimit(w, r, &in, 16<<10) {
 		return
 	}
+	var fe httpx.FieldErrors
+	if strings.TrimSpace(in.Username) == "" {
+		fe.Add("username", "LDAP 账号不能为空")
+	}
+	if in.Password == "" {
+		fe.Add("password", "密码不能为空")
+	}
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
+		return
+	}
 	insecureTLS, _ := rec.Config["insecureTls"].(bool)
 	cfg := ldap.LDAPConfig{
 		URL:            cfgString(rec.Config, "url", ""),
@@ -1130,10 +1162,16 @@ func (s Service) handleLDAPLogin(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var re *releaseError
 		if errors.As(err, &re) {
-			changeHTTP(w, err)
+			changeHTTP(w, re)
 			return
 		}
-		fail(w, http.StatusBadGateway, "LDAP 认证服务不可用: "+err.Error())
+		reqID := httpx.SetRequestID(w.Header(), w.Header())
+		log.Printf("sso ldap authenticate failed id=%s type=%T", reqID, err)
+		if errors.Is(err, outbound.ErrDenied) {
+			fail(w, http.StatusBadGateway, "LDAP 认证连接被出站安全策略拒绝，请联系管理员核对平台配置")
+			return
+		}
+		fail(w, http.StatusBadGateway, "LDAP 认证服务不可用，请稍后重试或联系管理员")
 		return
 	}
 	actor, err := s.completeSSOLogin(w, r, rec, ext)

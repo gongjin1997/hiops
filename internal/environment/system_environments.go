@@ -3,7 +3,6 @@ package environment
 import (
 	"database/sql"
 	"errors"
-	"log/slog"
 	"net/http"
 	"strings"
 
@@ -493,8 +492,7 @@ func (s *Service) createSystemEnvironment(w http.ResponseWriter, r *http.Request
 				continue
 			}
 			if hookErr := hook(ctx, tx, v.ID); hookErr != nil {
-				slog.Error("environment creation hook failed", "environment", v.ID, "error", hookErr)
-				httpx.FailCode(w, http.StatusInternalServerError, httpx.ErrCodeInternal, "初始化环境资产模型失败，请稍后重试", nil)
+				httpx.InternalError(w, hookErr)
 				return
 			}
 		}

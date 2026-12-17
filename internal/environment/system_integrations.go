@@ -99,7 +99,7 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 	ssoEnabledCount, ssoKind := s.readSSOIntegrationState(ctx)
 	notifyEnabledCount, notifyLastStatus, notifyLastMsg, notifyLastAt, err := notification.IntegrationState(ctx, s.controlDB())
 	if err != nil {
-		httpx.Fail(w, 500, "读取通知渠道状态失败，请稍后重试")
+		httpx.InternalError(w, err)
 		return
 	}
 

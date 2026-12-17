@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -91,9 +92,73 @@ var (
 		IntegrationKindUpstreamDefaults:    "默认上游服务模板",
 		IntegrationKindK8sCluster:          "Kubernetes 集群",
 	}
-	integrationRegionRe = regexp.MustCompile(`^[A-Za-z0-9-]{0,64}$`)
-	integrationAliasRe  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	integrationRegionRe        = regexp.MustCompile(`^[A-Za-z0-9-]{0,64}$`)
+	integrationAliasRe         = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	safeOCIRegistryProbeHTTPRe = regexp.MustCompile(`^镜像仓库(认证|连通性测试)失败（HTTP ([0-9]{3})）$`)
 )
+
+// envValidationError carries a safe, public Chinese business validation message
+// and optional field path without forwarding wrapped lower-layer diagnostics.
+type envValidationError struct {
+	field   string
+	message string
+}
+
+func (e *envValidationError) Error() string { return e.message }
+
+func newEnvValidationError(field, message string) error {
+	return &envValidationError{field: field, message: message}
+}
+
+func safeEnvValidationMessage(err error, fallback string) string {
+	var ve *envValidationError
+	if errors.As(err, &ve) && ve.message != "" {
+		return ve.message
+	}
+	return fallback
+}
+
+// integrationProbeError carries a safe, public Chinese probe failure summary
+// without exposing network, TLS, storage, provider, or driver diagnostics.
+type integrationProbeError struct {
+	message string
+}
+
+func (e *integrationProbeError) Error() string { return e.message }
+
+func newIntegrationProbeError(message string) error {
+	return &integrationProbeError{message: message}
+}
+
+func safeIntegrationProbeMessage(kind string, err error) string {
+	var pe *integrationProbeError
+	if errors.As(err, &pe) && pe.message != "" {
+		return pe.message
+	}
+	if errors.Is(err, outbound.ErrDenied) {
+		return "连接被出站安全策略拒绝，请核对平台白名单"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "连接测试超时，请检查目标地址与网络连通性"
+	}
+	switch kind {
+	case IntegrationKindObjectStore, IntegrationKindSoftwareObjectStore:
+		if errors.Is(err, objectstore.ErrStoreConfiguration) {
+			return "对象存储配置不完整或地址无效"
+		}
+		return "对象存储连接测试失败，请核对端点地址、存储桶、访问凭据和网络"
+	case IntegrationKindOCIRegistry:
+		return "镜像仓库连接测试失败，请核对仓库地址、认证凭据、证书和网络"
+	case IntegrationKindDeliveryStorage:
+		return "交付存储连接测试失败，请核对存储配置与网络"
+	case IntegrationKindUpstreamDefaults:
+		return "上游服务连接测试失败，请核对服务地址、证书和网络"
+	case IntegrationKindK8sCluster:
+		return "无法连接 Kubernetes API Server，请核对地址、证书和网络"
+	default:
+		return "连接测试失败，请核对集成配置和网络"
+	}
+}
 
 func integrationSecretOwner(scope, kind string) string {
 	return "integration/" + scope + "/" + kind
@@ -558,7 +623,16 @@ func (s *Service) serveIntegrationPut(w http.ResponseWriter, r *http.Request, ac
 	}
 	cleanConfigJSON, sealedSecret, err := validateAndSealIntegration(ctx, scope, kind, enabled, in.Config, in.Credentials, existing.configRaw, existing.secretEnc, hasExisting, credKey)
 	if err != nil {
-		httpx.Fail(w, 422, err.Error())
+		var ve *envValidationError
+		if errors.As(err, &ve) && ve.message != "" {
+			if ve.field != "" {
+				httpx.FailField(w, ve.field, ve.message)
+			} else {
+				httpx.Fail(w, http.StatusUnprocessableEntity, ve.message)
+			}
+			return
+		}
+		httpx.InternalError(w, err)
 		return
 	}
 	var saved integrationRow
@@ -659,11 +733,10 @@ func (s *Service) serveIntegrationTest(w http.ResponseWriter, r *http.Request, a
 	testStatus := "passed"
 	testMsg := "连接测试通过"
 	if probeErr != nil {
+		reqID := httpx.SetRequestID(w.Header(), w.Header())
+		log.Printf("integration probe failed id=%s scope=%s kind=%s type=%T", reqID, scope, kind, probeErr)
 		testStatus = "failed"
-		testMsg = probeErr.Error()
-		if len(testMsg) > 512 {
-			testMsg = testMsg[:512]
-		}
+		testMsg = safeIntegrationProbeMessage(kind, probeErr)
 	}
 
 	tx, err := s.DB.BeginTx(ctx, nil)
@@ -749,7 +822,7 @@ func validateAndSealIntegration(
 	// Reject any secret fields passed inside plaintext config JSON.
 	for _, forbidden := range []string{"accessKey", "secretKey", "password", "token", "secret"} {
 		if v, ok := rawConfig[forbidden]; ok && strings.TrimSpace(fmt.Sprint(v)) != "" {
-			return nil, nil, fmt.Errorf("凭据字段 %s 必须通过 credentials 提交，不能写入 config", forbidden)
+			return nil, nil, newEnvValidationError("config."+forbidden, fmt.Sprintf("凭据字段 %s 必须通过 credentials 提交，不能写入 config", forbidden))
 		}
 	}
 
@@ -765,7 +838,7 @@ func validateAndSealIntegration(
 	case IntegrationKindK8sCluster:
 		return validateK8sClusterIntegration(ctx, scope, kind, enabled, rawConfig, rawCreds, existingConfig, existingSecret, hasExisting, credKey)
 	default:
-		return nil, nil, errors.New("不支持的集成配置类型")
+		return nil, nil, newEnvValidationError("", "不支持的集成配置类型")
 	}
 }
 
@@ -793,15 +866,15 @@ func validateObjectStoreIntegration(
 		if s, isStr := v.(string); isStr && strings.TrimSpace(s) == "" {
 			continue
 		}
-		return nil, nil, errors.New("本地缓存目录由平台按数据目录自动推导，不允许手工指定")
+		return nil, nil, newEnvValidationError("config", "本地缓存目录由平台按数据目录自动推导，不允许手工指定")
 	}
 	b, err := json.Marshal(rawConfig)
 	if err != nil {
-		return nil, nil, errors.New("对象存储配置格式无效")
+		return nil, nil, newEnvValidationError("config", "对象存储配置格式无效")
 	}
 	var cfg objectStoreIntegrationConfig
 	if err := json.Unmarshal(b, &cfg); err != nil {
-		return nil, nil, errors.New("对象存储配置格式无效")
+		return nil, nil, newEnvValidationError("config", "对象存储配置格式无效")
 	}
 	cfg.Endpoint = strings.TrimSpace(cfg.Endpoint)
 	cfg.Bucket = strings.TrimSpace(cfg.Bucket)
@@ -811,10 +884,10 @@ func validateObjectStoreIntegration(
 		cfg.SignatureVersion = objectstore.SignatureV4
 	}
 	if cfg.SignatureVersion != objectstore.SignatureV2 && cfg.SignatureVersion != objectstore.SignatureV4 {
-		return nil, nil, errors.New("对象存储签名版本仅支持 v4 或 v2")
+		return nil, nil, newEnvValidationError("config.signatureVersion", "对象存储签名版本仅支持 v4 或 v2")
 	}
 	if !integrationRegionRe.MatchString(cfg.Region) {
-		return nil, nil, errors.New("对象存储区域格式无效")
+		return nil, nil, newEnvValidationError("config.region", "对象存储区域格式无效")
 	}
 	if kind == IntegrationKindSoftwareObjectStore && len(cfg.Sources) > 0 {
 		cleaned := make([]string, 0, len(cfg.Sources))
@@ -825,7 +898,7 @@ func validateObjectStoreIntegration(
 				continue
 			}
 			if len(src) > 64 || strings.ContainsAny(src, "/\\\r\n\x00") {
-				return nil, nil, errors.New("软件仓库来源名称无效")
+				return nil, nil, newEnvValidationError("config.sources", "软件仓库来源名称无效")
 			}
 			seen[src] = true
 			cleaned = append(cleaned, src)
@@ -838,7 +911,7 @@ func validateObjectStoreIntegration(
 	if enabled || cfg.Endpoint != "" || cfg.Bucket != "" {
 		u, err := url.Parse(cfg.Endpoint)
 		if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") || u.RawQuery != "" || u.Fragment != "" {
-			return nil, nil, errors.New("对象存储端点地址无效（须为 http 或 https 地址）")
+			return nil, nil, newEnvValidationError("config.endpoint", "对象存储端点地址无效（须为 http 或 https 地址）")
 		}
 		purpose := outbound.Purpose{Name: "object-store", PlatformPurpose: "object_store"}
 		if scope == IntegrationScopePlatform || kind == filestore.Kind {
@@ -847,10 +920,10 @@ func validateObjectStoreIntegration(
 			purpose.Registered = []string{cfg.Endpoint}
 		}
 		if err := outbound.CheckPurposeURLForSave(ctx, nil, purpose, cfg.Endpoint); err != nil {
-			return nil, nil, fmt.Errorf("对象存储端点未通过安全校验：%w", err)
+			return nil, nil, newEnvValidationError("config.endpoint", "对象存储端点未通过出站安全策略校验，请核对端点地址与平台白名单")
 		}
 		if !validateBucketName(cfg.Bucket) {
-			return nil, nil, errors.New("对象存储默认桶名称无效")
+			return nil, nil, newEnvValidationError("config.bucket", "对象存储默认桶名称无效")
 		}
 	}
 
@@ -859,13 +932,13 @@ func validateObjectStoreIntegration(
 		cb, _ := json.Marshal(rawCreds)
 		var sec objectStoreIntegrationSecret
 		if err := json.Unmarshal(cb, &sec); err != nil {
-			return nil, nil, errors.New("对象存储凭据格式无效")
+			return nil, nil, newEnvValidationError("credentials", "对象存储凭据格式无效")
 		}
 		sec.AccessKey = strings.TrimSpace(sec.AccessKey)
 		sec.SecretKey = strings.TrimSpace(sec.SecretKey)
 		if sec.AccessKey == "" || sec.SecretKey == "" || len(sec.AccessKey) > 512 || len(sec.SecretKey) > 512 ||
 			strings.ContainsAny(sec.AccessKey+sec.SecretKey, "\r\n\x00") {
-			return nil, nil, errors.New("对象存储访问密钥（accessKey 与 secretKey）不能为空且格式须有效")
+			return nil, nil, newEnvValidationError("credentials", "对象存储访问密钥（accessKey 与 secretKey）不能为空且格式须有效")
 		}
 		plain, err := json.Marshal(sec)
 		if err != nil {
@@ -873,17 +946,17 @@ func validateObjectStoreIntegration(
 		}
 		sealed, err = keyring.SealCredential(credKey, integrationSecretOwner(scope, kind), string(plain))
 		if err != nil {
-			return nil, nil, errors.New("凭据加密密钥未配置，无法保存对象存储凭据")
+			return nil, nil, newEnvValidationError("", "凭据加密密钥未配置，无法保存对象存储凭据")
 		}
 	} else if hasExisting && len(existingSecret) > 0 {
 		var oldCfg objectStoreIntegrationConfig
 		_ = json.Unmarshal(existingConfig, &oldCfg)
 		if strings.TrimRight(strings.TrimSpace(oldCfg.Endpoint), "/") != strings.TrimRight(cfg.Endpoint, "/") {
-			return nil, nil, errors.New("修改对象存储端点地址后，必须重新填写访问凭据")
+			return nil, nil, newEnvValidationError("credentials", "修改对象存储端点地址后，必须重新填写访问凭据")
 		}
 		sealed = existingSecret
 	} else if enabled {
-		return nil, nil, errors.New("启用对象存储时必须提供 accessKey 与 secretKey")
+		return nil, nil, newEnvValidationError("credentials", "启用对象存储时必须提供 accessKey 与 secretKey")
 	}
 
 	outJSON, err := json.Marshal(cfg)
@@ -901,15 +974,15 @@ func validateOCIRegistryIntegration(
 ) ([]byte, []byte, error) {
 	b, err := json.Marshal(rawConfig)
 	if err != nil {
-		return nil, nil, errors.New("镜像仓库配置格式无效")
+		return nil, nil, newEnvValidationError("config", "镜像仓库配置格式无效")
 	}
 	var cfg EnvRegistryConfiguration
 	if err := json.Unmarshal(b, &cfg); err != nil {
-		return nil, nil, errors.New("镜像仓库配置格式无效")
+		return nil, nil, newEnvValidationError("config", "镜像仓库配置格式无效")
 	}
 	cfg.CACertPEM = strings.TrimSpace(cfg.CACertPEM)
 	if err := oci.ValidateRegistryCACert(cfg.CACertPEM); err != nil {
-		return nil, nil, err
+		return nil, nil, newEnvValidationError("config.caCertPem", safeRegistryCACertError(cfg.CACertPEM))
 	}
 	if cfg.Mode == "" {
 		cfg.Mode = "anonymous"
@@ -917,29 +990,29 @@ func validateOCIRegistryIntegration(
 	if enabled || strings.TrimSpace(cfg.URL) != "" {
 		target, err := oci.NormalizeRegistryTargetWithOptions(cfg.URL, cfg.Namespace, cfg.AllowInsecureHTTP)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, newEnvValidationError("config.url", safeRegistryTargetError(cfg.URL, cfg.Namespace, cfg.AllowInsecureHTTP))
 		}
 		realm, err := oci.NormalizeRegistryRealmWithOptions(cfg.TokenRealm, cfg.AllowInsecureHTTP)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, newEnvValidationError("config.tokenRealm", "镜像仓库固定令牌地址无效")
 		}
 		purpose := outbound.Purpose{Name: "oci-registry", PlatformPurpose: "oci_registry"}
 		if scope == IntegrationScopePlatform {
 			purpose.Registered = []string{target.URL, realm}
 		}
 		if err := outbound.CheckPurposeURLForSave(ctx, nil, purpose, target.URL); err != nil {
-			return nil, nil, fmt.Errorf("镜像仓库地址未通过安全策略校验：%w", err)
+			return nil, nil, newEnvValidationError("config.url", "镜像仓库地址未通过出站安全策略校验，请核对地址与平台白名单")
 		}
 		if realm != "" {
 			if err := outbound.CheckPurposeURLForSave(ctx, nil, purpose, realm); err != nil {
-				return nil, nil, fmt.Errorf("令牌地址未通过安全策略校验：%w", err)
+				return nil, nil, newEnvValidationError("config.tokenRealm", "令牌地址未通过出站安全策略校验，请核对地址与平台白名单")
 			}
 		}
 		cfg.URL, cfg.Namespace, cfg.TokenRealm = target.URL, target.Namespace, realm
 		switch cfg.Mode {
 		case "anonymous", "basic", "bearer", httpx.LegacyRegistryAuthSigned:
 		default:
-			return nil, nil, errors.New("请选择有效的仓库认证方式（anonymous/basic/bearer）")
+			return nil, nil, newEnvValidationError("config.mode", "请选择有效的仓库认证方式（anonymous/basic/bearer）")
 		}
 	}
 
@@ -950,15 +1023,15 @@ func validateOCIRegistryIntegration(
 		cb, _ := json.Marshal(rawCreds)
 		var sec EnvRegistryCredentialsInput
 		if err := json.Unmarshal(cb, &sec); err != nil {
-			return nil, nil, errors.New("镜像仓库凭据格式无效")
+			return nil, nil, newEnvValidationError("credentials", "镜像仓库凭据格式无效")
 		}
 		wireStr, err := RegistryCredentialsWire(cfg, sec)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, newEnvValidationError("credentials", safeEnvValidationMessage(err, "镜像仓库凭据无效"))
 		}
 		sealed, err = keyring.SealCredential(credKey, integrationSecretOwner(scope, kind), wireStr)
 		if err != nil {
-			return nil, nil, errors.New("凭据加密密钥未配置，无法保存镜像仓库凭据")
+			return nil, nil, newEnvValidationError("", "凭据加密密钥未配置，无法保存镜像仓库凭据")
 		}
 	} else if hasExisting && len(existingSecret) > 0 {
 		var oldCfg EnvRegistryConfiguration
@@ -966,11 +1039,11 @@ func validateOCIRegistryIntegration(
 		if strings.TrimRight(strings.TrimSpace(oldCfg.URL), "/") != strings.TrimRight(cfg.URL, "/") ||
 			strings.TrimRight(strings.TrimSpace(oldCfg.TokenRealm), "/") != strings.TrimRight(cfg.TokenRealm, "/") ||
 			strings.TrimSpace(oldCfg.Mode) != cfg.Mode {
-			return nil, nil, errors.New("修改镜像仓库地址、令牌地址或认证方式后，必须重新填写认证凭据")
+			return nil, nil, newEnvValidationError("credentials", "修改镜像仓库地址、令牌地址或认证方式后，必须重新填写认证凭据")
 		}
 		sealed = existingSecret
 	} else if enabled {
-		return nil, nil, errors.New("非匿名镜像仓库必须提供认证凭据")
+		return nil, nil, newEnvValidationError("credentials", "非匿名镜像仓库必须提供认证凭据")
 	}
 
 	outJSON, err := json.Marshal(cfg)
@@ -980,11 +1053,11 @@ func validateOCIRegistryIntegration(
 func validateDeliveryStorageIntegration(rawConfig map[string]any) ([]byte, []byte, error) {
 	b, err := json.Marshal(rawConfig)
 	if err != nil {
-		return nil, nil, errors.New("交付存储配置格式无效")
+		return nil, nil, newEnvValidationError("config", "交付存储配置格式无效")
 	}
 	var cfg deliveryStorageIntegrationConfig
 	if err := json.Unmarshal(b, &cfg); err != nil {
-		return nil, nil, errors.New("交付存储配置格式无效")
+		return nil, nil, newEnvValidationError("config", "交付存储配置格式无效")
 	}
 	cfg.SourceBucket = strings.TrimSpace(cfg.SourceBucket)
 	cfg.TemplateTargetDir = strings.TrimSpace(cfg.TemplateTargetDir)
@@ -993,22 +1066,22 @@ func validateDeliveryStorageIntegration(rawConfig map[string]any) ([]byte, []byt
 	cfg.ImportPathKeyword = strings.TrimSpace(cfg.ImportPathKeyword)
 
 	if cfg.SourceBucket != "" && !validateBucketName(cfg.SourceBucket) {
-		return nil, nil, errors.New("齐套来源桶名称无效")
+		return nil, nil, newEnvValidationError("config.sourceBucket", "齐套来源桶名称无效")
 	}
 	if cfg.TemplateTargetBucket != "" && !validateBucketName(cfg.TemplateTargetBucket) {
-		return nil, nil, errors.New("模板目标桶名称无效")
+		return nil, nil, newEnvValidationError("config.templateTargetBucket", "模板目标桶名称无效")
 	}
 	if cfg.TemplateTargetDir != "" && (len(cfg.TemplateTargetDir) > 512 || strings.Contains(cfg.TemplateTargetDir, "..") || strings.ContainsFunc(cfg.TemplateTargetDir, unicode.IsControl)) {
-		return nil, nil, errors.New("模板目标目录格式无效")
+		return nil, nil, newEnvValidationError("config.templateTargetDir", "模板目标目录格式无效")
 	}
 	if cfg.ParameterSourceID != "" && (!utf8.ValidString(cfg.ParameterSourceID) || len(cfg.ParameterSourceID) > 128 || strings.ContainsFunc(cfg.ParameterSourceID, unicode.IsControl)) {
-		return nil, nil, errors.New("工程参数来源标识格式无效")
+		return nil, nil, newEnvValidationError("config.parameterSourceId", "工程参数来源标识格式无效")
 	}
 	if cfg.ImportPathKeyword != "" && (!utf8.ValidString(cfg.ImportPathKeyword) || len(cfg.ImportPathKeyword) > 128 || strings.ContainsFunc(cfg.ImportPathKeyword, unicode.IsControl)) {
-		return nil, nil, errors.New("导入工程路径关键字格式无效")
+		return nil, nil, newEnvValidationError("config.importPathKeyword", "导入工程路径关键字格式无效")
 	}
 	if cfg.ImportDayCount < 0 || cfg.ImportDayCount > 3650 {
-		return nil, nil, errors.New("导入工程扫描天数须在 0 至 3650 之间")
+		return nil, nil, newEnvValidationError("config.importDayCount", "导入工程扫描天数须在 0 至 3650 之间")
 	}
 	outJSON, err := json.Marshal(cfg)
 	return outJSON, nil, err
@@ -1017,14 +1090,14 @@ func validateDeliveryStorageIntegration(rawConfig map[string]any) ([]byte, []byt
 func validateUpstreamDefaultsIntegration(ctx context.Context, scope string, rawConfig map[string]any) ([]byte, []byte, error) {
 	b, err := json.Marshal(rawConfig)
 	if err != nil {
-		return nil, nil, errors.New("上游服务模板格式无效")
+		return nil, nil, newEnvValidationError("config", "上游服务模板格式无效")
 	}
 	var cfg upstreamDefaultsIntegrationConfig
 	if err := json.Unmarshal(b, &cfg); err != nil {
-		return nil, nil, errors.New("上游服务模板格式无效")
+		return nil, nil, newEnvValidationError("config", "上游服务模板格式无效")
 	}
 	if len(cfg.Items) > 200 {
-		return nil, nil, errors.New("默认上游服务模板数量不能超过 200 条")
+		return nil, nil, newEnvValidationError("config.items", "默认上游服务模板数量不能超过 200 条")
 	}
 	seen := map[string]bool{}
 	cleaned := make([]upstreamDefaultItem, 0, len(cfg.Items))
@@ -1035,10 +1108,10 @@ func validateUpstreamDefaultsIntegration(ctx context.Context, scope string, rawC
 		it.HealthCheckPath = strings.TrimSpace(it.HealthCheckPath)
 		it.Description = strings.TrimSpace(it.Description)
 		if !integrationAliasRe.MatchString(it.Alias) {
-			return nil, nil, fmt.Errorf("上游服务别名 %q 无效（仅支持字母、数字、下划线和连字符）", it.Alias)
+			return nil, nil, newEnvValidationError("config.items", "上游服务别名无效（仅支持字母、数字、下划线和连字符，且不超过 64 个字符）")
 		}
 		if seen[it.Alias] {
-			return nil, nil, fmt.Errorf("上游服务别名 %q 重复", it.Alias)
+			return nil, nil, newEnvValidationError("config.items", fmt.Sprintf("上游服务别名 %q 重复", it.Alias))
 		}
 		seen[it.Alias] = true
 		if it.Name == "" {
@@ -1046,38 +1119,64 @@ func validateUpstreamDefaultsIntegration(ctx context.Context, scope string, rawC
 		}
 		u, err := url.Parse(it.BaseURL)
 		if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.Contains(u.Path, "..") {
-			return nil, nil, fmt.Errorf("上游服务 %q 地址无效", it.Alias)
+			return nil, nil, newEnvValidationError("config.items", fmt.Sprintf("上游服务 %q 地址无效", it.Alias))
 		}
 		ip := net.ParseIP(u.Hostname())
 		isLoopback := strings.EqualFold(u.Hostname(), "localhost") || (ip != nil && ip.IsLoopback())
 		if scope == IntegrationScopePlatform {
 			if u.Scheme != "https" && !(u.Scheme == "http" && isLoopback) {
-				return nil, nil, fmt.Errorf("上游服务 %q 需要固定 HTTPS 地址，平台级允许本机回环 HTTP", it.Alias)
+				return nil, nil, newEnvValidationError("config.items", fmt.Sprintf("上游服务 %q 需要固定 HTTPS 地址，平台级允许本机回环 HTTP", it.Alias))
 			}
 		} else if u.Scheme != "https" {
-			return nil, nil, fmt.Errorf("环境级上游服务 %q 仅允许固定 HTTPS 地址", it.Alias)
+			return nil, nil, newEnvValidationError("config.items", fmt.Sprintf("环境级上游服务 %q 仅允许固定 HTTPS 地址", it.Alias))
 		}
 		purpose := outbound.Purpose{Name: "gateway-upstream", PlatformPurpose: "gateway_upstream"}
 		if scope == IntegrationScopePlatform {
 			purpose.Registered = []string{it.BaseURL}
 		}
 		if err := outbound.CheckPurposeURLForSave(ctx, nil, purpose, it.BaseURL); err != nil {
-			return nil, nil, fmt.Errorf("上游服务 %q 地址未通过安全策略校验：%w", it.Alias, err)
+			return nil, nil, newEnvValidationError("config.items", fmt.Sprintf("上游服务 %q 地址未通过出站安全策略校验，请核对地址与平台白名单", it.Alias))
 		}
 		if it.TimeoutMs == 0 {
 			it.TimeoutMs = 15000
 		}
 		if it.TimeoutMs < 100 || it.TimeoutMs > 300000 {
-			return nil, nil, fmt.Errorf("上游服务 %q 超时需在 100 至 300000 毫秒之间", it.Alias)
+			return nil, nil, newEnvValidationError("config.items", fmt.Sprintf("上游服务 %q 超时需在 100 至 300000 毫秒之间", it.Alias))
 		}
 		if it.HealthCheckPath != "" && (!strings.HasPrefix(it.HealthCheckPath, "/") || strings.Contains(it.HealthCheckPath, "..") || strings.ContainsAny(it.HealthCheckPath, "\r\n\x00")) {
-			return nil, nil, fmt.Errorf("上游服务 %q 健康检查路径无效", it.Alias)
+			return nil, nil, newEnvValidationError("config.items", fmt.Sprintf("上游服务 %q 健康检查路径无效", it.Alias))
 		}
 		cleaned = append(cleaned, it)
 	}
 	cfg.Items = cleaned
 	outJSON, err := json.Marshal(cfg)
 	return outJSON, nil, err
+}
+
+func classifyOCIRegistryProbeError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, outbound.ErrDenied) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	switch err.Error() {
+	case "镜像仓库登记配置无效":
+		return newIntegrationProbeError("镜像仓库登记配置无效")
+	case "镜像仓库需要 HTTPS 或本机 HTTP":
+		return newIntegrationProbeError("镜像仓库需要 HTTPS 或本机 HTTP")
+	case "镜像仓库自签 CA 证书格式无效":
+		return newIntegrationProbeError("镜像仓库自签 CA 证书格式无效")
+	case "镜像仓库自签 CA 证书超出长度上限":
+		return newIntegrationProbeError("镜像仓库自签 CA 证书超出长度上限")
+	}
+	if m := safeOCIRegistryProbeHTTPRe.FindStringSubmatch(err.Error()); len(m) == 3 {
+		if m[1] == "认证" {
+			return newIntegrationProbeError("镜像仓库认证失败（HTTP " + m[2] + "）")
+		}
+		return newIntegrationProbeError("镜像仓库连通性测试失败（HTTP " + m[2] + "）")
+	}
+	return err
 }
 
 func (s *Service) runIntegrationProbe(ctx context.Context, row integrationRow) error {
@@ -1092,26 +1191,26 @@ func (s *Service) runIntegrationProbe(ctx context.Context, row integrationRow) e
 	case IntegrationKindOCIRegistry:
 		var cfg EnvRegistryConfiguration
 		if err := json.Unmarshal(row.configRaw, &cfg); err != nil {
-			return errors.New("镜像仓库配置损坏")
+			return newIntegrationProbeError("镜像仓库配置损坏")
 		}
 		var creds string
 		if cfg.Mode != "anonymous" && len(row.secretEnc) > 0 {
 			var err error
 			creds, err = keyring.OpenCredential(credKey, integrationSecretOwner(row.scope, row.kind), row.secretEnc)
 			if err != nil {
-				return errors.New("无法解密镜像仓库凭据")
+				return newIntegrationProbeError("无法解密镜像仓库凭据")
 			}
 		}
-		return oci.ProbeRegistry(ctx, cfg.URL, creds, cfg.CACertPEM, cfg.AllowInsecureHTTP)
+		return classifyOCIRegistryProbeError(oci.ProbeRegistry(ctx, cfg.URL, creds, cfg.CACertPEM, cfg.AllowInsecureHTTP))
 	case IntegrationKindDeliveryStorage:
 		var cfg deliveryStorageIntegrationConfig
 		if err := json.Unmarshal(row.configRaw, &cfg); err != nil {
-			return errors.New("交付存储配置损坏")
+			return newIntegrationProbeError("交付存储配置损坏")
 		}
 		if cfg.TemplateTargetDir != "" {
 			info, err := os.Stat(cfg.TemplateTargetDir)
 			if err != nil || !info.IsDir() {
-				return fmt.Errorf("模板目标目录 %q 不存在或不可访问", cfg.TemplateTargetDir)
+				return newIntegrationProbeError("模板目标目录不存在或不可访问")
 			}
 		}
 		if cfg.SourceBucket != "" || cfg.TemplateTargetBucket != "" {
@@ -1120,14 +1219,20 @@ func (s *Service) runIntegrationProbe(ctx context.Context, row integrationRow) e
 					probeStore := st
 					probeStore.DefaultBucket = cfg.SourceBucket
 					if err := probeStore.Probe(ctx); err != nil {
-						return fmt.Errorf("齐套来源桶 %s 不可访问：%w", cfg.SourceBucket, err)
+						if errors.Is(err, outbound.ErrDenied) || errors.Is(err, context.DeadlineExceeded) {
+							return err
+						}
+						return newIntegrationProbeError("齐套来源桶不可访问，请核对对象存储配置、凭据和网络")
 					}
 				}
 				if cfg.TemplateTargetBucket != "" && cfg.TemplateTargetBucket != cfg.SourceBucket {
 					probeStore := st
 					probeStore.DefaultBucket = cfg.TemplateTargetBucket
 					if err := probeStore.Probe(ctx); err != nil {
-						return fmt.Errorf("模板目标桶 %s 不可访问：%w", cfg.TemplateTargetBucket, err)
+						if errors.Is(err, outbound.ErrDenied) || errors.Is(err, context.DeadlineExceeded) {
+							return err
+						}
+						return newIntegrationProbeError("模板目标桶不可访问，请核对对象存储配置、凭据和网络")
 					}
 				}
 			}
@@ -1136,7 +1241,7 @@ func (s *Service) runIntegrationProbe(ctx context.Context, row integrationRow) e
 	case IntegrationKindUpstreamDefaults:
 		var cfg upstreamDefaultsIntegrationConfig
 		if err := json.Unmarshal(row.configRaw, &cfg); err != nil {
-			return errors.New("上游服务模板配置损坏")
+			return newIntegrationProbeError("上游服务模板配置损坏")
 		}
 		probed := 0
 		for _, item := range cfg.Items {
@@ -1160,47 +1265,53 @@ func (s *Service) runIntegrationProbe(ctx context.Context, row integrationRow) e
 			}, timeout, outbound.WithUseLastResponse())
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 			if err != nil {
-				return fmt.Errorf("上游 %s 请求构造失败：%w", item.Alias, err)
+				return newIntegrationProbeError(fmt.Sprintf("上游 %s 地址配置无效", item.Alias))
 			}
 			resp, err := client.Do(req)
 			if err != nil {
-				return fmt.Errorf("上游 %s 不可达：%w", item.Alias, err)
+				if errors.Is(err, outbound.ErrDenied) {
+					return newIntegrationProbeError(fmt.Sprintf("上游 %s 连接被出站安全策略拒绝，请核对平台白名单", item.Alias))
+				}
+				if errors.Is(err, context.DeadlineExceeded) {
+					return newIntegrationProbeError(fmt.Sprintf("上游 %s 连接测试超时", item.Alias))
+				}
+				return newIntegrationProbeError(fmt.Sprintf("上游 %s 不可达，请核对服务地址、证书和网络", item.Alias))
 			}
 			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 			resp.Body.Close()
 			if item.HealthCheckPath != "" && (resp.StatusCode < 200 || resp.StatusCode >= 400) {
-				return fmt.Errorf("上游 %s 健康检查返回异常状态码 HTTP %d", item.Alias, resp.StatusCode)
+				return newIntegrationProbeError(fmt.Sprintf("上游 %s 健康检查返回异常状态码 HTTP %d", item.Alias, resp.StatusCode))
 			}
 			if resp.StatusCode >= 500 {
-				return fmt.Errorf("上游 %s 返回服务端错误 HTTP %d", item.Alias, resp.StatusCode)
+				return newIntegrationProbeError(fmt.Sprintf("上游 %s 返回服务端错误 HTTP %d", item.Alias, resp.StatusCode))
 			}
 		}
 		if probed == 0 {
-			return errors.New("未启用任何默认上游服务，无法测试")
+			return newIntegrationProbeError("未启用任何默认上游服务，无法测试")
 		}
 		return nil
 	case IntegrationKindK8sCluster:
 		return probeK8sClusterIntegration(ctx, row, credKey)
 	default:
-		return errors.New("不支持的集成配置类型")
+		return newIntegrationProbeError("不支持的集成配置类型")
 	}
 }
 
 func objectStoreFromRow(row integrationRow, credKey string) (objectstore.ObjectStore, error) {
 	var cfg objectStoreIntegrationConfig
 	if err := json.Unmarshal(row.configRaw, &cfg); err != nil {
-		return objectstore.ObjectStore{}, errors.New("对象存储配置损坏")
+		return objectstore.ObjectStore{}, newIntegrationProbeError("对象存储配置损坏")
 	}
 	if strings.TrimSpace(cfg.Endpoint) == "" || strings.TrimSpace(cfg.Bucket) == "" {
-		return objectstore.ObjectStore{}, errors.New("对象存储端点或默认桶未配置")
+		return objectstore.ObjectStore{}, newIntegrationProbeError("对象存储端点或默认桶未配置")
 	}
 	plain, err := keyring.OpenCredential(credKey, integrationSecretOwner(row.scope, row.kind), row.secretEnc)
 	if err != nil {
-		return objectstore.ObjectStore{}, errors.New("无法解密对象存储凭据")
+		return objectstore.ObjectStore{}, newIntegrationProbeError("无法解密对象存储凭据")
 	}
 	var sec objectStoreIntegrationSecret
 	if err := json.Unmarshal([]byte(plain), &sec); err != nil {
-		return objectstore.ObjectStore{}, errors.New("对象存储凭据损坏")
+		return objectstore.ObjectStore{}, newIntegrationProbeError("对象存储凭据损坏")
 	}
 	sigVer := strings.TrimSpace(cfg.SignatureVersion)
 	if sigVer == "" {
@@ -1283,7 +1394,11 @@ func ResolveOCIRegistry(ctx context.Context, db IntegrationQuerier, credKey, env
 			if target != actual || cfg.Mode == "anonymous" || len(row.secretEnc) == 0 {
 				return "", nil
 			}
-			return keyring.OpenCredential(credKey, integrationSecretOwner(row.scope, row.kind), row.secretEnc)
+			clear, err := keyring.OpenCredential(credKey, integrationSecretOwner(row.scope, row.kind), row.secretEnc)
+			if err != nil {
+				return "", errors.New("无法解密镜像仓库凭据")
+			}
+			return clear, nil
 		},
 	}
 	return envReg, view, true

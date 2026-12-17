@@ -70,7 +70,11 @@ func portalBusinessResponse(w http.ResponseWriter, out any, err error) {
 	}
 	var app *httpx.ReleaseError
 	if errors.As(err, &app) {
-		httpx.WriteJSON(w, 200, portalInput{"status": "1001", "message": app.Error()})
+		msg := strings.TrimSpace(app.Message)
+		if msg == "" {
+			msg = "请求处理失败"
+		}
+		httpx.WriteJSON(w, 200, portalInput{"status": "1001", "message": msg})
 		return
 	}
 	if errors.Is(err, sql.ErrNoRows) {

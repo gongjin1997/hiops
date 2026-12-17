@@ -205,7 +205,7 @@ func (s *Service) recordLoginAttempt(ctx context.Context, username, ip string, s
 	}
 	if _, err := s.DB.ExecContext(ctx, `INSERT INTO iam_login_attempts(username,source_ip,succeeded) VALUES($1,$2,$3)`,
 		username, ip, succeeded); err != nil {
-		log.Printf("iam auth: record login attempt failed username=%s ip=%s succeeded=%t: %v", username, ip, succeeded, err)
+		log.Printf("iam auth: record login attempt failed ip=%s succeeded=%t (type=%T)", ip, succeeded, err)
 		return fmt.Errorf("记录登录尝试失败: %w", err)
 	}
 	return nil
@@ -241,7 +241,7 @@ WHERE username=$1 AND account_status='active' RETURNING id`, username, int(locko
 		return false, err
 	}
 	if aErr := auditpkg.RecordAccountEventDB(ctx, s.DB, userID, userID, "auth.account.locked"); aErr != nil {
-		log.Printf("iam audit auth.account.locked failed user=%s: %v", userID, aErr)
+		log.Printf("iam audit auth.account.locked failed user=%s (type=%T)", userID, aErr)
 	}
 	return true, nil
 }
@@ -464,7 +464,7 @@ func (s *Service) handleRevokeMySession(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if aErr := auditpkg.RecordAccountEventDB(r.Context(), s.DB, actor.ID, actor.ID, "session.revoke"); aErr != nil {
-		log.Printf("iam audit session.revoke failed user=%s: %v", actor.ID, aErr)
+		log.Printf("iam audit session.revoke failed user=%s (type=%T)", actor.ID, aErr)
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"revoked": true})
 }
@@ -486,7 +486,7 @@ func (s *Service) handleAdminRevokeSession(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if aErr := auditpkg.RecordAccountEventDB(r.Context(), s.DB, actor.ID, userID, "session.admin_revoke"); aErr != nil {
-		log.Printf("iam audit session.admin_revoke failed actor=%s user=%s: %v", actor.ID, userID, aErr)
+		log.Printf("iam audit session.admin_revoke failed actor=%s user=%s (type=%T)", actor.ID, userID, aErr)
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"revoked": true})
 }
@@ -502,7 +502,7 @@ func (s *Service) handleAdminRevokeAllSessions(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if aErr := auditpkg.RecordAccountEventDB(r.Context(), s.DB, actor.ID, userID, "session.admin_revoke_all"); aErr != nil {
-		log.Printf("iam audit session.admin_revoke_all failed actor=%s user=%s: %v", actor.ID, userID, aErr)
+		log.Printf("iam audit session.admin_revoke_all failed actor=%s user=%s (type=%T)", actor.ID, userID, aErr)
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"revoked": true})
 }

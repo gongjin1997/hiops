@@ -390,7 +390,7 @@ func (s NavService) HandleUpdateSystemMenus(w http.ResponseWriter, r *http.Reque
 	for i, item := range req.Items {
 		def, exists := validKeys[item.Key]
 		if !exists {
-			fe.Add(fmt.Sprintf("items[%d].key", i), "未知的菜单标识："+item.Key)
+			fe.Add(fmt.Sprintf("items[%d].key", i), "未知的菜单标识")
 			continue
 		}
 		displayName := strings.TrimSpace(item.DisplayName)

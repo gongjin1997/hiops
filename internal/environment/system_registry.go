@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"hiops/internal/httpx"
@@ -157,27 +159,27 @@ func (s *Service) writeRegistrySettings(w http.ResponseWriter, r *http.Request) 
 	}
 	in.CACertPEM = strings.TrimSpace(in.CACertPEM)
 	if err := oci.ValidateRegistryCACert(in.CACertPEM); err != nil {
-		httpx.FailField(w, "caCertPem", err.Error())
+		httpx.FailField(w, "caCertPem", safeRegistryCACertError(in.CACertPEM))
 		return
 	}
 	target, err := oci.NormalizeRegistryTargetWithOptions(in.URL, in.Namespace, in.AllowInsecureHTTP)
 	if err != nil {
-		httpx.FailField(w, "url", err.Error())
+		httpx.FailField(w, "url", safeRegistryTargetError(in.URL, in.Namespace, in.AllowInsecureHTTP))
 		return
 	}
 	realm, err := oci.NormalizeRegistryRealmWithOptions(in.TokenRealm, in.AllowInsecureHTTP)
 	if err != nil {
-		httpx.FailField(w, "tokenRealm", err.Error())
+		httpx.FailField(w, "tokenRealm", "镜像仓库固定令牌地址无效")
 		return
 	}
 	regPurpose := outbound.Purpose{Name: "oci-registry", PlatformPurpose: "oci_registry"}
 	if err := outbound.CheckPurposeURLForSave(r.Context(), nil, regPurpose, target.URL); err != nil {
-		httpx.FailField(w, "url", "镜像仓库地址未通过安全策略校验："+err.Error())
+		httpx.FailField(w, "url", "镜像仓库地址未通过出站安全策略校验，请核对地址与平台白名单")
 		return
 	}
 	if realm != "" {
 		if err := outbound.CheckPurposeURLForSave(r.Context(), nil, regPurpose, realm); err != nil {
-			httpx.FailField(w, "tokenRealm", "令牌地址未通过安全策略校验："+err.Error())
+			httpx.FailField(w, "tokenRealm", "令牌地址未通过出站安全策略校验，请核对地址与平台白名单")
 			return
 		}
 	}
@@ -246,7 +248,7 @@ func (s *Service) writeRegistrySettings(w http.ResponseWriter, r *http.Request) 
 	} else if in.Credentials != nil {
 		wire, err := RegistryCredentialsWire(in.EnvRegistryConfiguration, *in.Credentials)
 		if err != nil {
-			httpx.FailField(w, "credentials", err.Error())
+			httpx.FailField(w, "credentials", safeEnvValidationMessage(err, "镜像仓库凭据无效"))
 			return
 		}
 		if in.Mode != "anonymous" {
@@ -282,10 +284,56 @@ func nullableRegistryCiphertext(raw []byte) any {
 	return raw
 }
 
+var registryNamespaceSegmentRe = regexp.MustCompile(`^[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*$`)
+
+func safeRegistryCACertError(raw string) string {
+	if len(strings.TrimSpace(raw)) > 64<<10 {
+		return "镜像仓库自签 CA 证书超出长度上限"
+	}
+	return "镜像仓库自签 CA 证书格式无效"
+}
+
+func safeRegistryTargetError(base, namespace string, allowInsecureHTTP bool) string {
+	base, namespace = strings.TrimSpace(base), strings.TrimSpace(namespace)
+	if base == "" || len(base) > 1024 || len(namespace) > 255 || !registryNamespaceSegmentRe.MatchString(namespace) {
+		return "镜像仓库地址或命名空间无效"
+	}
+	if !strings.Contains(base, "://") {
+		base = "https://" + base
+	}
+	u, err := url.Parse(base)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" ||
+		u.RawPath != "" || (u.Path != "" && u.Path != "/") || strings.HasSuffix(u.Host, ":") {
+		return "镜像仓库需要有效的根地址"
+	}
+	ip := net.ParseIP(u.Hostname())
+	host := strings.ToLower(u.Hostname())
+	if u.Scheme != "https" && !(u.Scheme == "http" && (allowInsecureHTTP || host == "localhost" || (ip != nil && ip.IsLoopback()))) {
+		return "镜像仓库需要 HTTPS 或本机 HTTP"
+	}
+	return "镜像仓库地址或命名空间无效"
+}
+
+func safeRegistryCredentialError(cfg EnvRegistryConfiguration, secret EnvRegistryCredentialsInput, rawLen int) string {
+	if rawLen > 64<<10 {
+		return "镜像仓库认证配置超出上限"
+	}
+	if cfg.Mode == httpx.LegacyRegistryAuthSigned && strings.ContainsAny(secret.RegionalProject+secret.AccessKey, "@:/ \t\r\n\x00") {
+		return "镜像仓库区域项目或访问密钥配置无效"
+	}
+	if strings.Contains(secret.Username, ":") {
+		return "仓库认证字段无效"
+	}
+	if cfg.CACertPEM != "" && oci.ValidateRegistryCACert(cfg.CACertPEM) != nil {
+		return safeRegistryCACertError(cfg.CACertPEM)
+	}
+	return "镜像仓库凭据无效"
+}
+
 func RegistryCredentialsWire(cfg EnvRegistryConfiguration, secret EnvRegistryCredentialsInput) (string, error) {
 	for _, value := range []string{secret.Username, secret.Password, secret.Token, secret.RegionalProject, secret.AccessKey, secret.SecretKey} {
 		if len(value) > 4096 || strings.ContainsAny(value, "\r\n\x00") {
-			return "", errors.New("镜像仓库凭据无效")
+			return "", newEnvValidationError("credentials", "镜像仓库凭据无效")
 		}
 	}
 	fields := map[string]any{"tokenRealm": cfg.TokenRealm}
@@ -310,18 +358,21 @@ func RegistryCredentialsWire(cfg EnvRegistryConfiguration, secret EnvRegistryCre
 		fields["regionalProject"], fields["accessKey"], fields["secretKey"] = secret.RegionalProject, secret.AccessKey, secret.SecretKey
 	}
 	if !valid {
-		return "", errors.New("请填写所选仓库认证方式所需的凭据")
+		return "", newEnvValidationError("credentials", "请填写所选仓库认证方式所需的凭据")
 	}
 	target := delivwire.RegistryTarget{URL: cfg.URL, Namespace: cfg.Namespace}
 	u, err := url.Parse(cfg.URL)
 	if err != nil {
-		return "", errors.New("镜像仓库地址无效")
+		return "", newEnvValidationError("url", "镜像仓库地址无效")
 	}
 	raw, err := json.Marshal(map[string]map[string]any{u.Host: fields})
 	if err != nil {
-		return "", err
+		return "", newEnvValidationError("credentials", "镜像仓库凭据格式无效")
 	}
-	return string(raw), oci.ValidRegistryCredential(target, string(raw))
+	if err := oci.ValidRegistryCredential(target, string(raw)); err != nil {
+		return "", newEnvValidationError("credentials", safeRegistryCredentialError(cfg, secret, len(raw)))
+	}
+	return string(raw), nil
 }
 
 func (s *Service) RegistryDeliveryOptions() delivwire.Options {
