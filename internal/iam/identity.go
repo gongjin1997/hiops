@@ -263,6 +263,7 @@ func (s *Service) Project(w http.ResponseWriter, r *http.Request, minRole string
 			return httpx.Actor{}, false
 		}
 		a = bt.Actor
+		a.SubjectType = store.SubjectTypePersonalToken
 	} else {
 		var ok bool
 		a, ok = s.Actor(w, r)
