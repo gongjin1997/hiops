@@ -5,22 +5,16 @@ import { usePermissions } from "@/lib/auth";
 import { envHref } from "@/lib/env";
 import { enc } from "@/lib/request/client";
 import { msg } from "@/i18n";
+import { formatActorName } from "@/lib/format";
 import { usePageCrumbs } from "@/lib/page/meta";
 import { useCheckDetail, useRecordDetail } from "../api";
 import type { RecordType } from "@/lib/executions/links";
-import { execStatusTone } from "../util";
-import { CopyText, DescriptionList, ErrorState, PageLoading, Panel, Person, SectionTitle, StatusDot, Time } from "@/foundation";
+import { CopyText, DescriptionList, ErrorState, PageLoading, Panel, Person, SectionTitle, Status, Time } from "@/foundation";
 
 const C = msg.monitor.checks;
 const R = msg.ops.runs;
 const W = msg.release.workflows;
 type Props = { env: string; id: string };
-
-function Status({ status }: { status: string }) {
-  const key = status === "passed" || status === "pass" ? "succeeded"
-    : ["timeout", "error", "fail"].includes(status) ? "failed" : status;
-  return <StatusDot tone={execStatusTone(key)}>{C.verdicts[status] ?? msg.ops.execStatus[key] ?? msg.common.empty}</StatusDot>;
-}
 
 export function CheckDetail({ env, id }: Props) {
   const query = useCheckDetail(env, id);
@@ -32,11 +26,11 @@ export function CheckDetail({ env, id }: Props) {
     <Panel>
       <Flex vertical gap={20}>
         <DescriptionList items={[
-          { label: R.cols.status, value: <Status status={run.status} /> },
+          { label: R.cols.status, value: <Status domain="checkVerdict" value={run.status} /> },
           { label: W.runCols.id, value: <CopyText value={id} /> },
           { label: C.runCols.trigger, value: C.triggers[run.triggerType] },
           { label: C.runCols.passRate, value: run.passRate != null ? run.passRate + "%" : undefined },
-          { label: R.cols.actor, value: <Person name={run.startedBy} /> },
+          { label: R.cols.actor, value: <Person name={formatActorName(run.startedBy)} /> },
           { label: R.cols.startedAt, value: <Time value={run.startedAt} /> },
           { label: R.cols.finishedAt, value: <Time value={run.finishedAt} /> },
           { label: C.runCols.summary, value: run.summary, span: "all" },
@@ -44,7 +38,7 @@ export function CheckDetail({ env, id }: Props) {
         {(run.results ?? []).map((result, index) => (
           <DescriptionList key={result.id ?? index} items={[
             { label: C.cols.name, value: result.checkName },
-            { label: R.cols.status, value: <Status status={result.verdict} /> },
+            { label: R.cols.status, value: <Status domain="checkVerdict" value={result.verdict} /> },
             { label: R.detailPage.targetCols.attempts, value: result.attempt },
             { label: R.detailPage.targetCols.message, value: result.message, span: "all" },
           ]} />
@@ -68,10 +62,10 @@ export function RecordDetail({ env, type, id }: Props & { type: RecordType }) {
     <Panel>
       <Flex vertical gap={20}>
         <DescriptionList items={[
-          { label: R.cols.status, value: <Status status={data.status} /> },
+          { label: R.cols.status, value: <Status domain="execution" value={data.status} /> },
           { label: R.cols.type, value: msg.ops.execType[type] },
           { label: W.runCols.id, value: <CopyText value={id} /> },
-          { label: R.cols.actor, value: <Person name={d.actor || d.owner} /> },
+          { label: R.cols.actor, value: <Person name={formatActorName(d.actor || d.owner)} /> },
           d.revision !== undefined && { label: W.detailPage.facts.revision, value: d.revision },
           { label: R.cols.startedAt, value: <Time value={d.startedAt} /> },
           { label: R.cols.finishedAt, value: <Time value={d.endedAt} /> },
@@ -84,14 +78,14 @@ export function RecordDetail({ env, type, id }: Props & { type: RecordType }) {
         {steps?.map((step) => (
           <DescriptionList key={step.key} items={[
             { label: W.detailPage.stepCols.key, value: step.key },
-            { label: R.cols.status, value: <Status status={step.status} /> },
+            { label: R.cols.status, value: <Status domain="execution" value={step.status} /> },
             { label: W.detailPage.stepCols.reason, value: step.reason, span: 2 },
           ]} />
         ))}
         {items?.map((item) => (
           <DescriptionList key={item.position} items={[
             { label: R.cols.object, value: <CopyText value={item.serviceId} /> },
-            { label: R.cols.status, value: <Status status={item.status} /> },
+            { label: R.cols.status, value: <Status domain="execution" value={item.status} /> },
           ]} />
         ))}
       </Flex>

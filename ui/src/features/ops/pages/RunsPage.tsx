@@ -5,16 +5,20 @@ import { Skeleton, Tag } from "antd";
 import { msg } from "@/i18n";
 import { useBootstrapInfo, usePermissions } from "@/lib/auth";
 import { useRequiredEnvId } from "@/lib/env";
+import { formatActorName } from "@/lib/format";
 import { siteTimezone, zoneId } from "@/lib/format/calendar";
 import { useListState } from "@/lib/list";
 import { executionHref } from "@/lib/executions/links";
+import { labelOf, statusOptions } from "@/lib/status";
 import { useUnifiedExecutions, type UnifiedExecutionRecord } from "../api";
-import { execStatusTone } from "../util";
-import { DataTable, ErrorState, Mono, NameLink, Panel, Person, rangeToQuery, RowActions, StatusDot, Time, TIME_WIDTH, TimeRangeFilter, type Column } from "@/foundation";
+import { DataTable, ErrorState, Mono, NameLink, Panel, Person, rangeToQuery, RowActions, Status, Time, TIME_WIDTH, TimeRangeFilter, type Column } from "@/foundation";
 
 const R = msg.ops.runs;
-const ST = msg.ops.execStatus;
 const TP = msg.ops.execType;
+const RUN_STATUS_OPTIONS = statusOptions("execution", [
+  "queued", "pending", "running", "paused", "unconfirmed", "manual_intervention",
+  "succeeded", "succeeded_with_warnings", "failed", "cancelled",
+]);
 
 export function RunsPage() {
   const env = useRequiredEnvId();
@@ -68,17 +72,17 @@ function RunList({ env, zone }: { env: string; zone: string }) {
         return to ? <NameLink to={to}>{r.name}</NameLink> : r.name;
       },
     },
-    { key: "type", title: R.cols.type, width: 132, render: (_, r) => <Tag>{r.typeLabel || TP[r.type] || msg.common.empty}</Tag> },
+    { key: "type", title: R.cols.type, width: 132, render: (_, r) => <Tag>{r.typeLabel || labelOf(TP, r.type, "ops.execType")}</Tag> },
     { key: "obj", title: R.cols.object, ellipsis: true, render: (_, r) => (r.object ? <Mono>{r.object}</Mono> : msg.common.empty) },
     {
       key: "st",
       title: R.cols.status,
-      width: 132,
-      render: (_, r) => <StatusDot tone={execStatusTone(r.status)}>{ST[r.status] ?? r.status}</StatusDot>,
+      width: 124,
+      render: (_, r) => <Status domain="execution" value={r.status} />,
     },
-    { key: "actor", title: R.cols.actor, width: 120, render: (_, r) => <Person name={r.actor} /> },
+    { key: "actor", title: R.cols.actor, width: 116, render: (_, r) => <Person name={formatActorName(r.actor)} /> },
     { key: "start", title: R.cols.startedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.startedAt} /> },
-    { key: "end", title: R.cols.finishedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.finishedAt} /> },
+    { key: "end", title: R.cols.finishedAt, width: TIME_WIDTH, defaultHidden: true, render: (_, r) => <Time value={r.finishedAt} /> },
     {
       key: "ops",
       title: R.cols.actions,
@@ -107,11 +111,11 @@ function RunList({ env, zone }: { env: string; zone: string }) {
       empty={{ title: R.empty, description: R.emptyDesc }}
       noMatch={list.filtered && { title: R.noMatch, onClear: reset }}
       toolbar={{
-        search: { value: list.q, width: 208, onChange: (q) => change({ q: q.trim() }), placeholder: R.search },
+        search: { value: list.q, width: 172, onChange: (q) => change({ q: q.trim() }), placeholder: R.search },
         filters: [
           {
             key: "type",
-            width: 132,
+            width: 112,
             label: R.type,
             value: type,
             onChange: (v) => change({ type: v }),
@@ -119,11 +123,11 @@ function RunList({ env, zone }: { env: string; zone: string }) {
           },
           {
             key: "status",
-            width: 132,
+            width: 112,
             label: R.status,
             value: status,
             onChange: (v) => change({ status: v }),
-            options: Object.entries(ST).map(([value, label]) => ({ value, label })),
+            options: RUN_STATUS_OPTIONS,
           },
         ],
         children: (
@@ -139,7 +143,6 @@ function RunList({ env, zone }: { env: string; zone: string }) {
         ),
         filtered: list.filtered,
         onReset: reset,
-        updatedAt: query.dataUpdatedAt,
         onRefresh: () => void query.refetch(),
         refreshing: query.isFetching,
       }}

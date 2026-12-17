@@ -1,6 +1,7 @@
 // 运维作业纯辅助函数单元测试。
 import { describe, expect, it } from "vitest";
-import { execStatusTone, isValidAbsolutePath, parseOctalMode, scriptCodeLanguage, scriptStatusTone } from "../util";
+import { statusOf } from "@/lib/status";
+import { isValidAbsolutePath, parseOctalMode, scriptCodeLanguage } from "../util";
 
 describe("ops/util", () => {
   it("validates absolute paths and rejects traversal", () => {
@@ -17,16 +18,16 @@ describe("ops/util", () => {
     expect(parseOctalMode("999")).toBe(0o644);
   });
 
-  it("maps script languages and execution status tones", () => {
+  it("maps script languages and unified status dictionary", () => {
     expect(scriptCodeLanguage("python")).toBe("python");
     expect(scriptCodeLanguage("python3")).toBe("python");
     expect(scriptCodeLanguage("shell")).toBe("shell");
     expect(scriptCodeLanguage(undefined)).toBe("shell");
 
-    expect(execStatusTone("succeeded")).toBe("success");
-    expect(execStatusTone("unconfirmed")).toBe("warning");
-    expect(execStatusTone("manual_intervention")).toBe("error");
-    expect(scriptStatusTone("approved")).toBe("success");
-    expect(scriptStatusTone("revoked")).toBe("error");
+    expect(statusOf("execution", "succeeded").tone).toBe("success");
+    expect(statusOf("execution", "unconfirmed").tone).toBe("warning");
+    expect(statusOf("execution", "manual_intervention").tone).toBe("warning");
+    expect(statusOf("script", "approved").tone).toBe("success");
+    expect(statusOf("script", "revoked").tone).toBe("error");
   });
 });

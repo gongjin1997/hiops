@@ -9,6 +9,7 @@ import { envKeys, useEnvironments, useRequiredEnvId, type Environment } from "@/
 import { ApiError, isApiError } from "@/lib/request/errors";
 import { useListState } from "@/lib/list";
 import { useAction, errorText } from "@/lib/query/action";
+import { labelOf } from "@/lib/status";
 import { createExecutionAccount, deleteExecutionAccount, opsKeys, useExecutionAccountPage, type ExecutionAccount } from "../api";
 import { type Column, DataTable, FormDrawer, Mono, Notice, PageLoading, RowActions, StatusDot, Time, TIME_WIDTH, useConfirm } from "@/foundation";
 
@@ -164,12 +165,12 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
 
   const cols: Column<ExecutionAccount>[] = [
     { key: "name", title: A.cols.name, dataIndex: "name" },
-    { key: "user", title: A.cols.username, width: 150, render: (_, r) => <Mono>{r.username}</Mono> },
-    { key: "kind", title: A.cols.authKind, width: 132, render: (_, r) => <Tag>{A.authKinds[r.authKind] ?? r.authKind}</Tag> },
+    { key: "user", title: A.cols.username, width: 136, render: (_, r) => <Mono>{r.username}</Mono> },
+    { key: "kind", title: A.cols.authKind, width: 116, render: (_, r) => <Tag>{labelOf(A.authKinds, r.authKind, "ops.authKind")}</Tag> },
     {
       key: "sec",
       title: A.cols.secret,
-      width: 132,
+      width: 116,
       render: (_, r) => <StatusDot tone={r.hasSecret ? "success" : "neutral"}>{r.hasSecret ? A.hasSecret : A.noSecret}</StatusDot>,
     },
     { key: "desc", title: A.cols.description, dataIndex: "description", ellipsis: true, render: (v) => (v ? String(v) : msg.common.empty) },
@@ -177,7 +178,7 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
     {
       key: "ops",
       title: A.cols.actions,
-      width: 100,
+      width: 92,
       render: (_, r) => (
         <RowActions
           actions={[
