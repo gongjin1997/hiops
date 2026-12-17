@@ -1,6 +1,5 @@
 // 交付管理（docs/design/页面设计.md 7.3、7.10 产品版本、工程参数、制品规则、服务目录）。
 export const delivery = {
-  tabs: { projects: "交付工程", ledger: "交付台账" },
   scenario: {
     deploy: "全量部署", upgrade: "补丁升级", scaleOut: "规格扩容", dialingTest: "服务调测", rollback: "回滚",
   } as Record<string, string>,
@@ -21,7 +20,7 @@ export const delivery = {
     scenario: "场景",
     status: "状态",
     newProject: "新建工程",
-    cols: { name: "工程名称", scenario: "场景", version: "版本", stage: "阶段", status: "状态", creator: "创建人", createdAt: "创建时间", actions: "操作" },
+    cols: { name: "工程名称", product: "产品", scenario: "场景", version: "版本", stage: "阶段", status: "状态", creator: "创建人", createdAt: "创建时间", actions: "操作" },
     view: "查看",
     exportReport: "验收报告",
     abandon: "放弃工程",
@@ -84,13 +83,12 @@ export const delivery = {
   },
   detail: {
     stepsLabel: "工程步骤",
-    exportReport: "导出验收报告",
     more: "更多",
     updated: "更新于",
     prev: "上一步",
     next: "下一步",
     nextBlocked: "本步骤全部成功后才能进入下一步",
-    readOnlyNote: "工程已结束，只读。",
+    readOnlyNote: "工程已结束，只读",
     wrongProject: "返回的数据与当前环境或工程不符，请刷新后重试。",
     reviewNote: "已完成的步骤，只能查看。",
     facts: { name: "工程名称", version: "版本", creator: "创建人", createdAt: "创建时间", scenario: "场景", status: "状态", product: "产品", paramSnapshot: "参数快照" },
@@ -147,7 +145,7 @@ export const delivery = {
     waiveBody: "豁免后这一项按通过计入验收，理由记入审计和验收报告。",
   },
   scene: {
-    intro: "勾选本次要交付的应用服务，服务按服务层级分成 M1、M2、M3。确认后按所选服务生成后面的步骤；之后再回来修改，已加载的制品和参数需要重新确认。",
+    intro: "确认后按所选服务生成后面的步骤；之后回来修改，已加载的制品和参数需要重新确认。",
     services: "应用服务",
     selectAll: "全选",
     selected: (n: number, total: number) => `已选 ${n} / ${total} 个`,
@@ -181,7 +179,7 @@ export const delivery = {
     allGood: "部署规划和参数都已就绪",
   },
   precheck: {
-    intro: "先按部署规划和目标版本生成执行计划，再逐主机检查节点在线与执行通道、端口冲突、连通性与证书；不通过的项修复后重查，可豁免项（证书、数据库连通、端口）可逐项豁免并写理由。",
+    intro: "先生成执行计划再检查；不通过的项修复后重查，证书、数据库连通、端口三类可以逐项豁免，要写理由。",
     notCheckedNote: "未检查：磁盘、内存、端口占用（规划中）",
     run: "执行检查",
     rerun: "重新检查",
@@ -203,7 +201,7 @@ export const delivery = {
     noRun: "还没有执行部署前检查",
     noRunDesc: "执行检查后，这里逐主机列出检查结果。",
     summary: (p: number, w: number, f: number, v: number) => `通过 ${p}、警告 ${w}、不通过 ${f}、已豁免 ${v}`,
-    cols: { host: "主机", service: "服务", category: "检查项", status: "结果", message: "说明", checkedAt: "检查时间", actions: "操作" },
+    cols: { host: "主机", service: "服务", category: "检查项", status: "结果", message: "说明", actions: "操作" },
     status: { passed: "通过", warning: "警告", failed: "不通过", waived: "已豁免", pending: "未检查" } as Record<string, string>,
     category: {
       node_online: "节点在线", exec_channel: "执行通道", host_resources: "主机资源", port_check: "端口", connectivity_db: "数据库连通",
@@ -215,7 +213,10 @@ export const delivery = {
     waiveTitle: (name: string) => `豁免检查项“${name}”？`,
     waiveBody: "只豁免本次检查的这一项。理由将写入审计记录。",
     waived: "已豁免",
-    planCols: { seq: "顺序", tier: "层级", service: "服务", depends: "层内依赖", target: "目标", action: "动作", diff: "版本差异", script: "执行脚本", template: "模板", artifact: "制品摘要", from: "现网版本", to: "目标版本", reason: "说明" },
+    planCols: { seq: "顺序", tier: "层级", service: "服务", depends: "层内依赖", target: "目标", action: "动作", diff: "版本差异", script: "执行脚本", template: "模板", artifact: "制品摘要", from: "现网版本", to: "目标版本", version: "版本", reason: "说明" },
+    versionChange: (from: string, to: string) => `${from} → ${to}`,
+    scriptNote: (name: string) => `执行脚本 ${name}`,
+    rollout: "分批策略",
     planEmpty: "还没有生成计划",
     planEmptyDesc: "执行检查前先生成计划：按场景、目标版本、现网台账和部署规划算出每个服务的动作。",
     digest: "计划摘要",
@@ -238,7 +239,7 @@ export const delivery = {
     facts: { mode: "执行方式", digest: "计划摘要", items: "计划项", attempts: "执行次数" },
     tier: (t: string) => `${t} 服务部署`,
     allTiers: "全部",
-    cols: { seq: "顺序", service: "服务名称", depends: "层内依赖", target: "目标", action: "动作", exec: "部署状态", check: "调测状态", attempts: "执行次数", duration: "耗时", remark: "说明与错误", actions: "操作" },
+    cols: { seq: "顺序", service: "服务名称", serviceTarget: "服务与目标", depends: "层内依赖", target: "目标", action: "动作", exec: "部署状态", check: "调测状态", attempts: "执行次数", duration: "耗时", remark: "说明与错误", actions: "操作" },
     parallel: "并行",
     exec: {
       pending: "未开始", queued: "排队中", running: "执行中", succeeded: "成功", success: "成功", failed: "失败", skipped: "已跳过",
@@ -258,12 +259,11 @@ export const delivery = {
     configureChecks: "去服务目录配置",
   },
   verify: {
-    intro: "执行服务目录里为每个服务配置的检查项（HTTP、TCP、进程、登记脚本）；检查项未配置的服务显示“待配置”，不判失败。",
+    intro: "检查项在服务目录里配置（HTTP、TCP、进程、登记脚本）；没有配置检查项的服务显示“待配置”，不判失败。",
     passRate: "通过率",
     details: "检查明细",
   },
   accept: {
-    intro: "汇总本次交付：计划项与执行结果、检查结果、豁免与理由。状态由结果推导，全部成功或逐项豁免后才能验收。",
     summary: {
       total: "计划项", succeeded: "成功", failed: "失败", skipped: "跳过", waived: "豁免", running: "执行中", unconfirmed: "待核对",
       checksPassed: "调测通过", checksFailed: "调测不通过", checksPending: "未调测", checksUnconfigured: "检查项待配置",
@@ -282,6 +282,7 @@ export const delivery = {
     signedByRequired: "请输入签收人",
     signoffNote: "签收说明",
     signed: "已记录签收",
+    export: "导出报告",
     exportJson: "导出 JSON",
     exportXlsx: "导出工作簿",
     exportPdf: "导出 PDF",
@@ -300,9 +301,9 @@ export const delivery = {
     noMatch: "未找到匹配的版本",
     tabs: { services: "服务与依赖", params: "参数定义", scripts: "脚本", artifacts: "制品", diff: "版本差异" },
     facts: { product: "产品", version: "版本号", signature: "签名", digest: "清单摘要", creator: "引入人", createdAt: "引入时间", upgradeFrom: "可升级来源" },
-    serviceCols: { name: "服务", tier: "层级", depends: "层内依赖", mode: "部署形态", template: "模板", replicas: "默认实例数", checks: "检查项", artifacts: "制品" },
+    serviceCols: { name: "服务", tier: "层级", depends: "层内依赖", mode: "部署形态", template: "模板", artifacts: "制品" },
     mode: { template: "模板部署", release: "原生发布", container: "容器", none: "无需部署" } as Record<string, string>,
-    paramCols: { key: "参数", scope: "范围", service: "服务", type: "类型", required: "必填", default: "缺省值", description: "说明" },
+    paramCols: { key: "参数", scope: "范围", type: "类型", required: "必填", default: "缺省值", description: "说明" },
     paramScope: { environment: "环境参数", service: "服务参数" } as Record<string, string>,
     scriptCols: { name: "脚本", service: "服务", type: "类型", path: "路径", digest: "摘要", status: "本环境登记" },
     artifactCols: { name: "制品", service: "服务", type: "类型", version: "版本", digest: "摘要", size: "大小", transferred: "已搬运" },
@@ -336,7 +337,6 @@ export const delivery = {
   params: {
     tabs: { plan: "部署规划", environment: "环境参数", service: "服务参数", spec: "规格参数", certs: "证书", history: "参数历史" },
     version: "产品版本",
-    versionPick: "选择产品版本",
     noVersionTitle: "这个环境还没有可用的产品版本",
     noVersionDesc: "部署规划、环境参数和服务参数都按产品版本的服务清单展开。先在“产品版本”里引入一个版本，这里就会列出它的服务。",
     goVersions: "去引入版本",

@@ -3,14 +3,17 @@
 /* 内联表单的操作行：上边距 32 与最后一个字段的下边距 24 合并，离字段正好 32 */
 .actions { margin-top: var(--hi-space-32); }
 
-/* 表单两栏：左表单最宽 640；右摘要栏至少 280，占满余下宽度，随内容滚动时吸顶 */
-.columns { display: grid; grid-template-columns: minmax(0, 640px) minmax(280px, 1fr); gap: var(--hi-space-24); align-items: start; min-width: 0; }
+/* 表单两栏：左表单最宽 640；右摘要栏至少 280，占满余下宽度。两栏之间一条竖线，摘要栏不加底色和圆角
+   （卡片里不套框，D39）；摘要的内容随表单滚动时吸顶。整页表单里两栏撑满卡片，竖线贯穿到底 */
+.columns { display: grid; grid-template-columns: minmax(0, 640px) minmax(280px, 1fr); gap: var(--hi-space-24); min-width: 0; }
+.columnsFill { min-height: 100%; }
 .stacked { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--hi-space-24); min-width: 0; }
 /* 表单栏：直接放进来的字段、行、提示之间统一隔 24，页面不必再包一层 Flex */
 .main { min-width: 0; display: flex; flex-direction: column; gap: var(--hi-space-24); }
-.aside { position: sticky; top: 0; min-width: 0; display: flex; flex-direction: column; gap: var(--hi-space-24);
-  padding: var(--hi-space-20) var(--hi-space-24); border-radius: var(--hi-radius-lg); background: var(--hi-color-fill-1); }
-.stacked > .aside { position: static; }
+.aside { min-width: 0; padding-left: var(--hi-space-24); border-left: 1px solid var(--hi-color-split); }
+.asideBody { position: sticky; top: 0; display: flex; flex-direction: column; gap: var(--hi-space-24); }
+.stacked > .aside { padding: var(--hi-space-24) 0 0; border-left: 0; border-top: 1px solid var(--hi-color-split); }
+.stacked > .aside > .asideBody { position: static; }
 .asideSection { display: flex; flex-direction: column; gap: var(--hi-space-8); min-width: 0; }
 .asideTitle.asideTitle { margin: 0; font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text-secondary); }
 

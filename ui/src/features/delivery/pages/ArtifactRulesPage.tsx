@@ -1,7 +1,7 @@
 // 制品规则（docs/design/页面设计.md 7.10，P2 主从页）：左栏规则组（侧栏列表，组的编辑、删除在组的“更多”菜单里），
 // 右栏一行工具栏（搜索、刷新、新建规则）和规则表；路径列等宽换行显示全文，不截断。
 import { useMemo, useState } from "react";
-import { Button, Form, Input, Flex, Tag } from "antd";
+import { Button, Form, Input } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { usePermissions } from "@/lib/auth";
@@ -19,8 +19,7 @@ import {
   type ArtifactRuleset,
 } from "../api";
 import { parseVariableNames, unresolvedRuleVariables } from "../util";
-import s from "../delivery.module.css";
-import { DataTable, EmptyState, FormDrawer, PathText, RowActions, SideList, SplitPanel, StatusDot, useConfirm, type Column } from "@/foundation";
+import { DataTable, EmptyState, FormDrawer, Hint, Mono, RowActions, SideList, SplitPanel, StatusDot, useConfirm, type Column } from "@/foundation";
 
 const R = msg.delivery.rules;
 
@@ -117,47 +116,40 @@ export function ArtifactRulesPage() {
     setEditRule(r);
   };
 
+  // 单元格单行（DESIGN.md 5.6）：路径放不下时省略，悬停看全文；有未配置的变量时参数替换列先标出来
   const cols: Column<ArtifactRule>[] = [
     {
       key: "cn",
       title: R.ruleCols.name,
-      width: 200,
+      width: 152,
       render: (_, r) => (
-        <div className={s.cellStack}>
-          <span className={s.strong}>{r.nameCn || r.name}</span>
-          {r.nameCn && <span className={s.muted}>{r.name}</span>}
-        </div>
+        <span title={r.nameCn ? `${r.nameCn} ${r.name}` : r.name}>
+          {r.nameCn || r.name}
+          {r.nameCn && <> <Hint>{r.name}</Hint></>}
+        </span>
       ),
     },
-    { key: "st", title: R.ruleCols.storePath, ellipsis: false, render: (_, r) => <PathText value={r.storageRule} /> },
-    {
-      key: "rg",
-      title: R.ruleCols.registryPath,
-      ellipsis: false,
-      render: (_, r) => <PathText value={r.registryRule} />,
-    },
+    { key: "st", title: R.ruleCols.storePath, render: (_, r) => (r.storageRule ? <span title={r.storageRule}><Mono>{r.storageRule}</Mono></span> : msg.common.empty) },
+    { key: "rg", title: R.ruleCols.registryPath, render: (_, r) => (r.registryRule ? <span title={r.registryRule}><Mono>{r.registryRule}</Mono></span> : msg.common.empty) },
     {
       key: "vars",
       title: R.ruleCols.replace,
-      width: 150,
-      ellipsis: false,
+      width: 128,
       render: (_, r) => {
         const declared = parseVariableNames(r.variables);
         const missing = unresolvedRuleVariables(r.storageRule, r.registryRule, declared);
+        const names = declared.join(msg.common.listSep);
         return (
-          <Flex wrap align="center" gap={4}>
-            {declared.map((v) => (
-              <Tag key={v}>{v}</Tag>
-            ))}
-            {missing.length > 0 && <StatusDot tone="warning">{R.unresolved}</StatusDot>}
-          </Flex>
+          <span title={names || undefined}>
+            {missing.length > 0 ? <StatusDot tone="warning">{R.unresolved}</StatusDot> : names || msg.common.empty}
+          </span>
         );
       },
     },
     {
       key: "ops",
       title: R.ruleCols.actions,
-      width: 140,
+      width: 112,
       render: (_, r) => (
         <RowActions
           actions={[
@@ -219,13 +211,11 @@ export function ArtifactRulesPage() {
         />}
       >
         {!activeSet ? (
-          <div className={s.pad}>
-            <EmptyState
-              title={R.empty}
-              description={R.emptyDesc}
-              action={canWrite ? <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={openNewSet}>{R.newSet}</Button> : undefined}
-            />
-          </div>
+          <EmptyState
+            title={R.empty}
+            description={R.emptyDesc}
+            action={canWrite ? <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={openNewSet}>{R.newSet}</Button> : undefined}
+          />
         ) : (
           <>
             <DataTable<ArtifactRule>

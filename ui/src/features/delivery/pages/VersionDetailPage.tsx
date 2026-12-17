@@ -51,43 +51,41 @@ export function VersionDetailPage() {
   const pv = ver.data;
   const base = envHref(env, `delivery/versions/${enc(pv.id)}`);
 
+  // 详情右栏的表没有列设置，列要在 1280 宽（右栏约 720）下全部放得下：列按页面设计 7.10 取，宽度收紧
   const serviceCols: Column<ServiceSpec>[] = [
     { key: "name", title: V.serviceCols.name, dataIndex: "name" },
-    { key: "tier", title: V.serviceCols.tier, width: 76, render: (_, r) => <Tag>{r.tier}</Tag> },
-    { key: "deps", title: V.serviceCols.depends, render: (_, r) => ((r.dependsOn ?? []).length ? r.dependsOn?.join(", ") : msg.common.empty) },
-    { key: "mode", title: V.serviceCols.mode, width: 112, render: (_, r) => V.mode[r.deployMode] ?? r.deployMode },
-    { key: "tpl", title: V.serviceCols.template, render: (_, r) => (r.templateRef ? <Mono>{r.templateRef}</Mono> : msg.common.empty) },
-    { key: "rep", title: V.serviceCols.replicas, width: 100, align: "right", dataIndex: "defaultReplicas" },
-    { key: "chk", title: V.serviceCols.checks, width: 88, align: "right", render: (_, r) => String((r.checks ?? []).length) },
-    { key: "art", title: V.serviceCols.artifacts, width: 88, align: "right", render: (_, r) => String((r.artifactRefs ?? []).length) },
+    { key: "tier", title: V.serviceCols.tier, width: 64, render: (_, r) => <Tag>{r.tier}</Tag> },
+    { key: "deps", title: V.serviceCols.depends, width: 160, render: (_, r) => ((r.dependsOn ?? []).length ? r.dependsOn?.join(", ") : msg.common.empty) },
+    { key: "mode", title: V.serviceCols.mode, width: 88, render: (_, r) => V.mode[r.deployMode] ?? r.deployMode },
+    { key: "tpl", title: V.serviceCols.template, width: 160, render: (_, r) => (r.templateRef ? <Mono>{r.templateRef}</Mono> : msg.common.empty) },
+    { key: "art", title: V.serviceCols.artifacts, width: 64, align: "right", render: (_, r) => String((r.artifactRefs ?? []).length) },
   ];
 
   const paramCols: Column<ParamDefinition>[] = [
     { key: "key", title: V.paramCols.key, render: (_, r) => <Mono>{r.key}</Mono> },
-    { key: "scope", title: V.paramCols.scope, width: 112, render: (_, r) => V.paramScope[r.scope] ?? r.scope },
-    { key: "svc", title: V.paramCols.service, width: 140, render: (_, r) => r.service || msg.common.empty },
-    { key: "type", title: V.paramCols.type, width: 96, render: (_, r) => <Tag>{r.type}</Tag> },
-    { key: "req", title: V.paramCols.required, width: 72, render: (_, r) => (r.required ? msg.common.yes : msg.common.no) },
-    { key: "def", title: V.paramCols.default, render: (_, r) => (r.defaultValue ? <Mono>{r.defaultValue}</Mono> : msg.common.empty) },
-    { key: "desc", title: V.paramCols.description, dataIndex: "description", ellipsis: true },
+    { key: "scope", title: V.paramCols.scope, width: 136, render: (_, r) => (r.scope === "service" && r.service ? <Mono>{r.service}</Mono> : V.paramScope[r.scope] ?? r.scope) },
+    { key: "type", title: V.paramCols.type, width: 88, render: (_, r) => <Tag>{r.type}</Tag> },
+    { key: "req", title: V.paramCols.required, width: 64, render: (_, r) => (r.required ? msg.common.yes : msg.common.no) },
+    { key: "def", title: V.paramCols.default, width: 112, render: (_, r) => (r.defaultValue ? <Mono>{r.defaultValue}</Mono> : msg.common.empty) },
+    { key: "desc", title: V.paramCols.description, dataIndex: "description" },
   ];
 
   const artifactCols: Column<ArtifactEntry>[] = [
     { key: "name", title: V.artifactCols.name, dataIndex: "name" },
-    { key: "svc", title: V.artifactCols.service, dataIndex: "service_name" },
-    { key: "type", title: V.artifactCols.type, width: 96, render: (_, r) => <Tag>{r.type}</Tag> },
-    { key: "ver", title: V.artifactCols.version, width: 112, render: (_, r) => <Mono>{r.version}</Mono> },
-    { key: "sha", title: V.artifactCols.digest, width: 168, render: (_, r) => <CopyText value={r.checksum_sha256} /> },
-    { key: "sz", title: V.artifactCols.size, width: 108, align: "right", render: (_, r) => <Bytes value={r.size} /> },
-    { key: "tr", title: V.artifactCols.transferred, width: 88, render: (_, r) => (r.transferred ? msg.common.yes : msg.common.no) },
+    { key: "svc", title: V.artifactCols.service, dataIndex: "service_name", width: 112 },
+    { key: "type", title: V.artifactCols.type, width: 80, render: (_, r) => <Tag>{r.type}</Tag> },
+    { key: "ver", title: V.artifactCols.version, width: 88, render: (_, r) => <Mono>{r.version}</Mono> },
+    { key: "sha", title: V.artifactCols.digest, width: 120, render: (_, r) => <CopyText value={r.checksum_sha256} head={5} tail={3} /> },
+    { key: "sz", title: V.artifactCols.size, width: 80, align: "right", render: (_, r) => <Bytes value={r.size} /> },
+    { key: "tr", title: V.artifactCols.transferred, width: 72, render: (_, r) => (r.transferred ? msg.common.yes : msg.common.no) },
   ];
 
   const fileCols: Column<VersionFile>[] = [
-    { key: "svc", title: V.fileCols.service, dataIndex: "serviceName", width: 160 },
-    { key: "kind", title: V.fileCols.kind, width: 120, render: (_, r) => <Tag>{V.fileKind[r.kind] ?? r.kind}</Tag> },
+    { key: "svc", title: V.fileCols.service, dataIndex: "serviceName", width: 112 },
+    { key: "kind", title: V.fileCols.kind, width: 96, render: (_, r) => <Tag>{V.fileKind[r.kind] ?? r.kind}</Tag> },
     { key: "path", title: V.fileCols.path, render: (_, r) => <Mono>{r.relPath}</Mono> },
-    { key: "sha", title: V.fileCols.digest, width: 180, render: (_, r) => <CopyText value={r.sha256} /> },
-    { key: "sz", title: V.fileCols.size, width: 108, align: "right", render: (_, r) => <Bytes value={r.sizeBytes} /> },
+    { key: "sha", title: V.fileCols.digest, width: 120, render: (_, r) => <CopyText value={r.sha256} head={5} tail={3} /> },
+    { key: "sz", title: V.fileCols.size, width: 80, align: "right", render: (_, r) => <Bytes value={r.sizeBytes} /> },
   ];
 
   const otherVersions = (allVersions.data ?? []).filter((x) => x.id !== pv.id);

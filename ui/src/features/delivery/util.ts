@@ -215,6 +215,20 @@ export function projectStageProgress(
   return { total, done, failed: status === "failed", allOk: false };
 }
 
+/**
+ * 列表里的当前阶段名（7.3“阶段条加当前阶段”）：currentStep 是一级阶段或它的子步骤，取所在一级阶段的名称；
+ * 已验收的工程停在最后一个阶段。场景定义还没取到时返回 undefined，阶段条退回写“2/4”。
+ */
+export function projectStageLabel(
+  steps: { key: string; label: string; children?: { key: string }[] }[] | undefined,
+  currentStep: string,
+  status: string,
+): string | undefined {
+  if (!steps?.length) return undefined;
+  if (status === "accepted") return steps[steps.length - 1].label;
+  return steps.find((st) => st.key === currentStep || st.children?.some((c) => c.key === currentStep))?.label ?? steps[0].label;
+}
+
 export function tierOrder(tier?: string): number {
   const t = (tier ?? "").toUpperCase();
   if (t === "M1") return 1;

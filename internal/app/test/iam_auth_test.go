@@ -2281,13 +2281,13 @@ func TestIAMNavigationAndMenuManagementNoVisibility(t *testing.T) {
 	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/system/api/menu/visibility-options", nil, nil, 401, nil)
 	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/system/api/menu/visibility-options", nil, adminCookie, 404, nil)
 
-	// 2. GET /api/v1/system/menus returns 53 canonical items (11 top-level + 42 second-level, including delivery.versions), no visibility field.
+	// 2. GET /api/v1/system/menus returns 54 canonical items (11 top-level + 43 second-level, including delivery.versions), no visibility field.
 	var menuResp struct {
 		Items []menu.SystemMenuSettingView `json:"items"`
 	}
 	identityRequest(t, h, "GET", "/api/v1/system/menus", nil, adminCookie, 200, &menuResp)
-	if len(menuResp.Items) != 53 {
-		t.Fatalf("expected 53 canonical menu items (11+42), got %d", len(menuResp.Items))
+	if len(menuResp.Items) != 54 {
+		t.Fatalf("expected 54 canonical menu items (11+43), got %d", len(menuResp.Items))
 	}
 	hasVersionsMenu := false
 	for _, it := range menuResp.Items {
@@ -3507,7 +3507,7 @@ func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
 		}
 	}
 
-	// 4. Navigation catalog matches DESIGN.md 2.3 (11 top-level + 42 second-level = 53 items).
+	// 4. Navigation catalog matches DESIGN.md 2.3 (11 top-level + 43 second-level = 54 items).
 	defs := iammenu.CanonicalNavigationDefs()
 	topCount, childCount := 0, 0
 	for _, d := range defs {
@@ -3520,8 +3520,8 @@ func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
 			childCount++
 		}
 	}
-	if topCount != 11 || childCount != 42 {
-		t.Errorf("Z7: expected 11 top-level + 42 second-level menus, got %d + %d", topCount, childCount)
+	if topCount != 11 || childCount != 43 {
+		t.Errorf("Z7: expected 11 top-level + 43 second-level menus, got %d + %d", topCount, childCount)
 	}
 }
 

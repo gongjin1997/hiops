@@ -21,6 +21,8 @@ export interface FilterDef {
   width?: number;
   loading?: boolean;
   showSearch?: boolean;
+  /** 必选的范围（产品版本这类决定整页数据的对象）：没有清除按钮，排在筛选最前 */
+  required?: boolean;
 }
 
 /** 批量操作的一个按钮。 */
@@ -107,13 +109,13 @@ export function SearchInput({ value, onChange, placeholder, width = SEARCH_WIDTH
 }
 
 /** 下拉筛选：占位就是字段名，选中后显示“状态：进行中”，选中即生效。 */
-export function FilterSelect({ label, options, value, onChange, width = FILTER_WIDTH, loading, showSearch, block }: Omit<FilterDef, "key"> & { block?: boolean }) {
+export function FilterSelect({ label, options, value, onChange, width = FILTER_WIDTH, loading, showSearch, required, block }: Omit<FilterDef, "key"> & { block?: boolean }) {
   return (
     <Select
       style={{ width: block ? "100%" : width }}
       placeholder={label}
       aria-label={label}
-      allowClear
+      allowClear={!required}
       value={value || undefined}
       options={options}
       loading={loading}

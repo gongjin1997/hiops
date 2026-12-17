@@ -12,6 +12,8 @@
 .head { flex: none; }
 .body { min-width: 0; }
 .fill > .body { flex: 1 1 0; min-height: 0; overflow: auto; }
+/* 卡片体（或带页脚卡片的内容区）里只有一个区块状态时，它撑满卡片并居中，不贴在顶上留下半张空卡片 */
+.fill > .body > :global(.hi-state):only-child, .fill .content > :global(.hi-state):only-child { min-height: 100%; }
 /* 带页脚：内容区滚动，页脚贴底，按钮靠右（取消在左、主操作在右） */
 .fill > .withFooter { display: flex; flex-direction: column; overflow: hidden; }
 .content { flex: 1 1 0; min-height: 0; overflow: auto; padding: var(--hi-space-24); }

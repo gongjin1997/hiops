@@ -46,6 +46,8 @@ export interface ScenarioDef {
   label: string;
   description: string;
   stageCount: number;
+  /** 一级阶段；子步骤在 children 里 */
+  steps?: { key: string; label: string; children?: { key: string }[] }[];
 }
 
 export interface ProjectSummary {

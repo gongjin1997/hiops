@@ -22,8 +22,8 @@ interface BlockProps {
 }
 
 /**
- * 区块级状态：48px 圆底里的 24px 线性图标、标题、一行说明、可选的一个按钮（自动是小号，5.1）。
- * 放在卡片里时在所在区域垂直居中；页面直接返回它（不在任何卡片里）时，
+ * 区块级状态：48px 圆底里的 24px 线性图标、标题、一行说明、可选的一个按钮（默认尺寸；compact 小卡片里自动是小号，5.1）。
+ * 放在卡片里时在所在区域垂直居中，卡片体里只有它时撑满卡片；页面直接返回它（不在任何卡片里）时，
  * 全局样式 hi-state 让它显示成一张填满内容区的卡片，不会露出半页背景。
  */
 export function BlockState({ icon, title, description, action, role = "status", compact }: BlockProps) {
@@ -39,7 +39,7 @@ export function BlockState({ icon, title, description, action, role = "status", 
         </>
       }
     >
-      {action && <SmallSize>{action}</SmallSize>}
+      {action && (compact ? <SmallSize>{action}</SmallSize> : action)}
     </Empty>
     </div>
   );

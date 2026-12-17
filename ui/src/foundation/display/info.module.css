@@ -20,6 +20,7 @@
   color: var(--hi-color-text-secondary); }
 
 .stage { white-space: nowrap; }
+.stageBar { flex: none; display: inline-flex; width: 64px; }
 .stageCount { color: var(--hi-color-text-secondary); font-variant-numeric: tabular-nums; }
 
 .segWrap { min-width: 0; }

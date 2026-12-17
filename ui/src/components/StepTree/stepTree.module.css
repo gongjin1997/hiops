@@ -25,6 +25,8 @@
 .run .node { border: 2px solid var(--hi-color-info-icon); border-right-color: transparent; background: var(--hi-color-bg-container); animation: hi-spin 1s linear infinite; }
 .l2.run .node, .l3.run .node { left: 12px; width: 11px; height: 11px; }
 .fail .node { border-color: var(--hi-color-error); background: var(--hi-color-error); border-radius: 2px; }
+/* 一级节点失败时方块缩到 11px，和其他一级节点的视觉分量相当，不显得突兀 */
+.l1.fail .node { left: 12px; width: 11px; height: 11px; border: 0; }
 .todo { color: var(--hi-color-text-tertiary); cursor: not-allowed; }
 .todo:hover { background: none; }
 .meta { margin-left: auto; flex: none; font-size: var(--hi-font-size-sm); font-weight: 400; color: var(--hi-color-text-tertiary); font-variant-numeric: tabular-nums; }

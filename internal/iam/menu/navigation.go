@@ -59,7 +59,7 @@ type SystemMenuSettingView struct {
 	ShowOrder   int    `json:"showOrder"`
 }
 
-// CanonicalNavigationDefs returns the exact 11 top-level and 42 second-level menus from DESIGN.md §2.3.
+// CanonicalNavigationDefs returns the exact 11 top-level and 43 second-level menus from DESIGN.md §2.3.
 func CanonicalNavigationDefs() []NavigationItemDef {
 	return []NavigationItemDef{
 		// 11 top-level menus (all 4 Chinese chars, paths per DESIGN.md §2.8)
@@ -75,8 +75,9 @@ func CanonicalNavigationDefs() []NavigationItemDef {
 		{Key: "audit", DefaultName: "审计日志", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/audit", RequiredAnyOf: []string{perm.PermAuditLogRead}, DefaultOrder: 110},
 		{Key: "system", DefaultName: "系统管理", Scope: perm.ScopePlatform, Path: "/console/admin", DefaultOrder: 120},
 
-		// 交付管理 (5)
+		// 交付管理 (6)
 		{Key: "delivery.projects", ParentKey: "delivery", DefaultName: "交付工程", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/delivery/projects", RequiredAnyOf: []string{perm.PermDeliveryProjectRead}, DefaultOrder: 10},
+		{Key: "delivery.ledger", ParentKey: "delivery", DefaultName: "交付台账", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/delivery/ledger", RequiredAnyOf: []string{perm.PermDeliveryProjectRead}, DefaultOrder: 12},
 		{Key: "delivery.versions", ParentKey: "delivery", DefaultName: "产品版本", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/delivery/versions", RequiredAnyOf: []string{perm.PermDeliveryProjectRead}, DefaultOrder: 15},
 		{Key: "delivery.params", ParentKey: "delivery", DefaultName: "工程参数", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/delivery/params", RequiredAnyOf: []string{perm.PermDeliveryParamRead}, DefaultOrder: 20},
 		{Key: "delivery.rules", ParentKey: "delivery", DefaultName: "制品规则", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/delivery/rules", RequiredAnyOf: []string{perm.PermDeliveryProjectRead}, DefaultOrder: 30},

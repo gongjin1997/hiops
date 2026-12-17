@@ -68,18 +68,19 @@ export function FormActions({ children }: { children: ReactNode }) {
 }
 
 /**
- * 表单两栏：左边表单（最宽 640），右边摘要栏占满余下的宽度（至少 280），
- * 写“将要做什么”（对象、关键参数、目标主机、预检结果、流程预览），随表单滚动时吸顶。
- * 宽度不够两栏（不到 784）时摘要栏排到表单下面。右侧不留空白。
+ * 表单两栏：左边表单（最宽 640），右边摘要栏占满余下的宽度（至少 280），中间一条竖线；
+ * 摘要栏写“将要做什么”（对象、关键参数、目标主机、预检结果、流程预览），随表单滚动时吸顶。
+ * 宽度不够两栏（不到 784）时摘要栏排到表单下面，上面一条横线。
+ * fill：两栏撑满所在的内容区（整页表单），竖线贯穿到卡片底部。
  */
-export function FormColumns({ children, aside }: { children: ReactNode; aside: ReactNode }) {
+export function FormColumns({ children, aside, fill }: { children: ReactNode; aside: ReactNode; fill?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const width = useElementWidth(host);
   const stacked = width > 0 && width < 784;
   return (
-    <div ref={host} className={stacked ? s.stacked : s.columns}>
+    <div ref={host} className={stacked ? s.stacked : fill ? `${s.columns} ${s.columnsFill}` : s.columns}>
       <div className={s.main}>{children}</div>
-      <aside className={s.aside}>{aside}</aside>
+      <aside className={s.aside}><div className={s.asideBody}>{aside}</div></aside>
     </div>
   );
 }
@@ -119,7 +120,7 @@ export function FormPage({ children, aside, actions, error, errorAction, errorRe
       }
     >
       {steps && <Steps className={s.steps} size="small" current={steps.current} items={steps.items} />}
-      <FormColumns aside={aside}>{children}</FormColumns>
+      <FormColumns aside={aside} fill={!steps}>{children}</FormColumns>
     </Panel>
   );
 }

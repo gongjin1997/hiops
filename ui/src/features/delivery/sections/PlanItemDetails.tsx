@@ -2,14 +2,14 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { msg } from "@/i18n";
 import type { PlanRow } from "../util";
 import M from "./planItemMessages.json";
-import { CopyText, DescriptionList, IconButton, Mono, type DataTableProps } from "@/foundation";
+import { CopyText, DescriptionList, IconButton, Mono, type DataTableProps, type DescItem } from "@/foundation";
 
 const valueOf = (v?: string) => (typeof v === "string" ? v.trim() : "");
 const missing = (applicable = true) => <span className="hi-muted">{applicable ? M.unknown : M.notApplicable}</span>;
 const identity = (row: PlanRow) => [row.seq, row.serviceName, row.target].filter(Boolean).join(" · ");
 
 // 只取当前计划行的快照。历史计划不能用当前模板、产品版本或总计划摘要补值。
-function PlanItemDetails({ row }: { row: PlanRow }) {
+function PlanItemDetails({ row, extra = [] }: { row: PlanRow; extra?: DescItem[] }) {
   const template = valueOf(row.templateVersion);
   const artifact = valueOf(row.artifactDigest);
   const render = valueOf(row.renderDigest);
@@ -38,6 +38,7 @@ function PlanItemDetails({ row }: { row: PlanRow }) {
             label: M.renderDigest,
             value: nonContainer ? missing(false) : render ? <CopyText value={render} /> : missing(),
           },
+          ...extra,
         ]}
       />
       {container && render && artifact === render && <p className="hi-hint">{M.sameRender}</p>}
@@ -45,7 +46,8 @@ function PlanItemDetails({ row }: { row: PlanRow }) {
   );
 }
 
-export const planItemExpansion: DataTableProps<PlanRow>["expandable"] = {
+/** 计划行的展开内容：快照里的序号、模板和摘要；extra 补充表格里放不下的列（依赖、差异、脚本、说明）。 */
+export const planItemExpansion = (extra?: (row: PlanRow) => DescItem[]): DataTableProps<PlanRow>["expandable"] => ({
   columnWidth: 48,
   expandIcon: ({ expanded, record, onExpand }) => (
     <IconButton
@@ -56,5 +58,5 @@ export const planItemExpansion: DataTableProps<PlanRow>["expandable"] = {
       onClick={(e) => onExpand(record, e)}
     />
   ),
-  expandedRowRender: (row) => <PlanItemDetails row={row} />,
-};
+  expandedRowRender: (row) => <PlanItemDetails row={row} extra={extra?.(row)} />,
+});

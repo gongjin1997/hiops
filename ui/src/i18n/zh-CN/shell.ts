@@ -4,6 +4,7 @@ export const shell = {
     home: "运维总览",
     delivery: "交付管理",
     "delivery.projects": "交付工程",
+    "delivery.ledger": "交付台账",
     "delivery.versions": "产品版本",
     "delivery.params": "工程参数",
     "delivery.rules": "制品规则",
@@ -61,6 +62,7 @@ export const shell = {
   aliases: {
     home: ["运维门户", "工作台", "首页", "各模块首页"],
     "delivery.projects": ["工程列表", "部署交付", "交付首页"],
+    "delivery.ledger": ["验收台账", "交付历史", "交付记录"],
     "delivery.versions": ["齐套版本", "版本包"],
     "delivery.params": ["规格容量", "规格参数", "部署规格历史", "环境参数", "服务参数", "证书"],
     "delivery.rules": ["路径规则", "制品路径规则"],

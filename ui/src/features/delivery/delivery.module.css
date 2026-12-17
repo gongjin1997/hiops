@@ -1,26 +1,14 @@
 /* 交付管理分组样式：仅用设计令牌（DESIGN.md 4.8）。 */
 .strong { font-weight: 600; }
 .muted { color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-sm); }
-.planNote { white-space: normal; overflow-wrap: anywhere; }
 .planFilter[aria-pressed="false"] { opacity: 0.5; }
-.cellStack { display: flex; flex-direction: column; min-width: 0; }
 .tabTools { margin-bottom: var(--hi-space-12); }
 .pad { padding: var(--hi-space-20) var(--hi-space-24); display: flex; flex-direction: column; gap: var(--hi-space-16); }
 .sidePad { padding: var(--hi-space-16); display: flex; flex-direction: column; gap: var(--hi-space-12); height: 100%; min-height: 0; }
 .scroll { flex: 1 1 0; min-height: 0; overflow: auto; }
-.listBox { display: flex; flex-direction: column; gap: var(--hi-space-4); }
-.tierCard {
-  border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius-md);
-  padding: var(--hi-space-16); display: flex; flex-direction: column; gap: var(--hi-space-12);
-}
+/* 场景确认里的服务层级：组名一行，下面是勾选项；不画边框（D39） */
+.tierGroup { display: flex; flex-direction: column; gap: var(--hi-space-8); }
 .tierGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: var(--hi-space-8); }
-.errorText { color: var(--hi-color-error); font-size: var(--hi-font-size-sm); }
-.statStrip { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: var(--hi-space-12); }
-.statCell {
-  border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius-md);
-  padding: var(--hi-space-12) var(--hi-space-16); display: flex; flex-direction: column; gap: var(--hi-space-4);
-}
-.statNum { font-size: var(--hi-font-size-xl); font-weight: 600; font-variant-numeric: tabular-nums; }
 .specRow { display: flex; align-items: center; gap: var(--hi-space-8); }
 .selectWide { min-width: 16rem; }
 .selectUnit { width: 7.5rem; }

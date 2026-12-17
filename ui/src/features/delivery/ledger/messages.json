@@ -7,7 +7,6 @@
   "invalidCursor": "无法继续翻页，请从首页重新读取。",
   "first": "返回首页",
   "local": "返回本环境",
-  "report": "查看验收报告",
   "reportId": "报告编号",
   "projectId": "工程编号",
   "reportDenied": "没有权限读取目标环境的验收报告。",

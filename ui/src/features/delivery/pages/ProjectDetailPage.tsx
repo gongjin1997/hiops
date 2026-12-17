@@ -12,7 +12,7 @@ import { formatDuration } from "@/lib/format";
 import { errorText } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
 import { openStream } from "@/lib/request/stream";
-import { acceptanceReportUrl, deliveryKeys, executeProjectAction, useProject } from "../api";
+import { deliveryKeys, executeProjectAction, useProject } from "../api";
 import { useProjectAction } from "../projectActions";
 import { useProjectScope, outsideDependencies, selectionMatches } from "../projectScope";
 import L from "../planMessages.json";
@@ -193,11 +193,6 @@ function ProjectWorkspace({ env, id, step, item }: { env: string; id: string; st
     (act.variables.action === "start" ? startOpen || !canStart : retryOpen || !canRetry) ? errorText(act.error) : undefined;
   const primaryActions = (
     <Flex gap={8} wrap align="center">
-      {project.acceptanceReportId && (
-        <Button onClick={() => window.open(acceptanceReportUrl(env, project.id, "pdf"), "_blank", "noopener,noreferrer")}>
-          {DT.exportReport}
-        </Button>
-      )}
       {canExec && projectAllows(project, "stop") && (
         <Button
           danger
@@ -247,7 +242,7 @@ function ProjectWorkspace({ env, id, step, item }: { env: string; id: string; st
       )}
       {canStart && (
         <Button
-          type="primary"
+          type={canRetry ? "default" : "primary"}
           loading={act.isPending}
           onClick={() => {
             act.reset();
@@ -289,11 +284,15 @@ function ProjectWorkspace({ env, id, step, item }: { env: string; id: string; st
           </div>
         </>}
       >
+        {/* 一个视图一个主按钮（DESIGN.md 5.17）：工程级的“重试失败项”“开始执行”优先，其次是步骤自己的提交动作；上一步、下一步是导航，用默认按钮。
+            工程已结束的只读状态、这一步还没满足的门控写在卡片脚左侧，不在内容顶部再叠提示条 */}
         <Panel
           variant="plain"
           title={activeNode?.label ?? project.name}
-          subtitle={readOnly ? undefined : activeNode?.description}
+          subtitle={activeNode?.description}
           extra={primaryActions}
+          status={readOnly ? DT.readOnlyNote : activeNode?.gateReason && !activeNode.gateSatisfied
+            ? <StatusDot tone="warning">{DT.gate(activeNode.gateReason)}</StatusDot> : undefined}
           footer={
             <>
               <Button
@@ -303,7 +302,6 @@ function ProjectWorkspace({ env, id, step, item }: { env: string; id: string; st
                 {DT.prev}
               </Button>
               <Button
-                type="primary"
                 disabled={!neighbors.next}
                 onClick={() => neighbors.next && navigate(envHref(env, `delivery/projects/${enc(project.id)}/${enc(neighbors.next)}`))}
               >
@@ -313,13 +311,9 @@ function ProjectWorkspace({ env, id, step, item }: { env: string; id: string; st
           }
         >
           <Flex vertical gap={16}>
-            {readOnly && <Notice type="info">{DT.readOnlyNote}</Notice>}
             {formError && !(startOpen && canStart) && !(retryOpen && canRetry) && <Notice type="error">{formError}</Notice>}
             {!readOnly && missing.length > 0 && (
               <Notice type="error">{D.precheck.missingVersion(missing.map((it) => msg.common.withNote(it.serviceName, it.targetKey)))}</Notice>
-            )}
-            {activeNode?.gateReason && !activeNode.gateSatisfied && !readOnly && (
-              <Notice type="warning">{DT.gate(activeNode.gateReason)}</Notice>
             )}
             {requested && (projectReadOnly(project) || !["precheck", "prepare"].includes(activeKey) ||
               !checks?.targets.some(target => target.versionId === version)) && <Notice type="warning">{D.precheck.wrongRun}</Notice>}
@@ -342,6 +336,7 @@ function ProjectWorkspace({ env, id, step, item }: { env: string; id: string; st
               canWrite={canWrite}
               canExec={canExec}
               canRegisterScript={canRegisterScript}
+              primaryFree={!canRetry && !canStart}
             />
           </Flex>
         </Panel>

@@ -126,6 +126,8 @@ it("依赖按完整计划去重，异环境同名项不能补齐，后端无警�
   mount({ currentStep: "prepare", planItems: [a, item("z-core", undefined, "outside")], warnings: [] });
   expect(screen.getByText(L.missingTitle)).toBeTruthy();
   expect(screen.getByText("a-view 依赖 z-core")).toBeTruthy();
+  // 前置依赖写在计划行展开后的明细里
+  fireEvent.click(screen.getAllByRole("button", { name: /展开计划明细/ })[0]);
   expect(screen.getAllByText(L.dependency).length).toBeGreaterThan(0);
   expect(screen.queryByRole("button", { name: "开始执行" })).toBeNull();
   expect(screen.queryByRole("button", { name: "重试失败项" })).toBeNull();

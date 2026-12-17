@@ -24,7 +24,7 @@ import {
 } from "../api";
 import { checkStatusTone, tierOrder } from "../util";
 import s from "../delivery.module.css";
-import { CopyText, DataTable, DescriptionList, EmptyState, Mono, Panel, RowActions, SideList, SplitPanel, StatusDot, StatusTag, Time, useConfirm, type Column, type SideGroup } from "@/foundation";
+import { CopyText, DataTable, DescriptionList, EmptyState, ErrorState, Mono, PageLoading, Panel, RowActions, SideList, SplitPanel, StatusDot, StatusTag, Time, useConfirm, type Column, type SideGroup } from "@/foundation";
 
 const C = msg.delivery.catalog;
 const V = msg.delivery.versions;
@@ -185,6 +185,21 @@ export function ServiceCatalogPage() {
     },
   ];
 
+  // 还没有产品版本：整张卡片一个空态，不分栏（左右各写一遍“没有版本”没有意义）
+  if (versions.isError) return <Panel padding="none"><ErrorState error={versions.error} onRetry={() => void versions.refetch()} /></Panel>;
+  if (versions.isLoading) return <PageLoading />;
+  if (!activeVersionId) {
+    return (
+      <Panel padding="none">
+        <EmptyState
+          title={C.noVersionShort}
+          description={C.noVersion}
+          action={<Button type="primary" onClick={() => navigate(envHref(env, "delivery/versions"))}>{C.goVersions}</Button>}
+        />
+      </Panel>
+    );
+  }
+
   return (
     <SplitPanel
       side={<SideList
@@ -203,21 +218,11 @@ export function ServiceCatalogPage() {
         groups={tierGroups}
         selected={activeSpec?.name}
         onSelect={setSelectedService}
-        empty={!activeVersionId ? C.noVersionShort : q ? C.noMatch : C.empty}
+        empty={q ? C.noMatch : C.empty}
       />}
     >
       {!activeSpec ? (
-        <div className={s.pad}>
-          {!activeVersionId ? (
-            <EmptyState
-              title={C.noVersionShort}
-              description={C.noVersion}
-              action={<Button type="primary" onClick={() => navigate(envHref(env, "delivery/versions"))}>{C.goVersions}</Button>}
-            />
-          ) : (
-            <EmptyState title={q ? C.noMatch : C.empty} description={q ? undefined : C.emptyDesc} />
-          )}
-        </div>
+        <EmptyState title={q ? C.noMatch : C.empty} description={q ? undefined : C.emptyDesc} />
       ) : (
         <Panel
           variant="plain"

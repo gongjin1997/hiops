@@ -123,7 +123,11 @@ export function StatRow({ children }: { children: ReactNode }) {
  * 阶段条：段数等于场景的一级阶段数（组件库 Progress 的分段样式）。已完成的段墨色，失败的段错误色，
  * 全部完成且成功时全部成功色，未到的段浅底。done：已完成的阶段数；failed：停在第 done 段失败；allOk：全部完成且成功。
  * 条后的文字是当前阶段的名称（stage）；没有名称时写“2/4”。状态另起一列，不写在这里，免得同一行出现两遍。
+ * 条的总宽固定（段数不同时每段宽度不同），同一列里各行的文字从同一处开始。
  */
+const STAGE_BAR = 64;
+const STAGE_GAP = 2;
+
 export function StageBar({ total, done, failed, allOk, stage }: { total: number; done: number; failed?: boolean; allOk?: boolean; stage?: string }) {
   const steps = Math.max(1, total);
   const colors = Array.from({ length: steps }, (_, i) => {
@@ -136,7 +140,10 @@ export function StageBar({ total, done, failed, allOk, stage }: { total: number;
   const filled = allOk ? steps : Math.min(steps, done + (failed ? 1 : 0));
   return (
     <Flex align="center" gap={8} className={s.stage} role="img" aria-label={msg.common.stageOf(current, total, stage)}>
-      <Progress steps={steps} percent={(filled / steps) * 100} strokeColor={colors} showInfo={false} size={[14, 4]} aria-hidden />
+      <span className={s.stageBar}>
+        <Progress steps={steps} percent={(filled / steps) * 100} strokeColor={colors} showInfo={false}
+          size={[Math.max(4, Math.floor((STAGE_BAR - (steps - 1) * STAGE_GAP) / steps)), 4]} aria-hidden />
+      </span>
       <span className={stage ? undefined : s.stageCount}>{stage ?? `${current}/${total}`}</span>
     </Flex>
   );

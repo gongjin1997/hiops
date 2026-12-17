@@ -94,7 +94,7 @@ function preview(planItems: DeliveryPlan["items"], permissions = ["delivery.proj
 }
 function expand(n: number) {
   const label = " · " + n + " · web · node-" + n;
-  fireEvent.click(screen.getByRole("button", { name: "展开版本与摘要" + label }));
+  fireEvent.click(screen.getByRole("button", { name: "展开计划明细" + label }));
   return within(screen.getByRole("group", { name: "计划明细" + label }));
 }
 beforeEach(() => {
@@ -118,9 +118,11 @@ describe("冻结工程逐行查看计划快照", () => {
       item(3, { envId: "other" }),
       item(4, { projectId: "other" }),
     ]);
-    expect(screen.getAllByRole("button", { name: /展开版本与摘要/ })).toHaveLength(2);
-    expect(screen.getByText("gateway")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: /展开计划明细/ })).toHaveLength(2);
+    // 前置依赖不占表格的列，在展开的计划明细里
+    expect(screen.queryByText("gateway")).toBeNull();
     const first = expand(1);
+    expect(first.getByText("gateway")).toBeTruthy();
     expect(first.getByText("1.2.0")).toBeTruthy();
     expect(first.getByText(/^a+…a+$/)).toBeTruthy();
     expect(first.getByText("不适用")).toBeTruthy();
@@ -163,7 +165,7 @@ describe("冻结工程逐行查看计划快照", () => {
   it("没有计划时保持原空态", () => {
     preview([]);
     expect(screen.getByText("还没有生成计划")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /展开版本与摘要/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /展开计划明细/ })).toBeNull();
   });
   it("无读取权限时已有缓存也不可见", () => {
     preview([item(1)], []);

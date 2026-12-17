@@ -6,10 +6,9 @@ import { msg } from "@/i18n";
 import { usePermissions } from "@/lib/auth";
 import { useAction } from "@/lib/query/action";
 import { deliveryKeys, registerVersionScripts, useVersionScripts, type ScriptEntry, type VersionScriptStatus } from "../api";
-import s from "../delivery.module.css";
 import R from "../registrationMessages.json";
 import { RegistrationAccount, registrationError, useRegistrationCheck } from "./RegistrationAccount";
-import { CopyText, DataTable, ErrorState, FormModal, Hint, LOADED, Mono, Notice, PathText, StatusDot, type Column } from "@/foundation";
+import { CopyText, DataTable, ErrorState, FormModal, Hint, LOADED, Mono, Notice, StatusDot, type Column } from "@/foundation";
 
 const D = msg.delivery.scripts;
 type Scope = { env: string; versionId: string; projectId?: string };
@@ -42,23 +41,24 @@ function RegisterDialog({ env, versionId, projectId, onClose }: Scope & { onClos
   );
 }
 
-function RegisterButton(props: Scope) {
+function RegisterButton({ primary, ...props }: Scope & { primary: boolean }) {
   const [open, setOpen] = useState(false);
   return <>
-    <Button type="primary" size={props.projectId ? "small" : "middle"} onClick={() => setOpen(true)}>{D.registerAll}</Button>
+    <Button type={primary ? "primary" : "default"} onClick={() => setOpen(true)}>{D.registerAll}</Button>
     {open && <RegisterDialog {...props} onClose={() => setOpen(false)} />}
   </>;
 }
 
 type Row = ScriptEntry & { registration?: VersionScriptStatus };
 
+// 单元格单行（DESIGN.md 5.6）：次要信息用辅助色跟在主信息后面，放不下省略，悬停看全文
 function identity(row?: VersionScriptStatus) {
   if (!row || row.status !== "approved") return msg.common.empty;
   if (row.executeUserSource === "registered" && row.executeUser) {
-    return <div className={s.cellStack}><Mono>{row.executeUser}</Mono><Hint>{R.registered}</Hint></div>;
+    return <span title={`${row.executeUser} ${R.registered}`}><Mono>{row.executeUser}</Mono> <Hint>{R.registered}</Hint></span>;
   }
   if (row.executeUserSource === "agent_process" && row.executeUser === "") {
-    return <div className={s.cellStack}>{R.agent}<Hint>{R.unknownRights}</Hint></div>;
+    return <span title={`${R.agent} ${R.unknownRights}`}>{R.agent} <Hint>{R.unknownRights}</Hint></span>;
   }
   return R.unknown;
 }
@@ -66,38 +66,33 @@ function identity(row?: VersionScriptStatus) {
 function status(row?: VersionScriptStatus) {
   if (!row) return R.statusUnknown;
   const st = row.status;
+  const repo = st === "approved" ? row.opsScriptName : "";
+  const label = st === "unregistered" ? R.unregistered : D.status[st] ?? R.statusUnknown;
   return (
-    <Flex vertical gap={2}>
-      <Flex wrap align="center" gap={4}>
-        <StatusDot tone={st === "approved" ? "success" : st === "rejected" ? "error" : "warning"}>
-          {st === "unregistered" ? R.unregistered : D.status[st] ?? R.statusUnknown}
-        </StatusDot>
-        {row.reusedExisting && <Tag>{D.reused}</Tag>}
-        {row.changedFromPrev && <Tag>{D.changed}</Tag>}
-      </Flex>
-      {st === "approved" && row.opsScriptName && <Hint><CopyText value={row.opsScriptName} head={8} /></Hint>}
-    </Flex>
+    <span title={repo ? `${label}${msg.common.colon}${R.repository} ${repo}` : label}>
+      <StatusDot tone={st === "approved" ? "success" : st === "rejected" ? "error" : "warning"}>{label}</StatusDot>
+      {row.reusedExisting && <> <Tag>{D.reused}</Tag></>}
+      {row.changedFromPrev && <> <Tag>{D.changed}</Tag></>}
+      {repo && <> <Hint>{repo}</Hint></>}
+    </span>
   );
 }
 
 const columns: Column<Row>[] = [
-  { key: "name", title: D.cols.name, width: 162, ellipsis: false, render: (_, row) => (
-    <div className={s.cellStack}>
-      <span className={s.planNote}>{row.name}</span>
-      {row.path && <Hint><PathText value={row.path} /></Hint>}
-    </div>
+  { key: "name", title: D.cols.name, render: (_, row) => (
+    <span title={row.path ? `${row.name} ${row.path}` : row.name}>{row.name}{row.path && <> <Hint>{row.path}</Hint></>}</span>
   ) },
-  { key: "svc", title: D.cols.service, width: 108, ellipsis: false, render: (_, row) => (
-    <Flex vertical gap={2} className={s.planNote}>{row.service}<Hint>{row.type}</Hint></Flex>
-  ) },
-  { key: "sha", title: D.cols.digest, width: 130, render: (_, row) => <CopyText value={row.sha256} head={5} tail={3} /> },
-  { key: "st", title: msg.common.withNote(D.cols.status, R.repository), width: 194, ellipsis: false, render: (_, row) => status(row.registration) },
-  { key: "account", title: R.account, width: 182, ellipsis: false,
-    render: (_, row) => <div className={s.planNote}>{identity(row.registration)}</div> },
+  { key: "svc", title: D.cols.service, width: 104, dataIndex: "service" },
+  { key: "type", title: D.cols.type, width: 72, dataIndex: "type" },
+  { key: "sha", title: D.cols.digest, width: 120, render: (_, row) => <CopyText value={row.sha256} head={5} tail={3} /> },
+  { key: "st", title: D.cols.status, width: 128, render: (_, row) => status(row.registration) },
+  { key: "account", title: R.account, width: 128, render: (_, row) => identity(row.registration) },
 ];
 
-export function VersionScripts({ env, versionId, projectId, manifest, canRegister = true, artifacts }: Scope & {
+export function VersionScripts({ env, versionId, projectId, manifest, canRegister = true, artifacts, primary = true }: Scope & {
   manifest?: ScriptEntry[]; canRegister?: boolean; artifacts?: ReactNode;
+  /** 登记按钮用主按钮；所在视图已经有主按钮时传 false */
+  primary?: boolean;
 }) {
   const perms = usePermissions(env);
   const canRead = !perms.error && perms.has("ops.record:read");
@@ -124,7 +119,7 @@ export function VersionScripts({ env, versionId, projectId, manifest, canRegiste
         <Flex gap={8} wrap align="center" justify="flex-end">
           {artifacts}
           {writable && pending && (
-            <RegisterButton key={JSON.stringify([env, versionId, projectId])} env={env} versionId={versionId} projectId={projectId} />
+            <RegisterButton key={JSON.stringify([env, versionId, projectId])} env={env} versionId={versionId} projectId={projectId} primary={primary} />
           )}
         </Flex>
       )}

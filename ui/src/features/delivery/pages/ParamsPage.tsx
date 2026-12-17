@@ -1,7 +1,7 @@
 // 工程参数（docs/design/页面设计.md 7.10，P1）：部署规划（使用共享 HostPicker）、环境参数、服务参数、结构化规格参数（D26）、证书到期、参数历史。
 import { useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { App, Button, DatePicker, Form, Input, InputNumber, Select, Skeleton, Switch, Tag } from "antd";
+import { App, Button, DatePicker, Form, Input, InputNumber, Select, Skeleton, Switch, Tag, Typography } from "antd";
 import type { Dayjs } from "dayjs";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
@@ -40,7 +40,7 @@ import { ParamImport } from "../paramImport/ParamImport";
 import { certStatusTone } from "../util";
 import { SpecEditor, type SpecDraft } from "../sections/SpecEditor";
 import s from "../delivery.module.css";
-import { CopyText, DataTable, EmptyState, FormDrawer, Mono, Notice, Panel, RowActions, StatusDot, Time, TIME_WIDTH, Toolbar, useConfirm, type Column } from "@/foundation";
+import { CopyText, DataTable, EmptyState, FormDrawer, Mono, Notice, Panel, RowActions, StatusDot, Time, TIME_WIDTH, Toolbar, useConfirm, type Column, type FilterDef } from "@/foundation";
 
 const P = msg.delivery.params;
 const V = msg.delivery.versions;
@@ -262,15 +262,16 @@ function ParamsWorkspace({ env }: { env: string }) {
 
   const base = envHref(env, "delivery/params");
 
-  const versionPicker = (
-    <Select
-      className={s.selectWide}
-      placeholder={P.versionPick}
-      value={activeVersionId || undefined}
-      onChange={setSelectedVersionId}
-      options={(versions.data ?? []).map((v) => ({ value: v.id, label: `${v.product} · ${v.version}` }))}
-    />
-  );
+  // 产品版本决定整页的服务清单：放在工具栏最左端，不可清空（页面设计 7.4）
+  const versionFilter: FilterDef[] = activeVersionId ? [{
+    key: "version",
+    label: P.version,
+    required: true,
+    width: 240,
+    value: activeVersionId,
+    onChange: (v) => { if (v) setSelectedVersionId(v); },
+    options: (versions.data ?? []).map((v) => ({ value: v.id, label: `${v.product} · ${v.version}` })),
+  }] : [];
 
   const paramCols: Column<ParamValueView>[] = [
     { key: "k", title: P.paramCols.key, render: (_, r) => <Mono>{r.key}</Mono> },
@@ -284,7 +285,7 @@ function ParamsWorkspace({ env }: { env: string }) {
         ) : r.value ? (
           <Mono>{r.value}</Mono>
         ) : (
-          <span className={s.muted}>{P.notSet}</span>
+          <Typography.Text type="secondary">{P.notSet}</Typography.Text>
         ),
     },
     {
@@ -379,7 +380,7 @@ function ParamsWorkspace({ env }: { env: string }) {
         ) : r.value ? (
           <Mono>{r.value}</Mono>
         ) : (
-          <span className={s.muted}>{P.notSet}</span>
+          <Typography.Text type="secondary">{P.notSet}</Typography.Text>
         ),
     },
     { key: "desc", title: P.paramDesc, ellipsis: true, render: (_, r) => r.description || msg.common.empty },
@@ -436,7 +437,7 @@ function ParamsWorkspace({ env }: { env: string }) {
         ) : r.value ? (
           <Mono>{r.value}</Mono>
         ) : (
-          <span className={s.muted}>{P.notSet}</span>
+          <Typography.Text type="secondary">{P.notSet}</Typography.Text>
         ),
     },
     { key: "desc", title: P.paramDesc, ellipsis: true, render: (_, r) => r.description || msg.common.empty },
@@ -475,35 +476,36 @@ function ParamsWorkspace({ env }: { env: string }) {
     },
   ];
 
+  // 默认列在 1280 宽下放得下（DESIGN.md 5.6）：参数名占剩余宽度，变更前后的值定宽省略，悬停看全文
   const historyCols: Column<ParamHistoryEntry>[] = [
     { key: "at", title: P.historyCols.at, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },
-    { key: "cat", title: P.historyCols.category, width: 96, render: (_, r) => <Tag>{P.historyCategory[r.category] ?? r.category}</Tag> },
+    { key: "cat", title: P.historyCols.category, width: 88, render: (_, r) => <Tag>{P.historyCategory[r.category] ?? r.category}</Tag> },
     {
       key: "sc",
       title: P.historyCols.scope,
-      width: 140,
+      width: 120,
       render: (_, r) => r.serviceName || (r.scope === "ALL" ? P.scopeAllEnvs : r.scope === env ? P.scopeCurrentEnv : r.scope || msg.common.empty),
     },
     { key: "k", title: P.historyCols.key, render: (_, r) => <Mono>{r.paramKey}</Mono> },
-    { key: "act", title: P.historyCols.action, width: 84, render: (_, r) => <Tag>{P.historyAction[r.action] ?? r.action}</Tag> },
-    { key: "old", title: P.historyCols.oldValue, ellipsis: true, render: (_, r) => historyValue(r.oldValue, r.sensitive) },
-    { key: "new", title: P.historyCols.newValue, ellipsis: true, render: (_, r) => historyValue(r.newValue, r.sensitive) },
-    { key: "actor", title: P.historyCols.actor, width: 120, render: (_, r) => r.actorName || r.actorId || msg.common.empty },
+    { key: "act", title: P.historyCols.action, width: 72, render: (_, r) => <Tag>{P.historyAction[r.action] ?? r.action}</Tag> },
+    { key: "old", title: P.historyCols.oldValue, width: 128, render: (_, r) => historyValue(r.oldValue, r.sensitive) },
+    { key: "new", title: P.historyCols.newValue, width: 128, render: (_, r) => historyValue(r.newValue, r.sensitive) },
+    { key: "actor", title: P.historyCols.actor, width: 104, render: (_, r) => r.actorName || r.actorId || msg.common.empty },
   ];
 
   const certCols: Column<SiteCertificate>[] = [
     { key: "n", title: P.certCols.name, dataIndex: "name" },
-    { key: "svc", title: P.certCols.service, width: 140, render: (_, r) => r.serviceName || msg.common.empty },
-    { key: "sub", title: P.certCols.subject, ellipsis: true, render: (_, r) => (r.subject ? <Mono>{r.subject}</Mono> : msg.common.empty) },
+    { key: "svc", title: P.certCols.service, width: 120, render: (_, r) => r.serviceName || msg.common.empty },
+    { key: "sub", title: P.certCols.subject, render: (_, r) => (r.subject ? <Mono>{r.subject}</Mono> : msg.common.empty) },
     { key: "exp", title: P.certCols.expiresAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.expiresAt} /> },
-    { key: "days", title: P.certCols.days, width: 100, align: "right", dataIndex: "daysRemaining" },
+    { key: "days", title: P.certCols.days, width: 80, align: "right", dataIndex: "daysRemaining" },
     {
       key: "st",
       title: P.certCols.status,
-      width: 112,
+      width: 96,
       render: (_, r) => <StatusDot tone={certStatusTone(r.expiryStatus)}>{P.certStatus[r.expiryStatus] ?? r.expiryStatus}</StatusDot>,
     },
-    { key: "upd", title: P.certCols.updatedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "upd", title: P.certCols.updatedAt, width: TIME_WIDTH, defaultHidden: true, render: (_, r) => <Time value={r.updatedAt} /> },
   ];
 
   return (
@@ -565,27 +567,26 @@ function ParamsWorkspace({ env }: { env: string }) {
             }} variant="bare" columns={certCols} data={certs.data ?? []} rowKey={(r) => r.id} query={certs} empty={{ title: msg.common.empty }} />
         </>
       ) : !activeVersionId && !customParams ? (
-        <div className="hi-pad">
-          {versions.isLoading ? (
-            <Skeleton active paragraph={{ rows: 6 }} />
-          ) : (
-            <EmptyState
-              title={P.noVersionTitle}
-              description={P.noVersionDesc}
-              action={
-                <Button type="primary" onClick={() => navigate(envHref(env, "delivery/versions"))}>
-                  {P.goVersions}
-                </Button>
-              }
-            />
-          )}
-        </div>
+        versions.isLoading ? (
+          <div className="hi-pad"><Skeleton active paragraph={{ rows: 6 }} /></div>
+        ) : (
+          <EmptyState
+            title={P.noVersionTitle}
+            description={P.noVersionDesc}
+            action={
+              <Button type="primary" onClick={() => navigate(envHref(env, "delivery/versions"))}>
+                {P.goVersions}
+              </Button>
+            }
+          />
+        )
       ) : (
         <>
           <Toolbar
             search={tab === "environment" || tab === "service" ? { value: search, onChange: setSearch, placeholder: P.search } : undefined}
-            filters={
-              tab === "service"
+            filters={[
+              ...versionFilter,
+              ...(tab === "service"
                 ? [
                     {
                       key: "svc",
@@ -595,8 +596,8 @@ function ParamsWorkspace({ env }: { env: string }) {
                       options: services.map((sv) => ({ value: sv.name, label: sv.name })),
                     },
                   ]
-                : undefined
-            }
+                : []),
+            ]}
             updatedAt={Math.max(plan.dataUpdatedAt, customParams?.dataUpdatedAt ?? 0)}
             onRefresh={() => {
               if (activeVersionId) void plan.refetch();
@@ -604,7 +605,6 @@ function ParamsWorkspace({ env }: { env: string }) {
               if (tab === "service") void serviceParams.refetch();
             }}
             refreshing={plan.isFetching || globalParams.isFetching || serviceParams.isFetching}
-            tools={activeVersionId ? versionPicker : undefined}
             actions={
               canWrite && customParams ? (
                 <>
@@ -640,7 +640,7 @@ function ParamsWorkspace({ env }: { env: string }) {
                   title: P.planCols.hosts,
                   render: (_, r) => {
                     const b = bindingBySvc.get(r.name);
-                    return (b?.hosts ?? []).length > 0 ? <Mono>{b?.hosts.join(", ")}</Mono> : <span className={s.muted}>{msg.delivery.sitePlan.noBinding}</span>;
+                    return (b?.hosts ?? []).length > 0 ? <Mono>{b?.hosts.join(", ")}</Mono> : <Typography.Text type="secondary">{msg.delivery.sitePlan.noBinding}</Typography.Text>;
                   },
                 },
                 {
@@ -736,7 +736,7 @@ function ParamsWorkspace({ env }: { env: string }) {
                   render: (_, r) => {
                     const run = runningBySvc.get(r.name)?.runningSpec;
                     const entries = Object.entries(run ?? {}).filter(([, v]) => !!v);
-                    return entries.length > 0 ? <Mono>{entries.map(([k, v]) => `${k}=${v}`).join(" · ")}</Mono> : <span className={s.muted}>{P.noRunningSpec}</span>;
+                    return entries.length > 0 ? <Mono>{entries.map(([k, v]) => `${k}=${v}`).join(" · ")}</Mono> : <Typography.Text type="secondary">{P.noRunningSpec}</Typography.Text>;
                   },
                 },
                 {

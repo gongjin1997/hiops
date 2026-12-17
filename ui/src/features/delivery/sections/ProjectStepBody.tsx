@@ -1,7 +1,8 @@
 // 交付工程步骤工作台右侧内容（docs/design/页面设计.md 7.3）：按当前步骤键渲染场景确认、脚本核对、现场规划、部署前检查、分层部署、服务调测和验收报告。
 import { useEffect, useId, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { Button, Checkbox, Form, Input, Segmented, Flex, Tag } from "antd";
+import { Button, Checkbox, Dropdown, Form, Input, Segmented, Flex, Tag, Typography } from "antd";
+import { ChevronDown } from "lucide-react";
 import { msg } from "@/i18n";
 import { HexGrid, HexLegend, hexSizeFor, hexStates, type HexGroup } from "@/components/Hex/HexGrid";
 import { usePermissions } from "@/lib/auth";
@@ -32,7 +33,7 @@ import {
   planProgress, planRows, tierOrder, verifyPassRate, type PlanRow,
 } from "../util";
 import s from "../delivery.module.css";
-import { CopyText, DataTable, DescriptionList, Duration, EmptyState, ErrorState, FormDrawer, FormModal, LOADED, Mono, Notice, PathText, Person, ReasonModal, RowActions, SearchInput, SectionTitle, SegmentBar, StatusDot, TIME_WIDTH, Time, useConfirm, type Column } from "@/foundation";
+import { CopyText, DataTable, DescriptionList, Duration, EmptyState, ErrorState, FormDrawer, FormModal, Hint, LOADED, Mono, Notice, Person, ReasonModal, RowActions, SearchInput, SectionTitle, SegmentBar, StatusDot, TIME_WIDTH, Time, useConfirm, type Column } from "@/foundation";
 
 const D = msg.delivery;
 
@@ -45,15 +46,18 @@ interface StepBodyProps {
   canWrite: boolean;
   canExec: boolean;
   canRegisterScript: boolean;
+  /** 卡片头没有工程级主按钮（重试失败项、开始执行）时，步骤自己的提交动作用主按钮；一个视图只有一个主按钮 */
+  primaryFree?: boolean;
 }
 
-export function ProjectStepBody({ scope, env, project, stepKey, requestedItem, canWrite, canExec, canRegisterScript }: StepBodyProps) {
+export function ProjectStepBody({ scope, env, project, stepKey, requestedItem, canWrite, canExec, canRegisterScript, primaryFree = true }: StepBodyProps) {
   const writable = !projectReadOnly(project);
+  const main = primaryFree ? "primary" : "default";
   if (stepKey === "scene_confirm") {
-    return <SceneConfirmStep scope={scope} env={env} project={project} canWrite={canWrite && projectAllows(project, "plan")} />;
+    return <SceneConfirmStep scope={scope} env={env} project={project} canWrite={canWrite && projectAllows(project, "plan")} main={main} />;
   }
   if (stepKey === "version_scripts") {
-    return <VersionScriptsStep env={env} project={project} canRegister={canRegisterScript && writable} canWrite={canWrite && writable} />;
+    return <VersionScriptsStep env={env} project={project} canRegister={canRegisterScript && writable} canWrite={canWrite && writable} main={main} />;
   }
   if (stepKey === "site_plan_params") {
     return <SitePlanVerifyStep env={env} project={project} />;
@@ -62,21 +66,24 @@ export function ProjectStepBody({ scope, env, project, stepKey, requestedItem, c
     return <PrecheckStep scope={scope} env={env} project={project} canWrite={canWrite} canExec={canExec} />;
   }
   if (stepKey === "verify") {
-    return <VerifyStep env={env} project={project} canExec={canExec} />;
+    return <VerifyStep env={env} project={project} canExec={canExec} main={main} />;
   }
   if (stepKey === "accept") {
-    return <AcceptStep env={env} project={project} canExec={canExec} />;
+    return <AcceptStep env={env} project={project} canExec={canExec} main={main} />;
   }
   return <DeployRunStep checking={stepKey === "execute" && project.scenario === "dialingTest"} env={env} project={project} canExec={canExec} requestedItem={requestedItem} />;
 }
 
 // ───────────── 1. 场景确认 ─────────────
 
-function SceneConfirmStep({ env, project, canWrite, scope }: Pick<StepBodyProps, "env" | "project" | "canWrite" | "scope">) {
+type MainType = "primary" | "default";
+
+function SceneConfirmStep({ env, project, canWrite, scope, main }: Pick<StepBodyProps, "env" | "project" | "canWrite" | "scope"> & { main: MainType }) {
   const rollback = project.scenario === "rollback";
   const version = useProductVersion(rollback && project.targetVersion ? undefined : project.targetVersionId || undefined);
   const inventory = useLiveInventory(env, project.product, "", rollback && !projectReadOnly(project));
   const [search, setSearch] = useState("");
+  const groupId = useId();
   const allNames = useMemo(() => (version.data?.services ?? []).map((sv) => sv.name), [version.data]);
   const saved = project.selectedServices;
   const selected = scope.draft ?? (saved?.length ? saved : allNames);
@@ -110,9 +117,9 @@ function SceneConfirmStep({ env, project, canWrite, scope }: Pick<StepBodyProps,
       <DataTable variant="inset"
         columns={[
           { key: "svc", title: D.scene.rollbackCols.service, dataIndex: "serviceName" },
-          { key: "tgt", title: D.run.cols.target, render: (_, r) => <PathText value={r.target} /> },
-          { key: "cur", title: D.precheck.planCols.from, width: 120, render: (_, r) => <Mono>{r.fromVersion || msg.common.empty}</Mono> },
-          { key: "to", title: D.scene.rollbackCols.target, width: 120, render: (_, r) => <Mono>{r.targetVersion || msg.common.empty}</Mono> },
+          targetColumn,
+          { key: "cur", title: D.precheck.planCols.from, width: 104, render: (_, r) => <Mono>{r.fromVersion || msg.common.empty}</Mono> },
+          { key: "to", title: D.scene.rollbackCols.target, width: 104, render: (_, r) => <Mono>{r.targetVersion || msg.common.empty}</Mono> },
           planNote,
         ]}
         data={planRows(project)}
@@ -139,9 +146,9 @@ function SceneConfirmStep({ env, project, canWrite, scope }: Pick<StepBodyProps,
         <DataTable variant="inset"
           columns={[
             { key: "svc", title: D.scene.rollbackCols.service, dataIndex: "serviceName" },
-            { key: "tgt", title: D.run.cols.target, ellipsis: false, render: (_, r) => <PathText value={r.targetKey} /> },
-            { key: "cur", title: D.scene.rollbackCols.current, width: 120, render: (_, r) => <Mono>{r.version}</Mono> },
-            { key: "to", title: D.scene.rollbackCols.target, width: 120, render: (_, r) => <Mono>{r.rollbackTo}</Mono> },
+            { key: "tgt", title: D.run.cols.target, render: (_, r) => <OneLine mono value={r.targetKey} /> },
+            { key: "cur", title: D.scene.rollbackCols.current, width: 104, render: (_, r) => <Mono>{r.version}</Mono> },
+            { key: "to", title: D.scene.rollbackCols.target, width: 104, render: (_, r) => <Mono>{r.rollbackTo}</Mono> },
           ]}
           data={rows}
           rowKey={instanceKey}
@@ -150,7 +157,7 @@ function SceneConfirmStep({ env, project, canWrite, scope }: Pick<StepBodyProps,
         />
         {canWrite && !project.readOnly && (
           <Flex gap={8} wrap align="center" justify="flex-end">
-            <Button type="primary" loading={scope.generating} disabled={scope.blocked} onClick={scope.plan}>
+            <Button type={main} loading={scope.generating} disabled={scope.blocked} onClick={scope.plan}>
               {D.detail.actions.plan}
             </Button>
           </Flex>
@@ -174,26 +181,22 @@ function SceneConfirmStep({ env, project, canWrite, scope }: Pick<StepBodyProps,
         <Flex gap={8} wrap align="center">
           <span className={s.muted}>{D.scene.selected(selected.length, allNames.length)}</span>
           {editable && allNames.length > 0 && (
-            <Button
-              size="small"
-              disabled={scope.busy}
-              onClick={() => scope.select(hasAll ? [] : allNames)}
-            >
+            <Button disabled={scope.busy} onClick={() => scope.select(hasAll ? [] : allNames)}>
               {hasAll ? L.clearAll : D.scene.selectAll}
             </Button>
           )}
         </Flex>
       </Flex>
 
+      {/* 层级是分组，不在卡片里再套一层框（D39）：组名和说明一行，下面是勾选项 */}
       {grouped.length === 0 ? (
         <EmptyState title={D.scene.noServices} />
       ) : (
         grouped.map(([tier, names]) => (
-          <div key={tier} className={s.tierCard}>
-            <Flex gap={8} wrap align="center" justify="space-between">
-              <span className={s.strong}>{tier}</span>
-              <span className={s.muted}>{D.scene.tierDesc[tier] ?? ""}</span>
-            </Flex>
+          <div key={tier} role="group" aria-labelledby={`${groupId}-${tier}`} className={s.tierGroup}>
+            <div id={`${groupId}-${tier}`}>
+              <Typography.Text strong>{tier}</Typography.Text> <Hint>{D.scene.tierDesc[tier] ?? ""}</Hint>
+            </div>
             <div className={s.tierGrid}>
               {names.map((name) => (
                 <Checkbox
@@ -219,7 +222,7 @@ function SceneConfirmStep({ env, project, canWrite, scope }: Pick<StepBodyProps,
                 {D.scene.save}
               </Button>
             )}
-            <Button type="primary" loading={scope.generating} disabled={scope.blocked} onClick={scope.plan}>
+            <Button type={main} loading={scope.generating} disabled={scope.blocked} onClick={scope.plan}>
               {D.detail.actions.plan}
             </Button>
           </Flex>
@@ -236,9 +239,11 @@ function VersionScriptsStep({
   project,
   canRegister,
   canWrite,
+  main,
 }: {
   env: string;
   project: DeliveryProject;
+  main: MainType;
   canRegister: boolean;
   canWrite: boolean;
 }) {
@@ -250,9 +255,9 @@ function VersionScriptsStep({
   });
 
   return (
-    <VersionScripts env={env} versionId={versionId} projectId={project.id} canRegister={canRegister}
+    <VersionScripts env={env} versionId={versionId} projectId={project.id} canRegister={canRegister} primary={main === "primary"}
       artifacts={canWrite && canRegister && !!versionId && perms.has("ops.software:write") && (
-        <Button size="small" loading={regArtifacts.isPending} onClick={() => regArtifacts.mutate()}>
+        <Button loading={regArtifacts.isPending} onClick={() => regArtifacts.mutate()}>
           {D.scripts.registerArtifacts}
         </Button>
       )}
@@ -268,21 +273,14 @@ function SitePlanVerifyStep({ env, project }: { env: string; project: DeliveryPr
 
   return (
     <Flex vertical gap={16}>
+      {/* 问题清单写在提示条里，不另起一个框 */}
       <Notice
         type={errors.length > 0 ? "warning" : "success"}
+        title={errors.length > 0 ? D.sitePlan.errors : undefined}
         action={<Link to={envHref(env, "delivery/params")}>{D.sitePlan.openParams}</Link>}
       >
-        {errors.length > 0 ? D.sitePlan.errors : D.sitePlan.allGood}
+        {errors.length > 0 ? errors.map((e, i) => <div key={i}>{e}</div>) : D.sitePlan.allGood}
       </Notice>
-      {errors.length > 0 && (
-        <div className={s.tierCard}>
-          {errors.map((e, i) => (
-            <div key={i} className={s.errorText}>
-              {e}
-            </div>
-          ))}
-        </div>
-      )}
       <DataTable variant="inset"
         columns={[
           { key: "svc", title: D.sitePlan.cols.service, dataIndex: "serviceName" },
@@ -290,7 +288,7 @@ function SitePlanVerifyStep({ env, project }: { env: string; project: DeliveryPr
           {
             key: "hosts",
             title: D.sitePlan.cols.hosts,
-            render: (_, r) => ((r.hosts ?? []).length > 0 ? <Mono>{r.hosts.join(", ")}</Mono> : <span className={s.muted}>{D.sitePlan.noBinding}</span>),
+            render: (_, r) => ((r.hosts ?? []).length > 0 ? <OneLine mono value={r.hosts.join(", ")} /> : <Typography.Text type="secondary">{D.sitePlan.noBinding}</Typography.Text>),
           },
           { key: "rep", title: D.sitePlan.cols.replicas, width: 96, align: "right", dataIndex: "replicas" },
           { key: "port", title: D.sitePlan.cols.port, width: 96, align: "right", render: (_, r) => (r.port ? <Mono>{String(r.port)}</Mono> : msg.common.empty) },
@@ -306,12 +304,14 @@ function SitePlanVerifyStep({ env, project }: { env: string; project: DeliveryPr
 
 // ───────────── 4. 部署前检查与计划预览 ─────────────
 
+// 同类的提示合成一条（DESIGN.md 5.12）：几条警告列在同一个警告提示条里，不一条叠一条
 function PlanWarnings({ project }: { project: DeliveryProject }) {
   const databases = [...new Set(project.skippedRollbackDatabases)];
+  const warnings = [...new Set(project.warnings)];
   return (
     <>
       {databases.length > 0 && <Notice type="error">{D.precheck.rollbackSkippedDBs(databases)}</Notice>}
-      {[...new Set(project.warnings)].map((w) => <Notice key={w} type="warning">{w}</Notice>)}
+      {warnings.length > 0 && <Notice type="warning">{warnings.length === 1 ? warnings[0] : warnings.map((w) => <div key={w}>{w}</div>)}</Notice>}
     </>
   );
 }
@@ -322,23 +322,37 @@ function checkResult(item: PlanItem) {
   return <StatusDot tone={checkStatusTone(item.checkStatus)}>{D.run.check[item.checkStatus] ?? item.checkStatus}</StatusDot>;
 }
 
+/** 单元格单行（DESIGN.md 5.6）：放不下省略，悬停看全文。 */
+function OneLine({ value, mono }: { value?: string; mono?: boolean }) {
+  if (!value) return <>{msg.common.empty}</>;
+  return <span title={value}>{mono ? <Mono>{value}</Mono> : value}</span>;
+}
+
+// 步骤内容里的结果表没有列设置：默认列要在 1280 宽的右栏（约 700）里放得下，其余信息放进展开行或详情
+const targetColumn: Column<PlanRow> = { key: "tgt", title: D.run.cols.target, width: 136, render: (_, r) => <OneLine mono value={r.target} /> };
+
+// 服务和目标合在一列：目标用辅助色跟在服务名后面（DESIGN.md 5.6），给“说明”留出宽度
 const planColumns: Column<PlanRow>[] = [
-  { key: "svc", title: D.run.cols.service, width: 136, dataIndex: "serviceName" },
-  { key: "tgt", title: D.run.cols.target, width: 108, ellipsis: false, render: (_, r) => <PathText value={r.target} /> },
-  { key: "planAction", title: D.run.cols.action, width: 80, render: (_, r) => <Tag>{r.actionLabel}</Tag> },
-  { key: "ex", title: D.run.cols.exec, width: 140, render: (_, r) => <StatusDot tone={r.tone}>{r.label}</StatusDot> },
+  {
+    key: "svc", title: D.run.cols.serviceTarget, label: D.run.cols.serviceTarget,
+    render: (_, r) => (
+      <span title={r.target ? `${r.serviceName} ${r.target}` : r.serviceName}>
+        {r.serviceName}{r.target && <> <Hint>{r.target}</Hint></>}
+      </span>
+    ),
+  },
+  { key: "planAction", title: D.run.cols.action, width: 64, render: (_, r) => <Tag>{r.actionLabel}</Tag> },
+  { key: "ex", title: D.run.cols.exec, width: 104, render: (_, r) => <StatusDot tone={r.tone}>{r.label}</StatusDot> },
 ];
 
-// 下线项的版本和脚本始终和主机一起保留，不能依赖窄栏会收起的版本列。
+/** 版本变化“1.0.0 → 1.1.0”；首次安装只写目标版本。 */
+const versionChange = (r: PlanRow) =>
+  r.fromVersion && r.targetVersion && r.fromVersion !== r.targetVersion ? D.precheck.versionChange(r.fromVersion, r.targetVersion) : r.targetVersion || r.fromVersion || "";
+
+// 下线项的版本和脚本始终和主机一起保留：来源和说明连成一行，悬停看全文
+const remarkText = (r: PlanRow) => [r.source, r.remark].filter(Boolean).join(msg.common.titleSep);
 const planNote: Column<PlanRow> = {
-  key: "remark", title: D.run.cols.remark, width: 160,
-  render: (_, r) => r.source || (r.action === "skip" && r.status === "skipped") ? (
-    <span className={s.planNote}>
-      {r.source && <PathText value={r.source} />}
-      {r.source && r.remark && msg.common.titleSep}
-      {r.remark && <span>{r.remark}</span>}
-    </span>
-  ) : r.remark || msg.common.empty,
+  key: "remark", title: D.run.cols.remark, render: (_, r) => <OneLine value={remarkText(r)} />,
 };
 
 function PrecheckStep({ env, project, canWrite, canExec, scope }: Pick<StepBodyProps, "env" | "project" | "canWrite" | "canExec" | "scope">) {
@@ -352,12 +366,29 @@ function PrecheckStep({ env, project, canWrite, canExec, scope }: Pick<StepBodyP
   const unchanged = rows.filter((r) => r.status === "unchanged").length;
   const skipped = rows.filter((r) => r.status === "skipped").length;
 
+  const intro = canCheck && !missing.length && targets.length > 0;
+  const defaultScope = !readOnly && !project.selectedServices?.length && scope.draft === null && project.scenario !== "rollback";
+  // 分批策略按服务给出：放进计划行的展开内容，不在表格上方另排一片文字
+  const policies = useMemo(() => new Map((project.rolloutPolicies ?? []).map((rp) => [rp.serviceName, rp.summary])), [project.rolloutPolicies]);
+  const expansion = useMemo(() => planItemExpansion((row) => {
+    const policy = policies.get(row.serviceName);
+    return [
+      { label: L.dependency, value: [...new Set(row.dependsOn)].join(msg.common.listSep) || msg.common.empty },
+      { label: D.precheck.planCols.diff, value: (row.diffCategories ?? []).join(msg.common.listSep) || msg.common.empty },
+      { label: D.precheck.planCols.script, value: row.scriptName ? <Mono>{row.scriptName}</Mono> : msg.common.empty },
+      ...(policy ? [{ label: D.precheck.rollout, value: policy }] : []),
+    ];
+  }), [policies]);
+
   return (
     <Flex vertical gap={16}>
-      {canCheck && !missing.length && targets.length > 0 && <Notice type="info">{D.precheck.intro}</Notice>}
-
-      {!readOnly && !project.selectedServices?.length && scope.draft === null && project.scenario !== "rollback" &&
-        <Notice>{L.defaultScope}</Notice>}
+      {(intro || defaultScope) && (
+        <Notice type="info">
+          {intro && D.precheck.intro}
+          {intro && defaultScope && <br />}
+          {defaultScope && L.defaultScope}
+        </Notice>
+      )}
       <SectionTitle
         extra={
           canWrite && projectAllows(project, "plan") ? (
@@ -380,37 +411,22 @@ function PrecheckStep({ env, project, canWrite, canExec, scope }: Pick<StepBodyP
           ]}
         />
       )}
-      {(project.rolloutPolicies ?? []).length > 0 && (
-        <DescriptionList
-          columns={4}
-          items={(project.rolloutPolicies ?? []).map((rp) => ({
-            label: `${rp.serviceName} (${rp.tier})`,
-            value: rp.summary,
-          }))}
-        />
-      )}
       <PlanWarnings project={project} />
       {(project.reinstallItems ?? []).length > 0 && (
         <Notice type="warning">{D.detail.reinstallNotice((project.reinstallItems ?? []).length, project.reinstallItems ?? [])}</Notice>
       )}
       <DataTable<PlanRow> variant="inset"
-        expandable={planItemExpansion}
+        expandable={expansion}
         columns={[
-          ...planColumns,
-          { key: "dependencies", title: L.dependency, ellipsis: false, width: 136,
-            render: (_, r) => [...new Set(r.dependsOn)].join(msg.common.listSep) || msg.common.empty },
-          { key: "seq", title: D.precheck.planCols.seq, width: 68, dataIndex: "seq" },
-          { key: "tier", title: D.precheck.planCols.tier, width: 80, render: (_, r) => <Tag>{r.tier}</Tag> },
-          {
-            key: "diff",
-            title: D.precheck.planCols.diff,
-            width: 148,
-            render: (_, r) => ((r.diffCategories ?? []).length > 0 ? (r.diffCategories ?? []).join(msg.common.listSep) : msg.common.empty),
-          },
-          { key: "script", title: D.precheck.planCols.script, width: 150, ellipsis: false, render: (_, r) => <PathText value={r.scriptName} /> },
-          { key: "from", title: D.precheck.planCols.from, width: 108, render: (_, r) => <Mono>{r.fromVersion || msg.common.empty}</Mono> },
-          { key: "to", title: D.precheck.planCols.to, width: 108, render: (_, r) => <Mono>{r.targetVersion || msg.common.empty}</Mono> },
-          { ...planNote, title: D.precheck.planCols.reason },
+          // 顺序列放得下列头两个字；状态列在这张表里收窄 8，总宽仍在右栏里放得下
+          { key: "seq", title: D.precheck.planCols.seq, width: 56, dataIndex: "seq" },
+          planColumns[0],
+          planColumns[1],
+          { key: "ver", title: D.precheck.planCols.version, width: 136, render: (_, r) => <OneLine mono value={versionChange(r)} /> },
+          { ...planColumns[2], width: 96 },
+          // 计划预览要看得到每一项会执行哪个脚本：没有其他说明时写“执行脚本 …”
+          { ...planNote, title: D.precheck.planCols.reason,
+            render: (_, r) => <OneLine value={remarkText(r) || (r.scriptName ? D.precheck.scriptNote(r.scriptName) : "")} /> },
         ]}
         data={rows}
         rowKey={(r) => r.id}
@@ -432,7 +448,7 @@ function PrecheckStep({ env, project, canWrite, canExec, scope }: Pick<StepBodyP
           canExec={canCheck && !missing.length}
         />
       ))}
-      {!readOnly && targets.length > 0 && <span className={s.muted}>{D.precheck.notCheckedNote}</span>}
+      {!readOnly && targets.length > 0 && <Hint>{D.precheck.notCheckedNote}</Hint>}
     </Flex>
   );
 }
@@ -516,6 +532,11 @@ function DeployRunStep({ env, project, canExec, requestedItem, checking }: Pick<
     ...Object.fromEntries(progress.map((p) => [p.state, p.label])),
   };
   const toggle = (state: string) => setHidden((prev) => prev.includes(state) ? prev.filter((x) => x !== state) : [...prev, state]);
+  // 顺序、模板和摘要在展开内容里；调测结果和耗时也放进去，表格只留放得下的列（说明一直可见：下线来源和跳过理由不能藏起来）
+  const expansion = useMemo(() => planItemExpansion((row) => [
+    { label: D.run.cols.check, value: checkResult(row) },
+    { label: D.run.cols.duration, value: <Duration seconds={row.durationMs ? Math.round(row.durationMs / 1000) : null} /> },
+  ]), []);
 
   return (
     <Flex vertical gap={16}>
@@ -583,23 +604,17 @@ function DeployRunStep({ env, project, canExec, requestedItem, checking }: Pick<
         </Flex>
       ) : (
         <DataTable<PlanRow> variant="inset"
+          expandable={checking ? undefined : expansion}
           columns={[
-            ...(checking ? planColumns.filter(c => c.key === "svc" || c.key === "tgt") : planColumns),
-            { key: "seq", title: D.run.cols.seq, width: 68, dataIndex: "seq" },
-            {
-              key: "ck",
-              title: D.run.cols.check,
-              width: 112,
-              render: (_, r) => checkResult(r),
-            },
-            { key: "dur", title: D.run.cols.duration, width: 96, render: (_, r) => <Duration seconds={r.durationMs ? Math.round(r.durationMs / 1000) : null} /> },
+            ...(checking ? [{ key: "svc", title: D.run.cols.service, dataIndex: "serviceName" as const }, targetColumn] : planColumns),
+            ...(checking ? [{ key: "ck", title: D.run.cols.check, width: 96, render: (_: unknown, r: PlanRow) => checkResult(r) }] : []),
             planNote,
             {
               key: "ops",
               title: D.run.cols.actions,
-              width: checking ? 146 : 164,
+              width: checking ? 96 : 136,
               render: (_, r) => (
-                <RowActions max={checking ? 1 : 3}
+                <RowActions max={checking ? 1 : 2}
                   actions={[
                     checking && { key: "check", label: D.verify.details, onClick: () => checks.open(r.id) },
                     r.executionId ? { key: "log", label: D.run.log, onClick: () => navigate(envHref(env, `ops/runs/${enc(r.executionId ?? "")}`)) } : false,
@@ -823,7 +838,7 @@ function useCheckView(items: PlanRow[]) {
   return { grid, table, switcher, open, drawer: <CheckDetail item={current} close={() => open("")} /> };
 }
 
-function VerifyStep({ env, project, canExec }: { env: string; project: DeliveryProject; canExec: boolean }) {
+function VerifyStep({ env, project, canExec, main }: { env: string; project: DeliveryProject; canExec: boolean; main: MainType }) {
   const verify = useProjectAction(env, project.id, () => executeProjectAction(env, project.id, "verify"), {
     success: D.detail.actionDone.verify,
   });
@@ -834,19 +849,7 @@ function VerifyStep({ env, project, canExec }: { env: string; project: DeliveryP
 
   return (
     <Flex vertical gap={16}>
-      <Notice
-        type="info"
-        action={
-          <Flex gap={8} wrap align="center">
-            <Link to={envHref(env, "delivery/service-catalog")}>{D.run.configureChecks}</Link>
-            {canExec && projectAllows(project, "verify") && (
-              <Button size="small" type="primary" loading={verify.isPending} onClick={() => verify.mutate()}>
-                {D.detail.actions.verify}
-              </Button>
-            )}
-          </Flex>
-        }
-      >
+      <Notice type="info" action={<Link to={envHref(env, "delivery/service-catalog")}>{D.run.configureChecks}</Link>}>
         {D.verify.intro}
       </Notice>
 
@@ -860,20 +863,24 @@ function VerifyStep({ env, project, canExec }: { env: string; project: DeliveryP
         ]}
       />
 
-      <SectionTitle extra={checks.switcher}>{D.verify.details}</SectionTitle>
+      <SectionTitle extra={(checks.switcher || canExec && projectAllows(project, "verify")) && (
+        <Flex gap={8} align="center">
+          {checks.switcher}
+          {canExec && projectAllows(project, "verify") && (
+            <Button size="small" type={main} loading={verify.isPending} onClick={() => verify.mutate()}>
+              {D.detail.actions.verify}
+            </Button>
+          )}
+        </Flex>
+      )}>{D.verify.details}</SectionTitle>
       {checks.drawer}
       {checks.grid || <DataTable<PlanRow> variant="inset"
         columns={[
           { key: "svc", title: D.run.cols.service, dataIndex: "serviceName" },
-          { key: "tgt", title: D.run.cols.target, render: (_, r) => <Mono>{r.target}</Mono> },
-          {
-            key: "ck",
-            title: D.run.cols.check,
-            width: 130,
-            render: (_, r) => checkResult(r),
-          },
-          { key: "err", title: D.run.cols.remark, ellipsis: true, render: (_, r) => r.remark || msg.common.empty },
-          { key: "ops", title: D.run.cols.actions, width: 96, render: (_, r) =>
+          targetColumn,
+          { key: "ck", title: D.run.cols.check, width: 104, render: (_, r) => checkResult(r) },
+          { key: "err", title: D.run.cols.remark, render: (_, r) => <OneLine value={r.remark} /> },
+          { key: "ops", title: D.run.cols.actions, width: 72, render: (_, r) =>
             <RowActions actions={[{ key: "detail", label: msg.common.detail, onClick: () => checks.open(r.id) }]} /> },
         ]}
         {...checks.table}
@@ -887,7 +894,7 @@ function VerifyStep({ env, project, canExec }: { env: string; project: DeliveryP
 
 // ───────────── 7. 验收报告与签收 ─────────────
 
-function AcceptStep({ env, project, canExec }: { env: string; project: DeliveryProject; canExec: boolean }) {
+function AcceptStep({ env, project, canExec, main }: { env: string; project: DeliveryProject; canExec: boolean; main: MainType }) {
   const confirm = useConfirm();
   const [signOpen, setSignOpen] = useState(false);
   const [signForm] = Form.useForm<{ signedBy: string; note?: string }>();
@@ -911,24 +918,27 @@ function AcceptStep({ env, project, canExec }: { env: string; project: DeliveryP
 
   return (
     <Flex vertical gap={16}>
-      <Notice type={sum?.canAccept || project.status === "accepted" ? "success" : "warning"}>
-        {sum?.acceptBlocker && !projectReadOnly(project) ? D.accept.blocker(sum.acceptBlocker) : D.accept.intro}
-      </Notice>
+      {/* 这一步做什么已经写在卡片头；提示条只在还不能验收时说明差什么 */}
+      {sum?.acceptBlocker && !projectReadOnly(project) && <Notice type="warning">{D.accept.blocker(sum.acceptBlocker)}</Notice>}
 
+      {/* 汇总数和其他步骤一样用描述列表，不画成一排小框（D39） */}
       {sum && (
-        <div className={s.statStrip}>
-          <div className={s.statCell}><span className={s.muted}>{D.accept.summary.total}</span><span className={s.statNum}>{sum.totalItems}</span></div>
-          <div className={s.statCell}><span className={s.muted}>{D.accept.summary.succeeded}</span><span className={s.statNum}>{sum.succeededItems}</span></div>
-          {!awaitingManualRemoval(project) && <div className={s.statCell}><span className={s.muted}>{D.accept.summary.failed}</span><span className={s.statNum}>{sum.failedItems}</span></div>}
-          <div className={s.statCell}><span className={s.muted}>{D.accept.summary.waived}</span><span className={s.statNum}>{sum.waivedItems}</span></div>
-          <div className={s.statCell}><span className={s.muted}>{D.accept.summary.checksPassed}</span><span className={s.statNum}>{sum.checksPassed}</span></div>
-        </div>
+        <DescriptionList
+          columns={awaitingManualRemoval(project) ? 4 : 5}
+          items={[
+            { label: D.accept.summary.total, value: sum.totalItems },
+            { label: D.accept.summary.succeeded, value: sum.succeededItems },
+            !awaitingManualRemoval(project) && { label: D.accept.summary.failed, value: sum.failedItems },
+            { label: D.accept.summary.waived, value: sum.waivedItems },
+            { label: D.accept.summary.checksPassed, value: sum.checksPassed },
+          ]}
+        />
       )}
 
       {canAccept && (
         <Flex gap={8} wrap align="center" justify="flex-end">
           <Button
-            type="primary"
+            type={main}
             loading={accept.isPending}
             onClick={() =>
               void confirm({
@@ -945,22 +955,23 @@ function AcceptStep({ env, project, canExec }: { env: string; project: DeliveryP
       )}
 
       {report.error && <ErrorState error={report.error} onRetry={() => void report.refetch()} />}
+      {/* 验收报告是一个分节（标题加描述列表），不另画框；三种导出收进一个下拉 */}
       {report.data && (
-        <div className={s.tierCard}>
+        <>
           <SectionTitle
             extra={
-              <Flex gap={8} wrap align="center">
-                <Button size="small" onClick={() => window.open(acceptanceReportUrl(env, project.id, "json"), "_blank", "noopener,noreferrer")}>
-                  {D.accept.exportJson}
-                </Button>
-                <Button size="small" onClick={() => window.open(acceptanceReportUrl(env, project.id, "xlsx"), "_blank", "noopener,noreferrer")}>
-                  {D.accept.exportXlsx}
-                </Button>
-                <Button size="small" onClick={() => window.open(acceptanceReportUrl(env, project.id, "pdf"), "_blank", "noopener,noreferrer")}>
-                  {D.accept.exportPdf}
-                </Button>
+              <Flex gap={8} align="center">
+                <Dropdown trigger={["click"]} menu={{
+                  items: (["pdf", "xlsx", "json"] as const).map((format) => ({
+                    key: format,
+                    label: { pdf: D.accept.exportPdf, xlsx: D.accept.exportXlsx, json: D.accept.exportJson }[format],
+                    onClick: () => window.open(acceptanceReportUrl(env, project.id, format), "_blank", "noopener,noreferrer"),
+                  })),
+                }}>
+                  <Button size="small" icon={<ChevronDown size={14} aria-hidden />} iconPlacement="end">{D.accept.export}</Button>
+                </Dropdown>
                 {canSign && (
-                  <Button size="small" type="primary" onClick={() => setSignOpen(true)}>
+                  <Button size="small" type={main} onClick={() => setSignOpen(true)}>
                     {D.accept.signoff}
                   </Button>
                 )}
@@ -978,7 +989,7 @@ function AcceptStep({ env, project, canExec }: { env: string; project: DeliveryP
               { label: D.accept.signedBy, value: report.data.signedBy ? <StatusDot tone="success">{report.data.signedBy}</StatusDot> : D.ledger.notSigned },
             ]}
           />
-        </div>
+        </>
       )}
 
       {(project.waivers ?? []).length > 0 && (
@@ -986,10 +997,10 @@ function AcceptStep({ env, project, canExec }: { env: string; project: DeliveryP
           <SectionTitle>{D.accept.waivers}</SectionTitle>
           <DataTable variant="inset"
             columns={[
-              { key: "step", title: D.accept.waiverCols.step, dataIndex: "stepKey", width: 140 },
-              { key: "item", title: D.accept.waiverCols.item, render: (_, r) => <Mono>{r.planItemId || msg.common.empty}</Mono>, width: 150 },
+              { key: "step", title: D.accept.waiverCols.step, dataIndex: "stepKey", width: 112 },
+              { key: "item", title: D.accept.waiverCols.item, render: (_, r) => <CopyText value={r.planItemId} head={5} tail={3} />, width: 120 },
               { key: "reason", title: D.accept.waiverCols.reason, dataIndex: "reason" },
-              { key: "actor", title: D.accept.waiverCols.actor, width: 120, render: (_, r) => <Person name={r.actorName || r.actorId} /> },
+              { key: "actor", title: D.accept.waiverCols.actor, width: 104, render: (_, r) => <Person name={r.actorName || r.actorId} /> },
               { key: "at", title: D.accept.waiverCols.at, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },
             ]}
             data={project.waivers ?? []}

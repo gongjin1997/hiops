@@ -1,6 +1,6 @@
 // 产品版本（docs/design/页面设计.md 7.10，P1）：不可变产品版本库，支持从交付对象存储引入清单第 2 版。
 import { useMemo, useState } from "react";
-import { Button, Checkbox, Form, Grid as AntGrid, Input, Radio, message, Tag, Row, Col } from "antd";
+import { Button, Checkbox, Form, Input, Radio, message, Tag, Row, Col } from "antd";
 import { Plus } from "lucide-react";
 import type { ImportRequest } from "@/api/schema";
 import { msg } from "@/i18n";
@@ -15,8 +15,7 @@ import { RegistrationAccount, registrationError, useRegistrationCheck } from "..
 import { VersionDeployment } from "../sections/VersionDeployment";
 import R from "../registrationMessages.json";
 import L from "../versionDeployment.json";
-import s from "../delivery.module.css";
-import { DataTable, FormModal, Mono, NameLink, Notice, Person, StatusDot, Time, TIME_WIDTH, type Column } from "@/foundation";
+import { DataTable, FormModal, Hint, Mono, NameLink, Notice, Person, StatusDot, Time, TIME_WIDTH, type Column } from "@/foundation";
 
 const V = msg.delivery.versions;
 
@@ -44,7 +43,6 @@ export function VersionsPage() {
 
 function VersionList({ env, isAdmin, canBind }: { env: string; isAdmin: boolean; canBind: boolean }) {
   const list = useListState();
-  const compact = AntGrid.useBreakpoint().xs;
   const [importOpen, setImportOpen] = useState(false);
   const query = useEnvVersions(env);
 
@@ -55,50 +53,52 @@ function VersionList({ env, isAdmin, canBind }: { env: string; isAdmin: boolean;
     );
   }, [query.data, list.q]);
 
+  // 1280 宽下默认的列放得下（DESIGN.md 5.6）：可升级来源、引入人默认隐藏，需要时在列设置里打开
   const cols: Column<ProductVersionListItem>[] = [
     {
       key: "ver",
       title: V.cols.version,
       render: (_, r) => (
-        <div>
+        <span title={r.name ? `${r.version} ${r.name}` : r.version}>
           <NameLink to={envHref(env, `delivery/versions/${enc(r.id)}`)}><Mono>{r.version}</Mono></NameLink>
-          {r.name && <div className={s.muted}>{r.name}</div>}
-        </div>
+          {r.name && <> <Hint>{r.name}</Hint></>}
+        </span>
       ),
     },
-    { key: "prod", title: V.cols.product, dataIndex: "product", width: compact ? 80 : 160 },
+    { key: "prod", title: V.cols.product, dataIndex: "product", width: 140 },
     {
       key: "sig",
       title: V.cols.signature,
-      width: 112,
+      width: 96,
       render: (_, r) => <StatusDot tone={r.signedVerified ? "success" : "neutral"}>{r.signedVerified ? V.signed : V.unsigned}</StatusDot>,
     },
     {
       key: "svc",
       title: V.cols.services,
-      width: 96,
+      width: 80,
       align: "right",
       render: (_, r) => <span className="hi-num">{formatNumber(versionServiceCount(r))}</span>,
     },
     {
       key: "deployment",
       title: L.title,
-      width: compact ? 136 : 184,
+      width: 160,
       render: (_, row) => <VersionDeployment env={env} row={row} total={versionServiceCount(row)} />,
     },
     {
       key: "up",
       title: V.cols.upgradeFrom,
-      ellipsis: true,
+      width: 160,
+      defaultHidden: true,
       render: (_, r) => ((r.upgradeFrom ?? []).length > 0 ? <Mono>{r.upgradeFrom?.join(", ")}</Mono> : msg.common.empty),
     },
     {
       key: "scope",
       title: V.cols.scope,
-      width: 120,
+      width: 104,
       render: (_, r) => <Tag>{V.scope[r.scope] ?? r.scope}</Tag>,
     },
-    { key: "by", title: V.cols.creator, width: 112, render: (_, r) => <Person name={r.createdBy} /> },
+    { key: "by", title: V.cols.creator, width: 120, defaultHidden: true, render: (_, r) => <Person name={r.createdBy} /> },
     { key: "at", title: V.cols.createdAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },
   ];
 

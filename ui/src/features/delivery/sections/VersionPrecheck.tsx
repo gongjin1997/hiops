@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Button, Segmented, Skeleton, Flex } from "antd";
+import { Button, Segmented, Skeleton, Flex, Typography } from "antd";
 import { msg } from "@/i18n";
 import { HexGrid, HexLegend, hexSizeFor, type HexGroup } from "@/components/Hex/HexGrid";
 import { errorText } from "@/lib/query/action";
@@ -10,7 +10,7 @@ import { deliveryKeys, runSitePrecheck, useLatestPrecheck, waivePrecheckItem, ty
 import { commandError, rejectedCommand } from "../projectActions";
 import { isPrecheckWaivable, precheckStatusTone } from "../util";
 import s from "../delivery.module.css";
-import { DataTable, EmptyState, ErrorState, Mono, Notice, ReasonModal, RowActions, SectionTitle, StatusDot, TIME_WIDTH, Time } from "@/foundation";
+import { DataTable, EmptyState, ErrorState, Mono, Notice, ReasonModal, RowActions, SectionTitle, StatusDot, Time } from "@/foundation";
 
 const D = msg.delivery;
 
@@ -153,24 +153,24 @@ export function VersionPrecheck({ env, projectId, versionId, label, blocked, can
       ) : (
         <DataTable<PrecheckItem>
           columns={[
-            { key: "host", title: D.precheck.cols.host, width: 150, render: (_, r) => (r.targetHost ? <Mono>{r.targetHost}</Mono> : msg.common.empty) },
-            { key: "svc", title: D.precheck.cols.service, width: 140, render: (_, r) => r.serviceName || msg.common.empty },
-            { key: "cat", title: D.precheck.cols.category, width: 130, render: (_, r) => D.precheck.category[r.category] ?? r.category },
+            // 步骤里的结果表没有列设置：默认列在 1280 宽的右栏里放得下，单元格单行；检查时间写在上方的“上次检查”里
+            { key: "host", title: D.precheck.cols.host, width: 128, render: (_, r) => (r.targetHost ? <span title={r.targetHost}><Mono>{r.targetHost}</Mono></span> : msg.common.empty) },
+            { key: "svc", title: D.precheck.cols.service, width: 104, render: (_, r) => r.serviceName || msg.common.empty },
+            { key: "cat", title: D.precheck.cols.category, width: 104, render: (_, r) => D.precheck.category[r.category] ?? r.category },
             {
               key: "st",
-              title: D.precheck.cols.status, 
-              width: 108,
+              title: D.precheck.cols.status,
+              width: 88,
               render: (_, r) => <StatusDot tone={precheckStatusTone(r.status)}>{D.precheck.status[r.status] ?? r.status}</StatusDot>,
             },
-            { key: "msg", title: D.precheck.cols.message, dataIndex: "message", ellipsis: false },
-            { key: "at", title: D.precheck.cols.checkedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.checkedAt} /> },
+            { key: "msg", title: D.precheck.cols.message, render: (_, r) => (r.message ? <span title={r.message}>{r.message}</span> : msg.common.empty) },
             {
               key: "ops",
               title: D.precheck.cols.actions,
-              width: 100,
+              width: 88,
               render: (_, r) =>
                 r.status === "failed" && !isPrecheckWaivable(r) ? (
-                  <span className={s.muted}>{D.precheck.nonWaivable}</span>
+                  <Typography.Text type="secondary">{D.precheck.nonWaivable}</Typography.Text>
                 ) : (
                   <RowActions
                     actions={[

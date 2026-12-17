@@ -1,4 +1,4 @@
-// 按位置定样子（DESIGN.md 5.1、5.6、5.10、5.13）：页面不写 size，底座在卡片头、提示条、区块状态里统一用小号；
+// 按位置定样子（DESIGN.md 5.1、5.6、5.10、5.13）：页面不写 size，底座在卡片头、提示条、小卡片的空态里统一用小号；
 // 统计卡空格也能打开；阶段条不重复状态；卡片里的表格首末列补外侧内边距。
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
@@ -13,19 +13,21 @@ const wrap = (node: ReactNode) =>
   render(<ConfigProvider theme={{ token: { motion: false } }} button={{ autoInsertSpace: false }}>{node}</ConfigProvider>);
 const small = (name: string) => screen.getByRole("button", { name }).classList.contains("ant-btn-sm");
 
-it("卡片头、提示条、区块状态里的按钮自动是小号，卡片正文里的按钮仍是默认尺寸", () => {
+it("卡片头、提示条、小卡片空态里的按钮自动是小号；区块空态和卡片正文里的按钮是默认尺寸", () => {
   wrap(
     <Panel title="卡片" extra={<Button>头部</Button>}>
       <Notice action={<Button>提示</Button>}>提示条</Notice>
       <EmptyState title="暂无" action={<Button>空态</Button>} />
+      <EmptyState compact title="近 14 天暂无" action={<Button>小卡片</Button>} />
       <ErrorState error={new Error("读取失败")} onRetry={() => undefined} />
       <Button>正文</Button>
     </Panel>,
   );
   expect(small("头部")).toBe(true);
   expect(small("提示")).toBe(true);
-  expect(small("空态")).toBe(true);
-  expect(small("重试")).toBe(true);
+  expect(small("小卡片")).toBe(true);
+  expect(small("空态")).toBe(false);
+  expect(small("重试")).toBe(false);
   expect(small("正文")).toBe(false);
 });
 
