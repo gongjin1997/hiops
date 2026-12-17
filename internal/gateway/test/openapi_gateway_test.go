@@ -112,6 +112,10 @@ func TestGatewayAllRouteContracts(t *testing.T) {
 	if !hasHan(schema.Title) || !reflect.DeepEqual(kinds, map[string]bool{"object": true, "array": true, "number": true, "string": true, "boolean": true, "null": true}) {
 		t.Errorf("unexpected invoke body %s: %v", ref, kinds)
 	}
+	const invokeType = "export type GatewayInvokeJSON = { [key: string]: GatewayInvokeJSON } | GatewayInvokeJSON[] | string | number | boolean | null;"
+	if !strings.Contains(openapi.GenerateTypeScript(doc), invokeType) {
+		t.Error("gateway invoke type must accept every JSON value, including null")
+	}
 	params := map[string]bool{}
 	for _, p := range wire.Paths[base+"/rules/{id}/monitor"]["get"].Parameters {
 		if p.In == "query" {

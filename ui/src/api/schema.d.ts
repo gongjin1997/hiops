@@ -1623,7 +1623,7 @@ export interface FlowScheduleBinding {
 }
 
 export interface FlowScheduleCreateRequest {
-  bindings?: Record<string, unknown>;
+  bindings?: { [key: string]: FlowScheduleBinding };
   kind: "once" | "daily" | "weekly";
   localStart: string;
   missedPolicy: "skip" | "latest";
@@ -1659,8 +1659,7 @@ export interface GateViolation {
   target?: string;
 }
 
-export interface GatewayInvokeJSON {
-}
+export type GatewayInvokeJSON = { [key: string]: GatewayInvokeJSON } | GatewayInvokeJSON[] | string | number | boolean | null;
 
 export interface GlobalParamImportRequest {
   items: ParameterGlobalParamInput[];

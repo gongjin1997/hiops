@@ -343,13 +343,23 @@ func dynamicRequest(schema map[string]any) bool {
 			return true
 		}
 	}
+	return len(schemaChoices(schema)) != 0
+}
+
+func schemaChoices(schema map[string]any) []map[string]any {
 	switch choices := schema["oneOf"].(type) {
 	case []map[string]any:
-		return len(choices) > 0
+		return choices
 	case []any: // decoded /openapi.json
-		return len(choices) > 0
+		var result []map[string]any
+		for _, choice := range choices {
+			if option, ok := choice.(map[string]any); ok {
+				result = append(result, option)
+			}
+		}
+		return result
 	}
-	return false
+	return nil
 }
 
 func resolveSchemaRef(schema map[string]any, schemas map[string]any) map[string]any {
@@ -385,16 +395,8 @@ func validateSchemaPropertyTitles(route, prefix string, schema map[string]any, s
 	if extra, ok := schema["additionalProperties"].(map[string]any); ok {
 		validateSchemaPropertyTitles(route, prefix+"{}", extra, schemas, visited, problems)
 	}
-	switch choices := schema["oneOf"].(type) {
-	case []map[string]any:
-		for _, option := range choices {
-			validateSchemaPropertyTitles(route, prefix, option, schemas, visited, problems)
-		}
-	case []any:
-		for _, choice := range choices {
-			option, _ := choice.(map[string]any)
-			validateSchemaPropertyTitles(route, prefix, option, schemas, visited, problems)
-		}
+	for _, option := range schemaChoices(schema) {
+		validateSchemaPropertyTitles(route, prefix, option, schemas, visited, problems)
 	}
 	if items, ok := schema["items"].(map[string]any); ok {
 		validateSchemaPropertyTitles(route, prefix+"[]", items, schemas, visited, problems)

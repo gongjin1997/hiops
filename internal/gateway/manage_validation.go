@@ -47,7 +47,7 @@ func init() {
 		"title":       "接口调用请求正文",
 		"description": "必填，最多 1 MiB。允许单个合法 JSON 值，具体内容由目标接口约定。",
 		"oneOf": []map[string]any{
-			{"type": "object", "additionalProperties": true},
+			{"type": "object", "additionalProperties": map[string]any{"$ref": "#/components/schemas/GatewayInvokeJSON"}},
 			{"type": "array", "items": map[string]any{"$ref": "#/components/schemas/GatewayInvokeJSON"}},
 			{"type": "string"}, {"type": "number"}, {"type": "boolean"}, {"type": "null"},
 		},
