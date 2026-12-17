@@ -494,7 +494,7 @@ export const delivery = {
     k8sDriftCheck: "容器漂移检查",
     k8sDriftResult: (o: number, d: number) => `已比对 ${o} 个集群对象，发现 ${d} 处漂移`,
     instancesEmpty: "现网台账里还没有这个服务的实例",
-    kind: { host: "主机", container: "容器" } as Record<string, string>,
+    kind: { host: "主机", container: "容器", k8s: "容器", database: "数据库", external: "外部" } as Record<string, string>,
     timing: "启动时控",
     timingValue: (d: number, i: number, t: number) => `延迟 ${d} 秒、间隔 ${i} 秒、超时 ${t} 秒`,
     facts: { name: "服务", app: "应用标识", tier: "层级", mode: "部署形态", template: "模板", replicas: "默认实例数", timeout: "部署超时", failure: "失败策略" },

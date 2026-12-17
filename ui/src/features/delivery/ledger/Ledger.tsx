@@ -4,6 +4,7 @@ import { msg } from "@/i18n";
 import { useMe, useNavigation } from "@/lib/auth";
 import { useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
+import { labelOf } from "@/lib/status";
 import { isApiError } from "@/lib/request/errors";
 import { useLedger, useLedgerReport, type LedgerEntry } from "../api";
 import { acceptanceVersion } from "../util";
@@ -65,7 +66,7 @@ function LedgerTable({ session }: { session: Access }) {
     },
     { key: "product", title: G.cols.product, dataIndex: "product", width: 120 },
     { key: "ver", title: G.cols.version, width: 112, render: (_, r) => <Mono>{r.version}</Mono> },
-    { key: "sc", title: G.cols.scenario, width: 96, render: (_, r) => <Tag>{D.scenario[r.scenario] ?? r.scenario}</Tag> },
+    { key: "sc", title: G.cols.scenario, width: 96, render: (_, r) => <Tag>{labelOf(D.scenario, r.scenario, "delivery.scenario")}</Tag> },
     ...(all ? [{ key: "env", title: G.cols.env, width: 120, render: (_: unknown, r: LedgerEntry) => <Mono>{r.envId}</Mono> }] : []),
     { key: "by", title: G.cols.acceptedBy, width: 112, render: (_, r) => <Person name={r.acceptedBy} /> },
     { key: "at", title: G.cols.acceptedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.acceptedAt} /> },
@@ -121,7 +122,7 @@ function LedgerReport({ session, all, row, close }: {
       { label: M.projectId, value: <CopyText value={report.projectId} /> },
       { label: M.reportId, value: <CopyText value={report.id} /> },
       { label: G.cols.product, value: report.product },
-      { label: G.cols.scenario, value: D.scenario[report.scenario] ?? report.scenario },
+      { label: G.cols.scenario, value: labelOf(D.scenario, report.scenario, "delivery.scenario") },
       { label: D.accept.reportVersion, value: <Mono>{acceptanceVersion(report)}</Mono>, span: 2 },
       { label: D.accept.acceptedBy, value: <Person name={report.acceptedBy} /> },
       { label: D.accept.acceptedAt, value: <Time value={report.acceptedAt} /> },

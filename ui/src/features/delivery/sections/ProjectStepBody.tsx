@@ -29,11 +29,11 @@ import {
   type PlanItem,
 } from "../api";
 import {
-  acceptanceVersion, awaitingManualRemoval, checkStatusTone, execStatusTone, findDownstreamServices, findStepNode, projectAllows, projectPrechecks, projectReadOnly,
+  acceptanceVersion, awaitingManualRemoval, findDownstreamServices, findStepNode, projectAllows, projectPrechecks, projectReadOnly,
   planProgress, planRows, tierOrder, verifyPassRate, type PlanRow,
 } from "../util";
 import s from "../delivery.module.css";
-import { CopyText, DataTable, DescriptionList, Duration, EmptyState, ErrorState, FormDrawer, FormModal, Hint, LOADED, Mono, Notice, Person, ReasonModal, RowActions, SearchInput, SectionTitle, SegmentBar, StatusDot, TIME_WIDTH, Time, useConfirm, type Column } from "@/foundation";
+import { CopyText, DataTable, DescriptionList, Duration, EmptyState, ErrorState, FormDrawer, FormModal, Hint, LOADED, Mono, Notice, Person, ReasonModal, RowActions, SearchInput, SectionTitle, SegmentBar, Status, StatusDot, TIME_WIDTH, Time, useConfirm, type Column } from "@/foundation";
 
 const D = msg.delivery;
 
@@ -319,7 +319,7 @@ function PlanWarnings({ project }: { project: DeliveryProject }) {
 function checkResult(item: PlanItem) {
   // 跳过项和已下线实例由后端直接置 passed，没有实际调测。
   if (item.action === "skip" || item.action === "remove") return msg.common.empty;
-  return <StatusDot tone={checkStatusTone(item.checkStatus)}>{D.run.check[item.checkStatus] ?? item.checkStatus}</StatusDot>;
+  return <Status domain="check" value={item.checkStatus} />;
 }
 
 /** 单元格单行（DESIGN.md 5.6）：放不下省略，悬停看全文。 */
@@ -709,7 +709,7 @@ function DeployRunStep({ env, project, canExec, requestedItem, checking }: Pick<
               key: "st",
               title: D.detail.attemptCols.status,
               width: 112,
-              render: (_, a) => <StatusDot tone={execStatusTone(a.status)}>{D.run.exec[a.status] ?? a.status}</StatusDot>,
+              render: (_, a) => <Status domain="execution" value={a.status} />,
             },
             { key: "start", title: D.detail.attemptCols.startedAt, width: TIME_WIDTH, render: (_, a) => <Time value={a.startedAt} /> },
             { key: "end", title: D.detail.attemptCols.finishedAt, width: TIME_WIDTH, render: (_, a) => <Time value={a.finishedAt} /> },

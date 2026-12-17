@@ -5,6 +5,7 @@ import { Button, Collapse, Skeleton } from "antd";
 import { msg } from "@/i18n";
 import { useMe, useNavigation, usePermissions } from "@/lib/auth";
 import { ENV_CLASS_TONE, normalizeEnvClass, useEnvironments } from "@/lib/env";
+import { labelOf } from "@/lib/status";
 import { usePageCrumbs } from "@/lib/page/meta";
 import { enc } from "@/lib/request/client";
 import { useEnvIntegration, useSystemEnvironment, type SystemEnvironment } from "../api";
@@ -251,7 +252,7 @@ export function EnvironmentDetailPage({ database, storage, directories, clusterP
           name={env.name}
           meta={
             <StatusTag tone={ENV_CLASS_TONE[cls]} icon={false}>
-              {E.classes[cls] ?? env.class}
+              {labelOf(E.classes, cls, "admin.envClass")}
             </StatusTag>
           }
           facts={[
@@ -331,7 +332,7 @@ function EnvBasicSection({ env }: { env: SystemEnvironment }) {
             label: E.basic.class,
             value: (
               <StatusTag tone={ENV_CLASS_TONE[cls]} icon={false}>
-                {E.classes[cls] ?? env.class}
+                {labelOf(E.classes, cls, "admin.envClass")}
               </StatusTag>
             ),
           },

@@ -18,9 +18,9 @@ import {
 import { VersionScriptDiff } from "../sections/VersionScriptDiff";
 import L from "../versionScriptDiff.json";
 import { VersionScripts } from "../sections/VersionScripts";
-import { diffActionTone } from "../util";
+import { labelOf } from "@/lib/status";
 import s from "../delivery.module.css";
-import { Bytes, CopyText, DataTable, EmptyState, ErrorState, ForbiddenState, Mono, Notice, ObjectSummary, Panel, Person, SectionTitle, SplitPanel, StatusDot, Time, type Column } from "@/foundation";
+import { Bytes, CopyText, DataTable, EmptyState, ErrorState, ForbiddenState, Mono, Notice, ObjectSummary, Panel, Person, SectionTitle, SplitPanel, Status, StatusDot, Time, type Column } from "@/foundation";
 
 const D = msg.delivery;
 const V = D.versions;
@@ -56,14 +56,14 @@ export function VersionDetailPage() {
     { key: "name", title: V.serviceCols.name, dataIndex: "name" },
     { key: "tier", title: V.serviceCols.tier, width: 64, render: (_, r) => <Tag>{r.tier}</Tag> },
     { key: "deps", title: V.serviceCols.depends, width: 160, render: (_, r) => ((r.dependsOn ?? []).length ? r.dependsOn?.join(", ") : msg.common.empty) },
-    { key: "mode", title: V.serviceCols.mode, width: 88, render: (_, r) => V.mode[r.deployMode] ?? r.deployMode },
+    { key: "mode", title: V.serviceCols.mode, width: 88, render: (_, r) => labelOf(V.mode, r.deployMode, "delivery.deployMode") },
     { key: "tpl", title: V.serviceCols.template, width: 160, render: (_, r) => (r.templateRef ? <Mono>{r.templateRef}</Mono> : msg.common.empty) },
     { key: "art", title: V.serviceCols.artifacts, width: 64, align: "right", render: (_, r) => String((r.artifactRefs ?? []).length) },
   ];
 
   const paramCols: Column<ParamDefinition>[] = [
     { key: "key", title: V.paramCols.key, render: (_, r) => <Mono>{r.key}</Mono> },
-    { key: "scope", title: V.paramCols.scope, width: 136, render: (_, r) => (r.scope === "service" && r.service ? <Mono>{r.service}</Mono> : V.paramScope[r.scope] ?? r.scope) },
+    { key: "scope", title: V.paramCols.scope, width: 136, render: (_, r) => (r.scope === "service" && r.service ? <Mono>{r.service}</Mono> : labelOf(V.paramScope, r.scope, "delivery.paramScope")) },
     { key: "type", title: V.paramCols.type, width: 88, render: (_, r) => <Tag>{r.type}</Tag> },
     { key: "req", title: V.paramCols.required, width: 64, render: (_, r) => (r.required ? msg.common.yes : msg.common.no) },
     { key: "def", title: V.paramCols.default, width: 112, render: (_, r) => (r.defaultValue ? <Mono>{r.defaultValue}</Mono> : msg.common.empty) },
@@ -82,7 +82,7 @@ export function VersionDetailPage() {
 
   const fileCols: Column<VersionFile>[] = [
     { key: "svc", title: V.fileCols.service, dataIndex: "serviceName", width: 112 },
-    { key: "kind", title: V.fileCols.kind, width: 96, render: (_, r) => <Tag>{V.fileKind[r.kind] ?? r.kind}</Tag> },
+    { key: "kind", title: V.fileCols.kind, width: 96, render: (_, r) => <Tag>{labelOf(V.fileKind, r.kind, "delivery.fileKind")}</Tag> },
     { key: "path", title: V.fileCols.path, render: (_, r) => <Mono>{r.relPath}</Mono> },
     { key: "sha", title: V.fileCols.digest, width: 120, render: (_, r) => <CopyText value={r.sha256} head={5} tail={3} /> },
     { key: "sz", title: V.fileCols.size, width: 80, align: "right", render: (_, r) => <Bytes value={r.sizeBytes} /> },
@@ -179,7 +179,7 @@ export function VersionDetailPage() {
                       key: "a",
                       title: V.diffCols.action,
                       width: 110,
-                      render: (_, r) => <StatusDot tone={diffActionTone(r.action)}>{V.diffAction[r.action] ?? r.action}</StatusDot>,
+                      render: (_, r) => <Status domain="diffAction" value={r.action} />,
                     },
                     {
                       key: "c",
@@ -203,7 +203,7 @@ export function VersionDetailPage() {
                       key: "a",
                       title: V.diffCols.action,
                       width: 110,
-                      render: (_, r) => <StatusDot tone={diffActionTone(r.action)}>{V.diffAction[r.action] ?? r.action}</StatusDot>,
+                      render: (_, r) => <Status domain="diffAction" value={r.action} />,
                     },
                     { key: "d", title: V.diffCols.detail, dataIndex: "detail" },
                   ]}
@@ -223,7 +223,7 @@ export function VersionDetailPage() {
                       key: "a",
                       title: V.diffCols.action,
                       width: 110,
-                      render: (_, r) => <StatusDot tone={diffActionTone(r.action)}>{V.diffAction[r.action] ?? r.action}</StatusDot>,
+                      render: (_, r) => <Status domain="diffAction" value={r.action} />,
                     },
                     { key: "d", title: V.diffCols.detail, dataIndex: "detail" },
                   ]}

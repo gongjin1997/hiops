@@ -6,6 +6,7 @@ import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { useMe, usePermissions } from "@/lib/auth";
 import { useListState } from "@/lib/list";
+import { labelOf } from "@/lib/status";
 import { errorText, useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
 import { formatTime } from "@/lib/format";
@@ -97,7 +98,7 @@ export function UsersPage() {
       key: "source",
       title: U.cols.source,
       width: 108,
-      render: (_, r) => <Tag variant="outlined">{U.sources[r.credentialType] ?? r.credentialType}</Tag>,
+      render: (_, r) => <Tag variant="outlined">{labelOf(U.sources, r.credentialType, "admin.userSource")}</Tag>,
     },
     {
       key: "isAdmin",

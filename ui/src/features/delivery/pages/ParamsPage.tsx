@@ -37,10 +37,10 @@ import {
 } from "../api";
 import L from "../paramImport/messages.json";
 import { ParamImport } from "../paramImport/ParamImport";
-import { certStatusTone } from "../util";
+import { labelOf } from "@/lib/status";
 import { SpecEditor, type SpecDraft } from "../sections/SpecEditor";
 import s from "../delivery.module.css";
-import { CopyText, DataTable, EmptyState, FormDrawer, Mono, Notice, Panel, RowActions, StatusDot, Time, TIME_WIDTH, Toolbar, useConfirm, type Column, type FilterDef } from "@/foundation";
+import { CopyText, DataTable, EmptyState, FormDrawer, Mono, Notice, Panel, RowActions, Status, StatusDot, Time, TIME_WIDTH, Toolbar, useConfirm, type Column, type FilterDef } from "@/foundation";
 
 const P = msg.delivery.params;
 const V = msg.delivery.versions;
@@ -479,7 +479,7 @@ function ParamsWorkspace({ env }: { env: string }) {
   // 默认列在 1280 宽下放得下（DESIGN.md 5.6）：参数名占剩余宽度，变更前后的值定宽省略，悬停看全文
   const historyCols: Column<ParamHistoryEntry>[] = [
     { key: "at", title: P.historyCols.at, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },
-    { key: "cat", title: P.historyCols.category, width: 88, render: (_, r) => <Tag>{P.historyCategory[r.category] ?? r.category}</Tag> },
+    { key: "cat", title: P.historyCols.category, width: 88, render: (_, r) => <Tag>{labelOf(P.historyCategory, r.category, "delivery.paramCategory")}</Tag> },
     {
       key: "sc",
       title: P.historyCols.scope,
@@ -487,7 +487,7 @@ function ParamsWorkspace({ env }: { env: string }) {
       render: (_, r) => r.serviceName || (r.scope === "ALL" ? P.scopeAllEnvs : r.scope === env ? P.scopeCurrentEnv : r.scope || msg.common.empty),
     },
     { key: "k", title: P.historyCols.key, render: (_, r) => <Mono>{r.paramKey}</Mono> },
-    { key: "act", title: P.historyCols.action, width: 72, render: (_, r) => <Tag>{P.historyAction[r.action] ?? r.action}</Tag> },
+    { key: "act", title: P.historyCols.action, width: 72, render: (_, r) => <Tag>{labelOf(P.historyAction, r.action, "delivery.paramAction")}</Tag> },
     { key: "old", title: P.historyCols.oldValue, width: 128, render: (_, r) => historyValue(r.oldValue, r.sensitive) },
     { key: "new", title: P.historyCols.newValue, width: 128, render: (_, r) => historyValue(r.newValue, r.sensitive) },
     { key: "actor", title: P.historyCols.actor, width: 104, render: (_, r) => r.actorName || r.actorId || msg.common.empty },
@@ -503,7 +503,7 @@ function ParamsWorkspace({ env }: { env: string }) {
       key: "st",
       title: P.certCols.status,
       width: 96,
-      render: (_, r) => <StatusDot tone={certStatusTone(r.expiryStatus)}>{P.certStatus[r.expiryStatus] ?? r.expiryStatus}</StatusDot>,
+      render: (_, r) => <Status domain="cert" value={r.expiryStatus} />,
     },
     { key: "upd", title: P.certCols.updatedAt, width: TIME_WIDTH, defaultHidden: true, render: (_, r) => <Time value={r.updatedAt} /> },
   ];
@@ -634,7 +634,7 @@ function ParamsWorkspace({ env }: { env: string }) {
               columns={[
                 { key: "svc", title: P.planCols.service, dataIndex: "name" },
                 { key: "tier", title: P.planCols.tier, width: 76, render: (_, r) => <Tag>{r.tier}</Tag> },
-                { key: "mode", title: P.planCols.mode, width: 108, render: (_, r) => V.mode[r.deployMode] ?? r.deployMode },
+                { key: "mode", title: P.planCols.mode, width: 108, render: (_, r) => labelOf(V.mode, r.deployMode, "delivery.deployMode") },
                 {
                   key: "hosts",
                   title: P.planCols.hosts,
