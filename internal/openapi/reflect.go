@@ -302,7 +302,7 @@ func ValidateDomainWriteContracts(specs []httpx.RouteSpec, doc Document, match f
 			problems = append(problems, fmt.Sprintf("%s %s 缺少中文摘要 summary（当前：%q）", method, spec.Pattern, summary))
 		}
 		if spec.NoRequestBody {
-			if spec.Request != nil || spec.RequestOptional || spec.RequestMediaType != "" || hasBody {
+			if spec.Request != nil || spec.RequestOptional || spec.RequestMediaType != "" || len(spec.AdditionalMediaTypes) != 0 || hasBody {
 				problems = append(problems, fmt.Sprintf("%s %s 无正文声明与请求结构冲突", method, spec.Pattern))
 			}
 			continue
@@ -320,7 +320,7 @@ func ValidateDomainWriteContracts(specs []httpx.RouteSpec, doc Document, match f
 		if spec.RequestMediaType == "application/octet-stream" && resolved["type"] == "string" && resolved["format"] == "binary" {
 			continue
 		}
-		if _, missing := resolved["$ref"]; missing || (len(props) == 0 && resolved["oneOf"] == nil && resolved["additionalProperties"] == nil) {
+		if _, missing := resolved["$ref"]; missing || (len(props) == 0 && !dynamicRequest(resolved)) {
 			problems = append(problems, fmt.Sprintf("%s %s 未声明请求结构（Request 结构体）", method, spec.Pattern))
 			continue
 		}
@@ -328,6 +328,28 @@ func ValidateDomainWriteContracts(specs []httpx.RouteSpec, doc Document, match f
 		validateSchemaPropertyTitles(method+" "+spec.Pattern, "", reqSchema, doc.Components.Schemas, visited, &problems)
 	}
 	return problems
+}
+
+// Dynamic inputs are real maps (additionalProperties) or JSON alternatives
+// (oneOf). A closed empty object and an empty union describe neither.
+func dynamicRequest(schema map[string]any) bool {
+	switch extra := schema["additionalProperties"].(type) {
+	case bool:
+		if extra {
+			return true
+		}
+	case map[string]any:
+		if len(extra) != 0 {
+			return true
+		}
+	}
+	switch choices := schema["oneOf"].(type) {
+	case []map[string]any:
+		return len(choices) > 0
+	case []any: // decoded /openapi.json
+		return len(choices) > 0
+	}
+	return false
 }
 
 func resolveSchemaRef(schema map[string]any, schemas map[string]any) map[string]any {
@@ -355,6 +377,27 @@ func validateSchemaPropertyTitles(route, prefix string, schema map[string]any, s
 		}
 		visited[ref] = true
 		schema = resolveSchemaRef(schema, schemas)
+		if _, missing := schema["$ref"]; missing {
+			*problems = append(*problems, fmt.Sprintf("%s 字段 %s 缺少引用的结构 %s", route, prefix, ref))
+			return
+		}
+	}
+	if extra, ok := schema["additionalProperties"].(map[string]any); ok {
+		validateSchemaPropertyTitles(route, prefix+"{}", extra, schemas, visited, problems)
+	}
+	switch choices := schema["oneOf"].(type) {
+	case []map[string]any:
+		for _, option := range choices {
+			validateSchemaPropertyTitles(route, prefix, option, schemas, visited, problems)
+		}
+	case []any:
+		for _, choice := range choices {
+			option, _ := choice.(map[string]any)
+			validateSchemaPropertyTitles(route, prefix, option, schemas, visited, problems)
+		}
+	}
+	if items, ok := schema["items"].(map[string]any); ok {
+		validateSchemaPropertyTitles(route, prefix+"[]", items, schemas, visited, problems)
 	}
 	props, ok := schema["properties"].(map[string]any)
 	if !ok {
@@ -373,12 +416,6 @@ func validateSchemaPropertyTitles(route, prefix string, schema map[string]any, s
 		if !containsHan(title) {
 			*problems = append(*problems, fmt.Sprintf("%s 字段 %s 缺少 title（请补充 label 标签）", route, fieldPath))
 		}
-		if _, hasRef := propMap["$ref"]; hasRef {
-			validateSchemaPropertyTitles(route, fieldPath, propMap, schemas, visited, problems)
-		} else if items, ok := propMap["items"].(map[string]any); ok {
-			validateSchemaPropertyTitles(route, fieldPath+"[]", items, schemas, visited, problems)
-		} else if _, hasSub := propMap["properties"].(map[string]any); hasSub {
-			validateSchemaPropertyTitles(route, fieldPath, propMap, schemas, visited, problems)
-		}
+		validateSchemaPropertyTitles(route, fieldPath, propMap, schemas, visited, problems)
 	}
 }

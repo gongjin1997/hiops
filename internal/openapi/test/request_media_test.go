@@ -41,3 +41,24 @@ func TestWriteContractKinds(t *testing.T) {
 		}
 	}
 }
+
+func TestDynamicRequestChecksNestedLabels(t *testing.T) {
+	specs := []httpx.RouteSpec{{Method: "POST", Pattern: "/dynamic", Summary: "提交动态数据"}}
+	invalid := map[string]any{"type": "object", "properties": map[string]any{"key": map[string]any{"type": "string"}}}
+	for _, schema := range []map[string]any{
+		{"type": "object", "additionalProperties": false},
+		{"oneOf": []any{}},
+		{"oneOf": []any{invalid}},
+		{"oneOf": []map[string]any{{"type": "array", "items": invalid}}},
+		{"type": "object", "additionalProperties": invalid},
+		{"type": "object", "additionalProperties": map[string]any{"$ref": "#/components/schemas/Missing"}},
+	} {
+		doc := openapi.Build(specs, openapi.Fragment{
+			Schemas:    map[string]any{"Dynamic": schema},
+			Operations: map[string]openapi.OperationOverride{"POST /dynamic": {RequestSchema: "Dynamic"}},
+		})
+		if len(openapi.ValidateAPIContracts(specs, doc)) == 0 {
+			t.Errorf("accepted incomplete request: %v", schema)
+		}
+	}
+}
