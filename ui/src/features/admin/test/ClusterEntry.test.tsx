@@ -153,7 +153,8 @@ it.each(["换人", "降权", "离开"])("保存中%s，不重发、不显示旧�
   expect(redirect).not.toHaveBeenCalled();
   expect(screen.queryByText(K.saved)).toBeNull();
   expect(writes()).toHaveLength(1);
-  expect(clusters()).toHaveLength(3);
+  // 换人、降权、离开后重新读取配置是异步的，等它发出再数，不按渲染时机碰运气
+  await waitFor(() => expect(clusters()).toHaveLength(3));
 });
 
 it.each(["scope", "kind", "source"])("读取 %s 错属时不显示内容，重试只查原目标", async key => {
