@@ -8,6 +8,7 @@ import { useSiteTimezone } from "@/lib/auth";
 import { CodeViewer } from "@/components/Code/Code";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { useCursorPager, useListState } from "@/lib/list";
+import { labelOf } from "@/lib/status";
 import { isApiError } from "@/lib/request/errors";
 import { useGatewayCall, useGatewayCalls, useGatewayRules, type GatewayCall } from "../api";
 import { CopyText, DataTable, DescriptionList, EmptyState, ErrorState, FormDrawer, Mono, Notice, RowActions, SectionTitle, Status, Time, TIME_WIDTH, TimeRangeFilter, type Column } from "@/foundation";
@@ -146,7 +147,7 @@ function CallDetail({ env, id, ruleNames }: { env: string; id: string; ruleNames
           { label: C.callId, value: <CopyText value={call.id} />, span: 2 },
           { label: C.cols.time, value: <Time value={call.createdAt} /> },
           { label: C.cols.rule, value: call.name || ruleNames.get(call.ruleId) || msg.common.empty },
-          { label: C.callerType, value: C.callerTypes[call.callerType] ?? call.callerType },
+          { label: C.callerType, value: labelOf(C.callerTypes, call.callerType, "api.callerType") },
           { label: C.cols.caller, value: <Mono>{call.appId || call.callerId || msg.common.empty}</Mono> },
           { label: C.cols.method, value: <Mono>{call.method}</Mono> },
           { label: C.requestPath, value: <Mono>{call.requestPath || msg.common.empty}</Mono> },

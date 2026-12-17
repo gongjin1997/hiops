@@ -29,6 +29,7 @@ import {
   type GatewayParameter,
   type GatewayRule,
 } from "../api";
+import { labelOf } from "@/lib/status";
 import { useGatewaySave } from "../useGatewaySave";
 import s from "../api.module.css";
 import { CopyText, DataTable, DescriptionList, ErrorState, ForbiddenState, FormActions, Hint, Mono, Notice, ObjectGone, ObjectSummary, PageState, Panel, SectionTitle, SplitPanel, StatRow, StatTile, StatusDot, Time, TimeRangeFilter, type Column } from "@/foundation";
@@ -106,7 +107,7 @@ function RuleDetail({ env, id, tab, actor }: { env: string; id: string; tab: str
 
 function OverviewTab({ rule, query }: { rule: GatewayRule; query: { isLoading: boolean; isFetching: boolean; error: unknown; refetch: () => unknown } }) {
   const paramCols: Column<GatewayParameter>[] = [
-    { key: "type", title: A.rules.form.paramType, width: 120, render: (_, r) => A.rules.form.paramTypes[r.type ?? "query"] ?? r.type ?? msg.common.empty },
+    { key: "type", title: A.rules.form.paramType, width: 120, render: (_, r) => (r.type ? labelOf(A.rules.form.paramTypes, r.type, "api.paramType") : labelOf(A.rules.form.paramTypes, "query", "api.paramType")) },
     { key: "source", title: A.rules.form.paramSource, render: (_, r) => <Mono>{r.source || r.name || msg.common.empty}</Mono> },
     { key: "target", title: A.rules.form.paramTarget, render: (_, r) => <Mono>{r.target || msg.common.empty}</Mono> },
     { key: "value", title: A.rules.form.paramValue, render: (_, r) => (r.value ? <Mono>{r.value}</Mono> : msg.common.empty) },
