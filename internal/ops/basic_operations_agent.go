@@ -650,7 +650,7 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if statusWork {
-		if !out.StackStatus.ValidFor(&statusMeta, out.Success) || out.Message != "" || out.IACScript != nil ||
+		if !out.StackStatus.ValidFor(&statusMeta, out.Success) || out.Message != "" || out.IACScript != nil || out.ExitCode != nil ||
 			out.SHA256 != "" || out.FileMode != "" || out.FileUser != "" || out.OwnerPrimaryGroup {
 			httpx.Fail(w, 422, "回执与本次堆栈检查不符")
 			return
@@ -701,7 +701,7 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 			httpx.InternalError(w, err)
 			return
 		}
-		if !out.ServiceCheck.ValidFor(&checkMeta, out.Success) || out.StackStatus != nil || out.IACScript != nil ||
+		if !out.ServiceCheck.ValidFor(&checkMeta, out.Success) || out.StackStatus != nil || out.IACScript != nil || out.ExitCode != nil ||
 			out.SHA256 != "" || out.FileMode != "" || out.FileUser != "" || out.OwnerPrimaryGroup {
 			httpx.Fail(w, 422, "回执与本次服务检查不符")
 			return
@@ -759,13 +759,20 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
-		if !out.IACScript.ValidFor(c.scriptDigest, c.fileUser, names, out.Success) || out.SHA256 != "" || out.FileMode != "" || out.FileUser != "" || out.OwnerPrimaryGroup {
+		if !out.IACScript.ValidFor(c.scriptDigest, c.fileUser, names, out.Success) || out.ExitCode != nil || out.SHA256 != "" || out.FileMode != "" || out.FileUser != "" || out.OwnerPrimaryGroup {
 			httpx.Fail(w, 422, "脚本回执与该节点的摘要、账号、输出或退出状态不符")
 			return
 		}
 	} else if out.IACScript != nil {
 		httpx.Fail(w, 422, "本作业不接收 IaC 脚本回执")
 		return
+	}
+	if out.ExitCode != nil {
+		code := *out.ExitCode
+		if c.kind != "runscript" || out.Canceled || code < 0 || code > 255 || (out.Success && code != 0) || (!out.Success && code == 0) {
+			httpx.Fail(w, 422, "脚本退出码与执行状态不符")
+			return
+		}
 	}
 	if out.Success && (c.kind == "pushfile" || c.kind == "sendfile" && (out.SHA256 == "" || out.SHA256 != c.digest)) {
 		httpx.Fail(w, 422, "缺少已核验的文件回执")

@@ -179,7 +179,7 @@ func (a *agent) ApplyBasicOperation(ctx context.Context, w *agentproto.Operation
 	if err == nil {
 		if w.Kind == "runscript" {
 			if w.ScriptDigest != "" {
-				out.Message, err = a.RunRegisteredOperation(ctx, w)
+				out.Message, out.ExitCode, err = a.runRegisteredOperation(ctx, w)
 			} else {
 				out.Message, err = basicCheck(ctx, w.Check)
 			}
@@ -219,6 +219,7 @@ func (a *agent) ApplyBasicOperation(ctx context.Context, w *agentproto.Operation
 	if err != nil {
 		if errors.Is(err, errBasicOperationCanceled) {
 			out.Canceled = true
+			out.ExitCode = nil
 			if strings.TrimSpace(out.Message) == "" {
 				out.Message = "节点作业已取消"
 			}

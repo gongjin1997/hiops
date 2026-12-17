@@ -98,6 +98,22 @@ func statusView(b *stack.OpsBinding) map[string]any {
 		"checkSequence": state.Sequence, "checkState": state.Status, "bindingState": "unverified",
 		"commandExecutionAvailable": b.Legacy && b.Binding != "",
 	}
+	if !b.Legacy {
+		targets := b.CommandTargets
+		if targets == nil {
+			targets = []stack.CommandTarget{}
+		}
+		out["commandTargets"] = targets
+		if b.CommandBinding != "" && len(targets) > 0 {
+			out["commandExecutionAvailable"] = true
+			out["commandBinding"] = b.CommandBinding
+		} else {
+			out["commandExecutionAvailable"] = false
+			if b.CommandUnavailableReason != "" {
+				out["commandUnavailableReason"] = b.CommandUnavailableReason
+			}
+		}
+	}
 	if b.Binding != "" {
 		out["bindingState"] = "verified"
 		if len(checks) > 0 {
