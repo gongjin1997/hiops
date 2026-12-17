@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Button, Form, Input, Select, Flex, Tag } from "antd";
 import { Download } from "lucide-react";
 import { msg } from "@/i18n";
+import { formatActorName } from "@/lib/format";
 import { errorText } from "@/lib/query/action";
 import { isApiError } from "@/lib/request/errors";
 import { exportTemplate } from "../api";
@@ -52,7 +53,7 @@ export function VersionTable({ list, onView, onExport }: {
     { key: "groups", title: L.groups, render: (_, r) => r.runGroups?.length ?
       r.runGroups.map(g => <div key={JSON.stringify([g.id, g.version])}>{[g.name || L.group, g.version].filter(Boolean).join(" · ")}</div>) : msg.common.empty },
     { key: "time", title: L.by + " / " + T.cols.updatedAt, width: TIME_WIDTH, render: (_, r) =>
-      <Flex vertical gap={4}><Person name={r.updatedBy} /><Time value={r.updatedAt} /></Flex> },
+      <Flex vertical gap={4}><Person name={formatActorName(r.updatedBy)} /><Time value={r.updatedAt} /></Flex> },
     { key: "ops", title: T.cols.actions, width: 96, render: (_, r) => <Flex gap={8} wrap align="center">
       <Button type="link" onClick={() => onView(r.version)}>{L.view}</Button>
       <Button type="text" size="small" aria-label={T.export + " " + r.version} icon={<Download size={14} />} onClick={() => onExport(r)} />

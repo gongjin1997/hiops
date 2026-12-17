@@ -1,4 +1,5 @@
 import { msg } from "@/i18n";
+import { formatActorName } from "@/lib/format";
 
 const T = msg.audit;
 const HEX_ID = /^[0-9a-f]{16,}$/i;
@@ -30,10 +31,8 @@ export function formatAuditAction(action?: string): string {
 }
 
 export function formatAuditActor(actorName?: string, actorId?: string): string {
-  const raw = actorName || actorId || "";
-  if (!raw) return msg.common.empty;
-  if (raw === "initial-admin") return T.initialAdmin;
-  return raw;
+  const raw = formatActorName(actorName) || formatActorName(actorId);
+  return raw || msg.common.empty;
 }
 
 export function formatAuditResourceType(resourceType?: string): string {

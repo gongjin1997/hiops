@@ -4,7 +4,7 @@ import { Navigate, useNavigate, useSearchParams } from "react-router";
 import { App as AntdApp, Button, Flex, Form, Input, Select, Tag, Tooltip, Typography } from "antd";
 import { Plus, Trash2, Upload } from "lucide-react";
 import { msg } from "@/i18n";
-import { formatNumber } from "@/lib/format";
+import { formatActorName, formatNumber } from "@/lib/format";
 import D from "./deployCountMessages.json";
 import U from "./templateUpdaterMessages.json";
 import S from "./templateVisibilityMessages.json";
@@ -78,7 +78,8 @@ function currentUpdater(env: string, row: TemplateListRow) {
       /[\p{Cc}\p{Bidi_Control}]/u.test(name) || internalId.test(name)) {
     return <span className="hi-muted">{U.unknown}</span>;
   }
-  return <span title={name}><Person name={name} /></span>;
+  const display = formatActorName(name);
+  return <span title={display}><Person name={display} /></span>;
 }
 
 function currentDeployCount(env: string, row: TemplateListRow) {
@@ -236,37 +237,39 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
     {
       key: "name",
       title: T.cols.name,
+      width: 152,
       render: (_, r) => <NameLink to={envHref(env, `apps/templates/${enc(r.id)}/edit`)}>{r.name}</NameLink>,
     },
-    { key: "ver", title: V.current + T.cols.version, width: 100, render: (_, r) => <Mono>{r.version || msg.common.empty}</Mono> },
+    { key: "ver", title: V.current + T.cols.version, width: 80, render: (_, r) => <Mono>{r.version || msg.common.empty}</Mono> },
     {
       key: "visibilityScope",
+      label: S.title,
       title: <Tooltip trigger={["hover", "focus"]} title={S.environment + " · " + S.description}>
         <span tabIndex={0}>{S.title}</span>
       </Tooltip>,
-      width: 100, 
+      width: 80,
       render: (_, row) => visibility(env, current?.appId, row),
     },
     {
       key: "src",
       title: T.cols.source,
-      width: 140,
+      width: 112,
       render: (_, r) => <Tag>{r.readOnly || r.sourceVersionId ? T.sourceVersion : T.sourceLocal}</Tag>,
     },
-    { key: "steps", title: T.cols.steps, width: 80, align: "right", render: (_, r) => String(r.steps?.length ?? 0) },
+    { key: "steps", title: T.cols.steps, width: 80, align: "right", defaultHidden: true, render: (_, r) => String(r.steps?.length ?? 0) },
     {
-      key: "deployCount", title: <span title={D.scope}>{V.count}</span>,
-      align: "right", width: 100, 
+      key: "deployCount", label: V.count, title: <span title={D.scope}>{V.count}</span>,
+      align: "right", width: 84,
       render: (_, row) => currentDeployCount(env, row),
     },
-    { key: "params", title: T.cols.params, width: 88, align: "right", render: (_, r) => String(r.parameters?.length ?? 0) },
-    { key: "updatedByName", title: U.title, width: 120, 
+    { key: "params", title: T.cols.params, width: 88, align: "right", defaultHidden: true, render: (_, r) => String(r.parameters?.length ?? 0) },
+    { key: "updatedByName", title: U.title, width: 96,
       render: (_, row) => currentUpdater(env, row) },
     { key: "upd", title: T.cols.updatedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
       title: T.cols.actions,
-      width: 160,
+      width: 152,
       render: (_, r) => (
         <RowActions
           actions={[

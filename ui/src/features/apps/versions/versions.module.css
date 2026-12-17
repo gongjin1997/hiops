@@ -1,2 +1,5 @@
 .select { min-width: 10rem; max-width: 14rem; font-variant-numeric: tabular-nums; }
 .binding { display: flex; align-items: center; gap: var(--hi-space-8); flex-wrap: wrap; overflow-wrap: anywhere; }
+.bindingCompact { display: inline-flex; align-items: center; gap: var(--hi-space-8); max-width: 100%; overflow: hidden; white-space: nowrap; }
+.bindingName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bindingMeta { flex: none; color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-sm); }

@@ -1,23 +1,5 @@
-// 应用部署纯辅助函数：状态色板、堆栈名生成、批量参数解析、DAG 环检测、事件转日志行（零 UI 依赖）。
+// 应用部署纯辅助函数：堆栈名生成、批量参数解析、DAG 环检测、事件转日志行（零 UI 依赖）。
 import type { LogLine } from "@/components/Log/LogViewer";
-import type { Tone } from "@/lib/status";
-
-export function runStatusTone(status: string): Tone {
-  switch (status) {
-    case "succeeded":
-      return "success";
-    case "running":
-      return "processing";
-    case "succeeded_with_warnings":
-    case "unconfirmed":
-    case "manual_intervention":
-      return "warning";
-    case "failed":
-      return "error";
-    default:
-      return "neutral";
-  }
-}
 
 /** 生成默认堆栈名称 job-YYYYMMDD-HHmmss（不调用 toISOString，符合 R5）。 */
 export function generateStackName(now: Date = new Date()): string {

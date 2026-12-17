@@ -6,6 +6,7 @@ import type { ComponentArchive, ComponentRecord } from "@/api/schema";
 import { msg } from "@/i18n";
 import { usePermissions } from "@/lib/auth";
 import { useRequiredEnvId } from "@/lib/env";
+import { formatActorName } from "@/lib/format";
 import { useListState } from "@/lib/list";
 import { errorText, useAction } from "@/lib/query/action";
 import { isApiError } from "@/lib/request/errors";
@@ -55,13 +56,13 @@ function Components({ env }: { env: string }) {
 
   const cols: Column<ComponentRecord>[] = [
     { key: "name", title: C.name, render: (_, r) => <span title={r.name}>{r.name}</span> },
-    { key: "code", title: C.code, width: 144, render: (_, r) => <Mono>{r.code || T.empty}</Mono> },
+    { key: "code", title: C.code, width: 144, defaultHidden: true, render: (_, r) => <Mono>{r.code || T.empty}</Mono> },
     { key: "revision", title: msg.apps.editor.version, width: 96, render: (_, r) => C.revision(r.revision) },
     { key: "steps", title: C.cols.steps, width: 80, align: "right", render: (_, r) => r.stepCount },
     { key: "category", title: C.category, width: 108, render: (_, r) => r.category || T.empty },
     { key: "state", title: C.state, width: 104, render: (_, r) =>
       <span title={r.disabledReason}><Tag>{r.disabled ? T.disabled : T.enabled}</Tag></span> },
-    { key: "by", title: C.updatedBy, width: 128, render: (_, r) => <Person name={r.updatedBy} /> },
+    { key: "by", title: C.updatedBy, width: 128, defaultHidden: true, render: (_, r) => <Person name={formatActorName(r.updatedBy)} /> },
     { key: "updated", title: C.cols.updatedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
     { key: "ops", title: C.cols.actions, width: canWrite ? 184 : 120, render: (_, row) => {
       const writable = canWrite && !row.readOnly;

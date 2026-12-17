@@ -49,5 +49,6 @@
   "changed": "该版本已更新，请刷新参数并核对后再部署。",
   "noAccess": "需要模板读取权限才能选择版本。",
   "nameRequired": "请输入不同的新模板名称",
-  "chooseNew": "选择版本后部署"
+  "chooseNew": "选择版本后部署",
+  "memberCount": "{n} 个成员"
 }

@@ -8,6 +8,7 @@ import { ArrowDown, ArrowUp, Boxes, Plus, Trash2, TriangleAlert } from "lucide-r
 import { msg } from "@/i18n";
 import type { ComponentRecord } from "@/api/schema";
 import { usePermissions } from "@/lib/auth";
+import { labelOf } from "@/lib/status";
 import type { FieldError } from "@/lib/request/errors";
 import { UPDATE, invalidPolicy, useConfigUpdates, type ConfigState } from "../configUpdates";
 import { ApiFields, RuleActions } from "../apiStep/ApiFields";
@@ -155,7 +156,7 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
     return [...groups.entries()].map(([cat, items]) => ({
       type: "group" as const,
       key: cat,
-      label: S.categories[cat] ?? cat,
+      label: labelOf(S.categories, cat, "apps.stepCategory"),
       children: items.map((d) => {
         const name = d.displayName || d.type;
         const href = fixPath(env, d);

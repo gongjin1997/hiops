@@ -5,6 +5,7 @@ import {
   Maximize2, Minimize2, Minus, Package, Play, Plus, Scan, Square, Terminal,
 } from "lucide-react";
 import { msg } from "@/i18n";
+import { labelOf, statusOf } from "@/lib/status";
 import type { GraphColumn, GraphStep } from "../groupGraph";
 import L from "../groupText.json";
 import s from "./groupDiagram.module.css";
@@ -19,8 +20,8 @@ const kind: Record<string, typeof Circle> = {
 const state: Record<string, typeof Circle> = {
   running: LoaderCircle, succeeded: CircleCheck, failed: CircleX, cancelled: Square, timed_out: Hourglass,
 };
-const text = (step: GraphStep) => step.status ? msg.apps.status[step.status] ?? (step.status === "timed_out" ? L.timedOut : step.status) : L.planned;
-const typeName = (step: GraphStep) => (L.types as Record<string, string>)[step.type] ?? step.type;
+const text = (step: GraphStep) => step.status ? statusOf("execution", step.status).label : L.planned;
+const typeName = (step: GraphStep) => labelOf(L.types, step.type, "apps.groupStepType");
 
 type Position = { x: number; y: number; col: number; step: GraphStep };
 function path(from: Position, to: Position) {

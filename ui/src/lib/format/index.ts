@@ -4,6 +4,14 @@ import { msg } from "@/i18n";
 import { calendarDay, dateLabel, wallTime, zoneId } from "./calendar";
 import { currentSiteTimezone } from "./site";
 
+/** 将后端保留的内置账号标识（如 initial-admin）转换为可读中文显示名。 */
+export function formatActorName(value?: string | null): string {
+  const v = (value ?? "").trim();
+  if (!v) return "";
+  if (v === "initial-admin") return msg.audit.initialAdmin;
+  return v;
+}
+
 export const EMPTY = msg.common.empty;
 
 type TimeInput = string | number | Date | null | undefined;
