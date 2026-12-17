@@ -41,12 +41,12 @@ func gatewayDBError(w http.ResponseWriter, e error) {
 			httpx.Fail(w, 409, "名称、别名或默认规则发生冲突")
 			return
 		case "23503", "23514":
-			httpx.Fail(w, 422, "引用的对象或输入参数无效")
+			httpx.FailField(w, "body", "引用的对象或输入参数无效")
 			return
 		}
 	}
 	if errors.Is(e, ErrUpstreamInUse) {
-		httpx.Fail(w, 409, e.Error())
+		httpx.Fail(w, 409, "上游服务仍被接口规则引用，无法删除或修改别名")
 		return
 	}
 	if fe, ok := httpx.AsFieldErrors(e); ok {
@@ -54,7 +54,7 @@ func gatewayDBError(w http.ResponseWriter, e error) {
 		return
 	}
 	if errors.Is(e, ErrUpstreamInvalid) {
-		httpx.Fail(w, 422, e.Error())
+		httpx.FailField(w, "body", "上游服务别名、地址、超时或健康检查路径无效")
 		return
 	}
 	httpx.ChangeHTTP(w, e)
@@ -822,7 +822,7 @@ func (s *NativeService) saveUnifiedRule(w http.ResponseWriter, r *http.Request, 
 	}
 	rev := 1
 	var refFields httpx.FieldErrors
-	var conflictErr error
+	var conflictMessage string
 	e = s.runEnvTx(ctx, tx, p, true, func(appID string) error {
 		resolved, err := ResolveUpstreams(ctx, tx, fallback)
 		if err != nil {
@@ -872,7 +872,7 @@ func (s *NativeService) saveUnifiedRule(w http.ResponseWriter, r *http.Request, 
 		}
 		if in.ID == "" {
 			if in.Revision != 0 {
-				conflictErr = errors.New("新规则的修订须为零")
+				conflictMessage = "新规则的修订须为零"
 				return nil
 			}
 			in.ID = store.UID()
@@ -932,14 +932,14 @@ INSERT INTO gateway_rules (
 		var curRev int
 		err = tx.QueryRowContext(ctx, `SELECT legacy_payload, revision FROM gateway_rules WHERE rule_kind='api' AND id=$1 FOR UPDATE`, in.ID).Scan(&priorPayload, &curRev)
 		if errors.Is(err, sql.ErrNoRows) {
-			conflictErr = errors.New("规则不存在或修订已变化")
+			conflictMessage = "规则不存在或修订已变化"
 			return nil
 		}
 		if err != nil {
 			return err
 		}
 		if (!allowUpdateWithoutRev || in.Revision > 0) && curRev != in.Revision {
-			conflictErr = errors.New("规则不存在或修订已变化")
+			conflictMessage = "规则不存在或修订已变化"
 			return nil
 		}
 		if in.Default {
@@ -994,8 +994,8 @@ RETURNING revision`,
 		httpx.FailFields(w, refFields.List())
 		return
 	}
-	if conflictErr != nil {
-		httpx.Fail(w, 409, conflictErr.Error())
+	if conflictMessage != "" {
+		httpx.Fail(w, 409, conflictMessage)
 		return
 	}
 	if e != nil {
