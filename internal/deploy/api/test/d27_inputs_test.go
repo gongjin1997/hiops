@@ -3,7 +3,11 @@ package api_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/url"
+	"os"
+	"os/user"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -958,4 +962,384 @@ func TestRepositoryRechecksAfterLockPostgres(t *testing.T) {
 	}
 	unchangedVersions(t, h, before)
 	t.Log("evidence transfer replaced while version creation blocked on model write lock, stale inherited pin 422, unchanged versions, audit and runs")
+}
+
+// TestP608F1ScriptParamsAndLegacyScriptParamsDualNodePostgres verifies F1:
+//   - stepContext.script resolves template variables consistently in BOTH config.params and legacy scriptParams
+//   - legal values reach BOTH target Go Agents (actual execution & received env vars)
+//   - illegal values, undeclared/malformed/nested/sensitive refs, run-group sibling sensitive overrides,
+//     and param_rules mismatches are rejected with 422 before creating any stack or run
+//   - literal values, param_rules, and legacy flat scriptParams template round-trips stay intact.
+func TestP608F1ScriptParamsAndLegacyScriptParamsDualNodePostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 2)
+	db := h.EnvDB()
+	env := "/api/v1/environments/" + h.EnvID
+	base := env + "/deploy"
+
+	curUser, err := user.Current()
+	if err != nil || curUser.Username == "" {
+		t.Fatalf("resolve current user: %v", err)
+	}
+	execUser := curUser.Username
+	outDir := t.TempDir()
+	node1, node2 := h.Agents[0].Name, h.Agents[1].Name
+
+	scriptBody := fmt.Sprintf(`set -eu
+printf 'MARKER=%%s\nTAG=%%s\nENABLED=%%s\nLIT=%%s\nHOSTS=%%s\nHOST=%%s\n' "$SP608_MARKER" "$TAG" "$ENABLED" "$LITERAL" "$TARGET_LIST" "$HIOPS_HOST" > %q/"$HIOPS_HOST".out
+`, outDir)
+	paramRules := map[string]string{
+		"SP608_MARKER": "^[A-Za-z0-9_-]+$",
+		"TAG":          "^env-[a-z0-9_-]+$",
+		"ENABLED":      "^(?:true|false)$",
+		"LITERAL":      "^[A-Za-z0-9_$-]+$",
+		"TARGET_LIST":  "^[A-Za-z0-9._,-]+$",
+		"HIOPS_HOST":   "^[A-Za-z0-9._-]+$",
+	}
+	var reg struct {
+		ID     string `json:"id"`
+		SHA256 string `json:"sha256"`
+	}
+	h.API("POST", env+"/ops/scripts", stepMap{
+		"scriptName":  "p608-f1-dual",
+		"type":        "shell",
+		"content":     scriptBody,
+		"executeUser": execUser,
+		"paramRules":  paramRules,
+	}, 201, &reg)
+	if reg.ID == "" || reg.SHA256 == "" {
+		t.Fatal("missing script registration")
+	}
+
+	// Wait for both real Go Agents to sync the newly registered signed script bundle.
+	syncDeadline := time.Now().Add(15 * time.Second)
+	for {
+		var synced int
+		if err := db.QueryRow(`SELECT count(*) FROM ops_node_script_sync WHERE project_id=$1 AND node_name IN ($2,$3) AND synced_digests @> jsonb_build_array($4::text)`,
+			h.EnvID, node1, node2, reg.SHA256).Scan(&synced); err == nil && synced == 2 {
+			break
+		}
+		if time.Now().After(syncDeadline) {
+			t.Fatal("timed out waiting for both Go Agents to sync p608-f1-dual script")
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+
+	declaredParams := []stepMap{
+		{"key": "TARGET_HOSTS", "type": "host", "required": true},
+		{"key": "SP608_MARKER", "type": "string", "required": true},
+		{"key": "ENV_TAG", "type": "string", "defaultValue": "prod"},
+		{"key": "FLAG", "type": "bool", "defaultBool": true},
+		{"key": "OPT_TEXT", "type": "string", "required": false},
+		{"key": "SECRET_VAL", "type": "string", "sensitive": true},
+	}
+
+	// 1) Save-time rejections for both config.params and legacy scriptParams.
+	for _, mode := range []struct {
+		name      string
+		makeCfg   func(markerVal, litVal string) stepMap
+		wantField string
+	}{
+		{
+			name: "params-map",
+			makeCfg: func(markerVal, litVal string) stepMap {
+				return stepMap{
+					"scriptId": reg.ID, "execUser": execUser, "hosts": "${TARGET_HOSTS}",
+					"params": map[string]string{
+						"SP608_MARKER": markerVal,
+						"TAG":          "env-${ENV_TAG}",
+						"ENABLED":      "${FLAG}",
+						"LITERAL":      litVal,
+						"TARGET_LIST":  "${TARGET_HOSTS}",
+					},
+				}
+			},
+			wantField: "steps[0].config.params",
+		},
+		{
+			name: "legacy-scriptParams",
+			makeCfg: func(markerVal, litVal string) stepMap {
+				return stepMap{
+					"scriptId": reg.ID, "execUser": execUser, "hosts": "${TARGET_HOSTS}",
+					"scriptParams": []stepMap{
+						{"key": "SP608_MARKER", "value": markerVal},
+						{"key": "TAG", "value": "env-${ENV_TAG}"},
+						{"key": "ENABLED", "value": "${FLAG}"},
+						{"key": "LITERAL", "value": litVal},
+						{"key": "TARGET_LIST", "value": "${TARGET_HOSTS}"},
+					},
+				}
+			},
+			wantField: "steps[0].config.scriptParams[0].value",
+		},
+	} {
+		t.Run("save-reject/"+mode.name, func(t *testing.T) {
+			for _, tc := range []struct {
+				label, marker, lit string
+			}{
+				{"undeclared-var", "${NO_SUCH_VAR}", "keep-literal"},
+				{"sensitive-var", "${SECRET_VAL}", "keep-literal"},
+				{"malformed-empty-var", "${}", "keep-literal"},
+				{"malformed-unclosed-var", "${SP608_MARKER", "keep-literal"},
+				{"malformed-space-var", "${bad key}", "keep-literal"},
+				{"nested-var", "${a${ENV_TAG}}", "keep-literal"},
+				{"deployment-func", "get_attr(a,b)", "keep-literal"},
+				{"literal-violates-param-rules", "bad value with space!", "keep-literal"},
+			} {
+				badStep(t, h, "POST", base+"/templates", stepMap{
+					"name":       "f1-bad-" + mode.name + "-" + tc.label,
+					"parameters": declaredParams,
+					"steps":      []stepMap{{"key": "run", "type": "script", "name": "f1", "config": mode.makeCfg(tc.marker, tc.lit)}},
+				}, mode.wantField)
+			}
+		})
+	}
+
+	// Mixing params and scriptParams stays rejected.
+	badStep(t, h, "POST", base+"/templates", stepMap{
+		"name":       "f1-mixed-formats",
+		"parameters": declaredParams,
+		"steps": []stepMap{{
+			"key": "run", "type": "script", "name": "mixed",
+			"config": stepMap{
+				"scriptId": reg.ID, "execUser": execUser, "hosts": "${TARGET_HOSTS}",
+				"params":       map[string]string{"SP608_MARKER": "${SP608_MARKER}"},
+				"scriptParams": []stepMap{{"key": "SP608_MARKER", "value": "${SP608_MARKER}"}},
+			},
+		}},
+	}, "steps[0].config.scriptParams")
+
+	// 2) Create BOTH a canonical config.params template AND a legacy flat scriptParams template.
+	var modernTpl deployapi.TemplateRecord
+	h.API("POST", base+"/templates", stepMap{
+		"name":       "p608-f1-modern-params",
+		"parameters": declaredParams,
+		"steps": []stepMap{{
+			"key": "run", "type": "script", "name": "双节点参数替换-params",
+			"config": stepMap{
+				"scriptId": reg.ID, "execUser": execUser, "hosts": "${TARGET_HOSTS}",
+				"params": map[string]string{
+					"SP608_MARKER": "${SP608_MARKER}",
+					"TAG":          "env-${ENV_TAG}",
+					"ENABLED":      "${FLAG}",
+					"LITERAL":      "keep-$PLAIN",
+					"TARGET_LIST":  "${TARGET_HOSTS}",
+				},
+			},
+		}},
+	}, 201, &modernTpl)
+
+	legacyID := store.UID()
+	legacyPayload, err := json.Marshal(stepMap{
+		"amName": "p608-f1-legacy-scriptParams", "amVersion": "1",
+		"stepParams": []stepMap{
+			{"name": "TARGET_HOSTS", "type": "hosts", "required": true},
+			{"name": "SP608_MARKER", "type": "string", "required": true},
+			{"name": "ENV_TAG", "type": "string", "value": "prod"},
+			{"name": "FLAG", "type": "boolean", "value": true},
+		},
+		"steps": []stepMap{{
+			"stepName": "双节点参数替换-scriptParams", "stepType": "script", "key": "run",
+			"script": scriptBody, "scriptType": "sh", "execUser": execUser, "hostInfos": "${TARGET_HOSTS}",
+			"scriptParams": []stepMap{
+				{"key": "SP608_MARKER", "value": "${SP608_MARKER}"},
+				{"key": "TAG", "value": "env-${ENV_TAG}"},
+				{"key": "ENABLED", "value": "${FLAG}"},
+				{"key": "LITERAL", "value": "keep-$PLAIN"},
+				{"key": "TARGET_LIST", "value": "${TARGET_HOSTS}"},
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, db, `INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t',$1,$2::jsonb)`, legacyID, legacyPayload)
+
+	// Verify legacy template round-trip preserves flat scriptParams shape without mutating placeholders.
+	var legacyRead deployapi.TemplateRecord
+	h.API("GET", base+"/templates/"+legacyID, nil, 200, &legacyRead)
+	h.API("PUT", base+"/templates/"+legacyID, legacyRead, 200, nil)
+	var flatPreserved bool
+	if err := db.QueryRow(`SELECT payload->'steps'->0->'scriptParams'->0->>'value'='${SP608_MARKER}' AND NOT (payload->'steps'->0 ? 'params') FROM deploy_templates WHERE family='dp_appmodel_t' AND id=$1`, legacyID).Scan(&flatPreserved); err != nil || !flatPreserved {
+		t.Fatalf("legacy scriptParams flat shape not preserved: preserved=%v err=%v", flatPreserved, err)
+	}
+
+	// 3) Stack-time rejections: illegal values failing param_rules, nested "${...}" runtime injection,
+	//    control chars, >2048 bytes, omitted optional var, missing required script param, and run-group sibling sensitive override.
+	runsBefore := func() int {
+		var n int
+		if err := h.DB.QueryRow(`SELECT count(*) FROM exec_runs WHERE env_id=$1`, h.EnvID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}()
+
+	for _, tc := range []struct {
+		name      string
+		tplID     string
+		params    stepMap
+		wantField string
+	}{
+		{"modern-regex-mismatch", modernTpl.ID, stepMap{"TARGET_HOSTS": []string{node1, node2}, "SP608_MARKER": "bad value!"}, "steps[0].params"},
+		{"modern-nested-var-injection", modernTpl.ID, stepMap{"TARGET_HOSTS": []string{node1, node2}, "SP608_MARKER": "${ENV_TAG}"}, "steps[0].params"},
+		{"modern-newline-injection", modernTpl.ID, stepMap{"TARGET_HOSTS": []string{node1, node2}, "SP608_MARKER": "ok\nline2"}, "steps[0].params"},
+		{"modern-too-long", modernTpl.ID, stepMap{"TARGET_HOSTS": []string{node1, node2}, "SP608_MARKER": strings.Repeat("a", 2049)}, "steps[0].params"},
+		{"legacy-regex-mismatch", legacyID, stepMap{"TARGET_HOSTS": []string{node1, node2}, "SP608_MARKER": "bad value!"}, "steps[0].scriptParams[0].value"},
+		{"legacy-nested-var-injection", legacyID, stepMap{"TARGET_HOSTS": []string{node1, node2}, "SP608_MARKER": "${ENV_TAG}"}, "steps[0].scriptParams[0].value"},
+	} {
+		t.Run("stack-reject/"+tc.name, func(t *testing.T) {
+			badStep(t, h, "POST", base+"/stacks", stepMap{"templateId": tc.tplID, "parameters": tc.params}, tc.wantField)
+		})
+	}
+
+	// Optional referenced template param omitted at stack creation -> 422.
+	var optTpl deployapi.TemplateRecord
+	h.API("POST", base+"/templates", stepMap{
+		"name":       "p608-f1-optional-ref",
+		"parameters": declaredParams,
+		"steps": []stepMap{{
+			"key": "run", "type": "script", "name": "可选变量缺失",
+			"config": stepMap{
+				"scriptId": reg.ID, "execUser": execUser, "hosts": "${TARGET_HOSTS}",
+				"params": map[string]string{
+					"SP608_MARKER": "${OPT_TEXT}",
+					"TAG":          "env-${ENV_TAG}",
+					"ENABLED":      "${FLAG}",
+					"LITERAL":      "keep-$PLAIN",
+					"TARGET_LIST":  "${TARGET_HOSTS}",
+				},
+			},
+		}},
+	}, 201, &optTpl)
+	badStep(t, h, "POST", base+"/stacks", stepMap{
+		"templateId": optTpl.ID,
+		"parameters": stepMap{"TARGET_HOSTS": []string{node1, node2}, "SP608_MARKER": "unused"},
+	}, "steps[0].params")
+
+	// Missing registered required param_rules key at stack creation -> 422 before creating a stack.
+	var missingRuleTpl deployapi.TemplateRecord
+	h.API("POST", base+"/templates", stepMap{
+		"name":       "p608-f1-missing-rule-key",
+		"parameters": declaredParams,
+		"steps": []stepMap{{
+			"key": "run", "type": "script", "name": "缺必填登记参数",
+			"config": stepMap{
+				"scriptId": reg.ID, "execUser": execUser, "hosts": "${TARGET_HOSTS}",
+				"params": map[string]string{"SP608_MARKER": "${SP608_MARKER}"},
+			},
+		}},
+	}, 201, &missingRuleTpl)
+	badStep(t, h, "POST", base+"/stacks", stepMap{
+		"templateId": missingRuleTpl.ID,
+		"parameters": stepMap{"TARGET_HOSTS": []string{node1, node2}, "SP608_MARKER": "SP608_OK"},
+	}, "steps[0].params")
+
+	// Run-group sibling sensitive declaration MUST block substitution into another member's script params!
+	var sensitiveSibling deployapi.TemplateRecord
+	h.API("POST", base+"/templates", stepMap{
+		"name":       "p608-f1-sensitive-sibling",
+		"parameters": []stepMap{{"key": "SP608_MARKER", "type": "string", "sensitive": true}},
+		"steps":      []stepMap{{"key": "noop", "type": "startStep", "name": "control"}},
+	}, 201, &sensitiveSibling)
+	var sensGroup deployapi.RunGroupRecord
+	h.API("POST", base+"/run-groups", stepMap{
+		"name": "p608-f1-sensitive-group",
+		"members": []stepMap{
+			{"templateId": sensitiveSibling.ID, "key": "m1"},
+			{"templateId": modernTpl.ID, "key": "m2", "dependsOn": []string{"m1"}},
+		},
+	}, 201, &sensGroup)
+	badStep(t, h, "POST", base+"/run-groups/"+sensGroup.ID+"/execute", stepMap{
+		"parameters": stepMap{"TARGET_HOSTS": []string{node1, node2}, "SP608_MARKER": "SP608_A1_DUAL_OK"},
+	}, "members[1].steps[0].params")
+
+	var runsAfterRejects int
+	if err := h.DB.QueryRow(`SELECT count(*) FROM exec_runs WHERE env_id=$1`, h.EnvID).Scan(&runsAfterRejects); err != nil {
+		t.Fatal(err)
+	}
+	if runsAfterRejects != runsBefore {
+		t.Fatalf("rejected stack creations created runs: before=%d after=%d", runsBefore, runsAfterRejects)
+	}
+
+	// 4) Real dual-node execution for BOTH modern config.params AND legacy scriptParams!
+	for _, tc := range []struct {
+		name   string
+		tplID  string
+		marker string
+		tag    string
+		flag   bool
+	}{
+		{"modern-params", modernTpl.ID, "SP608_A1_DUAL_OK", "stage1", true},
+		{"legacy-scriptParams", legacyID, "SP608_LEGACY_DUAL_OK", "stage2", false},
+	} {
+		t.Run("dual-node-exec/"+tc.name, func(t *testing.T) {
+			for _, n := range []string{node1, node2} {
+				_ = os.Remove(filepath.Join(outDir, n+".out"))
+			}
+			var stack deployapi.StackRecord
+			h.API("POST", base+"/stacks", stepMap{
+				"templateId": tc.tplID,
+				"parameters": stepMap{
+					"TARGET_HOSTS": []string{node1, node2},
+					"SP608_MARKER": tc.marker,
+					"ENV_TAG":      tc.tag,
+					"FLAG":         tc.flag,
+				},
+			}, 202, &stack)
+			if stack.ExecutionRunID == "" {
+				t.Fatalf("missing executionRunId for %s", tc.name)
+			}
+
+			// Verify execution step input received exact expanded params (no raw "${...}").
+			run, err := h.Server.ExecutionService().GetRun(t.Context(), h.EnvID, stack.ExecutionRunID)
+			if err != nil || len(run.Steps) != 1 {
+				t.Fatalf("get run failed: err=%v steps=%d", err, len(run.Steps))
+			}
+			var stepIn struct {
+				Hosts  []string          `json:"hosts"`
+				Params map[string]string `json:"params"`
+			}
+			if err := json.Unmarshal(run.Steps[0].Input, &stepIn); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(stepIn.Hosts, []string{node1, node2}) ||
+				stepIn.Params["SP608_MARKER"] != tc.marker ||
+				stepIn.Params["TAG"] != "env-"+tc.tag ||
+				stepIn.Params["ENABLED"] != fmt.Sprintf("%t", tc.flag) ||
+				stepIn.Params["LITERAL"] != "keep-$PLAIN" ||
+				stepIn.Params["TARGET_LIST"] != node1+","+node2 {
+				t.Fatalf("unexpected expanded step input for %s: %+v", tc.name, stepIn)
+			}
+
+			// Advance execution kernel until BOTH real Go Agents execute and report completion.
+			deadline := time.Now().Add(20 * time.Second)
+			var final deployapi.StackRecord
+			for {
+				_, _ = h.Server.ExecutionService().AdvanceRun(t.Context(), stack.ExecutionRunID)
+				h.API("GET", base+"/stacks/"+stack.ID, nil, 200, &final)
+				if final.Status == "succeeded" || final.Status == "failed" || final.Status == "cancelled" {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("timed out waiting for dual-node stack %s (status=%s)", tc.name, final.Status)
+				}
+				time.Sleep(150 * time.Millisecond)
+			}
+			if final.Status != "succeeded" {
+				t.Fatalf("stack %s status=%s want succeeded (run=%+v)", tc.name, final.Status, final.Run)
+			}
+
+			// Verify actual files written by BOTH real Go Agents match expected expanded env vars!
+			for _, host := range []string{node1, node2} {
+				raw, err := os.ReadFile(filepath.Join(outDir, host+".out"))
+				if err != nil {
+					t.Fatalf("node %s output missing: %v", host, err)
+				}
+				want := fmt.Sprintf("MARKER=%s\nTAG=env-%s\nENABLED=%t\nLIT=keep-$PLAIN\nHOSTS=%s,%s\nHOST=%s\n",
+					tc.marker, tc.tag, tc.flag, node1, node2, host)
+				if string(raw) != want {
+					t.Fatalf("node %s received wrong params:\ngot:\n%s\nwant:\n%s", host, string(raw), want)
+				}
+			}
+		})
+	}
 }

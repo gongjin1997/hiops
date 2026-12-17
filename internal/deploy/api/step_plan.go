@@ -255,6 +255,7 @@ func checkStepKeys(fields *httpx.FieldErrors, steps []TemplateStep, member int) 
 func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl TemplateRecord, member int, prefix string, base []string) ([]execution.StepSpec, error) {
 	checkStepKeys(fields, tpl.Steps, member)
 	group := c.definitions
+	c.groupDefs = group
 	c.definitions = tpl.Parameters
 	c.run = true
 	c.env = a.envID
