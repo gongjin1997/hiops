@@ -6,7 +6,7 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import { ConfirmProvider } from "@/foundation";
-import { Component } from "../routes";
+import { Component } from "../../routes";
 
 function mount(tab: "business" | "resource" | "rules") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
