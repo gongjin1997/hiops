@@ -134,7 +134,7 @@ func identityRequest(t *testing.T, h http.Handler, method, path string, body any
 	return w
 }
 
-// setFirstPassword finishes a new account's first sign-in over HTTP (DESIGN.md 7.9): log in with
+// setFirstPassword finishes a new account's first sign-in over HTTP (docs/design/页面设计.md 7.9): log in with
 // the temporary password the administrator was given, then set the final password. The server
 // ends every session of the account afterwards, so callers log in again with the final password.
 // A per-account client address keeps this setup out of the per-address login limit the rest of

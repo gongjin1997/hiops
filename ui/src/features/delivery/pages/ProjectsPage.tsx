@@ -1,4 +1,4 @@
-// 交付工程与交付台账（DESIGN.md 7.3，P1）：同一卡片页签切换工程列表和已验收台账。
+// 交付工程与交付台账（docs/design/页面设计.md 7.3，P1）：同一卡片页签切换工程列表和已验收台账。
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { Button, Input, Tag } from "antd";

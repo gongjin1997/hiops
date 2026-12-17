@@ -51,7 +51,7 @@ export function Header({ crumbs, homeHref, env, platform, production, user, canM
     { key: "whatsNew", label: H.whatsNew, onClick: () => setDialog("whatsNew") },
     { key: "about", label: H.about, onClick: () => setDialog("about") },
   ];
-  // 账号菜单（5.31，2026-12-12 改）：姓名行可点，进基本资料；四个分区直达，不再只有一个“个人账号”
+  // 账号菜单（5.20，2026-12-12 改）：姓名行可点，进基本资料；四个分区直达，不再只有一个“个人账号”
   const accountItems: MenuProps["items"] = [
     {
       key: "who",

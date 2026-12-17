@@ -1,4 +1,4 @@
-// 蜂窝图（DESIGN.md 5.36）。超过 5000 个成员时，先按调用方提供的分组汇总，进入组内再逐项展示。
+// 蜂窝图（DESIGN.md 5.19）。超过 5000 个成员时，先按调用方提供的分组汇总，进入组内再逐项展示。
 import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { msg } from "@/i18n";
 import { cssVar } from "@/design/tokens";

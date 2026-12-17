@@ -1,4 +1,4 @@
-// 制品规则（DESIGN.md 7.10，P2 主从页）：左栏规则组（侧栏列表，组的编辑、删除在组的“更多”菜单里），
+// 制品规则（docs/design/页面设计.md 7.10，P2 主从页）：左栏规则组（侧栏列表，组的编辑、删除在组的“更多”菜单里），
 // 右栏一行工具栏（搜索、刷新、新建规则）和规则表；路径列等宽换行显示全文，不截断。
 import { useMemo, useState } from "react";
 import { Button, Form, Input, Flex, Tag } from "antd";

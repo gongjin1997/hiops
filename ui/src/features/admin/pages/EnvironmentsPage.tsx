@@ -1,4 +1,4 @@
-// 环境管理列表（DESIGN.md 7.7，P1）：环境名称、类型、我的角色、参数来源、说明、操作（编辑、成员、设为默认环境）。
+// 环境管理列表（docs/design/页面设计.md 7.7，P1）：环境名称、类型、我的角色、参数来源、说明、操作（编辑、成员、设为默认环境）。
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { Button, Tag } from "antd";

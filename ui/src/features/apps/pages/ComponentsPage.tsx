@@ -1,4 +1,4 @@
-// 组件模板（DESIGN.md 7.4）。维护组件与将它展开到模板是两项独立权限。
+// 组件模板（docs/design/页面设计.md 7.4）。维护组件与将它展开到模板是两项独立权限。
 import { useEffect, useRef, useState } from "react";
 import { Button, Tag, Flex } from "antd";
 import { Plus } from "lucide-react";

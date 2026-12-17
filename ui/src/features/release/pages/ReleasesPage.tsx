@@ -1,4 +1,4 @@
-// 发布记录（DESIGN.md 7.12，P1）：应用发布列表、受控发布发起抽屉（含并发下载/安装限流与生产二次确认）、终止/重试/回滚。
+// 发布记录（docs/design/页面设计.md 7.12，P1）：应用发布列表、受控发布发起抽屉（含并发下载/安装限流与生产二次确认）、终止/重试/回滚。
 import { useLayoutEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { Button, Form, Input, InputNumber, Select, Tag, Row, Col } from "antd";
@@ -424,10 +424,10 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
           </Form.Item>
           <Row gutter={[24, 16]}>
             <Col xs={24} lg={12}><Form.Item name="maxConcurrentDownloads" label={R.maxDownloads}>
-              <InputNumber min={1} max={100} />
+              <InputNumber controls={false} min={1} max={100} />
             </Form.Item></Col>
             <Col xs={24} lg={12}><Form.Item name="maxConcurrentInstalls" label={R.maxInstalls}>
-              <InputNumber min={1} max={100} />
+              <InputNumber controls={false} min={1} max={100} />
             </Form.Item></Col>
           </Row>
         </Form>

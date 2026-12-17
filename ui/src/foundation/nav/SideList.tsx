@@ -1,4 +1,4 @@
-// 侧栏列表（DESIGN.md 5.12、P2 主从页）：分栏卡片左栏里的一列可选项，所有主从页共用一个样子。
+// 侧栏列表（DESIGN.md 5.9、P2 主从页）：分栏卡片左栏里的一列可选项，所有主从页共用一个样子。
 // 顶部：可选的分段控制器或下拉（切换层级），下面是撑满的搜索框；中间单独滚动；底部固定一个“新建…”。
 // 选中项 fill-selected 底、600；悬停 fill-2；项的增删改放在项自己的“更多”菜单里，不放右栏。
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";

@@ -1,4 +1,4 @@
-// 产品版本（DESIGN.md 7.10，P1）：不可变产品版本库，支持从交付对象存储引入清单第 2 版。
+// 产品版本（docs/design/页面设计.md 7.10，P1）：不可变产品版本库，支持从交付对象存储引入清单第 2 版。
 import { useMemo, useState } from "react";
 import { Button, Checkbox, Form, Grid as AntGrid, Input, Radio, message, Tag, Row, Col } from "antd";
 import { Plus } from "lucide-react";

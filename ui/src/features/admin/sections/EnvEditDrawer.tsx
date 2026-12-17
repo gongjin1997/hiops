@@ -1,4 +1,4 @@
-// 系统环境抽屉（DESIGN.md 5.7、5.20、7.7）。目录由目标节点使用，页面只读写环境设置。
+// 系统环境抽屉（DESIGN.md 5.4、5.14、7.7）。目录由目标节点使用，页面只读写环境设置。
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -434,7 +434,6 @@ function Editor({ editing, onClose, scope }: { editing: SystemEnvironment | null
         layout="vertical"
         initialValues={valuesOf(original)}
         disabled={busy || locked}
-        style={{ maxWidth: "calc(var(--hi-space-48) * 13 + var(--hi-space-16))" }}
         validateTrigger="onBlur"
         scrollToFirstError={{ focus: true, block: "center" }}
         onFinish={save}
@@ -492,11 +491,11 @@ function Editor({ editing, onClose, scope }: { editing: SystemEnvironment | null
           />
         </Form.Item>
         {reset && (
-          <div style={{ marginBottom: "var(--hi-space-16)" }}>
+          <Form.Item>
             <Notice type="warning">
               {M.reset} <code>{defaultRoot}</code>
             </Notice>
-          </div>
+          </Form.Item>
         )}
         <Form.Item
           name="localDeploymentParameters"

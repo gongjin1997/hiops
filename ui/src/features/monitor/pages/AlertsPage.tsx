@@ -1,4 +1,4 @@
-// 告警事件（DESIGN.md 7.16，P1）：来源、对象、首次/最近发生时间、状态；行操作接手/关闭（带处置说明）；详情抽屉展示时间线。
+// 告警事件（docs/design/页面设计.md 7.16，P1）：来源、对象、首次/最近发生时间、状态；行操作接手/关闭（带处置说明）；详情抽屉展示时间线。
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { App, Flex, Form, Input, Tag, Timeline, type TimelineItemProps } from "antd";

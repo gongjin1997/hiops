@@ -1,4 +1,4 @@
-/* 环境切换器与环境面板（DESIGN.md 3.2、5.31） */
+/* 环境切换器与环境面板（DESIGN.md 3.2、5.20） */
 .switch { display: inline-flex; align-items: center; gap: var(--hi-space-8); height: var(--hi-size-control); max-width: 280px; flex: none;
   padding: 0 var(--hi-space-8) 0 var(--hi-space-4); border: 1px solid var(--hi-color-border-strong); border-radius: var(--hi-radius);
   background: var(--hi-color-bg-container); color: var(--hi-color-text); cursor: pointer; font: inherit;

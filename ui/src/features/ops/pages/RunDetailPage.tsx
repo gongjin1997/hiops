@@ -1,4 +1,4 @@
-// 执行记录详情（DESIGN.md 7.10，P7）：展示统一执行内核的步骤与目标主机状态，支持终止、重试与待核对目标的人工确认/放弃。
+// 执行记录详情（docs/design/页面设计.md 7.10，P7）：展示统一执行内核的步骤与目标主机状态，支持终止、重试与待核对目标的人工确认/放弃。
 import { useState } from "react";
 import { useLocation, useParams, useSearchParams } from "react-router";
 import { Button, Skeleton, Tag, Flex } from "antd";

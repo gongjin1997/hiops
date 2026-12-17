@@ -1,9 +1,10 @@
-// 工具栏与筛选（DESIGN.md 5.3）：左边搜索框、下拉筛选、更多筛选、重置；右边更新时间、刷新、表格设置 | 页面级操作。
+// 工具栏与筛选（DESIGN.md 5.7）：左边搜索框、下拉筛选、更多筛选、重置；右边更新时间、刷新、表格设置 | 页面级操作。
+// 表格勾选了行时，左边换成批量操作（DESIGN.md 5.6），这一行的高度和位置不变。
 // 没有“查询”按钮：筛选即时生效，全部写进查询串（useListState）。工具栏始终一行：放不下的筛选自动收进“更多筛选”。
 import { Children, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Badge, Button, Divider, Flex, Input, Popover, Select, Typography } from "antd";
-import { ListFilter, RefreshCw, Search } from "lucide-react";
-import { formatTime, timeHint } from "@/lib/format";
+import { Badge, Button, Divider, Dropdown, Flex, Input, Popover, Select, Typography, type MenuProps } from "antd";
+import { ChevronDown, ListFilter, RefreshCw, Search } from "lucide-react";
+import { formatNumber, formatTime, timeHint } from "@/lib/format";
 import { useDisplayTimezone } from "@/lib/format/site";
 import { useElementWidth } from "@/lib/compat/useElementWidth";
 import { msg } from "@/i18n";
@@ -20,6 +21,23 @@ export interface FilterDef {
   width?: number;
   loading?: boolean;
   showSearch?: boolean;
+}
+
+/** 批量操作的一个按钮。 */
+export interface BatchAction {
+  key: string;
+  label: ReactNode;
+  onClick: () => void;
+  danger?: boolean;
+  disabled?: boolean;
+}
+
+/** 勾选了行时工具栏左边显示的内容：数量、取消选择、批量操作。 */
+export interface ToolbarBatch {
+  count: number;
+  unit?: string;
+  actions: BatchAction[];
+  onClear: () => void;
 }
 
 export interface ToolbarProps {
@@ -40,6 +58,8 @@ export interface ToolbarProps {
   actions?: ReactNode;
   /** 筛选后面的其他控件（时间范围等） */
   children?: ReactNode;
+  /** 勾选了行时的批量操作（DataTable 传入）：顶替左边的搜索和筛选，隐藏页面级操作；更新时间、刷新、行高和列设置保留 */
+  batch?: ToolbarBatch;
 }
 
 const SEARCH_WIDTH = 280;
@@ -164,7 +184,54 @@ function useInlineFilters(width: number, rightWidth: number, filters: FilterDef[
   }, [width, rightWidth, filters, fixed]);
 }
 
-export function Toolbar({ search, filters = [], moreFilters, filtered, onReset, updatedAt, onRefresh, refreshing, tools, actions, children }: ToolbarProps) {
+/** “已选 N 条”“取消选择”和竖线大约占的宽度；按钮按每字 14 估宽，量不到（测试环境）时全部显示 */
+const BATCH_FIXED = 176;
+const MORE_ACTIONS = 104;
+const actionWidth = (a: BatchAction) => 32 + (typeof a.label === "string" ? a.label.length : 6) * 14 + GAP;
+
+/** 批量操作：工具栏仍是一行。放不下的按钮收进“更多”；一个都放不下时全部收进“批量操作”。危险的排在最后。 */
+function BatchGroup({ count, unit, actions, onClear, available }: ToolbarBatch & { available: number }) {
+  const ordered = [...actions.filter((a) => !a.danger), ...actions.filter((a) => a.danger)];
+  let inline = ordered.length;
+  if (available > 0) {
+    const room = available - BATCH_FIXED;
+    const widths = ordered.map(actionWidth);
+    if (widths.reduce((x, y) => x + y, 0) > room) {
+      let used = MORE_ACTIONS;
+      inline = 0;
+      while (inline < widths.length && used + widths[inline] <= room) used += widths[inline++];
+    }
+  }
+  const shown = ordered.slice(0, inline);
+  const folded = ordered.slice(inline);
+  const safe = folded.filter((a) => !a.danger);
+  const danger = folded.filter((a) => a.danger);
+  const item = (a: BatchAction) => ({ key: a.key, label: a.label, danger: a.danger, disabled: a.disabled, onClick: a.onClick });
+  const items: MenuProps["items"] = [...safe.map(item), ...(safe.length && danger.length ? [{ type: "divider" as const }] : []), ...danger.map(item)];
+  return (
+    <Flex align="center" gap={GAP} role="region" aria-live="polite" aria-label={msg.common.selectedAnnounce(formatNumber(count), unit)}>
+      <Typography.Text className={s.nowrap}>
+        {msg.common.selectedPrefix} <Typography.Text strong className="hi-num">{formatNumber(count)}</Typography.Text> {unit ?? msg.common.defaultUnit}
+      </Typography.Text>
+      <Button type="link" size="small" onClick={onClear}>{msg.common.clearSelection}</Button>
+      {ordered.length > 0 && <Divider orientation="vertical" className={s.divider} />}
+      {shown.map((a) => (
+        <Button key={a.key} danger={a.danger} disabled={a.disabled} onClick={a.onClick}>
+          {a.label}
+        </Button>
+      ))}
+      {folded.length > 0 && (
+        <Dropdown trigger={["click"]} menu={{ items }}>
+          <Button icon={<ChevronDown size={16} aria-hidden />} iconPlacement="end">
+            {shown.length ? msg.common.more : msg.common.batchActions}
+          </Button>
+        </Dropdown>
+      )}
+    </Flex>
+  );
+}
+
+export function Toolbar({ search, filters = [], moreFilters, filtered, onReset, updatedAt, onRefresh, refreshing, tools, actions, children, batch }: ToolbarProps) {
   const barRef = useRef<HTMLDivElement>(null);
   const rightRef = useRef<HTMLDivElement>(null);
   const width = useElementWidth(barRef);
@@ -175,20 +242,26 @@ export function Toolbar({ search, filters = [], moreFilters, filtered, onReset, 
   const shown = filters.slice(0, inline);
   const folded = filters.slice(inline);
   return (
-    <div ref={barRef} className={s.bar} role="toolbar">
+    <div ref={barRef} className={batch ? `${s.bar} ${s.batch}` : s.bar} role="toolbar">
       <Flex align="center" gap={GAP} className={s.left}>
-        {search && <SearchInput {...search} />}
-        {shown.map(({ key, ...f }) => <FilterSelect key={key} {...f} />)}
-        {folded.length > 0 && <MoreFilters filters={folded} />}
-        {moreFilters}
-        {children}
-        {filtered && onReset && <Button type="link" onClick={onReset}>{msg.common.reset}</Button>}
+        {batch ? (
+          <BatchGroup {...batch} available={width ? width - rightWidth - 48 - 16 : 0} />
+        ) : (
+          <>
+            {search && <SearchInput {...search} />}
+            {shown.map(({ key, ...f }) => <FilterSelect key={key} {...f} />)}
+            {folded.length > 0 && <MoreFilters filters={folded} />}
+            {moreFilters}
+            {children}
+            {filtered && onReset && <Button type="link" onClick={onReset}>{msg.common.reset}</Button>}
+          </>
+        )}
       </Flex>
       <Flex ref={rightRef} align="center" gap={GAP} className={s.right}>
         <UpdatedAt at={updatedAt} />
         {onRefresh && <RefreshButton onRefresh={onRefresh} refreshing={refreshing} />}
         {tools}
-        {actions && (
+        {actions && !batch && (
           <>
             <Divider orientation="vertical" className={s.divider} />
             {actions}

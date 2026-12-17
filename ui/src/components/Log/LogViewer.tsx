@@ -1,4 +1,4 @@
-// 日志（DESIGN.md 5.29）：查找、换行、跟随、复制、下载全部、全屏；错误行、警告行着色；大日志先载入最后 2,000 行。
+// 日志（DESIGN.md 5.16）：查找、换行、跟随、复制、下载全部、全屏；错误行、警告行着色；大日志先载入最后 2,000 行。
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { App, Button, Input, Switch } from "antd";
 import { Copy, Download, Maximize, Minimize, Search } from "lucide-react";

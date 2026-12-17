@@ -1,5 +1,5 @@
 // 导航清单（DESIGN.md 2.3、2.10）：侧栏、面包屑、文档标题、全局搜索都从这里生成。
-// 地址以 DESIGN.md 第 7 章为准；backendKey 对应 /api/v1/me/navigation 的菜单键（可见性和菜单管理改过的显示名称来自服务端）。
+// 地址以 docs/design/页面设计.md 为准；backendKey 对应 /api/v1/me/navigation 的菜单键（可见性和菜单管理改过的显示名称来自服务端）。
 import type { LucideIcon } from "lucide-react";
 import {
   Activity, Box, House, Layers, Link, Rocket, Server, Settings, ShieldCheck, SlidersHorizontal, SquareTerminal,

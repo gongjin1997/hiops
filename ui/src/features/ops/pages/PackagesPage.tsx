@@ -1,4 +1,4 @@
-// 软件仓库（DESIGN.md 7.10，P1）：管理不可覆盖的发布软件包制品，支持 multipart 上传、SHA-256 复制与下载。
+// 软件仓库（docs/design/页面设计.md 7.10，P1）：管理不可覆盖的发布软件包制品，支持 multipart 上传、SHA-256 复制与下载。
 import { useMemo, useState } from "react";
 import { App as AntdApp, Button } from "antd";
 import { Upload } from "lucide-react";

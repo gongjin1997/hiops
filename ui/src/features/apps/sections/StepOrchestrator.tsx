@@ -1,4 +1,4 @@
-// 共享步骤编排器（DESIGN.md 5.15、7.4、R1）：供部署模板与组件模板共用；按后端已注册步骤类型渲染结构化属性表单，禁止原始 JSON。
+// 共享步骤编排器（DESIGN.md 5.18、7.4、R1）：供部署模板与组件模板共用；按后端已注册步骤类型渲染结构化属性表单，禁止原始 JSON。
 // 本环境暂不满足条件的步骤类型（没有在线执行节点、没有已登记脚本、没有容器集群）照样可以加：
 // 模板先于节点上线编排是常态。步骤卡片和属性面板标出缺的条件和“去配置”，部署时由预检和执行器拦下。
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -418,7 +418,7 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
               </Notice>}
               <Row gutter={[24, 16]}>
                 <Col xs={24} lg={12}><Field label={S.retryCount} data-field="policy.retryCount">
-                  <InputNumber
+                  <InputNumber controls={false}
                     disabled={locked || singleAttempt}
                     min={0}
                     max={10}
@@ -427,7 +427,7 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
                   />
                 </Field></Col>
                 <Col xs={24} lg={12}><Field label={S.retryInterval}>
-                  <InputNumber
+                  <InputNumber controls={false}
                     disabled={locked || singleAttempt}
                     min={1}
                     max={300}
@@ -436,7 +436,7 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
                   />
                 </Field></Col>
                 <Col xs={24} lg={12}><Field label={S.timeout} data-field="policy.timeoutSeconds">
-                  <InputNumber
+                  <InputNumber controls={false}
                     disabled={locked}
                     aria-label={S.timeout}
                     min={hostActive ? undefined : 10}

@@ -1,4 +1,4 @@
-// 状态显示（DESIGN.md 5.10）：表格和列表里用状态点（组件库 Badge），对象标题旁、确认框里用状态标签（组件库 Tag）。
+// 状态显示（DESIGN.md 5.11）：表格和列表里用状态点（组件库 Badge），对象标题旁、确认框里用状态标签（组件库 Tag）。
 // 文字一律要有；颜色和文案来自状态字典（lib/status），页面不写颜色。分类（没有好坏之分）直接用组件库 Tag。
 import type { ReactNode } from "react";
 import { Badge, Tag } from "antd";

@@ -1,4 +1,4 @@
-// 信息展示（DESIGN.md 5.6）：描述列表、统计卡、辅助说明、阶段条、分段进度条。
+// 信息展示（DESIGN.md 5.10）：描述列表、统计卡、辅助说明、阶段条、分段进度条。
 // 描述列表是组件库 Descriptions 的统一配置（标签在上、空值“—”、按宽度 4/3/2/1 列）；统计卡是 Card 加 Statistic。
 import type { ReactNode } from "react";
 import { Link } from "react-router";

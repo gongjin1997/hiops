@@ -1,4 +1,4 @@
-// 数据表格（DESIGN.md 5.3）：工具栏、表格、表脚（合计与分页）、批量操作和四种状态。业务页面只给列、数据和工具栏。
+// 数据表格（DESIGN.md 5.6）：工具栏、表格、表脚（合计与分页）、批量操作和四种状态。业务页面只给列、数据和工具栏。
 // 列表页的表格独占一张填满的卡片；表格区在卡片里滚动，表头吸顶，表脚贴着卡片底边。
 // 写了 id 的表格在工具栏右侧有“行高”和“列设置”，偏好按 id 存在本机。
 import { useEffect, useMemo, useRef, useState, type Key, type ReactNode } from "react";
@@ -11,7 +11,7 @@ import { useElementSize } from "@/lib/compat/useElementWidth";
 import { isApiError } from "@/lib/request/errors";
 import { EmptyState, ErrorState, ForbiddenState, NoMatchState } from "../feedback/States";
 import { Panel, type PanelProps } from "../layout/Panel";
-import { Toolbar, type ToolbarProps } from "../toolbar/Toolbar";
+import { Toolbar, type BatchAction, type ToolbarBatch, type ToolbarProps } from "../toolbar/Toolbar";
 import { isActionColumn, resolveColumns, totalWidth, type Column } from "./columns";
 import { useTablePrefs, type Density } from "./prefs";
 import { ColumnMenu, DensityMenu } from "./TableSettings";
@@ -27,13 +27,7 @@ export interface QueryLike {
 /** 表格数据已经由上层查询读好（详情里的子表）时传这个：不显示加载、刷新和重试。 */
 export const LOADED: QueryLike = { isLoading: false, isFetching: false, error: null, refetch: () => undefined };
 
-export interface BatchAction {
-  key: string;
-  label: ReactNode;
-  onClick: () => void;
-  danger?: boolean;
-  disabled?: boolean;
-}
+export type { BatchAction };
 
 export interface DataTableProps<T> {
   /** 表格偏好（显示的列、列顺序、行高）按 id 存在本机，写了 id 才有“行高”和“列设置”。
@@ -215,10 +209,23 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
     </>
   ) : null;
 
-  // 选中行时批量操作条出现在工具栏下面，搜索、筛选和刷新仍然可用
-  const head: ReactNode = toolbar || settings ? (
+  // 勾选了行时，工具栏左边的搜索和筛选换成批量操作，右边的刷新和表格设置保留：这一行高度不变，表格不跳动
+  const batch: ToolbarBatch | undefined = selection && selected.length > 0
+    ? {
+        count: selected.length,
+        unit: selection.unit,
+        actions: selection.actions,
+        onClear: () => {
+          // 按钮随批量操作一起消失：先把焦点交给表头的全选框，再清空，焦点不会落到页面上
+          wrapRef.current?.querySelector<HTMLInputElement>('thead input[type="checkbox"]')?.focus();
+          selection.onChange([]);
+        },
+      }
+    : undefined;
+  const head: ReactNode = toolbar || settings || batch ? (
     <Toolbar
       {...toolbar}
+      batch={batch}
       tools={(toolbar?.tools || settings) && (
         <>
           {toolbar?.tools}
@@ -227,9 +234,6 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
       )}
     />
   ) : null;
-  const batch = selection && selected.length > 0
-    ? <BatchBar count={selected.length} unit={selection.unit} actions={selection.actions} onClear={() => selection.onChange([])} />
-    : null;
 
   const pageCount = total ? Math.ceil(total / pageSize) : 0;
   const foot = noFoot ? null : (
@@ -266,7 +270,6 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   const frame = (
     <div className={cx(s.frame, inset ? s.inset : s.fill)}>
       {head}
-      {batch}
       {notice && <div className={s.notice}>{notice}</div>}
       <div ref={wrapRef} className={cx(s.wrap, inset ? "hi-table-inset" : "hi-table-card")}>
         {tableNode}
@@ -279,25 +282,5 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
     <Panel {...panel} padding="none">
       {frame}
     </Panel>
-  );
-}
-
-/** 批量操作：勾选后顶替工具栏这一行——左边“已选 N 条”和“取消选择”，右边是批量操作按钮，危险的在最后。 */
-function BatchBar({ count, unit, actions, onClear }: { count: number; unit?: string; actions: BatchAction[]; onClear: () => void }) {
-  const ordered = [...actions.filter((a) => !a.danger), ...actions.filter((a) => a.danger)];
-  return (
-    <Flex align="center" gap={8} wrap className={s.batch} role="region" aria-live="polite" aria-label={msg.common.selectedAnnounce(formatNumber(count), unit)}>
-      <Typography.Text>
-        {msg.common.selectedPrefix} <Typography.Text strong className="hi-num">{formatNumber(count)}</Typography.Text> {unit ?? msg.common.defaultUnit}
-      </Typography.Text>
-      <Button type="link" size="small" onClick={onClear}>{msg.common.clearSelection}</Button>
-      <Flex align="center" gap={8} wrap className={s.batchActions}>
-        {ordered.map((a) => (
-          <Button key={a.key} danger={a.danger} disabled={a.disabled} onClick={a.onClick}>
-            {a.label}
-          </Button>
-        ))}
-      </Flex>
-    </Flex>
   );
 }

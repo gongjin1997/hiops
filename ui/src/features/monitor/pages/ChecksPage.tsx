@@ -1,4 +1,4 @@
-// 服务检查（DESIGN.md 7.16，P1）：周期性 HTTP/TCP/进程/脚本检查列表、720 抽屉结构化表单（R1 无 JSON）、试运行与运行记录。
+// 服务检查（docs/design/页面设计.md 7.16，P1）：周期性 HTTP/TCP/进程/脚本检查列表、720 抽屉结构化表单（R1 无 JSON）、试运行与运行记录。
 import { useMemo, useState } from "react";
 import { useLocation } from "react-router";
 import { App, Button, Form, Input, InputNumber, Select, Tag, Row, Col } from "antd";
@@ -210,11 +210,11 @@ function CheckDrawer({ env, item, onClose }: { env: string; item?: CheckDefiniti
               </Form.Item></Col>
               <Col xs={24} lg={12}><Form.Item name="expectStatusMin" label={C.form.expectMin} validateTrigger="onBlur"
                 rules={[{ type: "integer", min: 0, max: 599, message: L.httpRange }]}>
-                <InputNumber changeOnBlur={false} style={{ width: "100%" }} />
+                <InputNumber controls={false} changeOnBlur={false} style={{ width: "100%" }} />
               </Form.Item></Col>
               <Col xs={24} lg={12}><Form.Item name="expectStatusMax" label={C.form.expectMax} validateTrigger="onBlur"
                 rules={[{ type: "integer", min: 0, max: 599, message: L.httpRange }]}>
-                <InputNumber changeOnBlur={false} style={{ width: "100%" }} />
+                <InputNumber controls={false} changeOnBlur={false} style={{ width: "100%" }} />
               </Form.Item></Col>
             </Row>
             <Form.Item name="expectBodyContains" label={C.form.expectBody}>
@@ -230,7 +230,7 @@ function CheckDrawer({ env, item, onClose }: { env: string; item?: CheckDefiniti
             </Form.Item></Col>
             <Col xs={24} lg={12}><Form.Item name="port" label={C.form.port} validateTrigger="onBlur"
               rules={[{ required: !pendingConfig, type: "integer", min: pendingConfig ? 0 : 1, max: 65535, message: L.fields.port }]}>
-              <InputNumber changeOnBlur={false} style={{ width: "100%" }} />
+              <InputNumber controls={false} changeOnBlur={false} style={{ width: "100%" }} />
             </Form.Item></Col>
           </Row>
         )}
@@ -245,7 +245,7 @@ function CheckDrawer({ env, item, onClose }: { env: string; item?: CheckDefiniti
             </Form.Item></Col>
             <Col xs={24} lg={8}><Form.Item name="minInstances" label={C.form.minInstances} validateTrigger="onBlur"
               rules={[{ type: "integer", min: 0, max: 1000, message: L.fields.minInstances }]}>
-              <InputNumber changeOnBlur={false} style={{ width: "100%" }} />
+              <InputNumber controls={false} changeOnBlur={false} style={{ width: "100%" }} />
             </Form.Item></Col>
           </Row>
         )}
@@ -264,27 +264,27 @@ function CheckDrawer({ env, item, onClose }: { env: string; item?: CheckDefiniti
         <Row gutter={[24, 16]}>
           <Col xs={24} lg={8}><Form.Item name="periodSeconds" label={C.form.periodSeconds} validateTrigger="onBlur"
             rules={[{ type: "integer", min: 0, max: 86400, message: L.fields.periodSeconds }]}>
-            <InputNumber changeOnBlur={false} style={{ width: "100%" }} />
+            <InputNumber controls={false} changeOnBlur={false} style={{ width: "100%" }} />
           </Form.Item></Col>
           <Col xs={24} lg={8}><Form.Item name="timeoutSeconds" label={C.form.timeoutSeconds} validateTrigger="onBlur"
             rules={[{ type: "integer", min: 0, max: 120, message: L.fields.timeoutSeconds }]}>
-            <InputNumber changeOnBlur={false} style={{ width: "100%" }} />
+            <InputNumber controls={false} changeOnBlur={false} style={{ width: "100%" }} />
           </Form.Item></Col>
           <Col xs={24} lg={8}><Form.Item name="alertAfterFailures" label={C.form.alertAfterFailures} validateTrigger="onBlur"
             rules={[{ type: "integer", min: 0, max: 100, message: L.fields.alertAfterFailures }]}>
-            <InputNumber changeOnBlur={false} style={{ width: "100%" }} />
+            <InputNumber controls={false} changeOnBlur={false} style={{ width: "100%" }} />
           </Form.Item></Col>
           <Col xs={24} lg={8}><Form.Item name="attempts" label={C.form.attempts} validateTrigger="onBlur"
             rules={[{ type: "integer", min: 0, max: 20, message: L.fields.attempts }]}>
-            <InputNumber changeOnBlur={false} style={{ width: "100%" }} />
+            <InputNumber controls={false} changeOnBlur={false} style={{ width: "100%" }} />
           </Form.Item></Col>
           <Col xs={24} lg={8}><Form.Item name="intervalSeconds" label={C.form.intervalSeconds} validateTrigger="onBlur"
             rules={[{ type: "integer", min: 0, max: 300, message: L.fields.intervalSeconds }]}>
-            <InputNumber changeOnBlur={false} style={{ width: "100%" }} />
+            <InputNumber controls={false} changeOnBlur={false} style={{ width: "100%" }} />
           </Form.Item></Col>
           <Col xs={24} lg={8}><Form.Item name="passThresholdPercent" label={C.form.passThreshold} validateTrigger="onBlur"
             rules={[{ type: "integer", min: 0, max: 100, message: L.fields.passThresholdPercent }]}>
-            <InputNumber changeOnBlur={false} style={{ width: "100%" }} />
+            <InputNumber controls={false} changeOnBlur={false} style={{ width: "100%" }} />
           </Form.Item></Col>
         </Row>
       </Form>

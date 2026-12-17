@@ -46,7 +46,7 @@ type SaltSettingsInput struct {
 }
 
 // RuntimeSettingsView describes platform runtime settings maintained in system_settings
-// (系统管理 › 集成配置 › 运行与保留, DESIGN.md 7.10).
+// (系统管理 › 集成配置 › 运行与保留, docs/design/页面设计.md 7.10).
 type RuntimeSettingsView struct {
 	ExternalURL            string     `json:"externalUrl"`
 	ParameterArchiveMonths int        `json:"parameterArchiveMonths"`

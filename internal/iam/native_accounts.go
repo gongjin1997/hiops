@@ -63,7 +63,7 @@ type accountUpdate struct {
 	Enabled *bool   `json:"enabled"`
 }
 
-// accountCredential is returned once when a temporary password is issued (DESIGN.md 5.32、7.17).
+// accountCredential is returned once when a temporary password is issued (DESIGN.md 5.21、7.17).
 type accountCredential struct {
 	Account           nativeAccount `json:"account"`
 	TemporaryPassword string        `json:"temporaryPassword"`
@@ -155,7 +155,7 @@ func AccountEvent(ctx context.Context, tx *sql.Tx, actor, subject, action string
 }
 
 // createNativeAccount creates a local user with a platform-generated temporary password
-// (shown once, valid 24 hours, must be changed at first login; DESIGN.md 7.17, 决策 D22).
+// (shown once, valid 24 hours, must be changed at first login; docs/design/页面设计.md 7.17, 决策 D22).
 func (s *Service) createNativeAccount(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.AccountAdmin(w, r)
 	if !ok {
@@ -526,7 +526,7 @@ func (s *Service) checkTemporaryPassword(ctx context.Context, userID string) err
 	return nil
 }
 
-// accountListView is the user-management row (DESIGN.md 7.17): the base account plus
+// accountListView is the user-management row (docs/design/页面设计.md 7.17): the base account plus
 // the states the list shows — 须改密（临时密码未改或密码已过期）、已锁定、已停用.
 type accountListView struct {
 	nativeAccount

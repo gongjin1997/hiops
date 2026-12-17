@@ -1,4 +1,4 @@
-/* 数据显示（DESIGN.md 4.5）：等宽数字、等宽文本、路径换行 */
+/* 数据显示（DESIGN.md 4.7）：等宽数字、等宽文本、路径换行 */
 .mono { font-family: var(--hi-font-family-code); font-size: var(--hi-font-size-label); }
 .path { font-family: var(--hi-font-family-code); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); overflow-wrap: anywhere; }
 .num { font-variant-numeric: tabular-nums; white-space: nowrap; }

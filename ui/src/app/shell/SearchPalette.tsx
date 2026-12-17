@@ -1,4 +1,4 @@
-// 搜索面板（DESIGN.md 5.31、2.10 第 5 条）：按名称和别名（含重构前的菜单名）匹配页面；空输入显示最近访问和常用页面。
+// 搜索面板（DESIGN.md 5.20、2.10 第 5 条）：按名称和别名（含重构前的菜单名）匹配页面；空输入显示最近访问和常用页面。
 import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { Modal, Typography } from "antd";

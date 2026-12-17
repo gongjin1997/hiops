@@ -1,4 +1,4 @@
-// 动态分组（DESIGN.md 7.10，P1）：按规则自动圈定主机并实时预览命中前 20 台。
+// 动态分组（docs/design/页面设计.md 7.10，P1）：按规则自动圈定主机并实时预览命中前 20 台。
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { Button, Flex, Form, Input, Select, Tag, Typography } from "antd";

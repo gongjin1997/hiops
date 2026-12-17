@@ -1,4 +1,4 @@
-/* 步骤树（DESIGN.md 5.13）：节点画状态，当前位置画在整行上。一条 1px border-strong 竖线穿过所有节点。 */
+/* 步骤树（DESIGN.md 5.17）：节点画状态，当前位置画在整行上。一条 1px border-strong 竖线穿过所有节点。 */
 .tree { padding: var(--hi-space-8) 0; overflow-y: auto; min-height: 0; flex: 1 1 0; }
 .row { position: relative; display: flex; align-items: center; gap: var(--hi-space-8); height: 36px; margin: 0 var(--hi-space-8); padding: 0 var(--hi-space-8) 0 36px;
   border-radius: var(--hi-radius); color: var(--hi-color-text); cursor: pointer; text-decoration: none; }

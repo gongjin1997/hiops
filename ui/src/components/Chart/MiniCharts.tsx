@@ -1,4 +1,4 @@
-// 卡片里的小图（DESIGN.md 5.30 第 9、11 条）：不画坐标轴，但要有 aria-label 和一句文字汇总。
+// 卡片里的小图（DESIGN.md 5.19 第 9、11 条）：不画坐标轴，但要有 aria-label 和一句文字汇总。
 import { cssVar } from "@/design/tokens";
 import s from "./chart.module.css";
 

@@ -1,4 +1,4 @@
-// 配置项表单（DESIGN.md 5.7、7.10、8.6）。每个环境、主体和对象有独立的草稿与提交生命周期。
+// 配置项表单（DESIGN.md 5.4、7.10、8.6）。每个环境、主体和对象有独立的草稿与提交生命周期。
 import { useState, type KeyboardEvent } from "react";
 import { useNavigate, useParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -194,7 +194,6 @@ function ItemForm({ env, id, scope, initial, canRead, version }: Context & { ini
       <Form
         form={form}
         layout="vertical"
-        style={{ maxWidth: "calc(var(--hi-space-48) * 13 + var(--hi-space-16))" }}
         initialValues={original ?? { key: "", value: "", description: "", sensitive: false, secretValue: "" }}
         disabled={disabled}
         onFinish={save.submit}

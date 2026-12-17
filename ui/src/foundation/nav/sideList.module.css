@@ -1,4 +1,4 @@
-/* 侧栏列表（DESIGN.md 5.12）：左栏 272 宽；头部、项、底部按钮左右都对齐 16 的边 */
+/* 侧栏列表（DESIGN.md 5.9）：左栏 272 宽；头部、项、底部按钮左右都对齐 16 的边 */
 .root { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .head { flex: none; display: flex; flex-direction: column; gap: var(--hi-space-12); padding: var(--hi-space-16) var(--hi-space-16) var(--hi-space-8); }
 .scroll { flex: 1 1 0; min-height: 0; overflow: auto; padding: var(--hi-space-4) var(--hi-space-16) var(--hi-space-16); }

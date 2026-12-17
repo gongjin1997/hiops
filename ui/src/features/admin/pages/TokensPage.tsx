@@ -1,4 +1,4 @@
-// 访问令牌管理（DESIGN.md 7.17，P1）：平台视角查看并吊销全部访问令牌，展示用户姓名而非原始 ID。
+// 访问令牌管理（docs/design/页面设计.md 7.17，P1）：平台视角查看并吊销全部访问令牌，展示用户姓名而非原始 ID。
 import { useMemo } from "react";
 import { Link } from "react-router";
 import { Button } from "antd";

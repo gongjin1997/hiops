@@ -1,4 +1,4 @@
-// 配置项详情（DESIGN.md 7.10，P3）：左栏对象面板，右栏当前内容与修订历史，可与当前内容对比。
+// 配置项详情（docs/design/页面设计.md 7.10，P3）：左栏对象面板，右栏当前内容与修订历史，可与当前内容对比。
 // 加密内容默认只显示“已设置”；有 config.item:reveal 的人可以“显示明文”，服务端记审计，明文不缓存、离开即清除。
 import { useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router";

@@ -92,7 +92,7 @@ export function ConfigUpdateFields({ env, step, state, params, readOnly, issues,
               <Hint>{state.busy ? M.busy : M.protected}</Hint>}
           </Field></div>
           <div data-field={path + ".revision"}><Field label={M.revision} error={rowError("revision")}>
-            <InputNumber aria-label={number + " " + M.revision} disabled={blocked || !verified} min={0}
+            <InputNumber controls={false} aria-label={number + " " + M.revision} disabled={blocked || !verified} min={0}
               precision={0} max={Number.MAX_SAFE_INTEGER} value={row.revision ?? null}
               onChange={revision => patch({ revision: revision ?? undefined })} />
           </Field></div>

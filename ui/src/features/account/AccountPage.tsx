@@ -1,4 +1,4 @@
-// 个人账号（DESIGN.md 7.10 个人账号，P3）：左栏对象面板（姓名、登录名、平台角色）和分区导航；
+// 个人账号（docs/design/页面设计.md 7.10 个人账号，P3）：左栏对象面板（姓名、登录名、平台角色）和分区导航；
 // 分区：基本资料；安全（修改密码，双因素认证的开启与恢复码，5.32 只显示一次）；登录设备（退出其他全部设备是 L2）；
 // 访问令牌（名称、有效期、最后使用；新建后只显示一次；吊销 L2；令牌继承本人权限，不单独选范围）。
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -354,7 +354,7 @@ function CreateTokenModal({ onClose }: { onClose: () => void }) {
           <Input maxLength={150} autoFocus />
         </Form.Item>
         <Form.Item name="days" label={T.tokenExpiry} extra={T.tokenExpiryHelp} rules={[{ required: true }]}>
-          <InputNumber min={1} max={365} precision={0} suffix={T.dayUnit} />
+          <InputNumber controls={false} min={1} max={365} precision={0} suffix={T.dayUnit} />
         </Form.Item>
       </Form>
       <Notice type="info">{T.tokenInherit}</Notice>

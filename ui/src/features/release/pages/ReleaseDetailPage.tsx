@@ -1,4 +1,4 @@
-// 发布详情（DESIGN.md 7.12，P7）：展示目标节点进度与不确定回执提示、实时事件日志，支持终止、重试与回滚。
+// 发布详情（docs/design/页面设计.md 7.12，P7）：展示目标节点进度与不确定回执提示、实时事件日志，支持终止、重试与回滚。
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { Button, Select, Skeleton, Tag, Flex } from "antd";

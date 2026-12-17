@@ -1,4 +1,4 @@
-// 对比（DESIGN.md 5.28）：宽度 ≥ 1200 时左右对比，更窄时上下对比；新增行成功浅底，删除行错误浅底；默认折叠没有变化的段落。
+// 对比（DESIGN.md 5.16）：宽度 ≥ 1200 时左右对比，更窄时上下对比；新增行成功浅底，删除行错误浅底；默认折叠没有变化的段落。
 import { useEffect, useRef } from "react";
 import { EditorState } from "@codemirror/state";
 import { EditorView, lineNumbers } from "@codemirror/view";

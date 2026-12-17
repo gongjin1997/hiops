@@ -1,4 +1,4 @@
-// 分区导航（DESIGN.md 5.2）：一个对象的分区超过 6 个、或需要分组时，用主从卡片左栏的竖排导航（组件库 Menu）。
+// 分区导航（DESIGN.md 5.9）：一个对象的分区超过 6 个、或需要分组时，用主从卡片左栏的竖排导航（组件库 Menu）。
 // 选中的分区写进地址路径；项右侧可带计数和状态点（状态点的文字给读屏和悬停提示）。
 import type { ReactNode } from "react";
 import { Link } from "react-router";

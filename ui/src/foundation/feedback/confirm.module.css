@@ -1,4 +1,4 @@
-/* 确认框（DESIGN.md 5.11）：标题前是 40px 的状态色图标圆；正文与标题文字左对齐（缩进 56） */
+/* 确认框（DESIGN.md 5.14）：标题前是 40px 的状态色图标圆；正文与标题文字左对齐（缩进 56） */
 .icon { display: inline-grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: 50%;
   background: var(--hi-color-error-bg); color: var(--hi-color-error); }
 .warn { background: var(--hi-color-warning-bg); color: var(--hi-color-warning-icon); }

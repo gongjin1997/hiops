@@ -1,4 +1,4 @@
-// 操作日志（DESIGN.md 7.10，P1）：全平台的系统操作日志、登录与账号事件；敏感字段已脱敏；游标翻页；只对平台管理员显示。
+// 操作日志（docs/design/页面设计.md 7.10，P1）：全平台的系统操作日志、登录与账号事件；敏感字段已脱敏；游标翻页；只对平台管理员显示。
 import { useMemo, useState } from "react";
 import { msg } from "@/i18n";
 import { CodeViewer } from "@/components/Code/Code";

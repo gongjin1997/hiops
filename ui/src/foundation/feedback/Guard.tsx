@@ -1,4 +1,4 @@
-// 页面级的权限守卫与“页面不存在”（DESIGN.md 9.3 第 3 条、5.27、8.7）。
+// 页面级的权限守卫与“页面不存在”（DESIGN.md 9.3 第 3 条、5.13、8.7）。
 // 进入页面需要页面声明的任一权限项；没有时显示无权限状态。隐藏按钮只为界面整洁，安全由服务端保证。
 import type { ReactNode } from "react";
 import { useNavigate } from "react-router";

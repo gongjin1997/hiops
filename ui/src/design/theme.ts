@@ -142,7 +142,7 @@ export const theme: ThemeConfig = {
       rowSelectedBg: t["color-fill-selected"],
       rowSelectedHoverBg: t["color-fill-3"],
       // 三档行高（含 1px 行线，正文行高 22）：宽松 52 =（52 - 22 - 1）/ 2 = 14.5；标准 44 → 10.5；紧凑 36 → 6.5。
-      // 数据表格按用户选的行高传 size：large / middle / small（DESIGN.md 5.3）
+      // 数据表格按用户选的行高传 size：large / middle / small（DESIGN.md 5.6）
       cellPaddingInline: 12,
       cellPaddingBlock: 14.5,
       cellPaddingInlineMD: 12,
@@ -154,7 +154,7 @@ export const theme: ThemeConfig = {
       bodySortBg: "transparent",
       fixedHeaderSortActiveBg: t["color-bg-container"],
     },
-    // 卡片（DESIGN.md 3.2）：头高 56、标题 16/600，内边距 24；卡片头的页签与头同高
+    // 卡片（DESIGN.md 3.4）：头高 56、标题 16/600，内边距 24；卡片头的页签与头同高
     Card: {
       headerHeight: 56,
       headerFontSize: px(t["font-size-lg"]),

@@ -1,4 +1,4 @@
-// 对象选择器（DESIGN.md 5.5）：要看多列信息才能选、或一次选很多个（主机、节点、成员、组件）时，
+// 对象选择器（DESIGN.md 5.3）：要看多列信息才能选、或一次选很多个（主机、节点、成员、组件）时，
 // 字段显示已选的摘要，点“选择”在抽屉里用数据表格挑（搜索、筛选、分页、勾选），确定后带回。
 import { useState, type Key, type ReactNode } from "react";
 import { Button, Drawer, Flex, Tag, Typography } from "antd";

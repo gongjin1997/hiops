@@ -1,4 +1,4 @@
-// 数据显示格式（DESIGN.md 4.5）：时间、时长、字节、路径、等宽文本、可复制的 ID、人。全部用组件库 Typography 渲染。
+// 数据显示格式（DESIGN.md 4.7）：时间、时长、字节、路径、等宽文本、可复制的 ID、人。全部用组件库 Typography 渲染。
 import type { ReactNode } from "react";
 import { Tooltip, Typography } from "antd";
 import { msg } from "@/i18n";

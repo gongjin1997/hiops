@@ -1,4 +1,4 @@
-/* 蜂窝图（DESIGN.md 5.36） */
+/* 蜂窝图（DESIGN.md 5.19） */
 .wrap { position: relative; display: flex; flex-direction: column; gap: var(--hi-space-16); outline: none; }
 .cols2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--hi-space-24) 40px; align-items: start; }
 .groupHead { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--hi-space-8); margin-bottom: 6px; font-size: var(--hi-font-size-sm);

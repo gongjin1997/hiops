@@ -1,4 +1,4 @@
-// 基础数据（DESIGN.md 7.10，P1）：企业 › 区域 › 安全域的树形表格，是这三级数据的唯一来源，主机和区域规则直接引用。
+// 基础数据（docs/design/页面设计.md 7.10，P1）：企业 › 区域 › 安全域的树形表格，是这三级数据的唯一来源，主机和区域规则直接引用。
 // 行操作：新增子数据、复制、编辑、删除（有子节点时不能删，旁边说明子节点数）。
 import { useEffect, useMemo, useState } from "react";
 import { Button, Form, Input, Select, Tag } from "antd";

@@ -1,4 +1,4 @@
-// 配置文件（DESIGN.md 7.10，P2、P3）：左栏顶部切换“配置文件”“容器清单”。
+// 配置文件（docs/design/页面设计.md 7.10，P2、P3）：左栏顶部切换“配置文件”“容器清单”。
 // 配置文件按部署目标分组，右栏是选中文件的内容和修订：第一次保存是 V1，内容变化生成下一修订；保存前显示“当前修改差异”；可以选回旧修订（另存为新修订）。
 // 容器清单按服务列出（sections/ContainerManifestsPane.tsx）。
 // 地址：config/files、config/files/{id}（查看旧修订用 ?rev=）；config/files/manifests、config/files/manifests/{服务}。

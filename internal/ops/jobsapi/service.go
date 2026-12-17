@@ -1,6 +1,6 @@
 // Package jobsapi implements canonical /api/v1 Ops Jobs endpoints (file dispatch,
 // file collection, command execution, and execution accounts) routed through the
-// P5-15 unified Execution Kernel (P5-09 / 方案 6.7 / DESIGN.md 7.10).
+// P5-15 unified Execution Kernel (P5-09 / 方案 6.7 / docs/design/页面设计.md 7.10).
 package jobsapi
 
 import (

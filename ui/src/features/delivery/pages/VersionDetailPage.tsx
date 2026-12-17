@@ -1,4 +1,4 @@
-// 产品版本详情（DESIGN.md 7.10，P3）：左栏只读版本摘要，右栏按页签查看服务与依赖、参数定义、脚本登记、制品与版本差异。
+// 产品版本详情（docs/design/页面设计.md 7.10，P3）：左栏只读版本摘要，右栏按页签查看服务与依赖、参数定义、脚本登记、制品与版本差异。
 import { useState } from "react";
 import { useParams } from "react-router";
 import { Select, Skeleton, Tag, Flex } from "antd";

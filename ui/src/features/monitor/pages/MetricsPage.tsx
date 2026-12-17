@@ -1,4 +1,4 @@
-// 运行指标（DESIGN.md 7.16，P8）：关键指标卡 + 接口调用量与近 14 天趋势图（可切数据表）+ 路由统计与现网版本分布。
+// 运行指标（docs/design/页面设计.md 7.16，P8）：关键指标卡 + 接口调用量与近 14 天趋势图（可切数据表）+ 路由统计与现网版本分布。
 import { lazy, Suspense, useMemo, useState } from "react";
 import { Segmented, Skeleton, Tag } from "antd";
 import { msg } from "@/i18n";

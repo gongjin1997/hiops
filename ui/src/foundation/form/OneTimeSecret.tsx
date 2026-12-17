@@ -1,4 +1,4 @@
-// 一次性凭证（DESIGN.md 5.4）：主机接入凭证、节点密钥、临时密码、配置读取密钥只在签发的那一次显示。
+// 一次性凭证（DESIGN.md 5.21）：主机接入凭证、节点密钥、临时密码、配置读取密钥只在签发的那一次显示。
 // 不写进地址、localStorage、日志和错误上报；切换环境或离开页面时随组件卸载清除。
 import { useEffect, useState, type ReactNode } from "react";
 import { App, Flex, Input, Typography } from "antd";

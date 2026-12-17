@@ -1,4 +1,4 @@
-// 集成配置 · 对象存储、镜像仓库与交付存储分区（DESIGN.md 7.10、R1）。
+// 集成配置 · 对象存储、镜像仓库与交付存储分区（docs/design/页面设计.md 7.10、R1）。
 import { useEffect, useState } from "react";
 import { Button, Collapse, Form, Input, InputNumber, Select, Switch } from "antd";
 import { msg } from "@/i18n";
@@ -436,7 +436,7 @@ export function IntegrationsDeliverySection() {
             <Input />
           </Form.Item>
           <Form.Item name="importDayCount" label={I.delivery.importDayCount}>
-            <InputNumber min={0} max={3650} style={{ width: "100%" }} />
+            <InputNumber controls={false} min={0} max={3650} style={{ width: "100%" }} />
           </Form.Item>
           {canWrite && (
             <FormActions>

@@ -40,7 +40,7 @@ export interface AccountState {
   tempPasswordExpiresAt?: string;
 }
 
-/** 显示用的账号状态（DESIGN.md 7.17）：锁定期内为“已锁定”，否则就是账号状态（正常、待设密码、已停用）。 */
+/** 显示用的账号状态（docs/design/页面设计.md 7.17）：锁定期内为“已锁定”，否则就是账号状态（正常、待设密码、已停用）。 */
 export function accountDisplayStatus(a: AccountState, nowMs = Date.now()): string {
   return a.status !== "disabled" && !!a.lockedUntil && Date.parse(a.lockedUntil) > nowMs ? "locked" : a.status;
 }
@@ -106,7 +106,7 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GiB`;
 }
 
-/** 常用 IANA 维护时区选项（DESIGN.md 7.10）。 */
+/** 常用 IANA 维护时区选项（docs/design/页面设计.md 7.10）。 */
 export const TIMEZONE_OPTIONS = [
   "Asia/Shanghai",
   "Asia/Hong_Kong",

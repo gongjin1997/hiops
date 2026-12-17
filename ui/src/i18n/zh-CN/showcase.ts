@@ -1,4 +1,4 @@
-// 组件总览页（DESIGN.md 10.1 第 1 步、18 号设计稿）的示例文字。
+// 组件总览页（DESIGN.md 10.3、18 号设计稿）的示例文字。
 export const showcase = {
   colors: "颜色",
   neutral: "暖色中性：画布、卡片、填充、边线",
@@ -119,6 +119,24 @@ export const showcase = {
     version: { v1: "目标版本", v2: "上一版本", v3: "其他版本", idle: "未登记" },
   } as Record<string, Record<string, string>>,
   hexGroup: "核心交易",
+  table: "数据表格",
+  tableNote: "勾选行后工具栏左边换成批量操作，刷新、行高和列设置留在右端；行高和列设置按表格记在本机；“系统”列默认隐藏，可在列设置里打开",
+  tableSearch: "搜索主机名",
+  tableAdd: "接入主机",
+  tableUnit: "台",
+  tableCols: { name: "主机名", ip: "地址", status: "状态", owner: "负责人", os: "系统", ops: "操作" },
+  tableRows: [
+    { id: "h1", name: "hd-prod-app-07", ip: "10.32.4.17", tone: "success", status: "正常", owner: "李工", os: "CentOS 7.9" },
+    { id: "h2", name: "hd-prod-app-08", ip: "10.32.4.18", tone: "success", status: "正常", owner: "李工", os: "CentOS 7.9" },
+    { id: "h3", name: "hd-prod-db-01", ip: "10.32.6.11", tone: "warning", status: "告警", owner: "王工", os: "Rocky Linux 8.8" },
+    { id: "h4", name: "hd-prod-mq-02", ip: "10.32.6.22", tone: "error", status: "失联", owner: "张工", os: "Ubuntu 22.04" },
+    { id: "h5", name: "hd-prod-gw-01", ip: "10.32.2.5", tone: "neutral", status: "未接入", owner: "王工", os: "CentOS 7.9" },
+  ] as { id: string; name: string; ip: string; tone: "neutral" | "processing" | "success" | "warning" | "error"; status: string; owner: string; os: string }[],
+  tableView: "查看",
+  tableExec: "执行命令",
+  tableRemove: "移出分组",
+  tableOffline: "主机失联，无法执行",
+  tableDone: (n: number, action: string) => `示例：对 ${n} 台主机${action}`,
   chartPalette: "图表配色：8 个分类色按固定顺序取用，不循环",
   sparkLabel: "近 14 天在线节点数走势",
   sqlSample: "-- 初始化订单表\nCREATE TABLE IF NOT EXISTS orders (\n  id bigint PRIMARY KEY,\n  status text NOT NULL DEFAULT 'new'\n);",

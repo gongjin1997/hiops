@@ -1,4 +1,4 @@
-// 确认（DESIGN.md 5.21、8.3）：L2 用确认框写明对象和后果；L3 再加“输入名称以确认”。对生产环境执行时在标题上方显示红色的环境标签。
+// 确认（DESIGN.md 5.14、8.3）：L2 用确认框写明对象和后果；L3 再加“输入名称以确认”。对生产环境执行时在标题上方显示红色的环境标签。
 // 用法：const confirm = useConfirm(); const ok = await confirm({ title, content, okText, danger: true, typeToConfirm, onOk });
 import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from "react";
 import { Button, Flex, Form, Input, Modal } from "antd";

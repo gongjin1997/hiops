@@ -1,4 +1,4 @@
-// 接口详情（DESIGN.md 7.10，P3）：左栏对象面板，右栏四页签“概览”“授权”“监控”“测试”；测试请求用表格式键值输入（R1）。
+// 接口详情（docs/design/页面设计.md 7.10，P3）：左栏对象面板，右栏四页签“概览”“授权”“监控”“测试”；测试请求用表格式键值输入（R1）。
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router";
 import { Button, Form, Input, Select, Switch, Flex, Tag } from "antd";

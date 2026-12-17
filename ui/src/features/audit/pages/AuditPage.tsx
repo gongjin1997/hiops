@@ -1,4 +1,4 @@
-// 环境审计日志（DESIGN.md 7.10、7.16，P1）：环境内全部业务写操作审计，游标翻页、只读、敏感字段服务端脱敏、展示签名校验状态。
+// 环境审计日志（docs/design/页面设计.md 7.10、7.16，P1）：环境内全部业务写操作审计，游标翻页、只读、敏感字段服务端脱敏、展示签名校验状态。
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import { Button, Flex } from "antd";

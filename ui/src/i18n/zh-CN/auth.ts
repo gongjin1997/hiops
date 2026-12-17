@@ -1,4 +1,4 @@
-// 登录与首次改密（DESIGN.md 7.9）。
+// 登录与首次改密（docs/design/页面设计.md 7.9）。
 export const auth = {
   // 纯合成行程，舞台不读取用户、账号或表单。
   stage: {

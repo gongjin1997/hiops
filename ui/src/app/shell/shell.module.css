@@ -1,4 +1,4 @@
-/* 外壳（DESIGN.md 3.1–3.4、3.8）：页头、侧栏和内容区是同一块画布，白色卡片是画布上唯一的白色表面。 */
+/* 外壳（DESIGN.md 3.1–3.4、3.6）：页头、侧栏和内容区是同一块画布，白色卡片是画布上唯一的白色表面。 */
 
 /* ---------- 页头 ---------- */
 .header { position: fixed; inset: 0 0 auto 0; z-index: var(--hi-z-header); height: var(--hi-size-header); display: flex; align-items: center;
@@ -96,7 +96,7 @@
   animation: hi-progress 1.1s var(--hi-motion-ease) infinite; }
 @keyframes hi-progress { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
 
-/* ---------- 响应式（3.8） ---------- */
+/* ---------- 响应式（3.6） ---------- */
 @media (min-width: 992px) and (max-width: 1199px) {
   .account .accountName { display: none; }
 }

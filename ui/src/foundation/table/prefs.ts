@@ -1,4 +1,4 @@
-// 表格的本机偏好（DESIGN.md 5.3）：每张表按 id 存列的显示、顺序和行高。只是界面偏好，不影响查询的数据。
+// 表格的本机偏好（DESIGN.md 5.6）：每张表按 id 存列的显示、顺序和行高。只是界面偏好，不影响查询的数据。
 import { useCallback, useState } from "react";
 import { clearPref, readPref, writePref } from "@/lib/prefs";
 

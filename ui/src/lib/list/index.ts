@@ -1,4 +1,4 @@
-// 列表状态（DESIGN.md 2.8 第 3 条、5.9、5.10）：关键字、筛选、排序、页码写在查询串里，刷新和分享都能还原。
+// 列表状态（DESIGN.md 2.8 第 3 条、5.7、5.8）：关键字、筛选、排序、页码写在查询串里，刷新和分享都能还原。
 // ?q=&status=&sort=-createdAt&page=2&pageSize=20；按时间增长的列表用游标 ?before=。
 import { useCallback, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
@@ -98,7 +98,7 @@ export function useListState(opts: { filterKeys?: string[]; defaultPageSize?: nu
 }
 
 /**
- * 游标翻页（5.10）：按时间持续增长的数据用“上一页、下一页”，不显示总页数。
+ * 游标翻页（5.8）：按时间持续增长的数据用“上一页、下一页”，不显示总页数。
  * 当前游标在地址里（?before=），走过的游标记在内存里，用来回到上一页；从分享的链接打开时“上一页”回到第一页。
  */
 export function useCursorPager(list: ListStateApi, next: string | undefined) {

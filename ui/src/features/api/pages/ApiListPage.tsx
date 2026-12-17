@@ -1,4 +1,4 @@
-// 接口列表（DESIGN.md 7.10，P2）：左栏按上游服务分组，右栏为接口规则表格；新建/编辑用 720 宽抽屉，全表单无 JSON 编辑（R1）。
+// 接口列表（docs/design/页面设计.md 7.10，P2）：左栏按上游服务分组，右栏为接口规则表格；新建/编辑用 720 宽抽屉，全表单无 JSON 编辑（R1）。
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { isApiError } from "@/lib/request/errors";
@@ -465,13 +465,13 @@ function RuleDrawer({ access, rule, onClose, revoke }: {
             {isLimit !== false && (
               <Row gutter={[24, 16]}>
                 <Col xs={24} lg={8}><Form.Item name="perMinute" label={R.form.perMinute} rules={[{ required: true }]}>
-                  <InputNumber min={1} max={6000} style={{ width: "100%" }} />
+                  <InputNumber controls={false} min={1} max={6000} style={{ width: "100%" }} />
                 </Form.Item></Col>
                 <Col xs={24} lg={8}><Form.Item name="perHour" label={R.form.perHour}>
-                  <InputNumber min={0} max={360000} style={{ width: "100%" }} />
+                  <InputNumber controls={false} min={0} max={360000} style={{ width: "100%" }} />
                 </Form.Item></Col>
                 <Col xs={24} lg={8}><Form.Item name="perDay" label={R.form.perDay}>
-                  <InputNumber min={0} max={8640000} style={{ width: "100%" }} />
+                  <InputNumber controls={false} min={0} max={8640000} style={{ width: "100%" }} />
                 </Form.Item></Col>
               </Row>
             )}

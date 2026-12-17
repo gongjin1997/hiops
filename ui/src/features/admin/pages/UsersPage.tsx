@@ -1,4 +1,4 @@
-// 用户管理列表（DESIGN.md 7.17，P1）：仅用户列表，不显示已下线的用户组、服务账号和角色权限（D24）。
+// 用户管理列表（docs/design/页面设计.md 7.17，P1）：仅用户列表，不显示已下线的用户组、服务账号和角色权限（D24）。
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { Button, Form, Input, Modal, Switch, Tag } from "antd";
@@ -67,7 +67,7 @@ export function UsersPage() {
     success: U.sessionsRevoked,
   });
 
-  // 重设密码（DESIGN.md 7.17）：平台生成新的临时密码，只显示一次；原密码立即失效、全部会话退出
+  // 重设密码（docs/design/页面设计.md 7.17）：平台生成新的临时密码，只显示一次；原密码立即失效、全部会话退出
   const resetCred = useAction((a: AdminAccount) => adminApi.resetAccountCredential(a.id), {
     invalidate: [adminKeys.accounts],
     errorToast: false,

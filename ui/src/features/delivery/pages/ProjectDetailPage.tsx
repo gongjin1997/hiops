@@ -1,4 +1,4 @@
-// 交付工程步骤工作台（DESIGN.md 7.3，P4）：左栏对象面板 + 后端驱动步骤树；右栏当前步骤操作与上一步/下一步导航。
+// 交付工程步骤工作台（docs/design/页面设计.md 7.3，P4）：左栏对象面板 + 后端驱动步骤树；右栏当前步骤操作与上一步/下一步导航。
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -388,7 +388,7 @@ function ProjectWorkspace({ env, id, step, item }: { env: string; id: string; st
               label={DT.overallTimeoutLabel}
               extra={DT.overallTimeoutHelp(project.suggestedTimeoutSeconds ?? 3600, formatDuration(project.suggestedTimeoutSeconds ?? 3600))}
             >
-              <InputNumber
+              <InputNumber controls={false}
                 min={60}
                 max={86400}
                 step={300}
@@ -397,13 +397,13 @@ function ProjectWorkspace({ env, id, step, item }: { env: string; id: string; st
               />
             </Form.Item>
             <Form.Item label={DT.batchSizeLabel}>
-              <InputNumber min={1} max={1000} value={startBatchSize} onChange={(v) => setStartBatchSize(typeof v === "number" ? v : undefined)} />
+              <InputNumber controls={false} min={1} max={1000} value={startBatchSize} onChange={(v) => setStartBatchSize(typeof v === "number" ? v : undefined)} />
             </Form.Item>
             <Form.Item label={DT.maxConcurrencyLabel}>
-              <InputNumber min={1} max={1000} value={startMaxConc} onChange={(v) => setStartMaxConc(typeof v === "number" ? v : undefined)} />
+              <InputNumber controls={false} min={1} max={1000} value={startMaxConc} onChange={(v) => setStartMaxConc(typeof v === "number" ? v : undefined)} />
             </Form.Item>
             <Form.Item label={DT.failureToleranceLabel}>
-              <InputNumber min={0} max={100} value={startFailTol} onChange={(v) => setStartFailTol(typeof v === "number" ? v : undefined)} />
+              <InputNumber controls={false} min={0} max={100} value={startFailTol} onChange={(v) => setStartFailTol(typeof v === "number" ? v : undefined)} />
             </Form.Item>
           </Form>
         </Flex>

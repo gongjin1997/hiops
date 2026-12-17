@@ -1,4 +1,4 @@
-/* 数据表格（DESIGN.md 5.3）：工具栏、表格区、表脚自上而下。表格区在卡片里滚动，表头吸顶，表脚贴着卡片底边。
+/* 数据表格（DESIGN.md 5.6）：工具栏、表格区、表脚自上而下。表格区在卡片里滚动，表头吸顶，表脚贴着卡片底边。
    表格本身是组件库 Table，这里不改它的外观，只排它外面的这一列。 */
 .frame { display: flex; flex-direction: column; min-width: 0; }
 /* 列表页、分栏里：填满所在的卡片或栏 */
@@ -18,10 +18,6 @@
 .skeleton { display: block; height: 12px; border-radius: var(--hi-radius-sm); background: var(--hi-color-fill-2); }
 .empty { display: flex; flex-direction: column; justify-content: center; }
 
-/* 批量操作：顶替工具栏那一行，高度相同，浅色底提示“正在批量选择” */
-.batch { flex: none; min-height: 48px; padding: var(--hi-space-8) var(--hi-space-24); background: var(--hi-color-fill-selected); }
-.inset > .batch { padding: var(--hi-space-8) var(--hi-space-16); }
-.batchActions { margin-left: auto; }
 
 /* 名称列：正文色、600，平时不带下划线，悬停时出现下划线 */
 .name { color: var(--hi-color-text); font-weight: 600; }
@@ -37,6 +33,7 @@
 .moreReason { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
 
 /* 列设置 */
+.densityMenu.densityMenu { min-width: 120px; gap: var(--hi-space-8); }
 .columnMenu { width: 264px; }
 .columnMenuHead { padding-bottom: var(--hi-space-8); border-bottom: 1px solid var(--hi-color-split); }
 .columnList { max-height: 360px; overflow: auto; margin: 0; padding: var(--hi-space-4) 0; list-style: none; }

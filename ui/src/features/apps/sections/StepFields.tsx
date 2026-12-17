@@ -266,7 +266,7 @@ export function StepFields({ step, params, addHostParam, ...props }: Props & Hos
           type === "boolean" ? <Checkbox aria-label={label} disabled={locked} checked={val === true}
             onChange={e => write(e.target.checked)} /> :
           type === "integer" && key === "mode" ? <OctalMode value={val} disabled={locked} onChange={write} /> :
-          type === "integer" ? <InputNumber disabled={locked} aria-label={label} precision={0} min={0}
+          type === "integer" ? <InputNumber controls={false} disabled={locked} aria-label={label} precision={0} min={0}
             value={typeof val === "number" ? val : null} onChange={write} /> :
           type === "string" ? <Input aria-label={label} disabled={locked || key === "scriptName"} value={text(val)}
             status={error ? "error" : undefined} onChange={e => write(e.target.value)} /> :

@@ -1,4 +1,4 @@
-// 主机详情（DESIGN.md 7.6、7.13，P3）：左栏对象面板 + 7 分区导航（概览、执行通道、软件与服务、进程、执行记录、使用登记、变更历史）。
+// 主机详情（docs/design/页面设计.md 7.6、7.13，P3）：左栏对象面板 + 7 分区导航（概览、执行通道、软件与服务、进程、执行记录、使用登记、变更历史）。
 import { useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { Button, Modal, Skeleton, Tag } from "antd";

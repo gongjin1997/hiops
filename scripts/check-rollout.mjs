@@ -49,7 +49,7 @@ try {
   }, null, 201);
   assert.equal(environment.changeApprovalRequired, false);
   await admin("/system" + p + "/members/" + account.id, "PUT", { level: "operate" });
-  // 首次登录用临时密码，先设置新密码（DESIGN.md 7.9），再用新密码登录
+  // 首次登录用临时密码，先设置新密码（docs/design/页面设计.md 7.9），再用新密码登录
   await op("/login", "POST", { username: "roll-" + tag, password: temporaryPassword });
   await op("/me/password", "POST", { current: temporaryPassword, new: password });
   await op("/login", "POST", { username: "roll-" + tag, password });

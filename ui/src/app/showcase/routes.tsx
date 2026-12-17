@@ -1,7 +1,7 @@
-// 组件总览页（DESIGN.md 10.1 第 1 步、18 号设计稿）：对照设计稿检查令牌和组件。不进导航。
-import { useMemo, useState } from "react";
-import { App, Button, Checkbox, Input, InputNumber, List, Pagination, Popconfirm, Radio, Segmented, Select, Steps, Switch, Tag, Timeline, Tooltip } from "antd";
-import { AlertCircle, CircleCheck, Download, Hexagon, MoreHorizontal, Plus, RefreshCw, Rows3, Settings, Upload } from "lucide-react";
+// 组件总览页（DESIGN.md 10.3、18 号设计稿）：对照设计稿检查令牌和组件。不进导航。
+import { useMemo, useState, type Key } from "react";
+import { App, Button, Checkbox, Input, InputNumber, List, Pagination, Popconfirm, Radio, Segmented, Select, Steps, Switch, Tag, Timeline, Tooltip, Typography } from "antd";
+import { AlertCircle, CircleCheck, Columns3Cog, Download, Hexagon, MoreHorizontal, Plus, RefreshCw, Rows3, Upload } from "lucide-react";
 import { msg } from "@/i18n";
 import { tokens, cssVar, type TokenName } from "@/design/tokens";
 import { StepTree } from "@/components/StepTree/StepTree";
@@ -12,7 +12,7 @@ import { Sparkline } from "@/components/Chart/MiniCharts";
 import { EnvClassTag } from "../shell/EnvSwitcher";
 import { usePageCrumbs } from "@/lib/page/meta";
 import s from "./showcase.module.css";
-import { CheckList, DescriptionList, EmptyState, ErrorState, ForbiddenState, IconButton, NoMatchState, Notice, OptionCards, Panel, SegmentBar, StageBar, StatRow, StatTile, StatusDot, StatusTag, SubTabs, Trend } from "@/foundation";
+import { CheckList, DataTable, DescriptionList, EmptyState, ErrorState, ForbiddenState, IconButton, LOADED, NameLink, NoMatchState, Notice, OptionCards, Panel, RowActions, SegmentBar, StageBar, StatRow, StatTile, StatusDot, StatusTag, SubTabs, Trend, type Column } from "@/foundation";
 
 const T = msg.showcase;
 const SW: TokenName[] = [
@@ -42,6 +42,69 @@ function makeGroups(mode: HexMode): HexGroup[] {
     version: ["v1", "v1", "v2", "v1", "v3", "v1", "idle", "v2", "v1", "v1"],
   };
   return [{ key: "g", name: T.hexGroup, items: Array.from({ length: 26 }, (_, i) => ({ id: `${mode}-${i}`, state: states[mode][i % 10]!, name: `hd-prod-trade-${String(i + 1).padStart(2, "0")}`, ip: `10.32.4.${10 + i}` })) }];
+}
+
+type DemoHost = (typeof T.tableRows)[number];
+
+/** 数据表格示例：工具栏、行高、列设置（“系统”默认隐藏）、行内操作、勾选后的批量操作条。 */
+function TableDemo() {
+  const { message } = App.useApp();
+  const [q, setQ] = useState("");
+  const [selected, setSelected] = useState<Key[]>([]);
+  const [loadedAt, setLoadedAt] = useState(() => Date.now());
+  const C = T.tableCols;
+  const rows = useMemo(() => T.tableRows.filter((r) => r.name.includes(q.trim())), [q]);
+  const columns: Column<DemoHost>[] = [
+    { key: "name", title: C.name, width: 200, render: (_, r) => <NameLink onClick={() => message.info(r.name)}>{r.name}</NameLink> },
+    { key: "ip", title: C.ip, width: 140, render: (_, r) => <span className="hi-num">{r.ip}</span> },
+    { key: "status", title: C.status, width: 120, render: (_, r) => <StatusDot tone={r.tone}>{r.status}</StatusDot> },
+    { key: "owner", title: C.owner, width: 120, dataIndex: "owner" },
+    { key: "os", title: C.os, width: 160, dataIndex: "os", defaultHidden: true },
+    {
+      key: "ops", title: C.ops, width: 200, render: (_, r) => (
+        <RowActions
+          actions={[
+            { key: "view", label: T.tableView, onClick: () => message.info(r.name) },
+            { key: "exec", label: T.tableExec, onClick: () => message.info(r.name), disabled: r.tone === "error", disabledReason: T.tableOffline },
+            { key: "remove", label: T.tableRemove, danger: true, onClick: () => message.info(r.name) },
+          ]}
+        />
+      ),
+    },
+  ];
+  const run = (label: string) => () => {
+    void message.success(T.tableDone(selected.length, label));
+    setSelected([]);
+  };
+  return (
+    <DataTable<DemoHost>
+      id="showcase.hosts"
+      variant="inset"
+      columns={columns}
+      rowKey={(r) => r.id}
+      data={rows}
+      query={LOADED}
+      total={rows.length}
+      toolbar={{
+        search: { value: q, onChange: setQ, placeholder: T.tableSearch },
+        updatedAt: loadedAt,
+        onRefresh: () => setLoadedAt(Date.now()),
+        actions: <Button type="primary" icon={<Plus size={16} aria-hidden />}>{T.tableAdd}</Button>,
+      }}
+      selection={{
+        selected,
+        onChange: setSelected,
+        unit: T.tableUnit,
+        actions: [
+          { key: "exec", label: T.tableExec, onClick: run(T.tableExec) },
+          { key: "remove", label: T.tableRemove, danger: true, onClick: run(T.tableRemove) },
+        ],
+      }}
+      empty={{ title: T.emptyTitle }}
+      noMatch={q ? { title: T.noMatch, onClear: () => setQ("") } : false}
+      ariaLabel={T.table}
+    />
+  );
 }
 
 export function Component() {
@@ -139,7 +202,7 @@ export function Component() {
             <Button type="primary" danger>{T.deleteEnv}</Button>
             <Button danger>{T.terminate}</Button>
             <IconButton label={msg.common.refresh} icon={<RefreshCw size={16} aria-hidden />} />
-            <IconButton label={msg.common.tableSettings} icon={<Settings size={16} aria-hidden />} />
+            <IconButton label={msg.common.columnSettings} icon={<Columns3Cog size={16} aria-hidden />} />
           </div>
           <h3 className={s.h3}>{T.btnStates}</h3>
           <div className={s.line}>
@@ -162,6 +225,15 @@ export function Component() {
             <div className={s.line}><Button type="primary">{T.createProject}</Button><Button>{msg.common.cancel}</Button></div>
             <div className={s.line}><Button>{msg.common.cancel}</Button><Button type="primary">{msg.common.save}</Button></div>
           </div>
+        </Panel>
+
+        <Panel
+          height="auto"
+          className={s.sec}
+          title={T.table}
+        >
+          <Typography.Paragraph type="secondary">{T.tableNote}</Typography.Paragraph>
+          <TableDemo />
         </Panel>
 
         <Panel

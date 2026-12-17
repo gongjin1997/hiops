@@ -1,4 +1,4 @@
-// 编排流程（DESIGN.md 7.14，P6-07）：运行记录与编排模板双页签、有向无环图依赖编辑器（带客户端环检测 ISS-03）、一键启动编排。
+// 编排流程（docs/design/页面设计.md 7.14，P6-07）：运行记录与编排模板双页签、有向无环图依赖编辑器（带客户端环检测 ISS-03）、一键启动编排。
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { App as AntdApp, Button, Col, Flex, Input, Row, Select, Tag, Typography } from "antd";

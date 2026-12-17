@@ -75,7 +75,7 @@ func TestAuthArgon2idRehashAndPasswordPolicy(t *testing.T) {
 		t.Fatalf("expected transparent rehash to argon2id on login, got %q", upgradedHash)
 	}
 
-	// 2. First login with a platform-issued temporary password (DESIGN.md 7.9, 7.17; P5-20 item 2):
+	// 2. First login with a platform-issued temporary password (docs/design/页面设计.md 7.9, 7.17; P5-20 item 2):
 	// the administrator never chooses the password, the temporary one is returned once and is valid
 	// for 24 hours, and business APIs stay blocked until it is changed. Activation codes are gone.
 	identityRequest(t, h, "POST", "/api/v1/account/activate", map[string]string{

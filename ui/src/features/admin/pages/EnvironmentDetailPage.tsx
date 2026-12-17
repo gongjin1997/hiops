@@ -1,4 +1,4 @@
-// 环境详情（DESIGN.md 7.7，P3）：左栏对象面板 + 四组分区导航，右栏按选中分区渲染。
+// 环境详情（docs/design/页面设计.md 7.7，P3）：左栏对象面板 + 四组分区导航，右栏按选中分区渲染。
 import { useState, type ReactNode } from "react";
 import { useParams } from "react-router";
 import { Button, Collapse, Skeleton } from "antd";

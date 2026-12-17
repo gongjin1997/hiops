@@ -1,7 +1,7 @@
-// 表格设置（DESIGN.md 5.3）：行高（紧凑 36、标准 44、宽松 52）和列设置（显示哪些列、列的顺序）。
+// 表格设置（DESIGN.md 5.6）：行高（紧凑 36、标准 44、宽松 52）和列设置（显示哪些列、列的顺序）。
 // 偏好按表格 id 存在本机；首列（对象名称）和操作列固定显示、固定位置，不出现在可调整的列表里。
 import { useId, useState, type DragEvent, type KeyboardEvent } from "react";
-import { Button, Checkbox, Dropdown, Flex, Popover, Typography } from "antd";
+import { Button, Checkbox, Flex, Popover, Radio, Typography } from "antd";
 import { Columns3Cog, GripVertical, Rows3 } from "lucide-react";
 import { msg } from "@/i18n";
 import { IconButton } from "../display/IconButton";
@@ -15,20 +15,22 @@ const DENSITY_LABEL: Record<Density, string> = {
   loose: msg.common.densityLoose,
 };
 
-/** 行高：紧凑、标准、宽松。 */
+/** 行高：紧凑、标准、宽松。用单选组而不是菜单：读屏能念出当前是哪一档，方向键切换，选了立即生效。 */
 export function DensityMenu({ value, onChange }: { value: Density; onChange: (d: Density) => void }) {
+  const content = (
+    <Radio.Group
+      aria-label={msg.common.rowHeight}
+      orientation="vertical"
+      value={value}
+      onChange={(e) => onChange(e.target.value as Density)}
+      options={DENSITIES.map((d) => ({ value: d, label: DENSITY_LABEL[d] }))}
+      className={s.densityMenu}
+    />
+  );
   return (
-    <Dropdown
-      trigger={["click"]}
-      menu={{
-        items: DENSITIES.map((d) => ({ key: d, label: DENSITY_LABEL[d] })),
-        selectable: true,
-        selectedKeys: [value],
-        onClick: ({ key }) => onChange(key as Density),
-      }}
-    >
+    <Popover trigger="click" placement="bottomRight" content={content} arrow={false}>
       <IconButton label={msg.common.rowHeight} icon={<Rows3 size={16} aria-hidden />} />
-    </Dropdown>
+    </Popover>
   );
 }
 

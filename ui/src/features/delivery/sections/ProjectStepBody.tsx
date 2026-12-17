@@ -1,4 +1,4 @@
-// 交付工程步骤工作台右侧内容（DESIGN.md 7.3）：按当前步骤键渲染场景确认、脚本核对、现场规划、部署前检查、分层部署、服务调测和验收报告。
+// 交付工程步骤工作台右侧内容（docs/design/页面设计.md 7.3）：按当前步骤键渲染场景确认、脚本核对、现场规划、部署前检查、分层部署、服务调测和验收报告。
 import { useEffect, useId, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { Button, Checkbox, Form, Input, Segmented, Flex, Tag } from "antd";

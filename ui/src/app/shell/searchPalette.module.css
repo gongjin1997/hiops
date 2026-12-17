@@ -1,4 +1,4 @@
-/* 搜索面板（DESIGN.md 5.31）：宽 640，距顶部 96，圆角 16，阴影 shadow-modal，带遮罩 */
+/* 搜索面板（DESIGN.md 5.20）：宽 640，距顶部 96，圆角 16，阴影 shadow-modal，带遮罩 */
 .inputRow { display: flex; align-items: center; gap: var(--hi-space-12); height: 56px; padding: 0 var(--hi-space-16) 0 var(--hi-space-20);
   border-bottom: 1px solid var(--hi-color-split); }
 .searchIcon { flex: none; color: var(--hi-color-text-tertiary); }

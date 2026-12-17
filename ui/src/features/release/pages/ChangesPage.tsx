@@ -1,4 +1,4 @@
-// 变更管理（DESIGN.md 7.12，P1 / W06）：历史分批发布变更记录的只读查询视图。
+// 变更管理（docs/design/页面设计.md 7.12，P1 / W06）：历史分批发布变更记录的只读查询视图。
 import { useMemo } from "react";
 import { useNavigate } from "react-router";
 import { msg } from "@/i18n";

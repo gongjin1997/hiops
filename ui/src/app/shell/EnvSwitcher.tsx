@@ -1,4 +1,4 @@
-// 环境切换器与环境面板（DESIGN.md 2.9、3.2、5.31）。切换后停留在同一个页面；对象详情回到所属列表。
+// 环境切换器与环境面板（DESIGN.md 2.9、3.2、5.20）。切换后停留在同一个页面；对象详情回到所属列表。
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { App, Input, Popover, type InputRef } from "antd";

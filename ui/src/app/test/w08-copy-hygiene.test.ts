@@ -51,7 +51,7 @@ describe("W08 界面文案洁净度与表单可选标注规范", () => {
   });
 
   it("表单只给必填项加组件库默认的星号，不另画“（可选）”", () => {
-    // 必填标记统一用组件库表单的默认样式（DESIGN.md 5.7），全局不再自定义 requiredMark，也不靠 :has() 隐藏标注。
+    // 必填标记统一用组件库表单的默认样式（DESIGN.md 5.4），全局不再自定义 requiredMark，也不靠 :has() 隐藏标注。
     const overrides = readFileSync(resolve(process.cwd(), "src/design/overrides.css"), "utf8");
     expect(overrides).not.toContain(":has(");
     const app = readFileSync(resolve(process.cwd(), "src/app/App.tsx"), "utf8");

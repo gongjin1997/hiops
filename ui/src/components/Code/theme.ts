@@ -1,4 +1,4 @@
-// CodeMirror 的浅色主题（DESIGN.md 5.28）：取值都来自令牌。
+// CodeMirror 的浅色主题（DESIGN.md 5.16）：取值都来自令牌。
 import { EditorView } from "@codemirror/view";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { tags as t } from "@lezer/highlight";

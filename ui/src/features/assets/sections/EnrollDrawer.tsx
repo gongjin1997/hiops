@@ -1,4 +1,4 @@
-// 主机接入抽屉（DESIGN.md 7.13、5.32）：签发一次性接入凭证、提供 Go Agent 下载与目标机命令，并列出接入记录。
+// 主机接入抽屉（docs/design/页面设计.md 7.13、5.32）：签发一次性接入凭证、提供 Go Agent 下载与目标机命令，并列出接入记录。
 import { useLayoutEffect, useState } from "react";
 import { App, Button, Form, Input, Steps } from "antd";
 import { Copy, Download } from "lucide-react";

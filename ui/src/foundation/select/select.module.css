@@ -1,4 +1,4 @@
-/* 远程下拉与对象选择器（DESIGN.md 5.5） */
+/* 远程下拉与对象选择器（DESIGN.md 5.3） */
 .option { min-width: 0; }
 .optionName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .optionNote.optionNote { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }

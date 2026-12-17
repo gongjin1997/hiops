@@ -1,4 +1,4 @@
-// 部署模板与运行组（DESIGN.md 7.4，P1）：模板导入导出、产品版本只读另存为、运行组编排与一键启动部署。
+// 部署模板与运行组（docs/design/页面设计.md 7.4，P1）：模板导入导出、产品版本只读另存为、运行组编排与一键启动部署。
 import { useEffect, useRef, useState } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router";
 import { App as AntdApp, Button, Flex, Form, Input, Select, Tag, Tooltip, Typography } from "antd";

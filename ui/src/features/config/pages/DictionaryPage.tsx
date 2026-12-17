@@ -1,4 +1,4 @@
-// 数据字典（DESIGN.md 7.10，P2）：左栏字典空间（平台、交付）和分类，右栏是选中分类的字典项。
+// 数据字典（docs/design/页面设计.md 7.10，P2）：左栏字典空间（平台、交付）和分类，右栏是选中分类的字典项。
 // 平台空间的分类是 parentCode 为 0 的项，子项用 parentCode 指向分类编码；交付空间的子项用 parentId 指向分类。
 // 高危脚本规则在平台空间的 script_risk_patterns 分类里维护，改动前提示影响范围。地址：config/dictionary?space=&category=
 import { useMemo, useState } from "react";
@@ -298,7 +298,7 @@ function ItemDrawer({ access, category, item, risk, onClose }: { access: Access;
         </>}
         <Row gutter={[24, 16]}>
           <Col xs={24} lg={12}><Form.Item name="orderNum" label={D.orderNum}>
-            <InputNumber min={0} max={100000} precision={0} />
+            <InputNumber controls={false} min={0} max={100000} precision={0} />
           </Form.Item></Col>
           <Col xs={24} lg={12}>{!item?.encrypted && <>
           <Form.Item name="extValue2" label={D.ext(2)}>

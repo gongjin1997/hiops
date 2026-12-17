@@ -1,4 +1,4 @@
-// 调用记录（DESIGN.md 7.10，P1）：按时间倒序分页列出对外接口与试调请求；敏感字段已脱敏，只读详情抽屉查看响应摘要。
+// 调用记录（docs/design/页面设计.md 7.10，P1）：按时间倒序分页列出对外接口与试调请求；敏感字段已脱敏，只读详情抽屉查看响应摘要。
 import { useMemo, useState } from "react";
 import { msg } from "@/i18n";
 import { CodeViewer } from "@/components/Code/Code";

@@ -1,4 +1,4 @@
-// 工程参数（DESIGN.md 7.10，P1）：部署规划（使用共享 HostPicker）、环境参数、服务参数、结构化规格参数（D26）、证书到期、参数历史。
+// 工程参数（docs/design/页面设计.md 7.10，P1）：部署规划（使用共享 HostPicker）、环境参数、服务参数、结构化规格参数（D26）、证书到期、参数历史。
 import { useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { App, Button, DatePicker, Form, Input, InputNumber, Select, Skeleton, Switch, Tag } from "antd";
@@ -778,10 +778,10 @@ function ParamsWorkspace({ env }: { env: string }) {
             <Select allowClear options={(dynamicGroups.data ?? []).map((g) => ({ value: g.id, label: g.name }))} />
           </Form.Item>
           <Form.Item name="replicas" label={P.replicas}>
-            <InputNumber min={1} max={256} />
+            <InputNumber controls={false} min={1} max={256} />
           </Form.Item>
           <Form.Item name="port" label={P.port}>
-            <InputNumber min={0} max={65535} />
+            <InputNumber controls={false} min={0} max={65535} />
           </Form.Item>
           <Form.Item name="workPath" label={P.workPath}>
             <Input />

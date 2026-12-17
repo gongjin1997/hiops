@@ -1,4 +1,4 @@
-// CodeMirror 6 编辑器的实现（懒加载分块）。不依赖 blob Worker，满足 CSP（DESIGN.md 5.28、9.7）。
+// CodeMirror 6 编辑器的实现（懒加载分块）。不依赖 blob Worker，满足 CSP（DESIGN.md 5.16、9.7）。
 import { useEffect, useRef } from "react";
 import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, placeholder as cmPlaceholder, drawSelection } from "@codemirror/view";

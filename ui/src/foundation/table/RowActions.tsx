@@ -1,4 +1,4 @@
-// 行内操作与名称链接（DESIGN.md 5.3）：行内操作一律是小号链接按钮（高 24），最多 3 个可见，其余收进“更多”。
+// 行内操作与名称链接（DESIGN.md 5.6）：行内操作一律是小号链接按钮（高 24），最多 3 个可见，其余收进“更多”。
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { Button, Dropdown, Flex, Tooltip, Typography, type MenuProps } from "antd";

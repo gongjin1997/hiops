@@ -1,4 +1,4 @@
-// 选择本地文件（DESIGN.md 5.4）：页面里不写原生 <input type="file">，统一用组件库的 Upload 只取文件、不自动上传。
+// 选择本地文件（DESIGN.md 5.2）：页面里不写原生 <input type="file">，统一用组件库的 Upload 只取文件、不自动上传。
 // 需要上传进度和断点的场景用 components/FileUpload。
 import type { ReactNode, Ref } from "react";
 import { Button, Flex, Typography, Upload, type ButtonProps } from "antd";

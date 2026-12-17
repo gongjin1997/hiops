@@ -1,4 +1,4 @@
-/* 代码编辑与只读代码（DESIGN.md 5.28）：浅色，与页面一致；圆角 8；13/20 等宽 */
+/* 代码编辑与只读代码（DESIGN.md 5.16）：浅色，与页面一致；圆角 8；13/20 等宽 */
 .box { position: relative; display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--hi-color-border-strong); border-radius: var(--hi-radius);
   background: var(--hi-color-bg-container); overflow: hidden; }
 .readonly { border-color: var(--hi-color-border); background: var(--hi-color-fill-1); }

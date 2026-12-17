@@ -1,4 +1,4 @@
-// 系统管理分组的文案（DESIGN.md 7.7、7.10、7.17）。
+// 系统管理分组的文案（docs/design/页面设计.md 7.7、7.10、7.17）。
 export const admin = {
   common: {
     save: "保存",

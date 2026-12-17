@@ -1,4 +1,4 @@
-// 用户详情（DESIGN.md 7.17，P3）：基本资料、活跃会话、访问令牌（不含已下线的用户组/服务账号/角色）。
+// 用户详情（docs/design/页面设计.md 7.17，P3）：基本资料、活跃会话、访问令牌（不含已下线的用户组/服务账号/角色）。
 import { useParams } from "react-router";
 import { Button, Skeleton, Tag } from "antd";
 import { msg } from "@/i18n";

@@ -444,7 +444,7 @@ async function checkAccount(page, userPage, users) {
   passwords.add(temporary);
   assert.ok(temporary.length >= 12 && temporary === issued.temporaryPassword, "must show the issued temporary password once");
   await named(dialog, "button", "已交给本人，关闭").click();
-  // DESIGN.md 5.32：关闭后不可见，列表不回显；离开用户列表后必须清除明文。
+  // DESIGN.md 5.21：关闭后不可见，列表不回显；离开用户列表后必须清除明文。
   const credential = page.getByLabel("一次性凭证", { exact: true });
   await credential.waitFor({ state: "hidden" });
   await dialog.waitFor({ state: "hidden" });

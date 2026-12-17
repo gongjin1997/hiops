@@ -48,7 +48,7 @@ def is_cjk(ch: str) -> bool:
 
 def collect_text_chars() -> set[str]:
     chars: set[str] = set()
-    sources = [REPO / "DESIGN.md"]
+    sources = [REPO / "DESIGN.md", REPO / "docs" / "design" / "页面设计.md", REPO / "docs" / "design" / "决策记录.md"]
     for sub in ("i18n", "lib/status"):
         root = UI / "src" / sub
         if root.exists():

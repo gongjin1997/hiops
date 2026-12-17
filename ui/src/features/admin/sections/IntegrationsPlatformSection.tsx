@@ -1,4 +1,4 @@
-// 集成配置 · 执行通道（Salt）、默认上游服务模板与单点登录（OIDC / LDAP）分区（DESIGN.md 7.10、R1）。
+// 集成配置 · 执行通道（Salt）、默认上游服务模板与单点登录（OIDC / LDAP）分区（docs/design/页面设计.md 7.10、R1）。
 import { useEffect, useState } from "react";
 import { Button, Form, Input, InputNumber, Select, Switch } from "antd";
 import { Plus } from "lucide-react";
@@ -220,7 +220,7 @@ function UpstreamDrawer({
           <Input placeholder={I.upstreams.baseUrlPlaceholder} />
         </Form.Item>
         <Form.Item name="timeoutMs" label={I.upstreams.timeoutLabel}>
-          <InputNumber min={100} max={300000} style={{ width: "100%" }} />
+          <InputNumber controls={false} min={100} max={300000} style={{ width: "100%" }} />
         </Form.Item>
         <Form.Item name="healthCheckPath" label={I.upstreams.healthLabel}>
           <Input placeholder={I.upstreams.healthPlaceholder} />

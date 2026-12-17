@@ -1,4 +1,4 @@
-// DESIGN.md 7.9、D31。只跟随显示偏好与会话检查，不订阅认证步骤或表单内容。
+// docs/design/页面设计.md 7.9、D31。只跟随显示偏好与会话检查，不订阅认证步骤或表单内容。
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "antd";
 import { Pause, Play, RotateCcw } from "lucide-react";

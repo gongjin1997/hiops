@@ -1,4 +1,4 @@
-// 执行节点 · Salt 分区（主控/Minion 归属/受管文件）与双通道巡检分区（DESIGN.md 7.15）。
+// 执行节点 · Salt 分区（主控/Minion 归属/受管文件）与双通道巡检分区（docs/design/页面设计.md 7.15）。
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import { Button, Flex, Form, Input, Segmented, Select, Switch, Typography } from "antd";

@@ -1,4 +1,4 @@
-// 环境详情 · 接口调用规则、容器集群与交付文件分区（DESIGN.md 7.7、D1、R1、R2）。
+// 环境详情 · 接口调用规则、容器集群与交付文件分区（docs/design/页面设计.md 7.7、D1、R1、R2）。
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Breadcrumb, Button, Flex, Form, Input, InputNumber, Radio, Select, Skeleton, Switch, Tag, Typography } from "antd";
 import { Folder, Plus, Upload } from "lucide-react";
@@ -399,7 +399,7 @@ function ClusterForm({ data, action }: { data: IntegrationView; action: ReturnTy
         <Input placeholder={K.imageRegistryHostPlaceholder} />
       </Form.Item>
       <Form.Item name="rolloutTimeoutSeconds" label={K.rolloutTimeout}>
-        <InputNumber min={30} max={7200} style={{ width: "100%" }} />
+        <InputNumber controls={false} min={30} max={7200} style={{ width: "100%" }} />
       </Form.Item>
       {!!error && <Notice type="error">{KC.operationFailed}</Notice>}
       {!error && !dirty && test && test.testedAt === data.lastTestedAt && (

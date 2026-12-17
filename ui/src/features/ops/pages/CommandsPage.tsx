@@ -1,4 +1,4 @@
-// 命令执行（DESIGN.md 7.10，P5）：仅允许选用脚本仓库中已登记脚本，支持执行前预检与生产环境二次确认。
+// 命令执行（docs/design/页面设计.md 7.10，P5）：仅允许选用脚本仓库中已登记脚本，支持执行前预检与生产环境二次确认。
 // 两栏（D25）：左边选什么脚本、在哪些主机上跑；右边摘要栏写将要执行什么、脚本内容、目标主机在线情况和预检结果。
 import { type ComponentRef, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
@@ -246,7 +246,7 @@ function CommandsForm({ scope, scripts, loading, failed, reload, selectedScript,
             {job.field}
           </Field></Col>
           <Col xs={24} lg={12}><Field label={M.timeout} required>
-            <InputNumber disabled={job.busy} min={5} max={7200} value={timeout} onChange={(v) => setTimeoutVal(Number(v ?? 300))} />
+            <InputNumber controls={false} disabled={job.busy} min={5} max={7200} value={timeout} onChange={(v) => setTimeoutVal(Number(v ?? 300))} />
           </Field></Col>
         </Row>
       </Flex>

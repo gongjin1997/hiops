@@ -1,4 +1,4 @@
-/* 日志（DESIGN.md 5.29）：fill-1 底，13/20 等宽，行号辅助色；不用深色主题 */
+/* 日志（DESIGN.md 5.16）：fill-1 底，13/20 等宽，行号辅助色；不用深色主题 */
 .box { position: relative; min-width: 0; display: flex; flex-direction: column; min-height: 0; flex: 1 1 0; background: var(--hi-color-fill-1); }
 /* 嵌在详情页分节里（bordered）：高度跟内容走，最高 min(60vh, 560px)，超出在框里滚动。
    不沿用填满模式的 flex 1 1 0，否则在普通纵向堆叠里会塌成一条边框线。 */

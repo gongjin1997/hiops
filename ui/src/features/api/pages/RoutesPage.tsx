@@ -1,4 +1,4 @@
-// 接口路由与上游服务（DESIGN.md 7.10，P1）：两页签“路由”“上游服务”；上游写操作需 gateway.upstream:write 且修改/删除走 L2 确认。
+// 接口路由与上游服务（docs/design/页面设计.md 7.10，P1）：两页签“路由”“上游服务”；上游写操作需 gateway.upstream:write 且修改/删除走 L2 确认。
 import { useMemo, useState } from "react";
 import { Button, Form, Input, InputNumber, Select, Switch, Tag } from "antd";
 import { Plus } from "lucide-react";
@@ -298,7 +298,7 @@ function UpstreamDrawer({ env, item, onClose }: { env: string; item?: GatewayUps
           <Input placeholder={RT.upstreams.baseUrlPlaceholder} maxLength={512} spellCheck={false} />
         </Form.Item>
         <Form.Item name="timeoutMs" label={RT.upstreams.timeoutMs} rules={[{ required: true }]}>
-          <InputNumber min={100} max={300000} style={{ width: "100%" }} />
+          <InputNumber controls={false} min={100} max={300000} style={{ width: "100%" }} />
         </Form.Item>
         <Form.Item name="healthCheckPath" label={RT.upstreams.healthCheckPath}>
           <Input placeholder={RT.upstreams.healthPlaceholder} maxLength={256} spellCheck={false} />

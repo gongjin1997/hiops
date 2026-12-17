@@ -20,7 +20,7 @@
 }
 .ant-btn.ant-btn-variant-link:not(:disabled):hover { text-decoration-color: currentColor; }
 
-/* 3. 表格（5.8）：
+/* 3. 表格（5.6）：
       a. 表头 13/20、600，高 40：Table 只有一个 cellFontSize，表头和表体不能分开设；
       b. 表头下方是深一档的 color-border 线，行线是更浅的 color-split：Table 只有一个 borderColor；
       c. 首末列外侧内边距 24（与卡片内边距对齐），嵌在表单或面板里的表格是 16：Table 只能统一设单元格内边距。
@@ -56,16 +56,16 @@
 .ant-btn.ant-btn-variant-solid { font-weight: 600; }
 .ant-btn.ant-btn-variant-solid:disabled { font-weight: 400; }
 
-/* 5. 表单标签字重 600：Form 没有标签字重的变量（5.7） */
+/* 5. 表单标签字重 600：Form 没有标签字重的变量（5.4） */
 .ant-form-item .ant-form-item-label > label { font-weight: 600; }
 
-/* 6. 页签选中项字重 600：组件库的选中只换颜色，没有字重变量（5.11） */
+/* 6. 页签选中项字重 600：组件库的选中只换颜色，没有字重变量（5.9） */
 .ant-tabs .ant-tabs-tab.ant-tabs-tab-active .ant-tabs-tab-btn { font-weight: 600; }
 
-/* 7. 字段出错时只显示错误，隐藏下方的说明文字，免得两行提示挤在一起（5.7）。用组件库的出错类名，不靠父选择器，Chrome 92 也生效。 */
+/* 7. 字段出错时只显示错误，隐藏下方的说明文字，免得两行提示挤在一起（5.4）。用组件库的出错类名，不靠父选择器，Chrome 92 也生效。 */
 .ant-form-item-has-error .ant-form-item-extra { display: none; }
 
-/* 8. 浮层提示（5.25）：深色底上的字用象牙白、图标用深色表面上的状态色（4.1）。
+/* 8. 浮层提示（5.12）：深色底上的字用象牙白、图标用深色表面上的状态色（4.1）。
    组件库 6 把提示文字放进单独的标题元素，Message 的 colorText 管不到它，结果是深色底上的深色字。 */
 .ant-message .ant-message-notice-title { color: var(--hi-color-text-inverse); }
 .ant-message .ant-message-notice-icon.ant-message-notice-icon-success { color: var(--hi-color-success-on-dark); }

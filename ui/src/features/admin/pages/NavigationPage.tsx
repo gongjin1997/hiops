@@ -1,4 +1,4 @@
-// 菜单管理（DESIGN.md 7.10，P1）：仅调整显示名称（<=4 字）、启用状态与同级顺序，不含权限/可见性设置（ISS-18）。
+// 菜单管理（docs/design/页面设计.md 7.10，P1）：仅调整显示名称（<=4 字）、启用状态与同级顺序，不含权限/可见性设置（ISS-18）。
 import { useEffect, useMemo, useState } from "react";
 import { Button, Input, Switch, Tag } from "antd";
 import { ArrowDown, ArrowUp } from "lucide-react";

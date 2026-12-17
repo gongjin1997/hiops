@@ -1,4 +1,4 @@
-// 环境详情 · 成员分区（DESIGN.md 7.7）：管理/实施/只读三档级别、添加成员抽屉、调整级别与气泡移除确认。
+// 环境详情 · 成员分区（docs/design/页面设计.md 7.7）：管理/实施/只读三档级别、添加成员抽屉、调整级别与气泡移除确认。
 import { useMemo, useState, type ReactNode } from "react";
 import { useParams } from "react-router";
 import { App, Button, Form, Input, Popconfirm, Radio, Select, Skeleton, Tag } from "antd";

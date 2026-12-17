@@ -1,4 +1,4 @@
-// 部署堆栈详情（DESIGN.md 7.5，P7）：左栏对象面板与步骤列表，右栏执行目标与日志、堆栈运维（状态检查与运维命令）、执行参数。
+// 部署堆栈详情（docs/design/页面设计.md 7.5，P7）：左栏对象面板与步骤列表，右栏执行目标与日志、堆栈运维（状态检查与运维命令）、执行参数。
 import { useMemo, useState } from "react";
 import { useParams } from "react-router";
 import { Button, Skeleton, Tag, Flex } from "antd";

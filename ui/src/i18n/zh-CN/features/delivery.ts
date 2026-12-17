@@ -1,4 +1,4 @@
-// 交付管理（DESIGN.md 7.3、7.10 产品版本、工程参数、制品规则、服务目录）。
+// 交付管理（docs/design/页面设计.md 7.3、7.10 产品版本、工程参数、制品规则、服务目录）。
 export const delivery = {
   tabs: { projects: "交付工程", ledger: "交付台账" },
   scenario: {

@@ -59,7 +59,7 @@ export function CommandRow({ command, scripts, locked, unavailable, current, cha
       </Field></Col>
       <Col xs={24} lg={8}><Field label={E.timeout}>
         <Flex gap={8} wrap align="center">
-          <InputNumber aria-label={E.timeout} disabled={locked} value={command.timeoutSeconds} min={5} max={3600}
+          <InputNumber controls={false} aria-label={E.timeout} disabled={locked} value={command.timeoutSeconds} min={5} max={3600}
             onChange={n => change({ ...command, timeoutSeconds:Number(n ?? 300) })} />
           {!locked && !unavailable && <Button size="small" type="text" danger aria-label={msg.common.remove + E.commandName}
             icon={<Trash2 size={14} />} onClick={remove} />}

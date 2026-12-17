@@ -124,7 +124,7 @@ export function RuleDrawer({ env, editing, regions, zones, nodes, onClose }: Pro
       </Form.Item>
       <Form.Item name="priority" label={R.priority} extra={hint("priority", R.priorityHelp)}
         rules={[{ validator: (_, priority) => check(ruleDefaults({ priority }) ? undefined : L.priority) }]}>
-        <InputNumber />
+        <InputNumber controls={false} />
       </Form.Item>
       <Form.Item name="enabled" label={R.enabled} valuePropName="checked"
         rules={[{ validator: (_, enabled) => check(typeof enabled === "boolean" ? undefined : L.enabled) }]}>

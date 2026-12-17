@@ -1,4 +1,4 @@
-// 集成配置（DESIGN.md 7.10，P3）：左栏分组导航承载常驻配置分区和已开放的通知渠道，每项右侧一个状态点（未配置、已配置未测试、测试通过、测试失败）。
+// 集成配置（docs/design/页面设计.md 7.10，P3）：左栏分组导航承载常驻配置分区和已开放的通知渠道，每项右侧一个状态点（未配置、已配置未测试、测试通过、测试失败）。
 // 不另设“状态总览”：状态直接挂在导航上，测试连接和结果在各分区里；旧地址 overview 转到对象存储。
 import { Navigate, useLocation, useParams } from "react-router";
 import { Button, Skeleton } from "antd";

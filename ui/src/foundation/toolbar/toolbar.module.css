@@ -1,7 +1,11 @@
-/* 工具栏（DESIGN.md 5.3）：卡片顶部一行，上下 16、左右 24，下面紧接表头，中间没有分割线。 */
+/* 工具栏（DESIGN.md 5.7）：卡片顶部一行，上下 16、左右 24，下面紧接表头，中间没有分割线。 */
 .bar { flex: none; display: flex; align-items: center; gap: var(--hi-space-16); min-height: 64px; padding: var(--hi-space-16) var(--hi-space-24); }
 .left { flex: 1 1 auto; min-width: 0; flex-wrap: wrap; }
 .right { flex: none; margin-left: auto; }
+/* 批量模式：整行浅色底，提示“正在批量选择”；仍是一行，放不下的操作收进“更多” */
+.batch { background: var(--hi-color-fill-selected); }
+.batch > .left { flex-wrap: nowrap; }
+.nowrap { white-space: nowrap; }
 .divider.divider { height: 16px; margin: 0 var(--hi-space-4); }
 .updated.updated { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .more { width: 240px; }

@@ -1,4 +1,4 @@
-// 业务拓扑（DESIGN.md 7.10，P2）：业务树、资源分组、区域规则与重新归类预览。
+// 业务拓扑（docs/design/页面设计.md 7.10，P2）：业务树、资源分组、区域规则与重新归类预览。
 import { useState } from "react";
 import { useParams } from "react-router";
 import { Button, Grid, Tag } from "antd";

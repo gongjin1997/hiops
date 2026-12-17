@@ -159,17 +159,16 @@ export function NumberedSteps({ items }: { items: { key: string; title: ReactNod
   );
 }
 
-/** 表单分组标题：16/24、600；上方 32、下方 16，第一个分组上方不留。 */
-/**
- * 受控字段：值由页面自己的状态管理、不经 Form 实例收集时用它。它就是组件库 Form.Item（标签在上、必填星号、错误标红并显示在控件下方），
- * 只是下边距为 0，字段之间的间距由外层 Flex 的 gap 给出。经 Form 实例收集的字段直接写 Form.Item。
- */
 /** 能接住 id 的单个输入控件：Field 自动把标签和它关联（label for = 控件 id），读屏念得出字段名。 */
 const LABELABLE = new Set<unknown>([
   Input, Input.TextArea, Input.Password, Input.Search, InputNumber, Select, AutoComplete,
   DatePicker, DatePicker.RangePicker, TimePicker, TreeSelect, Cascader, RemoteSelect,
 ]);
 
+/**
+ * 受控字段：值由页面自己的状态管理、不经 Form 实例收集时用它。它就是组件库 Form.Item（标签在上、必填星号、错误标红并显示在控件下方），
+ * 只是下边距为 0，字段之间的间距由外层 Flex 的 gap 给出。经 Form 实例收集的字段直接写 Form.Item。
+ */
 export function Field({ label, required, error, help, htmlFor, children, ...data }: {
   label?: ReactNode;
   required?: boolean;
@@ -211,6 +210,7 @@ export function Field({ label, required, error, help, htmlFor, children, ...data
   );
 }
 
+/** 表单分组标题：16/24、600；上方 32、下方 16，第一个分组上方不留。 */
 export function FormSection({ children }: { children: ReactNode }) {
   return <Typography.Title level={5} className={s.section}>{children}</Typography.Title>;
 }

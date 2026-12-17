@@ -150,11 +150,8 @@ function ChannelSection({ model, list, summary, statusError, userId }: Props & {
     </div>
     {!address.isFetching && address.data === "missing" && (
       <div className={s.noticePad}>
-        <Notice type="warning">
-          <div className={s.inlineRow}>
-            <span style={{ textWrap: "balance" }}>{F.missing}</span>
-            {write && <Link to="/console/admin/integrations/runtime">{F.runtime}</Link>}
-          </div>
+        <Notice type="warning" action={write && <Link to="/console/admin/integrations/runtime">{F.runtime}</Link>}>
+          {F.missing}
         </Notice>
       </div>
     )}

@@ -1,4 +1,4 @@
-// 选项卡片与勾选列表（DESIGN.md 5.5）：都用组件库的 Radio、Checkbox，只是排成卡片或分组。
+// 选项卡片与勾选列表（DESIGN.md 5.3）：都用组件库的 Radio、Checkbox，只是排成卡片或分组。
 import { useMemo, useState, type ReactNode } from "react";
 import { Checkbox, Flex, Input, Radio, Typography } from "antd";
 import { Search } from "lucide-react";

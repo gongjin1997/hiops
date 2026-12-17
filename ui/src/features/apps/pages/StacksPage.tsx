@@ -1,4 +1,4 @@
-// 部署堆栈列表（DESIGN.md 7.5，P1）：区分应用堆栈与运行组堆栈，支持终止、重试失败步骤与再次部署。
+// 部署堆栈列表（docs/design/页面设计.md 7.5，P1）：区分应用堆栈与运行组堆栈，支持终止、重试失败步骤与再次部署。
 import { useMemo } from "react";
 import { useNavigate } from "react-router";
 import { Button } from "antd";

@@ -1,4 +1,4 @@
-// 进程管理（DESIGN.md 7.10，P1）：登记与主机关联的进程定义。
+// 进程管理（docs/design/页面设计.md 7.10，P1）：登记与主机关联的进程定义。
 import { useMemo, useState } from "react";
 import { Button, Form, Input, InputNumber } from "antd";
 import { Plus } from "lucide-react";
@@ -119,7 +119,7 @@ function ProcessEditor({ env, record, close }: { env: string; record?: ProcessDe
         </Form.Item>
         <Form.Item name="port" label={P.port} validateTrigger="onBlur"
           rules={[{ type: "integer", min: 0, max: 65535, message: L.integerPort }]}>
-          <InputNumber changeOnBlur={false} />
+          <InputNumber controls={false} changeOnBlur={false} />
         </Form.Item>
         <Form.Item name="workDir" label={P.dir}>
           <Input />

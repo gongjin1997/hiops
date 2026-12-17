@@ -1,4 +1,4 @@
-// 接口管理分组的文案（DESIGN.md 7.10：接口列表、接口路由与上游、调用记录）。
+// 接口管理分组的文案（docs/design/页面设计.md 7.10：接口列表、接口路由与上游、调用记录）。
 export const apiMsg = {
   common: {
     edit: "编辑",

@@ -73,7 +73,7 @@ a.hi-link:hover, .hi-prose a:hover { text-decoration-color: currentColor; }
 .hi-muted { color: var(--hi-color-text-secondary); }
 .hi-hint { color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
 .hi-strong { font-weight: 600; }
-/* 布局工具类（DESIGN.md 3.2）：只有这四个；能用 Panel 的填充和内边距时不用它们 */
+/* 布局工具类（DESIGN.md 3.4）：只有这四个；能用 Panel 的填充和内边距时不用它们 */
 .hi-fill { flex: 1 1 0; min-height: 0; }
 /* 页面直接返回的空、错、无权限（区块状态不在任何卡片里）：显示成一张填满内容区的卡片（DESIGN.md 5.13） */
 #hi-main > .hi-state { background: var(--hi-color-bg-container); border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius-lg); }

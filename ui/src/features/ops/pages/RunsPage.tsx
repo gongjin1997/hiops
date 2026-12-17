@@ -1,4 +1,4 @@
-// 执行记录（DESIGN.md 7.10，P1）：统一汇聚运维作业、应用堆栈、发布、交付与编排的跨引擎执行记录。
+// 执行记录（docs/design/页面设计.md 7.10，P1）：统一汇聚运维作业、应用堆栈、发布、交付与编排的跨引擎执行记录。
 import { useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { DatePicker, Skeleton, Tag } from "antd";

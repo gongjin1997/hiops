@@ -2,7 +2,7 @@
 // 用法：hiHex(容器, { mode, groups: [{ name, items: [{ id, s, name, ip, why }] }], size, hover, selected, onlyBad, cols })
 //   mode：node 节点状态 / run 执行进度 / check 检查结果 / version 版本分布；s 是该模式下的状态键。
 //   size：格子宽度（对边距离）。≤200 台用 28，200–1000 台用 16，1000–5000 台用 10（缝改 1px），更多时按模块聚合。
-// 规则见 DESIGN.md 5.36。
+// 规则见 DESIGN.md 5.19。
 (() => {
   const SQ3 = Math.sqrt(3);
   // 状态 → [名称, 画法]。画法决定填充和格内记号；颜色只取 tokens.css 的蜂窝图令牌和图表前三个分类色

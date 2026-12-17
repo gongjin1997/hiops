@@ -1,4 +1,4 @@
-/* 分区导航（DESIGN.md 5.2）：组件库 Menu，竖排，左右留 8 */
+/* 分区导航（DESIGN.md 5.9）：组件库 Menu，竖排，左右留 8 */
 .nav { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: var(--hi-space-12) var(--hi-space-8); }
 .menu.menu { border-inline-end: 0; background: transparent; }
 .link { display: block; color: inherit; }

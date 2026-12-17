@@ -1,4 +1,4 @@
-/* 选项卡片与勾选列表（DESIGN.md 5.5）：选中只用墨色边框，不铺彩色底 */
+/* 选项卡片与勾选列表（DESIGN.md 5.3）：选中只用墨色边框，不铺彩色底 */
 .cards1, .cards2, .cards3 { display: grid; gap: var(--hi-space-12); width: 100%; }
 .cards1 { grid-template-columns: minmax(0, 1fr); gap: var(--hi-space-8); }
 .cards2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }

@@ -1,4 +1,4 @@
-// 列定义与列设置（DESIGN.md 5.3）：首列（对象名称）和操作列固定显示、固定位置；其余列可以隐藏、拖动排序。
+// 列定义与列设置（DESIGN.md 5.6）：首列（对象名称）和操作列固定显示、固定位置；其余列可以隐藏、拖动排序。
 // 列放不下时整表横向滚动，首列和操作列钉在两侧，不再悄悄收起列。
 import type { ReactNode } from "react";
 import type { ColumnType } from "antd/es/table/interface";

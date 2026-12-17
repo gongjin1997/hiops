@@ -1,4 +1,4 @@
-// 执行节点（DESIGN.md 7.15，P1）：三页签（Go Agent、Salt、巡检）；支持表格与蜂窝视图、凭据轮换、Agent 维护与受管文件查看。
+// 执行节点（docs/design/页面设计.md 7.15，P1）：三页签（Go Agent、Salt、巡检）；支持表格与蜂窝视图、凭据轮换、Agent 维护与受管文件查看。
 import { useMemo, useState } from "react";
 import { useParams } from "react-router";
 import { Button, Flex, Form, Input, Modal, Select } from "antd";

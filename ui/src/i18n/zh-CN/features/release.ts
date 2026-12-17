@@ -1,4 +1,4 @@
-// 发布与编排分组文案（DESIGN.md 7.12、7.14，P6-06、P6-07）。
+// 发布与编排分组文案（docs/design/页面设计.md 7.12、7.14，P6-06、P6-07）。
 export const release = {
   status: {
     queued: "排队中",

@@ -1,4 +1,4 @@
-// 卡片与页面布局（DESIGN.md 3.2）。页面不写标题：位置由页头的面包屑说明；卡片只在一页有多块内容时写分区标题。
+// 卡片与页面布局（DESIGN.md 3.4）。页面不写标题：位置由页头的面包屑说明；卡片只在一页有多块内容时写分区标题。
 // 内容区（AppShell 的 main）本身就是一列：每页放一张或几张 Panel，最后一张默认填满剩余高度。
 import type { ReactNode, Ref } from "react";
 import { useNavigate } from "react-router";
