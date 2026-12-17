@@ -3,7 +3,7 @@ import { api } from "@/lib/request/client";
 import type { ReleaseNodeTask } from "../../api";
 import { nodes } from "../../catalog/data";
 import type { Access } from "../../catalog/access";
-import { classify, canShowUpgrade, predecessor, readInstallation, stableNodes, toggleSelection, type Option } from "../installation";
+import { classify, canShowUpgrade, readInstallation, stableNodes, toggleSelection, type Option } from "../installation";
 import { eventsFor, progressGrid, progressState, validTasks, versionGrid } from "../tasks";
 
 const application = "orders";
@@ -20,11 +20,9 @@ const other = make("n4", "different");
 const all = [now, prior, rollback, other];
 afterEach(() => vi.restoreAllMocks());
 
-it("uses a unique edge on the target artifact only", () => {
-  expect(predecessor(all, "target")).toBe("prior");
-  expect(predecessor([rollback, prior, other], "target")).toBeUndefined();
-  expect(predecessor([...all, make("n5", "target", "another")], "target")).toBeUndefined();
-  expect(all.map(row => classify(row, "target", "prior"))).toEqual(["v1", "v2", "v2", "v3"]);
+it("DEF-FE-04：单台已升级节点不外推全局上一版本，已确认非目标版本稳定归类且可筛出", () => {
+  expect(all.map(row => classify(row, "target"))).toEqual(["v1", "v3", "v3", "v3"]);
+  expect(all.filter(row => canShowUpgrade(classify(row, "target"))).map(r => r.id)).toEqual(["n2", "n3", "n4"]);
   expect(classify(prior, "target")).toBe("v3");
 });
 it.each(["unknown", "unregistered", "unavailable"] as const)("does not infer an upgrade from %s", state => {
@@ -38,12 +36,18 @@ it.each([undefined, "unknown", "unregistered"] as const)("legacy or unverified d
 it.each([{ application: "other" }, { artifactId: "" }, { releaseId: "" }, { taskId: "" }, { previousArtifactVersion: undefined }])("rejects incomplete or crossed installation %#", change => {
   expect(() => readInstallation({ ...now.installation!, ...change }, application)).toThrow();
 });
-it("rejects changed confirmation, address, disappearance and ambiguous predecessor", () => {
+it("DEF-FE-04：未选节点升级或增删不误拒已选节点，已选节点自身变化仍严格拦截", () => {
   expect(stableNodes(["n1"], all, [...all].reverse(), "target")).toBe(true);
+  // 未选节点 n1 刚升级到目标版本，或新增其他已升级节点 n5，不得误判已选节点 n2 失效
+  const beforeUpgrade = [make("n1", "prior"), prior, rollback, other];
+  expect(stableNodes(["n2"], beforeUpgrade, all, "target")).toBe(true);
+  expect(stableNodes(["n2"], all, [...all, make("n5", "target", "different")], "target")).toBe(true);
+  // 已选节点自身现装制品、地址、环境或消失发生变化，必须拦截
   expect(stableNodes(["n1"], all, [make("n1", "prior")], "target")).toBe(false);
+  expect(stableNodes(["n2"], all, [now, make("n2", "target", "prior"), rollback, other], "target")).toBe(false);
   expect(stableNodes(["n1"], all, [{ ...now, address: "changed" }], "target")).toBe(false);
+  expect(stableNodes(["n1"], all, [{ ...now, environment: "west" }], "target")).toBe(false);
   expect(stableNodes(["n1"], all, [prior], "target")).toBe(false);
-  expect(stableNodes(["n2"], all, [...all, make("n5", "target", "different")], "target")).toBe(false);
 });
 it("only requests the selected application and target, excluding unavailable and disabled", async () => {
   const read = vi.spyOn(api, "get").mockResolvedValue({ items: [

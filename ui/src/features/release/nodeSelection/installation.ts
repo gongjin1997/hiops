@@ -24,22 +24,14 @@ export function readInstallation(value: Installation | undefined, application?: 
   return { state: "known", application, releaseId, taskId, operation, artifactId, artifactName, artifactVersion, previousArtifactId, previousArtifactVersion };
 }
 
-// Only a confirmed installation of this target can attest its predecessor. A rollback edge in the
-// opposite direction, display names and version ordering cannot establish this relationship.
-export function predecessor(rows: Option[], target: string) {
-  const ids = new Set<string>();
-  for (const { installation: item } of rows) {
-    if (item?.state === "known" && item.artifactId === target && item.previousArtifactId && item.previousArtifactId !== target)
-      ids.add(item.previousArtifactId);
-  }
-  if (ids.size === 1) return [...ids][0];
-}
-export function classify(row: Option, target: string, previous?: string): VersionState {
+// Classify each node solely from its own confirmed installation relative to the target artifact.
+// Do not extrapolate a single upgraded node's previousArtifactId into a fleet-wide predecessor.
+export function classify(row: Option, target: string): VersionState {
   const it = row.installation;
   if (it?.state === "unregistered") return "idle";
   if (!target || it?.state !== "known") return "unknown";
   if (it.artifactId === target) return "v1";
-  return it.artifactId === previous ? "v2" : "v3";
+  return "v3";
 }
 export function canShowUpgrade(state: VersionState) {
   return state === "v2" || state === "v3";
@@ -47,13 +39,11 @@ export function canShowUpgrade(state: VersionState) {
 export function stableNodes(selected: string[], old: Option[], current: Option[], target: string) {
   const before = new Map(old.map(n => [n.id, n]));
   const after = new Map(current.map(n => [n.id, n]));
-  const previous = predecessor(old, target);
-  const now = predecessor(current, target);
   return selected.every(id => {
     const a = before.get(id), b = after.get(id);
-    return a && b && a.environment === b.environment && a.address === b.address &&
+    return Boolean(a && b && a.environment === b.environment && a.address === b.address &&
       JSON.stringify(a.installation) === JSON.stringify(b.installation) &&
-      classify(a, target, previous) === classify(b, target, now);
+      classify(a, target) === classify(b, target));
   });
 }
 export function toggleSelection(ids: Set<string>, page: string[], add: boolean) {

@@ -4,7 +4,7 @@ import { msg } from "@/i18n";
 import { HexGrid, HexLegend } from "@/components/Hex/HexGrid";
 import picker from "@/components/HostPicker/hostPicker.module.css";
 import type { Artifact } from "../catalog/data";
-import { canShowUpgrade, classify, predecessor, toggleSelection, type Option } from "./installation";
+import { canShowUpgrade, classify, toggleSelection, type Option } from "./installation";
 import { counts, versionGrid } from "./tasks";
 import { useGridView } from "./view";
 import T from "./text.json";
@@ -25,8 +25,7 @@ export function NodePicker({ rows, artifact, application, target, initial, cance
   const [size, setSize] = useState(20);
   const [error, setError] = useState("");
   const view = useGridView(versionGrid(rows.length), labels);
-  const previous = predecessor(rows, artifact.id);
-  const status = (n: Option) => classify(n, artifact.id, previous);
+  const status = (n: Option) => classify(n, artifact.id);
   const filtered = rows.filter(n => (!state || status(n) === state) && (!different || canShowUpgrade(status(n))) &&
     [n.name, n.address, n.id].some(v => v?.toLowerCase().includes(q.trim().toLowerCase())));
   const items = filtered.map(n => {
@@ -70,7 +69,7 @@ export function NodePicker({ rows, artifact, application, target, initial, cance
       <Flex gap={8} wrap align="center">
         <SearchInput width={220} value={q} placeholder={T.find} onChange={v => { setQ(v); setPage(1); }} />
         <FilterSelect label={T.status} value={state} onChange={v => { setState(v); setPage(1); }}
-          options={Object.entries(labels).map(([value, label]) => ({ value, label }))} />
+          options={(["v1", "v3", "idle", "unknown"] as const).map(value => ({ value, label: labels[value] }))} />
         <Checkbox checked={different} onChange={e => { setDifferent(e.target.checked); setPage(1); }}>{T.different}</Checkbox>
       </Flex>
       <Flex gap={8} wrap align="center">
