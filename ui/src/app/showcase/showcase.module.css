@@ -41,6 +41,7 @@
 .batchSep { width: 1px; height: 20px; background: rgb(250 249 245 / 18%); }
 .batchDanger { color: var(--hi-color-error-on-dark); }
 .treeBox { display: flex; flex-direction: column; height: 380px; padding-bottom: var(--hi-space-8); }
+.sideBox { display: flex; flex-direction: column; height: 380px; border-left: 1px solid var(--hi-color-split); }
 .logBox { display: flex; flex-direction: column; height: 220px; }
 .hexBox { margin-top: var(--hi-space-8); }
 .palette { display: flex; gap: var(--hi-space-8); }

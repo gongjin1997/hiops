@@ -92,6 +92,17 @@ export const showcase = {
   emptyDesc: "新建一个工程开始交付",
   noMatch: "未找到匹配的工程",
   stepTree: "步骤树与树",
+  sideList: "侧栏列表（悬停、聚焦或选中显示 24 × 24 更多按钮）",
+  sideListGroup: "配置分组",
+  sideListSearch: "搜索分组",
+  sideListAdd: "新建分组",
+  sideListRename: "重命名",
+  sideListDelete: "删除",
+  sideListItems: [
+    ["all", "全部分组", "默认全部可见", 18],
+    ["core", "核心配置", "支付与网关", 12],
+    ["extra", "扩展配置", "只读示例", 6],
+  ] as [string, string, string, number][],
   treeItems: [
     [1, "场景确认", "done"], [1, "部署前准备", "done"], [2, "齐套制品管理", "done"], [3, "制品加载", "done"], [3, "制品检查", "done"],
     [1, "部署与调测", "running"], [2, "M1 服务部署", "done"], [2, "M2 服务部署", "running"], [2, "M3 服务部署", "todo"], [1, "验收", "todo"],

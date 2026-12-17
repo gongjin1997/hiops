@@ -12,7 +12,7 @@ import { Sparkline } from "@/components/Chart/MiniCharts";
 import { EnvClassTag } from "../shell/EnvSwitcher";
 import { usePageCrumbs } from "@/lib/page/meta";
 import s from "./showcase.module.css";
-import { CheckList, DataTable, DescriptionList, EmptyState, ErrorState, ForbiddenState, IconButton, LOADED, NameLink, NoMatchState, Notice, OptionCards, Panel, RemoteSelect, RowActions, SegmentBar, SplitPanel, StageBar, StatRow, StatTile, StatusDot, StatusTag, SubTabs, TimeRangeFilter, Trend, type Column } from "@/foundation";
+import { CheckList, DataTable, DescriptionList, EmptyState, ErrorState, ForbiddenState, IconButton, LOADED, NameLink, NoMatchState, Notice, OptionCards, Panel, RemoteSelect, RowActions, SegmentBar, SideList, SplitPanel, StageBar, StatRow, StatTile, StatusDot, StatusTag, SubTabs, TimeRangeFilter, Trend, type Column } from "@/foundation";
 
 const T = msg.showcase;
 const SW: TokenName[] = [
@@ -115,6 +115,8 @@ export function Component() {
   const [code, setCode] = useState(T.sqlSample);
   const [hidden, setHidden] = useState<Record<string, string[]>>({});
   const [tab, setTab] = useState("basic");
+  const [sideKey, setSideKey] = useState("core");
+  const [sideSearch, setSideSearch] = useState("");
   const [timeRange, setTimeRange] = useState<{ range?: string; from?: string; to?: string }>({});
   const [remoteA, setRemoteA] = useState<string | undefined>("order-service");
   const [remoteB, setRemoteB] = useState<string | undefined>(T.scenes[0]);
@@ -416,8 +418,34 @@ export function Component() {
           className={s.sec}
           title={T.stepTree}
         >
-          <div className={s.treeBox}>
-            <StepTree label={T.stepTree} active="t7" items={T.treeItems.map(([level, label, state], i) => ({ key: `t${i}`, level, label, state, meta: level === 1 && i === 5 ? "1 / 3" : undefined }))} />
+          <div className={s.grid2}>
+            <div className={s.treeBox}>
+              <StepTree label={T.stepTree} active="t7" items={T.treeItems.map(([level, label, state], i) => ({ key: `t${i}`, level, label, state, meta: level === 1 && i === 5 ? "1 / 3" : undefined }))} />
+            </div>
+            <div className={s.sideBox}>
+              <SideList
+                label={T.sideList}
+                search={{ value: sideSearch, onChange: setSideSearch, placeholder: T.sideListSearch }}
+                groups={[{
+                  label: T.sideListGroup,
+                  items: T.sideListItems
+                    .filter(([, label]) => !sideSearch.trim() || label.includes(sideSearch.trim()))
+                    .map(([key, label, hint, count]) => ({
+                      key,
+                      label,
+                      hint,
+                      count,
+                      menu: key === "all" ? undefined : [
+                        { key: "rename", label: T.sideListRename, onClick: () => void message.info(label) },
+                        { key: "delete", label: T.sideListDelete, danger: true, onClick: () => void message.info(label) },
+                      ],
+                    })),
+                }]}
+                selected={sideKey}
+                onSelect={setSideKey}
+                create={{ label: T.sideListAdd, onClick: () => void message.info(T.sideListAdd) }}
+              />
+            </div>
           </div>
         </Panel>
 
