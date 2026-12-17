@@ -28,7 +28,7 @@ import { RuleDrawer } from "../region/RuleDrawer";
 import { canManage, ruleDefaults, validRule } from "../region/rules";
 import L from "../region/messages.json";
 import s from "../assets.module.css";
-import { ConfirmProvider, DataTable, DescriptionList, EmptyState, Mono, NameLink, NotFound, Notice, Panel, RefreshButton, RowActions, SectionTitle, SplitPanel, StatusDot, Time, TIME_WIDTH, UpdatedAt, useConfirm, type Column } from "@/foundation";
+import { ConfirmProvider, DataTable, DescriptionList, EmptyState, Mono, NameLink, NotFound, Notice, Panel, RefreshButton, RowActions, SectionTitle, SplitPanel, StatusDot, Time, TIME_WIDTH, UpdatedAt, useConfirm, type Column, type PanelProps } from "@/foundation";
 
 const T = msg.assets.topology;
 const TABS = ["business", "resource", "rules"] as const;
@@ -43,18 +43,22 @@ export function TopologyPage() {
   usePageCrumbs([known && { label: T.tabs[active] }]);
   if (!known) return <NotFound />;
 
-  return (
-    <Panel
-      padding="none"
-      tabs={{ active, items: TABS.map((k) => ({ key: k, label: T.tabs[k], to: envHref(env, `assets/topology/${k}`) })) }}
-    >
-      {active !== "rules" && <TreeTab key={JSON.stringify([env, active])} env={env} tab={active} />}
-      {active === "rules" && <RegionRulesTab env={env} />}
-    </Panel>
-  );
+  const tabs: NonNullable<PanelProps["tabs"]> = {
+    active,
+    items: TABS.map((k) => ({ key: k, label: T.tabs[k], to: envHref(env, `assets/topology/${k}`) })),
+  };
+
+  if (active === "rules") {
+    return (
+      <Panel padding="none" tabs={tabs}>
+        <RegionRulesTab env={env} />
+      </Panel>
+    );
+  }
+  return <TreeTab key={JSON.stringify([env, active])} env={env} tab={active} tabs={tabs} />;
 }
 
-function TreeTab({ env, tab }: { env: string; tab: TreeKind }) {
+function TreeTab({ env, tab, tabs }: { env: string; tab: TreeKind; tabs: NonNullable<PanelProps["tabs"]> }) {
   const state = useAssetTree(env, tab);
   const { hosts, tree, selected, filtered, query, key } = state;
   const B = T.business;
@@ -65,6 +69,7 @@ function TreeTab({ env, tab }: { env: string; tab: TreeKind }) {
   const empty = !tree.nodes.length && !query.isLoading && !query.isError;
   return (
     <SplitPanel
+      tabs={tabs}
       side={<AssetSidebar state={state} />}
     >
       <div className={s.pad}>
@@ -85,7 +90,7 @@ function TreeTab({ env, tab }: { env: string; tab: TreeKind }) {
         empty && !filtered.length && !hosts.isLoading && !hosts.isError ?
           <EmptyState title={T[tab].empty} description={T[tab].emptyDesc} /> :
           <DataTable<Host>
-            variant="inset"
+            variant="bare"
             rowKey={r => r.id}
             columns={[
               { key: "name", title: msg.assets.hosts.cols.name, render: (_, r) => <NameLink to={envHref(env, `assets/hosts/${enc(r.id)}`)}>{r.hostName}</NameLink> },
@@ -208,7 +213,7 @@ function RuleList({ env, canWrite }: { env: string; canWrite: boolean }) {
             </>
           ),
         }}
-        notice={rules.data && rows.length !== rules.data.length && <Notice type="error">{L.invalidRow}</Notice>} variant="inset" rowKey={(r) => r.id} columns={cols} data={rows} query={rules} empty={{ title: R.empty, description: R.emptyDesc }} />
+        notice={rules.data && rows.length !== rules.data.length && <Notice type="error">{L.invalidRow}</Notice>} variant="bare" rowKey={(r) => r.id} columns={cols} data={rows} query={rules} empty={{ title: R.empty, description: R.emptyDesc }} />
       {canWrite && editing && <RuleDrawer env={env} editing={editing === "new" ? null : editing}
         regions={options("region")} zones={options("zone")} nodes={nodes} onClose={() => setEditing(null)} />}
       <ReclassifyModal env={env} open={reclassifyOpen} onClose={() => setReclassifyOpen(false)} />
