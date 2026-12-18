@@ -536,6 +536,12 @@ func (s *Service) manageEngineeringRun(w http.ResponseWriter, r *http.Request) {
 	}
 	var run, stage string
 	err = tx.QueryRowContext(r.Context(), "SELECT id,stage FROM delivery_engineering_runs WHERE project=$1 AND task_key=$2 AND ended IS NULL FOR UPDATE", project, Key(kind, project, id)).Scan(&run, &stage)
+	if errors.Is(err, sql.ErrNoRows) && !single && !skip {
+		// No batch is running for this project, so it is already stopped: cancelling it again
+		// (a repeated click, or a batch that finished meanwhile) succeeds instead of erroring.
+		engineeringResult(w, r, nil, nil)
+		return
+	}
 	if errors.Is(err, sql.ErrNoRows) && single && !skip {
 		var status string
 		err = tx.QueryRowContext(r.Context(), "SELECT status,coalesce(nullif(stage,''),'deploy') FROM delivery_service_logs WHERE project_id=$1 AND id=$2 FOR UPDATE", project, id).Scan(&status, &stage)

@@ -289,6 +289,12 @@ func TestEngineeringReleaseBindingNamesTheReason(t *testing.T) {
 	if status != "fail" || !strings.Contains(message, "Go 发布未能登记") || !strings.Contains(message, "属于 development 环境") {
 		t.Fatalf("failed binding did not name the reason: %s %q", status, message)
 	}
+	// Cancelling a batch that has already ended is not an error.
+	var cancelled portalInput
+	identityRequest(t, h, "POST", engineeringAPI+"/cancel/batch?projectId=bind2", nil, admin, 200, &cancelled)
+	if !recSuccess(cancelled) {
+		t.Fatal("cancelling an ended batch failed", cancelled)
+	}
 }
 
 func TestEngineeringSchedulerInstallsBoundArtifactOnNode(t *testing.T) {
