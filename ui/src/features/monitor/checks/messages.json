@@ -27,6 +27,12 @@
   },
   "hiddenIssue": "{field}未通过校验，请核对原配置。",
   "targetIndex": "目标主机第 {n} 项",
+  "scriptPlaceholder": "选择当前环境已登记的脚本",
+  "scriptEmpty": "当前环境暂无已登记脚本",
+  "scriptNoMatch": "未找到匹配的已登记脚本",
+  "scriptDenied": "没有查看脚本仓库的权限，请核对授权。",
+  "scriptMissing": "当前环境无法提供脚本候选",
+  "scriptFailed": "读取已登记脚本失败，请重试。",
   "fields": {
     "name": "检查名称不能为空且不能超过 128 个字符",
     "status": "请选择有效的检查状态。",

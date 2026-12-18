@@ -15,6 +15,7 @@ import { CheckDetail } from "../checks/CheckDetail";
 import { checkSelection, indexChecks, useCheckLink } from "../checks/checkLink";
 import { useCheckNotifications } from "../CheckNotifications";
 import { CheckEditorPanel, mayEditChecks, useCheckEditor } from "../checks/CheckEditor";
+import { CheckAccountField, CheckScriptField } from "../checks/ScriptCheckInputs";
 import { initialCheck } from "../checks/definition";
 import L from "../checks/messages.json";
 import s from "../monitor.module.css";
@@ -39,11 +40,13 @@ export function ChecksPage() {
   const canRead = !nav.error && (nav.data?.environmentId === undefined || nav.data.environmentId === env) &&
     Array.isArray(nav.data?.permissions) && nav.data.permissions.includes("observe.metric:read");
   const canWrite = canRead && mayEditChecks(env, nav.data);
+  const canReadOps = !nav.error && (nav.data?.environmentId === undefined || nav.data.environmentId === env) &&
+    Array.isArray(nav.data?.permissions) && nav.data.permissions.includes("ops.record:read");
   if (!canRead && checkSelection(search) !== null) return nav.isLoading ? null : <PageState kind="forbidden" />;
-  return <EnvironmentChecks key={JSON.stringify([env, canWrite])} env={env} canWrite={canWrite} canRead={canRead} />;
+  return <EnvironmentChecks key={JSON.stringify([env, canWrite])} env={env} canWrite={canWrite} canRead={canRead} canReadOps={canReadOps} />;
 }
 
-function EnvironmentChecks({ env, canWrite, canRead }: { env: string; canWrite: boolean; canRead: boolean }) {
+function EnvironmentChecks({ env, canWrite, canRead, canReadOps }: { env: string; canWrite: boolean; canRead: boolean; canReadOps: boolean }) {
   const { env: envObj } = useCurrentEnvironment();
   const isProd = normalizeEnvClass(envObj?.class) === "production";
   const confirm = useConfirm();
@@ -161,14 +164,14 @@ function EnvironmentChecks({ env, canWrite, canRead }: { env: string; canWrite: 
       />
       {notifications.dialog}
       {editable && drawer && <ConfirmProvider>
-        <CheckDrawer env={env} item={drawer.item} onClose={() => setDrawer(null)} />
+        <CheckDrawer env={env} item={drawer.item} canReadOps={canReadOps} onClose={() => setDrawer(null)} />
       </ConfirmProvider>}
       {link.id !== null && <CheckDetail key={link.id} env={env} id={link.id} row={byId.get(link.id)} checks={checks} onClose={link.close} />}
     </>
   );
 }
 
-function CheckDrawer({ env, item, onClose }: { env: string; item?: CheckDefinition; onClose: () => void }) {
+function CheckDrawer({ env, item, canReadOps, onClose }: { env: string; item?: CheckDefinition; canReadOps: boolean; onClose: () => void }) {
   const { formProps, panel } = useCheckEditor({ env, item, onClose });
   const initial = initialCheck(item);
   const checkType = Form.useWatch("checkType", formProps.form) ?? initial.checkType;
@@ -254,10 +257,10 @@ function CheckDrawer({ env, item, onClose }: { env: string; item?: CheckDefiniti
         {checkType === "script" && (
           <Row gutter={[24, 16]}>
             <Col xs={24} lg={12}><Form.Item name="scriptName" label={C.form.scriptName} rules={[{ required: needsScript, whitespace: needsScript, message: L.fields.scriptName }]}>
-              <Input maxLength={128} spellCheck={false} />
+              <CheckScriptField env={env} canReadOps={canReadOps} disabled={panel.pending} />
             </Form.Item></Col>
             <Col xs={24} lg={12}><Form.Item name="executeUser" label={C.form.executeUser}>
-              <Input maxLength={64} spellCheck={false} />
+              <CheckAccountField env={env} canReadOps={canReadOps} disabled={panel.pending} />
             </Form.Item></Col>
           </Row>
         )}
