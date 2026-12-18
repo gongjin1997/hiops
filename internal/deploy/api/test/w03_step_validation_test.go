@@ -3,7 +3,10 @@ package api_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"hiops/internal/app"
+	"hiops/internal/delivery/version"
 	deployapi "hiops/internal/deploy/api"
 	"hiops/internal/execution"
 	"hiops/internal/store"
@@ -892,4 +897,482 @@ WHERE project_id=$1 AND synced_digests @> jsonb_build_array($2::text, $3::text)`
 	}
 	t.Logf("W03 formal import & direct deploy evidence: pv100=%s pv110=%s dbRun=%s cfgRun=%s orderRun=%s isoCfgRun=%s isoDBRun=%s",
 		pv100.ID, pv110.ID, dbFin1.ExecutionRunID, cfgFin.ExecutionRunID, orderFin.ExecutionRunID, isoCfgStack.ExecutionRunID, isoDBStack.ExecutionRunID)
+}
+
+// TestW03VersionSQLSourceFailClosedAndOrdinaryCompatPostgres verifies e4504 Finding 1:
+//   - Execution explicitly distinguishes confirmed ordinary non-versioned stacks from lookup/decode/match failures.
+//   - Missing/corrupted/duplicate deploy_stacks, unmatched run-group members, direct non-template runs,
+//     client-supplied version fields, non-ready versions, and post-admission replaced SQL files ALL fail closed
+//     with ZERO writes to the target database and NEVER fall back to a same-named ordinary SQL file.
+//   - Ordinary non-versioned stacks & run-groups using ordinary SQL files remain fully compatible.
+func TestW03VersionSQLSourceFailClosedAndOrdinaryCompatPostgres(t *testing.T) {
+	ctx := context.Background()
+	h := sampleproduct.NewClusterHarness(t, 0)
+	h.AllowLocalOutbound()
+	db := h.EnvDB()
+	appID := h.EnvServer().LegacyAppID()
+	envBase := "/api/v1/environments/" + h.EnvID
+	base := envBase + "/deploy"
+
+	_, dbUser, dbPass, targetSchema := h.PGTargetSchema()
+	parsedPG, err := url.Parse(h.DSN)
+	if err != nil {
+		t.Fatalf("parse DSN: %v", err)
+	}
+	pgPort, _ := strconv.Atoi(parsedPG.Port())
+	if pgPort == 0 {
+		pgPort = 5432
+	}
+	h.API(http.MethodPost, envBase+"/database-connections", stepMap{
+		"name": "e4504-target-pg", "host": "127.0.0.1", "port": pgPort,
+		"dbname": strings.TrimPrefix(parsedPG.Path, "/"), "username": dbUser, "password": dbPass,
+		"settings": []stepMap{{"key": "sslmode", "value": "disable"}, {"key": "currentSchema", "value": targetSchema}},
+	}, http.StatusCreated, nil)
+
+	// Prepare sentinel table + ordinary table in isolated target schema.
+	if _, err := h.DB.ExecContext(ctx, fmt.Sprintf(`
+		CREATE TABLE "%s".e4504_sentinel (tag text NOT NULL);
+		CREATE TABLE "%s".e4504_ordinary (tag text NOT NULL);
+	`, targetSchema, targetSchema)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Place a same-named ordinary SQL file at KitRoot/db-init/1.0.0/001_init.sql (and ordinary/ok.sql).
+	// If ANY fail-closed path ever fell back to ordinary loadSQLToolSource, e4504_sentinel would get a row!
+	if err := os.MkdirAll(filepath.Join(h.KitRoot, "db-init", "1.0.0"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(h.KitRoot, "ordinary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(h.KitRoot, "db-init", "1.0.0", "001_init.sql"), []byte("INSERT INTO e4504_sentinel(tag) VALUES ('FALLBACK_LEAK');"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(h.KitRoot, "ordinary", "ok.sql"), []byte("INSERT INTO e4504_ordinary(tag) VALUES ('ORDINARY_OK');"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Formally import unmodified sample-erp 1.0.0.
+	if _, err := sampleproduct.BuildVersion(h.KitRoot, "1.0.0", sampleproduct.BuildOptions{LargeArtifactBytes: 4096}); err != nil {
+		t.Fatalf("BuildVersion 1.0.0: %v", err)
+	}
+	var pv100 struct {
+		ID string `json:"id"`
+	}
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", stepMap{
+		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+	}, http.StatusCreated, &pv100)
+
+	assertZeroSentinelAndOrders := func(label string) {
+		t.Helper()
+		var sentinelCount int
+		if err := h.DB.QueryRowContext(ctx, fmt.Sprintf(`SELECT count(*) FROM "%s".e4504_sentinel`, targetSchema)).Scan(&sentinelCount); err != nil || sentinelCount != 0 {
+			t.Fatalf("%s leaked fallback write into e4504_sentinel: count=%d err=%v", label, sentinelCount, err)
+		}
+		var hasOrders bool
+		if err := h.DB.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, targetSchema+".sample_erp_orders").Scan(&hasOrders); err != nil || hasOrders {
+			t.Fatalf("%s unexpectedly created sample_erp_orders: exists=%v err=%v", label, hasOrders, err)
+		}
+	}
+
+	execSvc := h.Server.ExecutionService()
+	runDirectSQL := func(label, kind, stepKey string, input stepMap, setupStack func(runID string)) execution.Run {
+		t.Helper()
+		rawIn, _ := json.Marshal(input)
+		run, err := execSvc.CreateRun(ctx, execution.CreateRunRequest{
+			EnvID: h.EnvID, Kind: kind, Name: label, Actor: "initial-admin", SourceRef: "template:direct",
+			Steps: []execution.StepSpec{{Key: stepKey, ExecutorType: "sqlTool", Input: rawIn}},
+		})
+		if err != nil {
+			t.Fatalf("%s CreateRun: %v", label, err)
+		}
+		if setupStack != nil {
+			setupStack(run.ID)
+		}
+		_, _ = execSvc.AdvanceRun(ctx, run.ID)
+		got, err := execSvc.GetRun(ctx, h.EnvID, run.ID)
+		if err != nil {
+			t.Fatalf("%s GetRun: %v", label, err)
+		}
+		return got
+	}
+
+	const sampleSQLPath = "/db-init/1.0.0/001_init.sql"
+
+	// Negative 1: Direct KindTemplate run with NO deploy_stacks row -> fails closed, zero fallback.
+	if r := runDirectSQL("neg-missing-stack", execution.KindTemplate, "step-1", stepMap{
+		"connectionRef": "e4504-target-pg", "sqlFile": sampleSQLPath, "sqlVersion": "neg-1",
+	}, nil); r.Status != execution.StatusFailed {
+		t.Fatalf("missing deploy_stacks must fail closed, got %s", r.Status)
+	}
+	assertZeroSentinelAndOrders("neg-missing-stack")
+
+	// Negative 2: Non-template execution kind (KindOpsJob) with sqlFile -> fails closed, zero fallback.
+	if r := runDirectSQL("neg-non-template-kind", execution.KindOpsJob, "step-1", stepMap{
+		"connectionRef": "e4504-target-pg", "sqlFile": sampleSQLPath, "sqlVersion": "neg-2",
+	}, nil); r.Status != execution.StatusFailed {
+		t.Fatalf("non-template kind sqlFile must fail closed, got %s", r.Status)
+	}
+	assertZeroSentinelAndOrders("neg-non-template-kind")
+
+	// Negative 3: Client tries to inject versionId/sourceVersionId into StepInput -> rejected, zero writes.
+	if r := runDirectSQL("neg-client-version-spoof", execution.KindTemplate, "step-1", stepMap{
+		"connectionRef": "e4504-target-pg", "sqlFile": sampleSQLPath, "sqlVersion": "neg-3",
+		"versionId": pv100.ID, "sourceVersionId": pv100.ID,
+	}, nil); r.Status != execution.StatusFailed {
+		t.Fatalf("client-injected versionId must fail closed, got %s", r.Status)
+	}
+	assertZeroSentinelAndOrders("neg-client-version-spoof")
+
+	// Negative 4: Corrupted/undecodable deploy_stacks payload (members is non-array string) -> fails closed, zero fallback!
+	if r := runDirectSQL("neg-corrupt-stack-json", execution.KindTemplate, "step-1", stepMap{
+		"connectionRef": "e4504-target-pg", "sqlFile": sampleSQLPath, "sqlVersion": "neg-4",
+	}, func(runID string) {
+		bad, _ := json.Marshal(stepMap{"id": "stk-corrupt", "appId": appID, "executionRunId": runID, "members": "corrupted"})
+		if _, err := db.ExecContext(ctx, `INSERT INTO deploy_stacks(family, id, payload) VALUES('dp_stack_v1', 'stk-corrupt', $1::jsonb)`, string(bad)); err != nil {
+			t.Fatal(err)
+		}
+	}); r.Status != execution.StatusFailed {
+		t.Fatalf("corrupted deploy_stacks JSON must fail closed, got %s", r.Status)
+	}
+	assertZeroSentinelAndOrders("neg-corrupt-stack-json")
+
+	// Negative 5: Duplicate deploy_stacks rows sharing executionRunId -> fails closed, zero fallback!
+	if r := runDirectSQL("neg-dup-stack", execution.KindTemplate, "step-1", stepMap{
+		"connectionRef": "e4504-target-pg", "sqlFile": sampleSQLPath, "sqlVersion": "neg-5",
+	}, func(runID string) {
+		for _, id := range []string{"stk-dup-a", "stk-dup-b"} {
+			raw, _ := json.Marshal(stepMap{"id": id, "appId": appID, "executionRunId": runID, "templateId": "tpl-x"})
+			if _, err := db.ExecContext(ctx, `INSERT INTO deploy_stacks(family, id, payload) VALUES('dp_stack_v1', $1, $2::jsonb)`, id, string(raw)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}); r.Status != execution.StatusFailed {
+		t.Fatalf("duplicate deploy_stacks rows must fail closed, got %s", r.Status)
+	}
+	assertZeroSentinelAndOrders("neg-dup-stack")
+
+	// Negative 6: Run-group stack whose members do NOT match stepKey -> fails closed, zero fallback!
+	if r := runDirectSQL("neg-unmatched-member", execution.KindTemplate, "step-1", stepMap{
+		"connectionRef": "e4504-target-pg", "sqlFile": sampleSQLPath, "sqlVersion": "neg-6",
+	}, func(runID string) {
+		raw, _ := json.Marshal(stepMap{
+			"id": "stk-unmatched", "appId": appID, "executionRunId": runID, "runGroupId": "rg-1",
+			"members": []stepMap{{"key": "other", "templateId": "tpl-v", "sourceVersionId": pv100.ID}},
+		})
+		if _, err := db.ExecContext(ctx, `INSERT INTO deploy_stacks(family, id, payload) VALUES('dp_stack_v1', 'stk-unmatched', $1::jsonb)`, string(raw)); err != nil {
+			t.Fatal(err)
+		}
+	}); r.Status != execution.StatusFailed {
+		t.Fatalf("unmatched run-group member must fail closed, got %s", r.Status)
+	}
+	assertZeroSentinelAndOrders("neg-unmatched-member")
+
+	// Negative 7: Post-admission replaced version SQL file (both content AND sha256 altered after binding!) ->
+	// frozen versionSqlBindings.sha256 catches the replacement, fails closed, ZERO writes to sentinel!
+	var origSHA, origContent string
+	if err := h.DB.QueryRowContext(ctx, `SELECT sha256, content FROM delivery_version_files WHERE version_id=$1 AND kind='sql' AND ltrim(rel_path,'/')=ltrim($2,'/')`, pv100.ID, sampleSQLPath).Scan(&origSHA, &origContent); err != nil {
+		t.Fatal(err)
+	}
+	replacedSQL := "INSERT INTO e4504_sentinel(tag) VALUES ('REPLACED_SQL');"
+	repSum := sha256.Sum256([]byte(replacedSQL))
+	replacedSHA := hex.EncodeToString(repSum[:])
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_version_files SET content=$1, sha256=$2 WHERE version_id=$3 AND kind='sql' AND ltrim(rel_path,'/')=ltrim($4,'/')`, replacedSQL, replacedSHA, pv100.ID, sampleSQLPath); err != nil {
+		t.Fatal(err)
+	}
+	if r := runDirectSQL("neg-replaced-sql", execution.KindTemplate, "step-1", stepMap{
+		"connectionRef": "e4504-target-pg", "sqlFile": sampleSQLPath, "sqlVersion": "neg-7",
+	}, func(runID string) {
+		raw, _ := json.Marshal(stepMap{
+			"id": "stk-replaced", "appId": appID, "executionRunId": runID, "templateId": "tpl-db", "sourceVersionId": pv100.ID,
+			"versionSqlBindings": stepMap{"step-1": stepMap{"versionId": pv100.ID, "sqlFile": sampleSQLPath, "sha256": origSHA}},
+		})
+		if _, err := db.ExecContext(ctx, `INSERT INTO deploy_stacks(family, id, payload) VALUES('dp_stack_v1', 'stk-replaced', $1::jsonb)`, string(raw)); err != nil {
+			t.Fatal(err)
+		}
+	}); r.Status != execution.StatusFailed {
+		t.Fatalf("post-admission replaced SQL file must fail closed, got %s", r.Status)
+	}
+	assertZeroSentinelAndOrders("neg-replaced-sql")
+
+	// Restore original SQL file content & sha256, then test Negative 8: version status != 'ready' -> fails closed, zero fallback!
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_version_files SET content=$1, sha256=$2 WHERE version_id=$3 AND kind='sql' AND ltrim(rel_path,'/')=ltrim($4,'/')`, origContent, origSHA, pv100.ID, sampleSQLPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_product_versions SET status='importing' WHERE id=$1`, pv100.ID); err != nil {
+		t.Fatal(err)
+	}
+	if r := runDirectSQL("neg-not-ready", execution.KindTemplate, "step-1", stepMap{
+		"connectionRef": "e4504-target-pg", "sqlFile": sampleSQLPath, "sqlVersion": "neg-8",
+	}, func(runID string) {
+		raw, _ := json.Marshal(stepMap{
+			"id": "stk-not-ready", "appId": appID, "executionRunId": runID, "templateId": "tpl-db", "sourceVersionId": pv100.ID,
+			"versionSqlBindings": stepMap{"step-1": stepMap{"versionId": pv100.ID, "sqlFile": sampleSQLPath, "sha256": origSHA}},
+		})
+		if _, err := db.ExecContext(ctx, `INSERT INTO deploy_stacks(family, id, payload) VALUES('dp_stack_v1', 'stk-not-ready', $1::jsonb)`, string(raw)); err != nil {
+			t.Fatal(err)
+		}
+	}); r.Status != execution.StatusFailed {
+		t.Fatalf("non-ready product version must fail closed, got %s", r.Status)
+	}
+	assertZeroSentinelAndOrders("neg-not-ready")
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_product_versions SET status='ready' WHERE id=$1`, pv100.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Positive 1: Ordinary non-versioned template (single stack AND run-group) using ordinary kittingFile/sqlFile succeeds!
+	var ordTpl deployapi.TemplateRecord
+	h.API(http.MethodPost, base+"/templates", stepMap{
+		"name": "ordinary-sql-tpl",
+		"steps": []stepMap{{
+			"key": "ord-sql", "name": "普通数据库脚本", "type": "sqlTool",
+			"config": stepMap{"connectionRef": "e4504-target-pg", "kittingFile": "ordinary/ok.sql", "sqlVersion": "ord-v1"},
+		}},
+	}, http.StatusCreated, &ordTpl)
+	var ordStack deployapi.StackRecord
+	h.API(http.MethodPost, base+"/stacks", stepMap{"name": "ord-stack", "templateId": ordTpl.ID}, http.StatusAccepted, &ordStack)
+	if ordStack.Status != execution.StatusSucceeded {
+		t.Fatalf("ordinary SQL stack failed: status=%s run=%+v", ordStack.Status, ordStack.Run)
+	}
+	var ordCount int
+	if err := h.DB.QueryRowContext(ctx, fmt.Sprintf(`SELECT count(*) FROM "%s".e4504_ordinary WHERE tag='ORDINARY_OK'`, targetSchema)).Scan(&ordCount); err != nil || ordCount != 1 {
+		t.Fatalf("ordinary SQL write count=%d err=%v", ordCount, err)
+	}
+	var ordRG deployapi.RunGroupRecord
+	h.API(http.MethodPost, base+"/run-groups", stepMap{
+		"name": "ord-rg", "members": []stepMap{{"key": "m1", "templateId": ordTpl.ID}},
+	}, http.StatusCreated, &ordRG)
+	var ordRGStack deployapi.StackRecord
+	h.API(http.MethodPost, base+"/run-groups/"+ordRG.ID+"/execute", stepMap{}, http.StatusAccepted, &ordRGStack)
+	if ordRGStack.Status != execution.StatusSucceeded {
+		t.Fatalf("ordinary SQL run-group failed: status=%s run=%+v", ordRGStack.Status, ordRGStack.Run)
+	}
+
+	// Positive 2: Genuine unmodified sample-db-init stack (admitted via POST /stacks -> freezes versionSqlBindings)
+	// AND run-group member both execute verified version SQL without touching e4504_sentinel!
+	var listResp struct {
+		Items []deployapi.TemplateRecord `json:"items"`
+	}
+	h.API(http.MethodGet, base+"/templates", nil, http.StatusOK, &listResp)
+	var dbInitID string
+	for _, it := range listResp.Items {
+		if it.Name == "sample-db-init" && it.SourceVersionID == pv100.ID {
+			dbInitID = it.ID
+			break
+		}
+	}
+	if dbInitID == "" {
+		t.Fatalf("sample-db-init bundled template not found")
+	}
+	var verStack deployapi.StackRecord
+	h.API(http.MethodPost, base+"/stacks", stepMap{
+		"name": "ver-db-init-stack", "templateId": dbInitID,
+		"parameters": stepMap{"DB_CONNECTION_REF": "e4504-target-pg"},
+	}, http.StatusAccepted, &verStack)
+	if verStack.Status != execution.StatusSucceeded {
+		t.Fatalf("verified version SQL stack failed: status=%s run=%+v", verStack.Status, verStack.Run)
+	}
+	// Verify server-frozen versionSqlBindings persisted in deploy_stacks (not exposed in public stack JSON).
+	var boundSHA string
+	if err := db.QueryRowContext(ctx, `SELECT payload->'versionSqlBindings'->'step-1'->>'sha256' FROM deploy_stacks WHERE family='dp_stack_v1' AND id=$1`, verStack.ID).Scan(&boundSHA); err != nil || boundSHA != origSHA {
+		t.Fatalf("expected server-frozen versionSqlBindings sha256=%s, got %q err=%v", origSHA, boundSHA, err)
+	}
+	var sentinelCount, orderCount int
+	if err := h.DB.QueryRowContext(ctx, fmt.Sprintf(`SELECT count(*) FROM "%s".e4504_sentinel`, targetSchema)).Scan(&sentinelCount); err != nil || sentinelCount != 0 {
+		t.Fatalf("version SQL execution leaked into sentinel: count=%d err=%v", sentinelCount, err)
+	}
+	if err := h.DB.QueryRowContext(ctx, fmt.Sprintf(`SELECT count(*) FROM "%s".sample_erp_orders WHERE id='seed-1.0.0'`, targetSchema)).Scan(&orderCount); err != nil || orderCount != 1 {
+		t.Fatalf("expected sample_erp_orders row from verified version SQL, got count=%d err=%v", orderCount, err)
+	}
+	t.Log("evidence e4504 Finding 1: 8 fail-closed negative cases produced zero target writes without ordinary fallback; server-frozen versionSqlBindings verified; ordinary & versioned stacks both succeeded")
+}
+
+// TestW03VersionTemplateSyncFailureFeedbackRecoveryAndUserProtectionPostgres verifies e4504 Finding 2:
+//   - OnVersionImported errors in both ImportManifestV2 and ImportEnvLocalV1 are NEVER silently ignored:
+//     caller gets explicit Chinese failure feedback in Notice + audit event (no raw SQL/driver leak).
+//   - Interrupted mid-way sync recovers idempotently via environment script registration API & SyncBundledVersionTemplates.
+//   - Pre-upgrade already-imported versions recover automatically across existing environments on startup (app.New).
+//   - Retries NEVER overwrite existing user templates (same name, same ID in deploy_templates, or same ID in deploy_template_versions)
+//     and NEVER lose values (verified via JSONB + xmin).
+func TestW03VersionTemplateSyncFailureFeedbackRecoveryAndUserProtectionPostgres(t *testing.T) {
+	ctx := context.Background()
+	h := sampleproduct.NewClusterHarness(t, 0)
+	env1 := h.EnvID
+
+	// Create second environment env2.
+	var env2Resp struct {
+		ID string `json:"id"`
+	}
+	h.API(http.MethodPost, "/api/v1/system/environments", stepMap{
+		"name": "e4504-sync-env2", "class": "staging", "stageRoot": filepath.Join(t.TempDir(), "stage2"),
+	}, http.StatusCreated, &env2Resp)
+	env2 := env2Resp.ID
+
+	env1DB := h.EnvDB()
+	env1AppID := h.EnvServer().LegacyAppID()
+	env2Srv, err := h.Server.OpenEnvironment(ctx, env2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env2DB := env2Srv.DB
+
+	// Pre-create a user-owned template in env1 with the SAME name ("sample-cfg-core") to verify zero overwrite / zero data loss.
+	var userSameName deployapi.TemplateRecord
+	h.API(http.MethodPost, "/api/v1/environments/"+env1+"/deploy/templates", stepMap{
+		"name":        "sample-cfg-core",
+		"description": "用户自有同名模板不可覆盖",
+		"steps":       []stepMap{{"key": "u-start", "name": "用户自定义起步", "type": "startStep"}},
+	}, http.StatusCreated, &userSameName)
+
+	// 1. Simulate mid-way OnVersionImported failure during ImportManifestV2:
+	//    env1 sync succeeds, env2 fails -> Notice MUST report explicit failure feedback + audit event recorded!
+	verSvc := h.Server.ProductVersionService()
+	origHook := verSvc.OnVersionImported
+	verSvc.OnVersionImported = func(c context.Context, pv version.ProductVersion, actorID string) error {
+		if err := h.Server.SyncVersionTemplatesForEnv(c, env1, pv, actorID); err != nil {
+			return err
+		}
+		return errors.New("simulated-driver-internal-error-for-env2")
+	}
+
+	if _, err := sampleproduct.BuildVersion(h.KitRoot, "1.0.0", sampleproduct.BuildOptions{LargeArtifactBytes: 4096}); err != nil {
+		t.Fatalf("BuildVersion 1.0.0: %v", err)
+	}
+	var imported version.ProductVersion
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", stepMap{
+		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+	}, http.StatusCreated, &imported)
+	verSvc.OnVersionImported = origHook
+
+	if !strings.Contains(imported.Notice, "同步失败") {
+		t.Fatalf("expected explicit sync failure notice on ImportManifestV2, got Notice=%q", imported.Notice)
+	}
+	if strings.Contains(imported.Notice, "simulated-driver-internal-error") {
+		t.Fatalf("Notice must not leak raw internal error text: %q", imported.Notice)
+	}
+	var auditCount int
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM audit_platform_logs WHERE action='product_version.post_import_sync_failed' AND resource_id=$1`, imported.ID).Scan(&auditCount); err != nil || auditCount != 1 {
+		t.Fatalf("expected platform audit event for post_import_sync_failed, got count=%d err=%v", auditCount, err)
+	}
+
+	// Also verify ImportEnvLocalV1 surfaces OnVersionImported failure notice explicitly (second call site in service.go).
+	v1Dir := filepath.Join(h.KitRoot, "v1-sync-check")
+	if err := os.MkdirAll(v1Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(v1Dir, "package.json"), []byte(`{"name":"v1-check","version":"1.0.0","artifactory":[{"id":"a1","type":"file","name":"demo.txt","path":"demo.txt"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	verSvc.OnVersionImported = func(context.Context, version.ProductVersion, string) error {
+		return errors.New("simulated-v1-sync-failure")
+	}
+	var v1Imported version.ProductVersion
+	h.API(http.MethodPost, "/api/v1/environments/"+env1+"/product-versions/import-v1", stepMap{
+		"manifestRelPath": "v1-sync-check/package.json",
+	}, http.StatusCreated, &v1Imported)
+	verSvc.OnVersionImported = origHook
+	if !strings.Contains(v1Imported.Notice, "同步失败") || strings.Contains(v1Imported.Notice, "simulated-v1-sync-failure") {
+		t.Fatalf("expected clean sync failure notice on ImportEnvLocalV1, got %q", v1Imported.Notice)
+	}
+
+	// Confirm env2 currently has 0 bundled templates (mid-way failure left env2 unsynced).
+	var env2Count int
+	if err := env2DB.QueryRowContext(ctx, `SELECT count(*) FROM deploy_templates WHERE family='dp_appmodel_t' AND payload->>'sourceVersionId'=$1`, imported.ID).Scan(&env2Count); err != nil || env2Count != 0 {
+		t.Fatalf("expected env2 to have 0 bundled templates before recovery, got %d err=%v", env2Count, err)
+	}
+
+	// 2. Pre-seed two collision guards in env2 BEFORE recovery:
+	//    (a) occupy sample-cfg-core's deterministic bundled ID in deploy_templates with a custom user payload
+	//    (b) occupy sample-auth-svc's deterministic bundled ID in deploy_template_versions
+	var cfgRef, authRef string
+	for _, svc := range imported.Services {
+		switch svc.Name {
+		case "cfg-core":
+			cfgRef = svc.TemplateRef
+		case "auth-svc":
+			authRef = svc.TemplateRef
+		}
+	}
+	cfgBundledID := "pv-" + store.TokenDigest(imported.ID+"\x00"+strings.TrimSpace(cfgRef))[:24]
+	authBundledID := "pv-" + store.TokenDigest(imported.ID+"\x00"+strings.TrimSpace(authRef))[:24]
+	userOccupiedRaw, _ := json.Marshal(stepMap{
+		"amId": cfgBundledID, "appId": env2Srv.LegacyAppID(), "amName": "用户占位模板", "amVersion": "9.9",
+		"description": "绝不可被同步覆盖", "customUserKeep": "keep-value",
+		"steps": []stepMap{{"stepType": "startStep", "stepName": "保留原步骤", "key": "k1"}},
+	})
+	verOccupiedRaw, _ := json.Marshal(stepMap{
+		"id": authBundledID, "appId": env2Srv.LegacyAppID(), "latestVersion": "1.0",
+		"versions": []stepMap{{"amId": authBundledID, "appId": env2Srv.LegacyAppID(), "amName": "版本表占位模板", "amVersion": "1.0", "steps": []stepMap{{"stepType": "startStep", "key": "k2"}}}},
+	})
+	if _, err := env2DB.ExecContext(ctx, `INSERT INTO deploy_templates(family, id, payload) VALUES('dp_appmodel_t', $1, $2::jsonb)`, cfgBundledID, string(userOccupiedRaw)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env2DB.ExecContext(ctx, `INSERT INTO deploy_template_versions(id, payload) VALUES($1, $2::jsonb)`, authBundledID, string(verOccupiedRaw)); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Recover env2 via existing environment HTTP endpoint POST .../scripts/register!
+	h.API(http.MethodPost, "/api/v1/environments/"+env2+"/product-versions/"+imported.ID+"/scripts/register", stepMap{}, http.StatusOK, nil)
+
+	// Verify env2 recovered the 2 non-colliding bundled templates (sample-db-init, sample-order-api)
+	// while protecting BOTH occupied IDs (cfgBundledID untouched, authBundledID not shadowed)!
+	if err := env2DB.QueryRowContext(ctx, `SELECT count(*) FROM deploy_templates WHERE family='dp_appmodel_t' AND payload->>'sourceVersionId'=$1`, imported.ID).Scan(&env2Count); err != nil || env2Count != 2 {
+		t.Fatalf("expected 2 non-colliding bundled templates in env2 after recovery, got %d err=%v", env2Count, err)
+	}
+	var occupiedKeep string
+	if err := env2DB.QueryRowContext(ctx, `SELECT payload->>'customUserKeep' FROM deploy_templates WHERE family='dp_appmodel_t' AND id=$1`, cfgBundledID).Scan(&occupiedKeep); err != nil || occupiedKeep != "keep-value" {
+		t.Fatalf("existing user template at %s was overwritten: keep=%q err=%v", cfgBundledID, occupiedKeep, err)
+	}
+	var shadowed int
+	if err := env2DB.QueryRowContext(ctx, `SELECT count(*) FROM deploy_templates WHERE family='dp_appmodel_t' AND id=$1`, authBundledID).Scan(&shadowed); err != nil || shadowed != 0 {
+		t.Fatalf("deploy_template_versions entry %s was shadowed by sync: count=%d err=%v", authBundledID, shadowed, err)
+	}
+
+	// 4. Simulate pre-upgrade already-imported version recovery via fresh app.New startup backfill:
+	//    Remove the 2 collision guards + all bundled templates in env2, then boot a fresh app.New on the SAME DB.
+	if _, err := env2DB.ExecContext(ctx, `DELETE FROM deploy_templates WHERE family='dp_appmodel_t' AND id LIKE 'pv-%'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env2DB.ExecContext(ctx, `DELETE FROM deploy_template_versions WHERE id=$1`, authBundledID); err != nil {
+		t.Fatal(err)
+	}
+	freshOpts := app.Options{EnvironmentDSN: h.DSN, AdminPassword: "Synthetic-Reopen-W03!27"}
+	freshOpts.Delivery.CredentialKey = strings.Repeat("69", 32)
+	reopened, err := app.New(ctx, h.DB, freshOpts)
+	if err != nil {
+		t.Fatalf("fresh app.New post-upgrade backfill failed: %v", err)
+	}
+	defer func() { _ = reopened.Close() }()
+
+	if err := env2DB.QueryRowContext(ctx, `SELECT count(*) FROM deploy_templates WHERE family='dp_appmodel_t' AND payload->>'sourceVersionId'=$1`, imported.ID).Scan(&env2Count); err != nil || env2Count != 4 {
+		t.Fatalf("expected fresh app.New startup backfill to materialize all 4 bundled templates in env2, got %d err=%v", env2Count, err)
+	}
+
+	// 5. Idempotency & original same-name user template protection across repeated SyncBundledVersionTemplates calls:
+	var userBefore, bundledBefore string
+	if err := env1DB.QueryRowContext(ctx, `SELECT xmin::text||'|'||payload::text FROM deploy_templates WHERE family='dp_appmodel_t' AND id=$1`, userSameName.ID).Scan(&userBefore); err != nil {
+		t.Fatal(err)
+	}
+	if err := env2DB.QueryRowContext(ctx, `SELECT string_agg(id||':'||xmin::text||':'||payload::text, E'\n' ORDER BY id) FROM deploy_templates WHERE family='dp_appmodel_t' AND payload->>'sourceVersionId'=$1`, imported.ID).Scan(&bundledBefore); err != nil {
+		t.Fatal(err)
+	}
+	for round := 0; round < 2; round++ {
+		if err := reopened.SyncBundledVersionTemplates(ctx, "", imported.ID, "operator"); err != nil {
+			t.Fatalf("SyncBundledVersionTemplates round %d failed: %v", round, err)
+		}
+	}
+	var userAfter, bundledAfter string
+	if err := env1DB.QueryRowContext(ctx, `SELECT xmin::text||'|'||payload::text FROM deploy_templates WHERE family='dp_appmodel_t' AND id=$1`, userSameName.ID).Scan(&userAfter); err != nil {
+		t.Fatal(err)
+	}
+	if err := env2DB.QueryRowContext(ctx, `SELECT string_agg(id||':'||xmin::text||':'||payload::text, E'\n' ORDER BY id) FROM deploy_templates WHERE family='dp_appmodel_t' AND payload->>'sourceVersionId'=$1`, imported.ID).Scan(&bundledAfter); err != nil {
+		t.Fatal(err)
+	}
+	if userBefore != userAfter {
+		t.Fatalf("same-name user template in env1 (app=%s) changed on retry:\n before: %s\n  after: %s", env1AppID, userBefore, userAfter)
+	}
+	if bundledBefore != bundledAfter {
+		t.Fatalf("bundled templates in env2 were rewritten on idempotent retry")
+	}
+	t.Logf("evidence e4504 Finding 2: ImportManifestV2 & ImportEnvLocalV1 surfaced explicit Notice without leak; mid-way failure recovered via scripts/register; pre-upgrade ready version recovered via app.New startup backfill (4/4 templates); same-name/same-id/version-table user templates preserved with unchanged xmin across retries")
 }

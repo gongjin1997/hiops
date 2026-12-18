@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -247,25 +249,63 @@ func (c stepContext) resolveVersionSQLConfig(e stepErrors, src map[string]any) (
 	return cfg, true
 }
 
+type boundVersionSQL struct {
+	VersionID string `json:"versionId"`
+	SQLFile   string `json:"sqlFile"`
+	SHA256    string `json:"sha256"`
+}
+
+func loadVersionSQLDigest(ctx context.Context, controlDB *sql.DB, envID, versionID, sqlFile string) (string, string, error) {
+	if controlDB == nil || strings.TrimSpace(versionID) == "" || strings.TrimSpace(sqlFile) == "" {
+		return "", "来源产品版本中找不到有效的已登记 SQL 文件", nil
+	}
+	rows, err := controlDB.QueryContext(ctx, `SELECT lower(f.sha256), f.content
+FROM delivery_version_files f
+JOIN delivery_product_versions v ON v.id = f.version_id
+WHERE f.version_id=$1 AND v.status='ready' AND (v.scope='platform' OR v.env_id=$2)
+  AND f.kind='sql' AND ltrim(f.rel_path, '/')=ltrim($3, '/')
+LIMIT 2`, versionID, envID, sqlFile)
+	if err != nil {
+		return "", "", err
+	}
+	defer rows.Close()
+	var storedSHA, content string
+	count := 0
+	for rows.Next() {
+		count++
+		if count > 1 {
+			return "", "来源产品版本中存在多个同名 SQL 文件，无法唯一确定", nil
+		}
+		if err := rows.Scan(&storedSHA, &content); err != nil {
+			return "", "", err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return "", "", err
+	}
+	if count != 1 {
+		return "", "来源产品版本中找不到有效的已登记 SQL 文件", nil
+	}
+	sum := sha256.Sum256([]byte(content))
+	actual := hex.EncodeToString(sum[:])
+	if actual != storedSHA {
+		return "", "来源产品版本 SQL 文件摘要校验失败", nil
+	}
+	return actual, "", nil
+}
+
 func (c stepContext) verifyVersionSQLFile(e stepErrors, cfg map[string]any) {
 	sqlFile, _ := cfg["sqlFile"].(string)
 	if strings.TrimSpace(sqlFile) == "" || c.sourceVersionID == "" || c.controlDB == nil {
 		return
 	}
-	var storedSHA, content string
-	err := c.controlDB.QueryRowContext(c.ctx, `SELECT lower(f.sha256), f.content
-FROM delivery_version_files f
-JOIN delivery_product_versions v ON v.id = f.version_id
-WHERE f.version_id=$1 AND v.status='ready' AND (v.scope='platform' OR v.env_id=$2)
-  AND f.kind='sql' AND ltrim(f.rel_path, '/')=ltrim($3, '/')
-LIMIT 1`, c.sourceVersionID, c.env, sqlFile).Scan(&storedSHA, &content)
+	_, msg, err := loadVersionSQLDigest(c.ctx, c.controlDB, c.env, c.sourceVersionID, sqlFile)
 	if err != nil {
-		e.config("sqlFile", "来源产品版本中找不到有效的已登记 SQL 文件")
+		e.config("sqlFile", "无法核实来源产品版本中的已登记 SQL 文件")
 		return
 	}
-	sum := sha256.Sum256([]byte(content))
-	if hex.EncodeToString(sum[:]) != storedSHA {
-		e.config("sqlFile", "来源产品版本 SQL 文件摘要校验失败")
+	if msg != "" {
+		e.config("sqlFile", msg)
 	}
 }
 

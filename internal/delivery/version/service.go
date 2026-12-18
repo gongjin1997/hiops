@@ -48,6 +48,8 @@ type Options struct {
 	OnBeforeCopyArtifact func(index int, a ArtifactEntry) error
 	// OnVersionImported is an optional hook invoked after a Manifest v2 product version finishes importing (P5-20 #4).
 	OnVersionImported func(ctx context.Context, pv ProductVersion, actorID string) error
+	// OnVersionEnvSync is an optional idempotent recovery hook invoked when syncing a ready version into one environment.
+	OnVersionEnvSync func(ctx context.Context, envID string, pv ProductVersion, actorID string) error
 	// StaleImportingTTL applies only to reservations without a known owner (default 1h).
 	StaleImportingTTL time.Duration
 }
@@ -72,6 +74,8 @@ type Service struct {
 	OnBeforeCopyArtifact func(index int, a ArtifactEntry) error
 	// OnVersionImported is an optional hook invoked after a Manifest v2 product version finishes importing (P5-20 #4).
 	OnVersionImported func(ctx context.Context, pv ProductVersion, actorID string) error
+	// OnVersionEnvSync is an optional idempotent recovery hook invoked when syncing a ready version into one environment.
+	OnVersionEnvSync func(ctx context.Context, envID string, pv ProductVersion, actorID string) error
 	// StaleImportingTTL applies only to reservations without a known owner (default 1h).
 	StaleImportingTTL time.Duration
 }
@@ -92,6 +96,7 @@ func NewService(opts Options) *Service {
 		OpenEnvDB:            opts.OpenEnvDB,
 		OnBeforeCopyArtifact: opts.OnBeforeCopyArtifact,
 		OnVersionImported:    opts.OnVersionImported,
+		OnVersionEnvSync:     opts.OnVersionEnvSync,
 		StaleImportingTTL:    opts.StaleImportingTTL,
 	}
 }
@@ -531,7 +536,15 @@ WHERE id=$1 AND status='importing' RETURNING id`, verID).Scan(&verID); err != ni
 		imported.Notice = strings.TrimSpace(imported.Notice + " 版本已引入，未找到可用的环境脚本库，脚本未登记")
 	}
 	if s.OnVersionImported != nil {
-		_ = s.OnVersionImported(ctx, imported, actorID)
+		if hookErr := s.OnVersionImported(ctx, imported, actorID); hookErr != nil {
+			slog.Warn("产品版本已引入，但后续模板或清单同步未全部完成", "id", verID, "product", imported.Product, "version", imported.Version, "error", hookErr)
+			s.recordPlatformAudit(ctx, actorID, actorName, actorType, "product_version.post_import_sync_failed", verID, map[string]any{
+				"product": imported.Product,
+				"version": imported.Version,
+				"stage":   "post_import_sync",
+			})
+			imported.Notice = strings.TrimSpace(imported.Notice + " 版本已引入，但部分环境自带模板或清单同步失败，请稍后在目标环境重试同步或重启服务恢复")
+		}
 	}
 	return imported, nil
 }
@@ -677,7 +690,16 @@ FROM delivery_services ORDER BY service_level, service_name`)
 		return ProductVersion{}, err
 	}
 	if s.OnVersionImported != nil {
-		_ = s.OnVersionImported(ctx, imported, actorID)
+		if hookErr := s.OnVersionImported(ctx, imported, actorID); hookErr != nil {
+			slog.Warn("环境本地版本已引入，但后续模板或清单同步未全部完成", "id", verID, "envId", envID, "product", imported.Product, "version", imported.Version, "error", hookErr)
+			_ = recordEnvAudit(ctx, s.DB, envID, actorID, actorName, actorType, "product_version.post_import_sync_failed", verID, map[string]any{
+				"product": imported.Product,
+				"version": imported.Version,
+				"scope":   ScopeEnvLocal,
+				"stage":   "post_import_sync",
+			})
+			imported.Notice = strings.TrimSpace(imported.Notice + " 版本已引入，但当前环境自带模板或清单同步失败，请稍后重试同步或重启服务恢复")
+		}
 	}
 	return imported, nil
 }

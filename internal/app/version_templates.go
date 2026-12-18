@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -51,39 +52,153 @@ func (s *Server) syncVersionTemplatesOnImport(ctx context.Context, pv version.Pr
 			return err
 		}
 	}
-	var lastErr error
+	var errs []error
 	for _, envID := range envIDs {
+		if err := root.SyncVersionTemplatesForEnv(ctx, envID, pv, actorID); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// SyncVersionTemplatesForEnv idempotently materializes a single visible product version's
+// bundled templates into one environment without overwriting existing user or synced templates.
+func (s *Server) SyncVersionTemplatesForEnv(ctx context.Context, envID string, pv version.ProductVersion, actorID string) error {
+	root := s.platformServer()
+	envID = strings.TrimSpace(envID)
+	if envID == "" || !hasBundledTemplates(pv) {
+		return nil
+	}
+	if pv.Scope == version.ScopeEnvLocal && strings.TrimSpace(pv.EnvID) != envID {
+		return nil
+	}
+	tx, err := root.DB.BeginTx(ctx, nil)
+	if err != nil {
+		slog.Warn("同步产品版本自带模板开启事务失败", "envId", envID, "versionId", pv.ID, "error", err)
+		return err
+	}
+	if err := root.syncVersionTemplatesToEnvTx(ctx, tx, envID, pv, actorID); err != nil {
+		_ = tx.Rollback()
+		slog.Warn("同步产品版本自带模板写入环境失败", "envId", envID, "versionId", pv.ID, "error", err)
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		slog.Warn("同步产品版本自带模板提交失败", "envId", envID, "versionId", pv.ID, "error", err)
+		return err
+	}
+	return nil
+}
+
+// SyncBundledVersionTemplates idempotently recovers missing bundled templates for one or all
+// environments and one or all ready product versions without overwriting any existing template.
+func (s *Server) SyncBundledVersionTemplates(ctx context.Context, envID, versionID, actorID string) error {
+	root := s.platformServer()
+	envID = strings.TrimSpace(envID)
+	versionID = strings.TrimSpace(versionID)
+	var envIDs []string
+	if envID != "" {
+		var exists bool
+		if err := root.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM env_environments WHERE id=$1)`, envID).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return fmt.Errorf("目标环境 %s 不存在", envID)
+		}
+		envIDs = []string{envID}
+	} else {
+		rows, err := root.DB.QueryContext(ctx, `SELECT id FROM env_environments ORDER BY id`)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			envIDs = append(envIDs, id)
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+	}
+
+	var errs []error
+	for _, targetEnv := range envIDs {
 		tx, err := root.DB.BeginTx(ctx, nil)
 		if err != nil {
-			slog.Warn("同步产品版本自带模板开启事务失败", "envId", envID, "versionId", pv.ID, "error", err)
-			lastErr = err
+			errs = append(errs, err)
 			continue
 		}
-		if err := root.syncVersionTemplatesToEnvTx(ctx, tx, envID, pv, actorID); err != nil {
+		if err := root.syncReadyVersionTemplatesToEnvTx(ctx, tx, targetEnv, versionID, actorID); err != nil {
 			_ = tx.Rollback()
-			slog.Warn("同步产品版本自带模板写入环境失败", "envId", envID, "versionId", pv.ID, "error", err)
-			lastErr = err
+			errs = append(errs, err)
 			continue
 		}
 		if err := tx.Commit(); err != nil {
-			slog.Warn("同步产品版本自带模板提交失败", "envId", envID, "versionId", pv.ID, "error", err)
-			lastErr = err
+			errs = append(errs, err)
 		}
 	}
-	return lastErr
+	return errors.Join(errs...)
 }
 
-func (s *Server) syncPlatformVersionTemplatesToEnvTx(ctx context.Context, tx *sql.Tx, envID string) error {
+func (s *Server) backfillBundledVersionTemplatesTx(ctx context.Context, tx *sql.Tx) error {
 	root := s.platformServer()
-	rows, err := tx.QueryContext(ctx, `SELECT id, product, version FROM delivery_product_versions WHERE scope=$1 AND status='ready' ORDER BY created_at, id`, version.ScopePlatform)
+	var hasReady bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM delivery_product_versions WHERE status='ready')`).Scan(&hasReady); err != nil {
+		return err
+	}
+	if !hasReady {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM env_environments ORDER BY id`)
 	if err != nil {
 		return err
 	}
-	type verHeader struct{ id, product, ver string }
+	var envIDs []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		envIDs = append(envIDs, id)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, envID := range envIDs {
+		if err := root.syncReadyVersionTemplatesToEnvTx(ctx, tx, envID, "", "system"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Server) syncReadyVersionTemplatesToEnvTx(ctx context.Context, tx *sql.Tx, envID, versionID, actorID string) error {
+	root := s.platformServer()
+	query := `SELECT id, product, version, scope, env_id FROM delivery_product_versions WHERE status='ready' AND (scope=$1 OR env_id=$2)`
+	args := []any{version.ScopePlatform, envID}
+	if versionID != "" {
+		query += ` AND id=$3`
+		args = append(args, versionID)
+	}
+	query += ` ORDER BY created_at, id`
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	type verHeader struct{ id, product, ver, scope, envID string }
 	var headers []verHeader
 	for rows.Next() {
 		var h verHeader
-		if err := rows.Scan(&h.id, &h.product, &h.ver); err != nil {
+		if err := rows.Scan(&h.id, &h.product, &h.ver, &h.scope, &h.envID); err != nil {
 			rows.Close()
 			return err
 		}
@@ -96,22 +211,22 @@ func (s *Server) syncPlatformVersionTemplatesToEnvTx(ctx context.Context, tx *sq
 		return err
 	}
 	for _, h := range headers {
-		pv, err := loadBundledVersionSnapshotTx(ctx, tx, h.id, h.product, h.ver)
+		pv, err := loadBundledVersionSnapshotTx(ctx, tx, h.id, h.product, h.ver, h.scope, h.envID)
 		if err != nil {
 			return err
 		}
 		if !hasBundledTemplates(pv) {
 			continue
 		}
-		if err := root.syncVersionTemplatesToEnvTx(ctx, tx, envID, pv, "system"); err != nil {
+		if err := root.syncVersionTemplatesToEnvTx(ctx, tx, envID, pv, actorID); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func loadBundledVersionSnapshotTx(ctx context.Context, tx *sql.Tx, versionID, product, ver string) (version.ProductVersion, error) {
-	pv := version.ProductVersion{ID: versionID, Product: product, Version: ver, Scope: version.ScopePlatform}
+func loadBundledVersionSnapshotTx(ctx context.Context, tx *sql.Tx, versionID, product, ver, scope, envID string) (version.ProductVersion, error) {
+	pv := version.ProductVersion{ID: versionID, Product: product, Version: ver, Scope: scope, EnvID: envID}
 	srows, err := tx.QueryContext(ctx, `SELECT service_name, deploy_mode, template_ref, template_doc
 FROM delivery_version_services WHERE version_id=$1 AND deploy_mode='template' AND template_ref<>'' ORDER BY position, service_name`, versionID)
 	if err != nil {
@@ -181,7 +296,10 @@ func (s *Server) syncVersionTemplatesToEnvTx(ctx context.Context, tx *sql.Tx, en
 				continue
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO deploy_templates(family, id, payload)
-VALUES('dp_appmodel_t', $1, $2::jsonb)
+SELECT 'dp_appmodel_t', $1, $2::jsonb
+WHERE NOT EXISTS (
+  SELECT 1 FROM deploy_template_versions WHERE id=$1
+)
 ON CONFLICT (family, id) DO NOTHING`, tplID, string(payload)); err != nil {
 				return err
 			}

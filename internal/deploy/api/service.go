@@ -1876,6 +1876,48 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, db *sql.DB,
 			})
 		}
 	}
+	versionSQL := map[string]boundVersionSQL{}
+	for i, t := range locked {
+		if !t.ReadOnly || strings.TrimSpace(t.SourceVersionID) == "" {
+			continue
+		}
+		prefix := ""
+		if st.RunGroupID != "" {
+			prefix = RunGroupMemberKey(plan.members[i], i) + ":"
+		}
+		for stepIdx, spec := range plan.steps {
+			if spec.ExecutorType != "sqlTool" {
+				continue
+			}
+			if prefix != "" && !strings.HasPrefix(spec.Key, prefix) {
+				continue
+			}
+			var in struct {
+				SQLFile string `json:"sqlFile"`
+			}
+			if json.Unmarshal(spec.Input, &in) != nil {
+				continue
+			}
+			sqlFile := strings.TrimSpace(in.SQLFile)
+			if sqlFile == "" {
+				continue
+			}
+			digest, msg, err := loadVersionSQLDigest(ctx, s.ControlDB, scope.env, t.SourceVersionID, sqlFile)
+			if err != nil {
+				versionFailure(w, err)
+				return
+			}
+			if msg != "" {
+				field := fmt.Sprintf("steps[%d].config.sqlFile", stepIdx)
+				if st.RunGroupID != "" {
+					field = fmt.Sprintf("members[%d].steps[0].config.sqlFile", i)
+				}
+				httpx.FailField(w, field, msg)
+				return
+			}
+			versionSQL[spec.Key] = boundVersionSQL{VersionID: t.SourceVersionID, SQLFile: sqlFile, SHA256: digest}
+		}
+	}
 	for i, spec := range plan.steps {
 		if spec.PreparedHostAction {
 			if err := hostaction.Recheck(ctx, tx, scope.env, scope.app, actor.ID, spec); err != nil {
@@ -1923,8 +1965,9 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, db *sql.DB,
 	st.ID, st.ExecutionRunID, st.Status, st.CreatedBy, st.CreatedAt = store.UID(), run.ID, run.Status, actor.ID, time.Now().UTC().Format(time.RFC3339)
 	raw, err := json.Marshal(struct {
 		StackRecord
-		App string `json:"appId"`
-	}{st, scope.app})
+		App        string                     `json:"appId"`
+		VersionSQL map[string]boundVersionSQL `json:"versionSqlBindings,omitempty"`
+	}{st, scope.app, versionSQL})
 	if err == nil {
 		_, err = (versionWriter{tx}).ExecContext(ctx, `INSERT INTO deploy_stacks(family,id,payload) VALUES('dp_stack_v1',$1,$2)`, st.ID, raw)
 	}
