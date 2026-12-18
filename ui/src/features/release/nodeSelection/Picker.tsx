@@ -4,7 +4,7 @@ import { msg } from "@/i18n";
 import { HexGrid, HexLegend } from "@/components/Hex/HexGrid";
 import picker from "@/components/HostPicker/hostPicker.module.css";
 import type { Artifact } from "../catalog/data";
-import { canShowUpgrade, classify, toggleSelection, type Option } from "./installation";
+import { canShowUpgrade, classify, previousOf, toggleSelection, type Option } from "./installation";
 import { counts, versionGrid } from "./tasks";
 import { useGridView } from "./view";
 import T from "./text.json";
@@ -18,6 +18,8 @@ type Props = {
   cancel: () => void; confirm: (ids: string[]) => void;
 };
 const labels = T.versions;
+/** 图例只列选节点时真能出现的状态；“上一版本”按节点写在各自的行和悬停卡片里，不作为全局状态 */
+const LEGEND = ["v1", "v3", "idle"];
 export function NodePicker({ rows, artifact, application, target, initial, cancel, confirm }: Props) {
   const [selected, setSelected] = useState(() => new Set(initial));
   const [q, setQ] = useState("");
@@ -34,7 +36,7 @@ export function NodePicker({ rows, artifact, application, target, initial, cance
     const it = n.installation;
     const known = it?.state === "known" ? it : undefined;
     return { id: n.id, state: status(n), name: n.name + " · " + n.id, ip: n.address,
-      version: known?.artifactVersion, why: known ? [labels[status(n)], known.artifactName, known.artifactId, known.releaseId].join(" · ") : undefined };
+      version: known?.artifactVersion, why: known ? [labels[status(n)], known.artifactName, known.artifactId, known.releaseId, ...previousOf(n) ? [T.previous + " " + previousOf(n)] : []].join(" · ") : undefined };
   });
   const totals = counts(items);
   const pageRows = filtered.slice((page - 1) * size, page * size);
@@ -61,6 +63,8 @@ export function NodePicker({ rows, artifact, application, target, initial, cance
         ? <span title={`${n.installation.artifactName} · ${n.installation.artifactVersion}`}><Mono>{n.installation.artifactVersion}</Mono> · {n.installation.artifactName}</span>
         : msg.common.empty,
     },
+    // 上一版本按节点分开标：每台只看它自己的安装记录，不拿别的节点的记录推断（DESIGN.md 5.19）
+    { key: "previous", title: T.previous, width: 112, render: (_, n) => previousOf(n) ? <Mono>{previousOf(n)}</Mono> : msg.common.empty },
   ];
   return <FormDrawer open title={T.choose + " · " + application + " · " + target} size={720} onClose={cancel}
     submitText={msg.common.ok} error={error} onSubmit={() => {
@@ -90,7 +94,7 @@ export function NodePicker({ rows, artifact, application, target, initial, cance
       </Flex>
       {view.hex && items.length ? <div className={s.grid}>
         <Flex vertical gap={12}>
-          <HexLegend mode="version" counts={totals} hidden={view.hidden} onToggle={view.toggle} labels={labels} />
+          <HexLegend mode="version" counts={totals} hidden={view.hidden} onToggle={view.toggle} labels={labels} states={LEGEND} />
           {!!totals.unknown && <Flex gap={8} wrap align="center"><Button size="small" aria-pressed={!view.hidden.includes("unknown")}
             onClick={() => view.toggle("unknown")}>{labels.unknown} {totals.unknown}</Button><Hint>{T.unverified}</Hint></Flex>}
           <HexGrid mode="version" ariaLabel={T.distribution} labels={labels} selected={selected} hidden={view.hidden}

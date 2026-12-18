@@ -3,7 +3,7 @@ import { api } from "@/lib/request/client";
 import type { ReleaseNodeTask } from "../../api";
 import { nodes } from "../../catalog/data";
 import type { Access } from "../../catalog/access";
-import { classify, canShowUpgrade, readInstallation, stableNodes, toggleSelection, type Option } from "../installation";
+import { classify, canShowUpgrade, previousOf, readInstallation, stableNodes, toggleSelection, type Option } from "../installation";
 import { eventsFor, progressGrid, progressState, validTasks, versionGrid } from "../tasks";
 
 const application = "orders";
@@ -24,6 +24,13 @@ it("DEF-FE-04：单台已升级节点不外推全局上一版本，已确认非�
   expect(all.map(row => classify(row, "target"))).toEqual(["v1", "v3", "v3", "v3"]);
   expect(all.filter(row => canShowUpgrade(classify(row, "target"))).map(r => r.id)).toEqual(["n2", "n3", "n4"]);
   expect(classify(prior, "target")).toBe("v3");
+});
+it("上一版本按节点分开标：每台只读自己的安装记录，没有记录的不写", () => {
+  // n1 自己的记录写着从 prior 升上来；n2 没有上一版本记录，不能借 n1 的记录
+  expect(previousOf(now)).toBe("1");
+  expect(previousOf(prior)).toBeUndefined();
+  expect(previousOf({ ...now, installation: { state: "unknown", application } })).toBeUndefined();
+  expect(previousOf({ ...now, installation: undefined })).toBeUndefined();
 });
 it.each(["unknown", "unregistered", "unavailable"] as const)("does not infer an upgrade from %s", state => {
   const installation = readInstallation({ state, application }, application);
