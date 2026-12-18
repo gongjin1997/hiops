@@ -118,3 +118,26 @@ it("更换主体停用刚配置的检查，必须再确认",async()=>{
   await click(L.title);await screen.findByLabelText(L.exit);change(L.exit,"2");await click(L.apply);
   swap();await screen.findByText(L.stale);expect(checked([row()],{})).toBeUndefined();
 });
+it("脚本检查全部提示使用准确登记语义，不含批准旧称，且仍排除撤销/摘要异常并保留按登记编号重验说明",async()=>{
+  const allCopy=Object.values(L).join("\n");
+  expect(allCopy).not.toMatch(/批准|审批/);
+  expect(L.need).toBe("请选择已登记且可用的脚本。");
+  expect(L.skipped).toContain("未登记或已撤销");
+  expect(L.policy).toContain("按登记编号重新校验");
+
+  const revoked={...first,id:"revoked-1",scriptName:"revoked-script",status:"revoked"};
+  const mismatched={...first,id:"mismatch-1",scriptName:"bad-digest",digestMismatch:true};
+  mount({},async()=>Response.json({items:[first,revoked,mismatched]}));
+  expect(screen.getByText(L.need)).toBeTruthy();
+  expect(document.body.textContent).not.toMatch(/批准|审批/);
+
+  await click(L.title);
+  await screen.findByRole("combobox",{name:L.select});
+  expect(screen.getByText(L.skipped)).toBeTruthy();
+  await choose("demo · s");
+  expect(screen.getByText(L.policy)).toBeTruthy();
+  expect(screen.getByText("svc")).toBeTruthy();
+  expect(document.body.textContent).not.toContain("revoked-script");
+  expect(document.body.textContent).not.toContain("bad-digest");
+  expect(document.body.textContent).not.toMatch(/批准|审批/);
+});

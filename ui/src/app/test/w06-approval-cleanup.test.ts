@@ -4,18 +4,22 @@ import { describe, expect, it } from "vitest";
 import { envRoleToLevel, normalizeEnvRole } from "@/features/admin/util";
 import { productionConfirmMeta } from "@/lib/env";
 
-function collectTsFiles(dir: string): string[] {
+function collectFiles(dir: string, match: (path: string) => boolean, skipI18n = true): string[] {
   const out: string[] = [];
   for (const name of readdirSync(dir)) {
     const p = join(dir, name);
     if (statSync(p).isDirectory()) {
-      if (name === "test" || name === "i18n") continue;
-      out.push(...collectTsFiles(p));
-    } else if (/\.(ts|tsx)$/.test(p) && !/\.test\.tsx?$/.test(p) && !p.endsWith("schema.d.ts")) {
+      if (name === "test" || (skipI18n && name === "i18n")) continue;
+      out.push(...collectFiles(p, match, skipI18n));
+    } else if (match(p)) {
       out.push(p);
     }
   }
   return out;
+}
+
+function collectTsFiles(dir: string): string[] {
+  return collectFiles(dir, (p) => /\.(ts|tsx)$/.test(p) && !/\.test\.tsx?$/.test(p) && !p.endsWith("schema.d.ts"));
 }
 
 describe("W06 & Z6 前端审批清理、只读变更与生产 L3 确认", () => {
@@ -100,5 +104,24 @@ describe("W06 & Z6 前端审批清理、只读变更与生产 L3 确认", () => 
     expect(envRoleToLevel("admin")).toBe("manage");
     expect(envRoleToLevel("operator")).toBe("operate");
     expect(envRoleToLevel("viewer")).toBe("read");
+  });
+
+  it("应用部署、监控检查与运维作业全部文案统一登记语义，不再回退批准或审批旧称", () => {
+    const hits: string[] = [];
+    const scopes = ["apps", "monitor", "ops"] as const;
+    for (const scope of scopes) {
+      const jsonFiles = collectFiles(join(featuresRoot, scope), (p) => p.endsWith(".json"), false);
+      const i18nFile = resolve(process.cwd(), `src/i18n/zh-CN/features/${scope}.ts`);
+      for (const f of [...jsonFiles, i18nFile]) {
+        const rel = relative(resolve(process.cwd(), "src"), f).split(sep).join("/");
+        const lines = readFileSync(f, "utf8").split("\n");
+        lines.forEach((line, idx) => {
+          const trimmed = line.trim();
+          if (trimmed.startsWith("//") || trimmed.startsWith("*")) return;
+          if (/批准|审批/.test(line)) hits.push(`${rel}:${idx + 1}: ${trimmed}`);
+        });
+      }
+    }
+    expect(hits).toEqual([]);
   });
 });

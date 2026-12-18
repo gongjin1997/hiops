@@ -375,3 +375,13 @@ it("切换检查类型后只保留可见字段的错误，返回原类型不遗�
   expect(input("host").value).toBe(config.host);
   expect(submissions).toHaveLength(1);
 });
+
+it("脚本检查 422 提示与监控检查文案使用登记语义，不含批准旧称", () => {
+  expect(JSON.stringify(L)).not.toMatch(/批准|审批/);
+  const result = checkIssues("script", new ApiError(422, hidden, "VALIDATION_FAILED", {
+    fields: [{ field: "config.scriptName", message: hidden }],
+  }));
+  expect(result.focus).toBe("scriptName");
+  expect(result.fields.get("scriptName")).toEqual([L.fields.scriptName]);
+  expect(L.fields.scriptName).toBe("脚本检查缺少已登记脚本标识，请补全配置");
+});
