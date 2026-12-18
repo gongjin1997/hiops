@@ -3,6 +3,7 @@ package execution
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"hiops/internal/httpx"
 	"strings"
@@ -61,8 +62,14 @@ func (s *Service) CancelRun(ctx context.Context, envID, runID string, in Resolut
 	}
 	const stopWaitingMsg = "已请求停止，等待节点确认"
 
+	type inFlightTarget struct {
+		id      string
+		stepID  string
+		attempt int
+	}
 	var cancelTerminalTargets []string
-	var inFlightTargetIDs []string
+	var retryStoppedTargets []string
+	var inFlightTargets []inFlightTarget
 	inFlightStepIDs := map[string]bool{}
 	inFlightLockKeys := map[string]bool{}
 	for _, st := range run.Steps {
@@ -71,13 +78,23 @@ func (s *Service) CancelRun(ctx context.Context, envID, runID string, in Resolut
 		}
 		exec, ok := s.Registry.Get(st.ExecutorType)
 		for _, tgt := range st.Targets {
+			if tgt.Status == StatusFailed && tgt.AttemptCount < tgt.MaxAttempts {
+				// Prevent a previously failed target awaiting next_retry_at from auto-retrying after cancel.
+				retryStoppedTargets = append(retryStoppedTargets, tgt.ID)
+				continue
+			}
 			if IsTerminalStatus(tgt.Status) {
 				continue
 			}
 			// B20 #1: Dispatched in-flight targets (external_ref != "") transition to unconfirmed
 			// ("已请求停止，等待节点确认") until external cancellation/receipt is confirmed.
-			if (tgt.Status == StatusRunning || tgt.Status == StatusUnconfirmed) && tgt.ExternalRef != "" {
-				inFlightTargetIDs = append(inFlightTargetIDs, tgt.ID)
+			// P-04: a target whose dispatch is still running here has no external_ref yet. Keep
+			// treating it as in-flight across repeated CancelRun calls while this attempt is still
+			// dispatching, retain its lock, and let Phase 3 send the late Cancel.
+			activeAttempt, hasDisp := s.inflightDispatches.Load(tgt.ID)
+			dispatching := hasDisp && activeAttempt == tgt.AttemptCount && (tgt.Status == StatusRunning || tgt.Status == StatusUnconfirmed)
+			if dispatching || ((tgt.Status == StatusRunning || tgt.Status == StatusUnconfirmed) && tgt.ExternalRef != "") {
+				inFlightTargets = append(inFlightTargets, inFlightTarget{id: tgt.ID, stepID: st.ID, attempt: tgt.AttemptCount})
 				inFlightStepIDs[st.ID] = true
 				svc := tgt.ServiceName
 				if svc == "" {
@@ -86,7 +103,7 @@ func (s *Service) CancelRun(ctx context.Context, envID, runID string, in Resolut
 				if svc != "" {
 					inFlightLockKeys[svc+"\x00"+tgt.TargetKey] = true
 				}
-				if ok {
+				if ok && tgt.ExternalRef != "" {
 					toCancel = append(toCancel, cancelTarget{exec: exec, step: st, target: tgt})
 				}
 				continue
@@ -95,22 +112,37 @@ func (s *Service) CancelRun(ctx context.Context, envID, runID string, in Resolut
 		}
 	}
 
+	// Cancel pending automatic retries on already-failed targets.
+	for _, tid := range retryStoppedTargets {
+		if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET max_attempts=attempt_count, next_retry_at=NULL, finished_at=COALESCE(finished_at,$2), updated_at=$2 WHERE id=$1`,
+			tid, now); err != nil {
+			return Run{}, err
+		}
+	}
 	// Mark undispatched non-terminal targets as cancelled immediately.
 	for _, tid := range cancelTerminalTargets {
-		if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, error_message=$3, next_retry_at=NULL, finished_at=$4, updated_at=$4 WHERE id=$1`,
+		if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, error_message=$3, max_attempts=attempt_count, next_retry_at=NULL, finished_at=$4, updated_at=$4 WHERE id=$1`,
 			tid, StatusCancelled, reason, now); err != nil {
 			return Run{}, err
 		}
 	}
-	// Mark dispatched in-flight targets as unconfirmed awaiting node confirmation.
-	for _, tid := range inFlightTargetIDs {
+	// Mark dispatched/dispatching in-flight targets as unconfirmed awaiting node confirmation,
+	// recording attempt-scoped cancel intent so later retries never inherit an earlier cancel.
+	for _, ift := range inFlightTargets {
 		if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, error_message=$3, next_retry_at=NULL, updated_at=$4 WHERE id=$1`,
-			tid, StatusUnconfirmed, stopWaitingMsg, now); err != nil {
+			ift.id, StatusUnconfirmed, stopWaitingMsg, now); err != nil {
+			return Run{}, err
+		}
+		if err := appendEventTx(ctx, tx, runID, envID, ift.stepID, ift.id, "target.cancel_requested", StatusUnconfirmed, stopWaitingMsg, map[string]any{
+			"actor":     in.ActorID,
+			"attempt":   ift.attempt,
+			"rationale": reason,
+		}); err != nil {
 			return Run{}, err
 		}
 	}
 
-	if len(inFlightTargetIDs) > 0 {
+	if len(inFlightTargets) > 0 {
 		for _, st := range run.Steps {
 			if IsTerminalStatus(st.Status) {
 				continue
@@ -186,7 +218,7 @@ func (s *Service) CancelRun(ctx context.Context, envID, runID string, in Resolut
 				Reason:      reason,
 			})
 		}
-		s.recordAudit(ctx, envID, in.ActorID, in.ActorName, in.ActorType, "execution.cancel", runID, map[string]any{"rationale": reason, "inFlightTargets": len(inFlightTargetIDs)})
+		s.recordAudit(ctx, envID, in.ActorID, in.ActorName, in.ActorType, "execution.cancel", runID, map[string]any{"rationale": reason, "inFlightTargets": len(inFlightTargets)})
 		return updated, nil
 	}
 
@@ -422,14 +454,17 @@ func (s *Service) ReconcileTarget(ctx context.Context, envID, runID string, in R
 	reconciled := 0
 	var reconciledTargets []string
 	for _, p := range probes {
-		if hoststep.Fields(p.step.ExecutorType) != nil {
-			var current bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM exec_targets WHERE id=$1 AND attempt_count=$2 AND external_ref=$3 AND status IN ('running','unconfirmed','manual_intervention'))`, p.target.ID, p.target.AttemptCount, p.target.ExternalRef).Scan(&current); err != nil {
-				return Run{}, err
-			}
-			if !current {
-				continue
-			}
+		var curStatus string
+		qErr := tx.QueryRowContext(ctx, `SELECT status FROM exec_targets WHERE id=$1 AND attempt_count=$2 AND external_ref=$3 FOR UPDATE`,
+			p.target.ID, p.target.AttemptCount, p.target.ExternalRef).Scan(&curStatus)
+		if errors.Is(qErr, sql.ErrNoRows) {
+			continue
+		}
+		if qErr != nil {
+			return Run{}, qErr
+		}
+		if curStatus != StatusRunning && curStatus != StatusUnconfirmed && curStatus != StatusManualIntervention {
+			continue
 		}
 		if !p.ok || !p.res.Done {
 			continue
@@ -449,21 +484,38 @@ func (s *Service) ReconcileTarget(ctx context.Context, envID, runID string, in R
 			continue
 		}
 		outJSON := defaultJSON(p.res.Output, "{}")
+		if !IsTerminalStatus(st) {
+			if _, err := tx.ExecContext(ctx, `UPDATE exec_attempts SET status=$3, external_ref=CASE WHEN $4<>'' THEN $4 ELSE external_ref END, message=$5, output_json=$6 WHERE target_id=$1 AND attempt_no=$2`,
+				p.target.ID, p.target.AttemptCount, st, p.target.ExternalRef, p.res.Message, outJSON); err != nil {
+				return Run{}, err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, output_json=$3, error_message=$4, updated_at=$5 WHERE id=$1`,
+				p.target.ID, st, outJSON, errMsgIfFailed(st, p.res.Message), now); err != nil {
+				return Run{}, err
+			}
+			_ = appendEventTx(ctx, tx, runID, envID, p.step.ID, p.target.ID, "target.reconciled", st, "人工核对状态更新: "+p.res.Message, map[string]any{"actor": in.ActorID, "rationale": strings.TrimSpace(in.Rationale)})
+			continue
+		}
 		if err := finishAttemptTx(ctx, tx, p.target.ID, p.target.AttemptCount, st, p.target.ExternalRef, p.res.Message, outJSON, now); err != nil {
 			return Run{}, err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, output_json=$3, error_message=$4, finished_at=$5, updated_at=$5 WHERE id=$1`,
-			p.target.ID, st, outJSON, errMsgIfFailed(st, p.res.Message), now); err != nil {
-			return Run{}, err
+		if st == StatusFailed && curStatus == StatusUnconfirmed {
+			if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, output_json=$3, error_message=$4, max_attempts=attempt_count, next_retry_at=NULL, finished_at=$5, updated_at=$5 WHERE id=$1`,
+				p.target.ID, st, outJSON, errMsgIfFailed(st, p.res.Message), now); err != nil {
+				return Run{}, err
+			}
+		} else {
+			if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, output_json=$3, error_message=$4, finished_at=$5, updated_at=$5 WHERE id=$1`,
+				p.target.ID, st, outJSON, errMsgIfFailed(st, p.res.Message), now); err != nil {
+				return Run{}, err
+			}
 		}
 		_ = appendEventTx(ctx, tx, runID, envID, p.step.ID, p.target.ID, "target.reconciled", st, "人工核对回写终态: "+p.res.Message, map[string]any{"actor": in.ActorID, "rationale": strings.TrimSpace(in.Rationale)})
-		if IsTerminalStatus(st) {
-			reconciledTargets = append(reconciledTargets, p.target.ID)
-		}
+		reconciledTargets = append(reconciledTargets, p.target.ID)
 		reconciled++
 	}
-	if run.Status == StatusManualIntervention && reconciled > 0 {
-		if _, err := tx.ExecContext(ctx, `UPDATE exec_runs SET status=$2, error_count=0, manual_reason='', updated_at=$3 WHERE id=$1`, runID, StatusRunning, now); err != nil {
+	if reconciled > 0 {
+		if _, err := tx.ExecContext(ctx, `UPDATE exec_runs SET status=$2, error_count=0, manual_reason='', updated_at=$3 WHERE id=$1 AND status='manual_intervention'`, runID, StatusRunning, now); err != nil {
 			return Run{}, err
 		}
 	}
