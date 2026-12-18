@@ -16,3 +16,8 @@
 
 .locatedItem > td { background: var(--hi-color-fill-selected); }
 .locatedItem { outline: 2px solid var(--hi-color-accent); outline-offset: -2px; scroll-margin-block: var(--hi-space-48); }
+
+/* 整页滚动（手机或矮屏，3.6）：按内容撑高，不在卡片里再滚一层；手机左右留 16 */
+:global([data-hi-flow]) .scroll { flex: none; overflow: visible; }
+:global([data-hi-flow]) .sidePad { height: auto; }
+:global([data-hi-phone]) .pad { padding: var(--hi-space-16); }

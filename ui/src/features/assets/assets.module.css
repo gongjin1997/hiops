@@ -15,3 +15,8 @@
 .previewBox { display: flex; flex-direction: column; gap: var(--hi-space-8); padding: var(--hi-space-12); border-radius: var(--hi-radius-md); background: var(--hi-color-bg-subtle); border: 1px solid var(--hi-color-border); }
 .chips { display: flex; flex-wrap: wrap; gap: var(--hi-space-6); }
 
+
+/* 整页滚动（手机或矮屏，3.6）：蜂窝图按内容撑高，不在卡片里再滚一层（否则 flex 1 1 0 会把它压成只剩内边距）；手机左右留 16 */
+:global([data-hi-flow]) .hexBody { flex: none; overflow: visible; }
+:global([data-hi-phone]) .hexBody, :global([data-hi-phone]) .pad { padding: var(--hi-space-16); }
+:global([data-hi-phone]) .hintPad { padding: 0 var(--hi-space-16) var(--hi-space-12); }

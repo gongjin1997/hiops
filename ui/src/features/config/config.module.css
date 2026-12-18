@@ -14,3 +14,9 @@
 .revActions { margin-left: auto; display: flex; gap: var(--hi-space-12); }
 .listHead { padding: var(--hi-space-12) var(--hi-space-12) var(--hi-space-8); flex: none; }
 
+
+/* 整页滚动（手机或矮屏，3.6）：右栏按内容撑高，编辑器取自己的最小高度，修订列表不再限高 */
+:global([data-hi-flow]) .paneBody, :global([data-hi-flow]) .editorFill { flex: none; overflow: visible; }
+:global([data-hi-flow]) .revList { max-height: none; }
+:global([data-hi-phone]) .paneBody, :global([data-hi-phone]) .side { padding: var(--hi-space-16); }
+:global([data-hi-phone]) .revRow { padding: 0 var(--hi-space-16); }

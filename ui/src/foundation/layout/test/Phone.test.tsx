@@ -6,7 +6,7 @@ import { msg } from "@/i18n";
 import { MemoryRouter } from "react-router";
 import { DataTable, DescriptionList, LOADED, SectionNav, SplitPanel, type Column } from "@/foundation";
 import { Toolbar } from "../../toolbar/Toolbar";
-import { PHONE_QUERY, usePhone } from "@/lib/compat/useMedia";
+import { PHONE_QUERY, usePhone, useViewportMarks } from "@/lib/compat/useMedia";
 
 let phone = true;
 function stubMedia() {
@@ -38,6 +38,25 @@ it("usePhone 跟着视口断点走", () => {
   phone = false;
   render(<Probe />);
   expect(screen.getByText("desk")).toBeTruthy();
+});
+
+function Marks() {
+  useViewportMarks();
+  return null;
+}
+
+it("视口档位挂到 <html> 上供业务样式用：手机两个标记都有，桌面都没有，卸载后清掉", () => {
+  const root = document.documentElement;
+  const view = render(<Marks />);
+  expect(root.hasAttribute("data-hi-flow")).toBe(true);
+  expect(root.hasAttribute("data-hi-phone")).toBe(true);
+  view.unmount();
+  expect(root.hasAttribute("data-hi-flow")).toBe(false);
+  expect(root.hasAttribute("data-hi-phone")).toBe(false);
+  phone = false;
+  render(<Marks />);
+  expect(root.hasAttribute("data-hi-flow")).toBe(false);
+  expect(root.hasAttribute("data-hi-phone")).toBe(false);
 });
 
 it("分栏卡片在手机上改成上下排：没有拖动线，侧栏在前；侧栏在右时排到后面", () => {

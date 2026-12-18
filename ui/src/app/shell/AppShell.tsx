@@ -16,7 +16,7 @@ import { recordVisit, SearchPalette } from "./SearchPalette";
 import { Sidebar, visibleNav } from "./Sidebar";
 import s from "./shell.module.css";
 import { PageState } from "@/foundation";
-import { useMedia } from "@/lib/compat/useMedia";
+import { useMedia, useViewportMarks } from "@/lib/compat/useMedia";
 
 export type ShellScope = "env" | "platform";
 
@@ -71,6 +71,7 @@ function ShellInner({ scope, memberEnv }: { scope: ShellScope; memberEnv?: strin
 
   // 侧栏折叠：宽屏记在本地偏好；992–1199 默认折叠；更窄收进抽屉
   const narrow = useMedia("(max-width: 991px)");
+  useViewportMarks();
   const medium = useMedia("(max-width: 1199px)");
   const [collapsedPref, setCollapsedPref] = useState(() => readPref("sidebarCollapsed", false));
   const [drawerOpen, setDrawerOpen] = useState(false);
