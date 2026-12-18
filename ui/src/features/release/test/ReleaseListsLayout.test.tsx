@@ -24,13 +24,13 @@ const PERMS = [
   "node.agent:read",
 ];
 
-function mountRoute(path: string, element: React.ReactNode, handler: (url: URL) => Response) {
+function mountRoute(path: string, element: React.ReactNode, handler: (url: URL) => Response, perms: string[] = PERMS) {
   vi.stubGlobal("fetch", vi.fn(async (input: string) => handler(new URL(input, "http://localhost"))));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(authKeys.me, {
     user: { id: "u1", name: "管理员", username: "admin", isAdmin: true, subjectType: "user" },
-    platformPermissions: PERMS,
-    envPermissions: PERMS,
+    platformPermissions: perms,
+    envPermissions: perms,
     security: { mustChangePassword: false, passwordExpired: false, passwordExpiringSoon: false, passwordExpiresInDays: 90, mfaEnabled: false, mfaEnrollmentRequired: false },
   });
   client.setQueryData(envKeys.list, [
@@ -39,9 +39,9 @@ function mountRoute(path: string, element: React.ReactNode, handler: (url: URL) 
   client.setQueryData(authKeys.navigation("lab"), {
     environmentId: "lab",
     items: [],
-    platformPermissions: PERMS,
-    envPermissions: PERMS,
-    permissions: PERMS,
+    platformPermissions: perms,
+    envPermissions: perms,
+    permissions: perms,
   });
   const router = createMemoryRouter([{ path: "/console/env/:env/*", element }], { initialEntries: [path] });
   return render(
@@ -94,28 +94,30 @@ describe("DEF-FE-02：发布/制品/配置/变更列表布局与控件统一", (
     expect(headers).not.toContain("配置修订");
   });
 
+  const releaseRows = (url: URL) => {
+    if (url.pathname.endsWith("/releases")) {
+      return Response.json({
+        items: [{
+          id: "rel-1",
+          projectId: "lab",
+          name: "核心发布单",
+          application: "orders",
+          environment: "east",
+          artifactName: "orders",
+          artifactVersion: "1.0.0",
+          configVersionId: "c".repeat(32),
+          operation: "deploy",
+          nodeCount: 3,
+          status: "succeeded",
+          createdAt: "2026-12-17T08:00:00Z",
+        }],
+      });
+    }
+    return Response.json({ items: [] });
+  };
+
   it("发布记录默认显示制品、隐藏类型/配置版本/节点数，应用和部署目标收进更多筛选", async () => {
-    const { container } = mountRoute("/console/env/lab/release/releases", <ReleasesPage />, (url) => {
-      if (url.pathname.endsWith("/releases")) {
-        return Response.json({
-          items: [{
-            id: "rel-1",
-            projectId: "lab",
-            name: "核心发布单",
-            application: "orders",
-            environment: "east",
-            artifactName: "orders",
-            artifactVersion: "1.0.0",
-            configVersionId: "c".repeat(32),
-            operation: "deploy",
-            nodeCount: 3,
-            status: "succeeded",
-            createdAt: "2026-12-17T08:00:00Z",
-          }],
-        });
-      }
-      return Response.json({ items: [] });
-    });
+    const { container } = mountRoute("/console/env/lab/release/releases", <ReleasesPage />, releaseRows);
 
     expect(await screen.findByText("核心发布单")).toBeTruthy();
     const relHeaders = [...container.querySelectorAll("thead th")].map((th) => th.textContent?.trim());
@@ -128,6 +130,22 @@ describe("DEF-FE-02：发布/制品/配置/变更列表布局与控件统一", (
     expect(screen.queryByRole("tab")).toBeNull();
     // 额外文本筛选默认收进“更多筛选”气泡
     expect(screen.getByRole("button", { name: /更多筛选/ })).toBeTruthy();
+    // 名称就是详情链接，行内不再放“详情”；成功的发布只剩危险操作“回滚”，按 RowActions 规则收在“更多”里
+    expect(screen.getByRole("link", { name: "核心发布单" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^详\s?情$/ })).toBeNull(); // 测试里的 ConfigProvider 会在两个汉字间插空格
+    expect(container.querySelectorAll("tbody button[aria-haspopup='menu']")).toHaveLength(1);
+    // 默认列总宽放得下 1280×720：卡片里表格可用宽度实测 1014（W14 新装巡检曾在这里横向溢出 18px）
+    const table = container.querySelector<HTMLTableElement>(".ant-table-body table, .ant-table-content table");
+    expect(parseFloat(table?.style.width ?? "")).toBeLessThanOrEqual(1014);
+  });
+
+  it("发布记录：没有执行和回滚权限时不显示操作列", async () => {
+    const readOnly = PERMS.filter((p) => p !== "release.release:execute");
+    const { container } = mountRoute("/console/env/lab/release/releases", <ReleasesPage />, releaseRows, readOnly);
+    expect(await screen.findByText("核心发布单")).toBeTruthy();
+    const headers = [...container.querySelectorAll("thead th")].map((th) => th.textContent?.trim());
+    expect(headers).not.toContain(msg.release.releases.cols.actions);
+    expect(container.querySelectorAll("tbody button")).toHaveLength(0);
   });
 
   it("编排流程页是单层 DataTable 卡片，不分页签，避免卡片体与表体套嵌纵滚", async () => {

@@ -213,11 +213,10 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
     {
       key: "ops",
       title: R.cols.actions,
-      width: 172,
+      width: 88,
       render: (_, r) => (
         <RowActions
           actions={[
-            { key: "det", label: R.detail, onClick: () => navigate(envHref(env, `release/releases/${enc(r.id)}`)) },
             canExec && (r.status === "queued" || r.status === "running")
               ? {
                   key: "cancel",
@@ -327,7 +326,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
           </>
         }
         cursor={pager}
-        columns={cols}
+        columns={canRollback ? cols : cols.filter((c) => c.key !== "ops")}
         data={rows}
         rowKey={(r) => r.id}
         query={query}

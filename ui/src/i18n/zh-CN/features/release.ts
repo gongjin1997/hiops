@@ -80,7 +80,6 @@ export const release = {
     maxInstalls: "最大并发安装节点数",
     submit: "发起发布",
     created: "发布任务已创建",
-    detail: "详情",
     cancel: "终止",
     retry: "重试",
     rollback: "回滚",
