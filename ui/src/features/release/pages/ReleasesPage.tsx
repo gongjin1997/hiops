@@ -182,6 +182,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
     submitRelease.mutate(values);
   };
 
+  // 默认列在 1280 宽表体（1026px）下零横向溢出（DESIGN.md 5.6）：制品列 172、操作列按写权 132 / 只读 88（单行最多 详情 + 重试/更多），含末列外侧 12px 内边距总宽 996 / 952
   const cols: Column<ReleaseRecord>[] = [
     {
       key: "name",
@@ -194,7 +195,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
     {
       key: "art",
       title: R.cols.artifact,
-      width: 180,
+      width: 172,
       render: (_, r) => (
         <Mono>
           {r.artifactName}@{r.artifactVersion}
@@ -214,7 +215,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
     {
       key: "ops",
       title: R.cols.actions,
-      width: 172,
+      width: canExec || canRollback ? 132 : 88,
       render: (_, r) => (
         <RowActions
           actions={[
