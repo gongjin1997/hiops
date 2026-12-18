@@ -34,6 +34,11 @@ export function classify(row: Option, target: string): VersionState {
   if (it.artifactId === target) return "v1";
   return "v3";
 }
+// “上一版本”按节点分开标：只读这台节点自己的安装记录，没有记录就不写。
+export function previousOf(row: Option) {
+  const it = row.installation;
+  return it?.state === "known" ? it.previousArtifactVersion : undefined;
+}
 export function canShowUpgrade(state: VersionState) {
   return state === "v2" || state === "v3";
 }

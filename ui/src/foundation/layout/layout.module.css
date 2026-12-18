@@ -78,6 +78,12 @@
 .stackSide { flex: none; max-height: 50vh; overflow: auto; border-bottom: 1px solid var(--hi-color-split); }
 .stackEnd { border-bottom: 0; border-top: 1px solid var(--hi-color-split); }
 .stackMain { flex: none; min-width: 0; }
+/* 收起的侧栏（phoneSideLabel）：一行按钮，展开后最高半屏、自己滚动 */
+.stackCollapsible { max-height: none; overflow: visible; }
+.sideToggle { display: flex; align-items: center; justify-content: space-between; gap: var(--hi-space-8); width: 100%; min-height: 48px;
+  padding: var(--hi-space-8) var(--hi-space-16); border: 0; background: transparent; color: var(--hi-color-text); font-weight: 600; cursor: pointer; }
+.sideToggle:focus-visible { outline: 2px solid var(--hi-color-primary); outline-offset: -2px; }
+.sideBody { max-height: 50vh; overflow: auto; border-top: 1px solid var(--hi-color-split); }
 
 /* 页签计数：浅底圆角数字，不用徽标（徽标会把数字拆开滚动，0 也不显示） */
 .tabCount { min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--hi-color-fill-3); color: var(--hi-color-text-secondary);

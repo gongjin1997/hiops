@@ -2,7 +2,8 @@
 // 表格勾选了行时，左边换成批量操作（DESIGN.md 5.6），这一行的高度和位置不变。
 // 没有“查询”按钮：筛选即时生效，全部写进查询串（useListState）。工具栏始终一行：放不下的筛选自动收进“更多筛选”。
 import { Children, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Badge, Button, Divider, Dropdown, Flex, Input, Popover, Select, Typography, type MenuProps } from "antd";
+import { createPortal } from "react-dom";
+import { Badge, Button, Divider, Drawer, Dropdown, Flex, Input, Popover, Select, Typography, type MenuProps } from "antd";
 import { ChevronDown, ListFilter, RefreshCw, Search } from "lucide-react";
 import { formatNumber, formatTime, timeHint } from "@/lib/format";
 import { useDisplayTimezone } from "@/lib/format/site";
@@ -10,6 +11,7 @@ import { useElementWidth } from "@/lib/compat/useElementWidth";
 import { usePhone } from "@/lib/compat/useMedia";
 import { msg } from "@/i18n";
 import { IconButton } from "../display/IconButton";
+import { useBottomBar } from "./bottomBar";
 import s from "./toolbar.module.css";
 
 export interface FilterDef {
@@ -254,7 +256,77 @@ function BatchGroup({ count, unit, actions, onClear, available }: ToolbarBatch &
   );
 }
 
-export function Toolbar({ search, filters = [], moreFilters, moreFields = [], filtered, onReset, updatedAt, onRefresh, refreshing, tools, actions, children, batch, inset }: ToolbarProps) {
+/** 手机上的工具栏（DESIGN.md 5.7）：一行搜索框和“筛选”按钮；下拉筛选、更多筛选里的条件和时间范围这类控件全部放进从底部升起的“筛选”面板，
+ *  选了几项就在按钮上标几；刷新和视图切换这类工具留在这一行；页面级操作放到屏幕底部一条操作栏里，拇指够得着。 */
+function PhoneToolbar({ search, filters = [], moreFilters, moreFields = [], filtered, onReset, onRefresh, refreshing, tools, actions, children, inset }: ToolbarProps) {
+  const [open, setOpen] = useState(false);
+  const bottom = useBottomBar(!!actions && !inset);
+  const hasPanel = filters.length > 0 || moreFields.length > 0 || Children.count(children) > 0;
+  const active = filters.filter((f) => f.value).length + moreFields.filter((f) => f.active).length;
+  const label = (text: string) => <Typography.Text type="secondary" className={s.moreLabel}>{text}</Typography.Text>;
+  const cls = [s.bar, s.phoneBar, inset && s.inset].filter(Boolean).join(" ");
+  return (
+    <div className={cls} role="toolbar">
+      {search && <div className={s.phoneSearch}><SearchInput {...search} width="100%" /></div>}
+      {hasPanel && (
+        <Button icon={<ListFilter size={16} aria-hidden />} onClick={() => setOpen(true)} aria-haspopup="dialog" className={s.phoneFilter}>
+          {msg.common.filter}
+          {active > 0 && <Badge count={active} size="small" color="var(--hi-color-primary)" />}
+        </Button>
+      )}
+      {moreFilters}
+      {(onRefresh || tools) && (
+        <span className={s.phoneTools}>
+          {onRefresh && <RefreshButton onRefresh={onRefresh} refreshing={refreshing} />}
+          {tools}
+        </span>
+      )}
+      {filtered && onReset && !hasPanel && <Button type="link" onClick={onReset}>{msg.common.reset}</Button>}
+      {actions && !bottom && <span className={s.phoneActions}>{actions}</span>}
+      {actions && bottom && createPortal(<div className={s.bottomBar} role="group" aria-label={msg.common.pageActions}>{actions}</div>, document.body)}
+      {hasPanel && (
+        <Drawer
+          open={open}
+          placement="bottom"
+          title={msg.common.filter}
+          onClose={() => setOpen(false)}
+          size="auto"
+          className={s.sheet}
+          footer={
+            <Flex gap={8}>
+              {onReset && <Button className={s.sheetButton} disabled={!filtered} onClick={onReset}>{msg.common.reset}</Button>}
+              <Button className={s.sheetButton} type="primary" onClick={() => setOpen(false)}>{msg.common.filterDone}</Button>
+            </Flex>
+          }
+        >
+          <Flex vertical gap={16}>
+            {filters.map(({ key, ...f }) => (
+              <Flex key={key} vertical gap={4}>
+                {label(f.label)}
+                <FilterSelect {...f} block />
+              </Flex>
+            ))}
+            {moreFields.map((f) => (
+              <Flex key={f.key} vertical gap={4}>
+                {label(f.label)}
+                {f.node}
+              </Flex>
+            ))}
+            {children}
+          </Flex>
+        </Drawer>
+      )}
+    </div>
+  );
+}
+
+export function Toolbar(props: ToolbarProps) {
+  const phone = usePhone();
+  if (phone && !props.batch) return <PhoneToolbar {...props} />;
+  return <WideToolbar {...props} phone={phone} />;
+}
+
+function WideToolbar({ search, filters = [], moreFilters, moreFields = [], filtered, onReset, updatedAt, onRefresh, refreshing, tools, actions, children, batch, inset, phone }: ToolbarProps & { phone: boolean }) {
   const barRef = useRef<HTMLDivElement>(null);
   const rightRef = useRef<HTMLDivElement>(null);
   const width = useElementWidth(barRef);
@@ -262,8 +334,7 @@ export function Toolbar({ search, filters = [], moreFilters, moreFields = [], fi
   // 搜索框、其他控件、重置按钮、两侧内边距和两组之间的间距
   const fixed = (inset ? 24 : 48) + 24 + (search ? (search.width ?? SEARCH_WIDTH) + GAP : 0) + Children.count(children) * CHILD_WIDTH + (moreFilters ? 40 : 0) + (moreFields.length ? MORE_WIDTH + GAP : 0) + (filtered && onReset ? 64 : 0);
   const fitted = useInlineFilters(width, rightWidth, filters, fixed, moreFields.length > 0);
-  // 手机上（3.6）：第一行搜索框占满，下拉筛选两个以上时收进“更多筛选”；其余控件从第二行起接着排，刷新与表格设置、页面级操作各成一组靠右，不显示更新时间
-  const phone = usePhone();
+  // 手机上（3.6）只在批量模式走到这里：批量操作占满第一行，刷新和工具靠右
   // 只有一个下拉筛选，或页面自带“更多筛选”时不收：收起来只会多出一个“更多筛选”按钮（两个同名按钮更糟）
   const inline = phone ? (filters.length <= 1 || moreFilters ? filters.length : 0) : fitted;
   const shown = filters.slice(0, inline);

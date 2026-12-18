@@ -315,6 +315,9 @@ export function Component() {
               <CodeViewer value={T.paneFillSample} language="yaml" ariaLabel={T.paneFillLabel} fill />
             </PaneFill>
           </SplitPanel>
+          <SplitPanel height="auto" phoneSideLabel={T.phoneTreeLabel} side={<div className={s.demoPane}>{T.phoneSide}</div>}>
+            <div className={s.demoPane}>{T.phoneCollapsedMain}</div>
+          </SplitPanel>
         </Panel>
 
         <Panel

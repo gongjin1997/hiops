@@ -443,6 +443,7 @@ function EnvironmentHosts({ env }: { env: string }) {
     <>
       <SplitPanel
         side={<AssetSidebar key={state.kind} state={state} />}
+        phoneSideLabel={H.treeLabel}
       >
         {view === "table" && !(showHealth && (health.loading || hosts.isFetching)) && filtered.length > 0 ? (
           <DataTable<Host>

@@ -66,7 +66,7 @@ function TreeView({ env }: { env: string }) {
   const resource = selected?.resource;
   const empty = !tree.nodes.length && !query.isLoading && !query.isError;
   return (
-    <SplitPanel side={<AssetSidebar state={state} />}>
+    <SplitPanel side={<AssetSidebar state={state} />} phoneSideLabel={msg.assets.hosts.treeLabel}>
       <PaneSection>
         <SectionTitle extra={<>
           <Button onClick={() => navigate(envHref(env, "assets/topology/rules"))}>{T.tabs.rules}</Button>

@@ -1,8 +1,9 @@
 // 卡片与页面布局（DESIGN.md 3.4）。页面不写标题：位置由页头的面包屑说明；卡片只在一页有多块内容时写分区标题。
 // 内容区（AppShell 的 main）本身就是一列：每页放一张或几张 Panel，最后一张默认填满剩余高度。
-import { createContext, type ReactNode, type Ref } from "react";
+import { createContext, useId, useState, type ReactNode, type Ref } from "react";
 import { useNavigate } from "react-router";
 import { Card, Flex, Splitter, Tabs, Typography } from "antd";
+import { ChevronDown, ChevronUp } from "lucide-react";
 import { usePhone } from "@/lib/compat/useMedia";
 import { SmallSize } from "./SmallSize";
 import s from "./layout.module.css";
@@ -144,16 +145,36 @@ export interface SplitPanelProps extends Omit<PanelProps, "padding" | "children"
   sideWidth?: "narrow" | "wide";
   /** 侧栏在左（默认）还是在右 */
   sidePosition?: "start" | "end";
+  /** 手机上侧栏是筛选用的目录树这类（不是对象摘要）时写：侧栏默认收起成一行“{phoneSideLabel} ▾”，点开再看（3.6）。
+   *  侧栏是 SideList 的不用写，SideList 在手机上自己会收成选择器 */
+  phoneSideLabel?: string;
   children: ReactNode;
 }
 
+/** 手机上收起的侧栏：一行按钮，点开在原地展开，最高半屏。 */
+function CollapsedSide({ label, end, children }: { label: string; end: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return (
+    <div className={cx(s.stackSide, s.stackCollapsible, end && s.stackEnd)} data-split-pane="side">
+      <button type="button" className={s.sideToggle} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+        <span>{label}</span>
+        {open ? <ChevronUp size={16} aria-hidden /> : <ChevronDown size={16} aria-hidden />}
+      </button>
+      <div id={id} hidden={!open} className={s.sideBody}>{children}</div>
+    </div>
+  );
+}
+
 /** 一张卡片里左右分栏（主从布局）：栏间是可拖动的分隔线，每栏各自滚动。 */
-export function SplitPanel({ side, sideWidth = "narrow", sidePosition = "start", children, ...panel }: SplitPanelProps) {
+export function SplitPanel({ side, sideWidth = "narrow", sidePosition = "start", phoneSideLabel, children, ...panel }: SplitPanelProps) {
   const phone = usePhone();
   const size = sideWidth === "wide" ? 480 : 280;
   // 手机上放不下两栏（主栏至少 320）：改成上下排，侧栏在前、最高半屏，没有拖动线（3.6）
   if (phone) {
-    const sideBox = <div key="side" className={cx(s.stackSide, sidePosition === "end" && s.stackEnd)} data-split-pane="side">{side}</div>;
+    const sideBox = phoneSideLabel
+      ? <CollapsedSide key="side" label={phoneSideLabel} end={sidePosition === "end"}>{side}</CollapsedSide>
+      : <div key="side" className={cx(s.stackSide, sidePosition === "end" && s.stackEnd)} data-split-pane="side">{side}</div>;
     const mainBox = <div key="main" className={s.stackMain} data-split-pane="main">{children}</div>;
     return (
       <Panel {...panel} padding="none">

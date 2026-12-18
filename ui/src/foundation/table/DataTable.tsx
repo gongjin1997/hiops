@@ -2,7 +2,7 @@
 // 列表页的表格独占一张填满的卡片；表格区在卡片里滚动，表头吸顶，表脚贴着卡片底边。
 // 写了 id 的表格在工具栏右侧有“行高”和“列设置”，偏好按 id 存在本机。
 import { useContext, useEffect, useMemo, useRef, useState, type Key, type ReactNode } from "react";
-import { Button, Flex, Pagination, Table, Typography, type TableProps } from "antd";
+import { Button, Flex, Pagination, Select, Table, Typography, type TableProps } from "antd";
 import type { ColumnType, SorterResult } from "antd/es/table/interface";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { msg } from "@/i18n";
@@ -12,8 +12,9 @@ import { useFlowLayout, usePhone } from "@/lib/compat/useMedia";
 import { isApiError } from "@/lib/request/errors";
 import { EmptyState, ErrorState, ForbiddenState, NoMatchState } from "../feedback/States";
 import { Panel, PanelHeightContext, type PanelProps } from "../layout/Panel";
-import { Toolbar, type BatchAction, type ToolbarBatch, type ToolbarProps } from "../toolbar/Toolbar";
-import { isActionColumn, resolveColumns, totalWidth, type Column } from "./columns";
+import { Toolbar, type BatchAction, type MoreField, type ToolbarBatch, type ToolbarProps } from "../toolbar/Toolbar";
+import { columnLabel, isActionColumn, resolveColumns, totalWidth, type Column } from "./columns";
+import { PhoneCards } from "./PhoneCards";
 import { useTablePrefs, type Density } from "./prefs";
 import { ColumnMenu, DensityMenu } from "./TableSettings";
 import s from "./dataTable.module.css";
@@ -208,7 +209,44 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
     />
   );
 
-  const settings = id ? (
+  // 手机上（3.6）：表格换成一列卡片（PhoneCards），行高和列设置用不上；能排序的列改在“筛选”面板里选排序
+  const cards = phone ? (
+    <PhoneCards<T>
+      columns={visible}
+      rows={rows}
+      rowKey={rowKey}
+      loading={firstLoad}
+      empty={emptyNode}
+      selection={selectable ? selection : undefined}
+      expandable={expandable}
+      rowClassName={rowClassName}
+      onRow={onRow}
+      ariaLabel={ariaLabel}
+    />
+  ) : null;
+  const sortable = phone && onSortChange ? columns.filter((c) => c.sortKey) : [];
+  const sortField: MoreField | null = sortable.length ? {
+    key: "__sort",
+    label: msg.common.sortLabel,
+    active: false,
+    node: (
+      <Select
+        style={{ width: "100%" }}
+        aria-label={msg.common.sortLabel}
+        value={sort ?? ""}
+        onChange={(v: string) => onSortChange?.(v)}
+        options={[
+          { value: "", label: msg.common.sortDefault },
+          ...sortable.flatMap((c) => [
+            { value: `-${c.sortKey}`, label: msg.common.sortOption(columnLabel(c), true) },
+            { value: c.sortKey as string, label: msg.common.sortOption(columnLabel(c), false) },
+          ]),
+        ]}
+      />
+    ),
+  } : null;
+
+  const settings = id && !phone ? (
     <>
       <DensityMenu value={density} onChange={(d) => update({ density: d })} />
       <ColumnMenu
@@ -233,9 +271,10 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
         },
       }
     : undefined;
-  const head: ReactNode = toolbar || settings || batch ? (
+  const head: ReactNode = toolbar || settings || batch || sortField ? (
     <Toolbar
       {...toolbar}
+      moreFields={sortField ? [...(toolbar?.moreFields ?? []), sortField] : toolbar?.moreFields}
       inset={inset}
       batch={batch}
       tools={(toolbar?.tools || settings) && (
@@ -285,7 +324,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
       {head}
       {notice && <div className={s.notice}>{notice}</div>}
       <div ref={wrapRef} className={cx(s.wrap, inset ? "hi-table-inset" : "hi-table-card")}>
-        {tableNode}
+        {cards ?? tableNode}
       </div>
       {foot}
     </div>
