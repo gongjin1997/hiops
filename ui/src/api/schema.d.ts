@@ -3095,6 +3095,19 @@ export interface SavePlanRequest {
   versionId?: string;
 }
 
+export interface ScriptCandidateItem {
+  description?: string;
+  disabled: boolean;
+  disabledReason?: string;
+  id: string;
+  name: string;
+}
+
+export interface ScriptCandidateListResponse {
+  items: ScriptCandidateItem[];
+  nextCursor?: string;
+}
+
 export interface ScriptEntry {
   action?: string;
   content?: string;
@@ -4737,6 +4750,9 @@ export interface APIPaths {
   "/environments/{project}/ops/scripts": {
     get: { operationId: "getEnvironmentsProjectOpsScripts"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsProjectOpsScripts"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/ops/scripts/candidates": {
+    get: { operationId: "listOpsScriptCandidates"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/ops/scripts/import-legacy": {
     post: { operationId: "postEnvironmentsProjectOpsScriptsImportLegacy"; scope: "environment"; error: ErrorEnvelope };
