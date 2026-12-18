@@ -124,6 +124,8 @@ export const shell = {
   header: {
     toggleNav: "折叠或展开导航",
     openNav: "打开导航",
+    // 手机底部导航（DESIGN.md 3.6）
+    tabs: { label: "主导航", home: "总览", menu: "菜单", search: "搜索", account: "我的" },
     home: "回到运维总览",
     breadcrumb: "当前位置",
     search: "搜索",
