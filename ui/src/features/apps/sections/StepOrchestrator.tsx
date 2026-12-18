@@ -146,6 +146,24 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
     if (list.length === 0) {
       return [{ key: "_empty", label: term ? msg.common.noOptions : S.libraryEmpty, disabled: true }];
     }
+    // 同一原因（如“本环境还没有在线的 Go Agent”）卡住多个类型时，只在最上面说一次，各项只标“待配置”，免得每一项都重复一整句
+    const reasonOf = (d: (typeof list)[number]) => d.unavailableReason || S.unmetDefault;
+    const tally = new Map<string, number>();
+    for (const d of list) if (d.available === false && d.type !== "sqlTool") tally.set(reasonOf(d), (tally.get(reasonOf(d)) ?? 0) + 1);
+    const shared = new Set([...tally].filter(([, n]) => n > 1).map(([r]) => r));
+    const notes = [...shared].map((reason) => {
+      const href = list.map(d => d.available === false && d.type !== "sqlTool" && reasonOf(d) === reason ? fixPath(env, d) : undefined).find(Boolean);
+      return {
+        key: `_unmet:${reason}`,
+        disabled: true,
+        label: (
+          <div className={s.libItem}>
+            <div className={s.libItemReason}>{S.unmetHint(reason)}</div>
+            {href && <Link to={href} className={s.libFixLink} onClick={(ev) => ev.stopPropagation()}>{S.goConfig}</Link>}
+          </div>
+        ),
+      };
+    });
     const groups = new Map<string, typeof list>();
     for (const d of list) {
       const cat = group(d.type) || d.category || "other";
@@ -153,7 +171,7 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
       arr.push(d);
       groups.set(cat, arr);
     }
-    return [...groups.entries()].map(([cat, items]) => ({
+    return [...notes, ...[...groups.entries()].map(([cat, items]) => ({
       type: "group" as const,
       key: cat,
       label: labelOf(S.categories, cat, "apps.stepCategory"),
@@ -164,7 +182,12 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
         return {
           key: d.type,
           onClick: () => addStep(d.type, name),
-          label: available ? name : (
+          label: available ? name : d.type !== "sqlTool" && shared.has(reasonOf(d)) ? (
+            <div className={s.libItem}>
+              <span>{name}</span>
+              <span className={s.libItemReason}>{S.unmetShort}</span>
+            </div>
+          ) : (
             <div className={s.libItem}>
               <div>
                 <div>{name}</div>
@@ -181,7 +204,7 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
           ),
         };
       }),
-    }));
+    }))];
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reliable, stepTypes.isFetching, stepTypes.isLoading, stepTypes.isError, steps, state.enabled, apiReady, search, position, allowInsertComponent, env, readOnly]);
 
