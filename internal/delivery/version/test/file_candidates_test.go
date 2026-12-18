@@ -256,9 +256,11 @@ func TestD26VersionFilesSearchAndCursorPostgres(t *testing.T) {
 	if p := filePage(t, h, endpoint+"?q=nothing", 200); len(p.Items) != 0 || p.NextCursor != "" {
 		t.Fatal("unexpected matches")
 	}
-	for _, query := range []string{"limit=0", "limit=-1", "limit=201", "limit=x", "cursor=bad", "q=%00", "q=%ff", "q=other" + next} {
+	for _, query := range []string{"limit=0", "limit=-1", "limit=201", "limit=x", "cursor=bad", "q=%00", "q=%ff", "q=%ZZ", "q=a&q=b", "limit=1&limit=2", "cursor=a&cursor=b", "q=other" + next} {
 		filePage(t, h, endpoint+"?"+query, 400)
 	}
+	filePage(t, h, endpoint+"?cursor="+url.QueryEscape(first.NextCursor)+"&before="+url.QueryEscape(first.NextCursor), 400)
+	filePage(t, h, endpoint+"?cursor="+url.QueryEscape(first.NextCursor)+"=", 400)
 	filePage(t, h, filesURL("main", "platform")+filter+next, 400)
 	filePage(t, h, filesURL(h.EnvID, "local")+filter+next, 400)
 	execFilesFixture(t, h.DB, `UPDATE delivery_product_versions SET status='importing' WHERE id='platform'`)
