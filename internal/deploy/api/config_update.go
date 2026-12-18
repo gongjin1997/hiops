@@ -170,6 +170,7 @@ func (s *Service) configWriteFields(r *http.Request, actor string, steps []Templ
 // Freeze the execution input after the kernel step keys have been assigned.
 func (s *Service) deploymentSpecs(r *http.Request, builder stepContext, fields *httpx.FieldErrors, a *stepAvailability, tpl TemplateRecord, member int, prefix string, base []string) ([]execution.StepSpec, error) {
 	builder.key = s.ConfigCredentialKey
+	builder.controlDB = s.ControlDB
 	for i := range tpl.Steps {
 		st := &tpl.Steps[i]
 		if !st.Disable && hoststep.Fields(st.Type) != nil {

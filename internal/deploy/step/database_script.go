@@ -116,6 +116,16 @@ func (s Service) ExecuteDatabaseScript(ctx context.Context, db *sql.DB, app stri
 	return applyDatabaseScript(ctx, db, file, script, c)
 }
 
+// ExecuteDatabaseScriptText executes pre-verified SQL content (such as an
+// immutable product-version SQL file) using the same replacement and versioned
+// transaction rules as ExecuteDatabaseScript.
+func (s Service) ExecuteDatabaseScriptText(ctx context.Context, db *sql.DB, file, script string, c DatabaseScript) (message string, skipped bool, err error) {
+	for _, r := range c.Replace {
+		script = strings.ReplaceAll(script, r.Key, r.Value)
+	}
+	return applyDatabaseScript(ctx, db, file, script, c)
+}
+
 func applyDatabaseScript(ctx context.Context, db *sql.DB, file, script string, c DatabaseScript) (string, bool, error) {
 	stmts := splitSQLStatements(script)
 	if len(stmts) == 0 {

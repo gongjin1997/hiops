@@ -904,6 +904,14 @@ export interface ArtifactRuleset {
   updatedAt: string;
 }
 
+export interface ArtifactRuleVariable {
+  varname: string;
+  mapfield: string;
+  splitrule?: string;
+  scope?: string;
+  [extra: string]: unknown;
+}
+
 export interface ArtifactRule {
   id: string;
   rulesetId: string;
@@ -938,7 +946,7 @@ export const useArtifactRules = (env: string, rulesetId: string | undefined) =>
 export const saveArtifactRule = (
   env: string,
   id: string | undefined,
-  body: { rulesetId: string; name: string; nameCn: string; storageRule: string; registryRule: string; variables: string[] },
+  body: { rulesetId: string; name: string; nameCn: string; storageRule: string; registryRule: string; variables: ArtifactRuleVariable[] },
 ) => (id ? api.put<ArtifactRule>(envApi(env, `/artifact-rules/${enc(id)}`), body) : api.post<ArtifactRule>(envApi(env, "/artifact-rules"), body));
 
 export const deleteArtifactRule = (env: string, id: string) => api.delete<unknown>(envApi(env, `/artifact-rules/${enc(id)}`));
