@@ -6,6 +6,7 @@ import type { ComponentArchive, ComponentRecord } from "@/api/schema";
 import { msg } from "@/i18n";
 import { usePermissions } from "@/lib/auth";
 import { useRequiredEnvId } from "@/lib/env";
+import { formatActorName } from "@/lib/format";
 import { useListState } from "@/lib/list";
 import { errorText, useAction } from "@/lib/query/action";
 import { isApiError } from "@/lib/request/errors";
@@ -61,7 +62,7 @@ function Components({ env }: { env: string }) {
     { key: "category", title: C.category, width: 108, render: (_, r) => r.category || T.empty },
     { key: "state", title: C.state, width: 104, render: (_, r) =>
       <span title={r.disabledReason}><Tag>{r.disabled ? T.disabled : T.enabled}</Tag></span> },
-    { key: "by", title: C.updatedBy, width: 128, defaultHidden: true, render: (_, r) => <Person name={r.updatedBy} /> },
+    { key: "by", title: C.updatedBy, width: 128, defaultHidden: true, render: (_, r) => <Person name={formatActorName(r.updatedBy)} /> },
     { key: "updated", title: C.cols.updatedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
     { key: "ops", title: C.cols.actions, width: canWrite ? 160 : 96, render: (_, row) => {
       const writable = canWrite && !row.readOnly;

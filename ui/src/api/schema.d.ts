@@ -472,13 +472,20 @@ export interface ChangePlanEnvelope {
 export interface Channel {
   enabled: boolean;
   hasSigningSecret: boolean;
+  hasSmtpPassword?: boolean;
   hasUrl: boolean;
   id: string;
-  kind: "webhook" | "wecom" | "dingtalk" | "feishu";
+  kind: "webhook" | "wecom" | "dingtalk" | "feishu" | "smtp";
   lastTest?: TestResult;
   name: string;
   purposes: string[];
   revision: number;
+  smtpFrom?: string;
+  smtpHost?: string;
+  smtpPort?: number;
+  smtpTlsMode?: "starttls" | "tls" | "none";
+  smtpTo?: string[];
+  smtpUsername?: string;
   updatedAt: string;
   urlHost: string;
 }
@@ -600,6 +607,12 @@ export interface CommandResult {
   message?: string;
   resourceId: string;
   status: string;
+}
+
+export interface CommandTarget {
+  channel?: "agent" | "salt";
+  hostName?: string;
+  memberId?: string;
 }
 
 export interface ComponentArchive {
@@ -822,11 +835,19 @@ export interface ConnectionSpec {
 
 export interface CreateChannelRequest {
   enabled?: boolean;
-  kind: "webhook" | "wecom" | "dingtalk" | "feishu";
+  kind: "webhook" | "wecom" | "dingtalk" | "feishu" | "smtp";
   name: string;
   purposes?: string[];
   /** @writeOnly */
   signingSecret?: string;
+  smtpFrom?: string;
+  smtpHost?: string;
+  /** @writeOnly */
+  smtpPassword?: string;
+  smtpPort?: number;
+  smtpTlsMode?: "starttls" | "tls" | "none";
+  smtpTo?: string[];
+  smtpUsername?: string;
   /** @writeOnly */
   url?: string;
 }
@@ -1103,6 +1124,16 @@ export interface DeployStackCreateRequest {
 
 export interface DeployStackOpsCommandRunRequest {
   confirmEnvironment?: string;
+  expectedBinding?: string;
+}
+
+export interface DeployStackOpsCommandRunResponse {
+  commandBinding?: string;
+  commandName?: string;
+  jobId?: string;
+  receipt?: StackCommandReceipt;
+  receipts?: StackCommandReceipt[];
+  stackId?: string;
 }
 
 export interface DeployStackOpsSaveRequest {
@@ -2184,13 +2215,20 @@ export interface NotificationBindingRequest {
 export interface NotificationChannel {
   enabled: boolean;
   hasSigningSecret: boolean;
+  hasSmtpPassword?: boolean;
   hasUrl: boolean;
   id: string;
-  kind: "webhook" | "wecom" | "dingtalk" | "feishu";
+  kind: "webhook" | "wecom" | "dingtalk" | "feishu" | "smtp";
   lastTest?: NotificationTestResult;
   name: string;
   purposes: string[];
   revision: number;
+  smtpFrom?: string;
+  smtpHost?: string;
+  smtpPort?: number;
+  smtpTlsMode?: "starttls" | "tls" | "none";
+  smtpTo?: string[];
+  smtpUsername?: string;
   updatedAt: string;
   urlHost: string;
 }
@@ -2205,7 +2243,7 @@ export interface NotificationOption {
   available: boolean;
   enabled: boolean;
   id: string;
-  kind: "webhook" | "wecom" | "dingtalk" | "feishu";
+  kind: "webhook" | "wecom" | "dingtalk" | "feishu" | "smtp";
   name: string;
   testStatus: "untested" | "pending" | "succeeded" | "failed" | "unknown";
   unavailableCode: string;
@@ -3057,6 +3095,19 @@ export interface SavePlanRequest {
   versionId?: string;
 }
 
+export interface ScriptCandidateItem {
+  description?: string;
+  disabled: boolean;
+  disabledReason?: string;
+  id: string;
+  name: string;
+}
+
+export interface ScriptCandidateListResponse {
+  items: ScriptCandidateItem[];
+  nextCursor?: string;
+}
+
 export interface ScriptEntry {
   action?: string;
   content?: string;
@@ -3347,14 +3398,36 @@ export interface StackCommandJob {
   channel?: string;
   commandId?: string;
   commandName?: string;
+  exitCode?: number;
   finishedAt?: string;
   hostName?: string;
   jobId?: string;
   stackId?: string;
   status?: string;
   targetId?: string;
+  targets?: StackCommandJobTarget[];
   templateId?: string;
   templateVersion?: string;
+}
+
+export interface StackCommandJobTarget {
+  channel?: "agent" | "salt";
+  diagnostic?: string;
+  exitCode?: number;
+  finishedAt?: string;
+  hostName?: string;
+  memberId?: string;
+  status?: "queued" | "running" | "success" | "fail" | "canceled" | "timeout" | "unknown";
+  targetId?: string;
+}
+
+export interface StackCommandReceipt {
+  channel?: "agent" | "salt";
+  hostName?: string;
+  jobId?: string;
+  memberId?: string;
+  status?: string;
+  targetId?: string;
 }
 
 export interface StackOpsCheck {
@@ -3510,13 +3583,23 @@ export interface UnifiedRouterView {
 export interface UpdateChannelRequest {
   /** @writeOnly */
   clearSigningSecret?: boolean;
+  /** @writeOnly */
+  clearSmtpPassword?: boolean;
   enabled?: boolean;
-  kind?: "webhook" | "wecom" | "dingtalk" | "feishu";
+  kind?: "webhook" | "wecom" | "dingtalk" | "feishu" | "smtp";
   name: string;
   purposes?: string[];
   revision: number;
   /** @writeOnly */
   signingSecret?: string;
+  smtpFrom?: string;
+  smtpHost?: string;
+  /** @writeOnly */
+  smtpPassword?: string;
+  smtpPort?: number;
+  smtpTlsMode?: "starttls" | "tls" | "none";
+  smtpTo?: string[];
+  smtpUsername?: string;
   /** @writeOnly */
   url?: string;
 }
@@ -3805,7 +3888,7 @@ export interface VersionVersionFile {
 }
 
 export interface WaivePrecheckRequest {
-  reason: string;
+  reason?: string;
 }
 
 export interface WorkflowActionRequest {
@@ -4667,6 +4750,9 @@ export interface APIPaths {
   "/environments/{project}/ops/scripts": {
     get: { operationId: "getEnvironmentsProjectOpsScripts"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsProjectOpsScripts"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/ops/scripts/candidates": {
+    get: { operationId: "listOpsScriptCandidates"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/ops/scripts/import-legacy": {
     post: { operationId: "postEnvironmentsProjectOpsScriptsImportLegacy"; scope: "environment"; error: ErrorEnvelope };

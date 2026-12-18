@@ -8,6 +8,7 @@ import { denied, useClusterAction } from "../cluster/action";
 import { cluster as KC } from "../integrationMessages.json";
 import { usePermissions } from "@/lib/auth";
 import { errorText, useAction } from "@/lib/query/action";
+import { labelOf, statusOf } from "@/lib/status";
 import {
   adminApi,
   adminKeys,
@@ -20,7 +21,7 @@ import {
   type DeliveryFileEntry,
   type IntegrationView,
 } from "../api";
-import { formatBytes, integrationTone } from "../util";
+import { formatBytes } from "../util";
 import s from "../admin.module.css";
 
 import { useQueryClient } from "@tanstack/react-query";
@@ -51,7 +52,7 @@ export function EnvApiCallSection({ envId }: { envId: string }) {
   const columns: Column<APICallRule>[] = [
     { key: "name", title: A.cols.name, render: (_, r) => <span className={s.strong}>{r.name}</span> },
     { key: "prefix", title: A.cols.prefix, render: (_, r) => <Mono>{r.httpsPrefix}</Mono> },
-    { key: "auth", title: A.cols.auth, width: 148, render: (_, r) => <Tag variant="outlined">{A.authTypes[r.authType] ?? r.authType}</Tag> },
+    { key: "auth", title: A.cols.auth, width: 148, render: (_, r) => <Tag variant="outlined">{labelOf(A.authTypes, r.authType, "admin.authType")}</Tag> },
     {
       key: "creds",
       title: A.cols.creds,
@@ -170,6 +171,13 @@ function ApiCallRuleDrawer({
     {
       invalidate: [adminKeys.envApiCallRules(envId)],
       success: A.saved,
+      form,
+      fieldMap: {
+        "credentials.token": "token",
+        "credentials.username": "username",
+        "credentials.password": "password",
+        "credentials.secret": "secret",
+      },
       errorToast: false,
       onSuccess: onClose,
     },
@@ -241,7 +249,7 @@ export function clusterStatus(envId: string, query: ClusterQuery) {
   if (data.source !== "environment" && data.source !== "unconfigured") return;
   const status = data.source === "environment" ? data.status : "unconfigured";
   if (!Object.hasOwn(C.statusLabels, status)) return;
-  return { tone: integrationTone(status), label: C.statusLabels[status] };
+  return statusOf("integration", status);
 }
 
 export function EnvK8sSection({ access, query }: { access: ClusterAccess; query: ReturnType<typeof useClusterQuery> }) {

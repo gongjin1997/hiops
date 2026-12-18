@@ -164,6 +164,17 @@ func (f *flowSpec) normalize() error {
 				return httpx.ChangeBad("部署步骤缺少固定输入")
 			}
 			if err := release.NormalizeReleaseInput(n.Release); err != nil {
+				var re *httpx.ReleaseError
+				if errors.As(err, &re) && re.Status == http.StatusUnprocessableEntity && re.Details != nil {
+					if list, ok := re.Details["fields"].([]httpx.FieldError); ok && len(list) > 0 {
+						prefix := fmt.Sprintf("spec.steps[%d].release.", i)
+						var fe httpx.FieldErrors
+						for _, f := range list {
+							fe.Add(prefix+f.Field, f.Message)
+						}
+						return scheduleFieldsError(fe)
+					}
+				}
 				return err
 			}
 		case "delivery_plan":

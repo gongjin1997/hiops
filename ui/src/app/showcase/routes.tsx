@@ -12,7 +12,7 @@ import { Sparkline } from "@/components/Chart/MiniCharts";
 import { EnvClassTag } from "../shell/EnvSwitcher";
 import { usePageCrumbs } from "@/lib/page/meta";
 import s from "./showcase.module.css";
-import { CheckList, DataTable, DescriptionList, EmptyState, ErrorState, Field, ForbiddenState, FormGroup, Hint, IconButton, LOADED, NameLink, NoMatchState, Notice, OptionCards, Panel, RowActions, rowExpansion, SegmentBar, StageBar, StatRow, StatTile, StatusDot, StatusTag, SubTabs, Trend, type Column } from "@/foundation";
+import { CheckList, type Column, DataTable, DescriptionList, EmptyState, ErrorState, Field, ForbiddenState, FormGroup, Hint, IconButton, LOADED, NameLink, NoMatchState, Notice, OptionCards, Panel, RemoteSelect, RowActions, rowExpansion, SectionNav, SegmentBar, SideList, SplitPanel, StageBar, StatRow, StatTile, StatusDot, StatusTag, SubTabs, TimeRangeFilter, Trend } from "@/foundation";
 
 const T = msg.showcase;
 const SW: TokenName[] = [
@@ -63,6 +63,7 @@ function TableDemo() {
     {
       key: "ops", title: C.ops, width: 200, render: (_, r) => (
         <RowActions
+          max={2}
           actions={[
             { key: "view", label: T.tableView, onClick: () => message.info(r.name) },
             { key: "exec", label: T.tableExec, onClick: () => message.info(r.name), disabled: r.tone === "error", disabledReason: T.tableOffline },
@@ -122,6 +123,11 @@ export function Component() {
   const [hidden, setHidden] = useState<Record<string, string[]>>({});
   const [tab, setTab] = useState("basic");
   const [steps, setSteps] = useState(["approve", "deploy-orders"]);
+  const [sideKey, setSideKey] = useState("core");
+  const [sideSearch, setSideSearch] = useState("");
+  const [timeRange, setTimeRange] = useState<{ range?: string; from?: string; to?: string }>({});
+  const [remoteA, setRemoteA] = useState<string | undefined>("order-service");
+  const [remoteB, setRemoteB] = useState<string | undefined>(T.scenes[0]);
   const logLines = useMemo(() => toLogLines(T.logSample, (l) => l.startsWith("==>")), []);
   const modes: HexMode[] = ["node", "run", "check", "version"];
 
@@ -236,6 +242,71 @@ export function Component() {
 
         <Panel
           height="auto"
+          className={[s.sec, s.wide].join(" ")}
+          title={T.table}
+        >
+          <Typography.Paragraph type="secondary">{T.tableNote}</Typography.Paragraph>
+          <TableDemo />
+          <div className={s.block}>
+            <DataTable<DemoHost>
+              noFoot
+              columns={[
+                { key: "name", title: T.tableCols.name, width: 200, dataIndex: "name" },
+                { key: "ip", title: T.tableCols.ip, width: 140, render: (_, r) => <span className="hi-num">{r.ip}</span> },
+                { key: "status", title: T.tableCols.status, width: 120, render: (_, r) => <StatusDot tone={r.tone}>{r.status}</StatusDot> },
+              ]}
+              rowKey={(r) => r.id}
+              data={T.tableRows.slice(0, 2)}
+              query={LOADED}
+              empty={{ title: T.emptyTitle }}
+              panel={{ height: "auto", title: T.tableAutoTitle, subtitle: T.tableAutoNote, "aria-label": T.tableAutoTitle }}
+            />
+          </div>
+          <div className={s.block}>
+            <h3 className={s.h3}>{T.tableInsetEmptyTitle}</h3>
+            <DataTable<DemoHost>
+              variant="inset"
+              noFoot
+              columns={[
+                { key: "name", title: T.tableCols.name, width: 200, dataIndex: "name" },
+                { key: "ip", title: T.tableCols.ip, width: 140, render: (_, r) => <span className="hi-num">{r.ip}</span> },
+                { key: "status", title: T.tableCols.status, width: 120, render: (_, r) => <StatusDot tone={r.tone}>{r.status}</StatusDot> },
+              ]}
+              rowKey={(r) => r.id}
+              data={[]}
+              query={LOADED}
+              empty={{ title: T.emptyTitle }}
+              ariaLabel={T.tableInsetEmptyTitle}
+            />
+          </div>
+        </Panel>
+
+        <Panel
+          height="auto"
+          className={s.sec}
+          title={T.phone}
+        >
+          <Typography.Paragraph type="secondary">{T.phoneNote}</Typography.Paragraph>
+          <SplitPanel
+            height="auto"
+            side={<>
+              <div className={s.demoPane}>{T.phoneSide}</div>
+              <SectionNav
+                label={T.phoneSectionLabel}
+                active="overview"
+                groups={[
+                  { items: T.phoneSections.slice(0, 2).map(([key, label]) => ({ key, label, to: "/console/components" })) },
+                  { title: T.phoneSectionLabel, items: T.phoneSections.slice(2).map(([key, label], i) => ({ key, label, to: "/console/components", count: i === 1 ? 3 : undefined })) },
+                ]}
+              />
+            </>}
+          >
+            <div className={s.demoPane}>{T.phoneMain}</div>
+          </SplitPanel>
+        </Panel>
+
+        <Panel
+          height="auto"
           className={s.sec}
           title={T.inputs}
         >
@@ -272,17 +343,27 @@ export function Component() {
             <Select style={{ width: 160 }} defaultValue={T.scenes[0]} options={T.scenes.map((v) => ({ value: v, label: v }))}
               labelRender={(it) => msg.common.filterValue(T.scene, it.label)} />
             <Select mode="multiple" style={{ width: 280 }} defaultValue={T.scenes.slice(0, 2)} options={T.scenes.map((v) => ({ value: v, label: v }))} maxTagCount={3} />
+            <TimeRangeFilter allowAll range={timeRange.range} from={timeRange.from} to={timeRange.to} onChange={setTimeRange} />
             <Button icon={<MoreHorizontal size={16} aria-hidden />}>{msg.common.more}</Button>
           </div>
-        </Panel>
-
-        <Panel
-          height="auto"
-          className={[s.sec, s.wide].join(" ")}
-          title={T.table}
-        >
-          <Typography.Paragraph type="secondary">{T.tableNote}</Typography.Paragraph>
-          <TableDemo />
+          <div className={s.grid2}>
+            <RemoteSelect
+              aria-label={T.chips[0]}
+              queryKey={["showcase", "remote-a"]}
+              initialPage={{ items: T.chips.map((id) => ({ id, name: id })) }}
+              fetchPage={async (q) => ({ items: T.chips.filter((id) => !q || id.includes(q)).map((id) => ({ id, name: id })) })}
+              value={remoteA}
+              onChange={(v) => setRemoteA(v)}
+            />
+            <RemoteSelect
+              aria-label={T.scene}
+              queryKey={["showcase", "remote-b"]}
+              initialPage={{ items: T.scenes.map((id) => ({ id, name: id })) }}
+              fetchPage={async (q) => ({ items: T.scenes.filter((id) => !q || id.includes(q)).map((id) => ({ id, name: id })) })}
+              value={remoteB}
+              onChange={(v) => setRemoteB(v)}
+            />
+          </div>
         </Panel>
 
         <Panel
@@ -397,8 +478,34 @@ export function Component() {
           className={s.sec}
           title={T.stepTree}
         >
-          <div className={s.treeBox}>
-            <StepTree label={T.stepTree} active="t7" items={T.treeItems.map(([level, label, state], i) => ({ key: `t${i}`, level, label, state, meta: level === 1 && i === 5 ? "1 / 3" : undefined }))} />
+          <div className={s.grid2}>
+            <div className={s.treeBox}>
+              <StepTree label={T.stepTree} active="t7" items={T.treeItems.map(([level, label, state], i) => ({ key: `t${i}`, level, label, state, meta: level === 1 && i === 5 ? "1 / 3" : undefined }))} />
+            </div>
+            <div className={s.sideBox}>
+              <SideList
+                label={T.sideList}
+                search={{ value: sideSearch, onChange: setSideSearch, placeholder: T.sideListSearch }}
+                groups={[{
+                  label: T.sideListGroup,
+                  items: T.sideListItems
+                    .filter(([, label]) => !sideSearch.trim() || label.includes(sideSearch.trim()))
+                    .map(([key, label, hint, count]) => ({
+                      key,
+                      label,
+                      hint,
+                      count,
+                      menu: key === "all" ? undefined : [
+                        { key: "rename", label: T.sideListRename, onClick: () => void message.info(label) },
+                        { key: "delete", label: T.sideListDelete, danger: true, onClick: () => void message.info(label) },
+                      ],
+                    })),
+                }]}
+                selected={sideKey}
+                onSelect={setSideKey}
+                create={{ label: T.sideListAdd, onClick: () => void message.info(T.sideListAdd) }}
+              />
+            </div>
           </div>
         </Panel>
 

@@ -1,30 +1,38 @@
 // 接口详情（docs/design/页面设计.md 7.10，P3）：左栏对象面板，右栏四页签“概览”“授权”“监控”“测试”；测试请求用表格式键值输入（R1）。
 import { useEffect, useMemo, useState } from "react";
-import { useParams } from "react-router";
-import { Button, Form, Input, Select, Switch, Flex, Tag } from "antd";
+import { Link, useParams, useSearchParams } from "react-router";
+import { Button, Form, Input, Select, Skeleton, Switch, Flex, Tag } from "antd";
 import { Play, Plus, Trash2 } from "lucide-react";
 import { msg } from "@/i18n";
 import { TimeSeries } from "@/components/Chart/TimeSeries";
+import { tokens } from "@/design/tokens";
+import { formatNumber } from "@/lib/format";
+import { calendarDay, dateLabel, wallTime, zoneId } from "@/lib/format/calendar";
 import { CodeViewer } from "@/components/Code/Code";
-import { useMe, useNavigation, usePermissions } from "@/lib/auth";
+import { useMe, useNavigation, usePermissions, useSiteTimezone } from "@/lib/auth";
 import { session } from "../batch/session";
 import { validTag } from "../tags/value";
 import T from "../tags/messages.json";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { usePageCrumbs } from "@/lib/page/meta";
 import { useAction, errorText } from "@/lib/query/action";
+import { isApiError } from "@/lib/request/errors";
 import {
+  CALL_ID_HEADER,
   gatewayApi,
   gatewayKeys,
   useGatewayApps,
   useGatewayRule,
-  type GatewayMonitorStats,
+  useGatewayRuleMonitor,
+  type GatewayCallMetrics,
+  type GatewayRuleMonitor,
   type GatewayParameter,
   type GatewayRule,
 } from "../api";
+import { labelOf } from "@/lib/status";
 import { useGatewaySave } from "../useGatewaySave";
 import s from "../api.module.css";
-import { DataTable, DescriptionList, ForbiddenState, FormActions, Mono, Notice, ObjectGone, ObjectSummary, PageState, Panel, SectionTitle, SplitPanel, StatRow, StatTile, StatusDot, Time, type Column } from "@/foundation";
+import { CopyText, DataTable, DescriptionList, ErrorState, ForbiddenState, FormActions, Hint, Mono, Notice, ObjectGone, ObjectSummary, PageState, Panel, SectionTitle, SplitPanel, StatRow, StatTile, StatusDot, Time, TimeRangeFilter, type Column } from "@/foundation";
 
 const A = msg.api;
 const D = A.detail;
@@ -46,7 +54,6 @@ function RuleDetail({ env, id, tab, actor }: { env: string; id: string; tab: str
   const invalid = received && (received.id !== id ||
     (received.tags !== undefined && (!Array.isArray(received.tags) || !received.tags.every(validTag))));
   const rule = invalid ? undefined : received;
-  const monitor = detail.data?.monitor;
   usePageCrumbs([rule && { label: rule.name }]);
 
   if (detail.isLoading) return null;
@@ -90,8 +97,8 @@ function RuleDetail({ env, id, tab, actor }: { env: string; id: string; tab: str
         <Flex vertical gap={24} className="hi-fill hi-scroll hi-pad">
           {active === "overview" && <OverviewTab rule={rule} query={detail} />}
           {active === "auth" && <AuthTab key={JSON.stringify([env, id, canWrite])} env={env} rule={rule} canWrite={canWrite} />}
-          {active === "monitor" && <MonitorTab monitor={monitor} />}
-          {active === "test" && <TestTab env={env} rule={rule} />}
+          {active === "monitor" && <MonitorTab env={env} rule={rule} />}
+          {active === "test" && <TestTab env={env} rule={rule} canReadCalls={perms.has("gateway.call:read")} />}
         </Flex>
       </Panel>
     </SplitPanel>
@@ -100,7 +107,7 @@ function RuleDetail({ env, id, tab, actor }: { env: string; id: string; tab: str
 
 function OverviewTab({ rule, query }: { rule: GatewayRule; query: { isLoading: boolean; isFetching: boolean; error: unknown; refetch: () => unknown } }) {
   const paramCols: Column<GatewayParameter>[] = [
-    { key: "type", title: A.rules.form.paramType, width: 120, render: (_, r) => A.rules.form.paramTypes[r.type ?? "query"] ?? r.type ?? msg.common.empty },
+    { key: "type", title: A.rules.form.paramType, width: 120, render: (_, r) => (r.type ? labelOf(A.rules.form.paramTypes, r.type, "api.paramType") : labelOf(A.rules.form.paramTypes, "query", "api.paramType")) },
     { key: "source", title: A.rules.form.paramSource, render: (_, r) => <Mono>{r.source || r.name || msg.common.empty}</Mono> },
     { key: "target", title: A.rules.form.paramTarget, render: (_, r) => <Mono>{r.target || msg.common.empty}</Mono> },
     { key: "value", title: A.rules.form.paramValue, render: (_, r) => (r.value ? <Mono>{r.value}</Mono> : msg.common.empty) },
@@ -201,29 +208,102 @@ function AuthTab({ env, rule, canWrite }: { env: string; rule: GatewayRule; canW
   );
 }
 
-function MonitorTab({ monitor }: { monitor?: GatewayMonitorStats }) {
-  const [asTable, setAsTable] = useState(false);
-  const histRate = monitor && monitor.historyCount > 0 ? `${Math.round((monitor.historySuccessCount / monitor.historyCount) * 100)}%` : msg.common.empty;
-  const todayRate = monitor && monitor.todayCount > 0 ? `${Math.round((monitor.successCount / monitor.todayCount) * 100)}%` : msg.common.empty;
+type DayMetrics = GatewayCallMetrics & { day: string };
+/** 补齐的天数上限（约十年）：地址里手写了极早的起点时，只画有调用的日子。 */
+const MAX_DAYS = 3660;
 
-  const entries = useMemo(() => Object.entries(monitor?.sevenDayChartPara ?? {}).reverse(), [monitor]);
-  const x = entries.map(([d]) => (d.length === 8 ? `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}` : d));
-  const vals = entries.map(([, v]) => v);
+/**
+ * 趋势只返回有调用的现场日期；从这次查询的起点（“全部时间”从第一天）到终点（没写终点就是读取时）逐日补 0，
+ * 没调用的日子也占一格。日期在现场时区换算，和接口分组一致。
+ */
+function trendDays(m: GatewayRuleMonitor & { window: { from?: string; to?: string }; readAt: number }): DayMetrics[] {
+  if (!zoneId(m.timezone)) return m.trend;
+  const siteDay = (at: number) => (Number.isFinite(at) ? wallTime(at, m.timezone).slice(0, 10) : "");
+  const first = m.window.from ? siteDay(Date.parse(m.window.from)) : m.trend[0]?.day;
+  const last = siteDay(m.window.to ? Date.parse(m.window.to) : m.readAt);
+  if (!first || !dateLabel.test(first) || !dateLabel.test(last) || first > last) return m.trend;
+  const byDay = new Map(m.trend.map((d) => [d.day, d]));
+  const days: DayMetrics[] = [];
+  for (let day: string | undefined = first; day && day <= last; day = calendarDay(day, 1)) {
+    if (days.length >= MAX_DAYS) return m.trend;
+    days.push(byDay.get(day) ?? { day, callCount: 0, successCount: 0, failureCount: 0, elapsedCount: 0 });
+  }
+  return days;
+}
+
+function MonitorTab({ env, rule }: { env: string; rule: GatewayRule }) {
+  const [params, setParams] = useSearchParams();
+  const zone = useSiteTimezone();
+  const range = { range: params.get("range") || undefined, from: params.get("from") || undefined, to: params.get("to") || undefined };
+  const monitor = useGatewayRuleMonitor(env, rule.id, range, zone);
+  const [asTable, setAsTable] = useState(false);
+  const data = monitor.data;
+  const days = useMemo(() => (data ? trendDays(data) : []), [data]);
+  // 起止和快捷项一起写进地址：刷新、分享都还原同一个时段。
+  const change = (v: { range?: string; from?: string; to?: string }) => setParams((prev) => {
+    const next = new URLSearchParams(prev);
+    for (const key of ["range", "from", "to"] as const) {
+      const value = v[key];
+      if (value) next.set(key, value);
+      else next.delete(key);
+    }
+    return next;
+  }, { replace: true });
+
+  const noResult = data ? data.callCount - data.successCount - data.failureCount : 0;
+  const x = days.map((d) => d.day);
+  const toggle = <Button size="small" onClick={() => setAsTable((v) => !v)}>{asTable ? D.monitor.asChart : D.monitor.asTable}</Button>;
 
   return (
     <Flex vertical gap={24}>
-      <StatRow>
-        <StatTile label={D.monitor.historyCount} value={monitor?.historyCount ?? 0} unit={D.monitor.unit} />
-        <StatTile label={D.monitor.historySuccess} value={histRate} />
-        <StatTile label={D.monitor.todayCount} value={monitor?.todayCount ?? 0} unit={D.monitor.unit} />
-        <StatTile label={D.monitor.todaySuccess} value={todayRate} />
-      </StatRow>
-      <Flex vertical gap={12}>
-        <SectionTitle extra={<Button size="small" onClick={() => setAsTable((v) => !v)}>{asTable ? D.monitor.asChart : D.monitor.asTable}</Button>}>
-          {D.monitor.sevenDay}
-        </SectionTitle>
-        <TimeSeries x={x} series={[{ name: D.monitor.sevenDay, data: vals }]} kind="bar" unit={D.monitor.unit} ariaLabel={D.monitor.sevenDay} asTable={asTable} />
+      <Flex wrap align="center" justify="space-between" gap={12}>
+        <Flex align="center" gap={8}>
+          <TimeRangeFilter allowAll timezone={zone} range={range.range} from={range.from} to={range.to} onChange={change} />
+        </Flex>
+        {data && <Hint>{D.monitor.zone(data.timezone)}</Hint>}
       </Flex>
+      {monitor.error ? (
+        <ErrorState error={monitor.error} onRetry={() => void monitor.refetch()} />
+      ) : !data ? (
+        <Skeleton active paragraph={{ rows: 4 }} />
+      ) : (
+        <>
+          <StatRow>
+            <StatTile label={D.monitor.callCount} value={formatNumber(data.callCount)} unit={D.monitor.unit}
+              sub={noResult > 0 ? D.monitor.noResult(formatNumber(noResult)) : undefined} />
+            <StatTile label={D.monitor.successCount} value={formatNumber(data.successCount)} unit={D.monitor.unit} />
+            <StatTile label={D.monitor.failureCount} value={formatNumber(data.failureCount)} unit={D.monitor.unit} />
+            {data.avgElapsedMs == null
+              ? <StatTile label={D.monitor.avgElapsed} value={msg.common.empty} sub={D.monitor.noElapsed} />
+              : <StatTile label={D.monitor.avgElapsed} value={formatNumber(Math.round(data.avgElapsedMs))} unit={D.monitor.ms}
+                  sub={D.monitor.samples(formatNumber(data.elapsedCount))} />}
+          </StatRow>
+          <Flex vertical gap={12}>
+            <SectionTitle extra={toggle}>{D.monitor.daily}</SectionTitle>
+            <TimeSeries
+              x={x}
+              series={[
+                { name: D.monitor.callCount, data: days.map((d) => d.callCount) },
+                { name: D.monitor.failureCount, data: days.map((d) => d.failureCount), color: tokens["color-error"] },
+              ]}
+              kind="bar"
+              unit={D.monitor.unit}
+              ariaLabel={D.monitor.daily}
+              asTable={asTable}
+            />
+          </Flex>
+          <Flex vertical gap={12}>
+            <SectionTitle>{D.monitor.dailyElapsed}</SectionTitle>
+            <TimeSeries
+              x={x}
+              series={[{ name: D.monitor.avgElapsed, data: days.map((d) => (d.avgElapsedMs == null ? null : Math.round(d.avgElapsedMs))) }]}
+              unit={D.monitor.ms}
+              ariaLabel={D.monitor.dailyElapsed}
+              asTable={asTable}
+            />
+          </Flex>
+        </>
+      )}
     </Flex>
   );
 }
@@ -234,12 +314,32 @@ interface TestField {
   type: "string" | "number" | "boolean";
 }
 
-function TestTab({ env, rule }: { env: string; rule: GatewayRule }) {
+interface TestResult {
+  status: number;
+  /** 响应头 X-HiOPS-Call-ID；平台没有转发（鉴权、校验、限流、停用）时没有 */
+  callId?: string;
+  elapsed: number;
+  body: string;
+  json: boolean;
+}
+
+/** 正文是 JSON 时缩进显示，其他原样显示。 */
+function responseView(text: string): Pick<TestResult, "body" | "json"> {
+  if (!text.trim()) return { body: "", json: false };
+  try {
+    return { body: JSON.stringify(JSON.parse(text), null, 2), json: true };
+  } catch {
+    return { body: text, json: false };
+  }
+}
+
+function TestTab({ env, rule, canReadCalls }: { env: string; rule: GatewayRule; canReadCalls: boolean }) {
   const [fields, setFields] = useState<TestField[]>(() =>
     (rule.queryKeys ?? []).map((k) => ({ key: k, value: "", type: "string" })),
   );
-  const [result, setResult] = useState<{ elapsed: number; body: string } | null>(null);
+  const [result, setResult] = useState<TestResult | null>(null);
 
+  // 任何状态码都是一次完成的试调，原样显示；只有没收到响应才进 invoke.error。
   const invoke = useAction(
     async () => {
       const payload: Record<string, unknown> = {};
@@ -250,14 +350,16 @@ function TestTab({ env, rule }: { env: string; rule: GatewayRule }) {
         else if (f.type === "boolean") payload[k] = f.value === "true" || f.value === "1";
         else payload[k] = f.value;
       }
+      setResult(null);
       const start = performance.now();
       const res = await gatewayApi.invokeRule(env, rule.id, rule.method, payload);
       const elapsed = Math.round(performance.now() - start);
-      setResult({ elapsed, body: typeof res === "string" ? res : JSON.stringify(res, null, 2) });
+      setResult({ status: res.status, callId: res.headers.get(CALL_ID_HEADER) || undefined, elapsed, ...responseView(res.text) });
       return res;
     },
-    { success: D.test.success, errorToast: false },
+    { errorToast: false },
   );
+  const lost = isApiError(invoke.error) && invoke.error.status === 0;
 
   return (
     <Flex vertical gap={16}>
@@ -296,12 +398,26 @@ function TestTab({ env, rule }: { env: string; rule: GatewayRule }) {
         </Flex>
       </Flex>
 
-      {!!invoke.error && <Notice type="error">{errorText(invoke.error)}</Notice>}
+      {!!invoke.error && <Notice type="error" title={lost ? D.test.noResponse : undefined}>{errorText(invoke.error)}</Notice>}
       {result && (
         <Flex vertical gap={12}>
           <SectionTitle>{D.test.resultTitle}</SectionTitle>
-          <DescriptionList columns={2} items={[{ label: D.test.elapsed, value: D.test.ms(result.elapsed) }]} />
-          <CodeViewer value={result.body} language="json" ariaLabel={D.test.responseBody} minHeight={180} />
+          <DescriptionList
+            columns={3}
+            items={[
+              { label: D.test.status, value: <Mono>{result.status}</Mono> },
+              { label: D.test.elapsed, value: D.test.ms(result.elapsed) },
+              {
+                label: D.test.callId,
+                value: !result.callId ? D.test.noCall
+                  : canReadCalls ? <Link to={envHref(env, `api/calls/${encodeURIComponent(result.callId)}`)}><Mono>{result.callId}</Mono></Link>
+                  : <CopyText value={result.callId} />,
+              },
+            ]}
+          />
+          {result.body
+            ? <CodeViewer value={result.body} language={result.json ? "json" : "text"} ariaLabel={D.test.responseBody} minHeight={180} />
+            : <Hint>{D.test.noBody}</Hint>}
         </Flex>
       )}
     </Flex>

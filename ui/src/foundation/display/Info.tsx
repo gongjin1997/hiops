@@ -7,6 +7,7 @@ import { ChevronRight } from "lucide-react";
 import { msg } from "@/i18n";
 import { EMPTY } from "@/lib/format";
 import type { Tone } from "@/lib/status";
+import { usePhone } from "@/lib/compat/useMedia";
 import { StatusDot } from "./Status";
 import s from "./info.module.css";
 
@@ -22,7 +23,7 @@ export interface DescItem {
 
 export interface DescriptionListProps {
   items: (DescItem | false | null | undefined)[];
-  /** 固定列数；不写则按宽度 4/3/2/1 列 */
+  /** 固定列数；不写则按宽度 4/3/2/1 列。手机上（3.6）固定列数最多 2 列 */
   columns?: number;
   /** vertical：标签在值上方（默认）；horizontal：标签在左（侧栏的对象概要） */
   layout?: "vertical" | "horizontal";
@@ -33,7 +34,9 @@ export interface DescriptionListProps {
 
 /** 描述列表：组件库 Descriptions，空值显示“—”。 */
 export function DescriptionList({ items, columns, layout = "vertical", title, extra }: DescriptionListProps) {
+  const phone = usePhone();
   const list = items.filter(Boolean) as DescItem[];
+  const fixed = columns && phone ? Math.min(columns, 2) : columns;
   const antItems: DescriptionsProps["items"] = list.map((it, i) => ({
     key: it.key ?? String(i),
     label: it.label,
@@ -49,7 +52,7 @@ export function DescriptionList({ items, columns, layout = "vertical", title, ex
       size="small"
       title={title}
       extra={extra}
-      column={columns ?? (layout === "horizontal" ? 1 : { xs: 1, sm: 2, md: 2, lg: 3, xl: 4, xxl: 4 })}
+      column={fixed ?? (layout === "horizontal" ? 1 : { xs: 1, sm: 2, md: 2, lg: 3, xl: 4, xxl: 4 })}
     />
   );
 }

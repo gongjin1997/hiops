@@ -8,6 +8,7 @@ import { msg } from "@/i18n";
 import { useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
 import { useAction } from "@/lib/query/action";
+import { labelOf } from "@/lib/status";
 import { configKeys, masterDataApi, useMasterData, type MasterDataNode } from "../api";
 import { catalogRow, masterBody, useCatalogEditor, useCatalogSave } from "../catalogForms";
 import F from "../catalogMessages.json";
@@ -26,7 +27,7 @@ function levelOf(t: string): (typeof LEVELS)[number] | "" {
   if (v === "security_domain" || v === "security_area" || v === "security_zone") return "security_domain";
   return "";
 }
-const typeLabel = (t: string) => M.types[levelOf(t)] ?? t;
+const typeLabel = (t: string) => labelOf(M.types, levelOf(t) || t, "config.masterType");
 const childLevel = (t: string) => {
   const i = LEVELS.indexOf(levelOf(t) as (typeof LEVELS)[number]);
   return i >= 0 && i < LEVELS.length - 1 ? LEVELS[i + 1] : undefined;

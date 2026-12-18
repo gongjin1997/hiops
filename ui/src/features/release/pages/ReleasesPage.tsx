@@ -12,13 +12,13 @@ import { envApi, envHref, productionConfirmMeta, useCurrentEnvironment, useRequi
 import { useCursorPager, useListState, type ListStateApi } from "@/lib/list";
 import { errorText, useAction } from "@/lib/query/action";
 import { api, enc, newIdempotencyKey } from "@/lib/request/client";
+import { labelOf, statusOptions } from "@/lib/status";
 import {
   releaseAction,
   releaseKeys,
   type ReleaseInput,
   type ReleaseRecord,
 } from "../api";
-import { releaseStatusTone } from "../util";
 
 import { useAccess, type Access } from "../catalog/access";
 import { Upload } from "../catalog/Upload";
@@ -28,10 +28,11 @@ import L from "../catalog/messages.json";
 import { NodePicker } from "../nodeSelection/Picker";
 import T from "../nodeSelection/text.json";
 import { useRecords } from "../records/read";
-import { ConfirmProvider, CopyText, DataTable, ForbiddenState, FormDrawer, Mono, NameLink, Notice, Panel, RowActions, SearchInput, StatusDot, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
+import { ConfirmProvider, CopyText, DataTable, ForbiddenState, FormDrawer, Mono, NameLink, Notice, Panel, RowActions, SearchInput, Status, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
+import rs from "../release.module.css";
+import { MAX_RELEASE_NODES } from "../nodeLimit";
 
 const R = msg.release.releases;
-const ST = msg.release.status;
 
 interface ReleaseFormValues {
   name: string;
@@ -184,13 +185,15 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
     {
       key: "name",
       title: R.cols.name,
+      ellipsis: true,
       render: (_, r) => <NameLink to={envHref(env, `release/releases/${enc(r.id)}`)}>{r.name}</NameLink>,
     },
     { key: "app", title: R.cols.app, width: 120, render: (_, r) => <Mono>{r.application}</Mono> },
-    { key: "env", title: R.cols.targetEnv, width: 96, render: (_, r) => <Tag>{r.environment}</Tag> },
+    { key: "env", title: R.cols.targetEnv, width: 104, render: (_, r) => <Tag>{r.environment}</Tag> },
     {
       key: "art",
       title: R.cols.artifact,
+      width: 180,
       render: (_, r) => (
         <Mono>
           {r.artifactName}@{r.artifactVersion}
@@ -198,19 +201,19 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
       ),
     },
     { key: "config", title: L.configId, width: 148, defaultHidden: true, render: (_, r) => <CopyText value={r.configVersionId} head={6} /> },
-    { key: "kind", title: R.cols.op, width: 88, defaultHidden: true, render: (_, r) => <Tag>{R.op[r.operation] ?? r.operation}</Tag> },
-    { key: "cnt", title: R.cols.nodes, width: 84, defaultHidden: true, align: "right", dataIndex: "nodeCount" },
+    { key: "op", title: R.cols.op, width: 88, defaultHidden: true, render: (_, r) => <Tag>{labelOf(R.op, r.operation, "release.operation")}</Tag> },
+    { key: "cnt", title: R.cols.nodes, width: 72, defaultHidden: true, align: "right", dataIndex: "nodeCount" },
     {
       key: "st",
       title: R.cols.status,
-      width: 96,
-      render: (_, r) => <StatusDot tone={releaseStatusTone(r.status)}>{ST[r.status] ?? r.status}</StatusDot>,
+      width: 108,
+      render: (_, r) => <Status domain="release" value={r.status} />,
     },
     { key: "at", title: R.cols.createdAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },
     {
       key: "ops",
       title: R.cols.actions,
-      width: 112,
+      width: 172,
       render: (_, r) => (
         <RowActions
           actions={[
@@ -291,7 +294,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
               label: R.cols.status,
               value: list.filters.status,
               onChange: (v) => list.setFilter("status", v),
-              options: ["queued", "running", "succeeded", "failed", "cancelled"].map((v) => ({ value: v, label: ST[v] })),
+              options: statusOptions("release", ["queued", "running", "succeeded", "failed", "cancelled"]),
             },
           ],
           filtered: list.filtered,
@@ -349,6 +352,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
           }
           if ("artifactId" in changed) form.setFieldValue("nodeIds", []);
         }} scrollToFirstError={{ focus: true }}>
+          <div className={rs.formNotices}>
           {catalog.failed && <Notice type="error" action={<Button onClick={() => {
             setOutdated(false);
             form.setFieldsValue({ artifactId: undefined, configId: undefined, configVersionId: undefined, nodeIds: [] });
@@ -360,6 +364,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
           {catalog.busy && <Notice>{L.busy}</Notice>}
           {!catalog.busy && !catalog.failed && (!artifacts.data?.length || (pickedApplication && pickedTarget && (!catalog.visible.length || !nodes.data?.length))) &&
             <Notice type="warning">{L.missing}</Notice>}
+          </div>
           <Form.Item name="name" label={R.name} rules={[{ required: true, whitespace: true }]}>
             <Input />
           </Form.Item>
@@ -397,7 +402,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
               />
             </Form.Item></Col>
           </Row>
-          <Form.Item name="nodeIds" label={R.nodes} rules={[{ required: true, type: "array", min: 1, max: 100, message: T.limit }]}
+          <Form.Item name="nodeIds" label={R.nodes} rules={[{ required: true, type: "array", min: 1, max: MAX_RELEASE_NODES, message: T.limit }]}
             extra={<>
               <Button type="link" disabled={!canPick || submitRelease.isPending} onClick={() => setChooser(true)}>{T.choose}</Button>
               <Button type="link" disabled={!pickedTarget || !pickedApplication || submitRelease.isPending || nodes.isFetching}
@@ -406,7 +411,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
             </>}>
             <Select
               mode="multiple"
-              maxCount={100}
+              maxCount={MAX_RELEASE_NODES}
               disabled={!canPick || submitRelease.isPending}
               showSearch
               optionFilterProp="label"
@@ -415,10 +420,10 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
           </Form.Item>
           <Row gutter={[24, 16]}>
             <Col xs={24} lg={12}><Form.Item name="maxConcurrentDownloads" label={R.maxDownloads}>
-              <InputNumber controls={false} min={1} max={100} />
+              <InputNumber controls={false} min={1} max={100} style={{ width: "100%" }} />
             </Form.Item></Col>
             <Col xs={24} lg={12}><Form.Item name="maxConcurrentInstalls" label={R.maxInstalls}>
-              <InputNumber controls={false} min={1} max={100} />
+              <InputNumber controls={false} min={1} max={100} style={{ width: "100%" }} />
             </Form.Item></Col>
           </Row>
         </Form>

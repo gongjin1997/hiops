@@ -133,7 +133,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
 		Idempotent: true,
-		Summary:    "豁免单项失败的部署前预检项（必填理由并记审计）",
+		Summary:    "豁免单项失败的部署前预检项（理由选填，记审计）",
 		Request:    WaivePrecheckRequest{},
 		Response:   PrecheckRun{},
 	}, s.handleWaivePrecheckItem)
@@ -333,10 +333,6 @@ func (s *Service) handleWaivePrecheckItem(w http.ResponseWriter, r *http.Request
 	}
 	var req WaivePrecheckRequest
 	if !httpx.DecodeLimit(w, r, &req, 64<<10) {
-		return
-	}
-	if strings.TrimSpace(req.Reason) == "" {
-		httpx.FailField(w, "reason", "豁免预检项必须填写理由")
 		return
 	}
 	run, err := s.WaivePrecheckItem(r.Context(), r.PathValue("project"), r.PathValue("runId"), r.PathValue("itemId"), req.Reason, actor.ID, actor.Name, actorSubj(r))

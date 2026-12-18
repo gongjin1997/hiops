@@ -363,7 +363,7 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 			"metadataBlocked": true,
 			"guardWired": []string{
 				"sendAPI", "objectStore", "registry", "serviceCheck",
-				"notificationWebhook", "componentURL", "fileSignature",
+				"notificationWebhook", "notificationSMTP", "componentURL", "fileSignature",
 				"saltMaster", "gatewayUpstream", "ssoOIDC", "k8sCluster",
 			},
 		},

@@ -6,6 +6,7 @@ import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { usePermissions } from "@/lib/auth";
 import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
+import { formatActorName } from "@/lib/format";
 import { useListState } from "@/lib/list";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
@@ -13,8 +14,7 @@ import { appsKeys, executeStackAction, useRunGroups, useStacks, type DeployStack
 import { BindingSummary } from "../versions/Bindings";
 import { deployHref } from "../versions/requests";
 import L from "../versions/messages.json";
-import { runStatusTone } from "../util";
-import { DataTable, NameLink, Person, RowActions, StatusDot, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
+import { DataTable, NameLink, Person, RowActions, Status, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const S = msg.apps.stacks;
 const ST = msg.apps.status;
@@ -69,17 +69,18 @@ export function StacksPage() {
     {
       key: "status",
       title: S.cols.status,
-      width: 132,
-      render: (_, r) => <StatusDot tone={runStatusTone(r.status)}>{ST[r.status] ?? r.status}</StatusDot>,
+      width: 120,
+      render: (_, r) => <Status domain="execution" value={r.status} />,
     },
-    { key: "by", title: S.cols.creator, width: 120, render: (_, r) => <Person name={r.createdBy} /> },
+    { key: "by", title: S.cols.creator, width: 120, defaultHidden: true, render: (_, r) => <Person name={formatActorName(r.createdBy)} /> },
     { key: "at", title: S.cols.createdAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },
     {
       key: "ops",
       title: S.cols.actions,
-      width: 220,
+      width: 196,
       render: (_, r) => (
         <RowActions
+          max={2}
           actions={[
             canExec && canRead && r.templateId && r.templateVersion
               ? { key: "again", label: S.deployAgain, onClick: () => navigate(deployHref(env, r.templateId ?? "", r.templateVersion ?? "")) }

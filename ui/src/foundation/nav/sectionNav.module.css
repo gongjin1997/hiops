@@ -4,3 +4,14 @@
 .link { display: block; color: inherit; }
 .text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .count { flex: none; font-size: var(--hi-font-size-sm); font-weight: 400; color: var(--hi-color-text-tertiary); font-variant-numeric: tabular-nums; }
+
+/* 手机（3.6）：横向滚动的一行，像一级页签：14/22 次要色，选中正文色、600，下方 2px 陶土色线；滚动条不显示 */
+.strip { flex: none; display: flex; align-items: stretch; gap: var(--hi-space-4); overflow-x: auto; overflow-y: hidden;
+  padding: 0 var(--hi-space-8); -webkit-overflow-scrolling: touch; }
+.strip::-webkit-scrollbar { display: none; }
+.chip { flex: none; display: inline-flex; align-items: center; gap: var(--hi-space-4); height: 44px; padding: 0 var(--hi-space-8);
+  border-bottom: 2px solid transparent; color: var(--hi-color-text-secondary); white-space: nowrap; }
+.chip:hover { color: var(--hi-color-text); }
+.chip:focus-visible { outline: 2px solid var(--hi-color-accent); outline-offset: -2px; border-radius: var(--hi-radius-sm); }
+.chip.on { color: var(--hi-color-text); font-weight: 600; border-bottom-color: var(--hi-color-accent); }
+.sep { flex: none; align-self: center; width: 1px; height: 16px; margin: 0 var(--hi-space-4); background: var(--hi-color-border); }

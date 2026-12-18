@@ -119,6 +119,21 @@ const precheckProjectSQL = `(SELECT CASE WHEN count(*)=1 THEN min(p.id) END
  AND latest.version_id<>'' AND p.target_version_id=latest.version_id
  AND p.scenario NOT IN ('dialingTest','rollback'))`
 
+// Resolve the business version label only from a trusted, ready product version
+// belonging to the same product and visible to this environment (platform v2 or
+// env_local v1 owned by latest.env_id). Mismatched, foreign-env, importing or
+// missing records yield empty string so foreign names or raw IDs never leak.
+const precheckVersionLabelSQL = `coalesce((SELECT btrim(v.version)
+ FROM delivery_product_versions v
+ WHERE v.id=latest.version_id
+   AND v.product=latest.product
+   AND v.product<>''
+   AND coalesce(v.status,'ready')='ready'
+   AND ((v.scope='platform' AND v.format_version=2 AND v.env_id='')
+     OR (v.scope='env_local' AND v.format_version=1 AND v.env_id=latest.env_id AND v.env_id<>''))
+   AND btrim(v.version)<>''
+   AND v.version !~ '[[:cntrl:]]'), '')`
+
 // The gate selects by environment and version, including the ID tie break.
 const attentionSQL = `WITH latest AS (
  SELECT DISTINCT ON (version_id) id,env_id,product,version_id,created_at,gate_satisfied
@@ -127,13 +142,13 @@ const attentionSQL = `WITH latest AS (
 ), tasks AS MATERIALIZED (
  SELECT 'manifest_revision'::text AS kind, m.id, m.service_name, m.created_at AS at,
         m.revision, ''::text AS project_id, ''::text AS project_name, ''::text AS target_key,
- ''::text AS run_id,''::text AS step_key,''::text AS product,''::text AS version_id
+ ''::text AS run_id,''::text AS step_key,''::text AS product,''::text AS version_id,''::text AS version_label
  FROM delivery_k8s_manifest_revisions m
  WHERE $2 AND m.env_id=$1 AND m.status='pending'
  AND EXISTS (SELECT 1 FROM env_integrations WHERE scope=$1 AND kind='k8s_cluster' AND enabled)
  UNION ALL
  SELECT 'manual_removal', i.id, i.service_name, COALESCE(i.started_at, snap.created_at, p.updated_at),
-        0, p.id, p.name, i.target_key,'','','',''
+        0, p.id, p.name, i.target_key,'','','','',''
  FROM delivery_v2_projects p
  JOIN delivery_v2_plan_items i ON i.project_id=p.id AND i.env_id=p.env_id
  LEFT JOIN delivery_v2_param_snapshots snap ON snap.id=p.param_snapshot_id AND snap.project_id=p.id
@@ -151,12 +166,12 @@ const attentionSQL = `WITH latest AS (
  SELECT 'workflow_checkpoint',r.id||':'||s.key,'',
         coalesce((SELECT at FROM flow_events e WHERE e.project_id=r.project_id
           AND e.run_id=r.id AND e.step=s.key AND e.action='waiting' ORDER BY e.seq DESC LIMIT 1),r.created_at),
-        0,'','','',r.id,s.key,'',''
+        0,'','','',r.id,s.key,'','',''
  FROM flow_runs r JOIN flow_steps s ON s.project_id=r.project_id AND s.run_id=r.id
  WHERE $8 AND r.project_id=$1 AND r.state='running' AND s.kind='checkpoint' AND s.state='waiting'
  UNION ALL
  SELECT 'precheck_expired',latest.id,'',latest.created_at+($9 * interval '1 microsecond'),
-        0,` + precheckProjectSQL + `,'','','','',latest.product,latest.version_id
+        0,` + precheckProjectSQL + `,'','','','',latest.product,latest.version_id,` + precheckVersionLabelSQL + `
  FROM latest WHERE gate_satisfied AND latest.created_at+($9 * interval '1 microsecond')<statement_timestamp()
 ), totals AS (
  SELECT count(*) FILTER (WHERE kind='manifest_revision') AS manifests,
@@ -170,7 +185,7 @@ const attentionSQL = `WITH latest AS (
 )
 SELECT manifests,removals,checkpoints,expired,page.at,coalesce(kind,''),coalesce(id,''),coalesce(service_name,''),
        coalesce(revision,0),coalesce(project_id,''),coalesce(project_name,''),coalesce(target_key,''),
-       coalesce(run_id,''),coalesce(step_key,''),coalesce(product,''),coalesce(version_id,'')
+       coalesce(run_id,''),coalesce(step_key,''),coalesce(product,''),coalesce(version_id,''),coalesce(version_label,'')
 FROM totals LEFT JOIN page ON true ORDER BY page.at DESC,kind DESC,id DESC`
 
 func (s *Service) readAttention(ctx context.Context, env, user string, limit int, cursor attentionCursor) (OverviewAttention, error) {
@@ -212,10 +227,10 @@ func (s *Service) readAttention(ctx context.Context, env, user string, limit int
 	var last attentionCursor
 	for rows.Next() {
 		var at sql.NullTime
-		var id string
+		var id, versionLabel string
 		var x AttentionItem
 		counts := &out.CountsByType
-		if err := rows.Scan(&counts.ManifestRevision, &counts.ManualRemoval, &counts.WorkflowCheckpoint, &counts.PrecheckExpired, &at, &x.Type, &id, &x.ServiceName, &x.Revision, &x.ProjectID, &x.ProjectName, &x.TargetKey, &x.RunID, &x.StepKey, &x.Product, &x.VersionID); err != nil {
+		if err := rows.Scan(&counts.ManifestRevision, &counts.ManualRemoval, &counts.WorkflowCheckpoint, &counts.PrecheckExpired, &at, &x.Type, &id, &x.ServiceName, &x.Revision, &x.ProjectID, &x.ProjectName, &x.TargetKey, &x.RunID, &x.StepKey, &x.Product, &x.VersionID, &versionLabel); err != nil {
 			return out, err
 		}
 		out.Total = counts.ManifestRevision + counts.ManualRemoval + counts.WorkflowCheckpoint + counts.PrecheckExpired
@@ -238,7 +253,16 @@ func (s *Service) readAttention(ctx context.Context, env, user string, limit int
 			x.PrecheckID = id
 			x.SourceLabel = "部署前预检"
 			x.StatusLabel = "已过期"
-			x.Title = fmt.Sprintf("「%s」版本「%s」的预检已过期", x.Product, x.VersionID)
+			switch {
+			case x.Product != "" && versionLabel != "":
+				x.Title = fmt.Sprintf("「%s」版本「%s」的预检已过期", x.Product, versionLabel)
+			case x.Product != "":
+				x.Title = fmt.Sprintf("「%s」的目标版本预检已过期", x.Product)
+			case versionLabel != "":
+				x.Title = fmt.Sprintf("版本「%s」的预检已过期", versionLabel)
+			default:
+				x.Title = "部署前预检已过期"
+			}
 		case manifestAttention:
 			x.RevisionID = id
 			x.SourceLabel = "容器清单"

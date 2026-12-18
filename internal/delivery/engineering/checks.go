@@ -191,7 +191,7 @@ func (s *Service) suspendEngineeringPendingChecks(ctx context.Context, tx *sql.T
 	if err = writeEngineeringLog(ctx, tx, i.service, i.stage, "suspend", message, i.actor, receipt); err != nil {
 		return false, err
 	}
-	if _, err = tx.ExecContext(ctx, "UPDATE delivery_project_schedules SET run_type='paused/runBatch' WHERE project_id=$1 AND run_type='runBatch'", i.project); err != nil {
+	if err = pauseEngineeringSchedule(ctx, tx, i.project, i.service, "有检查项尚未配置："+message); err != nil {
 		return false, err
 	}
 	if i.level != "M3" {

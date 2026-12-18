@@ -233,10 +233,10 @@ ORDER BY id`)
 					rows.Close()
 					return report, err
 				}
-				if target != nil {
+				if len(target) > 0 {
 					checkOne("platform", "notification_channels", id, "notification-url:"+id, target, false, &c, &a, &l, &fails)
 				}
-				if signing != nil {
+				if len(signing) > 0 {
 					checkOne("platform", "notification_channels", id, "notification-signing:"+id, signing, false, &c, &a, &l, &fails)
 				}
 			}

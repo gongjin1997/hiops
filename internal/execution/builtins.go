@@ -56,7 +56,11 @@ var BuiltinStepTypes = []BuiltinDescriptor{
 
 func init() {
 	for _, a := range hoststep.Definitions() {
-		BuiltinStepTypes = append(BuiltinStepTypes, BuiltinDescriptor{Type: a.Type, DisplayName: a.Name, Category: "host", Description: "在已同步登记脚本的目标节点上执行" + a.Name, TargetsHosts: true})
+		desc := "在已同步登记脚本的目标节点上执行" + a.Name
+		if a.Type == "sedProfile" || a.Type == "uncompress" {
+			desc += "（节点受限 PATH=/usr/bin:/bin 需具备 /usr/bin/python3）"
+		}
+		BuiltinStepTypes = append(BuiltinStepTypes, BuiltinDescriptor{Type: a.Type, DisplayName: a.Name, Category: "host", Description: desc, TargetsHosts: true})
 	}
 }
 

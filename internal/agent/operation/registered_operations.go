@@ -78,6 +78,11 @@ func (w *basicOutput) Write(p []byte) (int, error) {
 }
 
 func (a *agent) RunRegisteredOperation(ctx context.Context, w *agentproto.OperationWork) (string, error) {
+	out, _, err := a.runRegisteredOperation(ctx, w)
+	return out, err
+}
+
+func (a *agent) runRegisteredOperation(ctx context.Context, w *agentproto.OperationWork) (string, *int, error) {
 	var (
 		execUser    string
 		scriptType  string
@@ -90,7 +95,7 @@ func (a *agent) RunRegisteredOperation(ctx context.Context, w *agentproto.Operat
 	// solely as a pre-import compatibility switch scheduled for removal in P8-01.
 	signed, signedSrc, allowLegacy, e := a.resolveSignedScriptPolicy(ctx, w.Application, w.Environment, w.User, w.ScriptType, w.ScriptDigest, a.Opts.OperationsFile != "")
 	if e != nil {
-		return "", e
+		return "", nil, e
 	}
 	if signed != nil {
 		// B01: If a newer product version bumped param_rules on the same script SHA-256,
@@ -99,7 +104,7 @@ func (a *agent) RunRegisteredOperation(ctx context.Context, w *agentproto.Operat
 			if syncErr := a.SyncScriptRegistry(ctx); syncErr == nil && a.HasSignedScriptCache() {
 				if reg, lerr := a.loadSignedScriptRegistry(); lerr == nil {
 					if slices.Contains(reg.RevokedDigests, w.ScriptDigest) {
-						return "", basicFileError("该脚本已在平台撤销，节点拒绝执行")
+						return "", nil, basicFileError("该脚本已在平台撤销，节点拒绝执行")
 					}
 					if refreshed, refreshedSrc, ferr := findSignedScriptInBundle(reg, w.Application, w.Environment, w.User, w.ScriptType, w.ScriptDigest); ferr == nil && refreshed != nil {
 						signed = refreshed
@@ -113,7 +118,7 @@ func (a *agent) RunRegisteredOperation(ctx context.Context, w *agentproto.Operat
 			execUser = w.User
 		}
 		if e := checkBasicFileIdentity(execUser, ""); e != nil {
-			return "", e
+			return "", nil, e
 		}
 		scriptType = signed.ScriptType
 		paramRules = signed.Parameters
@@ -122,33 +127,33 @@ func (a *agent) RunRegisteredOperation(ctx context.Context, w *agentproto.Operat
 	} else if allowLegacy && a.Opts.OperationsFile != "" {
 		file, e := readOperationFile(a.Opts.OperationsFile, 512<<10)
 		if e != nil {
-			return "", e
+			return "", nil, e
 		}
 		var entries []registeredOperation
 		decoder := json.NewDecoder(bytes.NewReader(file))
 		decoder.DisallowUnknownFields()
 		if decoder.Decode(&entries) != nil || decoder.Decode(new(any)) != io.EOF || len(entries) > 256 {
-			return "", basicFileError("节点运维命令登记格式错误")
+			return "", nil, basicFileError("节点运维命令登记格式错误")
 		}
 		var entry *registeredOperation
 		for i := range entries {
 			row := &entries[i]
 			if row.Application == w.Application && row.Environment == w.Environment && row.User == w.User && row.Type == w.ScriptType && row.Digest == w.ScriptDigest {
 				if entry != nil {
-					return "", basicFileError("节点存在重复的运维命令登记")
+					return "", nil, basicFileError("节点存在重复的运维命令登记")
 				}
 				entry = row
 			}
 		}
 		if entry == nil {
-			return "", basicFileError("节点未登记对应环境、执行账号与已批准脚本摘要")
+			return "", nil, basicFileError("节点未登记对应环境、执行账号与已批准脚本摘要")
 		}
 		if e := checkBasicFileIdentity(entry.User, ""); e != nil {
-			return "", e
+			return "", nil, e
 		}
 		src, e := verifiedOperationSource(entry, 64<<10, false)
 		if e != nil {
-			return "", e
+			return "", nil, e
 		}
 		scriptType = entry.Type
 		paramRules = entry.Parameters
@@ -156,7 +161,7 @@ func (a *agent) RunRegisteredOperation(ctx context.Context, w *agentproto.Operat
 		source = src
 	}
 	if source == nil {
-		return "", basicFileError("节点未登记对应环境、执行账号与已批准脚本摘要")
+		return "", nil, basicFileError("节点未登记对应环境、执行账号与已批准脚本摘要")
 	}
 	var interpreter string
 	var arguments []string
@@ -166,10 +171,10 @@ func (a *agent) RunRegisteredOperation(ctx context.Context, w *agentproto.Operat
 	case "python", "python3":
 		interpreter, arguments = "/usr/bin/python3", []string{"-I", "-"}
 	default:
-		return "", basicFileError("节点未登记该脚本类型")
+		return "", nil, basicFileError("节点未登记该脚本类型")
 	}
 	if len(w.Parameters) != len(paramRules) {
-		return "", basicFileError("运维脚本参数与节点登记不符")
+		return "", nil, basicFileError("运维脚本参数与节点登记不符")
 	}
 	var keys []string
 	for key := range paramRules {
@@ -181,11 +186,11 @@ func (a *agent) RunRegisteredOperation(ctx context.Context, w *agentproto.Operat
 		value, ok := w.Parameters[key]
 		expression := paramRules[key]
 		if !ok || len(expression) == 0 || len(expression) > 256 || !operationParam.MatchString(key) || len(value) > 2048 || reservedEnvKey(key) {
-			return "", basicFileError("运维脚本参数与节点登记不符")
+			return "", nil, basicFileError("运维脚本参数与节点登记不符")
 		}
 		valid, e := regexp.Compile("^(?:" + expression + ")$")
 		if e != nil || !valid.MatchString(value) {
-			return "", basicFileError("参数值不符合已登记格式")
+			return "", nil, basicFileError("参数值不符合已登记格式")
 		}
 		env = append(env, key+"="+value)
 	}
@@ -198,20 +203,36 @@ func (a *agent) RunRegisteredOperation(ctx context.Context, w *agentproto.Operat
 	if runErr != nil {
 		message := strings.TrimSpace(strings.ToValidUTF8(output.data.String(), ""))
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return "", basicFileError(fmt.Sprintf("脚本执行超时（%d 秒）", w.Timeout))
+			return "", nil, basicFileError(fmt.Sprintf("脚本执行超时（%d 秒）", w.Timeout))
 		}
 		if errors.Is(ctx.Err(), context.Canceled) {
 			if message != "" {
-				return "节点作业已取消：" + message, errBasicOperationCanceled
+				return "节点作业已取消：" + message, nil, errBasicOperationCanceled
 			}
-			return "节点作业已取消", errBasicOperationCanceled
+			return "节点作业已取消", nil, errBasicOperationCanceled
+		}
+		var exitCode *int
+		var exitErr *exec.ExitError
+		if errors.As(runErr, &exitErr) && exitErr.ProcessState != nil && exitErr.ProcessState.Exited() {
+			if code := exitErr.ExitCode(); code > 0 && code <= 255 {
+				exitCode = &code
+			}
 		}
 		if message != "" {
-			return "", basicFileError("节点运维脚本失败 " + message)
+			return "", exitCode, basicFileError("节点运维脚本失败 " + message)
 		}
-		return "", basicFileError("节点运维脚本未成功退出")
+		if interpreter == "/usr/bin/python3" && errors.Is(runErr, os.ErrNotExist) {
+			return "", nil, basicFileError("节点受限环境缺少 /usr/bin/python3 解释器")
+		}
+		return "", exitCode, basicFileError("节点运维脚本未成功退出")
 	}
-	return strings.TrimSpace(strings.ToValidUTF8(output.data.String(), "")), nil
+	var exitCode *int
+	if cmd.ProcessState != nil && cmd.ProcessState.Exited() {
+		if code := cmd.ProcessState.ExitCode(); code == 0 {
+			exitCode = &code
+		}
+	}
+	return strings.TrimSpace(strings.ToValidUTF8(output.data.String(), "")), exitCode, nil
 }
 
 func verifiedOperationSource(entry *registeredOperation, limit int64, trusted bool) ([]byte, error) {

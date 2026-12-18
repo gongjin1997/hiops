@@ -6,19 +6,18 @@ import { msg } from "@/i18n";
 import { usePageCrumbs } from "@/lib/page/meta";
 import { usePermissions } from "@/lib/auth";
 import { useRequiredEnvId } from "@/lib/env";
+import { formatActorName } from "@/lib/format";
 import { useAction } from "@/lib/query/action";
 import { executeKernelAction, opsKeys, useExecutionRun, type KernelRunTarget } from "../api";
 import { isRecordType, validRunId } from "@/lib/executions/links";
 import { CheckDetail, RecordDetail } from "./RecordDetail";
-import { execStatusTone } from "../util";
 import { collectionRows, isCollection } from "../collection";
 import { CollectionResults } from "../CollectionResults";
 import T from "../i18n/zh-CN/collect.json";
 import s from "../ops.module.css";
-import { DataTable, ErrorState, LOADED, Mono, NotFound, Notice, ObjectSummary, Panel, Person, ReasonModal, RequirePerm, RowActions, SectionTitle, SplitPanel, StatusDot, Time, type Column } from "@/foundation";
+import { DataTable, ErrorState, LOADED, Mono, NotFound, Notice, ObjectSummary, Panel, Person, ReasonModal, RequirePerm, RowActions, SectionTitle, SplitPanel, Status, StatusDot, Time, type Column } from "@/foundation";
 
 const D = msg.ops.runs.detailPage;
-const ST = msg.ops.execStatus;
 
 type KernelAction = "cancel" | "retry" | "reconcile" | "confirm-succeeded" | "abandon";
 
@@ -85,10 +84,10 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
         side={<ObjectSummary
           name={run.name}
           meta={missing ? <StatusDot tone="warning">{T.incomplete}</StatusDot>
-            : <StatusDot tone={execStatusTone(run.status)}>{ST[run.status] ?? run.status}</StatusDot>}
+            : <Status domain="execution" value={run.status} />}
           facts={[
             { label: D.facts.kind, value: <Tag>{run.kind}</Tag> },
-            { label: D.facts.actor, value: <Person name={run.actor} /> },
+            { label: D.facts.actor, value: <Person name={formatActorName(run.actor)} /> },
             { label: D.facts.createdAt, value: <Time value={run.createdAt} /> },
             { label: D.facts.finishedAt, value: <Time value={run.finishedAt} /> },
           ]}
@@ -136,7 +135,7 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
                   key: "st",
                   title: D.targetCols.status,
                   width: 132,
-                  render: (_, r) => <StatusDot tone={execStatusTone(r.status)}>{ST[r.status] ?? r.status}</StatusDot>,
+                  render: (_, r) => <Status domain="execution" value={r.status} />,
                 },
                 { key: "att", title: D.targetCols.attempts, width: 88, align: "right", render: (_, r) => `${r.attemptCount}/${r.maxAttempts}` },
                 { key: "msg", title: D.targetCols.message, dataIndex: "errorMessage", ellipsis: true, render: (v) => (v ? String(v) : msg.common.empty) },
@@ -173,7 +172,7 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
 
               return (
                 <Flex vertical key={st.id} gap={8}>
-                  <SectionTitle extra={<StatusDot tone={execStatusTone(st.status)}>{ST[st.status] ?? st.status}</StatusDot>}>
+                  <SectionTitle extra={<Status domain="execution" value={st.status} />}>
                     {st.name}
                   </SectionTitle>
                   <DataTable<KernelRunTarget> variant="inset"

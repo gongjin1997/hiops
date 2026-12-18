@@ -138,7 +138,7 @@ it("分支不能绕过尾节点、旧输出引用不改写", () => {
 
 const root = "/api/v1/environments/a/deploy";
 const writes: { path: string; body: { name: string; steps: TemplateStep[] } }[] = [];
-function mount(options: { perms?: string[]; raw?: string; source?: boolean; create?: boolean } = {}) {
+function mount(options: { perms?: string[]; raw?: string; source?: boolean; create?: boolean; types?: StepTypeDescriptor[] } = {}) {
   const tpl = { id: "t", name: "测试旧件", version: "1.0.0", readOnly: !!options.source, parameters: [],
     steps: [begin, wrapper(options.raw), end] };
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
@@ -152,7 +152,7 @@ function mount(options: { perms?: string[]; raw?: string; source?: boolean; crea
       writes.push({ path, body });
       return Response.json({ ...body, id: "newcopy" }, { status: 201 });
     }
-    if (path === root + "/step-types") return Response.json({ items: registry });
+    if (path === root + "/step-types") return Response.json({ items: options.types ?? registry });
     if (path === root + "/templates/t") return Response.json(tpl);
     if (path === root + "/templates/newcopy") return Response.json({ ...writes[0].body, id: "newcopy" });
     return Response.json({ items: [] });
@@ -234,6 +234,16 @@ it("即使类型接口错误地提供 common，新建步骤库仍不可选", asy
   await click("添加步骤");
   await screen.findByText("流程控制");
   expect(screen.queryByText(L.title)).toBeNull();
+});
+
+it("步骤库里多个类型卡在同一原因时只在顶上说一次，各项只标待配置", async () => {
+  const off = (d: StepTypeDescriptor) => ({ ...d, available: false, unavailableReason: "没有在线节点" });
+  mount({ create: true, types: [off(registry[0]), off(registry[2])] });
+  fireEvent.click(await screen.findByRole("tab", { name: /部署步骤/ }));
+  await click("添加步骤");
+  await screen.findByText("流程控制");
+  expect(screen.getAllByText(/没有在线节点/)).toHaveLength(1);
+  expect(screen.getAllByText("待配置")).toHaveLength(2);
 });
 
 it("模板有两组时首组仅展开本组，重复确认不得吞掉另一组", () => {

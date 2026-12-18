@@ -294,6 +294,7 @@ func (s *Service) GetProject(ctx context.Context, envID, projectID string) (Proj
 	proj.StepTree = EvaluateStepTree(EvalContext{
 		Project: proj, PlanItems: items, Summary: summary, ParamsValid: paramsValid,
 		PrecheckOK: len(violations) == 0, PrecheckReason: strings.Join(reasons, "；"),
+		StopReason: s.lastStopReason(ctx, envID, projectID, proj.Status),
 	})
 	proj.AllowedActions = computeAllowedActions(proj, summary, len(violations) == 0 && paramsValid)
 
@@ -1425,7 +1426,9 @@ func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) er
 			nextStep = "deploy_run"
 		case execution.StatusSucceeded, execution.StatusSucceededWithWarnings:
 			var hasManualConfirm bool
-			_ = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM delivery_v2_plan_items WHERE project_id=$1 AND execution_status=$2)`, projectID, ExecStatusPendingManualConfirm).Scan(&hasManualConfirm)
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM delivery_v2_plan_items WHERE project_id=$1 AND execution_status=$2)`, projectID, ExecStatusPendingManualConfirm).Scan(&hasManualConfirm); err != nil {
+				return err
+			}
 			if hasManualConfirm {
 				nextStatus = StatusRunning
 				nextStep = "deploy_run"
@@ -1585,7 +1588,9 @@ func (s *Service) ApplyRunTerminalTx(ctx context.Context, tx *sql.Tx, run execut
 	switch run.Status {
 	case execution.StatusSucceeded, execution.StatusSucceededWithWarnings:
 		var hasManualConfirm bool
-		_ = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM delivery_v2_plan_items WHERE project_id=$1 AND execution_status=$2)`, run.SourceRef, ExecStatusPendingManualConfirm).Scan(&hasManualConfirm)
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM delivery_v2_plan_items WHERE project_id=$1 AND execution_status=$2)`, run.SourceRef, ExecStatusPendingManualConfirm).Scan(&hasManualConfirm); err != nil {
+			return err
+		}
 		if hasManualConfirm {
 			nextStatus = StatusRunning
 			nextStep = "deploy_run"
@@ -2382,9 +2387,7 @@ func (s *Service) ResolvePlanItem(ctx context.Context, envID, projectID, mode, p
 	if planItemID == "" {
 		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "必须指定要处理的计划项（planItemId）"}
 	}
-	if reason == "" {
-		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "核对、确认成功或放弃待核对项必须填写理由（reason）"}
-	}
+	reason = reasonOrDefault(reason)
 	if s.ExecutionService == nil {
 		return Project{}, httpx.Rejection("未挂载统一执行内核")
 	}
@@ -2536,17 +2539,7 @@ ORDER BY a.attempt_no ASC, a.started_at ASC`, pq.Array(stepIDs))
 	}
 }
 func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode, planItemID, stepKey, reason, actorID, actorName, actorType string) (Project, error) {
-	reason = strings.TrimSpace(reason)
-	if reason == "" {
-		return Project{}, &GateError{
-			Status:  http.StatusUnprocessableEntity,
-			Message: "跳过或豁免必须填写理由（reason）",
-			Violations: []httpx.GateViolation{{
-				Code:    "reason_required",
-				Message: "reason 不能为空",
-			}},
-		}
-	}
+	reason = reasonOrDefault(reason)
 	if strings.TrimSpace(planItemID) == "" {
 		return Project{}, httpx.Rejection("planItemId 不能为空")
 	}
@@ -2628,14 +2621,11 @@ FROM delivery_v2_plan_items WHERE project_id=$1 ORDER BY seq ASC FOR UPDATE`, pr
 	var affectedDownstream []string
 	if mode == "skip" {
 		if target.action == ActionSkip || target.execStatus == execution.StatusSkipped {
-			return Project{}, &GateError{
-				Status:  http.StatusConflict,
-				Message: "该计划项已处于跳过状态",
-				Violations: []httpx.GateViolation{{
-					Code:    "item_already_skipped",
-					Message: "无需重复跳过",
-				}},
+			// Already skipped: a repeated click or retried request gets the same result.
+			if err := tx.Rollback(); err != nil {
+				return Project{}, err
 			}
+			return s.GetProject(ctx, envID, projectID)
 		}
 		switch target.execStatus {
 		case execution.StatusPending, execution.StatusFailed, execution.StatusCancelled, "canceled":
@@ -2756,17 +2746,7 @@ FROM delivery_v2_plan_items WHERE project_id=$1 ORDER BY seq ASC FOR UPDATE`, pr
 // archives the removed instance into delivery_live_inventory_events (source_kind='delivery_remove'),
 // deletes it from delivery_live_inventory, and advances the project if all items are finished (B13).
 func (s *Service) ConfirmItemRemoved(ctx context.Context, envID, projectID, planItemID, reason, actorID, actorName, actorType string) (Project, error) {
-	reason = strings.TrimSpace(reason)
-	if reason == "" {
-		return Project{}, &GateError{
-			Status:  http.StatusUnprocessableEntity,
-			Message: "确认已下线必须填写理由（reason）",
-			Violations: []httpx.GateViolation{{
-				Code:    "reason_required",
-				Message: "reason 不能为空",
-			}},
-		}
-	}
+	reason = reasonOrDefault(reason)
 	if strings.TrimSpace(planItemID) == "" {
 		return Project{}, httpx.Rejection("planItemId 不能为空")
 	}
@@ -2792,6 +2772,13 @@ func (s *Service) ConfirmItemRemoved(ctx context.Context, envID, projectID, plan
 		&it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.ArtifactDigest, &it.ScriptName,
 	); err != nil {
 		return Project{}, err
+	}
+	if it.Action == ActionRemove && it.ScriptName == "" && it.ExecutionStatus == execution.StatusSucceeded {
+		// Already confirmed: a repeated click or retried request gets the same result.
+		if err := tx.Rollback(); err != nil {
+			return Project{}, err
+		}
+		return s.GetProject(ctx, envID, projectID)
 	}
 	if it.Action != ActionRemove || it.ExecutionStatus != ExecStatusPendingManualConfirm || it.ScriptName != "" {
 		return Project{}, &GateError{Status: http.StatusConflict, Message: "只有处于“待人工确认”状态的下线计划项才能确认已下线"}
@@ -2893,6 +2880,19 @@ func (s *Service) StopExecution(ctx context.Context, envID, projectID, reason, a
 		"reason": stopReason,
 	})
 	return s.GetProject(ctx, envID, projectID)
+}
+
+// lastStopReason reads the reason of the latest stop, only while the project is stopped.
+func (s *Service) lastStopReason(ctx context.Context, envID, projectID, status string) string {
+	if status != StatusStopped {
+		return ""
+	}
+	var reason sql.NullString
+	if err := s.DB.QueryRowContext(ctx, `SELECT payload->>'reason' FROM delivery_v2_events
+ WHERE env_id=$1 AND project_id=$2 AND event_type='project.stopped' ORDER BY seq DESC LIMIT 1`, envID, projectID).Scan(&reason); err != nil {
+		return ""
+	}
+	return reason.String
 }
 
 // AdvanceNextStep advances currentStep ONLY when the current step's backend gate is satisfied.
@@ -3283,15 +3283,15 @@ func computeProjectSummary(proj Project, items []PlanItem) ProjectSummary {
 	case sum.RunningItems > 0:
 		sum.AcceptBlocker = fmt.Sprintf("仍有 %d 项服务在执行中", sum.RunningItems)
 	case sum.UnconfirmedItems > 0:
-		sum.AcceptBlocker = fmt.Sprintf("存在 %d 项待核对/需人工处理服务", sum.UnconfirmedItems)
+		sum.AcceptBlocker = withDetail(fmt.Sprintf("存在 %d 项待核对/需人工处理服务", sum.UnconfirmedItems), firstExecFailure(items))
 	case sum.FailedItems > 0:
-		sum.AcceptBlocker = fmt.Sprintf("存在 %d 项执行失败服务，请重试或带理由豁免", sum.FailedItems)
+		sum.AcceptBlocker = withDetail(fmt.Sprintf("存在 %d 项执行失败服务，请重试或带理由豁免", sum.FailedItems), firstExecFailure(items))
 	case pendingRemoval(items):
 		sum.AcceptBlocker = manualRemovalReason
 	case sum.ExecutableItems > 0 && sum.SucceededItems+sum.WaivedItems < sum.ExecutableItems:
 		sum.AcceptBlocker = "存在尚未执行的服务计划项"
 	case sum.ChecksFailed > 0:
-		sum.AcceptBlocker = fmt.Sprintf("存在 %d 项服务健康检查未通过，请修复重测或带理由豁免", sum.ChecksFailed)
+		sum.AcceptBlocker = withDetail(fmt.Sprintf("存在 %d 项服务健康检查未通过，请修复重测或带理由豁免", sum.ChecksFailed), firstCheckFailure(items))
 	case sum.ChecksPending > 0:
 		sum.AcceptBlocker = fmt.Sprintf("仍有 %d 项服务尚未执行健康检查（请先运行调测）", sum.ChecksPending)
 	default:
@@ -3595,4 +3595,15 @@ func nonNilMap(m map[string]string) map[string]string {
 func isUniqueViolation(err error) bool {
 	var pqErr *pq.Error
 	return errors.As(err, &pqErr) && pqErr.Code == "23505"
+}
+
+// defaultActionReason is recorded when an operator skips, waives or resolves a plan item
+// without writing a reason. The reason is helpful context, not a gate on the action.
+const defaultActionReason = "未填写理由"
+
+func reasonOrDefault(reason string) string {
+	if reason = strings.TrimSpace(reason); reason != "" {
+		return reason
+	}
+	return defaultActionReason
 }

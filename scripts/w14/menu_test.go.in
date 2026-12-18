@@ -90,7 +90,7 @@ func TestW14FreshMenus(t *testing.T) {
 	cmd.Stdin = bytes.NewReader(msg)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	for _, key := range []string{"HOME", "PATH", "TMPDIR", "QA_OUT", "CHROME_BIN", "PLAYWRIGHT_MODULE", "W14_ROLE", "W14_ONLY"} {
+	for _, key := range []string{"HOME", "PATH", "TMPDIR", "QA_OUT", "CHROME_BIN", "CHROME_ARGS", "PLAYWRIGHT_MODULE", "W14_ROLE", "W14_ONLY"} {
 		cmd.Env = append(cmd.Env, key+"="+os.Getenv(key))
 	}
 	cmd.Env = append(cmd.Env, "LANG=C.UTF-8")

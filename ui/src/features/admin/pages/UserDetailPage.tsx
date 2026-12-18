@@ -6,6 +6,7 @@ import { useMe, usePermissions } from "@/lib/auth";
 import { usePageCrumbs } from "@/lib/page/meta";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
+import { labelOf } from "@/lib/status";
 import {
   adminApi,
   adminKeys,
@@ -17,9 +18,9 @@ import {
   type AdminTokenView,
 } from "../api";
 import { AccountStatus } from "../sections/AccountStatus";
-import { computeTokenHealth, tokenHealthTone } from "../util";
+import { computeTokenHealth } from "../util";
 import s from "../admin.module.css";
-import { DataTable, DescriptionList, ErrorState, Mono, NotFound, Notice, ObjectSummary, Panel, RowActions, SectionNav, SectionTitle, SplitPanel, StatusDot, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
+import { DataTable, DescriptionList, ErrorState, Mono, NotFound, Notice, ObjectSummary, Panel, RowActions, SectionNav, SectionTitle, SplitPanel, Status, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const U = msg.admin.users;
 const TK = msg.admin.tokens;
@@ -63,7 +64,7 @@ export function UserDetailPage() {
           facts={[
             { label: U.cols.status, value: <AccountStatus account={user} /> },
             { label: U.cols.isAdmin, value: user.isAdmin ? U.platformAdmin : U.member },
-            { label: U.cols.source, value: U.sources[user.credentialType] ?? user.credentialType },
+            { label: U.cols.source, value: labelOf(U.sources, user.credentialType, "admin.userSource") },
           ]}
         />
         <SectionNav
@@ -155,7 +156,7 @@ function UserProfileSection({ user }: { user: AdminAccount }) {
             label: U.cols.status,
             value: <AccountStatus account={user} />,
           },
-          { label: U.cols.source, value: <Tag variant="outlined">{U.sources[user.credentialType] ?? user.credentialType}</Tag> },
+          { label: U.cols.source, value: <Tag variant="outlined">{labelOf(U.sources, user.credentialType, "admin.userSource")}</Tag> },
           { label: U.cols.isAdmin, value: user.isAdmin ? U.platformAdmin : U.member },
         ]}
       />
@@ -257,10 +258,7 @@ function UserTokensSection({ user }: { user: AdminAccount }) {
       key: "status",
       title: TK.cols.status,
       width: 112,
-      render: (_, r) => {
-        const h = computeTokenHealth(r.expiresAt, r.revokedAt);
-        return <StatusDot tone={tokenHealthTone(h)}>{TK.statuses[h]}</StatusDot>;
-      },
+      render: (_, r) => <Status domain="tokenHealth" value={computeTokenHealth(r.expiresAt, r.revokedAt)} />,
     },
     {
       key: "ops",

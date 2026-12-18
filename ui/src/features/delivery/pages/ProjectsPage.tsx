@@ -19,8 +19,9 @@ import {
 } from "../api";
 import { inProgress } from "@/lib/overview/projects";
 import summary from "@/lib/overview/summary.json";
-import { projectStageLabel, projectStageProgress, projectStatusTone } from "../util";
-import { DataTable, Mono, NameLink, Panel, Person, ReasonModal, RowActions, StageBar, StatusDot, Time, TIME_WIDTH, type Column } from "@/foundation";
+import { labelOf } from "@/lib/status";
+import { projectStageLabel, projectStageProgress } from "../util";
+import { DataTable, Mono, NameLink, Panel, Person, ReasonModal, RowActions, StageBar, Status, Time, TIME_WIDTH, type Column } from "@/foundation";
 
 // 1280 宽下默认的列放得下（DESIGN.md 5.6）：名称列不写宽度，拿余下的宽度；创建人默认隐藏，需要时在列设置里打开
 
@@ -78,7 +79,7 @@ export function ProjectsPage() {
       key: "scenario",
       title: L.cols.scenario,
       width: 96,
-      render: (_, r) => <Tag>{D.scenario[r.scenario] ?? r.scenarioLabel ?? r.scenario}</Tag>,
+      render: (_, r) => <Tag>{D.scenario[r.scenario] ?? r.scenarioLabel ?? labelOf(D.scenario, r.scenario, "delivery.scenario")}</Tag>,
     },
     {
       key: "ver",
@@ -100,7 +101,7 @@ export function ProjectsPage() {
       key: "status",
       title: L.cols.status,
       width: 96,
-      render: (_, r) => <StatusDot tone={projectStatusTone(r.status)}>{D.status[r.status] ?? r.status}</StatusDot>,
+      render: (_, r) => <Status domain="project" value={r.status} />,
     },
     { key: "creator", title: L.cols.creator, width: 120, defaultHidden: true, render: (_, r) => <Person name={r.createdBy} /> },
     { key: "at", title: L.cols.createdAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },
@@ -159,6 +160,7 @@ export function ProjectsPage() {
         open={abandonTarget !== null}
         title={abandonTarget ? L.abandonTitle(abandonTarget.name) : ""}
         label={L.abandonReason}
+        optional
         submitText={L.abandon}
         danger
         submitting={abandon.isPending}

@@ -5,20 +5,19 @@ import { App, Flex, Form, Input, Tag, Timeline, type TimelineItemProps } from "a
 import { msg } from "@/i18n";
 import { useMe, useNavigation } from "@/lib/auth";
 import { useRequiredEnvId } from "@/lib/env";
+import { formatActorName } from "@/lib/format";
 import { useListState } from "@/lib/list";
 import { isApiError } from "@/lib/request/errors";
-import type { Tone } from "@/lib/status";
+import { labelOf, statusOptions } from "@/lib/status";
 import { allowsIncidentAction, incidentProblem, incidentReasonError, type IncidentAction, type IncidentProblem } from "../incident";
 import T from "../incidentMessages.json";
 import { monitorApi, monitorKeys, useIncidentDetail, useIncidents, type Incident } from "../api";
 import s from "../monitor.module.css";
-import { ConfirmProvider, DataTable, DescriptionList, FormDrawer, FormModal, Hint, internalError, RowActions, SectionTitle, StatusDot, Time, TIME_WIDTH, type Column } from "@/foundation";
+import { ConfirmProvider, DataTable, DescriptionList, FormDrawer, FormModal, Hint, internalError, RowActions, SectionTitle, Status, Time, TIME_WIDTH, type Column } from "@/foundation";
 
 const M = msg.monitor;
 const A = M.alerts;
-
-const stateTone = (st: string): Tone =>
-  st === "open" ? "error" : st === "acknowledged" ? "warning" : st === "resolved" ? "success" : "neutral";
+const ALERT_STATE_OPTIONS = statusOptions("alert", ["open", "acknowledged", "resolved", "closed"]);
 
 export function AlertsPage() {
   const env = useRequiredEnvId();
@@ -52,15 +51,15 @@ function EnvironmentAlerts({ env, canHandle }: { env: string; canHandle: boolean
 
   const columns: Column<Incident>[] = [
     { key: "name", title: A.cols.name, render: (_, r) => <span className={s.strong}>{r.name}</span> },
-    { key: "kind", title: A.cols.kind, width: 132, render: (_, r) => <Tag variant="outlined">{A.kinds[r.kind] ?? r.kind}</Tag> },
-    { key: "state", title: A.cols.state, width: 108, render: (_, r) => <StatusDot tone={stateTone(r.state)}>{A.states[r.state] ?? r.state}</StatusDot> },
-    { key: "firstSeen", title: A.cols.firstSeen, width: TIME_WIDTH, render: (_, r) => <Time value={r.firstSeen} /> },
+    { key: "kind", title: A.cols.kind, width: 124, render: (_, r) => <Tag variant="outlined">{labelOf(A.kinds, r.kind, "monitor.alertKind")}</Tag> },
+    { key: "state", title: A.cols.state, width: 104, render: (_, r) => <Status domain="alert" value={r.state} /> },
+    { key: "firstSeen", title: A.cols.firstSeen, width: TIME_WIDTH, defaultHidden: true, render: (_, r) => <Time value={r.firstSeen} /> },
     { key: "lastSeen", title: A.cols.lastSeen, width: TIME_WIDTH, render: (_, r) => <Time value={r.lastSeen} /> },
-    { key: "resolvedAt", title: A.cols.resolvedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.sourceResolvedAt} /> },
+    { key: "resolvedAt", title: A.cols.resolvedAt, width: TIME_WIDTH, defaultHidden: true, render: (_, r) => <Time value={r.sourceResolvedAt} /> },
     {
       key: "ops",
       title: A.cols.actions,
-      width: canHandle ? 176 : 88,
+      width: canHandle ? 184 : 88,
       render: (_, r) => (
         <RowActions
           actions={[
@@ -103,7 +102,7 @@ function EnvironmentAlerts({ env, canHandle }: { env: string; canHandle: boolean
               label: A.state,
               value: list.filters.state,
               onChange: (v) => list.setFilter("state", v),
-              options: Object.entries(A.states).map(([value, label]) => ({ value, label })),
+              options: ALERT_STATE_OPTIONS,
             },
           ],
           filtered: list.filtered,
@@ -133,7 +132,7 @@ function IncidentDrawer({ env, id, onClose }: { env: string; id: number; onClose
     key: String(h.revision),
     // antd 6 的 title 是排在圆点另一侧的标签；记录和时间都放在 content 里。
     content: <Flex vertical gap={4}>
-      <span>{A.historyEntry(A.historyActions[h.action] ?? h.action, h.actor, h.reason)}</span>
+      <span>{A.historyEntry(labelOf(A.historyActions, h.action, "monitor.alertAction"), formatActorName(h.actor), h.reason)}</span>
       <Hint><Time value={h.at} /></Hint>
     </Flex>,
     color: h.action === "resolve" || h.action === "close" ? "green" : "blue",
@@ -147,8 +146,8 @@ function IncidentDrawer({ env, id, onClose }: { env: string; id: number; onClose
             columns={2}
             items={[
               { label: A.cols.name, value: inc.name, span: 2 },
-              { label: A.cols.kind, value: A.kinds[inc.kind] ?? inc.kind },
-              { label: A.cols.state, value: <StatusDot tone={stateTone(inc.state)}>{A.states[inc.state] ?? inc.state}</StatusDot> },
+              { label: A.cols.kind, value: labelOf(A.kinds, inc.kind, "monitor.alertKind") },
+              { label: A.cols.state, value: <Status domain="alert" value={inc.state} /> },
               { label: A.cols.firstSeen, value: <Time value={inc.firstSeen} /> },
               { label: A.cols.lastSeen, value: <Time value={inc.lastSeen} /> },
               { label: A.cols.resolvedAt, value: <Time value={inc.sourceResolvedAt} /> },

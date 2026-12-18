@@ -96,6 +96,7 @@ func TestOpsDomainG01ContractsAndTitlesOffline(t *testing.T) {
 		{"GET", "/environments/{project}/executions"},
 		{"GET", "/environments/{project}/executions/{type}/{id}"},
 		{"GET", "/environments/{project}/ops/scripts"},
+		{"GET", "/environments/{project}/ops/scripts/candidates"},
 		{"POST", "/environments/{project}/ops/scripts"},
 		{"GET", "/environments/{project}/ops/scripts/{scriptId}"},
 		{"GET", "/environments/{project}/ops/scripts/{scriptId}/node-status"},

@@ -2,6 +2,7 @@ import type { FlowNode, FlowTemplateRow, ReleaseInput, ScheduleInput, ScheduleRe
 import { hasWorkflowCycle, isValidSlug } from "../util";
 import { inputs, message, sources, validId, validRelease, type Inputs } from "./catalog";
 import L from "./messages.json";
+import { MAX_RELEASE_NODES } from "../nodeLimit";
 
 export type Bindings = ScheduleInput["bindings"];
 export type Binding = Bindings[string];
@@ -12,7 +13,7 @@ export const blank = (): ReleaseInput => ({
 });
 const equalSet = (a: string[], b: string[]) => Array.isArray(a) && Array.isArray(b) &&
   JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
-const nodesOK = (ids: string[]) => Array.isArray(ids) && ids.length >= 1 && ids.length <= 100 &&
+const nodesOK = (ids: string[]) => Array.isArray(ids) && ids.length >= 1 && ids.length <= MAX_RELEASE_NODES &&
   ids.every(validId) && new Set(ids).size === ids.length;
 const supported = new Set([...Object.keys(blank()), "packageFormat", "maxConcurrentDownloads", "maxConcurrentInstalls"]);
 export function issue(r?: ReleaseInput) {

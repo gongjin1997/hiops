@@ -41,7 +41,7 @@ type preparationSuite struct {
 func provisionPreparation(t *testing.T) (*sql.DB, *httptest.Server) {
 	t.Helper()
 	db := isolatedDB(t)
-	if _, err := db.Exec(preparation.PreparationSchema + specification.SpecificationSchema + configcenter.UnifiedDictionarySchema + store.EnvTableRenamesDDL); err != nil {
+	if _, err := db.Exec(preparation.PreparationSchema + specification.SpecificationSchema + configcenter.UnifiedDictionarySchema + store.EnvTableRenamesDDL + wire.SchedulePauseReasonSchema); err != nil {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()

@@ -11,7 +11,7 @@ export const progressState = (status: string): keyof typeof T.progress => {
     default: return "unknown";
   }
 };
-export const nodeName = (row: ReleaseNodeTask) => [row.nodeName, row.nodeId].filter(Boolean).join(" · ");
+export const nodeName = (row: ReleaseNodeTask) => row.nodeName || row.nodeId;
 export const versionGrid = (count: number) => count >= 20;
 export const progressGrid = (count: number) => count > 20;
 

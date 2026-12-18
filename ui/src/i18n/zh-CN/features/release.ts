@@ -36,6 +36,22 @@ export const release = {
     blocked: "已阻断",
   } as Record<string, string>,
 
+  eventKinds: {
+    deploy: "发布",
+    rollback: "回滚",
+    retry: "重试",
+    release: "发布",
+    "release.status": "发布状态",
+    "release.cancel_requested": "取消发布",
+    task: "节点任务",
+    "task.claimed": "节点领取",
+    "task.queued": "任务排队",
+    "task.running": "节点执行",
+    "task.succeeded": "节点完成",
+    "task.failed": "节点失败",
+    "task.cancelled": "任务取消",
+  } as Record<string, string>,
+
   releases: {
     search: "搜索发布名称、应用或制品",
     create: "新建发布",

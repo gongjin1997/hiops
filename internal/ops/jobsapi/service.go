@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/lib/pq"
 	"hiops/internal/audit"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
@@ -473,28 +474,44 @@ func (s *Service) readAccounts(ctx context.Context, env string, p httpx.PagePara
 }
 
 func (s *Service) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, "admin")
 	if !ok {
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	var req CreateOpsAccountRequest
 	if !decodeOpsJobRequest(w, r, &req) {
 		return
 	}
-	var fe httpx.FieldErrors
-	if strings.TrimSpace(req.Name) == "" {
-		fe.Add("name", "请填写账号名称")
+	name := strings.TrimSpace(req.Name)
+	username := strings.TrimSpace(req.Username)
+	authKind := strings.TrimSpace(req.AuthKind)
+	if authKind == "" {
+		authKind = "os_user"
 	}
-	if strings.TrimSpace(req.Username) == "" {
+	desc := strings.TrimSpace(req.Description)
+	var fe httpx.FieldErrors
+	if name == "" {
+		fe.Add("name", "请填写账号名称")
+	} else if !utf8.ValidString(name) || strings.ContainsRune(name, 0) {
+		fe.Add("name", "账号名称包含无效字符")
+	}
+	if username == "" {
 		fe.Add("username", "请填写系统用户名")
+	} else if !utf8.ValidString(username) || strings.ContainsRune(username, 0) {
+		fe.Add("username", "系统用户名包含无效字符")
+	}
+	switch authKind {
+	case "os_user", "password", "ssh_key":
+	default:
+		fe.Add("authKind", "凭据类型仅支持 os_user、password 或 ssh_key")
+	}
+	if !utf8.ValidString(desc) || strings.ContainsRune(desc, 0) {
+		fe.Add("description", "说明包含无效字符")
 	}
 	if fe.Any() {
 		httpx.FailFields(w, fe.List())
 		return
-	}
-	authKind := strings.TrimSpace(req.AuthKind)
-	if authKind == "" {
-		authKind = "os_user"
 	}
 	envID := r.PathValue("project")
 	id := store.UID()
@@ -515,30 +532,40 @@ func (s *Service) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 	if _, err := s.ControlDB.ExecContext(r.Context(), `INSERT INTO ops_execution_accounts(
  id, env_id, name, username, auth_kind, secret_enc, description, created_by, created_at, updated_at
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$9)`,
-		id, envID, strings.TrimSpace(req.Name), strings.TrimSpace(req.Username), authKind, secretEnc, strings.TrimSpace(req.Description), actor.ID, now); err != nil {
-		httpx.Fail(w, http.StatusConflict, "执行账号名称已存在或保存失败")
+		id, envID, name, username, authKind, secretEnc, desc, actor.ID, now); err != nil {
+		var pgErr *pq.Error
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			httpx.Fail(w, http.StatusConflict, "执行账号名称已存在")
+			return
+		}
+		httpx.InternalError(w, err)
 		return
 	}
-	s.recordEnvAudit(r.Context(), envID, actor, "ops.account.create", id, map[string]any{"name": req.Name, "username": req.Username, "authKind": authKind})
+	s.recordEnvAudit(r.Context(), envID, actor, "ops.account.create", id, map[string]any{"name": name, "username": username, "authKind": authKind})
 	httpx.WriteJSON(w, http.StatusCreated, ExecutionAccountView{
 		ID:          id,
 		EnvID:       envID,
-		Name:        strings.TrimSpace(req.Name),
-		Username:    strings.TrimSpace(req.Username),
+		Name:        name,
+		Username:    username,
 		AuthKind:    authKind,
 		HasSecret:   secretEnc != "",
-		Description: strings.TrimSpace(req.Description),
+		Description: desc,
 		CreatedBy:   actor.ID,
 		UpdatedAt:   now,
 	})
 }
 
 func (s *Service) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, "admin")
 	if !ok {
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	envID, id := r.PathValue("project"), r.PathValue("id")
+	if strings.TrimSpace(id) == "" || !utf8.ValidString(id) || strings.ContainsRune(id, 0) {
+		httpx.Fail(w, http.StatusNotFound, "执行账号不存在")
+		return
+	}
 	res, err := s.ControlDB.ExecContext(r.Context(), `DELETE FROM ops_execution_accounts WHERE env_id=$1 AND id=$2`, envID, id)
 	if err != nil {
 		httpx.InternalError(w, err)

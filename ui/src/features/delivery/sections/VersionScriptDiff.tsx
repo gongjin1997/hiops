@@ -1,6 +1,6 @@
 import { msg } from "@/i18n";
+import { statusOf } from "@/lib/status";
 import type { VersionDiff } from "../api";
-import { diffActionTone } from "../util";
 import L from "../versionScriptDiff.json";
 import { DataTable, EmptyState, LOADED, Mono, Notice, StatusDot, type Column } from "@/foundation";
 
@@ -11,7 +11,7 @@ const columns: Column<Change>[] = [
   { key: "service", title: V.diffCols.service, dataIndex: "service" },
   {
     key: "change", title: V.diffCols.action, width: 110,
-    render: (_, row) => <StatusDot tone={diffActionTone(row.action)}>{L.action[row.action]}</StatusDot>,
+    render: (_, row) => <StatusDot tone={statusOf("diffAction", row.action).tone}>{L.action[row.action]}</StatusDot>,
   },
 ];
 

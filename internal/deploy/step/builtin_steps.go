@@ -69,6 +69,37 @@ func BuiltinPath(p string, destructive bool) (string, error) {
 	return clean, nil
 }
 
+type builtinCompileMode int
+
+const (
+	builtinModeLegacyModel builtinCompileMode = iota
+	builtinModeRegistered
+	builtinModeRegisteredLegacy
+)
+
+// accountCommandLocator resolves the six controlled Linux account tools inside
+// the signed Agent's restricted PATH=/usr/bin:/bin without widening PATH or
+// relying on host symlinks. Missing tools fail explicitly with exit code 127.
+const accountCommandLocator = `_hiops_find_account_cmd() {
+  for _d in /usr/sbin /sbin /usr/bin /bin; do
+    if [ -x "$_d/$1" ] && [ ! -d "$_d/$1" ]; then
+      printf '%s\n' "$_d/$1"
+      return 0
+    fi
+  done
+  printf 'missing required account command: %s\n' "$1" >&2
+  return 127
+}`
+
+func isBuiltinAccountStep(kind string) bool {
+	switch kind {
+	case "addGroup", "delGroup", "addUser", "delUser", "updateUser":
+		return true
+	default:
+		return false
+	}
+}
+
 // compileBuiltinStepToScript validates and compiles one of the 10 built-in
 // user/group or file steps into a normalized modelScriptSpec document so it
 // executes natively through the platform's Go Agent / Salt 3008.6 pipeline.
@@ -76,23 +107,41 @@ func CompileBuiltinStepToScript(point contract.Document) (contract.Document, []c
 	if point["v1HostCredential"] != nil {
 		return nil, nil, contract.ModelError("受保护的主机口令只允许通过原部署模板发起")
 	}
-	return compileBuiltin(point, false)
+	return compileBuiltin(point, builtinModeLegacyModel)
 }
 
-// CompileRegisteredAction uses the same compiler with a POSIX prologue for
-// the signed Agent's /bin/sh. Legacy registrations keep their original bytes.
-func CompileRegisteredAction(point contract.Document) (string, error) {
+func compileRegisteredAction(point contract.Document, mode builtinCompileMode) (string, error) {
 	if point["script"] != nil || point["scriptParams"] != nil || point["exportParams"] != nil || point.String("execUser") == "" || point["hosts"] == nil {
 		return "", contract.ModelError("主机操作不能包含自定义脚本或参数")
 	}
-	spec, _, err := compileBuiltin(point, true)
+	spec, _, err := compileBuiltin(point, mode)
 	if err != nil {
 		return "", err
 	}
 	return spec.String("script"), nil
 }
 
-func compileBuiltin(point contract.Document, registered bool) (contract.Document, []contract.ModelScriptExport, error) {
+// CompileRegisteredAction uses the same compiler with a POSIX prologue for
+// the signed Agent's /bin/sh. Built-in account steps explicitly locate their
+// tools under /usr/sbin:/sbin:/usr/bin:/bin without widening Agent PATH.
+func CompileRegisteredAction(point contract.Document) (string, error) {
+	return compileRegisteredAction(point, builtinModeRegistered)
+}
+
+// CompileLegacyRegisteredAction compiles the pre-locator registered bytes for
+// the five built-in account actions so pre-existing approved registrations can
+// be matched read-only without mutating ops_scripts or relaxing verification.
+// Non-account steps return an empty string (no legacy alternate).
+func CompileLegacyRegisteredAction(point contract.Document) (string, error) {
+	if !isBuiltinAccountStep(strings.TrimSpace(point.String("stepType"))) {
+		return "", nil
+	}
+	return compileRegisteredAction(point, builtinModeRegisteredLegacy)
+}
+
+func compileBuiltin(point contract.Document, mode builtinCompileMode) (contract.Document, []contract.ModelScriptExport, error) {
+	registered := mode != builtinModeLegacyModel
+	resolveAccountCmd := mode == builtinModeRegistered
 	kind := strings.TrimSpace(point.String("stepType"))
 	if !contract.IsBuiltinScriptStep(kind) {
 		return nil, nil, contract.ModelError("不支持的内置步骤类型: " + kind)
@@ -148,6 +197,16 @@ func compileBuiltin(point contract.Document, registered bool) (contract.Document
 		}
 		if custom := strings.TrimSpace(point.String("script")); custom != "" {
 			lines = append(lines, custom)
+		} else if resolveAccountCmd {
+			lines = append(lines, accountCommandLocator)
+			lines = append(lines, fmt.Sprintf("if ! getent group %s >/dev/null 2>&1; then", shellSingleQuote(groupName)))
+			lines = append(lines, `  _hiops_groupadd="$(_hiops_find_account_cmd groupadd)"`)
+			if gid != "" {
+				lines = append(lines, fmt.Sprintf(`  "$_hiops_groupadd" -g %s %s`, shellSingleQuote(gid), shellSingleQuote(groupName)))
+			} else {
+				lines = append(lines, fmt.Sprintf(`  "$_hiops_groupadd" %s`, shellSingleQuote(groupName)))
+			}
+			lines = append(lines, "fi")
 		} else if gid != "" {
 			lines = append(lines, fmt.Sprintf("getent group %s >/dev/null 2>&1 || groupadd -g %s %s",
 				shellSingleQuote(groupName), shellSingleQuote(gid), shellSingleQuote(groupName)))
@@ -166,6 +225,12 @@ func compileBuiltin(point contract.Document, registered bool) (contract.Document
 		}
 		if custom := strings.TrimSpace(point.String("script")); custom != "" {
 			lines = append(lines, custom)
+		} else if resolveAccountCmd {
+			lines = append(lines, accountCommandLocator)
+			lines = append(lines, fmt.Sprintf("if getent group %s >/dev/null 2>&1; then", shellSingleQuote(groupName)))
+			lines = append(lines, `  _hiops_groupdel="$(_hiops_find_account_cmd groupdel)"`)
+			lines = append(lines, fmt.Sprintf(`  "$_hiops_groupdel" %s`, shellSingleQuote(groupName)))
+			lines = append(lines, "fi")
 		} else {
 			lines = append(lines, fmt.Sprintf("if getent group %s >/dev/null 2>&1; then groupdel %s; fi",
 				shellSingleQuote(groupName), shellSingleQuote(groupName)))
@@ -196,6 +261,22 @@ func compileBuiltin(point contract.Document, registered bool) (contract.Document
 		scriptParams = append(scriptParams, map[string]any{"key": "HIOPS_BUILTIN_SECRET_PASS", "value": password})
 		if custom := strings.TrimSpace(point.String("script")); custom != "" {
 			lines = append(lines, custom)
+		} else if resolveAccountCmd {
+			lines = append(lines, accountCommandLocator)
+			lines = append(lines, `_hiops_chpasswd="$(_hiops_find_account_cmd chpasswd)"`)
+			args := []string{`"$_hiops_useradd"`, "-m"}
+			if groupName != "" {
+				args = append(args, "-g", shellSingleQuote(groupName))
+			}
+			if homeDir != "" {
+				args = append(args, "-d", shellSingleQuote(homeDir))
+			}
+			args = append(args, shellSingleQuote(userName))
+			lines = append(lines, fmt.Sprintf("if ! id -u %s >/dev/null 2>&1; then", shellSingleQuote(userName)))
+			lines = append(lines, `  _hiops_useradd="$(_hiops_find_account_cmd useradd)"`)
+			lines = append(lines, "  "+strings.Join(args, " "))
+			lines = append(lines, "fi")
+			lines = append(lines, fmt.Sprintf(`printf '%%s:%%s\n' %s "${HIOPS_BUILTIN_SECRET_PASS}" | "$_hiops_chpasswd"`, shellSingleQuote(userName)))
 		} else {
 			args := []string{"useradd", "-m"}
 			if groupName != "" {
@@ -219,6 +300,12 @@ func compileBuiltin(point contract.Document, registered bool) (contract.Document
 		}
 		if custom := strings.TrimSpace(point.String("script")); custom != "" {
 			lines = append(lines, custom)
+		} else if resolveAccountCmd {
+			lines = append(lines, accountCommandLocator)
+			lines = append(lines, fmt.Sprintf("if id -u %s >/dev/null 2>&1; then", shellSingleQuote(userName)))
+			lines = append(lines, `  _hiops_userdel="$(_hiops_find_account_cmd userdel)"`)
+			lines = append(lines, fmt.Sprintf(`  "$_hiops_userdel" -r %s`, shellSingleQuote(userName)))
+			lines = append(lines, "fi")
 		} else {
 			lines = append(lines, fmt.Sprintf("if id -u %s >/dev/null 2>&1; then userdel -r %s; fi",
 				shellSingleQuote(userName), shellSingleQuote(userName)))
@@ -239,6 +326,25 @@ func compileBuiltin(point contract.Document, registered bool) (contract.Document
 		}
 		if custom := strings.TrimSpace(point.String("script")); custom != "" {
 			lines = append(lines, custom)
+		} else if resolveAccountCmd {
+			hasPass := strings.TrimSpace(password) != ""
+			if groupName == "" && !hasPass {
+				lines = append(lines, fmt.Sprintf("id %s", shellSingleQuote(userName)))
+			} else {
+				lines = append(lines, accountCommandLocator)
+				if groupName != "" {
+					lines = append(lines, `_hiops_usermod="$(_hiops_find_account_cmd usermod)"`)
+				}
+				if hasPass {
+					lines = append(lines, `_hiops_chpasswd="$(_hiops_find_account_cmd chpasswd)"`)
+				}
+				if groupName != "" {
+					lines = append(lines, fmt.Sprintf(`"$_hiops_usermod" -g %s %s`, shellSingleQuote(groupName), shellSingleQuote(userName)))
+				}
+				if hasPass {
+					lines = append(lines, fmt.Sprintf(`printf '%%s:%%s\n' %s "${HIOPS_BUILTIN_SECRET_PASS}" | "$_hiops_chpasswd"`, shellSingleQuote(userName)))
+				}
+			}
 		} else {
 			if groupName != "" {
 				lines = append(lines, fmt.Sprintf("usermod -g %s %s", shellSingleQuote(groupName), shellSingleQuote(userName)))

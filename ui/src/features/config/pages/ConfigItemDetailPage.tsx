@@ -7,6 +7,7 @@ import { Eye, EyeOff, Pencil, Trash2 } from "lucide-react";
 import { msg } from "@/i18n";
 import { CodeViewer, DiffViewer } from "@/components/Code/Code";
 import { envHref } from "@/lib/env";
+import { formatActorName } from "@/lib/format";
 import { usePageCrumbs } from "@/lib/page/meta";
 import { useAction, errorText } from "@/lib/query/action";
 import { configApi, configKeys, useConfigItemHistory, useConfigItems, useConfigLabels, type ConfigItemRevision } from "../api";
@@ -53,7 +54,7 @@ export function ConfigItemDetailPage() {
       key: "value", title: T.items.cols.value,
       render: (_, r) => (r.body.sensitive ? <span className={s.muted}>{D.secretInRevision}</span> : <span className={s.preview}><Mono>{r.body.value || msg.common.empty}</Mono></span>),
     },
-    { key: "actor", title: T.items.cols.updatedBy, render: (_, r) => <Person name={r.actor} /> },
+    { key: "actor", title: T.items.cols.updatedBy, render: (_, r) => <Person name={formatActorName(r.actor)} /> },
     { key: "at", title: T.items.cols.updatedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },
     {
       key: "ops", title: T.items.cols.actions, width: 112,
@@ -78,7 +79,7 @@ export function ConfigItemDetailPage() {
             facts={[
               { label: D.facts.group, value: label },
               { label: D.facts.app, value: item.appId ? <Mono>{item.appId}</Mono> : msg.common.empty },
-              { label: D.facts.updatedBy, value: item.updatedBy || msg.common.empty },
+              { label: D.facts.updatedBy, value: formatActorName(item.updatedBy) || msg.common.empty },
               { label: D.facts.updatedAt, value: <Time value={item.updatedAt} /> },
             ]}
           />

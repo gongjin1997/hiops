@@ -16,8 +16,9 @@ function Binding({ env, row, canRead }: { env: string; row: TemplateBinding; can
   const { templateId, templateVersion, templateRevision } = row;
   const link = canRead && hasRevision(templateId) && hasRevision(templateVersion) && hasRevision(templateRevision)
     ? versionHref(env, templateId, templateVersion, templateRevision) : undefined;
+  const label = (row.templateName || templateVersion) ? bindingName(row) : "";
   return <span className={s.binding}>
-    {link ? <Link to={link}>{bindingName(row)}</Link> : (row.templateName || templateVersion) && bindingName(row)}
+    {link ? <Link to={link}>{label}</Link> : label}
     {templateId && templateVersion && templateRevision ?
       <><Hint>{L.revision}</Hint><CopyText value={templateRevision} head={8} /></> : <Hint>{L.missing}</Hint>}
   </span>;

@@ -55,7 +55,8 @@ func (f *fakeK8sServer) setStall(v bool) {
 	f.stallRollout = v
 	// Refresh status of existing workloads so live GET reflects current stall setting.
 	for k, doc := range f.objects {
-		if strings.HasPrefix(k, "Deployment/") || strings.HasPrefix(k, "StatefulSet/") {
+		if strings.HasPrefix(k, "Deployment/") || strings.HasPrefix(k, "StatefulSet/") ||
+			strings.HasPrefix(k, "DaemonSet/") || strings.HasPrefix(k, "Job/") {
 			f.refreshWorkloadStatusLocked(doc, "")
 		}
 	}
@@ -123,17 +124,48 @@ func (f *fakeK8sServer) refreshWorkloadStatusLocked(doc map[string]any, name str
 		}
 	}
 	stalled := f.stallRollout || f.stallNames[name]
-	ready := desired
-	updated := desired
-	if stalled {
-		ready = 0
-		updated = 0
-	}
-	doc["status"] = map[string]any{
-		"observedGeneration": gen,
-		"replicas":           desired,
-		"updatedReplicas":    updated,
-		"readyReplicas":      ready,
+	kind, _ := doc["kind"].(string)
+	switch kind {
+	case "DaemonSet":
+		ready := desired
+		updated := desired
+		if stalled {
+			ready = 0
+			updated = 0
+		}
+		doc["status"] = map[string]any{
+			"observedGeneration":     gen,
+			"desiredNumberScheduled": desired,
+			"updatedNumberScheduled": updated,
+			"numberReady":            ready,
+		}
+	case "Job":
+		if stalled {
+			doc["status"] = map[string]any{
+				"active":    1,
+				"succeeded": 0,
+				"failed":    0,
+			}
+		} else {
+			doc["status"] = map[string]any{
+				"active":    0,
+				"succeeded": 1,
+				"failed":    0,
+			}
+		}
+	default:
+		ready := desired
+		updated := desired
+		if stalled {
+			ready = 0
+			updated = 0
+		}
+		doc["status"] = map[string]any{
+			"observedGeneration": gen,
+			"replicas":           desired,
+			"updatedReplicas":    updated,
+			"readyReplicas":      ready,
+		}
 	}
 }
 
@@ -255,7 +287,7 @@ func (f *fakeK8sServer) serve(w http.ResponseWriter, r *http.Request) {
 		meta["name"] = name
 		meta["namespace"] = ns
 		meta["generation"] = gen
-		if kind == "Deployment" || kind == "StatefulSet" {
+		if kind == "Deployment" || kind == "StatefulSet" || kind == "DaemonSet" || kind == "Job" {
 			f.refreshWorkloadStatusLocked(incoming, name)
 		}
 		f.objects[key] = incoming

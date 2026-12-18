@@ -592,3 +592,385 @@ func TestExecutionAccountPagesPostgres(t *testing.T) {
 	read("failure", path+"?page=1", viewer, 500)
 	t.Log("evidence same time 201 rows, 200+1, repeated username, 10/20/50/100, other environment, revocation and restoration")
 }
+
+func TestOpsAccountsP611BoundaryAndRevocationPostgres(t *testing.T) {
+	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set HIOPS_TEST_DATABASE_URL")
+	}
+	ctx := t.Context()
+	db := testkit.FreshDB(t, dsn)
+	const adminPass = "P611-Admin-Guard!2026"
+	srv, err := app.New(ctx, db, app.Options{
+		AdminPassword:  adminPass,
+		EnvironmentDSN: dsn,
+		Delivery:       delivwire.Options{CredentialKey: strings.Repeat("9d", 32)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	h := srv.Handler(nil)
+	admin := loginOpsUser(t, h, "admin", adminPass)
+
+	var envB struct {
+		ID string `json:"id"`
+	}
+	doOpsJSON(t, h, http.MethodPost, "/api/v1/system/environments", map[string]any{
+		"name":  "P611隔离环境B",
+		"class": "staging",
+	}, admin, nil, http.StatusCreated, &envB)
+	if envB.ID == "" {
+		t.Fatal("failed to create envB")
+	}
+
+	readMain := createOpsMember(t, h, admin, "main", "p611-read", "只读成员", "P611Read!2026a", "read")
+	operateMain := createOpsMember(t, h, admin, "main", "p611-operate", "实施成员", "P611Oper!2026b", "operate")
+	manageMain := createOpsMember(t, h, admin, "main", "p611-manage", "环境管理", "P611Mng!2026c", "manage")
+
+	const (
+		mainBase   = "/api/v1/environments/main/ops/accounts"
+		secretPass = "P611-PRIVATE-PASS-SENTINEL"
+		secretKey  = "P611-PRIVATE-SSH-KEY-SENTINEL"
+	)
+	envBBase := "/api/v1/environments/" + envB.ID + "/ops/accounts"
+
+	callRaw := func(label, method, uri, rawBody string, cookie *http.Cookie, headers map[string]string, want int) (*httptest.ResponseRecorder, []byte) {
+		t.Helper()
+		req := httptest.NewRequest(method, uri, strings.NewReader(rawBody))
+		if rawBody != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		body := rec.Body.Bytes()
+		if rec.Code != want {
+			t.Fatalf("%s (%s %s): HTTP %d, want %d; body=%s", label, method, uri, rec.Code, want, string(body))
+		}
+		for _, leaked := range []string{secretPass, secretKey, `"secret"`, "secret_enc", "sealed:", "ops_execution_accounts", "pq:"} {
+			if bytes.Contains(body, []byte(leaked)) {
+				t.Fatalf("%s leaked sensitive marker %q in response: %s", label, leaked, string(body))
+			}
+		}
+		return rec, body
+	}
+
+	// 1. Role matrix on POST/DELETE: read & operate get 403; manage succeeds in own env and gets 404 in envB.
+	for _, tc := range []struct {
+		label  string
+		cookie *http.Cookie
+	}{
+		{"read-create", readMain},
+		{"operate-create", operateMain},
+	} {
+		callRaw(tc.label, http.MethodPost, mainBase, `{"name":"越权账号","username":"denied"}`, tc.cookie, nil, http.StatusForbidden)
+	}
+	callRaw("manage-other-env-create", http.MethodPost, envBBase, `{"name":"跨环境创建","username":"cross"}`, manageMain, nil, http.StatusNotFound)
+
+	// 2. G05 field validation on POST /ops/accounts: invalid authKind & NUL bytes return 422 (never 409/500) with zero writes.
+	assertCreate422 := func(label, rawBody string, wantFields []string) {
+		t.Helper()
+		_, raw := callRaw(label, http.MethodPost, mainBase, rawBody, manageMain, nil, http.StatusUnprocessableEntity)
+		var env struct {
+			Error struct {
+				Code    string `json:"code"`
+				Details struct {
+					Fields []httpx.FieldError `json:"fields"`
+				} `json:"details"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal(raw, &env); err != nil {
+			t.Fatalf("%s decode: %v", label, err)
+		}
+		if env.Error.Code != httpx.ErrCodeValidationFailed {
+			t.Fatalf("%s error.code=%q want %q", label, env.Error.Code, httpx.ErrCodeValidationFailed)
+		}
+		got := make([]string, 0, len(env.Error.Details.Fields))
+		for _, f := range env.Error.Details.Fields {
+			got = append(got, f.Field)
+		}
+		if !slices.Equal(got, wantFields) {
+			t.Fatalf("%s fields=%v want %v (body=%s)", label, got, wantFields, string(raw))
+		}
+	}
+	assertCreate422("invalid-authKind", `{"name":"非法类型","username":"runner","authKind":"kerberos","secret":"`+secretPass+`"}`, []string{"authKind"})
+	assertCreate422("missing-name-and-bad-authKind", `{"name":" ","username":"runner","authKind":"root_sudo","secret":"`+secretPass+`"}`, []string{"name", "authKind"})
+	assertCreate422("nul-name", `{"name":"a\u0000b","username":"runner"}`, []string{"name"})
+	assertCreate422("nul-username", `{"name":"ok-name","username":"u\u0000x"}`, []string{"username"})
+	assertCreate422("nul-description", `{"name":"ok-name","username":"runner","description":"d\u0000e"}`, []string{"description"})
+
+	var rowCount int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM ops_execution_accounts`).Scan(&rowCount); err != nil || rowCount != 0 {
+		t.Fatalf("rejected creates mutated DB: count=%d err=%v", rowCount, err)
+	}
+
+	// 3. Persistence, trimmed audit, encrypted secret, same username with distinct IDs, cross-env same name, and COLLATE "C" ordering.
+	createAccount := func(base, idemKey string, cookie *http.Cookie, headers map[string]string, payload map[string]any) jobsapi.ExecutionAccountView {
+		t.Helper()
+		hdr := map[string]string{}
+		for k, v := range headers {
+			hdr[k] = v
+		}
+		if idemKey != "" {
+			hdr[httpx.IdempotencyKeyHeader] = idemKey
+		}
+		rawReq, _ := json.Marshal(payload)
+		rec, rawResp := callRaw("create-"+idemKey, http.MethodPost, base, string(rawReq), cookie, hdr, http.StatusCreated)
+		if rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("create %s missing Cache-Control: no-store", idemKey)
+		}
+		var v jobsapi.ExecutionAccountView
+		if err := json.Unmarshal(rawResp, &v); err != nil || v.ID == "" {
+			t.Fatalf("decode created account: err=%v body=%s", err, string(rawResp))
+		}
+		return v
+	}
+
+	acctShared1 := createAccount(mainBase, "p611-idem-shared-1", manageMain, nil, map[string]any{
+		"name": " 共享账号甲 ", "username": " shared-runner ", "authKind": "os_user", "description": " 仅系统用户 ",
+	})
+	acctShared2 := createAccount(mainBase, "p611-idem-shared-2", manageMain, nil, map[string]any{
+		"name": "共享账号乙", "username": "shared-runner", "authKind": "password", "secret": secretPass, "description": "口令凭据账号",
+	})
+	acctSSH := createAccount(mainBase, "p611-idem-ssh", manageMain, nil, map[string]any{
+		"name": "密钥账号", "username": "Alpha-01", "authKind": "ssh_key", "secret": secretKey, "description": "大写前缀",
+	})
+	acctDash := createAccount(mainBase, "p611-idem-dash", manageMain, nil, map[string]any{
+		"name": "连字符账号", "username": "alpha-03", "authKind": "os_user", "description": "ASCII 45",
+	})
+	acctUnder := createAccount(mainBase, "p611-idem-under", manageMain, nil, map[string]any{
+		"name": "下划线账号", "username": "alpha_02", "authKind": "os_user", "description": "ASCII 95",
+	})
+	acctEnvB := createAccount(envBBase, "p611-idem-envb", admin, nil, map[string]any{
+		"name": "共享账号甲", "username": "shared-runner", "authKind": "password", "secret": secretPass, "description": "环境B同名记录",
+	})
+	if acctShared1.ID == acctShared2.ID || acctShared1.Name != "共享账号甲" || acctShared1.Username != "shared-runner" || acctShared1.HasSecret || !acctShared2.HasSecret || !acctSSH.HasSecret {
+		t.Fatalf("unexpected created views: s1=%+v s2=%+v ssh=%+v", acctShared1, acctShared2, acctSSH)
+	}
+
+	// Duplicate name in same env returns 409 CONFLICT.
+	_, dupRaw := callRaw("dup-name-409", http.MethodPost, mainBase, `{"name":"共享账号甲","username":"other-user"}`, manageMain, nil, http.StatusConflict)
+	var dupErr httpx.ErrorEnvelope
+	if json.Unmarshal(dupRaw, &dupErr) != nil || dupErr.Error.Code != httpx.ErrCodeConflict {
+		t.Fatalf("duplicate name expected CONFLICT, got %s", string(dupRaw))
+	}
+
+	// Verify DB encryption and audit cleanliness (no secret, trimmed name/username).
+	for _, id := range []string{acctShared2.ID, acctSSH.ID} {
+		var sealed string
+		if err := db.QueryRowContext(ctx, `SELECT secret_enc FROM ops_execution_accounts WHERE id=$1`, id).Scan(&sealed); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(sealed, "sealed:") || strings.Contains(sealed, secretPass) || strings.Contains(sealed, secretKey) {
+			t.Fatalf("bad secret_enc for %s: %q", id, sealed)
+		}
+	}
+	var auditDetail string
+	if err := db.QueryRowContext(ctx, `SELECT detail::text FROM audit_env_events WHERE project_id='main' AND action='ops.account.create' AND resource_id=$1`, acctShared1.ID).Scan(&auditDetail); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(auditDetail, `"name": "共享账号甲"`) && !strings.Contains(auditDetail, `"name":"共享账号甲"`) ||
+		!strings.Contains(auditDetail, `"username": "shared-runner"`) && !strings.Contains(auditDetail, `"username":"shared-runner"`) {
+		t.Fatalf("expected trimmed name/username in audit detail, got %s", auditDetail)
+	}
+	var secretAuditHits int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM audit_env_events WHERE detail::text LIKE '%SENTINEL%'`).Scan(&secretAuditHits); err != nil || secretAuditHits != 0 {
+		t.Fatalf("secret leaked into audit_env_events: hits=%d err=%v", secretAuditHits, err)
+	}
+
+	// Management list distinguishes same username by ID; candidates deduplicate by username in deterministic C byte order.
+	var mgmtShared jobsapi.ExecutionAccountPage
+	doOpsJSON(t, h, http.MethodGet, mainBase+"?page=1&pageSize=20&q=shared-runner", nil, readMain, nil, http.StatusOK, &mgmtShared)
+	if mgmtShared.Total == nil || *mgmtShared.Total != 2 || len(mgmtShared.Items) != 2 || mgmtShared.Items[0].ID == mgmtShared.Items[1].ID {
+		t.Fatalf("management list must distinguish same username by ID: %+v", mgmtShared)
+	}
+
+	var candIDs []string
+	cursor := ""
+	var savedCursorPage1 string
+	for step := 0; step < 10; step++ {
+		u := mainBase + "/candidates?limit=2"
+		if cursor != "" {
+			u += "&cursor=" + url.QueryEscape(cursor)
+		}
+		rec, raw := callRaw(fmt.Sprintf("cand-page-%d", step), http.MethodGet, u, "", manageMain, nil, http.StatusOK)
+		if rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("candidates missing Cache-Control: no-store")
+		}
+		var page jobsapi.AccountCandidateListResponse
+		if err := json.Unmarshal(raw, &page); err != nil {
+			t.Fatal(err)
+		}
+		for _, it := range page.Items {
+			candIDs = append(candIDs, it.ID)
+		}
+		if step == 0 {
+			savedCursorPage1 = page.NextCursor
+		}
+		if page.NextCursor == "" {
+			break
+		}
+		cursor = page.NextCursor
+	}
+	wantOrder := []string{"Alpha-01", "alpha-03", "alpha_02", "shared-runner"}
+	if !slices.Equal(candIDs, wantOrder) {
+		t.Fatalf("candidate order/dedup = %v, want %v (C byte order)", candIDs, wantOrder)
+	}
+	if savedCursorPage1 == "" {
+		t.Fatal("expected non-empty savedCursorPage1")
+	}
+
+	// 4. Candidate query & cursor hardening (400 BAD_REQUEST, never 500 or silent 200).
+	nulCursor := httpx.EncodeCursor(map[string]any{"k": "ops-accounts", "u": "a\x00b", "s": "forged"})
+	assertCand400 := func(label, uri string, cookie *http.Cookie, wantField string) {
+		t.Helper()
+		_, raw := callRaw(label, http.MethodGet, uri, "", cookie, nil, http.StatusBadRequest)
+		var env httpx.ErrorEnvelope
+		if json.Unmarshal(raw, &env) != nil || env.Error.Code != httpx.ErrCodeBadRequest || env.Error.Details["field"] != wantField {
+			t.Fatalf("%s expected 400 BAD_REQUEST field=%q, got %s", label, wantField, string(raw))
+		}
+	}
+	assertCand400("cand-q-nul", mainBase+"/candidates?q=%00", manageMain, "q")
+	assertCand400("cand-bad-pct", mainBase+"/candidates?q=%ZZ", manageMain, "q")
+	assertCand400("cand-dup-q", mainBase+"/candidates?q=a&q=b", manageMain, "q")
+	assertCand400("cand-dup-limit", mainBase+"/candidates?limit=1&limit=2", manageMain, "limit")
+	assertCand400("cand-dup-cursor", mainBase+"/candidates?cursor=a&cursor=b", manageMain, "cursor")
+	assertCand400("cand-cursor-and-before", mainBase+"/candidates?cursor="+url.QueryEscape(savedCursorPage1)+"&before="+url.QueryEscape(savedCursorPage1), manageMain, "cursor")
+	assertCand400("cand-nul-forged-cursor", mainBase+"/candidates?cursor="+url.QueryEscape(nulCursor), manageMain, "cursor")
+	assertCand400("cand-padded-cursor", mainBase+"/candidates?cursor=%20"+url.QueryEscape(savedCursorPage1)+"%20", manageMain, "cursor")
+	assertCand400("cand-cross-query-cursor", mainBase+"/candidates?q=alpha&cursor="+url.QueryEscape(savedCursorPage1), manageMain, "cursor")
+	assertCand400("cand-cross-actor-cursor", mainBase+"/candidates?cursor="+url.QueryEscape(savedCursorPage1), readMain, "cursor")
+
+	// Cross-env cursor check (admin can access both envs, so cursor from main replayed in envB must fail 400).
+	var adminMainP1 jobsapi.AccountCandidateListResponse
+	doOpsJSON(t, h, http.MethodGet, mainBase+"/candidates?limit=1", nil, admin, nil, http.StatusOK, &adminMainP1)
+	if adminMainP1.NextCursor == "" {
+		t.Fatal("expected adminMainP1.NextCursor")
+	}
+	assertCand400("cand-cross-env-cursor", envBBase+"/candidates?limit=1&cursor="+url.QueryEscape(adminMainP1.NextCursor), admin, "cursor")
+
+	// 5. Partial & full deletion of shared username, cross-env delete 404, NUL ID delete 404.
+	callRaw("del-operate-403", http.MethodDelete, mainBase+"/"+acctShared1.ID, "", operateMain, nil, http.StatusForbidden)
+	callRaw("del-cross-env-404", http.MethodDelete, mainBase+"/"+acctEnvB.ID, "", manageMain, nil, http.StatusNotFound)
+	callRaw("del-nul-id-404", http.MethodDelete, mainBase+"/bad%00id", "", manageMain, nil, http.StatusNotFound)
+
+	delRec, _ := callRaw("del-shared-1", http.MethodDelete, mainBase+"/"+acctShared1.ID, "", manageMain, nil, http.StatusOK)
+	if delRec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("delete missing Cache-Control: no-store")
+	}
+	var afterOneDel jobsapi.ExecutionAccountPage
+	doOpsJSON(t, h, http.MethodGet, mainBase+"?page=1&pageSize=20&q=shared-runner", nil, readMain, nil, http.StatusOK, &afterOneDel)
+	if afterOneDel.Total == nil || *afterOneDel.Total != 1 || len(afterOneDel.Items) != 1 || afterOneDel.Items[0].ID != acctShared2.ID {
+		t.Fatalf("after deleting first shared record, expected only %s, got %+v", acctShared2.ID, afterOneDel)
+	}
+	var candAfterOne jobsapi.AccountCandidateListResponse
+	doOpsJSON(t, h, http.MethodGet, mainBase+"/candidates?q=shared-runner", nil, readMain, nil, http.StatusOK, &candAfterOne)
+	if len(candAfterOne.Items) != 1 || candAfterOne.Items[0].ID != "shared-runner" {
+		t.Fatalf("candidate should still exist while second shared record remains: %+v", candAfterOne)
+	}
+
+	callRaw("del-shared-2", http.MethodDelete, mainBase+"/"+acctShared2.ID, "", manageMain, nil, http.StatusOK)
+	var candAfterBoth jobsapi.AccountCandidateListResponse
+	doOpsJSON(t, h, http.MethodGet, mainBase+"/candidates?q=shared-runner", nil, readMain, nil, http.StatusOK, &candAfterBoth)
+	if len(candAfterBoth.Items) != 0 {
+		t.Fatalf("candidate should vanish once all shared records are deleted: %+v", candAfterBoth)
+	}
+	// envB record must remain intact.
+	var envBList jobsapi.ExecutionAccountPage
+	doOpsJSON(t, h, http.MethodGet, envBBase+"?page=1&pageSize=20", nil, admin, nil, http.StatusOK, &envBList)
+	if envBList.Total == nil || *envBList.Total != 1 || envBList.Items[0].ID != acctEnvB.ID {
+		t.Fatalf("envB account unexpectedly modified: %+v", envBList)
+	}
+
+	// 6. Revocation (失权): downgrade, membership removal, user disable, session logout, and PAT create/revoke.
+	var managePAT struct {
+		Item struct {
+			ID string `json:"id"`
+		} `json:"item"`
+		Token string `json:"token"`
+	}
+	doOpsJSON(t, h, http.MethodPost, "/api/v1/me/tokens", map[string]any{"name": "p611-manage-pat", "expiresInDays": 1}, manageMain, nil, http.StatusCreated, &managePAT)
+	var readPAT struct {
+		Item struct {
+			ID string `json:"id"`
+		} `json:"item"`
+		Token string `json:"token"`
+	}
+	doOpsJSON(t, h, http.MethodPost, "/api/v1/me/tokens", map[string]any{"name": "p611-read-pat", "expiresInDays": 1}, readMain, nil, http.StatusCreated, &readPAT)
+
+	manageAuth := map[string]string{"Authorization": "Bearer " + managePAT.Token}
+	readAuth := map[string]string{"Authorization": "Bearer " + readPAT.Token}
+
+	// PAT works according to member level.
+	callRaw("pat-read-list", http.MethodGet, mainBase+"?page=1&pageSize=20", "", nil, readAuth, http.StatusOK)
+	callRaw("pat-read-cand", http.MethodGet, mainBase+"/candidates", "", nil, readAuth, http.StatusOK)
+	callRaw("pat-read-create-403", http.MethodPost, mainBase, `{"name":"只读令牌创建","username":"pat-ro"}`, nil, readAuth, http.StatusForbidden)
+	patAcct := createAccount(mainBase, "p611-pat-create", nil, manageAuth, map[string]any{"name": "令牌创建账号", "username": "pat-runner"})
+	callRaw("pat-manage-delete", http.MethodDelete, mainBase+"/"+patAcct.ID, "", nil, manageAuth, http.StatusOK)
+
+	// Cross-subjectType cursor (cookie cursor replayed with same user's PAT) -> 400.
+	callRaw("pat-replay-cookie-cursor-400", http.MethodGet, mainBase+"/candidates?cursor="+url.QueryEscape(savedCursorPage1), "", nil, manageAuth, http.StatusBadRequest)
+
+	// Revoke manage PAT -> immediate 401 on all 4 endpoints.
+	doOpsJSON(t, h, http.MethodDelete, "/api/v1/me/tokens/"+managePAT.Item.ID, nil, manageMain, nil, http.StatusOK, nil)
+	callRaw("revoked-pat-list-401", http.MethodGet, mainBase+"?page=1", "", nil, manageAuth, http.StatusUnauthorized)
+	callRaw("revoked-pat-cand-401", http.MethodGet, mainBase+"/candidates", "", nil, manageAuth, http.StatusUnauthorized)
+	callRaw("revoked-pat-create-401", http.MethodPost, mainBase, `{"name":"吊销后创建","username":"u"}`, nil, manageAuth, http.StatusUnauthorized)
+	callRaw("revoked-pat-delete-401", http.MethodDelete, mainBase+"/"+acctDash.ID, "", nil, manageAuth, http.StatusUnauthorized)
+
+	// Downgrade manage -> operate: read/candidates remain 200; create (even replaying earlier Idempotency-Key) & delete become 403.
+	if _, err := db.ExecContext(ctx, `UPDATE iam_memberships SET level='operate', role='operator' WHERE project_id='main' AND user_id=(SELECT id FROM iam_users WHERE username='p611-manage')`); err != nil {
+		t.Fatal(err)
+	}
+	callRaw("downgraded-list-200", http.MethodGet, mainBase+"?page=1", "", manageMain, nil, http.StatusOK)
+	callRaw("downgraded-cand-200", http.MethodGet, mainBase+"/candidates?limit=2&cursor="+url.QueryEscape(savedCursorPage1), "", manageMain, nil, http.StatusOK)
+	callRaw("downgraded-create-replay-403", http.MethodPost, mainBase, `{"name":" 共享账号甲 ","username":" shared-runner ","authKind":"os_user","description":" 仅系统用户 "}`, manageMain, map[string]string{httpx.IdempotencyKeyHeader: "p611-idem-shared-1"}, http.StatusForbidden)
+	callRaw("downgraded-delete-403", http.MethodDelete, mainBase+"/"+acctDash.ID, "", manageMain, nil, http.StatusForbidden)
+
+	// Remove membership: immediate 404 on all 4 endpoints (even with valid cursor).
+	if _, err := db.ExecContext(ctx, `DELETE FROM iam_memberships WHERE project_id='main' AND user_id=(SELECT id FROM iam_users WHERE username='p611-manage')`); err != nil {
+		t.Fatal(err)
+	}
+	callRaw("unmembered-list-404", http.MethodGet, mainBase+"?page=1", "", manageMain, nil, http.StatusNotFound)
+	callRaw("unmembered-cand-404", http.MethodGet, mainBase+"/candidates?limit=2&cursor="+url.QueryEscape(savedCursorPage1), "", manageMain, nil, http.StatusNotFound)
+	callRaw("unmembered-create-404", http.MethodPost, mainBase, `{"name":"无成员","username":"u"}`, manageMain, nil, http.StatusNotFound)
+	callRaw("unmembered-delete-404", http.MethodDelete, mainBase+"/"+acctDash.ID, "", manageMain, nil, http.StatusNotFound)
+
+	// Restore membership, then disable user -> immediate 401 on all 4 endpoints (cookie & PAT).
+	if _, err := db.ExecContext(ctx, `INSERT INTO iam_memberships(project_id,user_id,role,level) SELECT 'main',id,'admin','manage' FROM iam_users WHERE username='p611-manage'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE iam_users SET account_status='disabled' WHERE username IN ('p611-manage','p611-read')`); err != nil {
+		t.Fatal(err)
+	}
+	callRaw("disabled-cookie-list-401", http.MethodGet, mainBase+"?page=1", "", manageMain, nil, http.StatusUnauthorized)
+	callRaw("disabled-cookie-cand-401", http.MethodGet, mainBase+"/candidates", "", manageMain, nil, http.StatusUnauthorized)
+	callRaw("disabled-cookie-create-401", http.MethodPost, mainBase, `{"name":"停用创建","username":"u"}`, manageMain, nil, http.StatusUnauthorized)
+	callRaw("disabled-cookie-delete-401", http.MethodDelete, mainBase+"/"+acctDash.ID, "", manageMain, nil, http.StatusUnauthorized)
+	callRaw("disabled-pat-cand-401", http.MethodGet, mainBase+"/candidates", "", nil, readAuth, http.StatusUnauthorized)
+
+	// Logout active session (operateMain) -> immediate 401.
+	doOpsJSON(t, h, http.MethodPost, "/api/v1/logout", map[string]any{}, operateMain, nil, http.StatusOK, nil)
+	callRaw("logged-out-list-401", http.MethodGet, mainBase+"?page=1", "", operateMain, nil, http.StatusUnauthorized)
+	callRaw("logged-out-cand-401", http.MethodGet, mainBase+"/candidates", "", operateMain, nil, http.StatusUnauthorized)
+
+	// 7. DB outage on POST /ops/accounts returns 500 INTERNAL_ERROR (not 409 CONFLICT) without leaking SQL internals.
+	if _, err := db.ExecContext(ctx, `ALTER TABLE ops_execution_accounts RENAME TO unavailable_p611_accounts`); err != nil {
+		t.Fatal(err)
+	}
+	failRec, failRaw := callRaw("db-outage-create-500", http.MethodPost, mainBase, `{"name":"断库创建","username":"u"}`, admin, nil, http.StatusInternalServerError)
+	if failRec.Header().Get(httpx.RequestIDHeader) == "" {
+		t.Fatal("500 response missing X-Request-Id")
+	}
+	var failEnv httpx.ErrorEnvelope
+	if json.Unmarshal(failRaw, &failEnv) != nil || failEnv.Error.Code != httpx.ErrCodeInternal {
+		t.Fatalf("expected INTERNAL_ERROR on DB outage, got %s", string(failRaw))
+	}
+	_ = acctUnder
+}

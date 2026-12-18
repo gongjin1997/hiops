@@ -13,6 +13,7 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
+	"hiops/internal/outbound"
 )
 
 func init() {
@@ -51,7 +52,28 @@ type APIService struct {
 	LegacyAPIV1Prefix  string
 	ProjectAuth        func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
 	OpenEnvScope       func(ctx context.Context, project string) (EnvScope, func(), error)
+	ReadOutboundPolicy func(ctx context.Context) (outbound.Policy, error)
 	AuditPlatformEvent func(ctx context.Context, project, actor, action, target string) error
+}
+
+// checkOutboundAdmission enforces the exact static outbound target admission
+// policy used by template save and sendAPI execution (fail-closed, zero network).
+func (s APIService) checkOutboundAdmission(ctx context.Context, prefix string) error {
+	pol := outbound.StrictDefault
+	if s.ReadOutboundPolicy != nil {
+		var err error
+		pol, err = s.ReadOutboundPolicy(ctx)
+		if err != nil {
+			return err
+		}
+		pol.Strict = true
+	}
+	if err := CheckStaticTargetPolicy(prefix, &pol); err != nil {
+		var fe httpx.FieldErrors
+		fe.Add("httpsPrefix", err.Error())
+		return &fe
+	}
+	return nil
 }
 
 func (s APIService) RegisterRoutes(m *http.ServeMux) {
@@ -144,6 +166,10 @@ func (s APIService) createAPICallRule(w http.ResponseWriter, r *http.Request) {
 		writeAPICallRuleError(w, r, "validate api call rule", "接口调用规则输入无效", err)
 		return
 	}
+	if err := s.checkOutboundAdmission(r.Context(), in.HTTPSPrefix); err != nil {
+		writeAPICallRuleError(w, r, "check api call rule outbound policy", "读取出站安全策略失败，请稍后重试或联系管理员", err)
+		return
+	}
 	scoped, cleanup, err := s.OpenEnvScope(r.Context(), project)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
@@ -183,6 +209,10 @@ func (s APIService) updateAPICallRule(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := NormalizeInput(&in, false); err != nil {
 		writeAPICallRuleError(w, r, "validate api call rule", "接口调用规则输入无效", err)
+		return
+	}
+	if err := s.checkOutboundAdmission(r.Context(), in.HTTPSPrefix); err != nil {
+		writeAPICallRuleError(w, r, "check api call rule outbound policy", "读取出站安全策略失败，请稍后重试或联系管理员", err)
 		return
 	}
 	scoped, cleanup, err := s.OpenEnvScope(r.Context(), project)

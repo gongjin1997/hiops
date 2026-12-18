@@ -8,9 +8,9 @@ import { useListState } from "@/lib/list";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
 import { adminApi, adminKeys, useAdminAccounts, useAdminTokens, type AdminTokenView } from "../api";
-import { computeTokenHealth, tokenHealthTone } from "../util";
+import { computeTokenHealth } from "../util";
 import s from "../admin.module.css";
-import { DataTable, Mono, RowActions, StatusDot, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
+import { DataTable, Hint, Mono, RowActions, Status, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const TK = msg.admin.tokens;
 
@@ -58,31 +58,30 @@ export function TokensPage() {
     {
       key: "owner",
       title: TK.cols.owner,
-      width: 168,
+      width: 164,
       render: (_, r) => {
         const owner = ownerMap.get(r.ownerId);
         if (!owner) return msg.common.empty;
         return (
-          <Link to={`/console/admin/users/${enc(r.ownerId)}/tokens`} className={s.nameCell}>
-            <span className={s.strong}>{owner.name}</span>
-            <span className={s.subText}>{owner.username}</span>
+          <Link to={`/console/admin/users/${enc(r.ownerId)}/tokens`} title={`${owner.name} (${owner.username})`}>
+            <span className={s.strong}>{owner.name}</span> <Hint>{owner.username}</Hint>
           </Link>
         );
       },
     },
-    { key: "prefix", title: TK.cols.prefix, width: 176, render: (_, r) => <Mono>{r.tokenPrefix}</Mono> },
-    { key: "created", title: TK.cols.createdAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },
-    { key: "expires", title: TK.cols.expiresAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.expiresAt} /> },
+    { key: "prefix", title: TK.cols.prefix, width: 152, render: (_, r) => <Mono>{r.tokenPrefix}</Mono> },
+    { key: "created", title: TK.cols.createdAt, width: TIME_WIDTH, defaultHidden: true, render: (_, r) => <Time value={r.createdAt} /> },
+    { key: "expires", title: TK.cols.expiresAt, width: TIME_WIDTH, defaultHidden: true, render: (_, r) => <Time value={r.expiresAt} /> },
     {
       key: "lastUsed",
       title: TK.cols.lastUsed,
-      width: 200,
+      width: 184,
       render: (_, r) =>
         r.lastUsedAt ? (
-          <div className={s.nameCell}>
+          <span title={r.lastUsedIp}>
             <Time value={r.lastUsedAt} />
-            {r.lastUsedIp && <span className={s.subText}>{r.lastUsedIp}</span>}
-          </div>
+            {r.lastUsedIp && <> <Hint>{r.lastUsedIp}</Hint></>}
+          </span>
         ) : (
           <span className={s.muted}>{TK.neverUsed}</span>
         ),
@@ -90,16 +89,13 @@ export function TokensPage() {
     {
       key: "status",
       title: TK.cols.status,
-      width: 112,
-      render: (_, r) => {
-        const h = computeTokenHealth(r.expiresAt, r.revokedAt);
-        return <StatusDot tone={tokenHealthTone(h)}>{TK.statuses[h]}</StatusDot>;
-      },
+      width: 104,
+      render: (_, r) => <Status domain="tokenHealth" value={computeTokenHealth(r.expiresAt, r.revokedAt)} />,
     },
     {
       key: "ops",
       title: TK.cols.actions,
-      width: 96,
+      width: 88,
       render: (_, r) =>
         canRevoke && !r.revokedAt ? (
           <RowActions

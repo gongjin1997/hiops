@@ -12,3 +12,15 @@
 .updated.updated { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .more { width: 240px; }
 .moreLabel.moreLabel { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
+/* 手机（3.6）：搜索框单独占满第一行；筛选、刷新、表格设置和页面级操作从第二行起接着排，操作靠右，放不下再换行。
+   左右两组拆开（display: contents），省得筛选一行、工具一行各占一截。左右内边距 16 */
+.phone { flex-wrap: wrap; gap: var(--hi-space-8); min-height: 0; padding: var(--hi-space-12) var(--hi-space-16); }
+.phone:not(.batch) > .left.left, .phone:not(.batch) > .right.right { display: contents; }
+.phone.batch > .left { flex: 1 1 100%; flex-wrap: wrap; }
+.phone.batch > .right { flex: 1 1 100%; justify-content: flex-end; flex-wrap: wrap; }
+.search { flex: 1 1 100%; min-width: 0; }
+/* 刷新和表格设置、页面级操作：桌面上不成组；手机上各自成组靠右，挤不下就整组换到下一行，仍然靠右 */
+.tools, .actions { display: contents; }
+.phone .tools, .phone .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--hi-space-8); margin-left: auto; max-width: 100%; }
+/* 手机上操作会换行，竖分隔线挂在行首或行尾只是噪音，去掉 */
+.phone .divider.divider { display: none; }

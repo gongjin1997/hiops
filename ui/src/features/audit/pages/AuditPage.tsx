@@ -1,8 +1,7 @@
 // 环境审计日志（docs/design/页面设计.md 7.10、7.16，P1）：环境内全部业务写操作审计，游标翻页、只读、敏感字段服务端脱敏、展示签名校验状态。
 import { useMemo, useState } from "react";
-import { useSearchParams } from "react-router";
 import { Button, Flex } from "antd";
-import { useMe, useNavigation } from "@/lib/auth";
+import { useMe, useNavigation, useSiteTimezone } from "@/lib/auth";
 import { isApiError } from "@/lib/request/errors";
 import { MoreFilters } from "../MoreFilters";
 import { ExportButton } from "../ExportButton";
@@ -10,15 +9,14 @@ import L from "../messages.json";
 import { msg } from "@/i18n";
 import { CodeViewer } from "@/components/Code/Code";
 import { useRequiredEnvId } from "@/lib/env";
-import { useCursorPager, useListState } from "@/lib/list";
-import type { Tone } from "@/lib/status";
+import { useCursorPager, useListState, useWindowQuery } from "@/lib/list";
+import { labelOf, statusOptions } from "@/lib/status";
+import { formatAuditAction, formatAuditActor, formatAuditObject, formatAuditResourceType, isLongAuditId } from "@/lib/audit/format";
 import { identity, useEnvAuditLogs, type EnvAuditEntry, type Scope } from "../api";
-import { type Column, CopyText, DataTable, DescriptionList, ForbiddenState, FormDrawer, Mono, Notice, PageLoading, Person, rangeToQuery, RowActions, SectionTitle, StatusDot, StatusTag, Time, TIME_WIDTH, TimeRangeFilter } from "@/foundation";
+import { type Column, CopyText, DataTable, DescriptionList, ForbiddenState, FormDrawer, Mono, Notice, PageLoading, Person, rangeToQuery, RowActions, SectionTitle, Status, StatusBadge, Time, TIME_WIDTH, TimeRangeFilter } from "@/foundation";
 
 const T = msg.audit;
-
-const outcomeTone = (o: string): Tone => (o === "success" ? "success" : o === "denied" || o === "failure" || o === "failed" ? "error" : "neutral");
-const signTone = (v: string): Tone => (v === "verified" ? "success" : v === "invalid" ? "error" : "warning");
+const OUTCOME_OPTIONS = statusOptions("auditOutcome", ["success", "failure", "denied"]);
 
 export function AuditPage() {
   const env = useRequiredEnvId();
@@ -34,41 +32,30 @@ const filterKeys = ["actor", "actorType", "action", "object", "resourceType", "o
 
 function AuditScope({ scope }: { scope: Scope }) {
   const list = useListState({ filterKeys });
+  const zone = useSiteTimezone();
   const [generation, refresh] = useState(0);
   const [revoked, revoke] = useState(false);
   const { range, from, to, ...fields } = list.filters;
   const fixed = range === "custom" || !range && !!(from || to);
-  const key = JSON.stringify([list.q, fields, range ?? (fixed ? "custom" : "7d"), fixed && from, fixed && to, generation]);
+  const key = JSON.stringify([list.q, fields, range ?? (fixed ? "custom" : "7d"), fixed && from, fixed && to, zone, generation]);
   if (revoked) return <ForbiddenState description={L.denied} />;
-  return <Results key={key} list={list} scope={scope} generation={generation} reload={() => refresh(n => n + 1)} revoke={() => revoke(true)} />;
+  return <Results key={key} list={list} scope={scope} zone={zone} generation={generation} reload={() => refresh(n => n + 1)} revoke={() => revoke(true)} />;
 }
 
-type Props = { scope: Scope; generation: number; list: ReturnType<typeof useListState>; reload: () => void; revoke: () => void };
+type Props = { scope: Scope; zone: string; generation: number; list: ReturnType<typeof useListState>; reload: () => void; revoke: () => void };
 
-function Results({ list, scope, generation, reload, revoke }: Props) {
-  const [params, setParams] = useSearchParams();
+function Results({ list, scope, zone, generation, reload, revoke }: Props) {
   const { range, from, to, ...fields } = list.filters;
   const relative = range !== "custom" && (!!range || !(from || to));
   // 首次读取冻结相对时间。游标链接同时记录边界，刷新和换条件再建立新范围。
   const [window] = useState(() => {
-    if (!relative || (list.before && from && to)) return { from, to };
+    if (!relative || (list.before && from && to)) return rangeToQuery("custom", from, to, "7d", zone);
     if (range === "all") return {};
-    const start = rangeToQuery(range).from;
+    const start = rangeToQuery(range, undefined, undefined, "7d", zone).from;
     return { from: start, to: new Date().toJSON() };
   });
   const query = { q: list.q || undefined, ...fields, ...window };
-  const change = (changes: Record<string, string | undefined>, paging = false) => {
-    const next = new URLSearchParams(params);
-    if (!paging) {
-      next.delete("before");
-      if (relative) { next.delete("from"); next.delete("to"); }
-    }
-    for (const [name, value] of Object.entries(changes)) {
-      if (value) next.set(name, value);
-      else next.delete(name);
-    }
-    setParams(next, { replace: true });
-  };
+  const change = useWindowQuery(relative);
   const logs = useEnvAuditLogs(scope, query, list.before, generation);
   const data = logs.error || logs.isFetching ? undefined : logs.data;
   const next = data?.next;
@@ -84,17 +71,27 @@ function Results({ list, scope, generation, reload, revoke }: Props) {
       {
         key: "actor",
         title: T.cols.actor,
-        render: (_, r) => <Person name={r.actorName || r.actorId} username={r.actorType !== "user" ? T.actorType[r.actorType] ?? r.actorType : undefined} />,
+        width: 140,
+        render: (_, r) => <Person name={formatAuditActor(r.actorName, r.actorId)} username={r.actorType !== "user" ? labelOf(T.actorType, r.actorType, "audit.actorType") : undefined} />,
       },
-      { key: "action", title: T.cols.action, render: (_, r) => <Mono>{r.action}</Mono> },
+      {
+        key: "eventAction",
+        title: T.cols.action,
+        width: 180,
+        render: (_, r) => <span title={r.action}>{formatAuditAction(r.action)}</span>,
+      },
       {
         key: "object",
         title: T.cols.object,
-        render: (_, r) => (r.resourceType || r.resourceId ? <Mono>{[r.resourceType, r.resourceId].filter(Boolean).join(" / ")}</Mono> : msg.common.empty),
+        width: 180,
+        render: (_, r) => {
+          const obj = formatAuditObject(r.resourceType, r.resourceId);
+          return obj.title ? <span title={obj.title}>{obj.text}</span> : msg.common.empty;
+        },
       },
-      { key: "outcome", title: T.cols.outcome, width: 112, render: (_, r) => <StatusDot tone={outcomeTone(r.outcome)}>{T.outcomes[r.outcome] ?? r.outcome}</StatusDot> },
-      { key: "source", title: T.cols.source, render: (_, r) => <Mono>{r.sourceIp || msg.common.empty}</Mono> },
-      { key: "ops", title: T.cols.actions, width: 88, render: (_, r) => <RowActions actions={[{ key: "detail", label: T.detail, onClick: () => setDetail({ row: r, page: list.before }) }]} /> },
+      { key: "outcome", title: T.cols.outcome, width: 96, render: (_, r) => <Status domain="auditOutcome" value={r.outcome} /> },
+      { key: "source", title: T.cols.source, width: 136, defaultHidden: true, render: (_, r) => <Mono>{r.sourceIp || msg.common.empty}</Mono> },
+      { key: "ops", title: T.cols.actions, width: 76, render: (_, r) => <RowActions actions={[{ key: "detail", label: T.detail, onClick: () => setDetail({ row: r, page: list.before }) }]} /> },
     ],
     [list.before],
   );
@@ -114,7 +111,7 @@ function Results({ list, scope, generation, reload, revoke }: Props) {
             label: T.outcome,
             value: list.filters.outcome,
             onChange: outcome => change({ outcome }),
-            options: Object.entries(T.outcomes).map(([value, label]) => ({ value, label })),
+            options: OUTCOME_OPTIONS,
           }],
           moreFilters: <MoreFilters values={fields} change={change} />,
           actions: <ExportButton key={list.before} scope={scope} query={query} revoke={revoke}
@@ -126,6 +123,7 @@ function Results({ list, scope, generation, reload, revoke }: Props) {
           refreshing: logs.isFetching,
           children: <TimeRangeFilter
             allowAll
+            timezone={zone}
             range={relative ? range : "custom"}
             from={list.filters.from}
             to={list.filters.to}
@@ -147,20 +145,50 @@ function Results({ list, scope, generation, reload, revoke }: Props) {
         noMatch={list.filtered && { title: T.noMatch, onClear: list.reset }}
         ariaLabel={msg.shell.nav.audit}
       />
-      <FormDrawer open={!!open} title={open ? T.drawerTitle(open.action) : ""} onClose={() => setDetail(undefined)} onSubmit={() => setDetail(undefined)} readOnly>
+      <FormDrawer open={!!open} title={open ? T.drawerTitle(formatAuditAction(open.action)) : ""} onClose={() => setDetail(undefined)} onSubmit={() => setDetail(undefined)} readOnly>
         {open && (
           <Flex vertical gap={24}>
             <DescriptionList
               columns={2}
               items={[
                 { label: T.cols.time, value: <Time value={open.occurredAt} /> },
-                { label: T.cols.actor, value: <Person name={open.actorName || open.actorId} username={open.actorId} /> },
-                { label: T.cols.action, value: <Mono>{open.action}</Mono> },
-                { label: T.cols.outcome, value: <StatusDot tone={outcomeTone(open.outcome)}>{T.outcomes[open.outcome] ?? open.outcome}</StatusDot> },
-                { label: T.cols.object, value: <Mono>{[open.resourceType, open.resourceId].filter(Boolean).join(" / ") || msg.common.empty}</Mono> },
+                {
+                  label: T.cols.actor,
+                  value: open.actorId && isLongAuditId(open.actorId) ? (
+                    <Flex gap={8} wrap align="center">
+                      <Person name={formatAuditActor(open.actorName, open.actorId)} />
+                      <CopyText value={open.actorId} head={8} />
+                    </Flex>
+                  ) : (
+                    <Person name={formatAuditActor(open.actorName, open.actorId)} username={open.actorId} />
+                  ),
+                },
+                {
+                  label: T.cols.action,
+                  value: (
+                    <Flex gap={8} wrap align="center">
+                      <span>{formatAuditAction(open.action)}</span>
+                      <Mono>{open.action}</Mono>
+                    </Flex>
+                  ),
+                },
+                { label: T.cols.outcome, value: <Status domain="auditOutcome" value={open.outcome} /> },
+                {
+                  label: T.cols.object,
+                  value: open.resourceType || open.resourceId ? (
+                    <Flex gap={8} wrap align="center">
+                      {open.resourceType && <span>{formatAuditResourceType(open.resourceType)}</span>}
+                      {open.resourceId && (
+                        isLongAuditId(open.resourceId)
+                          ? <CopyText value={open.resourceId} head={8} />
+                          : <Mono>{open.resourceId}</Mono>
+                      )}
+                    </Flex>
+                  ) : msg.common.empty,
+                },
                 { label: T.cols.source, value: <Mono>{open.sourceIp}</Mono> },
-                { label: T.requestId, value: <CopyText value={open.requestId} /> },
-                { label: T.sign, value: <StatusTag tone={signTone(open.verificationStatus)}>{T.signStatus[open.verificationStatus] ?? open.verificationStatus}</StatusTag> },
+                { label: T.requestId, value: open.requestId ? <CopyText value={open.requestId} head={isLongAuditId(open.requestId) ? 8 : undefined} /> : msg.common.empty },
+                { label: T.sign, value: <StatusBadge domain="auditSign" value={open.verificationStatus} /> },
               ]}
             />
             <Flex vertical gap={12}>

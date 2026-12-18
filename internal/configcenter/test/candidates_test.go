@@ -736,6 +736,7 @@ func TestConfigCenterCandidatesPermissionsAndG05ValidationPostgres(t *testing.T)
 		{"cursor=a&cursor=b", "", []string{"cursor"}},
 		{"q=" + longQ, longQ, []string{"q"}},
 		{"q=bad%00query", "", []string{"q"}},
+		{"q=bad%ZZquery", "", []string{"q"}},
 		{"q=line1%0Aline2", "", []string{"q"}},
 		{"q=a&q=b", "", []string{"q"}},
 		{"labelId=" + longLabel, longLabel, []string{"labelId"}},

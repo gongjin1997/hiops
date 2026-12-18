@@ -500,10 +500,6 @@ func (s *Service) handleProjectAction(w http.ResponseWriter, r *http.Request) {
 		}
 		httpx.WriteJSON(w, http.StatusAccepted, proj)
 	case "skip", "waive":
-		if strings.TrimSpace(req.Reason) == "" {
-			httpx.FailField(w, "reason", "跳过或豁免必须填写理由")
-			return
-		}
 		proj, err := s.SkipOrWaiveItem(r.Context(), envID, projectID, action, req.PlanItemID, req.StepKey, req.Reason, actor.ID, actor.Username, actor.SubjectType)
 		if err != nil {
 			writeWorkflowErr(w, err)
@@ -511,10 +507,6 @@ func (s *Service) handleProjectAction(w http.ResponseWriter, r *http.Request) {
 		}
 		httpx.WriteJSON(w, http.StatusOK, proj)
 	case "confirm-removed":
-		if strings.TrimSpace(req.Reason) == "" {
-			httpx.FailField(w, "reason", "确认已下线必须填写理由")
-			return
-		}
 		proj, err := s.ConfirmItemRemoved(r.Context(), envID, projectID, req.PlanItemID, req.Reason, actor.ID, actor.Username, actor.SubjectType)
 		if err != nil {
 			writeWorkflowErr(w, err)
@@ -525,9 +517,6 @@ func (s *Service) handleProjectAction(w http.ResponseWriter, r *http.Request) {
 		var fe httpx.FieldErrors
 		if strings.TrimSpace(req.PlanItemID) == "" {
 			fe.Add("planItemId", "必须指定要处理的计划项")
-		}
-		if strings.TrimSpace(req.Reason) == "" {
-			fe.Add("reason", "核对、确认成功或放弃待核对项必须填写理由")
 		}
 		if fe.Any() {
 			httpx.FailFields(w, fe.List())

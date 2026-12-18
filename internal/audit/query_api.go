@@ -145,7 +145,7 @@ func queryAuditTable(ctx context.Context, db *sql.DB, scope, projectID string, f
 	}
 	table := "audit_platform_logs"
 	selectCols := `e.id, ''::text, e.occurred_at, e.actor_type, e.actor_id,
- COALESCE(NULLIF(e.actor_name,''), u.name, e.actor_id),
+ COALESCE(NULLIF(NULLIF(e.actor_name,''), e.actor_id), NULLIF(u.name,''), NULLIF(u.username,''), e.actor_id),
  e.action, e.resource_type, e.resource_id, e.outcome, e.source_ip, e.request_id,
  e.detail, e.signature, e.sign_algorithm, ` + keyIDExpr
 	conds := []string{"true"}
@@ -157,7 +157,7 @@ func queryAuditTable(ctx context.Context, db *sql.DB, scope, projectID string, f
 	if scope == "environment" {
 		table = "audit_env_events"
 		selectCols = `e.id, e.project_id, e.occurred_at, e.actor_type, e.actor_id,
- COALESCE(NULLIF(e.actor_name,''), u.name, e.actor_id),
+ COALESCE(NULLIF(NULLIF(e.actor_name,''), e.actor_id), NULLIF(u.name,''), NULLIF(u.username,''), e.actor_id),
  e.action, e.resource_type, e.resource_id, e.outcome, e.source_ip, e.request_id,
  e.detail, e.signature, e.sign_algorithm, ` + keyIDExpr
 		add("e.project_id = ?", projectID)

@@ -12,8 +12,10 @@ const tests = "/system/notification-tests";
 const uses = ["alert", "task"] as const;
 export type Purpose = (typeof uses)[number];
 
-const methods = ["webhook", "wecom", "dingtalk", "feishu"] as const;
+const methods = ["webhook", "wecom", "dingtalk", "feishu", "smtp"] as const;
 export type ChannelKind = (typeof methods)[number];
+export type SmtpTlsMode = "starttls" | "tls" | "none";
+const tlsModes: readonly SmtpTlsMode[] = ["starttls", "tls", "none"];
 export const robotHosts = {
   wecom: "qyapi.weixin.qq.com",
   dingtalk: "oapi.dingtalk.com",
@@ -24,6 +26,7 @@ export interface TestResult {
   deniedByPolicy?: boolean;
   retry?: "scheduled" | "exhausted";
   httpStatus?: string;
+  smtpCode?: string;
   providerCode?: string;
   testId: string;
   channelId: string;
@@ -44,6 +47,13 @@ export interface Channel {
   urlHost: string;
   hasUrl: boolean;
   hasSigningSecret: boolean;
+  smtpHost?: string;
+  smtpPort?: number;
+  smtpTlsMode?: SmtpTlsMode;
+  smtpFrom?: string;
+  smtpTo?: string[];
+  smtpUsername?: string;
+  hasSmtpPassword?: boolean;
   lastTest: TestResult | null;
   updatedAt: string;
 }
@@ -68,6 +78,14 @@ export interface Draft {
   url?: string;
   signingSecret?: string;
   clearSigningSecret?: boolean;
+  smtpHost?: string;
+  smtpPort?: number;
+  smtpTlsMode?: SmtpTlsMode;
+  smtpFrom?: string;
+  smtpToText?: string;
+  smtpUsername?: string;
+  smtpPassword?: string;
+  clearSmtpPassword?: boolean;
 }
 
 type Paths = Record<string, Record<string, unknown>>;
@@ -101,8 +119,9 @@ export function receipt(result: (TestResult & { message?: unknown }) | null, cha
   const retry: TestResult["retry"] = status === "pending" && message.endsWith(F.scheduled) ? "scheduled"
     : status === "failed" && message.endsWith(F.exhausted) ? "exhausted" : undefined;
   const denied = message.includes(F.policyMarker) && F.deniedMarkers.some(text => message.includes(text));
-  const http = /\bHTTP\s+([1-5]\d{2})\b/i.exec(message)?.[1];
-  const code = channel.kind === "webhook" ? undefined :
+  const http = channel.kind === "smtp" ? undefined : /\bHTTP\s+([1-5]\d{2})\b/i.exec(message)?.[1];
+  const smtp = channel.kind === "smtp" ? /\bSMTP\s+([2-5]\d{2})\b/i.exec(message)?.[1] : undefined;
+  const code = channel.kind === "webhook" || channel.kind === "smtp" ? undefined :
     /(?:错误码|返回码|\berrcode|\bcode)\s*[:：=]?\s*(-?\d{1,10})(?!\d)/i.exec(message)?.[1];
   return {
     testId: result.testId, channelId: channel.id, revision: channel.revision,
@@ -111,6 +130,7 @@ export function receipt(result: (TestResult & { message?: unknown }) | null, cha
     ...(retry && { retry }),
     ...(denied && { deniedByPolicy: true }),
     ...(http && { httpStatus: http }),
+    ...(smtp && { smtpCode: smtp }),
     ...(code && { providerCode: code }),
   };
 }
@@ -119,14 +139,54 @@ export function testSummary(item: Channel, result: TestResult) {
   if (result.status === "succeeded") return N.received;
   if (result.status === "unknown" || (result.status === "pending" && !result.retry)) return N.unknown;
   if (result.deniedByPolicy) {
-    const host = item.kind === "webhook" ? item.urlHost : robotHosts[item.kind];
+    const host = item.kind === "webhook" || item.kind === "smtp" ? item.urlHost : robotHosts[item.kind];
     return host ? F.policy + " " + host : F.invalidPolicy;
   }
   const code = result.providerCode ? F.code + " " + result.providerCode
+    : result.smtpCode ? F.smtp + " " + result.smtpCode
     : result.httpStatus ? F.http + " " + result.httpStatus : undefined;
   if (result.retry) return (code ?? F.throttled) + F.retrySeparator + F[result.retry];
   if (code) return code;
+  if (item.kind === "smtp") return F.smtpFailure;
   return item.kind === "webhook" ? N.failedHint : F.robotFailure;
+}
+
+export function validEmail(value: string) {
+  const s = value.trim();
+  if (!s || s.length > 254 || /[\s<>",;\\]/.test(s)) return false;
+  const at = s.lastIndexOf("@");
+  if (at <= 0 || at === s.length - 1 || s.indexOf("@") !== at) return false;
+  const local = s.slice(0, at);
+  const domain = s.slice(at + 1).toLowerCase();
+  if (local.length > 64 || domain.length > 253 || domain.startsWith(".") || domain.endsWith(".") || domain.includes("..")) return false;
+  return domain.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
+}
+
+export function validSmtpHost(value: string) {
+  const s = value.trim();
+  if (!s || s.length > 253 || /[\s/\\@#?"']/.test(s)) return false;
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(s)) {
+    return s.split(".").every((part) => Number(part) >= 0 && Number(part) <= 255);
+  }
+  if (s.includes(":")) return /^\[?[0-9a-fA-F:]+\]?$/.test(s);
+  const lower = s.toLowerCase();
+  if (lower.startsWith(".") || lower.endsWith(".") || lower.includes("..")) return false;
+  return lower.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
+}
+
+export function parseSmtpRecipients(raw?: string) {
+  if (!raw) return [];
+  const items = raw.split(/[\n,;，；]+/).map((s) => s.trim()).filter(Boolean);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of items) {
+    const key = item.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(item);
+    }
+  }
+  return out;
 }
 
 export function readChannels(response: ChannelResponse): ChannelList | null {
@@ -139,8 +199,20 @@ export function readChannels(response: ChannelResponse): ChannelList | null {
   const items = response.items.filter((item) => kinds.includes(item.kind)).map((item): Channel => {
     const { id, revision, name, enabled, hasUrl, hasSigningSecret, updatedAt } = item;
     if (!id || !Number.isSafeInteger(revision) || revision < 1 || !name || /:\/\//.test(name)) throw new Error(N.unavailable);
+    const smtpMeta = item.kind === "smtp" ? {
+      ...(typeof item.smtpHost === "string" && validSmtpHost(item.smtpHost) && { smtpHost: item.smtpHost.trim() }),
+      ...(typeof item.smtpPort === "number" && Number.isSafeInteger(item.smtpPort) && item.smtpPort >= 1 && item.smtpPort <= 65535 && { smtpPort: item.smtpPort }),
+      ...(tlsModes.includes(item.smtpTlsMode as SmtpTlsMode) && { smtpTlsMode: item.smtpTlsMode }),
+      ...(typeof item.smtpFrom === "string" && validEmail(item.smtpFrom) && { smtpFrom: item.smtpFrom.trim() }),
+      ...(Array.isArray(item.smtpTo) && { smtpTo: item.smtpTo.filter((x): x is string => typeof x === "string" && validEmail(x)) }),
+      ...(typeof item.smtpUsername === "string" && item.smtpUsername.trim() && { smtpUsername: item.smtpUsername.trim() }),
+      ...(item.hasSmtpPassword === true && { hasSmtpPassword: true }),
+    } : {};
     return {
-      id, revision, name, kind: item.kind, enabled, hasUrl, hasSigningSecret: item.kind !== "wecom" && hasSigningSecret, updatedAt,
+      id, revision, name, kind: item.kind, enabled, hasUrl,
+      hasSigningSecret: item.kind !== "wecom" && item.kind !== "smtp" && hasSigningSecret,
+      ...smtpMeta,
+      updatedAt,
       purposes: purposes.filter((p) => item.purposes?.includes(p)),
       urlHost: hasUrl && typeof item.urlHost === "string" && /^[\w.:[\]-]+$/.test(item.urlHost) ? item.urlHost : "",
       lastTest: enabled ? receipt(item.lastTest, item) : null,
@@ -150,6 +222,7 @@ export function readChannels(response: ChannelResponse): ChannelList | null {
 }
 
 export function validAddress(value: string, kind: ChannelKind = "webhook") {
+  if (kind === "smtp") return false;
   if (!/^https:\/\/[^/\s]/i.test(value) || /[\s#\\]/.test(value)) return false;
   try {
     const address = new URL(value);
@@ -164,8 +237,13 @@ export function validAddress(value: string, kind: ChannelKind = "webhook") {
 }
 
 function hostMatches(channel: Channel) {
-  if (channel.kind === "webhook") return true;
+  if (channel.kind === "webhook" || channel.kind === "smtp") return true;
   return channel.urlHost.toLowerCase().replace(/:443$/, "") === robotHosts[channel.kind];
+}
+
+function smtpInputProvided(draft: Draft) {
+  return !!(draft.smtpHost?.trim() || draft.smtpPort || draft.smtpTlsMode || draft.smtpFrom?.trim() ||
+    draft.smtpToText?.trim() || draft.smtpUsername?.trim() || draft.smtpPassword?.trim() || draft.clearSmtpPassword);
 }
 
 export function draftErrors(draft: Draft, list: ChannelList, original?: Channel) {
@@ -178,6 +256,26 @@ export function draftErrors(draft: Draft, list: ChannelList, original?: Channel)
   else if (list.items.some((c) => c.id !== original?.id && c.name.trim().toLowerCase() === name.toLowerCase())) errors.name = N.duplicate;
   if (!draft.enabled) return errors;
   if (!list.purposes.some((p) => draft.purposes?.includes(p))) errors.purposes = N.purposeRequired;
+  if (kind === "smtp") {
+    if (!smtpInputProvided(draft) && original?.hasUrl) return errors;
+    const host = (draft.smtpHost ?? original?.smtpHost ?? "").trim();
+    const port = draft.smtpPort ?? original?.smtpPort ?? 0;
+    const from = (draft.smtpFrom ?? original?.smtpFrom ?? "").trim();
+    const recipients = draft.smtpToText !== undefined ? parseSmtpRecipients(draft.smtpToText) : (original?.smtpTo ?? []);
+    const username = draft.clearSmtpPassword ? "" : (draft.smtpUsername ?? original?.smtpUsername ?? "").trim();
+    const password = draft.smtpPassword?.trim() ?? "";
+    if (!validSmtpHost(host)) errors.smtpHost = F.smtpHostInvalid;
+    if (!Number.isSafeInteger(port) || port < 1 || port > 65535) errors.smtpPort = F.smtpPortInvalid;
+    if (!validEmail(from)) errors.smtpFrom = F.smtpFromInvalid;
+    if (!recipients.length || recipients.length > 20 || !recipients.every(validEmail)) errors.smtpToText = F.smtpToInvalid;
+    const hostPortChanged = !!original?.hasUrl && (host.toLowerCase() !== (original.smtpHost ?? "").toLowerCase() || port !== original.smtpPort);
+    const userChanged = !!original?.hasUrl && !draft.clearSmtpPassword && username !== (original.smtpUsername ?? "");
+    if (draft.clearSmtpPassword && (password || hostPortChanged || draft.smtpUsername?.trim())) errors.clearSmtpPassword = N.secretInvalid;
+    if (password && !username) errors.smtpUsername = F.smtpUsernameRequired;
+    if ((hostPortChanged || userChanged) && original?.hasSmtpPassword && !password && username) errors.smtpPassword = F.smtpPasswordRequired;
+    else if (username && !password && !(original?.hasSmtpPassword && !hostPortChanged && !userChanged && !draft.clearSmtpPassword)) errors.smtpPassword = F.smtpPasswordNeed;
+    return errors;
+  }
   const url = draft.url?.trim();
   if (url ? !validAddress(url, kind) : !original?.hasUrl) {
     errors.url = kind === "webhook" ? N.addressInvalid : F.domain + " " + robotHosts[kind];
@@ -189,18 +287,61 @@ export function draftErrors(draft: Draft, list: ChannelList, original?: Channel)
   return errors;
 }
 
-export function channelBody(draft: Draft, list: ChannelList, original?: Channel) {
+export interface ChannelBody {
+  name: string;
+  kind: ChannelKind;
+  enabled: boolean;
+  purposes: Purpose[];
+  revision?: number;
+  url?: string;
+  signingSecret?: string;
+  clearSigningSecret?: boolean;
+  smtpHost?: string;
+  smtpPort?: number;
+  smtpTlsMode?: SmtpTlsMode;
+  smtpFrom?: string;
+  smtpTo?: string[];
+  smtpUsername?: string;
+  smtpPassword?: string;
+  clearSmtpPassword?: boolean;
+}
+
+export function channelBody(draft: Draft, list: ChannelList, original?: Channel): ChannelBody {
   const kind = original?.kind ?? draft.kind ?? availableKinds(list)[0];
   if (!availableKinds(list).includes(kind) || (original && draft.kind && draft.kind !== kind)) throw new Error(F.choose);
-  const signed = kind !== "wecom";
   const disable = original?.enabled && !draft.enabled;
-  const url = draft.url?.trim();
-  return {
+  const base = {
     name: disable ? original.name : draft.name.trim(),
     kind,
     enabled: draft.enabled,
     purposes: draft.enabled ? list.purposes.filter((p) => draft.purposes.includes(p)) : original?.purposes ?? [],
     ...(original && { revision: original.revision }),
+  };
+  if (kind === "smtp") {
+    if (!draft.enabled || (!smtpInputProvided(draft) && original?.hasUrl)) return base;
+    const smtpHost = draft.smtpHost?.trim();
+    const smtpPort = draft.smtpPort;
+    const smtpTlsMode = draft.smtpTlsMode;
+    const smtpFrom = draft.smtpFrom?.trim();
+    const smtpTo = draft.smtpToText !== undefined ? parseSmtpRecipients(draft.smtpToText) : undefined;
+    const smtpUsername = draft.clearSmtpPassword ? undefined : draft.smtpUsername?.trim();
+    const smtpPassword = draft.smtpPassword?.trim();
+    return {
+      ...base,
+      ...(smtpHost && { smtpHost }),
+      ...(smtpPort && { smtpPort }),
+      ...(smtpTlsMode && { smtpTlsMode }),
+      ...(smtpFrom && { smtpFrom }),
+      ...(smtpTo?.length && { smtpTo }),
+      ...(smtpUsername && { smtpUsername }),
+      ...(smtpPassword && { smtpPassword }),
+      ...(draft.clearSmtpPassword && { clearSmtpPassword: true }),
+    };
+  }
+  const signed = kind !== "wecom";
+  const url = draft.url?.trim();
+  return {
+    ...base,
     ...(draft.enabled && url && { url }),
     ...(draft.enabled && signed && draft.signingSecret && { signingSecret: draft.signingSecret }),
     ...(draft.enabled && signed && draft.clearSigningSecret && { clearSigningSecret: true }),

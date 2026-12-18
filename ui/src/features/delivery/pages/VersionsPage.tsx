@@ -8,6 +8,7 @@ import { usePermissions } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { formatNumber } from "@/lib/format";
 import { useListState } from "@/lib/list";
+import { labelOf } from "@/lib/status";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
 import { deliveryKeys, importPlatformVersion, useEnvVersions, type ProductVersionListItem } from "../api";
@@ -96,7 +97,7 @@ function VersionList({ env, isAdmin, canBind }: { env: string; isAdmin: boolean;
       key: "scope",
       title: V.cols.scope,
       width: 104,
-      render: (_, r) => <Tag>{V.scope[r.scope] ?? r.scope}</Tag>,
+      render: (_, r) => <Tag>{labelOf(V.scope, r.scope, "delivery.versionScope")}</Tag>,
     },
     { key: "by", title: V.cols.creator, width: 120, defaultHidden: true, render: (_, r) => <Person name={r.createdBy} /> },
     { key: "at", title: V.cols.createdAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },

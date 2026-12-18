@@ -65,6 +65,7 @@ func (a ScriptRegistryAPI) RegisterRoutes(m *http.ServeMux) {
 		httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, spec, h)
 	}
 	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{project}/ops/scripts", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", Summary: "查询脚本仓库列表"}, a.listOpsScripts)
+	scriptread.RegisterCandidates(reg, a.ProjectAuth, a.OpenEnvScope)
 	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts", Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", Summary: "新建并登记脚本", Request: OpsScriptMutationRequest{}}, a.createOpsScript)
 	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{project}/ops/scripts/{scriptId}", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", Summary: "查询脚本详情"}, a.getOpsScript)
 	scriptread.RegisterNodeStatus(reg, a.ProjectAuth, a.OpenEnvScope)

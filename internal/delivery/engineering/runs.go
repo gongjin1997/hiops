@@ -255,15 +255,25 @@ func (s *Service) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in enginee
 	}
 	stop := map[string]bool{}
 	for _, id := range in.stops {
-		stop[strings.TrimSpace(id)] = true
+		if id = strings.TrimSpace(id); id != "" {
+			stop[id] = true
+		}
 	}
+	// Repeated or blank service ids are dropped (keeping the first order) rather than
+	// rejecting the whole submission: listing a service twice means running it once.
 	seen := map[string]bool{}
+	services := make([]string, 0, len(in.services))
 	for _, id := range in.services {
-		if id == "" || seen[id] {
-			return "", iam.PolicyError("服务编号无效或重复")
+		if id = strings.TrimSpace(id); id == "" || seen[id] {
+			continue
 		}
 		seen[id] = true
+		services = append(services, id)
 	}
+	if len(services) == 0 {
+		return "", iam.PolicyError("工程和服务不能为空")
+	}
+	in.services = services
 	for id := range stop {
 		if !seen[id] {
 			return "", iam.PolicyError("暂停点不属于本次任务")
@@ -526,6 +536,12 @@ func (s *Service) manageEngineeringRun(w http.ResponseWriter, r *http.Request) {
 	}
 	var run, stage string
 	err = tx.QueryRowContext(r.Context(), "SELECT id,stage FROM delivery_engineering_runs WHERE project=$1 AND task_key=$2 AND ended IS NULL FOR UPDATE", project, Key(kind, project, id)).Scan(&run, &stage)
+	if errors.Is(err, sql.ErrNoRows) && !single && !skip {
+		// No batch is running for this project, so it is already stopped: cancelling it again
+		// (a repeated click, or a batch that finished meanwhile) succeeds instead of erroring.
+		engineeringResult(w, r, nil, nil)
+		return
+	}
 	if errors.Is(err, sql.ErrNoRows) && single && !skip {
 		var status string
 		err = tx.QueryRowContext(r.Context(), "SELECT status,coalesce(nullif(stage,''),'deploy') FROM delivery_service_logs WHERE project_id=$1 AND id=$2 FOR UPDATE", project, id).Scan(&status, &stage)

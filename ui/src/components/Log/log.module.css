@@ -29,3 +29,8 @@
 .cur mark { outline: 1px solid var(--hi-color-warning-icon); }
 .end { padding: var(--hi-space-8) var(--hi-space-16) 0 64px; color: var(--hi-color-text-tertiary); font-family: var(--hi-font-family); font-size: var(--hi-font-size-sm); }
 .empty { padding: var(--hi-space-24); color: var(--hi-color-text-tertiary); font-family: var(--hi-font-family); }
+
+/* 整页滚动（手机或矮屏，3.6）：填满模式没有可填的高度，改成固定高度，在框里滚动 */
+@media (max-height: 599px), (max-width: 767px) {
+  .box:not(.bordered):not(.full) { flex: none; height: min(70vh, 560px); }
+}

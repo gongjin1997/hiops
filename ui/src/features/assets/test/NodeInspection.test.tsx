@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import { createMemoryRouter, RouterProvider } from "react-router";
@@ -75,6 +75,11 @@ it("只显式发起一次，零条不能当全部在线，未返回主控不能�
   fireEvent.click(trigger);
   await screen.findByText(L.emptyNodes);
   expect(screen.getByText(L.emptyMasters)).toBeTruthy();
+  const nodesRegion = screen.getByRole("region", { name: I.nodesTitle });
+  const mastersRegion = screen.getByRole("region", { name: I.mastersTitle });
+  expect(within(nodesRegion).getByText(I.nodesTitle)).toBeTruthy();
+  expect(within(mastersRegion).getByText(I.mastersTitle)).toBeTruthy();
+  expect(mastersRegion.querySelector(".ant-card-head-title")?.textContent).toContain(I.mastersTitle);
   expect(screen.queryByText(I.allGood)).toBeNull();
   expect(screen.queryByText(I.noMasters)).toBeNull();
   expect(screen.queryByText(L.export)).toBeNull();
@@ -89,7 +94,9 @@ it("本次没有异常与没有节点分开，主控、归属和文件不混入�
   fireEvent.click(screen.getByRole("switch", { name: I.onlyBad }));
   await screen.findByText(L.noProblems);
   expect(screen.queryByText(L.emptyNodes)).toBeNull();
-  expect(screen.getByText(master.endpoint)).toBeTruthy();
+  const mastersRegion = screen.getByRole("region", { name: I.mastersTitle });
+  expect(mastersRegion.querySelector(".ant-card-head-title")?.textContent).toContain(I.mastersTitle);
+  expect(within(mastersRegion).getByText(master.endpoint)).toBeTruthy();
   expect(screen.getByText(L.notProbed)).toBeTruthy();
   expect(screen.getByText(L.notVerified)).toBeTruthy();
   expect(screen.queryByText(L.masterLimit)).toBeNull();

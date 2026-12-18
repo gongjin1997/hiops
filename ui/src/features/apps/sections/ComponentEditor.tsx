@@ -3,6 +3,7 @@ import { hostError } from "../hostOperations/errors";
 import { useEffect, useRef, useState } from "react";
 import { Button, Col, Flex, Input, Row, Skeleton, Switch, Typography } from "antd";
 import { msg } from "@/i18n";
+import { formatActorName } from "@/lib/format";
 import { errorText, useAction } from "@/lib/query/action";
 import { isApiError, type FieldError } from "@/lib/request/errors";
 import { remainingIssues } from "../stepInputs";
@@ -31,7 +32,7 @@ export function ComponentDetails({ env, id, close }: { env: string; id: string; 
             { label: C.state, value: [C.revision(item.revision), item.disabled ? T.disabled : T.enabled].join(T.titleSep) },
             { label: C.category, value: item.category || T.empty },
             { label: C.cols.steps, value: item.stepCount },
-            { label: C.updatedBy, value: <Person name={item.updatedBy} /> },
+            { label: C.updatedBy, value: <Person name={formatActorName(item.updatedBy)} /> },
             { label: C.cols.updatedAt, value: <Time value={item.updatedAt} /> },
             { label: C.description, value: item.description || T.empty, span: "all" },
           ]} />

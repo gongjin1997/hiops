@@ -12,14 +12,15 @@ func TestNotificationManagementPostgres(t *testing.T) {
 	f.status("unconfigured")
 	var list notification.ChannelList
 	f.call("GET", channels, admin, "", nil, 200, &list)
-	if list.Total != 0 || list.Items == nil || strings.Join(list.Capabilities.Kinds, ",") != "webhook,wecom,dingtalk,feishu" || strings.Join(list.Capabilities.Purposes, ",") != "alert,task" {
+	if list.Total != 0 || list.Items == nil || strings.Join(list.Capabilities.Kinds, ",") != "webhook,wecom,dingtalk,feishu,smtp" || strings.Join(list.Capabilities.Purposes, ",") != "alert,task" {
 		t.Fatal("capabilities or empty collection")
 	}
 	f.call("GET", channels, "", "", nil, 401, nil)
 	f.call("GET", channels, "readuser", "", nil, 403, nil)
 	f.call("POST", channels, "operator", "forbidden", object{}, 403, nil)
 	f.call("POST", channels, admin, "", object{}, 400, nil)
-	f.call("POST", channels, admin, "smtp", object{"name": "mail", "kind": "smtp"}, 422, nil)
+	f.call("POST", channels, admin, "unsupported-kind", object{"name": "sms", "kind": "sms"}, 422, nil)
+	f.call("POST", channels, admin, "smtp-incomplete", object{"name": "mail", "kind": "smtp", "enabled": true, "purposes": []string{"alert"}}, 422, nil)
 	f.call("POST", channels, admin, "inactive", object{"name": "inactive", "kind": "webhook"}, 201, nil)
 	f.status("unconfigured")
 	c := f.create("  Channel A  ", "task", "alert", "alert")

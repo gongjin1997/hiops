@@ -1,16 +1,17 @@
 // 数据表格（DESIGN.md 5.6）：工具栏、表格、表脚（合计与分页）、批量操作和四种状态。业务页面只给列、数据和工具栏。
 // 列表页的表格独占一张填满的卡片；表格区在卡片里滚动，表头吸顶，表脚贴着卡片底边。
 // 写了 id 的表格在工具栏右侧有“行高”和“列设置”，偏好按 id 存在本机。
-import { useEffect, useMemo, useRef, useState, type Key, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type Key, type ReactNode } from "react";
 import { Button, Flex, Pagination, Table, Typography, type TableProps } from "antd";
 import type { ColumnType, SorterResult } from "antd/es/table/interface";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { msg } from "@/i18n";
 import { formatNumber } from "@/lib/format";
 import { useElementSize } from "@/lib/compat/useElementWidth";
+import { useFlowLayout, usePhone } from "@/lib/compat/useMedia";
 import { isApiError } from "@/lib/request/errors";
 import { EmptyState, ErrorState, ForbiddenState, NoMatchState } from "../feedback/States";
-import { Panel, type PanelProps } from "../layout/Panel";
+import { Panel, PanelHeightContext, type PanelProps } from "../layout/Panel";
 import { Toolbar, type BatchAction, type ToolbarBatch, type ToolbarProps } from "../toolbar/Toolbar";
 import { isActionColumn, resolveColumns, totalWidth, type Column } from "./columns";
 import { useTablePrefs, type Density } from "./prefs";
@@ -113,8 +114,13 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   const resolved = useMemo(() => resolveColumns(columns, prefs), [columns, prefs]);
   const wrapRef = useRef<HTMLDivElement>(null);
   const { height: wrapH } = useElementSize(wrapRef);
-
+  // 手机上一屏只有 360 左右宽：首列和操作列再钉住，中间的列就没地方了。手机上不钉列，整表一起横向滚动（3.6）
+  const phone = usePhone();
+  const parentHeight = useContext(PanelHeightContext);
+  const autoHeight = variant === "panel" ? panel?.height === "auto" : variant === "bare" && parentHeight === "auto";
   const inset = variant === "inset";
+  // 卡片按内容高度或内嵌表格时（视口矮、手机、外层/自身 Panel 为 height="auto" 或 variant="inset"），表格区没有固定高度：不按 wrapH 反向撑高空态，避免 ResizeObserver 反馈循环
+  const flow = useFlowLayout() || autoHeight || inset;
   const firstLoad = query.isLoading && !data;
   const showSkeleton = useDelayed(firstLoad);
   const rows = data ?? [];
@@ -134,7 +140,8 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
         // 单行显示，放不下用省略号；操作列不省略
         if (col.ellipsis === undefined && !isActionColumn(c)) col.ellipsis = true;
         // 列多到放不下时整表横向滚动：首列（对象名称）钉在左边，操作列钉在右边
-        if (col.fixed === undefined) {
+        if (phone) col.fixed = undefined;
+        else if (col.fixed === undefined) {
           if (isActionColumn(c)) col.fixed = "right";
           else if (i === 0) col.fixed = "left";
         }
@@ -147,7 +154,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
         if (showSkeleton && firstLoad) col.render = () => <span className={s.skeleton} style={{ width: `${40 + ((c.key.length * 13) % 45)}%` }} />;
         return col;
       }),
-    [visible, sort, onSortChange, showSkeleton, firstLoad, edge, selectable, expandable],
+    [visible, sort, onSortChange, showSkeleton, firstLoad, edge, selectable, expandable, phone],
   );
   const scrollX = totalWidth(antColumns, (selectable ? 48 : 0) + (expandable ? 48 : 0));
 
@@ -160,7 +167,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   } else if (!firstLoad && rows.length === 0) {
     emptyNode = noMatch ? <NoMatchState title={noMatch.title} onClear={noMatch.onClear} /> : <EmptyState {...empty} />;
   }
-  const emptyMin = Math.max(160, wrapH - HEADER_HEIGHT);
+  const emptyMin = flow ? 160 : Math.max(160, wrapH - HEADER_HEIGHT);
 
   const onChange: TableProps<T>["onChange"] = (_p, _f, sorter) => {
     if (!onSortChange) return;
@@ -179,11 +186,11 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
       rowKey={(r) => (firstLoad ? String((r as unknown as { __sk: number }).__sk) : rowKey(r))}
       pagination={false}
       size={SIZE[density]}
-      sticky={inset ? undefined : { getContainer: () => wrapRef.current ?? window }}
+      sticky={inset || phone || autoHeight ? undefined : { getContainer: () => wrapRef.current ?? window }}
       tableLayout="fixed"
       scroll={{ x: scrollX }}
       onChange={onChange}
-      expandable={expandable && firstFixed && expandable.fixed === undefined ? { ...expandable, fixed: "left" } : expandable}
+      expandable={expandable && firstFixed && !phone && expandable.fixed === undefined ? { ...expandable, fixed: "left" } : expandable}
       rowClassName={rowClassName}
       onRow={onRow}
       locale={{ emptyText: firstLoad ? (showSkeleton ? null : <div style={{ minHeight: emptyMin }} />) : <div className={s.empty} style={{ minHeight: emptyMin }}>{emptyNode}</div> }}
@@ -193,7 +200,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
               selectedRowKeys: selected,
               onChange: (keys) => selection.onChange(keys),
               columnWidth: 48,
-              fixed: firstFixed,
+              fixed: firstFixed && !phone,
               getCheckboxProps: selection.disabled ? (r) => ({ disabled: selection.disabled?.(r) }) : undefined,
             }
           : undefined
@@ -258,9 +265,10 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
               current={page}
               pageSize={pageSize}
               total={total ?? rows.length}
-              showSizeChanger
+              showSizeChanger={!phone}
               pageSizeOptions={[10, 20, 50, 100]}
-              showQuickJumper={pageCount > 20}
+              showQuickJumper={!phone && pageCount > 20}
+              simple={phone}
               onChange={(p, ps) => {
                 onPageChange(ps !== pageSize ? 1 : p, ps);
                 wrapRef.current?.scrollTo({ top: 0 });
@@ -273,7 +281,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   );
 
   const frame = (
-    <div className={cx(s.frame, inset ? s.inset : s.fill)}>
+    <div className={cx(s.frame, inset ? s.inset : !autoHeight && s.fill)}>
       {head}
       {notice && <div className={s.notice}>{notice}</div>}
       <div ref={wrapRef} className={cx(s.wrap, inset ? "hi-table-inset" : "hi-table-card")}>

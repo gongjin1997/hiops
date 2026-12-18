@@ -25,6 +25,7 @@ import (
 	"hiops/internal/deploy/hostaction"
 	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/environment"
+	execpkg "hiops/internal/exec"
 	"hiops/internal/execution"
 	"hiops/internal/execution/hoststep"
 	"hiops/internal/ops"
@@ -392,6 +393,44 @@ func (d *kernelPQDialer) DialTimeout(network, address string, timeout time.Durat
 	return outbound.DialContext(nil, outbound.Purpose{Name: "kernel-sql"}, timeout)(ctx, network, address)
 }
 
+type kernelAgentTarget struct {
+	nodeID    string
+	nodeEnv   string
+	nodeName  string
+	nodeAddr  string
+	tokenHash string
+}
+
+// resolveKernelAgentTargetTx enforces unified host-channel resolution (Go Agent only,
+// fail-closed on Salt-only hosts, retired CMDB/inventory/node assets, or duplicate nodes).
+func resolveKernelAgentTargetTx(ctx context.Context, tx *sql.Tx, envID, host string) (kernelAgentTarget, error) {
+	resolved, err := execpkg.ResolveHostChannelsTx(ctx, tx, envID, []execpkg.Target{{HostName: host, Environment: envID}}, false)
+	if err != nil {
+		if errors.Is(err, execpkg.ErrHostRetired) {
+			return kernelAgentTarget{}, fmt.Errorf("目标主机 %s 已停用或退役，拒绝执行", host)
+		}
+		if errors.Is(err, execpkg.ErrHostUnregistered) {
+			return kernelAgentTarget{}, fmt.Errorf("目标主机 %s 未唯一登记可用的 Go Agent，拒绝执行", host)
+		}
+		return kernelAgentTarget{}, errors.New("核验目标主机执行通道失败")
+	}
+	if len(resolved) != 1 || resolved[0].Channel != execpkg.ChannelAgent || resolved[0].NodeID == "" || resolved[0].CredentialHash == "" {
+		return kernelAgentTarget{}, fmt.Errorf("目标主机 %s 未唯一登记可用的 Go Agent，拒绝执行", host)
+	}
+	t := kernelAgentTarget{
+		nodeID:    resolved[0].NodeID,
+		nodeEnv:   resolved[0].NodeEnvironment,
+		nodeName:  resolved[0].HostName,
+		tokenHash: resolved[0].CredentialHash,
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce(address,'') FROM node_agents
+WHERE project_id=$1 AND id=$2 AND name=$3 AND disabled_at IS NULL AND retired_at IS NULL`,
+		envID, t.nodeID, t.nodeName).Scan(&t.nodeAddr); err != nil {
+		return kernelAgentTarget{}, fmt.Errorf("目标主机 %s 未唯一登记可用的 Go Agent，拒绝执行", host)
+	}
+	return t, nil
+}
+
 func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {
 	var in struct {
 		ServiceName     string            `json:"serviceName"`
@@ -429,17 +468,22 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 		}
 	}
 
-	// Look up live Go Agent identity in control plane node_agents.
-	var nodeID, nodeEnv, nodeName, nodeAddr, tokenHash string
-	var disabledAt, retiredAt sql.NullTime
-	if err := s.DB.QueryRowContext(ctx, `SELECT id, environment, name, coalesce(address,''), token_hash, disabled_at, retired_at
-FROM node_agents WHERE project_id=$1 AND name=$2 ORDER BY id LIMIT 1`, req.EnvID, host).Scan(
-		&nodeID, &nodeEnv, &nodeName, &nodeAddr, &tokenHash, &disabledAt, &retiredAt,
-	); err != nil {
-		return execution.DispatchResult{}, fmt.Errorf("目标主机 %s 未在环境 %s 注册 Go Agent: %w", host, req.EnvID, err)
+	flatParams := map[string]string{}
+	if strings.TrimSpace(in.ParamSnapshotID) != "" {
+		credKey := s.options.Delivery.CredentialKey
+		if credKey == "" && s.siteSvc != nil {
+			credKey = s.siteSvc.CredentialKey
+		}
+		snap, serr := workflow.LoadParamSnapshotByID(ctx, s.DB, credKey, in.ParamSnapshotID)
+		if serr != nil {
+			return execution.DispatchResult{}, fmt.Errorf("加载脚本参数快照失败: %w", serr)
+		}
+		flatParams = workflow.FlattenSnapshotParams(snap.Plain, in.ServiceName)
 	}
-	if disabledAt.Valid || retiredAt.Valid {
-		return execution.DispatchResult{}, fmt.Errorf("目标主机 %s 已停用或退役", host)
+	for k, v := range in.Params {
+		if _, exists := flatParams[k]; !exists {
+			flatParams[k] = v
+		}
 	}
 
 	target, err := s.OpenEnvironment(ctx, req.EnvID)
@@ -448,14 +492,37 @@ FROM node_agents WHERE project_id=$1 AND name=$2 ORDER BY id LIMIT 1`, req.EnvID
 	}
 	appID := target.LegacyAppID()
 
-	// Verify script is registered in ops_scripts (latest revision wins) and read its registered param_rules (B01/Z5).
-	var execUser, scriptType string
+	tx, err := target.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return execution.DispatchResult{}, err
+	}
+	defer tx.Rollback()
+
+	agentTarget, err := resolveKernelAgentTargetTx(ctx, tx, req.EnvID, host)
+	if err != nil {
+		return execution.DispatchResult{}, err
+	}
+	nodeID, nodeEnv, nodeName, nodeAddr, tokenHash := agentTarget.nodeID, agentTarget.nodeEnv, agentTarget.nodeName, agentTarget.nodeAddr, agentTarget.tokenHash
+
+	// Verify script is registered in ops_scripts (latest revision wins), matches digest,
+	// satisfies environment script risk rules, and read its registered param_rules (B01/Z5/W05).
+	var execUser, scriptType, scriptContent string
 	var rawParamRules []byte
-	if err := target.DB.QueryRowContext(ctx, `SELECT coalesce(execute_user,''), coalesce(type,'shell'), coalesce(param_rules,'{}'::jsonb)
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce(execute_user,''), coalesce(type,'shell'), coalesce(content,''), coalesce(param_rules,'{}'::jsonb)
 FROM ops_scripts WHERE appid=$1 AND lower(sha256)=$2 AND script_status='approved'
 ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`,
-		appID, digest).Scan(&execUser, &scriptType, &rawParamRules); err != nil {
+		appID, digest).Scan(&execUser, &scriptType, &scriptContent, &rawParamRules); err != nil {
 		return execution.DispatchResult{}, fmt.Errorf("脚本 %s（摘要 %s）在当前环境尚未登记，拒绝下发", in.ScriptName, digest[:min(12, len(digest))])
+	}
+	if strings.TrimSpace(scriptContent) == "" || agentproto.ScriptContentDigest(scriptContent) != digest {
+		return execution.DispatchResult{}, fmt.Errorf("脚本 %s（摘要 %s）内容与已登记摘要不一致，拒绝下发", in.ScriptName, digest[:min(12, len(digest))])
+	}
+	riskRules, err := execpkg.ReadScriptRules(ctx, tx)
+	if err != nil {
+		return execution.DispatchResult{}, errors.New("核验当前环境脚本风险规则失败，拒绝下发")
+	}
+	if _, err := riskRules.Check(&scriptContent); err != nil {
+		return execution.DispatchResult{}, err
 	}
 	if strings.TrimSpace(execUser) == "" {
 		execUser = strings.TrimSpace(in.ExecuteUser)
@@ -474,23 +541,6 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`,
 	paramRules := map[string]string{}
 	if len(rawParamRules) > 0 {
 		_ = json.Unmarshal(rawParamRules, &paramRules)
-	}
-	flatParams := map[string]string{}
-	if strings.TrimSpace(in.ParamSnapshotID) != "" {
-		credKey := s.options.Delivery.CredentialKey
-		if credKey == "" && s.siteSvc != nil {
-			credKey = s.siteSvc.CredentialKey
-		}
-		snap, serr := workflow.LoadParamSnapshotByID(ctx, s.DB, credKey, in.ParamSnapshotID)
-		if serr != nil {
-			return execution.DispatchResult{}, fmt.Errorf("加载脚本参数快照失败: %w", serr)
-		}
-		flatParams = workflow.FlattenSnapshotParams(snap.Plain, in.ServiceName)
-	}
-	for k, v := range in.Params {
-		if _, exists := flatParams[k]; !exists {
-			flatParams[k] = v
-		}
 	}
 	normAction := strings.ToLower(strings.TrimSpace(in.Action))
 	switch normAction {
@@ -533,12 +583,6 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`,
 	paramsJSON, _ := json.Marshal(work)
 	fpSum := sha256.Sum256([]byte("kernel:" + req.RunID + ":" + req.StepID + ":" + host + ":" + req.IdempotencyKey))
 	fp := hex.EncodeToString(fpSum[:])
-
-	tx, err := target.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return execution.DispatchResult{}, err
-	}
-	defer tx.Rollback()
 
 	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
  VALUES($1,$2,$3,'runscript','running',$4,$5,1,$6,'execution-kernel','execution-kernel',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
@@ -612,13 +656,6 @@ func (s *Server) dispatchKernelSendFile(ctx context.Context, req execution.Dispa
 	if host == "" || strings.TrimSpace(in.Path) == "" {
 		return execution.DispatchResult{}, errors.New("sendFile 步骤缺少目标主机或目标路径")
 	}
-	var nodeID, nodeEnv, nodeName, nodeAddr, tokenHash string
-	if err := s.DB.QueryRowContext(ctx, `SELECT id, environment, name, coalesce(address,''), token_hash
-FROM node_agents WHERE project_id=$1 AND name=$2 AND disabled_at IS NULL AND retired_at IS NULL ORDER BY id LIMIT 1`, req.EnvID, host).Scan(
-		&nodeID, &nodeEnv, &nodeName, &nodeAddr, &tokenHash,
-	); err != nil {
-		return execution.DispatchResult{}, fmt.Errorf("目标主机 %s 未在线注册: %w", host, err)
-	}
 	target, err := s.OpenEnvironment(ctx, req.EnvID)
 	if err != nil {
 		return execution.DispatchResult{}, err
@@ -644,13 +681,18 @@ FROM node_agents WHERE project_id=$1 AND name=$2 AND disabled_at IS NULL AND ret
 	paramsJSON, _ := json.Marshal(work)
 	jobID, taskID, targetID := store.UID(), store.UID(), store.UID()
 	fpSum := sha256.Sum256([]byte("sendfile:" + req.RunID + ":" + req.StepID + ":" + host + ":" + in.Path))
-	fp, publicContent, message := fileDispatchProjection(req.StepKey, hex.EncodeToString(fpSum[:]), nodeName, in.Path, paramsJSON)
 
 	tx, err := target.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
 	defer tx.Rollback()
+	agentTarget, err := resolveKernelAgentTargetTx(ctx, tx, req.EnvID, host)
+	if err != nil {
+		return execution.DispatchResult{}, err
+	}
+	nodeID, nodeEnv, nodeName, nodeAddr, tokenHash := agentTarget.nodeID, agentTarget.nodeEnv, agentTarget.nodeName, agentTarget.nodeAddr, agentTarget.tokenHash
+	fp, publicContent, message := fileDispatchProjection(req.StepKey, hex.EncodeToString(fpSum[:]), nodeName, in.Path, paramsJSON)
 	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
  VALUES($1,$2,$3,'sendfile','running',$4,$5,1,$6,'execution-kernel','execution-kernel',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
 		jobID, "kernel:sendfile", target.LegacyAppID(), publicContent, timeout, req.RunID); err != nil {
@@ -724,13 +766,6 @@ FROM delivery_version_artifacts WHERE version_id=$1 AND artifact_id=$2 LIMIT 1`,
 		return execution.DispatchResult{}, fmt.Errorf("制品 %s 存储文件不可访问: %w", in.ArtifactID, err)
 	}
 
-	var nodeID, nodeEnv, nodeName, nodeAddr, tokenHash string
-	if err := s.DB.QueryRowContext(ctx, `SELECT id, environment, name, coalesce(address,''), token_hash
-FROM node_agents WHERE project_id=$1 AND name=$2 AND disabled_at IS NULL AND retired_at IS NULL ORDER BY id LIMIT 1`, req.EnvID, host).Scan(
-		&nodeID, &nodeEnv, &nodeName, &nodeAddr, &tokenHash,
-	); err != nil {
-		return execution.DispatchResult{}, fmt.Errorf("目标主机 %s 未在线注册: %w", host, err)
-	}
 	target, err := s.OpenEnvironment(ctx, req.EnvID)
 	if err != nil {
 		return execution.DispatchResult{}, err
@@ -771,6 +806,11 @@ FROM node_agents WHERE project_id=$1 AND name=$2 AND disabled_at IS NULL AND ret
 		return execution.DispatchResult{}, err
 	}
 	defer tx.Rollback()
+	agentTarget, err := resolveKernelAgentTargetTx(ctx, tx, req.EnvID, host)
+	if err != nil {
+		return execution.DispatchResult{}, err
+	}
+	nodeID, nodeEnv, nodeName, nodeAddr, tokenHash := agentTarget.nodeID, agentTarget.nodeEnv, agentTarget.nodeName, agentTarget.nodeAddr, agentTarget.tokenHash
 	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
  VALUES($1,$2,$3,'sendfile','running',$4,$5,1,$6,'execution-kernel','execution-kernel',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
 		jobID, "kernel:sendArtifact:"+filename, target.LegacyAppID(), string(paramsJSON), timeout, req.RunID); err != nil {
@@ -1154,13 +1194,6 @@ func (s *Server) dispatchKernelNodeServiceCheck(
 	if host == "" {
 		return execution.DispatchResult{}, errors.New("节点侧检查缺少目标主机")
 	}
-	var nodeID, nodeEnv, nodeName, nodeAddr, tokenHash string
-	if err := s.DB.QueryRowContext(ctx, `SELECT id, environment, name, coalesce(address,''), token_hash
-FROM node_agents WHERE project_id=$1 AND name=$2 AND disabled_at IS NULL AND retired_at IS NULL ORDER BY id LIMIT 1`, envID, host).Scan(
-		&nodeID, &nodeEnv, &nodeName, &nodeAddr, &tokenHash,
-	); err != nil {
-		return execution.DispatchResult{Done: true, Status: execution.StatusFailed, Message: fmt.Sprintf("目标节点 %s 未在线注册，无法下发节点侧检查", host)}, nil
-	}
 	envTarget, err := s.OpenEnvironment(ctx, envID)
 	if err != nil {
 		return execution.DispatchResult{}, err
@@ -1291,6 +1324,11 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, envTarget.
 		return execution.DispatchResult{}, err
 	}
 	defer tx.Rollback()
+	agentTarget, err := resolveKernelAgentTargetTx(ctx, tx, envID, host)
+	if err != nil {
+		return execution.DispatchResult{Done: true, Status: execution.StatusFailed, Message: err.Error()}, nil
+	}
+	nodeID, nodeEnv, nodeName, nodeAddr, tokenHash := agentTarget.nodeID, agentTarget.nodeEnv, agentTarget.nodeName, agentTarget.nodeAddr, agentTarget.tokenHash
 	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
  VALUES($1,$2,$3,'runscript','running',$4,$5,1,$6,'execution-kernel','execution-kernel',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
 		jobID, "kernel:serviceCheck:"+spec.Name, envTarget.LegacyAppID(), string(paramsJSON), opTimeout, req.RunID); err != nil {

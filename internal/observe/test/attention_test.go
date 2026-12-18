@@ -165,9 +165,8 @@ func TestOverviewAttentionPostgres(t *testing.T) {
 	pending := attentionPage(t, h, env, "", 0, 1)
 	x := pending.Items[0]
 	action := path + "/delivery/projects/" + x.ProjectID + "/actions/confirm-removed"
-	h.API("POST", action, map[string]string{"planItemId": x.PlanItemID, "reason": ""}, 422, nil)
-	attentionPage(t, h, env, "", 0, 1)
-	h.API("POST", action, map[string]string{"planItemId": x.PlanItemID, "reason": "样例主机已下线"}, 200, nil)
+	// The reason is optional: confirming without one still resolves the item.
+	h.API("POST", action, map[string]string{"planItemId": x.PlanItemID, "reason": ""}, 200, nil)
 	attentionPage(t, h, env, "", 0, 0)
 	attentionPage(t, h, "main", "", 1, 1)
 	t.Log("two distinct revisions, repeated proposal once, one manual-only item with no run. Detail resolution, adoption, ignore and confirmation 3 -> 2 -> 1 -> 0. Other environment remains 2")

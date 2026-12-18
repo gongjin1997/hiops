@@ -84,13 +84,15 @@ it("按需读取，两成员同一次只提交一次，刷新以后仍按 GET �
   await click(L.refresh);await waitFor(()=>expect(reads()).toBe(3));await screen.findByText(L.passed);expect(posts).toHaveLength(1);
 });
 it("普通部署执行权不能执行运维检查或命令",async()=>{
-  const {posts}=mount({permissions:["deploy.stack:read","deploy.stack:execute"],get:()=>json({...start,members:members.slice(0,1),
+  const {posts}=mount({permissions:["deploy.stack:read","deploy.stack:execute"],get:()=>json({...start,
+    commandBinding:"b".repeat(64),commandTargets:members.map(m=>({...m,channel:"agent"})),
     commands:[{id:"one",commandName:"sample",scriptStatus:"approved"}],commandExecutionAvailable:true})});
   await enter();const btn=await screen.findByRole<HTMLButtonElement>("button",{name:D.opsRunCmd("sample")});
   expect(btn.disabled).toBe(true);expect(screen.queryByText(D.opsCheckNow)).toBeNull();expect(posts).toEqual([]);
 });
 it("仅有命令时仍可返回原版运维页签，历史版本只读",async()=>{
-  const {router,calls}=mount({get:()=>json({...start,members:members.slice(0,1),statusChecks:[],
+  const {router,calls}=mount({get:()=>json({...start,statusChecks:[],
+    commandBinding:"b".repeat(64),commandTargets:members.map(m=>({...m,channel:"agent"})),
     commands:[{id:"one",commandName:"sample",scriptStatus:"approved"}],commandExecutionAvailable:true})});
   await enter();await screen.findByText(L.empty);
   expect(screen.queryByText(D.opsCheckNow)).toBeNull();expect(screen.getByText(D.opsRunCmd("sample"))).toBeTruthy();
@@ -176,4 +178,18 @@ it("已有运行组的堆栈不出现应用运维页签",async()=>{
   const {reads}=mount({stack:{...record,runGroupId:"group"}});
   await screen.findByRole("tab",{name:D.tabs.execution});
   expect(screen.queryByRole("tab",{name:D.tabs.ops})).toBeNull();expect(reads()).toBe(0);
+});
+it("状态检查表在窄栏收敛为四列单行，保留主机成员、检查项类型与完整检查时间",async()=>{
+  mount({get:()=>json(done)});
+  await enter();
+  await screen.findByText("host-1");
+  const headers=[...document.querySelectorAll("thead th")].map(th=>th.textContent?.trim());
+  expect(headers).toEqual([L.hostMember,L.check,L.state,L.time]);
+  expect(screen.getByText("target-1")).toBeTruthy();
+  expect(screen.getByText("host-2")).toBeTruthy();
+  expect(screen.getByText("target-2")).toBeTruthy();
+  const tcpLabel=msg.apps.editor.ops.checkTypes.tcp;
+  expect(screen.getAllByText(tcpLabel)).toHaveLength(2);
+  // 表格单元格不使用纵排双行容器（DESIGN.md 5.6）
+  expect(document.querySelectorAll("tbody td .ant-flex-vertical")).toHaveLength(0);
 });

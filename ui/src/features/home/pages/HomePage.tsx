@@ -11,35 +11,17 @@ import { AttentionCard, AttentionTile, useAttention } from "../AttentionCard";
 import { useMe, usePermissions, useNavigation } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { formatNumber } from "@/lib/format";
+import { useMedia } from "@/lib/compat/useMedia";
 import { enc } from "@/lib/request/client";
-import type { Tone } from "@/lib/status";
 import { inProgress, useProjectIndex } from "@/lib/overview/projects";
 import { summarize, useHealth, labels, PendingHealth } from "@/lib/overview/health";
 import { useHomeHosts, type HomeProject } from "../api";
 import L from "@/lib/overview/summary.json";
 import { dayLink, executionTrend, failedTile, useExecutionOverview } from "@/lib/executions/overview";
 import s from "../home.module.css";
-import { type Column, DataTable, EmptyState, ErrorState, ForbiddenState, Hint, NameLink, PageLoading, Panel, PanelColumn, PanelRow, RefreshButton, StageBar, StatRow, StatTile, StatusDot, Time, Trend } from "@/foundation";
+import { type Column, DataTable, EmptyState, ErrorState, ForbiddenState, Hint, NameLink, PageLoading, Panel, PanelColumn, PanelRow, RefreshButton, StageBar, StatRow, StatTile, Status, Time, TIME_WIDTH, Trend } from "@/foundation";
 
 const H = msg.home;
-
-const projectTone = (st: string): Tone => {
-  switch (st) {
-    case "accepted":
-      return "success";
-    case "verify_failed":
-    case "failed":
-      return "error";
-    case "stopped":
-    case "pending_acceptance":
-      return "warning";
-    case "running":
-    case "verifying":
-      return "processing";
-    default:
-      return "neutral";
-  }
-};
 
 function projectStageDone(p: HomeProject): { done: number; failed: boolean; allOk: boolean } {
   const total = Math.max(1, p.stageCount || 4);
@@ -65,6 +47,7 @@ export function HomePage() {
 function Summary({ env, actor, scope }: { env: string; actor: string; scope: string }) {
   const navigate = useNavigate();
   const perms = usePermissions(env);
+  const narrowProjects = useMedia("(max-width: 1359px)");
   const [hiddenStates, setHiddenStates] = useState<string[]>([]);
 
   const canObserve = perms.has("observe.metric:read");
@@ -92,9 +75,11 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
     {
       key: "name",
       title: H.projects.cols.name,
+      // 1280 宽下左栏内宽约 635，收窄首列最小宽以保留五列完整与无横滚；1366 及以上交由首列弹性占满余宽
+      ...(narrowProjects ? { width: 128 } : {}),
       render: (_, r) => <NameLink to={envHref(env, `delivery/projects/${enc(r.id)}`)}>{r.name}</NameLink>,
     },
-    { key: "scenario", title: H.projects.cols.scenario, width: 96, render: (_, r) => r.scenarioLabel || r.scenario },
+    { key: "scenario", title: H.projects.cols.scenario, width: 82, render: (_, r) => r.scenarioLabel || r.scenario },
     {
       key: "stage",
       title: H.projects.cols.stage,
@@ -107,11 +92,11 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
     {
       key: "status",
       title: H.projects.cols.status,
-      width: 96,
-      render: (_, r) => <StatusDot tone={projectTone(r.status)}>{msg.delivery.status[r.status] ?? r.status}</StatusDot>,
+      width: 94,
+      render: (_, r) => <Status domain="project" value={r.status} />,
     },
-    // 总览只看“最近”：今天、昨天写相对时间，更早的写完整时间，悬停看完整时间
-    { key: "updated", title: H.projects.cols.updatedAt, width: 132, render: (_, r) => <Time value={r.updatedAt} relative /> },
+    // 总览只看“最近”：今天、昨天写相对时间，更早回退完整时间且采用底座 TIME_WIDTH 防截断，悬停看完整时间
+    { key: "updated", title: H.projects.cols.updatedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} relative /> },
   ];
 
   const toggleHexState = (st: string) =>

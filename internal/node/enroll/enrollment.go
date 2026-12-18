@@ -132,11 +132,26 @@ func sameEnrollmentIP(first, second string) bool {
 func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input nodeEnrollmentInput, cmdbApp string) (agentproto.EnrollRecord, error) {
 	input.Name, input.Address, input.Environment = strings.TrimSpace(input.Name), strings.TrimSpace(input.Address), strings.TrimSpace(input.Environment)
 	ip, validIP := enrollmentIP(input.Address)
-	if !validIP || !enrollmentHostName.MatchString(input.Name) ||
-		(input.NodeID != "" && !release.ValidReleaseText(input.NodeID, 128)) ||
-		(input.Environment != "" && !release.ValidReleaseEnvironment(input.Environment)) ||
-		(input.ReplaceCredential && input.NodeID == "") {
-		return agentproto.EnrollRecord{}, &httpx.ReleaseError{Status: 422, Message: "请提供确切的主机名、主机 IP 和有效的部署目标"}
+	var fe httpx.FieldErrors
+	if !enrollmentHostName.MatchString(input.Name) {
+		fe.Add("name", "请提供确切的主机名")
+	}
+	if !validIP {
+		fe.Add("address", "请提供有效的主机 IP 地址")
+	}
+	if (input.NodeID != "" && !release.ValidReleaseText(input.NodeID, 128)) || (input.ReplaceCredential && input.NodeID == "") {
+		fe.Add("nodeId", "请提供有效的节点编号")
+	}
+	if input.Environment != "" && !release.ValidReleaseEnvironment(input.Environment) {
+		fe.Add("environment", "请选择有效的部署目标")
+	}
+	if fe.Any() {
+		return agentproto.EnrollRecord{}, &httpx.ReleaseError{
+			Status:  http.StatusUnprocessableEntity,
+			Code:    httpx.ErrCodeValidationFailed,
+			Message: "请提供确切的主机名、主机 IP 和有效的部署目标",
+			Details: map[string]any{"fields": fe.List()},
+		}
 	}
 	if cmdbApp == "" {
 		input.Address = ip.String()
@@ -355,7 +370,13 @@ func resolveEnrollmentEnvironment(ctx context.Context, tx *sql.Tx, project, targ
  SELECT min(a.slug) FROM available a JOIN env_targets e ON (e.project_id,e.slug)=($1,a.slug)
  HAVING count(*)=1 AND NOT bool_or(e.protected OR lower(e.slug)='production')`, project).Scan(&target)
 		if errors.Is(err, sql.ErrNoRows) {
-			return "", 0, 0, &httpx.ReleaseError{Status: 422, Message: "请明确选择此主机的部署目标"}
+			const msg = "请明确选择此主机的部署目标"
+			return "", 0, 0, &httpx.ReleaseError{
+				Status:  http.StatusUnprocessableEntity,
+				Code:    httpx.ErrCodeValidationFailed,
+				Message: msg,
+				Details: map[string]any{"fields": []httpx.FieldError{{Field: "environment", Message: msg}}},
+			}
 		}
 		if err != nil {
 			return "", 0, 0, err
@@ -365,7 +386,13 @@ func resolveEnrollmentEnvironment(ctx context.Context, tx *sql.Tx, project, targ
 	err := tx.QueryRowContext(ctx, `SELECT p.environment_revision,e.revision FROM env_environments p
  JOIN env_targets e ON e.project_id=p.id AND e.slug=$2 WHERE p.id=$1 FOR SHARE OF p,e`, project, target).Scan(&projectRevision, &targetRevision)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", 0, 0, &httpx.ReleaseError{Status: 422, Message: "部署目标未登记在当前环境"}
+		const msg = "部署目标未登记在当前环境"
+		return "", 0, 0, &httpx.ReleaseError{
+			Status:  http.StatusUnprocessableEntity,
+			Code:    httpx.ErrCodeValidationFailed,
+			Message: msg,
+			Details: map[string]any{"fields": []httpx.FieldError{{Field: "environment", Message: msg}}},
+		}
 	}
 	return target, projectRevision, targetRevision, err
 }

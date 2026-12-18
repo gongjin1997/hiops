@@ -15,7 +15,6 @@ import { Workbook } from "../dictionary/Workbook";
 import { useAccess, check, type Access } from "../dictionary/access";
 import { hierarchy } from "../dictionary/model";
 import L from "../dictionary/messages.json";
-import s from "../config.module.css";
 import { BlockState, ConfirmProvider, DataTable, ErrorState, ForbiddenState, FormDrawer, FormModal, Mono, Notice, RowActions, SideList, SplitPanel, Toolbar, type Column } from "@/foundation";
 
 const D = msg.config.dictionary;
@@ -85,23 +84,28 @@ function Directory({ scope }: { scope: Access }) {
   }, { success: D.deleted, invalidate: [configKeys.dictionary(env, space)], errorToast: false });
 
   const columns = compact<Column<DictItem>>([
-    { key: "code", title: D.cols.code, render: (_, r) => countOf(r) && !branch.includes(r)
-      ? <Button type="link" onClick={() => setParam("category", r.id)}>{r.code} · {L.nested} {countOf(r)}</Button>
-      : <Mono>{r.code}</Mono> },
-    { key: "encrypted", title: L.fields.encrypted, width: 108, render: (_, r) => r.encrypted ? L.yes : L.no },
-    { key: "name", title: D.cols.name, render: (_, r) => r.name || msg.common.empty },
-    { key: "value", title: D.cols.value, render: (_, r) => (r.value ? <span className={s.preview}><Mono>{r.value}</Mono></span> : msg.common.empty) },
-    { key: "description", title: D.cols.description, render: (_, r) => r.description || msg.common.empty },
     {
-      key: "ext", title: D.cols.ext,
+      key: "code",
+      title: D.cols.code,
+      width: 148,
+      render: (_, r) => countOf(r) && !branch.includes(r)
+        ? <Button type="link" size="small" onClick={() => setParam("category", r.id)}>{r.code} · {L.nested} {countOf(r)}</Button>
+        : <Mono>{r.code}</Mono>,
+    },
+    { key: "name", title: D.cols.name, width: 160, render: (_, r) => r.name || msg.common.empty },
+    { key: "value", title: D.cols.value, width: 160, render: (_, r) => (r.value ? <Mono>{r.value}</Mono> : msg.common.empty) },
+    { key: "encrypted", title: L.fields.encrypted, width: 92, defaultHidden: true, render: (_, r) => r.encrypted ? L.yes : L.no },
+    { key: "description", title: D.cols.description, width: 160, defaultHidden: true, render: (_, r) => r.description || msg.common.empty },
+    {
+      key: "ext", title: D.cols.ext, width: 160, defaultHidden: true,
       render: (_, r) => {
         const ext = [r.extValue2, r.extValue3, r.extValue4].filter(Boolean);
         return ext.length ? <Mono>{ext.join(msg.common.listSep)}</Mono> : msg.common.empty;
       },
     },
-    { key: "order", title: D.cols.order, width: 80, render: (_, r) => r.orderNum ?? msg.common.empty },
+    { key: "order", title: D.cols.order, width: 76, defaultHidden: true, render: (_, r) => r.orderNum ?? msg.common.empty },
     canWrite && {
-      key: "ops", title: D.cols.actions, width: 143,
+      key: "ops", title: D.cols.actions, width: 128,
       render: (_, r) => (
         <RowActions
           actions={[
@@ -117,6 +121,32 @@ function Directory({ scope }: { scope: Access }) {
   ]);
 
   const risk = space === "platform" && branch.some(c => c.code === RISK_CATEGORY);
+  const toolbarProps = {
+    search: category && !list.filters.entry ? { value: list.q, onChange: list.setQ, placeholder: D.search, width: 180 } : undefined,
+    filtered: list.filtered,
+    onReset: list.reset,
+    onRefresh: () => void dict.refetch(),
+    refreshing: dict.isFetching,
+    actions: (
+      <Flex gap={8} wrap align="center">
+        <Workbook access={scope} disabled={!ready} locate={locate}
+          reload={async () => {
+            const result = await dict.refetch({ throwOnError: true });
+            return result.data?.items ?? [];
+          }} />
+        {category && canWrite && <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setItemDrawer({ parent: category.id })}>{D.createItem}</Button>}
+      </Flex>
+    ),
+  };
+  const tableNotice = parent || risk ? (
+    <Flex vertical gap={8}>
+      {parent && <Flex gap={8} wrap align="center">
+        <Button size="small" onClick={() => setParam("category", parent.id)}>{L.back}</Button>
+        <span>{L.current} · {category?.name || category?.code}</span>
+      </Flex>}
+      {risk && <Notice type="warning">{D.riskNotice}</Notice>}
+    </Flex>
+  ) : undefined;
 
   return (
     <>
@@ -161,45 +191,34 @@ function Directory({ scope }: { scope: Access }) {
           create={canWrite ? { label: D.createCategory, onClick: () => setCatModal(true) } : undefined}
         />}
       >
-        <Toolbar
-          search={category && !list.filters.entry ? { value: list.q, onChange: list.setQ, placeholder: D.search, width: 200 } : undefined}
-          filtered={list.filtered}
-          onReset={list.reset}
-          updatedAt={dict.dataUpdatedAt}
-          onRefresh={() => void dict.refetch()}
-          refreshing={dict.isFetching}
-          actions={<Flex gap={8} wrap align="center">
-            <Workbook access={scope} disabled={!ready} locate={locate}
-              reload={async () => {
-                const result = await dict.refetch({ throwOnError: true });
-                return result.data?.items ?? [];
-              }} />
-            {category && canWrite && <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setItemDrawer({ parent: category.id })}>{D.createItem}</Button>}
-          </Flex>}
-        />
-        {dict.isError ? <ErrorState error={dict.error} onRetry={() => void dict.refetch()} /> : category ? (
+        {dict.isError ? (
           <>
-            {parent && <div className={s.listHead}><Flex gap={8} wrap align="center">
-              <Button onClick={() => setParam("category", parent.id)}>{L.back}</Button>
-              {L.current} · {category.name || category.code}
-            </Flex></div>}
-            {risk && <div className={s.listHead}><Notice type="warning">{D.riskNotice}</Notice></div>}
-            <DataTable<DictItem> variant="bare"
-              columns={columns}
-              rowKey={(r) => r.id}
-              data={dict.data ? children.slice((list.page - 1) * list.pageSize, list.page * list.pageSize) : undefined}
-              query={dict}
-              total={children.length}
-              page={list.page}
-              pageSize={list.pageSize}
-              onPageChange={(p, ps) => list.setPage(p, ps)}
-              empty={{ title: D.emptyTitle, action: canWrite ? <Button type="primary" onClick={() => setItemDrawer({ parent: category.id })}>{D.createItem}</Button> : undefined }}
-              noMatch={list.filtered && { title: D.noMatch, onClear: list.reset }}
-              ariaLabel={category.name || category.code}
-            />
+            <Toolbar {...toolbarProps} />
+            <ErrorState error={dict.error} onRetry={() => void dict.refetch()} />
           </>
+        ) : category ? (
+          <DataTable<DictItem>
+            id="config.dictionary.items"
+            variant="bare"
+            toolbar={toolbarProps}
+            notice={tableNotice}
+            columns={columns}
+            rowKey={(r) => r.id}
+            data={dict.data ? children.slice((list.page - 1) * list.pageSize, list.page * list.pageSize) : undefined}
+            query={dict}
+            total={children.length}
+            page={list.page}
+            pageSize={list.pageSize}
+            onPageChange={(p, ps) => list.setPage(p, ps)}
+            empty={{ title: D.emptyTitle, action: canWrite ? <Button type="primary" onClick={() => setItemDrawer({ parent: category.id })}>{D.createItem}</Button> : undefined }}
+            noMatch={list.filtered && { title: D.noMatch, onClear: list.reset }}
+            ariaLabel={category.name || category.code}
+          />
         ) : (
-          <BlockState icon={<FolderTree size={40} strokeWidth={1.2} aria-hidden />} title={dict.isLoading ? L.reading : catId ? L.missing : D.pickCategory} />
+          <>
+            <Toolbar {...toolbarProps} />
+            <BlockState icon={<FolderTree size={40} strokeWidth={1.2} aria-hidden />} title={dict.isLoading ? L.reading : catId ? L.missing : D.pickCategory} />
+          </>
         )}
       </SplitPanel>
       {catModal && scope.write && <CategoryModal access={scope} onClose={() => setCatModal(false)} onCreated={(c) => { if (scope.current()) { setCatModal(false); setParam("category", c.id); } }} />}
@@ -219,7 +238,7 @@ function CategoryModal({ access, onClose, onCreated }: { access: Access; onClose
       check(access, undefined, true);
       return dictApi.create(env, { namespace: space, parentId: "0", parentCode: "0", type: space === "delivery" ? "text" : "", code: v.code.trim(), name: v.name.trim(), description: v.description?.trim() || undefined });
     },
-    { success: D.saved, invalidate: [configKeys.dictionary(env, space)], errorToast: false, onSuccess: onCreated },
+    { form, success: D.saved, invalidate: [configKeys.dictionary(env, space)], errorToast: false, onSuccess: onCreated },
   );
   return (
     <FormModal open title={D.formCategory} onClose={onClose} onSubmit={() => form.submit()} submitting={save.isPending} submitText={msg.config.itemForm.create}
@@ -272,7 +291,7 @@ function ItemDrawer({ access, category, item, risk, onClose }: { access: Access;
       };
       return item ? dictApi.update(env, item.id, body) : dictApi.create(env, body);
     },
-    { success: D.saved, invalidate: [configKeys.dictionary(env, space)], errorToast: false, onSuccess: onClose },
+    { form, success: D.saved, invalidate: [configKeys.dictionary(env, space)], errorToast: false, onSuccess: onClose },
   );
   return (
     <FormDrawer open title={item ? D.formEdit(item.code) : D.formItem} onClose={onClose} onSubmit={() => form.submit()} submitting={save.isPending}
@@ -298,7 +317,7 @@ function ItemDrawer({ access, category, item, risk, onClose }: { access: Access;
         </>}
         <Row gutter={[24, 16]}>
           <Col xs={24} lg={12}><Form.Item name="orderNum" label={D.orderNum}>
-            <InputNumber controls={false} min={0} max={100000} precision={0} />
+            <InputNumber controls={false} min={0} max={100000} precision={0} style={{ width: "100%" }} />
           </Form.Item></Col>
           <Col xs={24} lg={12}>{!item?.encrypted && <>
           <Form.Item name="extValue2" label={D.ext(2)}>

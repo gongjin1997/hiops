@@ -193,7 +193,10 @@ export interface StackOpsView {
   checkBinding?: string;
   checkSequence?: number;
   commandExecutionAvailable?: boolean;
+  commandBinding?: string;
   commandTarget?: {memberId:string;hostName:string;channel:string};
+  commandTargets?: {memberId:string;hostName:string;channel:string}[];
+  commandUnavailableReason?: string;
   members?: {memberId:string;hostName:string}[];
   statusCheckResults?: unknown[];
   templateId?: string;
@@ -227,6 +230,7 @@ export async function readStepTypes(env: string, app: string | undefined, signal
   if (!Array.isArray(data?.items) || !matches(data) || data.items.some(d => !d || !matches(d) ||
     typeof d.type !== "string" || !d.type.trim() || d.type !== d.type.trim() ||
     (d.displayName !== undefined && typeof d.displayName !== "string") ||
+    (d.description !== undefined && typeof d.description !== "string") ||
     (d.unavailableReason !== undefined && typeof d.unavailableReason !== "string")) ||
     new Set(data.items.map(d => d.type)).size !== data.items.length) throw new Error(V.unavailable);
   return { items: data.items };
@@ -401,7 +405,7 @@ const commandPath = (env: string, stackId: string, commandName: string) =>
   envApi(env, `/deploy/stacks/${enc(stackId)}/ops/commands/${enc(commandName)}`);
 
 export const runStackOpsCommand = (env: string, stackId: string, commandName: string,
-  body: { confirmEnvironment?: string }, signal: AbortSignal) =>
+  body: { confirmEnvironment?: string; expectedBinding?: string }, signal: AbortSignal) =>
   request<unknown>("POST", commandPath(env, stackId, commandName) + "/run",
     { body, signal, expectedStatus: 200, get skipAuthRedirect() { return signal.aborted; } });
 

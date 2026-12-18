@@ -9,7 +9,7 @@ import sys
 
 LABELS = {
     'englishWord':'未列入白名单的英文','englishMessage':'英文提示','internalCode':'内部编码',
-    'id32':'32 位编号','isoTime':'ISO 时间','permission':'权限异常','errorText':'页面报错',
+    'id32':'32 位编号','idShort':'缩略编号','isoTime':'ISO 时间','permission':'权限异常','errorText':'页面报错',
     'development':'开发用语','retired':'已取消入口','cardBottom':'底距不符','collapsed':'高度或宽度塌陷',
     'clipped':'卡片裁切','cardMissing':'缺少卡片','doubleScroll':'嵌套纵滚','pageScroll':'页面纵滚',
     'horizontal':'横向溢出','columnBottom':'列底边不齐','blank':'空白页','consoleError':'控制台报错',
@@ -158,17 +158,77 @@ filterRows()
     (folder/'index.html').write_text(doc)
     return audit(folder,summary,profiles,rows,result)
 
+def verify_checksums(target):
+    checked = 0
+    for line in (target / 'SHA256SUMS').read_text().splitlines():
+        d, p = line.split('  ', 1)
+        check((target / p).resolve().is_relative_to(target.resolve()), '文件路径越界')
+        check(digest(target / p) == d, p)
+        checked += 1
+    return checked
+
+
+def strict_pass(target):
+    checked = verify_checksums(target)
+    summary = read(target / 'summary.json')
+    data = target / 'menus'
+    profiles = read(data / 'profiles.json')
+    rows = read(data / 'matrix.json')
+    result = read(data / 'result.json')
+    issues = read(data / 'issues.json')
+    total = audit(target, summary, profiles, rows, result)
+
+    # Full CI gate: require fresh PG16, both permission profiles, all 4 viewports,
+    # zero skipped/filtered menus, zero mask/screenshot failures and zero findings.
+    check(summary.get('role') == 'all', 'CI 门禁禁止按角色跳过巡检')
+    check(not (summary.get('only') or ''), 'CI 门禁禁止按菜单子集过滤巡检')
+    check(not result.get('filter'), 'CI 门禁禁止存在菜单过滤条件')
+    check(str(summary.get('menus', {}).get('pg', '')).startswith('16.'), '需要全新 PostgreSQL 16 实例')
+    check(summary.get('ruleChecks', {}).get('passed', 0) > 0, 'W14 规则自测未通过')
+    check(
+        result.get('viewports') == [[1280, 720], [1366, 768], [1536, 864], [1920, 1080]],
+        '四档视口组合不完整',
+    )
+    by_role = {p.get('role'): p for p in profiles}
+    check(set(by_role.keys()) == {'admin', 'read'}, '管理员与只读成员权限组合不完整')
+    for role_name, prof in by_role.items():
+        leaves = prof.get('count', {}).get('leaves', 0)
+        selected = prof.get('selected') or []
+        check(leaves > 0 and len(selected) == leaves, f'{role_name} 授权菜单存在漏跑或整页跳过')
+    check(by_role['admin'].get('access', {}).get('platformAdmin') is True, '管理员身份断言失败')
+    check(
+        by_role['read'].get('access', {}).get('platformAdmin') is False
+        and by_role['read'].get('access', {}).get('level') == 'read',
+        '只读成员权限级别断言失败',
+    )
+    check(summary.get('exit') == 0, f"W14 退出码非零：{summary.get('exit')}")
+    check(summary.get('menus', {}).get('result') == 'PASS', f"W14 巡检未清零：{summary.get('menus', {}).get('result')}")
+    check(summary.get('menus', {}).get('exit') == 0, 'Go 测试退出码非零')
+    check(result.get('browserExit') == 0, '浏览器巡检未正常结束')
+    check(result.get('failed') == 0, f"存在 {result.get('failed')} 组失败页面")
+    check(result.get('passed') == result.get('expected') == result.get('executed') > 0, '通过组合数与预期不一致')
+    check(result.get('skipped') == 0 and result.get('incomplete') == 0, '存在漏跑或未完成项')
+    check(result.get('globalIssues') == 0 and result.get('pageErrors') == 0, '存在全局异常或页面脚本错误')
+    check(not issues.get('global') and not issues.get('incomplete') and not issues.get('findings'), '异常索引非空')
+    for row in rows:
+        actions = row.get('actions') or []
+        check(not row.get('issues'), f"页面存在未清零问题：{row.get('role')}/{row.get('key')}/{row.get('width')}")
+        check(not row.get('pageErrors') and not row.get('console'), f"页面存在脚本或控制台报错：{row.get('role')}/{row.get('key')}/{row.get('width')}")
+        check('screenshot' not in actions, f"遮罩或截图失败：{row.get('role')}/{row.get('key')}/{row.get('width')}")
+        check('notSettled' not in actions, f"页面未落定：{row.get('role')}/{row.get('key')}/{row.get('width')}")
+    check(summary.get('verifiedScreens') == total > 0, '已核验截图数与实际不一致')
+    return checked, total, result['passed']
+
+
 if __name__=='__main__':
     target=Path(sys.argv[1])
     if len(sys.argv)>2 and sys.argv[2]=='--verify':
-        checked=0
-        for line in (target/'SHA256SUMS').read_text().splitlines():
-            d,p=line.split('  ',1)
-            check((target/p).resolve().is_relative_to(target.resolve()), '文件路径越界')
-            check(digest(target/p)==d,p)
-            checked+=1
+        checked=verify_checksums(target)
         data=target/'menus'
         total=audit(target,read(target/'summary.json'),read(data/'profiles.json'),read(data/'matrix.json'),read(data/'result.json'))
         print(f'核对 {checked} 个文件，{total} 张截图。此结果只证明证据完整。')
+    elif len(sys.argv)>2 and sys.argv[2]=='--strict-pass':
+        checked,total,passed=strict_pass(target)
+        print(f'PASS W14 严格门禁：{passed} 组全绿，核对 {checked} 个文件与 {total} 张截图（PG16、四档、双角色全覆盖）。')
     else:
         print(report(target))

@@ -255,6 +255,7 @@ func checkStepKeys(fields *httpx.FieldErrors, steps []TemplateStep, member int) 
 func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl TemplateRecord, member int, prefix string, base []string) ([]execution.StepSpec, error) {
 	checkStepKeys(fields, tpl.Steps, member)
 	group := c.definitions
+	c.groupDefs = group
 	c.definitions = tpl.Parameters
 	c.run = true
 	c.env = a.envID
@@ -435,6 +436,11 @@ func (c stepContext) prepareHost(e stepErrors, group []TemplateParam, tpl Templa
 		e.add("type", "主机操作编译失败，请检查行数和总长度")
 		return nil, nil
 	}
+	legacyScript, err := step.CompileLegacyRegisteredAction(point)
+	if err != nil {
+		e.add("type", "主机操作编译失败，请检查行数和总长度")
+		return nil, nil
+	}
 	p := hoststep.Plan{Env: c.env, App: c.app, Actor: c.actor, TokenID: c.tokenID, Confirm: c.confirm, Step: prefix + local, Kind: st.Type,
 		Template: tpl.ID, Version: tpl.Version, TemplateRevision: tpl.Revision, Member: strings.TrimSuffix(prefix, ":"),
 		User: point.String("execUser"), Timeout: st.Policy.TimeoutSeconds, Hosts: hosts}
@@ -449,7 +455,7 @@ func (c stepContext) prepareHost(e stepErrors, group []TemplateParam, tpl Templa
 			return nil, nil
 		}
 	}
-	if err := hostaction.Prepare(c.ctx, c.db, &p, script); err != nil {
+	if err := hostaction.Prepare(c.ctx, c.db, &p, script, legacyScript); err != nil {
 		e.config("hosts", err.Error())
 		return nil, nil
 	}

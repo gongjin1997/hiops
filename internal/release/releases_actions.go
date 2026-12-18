@@ -9,7 +9,9 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/store"
 	"net/http"
+	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -141,7 +143,7 @@ func (s *Service) DeriveReleaseTransaction(ctx context.Context, project, source,
 		return "", false, httpx.ReleaseConflict("请等待原发布结束")
 	}
 	var payloadID = source
-	targets, previous, err := deriveTargets(ctx, tx, parent, operation)
+	targets, previous, skipped, err := deriveTargets(ctx, tx, parent, operation)
 	if err != nil {
 		return "", false, err
 	}
@@ -165,6 +167,11 @@ func (s *Service) DeriveReleaseTransaction(ctx context.Context, project, source,
 	if err != nil {
 		return "", false, err
 	}
+	if len(skipped) > 0 {
+		if err := addReleaseEvent(ctx, tx, id, "", "", "release.targets_skipped", "queued", 0, "已跳过 "+strconv.Itoa(len(skipped))+" 个节点："+describeSkippedTargets(skipped)); err != nil {
+			return "", false, err
+		}
+	}
 	return id, true, tx.Commit()
 }
 
@@ -175,54 +182,89 @@ FROM release_records WHERE project_id=$1 AND id=$2`, project, id).Scan(&p.Artifa
 	return p, err
 }
 
-func deriveTargets(ctx context.Context, tx *sql.Tx, source ReleaseRecord, operation string) ([]ReleaseTarget, string, error) {
+// skippedTarget records a node that a retry or rollback left out, with the reason shown in release events.
+type skippedTarget struct{ Name, Reason string }
+
+// deriveTargets picks the nodes a retry or rollback can act on. Nodes that cannot take part
+// (environment changed, a newer release of the same application is pending or installed,
+// the installed version moved on, or a different previous version) are skipped instead of
+// failing the whole action; only when no node is left does the action fail.
+func deriveTargets(ctx context.Context, tx *sql.Tx, source ReleaseRecord, operation string) ([]ReleaseTarget, string, []skippedTarget, error) {
 	rows, err := tx.QueryContext(ctx, `
 SELECT t.node_id,n.name,t.id,t.status,COALESCE(t.previous_release_id,''),COALESCE(i.task_id,''),n.environment,
        EXISTS(SELECT 1 FROM release_tasks q JOIN release_records qr ON qr.id=q.release_id
-          WHERE q.node_id=t.node_id AND q.queue_seq>t.queue_seq AND qr.application=$2 AND qr.environment=$3)
+          WHERE q.node_id=t.node_id AND q.queue_seq>t.queue_seq AND qr.application=$2 AND qr.environment=$3
+            AND (q.status IN ('queued','running','succeeded') OR q.result_uncertain))
 FROM release_tasks t JOIN node_agents n ON n.id=t.node_id AND n.project_id=$4
 LEFT JOIN release_installations i ON i.node_id=t.node_id AND i.application=$2 AND i.environment=$3
 WHERE t.release_id=$1 ORDER BY t.queue_seq`, source.ID, source.Application, source.Environment, source.ProjectID)
 	if err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
 	defer rows.Close()
 	targets := []ReleaseTarget{}
+	skipped := []skippedTarget{}
 	previous := ""
 	for rows.Next() {
 		var target ReleaseTarget
 		var task, status, prior, installedTask, environment string
 		var newer bool
 		if err := rows.Scan(&target.ID, &target.Name, &task, &status, &prior, &installedTask, &environment, &newer); err != nil {
-			return nil, "", err
+			return nil, "", nil, err
 		}
 		if operation == "retry" && status != "failed" && status != "cancelled" || operation == "rollback" && status != "succeeded" {
 			continue
 		}
+		skip := func(reason string) { skipped = append(skipped, skippedTarget{Name: target.Name, Reason: reason}) }
 		if environment != source.Environment {
-			return nil, "", httpx.ReleaseConflict("节点环境已改变")
+			skip("节点环境已改变")
+			continue
 		}
 		if newer {
-			return nil, "", httpx.ReleaseConflict("节点已有更新的同应用发布")
+			skip("节点已有更新的同应用发布")
+			continue
 		}
 		if operation == "rollback" {
-			if prior == "" || installedTask != task {
-				return nil, "", httpx.ReleaseConflict("节点当前安装已改变，或缺少可回滚版本")
+			if prior == "" {
+				skip("缺少可回滚的上一版本")
+				continue
+			}
+			if installedTask != task {
+				skip("节点当前安装已改变")
+				continue
 			}
 			if previous != "" && previous != prior {
-				return nil, "", httpx.ReleaseConflict("节点的上一安装不同，请分别发起相应版本的发布")
+				skip("上一版本与其他节点不同，请单独回滚")
+				continue
 			}
 			previous, target.ExpectedTask = prior, task
 		}
 		targets = append(targets, target)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
 	if len(targets) == 0 {
-		return nil, "", httpx.ReleaseConflict("当前发布没有可执行此操作的节点")
+		if len(skipped) > 0 {
+			return nil, "", nil, httpx.ReleaseConflict("当前发布没有可执行此操作的节点：" + describeSkippedTargets(skipped))
+		}
+		return nil, "", nil, httpx.ReleaseConflict("当前发布没有可执行此操作的节点")
 	}
-	return targets, previous, nil
+	return targets, previous, skipped, nil
+}
+
+// describeSkippedTargets lists skipped nodes as "名称（原因）", keeping the text short enough for events.
+func describeSkippedTargets(skipped []skippedTarget) string {
+	const shown = 10
+	parts := make([]string, 0, shown+1)
+	for i, item := range skipped {
+		if i == shown {
+			parts = append(parts, "等 "+strconv.Itoa(len(skipped))+" 个节点")
+			break
+		}
+		parts = append(parts, item.Name+"（"+item.Reason+"）")
+	}
+	return strings.Join(parts, "、")
 }
 
 func refreshRelease(ctx context.Context, tx *sql.Tx, id string) error {
@@ -279,10 +321,27 @@ func releaseConflictIfMissing(err error, message string) error {
 	return err
 }
 
-func conciseReleaseMessage(message string) string {
-	message = strings.TrimSpace(message)
+// maxReleaseReportMessage is the longest progress message kept for a node report, in bytes.
+const maxReleaseReportMessage = 400
+
+// ConciseReleaseMessage turns a node's progress message into one short line: line breaks, tabs
+// and other control characters become spaces, invalid UTF-8 is dropped and the text is cut to
+// 400 bytes on a character boundary. A long or multi-line error must not stop the node from
+// reporting the result, so the message is tidied rather than rejected.
+func ConciseReleaseMessage(message string) string {
+	message = strings.ToValidUTF8(message, "")
+	message = strings.Join(strings.FieldsFunc(message, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}), " ")
 	if message == "" {
 		return "节点已上报状态"
+	}
+	if len(message) > maxReleaseReportMessage {
+		cut := maxReleaseReportMessage - len("…")
+		for cut > 0 && !utf8.RuneStart(message[cut]) {
+			cut--
+		}
+		message = message[:cut] + "…"
 	}
 	return message
 }

@@ -392,10 +392,13 @@ it("无大文件 Worker 时保留合法回执并明确提示，不能发下载�
   expect(downloads).toEqual([]);
 });
 
-it("收集帮助说明双方协商和旧节点限额", async () => {
+it("收集帮助说明双方协商、旧节点限额与真实目录授权入口", async () => {
   mount();
   await screen.findByText(T.pathHelp);
   expect(T.pathHelp).toMatch(/协商.*1 GiB.*8 MiB/);
+  expect(T.pathHelp).toMatch(/默认工作区.*环境管理.*收集目录/);
+  expect(T.intro).toContain("所选目录内");
+  expect(T.intro).not.toContain("所有文件都能读");
 });
 
 it("下载过程中取消，响应迟到也不会交付，允许主动重试", async () => {

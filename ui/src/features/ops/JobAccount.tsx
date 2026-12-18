@@ -40,17 +40,19 @@ export async function verifyAccount(env: string, id: string, signal: AbortSignal
   throw new ApiError(422, T.invalid, "VALIDATION_FAILED", { field: "executeUser" });
 }
 
-export function AccountSelect({ env, value, onChange, invalid, onInvalid, busy, required }: {
+export function AccountSelect({ env, value, onChange, invalid, onInvalid, busy, required, label: ariaLabel }: {
   required?: { invalid: string; accepts: (id: string) => boolean };
   env: string; value?: Choice; onChange: (v?: Choice) => void;
   invalid?: string; onInvalid: (problem: string) => void; busy: boolean;
+  label?: string;
 }) {
   const perms = usePermissions(env);
   const allowed = !perms.error && perms.has("ops.record:read");
   return (
     <>
       <RemoteSelect<AccountCandidateItem>
-        aria-label={msg.ops.commands.account}
+        key={env}
+        aria-label={ariaLabel ?? msg.ops.commands.account}
         queryKey={[env, "ops", "accountCandidates"]}
         fetchPage={(q, cursor, signal) => readAccountCandidates(env, q, cursor, signal)}
         itemLabel={label}

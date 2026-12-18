@@ -1,0 +1,193 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { App, ConfigProvider } from "antd";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { authKeys } from "@/lib/auth";
+import { envKeys } from "@/lib/env";
+import { formatActorName } from "@/lib/format";
+import { msg } from "@/i18n";
+import { ConfirmProvider } from "@/foundation";
+import { StacksPage } from "../StacksPage";
+
+afterEach(() => {
+  cleanup();
+  window.localStorage.clear();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe("StacksPage 单行紧凑绑定、默认隐藏次要列、W08 状态与内置账号展示（DEF-FE-B2-02）", () => {
+  it("formatActorName 将 initial-admin 映射为中文“初始管理员”，保留普通用户姓名", () => {
+    expect(formatActorName("initial-admin")).toBe(msg.audit.initialAdmin);
+    expect(formatActorName("李工")).toBe("李工");
+    expect(formatActorName("")).toBe("");
+  });
+
+  it("应用堆栈列表默认隐藏服务名/创建人、单行渲染模板绑定、使用统一状态字典且支持列设置恢复创建人显示初始管理员", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    client.setQueryData(authKeys.me, { user: { id: "u1", name: "平台管理员", isAdmin: true } });
+    client.setQueryData(envKeys.list, [{ id: "lab", appId: "app-lab", name: "实施验证", class: "staging" }]);
+    client.setQueryData(authKeys.navigation("lab"), {
+      environmentId: "lab",
+      permissions: ["deploy.stack:read", "deploy.stack:execute", "deploy.template:read"],
+    });
+    vi.stubGlobal("fetch", async (url: string) => {
+      const path = new URL(url, "http://local").pathname;
+      if (path.endsWith("/deploy/stacks")) {
+        return Response.json({
+          items: [{
+            id: "stk-1",
+            name: "redis-cluster-deploy-01",
+            templateId: "tpl-1",
+            templateName: "redis-cluster-native",
+            templateVersion: "1.0.0",
+            templateRevision: "abcdef1234567890abcdef1234567890",
+            serviceName: "redis-core",
+            status: "succeeded",
+            createdBy: "initial-admin",
+            createdAt: "2026-12-17T08:00:00Z",
+          }],
+        });
+      }
+      return Response.json({ items: [] });
+    });
+
+    const router = createMemoryRouter([{ path: "/console/env/:env/apps/stacks", element: <StacksPage /> }], {
+      initialEntries: ["/console/env/lab/apps/stacks"],
+    });
+    const { container } = render(
+      <ConfigProvider theme={{ token: { motion: false } }} button={{ autoInsertSpace: false }}>
+        <App>
+          <QueryClientProvider client={client}>
+            <ConfirmProvider>
+              <RouterProvider router={router} />
+            </ConfirmProvider>
+          </QueryClientProvider>
+        </App>
+      </ConfigProvider>,
+    );
+
+    expect(await screen.findByRole("link", { name: "redis-cluster-deploy-01" })).toBeTruthy();
+    // 模板绑定紧凑单行展示（无 CopyText 换行块）
+    expect(screen.getByRole("link", { name: "redis-cluster-native · 1.0.0" })).toBeTruthy();
+    expect(container.querySelector(".ant-typography-copy")).toBeNull();
+    // 默认隐藏服务名和创建人列，控制 1280 表宽不溢出
+    expect(screen.queryByRole("columnheader", { name: msg.apps.stacks.cols.service })).toBeNull();
+    expect(screen.queryByRole("columnheader", { name: msg.apps.stacks.cols.creator })).toBeNull();
+    // 打开列设置恢复创建人列后，initial-admin 映射为“初始管理员”而非原始英文
+    fireEvent.click(screen.getByRole("button", { name: msg.common.columnSettings }));
+    const colList = await screen.findByRole("list", { name: msg.common.columnSettings });
+    fireEvent.click(within(colList).getByRole("checkbox", { name: msg.apps.stacks.cols.creator }));
+    expect(await screen.findByText(msg.audit.initialAdmin)).toBeTruthy();
+    expect(document.body.textContent).not.toContain("initial-admin");
+  });
+
+  it("历史失败无版本堆栈的两项操作直接显示，保留权限与生产二次确认行为", async () => {
+    const requests: { method: string; path: string; body?: unknown }[] = [];
+    const stackRows = [
+      {
+        id: "stk-hist-fail",
+        name: "历史失败无版本样例堆栈",
+        templateId: "tpl-mysql",
+        templateName: "MySQL 样例模板",
+        status: "failed",
+        createdBy: "initial-admin",
+        createdAt: "2026-12-14T15:30:00Z",
+      },
+      {
+        id: "stk-hist-ok",
+        name: "历史成功无版本样例堆栈",
+        templateId: "tpl-redis",
+        templateName: "Redis 样例模板",
+        status: "succeeded",
+        createdBy: "initial-admin",
+        createdAt: "2026-12-14T15:31:00Z",
+      },
+    ];
+
+    function mountStacks(opts: { envClass?: "staging" | "production"; permissions?: string[] } = {}) {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+      client.setQueryData(authKeys.me, { user: { id: "u1", name: "平台管理员", isAdmin: true } });
+      client.setQueryData(envKeys.list, [
+        { id: "prod", appId: "app-prod", name: "华东生产", class: opts.envClass ?? "staging" },
+      ]);
+      client.setQueryData(authKeys.navigation("prod"), {
+        environmentId: "prod",
+        permissions: opts.permissions ?? ["deploy.stack:read", "deploy.stack:execute", "deploy.template:read"],
+      });
+      vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+        const u = new URL(url, "http://local");
+        const method = init?.method ?? "GET";
+        requests.push({ method, path: u.pathname, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+        if (method === "GET" && u.pathname.endsWith("/deploy/stacks")) {
+          return Response.json({ items: stackRows });
+        }
+        if (method === "POST" && u.pathname.endsWith("/actions/retry")) {
+          return Response.json({ ...stackRows[0], status: "running" });
+        }
+        return Response.json({ items: [] });
+      });
+
+      const router = createMemoryRouter([
+        { path: "/console/env/:env/apps/stacks", element: <StacksPage /> },
+        { path: "/console/env/:env/apps/stacks/new", element: <div>新建堆栈页</div> },
+        { path: "/console/env/:env/apps/stacks/:id", element: <div>堆栈详情页</div> },
+      ], { initialEntries: ["/console/env/prod/apps/stacks"] });
+
+      return {
+        router,
+        ...render(
+          <ConfigProvider theme={{ token: { motion: false } }} button={{ autoInsertSpace: false }}>
+            <App>
+              <QueryClientProvider client={client}>
+                <ConfirmProvider>
+                  <RouterProvider router={router} />
+                </ConfirmProvider>
+              </QueryClientProvider>
+            </App>
+          </ConfigProvider>,
+        ),
+      };
+    }
+
+    // 1. 生产环境：名称就是详情链接，行内不再有“详情”；失败行的“选择版本后部署”“重试失败步骤”两项直接显示，重试要求输入环境名确认
+    const prodView = mountStacks({ envClass: "production" });
+    const failRow = (await screen.findByRole("link", { name: "历史失败无版本样例堆栈" })).closest("tr")!;
+    const okRow = screen.getByRole("link", { name: "历史成功无版本样例堆栈" }).closest("tr")!;
+
+    // 成功行只有“选择版本后部署”
+    expect(within(okRow).getByRole("button", { name: "选择版本后部署" })).toBeTruthy();
+    expect(within(okRow).queryByRole("button", { name: msg.common.more })).toBeNull();
+    expect(within(okRow).queryByRole("button", { name: msg.apps.stacks.retry })).toBeNull();
+
+    // 失败行两项操作都在行内，不收进“更多”
+    expect(within(failRow).getByRole("button", { name: "选择版本后部署" })).toBeTruthy();
+    expect(within(failRow).queryByRole("button", { name: msg.common.more })).toBeNull();
+    fireEvent.click(within(failRow).getByRole("button", { name: msg.apps.stacks.retry }));
+
+    // 生产环境必须弹出输入环境名确认框
+    const confirmDialog = await screen.findByRole("dialog");
+    const okBtn = within(confirmDialog).getByRole<HTMLButtonElement>("button", { name: msg.apps.stacks.retry });
+    expect(okBtn.disabled).toBe(true);
+    fireEvent.change(within(confirmDialog).getByRole("textbox"), { target: { value: "华东生产" } });
+    expect(okBtn.disabled).toBe(false);
+    fireEvent.click(okBtn);
+    await waitFor(() => expect(requests.some((r) => r.method === "POST" && r.path.endsWith("/stk-hist-fail/actions/retry"))).toBe(true));
+    const retryReq = requests.find((r) => r.method === "POST" && r.path.endsWith("/stk-hist-fail/actions/retry"));
+    expect(retryReq?.body).toEqual({ confirmEnvironment: "华东生产" });
+
+    // “选择版本后部署”跳转携带 templateId 与 chooseVersion=1
+    fireEvent.click(within(failRow).getByRole("button", { name: "选择版本后部署" }));
+    expect(await screen.findByText("新建堆栈页")).toBeTruthy();
+    expect(prodView.router.state.location.search).toBe("?templateId=tpl-mysql&chooseVersion=1");
+
+    // 2. 只读权限：行内没有任何操作，名称链接仍可进详情
+    cleanup();
+    mountStacks({ permissions: ["deploy.stack:read"] });
+    const roRow = (await screen.findByRole("link", { name: "历史失败无版本样例堆栈" })).closest("tr")!;
+    expect(within(roRow).queryByRole("button", { name: "选择版本后部署" })).toBeNull();
+    expect(within(roRow).queryByRole("button", { name: msg.common.more })).toBeNull();
+    expect(within(roRow).queryByRole("button", { name: msg.apps.stacks.retry })).toBeNull();
+  });
+});

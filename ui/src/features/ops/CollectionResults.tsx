@@ -7,9 +7,8 @@ import { opsKeys, type KernelRun, type KernelRunTarget } from "./api";
 import { legacyCollectionLimit, collectionRows, type FileReceipt } from "./collection";
 import { capability, VerificationError, verifyCollection } from "./collectionDownload";
 import T from "./i18n/zh-CN/collect.json";
-import { execStatusTone } from "./util";
 import s from "./ops.module.css";
-import { Bytes, CopyText, DataTable, LOADED, Mono, Notice, SectionTitle, StatusDot, Time, internalError, type Column } from "@/foundation";
+import { Bytes, CopyText, DataTable, LOADED, Mono, Notice, SectionTitle, Status, StatusDot, Time, internalError, type Column } from "@/foundation";
 import { Button, Flex, Tooltip } from "antd";
 
 type Row = ReturnType<typeof collectionRows>[number];
@@ -23,7 +22,8 @@ function TargetStatus({ target, file }: Row) {
   if (file) return <StatusDot tone="success">{T.verified}</StatusDot>;
   const status = target.status;
   if (status === "succeeded" || status === "succeeded_with_warnings") return <StatusDot tone="warning">{T.incomplete}</StatusDot>;
-  return <StatusDot tone={execStatusTone(status)}>{msg.ops.execStatus[status] ?? T.hold}</StatusDot>;
+  if (status && Object.hasOwn(msg.status.execution, status)) return <Status domain="execution" value={status} />;
+  return <StatusDot tone="neutral">{T.hold}</StatusDot>;
 }
 
 function ReceiptInfo({ target, file }: Row) {

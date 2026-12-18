@@ -434,7 +434,7 @@ func (s *Service) handleDeleteBinding(w http.ResponseWriter, r *http.Request) {
 	envID := r.PathValue("project")
 	assetID := strings.TrimSpace(r.URL.Query().Get("assetId"))
 	if assetID == "" {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "请指定 assetId")
+		httpx.FailField(w, "assetId", "请指定 assetId")
 		return
 	}
 	envDB, appID, err := s.OpenEnvDB(r.Context(), envID)
@@ -543,7 +543,7 @@ func (s *Service) handleUpsertManagedFile(w http.ResponseWriter, r *http.Request
 FROM node_salt_minion_bindings b JOIN node_salt_masters m ON m.id=b.master_id
 WHERE b.app_id=$1 AND b.asset_id=$2`, appID, in.AssetID).Scan(&grantID, &masterRev)
 	if errors.Is(err, sql.ErrNoRows) {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "请先为该主机配置 Salt Minion 归属绑定")
+		httpx.FailField(w, "assetId", "请先为该主机配置 Salt Minion 归属绑定")
 		return
 	}
 	if err != nil {
@@ -580,8 +580,15 @@ func (s *Service) handleDeleteManagedFile(w http.ResponseWriter, r *http.Request
 	envID := r.PathValue("project")
 	assetID := strings.TrimSpace(r.URL.Query().Get("assetId"))
 	ruleVer := strings.TrimSpace(r.URL.Query().Get("ruleVersion"))
-	if assetID == "" || ruleVer == "" {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "删除规则需提供 assetId 与 ruleVersion")
+	var fe httpx.FieldErrors
+	if assetID == "" {
+		fe.Add("assetId", "删除规则需提供 assetId")
+	}
+	if ruleVer == "" {
+		fe.Add("ruleVersion", "删除规则需提供 ruleVersion")
+	}
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	envDB, appID, err := s.OpenEnvDB(r.Context(), envID)

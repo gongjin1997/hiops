@@ -23,7 +23,8 @@
 
 /* 有“更多”菜单的项：悬停、聚焦或选中时，计数的位置换成“更多”按钮 */
 .more {
-  flex: none; display: none; align-items: center; justify-content: center; width: 28px; height: 28px; margin-right: 2px;
+  flex: none; display: none; align-items: center; justify-content: center;
+  width: var(--hi-size-control-sm); height: var(--hi-size-control-sm); margin-right: 2px;
   border: 0; border-radius: var(--hi-radius-sm); background: transparent; color: var(--hi-color-text-secondary); cursor: pointer;
 }
 .more:hover { background: var(--hi-color-fill-1); color: var(--hi-color-text); }
@@ -40,3 +41,9 @@
 }
 
 .foot { flex: none; padding: var(--hi-space-12) var(--hi-space-16) var(--hi-space-16); border-top: 1px solid var(--hi-color-split); }
+
+/* 手机（3.6）：分栏上下排，侧栏由外层限高并滚动；列表自身按内容高度，不再撑满（撑满时高度不确定会被压成 0） */
+@media (max-width: 767px) {
+  .root { height: auto; }
+  .scroll { flex: none; overflow: visible; }
+}

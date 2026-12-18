@@ -7,6 +7,14 @@ import { enc } from "@/lib/request/client";
 import type { ExecutionPage, FailedPrecheckItem, HomeIncident } from "./api";
 
 const H = msg.home.attention;
+const INTERNAL_ID = /^(?:[0-9a-f]{24,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+
+/** 面向用户的副标题仅展示可读业务标识，屏蔽 24+ 位十六进制或 UUID 内部编号（DEF-FE-B2-09）。 */
+function readableLabel(value?: string): string | undefined {
+  const v = value?.trim();
+  if (!v || INTERNAL_ID.test(v)) return undefined;
+  return v;
+}
 type Has = (permission: string) => boolean;
 export interface AttentionRow {
   key: string;
@@ -83,13 +91,20 @@ export function mergeAttention(env: string, has: Has, sources: Sources) {
       if (task.type === "precheck_expired") {
         if (!task.precheckId || !task.versionId || !task.product || task.key !== "precheck_expired:" + task.precheckId) continue;
         const check = { id: task.precheckId, product: task.product, versionId: task.versionId, projectId: task.projectId, expired: true };
-        add({ key: task.key, at: task.at, title: task.title, label: L.expired, source: [task.sourceLabel, task.versionId, task.precheckId].join(" · "), tone: "warning", task, check });
+        add({
+          key: task.key, at: task.at, title: task.title, label: L.expired,
+          source: [task.sourceLabel, readableLabel(task.versionId)].filter(Boolean).join(" · "),
+          tone: "warning", task, check,
+        });
         continue;
       }
       const to = taskHref(env, task);
       if (task.type === "workflow_checkpoint") {
-        if (to) add({ key: task.key, at: task.at, title: task.title, label: task.statusLabel || L.checkpoint,
-          source: [task.sourceLabel, task.runId, task.stepKey].join(" · "), tone: "warning", task, to });
+        if (to) add({
+          key: task.key, at: task.at, title: task.title, label: task.statusLabel || L.checkpoint,
+          source: [task.sourceLabel, readableLabel(task.runId), task.stepKey].filter(Boolean).join(" · "),
+          tone: "warning", task, to,
+        });
         continue;
       }
       const id = task.type === "manifest_revision" ? task.revisionId : task.planItemId;
@@ -123,7 +138,7 @@ export function mergeAttention(env: string, has: Has, sources: Sources) {
     for (const fp of sources.prechecks) {
       if (fp.envId !== env || !fp.id || rows.has("precheck_expired:" + fp.id)) continue;
       add({ key: "precheck:" + fp.id, label: H.kindPrecheck, tone: "warning", title: H.precheckTitle(fp.product, fp.failedCount),
-        source: [fp.versionId, fp.id].filter(Boolean).join(" · "), at: fp.createdAt, check: has("delivery.project:read") && fp.product && fp.versionId ?
+        source: [readableLabel(fp.versionId), readableLabel(fp.id)].filter(Boolean).join(" · ") || H.kindPrecheck, at: fp.createdAt, check: has("delivery.project:read") && fp.product && fp.versionId ?
           { id: fp.id, product: fp.product, versionId: fp.versionId, projectId: fp.projectId, expired: false } : undefined });
     }
   }

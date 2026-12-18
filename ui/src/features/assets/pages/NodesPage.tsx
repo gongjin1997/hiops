@@ -11,6 +11,7 @@ import { formatTime } from "@/lib/format";
 import { useListState } from "@/lib/list";
 import { usePageCrumbs } from "@/lib/page/meta";
 import { errorText, useAction } from "@/lib/query/action";
+import { statusOptions } from "@/lib/status";
 import {
   agentStatus,
   assetKeys,
@@ -24,9 +25,8 @@ import {
 } from "../api";
 import { EnrollDrawer } from "../sections/EnrollDrawer";
 import { NodesInspectionSection, NodesSaltSection, useNodeView } from "../sections/NodesSaltInspectSection";
-import { agentTone } from "../util";
 import s from "../assets.module.css";
-import { DataTable, DescriptionList, EmptyState, FormDrawer, FormModal, Mono, NotFound, Notice, OneTimeSecret, Panel, RowActions, StatusDot, Time, TIME_WIDTH, Toolbar, useConfirm, type Column, type ToolbarProps } from "@/foundation";
+import { DataTable, DescriptionList, EmptyState, FormDrawer, FormModal, Mono, NameLink, NotFound, Notice, OneTimeSecret, Panel, RowActions, Status, StatusDot, Time, TIME_WIDTH, Toolbar, useConfirm, type Column, type ToolbarProps } from "@/foundation";
 
 const N = msg.assets.nodes;
 const AG = N.agents;
@@ -52,10 +52,6 @@ export function NodesPage() {
       {active === "inspection" && <NodesInspectionSection key={env} env={env} />}
     </Panel>
   );
-}
-
-function agentLabel(status: string) {
-  return (msg.status.agent as Record<string, string>)[status] ?? status;
 }
 
 function AgentsTab({ env }: { env: string }) {
@@ -122,23 +118,20 @@ function AgentsTab({ env }: { env: string }) {
   });
 
   const cols: Column<AgentNode>[] = [
-    { key: "name", title: AG.cols.name, render: (_, r) => <Button type="link" onClick={() => view.open(r.id)}>{r.name}</Button> },
-    { key: "addr", title: AG.cols.address, width: 148, render: (_, r) => <Mono>{r.address}</Mono> },
-    { key: "target", title: AG.cols.target, width: 120, render: (_, r) => r.environment || msg.common.empty },
+    { key: "name", title: AG.cols.name, render: (_, r) => <NameLink onClick={() => view.open(r.id)} pressed={view.detail === r.id}>{r.name}</NameLink> },
+    { key: "addr", title: AG.cols.address, width: 136, render: (_, r) => <Mono>{r.address}</Mono> },
+    { key: "target", title: AG.cols.target, width: 112, render: (_, r) => r.environment || msg.common.empty },
     {
       key: "st",
       title: AG.cols.status,
-      width: 112,
-      render: (_, r) => {
-        const st = agentStatus(r);
-        return <StatusDot tone={agentTone(st)}>{agentLabel(st)}</StatusDot>;
-      },
+      width: 104,
+      render: (_, r) => <Status domain="agent" value={agentStatus(r)} />,
     },
     { key: "seen", title: AG.cols.seen, width: TIME_WIDTH, render: (_, r) => <Time value={r.lastSeen} /> },
     {
       key: "ops",
       title: AG.cols.actions,
-      width: 210,
+      width: 244,
       render: (_, r) => (
         <RowActions
           actions={[
@@ -182,7 +175,7 @@ function AgentsTab({ env }: { env: string }) {
       label: AG.status,
       value: list.filters.status,
       onChange: (v) => list.setFilter("status", v),
-      options: ["online", "offline", "registered", "disabled"].map(value => ({ value, label: agentLabel(value) })),
+      options: statusOptions("agent", ["online", "offline", "registered", "disabled"]),
     }],
     filtered: list.filtered,
     onReset: list.reset,
@@ -243,7 +236,7 @@ function AgentsTab({ env }: { env: string }) {
         {detail && <DescriptionList columns={1} items={[
           { label: AG.cols.address, value: <Mono>{detail.address}</Mono> },
           { label: AG.cols.target, value: detail.environment || AG.noTarget },
-          { label: AG.cols.status, value: agentLabel(agentStatus(detail)) },
+          { label: AG.cols.status, value: <Status domain="agent" value={agentStatus(detail)} /> },
           { label: AG.cols.seen, value: <Time value={detail.lastSeen} /> },
         ]} />}
       </FormDrawer>

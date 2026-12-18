@@ -13,5 +13,6 @@
  "access":"需要当前环境的制品、配置、执行节点及环境设置读取权限。", "retry":"重新读取", "busy":"正在读取",
  "nameSearch":"搜索发布名称", "first":"返回首页", "unknown":"无法确认当前发布，请刷新后核对。",
  "live":"正在接收事件", "reconnect":"连接中断，正在按事件编号续读", "streamError":"事件流已中断，请重新核对当前发布与权限。", "allNodes":"全部节点",
- "eventSource":"事件范围", "checksumMissing":"浏览器无法在当前连接下核验 SHA-256。请使用安全连接。"
+ "eventSource":"事件范围", "checksumMissing":"浏览器无法在当前连接下核验 SHA-256。请使用安全连接。",
+ "loadEarlier":"加载早期事件", "loadMoreEarlier":"继续加载早期事件", "earlierLoaded":"已补齐早期事件", "earlierHint":"当前快照仅包含最近 500 条事件，可按需分批加载更早记录。", "earlierError":"早期事件读取失败，请重试。"
 }

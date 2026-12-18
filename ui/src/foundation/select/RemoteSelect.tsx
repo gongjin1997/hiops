@@ -230,7 +230,7 @@ export function RemoteSelect<C extends CandidateLike>(props: RemoteSelectProps<C
   const common = {
     id,
     "aria-label": props["aria-label"],
-    style: { width },
+    style: { width, maxWidth: "100%" },
     placeholder: placeholder ?? msg.common.choose,
     disabled,
     status,

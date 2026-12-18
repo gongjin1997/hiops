@@ -121,16 +121,19 @@ function Rules({ access }: { access: Session }) {
     {
       key: "name",
       title: R.cols.name,
+      width: 168,
       render: (_, r) => <NameLink to={envHref(env, `api/apis/${encodeURIComponent(r.id)}/overview`)}>{r.name}</NameLink>,
     },
-    { key: "app", title: R.form.app, width: 116, render: (_, r) => <Mono>{r.appId || msg.common.empty}</Mono> },
-    { key: "tags", title: T.tags, width: 140, 
+    { key: "app", title: R.form.app, width: 116, defaultHidden: true, render: (_, r) => <Mono>{r.appId || msg.common.empty}</Mono> },
+    { key: "tags", title: T.tags, width: 140, defaultHidden: true,
       render: (_, r) => r.tags?.length ? <span title={r.tags.join(msg.common.listSep)}>{r.tags.join(msg.common.listSep)}</span> : msg.common.empty },
-    { key: "method", title: R.cols.method, width: 88, render: (_, r) => <Tag variant="outlined"><Mono>{r.method}</Mono></Tag> },
-    { key: "path", title: R.cols.path, render: (_, r) => <Mono>{(r.path || r.targetUrl?.replace(/^https?:\/\/[^/]+/i, ""))?.split(/[?#]/)[0] || msg.common.empty}</Mono> },
+    { key: "method", title: R.cols.method, width: 80, render: (_, r) => <Tag variant="outlined"><Mono>{r.method}</Mono></Tag> },
+    { key: "path", title: R.cols.path, width: 180, render: (_, r) => <Mono>{(r.path || r.targetUrl?.replace(/^https?:\/\/[^/]+/i, ""))?.split(/[?#]/)[0] || msg.common.empty}</Mono> },
     {
       key: "upstream",
       title: R.cols.upstream,
+      width: 140,
+      defaultHidden: true,
       render: (_, r) => {
         const alias = r.upstreamAlias || r.service;
         return alias ? (upstreamMap.get(alias) ?? alias) : (r.routerUrl || msg.common.empty);
@@ -140,21 +143,23 @@ function Rules({ access }: { access: Session }) {
       key: "limit",
       title: R.cols.limit,
       width: 112,
+      defaultHidden: true,
       render: (_, r) => (r.isLimit ? R.limitText(r.perMinute) : <span className={s.muted}>{R.limitOff}</span>),
     },
     {
-      key: "auth", 
+      key: "auth",
       title: R.cols.auth,
       width: 96,
+      defaultHidden: true,
       render: (_, r) => (r.needAuthorize ? <Tag>{R.authRequired}</Tag> : <Tag variant="outlined">{R.authOpen}</Tag>),
     },
     {
       key: "status",
       title: R.cols.status,
-      width: 96,
+      width: 88,
       render: (_, r) => <StatusDot tone={r.enabled ? "success" : "neutral"}>{r.enabled ? A.common.enabled : A.common.disabled}</StatusDot>,
     },
-    { key: "updatedAt", title: R.cols.updatedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "updatedAt", title: R.cols.updatedAt, width: TIME_WIDTH, defaultHidden: true, render: (_, r) => <Time value={r.updatedAt} /> },
     ...(canWrite
       ? [{
         key: "ops",
@@ -204,21 +209,20 @@ function Rules({ access }: { access: Session }) {
       >
         <BatchTable
           toolbar={{
-            search: { value: list.q, onChange: list.setQ, placeholder: R.search },
+            search: { value: list.q, width: 180, onChange: list.setQ, placeholder: R.search },
             filters: [{
-            key: "appId", label: R.form.app, value: list.filters.appId,
-            onChange: v => list.setFilter("appId", v),
-            options: apps.map(id => ({ value: id, label: id })),
-          }],
+              key: "appId", width: 120, label: R.form.app, value: list.filters.appId,
+              onChange: v => list.setFilter("appId", v),
+              options: apps.map(id => ({ value: id, label: id })),
+            }],
             moreFilters: <TagFilter list={list} tags={tags} methods={METHODS} />,
             filtered: list.filtered || badTag,
             onReset: list.reset,
-            updatedAt: query.dataUpdatedAt,
             onRefresh: () => void rules.refetch(),
             refreshing: query.isFetching,
             actions: canWrite && (
-            <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setDrawer({})}>{R.create}</Button>
-          ),
+              <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setDrawer({})}>{R.create}</Button>
+            ),
           }}
           id="api.rules"
           variant="bare"

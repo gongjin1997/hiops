@@ -17,6 +17,9 @@ import { LegacyNotice } from "../legacySteps/LegacyNotice";
 import W from "../legacySteps/messages.json";
 import { hostIssues } from "../hostOperations/validate";
 import { hostError } from "../hostOperations/errors";
+import { hostAction } from "../hostOperations/declarations";
+import { HostActionNotice } from "../hostOperations/RegistrationGuidance";
+import H from "../hostOperations/messages.json";
 import { changes, forWrite } from "../hostOperations/accounts";
 import { remainingIssues } from "../stepInputs";
 import { isApiError, type FieldError } from "@/lib/request/errors";
@@ -459,6 +462,14 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
                     <Notice type="warning" action={<Button type="link" onClick={() => setTab("steps")}>{E.overview.goSteps}</Button>}>
                       {unmet.some(st => st.type === "sqlTool") ? Steps.sqlSave : E.overview.unmet(unmet.length)}
                     </Notice>
+                  )}
+                  {unmet.length === 0 && steps.some(st => hostAction(st.type) && !st.disable) && (
+                    <HostActionNotice
+                      env={env}
+                      permissions={nav.data?.environmentId === env ? nav.data.permissions : []}
+                      body={H.templateHint}
+                      version={version.trim() || undefined}
+                    />
                   )}
                 </AsideSection>
                 {!readOnly && (

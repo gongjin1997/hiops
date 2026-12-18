@@ -1,7 +1,11 @@
+import fs from "node:fs";
+import path from "node:path";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ConfigProvider } from "antd";
+import { tokens } from "@/design/tokens";
 import { msg } from "@/i18n";
+import s from "../sideList.module.css";
 import { SideList, type SideItem } from "../SideList";
 
 const rename = vi.fn(),
@@ -255,4 +259,23 @@ it.each(["Escape", "关闭", "外部焦点", "切行"] as const)("首帧前%s后
   expect(rename).not.toHaveBeenCalled();
   expect(copy).not.toHaveBeenCalled();
   expect(select).not.toHaveBeenCalled();
+});
+
+it("项级更多按钮使用 24px 小控件尺寸令牌（WCAG 2.2 / DESIGN.md 5.9），选中项与普通项均挂载独立触发器", () => {
+  mount();
+  const css = fs.readFileSync(path.resolve(__dirname, "../sideList.module.css"), "utf8");
+  const moreRule = /\.more\s*\{[^}]*\}/.exec(css)?.[0] ?? "";
+  expect(moreRule).toContain("width: var(--hi-size-control-sm)");
+  expect(moreRule).toContain("height: var(--hi-size-control-sm)");
+  expect(Number.parseInt(tokens["size-control-sm"], 10)).toBeGreaterThanOrEqual(24);
+
+  const selectedMore = trigger("甲");
+  const idleMore = trigger("乙");
+  expect(selectedMore.className).toContain(s.more);
+  expect(idleMore.className).toContain(s.more);
+  expect(selectedMore.closest("li")?.className).toContain(s.hasMenu);
+  expect(selectedMore.closest("li")?.className).toContain(s.on);
+  expect(idleMore.closest("li")?.className).toContain(s.hasMenu);
+  expect(idleMore.closest("li")?.className).not.toContain(s.on);
+  expect(screen.queryByRole("button", { name: msg.common.moreOf("丙") })).toBeNull();
 });

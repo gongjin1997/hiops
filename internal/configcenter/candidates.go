@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -183,7 +184,11 @@ func decodeStrictCandidateCursor(token string) (configCandidateCursor, bool) {
 }
 
 func readConfigCandidateQuery(w http.ResponseWriter, r *http.Request, kind string, actor httpx.Actor, envID, appID string, allowLabelID bool) (configCandidateQuery, bool) {
-	qMap := r.URL.Query()
+	qMap, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		httpx.FailField(w, "q", "查询参数编码无效")
+		return configCandidateQuery{}, false
+	}
 	var fields httpx.FieldErrors
 	out := configCandidateQuery{limit: httpx.DefaultPageSize}
 

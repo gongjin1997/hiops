@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net/http"
 	"time"
 
 	"github.com/lib/pq"
@@ -100,17 +101,29 @@ func (s *Service) process(ctx context.Context, task *scheduler.Task) error {
 	if c.Revision != d.revision || !available.Available {
 		return s.cancel(ctx, task, d)
 	}
-	client, request, err := s.prepare(ctx, d)
-	if err != nil {
-		return s.finish(ctx, task, d, failed(err.Error()))
-	}
-	if c.Kind != channelinput.KindWebhook {
-		reserved, err := robot.Reserve(ctx, s.DB, c.Kind, request.URL)
+	var (
+		client      *http.Client
+		request     *http.Request
+		smtpRequest *preparedSMTP
+	)
+	if c.Kind == channelinput.KindSMTP {
+		smtpRequest, err = s.prepareSMTP(ctx, d)
 		if err != nil {
-			return err
+			return s.finish(ctx, task, d, failed(err.Error()))
 		}
-		if !reserved {
-			return s.finish(ctx, task, d, outcome{status: "failed", limited: true, message: "机器人发送频率已达上限"})
+	} else {
+		client, request, err = s.prepare(ctx, d)
+		if err != nil {
+			return s.finish(ctx, task, d, failed(err.Error()))
+		}
+		if c.Kind != channelinput.KindWebhook {
+			reserved, err := robot.Reserve(ctx, s.DB, c.Kind, request.URL)
+			if err != nil {
+				return err
+			}
+			if !reserved {
+				return s.finish(ctx, task, d, outcome{status: "failed", limited: true, message: "机器人发送频率已达上限"})
+			}
 		}
 	}
 	// A crash from here to result commit is uncertain. Fence this attempt before
@@ -130,6 +143,9 @@ func (s *Service) process(ctx context.Context, task *scheduler.Task) error {
 	}
 	if !valid {
 		return s.cancel(ctx, task, d)
+	}
+	if c.Kind == channelinput.KindSMTP {
+		return s.finish(ctx, task, d, sendSMTP(ctx, smtpRequest))
 	}
 	return s.finish(ctx, task, d, send(client, request, c.Kind))
 }

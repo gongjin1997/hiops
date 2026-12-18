@@ -11,7 +11,7 @@ import { msg } from "@/i18n";
 import s from "../monitor.module.css";
 
 echarts.use([BarChart, GridComponent, LegendComponent, TooltipComponent, SVGRenderer]);
-const grid = { top: 36, left: 56, right: 16, bottom: 32 };
+const grid = { top: 28, left: 48, right: 12, bottom: 24 };
 const K = msg.monitor.metrics;
 
 export default function ExecutionBars({ env, days, canRead }: { env: string; days: OverviewDay[]; canRead: boolean }) {

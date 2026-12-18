@@ -3,10 +3,12 @@ package k8s
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"hiops/internal/httpx"
 	"reflect"
+	"sort"
 	"strings"
 	"time"
 
@@ -151,6 +153,9 @@ func diffManagedObject(expected, live map[string]any) (string, string) {
 			}
 		}
 	}
+	if kind, _, _ := docIdentity(expected, ""); kind == "Secret" {
+		return diffSecretData(expected, live)
+	}
 	for _, section := range []string{"spec", "data", "stringData", "rules"} {
 		ev, has := expected[section]
 		if !has {
@@ -164,6 +169,57 @@ func diffManagedObject(expected, live map[string]any) (string, string) {
 	return "", ""
 }
 
+// diffSecretData compares Secret data/stringData without ever echoing secret values
+// into drift findings or inventory event summaries, and accepts Kubernetes's
+// write-only stringData -> base64 data conversion on live objects.
+func diffSecretData(expected, live map[string]any) (string, string) {
+	liveData, _ := live["data"].(map[string]any)
+	liveStringData, _ := live["stringData"].(map[string]any)
+
+	if expData, ok := expected["data"].(map[string]any); ok {
+		keys := make([]string, 0, len(expData))
+		for k := range expData {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			actual, exists := liveData[k]
+			if !exists {
+				return "data." + k, "Secret 受管键在集群中缺失（内容已脱敏）"
+			}
+			if fmt.Sprint(expData[k]) != fmt.Sprint(actual) {
+				return "data." + k, "Secret 受管字段与上次应用结果不一致（内容已脱敏）"
+			}
+		}
+	}
+
+	if expStr, ok := expected["stringData"].(map[string]any); ok {
+		keys := make([]string, 0, len(expStr))
+		for k := range expStr {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			want := fmt.Sprint(expStr[k])
+			if actual, exists := liveStringData[k]; exists {
+				if fmt.Sprint(actual) != want {
+					return "stringData." + k, "Secret 受管字段与上次应用结果不一致（内容已脱敏）"
+				}
+				continue
+			}
+			if b64, exists := liveData[k]; exists {
+				decoded, err := base64.StdEncoding.DecodeString(fmt.Sprint(b64))
+				if err != nil || string(decoded) != want {
+					return "stringData." + k, "Secret 受管字段与上次应用结果不一致（内容已脱敏）"
+				}
+				continue
+			}
+			return "stringData." + k, "Secret 受管键在集群中缺失（内容已脱敏）"
+		}
+	}
+	return "", ""
+}
+
 func subsetDiff(path string, expected, actual any) (string, string) {
 	switch ev := expected.(type) {
 	case map[string]any:
@@ -171,7 +227,13 @@ func subsetDiff(path string, expected, actual any) (string, string) {
 		if !ok {
 			return path, fmt.Sprintf("期望对象，实际为 %v", actual)
 		}
-		for k, subE := range ev {
+		keys := make([]string, 0, len(ev))
+		for k := range ev {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			subE := ev[k]
 			subA, exists := av[k]
 			if !exists {
 				return path + "." + k, fmt.Sprintf("期望 %v，集群中缺失", subE)

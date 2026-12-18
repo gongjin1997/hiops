@@ -8,6 +8,7 @@ import { ArrowDown, ArrowUp, Boxes, Plus, Trash2, TriangleAlert } from "lucide-r
 import { msg } from "@/i18n";
 import type { ComponentRecord } from "@/api/schema";
 import { usePermissions } from "@/lib/auth";
+import { labelOf } from "@/lib/status";
 import type { FieldError } from "@/lib/request/errors";
 import { UPDATE, invalidPolicy, useConfigUpdates, type ConfigState } from "../configUpdates";
 import { ApiFields, RuleActions } from "../apiStep/ApiFields";
@@ -21,6 +22,7 @@ import { CommonPanel } from "../commonStep/Panel";
 import { common } from "../commonStep/plan";
 import G from "../commonStep/messages.json";
 import { fixPath, hostAction, initialConfig, unique } from "../hostOperations/declarations";
+import { HostActionNotice } from "../hostOperations/RegistrationGuidance";
 import { group } from "../hostOperations/validate";
 import O from "../hostOperations/messages.json";
 import lib from "../hostOperations/library.module.css";
@@ -69,6 +71,7 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
   const protectedStep = (st: TemplateStep) => custom(st) || common(st) || state.protectedStep(st) || st.type === SEND && (!apiState || !!apiState.guard(st));
   const panel = useRef<HTMLDivElement>(null);
   const canInsert = allowInsertComponent && !readOnly && !perms.error && perms.has("deploy.template:write");
+  const guidePerms = perms.error ? [] : ["ops.record:read", "ops.script:write", "node.agent:read"].filter(p => perms.has(p));
 
 
   const typeLabelMap = useMemo(() => {
@@ -143,6 +146,24 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
     if (list.length === 0) {
       return [{ key: "_empty", label: term ? msg.common.noOptions : S.libraryEmpty, disabled: true }];
     }
+    // 同一原因（如“本环境还没有在线的 Go Agent”）卡住多个类型时，只在最上面说一次，各项只标“待配置”，免得每一项都重复一整句
+    const reasonOf = (d: (typeof list)[number]) => d.unavailableReason || S.unmetDefault;
+    const tally = new Map<string, number>();
+    for (const d of list) if (d.available === false && d.type !== "sqlTool") tally.set(reasonOf(d), (tally.get(reasonOf(d)) ?? 0) + 1);
+    const shared = new Set([...tally].filter(([, n]) => n > 1).map(([r]) => r));
+    const notes = [...shared].map((reason) => {
+      const href = list.map(d => d.available === false && d.type !== "sqlTool" && reasonOf(d) === reason ? fixPath(env, d) : undefined).find(Boolean);
+      return {
+        key: `_unmet:${reason}`,
+        disabled: true,
+        label: (
+          <div className={s.libItem}>
+            <div className={s.libItemReason}>{S.unmetHint(reason)}</div>
+            {href && <Link to={href} className={s.libFixLink} onClick={(ev) => ev.stopPropagation()}>{S.goConfig}</Link>}
+          </div>
+        ),
+      };
+    });
     const groups = new Map<string, typeof list>();
     for (const d of list) {
       const cat = group(d.type) || d.category || "other";
@@ -150,10 +171,10 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
       arr.push(d);
       groups.set(cat, arr);
     }
-    return [...groups.entries()].map(([cat, items]) => ({
+    return [...notes, ...[...groups.entries()].map(([cat, items]) => ({
       type: "group" as const,
       key: cat,
-      label: S.categories[cat] ?? cat,
+      label: labelOf(S.categories, cat, "apps.stepCategory"),
       children: items.map((d) => {
         const name = d.displayName || d.type;
         const href = fixPath(env, d);
@@ -161,7 +182,12 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
         return {
           key: d.type,
           onClick: () => addStep(d.type, name),
-          label: available ? name : (
+          label: available ? name : d.type !== "sqlTool" && shared.has(reasonOf(d)) ? (
+            <div className={s.libItem}>
+              <span>{name}</span>
+              <span className={s.libItemReason}>{S.unmetShort}</span>
+            </div>
+          ) : (
             <div className={s.libItem}>
               <div>
                 <div>{name}</div>
@@ -178,7 +204,7 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
           ),
         };
       }),
-    }));
+    }))];
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reliable, stepTypes.isFetching, stepTypes.isLoading, stepTypes.isError, steps, state.enabled, apiReady, search, position, allowInsertComponent, env, readOnly]);
 
@@ -350,6 +376,10 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
           ) : (
             <div ref={panel} className={s.stepPanel}>
               <SectionTitle extra={<Tag>{typeLabelMap.get(activeStep.type) ?? activeStep.type}</Tag>}>{activeStep.name}</SectionTitle>
+              {hostActive && fields && (activeStep.type === "sedProfile" || activeStep.type === "uncompress") &&
+                descriptor?.description?.includes("/usr/bin/python3") && (
+                  <Hint>{descriptor.description.trim()}</Hint>
+                )}
               {unmet.has(activeStep.type) && (
                 <Notice
                   type="warning"
@@ -361,7 +391,9 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
               )}
               {activeStep.type === "sqlTool" && reliable && descriptor?.available === true && !descriptor.deprecated &&
                 <Hint>{M.sqlExisting}</Hint>}
-              {hostActive && fields && !unmet.has(activeStep.type) && <Notice>{O.agent}</Notice>}
+              {hostActive && fields && !unmet.has(activeStep.type) && (
+                <HostActionNotice env={env} permissions={guidePerms} body={O.agent} />
+              )}
               <Checkbox checked={!!activeStep.disable} disabled={locked} onChange={e => updateActive({ disable: e.target.checked })}>
                 {C.disabledStep}
               </Checkbox>

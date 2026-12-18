@@ -1,1 +1,0 @@
-var e={application:`应用`,environment:`部署目标`,choose:e=>`请选择${e}`,placeholder:e=>`选择${e}`,forbidden:`没有读取环境设置的权限，请联系环境管理员`,unavailable:`当前选项不可用`,changed:e=>`所选${e}已失效，请重新选择`,closed:`表单已失效，请在当前环境重新打开`,more:`加载更多`,loadingMore:`正在加载更多…`,end:e=>`已显示全部 ${e} 项`,failed:`读取失败，请重试`,checkFailed:`无法核对所选项，请重试`};export{e as t};

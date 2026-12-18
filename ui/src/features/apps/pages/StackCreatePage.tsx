@@ -32,6 +32,7 @@ import { containsCustom } from "../legacySteps/model";
 import { fixPath, hostAction } from "../hostOperations/declarations";
 import { missingConditions, stackScope, useStackConditions } from "../stackTemplates/conditions";
 import { hostError } from "../hostOperations/errors";
+import { HostActionNotice, HostStackRejectedError } from "../hostOperations/RegistrationGuidance";
 import O from "../hostOperations/messages.json";
 import { generateStackName } from "../util";
 import s from "../apps.module.css";
@@ -158,7 +159,7 @@ function StackForm({ env, app, scope, permissions }: { env: string; app: string;
       return create.catch(err => {
         if (!operations) throw err;
         if (!isApiError(err) || !err.status || err.status >= 500 || err.status < 400) throw new Error(O.unknown);
-        if (err.status === 422) throw new Error(O.notAccepted);
+        if (err.status === 422) throw new HostStackRejectedError(O.notAccepted);
         throw hostError(err, steps);
       }).then(stack => {
         if (operations && (typeof stack?.id !== "string" || !stack.id.trim() ||
@@ -315,10 +316,12 @@ function StackForm({ env, app, scope, permissions }: { env: string; app: string;
               {empty && <Notice type="warning">{O.emptySteps}</Notice>}
               {containsCustom(steps) && <Notice type="warning">{W.warning}</Notice>}
               {verified && !containsCustom(steps) && (stepTypes.isFetching ? <Notice>{M.loadingSteps}</Notice> :
-                (unknown || unmetSteps.length > 0) && <Notice type="warning"
+                (unknown || unmetSteps.length > 0) ? <Notice type="warning"
                   action={<Button size="small" disabled={checking} onClick={() => void stepTypes.refetch()}>{msg.common.retry}</Button>}>
                   {unmetSteps.length ? C.unmetWarn(unmetSteps.length) : operations ? O.missing : M.unknownSteps}
-                </Notice>)}
+                </Notice> : operations && (
+                  <HostActionNotice env={env} permissions={permissions} body={O.stackHint} version={template.version} />
+                ))}
               {steps.length === 0 ? (
                 <span className={s.muted}>{C.asideNoSteps}</span>
               ) : (
@@ -436,7 +439,20 @@ function StackForm({ env, app, scope, permissions }: { env: string; app: string;
             })}
           </div>
         )}
-      {!!submitMutation.error && !sources.error && <Notice type="error">{parameterError(submitMutation.error)}</Notice>}
+      {!!submitMutation.error && !sources.error && (
+        submitMutation.error instanceof HostStackRejectedError ? (
+          <HostActionNotice
+            env={env}
+            permissions={permissions}
+            type="error"
+            title={submitMutation.error.message}
+            body={O.notAcceptedGuide}
+            version={template?.version}
+          />
+        ) : (
+          <Notice type="error">{parameterError(submitMutation.error)}</Notice>
+        )
+      )}
     </Flex></FormLock>
     </FormPage>
   );

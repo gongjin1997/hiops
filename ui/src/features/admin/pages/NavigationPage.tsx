@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Button, Input, Switch, Tag } from "antd";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { msg } from "@/i18n";
+import { labelOf } from "@/lib/status";
 import { errorText, useAction } from "@/lib/query/action";
 import { adminApi, adminKeys, useSystemMenus, type SystemMenuSetting } from "../api";
 import s from "../admin.module.css";
@@ -123,7 +124,7 @@ export function NavigationPage() {
       key: "scope",
       title: N.cols.scope,
       width: 108,
-      render: (_, r) => <Tag variant="outlined">{N.scopes[r.scope] ?? r.scope}</Tag>,
+      render: (_, r) => <Tag variant="outlined">{labelOf(N.scopes, r.scope, "admin.navScope")}</Tag>,
     },
     { key: "path", title: N.cols.path, render: (_, r) => <Mono>{r.path}</Mono> },
     {

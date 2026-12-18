@@ -12,3 +12,10 @@
 .hint { color: var(--hi-color-text-secondary); }
 .missing { color: var(--hi-color-error); }
 .viewer { height: 50vh; display: flex; flex-direction: column; }
+
+/* 整页滚动（手机或矮屏，3.6）：预览按内容撑高；手机上筛选控件两列排，左右留 16 */
+:global([data-hi-flow]) .scroll { flex: none; overflow: visible; }
+:global([data-hi-phone]) .controls { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: var(--hi-space-12) var(--hi-space-16); }
+:global([data-hi-phone]) .controls > :last-child { grid-column: 1 / -1; justify-self: end; }
+:global([data-hi-phone]) .scroll { padding: var(--hi-space-16); }
+:global([data-hi-phone]) .digest { padding: var(--hi-space-12) var(--hi-space-16); }

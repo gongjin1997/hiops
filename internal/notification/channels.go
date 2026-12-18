@@ -33,8 +33,30 @@ func lockChannel(ctx context.Context, tx *sql.Tx, id string) (storedChannel, err
 	var c storedChannel
 	err := tx.QueryRowContext(ctx, `SELECT id,revision,kind,enabled,purposes,url_enc,signing_enc
  FROM notification_channels WHERE id=$1 FOR UPDATE`, id).Scan(&c.ID, &c.Revision, &c.Kind, &c.Enabled, pq.Array(&c.Purposes), &c.urlEnc, &c.signingEnc)
-	c.HasURL, c.HasSigningSecret = len(c.urlEnc) > 0, len(c.signingEnc) > 0
+	c.HasURL = len(c.urlEnc) > 0
+	c.HasSigningSecret = c.Kind != channelinput.KindSMTP && len(c.signingEnc) > 0
+	c.HasSMTPPassword = c.Kind == channelinput.KindSMTP && len(c.signingEnc) > 0
 	return c, err
+}
+
+func populateChannelView(c *storedChannel, rawTarget string) {
+	c.HasURL = len(c.urlEnc) > 0
+	c.URLHost = channelinput.MaskTarget(c.Kind, rawTarget)
+	if c.Kind == channelinput.KindSMTP {
+		c.HasSigningSecret = false
+		c.HasSMTPPassword = len(c.signingEnc) > 0
+		if cfg, ok := channelinput.DecodeSMTPTarget(rawTarget); ok {
+			c.SMTPHost = cfg.Host
+			c.SMTPPort = cfg.Port
+			c.SMTPTLSMode = cfg.TLSMode
+			c.SMTPFrom = cfg.From
+			c.SMTPTo = append([]string(nil), cfg.To...)
+			c.SMTPUsername = cfg.Username
+		}
+		return
+	}
+	c.HasSigningSecret = len(c.signingEnc) > 0
+	c.HasSMTPPassword = false
 }
 
 func (s *Service) openURL(c storedChannel) (string, error) {
@@ -74,19 +96,29 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor
 		if errOpen != nil {
 			return errOpen
 		}
-		n, err = channelinput.ValidateUpdate(in, channelinput.Existing{Kind: c.Kind, Revision: c.Revision, URL: oldURL, HasSigningSecret: c.HasSigningSecret})
+		var oldSMTP *channelinput.SMTPConfig
+		if c.Kind == channelinput.KindSMTP {
+			if cfg, ok := channelinput.DecodeSMTPTarget(oldURL); ok {
+				oldSMTP = &cfg
+			}
+		}
+		n, err = channelinput.ValidateUpdate(in, channelinput.Existing{Kind: c.Kind, Revision: c.Revision, URL: oldURL, SMTP: oldSMTP, HasSigningSecret: len(c.signingEnc) > 0})
 		status, action = 200, "notification.channel.update"
 		if c.Enabled && !n.Enabled {
 			action = "notification.channel.disable"
 		}
 		// A blocked endpoint must never prevent turning the channel off.
-		checkTarget = n.Enabled || n.ConnectionChanged || strings.TrimSpace(in.URL) != ""
+		checkTarget = n.Enabled || n.ConnectionChanged || strings.TrimSpace(in.URL) != "" || strings.TrimSpace(in.SMTPHost) != "" || in.SMTPPort != 0
 	}
 	if err != nil {
 		return err
 	}
 	if n.URL != "" && checkTarget {
-		if _, err = s.checkedPolicy(ctx, tx, n.Kind, n.URL); err != nil {
+		if n.Kind == channelinput.KindSMTP && n.SMTP != nil {
+			if _, err = s.checkedSMTPPolicy(ctx, tx, *n.SMTP); err != nil {
+				return err
+			}
+		} else if _, err = s.checkedPolicy(ctx, tx, n.Kind, n.URL); err != nil {
 			return err
 		}
 	}
@@ -109,8 +141,7 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor
 		n.Purposes = []string{}
 	}
 	c.Name, c.Kind, c.Enabled, c.Purposes = n.Name, n.Kind, n.Enabled, n.Purposes
-	c.URLHost = channelinput.MaskWebhookURL(n.URL)
-	c.HasURL, c.HasSigningSecret = len(c.urlEnc) > 0, len(c.signingEnc) > 0
+	populateChannelView(&c, n.URL)
 	// The unique index arbitrates two simultaneous creates or renames.
 	// A typed nil []byte can be encoded as an empty bytea. Pass SQL NULL
 	// for absent credentials so a robot without signing cannot advertise one.
@@ -118,7 +149,7 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor
 	if c.HasURL {
 		address = c.urlEnc
 	}
-	if c.HasSigningSecret {
+	if len(c.signingEnc) > 0 {
 		signature = c.signingEnc
 	}
 	args := []any{c.ID, n.Name, n.NameKey, n.Kind, n.Enabled, pq.Array(n.Purposes), address, signature}
@@ -166,7 +197,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	list := ChannelList{Items: []Channel{}, Capabilities: Capabilities{Kinds: []string{channelinput.KindWebhook, channelinput.KindWeCom, channelinput.KindDingTalk, channelinput.KindFeishu}, Purposes: []string{}}}
+	list := ChannelList{Items: []Channel{}, Capabilities: Capabilities{Kinds: []string{channelinput.KindWebhook, channelinput.KindWeCom, channelinput.KindDingTalk, channelinput.KindFeishu, channelinput.KindSMTP}, Purposes: []string{}}}
 	if s.CheckSource != nil {
 		list.Capabilities.Purposes = append(list.Capabilities.Purposes, channelinput.PurposeAlert)
 	}
@@ -197,17 +228,21 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 		var c storedChannel
 		var t TestResult
 		var created *time.Time
-		if err = rows.Scan(&c.ID, &c.Revision, &c.Name, &c.Kind, &c.Enabled, pq.Array(&c.Purposes), &c.urlEnc, &c.HasSigningSecret, &c.UpdatedAt,
+		var hasSecret bool
+		if err = rows.Scan(&c.ID, &c.Revision, &c.Name, &c.Kind, &c.Enabled, pq.Array(&c.Purposes), &c.urlEnc, &hasSecret, &c.UpdatedAt,
 			&t.TestID, &t.Status, &t.Message, &t.RequestID, &created, &t.FinishedAt); err != nil {
 			respondError(w, r, err)
 			return
+		}
+		if hasSecret {
+			c.signingEnc = []byte{1}
 		}
 		raw, err := s.openURL(c)
 		if err != nil {
 			respondError(w, r, err)
 			return
 		}
-		c.HasURL, c.URLHost = len(c.urlEnc) > 0, channelinput.MaskWebhookURL(raw)
+		populateChannelView(&c, raw)
 		if created != nil {
 			t.CreatedAt, t.ChannelID, t.Revision = *created, c.ID, c.Revision
 			c.LastTest = &t

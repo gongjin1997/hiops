@@ -7,6 +7,7 @@ import { usePageCrumbs } from "@/lib/page/meta";
 import { LogViewer } from "@/components/Log/LogViewer";
 import { usePermissions } from "@/lib/auth";
 import { productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
+import { formatActorName } from "@/lib/format";
 import { useAction } from "@/lib/query/action";
 import Ops from "../stackStatus/messages.json";
 import { StackOperations } from "../stackStatus/StackOperations";
@@ -19,15 +20,14 @@ import {
   useStackLogs,
   type ExecTarget,
 } from "../api";
-import { eventsToLogLines, runStatusTone } from "../util";
+import { eventsToLogLines } from "../util";
 import { GroupDiagram } from "../sections/GroupDiagram";
 import { executionGraph } from "../groupGraph";
 import s from "../apps.module.css";
-import { CopyText, DataTable, EmptyState, ErrorState, LOADED, Mono, Notice, ObjectSummary, Panel, Person, SectionTitle, SideList, SplitPanel, StatusDot, Time, useConfirm, type Column } from "@/foundation";
+import { CopyText, DataTable, EmptyState, ErrorState, LOADED, Mono, Notice, ObjectSummary, Panel, Person, SectionTitle, SideList, SplitPanel, Status, StatusDot, Time, useConfirm, type Column } from "@/foundation";
 
 const S = msg.apps.stacks;
 const D = S.detailPage;
-const ST = msg.apps.status;
 
 export function StackDetailPage() {
   const env = useRequiredEnvId();
@@ -89,7 +89,7 @@ export function StackDetailPage() {
       key: "st",
       title: D.targetCols.status,
       width: 132,
-      render: (_, r) => <StatusDot tone={runStatusTone(r.status)}>{ST[r.status] ?? r.status}</StatusDot>,
+      render: (_, r) => <Status domain="execution" value={r.status} />,
     },
     { key: "att", title: D.targetCols.attempts, width: 96, align: "right", render: (_, r) => `${r.attemptCount}/${r.maxAttempts}` },
     { key: "msg", title: D.targetCols.message, dataIndex: "errorMessage", ellipsis: true, render: (v) => (v ? String(v) : msg.common.empty) },
@@ -100,13 +100,13 @@ export function StackDetailPage() {
       side={<>
         <ObjectSummary
           name={stack.name}
-          meta={<StatusDot tone={runStatusTone(stack.status)}>{opsOnly ? Ops.unknown : ST[stack.status] ?? stack.status}</StatusDot>}
+          meta={opsOnly ? <StatusDot tone="neutral">{Ops.unknown}</StatusDot> : <Status domain="execution" value={stack.status} />}
           facts={opsOnly ? [
             { label: L.version, value: <Mono>{stack.templateId} · {stack.templateVersion}</Mono> },
           ] : [
             ...(!stack.runGroupId ? [{ label: L.version, value: <Bindings env={env} stack={stack} /> }] : []),
             { label: D.facts.service, value: stack.serviceName || msg.common.empty },
-            { label: D.facts.creator, value: <Person name={stack.createdBy} /> },
+            { label: D.facts.creator, value: <Person name={formatActorName(stack.createdBy)} /> },
             { label: D.facts.createdAt, value: <Time value={stack.createdAt} /> },
             { label: D.facts.runId, value: <CopyText value={stack.executionRunId} /> },
           ]}
@@ -114,7 +114,7 @@ export function StackDetailPage() {
         {opsOnly ? <div className={s.sidePad}><Notice>{Ops.noRun}</Notice></div> :
           <SideList label={D.stepsTitle} selected={activeStep?.id} onSelect={setSelectedStepId}
             groups={[{ label: D.stepsTitle, items: steps.map((st) => ({
-              key: st.id, label: st.name, hint: <StatusDot tone={runStatusTone(st.status)}>{ST[st.status] ?? st.status}</StatusDot>,
+              key: st.id, label: st.name, hint: <Status domain="execution" value={st.status} />,
             })) }]} />}
       </>}
     >

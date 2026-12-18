@@ -19,10 +19,10 @@ import L from "../planMessages.json";
 import { ProjectStepBody } from "../sections/ProjectStepBody";
 import {
   awaitingManualRemoval, findStepNode, flattenStepTree, leafStepKeys, neighborSteps,
-  planRows, projectAllows, projectPrechecks, projectReadOnly, projectStatusTone,
+  planRows, projectAllows, projectPrechecks, projectReadOnly, retryConfirmMessage,
 } from "../util";
 import s from "../delivery.module.css";
-import { ConfirmProvider, ErrorState, FormModal, Mono, Notice, ObjectSummary, PageLoading, Panel, Person, SplitPanel, StatusDot, Time, useConfirm } from "@/foundation";
+import { ConfirmProvider, ErrorState, FormModal, Mono, Notice, ObjectSummary, PageLoading, Panel, Person, SplitPanel, Status, StatusDot, Time, useConfirm } from "@/foundation";
 
 const D = msg.delivery;
 const DT = D.detail;
@@ -189,6 +189,7 @@ function ProjectWorkspace({ env, id, step, item }: { env: string; id: string; st
 
   const readOnly = projectReadOnly(project);
   const { missing } = checks;
+  const retryBody = retryConfirmMessage(project);
   const formError = !prod.isProd && act.isError && typeof act.variables !== "string" &&
     (act.variables.action === "start" ? startOpen || !canStart : retryOpen || !canRetry) ? errorText(act.error) : undefined;
   const primaryActions = (
@@ -268,7 +269,7 @@ function ProjectWorkspace({ env, id, step, item }: { env: string; id: string; st
             meta={
               <Flex wrap align="center" gap={4}>
                 <Tag>{D.scenario[project.scenario] ?? project.scenarioLabel}</Tag>
-                <StatusDot tone={projectStatusTone(project.status)}>{D.status[project.status] ?? project.status}</StatusDot>
+                <Status domain="project" value={project.status} />
               </Flex>
             }
             facts={[
@@ -419,7 +420,7 @@ function ProjectWorkspace({ env, id, step, item }: { env: string; id: string; st
           if (prod.isProd) {
             void confirm({
               title: DT.retryTitle,
-              content: DT.retryBody(project.summary?.failedItems ?? 0),
+              content: retryBody,
               okText: DT.actions.retry,
               ...prod.confirmProps,
               onOk: () => act.mutateAsync({ action: "retry", useLatestParams: retryUseLatest, confirmEnvironment: prod.confirmEnvironment }),
@@ -430,7 +431,7 @@ function ProjectWorkspace({ env, id, step, item }: { env: string; id: string; st
         }}
       >
         <Flex vertical gap={12}>
-          <p>{DT.retryBody(project.summary?.failedItems ?? 0)}</p>
+          <p>{retryBody}</p>
           <Checkbox checked={retryUseLatest} onChange={(e) => setRetryUseLatest(e.target.checked)}>
             {DT.retryUseLatestParams}
           </Checkbox>

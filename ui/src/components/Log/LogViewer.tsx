@@ -41,6 +41,8 @@ export interface LogViewerProps {
   bordered?: boolean;
   /** 工具条左侧的额外内容（如主机名） */
   title?: ReactNode;
+  /** 没有日志时正文里的说明；不传时执行中写“加载中”，否则写“暂无日志” */
+  empty?: ReactNode;
   ariaLabel: string;
 }
 
@@ -54,6 +56,7 @@ export function LogViewer({
   filename = "log.txt",
   bordered,
   title,
+  empty,
   ariaLabel,
 }: LogViewerProps) {
   const { message } = App.useApp();
@@ -197,7 +200,7 @@ export function LogViewer({
             </div>
           )}
         </div>
-        {lines.length === 0 && <div className={s.empty}>{running ? msg.common.loading : msg.common.logEmpty}</div>}
+        {lines.length === 0 && <div className={s.empty}>{empty ?? (running ? msg.common.loading : msg.common.logEmpty)}</div>}
         <div aria-hidden="true" style={{ height: view.before }} />
         <div ref={rows}>
           {lines.slice(view.from, view.to).map((line, index) => {

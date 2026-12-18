@@ -7,6 +7,7 @@ import { ChevronDown, ListFilter, RefreshCw, Search } from "lucide-react";
 import { formatNumber, formatTime, timeHint } from "@/lib/format";
 import { useDisplayTimezone } from "@/lib/format/site";
 import { useElementWidth } from "@/lib/compat/useElementWidth";
+import { usePhone } from "@/lib/compat/useMedia";
 import { msg } from "@/i18n";
 import { IconButton } from "../display/IconButton";
 import s from "./toolbar.module.css";
@@ -260,17 +261,22 @@ export function Toolbar({ search, filters = [], moreFilters, moreFields = [], fi
   const rightWidth = useElementWidth(rightRef);
   // 搜索框、其他控件、重置按钮、两侧内边距和两组之间的间距
   const fixed = (inset ? 24 : 48) + 24 + (search ? (search.width ?? SEARCH_WIDTH) + GAP : 0) + Children.count(children) * CHILD_WIDTH + (moreFilters ? 40 : 0) + (moreFields.length ? MORE_WIDTH + GAP : 0) + (filtered && onReset ? 64 : 0);
-  const inline = useInlineFilters(width, rightWidth, filters, fixed, moreFields.length > 0);
+  const fitted = useInlineFilters(width, rightWidth, filters, fixed, moreFields.length > 0);
+  // 手机上（3.6）：第一行搜索框占满，下拉筛选两个以上时收进“更多筛选”；其余控件从第二行起接着排，刷新与表格设置、页面级操作各成一组靠右，不显示更新时间
+  const phone = usePhone();
+  // 只有一个下拉筛选，或页面自带“更多筛选”时不收：收起来只会多出一个“更多筛选”按钮（两个同名按钮更糟）
+  const inline = phone ? (filters.length <= 1 || moreFilters ? filters.length : 0) : fitted;
   const shown = filters.slice(0, inline);
   const folded = filters.slice(inline);
+  const cls = [s.bar, batch && s.batch, inset && s.inset, phone && s.phone].filter(Boolean).join(" ");
   return (
-    <div ref={barRef} className={[s.bar, batch && s.batch, inset && s.inset].filter(Boolean).join(" ")} role="toolbar">
+    <div ref={barRef} className={cls} role="toolbar">
       <Flex align="center" gap={GAP} className={s.left}>
         {batch ? (
-          <BatchGroup {...batch} available={width ? width - rightWidth - 48 - 16 : 0} />
+          <BatchGroup {...batch} available={phone ? width - 32 : width ? width - rightWidth - 48 - 16 : 0} />
         ) : (
           <>
-            {search && <SearchInput {...search} />}
+            {search && (phone ? <div className={s.search}><SearchInput {...search} width="100%" /></div> : <SearchInput {...search} />)}
             {shown.map(({ key, ...f }) => <FilterSelect key={key} {...f} />)}
             {(folded.length > 0 || moreFields.length > 0) && <MoreFilters filters={folded} fields={moreFields} />}
             {moreFilters}
@@ -280,13 +286,15 @@ export function Toolbar({ search, filters = [], moreFilters, moreFields = [], fi
         )}
       </Flex>
       <Flex ref={rightRef} align="center" gap={GAP} className={s.right}>
-        <UpdatedAt at={updatedAt} />
-        {onRefresh && <RefreshButton onRefresh={onRefresh} refreshing={refreshing} />}
-        {tools}
+        {!phone && <UpdatedAt at={updatedAt} />}
+        <span className={s.tools}>
+          {onRefresh && <RefreshButton onRefresh={onRefresh} refreshing={refreshing} />}
+          {tools}
+        </span>
         {actions && !batch && (
           <>
             <Divider orientation="vertical" className={s.divider} />
-            {actions}
+            <span className={s.actions}>{actions}</span>
           </>
         )}
       </Flex>

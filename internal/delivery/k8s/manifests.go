@@ -669,7 +669,9 @@ ORDER BY revision DESC LIMIT 1`, envID, serviceName, digest))
 	}
 
 	var maxRev int
-	_ = tx.QueryRowContext(ctx, `SELECT coalesce(max(revision), 0) FROM delivery_k8s_manifest_revisions WHERE env_id=$1 AND service_name=$2`, envID, serviceName).Scan(&maxRev)
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce(max(revision), 0) FROM delivery_k8s_manifest_revisions WHERE env_id=$1 AND service_name=$2`, envID, serviceName).Scan(&maxRev); err != nil {
+		return ManifestRevision{}, false, err
+	}
 	nextRev := maxRev + 1
 	id := store.UID()
 	summary := fmt.Sprintf("产品版本 %s 基线容器清单提议（待环境确认）", versionStr)
@@ -699,16 +701,15 @@ func ProposeManifestsOnVersionImport(ctx context.Context, db *sql.DB, pv version
 		}
 		_, content, _, err := version.LoadVersionFileContent(ctx, db, pv.ID, sv.Name, "container_manifest")
 		if err != nil || strings.TrimSpace(content) == "" {
-			content = sv.ContainerManifest
-		}
-		if strings.TrimSpace(content) == "" {
 			continue
 		}
 		rows, qerr := db.QueryContext(ctx, `SELECT DISTINCT env_id FROM (
- SELECT env_id FROM delivery_site_service_bindings WHERE service_name=$1
+ SELECT env_id FROM delivery_site_service_bindings WHERE product=$1 AND service_name=$2
  UNION
- SELECT env_id FROM delivery_k8s_manifest_revisions WHERE service_name=$1
-) t ORDER BY env_id`, sv.Name)
+ SELECT r.env_id FROM delivery_k8s_manifest_revisions r
+  LEFT JOIN delivery_product_versions v ON v.id=r.source_version_id
+  WHERE r.service_name=$2 AND (r.source_version_id='' OR v.product=$1)
+) t ORDER BY env_id`, pv.Product, sv.Name)
 		if qerr != nil {
 			return qerr
 		}

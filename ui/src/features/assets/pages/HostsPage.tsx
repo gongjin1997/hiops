@@ -1,9 +1,9 @@
 // 主机资产（docs/design/页面设计.md 7.6、5.36，P2）：左栏业务拓扑/资源分组树 + 右栏表格与蜂窝双视图、接入主机、重新归类、生命周期流转。
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { App, Button, Dropdown, Flex, Form, Input, Segmented, Select, Skeleton, Switch } from "antd";
-import { ChevronDown, Plus } from "lucide-react";
+import { App, Badge, Button, Dropdown, Flex, Form, Input, Popover, Segmented, Select, Skeleton, Space, Switch } from "antd";
+import { ChevronDown, ListFilter, Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { AssetSidebar, useAssetTree } from "../sections/AssetSidebar";
 import { ALL } from "../assetTree";
@@ -26,17 +26,31 @@ import {
   type Host,
   type HostInput,
 } from "../api";
+import { labelOf, statusOf, statusOptions } from "@/lib/status";
 import { EnrollDrawer } from "../sections/EnrollDrawer";
 import { ReclassifyModal } from "../sections/ReclassifyModal";
-import { downloadCsv, isValidIpAddress, lifecycleTone } from "../util";
+import { downloadCsv, isValidIpAddress } from "../util";
 import s from "../assets.module.css";
 
 import { abnormal, labels, PendingHealth, summarize, useHealth } from "@/lib/overview/health";
 import L from "@/lib/overview/summary.json";
-import { ConfirmProvider, DataTable, Hint, EmptyState, ErrorState, ForbiddenState, FormDrawer, Mono, NameLink, NoMatchState, RowActions, SplitPanel, StatusDot, Toolbar, type Column, type ToolbarProps } from "@/foundation";
+import { ConfirmProvider, DataTable, FilterSelect, Hint, IconButton, EmptyState, ErrorState, ForbiddenState, FormDrawer, Mono, NameLink, NoMatchState, RowActions, SplitPanel, Status, Toolbar, type Column, type ToolbarProps } from "@/foundation";
 
 const A = msg.assets;
 const H = A.hosts;
+
+const FOCUSABLE_SELECTOR = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+
+function getFocusable(root: ParentNode, exclude?: HTMLElement | null): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter((el) => {
+    if (exclude?.contains(el)) return false;
+    if (el.getAttribute("aria-hidden") === "true" || el.tabIndex < 0) return false;
+    if (el.closest("[hidden], [aria-hidden='true']")) return false;
+    const style = window.getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden") return false;
+    return true;
+  });
+}
 
 export function HostsPage() {
   const env = useRequiredEnvId();
@@ -106,6 +120,31 @@ function EnvironmentHosts({ env }: { env: string }) {
   const [badFirst, setBadFirst] = useState(true);
   const [hiddenStates, setHiddenStates] = useState<string[]>([]);
 
+  const [filterOpen, setFilterOpen] = useState(false);
+  const filterPanelId = useId();
+  const filterTriggerRef = useRef<HTMLButtonElement>(null);
+  const filterPanelRef = useRef<HTMLDivElement>(null);
+  const selectOpenOnEscRef = useRef(false);
+  const focusFirstFilter = useCallback(() => {
+    const panel = filterPanelRef.current;
+    if (!panel) return false;
+    if (panel.contains(document.activeElement)) return true;
+    const first = getFocusable(panel)[0];
+    if (first) {
+      first.focus({ preventScroll: true });
+      return document.activeElement === first;
+    }
+    panel.focus({ preventScroll: true });
+    return document.activeElement === panel;
+  }, []);
+  useEffect(() => {
+    if (!filterOpen) return;
+    if (focusFirstFilter()) return;
+    const frame = window.requestAnimationFrame(() => {
+      focusFirstFilter();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [filterOpen, focusFirstFilter]);
   const [addOpen, setAddOpen] = useState(false);
   const [enrollOpen, setEnrollOpen] = useState(false);
   const [reclassifyOpen, setReclassifyOpen] = useState(false);
@@ -144,7 +183,7 @@ function EnvironmentHosts({ env }: { env: string }) {
   const hexData = useMemo(() => summarize(filtered, classify, h =>
     groupBy === "region" ? h.regionName || H.noGroup :
     groupBy === "zone" ? h.securityZoneName || H.noGroup :
-    groupBy === "channel" ? A.channel[h.channelType] ?? h.channelType :
+    groupBy === "channel" ? labelOf(A.channel, h.channelType, "assets.channel") :
     h.businessGroup || h.topologyNode || H.noGroup), [filtered, classify, groupBy]);
   const uncertain = bad && scoped.some(h => classify(h).state === "unknown");
 
@@ -158,8 +197,8 @@ function EnvironmentHosts({ env }: { env: string }) {
         h.businessGroup || h.topologyNode || "",
         h.regionName || "",
         h.securityZoneName || "",
-        A.lifecycle[h.lifecycleStatus] ?? h.lifecycleStatus,
-        A.channel[h.channelType] ?? h.channelType,
+        statusOf("hostLifecycle", h.lifecycleStatus).label,
+        labelOf(A.channel, h.channelType, "assets.channel"),
         h.osInfo || "",
       ]),
     );
@@ -171,17 +210,17 @@ function EnvironmentHosts({ env }: { env: string }) {
       title: H.cols.name,
       render: (_, r) => <NameLink to={envHref(env, `assets/hosts/${enc(r.id)}`)}>{r.hostName}</NameLink>,
     },
-    { key: "ip", title: H.cols.ip, width: 140, render: (_, r) => <Mono>{r.address}</Mono> },
-    { key: "mod", title: H.cols.module, width: 140, render: (_, r) => r.businessGroup || r.topologyNode || msg.common.empty },
-    { key: "reg", title: H.cols.region, width: 120, render: (_, r) => r.regionName || msg.common.empty },
-    { key: "zone", title: H.cols.zone, width: 120, render: (_, r) => r.securityZoneName || msg.common.empty },
+    { key: "ip", title: H.cols.ip, width: 132, render: (_, r) => <Mono>{r.address}</Mono> },
+    { key: "mod", title: H.cols.module, width: 140, defaultHidden: true, render: (_, r) => r.businessGroup || r.topologyNode || msg.common.empty },
+    { key: "reg", title: H.cols.region, width: 120, defaultHidden: true, render: (_, r) => r.regionName || msg.common.empty },
+    { key: "zone", title: H.cols.zone, width: 120, defaultHidden: true, render: (_, r) => r.securityZoneName || msg.common.empty },
     {
       key: "lc",
       title: H.cols.lifecycle,
-      width: 104,
-      render: (_, r) => <StatusDot tone={lifecycleTone(r.lifecycleStatus)}>{A.lifecycle[r.lifecycleStatus] ?? r.lifecycleStatus}</StatusDot>,
+      width: 96,
+      render: (_, r) => <Status domain="hostLifecycle" value={r.lifecycleStatus} />,
     },
-    { key: "ch", title: H.cols.channel, width: 152, render: (_, r) => <ChannelTags host={r} /> },
+    { key: "ch", title: H.cols.channel, width: 148, render: (_, r) => <ChannelTags host={r} /> },
     {
       key: "ops",
       title: H.cols.actions,
@@ -237,45 +276,133 @@ function EnvironmentHosts({ env }: { env: string }) {
     { key: "export", label: H.exportAll, onClick: exportCsv },
   ].filter(Boolean) as { key: string; label: string; onClick: () => void }[];
 
+  const activeFilterCount = [list.filters.health, list.filters.channel, list.filters.lifecycle, list.filters.region].filter(Boolean).length;
+
   const toolbar: ToolbarProps = {
-    search: { value: list.q, onChange: list.setQ, placeholder: H.search },
-    filters: [
-      {
-        key: "health",
-        label: L.health,
-        value: list.filters.health,
-        onChange: (v) => list.setFilter("health", v),
-        options: [{ value: "abnormal", label: L.bad }],
-      },
-      {
-        key: "channel",
-        label: H.channel,
-        value: list.filters.channel,
-        onChange: (v) => list.setFilter("channel", v),
-        options: Object.entries(A.channel).map(([value, label]) => ({ value, label })),
-      },
-      {
-        key: "lifecycle",
-        label: H.lifecycle,
-        value: list.filters.lifecycle,
-        onChange: (v) => list.setFilter("lifecycle", v),
-        options: Object.entries(A.lifecycle).map(([value, label]) => ({ value, label })),
-      },
-      ...(regions.length > 0
-        ? [
-            {
-              key: "region",
-              label: H.region,
-              value: list.filters.region,
-              onChange: (v: string | undefined) => list.setFilter("region", v),
-              options: regions.map((r) => ({ value: r.id, label: r.sourceName || r.code || r.id })),
-            },
-          ]
-        : []),
-    ],
+    search: { value: list.q, width: 184, onChange: list.setQ, placeholder: H.search },
+    moreFilters: (
+      <Popover
+        trigger="click"
+        arrow={false}
+        open={filterOpen}
+        onOpenChange={(next) => {
+          setFilterOpen(next);
+        }}
+        afterOpenChange={(visible) => {
+          if (visible) focusFirstFilter();
+        }}
+        placement="bottomLeft"
+        content={(
+          <div
+            id={filterPanelId}
+            ref={filterPanelRef}
+            role="dialog"
+            aria-label={msg.common.moreFilters}
+            tabIndex={-1}
+            onKeyDownCapture={(event) => {
+              if (event.key !== "Escape") return;
+              const panel = filterPanelRef.current;
+              selectOpenOnEscRef.current = !!panel?.querySelector('[role="combobox"][aria-expanded="true"]');
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.stopPropagation();
+                if (selectOpenOnEscRef.current) {
+                  selectOpenOnEscRef.current = false;
+                  return;
+                }
+                event.preventDefault();
+                setFilterOpen(false);
+                filterTriggerRef.current?.focus({ preventScroll: true });
+                return;
+              }
+              if (event.key === "Tab") {
+                const panel = filterPanelRef.current;
+                if (!panel) return;
+                const items = getFocusable(panel);
+                if (items.length === 0) return;
+                const first = items[0];
+                const last = items[items.length - 1];
+                const active = document.activeElement as HTMLElement | null;
+                if (event.shiftKey && (active === first || active === panel)) {
+                  event.preventDefault();
+                  setFilterOpen(false);
+                  filterTriggerRef.current?.focus({ preventScroll: true });
+                } else if (!event.shiftKey && active === last) {
+                  event.preventDefault();
+                  setFilterOpen(false);
+                  const trigger = filterTriggerRef.current;
+                  if (trigger) {
+                    const all = getFocusable(document, panel);
+                    const idx = all.indexOf(trigger);
+                    const next = idx >= 0 ? all[idx + 1] : undefined;
+                    (next ?? trigger).focus({ preventScroll: true });
+                  }
+                }
+              }
+            }}
+          >
+            <Flex vertical gap={12}>
+              <FilterSelect
+                label={L.health}
+                width={240}
+                value={list.filters.health}
+                onChange={(v) => list.setFilter("health", v)}
+                options={[{ value: "abnormal", label: L.bad }]}
+              />
+              <FilterSelect
+                label={H.channel}
+                width={240}
+                value={list.filters.channel}
+                onChange={(v) => list.setFilter("channel", v)}
+                options={Object.entries(A.channel).map(([value, label]) => ({ value, label }))}
+              />
+              <FilterSelect
+                label={H.lifecycle}
+                width={240}
+                value={list.filters.lifecycle}
+                onChange={(v) => list.setFilter("lifecycle", v)}
+                options={statusOptions("hostLifecycle")}
+              />
+              {regions.length > 0 && (
+                <FilterSelect
+                  label={H.region}
+                  width={240}
+                  value={list.filters.region}
+                  onChange={(v) => list.setFilter("region", v)}
+                  options={regions.map((r) => ({ value: r.id, label: r.sourceName || r.code || r.id }))}
+                />
+              )}
+            </Flex>
+          </div>
+        )}
+      >
+        <Badge count={activeFilterCount}>
+          <IconButton
+            ref={filterTriggerRef}
+            label={msg.common.moreFilters}
+            active={activeFilterCount > 0}
+            aria-expanded={filterOpen}
+            aria-haspopup="dialog"
+            aria-controls={filterOpen ? filterPanelId : undefined}
+            onKeyDown={(event) => {
+              if (!filterOpen) return;
+              if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                setFilterOpen(false);
+              } else if (event.key === "Tab" && !event.shiftKey) {
+                event.preventDefault();
+                focusFirstFilter();
+              }
+            }}
+            icon={<ListFilter size={16} aria-hidden />}
+          />
+        </Badge>
+      </Popover>
+    ),
     filtered: list.filtered,
     onReset: list.reset,
-    updatedAt: hosts.dataUpdatedAt || undefined,
     onRefresh: () => {
       void hosts.refetch();
       health.refresh();
@@ -292,18 +419,22 @@ function EnvironmentHosts({ env }: { env: string }) {
           { value: "hex", label: H.viewHex },
         ]}
       />,
-    actions: <>
+    actions: canWrite ? (
+      <Space.Compact>
+        <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setAddOpen(true)}>
+          {H.add}
+        </Button>
         <Dropdown menu={{ items: moreMenu }} trigger={["click"]}>
-          <Button>
-            {H.more} <ChevronDown size={14} aria-hidden />
-          </Button>
+          <Button aria-label={H.more} title={H.more} icon={<ChevronDown size={14} aria-hidden />} />
         </Dropdown>
-        {canWrite && (
-          <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setAddOpen(true)}>
-            {H.add}
-          </Button>
-        )}
-      </>,
+      </Space.Compact>
+    ) : (
+      <Dropdown menu={{ items: moreMenu }} trigger={["click"]}>
+        <Button>
+          {H.more} <ChevronDown size={14} aria-hidden />
+        </Button>
+      </Dropdown>
+    ),
   };
   const hint = showHealth && !health.loading && (uncertain || health.hint) ? <Hint>{uncertain && L.noHealth} {health.hint}</Hint> : null;
 

@@ -32,7 +32,8 @@ describe("通知分区开放条件", () => {
   it("缺少能力、未开放方式或未知用途时不显示", () => {
     const empty = { items: [], total: 0 };
     expect(readChannels(empty)).toBeNull();
-    expect(readChannels({ ...empty, capabilities: { kinds: ["smtp"], purposes: ["task"] } })).toBeNull();
+    expect(readChannels({ ...empty, capabilities: { kinds: ["sms"], purposes: ["task"] } })).toBeNull();
+    expect(readChannels({ ...empty, capabilities: { kinds: ["smtp"], purposes: ["alert"] } })).toEqual({ purposes: ["alert"], kinds: ["smtp"], items: [] });
     expect(readChannels({ ...empty, capabilities: { kinds: ["webhook"], purposes: ["future"] } })).toBeNull();
     expect(readChannels({ ...empty, capabilities: { kinds: ["webhook"], purposes: ["task"] } })).toEqual({ purposes: ["task"], items: [] });
   });
@@ -119,5 +120,38 @@ describe("测试回执与汇总", () => {
   it.each(["pending", "unknown"] as const)("受理及 %s 不能置绿", (status) => {
     expect(summaryStatus("configured_tested", [{ ...item, lastTest: { ...result, status } }], false)).toBe("configured_untested");
     expect(summaryStatus("configured_tested", [{ ...item, lastTest: result }], true)).toBe("configured_untested");
+  });
+  it("支持 SMTP 渠道校验、脱敏读取与回执数字提取", () => {
+    const smtpList = { purposes: ["alert" as const, "task" as const], kinds: ["webhook" as const, "smtp" as const], items: [] };
+    const smtpDraft: Draft = {
+      kind: "smtp", name: "值班邮箱", enabled: true, purposes: ["alert"],
+      smtpHost: "127.0.0.1", smtpPort: 2525, smtpTlsMode: "starttls",
+      smtpFrom: "ops@hiops.local", smtpToText: "a@hiops.local\nb@hiops.local",
+      smtpUsername: "mailer", smtpPassword: "secret-password",
+    };
+    expect(draftErrors(smtpDraft, smtpList)).toEqual({});
+    expect(channelBody(smtpDraft, smtpList)).toEqual({
+      name: "值班邮箱", kind: "smtp", enabled: true, purposes: ["alert"],
+      smtpHost: "127.0.0.1", smtpPort: 2525, smtpTlsMode: "starttls",
+      smtpFrom: "ops@hiops.local", smtpTo: ["a@hiops.local", "b@hiops.local"],
+      smtpUsername: "mailer", smtpPassword: "secret-password",
+    });
+    const smtpChannel: Channel = {
+      id: "m1", revision: 2, name: "值班邮箱", kind: "smtp", enabled: true, purposes: ["alert"],
+      urlHost: "127.0.0.1:2525", hasUrl: true, hasSigningSecret: false,
+      smtpHost: "127.0.0.1", smtpPort: 2525, smtpTlsMode: "starttls",
+      smtpFrom: "ops@hiops.local", smtpTo: ["a@hiops.local"], smtpUsername: "mailer", hasSmtpPassword: true,
+      lastTest: null, updatedAt: "",
+    };
+    const read = readChannels({
+      items: [{ ...smtpChannel, smtpPassword: "hidden-password" } as Channel],
+      total: 1,
+      capabilities: { kinds: ["smtp"], purposes: ["alert"] },
+    });
+    expect(JSON.stringify(read)).not.toContain("hidden-password");
+    expect(canTest(read!.items[0])).toBe(true);
+    const failed = receipt({ ...result, channelId: "m1", revision: 2, status: "failed", message: "邮件服务器认证失败（SMTP 535） hidden-password" }, smtpChannel);
+    expect(failed?.smtpCode).toBe("535");
+    expect(JSON.stringify(failed)).not.toContain("hidden-password");
   });
 });

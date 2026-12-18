@@ -3,8 +3,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import { useState, type Key } from "react";
 import { Button, ConfigProvider } from "antd";
 import { msg } from "@/i18n";
-import { DataTable, LOADED, type BatchAction, type Column } from "@/foundation";
+import { DataTable, LOADED, Panel, type BatchAction, type Column } from "@/foundation";
 import { isActionColumn, resolveColumns } from "../columns";
+import s from "../dataTable.module.css";
 
 interface Host {
   id: string;
@@ -151,4 +152,59 @@ it("只有 ops、actions 是操作列；叫 action、op 的数据列照常排序
   expect(r.adjustable("ops")).toBe(false);
   expect(isActionColumn({ key: "actions" })).toBe(true);
   expect(isActionColumn({ key: "action" })).toBe(false);
+});
+
+it("height=auto 卡片内的 panel 与 bare 表格按内容展开不加 fill 塌陷类，默认 fill 表格保持填充", () => {
+  const { container } = render(
+    <ConfigProvider theme={{ token: { motion: false } }} button={{ autoInsertSpace: false }}>
+      <DataTable<Host>
+        noFoot
+        columns={COLUMNS}
+        rowKey={(r) => r.id}
+        data={HOSTS}
+        query={LOADED}
+        empty={{ title: "没有主机" }}
+        panel={{ height: "auto", title: "自动高度面板表", "aria-label": "自动高度面板表" }}
+      />
+      <Panel height="auto" padding="none" title="自动高度外层卡片" aria-label="自动高度外层卡片">
+        <DataTable<Host> variant="bare" noFoot columns={COLUMNS} rowKey={(r) => r.id} data={HOSTS} query={LOADED} empty={{ title: "没有主机" }} />
+      </Panel>
+      <DataTable<Host>
+        noFoot
+        columns={COLUMNS}
+        rowKey={(r) => r.id}
+        data={HOSTS}
+        query={LOADED}
+        empty={{ title: "没有主机" }}
+        panel={{ title: "默认填充面板表", "aria-label": "默认填充面板表" }}
+      />
+    </ConfigProvider>,
+  );
+  const autoPanel = screen.getByRole("region", { name: "自动高度面板表" });
+  const autoBare = screen.getByRole("region", { name: "自动高度外层卡片" });
+  const fillPanel = screen.getByRole("region", { name: "默认填充面板表" });
+  expect(autoPanel.querySelector(`.${s.frame}`)?.className).not.toContain(s.fill);
+  expect(autoBare.querySelector(`.${s.frame}`)?.className).not.toContain(s.fill);
+  expect(fillPanel.querySelector(`.${s.frame}`)?.className).toContain(s.fill);
+  expect(container.querySelectorAll(".hi-table-card")).toHaveLength(3);
+});
+
+it("variant=inset 空态表格采用紧凑 160px 最小高度，不随容器测量高度反复撑高", () => {
+  const { container } = render(
+    <ConfigProvider theme={{ token: { motion: false } }} button={{ autoInsertSpace: false }}>
+      <DataTable<Host>
+        variant="inset"
+        noFoot
+        columns={COLUMNS}
+        rowKey={(r) => r.id}
+        data={[]}
+        query={LOADED}
+        empty={{ title: "暂无登记记录" }}
+        ariaLabel="内嵌空表"
+      />
+    </ConfigProvider>,
+  );
+  expect(screen.getByText("暂无登记记录")).toBeTruthy();
+  const emptyWrap = container.querySelector(`.${s.empty}`) as HTMLElement | null;
+  expect(emptyWrap?.style.minHeight).toBe("160px");
 });

@@ -1,7 +1,7 @@
 // 交付管理纯辅助函数：状态色板、步骤树转换与导航、层级排序、规格数值单位解析、规则变量校验（零 UI 依赖）。
 import type { StepState, StepTreeItem } from "@/components/StepTree/StepTree";
 import { msg } from "@/i18n";
-import { statusOf, type Tone } from "@/lib/status";
+import { labelOf, statusOf, type Tone } from "@/lib/status";
 import type { AcceptanceReport, DeliveryProject, PlanItem } from "./api";
 
 export interface RawStepNode {
@@ -15,93 +15,6 @@ export interface RawStepNode {
   gateSatisfied: boolean;
   gateReason?: string;
   children?: RawStepNode[];
-}
-
-export function projectStatusTone(status: string): Tone {
-  switch (status) {
-    case "accepted":
-      return "success";
-    case "running":
-    case "verifying":
-      return "processing";
-    case "stopped":
-    case "pending_acceptance":
-      return "warning";
-    case "failed":
-    case "verify_failed":
-      return "error";
-    default:
-      return "neutral";
-  }
-}
-
-export function execStatusTone(status: string): Tone {
-  switch (status) {
-    case "success":
-    case "waived":
-      return "success";
-    case "held":
-    case "pending_manual_confirm":
-      return "warning";
-    default:
-      return statusOf("execution", status).tone;
-  }
-}
-
-export function checkStatusTone(status: string): Tone {
-  switch (status) {
-    case "passed":
-      return "success";
-    case "running":
-      return "processing";
-    case "warning":
-    case "unconfigured":
-      return "warning";
-    case "failed":
-      return "error";
-    default:
-      return "neutral";
-  }
-}
-
-export function precheckStatusTone(status: string): Tone {
-  switch (status) {
-    case "passed":
-    case "waived":
-      return "success";
-    case "warning":
-      return "warning";
-    case "failed":
-      return "error";
-    default:
-      return "neutral";
-  }
-}
-
-export function certStatusTone(status: string): Tone {
-  switch (status) {
-    case "ok":
-      return "success";
-    case "expiring_soon":
-      return "warning";
-    case "expired":
-      return "error";
-    default:
-      return "neutral";
-  }
-}
-
-export function diffActionTone(action: string): Tone {
-  switch (action) {
-    case "added":
-      return "success";
-    case "changed":
-      return "warning";
-    case "removed":
-      return "error";
-    default:
-      return "neutral";
-  }
 }
 
 export function mapStepState(status: string): StepState {
@@ -320,6 +233,84 @@ export function awaitingManualRemoval(project: DeliveryProject): boolean {
   return remaining.length > 0 && remaining.every((it) => it.action === "remove" && it.executionStatus === "pending_manual_confirm");
 }
 
+export interface RetryPlanSummary {
+  complete: boolean;
+  total: number;
+  failed: number;
+  cancelled: number;
+  pending: number;
+  unconfirmed: number;
+  hasUnconfirmed: boolean;
+}
+
+/**
+ * 对照后端 RetryFailed 与 checkUnconfirmedItems 统计本次重试覆盖的计划项范围：
+ * 排除 skip、check 与 waived，按 failed、cancelled、pending 计数；
+ * 计划项缺失、含错属项或与 summary.totalItems 不一致时标记 complete=false，不编造数量。
+ */
+export function retryPlanSummary(project: DeliveryProject): RetryPlanSummary {
+  const rawItems = project.planItems;
+  const scoped = scopedItems(project);
+  const summary = project.summary;
+  const complete =
+    Array.isArray(rawItems) &&
+    scoped.length === rawItems.length &&
+    (summary !== undefined
+      ? scoped.length === summary.totalItems &&
+        scoped.length >= summary.executableItems &&
+        scoped.length >= summary.failedItems + summary.unconfirmedItems
+      : scoped.length > 0);
+
+  let failed = 0;
+  let cancelled = 0;
+  let pending = 0;
+  let unconfirmed = 0;
+
+  for (const it of scoped) {
+    if (it.action === "skip" || it.action === "check" || it.waived) continue;
+    if (it.executionStatus === "unconfirmed" || it.executionStatus === "manual_intervention") {
+      unconfirmed++;
+    } else if (it.executionStatus === "failed") {
+      failed++;
+    } else if (it.executionStatus === "cancelled") {
+      cancelled++;
+    } else if (it.executionStatus === "pending") {
+      pending++;
+    }
+  }
+
+  const summaryUnconfirmed = summary?.unconfirmedItems ?? 0;
+  return {
+    complete,
+    total: failed + cancelled + pending,
+    failed,
+    cancelled,
+    pending,
+    unconfirmed,
+    hasUnconfirmed: unconfirmed > 0 || summaryUnconfirmed > 0,
+  };
+}
+
+/** 生成重试弹窗与生产二次确认共用的提示文案（与 RetryFailed 统计口径一致）。 */
+export function retryConfirmMessage(project: DeliveryProject): string {
+  const DT = msg.delivery.detail;
+  const info = retryPlanSummary(project);
+  if (info.hasUnconfirmed) {
+    const exactUnconfirmed =
+      info.complete && info.unconfirmed > 0 && (project.summary === undefined || info.unconfirmed === project.summary.unconfirmedItems)
+        ? info.unconfirmed
+        : undefined;
+    return DT.retryBlockedUnconfirmed(exactUnconfirmed);
+  }
+  if (!info.complete) return DT.retryIncomplete;
+  if (info.total === 0) return DT.retryEmpty;
+  const parts: string[] = [];
+  if (info.failed > 0) parts.push(DT.retryParts.failed(info.failed));
+  if (info.cancelled > 0) parts.push(DT.retryParts.cancelled(info.cancelled));
+  if (info.pending > 0) parts.push(DT.retryParts.pending(info.pending));
+  return DT.retryBody(info.total, parts.join(msg.common.listSep));
+}
+
 export interface PrecheckTarget {
   versionId: string;
   version: string;
@@ -386,7 +377,7 @@ export function planRows(project: DeliveryProject) {
     let status = item.executionStatus;
     if (item.action === "skip") status = skippedDB || missingService ? "skipped" : "unchanged";
     const label = status === "unchanged" ? run.action.skip : run.exec[status] ?? statusOf("execution", status).label;
-    const actionLabel = item.action === "skip" && status === "skipped" ? msg.delivery.detail.actions.skip : run.action[item.action] ?? item.action;
+    const actionLabel = item.action === "skip" && status === "skipped" ? msg.delivery.detail.actions.skip : labelOf(run.action, item.action, "delivery.action");
     const remark = planItemRemark(item);
     const source = item.action === "remove"
       ? run.removeSource(item.fromVersion || msg.common.empty, item.scriptName, status === "pending" || status === "pending_manual_confirm")
@@ -394,7 +385,7 @@ export function planRows(project: DeliveryProject) {
     const target = missingService ? undefined : item.targetKey;
     const targetVersion = item.action === "remove" || missingService ? undefined : item.toVersion;
     const hexState = executionHexStates[status] ?? status;
-    return { ...item, actionLabel, target, targetVersion, status, label, tone: execStatusTone(status), hexState, source, remark };
+    return { ...item, actionLabel, target, targetVersion, status, label, tone: status === "unchanged" ? "neutral" as const : statusOf("execution", status).tone, hexState, source, remark };
   });
 }
 

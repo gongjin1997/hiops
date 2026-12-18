@@ -13,13 +13,13 @@ import { denied, useRun } from "../checkpoint/useRun";
 import { lastEvent, validRun, waiting } from "../checkpoint/rules";
 import { DecisionDialog } from "../checkpoint/DecisionDialog";
 import L from "../checkpoint/messages.json";
-import { flowEventsToLogLines, flowStateTone } from "../util";
+import { flowEventsToLogLines } from "../util";
+import { labelOf } from "@/lib/status";
 import s from "../release.module.css";
-import { type Column, CopyText, DataTable, EmptyState, ErrorState, ForbiddenState, LOADED, Mono, Notice, ObjectSummary, PageLoading, Panel, Person, ReasonModal, SplitPanel, StatusDot, Time, useConfirm } from "@/foundation";
+import { type Column, CopyText, DataTable, EmptyState, ErrorState, ForbiddenState, LOADED, Mono, Notice, ObjectSummary, PageLoading, Panel, Person, ReasonModal, SplitPanel, Status, StatusBadge, Time, useConfirm } from "@/foundation";
 
 const W = msg.release.workflows;
 const D = W.detailPage;
-const ST = msg.release.status;
 
 export function WorkflowRunDetailPage() {
   const env = useRequiredEnvId();
@@ -73,12 +73,12 @@ function RunDetail({ access }: { access: RunAccess }) {
   const requested = canExec && keys.length === 1 && waiting(data, keys[0]) ? keys[0] : undefined;
   const stepCols: Column<FlowStepRow>[] = [
     { key: "k", title: D.stepCols.key, render: (_, r) => r.key === requested ? <LocatedStep step={r.key} /> : <Mono>{r.key}</Mono> },
-    { key: "kind", title: D.stepCols.kind, width: 112, render: (_, r) => <Tag>{W.stepKinds[r.kind] ?? r.kind}</Tag> },
+    { key: "kind", title: D.stepCols.kind, width: 132, render: (_, r) => <Tag>{labelOf(W.stepKinds, r.kind, "release.stepKind")}</Tag> },
     {
       key: "st",
       title: D.stepCols.state,
-      width: 96,
-      render: (_, r) => <StatusDot tone={flowStateTone(r.state)}>{ST[r.state] ?? r.state}</StatusDot>,
+      width: 112,
+      render: (_, r) => <Status domain="workflowStep" value={r.state} />,
     },
     {
       key: "ref",
@@ -111,7 +111,7 @@ function RunDetail({ access }: { access: RunAccess }) {
       <SplitPanel
         side={<ObjectSummary
           name={run.spec?.name || run.id}
-          meta={<StatusDot tone={flowStateTone(run.state)}>{ST[run.state] ?? run.state}</StatusDot>}
+          meta={<StatusBadge domain="workflowRun" value={run.state} />}
           facts={[
             { label: W.runCols.id, value: <CopyText value={run.id} /> },
             { label: D.facts.revision, value: <Mono>v{run.revision}</Mono> },

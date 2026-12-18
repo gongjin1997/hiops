@@ -9,8 +9,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -41,6 +43,7 @@ type stepContext struct {
 	confirm      string
 	apiParams    map[string]bool
 	definitions  []TemplateParam
+	groupDefs    []TemplateParam
 	values       map[string]string
 	component    bool
 	inspect      bool
@@ -129,6 +132,105 @@ func validDigest(s string) bool {
 	return err == nil
 }
 
+var scriptParamRefRegex = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_.-]{0,127})\}`)
+
+func isPlatformScriptEnvKey(key string) bool {
+	switch key {
+	case "HIOPS_ACTION", "HIOPS_SERVICE", "HIOPS_VERSION", "HIOPS_FROM_VERSION", "HIOPS_HOST", "HIOPS_ARTIFACT_DIR":
+		return true
+	}
+	return false
+}
+
+type scriptParamEntry struct {
+	key        string
+	raw        string
+	keyField   string
+	valueField string
+}
+
+// Resolve declared, non-sensitive template references once for both params and
+// legacy scriptParams. Plain literals stay unchanged; sensitive or nested refs are rejected.
+func (c stepContext) resolveScriptParamValue(raw string) (string, bool, string) {
+	if !strings.Contains(raw, "${") {
+		if runconfig.HasDeploymentFunction(raw) {
+			return "", false, "脚本参数仅支持引用已声明的非敏感模板参数"
+		}
+		if len(raw) > 2048 || strings.ContainsAny(raw, "\r\n\x00") {
+			return "", true, "脚本参数名或值无效，请检查名称、换行和 2048 字节上限"
+		}
+		return raw, true, ""
+	}
+	if runconfig.HasDeploymentFunction(raw) || strings.ContainsAny(raw, "\r\n\x00") {
+		return "", false, "脚本参数仅支持引用已声明的非敏感模板参数"
+	}
+	var badMsg string
+	resolved := scriptParamRefRegex.ReplaceAllStringFunc(raw, func(tok string) string {
+		if badMsg != "" {
+			return ""
+		}
+		refKey := tok[2 : len(tok)-1]
+		if c.component {
+			return ""
+		}
+		for _, p := range c.groupDefs {
+			if p.Key == refKey && (p.Sensitive || p.rawSensitiveInvalid) {
+				badMsg = "脚本参数不能引用敏感模板参数"
+				return ""
+			}
+		}
+		var def *TemplateParam
+		for i := range c.definitions {
+			if c.definitions[i].Key == refKey {
+				def = &c.definitions[i]
+				break
+			}
+		}
+		if def == nil {
+			badMsg = "脚本参数引用的模板参数未声明"
+			return ""
+		}
+		if def.Sensitive || def.rawSensitiveInvalid {
+			badMsg = "脚本参数不能引用敏感模板参数"
+			return ""
+		}
+		if def.Type != ParamTypeString && def.Type != ParamTypeBool && def.Type != ParamTypeHost {
+			badMsg = "脚本参数仅支持引用文本、布尔或主机类型的非敏感参数"
+			return ""
+		}
+		if !c.run {
+			return ""
+		}
+		val, ok := c.values[refKey]
+		if !ok || val == "" {
+			badMsg = "建栈时须为脚本引用的模板参数提供有效值"
+			return ""
+		}
+		if strings.Contains(val, "${") || runconfig.HasDeploymentFunction(val) {
+			badMsg = "脚本参数值不能包含嵌套变量或表达式"
+			return ""
+		}
+		if strings.ContainsAny(val, "\r\n\x00") {
+			badMsg = "脚本参数名或值无效，请检查名称、换行和 2048 字节上限"
+			return ""
+		}
+		return val
+	})
+	if badMsg != "" {
+		return "", false, badMsg
+	}
+	if strings.Contains(resolved, "${") {
+		return "", false, "脚本参数变量引用格式无效"
+	}
+	if !c.run {
+		return raw, false, ""
+	}
+	if len(resolved) > 2048 || strings.ContainsAny(resolved, "\r\n\x00") {
+		return "", false, "脚本参数名或值无效，请检查名称、换行和 2048 字节上限"
+	}
+	return resolved, true, ""
+}
+
 func (c stepContext) script(e stepErrors) (map[string]any, error) {
 	var in scriptInput
 	if !e.decode(&in) {
@@ -165,42 +267,71 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 			typ = "shell"
 		}
 	}
+	var entries []scriptParamEntry
+	paramRootField := "params"
+	_, hasParamsMap := e.st.Config["params"]
 	if raw, ok := e.st.Config["params"].(map[string]any); ok {
-		for _, v := range raw {
-			if _, ok := v.(string); !ok {
+		for _, k := range sortedConfigKeys(raw) {
+			v, isStr := raw[k].(string)
+			if !isStr {
 				e.config("params", "脚本参数值须为文本")
-				break
+				continue
 			}
+			entries = append(entries, scriptParamEntry{key: k, raw: v, keyField: "params", valueField: "params"})
 		}
 	}
 	if raw, ok := e.st.Config["scriptParams"]; ok {
+		paramRootField = "scriptParams"
 		rows, ok := raw.([]any)
-		if !ok || in.Params != nil {
+		if !ok || hasParamsMap {
 			e.config("scriptParams", "请使用一种脚本参数格式")
 		} else {
-			in.Params = map[string]string{}
+			seen := map[string]bool{}
 			for i, x := range rows {
 				row, _ := x.(map[string]any)
 				k, _ := row["key"].(string)
 				v, valid := row["value"].(string)
-				if _, dup := in.Params[k]; dup || k == "" {
-					e.config(fmt.Sprintf("scriptParams[%d].key", i), "脚本参数名不能为空或重复")
+				keyField := fmt.Sprintf("scriptParams[%d].key", i)
+				valField := fmt.Sprintf("scriptParams[%d].value", i)
+				dup := seen[k]
+				if dup || k == "" {
+					e.config(keyField, "脚本参数名不能为空或重复")
+				} else {
+					seen[k] = true
 				}
 				if !valid {
-					e.config(fmt.Sprintf("scriptParams[%d].value", i), "脚本参数值须为文本")
+					e.config(valField, "脚本参数值须为文本")
 				}
-				in.Params[k] = v
+				if k != "" && !dup && valid {
+					entries = append(entries, scriptParamEntry{key: k, raw: v, keyField: keyField, valueField: valField})
+				}
 			}
 		}
 	}
-	if len(in.Params) > 64 {
-		e.config("params", "脚本参数不能超过 64 个")
+	if len(entries) > 64 {
+		e.config(paramRootField, "脚本参数不能超过 64 个")
 	}
-	for key, val := range in.Params {
-		if !agentproto.ValidScriptParamName(key) || len(val) > 2048 || strings.ContainsAny(val, "\r\n\x00") {
-			e.config("params", "脚本参数名或值无效，请检查名称、换行和 2048 字节上限")
+	var resolvedParams map[string]string
+	concreteParams := map[string]bool{}
+	seenKeys := make(map[string]bool, len(entries))
+	if len(entries) > 0 {
+		resolvedParams = make(map[string]string, len(entries))
+	}
+	for _, entry := range entries {
+		seenKeys[entry.key] = true
+		if !agentproto.ValidScriptParamName(entry.key) {
+			e.config(entry.keyField, "脚本参数名或值无效，请检查名称、换行和 2048 字节上限")
+			continue
 		}
+		val, concrete, msg := c.resolveScriptParamValue(entry.raw)
+		if msg != "" {
+			e.config(entry.valueField, msg)
+			continue
+		}
+		resolvedParams[entry.key] = val
+		concreteParams[entry.key] = concrete
 	}
+	in.Params = resolvedParams
 	// A selector pins the registered digest. Re-read at admission, without
 	// exposing script source in a lookup response or trusting a client digest.
 	if !c.inspect && (in.ID != "" || (c.run && digest != "")) {
@@ -243,13 +374,43 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 		}
 		var allowed map[string]string
 		if json.Unmarshal(rules, &allowed) != nil {
-			e.config("params", "登记的参数规则无效")
+			e.config(paramRootField, "登记的参数规则无效")
 			return nil, nil
 		}
-		for key := range in.Params {
-			if _, ok := allowed[key]; !ok {
-				e.config("params", "参数未在脚本中登记，请核对参数名")
-				break
+		for _, entry := range entries {
+			expr, ok := allowed[entry.key]
+			if !ok {
+				e.config(entry.keyField, "参数未在脚本中登记，请核对参数名")
+				continue
+			}
+			if len(expr) == 0 || len(expr) > 256 {
+				e.config(entry.valueField, "登记的参数规则无效")
+				continue
+			}
+			re, rerr := regexp.Compile("^(?:" + expr + ")$")
+			if rerr != nil {
+				e.config(entry.valueField, "登记的参数规则无效")
+				continue
+			}
+			if concreteParams[entry.key] && !re.MatchString(resolvedParams[entry.key]) {
+				e.config(entry.valueField, "参数值不符合已登记格式")
+			}
+		}
+		if c.run {
+			for _, k := range slices.Sorted(maps.Keys(allowed)) {
+				if seenKeys[k] || isPlatformScriptEnvKey(k) {
+					continue
+				}
+				expr := allowed[k]
+				if len(expr) == 0 || len(expr) > 256 {
+					e.config(paramRootField, "登记的参数规则无效")
+					break
+				}
+				re, rerr := regexp.Compile("^(?:" + expr + ")$")
+				if rerr != nil || !re.MatchString("") {
+					e.config(paramRootField, "缺少脚本已登记的必填参数")
+					break
+				}
 			}
 		}
 		digest, typ, in.Name = registered, kind, name

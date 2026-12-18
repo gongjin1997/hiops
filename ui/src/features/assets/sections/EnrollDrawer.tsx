@@ -16,10 +16,10 @@ import {
   useEnrollments,
   type Enrollment,
 } from "../api";
-import { buildEnrollCommand, buildEnrollTicket, enrollmentFilename, enrollmentTone, isValidIpAddress } from "../util";
+import { buildEnrollCommand, buildEnrollTicket, enrollmentFilename, isValidIpAddress } from "../util";
 import s from "../assets.module.css";
 import { copyText } from "@/lib/compat/clipboard";
-import { ConfirmProvider, DataTable, FormDrawer, Mono, Notice, OneTimeSecret, RowActions, SectionTitle, StatusDot, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
+import { ConfirmProvider, DataTable, FormDrawer, Mono, Notice, OneTimeSecret, RowActions, SectionTitle, Status, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const E = msg.assets.enroll;
 
@@ -139,7 +139,7 @@ function EnvironmentEnrollment({ env, open, prefill, onClose }: EnrollProps) {
     { key: "name", title: E.cols.host, render: (_, r) => <span className={s.strong}>{r.name}</span> },
     { key: "addr", title: E.cols.address, width: 140, render: (_, r) => <Mono>{r.address}</Mono> },
     { key: "target", title: E.cols.target, width: 112, render: (_, r) => r.environment || msg.common.empty },
-    { key: "status", title: E.cols.status, width: 100, render: (_, r) => <StatusDot tone={enrollmentTone(r.status)}>{r.status}</StatusDot> },
+    { key: "status", title: E.cols.status, width: 100, render: (_, r) => <Status domain="enrollment" value={r.status} /> },
     { key: "exp", title: E.cols.expires, width: TIME_WIDTH, render: (_, r) => <Time value={r.expiresAt} /> },
     {
       key: "ops",

@@ -1,8 +1,12 @@
 // 接口管理分组的接口封装（只调用 /api/v1；类型严格对照 internal/gateway/{native_gateway,upstreams,monitor,store}.go）。
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { api, enc, type Query } from "@/lib/request/client";
+import { api, enc, requestRaw, type Query } from "@/lib/request/client";
 import { envApi } from "@/lib/env";
+import { currentSiteTimezone } from "@/lib/format/site";
 import { rangeToQuery } from "@/foundation";
+
+/** 转发到上游的调用在响应头里带调用记录编号（internal/httpx 的 CanonicalCallIDHeader）；平台直接拒绝的请求没有。 */
+export const CALL_ID_HEADER = "X-HiOPS-Call-ID";
 
 export interface GatewayParameter {
   type?: string;
@@ -77,6 +81,23 @@ export interface GatewayMonitorStats {
   successCount: number;
   sevenDayChartPara?: Record<string, number>;
   oneYearChartPara?: Record<string, number>;
+}
+
+/** 调用统计（internal/gateway/rule_monitor.go 的 CallMetrics）：没结束的调用只计入调用数；平均耗时只按有耗时的调用算。 */
+export interface GatewayCallMetrics {
+  callCount: number;
+  successCount: number;
+  failureCount: number;
+  elapsedCount: number;
+  /** 没有耗时样本时没有这个字段，和 0 毫秒不同 */
+  avgElapsedMs?: number;
+}
+
+/** GET …/gateway/rules/{id}/monitor：按现场时区分日（day 是现场日期 YYYY-MM-DD），只返回有调用的日子。 */
+export interface GatewayRuleMonitor extends GatewayCallMetrics {
+  ruleId: string;
+  timezone: string;
+  trend: (GatewayCallMetrics & { day: string })[];
 }
 
 export interface GatewayRouter {
@@ -155,6 +176,7 @@ export const gatewayKeys = {
   routers: (env: string) => [env, "gateway", "routers"] as const,
   upstreams: (env: string) => [env, "gateway", "upstreams"] as const,
   calls: (env: string, q: Query) => [env, "gateway", "calls", q] as const,
+  call: (env: string, id: string) => [env, "gateway", "call", id] as const,
   settings: (env: string) => [env, "gateway", "settings"] as const,
 };
 
@@ -180,6 +202,29 @@ export function useGatewayRule(env: string, id: string, session?: string) {
   });
 }
 
+/**
+ * 按时段读一条接口的调用统计。起止只在发请求时换算（rangeToQuery），查询键里放快捷项本身；
+ * 返回里带上这次实际用的起止和读取时间，页面按它们补齐没有调用的日子。
+ */
+export function useGatewayRuleMonitor(
+  env: string,
+  id: string,
+  range: { range?: string; from?: string; to?: string },
+  zone: string = currentSiteTimezone(),
+) {
+  return useQuery({
+    queryKey: [...gatewayKeys.rule(env, id), "monitor", range, zone] as const,
+    queryFn: async ({ signal }) => {
+      const window = rangeToQuery(range.range, range.from, range.to, "7d", zone);
+      const readAt = Date.now();
+      const data = await api.get<GatewayRuleMonitor>(envApi(env, `/gateway/rules/${enc(id)}/monitor`), { query: window, signal });
+      return { ...data, window, readAt };
+    },
+    placeholderData: keepPreviousData,
+    enabled: !!id,
+  });
+}
+
 export function useGatewayRouters(env: string) {
   return useQuery({
     queryKey: gatewayKeys.routers(env),
@@ -194,17 +239,40 @@ export function useGatewayUpstreams(env: string) {
   });
 }
 
-export function useGatewayCalls(env: string, query: Query & { range?: string; from?: string; to?: string }) {
+/**
+ * 调用记录按游标翻页（DESIGN.md 5.8）。后端的游标和筛选条件绑定（internal/gateway/call_history.go），
+ * 所以第一页按快捷项现算起止，带 before 的页沿用第一页实际用的起止：页面翻页时把它写进地址，这里直接用地址里的 from、to。
+ * 返回里带上这一页实际用的起止。
+ */
+export function useGatewayCalls(
+  env: string,
+  query: Query & { before?: string },
+  time: { range?: string; from?: string; to?: string },
+  zone: string = currentSiteTimezone(),
+) {
   return useQuery({
-    queryKey: gatewayKeys.calls(env, query),
-    queryFn: () => {
-      const { range, from, to, ...rest } = query;
-      return api.get<Listed<GatewayCall> & { limit: number; offset: number }>(
+    queryKey: gatewayKeys.calls(env, { ...query, ...time, zone }),
+    queryFn: async ({ signal }) => {
+      const window = query.before
+        ? rangeToQuery("custom", time.from, time.to, "7d", zone)
+        : rangeToQuery(time.range, time.from, time.to, "7d", zone);
+      const page = await api.get<Listed<GatewayCall> & { limit: number; next?: string }>(
         envApi(env, "/gateway/calls"),
-        { query: { ...rest, ...rangeToQuery(range, from, to) } },
+        { query: { ...query, ...window }, signal },
       );
+      return { ...page, window };
     },
     placeholderData: keepPreviousData,
+  });
+}
+
+/** 按编号读一条调用记录（GET …/gateway/calls/{id}）；不存在或不在当前环境时是 404。 */
+export function useGatewayCall(env: string, id: string) {
+  return useQuery({
+    queryKey: gatewayKeys.call(env, id),
+    queryFn: ({ signal }) => api.get<GatewayCall>(envApi(env, `/gateway/calls/${enc(id)}`), { signal }),
+    enabled: !!id,
+    retry: false,
   });
 }
 
@@ -222,10 +290,11 @@ export const gatewayApi = {
   deleteRule: (env: string, id: string) => api.delete<unknown>(envApi(env, `/gateway/rules/${enc(id)}`)),
   updateRuleAuth: (env: string, id: string, body: { needAuthorize: boolean; authAppIds: string[]; authServiceAccounts: string[] }) =>
     api.put<unknown>(envApi(env, `/gateway/rules/${enc(id)}/auth`), body),
+  /** 试调：任何状态码都原样返回（requestRaw），页面显示状态码、调用编号和正文。 */
   invokeRule: (env: string, ruleRef: string, method: string, params: Record<string, unknown>) =>
     method.toUpperCase() === "GET"
-      ? api.get<unknown>(envApi(env, `/gateway/invoke/${enc(ruleRef)}`), { query: params as Query })
-      : api.post<unknown>(envApi(env, `/gateway/invoke/${enc(ruleRef)}`), params),
+      ? requestRaw("GET", envApi(env, `/gateway/invoke/${enc(ruleRef)}`), { query: params as Query })
+      : requestRaw("POST", envApi(env, `/gateway/invoke/${enc(ruleRef)}`), { body: params }),
   createRouter: (env: string, body: GatewayRouterInput) => api.post<GatewayRouter>(envApi(env, "/gateway/routers"), body),
   updateRouter: (env: string, id: string, body: GatewayRouterInput) => api.put<GatewayRouter>(envApi(env, `/gateway/routers/${enc(id)}`), body),
   deleteRouter: (env: string, id: string) => api.delete<unknown>(envApi(env, `/gateway/routers/${enc(id)}`)),

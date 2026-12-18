@@ -1,12 +1,12 @@
 // 应用部署纯辅助函数单元测试。
 import { describe, expect, it } from "vitest";
+import { statusOf } from "@/lib/status";
 import {
   eventsToLogLines,
   generateStackName,
   hasDependencyCycle,
   moveItem,
   parseBulkParams,
-  runStatusTone,
 } from "../util";
 
 describe("apps/util", () => {
@@ -50,7 +50,7 @@ describe("apps/util", () => {
     ]);
     expect(lines[0]?.level).toBe("system");
     expect(lines[1]?.level).toBe("error");
-    expect(runStatusTone("succeeded")).toBe("success");
-    expect(runStatusTone("manual_intervention")).toBe("warning");
+    expect(statusOf("execution", "succeeded").tone).toBe("success");
+    expect(statusOf("execution", "manual_intervention").tone).toBe("warning");
   });
 });

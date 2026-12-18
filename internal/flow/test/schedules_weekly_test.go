@@ -148,7 +148,7 @@ func TestWeeklySchedulePostgres(t *testing.T) {
 	a.request(t, "POST", "/schedules", "viewer", "read-only", in, 403, nil)
 	bad := in
 	bad.Kind = "monthly"
-	a.request(t, "POST", "/schedules", "operator", "unknown", bad, 400, nil)
+	a.request(t, "POST", "/schedules", "operator", "unknown", bad, 422, nil)
 	a.request(t, "POST", "/schedules", "operator", "same-key", in, 201, &created)
 	a.request(t, "POST", "/schedules", "operator", "same-key", in, 200, &same)
 	if created.ID == "" || same.ID != created.ID || created.NextRunAt == nil || !created.NextRunAt.Equal(first) {

@@ -16,6 +16,17 @@
 .inset > .foot { min-height: 48px; padding: var(--hi-space-8) var(--hi-space-12); }
 .pager { margin-left: auto; }
 
+/* 视口太矮或手机宽度时，卡片按内容高度、内容区整体滚动（3.4 兜底、3.6）：表格区也按内容高度，不在卡片里另开一个滚动区。
+   列多时仍由组件库在表格里横向滚动 */
+@media (max-height: 599px), (max-width: 767px) {
+  .fill { height: auto; flex: none; }
+  .fill > .wrap { flex: none; overflow: visible; }
+}
+/* 手机：表脚左右 16，合计和翻页放不下一行时换行，翻页靠右 */
+@media (max-width: 767px) {
+  .foot { flex-wrap: wrap; row-gap: var(--hi-space-8); padding-inline: var(--hi-space-16); }
+}
+
 .skeleton { display: block; height: 12px; border-radius: var(--hi-radius-sm); background: var(--hi-color-fill-2); }
 .empty { display: flex; flex-direction: column; justify-content: center; }
 

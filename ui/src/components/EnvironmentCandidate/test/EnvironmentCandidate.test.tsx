@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ConfigProvider, Form } from "antd";
+import { Col, ConfigProvider, Form, Row } from "antd";
 import { authKeys } from "@/lib/auth";
 import { EnvironmentCandidate } from "../EnvironmentCandidate";
 import { useCandidateCheck } from "../api";
@@ -189,4 +189,49 @@ it("提交复查中切换环境，即使响应迟到也不放行", async () => {
   rerender("other");
   wait.resolve(response([target]));
   await expect(pending).rejects.toThrow("表单已失效");
+});
+
+it("DEF-FE-01：两列并排时自适应列宽不写死 480px，已选应用后部署目标仍可点击与键盘选择", async () => {
+  const appItem = { id: "orders", name: "订单服务", disabled: false };
+  stub(url => {
+    if (url.pathname.endsWith("/applications")) return response([appItem]);
+    return response([target]);
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(authKeys.navigation("lab"), { permissions: ["env.settings:read"] });
+  let latest: Record<string, unknown> = {};
+  const { container } = render(
+    <ConfigProvider theme={{ token: { motion: false } }}>
+      <QueryClientProvider client={client}>
+        <Form layout="vertical" onValuesChange={(_, all) => { latest = all; }}>
+          <Row gutter={[24, 16]}>
+            <Col xs={24} lg={12}><EnvironmentCandidate env="lab" field="application" /></Col>
+            <Col xs={24} lg={12}><EnvironmentCandidate env="lab" field="environment" /></Col>
+          </Row>
+        </Form>
+      </QueryClientProvider>
+    </ConfigProvider>,
+  );
+
+  const selects = container.querySelectorAll<HTMLElement>(".ant-select");
+  expect(selects).toHaveLength(2);
+  for (const el of selects) {
+    expect(el.style.width).toBe("100%");
+    expect(el.style.maxWidth).toBe("100%");
+  }
+
+  // 先选应用（触发清除按钮出现），再直接操作部署目标
+  const appBox = screen.getByRole("combobox", { name: /应用/ });
+  const envBox = screen.getByRole("combobox", { name: /部署目标/ });
+  fireEvent.mouseDown(appBox);
+  fireEvent.click((await screen.findAllByText(appItem.name)).at(-1)!);
+  await waitFor(() => expect(latest.application).toEqual({ env: "lab", id: "orders", name: "订单服务" }));
+  expect(screen.getByRole("button", { name: "Clear" })).toBeTruthy();
+
+  // 键盘选择部署目标
+  fireEvent.mouseDown(envBox);
+  await screen.findByText(target.name);
+  fireEvent.keyDown(envBox, { key: "ArrowDown", keyCode: 40 });
+  fireEvent.keyDown(envBox, { key: "Enter", keyCode: 13 });
+  await waitFor(() => expect(latest.environment).toEqual({ env: "lab", id: "east", name: "东部集群" }));
 });

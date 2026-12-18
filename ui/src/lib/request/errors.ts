@@ -74,42 +74,74 @@ export function parseErrorBody(status: number, body: unknown, fallback: string):
 
 export const isApiError = (e: unknown): e is ApiError => e instanceof ApiError;
 
-/** 把服务端 422 details.fields 映射到表单字段错误；返回未命中字段或全局兜底文案（G05）。 */
+export type FieldNameMapper =
+  | Record<string, string | (string | number)[]>
+  | ((field: string) => string | (string | number)[] | undefined);
+
+export interface ApplyFormFieldErrorsOptions {
+  /** 可选字段名映射：把服务端字段路径（如 "new"、"config.issuer"）映射到表单 Form.Item name。 */
+  fieldMap?: FieldNameMapper;
+}
+
+function parseFieldPath(path: string): (string | number)[] {
+  const segments: (string | number)[] = [];
+  for (const part of path.split(".")) {
+    const m = /^([^[\]]+)\[(\d+)\]$/.exec(part);
+    if (m) {
+      segments.push(m[1], Number(m[2]));
+    } else if (part) {
+      segments.push(part);
+    }
+  }
+  return segments;
+}
+
+function resolveFieldPath(rawField: string, fieldMap?: FieldNameMapper): (string | number)[] {
+  if (typeof fieldMap === "function") {
+    const mapped = fieldMap(rawField);
+    if (Array.isArray(mapped)) return mapped;
+    if (typeof mapped === "string" && mapped) return parseFieldPath(mapped);
+  } else if (fieldMap && Object.prototype.hasOwnProperty.call(fieldMap, rawField)) {
+    const mapped = fieldMap[rawField];
+    if (Array.isArray(mapped)) return mapped;
+    if (typeof mapped === "string" && mapped) return parseFieldPath(mapped);
+  }
+  return parseFieldPath(rawField);
+}
+
+/** 把服务端 422/400 details.fields 映射到表单字段错误；返回命中数量、字段路径列表与兜底文案（G05）。 */
 export function applyFormFieldErrors(
   setFields: (fields: Array<{ name: (string | number)[]; errors: string[] }>) => void,
   err: unknown,
-): { applied: number; fallbackMessage: string } {
+  options?: ApplyFormFieldErrorsOptions,
+): { applied: number; fallbackMessage: string; firstField?: (string | number)[]; fields: (string | number)[][] } {
   if (!isApiError(err)) {
-    return { applied: 0, fallbackMessage: err instanceof Error ? err.message : "" };
+    return { applied: 0, fallbackMessage: err instanceof Error ? err.message : "", fields: [] };
   }
   const fields = err.fieldErrors.filter((f) => f.field);
   if (fields.length === 0) {
-    return { applied: 0, fallbackMessage: err.message };
+    return { applied: 0, fallbackMessage: err.message, fields: [] };
   }
-  const byField = new Map<string, string[]>();
+  const byKey = new Map<string, { name: (string | number)[]; errors: string[] }>();
   for (const f of fields) {
-    const list = byField.get(f.field) ?? [];
-    list.push(f.message);
-    byField.set(f.field, list);
-  }
-  const mapped: Array<{ name: (string | number)[]; errors: string[] }> = [];
-  for (const [path, messages] of byField.entries()) {
-    // Parse paths like "name" or "steps[2].timeout" into AntD NamePath segments.
-    const segments: (string | number)[] = [];
-    for (const part of path.split(".")) {
-      const m = /^([^[\]]+)\[(\d+)\]$/.exec(part);
-      if (m) {
-        segments.push(m[1], Number(m[2]));
-      } else if (part) {
-        segments.push(part);
-      }
-    }
-    if (segments.length > 0) {
-      mapped.push({ name: segments, errors: messages });
+    const segments = resolveFieldPath(f.field, options?.fieldMap);
+    if (segments.length === 0) continue;
+    const key = segments.map((seg) => `${typeof seg}:${String(seg)}`).join("\u0000");
+    const existing = byKey.get(key);
+    if (existing) {
+      if (!existing.errors.includes(f.message)) existing.errors.push(f.message);
+    } else {
+      byKey.set(key, { name: segments, errors: [f.message] });
     }
   }
+  const mapped = Array.from(byKey.values());
   if (mapped.length > 0) {
     setFields(mapped);
   }
-  return { applied: mapped.length, fallbackMessage: err.message };
+  return {
+    applied: mapped.length,
+    fallbackMessage: err.message,
+    firstField: mapped[0]?.name,
+    fields: mapped.map((m) => m.name),
+  };
 }

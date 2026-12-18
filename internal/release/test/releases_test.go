@@ -3,7 +3,9 @@ package release_test
 import (
 	"encoding/json"
 	"hiops/internal/release"
+	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestReleaseAggregate(t *testing.T) {
@@ -42,8 +44,56 @@ func TestReleaseIntentCanonicalTargetOrder(t *testing.T) {
 	if release.ReleaseHash(first) != release.ReleaseHash(second) {
 		t.Fatal("equivalent node selection hashes differently")
 	}
-	input.NodeIDs = []string{"a", "a"}
+	input.NodeIDs = []string{"b", " a", "a", "", "b"}
+	if err := release.NormalizeReleaseInput(&input); err != nil {
+		t.Fatalf("repeated and blank nodes should be dropped, got %v", err)
+	}
+	third, _ := json.Marshal(input)
+	if release.ReleaseHash(first) != release.ReleaseHash(third) {
+		t.Fatalf("repeated node selection hashes differently: %v", input.NodeIDs)
+	}
+	input.NodeIDs = []string{" ", ""}
 	if err := release.NormalizeReleaseInput(&input); err == nil {
-		t.Fatal("duplicated node was accepted")
+		t.Fatal("empty node selection was accepted")
+	}
+}
+
+func TestReleaseInputNamesTheInvalidField(t *testing.T) {
+	base := release.ReleaseInput{Name: "sample", Application: "demo", Environment: "staging", ArtifactID: "a1", ConfigVersionID: "v1", NodeIDs: []string{"a"}}
+	cases := []struct {
+		edit func(*release.ReleaseInput)
+		want string
+	}{
+		{func(in *release.ReleaseInput) { in.Name = " " }, "发布名称"},
+		{func(in *release.ReleaseInput) { in.Application = "-bad" }, "应用标识"},
+		{func(in *release.ReleaseInput) { in.Environment = "a/b" }, "部署目标环境"},
+		{func(in *release.ReleaseInput) { in.ArtifactID = "" }, "制品"},
+		{func(in *release.ReleaseInput) { in.ConfigVersionID = "" }, "配置版本"},
+	}
+	for _, tc := range cases {
+		input := base
+		input.NodeIDs = append([]string(nil), base.NodeIDs...)
+		tc.edit(&input)
+		err := release.NormalizeReleaseInput(&input)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("want error naming %q, got %v", tc.want, err)
+		}
+	}
+}
+
+func TestConciseReleaseMessageKeepsReportsAcceptable(t *testing.T) {
+	if got := release.ConciseReleaseMessage("  安装失败:\n\texit status 1\r\n  "); got != "安装失败: exit status 1" {
+		t.Fatalf("multi-line message not folded: %q", got)
+	}
+	if got := release.ConciseReleaseMessage("\n\t "); got != "节点已上报状态" {
+		t.Fatalf("blank message not replaced: %q", got)
+	}
+	long := strings.Repeat("错误", 300)
+	got := release.ConciseReleaseMessage(long)
+	if len(got) > 400 || !utf8.ValidString(got) || !strings.HasSuffix(got, "…") {
+		t.Fatalf("long message not cut cleanly: %d bytes, valid=%v", len(got), utf8.ValidString(got))
+	}
+	if !release.ValidReleaseText(release.ConciseReleaseMessage("bad\xffbyte\x00end"), 400) {
+		t.Fatal("tidied message still fails release text validation")
 	}
 }

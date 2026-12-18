@@ -68,3 +68,50 @@ export function executionBoundary(value: string | undefined, zone: string, end: 
   if (!end) return new Date(boundary).toISOString();
   return new Date(boundary - 1).toISOString().replace(".999Z", ".999999999Z");
 }
+
+const wallDateTime = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}):(\d{2}):(\d{2})$/;
+
+function zoneOffsetMs(at: number, zone: string): number {
+  const wall = wallTime(at, zone);
+  return Date.parse(wall.replace(" ", "T") + "Z") - at;
+}
+
+// 将现场时区的日历日期（YYYY-MM-DD）或墙钟时刻（YYYY-MM-DD HH:mm:ss）换算为 UTC RFC 3339 边界。
+// 已带偏移的时间戳原样保留；非法字符串原样透传交由服务端拒绝。
+export function siteBoundary(value: string | undefined, zone: string, end: boolean): string | undefined {
+  const raw = value?.trim();
+  if (!raw) return undefined;
+  if (calendarDay(raw)) return executionBoundary(raw, zone, end);
+  const m = wallDateTime.exec(raw);
+  if (!m || !calendarDay(m[1]) || !zoneId(zone)) return value;
+  const hh = Number(m[2]), mm = Number(m[3]), ss = Number(m[4]);
+  if (hh > 23 || mm > 59 || ss > 59) return value;
+  const dayStart = dayBoundary(m[1], zone, false);
+  const dayEnd = dayBoundary(m[1], zone, true) - 1000;
+  if (dayEnd < dayStart) return executionBoundary(m[1], zone, end);
+  const target = `${m[1]} ${m[2]}:${m[3]}:${m[4]}`;
+  const asUtc = Date.parse(`${m[1]}T${m[2]}:${m[3]}:${m[4]}Z`);
+  const offsets = new Set([zoneOffsetMs(dayStart, zone), zoneOffsetMs(dayEnd, zone)]);
+  const matches: number[] = [];
+  for (const off of offsets) {
+    const candidate = asUtc - off;
+    if (wallTime(candidate, zone) === target) matches.push(candidate);
+  }
+  let ms: number;
+  if (matches.length > 0) {
+    matches.sort((a, b) => a - b);
+    ms = end ? matches[matches.length - 1]! : matches[0]!;
+  } else {
+    // 夏令时前跳空洞：取紧随其后的有效现场整秒。
+    let left = Math.floor(dayStart / 1000) - 1;
+    let right = Math.floor(dayEnd / 1000) + 1;
+    while (right - left > 1) {
+      const mid = Math.floor((left + right) / 2);
+      if (wallTime(mid * 1000, zone) < target) left = mid;
+      else right = mid;
+    }
+    ms = right * 1000;
+  }
+  if (!end) return new Date(ms).toISOString();
+  return new Date(ms + 999).toISOString().replace(".999Z", ".999999999Z");
+}

@@ -40,7 +40,7 @@ function ProcessList({ env, canWrite }: { env: string; canWrite: boolean }) {
 
   const cols: Column<ProcessDef>[] = [
     { key: "name", title: P.cols.name, dataIndex: "name", ellipsis: true },
-    { key: "proc", title: P.cols.process, width: 160, render: (_, r) => (r.processName ? <Mono>{r.processName}</Mono> : msg.common.empty) },
+    { key: "proc", title: P.cols.process, width: 144, render: (_, r) => (r.processName ? <Mono>{r.processName}</Mono> : msg.common.empty) },
     { key: "port", title: P.cols.port, width: 100, align: "right", render: (_, r) => (r.port ? <Mono>{String(r.port)}</Mono> : msg.common.empty) },
     { key: "dir", title: P.cols.dir, ellipsis: true, render: (_, r) => (r.workDir ? <Mono>{r.workDir}</Mono> : msg.common.empty) },
     { key: "hosts", title: P.cols.hosts, width: 110, align: "right", render: (_, r) => P.hostsCount(hostList(r.hostNames).length) },
@@ -48,7 +48,7 @@ function ProcessList({ env, canWrite }: { env: string; canWrite: boolean }) {
     {
       key: "ops",
       title: P.cols.actions,
-      width: 140,
+      width: 132,
       render: (_, r) => (
         <RowActions
           actions={[

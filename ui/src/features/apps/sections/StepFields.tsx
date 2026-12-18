@@ -92,7 +92,7 @@ function ScriptSource({ env, fields, config, update, issues, readOnly, template 
       </Field>}
       <Field label={M.scriptContent} error={error} required>
         {template ?
-          <CodeEditor ariaLabel={M.scriptContent} value={content} language={language} readOnly={readOnly} onChange={edit} /> :
+          <CodeEditor ariaLabel={M.scriptContent} value={content} language={language} readOnly={readOnly} onChange={edit} placeholder={msg.common.scriptPlaceholder} /> :
           <Input.TextArea aria-label={M.scriptContent} value={body} rows={5} disabled={readOnly} onChange={e => edit(e.target.value)} />}
         <Hint>{M.inline}</Hint>
       </Field>

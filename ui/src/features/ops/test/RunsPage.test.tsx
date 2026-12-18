@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
@@ -7,6 +7,7 @@ import zhCN from "antd/locale/zh_CN";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { authKeys } from "@/lib/auth";
 import { envKeys, switchEnvPath } from "@/lib/env";
+import { findOption } from "@/testing/select";
 import { Component } from "../routes";
 
 const base = "/api/v1/environments/lab";
@@ -148,25 +149,25 @@ it.each(["", "/r1?source=check", "/f1?source=workflow_run", "/k1"])("缺少执�
   expect(calls).toHaveLength(0);
 });
 
-it("日期框的清除按钮一次删除两个日期，保留状态与类型并回到第一页", async () => {
+it("时间筛选切回全部时间一次删除两个日期，保留状态与类型并回到第一页", async () => {
   mount("?from=" + date + "&to=" + date + "&type=ops_job&status=failed&page=2");
   await screen.findByText(check.name);
-  const range = screen.getByPlaceholderText("结束日期").parentElement!.parentElement!;
-  fireEvent.click(within(range).getByRole("button", { name: "清除" }));
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: "时间" }));
+  fireEvent.click(await findOption("全部时间"));
   await waitFor(() => expect(Object.fromEntries(calls.at(-1)!.searchParams)).toEqual({
     type: "ops_job", status: "failed", limit: "20", offset: "0",
   }));
 });
 
 it.each([
-  ["2024-03-10", "2024-03-10T05:00:00.000Z", "2024-03-11T03:59:59.999999999Z"],
-  ["2024-11-03", "2024-11-03T04:00:00.000Z", "2024-11-04T04:59:59.999999999Z"],
-])("现场日历 %s 等待设置后才请求完整闭区间", async (day, start, end) => {
+  ["2024-03-10", "2024-03-10T05:00:00.000Z", "2024-03-11T03:59:59.999999999Z", "03-10"],
+  ["2024-11-03", "2024-11-03T04:00:00.000Z", "2024-11-04T04:59:59.999999999Z", "11-03"],
+])("现场日历 %s 等待设置后才请求完整闭区间", async (day, start, end, md) => {
   mount("?from=" + day + "&to=" + day, [check], [read], "America/New_York", true);
   await screen.findByText(check.name);
   expect(calls.map(u => u.pathname)).toEqual(["/api/v1/bootstrap", base + "/executions"]);
   expect(Object.fromEntries(calls[1].searchParams)).toEqual({ from: start, to: end, limit: "20", offset: "0" });
-  expect(screen.getAllByDisplayValue(day)).toHaveLength(2);
+  expect(screen.getByText(`时间：${md} 至 ${md}`)).toBeTruthy();
   expect(screen.queryByText("UTC")).toBeNull();
 });
 
@@ -184,7 +185,7 @@ it("同一页面现场时区变化后按新日界重查，旧结果不再显示"
 });
 
 it("切换环境只清除执行列表的日期与分页，保留类型、状态和其他页面查询", () => {
-  const search = "?from=2024-03-10&to=2024-03-11&status=failed&type=ops_job&page=3&before=x&pageSize=10";
+  const search = "?range=today&from=2024-03-10&to=2024-03-11&status=failed&type=ops_job&page=3&before=x&pageSize=10";
   expect(switchEnvPath(page, search, "next", "ops/runs")).toBe("/console/env/next/ops/runs?status=failed&type=ops_job&pageSize=10");
   expect(switchEnvPath(page, search, "lab", "ops/runs")).toBe(page + search);
   expect(switchEnvPath("/console/env/lab/home", search, "next", "home")).toBe("/console/env/next/home" + search);
@@ -199,7 +200,7 @@ it("仅指定结束日时不填开始日，带偏移的旧链接保持瞬时精�
   mount("?from=" + encodeURIComponent(time));
   await screen.findByText(check.name);
   expect(calls.at(-1)?.searchParams.get("from")).toBe(time);
-  expect(screen.getByDisplayValue("2024-03-01")).toBeTruthy();
+  expect(screen.getByText("时间：03-01 至 现在")).toBeTruthy();
 });
 
 it("非法时区不按浏览器时间或默认值提交查询", async () => {

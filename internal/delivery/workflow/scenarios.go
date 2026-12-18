@@ -4,9 +4,12 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
+	"unicode/utf8"
 
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
+	"hiops/internal/execution"
 	"hiops/internal/httpx"
 )
 
@@ -272,6 +275,99 @@ type EvalContext struct {
 	ScriptsView    *version.VersionScriptsView
 	ParamsValid    bool
 	ParamErrors    []string
+	// StopReason is the reason recorded when an operator stopped the run; shown
+	// on the page so a stopped project says why it stopped.
+	StopReason string
+}
+
+// firstExecFailure names the first non-waived plan item whose execution failed,
+// was cancelled or needs checking, with its last error, so the page can say which
+// service stopped the run and why instead of only a count.
+func firstExecFailure(items []PlanItem) string {
+	var first *PlanItem
+	for i := range items {
+		it := &items[i]
+		if it.Waived || it.Action == ActionSkip || it.Action == ActionCheck {
+			continue
+		}
+		switch it.ExecutionStatus {
+		case execution.StatusFailed, execution.StatusCancelled, execution.StatusUnconfirmed, execution.StatusManualIntervention:
+		default:
+			continue
+		}
+		if first == nil || it.Seq < first.Seq {
+			first = it
+		}
+	}
+	if first == nil {
+		return ""
+	}
+	what := strings.TrimSpace(first.LastError)
+	if what == "" {
+		what = map[string]string{execution.StatusFailed: "执行失败", execution.StatusCancelled: "执行已取消", execution.StatusUnconfirmed: "结果待核对", execution.StatusManualIntervention: "需要人工处理"}[first.ExecutionStatus]
+	}
+	return serviceLabel(*first) + "：" + clipReason(what)
+}
+
+// firstCheckFailure names the first non-waived plan item whose health check failed.
+func firstCheckFailure(items []PlanItem) string {
+	var first *PlanItem
+	for i := range items {
+		it := &items[i]
+		if it.Waived || it.CheckStatus != "failed" {
+			continue
+		}
+		if first == nil || it.Seq < first.Seq {
+			first = it
+		}
+	}
+	if first == nil {
+		return ""
+	}
+	return serviceLabel(*first) + "检查未通过"
+}
+
+func serviceLabel(it PlanItem) string {
+	name := strings.TrimSpace(it.ServiceName)
+	if name == "" {
+		name = it.ID
+	}
+	if t := strings.TrimSpace(it.TargetKey); t != "" && t != name {
+		return "服务「" + name + "」（" + t + "）"
+	}
+	return "服务「" + name + "」"
+}
+
+func clipReason(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if utf8.RuneCountInString(s) <= 120 {
+		return s
+	}
+	return string([]rune(s)[:120]) + "…"
+}
+
+func withDetail(reason, detail string) string {
+	if detail == "" {
+		return reason
+	}
+	return reason + "；首个是" + detail
+}
+
+func stoppedNote(ec EvalContext) string {
+	if ec.Project.Status != StatusStopped {
+		return ""
+	}
+	if r := strings.TrimSpace(ec.StopReason); r != "" {
+		return "执行已停止（" + clipReason(r) + "）"
+	}
+	return "执行已停止"
+}
+
+func prefixStopped(ec EvalContext, reason string) string {
+	if note := stoppedNote(ec); note != "" {
+		return note + "；" + reason
+	}
+	return reason
 }
 
 const manualRemovalReason = "下线实例待人工确认，请核实后确认已下线"
@@ -393,7 +489,7 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 			node.GateReason = fmt.Sprintf("仍有 %d 个服务实例在执行中", ec.Summary.RunningItems)
 		case ec.Summary.FailedItems > 0 || ec.Summary.UnconfirmedItems > 0:
 			node.Status = StepStatusFailed
-			node.GateReason = fmt.Sprintf("存在 %d 项失败与 %d 项待核对", ec.Summary.FailedItems, ec.Summary.UnconfirmedItems)
+			node.GateReason = prefixStopped(ec, withDetail(fmt.Sprintf("存在 %d 项失败与 %d 项待核对", ec.Summary.FailedItems, ec.Summary.UnconfirmedItems), firstExecFailure(ec.PlanItems)))
 		case pendingRemoval(ec.PlanItems):
 			node.Status = StepStatusActive
 			node.GateReason = manualRemovalReason
@@ -415,7 +511,7 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 			node.GateReason = "服务健康检查正在内核中异步执行"
 		case ec.Summary.ChecksFailed > 0 || ec.Project.Status == StatusVerifyFailed:
 			node.Status = StepStatusFailed
-			node.GateReason = fmt.Sprintf("存在 %d 项服务检查失败", ec.Summary.ChecksFailed)
+			node.GateReason = withDetail(fmt.Sprintf("存在 %d 项服务检查失败", ec.Summary.ChecksFailed), firstCheckFailure(ec.PlanItems))
 		case checksDone && hasPlan && (ec.Summary.ChecksPassed > 0 || ec.Summary.ChecksUnconfig > 0):
 			node.Status = StepStatusDone
 			node.GateSatisfied = true
@@ -431,7 +527,7 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 				node.GateReason = "服务调测正在内核中执行"
 			case ec.Summary.ChecksFailed > 0 || ec.Project.Status == StatusVerifyFailed:
 				node.Status = StepStatusFailed
-				node.GateReason = fmt.Sprintf("存在 %d 项调测失败", ec.Summary.ChecksFailed)
+				node.GateReason = withDetail(fmt.Sprintf("存在 %d 项调测失败", ec.Summary.ChecksFailed), firstCheckFailure(ec.PlanItems))
 			case checksDone && hasPlan && (ec.Summary.ChecksPassed > 0 || ec.Summary.ChecksUnconfig > 0):
 				node.Status = StepStatusDone
 				node.GateSatisfied = true
@@ -450,7 +546,11 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 			node.GateReason = "服务部署或调测进行中"
 		} else if ec.Summary.FailedItems > 0 || ec.Summary.UnconfirmedItems > 0 || ec.Summary.ChecksFailed > 0 {
 			node.Status = StepStatusFailed
-			node.GateReason = "存在未通过的部署项或检查项，请重试或带理由豁免"
+			detail := firstExecFailure(ec.PlanItems)
+			if detail == "" {
+				detail = firstCheckFailure(ec.PlanItems)
+			}
+			node.GateReason = prefixStopped(ec, withDetail("存在未通过的部署项或检查项，请重试或带理由豁免", detail))
 		} else if pendingRemoval(ec.PlanItems) {
 			node.Status = StepStatusActive
 			node.GateReason = manualRemovalReason

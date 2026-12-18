@@ -12,9 +12,9 @@ import {
   type IntegrationView,
 } from "../api";
 import { ObjectStores } from "../fileStores/ObjectStores";
-import { integrationTone, parseLineList } from "../util";
+import { parseLineList } from "../util";
 import s from "../admin.module.css";
-import { FormActions, Notice, SectionTitle, StatusDot } from "@/foundation";
+import { FormActions, Notice, SectionTitle, Status } from "@/foundation";
 
 const I = msg.admin.integrations;
 const ST = msg.admin.env.storage;
@@ -119,6 +119,15 @@ function ObjectStoreEditor({
     {
       invalidate: [adminKeys.integrationsList, adminKeys.integrationsStatus],
       success: ST.saved,
+      form,
+      fieldMap: {
+        "config.endpoint": "endpoint",
+        "config.bucket": "bucket",
+        "config.region": "region",
+        "config.signatureVersion": "signatureVersion",
+        "config.sources": "sourcesText",
+        credentials: "accessKey",
+      },
       errorToast: false,
       onSuccess: () => setTestRes(null),
     },
@@ -132,7 +141,7 @@ function ObjectStoreEditor({
 
   return (
     <div className={s.formCard}>
-      <SectionTitle extra={item && <StatusDot tone={integrationTone(item.status)}>{C.statusLabels[item.status] ?? item.statusLabel}</StatusDot>}>{title}</SectionTitle>
+      <SectionTitle extra={item && <Status domain="integration" value={item.status} />}>{title}</SectionTitle>
       <span className={s.muted}>{desc}</span>
       {testRes && (
         <Notice type={testRes.ok ? "success" : "error"}>
@@ -266,6 +275,15 @@ export function IntegrationsRegistrySection() {
     {
       invalidate: [adminKeys.integrationsList, adminKeys.integrationsStatus],
       success: R.saved,
+      form,
+      fieldMap: {
+        "config.url": "url",
+        "config.namespace": "namespace",
+        "config.tokenRealm": "tokenRealm",
+        "config.mode": "mode",
+        "config.caCertPem": "caCertPem",
+        credentials: mode === "bearer" ? "token" : "password",
+      },
       errorToast: false,
       onSuccess: () => setTestRes(null),
     },
@@ -280,7 +298,7 @@ export function IntegrationsRegistrySection() {
   return (
     <div className={s.section}>
       <div className={s.formCard}>
-        <SectionTitle extra={item && <StatusDot tone={integrationTone(item.status)}>{C.statusLabels[item.status] ?? item.statusLabel}</StatusDot>}>{I.registry.title}</SectionTitle>
+        <SectionTitle extra={item && <Status domain="integration" value={item.status} />}>{I.registry.title}</SectionTitle>
         <span className={s.muted}>{I.registry.desc}</span>
         {testRes && (
           <Notice type={testRes.ok ? "success" : "error"}>
@@ -393,6 +411,8 @@ export function IntegrationsDeliverySection() {
     {
       invalidate: [adminKeys.integrationsList, adminKeys.integrationsStatus],
       success: C.saved,
+      form,
+      fieldMap: (f) => (f.startsWith("config.") ? f.slice("config.".length) : undefined),
       errorToast: false,
       onSuccess: () => setTestRes(null),
     },
@@ -407,7 +427,7 @@ export function IntegrationsDeliverySection() {
   return (
     <div className={s.section}>
       <div className={s.formCard}>
-        <SectionTitle extra={item && <StatusDot tone={integrationTone(item.status)}>{C.statusLabels[item.status] ?? item.statusLabel}</StatusDot>}>{I.delivery.title}</SectionTitle>
+        <SectionTitle extra={item && <Status domain="integration" value={item.status} />}>{I.delivery.title}</SectionTitle>
         <span className={s.muted}>{I.delivery.desc}</span>
         {testRes && (
           <Notice type={testRes.ok ? "success" : "error"}>

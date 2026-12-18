@@ -4,6 +4,7 @@ import { Button, Collapse, Form, Input, Select, Switch, Tag } from "antd";
 import { msg } from "@/i18n";
 import { usePermissions } from "@/lib/auth";
 import { errorText, useAction } from "@/lib/query/action";
+import { labelOf } from "@/lib/status";
 import {
   adminApi,
   adminKeys,
@@ -12,9 +13,8 @@ import {
   type IntegrationTestResult,
   type RegistrySettingsInput,
 } from "../api";
-import { integrationTone } from "../util";
 import s from "../admin.module.css";
-import { DescriptionList, FormActions, Notice, SectionTitle, StatusDot, Time, useConfirm } from "@/foundation";
+import { DescriptionList, FormActions, Notice, SectionTitle, Status, Time, useConfirm } from "@/foundation";
 
 const R = msg.admin.env.registry;
 const ST = msg.admin.env.storage;
@@ -75,6 +75,8 @@ export function EnvRegistrySection({ envId }: { envId: string }) {
     {
       invalidate: [adminKeys.envRegistry(envId)],
       success: R.saved,
+      form,
+      fieldMap: { credentials: mode === "bearer" ? "token" : "password" },
       errorToast: false,
     },
   );
@@ -84,7 +86,7 @@ export function EnvRegistrySection({ envId }: { envId: string }) {
       <SectionTitle extra={<>
         {reg.data && (
           <div className={s.inlineRow}>
-            <Tag variant="outlined">{C.sourceTag(R.sourceLabel, C.sourceLabels[reg.data.source] ?? reg.data.source)}</Tag>
+            <Tag variant="outlined">{C.sourceTag(R.sourceLabel, labelOf(C.sourceLabels, reg.data.source, "admin.source"))}</Tag>
             {reg.data.hasCredentials && <Tag>{C.configured}</Tag>}
           </div>
         )}
@@ -194,6 +196,14 @@ export function EnvStorageSection({ envId }: { envId: string }) {
     {
       invalidate: [adminKeys.envIntegration(envId, "object_store")],
       success: ST.saved,
+      form,
+      fieldMap: {
+        "config.endpoint": "endpoint",
+        "config.bucket": "bucket",
+        "config.region": "region",
+        "config.signatureVersion": "signatureVersion",
+        credentials: "accessKey",
+      },
       errorToast: false,
       onSuccess: () => setTestRes(null),
     },
@@ -218,8 +228,8 @@ export function EnvStorageSection({ envId }: { envId: string }) {
       <SectionTitle extra={<>
         {data && (
           <div className={s.inlineRow}>
-            <StatusDot tone={integrationTone(data.status)}>{C.statusLabels[data.status] ?? data.statusLabel}</StatusDot>
-            <Tag variant="outlined">{C.sourceLabels[data.source] ?? data.source}</Tag>
+            <Status domain="integration" value={data.status} />
+            <Tag variant="outlined">{labelOf(C.sourceLabels, data.source, "admin.source")}</Tag>
           </div>
         )}
       </>}>{ST.title}</SectionTitle>

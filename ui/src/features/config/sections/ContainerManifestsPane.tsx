@@ -9,6 +9,7 @@ import { CodeEditor, CodeViewer, DiffViewer } from "@/components/Code/Code";
 import { envHref } from "@/lib/env";
 import { usePageCrumbs } from "@/lib/page/meta";
 import { errorText, useAction } from "@/lib/query/action";
+import { labelOf } from "@/lib/status";
 import {
   configKeys,
   k8sManifestApi,
@@ -25,16 +26,10 @@ import { readServices, useCreateScope, useManifestServices } from "../manifestCa
 import P from "../manifestMessages.json";
 import { ManifestPreviewPane } from "./ManifestPreview";
 import s from "../config.module.css";
-import { BlockState, EmptyState, ErrorState, FormDrawer, FormModal, Notice, Panel, SideList, SplitPanel, StatusDot, useCloseGuard, useConfirm, useUnsavedGuard } from "@/foundation";
+import { BlockState, EmptyState, ErrorState, FormDrawer, FormModal, Notice, Panel, SideList, SplitPanel, Status, StatusDot, useCloseGuard, useConfirm, useUnsavedGuard } from "@/foundation";
 
 const F = msg.config.files;
 const M = F.manifests;
-
-function statusTone(st: string): "success" | "warning" | "neutral" {
-  if (st === "active") return "success";
-  if (st === "pending") return "warning";
-  return "neutral";
-}
 
 interface ManifestAccess {
   env: string;
@@ -269,8 +264,8 @@ function ManifestServiceDetail({ env, summary, canWrite, canReadCatalog, canRead
           return (
             <div key={r.id} className={[s.revRow, on ? s.revOn : ""].join(" ")}>
               <span className={s.revName}>{M.revLabel(r.revision)}</span>
-              <StatusDot tone={statusTone(r.status)}>{M.status[r.status] ?? r.status}</StatusDot>
-              <Tag variant="outlined">{M.source[r.sourceKind] ?? r.sourceKind}</Tag>
+              <Status domain="manifestRevision" value={r.status} />
+              <Tag variant="outlined">{labelOf(M.source, r.sourceKind, "config.manifestSource")}</Tag>
               {r.sourceVersion && <Typography.Text ellipsis={{ tooltip: r.sourceVersion }}>{r.sourceVersion}</Typography.Text>}
               {!isActive && (
                 <span className={s.revActions}>

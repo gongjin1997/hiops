@@ -27,11 +27,10 @@ import {
   type FlowRunRow,
   type FlowTemplateRow,
 } from "../api";
-import { flowStateTone, hasWorkflowCycle, isValidSlug } from "../util";
-import { DataTable, Duration, Field, FormDrawer, FormGroup, Hint, IconButton, Mono, NameLink, Notice, Panel, Person, RowActions, StatusDot, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
+import { hasWorkflowCycle, isValidSlug } from "../util";
+import { DataTable, Duration, Field, FormDrawer, FormGroup, Hint, IconButton, Mono, NameLink, Notice, Person, RowActions, Status, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const W = msg.release.workflows;
-const ST = msg.release.status;
 
 export function WorkflowsPage() {
   const env = useRequiredEnvId();
@@ -226,8 +225,8 @@ function Workspace({ session }: { session: Session }) {
     {
       key: "st",
       title: W.runCols.state,
-      width: 96,
-      render: (_, r) => <StatusDot tone={flowStateTone(r.state)}>{ST[r.state] ?? r.state}</StatusDot>,
+      width: 112,
+      render: (_, r) => <Status domain="workflowRun" value={r.state} />,
     },
     { key: "own", title: W.runCols.owner, render: (_, r) => <Person name={r.owner} /> },
     {
@@ -249,7 +248,7 @@ function Workspace({ session }: { session: Session }) {
       render: (_, r) => {
         const run = lastRuns.get(r.id);
         return run
-          ? <span><StatusDot tone={flowStateTone(run.state)}>{ST[run.state] ?? run.state}</StatusDot> <Hint><Time value={run.createdAt} /></Hint></span>
+          ? <span><Status domain="workflowRun" value={run.state} /> <Hint><Time value={run.createdAt} /></Hint></span>
           : <Typography.Text type="secondary">{W.neverRun}</Typography.Text>;
       },
     },
@@ -284,10 +283,9 @@ function Workspace({ session }: { session: Session }) {
   ];
 
   return (
-    <Panel padding="none">
+    <>
       <DataTable<FlowTemplateRow>
         id="release.workflows"
-        variant="bare"
         toolbar={{
           search: { value: list.q, onChange: list.setQ, placeholder: W.search },
           filtered: list.filtered,
@@ -408,6 +406,6 @@ function Workspace({ session }: { session: Session }) {
           </Button>
         </Flex>
       </FormDrawer>
-    </Panel>
+    </>
   );
 }

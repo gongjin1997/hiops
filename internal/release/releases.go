@@ -18,7 +18,9 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -137,7 +139,7 @@ CREATE TABLE IF NOT EXISTS relay_release_installations (
 `
 
 const (
-	MaxReleaseNodes    = 100
+	MaxReleaseNodes    = 1000
 	maxReleasePayload  = 10 << 30 // 10 GiB configurable ceiling for streamed unified artifacts (问题 28)
 	maxReleaseConfig   = 1 << 20
 	maxReleaseAttempts = 3
@@ -152,7 +154,7 @@ type ReleaseInput struct {
 	Environment            string   `json:"environment" label:"目标部署环境" required:"true" minLength:"1" maxLength:"80"`
 	ArtifactID             string   `json:"artifactId" label:"制品编号" required:"true" minLength:"1" maxLength:"128"`
 	ConfigVersionID        string   `json:"configVersionId" label:"配置版本编号" required:"true" minLength:"1" maxLength:"128"`
-	NodeIDs                []string `json:"nodeIds" label:"目标节点编号列表" required:"true" desc:"选择 1 至 100 个属于当前环境的执行节点"`
+	NodeIDs                []string `json:"nodeIds" label:"目标节点编号列表" required:"true" desc:"选择 1 至 1000 个属于当前环境的执行节点"`
 	MaxConcurrentDownloads int      `json:"maxConcurrentDownloads,omitempty" label:"最大并发下载数" minimum:"0" desc:"0 表示不限制并发下载数"`
 	MaxConcurrentInstalls  int      `json:"maxConcurrentInstalls,omitempty" label:"最大并发安装数" minimum:"0" desc:"0 表示不限制并发安装数"`
 	ConfirmEnvironment     string   `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"向生产环境发起发布时须填写当前环境名称进行二次确认"`
@@ -411,30 +413,105 @@ func ValidReleaseEnvironment(environment string) bool {
 	return ValidReleaseText(environment, 80) && environment != "." && environment != ".." && !strings.ContainsAny(environment, `/\`)
 }
 
-func NormalizeReleaseInput(input *ReleaseInput) error {
-	if input.PackageFormat != "" && input.PackageFormat != "executable" && input.PackageFormat != "elasticsearch-tar" && input.PackageFormat != "generic-tar" {
-		return &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "软件包格式须为 Linux 可执行文件、Elasticsearch 压缩包或通用服务包（generic-tar）"}
+func releaseFieldsError(fe httpx.FieldErrors) error {
+	fields := fe.List()
+	if len(fields) == 0 {
+		return &httpx.ReleaseError{
+			Status:  http.StatusUnprocessableEntity,
+			Code:    httpx.ErrCodeValidationFailed,
+			Message: "请求参数校验未通过",
+		}
 	}
-	if input.MaxConcurrentDownloads < 0 || input.MaxConcurrentInstalls < 0 {
-		return &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "并发下载与并发安装上限不能为负数"}
+	summary := fields[0].Message
+	if len(fields) > 1 {
+		summary = fields[0].Message + "（共 " + strconv.Itoa(len(fields)) + " 项校验失败）"
+	}
+	return &httpx.ReleaseError{
+		Status:  http.StatusUnprocessableEntity,
+		Code:    httpx.ErrCodeValidationFailed,
+		Message: summary,
+		Details: map[string]any{"fields": fields},
+	}
+}
+
+func releaseFieldError(field, message string) error {
+	var fe httpx.FieldErrors
+	fe.Add(field, message)
+	return releaseFieldsError(fe)
+}
+
+func appendReleaseErrorFields(dst *httpx.FieldErrors, err error) (bool, bool) {
+	var re *httpx.ReleaseError
+	if !errors.As(err, &re) || re.Status != http.StatusUnprocessableEntity || re.Details == nil {
+		return false, false
+	}
+	list, ok := re.Details["fields"].([]httpx.FieldError)
+	if !ok || len(list) == 0 {
+		return false, false
+	}
+	hasEnvErr := false
+	for _, f := range list {
+		if f.Field == "environment" {
+			hasEnvErr = true
+		}
+		dst.Add(f.Field, f.Message)
+	}
+	return true, hasEnvErr
+}
+
+func NormalizeReleaseInput(input *ReleaseInput) error {
+	var fe httpx.FieldErrors
+	if input.PackageFormat != "" && input.PackageFormat != "executable" && input.PackageFormat != "elasticsearch-tar" && input.PackageFormat != "generic-tar" {
+		fe.Add("packageFormat", "软件包格式须为 Linux 可执行文件、Elasticsearch 压缩包或通用服务包（generic-tar）")
+	}
+	if input.MaxConcurrentDownloads < 0 {
+		fe.Add("maxConcurrentDownloads", "并发下载上限不能为负数")
+	}
+	if input.MaxConcurrentInstalls < 0 {
+		fe.Add("maxConcurrentInstalls", "并发安装上限不能为负数")
 	}
 	input.Name = strings.TrimSpace(input.Name)
 	input.Application = strings.TrimSpace(input.Application)
 	input.Environment = strings.TrimSpace(input.Environment)
-	if !ValidReleaseText(input.Name, 160) || !ApplicationSlug.MatchString(input.Application) || !ValidReleaseEnvironment(input.Environment) {
-		return &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "请提供发布名称、有效的应用标识和环境"}
+	input.ArtifactID = strings.TrimSpace(input.ArtifactID)
+	input.ConfigVersionID = strings.TrimSpace(input.ConfigVersionID)
+	if !ValidReleaseText(input.Name, 160) {
+		fe.Add("name", "请填写发布名称（不超过 160 字节，不含控制字符）")
 	}
-	if !ValidReleaseText(input.ArtifactID, 128) || !ValidReleaseText(input.ConfigVersionID, 128) {
-		return &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "请指定制品和配置版本"}
+	if !ApplicationSlug.MatchString(input.Application) {
+		fe.Add("application", "应用标识须以字母或数字开头，只含字母、数字、下划线和短横线，最长 64 个字符")
 	}
-	if len(input.NodeIDs) == 0 || len(input.NodeIDs) > MaxReleaseNodes {
-		return &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "请选择 1 至 100 个节点"}
+	if !ValidReleaseEnvironment(input.Environment) {
+		fe.Add("environment", "请选择有效的部署目标环境")
 	}
-	sort.Strings(input.NodeIDs)
-	for i, id := range input.NodeIDs {
-		if !ValidReleaseText(id, 128) || i > 0 && id == input.NodeIDs[i-1] {
-			return &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "节点标识无效或重复"}
+	if !ValidReleaseText(input.ArtifactID, 128) {
+		fe.Add("artifactId", "请选择要发布的制品")
+	}
+	if !ValidReleaseText(input.ConfigVersionID, 128) {
+		fe.Add("configVersionId", "请选择配置版本")
+	}
+	// Blank entries and repeated nodes are dropped rather than rejected: selecting a node twice
+	// means the same thing as selecting it once.
+	nodes := make([]string, 0, len(input.NodeIDs))
+	for _, id := range input.NodeIDs {
+		if id = strings.TrimSpace(id); id != "" {
+			nodes = append(nodes, id)
 		}
+	}
+	sort.Strings(nodes)
+	input.NodeIDs = slices.Compact(nodes)
+	if len(input.NodeIDs) == 0 || len(input.NodeIDs) > MaxReleaseNodes {
+		fe.Add("nodeIds", "请选择 1 至 "+strconv.Itoa(MaxReleaseNodes)+" 个节点")
+	} else {
+		for _, id := range input.NodeIDs {
+			if !ValidReleaseText(id, 128) {
+				fe.Add("nodeIds", "节点标识无效："+id)
+				break
+			}
+		}
+	}
+	if fe.Any() {
+		return releaseFieldsError(fe)
 	}
 	return nil
 }
@@ -477,8 +554,16 @@ func ReadReleasePayload(ctx context.Context, tx *sql.Tx, project string, input R
 // ReadReleasePayloadWithKey resolves artifact metadata and a unified config file revision
 // (config_revision joined with config_file) for a release (方案 6.5).
 func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, input ReleaseInput, credentialKey string) (ReleasePayload, error) {
+	var fe httpx.FieldErrors
+	envValid := true
 	if _, err := httpx.RequireEnvironment(ctx, tx, project, input.Environment); err != nil {
-		return ReleasePayload{}, err
+		var re *httpx.ReleaseError
+		if errors.As(err, &re) && re.Status == http.StatusBadRequest {
+			fe.Add("environment", re.Message)
+			envValid = false
+		} else {
+			return ReleasePayload{}, err
+		}
 	}
 	x := ReleasePayload{PackageFormat: input.PackageFormat, ArtifactID: input.ArtifactID, ConfigVersionID: input.ConfigVersionID}
 	var header []byte
@@ -514,28 +599,28 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 		return nil
 	})
 	if errors.Is(err, sql.ErrNoRows) {
-		return x, &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "当前环境中找不到指定的制品"}
-	}
-	if err != nil {
+		fe.Add("artifactId", "当前环境中找不到指定的制品")
+	} else if err != nil {
 		return x, err
-	}
-	x.SHA256 = strings.ToLower(x.SHA256)
-	if hash, err := hex.DecodeString(x.SHA256); err != nil || len(hash) != sha256.Size || x.Size < 1 || x.Size > maxReleasePayload {
-		return x, &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "制品大小或 SHA-256 无效"}
-	}
-	if input.PackageFormat != "" {
-		if input.PackageFormat == "elasticsearch-tar" {
-			if _, err := agentproto.ParseSoftwareManifest(header); err != nil {
-				return x, &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "请选择包含版本及 SHA-512 的 Elasticsearch 安装清单"}
+	} else {
+		x.SHA256 = strings.ToLower(x.SHA256)
+		if hash, herr := hex.DecodeString(x.SHA256); herr != nil || len(hash) != sha256.Size || x.Size < 1 || x.Size > maxReleasePayload {
+			fe.Add("artifactId", "制品大小或 SHA-256 无效")
+		} else if input.PackageFormat != "" {
+			if input.PackageFormat == "elasticsearch-tar" {
+				if _, perr := agentproto.ParseSoftwareManifest(header); perr != nil {
+					fe.Add("packageFormat", "请选择包含版本及 SHA-512 的 Elasticsearch 安装清单")
+				}
+			} else if input.PackageFormat == "executable" && !bytes.HasPrefix(header, []byte("\x7fELF")) {
+				fe.Add("packageFormat", "请选择 Linux ELF 可执行制品")
 			}
-		} else if input.PackageFormat == "executable" && !bytes.HasPrefix(header, []byte("\x7fELF")) {
-			return x, &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "请选择 Linux ELF 可执行制品"}
 		}
 	}
-	var fileID, encoding string
-	var rawConfig []byte
-	err = store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
-		return tx.QueryRowContext(ctx, `SELECT f.id, r.contents, r.content_encoding
+	if envValid {
+		var fileID, encoding string
+		var rawConfig []byte
+		err = store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
+			return tx.QueryRowContext(ctx, `SELECT f.id, r.contents, r.content_encoding
  FROM config_file_revisions r
  JOIN config_files f ON f.id = r.file_id
  WHERE r.version_id = $1
@@ -544,36 +629,82 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
       AND (f.release_application='' OR f.release_application=$4))
      OR (f.file_kind = 'appcfg' AND (f.project_id = $2 OR f.project_id = '' OR f.appid = $2))
    )`, input.ConfigVersionID, project, input.Environment, input.Application).Scan(&fileID, &rawConfig, &encoding)
-	})
-	if errors.Is(err, sql.ErrNoRows) {
-		return x, &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "找不到当前环境下该部署目标的配置版本"}
+		})
+		if errors.Is(err, sql.ErrNoRows) {
+			fe.Add("configVersionId", "找不到当前环境下该部署目标的配置版本")
+		} else if err != nil {
+			return x, err
+		} else {
+			x.Config, err = configcenter.DecodeConfigRevisionContent(fileID, encoding, rawConfig, credentialKey)
+			if err != nil {
+				fe.Add("configVersionId", "无法解密所选配置文件版本")
+			} else if len(x.Config) > maxReleaseConfig {
+				fe.Add("configVersionId", "配置版本超过 1 MiB")
+			} else {
+				x.ConfigSHA256 = ReleaseHash([]byte(x.Config))
+			}
+		}
 	}
-	if err != nil {
-		return x, err
+	if fe.Any() {
+		return x, releaseFieldsError(fe)
 	}
-	x.Config, err = configcenter.DecodeConfigRevisionContent(fileID, encoding, rawConfig, credentialKey)
-	if err != nil {
-		return x, &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "无法解密所选配置文件版本"}
-	}
-	if len(x.Config) > maxReleaseConfig {
-		return x, &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "配置版本超过 1 MiB"}
-	}
-	x.ConfigSHA256 = ReleaseHash([]byte(x.Config))
 	return x, nil
 }
 
+// ReadReleaseTargets resolves the selected nodes in one query and, when some cannot take part,
+// names each of them with the reason instead of a single generic rejection.
 func ReadReleaseTargets(ctx context.Context, tx *sql.Tx, project, environment string, ids []string) ([]ReleaseTarget, error) {
-	targets := make([]ReleaseTarget, 0, len(ids))
-	for _, id := range ids {
-		target := ReleaseTarget{ID: id}
-		err := tx.QueryRowContext(ctx, `SELECT name FROM node_agents WHERE project_id=$1 AND id=$2 AND environment=$3 AND disabled_at IS NULL AND retired_at IS NULL AND NOT EXISTS(SELECT 1 FROM cmdb_inventory_assets a WHERE a.project_id=$1 AND a.node_id=$2 AND a.retired_at IS NOT NULL)`, project, id, environment).Scan(&target.Name)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "所选节点必须属于当前环境和部署目标"}
-		}
-		if err != nil {
+	rows, err := tx.QueryContext(ctx, `SELECT n.id,n.name,n.environment,n.disabled_at IS NOT NULL,n.retired_at IS NOT NULL,
+ EXISTS(SELECT 1 FROM cmdb_inventory_assets a WHERE a.project_id=$1 AND a.node_id=n.id AND a.retired_at IS NOT NULL)
+ FROM node_agents n WHERE n.project_id=$1 AND n.id=ANY($2)`, project, pq.Array(ids))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	type nodeState struct {
+		name, environment               string
+		disabled, retired, assetRetired bool
+	}
+	found := make(map[string]nodeState, len(ids))
+	for rows.Next() {
+		var id string
+		var st nodeState
+		if err := rows.Scan(&id, &st.name, &st.environment, &st.disabled, &st.retired, &st.assetRetired); err != nil {
 			return nil, err
 		}
-		targets = append(targets, target)
+		found[id] = st
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	targets := make([]ReleaseTarget, 0, len(ids))
+	var problems []string
+	for _, id := range ids {
+		st, ok := found[id]
+		reason := ""
+		switch {
+		case !ok:
+			problems = append(problems, id+"（节点不存在）")
+			continue
+		case st.environment != environment:
+			reason = "属于 " + st.environment + " 环境"
+		case st.disabled:
+			reason = "已停用"
+		case st.retired || st.assetRetired:
+			reason = "已退役"
+		}
+		if reason != "" {
+			problems = append(problems, st.name+"（"+reason+"）")
+			continue
+		}
+		targets = append(targets, ReleaseTarget{ID: id, Name: st.name})
+	}
+	if len(problems) > 0 {
+		const shown = 10
+		if len(problems) > shown {
+			problems = append(problems[:shown], "等 "+strconv.Itoa(len(problems))+" 个节点")
+		}
+		return nil, releaseFieldError("nodeIds", "以下节点不能参与本次发布："+strings.Join(problems, "、"))
 	}
 	return targets, nil
 }
@@ -671,20 +802,42 @@ func (s *Service) reserveRelease(ctx context.Context, tx *sql.Tx, project, actor
 		return existing, false, err
 	}
 	if len(input.NodeIDs) == 0 {
-		return "", false, &httpx.ReleaseError{Status: http.StatusUnprocessableEntity, Message: "请选择至少一台属于当前环境的主机"}
+		return "", false, releaseFieldError("nodeIds", "请选择至少一台属于当前环境的主机")
 	}
-	if s.RequireHosts != nil {
-		if err := s.RequireHosts(ctx, tx, project, input.NodeIDs); err != nil {
+	var fe httpx.FieldErrors
+	payload, err := ReadReleasePayloadWithKey(ctx, tx, project, input, s.CredentialKey)
+	hasEnvErr := false
+	if err != nil {
+		var ok bool
+		if ok, hasEnvErr = appendReleaseErrorFields(&fe, err); !ok {
 			return "", false, err
 		}
 	}
-	payload, err := ReadReleasePayloadWithKey(ctx, tx, project, input, s.CredentialKey)
-	if err != nil {
-		return "", false, err
+	var targets []ReleaseTarget
+	if !hasEnvErr {
+		hostErrRecorded := false
+		if s.RequireHosts != nil {
+			if err := s.RequireHosts(ctx, tx, project, input.NodeIDs); err != nil {
+				var re *httpx.ReleaseError
+				if errors.As(err, &re) && re.Status == http.StatusUnprocessableEntity {
+					fe.Add("nodeIds", re.Message)
+					hostErrRecorded = true
+				} else {
+					return "", false, err
+				}
+			}
+		}
+		if !hostErrRecorded {
+			targets, err = ReadReleaseTargets(ctx, tx, project, input.Environment, input.NodeIDs)
+			if err != nil {
+				if ok, _ := appendReleaseErrorFields(&fe, err); !ok {
+					return "", false, err
+				}
+			}
+		}
 	}
-	targets, err := ReadReleaseTargets(ctx, tx, project, input.Environment, input.NodeIDs)
-	if err != nil {
-		return "", false, err
+	if fe.Any() {
+		return "", false, releaseFieldsError(fe)
 	}
 	id, err := s.InsertRelease(ctx, tx, project, actor, key, fingerprint, "deploy", "", input, payload, targets)
 	if err != nil {

@@ -6,3 +6,7 @@
 /* 执行详情右栏：上面是进度与操作，日志撑满剩下的高度（卡片体有确定高度，百分比高度能解析）。 */
 .logPane { height: 100%; }
 .logPane > :last-child:not(:first-child) { border-top: 1px solid var(--hi-color-border); }
+
+/* 表单顶部的提示条：与第一个字段隔开 16；没有提示时不占位 */
+.formNotices { display: flex; flex-direction: column; gap: var(--hi-space-8); margin-bottom: var(--hi-space-16); }
+.formNotices:empty { display: none; }

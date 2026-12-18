@@ -928,6 +928,7 @@ func (s *Server) StackOpsService() *stackops.Service {
 		RunNodeServiceCheck:    s.runNodeServiceCheck,
 		AuditPlatformEvent:     s.auditPlatformEvent,
 		SelectMemberSteps:      deployapi.StackOpsMemberSteps,
+		ReadStackSharedParams:  deployapi.StackOpsSharedParams,
 		GetTemplateStackOpsTx:  depstack.GetTemplateStackOpsTx,
 		SaveTemplateStackOpsTx: depstack.SaveTemplateStackOpsTx,
 		ResolveStackOpsForStack: func(ctx context.Context, tx *sql.Tx, app, stackID string) (map[string]any, contract.StackOpsConfig, error) {
@@ -1198,10 +1199,7 @@ func (s *Server) SiteService() *site.Service {
 					continue
 				}
 				_, content, _, ferr := version.LoadVersionFileContent(ctx, root.DB, pv.ID, sv.Name, "container_manifest")
-				if ferr != nil || strings.TrimSpace(content) == "" {
-					content = sv.ContainerManifest
-				}
-				if strings.TrimSpace(content) != "" {
+				if ferr == nil && strings.TrimSpace(content) != "" {
 					_, _, _ = k8s.CreateVersionProposal(ctx, root.DB, envID, sv.Name, pv.ID, pv.Version, content, actorID)
 				}
 			}
@@ -1693,6 +1691,17 @@ func (s *Server) buildHandler() http.Handler {
 				AppID:         scoped.LegacyAppID(),
 				CredentialKey: scoped.options.Delivery.CredentialKey,
 			}, cleanup, nil
+		},
+		ReadOutboundPolicy: func(ctx context.Context) (outbound.Policy, error) {
+			settings, err := environment.ReadOutboundPolicyStrict(ctx, s.platformServer().DB)
+			if err != nil {
+				return outbound.StrictDefault, err
+			}
+			allow, err := outbound.ParseAllowlist(settings.Allowlist)
+			if err != nil {
+				return outbound.StrictDefault, err
+			}
+			return outbound.Policy{Strict: true, Allowlist: allow}, nil
 		},
 		AuditPlatformEvent: s.auditPlatformEvent,
 	}.RegisterRoutes(m)

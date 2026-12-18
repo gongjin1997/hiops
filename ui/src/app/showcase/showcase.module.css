@@ -38,9 +38,14 @@
 .batchSep { width: 1px; height: 20px; background: rgb(250 249 245 / 18%); }
 .batchDanger { color: var(--hi-color-error-on-dark); }
 .treeBox { display: flex; flex-direction: column; height: 380px; padding-bottom: var(--hi-space-8); }
+.sideBox { display: flex; flex-direction: column; height: 380px; border-left: 1px solid var(--hi-color-split); }
 .logBox { display: flex; flex-direction: column; height: 220px; }
 .hexBox { margin-top: var(--hi-space-8); }
 .palette { display: flex; gap: var(--hi-space-8); }
 .palette div { flex: 1; text-align: center; font-size: var(--hi-font-size-sm); line-height: 16px; color: var(--hi-color-text-tertiary); }
 .palette i { display: block; height: 28px; margin-bottom: var(--hi-space-4); border-radius: var(--hi-radius-sm); }
 .palette b { display: block; font-weight: 400; font-family: var(--hi-font-family-code); }
+.demoPane { padding: var(--hi-space-12); }
+@media (max-width: 767px) {
+  .sheet, .grid2 { grid-template-columns: minmax(0, 1fr); }
+}

@@ -28,16 +28,17 @@ export function IntegrationsSaltSection() {
   const perms = usePermissions(undefined);
   const canWrite = perms.has("system.integration:write");
   const all = useSystemSettingsAll();
-  const [text, setText] = useState("");
+  const [form] = Form.useForm<{ errorKeywords: string }>();
 
   useEffect(() => {
     if (!all.data?.salt) return;
-    setText((all.data.salt.errorKeywords ?? []).join("\n"));
-  }, [all.data]);
+    form.setFieldsValue({ errorKeywords: (all.data.salt.errorKeywords ?? []).join("\n") });
+  }, [all.data, form]);
 
-  const save = useAction(() => adminApi.saveSaltSettings({ errorKeywords: parseLineList(text) }), {
+  const save = useAction((v: { errorKeywords?: string }) => adminApi.saveSaltSettings({ errorKeywords: parseLineList(v.errorKeywords ?? "") }), {
     invalidate: [adminKeys.settingsAll, adminKeys.integrationsStatus],
     success: C.saved,
+    form,
     errorToast: false,
   });
 
@@ -47,18 +48,13 @@ export function IntegrationsSaltSection() {
         <SectionTitle>{I.salt.title}</SectionTitle>
         <Notice type="info">{I.salt.desc}</Notice>
         {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
-        <Form layout="vertical" disabled={!canWrite}>
-          <Form.Item label={I.salt.keywords}>
-            <Input.TextArea
-              rows={8}
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              placeholder={I.salt.keywordsPlaceholder}
-            />
+        <Form form={form} layout="vertical" disabled={!canWrite} onFinish={(v) => save.mutate(v)}>
+          <Form.Item name="errorKeywords" label={I.salt.keywords}>
+            <Input.TextArea rows={8} placeholder={I.salt.keywordsPlaceholder} />
           </Form.Item>
           {canWrite && (
             <FormActions>
-              <Button type="primary" loading={save.isPending} onClick={() => save.mutate()}>
+              <Button type="primary" htmlType="submit" loading={save.isPending}>
                 {C.save}
               </Button>
             </FormActions>
@@ -311,6 +307,8 @@ function OIDCForm({ item, canWrite }: { item?: SSOProviderView; canWrite: boolea
     {
       invalidate: [adminKeys.sso, adminKeys.integrationsStatus],
       success: I.sso.saved,
+      form,
+      fieldMap: (f) => (f.startsWith("config.") ? f.slice("config.".length) : undefined),
       errorToast: false,
     },
   );
@@ -415,6 +413,8 @@ function LDAPForm({ item, canWrite }: { item?: SSOProviderView; canWrite: boolea
     {
       invalidate: [adminKeys.sso, adminKeys.integrationsStatus],
       success: I.sso.saved,
+      form,
+      fieldMap: (f) => (f.startsWith("config.") ? f.slice("config.".length) : undefined),
       errorToast: false,
     },
   );

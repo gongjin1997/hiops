@@ -185,7 +185,7 @@ func (s *Service) enableEngineeringSchedule(ctx context.Context, project, user s
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE delivery_service_logs l SET status=CASE WHEN EXISTS(SELECT 1 FROM delivery_engineering_items i JOIN delivery_engineering_runs r ON r.id=i.run_id WHERE i.service=l.id AND r.ended IS NULL) THEN 'create' ELSE 'inplan' END,stage=coalesce(nullif(l.stage,''),'deploy'),last_updated_by=$2,last_updated_time=clock_timestamp() WHERE project_id=$1 AND status='suspend'`, project, user)
 	if err == nil {
-		_, err = tx.ExecContext(ctx, "INSERT INTO delivery_project_schedules VALUES($1,'runBatch') ON CONFLICT(project_id) DO UPDATE SET run_type='runBatch'", project)
+		_, err = tx.ExecContext(ctx, "INSERT INTO delivery_project_schedules(project_id,run_type) VALUES($1,'runBatch') ON CONFLICT(project_id) DO UPDATE SET run_type='runBatch',pause_reason=''", project)
 	}
 	if err == nil {
 		_, err = tx.ExecContext(ctx, "INSERT INTO delivery_engineering_schedules(project,actor) VALUES($1,$2) ON CONFLICT(project) DO UPDATE SET actor=$2", project, user)
@@ -221,8 +221,8 @@ func (s *Service) scheduleNextEngineering(ctx context.Context) (bool, error) {
 		var invalid *httpx.ReleaseError
 		if errors.As(err, &invalid) {
 			// A revoked actor or an invalid binding must not starve other environments or projects.
-			_, pauseErr := s.DB.ExecContext(ctx, `UPDATE delivery_project_schedules SET run_type='paused/runBatch' WHERE project_id=$1 AND run_type='runBatch'
-			 AND EXISTS(SELECT 1 FROM delivery_engineering_schedules WHERE project=$1 AND actor=$2)`, project, actor)
+			_, pauseErr := s.DB.ExecContext(ctx, `UPDATE delivery_project_schedules SET run_type='paused/runBatch',pause_reason=$3 WHERE project_id=$1 AND run_type='runBatch'
+			 AND EXISTS(SELECT 1 FROM delivery_engineering_schedules WHERE project=$1 AND actor=$2)`, project, actor, "定时部署未能开始："+invalid.Message)
 			return pauseErr == nil, pauseErr
 		}
 	}

@@ -38,7 +38,6 @@ function CandidateSelect({ env, field, id, value, onChange, disabled }: Props & 
       fetchPage={(q, cursor, signal) => readCandidates(env, field, q, cursor, signal)}
       deniedText={accessError}
       disabled={disabled}
-      width={480}
       placeholder={T.placeholder(T[field])}
       value={current?.id}
       labels={current ? { [current.id]: current.name } : undefined}

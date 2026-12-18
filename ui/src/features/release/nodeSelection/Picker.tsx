@@ -4,12 +4,14 @@ import { msg } from "@/i18n";
 import { HexGrid, HexLegend } from "@/components/Hex/HexGrid";
 import picker from "@/components/HostPicker/hostPicker.module.css";
 import type { Artifact } from "../catalog/data";
-import { canShowUpgrade, classify, predecessor, toggleSelection, type Option } from "./installation";
+import { canShowUpgrade, classify, toggleSelection, type Option } from "./installation";
 import { counts, versionGrid } from "./tasks";
 import { useGridView } from "./view";
 import T from "./text.json";
 import s from "./nodes.module.css";
-import { DataTable, FilterSelect, FormDrawer, Hint, LOADED, Mono, SearchInput, type Column } from "@/foundation";
+import { labelOf } from "@/lib/status";
+import { CopyText, DataTable, FilterSelect, FormDrawer, Hint, LOADED, Mono, SearchInput, type Column } from "@/foundation";
+import { MAX_RELEASE_NODES } from "../nodeLimit";
 
 type Props = {
   rows: Option[]; artifact: Artifact; application: string; target: string; initial: string[];
@@ -25,8 +27,7 @@ export function NodePicker({ rows, artifact, application, target, initial, cance
   const [size, setSize] = useState(20);
   const [error, setError] = useState("");
   const view = useGridView(versionGrid(rows.length), labels);
-  const previous = predecessor(rows, artifact.id);
-  const status = (n: Option) => classify(n, artifact.id, previous);
+  const status = (n: Option) => classify(n, artifact.id);
   const filtered = rows.filter(n => (!state || status(n) === state) && (!different || canShowUpgrade(status(n))) &&
     [n.name, n.address, n.id].some(v => v?.toLowerCase().includes(q.trim().toLowerCase())));
   const items = filtered.map(n => {
@@ -40,37 +41,45 @@ export function NodePicker({ rows, artifact, application, target, initial, cance
   const ids = pageRows.map(r => r.id);
   const all = !!ids.length && ids.every(id => selected.has(id));
   const change = (next?: Set<string>) => {
-    if (!next || next.size > 100) { setError(T.limit); return; }
+    if (!next || next.size > MAX_RELEASE_NODES) { setError(T.limit); return; }
     setError("");
     setSelected(next);
   };
   const toggle = (id: string) => change(toggleSelection(selected, [id], !selected.has(id)));
   const columns: Column<Option>[] = [
     { key: "pick", title: <Checkbox aria-label={T.all} checked={all} indeterminate={!all && ids.some(id => selected.has(id))}
-      onChange={e => change(toggleSelection(selected, ids, e.target.checked))} />, width: 50,
+      onChange={e => change(toggleSelection(selected, ids, e.target.checked))} />, width: 48,
       render: (_, n) => <Checkbox aria-label={n.name + " · " + n.id} checked={selected.has(n.id)} onChange={() => toggle(n.id)} /> },
-    { key: "node", title: T.name, render: (_, n) => <Flex vertical gap={4}>
-      <strong>{n.name}</strong><Hint>{n.id} · {n.address}</Hint></Flex> },
-    { key: "state", title: T.status, width: 120, render: (_, n) => labels[status(n)] },
-    { key: "installed", title: T.installed, render: (_, n) => n.installation?.state === "known"
-      ? <Flex vertical gap={4}><Mono>{n.installation.artifactName} · {n.installation.artifactVersion}</Mono><Hint>{n.installation.artifactId}</Hint></Flex>
-      : msg.common.empty },
+    { key: "node", title: T.name, ellipsis: true, render: (_, n) => <span title={n.id}>{n.name}</span> },
+    { key: "address", title: T.address, width: 132, render: (_, n) => <Mono>{n.address}</Mono> },
+    { key: "state", title: T.status, width: 96, render: (_, n) => labelOf(labels, status(n), "release.nodeVersion") },
+    {
+      key: "installed",
+      title: T.installed,
+      ellipsis: true,
+      render: (_, n) => n.installation?.state === "known"
+        ? <span title={`${n.installation.artifactName} · ${n.installation.artifactVersion}`}><Mono>{n.installation.artifactVersion}</Mono> · {n.installation.artifactName}</span>
+        : msg.common.empty,
+    },
   ];
   return <FormDrawer open title={T.choose + " · " + application + " · " + target} size={720} onClose={cancel}
     submitText={msg.common.ok} error={error} onSubmit={() => {
-      if (selected.size < 1 || selected.size > 100 || [...selected].some(id => !rows.some(n => n.id === id))) { setError(T.limit); return; }
+      if (selected.size < 1 || selected.size > MAX_RELEASE_NODES || [...selected].some(id => !rows.some(n => n.id === id))) { setError(T.limit); return; }
       confirm([...selected]);
-    }} extraFooter={<span className={picker.footCount}>{T.selected} {selected.size} / 100 {T.unit}</span>}>
+    }} extraFooter={<span className={picker.footCount}>{T.selected} {selected.size} / {MAX_RELEASE_NODES} {T.unit}</span>}>
     <div className={picker.drawerBody}>
       <Flex gap={8} wrap align="center" justify="space-between">
-        <strong>{T.target} · {artifact.name} · {artifact.version} · {artifact.id}</strong>
+        <Flex gap={8} wrap align="center">
+          <strong>{T.target} · {artifact.name} · {artifact.version}</strong>
+          <CopyText value={artifact.id} head={8} />
+        </Flex>
         {view.switcher}
       </Flex>
       <Hint>{T.help}</Hint>
       <Flex gap={8} wrap align="center">
         <SearchInput width={220} value={q} placeholder={T.find} onChange={v => { setQ(v); setPage(1); }} />
         <FilterSelect label={T.status} value={state} onChange={v => { setState(v); setPage(1); }}
-          options={Object.entries(labels).map(([value, label]) => ({ value, label }))} />
+          options={(["v1", "v3", "idle", "unknown"] as const).map(value => ({ value, label: labels[value] }))} />
         <Checkbox checked={different} onChange={e => { setDifferent(e.target.checked); setPage(1); }}>{T.different}</Checkbox>
       </Flex>
       <Flex gap={8} wrap align="center">

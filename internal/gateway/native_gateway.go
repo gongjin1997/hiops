@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/lib/pq"
 	"hiops/internal/audit"
@@ -82,6 +83,10 @@ func (s *NativeService) fallbackUpstreams(ctx context.Context, envID string) map
 }
 
 func validGatewayLabel(v string) bool { return strings.TrimSpace(v) != "" && len(v) <= 150 }
+
+func validGatewayPathID(id string) bool {
+	return id != "" && utf8.ValidString(id) && !strings.ContainsRune(id, 0)
+}
 
 // NativeSchema retains Migration v13 DDL for checksum compatibility;
 // Migrations v118-v120 consolidate all gateway tables per environment.
@@ -698,6 +703,10 @@ func (s *NativeService) getRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, p, id := r.Context(), r.PathValue("project"), r.PathValue("id")
+	if !validGatewayPathID(id) {
+		httpx.Fail(w, 404, "接口规则不存在")
+		return
+	}
 	loc, e := s.monitorLocation(ctx)
 	if e != nil {
 		httpx.InternalError(w, e)
@@ -1388,7 +1397,26 @@ func (s *NativeService) listCallsAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, p := r.Context(), r.PathValue("project")
-	q := r.URL.Query()
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		if strings.Contains(r.URL.RawQuery, "before=") {
+			httpx.Fail(w, http.StatusBadRequest, "调用记录游标无效")
+		} else {
+			httpx.Fail(w, http.StatusBadRequest, "调用记录查询参数无效")
+		}
+		return
+	}
+	for _, key := range []string{"ruleId", "caller", "outcome", "status", "from", "to", "limit", "offset", "before"} {
+		vals := q[key]
+		if len(vals) > 1 || (len(vals) == 1 && (!utf8.ValidString(vals[0]) || strings.ContainsRune(vals[0], 0))) {
+			if key == "before" {
+				httpx.Fail(w, http.StatusBadRequest, "调用记录游标无效")
+			} else {
+				httpx.Fail(w, http.StatusBadRequest, "调用记录查询参数无效")
+			}
+			return
+		}
+	}
 	var preds []string
 	var args []any
 	if v := strings.TrimSpace(q.Get("ruleId")); v != "" {
@@ -1404,30 +1432,45 @@ func (s *NativeService) listCallsAPI(w http.ResponseWriter, r *http.Request) {
 		args = append(args, v)
 		preds = append(preds, fmt.Sprintf("c.outcome = $%d", len(args)))
 	}
-	if v := strings.TrimSpace(q.Get("status")); v != "" {
-		if code, err := strconv.Atoi(v); err == nil {
-			args = append(args, code)
-			preds = append(preds, fmt.Sprintf("c.status = $%d", len(args)))
+	if q.Has("status") {
+		code, convErr := strconv.Atoi(strings.TrimSpace(q.Get("status")))
+		if convErr != nil || code < 100 || code > 599 {
+			httpx.Fail(w, http.StatusBadRequest, "状态码筛选参数无效")
+			return
 		}
+		args = append(args, code)
+		preds = append(preds, fmt.Sprintf("c.status = $%d", len(args)))
 	}
-	if v := strings.TrimSpace(q.Get("from")); v != "" {
-		if ts, err := time.Parse(time.RFC3339, v); err == nil {
-			args = append(args, ts)
-			preds = append(preds, fmt.Sprintf("c.created_at >= $%d", len(args)))
-		}
+	from, validFrom := monitorTime(q, "from")
+	to, validTo := monitorTime(q, "to")
+	if !validFrom || !validTo || (from != nil && to != nil && from.After(*to)) {
+		httpx.Fail(w, http.StatusBadRequest, "请使用带时区的起止时间，结束时间不能早于开始时间")
+		return
 	}
-	if v := strings.TrimSpace(q.Get("to")); v != "" {
-		if ts, err := time.Parse(time.RFC3339, v); err == nil {
-			args = append(args, ts)
-			preds = append(preds, fmt.Sprintf("c.created_at <= $%d", len(args)))
-		}
+	if from != nil {
+		args = append(args, from.UTC())
+		preds = append(preds, fmt.Sprintf("c.created_at >= $%d", len(args)))
+	}
+	if to != nil {
+		args = append(args, to.UTC())
+		preds = append(preds, fmt.Sprintf("c.created_at <= $%d", len(args)))
 	}
 	limit := 50
-	if v, err := strconv.Atoi(strings.TrimSpace(q.Get("limit"))); err == nil && v > 0 {
+	if q.Has("limit") {
+		v, convErr := strconv.Atoi(strings.TrimSpace(q.Get("limit")))
+		if convErr != nil || v <= 0 {
+			httpx.Fail(w, http.StatusBadRequest, "分页数量参数无效")
+			return
+		}
 		limit = min(v, 500)
 	}
 	offset := 0
-	if v, err := strconv.Atoi(strings.TrimSpace(q.Get("offset"))); err == nil && v >= 0 {
+	if q.Has("offset") {
+		v, convErr := strconv.Atoi(strings.TrimSpace(q.Get("offset")))
+		if convErr != nil || v < 0 {
+			httpx.Fail(w, http.StatusBadRequest, "偏移量参数无效")
+			return
+		}
 		offset = v
 	}
 	where := ""
@@ -1436,11 +1479,13 @@ func (s *NativeService) listCallsAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	var cursor callCursor
 	before := q.Get("before")
-	if len(q["before"]) > 1 || before != "" && (offset != 0 || len(before) > 4096 || httpx.DecodeCursor(before, &cursor) != nil ||
-		cursor.ID == "" || strings.ContainsRune(cursor.ID, 0) || cursor.At.IsZero() || cursor.Total <= 0 ||
-		cursor.encode(p, actor, where, args) != before) {
-		httpx.Fail(w, http.StatusBadRequest, "调用记录游标无效")
-		return
+	if q.Has("before") {
+		if before == "" || q.Has("offset") || len(before) > 4096 || httpx.DecodeCursor(before, &cursor) != nil ||
+			!validGatewayPathID(cursor.ID) || cursor.At.IsZero() || cursor.Total <= 0 ||
+			cursor.encode(p, actor, where, args) != before {
+			httpx.Fail(w, http.StatusBadRequest, "调用记录游标无效")
+			return
+		}
 	}
 	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if e != nil {
@@ -1490,6 +1535,10 @@ func (s *NativeService) getCallAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, p, id := r.Context(), r.PathValue("project"), r.PathValue("id")
+	if !validGatewayPathID(id) {
+		httpx.Fail(w, 404, "调用记录不存在")
+		return
+	}
 	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if e != nil {
 		httpx.InternalError(w, e)
@@ -1799,7 +1848,7 @@ func (s *NativeService) finishGatewayCall(ctx context.Context, environment, rule
 	defer tx.Rollback()
 	err = s.runEnvTx(ctx, tx, environment, true, func(_ string) error {
 		statusText := "fail"
-		if delivered {
+		if delivered && code >= 200 && code < 400 {
 			statusText = "success"
 		}
 		summary := "HTTP " + strconv.Itoa(code)

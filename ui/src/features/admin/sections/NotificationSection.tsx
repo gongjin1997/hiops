@@ -10,10 +10,9 @@ import F from "../notificationMessages.json";
 import { notify as N } from "../integrationMessages.json";
 import { availableKinds, canTest, notifications, testSummary, type Channel, type ChannelList, type TestResult } from "../notifications";
 import type { NotificationModel } from "../useNotificationChannels";
-import { integrationTone } from "../util";
 import { ChannelDetails, NotificationDrawer, purposeText } from "./NotificationDrawer";
 import s from "../admin.module.css";
-import { ConfirmProvider, CopyText, DataTable, DescriptionList, FormDrawer, LOADED, Notice, RowActions, StatusDot, TIME_WIDTH, Time, Toolbar, useConfirm, type Column } from "@/foundation";
+import { ConfirmProvider, CopyText, DataTable, DescriptionList, FormDrawer, LOADED, Notice, RowActions, Status, StatusDot, TIME_WIDTH, Time, Toolbar, useConfirm, type Column } from "@/foundation";
 
 const C = msg.admin.common;
 
@@ -145,7 +144,7 @@ function ChannelSection({ model, list, summary, statusError, userId }: Props & {
       <Toolbar onRefresh={() => { void model.refresh(); void address.refetch(); }}
         refreshing={refreshing || address.isFetching} actions={list.items.length > 0 && add}>
         <span>{N.enabledCount} {enabled}</span>
-        {summary && <StatusDot tone={integrationTone(summary)}>{C.statusLabels[summary]}</StatusDot>}
+        {summary && <Status domain="integration" value={summary} />}
       </Toolbar>
     </div>
     {!address.isFetching && address.data === "missing" && (

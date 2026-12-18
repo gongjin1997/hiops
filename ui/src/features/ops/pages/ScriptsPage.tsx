@@ -10,21 +10,21 @@ import { envHref, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
+import { labelOf, statusOptions } from "@/lib/status";
 import {
   opsKeys,
   revokeOpsScript,
   type OpsScript,
 } from "../api";
-import { scriptStatusTone } from "../util";
 import { ScriptEditor } from "../scriptParams/ScriptEditor";
 import { useRegistry } from "../scriptParams/registry";
 import { useNodeStatus } from "../scriptStatus/NodeStatus";
 import { useTemplateReferences } from "../scriptReferences/TemplateReferences";
 import L from "../scriptParams/messages.json";
-import { CopyText, DataTable, Mono, Notice, RowActions, StatusDot, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
+import { CopyText, DataTable, Mono, Notice, RowActions, Status, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const S = msg.ops.scripts;
-const ST = msg.ops.scriptStatus;
+const SCRIPT_STATUS_OPTIONS = statusOptions("script", ["draft", "unconfirmed", "pending_approval", "approved", "revoked"]);
 
 export function ScriptsPage() {
   const env = useRequiredEnvId();
@@ -71,14 +71,14 @@ function Registry({ env, app, actor, canWrite, canExec, subject, canReadNodes, c
 
   const cols: Column<OpsScript>[] = [
     { key: "name", title: S.cols.name, dataIndex: "scriptName", ellipsis: true },
-    { key: "type", title: S.cols.type, width: 96, render: (_, r) => <Tag>{S.types[r.type] ?? r.type}</Tag> },
+    { key: "type", title: S.cols.type, width: 92, render: (_, r) => <Tag>{labelOf(S.types, r.type, "ops.scriptType")}</Tag> },
     { key: "sha", title: S.cols.digest, width: 168, render: (_, r) => <CopyText value={r.sha256} /> },
-    { key: "user", title: S.cols.execUser, width: 120, render: (_, r) => (r.executeUser ? <Mono>{r.executeUser}</Mono> : msg.common.empty) },
+    { key: "user", title: S.cols.execUser, width: 120, defaultHidden: true, render: (_, r) => (r.executeUser ? <Mono>{r.executeUser}</Mono> : msg.common.empty) },
     {
       key: "st",
       title: S.cols.status,
-      width: 112,
-      render: (_, r) => <StatusDot tone={scriptStatusTone(r.status)}>{ST[r.status] ?? r.statusLabel ?? r.status}</StatusDot>,
+      width: 104,
+      render: (_, r) => <Status domain="script" value={r.status} />,
     },
     { key: "upd", title: S.cols.updatedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
     {
@@ -132,7 +132,7 @@ function Registry({ env, app, actor, canWrite, canExec, subject, canReadNodes, c
               label: S.status,
               value: list.filters.status,
               onChange: (v) => list.setFilter("status", v),
-              options: Object.entries(ST).map(([value, label]) => ({ value, label })),
+              options: SCRIPT_STATUS_OPTIONS,
             },
           ],
           filtered: list.filtered,

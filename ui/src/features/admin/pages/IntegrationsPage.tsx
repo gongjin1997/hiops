@@ -9,10 +9,9 @@ import { errorNumber, summaryStatus } from "../notifications";
 import { NotificationSection } from "../sections/NotificationSection";
 import s from "../admin.module.css";
 import { msg } from "@/i18n";
-import type { Tone } from "@/lib/status";
+import { statusOf as libStatusOf } from "@/lib/status";
 import { usePageCrumbs } from "@/lib/page/meta";
 import { useIntegrationsStatus } from "../api";
-import { integrationTone } from "../util";
 import {
   IntegrationsSaltSection,
   IntegrationsSSOSection,
@@ -30,7 +29,6 @@ import {
 import { BlockState, CopyText, ForbiddenState, NotFound, Notice, SectionNav, SplitPanel } from "@/foundation";
 
 const T = msg.admin.integrations.tabs;
-const SL = msg.admin.common.statusLabels;
 const SECTIONS = ["storage", "registry", "delivery", "salt", "upstreams", "sso", "security", "runtime"] as const;
 type IntegrationSection = (typeof SECTIONS)[number];
 const base = "/console/admin/integrations";
@@ -65,14 +63,14 @@ export function IntegrationsPage() {
   if (notify && model.unavailable && !denied) return <Navigate to={`${base}/storage`} replace state={{ notifyClosed: true }} />;
   if (!known && !notify) return <NotFound />;
 
-  const statusOf = (key: IntegrationSection): { tone: Tone; label: string } | undefined => {
+  const statusOf = (key: IntegrationSection) => {
     const all = status.data?.integrations;
     if (!all) return undefined;
     const found = STATUS_KEYS[key].map((k) => all[k]?.status).filter((x): x is string => !!x);
     if (found.length === 0) return undefined;
     // 有一个连接测试失败或未测试就按它显示；都没配才算未配置；配了的都通过才算通过。
     const worst = found.reduce((a, b) => ((RANK[b] ?? 0) > (RANK[a] ?? 0) ? b : a));
-    return { tone: integrationTone(worst), label: SL[worst] ?? worst };
+    return libStatusOf("integration", worst);
   };
   const item = (key: IntegrationSection) => ({ key, label: T[key], to: `${base}/${key}`, status: statusOf(key) });
 
@@ -82,7 +80,7 @@ export function IntegrationsPage() {
     : undefined;
   const notificationItems = visible ? [{
     key: "notify", label: N.title, to: `${base}/notify`,
-    status: summary ? { tone: integrationTone(summary), label: SL[summary] } : undefined,
+    status: summary ? libStatusOf("integration", summary) : undefined,
   }] : [];
   const retry = <Button size="small" onClick={() => void model.refresh()} loading={model.refreshing}>{msg.common.retry}</Button>;
   const requestId = errorNumber(model.error);

@@ -1,8 +1,9 @@
 // 卡片与页面布局（DESIGN.md 3.4）。页面不写标题：位置由页头的面包屑说明；卡片只在一页有多块内容时写分区标题。
 // 内容区（AppShell 的 main）本身就是一列：每页放一张或几张 Panel，最后一张默认填满剩余高度。
-import type { ReactNode, Ref } from "react";
+import { createContext, type ReactNode, type Ref } from "react";
 import { useNavigate } from "react-router";
 import { Card, Flex, Splitter, Tabs, Typography } from "antd";
+import { usePhone } from "@/lib/compat/useMedia";
 import { SmallSize } from "./SmallSize";
 import s from "./layout.module.css";
 
@@ -79,6 +80,9 @@ function RoutedPanel({ tabs, ...rest }: PanelProps) {
   return <PanelView {...rest} tabs={tabs && { ...tabs, onChange }} />;
 }
 
+/** 供同层底座组件（如 DataTable）感知外层 Panel 是否按内容高度展开，避免在 height="auto" 卡片内被 flex-basis: 0 压成 0px。 */
+export const PanelHeightContext = createContext<PanelProps["height"]>(undefined);
+
 function PanelView({ title, subtitle, extra, tabs, footer, status, height = "fill", width, padding = "default", variant = "card", loading, className, children, ...rest }: PanelProps) {
   const head = title && subtitle ? (
     <Flex align="baseline" gap={12} style={{ minWidth: 0 }}>
@@ -103,15 +107,17 @@ function PanelView({ title, subtitle, extra, tabs, footer, status, height = "fil
       classNames={{ header: s.head, body: cx(s.body, !!footer && s.withFooter) }}
       styles={{ body: flush || footer ? { padding: 0 } : undefined }}
     >
-      {footer ? (
-        <>
-          <div className={cx(s.content, flush && s.flushContent)}>{children}</div>
-          <div className={s.footer}>
-            {status && <Typography.Text type="secondary" className={s.footerStatus}>{status}</Typography.Text>}
-            {footer}
-          </div>
-        </>
-      ) : children}
+      <PanelHeightContext.Provider value={height}>
+        {footer ? (
+          <>
+            <div className={cx(s.content, flush && s.flushContent)}>{children}</div>
+            <div className={s.footer}>
+              {status && <Typography.Text type="secondary" className={s.footerStatus}>{status}</Typography.Text>}
+              {footer}
+            </div>
+          </>
+        ) : children}
+      </PanelHeightContext.Provider>
     </Card>
   );
 }
@@ -143,7 +149,18 @@ export interface SplitPanelProps extends Omit<PanelProps, "padding" | "children"
 
 /** 一张卡片里左右分栏（主从布局）：栏间是可拖动的分隔线，每栏各自滚动。 */
 export function SplitPanel({ side, sideWidth = "narrow", sidePosition = "start", children, ...panel }: SplitPanelProps) {
+  const phone = usePhone();
   const size = sideWidth === "wide" ? 480 : 280;
+  // 手机上放不下两栏（主栏至少 320）：改成上下排，侧栏在前、最高半屏，没有拖动线（3.6）
+  if (phone) {
+    const sideBox = <div key="side" className={cx(s.stackSide, sidePosition === "end" && s.stackEnd)} data-split-pane="side">{side}</div>;
+    const mainBox = <div key="main" className={s.stackMain} data-split-pane="main">{children}</div>;
+    return (
+      <Panel {...panel} padding="none">
+        <div className={s.stack}>{sidePosition === "start" ? [sideBox, mainBox] : [mainBox, sideBox]}</div>
+      </Panel>
+    );
+  }
   const sidePane = (
     <Splitter.Panel key="side" defaultSize={size} min={200} max="60%" className={s.pane}>
       {side}

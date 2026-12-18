@@ -9,6 +9,7 @@ import { ENV_CLASS_TONE, envKeys, normalizeEnvClass, selectSessionEnvironment } 
 import { useListState } from "@/lib/list";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
+import { labelOf } from "@/lib/status";
 import { adminKeys, useSystemEnvironments, type SystemEnvironment } from "../api";
 import { EnvEditDrawer } from "../sections/EnvEditDrawer";
 import { normalizeEnvRole } from "../util";
@@ -70,7 +71,7 @@ export function EnvironmentsPage() {
         const cls = normalizeEnvClass(r.class);
         return (
           <StatusTag tone={ENV_CLASS_TONE[cls]} icon={false}>
-            {E.classes[cls] ?? r.class}
+            {labelOf(E.classes, cls, "admin.envClass")}
           </StatusTag>
         );
       },
@@ -79,7 +80,7 @@ export function EnvironmentsPage() {
       key: "role",
       title: E.cols.myRole,
       width: 108,
-      render: (_, r) => (r.role ? <Tag variant="outlined">{C.levels[normalizeEnvRole(r.role)] ?? r.role}</Tag> : msg.common.empty),
+      render: (_, r) => (r.role ? <Tag variant="outlined">{labelOf(C.levels, normalizeEnvRole(r.role), "admin.envLevel")}</Tag> : msg.common.empty),
     },
     {
       key: "params",
