@@ -202,6 +202,78 @@ module.exports = function measure() {
     .map((n) => n.innerText.trim())
     .filter(Boolean)
   const current = nav?.querySelector('a[aria-current="page"]')
+  const tableColumnCells = (headerTitles, pattern) => {
+    if (!main) return []
+    const want = new Set(headerTitles)
+    const out = []
+    const collectPair = (thead, tbody) => {
+      if (!thead || !tbody) return
+      const headerRow = [...thead.querySelectorAll('tr')].pop()
+      if (!headerRow) return
+      const ths = [...headerRow.children].filter((c) => c.tagName === 'TH' || c.tagName === 'TD')
+      const cols = []
+      ths.forEach((th, idx) => {
+        if (want.has((th.innerText || '').trim())) cols.push(idx)
+      })
+      if (!cols.length) return
+      for (const tr of tbody.querySelectorAll('tr')) {
+        if (tr.classList.contains('ant-table-measure-row') || tr.classList.contains('ant-table-placeholder')) continue
+        if (!visible(tr)) continue
+        const tds = [...tr.children].filter((c) => c.tagName === 'TD' || c.tagName === 'TH')
+        for (const idx of cols) {
+          const td = tds[idx]
+          if (!td || !visible(td)) continue
+          const val = (td.innerText || '').trim()
+          if (val && pattern.test(val)) out.push(val)
+        }
+      }
+    }
+    const handled = new Set()
+    for (const box of main.querySelectorAll('.ant-table-container')) {
+      const thead = box.querySelector('.ant-table-header thead')
+      const tbody = box.querySelector('.ant-table-body tbody')
+      if (thead && tbody) {
+        handled.add(thead)
+        handled.add(tbody)
+        collectPair(thead, tbody)
+      }
+    }
+    for (const table of main.querySelectorAll('table')) {
+      const thead = table.tHead
+      if (!thead || handled.has(thead)) continue
+      for (const tbody of table.tBodies) {
+        if (!handled.has(tbody)) collectPair(thead, tbody)
+      }
+    }
+    return out
+  }
+  const dictCategoryCodes = []
+  if (main) {
+    for (const li of main.querySelectorAll('ul li')) {
+      if (!visible(li)) continue
+      const spans = [...li.querySelectorAll('span')].filter(visible)
+      const labelEl = spans.find((el) => isClass(el, ['label']))
+      const hintEl = spans.find((el) => isClass(el, ['hint']) && labelEl && el.parentElement === labelEl.parentElement)
+      if (!labelEl || !hintEl) continue
+      const labelText = (labelEl.innerText || '').trim()
+      const hintText = (hintEl.innerText || '').trim()
+      if (/[\u4e00-\u9fff]/.test(labelText) && /^[A-Za-z][A-Za-z0-9_.-]{1,63}$/.test(hintText)) {
+        dictCategoryCodes.push(hintText)
+      }
+    }
+  }
+  const slots = {
+    modelCodes: tableColumnCells(['编码'], /^[a-z][a-z0-9_]{1,63}$/),
+    artifactPathRules: tableColumnCells(
+      ['对象存储路径规则', '镜像仓库路径规则'],
+      /^\{[a-z][a-z0-9_]*\}(?:[/:.-](?:\{[a-z][a-z0-9_]*\}|[a-z0-9_.-]+))+\/?$/,
+    ),
+    auditObjectShortIds: tableColumnCells(
+      ['对象'],
+      /^(?:Salt\s+)?[\u4e00-\u9fff][\u4e00-\u9fff /]* · [0-9a-f]{8}…$/i,
+    ),
+    dictCategoryCodes,
+  }
   const list = (es) => es.map((e) => ({ element: label(e), ...size(e) }))
   return {
     width: innerWidth,
@@ -235,5 +307,6 @@ module.exports = function measure() {
     text,
     hints,
     inputs,
+    slots,
   }
 }
