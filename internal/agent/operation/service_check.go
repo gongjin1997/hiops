@@ -361,7 +361,7 @@ func (a *agent) runNodeScriptCheck(ctx context.Context, w *agentproto.OperationW
 		}
 		if entry == nil {
 			res.Verdict = agentproto.CheckVerdictFailed
-			res.Message = "节点未登记对应环境、执行账号与已批准脚本摘要"
+			res.Message = "节点未登记对应环境、执行账号与脚本摘要"
 			return
 		}
 		if err := checkBasicFileIdentity(entry.User, ""); err != nil {
@@ -382,7 +382,7 @@ func (a *agent) runNodeScriptCheck(ctx context.Context, w *agentproto.OperationW
 	}
 	if source == nil {
 		res.Verdict = agentproto.CheckVerdictFailed
-		res.Message = "节点未登记对应环境、执行账号与已批准脚本摘要"
+		res.Message = "节点未登记对应环境、执行账号与脚本摘要"
 		return
 	}
 	var interpreter string

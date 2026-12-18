@@ -5,7 +5,9 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"hiops/internal/agentproto"
+	"strings"
 	"testing"
 	"time"
 )
@@ -174,5 +176,67 @@ func TestVerifyScriptKeyProvisionAndRotationChain(t *testing.T) {
 	// Downgrade or replay of version 1 must be rejected once node is at version 2.
 	if _, err := agentproto.VerifyScriptKeyProvision(p1, "node-1", keyV2, 2); err == nil {
 		t.Fatal("expected key version downgrade to be rejected")
+	}
+}
+
+func TestScriptRegistryVerifyWordingUsesRegistration(t *testing.T) {
+	key := randomTestSigningKey(t)
+	body := "echo registered-ok\n"
+	digest := agentproto.ScriptContentDigest(body)
+
+	// 1. Entry conflicting with RevokedDigests must still be rejected with registration wording (no "批准").
+	conflict := &agentproto.SignedScriptRegistry{
+		Version:        agentproto.ScriptRegistryVersion,
+		NodeID:         "node-wording-1",
+		ProjectID:      "main",
+		KeyVersion:     1,
+		Revision:       4,
+		IssuedAt:       time.Date(2026, 12, 18, 8, 0, 0, 0, time.UTC),
+		RevokedDigests: []string{digest},
+		Scripts: []agentproto.SignedScriptEntry{{
+			ScriptID:    "s-conflict",
+			ScriptName:  "conflict-demo",
+			Application: "main",
+			ScriptType:  "shell",
+			Digest:      digest,
+			Content:     body,
+		}},
+	}
+	if err := agentproto.SignScriptRegistry(conflict, key); err != nil {
+		t.Fatalf("sign conflict bundle: %v", err)
+	}
+	err := agentproto.VerifyScriptRegistry(conflict, "node-wording-1", key, 1)
+	if err == nil || !strings.Contains(err.Error(), "已登记条目与已撤销摘要冲突") || strings.Contains(err.Error(), "批准") {
+		t.Fatalf("expected registration conflict wording without 批准, got err=%v", err)
+	}
+
+	// 2. Signed bundle whose stored entry Digest disagrees with Content must be rejected with registration wording.
+	mismatch := &agentproto.SignedScriptRegistry{
+		Version:    agentproto.ScriptRegistryVersion,
+		NodeID:     "node-wording-1",
+		ProjectID:  "main",
+		KeyVersion: 1,
+		Revision:   5,
+		IssuedAt:   time.Date(2026, 12, 18, 8, 0, 0, 0, time.UTC),
+		Scripts: []agentproto.SignedScriptEntry{{
+			ScriptID:    "s-mismatch",
+			ScriptName:  "mismatch-demo",
+			Application: "main",
+			ScriptType:  "shell",
+			Digest:      strings.Repeat("a", 64),
+			Content:     body,
+		}},
+	}
+	payload, err := json.Marshal(mismatch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte("hiops-script-registry-v2\n"))
+	_, _ = mac.Write(payload)
+	mismatch.Signature = hex.EncodeToString(mac.Sum(nil))
+	err = agentproto.VerifyScriptRegistry(mismatch, "node-wording-1", key, 1)
+	if err == nil || !strings.Contains(err.Error(), "与已登记摘要不符") || strings.Contains(err.Error(), "批准") {
+		t.Fatalf("expected registration digest mismatch wording without 批准, got err=%v", err)
 	}
 }

@@ -40,7 +40,7 @@ type BuiltinDescriptor struct {
 var BuiltinStepTypes = []BuiltinDescriptor{
 	{Type: "startStep", DisplayName: "流程起止控制", Category: "control", Description: "流程同步与起止检查点", TargetsHosts: false},
 	{Type: "sleepStep", DisplayName: "延时等待", Category: "control", Description: "按配置秒数延时等待", TargetsHosts: false},
-	{Type: "script", DisplayName: "执行脚本", Category: "host", Description: "经统一执行通道在目标主机执行已批准脚本", TargetsHosts: true},
+	{Type: "script", DisplayName: "执行脚本", Category: "host", Description: "经统一执行通道在目标主机执行已登记脚本", TargetsHosts: true},
 	{Type: "sendFile", DisplayName: "分发文件", Category: "host", Description: "经统一执行通道向目标主机分发文件", TargetsHosts: true},
 	{Type: "updateConfig", DisplayName: "更新配置", Category: "config", Description: "以单个批次更新本环境普通配置项并记录修订", TargetsHosts: false},
 	{Type: "sendAPI", DisplayName: "平台接口调用", Category: "external", Description: "按出站与白名单策略调用上游 HTTP 接口", TargetsHosts: false},

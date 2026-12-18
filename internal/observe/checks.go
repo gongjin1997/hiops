@@ -338,7 +338,7 @@ func pendingConfigReason(checkType string) string {
 	case CheckTypeProcess:
 		return "进程检查缺少进程名或匹配规则，请补全配置"
 	case CheckTypeScript:
-		return "脚本检查缺少已批准脚本标识，请补全配置"
+		return "脚本检查缺少已登记脚本标识，请补全配置"
 	default:
 		return "检查配置不完整，请补全配置"
 	}

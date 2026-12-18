@@ -310,10 +310,10 @@ func VerifyScriptRegistry(reg *SignedScriptRegistry, expectedNodeID string, sign
 		}
 		computed := ScriptContentDigest(entry.Content)
 		if entry.Digest == "" || entry.Digest != computed {
-			return errors.New("节点脚本内容与已批准摘要不符")
+			return errors.New("节点脚本内容与已登记摘要不符")
 		}
 		if revokedSet[entry.Digest] {
-			return errors.New("节点脚本登记缓存中已批准条目与已撤销摘要冲突")
+			return errors.New("节点脚本登记缓存中已登记条目与已撤销摘要冲突")
 		}
 		if err := validateSignedEntryParams(entry.Parameters); err != nil {
 			return err

@@ -146,7 +146,7 @@ func (a *agent) runRegisteredOperation(ctx context.Context, w *agentproto.Operat
 			}
 		}
 		if entry == nil {
-			return "", nil, basicFileError("节点未登记对应环境、执行账号与已批准脚本摘要")
+			return "", nil, basicFileError("节点未登记对应环境、执行账号与脚本摘要")
 		}
 		if e := checkBasicFileIdentity(entry.User, ""); e != nil {
 			return "", nil, e
@@ -161,7 +161,7 @@ func (a *agent) runRegisteredOperation(ctx context.Context, w *agentproto.Operat
 		source = src
 	}
 	if source == nil {
-		return "", nil, basicFileError("节点未登记对应环境、执行账号与已批准脚本摘要")
+		return "", nil, basicFileError("节点未登记对应环境、执行账号与脚本摘要")
 	}
 	var interpreter string
 	var arguments []string

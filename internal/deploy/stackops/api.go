@@ -353,7 +353,7 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 	}
 	actualDigest := release.ReleaseHash([]byte(scriptContent))
 	if !strings.EqualFold(strings.TrimSpace(storedDigest), actualDigest) {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本内容与批准时不一致，无法执行")
+		httpx.Fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本内容与登记时不一致，无法执行")
 		return
 	}
 	user, _ := bound.Doc["runUser"].(string)

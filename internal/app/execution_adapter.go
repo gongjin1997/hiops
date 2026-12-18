@@ -459,7 +459,7 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 		digest = agentproto.ScriptContentDigest(in.ScriptContent)
 	}
 	if digest == "" {
-		return execution.DispatchResult{}, errors.New("script 步骤缺少已批准脚本摘要（scriptDigest）")
+		return execution.DispatchResult{}, errors.New("script 步骤缺少已登记脚本摘要（scriptDigest）")
 	}
 
 	if in.Action == "uninstall" {

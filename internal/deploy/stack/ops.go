@@ -228,7 +228,7 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, te
 		scriptID := strings.TrimSpace(cmd.ScriptID)
 		if scriptID == "" || len(scriptID) > 128 {
 			var fe httpx.FieldErrors
-			fe.Add(prefix+".scriptId", "命令["+name+"]必须绑定脚本仓库中的已批准脚本")
+			fe.Add(prefix+".scriptId", "命令["+name+"]必须绑定脚本仓库中的已登记脚本")
 			return contract.StackOpsConfig{}, fe.Err()
 		}
 		scriptName := strings.TrimSpace(cmd.ScriptName)
@@ -239,12 +239,12 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, te
 			}
 			if status == "missing" {
 				var fe httpx.FieldErrors
-				fe.Add(prefix+".scriptId", "命令["+name+"]绑定的脚本不存在，请前往「运维作业 › 脚本仓库」新建并提交批准")
+				fe.Add(prefix+".scriptId", "命令["+name+"]绑定的脚本不存在，请前往「运维作业 › 脚本仓库」新建并保存登记")
 				return contract.StackOpsConfig{}, fe.Err()
 			}
 			if status != "approved" {
 				var fe httpx.FieldErrors
-				fe.Add(prefix+".scriptId", "命令["+name+"]绑定的脚本未处于已批准状态("+status+")，请前往「运维作业 › 脚本仓库」提交并完成批准")
+				fe.Add(prefix+".scriptId", "命令["+name+"]绑定的脚本未处于已登记状态("+status+")，请前往「运维作业 › 脚本仓库」保存登记")
 				return contract.StackOpsConfig{}, fe.Err()
 			}
 			if foundName != "" {
@@ -512,7 +512,7 @@ func resolveApprovedScriptTx(ctx context.Context, tx *sql.Tx, app, scriptID, fal
 		err = tx.QueryRowContext(ctx, `SELECT id, lower(coalesce(type,'shell')), coalesce(content,''), script_status, coalesce(sha256,'') FROM ops_scripts WHERE appid=$1 AND content=$2 ORDER BY created_date DESC LIMIT 1`, app, fallbackContent).
 			Scan(&id, &scriptType, &content, &rawStatus, &storedDigest)
 	} else {
-		return "", "", "", "", contract.ModelError("未指定要执行的已批准脚本")
+		return "", "", "", "", contract.ModelError("未指定要执行的已登记脚本")
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", "", "", contract.ModelError("命令绑定的脚本未在当前环境脚本仓库中登记")
@@ -521,7 +521,7 @@ func resolveApprovedScriptTx(ctx context.Context, tx *sql.Tx, app, scriptID, fal
 		return "", "", "", "", err
 	}
 	if strings.ToLower(strings.TrimSpace(rawStatus.String)) != "approved" {
-		return "", "", "", "", contract.ModelError("命令绑定的脚本未处于已批准状态，已禁止执行")
+		return "", "", "", "", contract.ModelError("命令绑定的脚本未处于已登记状态，已禁止执行")
 	}
 	if scriptType == "" {
 		scriptType = "shell"
@@ -529,7 +529,7 @@ func resolveApprovedScriptTx(ctx context.Context, tx *sql.Tx, app, scriptID, fal
 	sum := sha256.Sum256([]byte(content))
 	digest = hex.EncodeToString(sum[:])
 	if !strings.EqualFold(strings.TrimSpace(storedDigest.String), digest) {
-		return "", "", "", "", contract.ModelError("命令绑定的脚本内容与批准时不一致，已禁止执行")
+		return "", "", "", "", contract.ModelError("命令绑定的脚本内容与登记时不一致，已禁止执行")
 	}
 	return id, scriptType, content, digest, nil
 }

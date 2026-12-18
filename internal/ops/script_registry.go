@@ -381,7 +381,7 @@ func scanScriptRecord(scan func(dest ...any) error) (ScriptRecord, error) {
 		rec.ApprovedDigest = storedDigest
 		if storedDigest == "" || storedDigest != actualDigest {
 			rec.DigestMismatch = true
-			rec.Warning = "内容与批准时不一致"
+			rec.Warning = "内容与登记时不一致"
 		}
 	}
 	rec.ParamRules = map[string]string{}
@@ -832,8 +832,8 @@ func PrecheckScriptTargetsTx(ctx context.Context, tx *sql.Tx, project, app, scri
 	}
 	if len(res.MissingNodes) > 0 {
 		res.Ready = false
-		res.Reason = fmt.Sprintf("目标节点 [%s] 尚未同步已批准脚本「%s」的本地登记缓存", strings.Join(res.MissingNodes, ", "), rec.Name)
-		res.ActionHint = "请确认目标节点在线并完成脚本同步，或前往「运维作业 › 脚本仓库」核对脚本批准与下发状态"
+		res.Reason = fmt.Sprintf("目标节点 [%s] 尚未同步已登记脚本「%s」的本地登记缓存", strings.Join(res.MissingNodes, ", "), rec.Name)
+		res.ActionHint = "请确认目标节点在线并完成脚本同步，或前往「运维作业 › 脚本仓库」核对脚本登记与下发状态"
 		return res, nil
 	}
 	res.Ready = true
@@ -1067,7 +1067,7 @@ func verifyAgentTargetsScriptSyncedTx(ctx context.Context, tx *sql.Tx, app, dige
 		}
 	}
 	if len(missing) > 0 {
-		return BasicInvalid(fmt.Sprintf("目标节点 [%s] 尚未同步已批准脚本「%s」的本地登记缓存，请确认节点在线完成同步，或前往「运维作业 › 脚本仓库」核对脚本批准状态", strings.Join(missing, ", "), scriptName))
+		return BasicInvalid(fmt.Sprintf("目标节点 [%s] 尚未同步已登记脚本「%s」的本地登记缓存，请确认节点在线完成同步，或前往「运维作业 › 脚本仓库」核对脚本登记状态", strings.Join(missing, ", "), scriptName))
 	}
 	return nil
 }

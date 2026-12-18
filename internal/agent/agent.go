@@ -144,7 +144,7 @@ func Run(ctx context.Context, opts Options) error {
 				if a.Operations && !time.Now().Before(nextScriptSync) {
 					nextScriptSync = time.Now().Add(scriptSyncInterval)
 					if err := a.op.SyncScriptRegistry(ctx); err != nil && ctx.Err() == nil {
-						log.Printf("hiops-agent: 同步已批准脚本登记: %v", err)
+						log.Printf("hiops-agent: 同步脚本登记: %v", err)
 					}
 				}
 				if err := a.op.ServeBasicOperation(ctx); err != nil && ctx.Err() == nil {
