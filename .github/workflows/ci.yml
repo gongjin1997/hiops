@@ -103,3 +103,45 @@ jobs:
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           govulncheck ./...
+
+  # W14 独立必过作业：全新临时 PG16 + 四档视口（1280/1366/1536/1920）+ 双角色（admin/read）逐页自动检查。
+  # 禁止 continue-on-error、按角色/页面跳过或放宽断言；现代 Chromium 作 CI 主跑，真实 Chromium 92 保持独立验收。
+  w14:
+    name: w14
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Prepare Go module cache for offline W14 build
+        run: go mod download
+      - name: Install CJK fonts, Playwright Chromium and PostgreSQL 16 image
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          docker pull postgres:16
+          mkdir -p "$RUNNER_TEMP/w14-pw"
+          npm install --no-save --prefix "$RUNNER_TEMP/w14-pw" playwright@1.52.0
+          "$RUNNER_TEMP/w14-pw/node_modules/.bin/playwright" install --with-deps chromium
+          PW_MOD="$RUNNER_TEMP/w14-pw/node_modules/playwright"
+          CHROME_PATH="$(PLAYWRIGHT_MODULE="$PW_MOD" node -e 'console.log(require(process.env.PLAYWRIGHT_MODULE).chromium.executablePath())')"
+          test -x "$CHROME_PATH"
+          echo "PLAYWRIGHT_MODULE=$PW_MOD" >> "$GITHUB_ENV"
+          echo "CHROME_BIN=$CHROME_PATH" >> "$GITHUB_ENV"
+      - name: Run W14 fresh-install menu inspection
+        run: W14_OUT="$RUNNER_TEMP/w14-evidence" ./scripts/ci --only w14
+      - name: Upload sanitized W14 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: w14-evidence
+          path: ${{ runner.temp }}/w14-evidence
+          retention-days: 7
+          if-no-files-found: warn
