@@ -1,6 +1,6 @@
 // Ant Design 主题（DESIGN.md 4.8）。所有取值来自 tokens.ts，变量名对照 antd 6 的类型定义。
-// 主题变量做不到的六处写在 overrides.css。
-import type { ThemeConfig } from "antd";
+// 主题变量做不到的写在 overrides.css；对话框的版式是全局配置，见文件末尾的 modalConfig。
+import type { ConfigProviderProps, ThemeConfig } from "antd";
 import { tokens as t } from "./tokens";
 
 const px = (v: string): number => Number.parseFloat(v);
@@ -224,6 +224,7 @@ export const theme: ThemeConfig = {
       itemMarginBottom: 24,
       labelRequiredMarkColor: t["color-error"],
     },
+    // 内边距和最高高度不在这里，见文件末尾的 modalStyles
     Modal: {
       titleFontSize: 16,
       headerBg: t["color-bg-container"],
@@ -248,3 +249,20 @@ export const theme: ThemeConfig = {
     },
   },
 };
+
+/**
+ * 对话框的版式（DESIGN.md 5.14），在 App.tsx 的 ConfigProvider 里对所有对话框生效；单个对话框传 styles 时按项覆盖。
+ * 组件库让整个对话框随遮罩层一起滚动，长一点的表单在 1280 × 720 下，脚被推到视口外面。这里改成：
+ * - 对话框最高为视口高度减上下外边距（上 100、下 24），头和脚固定，体在自己里面滚动；
+ * - 左右 24 的内边距从外框移到头、体、脚上，滚动条贴着对话框右边，不压住内容；
+ * - 体上下各留 4，焦点框不被滚动区域裁掉；头下、脚上的间距相应减 4，不滚动时和组件库默认的样子一样。
+ * 组件库的主题变量里体的内边距只能写一个数，做不到左右和上下分开，所以写在这里。手机上的外边距和最高高度见 overrides.css 第 11 条 c。
+ */
+export const modalConfig = {
+  styles: {
+    container: { display: "flex", flexDirection: "column", maxHeight: "calc(100vh - 124px)", padding: "20px 0" },
+    header: { padding: "0 24px", marginBottom: 4 },
+    body: { flex: "1 1 auto", minHeight: 0, overflowY: "auto", padding: "4px 24px" },
+    footer: { padding: "0 24px", marginTop: 8 },
+  },
+} satisfies ConfigProviderProps["modal"];

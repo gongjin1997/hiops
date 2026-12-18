@@ -1,6 +1,6 @@
 // 组件总览页（DESIGN.md 10.3、18 号设计稿）：对照设计稿检查令牌和组件。不进导航。
 import { useMemo, useState, type Key } from "react";
-import { App, Button, Checkbox, Col, Flex, Input, InputNumber, List, Pagination, Popconfirm, Radio, Row, Segmented, Select, Steps, Switch, Tag, Timeline, Tooltip, Typography } from "antd";
+import { App, Button, Checkbox, Col, Flex, Form, Input, InputNumber, List, Pagination, Popconfirm, Radio, Row, Segmented, Select, Steps, Switch, Tag, Timeline, Tooltip, Typography } from "antd";
 import { AlertCircle, CircleCheck, Columns3Cog, Download, Hexagon, MoreHorizontal, Plus, RefreshCw, Rows3, Trash2, Upload } from "lucide-react";
 import { msg } from "@/i18n";
 import { tokens, cssVar, type TokenName } from "@/design/tokens";
@@ -12,7 +12,7 @@ import { Sparkline } from "@/components/Chart/MiniCharts";
 import { EnvClassTag } from "../shell/EnvSwitcher";
 import { usePageCrumbs } from "@/lib/page/meta";
 import s from "./showcase.module.css";
-import { CheckList, type Column, DataTable, DescriptionList, EmptyState, ErrorState, Field, ForbiddenState, FormGroup, Hint, IconButton, LOADED, NameLink, NoMatchState, Notice, OptionCards, Panel, PaneFill, PaneSection, RemoteSelect, RowActions, rowExpansion, SectionNav, SectionTitle, SegmentBar, SideList, SplitPanel, StageBar, StatRow, StatTile, StatusDot, StatusTag, SubTabs, TimeRangeFilter, Trend } from "@/foundation";
+import { CheckList, type Column, DataTable, DescriptionList, EmptyState, ErrorState, Field, ForbiddenState, FormGroup, FormModal, Hint, IconButton, LOADED, NameLink, NoMatchState, Notice, OptionCards, Panel, PaneFill, PaneSection, RemoteSelect, RowActions, rowExpansion, SectionNav, SectionTitle, SegmentBar, SideList, SplitPanel, StageBar, StatRow, StatTile, StatusDot, StatusTag, SubTabs, TimeRangeFilter, Trend } from "@/foundation";
 
 const T = msg.showcase;
 const SW: TokenName[] = [
@@ -128,6 +128,7 @@ export function Component() {
   const [timeRange, setTimeRange] = useState<{ range?: string; from?: string; to?: string }>({});
   const [remoteA, setRemoteA] = useState<string | undefined>("order-service");
   const [remoteB, setRemoteB] = useState<string | undefined>(T.scenes[0]);
+  const [dialogOpen, setDialogOpen] = useState(false);
   const logLines = useMemo(() => toLogLines(T.logSample, (l) => l.startsWith("==>")), []);
   const modes: HexMode[] = ["node", "run", "check", "version"];
 
@@ -466,7 +467,21 @@ export function Component() {
             <Popconfirm title={T.popTitle} description={T.popBody} okText={T.remove} okButtonProps={{ danger: true }} cancelText={msg.common.cancel}>
               <Button danger>{T.remove}</Button>
             </Popconfirm>
+            <Button onClick={() => setDialogOpen(true)}>{T.longDialog}</Button>
           </div>
+          <FormModal open={dialogOpen} title={T.longDialogTitle} onClose={() => setDialogOpen(false)} onSubmit={() => setDialogOpen(false)}>
+            <Form layout="vertical">
+              <Form.Item label={T.dialogFields.key} required><Input defaultValue="order.datasource" /></Form.Item>
+              <Form.Item label={T.dialogFields.label}>
+                <Select defaultValue={T.dialogLabels[0]} options={T.dialogLabels.map((v) => ({ value: v, label: v }))} />
+              </Form.Item>
+              <Form.Item label={T.dialogFields.value} extra={T.longDialogNote}>
+                <Input.TextArea rows={14} defaultValue={T.dialogValue} />
+              </Form.Item>
+              <Form.Item label={T.dialogFields.sensitive}><Switch /></Form.Item>
+              <Form.Item label={T.dialogFields.description}><Input.TextArea rows={3} /></Form.Item>
+            </Form>
+          </FormModal>
         </Panel>
 
         <Panel

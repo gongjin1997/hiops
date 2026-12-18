@@ -85,7 +85,8 @@
 /* 11. 手机（窄于 768，3.6）：
        a. 填满卡片的表格首末列外侧内边距从 24 收到 16，与手机上卡片的内边距对齐（见第 3 条 c）；
        b. 抽屉的宽度是写死的（480、720、960），手机上会伸出屏幕：组件库的 Drawer 不按视口收窄，这里限制为不超过视口宽；
-       c. 对话框四周留 12：组件库默认留 16 而且顶部还有 100px 的外边距，长对话框在手机上看不全；
+       c. 对话框四周留 12：组件库默认留 16 而且顶部还有 100px 的外边距，长对话框在手机上看不全；最高高度相应改成视口高度减 24
+          （桌面上是减 124，写在 theme.ts 的 modalConfig 里，是行内样式，所以这里也用 !important）；
        d. 带操作的提示条（Notice 的 action）：组件库把操作钉在文字右边，手机上把文字挤成一列窄条，改为换到文字下面，与文字左对齐（图标 16 + 间距 8）。 */
 @media (max-width: 767px) {
   .hi-table-card .ant-table-thead > tr > :first-child,
@@ -95,6 +96,7 @@
   .ant-drawer-left > .ant-drawer-content-wrapper,
   .ant-drawer-right > .ant-drawer-content-wrapper { max-width: 100vw; }
   .ant-modal { max-width: calc(100vw - 24px) !important; top: 12px !important; padding-bottom: 12px !important; }
+  .ant-modal .ant-modal-container { max-height: calc(100vh - 24px) !important; }
   .ant-alert { flex-wrap: wrap; }
   .ant-alert > .ant-alert-actions { order: 3; flex-basis: 100%; margin-inline-start: 24px; margin-top: 8px; }
 }
