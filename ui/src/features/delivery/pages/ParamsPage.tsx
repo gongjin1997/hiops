@@ -107,15 +107,33 @@ function ParamsWorkspace({ env }: { env: string }) {
   const [certOpen, setCertOpen] = useState(false);
   const [certForm] = Form.useForm<{ name: string; serviceName?: string; subject?: string; expiresAt?: Dayjs }>();
 
-  const savePlan = useAction(
+  const planInvalidate = [deliveryKeys.sitePlan(env, product, activeVersionId), [env, "delivery", "param-history"]] as const;
+
+  const saveBinding = useAction(
     (payload: Parameters<typeof saveSitePlan>[1]) => saveSitePlan(env, payload),
     {
-      invalidate: [deliveryKeys.sitePlan(env, product, activeVersionId), [env, "delivery", "param-history"]],
+      invalidate: planInvalidate,
       success: P.saved,
-      onSuccess: () => {
-        setEditBinding(null);
-        setEditParam(null);
+      form: bindingForm,
+      fieldMap: (f) => {
+        const m = /^bindings\[\d+\]\.(.+)$/.exec(f);
+        return m ? m[1] : undefined;
       },
+      onSuccess: () => setEditBinding(null),
+    },
+  );
+
+  const saveParam = useAction(
+    (payload: Parameters<typeof saveSitePlan>[1]) => saveSitePlan(env, payload),
+    {
+      invalidate: planInvalidate,
+      success: P.saved,
+      form: paramForm,
+      fieldMap: (f) => {
+        const m = /^parameters\[\d+\]\.(.+)$/.exec(f);
+        return m ? m[1] : undefined;
+      },
+      onSuccess: () => setEditParam(null),
     },
   );
 
@@ -229,7 +247,7 @@ function ParamsWorkspace({ env }: { env: string }) {
       port: Number(v.port || 0),
       workPath: (v.workPath ?? "").trim(),
     };
-    await savePlan.mutateAsync({ product, versionId: activeVersionId, bindings: [next] });
+    saveBinding.mutate({ product, versionId: activeVersionId, bindings: [next] });
   };
 
   const mergedParams = useMemo(() => {
@@ -763,7 +781,7 @@ function ParamsWorkspace({ env }: { env: string }) {
         open={editBinding !== null}
         title={editBinding ? P.bindingTitle(editBinding.serviceName) : ""}
         size={720}
-        submitting={savePlan.isPending}
+        submitting={saveBinding.isPending}
         onClose={() => setEditBinding(null)}
         onSubmit={() => void submitBinding()}
       >
@@ -792,12 +810,12 @@ function ParamsWorkspace({ env }: { env: string }) {
         open={editParam !== null}
         title={editParam ? P.editTitle(editParam.key) : ""}
         size={480}
-        submitting={savePlan.isPending}
+        submitting={saveParam.isPending}
         onClose={() => setEditParam(null)}
         onSubmit={async () => {
           if (!editParam) return;
           const v = await paramForm.validateFields();
-          await savePlan.mutateAsync({
+          saveParam.mutate({
             product,
             versionId: activeVersionId,
             parameters: [{ key: editParam.key, scope: editParam.scope, service: editParam.service, value: v.value ?? "", sensitive: editParam.sensitive }],
