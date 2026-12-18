@@ -309,10 +309,12 @@ func applyServiceScripts(ctx context.Context, tx *sql.Tx, rows []serviceTemplate
 func savePreparedService(ctx context.Context, tx *sql.Tx, project string, projectType *string, v serviceTemplate, existing wire.Object, user string, index parameter.TemplateParameterIndex) (string, error) {
 	var cat preparedChecks
 	var hasDeployTimeout bool
-	_ = tx.QueryRowContext(ctx, `SELECT EXISTS(
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
  SELECT 1 FROM information_schema.columns
  WHERE table_schema=current_schema() AND table_name='delivery_services' AND column_name='deploy_timeout'
-)`).Scan(&hasDeployTimeout)
+)`).Scan(&hasDeployTimeout); err != nil {
+		return "", err
+	}
 	var err error
 	if hasDeployTimeout {
 		err = tx.QueryRowContext(ctx, `SELECT test_type,test_script_id,deploy_timeout,start_delay,start_interval,start_timeout,test_delay,test_interval,test_maxtime
