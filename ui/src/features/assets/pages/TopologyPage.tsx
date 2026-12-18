@@ -71,6 +71,7 @@ function TreeTab({ env, tab, tabs }: { env: string; tab: TreeKind; tabs: NonNull
     <SplitPanel
       tabs={tabs}
       side={<AssetSidebar state={state} />}
+      phoneSideLabel={msg.assets.hosts.treeLabel}
     >
       <div className={s.pad}>
         <SectionTitle extra={<>

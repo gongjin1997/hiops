@@ -24,3 +24,22 @@
 .phone .tools, .phone .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--hi-space-8); margin-left: auto; max-width: 100%; }
 /* 手机上操作会换行，竖分隔线挂在行首或行尾只是噪音，去掉 */
 .phone .divider.divider { display: none; }
+
+/* 手机工具栏（3.6、5.7）：一行搜索框和“筛选”按钮，刷新等工具靠右；筛选条件都在从底部升起的面板里 */
+.phoneBar { flex-wrap: wrap; gap: var(--hi-space-8); min-height: 0; padding: var(--hi-space-12) var(--hi-space-16); }
+.phoneSearch { flex: 1 1 160px; min-width: 0; }
+.phoneSearch + .phoneFilter, .phoneFilter { flex: none; }
+.phoneTools { display: flex; align-items: center; gap: var(--hi-space-4); margin-left: auto; }
+.phoneSearch ~ .phoneTools { margin-left: 0; }
+.phoneActions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--hi-space-8); flex: 1 1 100%; }
+/* 筛选面板：底部升起，最高八成屏，底部两个大按钮 */
+.sheet { max-height: 85vh; border-radius: var(--hi-radius-lg) var(--hi-radius-lg) 0 0; }
+.sheetButton { flex: 1 1 0; height: 44px; }
+/* 底部操作栏：贴在底部导航上面，按钮等分、高 44；只在手机上出现 */
+.bottomBar { position: fixed; left: 0; right: 0; bottom: var(--hi-shell-bottom, 0px); z-index: 20; display: flex; gap: var(--hi-space-8);
+  padding: var(--hi-space-8) var(--hi-space-16); background: var(--hi-color-bg-container); border-top: 1px solid var(--hi-color-split);
+  box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.04); }
+.bottomBar > * { flex: 1 1 0; min-width: 0; }
+/* 页面的操作常包在一个换行的 Flex 里：在操作栏里一律不换行，几个按钮排成一行平分宽度 */
+.bottomBar > :not(button), .bottomBar > :not(button) > :not(button) { display: flex; flex-wrap: nowrap; gap: var(--hi-space-8); min-width: 0; }
+.bottomBar :global(button) { width: 100%; height: 44px; min-width: 0; padding-inline: var(--hi-space-8); }

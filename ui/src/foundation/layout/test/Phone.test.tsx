@@ -1,10 +1,10 @@
 // 手机布局（DESIGN.md 3.6）：底座按视口宽度改排，业务页面不用各自判断。
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Button, ConfigProvider } from "antd";
 import { msg } from "@/i18n";
 import { MemoryRouter } from "react-router";
-import { DataTable, DescriptionList, LOADED, SectionNav, SplitPanel, type Column } from "@/foundation";
+import { DataTable, DescriptionList, LOADED, SectionNav, SideList, SplitPanel, type Column } from "@/foundation";
 import { Toolbar } from "../../toolbar/Toolbar";
 import { PHONE_QUERY, usePhone, useViewportMarks } from "@/lib/compat/useMedia";
 
@@ -69,14 +69,15 @@ it("分栏卡片在手机上改成上下排：没有拖动线，侧栏在前；�
   expect([...end.container.querySelectorAll("[data-split-pane]")].map((el) => el.getAttribute("data-split-pane"))).toEqual(["main", "side"]);
 });
 
-it("工具栏在手机上把两个以上的下拉筛选收进“更多筛选”，搜索框和操作都还在", () => {
+it("工具栏在手机上：一行搜索框和“筛选”，筛选条件都在从底部升起的面板里，页面级操作放到底部操作栏", async () => {
+  const kind = vi.fn();
   render(
     <ConfigProvider theme={{ token: { motion: false } }} button={{ autoInsertSpace: false }}>
       <Toolbar
         search={{ value: "", onChange: () => undefined, placeholder: "搜索主机" }}
         filters={[
-          { key: "status", label: "状态", value: undefined, onChange: () => undefined, options: [{ value: "a", label: "甲" }] },
-          { key: "kind", label: "类型", value: undefined, onChange: () => undefined, options: [{ value: "b", label: "乙" }] },
+          { key: "status", label: "状态", value: "a", onChange: () => undefined, options: [{ value: "a", label: "甲" }] },
+          { key: "kind", label: "类型", value: undefined, onChange: kind, options: [{ value: "b", label: "乙" }] },
         ]}
         onRefresh={() => undefined}
         actions={<Button type="primary">新建</Button>}
@@ -84,43 +85,81 @@ it("工具栏在手机上把两个以上的下拉筛选收进“更多筛选”�
     </ConfigProvider>,
   );
   expect(screen.getByPlaceholderText("搜索主机")).toBeTruthy();
-  expect(screen.getByRole("button", { name: new RegExp(msg.common.moreFilters) })).toBeTruthy();
   expect(screen.queryByRole("combobox", { name: "状态" })).toBeNull();
-  expect(screen.getByRole("button", { name: "新建" })).toBeTruthy();
+  // 已选一项：按钮上标 1
+  const open = screen.getByRole("button", { name: new RegExp(msg.common.filter) });
+  expect(open.textContent).toContain("1");
+  // 页面级操作在 body 下的底部操作栏里，<html> 挂上标记给内容区留出高度
+  const bar = screen.getByRole("group", { name: msg.common.pageActions });
+  expect(bar.parentElement).toBe(document.body);
+  expect(within(bar).getByRole("button", { name: "新建" })).toBeTruthy();
+  expect(document.documentElement.hasAttribute("data-hi-actionbar")).toBe(true);
+  fireEvent.click(open);
+  const sheet = await screen.findByRole("dialog");
+  expect(within(sheet).getByRole("combobox", { name: "状态" })).toBeTruthy();
+  expect(within(sheet).getByRole("combobox", { name: "类型" })).toBeTruthy();
+  expect(within(sheet).getByRole("button", { name: msg.common.filterDone })).toBeTruthy();
+  cleanup();
+  expect(document.documentElement.hasAttribute("data-hi-actionbar")).toBe(false);
 });
 
-it("手机上只有一个下拉筛选，或页面自带更多筛选时不收，免得出现两个“更多筛选”", () => {
-  const status = { key: "status", label: "状态", value: undefined, onChange: () => undefined, options: [{ value: "a", label: "甲" }] };
-  const kind = { ...status, key: "kind", label: "类型" };
-  const view = render(<Toolbar filters={[status]} />);
-  expect(screen.queryByRole("button", { name: new RegExp(msg.common.moreFilters) })).toBeNull();
-  view.unmount();
-  render(<Toolbar filters={[status, kind]} moreFilters={<button type="button">自带筛选</button>} />);
-  expect(screen.queryByRole("button", { name: new RegExp(msg.common.moreFilters) })).toBeNull();
-  expect(screen.getByRole("button", { name: "自带筛选" })).toBeTruthy();
+it("一页只有一条底部操作栏：先挂上的工具栏占用，后来的把操作排在自己那一行；inset 表格的工具栏不占", () => {
+  render(
+    <>
+      <Toolbar actions={<button type="button">新建主机</button>} />
+      <Toolbar actions={<button type="button">添加成员</button>} />
+      <Toolbar inset actions={<button type="button">添加一行</button>} />
+    </>,
+  );
+  const bar = screen.getByRole("group", { name: msg.common.pageActions });
+  expect(within(bar).getByRole("button", { name: "新建主机" })).toBeTruthy();
+  expect(within(bar).queryByRole("button", { name: "添加成员" })).toBeNull();
+  expect(screen.getByRole("button", { name: "添加成员" }).closest("[role=toolbar]")).not.toBeNull();
+  expect(screen.getByRole("button", { name: "添加一行" }).closest("[role=toolbar]")).not.toBeNull();
 });
 
 interface Row { id: string; name: string; ip: string }
+interface Wide { id: string; name: string; a: string; b: string; c: string; d: string; e: string }
 const COLUMNS: Column<Row>[] = [
   { key: "name", title: "主机名", dataIndex: "name" },
   { key: "ip", title: "地址", dataIndex: "ip" },
 ];
 
-it("表格在手机上不固定首列，分页用简洁样式", () => {
+it("表格在手机上换成卡片：名称在上，各项“列名 值”，操作在卡片下面，项多时收起，分页用简洁样式", () => {
+  const open = vi.fn();
+  const columns: Column<Wide>[] = [
+    { key: "name", title: "主机名", dataIndex: "name" },
+    ...["a", "b", "c", "d", "e"].map((k) => ({ key: k, title: `列${k}`, dataIndex: k })),
+    { key: "ops", title: "操作", render: () => <button type="button">编辑</button> },
+  ];
   const view = render(
-    <DataTable<Row>
-      columns={COLUMNS}
+    <DataTable<Wide>
+      columns={columns}
       rowKey={(r) => r.id}
-      data={[{ id: "1", name: "web-01", ip: "10.0.0.1" }]}
+      data={[{ id: "1", name: "web-01", a: "甲", b: "乙", c: "丙", d: "丁", e: "戊" }]}
       query={LOADED}
       empty={{ title: "没有主机" }}
       total={100}
       page={1}
       pageSize={20}
       onPageChange={() => undefined}
+      onRow={() => ({ onClick: open })}
     />,
   );
-  expect(view.container.querySelector(".ant-table-cell-fix-left, .ant-table-cell-fix-start")).toBeNull();
+  expect(view.container.querySelector(".ant-table")).toBeNull();
+  const card = screen.getByText("web-01").closest("li") as HTMLElement;
+  expect(within(card).getByText("web-01")).toBeTruthy();
+  expect(within(card).getByText("列a")).toBeTruthy();
+  expect(within(card).getByText("丁")).toBeTruthy();
+  // 第 5 项收起，点“另有 1 项”展开
+  expect(within(card).queryByText("戊")).toBeNull();
+  fireEvent.click(within(card).getByRole("button", { name: new RegExp(msg.common.moreFields(1)) }));
+  expect(within(card).getByText("戊")).toBeTruthy();
+  // 操作在卡片里，点操作不触发整卡点击
+  fireEvent.click(within(card).getByRole("button", { name: "编辑" }));
+  expect(open).not.toHaveBeenCalled();
+  fireEvent.click(within(card).getByText("web-01"));
+  expect(open).toHaveBeenCalledTimes(1);
   expect(view.container.querySelector(".ant-pagination-simple")).not.toBeNull();
   cleanup();
   phone = false;
@@ -139,6 +178,44 @@ it("表格在手机上不固定首列，分页用简洁样式", () => {
   );
   expect(desk.container.querySelector(".ant-table-cell-fix-left, .ant-table-cell-fix-start")).not.toBeNull();
   expect(desk.container.querySelector(".ant-pagination-simple")).toBeNull();
+});
+
+it("手机卡片能勾选：全选本页和单张卡的勾选都走表格的 selection", () => {
+  const onChange = vi.fn();
+  render(
+    <DataTable<Row>
+      columns={COLUMNS}
+      rowKey={(r) => r.id}
+      data={[{ id: "1", name: "web-01", ip: "10.0.0.1" }, { id: "2", name: "web-02", ip: "10.0.0.2" }]}
+      query={LOADED}
+      empty={{ title: "没有主机" }}
+      selection={{ selected: ["1"], onChange, actions: [] }}
+    />,
+  );
+  const boxes = screen.getAllByRole("checkbox", { name: msg.common.selectRow });
+  expect(boxes).toHaveLength(2);
+  fireEvent.click(boxes[1]);
+  expect(onChange).toHaveBeenLastCalledWith(["1", "2"]);
+  fireEvent.click(screen.getByRole("checkbox", { name: msg.common.selectPage }));
+  expect(onChange).toHaveBeenLastCalledWith(["1", "2"]);
+});
+
+it("手机上能排序的列改在筛选面板里选排序", async () => {
+  const onSort = vi.fn();
+  render(
+    <DataTable<Row>
+      columns={[{ key: "name", title: "主机名", dataIndex: "name", sortKey: "name" }, COLUMNS[1]]}
+      rowKey={(r) => r.id}
+      data={[{ id: "1", name: "web-01", ip: "10.0.0.1" }]}
+      query={LOADED}
+      empty={{ title: "没有主机" }}
+      sort=""
+      onSortChange={onSort}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(msg.common.filter) }));
+  const sheet = await screen.findByRole("dialog");
+  expect(within(sheet).getByRole("combobox", { name: msg.common.sortLabel })).toBeTruthy();
 });
 
 it("分区导航在手机上是横向一行链接：选中项带 aria-current，组之间有分隔，计数跟在名称后", () => {
@@ -160,14 +237,43 @@ it("分区导航在手机上是横向一行链接：选中项带 aria-current，
   expect(screen.getByRole("navigation", { name: "对象分区" }).querySelector(".ant-menu")).not.toBeNull();
 });
 
-it("描述列表写死的列数在手机上最多 2 列", () => {
+it("描述列表在手机上一律一列、标签在左", () => {
   const items = ["甲", "乙", "丙", "丁"].map((k) => ({ label: k, value: k + "值" }));
   const rows = () => document.querySelectorAll(".ant-descriptions-row").length;
   const view = render(<DescriptionList columns={4} items={items} />);
-  // 竖排：每行“标签一行 + 值一行”；4 项 2 列就是 2 行，各两条
+  // 横排一列：每项一行
   expect(rows()).toBe(4);
+  expect(document.querySelectorAll(".ant-descriptions-item-container > .ant-descriptions-item-label").length).toBe(4);
   view.unmount();
   phone = false;
   render(<DescriptionList columns={4} items={items} />);
+  // 竖排 4 列：一行标签、一行值
   expect(rows()).toBe(2);
+});
+
+it("侧栏列表在手机上收成一行选择器，点开从底部选，选完收回", async () => {
+  const onSelect = vi.fn();
+  render(
+    <SideList
+      label="标签"
+      groups={[{ items: [{ key: "all", label: "全部标签", count: 13 }, { key: "db", label: "数据库连接", count: 5 }] }]}
+      selected="all"
+      onSelect={onSelect}
+    />,
+  );
+  const picker = screen.getByRole("button", { name: /标签.*全部标签/ });
+  expect(screen.queryByRole("button", { name: /数据库连接/ })).toBeNull();
+  fireEvent.click(picker);
+  const sheet = await screen.findByRole("dialog");
+  fireEvent.click(within(sheet).getByRole("button", { name: /数据库连接/ }));
+  expect(onSelect).toHaveBeenCalledWith("db");
+});
+
+it("分栏写了 phoneSideLabel 时，手机上侧栏默认收起成一行，点开再看", () => {
+  render(<SplitPanel side={<div>目录树</div>} phoneSideLabel="主机分组"><div>主栏</div></SplitPanel>);
+  const toggle = screen.getByRole("button", { name: "主机分组" });
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.getByText("目录树").closest("[hidden]")).not.toBeNull();
+  fireEvent.click(toggle);
+  expect(screen.getByText("目录树").closest("[hidden]")).toBeNull();
 });

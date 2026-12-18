@@ -23,7 +23,7 @@ export interface DescItem {
 
 export interface DescriptionListProps {
   items: (DescItem | false | null | undefined)[];
-  /** 固定列数；不写则按宽度 4/3/2/1 列。手机上（3.6）固定列数最多 2 列 */
+  /** 固定列数；不写则按宽度 4/3/2/1 列。手机上（3.6）一律一列、标签在左，和列表卡片的“列名 值”一个读法 */
   columns?: number;
   /** vertical：标签在值上方（默认）；horizontal：标签在左（侧栏的对象概要） */
   layout?: "vertical" | "horizontal";
@@ -32,11 +32,13 @@ export interface DescriptionListProps {
   extra?: ReactNode;
 }
 
+/** 手机上描述列表标签列的宽度：放得下 6 个字 */
+const PHONE_LABEL_WIDTH = 104;
+
 /** 描述列表：组件库 Descriptions，空值显示“—”。 */
 export function DescriptionList({ items, columns, layout = "vertical", title, extra }: DescriptionListProps) {
   const phone = usePhone();
   const list = items.filter(Boolean) as DescItem[];
-  const fixed = columns && phone ? Math.min(columns, 2) : columns;
   const antItems: DescriptionsProps["items"] = list.map((it, i) => ({
     key: it.key ?? String(i),
     label: it.label,
@@ -47,12 +49,13 @@ export function DescriptionList({ items, columns, layout = "vertical", title, ex
     <Descriptions
       className={layout === "horizontal" ? s.descHorizontal : s.desc}
       items={antItems}
-      layout={layout}
+      layout={phone ? "horizontal" : layout}
       colon={false}
       size="small"
       title={title}
       extra={extra}
-      column={fixed ?? (layout === "horizontal" ? 1 : { xs: 1, sm: 2, md: 2, lg: 3, xl: 4, xxl: 4 })}
+      styles={phone ? { label: { width: PHONE_LABEL_WIDTH } } : undefined}
+      column={phone ? 1 : columns ?? (layout === "horizontal" ? 1 : { xs: 1, sm: 2, md: 2, lg: 3, xl: 4, xxl: 4 })}
     />
   );
 }

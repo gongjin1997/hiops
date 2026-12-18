@@ -303,6 +303,9 @@ export function Component() {
           >
             <div className={s.demoPane}>{T.phoneMain}</div>
           </SplitPanel>
+          <SplitPanel height="auto" phoneSideLabel={T.phoneTreeLabel} side={<div className={s.demoPane}>{T.phoneSide}</div>}>
+            <div className={s.demoPane}>{T.phoneCollapsedMain}</div>
+          </SplitPanel>
         </Panel>
 
         <Panel

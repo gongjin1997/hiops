@@ -3,8 +3,9 @@
 // 选中项 fill-selected 底、600；悬停 fill-2；项的增删改放在项自己的“更多”菜单里，不放右栏。
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { Button, Dropdown } from "antd";
-import { MoreHorizontal, Plus } from "lucide-react";
+import { Button, Drawer, Dropdown } from "antd";
+import { ChevronDown, MoreHorizontal, Plus } from "lucide-react";
+import { usePhone } from "@/lib/compat/useMedia";
 import { msg } from "@/i18n";
 import { actionMenuItems, type RowActionDef } from "../table/RowActions";
 import { SearchInput } from "../toolbar/Toolbar";
@@ -130,7 +131,35 @@ function ActionMenu({ label, items, onOpen }: { label: string; items: ReturnType
   );
 }
 
-export function SideList({ label, head, search, groups, selected, onSelect, empty, create }: SideListProps) {
+/** 侧栏列表。手机上（3.6）不再占半屏：收成一行“列表名 当前项 ▾”，点开从底部升起完整列表，选一项就收回。 */
+export function SideList(props: SideListProps) {
+  const phone = usePhone();
+  const [open, setOpen] = useState(false);
+  if (!phone) return <SideListBody {...props} />;
+  const { label, groups, selected, onSelect, create } = props;
+  const current = groups.flatMap((g) => g.items).find((it) => it.key === selected);
+  return (
+    <>
+      <button type="button" className={s.picker} onClick={() => setOpen(true)} aria-haspopup="dialog">
+        <span className={s.pickerLabel}>{label}</span>
+        <span className={s.pickerValue}>{current?.label ?? msg.common.choose}</span>
+        {current?.count !== undefined && <span className={s.count}>{current.count}</span>}
+        <ChevronDown size={16} aria-hidden className={s.pickerIcon} />
+      </button>
+      <Drawer open={open} placement="bottom" title={label} onClose={() => setOpen(false)} size="auto" styles={{ body: { padding: 0 } }}>
+        <div className={s.sheet}>
+          <SideListBody
+            {...props}
+            onSelect={(key) => { onSelect(key); setOpen(false); }}
+            create={create && { ...create, onClick: () => { setOpen(false); create.onClick(); } }}
+          />
+        </div>
+      </Drawer>
+    </>
+  );
+}
+
+function SideListBody({ label, head, search, groups, selected, onSelect, empty, create }: SideListProps) {
   const [menuKey, setMenuKey] = useState<string>();
   const total = groups.reduce((n, g) => n + g.items.length, 0);
   return (
