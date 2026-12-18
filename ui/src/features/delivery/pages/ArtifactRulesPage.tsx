@@ -85,6 +85,7 @@ export function ArtifactRulesPage() {
       invalidate: [deliveryKeys.rules(env, activeSetId)],
       success: R.saved,
       form: ruleForm,
+      fieldMap: { variables: "varsText" },
       onSuccess: () => setEditRule(null),
     },
   );
@@ -253,12 +254,13 @@ export function ArtifactRulesPage() {
         size={480}
         submitting={saveSet.isPending}
         onClose={() => setEditSet(null)}
-        onSubmit={async () => {
-          const v = await setForm.validateFields();
-          await saveSet.mutateAsync({ name: v.name.trim(), description: (v.description ?? "").trim() });
-        }}
+        onSubmit={() => setForm.submit()}
       >
-        <Form form={setForm} layout="vertical">
+        <Form
+          form={setForm}
+          layout="vertical"
+          onFinish={(v) => saveSet.mutate({ name: v.name.trim(), description: (v.description ?? "").trim() })}
+        >
           <Form.Item name="name" label={R.name} rules={[{ required: true }]}>
             <Input />
           </Form.Item>
@@ -273,12 +275,9 @@ export function ArtifactRulesPage() {
         size={480}
         submitting={saveRule.isPending}
         onClose={() => setEditRule(null)}
-        onSubmit={async () => {
-          const v = await ruleForm.validateFields();
-          await saveRule.mutateAsync(v);
-        }}
+        onSubmit={() => ruleForm.submit()}
       >
-        <Form form={ruleForm} layout="vertical">
+        <Form form={ruleForm} layout="vertical" onFinish={(v) => saveRule.mutate(v)}>
           <Form.Item name="name" label={R.nameEn} rules={[{ required: true }]}>
             <Input />
           </Form.Item>
