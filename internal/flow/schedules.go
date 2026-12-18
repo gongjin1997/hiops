@@ -201,23 +201,50 @@ func listScheduleOccurrences(ctx context.Context, tx *sql.Tx, project, id string
 	return occurrences, rows.Err()
 }
 
+func scheduleFieldError(field, message string) error {
+	return &httpx.ReleaseError{
+		Status:  http.StatusBadRequest,
+		Code:    httpx.ErrCodeValidationFailed,
+		Message: message,
+		Details: map[string]any{"fields": []httpx.FieldError{{Field: field, Message: message}}},
+	}
+}
+
 func normalizeSchedule(in *scheduleInput) (ScheduleCalendar, error) {
 	in.Name = strings.TrimSpace(in.Name)
-	if !release.ValidReleaseText(in.Name, 150) || !release.ValidReleaseText(in.TemplateID, 128) || in.Revision < 1 || len(in.Bindings) > 100 {
-		return ScheduleCalendar{}, httpx.ChangeBad("请输入计划名称、固定模板修订与有效的参数绑定")
+	var fe httpx.FieldErrors
+	if !release.ValidReleaseText(in.Name, 150) {
+		fe.Add("name", "请输入有效的计划名称（不超过 150 字节）")
+	}
+	if !release.ValidReleaseText(in.TemplateID, 128) {
+		fe.Add("templateId", "请选择有效的编排模板")
+	}
+	if in.Revision < 1 {
+		fe.Add("revision", "请选择有效的编排模板修订号")
+	}
+	if len(in.Bindings) > 100 {
+		fe.Add("bindings", "参数绑定数量不能超过 100 项")
+	}
+	if fe.Any() {
+		return ScheduleCalendar{}, &httpx.ReleaseError{
+			Status:  http.StatusBadRequest,
+			Code:    httpx.ErrCodeValidationFailed,
+			Message: "请输入计划名称、固定模板修订与有效的参数绑定",
+			Details: map[string]any{"fields": fe.List()},
+		}
 	}
 	if in.MissedPolicy != "latest" && in.MissedPolicy != "skip" {
-		return ScheduleCalendar{}, httpx.ChangeBad("请选择错过时的处理方式")
+		return ScheduleCalendar{}, scheduleFieldError("missedPolicy", "请选择错过时的处理方式")
 	}
 	if in.Bindings == nil {
 		in.Bindings = map[string]scheduleBinding{}
 	}
 	for key, v := range in.Bindings {
 		if !release.ApplicationSlug.MatchString(key) || v.ArtifactID == nil && v.ConfigVersionID == nil && v.NodeIDs == nil {
-			return ScheduleCalendar{}, httpx.ChangeBad("绑定需要部署步骤和至少一个覆盖值")
+			return ScheduleCalendar{}, scheduleFieldError("bindings", "绑定需要部署步骤和至少一个覆盖值")
 		}
 		if len(v.NodeIDs) > release.MaxReleaseNodes {
-			return ScheduleCalendar{}, httpx.ChangeBad("每个步骤最多绑定 100 个节点")
+			return ScheduleCalendar{}, scheduleFieldError("bindings", "每个步骤最多绑定 100 个节点")
 		}
 		sort.Strings(v.NodeIDs)
 	}

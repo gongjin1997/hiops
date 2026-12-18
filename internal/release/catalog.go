@@ -262,8 +262,18 @@ func (s *Service) catalogCreateNode(w http.ResponseWriter, r *http.Request) {
 	input.Name = strings.TrimSpace(input.Name)
 	input.Environment = strings.TrimSpace(input.Environment)
 	input.Address = strings.TrimSpace(input.Address)
-	if !catalogString(input.Name, 128) || !catalogString(input.Environment, 64) || !catalogString(input.Address, 512) {
-		httpx.Fail(w, http.StatusBadRequest, "请填写有效的节点名称、环境和地址")
+	var fe httpx.FieldErrors
+	if !catalogString(input.Name, 128) {
+		fe.Add("name", "请填写有效的节点名称（不超过 128 字节）")
+	}
+	if !catalogString(input.Environment, 64) {
+		fe.Add("environment", "请选择有效的部署目标环境")
+	}
+	if !catalogString(input.Address, 512) {
+		fe.Add("address", "请填写有效的节点地址")
+	}
+	if fe.Any() {
+		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeValidationFailed, "请填写有效的节点名称、环境和地址", map[string]any{"fields": fe.List()})
 		return
 	}
 	token, hash, err := catalogToken()
@@ -500,8 +510,18 @@ func (s *Service) catalogCreateConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	input.Name, input.Environment = strings.TrimSpace(input.Name), strings.TrimSpace(input.Environment)
-	if !catalogString(input.Name, 128) || !catalogString(input.Environment, 64) || !catalogContentValid(input.Content) {
-		httpx.Fail(w, http.StatusBadRequest, "请填写名称和环境，配置内容最多 1 MiB")
+	var fe httpx.FieldErrors
+	if !catalogString(input.Name, 128) {
+		fe.Add("name", "请填写有效的配置名称（不超过 128 字节）")
+	}
+	if !catalogString(input.Environment, 64) {
+		fe.Add("environment", "请选择有效的部署目标环境")
+	}
+	if !catalogContentValid(input.Content) {
+		fe.Add("content", "请填写有效的配置内容（最多 1 MiB）")
+	}
+	if fe.Any() {
+		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeValidationFailed, "请填写名称和环境，配置内容最多 1 MiB", map[string]any{"fields": fe.List()})
 		return
 	}
 	ctx, projectID := r.Context(), r.PathValue("project")
@@ -580,8 +600,15 @@ func (s *Service) catalogUpdateConfig(w http.ResponseWriter, r *http.Request) {
 	if !httpx.DecodeLimit(w, r, &input, 6*maxConfigurationBytes+4096) {
 		return
 	}
-	if input.ExpectedVersion < 1 || !catalogContentValid(input.Content) {
-		httpx.Fail(w, http.StatusBadRequest, "请提供当前修订号，配置内容最多 1 MiB")
+	var fe httpx.FieldErrors
+	if input.ExpectedVersion < 1 {
+		fe.Add("expectedVersion", "请提供当前修订号")
+	}
+	if !catalogContentValid(input.Content) {
+		fe.Add("content", "请填写有效的配置内容（最多 1 MiB）")
+	}
+	if fe.Any() {
+		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeValidationFailed, "请提供当前修订号，配置内容最多 1 MiB", map[string]any{"fields": fe.List()})
 		return
 	}
 	ctx, projectID, id := r.Context(), r.PathValue("project"), r.PathValue("config")

@@ -4,7 +4,6 @@ import (
 	"time"
 	_ "time/tzdata"
 
-	"hiops/internal/httpx"
 	"hiops/internal/release"
 )
 
@@ -20,22 +19,22 @@ type ScheduleCalendar struct {
 func NewScheduleCalendar(kind, timezone, localStart string) (ScheduleCalendar, error) {
 	var c ScheduleCalendar
 	if kind != "once" && kind != "daily" && kind != "weekly" {
-		return c, httpx.ChangeBad("计划规则应为执行一次、每日执行或每周执行")
+		return c, scheduleFieldError("kind", "计划规则应为执行一次、每日执行或每周执行")
 	}
 	if !release.ValidReleaseText(timezone, 100) || timezone == "Local" {
-		return c, httpx.ChangeBad("请输入明确的 IANA 时区，例如 Asia/Shanghai")
+		return c, scheduleFieldError("timezone", "请输入明确的 IANA 时区，例如 Asia/Shanghai")
 	}
 	zone, err := time.LoadLocation(timezone)
 	if err != nil {
-		return c, httpx.ChangeBad("时区无法识别")
+		return c, scheduleFieldError("timezone", "时区无法识别")
 	}
 	start, err := time.Parse(scheduleLocalLayout, localStart)
 	if err != nil || start.Format(scheduleLocalLayout) != localStart || start.Year() < 2000 || start.Year() > 9998 {
-		return c, httpx.ChangeBad("请输入有效的当地时间，精确到分钟")
+		return c, scheduleFieldError("localStart", "请输入有效的当地时间，精确到分钟")
 	}
 	c = ScheduleCalendar{kind: kind, start: start, zone: zone}
 	if kind == "once" && c.slot(start).IsZero() {
-		return c, httpx.ChangeBad("当地时间不存在，请调整夏令时切换日的时间")
+		return c, scheduleFieldError("localStart", "当地时间不存在，请调整夏令时切换日的时间")
 	}
 	return c, nil
 }

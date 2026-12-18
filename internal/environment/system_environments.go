@@ -638,7 +638,7 @@ func (s *Service) lookupSystemEnvironmentMember(w http.ResponseWriter, r *http.R
 	}
 	username := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("username")))
 	if !iam.UsernamePattern.MatchString(username) {
-		httpx.Fail(w, 422, "请输入完整登录名")
+		httpx.FailField(w, "username", "请输入完整登录名")
 		return
 	}
 	var member environmentMember
