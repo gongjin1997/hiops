@@ -70,6 +70,7 @@ function SaltMastersTab({ env }: { env: string }) {
   const add = useAction((v: { endpoint: string; address: string; username: string; password: string }) => createSaltMaster(env, v), {
     invalidate: [assetKeys.saltMasters(env)],
     success: M.added,
+    form,
     errorToast: false,
     onSuccess: () => {
       form.resetFields();
@@ -181,6 +182,7 @@ function SaltBindingsTab({ env }: { env: string }) {
     {
       invalidate: [assetKeys.saltBindings(env), assetKeys.hosts(env)],
       success: B.saved,
+      form,
       errorToast: false,
       onSuccess: () => {
         setOpen(false);
@@ -275,6 +277,7 @@ function SaltFilesTab({ env }: { env: string }) {
   const save = useAction((v: { assetId: string; source: string; destination: string; sha256: string }) => saveSaltFile(env, v), {
     invalidate: [assetKeys.saltFiles(env)],
     success: F.saved,
+    form,
     errorToast: false,
     onSuccess: () => {
       form.resetFields();
