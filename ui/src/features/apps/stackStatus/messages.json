@@ -1,6 +1,7 @@
 {
   "member": "成员",
   "host": "主机",
+  "hostMember": "主机与成员",
   "check": "检查项",
   "state": "状态",
   "time": "检查时间",

@@ -218,7 +218,7 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 			}
 			versionFiles = append(versionFiles, vf)
 		}
-		if strings.TrimSpace(svc.ContainerManifest) != "" && !strings.Contains(svc.ContainerManifest, "\n") && !strings.Contains(svc.ContainerManifest, "apiVersion:") {
+		if strings.TrimSpace(svc.ContainerManifest) != "" {
 			vf, ferr := readVersionFile(svc.Name, "container_manifest", svc.ContainerManifest)
 			if ferr != nil {
 				return ProductVersion{}, ferr

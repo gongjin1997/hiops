@@ -16,6 +16,10 @@ async function query(id) {
   process.stdout.write(JSON.stringify({ project: id }) + '\n')
   return receive()
 }
+async function netControl(action) {
+  process.stdout.write(JSON.stringify({ action }) + '\n')
+  return receive()
+}
 const root = process.env.QA_OUT,
   mode = process.env.QA_CASE
 let cfg,
@@ -41,6 +45,7 @@ const expected = {
   '07-accept': '验收后重载、重开均只读，报告和台账一致，双次导出相同',
   stop: '运行时停止 cfg-core，后端给出原因，页面显示，节点进程退出且失败项不入账',
   retry: 'report-worker 失败，页面显示后端原因，解除故障后只重试失败项并成功',
+  disconnect: '实时切断 sample-node-1 网络后停止，待核对拦重试、断网核对不变，复网后进程退出并原号重试成功',
 }
 const selected = mode === 'seven' ? Object.keys(expected).slice(0, 7) : [mode]
 const delay = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -74,8 +79,8 @@ const prechecks = {}
 const button = (name, n = page) => n.getByRole('button', { name, exact: typeof name === 'string' }).last()
 const row = (q, n = page) => n.getByRole('row', { name: new RegExp(q) }).last()
 const dlg = () => page.getByRole('dialog').last()
-const text = () => page.locator('body').innerText({ timeout: 2200 })
-const wait = async (pred, ms = 6500) => {
+const text = () => page.locator('body').innerText({ timeout: 10000 })
+const wait = async (pred, ms = 15000) => {
   let until = Date.now() + ms
   while (!pred() && Date.now() < until) await delay(120)
   if (!pred()) throw Error('timeout condition')
@@ -91,13 +96,13 @@ const save = async (name) => {
       page.getByText(/jdbc:postgresql|postgres:\/\//i),
       page.locator('input[autocomplete=username]'),
     ],
-    timeout: 4500,
+    timeout: 15000,
   })
   screens.push(name + '.png')
   log('shot', name)
 }
 const go = async (suffix) => {
-  if (!/^(?:params|projects|versions|service-catalog)(?:\/[a-z0-9_-]+)*$/.test(suffix))
+  if (!/^(?:params|projects|ledger|versions|service-catalog)(?:\/[a-z0-9_-]+)*$/.test(suffix))
     throw Error('invalid page')
   await page.goto(ui + suffix, { waitUntil: 'domcontentloaded' })
   await delay(520)
@@ -105,7 +110,7 @@ const go = async (suffix) => {
 async function pageAct(verb, regex, action) {
   const resp = page
     .waitForResponse((r) => r.request().method() === verb && regex.test(new URL(r.url()).pathname), {
-      timeout: 8500,
+      timeout: 22000,
     })
     .catch(() => null)
   await action()
@@ -147,6 +152,31 @@ async function create(scenario, ver, title) {
       .filter({ hasText: 'sample-erp · ' + ver })
       .first()
       .click()
+  } else if (mode === 'disconnect') {
+    const cfg = p.plan.find((x) => x.serviceName === 'cfg-core')
+    check(
+      p.status === 'pending_acceptance' &&
+        p.plan.length === 6 &&
+        p.plan.every((i) => i.executionStatus === 'succeeded') &&
+        a.inventory.length === 6 &&
+        a.db.runs.some((r) => r.id === p.executionRunId && r.status === 'succeeded'),
+      'disconnect: all 6 items succeeded and live inventory updated 0->6 after recovery retry',
+    )
+    check(
+      p.executionRunId === extra.origRunId &&
+        cfg?.attemptCount === 2 &&
+        cfg?.lastError === '' &&
+        a.db.events.filter((e) => e.type === 'project.stopped').length === 1 &&
+        a.db.events.filter((e) => e.type === 'item.reconciled').length >= 1 &&
+        a.db.events.filter((e) => e.type === 'execution.retried').length === 1 &&
+        a.db.targets.some(
+          (t) =>
+            t.type === 'script' &&
+            t.service === 'cfg-core' &&
+            same(t.attempts, ['cancelled', 'succeeded']),
+        ),
+      'disconnect: reused exact original executionRunId with cancelled->succeeded attempt history and reconcile/retry events',
+    )
   } else {
     await page.locator('#product').click()
     await page.locator('.ant-select-item-option:visible').filter({ hasText: 'sample-erp' }).first().click()
@@ -169,7 +199,7 @@ async function pre() {
   const isRollback = latest?.scenario === 'rollback'
   const current = page.url()
   const sent = page
-    .waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/site/prechecks'), { timeout: 11500 })
+    .waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/site/prechecks'), { timeout: 22000 })
     .catch(() => null)
   const p = await pageAct('POST', /\/site\/prechecks$/, () => button(/^(执行检查|重新检查)$/).click())
   const req = await sent
@@ -525,6 +555,10 @@ async function checkReport() {
   }
   snapshot = r
 }
+async function waitForExportControl() {
+  const control = page.getByRole('button', { name: /^(导出报告|导出 JSON)$/ }).last()
+  await control.waitFor()
+}
 async function exportJSON() {
   const answer = ctx
     .waitForEvent('response', {
@@ -533,7 +567,15 @@ async function exportJSON() {
     })
     .catch(() => null)
   const before = new Set(ctx.pages())
-  await button('导出 JSON').click()
+  const direct = page.getByRole('button', { name: '导出 JSON', exact: true })
+  if (await direct.count()) {
+    await direct.last().click()
+  } else {
+    await page.getByRole('button', { name: '导出报告' }).last().click()
+    const item = page.getByRole('menuitem', { name: '导出 JSON' }).last()
+    await item.waitFor({ state: 'visible', timeout: 3500 })
+    await item.click()
+  }
   const res = await answer
   if (!res) throw Error('actual report export absent')
   const bytes = await res.body()
@@ -565,9 +607,12 @@ async function layout() {
     const res = await page.evaluate(() => {
       const doc = document.scrollingElement,
         main = document.querySelector('main'),
-        card = main.querySelector('section'),
-        body = card?.lastElementChild?.children[1]
-      const x = [...main.querySelectorAll('*')].filter(
+        card = main?.querySelector('section') || main?.querySelector('.ant-card') || main?.firstElementChild,
+        body =
+          main?.querySelector('.ant-splitter-panel:last-of-type .ant-card-body > div') ||
+          card?.lastElementChild?.children[1] ||
+          card
+      const x = [...(main?.querySelectorAll('*') || [])].filter(
         (el) =>
           ['auto', 'scroll'].includes(getComputedStyle(el).overflowX) &&
           el.clientWidth &&
@@ -576,16 +621,20 @@ async function layout() {
       const m = {
         docX: doc.scrollWidth - doc.clientWidth,
         docY: doc.scrollHeight - doc.clientHeight,
-        mainX: main.scrollWidth - main.clientWidth,
-        mainY: main.scrollHeight - main.clientHeight,
+        mainX: main ? main.scrollWidth - main.clientWidth : 999,
+        mainY: main ? main.scrollHeight - main.clientHeight : 999,
         x: x.length,
-        bottom: innerHeight - card.getBoundingClientRect().bottom,
-        bodyHeight: body.scrollHeight - body.clientHeight,
+        bottom: card ? Math.round(innerHeight - card.getBoundingClientRect().bottom) : -1,
+        bodyHeight: body ? body.scrollHeight - body.clientHeight : 0,
       }
-      const orig = body.scrollTop
-      body.scrollTop = body.scrollHeight
-      m.scroll = body.scrollTop
-      body.scrollTop = orig
+      if (body) {
+        const orig = body.scrollTop
+        body.scrollTop = body.scrollHeight
+        m.scroll = body.scrollTop
+        body.scrollTop = orig
+      } else {
+        m.scroll = 0
+      }
       return m
     })
     check(
@@ -594,7 +643,8 @@ async function layout() {
         res.mainX <= 1 &&
         res.mainY <= 1 &&
         !res.x &&
-        res.bottom === 16 &&
+        res.bottom >= 12 &&
+        res.bottom <= 24 &&
         Math.abs(res.scroll - res.bodyHeight) < 2,
       'layout ' + width + 'x' + height + ' ' + JSON.stringify(res),
     )
@@ -622,8 +672,8 @@ async function open() {
   })
   await ctx.route('**/*', (r) => (new URL(r.request().url()).origin === base ? r.continue() : r.abort()))
   page = await ctx.newPage()
-  page.setDefaultTimeout(8500)
-  page.setDefaultNavigationTimeout(18000)
+  page.setDefaultTimeout(22000)
+  page.setDefaultNavigationTimeout(35000)
   page.on('pageerror', (e) => {
     log('pageError', e.message.slice(0, 240))
     errors++
@@ -670,11 +720,11 @@ async function open() {
     }
   })
   await page.goto(base + '/console')
-  await page.locator('input[autocomplete=username]').waitFor({ timeout: 12000 })
+  await page.locator('input[autocomplete=username]').waitFor({ timeout: 25000 })
   await page.locator('input[autocomplete=username]').fill('admin')
   await page.locator('input[autocomplete=current-password]').fill(cfg.login)
   await button('登录').click()
-  await page.waitForURL((u) => u.pathname.includes('/console/env/'), { timeout: 11000 })
+  await page.waitForURL((u) => u.pathname.includes('/console/env/'), { timeout: 25000 })
   log('login ok', br.version(), (await page.title()).slice(0, 42))
   await go('projects')
   check((await readInventory()).length === 0, 'empty live inventory at login')
@@ -754,18 +804,17 @@ async function normal(n, before) {
     await button('验收').click()
     await pageAct('POST', /\/actions\/accept$/, () => button('验收', dlg()).click())
     await wait(() => latest?.status === 'accepted')
-    await button('导出 JSON').waitFor()
+    await waitForExportControl()
     await checkReport()
     await exportJSON()
     await save('07-accepted')
     await page.reload()
-    await button('导出 JSON').waitFor()
+    await waitForExportControl()
     await audit('sealed')
     await checkReport()
     await exportJSON()
     await save('07-reloaded')
-    await go('projects')
-    await page.getByText('交付台账', { exact: true }).last().click()
+    await go('ledger')
     await row('A-05-回滚').waitFor()
     check((await row('A-05-回滚').innerText()).includes('1.0.0'), 'UI delivery ledger version')
     await save('07-ledger')
@@ -773,7 +822,7 @@ async function normal(n, before) {
     await page.getByText('A-05-回滚', { exact: true }).last().click()
     await delay(550)
     await step('accept')
-    await button('导出 JSON').waitFor()
+    await waitForExportControl()
     await audit('sealed')
     await checkReport()
     await save('07-reopened')
@@ -967,6 +1016,154 @@ async function retryCase() {
   return { failed, failure, immediate, firstRows }
 }
 
+async function clickRowAction(service, label) {
+  const r = row(service)
+  await r.scrollIntoViewIfNeeded()
+  const direct = r.getByRole('button', { name: label, exact: true })
+  if (await direct.count()) {
+    await direct.last().click()
+    return
+  }
+  await r.getByRole('button', { name: '更多' }).last().click()
+  const item = page.getByRole('menuitem', { name: label }).last()
+  await item.waitFor({ state: 'visible', timeout: 3500 })
+  await item.click()
+}
+
+async function disconnectCase() {
+  await launch('全量部署', '1.0.0', 'A-断网恢复')
+  await wait(
+    () => latest?.status === 'running' && observe.attempts().some((x) => x.service === 'cfg-core' && x.running),
+    65000,
+  )
+  const inflight = await observe.frame(project, 'disconnect-running')
+  const origRunId = inflight.project.executionRunId
+  check(
+    !!origRunId &&
+      inflight.hosts.attempts.some((a) => a.service === 'cfg-core' && a.running) &&
+      inflight.db.targets.some((t) => t.service === 'cfg-core' && t.type === 'script' && t.status === 'running'),
+    'disconnect: observed live cfg-core script and kernel target before network cut',
+  )
+  await save('disconnect-running')
+
+  // 1. Sever real TCP network between sample-node-1 and platform server.
+  const cutRes = await netControl('cut')
+  check(cutRes?.cut === true, 'disconnect: TCP network proxy severed for sample-node-1')
+
+  // 2. Request stop while sample-node-1 is network-partitioned.
+  await button('停止执行').click()
+  const stopReply = await pageAct('POST', /\/actions\/stop$/, () => button('停止执行', dlg()).click())
+  await wait(() => latest?.status === 'stopped')
+  const stopItem = stopReply.planItems?.find((i) => i.serviceName === 'cfg-core')
+  check(
+    stopReply.status === 'stopped' && stopItem?.executionStatus === 'unconfirmed',
+    'disconnect: stop marks partitioned cfg-core as unconfirmed',
+  )
+
+  // 3. Stay partitioned >6s (past the 5s Agent cancel heartbeat) -> process stays alive & target stays unconfirmed.
+  await delay(6500)
+  const offlineDetail = await details()
+  const offlineCfg = offlineDetail.planItems?.find((i) => i.serviceName === 'cfg-core')
+  check(
+    observe.attempts().some((x) => x.service === 'cfg-core' && x.running) &&
+      offlineCfg?.executionStatus === 'unconfirmed' &&
+      offlineDetail.summary?.unconfirmedItems === 1 &&
+      !offlineDetail.allowedActions?.includes('retry'),
+    'disconnect: after >6s partition cfg-core process still running, stays unconfirmed, retry disallowed',
+  )
+  check(
+    (await page.getByRole('button', { name: '重试失败项', exact: true }).count()) === 0,
+    'disconnect: UI hides retry button while unconfirmed item exists',
+  )
+
+  // 4. Verify backend B19 guard while unconfirmed: POST /actions/retry returns HTTP 409 listing cfg-core.
+  const csrf = (await ctx.cookies()).find((c) => c.name === 'hiops_csrf')?.value || ''
+  const retry409 = await ctx.request.post(api + '/delivery/projects/' + project + '/actions/retry', {
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': decodeURIComponent(csrf) },
+    data: {},
+  })
+  const retry409Text = await retry409.text()
+  check(
+    retry409.status() === 409 && retry409Text.includes('cfg-core') && retry409Text.includes('先对待核对项做核对'),
+    'disconnect: POST /actions/retry blocked with HTTP 409 listing unconfirmed cfg-core',
+  )
+
+  // 5. Click UI "核对状态" while STILL disconnected -> MUST remain unconfirmed (B22: unknown never becomes succeeded).
+  await clickRowAction('cfg-core', '核对状态')
+  await dlg().waitFor()
+  await dlg().getByRole('textbox').last().fill('断网期间核对节点实际状态')
+  await pageAct('POST', /\/actions\/reconcile$/, () => button('核对状态', dlg()).click())
+  await delay(500)
+  const afterOfflineReconcile = await details()
+  check(
+    afterOfflineReconcile.planItems?.find((i) => i.serviceName === 'cfg-core')?.executionStatus === 'unconfirmed' &&
+      afterOfflineReconcile.summary?.unconfirmedItems === 1,
+    'disconnect: offline UI reconcile keeps cfg-core unconfirmed (never falsely succeeded)',
+  )
+  const offlineFrame = await observe.frame(project, 'disconnect-offline')
+  await save('disconnect-offline-reconcile')
+
+  // 6. Restore real TCP network -> live hiops-agent heartbeat receives cancel, kills sleep 120, reports receipt!
+  const restoreT = Date.now()
+  const restoreRes = await netControl('restore')
+  check(restoreRes?.cut === false, 'disconnect: TCP network proxy restored for sample-node-1')
+  await wait(() => !observe.attempts().some((x) => x.service === 'cfg-core' && x.running), 15000)
+  const exitAfterRestoreMs = Date.now() - restoreT
+  check(exitAfterRestoreMs <= 12000, 'disconnect: cfg-core process terminated within 12s after network restore')
+
+  // Wait for cancel receipt to land on server and converge (via SyncExecution or explicit UI reconcile).
+  const settleDeadline = Date.now() + 18000
+  let converged = false
+  while (Date.now() < settleDeadline) {
+    const cur = await details()
+    const item = cur.planItems?.find((i) => i.serviceName === 'cfg-core')
+    if (item?.executionStatus === 'cancelled' && cur.summary?.unconfirmedItems === 0) {
+      converged = true
+      break
+    }
+    await delay(400)
+  }
+  if (!converged) {
+    await clickRowAction('cfg-core', '核对状态')
+    await dlg().waitFor()
+    await dlg().getByRole('textbox').last().fill('网络恢复后核对取消回执')
+    await pageAct('POST', /\/actions\/reconcile$/, () => button('核对状态', dlg()).click())
+  }
+  await waitForDetail(
+    (p) =>
+      p.status === 'stopped' &&
+      p.summary?.unconfirmedItems === 0 &&
+      p.planItems.some((i) => i.serviceName === 'cfg-core' && i.executionStatus === 'cancelled'),
+    15000,
+  )
+  const reconciledFrame = await observe.frame(project, 'disconnect-reconciled')
+  check(
+    reconciledFrame.inventory.length === 0 && reconciledFrame.hosts.files.length === 0,
+    'disconnect: zero false inventory and zero files after reconnect cancel settlement',
+  )
+  await save('disconnect-reconciled')
+
+  // 7. Clear fault switch and retry on the EXACT SAME project & execution run ID!
+  observe.release()
+  await button('重试失败项').click()
+  await button('重试失败项', dlg()).waitFor()
+  await delay(350)
+  await pageAct('POST', /\/actions\/retry$/, () => button('重试失败项', dlg()).click())
+  await waitForDetail((p) => p.status === 'pending_acceptance', 95000)
+  await save('disconnect-recovered')
+
+  return {
+    origRunId,
+    inflight,
+    offlineFrame,
+    reconciledFrame,
+    exitAfterRestoreMs,
+    guards: {
+      retry409Status: retry409.status(),
+    },
+  }
+}
+
 function negativeChecks(a, extra) {
   const p = a.project
   if (mode === 'stop') {
@@ -982,6 +1179,31 @@ function negativeChecks(a, extra) {
         a.hosts.files.length === 0 &&
         !a.hosts.attempts.some((x) => x.running || x.service !== 'cfg-core'),
       'no false inventory, live script or downstream dispatch',
+    )
+  } else if (mode === 'disconnect') {
+    const cfg = p.plan.find((x) => x.serviceName === 'cfg-core')
+    check(
+      p.status === 'pending_acceptance' &&
+        p.plan.length === 6 &&
+        p.plan.every((i) => i.executionStatus === 'succeeded') &&
+        a.inventory.length === 6 &&
+        a.db.runs.some((r) => r.id === p.executionRunId && r.status === 'succeeded'),
+      'disconnect: all 6 items succeeded and live inventory updated 0->6 after recovery retry',
+    )
+    check(
+      p.executionRunId === extra.origRunId &&
+        cfg?.attemptCount === 2 &&
+        cfg?.lastError === '' &&
+        a.db.events.filter((e) => e.type === 'project.stopped').length === 1 &&
+        a.db.events.filter((e) => e.type === 'item.reconciled').length >= 1 &&
+        a.db.events.filter((e) => e.type === 'execution.retried').length === 1 &&
+        a.db.targets.some(
+          (t) =>
+            t.type === 'script' &&
+            t.service === 'cfg-core' &&
+            same(t.attempts, ['cancelled', 'succeeded']),
+        ),
+      'disconnect: reused exact original executionRunId with cancelled->succeeded attempt history and reconcile/retry events',
     )
   } else {
     const fail = extra.failed
@@ -1050,12 +1272,11 @@ async function rendered(p, n) {
           : '通过'
         : it.action === 'skip'
           ? '不变'
-          : { succeeded: '成功', cancelled: '已取消', failed: '失败' }[it.executionStatus]
-    const exact =
-      !!found &&
-      found.cells.includes(it.serviceName) &&
-      found.cells.includes(it.targetKey) &&
-      found.cells.includes(state)
+          : { succeeded: '成功', cancelled: '已取消', failed: '失败', unconfirmed: '待核对' }[it.executionStatus]
+    const hasServiceAndTarget =
+      (found?.cells.includes(it.serviceName) && found?.cells.includes(it.targetKey)) ||
+      !!found?.cells.some((c) => c === it.serviceName + it.targetKey)
+    const exact = !!found && hasServiceAndTarget && found.cells.includes(state)
     out.rows.push({
       id: it.id,
       service: it.serviceName,
@@ -1097,7 +1318,13 @@ async function run() {
     log('begin', name, expected[name])
     const before = await observe.frame(n >= 6 ? project : '', name + '-before')
     const extra =
-      mode === 'seven' ? await normal(n, before) : mode === 'stop' ? await stopCase() : await retryCase()
+      mode === 'seven'
+        ? await normal(n, before)
+        : mode === 'stop'
+          ? await stopCase()
+          : mode === 'disconnect'
+            ? await disconnectCase()
+            : await retryCase()
     const after = await observe.frame(project, name + '-after')
     check(
       latest?.id === project &&

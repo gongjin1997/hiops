@@ -78,6 +78,13 @@ func TestAuthArgon2idRehashAndPasswordPolicy(t *testing.T) {
 	// 2. First login with a platform-issued temporary password (docs/design/页面设计.md 7.9, 7.17; P5-20 item 2):
 	// the administrator never chooses the password, the temporary one is returned once and is valid
 	// for 24 hours, and business APIs stay blocked until it is changed. Activation codes are gone.
+	// Activation endpoint is completely absent from OpenAPI as well as runtime routes (P5-20 #2).
+	openapiDoc := app.CollectOpenAPIDocument()
+	for _, retiredPath := range []string{"/account/activate", "/api/v1/account/activate"} {
+		if _, exists := openapiDoc.Paths[retiredPath]; exists {
+			t.Fatalf("retired activation route %s must not be registered in OpenAPI", retiredPath)
+		}
+	}
 	identityRequest(t, h, "POST", "/api/v1/account/activate", map[string]string{
 		"code": strings.Repeat("a", 64), "password": "Whatever-Pass!2026",
 	}, nil, 404, nil)
@@ -112,8 +119,22 @@ func TestAuthArgon2idRehashAndPasswordPolicy(t *testing.T) {
 		t.Fatal("expected mustChangePassword=true after signing in with a temporary password")
 	}
 	firstCookie := identityCookie(firstRec)
-	// Business route blocked until password changed!
+	// First login with temporary password blocks business, token, MFA and session APIs, allowing only password change and logout!
 	identityRequest(t, h, "GET", "/api/v1/environments/main/overview", nil, firstCookie, 403, nil)
+	identityRequest(t, h, "POST", "/api/v1/me/tokens", map[string]any{"name": "blocked-pat"}, firstCookie, 403, nil)
+	identityRequest(t, h, "POST", "/api/v1/me/mfa/setup", nil, firstCookie, 403, nil)
+	identityRequest(t, h, "GET", "/api/v1/me/sessions", nil, firstCookie, 403, nil)
+	// Logout MUST succeed during forced password change and invalidate the session.
+	identityRequest(t, h, "POST", "/api/v1/logout", nil, firstCookie, 200, nil)
+	identityRequest(t, h, "GET", "/api/v1/me", nil, firstCookie, 401, nil)
+	// Sign back in with the still-valid temporary password to continue the password-change flow.
+	firstRec = identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
+		"username": "first-user", "password": firstUser.TemporaryPassword,
+	}, nil, 200, &firstLogin)
+	if !firstLogin.MustChangePassword {
+		t.Fatal("expected mustChangePassword=true after re-signing in with temporary password")
+	}
+	firstCookie = identityCookie(firstRec)
 
 	// An expired temporary password cannot be used to sign in; the administrator issues a new one.
 	var expiredUser struct {

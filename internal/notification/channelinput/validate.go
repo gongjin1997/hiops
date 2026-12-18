@@ -2,8 +2,10 @@ package channelinput
 
 import (
 	"net"
+	"net/mail"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -77,6 +79,11 @@ func ValidateCreate(req CreateChannelRequest) (Normalized, error) {
 	kind := validateKindCreate(req.Kind, &fe)
 	purposes := normalizePurposes(req.Purposes, req.Enabled, &fe)
 
+	if kind == KindSMTP {
+		return validateSMTPCreate(req, name, purposes, &fe)
+	}
+	rejectUnexpectedSMTPFields(req.SMTPHost, req.SMTPPort, req.SMTPTLSMode, req.SMTPFrom, req.SMTPTo, req.SMTPUsername, req.SMTPPassword, false, &fe)
+
 	normalizedURL := ""
 	if strings.TrimSpace(req.URL) == "" {
 		if req.Enabled {
@@ -125,6 +132,11 @@ func ValidateUpdate(req UpdateChannelRequest, old Existing) (Normalized, error) 
 	name := validateName(req.Name, &fe)
 	kind := validateKindUpdate(req.Kind, old.Kind, &fe)
 	purposes := normalizePurposes(req.Purposes, req.Enabled, &fe)
+
+	if kind == KindSMTP {
+		return validateSMTPUpdate(req, old, name, purposes, &fe)
+	}
+	rejectUnexpectedSMTPFields(req.SMTPHost, req.SMTPPort, req.SMTPTLSMode, req.SMTPFrom, req.SMTPTo, req.SMTPUsername, req.SMTPPassword, req.ClearSMTPPassword, &fe)
 
 	oldURL := strings.TrimSpace(old.URL)
 	oldCanonical := oldURL
@@ -184,6 +196,443 @@ func ValidateUpdate(req UpdateChannelRequest, old Existing) (Normalized, error) 
 	}, nil
 }
 
+func rejectUnexpectedSMTPFields(host string, port int, tlsMode, from string, to []string, username, password string, clearPassword bool, fe *httpx.FieldErrors) {
+	if strings.TrimSpace(host) != "" {
+		fe.Add("smtpHost", "当前渠道方式不支持邮件服务器配置")
+	}
+	if port != 0 {
+		fe.Add("smtpPort", "当前渠道方式不支持邮件服务器端口")
+	}
+	if strings.TrimSpace(tlsMode) != "" {
+		fe.Add("smtpTlsMode", "当前渠道方式不支持邮件传输加密配置")
+	}
+	if strings.TrimSpace(from) != "" {
+		fe.Add("smtpFrom", "当前渠道方式不支持发件人地址")
+	}
+	if len(to) > 0 {
+		fe.Add("smtpTo", "当前渠道方式不支持收件人地址")
+	}
+	if strings.TrimSpace(username) != "" {
+		fe.Add("smtpUsername", "当前渠道方式不支持邮件认证账号")
+	}
+	if strings.TrimSpace(password) != "" {
+		fe.Add("smtpPassword", "当前渠道方式不支持邮件认证密码")
+	}
+	if clearPassword {
+		fe.Add("clearSmtpPassword", "当前渠道方式不支持清除邮件认证密码")
+	}
+}
+
+func validateSMTPCreate(req CreateChannelRequest, name string, purposes []string, fe *httpx.FieldErrors) (Normalized, error) {
+	if strings.TrimSpace(req.URL) != "" {
+		fe.Add("url", "邮件渠道请填写邮件服务器主机与端口")
+	}
+	if strings.TrimSpace(req.SigningSecret) != "" {
+		fe.Add("signingSecret", "邮件渠道请使用认证密码字段")
+	}
+
+	hasInput := hasSMTPFields(req.SMTPHost, req.SMTPPort, req.SMTPTLSMode, req.SMTPFrom, req.SMTPTo, req.SMTPUsername, req.SMTPPassword, false)
+	if !req.Enabled && !hasInput {
+		if fe.Any() {
+			return Normalized{}, fe.Err()
+		}
+		return Normalized{
+			Name:     name,
+			NameKey:  NormalizeNameKey(name),
+			Kind:     KindSMTP,
+			Enabled:  false,
+			Purposes: purposes,
+		}, nil
+	}
+
+	host := validateSMTPHost(req.SMTPHost, fe)
+	port := validateSMTPPort(req.SMTPPort, fe)
+	tlsMode := validateSMTPTLSMode(req.SMTPTLSMode, fe)
+	from := validateSMTPEmail("smtpFrom", req.SMTPFrom, "请填写有效的发件人邮箱地址", fe)
+	to := validateSMTPRecipients(req.SMTPTo, fe)
+	username := validateSMTPUsername(req.SMTPUsername, fe)
+	password := validateSMTPPassword(req.SMTPPassword, fe)
+
+	if password != "" && username == "" {
+		fe.Add("smtpUsername", "填写认证密码时请同时填写认证账号")
+	}
+	if username != "" && password == "" {
+		fe.Add("smtpPassword", "填写认证账号时请同时填写认证密码")
+	}
+
+	if fe.Any() {
+		return Normalized{}, fe.Err()
+	}
+
+	cfg := SMTPConfig{
+		Host:     host,
+		Port:     port,
+		TLSMode:  tlsMode,
+		From:     from,
+		To:       to,
+		Username: username,
+	}
+	encoded, err := EncodeSMTPTarget(cfg)
+	if err != nil {
+		fe.Add("smtpHost", "邮件服务器配置无效")
+		return Normalized{}, fe.Err()
+	}
+	return Normalized{
+		Name:              name,
+		NameKey:           NormalizeNameKey(name),
+		Kind:              KindSMTP,
+		URL:               encoded,
+		SMTP:              &cfg,
+		SigningSecret:     password,
+		Enabled:           req.Enabled,
+		Purposes:          purposes,
+		ConnectionChanged: false,
+	}, nil
+}
+
+func validateSMTPUpdate(req UpdateChannelRequest, old Existing, name string, purposes []string, fe *httpx.FieldErrors) (Normalized, error) {
+	if strings.TrimSpace(req.URL) != "" {
+		fe.Add("url", "邮件渠道请填写邮件服务器主机与端口")
+	}
+	if strings.TrimSpace(req.SigningSecret) != "" {
+		fe.Add("signingSecret", "邮件渠道请使用认证密码字段")
+	}
+	if req.ClearSigningSecret {
+		fe.Add("clearSigningSecret", "邮件渠道请使用清除认证密码字段")
+	}
+
+	var oldSMTP *SMTPConfig
+	if old.SMTP != nil {
+		cp := *old.SMTP
+		cp.To = append([]string(nil), old.SMTP.To...)
+		oldSMTP = &cp
+	} else if decoded, ok := DecodeSMTPTarget(old.URL); ok {
+		oldSMTP = &decoded
+	}
+
+	hasInput := hasSMTPFields(req.SMTPHost, req.SMTPPort, req.SMTPTLSMode, req.SMTPFrom, req.SMTPTo, req.SMTPUsername, req.SMTPPassword, req.ClearSMTPPassword)
+	if !hasInput {
+		if req.Enabled && oldSMTP == nil {
+			fe.Add("smtpHost", "启用邮件渠道时请填写邮件服务器主机")
+			fe.Add("smtpPort", "启用邮件渠道时请填写邮件服务器端口")
+			fe.Add("smtpFrom", "启用邮件渠道时请填写发件人邮箱地址")
+			fe.Add("smtpTo", "启用邮件渠道时请至少填写一个收件人邮箱地址")
+		}
+		if fe.Any() {
+			return Normalized{}, fe.Err()
+		}
+		var encoded string
+		if oldSMTP != nil {
+			var err error
+			encoded, err = EncodeSMTPTarget(*oldSMTP)
+			if err != nil {
+				fe.Add("smtpHost", "邮件服务器配置无效")
+				return Normalized{}, fe.Err()
+			}
+		}
+		return Normalized{
+			Name:              name,
+			NameKey:           NormalizeNameKey(name),
+			Kind:              KindSMTP,
+			URL:               encoded,
+			SMTP:              oldSMTP,
+			Enabled:           req.Enabled,
+			Purposes:          purposes,
+			ConnectionChanged: false,
+		}, nil
+	}
+
+	rawHost := req.SMTPHost
+	if strings.TrimSpace(rawHost) == "" && oldSMTP != nil {
+		rawHost = oldSMTP.Host
+	}
+	rawPort := req.SMTPPort
+	if rawPort == 0 && oldSMTP != nil {
+		rawPort = oldSMTP.Port
+	}
+	rawTLSMode := req.SMTPTLSMode
+	if strings.TrimSpace(rawTLSMode) == "" && oldSMTP != nil {
+		rawTLSMode = oldSMTP.TLSMode
+	}
+	rawFrom := req.SMTPFrom
+	if strings.TrimSpace(rawFrom) == "" && oldSMTP != nil {
+		rawFrom = oldSMTP.From
+	}
+	rawTo := req.SMTPTo
+	if len(rawTo) == 0 && oldSMTP != nil {
+		rawTo = oldSMTP.To
+	}
+
+	host := validateSMTPHost(rawHost, fe)
+	port := validateSMTPPort(rawPort, fe)
+	tlsMode := validateSMTPTLSMode(rawTLSMode, fe)
+	from := validateSMTPEmail("smtpFrom", rawFrom, "请填写有效的发件人邮箱地址", fe)
+	to := validateSMTPRecipients(rawTo, fe)
+	newPassword := validateSMTPPassword(req.SMTPPassword, fe)
+
+	var username string
+	if req.ClearSMTPPassword {
+		if newPassword != "" {
+			fe.Add("clearSmtpPassword", "填写新认证密码时不能同时清除认证密码")
+		}
+		if strings.TrimSpace(req.SMTPUsername) != "" {
+			fe.Add("clearSmtpPassword", "清除认证密码时请清空认证账号")
+		}
+		username = ""
+	} else if strings.TrimSpace(req.SMTPUsername) != "" {
+		username = validateSMTPUsername(req.SMTPUsername, fe)
+	} else if oldSMTP != nil {
+		username = oldSMTP.Username
+	}
+
+	hostPortChanged := oldSMTP != nil && (host != oldSMTP.Host || port != oldSMTP.Port)
+	usernameChanged := oldSMTP != nil && !req.ClearSMTPPassword && username != oldSMTP.Username
+	endpointChanged := hostPortChanged || usernameChanged
+	if hostPortChanged && req.ClearSMTPPassword {
+		fe.Add("clearSmtpPassword", "仅邮件服务器主机和端口未变更时允许清除认证密码")
+	}
+	if endpointChanged && old.HasSigningSecret && newPassword == "" && username != "" {
+		fe.Add("smtpPassword", "邮件服务器或认证账号已变更，请重新填写认证密码")
+	}
+
+	if newPassword != "" && username == "" {
+		fe.Add("smtpUsername", "填写认证密码时请同时填写认证账号")
+	}
+	hasEffectivePassword := newPassword != "" || (old.HasSigningSecret && !endpointChanged && !req.ClearSMTPPassword)
+	if username != "" && !hasEffectivePassword && !endpointChanged {
+		fe.Add("smtpPassword", "填写认证账号时请同时填写认证密码")
+	}
+
+	if fe.Any() {
+		return Normalized{}, fe.Err()
+	}
+
+	next := SMTPConfig{
+		Host:     host,
+		Port:     port,
+		TLSMode:  tlsMode,
+		From:     from,
+		To:       to,
+		Username: username,
+	}
+	encoded, err := EncodeSMTPTarget(next)
+	if err != nil {
+		fe.Add("smtpHost", "邮件服务器配置无效")
+		return Normalized{}, fe.Err()
+	}
+
+	targetChanged := oldSMTP == nil ||
+		next.Host != oldSMTP.Host ||
+		next.Port != oldSMTP.Port ||
+		next.TLSMode != oldSMTP.TLSMode ||
+		next.From != oldSMTP.From ||
+		!slices.Equal(next.To, oldSMTP.To) ||
+		next.Username != oldSMTP.Username
+	connChanged := targetChanged || newPassword != "" || req.ClearSMTPPassword
+
+	return Normalized{
+		Name:               name,
+		NameKey:            NormalizeNameKey(name),
+		Kind:               KindSMTP,
+		URL:                encoded,
+		SMTP:               &next,
+		SigningSecret:      newPassword,
+		Enabled:            req.Enabled,
+		Purposes:           purposes,
+		ClearSigningSecret: req.ClearSMTPPassword,
+		ConnectionChanged:  connChanged,
+	}, nil
+}
+
+func hasSMTPFields(host string, port int, tlsMode, from string, to []string, username, password string, clearPassword bool) bool {
+	return strings.TrimSpace(host) != "" ||
+		port != 0 ||
+		strings.TrimSpace(tlsMode) != "" ||
+		strings.TrimSpace(from) != "" ||
+		len(to) > 0 ||
+		strings.TrimSpace(username) != "" ||
+		strings.TrimSpace(password) != "" ||
+		clearPassword
+}
+
+func validateSMTPHost(raw string, fe *httpx.FieldErrors) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		fe.Add("smtpHost", "请填写邮件服务器主机")
+		return ""
+	}
+	if containsControlChar(raw) || containsWhitespace(trimmed) || len(trimmed) > MaxSMTPHostLength {
+		fe.Add("smtpHost", "邮件服务器主机格式无效")
+		return ""
+	}
+	if strings.ContainsAny(trimmed, "/\\@#?\"'") {
+		fe.Add("smtpHost", "请填写邮件服务器主机名或地址，不要包含协议、路径或端口")
+		return ""
+	}
+	candidate := trimmed
+	if strings.HasPrefix(candidate, "[") && strings.HasSuffix(candidate, "]") {
+		candidate = candidate[1 : len(candidate)-1]
+	}
+	if addr, err := netip.ParseAddr(candidate); err == nil {
+		if addr.Zone() != "" {
+			fe.Add("smtpHost", "邮件服务器主机地址无效")
+			return ""
+		}
+		return addr.Unmap().String()
+	}
+	if strings.Contains(trimmed, ":") {
+		fe.Add("smtpHost", "请分别填写邮件服务器主机与端口")
+		return ""
+	}
+	lower := strings.ToLower(trimmed)
+	if lower == "." || strings.HasPrefix(lower, ".") || strings.HasSuffix(lower, ".") || strings.Contains(lower, "..") {
+		fe.Add("smtpHost", "邮件服务器主机名无效")
+		return ""
+	}
+	for _, label := range strings.Split(lower, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			fe.Add("smtpHost", "邮件服务器主机名无效")
+			return ""
+		}
+		for i := 0; i < len(label); i++ {
+			ch := label[i]
+			if !((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-') {
+				fe.Add("smtpHost", "邮件服务器主机名无效")
+				return ""
+			}
+		}
+	}
+	return lower
+}
+
+func validateSMTPPort(port int, fe *httpx.FieldErrors) int {
+	if port < 1 || port > 65535 {
+		fe.Add("smtpPort", "邮件服务器端口须在 1 至 65535 之间")
+		return 0
+	}
+	return port
+}
+
+func validateSMTPTLSMode(raw string, fe *httpx.FieldErrors) string {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	if v == "" {
+		return SMTPTLSModeStartTLS
+	}
+	switch v {
+	case SMTPTLSModeStartTLS, SMTPTLSModeTLS, SMTPTLSModeNone:
+		return v
+	default:
+		fe.Add("smtpTlsMode", "传输加密方式仅支持 starttls、tls 或 none")
+		return ""
+	}
+}
+
+func parseStrictEmail(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || len(trimmed) > MaxSMTPEmailLength || containsControlChar(raw) || containsWhitespace(trimmed) {
+		return "", false
+	}
+	if strings.ContainsAny(trimmed, "<>,;\"\\") {
+		return "", false
+	}
+	parsed, err := mail.ParseAddress(trimmed)
+	if err != nil || parsed.Name != "" || parsed.Address != trimmed {
+		return "", false
+	}
+	at := strings.LastIndexByte(trimmed, '@')
+	if at <= 0 || at == len(trimmed)-1 {
+		return "", false
+	}
+	local, domain := trimmed[:at], strings.ToLower(trimmed[at+1:])
+	if len(local) > 64 || len(domain) > 253 || strings.HasPrefix(domain, ".") || strings.HasSuffix(domain, ".") || strings.Contains(domain, "..") {
+		return "", false
+	}
+	for _, label := range strings.Split(domain, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return "", false
+		}
+		for i := 0; i < len(label); i++ {
+			ch := label[i]
+			if !((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-') {
+				return "", false
+			}
+		}
+	}
+	return local + "@" + domain, true
+}
+
+func validateSMTPEmail(field, raw, msg string, fe *httpx.FieldErrors) string {
+	email, ok := parseStrictEmail(raw)
+	if !ok {
+		fe.Add(field, msg)
+		return ""
+	}
+	return email
+}
+
+func validateSMTPRecipients(raw []string, fe *httpx.FieldErrors) []string {
+	if len(raw) == 0 {
+		fe.Add("smtpTo", "请至少填写一个收件人邮箱地址")
+		return nil
+	}
+	out := make([]string, 0, len(raw))
+	seen := make(map[string]struct{}, len(raw))
+	for _, item := range raw {
+		email, ok := parseStrictEmail(item)
+		if !ok {
+			fe.Add("smtpTo", "收件人列表中包含无效的邮箱地址")
+			return nil
+		}
+		key := strings.ToLower(email)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, email)
+	}
+	if len(out) == 0 {
+		fe.Add("smtpTo", "请至少填写一个收件人邮箱地址")
+		return nil
+	}
+	if len(out) > MaxSMTPRecipients {
+		fe.Add("smtpTo", "收件人数量不能超过 20 个")
+		return nil
+	}
+	return out
+}
+
+func validateSMTPUsername(raw string, fe *httpx.FieldErrors) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if containsControlChar(raw) {
+		fe.Add("smtpUsername", "认证账号不能包含控制字符")
+		return ""
+	}
+	if len(trimmed) > MaxSMTPUsernameLength {
+		fe.Add("smtpUsername", "认证账号长度不能超过 256 个字符")
+		return ""
+	}
+	return trimmed
+}
+
+func validateSMTPPassword(raw string, fe *httpx.FieldErrors) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if containsControlChar(raw) {
+		fe.Add("smtpPassword", "认证密码不能包含控制字符")
+		return ""
+	}
+	if len(trimmed) > MaxSMTPPasswordLength {
+		fe.Add("smtpPassword", "认证密码长度不能超过 512 个字符")
+		return ""
+	}
+	return trimmed
+}
+
 func validateName(raw string, fe *httpx.FieldErrors) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -207,11 +656,8 @@ func validateKindCreate(raw string, fe *httpx.FieldErrors) string {
 	case "":
 		fe.Add("kind", "请选择渠道方式")
 		return ""
-	case KindWebhook, KindWeCom, KindDingTalk, KindFeishu:
+	case KindWebhook, KindWeCom, KindDingTalk, KindFeishu, KindSMTP:
 		return kind
-	case KindSMTP:
-		fe.Add("kind", "邮件（SMTP）方式暂未开放，请使用 Webhook")
-		return ""
 	default:
 		fe.Add("kind", "不支持的渠道方式")
 		return ""
@@ -224,11 +670,8 @@ func validateKindUpdate(rawReq, rawOld string, fe *httpx.FieldErrors) string {
 
 	if reqKind == "" {
 		switch oldKind {
-		case KindWebhook, KindWeCom, KindDingTalk, KindFeishu:
+		case KindWebhook, KindWeCom, KindDingTalk, KindFeishu, KindSMTP:
 			return oldKind
-		case KindSMTP:
-			fe.Add("kind", "邮件（SMTP）方式暂未开放，暂不支持保存修改")
-			return ""
 		default:
 			fe.Add("kind", "当前渠道方式不受支持")
 			return ""
@@ -241,11 +684,8 @@ func validateKindUpdate(rawReq, rawOld string, fe *httpx.FieldErrors) string {
 	}
 
 	switch reqKind {
-	case KindWebhook, KindWeCom, KindDingTalk, KindFeishu:
+	case KindWebhook, KindWeCom, KindDingTalk, KindFeishu, KindSMTP:
 		return reqKind
-	case KindSMTP:
-		fe.Add("kind", "邮件（SMTP）方式暂未开放，暂不支持保存修改")
-		return ""
 	default:
 		fe.Add("kind", "不支持的渠道方式")
 		return ""

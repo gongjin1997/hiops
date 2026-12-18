@@ -145,3 +145,69 @@ it("运维总览直接是统计卡和两列卡片：没有视图页签，平台�
   await waitFor(() => expect(requests.length).toBeGreaterThan(0));
   expect(requests.some((url) => url.includes("/system/metrics/business"))).toBe(false);
 });
+
+it.each([
+  { label: "1280 窄栏", narrow: true },
+  { label: "1920 宽栏", narrow: false },
+])("最近的工程时间列使用 TIME_WIDTH 完整展示跨日历史时间且保留今昨相对时间（$label）", async ({ narrow }) => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-18T02:00:00Z")); // 2026-12-18 10:00:00 Asia/Shanghai
+  const origMatchMedia = window.matchMedia;
+  window.matchMedia = vi.fn((query: string) => ({
+    matches: query === "(max-width: 1359px)" ? narrow : false,
+    media: query,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  })) as unknown as typeof window.matchMedia;
+  try {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    client.setQueryData(authKeys.me, { user: { id: "u", subjectType: "user" } });
+    client.setQueryData(authKeys.bootstrap, { site: { timezone: "Asia/Shanghai" } });
+    client.setQueryData(envKeys.list, [{ id: "a", name: "甲区" }]);
+    client.setQueryData(authKeys.navigation("a"), {
+      environmentId: "a",
+      permissions: ["delivery.project:read"],
+    });
+    const rows = [
+      { id: "p-today", envId: "a", name: "今天扩容工程", scenario: "scaleOut", scenarioLabel: "规格扩容", stageCount: 4, status: "running", updatedAt: "2026-12-18T01:45:00Z" },
+      { id: "p-yday", envId: "a", name: "昨天升级工程", scenario: "upgrade", scenarioLabel: "补丁升级", stageCount: 4, status: "pending_acceptance", updatedAt: "2026-12-17T10:30:00Z" },
+      { id: "p-old", envId: "a", name: "历史部署工程", scenario: "deploy", scenarioLabel: "全量部署", stageCount: 4, status: "verify_failed", updatedAt: "2026-12-15T08:24:11Z" },
+    ];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+      Response.json(url.includes("/delivery/projects") ? { items: rows } : { items: [] })));
+    const router = createMemoryRouter([{ path: "/console/env/:env/home", element: <HomePage /> }], { initialEntries: ["/console/env/a/home"] });
+    const { container } = render(
+      <ConfigProvider theme={{ token: { motion: false } }}>
+        <App>
+          <QueryClientProvider client={client}>
+            <RouterProvider router={router} />
+          </QueryClientProvider>
+        </App>
+      </ConfigProvider>,
+    );
+    expect(await screen.findByText("15 分钟前")).toBeTruthy();
+    expect(screen.getByText("昨天 18:30")).toBeTruthy();
+    expect(screen.getByText("2026-12-15 16:24:11")).toBeTruthy();
+
+    const cols = Array.from(container.querySelectorAll(".ant-table-body colgroup col")).map((c) => (c as HTMLElement).style.width);
+    expect(cols).toHaveLength(5);
+    expect(cols[4]).toBe("200px"); // TIME_WIDTH (188) + bare 末列外边距补偿 (12)
+    expect(cols[1]).toBe("82px");
+    expect(cols[2]).toBe("112px");
+    expect(cols[3]).toBe("94px");
+    if (narrow) {
+      expect(cols[0]).toBe("140px"); // 128 + 首列外边距补偿 12，总宽 628 <= 635 无横滚
+    } else {
+      expect(cols[0]).toBe(""); // 1366/1920 宽栏由工程名称列弹性占满剩余宽度
+    }
+    const bodyTable = container.querySelector(".ant-table-body table") as HTMLElement | null;
+    expect(bodyTable?.style.width).toBe(narrow ? "628px" : "648px");
+  } finally {
+    window.matchMedia = origMatchMedia;
+    vi.useRealTimers();
+  }
+});

@@ -53,7 +53,7 @@ it("停用、不支持的方式和不可用候选都不显示，候选失败可�
     calls++;
     if (calls === 1) return new Response(null, { status: 503 });
     if (calls === 2) return denied();
-    return Response.json({ items: [{ ...option, enabled: false }, { ...option, available: false }, { ...option, kind: "smtp" }] });
+    return Response.json({ items: [{ ...option, enabled: false }, { ...option, available: false }, { ...option, kind: "sms" }] });
   });
   fireEvent.click(await screen.findByText("重试"));
   await screen.findByText(/没有权限查看/);
@@ -168,7 +168,7 @@ it("告警仅接受明确启用且可用的候选，旧 Webhook 与机器人可�
   const valid = candidate("wecom");
   const excluded = [
     { enabled: false }, { available: false }, { enabled: 1 }, { available: "true" },
-    { kind: "smtp" }, { kind: "WECom" }, { kind: ["feishu"] }, { id: "" }, { id: " " }, { id: 1 },
+    { kind: "sms" }, { kind: "WECom" }, { kind: ["feishu"] }, { id: "" }, { id: " " }, { id: 1 },
     { name: " " }, { name: 1 }, { name: "https://hidden.invalid" },
   ].map((change, i) => ({ ...valid, id: "bad-" + i, name: "invalid-" + i, ...change }));
   const original = { revision: 3, events: ["triggered"], channelIds: [option.id] };

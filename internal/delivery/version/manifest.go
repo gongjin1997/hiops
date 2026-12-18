@@ -278,6 +278,11 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		if s.DeployMode != "template" && s.DeployMode != "release" && s.DeployMode != "container" && s.DeployMode != "none" {
 			return ManifestV2{}, "", false, fmt.Errorf("服务 %s 的部署方式 %q 无效", s.Name, s.DeployMode)
 		}
+		if cm := strings.TrimSpace(s.ContainerManifest); cm != "" {
+			if strings.ContainsAny(cm, "\r\n\x00\\") || strings.Contains(cm, "apiVersion:") || strings.Contains(cm, "..") {
+				return ManifestV2{}, "", false, httpx.Rejection(fmt.Sprintf("服务 %s 的 containerManifest 必须是版本包内的相对文件路径，不支持直接内联 YAML", s.Name))
+			}
+		}
 		if s.DefaultReplicas <= 0 {
 			s.DefaultReplicas = 1
 		}
@@ -547,15 +552,15 @@ func validateServiceDAG(services []ServiceSpec) error {
 				continue
 			}
 			if dep == s.Name {
-				return fmt.Errorf("服务 %s 不能依赖自身", s.Name)
+				return httpx.Rejection(fmt.Sprintf("服务 %s 不能依赖自身", s.Name))
 			}
 			depTier, ok := tierByName[dep]
 			if !ok {
-				return fmt.Errorf("服务 %s 依赖不存在的服务 %s", s.Name, dep)
+				return httpx.Rejection(fmt.Sprintf("服务 %s 依赖不存在的服务 %s", s.Name, dep))
 			}
 			// Decision D4: tier is the outer barrier (M1 -> M2 -> M3); dependsOn may NOT point to a later tier.
 			if tierRankForDAG(depTier) > tierRankForDAG(s.Tier) {
-				return fmt.Errorf("服务 %s（%s）不能依赖更晚层级的服务 %s（%s）", s.Name, s.Tier, dep, depTier)
+				return httpx.Rejection(fmt.Sprintf("服务 %s（%s）不能依赖更晚层级的服务 %s（%s）", s.Name, s.Tier, dep, depTier))
 			}
 			seen[dep] = true
 			adj[dep] = append(adj[dep], s.Name)
@@ -587,7 +592,7 @@ func validateServiceDAG(services []ServiceSpec) error {
 				cyclic = append(cyclic, s.Name)
 			}
 		}
-		return fmt.Errorf("清单中服务依赖关系（dependsOn）存在循环依赖：%s", strings.Join(cyclic, "、"))
+		return httpx.Rejection(fmt.Sprintf("清单中服务依赖关系（dependsOn）存在循环依赖：%s", strings.Join(cyclic, "、")))
 	}
 	return nil
 }

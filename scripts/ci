@@ -2,7 +2,7 @@
 # Hand Infra OPS 统一 CI 门禁脚本（本地与 GitHub CI 共用）。
 # 用法：
 #   ./scripts/ci                执行完整提交门禁：docs、checks、frontend、go-test 四个阶段依次执行
-#   ./scripts/ci --only 阶段    只执行列出的阶段，逗号分隔。docs：禁用词、DESIGN.md 接口核对；checks：目录规范、接口类型、Go 编译/vet/静态检查、CI 脚本自测；frontend：前端检查与构建；go-test：单元与临时 PG 集成测试
+#   ./scripts/ci --only 阶段    只执行列出的阶段，逗号分隔。docs：禁用词、DESIGN.md 接口核对；checks：目录规范、接口类型、Go 编译/vet/静态检查、CI 脚本自测；frontend：前端检查与构建；go-test：单元与临时 PG 集成测试；w14：独立全新 PG16 新装全站逐页自动巡检（四档视口与双角色严格清零门禁）
 #   ./scripts/ci --shard I/N    只跑第 I 片（共 N 片）。go-test：按 scripts/ci_go_timings.json 记录的耗时分包，见 scripts/ci_shard.py；
 #                               frontend：vitest --shard 按文件分，lint、构建和产物检查只在第 1 片做
 #   ./scripts/ci --quick        go-test 阶段跳过临时 PostgreSQL 集成测试（仅用于快速本地预检，提交前须跑完整 ./scripts/ci）
@@ -52,9 +52,9 @@ if [[ -n "$only" ]]; then
   IFS=',' read -r -a only_phases <<< "$only"
   for phase in "${only_phases[@]}"; do
     case "$phase" in
-      docs|checks|frontend|go-test) ;;
+      docs|checks|frontend|go-test|w14) ;;
       *)
-        echo "未知阶段：$phase（可选 docs、checks、frontend、go-test）" >&2
+        echo "未知阶段：$phase（可选 docs、checks、frontend、go-test、w14）" >&2
         exit 2
         ;;
     esac
@@ -135,6 +135,9 @@ end_step "go build & vet & static checks"
 begin_step "ci script self-tests"
 python3 -B scripts/test_ci_go_test.py
 python3 -B scripts/test_ci_shard.py
+python3 -B scripts/test_w14_run.py
+python3 -B scripts/test_w14_ci.py
+python3 -B scripts/test_ci_e2e.py
 end_step "ci script self-tests"
 fi
 
@@ -180,6 +183,69 @@ if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/n
 fi
 fi
 end_step "$frontend_label"
+fi
+
+# 阶段 w14：独立全新 PG16 新装全站逐页巡检（仅通过 --only w14 显式触发，禁止跳过角色/页面或降级放行）
+if [[ ",$only," == *",w14,"* ]]; then
+  if [[ "$quick" == 1 || -n "$shard" ]]; then
+    echo "FAIL: --only w14 不支持 --quick 或 --shard（须完整执行四档视口与双角色矩阵）" >&2
+    exit 2
+  fi
+  if [[ -n "${W14_ROLE:-}" && "${W14_ROLE}" != "all" ]]; then
+    echo "FAIL: W14 CI 门禁禁止跳过角色（W14_ROLE=${W14_ROLE}）" >&2
+    exit 2
+  fi
+  if [[ -n "${W14_ONLY:-}" ]]; then
+    echo "FAIL: W14 CI 门禁禁止按菜单子集过滤（W14_ONLY=${W14_ONLY}）" >&2
+    exit 2
+  fi
+  begin_step "W14 fresh-install menu inspection (PG16 + 4 viewports + admin/read)"
+  w14_ref="${W14_REF:-$(git -C "$root" rev-parse HEAD)}"
+  if [[ ! "$w14_ref" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "FAIL: W14_REF 须为 40 位完整提交号：$w14_ref" >&2
+    exit 2
+  fi
+  if ! docker image inspect postgres:16 >/dev/null 2>&1; then
+    echo "FAIL: 缺少本地 postgres:16 镜像，请先执行 docker pull postgres:16" >&2
+    exit 2
+  fi
+  w14_tmp_parent=""
+  if [[ -n "${W14_OUT:-}" ]]; then
+    w14_out="$W14_OUT"
+  else
+    w14_tmp_parent="$(mktemp -d -t hiops-ci-w14.XXXXXXXX)"
+    w14_out="$w14_tmp_parent/evidence"
+  fi
+  w14_rc=0
+  python3 -B "$root/scripts/w14/run" \
+    --repo "$root" \
+    --ref "$w14_ref" \
+    --out "$w14_out" \
+    --role all || w14_rc=$?
+  w14_verify_rc=0
+  if [[ -f "$w14_out/summary.json" && -f "$w14_out/SHA256SUMS" ]]; then
+    python3 -B "$root/scripts/w14/report.py" "$w14_out" --strict-pass || w14_verify_rc=$?
+  else
+    echo "FAIL: W14 缺少 summary.json 或 SHA256SUMS，巡检未完整产出证据" >&2
+    w14_verify_rc=2
+  fi
+  if [[ "$w14_rc" -ne 0 || "$w14_verify_rc" -ne 0 ]]; then
+    echo "FAIL: W14 新装逐页巡检未通过严格门禁（run exit=$w14_rc, strict-pass exit=$w14_verify_rc）" >&2
+    if [[ -f "$w14_out/report.md" ]]; then
+      cat "$w14_out/report.md" >&2
+    fi
+    if [[ -n "$w14_tmp_parent" ]]; then
+      rm -rf "$w14_tmp_parent"
+    fi
+    if [[ "$w14_rc" -ne 0 ]]; then
+      exit "$w14_rc"
+    fi
+    exit "$w14_verify_rc"
+  fi
+  if [[ -n "$w14_tmp_parent" ]]; then
+    rm -rf "$w14_tmp_parent"
+  fi
+  end_step "W14 fresh-install menu inspection (PG16 + 4 viewports + admin/read)"
 fi
 
 # 阶段 go-test：单元与临时 PG 集成测试

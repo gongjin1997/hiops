@@ -14,12 +14,13 @@ import {
 import { Component } from "../routes";
 import { ConfirmProvider } from "@/foundation";
 
-const kinds: ChannelKind[] = ["webhook", "wecom", "dingtalk", "feishu"];
+type HttpChannelKind = "webhook" | "wecom" | "dingtalk" | "feishu";
+const kinds: HttpChannelKind[] = ["webhook", "wecom", "dingtalk", "feishu"];
 const robots = ["wecom", "dingtalk", "feishu"] as const;
 const list: ChannelList = { purposes: ["alert", "task"], kinds, items: [] };
 const draft: Draft = { name: "研发值班", enabled: true, purposes: ["task"] };
 const test = { testId: "sample", channelId: "demo", revision: 3, status: "failed" as const, requestId: "req_12345678", createdAt: "" };
-function row(kind: ChannelKind): Channel {
+function row(kind: HttpChannelKind): Channel {
   return {
     id: "demo", name: "研发值班", kind, revision: 3, enabled: true, purposes: ["alert"], hasUrl: true,
     hasSigningSecret: kind !== "wecom", urlHost: kind === "webhook" ? "hooks.invalid" : robotHosts[kind],
@@ -175,7 +176,7 @@ function mount(options: {
   original?: Channel;
   save?: Response | Promise<Response>;
 } = {}) {
-  const { settings = [Response.json({ externalUrl: "" })], types = kinds, original = row(types[0]) } = options;
+  const { settings = [Response.json({ externalUrl: "" })], types = kinds, original = row(types[0] === "smtp" ? "webhook" : types[0]) } = options;
   const gets: string[] = [];
   const writes: unknown[] = [];
   const nav = options.read === false ? { permissions: [], platformPermissions: [] } : permission(options.write !== false);
@@ -275,4 +276,24 @@ it("旧服务无机器人选项，失权后丢弃输入与抽屉", async () => {
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(screen.queryByText(N.add)).toBeNull();
   expect(screen.queryByText(F.runtime)).toBeNull();
+});
+
+it("SMTP 渠道查看脱敏展示与回执数字摘要正确，编辑不把原密码写回", async () => {
+  const smtpChannel: Channel = {
+    id: "demo", name: "运维邮箱", kind: "smtp", revision: 3, enabled: true, purposes: ["alert"],
+    hasUrl: true, hasSigningSecret: false, urlHost: "127.0.0.1:2525",
+    smtpHost: "127.0.0.1", smtpPort: 2525, smtpTlsMode: "starttls",
+    smtpFrom: "ops@hiops.local", smtpTo: ["oncall@hiops.local"], smtpUsername: "mailer", hasSmtpPassword: true,
+    updatedAt: "", lastTest: { ...test, status: "failed", message: "邮件服务器认证失败（SMTP 535）" } as Channel["lastTest"],
+  };
+  const failed = receipt({ ...test, message: "邮件服务器认证失败（SMTP 535） private-secret" }, smtpChannel);
+  expect(testSummary(smtpChannel, failed!)).toBe(F.smtp + " 535");
+  expect(JSON.stringify(failed)).not.toContain("private-secret");
+  mount({ types: ["webhook", "smtp"], original: smtpChannel, write: false });
+  fireEvent.click(await screen.findByText("查看"));
+  const details = within(await screen.findByRole("dialog"));
+  expect(details.getByText(F.kinds.smtp)).toBeTruthy();
+  expect(details.getByText("127.0.0.1:2525")).toBeTruthy();
+  expect(details.getByText("ops@hiops.local")).toBeTruthy();
+  expect(details.queryByText(N.secret)).toBeNull();
 });

@@ -7,18 +7,14 @@ import (
 
 // EvaluateTestable checks whether a saved notification channel can accept a
 // test send. Only enabled, supported channels with complete connection config
-// (HasURL for Webhook) are testable.
+// (HasURL for Webhook/robots/SMTP) are testable.
 func EvaluateTestable(state State) Availability {
 	kind := strings.ToLower(strings.TrimSpace(state.Kind))
-	if kind != KindWebhook && RobotHost(kind) == "" {
-		reason := "该渠道方式暂未开放"
-		if kind == KindSMTP {
-			reason = "邮件（SMTP）方式暂未开放"
-		}
+	if kind != KindWebhook && kind != KindSMTP && RobotHost(kind) == "" {
 		return Availability{
 			Available: false,
 			Code:      CodeKindUnsupported,
-			Reason:    reason,
+			Reason:    "该渠道方式暂未开放",
 		}
 	}
 	if !state.Enabled {
@@ -29,10 +25,14 @@ func EvaluateTestable(state State) Availability {
 		}
 	}
 	if !state.HasURL {
+		reason := "渠道未配置有效接收地址"
+		if kind == KindSMTP {
+			reason = "邮件渠道未配置完整服务器与收发件地址"
+		}
 		return Availability{
 			Available: false,
 			Code:      CodeIncompleteConfig,
-			Reason:    "渠道未配置有效接收地址",
+			Reason:    reason,
 		}
 	}
 	return Availability{Available: true}

@@ -79,4 +79,19 @@ describe("statusOf 与 labelOf（W08 / DESIGN.md 5.11）", () => {
     expect(isTerminal("execution", "pending_manual_confirm")).toBe(false);
     expect(isTerminal("upgrade", "waiting")).toBe(false);
   });
+
+  it("新增堆栈命令作业、状态检查和脚本节点同步状态域全部归口 lib/status，环境角色支持三级代码", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(statusOf("stackCommandJob", "timeout")).toEqual({ tone: "warning", label: "超时" });
+    expect(statusOf("stackCommandJob", "fail")).toEqual({ tone: "error", label: "失败" });
+    expect(statusOf("stackCommandJob", "unknown")).toEqual({ tone: "neutral", label: "未知" });
+    expect(statusOf("stackCheck", "missing")).toEqual({ tone: "neutral", label: "没有结果" });
+    expect(statusOf("stackCheck", "running")).toEqual({ tone: "processing", label: "检查中" });
+    expect(statusOf("scriptNodeSync", "included")).toEqual({ tone: "success", label: "含当前摘要" });
+    expect(statusOf("scriptNodeSync", "stale")).toEqual({ tone: "warning", label: "回执已过期" });
+    expect(labelOf(msg.shell.envRole, "manage", "shell.envRole")).toBe("环境管理员");
+    expect(labelOf(msg.shell.envRole, "operate", "shell.envRole")).toBe("环境操作员");
+    expect(labelOf(msg.shell.envRole, "read", "shell.envRole")).toBe("只读成员");
+    expect(warn).not.toHaveBeenCalled();
+  });
 });

@@ -1,4 +1,4 @@
-import type { Tone } from "@/lib/status";
+import { statusOf, type StatusInfo } from "@/lib/status";
 import { validVersion, versionHref } from "../versions/requests";
 import type { Context } from "./access";
 import L from "./messages.json";
@@ -31,15 +31,11 @@ function belongs(v:RecordValue,{env,id,app,stack}:Binding) {
     matches(v.templateRevision,stack.templateRevision);
 }
 
-export function stateOf(row:Row):{tone:Tone;label:string} {
-  switch(row.verdict) {
-    case undefined:return {tone:"neutral",label:L.missing};
-    case "running":return {tone:"processing",label:L.running};
-    case "passed":return {tone:"success",label:L.passed};
-    case "failed":return {tone:"error",label:L.failed};
-    case "timeout":return {tone:"warning",label:L.timeout};
-    default:return {tone:"neutral",label:L.unknown};
-  }
+export function stateOf(row: Row): StatusInfo {
+  const key = row.verdict === undefined ? "missing"
+    : row.verdict === "running" || row.verdict === "passed" || row.verdict === "failed" || row.verdict === "timeout" ? row.verdict
+    : "unknown";
+  return statusOf("stackCheck", key);
 }
 
 function members(data:RecordValue,ctx:Binding):Member[] {

@@ -5,6 +5,7 @@ import type { ImportScriptRegistration } from "@/api/schema";
 import { msg } from "@/i18n";
 import { usePermissions } from "@/lib/auth";
 import { useAction } from "@/lib/query/action";
+import { statusOf } from "@/lib/status";
 import { deliveryKeys, registerVersionScripts, useVersionScripts, type ScriptEntry, type VersionScriptStatus } from "../api";
 import R from "../registrationMessages.json";
 import { RegistrationAccount, registrationError, useRegistrationCheck } from "./RegistrationAccount";
@@ -70,7 +71,7 @@ function status(row?: VersionScriptStatus) {
   const label = st === "unregistered" ? R.unregistered : D.status[st] ?? R.statusUnknown;
   return (
     <span title={repo ? `${label}${msg.common.colon}${R.repository} ${repo}` : label}>
-      <StatusDot tone={st === "approved" ? "success" : st === "rejected" ? "error" : "warning"}>{label}</StatusDot>
+      <StatusDot tone={statusOf("script", st).tone}>{label}</StatusDot>
       {row.reusedExisting && <> <Tag>{D.reused}</Tag></>}
       {row.changedFromPrev && <> <Tag>{D.changed}</Tag></>}
       {repo && <> <Hint>{repo}</Hint></>}

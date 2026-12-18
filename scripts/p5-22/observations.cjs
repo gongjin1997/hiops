@@ -119,8 +119,8 @@ module.exports = ({ cfg, query, check, readInventory, details, write, clean }) =
   }
 
   function release() {
-    if (process.env.QA_CASE !== 'retry') throw Error('unexpected switch')
-    fs.unlinkSync(path.join(state, 'retry'))
+    if (!['retry', 'disconnect'].includes(process.env.QA_CASE)) throw Error('unexpected switch')
+    fs.unlinkSync(path.join(state, process.env.QA_CASE))
   }
 
   async function frame(id, tag) {
@@ -163,7 +163,7 @@ module.exports = ({ cfg, query, check, readInventory, details, write, clean }) =
       tag +
         ' node installation files, kit digests, versions, actual ORDER_RATE_LIMIT and exited scripts match ledger',
     )
-    if (tag !== 'stop-running')
+    if (!['stop-running', 'disconnect-running', 'disconnect-offline'].includes(tag))
       check(!machine.attempts.some((a) => a.running), tag + ' no outstanding sample script')
     let page = null
     if (p) {

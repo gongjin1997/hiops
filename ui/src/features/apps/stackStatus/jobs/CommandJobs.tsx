@@ -4,11 +4,12 @@ import { Button, Input, Select, Flex } from "antd";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { msg } from "@/i18n";
 import { isApiError } from "@/lib/request/errors";
+import { statusOf } from "@/lib/status";
 import { appsKeys, readStackCommandJob } from "../../api";
 import type { Context } from "../access";
 import type { View } from "../model";
 import S from "../messages.json";
-import { projectJob, validJobId, validName, type Job, type Status, type TargetResult } from "./model";
+import { projectJob, validJobId, validName, type Job, type TargetResult } from "./model";
 import L from "./messages.json";
 import { CopyText, DataTable, DescriptionList, Field, FormModal, Hint, IconButton, LOADED, Mono, Notice, SectionTitle, StatusDot, Time, type Column, type DataTableProps } from "@/foundation";
 
@@ -17,10 +18,6 @@ type Props={
   access:Context; view:View; pending?:string; run:(name:string)=>void;
   job?:Job; error:string; lookup:(name:string,id:string)=>void;
 };
-
-const statusTone = (status:Status) =>
-  status==="success" ? "success" : status==="fail" ? "error" :
-    status==="timeout" ? "warning" : status==="unknown" || status==="canceled" ? "neutral" : "processing";
 
 const targetIdentity = (r: TargetResult) => `${r.hostName} · ${r.memberId}`;
 
@@ -40,7 +37,7 @@ const targetColumns: Column<TargetResult>[] = [
     key: "state",
     title: S.state,
     width: 92,
-    render: (_, r) => <StatusDot tone={statusTone(r.status)}>{L.statuses[r.status]}</StatusDot>,
+    render: (_, r) => <StatusDot tone={statusOf("stackCommandJob", r.status).tone}>{L.statuses[r.status]}</StatusDot>,
   },
   {
     key: "exit",
@@ -77,7 +74,7 @@ const targetExpansion: DataTableProps<TargetResult>["expandable"] = {
           { label: S.member, value: <CopyText value={r.memberId} head={36} /> },
           { label: L.channel, value: L[r.channel] },
           { label: L.finished, value: r.finishedAt ? <Time value={r.finishedAt} /> : msg.common.empty },
-          { label: S.state, value: <StatusDot tone={statusTone(r.status)}>{L.statuses[r.status]}</StatusDot> },
+          { label: S.state, value: <StatusDot tone={statusOf("stackCommandJob", r.status).tone}>{L.statuses[r.status]}</StatusDot> },
           { label: L.exit, value: r.exitCode !== undefined ? <Mono>{r.exitCode}</Mono> : msg.common.empty },
           { label: L.diagnostic, value: r.diagnostic || msg.common.empty, span: "all" },
         ]}
@@ -179,7 +176,7 @@ function Result({access,job}:{access:Context;job:Job}) {
   if (read.error || !result) return <Notice type="warning" action={refresh}>
     {read.error?.message===L.denied ? L.denied : read.error?.message===L.invalidResult ? L.invalidResult : L.unavailable}
   </Notice>;
-  const tone=statusTone(result.status);
+  const { tone } = statusOf("stackCommandJob", result.status);
   if (result.mode==="legacy" && job.mode==="legacy") {
     return <Flex vertical gap={12}>
       <DescriptionList items={[

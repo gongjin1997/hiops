@@ -780,6 +780,11 @@ func (s *Service) editTemplate(w http.ResponseWriter, r *http.Request, branch bo
 		if edit.BaseVersion == base.Version && edit.ExpectedRevision == current.Revision && base.storedApp == app {
 			preserveHostCredentials(req.Steps, base.Steps)
 		}
+	} else if rawSteps, exists := base.doc["steps"]; exists && rawSteps != nil {
+		if _, ok := rawSteps.([]any); !ok {
+			httpx.FailField(w, "steps", "原模板的步骤必须为列表")
+			return
+		}
 	}
 	var fields []httpx.FieldError
 	if edit.Parameters != nil {
