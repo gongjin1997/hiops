@@ -289,6 +289,23 @@ func TestEngineeringReleaseBindingNamesTheReason(t *testing.T) {
 	if status != "fail" || !strings.Contains(message, "Go 发布未能登记") || !strings.Contains(message, "属于 development 环境") {
 		t.Fatalf("failed binding did not name the reason: %s %q", status, message)
 	}
+	// The failed service paused bind2's schedule; the pause says which service stopped it and why.
+	var runType, pauseReason string
+	if e = envDB.QueryRow("SELECT run_type,pause_reason FROM delivery_project_schedules WHERE project_id='bind2'").Scan(&runType, &pauseReason); e != nil {
+		t.Fatal(e)
+	}
+	if runType != "paused/runBatch" || !strings.Contains(pauseReason, "应用elsewhere") || !strings.Contains(pauseReason, "属于 development 环境") {
+		t.Fatalf("paused schedule did not keep its reason: %s %q", runType, pauseReason)
+	}
+	var logs portalInput
+	identityRequest(t, h, "GET", delivwire.Prefix+"/service/log?projectId=bind2", nil, admin, 200, &logs)
+	if !strings.Contains(fmt.Sprint(logs["data"]), "pauseReason:服务「应用elsewhere」失败") {
+		t.Fatalf("service log list did not show the pause reason: %v", logs)
+	}
+	call("start?projectId=bind2")
+	if e = envDB.QueryRow("SELECT run_type,pause_reason FROM delivery_project_schedules WHERE project_id='bind2'").Scan(&runType, &pauseReason); e != nil || runType != "runBatch" || pauseReason != "" {
+		t.Fatalf("restarting the schedule kept the old pause: %s %q %v", runType, pauseReason, e)
+	}
 	// Cancelling a batch that has already ended is not an error.
 	var cancelled portalInput
 	identityRequest(t, h, "POST", engineeringAPI+"/cancel/batch?projectId=bind2", nil, admin, 200, &cancelled)

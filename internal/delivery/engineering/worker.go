@@ -450,6 +450,16 @@ func (s *Service) scheduleEngineeringWatch(ctx context.Context, tx *sql.Tx, i en
 	}
 	return writeEngineeringLog(ctx, tx, i.service, i.stage, "run", message, i.actor, receipt)
 }
+
+// pauseEngineeringSchedule stops a project's scheduled batch after one of its services fails and
+// records which service stopped it and why, so the paused schedule never reads as a silent stop.
+func pauseEngineeringSchedule(ctx context.Context, tx *sql.Tx, project, service, what string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE delivery_project_schedules SET run_type='paused/runBatch',
+ pause_reason='服务「'||coalesce((SELECT nullif(service_name,'') FROM delivery_service_logs WHERE id=$2),$2)||'」'||$3
+ WHERE project_id=$1 AND run_type='runBatch'`, project, service, what)
+	return err
+}
+
 func (s *Service) completeEngineering(ctx context.Context, tx *sql.Tx, i engineeringItem, state, message string, receipt httpx.PortalInput) error {
 	out := state
 	if state == "success" && i.stop && i.level != "M3" && i.runState != "cancelling" {
@@ -471,7 +481,7 @@ func (s *Service) completeEngineering(ctx context.Context, tx *sql.Tx, i enginee
 		return e
 	}
 	if out == "fail" {
-		if _, e := tx.ExecContext(ctx, "UPDATE delivery_project_schedules SET run_type='paused/runBatch' WHERE project_id=$1 AND run_type='runBatch'", i.project); e != nil {
+		if e := pauseEngineeringSchedule(ctx, tx, i.project, i.service, "失败："+message); e != nil {
 			return e
 		}
 	}

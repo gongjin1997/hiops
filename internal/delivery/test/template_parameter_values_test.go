@@ -22,7 +22,7 @@ import (
 
 func TestEngineeringTemplateParameterSources(t *testing.T) {
 	db := isolatedDB(t)
-	if _, err := db.Exec(preparation.PreparationSchema + configcenter.UnifiedDictionarySchema + store.EnvTableRenamesDDL); err != nil {
+	if _, err := db.Exec(preparation.PreparationSchema + configcenter.UnifiedDictionarySchema + store.EnvTableRenamesDDL + wire.SchedulePauseReasonSchema); err != nil {
 		t.Fatal(err)
 	}
 	seedPreparation(t, db)

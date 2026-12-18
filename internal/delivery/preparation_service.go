@@ -63,13 +63,16 @@ func (s service) serviceLog(tx *sql.Tx, r *http.Request, _ wire.Object) (wire.Re
 	if err != nil {
 		return wire.Result{}, err
 	}
-	var scene string
+	// pauseReason says why a paused schedule stopped (a failed service, a missing check, a manual pause).
+	var scene, pauseReason string
+	err = tx.QueryRowContext(ctx, `SELECT run_type,CASE WHEN run_type LIKE 'paused/%' THEN pause_reason ELSE '' END FROM delivery_project_schedules WHERE project_id=$1`, projectID).Scan(&scene, &pauseReason)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return wire.Result{}, err
+	}
 	if len(history) > 0 {
-		err = tx.QueryRowContext(ctx, `SELECT run_type FROM delivery_project_schedules WHERE project_id=$1`, projectID).Scan(&scene)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return wire.Result{}, err
-		}
 		scene = strings.TrimPrefix(scene, "paused/")
+	} else {
+		scene = ""
 	}
 	byService := make(map[string][]wire.Object)
 	for _, item := range history {
@@ -81,7 +84,7 @@ func (s service) serviceLog(tx *sql.Tx, r *http.Request, _ wire.Object) (wire.Re
 		if items == nil {
 			items = []wire.Object{}
 		}
-		log["serviceHostoryList"], log["deployScene"], log["iacStatus"], log["iacEndTime"] = items, scene, "", nil
+		log["serviceHostoryList"], log["deployScene"], log["iacStatus"], log["iacEndTime"], log["pauseReason"] = items, scene, "", nil, pauseReason
 	}
 	return wire.Success(logs), nil
 }
@@ -373,7 +376,7 @@ func (s service) suspendServiceLog(tx *sql.Tx, r *http.Request, _ wire.Object) (
 	_, err := tx.ExecContext(ctx, `UPDATE delivery_service_logs SET status='suspend',last_updated_by=coalesce(nullif($2,''),last_updated_by),last_updated_time=clock_timestamp()
 WHERE project_id=$1 AND lower(status) IN ('inplan','create')`, project, wire.Actor(r))
 	if err == nil {
-		_, err = tx.ExecContext(ctx, `UPDATE delivery_project_schedules SET run_type='paused/'||run_type WHERE project_id=$1 AND run_type NOT LIKE 'paused/%'`, project)
+		_, err = tx.ExecContext(ctx, `UPDATE delivery_project_schedules SET run_type='paused/'||run_type,pause_reason='已手动暂停' WHERE project_id=$1 AND run_type NOT LIKE 'paused/%'`, project)
 	}
 	return wire.Success(nil), err
 }
