@@ -1,6 +1,7 @@
 import { Button, Skeleton, Flex, Tag } from "antd";
 import { Link } from "react-router";
 import { msg } from "@/i18n";
+import { labelOf } from "@/lib/status";
 import type { DeployStack } from "../api";
 import { useOpsAccess, type Context } from "./access";
 import { useOperations } from "./useOperations";
@@ -32,7 +33,7 @@ const columns: Column<Row>[] = [
     title: L.check,
     ellipsis: true,
     render: (_, r) => {
-      const kind = types[r.type];
+      const kind = r.type ? labelOf(types, r.type, "apps.checkType") : "";
       return (
         <span title={kind ? `${r.name} (${kind})` : r.name}>
           <span>{r.name}</span>

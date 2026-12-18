@@ -4,7 +4,7 @@ import { Button, Input, Flex } from "antd";
 import { msg } from "@/i18n";
 import { authKeys, type Me, type Navigation } from "@/lib/auth";
 import { envKeys, type Environment } from "@/lib/env";
-import type { Tone } from "@/lib/status";
+import { statusOf } from "@/lib/status";
 import { opsKeys, type OpsScript } from "../api";
 import type { useRegistry } from "../scriptParams/registry";
 import { loadNodes, registration, type RecordRow, type Registration } from "./records";
@@ -12,12 +12,11 @@ import L from "./messages.json";
 import { CopyText, DataTable, FormDrawer, Hint, LOADED, Notice, StatusDot, TIME_WIDTH, Time, type Column } from "@/foundation";
 
 const C = msg.common;
-const tones: Record<RecordRow["state"], Tone> = { included: "success", missing: "error", stale: "warning", unknown: "neutral" };
 const columns: Column<RecordRow>[] = [
   { key: "node", title: L.node, render: (_, r) => <Flex vertical gap={4}>
     <strong>{r.nodeName}</strong><Hint>{r.nodeId}</Hint>
   </Flex> },
-  { key: "state", title: L.state, width: 144, render: (_, r) => <StatusDot tone={tones[r.state]}>{L[r.state]}</StatusDot> },
+  { key: "state", title: L.state, width: 144, render: (_, r) => <StatusDot tone={statusOf("scriptNodeSync", r.state).tone}>{L[r.state]}</StatusDot> },
   { key: "revision", title: L.package, width: 112, render: (_, r) => r.syncedRevision ?? C.empty },
   { key: "time", title: L.time, width: TIME_WIDTH, render: (_, r) => <Time value={r.syncedAt} /> },
 ];

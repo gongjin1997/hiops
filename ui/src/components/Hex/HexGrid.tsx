@@ -2,7 +2,7 @@
 import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { msg } from "@/i18n";
 import { cssVar } from "@/design/tokens";
-import type { Tone } from "@/lib/status";
+import { labelOf, type Tone } from "@/lib/status";
 import { GROUP_THRESHOLD, KEYBOARD_LIMIT, summarize } from "./aggregate";
 import { GroupTip, groupDescription } from "./GroupTip";
 import t from "./i18n/zh-CN/hex.json";
@@ -119,7 +119,7 @@ export function HexLegend({ mode, counts, hidden, onToggle, labels }: { mode: He
             <svg width={14} height={16} viewBox="0 0 14 16" aria-hidden>
               <Cell kind={kind} cx={7} cy={8} r={7} w={12} dim={false} />
             </svg>
-            {labels[key] ?? key}
+            {labelOf(labels, key, `hex.${mode}`)}
             <b>{counts[key] ?? 0}</b>
           </button>
         );
@@ -166,7 +166,7 @@ function GroupedGrid(props: HexGridProps) {
   const { mode, labels, groups, selected, unit = msg.common.unitHost } = props;
   const data = useMemo(() => summarize(mode, groups, selected), [mode, groups, selected]);
   const list = Array.from(data.summaries.values());
-  const names = new Map(MODES[mode].map(([key]) => [key, labels[key] ?? key]));
+  const names = new Map(MODES[mode].map(([key]) => [key, labelOf(labels, key, `hex.${mode}`)]));
   if (list.some(item => item.counts.has("unknown"))) names.set("unknown", t.unknown);
   const [opened, setOpened] = useState<string | null>(null);
   const [last, setLast] = useState<string | null>(null);
@@ -391,7 +391,7 @@ function Cells({ overview, initial, drill, restore, ...props }: CellsProps) {
                 const isSel = bucket ? bucket.selected > 0 : selected?.has(it.id);
                 const isFocus = grid && focused?.it.id === it.id && hasFocus;
                 const description = !grid ? undefined : bucket && overview ? groupDescription(bucket, overview.names, unit)
-                  : msg.common.hexCellLabel(it.name, labels[it.state] ?? it.state, g.name);
+                  : msg.common.hexCellLabel(it.name, labelOf(labels, it.state, `hex.${mode}`), g.name);
                 return (
                   <g
                     key={it.id}
@@ -437,7 +437,7 @@ function Cells({ overview, initial, drill, restore, ...props }: CellsProps) {
               {it.ip && <span className={s.tipIp}>{it.ip}</span>}
             </div>
             <div className={s.tipRow}>
-              <StatusDot tone={st?.tone ?? "neutral"}>{mode === "version" && it.version ? it.version : labels[it.state] ?? it.state}</StatusDot>
+              <StatusDot tone={st?.tone ?? "neutral"}>{mode === "version" && it.version ? it.version : labelOf(labels, it.state, `hex.${mode}`)}</StatusDot>
             </div>
             {it.why && <div className={s.tipWhy}>{it.why}</div>}
             <div className={s.tipMeta}>{g.name}</div>
@@ -454,7 +454,7 @@ export function hexFootSummary(mode: HexMode, groups: HexGroup[], labels: Record
   const counts: Record<string, number> = {};
   let total = 0;
   for (const g of groups) for (const it of g.items) { counts[it.state] = (counts[it.state] ?? 0) + 1; total += 1; }
-  const parts = MODES[mode].filter(([k, kind]) => kind !== "ok" && kind !== "c1" && (counts[k] ?? 0) > 0).map(([k]) => `${labels[k] ?? k} ${counts[k]}`);
+  const parts = MODES[mode].filter(([k, kind]) => kind !== "ok" && kind !== "c1" && (counts[k] ?? 0) > 0).map(([k]) => `${labelOf(labels, k, `hex.${mode}`)} ${counts[k]}`);
   return (
     <Fragment>
       {msg.common.totalOf(String(total), unit)}

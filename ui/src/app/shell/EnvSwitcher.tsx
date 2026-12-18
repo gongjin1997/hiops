@@ -9,6 +9,7 @@ import {
   ENV_CLASS_TONE, envKeys, normalizeEnvClass, selectSessionEnvironment, sortEnvironments, switchEnvPath, useEnvironments, type Environment,
 } from "@/lib/env";
 import { enc } from "@/lib/request/client";
+import { labelOf } from "@/lib/status";
 import { findNav } from "../nav";
 import p from "./envSwitcher.module.css";
 import { StatusTag } from "@/foundation";
@@ -134,7 +135,7 @@ export function EnvSwitcher({ env, platform, canManage }: { env: string | undefi
             >
               <EnvClassTag cls={e.class} />
               <span className={p.name}>{e.name}</span>
-              <span className={p.role}>{T.envRole[e.role] ?? e.role}</span>
+              <span className={p.role}>{labelOf(T.envRole, e.role, "shell.envRole")}</span>
               {isCurrent && <Check size={16} aria-hidden className={p.tick} />}
             </div>
           );

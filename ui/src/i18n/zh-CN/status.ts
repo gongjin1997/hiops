@@ -33,6 +33,12 @@ export const status = {
   sqlStep: { success: "执行成功", skipped: "版本已执行，已跳过", fail: "失败" },
   /** 基础运维作业与目标主机 */
   opsJob: { running: "执行中", success: "成功", fail: "失败", queued: "排队中", canceled: "已取消", cancelled: "已取消" },
+  /** 应用堆栈运维命令作业（含超时与未知态） */
+  stackCommandJob: { queued: "排队中", running: "执行中", success: "成功", fail: "失败", canceled: "已取消", timeout: "超时", unknown: "未知" },
+  /** 应用堆栈状态检查单行结果 */
+  stackCheck: { missing: "没有结果", running: "检查中", passed: "通过", failed: "失败", timeout: "超时", unknown: "未知" },
+  /** 脚本登记的节点同步确认状态 */
+  scriptNodeSync: { included: "含当前摘要", missing: "未含当前摘要", stale: "回执已过期", unknown: "无有效回执" },
   /** 发布与节点任务 */
   release: {
     queued: "排队中", running: "执行中", succeeded: "成功", failed: "失败", cancelled: "已取消",

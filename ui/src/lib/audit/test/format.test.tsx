@@ -8,7 +8,7 @@ import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import { AuditPage } from "@/features/audit/pages/AuditPage";
 import { OperationLogPage } from "@/features/admin/pages/OperationLogPage";
-import { formatAuditAction, formatAuditActor, formatAuditObject } from "../format";
+import { formatAuditAction, formatAuditActor, formatAuditObject, formatAuditResourceType } from "../format";
 
 const LONG_ID = "4796dbbe289b0ddc80c977745c220a11";
 const PERMS = ["audit.log:read", "audit.log:export", "admin.oplog:read"];
@@ -96,6 +96,20 @@ describe("DEF-FE-06：审计与操作日志格式化与表格列宽收口", () =
     expect(obj.text).toBe("运维作业 · 4796dbbe…");
     expect(obj.title).toBe(`ops_job / ${LONG_ID}`);
     expect(formatAuditObject("auth", "initial-admin").text).toBe("账号会话 · 初始管理员");
+    // W08：账号、凭据、会话与环境成员动作及对象译文，以及 32 位主体编号缩略
+    expect(formatAuditAction("account.create")).toBe("新建用户");
+    expect(formatAuditAction("credential.change")).toBe("修改密码");
+    expect(formatAuditAction("credential.reset")).toBe("重置密码");
+    expect(formatAuditAction("session.revoke_all")).toBe("注销全部会话");
+    expect(formatAuditAction("environment.member.set")).toBe("设置环境成员");
+    expect(formatAuditAction("environment.member.remove")).toBe("移除环境成员");
+    expect(formatAuditResourceType("credential")).toBe("登录凭据");
+    expect(formatAuditResourceType("session")).toBe("登录会话");
+    expect(formatAuditObject("credential", LONG_ID)).toEqual({ text: "登录凭据 · 4796dbbe…", title: `credential / ${LONG_ID}` });
+    expect(formatAuditObject("environment", "inspection / read")).toEqual({ text: "环境 · inspection / 只读成员", title: "environment / inspection / read" });
+    expect(formatAuditObject("environment", "ops-user / operate")).toEqual({ text: "环境 · ops-user / 环境操作员", title: "environment / ops-user / operate" });
+    expect(formatAuditActor("", LONG_ID)).toBe("4796dbbe…");
+    expect(formatAuditActor(undefined, "01234567-89ab-cdef-0123-456789abcdef")).toBe("01234567…");
   });
 
   it("审计日志动作列排在对象列之前（不再被误钉右侧）、默认隐藏来源地址且不裸显 32 位 ID", async () => {
