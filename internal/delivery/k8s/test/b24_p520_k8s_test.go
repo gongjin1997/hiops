@@ -180,8 +180,8 @@ spec:
 			{"id": "img-b", "type": "image", "name": "web-b", "service_name": "web-b", "version": "1.0.0", "path": "/web-b.yaml", "checksum_sha256": shaHex(manifestB1), "size": len(manifestB1)},
 		},
 		"services": []map[string]any{
-			{"name": "web-a", "app": "b24-prod", "tier": "M3", "deployMode": "container", "artifactRefs": []string{"img-a"}, "defaultReplicas": 2, "deployTimeoutSeconds": 3, "containerManifest": manifestA1},
-			{"name": "web-b", "app": "b24-prod", "tier": "M3", "deployMode": "container", "artifactRefs": []string{"img-b"}, "defaultReplicas": 1, "deployTimeoutSeconds": 10, "containerManifest": manifestB1},
+			{"name": "web-a", "app": "b24-prod", "tier": "M3", "deployMode": "container", "artifactRefs": []string{"img-a"}, "defaultReplicas": 2, "deployTimeoutSeconds": 3, "containerManifest": "/web-a.yaml"},
+			{"name": "web-b", "app": "b24-prod", "tier": "M3", "deployMode": "container", "artifactRefs": []string{"img-b"}, "defaultReplicas": 1, "deployTimeoutSeconds": 10, "containerManifest": "/web-b.yaml"},
 		},
 		"parameters": []map[string]any{
 			{"key": "APP_BANNER", "scope": "environment", "type": "string", "required": true},

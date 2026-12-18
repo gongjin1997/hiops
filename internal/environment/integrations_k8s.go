@@ -202,9 +202,6 @@ func validateK8sClusterIntegration(
 			return nil, nil, newEnvValidationError("config.apiServer", "Kubernetes API Server 地址无效")
 		}
 		purpose := outbound.Purpose{Name: "k8s-cluster", PlatformPurpose: "k8s_cluster"}
-		if scope == IntegrationScopePlatform {
-			purpose.Registered = []string{cfg.APIServer}
-		}
 		if err := outbound.CheckPurposeURLForSave(ctx, nil, purpose, cfg.APIServer); err != nil {
 			return nil, nil, newEnvValidationError("config.apiServer", "Kubernetes API Server 地址未通过出站安全策略校验，请核对地址与平台白名单")
 		}
@@ -362,9 +359,6 @@ func BuildK8sHTTPClient(cluster ResolvedK8sCluster, timeout time.Duration) (*htt
 		tlsCfg.Certificates = []tls.Certificate{cert}
 	}
 	purpose := outbound.Purpose{Name: "k8s-cluster", PlatformPurpose: "k8s_cluster"}
-	if cluster.Scope == IntegrationScopePlatform {
-		purpose.Registered = []string{cluster.APIServer}
-	}
 	return outbound.NewClient(nil, purpose, timeout, outbound.WithTLSConfig(tlsCfg)), nil
 }
 

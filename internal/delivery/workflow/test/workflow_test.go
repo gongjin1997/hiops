@@ -11,8 +11,10 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1373,5 +1375,249 @@ func TestBlockedPlanItemRecordsDependencyPostgres(t *testing.T) {
 				t.Fatalf("downstream plan status=%q reason=%q", status, reason)
 			}
 		})
+	}
+}
+
+type d4RecordingExecutor struct {
+	mu       sync.Mutex
+	failSvcs map[string]bool
+	wave     int
+	order    []string
+	waves    map[string]int
+}
+
+func (e *d4RecordingExecutor) Type() string       { return "d4Probe" }
+func (e *d4RecordingExecutor) TargetsHosts() bool { return false }
+func (e *d4RecordingExecutor) Descriptor() execution.ExecutorDescriptor {
+	return execution.ExecutorDescriptor{Type: "d4Probe", DisplayName: "D4 顺序探针", Implemented: true, InternalOnly: true}
+}
+func (e *d4RecordingExecutor) IdempotencyKey(req execution.DispatchRequest) string {
+	return execution.DefaultIdempotencyKey(req)
+}
+func (e *d4RecordingExecutor) Validate(_ context.Context, _ json.RawMessage) error { return nil }
+func (e *d4RecordingExecutor) ExpandTargets(_ context.Context, req execution.ExpandRequest) ([]execution.TargetSpec, error) {
+	var in struct {
+		ServiceName string `json:"serviceName"`
+	}
+	_ = json.Unmarshal(req.StepInput, &in)
+	return []execution.TargetSpec{{Kind: execution.TargetExternal, Key: "svc:" + in.ServiceName, ServiceName: in.ServiceName}}, nil
+}
+func (e *d4RecordingExecutor) Dispatch(_ context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {
+	var in struct {
+		ServiceName string `json:"serviceName"`
+	}
+	_ = json.Unmarshal(req.StepInput, &in)
+	e.mu.Lock()
+	e.order = append(e.order, in.ServiceName)
+	e.waves[in.ServiceName] = e.wave
+	shouldFail := e.failSvcs[in.ServiceName]
+	e.mu.Unlock()
+	if shouldFail {
+		return execution.DispatchResult{Done: true, Status: execution.StatusFailed, Message: "模拟服务 " + in.ServiceName + " 失败"}, nil
+	}
+	return execution.DispatchResult{Done: true, Status: execution.StatusSucceeded, Message: "ok"}, nil
+}
+func (e *d4RecordingExecutor) Query(_ context.Context, _ execution.QueryRequest) (execution.QueryResult, error) {
+	return execution.QueryResult{Done: true, Status: execution.StatusSucceeded}, nil
+}
+func (e *d4RecordingExecutor) Cancel(_ context.Context, _ execution.CancelRequest) error { return nil }
+func (e *d4RecordingExecutor) RevokeCleanup(_ context.Context, _ execution.CancelRequest) error {
+	return nil
+}
+
+// TestP520Item1D4TierBarrierM3ParallelFailureAndRollbackPostgres verifies P5-20 #1 (Decision D4)
+// end-to-end against real PostgreSQL and the execution kernel:
+//   - HTTP product version import rejects M1->M2, M2->M3, M1->M3 and cyclic dependsOn naming offending services;
+//   - BuildMergedStepDAGDeps preserves M1->M2->M3 barriers even when dependsOn is declared;
+//   - M1 and M2 run sequentially and fail-fast;
+//   - M3 runs in parallel after M2; failing one M3 service cancels ONLY its dependent M3 service
+//     (recording predecessor name & failure reason on delivery_v2_plan_items) while unrelated M3 siblings SUCCEED;
+//   - Rollback executes strictly reversed M3->M2->M1 with reversed intra-tier dependency order.
+func TestP520Item1D4TierBarrierM3ParallelFailureAndRollbackPostgres(t *testing.T) {
+	ctx := t.Context()
+	h := sampleproduct.NewClusterHarness(t, 0)
+	envID := h.EnvID
+
+	// 1. HTTP product-version import rejects later-tier dependencies & cycles naming services.
+	writeBadManifest := func(relDir, servicesJSON string) string {
+		dir := filepath.Join(h.KitRoot, filepath.FromSlash(relDir))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		art := []byte("dummy-artifact")
+		if err := os.WriteFile(filepath.Join(dir, "pkg.tgz"), art, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		sha := "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+		raw := fmt.Sprintf(`{"formatVersion":2,"product":"d4-http","version":"1.0.0","artifactory":[{"id":"a1","type":"file","name":"pkg.tgz","service":"s1","version":"1.0.0","path":"/pkg.tgz","checksum_sha256":%q}],"services":%s}`, sha, servicesJSON)
+		if err := os.WriteFile(filepath.Join(dir, "manifest-v2.json"), []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return filepath.ToSlash(filepath.Join(relDir, "manifest-v2.json"))
+	}
+	for _, tc := range []struct {
+		dir, services, wantA, wantB string
+	}{
+		{"d4-bad-m1-m2", `[{"name":"db","tier":"M1","dependsOn":["auth"],"deployMode":"none"},{"name":"auth","tier":"M2","deployMode":"none"}]`, "db", "auth"},
+		{"d4-bad-m2-m3", `[{"name":"auth","tier":"M2","dependsOn":["api"],"deployMode":"none"},{"name":"api","tier":"M3","deployMode":"none"}]`, "auth", "api"},
+		{"d4-bad-m1-m3", `[{"name":"db","tier":"M1","dependsOn":["api"],"deployMode":"none"},{"name":"api","tier":"M3","deployMode":"none"}]`, "db", "api"},
+		{"d4-bad-cycle", `[{"name":"svc-x","tier":"M3","dependsOn":["svc-y"],"deployMode":"none"},{"name":"svc-y","tier":"M3","dependsOn":["svc-x"],"deployMode":"none"}]`, "svc-x", "svc-y"},
+	} {
+		rel := writeBadManifest(tc.dir, tc.services)
+		resp := h.DoRaw(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, nil)
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode < 400 || resp.StatusCode >= 500 || !strings.Contains(string(body), tc.wantA) || !strings.Contains(string(body), tc.wantB) {
+			t.Fatalf("import %s: status=%d want 4xx naming %s & %s; body=%s", tc.dir, resp.StatusCode, tc.wantA, tc.wantB, string(body))
+		}
+	}
+
+	// 2. Real PostgreSQL + execution kernel runs driven by OrderServicesByTierAndDAG + BuildMergedStepDAGDeps.
+	services := []version.ServiceSpec{
+		{Name: "m3-dep", Tier: "M3", DependsOn: []string{"m3-core"}},
+		{Name: "m3-core", Tier: "M3", DependsOn: []string{"m2-auth"}},
+		{Name: "m3-indep", Tier: "M3"},
+		{Name: "m2-token", Tier: "M2", DependsOn: []string{"m2-auth"}},
+		{Name: "m2-auth", Tier: "M2", DependsOn: []string{"m1-db"}},
+		{Name: "m1-cfg", Tier: "M1", DependsOn: []string{"m1-db"}},
+		{Name: "m1-db", Tier: "M1"},
+	}
+
+	runScenario := func(projID string, reverse bool, failSvcs map[string]bool) (*d4RecordingExecutor, map[string]string, map[string]string) {
+		t.Helper()
+		probe := &d4RecordingExecutor{failSvcs: failSvcs, waves: map[string]int{}}
+		execSvc := h.Server.ExecutionService()
+		execSvc.Registry.MustRegister(probe)
+
+		ordered := workflow.OrderServicesByTierAndDAG(services, reverse)
+		items := make([]workflow.PlanItem, 0, len(ordered))
+		for i, sv := range ordered {
+			items = append(items, workflow.PlanItem{
+				ID: store.UID(), ProjectID: projID, EnvID: envID, Seq: i + 1,
+				ServiceName: sv.Name, TargetKey: "svc:" + sv.Name, TargetKind: "external",
+				Action: workflow.ActionInstall, ToVersionID: "v1", Tier: sv.Tier, DependsOn: sv.DependsOn,
+			})
+		}
+		groups := workflow.GroupPlanItemsForExecution(items)
+		depsMap := workflow.BuildMergedStepDAGDeps(groups, reverse)
+		steps := make([]execution.StepSpec, 0, len(groups))
+		for _, g := range groups {
+			rawIn, _ := json.Marshal(map[string]any{"serviceName": g.ServiceName})
+			steps = append(steps, execution.StepSpec{
+				Key: g.StepKey, Name: g.ServiceName, ExecutorType: "d4Probe",
+				DependsOn: depsMap[g.StepKey], Input: rawIn,
+			})
+		}
+		run, err := execSvc.CreateRun(ctx, execution.CreateRunRequest{
+			EnvID: envID, Kind: execution.KindDeliveryPlan, SourceRef: projID, Name: projID, Actor: "admin", Steps: steps,
+		})
+		if err != nil {
+			t.Fatalf("%s CreateRun: %v", projID, err)
+		}
+		stepIDBySvc := map[string]string{}
+		for _, st := range run.Steps {
+			stepIDBySvc[st.Name] = st.ID
+		}
+		if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,execution_run_id)
+ VALUES($1,$2,$1,'d4-prod','deploy','running',$3)`, projID, envID, run.ID); err != nil {
+			t.Fatal(err)
+		}
+		for _, it := range items {
+			if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_plan_items(id,project_id,env_id,seq,service_name,target_key,target_kind,action,tier,execution_id,execution_step_id,execution_status)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'pending')`,
+				it.ID, projID, envID, it.Seq, it.ServiceName, it.TargetKey, it.TargetKind, it.Action, it.Tier, run.ID, stepIDBySvc[it.ServiceName]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for pass := 1; pass <= 20; pass++ {
+			probe.mu.Lock()
+			probe.wave = pass
+			probe.mu.Unlock()
+			progressed, err := execSvc.AdvanceRun(ctx, run.ID)
+			if err != nil {
+				t.Fatalf("%s AdvanceRun pass %d: %v", projID, pass, err)
+			}
+			cur, err := execSvc.GetRun(ctx, envID, run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if execution.IsTerminalStatus(cur.Status) {
+				break
+			}
+			if !progressed {
+				t.Fatalf("%s stalled in status %s", projID, cur.Status)
+			}
+		}
+		statusBySvc := map[string]string{}
+		errBySvc := map[string]string{}
+		rows, err := h.DB.QueryContext(ctx, `SELECT service_name, execution_status, coalesce(last_error,'') FROM delivery_v2_plan_items WHERE project_id=$1`, projID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var svc, st, em string
+			if err := rows.Scan(&svc, &st, &em); err != nil {
+				t.Fatal(err)
+			}
+			statusBySvc[svc] = st
+			errBySvc[svc] = em
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return probe, statusBySvc, errBySvc
+	}
+
+	// Case A: Forward 3-tier execution with M3 partial failure (m3-core fails -> ONLY m3-dep skipped, m3-indep SUCCEEDS).
+	probeA, stA, errA := runScenario("d4-fwd-m3-fail", false, map[string]bool{"m3-core": true})
+	if !(probeA.waves["m1-db"] < probeA.waves["m1-cfg"] &&
+		probeA.waves["m1-cfg"] < probeA.waves["m2-auth"] &&
+		probeA.waves["m2-auth"] < probeA.waves["m2-token"] &&
+		probeA.waves["m2-token"] < probeA.waves["m3-core"] &&
+		probeA.waves["m3-core"] == probeA.waves["m3-indep"]) {
+		t.Fatalf("Case A wave violation: waves=%+v order=%v", probeA.waves, probeA.order)
+	}
+	if stA["m3-core"] != execution.StatusFailed || stA["m3-indep"] != execution.StatusSucceeded || stA["m3-dep"] != execution.StatusCancelled {
+		t.Fatalf("Case A M3 isolation violation: statuses=%+v", stA)
+	}
+	if !strings.Contains(errA["m3-dep"], "m3-core") || !strings.Contains(errA["m3-dep"], "失败") {
+		t.Fatalf("Case A dependent skip reason missing predecessor/cause: %q", errA["m3-dep"])
+	}
+
+	// Case B: M1 fail-fast cancels all subsequent M1/M2/M3 services.
+	probeB, stB, _ := runScenario("d4-m1-failfast", false, map[string]bool{"m1-db": true})
+	if len(probeB.order) != 1 || probeB.order[0] != "m1-db" {
+		t.Fatalf("Case B M1 fail-fast expected only m1-db dispatched, got %v", probeB.order)
+	}
+	for _, svc := range []string{"m1-cfg", "m2-auth", "m2-token", "m3-core", "m3-dep", "m3-indep"} {
+		if stB[svc] != execution.StatusCancelled {
+			t.Fatalf("Case B expected %s cancelled, got %s", svc, stB[svc])
+		}
+	}
+
+	// Case C: M2 fail-fast stops remaining M2 and all M3 services after M1 succeeded.
+	probeC, stC, _ := runScenario("d4-m2-failfast", false, map[string]bool{"m2-auth": true})
+	if slices.Contains(probeC.order, "m2-token") || slices.Contains(probeC.order, "m3-core") || slices.Contains(probeC.order, "m3-indep") {
+		t.Fatalf("Case C M2 fail-fast dispatched downstream steps: %v", probeC.order)
+	}
+	if stC["m1-db"] != execution.StatusSucceeded || stC["m1-cfg"] != execution.StatusSucceeded || stC["m2-auth"] != execution.StatusFailed || stC["m2-token"] != execution.StatusCancelled || stC["m3-indep"] != execution.StatusCancelled {
+		t.Fatalf("Case C unexpected statuses: %+v", stC)
+	}
+
+	// Case D: Rollback reverse order executes M3 (m3-dep & m3-indep parallel -> m3-core) -> M2 (m2-token -> m2-auth) -> M1 (m1-cfg -> m1-db).
+	probeD, stD, _ := runScenario("d4-rollback-order", true, nil)
+	if !(probeD.waves["m3-dep"] == probeD.waves["m3-indep"] &&
+		probeD.waves["m3-dep"] < probeD.waves["m3-core"] &&
+		probeD.waves["m3-core"] < probeD.waves["m2-token"] &&
+		probeD.waves["m2-token"] < probeD.waves["m2-auth"] &&
+		probeD.waves["m2-auth"] < probeD.waves["m1-cfg"] &&
+		probeD.waves["m1-cfg"] < probeD.waves["m1-db"]) {
+		t.Fatalf("Case D rollback wave order violation: waves=%+v order=%v", probeD.waves, probeD.order)
+	}
+	for svc, st := range stD {
+		if st != execution.StatusSucceeded {
+			t.Fatalf("Case D expected %s succeeded, got %s", svc, st)
+		}
 	}
 }
