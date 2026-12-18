@@ -100,6 +100,10 @@ func Run(ctx context.Context, opts Options) error {
 		scriptSyncInterval = 30 * time.Second
 	}
 	installedLifecycle := a.sw.HasInstalledServicePolicies()
+	// N-01: start/stop/reload/status actions queued for this node are served whenever the node
+	// has local service policies to run them against; before, nothing claimed them and they
+	// expired after five minutes while blocking other service actions on the node.
+	nodeLifecycle := a.sw.HasServicePolicies()
 	var nextInventoryReport time.Time
 	var nextScriptSync time.Time
 	for {
@@ -133,6 +137,11 @@ func Run(ctx context.Context, opts Options) error {
 			if w == nil && installedLifecycle {
 				if err := a.sw.ServeInstalledServiceOnce(ctx); err != nil && ctx.Err() == nil {
 					log.Printf("hiops-agent: 已安装服务控制: %v", err)
+				}
+			}
+			if w == nil && nodeLifecycle {
+				if err := a.sw.ServeLifecycleOnce(ctx); err != nil && ctx.Err() == nil {
+					log.Printf("hiops-agent: 本地服务控制: %v", err)
 				}
 			}
 			if w == nil && len(a.peerEndpoints) > 0 {

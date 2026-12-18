@@ -496,7 +496,9 @@ func TestInstalledServiceEnrollmentPolling(t *testing.T) {
 			if err := Run(ctx, Options{EnrollmentDir: p, ServicesFile: policy, PollInterval: 10 * time.Millisecond}); err != nil {
 				t.Fatal(err)
 			}
-			if genericCount.Load() != 0 || (typedCount.Load() > 0) != (test.packageField != "") {
+			// N-01: node lifecycle actions are claimed whenever the node has a service policy;
+			// installed-package claims only when a policy carries a package.
+			if genericCount.Load() == 0 || (typedCount.Load() > 0) != (test.packageField != "") {
 				t.Fatalf("polling did not match installed-service policy: typed=%d generic=%d", typedCount.Load(), genericCount.Load())
 			}
 		})

@@ -23,6 +23,10 @@ type installedServiceController interface {
 	resetFailed(context.Context, string) error
 }
 
+// HasServicePolicies reports whether the node has any local service policy, so node
+// lifecycle actions can be run against it.
+func (a *agent) HasServicePolicies() bool { return len(a.Services) > 0 }
+
 func (a *agent) HasInstalledServicePolicies() bool {
 	for _, policy := range a.Services {
 		if policy.Package != nil && len(SoftwareExecutablePaths(policy.Package.Format)) != 0 {
