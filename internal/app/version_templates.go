@@ -18,7 +18,7 @@ import (
 )
 
 func bundledTemplateID(versionID, templateRef string) string {
-	return "pv-" + store.TokenDigest(versionID+"\x00"+strings.TrimSpace(templateRef))[:24]
+	return "pv-" + store.TokenDigest(versionID + "\x00" + strings.TrimSpace(templateRef))[:24]
 }
 
 func (s *Server) syncVersionTemplatesOnImport(ctx context.Context, pv version.ProductVersion, actorID string) error {

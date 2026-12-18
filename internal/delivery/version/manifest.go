@@ -115,11 +115,11 @@ func isParamIdentChar(b byte) bool {
 }
 
 // ComputeScriptParamRules computes the Agent param_rules map for one product-version script:
-// - If sc.Params is non-empty, includes those declared keys with their manifest required flag;
-// - Otherwise includes all environment-scoped parameters plus service-scoped parameters for sc.Service,
-//   keeping required=true for keys referenced by sc.Content and making unreferenced keys optional so
-//   standalone template deployment neither fabricates nor leaks unrelated credentials;
-// - Always adds the 6 platform fixed environment variables (B01).
+//   - If sc.Params is non-empty, includes those declared keys with their manifest required flag;
+//   - Otherwise includes all environment-scoped parameters plus service-scoped parameters for sc.Service,
+//     keeping required=true for keys referenced by sc.Content and making unreferenced keys optional so
+//     standalone template deployment neither fabricates nor leaks unrelated credentials;
+//   - Always adds the 6 platform fixed environment variables (B01).
 func ComputeScriptParamRules(sc ScriptEntry, params []ParamDefinition) map[string]string {
 	rules := map[string]string{
 		"HIOPS_ACTION":       `install|upgrade|rollback|uninstall|check`,

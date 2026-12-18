@@ -1343,8 +1343,8 @@ func TestW03VersionTemplateSyncFailureFeedbackRecoveryAndUserProtectionPostgres(
 			authRef = svc.TemplateRef
 		}
 	}
-	cfgBundledID := "pv-" + store.TokenDigest(imported.ID+"\x00"+strings.TrimSpace(cfgRef))[:24]
-	authBundledID := "pv-" + store.TokenDigest(imported.ID+"\x00"+strings.TrimSpace(authRef))[:24]
+	cfgBundledID := "pv-" + store.TokenDigest(imported.ID + "\x00" + strings.TrimSpace(cfgRef))[:24]
+	authBundledID := "pv-" + store.TokenDigest(imported.ID + "\x00" + strings.TrimSpace(authRef))[:24]
 	userOccupiedRaw, _ := json.Marshal(stepMap{
 		"amId": cfgBundledID, "appId": env2Srv.LegacyAppID(), "amName": "用户占位模板", "amVersion": "9.9",
 		"description": "绝不可被同步覆盖", "customUserKeep": "keep-value",
