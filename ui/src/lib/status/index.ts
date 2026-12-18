@@ -56,6 +56,10 @@ const tones: { [D in StatusDomain]: Record<keyof Labels[D], Tone> } = {
   nodeJob: { queued: P, leased: P, succeeded: S, failed: E, unknown: W, expired: N, rolled_back: N },
   enrollment: { issued: P, claimed: P, online: S, revoked: N, expired: N },
   agent: { registered: N, online: S, offline: E, disabled: N, maintenance: W, retired: N },
+  saltMaster: {
+    ok: S, online: S, running: S, active: S, success: S,
+    configured: N, unknown: N, fail: E, failed: E, offline: E, stopped: N,
+  },
   hostLifecycle: { planned: P, active: S, maintenance: W, retired: N },
   inspectionOutcome: {
     ok: S, timeout: E, unregistered: W, rejected: E, disabled: N, denied: E, forbidden: E,
