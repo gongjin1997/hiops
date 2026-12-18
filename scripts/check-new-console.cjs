@@ -33,7 +33,7 @@ function expectedMenus(env) {
     return {
       key, name, scope, path: root,
       children: children.map((c) => ({
-        ...c, key: `${key}.${c.key}`, scope, path: `${root}/${c.key}`,
+        ...c, key: `${key}.${c.key}`, scope, path: `${root}/${c.apiPath ?? c.key}`,
         href: `${root}/${c.route ?? c.key}`, crumbs: [name, c.name],
       })),
     };
@@ -60,6 +60,7 @@ function expectedMenus(env) {
     ]),
     group("deploy", "应用部署", "apps", [
       leaf("templates", "部署模板", "columnheader", "模板名称", { shot: "06-apps-templates.png" }),
+      leaf("rungroups", "运行分组", "columnheader", "运行组名称", { apiPath: "run-groups", route: "run-groups" }),
       leaf("components", "组件模板", "columnheader", "组件名称"),
       leaf("stacks", "部署堆栈", "columnheader", "堆栈名称"),
     ]),
@@ -128,7 +129,7 @@ async function assertMenus(page, envId, menus) {
   const { items, environmentId } = await getJSON(page, `/me/navigation?environment=${encodeURIComponent(envId)}`);
   assert.equal(environmentId, envId);
   assert.equal(items.length, 11, "一级菜单数量");
-  assert.equal(items.flatMap((g) => g.children ?? []).length, 43, "二级菜单数量");
+  assert.equal(items.flatMap((g) => g.children ?? []).length, 44, "二级菜单数量");
   const tree = (nodes) => nodes.map(({ key, name, scope, path, children }) => {
     assert.match(name, /^\p{Script=Han}{4}$/u, `${key} must be four Chinese characters`);
     assert.doesNotMatch(name, retired);
@@ -673,7 +674,7 @@ async function main() {
     await sidebar(page).getByRole("button", { name: "交付管理", expanded: false }).waitFor();
     await assertOverview(page, home, env);
     await checkSearch(page, byKey["assets.hosts"], env);
-    console.log("PASS login, overview, 11+43 API and sidebar menus, collapse/expand, Ctrl+K and Esc");
+    console.log("PASS login, overview, 11+44 API and sidebar menus, collapse/expand, Ctrl+K and Esc");
 
     const extras = [
       // 组件总览展示 ErrorState 和 ForbiddenState 两个示例，其余页面不能出现这些状态。
@@ -713,7 +714,7 @@ async function main() {
     assert.deepEqual(pageErrors, [], "unexpected page errors");
     assert.deepEqual(badRequests, [], "unexpected 5xx responses");
     assert.deepEqual(nonV1ApiCalls, [], "new SPA must ONLY call /api/v1/*");
-    console.log("PASS P6 new console SPA E2E (11+43 menus, temporary password first login, zero default access, logout, zero page errors/5xx/legacy APIs)");
+    console.log("PASS P6 new console SPA E2E (11+44 menus, temporary password first login, zero default access, logout, zero page errors/5xx/legacy APIs)");
   } finally {
     await browser.close();
   }

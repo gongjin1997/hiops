@@ -12,6 +12,7 @@ import { useAction } from "@/lib/query/action";
 import { api, enc } from "@/lib/request/client";
 import { isApiError } from "@/lib/request/errors";
 import { ParameterValue } from "../sections/ParameterFields";
+import { ConnectionChoice } from "../sections/StepCandidates";
 import { parameterError, paramKind, stackValues, type Override } from "../parameters";
 import P from "../parameterMessages.json";
 import styles from "../sections/parameters.module.css";
@@ -108,6 +109,16 @@ function StackForm({ env, app, scope, permissions }: { env: string; app: string;
   const registry = stepTypes.isFetchedAfterMount && !stepTypes.error ? stepTypes.data : undefined;
   const typeOf = useMemo(() => new Map((registry ?? []).map(d => [d.type, d])), [registry]);
   const steps = template?.steps ?? [];
+  const connectionParams = useMemo(() => {
+    const keys = new Set<string>();
+    for (const st of template?.steps ?? []) {
+      if (st.type !== "sqlTool" || st.disable) continue;
+      const raw = typeof st.config?.connectionRef === "string" ? st.config.connectionRef.trim() : "";
+      const m = /^\$\{([A-Za-z_][A-Za-z0-9_.-]{0,127})\}$/.exec(raw);
+      if (m) keys.add(m[1]);
+    }
+    return keys;
+  }, [template?.steps]);
   const operations = steps.some(st => hostAction(st.type) && !st.disable);
   const empty = !steps.some(st => !st.disable);
   const unknown = !hasCommon(steps) && missingConditions(steps, registry);
@@ -428,7 +439,11 @@ function StackForm({ env, app, scope, permissions }: { env: string; app: string;
                       missing ? P.unset : override === undefined ? P.default : P.override}</Hint>}
                   </span>} required={param.required} error={error}>
                     <Flex gap={8} align="center">
-                      <ParameterValue env={env} param={param} label={label} value={value} error={!!error} onChange={change} />
+                      {connectionParams.has(param.key) && paramKind(param) === "string" && !param.sensitive ? (
+                        <ConnectionChoice env={env} value={value ?? ""} onSelect={next => change(next)} />
+                      ) : (
+                        <ParameterValue env={env} param={param} label={label} value={value} error={!!error} onChange={change} />
+                      )}
                       {override !== undefined && <Button type="link" className={styles.reset}
                         onClick={() => change()}>{sources.enabled ? S.clear : param.defaultValue ? msg.common.restoreDefault : P.reset}</Button>}
                     </Flex>

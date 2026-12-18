@@ -1621,3 +1621,83 @@ func TestP520Item1D4TierBarrierM3ParallelFailureAndRollbackPostgres(t *testing.T
 		}
 	}
 }
+
+func TestDeliveryProjectAndActionG05FieldErrorsPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	base := "/api/v1/environments/" + h.EnvID + "/delivery/projects"
+
+	decodeFields := func(t *testing.T, resp *http.Response, wantStatus int) map[string]string {
+		t.Helper()
+		defer resp.Body.Close()
+		raw, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != wantStatus {
+			t.Fatalf("status=%d want %d body=%s", resp.StatusCode, wantStatus, string(raw))
+		}
+		var env struct {
+			Error struct {
+				Code    string `json:"code"`
+				Details struct {
+					Fields []httpx.FieldError `json:"fields"`
+				} `json:"details"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal(raw, &env); err != nil {
+			t.Fatalf("decode error envelope: %v (%s)", err, string(raw))
+		}
+		if wantStatus == http.StatusUnprocessableEntity && env.Error.Code != httpx.ErrCodeValidationFailed {
+			t.Fatalf("code=%q want %q body=%s", env.Error.Code, httpx.ErrCodeValidationFailed, string(raw))
+		}
+		out := make(map[string]string, len(env.Error.Details.Fields))
+		for _, f := range env.Error.Details.Fields {
+			out[f.Field] = f.Message
+		}
+		return out
+	}
+
+	// 1. Deploy project missing both name and targetVersionId returns both fields in one 422 response.
+	f1 := decodeFields(t, h.DoRaw(http.MethodPost, base, map[string]any{
+		"name":     "",
+		"scenario": workflow.ScenarioDeploy,
+	}, nil), http.StatusUnprocessableEntity)
+	if f1["name"] == "" || f1["targetVersionId"] == "" {
+		t.Fatalf("expected name & targetVersionId fields, got %+v", f1)
+	}
+
+	// 2. Rollback project without product returns 422 on product.
+	f2 := decodeFields(t, h.DoRaw(http.MethodPost, base, map[string]any{
+		"name":     "rb-missing-product",
+		"scenario": workflow.ScenarioRollback,
+	}, nil), http.StatusUnprocessableEntity)
+	if f2["product"] == "" {
+		t.Fatalf("expected product field error, got %+v", f2)
+	}
+
+	// 3. Deploy project with non-existent targetVersionId returns 422 on targetVersionId.
+	f3 := decodeFields(t, h.DoRaw(http.MethodPost, base, map[string]any{
+		"name":            "deploy-missing-version",
+		"scenario":        workflow.ScenarioDeploy,
+		"targetVersionId": "ver-missing-1",
+	}, nil), http.StatusUnprocessableEntity)
+	if f3["targetVersionId"] == "" {
+		t.Fatalf("expected targetVersionId field error, got %+v", f3)
+	}
+
+	// 4. skip / waive / confirm-removed with missing planItemId return 422 with details.fields on planItemId.
+	var proj workflow.Project
+	h.API(http.MethodPost, base, map[string]any{
+		"name":     "g05-action-proj",
+		"product":  "demo-prod",
+		"scenario": workflow.ScenarioDialingTest,
+	}, http.StatusCreated, &proj)
+	for _, act := range []string{"skip", "waive", "confirm-removed"} {
+		fa := decodeFields(t, h.DoRaw(http.MethodPost, base+"/"+proj.ID+"/actions/"+act, map[string]any{
+			"reason": "测试缺项",
+		}, nil), http.StatusUnprocessableEntity)
+		if fa["planItemId"] == "" {
+			t.Fatalf("action %s expected planItemId field error, got %+v", act, fa)
+		}
+	}
+}

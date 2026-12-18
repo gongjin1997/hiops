@@ -75,7 +75,7 @@ export async function issue(c, path, input) {
     assert.equal(first[field], input[field]);
   assert.equal(replay.id, first.id);
   assert.deepEqual(replay.nodes.map(t => t.id), [first.nodes[0].id]);
-  assert.deepEqual(first.nodes.map(t => t.nodeId), input.nodeIds);
+  assert.deepEqual(first.nodes.map(t => t.nodeId), [...new Set(input.nodeIds)].sort());
   await c(path, "POST", { ...input, name: "不同意图" }, key, 409);
   return first;
 }

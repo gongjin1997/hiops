@@ -284,12 +284,16 @@ func (s *Service) handleImportPlatformVersion(w http.ResponseWriter, r *http.Req
 	if !decodeRegistration(w, r, &req, 1<<20) {
 		return
 	}
-	if strings.TrimSpace(req.ManifestRelPath) == "" {
-		httpx.FailField(w, "manifestRelPath", "请填写产品版本清单相对路径")
+	if _, _, _, fe := validateImportPlatformRequest(req); fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	pv, err := s.ImportManifestV2(r.Context(), req, actor.ID, actor.Name, actorSubjectType(r))
 	if err != nil {
+		if fe, ok := httpx.AsFieldErrors(err); ok {
+			httpx.FailFields(w, fe.List())
+			return
+		}
 		if registrationFailure(w, err, "scriptRegistration") {
 			return
 		}
@@ -365,12 +369,16 @@ func (s *Service) handleImportEnvV1(w http.ResponseWriter, r *http.Request) {
 	if !httpx.DecodeLimit(w, r, &req, 1<<20) {
 		return
 	}
-	if strings.TrimSpace(req.ManifestRelPath) == "" {
-		httpx.FailField(w, "manifestRelPath", "请填写产品版本清单相对路径")
+	if _, fe := validateImportEnvV1Request(req); fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	pv, err := s.ImportEnvLocalV1(r.Context(), r.PathValue("project"), req, actor.ID, actor.Name, actorSubjectType(r))
 	if err != nil {
+		if fe, ok := httpx.AsFieldErrors(err); ok {
+			httpx.FailFields(w, fe.List())
+			return
+		}
 		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, httpx.PublicMessage(w, err, "环境本地版本引入失败，请核对清单及版本是否重复"), nil)
 		return
 	}
