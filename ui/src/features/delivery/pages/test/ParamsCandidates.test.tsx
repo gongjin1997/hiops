@@ -17,15 +17,17 @@ const P = msg.delivery.params;
 type WriteReq = { method: string; path: string; body: Record<string, unknown> };
 
 function mount(options: {
-  tab?: "plan" | "service" | "certs";
+  tab?: "plan" | "environment" | "service" | "spec" | "certs";
   grants?: string[];
   withBinding?: boolean;
   withVersion?: boolean;
+  withCustomParams?: boolean;
   targetsStatus?: number;
 } = {}) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } } });
   const env = "lab";
   const perms = options.grants ?? ["delivery.param:read", "delivery.param:write", "cmdb.asset:read", "env.settings:read"];
+  const hasCustom = options.withCustomParams !== false;
   for (const e of ["lab", "prod"]) {
     qc.setQueryData(authKeys.navigation(e), { environmentId: e, permissions: perms, platformPermissions: [], envPermissions: perms });
     qc.setQueryData(deliveryKeys.envVersions(e), options.withVersion === false ? [] : [{ id: "pv-1", product: "erp", version: "1.0.0" }]);
@@ -40,7 +42,16 @@ function mount(options: {
       certificates: [],
     });
     qc.setQueryData(deliveryKeys.dynamicGroups(e), []);
-    qc.setQueryData(deliveryKeys.serviceParams(e), [{ id: "sp-1", appid: e, mapping: "custom-stack", key: "LOG_LEVEL", value: "info", sensitive: false, hasValue: true, updatedAt: "" }]);
+    qc.setQueryData(deliveryKeys.globalParams(e), hasCustom ? [{ id: "gp-1", appid: e, key: "SITE_TAG", value: "blue", sensitive: false, hasValue: true, updatedAt: "" }] : []);
+    qc.setQueryData(
+      deliveryKeys.serviceParams(e),
+      hasCustom
+        ? [
+            { id: "sp-1", appid: e, mapping: "custom-stack", key: "LOG_LEVEL", value: "info", sensitive: false, hasValue: true, updatedAt: "" },
+            { id: "sp-2", appid: e, mapping: "auth-svc", key: "JWT_SECRET", value: "", sensitive: true, hasValue: true, updatedAt: "" },
+          ]
+        : [],
+    );
     qc.setQueryData(deliveryKeys.certs(e), []);
   }
   qc.setQueryData(authKeys.me, { user: { id: "u1", isAdmin: true } });
@@ -97,6 +108,12 @@ function mount(options: {
     if (forcePlan422Field && url.pathname.endsWith("/site/plan")) {
       return Response.json(
         { error: { code: "VALIDATION_FAILED", message: forcePlan422Field.message, details: { fields: [forcePlan422Field] } } },
+        { status: 422 },
+      );
+    }
+    if (url.pathname.endsWith("/delivery/params/services") && body.key === "bad key!") {
+      return Response.json(
+        { error: { code: "VALIDATION_FAILED", message: "参数名格式不正确", details: { fields: [{ field: "key", message: "参数名格式不正确" }] } } },
         { status: 422 },
       );
     }
@@ -281,13 +298,22 @@ describe("P5-25 W09 工程参数部署规划与服务候选回归", () => {
     await waitFor(() => expect(document.querySelector('.ant-select-item-option[title="auth-svc"]')).toBeTruthy());
     expect(document.querySelector('.ant-select-item-option[title="custom-stack"]')).toBeTruthy();
     fireEvent.click(document.querySelector('.ant-select-item-option[title="auth-svc"]') as HTMLElement);
-    fireEvent.change(document.getElementById("key")!, { target: { value: "APP_PORT" } });
+    // 422 校验失败时走 useAction onError 标错并保留候选值，不抛出未捕获 Promise 拒绝
+    fireEvent.change(document.getElementById("key")!, { target: { value: "bad key!" } });
     fireEvent.change(document.getElementById("value")!, { target: { value: "8080" } });
     fireEvent.click(within(svcDialog).getByRole("button", { name: msg.common.save }));
+    await waitFor(() => {
+      const explain = svcDialog.querySelector(".ant-form-item-explain-error");
+      expect(explain?.textContent).toContain("参数名格式不正确");
+    });
+    expect(mappingInput.value).toBe("auth-svc");
 
-    await waitFor(() => expect(writes).toHaveLength(1));
-    expect(writes[0]!.path).toBe("/api/v1/environments/lab/delivery/params/services");
-    expect(writes[0]!.body).toMatchObject({ mapping: "auth-svc", key: "APP_PORT", value: "8080" });
+    fireEvent.change(document.getElementById("key")!, { target: { value: "APP_PORT" } });
+    fireEvent.click(within(svcDialog).getByRole("button", { name: msg.common.save }));
+
+    await waitFor(() => expect(writes).toHaveLength(2));
+    expect(writes[1]!.path).toBe("/api/v1/environments/lab/delivery/params/services");
+    expect(writes[1]!.body).toMatchObject({ mapping: "auth-svc", key: "APP_PORT", value: "8080" });
 
     // 2. 证书抽屉：可从已知服务候选中点选关联服务
     fireEvent.click(screen.getByRole("tab", { name: new RegExp(P.tabs.certs) }));
@@ -310,5 +336,53 @@ describe("P5-25 W09 工程参数部署规划与服务候选回归", () => {
     fireEvent.click(within(customDialog).getByRole("button", { name: msg.common.save }));
     await waitFor(() => expect(noVer.writes).toHaveLength(1));
     expect(noVer.writes[0]!.body).toMatchObject({ mapping: "edge-gateway", key: "WORKERS", value: "4" });
+  });
+
+  it("单表页签将工具栏收进 DataTable 消除嵌套纵滚，双表页签走 auto 高度且输入搜索不失焦", async () => {
+    const singleCases: Array<{ tab: "plan" | "environment" | "service" | "spec"; withVersion: boolean; withCustomParams: boolean }> = [
+      { tab: "plan", withVersion: true, withCustomParams: false },
+      { tab: "spec", withVersion: true, withCustomParams: false },
+      { tab: "service", withVersion: true, withCustomParams: false },
+      { tab: "environment", withVersion: true, withCustomParams: false },
+      { tab: "service", withVersion: false, withCustomParams: true },
+      { tab: "environment", withVersion: false, withCustomParams: true },
+    ];
+    for (const c of singleCases) {
+      cleanup();
+      mount(c);
+      const cardBody = document.querySelector(".ant-card-body") as HTMLElement;
+      expect(cardBody).toBeTruthy();
+      expect(cardBody.children).toHaveLength(1);
+      const frame = cardBody.firstElementChild as HTMLElement;
+      expect(frame.className).toMatch(/fill/);
+      expect(frame.querySelector(".hi-table-card")).toBeTruthy();
+    }
+
+    // 双表场景（既有版本参数又有自定义参数）：内部表格置于 auto 高度容器，不带 fill 独立纵滚，且输入搜索过滤至 0 项不卸载工具栏
+    for (const tab of ["service", "environment"] as const) {
+      cleanup();
+      mount({ tab, withVersion: true, withCustomParams: true });
+      const wraps = [...document.querySelectorAll<HTMLElement>(".hi-table-card")];
+      expect(wraps).toHaveLength(2);
+      for (const wrap of wraps) {
+        expect(wrap.parentElement?.className ?? "").not.toMatch(/fill/);
+      }
+      if (tab === "service") {
+        // 敏感服务参数行（查看明文 + 修改 + 删除）按 max={2} 收敛为 1 个主操作 + 更多菜单，保持 1280 宽下无横向溢出且 3 项操作均可达
+        const sensitiveRow = screen.getByText("JWT_SECRET").closest("tr") as HTMLElement;
+        expect(within(sensitiveRow).getByRole("button", { name: P.reveal })).toBeTruthy();
+        expect(within(sensitiveRow).queryByRole("button", { name: P.edit })).toBeNull();
+        fireEvent.click(within(sensitiveRow).getByRole("button", { name: msg.common.more }));
+        const menu = await screen.findByRole("menu");
+        expect(within(menu).getByText(P.edit)).toBeTruthy();
+        expect(within(menu).getByText(msg.common.delete)).toBeTruthy();
+      }
+      const searchBox = screen.getByPlaceholderText(P.search) as HTMLInputElement;
+      searchBox.focus();
+      expect(document.activeElement).toBe(searchBox);
+      fireEvent.change(searchBox, { target: { value: "no-match-keyword" } });
+      await waitFor(() => expect(document.querySelectorAll(".hi-table-card")).toHaveLength(1));
+      expect(document.activeElement).toBe(searchBox);
+    }
   });
 });
