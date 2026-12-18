@@ -29,7 +29,7 @@ const (
 )
 
 var (
-	errArtifactTooLarge = errors.New("软件文件超过大小上限")
+	errArtifactTooLarge = errors.New("软件文件超过上传上限")
 	errArtifactStorage  = errors.New("制品存储不可用")
 )
 
