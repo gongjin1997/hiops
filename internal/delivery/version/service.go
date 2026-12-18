@@ -103,6 +103,47 @@ func (s *Service) staleImportingTTL() time.Duration {
 	return time.Hour
 }
 
+func cleanManifestRelPath(raw string) (string, string) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", "请填写产品版本清单相对路径"
+	}
+	rel := strings.TrimPrefix(filepath.ToSlash(trimmed), "/")
+	if rel == "" || strings.HasPrefix(rel, "/") || strings.Contains(rel, "..") || strings.ContainsAny(rel, "\x00\\") {
+		return "", "清单相对路径无效，不能包含上级目录或非法字符"
+	}
+	return rel, ""
+}
+
+func validateImportPlatformRequest(req ImportRequest) (string, ed25519.PublicKey, bool, httpx.FieldErrors) {
+	var fe httpx.FieldErrors
+	rel, pathMsg := cleanManifestRelPath(req.ManifestRelPath)
+	if pathMsg != "" {
+		fe.Add("manifestRelPath", pathMsg)
+	}
+	var pubKey ed25519.PublicKey
+	hasPubKey := false
+	if rawKey := strings.TrimSpace(req.PublicKeyBase64); rawKey != "" {
+		decoded, decErr := base64.StdEncoding.DecodeString(rawKey)
+		if decErr != nil || len(decoded) != ed25519.PublicKeySize {
+			fe.Add("publicKeyBase64", "签名公钥不是有效的 Ed25519 公钥")
+		} else {
+			pubKey = ed25519.PublicKey(decoded)
+			hasPubKey = true
+		}
+	}
+	return rel, pubKey, hasPubKey, fe
+}
+
+func validateImportEnvV1Request(req ImportV1Request) (string, httpx.FieldErrors) {
+	var fe httpx.FieldErrors
+	rel, pathMsg := cleanManifestRelPath(req.ManifestRelPath)
+	if pathMsg != "" {
+		fe.Add("manifestRelPath", pathMsg)
+	}
+	return rel, fe
+}
+
 // ImportManifestV2 imports an immutable platform-level Product Version from KitRoot:
 //  1. Validates Manifest v2 structure, service DAG, mandatory SHA-256, optional Ed25519 signature;
 //  2. Loads & validates scripts and templates (checking every template ${VAR} is declared);
@@ -116,9 +157,9 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	if storeBase == "" {
 		return ProductVersion{}, httpx.Rejection("未配置版本制品库目录（software.package_root）")
 	}
-	relManifest := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(req.ManifestRelPath)), "/")
-	if relManifest == "" || strings.Contains(relManifest, "..") || strings.ContainsAny(relManifest, "\x00\\") {
-		return ProductVersion{}, httpx.Rejection("manifestRelPath 路径无效")
+	relManifest, parsedKey, hasParsedKey, fe := validateImportPlatformRequest(req)
+	if fe.Any() {
+		return ProductVersion{}, fe.Err()
 	}
 
 	kitRoot, err := os.OpenRoot(s.KitRoot)
@@ -133,12 +174,8 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	}
 
 	pubKey := s.DefaultPublicKey
-	if strings.TrimSpace(req.PublicKeyBase64) != "" {
-		decoded, decErr := base64.StdEncoding.DecodeString(strings.TrimSpace(req.PublicKeyBase64))
-		if decErr != nil || len(decoded) != ed25519.PublicKeySize {
-			return ProductVersion{}, httpx.Rejection("publicKeyBase64 不是有效的 Ed25519 公钥")
-		}
-		pubKey = ed25519.PublicKey(decoded)
+	if hasParsedKey {
+		pubKey = parsedKey
 	}
 	requireSig := s.RequireSignature || req.RequireSignature
 	manifest, manifestDigest, signedVerified, err := ParseAndValidateManifestV2(rawManifest, pubKey, requireSig)
@@ -505,9 +542,9 @@ func (s *Service) ImportEnvLocalV1(ctx context.Context, envID string, req Import
 	if strings.TrimSpace(s.KitRoot) == "" {
 		return ProductVersion{}, httpx.Rejection("平台尚未配置交付齐套源目录（delivery.kit_root）")
 	}
-	rel := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(req.ManifestRelPath)), "/")
-	if rel == "" || strings.Contains(rel, "..") || strings.ContainsAny(rel, "\x00\\") {
-		return ProductVersion{}, httpx.Rejection("manifestRelPath 路径无效")
+	rel, fe := validateImportEnvV1Request(req)
+	if fe.Any() {
+		return ProductVersion{}, fe.Err()
 	}
 	kitRoot, err := os.OpenRoot(s.KitRoot)
 	if err != nil {
