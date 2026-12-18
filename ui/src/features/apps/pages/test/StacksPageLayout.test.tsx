@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import { createMemoryRouter, RouterProvider } from "react-router";
@@ -81,5 +81,118 @@ describe("StacksPage 单行紧凑绑定、默认隐藏次要列、W08 状态与�
     fireEvent.click(within(colList).getByRole("checkbox", { name: msg.apps.stacks.cols.creator }));
     expect(await screen.findByText(msg.audit.initialAdmin)).toBeTruthy();
     expect(document.body.textContent).not.toContain("initial-admin");
+  });
+
+  it("历史失败无版本堆栈三项操作经 RowActions 收窄均可达，保留权限与生产二次确认行为", async () => {
+    const requests: { method: string; path: string; body?: unknown }[] = [];
+    const stackRows = [
+      {
+        id: "stk-hist-fail",
+        name: "历史失败无版本样例堆栈",
+        templateId: "tpl-mysql",
+        templateName: "MySQL 样例模板",
+        status: "failed",
+        createdBy: "initial-admin",
+        createdAt: "2026-12-14T15:30:00Z",
+      },
+      {
+        id: "stk-hist-ok",
+        name: "历史成功无版本样例堆栈",
+        templateId: "tpl-redis",
+        templateName: "Redis 样例模板",
+        status: "succeeded",
+        createdBy: "initial-admin",
+        createdAt: "2026-12-14T15:31:00Z",
+      },
+    ];
+
+    function mountStacks(opts: { envClass?: "staging" | "production"; permissions?: string[] } = {}) {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+      client.setQueryData(authKeys.me, { user: { id: "u1", name: "平台管理员", isAdmin: true } });
+      client.setQueryData(envKeys.list, [
+        { id: "prod", appId: "app-prod", name: "华东生产", class: opts.envClass ?? "staging" },
+      ]);
+      client.setQueryData(authKeys.navigation("prod"), {
+        environmentId: "prod",
+        permissions: opts.permissions ?? ["deploy.stack:read", "deploy.stack:execute", "deploy.template:read"],
+      });
+      vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+        const u = new URL(url, "http://local");
+        const method = init?.method ?? "GET";
+        requests.push({ method, path: u.pathname, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+        if (method === "GET" && u.pathname.endsWith("/deploy/stacks")) {
+          return Response.json({ items: stackRows });
+        }
+        if (method === "POST" && u.pathname.endsWith("/actions/retry")) {
+          return Response.json({ ...stackRows[0], status: "running" });
+        }
+        return Response.json({ items: [] });
+      });
+
+      const router = createMemoryRouter([
+        { path: "/console/env/:env/apps/stacks", element: <StacksPage /> },
+        { path: "/console/env/:env/apps/stacks/new", element: <div>新建堆栈页</div> },
+        { path: "/console/env/:env/apps/stacks/:id", element: <div>堆栈详情页</div> },
+      ], { initialEntries: ["/console/env/prod/apps/stacks"] });
+
+      return {
+        router,
+        ...render(
+          <ConfigProvider theme={{ token: { motion: false } }} button={{ autoInsertSpace: false }}>
+            <App>
+              <QueryClientProvider client={client}>
+                <ConfirmProvider>
+                  <RouterProvider router={router} />
+                </ConfirmProvider>
+              </QueryClientProvider>
+            </App>
+          </ConfigProvider>,
+        ),
+      };
+    }
+
+    // 1. 生产环境：历史失败无版本行（3 项操作）默认仅显“详情 + 更多”，菜单内“选择版本后部署”与“重试失败步骤”均可达，且重试要求生产环境名确认
+    const prodView = mountStacks({ envClass: "production" });
+    const failRow = (await screen.findByRole("link", { name: "历史失败无版本样例堆栈" })).closest("tr")!;
+    const okRow = screen.getByRole("link", { name: "历史成功无版本样例堆栈" }).closest("tr")!;
+
+    // 2 项操作行保持直显“详情 + 选择版本后部署”
+    expect(within(okRow).getByRole("button", { name: msg.apps.stacks.detail })).toBeTruthy();
+    expect(within(okRow).getByRole("button", { name: "选择版本后部署" })).toBeTruthy();
+    expect(within(okRow).queryByRole("button", { name: msg.common.more })).toBeNull();
+
+    // 3 项操作行收窄为“详情 + 更多”，避免 1280 右侧裁切
+    expect(within(failRow).getByRole("button", { name: msg.apps.stacks.detail })).toBeTruthy();
+    expect(within(failRow).queryByRole("button", { name: msg.apps.stacks.retry })).toBeNull();
+    const moreBtn = within(failRow).getByRole("button", { name: msg.common.more });
+    fireEvent.click(moreBtn);
+    expect(await screen.findByRole("menuitem", { name: "选择版本后部署" })).toBeTruthy();
+    const retryItem = screen.getByRole("menuitem", { name: msg.apps.stacks.retry });
+    fireEvent.click(retryItem);
+
+    // 生产环境必须弹出输入环境名确认框
+    const confirmDialog = await screen.findByRole("dialog");
+    const okBtn = within(confirmDialog).getByRole<HTMLButtonElement>("button", { name: msg.apps.stacks.retry });
+    expect(okBtn.disabled).toBe(true);
+    fireEvent.change(within(confirmDialog).getByRole("textbox"), { target: { value: "华东生产" } });
+    expect(okBtn.disabled).toBe(false);
+    fireEvent.click(okBtn);
+    await waitFor(() => expect(requests.some((r) => r.method === "POST" && r.path.endsWith("/stk-hist-fail/actions/retry"))).toBe(true));
+    const retryReq = requests.find((r) => r.method === "POST" && r.path.endsWith("/stk-hist-fail/actions/retry"));
+    expect(retryReq?.body).toEqual({ confirmEnvironment: "华东生产" });
+
+    // 验证菜单内“选择版本后部署”跳转携带 templateId 与 chooseVersion=1
+    fireEvent.click(moreBtn);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "选择版本后部署" }));
+    expect(await screen.findByText("新建堆栈页")).toBeTruthy();
+    expect(prodView.router.state.location.search).toBe("?templateId=tpl-mysql&chooseVersion=1");
+
+    // 2. 只读权限：不展示“选择版本后部署”“重试失败步骤”或“更多”，仅保留“详情”
+    cleanup();
+    mountStacks({ permissions: ["deploy.stack:read"] });
+    const roRow = (await screen.findByRole("link", { name: "历史失败无版本样例堆栈" })).closest("tr")!;
+    expect(within(roRow).getByRole("button", { name: msg.apps.stacks.detail })).toBeTruthy();
+    expect(within(roRow).queryByRole("button", { name: msg.common.more })).toBeNull();
+    expect(within(roRow).queryByRole("button", { name: msg.apps.stacks.retry })).toBeNull();
   });
 });

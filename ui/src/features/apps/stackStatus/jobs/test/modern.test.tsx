@@ -405,3 +405,53 @@ it("按号手查首读固定逐机 targetId，刷新漂移拒绝并保留原号�
   expect(screen.queryByText("已登记脚本非零退出")).toBeNull();
   expect(screen.queryByText(jobId)).toBeNull();
 });
+
+it("整栈逐机结果紧凑列直显主机与成员、状态、退出码和安全诊断，展开行可查看完整成员编号、通道与完成时间且不泄露原始输出", async () => {
+  const secret = crypto.randomUUID();
+  mount({
+    get: () => reply({
+      ...jobDone,
+      stdout: secret,
+      targets: [
+        { ...jobDone.targets[0], exitCode: 0, message: secret },
+        { ...jobDone.targets[1], exitCode: 42, diagnostic: "目标节点受限环境缺少 /usr/bin/python3", stderr: secret },
+      ],
+    }),
+  });
+  await lookupJob();
+  await screen.findByText("目标节点受限环境缺少 /usr/bin/python3");
+
+  // 主表仅保留 4 个业务列（展开图标列 + 主机与成员 / 状态 / 退出码 / 安全诊断）适配 1280 窄栏无横向滚动
+  const hostHeader = screen.getByRole("columnheader", { name: L.hostMember });
+  const targetTable = hostHeader.closest("table")!;
+  expect(within(targetTable).getByRole("columnheader", { name: S.state })).toBeTruthy();
+  expect(within(targetTable).getByRole("columnheader", { name: L.exit })).toBeTruthy();
+  expect(within(targetTable).getByRole("columnheader", { name: L.diagnostic })).toBeTruthy();
+  expect(within(targetTable).queryByRole("columnheader", { name: L.channel })).toBeNull();
+  expect(within(targetTable).queryByRole("columnheader", { name: L.finished })).toBeNull();
+
+  // 每台主机与成员归属、退出码、闭集诊断直接可见
+  expect(screen.getByText("node-a")).toBeTruthy();
+  expect(screen.getByText("m-1")).toBeTruthy();
+  expect(screen.getByText("node-b")).toBeTruthy();
+  expect(screen.getByText("m-2")).toBeTruthy();
+  expect(screen.getByText("0")).toBeTruthy();
+  expect(screen.getByText("42")).toBeTruthy();
+
+  // 展开次要详情查看完整成员编号、执行通道、完成时间、状态、退出码与诊断
+  const expandBtn = screen.getByRole("button", { name: `${L.showTarget} · node-b · m-2` });
+  expect(expandBtn.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(expandBtn);
+  const group = await screen.findByRole("group", { name: `${L.targetDetail} · node-b · m-2` });
+  expect(within(group).getByText("node-b")).toBeTruthy();
+  expect(within(group).getByText("m-2")).toBeTruthy();
+  expect(within(group).getByText(L.agent)).toBeTruthy();
+  expect(within(group).getByText("42")).toBeTruthy();
+  expect(within(group).getByText("目标节点受限环境缺少 /usr/bin/python3")).toBeTruthy();
+  expect(within(group).getByText(L.finished)).toBeTruthy();
+  expect(document.body.innerHTML).not.toContain(secret);
+
+  // 收起详情
+  fireEvent.click(screen.getByRole("button", { name: `${L.hideTarget} · node-b · m-2` }));
+  await waitFor(() => expect(screen.queryByRole("group", { name: `${L.targetDetail} · node-b · m-2` })).toBeNull());
+});

@@ -29,6 +29,10 @@
   "sep": "、",
   "targetsTitle": "逐机执行结果",
   "targetCount": "{count} 台主机",
+  "hostMember": "主机与成员",
+  "targetDetail": "主机执行详情",
+  "showTarget": "展开逐机详情",
+  "hideTarget": "收起逐机详情",
   "diagnostic": "安全诊断",
   "diagnostics": [
     "目标节点执行超时，未获得可靠退出码",

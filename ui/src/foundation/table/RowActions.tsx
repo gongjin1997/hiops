@@ -1,5 +1,5 @@
 // 行内操作与名称链接（DESIGN.md 5.6）：行内操作一律是小号链接按钮（高 24），最多 3 个可见，其余收进“更多”。
-import type { ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link } from "react-router";
 import { Button, Dropdown, Flex, Tooltip, Typography, type MenuProps } from "antd";
 import { ChevronDown } from "lucide-react";
@@ -53,6 +53,72 @@ export function RowActionButton({ action }: { action: RowActionDef }) {
   );
 }
 
+function MoreActions({ actions }: { actions: RowActionDef[] }) {
+  const menuId = useId();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const escFrameRef = useRef<number | undefined>(undefined);
+  const [open, setOpen] = useState(false);
+
+  const cancelEscFrame = () => {
+    if (escFrameRef.current !== undefined) {
+      window.cancelAnimationFrame(escFrameRef.current);
+      escFrameRef.current = undefined;
+    }
+  };
+
+  useEffect(() => cancelEscFrame, []);
+
+  const handleOpenChange = (next: boolean) => {
+    if (next) cancelEscFrame();
+    setOpen(next);
+  };
+
+  const onEscape = (event: KeyboardEvent<HTMLElement>) => {
+    if (!open || event.key !== "Escape" || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.nativeEvent.stopPropagation?.();
+    cancelEscFrame();
+    triggerRef.current?.focus({ preventScroll: true });
+    setOpen(false);
+    // 兜底：若菜单同帧方向键异步移焦在退场期间把焦点拉回已关菜单内，再拉回同一行触发器；外部点击、弹窗或路由已接管焦点时不抢焦。
+    escFrameRef.current = window.requestAnimationFrame(() => {
+      escFrameRef.current = undefined;
+      const menu = document.getElementById(menuId);
+      if (menu?.contains(document.activeElement)) {
+        triggerRef.current?.focus({ preventScroll: true });
+      }
+    });
+  };
+
+  return (
+    <Dropdown
+      open={open}
+      onOpenChange={handleOpenChange}
+      trigger={["click"]}
+      menu={{
+        items: actionMenuItems(actions),
+        id: menuId,
+        onKeyDownCapture: onEscape,
+      }}
+    >
+      <Button
+        ref={triggerRef}
+        type="link"
+        size="small"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        onKeyDown={onEscape}
+        icon={<ChevronDown size={14} aria-hidden />}
+        iconPlacement="end"
+      >
+        {msg.common.more}
+      </Button>
+    </Dropdown>
+  );
+}
+
 /** 行内操作：最常用的在前，最多 3 个可见，其余收进“更多 ▾”；危险操作在“更多”里的最后。 */
 export function RowActions({ actions, max = 3 }: { actions: (RowActionDef | false | null | undefined)[]; max?: number }) {
   const list = actions.filter(Boolean) as RowActionDef[];
@@ -64,13 +130,7 @@ export function RowActions({ actions, max = 3 }: { actions: (RowActionDef | fals
   return (
     <Flex align="center" className={s.actions}>
       {visible.map((a) => <RowActionButton key={a.key} action={a} />)}
-      {hidden.length > 0 && (
-        <Dropdown trigger={["click"]} menu={{ items: actionMenuItems(hidden) }}>
-          <Button type="link" size="small" icon={<ChevronDown size={14} aria-hidden />} iconPlacement="end">
-            {msg.common.more}
-          </Button>
-        </Dropdown>
-      )}
+      {hidden.length > 0 && <MoreActions actions={hidden} />}
     </Flex>
   );
 }

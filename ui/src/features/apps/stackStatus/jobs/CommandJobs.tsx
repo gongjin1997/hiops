@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button, Input, Select, Flex } from "antd";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { msg } from "@/i18n";
 import { isApiError } from "@/lib/request/errors";
 import { appsKeys, readStackCommandJob } from "../../api";
@@ -9,7 +10,7 @@ import type { View } from "../model";
 import S from "../messages.json";
 import { projectJob, validJobId, validName, type Job, type Status, type TargetResult } from "./model";
 import L from "./messages.json";
-import { CopyText, DataTable, DescriptionList, Field, FormModal, Hint, LOADED, Notice, SectionTitle, StatusDot, TIME_WIDTH, Time, type Column } from "@/foundation";
+import { CopyText, DataTable, DescriptionList, Field, FormModal, Hint, IconButton, LOADED, Mono, Notice, SectionTitle, StatusDot, Time, type Column, type DataTableProps } from "@/foundation";
 
 const D=msg.apps.stacks.detailPage;
 type Props={
@@ -21,15 +22,69 @@ const statusTone = (status:Status) =>
   status==="success" ? "success" : status==="fail" ? "error" :
     status==="timeout" ? "warning" : status==="unknown" || status==="canceled" ? "neutral" : "processing";
 
+const targetIdentity = (r: TargetResult) => `${r.hostName} · ${r.memberId}`;
+
 const targetColumns: Column<TargetResult>[] = [
-  {key:"member",title:S.member,width:120,ellipsis:true,render:(_,r)=>r.memberId},
-  {key:"host",title:S.host,width:160,ellipsis:true,render:(_,r)=>r.hostName},
-  {key:"channel",title:L.channel,width:96,render:(_,r)=>L[r.channel]},
-  {key:"state",title:S.state,width:96,render:(_,r)=><StatusDot tone={statusTone(r.status)}>{L.statuses[r.status]}</StatusDot>},
-  {key:"exit",title:L.exit,width:76,render:(_,r)=>r.exitCode!==undefined ? String(r.exitCode) : msg.common.empty},
-  {key:"finished",title:L.finished,width:TIME_WIDTH,render:(_,r)=>r.finishedAt ? <Time value={r.finishedAt}/> : msg.common.empty},
-  {key:"diagnostic",title:L.diagnostic,ellipsis:true,render:(_,r)=>r.diagnostic || msg.common.empty},
+  {
+    key: "host",
+    title: L.hostMember,
+    width: 232,
+    ellipsis: true,
+    render: (_, r) => (
+      <span title={`${r.hostName} (${r.memberId})`}>
+        <span>{r.hostName}</span>{" "}<Hint>{r.memberId}</Hint>
+      </span>
+    ),
+  },
+  {
+    key: "state",
+    title: S.state,
+    width: 92,
+    render: (_, r) => <StatusDot tone={statusTone(r.status)}>{L.statuses[r.status]}</StatusDot>,
+  },
+  {
+    key: "exit",
+    title: L.exit,
+    width: 72,
+    align: "right",
+    render: (_, r) => (r.exitCode !== undefined ? <Mono>{r.exitCode}</Mono> : msg.common.empty),
+  },
+  {
+    key: "diagnostic",
+    title: L.diagnostic,
+    ellipsis: true,
+    render: (_, r) => (r.diagnostic ? <span title={r.diagnostic}>{r.diagnostic}</span> : msg.common.empty),
+  },
 ];
+
+const targetExpansion: DataTableProps<TargetResult>["expandable"] = {
+  columnWidth: 48,
+  expandIcon: ({ expanded, record, onExpand }) => (
+    <IconButton
+      size="small"
+      label={`${expanded ? L.hideTarget : L.showTarget} · ${targetIdentity(record)}`}
+      aria-expanded={!!expanded}
+      icon={expanded ? <ChevronDown size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}
+      onClick={(e) => onExpand(record, e)}
+    />
+  ),
+  expandedRowRender: (r) => (
+    <div role="group" aria-label={`${L.targetDetail} · ${targetIdentity(r)}`}>
+      <DescriptionList
+        columns={2}
+        items={[
+          { label: S.host, value: <Mono>{r.hostName}</Mono> },
+          { label: S.member, value: <CopyText value={r.memberId} head={36} /> },
+          { label: L.channel, value: L[r.channel] },
+          { label: L.finished, value: r.finishedAt ? <Time value={r.finishedAt} /> : msg.common.empty },
+          { label: S.state, value: <StatusDot tone={statusTone(r.status)}>{L.statuses[r.status]}</StatusDot> },
+          { label: L.exit, value: r.exitCode !== undefined ? <Mono>{r.exitCode}</Mono> : msg.common.empty },
+          { label: L.diagnostic, value: r.diagnostic || msg.common.empty, span: "all" },
+        ]}
+      />
+    </div>
+  ),
+};
 
 export function CommandJobs({access,view,pending,run,job,error,lookup}:Props) {
   const [open,setOpen]=useState(false);
@@ -140,13 +195,13 @@ function Result({access,job}:{access:Context;job:Job}) {
   }
   if (result.mode==="modern") {
     return <Flex vertical gap={12}>
-      <DescriptionList items={[
+      <DescriptionList columns={3} items={[
         {label:S.state,value:<StatusDot tone={tone}>{L.statuses[result.status]}</StatusDot>},
         {label:L.targetsTitle,value:L.targetCount.replace("{count}",String(result.targets.length))},
         {label:L.finished,value:result.finishedAt ? <Time value={result.finishedAt}/> : msg.common.empty},
         {label:L.output,value:<Hint>{L.noOutputModern}</Hint>,span:"all"},
       ]}/>
-      <DataTable variant="inset" noFoot columns={targetColumns} data={result.targets}
+      <DataTable variant="inset" noFoot columns={targetColumns} expandable={targetExpansion} data={result.targets}
         rowKey={r=>r.memberId} query={LOADED} empty={{title:S.missing}}/>
       <Flex gap={8} wrap align="center" justify="flex-end">{refresh}</Flex>
     </Flex>;

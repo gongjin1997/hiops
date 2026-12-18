@@ -1,5 +1,5 @@
 // 主机资产（docs/design/页面设计.md 7.6、5.36，P2）：左栏业务拓扑/资源分组树 + 右栏表格与蜂窝双视图、接入主机、重新归类、生命周期流转。
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { App, Badge, Button, Dropdown, Flex, Form, Input, Popover, Segmented, Select, Skeleton, Space, Switch } from "antd";
@@ -38,6 +38,19 @@ import { ConfirmProvider, DataTable, FilterSelect, Hint, IconButton, EmptyState,
 
 const A = msg.assets;
 const H = A.hosts;
+
+const FOCUSABLE_SELECTOR = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+
+function getFocusable(root: ParentNode, exclude?: HTMLElement | null): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter((el) => {
+    if (exclude?.contains(el)) return false;
+    if (el.getAttribute("aria-hidden") === "true" || el.tabIndex < 0) return false;
+    if (el.closest("[hidden], [aria-hidden='true']")) return false;
+    const style = window.getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden") return false;
+    return true;
+  });
+}
 
 export function HostsPage() {
   const env = useRequiredEnvId();
@@ -108,6 +121,30 @@ function EnvironmentHosts({ env }: { env: string }) {
   const [hiddenStates, setHiddenStates] = useState<string[]>([]);
 
   const [filterOpen, setFilterOpen] = useState(false);
+  const filterPanelId = useId();
+  const filterTriggerRef = useRef<HTMLButtonElement>(null);
+  const filterPanelRef = useRef<HTMLDivElement>(null);
+  const selectOpenOnEscRef = useRef(false);
+  const focusFirstFilter = useCallback(() => {
+    const panel = filterPanelRef.current;
+    if (!panel) return false;
+    if (panel.contains(document.activeElement)) return true;
+    const first = getFocusable(panel)[0];
+    if (first) {
+      first.focus({ preventScroll: true });
+      return document.activeElement === first;
+    }
+    panel.focus({ preventScroll: true });
+    return document.activeElement === panel;
+  }, []);
+  useEffect(() => {
+    if (!filterOpen) return;
+    if (focusFirstFilter()) return;
+    const frame = window.requestAnimationFrame(() => {
+      focusFirstFilter();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [filterOpen, focusFirstFilter]);
   const [addOpen, setAddOpen] = useState(false);
   const [enrollOpen, setEnrollOpen] = useState(false);
   const [reclassifyOpen, setReclassifyOpen] = useState(false);
@@ -246,46 +283,121 @@ function EnvironmentHosts({ env }: { env: string }) {
     moreFilters: (
       <Popover
         trigger="click"
+        arrow={false}
         open={filterOpen}
-        onOpenChange={setFilterOpen}
+        onOpenChange={(next) => {
+          setFilterOpen(next);
+        }}
+        afterOpenChange={(visible) => {
+          if (visible) focusFirstFilter();
+        }}
         placement="bottomLeft"
         content={(
-          <Flex vertical gap={12} onKeyDown={(event) => { if (event.key === "Escape") setFilterOpen(false); }}>
-            <FilterSelect
-              label={L.health}
-              width={240}
-              value={list.filters.health}
-              onChange={(v) => list.setFilter("health", v)}
-              options={[{ value: "abnormal", label: L.bad }]}
-            />
-            <FilterSelect
-              label={H.channel}
-              width={240}
-              value={list.filters.channel}
-              onChange={(v) => list.setFilter("channel", v)}
-              options={Object.entries(A.channel).map(([value, label]) => ({ value, label }))}
-            />
-            <FilterSelect
-              label={H.lifecycle}
-              width={240}
-              value={list.filters.lifecycle}
-              onChange={(v) => list.setFilter("lifecycle", v)}
-              options={statusOptions("hostLifecycle")}
-            />
-            {regions.length > 0 && (
+          <div
+            id={filterPanelId}
+            ref={filterPanelRef}
+            role="dialog"
+            aria-label={msg.common.moreFilters}
+            tabIndex={-1}
+            onKeyDownCapture={(event) => {
+              if (event.key !== "Escape") return;
+              const panel = filterPanelRef.current;
+              selectOpenOnEscRef.current = !!panel?.querySelector('[role="combobox"][aria-expanded="true"]');
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.stopPropagation();
+                if (selectOpenOnEscRef.current) {
+                  selectOpenOnEscRef.current = false;
+                  return;
+                }
+                event.preventDefault();
+                setFilterOpen(false);
+                filterTriggerRef.current?.focus({ preventScroll: true });
+                return;
+              }
+              if (event.key === "Tab") {
+                const panel = filterPanelRef.current;
+                if (!panel) return;
+                const items = getFocusable(panel);
+                if (items.length === 0) return;
+                const first = items[0];
+                const last = items[items.length - 1];
+                const active = document.activeElement as HTMLElement | null;
+                if (event.shiftKey && (active === first || active === panel)) {
+                  event.preventDefault();
+                  setFilterOpen(false);
+                  filterTriggerRef.current?.focus({ preventScroll: true });
+                } else if (!event.shiftKey && active === last) {
+                  event.preventDefault();
+                  setFilterOpen(false);
+                  const trigger = filterTriggerRef.current;
+                  if (trigger) {
+                    const all = getFocusable(document, panel);
+                    const idx = all.indexOf(trigger);
+                    const next = idx >= 0 ? all[idx + 1] : undefined;
+                    (next ?? trigger).focus({ preventScroll: true });
+                  }
+                }
+              }
+            }}
+          >
+            <Flex vertical gap={12}>
               <FilterSelect
-                label={H.region}
+                label={L.health}
                 width={240}
-                value={list.filters.region}
-                onChange={(v) => list.setFilter("region", v)}
-                options={regions.map((r) => ({ value: r.id, label: r.sourceName || r.code || r.id }))}
+                value={list.filters.health}
+                onChange={(v) => list.setFilter("health", v)}
+                options={[{ value: "abnormal", label: L.bad }]}
               />
-            )}
-          </Flex>
+              <FilterSelect
+                label={H.channel}
+                width={240}
+                value={list.filters.channel}
+                onChange={(v) => list.setFilter("channel", v)}
+                options={Object.entries(A.channel).map(([value, label]) => ({ value, label }))}
+              />
+              <FilterSelect
+                label={H.lifecycle}
+                width={240}
+                value={list.filters.lifecycle}
+                onChange={(v) => list.setFilter("lifecycle", v)}
+                options={statusOptions("hostLifecycle")}
+              />
+              {regions.length > 0 && (
+                <FilterSelect
+                  label={H.region}
+                  width={240}
+                  value={list.filters.region}
+                  onChange={(v) => list.setFilter("region", v)}
+                  options={regions.map((r) => ({ value: r.id, label: r.sourceName || r.code || r.id }))}
+                />
+              )}
+            </Flex>
+          </div>
         )}
       >
         <Badge count={activeFilterCount}>
-          <IconButton label={msg.common.moreFilters} active={activeFilterCount > 0} icon={<ListFilter size={16} aria-hidden />} />
+          <IconButton
+            ref={filterTriggerRef}
+            label={msg.common.moreFilters}
+            active={activeFilterCount > 0}
+            aria-expanded={filterOpen}
+            aria-haspopup="dialog"
+            aria-controls={filterOpen ? filterPanelId : undefined}
+            onKeyDown={(event) => {
+              if (!filterOpen) return;
+              if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                setFilterOpen(false);
+              } else if (event.key === "Tab" && !event.shiftKey) {
+                event.preventDefault();
+                focusFirstFilter();
+              }
+            }}
+            icon={<ListFilter size={16} aria-hidden />}
+          />
         </Badge>
       </Popover>
     ),
