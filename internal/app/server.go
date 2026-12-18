@@ -371,6 +371,9 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 	if err = s.backfillEnvironmentAssetCatalogsTx(ctx, tx); err != nil {
 		return nil, fmt.Errorf("初始化环境资产目录失败：%w", err)
 	}
+	if err = s.backfillBundledVersionTemplatesTx(ctx, tx); err != nil {
+		return nil, fmt.Errorf("同步产品版本自带模板失败：%w", err)
+	}
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
@@ -656,8 +659,10 @@ func (s *Server) EnvironmentService() *environment.Service {
 		WithEnvTables: s.withEnvTablesTx,
 		OnCreated: []func(ctx context.Context, tx *sql.Tx, envID string) error{
 			func(ctx context.Context, tx *sql.Tx, envID string) error {
-				_, err := root.seedEnvironmentAssetCatalogTx(ctx, tx, envID)
-				return err
+				if _, err := root.seedEnvironmentAssetCatalogTx(ctx, tx, envID); err != nil {
+					return err
+				}
+				return root.syncReadyVersionTemplatesToEnvTx(ctx, tx, envID, "", "system")
 			},
 		},
 	}
@@ -1140,7 +1145,12 @@ func (s *Server) ProductVersionService() *version.Service {
 				return target.DB, target.LegacyAppID(), nil
 			},
 			OnVersionImported: func(ctx context.Context, pv version.ProductVersion, actorID string) error {
-				return k8s.ProposeManifestsOnVersionImport(ctx, root.DB, pv, actorID)
+				k8sErr := k8s.ProposeManifestsOnVersionImport(ctx, root.DB, pv, actorID)
+				tplErr := root.syncVersionTemplatesOnImport(ctx, pv, actorID)
+				return errors.Join(k8sErr, tplErr)
+			},
+			OnVersionEnvSync: func(ctx context.Context, envID string, pv version.ProductVersion, actorID string) error {
+				return root.SyncVersionTemplatesForEnv(ctx, envID, pv, actorID)
 			},
 		})
 	}

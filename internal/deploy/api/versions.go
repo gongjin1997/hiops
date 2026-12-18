@@ -142,6 +142,9 @@ func (s templateScope) snapshot(id string, d, parent templateDoc) (templateSnaps
 		tpl.SourceVersionID = parent.text("sourceVersionId")
 	}
 	tpl.ReadOnly = tpl.ReadOnly || tpl.SourceVersionID != "" || d.product() || parent.product()
+	if tpl.SourceVersionID != "" {
+		projectVersionTemplate(&tpl)
+	}
 	identity, err := json.Marshal([]any{s.env, s.app, id, tpl.Version, tpl.Name, tpl.Description, tpl.ReadOnly, tpl.SourceVersionID,
 		d["appId"], d["amType"], d["steps"], d["parameters"], d["declaredVars"], d["stepParams"]})
 	if err != nil {

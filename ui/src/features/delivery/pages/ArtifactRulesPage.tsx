@@ -1,12 +1,13 @@
 // 制品规则（docs/design/页面设计.md 7.10，P2 主从页）：左栏规则组（侧栏列表，组的编辑、删除在组的“更多”菜单里），
 // 右栏一行工具栏（搜索、刷新、新建规则）和规则表；路径列等宽换行显示全文，不截断。
-import { useMemo, useState } from "react";
-import { Button, Form, Input } from "antd";
-import { Plus } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { Button, Col, Flex, Form, Input, Row, Select } from "antd";
+import { Plus, Trash2 } from "lucide-react";
 import { msg } from "@/i18n";
 import { usePermissions } from "@/lib/auth";
 import { useRequiredEnvId } from "@/lib/env";
 import { useAction } from "@/lib/query/action";
+import { isApiError } from "@/lib/request/errors";
 import {
   deleteArtifactRule,
   deleteArtifactRuleset,
@@ -18,10 +19,184 @@ import {
   type ArtifactRule,
   type ArtifactRuleset,
 } from "../api";
-import { parseVariableNames, unresolvedRuleVariables } from "../util";
-import { DataTable, EmptyState, FormDrawer, Mono, RowActions, SideList, SplitPanel, StatusDot, useConfirm, type Column } from "@/foundation";
+import {
+  findInvalidRuleVariableField,
+  parseArtifactRuleVariables,
+  parseVariableNames,
+  RULE_VARIABLES_MAX,
+  serializeArtifactRuleVariables,
+  unresolvedRuleVariables,
+  type ArtifactRuleVariableDraft,
+} from "../util";
+import {
+  DataTable,
+  EmptyState,
+  FormDrawer,
+  FormGroup,
+  FormSection,
+  Hint,
+  IconButton,
+  Mono,
+  RowActions,
+  SideList,
+  SplitPanel,
+  StatusDot,
+  useConfirm,
+  type Column,
+} from "@/foundation";
 
 const R = msg.delivery.rules;
+const BASE_SCOPE_OPTIONS = Object.entries(R.varScopes).map(([value, label]) => ({ value, label }));
+const BASE_SCOPE_VALUES = new Set(Object.keys(R.varScopes));
+
+/** 将规则变量列表转为列表只读列的中文摘要与悬停原值对照，避免在列表列直接露出内部变量编码。 */
+function formatRuleVariableCell(declared: string[]): { text: string; title?: string } {
+  if (declared.length === 0) return { text: "" };
+  const known: string[] = [];
+  const knownSeen = new Set<string>();
+  const custom: string[] = [];
+  const tips: string[] = [];
+  for (const name of declared) {
+    const label = Object.prototype.hasOwnProperty.call(R.varLabels, name) ? R.varLabels[name] : "";
+    if (label) {
+      if (!knownSeen.has(label)) {
+        knownSeen.add(label);
+        known.push(label);
+      }
+      tips.push(msg.common.withNote(label, name));
+    } else {
+      custom.push(name);
+      tips.push(msg.common.withNote(R.varCustom, name));
+    }
+  }
+  const parts = [...known];
+  if (custom.length > 0) {
+    parts.push(
+      parts.length > 0
+        ? R.varCustomCount(custom.length)
+        : custom.length > 1
+          ? R.varCustomOnlyCount(custom.length)
+          : R.varCustom,
+    );
+  }
+  return {
+    text: parts.join(msg.common.listSep),
+    title: tips.join(msg.common.listSep),
+  };
+}
+
+interface RuleFormValues {
+  name: string;
+  nameCn: string;
+  storageRule: string;
+  registryRule: string;
+  variables: ArtifactRuleVariableDraft[];
+}
+
+/** 在 Form.List 行内无 DOM 保留未在界面展开的既有有效字段，增删与提交时不丢失。 */
+function HiddenExtra() {
+  return null;
+}
+
+function RuleVariablesEditor({
+  pending,
+  addVarRef,
+}: {
+  pending: boolean;
+  addVarRef: RefObject<HTMLButtonElement | null>;
+}) {
+  const form = Form.useFormInstance<RuleFormValues>();
+  const watchedVars = Form.useWatch("variables", form) as ArtifactRuleVariableDraft[] | undefined;
+
+  return (
+    <>
+      <FormSection>{R.vars}</FormSection>
+      <Flex vertical gap={16}>
+        <Hint>{R.varsHelp}</Hint>
+        <Form.List name="variables">
+          {(fields, { add, remove }, { errors }) => (
+            <Flex vertical gap={fields.length === 0 ? 16 : 0}>
+              {fields.length === 0 && <Hint>{R.varEmpty}</Hint>}
+              {fields.map(({ key, name }, index) => {
+                const row = watchedVars?.[name];
+                const rowName = row?.varname?.trim() || undefined;
+                const rowScope = row?.scope?.trim();
+                const scopeOptions =
+                  rowScope && !BASE_SCOPE_VALUES.has(rowScope)
+                    ? [...BASE_SCOPE_OPTIONS, { value: rowScope, label: rowScope }]
+                    : BASE_SCOPE_OPTIONS;
+                return (
+                  <FormGroup
+                    key={key}
+                    title={R.varGroupTitle(index + 1, rowName)}
+                    extra={
+                      <IconButton
+                        danger
+                        icon={<Trash2 size={16} aria-hidden />}
+                        label={R.varRemove(index + 1, rowName)}
+                        onClick={() => remove(name)}
+                      />
+                    }
+                  >
+                    <Form.Item name={[name, "extra"]} noStyle>
+                      <HiddenExtra />
+                    </Form.Item>
+                    <Row gutter={[24, 0]}>
+                      <Col xs={24} lg={12}>
+                        <Form.Item
+                          name={[name, "varname"]}
+                          label={R.varName}
+                          rules={[{ required: true, whitespace: true }]}
+                        >
+                          <Input placeholder={R.varNamePlaceholder} spellCheck={false} />
+                        </Form.Item>
+                      </Col>
+                      <Col xs={24} lg={12}>
+                        <Form.Item
+                          name={[name, "mapfield"]}
+                          label={R.varMapField}
+                          rules={[{ required: true, whitespace: true }]}
+                        >
+                          <Input placeholder={R.varMapFieldPlaceholder} spellCheck={false} />
+                        </Form.Item>
+                      </Col>
+                      <Col xs={24} lg={12}>
+                        <Form.Item name={[name, "splitrule"]} label={R.varSplitRule}>
+                          <Input placeholder={R.varSplitRulePlaceholder} spellCheck={false} />
+                        </Form.Item>
+                      </Col>
+                      <Col xs={24} lg={12}>
+                        <Form.Item name={[name, "scope"]} label={R.varScope}>
+                          <Select allowClear placeholder={R.varScopePlaceholder} options={scopeOptions} />
+                        </Form.Item>
+                      </Col>
+                    </Row>
+                  </FormGroup>
+                );
+              })}
+              {errors.length > 0 && (
+                <div role="alert">
+                  <Form.ErrorList errors={errors} />
+                </div>
+              )}
+              <Button
+                ref={addVarRef}
+                type="dashed"
+                block
+                icon={<Plus size={16} aria-hidden />}
+                disabled={pending || fields.length >= RULE_VARIABLES_MAX}
+                aria-invalid={errors.length > 0 || undefined}
+                onClick={() => add({ varname: "", mapfield: "", splitrule: "" })}
+              >
+                {R.varAdd}
+              </Button>
+            </Flex>
+          )}
+        </Form.List>
+      </Flex>
+    </>
+  );
+}
 
 export function ArtifactRulesPage() {
   const env = useRequiredEnvId();
@@ -35,7 +210,8 @@ export function ArtifactRulesPage() {
   const [editSet, setEditSet] = useState<ArtifactRuleset | "new" | null>(null);
   const [editRule, setEditRule] = useState<ArtifactRule | "new" | null>(null);
   const [setForm] = Form.useForm<{ name: string; description: string }>();
-  const [ruleForm] = Form.useForm<{ name: string; nameCn: string; storageRule: string; registryRule: string; varsText: string }>();
+  const [ruleForm] = Form.useForm<RuleFormValues>();
+  const addVarRef = useRef<HTMLButtonElement>(null);
 
   const sets = useArtifactRulesets(env);
   const filteredSets = useMemo(() => {
@@ -53,6 +229,35 @@ export function ArtifactRulesPage() {
       [r.name, r.nameCn, r.storageRule, r.registryRule].some((v) => (v ?? "").toLowerCase().includes(kw)),
     );
   }, [rules.data, ruleQ]);
+
+  const setInitialValues = useMemo(
+    () => (editSet && editSet !== "new" ? { name: editSet.name, description: editSet.description } : { name: "", description: "" }),
+    [editSet],
+  );
+  const ruleInitialValues = useMemo<RuleFormValues>(() => {
+    if (!editRule || editRule === "new") {
+      return { name: "", nameCn: "", storageRule: "", registryRule: "", variables: [] };
+    }
+    return {
+      name: editRule.name,
+      nameCn: editRule.nameCn,
+      storageRule: editRule.storageRule,
+      registryRule: editRule.registryRule,
+      variables: parseArtifactRuleVariables(editRule.variables),
+    };
+  }, [editRule]);
+
+  useEffect(() => {
+    if (!editSet) return;
+    setForm.resetFields();
+    setForm.setFieldsValue(setInitialValues);
+  }, [editSet, setForm, setInitialValues]);
+
+  useEffect(() => {
+    if (!editRule) return;
+    ruleForm.resetFields();
+    ruleForm.setFieldsValue(ruleInitialValues);
+  }, [editRule, ruleForm, ruleInitialValues]);
 
   const saveSet = useAction(
     (v: { name: string; description: string }) => saveArtifactRuleset(env, editSet && editSet !== "new" ? editSet.id : undefined, v),
@@ -72,19 +277,29 @@ export function ArtifactRulesPage() {
     onSuccess: () => setSelectedId(""),
   });
   const saveRule = useAction(
-    (v: { name: string; nameCn: string; storageRule: string; registryRule: string; varsText: string }) =>
+    (v: RuleFormValues) =>
       saveArtifactRule(env, editRule && editRule !== "new" ? editRule.id : undefined, {
         rulesetId: activeSetId,
         name: v.name.trim(),
         nameCn: v.nameCn.trim(),
         storageRule: v.storageRule.trim(),
         registryRule: (v.registryRule ?? "").trim(),
-        variables: (v.varsText ?? "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean),
+        variables: serializeArtifactRuleVariables(v.variables),
       }),
     {
       invalidate: [deliveryKeys.rules(env, activeSetId)],
       success: R.saved,
       form: ruleForm,
+      fieldMap: (field) => {
+        if (field !== "variables") return undefined;
+        const rows = ruleForm.getFieldValue("variables") as ArtifactRuleVariableDraft[] | undefined;
+        const invalid = findInvalidRuleVariableField(rows);
+        if (invalid) return invalid;
+        if (Array.isArray(rows) && rows.length > 0 && rows.length <= RULE_VARIABLES_MAX) {
+          return ["variables", 0, "varname"];
+        }
+        return ["variables"];
+      },
       onSuccess: () => setEditRule(null),
     },
   );
@@ -93,28 +308,27 @@ export function ArtifactRulesPage() {
     success: R.deleted,
   });
 
-  const openNewSet = () => {
-    setForm.resetFields();
-    setEditSet("new");
-  };
-  const openEditSet = (rs: ArtifactRuleset) => {
-    setForm.setFieldsValue({ name: rs.name, description: rs.description });
-    setEditSet(rs);
-  };
-  const openNewRule = () => {
-    ruleForm.resetFields();
-    setEditRule("new");
-  };
-  const openEditRule = (r: ArtifactRule) => {
-    ruleForm.setFieldsValue({
-      name: r.name,
-      nameCn: r.nameCn,
-      storageRule: r.storageRule,
-      registryRule: r.registryRule,
-      varsText: parseVariableNames(r.variables).join("\n"),
-    });
-    setEditRule(r);
-  };
+  useEffect(() => {
+    if (!editRule || saveRule.isPending || !isApiError(saveRule.error)) return;
+    const listErrors = ruleForm.getFieldError(["variables"]);
+    if (listErrors.length === 0) return;
+    const hasMountedFieldError = ruleForm
+      .getFieldsError()
+      .some(
+        (entry) =>
+          entry.errors.length > 0 &&
+          !(entry.name.length === 1 && entry.name[0] === "variables") &&
+          ruleForm.getFieldInstance(entry.name as never) != null,
+      );
+    if (!hasMountedFieldError) {
+      addVarRef.current?.focus();
+    }
+  }, [editRule, saveRule.error, saveRule.isPending, ruleForm]);
+
+  const openNewSet = () => setEditSet("new");
+  const openEditSet = (rs: ArtifactRuleset) => setEditSet(rs);
+  const openNewRule = () => setEditRule("new");
+  const openEditRule = (r: ArtifactRule) => setEditRule(r);
 
   // 单元格单行（DESIGN.md 5.6）：路径放不下时省略，悬停看全文；有未配置的变量时参数替换列先标出来
   const cols: Column<ArtifactRule>[] = [
@@ -139,10 +353,10 @@ export function ArtifactRulesPage() {
       render: (_, r) => {
         const declared = parseVariableNames(r.variables);
         const missing = unresolvedRuleVariables(r.storageRule, r.registryRule, declared);
-        const names = declared.join(msg.common.listSep);
+        const formatted = formatRuleVariableCell(declared);
         return (
-          <span title={names || undefined}>
-            {missing.length > 0 ? <StatusDot tone="warning">{R.unresolved}</StatusDot> : names || msg.common.empty}
+          <span title={formatted.title}>
+            {missing.length > 0 ? <StatusDot tone="warning">{R.unresolved}</StatusDot> : formatted.text || msg.common.empty}
           </span>
         );
       },
@@ -252,13 +466,19 @@ export function ArtifactRulesPage() {
         title={editSet === "new" ? R.newSet : R.editSet}
         size={480}
         submitting={saveSet.isPending}
-        onClose={() => setEditSet(null)}
-        onSubmit={async () => {
-          const v = await setForm.validateFields();
-          await saveSet.mutateAsync({ name: v.name.trim(), description: (v.description ?? "").trim() });
+        onClose={() => {
+          saveSet.reset();
+          setEditSet(null);
         }}
+        onSubmit={() => setForm.submit()}
       >
-        <Form form={setForm} layout="vertical">
+        <Form
+          form={setForm}
+          layout="vertical"
+          initialValues={setInitialValues}
+          scrollToFirstError={{ focus: true, block: "center" }}
+          onFinish={(v) => saveSet.mutate({ name: v.name.trim(), description: (v.description ?? "").trim() })}
+        >
           <Form.Item name="name" label={R.name} rules={[{ required: true }]}>
             <Input />
           </Form.Item>
@@ -270,15 +490,26 @@ export function ArtifactRulesPage() {
       <FormDrawer
         open={editRule !== null}
         title={editRule === "new" ? R.newRule : R.editRule}
-        size={480}
+        size={720}
         submitting={saveRule.isPending}
-        onClose={() => setEditRule(null)}
-        onSubmit={async () => {
-          const v = await ruleForm.validateFields();
-          await saveRule.mutateAsync(v);
+        onClose={() => {
+          saveRule.reset();
+          setEditRule(null);
         }}
+        onSubmit={() => ruleForm.submit()}
       >
-        <Form form={ruleForm} layout="vertical">
+        <Form
+          form={ruleForm}
+          layout="vertical"
+          initialValues={ruleInitialValues}
+          scrollToFirstError={{ focus: true, block: "center" }}
+          onValuesChange={(changed) => {
+            if ("variables" in changed && ruleForm.getFieldError(["variables"]).length > 0) {
+              ruleForm.setFields([{ name: ["variables"], errors: [] }]);
+            }
+          }}
+          onFinish={(v) => saveRule.mutate(v)}
+        >
           <Form.Item name="name" label={R.nameEn} rules={[{ required: true }]}>
             <Input />
           </Form.Item>
@@ -291,9 +522,7 @@ export function ArtifactRulesPage() {
           <Form.Item name="registryRule" label={R.registryPath}>
             <Input />
           </Form.Item>
-          <Form.Item name="varsText" label={R.vars} extra={R.varsHelp}>
-            <Input.TextArea rows={4} />
-          </Form.Item>
+          <RuleVariablesEditor pending={saveRule.isPending} addVarRef={addVarRef} />
         </Form>
       </FormDrawer>
     </>
