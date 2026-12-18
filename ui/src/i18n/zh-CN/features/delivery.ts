@@ -129,7 +129,16 @@ export const delivery = {
     maxConcurrencyLabel: "单步最大并发（留空按服务策略）",
     failureToleranceLabel: "失败容错百分比（留空按服务策略）",
     retryTitle: "重试失败项？",
-    retryBody: (n: number) => `将重新执行 ${n} 个失败的服务。`,
+    retryBody: (n: number, detail: string) => `将重新执行 ${n} 个计划项（${detail}）。`,
+    retryParts: {
+      failed: (n: number) => `失败 ${n} 项`,
+      cancelled: (n: number) => `已取消 ${n} 项`,
+      pending: (n: number) => `待执行 ${n} 项`,
+    },
+    retryEmpty: "当前计划项中没有可重试的失败、已取消或待执行项。",
+    retryIncomplete: "当前计划项明细不全，无法统计准确数量；确认后将由服务端按规则重试失败、已取消及待执行计划项。",
+    retryBlockedUnconfirmed: (n?: number) =>
+      n ? `存在 ${n} 个待核对计划项，请先完成核对、确认成功或放弃后再重试。` : "存在待核对计划项，请先完成核对、确认成功或放弃后再重试。",
     retryUseLatestParams: "使用最新现场参数重新生成快照",
     retryUseLatestParamsHelp: "默认沿用首次执行时冻结的参数快照；仅在已修正现场参数时勾选此项。",
     running: "正在执行，完成后可重试",
