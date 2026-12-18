@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Checkbox, Form, Input, Select, Switch } from "antd";
+import { Checkbox, Form, Input, InputNumber, Select, Switch } from "antd";
 import { msg } from "@/i18n";
 import { isApiError } from "@/lib/request/errors";
 import F from "../notificationMessages.json";
@@ -17,13 +17,19 @@ export const purposeText = (purposes: Purpose[]) => purposes.map((p) => N[p]).jo
 
 export function ChannelDetails({ item }: { item: Channel }) {
   const test = item.lastTest;
+  const isSMTP = item.kind === "smtp";
   return <DescriptionList columns={2} items={[
     { label: N.name, value: item.name },
     { label: N.kind, value: F.kinds[item.kind] },
     { label: N.purposes, value: purposeText(item.purposes) },
     { label: C.enabled, value: item.enabled ? C.yes : C.no },
     { label: N.host, value: item.urlHost || (item.hasUrl ? C.configured : C.unconfigured) },
-    item.kind !== "wecom" && { label: N.secret, value: item.hasSigningSecret ? C.configured : C.unconfigured },
+    isSMTP && !!item.smtpTlsMode && { label: F.smtpTlsMode, value: F.smtpTlsModes[item.smtpTlsMode] },
+    isSMTP && !!item.smtpFrom && { label: F.smtpFrom, value: item.smtpFrom },
+    isSMTP && !!item.smtpTo?.length && { label: F.smtpTo, value: item.smtpTo.join(msg.common.listSep) },
+    isSMTP && { label: F.smtpUsername, value: item.smtpUsername || msg.common.empty },
+    isSMTP && { label: F.smtpPassword, value: item.hasSmtpPassword ? C.configured : C.unconfigured },
+    !isSMTP && item.kind !== "wecom" && { label: N.secret, value: item.hasSigningSecret ? C.configured : C.unconfigured },
     { label: C.updatedAt, value: <Time value={item.updatedAt} /> },
     { label: C.lastTestedAt, value: <Time value={test?.finishedAt ?? test?.createdAt} /> },
     !!test && { label: C.lastTestMessage, value: testSummary(item, test) },
@@ -42,6 +48,14 @@ interface Props {
 const fields: Record<keyof Draft, string> = {
   kind: F.choose, name: N.nameInvalid, purposes: N.purposeRequired, url: N.addressInvalid, enabled: N.invalid,
   signingSecret: N.secretInvalid, clearSigningSecret: N.secretInvalid,
+  smtpHost: F.smtpHostInvalid, smtpPort: F.smtpPortInvalid, smtpTlsMode: N.invalid,
+  smtpFrom: F.smtpFromInvalid, smtpToText: F.smtpToInvalid,
+  smtpUsername: F.smtpUsernameRequired, smtpPassword: F.smtpPasswordNeed, clearSmtpPassword: N.secretInvalid,
+};
+
+const apiFieldToDraft = (field: string): keyof Draft | undefined => {
+  if (field === "smtpTo") return "smtpToText";
+  return Object.hasOwn(fields, field) ? field as keyof Draft : undefined;
 };
 
 export function NotificationDrawer({ original, list, model, onClose, onSaved }: Props) {
@@ -62,19 +76,28 @@ export function NotificationDrawer({ original, list, model, onClose, onSaved }: 
   const enabled = Form.useWatch("enabled", form) ?? original?.enabled ?? true;
   const address = Form.useWatch("url", form)?.trim();
   const clear = Form.useWatch("clearSigningSecret", form);
+  const clearSmtp = Form.useWatch("clearSmtpPassword", form);
+  const smtpHostVal = Form.useWatch("smtpHost", form)?.trim();
+  const smtpPortVal = Form.useWatch("smtpPort", form);
+  const smtpUserVal = Form.useWatch("smtpUsername", form)?.trim();
   const source = typeof conflict === "object" ? conflict : original;
   const disabling = source?.enabled && !enabled;
   const kinds = availableKinds(list);
   const [initialKind] = useState(original?.kind ?? kinds[0]);
   const kind = Form.useWatch("kind", { form, preserve: true }) ?? initialKind;
-  const signed = kind !== "wecom";
-  const host = kind === "webhook" ? undefined : robotHosts[kind];
+  const isSMTP = kind === "smtp";
+  const signed = !isSMTP && kind !== "wecom";
+  const host = isSMTP || kind === "webhook" ? undefined : robotHosts[kind];
   const [switched, setSwitched] = useState(false);
   const [invalid, setInvalid] = useState<string[]>([]);
   const unavailable = !kinds.includes(kind) || (!!source && source.kind !== kind);
   const initial: Draft = {
     kind: initialKind, enabled: original?.enabled ?? true,
     name: original?.name ?? "", purposes: original?.purposes ?? list.purposes,
+    ...(original?.kind === "smtp" ? {
+      smtpHost: original.smtpHost, smtpPort: original.smtpPort, smtpTlsMode: original.smtpTlsMode ?? "starttls",
+      smtpFrom: original.smtpFrom, smtpToText: original.smtpTo?.join("\n"), smtpUsername: original.smtpUsername,
+    } : { smtpTlsMode: "starttls" }),
   };
 
   const reread = async () => {
@@ -116,9 +139,12 @@ export function NotificationDrawer({ original, list, model, onClose, onSaved }: 
             { label: N.purposes, value: conflict.enabled ? purposeText(conflict.purposes) : C.disabled },
             { label: N.purposes, value: enabled ? purposeText(body.purposes) : C.disabled },
             { label: N.host, value: conflict.urlHost || C.unconfigured },
-            { label: N.address, value: body.url ? N.replacement : N.retained },
+            !isSMTP && { label: N.address, value: "url" in body && body.url ? N.replacement : N.retained },
+            isSMTP && { label: F.smtpHost, value: "smtpHost" in body && body.smtpHost ? N.replacement : N.retained },
             signed && { label: N.secret, value: conflict.hasSigningSecret ? C.configured : C.unconfigured },
-            signed && { label: N.secret, value: body.clearSigningSecret ? N.clear : body.signingSecret ? N.replacement : N.retained },
+            signed && { label: N.secret, value: "clearSigningSecret" in body && body.clearSigningSecret ? N.clear : "signingSecret" in body && body.signingSecret ? N.replacement : N.retained },
+            isSMTP && { label: F.smtpPassword, value: conflict.hasSmtpPassword ? C.configured : C.unconfigured },
+            isSMTP && { label: F.smtpPassword, value: "clearSmtpPassword" in body && body.clearSmtpPassword ? F.clearSmtpPassword : "smtpPassword" in body && body.smtpPassword ? N.replacement : N.retained },
           ]} />
           <Notice type="warning">{N.overwriteHint}</Notice>
         </div>,
@@ -127,8 +153,11 @@ export function NotificationDrawer({ original, list, model, onClose, onSaved }: 
         title: N.disable + msg.common.titleSep + source.name,
         content: N.disabledHint, okText: msg.common.disable, danger: true,
       }))) return;
-      if (body.clearSigningSecret && !(await confirm({
+      if ("clearSigningSecret" in body && body.clearSigningSecret && !(await confirm({
         title: N.clear, content: N.clearConfirm, okText: msg.common.clear, danger: true,
+      }))) return;
+      if ("clearSmtpPassword" in body && body.clearSmtpPassword && !(await confirm({
+        title: F.clearSmtpPassword, content: F.clearSmtpPasswordConfirm, okText: msg.common.clear, danger: true,
       }))) return;
       if (!active.current) return;
       const saved = await notifications.save(source?.id, body, intent(body));
@@ -144,13 +173,15 @@ export function NotificationDrawer({ original, list, model, onClose, onSaved }: 
         if (e.status === 403) return await model.revoke();
         const problems: Partial<Record<keyof Draft, string>> = {};
         for (const f of e.fieldErrors) {
-          if (!Object.hasOwn(fields, f.field) || (!enabled && f.field !== "name") || disabling) continue;
-          const key = f.field as keyof Draft;
+          const key = apiFieldToDraft(f.field);
+          if (!key || (!enabled && key !== "name") || disabling) continue;
           if ((!signed && (key === "signingSecret" || key === "clearSigningSecret")) || (key === "kind" && (original || kinds.length === 1))) continue;
           if (key === "name" && (/duplicate/i.test(f.message) || f.message.includes(N.duplicateMarker) || f.message.includes(N.existsMarker))) {
             problems.name = N.duplicate;
           } else if (key === "url" && host && f.message.includes(F.policyMarker)) {
             problems.url = F.policy + " " + host;
+          } else if (key === "smtpHost" && f.message.includes(F.policyMarker)) {
+            problems.smtpHost = F.invalidPolicy;
           } else problems[key] = fields[key];
         }
         if (showFields(problems)) return;
@@ -169,6 +200,11 @@ export function NotificationDrawer({ original, list, model, onClose, onSaved }: 
   };
 
   const changed = !!address && source?.hasSigningSecret;
+  const smtpHostChanged = isSMTP && !!source?.hasUrl &&
+    ((!!smtpHostVal && smtpHostVal.toLowerCase() !== (source.smtpHost ?? "").toLowerCase()) ||
+      (!!smtpPortVal && smtpPortVal !== source.smtpPort));
+  const smtpAuthChanged = isSMTP && !!source?.hasSmtpPassword &&
+    (smtpHostChanged || (!clearSmtp && smtpUserVal !== undefined && smtpUserVal !== (source.smtpUsername ?? "")));
   const validate = (name: keyof Draft) => ({
     validator: async () => {
       const problem = draftErrors({ ...form.getFieldsValue(), kind }, list, source)[name];
@@ -187,11 +223,16 @@ export function NotificationDrawer({ original, list, model, onClose, onSaved }: 
           setDirty(true);
           setError(undefined);
           if ("kind" in values) {
-            setSwitched(!!(form.getFieldValue("url") || form.getFieldValue("signingSecret")));
-            form.resetFields(["url", "signingSecret", "clearSigningSecret"]);
+            setSwitched(!!(form.getFieldValue("url") || form.getFieldValue("signingSecret") ||
+              form.getFieldValue("smtpHost") || form.getFieldValue("smtpFrom") || form.getFieldValue("smtpPassword")));
+            form.resetFields(["url", "signingSecret", "clearSigningSecret", "smtpHost", "smtpPort", "smtpFrom", "smtpToText", "smtpUsername", "smtpPassword", "clearSmtpPassword"]);
+            form.setFieldValue("smtpTlsMode", "starttls");
           }
-          if ("url" in values) setSwitched(false);
+          if ("url" in values || "smtpHost" in values) setSwitched(false);
           if ("url" in values || "signingSecret" in values) form.setFields([{ name: "signingSecret", errors: [] }]);
+          if ("smtpHost" in values || "smtpPort" in values || "smtpUsername" in values || "smtpPassword" in values) {
+            form.setFields([{ name: "smtpPassword", errors: [] }, { name: "smtpUsername", errors: [] }]);
+          }
           if ("purposes" in values) form.setFields([{ name: "purposes", errors: [] }]);
           if ("enabled" in values) {
             form.setFields([{ name: "name", errors: [] }]);
@@ -208,7 +249,7 @@ export function NotificationDrawer({ original, list, model, onClose, onSaved }: 
         ) : (
           <Form.Item label={N.kind} required extra={F.hint[kind]}><b>{F.kinds[kind]}</b></Form.Item>
         )}
-        {enabled && switched && <Form.Item><Notice>{signed ? F.switched : F.wecomSwitched}</Notice></Form.Item>}
+        {enabled && switched && <Form.Item><Notice>{isSMTP ? F.smtpSwitched : signed ? F.switched : F.wecomSwitched}</Notice></Form.Item>}
         <Form.Item name="enabled" label={C.enabled} valuePropName="checked"><Switch /></Form.Item>
         <Form.Item name="name" label={N.name} required rules={[validate("name")]} validateTrigger="onBlur">
           <Input autoFocus disabled={busy || unavailable || !!disabling} placeholder={N.nameHint} onPressEnter={(e) => { e.preventDefault(); form.submit(); }} />
@@ -217,19 +258,62 @@ export function NotificationDrawer({ original, list, model, onClose, onSaved }: 
           <Form.Item name="purposes" label={N.purposes} required>
             <Checkbox.Group options={list.purposes.map((value) => ({ value, label: N[value] }))} />
           </Form.Item>
-          <Form.Item name="url" label={N.address} required={!source?.hasUrl} validateTrigger="onBlur" rules={[validate("url")]}
-            extra={invalid.includes("url") ? undefined : source?.hasUrl ? [source.urlHost, N.keepAddress].join(msg.common.titleSep) : host ? F.domain + " " + host : N.addressHint}>
-            <Input type="password" autoComplete="off" disabled={busy || unavailable || clear} onPressEnter={(e) => { e.preventDefault(); form.submit(); }} />
-          </Form.Item>
-          {signed && <Form.Item name="signingSecret" label={N.secret} required={!!changed} dependencies={["url"]}
-            extra={invalid.includes("signingSecret") ? undefined : source?.hasSigningSecret ? changed ? N.secretRequired : C.secretHint : kind === "webhook" ? N.secretHint : F.signing[kind]}>
-            <Input type="password" autoComplete="new-password" disabled={busy || unavailable || clear} onPressEnter={(e) => { e.preventDefault(); form.submit(); }} />
-          </Form.Item>}
-          {signed && source?.hasSigningSecret && !address && (
-            <Form.Item name="clearSigningSecret" valuePropName="checked">
-              <Checkbox onChange={() => form.setFieldValue("signingSecret", "")}>{N.clear}</Checkbox>
+          {isSMTP ? <>
+            <Form.Item name="smtpHost" label={F.smtpHost} required validateTrigger="onBlur" rules={[validate("smtpHost")]}
+              extra={invalid.includes("smtpHost") ? undefined : F.smtpHostHint}>
+              <Input disabled={busy || unavailable} onPressEnter={(e) => { e.preventDefault(); form.submit(); }} />
             </Form.Item>
-          )}
+            <Form.Item name="smtpPort" label={F.smtpPort} required validateTrigger="onBlur" rules={[validate("smtpPort")]}
+              extra={invalid.includes("smtpPort") ? undefined : F.smtpPortHint}>
+              <InputNumber controls={false} min={1} max={65535} disabled={busy || unavailable} />
+            </Form.Item>
+            <Form.Item name="smtpTlsMode" label={F.smtpTlsMode} required>
+              <Select options={[
+                { value: "starttls", label: F.smtpTlsModes.starttls },
+                { value: "tls", label: F.smtpTlsModes.tls },
+                { value: "none", label: F.smtpTlsModes.none },
+              ]} />
+            </Form.Item>
+            <Form.Item name="smtpFrom" label={F.smtpFrom} required validateTrigger="onBlur" rules={[validate("smtpFrom")]}
+              extra={invalid.includes("smtpFrom") ? undefined : F.smtpFromHint}>
+              <Input disabled={busy || unavailable} onPressEnter={(e) => { e.preventDefault(); form.submit(); }} />
+            </Form.Item>
+            <Form.Item name="smtpToText" label={F.smtpTo} required validateTrigger="onBlur" rules={[validate("smtpToText")]}
+              extra={invalid.includes("smtpToText") ? undefined : F.smtpToHint}>
+              <Input.TextArea rows={3} disabled={busy || unavailable} />
+            </Form.Item>
+            <Form.Item name="smtpUsername" label={F.smtpUsername}
+              extra={invalid.includes("smtpUsername") ? undefined : F.smtpUsernameHint}>
+              <Input autoComplete="off" disabled={busy || unavailable || clearSmtp} onPressEnter={(e) => { e.preventDefault(); form.submit(); }} />
+            </Form.Item>
+            <Form.Item name="smtpPassword" label={F.smtpPassword} required={!!smtpAuthChanged}
+              extra={invalid.includes("smtpPassword") ? undefined : source?.hasSmtpPassword ? smtpAuthChanged ? F.smtpPasswordRequired : C.secretHint : F.smtpPasswordHint}>
+              <Input type="password" autoComplete="new-password" disabled={busy || unavailable || clearSmtp} onPressEnter={(e) => { e.preventDefault(); form.submit(); }} />
+            </Form.Item>
+            {source?.hasSmtpPassword && !smtpHostChanged && (
+              <Form.Item name="clearSmtpPassword" valuePropName="checked">
+                <Checkbox onChange={(e) => {
+                  if (e.target.checked) {
+                    form.setFieldsValue({ smtpPassword: "", smtpUsername: "" });
+                  }
+                }}>{F.clearSmtpPassword}</Checkbox>
+              </Form.Item>
+            )}
+          </> : <>
+            <Form.Item name="url" label={N.address} required={!source?.hasUrl} validateTrigger="onBlur" rules={[validate("url")]}
+              extra={invalid.includes("url") ? undefined : source?.hasUrl ? [source.urlHost, N.keepAddress].join(msg.common.titleSep) : host ? F.domain + " " + host : N.addressHint}>
+              <Input type="password" autoComplete="off" disabled={busy || unavailable || clear} onPressEnter={(e) => { e.preventDefault(); form.submit(); }} />
+            </Form.Item>
+            {signed && <Form.Item name="signingSecret" label={N.secret} required={!!changed} dependencies={["url"]}
+              extra={invalid.includes("signingSecret") ? undefined : source?.hasSigningSecret ? changed ? N.secretRequired : C.secretHint : kind === "webhook" ? N.secretHint : F.signing[kind]}>
+              <Input type="password" autoComplete="new-password" disabled={busy || unavailable || clear} onPressEnter={(e) => { e.preventDefault(); form.submit(); }} />
+            </Form.Item>}
+            {signed && source?.hasSigningSecret && !address && (
+              <Form.Item name="clearSigningSecret" valuePropName="checked">
+                <Checkbox onChange={() => form.setFieldValue("signingSecret", "")}>{N.clear}</Checkbox>
+              </Form.Item>
+            )}
+          </>}
         </> : <Notice type="warning">{disabling ? N.disabledHint : N.disabledNew}</Notice>}
       </Form>
     </FormDrawer>

@@ -13,7 +13,7 @@ import { ConfirmProvider, CopyText, DescriptionList, FormModal, Hint, Notice, us
 const events = [{ value: "succeeded", label: N.succeeded }, { value: "failed", label: N.failed }];
 const C = msg.common;
 const channelTypes = new Map([
-  ["webhook", "Webhook"], ["wecom", "WeCom"], ["dingtalk", "DingTalk"], ["feishu", "Feishu"],
+  ["webhook", "Webhook"], ["wecom", "WeCom"], ["dingtalk", "DingTalk"], ["feishu", "Feishu"], ["smtp", "SMTP"],
 ]);
 
 const sameSelection = (a: Binding, b: Binding) =>

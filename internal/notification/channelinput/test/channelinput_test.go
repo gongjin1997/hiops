@@ -175,14 +175,12 @@ func TestValidateCreate(t *testing.T) {
 		requireFieldError(t, err, "name", "换行")
 	})
 
-	t.Run("kind rejects empty smtp and unknown without echoing input", func(t *testing.T) {
+	t.Run("kind rejects empty and unknown without echoing input", func(t *testing.T) {
 		for _, tc := range []struct {
 			name string
 			kind string
 		}{
 			{name: "empty", kind: ""},
-			{name: "smtp lower", kind: channelinput.KindSMTP},
-			{name: "smtp upper", kind: "SMTP"},
 			{name: "unknown", kind: "wechat_bot_internal"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -190,12 +188,70 @@ func TestValidateCreate(t *testing.T) {
 					Name: "测试渠道",
 					Kind: tc.kind,
 				})
-				fe := requireFieldError(t, err, "kind", "wechat_bot_internal")
-				if strings.EqualFold(tc.kind, channelinput.KindSMTP) && !strings.Contains(fe.Message, "暂未开放") {
-					t.Fatalf("expected explicit staged rejection for smtp, got %q", fe.Message)
-				}
+				requireFieldError(t, err, "kind", "wechat_bot_internal")
 			})
 		}
+	})
+
+	t.Run("smtp create validates host port tls emails and auth pairing", func(t *testing.T) {
+		n, err := channelinput.ValidateCreate(channelinput.CreateChannelRequest{
+			Name:         "  邮件告警  ",
+			Kind:         "SMTP",
+			Enabled:      true,
+			Purposes:     []string{"task", "alert", "alert"},
+			SMTPHost:     "SMTP.Example.ORG",
+			SMTPPort:     587,
+			SMTPTLSMode:  "STARTTLS",
+			SMTPFrom:     "Ops-Alert@Example.ORG",
+			SMTPTo:       []string{"OnCall@Example.ORG", "oncall@example.org", "sre@example.org"},
+			SMTPUsername: "mailer",
+			SMTPPassword: "smtp-secret-value",
+		})
+		if err != nil {
+			t.Fatalf("unexpected smtp create error: %v", err)
+		}
+		if n.Kind != channelinput.KindSMTP || n.SMTP == nil || n.SMTP.Host != "smtp.example.org" || n.SMTP.Port != 587 || n.SMTP.TLSMode != channelinput.SMTPTLSModeStartTLS {
+			t.Fatalf("unexpected normalized smtp: %+v", n)
+		}
+		if n.SMTP.From != "Ops-Alert@example.org" || len(n.SMTP.To) != 2 || n.SMTP.Username != "mailer" || n.SigningSecret != "smtp-secret-value" {
+			t.Fatalf("unexpected normalized smtp addresses/auth: %+v", n.SMTP)
+		}
+		if got := channelinput.MaskTarget(channelinput.KindSMTP, n.URL); got != "smtp.example.org:587" {
+			t.Fatalf("unexpected masked smtp target: %q", got)
+		}
+		draft, err := channelinput.ValidateCreate(channelinput.CreateChannelRequest{
+			Name:    "草稿邮件",
+			Kind:    channelinput.KindSMTP,
+			Enabled: false,
+		})
+		if err != nil || draft.URL != "" || draft.SMTP != nil {
+			t.Fatalf("expected disabled smtp draft allowed, got %+v err=%v", draft, err)
+		}
+		_, err = channelinput.ValidateCreate(channelinput.CreateChannelRequest{
+			Name:         "缺密码",
+			Kind:         channelinput.KindSMTP,
+			Enabled:      true,
+			Purposes:     []string{channelinput.PurposeAlert},
+			SMTPHost:     "127.0.0.1",
+			SMTPPort:     2525,
+			SMTPTLSMode:  "none",
+			SMTPFrom:     "ops@hiops.local",
+			SMTPTo:       []string{"oncall@hiops.local"},
+			SMTPUsername: "mailer",
+		})
+		requireFieldNames(t, err, "smtpPassword")
+		_, err = channelinput.ValidateCreate(channelinput.CreateChannelRequest{
+			Name:        "坏输入",
+			Kind:        channelinput.KindSMTP,
+			Enabled:     true,
+			Purposes:    []string{channelinput.PurposeAlert},
+			SMTPHost:    "bad host\r\n",
+			SMTPPort:    70000,
+			SMTPTLSMode: "sslv2",
+			SMTPFrom:    "not-an-email\r\n",
+			SMTPTo:      []string{"bad\r\n@example.com"},
+		})
+		requireFieldNames(t, err, "smtpHost", "smtpPort", "smtpTlsMode", "smtpFrom", "smtpTo")
 	})
 
 	t.Run("signing secret length limit", func(t *testing.T) {
@@ -507,7 +563,7 @@ func TestValidateUpdate(t *testing.T) {
 		requireFieldNames(t, err, "clearSigningSecret")
 	})
 
-	t.Run("cannot switch kind on update and rejects smtp", func(t *testing.T) {
+	t.Run("cannot switch kind on update and smtp preserves or enforces password on host change", func(t *testing.T) {
 		_, err := channelinput.ValidateUpdate(channelinput.UpdateChannelRequest{
 			Revision: 4,
 			Name:     "尝试改方式",
@@ -516,12 +572,39 @@ func TestValidateUpdate(t *testing.T) {
 		}, baseOld)
 		requireFieldError(t, err, "kind")
 
+		oldSMTP := channelinput.SMTPConfig{
+			Host: "127.0.0.1", Port: 2525, TLSMode: channelinput.SMTPTLSModeStartTLS,
+			From: "ops@hiops.local", To: []string{"oncall@hiops.local"}, Username: "mailer",
+		}
+		enc, _ := channelinput.EncodeSMTPTarget(oldSMTP)
+		existingSMTP := channelinput.Existing{Kind: channelinput.KindSMTP, Revision: 1, URL: enc, SMTP: &oldSMTP, HasSigningSecret: true}
+		kept, err := channelinput.ValidateUpdate(channelinput.UpdateChannelRequest{
+			Revision: 1,
+			Name:     "只改名称",
+			Enabled:  true,
+			Purposes: []string{channelinput.PurposeAlert},
+		}, existingSMTP)
+		if err != nil || kept.ConnectionChanged || kept.SMTP == nil || kept.SMTP.Host != "127.0.0.1" {
+			t.Fatalf("expected smtp metadata preserved on rename, got %+v err=%v", kept, err)
+		}
 		_, err = channelinput.ValidateUpdate(channelinput.UpdateChannelRequest{
 			Revision: 1,
-			Name:     "旧SMTP",
-			Enabled:  false,
-		}, channelinput.Existing{Kind: channelinput.KindSMTP, Revision: 1})
-		requireFieldError(t, err, "kind")
+			Name:     "换主机未重填密码",
+			Enabled:  true,
+			Purposes: []string{channelinput.PurposeAlert},
+			SMTPHost: "127.0.0.2",
+		}, existingSMTP)
+		requireFieldNames(t, err, "smtpPassword")
+		cleared, err := channelinput.ValidateUpdate(channelinput.UpdateChannelRequest{
+			Revision:          1,
+			Name:              "清认证",
+			Enabled:           true,
+			Purposes:          []string{channelinput.PurposeAlert},
+			ClearSMTPPassword: true,
+		}, existingSMTP)
+		if err != nil || !cleared.ClearSigningSecret || !cleared.ConnectionChanged || cleared.SMTP.Username != "" {
+			t.Fatalf("expected clear smtp auth, got %+v err=%v", cleared, err)
+		}
 	})
 
 	t.Run("enabling draft without saved url requires valid url without duplicate url error", func(t *testing.T) {
@@ -716,8 +799,16 @@ func TestAvailabilityAndErrorDistinction(t *testing.T) {
 		t.Fatalf("expected incomplete_config, got %+v", avail)
 	}
 
-	// Unsupported kind (smtp and unknown)
-	for _, kind := range []string{channelinput.KindSMTP, "unknown", ""} {
+	// SMTP is now supported when enabled and configured
+	smtpOK := channelinput.State{Kind: channelinput.KindSMTP, Enabled: true, Purposes: []string{channelinput.PurposeAlert}, HasURL: true}
+	if avail := channelinput.EvaluateTestable(smtpOK); !avail.Available {
+		t.Fatalf("expected smtp testable, got %+v", avail)
+	}
+	if avail := channelinput.EvaluateAvailability(smtpOK, channelinput.PurposeAlert); !avail.Available {
+		t.Fatalf("expected smtp available for alert, got %+v", avail)
+	}
+	// Unsupported kind (unknown and empty)
+	for _, kind := range []string{"unknown", ""} {
 		st := channelinput.State{Kind: kind, Enabled: true, Purposes: []string{channelinput.PurposeAlert}, HasURL: true}
 		if avail := channelinput.EvaluateTestable(st); avail.Available || avail.Code != channelinput.CodeKindUnsupported {
 			t.Fatalf("kind %q: expected kind_unsupported, got %+v", kind, avail)
@@ -887,7 +978,7 @@ func TestFlatJSONAndOpenAPIReflectSchemaG01(t *testing.T) {
 
 	for _, name := range []string{"CreateChannelRequest", "UpdateChannelRequest"} {
 		props := schemas[name].(map[string]any)["properties"].(map[string]any)
-		for _, secretField := range []string{"url", "signingSecret"} {
+		for _, secretField := range []string{"url", "signingSecret", "smtpPassword"} {
 			pm := props[secretField].(map[string]any)
 			if wo, _ := pm["writeOnly"].(bool); !wo {
 				t.Fatalf("schema %s.%s expected writeOnly=true, got %+v", name, secretField, pm)

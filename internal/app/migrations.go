@@ -260,6 +260,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 182, Name: "发布配置文件的可选应用归属", DDL: release.ReleaseApplicationSchema, PerEnvironment: true},
 		{Version: 183, Name: "环境接口规则显式标签", DDL: gateway.RuleTagsSchema, PerEnvironment: true},
 		{Version: 184, Name: "文件收集目录不限位置，根目录和一级目录也能登记", DDL: opscollect.DirectoryAnywhereSchema, PerEnvironment: false},
+		{Version: 185, Name: "平台通知渠道支持邮件（SMTP）方式", DDL: notification.SMTPSchema, PerEnvironment: false},
 	}
 }
 

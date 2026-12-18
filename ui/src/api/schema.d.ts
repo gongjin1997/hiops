@@ -472,13 +472,20 @@ export interface ChangePlanEnvelope {
 export interface Channel {
   enabled: boolean;
   hasSigningSecret: boolean;
+  hasSmtpPassword?: boolean;
   hasUrl: boolean;
   id: string;
-  kind: "webhook" | "wecom" | "dingtalk" | "feishu";
+  kind: "webhook" | "wecom" | "dingtalk" | "feishu" | "smtp";
   lastTest?: TestResult;
   name: string;
   purposes: string[];
   revision: number;
+  smtpFrom?: string;
+  smtpHost?: string;
+  smtpPort?: number;
+  smtpTlsMode?: "starttls" | "tls" | "none";
+  smtpTo?: string[];
+  smtpUsername?: string;
   updatedAt: string;
   urlHost: string;
 }
@@ -828,11 +835,19 @@ export interface ConnectionSpec {
 
 export interface CreateChannelRequest {
   enabled?: boolean;
-  kind: "webhook" | "wecom" | "dingtalk" | "feishu";
+  kind: "webhook" | "wecom" | "dingtalk" | "feishu" | "smtp";
   name: string;
   purposes?: string[];
   /** @writeOnly */
   signingSecret?: string;
+  smtpFrom?: string;
+  smtpHost?: string;
+  /** @writeOnly */
+  smtpPassword?: string;
+  smtpPort?: number;
+  smtpTlsMode?: "starttls" | "tls" | "none";
+  smtpTo?: string[];
+  smtpUsername?: string;
   /** @writeOnly */
   url?: string;
 }
@@ -2200,13 +2215,20 @@ export interface NotificationBindingRequest {
 export interface NotificationChannel {
   enabled: boolean;
   hasSigningSecret: boolean;
+  hasSmtpPassword?: boolean;
   hasUrl: boolean;
   id: string;
-  kind: "webhook" | "wecom" | "dingtalk" | "feishu";
+  kind: "webhook" | "wecom" | "dingtalk" | "feishu" | "smtp";
   lastTest?: NotificationTestResult;
   name: string;
   purposes: string[];
   revision: number;
+  smtpFrom?: string;
+  smtpHost?: string;
+  smtpPort?: number;
+  smtpTlsMode?: "starttls" | "tls" | "none";
+  smtpTo?: string[];
+  smtpUsername?: string;
   updatedAt: string;
   urlHost: string;
 }
@@ -2221,7 +2243,7 @@ export interface NotificationOption {
   available: boolean;
   enabled: boolean;
   id: string;
-  kind: "webhook" | "wecom" | "dingtalk" | "feishu";
+  kind: "webhook" | "wecom" | "dingtalk" | "feishu" | "smtp";
   name: string;
   testStatus: "untested" | "pending" | "succeeded" | "failed" | "unknown";
   unavailableCode: string;
@@ -3548,13 +3570,23 @@ export interface UnifiedRouterView {
 export interface UpdateChannelRequest {
   /** @writeOnly */
   clearSigningSecret?: boolean;
+  /** @writeOnly */
+  clearSmtpPassword?: boolean;
   enabled?: boolean;
-  kind?: "webhook" | "wecom" | "dingtalk" | "feishu";
+  kind?: "webhook" | "wecom" | "dingtalk" | "feishu" | "smtp";
   name: string;
   purposes?: string[];
   revision: number;
   /** @writeOnly */
   signingSecret?: string;
+  smtpFrom?: string;
+  smtpHost?: string;
+  /** @writeOnly */
+  smtpPassword?: string;
+  smtpPort?: number;
+  smtpTlsMode?: "starttls" | "tls" | "none";
+  smtpTo?: string[];
+  smtpUsername?: string;
   /** @writeOnly */
   url?: string;
 }

@@ -68,14 +68,14 @@ func TestNotificationRuntimeContractPostgres(t *testing.T) {
 		for _, doc := range []openapi.Document{offline, live} {
 			props := doc.Components.Schemas[name].(map[string]any)["properties"].(map[string]any)
 			enum, _ := json.Marshal(props["kind"].(map[string]any)["enum"])
-			if string(enum) != `["webhook","wecom","dingtalk","feishu"]` {
+			if string(enum) != `["webhook","wecom","dingtalk","feishu","smtp"]` {
 				t.Fatalf("kind contract %s=%s", name, enum)
 			}
 		}
 	}
 	for _, name := range []string{"CreateChannelRequest", "UpdateChannelRequest"} {
 		properties := live.Components.Schemas[name].(map[string]any)["properties"].(map[string]any)
-		for _, field := range []string{"url", "signingSecret"} {
+		for _, field := range []string{"url", "signingSecret", "smtpPassword"} {
 			if properties[field].(map[string]any)["writeOnly"] != true {
 				t.Fatalf("missing writeOnly for %s.%s", name, field)
 			}
@@ -83,7 +83,8 @@ func TestNotificationRuntimeContractPostgres(t *testing.T) {
 	}
 	for _, name := range []string{"Channel", "NotificationChannel", "TestResult", "NotificationOption", "NotificationBinding"} {
 		props := live.Components.Schemas[name].(map[string]any)["properties"].(map[string]any)
-		if props["url"] != nil || props["signingSecret"] != nil || name == "NotificationOption" && props["urlHost"] != nil {
+		if props["url"] != nil || props["signingSecret"] != nil || props["smtpPassword"] != nil ||
+			name == "NotificationOption" && (props["urlHost"] != nil || props["smtpHost"] != nil || props["smtpFrom"] != nil || props["smtpTo"] != nil || props["smtpUsername"] != nil || props["hasSmtpPassword"] != nil) {
 			t.Fatalf("sensitive %s projection", name)
 		}
 	}

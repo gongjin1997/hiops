@@ -182,7 +182,7 @@ it("任务过滤失效和未知候选，保留通用旧绑定并追加机器人"
   const valid = candidate("wecom");
   const excluded = [
     { enabled: false }, { available: false }, { enabled: 1 }, { available: "true" },
-    { kind: "smtp" }, { kind: "WECom" }, { kind: ["feishu"] }, { id: "" }, { id: " " }, { id: 1 },
+    { kind: "sms" }, { kind: "WECom" }, { kind: ["feishu"] }, { id: "" }, { id: " " }, { id: 1 },
     { name: " " }, { name: 1 }, { name: "https://hidden.invalid" },
   ].map((change, i) => ({ ...valid, id: "bad-" + i, name: "invalid-" + i, ...change }));
   const saved = { ...original, revision: 4, channelIds: [channel.id, valid.id] };

@@ -129,3 +129,11 @@ END $$;
 CREATE OR REPLACE TRIGGER notification_task AFTER INSERT ON flow_events
  FOR EACH ROW WHEN (NEW.step='' AND NEW.action IN ('succeeded','failed')) EXECUTE FUNCTION notification_run_finished();
 `
+
+// SMTPSchema is control-plane migration 185. It enables platform SMTP channels
+// alongside Webhook and group robots without altering earlier migration checksums.
+const SMTPSchema = `
+ALTER TABLE notification_channels DROP CONSTRAINT IF EXISTS notification_channels_kind_check;
+ALTER TABLE notification_channels ADD CONSTRAINT notification_channels_kind_check
+ CHECK(kind IN ('webhook','wecom','dingtalk','feishu','smtp') AND (kind<>'wecom' OR signing_enc IS NULL));
+`

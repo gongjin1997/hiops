@@ -454,8 +454,8 @@ func rotateNotificationChannels(ctx context.Context, db *sql.DB, schema string, 
 			return 0, err
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT id,url_enc,signing_enc FROM notification_channels
- WHERE (url_enc IS NOT NULL AND substring(url_enc FROM 1 FOR $1) IS DISTINCT FROM $2)
- OR (signing_enc IS NOT NULL AND substring(signing_enc FROM 1 FOR $1) IS DISTINCT FROM $2)
+ WHERE (url_enc IS NOT NULL AND octet_length(url_enc) > 0 AND substring(url_enc FROM 1 FOR $1) IS DISTINCT FROM $2)
+ OR (signing_enc IS NOT NULL AND octet_length(signing_enc) > 0 AND substring(signing_enc FROM 1 FOR $1) IS DISTINCT FROM $2)
  ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED`, len(hdr), hdr, batch)
 		if err != nil {
 			return 0, err
@@ -479,7 +479,7 @@ func rotateNotificationChannels(ctx context.Context, db *sql.DB, schema string, 
 		}
 		for _, it := range todo {
 			for prefix, sealed := range map[string]*[]byte{"notification-url:": &it.target, "notification-signing:": &it.signing} {
-				if *sealed == nil || kr.HasActiveHeader(*sealed) {
+				if len(*sealed) == 0 || kr.HasActiveHeader(*sealed) {
 					continue
 				}
 				owner := prefix + it.id
@@ -489,7 +489,14 @@ func rotateNotificationChannels(ctx context.Context, db *sql.DB, schema string, 
 				}
 				*sealed = kr.Seal(owner, plain)
 			}
-			if _, err = tx.ExecContext(ctx, `UPDATE notification_channels SET url_enc=$2,signing_enc=$3 WHERE id=$1`, it.id, it.target, it.signing); err != nil {
+			var targetArg, signingArg any
+			if len(it.target) > 0 {
+				targetArg = it.target
+			}
+			if len(it.signing) > 0 {
+				signingArg = it.signing
+			}
+			if _, err = tx.ExecContext(ctx, `UPDATE notification_channels SET url_enc=$2,signing_enc=$3 WHERE id=$1`, it.id, targetArg, signingArg); err != nil {
 				return 0, err
 			}
 		}
