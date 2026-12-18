@@ -9,12 +9,45 @@ import { envKeys } from "@/lib/env";
 import { msg } from "@/i18n";
 import { ArtifactRulesPage } from "../pages/ArtifactRulesPage";
 
-const PERMS = ["delivery.rule:read", "delivery.rule:write"];
+const ADMIN_PERMS = ["delivery.project:read", "delivery.rule:read", "delivery.rule:write"];
+const READ_PERMS = ["delivery.project:read"];
 const R = msg.delivery.rules;
 
+interface MountOptions {
+  onWrite?: (method: string, pathname: string, body: unknown) => Response | Promise<Response>;
+  perms?: string[];
+  role?: "admin" | "viewer";
+  rules?: Array<Record<string, unknown>>;
+}
+
 function mountRules(
-  onWrite?: (method: string, pathname: string, body: unknown) => Response | Promise<Response>,
+  arg?: MountOptions | MountOptions["onWrite"],
 ) {
+  const opts: MountOptions = typeof arg === "function" ? { onWrite: arg } : arg ?? {};
+  const { onWrite, perms = ADMIN_PERMS, role = "admin" } = opts;
+  const ruleItems = opts.rules ?? [
+    {
+      id: "r-builtin",
+      rulesetId: "rs-1",
+      name: "Base Image",
+      nameCn: "基础镜像",
+      storageRule: "{deploy_version}/backend/deployment/runtimes/",
+      registryRule: "{repo}/{orga}/{image_name}:{image_version}",
+      variables: [
+        { varname: "deploy_version", mapfield: "version", scope: "version", vendorTag: "keep-me" },
+        { varname: "image_name", mapfield: "pathname", splitrule: "/ :,1", scope: "package" },
+      ],
+    },
+    {
+      id: "r-custom",
+      rulesetId: "rs-1",
+      name: "custom-bundle",
+      nameCn: "",
+      storageRule: "{deploy_version}/custom/{service_name}/",
+      registryRule: "",
+      variables: [],
+    },
+  ];
   vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
     const url = new URL(input, "http://localhost");
     const method = (init?.method ?? "GET").toUpperCase();
@@ -28,38 +61,14 @@ function mountRules(
       });
     }
     if (url.pathname.endsWith("/artifact-rules")) {
-      return Response.json({
-        items: [
-          {
-            id: "r-builtin",
-            rulesetId: "rs-1",
-            name: "Base Image",
-            nameCn: "基础镜像",
-            storageRule: "{deploy_version}/backend/deployment/runtimes/",
-            registryRule: "{repo}/{orga}/{image_name}:{image_version}",
-            variables: [
-              { varname: "deploy_version", mapfield: "version", scope: "version", vendorTag: "keep-me" },
-              { varname: "image_name", mapfield: "pathname", splitrule: "/ :,1", scope: "package" },
-            ],
-          },
-          {
-            id: "r-custom",
-            rulesetId: "rs-1",
-            name: "custom-bundle",
-            nameCn: "",
-            storageRule: "{deploy_version}/custom/{service_name}/",
-            registryRule: "",
-            variables: [],
-          },
-        ],
-      });
+      return Response.json({ items: ruleItems });
     }
     return Response.json({ items: [] });
   }));
 
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  client.setQueryData(envKeys.list, [{ id: "main", appId: "app-main", name: "默认环境", class: "development", role: "admin" }]);
-  client.setQueryData(authKeys.navigation("main"), { environmentId: "main", items: [], permissions: PERMS });
+  client.setQueryData(envKeys.list, [{ id: "main", appId: "app-main", name: "默认环境", class: "development", role }]);
+  client.setQueryData(authKeys.navigation("main"), { environmentId: "main", items: [], permissions: perms });
   const router = createMemoryRouter([{ path: "/console/env/:env/delivery/artifact-rules", element: <ArtifactRulesPage /> }], {
     initialEntries: ["/console/env/main/delivery/artifact-rules"],
   });
@@ -81,14 +90,19 @@ afterEach(() => {
 });
 
 describe("制品规则列表展示与结构化变量编辑", () => {
-  it("内置规则仅展示中文名、参数列展示真实 varname，编辑抽屉以结构化控件无损回显且不出现 JSON 文本框", async () => {
+  it("内置规则与内置变量列均以中文展示且保留原值提示，编辑抽屉以结构化控件无损回显且不出现 JSON 文本框", async () => {
     const { container } = mountRules();
 
     expect(await screen.findByText("基础镜像")).toBeTruthy();
     const builtinCell = screen.getByText("基础镜像");
     expect(builtinCell.getAttribute("title")).toBe("基础镜像（Base Image）");
     expect(container.textContent).not.toContain("Base Image");
-    expect(screen.getByText("deploy_version、image_name")).toBeTruthy();
+
+    // 内置变量列表列展示中文标签，不直接露出 deploy_version / image_name，悬停 title 保留原值对照
+    const varsCell = screen.getByText("部署版本、镜像名称");
+    expect(varsCell.getAttribute("title")).toBe("部署版本（deploy_version）、镜像名称（image_name）");
+    expect(varsCell.textContent).not.toContain("deploy_version");
+    expect(varsCell.textContent).not.toContain("image_name");
 
     expect(screen.getByText("custom-bundle")).toBeTruthy();
     expect(screen.getByText("{deploy_version}/backend/deployment/runtimes/")).toBeTruthy();
@@ -387,5 +401,103 @@ describe("制品规则列表展示与结构化变量编辑", () => {
       expect(dialog.getByRole("alert").textContent).toContain("变量列表格式错误");
     });
     await waitFor(() => expect(document.activeElement).toBe(addButton));
+  });
+
+  it("双角色（admin 与只读 read）参数替换列均仅展示中文标签、自定义变量可由提示与编辑器按原值核对且不影响缺失判断（W14）", async () => {
+    const rules = [
+      {
+        id: "r-all-builtin",
+        rulesetId: "rs-1",
+        name: "Container Image",
+        nameCn: "镜像",
+        storageRule: "{deploy_version}/images/{service_name}/",
+        registryRule: "{repo}/{orga}/{image_name}:{image_version}",
+        variables: [
+          { varname: "deploy_version", mapfield: "version", scope: "version" },
+          { varname: "orga", mapfield: "imageOrga", scope: "project" },
+          { varname: "repo", mapfield: "imageRepo", scope: "project" },
+          { varname: "image_name", mapfield: "pathname", splitrule: "/ :,1", scope: "package" },
+          { varname: "image_version", mapfield: "pathname", splitrule: ":,1", scope: "package" },
+          { varname: "service_name", mapfield: "path", splitrule: "/,0", scope: "package" },
+        ],
+      },
+      {
+        id: "r-mixed-custom",
+        rulesetId: "rs-1",
+        name: "tenant-pkg",
+        nameCn: "租户制品包",
+        storageRule: "{deploy_version}/pkg/{tenant_code}/",
+        registryRule: "",
+        variables: [
+          { varname: "deploy_version", mapfield: "version", scope: "version" },
+          { varname: "tenant_code", mapfield: "tenant", scope: "project" },
+        ],
+      },
+      {
+        id: "r-only-custom",
+        rulesetId: "rs-1",
+        name: "multi-custom",
+        nameCn: "多自定义变量规则",
+        storageRule: "static/pkg/",
+        registryRule: "",
+        variables: [
+          { varname: "custom_alpha", mapfield: "alpha" },
+          { varname: "custom_beta", mapfield: "beta" },
+        ],
+      },
+      {
+        id: "r-missing-var",
+        rulesetId: "rs-1",
+        name: "missing-var",
+        nameCn: "缺变量规则",
+        storageRule: "/releases/${deploy_version}/${missing_token}/",
+        registryRule: "",
+        variables: [{ varname: "deploy_version", mapfield: "version", scope: "version" }],
+      },
+    ];
+
+    for (const roleCfg of [
+      { role: "viewer" as const, perms: READ_PERMS, writable: false },
+      { role: "admin" as const, perms: ADMIN_PERMS, writable: true },
+    ]) {
+      mountRules({ role: roleCfg.role, perms: roleCfg.perms, rules });
+      expect(await screen.findByText("镜像")).toBeTruthy();
+
+      // 1. 全部内置变量：只读列仅显示准确中文，不含英文/下划线编码，悬停 title 保留原值对照
+      const builtinVars = screen.getByText("部署版本、镜像组织、镜像仓库、镜像名称、镜像版本、服务名称");
+      expect(builtinVars.getAttribute("title")).toBe(
+        "部署版本（deploy_version）、镜像组织（orga）、镜像仓库（repo）、镜像名称（image_name）、镜像版本（image_version）、服务名称（service_name）",
+      );
+      for (const raw of ["deploy_version", "orga", "repo", "image_name", "image_version", "service_name"]) {
+        expect(builtinVars.textContent).not.toContain(raw);
+      }
+
+      // 2. 内置 + 自定义变量：列内中文摘要，悬停 title 保留自定义原值 tenant_code
+      const mixedVars = screen.getByText("部署版本、另 1 项自定义");
+      expect(mixedVars.getAttribute("title")).toBe("部署版本（deploy_version）、自定义变量（tenant_code）");
+      expect(mixedVars.textContent).not.toContain("tenant_code");
+
+      // 3. 纯自定义多变量：列内中文计数，悬停 title 保留全部原值
+      const customOnlyVars = screen.getByText("自定义变量（2 项）");
+      expect(customOnlyVars.getAttribute("title")).toBe("自定义变量（custom_alpha）、自定义变量（custom_beta）");
+
+      // 4. 未声明变量仍触发警告态（缺失判断仍按原变量名比对，不受中文显示影响）
+      const missingRow = screen.getByText("缺变量规则").closest("tr");
+      expect(missingRow?.textContent).toContain(R.unresolved);
+
+      // 5. 角色边界：read 无编辑/新建按钮；admin 打开编辑器可按原值核对自定义变量 tenant_code
+      if (!roleCfg.writable) {
+        expect(screen.queryByRole("button", { name: R.newRule })).toBeNull();
+        expect(screen.queryByRole("button", { name: msg.common.edit })).toBeNull();
+      } else {
+        const mixedRow = screen.getByText("租户制品包").closest("tr")!;
+        fireEvent.click(within(mixedRow).getByRole("button", { name: msg.common.edit }));
+        const dialog = within(await screen.findByRole("dialog"));
+        expect(dialog.getByDisplayValue("tenant_code")).toBeTruthy();
+        expect(dialog.getByDisplayValue("tenant")).toBeTruthy();
+      }
+
+      cleanup();
+    }
   });
 });

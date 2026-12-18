@@ -49,6 +49,42 @@ const R = msg.delivery.rules;
 const BASE_SCOPE_OPTIONS = Object.entries(R.varScopes).map(([value, label]) => ({ value, label }));
 const BASE_SCOPE_VALUES = new Set(Object.keys(R.varScopes));
 
+/** 将规则变量列表转为列表只读列的中文摘要与悬停原值对照，避免在列表列直接露出内部变量编码。 */
+function formatRuleVariableCell(declared: string[]): { text: string; title?: string } {
+  if (declared.length === 0) return { text: "" };
+  const known: string[] = [];
+  const knownSeen = new Set<string>();
+  const custom: string[] = [];
+  const tips: string[] = [];
+  for (const name of declared) {
+    const label = Object.prototype.hasOwnProperty.call(R.varLabels, name) ? R.varLabels[name] : "";
+    if (label) {
+      if (!knownSeen.has(label)) {
+        knownSeen.add(label);
+        known.push(label);
+      }
+      tips.push(msg.common.withNote(label, name));
+    } else {
+      custom.push(name);
+      tips.push(msg.common.withNote(R.varCustom, name));
+    }
+  }
+  const parts = [...known];
+  if (custom.length > 0) {
+    parts.push(
+      parts.length > 0
+        ? R.varCustomCount(custom.length)
+        : custom.length > 1
+          ? R.varCustomOnlyCount(custom.length)
+          : R.varCustom,
+    );
+  }
+  return {
+    text: parts.join(msg.common.listSep),
+    title: tips.join(msg.common.listSep),
+  };
+}
+
 interface RuleFormValues {
   name: string;
   nameCn: string;
@@ -317,10 +353,10 @@ export function ArtifactRulesPage() {
       render: (_, r) => {
         const declared = parseVariableNames(r.variables);
         const missing = unresolvedRuleVariables(r.storageRule, r.registryRule, declared);
-        const names = declared.join(msg.common.listSep);
+        const formatted = formatRuleVariableCell(declared);
         return (
-          <span title={names || undefined}>
-            {missing.length > 0 ? <StatusDot tone="warning">{R.unresolved}</StatusDot> : names || msg.common.empty}
+          <span title={formatted.title}>
+            {missing.length > 0 ? <StatusDot tone="warning">{R.unresolved}</StatusDot> : formatted.text || msg.common.empty}
           </span>
         );
       },
