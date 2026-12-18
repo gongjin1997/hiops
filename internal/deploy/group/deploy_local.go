@@ -963,14 +963,19 @@ func acquireTemplateTargetLocksTx(ctx context.Context, tx *sql.Tx, app string, p
 		})
 	}
 	// Auto-reap any stale template locks whose deploy_stacks job has already reached terminal state
-	// (e.g. completed asynchronously or updated directly in legacy paths).
-	_, _ = tx.ExecContext(ctx, `DELETE FROM exec_target_locks l
+	// (e.g. completed asynchronously or updated directly in legacy paths). Kernel template runs
+	// also hold locks with owner_kind "template"; their run_id is an exec_runs row and the kernel
+	// releases them itself, so they are never reaped here (P-03).
+	if _, err := tx.ExecContext(ctx, `DELETE FROM exec_target_locks l
  WHERE l.env_id=$1 AND l.service_name=$2 AND l.owner_kind=$3
+   AND NOT EXISTS (SELECT 1 FROM exec_runs er WHERE er.id=l.run_id)
    AND NOT EXISTS (
      SELECT 1 FROM deploy_stacks d
      WHERE d.family=$4 AND d.id=l.run_id
        AND lower(coalesce(d.payload->>'status','')) IN ('create','running','dispatching','unconfirmed')
-   )`, app, svcName, execution.KindTemplate, contract.ModelJobFamily)
+   )`, app, svcName, execution.KindTemplate, contract.ModelJobFamily); err != nil {
+		return err
+	}
 
 	if err := execution.AcquireTargetLocksTx(ctx, tx, jobID, execution.KindTemplate, keys); err != nil {
 		if errors.Is(err, execution.ErrTargetLocked) {
