@@ -11,6 +11,7 @@ import T from "./text.json";
 import s from "./nodes.module.css";
 import { labelOf } from "@/lib/status";
 import { CopyText, DataTable, FilterSelect, FormDrawer, Hint, LOADED, Mono, SearchInput, type Column } from "@/foundation";
+import { MAX_RELEASE_NODES } from "../nodeLimit";
 
 type Props = {
   rows: Option[]; artifact: Artifact; application: string; target: string; initial: string[];
@@ -40,7 +41,7 @@ export function NodePicker({ rows, artifact, application, target, initial, cance
   const ids = pageRows.map(r => r.id);
   const all = !!ids.length && ids.every(id => selected.has(id));
   const change = (next?: Set<string>) => {
-    if (!next || next.size > 100) { setError(T.limit); return; }
+    if (!next || next.size > MAX_RELEASE_NODES) { setError(T.limit); return; }
     setError("");
     setSelected(next);
   };
@@ -63,9 +64,9 @@ export function NodePicker({ rows, artifact, application, target, initial, cance
   ];
   return <FormDrawer open title={T.choose + " · " + application + " · " + target} size={720} onClose={cancel}
     submitText={msg.common.ok} error={error} onSubmit={() => {
-      if (selected.size < 1 || selected.size > 100 || [...selected].some(id => !rows.some(n => n.id === id))) { setError(T.limit); return; }
+      if (selected.size < 1 || selected.size > MAX_RELEASE_NODES || [...selected].some(id => !rows.some(n => n.id === id))) { setError(T.limit); return; }
       confirm([...selected]);
-    }} extraFooter={<span className={picker.footCount}>{T.selected} {selected.size} / 100 {T.unit}</span>}>
+    }} extraFooter={<span className={picker.footCount}>{T.selected} {selected.size} / {MAX_RELEASE_NODES} {T.unit}</span>}>
     <div className={picker.drawerBody}>
       <Flex gap={8} wrap align="center" justify="space-between">
         <Flex gap={8} wrap align="center">

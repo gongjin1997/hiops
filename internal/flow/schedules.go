@@ -13,6 +13,7 @@ import (
 	"hiops/internal/store"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -217,7 +218,7 @@ func normalizeSchedule(in *scheduleInput) (ScheduleCalendar, error) {
 			return ScheduleCalendar{}, httpx.ChangeBad("绑定需要部署步骤和至少一个覆盖值")
 		}
 		if len(v.NodeIDs) > release.MaxReleaseNodes {
-			return ScheduleCalendar{}, httpx.ChangeBad("每个步骤最多绑定 100 个节点")
+			return ScheduleCalendar{}, httpx.ChangeBad("每个步骤最多绑定 " + strconv.Itoa(release.MaxReleaseNodes) + " 个节点")
 		}
 		sort.Strings(v.NodeIDs)
 	}

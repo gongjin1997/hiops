@@ -30,6 +30,7 @@ import T from "../nodeSelection/text.json";
 import { useRecords } from "../records/read";
 import { ConfirmProvider, CopyText, DataTable, ForbiddenState, FormDrawer, Mono, NameLink, Notice, Panel, RowActions, SearchInput, Status, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 import rs from "../release.module.css";
+import { MAX_RELEASE_NODES } from "../nodeLimit";
 
 const R = msg.release.releases;
 
@@ -433,7 +434,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
               />
             </Form.Item></Col>
           </Row>
-          <Form.Item name="nodeIds" label={R.nodes} rules={[{ required: true, type: "array", min: 1, max: 100, message: T.limit }]}
+          <Form.Item name="nodeIds" label={R.nodes} rules={[{ required: true, type: "array", min: 1, max: MAX_RELEASE_NODES, message: T.limit }]}
             extra={<>
               <Button type="link" disabled={!canPick || submitRelease.isPending} onClick={() => setChooser(true)}>{T.choose}</Button>
               <Button type="link" disabled={!pickedTarget || !pickedApplication || submitRelease.isPending || nodes.isFetching}
@@ -442,7 +443,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
             </>}>
             <Select
               mode="multiple"
-              maxCount={100}
+              maxCount={MAX_RELEASE_NODES}
               disabled={!canPick || submitRelease.isPending}
               showSearch
               optionFilterProp="label"

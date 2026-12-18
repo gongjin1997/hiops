@@ -14,12 +14,12 @@ const input: ScheduleInput = { name: "周检", templateId: template.id, revision
 const record: ScheduleRecord = { ...input, id: "plan", projectId: "env", templateName: template.name, state: "active",
   ownerId: "owner", createdAt: "", updatedAt: "", bindings: { first: { nodeIds: ["n1", "n2"] } } };
 it("按原步骤键覆盖，其他字段及另一个步骤继承。仅在模板中保留格式和并发", () => {
-  const nodes = ids(100);
+  const nodes = ids(1000);
   const result = effective(template, { first: { nodeIds: nodes, artifactId: "new" }, second: { configVersionId: "cfg-2" } });
   expect(result.map(r => r.release)).toEqual([{ ...release, nodeIds: nodes, artifactId: "new" }, { ...release, configVersionId: "cfg-2" }]);
   expect(effective(template, {}).map(r => r.release)).toEqual([release, release]);
 });
-it.each([{ nodeIds: [] }, { nodeIds: ids(101) }, { nodeIds: ["n1", "n1"] }, { artifactId: " " }, { configVersionId: "" },
+it.each([{ nodeIds: [] }, { nodeIds: ids(1001) }, { nodeIds: ["n1", "n1"] }, { artifactId: " " }, { configVersionId: "" },
   { packageFormat: "executable" }, { maxConcurrentDownloads: 3 }, { params: {} }, {}])("拒绝空值、重复、超限和未声明覆盖 %#", bad => {
   expect(() => effective(template, { first: bad as Binding })).toThrow();
 });

@@ -8,6 +8,7 @@ import { applicationOf, eligible, sameOwner, type Ownership } from "./ownership"
 import { readInstallation, stableNodes, type Installation, type Option } from "../nodeSelection/installation";
 import T from "../nodeSelection/text.json";
 import L from "./messages.json";
+import { MAX_RELEASE_NODES } from "../nodeLimit";
 
 type Format = "executable" | "elasticsearch-tar";
 export type Artifact = { createdBy?: string; createdAt?: string; packageFormat?: Format; id: string; name: string; filename: string; version: string; size: number; sha256: string };
@@ -109,7 +110,7 @@ export function useCatalog(s: Access, open: boolean, application?: string, targe
 
 export async function verifyRelease(s: Access, body: ReleaseInput, file: Revision | undefined, selected: Artifact | undefined, signal: AbortSignal, previous?: Option[]) {
   if (!s.create || !file || !selected || selected.id !== body.artifactId || !eligible(file, body.application, body.environment) ||
-    !body.nodeIds.length || body.nodeIds.length > 100 || new Set(body.nodeIds).size !== body.nodeIds.length) throw new Error(L.invalid);
+    !body.nodeIds.length || body.nodeIds.length > MAX_RELEASE_NODES || new Set(body.nodeIds).size !== body.nodeIds.length) throw new Error(L.invalid);
   const [options, versions, targets, currentFiles] = await Promise.all([
     artifacts(s, signal), history(s, file, signal), nodes(s, body.environment, signal, body.application), configs(s, signal),
   ]);

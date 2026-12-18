@@ -60,12 +60,12 @@ it("only requests the selected application and target, excluding unavailable and
   expect(read).toHaveBeenCalledWith("/environments/env/nodes", expect.objectContaining({ query: { environment: "east", application } }));
   expect(result.map(x => x.id)).toEqual(["n1"]);
 });
-it("bulk selection is atomic at 100 and 101", () => {
-  const eligible = Array.from({ length: 100 }, (_, i) => "n" + i);
+it("bulk selection is atomic at 1000 and 1001", () => {
+  const eligible = Array.from({ length: 1000 }, (_, i) => "n" + i);
   const first = toggleSelection(new Set<string>(), eligible, true)!;
-  expect(first.size).toBe(100);
-  expect(toggleSelection(first, ["n1", "n100"], true)).toBeUndefined();
-  expect(first.size).toBe(100);
+  expect(first.size).toBe(1000);
+  expect(toggleSelection(first, ["n1", "n1000"], true)).toBeUndefined();
+  expect(first.size).toBe(1000);
   expect(toggleSelection(first, eligible, false)?.size).toBe(0);
 });
 it.each([19, 20, 21, 100, 101])("view boundary %i", count => {

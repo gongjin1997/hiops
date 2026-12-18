@@ -44,8 +44,8 @@ it("does not send a file id as a revision id", async () => {
   await verifyRelease(s, payload, file, artifact, signal);
   await expect(verifyRelease(s, { ...payload, configVersionId: file.id }, file, artifact, signal)).rejects.toThrow();
 });
-it("refuses repeated nodes and more than 100 nodes", async () => {
-  for (const nodeIds of [[], ["host", "host"], Array.from({ length: 101 }, (_, i) => String(i))])
+it("refuses repeated nodes and more than 1000 nodes", async () => {
+  for (const nodeIds of [[], ["host", "host"], Array.from({ length: 1001 }, (_, i) => String(i))])
     await expect(verifyRelease(s, { ...payload, nodeIds }, file, artifact, signal)).rejects.toThrow();
 });
 it("only lists active matching nodes", async () => {

@@ -139,7 +139,7 @@ CREATE TABLE IF NOT EXISTS relay_release_installations (
 `
 
 const (
-	MaxReleaseNodes    = 100
+	MaxReleaseNodes    = 1000
 	maxReleasePayload  = 10 << 30 // 10 GiB configurable ceiling for streamed unified artifacts (问题 28)
 	maxReleaseConfig   = 1 << 20
 	maxReleaseAttempts = 3
@@ -154,7 +154,7 @@ type ReleaseInput struct {
 	Environment            string   `json:"environment" label:"目标部署环境" required:"true" minLength:"1" maxLength:"80"`
 	ArtifactID             string   `json:"artifactId" label:"制品编号" required:"true" minLength:"1" maxLength:"128"`
 	ConfigVersionID        string   `json:"configVersionId" label:"配置版本编号" required:"true" minLength:"1" maxLength:"128"`
-	NodeIDs                []string `json:"nodeIds" label:"目标节点编号列表" required:"true" desc:"选择 1 至 100 个属于当前环境的执行节点"`
+	NodeIDs                []string `json:"nodeIds" label:"目标节点编号列表" required:"true" desc:"选择 1 至 1000 个属于当前环境的执行节点"`
 	MaxConcurrentDownloads int      `json:"maxConcurrentDownloads,omitempty" label:"最大并发下载数" minimum:"0" desc:"0 表示不限制并发下载数"`
 	MaxConcurrentInstalls  int      `json:"maxConcurrentInstalls,omitempty" label:"最大并发安装数" minimum:"0" desc:"0 表示不限制并发安装数"`
 	ConfirmEnvironment     string   `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"向生产环境发起发布时须填写当前环境名称进行二次确认"`

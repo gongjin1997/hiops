@@ -1,5 +1,6 @@
 import type { NodeOpt } from "../api";
 import T from "./text.json";
+import { MAX_RELEASE_NODES } from "../nodeLimit";
 
 type Known = {
   state: "known"; application: string; releaseId: string; taskId: string; operation: string;
@@ -52,5 +53,5 @@ export function toggleSelection(ids: Set<string>, page: string[], add: boolean) 
     if (add) next.add(id);
     else next.delete(id);
   }
-  return next.size <= 100 ? next : undefined;
+  return next.size <= MAX_RELEASE_NODES ? next : undefined;
 }
