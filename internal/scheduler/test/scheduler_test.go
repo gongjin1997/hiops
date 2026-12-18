@@ -494,3 +494,123 @@ func TestEnvPollerPrunesOlderDoneRows(t *testing.T) {
 		t.Fatalf("expected only latest 1 done poll row kept after 5 runs, got %d", doneCount)
 	}
 }
+
+func TestIdleWorkersWakeOnNewWorkNotice(t *testing.T) {
+	dsn := testkit.PostgresDSN(t)
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := db.Exec(scheduler.Schema); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	handled := make(chan time.Time, 4)
+	r := scheduler.NewRunner(db, "notify-runner")
+	if err := r.Register(scheduler.Registration{
+		Kind: scheduler.Kind{Name: "sample.notify", PollInterval: 20 * time.Millisecond, Lease: 5 * time.Second, Workers: 1},
+		Handle: func(context.Context, *scheduler.Task) error {
+			handled <- time.Now()
+			return nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r.EnableNotify(dsn)
+	done := make(chan struct{})
+	go func() { r.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var listening int
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity WHERE query LIKE 'LISTEN%' || $1 || '%'`, scheduler.NotifyChannel).Scan(&listening); err != nil {
+			t.Fatal(err)
+		}
+		if listening > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("listener never connected")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	// Idle long enough that the worker's wait has grown well past 500ms.
+	time.Sleep(2 * time.Second)
+
+	start := time.Now()
+	if _, created, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{Kind: "sample.notify"}); err != nil || !created {
+		t.Fatalf("enqueue: created=%v err=%v", created, err)
+	}
+	select {
+	case at := <-handled:
+		if lag := at.Sub(start); lag > 500*time.Millisecond {
+			t.Fatalf("idle worker took %v to pick up notified work", lag)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("notified task was never handled")
+	}
+
+	// A queued task made due early is announced with Notify.
+	time.Sleep(2 * time.Second)
+	if _, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{Kind: "sample.notify", RunAfter: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	start = time.Now()
+	if _, err := db.ExecContext(ctx, `UPDATE scheduler_tasks SET run_after=clock_timestamp() WHERE kind='sample.notify' AND state='queued'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := scheduler.Notify(ctx, db, "sample.notify"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case at := <-handled:
+		if lag := at.Sub(start); lag > 500*time.Millisecond {
+			t.Fatalf("idle worker took %v to pick up work after Notify", lag)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("task made due early was never handled")
+	}
+}
+
+func TestDedupedEnqueueStillReportsExisting(t *testing.T) {
+	db := setupSchedulerDB(t)
+	ctx := t.Context()
+	in := scheduler.EnqueueInput{Kind: "sample.dedupe", DedupeKey: "k"}
+	id, created, err := scheduler.Enqueue(ctx, db, in)
+	if err != nil || !created || id == 0 {
+		t.Fatalf("first enqueue: id=%d created=%v err=%v", id, created, err)
+	}
+	id, created, err = scheduler.Enqueue(ctx, db, in)
+	if err != nil || created || id != 0 {
+		t.Fatalf("duplicate enqueue: id=%d created=%v err=%v", id, created, err)
+	}
+}
+
+func TestNextIdleWaitBacksOffOnlyWithNotices(t *testing.T) {
+	poll := 500 * time.Millisecond
+	if got := scheduler.NextIdleWait(poll, poll, false); got != poll {
+		t.Fatalf("without notices wait should stay at poll, got %v", got)
+	}
+	wait := poll
+	for range 3 {
+		wait = scheduler.NextIdleWait(wait, poll, true)
+	}
+	if wait != 4*time.Second {
+		t.Fatalf("expected 4s after three idle rounds, got %v", wait)
+	}
+	for range 5 {
+		wait = scheduler.NextIdleWait(wait, poll, true)
+	}
+	if wait != scheduler.IdleWaitCap {
+		t.Fatalf("expected wait capped at %v, got %v", scheduler.IdleWaitCap, wait)
+	}
+	slow := 15 * time.Minute
+	if got := scheduler.NextIdleWait(slow, slow, true); got != slow {
+		t.Fatalf("kinds slower than the cap keep their interval, got %v", got)
+	}
+}

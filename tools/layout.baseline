@@ -72,7 +72,7 @@ forwarder examples/scheduler 1
 forwarder internal/agent 1
 forwarder internal/agent/enroll 2
 forwarder internal/agentproto 8
-forwarder internal/app 2
+forwarder internal/app 1
 forwarder internal/audit 2
 forwarder internal/cmdb 1
 forwarder internal/cmdb/catalog 2

@@ -143,6 +143,23 @@ func encodePayload(v any) ([]byte, error) {
 	}
 }
 
+// NotifyChannel is the PostgreSQL LISTEN/NOTIFY channel that announces newly
+// queued work; the payload is the task kind.
+const NotifyChannel = "hiops_scheduler"
+
+// notifyInserted closes Enqueue's INSERT CTE: a notice goes out on commit only
+// when a row was actually inserted, so runners can wait longer while idle.
+const notifyInserted = `)
+, n AS (SELECT pg_notify('` + NotifyChannel + `', $1::text) FROM ins)
+SELECT ins.id FROM ins CROSS JOIN n`
+
+// Notify tells listening runners that kind has work due now. Use it after an
+// UPDATE that makes an existing queued task due early; Enqueue notifies by itself.
+func Notify(ctx context.Context, db Execer, kind string) error {
+	_, err := db.ExecContext(ctx, `SELECT pg_notify($1, $2)`, NotifyChannel, strings.TrimSpace(kind))
+	return err
+}
+
 // Enqueue inserts a task into scheduler_tasks. When DedupeKey is non-empty and
 // an active task (queued, running, or reconcile) with the same (kind, env, dedupe_key)
 // already exists, Enqueue returns (0, false, nil) without inserting a duplicate.
@@ -174,12 +191,12 @@ func Enqueue(ctx context.Context, db QueryRowExecer, in EnqueueInput) (int64, bo
 
 	var id int64
 	if dedupeArg != nil {
-		err = db.QueryRowContext(ctx, `INSERT INTO scheduler_tasks
+		err = db.QueryRowContext(ctx, `WITH ins AS (INSERT INTO scheduler_tasks
  (kind, env, dedupe_key, payload, state, run_after, max_attempts)
 VALUES ($1, $2, $3, $4::jsonb, 'queued', COALESCE($5, clock_timestamp()), $6)
 ON CONFLICT (kind, env, dedupe_key) WHERE dedupe_key IS NOT NULL AND state IN ('queued', 'running', 'reconcile')
 DO NOTHING
-RETURNING id`, kind, env, dedupeArg, string(payload), runAfterArg, maxAttempts).Scan(&id)
+RETURNING id`+notifyInserted, kind, env, dedupeArg, string(payload), runAfterArg, maxAttempts).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return 0, false, nil
 		}
@@ -188,10 +205,10 @@ RETURNING id`, kind, env, dedupeArg, string(payload), runAfterArg, maxAttempts).
 		}
 		return id, true, nil
 	}
-	err = db.QueryRowContext(ctx, `INSERT INTO scheduler_tasks
+	err = db.QueryRowContext(ctx, `WITH ins AS (INSERT INTO scheduler_tasks
  (kind, env, payload, state, run_after, max_attempts)
 VALUES ($1, $2, $3::jsonb, 'queued', COALESCE($4, clock_timestamp()), $5)
-RETURNING id`, kind, env, string(payload), runAfterArg, maxAttempts).Scan(&id)
+RETURNING id`+notifyInserted, kind, env, string(payload), runAfterArg, maxAttempts).Scan(&id)
 	if err != nil {
 		return 0, false, err
 	}

@@ -12,8 +12,16 @@ import (
 	"runtime/debug"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/lib/pq"
 )
+
+// IdleWaitCap bounds how long an idle worker waits between claims while the
+// runner hears new-work notices. Tasks retried with a delay or left by a crashed
+// worker are picked up within this bound.
+const IdleWaitCap = 5 * time.Second
 
 // Registration binds one background task kind to its optional producer and
 // required task handler.
@@ -30,7 +38,15 @@ type Runner struct {
 
 	mu   sync.RWMutex
 	regs map[string]Registration
+
+	notifyDSN  string
+	listenerUp atomic.Bool
 }
+
+// EnableNotify makes Run listen for new-work notices on dsn's database. While
+// the listener is connected, idle workers back off up to IdleWaitCap instead of
+// querying every PollInterval, and wake as soon as work is queued.
+func (r *Runner) EnableNotify(dsn string) { r.notifyDSN = dsn }
 
 // NewRunner creates a unified scheduler runner bound to db and worker owner ID.
 func NewRunner(db *sql.DB, owner string) *Runner {
@@ -97,10 +113,17 @@ func (r *Runner) Run(ctx context.Context) {
 	}
 	r.mu.RUnlock()
 
+	wakes := make(map[string]chan struct{}, len(regs))
+	for _, reg := range regs {
+		wakes[reg.Kind.Name] = make(chan struct{}, max(1, reg.Kind.Workers))
+	}
 	var wg sync.WaitGroup
+	if r.notifyDSN != "" {
+		wg.Go(func() { r.runListener(ctx, wakes) })
+	}
 	for _, reg := range regs {
 		reg := reg
-		wake := make(chan struct{}, max(1, reg.Kind.Workers))
+		wake := wakes[reg.Kind.Name]
 		if reg.Produce != nil {
 			wg.Go(func() { r.runProducer(ctx, reg, wake) })
 		}
@@ -125,12 +148,10 @@ func (r *Runner) runProducer(ctx context.Context, reg Registration, wake chan st
 			}
 			return
 		}
-		for i := 0; i < cap(wake); i++ {
-			select {
-			case wake <- struct{}{}:
-			default:
-				return
-			}
+		if !r.listenerUp.Load() {
+			// Without notices the producer cannot tell whether it queued
+			// anything, so it wakes the workers to look.
+			fill(wake)
 		}
 	}
 	runOnce()
@@ -147,7 +168,9 @@ func (r *Runner) runProducer(ctx context.Context, reg Registration, wake chan st
 }
 
 func (r *Runner) runConsumer(ctx context.Context, reg Registration, workerID string, wake <-chan struct{}) {
-	timer := time.NewTimer(reg.Kind.PollInterval)
+	poll := reg.Kind.PollInterval
+	wait := poll
+	timer := time.NewTimer(poll)
 	defer timer.Stop()
 	// Drain immediately at startup before waiting for the first tick.
 	for ctx.Err() == nil {
@@ -156,7 +179,11 @@ func (r *Runner) runConsumer(ctx context.Context, reg Registration, workerID str
 			log.Printf("scheduler worker %s: %v", reg.Kind.Name, err)
 		}
 		if worked && err == nil {
+			wait = poll
 			continue
+		}
+		if err != nil {
+			wait = poll
 		}
 		if !timer.Stop() {
 			select {
@@ -164,12 +191,80 @@ func (r *Runner) runConsumer(ctx context.Context, reg Registration, workerID str
 			default:
 			}
 		}
-		timer.Reset(reg.Kind.PollInterval)
+		timer.Reset(wait)
 		select {
 		case <-ctx.Done():
 			return
 		case <-wake:
+			wait = poll
 		case <-timer.C:
+			wait = NextIdleWait(wait, poll, r.listenerUp.Load())
+		}
+	}
+}
+
+// NextIdleWait doubles an idle worker's wait up to IdleWaitCap, but only while
+// new-work notices are being heard; otherwise workers keep polling at poll.
+func NextIdleWait(wait, poll time.Duration, notified bool) time.Duration {
+	if !notified {
+		return poll
+	}
+	return min(max(wait, poll)*2, max(poll, IdleWaitCap))
+}
+
+func fill(wake chan struct{}) {
+	for i := 0; i < cap(wake); i++ {
+		select {
+		case wake <- struct{}{}:
+		default:
+			return
+		}
+	}
+}
+
+func (r *Runner) runListener(ctx context.Context, wakes map[string]chan struct{}) {
+	wakeAll := func() {
+		for _, w := range wakes {
+			fill(w)
+		}
+	}
+	l := pq.NewListener(r.notifyDSN, time.Second, 30*time.Second, func(ev pq.ListenerEventType, err error) {
+		switch ev {
+		case pq.ListenerEventConnected, pq.ListenerEventReconnected:
+			r.listenerUp.Store(true)
+			// Notices sent while disconnected are lost, so look now.
+			wakeAll()
+		case pq.ListenerEventDisconnected, pq.ListenerEventConnectionAttemptFailed:
+			r.listenerUp.Store(false)
+			if err != nil && ctx.Err() == nil {
+				log.Printf("scheduler listener: %v", err)
+			}
+		}
+	})
+	defer func() {
+		r.listenerUp.Store(false)
+		_ = l.Close()
+	}()
+	if err := l.Listen(NotifyChannel); err != nil {
+		log.Printf("scheduler listener: %v", err)
+		return
+	}
+	ping := time.NewTicker(90 * time.Second)
+	defer ping.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case n := <-l.Notify:
+			if n == nil {
+				wakeAll()
+				continue
+			}
+			if w, ok := wakes[n.Extra]; ok {
+				fill(w)
+			}
+		case <-ping.C:
+			go func() { _ = l.Ping() }()
 		}
 	}
 }
