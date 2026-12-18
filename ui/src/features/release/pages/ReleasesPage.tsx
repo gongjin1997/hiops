@@ -137,6 +137,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
     return result;
   }, {
     form,
+    fieldMap: { packageFormat: "artifactId" },
     errorToast: false,
     invalidate: [releaseKeys.releases(env)],
     success: R.created,
