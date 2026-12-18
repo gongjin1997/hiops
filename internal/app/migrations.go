@@ -274,6 +274,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 185, Name: "平台通知渠道支持邮件（SMTP）方式", DDL: notification.SMTPSchema, PerEnvironment: false},
 		{Version: 186, Name: "定时批量部署暂停时记下原因", DDL: wire.SchedulePauseReasonSchema, PerEnvironment: true},
 		{Version: 187, Name: "迁移可无损确定的旧 fileOps 与 userOps 模板步骤为 5.15 具体步骤", DDL: hostaction.LegacyAggregateStepsSchema, PerEnvironment: true},
+		{Version: 188, Name: "清理没有产品或主机的推断存量台账", DDL: site.InferredCleanupSchema, PerEnvironment: false},
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"hiops/internal/store"
@@ -345,77 +346,135 @@ func (s *Service) GetRunningSpecs(ctx context.Context, envID, product string) ([
 	return out, nil
 }
 
+// ErrBootstrapNeedsProduct reports a bootstrap request without a product.
+var ErrBootstrapNeedsProduct = errors.New("请先选择产品版本再推断存量")
+
+// BootstrapResult counts what one inference pass wrote and left out.
+type BootstrapResult struct {
+	Inserted int `json:"inserted"`
+	// Skipped counts services of this product whose history names no host.
+	Skipped int `json:"skipped"`
+}
+
 // BootstrapInferredInventory scans historical succeeded delivery_service_logs and deploy_stacks
 // in envID and creates live ledger entries marked source_status='inferred' for human confirmation (方案 6.14).
-func (s *Service) BootstrapInferredInventory(ctx context.Context, envID, actorID, actorName, actorType string) (int, error) {
+// Only services of product are inferred, each on the hosts its deploy stack ran on, with the
+// product version the historical project names, so a confirmed entry can feed later plans.
+func (s *Service) BootstrapInferredInventory(ctx context.Context, envID, product, actorID, actorName, actorType string) (BootstrapResult, error) {
+	product = strings.TrimSpace(product)
+	if product == "" {
+		return BootstrapResult{}, ErrBootstrapNeedsProduct
+	}
 	if s.OpenEnvDB == nil {
-		return 0, errors.New("未配置环境数据库打开器")
+		return BootstrapResult{}, errors.New("未配置环境数据库打开器")
+	}
+	if s.VersionService == nil {
+		return BootstrapResult{}, errors.New("未配置产品版本服务")
+	}
+	refs, err := s.VersionService.EnvironmentProductServices(ctx, envID, product)
+	if err != nil {
+		return BootstrapResult{}, err
+	}
+	// service -> version text -> version id, newest version first.
+	known := map[string]map[string]string{}
+	for _, r := range refs {
+		if known[r.ServiceName] == nil {
+			known[r.ServiceName] = map[string]string{}
+		}
+		if _, ok := known[r.ServiceName][r.Version]; !ok {
+			known[r.ServiceName][r.Version] = r.VersionID
+		}
 	}
 	envDB, _, err := s.OpenEnvDB(ctx, envID)
 	if err != nil {
-		return 0, err
+		return BootstrapResult{}, err
 	}
 	type inferredRow struct {
-		svcName, version, tplRef, jobID, host string
+		svcName, version, versionID, tplRef, jobID string
+		hosts                                      []string
 	}
 	var inferred []inferredRow
+	seen := map[string]bool{}
 
-	// 1. Scan succeeded delivery_service_logs joined with delivery_projects.
-	rows, qerr := envDB.QueryContext(ctx, `SELECT l.service_name, coalesce(p.version,'1.0.0'), coalesce(l.template_name,''), coalesce(l.callback_parameter::jsonb->>'jobId','')
+	// 1. The newest succeeded run of each service of this product.
+	rows, err := envDB.QueryContext(ctx, `SELECT l.service_name, coalesce(p.version,''), coalesce(l.template_name,''), coalesce(l.callback_parameter::jsonb->>'jobId','')
 FROM delivery_service_logs l
 LEFT JOIN delivery_projects p ON p.id=l.project_id
 WHERE lower(coalesce(l.status,'')) IN ('success','sucess')
-ORDER BY l.id DESC LIMIT 200`)
-	if qerr == nil {
-		for rows.Next() {
-			var svc, ver, tpl, jobID string
-			if rows.Scan(&svc, &ver, &tpl, &jobID) == nil && svc != "" {
-				inferred = append(inferred, inferredRow{svcName: svc, version: ver, tplRef: tpl, jobID: jobID, host: "inferred-host"})
-			}
+ORDER BY coalesce(l.end_time, l.last_updated_time, l.created_time) DESC NULLS LAST, l.id DESC LIMIT 2000`)
+	if err != nil {
+		return BootstrapResult{}, err
+	}
+	for rows.Next() {
+		var svc, ver, tpl, jobID string
+		if err := rows.Scan(&svc, &ver, &tpl, &jobID); err != nil {
+			rows.Close()
+			return BootstrapResult{}, err
 		}
-		_ = rows.Err()
-		rows.Close()
+		svc, ver = strings.TrimSpace(svc), strings.TrimSpace(ver)
+		if svc == "" || seen[svc] || known[svc] == nil {
+			continue
+		}
+		seen[svc] = true
+		inferred = append(inferred, inferredRow{svcName: svc, version: ver, versionID: known[svc][ver], tplRef: tpl, jobID: jobID})
+	}
+	if err := rows.Close(); err != nil {
+		return BootstrapResult{}, err
+	}
+	if err := rows.Err(); err != nil {
+		return BootstrapResult{}, err
 	}
 
-	// 2. Enrich target hosts from deploy_stacks if jobID matches.
+	// 2. Target hosts come from the deploy stack the run reported.
+	var out BootstrapResult
 	for i := range inferred {
 		if inferred[i].jobID == "" {
 			continue
 		}
 		var rawHosts []byte
-		if envDB.QueryRowContext(ctx, `SELECT coalesce(payload->'targetHosts','[]'::jsonb) FROM deploy_stacks WHERE id=$1 LIMIT 1`, inferred[i].jobID).Scan(&rawHosts) == nil {
-			var hs []string
-			if json.Unmarshal(rawHosts, &hs) == nil && len(hs) > 0 {
-				inferred[i].host = hs[0]
+		err := envDB.QueryRowContext(ctx, `SELECT coalesce(payload->'targetHosts','[]'::jsonb) FROM deploy_stacks WHERE id=$1 LIMIT 1`, inferred[i].jobID).Scan(&rawHosts)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return BootstrapResult{}, err
+		}
+		var hs []string
+		_ = json.Unmarshal(rawHosts, &hs)
+		for _, h := range hs {
+			if h = strings.TrimSpace(h); h != "" && !slices.Contains(inferred[i].hosts, h) {
+				inferred[i].hosts = append(inferred[i].hosts, h)
 			}
 		}
 	}
 
-	inserted := 0
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, err
+		return BootstrapResult{}, err
 	}
 	defer tx.Rollback()
 	for _, r := range inferred {
-		res, err := tx.ExecContext(ctx, `INSERT INTO delivery_live_inventory(
- env_id, service_name, target_key, target_kind, version, template_ref, last_execution_id, source_status, updated_at
-) VALUES($1,$2,$3,'host',$4,$5,$6,$7,now())
-ON CONFLICT(env_id, service_name, target_key) DO NOTHING`,
-			envID, r.svcName, r.host, r.version, r.tplRef, r.jobID, LedgerSourceInferred,
-		)
-		if err != nil {
-			return 0, err
+		if len(r.hosts) == 0 {
+			out.Skipped++
+			continue
 		}
-		if n, _ := res.RowsAffected(); n > 0 {
-			inserted++
+		for _, host := range r.hosts {
+			res, err := tx.ExecContext(ctx, `INSERT INTO delivery_live_inventory(
+ env_id, service_name, target_key, target_kind, product, version, version_id, template_ref, last_execution_id, source_status, updated_at
+) VALUES($1,$2,$3,'host',$4,$5,$6,$7,$8,$9,now())
+ON CONFLICT(env_id, service_name, target_key) DO NOTHING`,
+				envID, r.svcName, host, product, r.version, r.versionID, r.tplRef, r.jobID, LedgerSourceInferred,
+			)
+			if err != nil {
+				return BootstrapResult{}, err
+			}
+			if n, _ := res.RowsAffected(); n > 0 {
+				out.Inserted++
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, err
+		return BootstrapResult{}, err
 	}
-	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "site.inventory.bootstrap_inferred", envID, map[string]any{"inserted": inserted})
-	return inserted, nil
+	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "site.inventory.bootstrap_inferred", envID, map[string]any{"product": product, "inserted": out.Inserted, "skipped": out.Skipped})
+	return out, nil
 }
 
 // ConfirmInferredEntry transitions an 'inferred' live inventory row to 'reconciled' with human attribution.

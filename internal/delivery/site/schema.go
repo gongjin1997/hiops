@@ -149,3 +149,12 @@ ALTER TABLE delivery_product_versions
 ALTER TABLE delivery_version_services
   ADD COLUMN IF NOT EXISTS connection_name text NOT NULL DEFAULT '';
 `
+
+// InferredCleanupSchema defines Migration v188: drop unconfirmed inferred
+// inventory rows written before inference knew the product and the host
+// (they carried no product or the placeholder host "inferred-host", so no
+// page or plan could use them). Running the inference again rebuilds them.
+const InferredCleanupSchema = `
+DELETE FROM delivery_live_inventory
+ WHERE source_status='inferred' AND (product='' OR target_key='inferred-host');
+`

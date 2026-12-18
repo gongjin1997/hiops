@@ -90,3 +90,33 @@ func (s *Service) readVersions(ctx context.Context, reader versionReader, ids ..
 	}
 	return result, nil
 }
+
+// ProductServiceVersion names one service of a product version visible in an
+// environment.
+type ProductServiceVersion struct {
+	VersionID   string
+	Version     string
+	ServiceName string
+}
+
+// EnvironmentProductServices lists the services of every ready version of
+// product that envID can use, newest version first.
+func (s *Service) EnvironmentProductServices(ctx context.Context, envID, product string) ([]ProductServiceVersion, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT v.id, v.version, s.service_name
+FROM (SELECT id, version, created_at FROM delivery_product_versions WHERE `+environmentVersionFilter+` AND product=$2) v
+JOIN delivery_version_services s ON s.version_id=v.id
+ORDER BY v.created_at DESC, v.id DESC, s.service_name`, envID, strings.TrimSpace(product))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ProductServiceVersion
+	for rows.Next() {
+		var r ProductServiceVersion
+		if err := rows.Scan(&r.VersionID, &r.Version, &r.ServiceName); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
