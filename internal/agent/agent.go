@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"math/rand/v2"
 	"os"
 	"strings"
 	"syscall"
@@ -73,7 +74,9 @@ func Run(ctx context.Context, opts Options) error {
 			return err
 		}
 	}
-	cleanup := time.NewTimer(0)
+	// Start at a random point within one poll interval, so nodes that restart together
+	// (for example after a platform upgrade) do not all reach the server at the same moment.
+	cleanup := time.NewTimer(time.Duration(rand.Float64() * float64(a.Opts.PollInterval)))
 	defer cleanup.Stop()
 	failures := 0
 	var receiptPending bool
@@ -155,19 +158,25 @@ func Run(ctx context.Context, opts Options) error {
 				}
 			}
 		}
-		delay := a.Opts.PollInterval
-		if failures > 0 {
-			shift := failures
-			if shift > 4 {
-				shift = 4
-			}
-			delay *= time.Duration(1 << shift)
-			if delay > 30*time.Second {
-				delay = 30 * time.Second
-			}
-		}
+		delay := PollDelay(a.Opts.PollInterval, failures, rand.Float64())
 		cleanup.Reset(delay)
 	}
+}
+
+// PollDelay is how long the node waits before its next poll: the poll interval, doubled
+// for each consecutive failure up to 16 times and capped at 30 seconds, then spread by up
+// to 20 percent either way using rnd in [0, 1). The spread keeps many nodes from polling
+// in lockstep.
+func PollDelay(interval time.Duration, failures int, rnd float64) time.Duration {
+	delay := interval
+	if failures > 0 {
+		shift := min(failures, 4)
+		delay *= time.Duration(1 << shift)
+		if delay > 30*time.Second {
+			delay = 30 * time.Second
+		}
+	}
+	return time.Duration(float64(delay) * (0.8 + 0.4*rnd))
 }
 
 func newAgent(opts Options) (*agent, error) {
