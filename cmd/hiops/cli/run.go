@@ -96,6 +96,9 @@ func writeVersionInfo(w io.Writer) error {
 	return err
 }
 
+// StartupTimeout bounds schema migration and server initialisation at start.
+var StartupTimeout = 30 * time.Minute
+
 func Run(args []string, stdout io.Writer) error {
 	if len(args) > 0 && isHelpArg(args[0]) {
 		return writeRootHelp(stdout)
@@ -206,7 +209,9 @@ func Run(args []string, stdout io.Writer) error {
 
 	log.Print(cfg.Summary(sec))
 
-	startCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	// Startup applies schema migrations and backfills before serving, so its
+	// deadline has to fit a large database rather than a quick connect.
+	startCtx, cancel := context.WithTimeout(ctx, StartupTimeout)
 	defer cancel()
 	if mode == "migrate" {
 		if upgradeFromPrevious {
