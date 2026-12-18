@@ -193,7 +193,7 @@ export function VersionPrecheck({ env, projectId, versionId, label, blocked, can
       <ReasonModal
         open={!!waiveItem}
         title={waiveItem ? D.precheck.waiveTitle(waiveItem.checkName) : ""}
-        placeholder={D.detail.reason}
+        optional
         submitText={D.precheck.waive}
         submitting={busy}
         onClose={() => { if (!busy) setRequested(null); }}

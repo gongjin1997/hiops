@@ -307,7 +307,7 @@ export function FormModal({ open, title, onClose, onSubmit, submitting, submitTe
  * 没填够时在输入框下面直接说明。成功后由调用方的动作关掉对话框（onSuccess 里把打开状态清掉）。
  */
 export function ReasonModal({
-  open, title, label, placeholder, submitText, danger, min = 2, submitting, onClose, onSubmit, children,
+  open, title, label, placeholder, submitText, danger, min = 2, optional, submitting, onClose, onSubmit, children,
 }: {
   open: boolean;
   title: ReactNode;
@@ -316,6 +316,8 @@ export function ReasonModal({
   submitText?: ReactNode;
   danger?: boolean;
   min?: number;
+  /** 理由可以不填（服务端会记默认理由），空着也能提交 */
+  optional?: boolean;
   submitting?: boolean;
   onClose: () => void;
   onSubmit: (reason: string) => unknown;
@@ -329,7 +331,7 @@ export function ReasonModal({
   const submit = () =>
     void form
       .validateFields()
-      .then((v) => onSubmit(v.reason.trim()))
+      .then((v) => onSubmit((v.reason ?? "").trim()))
       .catch(() => undefined);
   return (
     <FormModal open={open} title={title} submitText={submitText ?? msg.common.ok} submitting={submitting} danger={danger} onClose={onClose} onSubmit={submit}>
@@ -342,15 +344,15 @@ export function ReasonModal({
             {
               validator: (_, v: string | undefined) => {
                 const n = (v ?? "").trim().length;
-                if (n === 0) return Promise.reject(new Error(msg.common.reasonRequired));
+                if (n === 0) return optional ? Promise.resolve() : Promise.reject(new Error(msg.common.reasonRequired));
                 if (n < min) return Promise.reject(new Error(msg.common.reasonMin(min)));
                 return Promise.resolve();
               },
             },
           ]}
-          required
+          required={!optional}
         >
-          <Input.TextArea rows={3} placeholder={placeholder ?? msg.common.reasonPlaceholder} showCount maxLength={500} autoFocus />
+          <Input.TextArea rows={3} placeholder={placeholder ?? (optional ? msg.common.reasonOptionalPlaceholder : msg.common.reasonPlaceholder)} showCount maxLength={500} autoFocus />
         </Form.Item>
       </Form>
     </FormModal>

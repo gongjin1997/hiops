@@ -558,9 +558,9 @@ func recomputePrecheckRun(run *PrecheckRun) {
 
 // WaivePrecheckItem waives one failed precheck item with mandatory rationale and recomputes the gate.
 func (s *Service) WaivePrecheckItem(ctx context.Context, envID, runID, itemID, reason, actorID, actorName, actorType string) (PrecheckRun, error) {
-	reason = strings.TrimSpace(reason)
-	if reason == "" {
-		return PrecheckRun{}, httpx.Rejection("豁免预检项必须填写理由（reason）")
+	// The reason is optional, like every other waive: an empty one is recorded as the default.
+	if reason = strings.TrimSpace(reason); reason == "" {
+		reason = "操作员豁免"
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {

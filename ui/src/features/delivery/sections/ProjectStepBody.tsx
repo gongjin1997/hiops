@@ -670,7 +670,7 @@ function DeployRunStep({ env, project, canExec, requestedItem, checking }: Pick<
                       : D.detail.waiveTitle(reasonModal.item.serviceName)
             : ""
         }
-        placeholder={D.detail.reason}
+        optional
         submitText={reasonModal ? D.detail.actions[reasonModal.action] : msg.common.ok}
         danger={reasonModal?.action === "abandon-item"}
         submitting={act.isPending}

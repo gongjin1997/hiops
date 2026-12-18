@@ -160,6 +160,7 @@ export function ProjectsPage() {
         open={abandonTarget !== null}
         title={abandonTarget ? L.abandonTitle(abandonTarget.name) : ""}
         label={L.abandonReason}
+        optional
         submitText={L.abandon}
         danger
         submitting={abandon.isPending}

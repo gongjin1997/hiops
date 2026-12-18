@@ -237,7 +237,7 @@ describe("预检的独立状态和豁免", () => {
     expect(screen.queryByRole("button", { name: /豁免|执行检查|重新检查|生成计划|重新规划/ })).toBeNull();
   });
 
-  it("只允许当前检查记录的三类失败项豁免，理由必填，重读对应版本和详情", async () => {
+  it("只允许当前检查记录的三类失败项豁免，理由选填，重读对应版本和详情", async () => {
     const failures = [
       failure("port_check"), failure("certificate_expiry"), failure("connectivity_db"),
       failure("node_online"), failure("port_check", { id: "blocked", details: { waivable: false } }),
@@ -254,8 +254,7 @@ describe("预检的独立状态和豁免", () => {
     fireEvent.click(b.getAllByRole("button", { name: "豁免" })[0]);
     const dialog = within(await screen.findByRole("dialog"));
     expect(dialog.getByText(/目标版本 1\.1/)).toBeTruthy();
-    fireEvent.click(dialog.getByRole("button", { name: "豁免" }));
-    await dialog.findByText("请填写理由");
+    expect(dialog.getByPlaceholderText("可以不填；填了会记进审计日志")).toBeTruthy();
     expect(calls("POST")).toEqual([]);
     fireEvent.change(dialog.getByRole("textbox"), { target: { value: "  已人工核对端口  " } });
     fireEvent.click(dialog.getByRole("button", { name: "豁免" }));

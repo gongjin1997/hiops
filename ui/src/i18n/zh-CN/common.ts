@@ -105,6 +105,7 @@ export const common = {
   reasonPlaceholder: "写清楚为什么这样做，会记进审计日志",
   reasonRequired: "请填写理由",
   reasonMin: (n: number) => `理由至少 ${n} 个字`,
+  reasonOptionalPlaceholder: "可以不填；填了会记进审计日志",
   fieldRequired: (field: string) => `请填写${field}`,
   refreshEvery: (seconds: number) => `每 ${seconds} 秒刷新`,
   total: (n: string) => `共 ${n} 条`,

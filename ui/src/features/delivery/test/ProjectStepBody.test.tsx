@@ -217,7 +217,7 @@ describe("交付工程计划项", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("手工下线要求理由，确认后重读详情，清除旧提示并保留其他服务的警告", async () => {
+  it("手工下线的理由选填，确认后重读详情，清除旧提示并保留其他服务的警告", async () => {
     const data = project([manual], { status: "running", warnings: [missing] });
     const refreshed = { ...data, status: "pending_acceptance", planItems: [removed] };
     vi.mocked(fetch).mockResolvedValueOnce(Response.json(refreshed)).mockResolvedValueOnce(Response.json(refreshed));
@@ -231,8 +231,7 @@ describe("交付工程计划项", () => {
     fireEvent.click(screen.getByRole("button", { name: "确认已下线" }));
     const dialog = within(await screen.findByRole("dialog"));
     expect(dialog.getByText(/确认 web（node-manual）/)).toBeTruthy();
-    fireEvent.click(dialog.getByRole("button", { name: "确认已下线" }));
-    expect(await dialog.findByText("请填写理由")).toBeTruthy();
+    expect(dialog.getByPlaceholderText("可以不填；填了会记进审计日志")).toBeTruthy();
     expect(fetch).not.toHaveBeenCalled();
     fireEvent.change(dialog.getByRole("textbox"), { target: { value: " 已核实服务停止 " } });
     fireEvent.click(dialog.getByRole("button", { name: "确认已下线" }));

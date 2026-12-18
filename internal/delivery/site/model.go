@@ -107,7 +107,7 @@ type RunPrecheckRequest struct {
 
 // WaivePrecheckRequest records a rationale for waiving a single failed precheck item.
 type WaivePrecheckRequest struct {
-	Reason string `json:"reason" label:"豁免理由" required:"true" minLength:"1" maxLength:"500"`
+	Reason string `json:"reason,omitempty" label:"豁免理由" desc:"选填，不填记为“操作员豁免”" maxLength:"500"`
 }
 
 // BootstrapInferredRequest triggers best-effort live inventory bootstrapping from historical runs.

@@ -264,14 +264,15 @@ func TestPrecheckGateWaiverAndLiveInventoryDriftDetectionPostgres(t *testing.T) 
 	waivedPort := false
 	for _, it := range portConflictRun.Items {
 		if it.Status == site.PrecheckFailed && it.Category == "port_check" {
-			badWaive := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks/"+portConflictRun.ID+"/items/"+it.ID+"/waive", map[string]any{"reason": ""}, nil)
-			_ = badWaive.Body.Close()
-			if badWaive.StatusCode == http.StatusOK {
-				t.Fatal("expected waive without rationale to be rejected")
-			}
+			// A waive without a reason is accepted and recorded with the default reason.
 			var updated site.PrecheckRun
 			h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks/"+portConflictRun.ID+"/items/"+it.ID+"/waive",
-				map[string]any{"reason": "测试环境共享端口豁免"}, http.StatusOK, &updated)
+				map[string]any{"reason": ""}, http.StatusOK, &updated)
+			for _, w := range updated.Items {
+				if w.ID == it.ID && (w.Status != site.PrecheckWaived || w.WaiveReason != "操作员豁免") {
+					t.Fatalf("waive without a reason was not recorded with the default: %+v", w)
+				}
+			}
 			portConflictRun = updated
 			waivedPort = true
 		}

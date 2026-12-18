@@ -3888,7 +3888,7 @@ export interface VersionVersionFile {
 }
 
 export interface WaivePrecheckRequest {
-  reason: string;
+  reason?: string;
 }
 
 export interface WorkflowActionRequest {
