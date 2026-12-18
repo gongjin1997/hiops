@@ -742,3 +742,391 @@ func TestB22RealAgentNetworkDisconnectReconcileAndSameRunRecoverPostgres(t *test
 		t.Fatalf("expected exactly 2 executions of net-a (1 partitioned + 1 recovered retry), got %d", runs)
 	}
 }
+
+type dispatchPauseExecutor struct {
+	execution.StepExecutor
+	mu      sync.Mutex
+	armed   bool
+	onAfter func(res execution.DispatchResult, err error)
+	release <-chan struct{}
+}
+
+func (d *dispatchPauseExecutor) Arm(onAfter func(execution.DispatchResult, error), release <-chan struct{}) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.armed = true
+	d.onAfter = onAfter
+	d.release = release
+}
+
+func (d *dispatchPauseExecutor) Dispatch(ctx context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {
+	res, err := d.StepExecutor.Dispatch(ctx, req)
+	d.mu.Lock()
+	armed := d.armed
+	onAfter := d.onAfter
+	release := d.release
+	if armed {
+		d.armed = false
+		d.onAfter = nil
+		d.release = nil
+	}
+	d.mu.Unlock()
+	if armed {
+		if onAfter != nil {
+			onAfter(res, err)
+		}
+		if release != nil {
+			<-release
+		}
+	}
+	return res, err
+}
+
+// TestB20CancelDuringDispatchRealDeliveryAgentPostgres verifies the real delivery stop chain
+// (StopExecution -> CancelRun -> AdvanceRun -> dispatchKernelHostScript/cancelKernelBasicTarget/queryKernelBasicTarget)
+// with a real hiops-agent when StopExecution lands mid-dispatch before external_ref is persisted:
+//  1. Late external_ref: StopExecution marks target unconfirmed (not cancelled), retains exec_target_locks,
+//     and blocks retry with HTTP 409; once Phase 3 commits external_ref and sends late Cancel, the real Agent
+//     kills the running sleep process group, ReconcileTarget transitions target/run to cancelled and releases
+//     the lock, and RetryFailed (HTTP 202) reuses the original run to finish deployment.
+//  2. Late completion: when the real Agent already finished the script before Phase 3 returns external_ref,
+//     StopExecution keeps unconfirmed + lock until ReconcileTarget observes the true succeeded receipt,
+//     updates delivery_live_inventory (B08), and releases the lock.
+func TestB20CancelDuringDispatchRealDeliveryAgentPostgres(t *testing.T) {
+	ctx := context.Background()
+	h := sampleproduct.NewClusterHarness(t, 1)
+	nodeName := h.Agents[0].Name
+	execSvc := h.Server.ExecutionService()
+
+	realScript, ok := execSvc.Registry.Get("script")
+	if !ok {
+		t.Fatal("real script StepExecutor not registered")
+	}
+	pausedScript := &dispatchPauseExecutor{StepExecutor: realScript}
+	execSvc.Registry.MustRegister(pausedScript)
+	t.Cleanup(func() { execSvc.Registry.MustRegister(realScript) })
+
+	envTarget, err := h.Server.OpenEnvironment(ctx, h.EnvID)
+	if err != nil {
+		t.Fatalf("open env db: %v", err)
+	}
+
+	lockCount := func(runID string) int {
+		var n int
+		if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM exec_target_locks WHERE run_id=$1`, runID).Scan(&n); err != nil {
+			t.Fatalf("count locks: %v", err)
+		}
+		return n
+	}
+	scriptTargetState := func(runID string) (status, ref, errMsg string) {
+		if err := h.DB.QueryRowContext(ctx, `SELECT t.status, t.external_ref, t.error_message
+ FROM exec_targets t JOIN exec_steps s ON s.id=t.step_id
+ WHERE t.run_id=$1 AND s.executor_type='script' LIMIT 1`, runID).Scan(&status, &ref, &errMsg); err != nil {
+			t.Fatalf("query script target: %v", err)
+		}
+		return
+	}
+	advanceUntilArtifactDone := func(runID string) {
+		t.Helper()
+		deadline := time.Now().Add(15 * time.Second)
+		for time.Now().Before(deadline) {
+			r, gerr := execSvc.GetRun(ctx, h.EnvID, runID)
+			if gerr != nil {
+				t.Fatalf("GetRun: %v", gerr)
+			}
+			artDone := true
+			for _, st := range r.Steps {
+				if st.ExecutorType != "script" && !execution.IsSuccessLikeStatus(st.Status) {
+					artDone = false
+					break
+				}
+			}
+			if artDone {
+				return
+			}
+			if _, aerr := execSvc.AdvanceRun(ctx, runID); aerr != nil {
+				t.Fatalf("AdvanceRun (artifact): %v", aerr)
+			}
+			time.Sleep(150 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for artifact staging before script dispatch on run %s", runID)
+	}
+
+	tmpDir := t.TempDir()
+	art := "b20-mid-art\n"
+
+	// ---- Case A: Real delivery StopExecution mid-dispatch of sleep 120 -> late external_ref -> real Agent killed -> Reconcile -> Retry ----
+	pidFileA := filepath.Join(tmpDir, "mid-sleep.pid")
+	okFlagA := filepath.Join(tmpDir, "mid-sleep.ok")
+	sleepOrOkScript := fmt.Sprintf("#!/bin/sh\nset -eu\nif [ -f %q ]; then\n  echo \"retry-ok\"\n  exit 0\nfi\nsleep 120 &\nCHILD=$!\necho \"$CHILD\" > %q\nwait \"$CHILD\"\n", okFlagA, pidFileA)
+
+	relA := writeManifestFixture(t, h.KitRoot, "b20-mid/case-a-1.0.0", map[string]any{
+		"formatVersion": 2,
+		"product":       "b20-mid-sleep",
+		"name":          "B20 下发中停止实测",
+		"version":       "1.0.0",
+		"artifactory": []map[string]any{
+			{"id": "a1", "type": "package", "name": "app.conf", "service_name": "mid-sleep-svc", "version": "1.0.0", "path": "/app.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
+		},
+		"services": []map[string]any{
+			{"name": "mid-sleep-svc", "app": "b20-mid-sleep", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 180},
+		},
+		"scripts": []map[string]any{
+			{"name": "b20-mid-sleep-inst", "service": "mid-sleep-svc", "action": "install", "type": "shell", "path": "/sleep.sh", "sha256": sha256Hex(sleepOrOkScript)},
+		},
+	}, map[string]string{"/app.conf": art, "/sleep.sh": sleepOrOkScript})
+	var vA version.ProductVersion
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relA}, http.StatusCreated, &vA)
+	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
+		"product":   "b20-mid-sleep",
+		"versionId": vA.ID,
+		"bindings":  []map[string]any{{"serviceName": "mid-sleep-svc", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1}},
+	}, http.StatusOK, nil)
+
+	var pA workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
+		"name": "B20 下发中停止", "product": "b20-mid-sleep", "scenario": "deploy", "targetVersionId": vA.ID,
+	}, http.StatusCreated, &pA)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pA.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": vA.ID}, http.StatusCreated, nil)
+	var startedA workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pA.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &startedA)
+	runA := startedA.ExecutionRunID
+
+	advanceUntilArtifactDone(runA)
+
+	extRefChA := make(chan string, 1)
+	releaseA := make(chan struct{})
+	var closeAOnce sync.Once
+	closeA := func() { closeAOnce.Do(func() { close(releaseA) }) }
+	t.Cleanup(closeA)
+	pausedScript.Arm(func(res execution.DispatchResult, derr error) {
+		if derr != nil {
+			extRefChA <- "ERR:" + derr.Error()
+			return
+		}
+		extRefChA <- res.ExternalRef
+	}, releaseA)
+
+	advDoneA := make(chan error, 1)
+	go func() {
+		_, aerr := execSvc.AdvanceRun(ctx, runA)
+		advDoneA <- aerr
+	}()
+
+	var extRefA string
+	select {
+	case extRefA = <-extRefChA:
+	case <-time.After(15 * time.Second):
+		t.Fatal("Case A: timed out waiting for real script Dispatch to commit node target")
+	}
+	if !strings.HasPrefix(extRefA, "basic:") {
+		t.Fatalf("Case A: expected basic externalRef, got %q", extRefA)
+	}
+	pidA := waitFileInt(t, pidFileA, 15*time.Second)
+	if !processAlive(pidA) {
+		t.Fatalf("Case A: expected real agent child sleep PID %d alive before stop", pidA)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(pidA, syscall.SIGKILL) })
+
+	// Issue real delivery StopExecution while Phase 2 has NOT returned external_ref to Phase 3!
+	stopStartA := time.Now()
+	var stoppedA workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pA.ID+"/actions/stop", map[string]any{"reason": "下发中停止实测"}, http.StatusOK, &stoppedA)
+
+	stA, refA, msgA := scriptTargetState(runA)
+	if stA != execution.StatusUnconfirmed || refA != "" {
+		t.Fatalf("Case A: mid-dispatch StopExecution must mark target unconfirmed with empty ref (not cancelled), got status=%q ref=%q msg=%q", stA, refA, msgA)
+	}
+	if lockCount(runA) != 1 {
+		t.Fatalf("Case A: exec_target_locks must remain held mid-dispatch, got %d", lockCount(runA))
+	}
+	findPlanItem := func(items []workflow.PlanItem, svc string) *workflow.PlanItem {
+		for i := range items {
+			if items[i].ServiceName == svc {
+				return &items[i]
+			}
+		}
+		return nil
+	}
+	if gotItem := findPlanItem(stoppedA.PlanItems, "mid-sleep-svc"); gotItem == nil || gotItem.ExecutionStatus != execution.StatusUnconfirmed {
+		t.Fatalf("Case A: expected delivery plan item unconfirmed mid-dispatch, got %+v", gotItem)
+	}
+	// Retry MUST be blocked with 409 while unconfirmed!
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pA.ID+"/actions/retry", map[string]any{}, http.StatusConflict, nil)
+
+	// Unblock Phase 3 -> late external_ref persisted, lock kept, and real cancelKernelBasicTarget invoked!
+	closeA()
+	if aerr := <-advDoneA; aerr != nil {
+		t.Fatalf("Case A: AdvanceRun failed: %v", aerr)
+	}
+	stA, refA, _ = scriptTargetState(runA)
+	if stA != execution.StatusUnconfirmed || refA != extRefA {
+		t.Fatalf("Case A: after Phase 3 expected unconfirmed with externalRef=%q, got status=%q ref=%q", extRefA, stA, refA)
+	}
+	if lockCount(runA) != 1 {
+		t.Fatalf("Case A: lock must stay held awaiting node stop confirmation, got %d", lockCount(runA))
+	}
+	partsA := strings.SplitN(extRefA, ":", 3)
+	var cancelReqAt *time.Time
+	if err := envTarget.DB.QueryRowContext(ctx, `SELECT cancel_requested_at FROM ops_basic_targets WHERE id=$1`, partsA[2]).Scan(&cancelReqAt); err != nil {
+		t.Fatalf("Case A: query ops_basic_targets cancel_requested_at: %v", err)
+	}
+	if cancelReqAt == nil {
+		t.Fatal("Case A: late Cancel did not set ops_basic_targets.cancel_requested_at")
+	}
+
+	// Wait <= 10s for real hiops-agent to terminate sleep 120 and report canceled receipt.
+	deadlineA := stopStartA.Add(12 * time.Second)
+	for time.Now().Before(deadlineA) {
+		var btStatus string
+		if envTarget.DB.QueryRowContext(ctx, `SELECT status FROM ops_basic_targets WHERE id=$1`, partsA[2]).Scan(&btStatus) == nil && btStatus == "canceled" && !processAlive(pidA) {
+			break
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	if processAlive(pidA) {
+		t.Fatalf("Case A: sleep process PID %d still alive after late Cancel", pidA)
+	}
+
+	// ReconcileTarget observes canceled receipt -> target/run cancelled and lock released!
+	reconciledA, err := execSvc.ReconcileTarget(ctx, h.EnvID, runA, execution.ResolutionInput{Rationale: "核对下发中停止回执", ActorID: "admin"})
+	if err != nil {
+		t.Fatalf("Case A: ReconcileTarget failed: %v", err)
+	}
+	if reconciledA.Status != execution.StatusCancelled {
+		t.Fatalf("Case A: expected run cancelled after ReconcileTarget, got %q", reconciledA.Status)
+	}
+	if lockCount(runA) != 0 {
+		t.Fatalf("Case A: expected lock released after node confirmed stop, got %d", lockCount(runA))
+	}
+
+	// RetryFailed MUST now succeed (202), reuse original run ID, and finish cleanly.
+	if err := os.WriteFile(okFlagA, []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var retriedA workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pA.ID+"/actions/retry", map[string]any{}, http.StatusAccepted, &retriedA)
+	if retriedA.ExecutionRunID != runA {
+		t.Fatalf("Case A: retry should reuse original run %q, got %q", runA, retriedA.ExecutionRunID)
+	}
+	settledA := waitProjectSettled(t, h, pA.ID, 25*time.Second)
+	if settledA.Status != workflow.StatusPendingAcceptance {
+		t.Fatalf("Case A: expected pending_acceptance after retry, got %q", settledA.Status)
+	}
+	if lockCount(runA) != 0 {
+		t.Fatalf("Case A: lock leaked after retry completion: %d", lockCount(runA))
+	}
+
+	// ---- Case B: Real delivery StopExecution mid-dispatch while real Agent already finished -> late completion writes back succeeded + B08 inventory + releases lock ----
+	fastScript := "#!/bin/sh\nset -eu\necho \"mid-dispatch-already-done\"\n"
+	relB := writeManifestFixture(t, h.KitRoot, "b20-mid/case-b-1.0.0", map[string]any{
+		"formatVersion": 2,
+		"product":       "b20-mid-done",
+		"name":          "B20 下发中完工实测",
+		"version":       "1.0.0",
+		"artifactory": []map[string]any{
+			{"id": "a2", "type": "package", "name": "app.conf", "service_name": "mid-done-svc", "version": "1.0.0", "path": "/app.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
+		},
+		"services": []map[string]any{
+			{"name": "mid-done-svc", "app": "b20-mid-done", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a2"}, "defaultReplicas": 1, "deployTimeoutSeconds": 60},
+		},
+		"scripts": []map[string]any{
+			{"name": "b20-mid-done-inst", "service": "mid-done-svc", "action": "install", "type": "shell", "path": "/done.sh", "sha256": sha256Hex(fastScript)},
+		},
+	}, map[string]string{"/app.conf": art, "/done.sh": fastScript})
+	var vB version.ProductVersion
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relB}, http.StatusCreated, &vB)
+	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
+		"product":   "b20-mid-done",
+		"versionId": vB.ID,
+		"bindings":  []map[string]any{{"serviceName": "mid-done-svc", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1}},
+	}, http.StatusOK, nil)
+
+	var pB workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
+		"name": "B20 下发中已完工", "product": "b20-mid-done", "scenario": "deploy", "targetVersionId": vB.ID,
+	}, http.StatusCreated, &pB)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pB.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": vB.ID}, http.StatusCreated, nil)
+	var startedB workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pB.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &startedB)
+	runB := startedB.ExecutionRunID
+
+	advanceUntilArtifactDone(runB)
+
+	extRefChB := make(chan string, 1)
+	releaseB := make(chan struct{})
+	var closeBOnce sync.Once
+	closeB := func() { closeBOnce.Do(func() { close(releaseB) }) }
+	t.Cleanup(closeB)
+	pausedScript.Arm(func(res execution.DispatchResult, derr error) {
+		if derr != nil {
+			extRefChB <- "ERR:" + derr.Error()
+			return
+		}
+		extRefChB <- res.ExternalRef
+	}, releaseB)
+
+	advDoneB := make(chan error, 1)
+	go func() {
+		_, berr := execSvc.AdvanceRun(ctx, runB)
+		advDoneB <- berr
+	}()
+
+	var extRefB string
+	select {
+	case extRefB = <-extRefChB:
+	case <-time.After(15 * time.Second):
+		t.Fatal("Case B: timed out waiting for real script Dispatch")
+	}
+	partsB := strings.SplitN(extRefB, ":", 3)
+	// Wait until real hiops-agent finishes the fast script BEFORE StopExecution runs.
+	doneOnNode := false
+	for range 80 {
+		var btStatus string
+		if envTarget.DB.QueryRowContext(ctx, `SELECT status FROM ops_basic_targets WHERE id=$1`, partsB[2]).Scan(&btStatus) == nil && btStatus == "success" {
+			doneOnNode = true
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !doneOnNode {
+		t.Fatal("Case B: timed out waiting for real Agent to finish fast script")
+	}
+
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pB.ID+"/actions/stop", map[string]any{"reason": "已完工竞态停止"}, http.StatusOK, nil)
+	if stB, refB, _ := scriptTargetState(runB); stB != execution.StatusUnconfirmed || refB != "" {
+		t.Fatalf("Case B: expected unconfirmed mid-dispatch before Phase 3, got status=%q ref=%q", stB, refB)
+	}
+	if lockCount(runB) != 1 {
+		t.Fatalf("Case B: expected lock held mid-dispatch, got %d", lockCount(runB))
+	}
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pB.ID+"/actions/retry", map[string]any{}, http.StatusConflict, nil)
+
+	closeB()
+	if berr := <-advDoneB; berr != nil {
+		t.Fatalf("Case B: AdvanceRun failed: %v", berr)
+	}
+	if stB, refB, _ := scriptTargetState(runB); stB != execution.StatusUnconfirmed || refB != extRefB {
+		t.Fatalf("Case B: after Phase 3 expected unconfirmed + ref=%q, got status=%q ref=%q", extRefB, stB, refB)
+	}
+
+	reconciledB, err := execSvc.ReconcileTarget(ctx, h.EnvID, runB, execution.ResolutionInput{Rationale: "核对已完工真实回执", ActorID: "admin"})
+	if err != nil {
+		t.Fatalf("Case B: ReconcileTarget failed: %v", err)
+	}
+	if reconciledB.Status != execution.StatusSucceeded {
+		t.Fatalf("Case B: expected actual succeeded writeback, got %q", reconciledB.Status)
+	}
+	if lockCount(runB) != 0 {
+		t.Fatalf("Case B: expected lock released after succeeded writeback, got %d", lockCount(runB))
+	}
+	var invB struct {
+		Items []site.LiveInventoryEntry `json:"items"`
+	}
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/site/inventory?product=b20-mid-done", nil, http.StatusOK, &invB)
+	if len(invB.Items) != 1 || invB.Items[0].ServiceName != "mid-done-svc" || invB.Items[0].Version != "1.0.0" {
+		t.Fatalf("Case B: expected B08 live inventory updated for mid-done-svc@1.0.0, got %+v", invB.Items)
+	}
+}
