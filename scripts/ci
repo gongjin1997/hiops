@@ -135,6 +135,8 @@ end_step "go build & vet & static checks"
 begin_step "ci script self-tests"
 python3 -B scripts/test_ci_go_test.py
 python3 -B scripts/test_ci_shard.py
+python3 -B scripts/test_w14_run.py
+python3 -B scripts/test_ci_e2e.py
 end_step "ci script self-tests"
 fi
 

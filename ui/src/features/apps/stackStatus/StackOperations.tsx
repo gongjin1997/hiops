@@ -1,6 +1,7 @@
 import { Button, Skeleton, Flex, Tag } from "antd";
 import { Link } from "react-router";
 import { msg } from "@/i18n";
+import { labelOf } from "@/lib/status";
 import type { DeployStack } from "../api";
 import { useOpsAccess, type Context } from "./access";
 import { useOperations } from "./useOperations";
@@ -12,16 +13,45 @@ import { DataTable, Hint, LOADED, Notice, SectionTitle, StatusDot, TIME_WIDTH, T
 const D = msg.apps.stacks.detailPage;
 const types = msg.apps.editor.ops.checkTypes;
 const columns: Column<Row>[] = [
-  {key:"member",title:L.member,render:(_,r)=>r.member || msg.common.empty},
-  {key:"host",title:L.host,render:(_,r)=>r.host || msg.common.empty},
-  {key:"check",title:L.check,render:(_,r)=><Flex vertical gap={4}>
-    {r.name}<Hint>{types[r.type]}</Hint>
-  </Flex>},
-  {key:"state",title:L.state,width:116,render:(_,r)=>{
-    const status = stateOf(r);
-    return <StatusDot tone={status.tone}>{status.label}</StatusDot>;
-  }},
-  {key:"checked",title:L.time,width:TIME_WIDTH,render:(_,r)=>r.at ? <Time value={r.at}/> : msg.common.empty},
+  {
+    key: "host",
+    title: L.hostMember,
+    width: 184,
+    ellipsis: true,
+    render: (_, r) => {
+      const host = r.host || msg.common.empty;
+      return (
+        <span title={r.member ? `${host} (${r.member})` : host}>
+          <span>{host}</span>
+          {r.member ? <> <Hint>{r.member}</Hint></> : null}
+        </span>
+      );
+    },
+  },
+  {
+    key: "check",
+    title: L.check,
+    ellipsis: true,
+    render: (_, r) => {
+      const kind = r.type ? labelOf(types, r.type, "apps.checkType") : "";
+      return (
+        <span title={kind ? `${r.name} (${kind})` : r.name}>
+          <span>{r.name}</span>
+          {kind ? <> <Hint>{kind}</Hint></> : null}
+        </span>
+      );
+    },
+  },
+  {
+    key: "state",
+    title: L.state,
+    width: 112,
+    render: (_, r) => {
+      const status = stateOf(r);
+      return <StatusDot tone={status.tone}>{status.label}</StatusDot>;
+    },
+  },
+  { key: "checked", title: L.time, width: TIME_WIDTH, render: (_, r) => (r.at ? <Time value={r.at} /> : msg.common.empty) },
 ];
 
 export function StackOperations({env,id,stack}:{env:string;id:string;stack:DeployStack}) {

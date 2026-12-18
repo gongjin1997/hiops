@@ -93,7 +93,17 @@ export function OperationLogPage() {
               columns={2}
               items={[
                 { label: T.cols.time, value: <Time value={open.occurredAt} /> },
-                { label: T.cols.actor, value: <Person name={formatAuditActor(open.actorName, open.actorId)} username={open.actorId} /> },
+                {
+                  label: T.cols.actor,
+                  value: open.actorId && isLongAuditId(open.actorId) ? (
+                    <Flex gap={8} wrap align="center">
+                      <Person name={formatAuditActor(open.actorName, open.actorId)} />
+                      <CopyText value={open.actorId} head={8} />
+                    </Flex>
+                  ) : (
+                    <Person name={formatAuditActor(open.actorName, open.actorId)} username={open.actorId} />
+                  ),
+                },
                 {
                   label: T.cols.action,
                   value: (

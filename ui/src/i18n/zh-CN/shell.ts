@@ -147,8 +147,11 @@ export const shell = {
   },
   envRole: {
     admin: "环境管理员",
+    manage: "环境管理员",
     operator: "环境操作员",
+    operate: "环境操作员",
     viewer: "只读成员",
+    read: "只读成员",
     auditor: "环境审计员",
     owner: "环境管理员",
   } as Record<string, string>,

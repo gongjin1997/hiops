@@ -179,3 +179,17 @@ it("已有运行组的堆栈不出现应用运维页签",async()=>{
   await screen.findByRole("tab",{name:D.tabs.execution});
   expect(screen.queryByRole("tab",{name:D.tabs.ops})).toBeNull();expect(reads()).toBe(0);
 });
+it("状态检查表在窄栏收敛为四列单行，保留主机成员、检查项类型与完整检查时间",async()=>{
+  mount({get:()=>json(done)});
+  await enter();
+  await screen.findByText("host-1");
+  const headers=[...document.querySelectorAll("thead th")].map(th=>th.textContent?.trim());
+  expect(headers).toEqual([L.hostMember,L.check,L.state,L.time]);
+  expect(screen.getByText("target-1")).toBeTruthy();
+  expect(screen.getByText("host-2")).toBeTruthy();
+  expect(screen.getByText("target-2")).toBeTruthy();
+  const tcpLabel=msg.apps.editor.ops.checkTypes.tcp;
+  expect(screen.getAllByText(tcpLabel)).toHaveLength(2);
+  // 表格单元格不使用纵排双行容器（DESIGN.md 5.6）
+  expect(document.querySelectorAll("tbody td .ant-flex-vertical")).toHaveLength(0);
+});

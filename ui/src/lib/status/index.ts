@@ -38,6 +38,9 @@ const tones: { [D in StatusDomain]: Record<keyof Labels[D], Tone> } = {
   stack: { running: P, success: S, fail: E, timeout: E, stop: N, create: N, dispatching: P, unconfirmed: W, waiting: N },
   sqlStep: { success: S, skipped: N, fail: E },
   opsJob: { running: P, success: S, fail: E, queued: P, canceled: N, cancelled: N },
+  stackCommandJob: { queued: P, running: P, success: S, fail: E, canceled: N, timeout: W, unknown: N },
+  stackCheck: { missing: N, running: P, passed: S, failed: E, timeout: W, unknown: N },
+  scriptNodeSync: { included: S, missing: E, stale: W, unknown: N },
   release: {
     queued: P, running: P, succeeded: S, failed: E, cancelled: N,
     cancelling: P, pending: N, waiting: W, skipped: N, uncertain: W,

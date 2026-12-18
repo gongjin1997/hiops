@@ -9,12 +9,15 @@ import { envKeys } from "@/lib/env";
 import { msg } from "@/i18n";
 import { ChangesPage } from "../pages/ChangesPage";
 import { ReleasesPage } from "../pages/ReleasesPage";
+import { WorkflowsPage } from "../pages/WorkflowsPage";
 import L from "../catalog/messages.json";
 
 const PERMS = [
   "env.settings:read",
   "release.release:read",
   "release.release:execute",
+  "flow.workflow:read",
+  "flow.workflow:write",
   "ops.record:read",
   "ops.software:write",
   "config.file:read",
@@ -177,5 +180,22 @@ describe("DEF-FE-02：发布/制品/配置/变更列表布局与控件统一", (
     expect(histBtn.className).toContain("ant-btn-sm");
     fireEvent.click(histBtn);
     await waitFor(() => expect(document.querySelector(".ant-drawer .ant-form-vertical")).toBeTruthy());
+  });
+
+  it("编排流程页将页签与工具栏交给单层 DataTable 卡片，避免卡片体与表体套嵌纵滚", async () => {
+    const { container } = mountRoute("/console/env/lab/release/workflows", <WorkflowsPage tab="runs" />, (url) => {
+      if (url.pathname.endsWith("/workflows")) {
+        return Response.json({ runs: [], templates: [] });
+      }
+      return Response.json({ items: [] });
+    });
+
+    expect(await screen.findByText(msg.release.workflows.emptyRuns)).toBeTruthy();
+    const cards = container.querySelectorAll(".ant-card");
+    expect(cards).toHaveLength(1);
+    // 卡片体内只包含 DataTable 单一外框子元素，不出现与 DataTable 并排的独立 Toolbar 撑高卡片体
+    const cardBody = cards[0]!.querySelector(".ant-card-body");
+    expect(cardBody?.children).toHaveLength(1);
+    expect(cardBody?.querySelector(".hi-table-card")).toBeTruthy();
   });
 });

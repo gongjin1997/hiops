@@ -5,16 +5,16 @@ const fs = require('node:fs'),
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const { layout, wording, classify } = require('./rules.cjs')
 const measure = require('./measure.cjs')
-const cfg = JSON.parse(fs.readFileSync(0, 'utf8')),
-  root = process.env.QA_OUT
+let cfg = { profiles: [], base: '' },
+  root = ''
 const viewports = [
   [1280, 720],
   [1366, 768],
   [1536, 864],
   [1920, 1080],
 ]
-const profiles = cfg.profiles.filter((x) => process.env.W14_ROLE === 'all' || x.role === process.env.W14_ROLE)
-const filter = (process.env.W14_ONLY || '').split(',').filter(Boolean)
+let profiles = [],
+  filter = []
 const clean = (s) =>
   cfg.profiles
     .reduce((t, p) => t.replaceAll(p.password, '[masked]'), String(s))
@@ -362,6 +362,17 @@ async function inspect(page, profile, entry, href, row, m, env) {
   await page
     .waitForURL((u) => u.pathname === href || u.pathname.startsWith(href + '/'), { timeout: 3400 })
     .catch(() => row.actions.push('route'))
+  // Wait for React lazy-route transition to commit the new active sidebar link before
+  // settling; timeout falls through so broken activeLink/breadcrumb are still reported.
+  await page
+    .waitForFunction(
+      (expectedHref) =>
+        document.querySelector('nav[aria-label="主导航"] a[aria-current="page"]')?.getAttribute('href') ===
+        expectedHref,
+      href,
+      { timeout: 3400 },
+    )
+    .catch(() => {})
   await m.ready()
   const raw = await page.evaluate(measure)
   row.route = clean(new URL(page.url()).pathname)
@@ -405,6 +416,60 @@ async function wheelCheck(page, row) {
   }
   await capture(page, row, true)
 }
+function maskLocatorsOf(page) {
+  return [
+    page.locator(
+      'input[type=password],input[autocomplete=current-password],input[autocomplete=username],input[type=hidden]:visible',
+    ),
+    page.getByText(/jdbc:postgresql|postgres:\/\//i),
+  ]
+}
+async function screenshotWithMaskFallback(page, opts, maskLocators) {
+  try {
+    return await page.screenshot({ ...opts, mask: maskLocators })
+  } catch (e) {
+    // Chromium 92 keeps ShadowRoot.adoptedStyleSheets frozen, so Playwright's Highlight
+    // overlay fails on Array.push when any mask locator matches. Fall back to temporary
+    // fixed DOM masks over the exact same locator rects and clean them up immediately.
+    if (!/adoptedStyleSheets|object is not extensible|Highlight/i.test(String(e))) throw e
+    const rects = []
+    for (const loc of maskLocators) {
+      const boxes = await loc.evaluateAll((els) =>
+        els
+          .map((el) => {
+            const r = el.getBoundingClientRect()
+            return r.width > 0 && r.height > 0 ? { x: r.left, y: r.top, w: r.width, h: r.height } : null
+          })
+          .filter(Boolean),
+      )
+      rects.push(...boxes)
+    }
+    await page.evaluate((boxes) => {
+      for (const box of boxes) {
+        const div = document.createElement('div')
+        div.setAttribute('data-w14-mask', '1')
+        div.style.cssText = [
+          'position:fixed',
+          `left:${box.x}px`,
+          `top:${box.y}px`,
+          `width:${box.w}px`,
+          `height:${box.h}px`,
+          'background:#ff00ff',
+          'z-index:2147483647',
+          'pointer-events:none',
+        ].join(';')
+        document.body.appendChild(div)
+      }
+    }, rects)
+    try {
+      return await page.screenshot(opts)
+    } finally {
+      await page.evaluate(() => {
+        for (const el of document.querySelectorAll('[data-w14-mask="1"]')) el.remove()
+      })
+    }
+  }
+}
 async function capture(page, row, after = false) {
   const name =
     row.role +
@@ -414,18 +479,16 @@ async function capture(page, row, after = false) {
     row.width +
     (after ? '-wheel' : '') +
     '.jpg'
-  const bytes = await page.screenshot({
-    type: 'jpeg',
-    quality: 82,
-    animations: 'disabled',
-    timeout: 6000,
-    mask: [
-      page.locator(
-        'input[type=password],input[autocomplete=current-password],input[autocomplete=username],input[type=hidden]:visible',
-      ),
-      page.getByText(/jdbc:postgresql|postgres:\/\//i),
-    ],
-  })
+  const bytes = await screenshotWithMaskFallback(
+    page,
+    {
+      type: 'jpeg',
+      quality: 82,
+      animations: 'disabled',
+      timeout: 6000,
+    },
+    maskLocatorsOf(page),
+  )
   const target = after ? row.wheel : row
   target.shot = 'shots/' + name
   target.shotSha256 = sha(bytes)
@@ -582,6 +645,13 @@ function finish() {
   save('result.json', result)
   process.exitCode = browserExit
 }
-main()
-  .catch((e) => missing('browser', codeOf(e)))
-  .finally(finish)
+module.exports = { maskLocatorsOf, screenshotWithMaskFallback }
+if (require.main === module) {
+  cfg = JSON.parse(fs.readFileSync(0, 'utf8'))
+  root = process.env.QA_OUT
+  profiles = cfg.profiles.filter((x) => process.env.W14_ROLE === 'all' || x.role === process.env.W14_ROLE)
+  filter = (process.env.W14_ONLY || '').split(',').filter(Boolean)
+  main()
+    .catch((e) => missing('browser', codeOf(e)))
+    .finally(finish)
+}

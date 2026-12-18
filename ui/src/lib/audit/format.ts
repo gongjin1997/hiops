@@ -32,7 +32,10 @@ export function formatAuditAction(action?: string): string {
 
 export function formatAuditActor(actorName?: string, actorId?: string): string {
   const raw = formatActorName(actorName) || formatActorName(actorId);
-  return raw || msg.common.empty;
+  if (!raw) return msg.common.empty;
+  if (raw === "initial-admin") return T.initialAdmin;
+  if (isLongAuditId(raw)) return `${raw.slice(0, 8)}…`;
+  return raw;
 }
 
 export function formatAuditResourceType(resourceType?: string): string {
@@ -44,16 +47,23 @@ export function formatAuditResourceType(resourceType?: string): string {
   return mapped.length === parts.length ? mapped.join(" / ") : resourceType;
 }
 
+function formatAuditResourceId(resourceType: string | undefined, resourceId: string): string {
+  if (resourceId === "initial-admin") return T.initialAdmin;
+  if (isLongAuditId(resourceId)) return `${resourceId.slice(0, 8)}…`;
+  if (resourceType === "environment" || resourceType === "env") {
+    const m = /^(.+?)\s*\/\s*([a-z_]+)$/i.exec(resourceId);
+    if (m) {
+      const roleLabel = own(msg.shell.envRole, m[2]!.toLowerCase());
+      if (roleLabel) return `${m[1]} / ${roleLabel}`;
+    }
+  }
+  return resourceId;
+}
+
 export function formatAuditObject(resourceType?: string, resourceId?: string): { text: string; title: string } {
   const title = [resourceType, resourceId].filter(Boolean).join(" / ");
   if (!title) return { text: msg.common.empty, title: "" };
   const typeLabel = formatAuditResourceType(resourceType);
-  const idLabel = !resourceId
-    ? ""
-    : resourceId === "initial-admin"
-      ? T.initialAdmin
-      : isLongAuditId(resourceId)
-        ? `${resourceId.slice(0, 8)}…`
-        : resourceId;
+  const idLabel = resourceId ? formatAuditResourceId(resourceType, resourceId) : "";
   return { text: [typeLabel, idLabel].filter(Boolean).join(" · "), title };
 }

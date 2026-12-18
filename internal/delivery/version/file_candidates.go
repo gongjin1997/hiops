@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"path"
 	"strings"
 	"unicode/utf8"
@@ -51,21 +52,51 @@ func (s *Service) handleListVersionFiles(w http.ResponseWriter, r *http.Request)
 		httpx.Fail(w, http.StatusNotFound, "当前环境没有该可用产品版本")
 		return
 	}
+	bad := func(field, msg string) {
+		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, msg, map[string]any{"field": field})
+	}
+	values, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		bad("q", "文件查询参数无效")
+		return
+	}
+	for _, key := range []string{"q", "limit", "pageSize", "cursor", "before"} {
+		if len(values[key]) > 1 {
+			bad(key, "文件查询参数不能重复")
+			return
+		}
+		v := values.Get(key)
+		if !utf8.ValidString(v) || strings.ContainsRune(v, 0) {
+			bad(key, "文件查询参数无效")
+			return
+		}
+	}
 	pg, ok := httpx.ReadCursorParams(w, r, httpx.DefaultPageSize, httpx.MaxPageSize)
 	if !ok {
 		return
 	}
 	if !utf8.ValidString(pg.Query) || strings.ContainsRune(pg.Query, 0) {
-		httpx.FailCode(w, 400, httpx.ErrCodeBadRequest, "文件搜索词无效", map[string]any{"field": "q"})
+		bad("q", "文件搜索词无效")
 		return
 	}
 	// The cursor only resumes the same user's query. Every page independently
 	// checks membership above and version visibility in the database.
 	scope := store.TokenDigest(strings.Join([]string{"version-files", actor.SubjectType, actor.ID, env, id, pg.Query}, "\x00"))
 	var cursor versionFileCursor
-	if token := strings.TrimSpace(r.URL.Query().Get("cursor")); token != "" {
-		if httpx.DecodeCursor(token, &cursor) != nil || cursor.Scope != scope || cursor.After == "" || strings.ContainsRune(cursor.After, 0) {
-			httpx.FailCode(w, 400, httpx.ErrCodeBadRequest, "文件翻页游标无效，请重新查询", map[string]any{"field": "cursor"})
+	rawCursor := strings.TrimSpace(values.Get("cursor"))
+	rawBefore := strings.TrimSpace(values.Get("before"))
+	if rawCursor != "" && rawBefore != "" {
+		bad("cursor", "文件翻页游标无效，请重新查询")
+		return
+	}
+	if rawCursor == "" {
+		rawCursor = rawBefore
+	}
+	if rawCursor != "" {
+		if len(rawCursor) > 32768 || httpx.DecodeCursor(rawCursor, &cursor) != nil || cursor.Scope != scope ||
+			cursor.After == "" || !utf8.ValidString(cursor.After) || strings.ContainsRune(cursor.After, 0) ||
+			httpx.EncodeCursor(cursor) != rawCursor {
+			bad("cursor", "文件翻页游标无效，请重新查询")
 			return
 		}
 	}

@@ -19,7 +19,7 @@ import {
   type ArtifactRuleset,
 } from "../api";
 import { parseVariableNames, unresolvedRuleVariables } from "../util";
-import { DataTable, EmptyState, FormDrawer, Hint, Mono, RowActions, SideList, SplitPanel, StatusDot, useConfirm, type Column } from "@/foundation";
+import { DataTable, EmptyState, FormDrawer, Mono, RowActions, SideList, SplitPanel, StatusDot, useConfirm, type Column } from "@/foundation";
 
 const R = msg.delivery.rules;
 
@@ -122,12 +122,13 @@ export function ArtifactRulesPage() {
       key: "cn",
       title: R.ruleCols.name,
       width: 152,
-      render: (_, r) => (
-        <span title={r.nameCn ? `${r.nameCn} ${r.name}` : r.name}>
-          {r.nameCn || r.name}
-          {r.nameCn && <> <Hint>{r.name}</Hint></>}
-        </span>
-      ),
+      render: (_, r) => {
+        const cn = r.nameCn?.trim();
+        const en = r.name?.trim();
+        const label = cn || en || msg.common.empty;
+        const tip = cn && en && en !== cn ? msg.common.withNote(cn, en) : label;
+        return <span title={tip}>{label}</span>;
+      },
     },
     { key: "st", title: R.ruleCols.storePath, render: (_, r) => (r.storageRule ? <span title={r.storageRule}><Mono>{r.storageRule}</Mono></span> : msg.common.empty) },
     { key: "rg", title: R.ruleCols.registryPath, render: (_, r) => (r.registryRule ? <span title={r.registryRule}><Mono>{r.registryRule}</Mono></span> : msg.common.empty) },
