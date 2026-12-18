@@ -2,7 +2,6 @@ import { afterEach, expect, it, vi } from "vitest";
 import { api } from "@/lib/request/client";
 import type { Access } from "../access";
 import { artifacts, configs, history, metadata, nodes, revision, verifyRelease } from "../data";
-import { contentOK, saveConfig } from "../configuration";
 import { acceptable, matches } from "../transfers";
 
 const s: Access = { env: "e", key: "test", current: () => true, settings: true, artifact: true, config: true, upload: true, edit: true, create: true };
@@ -23,11 +22,6 @@ it.each([".", "..", "bad/name", "\\bad", "a\nb"])("invalid filename %s", name =>
 });
 it.each(["id", "version", "size", "name", "filename", "sha256"])("receipt mismatch %s", key => {
   expect(matches(artifact, { ...artifact, [key]: "mismatch" })).toBe(false);
-});
-it("checks UTF-8 content size and rejects NUL", () => {
-  expect(contentOK("a".repeat(1024 * 1024))).toBe(true);
-  expect(contentOK("码".repeat(350000))).toBe(false);
-  expect(contentOK("x\0")).toBe(false);
 });
 it("does not expose configuration content in options", async () => {
   vi.spyOn(api, "get").mockResolvedValue({ items: [newer] });
@@ -58,12 +52,6 @@ it("clears stale identity and cross-environment results", async () => {
   await expect(artifacts({ ...s, current: () => false }, signal)).rejects.toThrow();
   await expect(artifacts({ ...s, env: "e2", artifact: false }, signal)).rejects.toThrow();
   expect(read).toHaveBeenCalledTimes(1);
-});
-it("requires readback of the returned revision", async () => {
-  const update = vi.spyOn(api, "put").mockResolvedValue(newer);
-  vi.spyOn(api, "get").mockResolvedValue({ items: [file] });
-  await expect(saveConfig(s, file, file, newer.content, signal)).rejects.toThrow();
-  expect(update).toHaveBeenCalledWith("/environments/e/configs/cfg", { expectedVersion: 1, content: newer.content }, expect.anything());
 });
 
 it.each(["executable", "elasticsearch-tar"] as const)("preserves declared format %s", packageFormat => {

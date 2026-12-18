@@ -1,6 +1,7 @@
 // 发布记录（docs/design/页面设计.md 7.12，P1）：应用发布列表、受控发布发起抽屉（含并发下载/安装限流与生产二次确认）、终止/重试/回滚。
+// 制品在“运维作业 › 软件仓库”、发布配置在“配置管理 › 配置文件”维护，这里不再重复列出；发起发布时可以就地上传制品。
 import { useLayoutEffect, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { useNavigate } from "react-router";
 import { Button, Form, Input, InputNumber, Select, Tag, Row, Col } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
@@ -20,8 +21,7 @@ import {
 import { releaseStatusTone } from "../util";
 
 import { useAccess, type Access } from "../catalog/access";
-import { Artifacts, Upload } from "../catalog/Artifacts";
-import { Configs } from "../catalog/Configs";
+import { Upload } from "../catalog/Upload";
 import { check, formatName, useCatalog, valid, verifyRelease } from "../catalog/data";
 import { ownerLabel } from "../catalog/ownership";
 import L from "../catalog/messages.json";
@@ -48,23 +48,11 @@ interface ReleaseFormValues {
 export function ReleasesPage() {
   const env = useRequiredEnvId();
   const s = useAccess(env);
-  const [params] = useSearchParams();
   const list = useListState({ filterKeys: ["status", "application", "environment"] });
   if (!s) return <ForbiddenState />;
-  const active = params.get("tab") || "records";
-  const tabs = [
-    { key: "records", label: L.records, to: "?tab=records" },
-    ...(s.artifact ? [{ key: "artifacts", label: L.artifacts, to: "?tab=artifacts" }] : []),
-    ...(s.config ? [{ key: "configs", label: L.configs, to: "?tab=configs" }] : []),
-  ];
-  return <ConfirmProvider key={s.key + active}>
-    <Panel
-      padding="none"
-      tabs={{ items: tabs, active }}
-    >
-      {active === "records" ? <EnvironmentReleases s={s} list={list} key={JSON.stringify([list.q, list.filters])} /> :
-        active === "artifacts" && s.artifact ? <Artifacts s={s} /> :
-        active === "configs" && s.config ? <Configs s={s} /> : <ForbiddenState />}
+  return <ConfirmProvider key={s.key}>
+    <Panel padding="none">
+      <EnvironmentReleases s={s} list={list} key={JSON.stringify([list.q, list.filters])} />
     </Panel>
   </ConfirmProvider>;
 }
@@ -198,8 +186,8 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
       title: R.cols.name,
       render: (_, r) => <NameLink to={envHref(env, `release/releases/${enc(r.id)}`)}>{r.name}</NameLink>,
     },
-    { key: "app", title: R.cols.app, width: 140, render: (_, r) => <Mono>{r.application}</Mono> },
-    { key: "env", title: R.cols.targetEnv, width: 112, render: (_, r) => <Tag>{r.environment}</Tag> },
+    { key: "app", title: R.cols.app, width: 120, render: (_, r) => <Mono>{r.application}</Mono> },
+    { key: "env", title: R.cols.targetEnv, width: 96, render: (_, r) => <Tag>{r.environment}</Tag> },
     {
       key: "art",
       title: R.cols.artifact,
@@ -209,20 +197,20 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
         </Mono>
       ),
     },
-    { key: "config", title: L.configId, width: 148, render: (_, r) => <CopyText value={r.configVersionId} head={6} /> },
-    { key: "op", title: R.cols.op, width: 88, render: (_, r) => <Tag>{R.op[r.operation] ?? r.operation}</Tag> },
-    { key: "cnt", title: R.cols.nodes, width: 84, align: "right", dataIndex: "nodeCount" },
+    { key: "config", title: L.configId, width: 148, defaultHidden: true, render: (_, r) => <CopyText value={r.configVersionId} head={6} /> },
+    { key: "kind", title: R.cols.op, width: 88, defaultHidden: true, render: (_, r) => <Tag>{R.op[r.operation] ?? r.operation}</Tag> },
+    { key: "cnt", title: R.cols.nodes, width: 84, defaultHidden: true, align: "right", dataIndex: "nodeCount" },
     {
       key: "st",
       title: R.cols.status,
-      width: 112,
+      width: 96,
       render: (_, r) => <StatusDot tone={releaseStatusTone(r.status)}>{ST[r.status] ?? r.status}</StatusDot>,
     },
     { key: "at", title: R.cols.createdAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },
     {
       key: "ops",
       title: R.cols.actions,
-      width: 210,
+      width: 112,
       render: (_, r) => (
         <RowActions
           actions={[
@@ -289,11 +277,14 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
         id="release.releases"
         variant="bare"
         toolbar={{
-          search: { value: list.q, onChange: list.setQ, placeholder: L.nameSearch, width: 170 },
-          moreFilters: <>
-            <SearchInput width={140} value={list.filters.application ?? ""} placeholder={L.appFilter} onChange={v => list.setFilter("application", v.trim())} />
-            <SearchInput width={140} value={list.filters.environment ?? ""} placeholder={L.targetFilter} onChange={v => list.setFilter("environment", v.trim())} />
-          </>,
+          search: { value: list.q, onChange: list.setQ, placeholder: L.nameSearch },
+          moreFields: (["application", "environment"] as const).map((key) => ({
+            key,
+            label: key === "application" ? L.appFilter : L.targetFilter,
+            active: !!list.filters[key],
+            node: <SearchInput width="100%" value={list.filters[key] ?? ""} placeholder={key === "application" ? L.appFilter : L.targetFilter}
+              onChange={v => list.setFilter(key, v.trim())} />,
+          })),
           filters: [
             {
               key: "status",

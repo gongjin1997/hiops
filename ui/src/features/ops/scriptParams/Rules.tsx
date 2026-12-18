@@ -38,7 +38,7 @@ export function Rules({ rows, change, tried, busy }: {
               disabled={busy} value={row.expression} onChange={e => patch(row, { expression: e.target.value })} />
           </Field>;
         } },
-        { key: "act", title: "", width: 56, render: (_, row) => <IconButton danger label={L.remove + " " + (rows.indexOf(row) + 1)}
+        { key: "ops", title: "", width: 56, render: (_, row) => <IconButton danger label={L.remove + " " + (rows.indexOf(row) + 1)}
           icon={<Trash2 size={16} />} disabled={busy} onClick={() => change(rows.filter(v => v !== row))} /> },
       ]} />}
   </Flex>;

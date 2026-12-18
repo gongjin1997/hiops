@@ -34,7 +34,7 @@ import { ScheduleBindings, SchedulePreview, useBindingScope } from "../deploySte
 import D from "../deploySteps/messages.json";
 import { useScheduleNotifications } from "../ScheduleNotifications";
 import s from "../release.module.css";
-import { DataTable, DescriptionList, FormDrawer, Mono, ReasonModal, RowActions, StatusDot, TIME_WIDTH, useUnsavedGuard, type Column } from "@/foundation";
+import { DataTable, DescriptionList, FormDrawer, Hint, Mono, ReasonModal, RowActions, StatusDot, TIME_WIDTH, useUnsavedGuard, type Column } from "@/foundation";
 
 const S = msg.release.schedules;
 const ST = msg.release.scheduleState;
@@ -118,16 +118,13 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
     { key: "name", title: S.cols.name, dataIndex: "name" },
     { key: "tpl", title: S.cols.template, width: 160, render: (_, r) => S.fixedRevision(r.templateName, r.revision) },
     {
-      key: "rule", title: S.cols.rule, width: 236, 
+      // 时区是规则的补充：辅助色跟在规则后面，不单占一列（DESIGN.md 5.6）。
+      key: "rule", title: S.cols.rule, width: 220,
       render: (_, r) => (
         <Tooltip title={S.firstAt(formatLocalStartDisplay(r.localStart), r.timezone)}>
-          <span>{ruleText(r.kind, r.localStart)}</span>
+          <span>{ruleText(r.kind, r.localStart)} <Hint>{S.zoneNames[r.timezone] ?? r.timezone}</Hint></span>
         </Tooltip>
       ),
-    },
-    {
-      key: "tz", title: S.cols.timezone, width: 100, 
-      render: (_, r) => <Tooltip title={r.timezone}><span>{S.zoneNames[r.timezone] ?? r.timezone}</span></Tooltip>,
     },
     {
       key: "next", title: site ? <Tooltip title={S.siteAt(site)}><span>{S.cols.nextRun}</span></Tooltip> : S.utcNextRun, width: TIME_WIDTH, 
@@ -136,7 +133,7 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
     {
       key: "st",
       title: S.cols.state,
-      width: 104,
+      width: 96,
       render: (_, r) => <StatusDot tone={scheduleStateTone(r.state)}>{ST[r.state] ?? r.state}</StatusDot>,
     },
     {
@@ -234,33 +231,31 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
       <FormDrawer
         open={historyTarget !== null}
         title={historyTarget ? S.historyTitle(historyTarget.name) : ""}
-        size={720}
+        size={960}
         readOnly
         onClose={() => setHistoryTarget(null)}
         onSubmit={() => setHistoryTarget(null)}
       >
-        {historyTarget && (
-          <div className={s.scheduleSummary}>
-            <DescriptionList columns={2} items={[
-              { label: S.template, value: S.fixedRevision(historyTarget.templateName, historyTarget.revision) },
-              { label: S.cols.rule, value: ruleText(historyTarget.kind, historyTarget.localStart) },
-              { label: S.localStart, value: formatLocalStartDisplay(historyTarget.localStart) },
-              { label: S.cols.timezone, value: S.zoneOption(S.zoneNames[historyTarget.timezone] ?? historyTarget.timezone, historyTarget.timezone) },
-              { label: S.missedPolicy, value: S.missed[historyTarget.missedPolicy] },
-              { label: S.cols.state, value: ST[historyTarget.state] },
-            ]} />
-          </div>
-        )}
-        {historyTarget && session?.deploy && !detailQuery.isFetching && !detailQuery.error &&
-          <SchedulePreview row={historyTarget} detail={detailQuery.data?.schedule} session={session} />}
-        <DataTable<ScheduleOccurrence>
-          variant="bare"
-          columns={occCols}
-          data={detailQuery.error || detailQuery.isFetching ? undefined : detailQuery.data?.occurrences}
-          rowKey={(r) => r.id}
-          query={detailQuery}
-          empty={{ title: S.noOccs }}
-        />
+        {historyTarget && <Flex vertical gap={24}>
+          <DescriptionList columns={2} items={[
+            { label: S.template, value: S.fixedRevision(historyTarget.templateName, historyTarget.revision) },
+            { label: S.cols.rule, value: ruleText(historyTarget.kind, historyTarget.localStart) },
+            { label: S.localStart, value: formatLocalStartDisplay(historyTarget.localStart) },
+            { label: S.cols.timezone, value: S.zoneOption(S.zoneNames[historyTarget.timezone] ?? historyTarget.timezone, historyTarget.timezone) },
+            { label: S.missedPolicy, value: S.missed[historyTarget.missedPolicy] },
+            { label: S.cols.state, value: ST[historyTarget.state] },
+          ]} />
+          {session?.deploy && !detailQuery.isFetching && !detailQuery.error &&
+            <SchedulePreview row={historyTarget} detail={detailQuery.data?.schedule} session={session} />}
+          <DataTable<ScheduleOccurrence>
+            variant="inset"
+            columns={occCols}
+            data={detailQuery.error || detailQuery.isFetching ? undefined : detailQuery.data?.occurrences}
+            rowKey={(r) => r.id}
+            query={detailQuery}
+            empty={{ title: S.noOccs }}
+          />
+        </Flex>}
       </FormDrawer>
       <ReasonModal
         open={runTarget !== null}
@@ -366,7 +361,7 @@ function ScheduleDrawer({ env, site, loadingSite, onClose, onCreated, session }:
   const templateHelp = workflows.error ? (
     <>{errorText(workflows.error)} <Button type="link" onClick={() => void workflows.refetch()}>{msg.common.retry}</Button></>
   ) : !workflows.isPending && !templates.length ? (
-    <>{S.templateMissing}<Link to={envHref(env, "release/workflows/templates")}>{S.goTemplates}</Link></>
+    <>{S.templateMissing}<Link to={envHref(env, "release/workflows")}>{S.goTemplates}</Link></>
   ) : undefined;
 
   return (
@@ -381,7 +376,6 @@ function ScheduleDrawer({ env, site, loadingSite, onClose, onCreated, session }:
       onSubmit={form.submit}
     >
       <Form
-        className={s.scheduleForm}
         form={form}
         layout="vertical"
         initialValues={{ kind: "daily", missedPolicy: "skip" }}
@@ -406,8 +400,6 @@ function ScheduleDrawer({ env, site, loadingSite, onClose, onCreated, session }:
               title: schedulable(t) ? undefined : D.unsupported }))}
           />
         </Form.Item>
-        {selected && <ScheduleBindings session={session} template={selected} busy={create.isPending}
-          value={bindings} update={next => { setDirty(true); setBindings(next); create.reset(); }} />}
         <Row gutter={[24, 16]}>
           <Col xs={24} lg={12}><Form.Item name="kind" label={S.ruleKind} rules={[{ required: true }]}>
             <Segmented block options={Object.entries(S.kind).map(([value, label]) => ({ value, label }))} />
@@ -464,12 +456,13 @@ function ScheduleDrawer({ env, site, loadingSite, onClose, onCreated, session }:
             showNow={false}
             disabledDate={(d) => !!now && d.format("YYYY-MM-DD") < now.format("YYYY-MM-DD")}
             placeholder={S.localStartPlaceholder}
-            className={s.fullWidth}
           />
         </Form.Item>
         <Form.Item name="missedPolicy" label={S.missedPolicy} rules={[{ required: true }]}>
           <Select options={Object.entries(S.missed).map(([value, label]) => ({ value, label }))} />
         </Form.Item>
+        {selected && <ScheduleBindings session={session} template={selected} busy={create.isPending}
+          value={bindings} update={next => { setDirty(true); setBindings(next); create.reset(); }} />}
       </Form>
     </FormDrawer>
   );

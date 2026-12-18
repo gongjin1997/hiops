@@ -1,8 +1,7 @@
-import { ChevronDown, ChevronRight } from "lucide-react";
 import { msg } from "@/i18n";
 import type { PlanRow } from "../util";
 import M from "./planItemMessages.json";
-import { CopyText, DescriptionList, IconButton, Mono, type DataTableProps, type DescItem } from "@/foundation";
+import { CopyText, DescriptionList, Mono, rowExpansion, type DataTableProps, type DescItem } from "@/foundation";
 
 const valueOf = (v?: string) => (typeof v === "string" ? v.trim() : "");
 const missing = (applicable = true) => <span className="hi-muted">{applicable ? M.unknown : M.notApplicable}</span>;
@@ -47,16 +46,5 @@ function PlanItemDetails({ row, extra = [] }: { row: PlanRow; extra?: DescItem[]
 }
 
 /** 计划行的展开内容：快照里的序号、模板和摘要；extra 补充表格里放不下的列（依赖、差异、脚本、说明）。 */
-export const planItemExpansion = (extra?: (row: PlanRow) => DescItem[]): DataTableProps<PlanRow>["expandable"] => ({
-  columnWidth: 48,
-  expandIcon: ({ expanded, record, onExpand }) => (
-    <IconButton
-      size="small"
-      label={(expanded ? M.hide : M.show) + " · " + identity(record)}
-      aria-expanded={!!expanded}
-      icon={expanded ? <ChevronDown size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}
-      onClick={(e) => onExpand(record, e)}
-    />
-  ),
-  expandedRowRender: (row) => <PlanItemDetails row={row} extra={extra?.(row)} />,
-});
+export const planItemExpansion = (extra?: (row: PlanRow) => DescItem[]): DataTableProps<PlanRow>["expandable"] =>
+  rowExpansion<PlanRow>({ show: M.show, hide: M.hide, name: identity, render: (row) => <PlanItemDetails row={row} extra={extra?.(row)} /> });

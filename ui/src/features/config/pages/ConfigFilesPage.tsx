@@ -85,6 +85,7 @@ function ConfigFileList({ env, canWrite, head }: { env: string; canWrite: boolea
   usePageCrumbs([selected && { label: selected.name }]);
 
   const targetName = (slug: string) => targets.data?.environments.find((t) => t.slug === slug)?.name ?? slug;
+  const appName = (slug: string) => targets.data?.applications.find((a) => a.slug === slug)?.name || slug;
   const groups = useMemo(() => {
     const kw = q.trim().toLowerCase();
     const m = new Map<string, ConfigFile[]>();
@@ -107,7 +108,7 @@ function ConfigFileList({ env, canWrite, head }: { env: string; canWrite: boolea
   } else if (!selected) {
     right = id ? <BlockState icon={<FileText size={40} strokeWidth={1.2} aria-hidden />} title={msg.shell.states.objectGone(F.listLabel)} /> : <BlockState icon={<FileText size={40} strokeWidth={1.2} aria-hidden />} title={F.pick} />;
   } else {
-    right = <FileDetail key={selected.id} env={env} file={selected} targetName={targetName(selected.environment)} canWrite={canWrite} />;
+    right = <FileDetail key={selected.id} env={env} file={selected} targetName={targetName(selected.environment)} appName={selected.application && appName(selected.application)} canWrite={canWrite} />;
   }
 
   return (
@@ -134,6 +135,7 @@ function ConfigFileList({ env, canWrite, head }: { env: string; canWrite: boolea
           env={env}
           open={creating}
           targets={targets.data?.environments ?? []}
+          applications={(targets.data?.applications ?? []).filter((a) => !a.archived)}
           onClose={() => setCreating(false)}
           onCreated={(f) => { setCreating(false); open(f); }}
         />
@@ -142,7 +144,7 @@ function ConfigFileList({ env, canWrite, head }: { env: string; canWrite: boolea
   );
 }
 
-function FileDetail({ env, file, targetName, canWrite }: { env: string; file: ConfigFile; targetName: string; canWrite: boolean }) {
+function FileDetail({ env, file, targetName, appName, canWrite }: { env: string; file: ConfigFile; targetName: string; appName?: string; canWrite: boolean }) {
   const [sp, setSp] = useSearchParams();
   const versions = useConfigFileVersions(env, file.id);
   const { message } = App.useApp();
@@ -192,6 +194,7 @@ function FileDetail({ env, file, targetName, canWrite }: { env: string; file: Co
         <Flex align="center" gap={12}>
           <Typography.Text strong ellipsis>{file.name}</Typography.Text>
           <Tag variant="outlined">{targetName}</Tag>
+          {appName && <Tag variant="outlined" title={F.application}>{appName}</Tag>}
           <Tag>{F.revision(file.version)}</Tag>
         </Flex>
       }
@@ -264,14 +267,18 @@ function FileDetail({ env, file, targetName, canWrite }: { env: string; file: Co
 interface NewFile {
   name: string;
   environment: string;
+  application?: string;
   content: string;
 }
 
-function CreateFileDrawer({ env, open, targets, onClose, onCreated }: { env: string; open: boolean; targets: { slug: string; name: string }[]; onClose: () => void; onCreated: (f: ConfigFile) => void }) {
+type Choice = { slug: string; name: string };
+
+function CreateFileDrawer({ env, open, targets, applications, onClose, onCreated }: { env: string; open: boolean; targets: Choice[]; applications: Choice[]; onClose: () => void; onCreated: (f: ConfigFile) => void }) {
   const [form] = Form.useForm<NewFile>();
   const [dirty, setDirty] = useState(false);
   const name = (Form.useWatch("name", form) as string | undefined) ?? "";
-  const create = useAction((v: NewFile) => fileApi.create(env, { name: v.name.trim(), environment: v.environment, content: v.content }), {
+  const create = useAction((v: NewFile) => fileApi.create(env, { name: v.name.trim(), environment: v.environment, ...(v.application ? { application: v.application } : {}), content: v.content }), {
+    form,
     success: F.created,
     invalidate: [configKeys.files(env)],
     errorToast: false,
@@ -295,6 +302,10 @@ function CreateFileDrawer({ env, open, targets, onClose, onCreated }: { env: str
         </Form.Item>
         <Form.Item name="environment" label={F.target} rules={[{ required: true, message: F.targetRequired }]}>
           <Select options={targets.map((t) => ({ value: t.slug, label: t.name || t.slug }))} />
+        </Form.Item>
+        <Form.Item name="application" label={F.application} extra={F.applicationHint}>
+          <Select allowClear showSearch optionFilterProp="label" placeholder={F.applicationAny}
+            options={applications.map((a) => ({ value: a.slug, label: a.name ? F.targetOption(a.name, a.slug) : a.slug }))} />
         </Form.Item>
         <Form.Item name="content" label={F.content} extra={F.sizeLimit} rules={[{ required: true, message: F.contentRequired }]}>
           <CodeEditor value="" language={languageOf(name)} ariaLabel={F.content} minHeight={320} />

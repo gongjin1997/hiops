@@ -237,7 +237,7 @@ it("已保存任务均无定义编辑入口，只读只能查看；切换触发�
 it("无模板时指明创建入口，缺必填项给出反馈，未提交", async () => {
   mount({ templates: [] });
   const dialog = await openForm();
-  expect((await dialog.findByText("前往编排流程")).getAttribute("href")).toBe("/console/env/lab/release/workflows/templates");
+  expect((await dialog.findByText("前往编排流程")).getAttribute("href")).toBe("/console/env/lab/release/workflows");
   save(dialog);
   await dialog.findByText("请输入任务名称");
   expect(writes).toHaveLength(0);

@@ -220,7 +220,7 @@ function UpstreamDrawer({
           <Input placeholder={I.upstreams.baseUrlPlaceholder} />
         </Form.Item>
         <Form.Item name="timeoutMs" label={I.upstreams.timeoutLabel}>
-          <InputNumber controls={false} min={100} max={300000} style={{ width: "100%" }} />
+          <InputNumber controls={false} min={100} max={300000} />
         </Form.Item>
         <Form.Item name="healthCheckPath" label={I.upstreams.healthLabel}>
           <Input placeholder={I.upstreams.healthPlaceholder} />

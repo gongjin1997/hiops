@@ -26,7 +26,7 @@ export type { ExecConfirmOptions } from "./feedback/ExecConfirm";
 export { NotFound, ObjectGone, RequirePerm } from "./feedback/Guard";
 
 // 表单：三种容器、离开确认、一次性凭证、选项卡片、勾选列表
-export { AsideSection, Field, FormActions, FormColumns, FormDrawer, FormLock, FormModal, FormPage, FormSection, NumberedSteps, ReasonModal, useCloseGuard, useUnsavedGuard } from "./form/Forms";
+export { AsideSection, Field, FormActions, FormColumns, FormDrawer, FormLock, FormModal, FormGroup, FormPage, FormSection, NumberedSteps, ReasonModal, useCloseGuard, useUnsavedGuard } from "./form/Forms";
 export type { FormPageProps } from "./form/Forms";
 export { OneTimeSecret } from "./form/OneTimeSecret";
 export { FileButton, FileField } from "./form/File";
@@ -49,9 +49,10 @@ export { TIME_WIDTH } from "./table/columns";
 export type { Column } from "./table/columns";
 export type { Density } from "./table/prefs";
 export { NameLink, RowActionButton, RowActions, actionMenuItems } from "./table/RowActions";
+export { rowExpansion } from "./table/rowExpansion";
 export type { RowActionDef } from "./table/RowActions";
 export { FilterSelect, RefreshButton, SearchInput, Toolbar, UpdatedAt } from "./toolbar/Toolbar";
-export type { FilterDef, ToolbarProps } from "./toolbar/Toolbar";
+export type { FilterDef, MoreField, ToolbarProps } from "./toolbar/Toolbar";
 export { TimeRangeFilter, rangeToQuery } from "./toolbar/TimeRange";
 export type { RangeKey } from "./toolbar/TimeRange";
 

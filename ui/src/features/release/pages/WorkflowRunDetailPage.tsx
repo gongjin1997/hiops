@@ -1,7 +1,7 @@
 // 编排运行详情（docs/design/页面设计.md 7.14，P7）：展示各步骤状态、关联发布/变更链接与事件日志，支持逐步决定人工检查点、重试失败步骤、续跑与终止。
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
-import { Button, Skeleton, Tag, Flex } from "antd";
+import { Button, Skeleton, Tag, Flex, Typography } from "antd";
 import { msg } from "@/i18n";
 import { usePageCrumbs } from "@/lib/page/meta";
 import { LogViewer } from "@/components/Log/LogViewer";
@@ -15,7 +15,7 @@ import { DecisionDialog } from "../checkpoint/DecisionDialog";
 import L from "../checkpoint/messages.json";
 import { flowEventsToLogLines, flowStateTone } from "../util";
 import s from "../release.module.css";
-import { type Column, CopyText, DataTable, EmptyState, ErrorState, ForbiddenState, LOADED, Mono, Notice, ObjectSummary, PageLoading, Panel, Person, ReasonModal, SectionTitle, SplitPanel, StatusDot, Time, useConfirm } from "@/foundation";
+import { type Column, CopyText, DataTable, EmptyState, ErrorState, ForbiddenState, LOADED, Mono, Notice, ObjectSummary, PageLoading, Panel, Person, ReasonModal, SplitPanel, StatusDot, Time, useConfirm } from "@/foundation";
 
 const W = msg.release.workflows;
 const D = W.detailPage;
@@ -73,17 +73,17 @@ function RunDetail({ access }: { access: RunAccess }) {
   const requested = canExec && keys.length === 1 && waiting(data, keys[0]) ? keys[0] : undefined;
   const stepCols: Column<FlowStepRow>[] = [
     { key: "k", title: D.stepCols.key, render: (_, r) => r.key === requested ? <LocatedStep step={r.key} /> : <Mono>{r.key}</Mono> },
-    { key: "kind", title: D.stepCols.kind, width: 132, render: (_, r) => <Tag>{W.stepKinds[r.kind] ?? r.kind}</Tag> },
+    { key: "kind", title: D.stepCols.kind, width: 112, render: (_, r) => <Tag>{W.stepKinds[r.kind] ?? r.kind}</Tag> },
     {
-      key: "st", 
+      key: "st",
       title: D.stepCols.state,
-      width: 112,
+      width: 96,
       render: (_, r) => <StatusDot tone={flowStateTone(r.state)}>{ST[r.state] ?? r.state}</StatusDot>,
     },
     {
-      key: "ref", 
+      key: "ref",
       title: D.stepCols.ref,
-      width: 160,
+      width: 144,
       render: (_, r) => {
         if (r.releaseId) return <Link to={envHref(env, `release/releases/${enc(r.releaseId)}`)}><Mono>{r.releaseId}</Mono></Link>;
         if (r.changeId) return <Link to={envHref(env, `release/changes/${enc(r.changeId)}`)}><Mono>{r.changeId}</Mono></Link>;
@@ -120,8 +120,11 @@ function RunDetail({ access }: { access: RunAccess }) {
           ]}
         />}
       >
+        {/* 右栏（执行详情 P7）：卡片头是步骤状态和运行的操作，日志撑满下面的高度，标题放在日志工具条里。 */}
         <Panel
           variant="plain"
+          padding="none"
+          title={D.stepsTitle}
           extra={
             <Flex gap={8} wrap align="center">
               {canExec && (run.state === "failed" || run.state === "running") && (
@@ -138,20 +141,20 @@ function RunDetail({ access }: { access: RunAccess }) {
             </Flex>
           }
         >
-          <Flex vertical gap={16}>
-            {result && <Notice type={result.type} action={result.uncertain &&
-              <Button size="small" loading={query.isFetching} onClick={() => void act.refresh()}>{L.refresh}</Button>}>
-              {result.text}
-            </Notice>}
-            {keys.length > 0 && !requested && !result && <Notice type="warning">{L.changed}</Notice>}
-            <SectionTitle>{D.stepsTitle}</SectionTitle>
-            <DataTable<FlowStepRow> variant="inset" columns={stepCols} data={steps} rowKey={(r) => r.key} query={LOADED} empty={{ title: msg.common.empty }} />
-
-            <SectionTitle>{D.eventsTitle}</SectionTitle>
+          <Flex vertical className={s.logPane}>
+            <Flex vertical gap={16} className="hi-pad">
+              {result && <Notice type={result.type} action={result.uncertain &&
+                <Button size="small" loading={query.isFetching} onClick={() => void act.refresh()}>{L.refresh}</Button>}>
+                {result.text}
+              </Notice>}
+              {keys.length > 0 && !requested && !result && <Notice type="warning">{L.changed}</Notice>}
+              <DataTable<FlowStepRow> variant="inset" noFoot columns={stepCols} data={steps} rowKey={(r) => r.key} query={LOADED} empty={{ title: msg.common.empty }} />
+            </Flex>
             {logLines.length === 0 ? (
               <EmptyState title={D.noEvents} />
             ) : (
-              <LogViewer lines={logLines} running={running} bordered filename={`workflow-${run.id}.log`} ariaLabel={D.eventsTitle} />
+              <LogViewer lines={logLines} running={running} filename={`workflow-${run.id}.log`} ariaLabel={D.eventsTitle}
+                title={<Typography.Text strong>{D.eventsTitle}</Typography.Text>} />
             )}
           </Flex>
         </Panel>

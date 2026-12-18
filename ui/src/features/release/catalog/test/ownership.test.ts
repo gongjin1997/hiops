@@ -2,7 +2,6 @@ import { afterEach, expect, it, vi } from "vitest";
 import { api } from "@/lib/request/client";
 import type { Access } from "../access";
 import { configs, history, revision } from "../data";
-import { saveConfig } from "../configuration";
 import { applicationOf, eligible, sameOwner } from "../ownership";
 import { recheck } from "../../deploySteps/model";
 
@@ -34,17 +33,6 @@ it.each([other, legacy, { ...file, environment: "west" }])("rejects reassignment
   expect(sameOwner(file, row)).toBe(false);
   vi.spyOn(api, "get").mockResolvedValue({ items: [file, { ...row, id: file.id, version: 2, versionId: "next" }] });
   return expect(history(s, file, signal)).rejects.toThrow();
-});
-it("does not attach an owner to updates or accept a changed owner", async () => {
-  const put = vi.spyOn(api, "put").mockResolvedValue({ ...file, application: "billing", version: 2, versionId: "next" });
-  await expect(saveConfig(s, file, file, "", signal)).rejects.toThrow();
-  expect(put.mock.calls[0][1]).toEqual({ content: "", expectedVersion: 1 });
-});
-it.each([file, legacy])("binds only at creation and checks the no-content legacy case %#", async row => {
-  const create = vi.spyOn(api, "post").mockResolvedValue(row);
-  vi.spyOn(api, "get").mockResolvedValue({ items: [row] });
-  expect(await saveConfig(s, row, undefined, "", signal)).toEqual(revision(row));
-  expect(JSON.parse(JSON.stringify(create.mock.calls[0][1]))).toEqual({ name: row.name, environment: row.environment, content: "", ...(row.application && { application: row.application }) });
 });
 it.each([
   ["orders", "v1", "billing", "v2", true],

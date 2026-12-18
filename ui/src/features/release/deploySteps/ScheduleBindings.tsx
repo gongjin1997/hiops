@@ -8,8 +8,7 @@ import { useWorkflows, type FlowTemplateRow, type ScheduleRecord } from "../api"
 import { DeployFields, EffectiveBindings } from "./Fields";
 import { schedulable, type Bindings } from "./model";
 import L from "./messages.json";
-import s from "../release.module.css";
-import { Notice } from "@/foundation";
+import { FormGroup, FormSection, Hint, Notice } from "@/foundation";
 
 export function useBindingScope(env: string) {
   const nav = useNavigation(env);
@@ -25,22 +24,24 @@ export function ScheduleBindings({ session, template, value, update, busy }: {
   const rows = template.spec.steps.filter(st => st.kind === "deploy");
   if (!rows.length) return null;
   if (!session.deploy) return <Notice type="warning">{L.denied}</Notice>;
-  return <Flex vertical gap={8}>
-    <strong>{L.bound}</strong>
-    <Notice>{L.overrideTip}</Notice>
-    {rows.map(st => <div key={st.key} className={s.box} role="group" aria-label={st.key}>
-      <strong>{st.key}</strong>
-      <DeployFields session={session} value={st.release!} busy={busy} change={() => undefined} override={{
-        binding: Object.hasOwn(value, st.key) ? value[st.key] : {},
-        set(patch) {
-          const next = { ...value };
-          if (Object.keys(patch).length) next[st.key] = patch;
-          else delete next[st.key];
-          update(next);
-        },
-      }} />
-    </div>)}
-  </Flex>;
+  // 放在表单最后：标题和说明，然后每个应用发布步骤一组（FormGroup，组与组之间一条分隔线，不画框）
+  return <>
+    <FormSection>{L.bound}</FormSection>
+    <Flex vertical gap={24}>
+      <Hint>{L.overrideTip}</Hint>
+      {rows.map(st => <FormGroup key={st.key} title={st.key}>
+        <DeployFields session={session} value={st.release!} busy={busy} change={() => undefined} override={{
+          binding: Object.hasOwn(value, st.key) ? value[st.key] : {},
+          set(patch) {
+            const next = { ...value };
+            if (Object.keys(patch).length) next[st.key] = patch;
+            else delete next[st.key];
+            update(next);
+          },
+        }} />
+      </FormGroup>)}
+    </Flex>
+  </>;
 }
 
 export function SchedulePreview({ row, detail, session }: {

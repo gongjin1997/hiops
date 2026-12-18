@@ -6,27 +6,29 @@ import { releaseStatusTone } from "../util";
 import { useBatch } from "./read";
 import type { Batch, Result } from "./model";
 import M from "./messages.json";
-import s from "../release.module.css";
-import { ErrorState, Hint, Mono, Notice, SectionTitle, StatusDot, Time } from "@/foundation";
+import { DataTable, ErrorState, Hint, LOADED, Mono, Notice, rowExpansion, SectionTitle, StatusDot, Time, TIME_WIDTH, type Column } from "@/foundation";
 
 const R = msg.release;
+const D = msg.release.releases.detailPage.nodeCols;
 const statusLabel = (status?: string) => status ? R.status[status] ?? status : msg.common.empty;
-function NodeResult({ id, task, events }: Result) {
-  return <div className={s.box}>
-    <Flex gap={8} wrap align="center" justify="space-between">
-      <strong>{task?.nodeName || msg.common.empty} · <Mono>{id}</Mono></strong>
-      {task?.resultUncertain ? <Tag>{M.uncertain}</Tag> :
-        task?.status && <StatusDot tone={releaseStatusTone(task.status)}>{statusLabel(task.status)}</StatusDot>}
-    </Flex>
-    {task ? <>
-      <Hint>{M.task} · {task.id} · <Time value={task.updatedAt} /></Hint>
-      <div>{M.result} · {statusLabel(task.status)} · {task.message || msg.common.empty}</div>
-      {events.length === 0 ? <Hint>{M.events} · {msg.common.empty}</Hint> :
-        events.map(ev => <div key={ev.seq}>
-          <Hint><Time value={ev.createdAt} /> · {M.event} #{ev.seq}</Hint> · {ev.message || msg.common.empty}
-        </div>)}
-    </> : <Hint>{M.missingNode}</Hint>}
-  </div>;
+// 每台节点一行：节点、结果、说明、更新时间；它的事件在展开行里看（DESIGN.md 5.6 展开行），不再一台一个带边框的框。
+function resultColumns(): Column<Result>[] {
+  return [
+    { key: "node", title: D.node, render: (_, { id, task }) =>
+      <span title={id}>{task?.nodeName || id} <Hint>{task?.nodeName ? id : ""}</Hint></span> },
+    { key: "state", title: D.status, width: 96, render: (_, { task }) => !task ? <Hint>{M.missingNode}</Hint> :
+      task.resultUncertain ? <Tag>{M.uncertain}</Tag> : <StatusDot tone={releaseStatusTone(task.status)}>{statusLabel(task.status)}</StatusDot> },
+    { key: "message", title: D.message, render: (_, { task }) => task?.message || msg.common.empty },
+    { key: "at", title: D.updatedAt, width: TIME_WIDTH, render: (_, { task }) => task ? <Time value={task.updatedAt} /> : msg.common.empty },
+  ];
+}
+
+function Events({ task, events }: Result) {
+  return <Flex vertical gap={4}>
+    {task && <Hint>{M.task} · {task.id}</Hint>}
+    {events.length === 0 ? <Hint>{M.events} · {msg.common.empty}</Hint> :
+      events.map(ev => <span key={ev.seq}><Hint><Time value={ev.createdAt} /> · {M.event} #{ev.seq}</Hint> · {ev.message || msg.common.empty}</span>)}
+  </Flex>;
 }
 
 export function BatchPanel({ access, plan, batch }: { access: Access; plan: ChangePlan; batch: Batch }) {
@@ -46,6 +48,8 @@ export function BatchPanel({ access, plan, batch }: { access: Access; plan: Chan
       {query.data.status && <StatusDot tone={releaseStatusTone(query.data.status)}>{statusLabel(query.data.status)}</StatusDot>}
     </Flex>
     <SectionTitle>{M.planned} · {ids.length}</SectionTitle>
-    {query.data.rows.map(row => <NodeResult key={row.id} {...row} />)}
+    <DataTable<Result> variant="inset" noFoot columns={resultColumns()} data={query.data.rows} rowKey={(r) => r.id} query={LOADED}
+      expandable={rowExpansion<Result>({ show: M.showEvents, hide: M.hideEvents, name: (r) => r.task?.nodeName || r.id, render: (row) => <Events {...row} /> })}
+      empty={{ title: M.missingNode }} />
   </Flex>;
 }

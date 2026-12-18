@@ -1,5 +1,5 @@
 import { envApi } from "@/lib/env";
-import { api, enc } from "@/lib/request/client";
+import { api } from "@/lib/request/client";
 import type { Access } from "./access";
 import { artifacts, artifactOK, belongs, check, valid, type Artifact } from "./data";
 import L from "./messages.json";
@@ -33,19 +33,4 @@ export async function upload(s: Access, name: string, version: string, file: Fil
   const rows = await artifacts(s, signal);
   if (!matches(expected, rows.find(row => row.id === expected.id))) throw new Error(L.verifyFailed);
   return { rows, id: expected.id };
-}
-
-export async function download(s: Access, row: Artifact, signal: AbortSignal) {
-  if (!s.artifact || !artifactOK(row)) throw new Error(L.invalid);
-  check(s, signal);
-  const blob = await api.get<Blob>(envApi(s.env, "/artifacts/" + enc(row.id) + "/download"), {
-    signal, expectedStatus: 200, responseType: "blob", headers: { "Cache-Control": "no-store" },
-  });
-  if (blob.size !== row.size || await digest(blob) !== row.sha256) throw new Error(L.verifyFailed);
-  check(s, signal);
-  const link = document.createElement("a");
-  link.download = row.filename;
-  link.href = URL.createObjectURL(blob);
-  link.click();
-  window.setTimeout(() => URL.revokeObjectURL(link.href), 30000);
 }

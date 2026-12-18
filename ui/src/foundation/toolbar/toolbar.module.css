@@ -2,6 +2,8 @@
 .bar { flex: none; display: flex; align-items: center; gap: var(--hi-space-16); min-height: 64px; padding: var(--hi-space-16) var(--hi-space-24); }
 .left { flex: 1 1 auto; min-width: 0; flex-wrap: wrap; }
 .right { flex: none; margin-left: auto; }
+/* inset 表格里：表格左右各伸出 12，工具栏左右内边距跟着收成 12，搜索框和首列文字、周围内容对齐 */
+.inset { padding-inline: var(--hi-space-12); }
 /* 批量模式：整行浅色底，提示“正在批量选择”；仍是一行，放不下的操作收进“更多” */
 .batch { background: var(--hi-color-fill-selected); }
 .batch > .left { flex-wrap: nowrap; }

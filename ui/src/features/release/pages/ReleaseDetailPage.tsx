@@ -1,7 +1,7 @@
 // 发布详情（docs/design/页面设计.md 7.12，P7）：展示目标节点进度与不确定回执提示、实时事件日志，支持终止、重试与回滚。
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { Button, Select, Skeleton, Tag, Flex } from "antd";
+import { Button, Select, Skeleton, Tag, Flex, Typography } from "antd";
 import { msg } from "@/i18n";
 import { usePageCrumbs } from "@/lib/page/meta";
 import { LogViewer } from "@/components/Log/LogViewer";
@@ -15,10 +15,10 @@ import { useAccess, type Access } from "../catalog/access";
 import { useDetail } from "../records/read";
 import { merge, useProgress } from "../records/events";
 import L from "../catalog/messages.json";
-import { NodeProgress, TaskCard } from "../nodeSelection/Progress";
+import { NodeProgress, TaskFacts } from "../nodeSelection/Progress";
 import { eventsFor, nodeName } from "../nodeSelection/tasks";
 import s from "../release.module.css";
-import { ConfirmProvider, CopyText, EmptyState, ErrorState, ForbiddenState, Mono, ObjectSummary, Panel, SectionTitle, SegmentBar, SplitPanel, StatusDot, Time, useConfirm } from "@/foundation";
+import { ConfirmProvider, CopyText, EmptyState, ErrorState, ForbiddenState, Hint, Mono, ObjectSummary, Panel, SegmentBar, SplitPanel, StatusDot, Time, useConfirm } from "@/foundation";
 
 const R = msg.release.releases;
 const D = R.detailPage;
@@ -123,8 +123,11 @@ function Detail({ access, id }: { access: Access; id: string }) {
         </div>
       </>}
     >
+      {/* 右栏（执行详情 P7）：卡片头是整次发布的进度和操作，日志撑满下面的高度，日志标题和节点范围放在日志工具条里，不再套一个带边框的日志框。 */}
       <Panel
         variant="plain"
+        padding="none"
+        title={D.progressTitle}
         extra={
           <Flex gap={8} wrap align="center">
             {canExec && running && (
@@ -186,30 +189,31 @@ function Detail({ access, id }: { access: Access; id: string }) {
           </Flex>
         }
       >
-        <Flex vertical gap={16}>
-          <SegmentBar
-            total={nodes.length}
-            parts={[
-              { tone: "success", label: ST.succeeded, count: okCount },
-              { tone: "processing", label: ST.running, count: runCount },
-              { tone: "error", label: ST.failed, count: failCount },
-              { tone: "neutral", label: ST.queued, count: waitCount },
-              { tone: "neutral", label: ST.cancelled, count: cancelled },
-            ]}
-          />
-          {active && <TaskCard task={active} clear={() => setNode("")} />}
-          <Flex gap={8} wrap align="center" justify="space-between">
-            <SectionTitle>{D.logsTitle}</SectionTitle>
-            <Flex gap={8} wrap align="center">
-              {stream.status}
-              <Select aria-label={L.eventSource} value={node} onChange={setNode}
-                options={[{ label: L.allNodes, value: "" }, ...nodes.map(n => ({ value: n.id, label: nodeName(n) }))]} />
-            </Flex>
+        <Flex vertical className={s.logPane}>
+          <Flex vertical gap={16} className="hi-pad">
+            <SegmentBar
+              total={nodes.length}
+              parts={[
+                { tone: "success", label: ST.succeeded, count: okCount },
+                { tone: "processing", label: ST.running, count: runCount },
+                { tone: "error", label: ST.failed, count: failCount },
+                { tone: "neutral", label: ST.queued, count: waitCount },
+                { tone: "neutral", label: ST.cancelled, count: cancelled },
+              ]}
+            />
+            {active && <TaskFacts task={active} />}
           </Flex>
           {logLines.length === 0 ? (
             <EmptyState title={D.noEvents} />
           ) : (
-            <LogViewer key={node} lines={logLines} running={running} bordered filename={`release-${rel.id}.log`} ariaLabel={D.logsTitle} />
+            <LogViewer key={node} lines={logLines} running={running} filename={`release-${rel.id}.log`} ariaLabel={D.logsTitle} title={
+              <Flex gap={8} align="center">
+                <Typography.Text strong>{D.logsTitle}</Typography.Text>
+                <Select size="small" aria-label={L.eventSource} value={node} onChange={setNode} popupMatchSelectWidth={false}
+                  options={[{ label: L.allNodes, value: "" }, ...nodes.map(n => ({ value: n.id, label: n.nodeName || n.nodeId, title: nodeName(n) }))]} />
+                {running && <Hint>{stream.status}</Hint>}
+              </Flex>
+            } />
           )}
         </Flex>
       </Panel>

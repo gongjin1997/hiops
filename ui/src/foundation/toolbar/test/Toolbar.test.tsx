@@ -64,3 +64,25 @@ it("一个都放不下时全部收进“批量操作”", async () => {
   fireEvent.click(items[0]);
   expect(run).toHaveBeenCalledTimes(1);
 });
+
+it("不是下拉的少用条件写成 moreFields：在“更多筛选”里带标签竖排，生效的条件计入按钮上的数字", async () => {
+  size.bar = 1200;
+  size.right = 120;
+  size.calls = 0;
+  render(
+    <ConfigProvider theme={{ token: { motion: false } }} button={{ autoInsertSpace: false }}>
+      <Toolbar
+        onRefresh={() => undefined}
+        moreFields={[
+          { key: "app", label: "按应用", active: true, node: <input aria-label="按应用" defaultValue="orders" /> },
+          { key: "target", label: "按部署目标", active: false, node: <input aria-label="按部署目标" /> },
+        ]}
+      />
+    </ConfigProvider>,
+  );
+  const more = screen.getByRole("button", { name: new RegExp(msg.common.moreFilters) });
+  expect(more.textContent).toBe(msg.common.moreFilters + "1");
+  fireEvent.click(more);
+  expect(await screen.findByText("按部署目标")).toBeTruthy();
+  expect((screen.getByLabelText("按应用") as HTMLInputElement).value).toBe("orders");
+});

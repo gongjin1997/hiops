@@ -1,0 +1,103 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { App, ConfigProvider } from "antd";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { afterEach, expect, it, vi } from "vitest";
+import { msg } from "@/i18n";
+import { authKeys } from "@/lib/auth";
+import { envKeys } from "@/lib/env";
+import { ConfigFilesPage } from "../pages/ConfigFilesPage";
+
+vi.mock("@/components/Code/Code", () => ({
+  CodeEditor: ({ value, onChange, ariaLabel }: { value: string; onChange?: (v: string) => void; ariaLabel: string }) =>
+    <textarea aria-label={ariaLabel} value={value} onChange={e => onChange?.(e.target.value)} />,
+  CodeViewer: ({ value, ariaLabel }: { value: string; ariaLabel: string }) => <pre aria-label={ariaLabel}>{value}</pre>,
+  DiffViewer: () => null,
+}));
+
+const F = msg.config.files;
+const root = "/api/v1/environments/main";
+const bound = { id: "f1", name: "orders.yaml", environment: "staging", application: "orders", version: 1, versionId: "r1", content: "a: 1\n" };
+const settings = {
+  environments: [{ slug: "staging", name: "预发布" }],
+  applications: [{ slug: "orders", name: "订单" }, { slug: "legacy", name: "旧应用", archived: true }],
+};
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function mount(reply: (body: Record<string, unknown>) => Response, initial = "/console/env/main/config/files") {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  client.setQueryData(authKeys.me, { user: { id: "u", subjectType: "user" } });
+  client.setQueryData(envKeys.list, [{ id: "main", appId: "a" }]);
+  client.setQueryData(authKeys.navigation("main"), { environmentId: "main", permissions: ["config.file:read", "config.file:write"] });
+  const posts: Record<string, unknown>[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    const path = new URL(url, "http://fixture.invalid").pathname;
+    if (init.method === "GET") {
+      if (path === root + "/configs") return Response.json({ items: [bound] });
+      if (path === root + "/settings") return Response.json(settings);
+      if (path.startsWith(root + "/configs/")) return Response.json({ items: [bound] });
+      return Response.json({}, { status: 404 });
+    }
+    if (init.method === "POST" && path === root + "/configs") {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      posts.push(body);
+      return reply(body);
+    }
+    return Response.json({}, { status: 400 });
+  });
+  const router = createMemoryRouter([
+    { path: "/console/env/:env/config/files", element: <ConfigFilesPage /> },
+    { path: "/console/env/:env/config/files/:id", element: <ConfigFilesPage /> },
+  ], { initialEntries: [initial] });
+  render(<ConfigProvider button={{ autoInsertSpace: false }} theme={{ token: { motion: false } }}>
+    <App><QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider></App>
+  </ConfigProvider>);
+  return { posts, router };
+}
+
+async function fillCreate(application?: string) {
+  fireEvent.click(await screen.findByRole("button", { name: F.create }));
+  const drawer = await screen.findByRole("dialog");
+  const box = within(drawer);
+  fireEvent.change(box.getByLabelText(F.name), { target: { value: "billing.yaml" } });
+  fireEvent.mouseDown(box.getByLabelText(F.target));
+  fireEvent.click(await screen.findByTitle("预发布"));
+  const app = box.getByLabelText(F.application);
+  fireEvent.mouseDown(app);
+  // 已归档的应用后端不接受，不放进候选。
+  await waitFor(() => expect(screen.queryByTitle(F.targetOption("旧应用", "legacy"))).toBeNull());
+  if (application) fireEvent.click(await screen.findByTitle(application));
+  else fireEvent.keyDown(app, { key: "Escape" });
+  fireEvent.change(box.getByLabelText(F.content), { target: { value: "b: 2\n" } });
+  fireEvent.click(box.getByRole("button", { name: msg.config.itemForm.create }));
+  return box;
+}
+
+it("新建配置文件时可以绑定本环境未归档的应用", async () => {
+  const { posts } = mount(body => Response.json({ ...bound, ...body, id: "f2", versionId: "r2" }, { status: 201 }));
+  await fillCreate(F.targetOption("订单", "orders"));
+  await waitFor(() => expect(posts).toEqual([{ name: "billing.yaml", environment: "staging", application: "orders", content: "b: 2\n" }]));
+});
+
+it("不绑定时请求里不带应用", async () => {
+  const { posts } = mount(body => Response.json({ ...body, id: "f2", version: 1, versionId: "r2" }, { status: 201 }));
+  await fillCreate();
+  await waitFor(() => expect(posts).toEqual([{ name: "billing.yaml", environment: "staging", content: "b: 2\n" }]));
+});
+
+it("后端拒绝应用时错误标在绑定应用下面", async () => {
+  mount(() => Response.json({ error: { code: "VALIDATION_FAILED", message: "invalid", details: { fields: [{ field: "application", message: "应用已归档" }] } } }, { status: 422 }));
+  const box = await fillCreate(F.targetOption("订单", "orders"));
+  const field = box.getByLabelText(F.application).closest(".ant-form-item")!;
+  expect(await within(field as HTMLElement).findByText("应用已归档")).toBeTruthy();
+});
+
+it("详情标题写出绑定的应用", async () => {
+  mount(() => Response.json({}, { status: 400 }), "/console/env/main/config/files/f1");
+  expect((await screen.findByTitle(F.application)).textContent).toBe("订单");
+});

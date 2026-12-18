@@ -4,6 +4,7 @@ import { useState, type Key } from "react";
 import { Button, ConfigProvider } from "antd";
 import { msg } from "@/i18n";
 import { DataTable, LOADED, type BatchAction, type Column } from "@/foundation";
+import { isActionColumn, resolveColumns } from "../columns";
 
 interface Host {
   id: string;
@@ -134,4 +135,20 @@ it("没有 id 的表格不出现行高和列设置", () => {
   render(<Hosts />);
   expect(screen.queryByRole("button", { name: msg.common.rowHeight })).toBeNull();
   expect(screen.queryByRole("button", { name: msg.common.columnSettings })).toBeNull();
+});
+
+it("只有 ops、actions 是操作列；叫 action、op 的数据列照常排序、默认隐藏、能在列设置里调整", () => {
+  const cols = [
+    { key: "name", title: "名称" },
+    { key: "action", title: "动作" },
+    { key: "op", title: "类型", defaultHidden: true },
+    { key: "ops", title: "操作" },
+  ];
+  const r = resolveColumns(cols, {});
+  expect(r.ordered.map((c) => c.key)).toEqual(["name", "action", "op", "ops"]);
+  expect(r.visible.map((c) => c.key)).toEqual(["name", "action", "ops"]);
+  expect(["action", "op"].every(r.adjustable)).toBe(true);
+  expect(r.adjustable("ops")).toBe(false);
+  expect(isActionColumn({ key: "actions" })).toBe(true);
+  expect(isActionColumn({ key: "action" })).toBe(false);
 });

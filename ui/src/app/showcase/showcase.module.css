@@ -25,12 +25,9 @@
 .sp i { display: block; margin: 0 auto var(--hi-space-4); background: var(--hi-color-fill-3); }
 .rad { display: flex; gap: var(--hi-space-12); align-items: flex-end; }
 .rad i { display: block; width: 44px; height: 32px; margin-bottom: var(--hi-space-4); border: 1px solid var(--hi-color-border-strong); background: var(--hi-color-fill-1); }
+/* 输入示例按表单栏最宽 640 排（DESIGN.md 5.4） */
+.form { max-width: 640px; }
 .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--hi-space-16) var(--hi-space-24); }
-.field { display: flex; flex-direction: column; gap: var(--hi-space-8); }
-.label { font-weight: 600; }
-.req { margin-right: var(--hi-space-4); color: var(--hi-color-error); }
-.help { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text-tertiary); margin-top: -4px; }
-.err { display: flex; align-items: center; gap: var(--hi-space-4); margin-top: -4px; font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-error); }
 .inline { display: inline-flex; align-items: center; gap: var(--hi-space-8); }
 .block { margin-top: var(--hi-space-16); }
 .gap8 { height: var(--hi-space-8); }

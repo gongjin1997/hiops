@@ -35,8 +35,8 @@ function mount(respond: (url: URL, init: RequestInit) => Response | Promise<Resp
     calls.push(url);
     return respond(url, init);
   });
-  const router = createMemoryRouter([{ path: "/console/env/:env/release/workflows/templates",
-    element: <WorkflowsPage tab="templates" /> }], { initialEntries: ["/console/env/main/release/workflows/templates"] });
+  const router = createMemoryRouter([{ path: "/console/env/:env/release/workflows",
+    element: <WorkflowsPage /> }], { initialEntries: ["/console/env/main/release/workflows"] });
   render(<QueryClientProvider client={client}><ConfigProvider theme={{ token: { motion: false } }} button={{ autoInsertSpace: false }}>
     <App><ConfirmProvider><RouterProvider router={router} /></ConfirmProvider></App>
   </ConfigProvider></QueryClientProvider>);
@@ -70,7 +70,7 @@ it.each(["actor", "role", "app", "env"])("复核工程时切换 %s 不能把旧�
     if (kind === "actor") client.setQueryData(authKeys.me, { user: { id: "other" } });
     if (kind === "role") client.setQueryData(authKeys.navigation(env), auth(env, perms.slice(1)));
     if (kind === "app") client.setQueryData(envKeys.list, [{ id: env, appId: "new" }]);
-    if (kind === "env") await router.navigate("/console/env/lab/release/workflows/templates");
+    if (kind === "env") await router.navigate("/console/env/lab/release/workflows");
   });
   await waitFor(() => expect(active?.aborted).toBe(true));
   await act(async () => { resolve(reply([project])); await pending; });

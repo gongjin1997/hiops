@@ -107,7 +107,7 @@ export function IntegrationsSecuritySection() {
             <Input.TextArea rows={4} />
           </Form.Item>
           <Form.Item name="auditRetentionDays" label={I.security.auditDays}>
-            <InputNumber controls={false} min={180} max={36500} style={{ width: "100%" }} />
+            <InputNumber controls={false} min={180} max={36500} />
           </Form.Item>
           {canWriteSec && (
             <FormActions>
@@ -130,19 +130,19 @@ export function IntegrationsSecuritySection() {
                 <Switch />
               </Form.Item>
               <Form.Item name="passwordExpiryDays" label={I.security.pwdExpiry}>
-                <InputNumber controls={false} min={1} max={3650} style={{ width: "100%" }} />
+                <InputNumber controls={false} min={1} max={3650} />
               </Form.Item>
               <Form.Item name="passwordNoticeDays" label={I.security.pwdNotice}>
-                <InputNumber controls={false} min={0} max={90} style={{ width: "100%" }} />
+                <InputNumber controls={false} min={0} max={90} />
               </Form.Item>
               <Form.Item name="maxConcurrentSessions" label={I.security.maxSessions}>
-                <InputNumber controls={false} min={1} max={50} style={{ width: "100%" }} />
+                <InputNumber controls={false} min={1} max={50} />
               </Form.Item>
               <Form.Item name="idleTimeoutMinutes" label={I.security.idleTimeout}>
-                <InputNumber controls={false} min={1} max={1440} style={{ width: "100%" }} />
+                <InputNumber controls={false} min={1} max={1440} />
               </Form.Item>
               <Form.Item name="absoluteTimeoutHours" label={I.security.absTimeout}>
-                <InputNumber controls={false} min={1} max={168} style={{ width: "100%" }} />
+                <InputNumber controls={false} min={1} max={168} />
               </Form.Item>
               {canWriteAuth && (
                 <FormActions>
@@ -249,13 +249,13 @@ export function IntegrationsRuntimeSection() {
             <Switch />
           </Form.Item>
           <Form.Item name="parameterArchiveMonths" label={I.runtime.paramArchive}>
-            <InputNumber controls={false} min={0} max={1200} style={{ width: "100%" }} />
+            <InputNumber controls={false} min={0} max={1200} />
           </Form.Item>
           <Form.Item name="maintenanceTimezone" label={I.runtime.timezone}>
             <Select showSearch options={TIMEZONE_OPTIONS.map((tz) => ({ value: tz, label: tzLabel(tz) }))} />
           </Form.Item>
           <Form.Item name="operationLogDays" label={I.runtime.opLogDays}>
-            <InputNumber controls={false} min={0} max={36500} style={{ width: "100%" }} />
+            <InputNumber controls={false} min={0} max={36500} />
           </Form.Item>
           {canWrite && (
             <FormActions>
@@ -274,28 +274,28 @@ export function IntegrationsRuntimeSection() {
         <Form form={retForm} layout="vertical" disabled={!canWrite} onFinish={(v) => saveRet.mutate(v)}>
           {!!saveRet.error && <Notice type="error">{errorText(saveRet.error)}</Notice>}
           <Form.Item name="auditRetentionDays" label={I.runtime.auditDays}>
-            <InputNumber controls={false} min={180} max={36500} style={{ width: "100%" }} />
+            <InputNumber controls={false} min={180} max={36500} />
           </Form.Item>
           <Form.Item name="executionLogDays" label={I.runtime.execDays}>
-            <InputNumber controls={false} min={1} max={36500} style={{ width: "100%" }} />
+            <InputNumber controls={false} min={1} max={36500} />
           </Form.Item>
           <Form.Item name="gatewayCallDays" label={I.runtime.gatewayDays}>
-            <InputNumber controls={false} min={1} max={36500} style={{ width: "100%" }} />
+            <InputNumber controls={false} min={1} max={36500} />
           </Form.Item>
           <Form.Item name="checkRunDays" label={I.runtime.checkDays}>
-            <InputNumber controls={false} min={1} max={36500} style={{ width: "100%" }} />
+            <InputNumber controls={false} min={1} max={36500} />
           </Form.Item>
           <Form.Item name="webhookDeliveryDays" label={I.runtime.webhookDays}>
-            <InputNumber controls={false} min={1} max={36500} style={{ width: "100%" }} />
+            <InputNumber controls={false} min={1} max={36500} />
           </Form.Item>
           <Form.Item name="inventorySnapshotDays" label={I.runtime.snapshotDays}>
-            <InputNumber controls={false} min={1} max={36500} style={{ width: "100%" }} />
+            <InputNumber controls={false} min={1} max={36500} />
           </Form.Item>
           <Form.Item name="notificationDays" label={I.runtime.notifDays}>
-            <InputNumber controls={false} min={1} max={36500} style={{ width: "100%" }} />
+            <InputNumber controls={false} min={1} max={36500} />
           </Form.Item>
           <Form.Item name="manualUploadTimeoutHours" label={I.runtime.uploadTimeout}>
-            <InputNumber controls={false} min={1} max={8760} style={{ width: "100%" }} />
+            <InputNumber controls={false} min={1} max={8760} />
           </Form.Item>
           {canWrite && (
             <FormActions>

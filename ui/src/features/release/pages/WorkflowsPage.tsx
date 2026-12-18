@@ -1,7 +1,7 @@
-// 编排流程（docs/design/页面设计.md 7.14，P6-07）：运行记录与编排模板双页签、有向无环图依赖编辑器（带客户端环检测 ISS-03）、一键启动编排。
+// 编排流程（docs/design/页面设计.md 7.14，P6-07）：编排模板列表（每行带最近一次运行），运行记录在抽屉里按模板列出；有向无环图依赖编辑器（带客户端环检测 ISS-03）、一键启动编排。
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { App as AntdApp, Button, Col, Flex, Input, Row, Select, Tag, Typography } from "antd";
+import { App as AntdApp, Button, Col, Flex, Input, Row, Select, Typography } from "antd";
 import { Plus, Trash2 } from "lucide-react";
 import { msg } from "@/i18n";
 import { useQueryClient } from "@tanstack/react-query";
@@ -28,23 +28,22 @@ import {
   type FlowTemplateRow,
 } from "../api";
 import { flowStateTone, hasWorkflowCycle, isValidSlug } from "../util";
-import s from "../release.module.css";
-import { DataTable, Field, FormDrawer, Mono, NameLink, Notice, Panel, Person, RowActions, StatusDot, Time, TIME_WIDTH, Toolbar, useConfirm, type Column } from "@/foundation";
+import { DataTable, Duration, Field, FormDrawer, FormGroup, Hint, IconButton, Mono, NameLink, Notice, Panel, Person, RowActions, StatusDot, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const W = msg.release.workflows;
 const ST = msg.release.status;
 
-export function WorkflowsPage({ tab = "runs" }: { tab?: "runs" | "templates" }) {
+export function WorkflowsPage() {
   const env = useRequiredEnvId();
   const nav = useNavigation(env);
   const me = useMe();
   const envs = useEnvironments();
   const session = !me.error && !nav.error && !envs.error && context(env, nav.data, me.data, envs.data);
   if (!session) return <Notice>{nav.isLoading || me.isLoading || envs.isLoading ? msg.common.loading : M.unavailable}</Notice>;
-  return <Workspace key={session.key} tab={tab} session={session} />;
+  return <Workspace key={session.key} session={session} />;
 }
 
-function Workspace({ session, tab }: { session: Session; tab: "templates" | "runs" }) {
+function Workspace({ session }: { session: Session }) {
   const { env } = session;
   const client = useQueryClient();
   const { env: envObj } = useCurrentEnvironment();
@@ -101,10 +100,20 @@ function Workspace({ session, tab }: { session: Session; tab: "templates" | "run
     return latestTemplates.filter((t) => !kw || t.name.toLowerCase().includes(kw));
   }, [latestTemplates, list.q]);
 
-  const filteredRuns = useMemo(() => {
-    const kw = list.q.trim().toLowerCase();
-    return (query.data?.runs ?? []).filter((r) => !kw || r.name.toLowerCase().includes(kw) || r.id.toLowerCase().includes(kw));
-  }, [query.data, list.q]);
+  // 每个模板最近一次运行；运行记录抽屉按模板列出全部运行，新的在前。
+  const lastRuns = useMemo(() => {
+    const map = new Map<string, FlowRunRow>();
+    for (const run of query.data?.runs ?? []) {
+      const cur = map.get(run.template);
+      if (!cur || run.createdAt > cur.createdAt) map.set(run.template, run);
+    }
+    return map;
+  }, [query.data]);
+  const [runsOf, setRunsOf] = useState<FlowTemplateRow | null>(null);
+  const templateRuns = useMemo(() => runsOf
+    ? (query.data?.runs ?? []).filter((r) => r.template === runsOf.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    : [], [query.data, runsOf]);
+  const runHref = (id: string) => envHref(env, `release/workflows/runs/${enc(id)}`);
 
   const hasCycle = useMemo(() => hasWorkflowCycle(steps), [steps]);
 
@@ -212,43 +221,47 @@ function Workspace({ session, tab }: { session: Session; tab: "templates" | "run
   };
 
   const runCols: Column<FlowRunRow>[] = [
-    {
-      key: "name",
-      title: W.runCols.template,
-      render: (_, r) => <NameLink to={envHref(env, `release/workflows/runs/${enc(r.id)}`)}>{r.name}</NameLink>,
-    },
-    { key: "rev", title: W.runCols.revision, width: 92, render: (_, r) => <Mono>v{r.revision}</Mono> },
+    { key: "at", title: W.runCols.createdAt, width: TIME_WIDTH, render: (_, r) => <NameLink to={runHref(r.id)}><Time value={r.createdAt} /></NameLink> },
+    { key: "rev", title: W.runCols.revision, width: 64, render: (_, r) => <Mono>v{r.revision}</Mono> },
     {
       key: "st",
       title: W.runCols.state,
-      width: 112,
+      width: 96,
       render: (_, r) => <StatusDot tone={flowStateTone(r.state)}>{ST[r.state] ?? r.state}</StatusDot>,
     },
-    { key: "own", title: W.runCols.owner, width: 120, render: (_, r) => <Person name={r.owner} /> },
-    { key: "at", title: W.runCols.createdAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },
-    { key: "end", title: W.runCols.endedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.endedAt} /> },
+    { key: "own", title: W.runCols.owner, render: (_, r) => <Person name={r.owner} /> },
     {
-      key: "ops",
-      title: W.runCols.actions,
-      width: 100,
-      render: (_, r) => (
-        <RowActions actions={[{ key: "go", label: msg.release.releases.detail, onClick: () => navigate(envHref(env, `release/workflows/runs/${enc(r.id)}`)) }]} />
-      ),
+      key: "dur",
+      title: W.runCols.duration,
+      width: 120,
+      render: (_, r) => r.endedAt ? <Duration seconds={(Date.parse(r.endedAt) - Date.parse(r.createdAt)) / 1000} /> : msg.common.empty,
     },
   ];
 
   const tplCols: Column<FlowTemplateRow>[] = [
     { key: "name", title: W.tplCols.name, dataIndex: "name" },
-    { key: "rev", title: W.tplCols.revision, width: 100, render: (_, r) => <Mono>v{r.revision}</Mono> },
-    { key: "cnt", title: W.tplCols.steps, width: 88, align: "right", render: (_, r) => String(r.spec?.steps?.length ?? 0) },
+    { key: "rev", title: W.tplCols.revision, width: 80, render: (_, r) => <Mono>v{r.revision}</Mono> },
+    { key: "cnt", title: W.tplCols.steps, width: 80, align: "right", render: (_, r) => String(r.spec?.steps?.length ?? 0) },
+    {
+      key: "last",
+      title: W.tplCols.lastRun,
+      width: 220,
+      render: (_, r) => {
+        const run = lastRuns.get(r.id);
+        return run
+          ? <span><StatusDot tone={flowStateTone(run.state)}>{ST[run.state] ?? run.state}</StatusDot> <Hint><Time value={run.createdAt} /></Hint></span>
+          : <Typography.Text type="secondary">{W.neverRun}</Typography.Text>;
+      },
+    },
     { key: "at", title: W.tplCols.createdAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },
     {
       key: "ops",
       title: W.tplCols.actions,
-      width: 190,
+      width: 216,
       render: (_, r) => (
         <RowActions
           actions={[
+            { key: "runs", label: W.runs, onClick: () => setRunsOf(r) },
             canExec
               ? {
                   key: "run",
@@ -271,45 +284,45 @@ function Workspace({ session, tab }: { session: Session; tab: "templates" | "run
   ];
 
   return (
-    <Panel
-      padding="none"
-      tabs={{ active: tab, items: [
-          { key: "runs", label: W.tabs.runs, to: envHref(env, "release/workflows"), count: query.data?.runs?.length },
-          { key: "templates", label: W.tabs.templates, to: envHref(env, "release/workflows/templates"), count: latestTemplates.length },
-        ] }}
-    >
-      <Toolbar
-        search={{ value: list.q, onChange: list.setQ, placeholder: W.search }}
-        filtered={list.filtered}
-        onReset={list.reset}
-        updatedAt={query.dataUpdatedAt}
-        onRefresh={() => void query.refetch()}
-        refreshing={query.isFetching}
-        actions={
-          canWrite ? (
+    <Panel padding="none">
+      <DataTable<FlowTemplateRow>
+        id="release.workflows"
+        variant="bare"
+        toolbar={{
+          search: { value: list.q, onChange: list.setQ, placeholder: W.search },
+          filtered: list.filtered,
+          onReset: list.reset,
+          updatedAt: query.dataUpdatedAt,
+          onRefresh: () => void query.refetch(),
+          refreshing: query.isFetching,
+          actions: canWrite ? (
             <Button type="primary" icon={<Plus size={15} />} onClick={openNew}>
               {W.createTemplate}
             </Button>
-          ) : undefined
-        }
+          ) : undefined,
+        }}
+        columns={tplCols}
+        data={filteredTemplates}
+        rowKey={(r) => `${r.id}:${r.revision}`}
+        query={query}
+        empty={list.filtered ? { title: W.noMatch } : { title: W.emptyTemplates, description: W.emptyTemplatesDesc }}
       />
-      {tab === "runs" ? (
-        <DataTable<FlowRunRow> variant="bare"
+      <FormDrawer
+        open={runsOf !== null}
+        title={runsOf ? W.runsTitle(runsOf.name) : ""}
+        readOnly
+        onClose={() => setRunsOf(null)}
+        onSubmit={() => setRunsOf(null)}
+      >
+        {runsOf && <DataTable<FlowRunRow>
+          variant="bare"
           columns={runCols}
-          data={filteredRuns}
+          data={templateRuns}
           rowKey={(r) => r.id}
           query={query}
           empty={{ title: W.emptyRuns, description: W.emptyRunsDesc }}
-        />
-      ) : (
-        <DataTable<FlowTemplateRow> variant="bare"
-          columns={tplCols}
-          data={filteredTemplates}
-          rowKey={(r) => `${r.id}:${r.revision}`}
-          query={query}
-          empty={{ title: W.emptyTemplates, description: W.emptyTemplatesDesc }}
-        />
-      )}
+        />}
+      </FormDrawer>
       <FormDrawer
         open={drawer !== null}
         title={drawer?.id ? W.editTemplate : W.createTemplate}
@@ -318,25 +331,25 @@ function Workspace({ session, tab }: { session: Session; tab: "templates" | "run
         onClose={() => { if (!request.current) setDrawer(null); }}
         onSubmit={() => void submitTemplate()}
       >
-        <div ref={panel}>
-        <Flex vertical gap={16} onChange={() => setIssue(undefined)}>
+        <Flex vertical gap={24} ref={panel} onChange={() => setIssue(undefined)}>
           {issue && issue.index === undefined && <Notice type="error">{issue.text}</Notice>}
           {hasCycle && <Notice type="error">{W.cycleError}</Notice>}
           <Field label={W.name} required error={tried && !tplName.trim() ? msg.common.fieldRequired(W.name) : undefined}>
             <Input aria-label={W.name} disabled={!!drawer?.id} value={tplName} status={tried && !tplName.trim() ? "error" : undefined} onChange={(e) => setTplName(e.target.value)} />
           </Field>
-          <Flex gap={8} wrap align="center" justify="space-between">
-            <Typography.Text strong>{W.steps}</Typography.Text>
-            <Button
-              size="small"
-              icon={<Plus size={14} />}
-              onClick={() => setSteps((prev) => [...prev, { key: `step-${prev.length + 1}`, kind: "checkpoint", after: [] }])}
-            >
-              {W.addStep}
-            </Button>
-          </Flex>
           {steps.map((st, idx) => (
-            <div key={idx} className={s.box}>
+            <FormGroup
+              key={idx}
+              title={W.stepTitle(idx + 1, st.key)}
+              extra={steps.length > 1 && (
+                <IconButton
+                  danger
+                  label={W.removeStep(idx + 1, st.key)}
+                  icon={<Trash2 size={16} />}
+                  onClick={() => { setIssue(undefined); setSteps(prev => prev.filter((_, i) => i !== idx)); }}
+                />
+              )}
+            >
               <Row gutter={[24, 16]}>
                 <Col xs={24} lg={12}><Field label={W.stepKey} required>
                   <Input
@@ -346,31 +359,26 @@ function Workspace({ session, tab }: { session: Session; tab: "templates" | "run
                   />
                 </Field></Col>
                 <Col xs={24} lg={12}><Field label={W.stepKind} required>
-                  <Flex gap={8} wrap align="center">
-                    <Select
-                      className={s.selectMed} aria-label={W.stepKind}
-                      value={st.kind}
-                      onChange={kind => {
-                        setIssue(undefined);
-                        setSteps(prev => prev.map((x, i) => i === idx ? { ...x, kind, release: kind === "deploy" ? blank() : undefined, deliveryProjectId: undefined } : x));
-                      }}
-                      options={["checkpoint", "delivery_plan", "deploy"].map(k => ({ value: k, label: W.stepKinds[k],
-                        disabled: k === "delivery_plan" && !session.read || k === "deploy" && !session.deploy,
-                        title: k === "delivery_plan" && !session.read ? M.denied : k === "deploy" && !session.deploy ? D.denied : undefined }))}
-                    />
-                    {steps.length > 1 && (
-                      <Button size="small" type="text" danger icon={<Trash2 size={14} />} onClick={() => { setIssue(undefined); setSteps(prev => prev.filter((_, i) => i !== idx)); }} />
-                    )}
-                  </Flex>
+                  <Select
+                    aria-label={W.stepKind}
+                    value={st.kind}
+                    onChange={kind => {
+                      setIssue(undefined);
+                      setSteps(prev => prev.map((x, i) => i === idx ? { ...x, kind, release: kind === "deploy" ? blank() : undefined, deliveryProjectId: undefined } : x));
+                    }}
+                    options={["checkpoint", "delivery_plan", "deploy"].map(k => ({ value: k, label: W.stepKinds[k],
+                      disabled: k === "delivery_plan" && !session.read || k === "deploy" && !session.deploy,
+                      title: k === "delivery_plan" && !session.read ? M.denied : k === "deploy" && !session.deploy ? D.denied : undefined }))}
+                  />
                 </Field></Col>
               </Row>
-              {drawer && st.kind === "deploy" && <div data-deploy={idx}>
+              {drawer && st.kind === "deploy" && <Flex vertical gap={16} data-deploy={idx}>
                 {issue?.index === idx && <Notice type="error">{issue.text}</Notice>}
                 <DeployFields session={session} busy={busy} value={st.release ?? blank()} change={release => {
                   setIssue(undefined);
                   setSteps(prev => prev.map((x, i) => i === idx ? { ...x, release } : x));
                 }} />
-              </div>}
+              </Flex>}
               {drawer && st.kind === "delivery_plan" && (
                 <ProjectSelect session={session} id={st.deliveryProjectId} index={idx}
                   error={issue?.index === idx ? issue.text : undefined}
@@ -388,17 +396,17 @@ function Workspace({ session, tab }: { session: Session; tab: "templates" | "run
                   options={steps.filter((_, i) => i !== idx).map((x) => ({ value: x.key, label: x.key }))}
                 />
               </Field>
-              {st.after.length > 0 && (
-                <Flex wrap align="center" gap={4}>
-                  {st.after.map((d) => (
-                    <Tag key={d}>{d}</Tag>
-                  ))}
-                </Flex>
-              )}
-            </div>
+            </FormGroup>
           ))}
+          <Button
+            type="dashed"
+            block
+            icon={<Plus size={16} />}
+            onClick={() => setSteps((prev) => [...prev, { key: `step-${prev.length + 1}`, kind: "checkpoint", after: [] }])}
+          >
+            {W.addStep}
+          </Button>
         </Flex>
-        </div>
       </FormDrawer>
     </Panel>
   );

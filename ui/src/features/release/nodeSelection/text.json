@@ -8,5 +8,5 @@
  "progress":{"ok":"成功","run":"执行中","err":"失败","wait":"等待","skip":"已终止","unknown":"状态未知"},
  "toggle":"点击选择或取消，空格键也可切换","show":"点击查看此节点事件","progressLabel":"发布节点进度","eventLabel":"节点事件","task":"任务编号","detail":"查看事件",
  "onlyBad":"只看失败","badFirst":"失败优先","scope":"本次发布","uncertain":"结果待核实","refetch":"重新读取节点","invalid":"无法核对发布节点和任务编号，请重新读取。",
- "unavailable":"停用或退服节点已排除。","allEvents":"全部事件","releaseEvents":"整次发布事件","selectedNode":"当前节点"
+ "unavailable":"停用或退服节点已排除。","releaseEvents":"整次发布事件","selectedNode":"当前节点"
 }

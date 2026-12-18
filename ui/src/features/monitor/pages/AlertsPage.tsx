@@ -12,7 +12,7 @@ import { allowsIncidentAction, incidentProblem, incidentReasonError, type Incide
 import T from "../incidentMessages.json";
 import { monitorApi, monitorKeys, useIncidentDetail, useIncidents, type Incident } from "../api";
 import s from "../monitor.module.css";
-import { ConfirmProvider, DataTable, DescriptionList, FormDrawer, FormModal, internalError, RowActions, SectionTitle, StatusDot, Time, TIME_WIDTH, type Column } from "@/foundation";
+import { ConfirmProvider, DataTable, DescriptionList, FormDrawer, FormModal, Hint, internalError, RowActions, SectionTitle, StatusDot, Time, TIME_WIDTH, type Column } from "@/foundation";
 
 const M = msg.monitor;
 const A = M.alerts;
@@ -131,8 +131,11 @@ function IncidentDrawer({ env, id, onClose }: { env: string; id: number; onClose
 
   const items: TimelineItemProps[] = history.map((h): TimelineItemProps => ({
     key: String(h.revision),
-    title: A.historyEntry(A.historyActions[h.action] ?? h.action, h.actor, h.reason),
-    content: <Time value={h.at} />,
+    // antd 6 的 title 是排在圆点另一侧的标签；记录和时间都放在 content 里。
+    content: <Flex vertical gap={4}>
+      <span>{A.historyEntry(A.historyActions[h.action] ?? h.action, h.actor, h.reason)}</span>
+      <Hint><Time value={h.at} /></Hint>
+    </Flex>,
     color: h.action === "resolve" || h.action === "close" ? "green" : "blue",
   })).reverse();
 

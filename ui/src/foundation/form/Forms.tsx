@@ -216,6 +216,21 @@ export function FormSection({ children }: { children: ReactNode }) {
   return <Typography.Title level={5} className={s.section}>{children}</Typography.Title>;
 }
 
+/** 表单里可增删的一组字段（编排步骤、按步骤覆盖的值）：标题行左边是组名，右边放这一组自己的操作（删除、上移、下移）；
+ *  组与组之间一条分隔线，不画框、不加底色（5.4）。组用 role="group" 并以标题命名，读屏能分清字段属于哪一组。 */
+export function FormGroup({ title, extra, children }: { title: ReactNode; extra?: ReactNode; children: ReactNode }) {
+  const id = useId();
+  return (
+    <section role="group" aria-labelledby={id} className={s.group}>
+      <Flex align="center" justify="space-between" gap={8} className={s.groupHead}>
+        <Typography.Text strong id={id}>{title}</Typography.Text>
+        {extra}
+      </Flex>
+      {children}
+    </section>
+  );
+}
+
 interface OverlayFormProps {
   open: boolean;
   title: ReactNode;

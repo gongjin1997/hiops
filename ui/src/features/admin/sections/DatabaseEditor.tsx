@@ -22,7 +22,6 @@ const check = (valid: boolean, message: string) => valid ? Promise.resolve() : P
 const short = (_: unknown, v?: string) => check(!v || (bytes(v.trim()) <= 63 && !/\p{Cc}/u.test(v.trim())), D.textInvalid);
 const integer = (value: number, max: number) => Number.isInteger(value) && value >= 1 && value <= max;
 const advanced = ["sslmode", "connect_timeout", "currentSchema"];
-const numberControl = { width: "100%" } as const;
 
 export function DatabaseEditor({ env, original, onClose, onSaved, onDenied }: Props) {
   const [form] = Form.useForm<Fields>();
@@ -184,7 +183,7 @@ export function DatabaseEditor({ env, original, onClose, onSaved, onDenied }: Pr
               <Input placeholder={D.hostHint} spellCheck={false} />
             </Form.Item></Col>
             <Col xs={24} lg={12}><Form.Item name="port" label={D.port} rules={[{ required: true, type: "integer", min: 1, max: 65535, message: D.portInvalid }]}>
-              <InputNumber style={numberControl} controls={false} />
+              <InputNumber controls={false} />
             </Form.Item></Col>
           </Row>
           <Row gutter={[24, 16]}>
@@ -213,7 +212,7 @@ export function DatabaseEditor({ env, original, onClose, onSaved, onDenied }: Pr
                 <Col xs={24} lg={12}><Form.Item label={D.timeout} name="connect_timeout" rules={[{
                   validator: (_, v?: number) => check(v == null || integer(v, 30), D.timeoutInvalid),
                 }]}>
-                  <InputNumber style={numberControl} controls={false} placeholder={D.default} />
+                  <InputNumber controls={false} placeholder={D.default} />
                 </Form.Item></Col>
                 <Col xs={24} lg={12}><Form.Item label={D.schema} name="currentSchema" rules={[{
                   validator: (_, v?: string) => check(!v?.trim() || /^[a-z_][a-z0-9_]{0,62}$/i.test(v.trim()), D.schemaInvalid),

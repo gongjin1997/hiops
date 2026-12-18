@@ -24,6 +24,14 @@
 .section.section { margin: var(--hi-space-32) 0 var(--hi-space-16); }
 .section.section:first-child { margin-top: 0; }
 
+/* 可增删的字段组：组内字段间隔 16；每组上方一条分隔线，把它和前面的字段、上一组分开，线下 24（线上的 24 由外层 gap 给）。
+   标题行固定 32 高，有没有删除按钮都一样高 */
+.group {
+  display: flex; flex-direction: column; gap: var(--hi-space-16); min-width: 0;
+  border-top: 1px solid var(--hi-color-split); padding-top: var(--hi-space-24);
+}
+.groupHead { min-height: 32px; }
+
 /* 页脚和抽屉页脚里的错误提示：占满按钮左边的空间 */
 .footError { flex: 1 1 240px; min-width: 0; margin-right: auto; }
 .modalError { margin-top: var(--hi-space-24); }

@@ -436,7 +436,7 @@ export function IntegrationsDeliverySection() {
             <Input />
           </Form.Item>
           <Form.Item name="importDayCount" label={I.delivery.importDayCount}>
-            <InputNumber controls={false} min={0} max={3650} style={{ width: "100%" }} />
+            <InputNumber controls={false} min={0} max={3650} />
           </Form.Item>
           {canWrite && (
             <FormActions>

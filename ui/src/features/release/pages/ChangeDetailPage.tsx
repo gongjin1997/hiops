@@ -1,6 +1,6 @@
 // DESIGN 7.12. Only persisted decisions, batch links and release task results carry evidence.
 import { useParams, useSearchParams } from "react-router";
-import { Flex, Skeleton, Timeline } from "antd";
+import { Flex, Skeleton, Timeline, Typography } from "antd";
 import { msg } from "@/i18n";
 import { usePageCrumbs } from "@/lib/page/meta";
 import { StepTree } from "@/components/StepTree/StepTree";
@@ -13,7 +13,7 @@ import { useArchive } from "../changeHistory/read";
 import M from "../changeHistory/messages.json";
 import { changeStateTone } from "../util";
 import s from "../release.module.css";
-import { CopyText, DescriptionList, ErrorState, ForbiddenState, Hint, Mono, Notice, ObjectSummary, Panel, Person, SectionTitle, SplitPanel, StatusDot, Time } from "@/foundation";
+import { CopyText, DescriptionList, ErrorState, ForbiddenState, Hint, Notice, ObjectSummary, Panel, Person, SectionTitle, SplitPanel, StatusDot, Time } from "@/foundation";
 
 const C = msg.release.changes;
 const D = C.detailPage;
@@ -23,8 +23,9 @@ const empty = msg.common.empty;
 function Records({ rows, missing }: { rows: ChangeDecision[]; missing: string }) {
   return rows.length ? <Timeline items={rows.map(h => ({
     key: String(h.revision),
-    title: `${title(h.action) || empty} · ${h.actor || empty}`,
+    // antd 6 的 title 是排在圆点另一侧的标签；动作、理由、时间都放在 content 里，圆点在左、文字在右。
     content: <Flex vertical gap={4}>
+      <Typography.Text strong>{`${title(h.action) || empty} · ${h.actor || empty}`}</Typography.Text>
       <span>{M.reason} · {h.reason || empty}</span>
       <Hint>r{h.revision} · <Time value={h.at} /></Hint>
     </Flex>,
@@ -82,10 +83,8 @@ function Archive({ access, id }: { access: Access; id: string }) {
     <Panel
       variant="plain"
       title={stage?.label || M.details}
-      extra={<Mono>{plan.id}</Mono>}
     >
       <Flex vertical gap={20}>
-        <Notice>{D.readOnlyNote}</Notice>
         {!stage ? <Notice type="warning">{M.missingPhase}</Notice> :
           "batch" in stage ? <BatchPanel access={access} plan={plan} batch={stage.batch} /> :
           active === "submit" ? <>

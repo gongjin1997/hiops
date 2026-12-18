@@ -298,7 +298,7 @@ function UpstreamDrawer({ env, item, onClose }: { env: string; item?: GatewayUps
           <Input placeholder={RT.upstreams.baseUrlPlaceholder} maxLength={512} spellCheck={false} />
         </Form.Item>
         <Form.Item name="timeoutMs" label={RT.upstreams.timeoutMs} rules={[{ required: true }]}>
-          <InputNumber controls={false} min={100} max={300000} style={{ width: "100%" }} />
+          <InputNumber controls={false} min={100} max={300000} />
         </Form.Item>
         <Form.Item name="healthCheckPath" label={RT.upstreams.healthCheckPath}>
           <Input placeholder={RT.upstreams.healthPlaceholder} maxLength={256} spellCheck={false} />

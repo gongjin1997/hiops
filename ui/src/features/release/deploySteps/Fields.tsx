@@ -48,15 +48,15 @@ export function DeployFields({ session, value, busy, change, override }: Props) 
   const label = (field: typeof fields[number]) => override ? <Flex gap={8} wrap align="center">
     <span>{L[field]}</span>
     <Checkbox aria-label={L.override + L[field]} disabled={busy} checked={!inherited(field)}
-      onChange={() => toggle(field)}>{inherited(field) ? L.inherit : L.override}</Checkbox>
+      onChange={() => toggle(field)}>{L.override}</Checkbox>
   </Flex> : L[field];
   const blocked = busy || !baseData;
   const selected = items?.history.find(r => r.versionId === release.configVersionId);
-  return <Flex vertical gap={8}>
+  return <Flex vertical gap={16}>
     {err && <Notice type="error">{message(err)}</Notice>}
     <Flex gap={8} wrap align="center" justify="space-between">
       <Hint>{override ? value.application + " · " + value.environment + " · " + value.name : L.chooseTarget}</Hint>
-      <Button size="small" disabled={busy || base.isFetching || catalog.isFetching}
+      <Button disabled={busy || base.isFetching || catalog.isFetching}
         onClick={() => { void base.refetch(); if (known) void catalog.refetch(); }}>{msg.common.refresh}</Button>
     </Flex>
     {!override && <>
@@ -90,11 +90,10 @@ export function DeployFields({ session, value, busy, change, override }: Props) 
           }))} value={selected?.versionId} onChange={configVersionId => mutate({ configVersionId })} />
       </Field></Col>
     </Row>
-    <Field label={label("nodeIds")} required={!override}>
+    <Field label={label("nodeIds")} required={!override} help={L.nodes}>
       <Select aria-label={L.nodeIds} disabled={blocked || !items || inherited("nodeIds")} showSearch={search}
         mode="multiple" maxTagCount={5} maxCount={100} options={options(items?.nodes)} loading={catalog.isFetching}
         value={release.nodeIds} onChange={nodeIds => mutate({ nodeIds })} />
-      <Hint>{L.nodes}</Hint>
     </Field>
     {items && (!items.history.length || !items.nodes.length) ? <Notice type="warning">{L.empty}</Notice> :
       baseData && target && app && (!known || (items && release.artifactId && release.configVersionId && release.nodeIds.length > 0 &&

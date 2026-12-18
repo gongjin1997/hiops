@@ -25,6 +25,15 @@ export interface FilterDef {
   required?: boolean;
 }
 
+/** 收在“更多筛选”气泡里的自定义条件（文字条件、时间范围等）：页面只给标签、控件和是否生效，位置由工具栏决定 */
+export interface MoreField {
+  key: string;
+  label: string;
+  /** 条件是否生效：计入“更多筛选”按钮上的数量 */
+  active: boolean;
+  node: ReactNode;
+}
+
 /** 批量操作的一个按钮。 */
 export interface BatchAction {
   key: string;
@@ -48,6 +57,8 @@ export interface ToolbarProps {
   filters?: FilterDef[];
   /** 自定义的更多筛选（气泡卡片或抽屉由调用方提供） */
   moreFilters?: ReactNode;
+  /** 总是收在“更多筛选”里的自定义条件，和放不下的下拉筛选共用一个气泡；工具栏因此始终一行 */
+  moreFields?: MoreField[];
   filtered?: boolean;
   onReset?: () => void;
   /** 数据最后更新时间（毫秒） */
@@ -62,6 +73,8 @@ export interface ToolbarProps {
   children?: ReactNode;
   /** 勾选了行时的批量操作（DataTable 传入）：顶替左边的搜索和筛选，隐藏页面级操作；更新时间、刷新、行高和列设置保留 */
   batch?: ToolbarBatch;
+  /** 在 inset 表格里（DataTable 传入）：左右内边距 12，和表格首列、表脚对齐 */
+  inset?: boolean;
 }
 
 const SEARCH_WIDTH = 280;
@@ -129,14 +142,20 @@ export function FilterSelect({ label, options, value, onChange, width = FILTER_W
 }
 
 /** “更多筛选”：工具栏放不下的筛选收在这里；按钮上的数字是其中已选的个数。 */
-function MoreFilters({ filters }: { filters: FilterDef[] }) {
-  const active = filters.filter((f) => f.value).length;
+function MoreFilters({ filters, fields = [] }: { filters: FilterDef[]; fields?: MoreField[] }) {
+  const active = filters.filter((f) => f.value).length + fields.filter((f) => f.active).length;
   const content = (
     <Flex vertical gap={12} className={s.more}>
       {filters.map(({ key, ...f }) => (
         <Flex key={key} vertical gap={4}>
           <Typography.Text type="secondary" className={s.moreLabel}>{f.label}</Typography.Text>
           <FilterSelect {...f} block />
+        </Flex>
+      ))}
+      {fields.map((f) => (
+        <Flex key={f.key} vertical gap={4}>
+          <Typography.Text type="secondary" className={s.moreLabel}>{f.label}</Typography.Text>
+          {f.node}
         </Flex>
       ))}
     </Flex>
@@ -173,17 +192,18 @@ export function RefreshButton({ onRefresh, refreshing }: { onRefresh: () => void
 }
 
 /** 一行放得下几个下拉筛选：按工具栏的实际宽度算，量不到（测试环境）时全部显示。 */
-function useInlineFilters(width: number, rightWidth: number, filters: FilterDef[], fixed: number): number {
+// moreShown：“更多筛选”按钮反正要出现（有 moreFields），它的宽度已经算在 fixed 里，折叠时不再重复预留
+function useInlineFilters(width: number, rightWidth: number, filters: FilterDef[], fixed: number, moreShown: boolean): number {
   return useMemo(() => {
     if (!width || filters.length === 0) return filters.length;
     const available = width - rightWidth - fixed;
     const widths = filters.map((f) => (f.width ?? FILTER_WIDTH) + GAP);
     if (widths.reduce((a, b) => a + b, 0) <= available) return filters.length;
-    let used = MORE_WIDTH + GAP;
+    let used = moreShown ? 0 : MORE_WIDTH + GAP;
     let n = 0;
     while (n < widths.length && used + widths[n] <= available) used += widths[n++];
     return n;
-  }, [width, rightWidth, filters, fixed]);
+  }, [width, rightWidth, filters, fixed, moreShown]);
 }
 
 /** “已选 N 条”“取消选择”和竖线大约占的宽度；按钮按每字 14 估宽，量不到（测试环境）时全部显示 */
@@ -233,18 +253,18 @@ function BatchGroup({ count, unit, actions, onClear, available }: ToolbarBatch &
   );
 }
 
-export function Toolbar({ search, filters = [], moreFilters, filtered, onReset, updatedAt, onRefresh, refreshing, tools, actions, children, batch }: ToolbarProps) {
+export function Toolbar({ search, filters = [], moreFilters, moreFields = [], filtered, onReset, updatedAt, onRefresh, refreshing, tools, actions, children, batch, inset }: ToolbarProps) {
   const barRef = useRef<HTMLDivElement>(null);
   const rightRef = useRef<HTMLDivElement>(null);
   const width = useElementWidth(barRef);
   const rightWidth = useElementWidth(rightRef);
   // 搜索框、其他控件、重置按钮、两侧内边距和两组之间的间距
-  const fixed = 48 + 24 + (search ? (search.width ?? SEARCH_WIDTH) + GAP : 0) + Children.count(children) * CHILD_WIDTH + (moreFilters ? 40 : 0) + (filtered && onReset ? 64 : 0);
-  const inline = useInlineFilters(width, rightWidth, filters, fixed);
+  const fixed = (inset ? 24 : 48) + 24 + (search ? (search.width ?? SEARCH_WIDTH) + GAP : 0) + Children.count(children) * CHILD_WIDTH + (moreFilters ? 40 : 0) + (moreFields.length ? MORE_WIDTH + GAP : 0) + (filtered && onReset ? 64 : 0);
+  const inline = useInlineFilters(width, rightWidth, filters, fixed, moreFields.length > 0);
   const shown = filters.slice(0, inline);
   const folded = filters.slice(inline);
   return (
-    <div ref={barRef} className={batch ? `${s.bar} ${s.batch}` : s.bar} role="toolbar">
+    <div ref={barRef} className={[s.bar, batch && s.batch, inset && s.inset].filter(Boolean).join(" ")} role="toolbar">
       <Flex align="center" gap={GAP} className={s.left}>
         {batch ? (
           <BatchGroup {...batch} available={width ? width - rightWidth - 48 - 16 : 0} />
@@ -252,7 +272,7 @@ export function Toolbar({ search, filters = [], moreFilters, filtered, onReset, 
           <>
             {search && <SearchInput {...search} />}
             {shown.map(({ key, ...f }) => <FilterSelect key={key} {...f} />)}
-            {folded.length > 0 && <MoreFilters filters={folded} />}
+            {(folded.length > 0 || moreFields.length > 0) && <MoreFilters filters={folded} fields={moreFields} />}
             {moreFilters}
             {children}
             {filtered && onReset && <Button type="link" onClick={onReset}>{msg.common.reset}</Button>}

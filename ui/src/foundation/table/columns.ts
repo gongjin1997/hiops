@@ -17,8 +17,8 @@ export interface Column<T> extends Omit<ColumnType<T>, "sorter" | "sortOrder" | 
   defaultHidden?: boolean;
 }
 
-/** 操作列的 key：始终显示、钉在最右、不省略。 */
-export const ACTION_KEYS = new Set(["ops", "op", "action", "actions", "act"]);
+/** 操作列的 key：始终显示、钉在最右、不省略。只认这两个：数据列常叫 action、op（审计动作、发布类型），不能被当成操作列钉住、隐藏不了。 */
+export const ACTION_KEYS = new Set(["ops", "actions"]);
 
 /** 时间列宽：放得下完整的 YYYY-MM-DD HH:mm:ss（14px 等宽数字约 157）加两侧内边距 24。 */
 export const TIME_WIDTH = 188;

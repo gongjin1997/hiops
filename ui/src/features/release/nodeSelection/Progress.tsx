@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Button, Checkbox, Progress, Tag, Flex } from "antd";
+import { Checkbox, Flex } from "antd";
 import { msg } from "@/i18n";
 import { HexGrid, HexLegend } from "@/components/Hex/HexGrid";
 import type { ReleaseNodeTask } from "../api";
@@ -7,8 +7,7 @@ import { releaseStatusTone } from "../util";
 import { useGridView } from "./view";
 import { counts, nodeName, progressGrid, progressState } from "./tasks";
 import T from "./text.json";
-import s from "./nodes.module.css";
-import { CopyText, DataTable, Hint, LOADED, NameLink, SectionTitle, StatusDot, Time, type Column } from "@/foundation";
+import { CopyText, DataTable, DescriptionList, LOADED, NameLink, SectionTitle, StatusDot, Time, type Column } from "@/foundation";
 
 const D = msg.release.releases.detailPage;
 const ST = msg.release.status;
@@ -23,12 +22,12 @@ export function NodeProgress({ nodes, active, group, choose }: {
     id: n.id, name: nodeName(n) + (n.resultUncertain ? " · " + D.uncertain : ""), state: progressState(n.status),
     why: [n.resultUncertain && T.uncertain, ST[n.status] ?? n.status, n.progress + "%", n.message].filter(Boolean).join(" · "),
   }));
+  // 左栏窄：只放节点名和状态两列，单行；节点编号悬停看，进度和说明在选中后的节点信息里。
   const cols: Column<ReleaseNodeTask>[] = [
-    { key: "name", title: D.nodeCols.node, render: (_, n) => <NameLink pressed={active?.id === n.id} onClick={() => choose(n.id)}>{nodeName(n)}</NameLink> },
-    { key: "state", title: D.nodeCols.status, width: 110, render: (_, n) =>
-      <><StatusDot tone={releaseStatusTone(n.status)}>{ST[n.status] ?? n.status}</StatusDot>{n.resultUncertain && <Tag>{D.uncertain}</Tag>}</> },
-    { key: "progress", title: D.nodeCols.progress, width: 110,
-      render: (_, n) => <Progress percent={n.progress} size="small" status={n.status === "failed" ? "exception" : "normal"} /> },
+    { key: "name", title: D.nodeCols.node, render: (_, n) =>
+      <span title={nodeName(n)}><NameLink pressed={active?.id === n.id} onClick={() => choose(n.id)}>{n.nodeName || n.nodeId}</NameLink></span> },
+    { key: "state", title: D.nodeCols.status, width: 96, render: (_, n) =>
+      <StatusDot tone={releaseStatusTone(n.status)}>{(ST[n.status] ?? n.status) + (n.resultUncertain ? " · " + D.uncertain : "")}</StatusDot> },
   ];
   return <Flex vertical gap={12}>
     <Flex gap={8} wrap align="center" justify="space-between"><SectionTitle>{D.nodesTitle} · {nodes.length}</SectionTitle>{view.switcher}</Flex>
@@ -47,16 +46,15 @@ export function NodeProgress({ nodes, active, group, choose }: {
   </Flex>;
 }
 
-export function TaskCard({ task, clear }: { task: ReleaseNodeTask; clear: () => void }) {
-  return <div className={s.detail}>
-    <Flex gap={8} wrap align="center" justify="space-between"><strong>{nodeName(task)}</strong>
-      <Button size="small" onClick={clear}>{T.allEvents}</Button></Flex>
-    <Flex gap={8} wrap align="center">
-      <StatusDot tone={releaseStatusTone(task.status)}>{ST[task.status] ?? task.status}</StatusDot>
-      {task.resultUncertain && <Tag>{D.uncertain}</Tag>}
-      {task.progress}% · {D.nodeCols.attempt} {task.attempt}
-      <Time value={task.updatedAt} />
-    </Flex>
-    <Hint>{T.task} <CopyText value={task.id} /> · {D.nodeCols.message} {task.message || msg.common.empty}</Hint>
-  </div>;
+/** 选中节点后在日志上方列出它的进度、尝试次数和说明；回到整次发布用日志范围下拉的“全部节点”。 */
+export function TaskFacts({ task }: { task: ReleaseNodeTask }) {
+  // 节点名已经在左栏高亮、在日志范围里写着，这里不重复；六项排成两行三列。
+  return <DescriptionList columns={3} items={[
+    { label: D.nodeCols.status, value: <StatusDot tone={releaseStatusTone(task.status)}>{(ST[task.status] ?? task.status) + (task.resultUncertain ? " · " + D.uncertain : "")}</StatusDot> },
+    { label: D.nodeCols.progress, value: task.progress + "%" },
+    { label: D.nodeCols.attempt, value: task.attempt },
+    { label: D.nodeCols.updatedAt, value: <Time value={task.updatedAt} /> },
+    { label: T.task, value: <CopyText value={task.id} /> },
+    { label: D.nodeCols.message, value: task.message || msg.common.empty },
+  ]} />;
 }

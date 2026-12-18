@@ -115,6 +115,8 @@ export interface ConfigFile {
   version: number;
   versionId: string;
   content: string;
+  /** 绑定的应用标识；为空时同一部署目标下的应用都能用。创建后不能更改。 */
+  application?: string;
 }
 
 export interface DeployTarget {
@@ -142,13 +144,13 @@ export function useConfigFileVersions(env: string, id: string | undefined) {
 export function useDeployTargets(env: string) {
   return useQuery({
     queryKey: configKeys.settings(env),
-    queryFn: () => api.get<{ environments: DeployTarget[]; applications: { slug: string; name: string }[] }>(envApi(env, "/settings")),
+    queryFn: () => api.get<{ environments: DeployTarget[]; applications: { slug: string; name: string; archived?: boolean }[] }>(envApi(env, "/settings")),
     staleTime: 60_000,
   });
 }
 
 export const fileApi = {
-  create: (env: string, body: { name: string; environment: string; content: string }) => api.post<ConfigFile>(envApi(env, "/configs"), body),
+  create: (env: string, body: { name: string; environment: string; application?: string; content: string }) => api.post<ConfigFile>(envApi(env, "/configs"), body),
   update: (env: string, id: string, body: { expectedVersion: number; content: string }) => api.put<ConfigFile>(envApi(env, `/configs/${enc(id)}`), body),
 };
 

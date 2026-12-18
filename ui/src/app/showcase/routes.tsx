@@ -1,7 +1,7 @@
 // 组件总览页（DESIGN.md 10.3、18 号设计稿）：对照设计稿检查令牌和组件。不进导航。
 import { useMemo, useState, type Key } from "react";
-import { App, Button, Checkbox, Input, InputNumber, List, Pagination, Popconfirm, Radio, Segmented, Select, Steps, Switch, Tag, Timeline, Tooltip, Typography } from "antd";
-import { AlertCircle, CircleCheck, Columns3Cog, Download, Hexagon, MoreHorizontal, Plus, RefreshCw, Rows3, Upload } from "lucide-react";
+import { App, Button, Checkbox, Col, Flex, Input, InputNumber, List, Pagination, Popconfirm, Radio, Row, Segmented, Select, Steps, Switch, Tag, Timeline, Tooltip, Typography } from "antd";
+import { AlertCircle, CircleCheck, Columns3Cog, Download, Hexagon, MoreHorizontal, Plus, RefreshCw, Rows3, Trash2, Upload } from "lucide-react";
 import { msg } from "@/i18n";
 import { tokens, cssVar, type TokenName } from "@/design/tokens";
 import { StepTree } from "@/components/StepTree/StepTree";
@@ -12,7 +12,7 @@ import { Sparkline } from "@/components/Chart/MiniCharts";
 import { EnvClassTag } from "../shell/EnvSwitcher";
 import { usePageCrumbs } from "@/lib/page/meta";
 import s from "./showcase.module.css";
-import { CheckList, DataTable, DescriptionList, EmptyState, ErrorState, ForbiddenState, IconButton, LOADED, NameLink, NoMatchState, Notice, OptionCards, Panel, RowActions, SegmentBar, StageBar, StatRow, StatTile, StatusDot, StatusTag, SubTabs, Trend, type Column } from "@/foundation";
+import { CheckList, DataTable, DescriptionList, EmptyState, ErrorState, Field, ForbiddenState, FormGroup, Hint, IconButton, LOADED, NameLink, NoMatchState, Notice, OptionCards, Panel, RowActions, rowExpansion, SegmentBar, StageBar, StatRow, StatTile, StatusDot, StatusTag, SubTabs, Trend, type Column } from "@/foundation";
 
 const T = msg.showcase;
 const SW: TokenName[] = [
@@ -100,6 +100,12 @@ function TableDemo() {
           { key: "remove", label: T.tableRemove, danger: true, onClick: run(T.tableRemove) },
         ],
       }}
+      expandable={rowExpansion<DemoHost>({
+        show: T.tableExpandShow,
+        hide: T.tableExpandHide,
+        name: (r) => r.name,
+        render: (r) => <DescriptionList columns={3} items={[{ label: C.ip, value: r.ip }, { label: C.os, value: r.os }, { label: C.owner, value: r.owner }]} />,
+      })}
       empty={{ title: T.emptyTitle }}
       noMatch={q ? { title: T.noMatch, onClear: () => setQ("") } : false}
       ariaLabel={T.table}
@@ -115,6 +121,7 @@ export function Component() {
   const [code, setCode] = useState(T.sqlSample);
   const [hidden, setHidden] = useState<Record<string, string[]>>({});
   const [tab, setTab] = useState("basic");
+  const [steps, setSteps] = useState(["approve", "deploy-orders"]);
   const logLines = useMemo(() => toLogLines(T.logSample, (l) => l.startsWith("==>")), []);
   const modes: HexMode[] = ["node", "run", "check", "version"];
 
@@ -230,37 +237,35 @@ export function Component() {
         <Panel
           height="auto"
           className={s.sec}
-          title={T.table}
-        >
-          <Typography.Paragraph type="secondary">{T.tableNote}</Typography.Paragraph>
-          <TableDemo />
-        </Panel>
-
-        <Panel
-          height="auto"
-          className={s.sec}
           title={T.inputs}
         >
-          <div className={s.grid2}>
-            <label className={s.field}>
-              <span className={s.label}><span className={s.req}>*</span>{T.name}</span>
-              <Input placeholder={T.namePlaceholder} />
-            </label>
-            <label className={s.field}>
-              <span className={s.label}>{T.timeout}</span>
-              <InputNumber style={{ width: 160 }} defaultValue={1500} controls={false} suffix={T.seconds} />
-            </label>
-            <label className={s.field}>
-              <span className={s.label}>{T.envId}</span>
-              <Input value="hd-prod" readOnly variant="filled" />
-              <span className={s.help}>{T.readOnlyHint}</span>
-            </label>
-            <label className={s.field}>
-              <span className={s.label}><span className={s.req}>*</span>{T.name}</span>
-              <Input status="error" />
-              <span className={s.err}><AlertCircle size={14} aria-hidden />{T.error}</span>
-            </label>
-          </div>
+          <Flex vertical gap={24} className={s.form}>
+            <Row gutter={[24, 16]}>
+              <Col xs={24} lg={12}><Field label={T.name} required><Input placeholder={T.namePlaceholder} /></Field></Col>
+              <Col xs={24} lg={12}><Field label={T.timeout}><InputNumber defaultValue={1500} controls={false} suffix={T.seconds} /></Field></Col>
+              <Col xs={24} lg={12}><Field label={T.envId} help={T.readOnlyHint}><Input value="hd-prod" readOnly variant="filled" /></Field></Col>
+              <Col xs={24} lg={12}><Field label={T.name} required error={T.error}><Input status="error" /></Field></Col>
+            </Row>
+            {steps.map((key, i) => (
+              <FormGroup
+                key={key}
+                title={T.stepTitle(i + 1, key)}
+                extra={steps.length > 1 && (
+                  <IconButton danger label={T.removeStep(i + 1, key)} icon={<Trash2 size={16} aria-hidden />}
+                    onClick={() => setSteps((prev) => prev.filter((k) => k !== key))} />
+                )}
+              >
+                <Row gutter={[24, 16]}>
+                  <Col xs={24} lg={12}><Field label={T.stepKey} required><Input defaultValue={key} /></Field></Col>
+                  <Col xs={24} lg={12}><Field label={T.stepKind} required>
+                    <Select defaultValue={T.stepKinds[i % 2]} options={T.stepKinds.map((v) => ({ value: v, label: v }))} />
+                  </Field></Col>
+                </Row>
+              </FormGroup>
+            ))}
+            <Button type="dashed" block icon={<Plus size={16} aria-hidden />}
+              onClick={() => setSteps((prev) => [...prev, "step-" + (prev.length + 1)])}>{T.addStep}</Button>
+          </Flex>
           <h3 className={s.h3}>{T.select}</h3>
           <div className={s.line}>
             <Select style={{ width: 160 }} placeholder={T.scene} options={T.scenes.map((v) => ({ value: v, label: v }))} />
@@ -269,6 +274,15 @@ export function Component() {
             <Select mode="multiple" style={{ width: 280 }} defaultValue={T.scenes.slice(0, 2)} options={T.scenes.map((v) => ({ value: v, label: v }))} maxTagCount={3} />
             <Button icon={<MoreHorizontal size={16} aria-hidden />}>{msg.common.more}</Button>
           </div>
+        </Panel>
+
+        <Panel
+          height="auto"
+          className={[s.sec, s.wide].join(" ")}
+          title={T.table}
+        >
+          <Typography.Paragraph type="secondary">{T.tableNote}</Typography.Paragraph>
+          <TableDemo />
         </Panel>
 
         <Panel
@@ -417,7 +431,7 @@ export function Component() {
               )}
             />
             <div className="hi-pad">
-              <Timeline items={T.timeline.map(([w, at], i) => ({ key: w, title: w, content: at, color: i === 0 ? "blue" : i === 1 ? "green" : "gray" }))} />
+              <Timeline items={T.timeline.map(([w, at], i) => ({ key: w, content: <Flex vertical gap={4}><span>{w}</span><Hint>{at}</Hint></Flex>, color: i === 0 ? "blue" : i === 1 ? "green" : "gray" }))} />
             </div>
           </div>
         </Panel>

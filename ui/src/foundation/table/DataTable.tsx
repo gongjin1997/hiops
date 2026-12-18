@@ -229,6 +229,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   const head: ReactNode = toolbar || settings || batch ? (
     <Toolbar
       {...toolbar}
+      inset={inset}
       batch={batch}
       tools={(toolbar?.tools || settings) && (
         <>

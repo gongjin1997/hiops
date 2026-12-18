@@ -399,7 +399,7 @@ function ClusterForm({ data, action }: { data: IntegrationView; action: ReturnTy
         <Input placeholder={K.imageRegistryHostPlaceholder} />
       </Form.Item>
       <Form.Item name="rolloutTimeoutSeconds" label={K.rolloutTimeout}>
-        <InputNumber controls={false} min={30} max={7200} style={{ width: "100%" }} />
+        <InputNumber controls={false} min={30} max={7200} />
       </Form.Item>
       {!!error && <Notice type="error">{KC.operationFailed}</Notice>}
       {!error && !dirty && test && test.testedAt === data.lastTestedAt && (

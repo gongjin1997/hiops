@@ -465,13 +465,13 @@ function RuleDrawer({ access, rule, onClose, revoke }: {
             {isLimit !== false && (
               <Row gutter={[24, 16]}>
                 <Col xs={24} lg={8}><Form.Item name="perMinute" label={R.form.perMinute} rules={[{ required: true }]}>
-                  <InputNumber controls={false} min={1} max={6000} style={{ width: "100%" }} />
+                  <InputNumber controls={false} min={1} max={6000} />
                 </Form.Item></Col>
                 <Col xs={24} lg={8}><Form.Item name="perHour" label={R.form.perHour}>
-                  <InputNumber controls={false} min={0} max={360000} style={{ width: "100%" }} />
+                  <InputNumber controls={false} min={0} max={360000} />
                 </Form.Item></Col>
                 <Col xs={24} lg={8}><Form.Item name="perDay" label={R.form.perDay}>
-                  <InputNumber controls={false} min={0} max={8640000} style={{ width: "100%" }} />
+                  <InputNumber controls={false} min={0} max={8640000} />
                 </Form.Item></Col>
               </Row>
             )}
