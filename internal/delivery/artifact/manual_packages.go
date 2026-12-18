@@ -68,7 +68,11 @@ const manualUploadPath = wire.FoundationAPI + "file/upLoadFileToS3"
 type manualPart struct {
 	token, version, name, temporary, partKey string
 	index                                    *int64
-	bytes, hash                              []byte
+	hash                                     []byte
+	// incoming is the request's file, streamed to the staging root while
+	// hashing; the caller removes it unless it was moved into a session.
+	incoming string
+	size     int64
 }
 
 type stagedPartRef struct {
@@ -90,7 +94,7 @@ func manualSessionDir(app, actor, token string) string {
 	return hex.EncodeToString(h[:16])
 }
 
-func writeStagedPartFile(app, actor, token string, data []byte) (string, error) {
+func moveStagedPartFile(app, actor, token, incoming string) (string, error) {
 	root, err := manualStageRoot()
 	if err != nil {
 		return "", err
@@ -105,13 +109,8 @@ func writeStagedPartFile(app, actor, token string, data []byte) (string, error) 
 		return "", err
 	}
 	fileName := "part-" + hex.EncodeToString(rnd[:])
-	tmpPath := filepath.Join(fullDir, fileName+".tmp")
 	finalPath := filepath.Join(fullDir, fileName)
-	if err := os.WriteFile(tmpPath, data, 0600); err != nil {
-		return "", err
-	}
-	if err := os.Rename(tmpPath, finalPath); err != nil {
-		_ = os.Remove(tmpPath)
+	if err := os.Rename(incoming, finalPath); err != nil {
 		return "", err
 	}
 	return path.Join(sessDir, fileName), nil
@@ -283,10 +282,10 @@ func readManualPart(w http.ResponseWriter, r *http.Request) (manualPart, error) 
 			form.Close()
 			return part, wire.RuleArgumentError("上传标识无效")
 		}
-		part.bytes, e = io.ReadAll(io.LimitReader(form, (64<<20)+1))
+		e = streamManualPart(&part, form)
 		form.Close()
-		if e != nil || len(part.bytes) > 64<<20 {
-			return part, wire.RuleArgumentError("文件分片读取失败或超限")
+		if e != nil {
+			return part, e
 		}
 		present = true
 	}
@@ -316,14 +315,41 @@ func readManualPart(w http.ResponseWriter, r *http.Request) (manualPart, error) 
 	if len(part.partKey) > 256 {
 		return part, wire.RuleArgumentError("分片标识过长")
 	}
-	h := sha256.Sum256(part.bytes)
-	part.hash = h[:]
 	return part, nil
+}
+
+// streamManualPart writes one chunk to the staging root while hashing it, so a
+// 64 MiB chunk never sits in memory.
+func streamManualPart(part *manualPart, src io.Reader) error {
+	root, e := manualStageRoot()
+	if e != nil {
+		return e
+	}
+	f, e := os.CreateTemp(root, "incoming-*.tmp")
+	if e != nil {
+		return e
+	}
+	part.incoming = f.Name()
+	h := sha256.New()
+	n, e := io.Copy(io.MultiWriter(f, h), io.LimitReader(src, (64<<20)+1))
+	if cerr := f.Close(); e == nil {
+		e = cerr
+	}
+	if e != nil || n > 64<<20 {
+		return wire.RuleArgumentError("文件分片读取失败或超限")
+	}
+	part.size, part.hash = n, h.Sum(nil)
+	return nil
 }
 
 func (s service) manualUpload(m *http.ServeMux, wrap func(http.Handler) http.Handler, opts wire.Options) {
 	wire.MountExact(m, wrap, "POST", manualUploadPath, func(w http.ResponseWriter, r *http.Request) {
 		part, e := readManualPart(w, r)
+		defer func() {
+			if part.incoming != "" {
+				_ = os.Remove(part.incoming)
+			}
+		}()
 		var out wire.Object
 		if e == nil {
 			out, e = s.acceptManualPart(r, opts, part)
@@ -420,7 +446,7 @@ func (s service) acceptManualPart(r *http.Request, opts wire.Options, p manualPa
 		committed = true
 		return s.publishManualPart(r, opts, p, app, user, version)
 	}
-	stagePath, e := writeStagedPartFile(app, user, p.token, p.bytes)
+	stagePath, e := moveStagedPartFile(app, user, p.token, p.incoming)
 	if e != nil {
 		return nil, e
 	}
@@ -429,7 +455,7 @@ func (s service) acceptManualPart(r *http.Request, opts wire.Options, p manualPa
 	if p.partKey != "" {
 		key = p.partKey
 	}
-	res, e := tx.ExecContext(ctx, `INSERT INTO delivery_manual_parts(app,actor,token,part_key,sha,contents,part_index,size_bytes,stage_path) VALUES($1,$2,$3,$4,$5,''::bytea,$6,$7,$8) ON CONFLICT(app,actor,token,part_key) DO NOTHING`, app, user, p.token, key, p.hash, p.index, int64(len(p.bytes)), stagePath)
+	res, e := tx.ExecContext(ctx, `INSERT INTO delivery_manual_parts(app,actor,token,part_key,sha,contents,part_index,size_bytes,stage_path) VALUES($1,$2,$3,$4,$5,''::bytea,$6,$7,$8) ON CONFLICT(app,actor,token,part_key) DO NOTHING`, app, user, p.token, key, p.hash, p.index, p.size, stagePath)
 	if e != nil {
 		return nil, e
 	}

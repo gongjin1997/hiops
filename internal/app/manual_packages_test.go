@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -126,6 +127,11 @@ func TestManualRepositoryRoundTripAndRetry(t *testing.T) {
 				t.Fatal("duplicate receipt")
 			}
 			part("4444444444444", 0, []byte("bad overwrite"), name, false)
+			// Chunks stream through a temporary file; accepted and rejected
+			// requests both leave none behind.
+			if left, e := filepath.Glob(filepath.Join(software.StagingDirectory(), "manual-uploads", "incoming-*")); e != nil || len(left) != 0 {
+				t.Fatalf("streamed chunk files left behind: %v %v", left, e)
+			}
 			if remote {
 				var dupRows int
 				if err := envDB.QueryRow("SELECT count(*) FROM software_transfer_files WHERE pathname=$1", "/"+record["fileUrl"].(string)).Scan(&dupRows); err != nil || dupRows != 0 {
