@@ -378,7 +378,7 @@ func RegisterCandidates(
 			return
 		}
 		if db == nil || strings.TrimSpace(appID) == "" {
-			httpx.InternalError(w, fmt.Errorf("missing environment scope"))
+			httpx.InternalError(w, fmt.Errorf("当前环境脚本仓库作用域缺失"))
 			return
 		}
 		q, ok := readScriptCandidateQuery(w, r, envID, appID, actor)
