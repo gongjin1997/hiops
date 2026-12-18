@@ -35,6 +35,9 @@
 /* 页脚和抽屉页脚里的错误提示：占满按钮左边的空间 */
 .footError { flex: 1 1 240px; min-width: 0; margin-right: auto; }
 .modalError { margin-top: var(--hi-space-24); }
+/* 对话框表单的体：内容超出时在体内滚动（design/theme.ts 的 modalConfig），获得焦点的字段滚进来时上下留 16，不贴着头和脚（4.3）。
+   FormModal 也用这个类名找体里的第一个字段（DESIGN.md 5.14） */
+.modalBody { scroll-padding-block: var(--hi-space-16); }
 
 /* 受控字段：组件库 Form.Item，去掉下边距，由外层的 gap 控制间距 */
 .field.field { margin-bottom: 0; }

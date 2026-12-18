@@ -283,14 +283,33 @@ export function FormDrawer({ open, title, onClose, onSubmit, submitting, submitT
   );
 }
 
-/** 对话框表单：不超过 5 个字段的简单输入。宽 520；导入、对比 800。 */
+/** 能填的字段：输入框、多行文本、下拉的搜索框、单选和复选；按钮、开关不算。禁用和只读的跳过。 */
+const FIELD = 'input:not([type="hidden"]):not(:disabled):not([readonly]), textarea:not(:disabled):not([readonly]), [contenteditable="true"]';
+
+/**
+ * 对话框打开后，焦点落在体里第一个能填的字段上（DESIGN.md 5.14）。组件库在打开时把焦点给对话框自己或右上角的关闭按钮，
+ * 字段上写的 autoFocus 在挂载时对话框还没进文档，常常不生效。入场动画结束得比快速操作晚：
+ * 焦点已经被页面放到体里（出错的字段、只读的编号、复制请求编号的按钮）的不再移动；在头、脚或对话框外面的算还没落下。
+ */
+function focusFirstField(root: HTMLElement | null) {
+  const body = root?.getElementsByClassName(s.modalBody)[0];
+  if (!body) return;
+  if (body.contains(document.activeElement)) return;
+  body.querySelector<HTMLElement>(FIELD)?.focus();
+}
+
+/** 对话框表单：不超过 5 个字段的简单输入。宽 520；导入、对比 800。打开后焦点在第一个能填的字段上。 */
 export function FormModal({ open, title, onClose, onSubmit, submitting, submitText, cancelText, error, dirty, danger, children, readOnly, extraFooter, width = 520 }: OverlayFormProps & { width?: 520 | 800 }) {
   const guardedClose = useCloseGuard(!!dirty && !submitting, onClose);
+  const panel = useRef<HTMLDivElement>(null);
   return (
     <Modal
       open={open}
       title={title}
       width={width}
+      panelRef={panel}
+      classNames={{ body: s.modalBody }}
+      afterOpenChange={(visible) => visible && focusFirstField(panel.current)}
       onCancel={() => void guardedClose()}
       mask={{ closable: !dirty }}
       keyboard={!submitting}
