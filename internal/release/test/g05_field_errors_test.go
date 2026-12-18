@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -300,5 +301,40 @@ func TestReleaseG05DatabaseFieldValidationPostgres(t *testing.T) {
 	}
 	if _, spurious := fields["configVersionId"]; spurious {
 		t.Fatalf("unregistered env should not report spurious configVersionId: %v", fields)
+	}
+
+	// 5. POST /artifacts invalid name + invalid version + empty file -> 422 VALIDATION_FAILED collecting all three fields and writing 0 rows.
+	var mpBuf bytes.Buffer
+	mw := multipart.NewWriter(&mpBuf)
+	_ = mw.WriteField("name", strings.Repeat("软", 60))
+	_ = mw.WriteField("version", strings.Repeat("版", 30))
+	fw, err := mw.CreateFormFile("file", "empty.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = fw.Write(nil)
+	_ = mw.Close()
+	artReq := httptest.NewRequest(http.MethodPost, "/api/v1/environments/main/artifacts", &mpBuf)
+	artReq.Header.Set("Content-Type", mw.FormDataContentType())
+	artReq.AddCookie(admin)
+	artRec := httptest.NewRecorder()
+	h.ServeHTTP(artRec, artReq)
+	code, fields = decodeG05Envelope(t, artRec, http.StatusUnprocessableEntity)
+	if code != httpx.ErrCodeValidationFailed || fields["name"] == "" || fields["version"] == "" || fields["file"] == "" {
+		t.Fatalf("POST /artifacts invalid fields: code=%q fields=%v body=%s", code, fields, artRec.Body.String())
+	}
+
+	// Malformed multipart missing required fields stays 400 BAD_REQUEST.
+	var badMP bytes.Buffer
+	badMW := multipart.NewWriter(&badMP)
+	_ = badMW.WriteField("name", "only-name")
+	_ = badMW.Close()
+	badArtReq := httptest.NewRequest(http.MethodPost, "/api/v1/environments/main/artifacts", &badMP)
+	badArtReq.Header.Set("Content-Type", badMW.FormDataContentType())
+	badArtReq.AddCookie(admin)
+	badArtRec := httptest.NewRecorder()
+	h.ServeHTTP(badArtRec, badArtReq)
+	if badArtRec.Code != http.StatusBadRequest {
+		t.Fatalf("POST /artifacts incomplete multipart got %d, want 400: %s", badArtRec.Code, badArtRec.Body.String())
 	}
 }

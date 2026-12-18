@@ -783,9 +783,12 @@ func (s *Service) catalogStoreArtifact(w http.ResponseWriter, r *http.Request, a
 	}
 	name := strings.TrimSpace(values["name"][0])
 	version := strings.TrimSpace(values["version"][0])
-	if !catalogString(name, 128) || !catalogString(version, 64) {
-		httpx.Fail(w, http.StatusBadRequest, "软件名称或版本格式无效")
-		return
+	var fe httpx.FieldErrors
+	if !catalogString(name, 128) {
+		fe.Add("name", "请填写有效的软件名称（不超过 128 字节）")
+	}
+	if !catalogString(version, 64) {
+		fe.Add("version", "请填写有效的软件版本（不超过 64 字节）")
 	}
 	file, header, err := r.FormFile("file")
 	if err != nil {
@@ -795,8 +798,7 @@ func (s *Service) catalogStoreArtifact(w http.ResponseWriter, r *http.Request, a
 	defer file.Close()
 	filename := path.Base(strings.ReplaceAll(header.Filename, "\\", "/"))
 	if !catalogString(filename, 255) || filename == "." || filename == ".." || filename == "/" {
-		httpx.Fail(w, http.StatusBadRequest, "软件文件名无效")
-		return
+		fe.Add("file", "软件文件名无效")
 	}
 	if header.Size > maxArtifactBytes {
 		httpx.Fail(w, http.StatusRequestEntityTooLarge, "软件文件超过 128 MiB")
@@ -807,12 +809,15 @@ func (s *Service) catalogStoreArtifact(w http.ResponseWriter, r *http.Request, a
 		httpx.Fail(w, http.StatusBadRequest, "无法读取上传文件")
 		return
 	}
-	if len(body) == 0 {
-		httpx.Fail(w, 422, "软件文件不能为空")
-		return
-	}
 	if len(body) > maxArtifactBytes {
 		httpx.Fail(w, http.StatusRequestEntityTooLarge, "软件文件超过 128 MiB")
+		return
+	}
+	if len(body) == 0 {
+		fe.Add("file", "软件文件不能为空")
+	}
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	digest := sha256.Sum256(body)

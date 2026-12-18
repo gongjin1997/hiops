@@ -123,6 +123,24 @@ func TestFlowScheduleG05FieldErrorsContractOffline(t *testing.T) {
 			body:       `{"expectedRevision":0,"spec":{"name":"wf-g05","steps":[{"key":"deploy","kind":"deploy","after":[],"release":{"name":"","application":"-bad","environment":"a/b","artifactId":"","configVersionId":"","nodeIds":[]}}]}}`,
 			wantFields: []string{"spec.steps[0].release.name", "spec.steps[0].release.application", "spec.steps[0].release.environment", "spec.steps[0].release.artifactId", "spec.steps[0].release.configVersionId", "spec.steps[0].release.nodeIds"},
 		},
+		{
+			name:       "workflowTemplateParallelSpecNameStepKeyKindAfterAndRelease",
+			path:       "/api/v1/environments/main/workflows/templates",
+			body:       `{"expectedRevision":0,"spec":{"name":"","steps":[{"key":"-bad","kind":"bogus","after":["ghost"]},{"key":"deploy","kind":"deploy","after":["deploy"],"release":{"name":"","application":"app","environment":"staging","artifactId":"a1","configVersionId":"c1","nodeIds":[]}}]}}`,
+			wantFields: []string{"spec.name", "spec.steps[0].key", "spec.steps[0].kind", "spec.steps[0].after", "spec.steps[1].after", "spec.steps[1].release.name", "spec.steps[1].release.nodeIds"},
+		},
+		{
+			name:       "workflowTemplateCycleReturns422SpecSteps",
+			path:       "/api/v1/environments/main/workflows/templates",
+			body:       `{"expectedRevision":0,"spec":{"name":"cycle-tpl","steps":[{"key":"s1","kind":"checkpoint","after":["s2"]},{"key":"s2","kind":"checkpoint","after":["s1"]}]}}`,
+			wantFields: []string{"spec.steps"},
+		},
+		{
+			name:       "workflowTemplateEmptyStepsAndBadNameParallel",
+			path:       "/api/v1/environments/main/workflows/templates",
+			body:       `{"expectedRevision":0,"spec":{"name":"","steps":[]}}`,
+			wantFields: []string{"spec.name", "spec.steps"},
+		},
 	}
 
 	for _, tc := range cases {
@@ -300,7 +318,49 @@ func TestFlowScheduleG05DatabaseFieldValidationPostgres(t *testing.T) {
 		t.Fatalf("past localStart schedule: code=%q fields=%v", code, fields)
 	}
 
-	// 4. Verify zero schedules persisted after all rejected writes.
+	// 4. POST /workflows/templates DB-level deploy step validation prefixes spec.steps[i].release.* in parallel across steps and writes 0 rows.
+	var tplCountBefore int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM flow_templates`).Scan(&tplCountBefore); err != nil {
+		t.Fatal(err)
+	}
+	rec = doReq(http.MethodPost, "/api/v1/environments/main/workflows/templates", map[string]any{
+		"expectedRevision": 0,
+		"spec": map[string]any{
+			"name": "wf-db-g05",
+			"steps": []map[string]any{
+				{"key": "gate", "kind": "checkpoint", "after": []string{}},
+				{
+					"key":   "deploy-one",
+					"kind":  "deploy",
+					"after": []string{"gate"},
+					"release": map[string]any{
+						"name":            "rel-one",
+						"application":     "demo",
+						"environment":     "staging",
+						"artifactId":      "missing-art-1",
+						"configVersionId": "missing-cfg-1",
+						"nodeIds":         []string{"missing-node-1"},
+					},
+				},
+			},
+		},
+	}, admin)
+	code, fields = decodeFlowG05(t, rec, http.StatusUnprocessableEntity)
+	if code != httpx.ErrCodeValidationFailed ||
+		fields["spec.steps[1].release.artifactId"] == "" ||
+		fields["spec.steps[1].release.configVersionId"] == "" ||
+		fields["spec.steps[1].release.nodeIds"] == "" {
+		t.Fatalf("workflow DB deploy step validation: code=%q fields=%v body=%s", code, fields, rec.Body.String())
+	}
+	var tplCountAfter int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM flow_templates`).Scan(&tplCountAfter); err != nil {
+		t.Fatal(err)
+	}
+	if tplCountAfter != tplCountBefore {
+		t.Fatalf("expected template count unchanged (%d -> %d)", tplCountBefore, tplCountAfter)
+	}
+
+	// 5. Verify zero schedules persisted after all rejected writes.
 	var count int
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM flow_schedules`).Scan(&count); err != nil {
 		t.Fatal(err)
