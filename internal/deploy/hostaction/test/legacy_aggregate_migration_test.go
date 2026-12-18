@@ -62,8 +62,12 @@ func TestW05MigrationV187UpgradePermissionsIdempotencyAndNoLossPostgres(t *testi
 	if len(all) < 2 {
 		t.Fatalf("unexpected migration count: %d", len(all))
 	}
-	last := all[len(all)-1]
-	prev := all[len(all)-2]
+	at := len(all) - 1
+	for at > 0 && all[at].Version != 187 {
+		at--
+	}
+	last := all[at]
+	prev := all[at-1]
 	if prev.Version != 186 || last.Version != 187 || !last.PerEnvironment || last.DDL != hostaction.LegacyAggregateStepsSchema {
 		t.Fatalf("unexpected v187 migration registration: prev=%d last=%d perEnv=%v matchDDL=%v",
 			prev.Version, last.Version, last.PerEnvironment, last.DDL == hostaction.LegacyAggregateStepsSchema)
@@ -417,11 +421,11 @@ func TestW05MigrationV187UpgradePermissionsIdempotencyAndNoLossPostgres(t *testi
 	t.Cleanup(func() { _ = srv.Close() })
 
 	var ctrlVer, envVer int
-	if err := db.QueryRowContext(ctx, `SELECT max(version) FROM store_schema_versions`).Scan(&ctrlVer); err != nil || ctrlVer != 187 {
-		t.Fatalf("expected control schema version 187, got %d (err=%v)", ctrlVer, err)
+	if err := db.QueryRowContext(ctx, `SELECT max(version) FROM store_schema_versions`).Scan(&ctrlVer); err != nil || ctrlVer != all[len(all)-1].Version {
+		t.Fatalf("expected control schema version %d, got %d (err=%v)", all[len(all)-1].Version, ctrlVer, err)
 	}
-	if err := db.QueryRowContext(ctx, `SELECT schema_version FROM env_storages WHERE environment_id=$1`, envID).Scan(&envVer); err != nil || envVer != 187 {
-		t.Fatalf("expected env_storages schema_version 187, got %d (err=%v)", envVer, err)
+	if err := db.QueryRowContext(ctx, `SELECT schema_version FROM env_storages WHERE environment_id=$1`, envID).Scan(&envVer); err != nil || envVer != all[len(all)-1].Version {
+		t.Fatalf("expected env_storages schema_version %d, got %d (err=%v)", all[len(all)-1].Version, envVer, err)
 	}
 
 	envDB, err := srv.OpenEnvironmentDB(ctx, envID)
