@@ -69,7 +69,27 @@ func NewService(opts Options) *Service {
 // ValidateParamValues checks env/service parameter values against a ProductVersion's
 // Manifest v2 parameter definitions (required keys + type constraints).
 func ValidateParamValues(defs []version.ParamDefinition, values map[string]string) []string {
-	var errs []string
+	fe := validateParamValuesFields(defs, values, nil)
+	if !fe.Any() {
+		return nil
+	}
+	list := fe.List()
+	errs := make([]string, 0, len(list))
+	for _, item := range list {
+		errs = append(errs, item.Message)
+	}
+	return errs
+}
+
+func validateParamValuesFields(defs []version.ParamDefinition, values map[string]string, submittedIdx map[string]int) httpx.FieldErrors {
+	var fe httpx.FieldErrors
+	addErr := func(lookupKey, msg string) {
+		if idx, ok := submittedIdx[lookupKey]; ok {
+			fe.Add(fmt.Sprintf("parameters[%d].value", idx), msg)
+			return
+		}
+		fe.Add("parameters", msg)
+	}
 	for _, d := range defs {
 		k := paramLookupKey(d.Scope, d.Service, d.Key)
 		val, exists := values[k]
@@ -77,7 +97,7 @@ func ValidateParamValues(defs []version.ParamDefinition, values map[string]strin
 			if strings.TrimSpace(d.DefaultValue) != "" {
 				val = d.DefaultValue
 			} else if d.Required {
-				errs = append(errs, fmt.Sprintf("缺少必填参数 %s（作用域 %s）", d.Key, d.Scope))
+				addErr(k, fmt.Sprintf("缺少必填参数 %s（作用域 %s）", d.Key, d.Scope))
 				continue
 			} else {
 				continue
@@ -87,20 +107,20 @@ func ValidateParamValues(defs []version.ParamDefinition, values map[string]strin
 		switch strings.ToLower(strings.TrimSpace(d.Type)) {
 		case "int", "integer":
 			if _, err := strconv.ParseInt(v, 10, 64); err != nil {
-				errs = append(errs, fmt.Sprintf("参数 %s 类型不符：需要整数（int）", d.Key))
+				addErr(k, fmt.Sprintf("参数 %s 类型不符：需要整数（int）", d.Key))
 			}
 		case "bool", "boolean":
 			if v != "true" && v != "false" && v != "1" && v != "0" {
-				errs = append(errs, fmt.Sprintf("参数 %s 类型不符：需要布尔值（bool）", d.Key))
+				addErr(k, fmt.Sprintf("参数 %s 类型不符：需要布尔值（bool）", d.Key))
 			}
 		case "jdbc":
 			lv := strings.ToLower(v)
 			if !strings.HasPrefix(lv, "jdbc:postgresql://") && !strings.HasPrefix(lv, "postgres://") && !strings.HasPrefix(lv, "postgresql://") {
-				errs = append(errs, fmt.Sprintf("参数 %s 类型不符：需要合法的 PostgreSQL 连接串（jdbc）", d.Key))
+				addErr(k, fmt.Sprintf("参数 %s 类型不符：需要合法的 PostgreSQL 连接串（jdbc）", d.Key))
 			}
 		}
 	}
-	return errs
+	return fe
 }
 
 func paramLookupKey(scope, service, key string) string {
@@ -151,22 +171,59 @@ func (s *Service) decryptSecret(owner, raw string) (string, error) {
 // SaveSitePlan validates and persists service->host bindings and typed parameter values for an environment.
 func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRequest, actorID, actorName, actorType string) (SitePlanView, error) {
 	req.Product = strings.TrimSpace(req.Product)
+	req.VersionID = strings.TrimSpace(req.VersionID)
+	var fe httpx.FieldErrors
 	var pv *version.ProductVersion
-	if strings.TrimSpace(req.VersionID) != "" && s.VersionService != nil {
+	if req.VersionID != "" && s.VersionService != nil {
 		loaded, err := s.VersionService.GetVersion(ctx, req.VersionID)
 		if err != nil {
-			return SitePlanView{}, fmt.Errorf("指定的产品版本不存在: %w", err)
-		}
-		pv = &loaded
-		if req.Product == "" {
-			req.Product = loaded.Product
+			if errors.Is(err, sql.ErrNoRows) {
+				fe.Add("versionId", "指定的产品版本不存在")
+			} else {
+				return SitePlanView{}, fmt.Errorf("指定的产品版本不存在: %w", err)
+			}
+		} else {
+			pv = &loaded
+			if req.Product == "" {
+				req.Product = loaded.Product
+			}
 		}
 	}
-	if req.Product == "" {
-		return SitePlanView{}, httpx.Rejection("缺少产品标识 product 或 versionId")
+	if req.Product == "" && !fe.Any() {
+		fe.Add("product", "请填写产品标识或选择目标产品版本")
+	}
+	for i, b := range req.Bindings {
+		if strings.TrimSpace(b.ServiceName) == "" {
+			fe.Add(fmt.Sprintf("bindings[%d].serviceName", i), "服务绑定缺少服务名称")
+		}
 	}
 	if err := ValidateBindingsSpec(req.Bindings); err != nil {
-		return SitePlanView{}, err
+		if specFE, ok := httpx.AsFieldErrors(err); ok {
+			for _, item := range specFE.List() {
+				fe.Add(item.Field, item.Message)
+			}
+		} else {
+			return SitePlanView{}, err
+		}
+	}
+	submittedParamIdx := make(map[string]int, len(req.Parameters))
+	for i, p := range req.Parameters {
+		key := strings.TrimSpace(p.Key)
+		if key == "" {
+			fe.Add(fmt.Sprintf("parameters[%d].key", i), "参数取值缺少参数键")
+			continue
+		}
+		scope := p.Scope
+		svc := ""
+		if scope == "service" {
+			svc = strings.TrimSpace(p.Service)
+		} else {
+			scope = "environment"
+		}
+		submittedParamIdx[paramLookupKey(scope, svc, key)] = i
+	}
+	if fe.Any() {
+		return SitePlanView{}, fe.Err()
 	}
 
 	// Build sensitive flag lookup from ProductVersion definitions when present.
@@ -292,8 +349,8 @@ ON CONFLICT(env_id, product, scope, service_name, param_key) DO UPDATE SET
 		if perr != nil {
 			return SitePlanView{}, perr
 		}
-		if errs := ValidateParamValues(pv.Parameters, plainMap); len(errs) > 0 {
-			return SitePlanView{}, httpx.Rejection("参数校验不通过：" + strings.Join(errs, "；"))
+		if paramFE := validateParamValuesFields(pv.Parameters, plainMap, submittedParamIdx); paramFE.Any() {
+			return SitePlanView{}, paramFE.Err()
 		}
 	}
 

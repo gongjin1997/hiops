@@ -98,21 +98,30 @@ func (s *Service) CreateProject(ctx context.Context, envID string, req CreatePro
 	product := strings.TrimSpace(req.Product)
 	targetVerID := strings.TrimSpace(req.TargetVersionID)
 	targetVer := ""
+	var fe httpx.FieldErrors
 	if targetVerID != "" && s.VersionService != nil {
 		pv, err := s.VersionService.GetVersionForEnv(ctx, envID, targetVerID)
 		if err != nil {
-			return Project{}, fmt.Errorf("目标产品版本不存在: %w", err)
+			if errors.Is(err, sql.ErrNoRows) {
+				fe.Add("targetVersionId", "目标产品版本不存在")
+			} else {
+				return Project{}, fmt.Errorf("目标产品版本不存在: %w", err)
+			}
+		} else {
+			if product == "" {
+				product = pv.Product
+			}
+			targetVer = pv.Version
 		}
-		if product == "" {
-			product = pv.Product
-		}
-		targetVer = pv.Version
 	}
-	if product == "" {
-		return Project{}, projectInputError("产品标识（product）或目标版本编号（targetVersionId）必填")
+	needsVersion := req.Scenario != ScenarioDialingTest && req.Scenario != ScenarioRollback
+	if needsVersion && targetVerID == "" {
+		fe.Add("targetVersionId", "该交付场景必须指定目标产品版本")
+	} else if product == "" && !fe.Any() {
+		fe.Add("product", "请填写产品标识或选择目标产品版本")
 	}
-	if req.Scenario != ScenarioDialingTest && req.Scenario != ScenarioRollback && targetVerID == "" {
-		return Project{}, projectInputError("该交付场景必须指定目标产品版本（targetVersionId）")
+	if fe.Any() {
+		return Project{}, fe.Err()
 	}
 
 	selJSON, _ := json.Marshal(nonNilSlice(normSel))

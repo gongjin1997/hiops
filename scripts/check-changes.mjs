@@ -73,7 +73,13 @@ await reader(changes, "POST", spec, randomUUID(), 404);
 await owner(changes, "POST", spec, randomUUID(), 404);
 await reader(releases, "POST", input, randomUUID(), 403);
 await requireConfirmation(owner, releases, input, environment);
-await owner(releases, "POST", { ...input, nodeIds: [nodes[0].id, nodes[0].id] }, randomUUID(), 400);
+const emptyNodesErr = await owner(releases, "POST", { ...input, nodeIds: [] }, randomUUID(), 422);
+assert.equal(emptyNodesErr?.error?.code, "VALIDATION_FAILED", "empty nodeIds must return VALIDATION_FAILED");
+assert.ok(
+  Array.isArray(emptyNodesErr?.error?.details?.fields) &&
+    emptyNodesErr.error.details.fields.some((f) => f?.field === "nodeIds" && typeof f?.message === "string" && f.message.length > 0),
+  "empty nodeIds must report 422 details.fields entry for nodeIds",
+);
 assert.deepEqual(await reader(releases), []);
 
 async function agent(node, path, body = {}) {
@@ -94,7 +100,10 @@ async function agent(node, path, body = {}) {
 // Synthetic HTTP receipts here. check-rollout independently verifies real processes and disk bytes.
 const jobs = [];
 for (const [i, n] of nodes.entries()) {
-  const batch = await issue(owner, releases, releaseInput(spec, n, environment));
+  const reqBody = releaseInput(spec, n, environment);
+  if (i === 0) reqBody.nodeIds = [n.id, n.id];
+  const batch = await issue(owner, releases, reqBody);
+  assert.equal(batch.nodes.length, 1, "repeated nodeIds must deduplicate to one node task");
   jobs.push(batch.id);
   assert.equal(batch.status, "queued");
   assert.equal((await reader(releases)).length, jobs.length);
@@ -140,7 +149,7 @@ assert.deepEqual(await manager(other + "/changes"), []);
 await manager(other + "/changes/" + id, "GET", undefined, null, 404);
 await reader(other + "/changes", "GET", undefined, null, 404);
 assert.equal((await reader(releases)).length, 2);
-console.log("PASS Z7 writes 404, authorized history unchanged, read-only release 403, production name missing/wrong 422, duplicate nodes 400, replay 200, changed intent 409, two synthetic HTTP receipts");
+console.log("PASS Z7 writes 404, authorized history unchanged, read-only release 403, production name missing/wrong 422, empty nodes 422, duplicate nodes deduped, replay 200, changed intent 409, two synthetic HTTP receipts");
 const inv = p + "/inventory",
   doInv = (cl, b, k = randomUUID(), code = 200) =>
     cl(
@@ -252,7 +261,7 @@ const fmt = {
     { key: "done", kind: "checkpoint", after: ["verify"] },
   ],
 };
-await owner(
+const cycleErr = await owner(
   wf + "/templates",
   "POST",
   {
@@ -265,7 +274,12 @@ await owner(
     },
   },
   null,
-  400,
+  422,
+);
+assert.equal(cycleErr?.error?.code, "VALIDATION_FAILED", "workflow cycle must return VALIDATION_FAILED");
+assert.ok(
+  Array.isArray(cycleErr?.error?.details?.fields) && cycleErr.error.details.fields.length > 0,
+  "workflow cycle must return non-empty 422 details.fields array",
 );
 const def = await owner(wf + "/templates", "POST", { spec: fmt }, null, 201);
 await owner(

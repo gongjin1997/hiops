@@ -81,8 +81,31 @@ export HIOPS_TEST_DATABASE_URL="postgres://hiops:$HIOPS_DB_PASSWORD@127.0.0.1:$d
 export HIOPS_TEST_CATALOG_DSN="$HIOPS_TEST_DATABASE_URL" HIOPS_TEST_RELEASE_DSN="$HIOPS_TEST_DATABASE_URL"
 # The platform package runs its PostgreSQL and real-process cases twice under race instrumentation.
 # Launcher-only HIOPS_* variables must not leak into go test processes where conf.Load rejects unknown HIOPS_* keys.
-env -u HIOPS_STATE_DIR -u HIOPS_PORT -u HIOPS_DB_PORT -u HIOPS_ADMIN_PASSWORD -u HIOPS_DELIVERY_KIT_ROOT -u HIOPS_UI_CATALOG_VERSION -u HIOPS_TEST_URL -u HIOPS_TEST_SCREENSHOTS \
- go test -p 1 -race -count=2 -timeout=45m -json ./... > "$verify_dir/go.jsonl" || { python3 - "$verify_dir/go.jsonl" <<'PY'
+# HIOPS_TEST_COLLECTION_GIB=1 is scoped strictly to hiops/internal/ops/jobsapi/test so the 1 GiB collection
+# streaming case runs twice under -race without relaxing conf.Load's strict env rejection in any other package.
+collection_gib_pkg="hiops/internal/ops/jobsapi/test"
+if ! all_go_pkgs_raw="$(go list ./...)"; then
+ echo "go list ./... failed" >&2
+ exit 1
+fi
+other_go_pkgs=()
+total_go_pkgs=0
+has_collection_gib_pkg=0
+while IFS= read -r pkg; do
+ [[ -n "$pkg" ]] || continue
+ total_go_pkgs=$((total_go_pkgs + 1))
+ if [[ "$pkg" == "$collection_gib_pkg" ]]; then
+  has_collection_gib_pkg=1
+ else
+  other_go_pkgs+=("$pkg")
+ fi
+done <<< "$all_go_pkgs_raw"
+if [[ "$has_collection_gib_pkg" != 1 || "${#other_go_pkgs[@]}" -eq 0 || $((${#other_go_pkgs[@]} + 1)) -ne "$total_go_pkgs" ]]; then
+ echo "unexpected Go package split for $collection_gib_pkg (found=$has_collection_gib_pkg other=${#other_go_pkgs[@]} total=$total_go_pkgs)" >&2
+ exit 1
+fi
+print_go_failures() {
+ python3 - "$verify_dir/go.jsonl" <<'PY'
 import json,sys
 records=[json.loads(line) for line in open(sys.argv[1])]
 failed={(entry.get('Package'),entry.get('Test')) for entry in records if entry.get('Action')=='fail'}
@@ -94,7 +117,12 @@ for entry in records:
  if entry.get('Action')=='build-output' or (entry.get('Action')=='output' and key in failed):
   print(entry.get('Output','').rstrip())
 PY
- exit 1; }
+}
+env -u HIOPS_STATE_DIR -u HIOPS_PORT -u HIOPS_DB_PORT -u HIOPS_ADMIN_PASSWORD -u HIOPS_DELIVERY_KIT_ROOT -u HIOPS_UI_CATALOG_VERSION -u HIOPS_TEST_URL -u HIOPS_TEST_SCREENSHOTS -u HIOPS_TEST_COLLECTION_GIB \
+ go test -p 1 -race -count=2 -timeout=45m -json "${other_go_pkgs[@]}" > "$verify_dir/go.jsonl" || { print_go_failures; exit 1; }
+env -u HIOPS_STATE_DIR -u HIOPS_PORT -u HIOPS_DB_PORT -u HIOPS_ADMIN_PASSWORD -u HIOPS_DELIVERY_KIT_ROOT -u HIOPS_UI_CATALOG_VERSION -u HIOPS_TEST_URL -u HIOPS_TEST_SCREENSHOTS \
+ HIOPS_TEST_COLLECTION_GIB=1 \
+ go test -p 1 -race -count=2 -timeout=45m -json "$collection_gib_pkg" >> "$verify_dir/go.jsonl" || { print_go_failures; exit 1; }
 python3 - "$verify_dir/go.jsonl" <<'PY'
 import json,sys
 cases=[v for v in (json.loads(s) for s in open(sys.argv[1])) if v.get('Test') and '/' not in v['Test'] and v['Action'] in ['pass','fail','skip']]
@@ -105,9 +133,11 @@ assert runs and all(n==2 for n in runs.values()), [(k,n) for k,n in runs.items()
 print('PASS Go race:',len(runs),'top-level tests, two runs')
 PY
 go vet ./...
+# Run check-recovery between check-changes and check-rollout so its deliberate web restart
+# keeps both halves strictly under the production 20/min per-IP login rate limit without relaxing auth limits.
 HIOPS_TEST_Z7_INSTANCE="$source_instance" node scripts/check-changes.mjs
-HIOPS_TEST_Z7_INSTANCE="$source_instance" node scripts/check-rollout.mjs
 node scripts/check-recovery.mjs
+HIOPS_TEST_Z7_INSTANCE="$source_instance" node scripts/check-rollout.mjs
 node scripts/check-release.cjs
 if [[ "$browser" == 1 ]];then
  python3 scripts/check-kitting-image "$verify_dir"
@@ -151,16 +181,34 @@ assert found(first) and not found(second)
 enrollment=request(api+"/environments/"+original["id"]+"/node-enrollments", {"name":"restore-enrollment-fixture","address":"192.0.2.225","environment":"staging"})
 assert enrollment["status"]=="issued" and enrollment["token"] and enrollment["nodeId"]
 PY
-# Include persisted repository bytes in the independent restoration.
-python3 - "$verify_dir/source/software-packages" <<'PY'
+# Include persisted repository bytes and transient staging/upload fixtures in source
+# before backup so restoration independently verifies preserved packages/versions
+# and verifies transient locks, staging, and upload temps are NOT restored.
+python3 - "$verify_dir/source/software-packages" "$browser" "${HIOPS_UI_CATALOG_VERSION:-2.4.6.8}" <<'PY'
 import gzip, hashlib, pathlib, sys
 root=pathlib.Path(sys.argv[1])
+browser=int(sys.argv[2])
+ver=sys.argv[3]
 scope=root/hashlib.sha256(b"main").hexdigest()
 scope.mkdir(mode=0o700,exist_ok=True)
 body=gzip.compress(b"isolated software package backup verification",mtime=0)
 f=scope/(hashlib.sha512(body).hexdigest()+".tar.gz")
 f.write_bytes(body)
 f.chmod(0o400)
+upload_tmp=scope/".upload-verify-transient.tmp"
+upload_tmp.write_bytes(b"transient upload fixture")
+upload_tmp.chmod(0o600)
+if browser==1:
+ versions_dir=root/"versions"
+ sample_dir=versions_dir/"sample-erp"/ver
+ lock_file=versions_dir/".locks"/f"sample-erp@{ver}"
+ assert sample_dir.is_dir() and any(sample_dir.iterdir()), f"missing source product version dir: {sample_dir}"
+ assert lock_file.is_file(), f"missing source product version lock file: {lock_file}"
+ staging_dir=versions_dir/".staging"/"verify-transient"
+ staging_dir.mkdir(mode=0o700,parents=True,exist_ok=True)
+ partial=staging_dir/"partial.bin"
+ partial.write_bytes(b"transient version staging fixture")
+ partial.chmod(0o600)
 PY
 # Snapshot queued and already-claimed service operations on distinct fixture nodes.
 source_db="hiops-db-$(printf '%s' "$HIOPS_STATE_DIR" | sha256sum | cut -c1-12)"
@@ -188,14 +236,34 @@ restore_instance > "$verify_dir/interrupted-restore.log" 2>&1 & first_restore=$!
 terminated=""
 for _ in {1..240};do
  if ! kill -0 "$first_restore" 2>/dev/null;then break;fi
- objects=$(docker exec "$restore_db" psql -XAtq -U hiops -d hiops_restore_candidate -c "SELECT count(*) FROM pg_class WHERE relnamespace='public'::regnamespace" 2>/dev/null || true)
- if [[ "${objects:-0}" -gt 5 ]];then
-  terminated=$(docker exec "$restore_db" psql -XAtq -U hiops -d postgres -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='hiops_restore_candidate' AND application_name='pg_restore'" 2>/dev/null || true)
+ if docker exec "$restore_db" pg_isready -q -U hiops -d hiops_restore_candidate 2>/dev/null;then
+  terminated=$(docker exec "$restore_db" sh -c '
+   i=0
+   while [ "$i" -lt 1000 ]; do
+    objects=$(psql -XAtq -U hiops -d hiops_restore_candidate -c "SELECT count(*) FROM pg_class WHERE relnamespace='\''public'\''::regnamespace" 2>/dev/null || echo 0)
+    case "$objects" in
+     ""|*[!0-9]*) objects=0 ;;
+    esac
+    if [ "$objects" -gt 5 ]; then
+     hit=$(psql -XAtq -U hiops -d postgres -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='\''hiops_restore_candidate'\'' AND application_name='\''pg_restore'\''" 2>/dev/null | head -n 1 || true)
+     if [ "$hit" = "t" ]; then
+      printf t
+      exit 0
+     fi
+    fi
+    i=$((i + 1))
+    sleep 0.02
+   done
+  ' 2>/dev/null || true)
   if [[ "$terminated" == t ]];then break;fi
  fi
- sleep .25
+ sleep .1
 done
-if wait "$first_restore" || [[ "$terminated" != t ]];then echo '未复现独立实例恢复中断' >&2;exit 1;fi
+if wait "$first_restore" || [[ "$terminated" != t ]];then
+ echo "未复现独立实例恢复中断 (terminated=${terminated:-empty})" >&2
+ cat "$verify_dir/interrupted-restore.log" >&2 || true
+ exit 1
+fi
 [[ -f "$verify_dir/restored/.restore-pending" ]]
 [[ "$(docker exec "$restore_db" psql -XAtq -U hiops -d hiops -c "SELECT to_regclass('public.iam_users') IS NULL")" == t ]]
 if HIOPS_STATE_DIR="$verify_dir/restored" "$root/scripts/local" start >/dev/null 2>&1;then echo '未完成的恢复实例被意外启动' >&2;exit 1;fi
@@ -220,25 +288,20 @@ HIOPS_PORT="$repeated_port" HIOPS_DB_PORT="$repeated_dbport" "$root/scripts/rest
 "$root/scripts/verify-foundation-salt-restore" check "$verify_dir/restored" "$verify_dir/restored-twice" \
  --mode repeated --origin "http://127.0.0.1:$repeated_port"
 echo 'PASS post-promotion startup retry preserved the database identity and subsequent writes'
-python3 - "$verify_dir" <<'PY'
-import hashlib,pathlib,sys
-base=pathlib.Path(sys.argv[1])
-src=base/'source/software-packages'
-items=list(src.glob('*/*.tar.gz'))
-assert items
-for p in items:
- copy=base/'restored/software-packages'/p.relative_to(src)
- with copy.open('rb') as f: assert hashlib.file_digest(f,'sha512').hexdigest()+'.tar.gz'==p.name
- assert copy.stat().st_size==p.stat().st_size and not copy.samefile(p)
-print('PASS restored independent environment software package repository and digest identity')
-PY
+python3 "$root/scripts/verify_restore_versions.py" \
+ --verify-dir "$verify_dir" \
+ --browser "$browser" \
+ --product sample-erp \
+ --version "${HIOPS_UI_CATALOG_VERSION:-2.4.6.8}" \
+ --restored-origin "http://127.0.0.1:$restored_port" \
+ --repeated-origin "http://127.0.0.1:$repeated_port"
 python3 - "$verify_dir" "$browser" <<'PY'
 import hashlib,pathlib,re,subprocess,sys
 base=pathlib.Path(sys.argv[1]);src=base/'source';dst=base/'restored'
 def read(d,sql):
  n='hiops-db-'+hashlib.sha256(str(d).encode()).hexdigest()[:12]
  return subprocess.check_output(['docker','exec',n,'psql','-X','-U','hiops','-d','hiops','-Atqc',sql],text=True).strip()
-for table in ['env_environments','env_targets','iam_memberships','env_storages','env_registries','cmdb_inventory_assets','approval_resource_requests','release_change_plans','release_change_decisions','release_change_batches','flow_runs','flow_steps','flow_events','release_records','release_tasks','audit_env_events','store_schema_versions']:
+for table in ['env_environments','env_targets','iam_memberships','env_storages','env_registries','cmdb_inventory_assets','approval_resource_requests','delivery_product_versions','delivery_version_artifacts','release_change_plans','release_change_decisions','release_change_batches','flow_runs','flow_steps','flow_events','release_records','release_tasks','audit_env_events','store_schema_versions']:
  q='select count(*) from '+table
  assert read(src,q)==read(dst,q), table
 # verify-foundation-salt-restore check logs in/out against restored, appending auth.login/auth.logout platform audit rows.

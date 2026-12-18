@@ -26,6 +26,7 @@ import (
 
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/deploy/contract"
+	"hiops/internal/deploy/hostaction"
 	"hiops/internal/deploy/runconfig"
 	"hiops/internal/deploy/stack"
 	"hiops/internal/environment"
@@ -272,6 +273,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 184, Name: "文件收集目录不限位置，根目录和一级目录也能登记", DDL: opscollect.DirectoryAnywhereSchema, PerEnvironment: false},
 		{Version: 185, Name: "平台通知渠道支持邮件（SMTP）方式", DDL: notification.SMTPSchema, PerEnvironment: false},
 		{Version: 186, Name: "定时批量部署暂停时记下原因", DDL: wire.SchedulePauseReasonSchema, PerEnvironment: true},
+		{Version: 187, Name: "迁移可无损确定的旧 fileOps 与 userOps 模板步骤为 5.15 具体步骤", DDL: hostaction.LegacyAggregateStepsSchema, PerEnvironment: true},
 	}
 }
 
