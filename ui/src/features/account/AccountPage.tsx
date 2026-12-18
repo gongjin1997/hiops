@@ -97,6 +97,8 @@ function PasswordBlock({ username }: { username: string }) {
   const qc = useQueryClient();
   const [error, setError] = useState("");
   const change = useAction((v: { current: string; next: string }) => authApi.changePassword({ current: v.current, new: v.next }), {
+    form,
+    fieldMap: { new: "next" },
     errorToast: false,
     onSuccess: () => {
       qc.clear();
@@ -180,6 +182,7 @@ function MfaSetupModal({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState("");
   const begin = useAction(() => accountApi.mfaSetup(), { errorToast: false, onSuccess: (r) => setSetup(r) });
   const enable = useAction((code: string) => accountApi.mfaEnable(code), {
+    form,
     errorToast: false,
     onSuccess: (r) => { setCodes(r.recoveryCodes); void message.success(T.mfaEnabled); },
   });
@@ -222,7 +225,7 @@ function MfaDisableModal({ onClose }: { onClose: () => void }) {
   const [form] = Form.useForm<{ password: string; code?: string; recoveryCode?: string }>();
   const [error, setError] = useState("");
   const disable = useAction((v: { password: string; code?: string; recoveryCode?: string }) => accountApi.mfaDisable(v), {
-    errorToast: false, invalidate: [accountKeys.mfa], success: T.mfaDisabled, onSuccess: onClose,
+    form, errorToast: false, invalidate: [accountKeys.mfa], success: T.mfaDisabled, onSuccess: onClose,
   });
   return (
     <FormModal open title={T.mfaDisableTitle} onClose={onClose} danger submitText={T.mfaDisable} submitting={disable.isPending} error={error}
@@ -335,6 +338,7 @@ function CreateTokenModal({ onClose }: { onClose: () => void }) {
   const [token, setToken] = useState<string | null>(null);
   const [error, setError] = useState("");
   const create = useAction((v: { name: string; expiresInDays: number }) => accountApi.createToken(v), {
+    form, fieldMap: { expiresInDays: "days", expiresAt: "days" },
     errorToast: false, invalidate: [accountKeys.tokens], onSuccess: (r) => setToken(r.token),
   });
   if (token) {

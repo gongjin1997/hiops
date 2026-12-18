@@ -70,6 +70,8 @@ export function IntegrationsSecuritySection() {
     {
       invalidate: [adminKeys.settingsAll, adminKeys.integrationsStatus],
       success: C.saved,
+      form: secForm,
+      fieldMap: { outboundAllowlist: "allowlistText", sensitiveWords: "sensitiveWordsText" },
       errorToast: false,
     },
   );
@@ -77,6 +79,7 @@ export function IntegrationsSecuritySection() {
   const saveAuth = useAction((v: AuthPolicySettings) => adminApi.saveAuthPolicy(v), {
     invalidate: [adminKeys.authSettings],
     success: C.saved,
+    form: authForm,
     errorToast: false,
   });
 
@@ -204,6 +207,7 @@ export function IntegrationsRuntimeSection() {
     {
       invalidate: [adminKeys.settingsAll, adminKeys.integrationsStatus],
       success: C.saved,
+      form: rtForm,
       errorToast: false,
     },
   );
@@ -211,6 +215,7 @@ export function IntegrationsRuntimeSection() {
   const saveRet = useAction((v: RetentionPolicy) => adminApi.saveRetentionPolicy(v), {
     invalidate: [adminKeys.settingsAll, adminKeys.integrationsStatus],
     success: C.saved,
+    form: retForm,
     errorToast: false,
   });
 

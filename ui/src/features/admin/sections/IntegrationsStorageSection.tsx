@@ -119,6 +119,15 @@ function ObjectStoreEditor({
     {
       invalidate: [adminKeys.integrationsList, adminKeys.integrationsStatus],
       success: ST.saved,
+      form,
+      fieldMap: {
+        "config.endpoint": "endpoint",
+        "config.bucket": "bucket",
+        "config.region": "region",
+        "config.signatureVersion": "signatureVersion",
+        "config.sources": "sourcesText",
+        credentials: "accessKey",
+      },
       errorToast: false,
       onSuccess: () => setTestRes(null),
     },
@@ -266,6 +275,15 @@ export function IntegrationsRegistrySection() {
     {
       invalidate: [adminKeys.integrationsList, adminKeys.integrationsStatus],
       success: R.saved,
+      form,
+      fieldMap: {
+        "config.url": "url",
+        "config.namespace": "namespace",
+        "config.tokenRealm": "tokenRealm",
+        "config.mode": "mode",
+        "config.caCertPem": "caCertPem",
+        credentials: mode === "bearer" ? "token" : "password",
+      },
       errorToast: false,
       onSuccess: () => setTestRes(null),
     },
@@ -393,6 +411,8 @@ export function IntegrationsDeliverySection() {
     {
       invalidate: [adminKeys.integrationsList, adminKeys.integrationsStatus],
       success: C.saved,
+      form,
+      fieldMap: (f) => (f.startsWith("config.") ? f.slice("config.".length) : undefined),
       errorToast: false,
       onSuccess: () => setTestRes(null),
     },
