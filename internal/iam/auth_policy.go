@@ -97,7 +97,7 @@ func ValidPasswordPolicy(v string) bool {
 	return password.ValidPolicy(v)
 }
 
-func (s *Service) loadAuthSettings(ctx context.Context, q AuthzQueryer) AuthSettings {
+func (s *Service) loadAuthSettingsChecked(ctx context.Context, q AuthzQueryer) (AuthSettings, error) {
 	cfg := defaultAuthSettings()
 	var enf bool
 	var expDays, noticeDays, maxSess, idleMin, absHrs int
@@ -106,8 +106,11 @@ SELECT enforce_admin_mfa, password_expiry_days, password_notice_days,
  max_concurrent_sessions, idle_timeout_minutes, absolute_timeout_hours
 FROM iam_auth_settings WHERE id='default'`).
 		Scan(&enf, &expDays, &noticeDays, &maxSess, &idleMin, &absHrs)
+	if errors.Is(err, sql.ErrNoRows) {
+		return cfg, nil
+	}
 	if err != nil {
-		return cfg
+		return AuthSettings{}, err
 	}
 	cfg.EnforceAdminMFA = enf
 	if expDays > 0 {
@@ -124,6 +127,14 @@ FROM iam_auth_settings WHERE id='default'`).
 	}
 	if absHrs > 0 {
 		cfg.AbsoluteTimeoutHours = absHrs
+	}
+	return cfg, nil
+}
+
+func (s *Service) loadAuthSettings(ctx context.Context, q AuthzQueryer) AuthSettings {
+	cfg, err := s.loadAuthSettingsChecked(ctx, q)
+	if err != nil {
+		return defaultAuthSettings()
 	}
 	return cfg
 }
@@ -265,12 +276,15 @@ WHERE user_id=$1 AND token_hash NOT IN (
 	return err
 }
 
-func (s *Service) passwordStatus(ctx context.Context, userID string) (PasswordStatus, error) {
-	cfg := s.loadAuthSettings(ctx, s.DB)
+func (s *Service) passwordStatus(ctx context.Context, q AuthzQueryer, userID string) (PasswordStatus, error) {
+	cfg, err := s.loadAuthSettingsChecked(ctx, q)
+	if err != nil {
+		return PasswordStatus{}, err
+	}
 	var updatedAt time.Time
 	var mustChange bool
 	var passHash string
-	err := s.DB.QueryRowContext(ctx, `SELECT password_hash, password_updated_at, must_change_password FROM iam_users WHERE id=$1`, userID).
+	err = q.QueryRowContext(ctx, `SELECT password_hash, password_updated_at, must_change_password FROM iam_users WHERE id=$1`, userID).
 		Scan(&passHash, &updatedAt, &mustChange)
 	if err != nil {
 		return PasswordStatus{}, err
@@ -294,7 +308,11 @@ func (s *Service) passwordStatus(ctx context.Context, userID string) (PasswordSt
 		}
 	}
 	var mfaEnabled bool
-	if err := s.DB.QueryRowContext(ctx, `SELECT enabled FROM iam_mfa WHERE user_id=$1`, userID).Scan(&mfaEnabled); err == nil {
+	err = q.QueryRowContext(ctx, `SELECT enabled FROM iam_mfa WHERE user_id=$1`, userID).Scan(&mfaEnabled)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return PasswordStatus{}, err
+	}
+	if err == nil {
 		st.MFAEnabled = mfaEnabled
 	}
 	// 任务书 2.2 / Z3：双因素由用户自选开启，平台不再强制拦截。

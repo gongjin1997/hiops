@@ -305,12 +305,15 @@ func (s *Service) EffectivePermissions(ctx context.Context, userID, envID string
 	return platformPerms, envPerms, err
 }
 
+// isSecurityGateExemptRoute lists only the routes strictly required during
+// forced password change (P5-20 #2 / docs/design/页面设计.md 7.9):
+// login/logout bootstrap, reading forced-change state (/me, /session),
+// changing password (/me/password, /account/password), and signing out (/logout, /account/revoke).
 func isSecurityGateExemptRoute(pattern string) bool {
 	switch pattern {
 	case "/bootstrap", "/login", "/logout", "/session",
 		"/account/password", "/account/revoke",
-		"/me", "/me/password", "/me/navigation", "/me/permissions",
-		"/ui/header/user", "/ui/header/apps":
+		"/me", "/me/password":
 		return true
 	}
 	return false
@@ -354,12 +357,16 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 			}
 			actor.SubjectType = store.SubjectTypeUser
 			// Step 2: Mandatory password-change gate (forced MFA gate removed per 任务书 2.2 / Z3).
+			// Fail closed whenever password status cannot be read so a storage fault never bypasses forced password change.
 			if !isSecurityGateExemptRoute(spec.Pattern) {
-				if st, err := s.passwordStatus(r.Context(), actor.ID); err == nil {
-					if st.MustChangePassword || st.PasswordExpired {
-						httpx.Fail(w, http.StatusForbidden, "密码须修改后方可继续操作，请先完成改密")
-						return
-					}
+				st, err := s.passwordStatus(r.Context(), s.DB, actor.ID)
+				if err != nil {
+					httpx.InternalError(w, err)
+					return
+				}
+				if st.MustChangePassword || st.PasswordExpired {
+					httpx.Fail(w, http.StatusForbidden, "密码须修改后方可继续操作，请先完成改密")
+					return
 				}
 			}
 		}

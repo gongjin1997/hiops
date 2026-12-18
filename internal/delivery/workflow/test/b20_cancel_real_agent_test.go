@@ -1,6 +1,7 @@
 package workflow_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"hiops/internal/conf"
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
@@ -450,6 +452,58 @@ func (p *disconnectTCPProxy) serve() {
 	}
 }
 
+type proxyLogBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *proxyLogBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *proxyLogBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// proxiedAgentEnv isolates the real hiops-agent subprocess from parent E2E/test
+// HIOPS_* variables (matching sampleproduct.ClusterHarness.StartAgent) so strict
+// conf.Load env validation in hiops-agent does not reject HIOPS_E2E_* flags.
+func proxiedAgentEnv(getenv func(string) string) []string {
+	return []string{
+		"PATH=" + getenv("PATH"),
+		"HOME=" + getenv("HOME"),
+	}
+}
+
+func TestB22ProxiedAgentEnvIsolatesE2EVariables(t *testing.T) {
+	t.Setenv("HIOPS_E2E_SCENARIOS", "1")
+	t.Setenv("HIOPS_E2E_LARGE_ARTIFACT", "1")
+
+	rawEnv := []string{
+		"PATH=" + os.Getenv("PATH"),
+		"HOME=" + os.Getenv("HOME"),
+		"HIOPS_E2E_SCENARIOS=1",
+		"HIOPS_E2E_LARGE_ARTIFACT=1",
+	}
+	if _, _, err := conf.Load("", rawEnv); err == nil || !strings.Contains(err.Error(), "存在无法识别的配置环境变量") {
+		t.Fatalf("expected strict conf.Load to reject inherited HIOPS_E2E_* env vars, got err=%v", err)
+	}
+
+	isolated := proxiedAgentEnv(os.Getenv)
+	for _, entry := range isolated {
+		if strings.HasPrefix(entry, "HIOPS_") {
+			t.Fatalf("proxiedAgentEnv leaked HIOPS_* variable: %q", entry)
+		}
+	}
+	if _, _, err := conf.Load("", isolated); err != nil {
+		t.Fatalf("expected conf.Load to succeed with proxiedAgentEnv, got err=%v", err)
+	}
+}
+
 // TestB22RealAgentNetworkDisconnectReconcileAndSameRunRecoverPostgres verifies real-Agent
 // socket-level network partition and recovery on a delivery project (P5-22 B19/B20/B22):
 //  1. Live script running on real hiops-agent loses TCP connectivity before /actions/stop;
@@ -468,6 +522,7 @@ func TestB22RealAgentNetworkDisconnectReconcileAndSameRunRecoverPostgres(t *test
 
 	proxy := newDisconnectTCPProxy(t, h.HTTP.Listener.Addr().String())
 	h.StopAgent(ma)
+	var proxyStderr proxyLogBuffer
 	proxyCmd := exec.Command(h.AgentBinary,
 		"-server", proxy.URL(),
 		"-node", ma.NodeID,
@@ -478,6 +533,8 @@ func TestB22RealAgentNetworkDisconnectReconcileAndSameRunRecoverPostgres(t *test
 		"-allow-http",
 		"-poll", "100ms",
 	)
+	proxyCmd.Env = proxiedAgentEnv(os.Getenv)
+	proxyCmd.Stderr = &proxyStderr
 	if err := proxyCmd.Start(); err != nil {
 		t.Fatalf("start proxied hiops-agent: %v", err)
 	}
@@ -499,7 +556,7 @@ func TestB22RealAgentNetworkDisconnectReconcileAndSameRunRecoverPostgres(t *test
 		time.Sleep(100 * time.Millisecond)
 	}
 	if proxy.Seen() == 0 {
-		t.Fatal("proxied hiops-agent did not connect through TCP proxy")
+		t.Fatalf("proxied hiops-agent did not connect through TCP proxy (stderr=%q)", strings.TrimSpace(proxyStderr.String()))
 	}
 	h.WaitAgentsOnline(15 * time.Second)
 
