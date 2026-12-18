@@ -142,6 +142,33 @@ func (s *Service) claimReleaseTask(w http.ResponseWriter, r *http.Request) {
 	}{work, work == nil})
 }
 
+// heartbeatReleaseAgent marks the node online without claiming work (N-02). Like a poll, it
+// keeps the node's queued releases waiting, because the node will take them once its current
+// operation ends.
+func (s *Service) heartbeatReleaseAgent(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	tx, agent, err := s.ReleaseAgentTransaction(ctx, r)
+	if err != nil {
+		httpx.RespondReleaseError(w, err)
+		return
+	}
+	defer tx.Rollback()
+	if err := TouchReleaseAgent(ctx, tx, agent); err != nil {
+		httpx.RespondReleaseError(w, err)
+		return
+	}
+	softwareInstall := httpx.HeaderOrCompat(r.Header, httpx.CanonicalSoftwareInstallHeader, httpx.LegacySoftwareInstallHeader) == "1"
+	if err := keepPollingNodeTasksQueued(ctx, tx, agent, softwareInstall); err != nil {
+		httpx.RespondReleaseError(w, err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		httpx.RespondReleaseError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *Service) takeReleaseTask(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIdentity, softwareInstall bool) (*releaseWork, error) {
 	if err := recoverReleaseTasks(ctx, tx, agent.Project, agent.ID); err != nil {
 		return nil, err
