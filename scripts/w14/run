@@ -76,6 +76,7 @@ def runtime(src, temp):
         module = next((str(p) for p in found if (p/'index.js').is_file()), '')
     require(module and Path(module).is_dir(), '请用 PLAYWRIGHT_MODULE 指定本机 Playwright 包目录')
     env.update(QA_CODE=str(CODE), QA_NODE=node, CHROME_BIN=str(Path(chrome).resolve()),
+               CHROME_ARGS=os.environ.get('CHROME_ARGS', ''),
                PLAYWRIGHT_MODULE=str(Path(module).resolve()))
     return env
 
@@ -180,9 +181,12 @@ def run_case(mode, work, out, env, image):
     try:
         addr, item['pg'] = database(key, secret, image)
         item['pgBind'] = addr
+        pg_dsn = f'postgres://qw14:{secret}@{addr}/qw14?sslmode=disable'
         runenv = dict(env, HOME=str(scratch/'home'), TMPDIR=str(scratch/'tmp'),
                       QA_OUT=str(dest),
-                      HIOPS_TEST_DATABASE_URL=f'postgres://qw14:{secret}@{addr}/qw14?sslmode=disable')
+                      HIOPS_TEST_DATABASE_URL=pg_dsn,
+                      HIOPS_TEST_CATALOG_DSN=pg_dsn,
+                      HIOPS_TEST_RELEASE_DSN=pg_dsn)
         with (scratch/'private.log').open('wb') as log:
             proc = sp.run([work/'menus.test', '-test.run', '^TestW14FreshMenus$', '-test.v',
                            '-test.timeout', '17m'], cwd=work/'src', env=runenv, timeout=1050,

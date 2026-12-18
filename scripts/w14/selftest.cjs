@@ -4,6 +4,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const assert = require('node:assert/strict')
 const { layout, wording, classify } = require('./rules.cjs')
 const measure = require('./measure.cjs')
+const { maskLocatorsOf, screenshotWithMaskFallback } = require('./walk.cjs')
 const names = []
 function expect(ok, name) {
   assert.ok(ok, name)
@@ -279,6 +280,53 @@ async function main() {
     ]) {
       expect(classify(row).includes(type), type)
     }
+    await p.setContent(
+      '<html lang="zh-CN"><body><label>密钥<input type="password" value="demo-secret" style="width:160px;height:32px"></label><div>postgres://demo:pw@127.0.0.1:5432/db</div></body></html>',
+    )
+    const shot = await screenshotWithMaskFallback(
+      p,
+      { type: 'jpeg', quality: 82, animations: 'disabled', timeout: 6000 },
+      maskLocatorsOf(p),
+    )
+    expect(Buffer.isBuffer(shot) && shot.length > 100 && shot[0] === 0xff && shot[1] === 0xd8, 'masked screenshot succeeds')
+    expect((await p.locator('[data-w14-mask="1"]').count()) === 0, 'masked screenshot cleans overlays')
+    let fallbackSawMask = 0
+    const fakePage = {
+      evaluate: p.evaluate.bind(p),
+      screenshot: async (opts) => {
+        if (opts && opts.mask) {
+          throw new TypeError('Cannot add property 0, object is not extensible at new Highlight')
+        }
+        fallbackSawMask = await p.locator('[data-w14-mask="1"]').count()
+        return p.screenshot(opts)
+      },
+    }
+    const fallbackShot = await screenshotWithMaskFallback(
+      fakePage,
+      { type: 'jpeg', quality: 82, animations: 'disabled', timeout: 6000 },
+      maskLocatorsOf(p),
+    )
+    expect(
+      fallbackSawMask === 2 && Buffer.isBuffer(fallbackShot) && fallbackShot[0] === 0xff && fallbackShot[1] === 0xd8,
+      'chromium92 highlight fallback masks password and dsn',
+    )
+    expect((await p.locator('[data-w14-mask="1"]').count()) === 0, 'chromium92 highlight fallback cleans overlays')
+    let rethrown = false
+    try {
+      await screenshotWithMaskFallback(
+        {
+          evaluate: p.evaluate.bind(p),
+          screenshot: async () => {
+            throw new Error('unrelated screenshot failure')
+          },
+        },
+        { type: 'jpeg', quality: 82 },
+        maskLocatorsOf(p),
+      )
+    } catch (e) {
+      rethrown = String(e.message) === 'unrelated screenshot failure'
+    }
+    expect(rethrown, 'unrelated screenshot errors are not swallowed')
     console.log(JSON.stringify({ passed: names.length, tests: names }))
   } finally {
     await browser.close()
