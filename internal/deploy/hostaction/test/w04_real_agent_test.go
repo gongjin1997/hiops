@@ -103,6 +103,19 @@ func w04CanMutateHostAccounts() (bool, string) {
 	return false, ""
 }
 
+func w04ResolveAccountToolPath(name string) string {
+	for _, dir := range []string{"/usr/sbin", "/sbin", "/usr/bin", "/bin"} {
+		candidate := filepath.Join(dir, name)
+		if fi, err := os.Stat(candidate); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
+			return candidate
+		}
+	}
+	if p, err := osexec.LookPath(name); err == nil {
+		return p
+	}
+	return name
+}
+
 func w04CheckHostAccountAbsent(name string) error {
 	if _, err := user.Lookup(name); err == nil {
 		return fmt.Errorf("host user %q already exists", name)
@@ -904,9 +917,10 @@ WHERE o.four_name=$1 AND o.content='{}' AND t.transport='agent' AND coalesce(t.l
 
 	case w04AccountModeDisposableIsolated:
 		// Explicitly opted-in disposable isolated container: register cleanup BEFORE dispatch.
+		userdelBin := w04ResolveAccountToolPath("userdel")
 		t.Cleanup(func() {
 			if _, err := user.Lookup(ephemeralUser); err == nil {
-				_ = osexec.Command("userdel", "-r", ephemeralUser).Run()
+				_ = osexec.Command(userdelBin, "-r", ephemeralUser).Run()
 			}
 		})
 		var secTpl deployapi.TemplateRecord
@@ -923,7 +937,7 @@ WHERE o.four_name=$1 AND o.content='{}' AND t.transport='agent' AND t.status='su
 			secStack.ExecutionRunID).Scan(&realC2Leased); err != nil || realC2Leased != 4 {
 			t.Fatalf("Suite C2b disposable isolated expected 4 succeeded leased targets, got %d err=%v", realC2Leased, err)
 		}
-		if out, err := osexec.Command("userdel", "-r", ephemeralUser).CombinedOutput(); err != nil {
+		if out, err := osexec.Command(userdelBin, "-r", ephemeralUser).CombinedOutput(); err != nil {
 			t.Fatalf("cleanup ephemeral user %s failed: %v (%s)", ephemeralUser, err, out)
 		}
 		w04AssertHostAccountAbsent(t, ephemeralUser)

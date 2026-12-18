@@ -138,7 +138,23 @@ func resolve(ctx context.Context, tx *sql.Tx, p *hoststep.Plan, names []string, 
 	return nodes, nil
 }
 
-func Prepare(ctx context.Context, db *sql.DB, p *hoststep.Plan, script string) error {
+func hasApprovedRegistration(ctx context.Context, tx *sql.Tx, app, digest string) (bool, error) {
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM ops_scripts WHERE appid=$1 AND lower(sha256)=$2 AND script_status='approved'
+)`, app, digest).Scan(&exists); err != nil {
+		return false, err
+	}
+	return exists, nil
+}
+
+// Prepare admits a host action against an already-approved script registration.
+// When compatScripts are supplied (only pre-locator bytes for the five built-in
+// account steps), an approved primary registration always takes precedence and
+// never falls back on error; a legacy registration is checked only when no
+// approved primary registration exists, under the exact same uniqueness,
+// digest, identity, risk, param-rule and node-sync checks.
+func Prepare(ctx context.Context, db *sql.DB, p *hoststep.Plan, script string, compatScripts ...string) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return errDenied
@@ -147,7 +163,31 @@ func Prepare(ctx context.Context, db *sql.DB, p *hoststep.Plan, script string) e
 	if err = authorize(ctx, tx, *p); err != nil {
 		return err
 	}
-	p.Digest = agentproto.ScriptContentDigest(script)
+	primaryDigest := agentproto.ScriptContentDigest(script)
+	p.Digest = primaryDigest
+	hasPrimary, err := hasApprovedRegistration(ctx, tx, p.App, primaryDigest)
+	if err != nil {
+		return errRegistry
+	}
+	if !hasPrimary {
+		for _, compat := range compatScripts {
+			if compat == "" {
+				continue
+			}
+			compatDigest := agentproto.ScriptContentDigest(compat)
+			if compatDigest == primaryDigest {
+				continue
+			}
+			hasCompat, cerr := hasApprovedRegistration(ctx, tx, p.App, compatDigest)
+			if cerr != nil {
+				return errRegistry
+			}
+			if hasCompat {
+				p.Digest = compatDigest
+				break
+			}
+		}
+	}
 	if _, err = registration(ctx, tx, p, true); err != nil {
 		return err
 	}

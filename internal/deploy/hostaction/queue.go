@@ -243,10 +243,11 @@ func Cancel(ctx context.Context, db *sql.DB, app string, r execution.CancelReque
 }
 
 const (
-	hostActionDoneMessage          = "主机操作已完成"
-	hostActionCanceledMessage      = "主机操作已取消"
-	hostActionFailedMessage        = "主机操作失败"
-	hostActionMissingPythonMessage = "主机操作失败：目标节点受限环境（PATH=/usr/bin:/bin）缺少 python3，请确认 /usr/bin/python3 可用"
+	hostActionDoneMessage              = "主机操作已完成"
+	hostActionCanceledMessage          = "主机操作已取消"
+	hostActionFailedMessage            = "主机操作失败"
+	hostActionMissingPythonMessage     = "主机操作失败：目标节点受限环境（PATH=/usr/bin:/bin）缺少 python3，请确认 /usr/bin/python3 可用"
+	hostActionMissingAccountCmdMessage = "主机操作失败：目标节点缺少所需的系统账号管理工具，请确认 /usr/sbin 或 /sbin 下对应工具可用"
 )
 
 func isMissingRestrictedPython(msg string) bool {
@@ -261,6 +262,18 @@ func isMissingRestrictedPython(msg string) bool {
 		strings.Contains(lower, "/usr/bin/python3: not found")
 }
 
+func isMissingAccountCommand(msg string) bool {
+	if msg == hostActionMissingAccountCmdMessage {
+		return true
+	}
+	for _, cmd := range []string{"groupadd", "groupdel", "useradd", "userdel", "usermod", "chpasswd"} {
+		if strings.Contains(msg, "missing required account command: "+cmd) {
+			return true
+		}
+	}
+	return false
+}
+
 func Project(out agentproto.OperationResult) agentproto.OperationResult {
 	switch {
 	case out.Success && !out.Canceled:
@@ -269,6 +282,8 @@ func Project(out agentproto.OperationResult) agentproto.OperationResult {
 		return agentproto.OperationResult{Canceled: true, Message: hostActionCanceledMessage}
 	case isMissingRestrictedPython(out.Message):
 		return agentproto.OperationResult{Message: hostActionMissingPythonMessage}
+	case isMissingAccountCommand(out.Message):
+		return agentproto.OperationResult{Message: hostActionMissingAccountCmdMessage}
 	default:
 		return agentproto.OperationResult{Message: hostActionFailedMessage}
 	}
