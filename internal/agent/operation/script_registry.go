@@ -327,7 +327,7 @@ func findSignedScriptInBundle(reg *agentproto.SignedScriptRegistry, app, env, ex
 	src := []byte(matched.Content)
 	sum := sha256.Sum256(src)
 	if hex.EncodeToString(sum[:]) != digest {
-		return nil, nil, basicFileError("节点脚本内容与已批准摘要不符")
+		return nil, nil, basicFileError("节点脚本内容与已登记摘要不符")
 	}
 	return matched, src, nil
 }
@@ -367,7 +367,7 @@ func (a *agent) resolveSignedScriptPolicy(ctx context.Context, app, env, execUse
 	if a.Base != "" && a.HTTP != nil && a.signedScriptCachePath() != "" {
 		if syncErr := a.SyncScriptRegistry(ctx); syncErr != nil {
 			if reg != nil && reg.LegacyImported {
-				return nil, nil, false, basicFileError("节点已完成历史脚本导入，不再读取本地旧登记文件；请先在平台脚本仓库批准该脚本")
+				return nil, nil, false, basicFileError("节点已完成历史脚本导入，不再读取本地旧登记文件；请先在平台脚本仓库登记该脚本")
 			}
 			return nil, nil, false, syncErr
 		}
@@ -391,12 +391,12 @@ func (a *agent) resolveSignedScriptPolicy(ctx context.Context, app, env, execUse
 	}
 
 	if reg != nil && reg.LegacyImported {
-		return nil, nil, false, basicFileError("节点已完成历史脚本导入，不再读取本地旧登记文件；请先在平台脚本仓库批准该脚本")
+		return nil, nil, false, basicFileError("节点已完成历史脚本导入，不再读取本地旧登记文件；请先在平台脚本仓库登记该脚本")
 	}
 	if hasLegacyFile {
 		// 兼容旧节点本地登记文件（OperationsFile / IACOperationsFile），仅在平台未撤销且未完成
 		// import-legacy 导入时允许回退；该兼容开关计划在 P8-01 删除。
 		return nil, nil, true, nil
 	}
-	return nil, nil, false, basicFileError("节点未登记对应环境、执行账号与已批准脚本摘要")
+	return nil, nil, false, basicFileError("节点未登记对应环境、执行账号与脚本摘要")
 }

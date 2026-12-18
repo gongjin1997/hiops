@@ -307,7 +307,7 @@ func (s *Service) basicWorkParameters(ctx context.Context, tx *sql.Tx, app, user
 		var rawStatus sql.NullString
 		e := tx.QueryRowContext(ctx, "SELECT coalesce(script_name,''), script_status, coalesce(sha256,'') FROM ops_scripts WHERE appid=$1 AND lower(type)=$2 AND content=$3 ORDER BY created_date DESC NULLS LAST LIMIT 1", app, kind, p.Script).Scan(&scriptName, &rawStatus, &storedSha)
 		if errors.Is(e, sql.ErrNoRows) {
-			return "", BasicInvalid("当前环境的脚本仓库未登记该脚本，请前往「运维作业 › 脚本仓库」新建并提交批准后再试")
+			return "", BasicInvalid("当前环境的脚本仓库未登记该脚本，请前往「运维作业 › 脚本仓库」新建并保存登记后再试")
 		}
 		if e != nil {
 			return "", e
@@ -317,7 +317,7 @@ func (s *Service) basicWorkParameters(ctx context.Context, tx *sql.Tx, app, user
 		}
 		scriptDigest := release.ReleaseHash([]byte(p.Script))
 		if !strings.EqualFold(strings.TrimSpace(storedSha), scriptDigest) {
-			return "", BasicInvalid("脚本「" + scriptName + "」内容与批准时不一致，已禁止执行，请前往「运维作业 › 脚本仓库」重新审阅并批准后再试")
+			return "", BasicInvalid("脚本「" + scriptName + "」内容与登记时不一致，已禁止执行，请前往「运维作业 › 脚本仓库」重新保存登记后再试")
 		}
 		work.ScriptType = kind
 		work.ScriptDigest = scriptDigest

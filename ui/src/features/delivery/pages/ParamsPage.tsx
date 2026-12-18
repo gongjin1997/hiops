@@ -43,7 +43,7 @@ import { ParamImport } from "../paramImport/ParamImport";
 import { labelOf } from "@/lib/status";
 import { SpecEditor, type SpecDraft } from "../sections/SpecEditor";
 import s from "../delivery.module.css";
-import { CopyText, DataTable, EmptyState, FormDrawer, Mono, Notice, Panel, RemoteSelect, RowActions, Status, StatusDot, Time, TIME_WIDTH, Toolbar, useConfirm, type Column, type FilterDef } from "@/foundation";
+import { CopyText, DataTable, EmptyState, FormDrawer, Mono, Notice, Panel, RemoteSelect, RowActions, Status, StatusDot, Time, TIME_WIDTH, Toolbar, useConfirm, type Column, type FilterDef, type ToolbarProps } from "@/foundation";
 
 const P = msg.delivery.params;
 const V = msg.delivery.versions;
@@ -463,7 +463,7 @@ function ParamsWorkspace({ env }: { env: string }) {
         <RowActions
           actions={[
             canWrite && r.sensitive && r.hasValue
-              ? { key: "rev", label: P.reveal, onClick: () => void revealGlobal.mutateAsync(r.id) }
+              ? { key: "rev", label: P.reveal, onClick: () => revealGlobal.mutate(r.id) }
               : false,
             canWrite ? { key: "ed", label: P.edit, onClick: () => openEditGlobalParam(r) } : false,
             canWrite
@@ -489,18 +489,20 @@ function ParamsWorkspace({ env }: { env: string }) {
     },
   ];
 
+  // 默认列在 1280 宽下放得下（DESIGN.md 5.6）：操作列按 max={2} 收进“更多”，避免自定义服务参数表横向溢出裁切时间列
   const serviceParamCols: Column<ServiceParamItem>[] = [
     { key: "k", title: P.paramCols.key, render: (_, r) => <Mono>{r.key}</Mono> },
-    { key: "map", title: P.paramMapping, width: 150, dataIndex: "mapping" },
+    { key: "map", title: P.paramMapping, width: 140, dataIndex: "mapping" },
     {
       key: "app",
       title: P.paramScopeApp,
-      width: 112,
+      width: 96,
       render: (_, r) => <Tag>{r.appid === "ALL" ? P.scopeAllEnvs : r.appid === env ? P.scopeCurrentEnv : r.appid}</Tag>,
     },
     {
       key: "val",
       title: P.paramCols.value,
+      width: 120,
       render: (_, r) =>
         r.sensitive ? (
           r.hasValue ? encryptedValue : <StatusDot tone="neutral">{P.notSet}</StatusDot>
@@ -510,17 +512,18 @@ function ParamsWorkspace({ env }: { env: string }) {
           <Typography.Text type="secondary">{P.notSet}</Typography.Text>
         ),
     },
-    { key: "desc", title: P.paramDesc, ellipsis: true, render: (_, r) => r.description || msg.common.empty },
+    { key: "desc", title: P.paramDesc, width: 120, ellipsis: true, render: (_, r) => r.description || msg.common.empty },
     { key: "upd", title: P.paramCols.updatedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
       title: P.paramCols.actions,
-      width: 196,
+      width: 148,
       render: (_, r) => (
         <RowActions
+          max={2}
           actions={[
             canWrite && r.sensitive && r.hasValue
-              ? { key: "rev", label: P.reveal, onClick: () => void revealService.mutateAsync(r.id) }
+              ? { key: "rev", label: P.reveal, onClick: () => revealService.mutate(r.id) }
               : false,
             canWrite ? { key: "ed", label: P.edit, onClick: () => openEditServiceParam(r) } : false,
             canWrite
@@ -577,6 +580,56 @@ function ParamsWorkspace({ env }: { env: string }) {
     },
     { key: "upd", title: P.certCols.updatedAt, width: TIME_WIDTH, defaultHidden: true, render: (_, r) => <Time value={r.updatedAt} /> },
   ];
+
+  const validationNotice =
+    (plan.data?.validationErrors ?? []).length > 0 ? (
+      <Notice type="warning">{`${P.validation} (${(plan.data?.validationErrors ?? []).join(msg.common.listSep)})`}</Notice>
+    ) : undefined;
+
+  const sharedToolbar: ToolbarProps = {
+    search: tab === "environment" || tab === "service" ? { value: search, onChange: setSearch, placeholder: P.search } : undefined,
+    filters: [
+      ...versionFilter,
+      ...(tab === "service"
+        ? [
+            {
+              key: "svc",
+              label: P.services,
+              value: svcFilter,
+              onChange: setSvcFilter,
+              options: serviceOptions,
+            },
+          ]
+        : []),
+    ],
+    updatedAt: Math.max(plan.dataUpdatedAt, customParams?.dataUpdatedAt ?? 0),
+    onRefresh: () => {
+      if (activeVersionId) void plan.refetch();
+      if (tab === "environment") void globalParams.refetch();
+      if (tab === "service") void serviceParams.refetch();
+    },
+    refreshing: plan.isFetching || globalParams.isFetching || serviceParams.isFetching,
+    actions:
+      canWrite && customParams ? (
+        <>
+          <ParamImport key={tab} env={env} kind={tab === "environment" ? "global" : "service"}
+            existing={customParams.data} unavailable={!!customParams.error}
+            onImported={() => { setSearch(""); setSvcFilter(undefined); }} />
+          <Button
+            type="primary"
+            icon={<Plus size={15} />}
+            onClick={() => openNewCustomParam(tab === "environment" ? "global" : "service")}
+          >
+            {P.addParam}
+          </Button>
+        </>
+      ) : undefined,
+  };
+
+  const showDualTables =
+    !!activeVersionId &&
+    ((tab === "environment" && ((globalParams.data?.length ?? 0) > 0 || !!globalParams.error)) ||
+      (tab === "service" && ((serviceParams.data?.length ?? 0) > 0 || !!serviceParams.error)));
 
   return (
     <Panel
@@ -650,184 +703,173 @@ function ParamsWorkspace({ env }: { env: string }) {
             }
           />
         )
-      ) : (
+      ) : tab === "plan" ? (
+        <DataTable
+          variant="bare"
+          toolbar={sharedToolbar}
+          notice={validationNotice}
+          columns={[
+            { key: "svc", title: P.planCols.service, dataIndex: "name" },
+            { key: "tier", title: P.planCols.tier, width: 76, render: (_, r) => <Tag>{r.tier}</Tag> },
+            { key: "mode", title: P.planCols.mode, width: 108, render: (_, r) => labelOf(V.mode, r.deployMode, "delivery.deployMode") },
+            {
+              key: "hosts",
+              title: P.planCols.hosts,
+              render: (_, r) => {
+                const b = bindingBySvc.get(r.name);
+                return (b?.hosts ?? []).length > 0 ? <Mono>{b?.hosts.join(", ")}</Mono> : <Typography.Text type="secondary">{msg.delivery.sitePlan.noBinding}</Typography.Text>;
+              },
+            },
+            {
+              key: "grp",
+              title: P.planCols.group,
+              width: 140,
+              render: (_, r) => {
+                const gid = bindingBySvc.get(r.name)?.dynamicGroupId;
+                return gid ? groupNameById.get(gid) ?? gid : msg.common.empty;
+              },
+            },
+            {
+              key: "rep",
+              title: P.planCols.replicas,
+              width: 88,
+              align: "right",
+              render: (_, r) => String(bindingBySvc.get(r.name)?.replicas ?? r.defaultReplicas),
+            },
+            {
+              key: "port",
+              title: P.planCols.port,
+              width: 88,
+              align: "right",
+              render: (_, r) => {
+                const pt = bindingBySvc.get(r.name)?.port;
+                return pt ? <Mono>{String(pt)}</Mono> : msg.common.empty;
+              },
+            },
+            {
+              key: "ops",
+              title: P.paramCols.actions,
+              width: 112,
+              render: (_, r) => (
+                <RowActions actions={[canWrite ? { key: "ed", label: P.editBinding, onClick: () => openBindingEditor(r.name, r.defaultReplicas) } : false]} />
+              ),
+            },
+          ]}
+          data={services}
+          rowKey={(r) => r.name}
+          query={plan}
+          empty={{ title: msg.delivery.scene.noServices }}
+        />
+      ) : tab === "spec" ? (
+        <DataTable
+          variant="bare"
+          toolbar={sharedToolbar}
+          notice={validationNotice}
+          columns={[
+            { key: "svc", title: P.specCols.service, dataIndex: "name" },
+            {
+              key: "plan",
+              title: P.specCols.planned,
+              render: (_, r) => {
+                const sp = bindingBySvc.get(r.name)?.spec ?? r.defaultSpec ?? {};
+                const entries = Object.entries(sp).filter(([, v]) => !!v);
+                return entries.length > 0 ? <Mono>{entries.map(([k, v]) => `${k}=${v}`).join(" · ")}</Mono> : msg.common.empty;
+              },
+            },
+            {
+              key: "run",
+              title: P.specCols.running,
+              render: (_, r) => {
+                const run = runningBySvc.get(r.name)?.runningSpec;
+                const entries = Object.entries(run ?? {}).filter(([, v]) => !!v);
+                return entries.length > 0 ? <Mono>{entries.map(([k, v]) => `${k}=${v}`).join(" · ")}</Mono> : <Typography.Text type="secondary">{P.noRunningSpec}</Typography.Text>;
+              },
+            },
+            {
+              key: "ops",
+              title: P.paramCols.actions,
+              width: 112,
+              render: (_, r) => <RowActions actions={[canWrite && !perms.error && plan.data && !plan.error ? {
+                key: "sp", label: P.editSpec, onClick: () => setEditSpec({
+                  env, product, versionId: activeVersionId, serviceName: r.name,
+                  current: bindingBySvc.get(r.name), defaults: r.defaultSpec,
+                }),
+              } : false]} />,
+            },
+          ]}
+          data={services}
+          rowKey={(r) => r.name}
+          query={plan}
+          empty={{ title: msg.delivery.scene.noServices }}
+        />
+      ) : showDualTables ? (
         <>
-          <Toolbar
-            search={tab === "environment" || tab === "service" ? { value: search, onChange: setSearch, placeholder: P.search } : undefined}
-            filters={[
-              ...versionFilter,
-              ...(tab === "service"
-                ? [
-                    {
-                      key: "svc",
-                      label: P.services,
-                      value: svcFilter,
-                      onChange: setSvcFilter,
-                      options: serviceOptions,
-                    },
-                  ]
-                : []),
-            ]}
-            updatedAt={Math.max(plan.dataUpdatedAt, customParams?.dataUpdatedAt ?? 0)}
-            onRefresh={() => {
-              if (activeVersionId) void plan.refetch();
-              if (tab === "environment") void globalParams.refetch();
-              if (tab === "service") void serviceParams.refetch();
-            }}
-            refreshing={plan.isFetching || globalParams.isFetching || serviceParams.isFetching}
-            actions={
-              canWrite && customParams ? (
-                <>
-                  <ParamImport key={tab} env={env} kind={tab === "environment" ? "global" : "service"}
-                    existing={customParams.data} unavailable={!!customParams.error}
-                    onImported={() => { setSearch(""); setSvcFilter(undefined); }} />
-                  <Button
-                    type="primary"
-                    icon={<Plus size={15} />}
-                    onClick={() => openNewCustomParam(tab === "environment" ? "global" : "service")}
-                  >
-                    {P.addParam}
-                  </Button>
-                </>
-              ) : undefined
-            }
-          />
-
-          {(plan.data?.validationErrors ?? []).length > 0 && (
-            <div className={s.pad}>
-              <Notice type="warning">{`${P.validation} (${(plan.data?.validationErrors ?? []).join(msg.common.listSep)})`}</Notice>
-            </div>
-          )}
-
-          {tab === "plan" && (
-            <DataTable variant="bare"
-              columns={[
-                { key: "svc", title: P.planCols.service, dataIndex: "name" },
-                { key: "tier", title: P.planCols.tier, width: 76, render: (_, r) => <Tag>{r.tier}</Tag> },
-                { key: "mode", title: P.planCols.mode, width: 108, render: (_, r) => labelOf(V.mode, r.deployMode, "delivery.deployMode") },
-                {
-                  key: "hosts",
-                  title: P.planCols.hosts,
-                  render: (_, r) => {
-                    const b = bindingBySvc.get(r.name);
-                    return (b?.hosts ?? []).length > 0 ? <Mono>{b?.hosts.join(", ")}</Mono> : <Typography.Text type="secondary">{msg.delivery.sitePlan.noBinding}</Typography.Text>;
-                  },
-                },
-                {
-                  key: "grp",
-                  title: P.planCols.group,
-                  width: 140,
-                  render: (_, r) => {
-                    const gid = bindingBySvc.get(r.name)?.dynamicGroupId;
-                    return gid ? groupNameById.get(gid) ?? gid : msg.common.empty;
-                  },
-                },
-                {
-                  key: "rep",
-                  title: P.planCols.replicas,
-                  width: 88,
-                  align: "right",
-                  render: (_, r) => String(bindingBySvc.get(r.name)?.replicas ?? r.defaultReplicas),
-                },
-                {
-                  key: "port",
-                  title: P.planCols.port,
-                  width: 88,
-                  align: "right",
-                  render: (_, r) => {
-                    const pt = bindingBySvc.get(r.name)?.port;
-                    return pt ? <Mono>{String(pt)}</Mono> : msg.common.empty;
-                  },
-                },
-                {
-                  key: "ops",
-                  title: P.paramCols.actions,
-                  width: 112,
-                  render: (_, r) => (
-                    <RowActions actions={[canWrite ? { key: "ed", label: P.editBinding, onClick: () => openBindingEditor(r.name, r.defaultReplicas) } : false]} />
-                  ),
-                },
-              ]}
-              data={services}
-              rowKey={(r) => r.name}
+          <Toolbar {...sharedToolbar} />
+          {validationNotice && <div className={s.pad}>{validationNotice}</div>}
+          <Panel height="auto" variant="plain" padding="none">
+            <DataTable<ParamValueView>
+              variant="bare"
+              columns={paramCols}
+              data={mergedParams}
+              rowKey={(r) => `${r.scope}:${r.service ?? ""}:${r.key}`}
               query={plan}
-              empty={{ title: msg.delivery.scene.noServices }}
+              empty={{ title: P.empty }}
             />
-          )}
-
-          {(tab === "environment" || tab === "service") && (
-            <>
-              {activeVersionId && (
-                <DataTable<ParamValueView> variant="bare"
-                  columns={paramCols}
-                  data={mergedParams}
-                  rowKey={(r) => `${r.scope}:${r.service ?? ""}:${r.key}`}
-                  query={plan}
-                  empty={{ title: P.empty }}
-                />
-              )}
-              {tab === "environment" && (!activeVersionId || filteredGlobalParams.length > 0 || !!globalParams.error) && (
-                <DataTable<GlobalParamItem> variant="bare"
-                  columns={globalCols}
-                  data={globalParams.data && filteredGlobalParams}
-                  rowKey={(r) => r.id}
-                  query={globalParams}
-                  empty={{ title: L.emptyList }}
-                />
-              )}
-              {tab === "service" && (!activeVersionId || filteredServiceParams.length > 0 || !!serviceParams.error) && (
-                <DataTable<ServiceParamItem> variant="bare"
-                  columns={serviceParamCols}
-                  data={serviceParams.data && filteredServiceParams}
-                  rowKey={(r) => r.id}
-                  query={serviceParams}
-                  empty={{ title: L.emptyList }}
-                />
-              )}
-            </>
-          )}
-
-          {tab === "spec" && (
-            <DataTable variant="bare"
-              columns={[
-                { key: "svc", title: P.specCols.service, dataIndex: "name" },
-                {
-                  key: "plan",
-                  title: P.specCols.planned,
-                  render: (_, r) => {
-                    const sp = bindingBySvc.get(r.name)?.spec ?? r.defaultSpec ?? {};
-                    const entries = Object.entries(sp).filter(([, v]) => !!v);
-                    return entries.length > 0 ? <Mono>{entries.map(([k, v]) => `${k}=${v}`).join(" · ")}</Mono> : msg.common.empty;
-                  },
-                },
-                {
-                  key: "run",
-                  title: P.specCols.running,
-                  render: (_, r) => {
-                    const run = runningBySvc.get(r.name)?.runningSpec;
-                    const entries = Object.entries(run ?? {}).filter(([, v]) => !!v);
-                    return entries.length > 0 ? <Mono>{entries.map(([k, v]) => `${k}=${v}`).join(" · ")}</Mono> : <Typography.Text type="secondary">{P.noRunningSpec}</Typography.Text>;
-                  },
-                },
-                {
-                  key: "ops",
-                  title: P.paramCols.actions,
-                  width: 112,
-                  render: (_, r) => <RowActions actions={[canWrite && !perms.error && plan.data && !plan.error ? {
-                    key: "sp", label: P.editSpec, onClick: () => setEditSpec({
-                      env, product, versionId: activeVersionId, serviceName: r.name,
-                      current: bindingBySvc.get(r.name), defaults: r.defaultSpec,
-                    }),
-                  } : false]} />,
-                },
-              ]}
-              data={services}
-              rowKey={(r) => r.name}
-              query={plan}
-              empty={{ title: msg.delivery.scene.noServices }}
-            />
-          )}
+            {tab === "environment" && (filteredGlobalParams.length > 0 || !!globalParams.error) && (
+              <DataTable<GlobalParamItem>
+                variant="bare"
+                columns={globalCols}
+                data={globalParams.data && filteredGlobalParams}
+                rowKey={(r) => r.id}
+                query={globalParams}
+                empty={{ title: L.emptyList }}
+              />
+            )}
+            {tab === "service" && (filteredServiceParams.length > 0 || !!serviceParams.error) && (
+              <DataTable<ServiceParamItem>
+                variant="bare"
+                columns={serviceParamCols}
+                data={serviceParams.data && filteredServiceParams}
+                rowKey={(r) => r.id}
+                query={serviceParams}
+                empty={{ title: L.emptyList }}
+              />
+            )}
+          </Panel>
         </>
+      ) : activeVersionId ? (
+        <DataTable<ParamValueView>
+          variant="bare"
+          toolbar={sharedToolbar}
+          notice={validationNotice}
+          columns={paramCols}
+          data={mergedParams}
+          rowKey={(r) => `${r.scope}:${r.service ?? ""}:${r.key}`}
+          query={plan}
+          empty={{ title: P.empty }}
+        />
+      ) : tab === "environment" ? (
+        <DataTable<GlobalParamItem>
+          variant="bare"
+          toolbar={sharedToolbar}
+          notice={validationNotice}
+          columns={globalCols}
+          data={globalParams.data && filteredGlobalParams}
+          rowKey={(r) => r.id}
+          query={globalParams}
+          empty={{ title: L.emptyList }}
+        />
+      ) : (
+        <DataTable<ServiceParamItem>
+          variant="bare"
+          toolbar={sharedToolbar}
+          notice={validationNotice}
+          columns={serviceParamCols}
+          data={serviceParams.data && filteredServiceParams}
+          rowKey={(r) => r.id}
+          query={serviceParams}
+          empty={{ title: L.emptyList }}
+        />
       )}
       <FormDrawer
         open={editBinding !== null}
@@ -905,7 +947,7 @@ function ParamsWorkspace({ env }: { env: string }) {
           if (!editCustom) return;
           const v = await customForm.validateFields();
           if (editCustom.kind === "global") {
-            await saveCustomGlobal.mutateAsync({
+            saveCustomGlobal.mutate({
               id: editCustom.id,
               appid: v.appid || env,
               key: v.key.trim(),
@@ -914,7 +956,7 @@ function ParamsWorkspace({ env }: { env: string }) {
               sensitive: !!v.sensitive,
             });
           } else {
-            await saveCustomService.mutateAsync({
+            saveCustomService.mutate({
               id: editCustom.id,
               appid: v.appid || env,
               mapping: (v.mapping ?? "").trim(),
@@ -966,7 +1008,7 @@ function ParamsWorkspace({ env }: { env: string }) {
         onClose={() => setCertOpen(false)}
         onSubmit={async () => {
           const v = await certForm.validateFields();
-          await saveCert.mutateAsync({
+          saveCert.mutate({
             name: v.name,
             serviceName: v.serviceName,
             subject: v.subject,

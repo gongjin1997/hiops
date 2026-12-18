@@ -73,6 +73,7 @@ func RegisterProjectFiles(m *http.ServeMux, wrap func(http.Handler) http.Handler
 			if size >= 0 {
 				w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 			}
+			httpx.AllowLongTransfer(w)
 			_, _ = io.Copy(w, body)
 		})
 	}

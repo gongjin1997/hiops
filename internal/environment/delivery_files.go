@@ -337,6 +337,7 @@ func (s *Service) downloadDeliveryFile(w http.ResponseWriter, r *http.Request) {
 	}
 	defer reader.Close()
 	deliveryDownloadHeaders(w, key, digest, length)
+	httpx.AllowLongTransfer(w)
 	if _, err := io.Copy(w, reader); err != nil && ctx.Err() == nil {
 		log.Print("环境交付文件下载中断")
 	}
@@ -513,6 +514,7 @@ func stageDeliveryFile(w http.ResponseWriter, r *http.Request, dir string) (*os.
 			os.Remove(file.Name())
 		}
 	}()
+	httpx.AllowLongTransfer(w)
 	length, err := io.Copy(file, http.MaxBytesReader(w, r.Body, expected))
 	if err != nil || r.Context().Err() != nil || length != expected {
 		httpx.Fail(w, http.StatusBadRequest, "上传中断或文件大小不符")

@@ -117,4 +117,62 @@ describe("G05 applyFormFieldErrors 与 useAction 字段定位聚焦", () => {
     await waitFor(() => expect(submit500).toHaveBeenCalledTimes(1));
     expect(getScrollSpy()).not.toHaveBeenCalled();
   });
+
+  it("提交期 disabled={isPending} 的表单在 422 恢复可编辑后真实聚焦出错输入框并保留草稿", async () => {
+    let rejectReq!: (reason?: unknown) => void;
+    const pending = new Promise((_, rej) => {
+      rejectReq = rej;
+    });
+    const submit = vi.fn((_: { name: string; next: string }) => pending);
+    function DisabledDuringSubmitForm() {
+      const [form] = Form.useForm<{ name: string; next: string }>();
+      const save = useAction(submit, { form, errorToast: false });
+      return (
+        <Form form={form} layout="vertical" disabled={save.isPending} onFinish={(v) => save.mutate(v)}>
+          <Form.Item name="name" label="发布名称">
+            <Input />
+          </Form.Item>
+          <Form.Item name="next" label="备注">
+            <Input />
+          </Form.Item>
+          <Button type="primary" htmlType="submit">
+            提交
+          </Button>
+        </Form>
+      );
+    }
+    const qc = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+    render(
+      <ConfigProvider button={{ autoInsertSpace: false }} theme={{ token: { motion: false } }}>
+        <App>
+          <QueryClientProvider client={qc}>
+            <DisabledDuringSubmitForm />
+          </QueryClientProvider>
+        </App>
+      </ConfigProvider>,
+    );
+
+    const nameInput = screen.getByLabelText("发布名称") as HTMLInputElement;
+    const noteInput = screen.getByLabelText("备注") as HTMLInputElement;
+    fireEvent.change(nameInput, { target: { value: "超长名称草稿" } });
+    fireEvent.change(noteInput, { target: { value: "保留备注" } });
+    const submitBtn = screen.getByRole("button", { name: "提交" });
+    submitBtn.focus();
+    fireEvent.click(submitBtn);
+
+    await waitFor(() => expect(nameInput.disabled).toBe(true));
+    rejectReq(
+      new ApiError(422, "字段校验失败", "VALIDATION_FAILED", {
+        fields: [{ field: "name", message: "请填写发布名称（不超过 160 字节）" }],
+      }),
+    );
+
+    await screen.findByText("请填写发布名称（不超过 160 字节）");
+    await waitFor(() => {
+      expect(nameInput.disabled).toBe(false);
+      expect(document.activeElement).toBe(nameInput);
+    });
+    expect(nameInput.value).toBe("超长名称草稿");
+    expect(noteInput.value).toBe("保留备注");
+  });
 });

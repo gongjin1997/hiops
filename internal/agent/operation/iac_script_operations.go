@@ -270,7 +270,7 @@ func (a *agent) RunIACScriptOperation(ctx context.Context, w *agentproto.Operati
 			return result
 		}
 	} else {
-		result.Message = "节点未登记对应环境、执行账号与已批准脚本摘要"
+		result.Message = "节点未登记对应环境、执行账号与脚本摘要"
 		return result
 	}
 	if !utf8.Valid(source) || bytes.IndexByte(source, 0) >= 0 {

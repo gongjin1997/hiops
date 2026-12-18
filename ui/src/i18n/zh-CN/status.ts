@@ -70,6 +70,11 @@ export const status = {
   enrollment: { issued: "待接入", claimed: "待启动", online: "已确认", revoked: "已撤销", expired: "已过期" },
   /** Go Agent 节点 */
   agent: { registered: "已登记未上报", online: "在线", offline: "离线", disabled: "已停用", maintenance: "维护中", retired: "已退服" },
+  /** Salt 主控运行与登记状态 */
+  saltMaster: {
+    ok: "正常", online: "在线", running: "运行中", active: "正常", success: "正常",
+    configured: "已登记", unknown: "未知", fail: "异常", failed: "异常", offline: "离线", stopped: "已停止",
+  },
   /** 主机生命周期 */
   hostLifecycle: { planned: "规划中", active: "使用中", maintenance: "维护中", retired: "已退役" },
   /** 主机逐台巡检结果 */

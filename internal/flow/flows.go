@@ -145,83 +145,111 @@ type (
 )
 
 func (f *flowSpec) normalize() error {
+	var fe httpx.FieldErrors
 	f.Name = strings.TrimSpace(f.Name)
-	if !httpx.ValidLabel(f.Name) || len(f.Steps) < 1 || len(f.Steps) > 100 {
-		return httpx.ChangeBad("模板需要名称和 1 至 100 个步骤")
+	if !httpx.ValidLabel(f.Name) {
+		fe.Add("spec.name", "请填写有效的模板名称")
+	}
+	if len(f.Steps) < 1 || len(f.Steps) > 100 {
+		fe.Add("spec.steps", "编排模板需要 1 至 100 个步骤")
+		return scheduleFieldsError(fe)
 	}
 	nodes := map[string]bool{}
 	incoming := map[string]int{}
 	children := map[string][]string{}
+	graphInvalid := false
 	for i := range f.Steps {
 		n := &f.Steps[i]
-		if !release.ApplicationSlug.MatchString(n.Key) || nodes[n.Key] {
-			return httpx.ChangeBad("步骤标识不合法或重复")
+		stepPrefix := fmt.Sprintf("spec.steps[%d]", i)
+		if !release.ApplicationSlug.MatchString(n.Key) {
+			fe.Add(stepPrefix+".key", "步骤标识格式无效")
+			graphInvalid = true
+		} else if nodes[n.Key] {
+			fe.Add(stepPrefix+".key", "步骤标识不能重复")
+			graphInvalid = true
+		} else {
+			nodes[n.Key] = true
 		}
-		nodes[n.Key] = true
 		switch n.Kind {
 		case "deploy":
 			if n.Release == nil {
-				return httpx.ChangeBad("部署步骤缺少固定输入")
-			}
-			if err := release.NormalizeReleaseInput(n.Release); err != nil {
+				fe.Add(stepPrefix+".release", "部署步骤缺少固定输入")
+			} else if err := release.NormalizeReleaseInput(n.Release); err != nil {
 				var re *httpx.ReleaseError
 				if errors.As(err, &re) && re.Status == http.StatusUnprocessableEntity && re.Details != nil {
 					if list, ok := re.Details["fields"].([]httpx.FieldError); ok && len(list) > 0 {
-						prefix := fmt.Sprintf("spec.steps[%d].release.", i)
-						var fe httpx.FieldErrors
-						for _, f := range list {
-							fe.Add(prefix+f.Field, f.Message)
+						prefix := stepPrefix + ".release."
+						for _, item := range list {
+							fe.Add(prefix+item.Field, item.Message)
 						}
-						return scheduleFieldsError(fe)
+					} else {
+						fe.Add(stepPrefix+".release", re.Message)
 					}
+				} else {
+					return err
 				}
-				return err
 			}
 		case "delivery_plan":
 			n.DeliveryProjectID = strings.TrimSpace(n.DeliveryProjectID)
-			if n.DeliveryProjectID == "" {
-				return httpx.ChangeBad("交付计划步骤必须指定交付工程编号（deliveryProjectId）")
+			if n.DeliveryProjectID == "" || strings.ContainsRune(n.DeliveryProjectID, 0) {
+				fe.Add(stepPrefix+".deliveryProjectId", "请选择当前环境可用的交付工程")
 			}
 		case "checkpoint", "change":
 			if n.Release != nil {
-				return httpx.ChangeBad("此步骤不接受部署参数")
+				fe.Add(stepPrefix+".release", "此步骤不接受部署参数")
 			}
 		default:
-			return httpx.ChangeBad("步骤类型不受支持")
+			fe.Add(stepPrefix+".kind", "步骤类型不受支持")
 		}
 		if n.After == nil {
 			n.After = []string{}
 		}
 		sort.Strings(n.After)
+		afterBad := false
 		for j, k := range n.After {
 			if k == n.Key || (j > 0 && k == n.After[j-1]) {
-				return httpx.ChangeBad("自依赖或重复依赖")
+				if !afterBad {
+					fe.Add(stepPrefix+".after", "步骤前置依赖不能包含自身或重复项")
+					afterBad = true
+				}
+				graphInvalid = true
+				continue
 			}
 			incoming[n.Key]++
 			children[k] = append(children[k], n.Key)
 		}
 	}
 	queue := []string{}
-	for _, n := range f.Steps {
+	for i, n := range f.Steps {
+		missingDep := false
 		for _, k := range n.After {
 			if !nodes[k] {
-				return httpx.ChangeBad("前置步骤不存在")
+				if !missingDep {
+					fe.Add(fmt.Sprintf("spec.steps[%d].after", i), "前置步骤不存在")
+					missingDep = true
+				}
+				graphInvalid = true
 			}
 		}
-		if incoming[n.Key] == 0 {
+		if !graphInvalid && incoming[n.Key] == 0 {
 			queue = append(queue, n.Key)
 		}
 	}
-	for i := 0; i < len(queue); i++ {
-		for _, k := range children[queue[i]] {
-			incoming[k]--
-			if incoming[k] == 0 {
-				queue = append(queue, k)
+	if !graphInvalid {
+		for i := 0; i < len(queue); i++ {
+			for _, k := range children[queue[i]] {
+				incoming[k]--
+				if incoming[k] == 0 {
+					queue = append(queue, k)
+				}
 			}
 		}
+		if len(queue) != len(f.Steps) {
+			fe.Add("spec.steps", "模板中存在循环依赖")
+		}
 	}
-	if len(queue) != len(f.Steps) {
-		return httpx.ChangeBad("模板中存在循环依赖")
+	if fe.Any() {
+		return scheduleFieldsError(fe)
 	}
 	return nil
 }
@@ -286,10 +314,6 @@ func (s *Service) saveFlow(w http.ResponseWriter, r *http.Request) {
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
-	if fields := deliveryProjectFields(in.Spec, nil); fields.Any() {
-		httpx.FailFields(w, fields.List())
-		return
-	}
 	if err := in.Spec.normalize(); err != nil {
 		httpx.ChangeHTTP(w, err)
 		return
@@ -316,21 +340,59 @@ func (s *Service) saveFlow(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	for _, n := range in.Spec.Steps {
-		if n.Release != nil {
-			if er := node.RequireHostsInEnvironment(ctx, tx, p, n.Release.NodeIDs); er != nil {
-				httpx.InventoryError(w, er)
-				return
-			}
-			if _, e = release.ReadReleasePayload(ctx, tx, p, *n.Release); e != nil {
-				httpx.InventoryError(w, e)
-				return
-			}
-			if _, e = release.ReadReleaseTargets(ctx, tx, p, n.Release.Environment, n.Release.NodeIDs); e != nil {
-				httpx.InventoryError(w, e)
+	var stepDBFe httpx.FieldErrors
+	for i, n := range in.Spec.Steps {
+		if n.Release == nil {
+			continue
+		}
+		prefix := fmt.Sprintf("spec.steps[%d].release.", i)
+		hasEnvErr := false
+		if _, err := release.ReadReleasePayload(ctx, tx, p, *n.Release); err != nil {
+			var re *httpx.ReleaseError
+			if errors.As(err, &re) && re.Status == http.StatusUnprocessableEntity && re.Details != nil {
+				if list, ok := re.Details["fields"].([]httpx.FieldError); ok && len(list) > 0 {
+					for _, f := range list {
+						if f.Field == "environment" {
+							hasEnvErr = true
+						}
+						stepDBFe.Add(prefix+f.Field, f.Message)
+					}
+				} else {
+					stepDBFe.Add(fmt.Sprintf("spec.steps[%d].release", i), re.Message)
+				}
+			} else {
+				httpx.InventoryError(w, err)
 				return
 			}
 		}
+		if !hasEnvErr {
+			hostErrRecorded := false
+			if er := node.RequireHostsInEnvironment(ctx, tx, p, n.Release.NodeIDs); er != nil {
+				var re *httpx.ReleaseError
+				if errors.As(er, &re) && re.Status == http.StatusUnprocessableEntity {
+					stepDBFe.Add(prefix+"nodeIds", re.Message)
+					hostErrRecorded = true
+				} else {
+					httpx.InventoryError(w, er)
+					return
+				}
+			}
+			if !hostErrRecorded {
+				if _, err := release.ReadReleaseTargets(ctx, tx, p, n.Release.Environment, n.Release.NodeIDs); err != nil {
+					var re *httpx.ReleaseError
+					if errors.As(err, &re) && re.Status == http.StatusUnprocessableEntity {
+						stepDBFe.Add(prefix+"nodeIds", re.Message)
+					} else {
+						httpx.InventoryError(w, err)
+						return
+					}
+				}
+			}
+		}
+	}
+	if stepDBFe.Any() {
+		httpx.FailFields(w, stepDBFe.List())
+		return
 	}
 	rev := 1
 	if in.ID == "" {

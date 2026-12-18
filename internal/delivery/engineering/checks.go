@@ -633,12 +633,12 @@ func (s *Service) BuildServiceCheckWork(ctx context.Context, tx *sql.Tx, app str
 			return nil, "", err
 		}
 		if ops.NormalizeScriptStatus(rawStatus) != ops.ScriptStatusApproved {
-			return nil, "", fmt.Errorf("检查脚本当前状态为「%s」，尚未批准", ops.ScriptStatusLabel(rawStatus))
+			return nil, "", fmt.Errorf("检查脚本当前状态为「%s」，尚未登记为可执行", ops.ScriptStatusLabel(rawStatus))
 		}
 		sum := sha256.Sum256([]byte(content))
 		computedDigest := hex.EncodeToString(sum[:])
 		if !strings.EqualFold(strings.TrimSpace(storedDigest), computedDigest) {
-			return nil, "", errors.New("检查脚本内容与批准时不一致")
+			return nil, "", errors.New("检查脚本内容与登记时不一致")
 		}
 		work.ScriptType = scriptType
 		work.ScriptDigest = computedDigest

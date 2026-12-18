@@ -291,7 +291,7 @@ func validateScriptStepRegistrationTx(ctx context.Context, tx *sql.Tx, app strin
 		err = tx.QueryRowContext(ctx, `SELECT coalesce(script_name,''), script_status FROM ops_scripts WHERE appid=$1 AND lower(type)=ANY($2) AND content=$3 ORDER BY created_date DESC NULLS LAST LIMIT 1`, app, pq.Array(types), script).Scan(&name, &rawStatus)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
-		return contract.ModelError("步骤脚本未在脚本仓库中登记，请前往「运维作业 › 脚本仓库」新建并提交批准")
+		return contract.ModelError("步骤脚本未在脚本仓库中登记，请前往「运维作业 › 脚本仓库」新建并保存登记")
 	}
 	if err != nil {
 		return err
@@ -302,12 +302,12 @@ func validateScriptStepRegistrationTx(ctx context.Context, tx *sql.Tx, app strin
 		if label == "" {
 			label = "待确认（升级前登记）"
 		}
-		return contract.ModelError("步骤脚本「" + name + "」当前状态为「" + label + "」，尚未批准，请前往「运维作业 › 脚本仓库」提交并完成批准")
+		return contract.ModelError("步骤脚本「" + name + "」当前状态为「" + label + "」，尚未登记为可执行，请前往「运维作业 › 脚本仓库」保存登记")
 	}
 	sum := sha256.Sum256([]byte(script))
 	digest := hex.EncodeToString(sum[:])
 	if hasApprovalCols && !strings.EqualFold(strings.TrimSpace(storedDigest), digest) {
-		return contract.ModelError("步骤脚本「" + name + "」内容与批准时不一致，已禁止保存，请前往「运维作业 › 脚本仓库」重新审阅并批准")
+		return contract.ModelError("步骤脚本「" + name + "」内容与登记时不一致，已禁止保存，请前往「运维作业 › 脚本仓库」重新保存登记")
 	}
 	if len(staticHosts) == 0 {
 		return nil
@@ -345,7 +345,7 @@ func validateScriptStepRegistrationTx(ctx context.Context, tx *sql.Tx, app strin
 		}
 	}
 	if len(missing) > 0 {
-		return contract.ModelError("目标节点 [" + strings.Join(missing, ", ") + "] 尚未同步已批准脚本「" + name + "」的本地登记缓存，请确认节点在线并完成同步，或前往「运维作业 › 脚本仓库」检查下发状态")
+		return contract.ModelError("目标节点 [" + strings.Join(missing, ", ") + "] 尚未同步已登记脚本「" + name + "」的本地登记缓存，请确认节点在线并完成同步，或前往「运维作业 › 脚本仓库」检查下发状态")
 	}
 	return nil
 }

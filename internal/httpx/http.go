@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/lib/pq"
 )
@@ -274,4 +275,18 @@ func PortalBusinessResponse(w http.ResponseWriter, out any, err error) {
 		return
 	}
 	InternalError(w, err)
+}
+
+// LongTransferTimeout is how long one file upload or download may take. The server's
+// default read and write deadlines are 2 minutes, which cut a 128 MB file off on links
+// slower than about 1 MB/s.
+const LongTransferTimeout = 30 * time.Minute
+
+// AllowLongTransfer extends this request's read and write deadlines to LongTransferTimeout.
+// Call it at the start of a handler that receives or sends a file.
+func AllowLongTransfer(w http.ResponseWriter) {
+	rc := http.NewResponseController(w)
+	deadline := time.Now().Add(LongTransferTimeout)
+	_ = rc.SetReadDeadline(deadline)
+	_ = rc.SetWriteDeadline(deadline)
 }

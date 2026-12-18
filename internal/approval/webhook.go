@@ -212,6 +212,7 @@ LIMIT 200`, WebhookDeliveryPending)
 SET run_after=clock_timestamp(), updated_at=clock_timestamp()
 WHERE kind=$1 AND env=$2 AND dedupe_key=$3 AND state='queued' AND run_after > clock_timestamp()`,
 				KindApprovalWebhook, r.project, r.id)
+			_ = scheduler.Notify(ctx, db, KindApprovalWebhook)
 		}
 	}
 	return nil

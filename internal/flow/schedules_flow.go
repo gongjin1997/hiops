@@ -120,6 +120,7 @@ func bindScheduledTemplate(raw []byte, bindings map[string]scheduleBinding) (flo
 }
 
 func (s *Service) validateScheduledTarget(ctx context.Context, tx *sql.Tx, project, actor string, spec flowSpec) error {
+	var fe httpx.FieldErrors
 	for _, node := range spec.Steps {
 		if node.Kind != "deploy" {
 			continue
@@ -133,7 +134,6 @@ func (s *Service) validateScheduledTarget(ctx context.Context, tx *sql.Tx, proje
 		if archived {
 			return httpx.ReleaseConflict("计划的目标应用已归档")
 		}
-		var fe httpx.FieldErrors
 		prefix := "bindings." + node.Key + "."
 		hasEnvErr := false
 		if _, err := release.ReadReleasePayload(ctx, tx, project, input); err != nil {
@@ -177,9 +177,9 @@ func (s *Service) validateScheduledTarget(ctx context.Context, tx *sql.Tx, proje
 				}
 			}
 		}
-		if fe.Any() {
-			return scheduleFieldsError(fe)
-		}
+	}
+	if fe.Any() {
+		return scheduleFieldsError(fe)
 	}
 	return nil
 }

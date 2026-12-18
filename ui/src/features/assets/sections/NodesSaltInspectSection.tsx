@@ -112,7 +112,7 @@ function SaltMastersTab({ env }: { env: string }) {
     { key: "ep", title: M.cols.endpoint, ellipsis: true, render: (_, r) => <Mono>{r.endpoint}</Mono> },
     { key: "addr", title: M.cols.address, width: 132, render: (_, r) => <Mono>{r.address}</Mono> },
     { key: "user", title: M.cols.user, width: 120, defaultHidden: true, render: (_, r) => r.username },
-    { key: "st", title: M.cols.status, width: 112, render: (_, r) => <Status domain="execution" value={r.running || r.status} /> },
+    { key: "st", title: M.cols.status, width: 112, render: (_, r) => <Status domain="saltMaster" value={r.running || r.status} /> },
     { key: "upd", title: M.cols.updated, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
@@ -590,7 +590,7 @@ function Overview({ inspect }: { inspect: ReturnType<typeof useInspection> }) {
             columns={[
               { key: "ep", title: INS.cols.endpoint, ellipsis: true, render: (_, r) => <Mono>{r.endpoint}</Mono> },
               { key: "addr", title: INS.cols.address, width: 132, render: (_, r) => <Mono>{r.address}</Mono> },
-              { key: "run", title: INS.cols.running, width: 112, render: (_, r) => <Status domain="execution" value={r.running || r.status} /> },
+              { key: "run", title: INS.cols.running, width: 112, render: (_, r) => <Status domain="saltMaster" value={r.running || r.status} /> },
               { key: "detail", title: INS.cols.detail, ellipsis: true, render: (_, r) => <span title={r.detail}>{r.detail || msg.common.empty}</span> },
             ]}
             data={masterRows}

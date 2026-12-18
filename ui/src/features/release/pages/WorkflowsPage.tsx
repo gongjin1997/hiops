@@ -6,7 +6,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { msg } from "@/i18n";
 import { useQueryClient } from "@tanstack/react-query";
 import { useMe, useNavigation, usePermissions } from "@/lib/auth";
-import { isApiError } from "@/lib/request/errors";
+import { isApiError, type FieldError } from "@/lib/request/errors";
 import { useEnvironments } from "@/lib/env";
 import { context, current, matches, reason, resolveProject, type Session } from "../flowProjects/lookup";
 import { ProjectSelect } from "../flowProjects/ProjectSelect";
@@ -58,16 +58,61 @@ function Workspace({ session }: { session: Session }) {
 
   const query = useWorkflows(env, session.key);
   const [issue, setIssue] = useState<{ index?: number; text: string }>();
+  const [serverErrors, setServerErrors] = useState<FieldError[]>([]);
   const [busy, setBusy] = useState(false);
   const request = useRef<AbortController | null>(null);
   const panel = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => () => request.current?.abort(), []);
   useLayoutEffect(() => {
-    if (!busy && issue?.index !== undefined) {
-      panel.current?.querySelector<HTMLInputElement>('[data-project="' + issue.index + '"] input, [data-deploy="' +
+    if (busy || !panel.current) return;
+    if (serverErrors.length > 0) {
+      for (const fe of serverErrors) {
+        let container: HTMLElement | undefined;
+        if (fe.field === "spec.name" || fe.field === "name") {
+          container = Array.from(panel.current.querySelectorAll<HTMLElement>("[data-field]"))
+            .find(el => el.dataset.field === "spec.name");
+        } else {
+          const m = /^(?:spec\.)?steps\[(\d+)\](?:\.(.+))?$/.exec(fe.field);
+          if (m) {
+            const idx = m[1];
+            const sub = m[2] ?? "";
+            const stepFallback = panel.current.querySelector<HTMLElement>(`[data-step="${idx}"]`);
+            if (sub.startsWith("release.")) {
+              const relSub = sub.slice("release.".length);
+              const depBox = panel.current.querySelector<HTMLElement>(`[data-deploy="${idx}"]`);
+              container = (depBox
+                ? Array.from(depBox.querySelectorAll<HTMLElement>("[data-field]")).find(el => el.dataset.field === relSub)
+                : undefined) ?? depBox ?? stepFallback ?? undefined;
+            } else if (sub === "release") {
+              container = panel.current.querySelector<HTMLElement>(`[data-deploy="${idx}"]`) ?? stepFallback ?? undefined;
+            } else if (sub === "deliveryProjectId") {
+              container = panel.current.querySelector<HTMLElement>(`[data-project="${idx}"]`) ?? stepFallback ?? undefined;
+            } else if (sub) {
+              container = Array.from(panel.current.querySelectorAll<HTMLElement>(`[data-step="${idx}"][data-field]`))
+                .find(el => el.dataset.field === sub) ?? stepFallback ?? undefined;
+            } else {
+              container = stepFallback ?? undefined;
+            }
+          }
+        }
+        if (container) {
+          container.scrollIntoView?.({ block: "center" });
+          const control = container.querySelector<HTMLElement>(
+            'input[role="combobox"]:not(:disabled), input:not(:disabled), textarea:not(:disabled), button:not(:disabled)',
+          );
+          if (control) {
+            control.focus({ preventScroll: true });
+            return;
+          }
+        }
+      }
+      return;
+    }
+    if (issue?.index !== undefined) {
+      panel.current.querySelector<HTMLInputElement>('[data-project="' + issue.index + '"] input, [data-deploy="' +
         issue.index + '"] input:not(:disabled)')?.focus();
     }
-  }, [issue, busy]);
+  }, [issue, serverErrors, busy]);
 
   const [drawer, setDrawer] = useState<{ id?: string; expectedRevision: number } | null>(null);
   const [tplName, setTplName] = useState("");
@@ -116,11 +161,16 @@ function Workspace({ session }: { session: Session }) {
 
   const hasCycle = useMemo(() => hasWorkflowCycle(steps), [steps]);
 
+  const clearValidation = () => {
+    setIssue(undefined);
+    setServerErrors([]);
+  };
+
   const openNew = () => {
     setTplName("");
     setSteps([{ key: "step-1", kind: "checkpoint", after: [] }]);
     setTried(false);
-    setIssue(undefined);
+    clearValidation();
     setDrawer({ expectedRevision: 0 });
   };
 
@@ -128,13 +178,13 @@ function Workspace({ session }: { session: Session }) {
     setTplName(tpl.name);
     setSteps((tpl.spec?.steps ?? []).map((st) => ({ ...st, after: [...(st.after ?? [])] })));
     setTried(false);
-    setIssue(undefined);
+    clearValidation();
     setDrawer({ id: tpl.id, expectedRevision: tpl.revision });
   };
 
   const submitTemplate = async () => {
     if (request.current || !drawer || !canWrite || !current(client, session)) return;
-    setIssue(undefined);
+    clearValidation();
     if (!tplName.trim()) {
       setTried(true);
       return;
@@ -207,9 +257,22 @@ function Workspace({ session }: { session: Session }) {
     } catch (e) {
       if (!valid()) return;
       if (isApiError(e) && e.status === 422) {
-        const match = e.fieldErrors.map(f => /^(?:spec\.)?steps\[(\d+)\]\.deliveryProjectId$/.exec(f.field))
-          .find(m => m && steps[+m[1]]?.kind === "delivery_plan");
-        setIssue(match ? { index: +match[1], text: M.error } : { text: deployments.length ? D.failed : M.invalid });
+        const list = e.fieldErrors;
+        if (list.length > 0) {
+          setServerErrors(list);
+          const unmapped = list.filter(f => {
+            if (f.field === "spec.name" || f.field === "name") return false;
+            const m = /^(?:spec\.)?steps\[(\d+)\](?:\.(.+))?$/.exec(f.field);
+            if (!m) return true;
+            const idx = +m[1];
+            return idx < 0 || idx >= steps.length;
+          });
+          if (unmapped.length > 0) {
+            setIssue({ text: unmapped.map(f => f.message).join(msg.common.listSep) });
+          }
+        } else {
+          setIssue({ text: e.message || (deployments.length ? D.failed : M.invalid) });
+        }
       } else if (deployments.length && isApiError(e) && e.status === 400) setIssue({ text: D.failed });
       else setIssue({ text: isApiError(e) && e.status === 409 ? M.conflict :
         isApiError(e) && [401, 403, 404].includes(e.status) ? M.unavailable : sent ? M.discard : M.failure });
@@ -282,6 +345,31 @@ function Workspace({ session }: { session: Session }) {
     },
   ];
 
+  const nameError = tried && !tplName.trim()
+    ? msg.common.fieldRequired(W.name)
+    : serverErrors.find(f => f.field === "spec.name" || f.field === "name")?.message;
+
+  const stepFieldError = (idx: number, sub: string) => {
+    const msgs = serverErrors
+      .filter(f => {
+        const m = /^(?:spec\.)?steps\[(\d+)\]\.(.+)$/.exec(f.field);
+        return m && +m[1] === idx && m[2] === sub;
+      })
+      .map(f => f.message);
+    return msgs.length ? msgs.join(msg.common.listSep) : undefined;
+  };
+
+  const deployStepFieldErrors = (idx: number) => {
+    const map: Record<string, string> = {};
+    for (const f of serverErrors) {
+      const m = /^(?:spec\.)?steps\[(\d+)\]\.release\.(.+)$/.exec(f.field);
+      if (!m || +m[1] !== idx) continue;
+      const sub = m[2];
+      map[sub] = map[sub] ? `${map[sub]}${msg.common.listSep}${f.message}` : f.message;
+    }
+    return map;
+  };
+
   return (
     <>
       <DataTable<FlowTemplateRow>
@@ -329,11 +417,11 @@ function Workspace({ session }: { session: Session }) {
         onClose={() => { if (!request.current) setDrawer(null); }}
         onSubmit={() => void submitTemplate()}
       >
-        <Flex vertical gap={24} ref={panel} onChange={() => setIssue(undefined)}>
+        <Flex vertical gap={24} ref={panel} onChange={() => clearValidation()}>
           {issue && issue.index === undefined && <Notice type="error">{issue.text}</Notice>}
           {hasCycle && <Notice type="error">{W.cycleError}</Notice>}
-          <Field label={W.name} required error={tried && !tplName.trim() ? msg.common.fieldRequired(W.name) : undefined}>
-            <Input aria-label={W.name} disabled={!!drawer?.id} value={tplName} status={tried && !tplName.trim() ? "error" : undefined} onChange={(e) => setTplName(e.target.value)} />
+          <Field data-field="spec.name" label={W.name} required error={nameError}>
+            <Input aria-label={W.name} disabled={!!drawer?.id} value={tplName} status={nameError ? "error" : undefined} onChange={(e) => { clearValidation(); setTplName(e.target.value); }} />
           </Field>
           {steps.map((st, idx) => (
             <FormGroup
@@ -344,24 +432,26 @@ function Workspace({ session }: { session: Session }) {
                   danger
                   label={W.removeStep(idx + 1, st.key)}
                   icon={<Trash2 size={16} />}
-                  onClick={() => { setIssue(undefined); setSteps(prev => prev.filter((_, i) => i !== idx)); }}
+                  onClick={() => { clearValidation(); setSteps(prev => prev.filter((_, i) => i !== idx)); }}
                 />
               )}
             >
               <Row gutter={[24, 16]}>
-                <Col xs={24} lg={12}><Field label={W.stepKey} required>
+                <Col xs={24} lg={12}><Field data-step={String(idx)} data-field="key" label={W.stepKey} required error={stepFieldError(idx, "key")}>
                   <Input
                     aria-label={W.stepKey}
                     value={st.key}
-                    onChange={(e) => setSteps((prev) => prev.map((x, i) => (i === idx ? { ...x, key: e.target.value.trim() } : x)))}
+                    status={stepFieldError(idx, "key") ? "error" : undefined}
+                    onChange={(e) => { clearValidation(); setSteps((prev) => prev.map((x, i) => (i === idx ? { ...x, key: e.target.value.trim() } : x))); }}
                   />
                 </Field></Col>
-                <Col xs={24} lg={12}><Field label={W.stepKind} required>
+                <Col xs={24} lg={12}><Field data-step={String(idx)} data-field="kind" label={W.stepKind} required error={stepFieldError(idx, "kind")}>
                   <Select
                     aria-label={W.stepKind}
                     value={st.kind}
+                    status={stepFieldError(idx, "kind") ? "error" : undefined}
                     onChange={kind => {
-                      setIssue(undefined);
+                      clearValidation();
                       setSteps(prev => prev.map((x, i) => i === idx ? { ...x, kind, release: kind === "deploy" ? blank() : undefined, deliveryProjectId: undefined } : x));
                     }}
                     options={["checkpoint", "delivery_plan", "deploy"].map(k => ({ value: k, label: W.stepKinds[k],
@@ -372,25 +462,29 @@ function Workspace({ session }: { session: Session }) {
               </Row>
               {drawer && st.kind === "deploy" && <Flex vertical gap={16} data-deploy={idx}>
                 {issue?.index === idx && <Notice type="error">{issue.text}</Notice>}
-                <DeployFields session={session} busy={busy} value={st.release ?? blank()} change={release => {
-                  setIssue(undefined);
-                  setSteps(prev => prev.map((x, i) => i === idx ? { ...x, release } : x));
-                }} />
+                <DeployFields session={session} busy={busy} value={st.release ?? blank()}
+                  groupError={stepFieldError(idx, "release")}
+                  fieldErrors={deployStepFieldErrors(idx)}
+                  change={release => {
+                    clearValidation();
+                    setSteps(prev => prev.map((x, i) => i === idx ? { ...x, release } : x));
+                  }} />
               </Flex>}
               {drawer && st.kind === "delivery_plan" && (
                 <ProjectSelect session={session} id={st.deliveryProjectId} index={idx}
-                  error={issue?.index === idx ? issue.text : undefined}
+                  error={stepFieldError(idx, "deliveryProjectId") ?? (issue?.index === idx ? issue.text : undefined)}
                   change={id => {
-                    setIssue(undefined);
+                    clearValidation();
                     setSteps(prev => prev.map((x, i) => i === idx ? { ...x, deliveryProjectId: id } : x));
                   }} />
               )}
-              <Field label={W.stepAfter}>
+              <Field data-step={String(idx)} data-field="after" label={W.stepAfter} error={stepFieldError(idx, "after")}>
                 <Select
                   mode="multiple"
                   aria-label={W.stepAfter}
+                  status={stepFieldError(idx, "after") ? "error" : undefined}
                   value={st.after ?? []}
-                  onChange={(after) => setSteps((prev) => prev.map((x, i) => (i === idx ? { ...x, after } : x)))}
+                  onChange={(after) => { clearValidation(); setSteps((prev) => prev.map((x, i) => (i === idx ? { ...x, after } : x))); }}
                   options={steps.filter((_, i) => i !== idx).map((x) => ({ value: x.key, label: x.key }))}
                 />
               </Field>
@@ -400,7 +494,7 @@ function Workspace({ session }: { session: Session }) {
             type="dashed"
             block
             icon={<Plus size={16} />}
-            onClick={() => setSteps((prev) => [...prev, { key: `step-${prev.length + 1}`, kind: "checkpoint", after: [] }])}
+            onClick={() => { clearValidation(); setSteps((prev) => [...prev, { key: `step-${prev.length + 1}`, kind: "checkpoint", after: [] }]); }}
           >
             {W.addStep}
           </Button>

@@ -1,6 +1,6 @@
 // DEF-FE-02 回归测试：核对发布、变更、编排列表的默认列、更多筛选和单层卡片（制品与配置页签已去掉，D49）。
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { ConfigProvider } from "antd";
@@ -24,17 +24,17 @@ const PERMS = [
   "node.agent:read",
 ];
 
-function mountRoute(path: string, element: React.ReactNode, handler: (url: URL) => Response, perms: string[] = PERMS) {
+function mountRoute(path: string, element: React.ReactNode, handler: (url: URL) => Response, perms: string[] = PERMS, isAdmin = true) {
   vi.stubGlobal("fetch", vi.fn(async (input: string) => handler(new URL(input, "http://localhost"))));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(authKeys.me, {
-    user: { id: "u1", name: "管理员", username: "admin", isAdmin: true, subjectType: "user" },
+    user: { id: isAdmin ? "u1" : "u-read", name: isAdmin ? "管理员" : "只读成员", username: isAdmin ? "admin" : "reader", isAdmin, subjectType: "user" },
     platformPermissions: perms,
     envPermissions: perms,
     security: { mustChangePassword: false, passwordExpired: false, passwordExpiringSoon: false, passwordExpiresInDays: 90, mfaEnabled: false, mfaEnrollmentRequired: false },
   });
   client.setQueryData(envKeys.list, [
-    { id: "lab", appId: "app-lab", name: "实施验证", class: "staging", role: "admin", defaultTarget: "east", legacyDelivery: false, selected: true },
+    { id: "lab", appId: "app-lab", name: "实施验证", class: "staging", role: isAdmin ? "admin" : "viewer", defaultTarget: "east", legacyDelivery: false, selected: true },
   ]);
   client.setQueryData(authKeys.navigation("lab"), {
     environmentId: "lab",
@@ -146,6 +146,111 @@ describe("DEF-FE-02：发布/制品/配置/变更列表布局与控件统一", (
     const headers = [...container.querySelectorAll("thead th")].map((th) => th.textContent?.trim());
     expect(headers).not.toContain(msg.release.releases.cols.actions);
     expect(container.querySelectorAll("tbody button")).toHaveLength(0);
+  });
+
+  it("发布记录在管理与只读两角色下 1280 表体总宽均不超 1026，且长值样本四态操作完整可达", async () => {
+    const sampleItems = [
+      {
+        id: "rel-running",
+        projectId: "lab",
+        name: "核心支付网关全量灰发-20261218-超长发布单名称样本验证省略不撑宽",
+        application: "payment-gateway-core-service",
+        environment: "production-ap-east-01",
+        artifactName: "payment-gateway-core-bundle",
+        artifactVersion: "2026.12.18-rc1024",
+        configVersionId: "a".repeat(32),
+        operation: "deploy",
+        nodeCount: 12,
+        status: "running",
+        createdAt: "2026-12-18T05:00:00Z",
+      },
+      {
+        id: "rel-failed",
+        projectId: "lab",
+        name: "订单中心回切演练失败单",
+        application: "order-center-api",
+        environment: "staging-zone-alpha",
+        artifactName: "order-center-api",
+        artifactVersion: "1.9.4-hotfix",
+        configVersionId: "b".repeat(32),
+        operation: "retry",
+        nodeCount: 4,
+        status: "failed",
+        createdAt: "2026-12-18T04:00:00Z",
+      },
+      {
+        id: "rel-succeeded",
+        projectId: "lab",
+        name: "账务结算主链路成功单",
+        application: "ledger-worker",
+        environment: "production-west",
+        artifactName: "ledger-worker-pkg",
+        artifactVersion: "3.2.0",
+        configVersionId: "c".repeat(32),
+        operation: "deploy",
+        nodeCount: 6,
+        status: "succeeded",
+        createdAt: "2026-12-18T03:00:00Z",
+      },
+    ];
+    const tableScrollWidth = (root: HTMLElement) => {
+      const table = root.querySelector<HTMLTableElement>(".ant-table-body table, .ant-table-content table");
+      const raw = table?.style.width || table?.style.minWidth || "";
+      const px = parseInt(raw, 10);
+      return Number.isFinite(px) ? px : 0;
+    };
+
+    // 1. 管理员角色（有 execute 权限）：表总宽 <= 1004（适配 1280 宽下 1026px 表体及纵向滚动条），各态操作可达
+    const adminView = mountRoute("/console/env/lab/release/releases", <ReleasesPage />, (url) => {
+      if (url.pathname.endsWith("/releases")) return Response.json({ items: sampleItems });
+      return Response.json({ items: [] });
+    });
+    expect(await screen.findByText("账务结算主链路成功单")).toBeTruthy();
+    const adminWidth = tableScrollWidth(adminView.container);
+    expect(adminWidth).toBeGreaterThan(0);
+    expect(adminWidth).toBeLessThanOrEqual(1004);
+
+    // 名称就是详情链接，行内不放“详情”（DESIGN.md 5.6 第 2 条）；每个状态只有一个操作
+    const detailHref = (id: string) => `/console/env/lab/release/releases/${id}`;
+    const failedRow = screen.getByText("订单中心回切演练失败单").closest("tr") as HTMLElement;
+    expect(within(failedRow).getByRole("link", { name: "订单中心回切演练失败单" }).getAttribute("href")).toBe(detailHref("rel-failed"));
+    expect(within(failedRow).getByRole("button", { name: msg.release.releases.retry })).toBeTruthy();
+    expect(within(failedRow).getAllByRole("button")).toHaveLength(1);
+
+    const runningRow = screen.getByText(/核心支付网关全量灰发/).closest("tr") as HTMLElement;
+    expect(within(runningRow).getByRole("link", { name: /核心支付网关全量灰发/ }).getAttribute("href")).toBe(detailHref("rel-running"));
+    fireEvent.click(within(runningRow).getByRole("button", { name: msg.common.more }));
+    expect(within(await screen.findByRole("menu")).getByText(msg.release.releases.cancel)).toBeTruthy();
+
+    const succeededRow = screen.getByText("账务结算主链路成功单").closest("tr") as HTMLElement;
+    expect(within(succeededRow).getByRole("link", { name: "账务结算主链路成功单" }).getAttribute("href")).toBe(detailHref("rel-succeeded"));
+    fireEvent.click(within(succeededRow).getByRole("button", { name: msg.common.more }));
+    const menus = await screen.findAllByRole("menu");
+    expect(menus.some((m) => within(m).queryByText(msg.release.releases.rollback))).toBe(true);
+
+    // 2. 只读角色（仅 release.release:read）：操作列整列不显示（DESIGN.md 5.6 第 3 条），名称仍是详情链接，没有写入口
+    cleanup();
+    const readView = mountRoute(
+      "/console/env/lab/release/releases",
+      <ReleasesPage />,
+      (url) => {
+        if (url.pathname.endsWith("/releases")) return Response.json({ items: sampleItems });
+        return Response.json({ items: [] });
+      },
+      ["release.release:read"],
+      false,
+    );
+    expect(await screen.findByText("账务结算主链路成功单")).toBeTruthy();
+    const readWidth = tableScrollWidth(readView.container);
+    expect(readWidth).toBeGreaterThan(0);
+    expect(readWidth).toBeLessThanOrEqual(960);
+    expect(screen.queryByRole("button", { name: msg.release.releases.create })).toBeNull();
+    const readHeaders = [...readView.container.querySelectorAll("thead th")].map((th) => th.textContent?.trim());
+    expect(readHeaders).not.toContain(msg.release.releases.cols.actions);
+    expect(readView.container.querySelectorAll("tbody button")).toHaveLength(0);
+    for (const item of sampleItems) {
+      expect(screen.getByRole("link", { name: item.name }).getAttribute("href")).toBe(detailHref(item.id));
+    }
   });
 
   it("编排流程页是单层 DataTable 卡片，不分页签，避免卡片体与表体套嵌纵滚", async () => {

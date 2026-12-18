@@ -10,6 +10,7 @@ import { envHref, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
 import { errorText, useAction } from "@/lib/query/action";
 import { enc, newIdempotencyKey } from "@/lib/request/client";
+import { isApiError } from "@/lib/request/errors";
 import {
   createSchedule,
   pauseSchedule,
@@ -289,6 +290,7 @@ function ScheduleDrawer({ env, site, loadingSite, onClose, onCreated, session }:
   const manualStart = useRef(false);
   const submitting = useRef(false);
   const attempt = useRef<{ body: string; key: string } | null>(null);
+  const formBox = useRef<HTMLDivElement>(null);
 
   const kind = Form.useWatch("kind", form);
   const zone = Form.useWatch("timezone", form);
@@ -345,6 +347,33 @@ function ScheduleDrawer({ env, site, loadingSite, onClose, onCreated, session }:
     },
   );
 
+  // 当后端 422 仅命中嵌套步骤绑定字段（bindings.<stepKey>.*）时，在表单恢复可编辑后滚到对应步骤控件并聚焦。
+  useEffect(() => {
+    if (create.isPending || !isApiError(create.error)) return;
+    const fields = create.error.fieldErrors;
+    if (!fields.length) return;
+    const topFields = new Set(["name", "templateId", "revision", "templateKey", "kind", "timezone", "localStart", "missedPolicy"]);
+    if (fields.some(f => topFields.has(f.field))) return;
+    const target = fields.find(f => f.field.startsWith("bindings."));
+    if (!target || !formBox.current) return;
+    const rest = target.field.slice("bindings.".length);
+    const dot = rest.indexOf(".");
+    const stepKey = dot >= 0 ? rest.slice(0, dot) : rest;
+    const subField = dot >= 0 ? rest.slice(dot + 1) : "";
+    const stepEl = Array.from(formBox.current.querySelectorAll<HTMLElement>("[data-binding-step]"))
+      .find(el => el.dataset.bindingStep === stepKey);
+    const fieldEl = subField && stepEl
+      ? Array.from(stepEl.querySelectorAll<HTMLElement>("[data-field]")).find(el => el.dataset.field === subField)
+      : undefined;
+    const container = fieldEl ?? stepEl;
+    if (!container) return;
+    container.scrollIntoView?.({ block: "center" });
+    const control = container.querySelector<HTMLElement>(
+      'input[role="combobox"]:not(:disabled), input:not([type="checkbox"]):not(:disabled), textarea:not(:disabled), input[type="checkbox"]:not(:disabled), button:not(:disabled)',
+    );
+    control?.focus({ preventScroll: true });
+  }, [create.error, create.isPending]);
+
   function changed(fields: Partial<ScheduleFormValues>) {
     setDirty(true);
     if (create.error) create.reset();
@@ -374,6 +403,7 @@ function ScheduleDrawer({ env, site, loadingSite, onClose, onCreated, session }:
       onClose={() => { if (!submitting.current) onClose(); }}
       onSubmit={form.submit}
     >
+      <div ref={formBox}>
       <Form
         form={form}
         layout="vertical"
@@ -461,8 +491,10 @@ function ScheduleDrawer({ env, site, loadingSite, onClose, onCreated, session }:
           <Select options={Object.entries(S.missed).map(([value, label]) => ({ value, label }))} />
         </Form.Item>
         {selected && <ScheduleBindings session={session} template={selected} busy={create.isPending}
+          errors={isApiError(create.error) ? create.error.fieldErrors : undefined}
           value={bindings} update={next => { setDirty(true); setBindings(next); create.reset(); }} />}
       </Form>
+      </div>
     </FormDrawer>
   );
 }

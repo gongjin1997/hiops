@@ -6,6 +6,7 @@ import type { Session } from "../flowProjects/lookup";
 import { inputs, message, sources, validRelease } from "./catalog";
 import { effective, fields, formats, receipt, type Binding } from "./model";
 import { ownerLabel } from "../catalog/ownership";
+import { MAX_RELEASE_NODES } from "../nodeLimit";
 import L from "./messages.json";
 import { Field, Hint, Notice } from "@/foundation";
 
@@ -14,10 +15,18 @@ const search = { optionFilterProp: "label" } as const;
 const fresh = { staleTime: 0, gcTime: 0, retry: false, refetchOnWindowFocus: false };
 const R = msg.release.releases;
 
-type Props = { session: Session; value: ReleaseInput; busy: boolean; change: (r: ReleaseInput) => void;
-  override?: { binding: Binding; set: (patch: Binding) => void } };
+type Props = {
+  session: Session;
+  value: ReleaseInput;
+  busy: boolean;
+  change: (r: ReleaseInput) => void;
+  override?: { binding: Binding; set: (patch: Binding) => void };
+  fieldErrors?: Record<string, string>;
+  groupError?: string;
+  bindingStep?: string;
+};
 
-export function DeployFields({ session, value, busy, change, override }: Props) {
+export function DeployFields({ session, value, busy, change, override, fieldErrors, groupError, bindingStep }: Props) {
   const { env, key, deploy } = session;
   const merged = { ...value, ...override?.binding };
   const release = { ...merged, nodeIds: Array.isArray(merged.nodeIds) ? merged.nodeIds : [] };
@@ -52,7 +61,9 @@ export function DeployFields({ session, value, busy, change, override }: Props) 
   </Flex> : L[field];
   const blocked = busy || !baseData;
   const selected = items?.history.find(r => r.versionId === release.configVersionId);
-  return <Flex vertical gap={16}>
+  const fe = (name: string) => fieldErrors?.[name];
+  return <Flex vertical gap={16} data-binding-step={bindingStep}>
+    {groupError && <Notice type="error">{groupError}</Notice>}
     {err && <Notice type="error">{message(err)}</Notice>}
     <Flex gap={8} wrap align="center" justify="space-between">
       <Hint>{override ? value.application + " · " + value.environment + " · " + value.name : L.chooseTarget}</Hint>
@@ -60,52 +71,52 @@ export function DeployFields({ session, value, busy, change, override }: Props) 
         onClick={() => { void base.refetch(); if (known) void catalog.refetch(); }}>{msg.common.refresh}</Button>
     </Flex>
     {!override && <>
-      <Field required label={L.name}>
-        <Input aria-label={L.name} maxLength={160} value={value.name} disabled={busy} onChange={e => update({ name: e.target.value })} />
+      <Field required label={L.name} data-field="name" error={fe("name")}>
+        <Input aria-label={L.name} maxLength={160} value={value.name} disabled={busy} status={fe("name") ? "error" : undefined} onChange={e => update({ name: e.target.value })} />
       </Field>
       <Row gutter={[24, 16]}>
-        <Col xs={24} lg={12}><Field required label={L.app}>
-          <Select aria-label={L.app} disabled={blocked} value={value.application || undefined} showSearch={search}
+        <Col xs={24} lg={12}><Field required label={L.app} data-field="application" error={fe("application")}>
+          <Select aria-label={L.app} disabled={blocked} value={value.application || undefined} showSearch={search} status={fe("application") ? "error" : undefined}
             onChange={application => {
               const previous = items?.history.find(r => r.versionId === value.configVersionId);
               update({ application, configVersionId: previous && !previous.application ? previous.versionId : "" });
             }} options={options(baseData?.apps)} />
         </Field></Col>
-        <Col xs={24} lg={12}><Field required label={L.target}>
-          <Select aria-label={L.target} disabled={blocked} value={target || undefined} showSearch={search}
+        <Col xs={24} lg={12}><Field required label={L.target} data-field="environment" error={fe("environment")}>
+          <Select aria-label={L.target} disabled={blocked} value={target || undefined} showSearch={search} status={fe("environment") ? "error" : undefined}
             options={options(baseData?.targets)} onChange={environment => update({ environment, nodeIds: [], configVersionId: "" })} />
         </Field></Col>
       </Row>
     </>}
     <Row gutter={[24, 16]}>
-      <Col xs={24} lg={12}><Field label={label("artifactId")} required={!override}>
-        <Select aria-label={L.artifactId} disabled={blocked || inherited("artifactId")} showSearch={search}
+      <Col xs={24} lg={12}><Field label={label("artifactId")} required={!override} data-field="artifactId" error={fe("artifactId")}>
+        <Select aria-label={L.artifactId} disabled={blocked || inherited("artifactId")} showSearch={search} status={fe("artifactId") ? "error" : undefined}
           options={(baseData?.artifacts ?? []).map(a => ({ value: a.id, label: [a.name, a.version, a.id].join(" · ") }))}
           value={release.artifactId || undefined} onChange={artifactId => mutate({ artifactId })} />
       </Field></Col>
-      <Col xs={24} lg={12}><Field label={label("configVersionId")} required={!override}>
-        <Select aria-label={L.configVersionId} disabled={blocked || !items || inherited("configVersionId")} showSearch={search}
+      <Col xs={24} lg={12}><Field label={label("configVersionId")} required={!override} data-field="configVersionId" error={fe("configVersionId")}>
+        <Select aria-label={L.configVersionId} disabled={blocked || !items || inherited("configVersionId")} showSearch={search} status={fe("configVersionId") ? "error" : undefined}
           loading={catalog.isFetching} options={(items?.history ?? []).map(c => ({
             value: c.versionId, label: [c.name, "v" + c.version, c.versionId, ownerLabel(c)].join(" · "),
           }))} value={selected?.versionId} onChange={configVersionId => mutate({ configVersionId })} />
       </Field></Col>
     </Row>
-    <Field label={label("nodeIds")} required={!override} help={L.nodes}>
-      <Select aria-label={L.nodeIds} disabled={blocked || !items || inherited("nodeIds")} showSearch={search}
-        mode="multiple" maxTagCount={5} maxCount={100} options={options(items?.nodes)} loading={catalog.isFetching}
+    <Field label={label("nodeIds")} required={!override} help={L.nodes} data-field="nodeIds" error={fe("nodeIds")}>
+      <Select aria-label={L.nodeIds} disabled={blocked || !items || inherited("nodeIds")} showSearch={search} status={fe("nodeIds") ? "error" : undefined}
+        mode="multiple" maxTagCount={5} maxCount={MAX_RELEASE_NODES} options={options(items?.nodes)} loading={catalog.isFetching}
         value={release.nodeIds} onChange={nodeIds => mutate({ nodeIds })} />
     </Field>
     {items && (!items.history.length || !items.nodes.length) ? <Notice type="warning">{L.empty}</Notice> :
       baseData && target && app && (!known || (items && release.artifactId && release.configVersionId && release.nodeIds.length > 0 &&
         !validRelease(release, baseData, items))) ? <Notice type="warning">{L.invalid}</Notice> : null}
     {!override && <Row gutter={[24, 16]}>
-      <Col xs={24} lg={8}><Field label={L.format}>
-        <Select aria-label={L.format} allowClear placeholder={L.auto} value={value.packageFormat || undefined} disabled={busy}
+      <Col xs={24} lg={8}><Field label={L.format} data-field="packageFormat" error={fe("packageFormat")}>
+        <Select aria-label={L.format} allowClear placeholder={L.auto} value={value.packageFormat || undefined} disabled={busy} status={fe("packageFormat") ? "error" : undefined}
           options={formats.map((v, i) => ({ value: v, label: labels[i] }))} onChange={packageFormat => update({ packageFormat })} />
       </Field></Col>
-      <Col xs={24} lg={8}><Field label={R.maxDownloads}><InputNumber controls={false} aria-label={L.downloads} min={0} precision={0} disabled={busy} style={{ width: "100%" }}
+      <Col xs={24} lg={8}><Field label={R.maxDownloads} data-field="maxConcurrentDownloads" error={fe("maxConcurrentDownloads")}><InputNumber controls={false} aria-label={L.downloads} min={0} precision={0} disabled={busy} status={fe("maxConcurrentDownloads") ? "error" : undefined} style={{ width: "100%" }}
         value={value.maxConcurrentDownloads} onChange={n => update({ maxConcurrentDownloads: n ?? undefined })} /></Field></Col>
-      <Col xs={24} lg={8}><Field label={R.maxInstalls}><InputNumber controls={false} aria-label={L.installs} min={0} precision={0} disabled={busy} style={{ width: "100%" }}
+      <Col xs={24} lg={8}><Field label={R.maxInstalls} data-field="maxConcurrentInstalls" error={fe("maxConcurrentInstalls")}><InputNumber controls={false} aria-label={L.installs} min={0} precision={0} disabled={busy} status={fe("maxConcurrentInstalls") ? "error" : undefined} style={{ width: "100%" }}
         value={value.maxConcurrentInstalls} onChange={n => update({ maxConcurrentInstalls: n ?? undefined })} /></Field></Col>
     </Row>}
   </Flex>;

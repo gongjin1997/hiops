@@ -411,7 +411,50 @@ func TestSignedScriptRegistryRevocationAndPostImportOverrideOperationsFile(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := agentB.RunRegisteredOperation(context.Background(), work); err == nil || !strings.Contains(err.Error(), "历史脚本导入") {
-		t.Fatalf("expected post-import OperationsFile script to be ignored and rejected, got err=%v", err)
+	if _, err := agentB.RunRegisteredOperation(context.Background(), work); err == nil || !strings.Contains(err.Error(), "历史脚本导入") || !strings.Contains(err.Error(), "登记该脚本") || strings.Contains(err.Error(), "批准") {
+		t.Fatalf("expected post-import OperationsFile script to be rejected with registration wording, got err=%v", err)
+	}
+
+	// Case C: Unregistered script without legacy file returns registration wording (no "批准").
+	rootC := t.TempDir()
+	writeTestKeyFile(t, rootC, nodeID, keyV1, 1)
+	emptyBundle := agentproto.SignedScriptRegistry{
+		Version:    agentproto.ScriptRegistryVersion,
+		NodeID:     nodeID,
+		ProjectID:  "main",
+		KeyVersion: 1,
+		Revision:   4,
+		IssuedAt:   time.Now().UTC(),
+		Scripts:    []agentproto.SignedScriptEntry{},
+	}
+	if err := agentproto.SignScriptRegistry(&emptyBundle, keyV1); err != nil {
+		t.Fatal(err)
+	}
+	emptySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case agentproto.ScriptRegistryPath:
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set(agentproto.ScriptKeyVersionHeader, "1")
+			_ = json.NewEncoder(w).Encode(emptyBundle)
+		case agentproto.ScriptRegistryAckPath:
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer emptySrv.Close()
+	agentC, err := newAgent(Options{
+		ServerURL:         emptySrv.URL,
+		NodeID:            nodeID,
+		Token:             token,
+		Root:              rootC,
+		AllowInsecureHTTP: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := agentC.RunRegisteredOperation(context.Background(), work); err == nil || !strings.Contains(err.Error(), "节点未登记对应环境、执行账号与脚本摘要") || strings.Contains(err.Error(), "批准") {
+		t.Fatalf("expected unregistered script error with registration wording, got err=%v", err)
 	}
 }

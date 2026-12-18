@@ -137,6 +137,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
     return result;
   }, {
     form,
+    fieldMap: { packageFormat: "artifactId" },
     errorToast: false,
     invalidate: [releaseKeys.releases(env)],
     success: R.created,
@@ -181,6 +182,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
     submitRelease.mutate(values);
   };
 
+  // 默认列在 1280 宽表体（1026px）下不横溢（DESIGN.md 5.6）：名称就是详情链接，行内不放“详情”；每个状态只有一个操作，操作列 88；没有执行和回滚权限时整列不显示
   const cols: Column<ReleaseRecord>[] = [
     {
       key: "name",
@@ -193,7 +195,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
     {
       key: "art",
       title: R.cols.artifact,
-      width: 180,
+      width: 172,
       render: (_, r) => (
         <Mono>
           {r.artifactName}@{r.artifactVersion}

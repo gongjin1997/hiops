@@ -126,7 +126,13 @@ func (s *Server) targetEnvironment(ctx context.Context, envID string) (*Server, 
 // coordinating all background workers with lease renewal, per-environment
 // concurrency control, and crash recovery.
 func (s *Server) RunSchedulers(ctx context.Context) {
-	s.SchedulerRunner().Run(ctx)
+	r := s.SchedulerRunner()
+	if s.options.EnvironmentDSN != "" {
+		// The control database's DSN: idle workers wait for new-work notices
+		// instead of querying every poll interval.
+		r.EnableNotify(s.options.EnvironmentDSN)
+	}
+	r.Run(ctx)
 }
 
 // SchedulerRunner builds a unified scheduler runner with every platform and

@@ -1,6 +1,6 @@
 // 部署模板编辑器（docs/design/页面设计.md 7.4，P6）：基础信息、步骤编排器、模板参数（含批量粘贴）、堆栈运维配置（命令 + 状态检查）。
 // 基础信息页两栏（D25）：右边是模板概况（步骤、参数、运维的数量，缺执行条件的步骤）和接下来要做的事，点一下就切到对应页签。
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { App as AntdApp, Button, Form, Input, Skeleton, Flex, Row, Col } from "antd";
 import { Plus } from "lucide-react";
@@ -118,6 +118,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
   const [previousBranch, setPreviousBranch] = useState<VersionFields>();
   const [basicDirty, setBasicDirty] = useState(false);
   const [basicError, setBasicError] = useState("");
+  const basicBox = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (query.data && !initialized) {
@@ -255,6 +256,16 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
     else if (err.fieldErrors.length) setTab("basic");
   };
 
+  useEffect(() => {
+    if (tab !== "basic" || save.isPending || !isApiError(save.error) || !basicBox.current) return;
+    const hit = save.error.fieldErrors.find(f => f.field === "name" || f.field === "version" || f.field === "description");
+    if (!hit) return;
+    const fieldEl = Array.from(basicBox.current.querySelectorAll<HTMLElement>("[data-field]"))
+      .find(el => el.dataset.field === hit.field);
+    fieldEl?.scrollIntoView?.({ block: "center" });
+    fieldEl?.querySelector<HTMLElement>("input:not(:disabled), textarea:not(:disabled)")?.focus({ preventScroll: true });
+  }, [tab, save.isPending, save.error]);
+
   if (!isNew && (query.isLoading || (query.data && !initialized))) return <PageLoading />;
   if (!isNew && query.error) {
     return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
@@ -303,11 +314,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
     }
     if (converted && !copyName) { setCopyOpen(true); return; }
     setCopyOpen(false);
-    save.mutate(copyName, { onError: err => {
-      apiState.rejected(err);
-      if (isApiError(err) && err.fieldErrors.some(e => e.field.startsWith("parameters"))) setTab("params");
-      else if (isApiError(err) && err.fieldErrors.some(e => e.field.startsWith("steps"))) setTab("steps");
-    } });
+    save.mutate(copyName, { onError: reject });
   };
 
   const select = (value: string) => {
@@ -486,21 +493,23 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
               </>
             }
           >
+            <div ref={basicBox}>
             <Row gutter={[24, 16]}>
-              <Col xs={24} lg={12}><Field label={E.name} required={!readOnly} error={basicError || fieldError("name")}>
+              <Col xs={24} lg={12}><Field data-field="name" label={E.name} required={!readOnly} error={basicError || fieldError("name")}>
                 <Input aria-label={E.name} disabled={readOnly || busy} value={name} status={basicError || fieldError("name") ? "error" : undefined}
                   onChange={e => { markBasic(); setName(e.target.value); }} />
               </Field></Col>
-              <Col xs={24} lg={12}><Field label={E.version} error={fieldError("version")}>
+              <Col xs={24} lg={12}><Field data-field="version" label={E.version} error={fieldError("version")}>
                 <Input aria-label={E.version} disabled={!isNew || readOnly || busy} value={version} status={fieldError("version") ? "error" : undefined}
                   onChange={e => { markBasic(); setVersion(e.target.value); }} />
               </Field></Col>
             </Row>
-            <Field label={E.description} error={fieldError("description")}>
+            <Field data-field="description" label={E.description} error={fieldError("description")}>
               <Input.TextArea aria-label={E.description} disabled={readOnly || busy} rows={4} value={description}
                 status={fieldError("description") ? "error" : undefined}
                 onChange={e => { markBasic(); setDescription(e.target.value); }} />
             </Field>
+            </div>
           </FormColumns>
         )}
 

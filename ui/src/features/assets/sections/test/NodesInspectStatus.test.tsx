@@ -6,7 +6,7 @@ import { App, ConfigProvider } from "antd";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { msg } from "@/i18n";
 import { authKeys } from "@/lib/auth";
-import { NodesInspectionSection } from "../NodesSaltInspectSection";
+import { NodesInspectionSection, NodesSaltSection } from "../NodesSaltInspectSection";
 import I from "../inspection.json";
 import H from "../../inspection/messages.json";
 
@@ -38,17 +38,23 @@ describe("W08 节点巡检在线状态字典回归", () => {
       { nodeId: "n4", name: "node-retired", address: "192.0.2.4", targetEnvironment: "staging", status: "retired", detail: "节点已退服" },
       { nodeId: "n5", name: "node-weird", address: "192.0.2.5", targetEnvironment: "staging", status: "unexpected_raw_code", detail: "其他状态" },
     ];
+    const masters = [
+      { id: 1, endpoint: "https://salt-ok.example.test", address: "192.0.2.11", status: "ok", running: "ok" },
+      { id: 2, endpoint: "https://salt-fail.example.test", address: "192.0.2.12", status: "fail", running: "fail" },
+      { id: 3, endpoint: "https://salt-new.example.test", address: "192.0.2.13", status: "configured", running: "unknown" },
+      { id: 4, endpoint: "https://salt-cfg.example.test", address: "192.0.2.14", status: "configured", running: "" },
+    ];
 
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({
       envId: "lab",
       totalNodes: findings.length,
       onlineNodes: 1,
-      saltMasters: 0,
+      saltMasters: masters.length,
       saltBindings: 0,
       managedFiles: 0,
       inspectedAt: "2026-12-18T02:00:00Z",
       nodeFindings: findings,
-      masterFindings: [],
+      masterFindings: masters,
     })));
 
     const router = createMemoryRouter([{ path: "/", element: <NodesInspectionSection env="lab" /> }]);
@@ -80,6 +86,10 @@ describe("W08 节点巡检在线状态字典回归", () => {
     checkRow("node-disabled", INS.status.disabled!, "ant-badge-status-default");
     checkRow("node-retired", INS.status.retired!, "ant-badge-status-default");
     checkRow("node-weird", I.unknown, "ant-badge-status-default");
+    checkRow("https://salt-ok.example.test", msg.status.saltMaster.ok, "ant-badge-status-success");
+    checkRow("https://salt-fail.example.test", msg.status.saltMaster.fail, "ant-badge-status-error");
+    checkRow("https://salt-new.example.test", msg.status.saltMaster.unknown, "ant-badge-status-default");
+    checkRow("https://salt-cfg.example.test", msg.status.saltMaster.configured, "ant-badge-status-default");
     expect(document.body.textContent).not.toContain("unexpected_raw_code");
 
     // 一行已写全名称、地址、部署目标、状态和说明，不再叠一层节点详情抽屉
@@ -88,5 +98,47 @@ describe("W08 节点巡检在线状态字典回归", () => {
 
     const statusWarnings = warn.mock.calls.filter((args) => String(args[0]).includes("[status]"));
     expect(statusWarnings).toHaveLength(0);
+  });
+
+  it("Salt 主控列表按 saltMaster 状态字典展示 ok/fail/unknown/configured，未知值按中性降级并告警", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const perms = ["node.agent:read"];
+    qc.setQueryData(authKeys.navigation("lab"), { environmentId: "lab", permissions: perms, envPermissions: perms });
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+      items: [
+        { id: 1, endpoint: "https://m-ok.example.test", address: "192.0.2.21", username: "saltapi", status: "ok", running: "ok", updatedAt: "2026-12-18T02:00:00Z" },
+        { id: 2, endpoint: "https://m-fail.example.test", address: "192.0.2.22", username: "saltapi", status: "fail", running: "fail", updatedAt: "2026-12-18T02:00:00Z" },
+        { id: 3, endpoint: "https://m-new.example.test", address: "192.0.2.23", username: "saltapi", status: "configured", running: "unknown", updatedAt: "2026-12-18T02:00:00Z" },
+        { id: 4, endpoint: "https://m-raw.example.test", address: "192.0.2.24", username: "saltapi", status: "configured", running: "custom_raw_state", updatedAt: "2026-12-18T02:00:00Z" },
+      ],
+      total: 4,
+    })));
+
+    const router = createMemoryRouter([{ path: "/", element: <NodesSaltSection env="lab" section="masters" /> }]);
+    render(
+      <ConfigProvider theme={{ token: { motion: false } }} button={{ autoInsertSpace: false }}>
+        <App>
+          <QueryClientProvider client={qc}>
+            <RouterProvider router={router} />
+          </QueryClientProvider>
+        </App>
+      </ConfigProvider>,
+    );
+
+    await screen.findByText("https://m-ok.example.test");
+    const checkRow = (ep: string, label: string, dotClass: string) => {
+      const row = screen.getByText(ep).closest("tr") as HTMLElement;
+      expect(within(row).getByText(label)).toBeTruthy();
+      expect(row.querySelector(`.ant-badge-status-dot.${dotClass}`)).toBeTruthy();
+    };
+    checkRow("https://m-ok.example.test", "正常", "ant-badge-status-success");
+    checkRow("https://m-fail.example.test", "异常", "ant-badge-status-error");
+    checkRow("https://m-new.example.test", "未知", "ant-badge-status-default");
+    checkRow("https://m-raw.example.test", "custom_raw_state", "ant-badge-status-default");
+
+    const statusWarnings = warn.mock.calls.filter((args) => String(args[0]).includes("[status]"));
+    expect(statusWarnings.length).toBeGreaterThanOrEqual(1);
+    expect(statusWarnings.every((args) => String(args[0]).includes("status.saltMaster") && String(args[0]).includes("custom_raw_state"))).toBe(true);
   });
 });

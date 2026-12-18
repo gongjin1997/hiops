@@ -46,7 +46,7 @@
     "processName": "进程检查缺少进程名或匹配规则，请补全配置",
     "processPattern": "进程检查缺少进程名或匹配规则，请补全配置",
     "minInstances": "最少进程实例数须在 1 至 1000 之间",
-    "scriptName": "脚本检查缺少已批准脚本标识，请补全配置",
+    "scriptName": "脚本检查缺少已登记脚本标识，请补全配置",
     "executeUser": "请核对执行账号。",
     "periodSeconds": "周期检查间隔须在 0 至 86400 秒之间",
     "timeoutSeconds": "单次超时时间须在 1 至 120 秒之间",

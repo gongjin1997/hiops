@@ -10,6 +10,7 @@ import (
 	"hiops/internal/cmdb/collect"
 	"hiops/internal/cmdb/host"
 	"hiops/internal/configcenter"
+	"sync"
 
 	"hiops/internal/delivery/artifact"
 	"hiops/internal/delivery/engineering"
@@ -85,6 +86,15 @@ CREATE TRIGGER approval_history_frozen BEFORE UPDATE OR DELETE ON change_decisio
 CREATE TRIGGER audit_history_frozen BEFORE UPDATE OR DELETE ON audit_events FOR EACH ROW EXECUTE FUNCTION deny_frozen_overwrite();
 CREATE TRIGGER inventory_history_frozen BEFORE UPDATE OR DELETE ON inventory_history FOR EACH ROW EXECUTE FUNCTION deny_frozen_overwrite();
 `
+
+// latestSchemaVersion is the newest migration this build knows.
+var latestSchemaVersion = sync.OnceValue(func() int {
+	migrations := SchemaMigrations()
+	if len(migrations) == 0 {
+		return 0
+	}
+	return migrations[len(migrations)-1].Version
+})
 
 func ApplySchema(ctx context.Context, tx *sql.Tx) error {
 	return store.ApplyMigrations(ctx, tx, SchemaMigrations())

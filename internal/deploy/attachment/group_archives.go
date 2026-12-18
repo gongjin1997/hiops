@@ -244,6 +244,7 @@ func (s Service) exportGroupJSON() http.Handler {
 
 func serveArchive(w http.ResponseWriter, mimeType, name string, raw []byte) {
 	w.Header().Set("Content-Type", mimeType)
+	httpx.AllowLongTransfer(w)
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
 	w.Header().Set("Content-Length", strconv.Itoa(len(raw)))
 	w.Header().Set("Cache-Control", "no-store")

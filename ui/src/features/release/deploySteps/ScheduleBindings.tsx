@@ -3,6 +3,7 @@ import { Button, Flex } from "antd";
 import { msg } from "@/i18n";
 import { useMe, useNavigation } from "@/lib/auth";
 import { useEnvironments } from "@/lib/env";
+import type { FieldError } from "@/lib/request/errors";
 import { context, current, type Session } from "../flowProjects/lookup";
 import { useWorkflows, type FlowTemplateRow, type ScheduleRecord } from "../api";
 import { DeployFields, EffectiveBindings } from "./Fields";
@@ -17,29 +18,53 @@ export function useBindingScope(env: string) {
   if (!nav.error && !actor.error && !envs.error) return context(env, nav.data, actor.data, envs.data);
 }
 
-export function ScheduleBindings({ session, template, value, update, busy }: {
-  session: Session; template: FlowTemplateRow; value: Bindings; update: (b: Bindings) => void; busy: boolean;
+export function ScheduleBindings({ session, template, value, update, busy, errors }: {
+  session: Session; template: FlowTemplateRow; value: Bindings; update: (b: Bindings) => void; busy: boolean; errors?: FieldError[];
 }) {
   if (!schedulable(template)) return <Notice type="warning">{L.unsupported}</Notice>;
   const rows = template.spec.steps.filter(st => st.kind === "deploy");
   if (!rows.length) return null;
   if (!session.deploy) return <Notice type="warning">{L.denied}</Notice>;
+  const topErrors = (errors ?? []).filter(f => f.field === "bindings").map(f => f.message);
   // 放在表单最后：标题和说明，然后每个应用发布步骤一组（FormGroup，组与组之间一条分隔线，不画框）
   return <>
     <FormSection>{L.bound}</FormSection>
     <Flex vertical gap={24}>
       <Hint>{L.overrideTip}</Hint>
-      {rows.map(st => <FormGroup key={st.key} title={st.key}>
-        <DeployFields session={session} value={st.release!} busy={busy} change={() => undefined} override={{
-          binding: Object.hasOwn(value, st.key) ? value[st.key] : {},
-          set(patch) {
-            const next = { ...value };
-            if (Object.keys(patch).length) next[st.key] = patch;
-            else delete next[st.key];
-            update(next);
-          },
-        }} />
-      </FormGroup>)}
+      {topErrors.length > 0 && <Notice type="error">{topErrors.join(msg.common.listSep)}</Notice>}
+      {rows.map(st => {
+        const prefix = `bindings.${st.key}`;
+        const stepFields: Record<string, string> = {};
+        const groupMsgs: string[] = [];
+        for (const f of errors ?? []) {
+          if (f.field === prefix) {
+            groupMsgs.push(f.message);
+          } else if (f.field.startsWith(prefix + ".")) {
+            const sub = f.field.slice(prefix.length + 1);
+            stepFields[sub] = stepFields[sub] ? `${stepFields[sub]}${msg.common.listSep}${f.message}` : f.message;
+          }
+        }
+        return <FormGroup key={st.key} title={st.key}>
+          <DeployFields
+            session={session}
+            value={st.release!}
+            busy={busy}
+            change={() => undefined}
+            bindingStep={st.key}
+            fieldErrors={stepFields}
+            groupError={groupMsgs.length ? groupMsgs.join(msg.common.listSep) : undefined}
+            override={{
+              binding: Object.hasOwn(value, st.key) ? value[st.key] : {},
+              set(patch) {
+                const next = { ...value };
+                if (Object.keys(patch).length) next[st.key] = patch;
+                else delete next[st.key];
+                update(next);
+              },
+            }}
+          />
+        </FormGroup>;
+      })}
     </Flex>
   </>;
 }
