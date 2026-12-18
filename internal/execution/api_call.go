@@ -119,8 +119,17 @@ func (s *Service) checkAPIRetry(ctx context.Context, tx *sql.Tx, run Run, stepID
 
 // A completion arriving after cancellation, manual resolution or a different
 // attempt must not replace that newer state.
-func currentAPIAttempt(ctx context.Context, tx *sql.Tx, id string, attempt int) (bool, error) {
-	var current bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM exec_targets WHERE id=$1 AND attempt_count=$2 AND status='running')`, id, attempt).Scan(&current)
-	return current, err
+// inFlightAttemptStatus reports the target's status when it is still on this attempt and in
+// flight (running, or unconfirmed after a cancel request). current is false when the target moved
+// on: cancelled, retried or settled by someone else.
+func inFlightAttemptStatus(ctx context.Context, tx *sql.Tx, id string, attempt int) (string, bool, error) {
+	var status string
+	err := tx.QueryRowContext(ctx, `SELECT status FROM exec_targets WHERE id=$1 AND attempt_count=$2 FOR UPDATE`, id, attempt).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return status, status == StatusRunning || status == StatusUnconfirmed, nil
 }

@@ -992,15 +992,37 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 	var internalErr error
 	var phase3TerminalTargets []string
 
+	// P-04: a cancel can land between phase 1 and phase 3. Every executor type checks that
+	// the target still belongs to this attempt and is still in flight before its outcome is
+	// written, so a late result never overwrites a cancelled target. Work that was started on a
+	// target the user stopped gets a Cancel after commit, so the node is told to stop.
+	type lateCancel struct {
+		exec StepExecutor
+		req  CancelRequest
+	}
+	var lateCancels []lateCancel
 	for _, o := range dOutcomes {
-		if o.work.step.ExecutorType == APICallType || hoststep.Fields(o.work.step.ExecutorType) != nil {
-			current, err := currentAPIAttempt(ctx, tx2, o.work.target.ID, o.work.attempt)
-			if err != nil {
-				return true, err
+		curStatus, current, err := inFlightAttemptStatus(ctx, tx2, o.work.target.ID, o.work.attempt)
+		if err != nil {
+			return true, err
+		}
+		started := o.err == nil && !o.res.Done && o.res.ExternalRef != ""
+		if started && (!current || curStatus == StatusUnconfirmed) {
+			lateCancels = append(lateCancels, lateCancel{exec: o.work.exec, req: CancelRequest{
+				EnvID: o.work.envID, RunID: runID, StepID: o.work.step.ID, TargetID: o.work.target.ID,
+				TargetKey: o.work.target.TargetKey, Actor: o.work.actor, ExternalRef: o.res.ExternalRef,
+				Receipt: o.res.Receipt, Reason: "执行已取消",
+			}})
+		}
+		if !current {
+			if started {
+				if _, err := tx2.ExecContext(ctx, `UPDATE exec_attempts SET external_ref=$3, message=$4 WHERE target_id=$1 AND attempt_no=$2`,
+					o.work.target.ID, o.work.attempt, o.res.ExternalRef, "下发完成时目标已取消，已通知节点停止"); err != nil {
+					return true, err
+				}
+				_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, "target.dispatched_after_cancel", StatusCancelled, "下发完成时目标已取消，已通知节点停止", map[string]any{"externalRef": o.res.ExternalRef})
 			}
-			if !current {
-				continue
-			}
+			continue
 		}
 		if o.err != nil {
 			// Check if executor returned a permanent/domain failure vs internal error.
@@ -1081,14 +1103,12 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 	}
 
 	for _, o := range qOutcomes {
-		if hoststep.Fields(o.work.step.ExecutorType) != nil {
-			var current bool
-			if err := tx2.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM exec_targets WHERE id=$1 AND attempt_count=$2 AND external_ref=$3 AND status IN ('running','unconfirmed'))`, o.work.target.ID, o.work.target.AttemptCount, o.work.target.ExternalRef).Scan(&current); err != nil {
-				return true, err
-			}
-			if !current {
-				continue
-			}
+		var current bool
+		if err := tx2.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM exec_targets WHERE id=$1 AND attempt_count=$2 AND external_ref=$3 AND status IN ('running','unconfirmed'))`, o.work.target.ID, o.work.target.AttemptCount, o.work.target.ExternalRef).Scan(&current); err != nil {
+			return true, err
+		}
+		if !current {
+			continue
 		}
 		if o.err != nil {
 			internalErr = o.err
@@ -1159,6 +1179,10 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 	}
 	if err := tx2.Commit(); err != nil {
 		return true, err
+	}
+	// Sent outside the DB lock, like CancelRun does.
+	for _, lc := range lateCancels {
+		_ = lc.exec.Cancel(ctx, lc.req)
 	}
 	s.Metrics.runsAdvanced.Add(1)
 	return true, nil

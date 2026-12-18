@@ -76,7 +76,11 @@ func (s *Service) CancelRun(ctx context.Context, envID, runID string, in Resolut
 			}
 			// B20 #1: Dispatched in-flight targets (external_ref != "") transition to unconfirmed
 			// ("已请求停止，等待节点确认") until external cancellation/receipt is confirmed.
-			if (tgt.Status == StatusRunning || tgt.Status == StatusUnconfirmed) && tgt.ExternalRef != "" {
+			// P-04: a target whose dispatch is still running here has no external_ref yet. It is in
+			// flight too: keep its lock and let the dispatch outcome send the Cancel.
+			_, dispatching := s.inflightDispatches.Load(tgt.ID)
+			dispatching = dispatching && tgt.Status == StatusRunning
+			if dispatching || ((tgt.Status == StatusRunning || tgt.Status == StatusUnconfirmed) && tgt.ExternalRef != "") {
 				inFlightTargetIDs = append(inFlightTargetIDs, tgt.ID)
 				inFlightStepIDs[st.ID] = true
 				svc := tgt.ServiceName
@@ -86,7 +90,7 @@ func (s *Service) CancelRun(ctx context.Context, envID, runID string, in Resolut
 				if svc != "" {
 					inFlightLockKeys[svc+"\x00"+tgt.TargetKey] = true
 				}
-				if ok {
+				if ok && tgt.ExternalRef != "" {
 					toCancel = append(toCancel, cancelTarget{exec: exec, step: st, target: tgt})
 				}
 				continue
