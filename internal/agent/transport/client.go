@@ -30,6 +30,9 @@ type Options struct {
 	StackStatusFile   string
 	PeerChecksFile    string
 	PollInterval      time.Duration
+	// HeartbeatInterval is how long the node may go without polling before it sends a
+	// heartbeat (default 30 seconds).
+	HeartbeatInterval time.Duration
 	InventoryInterval time.Duration
 	ReportInventory   *bool
 	AllowInsecureHTTP bool
@@ -138,7 +141,7 @@ func (c *Client) RequestHeaders(ctx context.Context, method, path, lease string,
 			r.ContentLength = part.Size()
 		}
 	}
-	if path == "/agent/v1/claim" {
+	if path == "/agent/v1/claim" || path == agentproto.HeartbeatPath {
 		r.Header.Set("X-HiOPS-Software-Install", "1")
 	}
 	res, err := c.HTTP.Do(r)
@@ -150,6 +153,22 @@ func (c *Client) RequestHeaders(ctx context.Context, method, path, lease string,
 		return nil, &ResponseError{Code: res.StatusCode}
 	}
 	return res, nil
+}
+
+// Heartbeat tells the server the node is online. A server without the heartbeat route
+// answers 404, which is not an error: the node is then seen only when it polls.
+func (c *Client) Heartbeat(ctx context.Context) error {
+	call, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	res, err := c.Request(call, http.MethodPost, agentproto.HeartbeatPath, "", nil)
+	if err != nil {
+		var result *ResponseError
+		if errors.As(err, &result) && result.Code == http.StatusNotFound {
+			return nil
+		}
+		return err
+	}
+	return res.Body.Close()
 }
 
 func (c *Client) Claim(ctx context.Context) (*Work, error) {

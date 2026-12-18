@@ -236,6 +236,7 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/releases/{release}/retry", Permission: perm.PermReleaseExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "重试软件发布失败或已取消节点", Request: ReleaseActionConfirmRequest{}}, s.retryRelease)
 	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/releases/{release}/rollback", Permission: perm.PermReleaseRollback, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "回滚软件发布到上一安装版本", Request: ReleaseActionConfirmRequest{}}, s.rollbackRelease)
 	httpx.HandleAgentRoute(mux, s.LegacyAgentPrefix, "POST", "/agent/v1/claim", s.claimReleaseTask)
+	httpx.HandleAgentRoute(mux, s.LegacyAgentPrefix, "POST", agentproto.HeartbeatPath, s.heartbeatReleaseAgent)
 	httpx.HandleAgentRoute(mux, s.LegacyAgentPrefix, "POST", "/agent/v1/inventory", s.RecordAgentInventory)
 	httpx.HandleAgentRoute(mux, s.LegacyAgentPrefix, "GET", "/agent/v1/tasks/{task}/artifact", s.downloadReleaseArtifact)
 	httpx.HandleAgentRoute(mux, s.LegacyAgentPrefix, "POST", "/agent/v1/tasks/{task}/report", s.reportReleaseTask)
