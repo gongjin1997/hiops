@@ -18,7 +18,7 @@ test -s "$HIOPS_ARTIFACT_DIR/$file"
 start=$(awk '{ print $22 }' /proc/$$/stat)
 rate=$(printenv ORDER_RATE_LIMIT || true)
 printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$HIOPS_HOST" "$HIOPS_SERVICE" "$HIOPS_VERSION" "$HIOPS_ACTION" "$$" "$start" "$rate" >> "$state/attempts.tsv"
-if [ -e "$state/stop" ] && [ "$HIOPS_SERVICE" = cfg-core ]; then
+if { [ -e "$state/stop" ] || [ -e "$state/disconnect" ]; } && [ "$HIOPS_SERVICE" = cfg-core ]; then
   exec sleep 120
 fi
 if [ -e "$state/retry" ] && [ "$HIOPS_SERVICE" = report-worker ]; then

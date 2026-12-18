@@ -5,11 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -324,5 +329,359 @@ func TestB20CancelRealAgentStopRaceAndOfflinePostgres(t *testing.T) {
 		if st.ExecutorType == "script" && st.Targets[0].Status != execution.StatusUnconfirmed {
 			t.Fatalf("Case 3: script target must stay unconfirmed when Agent is offline, got %q", st.Targets[0].Status)
 		}
+	}
+}
+
+type disconnectTCPProxy struct {
+	ln       net.Listener
+	upstream string
+	mu       sync.Mutex
+	cut      bool
+	closed   bool
+	conns    map[net.Conn]struct{}
+	seen     atomic.Int64
+}
+
+func newDisconnectTCPProxy(t *testing.T, upstream string) *disconnectTCPProxy {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen disconnect proxy: %v", err)
+	}
+	p := &disconnectTCPProxy{
+		ln:       ln,
+		upstream: upstream,
+		conns:    map[net.Conn]struct{}{},
+	}
+	go p.serve()
+	t.Cleanup(func() { p.Close() })
+	return p
+}
+
+func (p *disconnectTCPProxy) URL() string { return "http://" + p.ln.Addr().String() }
+
+func (p *disconnectTCPProxy) Seen() int64 { return p.seen.Load() }
+
+func (p *disconnectTCPProxy) SetCut(cut bool) {
+	p.mu.Lock()
+	p.cut = cut
+	var active []net.Conn
+	if cut {
+		for c := range p.conns {
+			active = append(active, c)
+		}
+		p.conns = map[net.Conn]struct{}{}
+	}
+	p.mu.Unlock()
+	for _, c := range active {
+		_ = c.Close()
+	}
+}
+
+func (p *disconnectTCPProxy) Close() {
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return
+	}
+	p.closed = true
+	p.cut = true
+	var active []net.Conn
+	for c := range p.conns {
+		active = append(active, c)
+	}
+	p.conns = map[net.Conn]struct{}{}
+	p.mu.Unlock()
+	_ = p.ln.Close()
+	for _, c := range active {
+		_ = c.Close()
+	}
+}
+
+func (p *disconnectTCPProxy) track(c net.Conn) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.cut || p.closed {
+		return false
+	}
+	p.conns[c] = struct{}{}
+	return true
+}
+
+func (p *disconnectTCPProxy) untrack(c net.Conn) {
+	p.mu.Lock()
+	delete(p.conns, c)
+	p.mu.Unlock()
+}
+
+func (p *disconnectTCPProxy) serve() {
+	for {
+		client, err := p.ln.Accept()
+		if err != nil {
+			return
+		}
+		if !p.track(client) {
+			_ = client.Close()
+			continue
+		}
+		go func(c net.Conn) {
+			defer func() {
+				p.untrack(c)
+				_ = c.Close()
+			}()
+			up, err := net.DialTimeout("tcp", p.upstream, 3*time.Second)
+			if err != nil {
+				return
+			}
+			if !p.track(up) {
+				_ = up.Close()
+				return
+			}
+			defer func() {
+				p.untrack(up)
+				_ = up.Close()
+			}()
+			p.seen.Add(1)
+			done := make(chan struct{}, 2)
+			go func() { _, _ = io.Copy(up, c); done <- struct{}{} }()
+			go func() { _, _ = io.Copy(c, up); done <- struct{}{} }()
+			<-done
+		}(client)
+	}
+}
+
+// TestB22RealAgentNetworkDisconnectReconcileAndSameRunRecoverPostgres verifies real-Agent
+// socket-level network partition and recovery on a delivery project (P5-22 B19/B20/B22):
+//  1. Live script running on real hiops-agent loses TCP connectivity before /actions/stop;
+//  2. Staying partitioned past the 5s cancel heartbeat keeps the process alive and target unconfirmed;
+//  3. /actions/retry returns 409 and offline /actions/reconcile keeps the item unconfirmed
+//     (never falsely succeeded);
+//  4. Restoring TCP lets the live hiops-agent receive cancel, terminate the OS process, and post its receipt;
+//  5. Reconcile converges unconfirmed -> cancelled with zero false inventory, then /actions/retry reuses
+//     the exact original executionRunId and completes all services into live inventory.
+func TestB22RealAgentNetworkDisconnectReconcileAndSameRunRecoverPostgres(t *testing.T) {
+	ctx := context.Background()
+	h := sampleproduct.NewClusterHarness(t, 1)
+	ma := h.Agents[0]
+	nodeName := ma.Name
+	execSvc := h.Server.ExecutionService()
+
+	proxy := newDisconnectTCPProxy(t, h.HTTP.Listener.Addr().String())
+	h.StopAgent(ma)
+	proxyCmd := exec.Command(h.AgentBinary,
+		"-server", proxy.URL(),
+		"-node", ma.NodeID,
+		"-token-file", ma.TokenFile,
+		"-root", ma.RootDir,
+		"-exchange-root", ma.ExchangeDir,
+		"-exchange-prefix", "/opt/hiops/files",
+		"-allow-http",
+		"-poll", "100ms",
+	)
+	if err := proxyCmd.Start(); err != nil {
+		t.Fatalf("start proxied hiops-agent: %v", err)
+	}
+	t.Cleanup(func() {
+		if proxyCmd.Process != nil {
+			_ = proxyCmd.Process.Signal(syscall.SIGTERM)
+			done := make(chan struct{})
+			go func() { _ = proxyCmd.Wait(); close(done) }()
+			select {
+			case <-done:
+			case <-time.After(3 * time.Second):
+				_ = proxyCmd.Process.Kill()
+				<-done
+			}
+		}
+	})
+	deadlineConn := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadlineConn) && proxy.Seen() == 0 {
+		time.Sleep(100 * time.Millisecond)
+	}
+	if proxy.Seen() == 0 {
+		t.Fatal("proxied hiops-agent did not connect through TCP proxy")
+	}
+	h.WaitAgentsOnline(15 * time.Second)
+
+	tmpDir := t.TempDir()
+	pidFile := filepath.Join(tmpDir, "b22.pid")
+	okFlag := filepath.Join(tmpDir, "b22.ok")
+	countFile := filepath.Join(tmpDir, "b22.count")
+	art := "b22-art\n"
+	scriptA := fmt.Sprintf("#!/bin/sh\nset -eu\necho run >> %q\nif [ -f %q ]; then\n  echo \"b22-a-ok\"\n  exit 0\nfi\nsleep 120 &\nCHILD=$!\necho \"$CHILD\" > %q\nwait \"$CHILD\"\n", countFile, okFlag, pidFile)
+	scriptB := "#!/bin/sh\nset -eu\necho \"b22-b-ok\"\n"
+
+	rel := writeManifestFixture(t, h.KitRoot, "b22/disconnect-1.0.0", map[string]any{
+		"formatVersion": 2,
+		"product":       "b22-net",
+		"name":          "B22 断网核对与恢复测试",
+		"version":       "1.0.0",
+		"artifactory": []map[string]any{
+			{"id": "a1", "type": "package", "name": "a.conf", "service_name": "net-a", "version": "1.0.0", "path": "/a.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
+			{"id": "a2", "type": "package", "name": "b.conf", "service_name": "net-b", "version": "1.0.0", "path": "/b.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
+		},
+		"services": []map[string]any{
+			{"name": "net-a", "app": "b22-net", "tier": "M1", "deployMode": "release", "artifactRefs": []string{"a1"}, "defaultReplicas": 1, "deployTimeoutSeconds": 180},
+			{"name": "net-b", "app": "b22-net", "tier": "M2", "deployMode": "release", "dependsOn": []string{"net-a"}, "artifactRefs": []string{"a2"}, "defaultReplicas": 1, "deployTimeoutSeconds": 180},
+		},
+		"scripts": []map[string]any{
+			{"name": "b22-a-inst", "service": "net-a", "action": "install", "type": "shell", "path": "/a.sh", "sha256": sha256Hex(scriptA)},
+			{"name": "b22-b-inst", "service": "net-b", "action": "install", "type": "shell", "path": "/b.sh", "sha256": sha256Hex(scriptB)},
+		},
+	}, map[string]string{"/a.conf": art, "/b.conf": art, "/a.sh": scriptA, "/b.sh": scriptB})
+
+	var ver version.ProductVersion
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &ver)
+	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
+		"product":   "b22-net",
+		"versionId": ver.ID,
+		"bindings": []map[string]any{
+			{"serviceName": "net-a", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1},
+			{"serviceName": "net-b", "targetEnvironment": "staging", "hosts": []string{nodeName}, "replicas": 1},
+		},
+	}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": ver.ID}, http.StatusCreated, nil)
+
+	var proj workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
+		"name": "B22 断网核对恢复工程", "product": "b22-net", "scenario": workflow.ScenarioDeploy, "targetVersionId": ver.ID,
+	}, http.StatusCreated, &proj)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+
+	var started workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &started)
+	origRunID := started.ExecutionRunID
+
+	go func() {
+		for range 60 {
+			_, _ = execSvc.AdvanceWithBurst(ctx, h.EnvID)
+			if _, err := os.Stat(pidFile); err == nil {
+				return
+			}
+			time.Sleep(150 * time.Millisecond)
+		}
+	}()
+	sleepPID := waitFileInt(t, pidFile, 15*time.Second)
+	t.Cleanup(func() { _ = syscall.Kill(sleepPID, syscall.SIGKILL) })
+	if !processAlive(sleepPID) {
+		t.Fatalf("expected net-a child PID %d alive before TCP cut", sleepPID)
+	}
+
+	// 1. Sever TCP network while script is in-flight, then request stop.
+	proxy.SetCut(true)
+	var stopped workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/stop", map[string]any{
+		"reason": "断网状态下请求停止",
+	}, http.StatusOK, &stopped)
+
+	findItem := func(items []workflow.PlanItem, svc string) workflow.PlanItem {
+		for _, it := range items {
+			if it.ServiceName == svc {
+				return it
+			}
+		}
+		t.Fatalf("service %q not found in plan items", svc)
+		return workflow.PlanItem{}
+	}
+	itemA := findItem(stopped.PlanItems, "net-a")
+	if itemA.ExecutionStatus != execution.StatusUnconfirmed {
+		t.Fatalf("expected net-a unconfirmed after stop during partition, got %q", itemA.ExecutionStatus)
+	}
+
+	// 2. Stay partitioned past 5s Agent cancel heartbeat: process stays alive & target stays unconfirmed.
+	time.Sleep(6200 * time.Millisecond)
+	_, _ = execSvc.AdvanceWithBurst(ctx, h.EnvID)
+	if !processAlive(sleepPID) {
+		t.Fatalf("expected net-a child PID %d still alive while partitioned", sleepPID)
+	}
+	var stillOffline workflow.Project
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID, nil, http.StatusOK, &stillOffline)
+	if findItem(stillOffline.PlanItems, "net-a").ExecutionStatus != execution.StatusUnconfirmed || stillOffline.Summary.UnconfirmedItems != 1 {
+		t.Fatalf("expected net-a to stay unconfirmed during partition, got %+v", stillOffline.Summary)
+	}
+
+	// 3. Guards during partition: retry -> 409; offline reconcile -> HTTP 200 and MUST stay unconfirmed (B22).
+	r409 := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/retry", map[string]any{}, nil)
+	r409Body, _ := io.ReadAll(r409.Body)
+	_ = r409.Body.Close()
+	if r409.StatusCode != http.StatusConflict || !strings.Contains(string(r409Body), "net-a") {
+		t.Fatalf("expected 409 listing unconfirmed net-a on retry, got %d: %s", r409.StatusCode, string(r409Body))
+	}
+	var offlineRec workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/reconcile", map[string]any{
+		"planItemId": itemA.ID,
+		"reason":     "断网期间尝试核对",
+	}, http.StatusOK, &offlineRec)
+	if findItem(offlineRec.PlanItems, "net-a").ExecutionStatus != execution.StatusUnconfirmed || offlineRec.Summary.UnconfirmedItems != 1 {
+		t.Fatalf("offline reconcile must keep net-a unconfirmed, got status=%q summary=%+v",
+			findItem(offlineRec.PlanItems, "net-a").ExecutionStatus, offlineRec.Summary)
+	}
+
+	// 4. Restore TCP network -> live hiops-agent kills sleep child & posts cancel receipt -> reconcile/sync converges to cancelled.
+	proxy.SetCut(false)
+	restoreDeadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(restoreDeadline) {
+		_, _ = execSvc.AdvanceWithBurst(ctx, h.EnvID)
+		if !processAlive(sleepPID) {
+			var cur workflow.Project
+			h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID, nil, http.StatusOK, &cur)
+			if findItem(cur.PlanItems, "net-a").ExecutionStatus == execution.StatusCancelled && cur.Summary.UnconfirmedItems == 0 {
+				break
+			}
+			h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/reconcile", map[string]any{
+				"planItemId": itemA.ID,
+				"reason":     "复网后核对取消回执",
+			}, http.StatusOK, &cur)
+			if findItem(cur.PlanItems, "net-a").ExecutionStatus == execution.StatusCancelled && cur.Summary.UnconfirmedItems == 0 {
+				break
+			}
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	if processAlive(sleepPID) {
+		t.Fatalf("expected net-a child PID %d terminated within 15s after network restore", sleepPID)
+	}
+	var afterReconcile workflow.Project
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID, nil, http.StatusOK, &afterReconcile)
+	if findItem(afterReconcile.PlanItems, "net-a").ExecutionStatus != execution.StatusCancelled || afterReconcile.Summary.UnconfirmedItems != 0 {
+		t.Fatalf("expected net-a cancelled and 0 unconfirmed after network restore, got status=%q summary=%+v",
+			findItem(afterReconcile.PlanItems, "net-a").ExecutionStatus, afterReconcile.Summary)
+	}
+	var invBeforeRetry struct {
+		Items []site.LiveInventoryEntry `json:"items"`
+	}
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/site/inventory?product=b22-net", nil, http.StatusOK, &invBeforeRetry)
+	if len(invBeforeRetry.Items) != 0 {
+		t.Fatalf("expected 0 inventory before retry, got %+v", invBeforeRetry.Items)
+	}
+
+	// 5. Clear fault & retry -> MUST reuse exact original ExecutionRunID and complete all services.
+	if err := os.WriteFile(okFlag, []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var retried workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/retry", map[string]any{}, http.StatusAccepted, &retried)
+	if retried.ExecutionRunID != origRunID {
+		t.Fatalf("expected retry to reuse original executionRunId %q, got %q", origRunID, retried.ExecutionRunID)
+	}
+	settled := waitProjectSettled(t, h, proj.ID, 30*time.Second)
+	if settled.Status != workflow.StatusPendingAcceptance || settled.ExecutionRunID != origRunID {
+		raw, _ := json.Marshal(settled.PlanItems)
+		t.Fatalf("expected pending_acceptance on reused run %q, got status=%q run=%q items=%s",
+			origRunID, settled.Status, settled.ExecutionRunID, string(raw))
+	}
+	if len(findItem(settled.PlanItems, "net-a").Attempts) < 2 {
+		t.Fatalf("expected >=2 attempts recorded for net-a, got %+v", findItem(settled.PlanItems, "net-a").Attempts)
+	}
+	var invAfter struct {
+		Items []site.LiveInventoryEntry `json:"items"`
+	}
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/site/inventory?product=b22-net", nil, http.StatusOK, &invAfter)
+	if len(invAfter.Items) != 2 {
+		t.Fatalf("expected 2 live inventory items (net-a, net-b) after recovery retry, got %+v", invAfter.Items)
+	}
+	rawCount, _ := os.ReadFile(countFile)
+	if runs := len(strings.Split(strings.TrimSpace(string(rawCount)), "\n")); runs != 2 {
+		t.Fatalf("expected exactly 2 executions of net-a (1 partitioned + 1 recovered retry), got %d", runs)
 	}
 }

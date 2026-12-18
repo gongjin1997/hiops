@@ -6,12 +6,17 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -19,6 +24,124 @@ import (
 	"hiops/internal/testkit/sampleproduct"
 	"hiops/internal/web"
 )
+
+// tcpFaultProxy forwards raw TCP traffic between one real hiops-agent process
+// and the platform HTTP listener, allowing real socket-level disconnect/restore.
+type tcpFaultProxy struct {
+	ln       net.Listener
+	upstream string
+	mu       sync.Mutex
+	cut      bool
+	closed   bool
+	conns    map[net.Conn]struct{}
+	seen     atomic.Int64
+}
+
+func newTCPFaultProxy(t *testing.T, upstream string) *tcpFaultProxy {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	must38(t, err)
+	p := &tcpFaultProxy{
+		ln:       ln,
+		upstream: upstream,
+		conns:    map[net.Conn]struct{}{},
+	}
+	go p.serve()
+	t.Cleanup(func() { p.Close() })
+	return p
+}
+
+func (p *tcpFaultProxy) URL() string { return "http://" + p.ln.Addr().String() }
+
+func (p *tcpFaultProxy) Seen() int64 { return p.seen.Load() }
+
+func (p *tcpFaultProxy) SetCut(cut bool) {
+	p.mu.Lock()
+	p.cut = cut
+	var active []net.Conn
+	if cut {
+		for c := range p.conns {
+			active = append(active, c)
+		}
+		p.conns = map[net.Conn]struct{}{}
+	}
+	p.mu.Unlock()
+	for _, c := range active {
+		_ = c.Close()
+	}
+}
+
+func (p *tcpFaultProxy) Close() {
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return
+	}
+	p.closed = true
+	p.cut = true
+	var active []net.Conn
+	for c := range p.conns {
+		active = append(active, c)
+	}
+	p.conns = map[net.Conn]struct{}{}
+	p.mu.Unlock()
+	_ = p.ln.Close()
+	for _, c := range active {
+		_ = c.Close()
+	}
+}
+
+func (p *tcpFaultProxy) track(c net.Conn) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.cut || p.closed {
+		return false
+	}
+	p.conns[c] = struct{}{}
+	return true
+}
+
+func (p *tcpFaultProxy) untrack(c net.Conn) {
+	p.mu.Lock()
+	delete(p.conns, c)
+	p.mu.Unlock()
+}
+
+func (p *tcpFaultProxy) serve() {
+	for {
+		client, err := p.ln.Accept()
+		if err != nil {
+			return
+		}
+		if !p.track(client) {
+			_ = client.Close()
+			continue
+		}
+		go func(c net.Conn) {
+			defer func() {
+				p.untrack(c)
+				_ = c.Close()
+			}()
+			up, err := net.DialTimeout("tcp", p.upstream, 3*time.Second)
+			if err != nil {
+				return
+			}
+			if !p.track(up) {
+				_ = up.Close()
+				return
+			}
+			defer func() {
+				p.untrack(up)
+				_ = up.Close()
+			}()
+			p.seen.Add(1)
+			done := make(chan struct{}, 2)
+			go func() { _, _ = io.Copy(up, c); done <- struct{}{} }()
+			go func() { _, _ = io.Copy(c, up); done <- struct{}{} }()
+			<-done
+		}(client)
+	}
+}
 
 func must38(t *testing.T, err error) {
 	t.Helper()
@@ -103,7 +226,7 @@ func snapshot38(h *sampleproduct.ClusterHarness, schema, id string) (json.RawMes
     (SELECT service_name "serviceName",target_key "targetKey",version,version_id "versionId",previous_version "previousVersion",previous_version_id "previousVersionId",artifact_digest "artifactDigest",last_execution_id "lastExecutionId",param_snapshot_digest "paramSnapshotDigest" FROM delivery_live_inventory WHERE env_id=$1) x),'[]'),
   'project',(SELECT json_build_object('id',id,'status',status,'executionRunId',execution_run_id,'verifyRunId',verify_run_id,'planDigest',plan_digest) FROM delivery_v2_projects WHERE env_id=$1 AND id=$2),
   'items',coalesce((SELECT json_agg(json_build_object('id',id,'status',execution_status,'count',attempt_count,'lastError',last_error,'run',execution_id,'step',execution_step_id)) FROM delivery_v2_plan_items WHERE env_id=$1 AND project_id=$2),'[]'),
-  'events',coalesce((SELECT json_agg(json_build_object('type',event_type,'status',status,'at',created_at) ORDER BY seq) FROM delivery_v2_events WHERE env_id=$1 AND project_id=$2 AND event_type IN ('verify.started','verify.completed','item.removed_confirmed','project.stopped','execution.retried','project.accepted')),'[]'),
+  'events',coalesce((SELECT json_agg(json_build_object('type',event_type,'status',status,'at',created_at) ORDER BY seq) FROM delivery_v2_events WHERE env_id=$1 AND project_id=$2 AND event_type IN ('verify.started','verify.completed','item.removed_confirmed','item.reconciled','project.stopped','execution.retried','project.accepted')),'[]'),
   'removed',(SELECT count(*) FROM delivery_live_inventory_events WHERE env_id=$1 AND source_kind='delivery_remove' AND target_key='sample-node-4'),
   'runs',coalesce((SELECT json_agg(json_build_object('id',id,'status',status,'kind',kind) ORDER BY created_at) FROM exec_runs WHERE env_id=$1 AND source_ref=$2),'[]'),
   'targets',coalesce((SELECT json_agg(json_build_object('run',r.id,'step',s.id,'type',s.executor_type,'service',s.input_json->>'serviceName','host',t.target_key,'batch',t.batch_index,'status',t.status,'start',t.started_at,'finish',t.finished_at,'rate250',position('rate_limit=250' in t.output_json::text)>0,'attempts',(SELECT json_agg(a.status ORDER BY a.attempt_no) FROM exec_attempts a WHERE a.target_id=t.id)) ORDER BY s.position,t.ordinal)
@@ -135,6 +258,44 @@ func TestQAPageLive(t *testing.T) {
 	}
 	h := sampleproduct.NewClusterHarness(t, 4)
 	h.AllowLocalOutbound()
+	var proxy *tcpFaultProxy
+	if mode == "disconnect" {
+		proxy = newTCPFaultProxy(t, h.HTTP.Listener.Addr().String())
+		ma := h.Agents[0]
+		h.StopAgent(ma)
+		proxyCmd := exec.Command(h.AgentBinary,
+			"-server", proxy.URL(),
+			"-node", ma.NodeID,
+			"-token-file", ma.TokenFile,
+			"-root", ma.RootDir,
+			"-exchange-root", ma.ExchangeDir,
+			"-exchange-prefix", "/opt/hiops/files",
+			"-allow-http",
+			"-poll", "100ms",
+		)
+		must38(t, proxyCmd.Start())
+		t.Cleanup(func() {
+			if proxyCmd.Process != nil {
+				_ = proxyCmd.Process.Signal(syscall.SIGTERM)
+				done := make(chan struct{})
+				go func() { _ = proxyCmd.Wait(); close(done) }()
+				select {
+				case <-done:
+				case <-time.After(3 * time.Second):
+					_ = proxyCmd.Process.Kill()
+					<-done
+				}
+			}
+		})
+		deadline := time.Now().Add(15 * time.Second)
+		for time.Now().Before(deadline) && proxy.Seen() == 0 {
+			time.Sleep(100 * time.Millisecond)
+		}
+		if proxy.Seen() == 0 {
+			t.Fatal("proxied sample-node-1 agent did not connect through tcpFaultProxy")
+		}
+		h.WaitAgentsOnline(20 * time.Second)
+	}
 	kits := map[string]any{}
 	agents := agentProcesses(t, h)
 	ids := map[string]string{}
@@ -176,7 +337,7 @@ func TestQAPageLive(t *testing.T) {
 	state := filepath.Join(stage, "qa38")
 	must38(t, os.MkdirAll(filepath.Join(state, "active"), 0700))
 	must38(t, os.WriteFile(filepath.Join(state, "fixture"), nil, 0600))
-	if mode == "stop" || mode == "retry" {
+	if mode == "stop" || mode == "retry" || mode == "disconnect" {
 		must38(t, os.WriteFile(filepath.Join(state, mode), nil, 0600))
 	} else if mode != "seven" {
 		t.Fatal("unknown mode")
@@ -203,10 +364,24 @@ func TestQAPageLive(t *testing.T) {
 	send(map[string]any{"url": w.URL, "env": h.EnvID, "login": h.AdminPass, "ids": ids, "kits": kits, "stage": stage, "agents": agents, "exe": h.AgentBinary, "agentSha": digest38(read38(t, h.AgentBinary)), "redact": pass})
 	sc := bufio.NewScanner(rd)
 	for sc.Scan() {
-		var req struct{ Project string }
+		var req struct {
+			Project string
+			Action  string
+		}
 		if e = json.Unmarshal(sc.Bytes(), &req); e != nil {
 			t.Error("invalid evidence request")
 			break
+		}
+		if req.Action == "cut" || req.Action == "restore" {
+			if proxy == nil {
+				t.Error("network control requested outside disconnect mode")
+				send(nil)
+				continue
+			}
+			cut := req.Action == "cut"
+			proxy.SetCut(cut)
+			send(map[string]any{"cut": cut})
+			continue
 		}
 		data, err := snapshot38(h, schema, req.Project)
 		if err != nil {

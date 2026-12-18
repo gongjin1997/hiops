@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 
 BASE = '631460ee3b68bff298b4c3b7ef5c84a8ef993948'
 CODE = Path(__file__).resolve().parent
-CASES = ('seven', 'stop', 'retry')
+CASES = ('seven', 'stop', 'retry', 'disconnect')
 OS_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir)
 DOCKER = ['docker', '-H', 'unix:///var/run/docker.sock']
 
@@ -59,7 +59,8 @@ def runtime(src, temp):
     tmp.mkdir()
     env = dict(PATH=os.environ['PATH'], LANG='C.UTF-8', HOME=str(OS_HOME),
                TMPDIR=str(tmp), GOENV='off', GOWORK='off', GOFLAGS='-mod=readonly -buildvcs=false',
-               GOTELEMETRY='off', GOPROXY='off', GOMAXPROCS='5', GOCACHE=str(temp/'cache'))
+               GOTELEMETRY='off', GOPROXY='off', GOMAXPROCS=os.environ.get('GOMAXPROCS', '3'),
+               GOCACHE=str(Path(os.environ['GOCACHE']).resolve()) if os.environ.get('GOCACHE') else str(temp/'cache'))
     if 'GOMODCACHE' in os.environ:
         env['GOMODCACHE'] = str(Path(os.environ['GOMODCACHE']).resolve())
     info = json.loads(command('go', 'env', '-json', 'GOROOT', 'GOMODCACHE', cwd=src, env=env))
@@ -127,9 +128,9 @@ def cleanup_children():
 
 def database(key, password, image):
     cid = command(*DOCKER, 'run', '--rm', '--pull=never', '-d', '--name', key,
-                  '-p', '127.0.0.1::5432', '--tmpfs', '/var/lib/postgresql/data:rw,size=2g',
-                  '--shm-size', '256m', '-e', 'POSTGRES_USER=qa38', '-e', 'POSTGRES_DB=qa38',
-                  '-e', 'POSTGRES_PASSWORD', image, '-c', 'max_connections=180',
+                  '-p', '127.0.0.1::5432', '--tmpfs', '/var/lib/postgresql/data:rw,size=512m',
+                  '--shm-size', '128m', '-e', 'POSTGRES_USER=qa38', '-e', 'POSTGRES_DB=qa38',
+                  '-e', 'POSTGRES_PASSWORD', image, '-c', 'max_connections=120',
                   env=dict(os.environ, POSTGRES_PASSWORD=password))
     addr = command(*DOCKER, 'port', cid, '5432/tcp')
     require(re.fullmatch(r'127\.0\.0\.1:[0-9]+', addr) and int(addr.split(':')[1]) >= 20000,
@@ -204,7 +205,7 @@ def results(out, summary):
         lines.append('未运行组 ' + ', '.join(summary['notRun']))
     if 'error' in summary:
         lines.append('阻塞原因 ' + summary['error'])
-    lines.extend(['', *table, '', '脚本为一次性进程。验收沿用回滚与调测编号。异常组详见 stop/stop.json 和 retry/retry.json。', '',
+    lines.extend(['', *table, '', '脚本为一次性进程。验收沿用回滚与调测编号。异常组详见 stop/stop.json、retry/retry.json 和 disconnect/disconnect.json。', '',
                   'summary.json 记录实际版本、退出码与清理。每组 checks.json 为逐项结果，browser.log 为脱敏日志。'])
     (out/'report.md').write_text('\n'.join(lines)+'\n')
     put(out/'compare.json', stable)
@@ -331,7 +332,7 @@ def main():
         summary['notRun'] = [x for x in CASES if x not in summary['cases']]
         ok = ('error' not in summary and summary['tempClean'] and summary['childrenClean']
               and all(x['result']=='PASS' for x in summary['cases'].values())
-              and len(summary['cases']) == (3 if args.case == 'all' else 1))
+              and len(summary['cases']) == (len(CASES) if args.case == 'all' else 1))
         summary['exit'] = 0 if ok else 1
         summary['finished'] = stamp()
         try:
