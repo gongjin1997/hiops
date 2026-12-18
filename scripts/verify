@@ -195,7 +195,7 @@ body=gzip.compress(b"isolated software package backup verification",mtime=0)
 f=scope/(hashlib.sha512(body).hexdigest()+".tar.gz")
 f.write_bytes(body)
 f.chmod(0o400)
-upload_tmp=root/".upload-verify-transient.tmp"
+upload_tmp=scope/".upload-verify-transient.tmp"
 upload_tmp.write_bytes(b"transient upload fixture")
 upload_tmp.chmod(0o600)
 if browser==1:

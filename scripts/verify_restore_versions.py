@@ -107,7 +107,8 @@ def verify_source_transient_fixtures_present(
     product: str,
     version: str,
 ) -> None:
-    upload_tmp = src_sw / ".upload-verify-transient.tmp"
+    main_scope = src_sw / hashlib.sha256(b"main").hexdigest()
+    upload_tmp = main_scope / ".upload-verify-transient.tmp"
     if not upload_tmp.is_file() or upload_tmp.is_symlink():
         raise AssertionError(f"expected pre-backup upload temp fixture to exist on source: {upload_tmp}")
     if browser == 1:

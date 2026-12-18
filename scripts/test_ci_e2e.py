@@ -111,7 +111,7 @@ class CiE2EScriptTest(unittest.TestCase):
         src = (SCRIPTS_DIR / "verify").read_text(encoding="utf-8")
         idx_staging = src.index('staging_dir=versions_dir/".staging"/"verify-transient"')
         idx_lock = src.index('lock_file=versions_dir/".locks"/f"sample-erp@{ver}"')
-        idx_upload = src.index('upload_tmp=root/".upload-verify-transient.tmp"')
+        idx_upload = src.index('upload_tmp=scope/".upload-verify-transient.tmp"')
         idx_backup = src.index('"$root/scripts/backup" "$verify_dir/backup"')
         idx_check = src.index('python3 "$root/scripts/verify_restore_versions.py"')
         self.assertLess(idx_upload, idx_backup)
@@ -171,9 +171,9 @@ class VerifyRestoreVersionsTest(unittest.TestCase):
             art_path.write_bytes(art_bytes)
             art_path.chmod(0o400)
 
-        # Transient fixtures exist ONLY on source before backup.
+        # Transient fixtures exist ONLY on source before backup (matching host_software_packages.go:68 & import_lock.go).
         src_sw = src / "software-packages"
-        (src_sw / ".upload-verify-transient.tmp").write_bytes(b"tmp")
+        (src_sw / env_hash / ".upload-verify-transient.tmp").write_bytes(b"tmp")
         (src_sw / "versions" / ".locks").mkdir(parents=True, exist_ok=True)
         (src_sw / "versions" / ".locks" / f"{product}@{version}").write_bytes(b"")
         (src_sw / "versions" / ".staging" / "verify-transient").mkdir(parents=True, exist_ok=True)
@@ -367,6 +367,7 @@ class VerifyRestoreVersionsTest(unittest.TestCase):
             ("versions/.locks", "dir"),
             ("versions/.staging/verify-transient/partial.bin", "file"),
             ("versions/.staging", "dir"),
+            (f"{hashlib.sha256(b'main').hexdigest()}/.upload-leaked.tmp", "file"),
             (".upload-leaked.tmp", "file"),
             ("versions/sample-erp/2.4.6.8/escape-link", "symlink"),
         ):
@@ -385,8 +386,9 @@ class VerifyRestoreVersionsTest(unittest.TestCase):
                     vrv.verify_no_locks_or_staging(rest_sw)
 
     def test_negative_missing_source_transient_fixtures_rejected(self):
+        main_hash = hashlib.sha256(b"main").hexdigest()
         for drop_rel in (
-            ".upload-verify-transient.tmp",
+            f"{main_hash}/.upload-verify-transient.tmp",
             "versions/.locks/sample-erp@2.4.6.8",
             "versions/.staging/verify-transient/partial.bin",
         ):
