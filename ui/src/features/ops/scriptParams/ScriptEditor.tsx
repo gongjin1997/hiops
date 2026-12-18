@@ -123,7 +123,7 @@ export function ScriptEditor({ env, app, initial, latest, close }: Props) {
       <Rules rows={rows} change={next => { setRows(next); setError(""); }} tried={tried} busy={busy} />
       <Field label={S.content} required error={tried && !content.trim() ? msg.common.fieldRequired(S.content) : undefined}>
         <CodeEditor value={display} onChange={v => { if (!busy && v !== display) setContent(v); }}
-          language={scriptCodeLanguage(type)} readOnly={busy} ariaLabel={S.content} minHeight={320} />
+          language={scriptCodeLanguage(type)} readOnly={busy} ariaLabel={S.content} minHeight={320} placeholder={msg.common.scriptPlaceholder} />
       </Field>
     </Flex>
   </FormDrawer>;

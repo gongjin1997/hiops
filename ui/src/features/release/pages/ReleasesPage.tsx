@@ -29,6 +29,7 @@ import { NodePicker } from "../nodeSelection/Picker";
 import T from "../nodeSelection/text.json";
 import { useRecords } from "../records/read";
 import { ConfirmProvider, CopyText, DataTable, ForbiddenState, FormDrawer, Mono, NameLink, Notice, Panel, RowActions, SearchInput, Status, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
+import rs from "../release.module.css";
 
 const R = msg.release.releases;
 
@@ -382,6 +383,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
           }
           if ("artifactId" in changed) form.setFieldValue("nodeIds", []);
         }} scrollToFirstError={{ focus: true }}>
+          <div className={rs.formNotices}>
           {catalog.failed && <Notice type="error" action={<Button onClick={() => {
             setOutdated(false);
             form.setFieldsValue({ artifactId: undefined, configId: undefined, configVersionId: undefined, nodeIds: [] });
@@ -393,6 +395,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
           {catalog.busy && <Notice>{L.busy}</Notice>}
           {!catalog.busy && !catalog.failed && (!artifacts.data?.length || (pickedApplication && pickedTarget && (!catalog.visible.length || !nodes.data?.length))) &&
             <Notice type="warning">{L.missing}</Notice>}
+          </div>
           <Form.Item name="name" label={R.name} rules={[{ required: true, whitespace: true }]}>
             <Input />
           </Form.Item>

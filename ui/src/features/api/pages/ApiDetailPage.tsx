@@ -274,7 +274,7 @@ function MonitorTab({ env, rule }: { env: string; rule: GatewayRule }) {
             <StatTile label={D.monitor.successCount} value={formatNumber(data.successCount)} unit={D.monitor.unit} />
             <StatTile label={D.monitor.failureCount} value={formatNumber(data.failureCount)} unit={D.monitor.unit} />
             {data.avgElapsedMs == null
-              ? <StatTile label={D.monitor.avgElapsed} value={D.monitor.noElapsed} />
+              ? <StatTile label={D.monitor.avgElapsed} value={msg.common.empty} sub={D.monitor.noElapsed} />
               : <StatTile label={D.monitor.avgElapsed} value={formatNumber(Math.round(data.avgElapsedMs))} unit={D.monitor.ms}
                   sub={D.monitor.samples(formatNumber(data.elapsedCount))} />}
           </StatRow>

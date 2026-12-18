@@ -18,3 +18,7 @@
 .scheduleTime { font-variant-numeric: tabular-nums; }
 .scheduleForm { max-width: 45rem; }
 .scheduleSummary { margin-bottom: var(--hi-space-24); }
+
+/* 表单顶部的提示条：与第一个字段隔开 16；没有提示时不占位 */
+.formNotices { display: flex; flex-direction: column; gap: var(--hi-space-8); margin-bottom: var(--hi-space-16); }
+.formNotices:empty { display: none; }
