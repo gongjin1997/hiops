@@ -1,7 +1,7 @@
 // 调用记录（docs/design/页面设计.md 7.10，P1）：按时间倒序列出对外接口与试调请求，游标翻页（DESIGN.md 5.8）；敏感字段已脱敏。
 // 详情按地址里的编号读取（api/calls/{id}）：刷新、分享、从试调结果点过来都能打开同一条，只读抽屉查看响应摘要。
 import { useMemo } from "react";
-import { useLocation, useNavigate, useParams } from "react-router";
+import { useLocation, useParams } from "react-router";
 import { Button, Flex, Skeleton, Tag } from "antd";
 import { msg } from "@/i18n";
 import { useSiteTimezone } from "@/lib/auth";
@@ -11,20 +11,16 @@ import { useCursorPager, useListState, useWindowQuery } from "@/lib/list";
 import { labelOf } from "@/lib/status";
 import { isApiError } from "@/lib/request/errors";
 import { useGatewayCall, useGatewayCalls, useGatewayRules, type GatewayCall } from "../api";
-import { CopyText, DataTable, DescriptionList, EmptyState, ErrorState, FormDrawer, Mono, Notice, RowActions, SectionTitle, Status, Time, TIME_WIDTH, TimeRangeFilter, type Column } from "@/foundation";
+import { CopyText, DataTable, DescriptionList, EmptyState, ErrorState, FormDrawer, Mono, Notice, RowActions, SectionTitle, Status, Time, TIME_WIDTH, TimeRangeFilter, useCloseOverlay, useOpenOverlay, type Column } from "@/foundation";
 
 const A = msg.api;
 const C = A.calls;
 const PAGE_SIZE = 50;
 
-/** 从列表点开时记下来，关闭时退回列表那一条历史；直接打开的地址关闭时换成列表地址。 */
-interface OpenedFromList { fromList?: boolean }
-
 export function CallsPage() {
   const env = useRequiredEnvId();
   const zone = useSiteTimezone();
   const { id = "" } = useParams();
-  const navigate = useNavigate();
   const location = useLocation();
   const list = useListState({ filterKeys: ["ruleId", "outcome", "range", "from", "to"] });
   const { ruleId, outcome, range, from, to } = list.filters;
@@ -49,13 +45,11 @@ export function CallsPage() {
   );
   const ruleNameMap = useMemo(() => new Map(ruleOptions.map((o) => [o.value, o.label])), [ruleOptions]);
 
+  // 详情抽屉盖在列表上（DESIGN.md 5.14）：从列表点开的关闭时退回那一条历史，直接打开的地址关闭时换成列表地址
   const listPath = envHref(env, "api/calls");
-  const openCall = (row: GatewayCall) =>
-    navigate({ pathname: `${listPath}/${encodeURIComponent(row.id)}`, search: location.search }, { state: { fromList: true } satisfies OpenedFromList });
-  const close = () => {
-    if ((location.state as OpenedFromList | null)?.fromList) navigate(-1);
-    else navigate({ pathname: listPath, search: location.search }, { replace: true });
-  };
+  const open = useOpenOverlay();
+  const openCall = (row: GatewayCall) => open({ pathname: `${listPath}/${encodeURIComponent(row.id)}`, search: location.search });
+  const close = useCloseOverlay(listPath + location.search);
 
   const columns: Column<GatewayCall>[] = [
     { key: "time", title: C.cols.time, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },

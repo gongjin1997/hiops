@@ -812,6 +812,7 @@ flowchart LR
 | 提示条 | `Notice` | 5.12 |
 | 加载、空、错、无权限 | `PageLoading`、`PageState`、`BlockState`、`EmptyState`、`NoMatchState`、`ErrorState`、`ForbiddenState`、`RequirePerm`、`ObjectGone`、`NotFound` | 5.13 |
 | 确认、生产环境的执行确认 | `useConfirm`、`useExecConfirm` | 5.14、8.3 |
+| 有自己地址的对话框和抽屉（盖在来处的页面上） | `useOpenOverlay`、`useCloseOverlay`、`useOverlayBackground` | 5.14 |
 | 纯图标按钮 | `IconButton` | 5.1 |
 
 ![组件总览](docs/design/18-components.png)
@@ -1262,6 +1263,7 @@ flowchart LR
 | 遮罩 | 点遮罩：没有修改时关闭，有修改时先确认 |
 | 焦点 | 打开时落在第一个输入框；确认框落在“取消”。Tab 在对话框内循环；关闭后回到触发它的元素 |
 | Esc | 关闭；提交过程中不能关 |
+| 地址 | 要能分享或刷新后还原的对话框（配置项的新建和编辑）有自己的地址，见下面的“盖在页面上的地址” |
 
 不要：对话框上再叠对话框（危险确认除外）；在对话框里放文件浏览器、日志或分页表格。
 
@@ -1274,7 +1276,13 @@ flowchart LR
 | 体 | 内边距 24，内部滚动 |
 | 脚 | 靠右“取消、保存”。操作按钮**必须**在脚里，不放在表单中间 |
 | 层叠 | 抽屉里再打开选择器时，第二层从右侧盖在第一层上；最多两层 |
-| 地址 | 详情类抽屉写进地址（`?view=host:hd-prod-app-07`），可以分享，刷新后还原 |
+| 地址 | 详情类抽屉写进地址（`?view=host:hd-prod-app-07` 或 `api/calls/{id}`），可以分享，刷新后还原 |
+
+**盖在页面上的地址**（`useOpenOverlay`、`useCloseOverlay`、`useOverlayBackground`）：对话框或抽屉有自己的地址时，
+
+1. 从页面上打开（`useOpenOverlay`）的，盖层下面继续显示来处的页面：在列表上点“编辑”，下面还是列表，不换成详情。模块的路由表有来处时按来处匹配主路由，盖层另起一组路由。
+2. 关闭（`useCloseOverlay`）就后退，来处的筛选、页码和滚动不丢；浏览器的后退也能关闭。保存成功后同样回到来处。
+3. 直接打开地址（新标签、收藏、分享）的没有来处：盖层下面是这个地址默认的那一页（新建对应列表，编辑对应详情），关闭时把地址换成那一页，不后退出应用。
 
 **确认**（`useConfirm`，强度按 8.3 的危险级别选）
 

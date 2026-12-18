@@ -63,3 +63,5 @@ export { SideTree } from "./nav/SideTree";
 export type { TreeItem } from "./nav/SideTree";
 export { SectionNav } from "./nav/SectionNav";
 export type { SectionNavItem } from "./nav/SectionNav";
+// 盖在页面上的地址：有地址的对话框和抽屉
+export { useCloseOverlay, useOpenOverlay, useOverlayBackground } from "./nav/overlay";
