@@ -111,7 +111,11 @@ func (s *Service) handleMeProfile(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	st, _ := s.passwordStatus(r.Context(), actor.ID)
+	st, err := s.passwordStatus(r.Context(), s.DB, actor.ID)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"user":                actor,
 		"isPlatformAdmin":     isPA,

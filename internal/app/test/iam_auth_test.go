@@ -3589,3 +3589,311 @@ VALUES ('legacy-pending','legacy-pending','待激活历史账号','pending-activ
 		"username": "legacy-pending", "password": "LegacyPending-Pass!2026",
 	}, nil, 200, nil)
 }
+
+// TestP520Item2PasswordStatusReadFailureFailClosedPostgres verifies P5-20 #2 fail-closed protection
+// across auth_policy.passwordStatus, authz.AuthorizeMiddleware, identity.login / /session, and rbac_api.handleMeProfile
+// in an isolated PostgreSQL schema:
+//   - Necessary forced-change exemptions (/bootstrap, /me, /session, /me/password, /account/password, /logout, /account/revoke) work,
+//     while non-exempt routes (/environments/main/overview, /me/navigation, /me/permissions, /ui/header/*, /me/tokens, /me/mfa/setup, /me/sessions) return 403;
+//   - On any passwordStatus read error (iam_users.password_updated_at fault, iam_mfa fault, or iam_auth_settings fault),
+//     protected routes, /session, /me, and /login all fail closed (HTTP 500, sanitized, never fake healthy 200);
+//   - A failed login leaves ZERO Set-Cookie headers, ZERO rows in iam_sessions, and ZERO auth.login success audits;
+//   - Logout remains functional during read faults, and normal login + forced password change + post-change business access recover cleanly.
+func TestP520Item2PasswordStatusReadFailureFailClosedPostgres(t *testing.T) {
+	db := openTestDB(t)
+	s, err := New(context.Background(), db, Options{AdminPassword: "FailClosedAdmin-Pass!2026"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := s.Handler(nil)
+
+	adminCookie := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
+		"username": "admin", "password": "FailClosedAdmin-Pass!2026",
+	}, nil, 200, nil))
+
+	var created struct {
+		Account           struct{ ID string }
+		TemporaryPassword string
+	}
+	identityRequest(t, h, "POST", "/api/v1/accounts", map[string]any{
+		"username": "gate-user", "name": "首登保护用户",
+	}, adminCookie, 201, &created)
+	identityRequest(t, h, "PUT", "/api/v1/system/environments/main/members/"+created.Account.ID, map[string]any{
+		"level": "read",
+	}, adminCookie, 200, nil)
+
+	type sessionAuth struct {
+		sess *http.Cookie
+		csrf *http.Cookie
+	}
+	extractAuth := func(w *httptest.ResponseRecorder) sessionAuth {
+		t.Helper()
+		var out sessionAuth
+		for _, c := range w.Result().Cookies() {
+			if c.Name == sessionCookieName {
+				out.sess = c
+			}
+			if c.Name == httpx.CSRFCookieName {
+				out.csrf = c
+			}
+		}
+		if out.sess == nil || out.csrf == nil {
+			t.Fatalf("expected session + csrf cookies, got %+v", w.Result().Cookies())
+		}
+		return out
+	}
+	reqFrom := func(ip, method, path string, body any, auth *sessionAuth, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		var rdr *bytes.Reader
+		if body != nil {
+			raw, _ := json.Marshal(body)
+			rdr = bytes.NewReader(raw)
+		} else {
+			rdr = bytes.NewReader(nil)
+		}
+		req := httptest.NewRequest(method, "https://example.invalid"+path, rdr)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", "https://example.invalid")
+		req.RemoteAddr = ip + ":42000"
+		if auth != nil {
+			if auth.sess != nil {
+				req.AddCookie(auth.sess)
+			}
+			if auth.csrf != nil {
+				req.AddCookie(auth.csrf)
+				req.Header.Set("X-CSRF-Token", auth.csrf.Value)
+			}
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("%s %s got HTTP %d, want %d: %s", method, path, w.Code, want, w.Body.String())
+		}
+		return w
+	}
+	assertSanitized500 := func(label string, w *httptest.ResponseRecorder) {
+		t.Helper()
+		body := w.Body.String()
+		for _, bad := range []string{"pq:", "sql:", "iam_users", "iam_mfa", "iam_auth_settings", "password_updated_at", created.TemporaryPassword, "mustChangePassword"} {
+			if strings.Contains(body, bad) {
+				t.Fatalf("%s leaked %q in 500 body: %s", label, bad, body)
+			}
+		}
+	}
+	sessionCount := func() int {
+		t.Helper()
+		var cnt int
+		if err := db.QueryRow(`SELECT count(*) FROM iam_sessions WHERE user_id=$1`, created.Account.ID).Scan(&cnt); err != nil {
+			t.Fatal(err)
+		}
+		return cnt
+	}
+	loginSuccessAudits := func() int {
+		t.Helper()
+		var cnt int
+		if err := db.QueryRow(`SELECT count(*) FROM audit_platform_logs WHERE action='auth.login' AND outcome='success' AND resource_id=$1`, created.Account.ID).Scan(&cnt); err != nil {
+			t.Fatal(err)
+		}
+		return cnt
+	}
+
+	// 1. Normal forced-change first login: verify exact necessary exemptions vs blocked non-exempt routes.
+	loginRec := reqFrom("198.51.100.10", "POST", "/api/v1/login", map[string]string{
+		"username": "gate-user", "password": created.TemporaryPassword,
+	}, nil, 200)
+	var loginPayload struct {
+		MustChangePassword bool `json:"mustChangePassword"`
+	}
+	if err := json.Unmarshal(loginRec.Body.Bytes(), &loginPayload); err != nil || !loginPayload.MustChangePassword {
+		t.Fatalf("expected mustChangePassword=true on first login, got %s (%v)", loginRec.Body.String(), err)
+	}
+	firstAuth := extractAuth(loginRec)
+
+	// Necessary exemptions succeed with truthful forced-change state.
+	var bootResp struct {
+		User *struct{ Username string } `json:"user"`
+	}
+	if err := json.Unmarshal(reqFrom("198.51.100.10", "GET", "/api/v1/bootstrap", nil, &firstAuth, 200).Body.Bytes(), &bootResp); err != nil || bootResp.User == nil || bootResp.User.Username != "gate-user" {
+		t.Fatalf("unexpected /bootstrap during first login: %+v (%v)", bootResp, err)
+	}
+	var meResp struct {
+		Security struct {
+			MustChangePassword bool `json:"mustChangePassword"`
+		} `json:"security"`
+	}
+	if err := json.Unmarshal(reqFrom("198.51.100.10", "GET", "/api/v1/me", nil, &firstAuth, 200).Body.Bytes(), &meResp); err != nil || !meResp.Security.MustChangePassword {
+		t.Fatalf("expected /me security.mustChangePassword=true, got %+v (%v)", meResp, err)
+	}
+	var sessResp struct {
+		MustChangePassword bool `json:"mustChangePassword"`
+	}
+	if err := json.Unmarshal(reqFrom("198.51.100.10", "GET", "/api/v1/session", nil, &firstAuth, 200).Body.Bytes(), &sessResp); err != nil || !sessResp.MustChangePassword {
+		t.Fatalf("expected /session mustChangePassword=true, got %+v (%v)", sessResp, err)
+	}
+
+	// All non-exempt routes (business, nav, permissions, header, tokens, MFA, sessions) are blocked by the password-change gate (403).
+	for _, blocked := range []struct {
+		method, path string
+		body         any
+	}{
+		{"GET", "/api/v1/environments/main/overview", nil},
+		{"GET", "/api/v1/me/navigation?environment=main", nil},
+		{"GET", "/api/v1/me/permissions?environment=main", nil},
+		{"GET", "/api/v1/ui/header/user", nil},
+		{"GET", "/api/v1/ui/header/apps", nil},
+		{"POST", "/api/v1/me/tokens", map[string]any{"name": "blocked-token"}},
+		{"POST", "/api/v1/me/mfa/setup", nil},
+		{"GET", "/api/v1/me/sessions", nil},
+	} {
+		w := reqFrom("198.51.100.10", blocked.method, blocked.path, blocked.body, &firstAuth, 403)
+		if !strings.Contains(w.Body.String(), "密码须修改后方可继续操作") {
+			t.Fatalf("%s %s expected password-change gate rejection, got %s", blocked.method, blocked.path, w.Body.String())
+		}
+	}
+
+	// Legacy password change alias (/account/password) is also exempt from the forced-change gate
+	// (wrong current password reaches changePassword handler "当前密码不匹配" rather than the gate message).
+	aliasResp := reqFrom("198.51.100.10", "POST", "/api/v1/account/password", map[string]string{
+		"current": "Wrong-Current-Pass!1", "new": "GateUser-AliasPass!2026",
+	}, &firstAuth, 403)
+	if !strings.Contains(aliasResp.Body.String(), "当前密码不匹配") {
+		t.Fatalf("/account/password expected changePassword handler response, got: %s", aliasResp.Body.String())
+	}
+
+	// Sign-out exemptions (/account/revoke and /logout) succeed and invalidate sessions.
+	reqFrom("198.51.100.10", "POST", "/api/v1/account/revoke", nil, &firstAuth, 200)
+	if sessionCount() != 0 {
+		t.Fatalf("expected 0 sessions after /account/revoke, got %d", sessionCount())
+	}
+	reqFrom("198.51.100.10", "GET", "/api/v1/me", nil, &firstAuth, 401)
+
+	// Re-login so we have a valid forced-change cookie for read-failure fault tests.
+	authA := extractAuth(reqFrom("198.51.100.11", "POST", "/api/v1/login", map[string]string{
+		"username": "gate-user", "password": created.TemporaryPassword,
+	}, nil, 200))
+
+	// 2. Fault A: Corrupt password_updated_at to NULL in isolated test DB so SessionActor, verifyAccountPassword,
+	//    checkTemporaryPassword, VerifyUserMFA, and EffectiveLevelAndPermissions all succeed, and ONLY passwordStatusWith fails.
+	if _, err := db.Exec(`ALTER TABLE iam_users ALTER COLUMN password_updated_at DROP NOT NULL`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE iam_users SET password_updated_at=NULL WHERE id=$1`, created.Account.ID); err != nil {
+		t.Fatal(err)
+	}
+	assertSanitized500("FaultA AuthorizeMiddleware", reqFrom("198.51.100.12", "GET", "/api/v1/environments/main/overview", nil, &authA, 500))
+	assertSanitized500("FaultA GET /session", reqFrom("198.51.100.12", "GET", "/api/v1/session", nil, &authA, 500))
+	assertSanitized500("FaultA GET /me", reqFrom("198.51.100.12", "GET", "/api/v1/me", nil, &authA, 500))
+	// Logout MUST still work and clear existing session even during read fault.
+	reqFrom("198.51.100.12", "POST", "/api/v1/logout", nil, &authA, 200)
+	if sessionCount() != 0 {
+		t.Fatalf("FaultA: expected logout to clear iam_sessions, got %d", sessionCount())
+	}
+	// Login during FaultA MUST fail closed (500) with ZERO Set-Cookie headers, ZERO iam_sessions rows, and ZERO success audits.
+	auditBeforeA := loginSuccessAudits()
+	faultLoginA := reqFrom("198.51.100.13", "POST", "/api/v1/login", map[string]string{
+		"username": "gate-user", "password": created.TemporaryPassword,
+	}, nil, 500)
+	assertSanitized500("FaultA POST /login", faultLoginA)
+	if len(faultLoginA.Result().Cookies()) != 0 {
+		t.Fatalf("FaultA: failed login must not issue cookies, got %+v", faultLoginA.Result().Cookies())
+	}
+	if cnt := sessionCount(); cnt != 0 {
+		t.Fatalf("FaultA: failed login left %d usable session(s) in iam_sessions", cnt)
+	}
+	if loginSuccessAudits() != auditBeforeA {
+		t.Fatalf("FaultA: failed login recorded auth.login success audit")
+	}
+
+	// Restore FaultA.
+	if _, err := db.Exec(`UPDATE iam_users SET password_updated_at=clock_timestamp() WHERE id=$1`, created.Account.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`ALTER TABLE iam_users ALTER COLUMN password_updated_at SET NOT NULL`); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Fault B: iam_mfa table unavailable -> AuthorizeMiddleware, /session, /me, and /login all fail closed with 0 leftover sessions.
+	authB := extractAuth(reqFrom("198.51.100.14", "POST", "/api/v1/login", map[string]string{
+		"username": "gate-user", "password": created.TemporaryPassword,
+	}, nil, 200))
+	if _, err := db.Exec(`ALTER TABLE iam_mfa RENAME TO iam_mfa_fault`); err != nil {
+		t.Fatal(err)
+	}
+	assertSanitized500("FaultB AuthorizeMiddleware", reqFrom("198.51.100.15", "GET", "/api/v1/environments/main/overview", nil, &authB, 500))
+	assertSanitized500("FaultB GET /session", reqFrom("198.51.100.15", "GET", "/api/v1/session", nil, &authB, 500))
+	assertSanitized500("FaultB GET /me", reqFrom("198.51.100.15", "GET", "/api/v1/me", nil, &authB, 500))
+	reqFrom("198.51.100.15", "POST", "/api/v1/logout", nil, &authB, 200)
+	if sessionCount() != 0 {
+		t.Fatalf("FaultB: expected 0 sessions after logout, got %d", sessionCount())
+	}
+	faultLoginB := reqFrom("198.51.100.16", "POST", "/api/v1/login", map[string]string{
+		"username": "gate-user", "password": created.TemporaryPassword,
+	}, nil, 500)
+	assertSanitized500("FaultB POST /login", faultLoginB)
+	if len(faultLoginB.Result().Cookies()) != 0 || sessionCount() != 0 {
+		t.Fatalf("FaultB: failed login leaked cookies=%d or sessions=%d", len(faultLoginB.Result().Cookies()), sessionCount())
+	}
+	if _, err := db.Exec(`ALTER TABLE iam_mfa_fault RENAME TO iam_mfa`); err != nil {
+		t.Fatal(err)
+	}
+
+	// 4. Fault C: iam_auth_settings table unavailable -> fail closed across all 4 surfaces, logout still clears session, login leaves 0 sessions.
+	authC := extractAuth(reqFrom("198.51.100.17", "POST", "/api/v1/login", map[string]string{
+		"username": "gate-user", "password": created.TemporaryPassword,
+	}, nil, 200))
+	if _, err := db.Exec(`ALTER TABLE iam_auth_settings RENAME TO iam_auth_settings_fault`); err != nil {
+		t.Fatal(err)
+	}
+	assertSanitized500("FaultC AuthorizeMiddleware", reqFrom("198.51.100.18", "GET", "/api/v1/environments/main/overview", nil, &authC, 500))
+	assertSanitized500("FaultC GET /session", reqFrom("198.51.100.18", "GET", "/api/v1/session", nil, &authC, 500))
+	assertSanitized500("FaultC GET /me", reqFrom("198.51.100.18", "GET", "/api/v1/me", nil, &authC, 500))
+	reqFrom("198.51.100.18", "POST", "/api/v1/logout", nil, &authC, 200)
+	if sessionCount() != 0 {
+		t.Fatalf("FaultC: expected 0 sessions after logout, got %d", sessionCount())
+	}
+	faultLoginC := reqFrom("198.51.100.19", "POST", "/api/v1/login", map[string]string{
+		"username": "gate-user", "password": created.TemporaryPassword,
+	}, nil, 500)
+	assertSanitized500("FaultC POST /login", faultLoginC)
+	if len(faultLoginC.Result().Cookies()) != 0 || sessionCount() != 0 {
+		t.Fatalf("FaultC: failed login leaked cookies=%d or sessions=%d", len(faultLoginC.Result().Cookies()), sessionCount())
+	}
+	if _, err := db.Exec(`ALTER TABLE iam_auth_settings_fault RENAME TO iam_auth_settings`); err != nil {
+		t.Fatal(err)
+	}
+
+	// 5. Normal recovery: sign in with temporary password -> change password -> re-login -> all normal routes succeed (200).
+	recovAuth := extractAuth(reqFrom("198.51.100.20", "POST", "/api/v1/login", map[string]string{
+		"username": "gate-user", "password": created.TemporaryPassword,
+	}, nil, 200))
+	const nextPass = "GateUser-NewPass!2026"
+	reqFrom("198.51.100.20", "POST", "/api/v1/me/password", map[string]string{
+		"current": created.TemporaryPassword, "new": nextPass,
+	}, &recovAuth, 200)
+	if sessionCount() != 0 {
+		t.Fatalf("password change must revoke all sessions, got %d", sessionCount())
+	}
+	okLoginRec := reqFrom("198.51.100.21", "POST", "/api/v1/login", map[string]string{
+		"username": "gate-user", "password": nextPass,
+	}, nil, 200)
+	var okLogin struct {
+		MustChangePassword bool `json:"mustChangePassword"`
+	}
+	if err := json.Unmarshal(okLoginRec.Body.Bytes(), &okLogin); err != nil || okLogin.MustChangePassword {
+		t.Fatalf("expected mustChangePassword=false after password change, got %s (%v)", okLoginRec.Body.String(), err)
+	}
+	okAuth := extractAuth(okLoginRec)
+	for _, p := range []string{
+		"/api/v1/me",
+		"/api/v1/session",
+		"/api/v1/environments/main/overview",
+		"/api/v1/me/navigation?environment=main",
+		"/api/v1/me/permissions?environment=main",
+		"/api/v1/ui/header/user",
+		"/api/v1/ui/header/apps",
+		"/api/v1/me/sessions",
+	} {
+		reqFrom("198.51.100.21", "GET", p, nil, &okAuth, 200)
+	}
+	t.Log("evidence: fail-closed 500 on FaultA(password_updated_at)/FaultB(iam_mfa)/FaultC(iam_auth_settings) across AuthorizeMiddleware, /session, /me, /login (0 cookies, 0 sessions, 0 success audits); logout works; necessary exemptions & post-change recovery verified")
+}

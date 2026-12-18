@@ -90,9 +90,9 @@ func (s *Service) RegisterIdentity(m *http.ServeMux) {
 		if !ok {
 			return
 		}
-		st, err := s.passwordStatus(r.Context(), a.ID)
+		st, err := s.passwordStatus(r.Context(), s.DB, a.ID)
 		if err != nil {
-			httpx.WriteJSON(w, 200, a)
+			httpx.InternalError(w, err)
 			return
 		}
 		httpx.WriteJSON(w, 200, struct {
@@ -125,7 +125,10 @@ func (s *Service) SessionActor(r *http.Request) (httpx.Actor, error) {
 	if err != nil {
 		return httpx.Actor{}, err
 	}
-	cfg := s.loadAuthSettings(r.Context(), s.DB)
+	cfg, err := s.loadAuthSettingsChecked(r.Context(), s.DB)
+	if err != nil {
+		return httpx.Actor{}, err
+	}
 	tokHash := store.TokenDigest(c.Value)
 	var a httpx.Actor
 	var lastSeen time.Time
@@ -316,33 +319,47 @@ func (s *Service) clearSessionCookies(w http.ResponseWriter) {
 }
 
 func (s *Service) issueSession(w http.ResponseWriter, r *http.Request, actorID, verifiedHash string) (httpx.Actor, error) {
+	actor, _, err := s.issueSessionWithPasswordStatus(w, r, actorID, verifiedHash)
+	return actor, err
+}
+
+func (s *Service) issueSessionWithPasswordStatus(w http.ResponseWriter, r *http.Request, actorID, verifiedHash string) (httpx.Actor, PasswordStatus, error) {
 	tok := store.UID() + store.UID()
 	sid := "sess-" + store.UID()[:16]
 	csrf := store.UID()
 	ctx := r.Context()
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return httpx.Actor{}, err
+		return httpx.Actor{}, PasswordStatus{}, err
 	}
 	defer tx.Rollback()
-	cfg := s.loadAuthSettings(ctx, tx)
+	cfg, err := s.loadAuthSettingsChecked(ctx, tx)
+	if err != nil {
+		return httpx.Actor{}, PasswordStatus{}, err
+	}
 	var actor httpx.Actor
 	err = tx.QueryRowContext(ctx, `SELECT u.id,u.name,u.username,u.is_admin FROM iam_users u WHERE u.id=$1
 		AND u.password_hash=$2 AND `+activeLocalAccount+` FOR SHARE`, actorID, verifiedHash).
 		Scan(&actor.ID, &actor.Name, &actor.Username, &actor.IsAdmin)
 	if errors.Is(err, sql.ErrNoRows) {
-		return httpx.Actor{}, &httpx.ReleaseError{Status: 401, Message: "账号凭据已变更，请重新登录"}
+		return httpx.Actor{}, PasswordStatus{}, &httpx.ReleaseError{Status: 401, Message: "账号凭据已变更，请重新登录"}
 	}
 	if err != nil {
-		return httpx.Actor{}, err
+		return httpx.Actor{}, PasswordStatus{}, err
+	}
+	// Read password status inside the same transaction BEFORE creating any session or setting cookies,
+	// so a status read fault fails login cleanly without leaving a usable session (P5-20 #2).
+	st, err := s.passwordStatus(ctx, tx, actor.ID)
+	if err != nil {
+		return httpx.Actor{}, PasswordStatus{}, err
 	}
 
 	if _, err = tx.ExecContext(ctx, `DELETE FROM iam_sessions WHERE expires_at<=clock_timestamp() OR last_seen_at <= clock_timestamp() - ($1 * interval '1 minute')`, cfg.IdleTimeoutMinutes); err != nil {
-		return httpx.Actor{}, err
+		return httpx.Actor{}, PasswordStatus{}, err
 	}
 	if c, e := r.Cookie(httpx.SessionCookieName); e == nil {
 		if _, err = tx.ExecContext(ctx, "DELETE FROM iam_sessions WHERE token_hash=$1", store.TokenDigest(c.Value)); err != nil {
-			return httpx.Actor{}, err
+			return httpx.Actor{}, PasswordStatus{}, err
 		}
 	}
 	ua := strings.TrimSpace(r.UserAgent())
@@ -352,7 +369,7 @@ func (s *Service) issueSession(w http.ResponseWriter, r *http.Request, actorID, 
 	if _, err = tx.ExecContext(ctx, `
 INSERT INTO iam_sessions(token_hash,user_id,expires_at,id,created_at,last_seen_at,ip_address,user_agent,csrf_token)
 VALUES ($1,$2,clock_timestamp()+($3 * interval '1 hour'),$4,clock_timestamp(),clock_timestamp(),$5,$6,$7)`, store.TokenDigest(tok), actor.ID, cfg.AbsoluteTimeoutHours, sid, clientIP(r), ua, csrf); err != nil {
-		return httpx.Actor{}, err
+		return httpx.Actor{}, PasswordStatus{}, err
 	}
 	// Enforce max concurrent sessions per user (方案 7.2: default 5), evicting oldest sessions.
 	if _, err = tx.ExecContext(ctx, `
@@ -360,16 +377,16 @@ DELETE FROM iam_sessions
 WHERE user_id=$1 AND token_hash NOT IN (
  SELECT token_hash FROM iam_sessions WHERE user_id=$1 ORDER BY created_at DESC, token_hash DESC LIMIT $2
 )`, actor.ID, cfg.MaxConcurrentSessions); err != nil {
-		return httpx.Actor{}, err
+		return httpx.Actor{}, PasswordStatus{}, err
 	}
 	if err = tx.Commit(); err != nil {
-		return httpx.Actor{}, err
+		return httpx.Actor{}, PasswordStatus{}, err
 	}
 	maxAge := cfg.AbsoluteTimeoutHours * 3600
 	// Keep hiops_session as the FIRST Set-Cookie header so single-cookie callers remain deterministic.
 	s.cookie(w, tok, maxAge)
 	s.csrfCookie(w, csrf, maxAge)
-	return actor, nil
+	return actor, st, nil
 }
 func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 	var in IAMLoginRequest
@@ -411,16 +428,18 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 	// A forced-change account signing in with an expired temporary password is refused
 	// (docs/design/页面设计.md 7.9: 临时密码 24 小时内有效，过期后不能登录，请管理员重设).
 	if err := s.checkTemporaryPassword(r.Context(), id); err != nil {
-		_ = auditpkg.RecordPlatform(r.Context(), s.DB, auditpkg.Event{
-			ActorID:      id,
-			ActorName:    normUser,
-			Action:       "auth.login",
-			ResourceType: "auth",
-			ResourceID:   id,
-			Outcome:      "failure",
-			SourceIP:     ip,
-			Detail:       map[string]any{"reason": "temporary_password_expired"},
-		})
+		if errors.Is(err, errTemporaryPasswordExpired) {
+			_ = auditpkg.RecordPlatform(r.Context(), s.DB, auditpkg.Event{
+				ActorID:      id,
+				ActorName:    normUser,
+				Action:       "auth.login",
+				ResourceType: "auth",
+				ResourceID:   id,
+				Outcome:      "failure",
+				SourceIP:     ip,
+				Detail:       map[string]any{"reason": "temporary_password_expired"},
+			})
+		}
 		httpx.ChangeHTTP(w, err)
 		return
 	}
@@ -473,7 +492,7 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = s.DB.ExecContext(r.Context(), `UPDATE iam_users SET locked_until=NULL WHERE id=$1 AND locked_until IS NOT NULL`, id)
-	actor, err := s.issueSession(w, r, id, hash)
+	actor, st, err := s.issueSessionWithPasswordStatus(w, r, id, hash)
 	if err != nil {
 		httpx.ChangeHTTP(w, err)
 		return
@@ -487,11 +506,6 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 		Outcome:      "success",
 		SourceIP:     ip,
 	})
-	st, err := s.passwordStatus(r.Context(), actor.ID)
-	if err != nil {
-		httpx.WriteJSON(w, 200, actor)
-		return
-	}
 	httpx.WriteJSON(w, 200, struct {
 		httpx.Actor
 		PasswordStatus
