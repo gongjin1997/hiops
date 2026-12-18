@@ -113,7 +113,10 @@ for _ in $(seq 1 80); do
   sleep 0.25
 done
 sp_port="$(docker port "$sp_pg" 5432/tcp | head -n1 | awk -F: '{print $NF}')"
-HIOPS_TEST_DATABASE_URL="postgres://hiops_sp:${sp_pass}@127.0.0.1:${sp_port}/hiops_sp?sslmode=disable" \
+sp_dsn="postgres://hiops_sp:${sp_pass}@127.0.0.1:${sp_port}/hiops_sp?sslmode=disable"
+HIOPS_TEST_DATABASE_URL="$sp_dsn" \
+  HIOPS_TEST_CATALOG_DSN="$sp_dsn" \
+  HIOPS_TEST_RELEASE_DSN="$sp_dsn" \
   HIOPS_E2E_SCENARIOS=1 \
   HIOPS_E2E_LARGE_ARTIFACT=1 \
   go test -v -count=1 ./internal/testkit/sampleproduct/test/... ./internal/delivery/workflow/test/...
