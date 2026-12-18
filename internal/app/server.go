@@ -1435,6 +1435,17 @@ func (s *Server) buildHandler() http.Handler {
 			httpx.Fail(w, 503, "数据库暂不可用")
 			return
 		}
+		// Not ready while the schema is behind this build (migration still running) or ahead
+		// of it (an older build left serving after an upgrade).
+		applied, err := store.SchemaVersion(ctx, s.DB)
+		if err != nil {
+			httpx.Fail(w, 503, "数据库暂不可用")
+			return
+		}
+		if want := latestSchemaVersion(); applied != want {
+			httpx.Fail(w, 503, fmt.Sprintf("数据库版本 %d 与程序需要的版本 %d 不一致", applied, want))
+			return
+		}
 		httpx.WriteJSON(w, 200, map[string]bool{"ok": true})
 	})
 	iamSvc.RegisterIdentity(m)

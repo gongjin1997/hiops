@@ -197,6 +197,29 @@ func ProjectRows(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]
 }
 
 // ApplyMigrations applies ordered DDL migrations inside tx and verifies recorded checksums.
+// SchemaVersion returns the newest applied migration version, or 0 when no migration
+// has been recorded yet. It reads the same version table ApplyMigrations uses.
+func SchemaVersion(ctx context.Context, db *sql.DB) (int, error) {
+	var hasNew, hasOld bool
+	if err := db.QueryRowContext(ctx, `
+SELECT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relname='store_schema_versions' AND c.relkind='r'),
+       EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relname='relay_schema_versions' AND c.relkind='r')`).
+		Scan(&hasNew, &hasOld); err != nil {
+		return 0, err
+	}
+	table := "store_schema_versions"
+	switch {
+	case hasNew:
+	case hasOld:
+		table = "relay_schema_versions"
+	default:
+		return 0, nil
+	}
+	var newest int
+	err := db.QueryRowContext(ctx, "SELECT COALESCE(max(version),0) FROM "+table).Scan(&newest)
+	return newest, err
+}
+
 func ApplyMigrations(ctx context.Context, tx *sql.Tx, migrations []Migration) error {
 	versionTable := "store_schema_versions"
 	var hasNew, hasOld bool

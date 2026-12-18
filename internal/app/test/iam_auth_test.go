@@ -3897,3 +3897,34 @@ func TestP520Item2PasswordStatusReadFailureFailClosedPostgres(t *testing.T) {
 	}
 	t.Log("evidence: fail-closed 500 on FaultA(password_updated_at)/FaultB(iam_mfa)/FaultC(iam_auth_settings) across AuthorizeMiddleware, /session, /me, /login (0 cookies, 0 sessions, 0 success audits); logout works; necessary exemptions & post-change recovery verified")
 }
+
+// /readyz reports not ready while the database schema version differs from this build's.
+func TestReadyzChecksSchemaVersion(t *testing.T) {
+	db := openTestDB(t)
+	s, err := New(context.Background(), db, Options{AdminPassword: "ReadyAdmin-Pass!2026"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := s.Handler(nil)
+	ready := func() (int, string) {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", "/readyz", nil))
+		return rec.Code, rec.Body.String()
+	}
+	if code, body := ready(); code != 200 {
+		t.Fatalf("readyz on a current schema = %d %s", code, body)
+	}
+	// A newer schema than this build knows, as after an upgrade with an old build still serving.
+	if _, err := db.Exec(`INSERT INTO store_schema_versions(version,name,checksum) VALUES (999999,'future','x')`); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := ready(); code != 503 || !strings.Contains(body, "999999") {
+		t.Fatalf("readyz on a newer schema = %d %s, want 503 naming the version", code, body)
+	}
+	if _, err := db.Exec(`DELETE FROM store_schema_versions WHERE version=999999`); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := ready(); code != 200 {
+		t.Fatalf("readyz after restoring the schema = %d %s", code, body)
+	}
+}
