@@ -12,7 +12,7 @@ import { Sparkline } from "@/components/Chart/MiniCharts";
 import { EnvClassTag } from "../shell/EnvSwitcher";
 import { usePageCrumbs } from "@/lib/page/meta";
 import s from "./showcase.module.css";
-import { CheckList, DataTable, DescriptionList, EmptyState, ErrorState, ForbiddenState, IconButton, LOADED, NameLink, NoMatchState, Notice, OptionCards, Panel, RemoteSelect, RowActions, SegmentBar, SideList, SplitPanel, StageBar, StatRow, StatTile, StatusDot, StatusTag, SubTabs, TimeRangeFilter, Trend, type Column } from "@/foundation";
+import { CheckList, DataTable, DescriptionList, EmptyState, ErrorState, ForbiddenState, IconButton, LOADED, NameLink, NoMatchState, Notice, OptionCards, Panel, RemoteSelect, RowActions, SectionNav, SegmentBar, SideList, SplitPanel, StageBar, StatRow, StatTile, StatusDot, StatusTag, SubTabs, TimeRangeFilter, Trend, type Column } from "@/foundation";
 
 const T = msg.showcase;
 const SW: TokenName[] = [
@@ -280,7 +280,20 @@ export function Component() {
           title={T.phone}
         >
           <Typography.Paragraph type="secondary">{T.phoneNote}</Typography.Paragraph>
-          <SplitPanel height="auto" side={<div className={s.demoPane}>{T.phoneSide}</div>}>
+          <SplitPanel
+            height="auto"
+            side={<>
+              <div className={s.demoPane}>{T.phoneSide}</div>
+              <SectionNav
+                label={T.phoneSectionLabel}
+                active="overview"
+                groups={[
+                  { items: T.phoneSections.slice(0, 2).map(([key, label]) => ({ key, label, to: "/console/components" })) },
+                  { title: T.phoneSectionLabel, items: T.phoneSections.slice(2).map(([key, label], i) => ({ key, label, to: "/console/components", count: i === 1 ? 3 : undefined })) },
+                ]}
+              />
+            </>}
+          >
             <div className={s.demoPane}>{T.phoneMain}</div>
           </SplitPanel>
         </Panel>

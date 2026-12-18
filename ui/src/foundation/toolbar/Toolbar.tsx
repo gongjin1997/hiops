@@ -242,9 +242,10 @@ export function Toolbar({ search, filters = [], moreFilters, filtered, onReset, 
   // 搜索框、其他控件、重置按钮、两侧内边距和两组之间的间距
   const fixed = 48 + 24 + (search ? (search.width ?? SEARCH_WIDTH) + GAP : 0) + Children.count(children) * CHILD_WIDTH + (moreFilters ? 40 : 0) + (filtered && onReset ? 64 : 0);
   const fitted = useInlineFilters(width, rightWidth, filters, fixed);
-  // 手机上（3.6）工具栏分两行：第一行搜索框占满，下拉筛选全部收进“更多筛选”；第二行刷新、表格设置和页面级操作，不显示更新时间
+  // 手机上（3.6）：第一行搜索框占满，下拉筛选两个以上时收进“更多筛选”；其余控件从第二行起接着排，刷新与表格设置、页面级操作各成一组靠右，不显示更新时间
   const phone = usePhone();
-  const inline = phone ? 0 : fitted;
+  // 只有一个下拉筛选，或页面自带“更多筛选”时不收：收起来只会多出一个“更多筛选”按钮（两个同名按钮更糟）
+  const inline = phone ? (filters.length <= 1 || moreFilters ? filters.length : 0) : fitted;
   const shown = filters.slice(0, inline);
   const folded = filters.slice(inline);
   const cls = [s.bar, batch && s.batch, phone && s.phone].filter(Boolean).join(" ");
@@ -266,12 +267,14 @@ export function Toolbar({ search, filters = [], moreFilters, filtered, onReset, 
       </Flex>
       <Flex ref={rightRef} align="center" gap={GAP} className={s.right}>
         {!phone && <UpdatedAt at={updatedAt} />}
-        {onRefresh && <RefreshButton onRefresh={onRefresh} refreshing={refreshing} />}
-        {tools}
+        <span className={s.tools}>
+          {onRefresh && <RefreshButton onRefresh={onRefresh} refreshing={refreshing} />}
+          {tools}
+        </span>
         {actions && !batch && (
           <>
             <Divider orientation="vertical" className={s.divider} />
-            {actions}
+            <span className={s.actions}>{actions}</span>
           </>
         )}
       </Flex>
