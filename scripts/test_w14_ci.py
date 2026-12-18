@@ -291,8 +291,23 @@ class W14CIEntryAndWorkflowTest(unittest.TestCase):
         self.assertIn("go mod download", block)
         self.assertIn("docker pull postgres:16", block)
         self.assertIn("fonts-noto-cjk", block)
-        self.assertIn("playwright@", block)
+        self.assertNotIn("playwright@1.52.0", block, "playwright@1.52.0 fails Ubuntu 26.04 ubuntu-latest")
+        self.assertIn("playwright@1.66.1", block)
+        self.assertIn("PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1", block)
+        self.assertIn("PLAYWRIGHT_MODULE=", block)
+        self.assertIn("google-chrome", block)
+        self.assertIn("--version", block)
+        self.assertIn("scripts/w14/selftest.cjs", block)
         self.assertIn("upload-artifact@", block)
+        step_names = re.findall(r"(?m)^      - name: (.+)$", block)
+        for required_step in (
+            "Install CJK fonts",
+            "Pull PostgreSQL 16 image",
+            "Install Playwright module",
+            "Resolve runner browser and verify W14 self-test",
+            "Run W14 fresh-install menu inspection",
+        ):
+            self.assertIn(required_step, step_names)
 
 
 if __name__ == "__main__":

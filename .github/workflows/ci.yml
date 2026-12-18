@@ -105,7 +105,8 @@ jobs:
           govulncheck ./...
 
   # W14 独立必过作业：全新临时 PG16 + 四档视口（1280/1366/1536/1920）+ 双角色（admin/read）逐页自动检查。
-  # 禁止 continue-on-error、按角色/页面跳过或放宽断言；现代 Chromium 作 CI 主跑，真实 Chromium 92 保持独立验收。
+  # 禁止 continue-on-error、按角色/页面跳过或放宽断言；现代 Chrome/Chromium 作 CI 主跑，真实 Chromium 92 保持独立验收。
+  # 环境准备拆为独立步骤便于准确定位：优先复用 runner 预装浏览器并核验可执行与版本，仅在缺失时用支持 Ubuntu 26.04/24.04 的 Playwright 回退安装。
   w14:
     name: w14
     runs-on: ubuntu-latest
@@ -121,20 +122,57 @@ jobs:
           node-version: "22"
       - name: Prepare Go module cache for offline W14 build
         run: go mod download
-      - name: Install CJK fonts, Playwright Chromium and PostgreSQL 16 image
+      - name: Install CJK fonts
         run: |
           set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          grep -E '^(NAME|VERSION)=' /etc/os-release || true
+          cjk_fonts=""
+          if command -v fc-list >/dev/null 2>&1; then
+            cjk_fonts="$(fc-list :lang=zh | grep -iE 'Noto.*CJK' || true)"
+          fi
+          if [[ -z "$cjk_fonts" ]]; then
+            sudo apt-get update -qq
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends fontconfig fonts-noto-cjk
+            fc-cache -f
+            cjk_fonts="$(fc-list :lang=zh | grep -iE 'Noto.*CJK' || true)"
+          fi
+          test -n "$cjk_fonts"
+          printf '%s\n' "$cjk_fonts" | awk 'NR<=5'
+      - name: Pull PostgreSQL 16 image
+        run: |
+          set -euo pipefail
           docker pull postgres:16
+          docker image inspect postgres:16 --format '{{.Id}}'
+      - name: Install Playwright module
+        run: |
+          set -euo pipefail
           mkdir -p "$RUNNER_TEMP/w14-pw"
-          npm install --no-save --prefix "$RUNNER_TEMP/w14-pw" playwright@1.52.0
-          "$RUNNER_TEMP/w14-pw/node_modules/.bin/playwright" install --with-deps chromium
-          PW_MOD="$RUNNER_TEMP/w14-pw/node_modules/playwright"
-          CHROME_PATH="$(PLAYWRIGHT_MODULE="$PW_MOD" node -e 'console.log(require(process.env.PLAYWRIGHT_MODULE).chromium.executablePath())')"
-          test -x "$CHROME_PATH"
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --no-save --prefix "$RUNNER_TEMP/w14-pw" playwright@1.66.1
+          PW_MOD="$(cd "$RUNNER_TEMP/w14-pw/node_modules/playwright" && pwd)"
+          test -f "$PW_MOD/index.js"
+          PLAYWRIGHT_MODULE="$PW_MOD" node -e 'const pw = require(process.env.PLAYWRIGHT_MODULE); const v = require(process.env.PLAYWRIGHT_MODULE + "/package.json").version; if (!pw.chromium || typeof pw.chromium.launch !== "function") process.exit(1); console.log("playwright", v, process.env.PLAYWRIGHT_MODULE);'
           echo "PLAYWRIGHT_MODULE=$PW_MOD" >> "$GITHUB_ENV"
+      - name: Resolve runner browser and verify W14 self-test
+        run: |
+          set -euo pipefail
+          CHROME_PATH=""
+          for candidate in google-chrome google-chrome-stable chromium chromium-browser; do
+            if found="$(command -v "$candidate" 2>/dev/null)"; then
+              resolved="$(readlink -f "$found")"
+              if [[ -x "$resolved" ]]; then
+                CHROME_PATH="$resolved"
+                break
+              fi
+            fi
+          done
+          if [[ -z "$CHROME_PATH" ]]; then
+            "$RUNNER_TEMP/w14-pw/node_modules/.bin/playwright" install --with-deps chromium
+            CHROME_PATH="$(node -e 'console.log(require(process.env.PLAYWRIGHT_MODULE).chromium.executablePath())')"
+          fi
+          test -x "$CHROME_PATH"
+          "$CHROME_PATH" --version
           echo "CHROME_BIN=$CHROME_PATH" >> "$GITHUB_ENV"
+          CHROME_BIN="$CHROME_PATH" node scripts/w14/selftest.cjs
       - name: Run W14 fresh-install menu inspection
         run: W14_OUT="$RUNNER_TEMP/w14-evidence" ./scripts/ci --only w14
       - name: Upload sanitized W14 evidence
