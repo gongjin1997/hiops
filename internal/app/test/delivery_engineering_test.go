@@ -222,6 +222,75 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 }
 func recSuccess(r portalInput) bool { return r["code"] == "200" }
 
+// A release-mode service whose bound release cannot be registered fails with the release's own
+// reason, and duplicate or padded node IDs in the binding are tidied instead of breaking it.
+func TestEngineeringReleaseBindingNamesTheReason(t *testing.T) {
+	db := environmentTestDB(t)
+	ctx := context.Background()
+	opts := Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL")}
+	s, e := New(ctx, db, opts)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	envDB := mainEnvDB(t, s)
+	h := s.Handler(nil)
+	admin := loginProjectionUser(t, h, "admin")
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, e := envDB.Exec(q, args...); e != nil {
+			t.Fatal(e)
+		}
+	}
+	artifact := []byte("engineering binding artifact\n")
+	exec("INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES('binding-node','main','绑定节点','staging','fixture',$1)", releaseHash([]byte(strings.Repeat("26", 32))))
+	exec("INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES('elsewhere-node','main','别处节点','development','fixture',$1)", releaseHash([]byte(strings.Repeat("27", 32))))
+	exec("INSERT INTO config_files(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES('bind-key','main','main','staging','staging','Binding settings','release',1)")
+	exec("INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('bind-key',1,'bind-config',convert_to('a=1','UTF8'),'utf8')")
+	exec("INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES('bind-artifact','main','main','release','binding','1','payload',$1,octet_length($2::bytea),'inline','inline://bind-artifact','Release',$2::bytea)", releaseHash(artifact), artifact)
+	exec("INSERT INTO delivery_projects(id,name,version) VALUES('bind','工程','1'),('bind2','工程二','1')")
+	addService := func(project, id string, nodes []string) {
+		t.Helper()
+		binding := portalInput{"goRelease": portalInput{"name": "rollout " + id, "application": "demo", "environment": "staging", "artifactId": "bind-artifact", "configVersionId": "bind-config", "nodeIds": nodes}}
+		raw, _ := json.Marshal(binding)
+		exec(`INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
+ VALUES($1::text,$3,'tpl-'||$1::text,'应用'||$1::text,'应用','demo','iac','M1',1,'suspend',$2)`, id, string(raw), project)
+	}
+	addService("bind", "tidy", []string{"binding-node", " binding-node ", ""})
+	addService("bind2", "elsewhere", []string{"binding-node", "elsewhere-node"})
+	call := func(op string) {
+		t.Helper()
+		var out portalInput
+		identityRequest(t, h, "POST", engineeringServiceAPI+"/"+op, nil, admin, 200, &out)
+		if !recSuccess(out) {
+			t.Fatal(op, out)
+		}
+	}
+	call("start?projectId=bind")
+	call("start?projectId=bind2")
+	for range 3 {
+		call("schedule")
+		if _, err := s.SchedulerRunner().DrainKind(ctx, engineering.KindEngineeringRun, 6); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var release string
+	if e = envDB.QueryRow("SELECT coalesce(callback_parameter::jsonb->>'releaseId','') FROM delivery_service_logs WHERE id='tidy'").Scan(&release); e != nil || release == "" {
+		t.Fatalf("binding with a repeated node did not register a release: %q %v", release, e)
+	}
+	var nodes int
+	if e = db.QueryRow("SELECT count(*) FROM release_tasks WHERE release_id=$1", release).Scan(&nodes); e != nil || nodes != 1 {
+		t.Fatalf("repeated node was not tidied: %d %v", nodes, e)
+	}
+	var status, message string
+	if e = envDB.QueryRow("SELECT status,coalesce(deploy_result::jsonb->>'message','') FROM delivery_service_logs WHERE id='elsewhere'").Scan(&status, &message); e != nil {
+		t.Fatal(e)
+	}
+	if status != "fail" || !strings.Contains(message, "Go 发布未能登记") || !strings.Contains(message, "属于 development 环境") {
+		t.Fatalf("failed binding did not name the reason: %s %q", status, message)
+	}
+}
+
 func TestEngineeringSchedulerInstallsBoundArtifactOnNode(t *testing.T) {
 	db := environmentTestDB(t)
 	ctx := context.Background()

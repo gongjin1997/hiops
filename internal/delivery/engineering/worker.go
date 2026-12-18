@@ -275,14 +275,19 @@ func (s *Service) executeEngineeringItem(ctx context.Context, tx *sql.Tx, item e
 		}
 		blob, _ := json.Marshal(native)
 		var input release.ReleaseInput
-		if json.Unmarshal(blob, &input) != nil || input.ArtifactID == "" || input.ConfigVersionID == "" || input.Environment == "" || len(input.NodeIDs) == 0 {
-			return s.failEngineering(ctx, tx, item, "Go 发布缺少制品、配置版本、部署目标或节点")
+		if json.Unmarshal(blob, &input) != nil {
+			return s.failEngineering(ctx, tx, item, "Go 发布配置（goRelease）格式无效")
 		}
-		if input.Name == "" {
+		if strings.TrimSpace(input.Name) == "" {
 			input.Name = httpx.PortalText(item.config, "name")
 		}
-		if input.Application == "" {
+		if strings.TrimSpace(input.Application) == "" {
 			input.Application = httpx.PortalText(item.config, "app")
+		}
+		// Tidy the input the same way a release created on the release page is tidied:
+		// trimmed fields, duplicate or blank nodes dropped, and a message naming the bad field.
+		if e := release.NormalizeReleaseInput(&input); e != nil {
+			return s.failEngineering(ctx, tx, item, "Go 发布配置不完整："+engineeringErrorMessage(e))
 		}
 		if _, err = tx.ExecContext(ctx, "SAVEPOINT reserve_native"); err != nil {
 			return false, err
@@ -292,7 +297,14 @@ func (s *Service) executeEngineeringItem(ctx context.Context, tx *sql.Tx, item e
 			if _, err = tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT reserve_native"); err != nil {
 				return false, err
 			}
-			return s.failEngineering(ctx, tx, item, "Go 发布未获准或绑定的制品和节点不可用")
+			// A rejected release says why (missing artifact, node in another environment, no
+			// permission). Anything else is a passing database problem: return it so the item
+			// is retried with backoff instead of being failed for good.
+			var denied *httpx.ReleaseError
+			if !errors.As(e, &denied) {
+				return false, e
+			}
+			return s.failEngineering(ctx, tx, item, "Go 发布未能登记："+denied.Message)
 		}
 		err = s.scheduleEngineeringWatch(ctx, tx, item, httpx.PortalInput{"provider": httpx.LegacyWatchProvider, "releaseId": id}, "节点发布已登记")
 		if err != nil {
