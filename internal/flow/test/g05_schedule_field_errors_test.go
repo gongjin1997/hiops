@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +17,7 @@ import (
 	delivwire "hiops/internal/delivery/wire"
 	"hiops/internal/flow"
 	"hiops/internal/httpx"
+	"hiops/internal/release"
 	"hiops/internal/testkit"
 )
 
@@ -304,5 +307,44 @@ func TestFlowScheduleG05DatabaseFieldValidationPostgres(t *testing.T) {
 	}
 	if count != 0 {
 		t.Fatalf("expected 0 persisted schedules after 422 rejections, got %d", count)
+	}
+}
+
+// Keep a missing name in both requests so the handler reports all field
+// errors without looking up a template. A duplicate must not use another slot.
+func TestFlowScheduleG05ReleaseNodeLimit(t *testing.T) {
+	mux := http.NewServeMux()
+	svc := &flow.Service{ProjectAuth: func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
+		return httpx.Actor{ID: "test-operator"}, true
+	}}
+	svc.RegisterSchedules(mux)
+	for _, n := range []int{1000, 1001} {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
+			ids := make([]string, n)
+			for i := range ids {
+				ids[i] = "node-" + strconv.Itoa(i)
+			}
+			ids = append(ids, " node-0 ")
+			in := release.ReleaseInput{Name: "release", Application: "app", Environment: "prod", ArtifactID: "a", ConfigVersionID: "c", NodeIDs: slices.Clone(ids)}
+			err := release.NormalizeReleaseInput(&in)
+			over := n > 1000
+			if (err != nil) != over || len(in.NodeIDs) != n {
+				t.Fatalf("release: distinct nodes=%d, err=%v", len(in.NodeIDs), err)
+			}
+			body, err := json.Marshal(flow.FlowScheduleCreateRequest{
+				TemplateID: "tpl", Revision: 1, Kind: "daily", Timezone: "UTC", LocalStart: "2030-01-01T09:00", MissedPolicy: "skip",
+				Bindings: map[string]flow.FlowScheduleBinding{"deploy": {NodeIDs: ids}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/environments/main/schedules", bytes.NewReader(body)))
+			code, fields := decodeFlowG05(t, rec, http.StatusUnprocessableEntity)
+			msg, hasLimit := fields["bindings.deploy.nodeIds"]
+			if code != httpx.ErrCodeValidationFailed || fields["name"] == "" || hasLimit != over || (over && !strings.Contains(msg, "1000")) {
+				t.Fatalf("schedule: code=%s fields=%v", code, fields)
+			}
+		})
 	}
 }
